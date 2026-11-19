@@ -29,6 +29,7 @@ type Alert struct {
 	RawPayload           []byte
 	CreatedAt            pgtype.Timestamptz
 	UpdatedAt            pgtype.Timestamptz
+	TriggerOnChange      bool
 }
 
 type AlertAudit struct {

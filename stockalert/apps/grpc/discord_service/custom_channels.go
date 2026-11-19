@@ -138,10 +138,14 @@ func deriveChannelName(name string) string {
 	return "#" + wsRE.ReplaceAllString(strings.ToLower(name), "-")
 }
 
-// validateCondition returns ("", nil) for "price_level", runs expr.ParseCondition otherwise.
+// validateCondition accepts the category keywords "price_level" and "multi_timeframe"
+// (stored lower-case; matched in discord/custom.go) and runs expr.ParseCondition on
+// anything else.
 func validateCondition(condition string) (string, error) {
-	if strings.EqualFold(condition, "price_level") {
-		return "price_level", nil
+	for _, kw := range []string{"price_level", "multi_timeframe"} {
+		if strings.EqualFold(condition, kw) {
+			return kw, nil
+		}
 	}
 	if _, err := expr.ParseCondition(condition); err != nil {
 		return "", fmt.Errorf("condition failed to parse: %w", err)

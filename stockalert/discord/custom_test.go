@@ -262,6 +262,41 @@ func TestCustomChannelResolver_PriceLevelCaseInsensitive(t *testing.T) {
 	}
 }
 
+func TestCustomChannelResolver_MultiTimeframe(t *testing.T) {
+	// A "multi_timeframe" channel catches any alert that reads another timeframe:
+	// the pullback preset's `_weekly`/`_daily` legs or mixed-timeframe groups.
+	fake := &fakeCustomChannelQueries{
+		payload: map[string]interface{}{
+			"pullbacks": channelEntry("WMTF", "Multi_Timeframe", true),
+			"oversold":  channelEntry("WRSI", "rsi(14)[-1] < 40", true),
+		},
+	}
+	r := newTestCustomResolver(fake, time.Hour)
+
+	urls, _ := r.ResolveWebhooks(context.Background(), []string{
+		"Close[-1] > ema(20)_weekly[-1]",
+		"ema(10)_weekly[-1] > ema(20)_weekly[-1]",
+		"rsi(14)[-1] < 40",
+	})
+	got := map[string]bool{}
+	for _, u := range urls {
+		got[u] = true
+	}
+	if len(urls) != 2 || !got["WMTF"] || !got["WRSI"] {
+		t.Errorf("pullback alert: want WMTF (keyword) and WRSI (exact leg), got %v", urls)
+	}
+
+	urls, _ = r.ResolveWebhooks(context.Background(), []string{TagTimeframe("1wk", "ema(10)[-1] > ema(20)[-1]")})
+	if len(urls) != 1 || urls[0] != "WMTF" {
+		t.Errorf("mixed-group alert: want [WMTF], got %v", urls)
+	}
+
+	urls, _ = r.ResolveWebhooks(context.Background(), []string{"rsi(14)[-1] < 30", "Close[-1] > 150"})
+	if len(urls) != 0 {
+		t.Errorf("single-timeframe alert must not match multi_timeframe, got %v", urls)
+	}
+}
+
 func TestCustomChannelResolver_ExactMatchNotPartial(t *testing.T) {
 	fake := &fakeCustomChannelQueries{
 		payload: map[string]interface{}{

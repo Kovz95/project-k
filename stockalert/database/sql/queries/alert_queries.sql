@@ -4,7 +4,8 @@ SELECT
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
-    mixed_timeframe_params, raw_payload, created_at, updated_at
+    mixed_timeframe_params, raw_payload, created_at, updated_at,
+    trigger_on_change
 FROM alerts
 ORDER BY updated_at DESC, name ASC;
 
@@ -14,7 +15,8 @@ SELECT
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
-    mixed_timeframe_params, raw_payload, created_at, updated_at
+    mixed_timeframe_params, raw_payload, created_at, updated_at,
+    trigger_on_change
 FROM alerts
 ORDER BY updated_at DESC, name ASC
 LIMIT $1 OFFSET $2;
@@ -28,7 +30,8 @@ SELECT
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
-    mixed_timeframe_params, raw_payload, created_at, updated_at
+    mixed_timeframe_params, raw_payload, created_at, updated_at,
+    trigger_on_change
 FROM alerts
 WHERE alert_id = $1;
 
@@ -38,35 +41,41 @@ INSERT INTO alerts (
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
-    mixed_timeframe_params, raw_payload, created_at, updated_at
+    mixed_timeframe_params, raw_payload, created_at, updated_at,
+    trigger_on_change
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9, $10,
     $11, $12, $13, $14, $15,
-    $16, $17, $18, NOW(), NOW()
+    $16, $17, $18, NOW(), NOW(),
+    $19
 )
 RETURNING *;
 
 -- name: UpdateAlert :one
+-- Named parameters (not $N) because trigger_on_change needs sqlc.narg: a NULL
+-- (field absent from the request) keeps the stored value, so a client that
+-- doesn't send it can't silently switch an alert back to level-triggered.
 UPDATE alerts SET
-    name = $2,
-    stock_name = $3,
-    ticker = $4,
-    ticker1 = $5,
-    ticker2 = $6,
-    conditions = $7,
-    combination_logic = $8,
-    action = $9,
-    timeframe = $10,
-    exchange = $11,
-    country = $12,
-    ratio = $13,
-    is_ratio = $14,
-    multi_timeframe_params = $15,
-    mixed_timeframe_params = $16,
-    raw_payload = $17,
+    name = sqlc.arg(name),
+    stock_name = sqlc.arg(stock_name),
+    ticker = sqlc.arg(ticker),
+    ticker1 = sqlc.arg(ticker1),
+    ticker2 = sqlc.arg(ticker2),
+    conditions = sqlc.arg(conditions),
+    combination_logic = sqlc.arg(combination_logic),
+    action = sqlc.arg(action),
+    timeframe = sqlc.arg(timeframe),
+    exchange = sqlc.arg(exchange),
+    country = sqlc.arg(country),
+    ratio = sqlc.arg(ratio),
+    is_ratio = sqlc.arg(is_ratio),
+    multi_timeframe_params = sqlc.arg(multi_timeframe_params),
+    mixed_timeframe_params = sqlc.arg(mixed_timeframe_params),
+    raw_payload = sqlc.arg(raw_payload),
+    trigger_on_change = COALESCE(sqlc.narg(trigger_on_change), trigger_on_change),
     updated_at = NOW()
-WHERE alert_id = $1
+WHERE alert_id = sqlc.arg(alert_id)
 RETURNING *;
 
 -- name: DeleteAlert :exec
@@ -89,7 +98,8 @@ SELECT
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
-    mixed_timeframe_params, raw_payload, created_at, updated_at
+    mixed_timeframe_params, raw_payload, created_at, updated_at,
+    trigger_on_change
 FROM alerts
 WHERE
   (sqlc.arg(search)::text = '' OR
@@ -216,7 +226,8 @@ SELECT
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
-    mixed_timeframe_params, raw_payload, created_at, updated_at
+    mixed_timeframe_params, raw_payload, created_at, updated_at,
+    trigger_on_change
 FROM alerts
 WHERE exchange = ANY(sqlc.arg(exchanges)::text[])
 ORDER BY updated_at DESC, name ASC;
@@ -227,7 +238,8 @@ SELECT
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
-    mixed_timeframe_params, raw_payload, created_at, updated_at
+    mixed_timeframe_params, raw_payload, created_at, updated_at,
+    trigger_on_change
 FROM alerts
 WHERE exchange = ANY(sqlc.arg(exchanges)::text[])
   AND timeframe = sqlc.arg(timeframe)
@@ -239,7 +251,8 @@ SELECT
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
-    mixed_timeframe_params, raw_payload, created_at, updated_at
+    mixed_timeframe_params, raw_payload, created_at, updated_at,
+    trigger_on_change
 FROM alerts
 WHERE exchange = ANY(sqlc.arg(exchanges)::text[])
   AND timeframe = ANY(sqlc.arg(timeframes)::text[])

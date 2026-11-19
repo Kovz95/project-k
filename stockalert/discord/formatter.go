@@ -35,14 +35,15 @@ const (
 
 // AlertInfo holds the data needed to format an alert as a Discord embed.
 type AlertInfo struct {
+	Name       string // the alert's own name; shown when it says more than the title
 	Ticker     string
 	StockName  string
-	Action     string   // "Buy", "Sell", "on"
-	Timeframe  string   // "1d", "1wk", "1h"
+	Action     string // "Buy", "Sell", "on"; usually empty on current alerts
+	Timeframe  string // "daily", "weekly", "hourly" (or "1d", "1wk", "1h")
 	Exchange   string
 	Economy    string
 	ISIN       string
-	Conditions []string // condition strings
+	Conditions []string // condition strings; mixed-group ones tagged by TagTimeframe
 }
 
 // FormatAlertEmbed creates a Discord embed for a triggered alert.
@@ -53,21 +54,14 @@ func FormatAlertEmbed(info AlertInfo) Embed {
 		color = ColorRed
 	}
 
-	// Build conditions text
-	var condLines []string
-	for _, c := range info.Conditions {
-		if c != "" {
-			condLines = append(condLines, fmt.Sprintf("• %s", c))
-		}
-	}
-	condText := strings.Join(condLines, "\n")
-	if condText == "" {
-		condText = "—"
+	// Description: the alert's name (when meaningful), then the conditions,
+	// grouped by timeframe when they span more than one.
+	condText := formatConditions(info.Conditions, info.Timeframe, info.Name)
+	if n := displayAlertName(info.Name, info.Ticker, info.StockName); n != "" {
+		condText = "**" + n + "**\n\n" + condText
 	}
 	// Discord embed description limit is 4096 chars
-	if len(condText) > 4096 {
-		condText = condText[:4093] + "..."
-	}
+	condText = truncateRunes(condText, 4096)
 
 	now := time.Now().UTC()
 	et := toET(now)
@@ -85,24 +79,31 @@ func FormatAlertEmbed(info AlertInfo) Embed {
 		title = strings.TrimSpace(envTag) + " " + title
 	}
 	// Discord embed title limit is 256 chars
-	if len(title) > 256 {
-		title = title[:256]
-	}
+	title = truncateRunes(title, 256)
 
 	embed := Embed{
 		Title:       title,
 		Description: condText,
 		Color:       color,
-		Fields: []EmbedField{
-			{Name: "Action", Value: info.Action, Inline: true},
-			{Name: "Timeframe", Value: info.Timeframe, Inline: true},
-		},
 		Footer: &EmbedFooter{
 			Text: fmt.Sprintf("Triggered at %s", et.Format("2006-01-02 03:04:05 PM ET")),
 		},
 		Timestamp: now.Format(time.RFC3339),
 	}
 
+	// Every alert's action has been '' since migration 006 dropped Buy/Sell, so a
+	// blank "Action" field would add nothing; only add fields that have a value.
+	// (Discord does accept an empty field value: alerts kept arriving after 006.)
+	if info.Action != "" {
+		embed.Fields = append(embed.Fields, EmbedField{
+			Name: "Action", Value: info.Action, Inline: true,
+		})
+	}
+	if info.Timeframe != "" {
+		embed.Fields = append(embed.Fields, EmbedField{
+			Name: "Timeframe", Value: info.Timeframe, Inline: true,
+		})
+	}
 	if info.Exchange != "" {
 		embed.Fields = append(embed.Fields, EmbedField{
 			Name: "Exchange", Value: info.Exchange, Inline: true,
@@ -120,6 +121,19 @@ func FormatAlertEmbed(info AlertInfo) Embed {
 	}
 
 	return embed
+}
+
+// truncateRunes caps s at max characters (Discord counts characters, not bytes),
+// ending with "..." when it cuts. It never splits a multi-byte character.
+func truncateRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	if max <= 3 {
+		return string(r[:max])
+	}
+	return string(r[:max-3]) + "..."
 }
 
 // FormatDuration converts seconds to a human-readable duration string.

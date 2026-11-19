@@ -107,6 +107,127 @@ func TestAlignSeriesCarryForward(t *testing.T) {
 	}
 }
 
+// assertAligned compares an aligned series against want (NaN = no bar yet).
+func assertAligned(t *testing.T, label string, got, want []float64) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%s: len=%d want %d", label, len(got), len(want))
+	}
+	for i := range want {
+		switch {
+		case math.IsNaN(want[i]):
+			if !math.IsNaN(got[i]) {
+				t.Errorf("%s: aligned[%d]=%v want NaN", label, i, got[i])
+			}
+		case got[i] != want[i]:
+			t.Errorf("%s: aligned[%d]=%v want %v", label, i, got[i], want[i])
+		}
+	}
+}
+
+// Hourly primary, daily other (checker stamps). A daily bar is complete only at
+// 21:00 UTC on its date, so the hourly bars of its own session never see it.
+func TestAlignSeriesIntradayPrimaryNoLookAhead(t *testing.T) {
+	daily := []string{"2024-01-09 00:00:00", "2024-01-10 00:00:00"}
+	vals := []float64{9, 10}
+
+	t.Run("US session", func(t *testing.T) {
+		hours := []string{
+			"2024-01-10 14:30:00", // first bar of Jan 10 → Jan 9's close
+			"2024-01-10 20:30:00", // last bar of Jan 10 → still Jan 9
+			"2024-01-10 21:00:00", // after the close (extended hours) → Jan 10
+			"2024-01-11 14:30:00", // next session → Jan 10
+		}
+		assertAligned(t, "US", alignSeries(daily, vals, hours), []float64{9, 9, 10, 10})
+	})
+
+	t.Run("Tokyo opens at 00:00 UTC", func(t *testing.T) {
+		// The 00:00 bar looks date-only on its own; the series is still intraday.
+		hours := []string{"2024-01-10 00:00:00", "2024-01-10 01:00:00", "2024-01-10 05:00:00"}
+		assertAligned(t, "Tokyo", alignSeries(daily, vals, hours), []float64{9, 9, 9})
+	})
+
+	t.Run("sessions that open the evening before in UTC", func(t *testing.T) {
+		// ASX local Jan 11 opens 10:00 AEDT = Jan 10 23:00 UTC (NZX, if added,
+		// 10:00 NZDT = Jan 10 21:00 UTC, the boundary). Both see Jan 10
+		// (complete); local Jan 10's own bars (Jan 10 00:00–05:00 UTC) see Jan 9.
+		hours := []string{
+			"2024-01-10 02:00:00", // local Jan 10 session → Jan 9
+			"2024-01-10 21:00:00", // rollover boundary → Jan 10
+			"2024-01-10 23:00:00", // ASX local Jan 11 → Jan 10
+			"2024-01-11 03:00:00", // still local Jan 11 → Jan 10
+		}
+		assertAligned(t, "NZ/AU", alignSeries(daily, vals, hours), []float64{9, 10, 10, 10})
+	})
+
+	t.Run("scanner stamps", func(t *testing.T) {
+		// Scanner: daily "YYYY-MM-DD", hourly RFC3339.
+		hours := []string{"2024-01-10T14:30:00Z", "2024-01-10T21:00:00Z"}
+		got := alignSeries([]string{"2024-01-09", "2024-01-10"}, vals, hours)
+		assertAligned(t, "scanner", got, []float64{9, 10})
+	})
+}
+
+// Daily primary, hourly other: the daily bar dated D includes its whole
+// session, i.e. every hourly bar that opened before D 21:00 UTC.
+func TestAlignSeriesDatePrimarySeesWholeSession(t *testing.T) {
+	hours := []string{
+		"2024-01-09 23:00:00", // ASX local Jan 10, first bar
+		"2024-01-10 05:00:00", // ASX local Jan 10, last bar
+		"2024-01-10 20:30:00", // US Jan 10, last bar
+		"2024-01-10 23:00:00", // ASX local Jan 11
+	}
+	vals := []float64{1, 2, 3, 4}
+	days := []string{"2024-01-09 00:00:00", "2024-01-10 00:00:00", "2024-01-11 00:00:00"}
+	assertAligned(t, "daily←hourly", alignSeries(hours, vals, days), []float64{math.NaN(), 3, 4})
+}
+
+// Date-only on both sides keeps the plain date rule: a Friday daily bar sees
+// the week ending that Friday, since both complete at the same close.
+func TestAlignSeriesDailyWeeklyUnchanged(t *testing.T) {
+	weekly := []string{"2024-01-05 00:00:00", "2024-01-12 00:00:00"}
+	days := []string{"2024-01-11 00:00:00", "2024-01-12 00:00:00"}
+	assertAligned(t, "daily←weekly", alignSeries(weekly, []float64{5, 12}, days), []float64{5, 12})
+}
+
+func TestVisibleCounts(t *testing.T) {
+	daily := []string{"2024-01-09 00:00:00", "2024-01-10 00:00:00"}
+	hours := []string{"2024-01-08 15:00:00", "2024-01-10 15:00:00", "2024-01-10 21:00:00"}
+	got := VisibleCounts(daily, hours)
+	want := []int{0, 1, 2}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("VisibleCounts[%d]=%d want %d", i, got[i], want[i])
+		}
+	}
+	if len(VisibleCounts(nil, hours)) != 3 {
+		t.Error("no other bars: want a zero count per primary bar")
+	}
+}
+
+// End to end: an hourly alert reading the daily close while today's daily row
+// is already stored (history, or a mid-session manual daily run) must read
+// yesterday's close, not today's.
+func TestEvalCrossTimeframeHourlyIgnoresTodaysDaily(t *testing.T) {
+	eval := NewEvaluator(indicator.NewDefaultRegistry())
+	hourly := ohlcvFromClose(
+		[]string{"2024-01-10 14:30:00", "2024-01-10 15:30:00"},
+		[]float64{105, 106},
+	)
+	daily := ohlcvFromClose(
+		[]string{"2024-01-09 00:00:00", "2024-01-10 00:00:00"},
+		[]float64{100, 110},
+	)
+	ctx := crossTFCtx(map[string]*indicator.OHLCV{"hourly": hourly, "daily": daily})
+	ok, err := eval.EvalCondition(hourly, "Close[-1] > Close_daily[-1]", ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok {
+		t.Error("want 106 > yesterday's 100; today's 110 isn't complete at 15:30 UTC")
+	}
+}
+
 func TestAlignSeriesEmpty(t *testing.T) {
 	got := alignSeries(nil, nil, []string{"2024-01-01", "2024-01-02"})
 	if len(got) != 2 || !math.IsNaN(got[0]) || !math.IsNaN(got[1]) {

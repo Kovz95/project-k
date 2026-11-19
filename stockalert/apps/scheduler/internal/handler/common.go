@@ -324,12 +324,8 @@ func (c *Common) dispatchTriggered(ctx context.Context, a db.Alert, result alert
 		} else if alert.HasMixedTimeframeGroups(a.MixedTimeframeParams) {
 			if params, perr := alert.ParseMixedTimeframeParams(a.MixedTimeframeParams); perr == nil && params != nil {
 				for _, g := range params.TimeframeGroups {
-					tf := g.Timeframe
-					if tf == "" {
-						tf = "?"
-					}
 					for _, c := range g.Conditions {
-						conditions = append(conditions, fmt.Sprintf("[%s] %s", tf, c))
+						conditions = append(conditions, discord.TagTimeframe(g.Timeframe, c))
 					}
 				}
 			}
@@ -345,6 +341,7 @@ func (c *Common) dispatchTriggered(ctx context.Context, a db.Alert, result alert
 		stockName = textStr(a.StockName)
 	}
 	embed := discord.FormatAlertEmbed(discord.AlertInfo{
+		Name:       a.Name,
 		Ticker:     ticker,
 		StockName:  stockName,
 		Action:     textStr(a.Action),

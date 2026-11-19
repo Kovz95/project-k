@@ -11,18 +11,24 @@ interface Props {
   onChange: (condition: string) => void;
 }
 
-export function CustomChannelConditionInput({ value, onChange }: Props) {
-  const [mode, setMode] = useState<"specific" | "price_level">(
-    value === "price_level" ? "price_level" : "specific"
-  );
+/**
+ * Category keywords stored as the channel condition instead of an expression.
+ * discord/custom.go matches them; apps/grpc/discord_service validates them.
+ */
+const KEYWORDS = ["price_level", "multi_timeframe"] as const;
+type Keyword = (typeof KEYWORDS)[number];
+type Mode = "specific" | Keyword;
 
-  function handleModeChange(next: "specific" | "price_level") {
+function isKeyword(v: string): v is Keyword {
+  return (KEYWORDS as readonly string[]).includes(v);
+}
+
+export function CustomChannelConditionInput({ value, onChange }: Props) {
+  const [mode, setMode] = useState<Mode>(isKeyword(value) ? value : "specific");
+
+  function handleModeChange(next: Mode) {
     setMode(next);
-    if (next === "price_level") {
-      onChange("price_level");
-    } else {
-      onChange("");
-    }
+    onChange(next === "specific" ? "" : next);
   }
 
   function handleAdd(entry: ConditionEntry) {
@@ -32,7 +38,7 @@ export function CustomChannelConditionInput({ value, onChange }: Props) {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-6">
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
         <label className="flex items-center gap-2 cursor-pointer">
           <input
             type="radio"
@@ -55,12 +61,23 @@ export function CustomChannelConditionInput({ value, onChange }: Props) {
           />
           <Label className="cursor-pointer">Any price level</Label>
         </label>
+        <label className="flex items-center gap-2 cursor-pointer">
+          <input
+            type="radio"
+            name="condition-mode"
+            value="multi_timeframe"
+            checked={mode === "multi_timeframe"}
+            onChange={() => handleModeChange("multi_timeframe")}
+            className="accent-primary"
+          />
+          <Label className="cursor-pointer">Any multi-timeframe alert</Label>
+        </label>
       </div>
 
       {mode === "specific" && (
         <div className="rounded-lg border border-border p-4">
           <ConditionBuilder onAdd={handleAdd} />
-          {value && value !== "price_level" && (
+          {value && !isKeyword(value) && (
             <p className="mt-3 text-sm text-muted-foreground">
               Selected:{" "}
               <code className="rounded bg-muted px-1.5 py-0.5 text-xs font-mono">
@@ -83,6 +100,18 @@ export function CustomChannelConditionInput({ value, onChange }: Props) {
             Close[-1] &lt; 150
           </code>
           ).
+        </p>
+      )}
+
+      {mode === "multi_timeframe" && (
+        <p className="text-sm text-muted-foreground">
+          This channel will receive every alert that reads another timeframe: a
+          condition with a{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs font-mono">_weekly</code>
+          {" / "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs font-mono">_daily</code>
+          {" "}operand (such as the &quot;Pullback in trend&quot; preset) or
+          mixed-timeframe groups.
         </p>
       )}
     </div>

@@ -35,6 +35,8 @@ export type AlertData = {
   multiTimeframeParams?: unknown;
   mixedTimeframeParams?: unknown;
   rawPayload?: unknown;
+  /** Alert-once mode: fires only on the bar the conditions become true. */
+  triggerOnChange: boolean;
 };
 
 function toAlertData(alert: AlertProto): AlertData {
@@ -59,6 +61,7 @@ function toAlertData(alert: AlertProto): AlertData {
     multiTimeframeParams: alert.multiTimeframeParams,
     mixedTimeframeParams: alert.mixedTimeframeParams,
     rawPayload: alert.rawPayload,
+    triggerOnChange: alert.triggerOnChange,
   };
 }
 
@@ -361,6 +364,11 @@ export type UpdateAlertInput = {
   multiTimeframeParams?: unknown;
   mixedTimeframeParams?: unknown;
   rawPayload?: unknown;
+  /**
+   * Alert-once mode. Unlike the fields above this one has presence on the
+   * wire: leave it undefined and the backend keeps the stored value.
+   */
+  triggerOnChange?: boolean;
 };
 
 export async function updateAlert(input: UpdateAlertInput): Promise<AlertData | null> {
@@ -383,6 +391,7 @@ export async function updateAlert(input: UpdateAlertInput): Promise<AlertData | 
     multiTimeframeParams: input.multiTimeframeParams as UpdateAlertRequest["multiTimeframeParams"],
     mixedTimeframeParams: input.mixedTimeframeParams as UpdateAlertRequest["mixedTimeframeParams"],
     rawPayload: input.rawPayload as UpdateAlertRequest["rawPayload"],
+    triggerOnChange: input.triggerOnChange,
   } as UpdateAlertRequest);
   return response.alert ? toAlertData(response.alert) : null;
 }

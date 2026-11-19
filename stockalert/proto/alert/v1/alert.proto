@@ -30,6 +30,10 @@ message Alert {
   google.protobuf.Struct raw_payload = 20;
   google.protobuf.Timestamp created_at = 21;
   google.protobuf.Timestamp updated_at = 22;
+  // Alert-once mode: fire only on the bar the conditions become true (they
+  // were false as of the previous bar of the run timeframe), not on every run
+  // they hold. Default false = level-triggered (the original behaviour).
+  bool trigger_on_change = 23;
 }
 
 // ListAlerts (paginated)
@@ -142,6 +146,7 @@ message CreateAlertRequest {
   google.protobuf.Struct multi_timeframe_params = 16;
   google.protobuf.Struct mixed_timeframe_params = 17;
   google.protobuf.Struct raw_payload = 18;
+  bool trigger_on_change = 19; // see Alert.trigger_on_change
 }
 
 message CreateAlertResponse {
@@ -168,6 +173,10 @@ message UpdateAlertRequest {
   google.protobuf.Struct multi_timeframe_params = 17;
   google.protobuf.Struct mixed_timeframe_params = 18;
   google.protobuf.Struct raw_payload = 19;
+  // See Alert.trigger_on_change. Optional (has presence) because UpdateAlert
+  // replaces the whole row: an absent field keeps the stored value instead of
+  // resetting it to false.
+  optional bool trigger_on_change = 20;
 }
 
 message UpdateAlertResponse {

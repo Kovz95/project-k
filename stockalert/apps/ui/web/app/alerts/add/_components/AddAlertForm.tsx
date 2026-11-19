@@ -39,6 +39,15 @@ import { AlertEtfFilters } from "./AlertEtfFilters";
 import { ConditionBuilder } from "./ConditionBuilder";
 import { ConditionRow } from "./ConditionRow";
 import { GroupedConditionsBuilder } from "./GroupedConditionsBuilder";
+import { PullbackPresetBuilder } from "./PullbackPresetBuilder";
+import {
+  isPullbackAlertName,
+  pullbackAlertName,
+  pullbackEntries,
+  pullbackPair,
+  PULLBACK_PAIRS,
+  type PullbackSetup,
+} from "./pullbackPreset";
 import { SymbolListPicker } from "@/components/symbol-list-picker";
 import {
   buildConditionsStruct,
@@ -68,6 +77,7 @@ import {
   addAlertConditionsAtom,
   addAlertCombinationLogicAtom,
   addAlertTimeframeAtom,
+  addAlertTriggerOnChangeAtom,
   addAlertEnableMixedTimeframeAtom,
   timeframeGroupsAtom,
   interGroupLogicAtom,
@@ -83,6 +93,11 @@ import {
 import { usePortfoliosList } from "@/lib/hooks/usePortfolios";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
+
+/** "1d" → "1d (Daily)". */
+function tfLabel(tf: string): string {
+  return TIMEFRAMES.find((t) => t.value === tf)?.label ?? tf;
+}
 
 function parseBulkTickers(text: string): { ticker: string; stockName: string }[] {
   const lines = text
@@ -240,6 +255,7 @@ function CompactSettings() {
   const setName = useSetAtom(addAlertNameAtom);
   const timeframe = useAtomValue(addAlertTimeframeAtom);
   const setTimeframe = useSetAtom(addAlertTimeframeAtom);
+  const [triggerOnChange, setTriggerOnChange] = useAtom(addAlertTriggerOnChangeAtom);
   const exchanges = useAtomValue(addAlertExchangesAtom);
   const setExchanges = useSetAtom(addAlertExchangesAtom);
   const country = useAtomValue(addAlertCountryAtom);
@@ -382,6 +398,25 @@ function CompactSettings() {
             ))}
           </SelectContent>
         </Select>
+      </div>
+
+      {/* Alert once per setup (alerts.trigger_on_change) */}
+      <div className="flex items-start gap-2">
+        <Checkbox
+          id="trigger-on-change"
+          checked={triggerOnChange}
+          onCheckedChange={(c) => setTriggerOnChange(!!c)}
+          className="mt-0.5"
+        />
+        <div className="space-y-0.5">
+          <Label htmlFor="trigger-on-change" className="text-sm">
+            Alert once per setup
+          </Label>
+          <p className="text-xs text-muted-foreground">
+            Ping only on the bar the conditions first become true, not again on
+            every bar they stay true.
+          </p>
+        </div>
       </div>
 
       {/* Exchanges — grouped by region; options from the live universe, with
@@ -648,11 +683,45 @@ function RightConditionsPanel() {
   const setCombinationLogic = useSetAtom(addAlertCombinationLogicAtom);
   const [groups, setGroups] = useAtom(timeframeGroupsAtom);
   const [interGroupLogic, setInterGroupLogic] = useAtom(interGroupLogicAtom);
+  const [timeframe, setTimeframe] = useAtom(addAlertTimeframeAtom);
+  const setTriggerOnChange = useSetAtom(addAlertTriggerOnChangeAtom);
+  const [name, setName] = useAtom(addAlertNameAtom);
+  const [mode, setMode] = useState<"standard" | "pullback">("standard");
 
   const handleAdd = (entry: ConditionEntry) =>
     setConditions([...conditions, entry]);
   const handleRemove = (id: string) =>
     setConditions(conditions.filter((c) => c.id !== id));
+
+  // Applying the preset replaces any earlier preset legs (other conditions
+  // stay), forces AND, moves the alert to the lower timeframe, switches on
+  // alert-once and names the alert unless the user typed a name.
+  const applyPullback = (setup: PullbackSetup) => {
+    const pair = pullbackPair(setup.pair);
+    const legs = pullbackEntries(setup);
+    setConditions([...conditions.filter((c) => c.category !== "mtf_pullback"), ...legs]);
+    setCombinationLogic("AND");
+    setTimeframe(pair.timeframe);
+    setTriggerOnChange(true);
+    if (!name.trim() || isPullbackAlertName(name)) setName(pullbackAlertName(setup));
+    toast.success(
+      `Pullback setup added: ${legs.length} conditions, timeframe ${tfLabel(pair.timeframe)}, alert once on.`
+    );
+  };
+
+  // The preset's legs only make sense ANDed, on the timeframe below their suffix.
+  const pullbackLeg = conditions.find((c) => c.category === "mtf_pullback");
+  const pullbackTimeframe = pullbackLeg
+    ? PULLBACK_PAIRS.find((p) => p.higher === pullbackLeg.params.mtfHigherTimeframe)?.timeframe
+    : undefined;
+  const pullbackWarnings = [
+    pullbackLeg && combinationLogic !== "AND"
+      ? "The pullback setup needs its conditions combined with AND."
+      : null,
+    pullbackTimeframe && timeframe !== pullbackTimeframe
+      ? `The pullback setup expects timeframe ${tfLabel(pullbackTimeframe)}; this alert is on ${tfLabel(timeframe)}.`
+      : null,
+  ].filter((w): w is string => w !== null);
 
   if (enableMixedTimeframe) {
     return (
@@ -686,8 +755,37 @@ function RightConditionsPanel() {
         </Select>
       </div>
 
-      {/* Condition builder (search-first) */}
-      <ConditionBuilder onAdd={handleAdd} />
+      {/* Builder: a single condition (search-first) or the pullback preset */}
+      <div className="flex items-center gap-2">
+        <span className="text-xs text-muted-foreground">Add:</span>
+        <Button
+          type="button"
+          size="sm"
+          variant={mode === "standard" ? "secondary" : "ghost"}
+          aria-pressed={mode === "standard"}
+          onClick={() => setMode("standard")}
+        >
+          Condition
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant={mode === "pullback" ? "secondary" : "ghost"}
+          aria-pressed={mode === "pullback"}
+          onClick={() => setMode("pullback")}
+        >
+          Pullback in trend
+        </Button>
+      </div>
+      {mode === "standard" ? (
+        <ConditionBuilder onAdd={handleAdd} />
+      ) : (
+        <PullbackPresetBuilder
+          onApply={applyPullback}
+          applyLabel="Use this setup"
+          footnote="Sets the alert timeframe, combines with AND, switches on Alert once per setup and names the alert (unless you've typed a name). Re-applying replaces the previous setup's conditions. Try it in the Scanner first: hundreds of matches means the rule is too loose."
+        />
+      )}
 
       {/* Added conditions list */}
       {conditions.length > 0 && (
@@ -695,6 +793,9 @@ function RightConditionsPanel() {
           <p className="text-sm font-medium text-muted-foreground">
             Conditions ({conditions.length})
           </p>
+          {pullbackWarnings.map((w) => (
+            <p key={w} className="text-xs text-destructive">{w}</p>
+          ))}
           {conditions.map((entry) => (
             <ConditionRow
               key={entry.id}
@@ -756,6 +857,7 @@ export function AddAlertForm() {
       combinationLogic,
       action: "",
       timeframe,
+      triggerOnChange: store.get(addAlertTriggerOnChangeAtom),
       exchange,
       country: country === "All" ? "" : country,
       ratio: isRatio ? "Yes" : "No",

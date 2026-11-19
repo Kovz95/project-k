@@ -53,6 +53,7 @@ type cachedCustomChannel struct {
 	webhook             string
 	normalizedCondition string
 	isPriceLevel        bool
+	isMultiTimeframe    bool
 }
 
 // customChannelEntry is the JSON shape of a single entry in the custom_discord_channels doc.
@@ -92,8 +93,12 @@ func NewCustomChannelResolverFromQueries(q CustomChannelQueriesDB, ttl time.Dura
 }
 
 // ResolveWebhooks returns the webhook URLs of every enabled custom channel whose condition
-// matches any string in conditions (after normalization), or whose condition is the special
-// keyword "price_level" and any condition matches the price-level regex.
+// matches any string in conditions (after normalization), or whose condition is one of the
+// special keywords:
+//   - "price_level": any condition matches the price-level regex;
+//   - "multi_timeframe": the alert reads another timeframe (a `_<tf>` operand, or
+//     conditions from mixed-timeframe groups; see IsMultiTimeframe). This is how
+//     "pullback in trend" alerts reach a dedicated channel.
 //
 // Duplicates in the returned slice are allowed; the caller (onTriggered) deduplicates.
 func (r *CustomChannelResolver) ResolveWebhooks(ctx context.Context, conditions []string) ([]string, error) {
@@ -117,7 +122,11 @@ func (r *CustomChannelResolver) ResolveWebhooks(ctx context.Context, conditions 
 
 	var out []string
 	for _, ch := range r.channels {
-		if ch.isPriceLevel {
+		if ch.isMultiTimeframe {
+			if IsMultiTimeframe(conditions) {
+				out = append(out, ch.webhook)
+			}
+		} else if ch.isPriceLevel {
 			// Match if any alert condition matches the price-level pattern.
 			for _, raw := range conditions {
 				if priceLevelRE.MatchString(raw) {
@@ -194,6 +203,7 @@ func (r *CustomChannelResolver) loadLocked(ctx context.Context) error {
 			webhook:             entry.WebhookURL,
 			normalizedCondition: norm,
 			isPriceLevel:        norm == "price_level",
+			isMultiTimeframe:    norm == "multi_timeframe",
 		})
 	}
 

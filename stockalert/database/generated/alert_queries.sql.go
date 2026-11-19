@@ -183,14 +183,16 @@ INSERT INTO alerts (
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
-    mixed_timeframe_params, raw_payload, created_at, updated_at
+    mixed_timeframe_params, raw_payload, created_at, updated_at,
+    trigger_on_change
 ) VALUES (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9, $10,
     $11, $12, $13, $14, $15,
-    $16, $17, $18, NOW(), NOW()
+    $16, $17, $18, NOW(), NOW(),
+    $19
 )
-RETURNING alert_id, name, stock_name, ticker, ticker1, ticker2, conditions, combination_logic, last_triggered, action, timeframe, exchange, country, ratio, is_ratio, multi_timeframe_params, mixed_timeframe_params, raw_payload, created_at, updated_at
+RETURNING alert_id, name, stock_name, ticker, ticker1, ticker2, conditions, combination_logic, last_triggered, action, timeframe, exchange, country, ratio, is_ratio, multi_timeframe_params, mixed_timeframe_params, raw_payload, created_at, updated_at, trigger_on_change
 `
 
 type CreateAlertParams struct {
@@ -212,6 +214,7 @@ type CreateAlertParams struct {
 	MultiTimeframeParams []byte
 	MixedTimeframeParams []byte
 	RawPayload           []byte
+	TriggerOnChange      bool
 }
 
 func (q *Queries) CreateAlert(ctx context.Context, arg CreateAlertParams) (Alert, error) {
@@ -234,6 +237,7 @@ func (q *Queries) CreateAlert(ctx context.Context, arg CreateAlertParams) (Alert
 		arg.MultiTimeframeParams,
 		arg.MixedTimeframeParams,
 		arg.RawPayload,
+		arg.TriggerOnChange,
 	)
 	var i Alert
 	err := row.Scan(
@@ -257,6 +261,7 @@ func (q *Queries) CreateAlert(ctx context.Context, arg CreateAlertParams) (Alert
 		&i.RawPayload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TriggerOnChange,
 	)
 	return i, err
 }
@@ -276,7 +281,8 @@ SELECT
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
-    mixed_timeframe_params, raw_payload, created_at, updated_at
+    mixed_timeframe_params, raw_payload, created_at, updated_at,
+    trigger_on_change
 FROM alerts
 WHERE alert_id = $1
 `
@@ -305,6 +311,7 @@ func (q *Queries) GetAlert(ctx context.Context, alertID pgtype.UUID) (Alert, err
 		&i.RawPayload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TriggerOnChange,
 	)
 	return i, err
 }
@@ -376,7 +383,8 @@ SELECT
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
-    mixed_timeframe_params, raw_payload, created_at, updated_at
+    mixed_timeframe_params, raw_payload, created_at, updated_at,
+    trigger_on_change
 FROM alerts
 ORDER BY updated_at DESC, name ASC
 `
@@ -411,6 +419,7 @@ func (q *Queries) ListAlerts(ctx context.Context) ([]Alert, error) {
 			&i.RawPayload,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.TriggerOnChange,
 		); err != nil {
 			return nil, err
 		}
@@ -429,7 +438,8 @@ SELECT
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
-    mixed_timeframe_params, raw_payload, created_at, updated_at
+    mixed_timeframe_params, raw_payload, created_at, updated_at,
+    trigger_on_change
 FROM alerts
 WHERE exchange = ANY($1::text[])
 ORDER BY updated_at DESC, name ASC
@@ -466,6 +476,7 @@ func (q *Queries) ListAlertsByExchange(ctx context.Context, exchanges []string) 
 			&i.RawPayload,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.TriggerOnChange,
 		); err != nil {
 			return nil, err
 		}
@@ -483,7 +494,8 @@ SELECT
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
-    mixed_timeframe_params, raw_payload, created_at, updated_at
+    mixed_timeframe_params, raw_payload, created_at, updated_at,
+    trigger_on_change
 FROM alerts
 WHERE exchange = ANY($1::text[])
   AND timeframe = $2
@@ -525,6 +537,7 @@ func (q *Queries) ListAlertsByExchangeAndTimeframe(ctx context.Context, arg List
 			&i.RawPayload,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.TriggerOnChange,
 		); err != nil {
 			return nil, err
 		}
@@ -542,7 +555,8 @@ SELECT
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
-    mixed_timeframe_params, raw_payload, created_at, updated_at
+    mixed_timeframe_params, raw_payload, created_at, updated_at,
+    trigger_on_change
 FROM alerts
 WHERE exchange = ANY($1::text[])
   AND timeframe = ANY($2::text[])
@@ -584,6 +598,7 @@ func (q *Queries) ListAlertsByExchangeAndTimeframes(ctx context.Context, arg Lis
 			&i.RawPayload,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.TriggerOnChange,
 		); err != nil {
 			return nil, err
 		}
@@ -601,7 +616,8 @@ SELECT
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
-    mixed_timeframe_params, raw_payload, created_at, updated_at
+    mixed_timeframe_params, raw_payload, created_at, updated_at,
+    trigger_on_change
 FROM alerts
 ORDER BY updated_at DESC, name ASC
 LIMIT $1 OFFSET $2
@@ -642,6 +658,7 @@ func (q *Queries) ListAlertsPaginated(ctx context.Context, arg ListAlertsPaginat
 			&i.RawPayload,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.TriggerOnChange,
 		); err != nil {
 			return nil, err
 		}
@@ -660,7 +677,8 @@ SELECT
     conditions, combination_logic, last_triggered, action,
     timeframe, exchange, country, ratio, is_ratio,
     multi_timeframe_params,
-    mixed_timeframe_params, raw_payload, created_at, updated_at
+    mixed_timeframe_params, raw_payload, created_at, updated_at,
+    trigger_on_change
 FROM alerts
 WHERE
   ($1::text = '' OR
@@ -798,6 +816,7 @@ func (q *Queries) SearchAlertsPaginated(ctx context.Context, arg SearchAlertsPag
 			&i.RawPayload,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.TriggerOnChange,
 		); err != nil {
 			return nil, err
 		}
@@ -811,29 +830,29 @@ func (q *Queries) SearchAlertsPaginated(ctx context.Context, arg SearchAlertsPag
 
 const updateAlert = `-- name: UpdateAlert :one
 UPDATE alerts SET
-    name = $2,
-    stock_name = $3,
-    ticker = $4,
-    ticker1 = $5,
-    ticker2 = $6,
-    conditions = $7,
-    combination_logic = $8,
-    action = $9,
-    timeframe = $10,
-    exchange = $11,
-    country = $12,
-    ratio = $13,
-    is_ratio = $14,
-    multi_timeframe_params = $15,
-    mixed_timeframe_params = $16,
-    raw_payload = $17,
+    name = $1,
+    stock_name = $2,
+    ticker = $3,
+    ticker1 = $4,
+    ticker2 = $5,
+    conditions = $6,
+    combination_logic = $7,
+    action = $8,
+    timeframe = $9,
+    exchange = $10,
+    country = $11,
+    ratio = $12,
+    is_ratio = $13,
+    multi_timeframe_params = $14,
+    mixed_timeframe_params = $15,
+    raw_payload = $16,
+    trigger_on_change = COALESCE($17, trigger_on_change),
     updated_at = NOW()
-WHERE alert_id = $1
-RETURNING alert_id, name, stock_name, ticker, ticker1, ticker2, conditions, combination_logic, last_triggered, action, timeframe, exchange, country, ratio, is_ratio, multi_timeframe_params, mixed_timeframe_params, raw_payload, created_at, updated_at
+WHERE alert_id = $18
+RETURNING alert_id, name, stock_name, ticker, ticker1, ticker2, conditions, combination_logic, last_triggered, action, timeframe, exchange, country, ratio, is_ratio, multi_timeframe_params, mixed_timeframe_params, raw_payload, created_at, updated_at, trigger_on_change
 `
 
 type UpdateAlertParams struct {
-	AlertID              pgtype.UUID
 	Name                 string
 	StockName            pgtype.Text
 	Ticker               pgtype.Text
@@ -850,11 +869,15 @@ type UpdateAlertParams struct {
 	MultiTimeframeParams []byte
 	MixedTimeframeParams []byte
 	RawPayload           []byte
+	TriggerOnChange      pgtype.Bool
+	AlertID              pgtype.UUID
 }
 
+// Named parameters (not $N) because trigger_on_change needs sqlc.narg: a NULL
+// (field absent from the request) keeps the stored value, so a client that
+// doesn't send it can't silently switch an alert back to level-triggered.
 func (q *Queries) UpdateAlert(ctx context.Context, arg UpdateAlertParams) (Alert, error) {
 	row := q.db.QueryRow(ctx, updateAlert,
-		arg.AlertID,
 		arg.Name,
 		arg.StockName,
 		arg.Ticker,
@@ -871,6 +894,8 @@ func (q *Queries) UpdateAlert(ctx context.Context, arg UpdateAlertParams) (Alert
 		arg.MultiTimeframeParams,
 		arg.MixedTimeframeParams,
 		arg.RawPayload,
+		arg.TriggerOnChange,
+		arg.AlertID,
 	)
 	var i Alert
 	err := row.Scan(
@@ -894,6 +919,7 @@ func (q *Queries) UpdateAlert(ctx context.Context, arg UpdateAlertParams) (Alert
 		&i.RawPayload,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TriggerOnChange,
 	)
 	return i, err
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -460,6 +459,7 @@ func (s *Server) scanOnePairMixed(
 		}
 	}
 
+	visible := secondaryVisibleCounts(anchorKey, anchorSeries, seriesByTF)
 	var matches []*pricev1.ScanMatch
 	for barIdx := startBar; barIdx < totalBars; barIdx++ {
 		anchorSlice := anchorSeries.data
@@ -467,7 +467,6 @@ func (s *Server) scanOnePairMixed(
 			anchorSlice = anchorSeries.data.Slice(barIdx + 1)
 		}
 
-		anchorTime := anchorSeries.times[barIdx]
 		dataMap := map[string]*indicator.OHLCV{anchorKey: anchorSlice}
 
 		skipBar := false
@@ -475,7 +474,7 @@ func (s *Server) scanOnePairMixed(
 			if tfKey == anchorKey {
 				continue
 			}
-			secondarySlice, ok := sliceSeriesAtOrBefore(series, anchorTime)
+			secondarySlice, ok := sliceVisible(series, visible[tfKey], barIdx)
 			if !ok {
 				skipBar = true
 				break
@@ -793,6 +792,7 @@ func scanOneTickerMixedSeries(
 		}
 	}
 
+	visible := secondaryVisibleCounts(anchorKey, anchorSeries, seriesByTF)
 	var matches []*pricev1.ScanMatch
 	for barIdx := startBar; barIdx < totalBars; barIdx++ {
 		anchorSlice := anchorSeries.data
@@ -800,7 +800,6 @@ func scanOneTickerMixedSeries(
 			anchorSlice = anchorSeries.data.Slice(barIdx + 1)
 		}
 
-		anchorTime := anchorSeries.times[barIdx]
 		dataMap := map[string]*indicator.OHLCV{
 			anchorKey: anchorSlice,
 		}
@@ -810,7 +809,7 @@ func scanOneTickerMixedSeries(
 			if tfKey == anchorKey {
 				continue
 			}
-			secondarySlice, ok := sliceSeriesAtOrBefore(series, anchorTime)
+			secondarySlice, ok := sliceVisible(series, visible[tfKey], barIdx)
 			if !ok {
 				skipBar = true
 				break
@@ -864,14 +863,29 @@ func buildScanMatch(
 	}
 }
 
-func sliceSeriesAtOrBefore(series *scanSeries, cutoff time.Time) (*indicator.OHLCV, bool) {
-	if series == nil || series.data == nil || len(series.times) == 0 {
+// secondaryVisibleCounts precomputes, for each anchor bar, how many bars of
+// every other loaded timeframe had completed as of it (expr.VisibleCounts, the
+// rule cross-timeframe operands align by). A historical hourly anchor bar
+// therefore never sees the daily bar of its own unfinished session, and a daily
+// anchor bar sees that day's whole hourly session.
+func secondaryVisibleCounts(anchorKey string, anchor *scanSeries, seriesByTF map[string]*scanSeries) map[string][]int {
+	out := make(map[string][]int, len(seriesByTF))
+	for tfKey, series := range seriesByTF {
+		if tfKey == anchorKey || series == nil || series.data == nil {
+			continue
+		}
+		out[tfKey] = expr.VisibleCounts(series.data.Dates, anchor.data.Dates)
+	}
+	return out
+}
+
+// sliceVisible returns the first counts[barIdx] bars of series, or false when
+// none had completed yet (the bar is skipped).
+func sliceVisible(series *scanSeries, counts []int, barIdx int) (*indicator.OHLCV, bool) {
+	if series == nil || series.data == nil || barIdx < 0 || barIdx >= len(counts) {
 		return nil, false
 	}
-
-	end := sort.Search(len(series.times), func(i int) bool {
-		return series.times[i].After(cutoff)
-	})
+	end := counts[barIdx]
 	if end == 0 {
 		return nil, false
 	}
@@ -1073,7 +1087,9 @@ func rowsToOHLCVHourly(rows []db.GetHourlyPricesBatchRow) *indicator.OHLCV {
 		ohlcv.Close[i] = row.Close
 		ohlcv.Volume[i] = float64(row.Volume.Int64)
 		if row.Datetime.Valid {
-			ohlcv.Dates[i] = row.Datetime.Time.Format(time.RFC3339)
+			// UTC so cross-timeframe alignment compares like with like
+			// (pgx returns timestamptz in the process's local zone).
+			ohlcv.Dates[i] = row.Datetime.Time.UTC().Format(time.RFC3339)
 		}
 	}
 	return ohlcv

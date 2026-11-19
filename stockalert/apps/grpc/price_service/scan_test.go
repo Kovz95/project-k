@@ -37,33 +37,58 @@ func TestHasMixedTimeframeScan(t *testing.T) {
 	})
 }
 
-func TestSliceSeriesAtOrBefore(t *testing.T) {
-	series := &scanSeries{
-		data: &indicator.OHLCV{
-			Open:   []float64{1, 2, 3},
-			High:   []float64{1, 2, 3},
-			Low:    []float64{1, 2, 3},
-			Close:  []float64{1, 2, 3},
-			Volume: []float64{1, 1, 1},
-			Dates:  []string{"2024-01-01", "2024-01-02", "2024-01-03"},
-		},
-		times: []time.Time{
-			mustDate("2024-01-01"),
-			mustDate("2024-01-02"),
-			mustDate("2024-01-03"),
-		},
-	}
+func datedSeries(dates []string, closes []float64) *scanSeries {
+	n := len(closes)
+	return &scanSeries{data: &indicator.OHLCV{
+		Open:   append([]float64(nil), closes...),
+		High:   append([]float64(nil), closes...),
+		Low:    append([]float64(nil), closes...),
+		Close:  append([]float64(nil), closes...),
+		Volume: repeatedSeries(1, n),
+		Dates:  append([]string(nil), dates...),
+	}}
+}
 
-	sliced, ok := sliceSeriesAtOrBefore(series, mustDate("2024-01-02"))
+func TestSliceVisible(t *testing.T) {
+	daily := datedSeries([]string{"2024-01-01", "2024-01-02", "2024-01-03"}, []float64{1, 2, 3})
+	anchor := datedSeries([]string{"2023-12-31", "2024-01-02"}, []float64{0, 0})
+	visible := secondaryVisibleCounts("anchor", anchor, map[string]*scanSeries{"anchor": anchor, "daily": daily})
+
+	if _, ok := sliceVisible(daily, visible["daily"], 0); ok {
+		t.Fatal("expected no slice before the first secondary bar")
+	}
+	sliced, ok := sliceVisible(daily, visible["daily"], 1)
 	if !ok {
 		t.Fatal("expected slice")
 	}
 	if got := sliced.Len(); got != 2 {
 		t.Fatalf("slice len=%d, want 2", got)
 	}
+}
 
-	if _, ok := sliceSeriesAtOrBefore(series, mustDate("2023-12-31")); ok {
-		t.Fatal("expected no slice before first timestamp")
+// An hourly anchor must not see the daily bar of its own session; a daily
+// anchor sees that day's whole hourly session (docs/MTF_PULLBACK_PLAN.md P2).
+func TestSliceVisibleIntradayVsDaily(t *testing.T) {
+	daily := datedSeries([]string{"2024-01-02", "2024-01-03"}, []float64{1, 2})
+	hourly := datedSeries(
+		[]string{"2024-01-03T14:30:00Z", "2024-01-03T20:30:00Z", "2024-01-04T14:30:00Z"},
+		[]float64{10, 11, 12},
+	)
+
+	byHour := secondaryVisibleCounts("hourly", hourly, map[string]*scanSeries{"daily": daily})
+	for barIdx, want := range []int{1, 1, 2} {
+		got, _ := sliceVisible(daily, byHour["daily"], barIdx)
+		if got.Len() != want {
+			t.Errorf("hourly bar %d sees %d daily bars, want %d", barIdx, got.Len(), want)
+		}
+	}
+
+	byDay := secondaryVisibleCounts("daily", daily, map[string]*scanSeries{"hourly": hourly})
+	if _, ok := sliceVisible(hourly, byDay["hourly"], 0); ok {
+		t.Error("daily 2024-01-02 predates every hourly bar; want the bar skipped")
+	}
+	if got, _ := sliceVisible(hourly, byDay["hourly"], 1); got.Len() != 2 {
+		t.Errorf("daily 2024-01-03 sees %d hourly bars, want 2 (its whole session)", got.Len())
 	}
 }
 
