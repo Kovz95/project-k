@@ -37,9 +37,26 @@ let symbolAlias: (sym: string) => string = (sym) => sym;
 export function setYahooSymbolAlias(fn: (sym: string) => string): void {
   symbolAlias = fn;
 }
-/** The symbol a request really means: 054052 → HSBA-GB, anything else unchanged. */
+// Tickers retired by a corporate action whose listing CONTINUES on Yahoo under a
+// new symbol — the same legal entity, with its whole history moved there. A
+// workbook built before the change (the FactSet upload of 2026-10-20 still lists
+// EQR) keeps the old ticker, and Yahoo answers the old symbol with a one-bar
+// stub; every Yahoo lookup for it is served from the successor instead.
+// Only true continuations belong here. EQR was the surviving entity of the
+// 2026-08-17 AvalonBay merger (renamed Vivmark Residential, VMRK), and Yahoo
+// carries EQR's full history under VMRK. AVB is NOT mapped: its holders got
+// 2.793 VMRK shares, and AVB's own history is gone from Yahoo.
+export const RETIRED_SYMBOL_SUCCESSORS: Readonly<Record<string, string>> = { EQR: "VMRK" };
+function successorOf(sym: string): string {
+  const hit = RETIRED_SYMBOL_SUCCESSORS[sym];
+  if (hit) return hit;
+  const us = sym.match(/^(.+)-US$/); // FactSet-style US listing: EQR-US → VMRK-US
+  return us && RETIRED_SYMBOL_SUCCESSORS[us[1]] ? `${RETIRED_SYMBOL_SUCCESSORS[us[1]]}-US` : sym;
+}
+
+/** The symbol a request really means: 054052 → HSBA-GB, EQR → VMRK, anything else unchanged. */
 export function resolvePriceSymbol(ticker: string): string {
-  return symbolAlias((ticker ?? "").toUpperCase());
+  return successorOf(symbolAlias((ticker ?? "").toUpperCase()));
 }
 
 function cacheFile(ticker: string): string {

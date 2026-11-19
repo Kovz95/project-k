@@ -2458,8 +2458,11 @@ export async function registerRoutes(server: Server, app: Express) {
 
     // A regional listing (HSBA-GB) needs Yahoo's venue suffix, and some countries
     // have two venues. Anything else: dots to dashes (BRK.B = BRK-B on Yahoo).
-    const candidates = (sym: string) =>
-      /-[A-Z]{2}$/.test(resolvePriceSymbol(sym)) ? yahooSymbolCandidates(sym) : [sym.replace(/\./g, "-")];
+    // resolvePriceSymbol also maps a retired ticker to its successor (EQR → VMRK).
+    const candidates = (sym: string) => {
+      const r = resolvePriceSymbol(sym);
+      return /-[A-Z]{2}$/.test(r) ? yahooSymbolCandidates(sym) : [r.replace(/\./g, "-")];
+    };
     const { fetchLiveQuotes } = await import("./liveQuotes");
     const out = await fetchLiveQuotes(symbols, candidates);
 
