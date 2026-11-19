@@ -33,7 +33,7 @@ import { computeResponseAnalogOnBars } from "@/lib/responseAnalog";
 import { walkForwardBreaks, type BreakKind } from "@/lib/keyTechnicals";
 import { macdCrosses, normalizeMacdSrConfig, type MacdSrConfig } from "@/lib/macdSrLevels";
 import { frameOfDates, trendTemplateHistory, type TrendBar } from "@/lib/trendTemplate";
-import { harsiCellSeries, type HarsiCellSeries } from "@/lib/harsiDeciles";
+import { harsiCellSeries, harsiPullbackSeries, pullbackEvents, PULLBACK_RULES, PULLBACK_LABEL, type HarsiCellSeries, type HarsiPullbackSeries, type PullbackVariant } from "@/lib/harsiDeciles";
 import { buildReturnTable, forecastSeries, calendarOnly, SR_DEFAULTS } from "@shared/seasonalRank";
 import { REGIME_METRIC_NAMES } from "@shared/macroRegimes";
 import { getRerateMetric } from "@/lib/valuationRerate";
@@ -126,6 +126,38 @@ function harsiCellSignal(b: SeriesBundle, p: Record<string, number | string>, di
     return inW && d >= dLo && d <= dHi ? 1 : 0;
   });
   return detectCrossings(zone, (v) => v === 1);
+}
+
+// HARSI pullback (docs/harsi-mtf-study-results.md §5): a candle flip that
+// times a dip inside a hot name. Per-name series memoized per bundle + RSI
+// length (presets at 14 = the Charts HARSI candles, and 7 = MTF Deciles).
+// Daily bundles only, like the decile cell.
+const harsiPullbackMemo = new WeakMap<SeriesBundle, Map<number, HarsiPullbackSeries | null>>();
+function bundleHarsiPullback(b: SeriesBundle, rsiLength: number): HarsiPullbackSeries | null {
+  let m = harsiPullbackMemo.get(b);
+  if (!m) { m = new Map(); harsiPullbackMemo.set(b, m); }
+  if (m.has(rsiLength)) return m.get(rsiLength)!;
+  let out: HarsiPullbackSeries | null = null;
+  const n = b.dates.length;
+  if (bundleHasOhlc(b) && n > 60) {
+    const span = (Date.parse(b.dates[n - 1] + "T00:00:00Z") - Date.parse(b.dates[n - 61] + "T00:00:00Z")) / 86400000 / 60;
+    if (Number.isFinite(span) && span < 3) {
+      out = harsiPullbackSeries({ ticker: b.subject, dates: b.dates, closes: b.closes, highs: b.highs!, lows: b.lows! }, rsiLength);
+    }
+  }
+  m.set(rsiLength, out);
+  return out;
+}
+const pullbackRange = (v: PullbackVariant) => { const r = PULLBACK_RULES[v]; return { dLo: r.dLo, dHi: r.dHi, wLo: r.wLo, wHi: r.wHi }; };
+function harsiPullbackSignal(b: SeriesBundle, p: Record<string, number | string>, dir: SignalDirection): number[] {
+  if (dir !== "long") return [];
+  const len = Math.max(2, Math.min(100, Math.round(Number(p.rsiLength) || 14)));
+  const s = bundleHarsiPullback(b, len);
+  if (!s) return [];
+  const variant: PullbackVariant = p.variant === "wred" ? "wred" : "dflip";
+  const base = PULLBACK_RULES[variant];
+  const int = (v: unknown, d: number) => { const x = Number(v); return Number.isFinite(x) ? Math.max(0, Math.min(9, Math.round(x))) : d; };
+  return pullbackEvents(s, s.own, { variant, dLo: int(p.dLo, base.dLo), dHi: int(p.dHi, base.dHi), wLo: int(p.wLo, base.wLo), wHi: int(p.wHi, base.wHi) });
 }
 
 const MACDSR_PRESETS: ParamPreset[] = [
@@ -1076,11 +1108,38 @@ const technicalSignals: CatalogSignal[] = [
       { id: "w1_any", label: "Weekly washed out (W D1, any daily)", params: { mode: "own", side: "long", wLo: 0, wHi: 0, dLo: 0, dHi: 9 } },
       { id: "w1_d13", label: "Weekly washed out, daily washed out (W D1 × D D1–D3)", params: { mode: "own", side: "long", wLo: 0, wHi: 0, dLo: 0, dHi: 2 } },
       { id: "w10_any", label: "Weekly stretched (W D10, any daily)", params: { mode: "own", side: "short", wLo: 9, wHi: 9, dLo: 0, dHi: 9 } },
-      { id: "w10_d13", label: "Weekly stretched, daily dip (W D10 × D D1–D3)", params: { mode: "own", side: "short", wLo: 9, wHi: 9, dLo: 0, dHi: 2 } },
+      // A SHORT bet on the stretched weekly. The 2026-11-19 study found hot-weekly
+      // + cooled-daily names did better than peers, not worse — the long version
+      // is "HARSI pullback" below. Id and side kept so saved alerts don't change.
+      { id: "w10_d13", label: "Weekly stretched, daily dip — short (W D10 × D D1–D3)", params: { mode: "own", side: "short", wLo: 9, wHi: 9, dLo: 0, dHi: 2 } },
       // Fixed bands: decile k = RSI in [10k, 10k+10) → RSI < 20 = 0–1, RSI < 30 = 0–2.
       { id: "fx_w20_d30", label: "Fixed: weekly RSI < 20 × daily RSI < 30", params: { mode: "fixed", side: "long", wLo: 0, wHi: 1, dLo: 0, dHi: 2 } },
     ],
     detect: harsiCellSignal,
+  },
+  {
+    // HARSI pullback (docs/harsi-mtf-study-results.md §5–6): a weekly candle
+    // turning RED while the weekly is in its top fifth (the robust one: +42 bp
+    // / 1M vs peers at RSI 14, +70 at RSI 7, positive since 2021), and a daily
+    // candle turning GREEN out of a cooled daily inside a hot weekly (weaker:
+    // +34 bp, t 1.6 at RSI 14; no edge at RSI 7, so no RSI 7 preset). Numbers
+    // are under THIS app's timing — a week counts from the next trading day.
+    // Candle colour = the Charts HARSI candles (HA candles of the RSI line,
+    // lib/harsi harsiCandleColors). Event signal: fires on the flip bar (the
+    // weekly one on the first day the flipped week is complete). Long only.
+    id: "tech.harsi_pullback",
+    family: "technical",
+    label: "HARSI pullback (flip in a hot name)",
+    mode: "single",
+    directions: ["long"],
+    requires: { ohlc: true },
+    optimizerRoute: "/harsi-optimizer",
+    paramPresets: [
+      { id: "wred14", label: `${PULLBACK_LABEL.wred} (RSI 14)`, params: { variant: "wred", rsiLength: 14, ...pullbackRange("wred") } },
+      { id: "wred7", label: `${PULLBACK_LABEL.wred} (RSI 7)`, params: { variant: "wred", rsiLength: 7, ...pullbackRange("wred") } },
+      { id: "dflip14", label: `${PULLBACK_LABEL.dflip} (RSI 14)`, params: { variant: "dflip", rsiLength: 14, ...pullbackRange("dflip") } },
+    ],
+    detect: harsiPullbackSignal,
   },
   {
     // Seasonal edge (docs/seasonal-rank-plan.md S4): the point-in-time seasonal

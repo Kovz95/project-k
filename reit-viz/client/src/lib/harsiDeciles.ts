@@ -20,7 +20,7 @@
 //   - empirical-Bayes shrinkage of each cell's excess toward the baseline.
 //   - train / test split by date (default 60% of the span): every grid is
 //     computed on all, train and test observations.
-import { harsiCompute } from "@/lib/harsi";
+import { harsiCompute, harsiCandleColors } from "@/lib/harsi";
 import { weeklyBarsFromDaily, projectCompletedWeeks } from "@/lib/completedWeeks";
 
 export const HARSI_DECILE_DEFAULTS = {
@@ -122,6 +122,15 @@ export interface DecileCurrent {
   own: { w: number; d: number } | null;
   fixed: { w: number; d: number } | null;
   xs: { w: number; d: number } | null;
+  /** Charts HARSI candle colours on the last bar at the Charts settings
+   *  (RSI PULLBACK_RSI_LENGTH = 14, not the run's; 1 green / 0 red; weekly =
+   *  last completed week). */
+  dCol?: 0 | 1 | null;
+  wCol?: 0 | 1 | null;
+  /** The most recent pullback setup (PULLBACK_RULES on own-history deciles at
+   *  RSI 14 — the Universal Screener "HARSI pullback" RSI 14 rule) that fired
+   *  within the last PULLBACK_FRESH_BARS bars; barsAgo 0 = last bar. */
+  pullback?: { variant: PullbackVariant; barsAgo: number } | null;
 }
 
 export interface DecileResult {
@@ -422,6 +431,96 @@ export function harsiCellSeries(
   };
 }
 
+// ── HARSI candle colour + pullback setups (docs/harsi-mtf-study-results.md §5) ──
+
+/** The Charts HARSI settings for an RSI length (indicatorRegistry
+ *  harsiOptsFromParams with its defaults: candle length = RSI length). */
+export const chartsHarsiOpts = (rsiLength: number): typeof HARSI_DECILE_DEFAULTS =>
+  ({ ...HARSI_DECILE_DEFAULTS, rsiLength, candleLength: rsiLength });
+
+export interface HarsiCandleSeries {
+  /** Charts candle colour per day (1 green / 0 red / null): the daily candle,
+   *  and the last COMPLETED week's candle (each day of a week sees the
+   *  previous week, as projectCompletedWeeks — no lookahead). */
+  dCol: (0 | 1 | null)[];
+  wCol: (0 | 1 | null)[];
+  /** +1 green / −1 red flip, else 0: daily on the bar the candle flips;
+   *  weekly on the FIRST day the flipped week is visible (the next week's
+   *  first bar). */
+  dFlip: Int8Array;
+  wFlip: Int8Array;
+}
+
+/** Daily + weekly HARSI candle colours and flips for one name. `dRaw` = the
+ *  daily HARSI RSI if already computed (raw or centred — colour is scale-free). */
+export function harsiCandleSeries(inp: DecileTickerInput, opts: typeof HARSI_DECILE_DEFAULTS, dRaw?: (number | null)[]): HarsiCandleSeries {
+  const n = inp.closes.length;
+  const dCol = harsiCandleColors(dRaw ?? harsiCompute(inp.closes, inp.highs, inp.lows, opts).rsi ?? []);
+  const wk = weeklyBarsFromDaily(inp.dates, inp.closes, inp.highs, inp.lows);
+  const wColBars = harsiCandleColors(harsiCompute(wk.closes, wk.highs, wk.lows, opts).rsi ?? []);
+  const wCol = projectCompletedWeeks(wColBars, wk) as (0 | 1 | null)[];
+  const dFlip = new Int8Array(n), wFlip = new Int8Array(n);
+  for (let i = 1; i < n; i++) {
+    const a = dCol[i - 1], b = dCol[i];
+    if (a === 0 && b === 1) dFlip[i] = 1; else if (a === 1 && b === 0) dFlip[i] = -1;
+  }
+  for (let i = 0; i < n; i++) {
+    // Week visible on day i (the completed one); a flip shows on its first day.
+    const k = wk.oneBarPerWeek ? i : wk.weekOfBar[i] - 1;
+    const firstDay = wk.oneBarPerWeek || i === 0 || wk.weekOfBar[i - 1] !== wk.weekOfBar[i];
+    if (!firstDay || k < 1) continue;
+    const a = wColBars[k - 1], b = wColBars[k];
+    if (a === 0 && b === 1) wFlip[i] = 1; else if (a === 1 && b === 0) wFlip[i] = -1;
+  }
+  return { dCol, wCol, dFlip, wFlip };
+}
+
+/** The two pullback setups from the 2026-11-19 study (long, vs peers;
+ *  docs/harsi-mtf-study-results.md §5–6, numbers under this app's timing):
+ *  - wred:  weekly candle turns RED while the weekly HARSI RSI is in its top
+ *    fifth (own-history decile D9–D10) — a pause in a hot name. Robust:
+ *    +42 bp / 1M at RSI 14, +70 at RSI 7, positive since 2021.
+ *  - dflip: daily candle turns GREEN while the daily is cooled (D1–D4) and
+ *    the weekly is hot (D7–D10). Weaker: +34 bp (t 1.6) at RSI 14, none at 7.
+ *  Deciles are 0-based (0 = D1). */
+export type PullbackVariant = "dflip" | "wred";
+export interface PullbackRule { variant: PullbackVariant; dLo: number; dHi: number; wLo: number; wHi: number }
+export const PULLBACK_RULES: Record<PullbackVariant, PullbackRule> = {
+  dflip: { variant: "dflip", dLo: 0, dHi: 3, wLo: 6, wHi: 9 },
+  wred: { variant: "wred", dLo: 0, dHi: 9, wLo: 8, wHi: 9 },
+};
+export const PULLBACK_LABEL: Record<PullbackVariant, string> = {
+  dflip: "Daily green flip · daily cooled D1–D4 · weekly hot D7–D10",
+  wred: "Weekly red flip · weekly top fifth D9–D10",
+};
+
+/** Bar indices where a pullback setup fires (flip bar, deciles read on that bar). */
+export function pullbackEvents(c: HarsiCandleSeries, own: { w: (number | null)[]; d: (number | null)[] }, rule: PullbackRule): number[] {
+  const out: number[] = [];
+  const inR = (v: number | null | undefined, lo: number, hi: number) => v != null && v >= lo && v <= hi;
+  if (rule.variant === "wred") {
+    for (let i = 0; i < c.wFlip.length; i++) if (c.wFlip[i] === -1 && inR(own.w[i], rule.wLo, rule.wHi)) out.push(i);
+  } else {
+    for (let i = 0; i < c.dFlip.length; i++) if (c.dFlip[i] === 1 && inR(own.d[i], rule.dLo, rule.dHi) && inR(own.w[i], rule.wLo, rule.wHi)) out.push(i);
+  }
+  return out;
+}
+
+export interface HarsiPullbackSeries extends HarsiCellSeries, HarsiCandleSeries {}
+
+/** One name's deciles + candles at the Charts HARSI settings for `rsiLength`
+ *  — the Universal Screener "HARSI pullback" signal's per-name series. */
+export function harsiPullbackSeries(inp: DecileTickerInput, rsiLength = 14, minHistory = 252): HarsiPullbackSeries {
+  const opts = chartsHarsiOpts(rsiLength);
+  const cells = harsiCellSeries(inp, { harsi: opts, minHistory, weeklyMode: "completed" });
+  return { ...cells, ...harsiCandleSeries(inp, opts, cells.dRsi) };
+}
+
+/** How many bars back the Today table still shows a pullback setup as live. */
+export const PULLBACK_FRESH_BARS = 5;
+/** RSI length of the Today table's candles + pullback setups (the Charts HARSI default). */
+export const PULLBACK_RSI_LENGTH = 14;
+
 /** Default test start: 60% of the calendar span of the observation dates. */
 function autoTestStart(inputs: DecileTickerInput[], start: string, end: string): string {
   let lo = "9999", hi = "";
@@ -489,8 +588,14 @@ export function runHarsiDeciles(inputs: DecileTickerInput[], params: DecileParam
     if (n < 60 || inp.dates.length !== n) return null;
     const r = harsiDailyWeekly(inp, opts, wantLive ? "live" : "completed");
     if (wantLive && r.weeklyMode !== "live") usedMode = "completed";
+    // Candles + pullback setups at the CHARTS HARSI settings (RSI 14), whatever the
+    // run's RSI: the colours then match the Charts candles, and the daily-flip setup
+    // has no edge at RSI 7 (docs/harsi-mtf-study-results.md §6).
+    const pb = harsiPullbackSeries(inp, PULLBACK_RSI_LENGTH, minHistory);
     return {
       d: r.d, w: r.w,
+      candles: pb as HarsiCandleSeries,
+      pbOwn: pb.own,
       dec: {
         own: { w: ownHistoryDeciles(r.w, minHistory), d: ownHistoryDeciles(r.d, minHistory) },
         fixed: { w: r.w.map(fixedDecile), d: r.d.map(fixedDecile) },
@@ -558,7 +663,18 @@ export function runHarsiDeciles(inputs: DecileTickerInput[], params: DecileParam
       const a = p.dec[mode].w[last], b = p.dec[mode].d[last];
       return a == null || b == null ? null : { w: a, d: b };
     };
-    current.push({ ticker: inp.ticker, date: inp.dates[last], wRsi: p.w[last], dRsi: p.d[last], own: pair("own"), fixed: pair("fixed"), xs: pair("xs") });
+    // Latest pullback setup still fresh on the last bar — the Universal
+    // Screener's RSI 14 rule exactly (completed weeks, own-history deciles).
+    let pullback: DecileCurrent["pullback"] = null;
+    for (const v of ["dflip", "wred"] as PullbackVariant[]) {
+      const ev = pullbackEvents(p.candles, p.pbOwn, PULLBACK_RULES[v]);
+      const at = ev.length ? ev[ev.length - 1] : -1;
+      if (at >= 0 && last - at <= PULLBACK_FRESH_BARS && (!pullback || last - at < pullback.barsAgo)) pullback = { variant: v, barsAgo: last - at };
+    }
+    current.push({
+      ticker: inp.ticker, date: inp.dates[last], wRsi: p.w[last], dRsi: p.d[last], own: pair("own"), fixed: pair("fixed"), xs: pair("xs"),
+      dCol: p.candles.dCol[last], wCol: p.candles.wCol[last], pullback,
+    });
   });
 
   const grid = (mode: DecileMode, split: DecileSplit, entriesOnly: boolean): DecileGrid => {

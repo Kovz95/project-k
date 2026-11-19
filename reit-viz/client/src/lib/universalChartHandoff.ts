@@ -87,9 +87,22 @@ export function universalChartConfig(signalId: string, presetId: string, subject
       return { indicators: [{ kind: "builtin", key: "bollinger", params: { period: num(p.period, 20), mult: num(p.mult, 2) } }] };
     case "tech.macd_cross":
       return { indicators: [{ kind: "builtin", key: "macd", params: { fast: num(p.fast, 12), slow: num(p.slow, 26), signal: num(p.signal, 9) } }] };
-    // HARSI has no chart renderer (see chartIndicatorHandoff) — price pane + entry markers.
+    // HARSI decile cell: the weekly × daily decile pane (RSI 7, the cell's settings).
     case "tech.harsi_mtf_cell":
-      return { indicators: [] };
+      return { indicators: [{ kind: "registry", id: "harsimtf", params: { mode: p.mode === "fixed" ? 1 : 0, weeklyMode: 0, minHistory: 252, rsiLines: 0, rsiLength: 7 } }] };
+    // HARSI pullback: the daily and weekly HARSI candles the flip is read on,
+    // plus the decile pane at the preset's RSI length.
+    case "tech.harsi_pullback": {
+      const len = num(p.rsiLength, 14);
+      const harsi = { rsiLength: len, candleSmoothing: 1, rsiSmoothed: 1, stochLength: 14, smoothK: 3, smoothD: 3, stochFit: 80, ob: 20 };
+      return {
+        indicators: [
+          { kind: "registry", id: "harsi", params: harsi },
+          { kind: "registry", id: "harsi", params: harsi, freq: "weekly" },
+          { kind: "registry", id: "harsimtf", params: { mode: 0, weeklyMode: 0, minHistory: 252, rsiLines: 0, rsiLength: len } },
+        ],
+      };
+    }
     // Seasonal edge: price + entry markers; the score itself is the "Seasonal edge <H>" metric.
     case "tech.seasonal_edge":
       return { indicators: [] };

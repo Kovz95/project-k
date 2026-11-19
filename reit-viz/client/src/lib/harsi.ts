@@ -337,3 +337,32 @@ export function harsiCompute(
     stochD: stochDArr,
   };
 }
+
+/**
+ * Colour of the Charts HARSI candles (lib/indicatorRegistry haCandlesOfLine):
+ * Heikin-Ashi candles of the HARSI RSI line itself — open = previous value,
+ * close = value, HA-smoothed — NOT the price Heikin-Ashi colour that
+ * harsiCompute's haClose / haOpen (and the optimizer's "HA flip") describe.
+ * Returns per bar 1 = green (HA close > HA open), 0 = red, null = no candle
+ * (warm-up / gaps; the first value only seeds the next candle). A tie keeps
+ * the previous colour. Input: harsiCompute(...).rsi (centred) or raw RSI —
+ * the colour is scale-free.
+ * docs/harsi-mtf-study-results.md.
+ */
+export function harsiCandleColors(rsi: (number | null)[]): (0 | 1 | null)[] {
+  const out: (0 | 1 | null)[] = new Array(rsi.length).fill(null);
+  let pO = NaN, pC = NaN, prevV = NaN, prevCol: 0 | 1 | null = null;
+  for (let i = 0; i < rsi.length; i++) {
+    const v = rsi[i];
+    if (v === null || !Number.isFinite(v)) continue;
+    if (!Number.isFinite(prevV)) { prevV = v; continue; }
+    const o = prevV, c = v;
+    const haC = (o + Math.max(o, c) + Math.min(o, c) + c) / 4;
+    const haO = Number.isFinite(pO) ? (pO + pC) / 2 : (o + c) / 2;
+    const col: 0 | 1 | null = haC > haO ? 1 : haC < haO ? 0 : prevCol;
+    out[i] = col;
+    prevCol = col;
+    pO = haO; pC = haC; prevV = v;
+  }
+  return out;
+}

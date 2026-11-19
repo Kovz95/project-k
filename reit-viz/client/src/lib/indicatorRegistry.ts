@@ -2327,6 +2327,8 @@ const HARSI_MTF: IndicatorDef = {
       { value: 0, label: "Completed week" }, { value: 1, label: "Live week" },
     ] },
     { key: "minHistory", label: "Min history (bars)", default: 252, min: 20, max: 2520 },
+    // 7 = the MTF Deciles study default; 14 = the Charts HARSI candles' default.
+    { key: "rsiLength", label: "HARSI RSI length", default: 7, min: 2, max: 100 },
     { key: "rsiLines", label: "Raw RSI lines", default: 0, min: 0, max: 1, options: [
       { value: 0, label: "Off" }, { value: 1, label: "On" },
     ] },
@@ -2348,7 +2350,12 @@ const HARSI_MTF: IndicatorDef = {
         highs: bars.map((b) => b.high),
         lows: bars.map((b) => b.low),
       },
-      { minHistory: Math.max(1, Math.round(p.minHistory || 252)), weeklyMode: p.weeklyMode === 1 ? "live" : "completed" },
+      {
+        minHistory: Math.max(1, Math.round(p.minHistory || 252)), weeklyMode: p.weeklyMode === 1 ? "live" : "completed",
+        // RSI length only: the candle length is a no-op without candle smoothing,
+        // so the default 7 reproduces the pre-param output exactly.
+        harsi: { rsiLength: Math.max(2, Math.round(p.rsiLength || 7)) },
+      },
     );
     const dec = p.mode === 1 ? ser.fixed : ser.own;
     const modeTag = p.mode === 1 ? "fixed" : "own";
