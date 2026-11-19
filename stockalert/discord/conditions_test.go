@@ -174,8 +174,8 @@ func TestFormatAlertEmbed_NameAndGroups(t *testing.T) {
 	}
 }
 
-// Alerts created since Buy/Sell left the UI have an empty action. Discord rejects a
-// field with an empty value, so the embed must not carry one.
+// Every alert's action has been empty since migration 006 dropped Buy/Sell; the
+// embed leaves out fields with no value rather than showing a blank "Action".
 func TestFormatAlertEmbed_NoEmptyFields(t *testing.T) {
 	e := FormatAlertEmbed(AlertInfo{Ticker: "AAPL", Timeframe: "daily", Conditions: []string{"rsi(14)[-1] < 30"}})
 	for _, f := range e.Fields {

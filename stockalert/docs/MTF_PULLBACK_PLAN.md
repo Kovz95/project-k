@@ -2,9 +2,9 @@
 
 _Drafted 2026-11-19 on branch `feat/mtf-pullback-alerts` (from `main` 339793a).
 Status: **P1 (alert-once trigger mode), P2 (hourly↔daily alignment), P3 (pullback preset
-UI) and P4 (Discord name, grouping, `multi_timeframe` channel keyword) done 2026-11-19.**
-All 12 `go.work` modules build and test; UI tsc/lint/build clean; migration and UpdateAlert
-semantics verified against the local Postgres in a rolled-back transaction. P5 not started._
+UI) and P4 (Discord name, grouping, `multi_timeframe` channel keyword) done 2026-11-19; P5
+verification done the same day (see P5). Not merged: rollout (merge to `main` = deploy) and a
+real test webhook are waiting on the user._
 
 ## 0. Ask (user's words)
 
@@ -169,11 +169,11 @@ Hourly variant: alert timeframe hourly, `_weekly` → `_daily`.
   matches any `_<tf>` operand or tagged mixed-group condition. Accepted (case-insensitive,
   stored lower-case) by `apps/grpc/discord_service` `validateCondition`; the
   `/discord/custom` form has an "Any multi-timeframe alert" option.
-- Found on the way: migration 006 (2026-08-06, 6f19582) set every alert's `action` to `''`
-  (all 29k local rows), but the embed always added an "Action" field. Discord requires
-  non-empty field values, so triggered-alert embeds may have been rejected since then. Not
-  confirmed against Discord or the prod worker logs; empty Action/Timeframe fields are now
-  omitted. Truncation is now by character, not byte.
+- Found on the way: migration 006 (2026-08-06, 6f19582) set every alert's `action` to `''`,
+  but the embed always added an "Action" field, so it showed a blank one. I suspected Discord
+  would reject the empty value, but the user confirmed (2026-11-19) that alerts kept arriving
+  after August, so it doesn't. Empty Action/Timeframe fields are now left out anyway (tidy-up,
+  not a fix). Truncation is now by character, not byte.
 - `AlertService.EvaluateExchange` (manual eval path) also passes the name.
 - Tests: `discord/conditions_test.go` (keyword detection, grouping, role headers, name
   rules, no empty fields, rune-safe truncation), `custom_test.go`
@@ -182,14 +182,40 @@ Hourly variant: alert timeframe hourly, `_weekly` → `_daily`.
   `discord_service` `TestValidateConditionKeywords`.
 - Later: live values in the embed ("RSI 38.2, 2.1% above the 20-week EMA").
 
-### P5: Verify and roll out
+### P5: Verify and roll out. VERIFIED (rollout pending)
 
-- `go build ./... && go test ./...` per `go.work` module; `corepack pnpm lint && corepack pnpm build`
-  in `apps/ui/web`.
-- Local stack: create pullback alerts on a few tickers, `RunExchangeJob` (daily) from `/scheduler`,
-  check the audit rows and a test webhook.
-- Merge to `main` only when ready: **push to `main` auto-deploys to Vultr.** Migration 010 applies
-  itself at service startup.
+- Static gate (what deploy.yml runs): all 12 `go.work` modules `go build ./... && go test ./...`;
+  `corepack pnpm lint` (0 errors, the 19 existing warnings) and `corepack pnpm build` in
+  `apps/ui/web`.
+- **Not the local docker stack, on purpose.** Its containers are from August and already broken
+  by migration 007 (`column "adjustment_method" does not exist` on every alert query), and it runs
+  with `DISCORD_SEND_ENABLED=true` against 65 real webhook URLs, so rebuilding it would have posted
+  local alerts to real channels. Instead the branch `alert_service` and `price_service` ran from
+  source on the host (`DISCORD_SEND_ENABLED=false`) against the local Postgres, plus a throwaway
+  harness that runs `alert.Checker` over a given list of alert IDs and prints the embeds.
+- Migration 010 applied itself at `alert_service` startup (`applied migrations
+  ["010_add_alert_trigger_on_change.sql"]`). `main`'s generated alert queries list columns
+  explicitly (no `SELECT *` on `alerts`), so containers still on old code survive the new column
+  during the rollout.
+- **Weekly→Daily (local data ends 2026-06-18/19):** RunScan with the preset at `[-1]` and at
+  `[-2]` classified NYSE into new / continuing / ended setups (long 10/3/6, short 6/2/2). 10 alerts
+  were created through `CreateAlert` (alert-once on, plus one alert-once-off control) and run
+  through the checker: **10/10 as expected**. New setups fired, continuing ones stayed quiet
+  (audit `trigger_reason = conditions_still_met`), the control fired, the ended one stayed quiet.
+  Every fired alert resolved to a `multi_timeframe` channel. A second run on the same data sent
+  nothing (6 skipped as already triggered today). Audit rows were written for all 10.
+- **Daily→Hourly:** the scanner can't serve as the reference here, because its 90-day hourly
+  lookback from today excludes the stale local hourly data. The reference was recomputed instead
+  in Python from raw rows (TA-Lib-seeded EMA/RSI, 21:00 UTC rollover). 10 alerts: **10/10 as
+  expected**, including PAG, whose long setup holds on the latest bar only without look-ahead into
+  that day's daily bar (the old rule would have kept it quiet). This confirms P2 in the live
+  checker path.
+- Embeds as built by the checker run: title "Company — TICKER", bold name, **Trend (Weekly)** /
+  **Pullback (Daily)** (or Daily/Hourly) groups, fields Timeframe + Exchange, no empty fields.
+- Test rows (20 alerts, 30 audits) deleted afterwards; the host processes were stopped.
+- **Left to do:** one real test webhook send (outward-facing, needs the user's pick of channel);
+  merge to `main` when the user means to deploy. After deploy: create a `multi_timeframe` custom
+  channel on `/discord/custom`, then the pullback alerts.
 
 ## 5. Known edges
 

@@ -91,9 +91,9 @@ func FormatAlertEmbed(info AlertInfo) Embed {
 		Timestamp: now.Format(time.RFC3339),
 	}
 
-	// Discord requires every field value to be non-empty, and every alert's action
-	// has been '' since migration 006 dropped Buy/Sell, so only add fields that
-	// have a value.
+	// Every alert's action has been '' since migration 006 dropped Buy/Sell, so a
+	// blank "Action" field would add nothing; only add fields that have a value.
+	// (Discord does accept an empty field value: alerts kept arriving after 006.)
 	if info.Action != "" {
 		embed.Fields = append(embed.Fields, EmbedField{
 			Name: "Action", Value: info.Action, Inline: true,
