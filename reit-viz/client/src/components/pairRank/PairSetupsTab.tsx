@@ -10,7 +10,8 @@ import { ScrollTable, STICKY_HEAD, HEAD_CELL } from "@/components/ScrollTable";
 import { navigateToPairs } from "@/lib/navigateToPairs";
 import { useQuery } from "@tanstack/react-query";
 import { loadBars, type BarRow } from "@/lib/yahooBars";
-import { PairMaStrip } from "@/components/pairs/PairMaStrip";
+import { PairMaStrip, PAIR_SIDE_CLS } from "@/components/pairs/PairMaStrip";
+import { pairSideOf } from "@/lib/pairMaState";
 import { MA_TYPES, type MaType } from "@/lib/maEngine";
 import { SETUPS_DEFAULTS, SETUPS_HORIZON_LABEL, type SetupsCfg } from "@/lib/pairSetups";
 import { SETUPS_SPLIT_DATE, type SetupsRunResult, type HorizonResult, type PairCall, type ValStat, type PeriodVal } from "@/lib/pairSetupsRun";
@@ -242,7 +243,9 @@ function RankView({ result, H }: { result: SetupsRunResult; H: HorizonResult }) 
 
 // ── Pair calls ─────────────────────────────────────────────────────────────
 
-type PairKey = "pair" | "edge" | "z";
+type PairKey = "pair" | "edge" | "z" | "side";
+/** Sort order of the Side column: both above → split with the long leg above → split with the short leg above → both below. */
+const SIDE_RANK = { bothAbove: 3, splitLong: 2, splitShort: 1, bothBelow: 0 } as const;
 const ROW_CAP = 400;
 function PairsView({ result, H, zMin }: { result: SetupsRunResult; H: HorizonResult; zMin: number }) {
   const [q, setQ] = useState("");
@@ -255,8 +258,15 @@ function PairsView({ result, H, zMin }: { result: SetupsRunResult; H: HorizonRes
     return H.calls
       // orient each call toward its long leg
       .map((c) => (c.z >= 0 ? { c, long: c.i, short: c.j, edge: c.edgeBp, z: c.z } : { c, long: c.j, short: c.i, edge: -c.edgeBp, z: -c.z }))
-      .filter((r) => (!callsOnly || r.z >= zMin) && (!needle || result.legs[r.long].includes(needle) || result.legs[r.short].includes(needle)));
-  }, [H, q, callsOnly, zMin, result.legs]);
+      .filter((r) => (!callsOnly || r.z >= zMin) && (!needle || result.legs[r.long].includes(needle) || result.legs[r.short].includes(needle)))
+      .map((r) => {
+        // which side of the daily MA the two legs are on at asOf (same numbers as the detail's strip)
+        const dL = result.legDist?.[r.long], dS = result.legDist?.[r.short];
+        const sd = pairSideOf(dL, dS);
+        const sideKey = sd === "split" ? ((dL as number) > 0 ? "splitLong" : "splitShort") : sd;
+        return { ...r, dL, dS, sd, sideKey, side: sideKey ? SIDE_RANK[sideKey] : null };
+      });
+  }, [H, q, callsOnly, zMin, result.legs, result.legDist]);
   const sorted = useMemo(() => [...rows].sort((a, b) => (sort.key === "pair" ? sort.cmp(`${result.legs[a.long]}/${result.legs[a.short]}`, `${result.legs[b.long]}/${result.legs[b.short]}`) : sort.cmp(a[sort.key], b[sort.key]))), [rows, sort.key, sort.asc, result.legs]);
   const label = (k: number) => result.features[k]?.label ?? `#${k}`;
   return (
@@ -272,6 +282,7 @@ function PairsView({ result, H, zMin }: { result: SetupsRunResult; H: HorizonRes
             <th className={`${HEAD_CELL} px-2 py-1 text-left`}><Hinted id="prk-setups-col-pair" span><button className="inline-flex items-center gap-0.5 text-muted-foreground hover:text-foreground" onClick={() => sort.click("pair")} data-testid="prk-setups-pairs-sort-pair">Long / Short {sort.icon("pair")}</button></Hinted></th>
             <th className={`${HEAD_CELL} px-2 py-1 text-right`}><Hinted id="prk-setups-col-pedge" span><button className="inline-flex items-center gap-0.5 text-muted-foreground hover:text-foreground" onClick={() => sort.click("edge")} data-testid="prk-setups-pairs-sort-edge">Expected {SETUPS_HORIZON_LABEL[H.h]} (bp) {sort.icon("edge")}</button></Hinted></th>
             <th className={`${HEAD_CELL} px-2 py-1 text-right`}><Hinted id="prk-setups-col-z" span><button className="inline-flex items-center gap-0.5 text-muted-foreground hover:text-foreground" onClick={() => sort.click("z")} data-testid="prk-setups-pairs-sort-z">z {sort.icon("z")}</button></Hinted></th>
+            <th className={`${HEAD_CELL} px-2 py-1 text-left`}><Hinted id="prk-setups-col-side" span><button className="inline-flex items-center gap-0.5 text-muted-foreground hover:text-foreground" onClick={() => sort.click("side")} data-testid="prk-setups-pairs-sort-side">Side vs {result.cfg.maDaily.type} {result.cfg.maDaily.len} {sort.icon("side")}</button></Hinted></th>
             <th className={`${HEAD_CELL} px-2 py-1 text-left`}><Hinted id="prk-setups-col-why" span><span className="text-muted-foreground">Main reasons (bp toward the long leg)</span></Hinted></th>
           </tr></thead>
           <tbody>
@@ -280,6 +291,10 @@ function PairsView({ result, H, zMin }: { result: SetupsRunResult; H: HorizonRes
                 <td className="px-2 py-1 font-mono"><span className="text-emerald-400 font-semibold">{result.legs[r.long]}</span> / <span className="text-red-400">{result.legs[r.short]}</span>{r.z < zMin && <span className="text-muted-foreground"> (no call)</span>}</td>
                 <td className="px-2 py-1 text-right font-mono">{fmtBp(r.edge, 1)}</td>
                 <td className="px-2 py-1 text-right font-mono">{r.z.toFixed(2)}</td>
+                <td className="px-2 py-1 whitespace-nowrap" data-testid={`prk-setups-side-${result.legs[r.long]}-${result.legs[r.short]}`} data-side={r.sd ?? ""}
+                  title={r.sd ? `${result.legs[r.long]} ${fmtDist(r.dL)}${fmtPctile(result.legPct?.[r.long])} · ${result.legs[r.short]} ${fmtDist(r.dS)}${fmtPctile(result.legPct?.[r.short])} vs their ${result.cfg.maDaily.type} ${result.cfg.maDaily.len}-day MA, ${result.asOf}` : "No MA reading for a leg"}>
+                  {r.sd ? <span className={`px-1.5 py-px rounded border text-[10px] font-medium ${PAIR_SIDE_CLS[r.sd]}`}>{r.sideKey === "bothAbove" ? "Both above" : r.sideKey === "bothBelow" ? "Both below" : `Split: ${result.legs[r.sideKey === "splitLong" ? r.long : r.short]} above`}</span> : <span className="text-muted-foreground">—</span>}
+                </td>
                 <td className="px-2 py-1 text-muted-foreground truncate max-w-[520px]">{r.c.top.map(([k, bp]) => `${label(k)} ${fmtBp(r.c.z >= 0 ? bp : -bp, 1)}`).join(" · ")}</td>
               </tr>
             ))}
@@ -304,6 +319,10 @@ function adjSeries(row: BarRow | undefined, asOf: string): { time: string; value
   }
   return out;
 }
+
+const fmtDist = (d: number | undefined) => (d == null || !Number.isFinite(d) ? "n/a" : `${d >= 0 ? "+" : "−"}${Math.abs(d).toFixed(1)}%`);
+const ordinal = (n: number) => { const v = n % 100; return `${n}${v >= 11 && v <= 13 ? "th" : n % 10 === 1 ? "st" : n % 10 === 2 ? "nd" : n % 10 === 3 ? "rd" : "th"}`; };
+const fmtPctile = (p: number | undefined) => (p == null || !Number.isFinite(p) ? "" : ` (${ordinal(Math.min(100, Math.max(0, Math.round(p * 100))))} pct)`);
 
 function PairDetail({ result, H, c, onClose }: { result: SetupsRunResult; H: HorizonResult; c: PairCall; onClose: () => void }) {
   const flip = c.z < 0;

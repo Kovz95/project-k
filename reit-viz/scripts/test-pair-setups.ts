@@ -180,6 +180,20 @@ const pairIdx = (a: number, b: number) => (a < b ? a * T - (a * (a + 1)) / 2 + (
   const m1 = h1.model!;
   check("per-criterion before/after weights cover the model's dates", m1.pre.nDates + m1.post.nDates === m1.nDates && m1.pre.mean.length === m1.mean.length,
     `${m1.pre.nDates} + ${m1.post.nDates} = ${m1.nDates} month-ends`);
+  // Pair-calls Side column: each leg's distance + percentile at asOf = lib/pairMaState (the legs-vs-MA strip)
+  {
+    const { pairMaState } = await import("../client/src/lib/pairMaState");
+    let worst = 0, nn = 0, atAsOf = 0;
+    full.legs.forEach((t, k) => {
+      const r = raw[t]; if (r.dates[r.dates.length - 1] < full.asOf || !r.dates.includes(full.asOf)) return; atAsOf++;
+      const ser = r.dates.map((d: string, i: number) => ({ time: d, value: r.a[i], raw: r.c[i] })).filter((p: any) => p.time <= full.asOf && p.value > 0 && p.raw > 0);
+      const st = pairMaState(ser, ser);
+      if (!st.a || !Number.isFinite(full.legDist[k])) return;
+      worst = Math.max(worst, Math.abs(st.a.dist - full.legDist[k]), Number.isFinite(st.a.pct) || Number.isFinite(full.legPct[k]) ? Math.abs(st.a.pct - full.legPct[k]) : 0);
+      nn++;
+    });
+    check("Side column inputs (leg distance + percentile at asOf) = lib/pairMaState, every leg with a bar that day", nn === atAsOf && nn > 50 && worst < 1e-9, `${nn}/${atAsOf} legs, worst |Δ| ${worst.toExponential(1)}`);
+  }
 
   const D = "2022-06-30";
   const enough = tickers.filter((t) => raw[t].dates.filter((d: string) => d <= D).length > SETUPS_DEFAULTS.pctBurnIn + 60);
@@ -198,6 +212,8 @@ const pairIdx = (a: number, b: number) => (a < b ? a * T - (a * (a + 1)) / 2 + (
   }
   check(`no look-ahead: asOf ${D} on full data = data cut at ${D} (all horizons)`, diff === 0 && same > 1000 && A.asOf === B.asOf,
     `${same} identical calls, ${diff} different${firstDiff ? ` (first ${firstDiff})` : ""}; asOf ${A.asOf}/${B.asOf}`);
+  const sameSide = A.legDist.every((v, k) => (Number.isNaN(v) && Number.isNaN(B.legDist[k])) || v === B.legDist[k]) && A.legPct.every((v, k) => (Number.isNaN(v) && Number.isNaN(B.legPct[k])) || v === B.legPct[k]);
+  check(`no look-ahead in the Side column: leg distances / percentiles at asOf ${D} = data cut there`, sameSide && A.legs.join() === B.legs.join(), `${A.legs.length} legs`);
 }
 
 console.log(fails ? `\n${fails} FAILED` : "\nALL OK");

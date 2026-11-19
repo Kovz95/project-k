@@ -61,6 +61,12 @@ export interface PairMaState {
   n: number;
 }
 
+/** Which side of their MA two legs are on, from their % distances (null = unknown / exactly on it). */
+export function pairSideOf(dA: number | null | undefined, dB: number | null | undefined): PairSide | null {
+  if (dA == null || dB == null || !Number.isFinite(dA) || !Number.isFinite(dB) || dA === 0 || dB === 0) return null;
+  return dA > 0 && dB > 0 ? "bothAbove" : dA < 0 && dB < 0 ? "bothBelow" : "split";
+}
+
 const quintile = (p: number) => (Number.isFinite(p) ? Math.min(4, Math.floor(p * 5)) + 1 : 0);
 
 /** Distance-from-MA series (%) and its own-history percentile for one positive series. */
@@ -111,8 +117,7 @@ export function pairMaState(a0: Pt[] | null | undefined, b0: Pt[] | null | undef
   const sa = stateAt(a.map((p) => p.value), a.map((p) => p.time), cfg, at);
   const sb = stateAt(b.map((p) => p.value), b.map((p) => p.time), cfg, at);
   const sr = stateAt(rv, rt, cfg, at);
-  let side: PairSide | null = null;
-  if (sa && sb && sa.dist !== 0 && sb.dist !== 0) side = sa.dist > 0 && sb.dist > 0 ? "bothAbove" : sa.dist < 0 && sb.dist < 0 ? "bothBelow" : "split";
+  const side = sa && sb ? pairSideOf(sa.dist, sb.dist) : null;
   // 14-completed-week change of the ratio, as the study / Setups engine read it on any day
   const wk = weeklyBarsFromDaily(rt, rv, rv, rv);
   const roc = wk.closes.map((c, k) => (k >= PAIR_MA_ROC_WEEKS && wk.closes[k - PAIR_MA_ROC_WEEKS] > 0 ? (c / wk.closes[k - PAIR_MA_ROC_WEEKS] - 1) * 100 : null));

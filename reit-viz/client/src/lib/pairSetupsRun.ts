@@ -91,6 +91,10 @@ export interface SetupsRunResult {
   dropped: string[];
   cfg: SetupsCfg;
   zMin: number;
+  /** Each leg's % distance from the daily MA at asOf (NaN = no MA / no bar) — the side of a pair call. */
+  legDist: number[];
+  /** Own-history percentile (0..1) of that distance at asOf (NaN until the burn-in is met). */
+  legPct: number[];
   features: Array<{ id: string; label: string }>;
   horizons: HorizonResult[];
   marketUsed: boolean;
@@ -346,6 +350,7 @@ export function runPairSetups(input: SetupsRunInput, onProgress?: (phase: string
 
   return {
     asOf: axis[T], legs, dropped, cfg, zMin,
+    legDist: prep.map((p) => p.distD[T]), legPct: prep.map((p) => p.pctD[T]),
     features: FEATURES.map((x) => ({ id: x.id, label: x.label })),
     horizons: horizonsOut, marketUsed: !!mktQ, ms: Date.now() - t0,
   };

@@ -43,7 +43,7 @@ function StateChip({ label, s, maLabel, testid, extra }: { label: string; s: Ser
   );
 }
 
-const SIDE_CLS: Record<PairSide, string> = {
+export const PAIR_SIDE_CLS: Record<PairSide, string> = {
   bothAbove: "border-emerald-500/50 text-emerald-300 bg-emerald-500/10",
   bothBelow: "border-rose-500/50 text-rose-300 bg-rose-500/10",
   split: "border-amber-500/50 text-amber-300 bg-amber-500/10",
@@ -108,7 +108,7 @@ export function PairMaStrip({ labelA, labelB, a, b, cfg: cfgProp, onCfg, locked,
           does: `Which side of their own ${maLabel} the two legs are on. The ratio chart can't show this: its distance from its MA is about ${labelA}'s distance minus ${labelB}'s, so "${ratioLabel} above its MA" just means ${labelA} is the more extended leg (or the less depressed one).`,
           read: `MA / pullback study, 71 REITs: "ratio above its MA → long ${labelA}" worked only with both legs above since 2021 (3M +33 bp; both below −47, split −52; no t above 2). Before 2021 the split case did best. Treat it as context, not a signal.`,
         }}>
-          <span className={`px-1.5 py-px rounded border font-medium whitespace-nowrap ${SIDE_CLS[st.side]}`} data-testid={`${testid}-side`}>{sideTxt}</span>
+          <span className={`px-1.5 py-px rounded border font-medium whitespace-nowrap ${PAIR_SIDE_CLS[st.side]}`} data-testid={`${testid}-side`}>{sideTxt}</span>
         </Hinted>
       )}
     </div>

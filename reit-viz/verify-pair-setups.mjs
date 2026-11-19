@@ -80,6 +80,18 @@ await page.waitForSelector('[data-testid^="prk-setups-pair-"]', { timeout: 20000
 const pairRows = await page.$$eval('[data-testid^="prk-setups-pair-"]', (els) => els.slice(0, 3).map((e) => e.innerText.replace(/\s+/g, ' ')));
 const pairCount = await page.$eval(sel('prk-setups-pairs-search'), (e) => e.parentElement?.parentElement?.innerText ?? '');
 check('pair calls listed', pairRows.length > 0, `${pairCount.match(/[\d,]+ pairs/)?.[0]} · ${pairRows[0]}`);
+// Side column (which side of the run's daily MA the two legs are on)
+const sideHead = await page.$eval(sel('prk-setups-pairs-sort-side'), (e) => e.innerText).catch(() => '');
+const sideCells = await page.$$eval('[data-testid^="prk-setups-side-"]', (els) => els.map((e) => ({ side: e.dataset.side, text: e.innerText.trim(), title: e.title })));
+const rowCount = (await page.$$('[data-testid^="prk-setups-pair-"]')).length;
+check('pair calls table has a Side column, one cell per row', /^Side vs EMA 50/.test(sideHead) && sideCells.length === rowCount && sideCells.every((c) => ['bothAbove', 'bothBelow', 'split'].includes(c.side)),
+  `${sideHead.trim()} · ${sideCells.length}/${rowCount} · ${Object.entries(sideCells.reduce((m, c) => ((m[c.text] = (m[c.text] ?? 0) + 1), m), {})).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+check("Side cell text + hover match its legs' states", sideCells.every((c) => {
+  const d = [...c.title.matchAll(/ ([+−])\d/g)].map((m) => m[1]); if (d.length !== 2) return false;
+  const want = d[0] === '+' && d[1] === '+' ? 'bothAbove' : d[0] === '−' && d[1] === '−' ? 'bothBelow' : 'split';
+  return want === c.side && (c.side !== 'split' || /^Split: \S+ above$/.test(c.text));
+}), sideCells[0] ? `${sideCells[0].text} · ${sideCells[0].title}` : '');
+const firstSide = sideCells[0]?.side;
 await page.click('[data-testid^="prk-setups-pair-"]');
 await page.waitForSelector(sel('prk-setups-detail'), { timeout: 5000 });
 const detail = await page.$eval(sel('prk-setups-detail'), (e) => e.innerText.replace(/\s+/g, ' '));
@@ -100,6 +112,7 @@ check('pair detail shows the call and its reasons', /Long .* short/.test(detail)
     check('strip legs = the call (long / short) and the ratio is long ÷ short', st.a?.label === dLong && st.b?.label === dShort && st.ratio?.label === `${dLong}/${dShort}`, `${st.a?.text} | ${st.b?.text} | ${st.ratio?.text} | ${st.side}`);
     check('strip MA is fixed to the run\'s daily MA (no picker)', st.fixed === 'vs EMA 50' && !st.picker && /what the model saw/.test(st.hint), `${st.fixed} · ${st.hint.slice(0, 80)}`);
     check('strip side = the two legs\' states', st.side === sideOf(st));
+    check('table Side column = the detail strip for the same pair (two independent paths)', firstSide === st.side, `${firstSide} / ${st.side}`);
     if (/localhost|127\.0\.0\.1/.test(BASE)) {
       // independent: hand-rolled EMA 50 + own-history percentile on the same loader's adjusted closes, cut at the run date
       const asOf = st.hint.match(/as of (\d{4}-\d{2}-\d{2})/)?.[1];
@@ -123,6 +136,30 @@ check('pair detail shows the call and its reasons', /Long .* short/.test(detail)
     }
   }
 }
+// sort by Side over ALL pairs (today's calls can all share one side): both above → split with the
+// long leg above → split with the short leg above → both below; second click reverses
+await page.click(sel('prk-setups-pairs-callsonly'));
+await sleep(400);
+const readSides = () => page.$$eval('[data-testid^="prk-setups-side-"]', (els) => els.map((e) => {
+  if (e.dataset.side === 'bothAbove') return 3;
+  if (e.dataset.side === 'bothBelow') return 0;
+  const above = /^Split: (\S+) above/.exec(e.innerText.trim())?.[1];
+  const long = e.closest('tr').querySelector('td span.text-emerald-400')?.innerText;
+  return above === long ? 2 : 1;
+}));
+const allSides = await readSides();
+await page.click(sel('prk-setups-pairs-sort-side'));
+await sleep(400);
+const desc = await readSides();
+await page.click(sel('prk-setups-pairs-sort-side'));
+await sleep(400);
+const asc = await readSides();
+const mono = (v, dir) => v.every((x, k) => k === 0 || dir * (v[k - 1] - x) >= 0);
+check('Side column sorts both ways over all pairs (both above → split long-above → split short-above → both below)',
+  new Set(allSides).size >= 3 && mono(desc, 1) && mono(asc, -1) && desc[0] === 3 && asc[0] === 0,
+  `unsorted mix ${[3, 2, 1, 0].map((s) => allSides.filter((x) => x === s).length).join('/')} of ${allSides.length} shown · desc starts ${desc.slice(0, 5).join('')} · asc starts ${asc.slice(0, 5).join('')}`);
+await page.click(sel('prk-setups-pairs-callsonly'));
+await sleep(300);
 await page.screenshot({ path: `${SHOTS}/setups-pairs.png` });
 // filter
 await page.type(sel('prk-setups-pairs-search'), 'O');
