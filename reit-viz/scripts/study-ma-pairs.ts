@@ -187,7 +187,7 @@ if (HAS_WEEKLY) {
   }
   console.log(`weekly pair states: ${NP} pairs × 2 orientations over ${NW} weeks in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   // DUMP_WSTATE=<file>: first 50 pairs' weekly states keyed by ISO week (parity check vs W mode).
-  if (process.env.DUMP_WSTATE) fs.writeFileSync(process.env.DUMP_WSTATE, JSON.stringify({ keys, ab: wStateAB.slice(0, 50).map((a) => Array.from(a)), ba: wStateBA.slice(0, 50).map((a) => Array.from(a)) }));
+  if (process.env.DUMP_WSTATE) fs.writeFileSync(process.env.DUMP_WSTATE, JSON.stringify({ keys, ab: wStateAB.slice(0, 50).map((a) => Array.from(a)), ba: wStateBA.slice(0, 50).map((a) => Array.from(a)), dates: axis, dab: pairStateAB.slice(0, 50).map((a) => Array.from(a)), dba: pairStateBA.slice(0, 50).map((a) => Array.from(a)) }));
 }
 // W mode: the same dump from the weekly-bar pair states (axis = ISO week keys).
 if (FREQ === "W" && process.env.DUMP_WSTATE) fs.writeFileSync(process.env.DUMP_WSTATE, JSON.stringify({ keys: axis, ab: pairStateAB.slice(0, 50).map((a) => Array.from(a)), ba: pairStateBA.slice(0, 50).map((a) => Array.from(a)) }));

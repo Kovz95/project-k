@@ -46,6 +46,7 @@ import { navigateToPairs } from "@/lib/navigateToPairs";
 import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
 import type { PairChartFreq } from "@/components/pairs/MiniChart";
 import { PairRatiosTab } from "@/components/pairRank/PairRatiosTab";
+import { PairSetupsTab } from "@/components/pairRank/PairSetupsTab";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import { analyzeConviction, compareRankings } from "@/lib/convictionGraph";
 import { stashWeeklyRanksImport, type WeeklyRanksImport } from "@/lib/pairRankHandoff";
@@ -222,8 +223,8 @@ interface RunResult {
 /** `ranks` = within-group rank per name (within-pairing runs only; older snapshots fall back to position in `order`). */
 interface Snapshot { id: string; date: string; key: string; presetLabel: string; order: string[]; scores: number[]; ranks?: Record<string, number>; /** Pooled individual rank (within runs). */ pooled?: Record<string, number>; /** Pair Book top pairs (lib/pairBook BookSnap); kept on the latest 30 per key. */ book?: BookSnap; }
 
-type Tab = "rank" | "ratios" | "matrix" | "logic" | "calls" | "validate";
-const TAB_KEYS: Tab[] = ["rank", "ratios", "matrix", "logic", "calls", "validate"];
+type Tab = "rank" | "ratios" | "matrix" | "logic" | "calls" | "validate" | "setups";
+const TAB_KEYS: Tab[] = ["rank", "ratios", "matrix", "logic", "calls", "validate", "setups"];
 const VAL_TOP_KS = [10, 25];
 const ALIGN_BUCKETS_HINT: Record<string, string> = Object.fromEntries(ALIGN_BUCKETS.map((b) => [b.key, b.hint]));
 const pct2 = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `${(v * 100).toFixed(2)}%`);
@@ -2059,7 +2060,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
 
       {/* Tabs */}
       <div className="flex items-center gap-1 px-3 py-1 border-b border-border flex-shrink-0">
-        {([["rank", "Ranking"], ["ratios", "Ratios"], ["matrix", "Pair Matrix"], ["logic", "Logic Check"], ["calls", "Pair Book"], ["validate", "Validate"]] as [Tab, string][]).map(([t, label]) => (
+        {([["rank", "Ranking"], ["ratios", "Ratios"], ["matrix", "Pair Matrix"], ["logic", "Logic Check"], ["calls", "Pair Book"], ["validate", "Validate"], ["setups", "Setups"]] as [Tab, string][]).map(([t, label]) => (
           <Hinted key={t} id={`prk-tab-${t}`}><button onClick={() => setTab(t)} data-testid={`prk-tab-${t}`}
             className={`px-2.5 h-6 rounded text-xs ${tab === t ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}>
             {label}{t === "logic" && derived && derived.census.cyclic > 0 ? ` (${derived.census.cyclic})` : ""}
@@ -2113,7 +2114,9 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
       <div className="flex-1 min-h-0 overflow-y-auto" data-testid="prk-body">
         {/* Ratios: the former /pair-ratios page on this scope — needs no run */}
         {tab === "ratios" && <PairRatiosTab legs={legsAll} priceOnly={legsAll.filter((l) => !workbookLegs.has(l)).length} />}
-        {!result && !busy && tab !== "validate" && (
+        {/* Setups: MA / pullback / percentile / HARSI pair model — its own worker, needs no run */}
+        {tab === "setups" && <PairSetupsTab legs={legsAll} />}
+        {!result && !busy && tab !== "validate" && tab !== "setups" && (
           <div className="p-6 max-w-4xl mx-auto space-y-4" data-testid="prk-empty">
             <div className="text-base font-semibold">What makes a pair “good” for you?</div>
             <div className="text-xs text-muted-foreground">Pair Rank scores every A/B chart in scope with the judge you pick, then folds {P.toLocaleString()} pair verdicts into {within ? <>one ranking per {pairingLevelLabel} group ({groupCount} {groupCount === 1 ? "group" : "groups"})</> : <>one 1..{legs.length} ranking</>} — and shows you where the pair logic doesn't add up.</div>

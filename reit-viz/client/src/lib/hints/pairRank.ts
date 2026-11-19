@@ -284,6 +284,51 @@ export const PRK_HINTS: HintCatalog = {
   "prk-tab-validate": {
     does: "Walk-forward test of this composite (and the ladder rules / rungs) against forward returns, with alignment buckets and a fitted-weights proposal.",
   },
+  "prk-tab-setups": {
+    does: "Setups: every pair's long / short call from the MA-extension, pullback, percentile and HARSI criteria (docs/ma-extension-study-results.md), weighted by a model learned walk-forward per horizon, plus the 1..N ranking built from all the pairs. Runs on its own — no Run of the judges needed.",
+  },
+
+  // ── Setups tab ────────────────────────────────────────────────────────────
+  "prk-setups-run": { does: "Load every name's Yahoo prices (dividend-adjusted) and VNQ, compute each pair's criteria, fit the model at every month-end and score today's pairs." },
+  "prk-setups-horizon": {
+    does: "Holding period the calls and the ranking are for: 1, 2 or 3 months (21 / 42 / 63 trading days). Each horizon has its own model, so switching re-ranks.",
+  },
+  "prk-setups-ma-daily": { does: "Moving average for each leg's daily '% from MA' criteria (both above / both below / one of each, extension, percentiles).", read: "The study's best: EMA or SMA 50+ days. Short Hull lengths broke the extension rule." },
+  "prk-setups-ma-weekly": { does: "Weekly MA for the daily-on-weekly criterion: today's close vs the last COMPLETED week's MA.", read: "Default EMA 20 weeks." },
+  "prk-setups-zmin": {
+    does: "A pair is a call when |z| ≥ this. z = the expected spread ÷ its standard error (from how stable each criterion's weight has been).",
+    read: "1 = roughly a one-standard-error edge. Raise it for fewer, stronger calls.",
+  },
+  "prk-setups-agg": { does: "How the N×N pair verdicts become one 1..N order — the same three methods as the Ranking tab." },
+  "prk-setups-market": { does: "Use VNQ's HARSI RSI quintile (vs its own history) as a regime input: in the study momentum paid in a hot REIT market and reversed in a washed-out one." },
+  "prk-setups-view-rank": { does: "1..N ranking of the names from all their pair calls." },
+  "prk-setups-view-pairs": { does: "Every pair: which leg to be long, the expected spread over the horizon, z, and the criteria behind it. Click a row for the detail." },
+  "prk-setups-view-model": { does: "What each criterion is worth per horizon: average weight and its t-stat over every month-end of history." },
+  "prk-setups-view-validate": { does: "Out-of-sample record: the model re-fit at each month-end on past data only, then judged on what happened next." },
+  "prk-setups-col-rank": { does: "Position in the 1..N order." },
+  "prk-setups-col-name": { does: "The name." },
+  "prk-setups-col-score": { does: "Mean pair verdict ×100: the average of tanh(z / 2) over every pair the name is in (+ = long in most of them)." },
+  "prk-setups-col-edge": { does: "Average expected spread of this name against every other name over the horizon, in bp." },
+  "prk-setups-col-long": { does: "Pairs where this name is the LONG leg with |z| at or above the call threshold." },
+  "prk-setups-col-short": { does: "Pairs where this name is the SHORT leg with |z| at or above the call threshold." },
+  "prk-setups-col-neutral": { does: "Pairs below the call threshold (no call)." },
+  "prk-setups-col-agree": { does: "Share of this name's calls that agree with the final order (a name ranked above another is the long leg)." },
+  "prk-setups-col-best": { does: "The pair where this name is the strongest long, and its expected spread. Click to open it in Pairs." },
+  "prk-setups-col-worst": { does: "The pair where this name is the strongest short, and its expected spread. Click to open it in Pairs." },
+  "prk-setups-pairs-search": { does: "Show only pairs containing this ticker." },
+  "prk-setups-pairs-callsonly": { does: "Hide pairs below the call threshold." },
+  "prk-setups-col-pair": { does: "Long leg (green) / short leg (red) by the model's call." },
+  "prk-setups-col-pedge": { does: "Expected log spread of long minus short over the horizon, bp, from the learned weights × this pair's criteria." },
+  "prk-setups-col-z": { does: "Expected spread ÷ its standard error. The call threshold applies to this." },
+  "prk-setups-col-why": { does: "The criteria contributing most to this call, in bp toward the long leg." },
+  "prk-setups-detail-open": { does: "Open this pair on the Pairs page (long leg first)." },
+  "prk-setups-val-tmb": { does: "Each month-end: the top fifth of the ranking minus the bottom fifth, forward return over the horizon (bp), averaged; t = Newey-West." },
+  "prk-setups-val-ric": { does: "Each month-end: rank correlation between the names' scores and their forward returns, averaged." },
+  "prk-setups-val-cs": { does: "Each month-end: the realized spread of every call, in the direction of the call (bp), averaged." },
+  "prk-setups-val-hit": { does: "Share of calls whose realized spread went the called way." },
+  "prk-setups-val-pic": { does: "Each month-end: correlation between expected and realized spread across every pair, averaged." },
+  "prk-setups-val-early": { does: "The ranking's top − bottom over month-ends before 2019." },
+  "prk-setups-val-late": { does: "The ranking's top − bottom over month-ends from 2019 on." },
 
   // ── Ranking tab controls ──────────────────────────────────────────────────
   "prk-judge-ranks": {
