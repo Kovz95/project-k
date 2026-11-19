@@ -314,34 +314,6 @@ func nanSeries(n int) []float64 {
 	return s
 }
 
-// alignSeries carries each other-timeframe value forward onto the primary bars:
-// aligned[i] is the latest other-timeframe value whose bar date is <= the
-// primary bar's date. Both date slices must be ascending; "YYYY-MM-DD" strings
-// compare lexicographically the same as chronologically. Primary bars before
-// the first other-bar (or when either date slice is empty) are NaN. The result
-// length matches primaryDates so the bracket specifier indexes primary bars.
-func alignSeries(otherDates []string, otherSeries []float64, primaryDates []string) []float64 {
-	out := make([]float64, len(primaryDates))
-	if len(otherDates) == 0 || len(primaryDates) == 0 {
-		for i := range out {
-			out[i] = math.NaN()
-		}
-		return out
-	}
-	j := -1
-	for i, pd := range primaryDates {
-		for j+1 < len(otherDates) && otherDates[j+1] <= pd {
-			j++
-		}
-		if j >= 0 && j < len(otherSeries) {
-			out[i] = otherSeries[j]
-		} else {
-			out[i] = math.NaN()
-		}
-	}
-	return out
-}
-
 // indicatorAliases maps alternative names to the canonical registry name.
 var indicatorAliases = map[string]string{
 	"bb":     "bbands",

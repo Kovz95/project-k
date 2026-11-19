@@ -1,7 +1,7 @@
 # Plan: Multi-timeframe "pullback in trend" alerts
 
 _Drafted 2026-11-19 on branch `feat/mtf-pullback-alerts` (from `main` 339793a).
-Status: **P1 (alert-once trigger mode) done 2026-11-19. P2 (hourly↔daily alignment) in progress.**
+Status: **P1 (alert-once trigger mode) and P2 (hourly↔daily alignment) done 2026-11-19.**
 All 12 `go.work` modules build and test; UI tsc/lint/build clean; migration and UpdateAlert
 semantics verified against the local Postgres in a rolled-back transaction. P3–P5 not started._
 
@@ -52,7 +52,7 @@ Hourly variant: alert timeframe hourly, `_weekly` → `_daily`.
    bars are stamped `D 00:00:00`, so a historical hourly bar on day D picks up **day D's final
    daily close** before the day ended (confirmed in the throwaway test). Live alerts are unaffected
    (today's daily row isn't written until after the close) but scanner charts and any
-   "how often would this have fired" preview are optimistic.
+   "how often would this have fired" preview are optimistic. **Fixed in P2.**
 
 ## 3. Decisions (locked 2026-11-19, user accepted the recommendations)
 
@@ -98,14 +98,27 @@ Hourly variant: alert timeframe hourly, `_weekly` → `_daily`.
 - Tests (`alert/`): weekly→daily and daily→hourly cross-TF, "already true on the previous bar
   doesn't re-fire", flag off keeps level behaviour, mixed-TF groups, too-short history.
 
-### P2: Hourly↔daily alignment fix (`expr`)
+### P2: Hourly↔daily alignment fix (`expr`). DONE
 
-- A date-only higher-TF bar (daily/weekly/monthly) becomes visible to **intraday** primary bars only
-  from the next date onward. Daily↔weekly is unchanged: a Friday daily bar still sees that Friday's
-  week, since both are complete at the same close.
-- Decide "intraday" from the primary **timeframe**, not the timestamp. Tokyo's first hourly bar is
-  stamped `00:00:00` UTC and would look date-only.
-- Tests in `expr/cross_timeframe_test.go`.
+- The drafted rule ("visible from the next UTC date") was wrong for ASX: its sessions open the
+  evening before in UTC (10:00 AEDT = 23:00 UTC), so its first hourly bars would have read a daily
+  bar two days old, **in live alerts too**. Implemented instead: a date-only bar dated D is
+  complete at **D 21:00 UTC** (`expr/align.go`, `rolloverClock`). Every supported session dated D
+  lies inside [D-1 21:00, D 21:00] UTC: the Americas close by 21:00, ASX opens at 23:00 the
+  evening before. `calendar/rollover_test.go` checks every exchange for every day of 2026.
+- Both directions: an hourly bar sees a daily bar only from its date's 21:00 UTC, and a daily bar
+  dated D sees every hourly bar that opened before D 21:00 UTC. The old rule gave a daily alert's
+  `_hourly` operand the *previous* day's last bar. Daily↔weekly is unchanged: a Friday daily bar
+  still sees that Friday's week.
+- "Intraday" is decided per series (any stamp off midnight), so Tokyo's 00:00 UTC bar doesn't
+  confuse it. Works with the checker's `YYYY-MM-DD HH:MM:SS` and the scanner's `YYYY-MM-DD` /
+  RFC3339 stamps (the scanner's hourly stamps are now forced to UTC).
+- `expr.VisibleCounts` exposes the rule. The P1 previous-bar view (`alert/trigger_mode.go`) and
+  the mixed-timeframe scanner (`price_service/scan.go`, which had the same look-ahead via its own
+  `sliceSeriesAtOrBefore`) now slice by it, so all three agree.
+- Tests: `expr/cross_timeframe_test.go` (US, Tokyo, ASX, the 21:00 boundary, scanner formats,
+  daily←hourly, daily↔weekly unchanged, end to end), `alert/trigger_mode_test.go`,
+  `price_service/scan_test.go`.
 
 ### P3: "Pullback in trend" preset (UI)
 

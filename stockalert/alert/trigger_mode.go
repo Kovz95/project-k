@@ -1,8 +1,7 @@
 package alert
 
 import (
-	"sort"
-
+	"stockalert/expr"
 	"stockalert/indicator"
 )
 
@@ -22,15 +21,16 @@ import (
 var clockPreference = []string{"hourly", "daily", "weekly", "monthly"}
 
 // previousBarView returns the alert's series as they stood one bar of the run
-// timeframe ago. Every series is truncated to the bars dated at or before the
-// clock series' second-to-last bar:
+// timeframe ago. Every series is truncated to the bars that were complete as of
+// the clock series' second-to-last bar, by the same rule cross-timeframe
+// operands align by (expr.VisibleCounts):
 //   - the run-timeframe series loses exactly its newest bar;
-//   - a higher-timeframe series loses any bar that didn't exist yet. A weekly
-//     bar that completed between the two run bars therefore counts as a change,
-//     which is correct, since the setup really was false before it existed.
-//
-// Dates are the uniform "YYYY-MM-DD HH:MM:SS" UTC stamps the cache stores (see
-// formatBarDate), so they compare lexicographically across timeframes.
+//   - a higher-timeframe series loses any bar that wasn't complete yet. A
+//     weekly bar that completed between the two run bars therefore counts as a
+//     change, which is correct, since the setup really was false before it
+//     existed;
+//   - an hourly series read by a daily alert keeps the previous day's whole
+//     session, since that daily bar saw it.
 //
 // ok is false when no previous bar exists (fewer than two bars on the clock);
 // the caller then treats the setup as new.
@@ -62,21 +62,20 @@ func previousBarView(view map[string]*indicator.OHLCV, runTF string) (map[string
 		return out, true
 	}
 
-	cutoff := clock.Dates[n-2]
 	for tf, d := range view {
-		out[tf] = truncateThrough(d, cutoff)
+		out[tf] = truncateVisible(d, clock.Dates, n-2)
 	}
 	return out, true
 }
 
-// truncateThrough returns the leading bars of d dated at or before cutoff. The
-// result shares d's backing arrays. Undated series are returned unchanged
-// because there is no way to place them in time.
-func truncateThrough(d *indicator.OHLCV, cutoff string) *indicator.OHLCV {
+// truncateVisible returns the leading bars of d that were complete as of
+// clockDates[i]. The result shares d's backing arrays. Undated series are
+// returned unchanged because there is no way to place them in time.
+func truncateVisible(d *indicator.OHLCV, clockDates []string, i int) *indicator.OHLCV {
 	if d == nil || len(d.Dates) != d.Len() {
 		return d
 	}
-	k := sort.Search(len(d.Dates), func(i int) bool { return d.Dates[i] > cutoff })
+	k := expr.VisibleCounts(d.Dates, clockDates)[i]
 	if k == d.Len() {
 		return d
 	}

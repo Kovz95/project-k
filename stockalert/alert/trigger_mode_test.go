@@ -63,6 +63,37 @@ func TestPreviousBarView_ClockFallsBackToFinestTimeframe(t *testing.T) {
 	}
 }
 
+// A daily alert reading hourly bars: the previous daily bar saw its whole
+// session, so the previous-bar view keeps it (not just bars up to midnight).
+func TestPreviousBarView_DailyClockKeepsPreviousSession(t *testing.T) {
+	daily := ohlcvWithDates([]string{thu2, fri2}, []float64{1, 2})
+	hourly := ohlcvWithDates([]string{
+		"2024-01-11 14:30:00", "2024-01-11 20:30:00", // Thursday's session
+		"2024-01-12 14:30:00", // Friday's
+	}, []float64{10, 11, 12})
+	prev, ok := previousBarView(map[string]*indicator.OHLCV{"daily": daily, "hourly": hourly}, "daily")
+	if !ok {
+		t.Fatal("expected a previous-bar view")
+	}
+	if got := prev["hourly"].Len(); got != 2 {
+		t.Errorf("hourly bars = %d, want 2 (Thursday's whole session)", got)
+	}
+}
+
+// An hourly alert: today's daily bar (stored by a mid-session manual run, or
+// in history) wasn't complete on either hourly bar, so neither view has it.
+func TestPreviousBarView_HourlyClockHidesTodaysDaily(t *testing.T) {
+	hourly := ohlcvWithDates([]string{"2024-01-12 14:30:00", "2024-01-12 15:30:00"}, []float64{1, 2})
+	daily := ohlcvWithDates([]string{thu2, fri2}, []float64{10, 20})
+	prev, ok := previousBarView(map[string]*indicator.OHLCV{"hourly": hourly, "daily": daily}, "hourly")
+	if !ok {
+		t.Fatal("expected a previous-bar view")
+	}
+	if got := prev["daily"].Len(); got != 1 || prev["daily"].Close[0] != 10 {
+		t.Errorf("daily = %v, want only Thursday's bar", prev["daily"].Close)
+	}
+}
+
 func TestPreviousBarView_UndatedClockDropsNewestBar(t *testing.T) {
 	undated := &indicator.OHLCV{
 		Open: []float64{1, 2}, High: []float64{1, 2}, Low: []float64{1, 2}, Close: []float64{1, 2},
@@ -225,6 +256,19 @@ func TestTriggerOnChange_DailyToHourly(t *testing.T) {
 			series:    map[string]*indicator.OHLCV{"hourly": ohlcvWithDates(hours, []float64{101, 105}), "daily": dailyBars},
 			wantFire:  false,
 			wantStill: true,
+		},
+		{
+			// Today's daily bar (110) is already stored, e.g. by a mid-session
+			// manual run. It isn't complete during the session, so the hourly
+			// bars still compare with yesterday's 100 (plan P2).
+			name:  "today's stored daily bar is ignored intraday: fires",
+			alert: singleAlert("1h", cond, true),
+			runTF: "hourly",
+			series: map[string]*indicator.OHLCV{
+				"hourly": ohlcvWithDates(hours, []float64{99, 105}),
+				"daily":  ohlcvWithDates([]string{wed2, thu2, fri2}, []float64{90, 100, 110}),
+			},
+			wantFire: true,
 		},
 	} {
 		runOnceCase(t, c)

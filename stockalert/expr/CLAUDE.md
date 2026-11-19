@@ -315,6 +315,38 @@ must have reached (1-tol) × the current leg size, default 0.2), `min_analogs`
 read `history` via `expr.RequiredHistoryBars` and widen their price query so
 the bars are actually loaded (`alert.SinceForHistoryBars`).
 
+### Cross-timeframe operands (`_<tf>` suffix)
+
+A `_hourly` / `_daily` / `_weekly` / `_monthly` suffix computes the operand on
+that timeframe's bars and lines it up with the primary bars (`align.go`). The
+caller passes the series in `ctx[CrossTimeframeDataKey]` (a
+`map[timeframe]*indicator.OHLCV` with `Dates`); with no data the operand is
+all-NaN and never fires.
+
+```
+Close[-1] > ema(20)_weekly[-1]            # daily alert: today's price vs the 20-week EMA
+ema(10)_daily[-1] > ema(20)_daily[-1]     # hourly alert: daily trend up
+```
+
+Each primary bar sees the latest other-timeframe bar that was **complete** at
+that point:
+- Same kind on both sides (daily↔weekly↔monthly, or hourly↔hourly): stamp at or
+  before the primary's. A Friday daily bar sees the week ending that Friday.
+- Hourly primary, date-only other: the bar dated D is complete at **D 21:00
+  UTC** (`rolloverClock`), so the hourly bars of D's own session never see it,
+  even when it's already stored (history, scanner charts). 21:00 UTC works for
+  every exchange because no session straddles it (`calendar`'s
+  `TestSessionsFitRolloverWindow`). ASX bars stamped the evening before in UTC
+  correctly see the previous local day.
+- Date-only primary, hourly other: the daily bar dated D sees every hourly bar
+  that opened before D 21:00 UTC, i.e. its whole session.
+
+"Intraday" is decided per series (any stamp off midnight), not per stamp:
+Tokyo's first hourly bar opens at 00:00 UTC. Stamps may be `YYYY-MM-DD`,
+`YYYY-MM-DD HH:MM:SS` or RFC3339, all UTC. `VisibleCounts` exposes the same rule
+for callers that slice series as of an earlier bar (the alert checker's
+alert-once previous-bar view, the mixed-timeframe scanner).
+
 ### Comparison operators
 
 ```
@@ -561,6 +593,7 @@ expr/
 ├── parser.go        Parser: []Token → Operand / Comparison / CombinedCondition
 ├── catalog.go       Catalog expander: "rsi_oversold: 30" → "rsi(14)[-1] < 30"
 ├── evaluator.go     Evaluator: runs comparisons against real OHLCV data
+├── align.go         Cross-timeframe alignment (which other-TF bar a primary bar sees)
 ├── expr_test.go     Tests for all of the above
 ├── nested_indicator_test.go  Tests for nested indicator expressions
 ├── go.mod           Module: stockalert/expr, depends on stockalert/indicator
