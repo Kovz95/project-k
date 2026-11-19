@@ -26,6 +26,9 @@ export const addAlertTimeframeAtom = atom<string>(DEFAULT_TIMEFRAME);
 export const addAlertExchangesAtom = atom<string[]>([]);
 export const addAlertCountryAtom = atom<string>(DEFAULT_COUNTRY);
 export const addAlertAssetTypeAtom = atom<AssetType>("All");
+// Alert once per setup (alerts.trigger_on_change): fire only on the bar the
+// conditions first become true. The pullback preset switches it on.
+export const addAlertTriggerOnChangeAtom = atom<boolean>(false);
 
 // ─── Filters ─────────────────────────────────────────────────────────────────
 export const addAlertIndustryFiltersAtom = atom<IndustryFilters>(emptyIndustryFilters);

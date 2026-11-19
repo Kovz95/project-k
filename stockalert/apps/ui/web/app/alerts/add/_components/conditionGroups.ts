@@ -115,9 +115,10 @@ export const CATEGORY_GROUP: Record<ConditionCategory, IndicatorGroupName> = {
   arithmetic: "Composite & Transforms",
   event_timing: "Composite & Transforms",
   indicator_response: "Composite & Transforms",
-  // Built by CrossTimeframeBuilder, not the category dropdown, but it is a
-  // ConditionCategory so it must be placed.
+  // Built by CrossTimeframeBuilder / PullbackPresetBuilder, not the category
+  // dropdown, but they are ConditionCategories so they must be placed.
   cross_timeframe: "Composite & Transforms",
+  mtf_pullback: "Composite & Transforms",
 };
 
 /** Sort key for a group name (unknown names sort last). */

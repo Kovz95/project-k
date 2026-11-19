@@ -466,7 +466,21 @@ checker re-evaluates the conditions as of the previous bar of the run timeframe
 and fires only if they were false there, so one setup gives one ping instead of
 one per run (`alert/trigger_mode.go`). It is an `optional bool` on
 `UpdateAlertRequest`: leave it `undefined` and the backend keeps the stored
-value, even though the rest of UpdateAlert is a full replace.
+value, even though the rest of UpdateAlert is a full replace. UI: the "Alert
+once per setup" checkbox on Add Alert (Settings, `addAlertTriggerOnChangeAtom`),
+on Edit, and in the Scanner's create-alerts dialog (defaults on when the scan's
+conditions have a `_<tf>` operand).
+
+**"Pullback in trend" preset** (`alerts/add/_components/pullbackPreset.ts` +
+`PullbackPresetBuilder.tsx`, docs/MTF_PULLBACK_PLAN.md P3). Offered next to the
+condition builder on Add Alert (non-grouped mode) and in the Scanner. Picks a
+pair (Weekly→Daily / Daily→Hourly), direction, trend rule and pullback rule, and
+emits `mtf_pullback` entries, one expression each: trend legs suffixed with the
+higher timeframe, the pullback leg on the alert timeframe. On Add Alert it also
+sets the timeframe, AND, alert-once and the name; re-applying replaces earlier
+preset legs. In the Scanner it replaces the condition list. The Go test
+`expr/mtf_pullback_preset_test.go` mirrors the emitted strings; change both
+together.
 
 **Conditions Struct format** (sent to backend):
 ```json

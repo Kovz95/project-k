@@ -15,6 +15,12 @@ import {
 } from "@/components/ui/select";
 import { ConditionBuilder } from "@/app/alerts/add/_components/ConditionBuilder";
 import { GroupedConditionsBuilder } from "@/app/alerts/add/_components/GroupedConditionsBuilder";
+import { PullbackPresetBuilder } from "@/app/alerts/add/_components/PullbackPresetBuilder";
+import {
+  pullbackExpressions,
+  pullbackPair,
+  type PullbackSetup,
+} from "@/app/alerts/add/_components/pullbackPreset";
 import { conditionEntryToExpression } from "@/app/alerts/add/_components/types";
 import type { ConditionEntry } from "@/app/alerts/add/_components/types";
 import {
@@ -22,6 +28,7 @@ import {
   scannerConditionsAtom,
   scannerEnableMixedTimeframeAtom,
   scannerInterGroupLogicAtom,
+  scannerTimeframeAtom,
   scannerTimeframeGroupsAtom,
 } from "@/lib/store/scanner";
 
@@ -44,6 +51,8 @@ function ScannerSingleTimeframeSection() {
   const setConditions = useSetAtom(scannerConditionsAtom);
   const combinationLogic = useAtomValue(scannerCombinationLogicAtom);
   const setCombinationLogic = useSetAtom(scannerCombinationLogicAtom);
+  const setTimeframe = useSetAtom(scannerTimeframeAtom);
+  const [mode, setMode] = React.useState<"standard" | "pullback">("standard");
 
   const handleAddEntry = React.useCallback((entry: ConditionEntry) => {
     const expression = conditionEntryToExpression(entry);
@@ -52,13 +61,50 @@ function ScannerSingleTimeframeSection() {
     }
   }, [setConditions]);
 
+  // The scanner keeps plain strings, so the preset can't pick its own legs out
+  // of a mixed list: applying it replaces the conditions.
+  function applyPullback(setup: PullbackSetup) {
+    setConditions(pullbackExpressions(setup));
+    setCombinationLogic("AND");
+    setTimeframe(pullbackPair(setup.pair).timeframe);
+  }
+
   function removeAt(index: number) {
     setConditions((prev) => prev.filter((_, currentIndex) => currentIndex !== index));
   }
 
   return (
     <>
-      <ConditionBuilder onAdd={handleAddEntry} />
+      <div className="flex items-center gap-2">
+        <span className="text-xs text-muted-foreground">Add:</span>
+        <Button
+          type="button"
+          size="sm"
+          variant={mode === "standard" ? "secondary" : "ghost"}
+          aria-pressed={mode === "standard"}
+          onClick={() => setMode("standard")}
+        >
+          Condition
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant={mode === "pullback" ? "secondary" : "ghost"}
+          aria-pressed={mode === "pullback"}
+          onClick={() => setMode("pullback")}
+        >
+          Pullback in trend
+        </Button>
+      </div>
+      {mode === "standard" ? (
+        <ConditionBuilder onAdd={handleAddEntry} />
+      ) : (
+        <PullbackPresetBuilder
+          onApply={applyPullback}
+          applyLabel="Use this setup (replaces conditions)"
+          footnote="Also sets the scan timeframe and combines with AND. A latest-bar scan lists symbols in a pullback right now; the alert fires only on the bar a pullback starts."
+        />
+      )}
       {conditions.length > 0 && (
         <>
           <div className="space-y-2">

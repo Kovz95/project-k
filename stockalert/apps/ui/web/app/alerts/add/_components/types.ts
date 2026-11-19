@@ -4,6 +4,7 @@
  */
 
 import { MA_INPUT_SOURCES, MA_SOURCE_OVER_TYPES } from "@/lib/indicator-library";
+import { mtfPullbackExpression } from "./pullbackPreset";
 
 export type ConditionCategory =
   | "price"
@@ -76,7 +77,8 @@ export type ConditionCategory =
   | "td_sequential"
   | "td_tdst"
   | "td_combo"
-  | "cross_timeframe";
+  | "cross_timeframe"
+  | "mtf_pullback";
 
 export type PriceConditionType =
   | "price_above"
@@ -914,6 +916,10 @@ export type ConditionParams = {
   etOperator?: string;
   etCount?: number;
   etCount2?: number; // upper bound when etOperator is "between"
+  // Pullback in trend preset (pullbackPreset.ts): one leg per entry
+  mtfHigherTimeframe?: "weekly" | "daily"; // suffix of the trend legs
+  mtfDirection?: "long" | "short";
+  mtfLevel?: number; // pullback threshold (RSI / %K level, % off the extreme)
 };
 
 export interface ConditionEntry {
@@ -1494,6 +1500,9 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
       const op = params.ctfOperator ?? ">";
       return `${left}[-1] ${op} ${right}[-1]`;
     }
+    case "mtf_pullback":
+      // Built by PullbackPresetBuilder; one trend or pullback leg per entry.
+      return mtfPullbackExpression(type, params);
     case "zscore": {
       // Standalone rolling z-score of an inner source (RSI by default), compared
       // to a level in standard-deviation units, e.g.

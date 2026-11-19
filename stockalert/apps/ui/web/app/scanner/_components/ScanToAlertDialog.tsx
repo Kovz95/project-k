@@ -12,6 +12,8 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
 import {
   createAlertsBulk,
   type CreateAlertInput,
@@ -31,6 +33,9 @@ const TF_LABEL: Record<string, string> = {
   "1mo": "Monthly",
 };
 
+/** A `_<tf>` operand (e.g. `ema(20)_weekly[-1]`): a multi-timeframe setup. */
+const CROSS_TF_OPERAND = /_(hourly|daily|weekly|monthly)\[/;
+
 export type ScanSpec = {
   conditions: string[];
   combinationLogic: string;
@@ -49,6 +54,7 @@ export function ScanToAlertDialog({ open, onOpenChange, matches, spec }: Props) 
   const [creating, setCreating] = React.useState(false);
   const [progress, setProgress] = React.useState<{ done: number; total: number } | null>(null);
   const [result, setResult] = React.useState<BulkCreateResult | null>(null);
+  const [triggerOnChange, setTriggerOnChange] = React.useState(false);
 
   // One alert per distinct matched ticker.
   const items = React.useMemo(() => {
@@ -70,13 +76,15 @@ export function ScanToAlertDialog({ open, onOpenChange, matches, spec }: Props) 
 
   const dupCount = matches.length - items.length;
 
-  // Reset transient state each time the dialog opens.
+  // Reset transient state each time the dialog opens. Multi-timeframe setups
+  // (the pullback preset) default to alert-once: one ping per pullback.
   React.useEffect(() => {
     if (open) {
       setResult(null);
       setProgress(null);
+      setTriggerOnChange((spec?.conditions ?? []).some((c) => CROSS_TF_OPERAND.test(c)));
     }
-  }, [open]);
+  }, [open, spec]);
 
   // A mixed-timeframe scan snapshots no flat conditions, so we can't rebuild the
   // alert's condition struct from it here — gate it with a pointer to Add Alert.
@@ -91,6 +99,7 @@ export function ScanToAlertDialog({ open, onOpenChange, matches, spec }: Props) 
       combinationLogic: spec.combinationLogic || "AND",
       action: "",
       timeframe: spec.timeframe,
+      triggerOnChange,
       exchange: "",
       country: "",
       ratio: "No",
@@ -184,6 +193,22 @@ export function ScanToAlertDialog({ open, onOpenChange, matches, spec }: Props) 
                     <pre key={i} className="whitespace-pre-wrap rounded bg-background p-1.5 font-mono text-xs">{c}</pre>
                   ))}
                 </div>
+              </div>
+            </div>
+            <div className="flex items-start gap-2">
+              <Checkbox
+                id="scan-trigger-on-change"
+                checked={triggerOnChange}
+                disabled={creating}
+                onCheckedChange={(c) => setTriggerOnChange(!!c)}
+                className="mt-0.5"
+              />
+              <div className="space-y-0.5">
+                <Label htmlFor="scan-trigger-on-change">Alert once per setup</Label>
+                <p className="text-xs text-muted-foreground">
+                  Ping only on the bar the conditions first become true, not again on
+                  every bar they stay true.
+                </p>
               </div>
             </div>
             <p className="text-xs text-muted-foreground">

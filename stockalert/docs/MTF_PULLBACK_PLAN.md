@@ -1,9 +1,10 @@
 # Plan: Multi-timeframe "pullback in trend" alerts
 
 _Drafted 2026-11-19 on branch `feat/mtf-pullback-alerts` (from `main` 339793a).
-Status: **P1 (alert-once trigger mode) and P2 (hourly↔daily alignment) done 2026-11-19.**
-All 12 `go.work` modules build and test; UI tsc/lint/build clean; migration and UpdateAlert
-semantics verified against the local Postgres in a rolled-back transaction. P3–P5 not started._
+Status: **P1 (alert-once trigger mode), P2 (hourly↔daily alignment) and P3 (pullback preset
+UI) done 2026-11-19.** All 12 `go.work` modules build and test; UI tsc/lint/build clean;
+migration and UpdateAlert semantics verified against the local Postgres in a rolled-back
+transaction. P4–P5 not started._
 
 ## 0. Ask (user's words)
 
@@ -120,21 +121,34 @@ Hourly variant: alert timeframe hourly, `_weekly` → `_daily`.
   daily←hourly, daily↔weekly unchanged, end to end), `alert/trigger_mode_test.go`,
   `price_service/scan_test.go`.
 
-### P3: "Pullback in trend" preset (UI)
+### P3: "Pullback in trend" preset (UI). DONE
 
-- New condition category in Add Alert (and Scanner via the shared `types.ts`):
-  - pair (Weekly→Daily, Daily→Hourly)
-  - direction (long / short)
-  - trend rule: D1 default, also SuperTrend up, EMA stack 10 > 20 > 50
-  - pullback rule: D2 default, also touch the 20 EMA, Stoch %K < 20, % off the 20-bar high
-- It emits the suffixed conditions, sets the alert timeframe to the lower TF, turns on
-  `trigger_on_change`, and names the alert e.g. "Pullback · Weekly→Daily".
-- Works with bulk create (portfolio/watchlist).
-- Generic "Alert once per setup" checkbox on Add/Edit for any alert.
-- Files: `types.ts`, `conditionCatalog.ts`, `conditionGroups.ts`, `ConditionBuilder.tsx`,
-  `lib/indicator-library.ts`, `alerts/[id]/edit/page.tsx`.
-- Sanity check: run the preset in the Scanner before turning alerts on. Hundreds of matches means
-  the rule is too loose.
+- A preset builder, not a picker category: a category adds one entry, the preset adds several
+  and also changes form settings. `apps/ui/web/app/alerts/add/_components/pullbackPreset.ts`
+  (pure: rules, expressions, name) + `PullbackPresetBuilder.tsx` (UI), shown as a
+  "Pullback in trend" toggle next to the condition builder on Add Alert (non-grouped mode)
+  and in the Scanner.
+  - pair (Weekly→Daily, Daily→Hourly), direction (long / short)
+  - trend rule: D1 default (price vs 20 EMA + 10 vs 20 EMA), EMA stack 10 > 20 > 50,
+    SuperTrend (10, 3)
+  - pullback rule: RSI(14) below 40 (D2 default), low touches the 20 EMA, Stoch %K (14, 3, 3)
+    below 20, close ≥ X% below the 20-bar high. Short mirrors every rule (RSI above 60, etc.).
+    The threshold is editable.
+- Emits separate `mtf_pullback` entries, one expression per leg, rather than one
+  `(A) and (B)` string: they show as rows, and P4 can group the embed by suffix.
+- Add Alert: applying replaces earlier preset legs (other conditions stay), forces AND, sets
+  the timeframe (1d / 1h), turns on alert-once, and names the alert "Pullback in uptrend ·
+  Weekly→Daily" / "Bounce in downtrend · …" unless the user typed a name. The conditions list
+  warns if the combination logic or timeframe is later changed away from what the legs need.
+  Bulk create (list, filters, portfolio) uses the same shared payload, so it works as is.
+- Scanner: applying replaces the condition list (the scanner keeps plain strings), sets AND and
+  the scan timeframe. A latest-bar scan lists symbols in a pullback now: the sanity check.
+  The create-alerts dialog has an "Alert once per setup" checkbox, on by default when the scan
+  has a `_<tf>` operand.
+- "Alert once per setup" checkbox on Add Alert (Settings) and Edit.
+- `expr/mtf_pullback_preset_test.go` evaluates every emitted string (both pairs, both
+  directions, every rule) and checks each operand resolves to a number. Change it with
+  `pullbackPreset.ts`.
 
 ### P4: Discord
 

@@ -18,6 +18,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Select,
@@ -55,6 +56,7 @@ function EditAlertForm({ alert }: { alert: AlertData }) {
   const [timeframe, setTimeframe] = React.useState(normalizeTimeframe(alert.timeframe));
   const [exchange, setExchange] = React.useState(alert.exchange || "All");
   const [country, setCountry] = React.useState(alert.country || "All");
+  const [triggerOnChange, setTriggerOnChange] = React.useState(alert.triggerOnChange);
 
   const conditions = React.useMemo(() => getConditionStrings(alert.conditions), [alert.conditions]);
   const timeframeOptions = withCurrent(TIMEFRAMES.map((t) => t.value), timeframe);
@@ -87,8 +89,7 @@ function EditAlertForm({ alert }: { alert: AlertData }) {
         multiTimeframeParams: alert.multiTimeframeParams,
         mixedTimeframeParams: alert.mixedTimeframeParams,
         rawPayload: alert.rawPayload,
-        // No toggle on this page yet (plan P3); round-trip the stored value.
-        triggerOnChange: alert.triggerOnChange,
+        triggerOnChange,
       });
       toast.success("Alert updated");
       router.push("/alerts");
@@ -159,6 +160,22 @@ function EditAlertForm({ alert }: { alert: AlertData }) {
                   ))}
                 </SelectContent>
               </Select>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2">
+            <Checkbox
+              id="trigger-on-change"
+              checked={triggerOnChange}
+              onCheckedChange={(c) => setTriggerOnChange(!!c)}
+              className="mt-0.5"
+            />
+            <div className="space-y-0.5">
+              <Label htmlFor="trigger-on-change">Alert once per setup</Label>
+              <p className="text-xs text-muted-foreground">
+                Ping only on the bar the conditions first become true, not again on
+                every bar they stay true.
+              </p>
             </div>
           </div>
         </CardContent>
