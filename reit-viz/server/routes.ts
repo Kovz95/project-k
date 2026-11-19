@@ -457,6 +457,9 @@ export async function registerRoutes(server: Server, app: Express) {
     // Nightly screen alerts (server/alerts) — scheduled like the extension.
     const { registerAlertRoutes } = await import("./alerts");
     registerAlertRoutes(app, process.env.NODE_ENV === "production" || process.env.ALERTS_NIGHTLY === "1");
+    // Pair Rank › Setups monthly log (server/setupsLog): month-end forward record.
+    const { registerSetupsLogRoutes } = await import("./setupsLog");
+    registerSetupsLogRoutes(app, process.env.NODE_ENV === "production" || process.env.SETUPS_LOG_NIGHTLY === "1");
     const { registerTickerRenameRoutes } = await import("./tickerRenames");
     registerTickerRenameRoutes(app, {
       sharedDir: sharedDataDir(),

@@ -101,6 +101,11 @@ export interface SetupsRunResult {
   ms: number;
 }
 
+/** Engine version stamped on every Setups monthly-log entry (lib/setupsLog). Bump it whenever a
+ *  change to this file or lib/pairSetups could change a run's calls or ranking, so the forward
+ *  record shows which entries came from which engine. */
+export const SETUPS_ENGINE_VERSION = "v1 · 2026-11-19";
+
 const MIN_PAIRS_PER_DATE = 30;
 
 /** Dividend-adjusted LegBars on `axis` (o/h/l scaled by adjClose / close). */
@@ -122,7 +127,8 @@ function toLegBars(row: SetupsBarRow | undefined, idxOf: Map<string, number>, N:
   return { o, h, l, c };
 }
 
-function nwT(x: number[], lag: number): number | null {
+/** Mean ÷ Newey-West standard error (Bartlett weights, `lag` lags); null below 6 observations. */
+export function nwT(x: number[], lag: number): number | null {
   const n = x.length;
   if (n < 6) return null;
   const m = x.reduce((a, b) => a + b, 0) / n;

@@ -11,6 +11,7 @@ import { navigateToPairs } from "@/lib/navigateToPairs";
 import { useQuery } from "@tanstack/react-query";
 import { loadBars, type BarRow } from "@/lib/yahooBars";
 import { PairMaStrip, PAIR_SIDE_CLS } from "@/components/pairs/PairMaStrip";
+import { SetupsLogView } from "@/components/pairRank/SetupsLogView";
 import { pairSideOf } from "@/lib/pairMaState";
 import { MA_TYPES, type MaType } from "@/lib/maEngine";
 import { SETUPS_DEFAULTS, SETUPS_HORIZON_LABEL, type SetupsCfg } from "@/lib/pairSetups";
@@ -18,12 +19,12 @@ import { SETUPS_SPLIT_DATE, type SetupsRunResult, type HorizonResult, type PairC
 import type { Aggregation } from "@/lib/pairRank";
 
 const SETTINGS_KEY = "reit-viz:pair-rank:setups-v1";
-export type SetupsView = "rank" | "pairs" | "model" | "validate";
+export type SetupsView = "rank" | "pairs" | "model" | "validate" | "log";
 /** The tab's settings. Owned by the Pair Rank page so they save / restore with its workspace tab. */
 export interface SetupsSettings { maDType: MaType; maDLen: number; maWType: MaType; maWLen: number; zMin: number; aggregation: Aggregation; market: boolean; h: number; view: SetupsView }
 type Settings = SetupsSettings;
 type View = SetupsView;
-const VIEWS: SetupsView[] = ["rank", "pairs", "model", "validate"];
+const VIEWS: SetupsView[] = ["rank", "pairs", "model", "validate", "log"];
 export const SETUPS_SETTINGS_DEFAULTS: SetupsSettings = {
   maDType: SETUPS_DEFAULTS.maDaily.type, maDLen: SETUPS_DEFAULTS.maDaily.len,
   maWType: SETUPS_DEFAULTS.maWeekly.type, maWLen: SETUPS_DEFAULTS.maWeekly.len,
@@ -164,20 +165,21 @@ export function PairSetupsTab({ legs, settings, onSettings }: { legs: string[]; 
             {!result.marketUsed && <span>market HARSI off</span>}
             <span>{(result.ms / 1000).toFixed(1)} s</span>
             <div className="ml-auto flex items-center bg-muted rounded p-0.5">
-              {([["rank", "Ranking"], ["pairs", "Pair calls"], ["model", "Model"], ["validate", "Validate"]] as [View, string][]).map(([v, label]) => (
+              {([["rank", "Ranking"], ["pairs", "Pair calls"], ["model", "Model"], ["validate", "Validate"], ["log", "Log"]] as [View, string][]).map(([v, label]) => (
                 <Hinted key={v} id={`prk-setups-view-${v}`}><button onClick={() => patch({ view: v })} data-testid={`prk-setups-view-${v}`}
                   className={`px-2.5 py-0.5 text-[11px] font-medium rounded ${settings.view === v ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>{label}</button></Hinted>
               ))}
             </div>
           </div>
           {!H.model && <div className="text-xs text-amber-300">Not enough history to fit the {SETUPS_HORIZON_LABEL[H.h]} model (needs 24 month-ends of training).</div>}
-          <TrackRecord result={result} H={H} />
+          {settings.view !== "log" && <TrackRecord result={result} H={H} />}
           {settings.view === "rank" && <RankView result={result} H={H} />}
           {settings.view === "pairs" && <PairsView result={result} H={H} zMin={result.zMin} />}
           {settings.view === "model" && <ModelView result={result} H={H} />}
           {settings.view === "validate" && <ValidateView result={result} />}
         </>
       )}
+      {settings.view === "log" && <SetupsLogView legs={legs} settings={settings} h={settings.h} />}
       {!result && !busy && !error && !tooMany && legs.length < 3 && <div className="text-xs text-muted-foreground">Pick at least 3 names in scope.</div>}
     </div>
   );

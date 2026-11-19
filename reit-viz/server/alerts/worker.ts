@@ -14,6 +14,7 @@ import type { AlertHit } from "@shared/alerts";
 // lazily, inside each adapter (queryClient reads window.location at load).
 import { ADAPTERS } from "./adapters";
 import { beginAlertRun, endAlertRun, fairBudgetMs } from "./runBudget";
+import { installBrowserStandIns } from "./browserStandIns";
 
 interface Job { id: number; screenId: string; spec: unknown; resumeFrom?: number | null }
 interface Input { baseUrl: string; jobs: Job[]; recycleMb?: number; budgetMs: number; runDeadline: number }
@@ -26,32 +27,6 @@ export interface JobResult {
 }
 
 const { baseUrl, jobs, recycleMb, budgetMs, runDeadline } = workerData as Input;
-
-function installBrowserStandIns(base: string): void {
-  const mem = new Map<string, string>();
-  const storage = {
-    getItem: (k: string) => mem.get(k) ?? null,
-    setItem: (k: string, v: string) => void mem.set(k, String(v)),
-    removeItem: (k: string) => void mem.delete(k),
-    clear: () => mem.clear(),
-    key: (i: number) => [...mem.keys()][i] ?? null,
-    get length() { return mem.size; },
-  };
-  const g = globalThis as any;
-  g.localStorage = storage;
-  g.sessionStorage = storage;
-  g.window = {
-    location: { pathname: "/", origin: base, href: `${base}/`, search: "", hash: "", host: new URL(base).host },
-    addEventListener() {}, removeEventListener() {}, dispatchEvent() { return true; },
-    localStorage: storage, sessionStorage: storage,
-    setTimeout, clearTimeout, requestIdleCallback: undefined,
-  };
-  g.self = g.window;
-  const realFetch = globalThis.fetch;
-  // Resolve like a browser on the site root: "/api/x" AND bare "data/macro/x.json"
-  // (lib/macroStatic fetches without a leading slash).
-  g.fetch = (u: any, init?: any) => realFetch(typeof u === "string" && !/^[a-z][a-z0-9+.-]*:/i.test(u) ? new URL(u, `${base}/`).href : u, init);
-}
 
 // Protocol (server/alerts/index.ts): "start" {id} before each job, "result"
 // {result} right after it (the runner stores it immediately and times each job

@@ -77,6 +77,24 @@ async function buildAll() {
     minify: true,
     logLevel: "info",
   });
+
+  // Setups monthly-log worker thread (server/setupsLog/worker.ts): the client's Setups
+  // engine, bundled whole the same way; loaded by server/setupsLog/index.ts.
+  console.log("building setups-log worker...");
+  await esbuild({
+    entryPoints: ["server/setupsLog/worker.ts"],
+    platform: "node",
+    bundle: true,
+    format: "esm",
+    outfile: "dist/setupsLogWorker.mjs",
+    define: {
+      "process.env.NODE_ENV": '"production"',
+      "import.meta.env": '{"DEV":false,"PROD":true,"MODE":"production"}',
+    },
+    banner: { js: "import { createRequire as __cr } from 'module'; const require = __cr(import.meta.url);" },
+    minify: true,
+    logLevel: "info",
+  });
 }
 
 buildAll().catch((err) => {
