@@ -1,6 +1,8 @@
 import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import MetricPicker from "@/components/MetricPicker";
 import { Hinted } from "@/components/Hinted";
+import { PairMaStrip, loadPairMaCfg } from "@/components/pairs/PairMaStrip";
+import { normalizePairMaCfg, type PairMaCfg } from "@/lib/pairMaState";
 import { ColHead } from "@/components/ColHead";
 import type { Hint } from "@/lib/hints/types";
 import { PS, PSH } from "@/lib/columns/pairStats";
@@ -1201,6 +1203,8 @@ export default function Pairs() {
   const [pageChrome, setPageChrome] = useChartChrome();
   // Per-chart indicator state: chartId → ActiveIndicators
   const [indicatorsMap, setIndicatorsMap] = useState<Record<string, ActiveIndicators>>({});
+  // MA used by the "legs vs MA" strip — saved with the workspace.
+  const [pairMaCfg, setPairMaCfg] = useState<PairMaCfg>(loadPairMaCfg);
   // Per-chart display frequency, lifted out of MiniChart so the indicators
   // panel can label freq dropdowns / resolve param defaults for the active
   // chart. Missing key = "chart" (native daily).
@@ -1231,7 +1235,8 @@ export default function Pairs() {
     pairsLayout,
     visibleChartIds: [...visibleChartIds],
     indicatorsMap,
-  }), [tickerA, tickerB, metricA, metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow, extraOlsZPlots, pairsLayout, visibleChartIds, indicatorsMap]);
+    pairMa: pairMaCfg,
+  }), [tickerA, tickerB, metricA, metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow, extraOlsZPlots, pairsLayout, visibleChartIds, indicatorsMap, pairMaCfg]);
 
   const restorePairs = useCallback((state: any) => {
     // A pair the user just clicked through to beats the legs saved in the workspace.
@@ -1257,6 +1262,7 @@ export default function Pairs() {
       if (savedSig !== OLD_DEFAULT) setVisibleChartIds(new Set(state.visibleChartIds));
     }
     if (state.indicatorsMap !== undefined) setIndicatorsMap(state.indicatorsMap);
+    if (state.pairMa && typeof state.pairMa === "object") setPairMaCfg(normalizePairMaCfg(state.pairMa));
   }, []);
 
   useWorkspaceTab("pairs", serializePairs, restorePairs);
@@ -2172,6 +2178,20 @@ export default function Pairs() {
           {/* Crosshair values now render inside each plot (per-chart readout),
               matching the Charts tab — the merged top-strip readout is gone. */}
         </div>
+      )}
+
+      {/* Legs vs MA: each leg and the ratio against their own MA + distance percentile */}
+      {pairsData && (
+        <PairMaStrip
+          labelA={dispA}
+          labelB={dispB}
+          a={pairsData.priceA}
+          b={pairsData.priceB}
+          cfg={pairMaCfg}
+          onCfg={setPairMaCfg}
+          testid="pairs-ma-strip"
+          className="px-4 py-1 border-b border-border/50 bg-card/20"
+        />
       )}
 
       {/* Charts + indicators panel */}

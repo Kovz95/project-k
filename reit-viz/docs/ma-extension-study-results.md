@@ -1,9 +1,10 @@
-# MA extension & HARSI-flip study — results (2026-11-18, rev. 8)
+# MA extension & HARSI-flip study — results (2026-11-18, rev. 9)
 
 Plan and method: `docs/ma-extension-study-plan.md`. Scripts (all use the app's
 `maEngine` 12 MA types, `harsi` defaults and `completedWeeks`):
 - `scripts/study-ma-extension.ts <prices> <out> D|W|DW`: each name vs the universe.
 - `scripts/study-ma-pairs.ts <prices> <out> D|W|DW`: every pair, long one leg, short the other.
+- `scripts/study-ratio-vs-legs.ts <prices>`: the leg rules read off the ratio chart (rev. 9).
 
 **Universe**: 75 workbook names (74 REITs + 1 utility, prod FactSet mode),
 dividend-adjusted prices 2010-01-04 → 2026-11-18. Single-name returns are
@@ -585,6 +586,55 @@ A pair-trading checklist for the extended / stronger leg:
 
 Over a quarter the base rule (both above → long the more extended) works on
 its own, and the strict combo adds a bit.
+
+## Reading it off the ratio chart (rev. 9, 2026-11-19)
+
+Question: can "both above the MA → long the more extended, short the one nearer
+its MA" be read from the A/B ratio chart alone? Script
+`scripts/study-ratio-vs-legs.ts`; EMA 50 daily / EMA 20-week; 71 names; every
+pair-day for the agreement test, month-ends (entry next close) for returns.
+
+**Mostly yes.** The ratio's distance from its own MA ≈ A's distance − B's,
+because the ratio's MA ≈ A's MA ÷ B's MA:
+
+| Test | Result |
+|---|---|
+| sign(dist A − dist B) = sign(A/B vs its own EMA 50), all 8.4 M pair-days | **99.0 %** agree (corr 0.98, median gap 0.1 pp) |
+| … both legs above / both below / split | 98.6 % / 98.4 % / 99.9 % |
+| Weekly: legs vs EMA 20-week vs the ratio vs its EMA 20-week | 98.6 % |
+| 3-month return gap vs the ratio's own 63-day change | same sign by identity: (1 + rA) ÷ (1 + rB) − 1 |
+| **Both legs above → ratio (either way round) above its MA?** | **48 %**: a coin flip |
+
+The 14-week trend and the 14-day pullback are already ratio measures. So the
+setup reads off one chart: long leg ÷ short leg above its EMA 50 and up over 14
+weeks.
+
+**What the ratio can't show is the side**: both legs above, both below, or one
+each side. A +5 % / B −3 % and A −3 % / B −11 % look the same on the ratio.
+"Long the leg the ratio favours", mean signed spread per month-end, bp
+(Newey-West t):
+
+| Rule | 1M ≤ 2020 | 1M 2021 → | 3M ≤ 2020 | 3M 2021 → |
+|---|---|---|---|---|
+| Ratio above EMA 50, both legs above | −12 (−1.2) | +35 (1.9) | +29 (1.2) | +33 (1.1) |
+| Ratio above EMA 50, both legs below | +8 (0.3) | 0 (0.0) | +37 (0.8) | −47 (−1.1) |
+| Ratio above EMA 50, one above / one below | +2 (0.1) | +6 (0.1) | +116 (1.6) | −52 (−0.8) |
+| Leg rule: both above, long the more extended | −10 (−1.0) | +31 (1.8) | +26 (1.2) | +38 (1.3) |
+| Both above + more extended + 14-week ratio trend its way | +12 (0.9) | +47 (1.7) | +36 (1.1) | +41 (1.1) |
+| Ratio above EMA 50 + up over 14 weeks (any side) | +19 (0.8) | +24 (0.9) | +86 (2.2) | −24 (−0.5) |
+
+- The ratio rule limited to both-above matches the leg rule: it is the same signal.
+- Since 2021, "ratio above its MA" kept working only with both legs above.
+  Before 2021 the split case did best at 3M.
+- No t above 2 since 2021. The 2021 → today window was already used as the
+  Setups v2 holdout, and this compares ~10 rule variants: description, not
+  proof.
+
+**In the app:** Pairs (Compare) and the Pair Rank pair detail show a "legs vs
+MA" strip: each leg and the ratio vs their own MA (any type and length, default
+EMA 50), each one's distance percentile and quintile vs its own history, the
+side (both above / both below / split) and the ratio's 14-week change
+(`lib/pairMaState.ts`, `components/pairs/PairMaStrip.tsx`).
 
 ## Study 2 — HARSI green flip, above vs below the MA
 

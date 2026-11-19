@@ -47,6 +47,8 @@ import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
 import type { PairChartFreq } from "@/components/pairs/MiniChart";
 import { PairRatiosTab } from "@/components/pairRank/PairRatiosTab";
 import { PairSetupsTab, loadSetupsSettings, normalizeSetupsSettings, type SetupsSettings } from "@/components/pairRank/PairSetupsTab";
+import { PairMaStrip, loadPairMaCfg } from "@/components/pairs/PairMaStrip";
+import { normalizePairMaCfg, type PairMaCfg } from "@/lib/pairMaState";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import { analyzeConviction, compareRankings } from "@/lib/convictionGraph";
 import { stashWeeklyRanksImport, type WeeklyRanksImport } from "@/lib/pairRankHandoff";
@@ -1247,7 +1249,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
       const mean = pre[i + 1] / cnt; const v = Math.max(0, (pre2[i + 1] - cnt * mean * mean) / (cnt - 1)); const sd = Math.sqrt(v);
       return { time: pt.time, value: sd > 0 ? (pt.value - mean) / sd : null };
     });
-    return { ratio, z };
+    return { ratio, z, legA: sessionCloses(ca0), legB: sessionCloses(cb0) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detail, closesVersion, detailSpread]);
   const detailVerdict = useMemo(() => {
@@ -1309,6 +1311,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   const [tab, setTab] = useState<Tab>("rank");
   // Setups tab settings live here (not in the tab) so they save / restore with the workspace.
   const [setupsSettings, setSetupsSettings] = useState<SetupsSettings>(loadSetupsSettings);
+  // MA used by the pair detail's "legs vs MA" strip — saved with the workspace.
+  const [pairMaCfg, setPairMaCfg] = useState<PairMaCfg>(loadPairMaCfg);
   const [expanded, setExpanded] = usePersistedExpanded<string | null>("pair-rank", null);
   const sort = useTableSort<any>("", "asc", "desc", "pair-rank");
   const grpCollapse = useCollapsedGroups("reit-viz:pair-rank:collapsed-v1");
@@ -1536,8 +1540,9 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     callMax,
     universePin: universePin.serialize(),
     setups: setupsSettings,
+    pairMa: pairMaCfg,
   }), [basketScope.basketId, classFilters, legEdits, cfg, showJudgeEditor, compareId, compareWr, valYears, valAll,
-    detailIndicators, tab, sort.sortKey, sort.sortDir, grpCollapse.collapsed, cf.filters, cfCalls.filters, callMin, callMax, universePin.serialize, setupsSettings]);
+    detailIndicators, tab, sort.sortKey, sort.sortDir, grpCollapse.collapsed, cf.filters, cfCalls.filters, callMin, callMax, universePin.serialize, setupsSettings, pairMaCfg]);
   const { setBasketId: setPrBasketId } = basketScope;
   const { setSort: setPrSort } = sort;
   const { toggle: togglePrGroup } = grpCollapse;
@@ -1569,6 +1574,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     if (typeof s.callMax === "number" && Number.isFinite(s.callMax)) setCallMax(s.callMax);
     if ("universePin" in s) universePin.hydrate(s.universePin);
     if (s.setups && typeof s.setups === "object") setSetupsSettings(normalizeSetupsSettings(s.setups));
+    if (s.pairMa && typeof s.pairMa === "object") setPairMaCfg(normalizePairMaCfg(s.pairMa));
   }, [setPrBasketId, setClassFilters, setLegEdits, setCfg, setValYears, setValAll, setDetailIndicators, setPrSort, togglePrGroup, cf.setAll, cfCalls.setAll, universePin.hydrate]);
   useWorkspaceTab("pair-rank", serializePairRank, restorePairRank);
   // Declared after the restore so the alias wins; re-runs per entrance (the instance
@@ -2847,6 +2853,10 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
               })}
               <span className="w-full text-muted-foreground whitespace-pre-wrap">{detailVerdict.why}</span>
             </div>
+          )}
+          {detailData && !detailSpread && detailData.ratio.length > 5 && (
+            <PairMaStrip labelA={detail.a} labelB={detail.b} a={detailData.legA} b={detailData.legB} cfg={pairMaCfg} onCfg={setPairMaCfg}
+              testid="prk-detail-ma-strip" className="px-3 py-1 border-b border-border" />
           )}
           <div className="flex-1 min-h-0 flex flex-col">
             {detailData && detailData.ratio.length > 5 ? (
