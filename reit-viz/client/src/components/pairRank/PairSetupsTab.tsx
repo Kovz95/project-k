@@ -8,6 +8,9 @@ import { Button } from "@/components/ui/button";
 import { Hinted } from "@/components/Hinted";
 import { ScrollTable, STICKY_HEAD, HEAD_CELL } from "@/components/ScrollTable";
 import { navigateToPairs } from "@/lib/navigateToPairs";
+import { useQuery } from "@tanstack/react-query";
+import { loadBars, type BarRow } from "@/lib/yahooBars";
+import { PairMaStrip } from "@/components/pairs/PairMaStrip";
 import { MA_TYPES, type MaType } from "@/lib/maEngine";
 import { SETUPS_DEFAULTS, SETUPS_HORIZON_LABEL, type SetupsCfg } from "@/lib/pairSetups";
 import { SETUPS_SPLIT_DATE, type SetupsRunResult, type HorizonResult, type PairCall, type ValStat, type PeriodVal } from "@/lib/pairSetupsRun";
@@ -289,9 +292,33 @@ function PairsView({ result, H, zMin }: { result: SetupsRunResult; H: HorizonRes
   );
 }
 
+/** A leg's dividend-adjusted closes up to the run's as-of date — the series the Setups model read
+ *  (lib/pairSetupsRun toLegBars: adjusted close where both raw and adjusted are positive). */
+function adjSeries(row: BarRow | undefined, asOf: string): { time: string; value: number }[] {
+  if (!row?.dates) return [];
+  const cl = row.closes ?? [], adj = row.adjCloses ?? cl, out: { time: string; value: number }[] = [];
+  for (let k = 0; k < row.dates.length; k++) {
+    const d = row.dates[k];
+    if (d > asOf) break;
+    if (cl[k] > 0 && adj[k] > 0) out.push({ time: d, value: adj[k] });
+  }
+  return out;
+}
+
 function PairDetail({ result, H, c, onClose }: { result: SetupsRunResult; H: HorizonResult; c: PairCall; onClose: () => void }) {
   const flip = c.z < 0;
   const long = result.legs[flip ? c.j : c.i], short = result.legs[flip ? c.i : c.j];
+  // Both legs' bars, from the same loader as the model's worker, read at the run's as-of date.
+  const legsQ = useQuery({
+    queryKey: ["pair-setups-detail-legs", long, short, result.asOf],
+    queryFn: async () => {
+      const rows: Record<string, BarRow> = {};
+      await loadBars([long, short], { fields: ["closes", "adjCloses"], onChunk: (chunk) => { Object.assign(rows, chunk); } });
+      return { a: adjSeries(rows[long], result.asOf), b: adjSeries(rows[short], result.asOf) };
+    },
+    staleTime: 10 * 60_000,
+  });
+  const ma = result.cfg.maDaily;
   return (
     <div className="border border-border rounded p-3 text-xs space-y-2" data-testid="prk-setups-detail">
       <div className="flex items-center gap-3">
@@ -300,6 +327,15 @@ function PairDetail({ result, H, c, onClose }: { result: SetupsRunResult; H: Hor
         <Hinted id="prk-setups-detail-open"><Button size="sm" variant="outline" className="h-6 px-2 text-xs gap-1 ml-auto" onClick={() => navigateToPairs(long, short)} data-testid="prk-setups-detail-open"><ExternalLink className="w-3 h-3" /> Open in Pairs</Button></Hinted>
         <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={onClose} data-testid="prk-setups-detail-close">Close</Button>
       </div>
+      {legsQ.data && legsQ.data.a.length > 0 && legsQ.data.b.length > 0 ? (
+        <PairMaStrip labelA={long} labelB={short} a={legsQ.data.a} b={legsQ.data.b} cfg={{ type: ma.type, len: ma.len }}
+          locked={`Fixed to this run's daily MA (${ma.type} ${ma.len}) on dividend-adjusted closes as of ${result.asOf}, so it shows what the model saw. Change the MA in the Setups toolbar and run again.`}
+          testid="prk-setups-detail-ma-strip" className="py-1 border-y border-border/50" />
+      ) : (
+        <div className="text-muted-foreground flex items-center gap-1" data-testid="prk-setups-detail-ma-loading">
+          {legsQ.isError || (legsQ.data && (!legsQ.data.a.length || !legsQ.data.b.length)) ? "Leg prices unavailable — no MA strip." : <><Loader2 className="w-3 h-3 animate-spin" /> Loading both legs vs their MA…</>}
+        </div>
+      )}
       <div className="text-muted-foreground">The largest contributions (bp toward {long}); the rest of the model's {result.features.length} criteria add the remainder of the edge.</div>
       <ul className="space-y-0.5">
         {c.top.map(([k, bp]) => <li key={k} className="font-mono"><span className={(flip ? -bp : bp) >= 0 ? "text-emerald-400" : "text-red-400"}>{fmtBp(flip ? -bp : bp, 1)} bp</span> <span className="font-sans text-foreground">{result.features[k]?.label}</span></li>)}

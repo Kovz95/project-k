@@ -84,6 +84,45 @@ await page.click('[data-testid^="prk-setups-pair-"]');
 await page.waitForSelector(sel('prk-setups-detail'), { timeout: 5000 });
 const detail = await page.$eval(sel('prk-setups-detail'), (e) => e.innerText.replace(/\s+/g, ' '));
 check('pair detail shows the call and its reasons', /Long .* short/.test(detail) && /bp/.test(detail), detail.slice(0, 220));
+// legs-vs-MA strip in the detail: fixed to the run's daily MA, adjusted closes as of the run date
+{
+  const [, dLong, dShort] = detail.match(/Long (\S+) \/ short (\S+)/) ?? [];
+  const gotStrip = await page.waitForSelector(sel('prk-setups-detail-ma-strip-a'), { timeout: 60000 }).then(() => true).catch(() => false);
+  check('pair detail shows the legs-vs-MA strip', gotStrip);
+  if (gotStrip) {
+    const st = await page.evaluate(() => {
+      const q = (k) => document.querySelector(`[data-testid="prk-setups-detail-ma-strip-${k}"]`);
+      const chip = (k) => { const el = q(k); return el ? { label: el.dataset.label, state: el.dataset.state, dist: +el.dataset.dist, pct: el.dataset.pct === '' ? null : +el.dataset.pct, text: el.innerText } : null; };
+      return { a: chip('a'), b: chip('b'), ratio: chip('ratio'), side: document.querySelector('[data-testid="prk-setups-detail-ma-strip"]')?.dataset.side, fixed: q('ma-fixed')?.innerText ?? '', picker: !!q('ma-type'),
+        hint: document.querySelector('[data-hint-id="prk-setups-detail-ma-strip-ma"]')?.getAttribute('data-hint') ?? '' };
+    });
+    const sideOf = (s) => (s.a.state === 'above' && s.b.state === 'above' ? 'bothAbove' : s.a.state === 'below' && s.b.state === 'below' ? 'bothBelow' : 'split');
+    check('strip legs = the call (long / short) and the ratio is long ÷ short', st.a?.label === dLong && st.b?.label === dShort && st.ratio?.label === `${dLong}/${dShort}`, `${st.a?.text} | ${st.b?.text} | ${st.ratio?.text} | ${st.side}`);
+    check('strip MA is fixed to the run\'s daily MA (no picker)', st.fixed === 'vs EMA 50' && !st.picker && /what the model saw/.test(st.hint), `${st.fixed} · ${st.hint.slice(0, 80)}`);
+    check('strip side = the two legs\' states', st.side === sideOf(st));
+    if (/localhost|127\.0\.0\.1/.test(BASE)) {
+      // independent: hand-rolled EMA 50 + own-history percentile on the same loader's adjusted closes, cut at the run date
+      const asOf = st.hint.match(/as of (\d{4}-\d{2}-\d{2})/)?.[1];
+      const legs = await page.evaluate(async (A, B) => {
+        const { loadBars } = await import('/src/lib/yahooBars.ts');
+        const rows = {}; await loadBars([A, B], { fields: ['closes', 'adjCloses'], onChunk: (c) => Object.assign(rows, c) });
+        return { a: rows[A], b: rows[B] };
+      }, dLong, dShort);
+      const ser = (r) => r.dates.map((d, k) => ({ time: d, value: r.adjCloses[k], raw: r.closes[k] })).filter((p) => p.time <= asOf && p.value > 0 && p.raw > 0);
+      const man = (pts) => {
+        const v = pts.map((p) => p.value), L = 50, k = 2 / (L + 1); let s = 0; for (let i = 0; i < L; i++) s += v[i]; s /= L;
+        const dist = [(v[L - 1] / s - 1) * 100]; for (let i = L; i < v.length; i++) { s = v[i] * k + s * (1 - k); dist.push((v[i] / s - 1) * 100); }
+        const x = dist[dist.length - 1]; return { dist: x, pct: (dist.filter((d) => d < x).length + dist.filter((d) => d === x).length / 2) / dist.length };
+      };
+      const A = ser(legs.a), B = ser(legs.b), bMap = new Map(B.map((p) => [p.time, p.value]));
+      const R = A.filter((p) => bMap.has(p.time)).map((p) => ({ time: p.time, value: p.value / bMap.get(p.time) }));
+      const at = R[R.length - 1].time, upTo = (s) => s.filter((p) => p.time <= at);
+      const ea = man(upTo(A)), eb = man(upTo(B)), er = man(R);
+      const ok = [[st.a, ea], [st.b, eb], [st.ratio, er]].every(([c, e]) => Math.abs(c.dist - e.dist) < 0.001 && Math.abs(c.pct - e.pct) < 1e-4);
+      check(`strip numbers = hand-rolled EMA 50 + percentile on adjusted closes as of ${asOf}`, ok, `${st.a.dist}/${st.b.dist}/${st.ratio.dist} vs ${ea.dist.toFixed(3)}/${eb.dist.toFixed(3)}/${er.dist.toFixed(3)}`);
+    }
+  }
+}
 await page.screenshot({ path: `${SHOTS}/setups-pairs.png` });
 // filter
 await page.type(sel('prk-setups-pairs-search'), 'O');

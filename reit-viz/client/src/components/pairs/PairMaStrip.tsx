@@ -49,7 +49,7 @@ const SIDE_CLS: Record<PairSide, string> = {
   split: "border-amber-500/50 text-amber-300 bg-amber-500/10",
 };
 
-export function PairMaStrip({ labelA, labelB, a, b, cfg: cfgProp, onCfg, testid = "pair-ma-strip", className = "" }: {
+export function PairMaStrip({ labelA, labelB, a, b, cfg: cfgProp, onCfg, locked, testid = "pair-ma-strip", className = "" }: {
   labelA: string;
   labelB: string;
   a: { time: string; value: number }[] | null | undefined;
@@ -57,6 +57,8 @@ export function PairMaStrip({ labelA, labelB, a, b, cfg: cfgProp, onCfg, testid 
   /** Controlled MA setting (lift it to the page to save it with the workspace); omitted → remembered per browser. */
   cfg?: PairMaCfg;
   onCfg?: (c: PairMaCfg) => void;
+  /** Fixed MA (pass `cfg`): shows it as text instead of the pickers; the string says why (hint). */
+  locked?: string;
   testid?: string;
   className?: string;
 }) {
@@ -79,8 +81,11 @@ export function PairMaStrip({ labelA, labelB, a, b, cfg: cfgProp, onCfg, testid 
     <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] ${className}`} data-testid={testid} data-side={st.side ?? ""}>
       <Hinted id={`${testid}-ma`} hint={{
         does: "Where each leg and the ratio sit against their own moving average, read at the pair's last common date. Bars are the series' own (daily for prices). The ratio is built on the legs' common dates.",
-        read: "Default EMA 50 = the Setups model and the MA / pullback study (docs/ma-extension-study-results.md).",
+        read: locked ?? "Default EMA 50 = the Setups model and the MA / pullback study (docs/ma-extension-study-results.md).",
       }}>
+        {locked ? (
+          <span className="text-muted-foreground whitespace-nowrap" data-testid={`${testid}-ma-fixed`}>vs <span className="text-foreground font-mono">{maLabel}</span></span>
+        ) : (
         <span className="flex items-center gap-1 text-muted-foreground">
           vs
           <select className="h-5 bg-background border border-border rounded px-0.5 text-[11px]" value={cfg.type} onChange={(e) => setCfg({ ...cfg, type: e.target.value as MaType })} data-testid={`${testid}-ma-type`}>
@@ -89,6 +94,7 @@ export function PairMaStrip({ labelA, labelB, a, b, cfg: cfgProp, onCfg, testid 
           <input type="number" min={2} max={400} className="h-5 w-12 bg-background border border-border rounded px-1 text-[11px]" value={lenDraft}
             onChange={(e) => setLenDraft(e.target.value)} onBlur={commitLen} onKeyDown={(e) => { if (e.key === "Enter") commitLen(); }} data-testid={`${testid}-ma-len`} />
         </span>
+        )}
       </Hinted>
       <StateChip label={labelA} s={st.a} maLabel={maLabel} testid={`${testid}-a`} />
       <StateChip label={labelB} s={st.b} maLabel={maLabel} testid={`${testid}-b`} />
