@@ -93,6 +93,7 @@ func (s *Server) EvaluateExchange(ctx context.Context, req *alertv1.EvaluateExch
 			conditions = parsed
 		}
 		embed := discord.FormatAlertEmbed(discord.AlertInfo{
+			Name:       a.Name,
 			Ticker:     ticker,
 			StockName:  pgText(a.StockName),
 			Action:     pgText(a.Action),

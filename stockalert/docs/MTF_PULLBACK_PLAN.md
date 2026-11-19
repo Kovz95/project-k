@@ -1,10 +1,10 @@
 # Plan: Multi-timeframe "pullback in trend" alerts
 
 _Drafted 2026-11-19 on branch `feat/mtf-pullback-alerts` (from `main` 339793a).
-Status: **P1 (alert-once trigger mode), P2 (hourly↔daily alignment) and P3 (pullback preset
-UI) done 2026-11-19.** All 12 `go.work` modules build and test; UI tsc/lint/build clean;
-migration and UpdateAlert semantics verified against the local Postgres in a rolled-back
-transaction. P4–P5 not started._
+Status: **P1 (alert-once trigger mode), P2 (hourly↔daily alignment), P3 (pullback preset
+UI) and P4 (Discord name, grouping, `multi_timeframe` channel keyword) done 2026-11-19.**
+All 12 `go.work` modules build and test; UI tsc/lint/build clean; migration and UpdateAlert
+semantics verified against the local Postgres in a rolled-back transaction. P5 not started._
 
 ## 0. Ask (user's words)
 
@@ -150,12 +150,36 @@ Hourly variant: alert timeframe hourly, `_weekly` → `_daily`.
   directions, every rule) and checks each operand resolves to a number. Change it with
   `pullbackPreset.ts`.
 
-### P4: Discord
+### P4: Discord. DONE
 
-- Add the alert name to `AlertInfo`/embed. Split the condition list into
-  "Trend (Weekly)" vs "Pullback (Daily)" by suffix (works for any cross-TF alert).
-- Custom-channel keyword `multi_timeframe` modelled on `price_level` (`discord/custom.go`): it
-  matches any alert with a `_<tf>` operand or mixed-TF groups, so these go to a dedicated channel.
+- `AlertInfo.Name`: the embed description opens with the alert's name in bold, unless it
+  adds nothing to the title (blank, bare ticker/company, "<Company> Alert", "New Alert"). A
+  bulk "<TICKER> - " prefix is dropped (`discord/conditions.go` `displayAlertName`).
+- Conditions are grouped by the highest timeframe each one reads (`groupByTimeframe`):
+  a condition's base is its mixed-group tag or the alert's timeframe, and a `_<tf>` operand
+  above that moves it up, so `Close[-1] > ema(20)_weekly[-1]` on a daily alert sits under
+  Weekly. Highest timeframe first, bold headers. A single-timeframe alert keeps the flat
+  list unchanged. Preset alerts (recognised by the "Pullback in uptrend" / "Bounce in
+  downtrend" name) get role headers: **Trend (Weekly)** / **Pullback (Daily)** (or
+  **Bounce**). Other cross-TF alerts get plain **Weekly** / **Daily** headers.
+- Mixed-group conditions are flattened as `discord.TagTimeframe(tf, cond)` → `"[1wk] cond"`
+  (the handler already did this inline; the discord package now owns the format and strips
+  the tag when rendering).
+- Custom-channel keyword `multi_timeframe` (`discord/custom.go`, `IsMultiTimeframe`):
+  matches any `_<tf>` operand or tagged mixed-group condition. Accepted (case-insensitive,
+  stored lower-case) by `apps/grpc/discord_service` `validateCondition`; the
+  `/discord/custom` form has an "Any multi-timeframe alert" option.
+- Found on the way: migration 006 (2026-08-06, 6f19582) set every alert's `action` to `''`
+  (all 29k local rows), but the embed always added an "Action" field. Discord requires
+  non-empty field values, so triggered-alert embeds may have been rejected since then. Not
+  confirmed against Discord or the prod worker logs; empty Action/Timeframe fields are now
+  omitted. Truncation is now by character, not byte.
+- `AlertService.EvaluateExchange` (manual eval path) also passes the name.
+- Tests: `discord/conditions_test.go` (keyword detection, grouping, role headers, name
+  rules, no empty fields, rune-safe truncation), `custom_test.go`
+  (`TestCustomChannelResolver_MultiTimeframe`), handler `TestFanout_PullbackAlert` /
+  `TestFanout_MixedTimeframeGroups` (end to end through `dispatchTriggered`), and
+  `discord_service` `TestValidateConditionKeywords`.
 - Later: live values in the embed ("RSI 38.2, 2.1% above the 20-week EMA").
 
 ### P5: Verify and roll out

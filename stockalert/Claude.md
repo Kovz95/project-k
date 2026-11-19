@@ -257,6 +257,16 @@ Routes include: `/` (dashboard), `/alerts` (+ `/add`, `/audit`, `/history`,
 - `discord.Router` loads `discord_channels_config` from `app_documents` at
   startup and caches `stock_metadata`, mapping ticker/timeframe/economy →
   webhook URL. Embeds are batched (≤10/message) and rate-limited (~2s/webhook).
+- A triggered alert also fans out to portfolio, ticker and **custom condition**
+  channels (`apps/scheduler/internal/handler/common.go` `dispatchTriggered`).
+  Custom channels match a condition string exactly (after normalization), or one
+  of two category keywords: `price_level` (any price-vs-number condition) and
+  `multi_timeframe` (any `_<tf>` operand or mixed-timeframe groups, e.g. the
+  "Pullback in trend" preset). Matching lives in `discord/custom.go`; the
+  keywords are also accepted by `apps/grpc/discord_service` validation.
+- The embed (`discord/formatter.go`) shows the alert's name when it says more
+  than the title, and groups conditions by timeframe once they span more than
+  one (`discord/conditions.go`).
 
 ---
 
