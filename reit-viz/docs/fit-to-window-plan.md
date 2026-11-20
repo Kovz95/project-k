@@ -223,3 +223,17 @@ P0 + P1 together (detector + foundation) → P2 Charts → P3 Shell/Workspaces/D
 three cover everything the user named. Then P4–P11 in nav order, then P12.
 Phase 1 alone should clear most pop-up findings app-wide (global popper cap + dialog
 base), so the later phases are mostly in-panel reflow work.
+
+## 8. Progress
+
+- 2026-11-07: P0 checker + P2 Charts (6100971, prod 0 findings); §5b pop-up pass at 1024×640 (all fixed
+  pages clean, prod verified).
+- 2026-11-20: **P3** `/data` + header dialogs (Workspaces, Data Management) — 0 findings at all 4 viewports,
+  15 pop-ups each, no fixes needed.
+- 2026-11-20: **whole-app panel run** (every route, 4 viewports, `--quick`, prod): 376 page states, 46
+  findings on 5 pages, all fixed (commit after 0c3e1993) and re-run at 0 locally:
+  Valuation Workbench header group wraps; Pair Screener cointegration as-of input `w-36`; Fib Analysis
+  bounce row wraps; Pattern Screener `minmax(0,1fr)` + plain both-axes scroll box for the results table
+  (Radix ScrollArea hides sideways overflow — don't wrap wide tables in it); Charts ticker-dropdown name
+  marked `data-fit-ignore` (deliberate truncation, full name in tooltip + list).
+- Next: whole-app pop-up pass at 1920 / 1440 (running), side-panel-min pop-up runs, modal openers.
