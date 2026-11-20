@@ -7,8 +7,18 @@
 //
 // Kept React-free and engine-free (type-only import), so the page can import
 // it cheaply and the alert worker can import the pure evaluator.
-import type { HarsiCellSeries } from "@/lib/harsiDeciles";
+import type { DecileAxes, HarsiCellSeries } from "@/lib/harsiDeciles";
 import { isPriceMetric } from "@shared/metricChange";
+
+/** Engine-free copies (this module must not import lib/harsiDeciles at runtime). */
+const parseDecileAxes = (v: unknown): DecileAxes => (v === "md" || v === "mw" ? v : "wd");
+const AXES_TXT: Record<DecileAxes, { label: string; rows: string; cols: string }> = {
+  wd: { label: "W×D", rows: "weekly", cols: "daily" },
+  md: { label: "M×D", rows: "monthly", cols: "daily" },
+  mw: { label: "M×W", rows: "monthly", cols: "weekly" },
+};
+/** "W×D" / "M×D" / "M×W" of an alert config (absent = weekly × daily). */
+export const harsiAlertAxesLabel = (cfg: { axes?: DecileAxes }): string => AXES_TXT[parseDecileAxes(cfg.axes)].label;
 
 export const HARSI_DECILES_ALERT_KIND = "harsi-deciles";
 export const HARSI_DECILES_ALERT_ROUTE = "/harsi-optimizer";
@@ -23,6 +33,9 @@ export interface HarsiDecilesAlertConfig {
   /** "entered" = today's cell is chosen and yesterday's was different; "in" = today's cell is chosen. */
   fireOn: "entered" | "in";
   weeklyMode?: "completed" | "live";
+  /** Rows × columns timeframes the cells were found on (lib/harsiDeciles DecileAxes). Absent =
+   *  weekly × daily — every alert saved before. */
+  axes?: DecileAxes;
   /** Bars of history before own-history deciles count (default 252, as the study). */
   minHistory?: number;
   label?: string;
@@ -56,11 +69,12 @@ export function normalizeHarsiDecilesAlert(cfg: Partial<HarsiDecilesAlertConfig>
   const seen = new Set<string>();
   const cells = (c.cells ?? []).filter((x) => x && validDecile(x.w) && validDecile(x.d) && !seen.has(`${x.w},${x.d}`) && (seen.add(`${x.w},${x.d}`), true))
     .map((x) => ({ w: x.w, d: x.d }));
-  if (!cells.length) return { error: "Pick at least one weekly × daily cell." };
+  if (!cells.length) return { error: "Pick at least one cell." };
   return {
     tickers, mode, cells,
     fireOn: c.fireOn === "in" ? "in" : "entered",
-    weeklyMode: c.weeklyMode === "live" ? "live" : "completed",
+    weeklyMode: c.weeklyMode === "live" && parseDecileAxes(c.axes) === "wd" ? "live" : "completed",
+    ...(parseDecileAxes(c.axes) !== "wd" ? { axes: parseDecileAxes(c.axes) } : {}),
     ...(typeof c.minHistory === "number" && c.minHistory > 0 ? { minHistory: Math.round(c.minHistory) } : {}),
     ...(c.label ? { label: c.label } : {}),
     ...(metricOrNull(c.metric) ? { metric: metricOrNull(c.metric) as string } : {}),
@@ -72,7 +86,7 @@ export function harsiDecilesAlertLabel(cfg: HarsiDecilesAlertConfig): string {
   if (cfg.label) return cfg.label;
   const cells = cfg.cells.map((c) => harsiCellLabel(cfg.mode, c.w, c.d));
   const cellText = cells.length <= 3 ? cells.join(", ") : `${cells.slice(0, 2).join(", ")} +${cells.length - 2} cells`;
-  return `HARSI deciles · ${cfg.mode === "own" ? "own history" : "RSI levels"} · W×D ${cellText} · ${cfg.fireOn === "in" ? "in cell" : "entered"}${cfg.weeklyMode === "live" ? " · live week" : ""}${cfg.metric ? ` · on ${cfg.metric}` : ""}`;
+  return `HARSI deciles · ${cfg.mode === "own" ? "own history" : "RSI levels"} · ${AXES_TXT[parseDecileAxes(cfg.axes)].label} ${cellText} · ${cfg.fireOn === "in" ? "in cell" : "entered"}${cfg.weeklyMode === "live" ? " · live week" : ""}${cfg.metric ? ` · on ${cfg.metric}` : ""}`;
 }
 
 /** What AlertMeButton's getSpec() returns: the spec the adapter replays + a summary line. */
@@ -80,7 +94,10 @@ export function buildHarsiDecilesAlertSpec(cfg: Partial<HarsiDecilesAlertConfig>
   const n = normalizeHarsiDecilesAlert(cfg);
   if ("error" in n) return n;
   const cells = n.cells.map((c) => harsiCellLabel(n.mode, c.w, c.d)).join(", ");
-  const summary = `Every night: compute HARSI weekly (${n.weeklyMode === "live" ? "live week" : "last completed week"}) × daily RSI${n.metric ? ` on ${n.metric}` : ""} ${n.mode === "own" ? "own-history deciles" : "fixed RSI levels"} for ${n.tickers.length.toLocaleString()} name${n.tickers.length === 1 ? "" : "s"} and report each one ${n.fireOn === "in" ? "sitting in" : "newly entering"} weekly × daily ${cells}.`;
+  const ax = AXES_TXT[parseDecileAxes(n.axes)];
+  const rowsWhen = n.axes ? "last completed month" : n.weeklyMode === "live" ? "live week" : "last completed week";
+  const colsWhen = n.axes === "mw" ? " (last completed week)" : "";
+  const summary = `Every night: compute HARSI ${ax.rows} (${rowsWhen}) × ${ax.cols}${colsWhen} RSI${n.metric ? ` on ${n.metric}` : ""} ${n.mode === "own" ? "own-history deciles" : "fixed RSI levels"} for ${n.tickers.length.toLocaleString()} name${n.tickers.length === 1 ? "" : "s"} and report each one ${n.fireOn === "in" ? "sitting in" : "newly entering"} ${ax.rows} × ${ax.cols} ${cells}.`;
   return { spec: n, summary };
 }
 

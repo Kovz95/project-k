@@ -14,8 +14,8 @@ import { useBaskets } from "@/lib/useBaskets";
 import { listedBaskets } from "@/lib/autoBaskets";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import {
-  DECILE_HORIZONS, HARSI_DECILE_DEFAULTS, MIN_BLOCKS, PULLBACK_FRESH_BARS, PULLBACK_LABEL, PULLBACK_RSI_LENGTH, trainTestCheck, todayCells,
-  type CellStat, type DecileMode, type DecileResult, type DecileSplit, type DecileTickerInput,
+  AXES_NAMES, DECILE_AXES, DECILE_HORIZONS, HARSI_DECILE_DEFAULTS, MIN_BLOCKS, PULLBACK_FRESH_BARS, PULLBACK_LABEL, PULLBACK_RSI_LENGTH, trainTestCheck, todayCells,
+  type CellStat, type DecileAxes, type DecileMode, type DecileResult, type DecileSplit, type DecileTickerInput,
 } from "@/lib/harsiDeciles";
 import { useTableSort } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -52,20 +52,24 @@ const MODE_HINT: Record<DecileMode, string> = {
 // Column catalog (docs/plain-english-headers-plan.md §E15): header text + hover
 // definitions for the heatmap edges, the Today table and the train → test table.
 // Display only — nothing here is persisted; the CSVs keep their own headers.
-interface HdCtx { h: string; entries: boolean }
+type AxNames = (typeof AXES_NAMES)[DecileAxes];
+interface HdCtx { h: string; entries: boolean; ax: AxNames }
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/** "last completed week" / "last completed month" for a coarse axis word. */
+const doneWord = (w: string) => (w === "monthly" ? "last completed month" : w === "weekly" ? "last completed week" : "");
 const sampleWord = (c: HdCtx) => (c.entries ? "entry days (name-days on which a name moved into the cell)" : "name-days (one per name per day in the cell)");
 const HD_DEFS: ColumnDef<HdCtx>[] = [
-  { key: "grid.corner", header: "Weekly RSI (rows) × Daily RSI (columns)",
-    help: (c) => ({ does: `Each cell = the chosen statistic of the ${c.h} forward return over days when the weekly HARSI RSI sat in the row's bucket and the daily HARSI RSI in the column's bucket.`, read: "Click a cell for its dates and names. •• / • = false-discovery q < 0.05 / < 0.10. Cells under the min sample show just their count." }) },
-  { key: "grid.weeklyAlone", header: "Weekly alone",
-    help: (c) => ({ does: `The row's weekly bucket on its own, ignoring the daily RSI: the same statistic of the ${c.h} forward return over every day in that weekly bucket.` }) },
-  { key: "grid.dailyAlone", header: "Daily alone",
-    help: (c) => ({ does: `The column's daily bucket on its own, ignoring the weekly RSI (${c.h} forward return).`, read: "The corner cell at the end of this row is the average over all days (the normal level)." }) },
+  { key: "grid.corner", header: (c) => `${cap(c.ax.row)} RSI (rows) × ${cap(c.ax.col)} RSI (columns)`,
+    help: (c) => ({ does: `Each cell = the chosen statistic of the ${c.h} forward return over days when the ${c.ax.row} HARSI RSI sat in the row's bucket and the ${c.ax.col} HARSI RSI in the column's bucket.`, read: "Click a cell for its dates and names. •• / • = false-discovery q < 0.05 / < 0.10. Cells under the min sample show just their count." }) },
+  { key: "grid.weeklyAlone", header: (c) => `${cap(c.ax.row)} alone`,
+    help: (c) => ({ does: `The row's ${c.ax.row} bucket on its own, ignoring the ${c.ax.col} RSI: the same statistic of the ${c.h} forward return over every day in that ${c.ax.row} bucket.` }) },
+  { key: "grid.dailyAlone", header: (c) => `${cap(c.ax.col)} alone`,
+    help: (c) => ({ does: `The column's ${c.ax.col} bucket on its own, ignoring the ${c.ax.row} RSI (${c.h} forward return).`, read: "The corner cell at the end of this row is the average over all days (the normal level)." }) },
   { key: "today.ticker", header: "Ticker", help: { does: "Each name in the run. Click a row to open its cell's drill-down." } },
-  { key: "today.wRsi", header: "Weekly RSI", help: { does: "Today's weekly HARSI RSI (last completed week, or the in-progress week in live mode)." } },
-  { key: "today.dRsi", header: "Daily RSI", help: { does: "Today's daily HARSI RSI." } },
-  { key: "today.w", header: "Weekly bucket", help: { does: "The weekly bucket the name sits in today, under the decile meaning picked above the table (D1–D10, or the RSI band for fixed levels).", read: "Filter on 1–10: e.g. 7-10 = the hot weekly half of a pullback. Click a row to open today's cell." } },
-  { key: "today.d", header: "Daily bucket", help: { does: "The daily bucket the name sits in today, under the same decile meaning.", read: "Filter on 1–10: e.g. 1-4 = a cooled daily." } },
+  { key: "today.wRsi", header: (c) => `${cap(c.ax.row)} RSI`, help: (c) => ({ does: `Today's ${c.ax.row} HARSI RSI (${doneWord(c.ax.row)}${c.ax.row === "weekly" ? ", or the in-progress week in live mode" : ""}).` }) },
+  { key: "today.dRsi", header: (c) => `${cap(c.ax.col)} RSI`, help: (c) => ({ does: `Today's ${c.ax.col} HARSI RSI${c.ax.col === "weekly" ? " (last completed week)" : ""}.` }) },
+  { key: "today.w", header: (c) => `${cap(c.ax.row)} bucket`, help: (c) => ({ does: `The ${c.ax.row} bucket the name sits in today, under the decile meaning picked above the table (D1–D10, or the RSI band for fixed levels).`, read: `Filter on 1–10: e.g. 7-10 = a hot ${c.ax.row}. Click a row to open today's cell.` }) },
+  { key: "today.d", header: (c) => `${cap(c.ax.col)} bucket`, help: (c) => ({ does: `The ${c.ax.col} bucket the name sits in today, under the same decile meaning.`, read: `Filter on 1–10: e.g. 1-4 = a cooled ${c.ax.col}.` }) },
   { key: "today.wCol", header: "W candle", help: { does: `Colour of the last completed week's HARSI candle — the Charts HARSI candles (Heikin-Ashi candles of the RSI line) at the Charts default RSI ${PULLBACK_RSI_LENGTH}, not this run's RSI ${HARSI_DECILE_DEFAULTS.rsiLength}.` } },
   { key: "today.dCol", header: "D candle", help: { does: `Colour of today's daily HARSI candle at the Charts default RSI ${PULLBACK_RSI_LENGTH}.` } },
   { key: "today.setup", header: "Pullback setup",
@@ -103,12 +107,12 @@ type TodayRow = ReturnType<typeof todayCells>[number] & {
 };
 const SETUP_SHORT: Record<"dflip" | "wred", string> = { dflip: "Daily green flip", wred: "Weekly red flip" };
 const colWord = (c: 0 | 1 | null | undefined) => (c === 1 ? "green" : c === 0 ? "red" : null);
-const TODAY_COLUMNS: FilterColumn<TodayRow>[] = [
+const todayColumns = (ax: AxNames): FilterColumn<TodayRow>[] => [
   { key: "today.ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
-  { key: "today.wRsi", type: "num", label: "Weekly RSI", get: (r) => r.wRsi },
-  { key: "today.dRsi", type: "num", label: "Daily RSI", get: (r) => r.dRsi },
-  { key: "today.w", type: "num", label: "Weekly bucket", get: (r) => r.w },
-  { key: "today.d", type: "num", label: "Daily bucket", get: (r) => r.d },
+  { key: "today.wRsi", type: "num", label: `${cap(ax.row)} RSI`, get: (r) => r.wRsi },
+  { key: "today.dRsi", type: "num", label: `${cap(ax.col)} RSI`, get: (r) => r.dRsi },
+  { key: "today.w", type: "num", label: `${cap(ax.row)} bucket`, get: (r) => r.w },
+  { key: "today.d", type: "num", label: `${cap(ax.col)} bucket`, get: (r) => r.d },
   { key: "today.wCol", type: "cat", label: "W candle", get: (r) => colWord(r.wCol) },
   { key: "today.dCol", type: "cat", label: "D candle", get: (r) => colWord(r.dCol) },
   { key: "today.setup", type: "cat", label: "Pullback setup", get: (r) => r.setup },
@@ -118,6 +122,8 @@ const TODAY_COLUMNS: FilterColumn<TodayRow>[] = [
   { key: "today.excess", type: "num", label: "vs normal", get: (r) => (Number.isFinite(r.excess) ? r.excess * 100 : null) },
   { key: "today.pctUp", type: "num", label: "% up", get: (r) => r.up },
 ];
+const TODAY_COLUMNS = todayColumns(AXES_NAMES.wd);
+const TODAY_COLUMNS_BY_AXES: Record<DecileAxes, FilterColumn<TodayRow>[]> = { wd: TODAY_COLUMNS, md: todayColumns(AXES_NAMES.md), mw: todayColumns(AXES_NAMES.mw) };
 const todaySortValue = (r: TodayRow, key: string): number | string | null => {
   if (key === "today.ticker") return r.ticker;
   if (key === "today.setup") return r.setup ? (r.pullback?.barsAgo != null ? 100 - r.pullback.barsAgo : 1) : null; // freshest first
@@ -200,7 +206,10 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
   const events = cfg.events;
   /** The grids the view reads: every day, or only cell-entry days. */
   const gridsOf = (r: DecileResult) => (events === "entries" ? r.entryGrids : r.grids);
-  const hdCtx: HdCtx = { h: horizon, entries: events === "entries" };
+  /** The axes the shown grids were run on (the control's pick until a run lands). */
+  const axes: DecileAxes = result?.axes ?? cfg.axes;
+  const ax = AXES_NAMES[axes];
+  const hdCtx: HdCtx = { h: horizon, entries: events === "entries", ax };
   const toggleMode = (m: DecileMode) => {
     const has = cfg.modes.includes(m);
     const next = has ? cfg.modes.filter((x) => x !== m) : [...cfg.modes, m];
@@ -318,7 +327,7 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
       const res = await new Promise<DecileResult>((resolve, reject) => {
         worker.onmessage = (e) => (e.data?.type === "result" ? resolve(e.data.result) : reject(new Error(e.data?.error ?? "worker failed")));
         worker.onerror = (e) => reject(new Error(e.message));
-        worker.postMessage({ type: "run", inputs, params: { startDate: startIso || undefined, endDate: endIso || undefined, testStart: testStartIn || undefined, weeklyMode: cfg.weeklyMode } });
+        worker.postMessage({ type: "run", inputs, params: { startDate: startIso || undefined, endDate: endIso || undefined, testStart: testStartIn || undefined, weeklyMode: cfg.weeklyMode, axes: cfg.axes } });
       }).finally(() => worker.terminate());
       if (!live()) return; // signal metric switched mid-run: drop the stale result
       setResult(res);
@@ -379,7 +388,7 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
                       onClick={() => c.n > 0 && setSel({ mode, w, d })}
                       className={`w-12 h-7 text-center border border-border/30 ${c.n > 0 ? "cursor-pointer" : ""} ${isSel ? "outline outline-2 outline-primary" : ""}`}
                       style={{ background: ok && metric !== "n" ? cellColor(valueOf(c, base), scale) : undefined }}
-                      title={`Weekly ${decLabel(mode, w)} × daily ${decLabel(mode, d)} · ${horizon} · ${SPLIT_LABEL[split]}\n${tip(c, base)}`}
+                      title={`${cap(ax.row)} ${decLabel(mode, w)} × ${ax.col} ${decLabel(mode, d)} · ${horizon} · ${SPLIT_LABEL[split]}\n${tip(c, base)}`}
                       data-testid={`hd-cell-${mode}-${w}-${d}`}
                     >
                       {ok ? <>{show(c)}{sigMark(c) && <span className="text-[8px] align-super ml-px">{sigMark(c)}</span>}</> : c.n > 0 ? <span className="text-muted-foreground/50">{c.n}</span> : ""}
@@ -439,10 +448,10 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
     avg: r.cell && r.cell.n >= minN ? r.cell.mean * 100 : null,
     up: r.cell && r.cell.n >= minN ? r.cell.hit * 100 : null,
   })), [today, minN]);
-  const todayCf = useColumnFilters(TODAY_COLUMNS, { persistKey: "harsi-deciles-today" });
+  const todayCf = useColumnFilters(TODAY_COLUMNS_BY_AXES[axes], { persistKey: "harsi-deciles-today" });
   const todaySort = useTableSort<TodayRow>("", "desc", "desc", "harsi-deciles-today");
   const todayShown = useMemo(() => todaySort.apply(todayCf.apply(todayRows), todaySortValue), [todayRows, todayCf.apply, todaySort.apply]);
-  /** One click: the pullback zone (hot weekly D7–D10 × cooled daily D1–D4) on own-history deciles. */
+  /** One click: the pullback zone (hot rows D7–D10 × cooled columns D1–D4) on own-history deciles. */
   const showPullbackZone = () => {
     if (todayMode !== "own") setTodayMode("own");
     todayCf.setFilter("today.w", "7-10");
@@ -518,8 +527,17 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
             </button>
           ))}
         </span>
-        <span className="text-muted-foreground" title="Weekly value on each day: the last completed week (no lookahead) or the in-progress week so far (what a weekly chart shows mid-week). Re-run to apply.">weekly</span>
+        <span className="text-muted-foreground" title="Rows × columns timeframes: weekly × daily (the original study), monthly × daily or monthly × weekly. Monthly and weekly-as-columns use the last COMPLETED month / week on each day (no lookahead); the 2026-11-19 study found monthly-percentile combos significant. Re-run to apply.">axes</span>
         <span className="inline-flex rounded border border-border overflow-hidden">
+          {DECILE_AXES.map((a) => (
+            <button key={a} type="button" onClick={() => patch({ axes: a })} data-testid={`hd-axes-${a}`}
+              className={`px-1.5 py-0.5 ${cfg.axes === a ? "bg-primary/20 text-primary" : "text-muted-foreground hover:text-foreground"}`}>
+              {AXES_NAMES[a].label}
+            </button>
+          ))}
+        </span>
+        <span className="text-muted-foreground" title="Weekly value on each day: the last completed week (no lookahead) or the in-progress week so far (what a weekly chart shows mid-week). Weekly × daily only. Re-run to apply.">weekly</span>
+        <span className={`inline-flex rounded border border-border overflow-hidden ${cfg.axes !== "wd" ? "opacity-40 pointer-events-none" : ""}`}>
           {(["completed", "live"] as const).map((m) => (
             <button key={m} type="button" onClick={() => patch({ weeklyMode: m })} data-testid={`hd-weekly-${m}`}
               className={`px-1.5 py-0.5 ${cfg.weeklyMode === m ? "bg-primary/20 text-primary" : "text-muted-foreground hover:text-foreground"}`}>
@@ -550,7 +568,7 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
           <input type="checkbox" checked={sigOnly} onChange={(e) => setSigOnly(e.target.checked)} data-testid="hd-sig-only" /> significant only
         </label>
         <span className="text-[10px] text-muted-foreground">
-          HARSI RSI {HARSI_DECILE_DEFAULTS.rsiLength} · candle {HARSI_DECILE_DEFAULTS.candleLength} · weekly = last completed week · {startIso || "start"} → {endIso || "today"}
+          HARSI RSI {HARSI_DECILE_DEFAULTS.rsiLength} · candle {HARSI_DECILE_DEFAULTS.candleLength} · {cfg.axes === "wd" ? "weekly = last completed week" : cfg.axes === "md" ? "monthly = last completed month" : "monthly / weekly = last completed month / week"} · {startIso || "start"} → {endIso || "today"}
         </span>
       </div>
       {cfg.scope === "group" && (
@@ -563,12 +581,12 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
       {skipNote && !error && <div className="text-amber-400 text-[10px] font-mono" data-testid="hd-density-note">{skipNote}</div>}
       {result && resultMetric && (
         <div className="text-[10px] font-mono text-amber-300" data-testid="hd-signal-note">
-          Signal on {resultMetric} · returns on price — the weekly × daily HARSI RSIs are computed on {resultMetric} (carried onto trading days, no lookahead); every forward return is the stock's price move.
+          Signal on {resultMetric} · returns on price — the {ax.row} × {ax.col} HARSI RSIs are computed on {resultMetric} (carried onto trading days, no lookahead); every forward return is the stock's price move.
         </div>
       )}
       {!result && !running && (
         <div className="text-xs text-muted-foreground max-w-3xl">
-          For every name and day: the weekly HARSI RSI (last completed week, so no lookahead) and the daily HARSI RSI, each bucketed into deciles,
+          For every name and day: the {ax.row} HARSI RSI ({doneWord(ax.row)}, so no lookahead) and the {ax.col} HARSI RSI{ax.col === "weekly" ? " (last completed week)" : ""}, each bucketed into deciles,
           then what the stock did over the next 1W–6M. Two grids side by side: deciles of each stock's own history, and fixed RSI levels.
           Uses the universe selected at the top of the app. Observation counts include overlapping days (adjusted statistics come in a later phase).
         </div>
@@ -579,17 +597,19 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
             {result.nTickers} names ({lastScopeRef.current}) · {result.nObs.toLocaleString()} name-days · {SPLIT_LABEL[split]}
             {split !== "all" ? ` (${split === "train" ? "before" : "from"} ${result.testStart})` : ` · test from ${result.testStart}`} · baseline {horizon}:{" "}
             {pct(result.grids.own[split].baseline[hi]?.mean ?? NaN)} avg, {((result.grids.own[split].baseline[hi]?.hit ?? NaN) * 100).toFixed(0)}% hit ·
-            {" "}weekly = {result.weeklyMode === "live" ? "LIVE in-progress week" : "last completed week"}{cfg.weeklyMode === "live" && result.weeklyMode !== "live" ? " (live needs default HARSI settings)" : ""} ·
+            {" "}{ax.label} · {result.axes === "wd"
+              ? <>weekly = {result.weeklyMode === "live" ? "LIVE in-progress week" : "last completed week"}{cfg.weeklyMode === "live" && result.weeklyMode !== "live" ? " (live needs default HARSI settings)" : ""}</>
+              : <>{ax.row} = {doneWord(ax.row)}{ax.col === "weekly" ? `, ${ax.col} = ${doneWord(ax.col)}` : ""}</>} ·
             {" "}{events === "entries" ? "cells show ENTRY days only (vs the all-days baseline)" : "cells show every day in the cell"} ·
             {" "}• q &lt; 0.10, •• q &lt; 0.05 (false-discovery adjusted, clustered in calendar blocks of 2 × {horizon}) · click a cell for its dates and names
           </div>
           <div className="flex items-center gap-2 text-[10px] font-mono">
-            <button type="button" onClick={() => downloadGridCsv(result)} data-testid="hd-csv-grid"
+            <button type="button" onClick={() => downloadGridCsv(result, ax)} data-testid="hd-csv-grid"
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-border text-muted-foreground hover:text-foreground"
               title="Every cell, marginal and baseline for both decile meanings × all / train / test × every horizon (long format)">
               <Download className="w-3 h-3" /> Grid CSV
             </button>
-            <button type="button" onClick={() => downloadTodayCsv(result, hi, horizon, minN)} data-testid="hd-csv-today"
+            <button type="button" onClick={() => downloadTodayCsv(result, hi, horizon, minN, ax)} data-testid="hd-csv-today"
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-border text-muted-foreground hover:text-foreground"
               title="Every name's current RSIs and cells, with both cells' history at this horizon">
               <Download className="w-3 h-3" /> Today CSV
@@ -599,19 +619,20 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
             {cfg.modes.map((m) => <Heatmap key={m} mode={m} />)}
           </div>
 
-          <TrainTest result={result} hi={hi} minN={minN} horizon={horizon} events={events} modes={cfg.modes} />
+          <TrainTest result={result} hi={hi} minN={minN} horizon={horizon} events={events} modes={cfg.modes} ax={ax} />
 
           {sel && drill && (
             <div className="border border-border rounded p-2" data-testid="hd-drill">
               <div className="flex items-center gap-2 text-[11px] font-mono mb-1">
-                <span className="font-bold">{MODE_LABEL[sel.mode]} · weekly {decLabel(sel.mode, sel.w)} × daily {decLabel(sel.mode, sel.d)} · {horizon}</span>
+                <span className="font-bold">{MODE_LABEL[sel.mode]} · {ax.row} {decLabel(sel.mode, sel.w)} × {ax.col} {decLabel(sel.mode, sel.d)} · {horizon}</span>
                 <span className="text-muted-foreground">{drill.total.toLocaleString()} {events === "entries" ? "entries" : "name-days"}</span>
                 {sel.mode !== "xs" ? (() => {
                   // Nightly alert: a name of this run ENTERS this cell (own-history / fixed only —
                   // vs-peers deciles depend on the whole group, so they can't be checked per name).
                   const alertCfg = {
                     tickers: dataRef.current?.inputs.map((i) => i.ticker) ?? runList.map((t) => t.ticker),
-                    mode: sel.mode as "own" | "fixed", cells: [{ w: sel.w, d: sel.d }], fireOn: "entered" as const, weeklyMode: cfg.weeklyMode,
+                    mode: sel.mode as "own" | "fixed", cells: [{ w: sel.w, d: sel.d }], fireOn: "entered" as const, weeklyMode: result.weeklyMode,
+                    ...(result.axes !== "wd" ? { axes: result.axes } : {}), // the cells were found on these axes
                     ...(resultMetric ? { metric: resultMetric } : {}), // the cells were found on this metric
                   };
                   const n = normalizeHarsiDecilesAlert(alertCfg);
@@ -638,8 +659,8 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
                   <div className="flex flex-wrap gap-1">
                     {drill.origins.slice(0, 12).map((o) => (
                       <span key={`${o.w}-${o.d}`} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-border text-[10px] font-mono"
-                        title={`${o.n} entries from weekly ${decLabel(sel.mode, o.w)} × daily ${decLabel(sel.mode, o.d)} · avg ${horizon} ${pct(o.avg)} · % up ${(o.hit * 100).toFixed(0)}%`}>
-                        <span className="text-muted-foreground">from</span> W {decLabel(sel.mode, o.w)} × D {decLabel(sel.mode, o.d)}
+                        title={`${o.n} entries from ${ax.row} ${decLabel(sel.mode, o.w)} × ${ax.col} ${decLabel(sel.mode, o.d)} · avg ${horizon} ${pct(o.avg)} · % up ${(o.hit * 100).toFixed(0)}%`}>
+                        <span className="text-muted-foreground">from</span> {ax.r} {decLabel(sel.mode, o.w)} × {ax.c} {decLabel(sel.mode, o.d)}
                         <span className="text-muted-foreground">{o.n}</span>
                         <span className={o.avg >= 0 ? "text-emerald-400" : "text-rose-400"}>{pct(o.avg)}</span>
                       </span>
@@ -685,19 +706,19 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
               <span className="font-bold">Today</span>
               <span className="text-muted-foreground">every name's current cell ({horizon} history of that cell{events === "entries" ? " — entry days only" : ""} · {SPLIT_LABEL[split]}{split !== "all" ? ` ${split === "train" ? "before" : "from"} ${result.testStart}` : ""}), best first · click a header to sort</span>
               <Hinted id="hd-today-pullback-zone" hint={{
-                does: "Filter Today to the pullback zone: weekly bucket D7–D10 (hot) and daily bucket D1–D4 (cooled), on own-history deciles (switches the table to them).",
-                read: "Names sitting in a dip inside a strong weekly. The study's trigger is the daily HARSI candle turning green from here — see Pullback setup.",
+                does: `Filter Today to the pullback zone: ${ax.row} bucket D7–D10 (hot) and ${ax.col} bucket D1–D4 (cooled), on own-history deciles (switches the table to them).`,
+                read: axes === "wd" ? "Names sitting in a dip inside a strong weekly. The study's trigger is the daily HARSI candle turning green from here — see Pullback setup." : `Names sitting in a ${ax.col} dip inside a strong ${ax.row}.`,
               }}>
                 <button type="button" onClick={showPullbackZone} data-testid="hd-today-pullback-zone"
                   className="ml-auto px-1.5 py-0.5 rounded border border-border text-[10px] text-muted-foreground hover:text-foreground">Pullback zone</button>
               </Hinted>
-              <Hinted id="hd-today-pullback-setups" hint={{
+              {axes === "wd" && <Hinted id="hd-today-pullback-setups" hint={{
                 does: `Filter Today to names where a pullback setup fired in the last ${PULLBACK_FRESH_BARS} bars (RSI ${PULLBACK_RSI_LENGTH}, the Charts candles): ${PULLBACK_LABEL.wred}, or ${PULLBACK_LABEL.dflip}.`,
                 read: "The weekly red flip is the one with solid support; the daily green flip is weaker. Clear the filter from the chip bar above the table.",
               }}>
                 <button type="button" onClick={showPullbackSetups} data-testid="hd-today-pullback-setups"
                   className="px-1.5 py-0.5 rounded border border-border text-[10px] text-muted-foreground hover:text-foreground">Setups firing</button>
-              </Hinted>
+              </Hinted>}
               <span className="inline-flex rounded border border-border overflow-hidden text-[10px]">
                 {(["own", "fixed", "xs"] as DecileMode[]).map((m) => (
                   <button key={m} type="button" onClick={() => setTodayMode(m)} data-testid={`hd-today-mode-${m}`}
@@ -710,10 +731,10 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
               <table className="w-full text-[10px] font-mono" data-testid="hd-today-table">
                 <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card text-muted-foreground"><tr>
                   <th className="text-left align-bottom font-normal">{todayHead("today.ticker", "left")}</th>
-                  {(["today.wRsi", "today.dRsi", "today.w", "today.d", "today.wCol", "today.dCol"] as const).map((k) => (
+                  {(axes === "wd" ? (["today.wRsi", "today.dRsi", "today.w", "today.d", "today.wCol", "today.dCol"] as const) : (["today.wRsi", "today.dRsi", "today.w", "today.d"] as const)).map((k) => (
                     <th key={k} className="text-right align-bottom font-normal">{todayHead(k)}</th>
                   ))}
-                  <th className="text-left align-bottom font-normal pl-2">{todayHead("today.setup", "left")}</th>
+                  {axes === "wd" && <th className="text-left align-bottom font-normal pl-2">{todayHead("today.setup", "left")}</th>}
                   {(["today.n", "today.avg", "today.excess", "today.pctUp"] as const).map((k) => (
                     <th key={k} className="text-right align-bottom font-normal">{todayHead(k)}</th>
                   ))}
@@ -727,9 +748,11 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
                       <td className="text-right">{r.dRsi == null ? "—" : r.dRsi.toFixed(1)}</td>
                       <td className="text-right">{r.pos ? decLabel(todayMode, r.pos.w) : "—"}</td>
                       <td className="text-right">{r.pos ? decLabel(todayMode, r.pos.d) : "—"}</td>
+                      {axes === "wd" && <>
                       <td className={`text-right ${r.wCol === 1 ? "text-emerald-400" : r.wCol === 0 ? "text-rose-400" : "text-muted-foreground"}`}>{colWord(r.wCol) ?? "—"}</td>
                       <td className={`text-right ${r.dCol === 1 ? "text-emerald-400" : r.dCol === 0 ? "text-rose-400" : "text-muted-foreground"}`}>{colWord(r.dCol) ?? "—"}</td>
                       <td className="pl-2 whitespace-nowrap" data-testid={`hd-today-setup-${r.ticker}`}>{r.setup ? <span className="text-amber-300">{r.setup} ({r.pullback?.barsAgo})</span> : <span className="text-muted-foreground">—</span>}</td>
+                      </>}
                       <td className="text-right text-muted-foreground">{r.cell?.n ?? "—"}</td>
                       <td className="text-right">{r.avg != null ? pct(r.avg / 100) : "—"}</td>
                       <td className={`text-right ${Number.isFinite(r.excess) ? (r.excess >= 0 ? "text-emerald-400" : "text-rose-400") : "text-muted-foreground"}`}>{pct(r.excess)}</td>
@@ -749,9 +772,9 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
 /** Out-of-sample check: do the cells that looked good before the test date
  *  still look good after it? Spearman ρ of cell excess (train vs test) and the
  *  train's top / bottom cells (by shrunk excess) with their test results. */
-function TrainTest({ result, hi, minN, horizon, events, modes }: { result: DecileResult; hi: number; minN: number; horizon: string; events: "all" | "entries"; modes: DecileMode[] }) {
+function TrainTest({ result, hi, minN, horizon, events, modes, ax }: { result: DecileResult; hi: number; minN: number; horizon: string; events: "all" | "entries"; modes: DecileMode[]; ax: AxNames }) {
   const checks = modes.map((mode) => ({ mode, c: trainTestCheck(result, mode, hi, minN, 5, events) }));
-  const ttCtx: HdCtx = { h: horizon, entries: events === "entries" };
+  const ttCtx: HdCtx = { h: horizon, entries: events === "entries", ax };
   return (
     <div className="border border-border rounded p-2" data-testid="hd-traintest">
       <div className="text-[11px] font-mono mb-1">
@@ -774,7 +797,7 @@ function TrainTest({ result, hi, minN, horizon, events, modes }: { result: Decil
               <tbody>
                 {c.top.map((r) => (
                   <tr key={`t${r.w}${r.d}`} className="border-t border-border/20">
-                    <td>▲ W {decLabel(mode, r.w)} × D {decLabel(mode, r.d)}</td>
+                    <td>▲ {ax.r} {decLabel(mode, r.w)} × {ax.c} {decLabel(mode, r.d)}</td>
                     <td className="text-right">{pct(r.train)}</td>
                     <td className={`text-right ${r.test >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{pct(r.test)}</td>
                     <td className="text-right text-muted-foreground">{r.testN}</td>
@@ -782,7 +805,7 @@ function TrainTest({ result, hi, minN, horizon, events, modes }: { result: Decil
                 ))}
                 {c.bottom.map((r) => (
                   <tr key={`b${r.w}${r.d}`} className="border-t border-border/20">
-                    <td>▼ W {decLabel(mode, r.w)} × D {decLabel(mode, r.d)}</td>
+                    <td>▼ {ax.r} {decLabel(mode, r.w)} × {ax.c} {decLabel(mode, r.d)}</td>
                     <td className="text-right">{pct(r.train)}</td>
                     <td className={`text-right ${r.test >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{pct(r.test)}</td>
                     <td className="text-right text-muted-foreground">{r.testN}</td>
@@ -821,9 +844,10 @@ function downloadCsv(name: string, header: string[], rows: unknown[][]) {
 
 const r6 = (v: number) => (Number.isFinite(v) ? +v.toFixed(6) : NaN);
 
-/** Long format: mode, split, horizon, weekly, daily (ALL = marginal / baseline) + stats. */
-function downloadGridCsv(result: DecileResult) {
-  const header = ["events", "decile_mode", "sample", "horizon", "weekly_decile", "daily_decile", "weekly_label", "daily_label", "n", "blocks", "avg_return", "median_return", "hit_rate", "baseline_avg", "excess", "shrunk_excess", "clustered_t", "p", "q", "naive_t"];
+/** Long format: mode, split, horizon, rows, columns (ALL = marginal / baseline) + stats. Column
+ *  names follow the axes (weekly / daily on the default W×D run, as before). */
+function downloadGridCsv(result: DecileResult, ax: AxNames) {
+  const header = ["events", "decile_mode", "sample", "horizon", `${ax.row}_decile`, `${ax.col}_decile`, `${ax.row}_label`, `${ax.col}_label`, "n", "blocks", "avg_return", "median_return", "hit_rate", "baseline_avg", "excess", "shrunk_excess", "clustered_t", "p", "q", "naive_t"];
   const rows: unknown[][] = [];
   for (const ev of ["all", "entries"] as const)
   for (const mode of ["own", "fixed", "xs"] as DecileMode[])
@@ -842,11 +866,12 @@ function downloadGridCsv(result: DecileResult) {
         line("ALL", "ALL", base);
       });
     }
-  downloadCsv(`harsi-mtf-deciles-grid-${new Date().toISOString().slice(0, 10)}.csv`, header, rows);
+  downloadCsv(`harsi-mtf-deciles-grid-${result.axes === "wd" ? "" : `${result.axes}-`}${new Date().toISOString().slice(0, 10)}.csv`, header, rows);
 }
 
-function downloadTodayCsv(result: DecileResult, hi: number, horizon: string, minN: number) {
-  const header = ["ticker", "date", "weekly_rsi", "daily_rsi", "own_weekly_decile", "own_daily_decile", `own_cell_n`, `own_cell_avg_${horizon}`, `own_cell_excess_${horizon}`, `own_cell_q_${horizon}`, "fixed_weekly_band", "fixed_daily_band", `fixed_cell_n`, `fixed_cell_avg_${horizon}`, `fixed_cell_excess_${horizon}`, `fixed_cell_q_${horizon}`, "peer_weekly_decile", "peer_daily_decile", `peer_cell_n`, `peer_cell_avg_${horizon}`, `peer_cell_excess_${horizon}`, `peer_cell_q_${horizon}`, "weekly_candle", "daily_candle", "pullback_setup", "pullback_bars_ago"];
+function downloadTodayCsv(result: DecileResult, hi: number, horizon: string, minN: number, ax: AxNames) {
+  const R = ax.row, C = ax.col;
+  const header = ["ticker", "date", `${R}_rsi`, `${C}_rsi`, `own_${R}_decile`, `own_${C}_decile`, `own_cell_n`, `own_cell_avg_${horizon}`, `own_cell_excess_${horizon}`, `own_cell_q_${horizon}`, `fixed_${R}_band`, `fixed_${C}_band`, `fixed_cell_n`, `fixed_cell_avg_${horizon}`, `fixed_cell_excess_${horizon}`, `fixed_cell_q_${horizon}`, `peer_${R}_decile`, `peer_${C}_decile`, `peer_cell_n`, `peer_cell_avg_${horizon}`, `peer_cell_excess_${horizon}`, `peer_cell_q_${horizon}`, "weekly_candle", "daily_candle", "pullback_setup", "pullback_bars_ago"];
   const colTxt = (v: 0 | 1 | null | undefined) => (v === 1 ? "green" : v === 0 ? "red" : "");
   const rows = result.current.map((c) => {
     const part = (mode: DecileMode) => {
@@ -860,5 +885,5 @@ function downloadTodayCsv(result: DecileResult, hi: number, horizon: string, min
     return [c.ticker, c.date, c.wRsi == null ? "" : +c.wRsi.toFixed(2), c.dRsi == null ? "" : +c.dRsi.toFixed(2), ...part("own"), ...part("fixed"), ...part("xs"),
       colTxt(c.wCol), colTxt(c.dCol), c.pullback ? SETUP_SHORT[c.pullback.variant] : "", c.pullback ? c.pullback.barsAgo : ""];
   });
-  downloadCsv(`harsi-mtf-deciles-today-${horizon}-${new Date().toISOString().slice(0, 10)}.csv`, header, rows);
+  downloadCsv(`harsi-mtf-deciles-today-${result.axes === "wd" ? "" : `${result.axes}-`}${horizon}-${new Date().toISOString().slice(0, 10)}.csv`, header, rows);
 }

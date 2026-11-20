@@ -46,6 +46,29 @@ export function weeklyBarsFromDaily(dates: string[], closes: number[], highs: nu
   return { closes: wC, highs: wH, lows: wL, weekOfBar, oneBarPerWeek: wC.length === n };
 }
 
+/** Calendar-month bars in the same shape (weekOfBar = the bar's month index), so
+ *  projectCompletedWeeks gives each day the last COMPLETED month (frequency plan F3 #9). */
+export function monthlyBarsFromDaily(dates: string[], closes: number[], highs: number[], lows: number[]): WeeklyFromDaily {
+  const n = closes.length;
+  const weekOfBar = new Array<number>(n);
+  const mC: number[] = [], mH: number[] = [], mL: number[] = [];
+  let curKey = "";
+  for (let i = 0; i < n; i++) {
+    const key = (dates[i] ?? "").slice(0, 7);
+    if (key !== curKey || mC.length === 0) {
+      curKey = key;
+      mC.push(closes[i]); mH.push(highs[i]); mL.push(lows[i]);
+    } else {
+      const k = mC.length - 1;
+      mC[k] = closes[i];
+      if (highs[i] > mH[k]) mH[k] = highs[i];
+      if (lows[i] < mL[k]) mL[k] = lows[i];
+    }
+    weekOfBar[i] = mC.length - 1;
+  }
+  return { closes: mC, highs: mH, lows: mL, weekOfBar, oneBarPerWeek: mC.length === n };
+}
+
 /** Project a series computed on the weekly bars back onto the daily bars:
  *  each day gets the PREVIOUS (completed) week's value — the current week
  *  isn't finished on any of its days. Already-weekly input is returned as-is

@@ -19,6 +19,9 @@ export interface DecilesCfg {
   modes: ("own" | "fixed" | "xs")[];
   /** Weekly value: last completed week (default) or the live in-progress week (re-run to apply). */
   weeklyMode: "completed" | "live";
+  /** Rows × columns timeframes (frequency plan F3 #9): weekly × daily (default), monthly × daily,
+   *  monthly × weekly. Re-run to apply. */
+  axes: "wd" | "md" | "mw";
   /** All observation days, or only the day a name enters a cell. */
   events: "all" | "entries";
   scope: DecilesScopeKind;
@@ -41,6 +44,7 @@ export const DEFAULT_DECILES_CFG: DecilesCfg = {
   todayMode: "own",
   modes: ["own", "fixed"],
   weeklyMode: "completed",
+  axes: "wd",
   events: "all",
   scope: "universe",
   basketId: undefined,
@@ -63,6 +67,7 @@ export function normalizeDecilesCfg(v: any): DecilesCfg {
     if (m.length) out.modes = m;
   }
   if (o.weeklyMode === "completed" || o.weeklyMode === "live") out.weeklyMode = o.weeklyMode;
+  if (o.axes === "wd" || o.axes === "md" || o.axes === "mw") out.axes = o.axes;
   if (o.events === "all" || o.events === "entries") out.events = o.events;
   if (o.scope === "universe" || o.scope === "group" || o.scope === "basket") out.scope = o.scope;
   if (typeof o.basketId === "string") out.basketId = o.basketId;

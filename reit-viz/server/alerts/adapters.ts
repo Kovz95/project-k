@@ -1550,7 +1550,7 @@ const harsiDeciles: Adapter = async (spec) => {
         const pts = (Object.values(metricAll?.[t] ?? {})[0] ?? []).filter((p) => p.time.slice(0, 10) <= raw.dates[n - 1]);
         const ss = pts.length ? split(pts, raw.dates, raw.adjCloses, { metric }) : null;
         if (!ss || ss.dates.length < 300) { noteSkipped(t); return undefined; }
-        const s = hd.harsiCellSeries({ ticker: t, dates: ss.dates, closes: ss.signal, highs: ss.signal, lows: ss.signal }, { minHistory: cfg.minHistory, weeklyMode: cfg.weeklyMode });
+        const s = hd.harsiCellSeries({ ticker: t, dates: ss.dates, closes: ss.signal, highs: ss.signal, lows: ss.signal }, { minHistory: cfg.minHistory, weeklyMode: cfg.weeklyMode, axes: cfg.axes });
         const f = al.evaluateHarsiDecilesAlert(t, s, cfg);
         if (!f || !(await isRecent(f.date, "daily", 1))) return undefined;
         return f;
@@ -1561,7 +1561,7 @@ const harsiDeciles: Adapter = async (spec) => {
         const ratio = Number.isFinite(c) && c > 0 && Number.isFinite(ac) ? ac / c : 1;
         highs[i] = raw.highs[i] * ratio; lows[i] = raw.lows[i] * ratio;
       }
-      const s = hd.harsiCellSeries({ ticker: t, dates: raw.dates, closes: raw.adjCloses, highs, lows }, { minHistory: cfg.minHistory, weeklyMode: cfg.weeklyMode });
+      const s = hd.harsiCellSeries({ ticker: t, dates: raw.dates, closes: raw.adjCloses, highs, lows }, { minHistory: cfg.minHistory, weeklyMode: cfg.weeklyMode, axes: cfg.axes });
       const f = al.evaluateHarsiDecilesAlert(t, s, cfg);
       // A series that stopped updating keeps its last cell forever: skip it.
       if (!f || !(await isRecent(f.date, "daily", 1))) return undefined;
@@ -1573,10 +1573,10 @@ const harsiDeciles: Adapter = async (spec) => {
   return fires.map((f) => ({
     key: cfg.fireOn === "entered" ? `${mk}${f.ticker}|${cfg.mode}|${f.cellLabel}|${f.date}` : `${mk}${f.ticker}|${cfg.mode}|${f.cellLabel}`,
     subject: f.ticker,
-    label: `HARSI W×D ${f.cellLabel} (${modeTxt})${cfg.fireOn === "entered" ? " · entered" : ""}${metric ? ` on ${metric}` : ""}`,
+    label: `HARSI ${al.harsiAlertAxesLabel(cfg)} ${f.cellLabel} (${modeTxt})${cfg.fireOn === "entered" ? " · entered" : ""}${metric ? ` on ${metric}` : ""}`,
     direction: 0,
     date: f.date,
-    detail: `weekly RSI ${fmt(f.wRsi, 1)} · daily RSI ${fmt(f.dRsi, 1)} · ${f.reason}${cfg.weeklyMode === "live" ? " · live week" : ""}${metric ? ` · RSIs on ${metric}` : ""}`,
+    detail: `${cfg.axes ? "monthly" : "weekly"} RSI ${fmt(f.wRsi, 1)} · ${cfg.axes === "mw" ? "weekly" : "daily"} RSI ${fmt(f.dRsi, 1)} · ${f.reason}${cfg.weeklyMode === "live" ? " · live week" : ""}${metric ? ` · RSIs on ${metric}` : ""}`,
   } as AlertHit));
 };
 

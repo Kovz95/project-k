@@ -21,7 +21,7 @@
 //   - train / test split by date (default 60% of the span): every grid is
 //     computed on all, train and test observations.
 import { harsiCompute, harsiCandleColors } from "@/lib/harsi";
-import { weeklyBarsFromDaily, projectCompletedWeeks } from "@/lib/completedWeeks";
+import { weeklyBarsFromDaily, monthlyBarsFromDaily, projectCompletedWeeks, type WeeklyFromDaily } from "@/lib/completedWeeks";
 
 export const HARSI_DECILE_DEFAULTS = {
   candleLength: 14, candleSmoothing: 1, rsiLength: 7, rsiSmoothed: true,
@@ -43,6 +43,18 @@ export const XS_MIN_NAMES = 10;
 /** A cell entry counts only if the name wasn't in that cell during the
  *  previous ENTRY_COOLDOWN bars (one month). */
 export const ENTRY_COOLDOWN = 21;
+/** The two timeframes a grid crosses, rows × columns (frequency plan F3 #9): weekly × daily (the
+ *  original study), monthly × daily, monthly × weekly. Coarse values are the last COMPLETED period;
+ *  the 2026-11-19 study found monthly-percentile combos significant. Internally rows stay "w" and
+ *  columns "d" whatever the axes. */
+export type DecileAxes = "wd" | "md" | "mw";
+export const DECILE_AXES: DecileAxes[] = ["wd", "md", "mw"];
+export const AXES_NAMES: Record<DecileAxes, { row: string; col: string; r: string; c: string; label: string }> = {
+  wd: { row: "weekly", col: "daily", r: "W", c: "D", label: "W×D" },
+  md: { row: "monthly", col: "daily", r: "M", c: "D", label: "M×D" },
+  mw: { row: "monthly", col: "weekly", r: "M", c: "W", label: "M×W" },
+};
+export const parseDecileAxes = (v: unknown): DecileAxes => (v === "md" || v === "mw" ? v : "wd");
 export type DecileSplit = "all" | "train" | "test";
 export const DECILE_SPLITS: DecileSplit[] = ["all", "train", "test"];
 
@@ -78,6 +90,8 @@ export interface DecileParams {
   /** Weekly value on day t: the last COMPLETED week (default), or the LIVE
    *  in-progress week through t (P4; default HARSI settings only). */
   weeklyMode?: "completed" | "live";
+  /** Rows × columns timeframes (default weekly × daily). Live mode applies to W×D only. */
+  axes?: DecileAxes;
 }
 
 export interface CellStat {
@@ -143,6 +157,8 @@ export interface DecileResult {
    *  triples (all split); originCell = the previous cell for an entry, else -1. */
   obs: Record<DecileMode, number[][]>;
   weeklyMode: "completed" | "live";
+  /** Rows × columns timeframes of this run. */
+  axes: DecileAxes;
   testStart: string;
   nTickers: number;
   nObs: number;
@@ -403,6 +419,21 @@ export function harsiDailyWeekly(
   return { d, w, weeklyMode: "completed" };
 }
 
+/** Per-name rows / columns RSI series on the daily index for any axes: "w" = the rows' timeframe,
+ *  "d" = the columns'. Monthly and weekly-as-columns are the last COMPLETED month / week. */
+export function harsiAxesSeries(
+  inp: DecileTickerInput, opts: typeof HARSI_DECILE_DEFAULTS, axes: DecileAxes = "wd", weeklyMode: "completed" | "live" = "completed",
+): { d: (number | null)[]; w: (number | null)[]; weeklyMode: "completed" | "live" } {
+  if (axes === "wd") return harsiDailyWeekly(inp, opts, weeklyMode);
+  const completed = (bars: WeeklyFromDaily) =>
+    projectCompletedWeeks((harsiCompute(bars.closes, bars.highs, bars.lows, opts).rsi ?? []).map((x: number | null) => rawRsi(x, opts.stochFit)), bars);
+  const w = completed(monthlyBarsFromDaily(inp.dates, inp.closes, inp.highs, inp.lows));
+  const d = axes === "md"
+    ? (harsiCompute(inp.closes, inp.highs, inp.lows, opts).rsi ?? []).map((x: number | null) => rawRsi(x, opts.stochFit))
+    : completed(weeklyBarsFromDaily(inp.dates, inp.closes, inp.highs, inp.lows));
+  return { d, w, weeklyMode: "completed" };
+}
+
 export interface HarsiCellSeries {
   dates: string[];
   /** Raw 0–100 RSIs per day. */
@@ -419,10 +450,10 @@ export interface HarsiCellSeries {
  *  deciles need the whole universe, so they're not here). */
 export function harsiCellSeries(
   inp: DecileTickerInput,
-  o: { harsi?: Partial<typeof HARSI_DECILE_DEFAULTS>; minHistory?: number; weeklyMode?: "completed" | "live" } = {},
+  o: { harsi?: Partial<typeof HARSI_DECILE_DEFAULTS>; minHistory?: number; weeklyMode?: "completed" | "live"; axes?: DecileAxes } = {},
 ): HarsiCellSeries {
   const opts = { ...HARSI_DECILE_DEFAULTS, ...(o.harsi ?? {}) };
-  const { d, w } = harsiDailyWeekly(inp, opts, o.weeklyMode ?? "completed");
+  const { d, w } = harsiAxesSeries(inp, opts, o.axes ?? "wd", o.weeklyMode ?? "completed");
   const minHistory = o.minHistory ?? 252;
   return {
     dates: inp.dates, wRsi: w, dRsi: d,
@@ -573,7 +604,8 @@ export function runHarsiDeciles(inputs: DecileTickerInput[], params: DecileParam
   const start = params.startDate ?? "";
   const end = params.endDate ?? "9999";
   const testStart = params.testStart || autoTestStart(inputs, start, end);
-  const wantLive = params.weeklyMode === "live";
+  const axes = parseDecileAxes(params.axes);
+  const wantLive = params.weeklyMode === "live" && axes === "wd";
   const newObs = () => Array.from({ length: 100 }, () => [] as number[]);
   const acc: Record<DecileMode, Acc[][]> = { own: newAccGrid(), fixed: newAccGrid(), xs: newAccGrid() };
   const obs: Record<DecileMode, number[][]> = { own: newObs(), fixed: newObs(), xs: newObs() };
@@ -586,16 +618,17 @@ export function runHarsiDeciles(inputs: DecileTickerInput[], params: DecileParam
   const per = inputs.map((inp) => {
     const n = inp.closes.length;
     if (n < 60 || inp.dates.length !== n) return null;
-    const r = harsiDailyWeekly(inp, opts, wantLive ? "live" : "completed");
+    const r = harsiAxesSeries(inp, opts, axes, wantLive ? "live" : "completed");
     if (wantLive && r.weeklyMode !== "live") usedMode = "completed";
     // Candles + pullback setups at the CHARTS HARSI settings (RSI 14), whatever the
     // run's RSI: the colours then match the Charts candles, and the daily-flip setup
-    // has no edge at RSI 7 (docs/harsi-mtf-study-results.md §6).
-    const pb = harsiPullbackSeries(inp, PULLBACK_RSI_LENGTH, minHistory);
+    // has no edge at RSI 7 (docs/harsi-mtf-study-results.md §6). Weekly × daily only —
+    // the setups are defined on those two timeframes.
+    const pb = axes === "wd" ? harsiPullbackSeries(inp, PULLBACK_RSI_LENGTH, minHistory) : null;
     return {
       d: r.d, w: r.w,
-      candles: pb as HarsiCandleSeries,
-      pbOwn: pb.own,
+      candles: pb as HarsiCandleSeries | null,
+      pbOwn: pb?.own ?? null,
       dec: {
         own: { w: ownHistoryDeciles(r.w, minHistory), d: ownHistoryDeciles(r.d, minHistory) },
         fixed: { w: r.w.map(fixedDecile), d: r.d.map(fixedDecile) },
@@ -666,14 +699,14 @@ export function runHarsiDeciles(inputs: DecileTickerInput[], params: DecileParam
     // Latest pullback setup still fresh on the last bar — the Universal
     // Screener's RSI 14 rule exactly (completed weeks, own-history deciles).
     let pullback: DecileCurrent["pullback"] = null;
-    for (const v of ["dflip", "wred"] as PullbackVariant[]) {
+    if (p.candles && p.pbOwn) for (const v of ["dflip", "wred"] as PullbackVariant[]) {
       const ev = pullbackEvents(p.candles, p.pbOwn, PULLBACK_RULES[v]);
       const at = ev.length ? ev[ev.length - 1] : -1;
       if (at >= 0 && last - at <= PULLBACK_FRESH_BARS && (!pullback || last - at < pullback.barsAgo)) pullback = { variant: v, barsAgo: last - at };
     }
     current.push({
       ticker: inp.ticker, date: inp.dates[last], wRsi: p.w[last], dRsi: p.d[last], own: pair("own"), fixed: pair("fixed"), xs: pair("xs"),
-      dCol: p.candles.dCol[last], wCol: p.candles.wCol[last], pullback,
+      dCol: p.candles ? p.candles.dCol[last] : null, wCol: p.candles ? p.candles.wCol[last] : null, pullback,
     });
   });
 
@@ -708,6 +741,7 @@ export function runHarsiDeciles(inputs: DecileTickerInput[], params: DecileParam
     entryGrids: build(true),
     obs,
     weeklyMode: usedMode,
+    axes,
     testStart,
     nTickers,
     nObs,

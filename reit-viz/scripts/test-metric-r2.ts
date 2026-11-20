@@ -369,7 +369,12 @@ const hParams = (kind: string) => ({ kind, grid: HGRID, rsiSmoothed: true, candl
   const NN = 700, dd = weekdays("2020-01-06", NN);
   const names = Array.from({ length: 12 }, (_, k) => { const c = gbm(NN, 500 + k, 30 + k); const o = ohlc(c, 600 + k); return { ticker: `T${k}`, dates: dd, closes: c, highs: o.highs, lows: o.lows }; });
   for (const params of [{}, { weeklyMode: "live" as const, minHistory: 200 }, { startDate: "2020-06-01", testStart: "2021-06-01" }]) {
-    check(`price bit-identical: runHarsiDeciles ${JSON.stringify(params)}`, same(NEW_HD.runHarsiDeciles(names, params), OLD_HD.runHarsiDeciles(names, params)));
+    // Fields added after the fixture was frozen: the result's axes (frequency plan F3 #9; the
+    // default run must be W×D) and Today's candle colours + pullback setup (9286ac61, covered by
+    // test-harsi-pullback). Everything else must match the old engine exactly.
+    const { axes, ...cur } = NEW_HD.runHarsiDeciles(names, params);
+    const today = cur.current.map(({ dCol: _d, wCol: _w, pullback: _p, ...c }) => c);
+    check(`price bit-identical: runHarsiDeciles ${JSON.stringify(params)}`, axes === "wd" && same({ ...cur, current: today }, OLD_HD.runHarsiDeciles(names, params)));
   }
   check("price bit-identical: harsiCellSeries", same(NEW_HD.harsiCellSeries(names[0]), OLD_HD.harsiCellSeries(names[0])));
 }
