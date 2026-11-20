@@ -1359,7 +1359,7 @@ export default function Heatmap() {
           suite) as the Pair Ratios page; "Open in Pairs" keeps the deep-dive. */}
       {viewMode === "matrix" && matrixPair && (
         <div className="fixed inset-0 z-50 bg-background flex flex-col" data-testid="heatmap-pair-detail">
-          <div className="flex items-center gap-3 px-3 py-2 border-b border-border flex-shrink-0">
+          <div className="flex items-center gap-3 px-3 py-2 border-b border-border flex-shrink-0 flex-wrap">
             <Button
               variant="ghost"
               size="sm"

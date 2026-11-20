@@ -1141,7 +1141,8 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
                           data-testid="ratio-basket-leg-option"
                         >
                           <input type="checkbox" checked={basketLegIds.includes(b.id)} onChange={() => toggleBasketLeg(b.id)} />
-                          <span className="font-mono truncate">{b.name}</span>
+                          {/* Wraps instead of "…" (fit-to-window pop-up pass): basket names are the whole point of this list. */}
+                          <span className="font-mono min-w-0 [overflow-wrap:anywhere]">{b.name}</span>
                           <span className="ml-auto text-[10px] text-muted-foreground whitespace-nowrap">{b.tickers.length} names</span>
                         </label>
                       ))}

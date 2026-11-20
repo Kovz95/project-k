@@ -124,7 +124,7 @@ export function PairSeriesDetailOverlay({ onBack, heading, subtitle, series, ser
   const fmtVal = fmt ?? ((v: number) => v.toFixed(4));
   return (
     <div className="fixed inset-0 z-[60] bg-background flex flex-col" data-testid={testid}>
-      <div className="flex items-center gap-3 px-3 py-2 border-b border-border flex-shrink-0">
+      <div className="flex items-center gap-3 px-3 py-2 border-b border-border flex-shrink-0 flex-wrap">
         <button
           className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-muted-foreground hover:text-foreground hover:bg-accent"
           onClick={onBack}

@@ -1651,7 +1651,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
           PairDetailCharts stack; z uses the table's reference frame. */}
       {detail && detailCharts && detail.meta.legA && detail.meta.legB && (
         <div className="fixed inset-0 z-[60] bg-background flex flex-col" data-testid="vrr-detail-charts">
-          <div className="flex items-center gap-3 px-3 py-2 border-b border-border flex-shrink-0">
+          <div className="flex items-center gap-3 px-3 py-2 border-b border-border flex-shrink-0 flex-wrap">
             <button
               className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-muted-foreground hover:text-foreground hover:bg-accent"
               onClick={() => setDetailCharts(false)}
