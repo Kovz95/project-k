@@ -1,5 +1,7 @@
 // Golden tests for Live Signal Rank (lib/signalRank). Run: npx tsx scripts/test-signal-rank.ts
 import { walkForward, validateSignalRank, srScore, SR_DEFAULTS, type SRCand, type SRTicker } from "../client/src/lib/signalRank";
+import { computeTicker, srSignalIds } from "../client/src/lib/signalRankRun";
+import { resampleBundle } from "../client/src/lib/universalSweep";
 
 let failures = 0;
 const check = (c: boolean, m: string) => { console.log(`${c ? "  ok  " : "  FAIL"} ${m}`); if (!c) failures++; };
@@ -58,6 +60,27 @@ console.log("3. pure noise: no ranking power");
   const v = validateSignalRank(rows, { by: "expected", minRec: 6, years: 5, h: cfg.h });
   check(Math.abs(v.ic.t ?? 0) < 2.2, `record IC t ${v.ic.t?.toFixed(2)}, act-on-every-pick ${v.all.mean?.toFixed(2)}% (t ${v.all.t?.toFixed(2)})`);
   check(Math.abs(v.all.t ?? 0) < 2.2, "acting on every pick doesn't pay on noise");
+}
+
+console.log("weekly bars (frequency plan F3 #11)");
+{
+  // ~10 years of daily OHLCV → completed weekly bars (the panel's resample) → the rank.
+  let s = 9; const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647 - 0.5; };
+  const dates: string[] = [], closes: number[] = [], opens: number[] = [], highs: number[] = [], lows: number[] = [], volumes: number[] = [];
+  let p = 50;
+  for (let d = new Date("2015-01-05T00:00:00Z"); dates.length < 2600; d = new Date(d.getTime() + 864e5)) {
+    if (d.getUTCDay() % 6 === 0) continue;
+    const o = p; p *= Math.exp(0.02 * rnd());
+    dates.push(d.toISOString().slice(0, 10)); opens.push(o); closes.push(p); highs.push(Math.max(o, p) * 1.005); lows.push(Math.min(o, p) * 0.995); volumes.push(1e6 * (1 + rnd()));
+  }
+  const daily = { subject: "WK", dates, closes, opens, highs, lows, volumes };
+  const wk = resampleBundle(daily as any, "weekly");
+  check(wk.barMode === "weekly" && wk.dates.length > 500 && wk.dates.length < 530, `weekly bundle: ${wk.dates.length} completed weeks`);
+  const ids = srSignalIds(false);
+  const r = computeTicker(wk, { ...SR_DEFAULTS, bars: "weekly" }, ids);
+  check(r.asOf === wk.dates[wk.dates.length - 1] && r.months.every((m) => m.m >= 52 && m.m < wk.dates.length), `walk-forward on weekly bars from week 52 (${r.months.length} month-ends, ${r.cands} candidates)`);
+  const picked = r.months.filter((m) => m.pick && m.fwd != null);
+  check(picked.length > 0 && picked.every((m) => Math.abs(m.fwd! - m.pick!.dir * Math.log(wk.closes[m.m + 4] / wk.closes[m.m]) * 100) < 1e-9), `a 1-month horizon reads 4 weekly bars (${picked.length} picks)`);
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");

@@ -25,6 +25,11 @@ export interface SRCfg {
   minT: number;
   /** Signal settings firing more often than this (events per year of history) are dropped: an always-live signal isn't an event. */
   maxPerYear: number;
+  /** Bar size (frequency plan F3 #11): weekly runs on COMPLETED weeks; h / liveBars stay in trading
+   *  days and convert to weeks. Absent = daily. */
+  bars?: "daily" | "weekly";
+  /** Bars per year of the series walkForward sees (set by computeTicker; default 252). */
+  barsPerYear?: number;
 }
 export const SR_DEFAULTS: SRCfg = { h: 21, liveBars: 5, minOcc: 8, minT: 1, maxPerYear: 24 };
 
@@ -70,6 +75,7 @@ export function monthEndIdx(dates: string[]): number[] {
 /** The whole walk-forward for one stock. `cands[].idx` must be sorted ascending and causal. */
 export function walkForward(ticker: string, dates: string[], closes: ArrayLike<number>, cands: SRCand[], cfg: SRCfg): SRTicker {
   const n = closes.length, { h, liveBars, minOcc, minT } = cfg, maxPerYear = cfg.maxPerYear ?? Infinity;
+  const perYear = cfg.barsPerYear ?? 252;
   // Per-candidate event returns + prefix sums (events in index order).
   const prep = cands.map((c) => {
     const idx = c.idx.filter((i) => i >= 0 && i < n);
@@ -82,7 +88,7 @@ export function walkForward(ticker: string, dates: string[], closes: ArrayLike<n
     for (const p of prep) {
       const live = upper(p.idx, t); // events ≤ t
       if (!live || p.idx[live - 1] <= t - liveBars) continue;
-      if (live / Math.max(1, (t + 1) / 252) > maxPerYear) continue; // event rate so far — an always-live setting isn't an event
+      if (live / Math.max(1, (t + 1) / perYear) > maxPerYear) continue; // event rate so far — an always-live setting isn't an event
       const k = upper(p.idx, t - h); // finished: i + h ≤ t
       if (k < minOcc) continue;
       const mean = p.S[k] / k, v = (p.SS[k] - k * mean * mean) / (k - 1);
@@ -93,7 +99,7 @@ export function walkForward(ticker: string, dates: string[], closes: ArrayLike<n
     return best;
   };
   const fwdAt = (m: number, dir: 1 | -1) => (m + h < n && closes[m] > 0 && closes[m + h] > 0 ? dir * Math.log(closes[m + h] / closes[m]) * 100 : null);
-  const ends = monthEndIdx(dates).filter((m) => m >= 252);
+  const ends = monthEndIdx(dates).filter((m) => m >= perYear);
   const decided: Array<{ m: number; fwd: number | null }> = [];
   const months: SRMonth[] = [];
   const recAt = (t: number) => recOf(decided.filter((d) => d.m + h <= t && d.fwd != null).map((d) => d.fwd!));

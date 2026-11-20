@@ -13,20 +13,22 @@ import { GH } from "@/lib/columns/glossary";
 import type { Hint } from "@/lib/hints/types";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { createSweepPool } from "@/lib/sweepPool";
-import { buildSingleBundle } from "@/lib/universalSweep";
+import { buildSingleBundle, resampleBundle } from "@/lib/universalSweep";
 import { usePublishRankSettings } from "@/lib/rankSettings";
 import { SR_DEFAULTS, SR_RANK_BY, srScore, validateSignalRank, type SRCfg, type SRRankBy, type SRTicker } from "@/lib/signalRank";
 import { computeTicker, srSignalIds } from "@/lib/signalRankRun";
 
 const pct = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 const f2 = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
+/** Horizons in calendar time (trading days; a weekly run counts them in weeks). */
+const SR_H_LABEL: Record<number, string> = { 5: "1 week", 10: "2 weeks", 21: "1 month", 42: "2 months", 63: "3 months" };
 const tone = (v: number | null | undefined) => (v == null ? "" : v > 0 ? "text-emerald-400" : v < 0 ? "text-rose-400" : "");
 
 export function SignalRankPanel({ tickers, minYears, enabledSignalIds, sweepBarMode = "daily" }: {
   tickers: string[];
   minYears: number;
-  /** The sweep's Bars setting: the rank itself always runs on DAILY bars, and says so when the
-   *  sweep is on weekly / monthly (so the two views aren't read as the same bars). */
+  /** The sweep's Bars setting: the rank has its own (daily / weekly), and says so when they differ
+   *  (so the two views aren't read as the same bars). */
   sweepBarMode?: "daily" | "weekly" | "monthly";
   /** The screener's enabled signals; the rank uses the audited price/volume ones among them. */
   enabledSignalIds: string[];
@@ -60,7 +62,9 @@ export function SignalRankPanel({ tickers, minYears, enabledSignalIds, sweepBarM
         while (queue.length && !cancel.current) {
           const t = queue.shift()!;
           try {
-            const b = await buildSingleBundle(t, minBars, []);
+            const b0 = await buildSingleBundle(t, minBars, []);
+            // Weekly: completed weeks only (the forming week is dropped), as the sweep's weekly bars.
+            const b = b0 && cfg.bars === "weekly" ? resampleBundle(b0, "weekly") : b0;
             if (b && !cancel.current) { const r = await pool.run<SRTicker>({ type: "run", payload: { bundle: b, cfg, signalIds: ids } }, async () => computeTicker(b, cfg, ids)); if (r) out.push(r); else missing.push(t); }
             else if (!b) missing.push(t);
           } catch { missing.push(t); }
@@ -86,7 +90,7 @@ export function SignalRankPanel({ tickers, minYears, enabledSignalIds, sweepBarM
   const csv = () => {
     const head = ["rank", "ticker", "signal", "dir", "last_fired", "train_trades", "train_mean_pct", "train_t", "wf_picks", "wf_mean_pct", "wf_expected_pct", "wf_hit_pct", "wf_t", "score"];
     const lines = ranked.map((x, i) => { const p = x.r.now.pick!, w = x.r.now.rec; return [x.s == null ? "" : i + 1, x.r.ticker, `"${p.label}"`, p.dir > 0 ? "long" : "short", x.r.now.lastSignalDate, p.n, p.mean.toFixed(3), p.t.toFixed(2), w.n, w.mean?.toFixed(3) ?? "", w.mean != null ? ((w.mean * w.n) / (w.n + 3)).toFixed(3) : "", w.hit?.toFixed(1) ?? "", w.t?.toFixed(2) ?? "", x.s?.toFixed(4) ?? ""].join(","); });
-    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" })); a.download = "live_signal_rank.csv"; a.click();
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" })); a.download = `live_signal_rank${cfg.bars === "weekly" ? "_weekly" : ""}.csv`; a.click();
   };
   const num = (k: keyof SRCfg, step: number, min: number, max: number) => (
     <Input type="number" step={step} min={min} max={max} defaultValue={cfg[k]} onChange={(e) => { const v = +e.target.value; if (e.target.value !== "" && Number.isFinite(v)) setCfg((c) => ({ ...c, [k]: Math.max(min, Math.min(max, v)) })); }} className="h-6 w-14 text-[11px]" data-testid={`sr-${k}`} />
@@ -94,21 +98,28 @@ export function SignalRankPanel({ tickers, minYears, enabledSignalIds, sweepBarM
 
   return (
     <div className="flex-1 overflow-auto p-3 space-y-2" data-testid="sr-panel">
-      {sweepBarMode !== "daily" && (
+      {sweepBarMode !== (cfg.bars ?? "daily") && (
         <div className="text-[11px] text-amber-300/90" data-testid="sr-daily-note">
-          Live Signal Rank runs on <b>daily</b> bars; the sweep's {sweepBarMode} Bars setting doesn't apply here.
+          Live Signal Rank runs on <b>{cfg.bars ?? "daily"}</b> bars (its own Bars setting{sweepBarMode === "monthly" ? "; monthly isn't offered here" : ""}); the sweep is on {sweepBarMode} bars.
         </div>
       )}
       <div className="text-[11px] text-muted-foreground">
-        At every month-end, each stock's <b>live</b> signals (fired within the last {cfg.liveBars} bars) are scored on the trades that had <b>finished by then</b>; the best one is that month's pick.
-        A stock's <b>walk-forward record</b> is how its past picks did over the next {cfg.h} bars. Today's list: stocks with a live pick, ranked by that record — the optimizer question, asked without hindsight.
+        At every month-end, each stock's <b>live</b> signals (fired within the last {cfg.liveBars} trading days) are scored on the trades that had <b>finished by then</b>; the best one is that month's pick.
+        A stock's <b>walk-forward record</b> is how its past picks did over the next {SR_H_LABEL[cfg.h] ?? `${cfg.h} days`}. Today's list: stocks with a live pick, ranked by that record — the optimizer question, asked without hindsight.
+        {cfg.bars === "weekly" ? " Weekly: signals and returns on completed weekly bars (day windows converted to weeks)." : ""}
       </div>
       <div className="flex items-center gap-2 flex-wrap text-[10px] text-muted-foreground">
+        <Hinted id="sr-bars"><span className="inline-flex rounded border border-border overflow-hidden" data-testid="sr-bars">
+          {(["daily", "weekly"] as const).map((f) => (
+            <button key={f} type="button" onClick={() => setCfg((c) => ({ ...c, bars: f === "daily" ? undefined : f }))} data-testid={`sr-bars-${f}`}
+              className={`px-2 h-6 ${(cfg.bars ?? "daily") === f ? "bg-primary text-primary-foreground font-semibold" : "hover:bg-muted"}`}>{f === "daily" ? "D" : "W"}</button>
+          ))}
+        </span></Hinted>
         <Hinted id="sr-h"><label className="flex items-center gap-1">horizon
           <select value={cfg.h} onChange={(e) => setCfg((c) => ({ ...c, h: +e.target.value }))} className="h-6 bg-background border border-border rounded text-[11px]" data-testid="sr-h">
-            {[5, 10, 21, 42, 63].map((h) => <option key={h} value={h}>{h} bars</option>)}
+            {[5, 10, 21, 42, 63].map((h) => <option key={h} value={h}>{SR_H_LABEL[h]}</option>)}
           </select></label></Hinted>
-        <Hinted id="sr-liveBars"><label className="flex items-center gap-1">live within {num("liveBars", 1, 1, 21)} bars</label></Hinted>
+        <Hinted id="sr-liveBars"><label className="flex items-center gap-1">live within {num("liveBars", 1, 1, 21)} trading days</label></Hinted>
         <Hinted id="sr-minOcc"><label className="flex items-center gap-1">min training trades {num("minOcc", 1, 3, 100)}</label></Hinted>
         <Hinted id="sr-maxPerYear"><label className="flex items-center gap-1">max events/yr {num("maxPerYear", 2, 2, 250)}</label></Hinted>
         <Hinted id="sr-minT"><label className="flex items-center gap-1">min training t {num("minT", 0.25, 0, 5)}</label></Hinted>
