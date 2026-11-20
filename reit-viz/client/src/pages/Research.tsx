@@ -34,6 +34,7 @@ import {
   entriesForFamily,
   entryHasVerb,
   migrateLegacyKey,
+  researchBarsOf,
   type ResearchEntry,
   type ResearchVerb,
 } from "@/lib/researchRegistry";
@@ -94,6 +95,19 @@ const VERB_BADGE: Record<ResearchVerb, string> = {
   optimize: "bg-amber-500/15 text-amber-300 border-amber-500/30",
   evaluate: "bg-sky-500/15 text-sky-300 border-sky-500/30",
 };
+
+/** The bar sizes a tool runs on ("H D W M"), as one small chip. */
+function BarsChip({ entry }: { entry: ResearchEntry }) {
+  const bars = researchBarsOf(entry.key);
+  if (!bars) return null;
+  return (
+    <span data-testid={`research-bars-${entry.key}`}
+      title={bars === "—" ? "Not price-bar based (valuation levels)" : `Bar sizes: ${bars.split(" ").map((b) => ({ H: "hourly", D: "daily", W: "weekly", M: "monthly", Q: "quarterly" } as Record<string, string>)[b] ?? b).join(", ")}`}
+      className="text-[9px] leading-none px-1 py-0.5 rounded border border-border/60 text-muted-foreground font-mono">
+      {bars}
+    </span>
+  );
+}
 
 function VerbBadges({ entry }: { entry: ResearchEntry }) {
   return (
@@ -351,6 +365,7 @@ export default function Research({ initialKeys, initialVerb, initialFamily, page
                         {on ? "✓ " : "+ "}
                         {e.label}
                         <VerbBadges entry={e} />
+                        <BarsChip entry={e} />
                       </button>
                     );
                   })}
@@ -397,6 +412,7 @@ export default function Research({ initialKeys, initialVerb, initialFamily, page
                       </button>
                       <span className="text-[10px] text-muted-foreground">{family?.label}</span>
                       <VerbBadges entry={e} />
+                      <BarsChip entry={e} />
                       <button
                         type="button"
                         onClick={() => navigate(e.route)}

@@ -197,6 +197,20 @@ export const RESEARCH_REGISTRY: ResearchEntry[] = [
     Component: lazy(() => import("@/pages/LiquidityCapacity")) },
 ];
 
+/** The bar sizes each tool runs on (frequency plan F3 low; docs/frequency-coverage-plan.md §1):
+ *  H hourly · D daily · W weekly · M monthly · Q quarterly. "—" = not price-bar based. */
+export const RESEARCH_BARS: Record<string, string> = {
+  macross: "D W M", dualma: "D W M", maslope: "H D W M", trendtemplate: "D W M",
+  rsi: "D W M", oscillators: "D W M", slowstoch: "D W M", harsi: "D W M", tva: "D W M", roc: "D W M", scanner: "D",
+  z: "D W M", momentum: "D W M", combo: "D W M", range: "D W M", pca: "D W", macrosens: "D W M Q",
+  pairopt: "D W M",
+  pattern: "D W M", levels: "D W M", autotl: "D W M", fib: "D W M", gapfill: "H D W M",
+  universal: "D W M", stock: "D W M", valscreen: "—",
+  setups: "D",
+  liqcap: "D",
+};
+export const researchBarsOf = (key: string): string | null => RESEARCH_BARS[key] ?? null;
+
 export const RESEARCH_BY_KEY: ReadonlyMap<string, ResearchEntry> = new Map(RESEARCH_REGISTRY.map((e) => [e.key, e]));
 /** Retired keys → their new home (saved selections / alias routes keep working). */
 export const RESEARCH_KEY_ALIASES: Record<string, string> = { pd: "valscreen", attrscreen: "valscreen", pair: "stock" };
