@@ -256,8 +256,9 @@ export function SmallCard({ r, metric, onOpen, lowIsCheap }: { r: DistResult; me
 
 /** A pair ratio's daily log-return distribution card (the retired Distributions
  *  page's Pair Ratio card) — histogram + Avg / Annual volatility / z-score / Percentile + tail stats. */
-export function ReturnDistCard({ label, dist, asOf, source, crossCal, onOpen, testId, bare = false }: {
+export function ReturnDistCard({ label, dist, asOf, source, crossCal, onOpen, testId, bare = false, bars = "daily" }: {
   label: string; dist: DistResult; asOf?: string; source?: string; crossCal?: boolean;
+  /** Return bar size, for the labels. */ bars?: "daily" | "weekly" | "monthly";
   onOpen?: () => void; testId?: string; /** no border / padding (hosted in a tile) */ bare?: boolean;
 }) {
   const r = dist;
@@ -265,7 +266,7 @@ export function ReturnDistCard({ label, dist, asOf, source, crossCal, onOpen, te
   return (
     <div
       data-testid={testId}
-      title={`${label} · ${r.n} daily log returns${asOf ? ` · as of ${asOf}` : ""}${source ? ` · ${source} prices` : ""}${crossCal ? " · CROSS-CALENDAR pair (mixed markets) — the ratio is non-synchronous, so these tail stats are unreliable" : ""}`}
+      title={`${label} · ${r.n} ${bars} log returns${asOf ? ` · as of ${asOf}` : ""}${source ? ` · ${source} prices` : ""}${crossCal ? " · CROSS-CALENDAR pair (mixed markets) — the daily ratio is non-synchronous, so these tail stats are unreliable (weekly returns line it up)" : ""}`}
       className={bare ? "p-1.5" : `bg-card/30 rounded p-1.5 transition-colors border ${onOpen ? "cursor-pointer " : ""}${crossCal ? "border-amber-500/40 hover:border-amber-500/70" : "border-border/40 hover:border-border/70"}`}
       onClick={onOpen}
     >

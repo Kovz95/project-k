@@ -6,7 +6,7 @@
  * Example: "close": [[0, 23.29], [1, 23.73], ...]
  */
 
-import { coarseAxis, coarseIdxMap, horizonBars, type BarMode, type CoarseAxis } from "@shared/barMode";
+import { barKey, coarseAxis, coarseIdxMap, horizonBars, type BarMode, type CoarseAxis } from "@shared/barMode";
 import { engleGrangerStats, olsResidZAt } from "@/lib/pairsScreenerMath";
 import { computeRevisionMomentum } from "@shared/revisionMomentum";
 import { periodStartDate } from "@shared/periodStart";
@@ -1472,6 +1472,10 @@ export async function getPairsData(
   /** As-of replay: ignore bars after this date (YYYY-MM-DD), so z-scores,
    *  cointegration and backtests are what they would have been that day. */
   endDate?: string | null,
+  /** Compute on weekly / monthly bars (frequency plan F3 #5): the joint daily rows collapse to
+   *  each week's / month's last joint row (dated that day; the current period's bar is its latest
+   *  day so far), and every window above counts those bars. Absent = daily. */
+  barMode: BarMode = "daily",
 ): Promise<PairsData> {
   // Default pseudo-metrics resolve per LEG: each ticker uses its own
   // company-default metric (e.g. GB leg → EPRA EPS, US leg → FFO FY2).
@@ -1542,12 +1546,19 @@ export async function getPairsData(
   const logRatio: TimeValue[] = [];
   const spread: TimeValue[] = [];
 
+  let lastKey = Number.NaN;
   for (let i = 0; i < dates.length; i++) {
     if (endDate && dates[i] > endDate) break;
     const a = mapA.get(i);
     const b = mapB.get(i);
     if (a !== undefined && b !== undefined && b !== 0 && a > 0 && b > 0) {
       const t = dates[i];
+      if (barMode !== "daily") {
+        // Same week / month as the previous joint row: this later day replaces it.
+        const k = barKey(t, barMode);
+        if (k === lastKey) { priceA.pop(); priceB.pop(); ratio.pop(); logRatio.pop(); spread.pop(); }
+        lastKey = k;
+      }
       priceA.push({ time: t, value: a });
       priceB.push({ time: t, value: b });
       ratio.push({ time: t, value: a / b });

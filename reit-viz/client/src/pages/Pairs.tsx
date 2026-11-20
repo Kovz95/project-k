@@ -53,6 +53,7 @@ import { alignSeries, computeRollingBetaAdjSpread } from "@/lib/pairMath";
 import { useFreshnessAxis, staleSince } from "@/lib/freshness";
 import { maxStaleLag } from "@shared/derivedMetrics";
 import { type DataPoint, MiniChart, type PairChartFreq, PairsHiddenSubPanes, pairPanelFrequency, usePairChartSync } from "@/components/pairs/MiniChart";
+import { BAR_UNIT, parseBarMode, type BarMode } from "@shared/barMode";
 
 const LOOKBACK_OPTIONS = [
   { label: "20d", value: 20 },
@@ -594,6 +595,7 @@ function PairResidenceChart({
   tickerA,
   tickerB,
   zWindow,
+  unit = "d",
   isMaximized,
   onMaximize,
 }: {
@@ -602,6 +604,8 @@ function PairResidenceChart({
   tickerA: string;
   tickerB: string;
   zWindow: number;
+  /** Bar unit of the z window ("d" / "w" / "mo") — the page's Stats-on frequency. */
+  unit?: string;
   isMaximized: boolean;
   onMaximize: (id: string | null) => void;
 }) {
@@ -662,7 +666,7 @@ function PairResidenceChart({
                   : "bg-card/30 text-muted-foreground border-border/40 hover:border-border"
               }`}
             >
-              {b === "zscore" ? `Z (${zWindow}d)` : "Pctile"}
+              {b === "zscore" ? `Z (${zWindow}${unit})` : "Pctile"}
             </button>
           ))}
         </div>
@@ -714,9 +718,9 @@ function PairResidenceChart({
               <thead className="bg-card/40 text-muted-foreground">
                 <tr>
                   <th className="text-left px-2 py-1.5">
-                    <ColHead col="res-band" label={basis === "zscore" ? `z band (${zWindow}d)` : "Percentile band"}
+                    <ColHead col="res-band" label={basis === "zscore" ? `z band (${zWindow}${unit})` : "Percentile band"}
                       hint={basis === "zscore"
-                        ? { does: `Range of the ratio's ${zWindow}-day z-score that defines this row.`, read: "▶ marks the band the ratio is in today." }
+                        ? { does: `Range of the ratio's ${zWindow}${unit} z-score that defines this row.`, read: "▶ marks the band the ratio is in today." }
                         : { does: "Range of the ratio's rolling percentile (0–100) that defines this row.", read: "▶ marks the band the ratio is in today." }} />
                   </th>
                   <th className="text-right px-2 py-1.5"><ColHead col="res-days" align="right" label="Days in band" hint={{ does: "Trading days on which the ratio sat in this band." }} /></th>
@@ -759,7 +763,7 @@ function PairResidenceChart({
 
           <div className="text-[9.5px] text-muted-foreground/70 leading-snug px-1">
             % of trading days the {tickerA}/{tickerB} ratio spent in each{" "}
-            {basis === "zscore" ? `${zWindow}-day z-score` : "rolling-percentile"} band. <span className="font-semibold">Dwell</span> ={" "}
+            {basis === "zscore" ? `${zWindow}${unit} z-score` : "rolling-percentile"} band. <span className="font-semibold">Dwell</span> ={" "}
             median run length × number of excursions into that tail. A pair that spends little time in the middle and reverts
             quickly from the tails is a cleaner mean-reversion candidate.
           </div>
@@ -1038,6 +1042,7 @@ function ExtraOlsZChart({
   onChangeIndicators,
   freq,
   onFreqChange,
+  statsFreq = "daily",
 }: {
   row: ExtraOlsZRow;
   tickerA: string;
@@ -1061,12 +1066,14 @@ function ExtraOlsZChart({
   onChangeIndicators?: (i: ActiveIndicators) => void;
   freq?: PairChartFreq;
   onFreqChange?: (f: PairChartFreq) => void;
+  /** The page's Stats-on bar size; windows count these bars. */
+  statsFreq?: BarMode;
 }) {
   const chartId = `olsResidZ_extra_${row.id}`;
   const { data, isLoading } = useQuery({
-    queryKey: ["pairs-extra-olsz", tickerA, tickerB, row.metricA, row.metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow],
+    queryKey: ["pairs-extra-olsz", tickerA, tickerB, row.metricA, row.metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow, statsFreq],
     queryFn: () =>
-      getPairsData(tickerA, tickerB, row.metricA, row.metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow),
+      getPairsData(tickerA, tickerB, row.metricA, row.metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow, undefined, null, statsFreq),
     enabled: !!tickerA && !!tickerB,
   });
   // Stable empty fallback: a fresh [] while the query has no data re-ran the
@@ -1107,7 +1114,7 @@ function ExtraOlsZChart({
     };
   }, [olsResidZ, bandsMode]);
 
-  const title = `OLS Residual Z — ${row.metricA === row.metricB ? row.metricA : `${row.metricA} / ${row.metricB}`} (${olsResidWindow}d)`;
+  const title = `OLS Residual Z — ${row.metricA === row.metricB ? row.metricA : `${row.metricA} / ${row.metricB}`} (${olsResidWindow}${BAR_UNIT[statsFreq]})`;
 
   if (isLoading && olsResidZ.length === 0) {
     return (
@@ -1177,6 +1184,12 @@ export default function Pairs() {
   const [betaLookback, setBetaLookback] = useState(52);
   const [spreadZWindow, setSpreadZWindow] = useState(8);
   const [olsResidWindow, setOlsResidWindow] = useState(52);
+  // Stats on D / W / M (frequency plan F3 #5): z, β, correlation, spread-z, OLS-z, percentile and
+  // cointegration recompute on that bar size, every window counting its bars. The Signal Analyzer,
+  // legs-vs-MA strip and Return Distribution (own D/W/M) keep the daily rows.
+  const [statsFreq, setStatsFreq] = useState<BarMode>("daily");
+  const u = BAR_UNIT[statsFreq];
+  const unitWord = statsFreq === "weekly" ? "weeks" : statsFreq === "monthly" ? "months" : "days";
   // Additional OLS Residual Z plots, each with its own metric pair
   const [extraOlsZPlots, setExtraOlsZPlots] = useState<{ id: string; metricA: string; metricB: string }[]>([]);
   // Bands mode (static vs expanding) for mean/std bands rendering
@@ -1231,12 +1244,13 @@ export default function Pairs() {
     betaLookback,
     spreadZWindow,
     olsResidWindow,
+    statsFreq,
     extraOlsZPlots,
     pairsLayout,
     visibleChartIds: [...visibleChartIds],
     indicatorsMap,
     pairMa: pairMaCfg,
-  }), [tickerA, tickerB, metricA, metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow, extraOlsZPlots, pairsLayout, visibleChartIds, indicatorsMap, pairMaCfg]);
+  }), [tickerA, tickerB, metricA, metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow, statsFreq, extraOlsZPlots, pairsLayout, visibleChartIds, indicatorsMap, pairMaCfg]);
 
   const restorePairs = useCallback((state: any) => {
     // A pair the user just clicked through to beats the legs saved in the workspace.
@@ -1250,6 +1264,7 @@ export default function Pairs() {
     if (state.betaLookback !== undefined) setBetaLookback(state.betaLookback);
     if (state.spreadZWindow !== undefined) setSpreadZWindow(state.spreadZWindow);
     if (state.olsResidWindow !== undefined) setOlsResidWindow(state.olsResidWindow);
+    setStatsFreq(parseBarMode(state.statsFreq));
     if (state.extraOlsZPlots !== undefined) setExtraOlsZPlots(state.extraOlsZPlots);
     if (state.pairsLayout !== undefined) setPairsLayout(state.pairsLayout);
     if (state.visibleChartIds) {
@@ -1345,9 +1360,7 @@ export default function Pairs() {
   }, [baskets]);
 
   // Pairs data
-  const { data: pairsData, isLoading, error: pairsError } = useQuery<PairsData>({
-    queryKey: ["pairs", basketLegSig(tickerA), basketLegSig(tickerB), effMetricA, effMetricB, zWindow, betaLookback, spreadZWindow, olsResidWindow],
-    queryFn: async () => {
+  const fetchPairs = useCallback(async (mode: BarMode): Promise<PairsData> => {
       const resolveLeg = async (tk: string, metric: string) => {
         if (!isBasketTicker(tk)) return null;
         const id = extractBasketId(tk);
@@ -1359,10 +1372,21 @@ export default function Pairs() {
         return { dates: series.map((p) => p.time), values: series.map((p) => p.value) };
       };
       const [ovA, ovB] = await Promise.all([resolveLeg(tickerA, effMetricA), resolveLeg(tickerB, effMetricB)]);
-      return getPairsData(tickerA, tickerB, effMetricA, effMetricB, zWindow, betaLookback, spreadZWindow, olsResidWindow, { a: ovA, b: ovB });
-    },
-    enabled: !!tickerA && !!tickerB,
+      return getPairsData(tickerA, tickerB, effMetricA, effMetricB, zWindow, betaLookback, spreadZWindow, olsResidWindow, { a: ovA, b: ovB }, null, mode);
+  }, [baskets, tickerA, tickerB, effMetricA, effMetricB, zWindow, betaLookback, spreadZWindow, olsResidWindow]);
+  const pairsKey = ["pairs", basketLegSig(tickerA), basketLegSig(tickerB), effMetricA, effMetricB, zWindow, betaLookback, spreadZWindow, olsResidWindow];
+  // Daily rows always (Signal Analyzer, legs-vs-MA, Return Distribution); the coarse run only
+  // when Stats on is W / M.
+  const dailyQ = useQuery<PairsData>({ queryKey: pairsKey, queryFn: () => fetchPairs("daily"), enabled: !!tickerA && !!tickerB });
+  const coarseQ = useQuery<PairsData>({
+    queryKey: [...pairsKey, statsFreq],
+    queryFn: () => fetchPairs(statsFreq),
+    enabled: !!tickerA && !!tickerB && statsFreq !== "daily",
   });
+  const pairsDaily = dailyQ.data;
+  const pairsData = statsFreq === "daily" ? dailyQ.data : coarseQ.data;
+  const isLoading = dailyQ.isLoading || (statsFreq !== "daily" && coarseQ.isLoading);
+  const pairsError = dailyQ.error ?? (statsFreq !== "daily" ? coarseQ.error : null);
 
   // Swap tickers
   const handleSwap = useCallback(() => {
@@ -1448,7 +1472,7 @@ export default function Pairs() {
     addSeries(percentileRank, "percentileRank");
 
     const rows = Array.from(dateMap.values()).sort((a, b) => a.date.localeCompare(b.date));
-    const header = `Date,${dispA} ${metricA},${dispB} ${metricB},Ratio,Log Ratio,Z-Score (${zWindow}d),Spread Z (${betaLookback}/${spreadZWindow}d),OLS Resid Z (${olsResidWindow}d),Pct Rank,Correlation (${zWindow}d),Rolling Beta,Beta-Adj Spread,Rolling R2`;
+    const header = `Date,${dispA} ${metricA},${dispB} ${metricB},Ratio,Log Ratio,Z-Score (${zWindow}${u}),Spread Z (${betaLookback}/${spreadZWindow}${u}),OLS Resid Z (${olsResidWindow}${u}),Pct Rank,Correlation (${zWindow}${u}),Rolling Beta,Beta-Adj Spread,Rolling R2`;
     const fmt = (v: number | undefined, dp: number) => v !== undefined ? v.toFixed(dp) : "";
     const lines = rows.map(
       (r) =>
@@ -1459,10 +1483,10 @@ export default function Pairs() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `pairs_${dispA}_${dispB}.csv`.replace(/[^\w.-]+/g, "_");
+    a.download = `pairs_${dispA}_${dispB}${statsFreq === "daily" ? "" : `_${statsFreq}`}.csv`.replace(/[^\w.-]+/g, "_");
     a.click();
     URL.revokeObjectURL(url);
-  }, [pairsData, dispA, dispB, metricA, metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow]);
+  }, [pairsData, dispA, dispB, metricA, metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow, statsFreq, u]);
 
   // Chart heights
   const priceH = 180;
@@ -1577,7 +1601,7 @@ export default function Pairs() {
       {
         id: "zscore",
         data: pairsData.zScore,
-        title: `Raw Ratio Z (${zWindow}d)`,
+        title: `Raw Ratio Z (${zWindow}${u})`,
         color: "#0ea5e9",
         height: zH,
         refLines: [
@@ -1587,7 +1611,7 @@ export default function Pairs() {
       {
         id: "spreadZ",
         data: pairsData.spreadZ,
-        title: `Spread Z (\u03B2=${betaLookback}d, z=${spreadZWindow}d)`,
+        title: `Spread Z (\u03B2=${betaLookback}${u}, z=${spreadZWindow}${u})`,
         color: "#f43f5e",
         height: zH,
         refLines: [
@@ -1597,7 +1621,7 @@ export default function Pairs() {
       {
         id: "olsResidZ",
         data: pairsData.olsResidZ,
-        title: `OLS Residual Z (${olsResidWindow}d)`,
+        title: `OLS Residual Z (${olsResidWindow}${u})`,
         color: "#a78bfa",
         height: zH,
         refLines: [
@@ -1619,7 +1643,7 @@ export default function Pairs() {
       {
         id: "correlation",
         data: pairsData.correlation,
-        title: `Rolling Correlation (${zWindow}-day)`,
+        title: `Rolling Correlation (${zWindow}${u}${statsFreq === "daily" ? "" : ` ${statsFreq} returns`})`,
         color: "#f97316",
         height: corrH,
         refLines: [
@@ -1641,7 +1665,7 @@ export default function Pairs() {
       {
         id: "rollingBeta",
         data: pairsData.rollingBeta,
-        title: `Rolling Beta (${dispA} vs ${dispB}, ${zWindow}d)`,
+        title: `Rolling Beta (${dispA} vs ${dispB}, ${zWindow}${u})`,
         color: "#ec4899",
         height: corrH,
         refLines: [
@@ -1663,7 +1687,7 @@ export default function Pairs() {
       {
         id: "rollingR2",
         data: pairsData.rollingR2,
-        title: `Rolling R² (${zWindow}d)`,
+        title: `Rolling R² (${zWindow}${u})`,
         color: "#8b5cf6",
         height: corrH,
         refLines: [
@@ -1673,7 +1697,7 @@ export default function Pairs() {
         ],
       },
     ];
-  }, [attrData, pgData, wantAttribution, wantPremiumGrowth, pgValMetric, pgGrowthMetric, pairsData, dispA, dispB, metricA, metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow, egBetaMode, rollingBetaAdjSpread]);
+  }, [attrData, pgData, wantAttribution, wantPremiumGrowth, pgValMetric, pgGrowthMetric, pairsData, dispA, dispB, metricA, metricB, zWindow, betaLookback, spreadZWindow, olsResidWindow, egBetaMode, rollingBetaAdjSpread, u, statsFreq]);
 
   return (
     <div className="flex flex-col h-full bg-background" data-testid="pairs-page">
@@ -1763,6 +1787,18 @@ export default function Pairs() {
 
         <div className="h-5 w-px bg-border mx-1" />
 
+        <span className="text-xs font-semibold text-muted-foreground" title="Bar size the pair statistics run on: z, β, correlation, spread-z, OLS-z, percentile rank and cointegration recompute on daily, weekly or monthly closes (each period's last joint close; the current period's bar is its latest day). Every window counts these bars. The Signal Analyzer and legs-vs-MA strip stay daily.">Stats on</span>
+        <div className="flex items-center gap-0.5">
+          {(["daily", "weekly", "monthly"] as const).map((f) => (
+            <Button key={f} variant={statsFreq === f ? "default" : "ghost"} size="sm" className="h-6 px-2 text-[10px]"
+              onClick={() => setStatsFreq(f)} data-testid={`pairs-stats-freq-${f}`}>
+              {f === "daily" ? "D" : f === "weekly" ? "W" : "M"}
+            </Button>
+          ))}
+        </div>
+
+        <div className="h-5 w-px bg-border mx-1" />
+
         <span className="text-xs font-semibold text-muted-foreground">Raw Z</span>
         <div className="flex items-center gap-0.5">
           {LOOKBACK_OPTIONS.map((opt) => (
@@ -1770,7 +1806,7 @@ export default function Pairs() {
               variant={zWindow === opt.value ? "default" : "ghost"}
               size="sm" className="h-6 px-2 text-[10px]"
               onClick={() => setZWindow(opt.value)} data-testid={`pairs-z-${opt.value}`}>
-              {opt.label}
+              {`${opt.value}${u}`}
             </Button>
           ))}
           <Input
@@ -1856,7 +1892,7 @@ export default function Pairs() {
                   className="h-6 text-[10px] w-[60px] font-mono"
                   data-testid="pairs-beta-lookback"
                 />
-                <span className="text-[9px] text-muted-foreground">days</span>
+                <span className="text-[9px] text-muted-foreground">{unitWord}</span>
               </div>
               <div className="flex items-center gap-2">
                 <Label className="text-[10px] text-muted-foreground w-[50px] flex-shrink-0">Z window</Label>
@@ -1867,7 +1903,7 @@ export default function Pairs() {
                   className="h-6 text-[10px] w-[60px] font-mono"
                   data-testid="pairs-spread-z-window"
                 />
-                <span className="text-[9px] text-muted-foreground">days</span>
+                <span className="text-[9px] text-muted-foreground">{unitWord}</span>
               </div>
             </div>
             <div className="border-t border-border pt-2 space-y-2">
@@ -1881,7 +1917,7 @@ export default function Pairs() {
                   className="h-6 text-[10px] w-[60px] font-mono"
                   data-testid="pairs-ols-resid-window"
                 />
-                <span className="text-[9px] text-muted-foreground">days</span>
+                <span className="text-[9px] text-muted-foreground">{unitWord}</span>
               </div>
             </div>
             <div className="border-t border-border pt-2 space-y-2">
@@ -2172,7 +2208,7 @@ export default function Pairs() {
                 highlight={stats.cointStats.pValue < 0.05 ? "green" : stats.cointStats.pValue < 0.10 ? "yellow" : "red"}
               />
               <StatChip id="hedge" label={PS.hedgeRatio} hint={PSH.hedgeRatio()} value={stats.cointStats.hedgeRatio.toFixed(3)} />
-              <StatChip id="half-life" label={PS.halfLife("days")} hint={PSH.halfLife("days", "AR(1) fit on the full-history regression residual of ln A on ln B. N/A = not mean-reverting.")} value={stats.cointStats.halfLife > 0 && stats.cointStats.halfLife < 9999 ? `${stats.cointStats.halfLife.toFixed(1)}d` : "N/A"} />
+              <StatChip id="half-life" label={PS.halfLife(statsFreq === "daily" ? "days" : "bars")} hint={PSH.halfLife(statsFreq === "daily" ? "days" : "bars", `AR(1) fit on the full-history regression residual of ln A on ln B, in ${unitWord} (Stats on). N/A = not mean-reverting.`)} value={stats.cointStats.halfLife > 0 && stats.cointStats.halfLife < 9999 ? `${stats.cointStats.halfLife.toFixed(1)}${u}` : "N/A"} />
             </>
           )}
           {/* Crosshair values now render inside each plot (per-chart readout),
@@ -2181,12 +2217,12 @@ export default function Pairs() {
       )}
 
       {/* Legs vs MA: each leg and the ratio against their own MA + distance percentile */}
-      {pairsData && (
+      {pairsDaily && (
         <PairMaStrip
           labelA={dispA}
           labelB={dispB}
-          a={pairsData.priceA}
-          b={pairsData.priceB}
+          a={pairsDaily.priceA}
+          b={pairsDaily.priceB}
           cfg={pairMaCfg}
           onCfg={setPairMaCfg}
           testid="pairs-ma-strip"
@@ -2292,15 +2328,16 @@ export default function Pairs() {
                       tickerA={dispA}
                       tickerB={dispB}
                       zWindow={zWindow}
+                      unit={u}
                       isMaximized={maximizedChart === "residence"}
                       onMaximize={setMaximizedChart}
                     />
                   )}
                   {/* Predictive Signals chart */}
-                  {pairsData && showSignalAnalyzer && (
+                  {pairsDaily && showSignalAnalyzer && (
                     <SignalAnalyzerChart
-                      priceA={pairsData.priceA}
-                      priceB={pairsData.priceB}
+                      priceA={pairsDaily.priceA}
+                      priceB={pairsDaily.priceB}
                       tickerA={dispA}
                       tickerB={dispB}
                       metricA={metricA}
@@ -2310,9 +2347,10 @@ export default function Pairs() {
                     />
                   )}
                   {/* Return distribution of the ratio's daily log-returns (the retired Distributions page's pair card) */}
-                  {pairsData && showReturnDist && (
+                  {pairsDaily && showReturnDist && (
                     <PairReturnDistTile
-                      ratio={pairsData.ratio}
+                      ratio={pairsDaily.ratio}
+                      initialBars={statsFreq}
                       tickerA={dispA}
                       tickerB={dispB}
                       isMaximized={maximizedChart === "returnDist"}
@@ -2347,6 +2385,7 @@ export default function Pairs() {
                         onChangeIndicators={(i) => setIndicatorsMap(prev => ({ ...prev, [extraId]: i }))}
                         freq={chartFreqs[extraId] ?? "chart"}
                         onFreqChange={(f) => setChartFreqs(prev => ({ ...prev, [extraId]: f }))}
+                        statsFreq={statsFreq}
                       />
                     );
                   })}
@@ -2401,7 +2440,11 @@ export default function Pairs() {
               })
             }
             onClose={() => setShowIndicators(false)}
-            frequency={pairPanelFrequency(chartFreqs[effectiveChartId])}
+            frequency={(() => {
+              // "chart" = the bars the stats run on; a display chip only coarsens.
+              const f = pairPanelFrequency(chartFreqs[effectiveChartId]);
+              return f === "monthly" || statsFreq === "daily" || (f === "weekly" && statsFreq === "weekly") ? f : statsFreq;
+            })()}
             chipsOpts={{ regPrefix: true, haAsOverlay: true }}
             extraSections={
               <PairsHiddenSubPanes

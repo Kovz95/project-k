@@ -7,29 +7,46 @@ import { BarChart3, Maximize2, Minimize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { computeReturnDist, ReturnDistCard } from "@/components/valuation/DistributionViews";
 import { isCrossCalendar } from "@/lib/tickerMarket";
+import { BARS_PER_YEAR, resampleSeries, type BarMode } from "@shared/barMode";
 
-const WINDOWS: { key: string; label: string; bars: number | null }[] = [
-  { key: "1y", label: "1Y", bars: 250 },
-  { key: "3y", label: "3Y", bars: 750 },
-  { key: "5y", label: "5Y", bars: 1260 },
-  { key: "all", label: "All", bars: null },
+/** Lookbacks in calendar years (the cut is a date, so it means the same on D / W / M returns). */
+const WINDOWS: { key: string; label: string; years: number | null }[] = [
+  { key: "1y", label: "1Y", years: 1 },
+  { key: "3y", label: "3Y", years: 3 },
+  { key: "5y", label: "5Y", years: 5 },
+  { key: "all", label: "All", years: null },
 ];
 
-export function PairReturnDistTile({ ratio, tickerA, tickerB, isMaximized, onMaximize }: {
+export function PairReturnDistTile({ ratio, tickerA, tickerB, isMaximized, onMaximize, initialBars = "daily" }: {
+  /** The ratio's DAILY joint rows; weekly / monthly returns are built here. */
   ratio: { time: string; value: number }[];
   tickerA: string;
   tickerB: string;
   isMaximized: boolean;
   onMaximize: (id: string | null) => void;
+  /** Starting return bars (the page's Stats-on); the tile's own D/W/M then rules. */
+  initialBars?: BarMode;
 }) {
   const [win, setWin] = useState("all");
   const [bins, setBins] = useState(30);
+  // Weekly / monthly returns: each period's last close (frequency plan F3 #5). Weekly also lines
+  // up a cross-calendar pair, whose daily ratio is non-synchronous.
+  const [bars, setBars] = useState<BarMode>(initialBars);
   const dist = useMemo(() => {
-    const bars = WINDOWS.find((w) => w.key === win)?.bars ?? null;
-    const pts = ratio.filter((p) => Number.isFinite(p.value));
-    const sliced = bars ? pts.slice(-(bars + 1)) : pts;
-    return computeReturnDist(`${tickerA}/${tickerB}`, sliced.map((p) => p.value), bins);
-  }, [ratio, win, bins, tickerA, tickerB]);
+    const years = WINDOWS.find((w) => w.key === win)?.years ?? null;
+    let pts = ratio.filter((p) => Number.isFinite(p.value));
+    if (years && pts.length) {
+      const last = new Date(`${pts[pts.length - 1].time.slice(0, 10)}T00:00:00Z`);
+      last.setUTCFullYear(last.getUTCFullYear() - years);
+      const cut = last.toISOString().slice(0, 10);
+      // Keep the close at the cut too, so the first return spans it.
+      const i0 = pts.findIndex((p) => p.time >= cut);
+      pts = pts.slice(Math.max(0, i0 - 1));
+    }
+    const rs = resampleSeries(pts.map((p) => p.time), pts.map((p) => p.value), bars);
+    const vals = rs.values.filter((v): v is number => v != null && Number.isFinite(v));
+    return computeReturnDist(`${tickerA}/${tickerB}`, vals, bins, 1, BARS_PER_YEAR[bars]);
+  }, [ratio, win, bins, bars, tickerA, tickerB]);
   const asOf = ratio.length ? ratio[ratio.length - 1].time : undefined;
   const crossCal = isCrossCalendar(tickerA, tickerB);
   return (
@@ -44,6 +61,18 @@ export function PairReturnDistTile({ ratio, tickerA, tickerB, isMaximized, onMax
           Return Distribution — {tickerA}/{tickerB}
         </span>
         <div className="flex items-center gap-0.5 ml-2">
+          {(["daily", "weekly", "monthly"] as const).map((b) => (
+            <button
+              key={b}
+              onClick={(e) => { e.stopPropagation(); setBars(b); }}
+              data-testid={`pairs-return-dist-bars-${b}`}
+              title="Return bars: daily, weekly or monthly log-returns of the ratio (each period's last close). Weekly lines up a cross-calendar pair; σ annualises on √252 / √52 / √12."
+              className={`px-1.5 py-0.5 rounded text-[9px] font-medium border transition-colors ${bars === b ? "bg-amber-500/20 text-amber-200 border-amber-500/50" : "bg-card/30 text-muted-foreground border-border/40 hover:border-border"}`}
+            >
+              {b === "daily" ? "D" : b === "weekly" ? "W" : "M"}
+            </button>
+          ))}
+          <span className="w-1" />
           {WINDOWS.map((w) => (
             <button
               key={w.key}
@@ -71,7 +100,7 @@ export function PairReturnDistTile({ ratio, tickerA, tickerB, isMaximized, onMax
       </div>
       {dist ? (
         <div className="flex-1 min-h-0 overflow-auto">
-          <ReturnDistCard label={`${tickerA} / ${tickerB}`} dist={dist} asOf={asOf} crossCal={crossCal} bare testId="pairs-return-dist-card" />
+          <ReturnDistCard label={`${tickerA} / ${tickerB}`} dist={dist} asOf={asOf} crossCal={crossCal && bars === "daily"} bars={bars} bare testId="pairs-return-dist-card" />
         </div>
       ) : (
         <div className="flex items-center justify-center h-full text-muted-foreground text-xs px-3">
