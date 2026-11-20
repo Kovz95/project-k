@@ -24,7 +24,7 @@ export async function loadPerfGroupRows(
   view: PerfGroupView,
   members: ScopeRow[],
   /** `metric` / `change` (absent = price): the server answers names without the metric in `noMetric`. */
-  params: { start?: string; end?: string; touch?: number; minDays?: number; maxDays?: number; minYears?: number; steps?: number; grid?: string; top?: number; distinct?: boolean; metric?: string; change?: string },
+  params: { start?: string; end?: string; touch?: number; minDays?: number; maxDays?: number; minYears?: number; steps?: number; grid?: string; top?: number; distinct?: boolean; metric?: string; change?: string; bar?: string },
   onProgress?: (done: number, total: number) => void,
   /** Aborting keeps the rows so far and sets `stopped`. */
   signal?: AbortSignal,

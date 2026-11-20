@@ -480,10 +480,10 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
           <a href="#/macro-regime" className="inline-flex items-center gap-0.5 hover:text-foreground" title="The macro tape itself: growth × inflation quadrants">Macro Regime<ExternalLink className="w-2.5 h-2.5" /></a>
           <AlertMeButton screenId="macro-regime-flip" route="/performance" defaultName={`Regime flip · ${specLabel(spec)}${spec2 ? ` × ${specLabel(spec2)}` : ""}${onMetric ? ` (${mv.metric})` : ""}`}
             // Optional outcome metric (absent = price): the "best before" list ranks on it.
-            getSpec={() => ({ spec: { spec, spec2, basis: cfg.basis, ...(onMetric ? { metric: mv.metric, change: mv.mode } : {}) }, summary: `Every night: label ${specLabel(spec)}${spec2 ? ` crossed with ${specLabel(spec2)}` : ""}; alert when it enters a new state, with the names that ranked best in that state before${onMetric ? ` on ${mv.label}` : ""}.` })}
+            getSpec={() => ({ spec: { spec, spec2, basis: cfg.basis, ...(onMetric ? { metric: mv.metric, change: mv.mode } : {}), ...(bar !== "daily" ? { bar } : {}) }, summary: `Every night: label ${specLabel(spec)}${spec2 ? ` crossed with ${specLabel(spec2)}` : ""}; alert when it enters a new state, with the names that ranked best in that state before${onMetric ? ` on ${mv.label}` : ""}.` })}
             // Reopen: Regimes view with these settings and the outcome metric (absent = price).
             presetKey={REGIME_ALERT_KEY}
-            getConfig={() => ({ regimes: cfg, ...(onMetric ? { metric: mv.metric, changeMode: mv.mode } : {}) })}
+            getConfig={() => ({ regimes: cfg, ...(onMetric ? { metric: mv.metric, changeMode: mv.mode } : {}), ...(bar !== "daily" ? { barMode: bar } : {}) })}
             testIdPrefix="rg-alert" />
         </span>
         {REGIME_PRESETS.map((p) => (

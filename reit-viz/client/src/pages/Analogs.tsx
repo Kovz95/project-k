@@ -447,9 +447,11 @@ export default function Analogs() {
               if (cfg.asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
               if (!cfg.conditions.length || readings.length !== cfg.conditions.length) return { error: "Add conditions and wait for today's readings." };
               const names = readings.map((r) => r.name).join(", ");
+              // freq: the bands were read on these bars, so the nightly check resamples the same way
+              // (absent in alerts saved before 2026-11-20 = daily, what they always ran on).
               return {
-                spec: { tickers: [cfg.ticker], bands: bandsFrom(cfg.conditions, readings, undefined, true), setup: names },
-                summary: `Every night: report ${cfg.ticker} when it's back inside these ranges together: ${names}. The ranges stay as they are now.`,
+                spec: { tickers: [cfg.ticker], bands: bandsFrom(cfg.conditions, readings, undefined, true), setup: names, ...(cfg.freq !== "daily" ? { freq: cfg.freq } : {}) },
+                summary: `Every night: report ${cfg.ticker} when it's back inside these ranges together on ${cfg.freq} bars: ${names}. The ranges stay as they are now.`,
               };
             }}
             getConfig={() => cfg}

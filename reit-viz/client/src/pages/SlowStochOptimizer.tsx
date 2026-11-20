@@ -273,6 +273,8 @@ export default function SlowStochOptimizer() {
   const screenRef = useRef<{ kind: SignalKind; params: StochParams; label: string } | null>(null);
   // The screen spec of the latest run (screenRef is consumed at run start) — what "Alert me" stores.
   const [lastScreen, setLastScreen] = useState<{ kind: SignalKind; params: StochParams; label: string } | null>(null);
+  // The frequency the last screen ran on: its alert re-screens at the live picker, so a changed picker must re-run first.
+  const lastScreenFreqRef = useRef("");
   const [screenFiring, setScreenFiring] = useState<Map<string, FiringInfo>>(new Map());
   const [screenLabel, setScreenLabel] = useState<string | null>(null);
   const [firingFilter, setFiringFilter] = useState<FiringFilter>("all");
@@ -441,6 +443,7 @@ export default function SlowStochOptimizer() {
     const screen = screenRef.current;
     screenRef.current = null;
     setLastScreen(screen);
+    lastScreenFreqRef.current = String(frequency);
     setScreenFiring(new Map());
     setScreenLabel(screen?.label ?? null);
     const firingMap = new Map<string, FiringInfo>();
@@ -1266,6 +1269,7 @@ export default function SlowStochOptimizer() {
                     getSpec={() => {
                       const { tickerList, basketObj } = buildRunList();
                       if (!tickerList.length) return { error: "Nothing in scope to screen." };
+                      if (lastScreenFreqRef.current && lastScreenFreqRef.current !== String(frequency)) return { error: "The frequency changed since this screen ran — re-run the screen first." };
                       const p = lastScreen.params;
                       return {
                         spec: {

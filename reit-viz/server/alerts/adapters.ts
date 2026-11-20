@@ -84,17 +84,23 @@ const analogSetup: Adapter = async (spec) => {
   const { loadExternal } = await import("@/lib/analogExternal");
   const { fetchTickerOHLCV } = await import("@/lib/fetchTickerOHLCV");
   const { MEASURE_BY_ID, formatReading, measureName } = await import("@/lib/analogMeasures");
+  const { downsampleOhlc } = await import("@/lib/chartFrequency");
+  // The page's bar size (absent = daily, every alert saved before 2026-11-20): the bands were
+  // read on these bars, so check them on the same bars, resampled exactly as the page does.
+  const freq: "weekly" | "monthly" | null = spec.freq === "weekly" || spec.freq === "monthly" ? spec.freq : null;
   const hits: AlertHit[] = [];
   for (const ticker of await resolveTargets(spec.tickers, spec.universe)) {
     const o = await fetchTickerOHLCV(ticker);
     if (!o.dates.length) { noteSkipped(ticker); continue; }
-    const bars = o.dates.map((time, i) => ({ time, open: o.opens[i], high: o.highs[i], low: o.lows[i], close: o.closes[i] }));
+    const daily = o.dates.map((time, i) => ({ time, open: o.opens[i], high: o.highs[i], low: o.lows[i], close: o.closes[i] }));
+    const bars = freq ? downsampleOhlc(daily, freq) : daily;
+    const times = bars.map((b) => String(b.time));
     const bands = [];
-    for (const b of spec.bands) bands.push({ ...b, extra: await loadExternal(b.measure, b.params, ticker, o.dates) });
+    for (const b of spec.bands) bands.push({ ...b, extra: await loadExternal(b.measure, b.params, ticker, times) });
     const now = setupToday(bars, bands);
     if (!now.inNow) continue;
     const parts = bands.map((b, i) => { const m = MEASURE_BY_ID.get(b.measure)!; return `${measureName(m, b.params)} ${formatReading(m, now.readings[i])}`; });
-    hits.push({ key: `${ticker}|${spec.setup ?? "setup"}`, subject: ticker, label: `Back in setup · ${spec.setup ?? "Analogs"}`, date: now.date, detail: parts.join(" · ") });
+    hits.push({ key: `${ticker}|${spec.setup ?? "setup"}`, subject: ticker, label: `Back in setup · ${spec.setup ?? "Analogs"}${freq ? ` (${freq})` : ""}`, date: now.date, detail: parts.join(" · ") });
   }
   return hits;
 };
@@ -948,7 +954,9 @@ const seasonalUpcoming: Adapter = async (spec) => {
   // Metric runs (docs/metric-expansion-plan.md M1): optional `metric` / `change` / `unit` /
   // `words`; alerts saved without them (all of them before M1) stay on price.
   const isMetric = typeof spec.metric === "string" && spec.metric && spec.metric !== "close";
-  const extra = { steps: spec.steps, grid: spec.grid, top: spec.top, distinct: spec.distinct, ...(isMetric ? { metric: spec.metric, change: spec.change } : {}) };
+  // `bar`: the page's weekly / monthly bars (absent = daily, every alert saved before 2026-11-20).
+  const bar = spec.bar === "weekly" || spec.bar === "monthly" ? spec.bar : undefined;
+  const extra = { steps: spec.steps, grid: spec.grid, top: spec.top, distinct: spec.distinct, ...(isMetric ? { metric: spec.metric, change: spec.change } : {}), ...(bar ? { bar } : {}) };
   const data: any[] = (await pf.fetchSeasonalPatterns(spec.minYears, spec.minDays, spec.maxDays, extra)).filter((r: any) => want.has(r.ticker));
   // Names outside the workbook aren't in that scan: their rows come as on the page.
   const have = new Set(data.map((r) => r.ticker));
@@ -1256,7 +1264,9 @@ const macroRegimeFlip: Adapter = async (spec) => {
   // "best before" ranking is on the metric. Absent = price (every alert saved before M2).
   const isMetric = typeof spec?.metric === "string" && spec.metric && spec.metric !== "close";
   const mq = isMetric ? `&metric=${encodeURIComponent(spec.metric)}${spec.change === "pct" || spec.change === "level" ? `&change=${spec.change}` : ""}` : "";
-  const res = await fetch(`/api/performance/regimes?spec=${encodeURIComponent(JSON.stringify(s1))}${s2 ? `&spec2=${encodeURIComponent(JSON.stringify(s2))}` : ""}${mq}`);
+  // The page's bars (absent = daily, alerts saved before 2026-11-20): the "best before" ranking runs on them.
+  const bq = spec?.bar === "weekly" || spec?.bar === "monthly" ? `&bar=${spec.bar}` : "";
+  const res = await fetch(`/api/performance/regimes?spec=${encodeURIComponent(JSON.stringify(s1))}${s2 ? `&spec2=${encodeURIComponent(JSON.stringify(s2))}` : ""}${mq}${bq}`);
   const j = await res.json().catch(() => null);
   if (!res.ok || !j?.summary) throw new Error(j?.error ?? `regimes ${res.status}`);
   const today = j.summary.today as number;

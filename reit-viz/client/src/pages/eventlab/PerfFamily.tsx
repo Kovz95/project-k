@@ -586,13 +586,15 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
                 // nightly run reports the same windows this table lists.
                 // Metric runs add metric / change / unit / words (absent = price, so older alerts are unchanged).
                 spec: { tickers, minYears: scan.minYears, minDays, maxDays, steps: scan.steps, grid: scan.grid, top: scan.top, distinct: scan.distinct, view, lookaheadDays, dirFilter,
-                  ...(mv.isPrice ? {} : { metric: mv.metric, change: mv.mode, unit: mv.unit, words: { up: mv.words.up, down: mv.words.down } }) },
+                  ...(mv.isPrice ? {} : { metric: mv.metric, change: mv.mode, unit: mv.unit, words: { up: mv.words.up, down: mv.words.down } }),
+                  // Weekly / monthly bars (absent = daily, every alert saved before 2026-11-20).
+                  ...(isCoarse(mv) ? { bar: mv.bar } : {}) },
                 summary: `Every night: check ${tickers.length} names and report ${dirFilter === "all" ? "" : `${(dirFilter === "bullish" ? mv.words.up : mv.words.down).toLowerCase()} `}seasonal windows${mv.isPrice ? "" : ` in ${mv.label}`} that go live or start within ${lookaheadDays} days.`,
               };
             }}
             presetKey={SEASONAL_ALERT_KEY}
             // The run's metric too (absent = price), so the alert reopens the page on it.
-            getConfig={() => ({ ...serializeUpcoming(), ...(mv.isPrice ? {} : { metric: mv.metric, changeMode: mv.mode }) })}
+            getConfig={() => ({ ...serializeUpcoming(), ...(mv.isPrice ? {} : { metric: mv.metric, changeMode: mv.mode }), ...(isCoarse(mv) ? { barMode: mv.bar } : {}) })}
             testIdPrefix="seasonal-alert"
           />
         }
@@ -1029,6 +1031,8 @@ export default function PerfFamily() {
     if (nu !== metricUnitRef.current) setTouchPct(TOUCH_DEFAULT[nu]); // same rule as the Run-on control
     setMetric(am.metric);
     setChangeMode(am.changeMode);
+    // The alert ran on these bars (config.barMode; absent = daily, alerts made before 2026-11-20).
+    setBarMode(parseBarMode((cfg as { barMode?: unknown } | null)?.barMode));
   };
   useAlertApplyWithSpec(SEASONAL_ALERT_KEY, (cfg, specMetric) => {
     applyAlertMetric(cfg, specMetric);

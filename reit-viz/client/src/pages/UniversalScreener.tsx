@@ -576,6 +576,13 @@ export default function UniversalScreener() {
   // firing refresh so the saved record keeps the settings/counts that
   // actually produced its rows (not whatever the controls show right now).
   const loadedLibRef = useRef<{ settings: SweepSettings; universeCount: number; pairCount: number } | null>(null);
+  /** The settings the rows on screen were built with: the loaded / last-run library's own
+   *  (a library saved before bar modes existed was daily), else the controls (a cancelled
+   *  run's partial rows). Refresh and the nightly alert re-detect with these. */
+  const rowsSettings = (): SweepSettings => {
+    const s = loadedLibRef.current?.settings;
+    return s ? { ...settings, ...s, barMode: s.barMode ?? "daily" } : settings;
+  };
   const hasRunRef = useRef(false);
   // Scope hash of the library the current-scope restore below swapped in
   // (null until it has). Also fences the latest-library mount restore so a
@@ -743,7 +750,10 @@ export default function UniversalScreener() {
     setIsRefreshing(true);
     cancelRef.current = false;
     try {
-      const updated = await refreshFiringStatus(rows, settings, setProgress, cancelRef);
+      // Re-detect with the settings that BUILT these rows (bar mode, warm-up, firing window),
+      // not whatever the controls show now. A weekly library re-detected on daily bars
+      // would report daily firings under weekly labels.
+      const updated = await refreshFiringStatus(rows, rowsSettings(), setProgress, cancelRef);
       setRows(updated);
       const now = new Date().toISOString();
       setRefreshedAt(now);
@@ -1352,16 +1362,18 @@ export default function UniversalScreener() {
               defaultName={`Universal · ${cf.apply(rows).length} setups${cf.active.length ? " (filtered)" : ""}`}
               getSpec={() => {
                 const lib = cf.apply(rows);
+                // The rows' own build settings (bar mode etc.), as Refresh uses.
+                const built = rowsSettings();
                 if (lib.length === 0) return { error: "No qualified setups in view — run the sweep (or loosen the column filters)." };
-                if (settings.asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
+                if (settings.asOf || built.asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
                 if (lib.length > 10000) return { error: `${lib.length} setups in view — narrow it to ≤ 10,000 with column filters first.` };
                 return {
                   spec: {
                     // Slim library: the fields refreshFiringStatus re-detects from + labels.
                     rows: lib.map((r) => ({ ...r, allHorizons: [], recentSignalDates: [] })),
-                    settings,
+                    settings: built,
                   },
-                  summary: `Every night: re-detect ${lib.length} qualified setup${lib.length === 1 ? "" : "s"} across ${new Set(lib.map((r) => r.subject)).size} subjects and report each new firing (within ${settings.firingLookbackBars} bars).`,
+                  summary: `Every night: re-detect ${lib.length} qualified setup${lib.length === 1 ? "" : "s"} across ${new Set(lib.map((r) => r.subject)).size} subjects on ${built.barMode ?? "daily"} bars and report each new firing (within ${built.firingLookbackBars} bars).`,
                 };
               }}
               testIdPrefix="uhs-alert"
