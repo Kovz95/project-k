@@ -319,6 +319,23 @@ Each group gets:
 Reuse the August probe patterns (`verify-eval-freq`, `verify-eval-mtf-semantics`: signal counts fall
 monotonically D → W/D → M/D).
 
+### Progress (2026-11-20, committed locally, NOT pushed yet)
+| Item | Commit | Status |
+|---|---|---|
+| F1-A alerts carry frequency (Analogs, Seasonal, Regime flip, Universal, optimizer screens) | 3cd9e180 | done · test-alert-freq.ts |
+| F1-B optimizers B1–B18 + F2-a calendar horizons in the shared kernel | e9230f87 | done · test-optimizer-freq.ts; 11-page UI probe green |
+| F1-C Universal hand-off / completed bars / Live Rank label; F1-D Charts + Macro windows | 7724c8e5 | done · test-window-freq.ts |
+| F1-D Correlation matrix D/W/M, disloc pin, Rates Fwd overlay, wall panel, Compare 1H, Similar Setups label | c470e500 | done |
+| F1-E Pair Rank lengths + min bars per rung, Validate warm-up, detail charts, CSV | 0beed083 | done |
+| F1-F Event Lab: seasonal cache, event anchoring, monthly seasonal grid, 2W, Sigma Live / index / Study, labels | 714c4d5b | done |
+| F1-G MA Slope hourly plot, Backtest-in-Universal timeframe, Workbench CSV | 0bee60fa | done |
+| F3 #1 Yield Corr weekly / monthly | dc408437 | done · test-yield-corr-freq.ts |
+| F3 #2 Stock Screener per-condition W/M | a1fb191a | done · test-screener-freq.ts |
+| F3 #3 Correlation matrix D/W/M | c470e500 | done |
+| F3 #4 Universal catalog day windows on W/M | d5bbe3e0 | done (keyTechnicals S/R & pattern walk-forward still need ~250 bars; seasonal edge stays daily) |
+
+Left from F1: monthly "Hit" relabel on Performance › Monthly; holiday-week completeness (needs an exchange calendar; current rule is late-never-early); HRP vols in the matrix stay daily.
+
 ### Decisions (owner, 2026-11-20: "go with your recommendations")
 - Horizons mean calendar time (F2-a).
 - W/D and M/D are removed where the engine doesn't project onto daily bars (Dual MA, Slow Stoch, HARSI, TVA).
