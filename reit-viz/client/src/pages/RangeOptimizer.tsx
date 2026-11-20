@@ -98,8 +98,8 @@ function rangeHandoffFreq(frequency: string): HandoffFreq | undefined {
 /** One configured indicator series → what Charts can draw for it (HARSI has no renderer). */
 function rangeHandoffIndicators(ind: Indicator, runFreq: HandoffFreq | undefined): HandoffIndicator[] {
   const out: HandoffIndicator[] = [];
-  // A weekly-timeframe feature draws on weekly bars whatever the run's frequency.
-  const freq: HandoffFreq | undefined = ind.timeframe === "weekly" ? "weekly" : runFreq;
+  // A weekly / monthly-timeframe feature draws on those bars whatever the run's frequency.
+  const freq: HandoffFreq | undefined = ind.timeframe === "weekly" ? "weekly" : ind.timeframe === "monthly" ? "monthly" : runFreq;
   const add = (i: HandoffIndicator) => out.push(freq ? { ...i, freq } : i);
   const ma = (type: string | undefined, period: number | undefined) => {
     if (period) add({ kind: "ma", maType: toChartMaType(type) ?? "sma", period });
@@ -504,8 +504,9 @@ function IndicatorEditModal({
             options={[
               { value: "run", label: "Run frequency" },
               { value: "weekly", label: "Weekly (completed weeks)" },
+              { value: "monthly", label: "Monthly (completed months)" },
             ]}
-            onChange={(v) => setField("timeframe", v === "weekly" ? "weekly" : undefined)}
+            onChange={(v) => setField("timeframe", v === "weekly" || v === "monthly" ? v : undefined)}
             testId="range-ind-timeframe"
           />
           {(kind === "rsi" || kind === "roc") && (

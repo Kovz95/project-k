@@ -2,7 +2,7 @@
 // band / result types, moved verbatim out of pages/RangeOptimizer.tsx so the
 // page and its nightly alert (server/alerts/adapters.ts) build the same features.
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
-import { weeklyBarsFromDaily, projectCompletedWeeks } from "@/lib/completedWeeks";
+import { weeklyBarsFromDaily, monthlyBarsFromDaily, projectCompletedWeeks } from "@/lib/completedWeeks";
 import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { MA_TYPES, computeMaByType, type MaType } from "@/lib/maEngine";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
@@ -159,10 +159,10 @@ export interface Indicator {
   slowMaOpts?: Record<string, any>;
   slopeLookback?: number;
   harsi?: HarsiOpts;
-  /** "weekly" = compute on weekly bars built from the run's bars and give each
-   *  bar the value of the last COMPLETED week (no lookahead). Default: the
+  /** "weekly" / "monthly" = compute on weekly / calendar-month bars built from the run's bars and
+   *  give each bar the value of the last COMPLETED week / month (no lookahead). Default: the
    *  run's own bars. Used to pair e.g. weekly HARSI RSI with daily HARSI RSI. */
-  timeframe?: "weekly";
+  timeframe?: "weekly" | "monthly";
 }
 
 export type RunMode = "single" | "pool" | "pair" | "pairCombo" | "basket";
@@ -267,7 +267,7 @@ export function getFmtType(kind: IndicatorKind): string {
 
 export function getIndicatorLabel(ind: Indicator): string {
   const base = baseIndicatorLabel(ind);
-  return ind.timeframe === "weekly" ? `${base} [W]` : base;
+  return ind.timeframe === "weekly" ? `${base} [W]` : ind.timeframe === "monthly" ? `${base} [M]` : base;
 }
 
 function baseIndicatorLabel(ind: Indicator): string {
@@ -397,13 +397,13 @@ export function makeCache(): MaCache {
   return { ma: new Map(), harsi: new Map() };
 }
 
-/** A weekly-timeframe feature on the run's bars: weekly bars (lib/completedWeeks),
- *  the indicator on those, then each bar gets the PREVIOUS (completed) week's
- *  value (no lookahead). Already-weekly bars are used as-is. */
+/** A weekly- / monthly-timeframe feature on the run's bars: weekly or calendar-month bars
+ *  (lib/completedWeeks), the indicator on those, then each bar gets the PREVIOUS (completed)
+ *  period's value (no lookahead). Bars already that coarse are used as-is. */
 function weeklyTimeframeSeries(
   ind: Indicator, closes: number[], highs: number[], lows: number[], dates: string[],
 ): (number | null)[] {
-  const wk = weeklyBarsFromDaily(dates, closes, highs, lows);
+  const wk = ind.timeframe === "monthly" ? monthlyBarsFromDaily(dates, closes, highs, lows) : weeklyBarsFromDaily(dates, closes, highs, lows);
   const inner = computeIndicatorSeries({ ...ind, timeframe: undefined }, wk.closes, wk.highs, wk.lows, makeCache());
   return projectCompletedWeeks(inner, wk);
 }
@@ -414,10 +414,10 @@ export function computeIndicatorSeries(
   highs: number[],
   lows: number[],
   cache: MaCache,
-  /** Bar dates — needed for timeframe: "weekly" (ignored otherwise). */
+  /** Bar dates — needed for timeframe: "weekly" / "monthly" (ignored otherwise). */
   dates?: string[],
 ): (number | null)[] {
-  if (ind.timeframe === "weekly" && dates && dates.length === closes.length)
+  if ((ind.timeframe === "weekly" || ind.timeframe === "monthly") && dates && dates.length === closes.length)
     return weeklyTimeframeSeries(ind, closes, highs, lows, dates);
   const getMa = (maType: string, period: number, opts?: any): (number | null)[] => {
     const key = `${maType}:${period}:${JSON.stringify(opts ?? {})}`;

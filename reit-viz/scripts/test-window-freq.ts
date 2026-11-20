@@ -10,6 +10,8 @@ import { percentStorageByName } from "../shared/metricChange";
 import { weeklySeries, weeklyPriceMatrix } from "../client/src/lib/pcaMath";
 import { periodStamp, resampleStamped, isPeriodComplete } from "../shared/barMode";
 import { scanSeries, weeklyScanSeries, DEFAULT_WALL_SCAN } from "../client/src/lib/wallScan";
+import { computeIndicatorSeries, makeCache, getIndicatorLabel } from "../client/src/lib/rangeEngine";
+import { monthlyBarsFromDaily, projectCompletedWeeks } from "../client/src/lib/completedWeeks";
 import { windowInBars, barsPerTradingDay } from "../client/src/lib/transforms";
 import { universalChartConfig } from "../client/src/lib/universalChartHandoff";
 import { resampleBundle } from "../client/src/lib/universalSweep";
@@ -190,6 +192,24 @@ check("monthly bundle mid-month: last bar is October's close", moMid.dates[moMid
   const hw = scanSeries("X", pts, { ...opts, bars: "weekly" });
   const wkDates = new Set(wk.map((p) => p.time));
   check("wall scan weekly: hits are dated on weekly bars", hw.every((h) => wkDates.has(h.date)), { hits: hw.length });
+}
+
+// ── Range optimizer monthly feature timeframe: last COMPLETED month's value ──
+{
+  const ds: string[] = [], cs: number[] = [];
+  let v = 100, s2 = 21; const rnd = () => { s2 = (s2 * 16807) % 2147483647; return s2 / 2147483647 - 0.5; };
+  for (let d = new Date("2018-01-01T00:00:00Z"); ds.length < 1500; d = new Date(d.getTime() + 864e5)) {
+    if (d.getUTCDay() % 6 === 0) continue;
+    v *= Math.exp(0.015 * rnd()); ds.push(d.toISOString().slice(0, 10)); cs.push(v);
+  }
+  const ind = { kind: "rsi", period: 6, timeframe: "monthly" } as any;
+  const got = computeIndicatorSeries(ind, cs, cs, cs, makeCache(), ds);
+  const mb = monthlyBarsFromDaily(ds, cs, cs, cs);
+  const want = projectCompletedWeeks(computeIndicatorSeries({ ...ind, timeframe: undefined }, mb.closes, mb.closes, mb.closes, makeCache()), mb);
+  let changesMidMonth = 0;
+  for (let i = 1; i < ds.length; i++) if (got[i] !== got[i - 1] && ds[i].slice(0, 7) === ds[i - 1].slice(0, 7)) changesMidMonth++;
+  check("range monthly timeframe: the last completed month's RSI, constant within each month", JSON.stringify(got) === JSON.stringify(want) && changesMidMonth === 0 && got.some((x) => x != null));
+  check("range monthly timeframe label [M]", getIndicatorLabel(ind).endsWith("[M]"));
 }
 
 // ── Correlation matrix monthly bars: one bar per month, dated the month's last calendar day ──
