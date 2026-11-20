@@ -30,7 +30,12 @@ export interface LRCfg {
   kinds: LevelKind[];
   /** Years of month-ends for Validate (detection cost scales with it). */
   years: number;
+  /** Bar size (frequency plan F3 #11): weekly runs every detector, ATR and gap on weekly OHLC bars;
+   *  h / window / fibLookback stay in trading days and convert to weeks (÷5). Absent = daily. */
+  bars?: "daily" | "weekly";
 }
+/** Trading days → bars of the run (weekly ÷5, at least 1). */
+export const lrBars = (days: number, cfg: Pick<LRCfg, "bars">): number => (cfg.bars === "weekly" ? Math.max(1, Math.round(days / 5)) : days);
 export const LR_DEFAULTS: LRCfg = { h: 21, window: 504, fibLookback: 252, maxDistPct: 0.15, gapMinPct: 1, confluenceAtr: 0.5, kinds: ["sr", "trendline", "fib", "gap"], years: 5 };
 
 export interface Side {

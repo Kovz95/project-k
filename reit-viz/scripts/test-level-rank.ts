@@ -1,6 +1,7 @@
 // Golden tests for Level Proximity Rank (lib/levelRank, lib/levelRankRun). Run: npx tsx scripts/test-level-rank.ts
-import { nearestSides, validateLevels, LR_DEFAULTS, type LRTicker, type LRPoint } from "../client/src/lib/levelRank";
-import { computeLevelTicker, type LRBars } from "../client/src/lib/levelRankRun";
+import { nearestSides, validateLevels, LR_DEFAULTS, lrBars, type LRCfg, type LRTicker, type LRPoint } from "../client/src/lib/levelRank";
+import { computeLevelTicker, weeklyLRBars, type LRBars } from "../client/src/lib/levelRankRun";
+import { barKey } from "../shared/barMode";
 
 let failures = 0;
 const check = (c: boolean, m: string) => { console.log(`${c ? "  ok  " : "  FAIL"} ${m}`); if (!c) failures++; };
@@ -67,6 +68,33 @@ console.log("3. Validate: a planted bounce shows up only in the support test; no
   check((v.zone.diff ?? 0) > 0 && (v.zone.t ?? 0) > 2, `within 0.5 ATR of support minus the rest: ${v.zone.diff?.toFixed(2)}% (t ${v.zone.t?.toFixed(2)})`);
   const n = validateLevels(mk(2, 0), 21);
   check(n.tests.every((x) => Math.abs(x.t ?? 0) < 2.5), `noise: every test |t| < 2.5 (${n.tests.map((x) => `${x.k} ${x.t?.toFixed(2)}`).join(", ")})`);
+}
+
+console.log("6. weekly bars (frequency plan F3 #11)");
+{
+  const b = bars(31, 2600);
+  const wb = weeklyLRBars(b);
+  const weeks = new Set(b.dates.map((d) => barKey(d, "weekly"))).size;
+  check(wb.closes.length === weeks && wb.dates[wb.dates.length - 1] === b.dates[b.dates.length - 1], `one OHLC bar per week, dated its last day (${wb.closes.length} of ${weeks})`);
+  const k = 10, wk = barKey(wb.dates[k], "weekly");
+  const idx = b.dates.map((d, i) => (barKey(d, "weekly") === wk ? i : -1)).filter((i) => i >= 0);
+  check(wb.opens[k] === b.opens[idx[0]] && wb.highs[k] === Math.max(...idx.map((i) => b.highs[i])) && wb.lows[k] === Math.min(...idx.map((i) => b.lows[i])) && wb.closes[k] === b.closes[idx[idx.length - 1]], "week = first open, max high, min low, last close");
+  const cfg = { ...LR_DEFAULTS, kinds: ["sr", "fib", "gap"] as LRCfg["kinds"], years: 3, bars: "weekly" as const };
+  const w = computeLevelTicker(b, cfg)!;
+  const d = computeLevelTicker(b, { ...cfg, bars: undefined })!;
+  check(!!w && w.months.length >= 30 && w.now.date === b.dates[b.dates.length - 1], `weekly run: ${w?.months.length} month-ends, today = the last day`);
+  check(!!w.now.atr && !!d.now.atr && w.now.atr > d.now.atr * 1.5, `weekly ATR > daily ATR (${w.now.atr.toFixed(3)} vs ${d.now.atr.toFixed(3)})`);
+  const cut = b.dates.length - 300;
+  const part = computeLevelTicker({ ...b, dates: b.dates.slice(0, cut), opens: b.opens.slice(0, cut), highs: b.highs.slice(0, cut), lows: b.lows.slice(0, cut), closes: b.closes.slice(0, cut), adj: b.adj.slice(0, cut) }, cfg)!;
+  // Month-ends both runs hold (the full run keeps only its last `years`) read the same.
+  let both = 0;
+  const same = part.months.every((p) => {
+    const q = w.months.find((x) => x.date === p.date);
+    if (!q) return true;
+    both++;
+    return JSON.stringify(q.sup) === JSON.stringify(p.sup) && JSON.stringify(q.res) === JSON.stringify(p.res) && q.atr === p.atr;
+  });
+  check(same && both >= 15, `weekly: no look-ahead (${both} shared month-ends unchanged when later bars are removed)`);
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall passed");

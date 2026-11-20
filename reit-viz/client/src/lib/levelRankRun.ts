@@ -6,14 +6,37 @@ import { computeKeyTechnicals, trendlineValueAt } from "@/lib/keyTechnicals";
 import { computeFibSwing, FIB_RETRACEMENTS } from "@/lib/fibAnalysis";
 import { atrSeries, detectGaps, type GapEvent } from "@/lib/gapAnalysis";
 import { monthEndIdx } from "@/lib/signalRank";
-import { pointFrom, type Level, type LRCfg, type LRPoint, type LRTicker } from "@/lib/levelRank";
+import { lrBars, pointFrom, type Level, type LRCfg, type LRPoint, type LRTicker } from "@/lib/levelRank";
+import { barKey } from "@shared/barMode";
 
 export interface LRBars { ticker: string; dates: string[]; opens: number[]; highs: number[]; lows: number[]; closes: number[]; /** Dividend-adjusted closes (forward returns). */ adj: number[] }
+
+/** Weekly OHLC bars (Monday-based weeks): open = first, high = max, low = min, close / adj = last;
+ *  dated the week's last trading day. */
+export function weeklyLRBars(b: LRBars): LRBars {
+  const out: LRBars = { ticker: b.ticker, dates: [], opens: [], highs: [], lows: [], closes: [], adj: [] };
+  let key = Number.NaN;
+  for (let i = 0; i < b.dates.length; i++) {
+    const k = barKey(b.dates[i].slice(0, 10), "weekly");
+    if (k !== key) {
+      key = k;
+      out.dates.push(b.dates[i]); out.opens.push(b.opens[i]); out.highs.push(b.highs[i]); out.lows.push(b.lows[i]); out.closes.push(b.closes[i]); out.adj.push(b.adj[i]);
+      continue;
+    }
+    const j = out.dates.length - 1;
+    out.dates[j] = b.dates[i];
+    if (b.highs[i] > out.highs[j]) out.highs[j] = b.highs[i];
+    if (b.lows[i] < out.lows[j]) out.lows[j] = b.lows[i];
+    out.closes[j] = b.closes[i]; out.adj[j] = b.adj[i];
+  }
+  return out;
+}
 
 export function levelsAt(b: LRBars, m: number, cfg: LRCfg, gaps: GapEvent[]): Level[] {
   const out: Level[] = [];
   const close = b.closes[m];
-  const s = Math.max(0, m - cfg.window + 1);
+  const window = lrBars(cfg.window, cfg), fibLookback = lrBars(cfg.fibLookback, cfg);
+  const s = Math.max(0, m - window + 1);
   const kinds = new Set(cfg.kinds);
   if (kinds.has("sr") || kinds.has("trendline")) {
     const sl = { dates: b.dates.slice(s, m + 1), closes: b.closes.slice(s, m + 1), highs: b.highs.slice(s, m + 1), lows: b.lows.slice(s, m + 1), opens: b.opens.slice(s, m + 1) };
@@ -27,8 +50,8 @@ export function levelsAt(b: LRBars, m: number, cfg: LRCfg, gaps: GapEvent[]): Le
     }
   }
   if (kinds.has("fib")) {
-    const fs = Math.max(0, m - cfg.fibLookback + 1);
-    const sw = computeFibSwing(b.highs.slice(fs, m + 1), b.lows.slice(fs, m + 1), b.dates.slice(fs, m + 1), cfg.fibLookback);
+    const fs = Math.max(0, m - fibLookback + 1);
+    const sw = computeFibSwing(b.highs.slice(fs, m + 1), b.lows.slice(fs, m + 1), b.dates.slice(fs, m + 1), fibLookback);
     if (sw) {
       const range = sw.swingHigh - sw.swingLow;
       for (const r of FIB_RETRACEMENTS) {
@@ -39,7 +62,7 @@ export function levelsAt(b: LRBars, m: number, cfg: LRCfg, gaps: GapEvent[]): Le
   }
   if (kinds.has("gap")) {
     for (const g of gaps) {
-      if (g.i > m || g.i < m - cfg.window) continue;
+      if (g.i > m || g.i < m - window) continue;
       const filledBy = g.barsToFill == null ? Infinity : g.i + g.barsToFill;
       if (g.filled && filledBy <= m) continue;
       out.push({ price: g.fillLevel, kind: "gap", label: `Gap ${g.dir} ${g.date}` });
@@ -48,20 +71,23 @@ export function levelsAt(b: LRBars, m: number, cfg: LRCfg, gaps: GapEvent[]): Le
   return out.filter((l) => Number.isFinite(l.price) && l.price > 0 && Math.abs(l.price - close) / close <= cfg.maxDistPct);
 }
 
-export function computeLevelTicker(b: LRBars, cfg: LRCfg): LRTicker | null {
+export function computeLevelTicker(b0: LRBars, cfg: LRCfg): LRTicker | null {
+  if (b0.closes.length < 300) return null;
+  const weekly = cfg.bars === "weekly";
+  const b = weekly ? weeklyLRBars(b0) : b0;
   const n = b.closes.length;
-  if (n < 300) return null;
+  const h = lrBars(cfg.h, cfg), year = lrBars(252, cfg), warm = lrBars(300, cfg);
   const atr = atrSeries(b.highs, b.lows, b.closes, 14);
   const gaps = cfg.kinds.includes("gap")
-    ? detectGaps(b.ticker, { freq: "daily", keys: b.dates, dates: b.dates, opens: b.opens, highs: b.highs, lows: b.lows, closes: b.closes }, { type: "open", minPct: cfg.gapMinPct, minAtr: 0, hourlyMode: "session", includeExDiv: false, horizons: [5] })
+    ? detectGaps(b.ticker, { freq: weekly ? "weekly" : "daily", keys: b.dates, dates: b.dates, opens: b.opens, highs: b.highs, lows: b.lows, closes: b.closes }, { type: "open", minPct: cfg.gapMinPct, minAtr: 0, hourlyMode: "session", includeExDiv: false, horizons: [lrBars(5, cfg)] })
     : [];
   const at = (m: number): LRPoint & { levels: Level[] } => {
     const lv = levelsAt(b, m, cfg, gaps);
-    let lo = Infinity, hi = -Infinity; for (let i = Math.max(0, m - 251); i <= m; i++) { if (b.lows[i] < lo) lo = b.lows[i]; if (b.highs[i] > hi) hi = b.highs[i]; }
-    const fwd = m + cfg.h < n && b.adj[m] > 0 && b.adj[m + cfg.h] > 0 ? Math.log(b.adj[m + cfg.h] / b.adj[m]) * 100 : null;
+    let lo = Infinity, hi = -Infinity; for (let i = Math.max(0, m - year + 1); i <= m; i++) { if (b.lows[i] < lo) lo = b.lows[i]; if (b.highs[i] > hi) hi = b.highs[i]; }
+    const fwd = m + h < n && b.adj[m] > 0 && b.adj[m + h] > 0 ? Math.log(b.adj[m + h] / b.adj[m]) * 100 : null;
     return { ...pointFrom(lv, b.dates[m].slice(0, 7), m, b.dates[m], b.closes[m], atr[m] ?? 0, lo, hi, fwd, cfg), levels: lv };
   };
-  const since = n - 1 - Math.round(cfg.years * 252) - cfg.h;
-  const months = monthEndIdx(b.dates).filter((m) => m >= Math.max(300, since) && m < n - 1).map((m) => { const { levels: _l, ...p } = at(m); return p; });
+  const since = n - 1 - Math.round(cfg.years * year) - h;
+  const months = monthEndIdx(b.dates).filter((m) => m >= Math.max(warm, since) && m < n - 1).map((m) => { const { levels: _l, ...p } = at(m); return p; });
   return { ticker: b.ticker, now: at(n - 1), months };
 }

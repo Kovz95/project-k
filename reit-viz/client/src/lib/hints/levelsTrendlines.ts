@@ -26,6 +26,7 @@ export const LEVELS_HINTS: HintCatalog = {
     does: "Which level sources count: key S/R (pivot clusters), unbroken key trendlines projected to today, Fibonacci retracements of the last 252 bars' swing, and unfilled gaps of at least 1% (the fill price).",
     read: "Levels further than 15% from the close are ignored.",
   },
+  "lr-bars": { does: "Bar size of the scan: daily, or weekly OHLC bars — every level (key S/R on a 2-year window, trendlines, the 1-year Fibonacci swing, open gaps) and the ATR come from weekly bars.", read: "Weekly levels are the bigger, slower ones a weekly chart shows; distances are in weekly ATR, so they read smaller." },
   "lr-h": { does: "Validate horizon: the forward return each month-end's level reading is tested against (adjusted closes)." },
   "lr-years": { does: "Years of month-ends Validate re-detects levels for. Each month-end runs the detectors on the bars up to that date only, so it scales the run time." },
   "lr-run": { does: "Load OHLC for every single stock in scope, detect today's levels, and re-detect them point-in-time at each past month-end for Validate." },

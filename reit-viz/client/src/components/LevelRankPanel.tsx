@@ -14,13 +14,15 @@ import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { createSweepPool } from "@/lib/sweepPool";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { usePublishRankSettings } from "@/lib/rankSettings";
-import { LEVEL_KINDS, LR_DEFAULTS, LR_TESTS, validateLevels, type LevelKind, type LRCfg, type LRList, type LRTicker, type Side } from "@/lib/levelRank";
+import { LEVEL_KINDS, LR_DEFAULTS, LR_TESTS, lrBars, validateLevels, type LevelKind, type LRCfg, type LRList, type LRTicker, type Side } from "@/lib/levelRank";
 import { computeLevelTicker, type LRBars } from "@/lib/levelRankRun";
 
 const pct = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 const f2 = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
 const KIND_SHORT: Record<LevelKind, string> = { sr: "S/R", trendline: "TL", fib: "Fib", gap: "Gap" };
 const th = (col: string, label: string, hint: Hint | string, align: "left" | "right" = "right") => <HintTh col={col} label={label} hint={hint} align={align} hintId={`lr-col-${col}`} />;
+/** Validate horizons in calendar time (trading days; weekly runs count them in weeks). */
+const HORIZON_LABEL: Record<number, string> = { 5: "1 week", 10: "2 weeks", 21: "1 month", 42: "2 months", 63: "3 months" };
 const kindsOf = (s: Side | null) => (s ? [...new Set(s.confluence.map((l) => KIND_SHORT[l.kind]))].join("+") : "");
 
 async function loadBars(t: string): Promise<LRBars | null> {
@@ -79,13 +81,15 @@ export function LevelRankPanel({ tickers }: { tickers: string[] }) {
     return current.rows.filter((r) => side(r) && (maxAtr == null || side(r)!.distAtr <= maxAtr))
       .sort((a, b) => side(a)!.distAtr - side(b)!.distAtr);
   }, [current, list, maxAtr]);
-  const val = useMemo(() => (current ? validateLevels(current.rows, cfg.h, cfg.confluenceAtr) : null), [current, cfg.h, cfg.confluenceAtr]);
+  const weekly = cfg.bars === "weekly";
+  const hLabel = HORIZON_LABEL[cfg.h] ?? `${cfg.h}d`;
+  const val = useMemo(() => (current ? validateLevels(current.rows, lrBars(cfg.h, cfg), cfg.confluenceAtr) : null), [current, cfg.h, cfg.bars, cfg.confluenceAtr]);
 
   const csv = () => {
     const head = ["rank", "ticker", "close", "atr", "support", "support_dist_pct", "support_dist_atr", "support_kinds", "resistance", "resistance_dist_pct", "resistance_dist_atr", "resistance_kinds", "range_pos", "from_1y_low_atr"];
     const s = (x: Side | null) => (x ? [x.price.toFixed(2), x.distPct.toFixed(2), x.distAtr.toFixed(2), kindsOf(x)] : ["", "", "", ""]);
     const lines = ranked.map((r, i) => [i + 1, r.ticker, r.now.close.toFixed(2), r.now.atr.toFixed(3), ...s(r.now.sup), ...s(r.now.res), r.now.pos?.toFixed(3) ?? "", r.now.lowAtr?.toFixed(2) ?? ""].join(","));
-    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" })); a.download = `level_proximity_${list}.csv`; a.click();
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" })); a.download = `level_proximity_${list}${weekly ? "_weekly" : ""}.csv`; a.click();
   };
   const sideCells = (x: Side | null, tone: string) => x ? (
     <>
@@ -96,21 +100,27 @@ export function LevelRankPanel({ tickers }: { tickers: string[] }) {
     </>
   ) : <><td className="px-1.5 text-right text-muted-foreground">—</td><td /><td /><td /></>;
   const zoneVerdict = !val ? "" : val.zone.t == null ? "Not enough month-ends to judge."
-    : `Stocks within ${cfg.confluenceAtr} ATR of support then returned ${pct(val.zone.near)} vs ${pct(val.zone.rest)} for the rest over ${cfg.h} bars (difference ${pct(val.zone.diff)}, t ${f2(val.zone.t)}) — ${Math.abs(val.zone.t) >= 2 ? (val.zone.t > 0 ? "support held more often than chance." : "being near support was a WARNING, not a buy.") : "no reliable bounce."}`;
+    : `Stocks within ${cfg.confluenceAtr} ${weekly ? "weekly " : ""}ATR of support then returned ${pct(val.zone.near)} vs ${pct(val.zone.rest)} for the rest over ${hLabel} (difference ${pct(val.zone.diff)}, t ${f2(val.zone.t)}) — ${Math.abs(val.zone.t) >= 2 ? (val.zone.t > 0 ? "support held more often than chance." : "being near support was a WARNING, not a buy.") : "no reliable bounce."}`;
 
   return (
     <div className="space-y-2" data-testid="lr-panel">
       <div className="text-[10px] text-muted-foreground">
-        Each stock's nearest key level below (support) and above (resistance) from the levels this page draws — key S/R, unbroken key trendlines, Fibonacci retracements of the last year's swing and unfilled gaps — within {Math.round(cfg.maxDistPct * 100)}% of price. Distance in ATR(14) so quiet and volatile stocks compare.
+        Each stock's nearest key level below (support) and above (resistance) from the levels this page draws — key S/R, unbroken key trendlines, Fibonacci retracements of the last year's swing and unfilled gaps — within {Math.round(cfg.maxDistPct * 100)}% of price. Distance in {weekly ? "weekly " : ""}ATR(14) so quiet and volatile stocks compare.{weekly ? " Weekly: every level, ATR and gap comes from weekly bars (2-year S/R window, 1-year Fibonacci swing)." : ""}
       </div>
       <div className="flex items-center gap-2 flex-wrap text-[10px] text-muted-foreground">
         <span className="flex items-center gap-1.5">levels
           {LEVEL_KINDS.map((k) => (
             <Hinted key={k.v} id="lr-kind"><label className="flex items-center gap-0.5 cursor-pointer"><input type="checkbox" checked={cfg.kinds.includes(k.v)} onChange={(e) => setCfg((c) => ({ ...c, kinds: e.target.checked ? [...c.kinds, k.v] : c.kinds.filter((x) => x !== k.v) }))} data-testid={`lr-kind-${k.v}`} />{k.label}</label></Hinted>
           ))}</span>
+        <Hinted id="lr-bars"><span className="inline-flex rounded border border-border overflow-hidden" data-testid="lr-bars">
+          {(["daily", "weekly"] as const).map((f) => (
+            <button key={f} type="button" onClick={() => setCfg((c) => ({ ...c, bars: f === "daily" ? undefined : f }))} data-testid={`lr-bars-${f}`}
+              className={`px-2 h-6 ${(cfg.bars ?? "daily") === f ? "bg-primary text-primary-foreground font-semibold" : "hover:bg-muted"}`}>{f === "daily" ? "D" : "W"}</button>
+          ))}
+        </span></Hinted>
         <Hinted id="lr-h"><label className="flex items-center gap-1">validate horizon
           <select value={cfg.h} onChange={(e) => setCfg((c) => ({ ...c, h: +e.target.value }))} className="h-6 bg-background border border-border rounded text-[11px]" data-testid="lr-h">
-            {[5, 10, 21, 42, 63].map((h) => <option key={h} value={h}>{h} bars</option>)}
+            {[5, 10, 21, 42, 63].map((h) => <option key={h} value={h}>{HORIZON_LABEL[h]}</option>)}
           </select></label></Hinted>
         <Hinted id="lr-years"><label className="flex items-center gap-1">years
           <Input type="number" min={1} max={15} defaultValue={cfg.years} onChange={(e) => { const v = Math.round(+e.target.value); if (v >= 1 && v <= 15) setCfg((c) => ({ ...c, years: v })); }} className="h-6 w-12 text-[11px]" data-testid="lr-years" /></label></Hinted>
@@ -187,7 +197,7 @@ export function LevelRankPanel({ tickers }: { tickers: string[] }) {
               <div className="text-[10px] text-muted-foreground"><span className="font-semibold text-foreground text-[11px]">Validate</span> — at each month-end over {cfg.years}y the levels were re-detected from bars up to that date only; the outcome is the next {cfg.h}-bar return. {val.decisions.toLocaleString()} stock-months · {val.months} month-ends.</div>
               <div className="text-[11px]" data-testid="lr-val-verdict"><b>{zoneVerdict}</b></div>
               <RankCorrTable testId="lr-val-table" rowHeader={{ label: "Score", hint: "Each closeness score, tested alone; the last two are controls with no level engine." }}
-                horizons={[`${cfg.h} bars`]} horizonInHeader stats={["ic", "icT", "spread", "spreadT"]} bucket="third" noteLabel="Reading"
+                horizons={[hLabel]} horizonInHeader stats={["ic", "icT", "spread", "spreadT"]} bucket="third" noteLabel="Reading"
                 rows={LR_TESTS.map((x) => { const r = val.tests.find((t) => t.k === x.k)!; return {
                   testId: `lr-val-${x.k}`, label: x.label, note: x.read,
                   cells: [{ ic: r.ic, icT: r.t, spread: r.tmb, spreadT: r.tmbT }],
