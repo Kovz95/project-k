@@ -340,7 +340,15 @@ monotonically D → W/D → M/D).
 | F3 #12 Macro D/W/M display bars (period-end values on a shared date) | 2667d082 | done · pushed + prod-verified with #5–#8 (bce4b924 Pairs label fix verified too) |
 | F3 #9 HARSI MTF Deciles axes W×D / M×D / M×W (+ alert carries axes) | dd649fae | done · test-harsi-axes.ts; candles / pullback setups stay W×D |
 | F3 #10 Sigma past-move analogs on W/M (next / 4wk / 13wk; next / 3mo / 12mo) | f2aa4ad2 | done · test-sigma-analogs §6 |
-| F3 #11 weekly: Level Proximity Rank, Gap Fill (+ alert), Live Signal Rank, Wall scan (+ alert) | c1422efb, 84f9b38f, 503a5682, 42dba598 | done · completed weeks for anything an alert can fire on |
+| F3 #11 weekly: Level Proximity Rank, Gap Fill (+ alert), Live Signal Rank, Wall scan (+ alert) | c1422efb, 84f9b38f, 503a5682, 42dba598 | done · completed weeks for anything an alert can fire on · #9–#11 pushed da1eca3b + prod-verified |
+| Low: Correlation TF Divergence + monthly | ac7c0dae | done |
+| Low: Liquidity $ ADV window 1M / 3M / 6M (Global stays 3M: nightly job) | cc79a198 | done |
+| Low: Research hub bar-size chip per tool | acc156b0 | done |
+| Low: MTF Setups weekly base (+ W/M-base alerts use completed periods) | 03ced0da | done · test-mtf-weekly.ts |
+| Low: Range optimizer "Monthly (completed months)" feature timeframe | 4b31fd2a | done |
+| Low: Ranking › Validate weekly rebalance, 1W / 2W horizons | 67eee803 | done |
+| Low: Disloc weekly base for breakdown / spread-z / recoupling (+ alert) | b6271654 | done |
+| Low: Pair Screener / cointegration weekly, Scanner weekly, Setups Screener / Similar Setups weekly; hourly pilot | — | open |
 
 | Part B V1 growth-adjusted metrics: "PEG (P/FFO, NTM)", "PEG (P/AFFO, NTM)", "FFO yield + growth (NTM)", "AFFO yield + growth (NTM)" (shared/growthAdjusted) | see git log | done · test-growth-adjusted.ts; checked on prod data (O PEG 3.6 / 11.3%, PLD 3.7, VICI 9.1, EQIX FY0-basis guard) |
 
