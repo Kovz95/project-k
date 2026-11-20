@@ -57,7 +57,7 @@ import { alertRange, alertPresetKey } from "@/lib/alerts";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
-import { HOURLY_BARS_PER_DAY, HOURLY_MAX_NAMES, isHourlyFrequency, loadHourlyOhlc } from "@/lib/hourlyBars";
+import { HOURLY_BARS_PER_DAY, HOURLY_MAX_NAMES, HOURLY_PLOT_HINT, isHourlyFrequency, loadHourlyOhlc } from "@/lib/hourlyBars";
 import { getTickers, getDates, getGroupMedianByIndex } from "@/lib/dataService";
 import { filterByDateRange, fetchInputSeries } from "@/lib/optimizerInputSeries";
 import { getTickerRaw } from "@/lib/dataService";
@@ -2157,10 +2157,10 @@ export default function ROCOptimizer() {
           <div className="flex-1 overflow-auto p-4 space-y-3">
             {evalResult && (
               <div className="flex items-center gap-2">
-                <Hinted id="plot-on-charts-eval" hint={!evalPlotTicker ? { does: "Combined baskets have no chartable series" } : evalPlotStale ? { does: EVAL_STALE_TITLE } : undefined}><button
+                <Hinted id="plot-on-charts-eval" hint={hourlyRun ? HOURLY_PLOT_HINT : !evalPlotTicker ? { does: "Combined baskets have no chartable series" } : evalPlotStale ? { does: EVAL_STALE_TITLE } : undefined}><button
                   type="button"
                   data-testid="plot-on-charts-eval"
-                  disabled={!evalPlotTicker || evalPlotStale}
+                  disabled={!evalPlotTicker || evalPlotStale || hourlyRun}
                   onClick={plotEvalOnCharts}
                  
                   className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
@@ -2884,10 +2884,10 @@ export default function ROCOptimizer() {
                       {/* Screen (grid-of-one) hand-offs — sibling of the row button, no nested buttons */}
                       {gridFiring && (
                         <div className="flex items-center gap-1 px-2 whitespace-nowrap">
-                          <Hinted id={`plot-on-charts-grid-${gr.ticker}`} hint={canPlotTicker(gr.ticker) ? undefined : { does: "Combined baskets have no chartable series" }}><button
+                          <Hinted id={`plot-on-charts-grid-${gr.ticker}`} hint={hourlyRun ? HOURLY_PLOT_HINT : canPlotTicker(gr.ticker) ? undefined : { does: "Combined baskets have no chartable series" }}><button
                             type="button"
                             data-testid={`plot-on-charts-grid-${gr.ticker}`}
-                            disabled={!canPlotTicker(gr.ticker) || gr.topCombos.length === 0}
+                            disabled={!canPlotTicker(gr.ticker) || gr.topCombos.length === 0 || hourlyRun}
                             onClick={() => plotGridRowOnCharts(gr)}
                            
                             className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
@@ -3385,10 +3385,10 @@ export default function ROCOptimizer() {
                               <td className="px-2 py-1">
                                 {best ? (
                                   <div className="flex items-center gap-1 whitespace-nowrap" onClick={(ev) => ev.stopPropagation()}>
-                                    <Hinted id={`plot-on-charts-row-${tr.ticker}${isLong ? "" : "-short"}`} hint={plottable ? undefined : { does: "Combined baskets have no chartable series" }}><button
+                                    <Hinted id={`plot-on-charts-row-${tr.ticker}${isLong ? "" : "-short"}`} hint={hourlyRun ? HOURLY_PLOT_HINT : plottable ? undefined : { does: "Combined baskets have no chartable series" }}><button
                                       type="button"
                                       data-testid={`plot-on-charts-row-${tr.ticker}${isLong ? "" : "-short"}`}
-                                      disabled={!plottable}
+                                      disabled={!plottable || hourlyRun}
                                       onClick={() => plotRowOnCharts(tr, best)}
                                      
                                       className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"

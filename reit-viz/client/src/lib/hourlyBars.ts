@@ -11,6 +11,9 @@ import { HOURLY_MAX_NAMES, sessionDateOf } from "@/lib/hourlyRsiData";
 export { HOURLY_MAX_NAMES };
 /** Hourly bars per US session (6.5 h → 7 bars, the last one a half bar). */
 export const HOURLY_BARS_PER_DAY = 7;
+/** Why "Plot on Charts" is off on hourly runs: Charts research views open on DAILY bars, so the
+ *  config's N-hour indicator would draw as N-day and the hourly signal times have no bar. */
+export const HOURLY_PLOT_HINT = "Plot is off on hourly runs — Charts research views open on daily bars, so an N-hour indicator would draw as N-day. Run daily / weekly / monthly to plot.";
 /** Optimizer frequency value of the hourly path. */
 export const isHourlyFrequency = (f: string | null | undefined): boolean => f === "hourly";
 

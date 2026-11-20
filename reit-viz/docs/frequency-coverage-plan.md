@@ -357,7 +357,8 @@ monotonically D → W/D → M/D).
 | Setups weekly + hourly pilot | f8458e72 | pushed + prod-verified (Setups weekly 90 rows; RSI Regime H best RSI(21) 20/80, D/H RSI(21) 35/65) |
 | Charts Similar Setups panel on the chart's weekly / monthly bars | 6db63767 | done · test-similar-weekly.ts (the standalone Similar Setups page stays daily) |
 | test-hints green (Pair Rank Setups + Log coverage, pre-existing failure) | ca02d133 | done |
-| Hourly on Slow Stoch, Oscillators (EWO + Stochastic), HARSI, ROC: shared `lib/hourlyBars` (adjusted 60m OHLC, "YYYY-MM-DD HH:MM" New York labels), sweeps + Evaluate count calendar horizons in 7-bar sessions (1W = 35), single names on price only, ≤ 60 names, no alert, ROC relative basis off (peer median is daily) | see git log | done · test-hourly-optimizers.ts; daily parity suites unchanged |
+| Hourly on Slow Stoch, Oscillators (EWO + Stochastic), HARSI, ROC: shared `lib/hourlyBars` (adjusted 60m OHLC, "YYYY-MM-DD HH:MM" New York labels), sweeps + Evaluate count calendar horizons in 7-bar sessions (1W = 35), single names on price only, ≤ 60 names, no alert, ROC relative basis off (peer median is daily) | 8343c12d | done · test-hourly-optimizers.ts; daily parity suites unchanged |
+| "Plot on Charts" off on hourly runs (Slow Stoch, ROC incl. Grid, Oscillators, HARSI, RSI Regime H / D/H): Charts research views open on daily bars, so an N-hour config would draw as N-day (same rule as MA Slope F1-G) | see git log | done |
 | Remaining, optional: hourly earnings-reaction path | — | owner declined (2026-11-20) |
 
 | Part B V1 growth-adjusted metrics: "PEG (P/FFO, NTM)", "PEG (P/AFFO, NTM)", "FFO yield + growth (NTM)", "AFFO yield + growth (NTM)" (shared/growthAdjusted) | see git log | done · test-growth-adjusted.ts; checked on prod data (O PEG 3.6 / 11.3%, PLD 3.7, VICI 9.1, EQIX FY0-basis guard) |

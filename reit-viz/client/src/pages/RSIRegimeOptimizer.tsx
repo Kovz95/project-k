@@ -53,6 +53,7 @@ import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
 import { HOURLY_MAX_NAMES } from "@/lib/hourlyRsiData";
+import { HOURLY_PLOT_HINT } from "@/lib/hourlyBars";
 import { weeklyDownsample as resampleWeekly, weeklyDownsamplePrices, expandWeeklyToDaily } from "@/lib/weeklyDownsample";
 import { getDailyIndexFromWeekly as getDailyIndexFromWeeklyFn } from "@/lib/getDailyIndexFromWeekly";
 const getDailyIndexFromWeekly = getDailyIndexFromWeeklyFn as any;
@@ -1462,10 +1463,10 @@ export default function RSIRegimeOptimizer() {
           <div className="flex-1 overflow-auto p-4 space-y-3">
             {evalResult && (
               <div className="flex items-center gap-2">
-                <Hinted id="plot-on-charts-eval"><button
+                <Hinted id="plot-on-charts-eval" hint={hourlyRun ? HOURLY_PLOT_HINT : undefined}><button
                   type="button"
                   data-testid="plot-on-charts-eval"
-                  disabled={!evalPlotTicker || evalPlotStale}
+                  disabled={!evalPlotTicker || evalPlotStale || hourlyRun}
                   onClick={plotEvalOnCharts}
                   className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                 >
@@ -2156,10 +2157,10 @@ export default function RSIRegimeOptimizer() {
                                 const firing = screenFiring.get(row.ticker);
                                 return (
                                   <div className="flex items-center gap-1 whitespace-nowrap" onClick={(ev) => ev.stopPropagation()}>
-                                    <Hinted id="plot-on-charts-row"><button
+                                    <Hinted id="plot-on-charts-row" hint={hourlyRun ? HOURLY_PLOT_HINT : undefined}><button
                                       type="button"
                                       data-testid={`plot-on-charts-row-${row.ticker}`}
-                                      disabled={!plottable || !bestCfg}
+                                      disabled={!plottable || !bestCfg || hourlyRun}
                                       onClick={() => plotRowOnCharts(row.ticker, bestCfg)}
                                       className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                                     ><LineChart className="w-3 h-3" /> Plot</button></Hinted>

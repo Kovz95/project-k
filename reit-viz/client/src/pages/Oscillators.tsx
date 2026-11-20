@@ -77,7 +77,7 @@ import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency, isValidFrequency } from "@/lib/useFrequency";
-import { HOURLY_BARS_PER_DAY, HOURLY_MAX_NAMES, isHourlyFrequency, loadHourlyOhlc } from "@/lib/hourlyBars";
+import { HOURLY_BARS_PER_DAY, HOURLY_MAX_NAMES, HOURLY_PLOT_HINT, isHourlyFrequency, loadHourlyOhlc } from "@/lib/hourlyBars";
 import { weeklyDownsample, weeklyDownsamplePrices, expandWeeklyToDaily } from "@/lib/weeklyDownsample";
 import { getDailyIndexFromWeekly } from "@/lib/getDailyIndexFromWeekly";
 import { Button } from "@/components/ui/button";
@@ -1792,11 +1792,11 @@ export default function Oscillators() {
               <div className="flex items-center gap-2">
                 <Hinted
                   id="plot-on-charts-eval"
-                  hint={!evalPlotTicker ? "Plot needs a single ticker — pairs have no Charts hand-off." : evalPlotStale ? EVAL_STALE_TITLE : subMode === "ewo" && !(evalResult.signals?.length > 0) ? EWO_NO_RENDERER_TITLE : undefined}
+                  hint={hourlyRun ? HOURLY_PLOT_HINT : !evalPlotTicker ? "Plot needs a single ticker — pairs have no Charts hand-off." : evalPlotStale ? EVAL_STALE_TITLE : subMode === "ewo" && !(evalResult.signals?.length > 0) ? EWO_NO_RENDERER_TITLE : undefined}
                 ><button
                   type="button"
                   data-testid="plot-on-charts-eval"
-                  disabled={!evalPlotTicker || (subMode === "ewo" && !(evalResult.signals?.length > 0)) || evalPlotStale}
+                  disabled={hourlyRun || !evalPlotTicker || (subMode === "ewo" && !(evalResult.signals?.length > 0)) || evalPlotStale}
                   onClick={plotEvalOnCharts}
                   className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                 >
@@ -2402,10 +2402,10 @@ export default function Oscillators() {
                                 const canPlotRow = plottable && !!spec && (!isEwo || (!!firing && firing.signals.length > 0));
                                 return (
                                   <div className="flex items-center gap-1 whitespace-nowrap" onClick={(ev) => ev.stopPropagation()}>
-                                    <Hinted id="plot-on-charts-row" hint={!plottable ? "Combined baskets have no chartable series." : isEwo && !canPlotRow ? EWO_NO_RENDERER_TITLE : undefined}><button
+                                    <Hinted id="plot-on-charts-row" hint={hourlyRun ? HOURLY_PLOT_HINT : !plottable ? "Combined baskets have no chartable series." : isEwo && !canPlotRow ? EWO_NO_RENDERER_TITLE : undefined}><button
                                       type="button"
                                       data-testid={`plot-on-charts-row-${e.ticker}`}
-                                      disabled={!canPlotRow}
+                                      disabled={!canPlotRow || hourlyRun}
                                       onClick={() => plotRowOnCharts(e.ticker, bestCfg)}
                                       className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                                     ><LineChart className="w-3 h-3" /> Plot</button></Hinted>

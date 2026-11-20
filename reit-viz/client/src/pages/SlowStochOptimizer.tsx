@@ -43,7 +43,7 @@ import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
-import { HOURLY_BARS_PER_DAY, HOURLY_MAX_NAMES, isHourlyFrequency } from "@/lib/hourlyBars";
+import { HOURLY_BARS_PER_DAY, HOURLY_MAX_NAMES, HOURLY_PLOT_HINT, isHourlyFrequency } from "@/lib/hourlyBars";
 import { weeklyDownsample, weeklyDownsamplePrices } from "@/lib/weeklyDownsample";
 import { U as UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { B as BasketTickerPill } from "@/components/BasketTickerPill";
@@ -1034,10 +1034,10 @@ export default function SlowStochOptimizer() {
           <div className="flex-1 overflow-auto p-4 space-y-3">
             {evalResult && (
               <div className="flex items-center gap-2">
-                <Hinted id="plot-on-charts-eval"><button
+                <Hinted id="plot-on-charts-eval" hint={hourlyRun ? HOURLY_PLOT_HINT : undefined}><button
                   type="button"
                   data-testid="plot-on-charts-eval"
-                  disabled={!evalPlotTicker || evalPlotStale}
+                  disabled={!evalPlotTicker || evalPlotStale || hourlyRun}
                   onClick={plotEvalOnCharts}
                   className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                 >
@@ -1393,10 +1393,10 @@ export default function SlowStochOptimizer() {
                     const firing = screenFiring.get(e.tr.ticker);
                     const actions = (
                       <div className="flex items-center gap-1 whitespace-nowrap" onClick={ev => ev.stopPropagation()}>
-                        <Hinted id="plot-on-charts-row"><button
+                        <Hinted id="plot-on-charts-row" hint={hourlyRun ? HOURLY_PLOT_HINT : undefined}><button
                           type="button"
                           data-testid={`plot-on-charts-row-${e.tr.ticker}`}
-                          disabled={!plottable}
+                          disabled={!plottable || hourlyRun}
                           onClick={() => plotRowOnCharts(e.tr, best.cfg)}
                           className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                         ><LineChart className="w-3 h-3" /> Plot</button></Hinted>
