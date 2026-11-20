@@ -38,6 +38,11 @@ export function fillEventStats(
   change?: { mode: "pct" | "level"; scale: number } | null,
   /** Window key (daily-denominated: 5 = 1W) → offset in bars; 0 = no value. Default = the key. */
   barsOf: (w: number) => number = (w) => w,
+  /** "event" (daily): anchor on the event day's close. "before" (weekly / monthly bars): anchor
+   *  on the last bar that closed BEFORE the event, so +1W / +1M hold the reaction and −1W / −1M
+   *  are the run-up. Anchoring on the bar containing the event put up to a period of post-event
+   *  moves into the "before" windows and dropped them from the "after" ones. */
+  anchor: "event" | "before" = "event",
 ): void {
   const lvl = change?.mode === "level" ? change.scale : null;
   // For each event date, find the date index, then compute return for each window
@@ -47,8 +52,14 @@ export function fillEventStats(
   let counted = 0;
   for (const ed of eventDates) {
     // Find the event date index (or closest trading day on/after)
-    let eventIdx = dateToIdx.get(ed);
-    if (eventIdx === undefined) {
+    let eventIdx = anchor === "before" ? undefined : dateToIdx.get(ed);
+    if (anchor === "before") {
+      const f = findDateIdx(dates, ed);
+      const b = f >= 0 && dates[f] === ed ? f - 1 : f; // strictly before the event day
+      let close: number | undefined;
+      for (let i = b; i >= Math.max(0, b - 3); i--) if (closeMap.has(i)) { close = closeMap.get(i)!; eventIdx = i; break; }
+      if (close === undefined || eventIdx === undefined) continue;
+    } else if (eventIdx === undefined) {
       // Find next trading day
       const found = findDateIdx(dates, ed);
       if (found < 0) continue;

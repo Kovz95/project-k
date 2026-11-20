@@ -182,7 +182,9 @@ export const RANK_OPTIONS: { key: SeasonalRankBy; label: string; title: string }
   { key: "win", label: "% yrs right way", title: "Rank by % yrs right way: bullish = % of years up, bearish = % of years down" },
 ];
 
-export function ScanSettingsSection({ s, set, pool, busy, collapsed, onToggle }: {
+export function ScanSettingsSection({ s, set, pool, busy, collapsed, onToggle, monthlyBars }: {
+  /** Monthly bars: the scan runs month-start windows of whole months instead (PerfFamily). */
+  monthlyBars?: boolean;
   s: SeasonalSettings;
   set: (patch: Partial<SeasonalSettings>) => void;
   /** Windows the server keeps per side, before filters. */
@@ -197,7 +199,7 @@ export function ScanSettingsSection({ s, set, pool, busy, collapsed, onToggle }:
   const durations = seasonalDurations(s.minDays, s.maxDays, s.steps);
   const total = starts * durations.length;
   const gridLabel = SEASONAL_GRIDS.find((g) => g.key === s.grid)?.label ?? s.grid;
-  const summary = `${gridLabel} starts × ${durations.length} length${durations.length === 1 ? "" : "s"} (${s.minDays}–${s.maxDays}d) = ${total.toLocaleString()} windows/name · ≥${s.minYears} yrs${s.distinct ? " · distinct" : ""}${s.minAbsT > 0 ? ` · |t| ≥ ${s.minAbsT}` : ""} · top ${s.showN} by ${RANK_OPTIONS.find((r) => r.key === s.rankBy)?.label}`;
+  const summary = monthlyBars ? `Monthly bars: windows start on the 1st and run whole months (${Math.max(1, Math.round(s.minDays / 30.4))}–${Math.max(Math.max(1, Math.round(s.minDays / 30.4)), Math.round(s.maxDays / 30.4))} months) · ≥${s.minYears} yrs` : `${gridLabel} starts × ${durations.length} length${durations.length === 1 ? "" : "s"} (${s.minDays}–${s.maxDays}d) = ${total.toLocaleString()} windows/name · ≥${s.minYears} yrs${s.distinct ? " · distinct" : ""}${s.minAbsT > 0 ? ` · |t| ≥ ${s.minAbsT}` : ""} · top ${s.showN} by ${RANK_OPTIONS.find((r) => r.key === s.rankBy)?.label}`;
   const isDefault = (Object.keys(SEASONAL_SETTINGS_DEFAULTS) as (keyof SeasonalSettings)[]).every((k) => s[k] === SEASONAL_SETTINGS_DEFAULTS[k]);
   return (
     <div data-testid="seasonal-settings">
@@ -530,7 +532,7 @@ export function WindowsSection({
             window={w}
             direction={bull ? "bullish" : "bearish"}
             unit={mv.unit}
-            metricKey={mv.isPrice ? "" : `${mv.metric}|${mv.mode}`}
+            bar={mv.bar} metricKey={mv.isPrice ? "" : `${mv.metric}|${mv.mode}`}
             load={() => loadPaths(row, w)}
             chartSymbol={symOf(row)}
             onOpenCharts={plain ? () => navigateToTicker(row.ticker) : undefined}

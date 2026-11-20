@@ -845,7 +845,7 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
                             window={row.window}
                             direction={row.direction}
                             unit={mv.unit}
-                            metricKey={mv.isPrice ? "" : `${mv.metric}|${mv.mode}`}
+                            bar={mv.bar} metricKey={mv.isPrice ? "" : `${mv.metric}|${mv.mode}`}
                             load={() => loadSeasonalPaths(row, row.window, barsByName, mv)}
                             chartSymbol={plainTicker || row.ticker.includes("/") ? row.ticker : comp?.sym}
                             onOpenCharts={plainTicker ? () => navigateToTicker(row.ticker) : undefined}
@@ -973,11 +973,10 @@ export default function PerfFamily() {
   const [showPaths, setShowPaths] = useState(true);
   const [pathOpen, setPathOpen] = useState<{ ticker: string; key: string } | null>(null);
   const patchSeasonal = useCallback((p: Partial<SeasonalSettings>) => setSeasonal((s) => ({ ...s, ...p })), []);
-  const seasonalScan = useMemo<SeasonalScanOpts>(() => ({
+  const seasonalScanRaw = useMemo<SeasonalScanOpts>(() => ({
     minYears: seasonal.minYears, minDays: seasonal.minDays, maxDays: seasonal.maxDays,
     steps: seasonal.steps, grid: seasonal.grid, top: SEASONAL_POOL, distinct: seasonal.distinct,
   }), [seasonal.minYears, seasonal.minDays, seasonal.maxDays, seasonal.steps, seasonal.grid, seasonal.distinct]);
-  const seasonalScanKey = JSON.stringify(seasonalScan);
   const [settingsCollapsed, setSettingsCollapsed] = usePersistedState("reit-viz:perf-seasonal:settings-collapsed", false);
   const [showBaskets, setShowBaskets] = useState(false);
   // User-defined pair rows ("A/B") — computed like basket composites but on
@@ -1019,6 +1018,16 @@ export default function PerfFamily() {
   // Daily / Weekly / Monthly bars for every view (shared/barMode): weekly / monthly run each
   // view on period-end closes. Rides the MetricView (mv.bar + mv.params.bar).
   const [barMode, setBarMode] = useState<BarMode>("daily");
+  // Monthly bars: windows start on the 1st (month grid) and run whole months (31-day steps, so
+  // each end resolves to the right month-end close). A semimonth grid snapped to month-end
+  // closes and mislabelled every mid-month window (frequency plan F3).
+  const seasonalScan = useMemo<SeasonalScanOpts>(() => {
+    if (barMode !== "monthly") return seasonalScanRaw;
+    const m0 = Math.max(1, Math.round(seasonalScanRaw.minDays / 30.4));
+    const m1 = Math.max(m0, Math.round(seasonalScanRaw.maxDays / 30.4));
+    return { ...seasonalScanRaw, grid: "month", minDays: 31 * m0, maxDays: 31 * m1, steps: Math.min(12, m1 - m0 + 1) };
+  }, [seasonalScanRaw, barMode]);
+  const seasonalScanKey = JSON.stringify(seasonalScan);
   const metricMv = useMemo(() => withBar(metricView(metric, changeMode), barMode), [metric, changeMode, barMode]);
   // Opened from a Seasonality alert: run on the alert's metric (config.metric, else the spec's;
   // absent = price) and hand the Upcoming panel its settings (it applies them once mounted).
@@ -1953,7 +1962,7 @@ export default function PerfFamily() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `seasonal_patterns_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.download = `seasonal_patterns${barMode === "daily" ? "" : `_${barMode}`}_${new Date().toISOString().slice(0, 10)}.csv`;
       a.click();
       URL.revokeObjectURL(url);
       return;
@@ -1985,7 +1994,7 @@ export default function PerfFamily() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `performance_${viewMode}_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `performance_${viewMode}${barMode === "daily" ? "" : `_${barMode}`}_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }, [displayRows, seasonalVisible, viewMode, customStart, customEnd, eventType, touchPct]);
@@ -2514,6 +2523,7 @@ export default function PerfFamily() {
                 />
               )}
               <ScanSettingsSection
+                monthlyBars={barMode === "monthly"}
                 s={seasonal}
                 set={patchSeasonal}
                 pool={SEASONAL_POOL}

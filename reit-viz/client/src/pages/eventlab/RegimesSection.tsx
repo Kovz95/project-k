@@ -46,7 +46,7 @@ import { PRICE_VIEW, fmtChange, groupWords, type MetricView } from "@/lib/metric
 const REGIME_WIDEN_DEFAULTS = { bear: 1.25, bull: 1.25 };
 import {
   DRIVERS, REGIME_PRESETS, DEFAULT_REGIME_SPEC, normalizeSpec, regimeTimeline, spells, timelineSummary, defaultConfirm, driverOf,
-  labelDates, episodePaths, specLabel, MIN_EPISODES, MIN_DAYS, AFTER_H, AFTER_LABEL, type RankValidateResult,
+  labelDates, episodePaths, specLabel, MIN_EPISODES, MIN_DAYS, AFTER_H, AFTER_LABEL, barScale, type RankValidateResult,
   type DriverId, type RegimeSpec, type KnownPoint, type SensAxes, type SensCell, type Transform, type RegimeMode, type Timeline, type Freq, type RegimeCourse,
 } from "@shared/macroRegimes";
 
@@ -193,6 +193,12 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
   const onMetric = !mv.isPrice;
   // Weekly / monthly bars (shared/barMode) ride mv.params (`bar`) and key every query.
   const bar = mv.bar ?? "daily";
+  // Bar-aware words for the notes (the server scales its block / min-days / per-year the same way).
+  const bs = barScale(bar);
+  const barUnit = bar === "weekly" ? "weeks" : bar === "monthly" ? "months" : "days";
+  const barAdj = bar === "weekly" ? "weekly" : bar === "monthly" ? "monthly" : "daily";
+  const blockWord = `${bs.block}-${bar === "weekly" ? "week" : bar === "monthly" ? "month" : "day"}`;
+  const barTag = bar === "daily" ? "" : `_${bar}`;
   const mKey = (onMetric ? `${mv.metric}|${mv.mode}` : "") + (bar === "daily" ? "" : `@${bar}`);
   const mQuery = Object.keys(mv.params).length ? `&${new URLSearchParams(mv.params).toString()}` : "";
   /** Client-side change rule (getMetricSeries units); undefined on price. */
@@ -419,7 +425,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
       const lines = shown.map((r) => cols.map((c) => { const v = r[c]; return v == null ? "" : typeof v === "number" ? v.toFixed(4) : JSON.stringify(String(v)); }).join(","));
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([[cols.join(","), ...lines].join("\n")], { type: "text/csv" }));
-      a.download = `regime_rank_${end}.csv`;
+      a.download = `regime_rank${barTag}_${end}.csv`;
       a.click();
       return;
     }
@@ -429,7 +435,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
     const lines = shown.map((r) => cols.map((c) => { const v = r[c]; return v == null ? "" : typeof v === "number" ? v.toFixed(4) : JSON.stringify(String(v)); }).join(","));
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" }));
-    a.download = `regimes_${cross ? "cross" : spec.driver}_${cfg.measure}_${end}.csv`;
+    a.download = `regimes_${cross ? "cross" : spec.driver}_${cfg.measure}${barTag}_${end}.csv`;
     a.click();
   };
 
@@ -462,7 +468,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
           busyText={groupCalls.busy ? groupCalls.busyText : "Building the regime timeline…"}
           scope={groupCalls.scope}
           fmtScore={(x) => fv(x, 1)}
-          scoreNote={`Score = each name's ${onMetric ? `${mv.mode === "level" ? "per-year" : "annualised"} excess change in ${mv.metric}` : "annualised excess return"} vs the equal-weight rest of the scope on past days in today's state (${tl && gcState >= 0 ? tl.names[gcState] : "—"}, ${specLabel(rSpec)}${rSpec2 ? " × " + specLabel(rSpec2) : ""}); the state each day is the one known at the prior close; ≥ 126 days in the state.`}
+          scoreNote={`Score = each name's ${onMetric ? `${mv.mode === "level" ? "per-year" : "annualised"} excess change in ${mv.metric}` : "annualised excess return"} vs the equal-weight rest of the scope on past days in today's state (${tl && gcState >= 0 ? tl.names[gcState] : "—"}, ${specLabel(rSpec)}${rSpec2 ? " × " + specLabel(rSpec2) : ""}); the state each day is the one known at the prior close; ≥ ${bs.minDays} ${barUnit} in the state.`}
           validateMsg={groupCalls.bars && tl ? { view: "regimes", bars: groupCalls.bars, tl: { start: tl.start, state: tl.state, names: tl.names, valid: tl.valid }, ...(cChange ? { change: cChange } : {}), ...(bar !== "daily" ? { bar } : {}) } : null}
           outcomeLabel={onMetric ? `the group's excess change in ${mv.metric} over the next month` : "the group's excess return over the next month"}
           rangeFor={gcRangeFor}
@@ -559,7 +565,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
       )}
       <div className="px-3 py-1 text-[10px] text-amber-400/90 border-b border-border" data-testid="rg-caveat">
         {rank
-          ? `Rank for today: each name scored on its own past 21-day blocks in today's state (${summary && summary.today >= 0 ? names[summary.today] : "—"}) — t-stat of the block returns, shrunk when there are few blocks. Run Validate to see whether this has ranked names well before; compare it with the placebo.`
+          ? `Rank for today: each name scored on its own past ${blockWord} blocks in today's state (${summary && summary.today >= 0 ? names[summary.today] : "—"}) — t-stat of the block returns, shrunk when there are few blocks. Run Validate to see whether this has ranked names well before; compare it with the placebo.`
           : after
           ? "After it starts: forward returns from the first close of each new spell. Starts close together overlap; Starts counts those whose horizon has finished. \"vs any day\" = minus the average forward return from any day. Few starts — read Starts before the average."
           : "Regimes are long and few: count Spells, not days. One cycle (e.g. 2022's hikes) can carry a whole column. Chance of gap = share of time-shifted copies of this regime series that produce a gap at least this wide; under 0.05 is unusual, but with ~100 names on screen some will be by chance."}
@@ -570,7 +576,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
         <div className="px-3 py-1 text-[10px] border-b border-border text-muted-foreground" data-testid="rg-metric-note">
           <b className="text-foreground">Outcome: {mv.label}.</b>{" "}
           {mv.mode === "level"
-            ? `Level changes are added up, not compounded: "Per year" = the average daily change × 252, months and after-start figures are sums of changes, all in ${mv.unit || "the metric's own units"}.`
+            ? `Level changes are added up, not compounded: "Per year" = the average ${barAdj} change × ${bs.perYear}, months and after-start figures are sums of changes, all in ${mv.unit || "the metric's own units"}.`
             : `% changes of ${mv.metric}, compounded like price.`}
           {" "}Up = {mv.words.up.toLowerCase()}, down = {mv.words.down.toLowerCase()}{mv.words.upGood === false ? " (a rise shows red)" : ""}. The regime itself (the driver) is unchanged.
           {noMetricRows.length > 0 && <span title={noMetricRows.join(", ")}> {noMetricRows.length} name{noMetricRows.length === 1 ? "" : "s"} with no {mv.metric} left out: {noMetricRows.slice(0, 10).join(", ")}{noMetricRows.length > 10 ? ` … +${noMetricRows.length - 10}` : ""}.</span>}

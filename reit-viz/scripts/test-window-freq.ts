@@ -1,6 +1,7 @@
 // Frequency plan F1-C / F1-D: completed periods, windows in a series' own bars, Universal hand-off.
 // Run from reit-viz/: npx tsx --tsconfig tsconfig.json scripts/test-window-freq.ts
-import { isPeriodComplete } from "../shared/barMode";
+import { isPeriodComplete, coarseAxis, coarseIdxMap, horizonBars } from "../shared/barMode";
+import { fillEventStats } from "../client/src/lib/eventWindowStats";
 import { windowInBars, barsPerTradingDay } from "../client/src/lib/transforms";
 import { universalChartConfig } from "../client/src/lib/universalChartHandoff";
 import { resampleBundle } from "../client/src/lib/universalSweep";
@@ -70,6 +71,21 @@ check("monthly bundle mid-month: last bar is October's close", moMid.dates[moMid
   const maSpec = [{ id: "maTrend", weight: 1, sign: 1 as const }];
   const before = scoreSeries(x, maSpec), after = scoreSeries(x, specsForFreq(maSpec, "monthly"));
   check("monthly MA-trend judge votes on 12 years of bars (was 'short history')", before.conf === 0 && after.conf === 1 && after.s > 0, { before: before.why, after: after.why });
+}
+
+// ── Event Returns on weekly bars: anchored on the last bar BEFORE the event ──
+{
+  // Flat at 100, +10% on Wed 2026-03-11 (the event day), flat after.
+  const dd: string[] = [];
+  for (const t = new Date("2026-01-05T00:00:00Z"); dd.length < 80; t.setUTCDate(t.getUTCDate() + 1)) if (t.getUTCDay() % 6) dd.push(t.toISOString().slice(0, 10));
+  const px = dd.map((d) => (d >= "2026-03-11" ? 110 : 100));
+  const ax = coarseAxis(dd, "weekly");
+  const closeMap = new Map<number, number>(); px.forEach((v, i) => closeMap.set(i, v));
+  const coarseMap = coarseIdxMap(closeMap, ax);
+  const idx = new Map(ax.dates.map((d, i) => [d, i] as const));
+  const row = { eventCount: 0, avg: {}, winRate: {}, median: {} } as any;
+  fillEventStats(row, coarseMap, ["2026-03-11"], ax.dates, idx, [-5, 5], null, (w) => horizonBars(w, "weekly"), "before");
+  check("weekly event: +1W holds the event-week reaction, −1W is the run-up", Math.abs(row.avg[5] - 10) < 1e-9 && Math.abs(row.avg[-5]) < 1e-9, row.avg);
 }
 
 // ── Correlation matrix monthly bars: one bar per month, dated the month's last calendar day ──

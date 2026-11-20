@@ -876,7 +876,11 @@ export interface StudyPreset {
   /** Band upper bound (|z| < sigmaMax); undefined = floor semantics. */
   sigmaMax?: number;
   direction: "up" | "down" | "either";
+  /** In bars of `barMode` (Sigma's lookback on its own bars). */
   sigmaWindow: number;
+  /** The bars Sigma ran on (absent = daily): the study runs on the same bars, so a weekly
+   *  −2σ band is matched against weekly moves. */
+  barMode?: "daily" | "weekly" | "monthly";
   nonce: number;
 }
 
@@ -1268,16 +1272,17 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
       setTickerB(preset.tickerB);
     }
     setConditions([cond]);
-    // Sigma hand-offs are daily-calibrated (sigmaWindow in days) and price studies.
-    setBarMode("daily");
+    // Sigma hand-offs are price studies on Sigma's own bars (sigmaWindow counts those bars).
+    const presetBars = preset.barMode === "weekly" || preset.barMode === "monthly" ? preset.barMode : "daily";
+    setBarMode(presetBars);
     setOutcomeMetric("close");
     setOutcomeChange(undefined);
     setRunConfig({
       mode: presetMode, symbol: preset.ticker, symbolB: preset.tickerB,
       tickers: filteredTickers.map((t: any) => ({ ticker: t.ticker, name: t.name })),
       conditions: [{ ...cond }],
-      combinator: "AND", barMode: "daily", nonce: preset.nonce,
-      sig: studySignature(presetMode, preset.ticker, preset.tickerB ?? "", [cond], "AND", "daily"),
+      combinator: "AND", barMode: presetBars, nonce: preset.nonce,
+      sig: studySignature(presetMode, preset.ticker, preset.tickerB ?? "", [cond], "AND", presetBars),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [preset]);

@@ -68,6 +68,7 @@ import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelec
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { barKey } from "@shared/barMode";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -316,6 +317,8 @@ function percentileColor(v: number | null | undefined): string {
 // ---------------------------------------------------------------------------
 
 interface LiveRow {
+  /** Weekly / monthly rows: true when the last close is in the still-forming period (undefined = daily). */
+  formingTail?: boolean;
   ticker: string;
   name: string;
   sector: string;
@@ -690,7 +693,7 @@ function SigmaHistogram({
 
 export default function SigmaFamily({ onOpenStudy }: {
   /** Open a preconfigured, auto-run Event Study for this row's move (wired by the Event Lab shell). */
-  onOpenStudy?: (p: { ticker: string; tickerB?: string; sigma: number; sigmaMax?: number; direction: "up" | "down" | "either"; sigmaWindow: number }) => void;
+  onOpenStudy?: (p: { ticker: string; tickerB?: string; sigma: number; sigmaMax?: number; direction: "up" | "down" | "either"; sigmaWindow: number; barMode?: "daily" | "weekly" | "monthly" }) => void;
 }) {
   const { filteredTickersList: tickerList } = useAppContext();
   const { setLastQuoteFetchedAt } = useAppStatus();
@@ -1066,6 +1069,11 @@ export default function SigmaFamily({ onOpenStudy }: {
       const effFreq = isEarningsMode ? "daily" : freq;
       const effAnnFactor = Math.sqrt(effFreq === "monthly" ? 12 : effFreq === "weekly" ? 52 : 252);
       const dailyFactor = effFreq === "monthly" ? 21 : effFreq === "weekly" ? 5 : 1;
+      // Is the history's last bar the still-forming week / month (today falls in it)? Then a live
+      // N-bar move starts N + 1 bars back: the forming bar is today's period, not a closed one.
+      const todayIso = new Date().toLocaleDateString("en-CA");
+      const formingOf = (lastDate?: string): boolean | undefined =>
+        effFreq === "daily" || !lastDate ? undefined : barKey(String(lastDate).slice(0, 10), effFreq) === barKey(todayIso, effFreq);
       const neededBars = Math.max(lookbackDays + window + 5, distLookback + window + 5, effFreq === "daily" ? 504 : 60);
       const minBars = Math.min(neededBars * dailyFactor, 2520);
       // A metric keeps short / sparse series (the density gate below says why σ is "—").
@@ -1111,6 +1119,7 @@ export default function SigmaFamily({ onOpenStudy }: {
           sector: item.sector || "",
           subindustry: item.subindustry || "",
           closes,
+          formingTail: formingOf((item.dates || [])[(item.dates || []).length - 1]),
           last: null,
           previousClose: null,
           quoteTime: null,
@@ -1184,6 +1193,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                 sector: "Custom",
                 subindustry: "",
                 closes,
+                formingTail: formingOf(dates[dates.length - 1]),
                 last: null,
                 previousClose: null,
                 quoteTime: null,
@@ -1262,6 +1272,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                 sector: "Pair",
                 subindustry: "",
                 closes,
+                formingTail: formingOf(dates[dates.length - 1]),
                 last: null,
                 previousClose: null,
                 quoteTime: null,
@@ -1412,10 +1423,14 @@ export default function SigmaFamily({ onOpenStudy }: {
               ? Math.log(last / prevClose)
               : null;
           let logReturnN: number | null = null;
-          if (horizonN <= 1) {
+          // Weekly / monthly: the live move is week- / month-to-date over N bars, measured from the
+          // close N bars before the forming one (it used to be today's 1-day move against weekly σ,
+          // and N ≥ 2 counted the forming bar as a closed one).
+          const back = row.formingTail === undefined ? horizonN : row.formingTail ? horizonN + 1 : horizonN;
+          if (horizonN <= 1 && row.formingTail === undefined) {
             logReturnN = logReturnToday;
-          } else if (last != null && last > 0 && row.closes.length >= horizonN) {
-            const prevNClose = row.closes[row.closes.length - horizonN];
+          } else if (last != null && last > 0 && row.closes.length >= back) {
+            const prevNClose = row.closes[row.closes.length - back];
             if (prevNClose != null && Number.isFinite(prevNClose) && prevNClose > 0) {
               logReturnN = Math.log(last / prevNClose);
             }
@@ -1434,7 +1449,8 @@ export default function SigmaFamily({ onOpenStudy }: {
           if (logReturnN != null && row.closes.length > 1) {
             const { nDayReturnDistribution } = computeVolAndDistribution(
               row.closes,
-              row.closes.length - 1,
+              // History of CLOSED bars only: the forming week / month is today's, not a past sample.
+              row.closes.length - (row.formingTail ? 2 : 1),
               lookbackDays,
               horizonN,
             );
@@ -1516,13 +1532,22 @@ export default function SigmaFamily({ onOpenStudy }: {
         }
       } catch {}
       const sqrtN = Math.sqrt(Math.max(1, horizonN));
+      // The index panel runs on the page's bars too (it used daily closes with a weekly /
+      // monthly-sized lookback and horizon, annualised by √252).
+      const idxFreq = isEarningsMode ? "daily" : freq;
+      const idxAnn = Math.sqrt(idxFreq === "monthly" ? 12 : idxFreq === "weekly" ? 52 : 252);
+      const todayIso = new Date().toLocaleDateString("en-CA");
       const rows: IndexLiveRow[] = filteredIndexEntries.map((entry) => {
         const history = indexHistoryCache.current.get(entry.ticker);
         const quote = liveQuoteMap.get(entry.ticker);
-        const closes = history?.closes ?? [];
+        const rawCloses: number[] = history?.closes ?? [];
+        const rawDates: string[] = history?.dates ?? [];
+        const coarse = idxFreq !== "daily" && rawDates.length === rawCloses.length && rawCloses.length > 0;
+        const closes = coarse ? weeklyDownsamplePrices(rawCloses, rawDates, idxFreq).prices : rawCloses;
+        const forming = coarse ? barKey(String(rawDates[rawDates.length - 1]).slice(0, 10), idxFreq as "weekly" | "monthly") === barKey(todayIso, idxFreq as "weekly" | "monthly") : false;
         const { sigmaDaily, sigmaEwmaDaily, hvWindow, nDayReturnDistribution } = computeVolAndDistribution(
           closes,
-          closes.length - 1,
+          closes.length - (forming ? 2 : 1),
           lookbackDays,
           horizonN,
         );
@@ -1533,10 +1558,11 @@ export default function SigmaFamily({ onOpenStudy }: {
         const logReturn =
           last != null && prevClose != null && last > 0 && prevClose > 0 ? Math.log(last / prevClose) : null;
         let logReturnN: number | null = null;
-        if (horizonN <= 1) {
+        const back = forming ? horizonN + 1 : horizonN;
+        if (horizonN <= 1 && !coarse) {
           logReturnN = logReturn;
-        } else if (last != null && last > 0 && closes.length >= horizonN) {
-          const prevNClose = closes[closes.length - horizonN];
+        } else if (last != null && last > 0 && closes.length >= back) {
+          const prevNClose = closes[closes.length - back];
           if (prevNClose != null && Number.isFinite(prevNClose) && prevNClose > 0) {
             logReturnN = Math.log(last / prevNClose);
           }
@@ -1563,10 +1589,10 @@ export default function SigmaFamily({ onOpenStudy }: {
           dollarChange,
           pctChange,
           sigmaDaily,
-          sigmaAnnualized: sigmaDaily != null ? sigmaDaily * Math.sqrt(252) : null,
+          sigmaAnnualized: sigmaDaily != null ? sigmaDaily * idxAnn : null,
           sigmaMove,
           sigmaEwmaDaily,
-          sigmaEwmaAnnualized: sigmaEwmaDaily != null ? sigmaEwmaDaily * Math.sqrt(252) : null,
+          sigmaEwmaAnnualized: sigmaEwmaDaily != null ? sigmaEwmaDaily * idxAnn : null,
           sigmaMoveEwma,
           percentile,
           percentileN,
@@ -1578,7 +1604,7 @@ export default function SigmaFamily({ onOpenStudy }: {
     } finally {
       setLoadingIndexData(false);
     }
-  }, [filteredIndexEntries, lookbackDays, horizonN]);
+  }, [filteredIndexEntries, lookbackDays, horizonN, freq, isEarningsMode]);
 
   React.useEffect(() => {
     if (!isEarningsMode) loadIndexData();
@@ -2174,8 +2200,10 @@ export default function SigmaFamily({ onOpenStudy }: {
       sigmaMax: hi ?? undefined,
       direction: analogCfg.direction === "either" ? "either" : (row.sigmaMove >= 0 ? "up" : "down"),
       sigmaWindow: lookbackDays,
+      // Study runs on the same bars (it used to force daily under a weekly σ band).
+      barMode: isEarningsMode ? "daily" : freq,
     });
-  }, [onOpenStudy, analogCfg, lookbackDays]);
+  }, [onOpenStudy, analogCfg, lookbackDays, freq, isEarningsMode]);
 
   const earningsBaseRows = React.useMemo(
     () => sortedEarningsRows.filter((r) => allowedTickers.has(r.ticker) && matchesSearch(r.ticker, r.name)),

@@ -26,7 +26,10 @@ const dayLabel = (startMMDD: string, d: number) => {
 
 const YEAR_COLORS = ["#60a5fa", "#a78bfa", "#f472b6", "#2dd4bf", "#facc15", "#fb923c", "#94a3b8", "#4ade80", "#e879f9", "#38bdf8"];
 
-export function SeasonalPathPanel({ ticker, name, window: w, direction, load, onOpenCharts, onClose, chartSymbol, unit = "%", metricKey = "" }: {
+export function SeasonalPathPanel({ ticker, name, window: w, direction, load, onOpenCharts, onClose, chartSymbol, unit = "%", metricKey = "", bar }: {
+  /** The view's weekly / monthly bars (absent = daily): part of the cache key, so switching
+   *  D → W never shows the cached daily paths. */
+  bar?: string;
   /** Metric runs (docs/metric-expansion-plan.md M1): the change unit of the paths ("%", "bp",
    *  "pp" or "" = the metric's own units) and a cache key naming the metric + mode ("" = price). */
   unit?: "%" | "bp" | "pp" | "";
@@ -52,7 +55,7 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
   // C1: only the past years that stood like this one by today (docs/live-window-course-plan.md).
   const [showLike, setShowLike] = useState(false);
   const { data, isLoading, error } = useQuery({
-    queryKey: ["/seasonal-path", ticker, w.startMMDD, days, ...(metricKey ? [metricKey] : [])],
+    queryKey: ["/seasonal-path", ticker, w.startMMDD, days, ...(metricKey ? [metricKey] : []), ...(bar && bar !== "daily" ? [`@${bar}`] : [])],
     queryFn: load,
     staleTime: 10 * 60 * 1000,
   });

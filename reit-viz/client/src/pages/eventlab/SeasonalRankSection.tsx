@@ -375,7 +375,7 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, pairsBusy, loadPa
                   </tr>
                   {isOpen && loadPaths && (
                     <tr className="border-b border-border"><td colSpan={15} className="px-2 py-2 bg-card/30">
-                      <SeasonalPathPanel ticker={p.row.ticker} name={p.row.name} window={p.w} direction={bull ? "bullish" : "bearish"} load={() => loadPaths(p.row, p.w)} chartSymbol={p.row.ticker} onClose={() => setOpen(null)} unit={mv.unit} metricKey={mv.isPrice ? "" : `${mv.metric}|${mv.mode}`} />
+                      <SeasonalPathPanel ticker={p.row.ticker} name={p.row.name} window={p.w} direction={bull ? "bullish" : "bearish"} load={() => loadPaths(p.row, p.w)} chartSymbol={p.row.ticker} onClose={() => setOpen(null)} unit={mv.unit} bar={mv.bar} metricKey={mv.isPrice ? "" : `${mv.metric}|${mv.mode}`} />
                     </td></tr>
                   )}
                 </Fragment>
@@ -455,6 +455,10 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars, mv = P
   // floor scales with them.
   const bar = mv.bar ?? "daily";
   const minBars = bar === "daily" ? 300 : barsFor(300, bar);
+  // 2W is shorter than a monthly bar (its start and end land on the same bar): not offered on
+  // monthly bars, and a saved 2W moves to 1M.
+  const horizonsShown = SR_HORIZONS.filter((x) => !(bar === "monthly" && x.key === "2W"));
+  useEffect(() => { if (bar === "monthly" && cfg.horizon === "2W") setCfg({ horizon: "1M" }); }, [bar, cfg.horizon]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (pairBars) { setBars(new Map(tickers.map((t) => [t, resampleBars(pairBars[t].filter((b) => b.close > 0), bar)]))); setLoadProg(null); return; }
     let cancelled = false;
@@ -663,7 +667,7 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars, mv = P
       {/* Controls */}
       <div className="flex items-center gap-2 flex-wrap px-3 py-1.5 border-b border-border bg-card/40">
         <Hinted id="srk-horizon"><div className="flex items-center bg-muted rounded p-0.5" data-testid="srk-horizon">
-          {SR_HORIZONS.map((x) => (
+          {horizonsShown.map((x) => (
             <button key={x.key} onClick={() => setCfg({ horizon: x.key })} className={`px-2 py-0.5 rounded text-[11px] ${cfg.horizon === x.key ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"}`} data-testid={`srk-horizon-${x.key}`}>{x.key}</button>
           ))}
         </div></Hinted>
@@ -825,7 +829,7 @@ function RowDetail({ v, asOf, days, adjusted, bars, onClose, mv = PRICE_VIEW }: 
       {bars.length > (mv.bar && mv.bar !== "daily" ? barsFor(300, mv.bar) : 300) && (
         <SeasonalPathPanel ticker={v.ticker} name={v.name} window={w} direction={v.r.raw.mean >= 0 ? "bullish" : "bearish"}
           load={async () => { const { years: ys, asOf: ao, returnFor } = barsReturnFor(bars, change, mv.bar); return seasonalWindowPaths(ys, returnFor, startMMDD, days, ao); }}
-          onClose={onClose} unit={mv.unit} metricKey={mv.isPrice ? "" : `srk|${mv.metric}|${mv.mode}`} />
+          onClose={onClose} unit={mv.unit} bar={mv.bar} metricKey={mv.isPrice ? "" : `srk|${mv.metric}|${mv.mode}`} />
       )}
     </div>
   );

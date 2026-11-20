@@ -2744,7 +2744,8 @@ function fillEventStatsOn(
 ): void {
   if (bar === "daily") { fillEventStats(row, closeMap, eventDates, dates, dateToIdx, windowsToUse, change); return; }
   const ax = eventAxisFor(dates, bar);
-  fillEventStats(row, coarseIdxMap(closeMap, ax.axis), eventDates, ax.axis.dates, ax.idx, windowsToUse, change, (w) => horizonBars(w, bar));
+  // Anchor on the last coarse bar BEFORE the event: its period's reaction belongs in +1W / +1M.
+  fillEventStats(row, coarseIdxMap(closeMap, ax.axis), eventDates, ax.axis.dates, ax.idx, windowsToUse, change, (w) => horizonBars(w, bar), "before");
 }
 const eventAxes = new WeakMap<string[], Map<BarMode, { axis: CoarseAxis; idx: Map<string, number> }>>();
 function eventAxisFor(dates: string[], bar: BarMode) {
