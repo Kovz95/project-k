@@ -99,7 +99,7 @@ import { basketOutsiders, basketSymbolOf } from "@/lib/basketMembers";
 // Metric runs (docs/metric-expansion-plan.md M1): Seasonal Patterns / Upcoming / path /
 // Seasonal Rank / their group calls run on any metric; the other views stay on price (M2).
 import MetricChangeControl from "@/components/MetricChangeControl";
-import { metricView, withBar, isCoarse, PRICE_VIEW, changeTone, fmtChange, groupWords, swCtxOf, heatSpan, type MetricView } from "@/lib/metricView";
+import { metricView, withBar, isCoarse, PRICE_VIEW, changeTone, fmtChange, groupWords, swCtxOf, heatSpan, monthlyHitWording, type MetricView } from "@/lib/metricView";
 import { resampleBars, parseBarMode, BAR_MODES, barsFor, horizonBars, type BarMode } from "@shared/barMode";
 import { normalizeMetricParam, parseChangeParam, type ChangeMode } from "@shared/metricChange";
 import { classifyDensity, densityGate, type DensityInfo, type GateResult } from "@shared/metricDensity";
@@ -1942,7 +1942,7 @@ export default function PerfFamily() {
         ...MONTHLY_LABELS.map((m: string) => `${m} Win %`),
         ...MONTHLY_LABELS.map((m: string) => `${m} vs Subind %`),
         ...MONTHLY_LABELS.map((m: string) => `${m} Median vs Subind %`),
-        ...MONTHLY_LABELS.map((m: string) => `${m} Hit ≥${touchPct}% %yrs`),
+        ...MONTHLY_LABELS.map((m: string) => `${m} ${monthlyHitWording(mv, "").word} ≥${touchPct}% %yrs`),
         "yearsOfData",
       ];
     } else if (viewMode === "seasonal-patterns") {
@@ -2238,7 +2238,7 @@ export default function PerfFamily() {
                   { key: "win", label: "Win %", title: "Share of years the month closed positive — consistency check on the average" },
                   { key: "rel", label: "vs Subind", title: "Average return minus the same-month subindustry peer mean — the seasonal alpha a long/short trade captures" },
                   { key: "relMed", label: "Med vs Subind", title: "Median year of (month return minus that month's subindustry peer mean) — the typical year's seasonal alpha, not dragged around by one outlier year" },
-                  { key: "hit", label: `Hit ≥${mv.unit === "%" ? "%" : ` ${uSfx}`}`, title: mv.isPrice ? "Share of years the month TOUCHED the threshold at ANY point intra-month (vs the prior month-end close) — not just where the month ended. Set the threshold in the box." : `Share of years ${mv.metric} TOUCHED the threshold (in ${uSfx}) above its prior month-end value at ANY point intra-month. Set the threshold in the box.` },
+                  { key: "hit", label: `${monthlyHitWording(mv, uSfx).word} ≥${mv.unit === "%" ? "%" : ` ${uSfx}`}`, title: monthlyHitWording(mv, uSfx).title },
                 ] as const).map((s) => (
                   <button
                     key={s.key}
@@ -2262,7 +2262,7 @@ export default function PerfFamily() {
                     value={touchPct}
                     onChange={(e) => setTouchPct(e.target.value)}
                     className="h-6 w-14 text-[11px] text-center"
-                    title={mv.isPrice ? "Intra-month touch threshold (%)" : `Intra-month touch threshold, as a change in ${mv.metric} (${uSfx})`}
+                    title={monthlyHitWording(mv, uSfx).inputTitle}
                     data-testid="monthly-touch-pct"
                   />
                   <span className="text-[11px] text-muted-foreground" data-testid="monthly-touch-unit">{mv.unit === "%" ? "%" : uSfx}</span>

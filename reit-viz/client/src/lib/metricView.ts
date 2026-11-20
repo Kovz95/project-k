@@ -90,3 +90,27 @@ export function upVerb(v: MetricView): string {
 export function swCtxOf(v: MetricView): { unit?: ChangeUnitLabel; metric?: string; words?: { up: string; down: string } } {
   return v.isPrice ? {} : { unit: v.unit, metric: v.metric, words: { up: v.words.up, down: v.words.down } };
 }
+
+/** Monthly › Hit on each bar size. The peak is read on the bars the view runs on, so on monthly bars
+ *  there is no intra-month path: "Hit" is then "closed at or above" and says so. Daily months run from
+ *  the month's first close (the Avg / Win columns use the same base); weekly / monthly from the prior
+ *  month-end close. */
+export function monthlyHitWording(mv: { bar?: string; isPrice?: boolean; metric?: string }, unitText: string): { word: string; title: string; inputTitle: string } {
+  const what = mv.isPrice ? "the month" : `${mv.metric}`;
+  const thr = mv.isPrice ? "the threshold" : `the threshold (in ${unitText})`;
+  if (mv.bar === "monthly") return {
+    word: "Closed",
+    title: `Monthly bars have no intra-month path: share of years ${what} CLOSED the month at or above ${thr} vs the prior month-end. Switch Bars to Daily for an intra-month touch. Set the threshold in the box.`,
+    inputTitle: mv.isPrice ? "Month-end close threshold (%)" : `Month-end change threshold, in ${mv.metric} (${unitText})`,
+  };
+  if (mv.bar === "weekly") return {
+    word: "Hit",
+    title: `Share of years ${what} reached ${thr} on ANY weekly close during the month (vs the prior month-end) — a mid-week spike that faded by the week's close doesn't count. Set the threshold in the box.`,
+    inputTitle: mv.isPrice ? "Touch threshold on weekly closes (%)" : `Touch threshold on weekly closes, as a change in ${mv.metric} (${unitText})`,
+  };
+  return {
+    word: "Hit",
+    title: `Share of years ${what} reached ${thr} on ANY daily close during the month (measured from the month's first close) — not just where the month ended. Set the threshold in the box.`,
+    inputTitle: mv.isPrice ? "Intra-month touch threshold on daily closes (%)" : `Intra-month touch threshold on daily closes, as a change in ${mv.metric} (${unitText})`,
+  };
+}

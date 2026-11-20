@@ -15,6 +15,8 @@ export interface CorrColCtx {
   window: number;
   /** Base timeframe of the Disloc scan the rows came from (absent = daily). */
   baseTf?: "daily" | "weekly";
+  /** Bars of the matrix the HRP panel clusters (absent = daily): its vols use the same bars. */
+  hrpBar?: "daily" | "weekly" | "monthly";
 }
 const wkBase = (c: CorrColCtx) => c.baseTf === "weekly";
 export const DEFAULT_CORR_COL_CTX: CorrColCtx = { window: 60 };
@@ -187,18 +189,23 @@ export const TFDIV_COLUMNS: ColumnDef<CorrColCtx>[] = [
 export const TFDIV_COL = catalogIndex(TFDIV_COLUMNS);
 
 // ── G5. Clusters + HRP weights (not sortable) ──────────────────────────────
-export const HRP_COLUMNS: ColumnDef[] = [
+export const HRP_COLUMNS: ColumnDef<CorrColCtx>[] = [
   { key: "name", header: "Name", help: { does: "Series or ticker in the matrix, in cluster order." } },
   {
     key: "weight", header: "Risk-parity weight %",
     help: { does: "Hierarchical Risk Parity weight: capital split by recursive bisection over the correlation clusters, inverse to cluster risk. Sums to 100%." },
   },
   {
-    key: "vol", header: "Daily vol % (1Y)",
-    help: {
-      does: "Standard deviation of daily log returns over roughly the last year (253 trading days).",
+    key: "vol",
+    header: (c) => c?.hrpBar === "weekly" ? "Weekly vol % (1Y)" : c?.hrpBar === "monthly" ? "Monthly vol % (3Y)" : "Daily vol % (1Y)",
+    help: (c) => ({
+      does: c?.hrpBar === "weekly"
+        ? "Standard deviation of weekly log returns (completed weeks' last closes) over the last 52 weeks — the matrix's bars."
+        : c?.hrpBar === "monthly"
+        ? "Standard deviation of monthly log returns (completed months' last closes) over the last 36 months — the matrix's bars (12 would be too few)."
+        : "Standard deviation of daily log returns over roughly the last year (253 trading days).",
       note: "Macro rows and names without price history get a default 2%.",
-    },
+    }),
   },
 ];
 export const HRP_COL = catalogIndex(HRP_COLUMNS);

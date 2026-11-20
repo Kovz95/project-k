@@ -3,6 +3,30 @@
 // d = sqrt(0.5·(1 − ρ)); quasi-diagonal leaf ordering (López de Prado);
 // HRP weights by recursive bisection with inverse-variance allocation.
 
+import { resampleSeries, isPeriodComplete, type BarMode } from "@shared/barMode";
+
+/** Close-to-close log-return σ (per bar) on the matrix's bars: the last ~1y of daily closes (253),
+ *  52 completed weeks or 36 completed months (period-end closes; a still-forming last period is
+ *  dropped — its return is partial). Null when there's nothing to measure. */
+export function closeVolOnBars(points: readonly { time: string; value: number }[], bar: BarMode = "daily"): number | null {
+  let vals: number[];
+  let span = 253; // returns counted back from the last bar (daily: as before, 253)
+  if (bar === "daily") {
+    vals = points.map((p) => p.value).filter((v) => Number.isFinite(v) && v > 0);
+  } else {
+    const ok = points.filter((p) => Number.isFinite(p.value) && p.value > 0);
+    const rs = resampleSeries(ok.map((p) => String(p.time).slice(0, 10)), ok.map((p) => p.value), bar);
+    const keep = rs.dates.length && !isPeriodComplete(rs.dates[rs.dates.length - 1], bar) ? rs.dates.length - 1 : rs.dates.length;
+    vals = rs.values.slice(0, keep).filter((v): v is number => v != null && Number.isFinite(v) && v > 0);
+    span = bar === "weekly" ? 52 : 36; // returns: 52 weeks / 36 months
+  }
+  const rets: number[] = [];
+  for (let j = Math.max(1, vals.length - span); j < vals.length; j++) rets.push(Math.log(vals[j] / vals[j - 1]));
+  const m = rets.reduce((a, b) => a + b, 0) / Math.max(1, rets.length);
+  const v = Math.sqrt(rets.reduce((a, b) => a + (b - m) ** 2, 0) / Math.max(1, rets.length - 1));
+  return Number.isFinite(v) && v > 0 ? v : null;
+}
+
 export interface HrpResult {
   /** Leaf order (indices into the input labels) that quasi-diagonalizes ρ. */
   order: number[];

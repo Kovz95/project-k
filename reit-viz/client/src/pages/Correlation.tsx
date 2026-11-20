@@ -11,7 +11,7 @@ import { useValuationNow, useCrowdingNow, ValuationChip, CrowdingChip } from "@/
 import { useEarningsNow, EarningsChip } from "@/lib/earningsNow";
 import { getMetricSeries } from "@/lib/dataService";
 import PairBacktestModal from "@/components/PairBacktestModal";
-import { hrpCluster } from "@/lib/hrp";
+import { hrpCluster, closeVolOnBars } from "@/lib/hrp";
 import { createSweepPool } from "@/lib/sweepPool";
 import { PENDING_DISLOC_PRESET_KEY, PENDING_PAIR_TEMPLATE_KEY } from "@/components/CommandPalette";
 import { metricUniverseFrom } from "@/lib/metricUniverse";
@@ -4695,7 +4695,7 @@ export default function Correlation() {
             clusters={(rows) => {
               const g = groupQuery.data!;
               const shown = g.labels.map((l) => (l.startsWith("MACRO:") ? l.slice(6) : l.replace(/:close$/, "")));
-              return <HrpPanel labels={g.labels} displayLabels={shown} matrix={rows} />;
+              return <HrpPanel labels={g.labels} displayLabels={shown} matrix={rows} bar={uniFreq} />;
             }}
           />
         ) : activeTab === "matrix" ? (
@@ -5655,8 +5655,10 @@ function PairwiseView({
 
 // ── Universe Matrix View ──
 /** Hierarchical clustering + HRP weights over the currently computed matrix.
- *  Vols come from the last ~1y of daily close log-returns per label ticker. */
-function HrpPanel({ labels, displayLabels, matrix }: { labels: string[]; displayLabels: string[]; matrix: number[][] }) {
+ *  Vols come from close log-returns on the MATRIX's bars: ~1y daily (253 days), 52 completed weeks,
+ *  or 36 completed months — so a weekly / monthly matrix doesn't pair with daily risk. */
+function HrpPanel({ labels, displayLabels, matrix, bar = "daily" }: { labels: string[]; displayLabels: string[]; matrix: number[][]; bar?: "daily" | "weekly" | "monthly" }) {
+  const colCtx = useMemo<CorrColCtx>(() => ({ ...DEFAULT_CORR_COL_CTX, hrpBar: bar }), [bar]);
   const [res, setRes] = useState<{ order: number[]; clusters: number[][]; weights: number[]; vols: number[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [k, setK] = useState(5);
@@ -5673,12 +5675,8 @@ function HrpPanel({ labels, displayLabels, matrix }: { labels: string[]; display
           const idx = i++;
           try {
             const s = await getMetricSeries(tickers[idx], "close", { slim: true });
-            const vals = s.map((p) => p.value).filter((v) => Number.isFinite(v) && v > 0);
-            const rets: number[] = [];
-            for (let j = Math.max(1, vals.length - 253); j < vals.length; j++) rets.push(Math.log(vals[j] / vals[j - 1]));
-            const m = rets.reduce((a, b) => a + b, 0) / Math.max(1, rets.length);
-            const v = Math.sqrt(rets.reduce((a, b) => a + (b - m) ** 2, 0) / Math.max(1, rets.length - 1));
-            if (Number.isFinite(v) && v > 0) vols[idx] = v;
+            const v = closeVolOnBars(s, bar);
+            if (v !== null) vols[idx] = v;
           } catch { /* default vol */ }
         }
       }));
@@ -5702,7 +5700,7 @@ function HrpPanel({ labels, displayLabels, matrix }: { labels: string[]; display
 
   const exportCsv = () => {
     if (!res) return;
-    const lines = ["label,cluster,hrpWeightPct,dailyVolPct"];
+    const lines = [`label,cluster,hrpWeightPct,${bar}VolPct`];
     res.clusters.forEach((cl, ci) => {
       for (const idx of cl) lines.push([displayLabels[idx], ci + 1, (res.weights[idx] * 100).toFixed(2), (res.vols[idx] * 100).toFixed(2)].join(","));
     });
@@ -5755,7 +5753,7 @@ function HrpPanel({ labels, displayLabels, matrix }: { labels: string[]; display
             <table className="w-full text-[10px] font-mono">
               <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card text-muted-foreground">
                 <tr>{HRP_COLUMNS.map((d, i) => (
-                  <HintTh key={d.key} col={d.key} label={headerOf(d, undefined)} hint={helpOf(d, undefined)} align={i === 0 ? "left" : "right"} className="px-1 font-normal" hintId={`hrp-col-${d.key}`} />
+                  <HintTh key={d.key} col={d.key} label={headerOf(d, colCtx)} hint={helpOf(d, colCtx)} align={i === 0 ? "left" : "right"} className="px-1 font-normal" hintId={`hrp-col-${d.key}`} />
                 ))}</tr>
               </thead>
               <tbody data-testid="hrp-weights">

@@ -146,35 +146,35 @@ Back-compat rule for every adapter: absent field = daily (what those alerts ran 
 
 ### F1-C. Universal Screener secondary paths (High, M)
 - **C1 ✔ Chart hand-off ignores bar mode.** `universalChartConfig` takes no bar mode (`lib/universalChartHandoff.ts:20`). A weekly SMA 20/50 row plots 20/50-*day* lines. Thread `barMode` → `HandoffFreq` (it already supports weekly/monthly).
-- **C2 Forming week/month counts as a complete bar.** This causes daily re-fires and mid-week un-fires of weekly signals. `resampleBundle` keeps the partial period (`universalSweep.ts:611`); the alert key is `key|lastSignalDate` (`adapters.ts:1394`), and that date moves every night. Use completed bars for detection on W/M (see F2-b).
-- **C3 Live Signal Rank is daily-only** while the Bars control says W/M (`SignalRankPanel.tsx:54,60`). Honour the bar mode, or label the tab "daily bars".
-- **C4 Labels in daily units on W/M:** "252d", "200d MA", "3M lookback" (`universalSweep.ts:534`); the library caption omits the bar mode.
+- **C2 ✔ Forming week/month counts as a complete bar.** This causes daily re-fires and mid-week un-fires of weekly signals. `resampleBundle` keeps the partial period (`universalSweep.ts:611`); the alert key is `key|lastSignalDate` (`adapters.ts:1394`), and that date moves every night. Use completed bars for detection on W/M (see F2-b).
+- **C3 ✔ Live Signal Rank is daily-only** while the Bars control says W/M (`SignalRankPanel.tsx:54,60`). Honour the bar mode, or label the tab "daily bars".
+- **C4 ✔ Labels in daily units on W/M:** "252d", "200d MA", "3M lookback" (`universalSweep.ts:534`); the library caption omits the bar mode.
 
 ### F1-D. Charts, Walls, Correlation, Macro (High→Low, S)
 - **D1 ✔ Charts Z/% window** (63d/1Y/…/5Y) is applied as a point count to W/M/1H series (`ChartPane.tsx:6244-6256` → `:4222-4227`). On W, "1Y" = ~5 years; on 1H it is ~36 sessions. Convert with `barsFor(dailyBars, paneFreq)` (hourly ×7), or relabel as bars. The same fix applies to Wall tiles. **High.**
-- **D2 Charts Compare on 1H** swaps index-100 compare series for raw hourly prices (`ChartArea.tsx:1348-1356`). Skip the intraday substitution for compare series.
-- **D3 Charts side panels:** Similar Setups (`ChartsSimilarSetupsPanel.tsx:327,356`, fed daily `ohlcCache`) should follow the chart's W/M. Label P/D subplots and the Correlation picker "daily".
-- **D4 Wall IndicatorsPanel frequency hard-coded to daily** (`WallPage.tsx:1205`) → W/M tiles get daily parameter defaults.
+- **D2 ✔ Charts Compare on 1H** swaps index-100 compare series for raw hourly prices (`ChartArea.tsx:1348-1356`). Skip the intraday substitution for compare series.
+- **D3 ✔ Charts side panels:** Similar Setups (`ChartsSimilarSetupsPanel.tsx:327,356`, fed daily `ohlcCache`) should follow the chart's W/M. Label P/D subplots and the Correlation picker "daily".
+- **D4 ✔ Wall IndicatorsPanel frequency hard-coded to daily** (`WallPage.tsx:1205`) → W/M tiles get daily parameter defaults.
 - **D5 ✔ Correlation matrix:** the weekly option renders only when `groupRun` (`Correlation.tsx:4439`), and `groupRun` is false for ≤ 80 names. The lookback reads "N days" while counting weeks (`:4516-4521`). Always show D/W/M and label the lookback in bars or convert it. HRP vols are always daily. **High.**
-- **D6 Disloc "pin"** drops the scan's window and timeframe (`Correlation.tsx:3577-3588`).
-- **D7 Macro Z/% windows** count daily points on monthly/weekly FRED series (`Macro.tsx:205,395-409`). Series frequency is already in the metadata (`:48`), so make the window calendar-aware.
-- **D8 Rates Forward VNQ overlay** stays daily on W/M (`RatesForward.tsx:500-504`).
+- **D6 ✔ Disloc "pin"** drops the scan's window and timeframe (`Correlation.tsx:3577-3588`).
+- **D7 ✔ Macro Z/% windows** count daily points on monthly/weekly FRED series (`Macro.tsx:205,395-409`). Series frequency is already in the metadata (`:48`), so make the window calendar-aware.
+- **D8 ✔ Rates Forward VNQ overlay** stays daily on W/M (`RatesForward.tsx:500-504`).
 
 ### F1-E. Pair Rank scaling (Med, S–M)
 - **E1 ✔ Judge lookbacks are daily-sized on every frequency.** Momentum 63/126/252, MA trend 50/200+20 (`lib/pairRank.ts:594`), Donchian 126, zRev 126/252. Labels print `L/21 + "M"` regardless of frequency (`:584`). On M the trend judge needs ~18 years, so it never votes. `BARS_PER_SESSION` (`:315`) exists but is unused. Scale defaults by `barsFor` (hourly ×7) when no per-rung preset overrides them, and label by frequency.
-- **E2 One `minBars` for every ladder rung:** 126 = 10.5 years on M and ~18 sessions on H. Make it per-rung or scale it.
-- **E3 Validate warm-up** `minBars + 60` mixes bar units (`PairRank.tsx:1012,1125`).
-- **E4 Single-mode W/M detail chart + triangle open on daily** (`PairRank.tsx:1247-1251`, `PairRankTriangle.tsx:112`).
-- **E5 CSV carries no frequency or ladder tag.**
+- **E2 ✔ One `minBars` for every ladder rung:** 126 = 10.5 years on M and ~18 sessions on H. Make it per-rung or scale it.
+- **E3 ✔ Validate warm-up** `minBars + 60` mixes bar units (`PairRank.tsx:1012,1125`).
+- **E4 ✔ Single-mode W/M detail chart + triangle open on daily** (`PairRank.tsx:1247-1251`, `PairRankTriangle.tsx:112`).
+- **E5 ✔ CSV carries no frequency or ladder tag.**
 
 ### F1-F. Event Lab (Med, S–M)
 - **F1 ✔ Seasonal path panel cache key has no bar** (`SeasonalPathPanel.tsx:55`; price runs pass `metricKey=""`). A daily→weekly switch shows cached daily paths for 10 min. Add `mv.bar` to the key at all four callers.
-- **F2 Event Returns on W/M:** the event lands on the period-end bar that contains it (`dataService.ts:2746-2747`), so "−1W/−1M" includes the reaction. Anchor on the last bar *before* the event.
-- **F3 Seasonal Patterns / Rank on monthly bars:** the semimonth grid snaps to month-end closes, mislabelling windows. Snap the grid to month starts (≥ 1 month), or hide M there. Hide the 2W horizon on M.
-- **F4 Sigma index panel** ignores frequency (daily closes, W/M-sized lookback, √252) (`SigmaFamily.tsx:1494-1581`).
-- **F5 Sigma Live, horizon 1 on W/M** compares today's 1-day move with weekly σ (understates ~√5). Use week-to-date / month-to-date.
-- **F6 Sigma → Study hand-off** sends a weekly σ band and Study forces daily (`StudyFamily.tsx:1271-1279`). Accept the bar.
-- **F7 Labels:** Regimes "≥ 126 days", "21-day blocks", "× 252" on coarse bars. Performance and Regimes CSV names have no bar tag. Monthly "Hit" on M bars means "closed ≥", not an intra-month touch: relabel it.
+- **F2 ✔ Event Returns on W/M:** the event lands on the period-end bar that contains it (`dataService.ts:2746-2747`), so "−1W/−1M" includes the reaction. Anchor on the last bar *before* the event.
+- **F3 ✔ Seasonal Patterns / Rank on monthly bars:** the semimonth grid snaps to month-end closes, mislabelling windows. Snap the grid to month starts (≥ 1 month), or hide M there. Hide the 2W horizon on M.
+- **F4 ✔ Sigma index panel** ignores frequency (daily closes, W/M-sized lookback, √252) (`SigmaFamily.tsx:1494-1581`).
+- **F5 ✔ Sigma Live, horizon 1 on W/M** compares today's 1-day move with weekly σ (understates ~√5). Use week-to-date / month-to-date.
+- **F6 ✔ Sigma → Study hand-off** sends a weekly σ band and Study forces daily (`StudyFamily.tsx:1271-1279`). Accept the bar.
+- **F7 ✔ Labels:** Regimes "≥ 126 days", "21-day blocks", "× 252" on coarse bars. Performance and Regimes CSV names have no bar tag. Monthly "Hit" on M bars means "closed ≥", not an intra-month touch: relabel it.
 
 ### F1-G. Small ones (Low, XS each)
 - MA Slope hourly Plot maps to `"chart"` and opens an N-day MA (`MaSlope.tsx:268`). Disable it, or add `"hourly"` to `HandoffFreq`.
@@ -360,6 +360,9 @@ monotonically D → W/D → M/D).
 | Hourly on Slow Stoch, Oscillators (EWO + Stochastic), HARSI, ROC: shared `lib/hourlyBars` (adjusted 60m OHLC, "YYYY-MM-DD HH:MM" New York labels), sweeps + Evaluate count calendar horizons in 7-bar sessions (1W = 35), single names on price only, ≤ 60 names, no alert, ROC relative basis off (peer median is daily) | 8343c12d | done · test-hourly-optimizers.ts; daily parity suites unchanged |
 | "Plot on Charts" off on hourly runs (Slow Stoch, ROC incl. Grid, Oscillators, HARSI, RSI Regime H / D/H): Charts research views open on daily bars, so an N-hour config would draw as N-day (same rule as MA Slope F1-G) | 2e527039 | done · prod-verified |
 | Hit Conditions on hourly bars: time-named features (1M/3M/6M/1Y return, 50d/200d MA distance, 1Y drawdown, fundamental / macro z-scores and changes) span 7-bar sessions; realised vol annualises with 252 × 7; fundamentals / macro dated D reach hourly bars from the next session (no lookahead); RSI Regime pilot passes bar "hourly" | see git log | done · test-hourly-hit-conditions.ts |
+| test-metric-r4 frozen Combo copy carries the deliberate post-R4 changes (5eb47543, 7a934c55) | 6777da1b | done · all 12 checks pass |
+| Performance › Monthly "Hit" says what it measures per bar size: "Closed ≥" on monthly bars (no intra-month path), weekly closes on W, daily closes from the month's first close on D (tooltip, threshold box, CSV header) | see git log | done · test-hrp-hit-freq.ts |
+| Correlation matrix HRP vols on the matrix's bars: 52 completed weeks / 36 completed months (daily unchanged, 253 days); vol column header + CSV name the bars | see git log | done · test-hrp-hit-freq.ts (daily bit-identical) |
 | Remaining, optional: hourly earnings-reaction path | — | owner declined (2026-11-20) |
 
 | Part B V1 growth-adjusted metrics: "PEG (P/FFO, NTM)", "PEG (P/AFFO, NTM)", "FFO yield + growth (NTM)", "AFFO yield + growth (NTM)" (shared/growthAdjusted) | see git log | done · test-growth-adjusted.ts; checked on prod data (O PEG 3.6 / 11.3%, PLD 3.7, VICI 9.1, EQIX FY0-basis guard) |
@@ -367,7 +370,7 @@ monotonically D → W/D → M/D).
 | Part B V2 "P/FFO vs own growth fit z (NTM)" + V3 "P/FFO %ile at similar growth (NTM)" (+ AFFO) | 80d84268 | done · slope held ≥ 0 (own-history R² is ~0–0.2, so an R² gate blanked most days) |
 | Part B V5 validate: `docs/growth-adjusted-study-results.md` | see git log | done: **cross-sectional** yield + growth (IC +0.072, t 4.4) and PEG (+0.067, t 3.2) work in both eras and beat plain cheapness (+0.035) or growth (+0.050) alone; **own-history** cheapness, growth-adjusted or not, is negative (value trap, worse since 2021). V4 (peer residual vs own history) deprioritised: the cross-section is where the edge is, and plain levels already capture it |
 
-Left from F1: monthly "Hit" relabel on Performance › Monthly; holiday-week completeness (needs an exchange calendar; current rule is late-never-early); HRP vols in the matrix stay daily.
+Left from F1 (closed 2026-11-20): monthly "Hit" relabel on Performance › Monthly — DONE; HRP vols in the matrix — DONE (on the matrix's bars); holiday-week completeness — KEPT as designed: `isPeriodComplete` has no ticker / exchange context and some universes hold non-US listings, so a NYSE-only holiday list would complete their weeks EARLY on US-only holidays (e.g. Juneteenth, Fri 2026-06-19) = look-ahead; the late-never-early rule costs one session on ~3 weeks a year. Revisit only with per-exchange calendars plumbed to every caller.
 
 ### Decisions (owner, 2026-11-20: "go with your recommendations")
 - Horizons mean calendar time (F2-a).
