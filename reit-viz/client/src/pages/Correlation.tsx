@@ -1012,7 +1012,9 @@ function DislocationScanPanel({
   const [error, setError] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
   // Header / filter labels name the window the shown result was scanned with.
-  const colCtx = useMemo<CorrColCtx>(() => ({ window: result?.window ?? (parseInt(window_) || DEFAULT_CORR_COL_CTX.window) }), [result?.window, window_]);
+  // Headers follow the base the shown rows were scanned on.
+  const [resultBase, setResultBase] = useState<"daily" | "weekly">("daily");
+  const colCtx = useMemo<CorrColCtx>(() => ({ window: result?.window ?? (parseInt(window_) || DEFAULT_CORR_COL_CTX.window), baseTf: resultBase }), [result?.window, window_, resultBase]);
   const idioFilterCols = useMemo(() => dislocIdioFilterColumns(colCtx), [colCtx]);
   const pairFilterCols = useMemo(() => dislocPairFilterColumns(colCtx), [colCtx]);
   const idioCf = useColumnFilters(idioFilterCols, { persistKey: "corr-disloc-names" });
@@ -1276,6 +1278,7 @@ function DislocationScanPanel({
       const res = groupRun
         ? await runGroupDislocationScan({ ...params, names: scopeMeta.map((m) => ({ label: m.ticker, inWorkbook: m.inWorkbook, subindustry: m.subindustry })) })
         : await runDislocationScan({ ...params, tickers: scopeTickers, tickerMeta: scopeMeta });
+      setResultBase(effBase);
       setResult(res);
     } catch (e: any) {
       if (e?.name !== "AbortError") setError(e?.message || "Scan failed");

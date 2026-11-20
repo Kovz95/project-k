@@ -11,7 +11,12 @@
 import { catalogIndex, type ColumnDef } from "./columns/types";
 
 /** Live context: the scan / pane rolling window in bars. */
-export interface CorrColCtx { window: number }
+export interface CorrColCtx {
+  window: number;
+  /** Base timeframe of the Disloc scan the rows came from (absent = daily). */
+  baseTf?: "daily" | "weekly";
+}
+const wkBase = (c: CorrColCtx) => c.baseTf === "weekly";
 export const DEFAULT_CORR_COL_CTX: CorrColCtx = { window: 60 };
 
 // ── G1. Driver scan ─────────────────────────────────────────────────────────
@@ -99,8 +104,8 @@ const tfZ = (tf: string, bars: string): ColumnDef<CorrColCtx>["help"] => (c) => 
 export const DISLOC_PAIR_COLUMNS: ColumnDef<CorrColCtx>[] = [
   { key: "pair", header: "Pair", help: { does: "The pair A × B, with the broken timeframe vs the calm anchor timeframe beside it." } },
   {
-    key: "histCorr", header: "Usual corr (daily)",
-    help: (c) => ({ does: `Mean of the pair's daily ${c.window}-day rolling correlation over its whole history: the norm it broke from.` }),
+    key: "histCorr", header: (c) => `Usual corr (${wkBase(c) ? "weekly" : "daily"})`,
+    help: (c) => ({ does: wkBase(c) ? `Mean of the pair's weekly ${c.window}-week rolling correlation over its whole history: the norm it broke from.` : `Mean of the pair's daily ${c.window}-day rolling correlation over its whole history: the norm it broke from.` }),
   },
   { key: "hZ", header: "Hourly corr · z", filterLabel: "Hourly corr z", help: tfZ("hourly", "hourly") },
   { key: "dZ", header: "Daily corr · z", filterLabel: "Daily corr z", help: tfZ("daily", "daily") },
@@ -110,8 +115,8 @@ export const DISLOC_PAIR_COLUMNS: ColumnDef<CorrColCtx>[] = [
     help: { does: "|z of the broken timeframe − z of the calm anchor timeframe|: how stretched the dislocated timeframe is against the one still in line." },
   },
   {
-    key: "corrDelta", header: "Corr change (20 days)",
-    help: { does: "Change in the daily rolling correlation over the last 20 bars.", read: "Red = falling by more than 0.05; green = rising (healing)." },
+    key: "corrDelta", header: (c) => `Corr change (${wkBase(c) ? "4 weeks" : "20 days"})`,
+    help: (c) => ({ does: wkBase(c) ? "Change in the weekly rolling correlation over the last 4 weeks." : "Change in the daily rolling correlation over the last 20 bars.", read: "Red = falling by more than 0.05; green = rising (healing)." }),
   },
   {
     key: "spreadZ", header: "Price spread z",
@@ -121,11 +126,11 @@ export const DISLOC_PAIR_COLUMNS: ColumnDef<CorrColCtx>[] = [
     },
   },
   {
-    key: "mrHl", header: "Reverts? half-life (days)",
-    help: {
-      does: "Is the price spread mean-reverting (Dickey–Fuller t ≤ −2.86 and half-life under a year)? If yes, ✓ and its half-life in trading days; ✗ = no statistical basis to revert.",
+    key: "mrHl", header: (c) => `Reverts? half-life (${wkBase(c) ? "weeks" : "days"})`,
+    help: (c) => ({
+      does: `Is the price spread mean-reverting (Dickey–Fuller t ≤ −2.86 and half-life under a year)? If yes, ✓ and its half-life in ${wkBase(c) ? "weeks" : "trading days"}; ✗ = no statistical basis to revert.`,
       read: "Sort puts reverting pairs first, shortest half-life first. The filter is blank for non-reverting pairs.",
-    },
+    }),
   },
   {
     key: "legZ", header: "Who moved (z A · B)", filterLabel: "Who moved (larger |z|)",
