@@ -137,6 +137,7 @@ export async function runRsiRegimeItem(
             priceContext: {
               prices: h.closes, highs: h.closes.slice(), lows: h.closes.slice(), volumes: null,
               dates: h.dates, globalIndices: h.dates.map((_, i) => i), benchmarkPrices: null, mode: "single",
+              bar: "hourly", // session dates repeat across a day's 7 bars — Hit Conditions can't infer it
             },
           } };
         }

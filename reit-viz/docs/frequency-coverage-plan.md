@@ -358,7 +358,8 @@ monotonically D → W/D → M/D).
 | Charts Similar Setups panel on the chart's weekly / monthly bars | 6db63767 | done · test-similar-weekly.ts (the standalone Similar Setups page stays daily) |
 | test-hints green (Pair Rank Setups + Log coverage, pre-existing failure) | ca02d133 | done |
 | Hourly on Slow Stoch, Oscillators (EWO + Stochastic), HARSI, ROC: shared `lib/hourlyBars` (adjusted 60m OHLC, "YYYY-MM-DD HH:MM" New York labels), sweeps + Evaluate count calendar horizons in 7-bar sessions (1W = 35), single names on price only, ≤ 60 names, no alert, ROC relative basis off (peer median is daily) | 8343c12d | done · test-hourly-optimizers.ts; daily parity suites unchanged |
-| "Plot on Charts" off on hourly runs (Slow Stoch, ROC incl. Grid, Oscillators, HARSI, RSI Regime H / D/H): Charts research views open on daily bars, so an N-hour config would draw as N-day (same rule as MA Slope F1-G) | see git log | done |
+| "Plot on Charts" off on hourly runs (Slow Stoch, ROC incl. Grid, Oscillators, HARSI, RSI Regime H / D/H): Charts research views open on daily bars, so an N-hour config would draw as N-day (same rule as MA Slope F1-G) | 2e527039 | done · prod-verified |
+| Hit Conditions on hourly bars: time-named features (1M/3M/6M/1Y return, 50d/200d MA distance, 1Y drawdown, fundamental / macro z-scores and changes) span 7-bar sessions; realised vol annualises with 252 × 7; fundamentals / macro dated D reach hourly bars from the next session (no lookahead); RSI Regime pilot passes bar "hourly" | see git log | done · test-hourly-hit-conditions.ts |
 | Remaining, optional: hourly earnings-reaction path | — | owner declined (2026-11-20) |
 
 | Part B V1 growth-adjusted metrics: "PEG (P/FFO, NTM)", "PEG (P/AFFO, NTM)", "FFO yield + growth (NTM)", "AFFO yield + growth (NTM)" (shared/growthAdjusted) | see git log | done · test-growth-adjusted.ts; checked on prod data (O PEG 3.6 / 11.3%, PLD 3.7, VICI 9.1, EQIX FY0-basis guard) |

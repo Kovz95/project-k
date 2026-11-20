@@ -64,8 +64,8 @@ export interface PriceContext {
   mode?: string;
   pairLegA?: string | null;
   /** Bar size of `prices`; absent = inferred from the dates (an optimizer that evaluated on
-   *  weekly / monthly bars passes those bars here). */
-  bar?: BarMode | null;
+   *  weekly / monthly bars passes those bars here; "hourly" = 7 bars per session, lib/hourlyBars). */
+  bar?: EvalBar | null;
 }
 
 export interface FeatureContext {
@@ -81,11 +81,19 @@ export interface FeatureContext {
   fundTicker?: string;
   /** Bar size of `prices` (daily when absent). Features named in TIME ("1M return", "50d MA",
    *  "1Y high") convert to these bars; features named in bars (RSI(14), ATR(14)) don't. */
-  bar?: BarMode | null;
+  bar?: EvalBar | null;
 }
 
-/** Weekly / monthly when the typical gap between bars says so (the median of up to 60 gaps). */
-export function inferBarMode(dates: readonly string[]): BarMode {
+/** Bar sizes Hit Conditions reads: the shared D / W / M plus hourly (7 bars per session). */
+export type EvalBar = BarMode | "hourly";
+const HOURLY_BARS_PER_SESSION = 7;
+/** An hourly axis label from lib/hourlyBars: "YYYY-MM-DD HH:MM" (New York). */
+const HOURLY_LABEL_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
+
+/** Weekly / monthly when the typical gap between bars says so (the median of up to 60 gaps);
+ *  hourly when the axis carries bar times ("YYYY-MM-DD HH:MM", lib/hourlyBars). */
+export function inferBarMode(dates: readonly string[]): EvalBar {
+  if (dates.length && HOURLY_LABEL_RE.test(String(dates[dates.length - 1]))) return "hourly";
   const gaps: number[] = [];
   for (let k = Math.max(1, dates.length - 60); k < dates.length; k++) {
     const a = Date.parse(String(dates[k - 1]).slice(0, 10)), b = Date.parse(String(dates[k]).slice(0, 10));
@@ -97,8 +105,12 @@ export function inferBarMode(dates: readonly string[]): BarMode {
   return med >= 20 ? "monthly" : med >= 5 ? "weekly" : "daily";
 }
 const barOf = (ctx: FeatureContext): BarMode => (ctx.bar === "weekly" || ctx.bar === "monthly" ? ctx.bar : "daily");
-/** A trading-day window in the context's bars (21 → 4 weekly / 1 monthly). */
-const bw = (ctx: FeatureContext, days: number): number => barsFor(days, barOf(ctx));
+/** A trading-day window in the context's bars (21 → 4 weekly / 1 monthly / 147 hourly). */
+const bw = (ctx: FeatureContext, days: number): number =>
+  ctx.bar === "hourly" ? Math.max(1, Math.round(days * HOURLY_BARS_PER_SESSION)) : barsFor(days, barOf(ctx));
+/** Bars per year of the context, for annualising (hourly: 252 sessions × 7). */
+const barsPerYear = (ctx: FeatureContext): number =>
+  ctx.bar === "hourly" ? BARS_PER_YEAR.daily * HOURLY_BARS_PER_SESSION : BARS_PER_YEAR[barOf(ctx)];
 
 // ── User-added features: parsed fundamentals of the evaluated company ──
 // One persisted list for every host page (ROC, MA Crossover, Oscillators…):
@@ -529,7 +541,7 @@ const FEATURES: FeatureDef[] = [
     category: "price-action",
     format: "pct",
     decimals: 1,
-    compute: (ctx, i) => rollingVolAnnualized(ctx.prices, i, Math.max(2, bw(ctx, 21)), BARS_PER_YEAR[barOf(ctx)]),
+    compute: (ctx, i) => rollingVolAnnualized(ctx.prices, i, Math.max(2, bw(ctx, 21)), barsPerYear(ctx)),
   },
   {
     id: "rv_63",
@@ -538,7 +550,7 @@ const FEATURES: FeatureDef[] = [
     category: "price-action",
     format: "pct",
     decimals: 1,
-    compute: (ctx, i) => rollingVolAnnualized(ctx.prices, i, Math.max(2, bw(ctx, 63)), BARS_PER_YEAR[barOf(ctx)]),
+    compute: (ctx, i) => rollingVolAnnualized(ctx.prices, i, Math.max(2, bw(ctx, 63)), barsPerYear(ctx)),
   },
   {
     id: "dist_50d",
@@ -2512,8 +2524,22 @@ const MACRO_SERIES = [
 
 function alignSeriesToDates(
   pts: { time: string; value: number }[],
-  dates: string[]
+  dates: string[],
+  /** Hourly bars: a value dated D (a daily close / print) applies from the NEXT session on, so an
+   *  intraday signal never reads that day's end-of-day value (no lookahead). */
+  hourly = false
 ): (number | null)[] {
+  if (hourly) {
+    const sorted = pts.filter((p) => Number.isFinite(p.value)).map((p) => ({ d: String(p.time).slice(0, 10), v: p.value })).sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : 0));
+    const res: (number | null)[] = new Array(dates.length).fill(null);
+    let j = 0, last: number | null = null;
+    for (let k = 0; k < dates.length; k++) {
+      const day = String(dates[k]).slice(0, 10);
+      while (j < sorted.length && sorted[j].d < day) last = sorted[j++].v;
+      res[k] = last;
+    }
+    return res;
+  }
   const map = new Map<string, number>();
   for (const pt of pts) {
     if (Number.isFinite(pt.value)) map.set(pt.time, pt.value);
@@ -2521,8 +2547,7 @@ function alignSeriesToDates(
   const out: (number | null)[] = new Array(dates.length).fill(null);
   let carry: number | null = null;
   for (let k = 0; k < dates.length; k++) {
-    // Hourly axes ("YYYY-MM-DD HH:MM", lib/hourlyBars) carry the day's value.
-    const v = map.get(dates[k]) ?? (dates[k] && dates[k].length > 10 ? map.get(dates[k].slice(0, 10)) : undefined);
+    const v = map.get(dates[k]);
     if (v !== undefined) carry = v;
     out[k] = carry;
   }
@@ -2673,6 +2698,8 @@ export function EvaluatorPanelLoader({
       try {
         setStatus("Loading fundamentals…");
         const fundamentals: Record<string, (number | null)[]> = {};
+        const evalBar: EvalBar = priceContext.bar ?? inferBarMode(priceContext.dates);
+        const hourlyAxis = evalBar === "hourly";
 
         // For pair mode, use legA as the fundamental source ticker
         const fundTicker =
@@ -2687,7 +2714,7 @@ export function EvaluatorPanelLoader({
               const pts = series.dates
                 .map((time, idx) => ({ time, value: series.values[idx] }))
                 .filter((p): p is { time: string; value: number } => p.value != null);
-              return [metric, alignSeriesToDates(pts, priceContext.dates)] as const;
+              return [metric, alignSeriesToDates(pts, priceContext.dates, hourlyAxis)] as const;
             } catch {
               return [
                 metric,
@@ -2714,7 +2741,7 @@ export function EvaluatorPanelLoader({
                   .map((time, idx) => ({ time, value: entry.values[idx] }))
                   .filter((p): p is { time: string; value: number } => p.value != null)
               : [];
-            macro[key] = alignSeriesToDates(pts, priceContext.dates);
+            macro[key] = alignSeriesToDates(pts, priceContext.dates, hourlyAxis);
           }
         } catch {
           for (const key of MACRO_SERIES) {
@@ -2733,7 +2760,7 @@ export function EvaluatorPanelLoader({
           fundamentals,
           macro,
           fundTicker,
-          bar: priceContext.bar ?? inferBarMode(priceContext.dates),
+          bar: evalBar,
         });
       } catch (err: unknown) {
         if (!cancelled) {
@@ -2796,3 +2823,5 @@ export {
   EvaluatorPanelResult as E,
   EvaluatorPanelLoader as H,
 };
+/** For scripts/test-hourly-hit-conditions.ts: the built-in features and the series alignment. */
+export { FEATURES as HIT_CONDITION_FEATURES, alignSeriesToDates };
