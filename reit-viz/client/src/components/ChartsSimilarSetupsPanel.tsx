@@ -24,6 +24,30 @@ const CSS_COLS = {
   fwd1M: CSS_FWD("1M"), fwd3M: CSS_FWD("3M"), fwd6M: CSS_FWD("6M"), fwd1Y: CSS_FWD("1Y"),
 };
 import { wilderRSI } from "@/lib/rsi";
+import { barKey, isPeriodComplete } from "@shared/barMode";
+
+/** Bar size of the matching: the chart's weekly / monthly bars (completed periods), else daily.
+ *  Day windows become bars of that size (50 / 200-day MA → 10 / 40 weeks or 3 / 10 months, 20 /
+ *  63-day return → 4 / 13 weeks or 1 / 3 months, 30-day vol → 6 weeks / 3 months), forward
+ *  1M / 3M / 6M / 1Y = 4 / 13 / 26 / 52 weeks or 1 / 3 / 6 / 12 months. */
+type SimBars = "daily" | "weekly" | "monthly";
+const SIM_PARAMS: Record<SimBars, { sma50: number; sma200: number; ret20: number; ret63: number; vol30: number; perYear: number; fwd: [number, number, number, number]; min: number; perDay: number; unit: string }> = {
+  daily: { sma50: 50, sma200: 200, ret20: 20, ret63: 63, vol30: 30, perYear: 252, fwd: [21, 63, 126, 252], min: 252, perDay: 1, unit: "days" },
+  weekly: { sma50: 10, sma200: 40, ret20: 4, ret63: 13, vol30: 6, perYear: 52, fwd: [4, 13, 26, 52], min: 104, perDay: 1 / 5, unit: "weeks" },
+  monthly: { sma50: 3, sma200: 10, ret20: 1, ret63: 3, vol30: 3, perYear: 12, fwd: [1, 3, 6, 12], min: 48, perDay: 1 / 21, unit: "months" },
+};
+/** Each COMPLETED week's / month's last bar. */
+function periodBars<T extends { time: string }>(bars: T[], mode: "weekly" | "monthly"): T[] {
+  const out: T[] = [];
+  let key = Number.NaN;
+  for (const b of bars) {
+    const k = barKey(String(b.time).slice(0, 10), mode);
+    if (out.length && k === key) out[out.length - 1] = b;
+    else { out.push(b); key = k; }
+  }
+  if (out.length && !isPeriodComplete(String(out[out.length - 1].time).slice(0, 10), mode)) out.pop();
+  return out;
+}
 
 // ── Signal keys + labels (bundle M2 / PT) ───────────────────────────────────
 type SignalKey = "smaDist50" | "smaDist200" | "ret20" | "ret63" | "vol30" | "rsi14";
@@ -71,7 +95,7 @@ function trailingReturn(values: number[], period: number): number[] {
 }
 
 /** Annualized realized volatility from log returns over `window` (bundle wqe). */
-function realizedVolatility(values: number[], window: number): number[] {
+function realizedVolatility(values: number[], window: number, perYear = 252): number[] {
   const out = new Array(values.length).fill(NaN);
   const logReturns = new Array(values.length).fill(NaN);
   for (let i = 1; i < values.length; i++) {
@@ -94,7 +118,7 @@ function realizedVolatility(values: number[], window: number): number[] {
     for (let j = i - window + 1; j <= i; j++) {
       variance += (logReturns[j] - sum) ** 2;
     }
-    out[i] = Math.sqrt((variance / count) * 252);
+    out[i] = Math.sqrt((variance / count) * perYear);
   }
   return out;
 }
@@ -301,13 +325,106 @@ interface SimilarSetupsResult {
   h1Y: ForwardStats | null;
 }
 
+/** The panel's matching (pure): today's z-scored features vs every past bar, nearest `topN`, and
+ *  their forward 1M / 3M / 6M / 1Y on the chosen bar size. */
+export function computeSimilarSetups(o: { ticker: string; ohlc: Array<{ time: string; close: number }>; topN: number; excludeLast: number; enabledSignals: Set<SignalKey>; simBars: SimBars }): SimilarSetupsResult | null {
+  const { ticker, ohlc, topN, excludeLast, enabledSignals, simBars } = o;
+    const SP = SIM_PARAMS[simBars];
+    const series = simBars === "daily" ? ohlc : periodBars(ohlc, simBars);
+    if (!ticker || series.length < SP.min) return null;
+    const closes = series.map((bar) => bar.close);
+    const sma50 = simpleMovingAverage(closes, SP.sma50);
+    const sma200 = simpleMovingAverage(closes, SP.sma200);
+    const smaDist50 = closes.map((c, i) =>
+      Number.isFinite(sma50[i]) && sma50[i] > 0 ? c / sma50[i] - 1 : NaN
+    );
+    const smaDist200 = closes.map((c, i) =>
+      Number.isFinite(sma200[i]) && sma200[i] > 0 ? c / sma200[i] - 1 : NaN
+    );
+    const ret20 = trailingReturn(closes, SP.ret20);
+    const ret63 = trailingReturn(closes, SP.ret63);
+    const vol30 = realizedVolatility(closes, SP.vol30, SP.perYear);
+    const rsi14 = computeRsi(closes, 14);
+
+    const rawFeatures: Record<SignalKey, number[]> = {
+      smaDist50,
+      smaDist200,
+      ret20,
+      ret63,
+      vol30,
+      rsi14,
+    };
+
+    const zFeatures: Record<string, number[]> = {};
+    for (const key of SIGNAL_KEYS) {
+      const { z } = zScore(rawFeatures[key]);
+      zFeatures[key] = z;
+    }
+
+    const lastIdx = closes.length - 1;
+    const enabledList = SIGNAL_KEYS.filter((key) => enabledSignals.has(key));
+    if (enabledList.length === 0) return null;
+
+    const todayZ = enabledList.map((key) => zFeatures[key][lastIdx]);
+    if (todayZ.some((v) => !Number.isFinite(v))) return null;
+
+    const lastCandidate = Math.max(0, lastIdx - Math.round(excludeLast * SP.perDay));
+    const candidates: MatchedSetup[] = [];
+    for (let i = 0; i <= lastCandidate; i++) {
+      const vec = enabledList.map((key) => zFeatures[key][i]);
+      if (vec.some((v) => !Number.isFinite(v))) continue;
+      let sumSq = 0;
+      for (let k = 0; k < vec.length; k++) {
+        const diff = vec[k] - todayZ[k];
+        sumSq += diff * diff;
+      }
+      const distance = Math.sqrt(sumSq);
+      const base = closes[i];
+      if (!(base > 0)) continue;
+      const forwardReturn = (offset: number) => {
+        const idx = i + offset;
+        return idx >= closes.length || !(closes[idx] > 0)
+          ? NaN
+          : (closes[idx] / base - 1) * 100;
+      };
+      candidates.push({
+        date: series[i].time,
+        distance,
+        zVec: vec,
+        fwd1M: forwardReturn(SP.fwd[0]),
+        fwd3M: forwardReturn(SP.fwd[1]),
+        fwd6M: forwardReturn(SP.fwd[2]),
+        fwd1Y: forwardReturn(SP.fwd[3]),
+      });
+    }
+    if (candidates.length === 0) return null;
+
+    candidates.sort((a, b) => a.distance - b.distance);
+    const matches = candidates.slice(0, topN);
+    const universe1M = candidates.map((c) => c.fwd1M);
+    const universe3M = candidates.map((c) => c.fwd3M);
+    const universe6M = candidates.map((c) => c.fwd6M);
+    const universe1Y = candidates.map((c) => c.fwd1Y);
+
+    return {
+      enabledList,
+      todayZ,
+      matches,
+      total: candidates.length,
+      h1M: forwardStats(matches.map((c) => c.fwd1M), universe1M),
+      h3M: forwardStats(matches.map((c) => c.fwd3M), universe3M),
+      h6M: forwardStats(matches.map((c) => c.fwd6M), universe6M),
+      h1Y: forwardStats(matches.map((c) => c.fwd1Y), universe1Y),
+    };
+}
+
 export interface ChartsSimilarSetupsPanelProps {
   ticker: string;
   ohlcData?: OhlcBar[] | OhlcPoint[];
   maximized?: boolean;
   onMaximizeChange?: (maximized: boolean) => void;
-  /** The chart's bar frequency: the matching always runs on DAILY bars, and the header says so
-   *  on a weekly / monthly / hourly chart. */
+  /** The chart's bar frequency: weekly / monthly charts match on their own (completed) bars;
+   *  daily and hourly charts match on daily bars (an hourly chart says so in the header). */
   chartFrequency?: string;
 }
 
@@ -356,93 +473,8 @@ export function ChartsSimilarSetupsPanel({
     };
   }, [ticker, ohlcData]);
 
-  const result = useMemo<SimilarSetupsResult | null>(() => {
-    if (!ticker || ohlc.length < 252) return null;
-    const closes = ohlc.map((bar) => bar.close);
-    const sma50 = simpleMovingAverage(closes, 50);
-    const sma200 = simpleMovingAverage(closes, 200);
-    const smaDist50 = closes.map((c, i) =>
-      Number.isFinite(sma50[i]) && sma50[i] > 0 ? c / sma50[i] - 1 : NaN
-    );
-    const smaDist200 = closes.map((c, i) =>
-      Number.isFinite(sma200[i]) && sma200[i] > 0 ? c / sma200[i] - 1 : NaN
-    );
-    const ret20 = trailingReturn(closes, 20);
-    const ret63 = trailingReturn(closes, 63);
-    const vol30 = realizedVolatility(closes, 30);
-    const rsi14 = computeRsi(closes, 14);
-
-    const rawFeatures: Record<SignalKey, number[]> = {
-      smaDist50,
-      smaDist200,
-      ret20,
-      ret63,
-      vol30,
-      rsi14,
-    };
-
-    const zFeatures: Record<string, number[]> = {};
-    for (const key of SIGNAL_KEYS) {
-      const { z } = zScore(rawFeatures[key]);
-      zFeatures[key] = z;
-    }
-
-    const lastIdx = closes.length - 1;
-    const enabledList = SIGNAL_KEYS.filter((key) => enabledSignals.has(key));
-    if (enabledList.length === 0) return null;
-
-    const todayZ = enabledList.map((key) => zFeatures[key][lastIdx]);
-    if (todayZ.some((v) => !Number.isFinite(v))) return null;
-
-    const lastCandidate = Math.max(0, lastIdx - excludeLast);
-    const candidates: MatchedSetup[] = [];
-    for (let i = 0; i <= lastCandidate; i++) {
-      const vec = enabledList.map((key) => zFeatures[key][i]);
-      if (vec.some((v) => !Number.isFinite(v))) continue;
-      let sumSq = 0;
-      for (let k = 0; k < vec.length; k++) {
-        const diff = vec[k] - todayZ[k];
-        sumSq += diff * diff;
-      }
-      const distance = Math.sqrt(sumSq);
-      const base = closes[i];
-      if (!(base > 0)) continue;
-      const forwardReturn = (offset: number) => {
-        const idx = i + offset;
-        return idx >= closes.length || !(closes[idx] > 0)
-          ? NaN
-          : (closes[idx] / base - 1) * 100;
-      };
-      candidates.push({
-        date: ohlc[i].time,
-        distance,
-        zVec: vec,
-        fwd1M: forwardReturn(21),
-        fwd3M: forwardReturn(63),
-        fwd6M: forwardReturn(126),
-        fwd1Y: forwardReturn(252),
-      });
-    }
-    if (candidates.length === 0) return null;
-
-    candidates.sort((a, b) => a.distance - b.distance);
-    const matches = candidates.slice(0, topN);
-    const universe1M = candidates.map((c) => c.fwd1M);
-    const universe3M = candidates.map((c) => c.fwd3M);
-    const universe6M = candidates.map((c) => c.fwd6M);
-    const universe1Y = candidates.map((c) => c.fwd1Y);
-
-    return {
-      enabledList,
-      todayZ,
-      matches,
-      total: candidates.length,
-      h1M: forwardStats(matches.map((c) => c.fwd1M), universe1M),
-      h3M: forwardStats(matches.map((c) => c.fwd3M), universe3M),
-      h6M: forwardStats(matches.map((c) => c.fwd6M), universe6M),
-      h1Y: forwardStats(matches.map((c) => c.fwd1Y), universe1Y),
-    };
-  }, [ticker, ohlc, topN, excludeLast, enabledSignals]);
+  const simBars: SimBars = chartFrequency === "weekly" || chartFrequency === "monthly" ? chartFrequency : "daily";
+  const result = useMemo<SimilarSetupsResult | null>(() => computeSimilarSetups({ ticker, ohlc, topN, excludeLast, enabledSignals, simBars }), [ticker, ohlc, topN, excludeLast, enabledSignals, simBars]);
 
   // Click-to-sort for the matched-dates table ("" = keep nearest-distance order).
   const sort = useTableSort<MatchedSetup>("", "desc", "desc", "charts-similar-setups");
@@ -503,7 +535,9 @@ export function ChartsSimilarSetupsPanel({
         >
           <Sparkles className="w-3 h-3" />
           Similar Setups · {ticker}
-          {chartFrequency !== "daily" && <span className="normal-case text-muted-foreground" data-testid="similar-setups-daily-note">(daily bars)</span>}
+          {chartFrequency !== "daily" && <span className="normal-case text-muted-foreground" data-testid="similar-setups-daily-note"
+            title={simBars === "daily" ? "Matching runs on daily bars on an hourly chart." : `Matching on completed ${simBars} bars: the six features with their windows in ${SIM_PARAMS[simBars].unit}, forward 1M / 3M / 6M / 1Y counted in ${SIM_PARAMS[simBars].unit}.`}>
+            ({simBars === "daily" ? "daily" : simBars} bars)</span>}
           {collapsed ? (
             <ChevronDown className="w-3 h-3" />
           ) : (
