@@ -348,7 +348,10 @@ monotonically D → W/D → M/D).
 | Low: Range optimizer "Monthly (completed months)" feature timeframe | 4b31fd2a | done |
 | Low: Ranking › Validate weekly rebalance, 1W / 2W horizons | 67eee803 | done |
 | Low: Disloc weekly base for breakdown / spread-z / recoupling (+ alert) | b6271654 | done |
-| Low: Pair Screener / cointegration weekly, Scanner weekly, Setups Screener / Similar Setups weekly; hourly pilot | — | open |
+| Low batch above | 59ef7994 | pushed + prod-verified 7/7 (Disloc weekly headers fixed in 6694c88b) |
+| Low: Pair Screener (cointegration) weekly (+ alert) | 76152a1d | done · test-coint-weekly.ts; half-lives reported in days |
+| Low: Scanner singles weekly (+ alert; pairs / replay stay daily) | 6f05a977 | done · test-scanner-weekly.ts; daily byte-identical (m5b) |
+| Low: Setups Screener / Similar Setups weekly; hourly pilot | — | open |
 
 | Part B V1 growth-adjusted metrics: "PEG (P/FFO, NTM)", "PEG (P/AFFO, NTM)", "FFO yield + growth (NTM)", "AFFO yield + growth (NTM)" (shared/growthAdjusted) | see git log | done · test-growth-adjusted.ts; checked on prod data (O PEG 3.6 / 11.3%, PLD 3.7, VICI 9.1, EQIX FY0-basis guard) |
 
