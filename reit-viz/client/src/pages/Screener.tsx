@@ -115,7 +115,7 @@ import { ColHead } from "@/components/ColHead";
 import type { Hint } from "@/lib/hints/types";
 import { PS, PSH } from "@/lib/columns/pairStats";
 
-import { conditionNeedsWorkbook, isPriceField, DEFAULT_METRIC, INDICATOR_TYPES, ENGINE_MA_TYPES, INDICATOR_DEFAULTS, SOURCE_TYPES, OPERATORS, OPERATOR_LABELS, LOOKBACK_OPTIONS, LOOKBACK_PRESETS, CONDITION_UNITS_VERSION, isUnitsV2RescaledMetric, LEVEL_INDICATORS, SCALE_LINEAR_INDICATORS, leftRescaledInV2, migrateConditionUnits, newCondition, SCREENER_TEMPLATES, applyIndicator, screenerIndicatorHandoff, screenerChartConfig, resolveSourceSeries, percentileRank, compareOp, getLookbackRange, cutDatesAsOf, evaluateCondition, conditionLabel, fmtValue, INDICATOR_GROUPS, type IndicatorType, type SourceType, type Operator, type RightType, type IndicatorConfig, type LookbackMode, type ScreenerCondition, type RvVerdict, type ScreenerResult, type ScreenerTemplate, screenTicker } from "@/lib/stockScreenerEngine";
+import { CONDITION_FREQS, condFreqOf, conditionNeedsWorkbook, isPriceField, DEFAULT_METRIC, INDICATOR_TYPES, ENGINE_MA_TYPES, INDICATOR_DEFAULTS, SOURCE_TYPES, OPERATORS, OPERATOR_LABELS, LOOKBACK_OPTIONS, LOOKBACK_PRESETS, CONDITION_UNITS_VERSION, isUnitsV2RescaledMetric, LEVEL_INDICATORS, SCALE_LINEAR_INDICATORS, leftRescaledInV2, migrateConditionUnits, newCondition, SCREENER_TEMPLATES, applyIndicator, screenerIndicatorHandoff, screenerChartConfig, resolveSourceSeries, percentileRank, compareOp, getLookbackRange, cutDatesAsOf, evaluateCondition, conditionLabel, fmtValue, INDICATOR_GROUPS, type IndicatorType, type SourceType, type Operator, type RightType, type IndicatorConfig, type LookbackMode, type ScreenerCondition, type RvVerdict, type ScreenerResult, type ScreenerTemplate, screenTicker } from "@/lib/stockScreenerEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useClassTaxonomy, visibleClassKey } from "@/lib/classLevels";
 import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
@@ -580,6 +580,16 @@ function ConditionRow({
           onChange={(v) => patch({ derivedType: v })}
         />
       )}
+
+      {/* Bars: daily, or completed weekly / monthly bars (indicator periods count those bars) */}
+      <div className="flex rounded overflow-hidden border border-border/60 h-7" data-testid="cond-freq"
+        title="Bars this condition runs on: D = daily; W / M = completed weeks / months (the forming one is left out until it closes). The indicator period counts these bars (SMA 40 on W = 40-week MA); lookbacks stay in trading days.">
+        {CONDITION_FREQS.map((f) => (
+          <button key={f.value} type="button" onClick={() => patch({ freq: f.value === "daily" ? undefined : f.value })}
+            className={`px-1.5 text-[10px] font-mono ${condFreqOf(c) === f.value ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted/40"}`}
+            data-testid={`cond-freq-${f.value}`}>{f.label}</button>
+        ))}
+      </div>
 
       {/* Indicator on top of source series */}
       <IndicatorPicker

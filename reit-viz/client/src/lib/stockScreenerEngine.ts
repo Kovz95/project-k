@@ -25,6 +25,26 @@ import {
 } from "@/lib/pairMath";
 import { MA_TYPES, computeMaByType, type MaType } from "@/lib/maEngine";
 import type { HandoffIndicator, HandoffSeries } from "@/lib/chartIndicatorHandoff";
+import { resampleSeries, isPeriodComplete, barKey, barsFor, type BarMode } from "@shared/barMode";
+
+/** A condition's bar size: daily (default) or COMPLETED weekly / monthly bars. */
+export type ConditionFreq = BarMode;
+export const CONDITION_FREQS: { value: ConditionFreq; label: string }[] = [
+  { value: "daily", label: "D" }, { value: "weekly", label: "W" }, { value: "monthly", label: "M" },
+];
+export const condFreqOf = (c: { freq?: string }): ConditionFreq => (c.freq === "weekly" || c.freq === "monthly" ? c.freq : "daily");
+
+/** A daily series on completed weekly / monthly bars: the last value of each Mon–Sun week /
+ *  calendar month, stamped on its last date; the still-forming period is dropped until it closes
+ *  (so a weekly "close > 40-week MA" can't pass on Tuesday and fail by Friday). */
+export function seriesOnBars(series: DataPoint[], freq: ConditionFreq): DataPoint[] {
+  if (freq === "daily" || series.length === 0) return series;
+  const r = resampleSeries(series.map((d) => String(d.time).slice(0, 10)), series.map((d) => d.value), freq);
+  const out: DataPoint[] = [];
+  for (let i = 0; i < r.dates.length; i++) { const v = r.values[i]; if (v != null && Number.isFinite(v)) out.push({ time: r.dates[i], value: v }); }
+  if (out.length && !isPeriodComplete(String(out[out.length - 1].time), freq)) out.pop();
+  return out;
+}
 
 // Picker metric lists live in lib/metricUniverse (shared by every page).
 export const DEFAULT_METRIC = "P/FFO FY2";
@@ -130,6 +150,9 @@ export interface ScreenerCondition {
   // Display-units version the thresholds were entered in (see
   // migrateConditionUnits). Absent = saved before units v2.
   unitsV?: number;
+  /** Bars this condition runs on (absent = daily): weekly / monthly use completed periods, the
+   *  indicator period counts those bars (SMA 40 = a 40-week MA) and day lookbacks convert. */
+  freq?: ConditionFreq;
 }
 
 // ─────────────────────────────────────────────
@@ -351,7 +374,12 @@ export function applyIndicator(series: DataPoint[], ind?: IndicatorConfig): Data
 // series (+ its indicator) as the main pane, every other condition's left
 // metric as its own pane — exactly the series the screen tested.
 // ─────────────────────────────────────────────
-export function screenerIndicatorHandoff(ind?: IndicatorConfig): HandoffIndicator[] {
+export function screenerIndicatorHandoff(ind?: IndicatorConfig, freq: ConditionFreq = "daily"): HandoffIndicator[] {
+  const out = screenerIndicatorHandoffDaily(ind);
+  // A weekly / monthly condition's indicator computes on those bars on Charts too.
+  return freq === "daily" ? out : out.map((d) => ({ ...d, freq }));
+}
+function screenerIndicatorHandoffDaily(ind?: IndicatorConfig): HandoffIndicator[] {
   if (!ind) return [];
   const p = ind.period;
   if ((ENGINE_MA_TYPES as string[]).includes(ind.type)) return [{ kind: "ma", maType: ind.type.toLowerCase(), period: p }];
@@ -376,7 +404,7 @@ export function screenerChartConfig(conds: ScreenerCondition[]): { series?: Hand
   return {
     series: asSeries(main.leftMetric),
     extraSeries: extras.map((metric) => ({ kind: "metric" as const, metric })),
-    indicators: screenerIndicatorHandoff(main.leftIndicator),
+    indicators: screenerIndicatorHandoff(main.leftIndicator, condFreqOf(main)),
   };
 }
 
@@ -527,12 +555,19 @@ export function getLookbackRange(
 // ─────────────────────────────────────────────
 export async function evaluateCondition(
   symbol: string,
-  cond: ScreenerCondition,
+  condIn: ScreenerCondition,
   asOf?: string,
 ): Promise<{ leftVal: number | null; pass: boolean; matchDate: string | null }> {
+  const freq = condFreqOf(condIn);
+  // Day lookbacks (percentile window, "any in 3M") in this condition's bars.
+  const cond: ScreenerCondition = freq === "daily" ? condIn : {
+    ...condIn,
+    ...(condIn.lookbackDays != null ? { lookbackDays: barsFor(condIn.lookbackDays, freq) } : {}),
+    ...(condIn.lookbackPresetDays != null ? { lookbackPresetDays: condIn.lookbackPresetDays >= 99999 ? condIn.lookbackPresetDays : barsFor(condIn.lookbackPresetDays, freq) } : {}),
+  };
   // Resolve source series (single metric, correlation, or derived pair);
-  // as-of replay cuts it after that day.
-  const leftRaw = cutSeriesAsOf(await resolveSourceSeries(symbol, cond), asOf);
+  // as-of replay cuts it after that day; weekly / monthly conditions resample to completed bars.
+  const leftRaw = seriesOnBars(cutSeriesAsOf(await resolveSourceSeries(symbol, cond), asOf), freq);
   if (leftRaw.length === 0) return { leftVal: null, pass: false, matchDate: null };
 
   // Apply indicator on top of the source series
@@ -558,7 +593,7 @@ export async function evaluateCondition(
   let rightFresh = true;
   if (cond.rightType === "metric") {
     const rightMetric = cond.rightMetric ?? DEFAULT_METRIC;
-    const rightRaw = cutSeriesAsOf((await getMetricSeries(symbol, rightMetric, { slim: true })) as DataPoint[], asOf);
+    const rightRaw = seriesOnBars(cutSeriesAsOf((await getMetricSeries(symbol, rightMetric, { slim: true })) as DataPoint[], asOf), freq);
     if (rightRaw.length === 0) return { leftVal: latestLeft, pass: false, matchDate: null };
     rightSeries = applyIndicator(rightRaw as DataPoint[], cond.rightIndicator);
     if (rightSeries.length === 0) return { leftVal: latestLeft, pass: false, matchDate: null };
@@ -601,13 +636,15 @@ export async function evaluateCondition(
 
   const { startIdx, endIdx } = range;
 
-  // Build a date→index map for right series alignment
+  // Build a date→index map for right series alignment (weekly / monthly: by period, since each
+  // side is stamped on its own last date in the period)
+  const alignKey = (t: string) => (freq === "daily" ? t : String(barKey(t.slice(0, 10), freq)));
   let rightMap: Map<string, number> | null = null;
   if (rightSeries) {
     rightMap = new Map();
     rightSeries.forEach((p, i) => {
       const d = typeof p.time === "string" ? p.time : String(p.time);
-      rightMap!.set(d, i);
+      rightMap!.set(alignKey(d), i);
     });
   }
 
@@ -637,7 +674,7 @@ export async function evaluateCondition(
       rightVal = cond.rightValue ?? 0;
       prevRightVal = rightVal;
     } else if (cond.rightType === "metric" && rightSeries && rightMap) {
-      const rIdx = rightMap.get(leftDate);
+      const rIdx = rightMap.get(alignKey(leftDate));
       if (rIdx === undefined) continue; // no matching date
       rightVal = rightSeries[rIdx].value;
       prevRightVal = rIdx > 0 ? rightSeries[rIdx - 1].value : rightVal;
@@ -700,7 +737,8 @@ export function conditionLabel(cond: ScreenerCondition): string {
     lbStr = ` (any ${s} – ${e})`;
   }
 
-  return `${leftStr} ${opStr} ${rightStr}${lbStr}`;
+  const fq = condFreqOf(cond);
+  return `${fq === "daily" ? "" : fq === "weekly" ? "[W] " : "[M] "}${leftStr} ${opStr} ${rightStr}${lbStr}`;
 }
 
 // ─────────────────────────────────────────────
