@@ -82,9 +82,14 @@ func parseTimeframe(s string) timeframe {
 	}
 }
 
+// conditionLine is one bullet: the condition and its rendered live values.
+type conditionLine struct {
+	text, values string
+}
+
 type conditionGroup struct {
 	tf    timeframe
-	items []string
+	items []conditionLine
 }
 
 // groupByTimeframe buckets conditions by the highest timeframe each one reads.
@@ -92,11 +97,11 @@ type conditionGroup struct {
 // timeframe; a `_<tf>` operand above that moves it up, so the D1 trend leg
 // `Close[-1] > ema(20)_weekly[-1]` on a daily alert lands under Weekly. Groups come
 // back highest timeframe first; tags are stripped from the items.
-func groupByTimeframe(conditions []string, primary timeframe) []conditionGroup {
+func groupByTimeframe(lines []conditionLine, primary timeframe) []conditionGroup {
 	var groups []*conditionGroup
 	byKey := map[string]*conditionGroup{}
-	for _, raw := range conditions {
-		c := strings.TrimSpace(raw)
+	for _, ln := range lines {
+		c := strings.TrimSpace(ln.text)
 		if c == "" {
 			continue
 		}
@@ -115,7 +120,7 @@ func groupByTimeframe(conditions []string, primary timeframe) []conditionGroup {
 			byKey[tf.key] = g
 			groups = append(groups, g)
 		}
-		g.items = append(g.items, c)
+		g.items = append(g.items, conditionLine{text: c, values: ln.values})
 	}
 	sort.SliceStable(groups, func(i, j int) bool { return groups[i].tf.rank > groups[j].tf.rank })
 	out := make([]conditionGroup, len(groups))
@@ -129,19 +134,30 @@ func groupByTimeframe(conditions []string, primary timeframe) []conditionGroup {
 // keeps the flat bullet list. Once conditions span timeframes, each timeframe gets
 // a bold header; for a "Pullback in trend" preset alert (recognised by its name)
 // the headers name the roles: "Trend (Weekly)" and "Pullback (Daily)" (or
-// "Bounce (Daily)" for the short mirror).
-func formatConditions(conditions []string, primaryTF, alertName string) string {
+// "Bounce (Daily)" for the short mirror). values[i], when present, is what
+// conditions[i] evaluated to and is shown after it ("• rsi(14)[-1] < 40 → **38.21**").
+func formatConditions(conditions []string, values []ConditionValues, primaryTF, alertName string) string {
 	primary := parseTimeframe(primaryTF)
-	groups := groupByTimeframe(conditions, primary)
+	lines := make([]conditionLine, len(conditions))
+	for i, c := range conditions {
+		lines[i].text = c
+		if i < len(values) {
+			lines[i].values = values[i].text()
+		}
+	}
+	groups := groupByTimeframe(lines, primary)
 	if len(groups) == 0 {
 		return "—"
 	}
-	bullets := func(items []string) string {
-		lines := make([]string, len(items))
-		for i, c := range items {
-			lines[i] = "• " + c
+	bullets := func(items []conditionLine) string {
+		out := make([]string, len(items))
+		for i, it := range items {
+			out[i] = "• " + it.text
+			if it.values != "" {
+				out[i] += " → " + it.values
+			}
 		}
-		return strings.Join(lines, "\n")
+		return strings.Join(out, "\n")
 	}
 	if len(groups) == 1 && groups[0].tf.key == primary.key {
 		return bullets(groups[0].items)

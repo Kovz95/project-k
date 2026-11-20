@@ -3,8 +3,9 @@
 _Drafted 2026-11-19 on branch `feat/mtf-pullback-alerts` (from `main` 339793a).
 Status: **P1 (alert-once trigger mode), P2 (hourly↔daily alignment), P3 (pullback preset
 UI) and P4 (Discord name, grouping, `multi_timeframe` channel keyword) done 2026-11-19; P5
-verification done the same day (see P5). Not merged: rollout (merge to `main` = deploy) and a
-real test webhook are waiting on the user._
+verification done the same day (see P5). Merged to `main` (0fbfe0e) and deployed 2026-11-19.
+P6 (live values in the embed) built 2026-11-20, not yet merged. A real test webhook send was
+never done._
 
 ## 0. Ask (user's words)
 
@@ -180,7 +181,7 @@ Hourly variant: alert timeframe hourly, `_weekly` → `_daily`.
   (`TestCustomChannelResolver_MultiTimeframe`), handler `TestFanout_PullbackAlert` /
   `TestFanout_MixedTimeframeGroups` (end to end through `dispatchTriggered`), and
   `discord_service` `TestValidateConditionKeywords`.
-- Later: live values in the embed ("RSI 38.2, 2.1% above the 20-week EMA").
+- Live values in the embed: done as P6.
 
 ### P5: Verify and roll out. VERIFIED (rollout pending)
 
@@ -216,6 +217,51 @@ Hourly variant: alert timeframe hourly, `_weekly` → `_daily`.
 - **Left to do:** one real test webhook send (outward-facing, needs the user's pick of channel);
   merge to `main` when the user means to deploy. After deploy: create a `multi_timeframe` custom
   channel on `/discord/custom`, then the pullback alerts.
+
+### P6: Live values in the embed. DONE 2026-11-20 (not merged)
+
+Each condition in a fired alert's embed now shows what it evaluated to on the triggering bar:
+
+```
+**Trend (Weekly)**
+• Close[-1] > ema(20)_weekly[-1] → **75.10** vs **73.19** (+2.6%)
+• ema(10)_weekly[-1] > ema(20)_weekly[-1] → **76.81** vs **73.19** (+4.9%)
+
+**Pullback (Daily)**
+• rsi(14)[-1] < 40 → **38.57**
+```
+
+General for any alert, not only the preset. Natural-language phrasing ("2.1% above the
+20-week EMA") was not attempted because it doesn't generalise to arbitrary expressions.
+
+- `expr.Evaluator.ExplainCondition` (`expr/explain.go`) evaluates a condition like
+  `EvalCondition` and returns each comparison's two resolved sides, flagging literal sides.
+  Compound "(A) and (B)" conditions (catalog `price_cross_above_ma`) report every leaf and don't
+  short-circuit. Display only: firing still goes through `EvalCondition`, and a test asserts the
+  two agree.
+- The checker (`alert/checker.go`) has a `readView` beside `evalView`. Only for a triggered
+  alert, it reads the same conditions on the same view (cross-timeframe data, mixed groups
+  with their group timeframe, ratio series) into `CheckResult.Readings`
+  (`alert.ConditionReading`). Alerts that don't fire pay nothing extra.
+- `discord.AlertInfo.Values` (`discord/values.go`) is parallel to `Conditions`. Rendering:
+  - against a literal: the computed side only;
+  - between two computed sides: both, plus the % gap when both are positive (left out for
+    MACD-style series that cross zero);
+  - a flag that held (`== 1`): nothing;
+  - a condition that didn't hold (OR logic): "(not met)";
+  - a side that couldn't be computed: "n/a".
+  Numbers: whole numbers bare with thousands separators, 2 decimals from 1 up, 4 significant
+  digits below 1.
+- The scheduler's `dispatchTriggered` and `AlertService.EvaluateExchange` build the conditions
+  from the readings when present, tagging a mixed group's conditions with its timeframe. The old
+  extraction remains the fallback. `EvaluateExchange` also gains the mixed-group conditions,
+  which used to show only "Conditions met". Each service has its own `embedConditions` helper,
+  since `discord` doesn't import `alert`/`expr`.
+- Tests: `expr/explain_test.go`, `alert/readings_test.go` (cross-TF, mixed groups, unmet
+  under OR, none when not triggered), `discord/values_test.go`, handler `TestFanout_LiveValues`.
+- Checked against local prices through the real `CheckAlerts` (scratch harness; DB writes
+  swallowed, nothing sent): ADM/VLO/EQR weekly→daily and JPM/UNH daily→hourly render as above,
+  matching the P5 setups.
 
 ## 5. Known edges
 

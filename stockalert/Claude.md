@@ -266,7 +266,10 @@ Routes include: `/` (dashboard), `/alerts` (+ `/add`, `/audit`, `/history`,
   keywords are also accepted by `apps/grpc/discord_service` validation.
 - The embed (`discord/formatter.go`) shows the alert's name when it says more
   than the title, and groups conditions by timeframe once they span more than
-  one (`discord/conditions.go`).
+  one (`discord/conditions.go`). Each condition is followed by its live values on
+  the triggering bar (`→ **38.57**`, `→ **75.10** vs **73.19** (+2.6%)`): the
+  checker fills `CheckResult.Readings` for triggered alerts via
+  `expr.Evaluator.ExplainCondition`, and `discord/values.go` renders them.
 
 ---
 

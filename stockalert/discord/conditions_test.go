@@ -132,7 +132,7 @@ func TestFormatConditions(t *testing.T) {
 		},
 	}
 	for _, tc := range cases {
-		if got := formatConditions(tc.conds, tc.primary, tc.alertName); got != tc.want {
+		if got := formatConditions(tc.conds, nil, tc.primary, tc.alertName); got != tc.want {
 			t.Errorf("%s:\n got: %q\nwant: %q", tc.name, got, tc.want)
 		}
 	}

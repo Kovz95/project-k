@@ -122,6 +122,49 @@ func (e *Evaluator) EvaluateAlertDiagCrossTF(
 	return e.exprEval.EvalConditionListDiag(data, condStrs, combinationLogic, ctx)
 }
 
+// ConditionReading is one of a triggered alert's conditions with what it
+// evaluated to on the bar that fired it, for the Discord embed.
+type ConditionReading struct {
+	// Timeframe is the mixed-timeframe group the condition belongs to, as
+	// stored ("1wk"); "" for a plain alert, whose `_<tf>` operands carry their
+	// own timeframe.
+	Timeframe string
+	Condition string
+	// Met is whether the condition held. A fired alert can still have unmet
+	// conditions under OR logic.
+	Met bool
+	// Values has one entry per comparison in the condition (see
+	// expr.Evaluator.ExplainCondition); empty when it failed to evaluate.
+	Values []expr.ComparisonValues
+}
+
+// ReadConditions evaluates each condition on data for display. groupTF labels
+// the readings (a mixed-timeframe group's timeframe, else ""); tfData resolves
+// `_<tf>` operands as in EvaluateAlertDiagCrossTF. A condition that fails to
+// evaluate, or a nil data series, yields a reading without values.
+func (e *Evaluator) ReadConditions(
+	data *indicator.OHLCV,
+	conditions []string,
+	groupTF, ticker string,
+	tfData map[string]*indicator.OHLCV,
+) []ConditionReading {
+	ctx := map[string]interface{}{"ticker": ticker}
+	if len(tfData) > 0 {
+		ctx[expr.CrossTimeframeDataKey] = tfData
+	}
+	out := make([]ConditionReading, len(conditions))
+	for i, c := range conditions {
+		out[i] = ConditionReading{Timeframe: groupTF, Condition: c}
+		if data == nil || data.Len() == 0 {
+			continue
+		}
+		if met, vals, err := e.exprEval.ExplainCondition(data, c, ctx); err == nil {
+			out[i].Met, out[i].Values = met, vals
+		}
+	}
+	return out
+}
+
 // ExtractConditions parses the conditions JSON column into a flat list of
 // condition strings. The JSON may be:
 //   - A JSON array of strings: ["RSI(14)[-1] < 30", "Close[-1] > 100"]

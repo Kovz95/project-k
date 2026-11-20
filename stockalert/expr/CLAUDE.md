@@ -167,6 +167,15 @@ triggered, err := eval.EvalConditionList(
 )
 ```
 
+**Reading the values a condition resolved to** (display only, for the Discord
+embed's live values; `explain.go`):
+```go
+met, vals, err := eval.ExplainCondition(data, "Close[-1] > ema(20)_weekly[-1]", ctx)
+// vals[0] = {Op: ">", Left: 75.10, Right: 73.19}; literal sides are flagged
+```
+Compound "(A) and (B)" conditions give one entry per leaf and don't short-circuit.
+`met` always agrees with `EvalCondition`.
+
 The `ctx` parameter is a `map[string]interface{}` that carries runtime context. Currently only `ctx["ticker"]` is forwarded to indicators (used by a small number of indicators that need the ticker symbol).
 
 **What happens inside `EvalCondition`:**

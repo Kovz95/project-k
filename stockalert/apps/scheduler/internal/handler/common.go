@@ -304,6 +304,30 @@ func (c *Common) Execute(ctx context.Context, exchange, timeframe string, status
 	return priceStats, alertStats, nil
 }
 
+// embedConditions turns the checker's readings into the embed's conditions and
+// live values. A mixed-timeframe group's conditions are tagged with the group's
+// timeframe (discord.TagTimeframe), as the embed grouping and the
+// multi_timeframe custom channel expect. (alert_service's EvaluateExchange has
+// the same helper.)
+func embedConditions(readings []alert.ConditionReading) ([]string, []discord.ConditionValues) {
+	conds := make([]string, len(readings))
+	values := make([]discord.ConditionValues, len(readings))
+	for i, r := range readings {
+		conds[i] = r.Condition
+		if r.Timeframe != "" {
+			conds[i] = discord.TagTimeframe(r.Timeframe, r.Condition)
+		}
+		values[i].Met = r.Met
+		for _, v := range r.Values {
+			values[i].Readings = append(values[i].Readings, discord.Reading{
+				Op: v.Op, Left: v.Left, Right: v.Right,
+				LeftLiteral: v.LeftLiteral, RightLiteral: v.RightLiteral,
+			})
+		}
+	}
+	return conds, values
+}
+
 // dispatchTriggered builds a Discord embed for a triggered alert and fans it out to
 // every unique destination: the economy-routed webhook, portfolio webhooks, and custom
 // channel webhooks. Dedup is local to this call via a seen map.
@@ -318,8 +342,12 @@ func (c *Common) dispatchTriggered(ctx context.Context, a db.Alert, result alert
 		a.IsRatio.Bool && a.IsRatio.Valid,
 	)
 	conditions := []string{}
+	var values []discord.ConditionValues
 	if result.Triggered {
-		if parsed, err := alert.ExtractConditions(a.Conditions); err == nil && len(parsed) > 0 {
+		if len(result.Readings) > 0 {
+			// What the checker evaluated, with the values on the triggering bar.
+			conditions, values = embedConditions(result.Readings)
+		} else if parsed, err := alert.ExtractConditions(a.Conditions); err == nil && len(parsed) > 0 {
 			conditions = parsed
 		} else if alert.HasMixedTimeframeGroups(a.MixedTimeframeParams) {
 			if params, perr := alert.ParseMixedTimeframeParams(a.MixedTimeframeParams); perr == nil && params != nil {
@@ -350,6 +378,7 @@ func (c *Common) dispatchTriggered(ctx context.Context, a db.Alert, result alert
 		Economy:    c.Router.GetEconomy(ticker),
 		ISIN:       c.Router.GetISIN(ticker),
 		Conditions: conditions,
+		Values:     values,
 	})
 
 	// Fan-out with per-call URL dedup.

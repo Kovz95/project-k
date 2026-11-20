@@ -543,3 +543,70 @@ func TestFanout_MixedTimeframeGroups(t *testing.T) {
 		t.Errorf("description:\n got: %q\nwant: %q", got, want)
 	}
 }
+
+// TestFanout_LiveValues: the checker's readings put each condition's values on
+// the triggering bar into the embed, and a mixed-timeframe group's readings are
+// tagged so they group (and match multi_timeframe channels) as before.
+func TestFanout_LiveValues(t *testing.T) {
+	const (
+		economyURL = "https://discord.com/webhooks/W1"
+		mtfURL     = "https://discord.com/webhooks/MTF"
+	)
+	ev := alert.NewEvaluator(indicator.NewDefaultRegistry())
+	bars := func(dates []string, closes []float64) *indicator.OHLCV {
+		return &indicator.OHLCV{Open: closes, High: closes, Low: closes, Close: closes,
+			Volume: make([]float64, len(closes)), Dates: dates}
+	}
+	daily := bars([]string{"2024-01-11 00:00:00", "2024-01-12 00:00:00"}, []float64{190, 185})
+	weekly := bars([]string{"2024-01-05 00:00:00", "2024-01-12 00:00:00"}, []float64{150, 160})
+	tfData := map[string]*indicator.OHLCV{"daily": daily, "weekly": weekly}
+
+	t.Run("cross-timeframe alert", func(t *testing.T) {
+		accum := &recordingAccum{}
+		cq := &fakeCustomQueriesFanout{payload: map[string]interface{}{
+			"mtf": map[string]interface{}{"webhook_url": mtfURL, "condition": "multi_timeframe", "enabled": true},
+		}}
+		c := buildFanoutCommon(economyURL, &fakePortfolioQueriesFanout{}, cq, emptyDoc(), accum)
+		conds := []string{"Close[-1] > Close_weekly[-1]", "Close[-1] < 200"}
+		a := makeAlert("AAPL", "")
+		a.Name = "AAPL - Pullback in uptrend · Weekly→Daily"
+		a.Action = pgtype.Text{}
+		a.Conditions, _ = json.Marshal(conds)
+		result := alert.CheckResult{AlertID: "id", Triggered: true,
+			Readings: ev.ReadConditions(daily, conds, "", "AAPL", tfData)}
+		c.dispatchTriggered(context.Background(), a, result, "NYSE", "daily")
+
+		if urls := accum.URLs(); countURL(urls, mtfURL) != 1 {
+			t.Fatalf("multi_timeframe channel should still match, got %v", urls)
+		}
+		want := "**Pullback in uptrend · Weekly→Daily**\n\n" +
+			"**Trend (Weekly)**\n• Close[-1] > Close_weekly[-1] → **185** vs **160** (+15.6%)\n\n" +
+			"**Pullback (Daily)**\n• Close[-1] < 200 → **185**"
+		if got := accum.calls[0].embed.Description; got != want {
+			t.Errorf("description:\n got: %q\nwant: %q", got, want)
+		}
+	})
+
+	t.Run("mixed-timeframe groups", func(t *testing.T) {
+		accum := &recordingAccum{}
+		cq := &fakeCustomQueriesFanout{payload: map[string]interface{}{
+			"mtf": map[string]interface{}{"webhook_url": mtfURL, "condition": "multi_timeframe", "enabled": true},
+		}}
+		c := buildFanoutCommon(economyURL, &fakePortfolioQueriesFanout{}, cq, emptyDoc(), accum)
+		a := makeAlert("AAPL", "")
+		a.Conditions = []byte(`[]`)
+		readings := append(
+			ev.ReadConditions(daily, []string{"Close[-1] < 200"}, "1d", "AAPL", tfData),
+			ev.ReadConditions(weekly, []string{"Close[-1] > 150"}, "1wk", "AAPL", tfData)...)
+		c.dispatchTriggered(context.Background(), a,
+			alert.CheckResult{AlertID: "id", Triggered: true, Readings: readings}, "NYSE", "daily")
+
+		if urls := accum.URLs(); countURL(urls, mtfURL) != 1 {
+			t.Fatalf("multi_timeframe channel should match tagged readings, got %v", urls)
+		}
+		want := "**Weekly**\n• Close[-1] > 150 → **160**\n\n**Daily**\n• Close[-1] < 200 → **185**"
+		if got := accum.calls[0].embed.Description; got != want {
+			t.Errorf("description:\n got: %q\nwant: %q", got, want)
+		}
+	})
+}
