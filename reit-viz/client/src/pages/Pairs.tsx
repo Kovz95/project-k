@@ -638,7 +638,9 @@ function PairResidenceChart({
   }, [basis, zScore, percentileRank]);
 
   const fmtPct = (v: number) => (Number.isFinite(v) ? `${v.toFixed(1)}%` : "—");
-  const fmtDur = (v: number) => (Number.isFinite(v) ? `${v.toFixed(0)}d` : "—");
+  const fmtDur = (v: number) => (Number.isFinite(v) ? `${v.toFixed(0)}${unit}` : "—");
+  const barWord = unit === "w" ? "weeks" : unit === "mo" ? "months" : "trading days";
+  const BarWord = unit === "w" ? "Weeks" : unit === "mo" ? "Months" : "Days";
   const fmtCur = (v: number) =>
     Number.isFinite(v) ? (basis === "zscore" ? `${v >= 0 ? "+" : ""}${v.toFixed(2)}σ` : `${v.toFixed(0)}`) : "—";
 
@@ -652,7 +654,7 @@ function PairResidenceChart({
       <div className="flex items-center gap-2 px-3 py-1 bg-card/50 flex-shrink-0">
         <Layers className="w-3 h-3 text-emerald-400" />
         <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
-          % Residence Days — {tickerA}/{tickerB}
+          % Residence {BarWord} — {tickerA}/{tickerB}
         </span>
         <div className="flex items-center gap-0.5 ml-2">
           {(["zscore", "percentile"] as ResidenceBasis[]).map((b) => (
@@ -695,7 +697,7 @@ function PairResidenceChart({
                     key={i}
                     className="h-full flex items-center justify-center overflow-hidden"
                     style={{ width: `${p}%`, backgroundColor: res.bands[i].color, opacity: i === res.currentIdx ? 1 : 0.72 }}
-                    title={`${res.bands[i].label}: ${fmtPct(p)} (${res.counts[i]}d)`}
+                    title={`${res.bands[i].label}: ${fmtPct(p)} (${res.counts[i]}${unit})`}
                   >
                     {p >= 8 && <span className="text-[9px] font-mono text-white/90">{p.toFixed(0)}%</span>}
                   </div>
@@ -708,7 +710,7 @@ function PairResidenceChart({
               {res.currentIdx >= 0 && (
                 <> · band <span className="font-semibold" style={{ color: res.bands[res.currentIdx].color }}>{res.bands[res.currentIdx].label}</span></>
               )}{" "}
-              · {res.n.toLocaleString()} trading days
+              · {res.n.toLocaleString()} {barWord}
             </div>
           </div>
 
@@ -723,8 +725,8 @@ function PairResidenceChart({
                         ? { does: `Range of the ratio's ${zWindow}${unit} z-score that defines this row.`, read: "▶ marks the band the ratio is in today." }
                         : { does: "Range of the ratio's rolling percentile (0–100) that defines this row.", read: "▶ marks the band the ratio is in today." }} />
                   </th>
-                  <th className="text-right px-2 py-1.5"><ColHead col="res-days" align="right" label="Days in band" hint={{ does: "Trading days on which the ratio sat in this band." }} /></th>
-                  <th className="text-right px-2 py-1.5"><ColHead col="res-pct" align="right" label="% of history" hint={{ does: "Days in band ÷ all trading days with a value.", read: "A mean-reverting pair spends little time in the outer bands." }} /></th>
+                  <th className="text-right px-2 py-1.5"><ColHead col="res-days" align="right" label={`${BarWord} in band`} hint={{ does: `${barWord[0].toUpperCase()}${barWord.slice(1)} on which the ratio sat in this band.` }} /></th>
+                  <th className="text-right px-2 py-1.5"><ColHead col="res-pct" align="right" label="% of history" hint={{ does: `${BarWord} in band ÷ all ${barWord} with a value.`, read: "A mean-reverting pair spends little time in the outer bands." }} /></th>
                 </tr>
               </thead>
               <tbody>
@@ -762,7 +764,7 @@ function PairResidenceChart({
           </div>
 
           <div className="text-[9.5px] text-muted-foreground/70 leading-snug px-1">
-            % of trading days the {tickerA}/{tickerB} ratio spent in each{" "}
+            % of {barWord} the {tickerA}/{tickerB} ratio spent in each{" "}
             {basis === "zscore" ? `${zWindow}${unit} z-score` : "rolling-percentile"} band. <span className="font-semibold">Dwell</span> ={" "}
             median run length × number of excursions into that tail. A pair that spends little time in the middle and reverts
             quickly from the tails is a cleaner mean-reversion candidate.
@@ -1145,6 +1147,7 @@ function ExtraOlsZChart({
   return (
     <MiniChart
       id={chartId}
+      nativeBars={statsFreq}
       data={olsResidZ}
       title={title}
       color="#a78bfa"
@@ -2138,8 +2141,8 @@ export default function Pairs() {
           <StatChip id="log-ratio" label={PS.logRatioNow} hint={PSH.logRatioNow()} value={stats.lastLogRatio?.toFixed(4)} />
           <StatChip
             id="z-log"
-            label={PS.z("logRatio", `${zWindow}d`)}
-            hint={PSH.z("logRatio", `${zWindow} days`)}
+            label={PS.z("logRatio", `${zWindow}${u}`)}
+            hint={PSH.z("logRatio", `${zWindow} ${unitWord}`)}
             value={stats.lastZScore?.toFixed(3)}
             highlight={
               stats.lastZScore !== undefined
@@ -2151,8 +2154,8 @@ export default function Pairs() {
           />
           <StatChip
             id="z-spread"
-            label={PS.z("hedgedSpread", `${spreadZWindow}d`)}
-            hint={{ ...PSH.z("hedgedSpread", `${spreadZWindow} days`), note: `β from a ${betaLookback}-day rolling regression of ln A on ln B.` }}
+            label={PS.z("hedgedSpread", `${spreadZWindow}${u}`)}
+            hint={{ ...PSH.z("hedgedSpread", `${spreadZWindow} ${unitWord}`), note: `β from a ${betaLookback}-${unitWord.slice(0, -1)} rolling regression of ln A on ln B.` }}
             value={stats.lastSpreadZ?.toFixed(3)}
             highlight={
               stats.lastSpreadZ !== undefined
@@ -2164,8 +2167,8 @@ export default function Pairs() {
           />
           <StatChip
             id="z-ols"
-            label={PS.z("olsResid", `${olsResidWindow}d`)}
-            hint={PSH.z("olsResid", `${olsResidWindow} days`)}
+            label={PS.z("olsResid", `${olsResidWindow}${u}`)}
+            hint={PSH.z("olsResid", `${olsResidWindow} ${unitWord}`)}
             value={stats.lastOlsResidZ?.toFixed(3)}
             highlight={
               stats.lastOlsResidZ !== undefined
@@ -2188,14 +2191,14 @@ export default function Pairs() {
                 : undefined
             }
           />
-          <StatChip id="corr" label={PS.corr(`${zWindow}d`)} hint={PSH.corr(`${zWindow} days`)} value={stats.lastCorr?.toFixed(3)} />
+          <StatChip id="corr" label={PS.corr(`${zWindow}${u}`)} hint={PSH.corr(`${zWindow} ${unitWord}`)} value={stats.lastCorr?.toFixed(3)} />
           <div className="h-4 w-px bg-border" />
           <StatChip id="ratio-avg" label={PS.avgRatio()} hint={PSH.avgRatio()} value={stats.ratioMean?.toFixed(4)} />
           <StatChip id="ratio-sd" label={PS.ratioSd()} hint={PSH.ratioSd()} value={stats.ratioStd?.toFixed(4)} />
           <StatChip id="ratio-range" label={PS.ratioRange} hint={PSH.ratioRange()} value={`${stats.ratioMin?.toFixed(3)} – ${stats.ratioMax?.toFixed(3)}`} />
           <div className="h-4 w-px bg-border" />
-          <StatChip id="beta" label={PS.beta(`${zWindow}d`)} hint={PSH.beta(`${zWindow} days`)} value={stats.lastBeta?.toFixed(3)} />
-          <StatChip id="r2" label={PS.r2(`${zWindow}d`)} hint={PSH.r2(`${zWindow} days`)} value={stats.lastR2?.toFixed(3)} />
+          <StatChip id="beta" label={PS.beta(`${zWindow}${u}`)} hint={PSH.beta(`${zWindow} ${unitWord}`)} value={stats.lastBeta?.toFixed(3)} />
+          <StatChip id="r2" label={PS.r2(`${zWindow}${u}`)} hint={PSH.r2(`${zWindow} ${unitWord}`)} value={stats.lastR2?.toFixed(3)} />
           {stats.cointStats && (
             <>
               <div className="h-4 w-px bg-border" />
@@ -2286,6 +2289,7 @@ export default function Pairs() {
                     <MiniChart
                       key={c.id}
                       id={c.id}
+                      nativeBars={statsFreq}
                       data={c.data}
                       title={c.title}
                       color={c.color}

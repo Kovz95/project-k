@@ -1405,6 +1405,7 @@ export function MiniChart({
   onChangeIndicators,
   freq: freqProp,
   onFreqChange,
+  nativeBars = "daily",
   anchorPickActive,
   onAnchorPick,
 }: {
@@ -1435,6 +1436,9 @@ export function MiniChart({
    *  Omitted → the chart keeps its own local state (legacy behavior). */
   freq?: PairChartFreq;
   onFreqChange?: (f: PairChartFreq) => void;
+  /** Bar size of `data` (Pairs "Stats on" W / M): labels the native option and keeps the display
+   *  chip to coarser choices; indicator lookbacks count these bars. Default daily. */
+  nativeBars?: "daily" | "weekly" | "monthly";
   /** "As-of anchor" pick mode (Charts-tab parity): while active, clicking a bar
    *  reports its date so the host can anchor Fractal Trendlines / Trendlines v2. */
   anchorPickActive?: boolean;
@@ -2186,7 +2190,7 @@ export function MiniChart({
       // This chart's bar frequency ("chart" = native daily); weekly/monthly
       // indicator instances count RESAMPLED bars, so scale to chart bars.
       // Same shared builder as ChartPane — per-indicator lookbackOff honoured.
-      const lbBaseFreq = chartFreq === "chart" ? "daily" : chartFreq;
+      const lbBaseFreq = chartFreq === "chart" ? nativeBars : chartFreq;
       const { entries: lbEntries } = buildLookbackEntries(activeIndicators, {
         chartFreq: lbBaseFreq,
         colors: IC as unknown as Record<string, string>,
@@ -2321,7 +2325,7 @@ export function MiniChart({
   const pairsSubLookback = useMemo(() => {
     const out: Record<string, LookbackEntry[]> = {};
     if (activeIndicators.lookbackMirror === false || activeIndicators.showLookbackWindow === false) return out;
-    const opts = { chartFreq: chartFreq === "chart" ? "daily" : chartFreq, colors: IC as unknown as Record<string, string> };
+    const opts = { chartFreq: chartFreq === "chart" ? nativeBars : chartFreq, colors: IC as unknown as Record<string, string> };
     for (const d of subPaneDescs) {
       if (d.subKey.startsWith("ovl:")) continue;
       for (const inst of d.instances) {
@@ -2431,7 +2435,7 @@ export function MiniChart({
         <div className="flex-1" />
         {/* Per-chart display frequency (daily source -> weekly/monthly bars) */}
         <div className="flex items-center gap-px" onClick={(e) => e.stopPropagation()}>
-          {(["chart", "weekly", "monthly"] as const).map((f) => (
+          {(["chart", "weekly", "monthly"] as const).filter((f) => f === "chart" || (nativeBars === "daily" || (nativeBars === "weekly" && f === "monthly"))).map((f) => (
             <button
               key={f}
               className={`text-[9px] font-mono font-bold px-1 py-0.5 rounded transition-colors ${
@@ -2440,10 +2444,10 @@ export function MiniChart({
                   : "text-muted-foreground/60 hover:text-muted-foreground bg-transparent"
               }`}
               onClick={() => setChartFreq(f)}
-              title={f === "chart" ? "Native (daily) bars" : `Downsample this chart to ${f === "weekly" ? "weekly" : "calendar-month"} period-end bars`}
+              title={f === "chart" ? `Native (${nativeBars}) bars` : `Downsample this chart to ${f === "weekly" ? "weekly" : "calendar-month"} period-end bars`}
               data-testid={`pairs-chart-${id}-freq-${f}`}
             >
-              {f === "chart" ? "D" : f === "weekly" ? "W" : "M"}
+              {f === "chart" ? (nativeBars === "weekly" ? "W" : nativeBars === "monthly" ? "M" : "D") : f === "weekly" ? "W" : "M"}
             </button>
           ))}
         </div>
