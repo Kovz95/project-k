@@ -75,6 +75,7 @@ import {
   selectColumns,
   toMetricChanges,
   thinCoverage,
+  weeklyPriceMatrix,
   type PcaResult,
   type PcaStandardizeMode,
   type ResidualRow,
@@ -513,7 +514,7 @@ const RESID_HINT: Record<"ticker" | "z" | "halfLife", Hint> = {
     note: "— when the cumulative residual doesn't mean-revert over this window. Residual s-score rank below re-fits on a rolling 60-day window and tests it.",
   },
   halfLife: {
-    does: "Half-life of the cumulative residual from an OU (AR(1)) fit, in trading days: how long half of a stretch vs the factors has taken to close.",
+    does: "Half-life of the cumulative residual from an OU (AR(1)) fit, in bars of the run (trading days, or weeks on weekly Returns): how long half of a stretch vs the factors has taken to close.",
     read: "Shorter = faster mean reversion. ∞ = the cumulative residual doesn't mean-revert over this window.",
   },
 };
@@ -699,14 +700,14 @@ function HelpOverlay({ onClose }: { onClose: () => void }) {
             <div className="text-foreground font-semibold uppercase tracking-wider text-[10px] mb-1">Residual table cheat-sheet</div>
             <ul className="space-y-0.5">
               <li><b className="text-foreground">Stretch vs factors (s-score)</b> — how far the cumulative return the factors don't explain sits from its mean-reverting level, in equilibrium σ. <b className="text-foreground">+</b> = ran ahead of its factors (rich), <b className="text-foreground">−</b> = lagged (cheap); <b className="text-foreground">|s| ≥ 2</b> is a big stretch. — = no mean reversion over this window.</li>
-              <li><b className="text-foreground">Half-life (days)</b> — OU half-life of that cumulative residual: how long half of a stretch has taken to close; ∞ = no mean reversion. Click a row to plot its cumulative residual path.</li>
+              <li><b className="text-foreground">Half-life (days, or weeks on weekly Returns)</b> — OU half-life of that cumulative residual: how long half of a stretch has taken to close; ∞ = no mean reversion. Click a row to plot its cumulative residual path.</li>
               <li><b className="text-foreground">Beta to factor n</b> — the name's regression loading on factor n.</li>
             </ul>
           </div>
 
           <p className="text-[10px] text-muted-foreground/70">
             Note: PCs are statistical patterns, not causes; their sign/order can shift as the universe changes (signs are
-            stabilized so PC1 stays positive). Return modes use daily log-returns.
+            stabilized so PC1 stays positive). Return modes use daily or weekly log-returns (the Returns control); half-lives are then in days or weeks.
           </p>
         </div>
       </div>
@@ -725,6 +726,12 @@ export default function PCA() {
 
   const [mode, setMode] = usePersistedState<PcaMode>("pca.mode", "factors");
   const [minObs, setMinObs] = usePersistedState<number>("pca.minObs", 120);
+  // Return frequency for the return modes: weekly (week-end closes dated Friday) lines up names on
+  // different exchanges / holiday calendars that daily returns misalign (frequency plan F3 #6).
+  const [retFreq, setRetFreq] = usePersistedState<"daily" | "weekly">("pca.retFreq", "daily");
+  const weeklyRet = retFreq === "weekly";
+  /** Min obs is entered in trading days; weekly counts weeks (floor 26). */
+  const minObsEff = weeklyRet ? Math.max(26, Math.round(minObs / 5)) : minObs;
   const [numComponents, setNumComponents] = usePersistedState<number>("pca.numComponents", 3);
   const [standardizeMode, setStandardizeMode] = usePersistedState<PcaStandardizeMode>(
     "pca.standardize",
@@ -775,14 +782,14 @@ export default function PCA() {
   // ── Workspace save/restore: settings only — the run output (pca.result) is
   // large and recomputable, so it stays out of the workspace. ──
   const serializePca = useCallback(() => ({
-    mode, minObs, numComponents, standardizeMode, kClusters, selectedMetrics,
+    mode, minObs, retFreq, numComponents, standardizeMode, kClusters, selectedMetrics,
     pcX, pcY, residualTicker, maximized,
     residSortKey, residSortDir, residColFilters: residCf.filters,
     basketId: basketScope.basketId,
     groupScope: scopeSerialize(),
     universePin: universePin.serialize(),
     ...(sv.isPrice ? {} : { seriesMetric: sv.metric, seriesChange }),
-  }), [mode, minObs, numComponents, standardizeMode, kClusters, selectedMetrics, pcX, pcY, residualTicker, maximized,
+  }), [mode, minObs, retFreq, numComponents, standardizeMode, kClusters, selectedMetrics, pcX, pcY, residualTicker, maximized,
     residSortKey, residSortDir, residCf.filters, basketScope.basketId, scopeSerialize, universePin.serialize, sv.isPrice, sv.metric, seriesChange]);
   const { setBasketId: setPcaBasketId } = basketScope;
   const restorePca = useCallback((s: any) => {
@@ -790,6 +797,7 @@ export default function PCA() {
     if (MODES.some((m) => m.value === s.mode)) setMode(s.mode);
     const num = (v: any) => typeof v === "number" && Number.isFinite(v);
     if (num(s.minObs)) setMinObs(s.minObs);
+    if (s.retFreq === "daily" || s.retFreq === "weekly") setRetFreq(s.retFreq);
     if (num(s.numComponents)) setNumComponents(s.numComponents);
     if (s.standardizeMode === "correlation" || s.standardizeMode === "covariance") setStandardizeMode(s.standardizeMode);
     if (num(s.kClusters)) setKClusters(s.kClusters);
@@ -905,12 +913,13 @@ export default function PCA() {
         const dense = new Set(raw.tickers.filter((t) => !sparse.includes(t)));
         if (dense.size < 3) throw new Error(`${sv.metric}: ${firstReason || "no usable history"} PCA needs daily changes.`);
         let pm = selectColumns(raw, dense);
-        let cleaned = alignAndClean(pm, minObs);
+        if (weeklyRet) pm = weeklyPriceMatrix(pm);
+        let cleaned = alignAndClean(pm, minObsEff);
         const thin = thinCoverage(raw, cleaned.dates, cleaned.tickers, METRIC_MIN_COVERAGE);
         if (thin.length) {
           const keep = new Set(cleaned.tickers.filter((t) => !thin.includes(t)));
           pm = selectColumns(pm, keep);
-          cleaned = alignAndClean(pm, minObs);
+          cleaned = alignAndClean(pm, minObsEff);
         }
         if (cleaned.tickers.length < 3) throw new Error(`Too few names with enough ${sv.metric} history (need 3).`);
         if (cleaned.prices.length < numComponents + 2) throw new Error("Not enough observations for the requested components.");
@@ -967,7 +976,7 @@ export default function PCA() {
               type: "groupPca", given,
               ids: scopeNames.filter((n) => !n.inWorkbook).map((n) => ({ id: n.label, label: n.label })),
               since: sinceForWindow(GROUP_PCA_BARS), origin: self.location.origin,
-              minObs, numComponents, kClusters, standardizeMode, mode,
+              minObs: minObsEff, numComponents, kClusters, standardizeMode, mode, returns: retFreq,
             },
             (m) => { if (!cancelRef.current) setProgress({ current: m.done, total: m.total || 1 }); },
           )]);
@@ -1019,11 +1028,12 @@ export default function PCA() {
 
       // Return-based modes (factors / clustering / residual).
       setProgress({ current: 0, total: tickers.length });
-      const pm = await buildPriceMatrix(tickers, "close", (d, t) => {
+      const pm0 = await buildPriceMatrix(tickers, "close", (d, t) => {
         if (!cancelRef.current) setProgress({ current: d, total: t });
       });
       if (cancelRef.current) return;
-      const cleaned = alignAndClean(pm, minObs);
+      const pm = weeklyRet ? weeklyPriceMatrix(pm0) : pm0;
+      const cleaned = alignAndClean(pm, minObsEff);
       if (cleaned.tickers.length < 2) throw new Error("Too few tickers with sufficient price history.");
       if (cleaned.prices.length < numComponents + 2) {
         throw new Error("Not enough observations for the requested components.");
@@ -1215,6 +1225,18 @@ export default function PCA() {
                 className="normal-case tracking-normal"
               />
             </span>
+          )}
+          {mode !== "fundamentals" && (
+            <div className="flex items-center gap-1 text-[9px] font-mono text-muted-foreground uppercase tracking-wider"
+              title="Return frequency: daily log-returns, or week-end to week-end (closes dated Friday) — weekly lines up names on different exchanges and holiday calendars. Min obs stays in trading days (weekly counts weeks: ÷5, at least 26).">
+              Returns
+              <div className="flex rounded border border-border/50 overflow-hidden h-6">
+                {(["daily", "weekly"] as const).map((f) => (
+                  <button key={f} type="button" onClick={() => { setRetFreq(f); setResult(null); setGroupResult(null); }} data-testid={`pca-returns-${f}`}
+                    className={`px-1.5 normal-case ${retFreq === f ? "bg-primary text-primary-foreground" : "hover:bg-accent"}`}>{f === "daily" ? "D" : "W"}</button>
+                ))}
+              </div>
+            </div>
           )}
           {mode !== "fundamentals" && (
             <label className="flex items-center gap-1 text-[9px] font-mono text-muted-foreground uppercase tracking-wider">

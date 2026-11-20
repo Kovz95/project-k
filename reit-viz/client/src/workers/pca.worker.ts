@@ -5,7 +5,7 @@
 //   in:  { type: "groupPca", ids, given, since, origin, minObs, numComponents, kClusters, standardizeMode, mode }
 //   out: { type: "progress", phase, done, total } then { type: "result", result } or { type: "error", error }
 import {
-  GROUP_PCA_BARS, clusterLoadings, computePCA, computeTopPCA, factorModelResiduals, prepGroupPrices, toLogReturns,
+  GROUP_PCA_BARS, clusterLoadings, computePCA, computeTopPCA, factorModelResiduals, prepGroupPrices, toLogReturns, weeklySeries,
   type GroupPriceInput, type PcaStandardizeMode,
 } from "@/lib/pcaMath";
 import { loadBars } from "@/lib/yahooBars";
@@ -19,11 +19,13 @@ self.onmessage = async (e: MessageEvent) => {
   const msg = e.data;
   if (msg?.type !== "groupPca") return;
   try {
-    const { ids, given, since, origin, minObs, numComponents, kClusters, standardizeMode, mode } = msg as {
+    const { ids, given, since, origin, minObs, numComponents, kClusters, standardizeMode, mode, returns: retFreq } = msg as {
       ids: { id: string; label: string }[];
       given: GroupPriceInput[];
       since: string; origin: string; minObs: number; numComponents: number; kClusters: number;
       standardizeMode: PcaStandardizeMode; mode: "factors" | "clustering" | "residual";
+      /** "weekly": week-end closes dated Friday (minObs is already in weeks). Absent = daily. */
+      returns?: "daily" | "weekly";
     };
     const series = [...given];
     const of = new Map(ids.map((x) => [x.id.toUpperCase(), x.label]));
@@ -41,7 +43,10 @@ self.onmessage = async (e: MessageEvent) => {
     const named = (list: string[]) => list.map((m) => of.get(m.toUpperCase()) ?? m);
     const missing = named(report.missing);
     const stale = [...named(report.stale)];
-    const prep = prepGroupPrices(series, minObs);
+    const weekly = retFreq === "weekly";
+    const prep = weekly
+      ? prepGroupPrices(series.map(weeklySeries), minObs, Math.round(GROUP_PCA_BARS / 5))
+      : prepGroupPrices(series, minObs);
     for (const s of prep.stale) if (!stale.includes(s)) stale.push(s);
     if (prep.tickers.length < 2) throw new Error("Too few names with enough price history in this group.");
     if (prep.prices.length < numComponents + 2) throw new Error("Not enough observations for the requested components.");

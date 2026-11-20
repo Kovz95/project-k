@@ -723,10 +723,45 @@ export interface GroupMatrixPrep extends CleanedMatrix {
 /** One common window for a group. alignAndClean trims everyone to the newest
  *  listing, so a recent IPO would shrink the whole run: names that can't cover
  *  the group's usual history are left out first, and reported. */
-export function prepGroupPrices(series: GroupPriceInput[], minObs: number): GroupMatrixPrep {
+/** Friday of an ISO date's week (a weekend date folds back to the Friday before), so every
+ *  exchange's week-end close lands on one row. */
+export function weekEndingFriday(iso: string): string {
+  const d = new Date(`${iso.slice(0, 10)}T00:00:00Z`);
+  const day = d.getUTCDay();
+  const shift = day === 6 ? -1 : day === 0 ? -2 : 5 - day;
+  return new Date(d.getTime() + shift * 86400000).toISOString().slice(0, 10);
+}
+
+/** A series' last value of each week, dated that week's Friday (frequency plan F3 #6). */
+export function weeklySeries<T extends { dates: string[]; values: ArrayLike<number> }>(s: T): T {
+  const dates: string[] = [], values: number[] = [];
+  for (let i = 0; i < s.dates.length; i++) {
+    const v = s.values[i];
+    if (!Number.isFinite(v)) continue;
+    const w = weekEndingFriday(s.dates[i]);
+    if (dates[dates.length - 1] === w) values[values.length - 1] = v;
+    else { dates.push(w); values.push(v); }
+  }
+  return { ...s, dates, values } as T;
+}
+
+/** A dates × tickers price matrix collapsed to week-end rows (each column's last value in the week). */
+export function weeklyPriceMatrix(pm: PriceMatrix): PriceMatrix {
+  const dates: string[] = [];
+  const prices: (number | null)[][] = [];
+  for (let r = 0; r < pm.dates.length; r++) {
+    const w = weekEndingFriday(pm.dates[r]);
+    if (dates[dates.length - 1] !== w) { dates.push(w); prices.push(new Array(pm.tickers.length).fill(null)); }
+    const row = prices[prices.length - 1];
+    for (let c = 0; c < pm.tickers.length; c++) { const v = pm.prices[r][c]; if (v !== null && Number.isFinite(v)) row[c] = v; }
+  }
+  return { dates, tickers: pm.tickers, prices };
+}
+
+export function prepGroupPrices(series: GroupPriceInput[], minObs: number, maxBars = GROUP_PCA_BARS): GroupMatrixPrep {
   const seen = new Set<string>();
   for (const s of series) for (const d of s.dates) seen.add(d);
-  const dates = [...seen].sort().slice(-GROUP_PCA_BARS);
+  const dates = [...seen].sort().slice(-maxBars);
   const at = new Map(dates.map((d, i) => [d, i] as const));
   const T = dates.length;
 

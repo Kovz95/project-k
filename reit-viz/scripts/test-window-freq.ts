@@ -7,6 +7,7 @@ import { computeTailStats } from "../client/src/lib/valuationContext";
 const close = (a: number, b: number, tol = 1e-9) => Math.abs(a - b) <= tol;
 import { derivedPairs, isDerivedSeriesMetric } from "../shared/derivedMetrics";
 import { percentStorageByName } from "../shared/metricChange";
+import { weeklySeries, weeklyPriceMatrix } from "../client/src/lib/pcaMath";
 import { windowInBars, barsPerTradingDay } from "../client/src/lib/transforms";
 import { universalChartConfig } from "../client/src/lib/universalChartHandoff";
 import { resampleBundle } from "../client/src/lib/universalSweep";
@@ -142,6 +143,18 @@ check("monthly bundle mid-month: last bar is October's close", moMid.dates[moMid
   const mom = derivedPairs("12-1M Price Chg%", (k) => (k === "close" ? lin : undefined))!;
   const last = mom[mom.length - 1];
   check("12-1 momentum = close 21 days ago ÷ close 252 days ago − 1", close(last[1], ((100 + 299 - 21) / (100 + 299 - 252) - 1) * 100), last);
+}
+
+// ── PCA weekly returns: week-end closes dated Friday line up different calendars ──
+{
+  // A US name trades Mon–Fri; a name on another calendar misses some Fridays (holiday) — weekly
+  // rows still land on the same Friday for both.
+  const us = { dates: ["2026-11-09", "2026-11-13", "2026-11-16", "2026-11-20"], values: [1, 2, 3, 4] };
+  const other = { dates: ["2026-11-12", "2026-11-19"], values: [10, 20] }; // Thursdays (Friday holidays)
+  const wu = weeklySeries(us), wo = weeklySeries(other);
+  check("weekly series stamp each week on its Friday", JSON.stringify(wu.dates) === JSON.stringify(["2026-11-13", "2026-11-20"]) && JSON.stringify(wo.dates) === JSON.stringify(["2026-11-13", "2026-11-20"]) && JSON.stringify(wu.values) === JSON.stringify([2, 4]), [wu, wo]);
+  const pm = weeklyPriceMatrix({ dates: ["2026-11-12", "2026-11-13", "2026-11-19", "2026-11-20"], tickers: ["US", "XX"], prices: [[1, 10], [2, null], [3, 20], [4, null]] });
+  check("weekly price matrix: one row per week, each column's last value in it", JSON.stringify(pm.dates) === JSON.stringify(["2026-11-13", "2026-11-20"]) && JSON.stringify(pm.prices) === JSON.stringify([[2, 10], [4, 20]]), pm);
 }
 
 // ── Correlation matrix monthly bars: one bar per month, dated the month's last calendar day ──
