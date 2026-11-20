@@ -2,6 +2,9 @@
 // Run from reit-viz/: npx tsx --tsconfig tsconfig.json scripts/test-window-freq.ts
 import { isPeriodComplete, coarseAxis, coarseIdxMap, horizonBars } from "../shared/barMode";
 import { fillEventStats } from "../client/src/lib/eventWindowStats";
+import { computeReturns } from "../client/src/components/valuation/DistributionViews";
+import { computeTailStats } from "../client/src/lib/valuationContext";
+const close = (a: number, b: number, tol = 1e-9) => Math.abs(a - b) <= tol;
 import { windowInBars, barsPerTradingDay } from "../client/src/lib/transforms";
 import { universalChartConfig } from "../client/src/lib/universalChartHandoff";
 import { resampleBundle } from "../client/src/lib/universalSweep";
@@ -111,6 +114,16 @@ check("monthly bundle mid-month: last bar is October's close", moMid.dates[moMid
   const dd2 = getCatalogSignal("event.drawdown_extreme")!;
   const crash = { ...m, closes: m.closes.map((c: number, i: number) => (i > m.closes.length - 20 && i < m.closes.length - 10 ? c * 0.6 : c)) };
   check("drawdown signal works on monthly bars (a year = 12 bars, not 252)", dd2.detect(crash, { dd: 25 }, "long").length >= 1);
+}
+
+// ── Re-Rate Tails on weekly / monthly returns ──
+{
+  const vals = Array.from({ length: 253 }, (_, i) => 100 * Math.exp(0.001 * i)); // +0.1% a day
+  const d = computeReturns(vals), w = computeReturns(vals, 5), m = computeReturns(vals, 21);
+  check("returns: daily 252, weekly ≈ 50 (every 5 back from the latest), monthly 12", d.length === 252 && w.length === 50 && m.length === 12, [d.length, w.length, m.length]);
+  check("returns: weekly / monthly steps are 5 / 21 days of drift", close(w[w.length - 1], 0.005, 1e-12) && close(m[m.length - 1], 0.021, 1e-12));
+  const noisy = Array.from({ length: 300 }, (_, i) => (i % 2 ? 0.01 : -0.01));
+  check("tail σ annualises on the bars' year (√52 on weekly)", close(computeTailStats(noisy, 52).annVol, 0.01 * Math.sqrt(52), 1e-12) && close(computeTailStats(noisy).annVol, 0.01 * Math.sqrt(252), 1e-12));
 }
 
 // ── Correlation matrix monthly bars: one bar per month, dated the month's last calendar day ──

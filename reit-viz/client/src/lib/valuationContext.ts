@@ -124,10 +124,10 @@ export interface TailStats {
   exKurt: number;    // excess kurtosis (0 = normal)
   var5: number;      // 5% historical VaR (5th-percentile return, typically < 0)
   cvar5: number;     // 5% CVaR / expected shortfall (mean of returns at or below var5)
-  annVol: number;    // annualised σ = per-period population sd × √252
+  annVol: number;    // annualised σ = per-period population sd × √(periods a year: 252 / 52 / 12)
 }
 
-export function computeTailStats(returns: number[]): TailStats {
+export function computeTailStats(returns: number[], perYear = 252): TailStats {
   const n = returns.length;
   const mean = returns.reduce((s, v) => s + v, 0) / n;
   let m2 = 0, m3 = 0, m4 = 0;
@@ -147,7 +147,7 @@ export function computeTailStats(returns: number[]): TailStats {
     if (v <= var5) { sum += v; cnt++; } else break;
   }
   const cvar5 = cnt > 0 ? sum / cnt : var5;
-  const annVol = sd * Math.sqrt(252);
+  const annVol = sd * Math.sqrt(perYear);
   return { skew, exKurt, var5, cvar5, annVol };
 }
 

@@ -221,6 +221,11 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
   const [view, setView] = usePersistedState<DistView>("reit-viz:vrr:view", "table");
   const [bins, setBins] = usePersistedState("reit-viz:vrr:bins", 30);
   const [distBasis, setDistBasis] = usePersistedState<"level" | "returns">("reit-viz:vrr:distBasis", "level");
+  // Return bars for Tails + the Returns basis: daily, weekly (every 5 trading days) or monthly
+  // (every 21). Weekly / monthly VaR, skew and σ are the usual risk read; σ annualises on √52 / √12.
+  const [retBars, setRetBars] = usePersistedState<"daily" | "weekly" | "monthly">("reit-viz:vrr:retBars", "daily");
+  const retStride = retBars === "weekly" ? 5 : retBars === "monthly" ? 21 : 1;
+  const retPerYear = retBars === "weekly" ? 52 : retBars === "monthly" ? 12 : 252;
   const [peerGroup, setPeerGroup] = usePersistedState<"all" | "subind">("reit-viz:vrr:peerGroup", "all");
   const [hoverTicker, setHoverTicker] = useState<string | null>(null);
   const [showRerate, setShowRerate] = usePersistedState("reit-viz:vrr:showRerate", true);
@@ -550,12 +555,12 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
     if (!showTails && !(view !== "table" && distBasis === "returns")) return m;
     for (const r of [...rows, ...customPairRows]) {
       for (const [mk, c] of Object.entries(r.byMetric)) {
-        const rets = computeReturns((c.trailing ?? []).filter(Number.isFinite));
-        if (rets.length >= 5) m.set(`${r.meta.ticker}|${mk}`, computeTailStats(rets));
+        const rets = computeReturns((c.trailing ?? []).filter(Number.isFinite), retStride);
+        if (rets.length >= 5) m.set(`${r.meta.ticker}|${mk}`, computeTailStats(rets, retPerYear));
       }
     }
     return m;
-  }, [rows, customPairRows, showTails, view, distBasis]);
+  }, [rows, customPairRows, showTails, view, distBasis, retStride, retPerYear]);
 
   // Raw value of one (column, metric) cell — shared by the sort and the column
   // filters (null = absent; the sort maps that to −Infinity).
@@ -645,7 +650,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
   // ── Workspace save/restore ──
   const serializeVrr = useCallback(() => ({
     metricKeys, pctMove, levelMode, indMaType, indMaPeriod, indBasis, lookbackDays, basis, horizon,
-    showLevel, showTails, showRerate, showResidence, view, bins, distBasis, peerGroup,
+    showLevel, showTails, showRerate, showResidence, view, bins, distBasis, retBars, peerGroup,
     groupBy, search, pairMode, pairBasis, customPairs, classFilters: classFiltersRaw,
     sortCol, sortMetric, sortDir, detailIndicators,
     basketId: basketScope.basketId,
@@ -654,7 +659,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
     colFilters: cf.filters,
     universePin: universePin.serialize(),
   }), [metricKeys, pctMove, levelMode, indMaType, indMaPeriod, indBasis, lookbackDays, basis, horizon,
-    showLevel, showTails, showRerate, showResidence, view, bins, distBasis, peerGroup,
+    showLevel, showTails, showRerate, showResidence, view, bins, distBasis, retBars, peerGroup,
     groupBy, search, pairMode, pairBasis, customPairs, classFiltersRaw,
     sortCol, sortMetric, sortDir, detailIndicators, basketScope.basketId, geo.state.nations, geo.state.exchanges, cf.filters, universePin.serialize]);
   const restoreVrr = useCallback((s: any) => {
@@ -674,6 +679,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
     if (DIST_VIEWS.some((v) => v.key === s.view)) setView(s.view);
     if (num(s.bins) && s.bins >= 10 && s.bins <= 80) setBins(s.bins);
     if (s.distBasis === "level" || s.distBasis === "returns") setDistBasis(s.distBasis);
+    if (s.retBars === "daily" || s.retBars === "weekly" || s.retBars === "monthly") setRetBars(s.retBars);
     if (s.peerGroup === "all" || s.peerGroup === "subind") setPeerGroup(s.peerGroup);
     if (typeof s.showRerate === "boolean") setShowRerate(s.showRerate);
     if (typeof s.showResidence === "boolean") setShowResidence(s.showResidence);
@@ -766,12 +772,12 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
       const vals = (c?.trailing ?? []).filter(Number.isFinite);
       if (!c) continue;
       const d = distBasis === "returns"
-        ? computeReturnDist(r.meta.ticker, vals, bins)
+        ? computeReturnDist(r.meta.ticker, vals, bins, retStride, retPerYear)
         : computeLevelDist(r.meta.ticker, vals, c.rr?.m0 ?? c.res?.m0 ?? vals[vals.length - 1], bins);
       if (d) out.push(d);
     }
     return out;
-  }, [view, visible, effSortMetric, distBasis, bins]);
+  }, [view, visible, effSortMetric, distBasis, bins, retStride, retPerYear]);
   const distLowIsCheap = sortMetricDef?.lowIsCheap ?? true;
   const distScored = useMemo(() => scoreOwnHistory(distResults, distLowIsCheap), [distResults, distLowIsCheap]);
   const peerData = useMemo(() => {
@@ -1076,8 +1082,21 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
             ))}
           </div>
         </div>
+        {(showTails || (view !== "table" && distBasis === "returns")) && (
+          <div title="Return bars for the Tails columns and the Returns basis: daily log-returns, or every 5 / 21 trading days back from the latest (≈ weekly / monthly). σ annualises on √252 / √52 / √12; VaR / CVaR are per bar.">
+            <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-0.5">Return bars</div>
+            <div className="flex rounded border border-border/40 overflow-hidden h-7">
+              {(["daily", "weekly", "monthly"] as const).map((b) => (
+                <button key={b} type="button" onClick={() => setRetBars(b)} data-testid={`vrr-ret-bars-${b}`}
+                  className={`px-2.5 text-xs font-medium ${retBars === b ? "bg-amber-500/20 text-amber-200" : "text-muted-foreground hover:bg-accent"}`}>
+                  {b === "daily" ? "D" : b === "weekly" ? "W" : "M"}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {view !== "table" && (
-          <div title="Level: the metric's own history. Returns: its daily log-returns over the lookback (+ tail-risk stats; positive-scale series only).">
+          <div title="Level: the metric's own history. Returns: its log-returns over the lookback on the chosen Return bars (+ tail-risk stats; positive-scale series only).">
             <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-0.5">Dist. basis</div>
             <div className="flex rounded border border-border/40 overflow-hidden h-7">
               {(["level", "returns"] as const).map((b) => (
@@ -1501,14 +1520,14 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
                 <div><div className="text-[10px] uppercase text-muted-foreground">Seen this rich</div><div className="text-lg font-mono text-muted-foreground">{res ? <>{fmtPct(res.proFormaFreqRicher)}%<span className="text-[10px]"> of history</span></> : "—"}</div></div>
               </div>
 
-              {/* Daily log-return tails (Distributions) */}
+              {/* Log-return tails on the chosen Return bars (Distributions) */}
               {(() => {
-                const rets = computeReturns((detail.cell.trailing ?? []).filter(Number.isFinite));
+                const rets = computeReturns((detail.cell.trailing ?? []).filter(Number.isFinite), retStride);
                 if (rets.length < 5) return null;
-                const t = computeTailStats(rets);
+                const t = computeTailStats(rets, retPerYear);
                 return (
                   <div className="px-4 pb-3" data-testid="vrr-detail-tails">
-                    <div className="text-[10px] uppercase text-muted-foreground mb-1">Daily log-return tails over the lookback ({rets.length} returns)</div>
+                    <div className="text-[10px] uppercase text-muted-foreground mb-1">{retBars === "daily" ? "Daily" : retBars === "weekly" ? "Weekly" : "Monthly"} log-return tails over the lookback ({rets.length} returns)</div>
                     <div className="grid grid-cols-5 gap-2 text-xs font-mono">
                       <div><div className="text-[10px] text-muted-foreground">Ann.σ</div><div>{fmtRetPct(t.annVol)}</div></div>
                       <div><div className="text-[10px] text-muted-foreground">Skew</div><div>{t.skew.toFixed(2)}</div></div>

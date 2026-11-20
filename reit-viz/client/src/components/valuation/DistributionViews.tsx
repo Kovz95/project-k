@@ -83,13 +83,14 @@ export function computeDistStats(
   return { ticker, n, min, max, mean, median: med, p25, p75, stdev, current, percentile, z, values, hist, binEdges };
 }
 
-/** Distribution of a series' daily log-returns with the 1–99 % histogram clip + tail stats. */
-export function computeReturnDist(label: string, values: number[], bins: number): DistResult | null {
-  const rets = computeReturns(values);
+/** Distribution of a series' log-returns (daily, or every `stride` trading days: 5 ≈ weekly,
+ *  21 ≈ monthly) with the 1–99 % histogram clip + tail stats annualised on `perYear`. */
+export function computeReturnDist(label: string, values: number[], bins: number, stride = 1, perYear = 252): DistResult | null {
+  const rets = computeReturns(values, stride);
   if (rets.length < 5) return null;
   const sr = [...rets].sort((a, b) => a - b);
   const d = computeDistStats(label, rets, rets[rets.length - 1], bins, [quantile(sr, 0.01), quantile(sr, 0.99)]);
-  d.tail = computeTailStats(rets);
+  d.tail = computeTailStats(rets, perYear);
   d.isReturn = true;
   return d;
 }
@@ -107,8 +108,15 @@ export function computeLevelDist(label: string, values: number[], current: numbe
 // Period-over-period LOG returns of a series. Only defined on a strictly positive
 // scale (prices, multiples, yields) — for anything that can cross zero we return []
 // so the caller marks it n/a in Returns basis.
-export function computeReturns(vals: number[]): number[] {
+export function computeReturns(vals: number[], stride = 1): number[] {
   if (!vals.every((v) => v > 0)) return [];
+  // Weekly / monthly: every `stride`-th value counted back from the latest (the series carries
+  // no dates; 5 / 21 trading days ≈ a week / month), oldest first.
+  if (stride > 1) {
+    const s: number[] = [];
+    for (let i = vals.length - 1; i >= 0; i -= stride) s.push(vals[i]);
+    vals = s.reverse();
+  }
   const out: number[] = [];
   for (let i = 1; i < vals.length; i++) {
     const a = vals[i - 1], b = vals[i];
