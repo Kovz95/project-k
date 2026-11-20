@@ -337,6 +337,10 @@ monotonically D → W/D → M/D).
 | F3 #6 PCA weekly returns (page, metric-source and group-worker paths) | 59432e90 | done · Friday-dated week ends line up mixed calendars |
 | F3 #7 Re-Rate Tails / Returns distribution D/W/M | dfea18df | done · stride 5 / 21 trading days (the trailing series carries no dates) |
 | F3 #8 derived "HV 52W", "HV 36M", "12-1M Price Chg%" | b864718f | done · Beta 2Y weekly not added (the derived layer reads one ticker; Macro Sensitivity has beta) |
+| F3 #12 Macro D/W/M display bars (period-end values on a shared date) | 2667d082 | done · pushed + prod-verified with #5–#8 (bce4b924 Pairs label fix verified too) |
+| F3 #9 HARSI MTF Deciles axes W×D / M×D / M×W (+ alert carries axes) | dd649fae | done · test-harsi-axes.ts; candles / pullback setups stay W×D |
+| F3 #10 Sigma past-move analogs on W/M (next / 4wk / 13wk; next / 3mo / 12mo) | f2aa4ad2 | done · test-sigma-analogs §6 |
+| F3 #11 weekly: Level Proximity Rank, Gap Fill (+ alert), Live Signal Rank, Wall scan (+ alert) | c1422efb, 84f9b38f, 503a5682, 42dba598 | done · completed weeks for anything an alert can fire on |
 
 | Part B V1 growth-adjusted metrics: "PEG (P/FFO, NTM)", "PEG (P/AFFO, NTM)", "FFO yield + growth (NTM)", "AFFO yield + growth (NTM)" (shared/growthAdjusted) | see git log | done · test-growth-adjusted.ts; checked on prod data (O PEG 3.6 / 11.3%, PLD 3.7, VICI 9.1, EQIX FY0-basis guard) |
 
