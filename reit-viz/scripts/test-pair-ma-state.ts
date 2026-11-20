@@ -6,6 +6,8 @@ import { pairMaState, PAIR_MA_DEFAULT, PAIR_MA_BURN_IN } from "../client/src/lib
 import { buildWeekAxis, prepareLeg, SETUPS_DEFAULTS, type LegBars } from "../client/src/lib/pairSetups";
 import { isoWeekOf } from "../client/src/lib/completedWeeks";
 
+// Needs the study data files (not in the repo): skip cleanly so a full test run stays readable.
+if (!([process.argv[2]]).every((f) => f && fs.existsSync(f))) { console.log("SKIP: needs the study data files — npx tsx scripts/test-pair-ma-state.ts <prices.json>"); process.exit(0); }
 const raw: Record<string, any> = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
 const tickers = Object.keys(raw).filter((t) => raw[t].dates.length > 600).sort();
 const series = (t: string) => raw[t].dates.map((d: string, k: number) => ({ time: d, value: raw[t].a[k] })).filter((p: any) => p.value > 0);

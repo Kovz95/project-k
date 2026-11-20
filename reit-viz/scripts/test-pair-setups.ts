@@ -10,6 +10,8 @@ import {
 } from "../client/src/lib/pairSetups";
 
 const [, , PRICES, MARKET, WS, COMBO] = process.argv;
+// Needs the study data files (not in the repo): skip cleanly so a full test run stays readable.
+if (!([PRICES, MARKET, WS, COMBO]).every((f) => f && fs.existsSync(f))) { console.log("SKIP: needs the study data files — npx tsx scripts/test-pair-setups.ts <prices.json> <market.json> <ws-D.json> <combo-D.json>"); process.exit(0); }
 let fails = 0;
 const check = (name: string, okk: boolean, extra = "") => { console.log(`${okk ? "ok  " : "FAIL"} ${name}${extra ? " — " + extra : ""}`); if (!okk) fails++; };
 

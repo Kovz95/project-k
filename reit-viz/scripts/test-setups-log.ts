@@ -10,8 +10,11 @@ import {
 import { runPairSetups, nwT, type SetupsBarRow } from "../client/src/lib/pairSetupsRun";
 
 const [, , PRICES, MARKET] = process.argv;
-const raw: Record<string, any> = JSON.parse(fs.readFileSync(PRICES, "utf8"));
-const mkt: Record<string, any> = JSON.parse(fs.readFileSync(MARKET, "utf8"));
+// The study data files aren't in the repo: without them the data-free calendar checks still run and
+// the data sections are skipped, so a full test run stays readable.
+const HAVE_DATA = [PRICES, MARKET].every((f) => f && fs.existsSync(f));
+const raw: Record<string, any> = HAVE_DATA ? JSON.parse(fs.readFileSync(PRICES, "utf8")) : {};
+const mkt: Record<string, any> = HAVE_DATA ? JSON.parse(fs.readFileSync(MARKET, "utf8")) : {};
 const toRow = (r: any): SetupsBarRow => ({ dates: r.dates, opens: r.o, highs: r.h, lows: r.l, closes: r.c, adjCloses: r.a });
 let fails = 0;
 const check = (name: string, ok: boolean, detail = "") => { console.log(`${ok ? "OK  " : "FAIL"} ${name}${detail ? " — " + detail : ""}`); if (!ok) fails++; };
@@ -31,6 +34,7 @@ const near = (x: number | null, y: number | null, tol: number) => (x == null || 
   check("next trading day (over Thanksgiving, a weekend, New Year)", nextNyseTradingDay("2026-11-25") === "2026-11-27" && nextNyseTradingDay("2026-10-30") === "2026-11-02" && nextNyseTradingDay("2026-12-31") === "2027-01-04");
   check("next month-end on/after a date", nextNyseMonthEnd("2026-11-19") === "2026-11-30" && nextNyseMonthEnd("2026-11-30") === "2026-11-30" && nextNyseMonthEnd("2027-05-29") === "2027-06-30");
   // against 16 years of real VNQ trading days
+  if (HAVE_DATA) {
   const vnq: string[] = mkt.VNQ.dates;
   const special = new Set(["2012-10-29", "2012-10-30", "2018-12-05", "2025-01-09"]); // Sandy, two days of mourning
   const notTrading = vnq.filter((d) => !isNyseTradingDay(d));
@@ -42,6 +46,12 @@ const near = (x: number | null, y: number | null, tol: number) => (x == null || 
   check(`calendar = VNQ's ${vnq.length} trading days ${vnq[0]} … ${vnq[vnq.length - 1]} (bar the 4 one-off closures)`, !notTrading.length && !missing.length, `data on a "holiday": ${notTrading.slice(0, 5).join(" ") || "none"} · calendar day with no data: ${missing.slice(0, 5).join(" ") || "none"}`);
   const dataMe = vnq.filter((d, i) => i < vnq.length - 1 && vnq[i + 1].slice(0, 7) !== d.slice(0, 7));
   check(`every month-end in the data = lastNyseTradingDayOfMonth (${dataMe.length} months)`, dataMe.every((d) => lastNyseTradingDayOfMonth(d) === d), dataMe.filter((d) => lastNyseTradingDayOfMonth(d) !== d).join(" ") || "all match");
+  }
+}
+
+if (!HAVE_DATA) {
+  console.log(fails ? `${fails} FAILED` : "calendar checks passed; SKIP the data sections — needs npx tsx scripts/test-setups-log.ts <prices.json> <market.json>");
+  process.exit(fails ? 1 : 0);
 }
 
 // ── 2. due month-ends + late flag ──
