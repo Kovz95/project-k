@@ -354,8 +354,9 @@ export async function loadReportedSurprise(ticker: string, def: SurpriseMetricDe
   if (!concept || !conceptRowFor(t, concept)) return none;
   const fam = def.key === "auto" ? SURPRISE_METRICS.find((m) => m.concept === concept) ?? def : def;
   const [qPts, fyPts, periods, nqS, fy1S, fy0S] = await Promise.all([
-    getMetricSeries(t, conceptMetricName(concept, "Q")).catch(() => [] as MetricSeriesPoint[]),
-    getMetricSeries(t, conceptMetricName(concept, "FY")).catch(() => [] as MetricSeriesPoint[]),
+    // Slim: two concept series, not the whole ~5 MB record (slim == full, checked on prod).
+    getMetricSeries(t, conceptMetricName(concept, "Q"), { slim: true }).catch(() => [] as MetricSeriesPoint[]),
+    getMetricSeries(t, conceptMetricName(concept, "FY"), { slim: true }).catch(() => [] as MetricSeriesPoint[]),
     loadFundamentalPeriods().catch(() => null),
     fam.nq ? fetchMetricSeries(t, fam.nq).catch(() => [] as MetricSeriesPoint[]) : Promise.resolve([] as MetricSeriesPoint[]),
     fetchMetricSeries(t, fam.fy1).catch(() => [] as MetricSeriesPoint[]),

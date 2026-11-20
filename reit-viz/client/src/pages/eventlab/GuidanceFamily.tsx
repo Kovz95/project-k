@@ -70,7 +70,8 @@ async function loadWalk(ticker: string, f: Family): Promise<Loaded | null> {
   const row = (id: string, cad: "Q" | "FY") => { const r = conceptRowFor(t, id); return r ? `${t} · ${r} (${cad})` : null; };
   const midN = row(f.mid, "Q"), lowN = row(f.low, "Q"), highN = row(f.high, "Q"), actN = row(f.actual, "FY");
   if (!midN && !(lowN && highN)) return null;
-  const get = (n: string | null) => (n ? getMetricSeries(t, n).catch(() => [] as MetricSeriesPoint[]) : Promise.resolve([] as MetricSeriesPoint[]));
+  // Slim: a few concept series, not the whole ~5 MB record (slim == full, checked on prod).
+  const get = (n: string | null) => (n ? getMetricSeries(t, n, { slim: true }).catch(() => [] as MetricSeriesPoint[]) : Promise.resolve([] as MetricSeriesPoint[]));
   const [mid, low, high, act, street, periods] = await Promise.all([get(midN), get(lowN), get(highN), get(actN), fetchMetricSeries(t, f.fy1).catch(() => [] as MetricSeriesPoint[]), loadFundamentalPeriods().catch(() => null)]);
   const dates = [...new Set([...mid, ...low, ...high].map((p) => p.time.slice(0, 10)))].sort();
   const idxOf = new Map(dates.map((d, i) => [d, i]));
