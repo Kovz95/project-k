@@ -71,7 +71,14 @@ import {
   type AdvBasis,
 } from "@/lib/liquidityCapacity";
 
-const ADV_WINDOW = 63; // trading days ≈ 3 months
+const ADV_WINDOW = 63; // trading days ≈ 3 months (pair stats; the default $ ADV window)
+/** $ ADV windows (frequency plan F3 low). Global mode reads the nightly 63-day job, so it stays on 3M. */
+const ADV_WINDOWS: { d: number; label: string }[] = [{ d: 21, label: "1M" }, { d: 63, label: "3M" }, { d: 126, label: "6M" }];
+/** A names-table column's label / hint on the chosen $ ADV window ("3M" / 63 sessions → the window). */
+const advCol = (c: { label: string; hint: Hint }, win: number, lbl: string): { label: string; hint: Hint } => {
+  const sub = (s?: string) => (s == null ? s : s.replace(/ 3M /g, ` ${lbl} `).replace(/\b63 sessions\b/g, `${win} sessions`));
+  return { label: sub(c.label)!, hint: { ...c.hint, does: sub(c.hint.does) ?? c.hint.does, ...(c.hint.read ? { read: sub(c.hint.read) } : {}), ...(c.hint.note ? { note: sub(c.hint.note) } : {}) } as Hint };
+};
 
 // Pairs table: header + hover + filter label per column (docs/plain-english-headers-plan.md
 // §C14; pair stats from lib/columns/pairStats). Keys are the persisted sort/filter keys;
@@ -228,6 +235,11 @@ export default function LiquidityCapacity() {
   const [scopeStart, setScopeStart] = usePersistedState<ScopeStart>("reit-viz:liquidity-capacity:start-v1", "all");
   const global = useGlobalUniverse();
   const isGlobal = source === "global";
+  // $ ADV window (trading days): 1M / 3M / 6M; Global = the nightly 63-day job only.
+  const [advWindow, setAdvWindow] = useState<number>(ADV_WINDOW);
+  const advWin = isGlobal ? ADV_WINDOW : advWindow;
+  const advLbl = ADV_WINDOWS.find((w) => w.d === advWin)?.label ?? `${advWin}d`;
+  const nameCol = (k: string) => (k === "medianMM" || k === "meanMM" || k === "p25MM" ? advCol(LIQ_NAME_COLS[k], advWin, advLbl) : LIQ_NAME_COLS[k]);
 
   // ── Scoping: universe → classification/search/manual → geo → basket
   const [classFilters, setClassFilters] = useState<ClassFilters>(emptyClassFilters);
@@ -315,14 +327,14 @@ export default function LiquidityCapacity() {
     { key: "subsector", type: "cat", label: getClassTaxonomy().isVisible("subsector") ? "Subsector" : getClassTaxonomy().label("subindustry"), get: (r) => r.subsector },
     ...(groupBy !== "bucket" ? [{ key: "bucket", type: "cat", label: LIQ_NAME_COLS.bucket.label, get: (r: Row) => filterBucketLabel(r.bucket) } as FilterColumn<Row>] : []),
     // $ columns are in $ millions → scale 1e6 so "500M" / "2B" work as shown.
-    { key: "medianMM", type: "num", label: LIQ_NAME_COLS.medianMM.label, scale: 1e6, get: (r) => r.medianMM },
-    { key: "meanMM", type: "num", label: LIQ_NAME_COLS.meanMM.label, scale: 1e6, get: (r) => r.meanMM },
-    { key: "p25MM", type: "num", label: LIQ_NAME_COLS.p25MM.label, scale: 1e6, get: (r) => r.p25MM },
+    { key: "medianMM", type: "num", label: nameCol("medianMM").label, scale: 1e6, get: (r) => r.medianMM },
+    { key: "meanMM", type: "num", label: nameCol("meanMM").label, scale: 1e6, get: (r) => r.meanMM },
+    { key: "p25MM", type: "num", label: nameCol("p25MM").label, scale: 1e6, get: (r) => r.p25MM },
     { key: "maxPosPct", type: "num", label: LIQ_NAME_COLS.maxPosPct.label, get: (r) => r.maxPosPct },
     { key: "maxPosMM", type: "num", label: LIQ_NAME_COLS.maxPosMM.label, scale: 1e6, get: (r) => r.maxPosMM },
     { key: "exitDays", type: "num", label: LIQ_NAME_COLS.exitDays.label, get: (r) => r.exitDays },
-    ...(isGlobal ? [{ key: "advSource", type: "cat", label: "ADV source", get: (r: Row) => (r.advSource === "live" ? "Live (Yahoo 63d)" : r.advSource === "snapshot" ? "FactSet snapshot" : null) } as FilterColumn<Row>] : []),
-  ], [isGlobal, groupBy, filterBucketLabel]);
+    ...(isGlobal ? [{ key: "advSource", type: "cat", label: "ADV source", get: (r: Row) => (r.advSource === "live" ? `Live (Yahoo ${advWin}d)` : r.advSource === "snapshot" ? "FactSet snapshot" : null) } as FilterColumn<Row>] : []),
+  ], [isGlobal, groupBy, filterBucketLabel, advWin, advLbl]);
   const cf = useColumnFilters(nameFilterColumns, { persistKey: "liquidity-names" });
   // Corr / spread z live in pairStats (computed further down) — read via ref.
   const pairStatsRef = useRef<Map<string, { corr: number | null; z: number | null; asOf: string | null; stale: boolean }>>(new Map());
@@ -344,8 +356,8 @@ export default function LiquidityCapacity() {
 
   // ── Workspace + presets participation (config only; rows recompute live)
   const serializeState = useCallback(
-    () => ({ cfg, groupBy, source, scopeStart, classFiltersSer: serializeClassFilters(classFilters), search, manualTickers: [...manualTickers], colFilters: cf.filters, pairsColFilters: cfPairs.filters, universePin: universePin.serialize() }),
-    [cfg, groupBy, source, scopeStart, classFilters, search, manualTickers, cf.filters, cfPairs.filters, universePin.serialize],
+    () => ({ cfg, groupBy, source, scopeStart, classFiltersSer: serializeClassFilters(classFilters), search, manualTickers: [...manualTickers], colFilters: cf.filters, pairsColFilters: cfPairs.filters, universePin: universePin.serialize(), advWindow }),
+    [cfg, groupBy, source, scopeStart, classFilters, search, manualTickers, cf.filters, cfPairs.filters, universePin.serialize, advWindow],
   );
   const hydrateState = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
@@ -360,6 +372,7 @@ export default function LiquidityCapacity() {
     if (state.colFilters !== undefined) cf.setAll(state.colFilters);
     if (state.pairsColFilters !== undefined) cfPairs.setAll(state.pairsColFilters);
     if ("universePin" in state) universePin.hydrate(state.universePin);
+    setAdvWindow(ADV_WINDOWS.some((w) => w.d === state.advWindow) ? state.advWindow : ADV_WINDOW);
   }, [setStoredCfg, setGroupBy, setSource, cf.setAll, cfPairs.setAll, universePin.hydrate]);
   useWorkspaceState("liquidity-capacity", serializeState, hydrateState);
 
@@ -371,7 +384,7 @@ export default function LiquidityCapacity() {
     [isGlobal, poolMeta, manualTickers],
   );
   const [refreshToken, setRefreshToken] = useState(0);
-  const { advMap, loading, error } = useWorkbookAdv(symbols, ADV_WINDOW, refreshToken);
+  const { advMap, loading, error } = useWorkbookAdv(symbols, advWin, refreshToken);
   // The nightly server job (server/advNightly.ts) precomputes live Yahoo ADV
   // for the whole global universe; names it hasn't reached fall back to the
   // snapshot mean.
@@ -764,7 +777,7 @@ export default function LiquidityCapacity() {
             <h1 className="text-base font-bold">Liquidity Capacity</h1>
             <p className="text-[10px] text-muted-foreground">
               Required ADV per sizing tier = AUM × position% ÷ (days × participation); each name is bucketed by the largest
-              tier its real {ADV_WINDOW}-day {effBasis} $ ADV clears{isGlobal ? " (names the nightly live job hasn't reached use the FactSet snapshot mean, tagged \"snap\")" : ""}.
+              tier its real {advWin}-day {effBasis} $ ADV clears{isGlobal ? " (names the nightly live job hasn't reached use the FactSet snapshot mean, tagged \"snap\")" : ""}.
               "Size for the exit" also requires the position to clear in the exit window — the binding (larger) requirement wins.
             </p>
           </div>
@@ -872,9 +885,19 @@ export default function LiquidityCapacity() {
             <select value={effBasis}
               onChange={(e) => patchCfg({ advBasis: e.target.value as AdvBasis })}
               className={`${inputCls} mt-0.5`} data-testid="liqcap-basis">
-              <option value="median">Median (3mo)</option>
-              <option value="mean">Mean (3mo)</option>
-              <option value="p25">25th pct (3mo)</option>
+              <option value="median">Median ({advLbl})</option>
+              <option value="mean">Mean ({advLbl})</option>
+              <option value="p25">25th pct ({advLbl})</option>
+            </select>
+          </div>
+          <div className="flex flex-col">
+            <label className={labelCls} title={isGlobal
+              ? "Global mode reads the nightly server job, which computes the 63-day (3M) window only."
+              : "Trailing window of daily $ volume: 1M reacts to a recent change in trading (index adds, a deal), 6M is steadier."}>ADV window</label>
+            <select value={advWin} disabled={isGlobal}
+              onChange={(e) => setAdvWindow(Number(e.target.value))}
+              className={`${inputCls} mt-0.5 disabled:opacity-50`} data-testid="liqcap-adv-window">
+              {ADV_WINDOWS.map((w) => <option key={w.d} value={w.d}>{w.label} ({w.d}d)</option>)}
             </select>
           </div>
           <div className="flex-1" />
@@ -1059,9 +1082,9 @@ export default function LiquidityCapacity() {
                     {groupBy !== "bucket" && (
                       <th className="text-left px-2 py-1 font-mono align-bottom"><SortHeader label={LIQ_NAME_COLS.bucket.label} hint={LIQ_NAME_COLS.bucket.hint} columnKey="bucket" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="bucket" rows={rows} />} /></th>
                     )}
-                    <th className="text-right px-2 py-1 font-mono align-bottom"><SortHeader label={LIQ_NAME_COLS.medianMM.label} hint={LIQ_NAME_COLS.medianMM.hint} columnKey="medianMM" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="medianMM" rows={rows} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono align-bottom"><SortHeader label={LIQ_NAME_COLS.meanMM.label} hint={LIQ_NAME_COLS.meanMM.hint} columnKey="meanMM" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="meanMM" rows={rows} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono align-bottom"><SortHeader label={LIQ_NAME_COLS.p25MM.label} hint={LIQ_NAME_COLS.p25MM.hint} columnKey="p25MM" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="p25MM" rows={rows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono align-bottom"><SortHeader label={nameCol("medianMM").label} hint={nameCol("medianMM").hint} columnKey="medianMM" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="medianMM" rows={rows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono align-bottom"><SortHeader label={nameCol("meanMM").label} hint={nameCol("meanMM").hint} columnKey="meanMM" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="meanMM" rows={rows} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono align-bottom"><SortHeader label={nameCol("p25MM").label} hint={nameCol("p25MM").hint} columnKey="p25MM" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="p25MM" rows={rows} />} align="right" /></th>
                     <th className="text-right px-2 py-1 font-mono align-bottom"><SortHeader label={LIQ_NAME_COLS.maxPosPct.label} hint={LIQ_NAME_COLS.maxPosPct.hint} columnKey="maxPosPct" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="maxPosPct" rows={rows} />} align="right" /></th>
                     <th className="text-right px-2 py-1 font-mono align-bottom"><SortHeader label={LIQ_NAME_COLS.maxPosMM.label} hint={LIQ_NAME_COLS.maxPosMM.hint} columnKey="maxPosMM" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="maxPosMM" rows={rows} />} align="right" /></th>
                     <th className="text-right px-2 py-1 font-mono align-bottom"><SortHeader label={LIQ_NAME_COLS.exitDays.label} hint={LIQ_NAME_COLS.exitDays.hint} columnKey="exitDays" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="exitDays" rows={rows} />} align="right" /></th>
