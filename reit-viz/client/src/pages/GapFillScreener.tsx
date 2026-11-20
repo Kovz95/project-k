@@ -68,8 +68,8 @@ const GAP_HINTS: Record<string, Hint> = {
   fillLevel: { does: "Price that fills the gap: the prior bar's close (open gaps) or high / low (full gaps)." },
   currentPrice: { does: "Latest close in the scanned range." },
   pctToFill: { does: "Signed % move from the last price to the fill level: (fill level ÷ price − 1) × 100.", read: "Negative = price must fall to fill (up gaps); positive = it must rise." },
-  daysOpen: { does: "Trading bars since the gap bar.", read: "For a filled gap, the bars it took to fill." },
-  odds: { does: "This name's own history: share of its past gaps in the same direction and size bucket that filled within 20 trading days.", read: "Only gaps before this row's date count; n = how many such gaps." },
+  daysOpen: { does: "Bars since the gap bar: trading days, or weeks on a weekly scan.", read: "For a filled gap, the bars it took to fill." },
+  odds: { does: "This name's own history: share of its past gaps in the same direction and size bucket that filled within 20 trading days (4 weeks on a weekly scan).", read: "Only gaps before this row's date count; n = how many such gaps." },
 };
 const GAP_COLUMNS: FilterColumn<GapRow>[] = [
   { key: "ticker", type: "text", label: "Ticker", get: (r) => r.ticker },
@@ -80,7 +80,7 @@ const GAP_COLUMNS: FilterColumn<GapRow>[] = [
   { key: "currentPrice", type: "num", label: "Last price", get: (r) => r.currentPrice },
   { key: "pctToFill", type: "num", label: "Move to fill %", get: (r) => r.pctToFill },
   { key: "daysOpen", type: "num", label: "Bars open", get: (r) => r.daysOpen },
-  { key: "odds", type: "num", label: "Own fill odds 20d %", get: (r) => r.odds?.rate ?? null },
+  { key: "odds", type: "num", label: "Own fill odds %", get: (r) => r.odds?.rate ?? null },
 ];
 
 
@@ -127,6 +127,8 @@ export default function GapFillScreener({ embedded = false }: { embedded?: boole
   const [minGapPct, setMinGapPct] = useState(0.5);
   const [dirFilter, setDirFilter] = useState<"both" | "up" | "down">("both");
   const [includeFilled, setIncludeFilled] = useState(false);
+  // Daily or weekly full gaps (frequency plan F3 #11).
+  const [bars, setBars] = useState<"daily" | "weekly">("daily");
 
   // ── Run state
   const [running, setRunning] = useState(false);
@@ -149,12 +151,13 @@ export default function GapFillScreener({ embedded = false }: { embedded?: boole
       minGapPct,
       dirFilter,
       includeFilled,
+      bars,
       colFilters: cf.filters,
       rows: sessionRows(results, MAX_SESSION_ROWS),
       skipped,
       universePin: universePin.serialize(),
     }),
-    [universePin.serialize, group.serialize, search, datePreset, asOf, minGapPct, dirFilter, includeFilled, cf.filters, results, skipped],
+    [universePin.serialize, group.serialize, search, datePreset, asOf, minGapPct, dirFilter, includeFilled, bars, cf.filters, results, skipped],
   );
   const hydrateState = useCallback((state: any) => {
     if (!state || typeof state !== "object") return;
@@ -167,6 +170,7 @@ export default function GapFillScreener({ embedded = false }: { embedded?: boole
     if (typeof state.minGapPct === "number" && Number.isFinite(state.minGapPct)) setMinGapPct(state.minGapPct);
     if (state.dirFilter === "both" || state.dirFilter === "up" || state.dirFilter === "down") setDirFilter(state.dirFilter);
     if (typeof state.includeFilled === "boolean") setIncludeFilled(state.includeFilled);
+    setBars(state.bars === "weekly" ? "weekly" : "daily");
     if (Array.isArray(state.rows)) setResults(state.rows);
     if (Array.isArray(state.skipped)) setSkipped(state.skipped);
     if (state.colFilters !== undefined) cf.setAll(state.colFilters);
@@ -189,7 +193,7 @@ export default function GapFillScreener({ embedded = false }: { embedded?: boole
     let done = 0;
     await forEachBounded(scanPool, async (item, i) => {
       try {
-        const r = await scanGapsItem(item, { dateRange, minGapPct, dirFilter, includeFilled, withOdds: true });
+        const r = await scanGapsItem(item, { dateRange, minGapPct, dirFilter, includeFilled, withOdds: true, bars });
         slots[i] = "skip" in r ? { skip: { ticker: item.ticker, reason: r.skip } } : { rows: r.rows };
       } catch (err: any) {
         slots[i] = { skip: { ticker: item.ticker, reason: err?.message || "error" } };
@@ -210,7 +214,7 @@ export default function GapFillScreener({ embedded = false }: { embedded?: boole
     setResults(rows);
     setSkipped(resultSkipped);
     setRunning(false);
-  }, [scanPool, datePreset, asOf, minGapPct, dirFilter, includeFilled]);
+  }, [scanPool, datePreset, asOf, minGapPct, dirFilter, includeFilled, bars]);
 
   // ── Sortable results
   const sort = useTableSort<GapRow>("", "desc", "desc", "gapfill");
@@ -337,7 +341,7 @@ export default function GapFillScreener({ embedded = false }: { embedded?: boole
           <div className={embedded ? "hidden" : ""}>
           <h1 className="text-base font-bold">Gap Fill Screener</h1>
           <p className="text-[10px] text-muted-foreground">
-            Scans daily OHLC for full price gaps (bar's low above the prior high, or high below the prior low) that
+            Scans {bars === "weekly" ? "weekly" : "daily"} OHLC for full price gaps (bar's low above the prior high, or high below the prior low) that
             are still open, and shows the % move from the current price needed to fill each one. Gap-ups above price
             need a decline to fill (negative %); gap-downs below price need a rally (positive %).
           </p>
@@ -399,6 +403,17 @@ export default function GapFillScreener({ embedded = false }: { embedded?: boole
               ))}
             </div>
           </div>
+          <div title="Bar size: daily full gaps, or weekly — a week's low above the prior week's high (or high below its low), on weekly OHLC. The unfinished current week can fill a gap but never makes one.">
+            <div className="text-[10px] text-muted-foreground">Bars</div>
+            <div className="flex gap-1 mt-0.5">
+              {(["daily", "weekly"] as const).map((b) => (
+                <button key={b} type="button" onClick={() => setBars(b)} data-testid={`gapfill-bars-${b}`}
+                  className={`text-[11px] px-2 py-1 rounded border ${bars === b ? "bg-primary text-primary-foreground border-primary" : "bg-background text-muted-foreground border-border hover:text-foreground"}`}>
+                  {b === "daily" ? "Daily" : "Weekly"}
+                </button>
+              ))}
+            </div>
+          </div>
           <label className="flex items-center gap-1.5 text-[11px] pb-1 cursor-pointer" title="Also list gaps that have already been filled (with their fill date)">
             <input type="checkbox" checked={includeFilled} onChange={(e) => setIncludeFilled(e.target.checked)} data-testid="gapfill-include-filled" />
             Include filled
@@ -417,13 +432,13 @@ export default function GapFillScreener({ embedded = false }: { embedded?: boole
             screenId="gap-fill"
             route="/gap-fill"
             presetKey="reit-viz:gap-fill:presets"
-            defaultName={`Gap Fill · ${dirFilter === "both" ? "gaps" : `${dirFilter} gaps`} ≥ ${minGapPct}%`}
+            defaultName={`Gap Fill · ${bars === "weekly" ? "weekly " : ""}${dirFilter === "both" ? "gaps" : `${dirFilter} gaps`} ≥ ${minGapPct}%`}
             getSpec={() => {
               if (scanPool.length === 0) return { error: "Nothing in scope to scan." };
               if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
               return {
-                spec: { items: scanPool.map((t: any) => ({ ticker: t.ticker, name: t.name })), datePreset, minGapPct, dirFilter },
-                summary: `Every night: scan ${scanPool.length} names and report each new open ${dirFilter === "both" ? "" : `${dirFilter} `}gap of ≥ ${minGapPct}%.`,
+                spec: { items: scanPool.map((t: any) => ({ ticker: t.ticker, name: t.name })), datePreset, minGapPct, dirFilter, ...(bars === "weekly" ? { bars } : {}) },
+                summary: `Every night: scan ${scanPool.length} names and report each new open ${bars === "weekly" ? "weekly " : ""}${dirFilter === "both" ? "" : `${dirFilter} `}gap of ≥ ${minGapPct}%${bars === "weekly" ? " (completed weeks)" : ""}.`,
               };
             }}
             getConfig={() => { const { rows, skipped: sk, ...cfg } = serializeState() as any; return cfg; }}
@@ -482,8 +497,8 @@ export default function GapFillScreener({ embedded = false }: { embedded?: boole
                     <th className="text-right px-2 py-1 font-mono"><SortHeader label={<span className="whitespace-normal">Fill level</span>} hint={GAP_HINTS.fillLevel} columnKey="fillLevel" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="fillLevel" rows={results} />} align="right" /></th>
                     <th className="text-right px-2 py-1 font-mono"><SortHeader label={<span className="whitespace-normal">Last price</span>} hint={GAP_HINTS.currentPrice} columnKey="currentPrice" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="currentPrice" rows={results} />} align="right" /></th>
                     <th className="text-right px-2 py-1 font-mono"><SortHeader label={<span className="whitespace-normal">Move to fill %</span>} hint={GAP_HINTS.pctToFill} columnKey="pctToFill" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="pctToFill" rows={results} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono"><SortHeader label={<span className="whitespace-normal">Bars open</span>} hint={GAP_HINTS.daysOpen} columnKey="daysOpen" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="daysOpen" rows={results} />} align="right" /></th>
-                    <th className="text-right px-2 py-1 font-mono"><SortHeader label={<span className="whitespace-normal">Own fill odds 20d %</span>} hint={GAP_HINTS.odds} columnKey="odds" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="odds" rows={results} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono"><SortHeader label={<span className="whitespace-normal">{bars === "weekly" ? "Weeks open" : "Bars open"}</span>} hint={GAP_HINTS.daysOpen} columnKey="daysOpen" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="daysOpen" rows={results} />} align="right" /></th>
+                    <th className="text-right px-2 py-1 font-mono"><SortHeader label={<span className="whitespace-normal">Own fill odds {bars === "weekly" ? "4wk" : "20d"} %</span>} hint={GAP_HINTS.odds} columnKey="odds" sort={sort} filter={<ColumnFilterButton cf={cf} columnKey="odds" rows={results} />} align="right" /></th>
                     <th className="px-2 py-1" />
                   </tr>
                 </thead>

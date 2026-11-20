@@ -5,6 +5,7 @@
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { sliceDateRange } from "@/lib/datePresets";
 import { detectGaps, fillOdds, DEFAULT_PCT_EDGES, type FillOdds, type GapBars, type GapEvent } from "@/lib/gapAnalysis";
+import { barKey, isPeriodComplete } from "@shared/barMode";
 
 export const MIN_BARS = 60;
 
@@ -29,6 +30,34 @@ export interface GapScanSettings {
   dateRange: any; minGapPct: number; dirFilter: "both" | "up" | "down" | string; includeFilled: boolean;
   /** Attach historical fill odds (full history up to the range end; 20-bar horizon). */
   withOdds?: boolean;
+  /** Bar size (frequency plan F3 #11): weekly full gaps = a week's low above the prior week's high
+   *  (or high below its low), on weekly OHLC. The unfinished current week can fill a gap but never
+   *  makes one. Odds horizon 20 days → 4 weeks. Absent = daily. */
+  bars?: "daily" | "weekly";
+}
+
+/** Weekly OHLC from daily GapBars (Monday-based weeks): open = first, high = max, low = min,
+ *  close = last, volume = sum; dated (and keyed) by the week's last trading day. */
+export function weeklyGapBars(b: GapBars): GapBars {
+  const out: GapBars = { freq: "weekly", keys: [], dates: [], opens: [], highs: [], lows: [], closes: [], volumes: b.volumes ? [] : null };
+  let key = Number.NaN;
+  for (let i = 0; i < b.dates.length; i++) {
+    const k = barKey(b.dates[i].slice(0, 10), "weekly");
+    if (k !== key) {
+      key = k;
+      out.keys.push(b.keys[i]); out.dates.push(b.dates[i]); out.opens.push(b.opens[i]); out.highs.push(b.highs[i]); out.lows.push(b.lows[i]); out.closes.push(b.closes[i]);
+      if (out.volumes && b.volumes) out.volumes.push(b.volumes[i]);
+      continue;
+    }
+    const j = out.dates.length - 1;
+    out.keys[j] = b.keys[i]; out.dates[j] = b.dates[i];
+    if (!(Number.isFinite(out.opens[j]))) out.opens[j] = b.opens[i];
+    if (b.highs[i] > out.highs[j]) out.highs[j] = b.highs[i];
+    if (b.lows[i] < out.lows[j]) out.lows[j] = b.lows[i];
+    out.closes[j] = b.closes[i];
+    if (out.volumes && b.volumes) out.volumes[j] += b.volumes[i];
+  }
+  return out;
 }
 
 /** Adjusted daily OHLC as GapBars: highs/lows/opens scaled into adjusted-close space. */
@@ -75,9 +104,15 @@ export async function scanGapsItem(item: { ticker: string; name?: string }, st: 
   const currentPrice = sliced.adjCloses[n - 1];
   if (!Number.isFinite(currentPrice) || currentPrice <= 0) return { skip: "bad last close" };
 
-  const events = detectGaps(item.ticker, adjustedDailyBars(sliced), {
+  const weekly = st.bars === "weekly";
+  const toBars = (d: Parameters<typeof adjustedDailyBars>[0]) => (weekly ? weeklyGapBars(adjustedDailyBars(d)) : adjustedDailyBars(d));
+  const bars = toBars(sliced);
+  // The current week isn't over: it can fill a gap (that already happened) but can't make one.
+  const lastI = bars.closes.length - 1;
+  const formingLast = weekly && !isPeriodComplete(bars.dates[lastI].slice(0, 10), "weekly");
+  const events = detectGaps(item.ticker, bars, {
     type: "full", minPct: minGapPct, minAtr: 0, hourlyMode: "every", includeExDiv: true, horizons: [],
-  });
+  }).filter((e) => !(formingLast && e.i === lastI));
   let history: GapEvent[] | null = null;
   if (st.withOdds) {
     // Every full gap in the name's history up to the range end (the odds use only gaps before each row's date).
@@ -85,14 +120,14 @@ export async function scanGapsItem(item: { ticker: string; name?: string }, st: 
     let cut = ohlcv.dates.length;
     while (cut > 0 && ohlcv.dates[cut - 1] > end) cut--;
     const all = { ...ohlcv, dates: ohlcv.dates.slice(0, cut), opens: ohlcv.opens.slice(0, cut), highs: ohlcv.highs.slice(0, cut), lows: ohlcv.lows.slice(0, cut), closes: ohlcv.closes.slice(0, cut), adjCloses: ohlcv.adjCloses.slice(0, cut) };
-    history = detectGaps(item.ticker, adjustedDailyBars(all), { type: "full", minPct: 0, minAtr: 0, hourlyMode: "every", includeExDiv: true, horizons: [] });
+    history = detectGaps(item.ticker, toBars(all), { type: "full", minPct: 0, minAtr: 0, hourlyMode: "every", includeExDiv: true, horizons: [] });
   }
   const out: GapRow[] = [];
   for (const e of events) {
     if (dirFilter !== "both" && e.dir !== dirFilter) continue;
     if (e.filled && !includeFilled) continue;
     const row = toRow(item, e, currentPrice);
-    if (history) row.odds = fillOdds(history, e.dir, e.sizePct, DEFAULT_PCT_EDGES, 20, e.date);
+    if (history) row.odds = fillOdds(history, e.dir, e.sizePct, DEFAULT_PCT_EDGES, weekly ? 4 : 20, e.date);
     out.push(row);
   }
   return { rows: out };

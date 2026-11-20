@@ -1229,16 +1229,16 @@ const gapFill: Adapter = async (spec) => {
   const perItem = await boundedMap(spec.items as any[], async (item) => {
     const hits: AlertHit[] = [];
     let r: any;
-    try { r = await eng.scanGapsItem(item, { dateRange, minGapPct: spec.minGapPct, dirFilter: spec.dirFilter, includeFilled: false }); } catch { return hits; }
+    try { r = await eng.scanGapsItem(item, { dateRange, minGapPct: spec.minGapPct, dirFilter: spec.dirFilter, includeFilled: false, bars: spec.bars === "weekly" ? "weekly" : undefined }); } catch { return hits; }
     if ("skip" in r) return hits;
     for (const g of r.rows) {
       hits.push({
         key: `${g.ticker}|${g.direction}|${g.gapDate}`,
         subject: g.ticker,
-        label: `open gap ${g.direction} ${fmt(g.gapSizePct, 1)}% on ${g.gapDate} · ${fmt(g.pctToFill, 1)}% to fill`,
+        label: `open ${spec.bars === "weekly" ? "weekly " : ""}gap ${g.direction} ${fmt(g.gapSizePct, 1)}% on ${g.gapDate} · ${fmt(g.pctToFill, 1)}% to fill`,
         direction: g.direction === "up" ? -1 : 1,
         date: g.gapDate,
-        detail: `fill level ${fmt(g.fillLevel)} · current ${fmt(g.currentPrice)} · open ${g.daysOpen} bars`,
+        detail: `fill level ${fmt(g.fillLevel)} · current ${fmt(g.currentPrice)} · open ${g.daysOpen} ${spec.bars === "weekly" ? "weeks" : "bars"}`,
       });
     }
     return hits;

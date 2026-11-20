@@ -4,7 +4,7 @@ import {
   detectGaps, fillWithin, summarize, survivalCurve, makeBuckets, bucketTable, thresholdCurve, timeline,
   analyzeConditions, byName, fillOdds, benchGapDirs, type GapBars, type GapOpts,
 } from "../client/src/lib/gapAnalysis";
-import { adjustedDailyBars } from "../client/src/lib/gapFillEngine";
+import { adjustedDailyBars, weeklyGapBars } from "../client/src/lib/gapFillEngine";
 
 let failures = 0;
 function eq(got: unknown, want: unknown, msg: string) {
@@ -152,6 +152,22 @@ function legacy(d: any, minGapPct: number) {
       .map((e) => [e.date, e.dir, +e.sizePct.toFixed(8), +e.fillLevel.toFixed(8), e.fillKey, e.filled ? e.barsToFill : e.avail]);
     eq(got.length > 0 && JSON.stringify(got) === JSON.stringify(want), true, `engine = legacy loop row for row at min ${minPct}% (${want.length} gaps)`);
   }
+}
+
+console.log("weekly bars (frequency plan F3 #11)");
+{
+  // Weekdays from Monday 2024-01-01; week 2 trades entirely above week 1's high.
+  const days = ["2024-01-01", "2024-01-02", "2024-01-03", "2024-01-04", "2024-01-05", "2024-01-08", "2024-01-09", "2024-01-10", "2024-01-11", "2024-01-12", "2024-01-15", "2024-01-16"];
+  const rows: Array<[number, number, number, number]> = [
+    [100, 101, 99, 100], [100, 102, 99.5, 101], [101, 103, 100, 102], [102, 103.5, 101, 103], [103, 104, 102, 103.5],
+    [106, 107, 105.5, 106.5], [106.5, 108, 106, 107], [107, 108.5, 106.2, 108], [108, 109, 107, 108.5], [108.5, 110, 108, 109],
+    [109, 109.5, 103.8, 104], [104, 105, 103.5, 104.5],
+  ];
+  const d: GapBars = { freq: "daily", keys: days, dates: days, opens: rows.map((r) => r[0]), highs: rows.map((r) => r[1]), lows: rows.map((r) => r[2]), closes: rows.map((r) => r[3]) };
+  const w = weeklyGapBars(d);
+  eq([w.dates, w.opens, w.highs, w.lows, w.closes], [["2024-01-05", "2024-01-12", "2024-01-16"], [100, 106, 109], [104, 110, 109.5], [99, 105.5, 103.5], [103.5, 109, 104.5]], "weekly OHLC: first open, max high, min low, last close, dated the week's last day");
+  const ev = detectGaps("X", w, { type: "full", minPct: 0, minAtr: 0, hourlyMode: "every", includeExDiv: true, horizons: [] });
+  eq(ev.map((e) => [e.dir, e.date, e.fillLevel, e.filled]), [["up", "2024-01-12", 104, true]], "week 2's low (105.5) above week 1's high (104) = a weekly up gap, filled by week 3's low");
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");
