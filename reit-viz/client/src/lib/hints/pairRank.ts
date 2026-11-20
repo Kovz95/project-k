@@ -340,7 +340,7 @@ export const PRK_HINTS: HintCatalog = {
     does: "Which side of their own daily MA (the run's, on dividend-adjusted closes, at the run date) the two legs are on: both above, both below, or split — and then which leg is the one above. Hover a cell for both legs' distance and percentile. The ratio chart can't show this.",
     read: "MA / pullback study: since 2021, 'ratio above its MA → long that leg' held up only with both legs above (3M +33 bp vs −47 both below, −52 split; no t above 2). Sort to group them.",
   },
-  "prk-setups-col-name": { does: "The name." },
+  "prk-setups-col-name": { does: "The company: ticker and name of the stock this row scores." },
   "prk-setups-col-score": { does: "Mean pair verdict ×100: the average of tanh(z / 2) over every pair the name is in (+ = long in most of them)." },
   "prk-setups-col-edge": { does: "Average expected spread of this name against every other name over the horizon, in bp." },
   "prk-setups-col-long": { does: "Pairs where this name is the LONG leg with |z| at or above the call threshold." },

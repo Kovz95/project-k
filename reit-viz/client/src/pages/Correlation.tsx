@@ -1417,10 +1417,10 @@ function DislocationScanPanel({
             <div className="text-[9px] uppercase font-semibold text-muted-foreground tracking-wider">Base</div>
             <div className="flex gap-1">
               {(["daily", "weekly"] as const).map((b) => (
-                <button key={b} type="button" onClick={() => setDislocBase(b)} data-testid={`disloc-base-${b}`}
+                <Hinted key={b} id="disloc-base"><button type="button" onClick={() => setDislocBase(b)} data-testid={`disloc-base-${b}`}
                   className={`px-2 py-1 text-[10px] font-mono rounded border transition-colors ${dislocBase === b ? "bg-primary text-primary-foreground border-primary" : "border-border/40 text-muted-foreground hover:bg-accent"}`}>
                   {b === "daily" ? "D" : "W"}
-                </button>
+                </button></Hinted>
               ))}
             </div>
           </div>

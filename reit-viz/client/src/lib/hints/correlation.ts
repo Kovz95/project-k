@@ -301,6 +301,10 @@ export const CORR_HINTS: HintCatalog = {
     does: "Single names whose average correlation to their subindustry peers collapsed (z ≤ −threshold); groups need at least 4 members.",
     read: "Underperforming the group over the window = SHORT candidate, outperforming = LONG candidate.",
   },
+  "disloc-base": {
+    does: "Base timeframe of Breakdown, Spread z and Recoupling: the pair's correlation, its change and the spread's mean-reversion test on daily or weekly bars.",
+    read: "Weekly reads the slower, cleaner relationship: the window counts weeks, the change spans 4 weeks and half-lives are in weeks.",
+  },
   "disloc-scope-universe": {
     does: "Scope = the ticker universe (Universe page filter) narrowed by the chips below; every pair among them is scanned.",
     note: "N names = N(N−1)/2 pairs, so a 500-name universe is slow — filter it.",
