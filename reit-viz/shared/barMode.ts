@@ -43,6 +43,32 @@ export function isPeriodComplete(date: string, mode: BarMode): boolean {
   }
 }
 
+/** One shared date per bucket, so series on different calendars land on the same bar: weekly →
+ *  that week's Friday (Monday-based weeks; Saturday / Sunday stamps fold back to it), monthly →
+ *  the month's 1st (FRED's monthly stamp). Daily returns the date. */
+export function periodStamp(date: string, mode: BarMode): string {
+  if (mode === "daily") return date;
+  if (mode === "monthly") return `${date.slice(0, 7)}-01`;
+  const t = Date.UTC(+date.slice(0, 4), +date.slice(5, 7) - 1, +date.slice(8, 10));
+  const dow = new Date(t).getUTCDay(); // 0 Sun … 6 Sat
+  const toFri = dow === 0 ? -2 : 5 - dow; // Sunday belongs to the Monday-based week before
+  return new Date(t + toFri * 86400000).toISOString().slice(0, 10);
+}
+
+/** Last finite value of each bucket, dated periodStamp (points sorted by time). Daily returns the input. */
+export function resampleStamped<T extends { time: string; value: number }>(points: readonly T[], mode: BarMode): T[] {
+  if (mode === "daily") return points as T[];
+  const out: T[] = [];
+  for (const p of points) {
+    if (!Number.isFinite(p.value)) continue;
+    const time = periodStamp(p.time, mode);
+    const q = { ...p, time };
+    if (out.length && out[out.length - 1].time === time) out[out.length - 1] = q;
+    else out.push(q);
+  }
+  return out;
+}
+
 /** Bucket key of an ISO date: Monday-based week number, or year·12 + month. */
 export function barKey(date: string, mode: BarMode): number {
   if (mode === "monthly") return +date.slice(0, 4) * 12 + (+date.slice(5, 7) - 1);

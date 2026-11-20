@@ -3,6 +3,7 @@ import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { fetchMacroCatalog, fetchMacroSeries, clearMacroCache } from "@/lib/macroStatic";
 import { applyTransform, windowInBars } from "@/lib/transforms";
+import { parseBarMode, resampleStamped, type BarMode } from "@shared/barMode";
 import {
   createChart,
   ColorType,
@@ -510,6 +511,10 @@ export default function Macro() {
   const [indicatorPaneId, setIndicatorPaneId] = useState<string | null>(null);
   const [macroGridLayout, setMacroGridLayout] = useState<GridLayout>("1x1");
   const [macroChartType, setMacroChartType] = useState<MacroChartType>("line");
+  // Display bars (frequency plan F3 #12): weekly / monthly show each series' last value of the
+  // week / month on one shared date (Friday / the 1st), so daily rates line up with monthly prints.
+  // Series already coarser stay as they are; Z / % windows then count the displayed bars.
+  const [displayBars, setDisplayBars] = useState<BarMode>("daily");
   const [addMode, setAddMode] = useState<"overlay" | "new">("overlay");
   const [targetPaneId, setTargetPaneId] = useState<string>("auto");
   const [collapsedCategories, setCollapsedCategories] = useState<Set<string>>(new Set([
@@ -531,7 +536,8 @@ export default function Macro() {
     showIndicators,
     addMode,
     targetPaneId,
-  }), [panes, selectedIds, macroGridLayout, macroChartType, collapsedCategories, indicatorsMap, showIndicators, addMode, targetPaneId]);
+    displayBars,
+  }), [panes, selectedIds, macroGridLayout, macroChartType, collapsedCategories, indicatorsMap, showIndicators, addMode, targetPaneId, displayBars]);
 
   const restoreMacro = useCallback((state: any) => {
     if (state.panes !== undefined) { setPanes(state.panes); presetAppliedRef.current = true; }
@@ -543,6 +549,7 @@ export default function Macro() {
     if (typeof state.showIndicators === "boolean") setShowIndicators(state.showIndicators);
     if (state.addMode !== undefined) setAddMode(state.addMode);
     if (state.targetPaneId !== undefined) setTargetPaneId(state.targetPaneId);
+    setDisplayBars(parseBarMode(state.displayBars));
   }, []);
 
   useWorkspaceTab("macro", serializeMacro, restoreMacro);
@@ -653,6 +660,14 @@ export default function Macro() {
     queryFn: () => fetchMacroSeries(selectedIds),
     enabled: selectedIds.length > 0,
   });
+  // What the panes plot: the series as published, or period-end values on the shared stamps.
+  const displayData = useMemo(() => {
+    const src = seriesResult || {};
+    if (displayBars === "daily") return src;
+    const out: typeof src = {};
+    for (const [id, e] of Object.entries(src)) out[id] = { ...e, data: resampleStamped(e.data, displayBars) };
+    return out;
+  }, [seriesResult, displayBars]);
 
   // Refresh mutation (not available in static mode)
   const refreshMutation = useMutation<{ timestamp: string }>({
@@ -1024,6 +1039,17 @@ export default function Macro() {
             testId="macro-grid-picker"
           />
 
+          {/* Display bars: D / W / M (period-end values on a shared date) */}
+          <div className="flex gap-0.5 border border-border/50 rounded p-0.5"
+            title="Display bars: daily as published, or each series' last value of the week / month on one shared date (Friday / the 1st), so daily rates line up with weekly and monthly prints. Z / % windows count the displayed bars.">
+            {(["daily", "weekly", "monthly"] as const).map((b) => (
+              <Button key={b} variant={displayBars === b ? "default" : "ghost"} size="sm" className="h-5 px-1.5 text-[9px]"
+                onClick={() => setDisplayBars(b)} data-testid={`macro-bars-${b}`}>
+                {b === "daily" ? "D" : b === "weekly" ? "W" : "M"}
+              </Button>
+            ))}
+          </div>
+
           {/* Chart type toggle: line vs line-scatter */}
           <div className="flex gap-0.5 border border-border/50 rounded p-0.5">
             <Button
@@ -1109,7 +1135,7 @@ export default function Macro() {
                     <MacroPane
                       key={p.id}
                       pane={p}
-                      allData={seriesResult || {}}
+                      allData={displayData}
                       height={0}
                       isMaximized={maximizedPane === p.id}
                       onMaximize={setMaximizedPane}

@@ -8,6 +8,7 @@ const close = (a: number, b: number, tol = 1e-9) => Math.abs(a - b) <= tol;
 import { derivedPairs, isDerivedSeriesMetric } from "../shared/derivedMetrics";
 import { percentStorageByName } from "../shared/metricChange";
 import { weeklySeries, weeklyPriceMatrix } from "../client/src/lib/pcaMath";
+import { periodStamp, resampleStamped } from "../shared/barMode";
 import { windowInBars, barsPerTradingDay } from "../client/src/lib/transforms";
 import { universalChartConfig } from "../client/src/lib/universalChartHandoff";
 import { resampleBundle } from "../client/src/lib/universalSweep";
@@ -155,6 +156,21 @@ check("monthly bundle mid-month: last bar is October's close", moMid.dates[moMid
   check("weekly series stamp each week on its Friday", JSON.stringify(wu.dates) === JSON.stringify(["2026-11-13", "2026-11-20"]) && JSON.stringify(wo.dates) === JSON.stringify(["2026-11-13", "2026-11-20"]) && JSON.stringify(wu.values) === JSON.stringify([2, 4]), [wu, wo]);
   const pm = weeklyPriceMatrix({ dates: ["2026-11-12", "2026-11-13", "2026-11-19", "2026-11-20"], tickers: ["US", "XX"], prices: [[1, 10], [2, null], [3, 20], [4, null]] });
   check("weekly price matrix: one row per week, each column's last value in it", JSON.stringify(pm.dates) === JSON.stringify(["2026-11-13", "2026-11-20"]) && JSON.stringify(pm.prices) === JSON.stringify([[2, 10], [4, 20]]), pm);
+}
+
+// ── Macro W/M display: period-end values on one shared stamp ──
+{
+  check("periodStamp: weekly → Friday (Sat/Sun fold back), monthly → the 1st",
+    periodStamp("2026-11-16", "weekly") === "2026-11-20" && periodStamp("2026-11-21", "weekly") === "2026-11-20"
+    && periodStamp("2026-11-22", "weekly") === "2026-11-20" && periodStamp("2026-11-30", "monthly") === "2026-11-01");
+  // A daily rate and a monthly print (FRED stamps the 1st) land on the same monthly bar.
+  const rate = [{ time: "2026-10-29", value: 4.1 }, { time: "2026-10-30", value: 4.2 }, { time: "2026-11-02", value: 4.3 }];
+  const cpi = [{ time: "2026-10-01", value: 320 }, { time: "2026-11-01", value: 321 }];
+  const rm = resampleStamped(rate, "monthly"), cm = resampleStamped(cpi, "monthly");
+  check("monthly display: rate's month-end value and the print share the month's 1st",
+    JSON.stringify(rm) === JSON.stringify([{ time: "2026-10-01", value: 4.2 }, { time: "2026-11-01", value: 4.3 }]) && cm[0].time === rm[0].time, [rm, cm]);
+  const claims = [{ time: "2026-11-14", value: 220 }]; // a Saturday week-ending stamp
+  check("weekly display: a Saturday-stamped weekly print joins that week's Friday", resampleStamped(claims, "weekly")[0].time === resampleStamped([{ time: "2026-11-13", value: 4 }], "weekly")[0].time);
 }
 
 // ── Correlation matrix monthly bars: one bar per month, dated the month's last calendar day ──

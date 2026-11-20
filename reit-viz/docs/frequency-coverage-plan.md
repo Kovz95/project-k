@@ -333,6 +333,10 @@ monotonically D → W/D → M/D).
 | F3 #2 Stock Screener per-condition W/M | a1fb191a | done · test-screener-freq.ts |
 | F3 #3 Correlation matrix D/W/M | c470e500 | done |
 | F3 #4 Universal catalog day windows on W/M | d5bbe3e0 | done (keyTechnicals S/R & pattern walk-forward still need ~250 bars; seasonal edge stays daily) |
+| F3 #5 Pairs "Stats on D/W/M" (z, β, corr, R², spread-z, OLS-z, %ile, cointegration on period-end joint rows) + Return Distribution D/W/M | b8bed955 | done · test-pairs-freq.ts (Signal Analyzer + legs-vs-MA stay daily; hourly not added) |
+| F3 #6 PCA weekly returns (page, metric-source and group-worker paths) | 59432e90 | done · Friday-dated week ends line up mixed calendars |
+| F3 #7 Re-Rate Tails / Returns distribution D/W/M | dfea18df | done · stride 5 / 21 trading days (the trailing series carries no dates) |
+| F3 #8 derived "HV 52W", "HV 36M", "12-1M Price Chg%" | b864718f | done · Beta 2Y weekly not added (the derived layer reads one ticker; Macro Sensitivity has beta) |
 
 | Part B V1 growth-adjusted metrics: "PEG (P/FFO, NTM)", "PEG (P/AFFO, NTM)", "FFO yield + growth (NTM)", "AFFO yield + growth (NTM)" (shared/growthAdjusted) | see git log | done · test-growth-adjusted.ts; checked on prod data (O PEG 3.6 / 11.3%, PLD 3.7, VICI 9.1, EQIX FY0-basis guard) |
 
