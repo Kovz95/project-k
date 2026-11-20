@@ -77,6 +77,7 @@ import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency, isValidFrequency } from "@/lib/useFrequency";
+import { HOURLY_BARS_PER_DAY, HOURLY_MAX_NAMES, isHourlyFrequency, loadHourlyOhlc } from "@/lib/hourlyBars";
 import { weeklyDownsample, weeklyDownsamplePrices, expandWeeklyToDaily } from "@/lib/weeklyDownsample";
 import { getDailyIndexFromWeekly } from "@/lib/getDailyIndexFromWeekly";
 import { Button } from "@/components/ui/button";
@@ -394,8 +395,12 @@ export default function Oscillators() {
     "osc",
     "daily",
     isRunning,
-    mode === "pair" || mode === "pairCombo" ? ["daily"] : undefined
+    // Hourly bars (lib/hourlyBars) for single names on price: no combined basket, no metric input.
+    mode === "pair" || mode === "pairCombo" ? ["daily"]
+      : priceOnlyMode || pickedMetric ? undefined
+      : ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily", "hourly"]
   );
+  const hourlyRun = isHourlyFrequency(frequency);
   const ht = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
 
   useEffect(() => {
@@ -420,8 +425,15 @@ export default function Oscillators() {
     }
   }, [filteredAllTickers, selectedTicker, allTickers]);
 
-  const fetchTickerData = (ticker: string, allDates: string[]) =>
-    fetchOscTickerData(ticker, allDates, { pairTickerA, pairTickerB, dateRange, metric: runMetric });
+  const fetchTickerData = async (ticker: string, allDates: string[]) => {
+    if (!hourlyRun) return fetchOscTickerData(ticker, allDates, { pairTickerA, pairTickerB, dateRange, metric: runMetric });
+    // Hourly path: the name's adjusted 60-minute bars, labelled "YYYY-MM-DD HH:MM" (single names, price).
+    if (ticker.startsWith("__PAIR__") || ticker.startsWith("BASKET:") || runMetric) return null;
+    const h = await loadHourlyOhlc(ticker, dateRange);
+    if (!h || h.closes.length < 700) return null;
+    const gmap = new Map(allDates.map((d, i) => [d, i] as const));
+    return { closes: h.closes, highs: h.highs, lows: h.lows, volumes: h.volumes, priceDates: h.labels, globalIndices: h.sessionDates.map((d) => gmap.get(d) ?? -1) };
+  };
 
   /** Input Series change: switching to / from / between metrics clears the results (and the
    *  Evaluate result) and invalidates any run in flight. A handler, not an effect, so preset /
@@ -520,6 +532,11 @@ export default function Oscillators() {
       setIsRunning(false);
       return;
     }
+    if (hourlyRun && tickerList.length > HOURLY_MAX_NAMES) {
+      setIsRunning(false);
+      window.alert(`Hourly runs take at most ${HOURLY_MAX_NAMES} names (this scope has ${tickerList.length}). Narrow the scope, or use a daily / weekly frequency.`);
+      return;
+    }
 
     setProgress({ current: 0, total: tickerList.length });
     // Universe / basket runs on a metric: load it for every name in ONE batch request.
@@ -528,7 +545,7 @@ export default function Oscillators() {
 
     // EWO mode — daily with worker pool
     if (runSubMode === "ewo") {
-      if (frequency === "daily") {
+      if (frequency === "daily" || hourlyRun) { // hourly bars run the daily kernel with 7 bars / day
         workerPoolRef.current?.terminate();
         const concurrency = Math.min(Math.max(2, navigator.hardwareConcurrency || 4), 8);
         const { RealWorkerPool } = await import("@/lib/realWorkerPool");
@@ -536,6 +553,7 @@ export default function Oscillators() {
         workerPoolRef.current = pool;
 
         const ewoParams = {
+          ...(hourlyRun ? { barsPerDay: HOURLY_BARS_PER_DAY } : {}),
           ewoFast: ewoGrid.fast,
           ewoSlow: ewoGrid.slow,
           ewoThresholdPct: ewoGrid.thr,
@@ -875,7 +893,7 @@ export default function Oscillators() {
                     const dailyIdx =
                       (ht === "weekly" || ht === "monthly") && weeklyObj ? fo(sig.index, weeklyObj) : sig.index;
                     if (dailyIdx < 0) continue;
-                    const profile = Lt(dailyCloses, dailyIdx, targetReturn, sig.direction, bandObj, minHold);
+                    const profile = Lt(dailyCloses, dailyIdx, targetReturn, sig.direction, bandObj, minHold, null, hourlyRun ? HOURLY_BARS_PER_DAY : 1);
                     sig.direction === "buy" ? buyProfiles.push(profile) : sellProfiles.push(profile);
                     if (minHold > 0) lastIdx = sig.index + minHold;
                   }
@@ -1201,7 +1219,7 @@ export default function Oscillators() {
       // Outcomes on PRICE: the metric only decides when a signal fires.
       const outPrices = tradeCloses ?? closes;
       const result = hr(outPrices, datesArr, signalIndices, evalSide, targetReturn, minHold, null, "3M",
-        evalHt === "weekly" || evalHt === "monthly" ? evalHt : null); // horizons stay calendar time on weekly / monthly bars
+        evalHt === "weekly" || evalHt === "monthly" ? evalHt : hourlyRun ? "hourly" : null); // horizons stay calendar time on weekly / monthly / hourly bars
       if (evalToken !== runTokenRef.current) return; // Input Series switched: drop the stale result
       setEvalResult(result);
       setEvalRanKey(startKey);
@@ -2234,6 +2252,7 @@ export default function Oscillators() {
                           getSpec={() => {
                             const { tickerList, combinedBasket } = buildRunList();
                             if (!tickerList.length) return { error: "Nothing in scope to screen." };
+                            if (hourlyRun) return { error: "Hourly runs aren't available as nightly alerts — use a daily, weekly or monthly frequency." };
                             if (lastScreenFreqRef.current && lastScreenFreqRef.current !== String(frequency)) return { error: "The frequency changed since this screen ran — re-run the screen first." };
                             return {
                               spec: {

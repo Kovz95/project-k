@@ -45,8 +45,9 @@ import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { buildFiringInfo, firingMatches, type FiringInfo, type FiringFilter } from "@/lib/screenFiring";
 import {
   detectRsiThresholdSignals, detectStochKDCross, detectHaFlip, detectComposite,
-  loadHarsiTickerData, loadHarsiPairData, loadHarsiItemData, loadHarsiMetricData, harsiRunMetric, harsiScreenFiring, type HarsiScreenSpec,
+  loadHarsiTickerData, loadHarsiPairData, loadHarsiItemData, loadHarsiMetricData, loadHarsiHourlyData, harsiRunMetric, harsiScreenFiring, type HarsiScreenSpec,
 } from "@/lib/harsiEngine";
+import { HOURLY_BARS_PER_DAY, HOURLY_MAX_NAMES, isHourlyFrequency } from "@/lib/hourlyBars";
 import { inputMetricOf, primeSignalMetric, metricHandoffSeries } from "@/lib/signalSeries";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
@@ -626,11 +627,18 @@ export default function HarsiOptimizer() {
   const [bandMax, setBandMax] = useState(0.07);
   const [minHold, setMinHold] = useState(1);
   const [running, setRunning] = useState(false);
+  const [inputSelection, setInputSelection] = usePersistedState(
+    "harsi-input-selection",
+    defaultInputSelection
+  );
   const { frequency, setFrequency, frequencyUI } = useFrequency("harsi", "daily", running,
     // Offer only what runs: pairs and a combined basket load daily bars with no resampling (the
     // worker ignores the frequency there), so they are daily-only; W/D and M/D ran on plain
     // weekly / monthly bars (= W, M), so they are not offered (frequency plan B10, B11).
-    runMode === "pair" || runMode === "pairCombo" || (runMode === "basket" && basketMode === "combined") ? ["daily"] : ["daily", "weekly", "monthly"]);
+    runMode === "pair" || runMode === "pairCombo" || (runMode === "basket" && basketMode === "combined") ? ["daily"]
+      // Hourly bars (lib/hourlyBars) for single names on price — a metric has no hourly series.
+      : inputMetricOf(inputSelection) ? ["daily", "weekly", "monthly"] : ["daily", "weekly", "monthly", "hourly"]);
+  const hourlyRun = isHourlyFrequency(frequency);
   const resampleMode = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const [workerProgress, setWorkerProgress] = useState<{
@@ -638,10 +646,6 @@ export default function HarsiOptimizer() {
     done: number;
     total: number;
   } | null>(null);
-  const [inputSelection, setInputSelection] = usePersistedState(
-    "harsi-input-selection",
-    defaultInputSelection
-  );
   const { results, setResults, persistResults, persistedSnapshot } = useRunResultsState<HarsiTickerResult>("harsi:results", (r) => slimOptimizerRows(r as any[], { maxConfigs: 24 }) as HarsiTickerResult[]);
   const rank = useUniverseRanking({ storageKey: "harsi:pairRanking", results, running, extract: harsiRankEntries });
   const [priceContextMap, setPriceContextMap] = useState<Map<string, any>>(new Map());
@@ -878,6 +882,11 @@ export default function HarsiOptimizer() {
       setRunning(false);
       return;
     }
+    if (hourlyRun && tickerList.length > HOURLY_MAX_NAMES) {
+      setRunning(false);
+      window.alert(`Hourly runs take at most ${HOURLY_MAX_NAMES} names (this scope has ${tickerList.length}). Narrow the scope, or use a daily / weekly frequency.`);
+      return;
+    }
 
     setProgress({ current: 0, total: tickerList.length });
     // Universe / basket runs on a metric: load it for every name in ONE batch request.
@@ -912,6 +921,7 @@ export default function HarsiOptimizer() {
       bandMin,
       bandMax,
       minHold,
+      ...(hourlyRun ? { barsPerDay: HOURLY_BARS_PER_DAY } : {}),
     };
 
     const accumulated: HarsiTickerResult[] = [];
@@ -1155,7 +1165,10 @@ export default function HarsiOptimizer() {
     try {
       const dates = await getDates();
       let data: any;
-      if (runMetric) {
+      if (hourlyRun) {
+        const sym = runMode === "basket" ? (basketMode === "combined" ? "" : basketTickers[0] ?? "") : runMode === "single" ? selectedTicker : runMode === "pair" ? "" : filteredByUniverse[0]?.ticker ?? "";
+        data = sym ? await loadHarsiHourlyData(sym, dates, dateRange) : null;
+      } else if (runMetric) {
         // HA-RSI on the metric, outcomes on price (data.priceCloses).
         const sym = runMode === "basket" ? basketTickers[0] : runMode === "single" ? selectedTicker : filteredByUniverse[0]?.ticker ?? "";
         data = sym ? await loadHarsiMetricData(sym, runMetric, resampleMode, dates, dateRange) : null;
@@ -1266,7 +1279,7 @@ export default function HarsiOptimizer() {
         minHold,
         null,
         "3M",
-        resampleMode === "weekly" || resampleMode === "monthly" ? resampleMode : null // horizons stay calendar time on weekly / monthly bars
+        resampleMode === "weekly" || resampleMode === "monthly" ? resampleMode : hourlyRun ? "hourly" : null // horizons stay calendar time on weekly / monthly / hourly bars
       );
       if (evalToken !== runTokenRef.current) return; // Input Series switched: drop the stale result
       setEvalResult(evalRes);
@@ -1290,6 +1303,7 @@ export default function HarsiOptimizer() {
     runMetric,
     runMode,
     resampleMode,
+    hourlyRun,
     selectedTicker,
     pairTickerA,
     pairTickerB,
@@ -1444,7 +1458,7 @@ export default function HarsiOptimizer() {
         state.frequency === "daily" ||
         state.frequency === "weekly" ||
         state.frequency === "monthly" ||
-        state.frequency === "weekly_on_daily" || state.frequency === "monthly_on_daily"
+        state.frequency === "weekly_on_daily" || state.frequency === "monthly_on_daily" || state.frequency === "hourly"
       )
         setFrequency(state.frequency);
       else if (
@@ -2640,6 +2654,7 @@ export default function HarsiOptimizer() {
                       getSpec={() => {
                         const { tickerList, combinedBasket } = buildRunList();
                         if (!tickerList.length) return { error: "Nothing in scope to screen." };
+                        if (hourlyRun) return { error: "Hourly runs aren't available as nightly alerts — use a daily, weekly or monthly frequency." };
                         if (lastScreenFreqRef.current && lastScreenFreqRef.current !== String(frequency)) return { error: "The frequency changed since this screen ran — re-run the screen first." };
                         return {
                           spec: {

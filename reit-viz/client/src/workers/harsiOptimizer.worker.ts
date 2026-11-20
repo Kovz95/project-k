@@ -52,6 +52,8 @@ interface Params {
   bandMin: number;
   bandMax: number;
   minHold: number;
+  /** Bars per trading day (hourly path: 7) — forward horizons count these. Default 1. */
+  barsPerDay?: number;
 }
 
 const SIGNAL_LABELS: Record<string, { label: string; description: string }> = {
@@ -180,7 +182,7 @@ function run(msg: any) {
     for (const sig of signals) {
       if (p.minHold > 0 && sig.index < lastIdx) continue;
       if (sig.index < 0 || sig.index >= closes.length) continue;
-      const profile = computeForwardProfile(tradeCloses, sig.index, p.targetReturn, sig.direction as any, bandObj as any, p.minHold);
+      const profile = computeForwardProfile(tradeCloses, sig.index, p.targetReturn, sig.direction as any, bandObj as any, p.minHold, null, p.barsPerDay ?? 1);
       sig.direction === "buy" ? buyProfiles.push(profile) : sellProfiles.push(profile);
       if (p.minHold > 0) lastIdx = sig.index + p.minHold;
     }

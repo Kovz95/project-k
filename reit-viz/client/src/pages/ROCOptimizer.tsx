@@ -57,6 +57,7 @@ import { alertRange, alertPresetKey } from "@/lib/alerts";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
+import { HOURLY_BARS_PER_DAY, HOURLY_MAX_NAMES, isHourlyFrequency, loadHourlyOhlc } from "@/lib/hourlyBars";
 import { getTickers, getDates, getGroupMedianByIndex } from "@/lib/dataService";
 import { filterByDateRange, fetchInputSeries } from "@/lib/optimizerInputSeries";
 import { getTickerRaw } from "@/lib/dataService";
@@ -589,8 +590,12 @@ export default function ROCOptimizer() {
   const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
   const classFilteredTickers = pinnedUniverse;
   const { frequency, setFrequency, frequencyUI } = useFrequency("roc", "daily", running,
-    // Pair modes run on daily bars only (the engine forces it) — offer only what runs.
-    mode === "pair" || mode === "pairCombo" ? ["daily"] : undefined);
+    // Pair modes run on daily bars only (the engine forces it) — offer only what runs. Hourly
+    // bars (lib/hourlyBars) for single names on price: no combined basket, no metric input.
+    mode === "pair" || mode === "pairCombo" ? ["daily"]
+      : (mode === "basket" && basketMode === "combined") || inputMetricOf(inputSelection) ? undefined
+      : ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily", "hourly"]);
+  const hourlyRun = isHourlyFrequency(frequency);
   const timeframeMode = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
 
   useEffect(() => {
@@ -680,6 +685,11 @@ export default function ROCOptimizer() {
       setRunning(false);
       return;
     }
+    if (hourlyRun && tickersToRun.length > HOURLY_MAX_NAMES) {
+      setRunning(false);
+      window.alert(`Hourly runs take at most ${HOURLY_MAX_NAMES} names (this scope has ${tickersToRun.length}). Narrow the scope, or use a daily / weekly frequency.`);
+      return;
+    }
 
     setProgress({ current: 0, total: tickersToRun.length });
     const combinedBasket =
@@ -705,7 +715,15 @@ export default function ROCOptimizer() {
         let globalIndexMap: number[];
         let px: number[] | null = null; // metric input (M5): daily traded price aligned with closes
 
-        if (mode === "pair" || mode === "pairCombo") {
+        if (hourlyRun) {
+          // Hourly path (lib/hourlyBars): the name's adjusted 60-minute bars, labelled "YYYY-MM-DD HH:MM".
+          if (combinedBasket || mode === "pair" || mode === "pairCombo") return;
+          const h = await loadHourlyOhlc(ticker.ticker, dateRange);
+          if (!h || h.closes.length < 700) return;
+          closes = h.closes; highs = h.highs; lows = h.lows; volumes = h.volumes; priceDates = h.labels;
+          const dateIdxMap = new Map(dates.map((d, j) => [d, j] as const));
+          globalIndexMap = h.sessionDates.map((d) => dateIdxMap.get(d) ?? -1);
+        } else if (mode === "pair" || mode === "pairCombo") {
           const ratio = await getYahooPairsRatio(legA, legB, dates);
           if (!ratio || ratio.indices.length < 252) return;
           const idxMap = new Map<number, number>();
@@ -772,7 +790,8 @@ export default function ROCOptimizer() {
         const barMultiplier = effectiveFreq === "monthly" ? 21 : effectiveFreq === "weekly" || frequency === "weekly" ? 5 : 1;
 
         let benchmarkSeries: number[] | null = null;
-        if (returnBasis === "relative" && ticker[peerLevel]) {
+        // The peer median is daily — hourly runs stay absolute.
+        if (returnBasis === "relative" && ticker[peerLevel] && !hourlyRun) {
           try {
             const peerMedian = await getGroupMedianByIndex(peerLevel, ticker[peerLevel], ticker.ticker, "median");
             const peerMapped = globalIndexMap.map((gi) => {
@@ -824,6 +843,7 @@ export default function ROCOptimizer() {
           effectiveFreq, frequency: frequency as string, barMultiplier, signalType,
           returnMode, bandMin, bandMax, targetReturn, minHold,
           ...(px ? { priceCloses: px } : {}), // outcomes on price (M5), rawCloses' daily axis
+          ...(hourlyRun ? { barsPerDay: HOURLY_BARS_PER_DAY } : {}),
         };
         const sweep = await sweepPool.run<RocSweepResult>(
           { type: "run", payload },
@@ -932,7 +952,17 @@ export default function ROCOptimizer() {
       let globalIndexMap: number[];
       let px: number[] | null = null; // metric input (M5): traded price aligned with closes
 
-      if (mode === "pair") {
+      if (hourlyRun) {
+        const tickerSymbol = mode === "single" ? selectedTicker : mode === "basket" ? (basketMode === "combined" ? "" : basketTickers[0] ?? "") : mode === "pair" ? "" : filteredByUniverse[0]?.ticker ?? "";
+        const h = tickerSymbol ? await loadHourlyOhlc(tickerSymbol, dateRange) : null;
+        if (!h || h.closes.length < 700) {
+          setEvaluating(false);
+          return;
+        }
+        closes = h.closes; highs = h.highs; lows = h.lows; volumes = h.volumes; priceDates = h.labels;
+        const dateIdxMap = new Map(dates.map((d, j) => [d, j] as const));
+        globalIndexMap = h.sessionDates.map((d) => dateIdxMap.get(d) ?? -1);
+      } else if (mode === "pair") {
         if (!pairTickerA || !pairTickerB || pairTickerA === pairTickerB) {
           setEvaluating(false);
           return;
@@ -1070,7 +1100,7 @@ export default function ROCOptimizer() {
       // Signal on the metric, outcomes on price (M5); price runs: workingCloses as before.
       // Horizons stay calendar time on weekly / monthly bars (1M = 4 weeks / 1 month).
       const evalResultData = buildBacktestResult(workPx ?? workingCloses, workingDates, signalIndices, evalSide, targetReturn, minHold, undefined, "3M",
-        effectiveFreq === "weekly" || effectiveFreq === "monthly" ? effectiveFreq : undefined);
+        effectiveFreq === "weekly" || effectiveFreq === "monthly" ? effectiveFreq : hourlyRun ? "hourly" : undefined);
       setEvalResult(evalResultData);
       setEvalRanKey(startKey);
       setEvalPriceContext({
@@ -1188,6 +1218,11 @@ export default function ROCOptimizer() {
       setRunning(false);
       return;
     }
+    if (hourlyRun && tickersToRun.length > HOURLY_MAX_NAMES) {
+      setRunning(false);
+      window.alert(`Hourly runs take at most ${HOURLY_MAX_NAMES} names (this scope has ${tickersToRun.length}). Narrow the scope, or use a daily / weekly frequency.`);
+      return;
+    }
 
     const gridConfigs = screen ? [screen.config] : buildConfigsForGridSize(gridSize);
     const totalWork = tickersToRun.length * gridConfigs.length;
@@ -1218,6 +1253,7 @@ export default function ROCOptimizer() {
           effectiveFreq, frequency: frequency as string, gridConfigs,
           returnMode, bandMin, bandMax, targetReturn, minHold,
           ...(w.priceCloses ? { priceCloses: w.priceCloses } : {}), // outcomes on price (M5)
+          ...(hourlyRun ? { barsPerDay: HOURLY_BARS_PER_DAY } : {}),
         };
         const top50 = (await sweepPool.run<GridCombo[]>(
           { type: "grid", payload },
@@ -1522,7 +1558,7 @@ export default function ROCOptimizer() {
         data.frequency === "daily" ||
         data.frequency === "weekly" ||
         data.frequency === "monthly" ||
-        data.frequency.endsWith("_on_daily") || data.frequency === "monthly_on_daily"
+        data.frequency.endsWith("_on_daily") || data.frequency === "monthly_on_daily" || data.frequency === "hourly"
       )
         setFrequency(data.frequency);
       else if (data.timeframe === "weekly" && data.frequency === undefined)
@@ -2789,6 +2825,7 @@ export default function ROCOptimizer() {
                     getSpec={() => {
                       const { tickersToRun, combinedBasket } = buildGridRunList();
                       if (!tickersToRun.length) return { error: "Nothing in scope to screen." };
+                      if (hourlyRun) return { error: "Hourly runs aren't available as nightly alerts — use a daily, weekly or monthly frequency." };
                       if (lastScreenFreqRef.current && lastScreenFreqRef.current !== String(frequency)) return { error: "The frequency changed since this screen ran — re-run the screen first." };
                       return {
                         spec: {

@@ -11,6 +11,7 @@ import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { computeSlowStoch, kdCrossSignals, kThresholdSignals, kdCrossInZoneSignals, type SignalKind, type StochParams } from "@/lib/slowStochSweep";
 import { buildFiringInfo, type FiringInfo } from "@/lib/screenFiring";
 import { loadSignalSeries, inputMetricOf, closeOnlyBars } from "@/lib/signalSeries";
+import { isHourlyFrequency, loadHourlyOhlc } from "@/lib/hourlyBars";
 
 export interface SeriesData {
   closes: number[];
@@ -168,6 +169,14 @@ export function slowStochRunMetric(s: Pick<SlowStochRunSettings, "mode" | "input
   return inputMetricOf(s.inputSelection);
 }
 
+/** Hourly path (lib/hourlyBars): one name's adjusted 60-minute bars, labelled "YYYY-MM-DD HH:MM". */
+export async function loadSlowStochHourly(ticker: string, dateRange: any, globalDates: string[]): Promise<SeriesData | null> {
+  const h = await loadHourlyOhlc(ticker, dateRange);
+  if (!h || h.closes.length < 700) return null;
+  const dmap = new Map(globalDates.map((d, i) => [d, i] as const));
+  return { closes: h.closes, highs: h.highs, lows: h.lows, volumes: h.volumes, priceDates: h.labels, globalIndices: h.sessionDates.map((d) => dmap.get(d) ?? -1) };
+}
+
 /** One name's series exactly as handleRun's runItem builds it (null = skipped). */
 export async function loadSlowStochSeries(
   item: { ticker: string; name?: string; pairA?: string; pairB?: string },
@@ -176,6 +185,12 @@ export async function loadSlowStochSeries(
 ): Promise<SeriesData | null> {
   const { mode, frequency, freqKey, dateRange } = s;
   const metric = slowStochRunMetric(s, !!(ctx.basketObj && mode === "basket"));
+  // Hourly path (lib/hourlyBars): a single name's adjusted 60-minute bars in place of daily bars.
+  if (isHourlyFrequency(frequency)) {
+    if (mode === "pair" || mode === "pairCombo" || (ctx.basketObj && mode === "basket") || metric) return null;
+    const series = await loadSlowStochHourly(item.ticker, dateRange, ctx.globalDates);
+    return series && s.closeOnly ? closeOnlyBars(series) : series;
+  }
   if (metric) return fetchMetricSeries(item.ticker, metric, frequency.endsWith("_on_daily") ? frequency : freqKey, ctx.globalDates, dateRange);
   const series = await loadPriceSeries(item, s, ctx);
   return series && s.closeOnly ? closeOnlyBars(series) : series;

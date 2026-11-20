@@ -181,6 +181,8 @@ export interface OptimizerOptions {
    *  `closes` (which then hold the metric the close-only stochastic is computed on). Forward
    *  profiles read this when present; absent = price run, profiles on `closes` as before. */
   priceCloses?: number[] | null;
+  /** Bars per trading day (hourly path: 7) — forward horizons count these. Default 1. */
+  barsPerDay?: number;
 }
 
 export async function runStochOptimizer(
@@ -239,7 +241,7 @@ export async function runStochOptimizer(
     let lastIdx = -1;
     for (const sig of signals) {
       if (opts.minHold > 0 && sig.index < lastIdx) continue;
-      const profile = (computeForwardProfile as any)(tradeCloses, sig.index, opts.targetReturn, sig.direction, bandOpts, opts.minHold);
+      const profile = (computeForwardProfile as any)(tradeCloses, sig.index, opts.targetReturn, sig.direction, bandOpts, opts.minHold, null, opts.barsPerDay ?? 1);
       if (sig.direction === "buy") buyProfiles.push(profile);
       else sellProfiles.push(profile);
       if (opts.minHold > 0) lastIdx = sig.index + opts.minHold;

@@ -2521,7 +2521,8 @@ function alignSeriesToDates(
   const out: (number | null)[] = new Array(dates.length).fill(null);
   let carry: number | null = null;
   for (let k = 0; k < dates.length; k++) {
-    const v = map.get(dates[k]);
+    // Hourly axes ("YYYY-MM-DD HH:MM", lib/hourlyBars) carry the day's value.
+    const v = map.get(dates[k]) ?? (dates[k] && dates[k].length > 10 ? map.get(dates[k].slice(0, 10)) : undefined);
     if (v !== undefined) carry = v;
     out[k] = carry;
   }

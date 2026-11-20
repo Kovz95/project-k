@@ -122,6 +122,8 @@ export interface RocSweepPayload {
    *  axis (= workingCloses' in daily / *_on_daily). Forward returns read it; absent = the
    *  old rawCloses / workingCloses (price runs unchanged). */
   priceCloses?: number[] | null;
+  /** Bars per trading day (hourly path: 7) — forward horizons count these. Default 1. */
+  barsPerDay?: number;
 }
 
 export interface RocSweepResult {
@@ -245,7 +247,8 @@ export async function runRocSweep(pl: RocSweepPayload): Promise<RocSweepResult |
             direction,
             bandOpts,
             minHold,
-            (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? null : benchmarkSeries
+            (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? null : benchmarkSeries,
+            (pl as any).barsPerDay ?? 1
           );
           profiles.push(profile);
           signalDates.push({
@@ -447,6 +450,8 @@ export interface RocGridSweepPayload {
   bandMax: number;
   targetReturn: number;
   minHold: number;
+  /** Bars per trading day (hourly path: 7). Default 1. */
+  barsPerDay?: number;
   /** Metric runs (docs/metric-expansion-plan.md M5): the traded PRICE, daily, on rawCloses'
    *  axis (= workingCloses' in daily / *_on_daily). Forward returns read it; absent = the
    *  old rawCloses / workingCloses (price runs unchanged). */
@@ -518,7 +523,8 @@ export async function runRocGridSweep(
           "buy",
           bandOpts,
           minHold,
-          (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? null : benchmarkSeries
+          (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? null : benchmarkSeries,
+            (pl as any).barsPerDay ?? 1
         );
         bullProfiles.push(profile);
         bullDates.push({
@@ -543,7 +549,8 @@ export async function runRocGridSweep(
           "sell",
           bandOpts,
           minHold,
-          (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? null : benchmarkSeries
+          (effectiveFreq === "weekly" || effectiveFreq === "monthly") ? null : benchmarkSeries,
+            (pl as any).barsPerDay ?? 1
         );
         bearProfiles.push(profile);
         bearDates.push({

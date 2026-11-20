@@ -55,7 +55,7 @@ export function buildBacktestResult(
   benchmarkPrices?: number[],
   primaryHorizon = "1M",
   /** Bar size of `prices` (absent = daily): horizons stay calendar time (signalUtils). */
-  bar?: BarMode | null
+  bar?: BarMode | "hourly" | null
 ): BacktestResult {
   const side: "buy" | "sell" = direction === "long" ? "buy" : "sell";
   const profiles: SignalProfile[] = [];

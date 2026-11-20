@@ -11,6 +11,7 @@ import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { weeklyDownsamplePrices } from "@/lib/weeklyDownsample";
 import { buildFiringInfo, type FiringInfo } from "@/lib/screenFiring";
 import { loadSignalSeries, inputMetricOf } from "@/lib/signalSeries";
+import { isHourlyFrequency, loadHourlyOhlc } from "@/lib/hourlyBars";
 
 const getBasketOhlc = getBasketOhlcFn as any;
 const weeklyDownsampleD = weeklyDownsamplePrices as any;
@@ -326,6 +327,14 @@ export function harsiRunMetric(s: Pick<HarsiRunSettings, "runMode" | "inputSelec
   return inputMetricOf(s.inputSelection);
 }
 
+/** Hourly path (lib/hourlyBars): one name's adjusted 60-minute bars, labelled "YYYY-MM-DD HH:MM". */
+export async function loadHarsiHourlyData(ticker: string, dates: string[], dateRange: any): Promise<HarsiData | null> {
+  const h = await loadHourlyOhlc(ticker, dateRange);
+  if (!h || h.closes.length < 700) return null;
+  const dmap = new Map(dates.map((d, i) => [d, i] as const));
+  return { closes: h.closes, highs: h.highs, lows: h.lows, volumes: h.volumes, priceDates: h.labels, globalIndices: h.sessionDates.map((d) => dmap.get(d) ?? -1) };
+}
+
 /** One name's series exactly as the run's per-ticker block builds it (null = skipped). */
 export async function loadHarsiItemData(
   ticker: { ticker: string; pairA?: string; pairB?: string },
@@ -335,6 +344,11 @@ export async function loadHarsiItemData(
   const { runMode, frequency, resampleMode, dateRange, pairTickerA, pairTickerB, variant } = s;
   const { dates, combinedBasket } = ctx;
   const metric = harsiRunMetric(s, !!(combinedBasket && runMode === "basket"));
+  if (isHourlyFrequency(frequency)) {
+    // Single names on price only (the page offers H nowhere else).
+    if (metric || runMode === "pair" || runMode === "pairCombo" || (combinedBasket && runMode === "basket")) return null;
+    return loadHarsiHourlyData(ticker.ticker, dates, dateRange);
+  }
   if (metric) {
     const freq = (frequency as string).endsWith("_on_daily") ? (frequency as string) : resampleMode;
     return loadHarsiMetricData(ticker.ticker, metric, freq, dates, dateRange);

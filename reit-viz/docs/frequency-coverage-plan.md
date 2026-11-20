@@ -284,8 +284,8 @@ Ordered by value to a REIT analyst ÷ cost.
   - gap-aware true range;
   - dividend/split adjustment of raw hourly closes;
   - a single-ticker or small-basket limit (the intraday cache holds 60 tickers for 15 min).
-- **Size:** pilot M; if it proves useful, a shared hourly optimizer data path for Slow Stoch / Oscillators /
-  HARSI / ROC (L).
+- **Size:** pilot M; then a shared hourly optimizer data path for Slow Stoch / Oscillators /
+  HARSI / ROC (L) — SHIPPED (`lib/hourlyBars`, owner asked for it 2026-11-20).
 - **Optional:** an hourly earnings-reaction path (gap → first hour → close) via `/api/intraday` (~5y on FMP). M.
 - **Not:** cross-sections (Ranking, Heatmap, PCA, matrices, Universal), Yield Corr (yields are daily), or the pair
   optimizers.
@@ -357,7 +357,8 @@ monotonically D → W/D → M/D).
 | Setups weekly + hourly pilot | f8458e72 | pushed + prod-verified (Setups weekly 90 rows; RSI Regime H best RSI(21) 20/80, D/H RSI(21) 35/65) |
 | Charts Similar Setups panel on the chart's weekly / monthly bars | 6db63767 | done · test-similar-weekly.ts (the standalone Similar Setups page stays daily) |
 | test-hints green (Pair Rank Setups + Log coverage, pre-existing failure) | ca02d133 | done |
-| Remaining, optional: a shared hourly optimizer data path for Slow Stoch / Oscillators / HARSI / ROC (only if the pilot proves useful); hourly earnings-reaction path | — | owner's call |
+| Hourly on Slow Stoch, Oscillators (EWO + Stochastic), HARSI, ROC: shared `lib/hourlyBars` (adjusted 60m OHLC, "YYYY-MM-DD HH:MM" New York labels), sweeps + Evaluate count calendar horizons in 7-bar sessions (1W = 35), single names on price only, ≤ 60 names, no alert, ROC relative basis off (peer median is daily) | see git log | done · test-hourly-optimizers.ts; daily parity suites unchanged |
+| Remaining, optional: hourly earnings-reaction path | — | owner declined (2026-11-20) |
 
 | Part B V1 growth-adjusted metrics: "PEG (P/FFO, NTM)", "PEG (P/AFFO, NTM)", "FFO yield + growth (NTM)", "AFFO yield + growth (NTM)" (shared/growthAdjusted) | see git log | done · test-growth-adjusted.ts; checked on prod data (O PEG 3.6 / 11.3%, PLD 3.7, VICI 9.1, EQIX FY0-basis guard) |
 

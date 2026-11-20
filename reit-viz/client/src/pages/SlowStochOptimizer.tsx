@@ -43,6 +43,7 @@ import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
+import { HOURLY_BARS_PER_DAY, HOURLY_MAX_NAMES, isHourlyFrequency } from "@/lib/hourlyBars";
 import { weeklyDownsample, weeklyDownsamplePrices } from "@/lib/weeklyDownsample";
 import { U as UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import { B as BasketTickerPill } from "@/components/BasketTickerPill";
@@ -103,7 +104,7 @@ import {
 } from "@/lib/slowStochSweep";
 import { createSweepPool } from "@/lib/sweepPool";
 import { buildFiringInfo, firingMatches, type FiringInfo, type FiringFilter } from "@/lib/screenFiring";
-import { fetchTickerSeries, fetchPairSeries, fetchMetricSeries, loadSlowStochSeries, slowStochFiring, slowStochRunMetric, type SeriesData } from "@/lib/slowStochEngine";
+import { fetchTickerSeries, fetchPairSeries, fetchMetricSeries, loadSlowStochSeries, loadSlowStochHourly, slowStochFiring, slowStochRunMetric, type SeriesData } from "@/lib/slowStochEngine";
 import { inputMetricOf, primeSignalMetric, metricHandoffSeries, closeOnlyBars } from "@/lib/signalSeries";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
@@ -196,15 +197,18 @@ export default function SlowStochOptimizer() {
   const [bandMax, setBandMax] = useState(0.07);
   const [minHold, setMinHold] = useState(1);
   const [running, setRunning] = useState(false);
+  const [inputSelection, setInputSelection] = usePersistedState("slow-stoch-input-selection", defaultInputSelection);
   const { frequency, setFrequency, frequencyUI } = useFrequency("slowstoch", "daily", running,
     // Offer only what runs: pairs and a combined basket load daily bars with no resampling, so
     // they are daily-only; W/D and M/D ran on plain weekly / monthly bars (= W, M), so they are
     // not offered (docs/frequency-coverage-plan.md B10, B11).
-    mode === "pair" || mode === "pairCombo" || (mode === "basket" && basketMode === "combined") ? ["daily"] : ["daily", "weekly", "monthly"]);
+    mode === "pair" || mode === "pairCombo" || (mode === "basket" && basketMode === "combined") ? ["daily"]
+      // Hourly bars (lib/hourlyBars) for single names on price — a metric has no hourly series.
+      : inputMetricOf(inputSelection) ? ["daily", "weekly", "monthly"] : ["daily", "weekly", "monthly", "hourly"]);
+  const hourlyRun = isHourlyFrequency(frequency);
   const freqKey = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const [runningConfig, setRunningConfig] = useState<{ ticker: string; done: number; total: number } | null>(null);
-  const [inputSelection, setInputSelection] = usePersistedState("slow-stoch-input-selection", defaultInputSelection);
   // "Stochastic (close-only)" on PRICE runs (docs/metric-expansion-partial-plan.md P5, decision 4:
   // opt-in, default off). Metric runs are always close-only (a metric has no intrabar high / low).
   const [stochCloseOnly, setStochCloseOnly] = useState(false);
@@ -376,7 +380,7 @@ export default function SlowStochOptimizer() {
     if (saved.pairTickerB) setPairTickerB(saved.pairTickerB);
     if (Array.isArray(saved.basketTickers)) setBasketTickers(saved.basketTickers.filter((t: any) => typeof t === "string"));
     if (typeof saved.basketSourceId === "string") setBasketSourceId(saved.basketSourceId);
-    if (saved.frequency === "daily" || saved.frequency === "weekly" || saved.frequency === "monthly" || saved.frequency === "weekly_on_daily" || saved.frequency === "monthly_on_daily") setFrequency(saved.frequency);
+    if (saved.frequency === "daily" || saved.frequency === "weekly" || saved.frequency === "monthly" || saved.frequency === "weekly_on_daily" || saved.frequency === "monthly_on_daily" || saved.frequency === "hourly") setFrequency(saved.frequency);
     else if ((saved.timeframe === "weekly" && saved.frequency === undefined) || (saved.barInterval === "weekly" && saved.frequency === undefined)) setFrequency("weekly");
     if (ALL_SIGNAL_KINDS.includes(saved.signalKind)) setSignalKind(saved.signalKind);
     if (ALL_GRID_SIZES.includes(saved.gridSize)) setGridSize(saved.gridSize);
@@ -462,6 +466,11 @@ export default function SlowStochOptimizer() {
 
     const { tickerList, basketObj } = buildRunList();
     if (tickerList.length === 0) { setRunning(false); return; }
+    if (hourlyRun && tickerList.length > HOURLY_MAX_NAMES) {
+      setRunning(false);
+      window.alert(`Hourly runs take at most ${HOURLY_MAX_NAMES} names (this scope has ${tickerList.length}). Narrow the scope, or use a daily / weekly frequency.`);
+      return;
+    }
 
     setProgress({ current: 0, total: tickerList.length });
     // Universe / basket runs on a metric: load it for every name in ONE batch request.
@@ -470,7 +479,7 @@ export default function SlowStochOptimizer() {
     const screenGrid = screen
       ? { kLength: [screen.params.kLength], smoothK: [screen.params.smoothK], smoothD: [screen.params.smoothD], obThresholds: [screen.params.obThreshold], osThresholds: [screen.params.osThreshold] }
       : null;
-    const opts: OptimizerOptions = { kind: screen?.kind ?? signalKind, grid: screenGrid ?? STOCH_GRIDS[gridSize], targetReturn, returnMode, bandMin, bandMax, minHold };
+    const opts: OptimizerOptions = { kind: screen?.kind ?? signalKind, grid: screenGrid ?? STOCH_GRIDS[gridSize], targetReturn, returnMode, bandMin, bandMax, minHold, ...(hourlyRun ? { barsPerDay: HOURLY_BARS_PER_DAY } : {}) };
     const out: TickerStochResult[] = [];
     const ctxMap = new Map<string, PriceContext>();
     let done = 0;
@@ -641,7 +650,10 @@ export default function SlowStochOptimizer() {
       if (!evalTickerStr && mode !== "basket") { setEvaluating(false); return; }
 
       let series: SeriesData | null = null;
-      if (runMetric) {
+      if (hourlyRun) {
+        const sym = mode === "basket" ? (basketMode === "combined" ? "" : basketTickers[0] ?? "") : mode === "pair" ? "" : evalTickerStr;
+        series = sym ? await loadSlowStochHourly(sym, dateRange, globalDates) : null;
+      } else if (runMetric) {
         // Close-only stochastic on the metric, outcomes on price (series.priceCloses).
         const sym = mode === "basket" ? basketTickers[0] : evalTickerStr;
         series = sym ? await fetchMetricSeries(sym, runMetric, freqKey, globalDates, dateRange) : null;
@@ -688,7 +700,7 @@ export default function SlowStochOptimizer() {
       // Outcomes on PRICE: on a metric run the metric only decides when a signal fires.
       const px = series.priceCloses;
       const evalResult = evaluateSignals(px ?? closes, priceDates, signalIndices, evalSide, targetReturn, minHold, undefined, "3M",
-        freqKey === "weekly" || freqKey === "monthly" ? freqKey : null); // horizons stay calendar time on weekly / monthly bars
+        freqKey === "weekly" || freqKey === "monthly" ? freqKey : hourlyRun ? "hourly" : null); // horizons stay calendar time on weekly / monthly / hourly bars
       if (evalToken !== runTokenRef.current) return; // Input Series switched: drop the stale result
       setEvalResult(evalResult);
       setEvalRanKey(startKey);
@@ -699,7 +711,7 @@ export default function SlowStochOptimizer() {
         pairLegB: mode === "pair" ? pairTickerB : undefined,
       });
     } finally { setEvaluating(false); }
-  }, [inputSelection, mode, freqKey, selectedTicker, pairTickerA, pairTickerB, filteredTickers, evalSignalKind, evalKLength, evalSmoothK, evalSmoothD, evalOBThr, evalOSThr, evalSide, targetReturn, minHold, dateRange, basketTickers, basketMode, baskets, runMetric, stochCloseOnly]);
+  }, [inputSelection, mode, freqKey, hourlyRun, selectedTicker, pairTickerA, pairTickerB, filteredTickers, evalSignalKind, evalKLength, evalSmoothK, evalSmoothD, evalOBThr, evalOSThr, evalSide, targetReturn, minHold, dateRange, basketTickers, basketMode, baskets, runMetric, stochCloseOnly]);
 
   // Input Series ("Metric…" runs the close-only stochastic on a metric) + the Stochastic
   // (close-only) switch, on both tabs. `where` keeps the switch testids distinct.
@@ -1272,6 +1284,7 @@ export default function SlowStochOptimizer() {
                     getSpec={() => {
                       const { tickerList, basketObj } = buildRunList();
                       if (!tickerList.length) return { error: "Nothing in scope to screen." };
+                      if (hourlyRun) return { error: "Hourly runs aren't available as nightly alerts — use a daily, weekly or monthly frequency." };
                       if (lastScreenFreqRef.current && lastScreenFreqRef.current !== String(frequency)) return { error: "The frequency changed since this screen ran — re-run the screen first." };
                       const p = lastScreen.params;
                       return {

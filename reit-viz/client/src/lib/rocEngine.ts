@@ -13,6 +13,7 @@ import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { defaultInputSelection } from "@/lib/optimizerInputSeries";
 import { downsampleWeekly } from "@/lib/weeklyDownsample";
 import { isMetricInput, loadSignalSeries } from "@/lib/signalSeries";
+import { isHourlyFrequency, loadHourlyOhlc } from "@/lib/hourlyBars";
 
 // ── Research → Charts / Screen-this-config hand-offs (docs §8.2/§8.3) ──
 // ROC result rows already carry dated signals (CategoryResult.signalDates,
@@ -172,6 +173,15 @@ export async function loadRocWork(
   const legA = mode === "pairCombo" ? ticker.pairA : pairTickerA;
   const legB = mode === "pairCombo" ? ticker.pairB : pairTickerB;
   try {
+        // Hourly path (lib/hourlyBars): a single name's adjusted 60-minute closes in place of daily
+        // bars; no peer-relative basis (the peer median is daily) and no metric (no hourly series).
+        if (isHourlyFrequency(frequency)) {
+          if (mode === "pair" || mode === "pairCombo" || combinedBasket || isMetricInput(inputSelection)) return null;
+          const h = await loadHourlyOhlc(ticker.ticker, dateRange);
+          if (!h || h.closes.length < 700) return null;
+          const downsampled = downsampleWeekly({ dates: h.labels, closes: h.closes, adjCloses: h.closes, volumes: undefined }, "daily");
+          return { workingCloses: h.closes, workingDates: h.labels, rawCloses: h.closes, downsampled, weeklyData: null, benchmarkSeries: null, effectiveFreq: "daily" };
+        }
         let closes: number[], priceDates: string[], globalIndexMap: number[];
         // Metric runs (M5): daily traded price aligned with `closes`; null on price runs.
         let priceCloses: number[] | null = null;

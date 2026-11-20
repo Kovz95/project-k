@@ -135,7 +135,8 @@ export async function runEwoDailyScan(task: EwoTask, isCancelled: () => boolean)
           if (params.minHold > 0 && sig.index < lastIdx) continue;
           if (sig.index < 0 || sig.index >= n) continue;
           const profile = computeForwardProfile(
-            px, sig.index, params.targetReturn as any, sig.direction, bandObj as any, params.minHold
+            px, sig.index, params.targetReturn as any, sig.direction, bandObj as any, params.minHold,
+            null, (params as any).barsPerDay ?? 1
           );
           sig.direction === "buy" ? buyProfiles.push(profile) : sellProfiles.push(profile);
           if (params.minHold > 0) lastIdx = sig.index + params.minHold;
