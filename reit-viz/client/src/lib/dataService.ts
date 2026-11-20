@@ -596,10 +596,17 @@ export async function getTradingDates(): Promise<string[]> {
   return getDates();
 }
 
+let eventsInFlight: Promise<Record<string, any>> | null = null;
 export async function getEvents(): Promise<Record<string, any>> {
   if (eventsCache) return eventsCache;
-  eventsCache = await fetchWithApiFallback<Record<string, any>>("/api/events", "events.json");
-  return eventsCache;
+  // Share one request between concurrent callers, as getDates does (Premium / Discount fired
+  // ~24 /api/events requests at 3–5 s each on load — every caller before the first resolved).
+  if (!eventsInFlight) {
+    eventsInFlight = fetchWithApiFallback<Record<string, any>>("/api/events", "events.json")
+      .then((e) => { eventsCache = e; return e; })
+      .finally(() => { eventsInFlight = null; });
+  }
+  return eventsInFlight;
 }
 
 // ── Concurrency limiter for ticker data fetches ──

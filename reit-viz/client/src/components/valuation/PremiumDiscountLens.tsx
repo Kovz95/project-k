@@ -2630,7 +2630,8 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
                 <div className="flex items-baseline justify-between gap-2 mb-1">
                   <span className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider">Growth given premium</span>
                   <span className="text-[10px] font-mono text-muted-foreground/70">
-                    when premium ∈ [{fmtPct2(rv.growthGivenPrem?.bandLo ?? NaN)}, {fmtPct2(rv.growthGivenPrem?.bandHi ?? NaN)}]{rv.growthGivenPrem ? ` · n=${rv.growthGivenPrem.n}` : ""}
+                    {/* The band exists only with a sample (it used to print "[NaN%, NaN%]" next to "insufficient sample"). */}
+                    {rv.growthGivenPrem ? `when premium ∈ [${fmtPct2(rv.growthGivenPrem.bandLo)}, ${fmtPct2(rv.growthGivenPrem.bandHi)}] · n=${rv.growthGivenPrem.n}` : ""}
                   </span>
                 </div>
                 {rv.growthGivenPrem ? (

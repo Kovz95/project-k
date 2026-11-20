@@ -20,7 +20,7 @@
 import { fetchIntradayBars, type IntradayBar } from "@/lib/fetchIntradayBars";
 import { boundedSet } from "@/lib/boundedCache";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
-import { getMetricSeries } from "@/lib/dataService";
+import { getMetricSeries, getTickers } from "@/lib/dataService";
 import { isPriceMetric, carryForwardOntoDates } from "@shared/metricChange";
 import { densityGate } from "@shared/metricDensity";
 import { maxStaleLag } from "@shared/derivedMetrics";
@@ -119,7 +119,10 @@ const YAHOO_DAILY_CACHE_CAP = 150; // full-history series; eviction = refetch la
 const yahooDailyCache = new Map<string, Promise<DailySeriesInput | null>>();
 
 export async function fetchDailyAnySymbol(ticker: string): Promise<DailySeriesInput | null> {
-  const wb = await fetchTickerOHLCV(ticker).catch(() => null);
+  // Only workbook tickers have a workbook file: a benchmark like SPY went straight to two 404s
+  // (slim + full /api/ticker requests, logged as console errors) before the Yahoo fallback.
+  const known = await getTickers().then((ts) => ts.some((t) => t.ticker.toUpperCase() === ticker.toUpperCase())).catch(() => true);
+  const wb = known ? await fetchTickerOHLCV(ticker).catch(() => null) : null;
   if (wb && wb.dates.length) return wb;
   const key = ticker.toUpperCase();
   let p = yahooDailyCache.get(key);

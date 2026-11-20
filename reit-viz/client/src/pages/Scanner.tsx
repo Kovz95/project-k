@@ -493,6 +493,9 @@ function SinglesTable({ rows, baseRows, cf, sort, setSort, onDrill, w, mo = null
         </tr>
       </thead>
       <tbody>
+        {baseRows.length === 0 && (
+          <tr><td colSpan={12} className="px-2 py-4 text-center text-muted-foreground" data-testid="scanner-singles-empty">No results yet — pick a universe above and click Run scan.</td></tr>
+        )}
         {rows.length === 0 && baseRows.length > 0 && (
           <tr><td colSpan={12} className="px-2 py-4 text-center text-muted-foreground">No rows match the column filters.</td></tr>
         )}
@@ -553,6 +556,9 @@ function PairsTable({ rows, baseRows, cf, sort, setSort, onDrill, asOf, w }: { r
         </tr>
       </thead>
       <tbody>
+        {baseRows.length === 0 && (
+          <tr><td colSpan={13} className="px-2 py-4 text-center text-muted-foreground" data-testid="scanner-pairs-empty">No results yet — pick a universe above and click Run scan.</td></tr>
+        )}
         {rows.length === 0 && baseRows.length > 0 && (
           <tr><td colSpan={13} className="px-2 py-4 text-center text-muted-foreground">No rows match the column filters.</td></tr>
         )}
