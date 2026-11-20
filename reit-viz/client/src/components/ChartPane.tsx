@@ -2965,24 +2965,44 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   // the later of the spacer axis end and every series' last point (a series can
   // run past the global axis, e.g. Yahoo-extended prices). Null on non-date
   // (hourly) axes — the Measure tool is disabled there anyway.
-  const measureFutureAxis = useCallback((): { lastIdx: number; lastTime: string; at: (ahead: number) => string } | null => {
+  //
+  // Two "last bars": the AXIS end (`lastIdx`, where the dateless blank space
+  // begins) and this pane's last DATA point (`dataLastIdx`, the last close the
+  // user sees). They differ when the shared global axis runs past this pane's
+  // data (another ticker printed a later day). Projection counts from the axis
+  // end; the snap target and the readout's "N bars past last bar" use the data.
+  const measureFutureAxis = useCallback((): {
+    lastIdx: number; lastTime: string; at: (ahead: number) => string; dataLastIdx: number; dataLastTime: string;
+  } | null => {
     const chart = chartRef.current;
     if (!chart) return null;
+    const ts = chart.timeScale();
     const axis = spacerAxisRef.current.length ? spacerAxisRef.current : fullDates;
     const tail = axis[axis.length - 1];
-    let lastTime: string | null = isDateKey(tail) ? tail : null;
+    let dataLast: string | null = null;
     for (const s of seriesMapRef.current.values()) {
       try {
         const d: any = (s as any).dataByIndex(Number.MAX_SAFE_INTEGER, NEAREST_LEFT);
         const t = d?.time;
-        if (isDateKey(t) && (!lastTime || t > lastTime)) lastTime = t;
+        if (isDateKey(t) && (!dataLast || t > dataLast)) dataLast = t;
       } catch {}
     }
+    const axisTail = isDateKey(tail) ? tail : null;
+    const lastTime = axisTail && (!dataLast || axisTail > dataLast) ? axisTail : dataLast;
     if (!lastTime) return null;
-    let idx: number | null = null;
-    try { idx = chart.timeScale().timeToIndex(lastTime as Time, false) as unknown as number | null; } catch {}
+    const indexOf = (t: string): number | null => {
+      try { return ts.timeToIndex(t as Time, false) as unknown as number | null; } catch { return null; }
+    };
+    const idx = indexOf(lastTime);
     if (idx == null) return null;
-    return { lastIdx: idx, lastTime, at: makeFutureCalendar(lastTime, inferAxisCadence(axis) ?? "D") };
+    const dIdx = dataLast ? indexOf(dataLast) : null;
+    return {
+      lastIdx: idx,
+      lastTime,
+      at: makeFutureCalendar(lastTime, inferAxisCadence(axis) ?? "D"),
+      dataLastIdx: dIdx ?? idx,
+      dataLastTime: dIdx != null && dataLast ? dataLast : lastTime,
+    };
   }, [fullDates]);
 
   // This pane's own series value at a given axis time (close for candles, value
@@ -3960,14 +3980,14 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       const lg = ts.coordinateToLogical(x);
       if (lg === null) return null;
       let logical = Math.round(lg as number);
-      // Within 4 px of the last bar → that bar. Zoomed out, bars are sub-pixel
-      // wide, so a click "on the last close" would otherwise land a bar or two
-      // off and "N bars past the last bar" would be off by as much. (With wider
-      // bars the 4 px sit inside the bar itself, so nothing changes.)
+      // Within 4 px of this pane's last data point → that bar. Zoomed out, bars
+      // are sub-pixel wide, so a click "on the last close" would otherwise land
+      // a bar or two off and "N bars past the last bar" would be off by as much.
+      // (With wider bars the 4 px sit inside the bar itself, so nothing changes.)
       let onLastBar = false;
-      if (fut && Math.abs(logical - fut.lastIdx) <= 50) {
-        const xl = ts.logicalToCoordinate(fut.lastIdx as any);
-        if (xl != null && Math.abs(x - xl) <= 4) { logical = fut.lastIdx; onLastBar = true; }
+      if (fut && Math.abs(logical - fut.dataLastIdx) <= 50) {
+        const xl = ts.logicalToCoordinate(fut.dataLastIdx as any);
+        if (xl != null && Math.abs(x - xl) <= 4) { logical = fut.dataLastIdx; onLastBar = true; }
       }
       // Find a series whose price scale yields a valid price at y (getAnySeries
       // may return a close-line series that reports null — not the scale owner).
@@ -3988,7 +4008,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       // Snapped bar time under the cursor — use the chart's own axis mapping so
       // the drawn point lines up exactly with the cursor.
       const t = onLastBar ? null : ts.coordinateToTime(x);
-      const time = onLastBar ? fut!.lastTime : t != null ? String(t) : offAxisTime(logical);
+      const time = onLastBar ? fut!.dataLastTime : t != null ? String(t) : offAxisTime(logical);
       if (time === null) return null;
       let price: number = raw;
       if (measureMagnetRef.current) {
@@ -4030,7 +4050,9 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         absChange,
         pctChange,
         up,
-        ahead: futurePt?.ahead ?? 0,
+        // Shown as bars past THIS pane's last data point (= the axis end unless
+        // the shared axis runs past this pane's data).
+        ahead: futurePt && fut ? futurePt.logical - fut.dataLastIdx : 0,
         projDate: futurePt?.time ?? null,
         target: end.price,
         from: start.price,

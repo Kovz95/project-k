@@ -56,8 +56,13 @@ const shot = (name) => page.screenshot({ path: path.join(OUT, `${name}.png`) }).
 
 try {
   await page.goto(`${BASE}?kiosk=1`, { waitUntil: "domcontentloaded", timeout: 90_000 });
+  await sleep(1500);
   await page.evaluate(() => { try { localStorage.clear(); } catch {} });
-  await page.goto(`${BASE}?kiosk=1`, { waitUntil: "domcontentloaded", timeout: 90_000 });
+  // Same-URL re-navigation can abort on prod (ERR_ABORTED) — reload, retry once.
+  for (let k = 0; k < 2; k++) {
+    try { await page.reload({ waitUntil: "domcontentloaded", timeout: 90_000 }); break; }
+    catch (e) { if (k) throw e; await sleep(2000); }
+  }
 
   // ── In-page helpers (installed once) ──
   const installHelpers = () => page.evaluate(() => {
