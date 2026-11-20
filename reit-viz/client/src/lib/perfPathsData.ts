@@ -50,7 +50,7 @@ export function pathSource(row: PathRowLike, barsByName?: BarsByName, metric = "
     p = (async () => {
       if (!isPrice) {
         // A stored metric, on the global date axis (each value on its own date).
-        const [dates, pts] = await Promise.all([getDates(), getMetricSeries(row.ticker, metric)]);
+        const [dates, pts] = await Promise.all([getDates(), getMetricSeries(row.ticker, metric, { slim: true })]);
         const idx = new Map(dates.map((d, i) => [d, i] as [string, number]));
         const c = new Float64Array(dates.length).fill(NaN);
         let n = 0;

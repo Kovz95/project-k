@@ -2734,7 +2734,9 @@ function convertEventDate(d: string): string {
 /** A ticker's closes keyed by global date index (the axis getDates() returns) —
  *  what the Performance tables price with. For Event Lab path charts. */
 export async function getCloseIndexMap(symbol: string): Promise<Map<number, number>> {
-  const raw = await getTickerRaw(symbol);
+  // Slim (close only, ~25 KB): the full record is ~5 MB, and Performance's path sparklines asked
+  // for one per visible row. A full record already in cache is reused (getTickerRawSlim).
+  const raw = await getTickerRawSlim(symbol, ["close"]);
   return raw?.close ? toIndexMap(raw.close) : new Map();
 }
 
