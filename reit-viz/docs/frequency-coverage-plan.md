@@ -351,7 +351,10 @@ monotonically D → W/D → M/D).
 | Low batch above | 59ef7994 | pushed + prod-verified 7/7 (Disloc weekly headers fixed in 6694c88b) |
 | Low: Pair Screener (cointegration) weekly (+ alert) | 76152a1d | done · test-coint-weekly.ts; half-lives reported in days |
 | Low: Scanner singles weekly (+ alert; pairs / replay stay daily) | 6f05a977 | done · test-scanner-weekly.ts; daily byte-identical (m5b) |
-| Low: Setups Screener / Similar Setups weekly; hourly pilot | — | open |
+| Cointegration + Scanner weekly, Disloc header fix | 66dca1cd | pushed + prod-verified (verify-f3e.mjs) |
+| Low: Setups Screener weekly (+ alert, consensus) | 4f074ab8 | done · test-setups-weekly.ts; Similar Setups (Charts panel / page) stays daily, labelled |
+| Hourly pilot: RSI Regime H and D/H (adjusted 60m closes, horizons in hourly bars, ≤ 60 names, no alert) | e654e930 | done · test-hourly-rsi.ts; also fixes W/D, M/D "current RSI" (was empty) |
+| Plan complete except: Similar Setups weekly; a shared hourly optimizer data path for Slow Stoch / Oscillators / HARSI / ROC (only if the pilot proves useful); hourly earnings-reaction path | — | optional |
 
 | Part B V1 growth-adjusted metrics: "PEG (P/FFO, NTM)", "PEG (P/AFFO, NTM)", "FFO yield + growth (NTM)", "AFFO yield + growth (NTM)" (shared/growthAdjusted) | see git log | done · test-growth-adjusted.ts; checked on prod data (O PEG 3.6 / 11.3%, PLD 3.7, VICI 9.1, EQIX FY0-basis guard) |
 
