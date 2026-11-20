@@ -4,7 +4,7 @@
 // (docs/metric-expansion-plan.md M0). Every helper takes an optional ChangeSpec
 // (shared/metricChange): absent = price % change, the exact arithmetic the
 // routes always used, so price output is unchanged.
-import { periodStartDate } from "@shared/periodStart";
+import { periodStartDate, quarterBounds } from "@shared/periodStart";
 import { scanSeasonalWindows, type SeasonalScanOpts } from "@shared/seasonalScan";
 import { PRICE_CHANGE, changeBy, type ChangeSpec } from "@shared/metricChange";
 import { coarseAxis, coarseIdxMap, type BarMode, type CoarseAxis } from "@shared/barMode";
@@ -96,7 +96,7 @@ const firstYear = parseInt(dates[0].slice(0, 4));
 const lastYear = parseInt(lastDate.slice(0, 4));
 const qRanges: { year: number; quarter: number; fromIdx: number; toIdx: number }[] = [];
 for (let y = firstYear; y <= lastYear; y++) {
-  for (const [q, from, to] of [[1, `${y}-01-01`, `${y}-03-31`], [2, `${y}-04-01`, `${y}-06-30`], [3, `${y}-07-01`, `${y}-09-30`], [4, `${y}-10-01`, `${y}-12-31`]] as [number, string, string][]) {
+  for (const [q, from, to] of quarterBounds(y)) { // from = the prior quarter-end close
     const fi = perfFindDateIdx(dates, from), ti = perfFindDateIdx(dates, to);
     if (fi >= 0 && ti > fi) qRanges.push({ year: y, quarter: q, fromIdx: fi, toIdx: ti });
   }

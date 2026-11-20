@@ -84,8 +84,8 @@ console.log("\n── §3.2 Monthly / Quarterly / Periods on a yield, level mode
   const ctx = perfPeriodContext(DATES);
   const prow: any = {};
   const yq = perfFillPeriodRow(prow, yMap, DATES, ctx, DY);
-  // Server quarter ranges start on the last bar ≤ Apr 1, so a weekday Apr 1 already carries April's first step.
-  check("Q1 avg = +30bp, Q2 avg ≈ −30bp (less April's first step in weekday-Apr-1 years)", near(prow.Q1, 30, 1e-6) && prow.Q2 < -27 && prow.Q2 >= -30 - 1e-9, `${prow.Q1} / ${prow.Q2}`);
+  // Quarters run from the prior quarter-end close (shared/periodStart quarterBounds), so Q2 carries all of April.
+  check("Q1 avg = +30bp, Q2 avg = −30bp", near(prow.Q1, 30, 1e-6) && near(prow.Q2, -30, 1e-6), `${prow.Q1} / ${prow.Q2}`);
   check("Q3 / Q4 ≈ 0bp", near(prow.Q3, 0, 1e-6) && near(prow.Q4, 0, 1e-6));
   check("quarter map keyed YYYY-Qn in bp", near(yq.get("2015-Q1"), 30, 1e-6));
   check("12M change over a full year ≈ 0bp (round trip)", near(prow["12M"], 0, 1e-6), `${prow["12M"]}`);
@@ -138,7 +138,8 @@ console.log("\n── Paths engine in level mode ──");
   const bars = DATES.map((d, i) => ({ date: d, close: c[i] }));
   const cc = Float64Array.from(bars, (b) => b.close);
   const cm = calendarDetailComposite(DATES, cc, "month", 3, 22, ch)!;
-  check("composite March path (first bar inside March → last) ≈ +30bp less one step", cm.mean[cm.mean.length - 1] > 28 && cm.mean[cm.mean.length - 1] < 30, `${cm.mean[cm.mean.length - 1]}`);
+  // Composites price like the per-ticker rows (2026-11-20): Feb-end close → March end = the full +30bp.
+  check("composite March path (prior month-end → March end) = +30bp", near(cm.mean[cm.mean.length - 1], 30, 1e-6), `${cm.mean[cm.mean.length - 1]}`);
   const sp = compositeSeasonalPricing(DATES, cc, ch);
   check("composite seasonal pricing in bp", near(sp.returnFor("2015-02-27", "2015-03-31"), 30, 1e-6), `${sp.returnFor("2015-02-27", "2015-03-31")}`);
   const live = seasonalSparkLive(DATES, c, "03-01", 31, 40, ch);
@@ -378,8 +379,9 @@ const OLD = (() => {
   // Rebuild via the old denseCum on the same runs.
   const runs: { i: number; j: number; key: string }[] = [];
   for (let i = 0; i < DATES.length;) { const k = DATES[i].slice(0, 7); let j = i; while (j + 1 < DATES.length && DATES[j + 1].slice(0, 7) === k) j++; runs.push({ key: k, i, j }); i = j + 1; }
-  const oldMay = runs.filter((x) => +x.key.slice(5, 7) === 5).map((x) => OLD.denseCum(dense, x.i, x.j)).filter(Boolean).map((p) => resample(p!, 22));
-  check("composite month detail (price) = old denseCum", same(cm.mean, meanPath(oldMay)));
+  // Same denseCum; each month now starts at the PREVIOUS month's last bar (deliberate, 2026-11-20).
+  const oldMay = runs.filter((x) => +x.key.slice(5, 7) === 5 && x.i >= 1).map((x) => OLD.denseCum(dense, x.i - 1, x.j)).filter(Boolean).map((p) => resample(p!, 22));
+  check("composite month detail (price) = old denseCum from the prior month-end", same(cm.mean, meanPath(oldMay)));
   const pc = periodDetailComposite(DATES, dense, "3M")!;
   check("composite period detail (price) ends on the old denseCum final", near(pc.mean[pc.mean.length - 1], OLD.denseCum(dense, DATES.length - 1 - pc.mean.length + 1, DATES.length - 1)!.slice(-1)[0], 1e-12));
   check("serverSeasonalPricing (price) = perfReturnIdx", same(serverSeasonalPricing(DATES, c).returnFor("2015-03-02", "2015-04-01"), (() => { const si = DATES.findIndex((d) => d > "2015-03-02") - 1, ei = DATES.findIndex((d) => d > "2015-04-01") - 1; return OLD.perfReturnIdx(c, si, ei); })()));

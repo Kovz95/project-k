@@ -11,7 +11,7 @@
 //
 // Index-based: closes live on a date axis as a Float64Array (NaN = no close),
 // the shape both the server's closeMap and the client's index maps reduce to.
-import { periodStartDate } from "./periodStart";
+import { periodStartDate, quarterBounds } from "./periodStart";
 import { seasonalWindowPaths, isoAddDays } from "./seasonalScan";
 
 // Metric runs (docs/metric-expansion-plan.md M2): every builder takes an optional change
@@ -139,21 +139,20 @@ export function periodDetail(dates: readonly string[], c: Float64Array, key: str
 }
 
 // ── Quarterly ───────────────────────────────────────────────────────────────
-const Q_RANGES: Array<[number, string, string]> = [[1, "01-01", "03-31"], [2, "04-01", "06-30"], [3, "07-01", "09-30"], [4, "10-01", "12-31"]];
 export const QUARTER_POINTS = 32;
 
-/** Every year's path through quarter q (server ranges: last bar ≤ the quarter's
- *  first day → last bar ≤ its last day), resampled to a common length. */
+/** Every year's path through quarter q (server ranges, shared/periodStart quarterBounds: the prior
+ *  quarter-end close → last bar ≤ its last day), resampled to a common length. */
 export function quarterDetail(dates: readonly string[], c: Float64Array, q: number, n = QUARTER_POINTS, ch?: PathChange | null): PathSet | null {
   if (!dates.length) return null;
-  const [, a, b] = Q_RANGES[q - 1];
   const y0 = +dates[0].slice(0, 4), y1 = +dates[dates.length - 1].slice(0, 4);
   const inst: PathInstance[] = [];
   for (let y = y0; y <= y1; y++) {
-    const fi = findIdx(dates, `${y}-${a}`), ti = findIdx(dates, `${y}-${b}`);
+    const [, from, to] = quarterBounds(y)[q - 1];
+    const fi = findIdx(dates, from), ti = findIdx(dates, to);
     if (fi < 0 || ti <= fi) continue;
     const p = cumPath(c, fi, ti, ch); if (!p) continue;
-    inst.push({ label: String(y), points: resample(p, n), final: p[p.length - 1], live: dates[dates.length - 1] < `${y}-${b}` });
+    inst.push({ label: String(y), points: resample(p, n), final: p[p.length - 1], live: dates[dates.length - 1] < to });
   }
   if (!inst.length) return null;
   // The table (server qRanges) averages the open quarter too — so does the mean.
@@ -296,20 +295,18 @@ export function seasonalSpark(dates: readonly string[], c: Float64Array, startMM
 export { isoAddDays };
 
 // ── Composite rows (baskets / pairs): the client's composite pricing ────────
-// PerfFamily basketPerfRow / basketMonthlyRow / basketSeasonalRow price composite
-// bars differently from the server tables:
-//   periods  — first bar on/after (last date − 7 / 30 / 91 / 182 / 365 days) → last bar;
-//              custom — first bar on/after the start → last bar on/before the end;
-//   quarters / months — first bar INSIDE the period → its last bar;
-//   seasonal — first bar on/after each date, start within 7 days (shared/seasonalRank.barsReturnFor).
-// Bars are dense (every index has a close), so a path is just closes ÷ the start close.
-const COMPOSITE_DAYS: Record<string, number> = { "1W": 7, "1M": 30, "3M": 91, "6M": 182, "12M": 365 };
+// PerfFamily basketPerfRow / basketMonthlyRow price composite bars with the SERVER's rules
+// (2026-11-20; they used to start each period at its first bar inside it, dropping that bar's move):
+//   periods  — last bar ≤ periodStartDate (calendar months; first bar if none) → last bar;
+//              custom — last bar ≤ the start → last bar ≤ the end;
+//   quarters / months — the PREVIOUS period's last bar → this period's last bar.
+// basketSeasonalRow keeps its own rule: first bar on/after each date, start within 7 days
+// (shared/seasonalRank.barsReturnFor). Bars are dense, so a path is closes ÷ the start close.
 function firstAtOrAfter(dates: readonly string[], iso: string): number {
   let lo = 0, hi = dates.length - 1, ans = -1;
   while (lo <= hi) { const mid = (lo + hi) >> 1; if (dates[mid] >= iso) { ans = mid; hi = mid - 1; } else lo = mid + 1; }
   return ans;
 }
-const subDays = (iso: string, d: number) => isoAddDays(iso, -d);
 function denseCum(c: Float64Array, from: number, to: number, ch?: PathChange | null): number[] | null {
   const lv = lvlOf(ch);
   if (lv !== null) {
@@ -326,12 +323,8 @@ function denseCum(c: Float64Array, from: number, to: number, ch?: PathChange | n
 }
 function compositeRange(dates: readonly string[], key: string, custom?: { from: string; to: string }): [number, number] | null {
   const last = dates.length - 1; if (last < 1) return null;
-  if (key === "custom" && custom) {
-    const f = firstAtOrAfter(dates, custom.from); let t = firstAtOrAfter(dates, custom.to);
-    if (t < 0) t = last; else if (dates[t] > custom.to) t--;
-    return [f, t];
-  }
-  return [firstAtOrAfter(dates, subDays(dates[last], COMPOSITE_DAYS[key] ?? 365)), last];
+  if (key === "custom" && custom) return [findIdx(dates, custom.from), findIdx(dates, custom.to)];
+  return [Math.max(0, findIdx(dates, periodStartDate(dates[last], key))), last];
 }
 export function periodsSparkComposite(dates: readonly string[], c: Float64Array, n = 64, custom?: { from: string; to: string }, ch?: PathChange | null): PeriodsSpark | null {
   const finals: Record<string, number | null> = {};
@@ -364,7 +357,8 @@ export function calendarDetailComposite(dates: readonly string[], c: Float64Arra
   const inst: PathInstance[] = [];
   for (const r of all) {
     if (!want(r.key)) continue;
-    const p = denseCum(c, r.i, r.j, ch); if (!p) continue;
+    if (r.i < 1) continue; // no prior period-end close to start from
+    const p = denseCum(c, r.i - 1, r.j, ch); if (!p) continue;
     inst.push({ label: r.key.slice(0, 4), points: resample(p, n), final: p[p.length - 1], live: r.key === lastKey });
   }
   if (!inst.length) return null;

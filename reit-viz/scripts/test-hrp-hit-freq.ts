@@ -49,7 +49,7 @@ check("too little history → null", closeVolOnBars(pts.slice(0, 3), "monthly") 
 
 // Monthly "Hit" wording.
 const price = (bar?: string) => monthlyHitWording({ bar, isPrice: true }, "%");
-check("daily: \"Hit\", any daily close, from the month's first close", price("daily").word === "Hit" && /ANY daily close/.test(price("daily").title) && /first close/.test(price("daily").title));
+check("daily: \"Hit\", any daily close, vs the prior month-end close", price("daily").word === "Hit" && /ANY daily close/.test(price("daily").title) && /prior month-end close/.test(price("daily").title));
 check("absent bar = daily wording", price(undefined).title === price("daily").title);
 check("weekly: \"Hit\" on weekly closes", price("weekly").word === "Hit" && /weekly close/.test(price("weekly").title));
 check("monthly: \"Closed\" — no intra-month path", price("monthly").word === "Closed" && /no intra-month path/.test(price("monthly").title) && /CLOSED/.test(price("monthly").title));

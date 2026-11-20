@@ -92,9 +92,8 @@ export function swCtxOf(v: MetricView): { unit?: ChangeUnitLabel; metric?: strin
 }
 
 /** Monthly › Hit on each bar size. The peak is read on the bars the view runs on, so on monthly bars
- *  there is no intra-month path: "Hit" is then "closed at or above" and says so. Daily months run from
- *  the month's first close (the Avg / Win columns use the same base); weekly / monthly from the prior
- *  month-end close. */
+ *  there is no intra-month path: "Hit" is then "closed at or above" and says so. Every bar size measures
+ *  from the prior month-end close (as the Avg / Win columns). */
 export function monthlyHitWording(mv: { bar?: string; isPrice?: boolean; metric?: string }, unitText: string): { word: string; title: string; inputTitle: string } {
   const what = mv.isPrice ? "the month" : `${mv.metric}`;
   const thr = mv.isPrice ? "the threshold" : `the threshold (in ${unitText})`;
@@ -110,7 +109,7 @@ export function monthlyHitWording(mv: { bar?: string; isPrice?: boolean; metric?
   };
   return {
     word: "Hit",
-    title: `Share of years ${what} reached ${thr} on ANY daily close during the month (measured from the month's first close) — not just where the month ended. Set the threshold in the box.`,
+    title: `Share of years ${what} reached ${thr} on ANY daily close during the month (vs the prior month-end close) — not just where the month ended. Set the threshold in the box.`,
     inputTitle: mv.isPrice ? "Intra-month touch threshold on daily closes (%)" : `Intra-month touch threshold on daily closes, as a change in ${mv.metric} (${unitText})`,
   };
 }

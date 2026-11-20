@@ -100,6 +100,7 @@ import { basketOutsiders, basketSymbolOf } from "@/lib/basketMembers";
 // Seasonal Rank / their group calls run on any metric; the other views stay on price (M2).
 import MetricChangeControl from "@/components/MetricChangeControl";
 import { metricView, withBar, isCoarse, PRICE_VIEW, changeTone, fmtChange, groupWords, swCtxOf, heatSpan, monthlyHitWording, type MetricView } from "@/lib/metricView";
+import { periodStartDate } from "@shared/periodStart";
 import { resampleBars, parseBarMode, BAR_MODES, barsFor, horizonBars, type BarMode } from "@shared/barMode";
 import { normalizeMetricParam, parseChangeParam, type ChangeMode } from "@shared/metricChange";
 import { classifyDensity, densityGate, type DensityInfo, type GateResult } from "@shared/metricDensity";
@@ -229,21 +230,19 @@ function basketPerfRow(basket: Basket, bars: BasketBar[], customStart?: string, 
     }
     return max === -Infinity ? null : { max, min };
   };
-  const coarse = isCoarse(mv);
   for (const [key, days] of Object.entries(periodOffsets)) {
     // Shorter than one bar (1W on monthly bars): no value, as on the server.
     if (mv.bar === "monthly" && days < 28) { row[key] = null; row[`${key}Max`] = null; row[`${key}Min`] = null; continue; }
-    const fromIdx = coarse ? lastBarAtOrBefore(bars, isoSubtractDays(lastDate, days)) : firstBarAtOrAfter(bars, isoSubtractDays(lastDate, days));
+    // As the per-ticker server rows: last bar ≤ the calendar period start (first bar if none).
+    const fromIdx = Math.max(0, lastBarAtOrBefore(bars, periodStartDate(lastDate, key)));
     row[key] = barReturn(bars, fromIdx, lastIdx, mv);
     const exc = excursion(fromIdx, lastIdx);
     row[`${key}Max`] = exc ? exc.max : null;
     row[`${key}Min`] = exc ? exc.min : null;
   }
   if (customStart && customEnd) {
-    const fromIdx = coarse ? lastBarAtOrBefore(bars, customStart) : firstBarAtOrAfter(bars, customStart);
-    let toIdx = firstBarAtOrAfter(bars, customEnd);
-    if (toIdx < 0) toIdx = lastIdx;
-    else if (bars[toIdx].date > customEnd) toIdx--;
+    const fromIdx = lastBarAtOrBefore(bars, customStart);
+    const toIdx = lastBarAtOrBefore(bars, customEnd);
     row.custom = barReturn(bars, fromIdx, toIdx, mv);
     const exc = excursion(fromIdx, toIdx);
     row.customMax = exc ? exc.max : null;
@@ -259,8 +258,8 @@ function basketPerfRow(basket: Basket, bars: BasketBar[], customStart?: string, 
     while (j + 1 < bars.length &&
       bars[j + 1].date.slice(0, 4) === y &&
       Math.floor((Number(bars[j + 1].date.slice(5, 7)) - 1) / 3) + 1 === q) j++;
-    // Weekly / monthly bars: from the previous quarter's last bar (one bar can't span a quarter).
-    const ret = coarse ? (i > 0 ? barReturn(bars, i - 1, j, mv) : null) : barReturn(bars, i, j, mv);
+    // From the previous quarter's last bar (the prior quarter-end close), as the server rows.
+    const ret = i > 0 ? barReturn(bars, i - 1, j, mv) : null;
     if (ret !== null) qReturns[q].push(ret);
     i = j + 1;
   }
@@ -282,21 +281,20 @@ function basketMonthlyRow(basket: Basket, bars: BasketBar[], touchPct = 3, mv: M
   const byMonth: Record<number, number[]> = {};
   const maxByMonth: Record<number, number[]> = {};
   const years = new Set<string>();
-  const coarse = isCoarse(mv);
   let i = 0;
   while (i < bars.length) {
     const ym = bars[i].date.slice(0, 7);
     let j = i;
     while (j + 1 < bars.length && bars[j + 1].date.slice(0, 7) === ym) j++;
-    // Weekly / monthly bars: the month runs from the previous month's last bar.
-    const base = coarse ? i - 1 : i;
+    // The month runs from the previous month's last bar (the prior month-end close), as the server rows.
+    const base = i - 1;
     const ret = base >= 0 ? barReturn(bars, base, j, mv) : null;
     if (ret !== null) {
       const m = Number(ym.slice(5, 7)) - 1;
       (byMonth[m] ??= []).push(ret);
       // Intra-month peak vs the month's base bar.
       let hi = -Infinity;
-      for (let k = (coarse ? i : i + 1); k <= j; k++) {
+      for (let k = i; k <= j; k++) {
         const r = lvl !== null ? (bars[k].close - bars[base].close) * lvl : (bars[k].close / bars[base].close - 1) * 100;
         if (r > hi) hi = r;
       }

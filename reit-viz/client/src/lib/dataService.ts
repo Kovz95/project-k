@@ -9,7 +9,7 @@
 import { barKey, coarseAxis, coarseIdxMap, horizonBars, type BarMode, type CoarseAxis } from "@shared/barMode";
 import { engleGrangerStats, olsResidZAt } from "@/lib/pairsScreenerMath";
 import { computeRevisionMomentum } from "@shared/revisionMomentum";
-import { periodStartDate } from "@shared/periodStart";
+import { periodStartDate, quarterBounds } from "@shared/periodStart";
 import { setClassTaxonomyFrom } from "./classTaxonomy";
 import type { ClassificationField } from "@/lib/reclassificationOverrides";
 import { parseMultipleMetric } from "@/lib/tickerData";
@@ -2507,12 +2507,7 @@ export async function getPerformanceData(
   const lastYear = parseInt(lastDate.slice(0, 4));
   const quarterRanges: { quarter: number; fromDate: string; toDate: string }[] = [];
   for (let y = firstYear; y <= lastYear; y++) {
-    quarterRanges.push(
-      { quarter: 1, fromDate: `${y}-01-01`, toDate: `${y}-03-31` },
-      { quarter: 2, fromDate: `${y}-04-01`, toDate: `${y}-06-30` },
-      { quarter: 3, fromDate: `${y}-07-01`, toDate: `${y}-09-30` },
-      { quarter: 4, fromDate: `${y}-10-01`, toDate: `${y}-12-31` },
-    );
+    for (const [quarter, fromDate, toDate] of quarterBounds(y)) quarterRanges.push({ quarter, fromDate, toDate }); // from = prior quarter-end
   }
   const qRangeIndices = quarterRanges.map(qr => ({
     quarter: qr.quarter,

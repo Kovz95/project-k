@@ -46,7 +46,7 @@ import {
   rankToday, validateRegimeRank, regimeCourseAll,
   type RegimeSpec, type KnownPoint, type RawPoint as RegimeRawPoint,
 } from "@shared/macroRegimes";
-import { periodStartDate } from "@shared/periodStart";
+import { periodStartDate, quarterBounds } from "@shared/periodStart";
 import { parseSeasonalOpts, seasonalWindowPaths } from "@shared/seasonalScan";
 import {
   perfFindDateIdx, perfSubtractDays, perfCloseAt, perfCloseAtForward, PERF_MONTHS, perfPeriodContext, perfFillPeriodRow,
@@ -1136,7 +1136,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const lastYear = parseInt(lastDate.slice(0, 4));
       const qRangeIndices: { quarter: number; fromIdx: number; toIdx: number }[] = [];
       for (let y = firstYear; y <= lastYear; y++) {
-        for (const [q, from, to] of [[1,`${y}-01-01`,`${y}-03-31`],[2,`${y}-04-01`,`${y}-06-30`],[3,`${y}-07-01`,`${y}-09-30`],[4,`${y}-10-01`,`${y}-12-31`]] as [number,string,string][]) {
+        for (const [q, from, to] of quarterBounds(y)) { // from = the prior quarter-end close
           const fi = findDateIdx(from), ti = findDateIdx(to);
           if (fi >= 0 && ti > fi) qRangeIndices.push({ quarter: q, fromIdx: fi, toIdx: ti });
         }
