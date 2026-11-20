@@ -8,7 +8,8 @@ const close = (a: number, b: number, tol = 1e-9) => Math.abs(a - b) <= tol;
 import { derivedPairs, isDerivedSeriesMetric } from "../shared/derivedMetrics";
 import { percentStorageByName } from "../shared/metricChange";
 import { weeklySeries, weeklyPriceMatrix } from "../client/src/lib/pcaMath";
-import { periodStamp, resampleStamped } from "../shared/barMode";
+import { periodStamp, resampleStamped, isPeriodComplete } from "../shared/barMode";
+import { scanSeries, weeklyScanSeries, DEFAULT_WALL_SCAN } from "../client/src/lib/wallScan";
 import { windowInBars, barsPerTradingDay } from "../client/src/lib/transforms";
 import { universalChartConfig } from "../client/src/lib/universalChartHandoff";
 import { resampleBundle } from "../client/src/lib/universalSweep";
@@ -171,6 +172,24 @@ check("monthly bundle mid-month: last bar is October's close", moMid.dates[moMid
     JSON.stringify(rm) === JSON.stringify([{ time: "2026-10-01", value: 4.2 }, { time: "2026-11-01", value: 4.3 }]) && cm[0].time === rm[0].time, [rm, cm]);
   const claims = [{ time: "2026-11-14", value: 220 }]; // a Saturday week-ending stamp
   check("weekly display: a Saturday-stamped weekly print joins that week's Friday", resampleStamped(claims, "weekly")[0].time === resampleStamped([{ time: "2026-11-13", value: 4 }], "weekly")[0].time);
+}
+
+// ── Wall scan weekly: completed weeks' last values, real dates ──
+{
+  const pts: { time: string; value: number }[] = [];
+  let v = 100, s = 3; const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647 - 0.5; };
+  for (let d = new Date("2020-01-06T00:00:00Z"); pts.length < 900; d = new Date(d.getTime() + 864e5)) {
+    if (d.getUTCDay() % 6 === 0) continue;
+    v *= Math.exp(0.015 * rnd()); pts.push({ time: d.toISOString().slice(0, 10), value: v });
+  }
+  const wk = weeklyScanSeries(pts);
+  const lastDaily = pts[pts.length - 1].time;
+  const formingDropped = !isPeriodComplete(lastDaily, "weekly") ? wk[wk.length - 1].time < lastDaily : wk[wk.length - 1].time === lastDaily;
+  check("wall scan weekly: one value per completed week, dated its last trading day", wk.length > 170 && wk.every((p) => pts.some((q) => q.time === p.time && q.value === p.value)) && formingDropped, { weeks: wk.length });
+  const opts = { ...DEFAULT_WALL_SCAN, macdSr: false };
+  const hw = scanSeries("X", pts, { ...opts, bars: "weekly" });
+  const wkDates = new Set(wk.map((p) => p.time));
+  check("wall scan weekly: hits are dated on weekly bars", hw.every((h) => wkDates.has(h.date)), { hits: hw.length });
 }
 
 // ── Correlation matrix monthly bars: one bar per month, dated the month's last calendar day ──

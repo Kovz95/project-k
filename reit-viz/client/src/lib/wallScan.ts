@@ -12,6 +12,7 @@ import { detectTrendlines, TrendlinesPanel as TRENDLINE_CFG } from "@/lib/trendl
 import { detectSRLevels, DEFAULT_SR_CONFIG } from "@/lib/srLevels";
 import { KEY_DEFAULTS, selectKeyDiagonals, selectKeyLevels, selectKeyPatterns, patternBreakouts, patternBounds, lastCross, lineBreak, trendlineValueAt } from "@/lib/keyTechnicals";
 import { computeMacdSr, macdSrLevelStrength, type MacdSrLevel } from "@/lib/macdSrLevels";
+import { barsFor, isPeriodComplete, resampleSeries } from "@shared/barMode";
 
 export type WallScanKind = "pattern" | "tl-near" | "tl-break" | "sr-break" | "tl-intact" | "sr-intact" | "macdsr-break" | "macdsr-intact";
 
@@ -32,6 +33,19 @@ export interface WallScanOptions {
   nearPct: number;
   /** Bars of history the detectors see (0 = all). Recent history keeps the lines current. */
   historyBars: number;
+  /** Bar size (frequency plan F3 #11): weekly scans each COMPLETED week's last value (dated its
+   *  last trading day, so a hit still draws on a daily tile); recentBars / historyBars stay in
+   *  trading days and convert to weeks. Absent = daily. */
+  bars?: "daily" | "weekly";
+}
+
+/** A daily series → each completed week's last value (the forming week is left out). */
+export function weeklyScanSeries(pts: { time: string; value: number }[]): { time: string; value: number }[] {
+  const rs = resampleSeries(pts.map((p) => p.time), pts.map((p) => p.value), "weekly");
+  const out: { time: string; value: number }[] = [];
+  rs.dates.forEach((d, i) => { const v = rs.values[i]; if (v != null && Number.isFinite(v)) out.push({ time: d, value: v }); });
+  if (out.length && !isPeriodComplete(out[out.length - 1].time.slice(0, 10), "weekly")) out.pop();
+  return out;
 }
 
 export const DEFAULT_WALL_SCAN: WallScanOptions = {
@@ -125,13 +139,16 @@ function patternGeom(p: any, dates: string[], closes: number[], trigIdx: number 
 }
 
 export function scanSeries(ticker: string, pts: { time: string; value: number }[], opts: WallScanOptions): WallScanHit[] {
-  const clean = pts.filter((p) => p && typeof p.time === "string" && Number.isFinite(p.value));
-  const tail = opts.historyBars > 0 ? clean.slice(-opts.historyBars) : clean;
+  const weekly = opts.bars === "weekly";
+  const clean0 = pts.filter((p) => p && typeof p.time === "string" && Number.isFinite(p.value));
+  const clean = weekly ? weeklyScanSeries(clean0) : clean0;
+  const hist = weekly && opts.historyBars > 0 ? barsFor(opts.historyBars, "weekly") : opts.historyBars;
+  const tail = hist > 0 ? clean.slice(-hist) : clean;
   const n = tail.length;
   if (n < 40) return [];
   const last = tail[n - 1].value;
   const lastDate = tail[n - 1].time;
-  const lb = Math.max(1, opts.recentBars);
+  const lb = Math.max(1, weekly ? barsFor(opts.recentBars, "weekly") : opts.recentBars);
   const dates = tail.map((p) => p.time);
   const closes = tail.map((p) => p.value);
   const hits: WallScanHit[] = [];

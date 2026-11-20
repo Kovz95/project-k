@@ -144,6 +144,13 @@ export default function WallScanPanel(p: WallScanPanelProps) {
               <option value="close">price (close)</option>
             </select>
           </label>
+          <label className="flex items-center justify-between gap-1" title="Bar size: the daily series, or each completed week's last value (the forming week is left out). Recent / history stay in trading days and convert to weeks.">
+            bars
+            <select className="h-6 px-1 bg-background border border-border rounded text-[11px]" value={opts.bars ?? "daily"} onChange={(e) => setOpts({ ...opts, bars: e.target.value === "weekly" ? "weekly" : undefined })} data-testid="wall-scan-bars">
+              <option value="daily">daily</option>
+              <option value="weekly">weekly</option>
+            </select>
+          </label>
           <label className="flex items-center justify-between gap-1" title="A pattern must complete / a line must break within this many trading days">
             recent bars
             <input type="number" className="h-6 w-14 px-1 bg-background border border-border rounded" value={opts.recentBars} onChange={(e) => num("recentBars", e.target.value, 1, 500)} data-testid="wall-scan-recent" />
