@@ -1355,8 +1355,8 @@ const setupsScreener: Adapter = async (spec) => {
   let benchDates: string[] = [], benchCloses: number[] = [];
   try { const spy = await fo.fetchOhlcSeries("SPY"); benchDates = spy.dates; benchCloses = spy.closes; } catch { /* as the page */ }
   const rows: any[] = await boundedMap(spec.tickers as string[], (ticker) => (spec.consensusMode
-    ? eng.analyzeConsensus({ ticker, benchDates, benchClosesArr: benchCloses, algo: spec.algo, algoParams: spec.algoParams, exclusion: spec.exclusion, presets: spec.presets } as any)
-    : eng.analyzeOneTicker({ ticker, benchDates, benchClosesArr: benchCloses, enabled: new Set(spec.enabled), algo: spec.algo, algoParams: spec.algoParams, exclusion: spec.exclusion } as any)) as Promise<any>, { concurrency: spec.consensusMode ? 4 : 6 });
+    ? eng.analyzeConsensus({ ticker, benchDates, benchClosesArr: benchCloses, algo: spec.algo, algoParams: spec.algoParams, exclusion: spec.exclusion, presets: spec.presets, bars: spec.bars === "weekly" ? "weekly" : "daily" } as any)
+    : eng.analyzeOneTicker({ ticker, benchDates, benchClosesArr: benchCloses, enabled: new Set(spec.enabled), algo: spec.algo, algoParams: spec.algoParams, exclusion: spec.exclusion, bars: spec.bars === "weekly" ? "weekly" : "daily" } as any)) as Promise<any>, { concurrency: spec.consensusMode ? 4 : 6 });
   const ok = rows.filter((r) => r.status === "ok").map((r) => ({ ...r, composite: eng.compositeScore(r, spec.horizon, spec.consensusMode) }));
   let picked: any[]; let band: string;
   if (spec.colFilters) {

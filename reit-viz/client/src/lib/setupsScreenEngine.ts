@@ -3,6 +3,7 @@
 // out of pages/SetupsScreener.tsx so the page and its nightly alert
 // (server/alerts/adapters.ts) run the same code.
 import { fetchOhlcSeries } from "@/lib/fetchOhlcSeries";
+import { barKey, isPeriodComplete } from "@shared/barMode";
 import { fetchCloseSeries } from "@/lib/fetchCloseSeries";
 import { computeMetricFeature, loadMetricCols, metricFeatureKeys, metricsOfFeatures } from "@/lib/similarMetricFeatures";
 import {
@@ -159,6 +160,34 @@ export function cutOhlcAsOf<T extends { times: string[] }>(o: T, asOf?: string |
   return out as T;
 }
 
+type SetupsOhlc = { times: string[]; closes: number[]; highs: number[]; lows: number[]; opens: number[]; volumes: number[]; hasVolume: boolean };
+/** Daily OHLC → COMPLETED weekly bars (first open, max high, min low, last close, summed volume;
+ *  dated the week's last trading day) — the Setups Screener's weekly bars (frequency plan F3 low). */
+export function weeklySetupsOhlc(o: SetupsOhlc): SetupsOhlc {
+  const w: SetupsOhlc = { times: [], closes: [], highs: [], lows: [], opens: [], volumes: [], hasVolume: o.hasVolume };
+  let key = Number.NaN;
+  for (let i = 0; i < o.times.length; i++) {
+    const k = barKey(String(o.times[i]).slice(0, 10), "weekly");
+    if (k !== key || !w.times.length) {
+      key = k;
+      w.times.push(o.times[i]); w.closes.push(o.closes[i]); w.highs.push(o.highs[i]); w.lows.push(o.lows[i]); w.opens.push(o.opens[i]); w.volumes.push(Number.isFinite(o.volumes[i]) ? o.volumes[i] : 0);
+      continue;
+    }
+    const j = w.times.length - 1;
+    w.times[j] = o.times[i]; w.closes[j] = o.closes[i];
+    if (o.highs[i] > w.highs[j]) w.highs[j] = o.highs[i];
+    if (o.lows[i] < w.lows[j]) w.lows[j] = o.lows[i];
+    if (Number.isFinite(o.volumes[i])) w.volumes[j] += o.volumes[i];
+  }
+  const n = w.times.length;
+  if (n && !isPeriodComplete(String(w.times[n - 1]).slice(0, 10), "weekly")) for (const k of ["times", "closes", "highs", "lows", "opens", "volumes"] as const) (w[k] as unknown[]).pop();
+  return w;
+}
+/** Forward-return offsets (1M / 3M / 6M / 1Y) and the minimum history, in bars of the run. */
+const setupsBars = (bars?: "daily" | "weekly") => (bars === "weekly"
+  ? { fwd: [4, 13, 26, 52], min: 104, perDay: 1 / 5 }
+  : { fwd: [21, 63, 126, 252], min: 252, perDay: 1 });
+
 export async function analyzeOneTicker(params: {
   ticker: string;
   benchDates: string[];
@@ -170,13 +199,18 @@ export async function analyzeOneTicker(params: {
   preFetched?: ReturnType<typeof loadOhlcData> extends Promise<infer T> ? T : never;
   /** As-of replay (YYYY-MM-DD): analyze the bars up to this date. */
   asOf?: string;
+  /** Weekly = completed weekly bars: features on weekly bars, forward 4 / 13 / 26 / 52 weeks,
+   *  exclusion (trading days) in weeks, no day-of-week features. Absent = daily. */
+  bars?: "daily" | "weekly";
 }): Promise<TickerResult> {
   const result: TickerResult = { ticker: params.ticker, status: "pending" };
   try {
-    const ohlc = cutOhlcAsOf(params.preFetched ?? await loadOhlcData(params.ticker), params.asOf);
+    const sb = setupsBars(params.bars);
+    const cut = cutOhlcAsOf(params.preFetched ?? await loadOhlcData(params.ticker), params.asOf);
+    const ohlc = params.bars === "weekly" ? weeklySetupsOhlc(cut) : cut;
     const { times, closes, highs, lows, opens, volumes, hasVolume } = ohlc;
 
-    if (closes.length < 252) { result.status = "skipped"; result.errorMsg = `only ${closes.length} bars`; return result; }
+    if (closes.length < sb.min) { result.status = "skipped"; result.errorMsg = `only ${closes.length} ${params.bars === "weekly" ? "weeks" : "bars"}`; return result; }
 
     const benchAligned = alignBenchCloses(times, params.benchDates, params.benchClosesArr);
     const hasBench = benchAligned.some(v => Number.isFinite(v));
@@ -191,7 +225,8 @@ export async function analyzeOneTicker(params: {
     // featureMeta. Building this list from featureMeta re-listed every enabled
     // technical feature here, and the NaN time-dim lookup below then
     // overwrote its z-series → "today z has NaN" → every ticker skipped.
-    const validTimeDimKeys: string[] = Object.keys(timeFeatureMeta as object).filter(k => params.enabled.has(k));
+    // Day-of-week features mean nothing on weekly bars (every bar is a week's end).
+    const validTimeDimKeys: string[] = Object.keys(timeFeatureMeta as object).filter(k => params.enabled.has(k) && !(params.bars === "weekly" && k.startsWith("dow")));
     // Metric features (docs/metric-expansion-partial-plan.md P13): a single name's metrics carried
     // onto its price dates; a pair or basket has none. Left out (noted) when a metric is missing.
     const metricKeys = metricFeatureKeys(params.enabled);
@@ -220,7 +255,7 @@ export async function analyzeOneTicker(params: {
     const todayZ = allKeys.map(k => normalizedMap[k][lastIdx]);
     if (todayZ.some(v => !Number.isFinite(v))) { result.status = "skipped"; result.errorMsg = "today z has NaN"; return result; }
 
-    const exclusionEnd = Math.max(0, lastIdx - params.exclusion);
+    const exclusionEnd = Math.max(0, lastIdx - Math.round(params.exclusion * sb.perDay));
     const candidates: { date: string; closeIdx: number; zVec: number[]; fwd1M: number; fwd3M: number; fwd6M: number; fwd1Y: number }[] = [];
     for (let d = 0; d <= exclusionEnd; d++) {
       const zVec = allKeys.map(k => normalizedMap[k][d]);
@@ -228,7 +263,7 @@ export async function analyzeOneTicker(params: {
       const price = closes[d];
       if (!(price > 0)) continue;
       const fwdReturn = (offset: number) => { const fi = d + offset; return fi >= closes.length || !(closes[fi] > 0) ? NaN : (closes[fi] / price - 1) * 100; };
-      candidates.push({ date: times[d], closeIdx: d, zVec, fwd1M: fwdReturn(21), fwd3M: fwdReturn(63), fwd6M: fwdReturn(126), fwd1Y: fwdReturn(252) });
+      candidates.push({ date: times[d], closeIdx: d, zVec, fwd1M: fwdReturn(sb.fwd[0]), fwd3M: fwdReturn(sb.fwd[1]), fwd6M: fwdReturn(sb.fwd[2]), fwd1Y: fwdReturn(sb.fwd[3]) });
     }
     if (candidates.length === 0) { result.status = "skipped"; result.errorMsg = "no candidates"; return result; }
 
@@ -272,11 +307,14 @@ export async function analyzeConsensus(params: {
   presets: Record<string, string[]>;
   /** As-of replay (YYYY-MM-DD): analyze the bars up to this date. */
   asOf?: string;
+  bars?: "daily" | "weekly";
 }): Promise<TickerResult> {
   const result: TickerResult = { ticker: params.ticker, status: "pending" };
   try {
+    // Daily bars go to each preset (analyzeOneTicker resamples when weekly).
     const ohlc = cutOhlcAsOf(await loadOhlcData(params.ticker), params.asOf);
-    if (ohlc.closes.length < 252) { result.status = "skipped"; result.errorMsg = `only ${ohlc.closes.length} bars`; return result; }
+    const minOk = params.bars === "weekly" ? weeklySetupsOhlc(ohlc).closes.length >= 104 : ohlc.closes.length >= 252;
+    if (!minOk) { result.status = "skipped"; result.errorMsg = `only ${ohlc.closes.length} bars`; return result; }
 
     const presetKeys = Object.keys(params.presets);
     if (presetKeys.length === 0) { result.status = "skipped"; result.errorMsg = "no presets selected"; return result; }

@@ -144,6 +144,8 @@ export default function SetupsScreener() {
   const [regimeK, setRegimeK] = useState(5);
   const [nNeighbors, setNNeighbors] = useState(20);
   const [exclusion, setExclusion] = useState(252);
+  // Daily or completed weekly bars (frequency plan F3 low).
+  const [setupsBars, setSetupsBars] = useState<"daily" | "weekly">("daily");
   const [enabledFeatures, setEnabledFeatures] = useState<Set<string>>(() => new Set(defaultFeatures as string[]));
   const [selectedHorizon, setSelectedHorizon] = useState<Horizon>("3M");
   const [consensusMode, setConsensusMode] = useState(false);
@@ -302,8 +304,8 @@ export default function SetupsScreener() {
       setResults(prev => prev.map(r => inBatch.has(r.ticker) ? { ...r, status: "running" } : r));
       const batchResults = await Promise.all(batch.map(ticker =>
         consensusMode
-          ? analyzeConsensus({ ticker, benchDates, benchClosesArr: benchCloses, algo, algoParams, exclusion, presets: presetsMap, asOf: asOf || undefined })
-          : analyzeOneTicker({ ticker, benchDates, benchClosesArr: benchCloses, enabled: enabledFeatures, algo, algoParams, exclusion, asOf: asOf || undefined })
+          ? analyzeConsensus({ ticker, benchDates, benchClosesArr: benchCloses, algo, algoParams, exclusion, presets: presetsMap, asOf: asOf || undefined, bars: setupsBars })
+          : analyzeOneTicker({ ticker, benchDates, benchClosesArr: benchCloses, enabled: enabledFeatures, algo, algoParams, exclusion, asOf: asOf || undefined, bars: setupsBars })
       ));
       done += batchResults.length;
       setProgress({ done, total: universeTickers.length });
@@ -329,6 +331,7 @@ export default function SetupsScreener() {
   const serializeWorkspace = useCallback(() => ({
     universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, globalStart,
     algo, dtwWindow, kernelH, regimeK, nNeighbors, exclusion,
+    ...(setupsBars === "weekly" ? { setupsBars } : {}),
     enabledFeatures: [...enabledFeatures],
     selectedHorizon, consensusMode,
     consensusPresets: [...consensusPresets],
@@ -341,7 +344,7 @@ export default function SetupsScreener() {
     geoExchanges: [...geo.state.exchanges],
     colFilters: cf.filters,
     universePin: universePin.serialize(),
-  }), [universePin.serialize, asOf, universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, globalStart, algo, dtwWindow, kernelH, regimeK, nNeighbors, exclusion, enabledFeatures, selectedHorizon, consensusMode, consensusPresets, sortCol, sortDir, classFilters, classSearch, manualTickers, geo.state.nations, geo.state.exchanges, cf.filters]);
+  }), [universePin.serialize, asOf, universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, globalStart, algo, dtwWindow, kernelH, regimeK, nNeighbors, exclusion, setupsBars, enabledFeatures, selectedHorizon, consensusMode, consensusPresets, sortCol, sortDir, classFilters, classSearch, manualTickers, geo.state.nations, geo.state.exchanges, cf.filters]);
   const restoreWorkspace = useCallback((s: any) => {
     if (!s || typeof s !== "object") return;
     const num = (v: any) => typeof v === "number" && Number.isFinite(v);
@@ -360,6 +363,7 @@ export default function SetupsScreener() {
     if (num(s.regimeK)) setRegimeK(s.regimeK);
     if (num(s.nNeighbors)) setNNeighbors(s.nNeighbors);
     if (num(s.exclusion)) setExclusion(s.exclusion);
+    setSetupsBars(s.setupsBars === "weekly" ? "weekly" : "daily");
     if (Array.isArray(s.enabledFeatures)) setEnabledFeatures(new Set(s.enabledFeatures));
     if (s.selectedHorizon === "1M" || s.selectedHorizon === "3M" || s.selectedHorizon === "6M" || s.selectedHorizon === "1Y") setSelectedHorizon(s.selectedHorizon);
     if (typeof s.consensusMode === "boolean") setConsensusMode(s.consensusMode);
@@ -598,6 +602,14 @@ export default function SetupsScreener() {
           {[10, 20, 30, 50, 100].map(v => <option key={v} value={v}>{v}</option>)}
         </select>
 
+        <label className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider" title="Bar size: daily, or completed weekly bars — every feature on weekly bars, analogs matched week to week, forward 1M / 3M / 6M / 1Y = 4 / 13 / 26 / 52 weeks; day-of-week features are skipped. Needs 2 years of weekly history.">Bars</label>
+        <div className="flex rounded border border-border overflow-hidden">
+          {(["daily", "weekly"] as const).map((b) => (
+            <button key={b} type="button" onClick={() => setSetupsBars(b)} data-testid={`setups-bars-${b}`}
+              className={`text-[11px] font-mono px-1.5 py-0.5 ${setupsBars === b ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"}`}>{b === "daily" ? "D" : "W"}</button>
+          ))}
+        </div>
+
         <label className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider">Excl</label>
         <select value={exclusion} onChange={e => setExclusion(Number(e.target.value))} className="text-[11px] font-mono px-1.5 py-0.5 bg-background border border-border rounded text-foreground">
           <option value={63}>3M</option><option value={126}>6M</option>
@@ -651,7 +663,7 @@ export default function SetupsScreener() {
             }
             return {
               spec: {
-                tickers: universeTickers, consensusMode, presets, algo, exclusion, horizon: selectedHorizon,
+                tickers: universeTickers, consensusMode, presets, algo, exclusion, horizon: selectedHorizon, ...(setupsBars === "weekly" ? { bars: "weekly" } : {}),
                 enabled: [...enabledFeatures], algoParams: { n: nNeighbors, dtwWindow, kernelH, regimeK },
                 colFilters: cf.active.length ? cf.filters : null, topN: 10,
               },
