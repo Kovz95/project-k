@@ -5,6 +5,7 @@ import { windowInBars, barsPerTradingDay } from "../client/src/lib/transforms";
 import { universalChartConfig } from "../client/src/lib/universalChartHandoff";
 import { resampleBundle } from "../client/src/lib/universalSweep";
 import { toMonthly, monthEnding } from "../client/src/lib/groupMatrix";
+import { JUDGE_PRESETS, specsForFreq, minBarsForFreq, scoreSeries } from "../client/src/lib/pairRank";
 
 let fails = 0;
 const check = (name: string, ok: boolean, detail: unknown = "") => {
@@ -52,6 +53,24 @@ check("weekly bundle ending Friday: last bar is that Friday", wkFri.dates[wkFri.
 check("every aligned series is trimmed with the dates", wkThu.closes.length === wkThu.dates.length && wkThu.highs.length === wkThu.dates.length && wkThu.lows.length === wkThu.dates.length);
 const moMid = resampleBundle(mk("2026-11-20"), "monthly");
 check("monthly bundle mid-month: last bar is October's close", moMid.dates[moMid.dates.length - 1] === "2026-10-30", moMid.dates.slice(-2));
+
+// ── Pair Rank: judge lengths + min bars are trading days, converted to the run's bars ──
+{
+  const trend = JUDGE_PRESETS.find((p) => p.id === "trend")!.specs;
+  check("Pair Rank daily specs come back untouched", specsForFreq(trend, "daily") === trend);
+  const m = specsForFreq(trend, "monthly");
+  const ma = m.find((s) => s.id === "maTrend")!.params!, mom = m.find((s) => s.id === "mom")!.params!;
+  check("monthly: 50/200-day MA → 2/10 months, 3/6/12M momentum → 3/6/12 bars", ma.fast === 2 && ma.slow === 10 && mom.l1 === 3 && mom.l2 === 6 && mom.l3 === 12, { ma, mom });
+  const w = specsForFreq(trend, "weekly").find((s) => s.id === "maTrend")!.params!;
+  check("weekly: 50/200-day MA → 10/40 weeks", w.fast === 10 && w.slow === 40, w);
+  check("min bars 126 days: weekly 25 · monthly 12 (floor) · hourly 882", minBarsForFreq(126, "weekly") === 25 && minBarsForFreq(126, "monthly") === 12 && minBarsForFreq(126, "hourly") === 882 && minBarsForFreq(126, "daily") === 126,
+    [minBarsForFreq(126, "weekly"), minBarsForFreq(126, "monthly"), minBarsForFreq(126, "hourly")]);
+  // 12 years of monthly bars on a trending ratio: the MA-trend judge used to need 221 bars.
+  const x = Float64Array.from({ length: 144 }, (_, i) => 0.004 * i + 0.02 * Math.sin(i / 5));
+  const maSpec = [{ id: "maTrend", weight: 1, sign: 1 as const }];
+  const before = scoreSeries(x, maSpec), after = scoreSeries(x, specsForFreq(maSpec, "monthly"));
+  check("monthly MA-trend judge votes on 12 years of bars (was 'short history')", before.conf === 0 && after.conf === 1 && after.s > 0, { before: before.why, after: after.why });
+}
 
 // ── Correlation matrix monthly bars: one bar per month, dated the month's last calendar day ──
 const ms = toMonthly({ label: "X", dates: ["2026-01-29", "2026-01-30", "2026-02-02", "2026-02-27", "2026-03-02"], values: [1, 2, 3, 4, 5] });

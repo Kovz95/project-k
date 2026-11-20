@@ -36,6 +36,9 @@ interface PairRatioChartProps {
   /** localStorage key that remembers the chosen 1M…Max range, so the next series opens on the
    *  same window (Pair Rank). Without it every series opens on its full history. */
   rangeStorageKey?: string;
+  /** Initial D/W/M of the single ratio + z charts (Pair Rank: the run's frequency, so a weekly
+   *  run's detail opens on weekly bars). The per-chart chip still overrides it. */
+  initialFreq?: PairChartFreq;
 }
 
 // Same set as the Charts toolbar (ChartArea), counted back from the last data date.
@@ -236,7 +239,7 @@ export function PairRangeButtons({ applyRange, dataFp, storageKey, className = "
 }
 
 // Exported for the Heatmap Pair Matrix detail overlay (same contract).
-export function PairDetailCharts({ ratioSeries, zScoreSeries, ratioTitle, zScoreTitle, indicatorsMap, onChangeIndicatorsMap, ratioRefLines, stack, rangeStorageKey }: PairRatioChartProps) {
+export function PairDetailCharts({ ratioSeries, zScoreSeries, ratioTitle, zScoreTitle, indicatorsMap, onChangeIndicatorsMap, ratioRefLines, stack, rangeStorageKey, initialFreq }: PairRatioChartProps) {
   // A rung stack mixes bar counts (weekly display, daily, 2y of 60m closes) → sync by date range, not bar index.
   const { registerChart, unregisterChart, registerSeries, applyRange } = usePairChartSync(stack ? stack[0].id : "pr-ratio", "__pairRatioCharts", stack ? "time" : "logical");
   // Values too: an A/B swap keeps the same dates and length.
@@ -265,7 +268,7 @@ export function PairDetailCharts({ ratioSeries, zScoreSeries, ratioTitle, zScore
     onUnregisterChart: unregisterChart,
     onRegisterSeries: registerSeries,
     onChangeIndicators: (i: ActiveIndicators) => setIndicatorsMap((prev) => ({ ...prev, [id]: i })),
-    freq: chartFreqs[id] ?? stackFreq.get(id) ?? ("chart" as PairChartFreq),
+    freq: chartFreqs[id] ?? stackFreq.get(id) ?? initialFreq ?? ("chart" as PairChartFreq),
     onFreqChange: (f: PairChartFreq) => setChartFreqs((prev) => ({ ...prev, [id]: f })),
   });
 
@@ -330,7 +333,7 @@ export function PairDetailCharts({ ratioSeries, zScoreSeries, ratioTitle, zScore
             })
           }
           onClose={() => setShowIndicators(false)}
-          frequency={pairPanelFrequency(chartFreqs[indicatorChartId] ?? stackFreq.get(indicatorChartId))}
+          frequency={pairPanelFrequency(chartFreqs[indicatorChartId] ?? stackFreq.get(indicatorChartId) ?? initialFreq)}
           chipsOpts={{ regPrefix: true, haAsOverlay: true }}
           extraSections={
             <PairsHiddenSubPanes

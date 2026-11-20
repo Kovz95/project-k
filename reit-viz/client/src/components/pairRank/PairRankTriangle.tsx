@@ -42,6 +42,7 @@ export function PairRankTriangle({
   onOpenPair,
   compact,
   spread,
+  initialFreq,
 }: {
   /** Exactly three oriented pairs (a▸b, b▸c, c▸a). */
   pairs: TrianglePair[];
@@ -52,6 +53,8 @@ export function PairRankTriangle({
   compact?: boolean;
   /** Spread basis: chart top − bottom instead of top / bottom. */
   spread?: boolean;
+  /** The run's W / M: the three charts open on those bars (each chip still overrides). */
+  initialFreq?: PairChartFreq;
 }) {
   // Sync by DATE (docs/pair-rank-chart-plan.md): the three pairs can start on different days and
   // each chart has its own D/W/M, so bar indices don't line up across them.
@@ -109,7 +112,7 @@ export function PairRankTriangle({
                       onUnregisterChart={unregisterChart}
                       onRegisterSeries={registerSeries}
                       onChangeIndicators={(ind) => setIndicatorsMap((prev) => ({ ...prev, [id]: ind }))}
-                      freq={chartFreqs[id] ?? "chart"}
+                      freq={chartFreqs[id] ?? initialFreq ?? "chart"}
                       onFreqChange={(f) => setChartFreqs((prev) => ({ ...prev, [id]: f }))}
                     />
                   ) : (

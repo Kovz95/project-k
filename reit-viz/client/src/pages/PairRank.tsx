@@ -63,7 +63,7 @@ import {
   JUDGES, JUDGE_PRESETS, getPreset, getJudge, buildPanel, pairCount, pairAt, scorePairChunk, assembleMatrix, applyOverrides,
   aggregate, orderByScore, nameStats, triangleCensus, orderConflicts, strongestCalls, judgeHash, scopeHash,
   rebalanceIndices, scorePairsAtDates, walkForwardEval, alignPanelTo, pairWalkForwardEval, FREQUENCIES, FREQ_LABEL, freqCal, horizonLabel,
-  RUNG_ORDER, LADDER_RULES, DEFAULT_LADDER, sortRungs, ladderLabel, combineRungs, type LadderCfg, type LadderRule,
+  RUNG_ORDER, LADDER_RULES, DEFAULT_LADDER, sortRungs, ladderLabel, combineRungs, BARS_PER_SESSION, type LadderCfg, type LadderRule,
   combineValidateRungs, hourlyEndIdxFor, alignmentBuckets, ALIGN_BUCKETS, type AlignBucketResult,
   rungSpecs, ladderPresetLabel, classicPresets, PRESET_SHORT, deriveResult, triangleCensusBits, stitchTile, LARGE_RUN_LEGS, type DerivedCore, type Panel,
   partitionLegs, groupPairCount, subMatrix, stitchGroupChunks, stitchValidateResults, aggregateGrouped, pairingKey, WITHIN_CONF_MIN, DEFAULT_PAIRING, basisKey, type BasisMode,
@@ -1122,7 +1122,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
         returnSeries = alignPanelTo(panel.dates, buildPanel(usable, priceMap));
       }
       const T = panel.dates.length;
-      const warm = cfg.minBars + 60;
+      // minBars + 60 are trading days; W/M panels are on the daily axis, the H panel is hourly.
+      const warm = Math.round((cfg.minBars + 60) * (cfg.freq === "hourly" ? BARS_PER_SESSION.hourly : 1));
       const all = rebalanceIndices(panel.dates, cfg.freq).filter((i) => i + 1 >= warm && i + cal.horizons[0] < T).map((i) => i + 1);
       const endIdxs = all.slice(-Math.max(6, Math.round(valYears * cal.periodsPerYear)));
       if (endIdxs.length < 6) throw new Error(`Only ${endIdxs.length} usable ${cal.rebalanceLabel} — not enough history for "${cfg.basis}" (need ≥${warm} bars before the first rebalance).`);
@@ -1590,7 +1591,9 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     const head = ["rank", "ticker", "name", "score", "wins", "losses", "neutral", "avg_margin", "agreement", "prior_rank", "delta", "group", "group_size", "group_rank", "group_pct", "pooled_rank", ...jrHead, "course_window", "course_side", "course_against", "course_finished", "course_of", "course_rest_pct"];
     const lines = filteredRows.map((r) => [r.rank, r.ticker, JSON.stringify(r.name), r.score.toFixed(4), r.wins, r.losses, r.neutral, r.margin.toFixed(4), r.agree == null ? "" : r.agree.toFixed(3), r.prior ?? "", r.delta ?? "", JSON.stringify(r.group), r.groupSize, r.groupRank ?? "", r.pct == null ? "" : r.pct.toFixed(4), r.pooled ?? "", ...(rungRanks ? [...rungRanks.freqs.map((_, k) => (r as any)[`rung${k}`] ?? ""), (r as any).align == null ? "" : ((r as any).align as number).toFixed(2)] : []), ...(judgeRanks ? judgeRanks.labels.map((_, k) => (r as any)[`j${k}`] ?? "") : []), ...(r.course ? [JSON.stringify(r.course.label), r.course.bull ? "bull" : "bear", r.course.c.against ? 1 : 0, r.course.c.against ? r.course.c.recovered : r.course.c.held, r.course.c.against ? r.course.c.nAgainst : r.course.c.nOnTrack, r.course.c.restMean == null ? "" : r.course.c.restMean.toFixed(4)] : ["", "", "", "", "", ""])].join(","));
     const blob = new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" });
-    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `pair_rank_${todayStr()}.csv`; a.click();
+    // The run's bars in the file name (W and D exports used to look identical).
+    const freqTag = result.ladder ? `ladder-${result.ladder.rungs.map((f) => FREQ_LABEL[f]).join("")}` : (FREQ_LABEL[result.freq] ?? "D");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `pair_rank_${freqTag}_${todayStr()}.csv`; a.click();
   };
 
   // ── Judge editor helpers ─────────────────────────────────────────────────
@@ -2442,6 +2445,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
             <div className="flex-1 min-h-[420px] flex flex-col border-t border-border">
               {triPairs ? (
                 <PairRankTriangle pairs={triPairs} closes={closesRef.current} spread={detailSpread} key={`${triSel}-${closesVersion}`}
+                  initialFreq={result?.freq === "weekly" || result?.freq === "monthly" ? result.freq : undefined}
                   onFlip={(top, bottom) => setOverride(bottom, top, 1)}
                   onOpenPair={(a, b) => setDetail({ a, b })} />
               ) : (
@@ -2869,6 +2873,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                 indicatorsMap={detailIndicators}
                 onChangeIndicatorsMap={setDetailIndicators}
                 rangeStorageKey="reit-viz:pair-rank:detail-range"
+                initialFreq={(() => { const f = result?.freq ?? cfg.freq; return f === "weekly" || f === "monthly" ? f : undefined; })()}
               />
             ) : (
               <div className="flex-1 flex items-center justify-center text-sm text-muted-foreground gap-2"><Loader2 className="w-4 h-4 animate-spin" /> {detailData ? "Insufficient overlapping history." : "Loading…"}</div>

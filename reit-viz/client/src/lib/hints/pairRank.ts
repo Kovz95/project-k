@@ -79,13 +79,13 @@ export const PRK_HINTS: HintCatalog = {
   },
   "prk-freq-hourly": {
     does: "Compute on 60-minute price bars (≈7 per session). Price basis only.",
-    read: "Lookbacks and min bars count hourly bars; Validate rebalances at week-ends over 1W / 1M horizons.",
+    read: "Judge lookbacks and min bars are trading days, converted to ≈7 hourly bars per day (6M = ~880 bars); Validate rebalances at week-ends over 1W / 1M horizons.",
   },
   "prk-freq-daily": { does: "Compute on daily closes." },
   "prk-freq-weekly": { does: "Compute on the last close of each closed week (the forming week is excluded unless 'forming bar' is on)." },
   "prk-freq-monthly": {
     does: "Compute on the last close of each closed month.",
-    note: "~75 REITs give few monthly bars; lower min bars (126 months is 10.5 years).",
+    note: "Judge lookbacks and min bars are trading days converted to months (126 days = 6 bars, with a 12-bar floor; a 200-day MA = 10 months).",
   },
   "prk-rungs": {
     does: "Pick the ladder's rungs, highest timeframe first. The leftmost selected rung is the top and decides direction.",
@@ -150,7 +150,7 @@ export const PRK_HINTS: HintCatalog = {
   },
   "prk-minbars": {
     does: "Minimum aligned bars a pair needs before it is scored; thinner pairs are neutral with 'only n bars' as the reason.",
-    read: "Counted at the compute frequency: hourly bars for H, closed weeks for W, closed months for M — 126 months is 10.5 years, so lower it for M.",
+    read: "Set in trading days and converted to each rung's bars: 126 days = 26 weekly bars, 12 monthly bars (the floor), ~880 hourly bars. Judge lookbacks (3M / 6M / 12M, 50 / 200-day MAs) convert the same way, so a monthly rung's trend judge uses a 10-month MA, not a 200-month one.",
   },
   "prk-run": {
     does: "Re-score every pair in scope with the current judges, basis, τ, conf floor and mode, then rebuild the ranking, Pair Matrix, Logic Check and Calls.",

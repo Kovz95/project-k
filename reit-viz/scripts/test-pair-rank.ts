@@ -754,7 +754,9 @@ console.log("22. hourly frequency: 60m bars score as-is, daily judge series carr
   check(horizonLabel(35, "hourly") === "1W" && horizonLabel(147, "hourly", true) === "1 month" && horizonLabel(21) === "1M" && horizonLabel(21, "hourly") === "21b", "horizon labels follow the frequency");
   // Walk-forward annualisation scales with the calendar (same rows, hourly bars → ×7 per year).
   const legs = ["A", "B", "C", "D", "E", "F"]; const n = legs.length;
-  const T = 7 * 5 * 30; // 30 weeks of hourly bars
+  // 80 weeks of hourly bars: judge lengths are trading days, so on hourly bars the trend
+  // preset's 6M windows and the 126-day min-bars floor are ×7 (2026-11-20, frequency plan E1/E2).
+  const T = 7 * 5 * 80;
   const hd: string[] = []; { let d = Date.UTC(2025, 0, 6); while (hd.length < T) { const dow = new Date(d).getUTCDay(); if (dow >= 1 && dow <= 5) for (const sl of slots) hd.push(new Date(d).toISOString().slice(0, 10) + sl); d += 86400000; } }
   const closes = new Map(legs.map((l, i) => [l, hd.map((t, k) => ({ time: t, value: Math.exp(randomWalk(T, 500 + i, (i - 2.5) * 0.0004, 0.004)[k]) }))]));
   const panel = buildPanel(legs, closes);

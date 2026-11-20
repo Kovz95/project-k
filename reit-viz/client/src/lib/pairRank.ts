@@ -74,6 +74,10 @@ export interface JudgeDef {
    *  bars `ts` of the full series from ONE pass — must equal score(x[0..t]) for
    *  each t. Used by the walk-forward on bar-native frequencies. */
   scoreAt?: (x: Float64Array, ts: number[]) => JudgeResult[];
+  /** Param keys that are LENGTHS IN TRADING DAYS (63 = 3M). On weekly / monthly / hourly runs
+   *  they become that many bars of the run (63 → 13 weekly / 3 monthly / 441 hourly bars);
+   *  keys not listed (RSI / MACD lengths, k, gates) are bar-native and stay as set. */
+  lengths?: string[];
 }
 
 /** One member of a composite judge. */
@@ -313,6 +317,41 @@ export const RUNG_ORDER: Frequency[] = ["monthly", "weekly", "daily", "hourly"];
 export const FREQ_LABEL: Record<Frequency, string> = { hourly: "H", daily: "D", weekly: "W", monthly: "M" };
 /** Bars per US regular session at each frequency (Yahoo/FMP 60m: 09:30 … 15:30 = 7 slots). */
 export const BARS_PER_SESSION: Record<Frequency, number> = { hourly: 7, daily: 1, weekly: 0.2, monthly: 1 / 21 };
+
+/** A judge's trading-day constant (252 = a year of σ, 504 = the DF window) in the run's bars,
+ *  via the reserved `bpd` param specsForFreq sets (absent = daily). */
+const inBars = (p: Record<string, number>, days: number, min = 2): number => {
+  const k = p.bpd > 0 ? p.bpd : 1;
+  return k === 1 ? days : Math.max(min, Math.round(days * k));
+};
+/** A trading-day length as months for labels ("3M"), whatever bars it was converted to. */
+const asMonths = (p: Record<string, number>, bars: number): number => Math.round(bars / (21 * (p.bpd > 0 ? p.bpd : 1)));
+/** On weekly / monthly runs (fewer, longer bars) minimum-sample floors shrink. */
+const coarse = (p: Record<string, number>): boolean => p.bpd > 0 && p.bpd < 1;
+
+/** Specs with every judge length (JudgeDef.lengths, in trading days) converted to the run's
+ *  bars, plus `bpd` for the judges' own constants. Daily runs get the specs back untouched.
+ *  The page, presets and hashes keep trading days; only scoring sees bars. */
+export function specsForFreq(specs: JudgeSpec[], freq: Frequency, extra?: Record<string, JudgeDef>): JudgeSpec[] {
+  const k = BARS_PER_SESSION[freq] ?? 1;
+  if (k === 1) return specs;
+  return specs.map((sp) => {
+    const def = getJudge(sp.id, extra);
+    if (!def?.lengths) return sp; // builder judges etc.: untouched
+    const params: Record<string, number> = { ...def.defaults, ...(sp.params ?? {}) };
+    for (const key of def.lengths) { const v = params[key]; if (v > 0) params[key] = Math.max(2, Math.round(v * k)); }
+    params.bpd = k;
+    return { ...sp, params };
+  });
+}
+
+/** The min-aligned-bars floor (set in trading days) in the run's bars: 126 days = 26 weekly /
+ *  12 monthly (floor) / 882 hourly bars. It used to be 126 bars on every rung (10.5 years of
+ *  monthly bars; 18 hourly sessions). */
+export function minBarsForFreq(minBars: number, freq: Frequency): number {
+  const k = BARS_PER_SESSION[freq] ?? 1;
+  return k === 1 ? minBars : Math.max(k < 1 ? 12 : 2, Math.round(minBars * k));
+}
 
 /** Validation calendar per frequency: where the walk-forward rebalances, how
  *  far forward it looks (in BARS of that frequency), and how per-period
@@ -571,9 +610,10 @@ const momJudge: JudgeDef = {
   id: "mom", label: "Ratio momentum", family: "trend",
   describe: "Return of A/B over 3/6/12M in σ units — prefers the outperformer.",
   defaults: { l1: 63, l2: 126, l3: 252, k: 1.5 },
+  lengths: ["l1", "l2", "l3"],
   score(x, p) {
     const n = x.length;
-    const sd = diffStd(x, 252);
+    const sd = diffStd(x, inBars(p, 252, 12));
     if (!(sd > 0)) return { s: 0, conf: 0, why: "no σ" };
     const Ls = [p.l1, p.l2, p.l3].filter((l) => l > 0);
     const terms: number[] = []; const bits: string[] = [];
@@ -581,7 +621,7 @@ const momJudge: JudgeDef = {
       if (n - 1 - L < 0) continue;
       const z = (x[n - 1] - x[n - 1 - L]) / (sd * Math.sqrt(L));
       terms.push(tanh(z / p.k));
-      bits.push(`${Math.round(L / 21)}M ${z >= 0 ? "+" : ""}${r2(z)}σ`);
+      bits.push(`${asMonths(p, L)}M ${z >= 0 ? "+" : ""}${r2(z)}σ`);
     }
     if (!terms.length) return { s: 0, conf: 0, why: "short history" };
     return { s: mean(terms), conf: terms.length / Ls.length, why: bits.join(" · ") };
@@ -592,12 +632,13 @@ const maTrendJudge: JudgeDef = {
   id: "maTrend", label: "MA trend", family: "trend",
   describe: "A/B vs its 50/200 MAs plus 200-MA slope — prefers the leg on the right side of its trend.",
   defaults: { fast: 50, slow: 200, slopeBars: 20 },
+  lengths: ["fast", "slow", "slopeBars"],
   score(x, p) {
     const n = x.length;
     const slow = p.slow | 0, fast = p.fast | 0, sb = p.slopeBars | 0;
     if (n < slow + sb + 1) return { s: 0, conf: 0, why: "short history" };
     const sigma = std(x, n - slow, n);
-    const sd = diffStd(x, 252);
+    const sd = diffStd(x, inBars(p, 252, 12));
     if (!(sigma > 0) || !(sd > 0)) return { s: 0, conf: 0, why: "no σ" };
     const distFast = (x[n - 1] - smaAt(x, n, fast)) / sigma;
     const distSlow = (x[n - 1] - smaAt(x, n, slow)) / sigma;
@@ -611,6 +652,7 @@ const hhJudge: JudgeDef = {
   id: "hh", label: "Higher highs / lows", family: "trend",
   describe: "Swing structure: share of successive windows making higher highs and higher lows.",
   defaults: { win: 21, count: 6 },
+  lengths: ["win"],
   score(x, p) {
     const n = x.length; const w = p.win | 0; const k = p.count | 0;
     if (n < w * (k + 1)) return { s: 0, conf: 0, why: "short history" };
@@ -630,16 +672,17 @@ const zRevJudge: JudgeDef = {
   id: "zRev", label: "Ratio z-score (fade)", family: "reversion",
   describe: "Rolling 6M/12M + expanding z of A/B — prefers the cheap leg. Gate = Dickey–Fuller stationarity evidence.",
   defaults: { l1: 126, l2: 252, gate: 1, k: 2 },
+  lengths: ["l1", "l2"],
   score(x, p) {
     const zs: number[] = []; const bits: string[] = [];
-    for (const [L, lbl] of [[p.l1, `${Math.round(p.l1 / 21)}M`], [p.l2, `${Math.round(p.l2 / 21)}M`], [0, "all"]] as [number, string][]) {
+    for (const [L, lbl] of [[p.l1, `${asMonths(p, p.l1)}M`], [p.l2, `${asMonths(p, p.l2)}M`], [0, "all"]] as [number, string][]) {
       const z = zLast(x, L);
       if (Number.isFinite(z)) { zs.push(z); bits.push(`z${lbl} ${z >= 0 ? "+" : ""}${r2(z)}`); }
     }
     if (!zs.length) return { s: 0, conf: 0, why: "short history" };
     let conf = zs.length / 3;
     if (p.gate) {
-      const t = dfTStat(x, 504);
+      const t = dfTStat(x, inBars(p, 504, 24));
       const g = Number.isFinite(t) ? clamp((-t - 1) / 2, 0, 1) : 0;
       conf *= g;
       bits.push(`DF t ${r2(t)}`);
@@ -652,13 +695,14 @@ const pctRevJudge: JudgeDef = {
   id: "pctRev", label: "Ratio percentile (fade)", family: "reversion",
   describe: "Where A/B sits in its trailing range — prefers the cheap leg.",
   defaults: { win: 252, gate: 0 },
+  lengths: ["win"],
   score(x, p) {
     const pc = pctLast(x, p.win | 0);
     if (!Number.isFinite(pc)) return { s: 0, conf: 0, why: "short history" };
     let conf = 1;
     const bits = [`${Math.round(pc * 100)}th pct`];
     if (p.gate) {
-      const t = dfTStat(x, 504);
+      const t = dfTStat(x, inBars(p, 504, 24));
       conf = Number.isFinite(t) ? clamp((-t - 1) / 2, 0, 1) : 0;
       bits.push(`DF t ${r2(t)}`);
     }
@@ -670,6 +714,7 @@ const donchJudge: JudgeDef = {
   id: "donch", label: "Range breakout", family: "breakout",
   describe: "Fresh N-bar high (or low) of A/B, decayed by bars since — prefers the leg breaking out.",
   defaults: { win: 126, tau: 10 },
+  lengths: ["win", "tau"],
   score(x, p) {
     const n = x.length; const L = p.win | 0;
     if (n < L + 5) return { s: 0, conf: 0, why: "short history" };
@@ -696,6 +741,7 @@ const macdJudge: JudgeDef = {
   id: "macdH", label: "Ratio MACD histogram", family: "oscillator",
   describe: "MACD(12,26,9) histogram of A/B, normalised by its own σ.",
   defaults: { fast: 12, slow: 26, sig: 9 },
+  lengths: [], // MACD lengths are bar-native; listed so its σ year scales (bpd)
   score(x, p) {
     const n = x.length;
     if (n < p.slow + p.sig + 60) return { s: 0, conf: 0, why: "short history" };
@@ -705,7 +751,7 @@ const macdJudge: JudgeDef = {
     const sig = ema(macd, p.sig);
     const hist = new Float64Array(n);
     for (let i = 0; i < n; i++) hist[i] = macd[i] - sig[i];
-    const sd = std(hist, Math.max(p.slow, n - 252), n);
+    const sd = std(hist, Math.max(p.slow, n - inBars(p, 252, 12)), n);
     if (!(sd > 0)) return { s: 0, conf: 0, why: "no σ" };
     const z = hist[n - 1] / sd;
     return { s: tanh(z), conf: 1, why: `hist ${z >= 0 ? "+" : ""}${r2(z)}σ` };
@@ -720,6 +766,7 @@ const relZJudge: JudgeDef = {
   id: "relZ", label: "Relative value z (fade)", family: "value",
   describe: "z of A's multiple ÷ B's multiple vs its own history (rolling 6M/12M + expanding), no stationarity gate — prefers the cheap leg. Default series P/FFO FY1 ratio.",
   defaults: { l1: 126, l2: 252, k: 2 },
+  lengths: ["l1", "l2"],
   defaultSeries: { metric: "P/FFO (FY1)", mode: "ratio" },
   score(x, p) { return zRevJudge.score(x, { ...p, gate: 0 }); },
 };
@@ -727,6 +774,7 @@ const relPctJudge: JudgeDef = {
   id: "relPct", label: "Relative value percentile (fade)", family: "value",
   describe: "Where A's multiple ÷ B's multiple sits in its trailing range — prefers the cheap leg. Default series P/FFO FY1 ratio.",
   defaults: { win: 252 },
+  lengths: ["win"],
   defaultSeries: { metric: "P/FFO (FY1)", mode: "ratio" },
   score(x, p) { return pctRevJudge.score(x, { ...p, gate: 0 }); },
 };
@@ -734,6 +782,7 @@ const revDiffJudge: JudgeDef = {
   id: "revDiff", label: "Estimate revisions A − B", family: "estimates",
   describe: "Change of ln(est_A / est_B) over 1/3/6M in σ units — prefers the leg whose estimates are being revised up relative to the other's. Default series FFO FY1 ratio.",
   defaults: { l1: 21, l2: 63, l3: 126, k: 1.5 },
+  lengths: ["l1", "l2", "l3"],
   defaultSeries: { metric: "FFO FY1", mode: "ratio" },
   score(x, p) { return momJudge.score(x, p); },
 };
@@ -741,13 +790,14 @@ const levelDiffJudge: JudgeDef = {
   id: "levelDiff", label: "Spread level (A − B)", family: "estimates",
   describe: "Today's level of the spread x = A − B (e.g. forward growth, yield, margin) in units of its own σ over `win` bars (or `scale` if set) — prefers the higher leg; flip to prefer the lower. Default series FY1 FFO Growth spread.",
   defaults: { win: 504, scale: 0, k: 1.5 },
+  lengths: ["win"],
   defaultSeries: { metric: "FY1 FFO Growth", mode: "spread" },
   score(x, p) {
     const n = x.length;
-    if (n < 30) return { s: 0, conf: 0, why: "short history" };
+    if (n < (coarse(p) ? 12 : 30)) return { s: 0, conf: 0, why: "short history" };
     const last = x[n - 1];
     if (!Number.isFinite(last)) return { s: 0, conf: 0, why: "no value" };
-    const win = Math.max(30, p.win | 0);
+    const win = Math.max(coarse(p) ? 12 : 30, p.win | 0);
     const scale = p.scale > 0 ? p.scale : std(x, Math.max(0, n - win), n);
     if (!(scale > 0)) return { s: 0, conf: 0, why: "no σ" };
     const z = last / scale;
@@ -762,6 +812,7 @@ const statGate: JudgeDef = {
   id: "gateStat", label: "Stationarity gate", family: "regime", kind: "gate", defaultGateTo: "reversion",
   describe: "Dickey–Fuller evidence that the pair series mean-reverts over `win` bars → ×0 at t ≥ −lo … ×1 at t ≤ −hi. Trust reversion / value judges only when the spread is stationary.",
   defaults: { win: 504, lo: 1, hi: 3 },
+  lengths: ["win"],
   score(x, p) {
     const t = dfTStat(x, p.win | 0);
     if (!Number.isFinite(t)) return { s: 0, conf: 0, why: "short history" };
@@ -772,8 +823,9 @@ const trendGate: JudgeDef = {
   id: "gateTrend", label: "Trend regime gate", family: "regime", kind: "gate", defaultGateTo: "trend",
   describe: "Kaufman efficiency ratio of the pair series over `win` bars (net move ÷ path length): ≤ lo → ×0 (choppy), ≥ hi → ×1 (trending). `invert` 1 trusts CHOPPY regimes instead — point that at reversion judges.",
   defaults: { win: 126, lo: 0.1, hi: 0.4, invert: 0 },
+  lengths: ["win"],
   score(x, p) {
-    const n = x.length, w = Math.max(10, p.win | 0);
+    const n = x.length, w = Math.max(coarse(p) ? 4 : 10, p.win | 0);
     if (n < w + 1) return { s: 0, conf: 0, why: "short history" };
     let path = 0; for (let i = n - w; i < n; i++) path += Math.abs(x[i] - x[i - 1]);
     const er = path > 0 ? Math.abs(x[n - 1] - x[n - 1 - w]) / path : 0;
@@ -786,6 +838,7 @@ const volGate: JudgeDef = {
   id: "gateVol", label: "Vol regime gate", family: "regime", kind: "gate", defaultGateTo: "all",
   describe: "Recent σ of Δx (`short` bars) ÷ long-run σ (`long` bars): ≤ 1 → ×1, fading to ×0 at 1 + k. Distrust every verdict when the pair's own volatility has blown out (the hedge is unstable).",
   defaults: { short: 21, long: 252, k: 1 },
+  lengths: ["short", "long"],
   score(x, p) {
     const n = x.length;
     if (n < Math.max(p.short | 0, p.long | 0) + 1) return { s: 0, conf: 0, why: "short history" };
@@ -805,6 +858,7 @@ const earnDriftJudge: JudgeDef = {
   id: "earnDrift", label: "Earnings drift A − B", family: "event",
   describe: "Latest earnings reaction (prior close → reaction close, %) decayed by bars since (τ 21), A minus B, in units of the spread's own σ — prefers the leg with the fresher / stronger positive print (post-earnings drift). Default series: Earnings drift (decayed) spread.",
   defaults: { win: 504, scale: 0, k: 1.5 },
+  lengths: ["win"],
   defaultSeries: { metric: EARNINGS_DRIFT_METRIC, mode: "spread" },
   score(x, p) { return levelDiffJudge.score(x, p); },
 };
@@ -812,6 +866,7 @@ const ratingsDeltaJudge: JudgeDef = {
   id: "ratingsDelta", label: "Ratings momentum A − B", family: "event",
   describe: "Change of (Buy ÷ Total ratings)_A − (…)_B over 1/3M in σ units — prefers the leg the Street is upgrading relative to the other. Default series: Buy ratings share spread.",
   defaults: { l1: 21, l2: 63, l3: 0, k: 1.5 },
+  lengths: ["l1", "l2", "l3"],
   defaultSeries: { metric: "Buy ratings share", mode: "spread" },
   score(x, p) { return momJudge.score(x, p); },
 };
@@ -819,6 +874,7 @@ const siDeltaJudge: JudgeDef = {
   id: "siDelta", label: "Short-interest change A − B (fade)", family: "event",
   describe: "Level of (SI Δ 1M)_A − (SI Δ 1M)_B in σ units, SIGN-FLIPPED: rising short interest is bearish, so it prefers the leg whose short interest is falling relative to the other. Default series: SI Δ 1M spread.",
   defaults: { win: 504, scale: 0, k: 1.5 },
+  lengths: ["win"],
   defaultSeries: { metric: "SI Δ 1M", mode: "spread" },
   score(x, p) { const r = levelDiffJudge.score(x, p); return { ...r, s: -r.s }; },
 };
@@ -826,6 +882,7 @@ const volDiffJudge: JudgeDef = {
   id: "volDiff", label: "Realised vol A − B (prefer calm)", family: "event",
   describe: "Level of (HV 60D)_A − (HV 60D)_B in σ units, SIGN-FLIPPED: prefers the calmer leg. Flip it to prefer the higher-vol leg. Default series: HV 60D spread.",
   defaults: { win: 504, scale: 0, k: 1.5 },
+  lengths: ["win"],
   defaultSeries: { metric: "HV 60D", mode: "spread" },
   score(x, p) { const r = levelDiffJudge.score(x, p); return { ...r, s: -r.s }; },
 };
@@ -1214,7 +1271,10 @@ export function pairAt(n: number, p: number): [number, number] {
 
 /** Score pairs [start, end) — the worker body and the inline fallback. */
 export function scorePairChunk(payload: ChunkPayload, extra?: Record<string, JudgeDef>): ChunkResult {
-  const { dates, specs, start, end, n, minBars, freq, lite } = payload;
+  const { dates, start, end, n, freq, lite } = payload;
+  // Judge lengths + the min-bars floor are trading days: count them in this run's bars.
+  const specs = specsForFreq(payload.specs, freq, extra);
+  const minBars = minBarsForFreq(payload.minBars, freq);
   const endIdx = payload.endIdx !== undefined ? Math.max(0, Math.min(payload.endIdx, dates.length)) : dates.length;
   const cut = (arrs: Float64Array[]) => (endIdx === dates.length ? arrs : arrs.map((a) => a.subarray(0, endIdx)));
   const series = cut(payload.series);
@@ -1969,7 +2029,9 @@ function alignedWithCounts(a: Float64Array, b: Float64Array): { x: Float64Array;
  *  reads every rebalance date from one full-history pass; the rest re-score the
  *  prefix as usual. Equals the per-date path exactly (golden test). */
 function scorePairsAtDatesFast(payload: ValidatePayload, extra: Record<string, JudgeDef> | undefined, onProgress?: (done: number) => void): ValidateResult {
-  const { specs, n, minBars, endIdxs } = payload;
+  const { n, endIdxs } = payload;
+  const specs = specsForFreq(payload.specs, payload.freq, extra);
+  const minBars = minBarsForFreq(payload.minBars, payload.freq);
   const P = pairCount(n), K = specs.length, D = endIdxs.length;
   const defs = specs.map((sp) => getJudge(sp.id, extra));
   const s = endIdxs.map(() => new Float32Array(P)), conf = endIdxs.map(() => new Float32Array(P));
