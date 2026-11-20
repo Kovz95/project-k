@@ -336,6 +336,9 @@ monotonically D → W/D → M/D).
 
 | Part B V1 growth-adjusted metrics: "PEG (P/FFO, NTM)", "PEG (P/AFFO, NTM)", "FFO yield + growth (NTM)", "AFFO yield + growth (NTM)" (shared/growthAdjusted) | see git log | done · test-growth-adjusted.ts; checked on prod data (O PEG 3.6 / 11.3%, PLD 3.7, VICI 9.1, EQIX FY0-basis guard) |
 
+| Part B V2 "P/FFO vs own growth fit z (NTM)" + V3 "P/FFO %ile at similar growth (NTM)" (+ AFFO) | 80d84268 | done · slope held ≥ 0 (own-history R² is ~0–0.2, so an R² gate blanked most days) |
+| Part B V5 validate: `docs/growth-adjusted-study-results.md` | see git log | done: **cross-sectional** yield + growth (IC +0.072, t 4.4) and PEG (+0.067, t 3.2) work in both eras and beat plain cheapness (+0.035) or growth (+0.050) alone; **own-history** cheapness, growth-adjusted or not, is negative (value trap, worse since 2021). V4 (peer residual vs own history) deprioritised: the cross-section is where the edge is, and plain levels already capture it |
+
 Left from F1: monthly "Hit" relabel on Performance › Monthly; holiday-week completeness (needs an exchange calendar; current rule is late-never-early); HRP vols in the matrix stay daily.
 
 ### Decisions (owner, 2026-11-20: "go with your recommendations")
