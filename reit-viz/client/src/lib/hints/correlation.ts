@@ -144,8 +144,8 @@ export const CORR_HINTS: HintCatalog = {
     read: "A drifting β means the hedge ratio is not stable.",
   },
   "toggle-corr-chart-tfDivergence": {
-    does: "Show the TF Divergence pane: the current rolling ρ on hourly, daily and weekly bars, each z-scored against its own history, with mismatch verdicts.",
-    note: "Runs three extra correlations (hourly, daily, weekly) while on; hourly needs intraday data for both legs.",
+    does: "Show the TF Divergence pane: the current rolling ρ on hourly, daily, weekly and monthly bars, each z-scored against its own history, with mismatch verdicts.",
+    note: "Runs four extra correlations (hourly, daily, weekly, monthly) while on; hourly needs intraday data for both legs; monthly needs years of shared history (the window counts months).",
   },
   "toggle-corr-chart-scatter": {
     does: "Show the Scatter pane: A against B per bar after the mode transform, with the OLS regression line (α + βx).",

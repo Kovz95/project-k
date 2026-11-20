@@ -3769,7 +3769,7 @@ export default function Correlation() {
     enabled: activeTab === "pairwise" && !!specA && !!specB,
   });
 
-  // Cross-timeframe queries for the TF Divergence pane (hourly / daily / weekly).
+  // Cross-timeframe queries for the TF Divergence pane (hourly / daily / weekly / monthly).
   // Key shape matches the main pairwise query so results are shared when possible.
   const tfEnabled = activeTab === "pairwise" && visibleCorrCharts.has("tfDivergence") && !!specA && !!specB;
   const tfWindow = parseInt(corrWindow) || 60;
@@ -3789,10 +3789,17 @@ export default function Correlation() {
     queryFn: () => fetchPairwiseWithBaskets(specA, specB, tfWindow, corrMode, { ...tfOpts, freq: "weekly" }),
     enabled: tfEnabled,
   });
+  // Monthly (frequency plan F3 low): the slow regime the other three are judged against.
+  const tfMonthly = useQuery<PairwiseResult>({
+    queryKey: ["correlation-pairwise", basketLegSig(specA), basketLegSig(specB), corrWindow, corrMode, 0, "monthly", legKey],
+    queryFn: () => fetchPairwiseWithBaskets(specA, specB, tfWindow, corrMode, { ...tfOpts, freq: "monthly" }),
+    enabled: tfEnabled,
+  });
   const tfEntries: TFEntry[] = [
     { key: "hourly", label: "Hourly", loading: tfHourly.isLoading, res: tfHourly.data },
     { key: "daily", label: "Daily", loading: tfDaily.isLoading, res: tfDaily.data },
     { key: "weekly", label: "Weekly", loading: tfWeekly.isLoading, res: tfWeekly.data },
+    { key: "monthly", label: "Monthly", loading: tfMonthly.isLoading, res: tfMonthly.data },
   ];
 
 
