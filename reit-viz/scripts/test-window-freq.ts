@@ -5,6 +5,8 @@ import { fillEventStats } from "../client/src/lib/eventWindowStats";
 import { computeReturns } from "../client/src/components/valuation/DistributionViews";
 import { computeTailStats } from "../client/src/lib/valuationContext";
 const close = (a: number, b: number, tol = 1e-9) => Math.abs(a - b) <= tol;
+import { derivedPairs, isDerivedSeriesMetric } from "../shared/derivedMetrics";
+import { percentStorageByName } from "../shared/metricChange";
 import { windowInBars, barsPerTradingDay } from "../client/src/lib/transforms";
 import { universalChartConfig } from "../client/src/lib/universalChartHandoff";
 import { resampleBundle } from "../client/src/lib/universalSweep";
@@ -124,6 +126,22 @@ check("monthly bundle mid-month: last bar is October's close", moMid.dates[moMid
   check("returns: weekly / monthly steps are 5 / 21 days of drift", close(w[w.length - 1], 0.005, 1e-12) && close(m[m.length - 1], 0.021, 1e-12));
   const noisy = Array.from({ length: 300 }, (_, i) => (i % 2 ? 0.01 : -0.01));
   check("tail σ annualises on the bars' year (√52 on weekly)", close(computeTailStats(noisy, 52).annVol, 0.01 * Math.sqrt(52), 1e-12) && close(computeTailStats(noisy).annVol, 0.01 * Math.sqrt(252), 1e-12));
+}
+
+// ── Weekly / monthly-return vol + 12-1 momentum (derived metrics) ──
+{
+  // Price alternating +2% / −2% every 5 days (a weekly zig-zag): weekly log returns ±ln(1.02).
+  const px: [number, number][] = [];
+  let p = 100;
+  for (let i = 0; i < 400; i++) { if (i > 0 && i % 5 === 0) p *= (i / 5) % 2 ? 1.02 : 1 / 1.02; px.push([i, p]); }
+  const hv = derivedPairs("HV 52W", (k) => (k === "close" ? px : undefined))!;
+  const want = Math.log(1.02) * Math.sqrt(52 / 51 * 52) * 100; // sample sd of ±r over 52 returns, × √52
+  check("HV 52W: weekly-return sd × √52 in percent", !!hv && close(hv[hv.length - 1][1], want, 1e-6), { got: hv?.[hv.length - 1]?.[1], want });
+  check("HV 52W / HV 36M / momentum are derived, point units", isDerivedSeriesMetric("HV 36M") && isDerivedSeriesMetric("12-1M Price Chg%") && percentStorageByName("HV 52W") === "points" && percentStorageByName("12-1M Price Chg%") === "points");
+  const lin: [number, number][] = Array.from({ length: 300 }, (_, i) => [i, 100 + i]);
+  const mom = derivedPairs("12-1M Price Chg%", (k) => (k === "close" ? lin : undefined))!;
+  const last = mom[mom.length - 1];
+  check("12-1 momentum = close 21 days ago ÷ close 252 days ago − 1", close(last[1], ((100 + 299 - 21) / (100 + 299 - 252) - 1) * 100), last);
 }
 
 // ── Correlation matrix monthly bars: one bar per month, dated the month's last calendar day ──

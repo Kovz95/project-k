@@ -56,6 +56,8 @@ export const DERIVED_METRICS = [
   "SI Δ Last Report", "SI Δ 1M", "SI Δ 3M", "SI Δ 6M",
   // Realized vol + Volume alias are resolved in shared/derivedMetrics.ts.
   "HV 30D", "HV 60D", "HV 90D", "HV 180D",
+  // Weekly / monthly-return vol + 12-1 momentum (shared/derivedMetrics, frequency plan F3 #8).
+  "HV 52W", "HV 36M", "12-1M Price Chg%",
   // Pair Rank events & flow judges (composite plan C5): Buy ÷ Total ratings
   // (shared/derivedMetrics RATIO_METRICS) and the decayed earnings reaction
   // (lib/eventSeries).

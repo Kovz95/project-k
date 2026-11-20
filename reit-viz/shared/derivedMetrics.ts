@@ -51,13 +51,25 @@ export const YOY_METRICS: Record<string, string> = {
   "Sales LTM YoY%": "Sales LTM",
 };
 
+/** Realized vol on WEEKLY / MONTHLY returns (frequency plan F3 #8): the stdev of close-to-close log
+ *  returns every `stride` trading days (5 ≈ a week, 21 ≈ a month) counted back from each day, over
+ *  `n` such returns, annualized on `perYear`, in PERCENT. Less noise from day-to-day closing
+ *  quirks than daily HV, and the usual horizon for a REIT's risk. */
+export const HV_COARSE: Record<string, { stride: number; n: number; perYear: number }> = {
+  "HV 52W": { stride: 5, n: 52, perYear: 52 },
+  "HV 36M": { stride: 21, n: 36, perYear: 12 },
+};
+/** Price momentum excluding the latest month: close 21 trading days ago ÷ close 252 days ago − 1,
+ *  in PERCENT (the classic 12-1; skipping the last month avoids its short-term reversal). */
+export const MOMENTUM_12_1 = "12-1M Price Chg%";
+
 export function isHVMetric(metric: string): boolean {
-  return metric in HV_WINDOWS;
+  return metric in HV_WINDOWS || metric in HV_COARSE;
 }
 
 /** True when `metric` is resolved by derivedPairs() rather than stored. */
 export function isDerivedSeriesMetric(metric: string): boolean {
-  return metric in HV_WINDOWS || metric in METRIC_ALIASES || metric in RATIO_METRICS || metric in YOY_METRICS
+  return metric in HV_WINDOWS || metric in HV_COARSE || metric === MOMENTUM_12_1 || metric in METRIC_ALIASES || metric in RATIO_METRICS || metric in YOY_METRICS
     || metric in GROWTH_ADJ_METRICS || isTransformName(metric) || parseScopedReportedName(metric) !== null;
 }
 
@@ -117,7 +129,7 @@ export function derivedSeriesSources(metric: string, conceptRow?: (ticker: strin
     const legs = [reportedLegName(scoped.def!.num, scoped.ticker, conceptRow), reportedLegName(scoped.def!.den, scoped.ticker, conceptRow)];
     return legs.every((l): l is string => !!l) ? legs : null;
   }
-  if (metric in HV_WINDOWS) return ["close"];
+  if (metric in HV_WINDOWS || metric in HV_COARSE || metric === MOMENTUM_12_1) return ["close"];
   // Client-built event series (reit-viz/client/src/lib/eventSeries.ts): the name's prints on its closes.
   if (metric === "Earnings drift (decayed)") return ["close"];
   // Client-built seasonal-rank forecasts (reit-viz/client/src/lib/seasonalRankSeries.ts): the name's closes.
@@ -315,7 +327,7 @@ export function reportedLegVirtualName(leg: ReportedLeg): string | null {
 export const DERIVED_SERIES_NAMES = [
   ...Object.keys(HV_WINDOWS), ...Object.keys(METRIC_ALIASES),
   ...Object.keys(RATIO_METRICS), ...Object.keys(YOY_METRICS),
-  ...GROWTH_ADJ_NAMES,
+  ...GROWTH_ADJ_NAMES, ...Object.keys(HV_COARSE), MOMENTUM_12_1,
 ];
 
 function ratioPairs(num: [number, number][], den: [number, number][], minus1: boolean, invert = false): [number, number][] {
@@ -346,6 +358,30 @@ function yoyPairs(series: [number, number][], lag = 252): [number, number][] {
  * is emitted at each close that ends a full window of `window` returns.
  * Non-positive closes break the return chain (no log return across them).
  */
+/** Annualized stdev (PERCENT) of log returns every `stride` positive closes back, over `n` returns. */
+export function computeHVCoarsePairs(closes: [number, number][], stride: number, n: number, perYear: number): [number, number][] {
+  const pts = closes.filter(([, c]) => c > 0 && Number.isFinite(c));
+  const out: [number, number][] = [];
+  for (let k = stride * n; k < pts.length; k++) {
+    let s = 0, ss = 0;
+    for (let j = 0; j < n; j++) {
+      const r = Math.log(pts[k - j * stride][1] / pts[k - (j + 1) * stride][1]);
+      s += r; ss += r * r;
+    }
+    const mean = s / n;
+    out.push([pts[k][0], Math.sqrt(Math.max(0, (ss - n * mean * mean) / (n - 1)) * perYear) * 100]);
+  }
+  return out;
+}
+
+/** Close `skip` positive closes ago ÷ close `lookback` closes ago − 1, in PERCENT. */
+export function momentumPairs(closes: [number, number][], lookback: number, skip: number): [number, number][] {
+  const pts = closes.filter(([, c]) => c > 0 && Number.isFinite(c));
+  const out: [number, number][] = [];
+  for (let k = lookback; k < pts.length; k++) out.push([pts[k][0], (pts[k - skip][1] / pts[k - lookback][1] - 1) * 100]);
+  return out;
+}
+
 export function computeHVPairs(closes: [number, number][], window: number): [number, number][] {
   const out: [number, number][] = [];
   const rets: number[] = [];
@@ -414,6 +450,19 @@ export function derivedPairs(
     // acceleration: the growth rate's change vs the prior period of the cadence (plan Phase 0)
     if (t.second) r = computeSecondOrder(r, period, SECOND_ORDER_MONTHS[t.second]);
     return r.length ? r : undefined;
+  }
+  const coarse = HV_COARSE[metric];
+  if (coarse) {
+    const closes = get("close");
+    if (!closes?.length) return undefined;
+    const hv = computeHVCoarsePairs(closes, coarse.stride, coarse.n, coarse.perYear);
+    return hv.length ? hv : undefined;
+  }
+  if (metric === MOMENTUM_12_1) {
+    const closes = get("close");
+    if (!closes?.length) return undefined;
+    const m = momentumPairs(closes, 252, 21);
+    return m.length ? m : undefined;
   }
   const window = HV_WINDOWS[metric];
   if (window) {
