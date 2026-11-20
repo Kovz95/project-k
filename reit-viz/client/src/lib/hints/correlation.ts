@@ -69,7 +69,8 @@ export const CORR_HINTS: HintCatalog = {
     does: "Drag to resize the sidebar between 200 and 520 px; double-click resets it to 250 px.",
   },
   "uni-corr-freq": {
-    does: "Daily or weekly bars for a group run. Weekly lines every market up on Fridays, so names from different regions compare fairly.",
+    does: "Daily, weekly or monthly bars for the matrix. Weekly lines every market up on Fridays and monthly on month-ends, so names from different regions (or on different holiday calendars) compare fairly. Weekly / monthly run as a background group run (press Run).",
+    read: "The lookback stays in trading days and is converted: 252 days = 50 weekly or 12 monthly bars.",
   },
   "uni-corr-run": {
     does: "Start the group run. Prices load in the background and the page stays usable.",

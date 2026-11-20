@@ -306,10 +306,14 @@ export interface ChartsSimilarSetupsPanelProps {
   ohlcData?: OhlcBar[] | OhlcPoint[];
   maximized?: boolean;
   onMaximizeChange?: (maximized: boolean) => void;
+  /** The chart's bar frequency: the matching always runs on DAILY bars, and the header says so
+   *  on a weekly / monthly / hourly chart. */
+  chartFrequency?: string;
 }
 
 export function ChartsSimilarSetupsPanel({
   ticker,
+  chartFrequency = "daily",
   ohlcData,
   maximized,
   onMaximizeChange,
@@ -499,6 +503,7 @@ export function ChartsSimilarSetupsPanel({
         >
           <Sparkles className="w-3 h-3" />
           Similar Setups · {ticker}
+          {chartFrequency !== "daily" && <span className="normal-case text-muted-foreground" data-testid="similar-setups-daily-note">(daily bars)</span>}
           {collapsed ? (
             <ChevronDown className="w-3 h-3" />
           ) : (

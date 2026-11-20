@@ -147,6 +147,7 @@ export function GroupMatrixView({
   ready,
   count,
   weekly,
+  monthly = false,
   onPair,
   clusters,
   table,
@@ -159,6 +160,7 @@ export function GroupMatrixView({
   ready: boolean;
   count: number;
   weekly: boolean;
+  monthly?: boolean;
   onPair: (a: string, b: string) => void;
   /** Cluster panel, rendered on request. */
   clusters: (rows: number[][]) => ReactNode;
@@ -205,7 +207,7 @@ export function GroupMatrixView({
     <div className="flex-1 overflow-auto p-3 space-y-3" data-testid="group-matrix-view">
       <div className="flex items-center gap-3 text-[11px] text-muted-foreground flex-wrap">
         <span className="font-semibold text-foreground" data-testid="group-matrix-size">{N.toLocaleString()}×{N.toLocaleString()} matrix</span>
-        <span>·</span><span>{data.observations} {weekly ? "weeks" : "bars"}</span>
+        <span>·</span><span>{data.observations} {monthly ? "months" : weekly ? "weeks" : "bars"}</span>
         <span>·</span><span>{data.dateRange.from} to {data.dateRange.to}</span>
         <span>·</span><span data-testid="uni-avg-corr">avg pairwise ρ <b className="text-foreground">{data.avgAll === data.avgAll ? data.avgAll.toFixed(3) : "n/a"}</b></span>
         <span>·</span><span>Local-currency returns, each pair on its overlapping dates</span>

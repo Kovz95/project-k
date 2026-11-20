@@ -4,6 +4,7 @@ import { isPeriodComplete } from "../shared/barMode";
 import { windowInBars, barsPerTradingDay } from "../client/src/lib/transforms";
 import { universalChartConfig } from "../client/src/lib/universalChartHandoff";
 import { resampleBundle } from "../client/src/lib/universalSweep";
+import { toMonthly, monthEnding } from "../client/src/lib/groupMatrix";
 
 let fails = 0;
 const check = (name: string, ok: boolean, detail: unknown = "") => {
@@ -51,6 +52,11 @@ check("weekly bundle ending Friday: last bar is that Friday", wkFri.dates[wkFri.
 check("every aligned series is trimmed with the dates", wkThu.closes.length === wkThu.dates.length && wkThu.highs.length === wkThu.dates.length && wkThu.lows.length === wkThu.dates.length);
 const moMid = resampleBundle(mk("2026-11-20"), "monthly");
 check("monthly bundle mid-month: last bar is October's close", moMid.dates[moMid.dates.length - 1] === "2026-10-30", moMid.dates.slice(-2));
+
+// ── Correlation matrix monthly bars: one bar per month, dated the month's last calendar day ──
+const ms = toMonthly({ label: "X", dates: ["2026-01-29", "2026-01-30", "2026-02-02", "2026-02-27", "2026-03-02"], values: [1, 2, 3, 4, 5] });
+check("matrix monthly: last value per month on the calendar month-end", JSON.stringify(ms.dates) === JSON.stringify(["2026-01-31", "2026-02-28", "2026-03-31"]) && JSON.stringify(ms.values) === JSON.stringify([2, 4, 5]), ms);
+check("monthEnding handles leap years", monthEnding("2028-02-10") === "2028-02-29");
 
 console.log(fails ? `\n${fails} FAILED` : "\nall passed");
 process.exit(fails ? 1 : 0);

@@ -794,13 +794,15 @@ export async function fetchGroupMatrix(
   labels: string[],
   mode: string,
   window: number,
-  opts: MatrixOpts & { freq?: "daily" | "weekly"; onProgress?: (m: { phase: string; done: number; total: number }) => void; signal?: AbortSignal } = {},
+  opts: MatrixOpts & { freq?: "daily" | "weekly" | "monthly"; onProgress?: (m: { phase: string; done: number; total: number }) => void; signal?: AbortSignal } = {},
 ): Promise<GroupMatrixData> {
   const { transform = null, lagBars = 0, onProgress, freq = "daily", signal } = opts;
   if (signal?.aborted) throw abortError();
   const pool = createSweepPool(() =>
     new Worker(new URL("../workers/corrMath.worker.ts", import.meta.url), { type: "module" }), 1);
-  const since = sinceForWindow(freq === "weekly" ? window * 5 : window, freq === "weekly" ? lagBars * 5 : lagBars);
+  // window / lag are in bars of `freq`: load enough daily history to fill them.
+  const dPerBar = freq === "weekly" ? 5 : freq === "monthly" ? 21 : 1;
+  const since = sinceForWindow(window * dPerBar, lagBars * dPerBar);
   try {
     const out = await untilAborted(pool.run<GroupMatrixData>(
       { type: "groupMatrix", ids, given, labels, mode, window, transform, lagBars, origin: self.location.origin, since, freq },

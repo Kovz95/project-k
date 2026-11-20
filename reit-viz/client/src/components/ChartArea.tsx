@@ -1345,7 +1345,9 @@ export default function ChartArea({
     const sbp: Record<number, PlottedSeries[]> = {};
     for (const [pid, list] of Object.entries(seriesByPane)) {
       sbp[Number(pid)] = (list as PlottedSeries[]).map((s) => {
-        if (s.metric === "close") {
+        // Compare series are indexed to 100: swapping in raw hourly prices mixed $ prices with
+        // index values in one pane. They stay their daily index, stepped onto the hourly axis.
+        if (s.metric === "close" && !s.id.startsWith("compare-")) {
           const own = intradayCache[s.ticker];
           const data =
             s.ticker === activeTicker
@@ -3570,6 +3572,7 @@ export default function ChartArea({
             <ChartsSimilarSetupsPanel
               ticker={activeTicker}
               ohlcData={activeTicker ? ohlcCache[activeTicker] : undefined}
+              chartFrequency={frequency}
               maximized={maximizedSidePanel === "similar"}
               onMaximizeChange={(m) => setMaximizedSidePanel(m ? "similar" : null)}
             />

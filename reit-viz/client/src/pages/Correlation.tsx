@@ -984,7 +984,8 @@ function DislocationScanPanel({
   universeMeta: ScopeRow[];
   allMeta: { ticker: string; subindustry?: string }[];
   baskets: Basket[];
-  onPin: (a: string, b: string) => void;
+  /** `window`: the scan's rolling window, so the Pairwise numbers match the flagged row. */
+  onPin: (a: string, b: string, window?: number) => void;
 }) {
   // Restore the last-used configuration — scan setups shouldn't evaporate on navigation.
   const last = useMemo(() => loadDislocLast(), []);
@@ -994,6 +995,8 @@ function DislocationScanPanel({
     ["crossTF", "breakdown", "spreadZ", "recoupling", "idio"].includes(last?.mode as string) ? (last!.mode as ScanMode) : "crossTF"
   );
   const [window_, setWindow_] = useState(typeof last?.window_ === "string" ? last.window_ : "60");
+  // Pin carries the scan's window (it used to open Pairwise on whatever window was set there).
+  const pinPair = useCallback((a: string, b: string) => onPin(a, b, Math.max(20, Math.min(500, parseInt(window_) || 60))), [onPin, window_]);
   const [zTh, setZTh] = useState(typeof last?.zTh === "string" ? last.zTh : "1.5");
   const [anchorTh, setAnchorTh] = useState(typeof last?.anchorTh === "string" ? last.anchorTh : "0.75");
   const [minBase, setMinBase] = useState(typeof last?.minBase === "string" ? last.minBase : "0.3");
@@ -1757,7 +1760,7 @@ function DislocationScanPanel({
                           <Hinted id="disloc-pin"><button
                             data-testid={`disloc-pin-${i}`}
                             className="flex items-center gap-1 px-1.5 py-0.5 text-[9px] border border-border/40 rounded hover:bg-primary/20 hover:border-primary/50 transition-colors text-muted-foreground hover:text-primary"
-                            onClick={() => onPin(r.a, r.b)}
+                            onClick={() => pinPair(r.a, r.b)}
                           >
                             <Pin className="w-2.5 h-2.5" />Pair
                           </button></Hinted>
@@ -1793,7 +1796,7 @@ function DislocationScanPanel({
           </div>
         )}
         {result && !scanning && result.mode !== "idio" && result.rows.length > 0 && (
-          <DislocRankPanel rows={filteredRows} scopeMeta={scopeMeta} onPin={onPin} />
+          <DislocRankPanel rows={filteredRows} scopeMeta={scopeMeta} onPin={pinPair} />
         )}
       </div>
 
@@ -1818,7 +1821,7 @@ function DislocationScanPanel({
             </span>
             <Hinted id="disloc-detail-pin"><button
               className="flex items-center gap-1 px-2 py-1 rounded border border-border/50 text-[11px] text-foreground/80 hover:text-foreground hover:bg-accent"
-              onClick={() => { const d = dislocDetail; setDislocDetail(null); onPin(d.a, d.b); }}
+              onClick={() => { const d = dislocDetail; setDislocDetail(null); pinPair(d.a, d.b); }}
               data-testid="disloc-detail-pin"
             >
               <Pin className="w-3 h-3" /> Pairwise
@@ -3394,7 +3397,8 @@ export default function Correlation() {
   const uniGroup = useGroupScope(uniBaseList, "uni-corr");
   const uniFilteredList = uniGroup.members;
   const uniLocalFiltersActive = hasScopeFilters(uniGroup.selection);
-  const [uniFreq, setUniFreq] = useState<"daily" | "weekly">("daily");
+  // Matrix bar size. The lookback is chosen in trading days and converted to these bars.
+  const [uniFreq, setUniFreq] = useState<"daily" | "weekly" | "monthly">("daily");
   // "Run on this group" lands on the tab that holds the control.
   useEffect(() => {
     if (uniGroup.handedOff) {
@@ -3574,9 +3578,12 @@ export default function Correlation() {
   }, [pairTemplates, applyPairTemplate]);
 
   // Open a scanned dislocation pair on the Pairwise tab with the TF Divergence panel up.
-  const pinFromDisloc = useCallback((a: string, b: string) => {
+  const pinFromDisloc = useCallback((a: string, b: string, window?: number) => {
     setSpecA(`${a}:close`);
     setSpecB(`${b}:close`);
+    // The scan's window and daily bars, so the pairwise / TF-divergence numbers match the row.
+    if (window) setCorrWindow(String(window));
+    setCorrFreq("daily");
     setVisibleCorrCharts(prev => {
       const next = new Set(prev);
       next.add("levels");
@@ -3668,7 +3675,7 @@ export default function Correlation() {
     if (state.uniTransform !== undefined) setUniTransform(sanitizeTransform(state.uniTransform));
     if (typeof state.uniLag === "string") setUniLag(state.uniLag);
     uniGroup.hydrate({ source: state.uniSource, filters: state.uniClassFilters, nations: state.uniNations, exchanges: state.uniExchanges, manual: state.uniManual, limit: state.uniLimit });
-    if (state.uniFreq === "daily" || state.uniFreq === "weekly") setUniFreq(state.uniFreq);
+    if (state.uniFreq === "daily" || state.uniFreq === "weekly" || state.uniFreq === "monthly") setUniFreq(state.uniFreq);
     if (state.corrBasketId !== undefined) setCorrBasketId(state.corrBasketId);
     // Layout + Dislocation panel prefs (also localStorage-backed; their effects
     // / the panel write the restored values back).
@@ -3716,7 +3723,11 @@ export default function Correlation() {
   }, [workbookSet]);
   // Group runs: past the table's size, any Yahoo name, or weekly bars. Everything
   // else stays on the old path, so workbook numbers can't move.
-  const groupRun = universeSpecs.length > UNI_MATRIX_CAP || uniFreq === "weekly" || universeSpecs.some(isPriceSpec);
+  const groupRun = universeSpecs.length > UNI_MATRIX_CAP || uniFreq !== "daily" || universeSpecs.some(isPriceSpec);
+  // The lookback is in trading days; weekly / monthly runs count it in their own bars
+  // (252 days = 50 weeks / 12 months; it used to be 252 WEEKS, ~5 years).
+  const uniWindowBars = uniFreq === "weekly" ? Math.max(8, Math.round(Number(uniWindowEff) / 5))
+    : uniFreq === "monthly" ? Math.max(8, Math.round(Number(uniWindowEff) / 21)) : Number(uniWindowEff);
 
   // BASKET:<id> legs: cache-key signature (so editing a basket's members
   // refetches) + resolver producing the weighted aggregate close as the
@@ -3824,7 +3835,7 @@ export default function Correlation() {
           if (points.length) given.push({ label: s, points });
         }
       }));
-      return fetchGroupMatrix(ids, given, universeSpecs, uniMode, Number(uniWindowEff), { transform: uniTransform, lagBars: uniLagNum, freq: uniFreq, onProgress: setGroupProgress, signal });
+      return fetchGroupMatrix(ids, given, universeSpecs, uniMode, uniWindowBars, { transform: uniTransform, lagBars: uniLagNum, freq: uniFreq, onProgress: setGroupProgress, signal });
     },
     enabled: activeTab === "matrix" && groupRun && groupRanKey !== "" && groupRanKey === groupKey,
     staleTime: Infinity,
@@ -4436,19 +4447,26 @@ export default function Correlation() {
               <div className="text-sm font-mono font-bold text-primary" data-testid="uni-corr-count">
                 {universeSpecs.length} {uniScope === "custom" ? "series" : "tickers"}
               </div>
+              {/* Bar size is offered for EVERY universe (it used to show only on group runs, and
+                  picking weekly is what makes a run a group run — so small universes never saw it). */}
+              <div className="flex gap-0.5 pt-1">
+                {(["daily", "weekly", "monthly"] as const).map((f) => (
+                  <Hinted key={f} id="uni-corr-freq" className="flex-1"><button
+                    onClick={() => setUniFreq(f)}
+                    className={`w-full px-2 py-0.5 text-[10px] font-mono rounded border ${uniFreq === f ? "bg-primary text-primary-foreground border-primary" : "border-border/40 text-muted-foreground hover:bg-accent"}`}
+                    data-testid={`uni-corr-freq-${f}`}
+                  >
+                    {f === "daily" ? "Daily" : f === "weekly" ? "Weekly" : "Monthly"}
+                  </button></Hinted>
+                ))}
+              </div>
+              {uniFreq !== "daily" && (
+                <div className="text-[10px] text-muted-foreground" data-testid="uni-corr-bars-note">
+                  Lookback {uniWindowEff} trading days = {uniWindowBars} {uniFreq === "weekly" ? "weekly" : "monthly"} bars
+                </div>
+              )}
               {groupRun && (
                 <div className="space-y-1 pt-1">
-                  <div className="flex gap-0.5">
-                    {(["daily", "weekly"] as const).map((f) => (
-                      <Hinted key={f} id="uni-corr-freq" className="flex-1"><button
-                        onClick={() => setUniFreq(f)}
-                        className={`w-full px-2 py-0.5 text-[10px] font-mono rounded border ${uniFreq === f ? "bg-primary text-primary-foreground border-primary" : "border-border/40 text-muted-foreground hover:bg-accent"}`}
-                        data-testid={`uni-corr-freq-${f}`}
-                      >
-                        {f === "daily" ? "Daily" : "Weekly"}
-                      </button></Hinted>
-                    ))}
-                  </div>
                   {groupQuery.isFetching ? (
                     <Hinted id="uni-corr-cancel" className="w-full"><Button size="sm" variant="destructive" className="w-full h-7 text-xs gap-1"
                       onClick={() => setGroupRanKey("")} data-testid="uni-corr-cancel">
@@ -4632,6 +4650,7 @@ export default function Correlation() {
             ready={groupReady}
             count={universeSpecs.length}
             weekly={uniFreq === "weekly"}
+            monthly={uniFreq === "monthly"}
             onPair={(a, b) => navigateToPairs(a.split(":")[0], b.split(":")[0], "close")}
             table={(rows, pRows) => {
               const g = groupQuery.data!;

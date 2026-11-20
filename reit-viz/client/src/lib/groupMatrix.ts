@@ -19,7 +19,7 @@ export interface GroupMatrixOpts {
   window: number;
   lagBars: number;
   /** Weekly lines every market up on Fridays, which daily bars can't do. */
-  freq?: "daily" | "weekly";
+  freq?: "daily" | "weekly" | "monthly";
   /** Yields to the event loop and reports progress between row blocks. */
   onRow?: (done: number, total: number) => Promise<void> | void;
 }
@@ -92,6 +92,26 @@ export function weekEnding(iso: string): string {
   return new Date(d.getTime() + shift * 86400000).toISOString().slice(0, 10);
 }
 
+/** Last calendar day of a date's month (every exchange's month-end bar lands on one date). */
+export function monthEnding(iso: string): string {
+  const y = +iso.slice(0, 4), m = +iso.slice(5, 7);
+  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+}
+
+/** Last bar of each month, dated that month's last calendar day. */
+export function toMonthly(s: GroupSeries): GroupSeries {
+  const dates: string[] = [];
+  const values: number[] = [];
+  for (let i = 0; i < s.dates.length; i++) {
+    const v = s.values[i];
+    if (!(v === v)) continue;
+    const m = monthEnding(s.dates[i]);
+    if (dates[dates.length - 1] === m) values[values.length - 1] = v;
+    else { dates.push(m); values.push(v); }
+  }
+  return { label: s.label, dates, values };
+}
+
 /** Last bar of each week, dated that week's Friday. */
 export function toWeekly(s: GroupSeries): GroupSeries {
   const dates: string[] = [];
@@ -108,7 +128,7 @@ export function toWeekly(s: GroupSeries): GroupSeries {
 
 export async function computeGroupMatrix(seriesIn: GroupSeries[], opts: GroupMatrixOpts): Promise<GroupMatrixResult> {
   const { mode, window, lagBars, onRow, freq = "daily" } = opts;
-  const series = freq === "weekly" ? seriesIn.map(toWeekly) : seriesIn;
+  const series = freq === "weekly" ? seriesIn.map(toWeekly) : freq === "monthly" ? seriesIn.map(toMonthly) : seriesIn;
   const lag = Math.round(lagBars) || 0;
   const lagAbs = Math.abs(lag);
   const N = series.length;

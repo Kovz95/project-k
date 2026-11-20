@@ -19,6 +19,7 @@ import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
 import { renderBandIndicators } from "@/lib/bandIndicators";
 import { getInstances, setInstances } from "@/lib/indicatorInstances";
 import type { ActiveIndicators } from "@/components/ChartPane";
+import { resampleSeries } from "@shared/barMode";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -497,7 +498,10 @@ export default function RatesForward() {
     });
     if (vnqSeries.length) {
       const startDate = scoreHistory[0].time;
-      const vnqFiltered = vnqSeries.filter(p => p.time >= startDate);
+      const vnqDaily = vnqSeries.filter(p => p.time >= startDate);
+      // Same bars as the score (last close of each week / month), not daily under a weekly score.
+      const rs = resampleSeries(vnqDaily.map(p => p.time), vnqDaily.map(p => p.value), scoreFreq);
+      const vnqFiltered = rs.dates.map((time, k) => ({ time, value: rs.values[k] as number })).filter(p => Number.isFinite(p.value));
       if (vnqFiltered.length) {
         const base = vnqFiltered[0].value;
         const rebased = vnqFiltered.map(p => ({ time: p.time, value: +(p.value / base * 100).toFixed(2) }));
@@ -522,7 +526,7 @@ export default function RatesForward() {
     const ro = new ResizeObserver(() => { if (scoreHistoryRef.current) chart.applyOptions({ width: scoreHistoryRef.current.clientWidth }); });
     ro.observe(el);
     return () => { ro.disconnect(); scoreView.current.capture(chart); chart.remove(); scoreChartRef.current = null; };
-  }, [scoreHistory, vnqSeries, gridColor, indicatorsMap]);
+  }, [scoreHistory, vnqSeries, gridColor, indicatorsMap, scoreFreq]);
 
   // Chart: 2Y Treasury
   useEffect(() => {

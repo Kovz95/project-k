@@ -1202,7 +1202,13 @@ export default function WallPage() {
           onApplyToAllPanes={applyIndicatorsToAll}
           onCopyIndicatorToPane={copyIndicatorToPane}
           onClose={() => setShowIndicators(false)}
-          frequency="daily"
+          // The selected tile's own bars (its W / M chip; tiles are daily otherwise), so the
+          // panel labels "Chart (W)" and offers weekly-sized parameter defaults on a weekly tile.
+          frequency={(() => {
+            const id = indicatorPaneId != null && indicatorsMap[indicatorPaneId] ? indicatorPaneId : panelPanes[0].id;
+            const f = viewMap[id]?.freq;
+            return f === "weekly" || f === "monthly" ? f : "daily";
+          })()}
           patternsScope="wall"
           applyAllMode={{
             on: syncOn,
