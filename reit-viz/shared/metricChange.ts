@@ -14,6 +14,7 @@
 // catalog; catalog-aware callers pass `percentStorage` to override them.
 
 import { isHVMetric } from "./derivedMetrics";
+import { isGrowthAdjPlain } from "./growthAdjusted";
 import type { ChangeUnit } from "./macroRegimes";
 
 export type ChangeMode = "pct" | "level";
@@ -91,6 +92,7 @@ const DIV_SPREADS = ["Dividend Yield − 10Y Treasury", "Dividend Yield − 2Y T
 const MACRO_POINTS_RE = /\btreasury\b|\b\d+\s*y(ea)?r?\b.*\byield\b|\b2s10s\b|\b10y\s*[-−]\s*2y\b|\bcurve\b|breakeven|fed funds|mortgage rate|\boas\b|unemployment rate|\bcpi\b.*\b(yoy|%)/i;
 
 export function percentStorageByName(metric: string): PercentStorage {
+  if (isGrowthAdjPlain(metric)) return null; // PEG / growth-fit z / %ile: plain numbers despite "growth" in the name
   if (/Δ\s*bps\b/i.test(metric)) return "bps";
   if (/Δ\s*pts\b/i.test(metric)) return "points";
   if (DIV_SPREADS.includes(metric)) return "points";

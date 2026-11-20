@@ -31,6 +31,7 @@ import { capSnapshotIndex, capWeightNote, yahooMemberSeries, yahooOwnCloses, typ
 import { getMarketCaps, marketCapStatus } from "./marketCaps";
 import { getMarketHolidays } from "./marketHolidays";
 import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
+import { isGrowthAdjPlain } from "@shared/growthAdjusted";
 import { parseTransformName } from "@shared/fundamentalTransforms";
 import { computeRevisionMomentum, type RevisionMomentum } from "@shared/revisionMomentum";
 import { parseConceptMetric, resolveConceptMetricName } from "@shared/fundamentalConcepts";
@@ -846,6 +847,7 @@ export async function registerRoutes(server: Server, app: Express) {
   function metricDisplayMult(metric: string): number {
     const fund = fundamentalDisplayMult(metric);
     if (fund !== null) return fund;
+    if (isGrowthAdjPlain(metric)) return 1; // PEG / growth-fit z / %ile (shared/growthAdjusted): plain numbers
     if (metric.includes("Chg%") || metric.includes("Interest%") || metric.startsWith("SI Δ")) return 1;
     return /growth\b/i.test(metric)
       || /\byield\b/i.test(metric)

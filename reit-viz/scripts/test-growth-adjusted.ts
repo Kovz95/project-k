@@ -1,6 +1,6 @@
 // Growth-adjusted valuation metrics (docs/frequency-coverage-plan.md Part B V1).
 // Run from reit-viz/: npx tsx --tsconfig tsconfig.json scripts/test-growth-adjusted.ts
-import { GROWTH_ADJ_METRICS, growthAdjPairs, detectRollIndices, PEG_MIN_GROWTH } from "../shared/growthAdjusted";
+import { GROWTH_ADJ_METRICS, growthAdjPairs, detectRollIndices, PEG_MIN_GROWTH, growthFitZ, growthCondPct, isGrowthAdjPlain } from "../shared/growthAdjusted";
 import { derivedPairs, derivedSeriesSources, isDerivedSeriesMetric, DERIVED_SERIES_NAMES } from "../shared/derivedMetrics";
 import { percentStorageByName } from "../shared/metricChange";
 
@@ -59,6 +59,46 @@ check("derived layer: listed, sourced and computed", DERIVED_SERIES_NAMES.includ
 check("units: PEG is a plain ratio, yield + growth is a decimal percent",
   percentStorageByName("PEG (P/FFO, NTM)") === null && percentStorageByName("FFO yield + growth (NTM)") === "decimal",
   [percentStorageByName("PEG (P/FFO, NTM)"), percentStorageByName("FFO yield + growth (NTM)")]);
+
+// ── V2: own growth-fit z ──
+{
+  // 700 days where ln(P/E) = ln(15) + 3·g exactly, with growth cycling 2%–8%; the last day sits
+  // 0.05 log-points above its fit. With a tiny wobble σ, the z is large and positive.
+  let s = 5;
+  const rnd = () => (s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff - 0.5;
+  const rows = Array.from({ length: 700 }, (_, k) => {
+    const g = 0.05 + 0.03 * Math.sin(k / 40);
+    const lnPE = Math.log(15) + 3 * g + 0.01 * rnd() + (k === 699 ? 0.05 : 0);
+    return { i: k, px: 100, est: 100 / Math.exp(lnPE), g };
+  });
+  const z = growthFitZ(rows);
+  const zLast = z[z.length - 1][1];
+  check("fit z: first reading after the 504-day minimum, then every day", z[0][0] === 503 && z.length === 700 - 503, [z[0][0], z.length]);
+  check("fit z: a day priced 0.05 above its own growth line reads strongly rich", zLast > 5, zLast.toFixed(2));
+  // The same rows, but the multiple FELL with growth (b < 0): no growth credit → plain own z.
+  const neg = rows.map((r) => ({ ...r, est: 100 / Math.exp(Math.log(15) - 3 * r.g) }));
+  const zNeg = growthFitZ(neg);
+  const ys = neg.slice(-1260).map((r) => Math.log(r.px / r.est));
+  const m = ys.reduce((a, b) => a + b, 0) / ys.length, sd = Math.sqrt(ys.reduce((a, b) => a + (b - m) ** 2, 0) / (ys.length - 2));
+  check("fit z: negative own slope → the plain own-history z", close(zNeg[zNeg.length - 1][1], (ys[ys.length - 1] - m) / sd, 1e-6), { got: zNeg[zNeg.length - 1][1], want: (ys[ys.length - 1] - m) / sd });
+}
+
+// ── V3: growth-conditioned own-history percentile ──
+{
+  // 600 days: growth alternates between 2% (cheap, P/E 12) and 8% (rich, P/E 20) regimes. Today:
+  // growth 8%, P/E 19 — rich vs ALL history, but the cheapest it has been at 8% growth.
+  const rows = Array.from({ length: 600 }, (_, k) => {
+    const hi = Math.floor(k / 50) % 2 === 1;
+    const pe = k === 599 ? 19 : hi ? 20 + 0.001 * k : 12 + 0.001 * k;
+    return { i: k, px: 100, est: 100 / pe, g: k === 599 ? 0.08 : hi ? 0.08 : 0.02 };
+  });
+  const p = growthCondPct(rows);
+  check("cond %ile: cheapest at its growth rate reads 0 even though it is rich overall", p[p.length - 1][1] === 0, p[p.length - 1]);
+  check("cond %ile: plain numbers, not % units", isGrowthAdjPlain("P/FFO %ile at similar growth (NTM)") && isGrowthAdjPlain("P/FFO vs own growth fit z (NTM)") && !isGrowthAdjPlain("FFO yield + growth (NTM)")
+    && percentStorageByName("P/FFO vs own growth fit z (NTM)") === null && percentStorageByName("P/AFFO %ile at similar growth (NTM)") === null);
+  check("V2 / V3 are derived metrics with the NTM sources", isDerivedSeriesMetric("P/FFO vs own growth fit z (NTM)") && DERIVED_SERIES_NAMES.includes("P/AFFO %ile at similar growth (NTM)")
+    && JSON.stringify(derivedSeriesSources("P/FFO %ile at similar growth (NTM)")) === JSON.stringify(["close", "FFO FY1", "FFO FY2", "FY1 FFO Growth"]));
+}
 
 console.log(fails ? `\n${fails} FAILED` : "\nall passed");
 process.exit(fails ? 1 : 0);

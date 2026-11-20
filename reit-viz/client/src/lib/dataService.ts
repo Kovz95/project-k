@@ -16,6 +16,7 @@ import { parseMultipleMetric } from "@/lib/tickerData";
 import { boundedSetIdle, TICKER_CACHE_IDLE_MS } from "@/lib/boundedCache";
 import { makeSlimLoader } from "@/lib/slimBatch";
 import { derivedPairs, derivedSeriesSources, isDerivedSeriesMetric, isHVMetric, DERIVED_SERIES_NAMES, isFreshAt, maxStaleLag, isPrintSeriesMetric, RENAMED_METRICS } from "@shared/derivedMetrics";
+import { isGrowthAdjPlain } from "@shared/growthAdjusted";
 import { parseFundamentalName, parseTransformName, transformVariants, companionSeriesName } from "@shared/fundamentalTransforms";
 import { fundamentalInfo, catalogIsPercent, loadMetricCatalog, clearMetricCatalog, reportedMetricNames, resolveReportedMetric, isReportedMetric, conceptRowFor } from "@/lib/metricCatalog";
 import { SI_DELTA_NAMES, SI_DELTA_REPORTS, siDeltaAt, siDeltaSeries } from "@shared/siDelta";
@@ -359,6 +360,7 @@ function isPercentStoredMetric(metric: string): boolean {
 function isDecimalPercentMetric(metric: string): boolean {
   const f = fundamentalInfo(metric);
   if (f) return f.isPercent && f.multiplier === 100;
+  if (isGrowthAdjPlain(metric)) return false; // PEG / growth-fit z / %ile (shared/growthAdjusted): plain numbers
   if (isPercentStoredMetric(metric)) return false; // already in percent units
   if (DECIMAL_TO_PERCENT_METRICS.has(metric)) return true;
   return /growth\b/i.test(metric)

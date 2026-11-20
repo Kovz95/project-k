@@ -48,6 +48,8 @@ export const CATEGORY_ORDER = [
 export const DERIVED_METRICS = [
   // Growth-adjusted valuation on NTM estimates (shared/growthAdjusted, frequency plan Part B V1).
   "PEG (P/FFO, NTM)", "PEG (P/AFFO, NTM)", "FFO yield + growth (NTM)", "AFFO yield + growth (NTM)",
+  "P/FFO vs own growth fit z (NTM)", "P/AFFO vs own growth fit z (NTM)",
+  "P/FFO %ile at similar growth (NTM)", "P/AFFO %ile at similar growth (NTM)",
   "EPS (Default)", "EPS FY1 (Default)",
   "EPS Growth (Default)", "EPS Growth FY1 (Default)",
   "Volume",
@@ -103,7 +105,7 @@ const RULES: Array<[string, (m: string) => boolean]> = [
   ["Seasonality", (m) => /^seasonal (edge|avg return|win %) /i.test(m)],
   ["Price Performance", (m) => /price chg|off 52wk|52wk (high|low)/i.test(m)],
   // Growth-adjusted valuation (shared/growthAdjusted): valuation readings, not growth rates.
-  ["Valuation", (m) => /yield \+ growth \(ntm\)$/i.test(m)],
+  ["Valuation", (m) => /(yield \+ growth|own growth fit z|%ile at similar growth) \(ntm\)$/i.test(m)],
   ["Growth", (m) => /growth/i.test(m)],
   ["Guidance", (m) => /guidance/i.test(m)],
   // Bloomberg-calculated multiples on Bloomberg's OWN inputs — pe_ratio() on its
