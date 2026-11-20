@@ -44,6 +44,9 @@ type AlertInfo struct {
 	Economy    string
 	ISIN       string
 	Conditions []string // condition strings; mixed-group ones tagged by TagTimeframe
+	// Values[i] is what Conditions[i] evaluated to on the triggering bar, shown
+	// after it. It may be shorter than Conditions, or nil to show none.
+	Values []ConditionValues
 }
 
 // FormatAlertEmbed creates a Discord embed for a triggered alert.
@@ -54,9 +57,9 @@ func FormatAlertEmbed(info AlertInfo) Embed {
 		color = ColorRed
 	}
 
-	// Description: the alert's name (when meaningful), then the conditions,
-	// grouped by timeframe when they span more than one.
-	condText := formatConditions(info.Conditions, info.Timeframe, info.Name)
+	// Description: the alert's name (when meaningful), then the conditions with
+	// their live values, grouped by timeframe when they span more than one.
+	condText := formatConditions(info.Conditions, info.Values, info.Timeframe, info.Name)
 	if n := displayAlertName(info.Name, info.Ticker, info.StockName); n != "" {
 		condText = "**" + n + "**\n\n" + condText
 	}

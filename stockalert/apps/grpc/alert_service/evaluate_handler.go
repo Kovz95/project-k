@@ -89,7 +89,11 @@ func (s *Server) EvaluateExchange(ctx context.Context, req *alertv1.EvaluateExch
 			a.IsRatio.Bool && a.IsRatio.Valid,
 		)
 		conditions := []string{"Conditions met"}
-		if parsed, err := alert.ExtractConditions(a.Conditions); err == nil && len(parsed) > 0 {
+		var values []discord.ConditionValues
+		if len(result.Readings) > 0 {
+			// What the checker evaluated, with the values on the triggering bar.
+			conditions, values = embedConditions(result.Readings)
+		} else if parsed, err := alert.ExtractConditions(a.Conditions); err == nil && len(parsed) > 0 {
 			conditions = parsed
 		}
 		embed := discord.FormatAlertEmbed(discord.AlertInfo{
@@ -102,6 +106,7 @@ func (s *Server) EvaluateExchange(ctx context.Context, req *alertv1.EvaluateExch
 			Economy:    s.router.GetEconomy(ticker),
 			ISIN:       s.router.GetISIN(ticker),
 			Conditions: conditions,
+			Values:     values,
 		})
 		s.accum.Add(webhookURL, embed)
 	}
@@ -140,6 +145,29 @@ func sinceDate(timeframe string) time.Time {
 	default:
 		return now.AddDate(0, 0, -365)
 	}
+}
+
+// embedConditions turns the checker's readings into the embed's conditions and
+// live values, tagging a mixed-timeframe group's conditions with its timeframe.
+// Kept in step with the scheduler worker's copy
+// (apps/scheduler/internal/handler/common.go).
+func embedConditions(readings []alert.ConditionReading) ([]string, []discord.ConditionValues) {
+	conds := make([]string, len(readings))
+	values := make([]discord.ConditionValues, len(readings))
+	for i, r := range readings {
+		conds[i] = r.Condition
+		if r.Timeframe != "" {
+			conds[i] = discord.TagTimeframe(r.Timeframe, r.Condition)
+		}
+		values[i].Met = r.Met
+		for _, v := range r.Values {
+			values[i].Readings = append(values[i].Readings, discord.Reading{
+				Op: v.Op, Left: v.Left, Right: v.Right,
+				LeftLiteral: v.LeftLiteral, RightLiteral: v.RightLiteral,
+			})
+		}
+	}
+	return conds, values
 }
 
 func primaryTicker(a *db.Alert) string {

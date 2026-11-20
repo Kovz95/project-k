@@ -24,6 +24,11 @@ type CheckResult struct {
 	SkipReason string
 	Error      error
 	ExecTimeMs int
+
+	// Readings holds, for a triggered alert, each condition that was evaluated
+	// with the values it had on the triggering bar (mixed-timeframe groups in
+	// group order). Nil when the alert did not trigger.
+	Readings []ConditionReading
 }
 
 // CheckStats aggregates results across all alerts in a run.
@@ -487,8 +492,10 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 		// timeframe → OHLCV) and evalView evaluates the alert on such a view.
 		// Each path below sets both, so alert-once mode can re-run the exact
 		// same evaluation as of the previous bar (see previousBarView).
+		// readView reads the same conditions' values on a view for the embed.
 		view     map[string]*indicator.OHLCV
 		evalView func(map[string]*indicator.OHLCV) (bool, []string, error)
+		readView func(map[string]*indicator.OHLCV) []ConditionReading
 	)
 
 	if HasMixedTimeframeGroups(alert.MixedTimeframeParams) {
@@ -538,6 +545,14 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 		evalView = func(v map[string]*indicator.OHLCV) (bool, []string, error) {
 			return ch.evaluator.EvaluateAlertMixedDiag(v, params, ticker)
 		}
+		readView = func(v map[string]*indicator.OHLCV) []ConditionReading {
+			var out []ConditionReading
+			for _, g := range params.TimeframeGroups {
+				out = append(out, ch.evaluator.ReadConditions(
+					v[NormalizeTimeframe(g.Timeframe)], g.Conditions, g.Timeframe, ticker, v)...)
+			}
+			return out
+		}
 	} else {
 		// For a ratio alert this synthesizes the ticker1/ticker2 ratio series;
 		// otherwise it's the primary ticker's cached bars.
@@ -573,6 +588,13 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 				return ch.evaluator.EvaluateAlertDiag(
 					v[normalizedTF], alert.Conditions, combinationLogic, ticker)
 			}
+		}
+		readView = func(v map[string]*indicator.OHLCV) []ConditionReading {
+			conds, cerr := ExtractConditions(alert.Conditions)
+			if cerr != nil {
+				return nil
+			}
+			return ch.evaluator.ReadConditions(v[normalizedTF], conds, "", ticker, v)
 		}
 	}
 
@@ -614,6 +636,9 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 
 	if triggered {
 		audit.TriggerReason = "conditions_met"
+		// Only triggered alerts pay for this second pass: the values are just
+		// for the Discord embed.
+		result.Readings = readView(view)
 		now := time.Now().UTC()
 		ch.mu.Lock()
 		ch.deferredTrigger = append(ch.deferredTrigger, DeferredTrigger{
