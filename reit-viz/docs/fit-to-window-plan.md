@@ -236,4 +236,13 @@ base), so the later phases are mostly in-panel reflow work.
   bounce row wraps; Pattern Screener `minmax(0,1fr)` + plain both-axes scroll box for the results table
   (Radix ScrollArea hides sideways overflow — don't wrap wide tables in it); Charts ticker-dropdown name
   marked `data-fit-ignore` (deliberate truncation, full name in tooltip + list).
-- Next: whole-app pop-up pass at 1920 / 1440 (running), side-panel-min pop-up runs, modal openers.
+- 2026-11-20: **whole-app pop-up pass at 1920 + 1440** (every route, prod): the only finding was the Pair Ratios
+  basket-legs list (names wrap now, 7fa20103, prod-verified 28/28 pop-ups clean); everything else 0 (144 page
+  states). Charts at 1024 with every panel state + its 25 pop-ups: 0. A one-off Pair Ratios 1024 `cut` was
+  layout timing (two re-runs 0).
+- Hand-rolled modals: the backtest modals are already `w-[min(900px,94vw)] max-h-[86vh] overflow-auto`; the six
+  full-screen detail views the checker can't open (Disloc, Heatmap pair, Sentiment pair, Re-Rate charts,
+  PairDetailCharts, P/D series) wrap their header rows by construction (7fa20103).
+- **Status: P2–P12 effectively done** — panels at 4 viewports and pop-ups at 1024 / 1440 / 1920 all report zero.
+  Pop-ups inside each Charts side-panel state aren't opened by the checker (it opens them on the base state);
+  the global Radix popper cap keeps them inside the window by construction.
