@@ -1,6 +1,9 @@
 // Sigma analogs kernel tests (docs/sigma-analogs-plan.md §4). Run: npx tsx scripts/test-sigma-analogs.ts
 import { detectSigmaMoves, datesToBarIndices } from "../client/src/lib/sigmaDetect";
-import { runSigmaAnalogs, analogBand, analogQueryKey, DEFAULT_ANALOG_QUERY, type SigmaAnalogQuery } from "../client/src/lib/sigmaAnalogs";
+import { runSigmaAnalogs, analogBand, analogQueryKey, DEFAULT_ANALOG_QUERY, ANALOG_HORIZONS, type SigmaAnalogQuery } from "../client/src/lib/sigmaAnalogs";
+import { weeklyDownsamplePrices } from "../client/src/lib/weeklyDownsample";
+import { SIGMA_ANALOG_COLUMNS } from "../client/src/lib/sigmaColumns";
+import { headerOf } from "../client/src/lib/columns/types";
 import { computeStudyMask, newStudyCondition, studyConditionLabel } from "../client/src/lib/eventSources";
 
 let failures = 0;
@@ -97,6 +100,31 @@ console.log("\n§4 query key buckets");
 console.log("\n§5 datesToBarIndices");
 {
   check(JSON.stringify(datesToBarIndices(["2024-01-05", "2023-12-01", "2024-01-05"], dates)) === JSON.stringify([4]), "dedupes, drops pre-series dates");
+}
+
+console.log("\n§6 weekly / monthly bars (frequency plan F3 #10)");
+{
+  check(JSON.stringify(ANALOG_HORIZONS) === JSON.stringify({ daily: [1, 5, 20], weekly: [1, 4, 13], monthly: [1, 3, 12] }), "horizons: next bar / 1M / 1Q (weekly), next / 1Q / 1Y (monthly)");
+  // Weekly bars from ~12 years of daily closes (the page's helper), one planted 4σ down week.
+  const dd: string[] = []; const cc: number[] = [];
+  let p = 100, seed = 5; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 - 0.5; };
+  for (let d = new Date("2012-01-02T00:00:00Z"); dd.length < 3000; d = new Date(d.getTime() + 864e5)) {
+    if (d.getUTCDay() % 6 === 0) continue;
+    p *= Math.exp(0.012 * rnd());
+    dd.push(d.toISOString().slice(0, 10)); cc.push(p);
+  }
+  const ws = weeklyDownsamplePrices(cc, dd, "weekly");
+  const wk = { dates: ws.weekIndex.map((i) => dd[i]), closes: ws.prices.slice() };
+  for (let k = 400; k < wk.closes.length; k++) wk.closes[k] *= 0.9; // a −10% week at bar 400
+  const r = runSigmaAnalogs(wk, { ...DEFAULT_ANALOG_QUERY, z: -4, match: "atLeast", window: 52, horizons: ANALOG_HORIZONS.weekly, excludeEarnings: "none" });
+  check(r.stats.map((s) => s.horizon).join(",") === "1,4,13", "weekly run reports 1 / 4 / 13-week horizons in slot order");
+  check(r.events.some((e) => e.date === wk.dates[400]), `the planted down week is matched (${r.n} weeks in the band)`);
+  const ctx = { lookback: 52, freq: "weekly" as const, window: 1 };
+  const head = (k: string, c: typeof ctx | { lookback: number; freq: "monthly" | "daily"; window: number }) => headerOf(SIGMA_ANALOG_COLUMNS.find((d) => d.key === k)!, c);
+  check(head("analog1", ctx) === "Next week median %" && head("analog5", ctx) === "Fwd 4wk median %" && head("analog20", ctx) === "Fwd 13wk median %" && head("analogN", ctx) === "Similar past weeks", `weekly headers: ${head("analog1", ctx)} · ${head("analog5", ctx)} · ${head("analog20", ctx)}`);
+  const mctx = { lookback: 36, freq: "monthly" as const, window: 1 };
+  check(head("analog5", mctx) === "Fwd 3mo median %" && head("analog20", mctx) === "Fwd 12mo median %", "monthly headers 3mo / 12mo");
+  check(head("analog1", { lookback: 60, freq: "daily", window: 1 }) === "Next day median %" && head("analog20", { lookback: 60, freq: "daily", window: 1 }) === "Fwd 20d median %", "daily headers unchanged");
 }
 
 console.log(failures ? `\n${failures} failure(s)` : "\nall passed");

@@ -17,7 +17,7 @@ import {
 import { headerOf, helpOf } from "@/lib/columns/types";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import {
-  runSigmaAnalogBatch, analogQueryKey, analogBand, DEFAULT_ANALOG_QUERY, THIN_N,
+  runSigmaAnalogBatch, analogQueryKey, analogBand, DEFAULT_ANALOG_QUERY, THIN_N, ANALOG_HORIZONS, ANALOG_SLOT_KEYS,
   type SigmaAnalogQuery, type SigmaAnalogResult, type SigmaAnalogBatch, type SigmaAnalogBatchResult,
   type AnalogMatch, type AnalogDirection, type AnalogEarnings,
 } from "@/lib/sigmaAnalogs";
@@ -356,8 +356,11 @@ interface LiveRow {
 function analogStat(r: { analog?: SigmaAnalogResult | null }, h: number, what: "median" | "cont"): number | null {
   const a = r.analog;
   if (!a || a.thin) return null;
-  if (what === "median") return a.stats.find((s) => s.horizon === h)?.median ?? null;
-  const c = a.continuation.find((x) => x.h === h);
+  // h is the column's slot key (1 / 5 / 20); the result's horizons follow the bar size (stats and
+  // continuation are in horizon order), so read by slot.
+  const slot = (ANALOG_SLOT_KEYS as readonly number[]).indexOf(h);
+  if (what === "median") return a.stats[slot]?.median ?? null;
+  const c = a.continuation[slot];
   return c?.pSameSign == null ? null : c.pSameSign * 100;
 }
 
@@ -2100,14 +2103,16 @@ export default function SigmaFamily({ onOpenStudy }: {
   // ── Past-moves analogs: compute for every live row whose σ-move is known and
   // whose stored result was built under a different query key. Batched through
   // one worker (inline fallback), results merged back onto the rows so sorting,
-  // filtering and CSV see them like any other column. Daily bars only: the
-  // analog definition is a 1-day σ-move.
-  const analogDailyOk = freq === "daily" && !isEarningsMode && !isPeriodMode;
+  // filtering and CSV see them like any other column. On weekly / monthly bars (frequency plan
+  // F3 #10) the analogs are past completed weeks / months with a similar 1-bar σ-move, on the same
+  // bars the row's σ uses, and the horizons are next week / 1M / 1Q or next month / 1Q / 1Y.
+  const analogDailyOk = !isEarningsMode && !isPeriodMode;
   React.useEffect(() => {
     if (!analogDailyOk || mode !== "live") return;
     const todayIso = new Date().toLocaleDateString("en-CA");
     const base = {
       ...DEFAULT_ANALOG_QUERY, match: analogCfg.match, direction: analogCfg.direction, excludeEarnings: analogCfg.excludeEarnings,
+      horizons: ANALOG_HORIZONS[freq],
       ...(lvl != null ? { level: lvl } : {}),
     };
     const todo: Array<{ ticker: string; key: string; query: SigmaAnalogQuery }> = [];
@@ -2117,7 +2122,7 @@ export default function SigmaFamily({ onOpenStudy }: {
       if (Math.abs(r.sigmaMove) < ANALOG_MIN_SIGMA) continue;
       const query: SigmaAnalogQuery = { ...base, z: r.sigmaMove, window: lookbackDays };
       // The metric is part of the cache key (a % mode metric and price share every other knob).
-      const key = analogQueryKey(isMetric ? `${r.ticker}@${mv.metric}` : r.ticker, query);
+      const key = analogQueryKey(`${isMetric ? `${r.ticker}@${mv.metric}` : r.ticker}${freq === "daily" ? "" : `#${freq}`}`, query);
       if (r.analogKey === key) continue;
       todo.push({ ticker: r.ticker, key, query });
     }
@@ -2135,13 +2140,22 @@ export default function SigmaFamily({ onOpenStudy }: {
           const hit = analogCacheRef.current.get(t.key);
           if (hit) { merged.set(t.ticker, { key: t.key, result: hit }); continue; }
           const hist = analogHistoryRef.current.get(t.ticker);
-          if (!hist || hist.closes.length < lookbackDays + 30) { merged.set(t.ticker, { key: t.key, result: null }); continue; }
+          if (!hist) { merged.set(t.ticker, { key: t.key, result: null }); continue; }
           // Today's live bar must never be an analog: cut the series at the last completed close.
           let end = hist.dates.length;
           while (end > 0 && hist.dates[end - 1] >= todayIso) end--;
           // A metric's latest stored bar IS the move being matched: never its own analog.
           if (isMetric) end = Math.min(end, hist.dates.length - 1);
-          const bundle = { dates: hist.dates.slice(0, end), closes: hist.closes.slice(0, end) };
+          let bundle = { dates: hist.dates.slice(0, end), closes: hist.closes.slice(0, end) };
+          if (freq !== "daily") {
+            // The row's bars (same helper as its σ): one close per week / month. The current
+            // period's bar is the move being matched (or still forming) — never its own analog.
+            const ds = weeklyDownsamplePrices(bundle.closes, bundle.dates, freq);
+            bundle = { dates: ds.weekIndex.map((i) => bundle.dates[i]), closes: ds.prices };
+            const lastD = bundle.dates[bundle.dates.length - 1];
+            if (lastD && (isMetric || barKey(lastD.slice(0, 10), freq) === barKey(todayIso, freq))) bundle = { dates: bundle.dates.slice(0, -1), closes: bundle.closes.slice(0, -1) };
+          }
+          if (bundle.closes.length < lookbackDays + 30) { merged.set(t.ticker, { key: t.key, result: null }); continue; }
           let earnings: string[] | undefined;
           if (t.query.excludeEarnings !== "none" && !t.ticker.includes("/")) {
             let e = analogEarningsRef.current.get(t.ticker);
@@ -2185,7 +2199,7 @@ export default function SigmaFamily({ onOpenStudy }: {
     })();
     return () => { cancelled = true; };
     // liveRows is intentionally the trigger: a quote merge changes σ-moves.
-  }, [liveRows, analogCfg, lookbackDays, mode, analogDailyOk, lvl, isMetric, mv.metric]);
+  }, [liveRows, analogCfg, lookbackDays, mode, analogDailyOk, lvl, isMetric, mv.metric, freq]);
   React.useEffect(() => () => { analogPoolRef.current?.terminate(); analogPoolRef.current = null; }, []);
 
   /** Study hand-off for a live row's move with the analog band / floor semantics. */
@@ -3438,8 +3452,10 @@ export default function SigmaFamily({ onOpenStudy }: {
                   const subSigma = row.sigmaMove != null && Math.abs(row.sigmaMove) < ANALOG_MIN_SIGMA;
                   const anCell = (h: number) => {
                     if (!analogDailyOk) return null;
-                    const med = an ? an.stats.find((s) => s.horizon === h)?.median ?? null : null;
-                    const cont = an ? an.continuation.find((c) => c.h === h)?.pSameSign ?? null : null;
+                    // h = the column's slot key (1 / 5 / 20); the result's horizons follow the bar size.
+                    const slot = (ANALOG_SLOT_KEYS as readonly number[]).indexOf(h);
+                    const med = an ? an.stats[slot]?.median ?? null : null;
+                    const cont = an ? an.continuation[slot]?.pSameSign ?? null : null;
                     const dim = !an || an.thin || an.n === 0;
                     return (
                       <td className={`px-2 py-1 text-right leading-tight ${dim ? "text-muted-foreground/60" : ""}`} data-testid={`sigma-analog-${h}-${row.ticker}`}>
@@ -3563,6 +3579,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                             onStudy={onOpenStudy && !isMetric ? () => openStudyFor(row) : undefined}
                             unit={lvl != null ? mv.unit : "%"}
                             metric={isMetric ? mv.metric : undefined}
+                            freq={freq}
                           />
                         </td>
                       </tr>

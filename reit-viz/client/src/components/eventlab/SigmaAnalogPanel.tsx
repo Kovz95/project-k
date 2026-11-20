@@ -33,6 +33,8 @@ export interface SigmaAnalogPanelProps {
   unit?: string;
   /** Metric name on a metric run (headline wording); absent = price. */
   metric?: string;
+  /** Bar size of the run (frequency plan F3 #10): moves, σ window and horizons are in these bars. */
+  freq?: "daily" | "weekly" | "monthly";
 }
 
 function AvgPath({ path, sign, fmt = pct }: { path: SigmaAnalogResult["avgPath"]; sign: number; fmt?: (v: number | null | undefined) => string }) {
@@ -55,7 +57,9 @@ function AvgPath({ path, sign, fmt = pct }: { path: SigmaAnalogResult["avgPath"]
   );
 }
 
-export function SigmaAnalogPanel({ ticker, z, window, result, excludeEarnings, live, onStudy, unit = "%", metric }: SigmaAnalogPanelProps) {
+export function SigmaAnalogPanel({ ticker, z, window, result, excludeEarnings, live, onStudy, unit = "%", metric, freq = "daily" }: SigmaAnalogPanelProps) {
+  const barWord = freq === "monthly" ? "month" : freq === "weekly" ? "week" : "day";
+  const bu = freq === "monthly" ? "mo" : freq === "weekly" ? "wk" : "d";
   const sign = Math.sign(z);
   const f = chgFmt(unit);
   const isLevel = unit !== "%";
@@ -69,9 +73,9 @@ export function SigmaAnalogPanel({ ticker, z, window, result, excludeEarnings, l
   return (
     <div className="px-3 py-2 text-[11px] font-sans bg-card/40 border-b border-border/60" data-testid={`sigma-analog-panel-${ticker}`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="font-semibold text-foreground">{ticker} {z >= 0 ? "+" : ""}{z.toFixed(1)}σ {metric ? `latest ${metric} move` : "today"}</span>
+        <span className="font-semibold text-foreground">{ticker} {z >= 0 ? "+" : ""}{z.toFixed(1)}σ {metric ? `latest ${metric} move` : freq === "daily" ? "today" : `this ${barWord}`}</span>
         <span className="text-muted-foreground">
-          {result.n} past {result.n === 1 ? "day" : "days"} {bandText} {dirWord} · {window}d σ
+          {result.n} past {result.n === 1 ? barWord : `${barWord}s`} {bandText} {dirWord} · {window}{bu} σ
           {excludeEarnings ? ` · earnings days excluded${result.nAll > result.n ? ` (${result.nAll - result.n})` : ""}` : ""}
           {result.lastEvent ? ` · last ${result.lastEvent}` : ""}
         </span>
@@ -100,7 +104,7 @@ export function SigmaAnalogPanel({ ticker, z, window, result, excludeEarnings, l
               const baseSame = sign === 0 ? null : sign > 0 ? b.pUp : 1 - b.pUp;
               return (
                 <tr key={s.horizon} className="border-t border-border/40">
-                  <td className="pr-3 py-0.5">+{s.horizon}d</td>
+                  <td className="pr-3 py-0.5">+{s.horizon}{bu}</td>
                   <td className={`text-right pr-3 ${tone(s.median)}`}>{f(s.median)}</td>
                   <td className={`text-right pr-3 ${tone(s.mean)}`}>{f(s.mean)}</td>
                   <td className="text-right pr-3">{share(c?.pSameSign)}<span className="text-muted-foreground"> /{c?.n ?? 0}</span></td>
@@ -119,7 +123,7 @@ export function SigmaAnalogPanel({ ticker, z, window, result, excludeEarnings, l
           <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card text-muted-foreground"><tr>
             <th className="text-left pr-3 font-medium align-bottom"><ColHead {...SIGMA_PANEL_EVENT_HEADS.date} col="sap-date" /></th>
             <th className="text-right pr-3 font-medium align-bottom"><ColHead {...SIGMA_PANEL_EVENT_HEADS.z} col="sap-z" align="right" /></th>
-            {result.stats.map((s) => <th key={s.horizon} className="text-right pr-3 font-medium align-bottom"><ColHead {...SIGMA_PANEL_EVENT_HEADS.fwd(s.horizon, unit)} col={`sap-fwd${s.horizon}`} align="right" /></th>)}
+            {result.stats.map((s) => <th key={s.horizon} className="text-right pr-3 font-medium align-bottom"><ColHead {...SIGMA_PANEL_EVENT_HEADS.fwd(s.horizon, unit, freq)} col={`sap-fwd${s.horizon}`} align="right" /></th>)}
           </tr></thead>
           <tbody>
             {events.map((e) => (
@@ -129,7 +133,7 @@ export function SigmaAnalogPanel({ ticker, z, window, result, excludeEarnings, l
                 {result.stats.map((s) => <td key={s.horizon} className={`text-right pr-3 ${tone(e.fwd[s.horizon])}`}>{f(e.fwd[s.horizon])}</td>)}
               </tr>
             ))}
-            {events.length === 0 && <tr><td colSpan={2 + result.stats.length} className="py-1 text-muted-foreground">No past days in this band.</td></tr>}
+            {events.length === 0 && <tr><td colSpan={2 + result.stats.length} className="py-1 text-muted-foreground">No past {barWord}s in this band.</td></tr>}
             {result.events.length > events.length && <tr><td colSpan={2 + result.stats.length} className="py-0.5 text-muted-foreground">… {result.events.length - events.length} earlier</td></tr>}
           </tbody>
         </table>

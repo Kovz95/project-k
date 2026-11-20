@@ -32,6 +32,13 @@ export interface SigmaAnalogQuery {
   level?: number;
 }
 
+/** Forward horizons in bars per bar size, calendar-matched (frequency plan F3 #10): daily next
+ *  day / 1 week / 1 month, weekly next week / 1 month / 1 quarter, monthly next month / 1 quarter /
+ *  1 year. The three slots back the Live columns keyed analog1 / analog5 / analog20. */
+export const ANALOG_HORIZONS: Record<"daily" | "weekly" | "monthly", number[]> = { daily: [1, 5, 20], weekly: [1, 4, 13], monthly: [1, 3, 12] };
+/** The Live column key of each horizon slot (persisted sort / filter keys — never change). */
+export const ANALOG_SLOT_KEYS = [1, 5, 20] as const;
+
 export const DEFAULT_ANALOG_QUERY: Omit<SigmaAnalogQuery, "z" | "window"> = {
   match: "band", bandWidth: 0.5, direction: "same", excludeEarnings: "pm1d", minGap: 3, horizons: [1, 5, 20],
 };

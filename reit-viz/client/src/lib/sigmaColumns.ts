@@ -18,6 +18,7 @@ import { filterLabelOf } from "@/lib/columns/types";
 import type { Hint } from "@/lib/hints/types";
 import { SIGMA_HINTS, SIGMA_TAB_HINTS } from "@/lib/hints/sigma";
 import { barHorizon, barSpan, type BarFreq } from "@/lib/forwardStatsColumns";
+import { ANALOG_HORIZONS } from "@/lib/sigmaAnalogs";
 
 export interface SigmaColCtx {
   /** σ lookback in bars. */
@@ -74,16 +75,22 @@ export const SIGMA_LIVE_COLUMNS: SigmaColDef[] = [
   def({ key: "percentile", header: "Size rank (0–100)", hintId: "sigma-live-head-pctile", testId: "sigma-live-head-pctile", align: "right", unit: "0–100" }),
 ];
 
-/** Live › "Past similar moves" block (daily bars only). Section header row: SIGMA_ANALOG_SECTION. */
+/** "Next day" / "Fwd 5d" … for a horizon slot on the run's bars ("Next week" / "Fwd 4wk" / "Fwd 13wk" on
+ *  weekly, "Next month" / "Fwd 3mo" / "Fwd 12mo" on monthly). */
+const anH = (c: SigmaColCtx, slot: number): string => {
+  const h = ANALOG_HORIZONS[c.freq][slot];
+  return slot === 0 ? `Next ${c.freq === "monthly" ? "month" : c.freq === "weekly" ? "week" : "day"}` : `Fwd ${barHorizon(h, c.freq)}`;
+};
+/** Live › "Past similar moves" block (daily, weekly or monthly bars). Section header row: SIGMA_ANALOG_SECTION. */
 export const SIGMA_ANALOG_SECTION = "Past similar moves";
 export const SIGMA_ANALOG_COLUMNS: SigmaColDef[] = [
-  def({ key: "analogN", header: "Similar past days", hintId: "sigma-analog-n", testId: "sigma-analog-head-n", align: "right", section: SIGMA_ANALOG_SECTION }),
-  def({ key: "analog1", header: chg("Next day median"), hintId: "sigma-analog-1", testId: "sigma-analog-head-1", align: "right", unit: "%", section: SIGMA_ANALOG_SECTION }),
-  def({ key: "analogC1", header: "Next day % kept going", hintId: "sigma-analog-1", testId: "sigma-analog-head-c1", align: "right", unit: "%", filterOnly: true }),
-  def({ key: "analog5", header: chg("Fwd 5d median"), hintId: "sigma-analog-5", testId: "sigma-analog-head-5", align: "right", unit: "%", section: SIGMA_ANALOG_SECTION }),
-  def({ key: "analogC5", header: "Fwd 5d % kept going", hintId: "sigma-analog-5", testId: "sigma-analog-head-c5", align: "right", unit: "%", filterOnly: true }),
-  def({ key: "analog20", header: chg("Fwd 20d median"), hintId: "sigma-analog-20", testId: "sigma-analog-head-20", align: "right", unit: "%", section: SIGMA_ANALOG_SECTION }),
-  def({ key: "analogC20", header: "Fwd 20d % kept going", hintId: "sigma-analog-20", testId: "sigma-analog-head-c20", align: "right", unit: "%", filterOnly: true }),
+  def({ key: "analogN", header: (c) => `Similar past ${c.freq === "monthly" ? "months" : c.freq === "weekly" ? "weeks" : "days"}`, hintId: "sigma-analog-n", testId: "sigma-analog-head-n", align: "right", section: SIGMA_ANALOG_SECTION }),
+  def({ key: "analog1", header: (c) => chg(`${anH(c, 0)} median`)(c), hintId: "sigma-analog-1", testId: "sigma-analog-head-1", align: "right", unit: "%", section: SIGMA_ANALOG_SECTION }),
+  def({ key: "analogC1", header: (c) => `${anH(c, 0)} % kept going`, hintId: "sigma-analog-1", testId: "sigma-analog-head-c1", align: "right", unit: "%", filterOnly: true }),
+  def({ key: "analog5", header: (c) => chg(`${anH(c, 1)} median`)(c), hintId: "sigma-analog-5", testId: "sigma-analog-head-5", align: "right", unit: "%", section: SIGMA_ANALOG_SECTION }),
+  def({ key: "analogC5", header: (c) => `${anH(c, 1)} % kept going`, hintId: "sigma-analog-5", testId: "sigma-analog-head-c5", align: "right", unit: "%", filterOnly: true }),
+  def({ key: "analog20", header: (c) => chg(`${anH(c, 2)} median`)(c), hintId: "sigma-analog-20", testId: "sigma-analog-head-20", align: "right", unit: "%", section: SIGMA_ANALOG_SECTION }),
+  def({ key: "analogC20", header: (c) => `${anH(c, 2)} % kept going`, hintId: "sigma-analog-20", testId: "sigma-analog-head-c20", align: "right", unit: "%", filterOnly: true }),
 ];
 
 export const SIGMA_PERIOD_COLUMNS: SigmaColDef[] = [
@@ -135,7 +142,7 @@ export function sigmaFilterLabel(defs: SigmaColDef[], key: string, ctx: SigmaCol
 export const SIGMA_PANEL_EVENT_HEADS = {
   date: { label: "Date", hint: { does: "A past day whose σ-move matched today's band and direction. Struck through (ⓔ) = within ±1 trading day of an earnings date." } as Hint },
   z: { label: "Move in σ", hint: { does: "That day's move in σ: log return ÷ the name's trailing σ (same window as today)." } as Hint },
-  fwd: (h: number, unit?: string) => (unit && unit !== "%"
-    ? { label: `Fwd ${h}d (${unit})`, hint: { does: `Level change over the ${h} trading day${h === 1 ? "" : "s"} after that day's value, in ${unit}.` } as Hint }
-    : { label: `Fwd ${h}d %`, hint: { does: `Return over the ${h} trading day${h === 1 ? "" : "s"} after that day's close.` } as Hint }),
+  fwd: (h: number, unit?: string, freq: BarFreq = "daily") => (unit && unit !== "%"
+    ? { label: `Fwd ${barHorizon(h, freq)} (${unit})`, hint: { does: `Level change over the ${freq === "daily" ? `${h} trading day${h === 1 ? "" : "s"}` : barSpan(h, freq)} after that ${freq === "daily" ? "day" : freq === "weekly" ? "week" : "month"}'s value, in ${unit}.` } as Hint }
+    : { label: `Fwd ${barHorizon(h, freq)} %`, hint: { does: `Return over the ${freq === "daily" ? `${h} trading day${h === 1 ? "" : "s"}` : barSpan(h, freq)} after that ${freq === "daily" ? "day" : freq === "weekly" ? "week" : "month"}'s close.` } as Hint }),
 };

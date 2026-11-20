@@ -47,8 +47,8 @@ export const SIGMA_HINTS: HintCatalog = {
     read: "A high 'kept going' share on a down move means it tended to keep falling; a low one means it tended to snap back. Compare with the Any-day % same way column in the panel.",
     note: LIVE_NOTE,
   },
-  "sigma-analog-5": { does: "Median 5-day return after the past moves, with the continuation share underneath.", note: LIVE_NOTE },
-  "sigma-analog-20": { does: "Median 20-day return after the past moves, with the continuation share underneath.", note: LIVE_NOTE },
+  "sigma-analog-5": { does: "Median return over the middle horizon after the past moves (5 days on daily bars, 4 weeks on weekly, 3 months on monthly), with the continuation share underneath.", note: LIVE_NOTE },
+  "sigma-analog-20": { does: "Median return over the long horizon after the past moves (20 days on daily bars, 13 weeks on weekly, 12 months on monthly), with the continuation share underneath.", note: LIVE_NOTE },
   "sigma-analog-live-note": { does: LIVE_NOTE },
   "sigma-analog-busy": { does: "Past moves are being computed for the rows that have a σ-move; results fill in as each batch returns." },
   "sigma-study": {
