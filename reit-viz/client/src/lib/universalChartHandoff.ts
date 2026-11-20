@@ -4,7 +4,7 @@
 // Signals without a chart renderer (DeMark, events, patterns, fundamentals'
 // per-ticker resolved series…) still get a clean price/ratio pane + markers.
 
-import { getCatalogSignal } from "@/lib/universalSignalCatalog";
+import { getCatalogSignal, paramsForBars } from "@/lib/universalSignalCatalog";
 import { registryMaTypeParam, type HandoffIndicator, type HandoffSeries } from "@/lib/chartIndicatorHandoff";
 
 export interface UniversalChartConfig {
@@ -22,15 +22,16 @@ const num = (v: unknown, d: number) => {
  *  draws 20/50-WEEK lines, not 20/50-day ones); an indicator that already names its own
  *  frequency (the HARSI pullback's weekly pane) keeps it. */
 export function universalChartConfig(signalId: string, presetId: string, subject: string, mode: "single" | "pair", barMode: "daily" | "weekly" | "monthly" = "daily"): UniversalChartConfig {
-  const cfg = baseChartConfig(signalId, presetId, subject, mode);
+  const cfg = baseChartConfig(signalId, presetId, subject, mode, barMode);
   if (barMode === "daily") return cfg;
   return { ...cfg, indicators: cfg.indicators.map((d) => (d.freq ? d : { ...d, freq: barMode })) };
 }
 
-function baseChartConfig(signalId: string, presetId: string, subject: string, mode: "single" | "pair"): UniversalChartConfig {
+function baseChartConfig(signalId: string, presetId: string, subject: string, mode: "single" | "pair", barMode: "daily" | "weekly" | "monthly" = "daily"): UniversalChartConfig {
   // presetId binds "Valuation z (any metric)" to the metric the row was built on.
   const sig = getCatalogSignal(signalId, presetId);
-  const p: Record<string, number | string> = sig?.paramPresets.find((x) => x.id === presetId)?.params ?? {};
+  // The windows detection used on these bars (a 252d z on weekly bars = a 50-bar window).
+  const p: Record<string, number | string> = paramsForBars(signalId, sig?.paramPresets.find((x) => x.id === presetId)?.params ?? {}, barMode);
   const legs = mode === "pair" ? subject.split("/") : null;
   const ratio: HandoffSeries | undefined = legs && legs.length === 2 ? { kind: "ratio", a: legs[0], b: legs[1], metric: "close" } : undefined;
   const zscore = (w: number): HandoffIndicator => ({ kind: "registry", id: "zscore", params: { window: w } });

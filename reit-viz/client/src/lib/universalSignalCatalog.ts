@@ -36,6 +36,7 @@ import { frameOfDates, trendTemplateHistory, type TrendBar } from "@/lib/trendTe
 import { harsiCellSeries, harsiPullbackSeries, pullbackEvents, PULLBACK_RULES, PULLBACK_LABEL, type HarsiCellSeries, type HarsiPullbackSeries, type PullbackVariant } from "@/lib/harsiDeciles";
 import { buildReturnTable, forecastSeries, calendarOnly, SR_DEFAULTS } from "@shared/seasonalRank";
 import { REGIME_METRIC_NAMES } from "@shared/macroRegimes";
+import { barsFor, type BarMode } from "@shared/barMode";
 import { getRerateMetric } from "@/lib/valuationRerate";
 
 // Walk-forward break events are direction-agnostic and expensive — compute once
@@ -184,6 +185,41 @@ export interface SeriesBundle {
   /** Valuation metric series forward-aligned to `dates` (workbook tickers). */
   valuation?: Record<string, (number | null)[]>;
   pair?: { aCloses: number[]; bCloses: number[] };
+  /** Bars of this bundle (absent = daily). Set by the sweep's weekly / monthly resampler so a
+   *  detector's trading-day constants (a 252-day high, a 63-day average) become bars. */
+  barMode?: BarMode;
+}
+
+/** A detector's trading-day constant in this bundle's bars (≥ min on weekly / monthly). */
+const inBarsB = (b: SeriesBundle, days: number, min = 6): number =>
+  b.barMode === "weekly" || b.barMode === "monthly" ? Math.max(min, barsFor(days, b.barMode)) : days;
+
+/** Preset params that are LOOKBACK WINDOWS IN TRADING DAYS (labels like "252d"), per signal.
+ *  Weekly / monthly sweeps convert them to bars (paramsForBars); indicator lengths (RSI 14,
+ *  MACD, Stochastic, MA-cross, Donchian, Bollinger) are bar-native, as on Charts, and stay.
+ *  Every "val.*" signal's `window` is a day window too. */
+const DAY_PARAMS: Record<string, string[]> = {
+  "tech.zscore_revert": ["window"], "tech.fracdiff_zscore": ["window"], "tech.robustz_revert": ["window"],
+  "tech.minmax_extreme": ["window"], "tech.regresid_extreme": ["window"], "tech.pctile_extreme": ["window"],
+  "tech.pctspread_extreme": ["window"], "tech.winsorz_revert": ["window"], "tech.iqr_fence": ["window"],
+  "tech.rankroc_extreme": ["window", "lookback"], "tech.persistence_band": ["window"], "tech.pctldisp_extreme": ["window"],
+  "tech.dist_200ma": ["period"], "tech.momentum_thresh": ["lookback"], "tech.roc_pctile": ["period", "window"],
+  "tech.ind_response": ["history"], "event.52wk_break": ["window"],
+  "pair.ratio_z": ["window"], "pair.ols_spread_z": ["window"],
+};
+
+/** A preset's params on this sweep's bars: day windows → bars (63 → 13 weekly / 6 monthly,
+ *  floors 8 / 6). Daily = the params untouched. */
+export function paramsForBars(signalId: string, params: Record<string, number | string>, barMode: BarMode | undefined): Record<string, number | string> {
+  if (!barMode || barMode === "daily") return params;
+  const keys = DAY_PARAMS[signalId] ?? (signalId.startsWith("val.") ? ["window"] : []);
+  if (!keys.length) return params;
+  const out = { ...params };
+  for (const k of keys) {
+    const v = Number(out[k]);
+    if (Number.isFinite(v) && v > 0) out[k] = Math.max(barMode === "weekly" ? 8 : 6, barsFor(v, barMode));
+  }
+  return out;
 }
 
 export interface ParamPreset {
@@ -1287,7 +1323,7 @@ const eventSignals: CatalogSignal[] = [
         rets.push(b.closes[i - 1] > 0 ? b.closes[i] / b.closes[i - 1] - 1 : null);
       }
       const out: number[] = [];
-      const W = 252;
+      const W = inBarsB(b, 252, 12); // a year of bars
       let sum = 0;
       let sumSq = 0;
       let n = 0;
@@ -1350,9 +1386,10 @@ const eventSignals: CatalogSignal[] = [
     // or an up close (short exhaustion).
     detect: (b, p, dir) => {
       if (!b.volumes) return [];
-      const avg = rollingMean(b.volumes, 63);
+      const VW = inBarsB(b, 63, 6); // three months of bars
+      const avg = rollingMean(b.volumes, VW);
       const out: number[] = [];
-      for (let i = 63; i < b.closes.length; i++) {
+      for (let i = VW; i < b.closes.length; i++) {
         const a = avg[i - 1];
         if (a === null || a <= 0) continue;
         if (b.volumes[i] <= Number(p.mult) * a) continue;
@@ -1375,7 +1412,7 @@ const eventSignals: CatalogSignal[] = [
     ],
     // % off the trailing 252d closing high crosses below −dd%.
     detect: (b, p) => {
-      const W = 252;
+      const W = inBarsB(b, 252, 12); // a year of bars
       const dd = Number(p.dd);
       const vals: (number | null)[] = new Array(b.closes.length).fill(null);
       for (let i = W; i < b.closes.length; i++) {
@@ -1661,7 +1698,7 @@ const valuationSignals: CatalogSignal[] = [
     detect: (b, p, dir) => {
       const series = b.valuation?.["Dividend Yield"];
       if (!series) return [];
-      const pct = rollingPercentileRank(series, 252);
+      const pct = rollingPercentileRank(series, inBarsB(b, 252, 12));
       return dir === "long"
         ? detectCrossings(pct, (v) => v >= Number(p.hi))
         : detectCrossings(pct, (v) => v <= Number(p.lo));
@@ -1829,7 +1866,7 @@ const pairSignals: CatalogSignal[] = [
       { id: "d15", label: "±15%", params: { dist: 15 } },
     ],
     detect: (b, p, dir) => {
-      const ma = rollingMean(b.closes, 200);
+      const ma = rollingMean(b.closes, inBarsB(b, 200, 10));
       const dist: (number | null)[] = b.closes.map((c, i) => {
         const m = ma[i];
         return m && m > 0 ? (100 * (c - m)) / m : null;

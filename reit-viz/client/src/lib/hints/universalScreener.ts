@@ -99,7 +99,7 @@ export const UHS_HINTS: HintCatalog = {
     read: "Only run in Pairs or Both mode (Singles mode never forms pairs).",
   },
   "uhs-bar-mode": {
-    does: "Bar frequency of the whole sweep: every series (price and valuation) is resampled to period-end bars before detection, and horizons are counted in those bars.",
+    does: "Bar frequency of the whole sweep: every series (price and valuation) is resampled to COMPLETED period-end bars before detection (the forming week / month waits until it closes), and horizons are counted in those bars. Look-back windows labelled in days (252d z, 200d MA distance, 52-week high) convert to bars (252d = 50 weekly / 12 monthly); indicator lengths (RSI 14, MACD, Stochastic, MA cross, Donchian) stay in bars, as on Charts.",
     read: `D: horizons 1W…1Y = 5…252 daily bars.\nW: 1W = 1 bar, 1M = 4, 3M = 13, 6M = 26, 1Y = 52.\nM: 1M = 1 bar, 3M = 3, 6M = 6, 1Y = 12 (no 1W / 2W).`,
     note: `Switching swaps the bar-denominated knobs (cooldown, Lookback, Freq/yr, Val freq, Min occ) to the new mode's defaults when they still sit at the old mode's defaults — daily ${D.cooldown}/${D.firingLookbackBars}/${D.freqFloorPerYear}/${D.valuationFreqFloorPerYear}/${D.minOccurrences}, weekly ${W.cooldown}/${W.firingLookbackBars}/${W.freqFloorPerYear}/${W.valuationFreqFloorPerYear}/${W.minOccurrences}, monthly ${M.cooldown}/${M.firingLookbackBars}/${M.freqFloorPerYear}/${M.valuationFreqFloorPerYear}/${M.minOccurrences}. A value you changed yourself is kept.`,
   },

@@ -5,6 +5,7 @@ import { fillEventStats } from "../client/src/lib/eventWindowStats";
 import { windowInBars, barsPerTradingDay } from "../client/src/lib/transforms";
 import { universalChartConfig } from "../client/src/lib/universalChartHandoff";
 import { resampleBundle } from "../client/src/lib/universalSweep";
+import { paramsForBars, getCatalogSignal } from "../client/src/lib/universalSignalCatalog";
 import { toMonthly, monthEnding } from "../client/src/lib/groupMatrix";
 import { JUDGE_PRESETS, specsForFreq, minBarsForFreq, scoreSeries } from "../client/src/lib/pairRank";
 
@@ -86,6 +87,30 @@ check("monthly bundle mid-month: last bar is October's close", moMid.dates[moMid
   const row = { eventCount: 0, avg: {}, winRate: {}, median: {} } as any;
   fillEventStats(row, coarseMap, ["2026-03-11"], ax.dates, idx, [-5, 5], null, (w) => horizonBars(w, "weekly"), "before");
   check("weekly event: +1W holds the event-week reaction, −1W is the run-up", Math.abs(row.avg[5] - 10) < 1e-9 && Math.abs(row.avg[-5]) < 1e-9, row.avg);
+}
+
+// ── Universal catalog on weekly / monthly bundles: day windows become bars ──
+{
+  check("paramsForBars: daily untouched", paramsForBars("tech.zscore_revert", { window: 252, z: 2 }, "daily").window === 252);
+  check("paramsForBars: 252d z window → 50 weekly / 12 monthly; z untouched",
+    paramsForBars("tech.zscore_revert", { window: 252, z: 2 }, "weekly").window === 50 && paramsForBars("tech.zscore_revert", { window: 252, z: 2 }, "monthly").window === 12 && paramsForBars("tech.zscore_revert", { window: 252, z: 2 }, "monthly").z === 2);
+  check("paramsForBars: every val.* window scales; RSI length doesn't",
+    paramsForBars("val.pffo_z", { window: 252, z: 2 }, "monthly").window === 12 && paramsForBars("tech.rsi_extreme", { period: 14, low: 30, high: 70 }, "monthly").period === 14);
+  // 16 years of daily bars, a mean-reverting P/FFO with multi-month swings.
+  const dd: string[] = [];
+  for (const t = new Date("2010-01-04T00:00:00Z"); dd.length < 252 * 16; t.setUTCDate(t.getUTCDate() + 1)) if (t.getUTCDay() % 6) dd.push(t.toISOString().slice(0, 10));
+  const val = dd.map((_, i) => 16 + 3 * Math.sin(i / 90) + 1.2 * Math.sin(i / 23));
+  const b: any = { subject: "T", dates: dd, closes: dd.map((_, i) => 50 + i * 0.01), valuation: { "P/FFO FY2": val } };
+  const m = resampleBundle(b, "monthly");
+  const sig = getCatalogSignal("val.pffo_z")!;
+  const preset = sig.paramPresets[0];
+  const raw = sig.detect(m, preset.params, "long").length + sig.detect(m, preset.params, "short").length;
+  const scaled = sig.detect(m, paramsForBars(sig.id, preset.params, "monthly"), "long").length + sig.detect(m, paramsForBars(sig.id, preset.params, "monthly"), "short").length;
+  check("val.pffo_z on monthly bars: fires with the window in bars (was dead: 252 monthly bars ≈ 21y)", raw === 0 && scaled > 3, { raw, scaled, bars: m.dates.length });
+  check("resampled bundles carry their bar size", m.barMode === "monthly");
+  const dd2 = getCatalogSignal("event.drawdown_extreme")!;
+  const crash = { ...m, closes: m.closes.map((c: number, i: number) => (i > m.closes.length - 20 && i < m.closes.length - 10 ? c * 0.6 : c)) };
+  check("drawdown signal works on monthly bars (a year = 12 bars, not 252)", dd2.detect(crash, { dd: 25 }, "long").length >= 1);
 }
 
 // ── Correlation matrix monthly bars: one bar per month, dated the month's last calendar day ──

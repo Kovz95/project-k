@@ -34,6 +34,7 @@ import {
   UNIVERSAL_SIGNAL_CATALOG,
   VAL_ANY_ID,
   valAnyMetricOfPreset,
+  paramsForBars,
   type CatalogSignal,
   type SeriesBundle,
   type SignalDirection,
@@ -375,6 +376,7 @@ function resampleBundleAll(b: SeriesBundle, mode: "weekly" | "monthly"): SeriesB
   const map = ds.dailyIndexMap;
   return {
     ...b,
+    barMode: mode,
     dates: ds.dates,
     closes: ds.closes,
     opens: b.opens ? ds.opens : undefined,
@@ -469,8 +471,8 @@ export async function evaluateBundle(bundle: SeriesBundle, settings: SweepSettin
         let indices: number[];
         try {
           indices = onMetric
-            ? sig.detect(techView!.view, preset.params, dir).map((i) => i + techView!.offset)
-            : sig.detect(bundle, preset.params, dir);
+            ? sig.detect(techView!.view, paramsForBars(sig.id, preset.params, settings.barMode), dir).map((i) => i + techView!.offset)
+            : sig.detect(bundle, paramsForBars(sig.id, preset.params, settings.barMode), dir);
         } catch {
           continue;
         }
@@ -716,9 +718,9 @@ export async function refreshFiringStatus(
         if (r.source) {
           const tv = techSourceView(bundle, r.source);
           if (!("view" in tv)) { updated.push(r); continue; }
-          indices = sig.detect(tv.view, preset.params, r.direction).map((i) => i + tv.offset);
+          indices = sig.detect(tv.view, paramsForBars(sig.id, preset.params, settings.barMode), r.direction).map((i) => i + tv.offset);
         } else {
-          indices = sig.detect(bundle, preset.params, r.direction);
+          indices = sig.detect(bundle, paramsForBars(sig.id, preset.params, settings.barMode), r.direction);
         }
       } catch {
         updated.push(r);
