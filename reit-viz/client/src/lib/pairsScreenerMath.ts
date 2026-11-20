@@ -255,7 +255,16 @@ export interface PairScreenSettings {
   absZMin: number; btResidMode: string; btRollingWindow: number;
   /** As-of replay (YYYY-MM-DD): screen on the bars up to this date. */
   asOf?: string;
+  /** Bar size (frequency plan F3 low): weekly scores each pair on its last joint close of every
+   *  COMPLETED week; the day settings (OLS window, recent window, backtest window) convert to weeks
+   *  and half-lives come back in trading days, so every filter keeps its meaning. Absent = daily. */
+  bars?: "daily" | "weekly";
 }
+
+/** Trading days per bar of a run (1 daily, 5 weekly). */
+export const barDays = (st: Pick<PairScreenSettings, "bars">): number => (st.bars === "weekly" ? 5 : 1);
+/** A day setting in bars of the run (weekly ÷5, at least 2). */
+export const daysToBars = (days: number, st: Pick<PairScreenSettings, "bars">): number => (st.bars === "weekly" ? Math.max(2, Math.round(days / 5)) : days);
 
 /** One pair's row as handleRun builds it (null = no result). */
 /** Full-sample OLS of log A on log B and a simplified Engle-Granger ADF on the
@@ -373,7 +382,12 @@ export function scoreAlignedPair(
   A: string, B: string, priceA: ArrayLike<number>, priceB: ArrayLike<number>,
   coint: { adfStat: number; pValue: number; halfLife: number; hedgeRatio: number } | null, lastOlsZ: number, st: PairScreenSettings,
 ): PairResult | null {
-  const { olsResidWindow, verifyDays, model, absZMin, btResidMode, btRollingWindow } = st;
+  const { model, absZMin, btResidMode } = st;
+  // Windows in bars of the run; half-lives (bars) reported in trading days.
+  const k = barDays(st);
+  const olsResidWindow = daysToBars(st.olsResidWindow, st), verifyDays = daysToBars(st.verifyDays, st), btRollingWindow = daysToBars(st.btRollingWindow, st);
+  const holdLo = daysToBars(10, st), holdHi = daysToBars(60, st);
+  const inDays = (hl: number) => (Number.isFinite(hl) ? Math.round(hl * k * 10) / 10 : hl);
     const entryZ = absZMin > 0 ? absZMin : 1.5;
     const stopZ = 3, exitZ = 0;
 
@@ -389,16 +403,16 @@ export function scoreAlignedPair(
           return len < MIN_HISTORY ? null : computeOlsResidualsSingle(priceA, priceB, len);
         })();
       const hl = coint.halfLife;
-      const maxHold = Math.max(10, Math.min(60, Number.isFinite(hl) && hl > 0 ? Math.round(hl * 4) : 60));
+      const maxHold = Math.max(holdLo, Math.min(holdHi, Number.isFinite(hl) && hl > 0 ? Math.round(hl * 4) : holdHi));
       const bt = residSeries ? runBacktest(residSeries, olsResidWindow, entryZ, maxHold, stopZ, 0) : null;
       return {
         tickerA: A, tickerB: B,
         pValue: coint.pValue, adfStat: coint.adfStat,
-        halfLife: coint.halfLife, hedgeRatio: coint.hedgeRatio,
+        halfLife: inDays(coint.halfLife), hedgeRatio: coint.hedgeRatio,
         currentZ: Number.isFinite(currentZ) ? currentZ : NaN,
         pValueRecent: recentAdf ? recentAdf.pValue : 0.5,
         adfStatRecent: recentAdf ? recentAdf.adfStat : NaN,
-        halfLifeRecent: recentAdf ? recentAdf.halfLife : Infinity,
+        halfLifeRecent: recentAdf ? inDays(recentAdf.halfLife) : Infinity,
         backtestN: bt ? bt.n : 0,
         backtestWinRate: bt ? bt.winRate : NaN,
         backtestAvgPnL: bt ? bt.avgPnL : NaN,
@@ -413,17 +427,17 @@ export function scoreAlignedPair(
       const fullRatioForZ = computeRatioResiduals(priceA, priceB, Math.min(priceA.length, priceB.length));
       const currentZRatio = fullRatioForZ ? computeZScore(fullRatioForZ, olsResidWindow) : NaN;
       const hl = fullAdf.halfLife;
-      const maxHold = Math.max(10, Math.min(60, Number.isFinite(hl) && hl > 0 ? Math.round(hl * 4) : 60));
+      const maxHold = Math.max(holdLo, Math.min(holdHi, Number.isFinite(hl) && hl > 0 ? Math.round(hl * 4) : holdHi));
       const fullResidForBt = fullRatioForZ;
       const bt = fullResidForBt ? runBacktest(fullResidForBt, olsResidWindow, entryZ, maxHold, stopZ, 0) : null;
       return {
         tickerA: A, tickerB: B,
         pValue: fullAdf.pValue, adfStat: fullAdf.adfStat,
-        halfLife: fullAdf.halfLife, hedgeRatio: 1,
+        halfLife: inDays(fullAdf.halfLife), hedgeRatio: 1,
         currentZ: Number.isFinite(currentZRatio) ? currentZRatio : NaN,
         pValueRecent: recentAdf ? recentAdf.pValue : 0.5,
         adfStatRecent: recentAdf ? recentAdf.adfStat : NaN,
-        halfLifeRecent: recentAdf ? recentAdf.halfLife : Infinity,
+        halfLifeRecent: recentAdf ? inDays(recentAdf.halfLife) : Infinity,
         backtestN: bt ? bt.n : 0,
         backtestWinRate: bt ? bt.winRate : NaN,
         backtestAvgPnL: bt ? bt.avgPnL : NaN,
@@ -434,20 +448,25 @@ export function scoreAlignedPair(
 
 /** The row for a pair straight from two dense close series on one date axis
  *  (NaN = no bar). `limit`: bars after this index don't count (as-of replay). */
-export function screenDensePair(A: string, B: string, a: Float64Array, b: Float64Array, limit: number, st: PairScreenSettings): PairResult | null {
+export function screenDensePair(A: string, B: string, a: Float64Array, b: Float64Array, limit: number, st: PairScreenSettings, weekKey?: ArrayLike<number> | null): PairResult | null {
   const priceA = new Float64Array(limit), priceB = new Float64Array(limit);
-  let n = 0;
+  let n = 0, lastKey = Number.NaN;
   for (let i = 0; i < limit; i++) {
     const x = a[i], y = b[i];
-    if (x > 0 && y > 0) { priceA[n] = x; priceB[n] = y; n++; }
+    if (!(x > 0 && y > 0)) continue;
+    // Weekly: a later joint close in the same week replaces the earlier one.
+    if (weekKey && n > 0 && weekKey[i] === lastKey) { priceA[n - 1] = x; priceB[n - 1] = y; continue; }
+    if (weekKey) lastKey = weekKey[i];
+    priceA[n] = x; priceB[n] = y; n++;
   }
   const pa = priceA.subarray(0, n), pb = priceB.subarray(0, n);
   let coint = null, lastZ = NaN;
+  const zWin = daysToBars(st.olsResidWindow, st);
   if (st.model === "ols") {
     coint = engleGrangerStats(pa, pb).cointStats;
-    if (coint && n >= st.olsResidWindow) {
+    if (coint && n >= zWin) {
       const logA = pa.map(Math.log), logB = pb.map(Math.log);
-      lastZ = olsResidZAt(logA, logB, n - 1, st.olsResidWindow);
+      lastZ = olsResidZAt(logA, logB, n - 1, zWin);
     }
   }
   return scoreAlignedPair(A, B, pa, pb, coint, lastZ, st);
@@ -462,6 +481,8 @@ export interface CointTile {
   st: PairScreenSettings;
   /** Set to drop rows that fail the screen here, before they cross to the page. */
   filters?: PairScreenFilters | null;
+  /** Weekly runs: a week id per date index (lib/pairsCointRun). */
+  weekKey?: Int32Array | null;
 }
 
 /** Every pair of a tile. `at`: positions of each row's two legs in `labels`. */
@@ -473,7 +494,7 @@ export function screenTile(t: CointTile): { rows: PairResult[]; at: Int32Array; 
   for (let i = 0; i < (crossAt > 0 ? crossAt : n); i++) {
     for (let j = crossAt > 0 ? crossAt : i + 1; j < n; j++) {
       scored++;
-      const r = screenDensePair(labels[i], labels[j], series[i], series[j], limit, st);
+      const r = screenDensePair(labels[i], labels[j], series[i], series[j], limit, st, t.weekKey);
       if (r && (!filters || pairPassesFilters(r, filters))) { rows.push(r); at.push(i, j); }
     }
   }

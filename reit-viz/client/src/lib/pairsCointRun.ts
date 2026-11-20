@@ -5,6 +5,7 @@ import { getCloseLegMap, getDates, getTickers } from "@/lib/dataService";
 import { loadBars } from "@/lib/yahooBars";
 import { createSweepPool } from "@/lib/sweepPool";
 import { screenTile, type CointTile, type PairResult, type PairScreenFilters, type PairScreenSettings } from "@/lib/pairsScreenerMath";
+import { barKey, isPeriodComplete } from "@shared/barMode";
 
 /** Legs per block. A job carries two blocks, so it stays a few MB at any run size. */
 const TILE_LEGS = 64;
@@ -76,6 +77,15 @@ export async function runCointScreen(run: CointRun): Promise<{ rows: PairResult[
   const dates = await getDates();
   let limit = dates.length;
   if (st.asOf) while (limit > 0 && dates[limit - 1] > st.asOf) limit--;
+  // Weekly: week ids per date, and the unfinished last week left out (completed weeks only).
+  let weekKey: Int32Array | null = null;
+  if (st.bars === "weekly") {
+    weekKey = Int32Array.from(dates, (d) => barKey(d.slice(0, 10), "weekly"));
+    if (limit > 0 && !isPeriodComplete(dates[limit - 1].slice(0, 10), "weekly")) {
+      const k = weekKey[limit - 1];
+      while (limit > 0 && weekKey[limit - 1] === k) limit--;
+    }
+  }
   const closes = await loadCloses(run, dates);
   if (isCancelled()) return { rows: [] };
 
@@ -100,7 +110,7 @@ export async function runCointScreen(run: CointRun): Promise<{ rows: PairResult[
       const pairs = a === b ? (A.length * (A.length - 1)) / 2 : A.length * B.length;
       const tile: CointTile = {
         labels: kept.map((i) => legs[i]), series: kept.map((i) => closes.get(legs[i])!),
-        crossAt: a === b ? 0 : keptA.length, limit, st, filters,
+        crossAt: a === b ? 0 : keptA.length, limit, st, filters, weekKey,
       };
       const r = await pool.run<ReturnType<typeof screenTile>>({ type: "tile", tile }, async () => screenTile(tile));
       if (r) r.rows.forEach((row, k) => { rows.push(row); ords.push(kept[r.at[2 * k]] * n + kept[r.at[2 * k + 1]]); });

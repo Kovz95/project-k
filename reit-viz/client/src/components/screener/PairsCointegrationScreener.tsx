@@ -77,6 +77,8 @@ export function PairsCointegrationScreener() {
   const [minWinRate, setMinWinRate] = useState(0.55);
   const [btResidMode, setBtResidMode] = useState<"rolling" | "insample">("rolling");
   const [btRollingWindow, setBtRollingWindow] = useState(252);
+  // Daily or weekly bars (frequency plan F3 low): the day settings convert to weeks.
+  const [bars, setBars] = useState<"daily" | "weekly">("daily");
 
   // "As of": screen on the bars up to this date (what the screen would have
   // shown that day); "View" then opens /pairs with the ratio chart's trendlines
@@ -126,12 +128,12 @@ export function PairsCointegrationScreener() {
     pcClassSearch: classSearch,
     pcManualTickersSer: Array.from(manualTickers),
     olsResidWindow, betaLookback, verifyDays, pMax, hlMin, hlMax, absZMin,
-    stableOnly, minWinRate, btResidMode, btRollingWindow, sortKey, sortDir,
+    stableOnly, minWinRate, btResidMode, btRollingWindow, sortKey, sortDir, bars,
     colFilters: cf.filters,
     asOf,
     universePin: universePin.serialize(),
     allResults: resultsForSave,
-  }), [universePin.serialize, model, scope, source, asOf, classFilters, classSearch, manualTickers, olsResidWindow, betaLookback, verifyDays, pMax, hlMin, hlMax, absZMin, stableOnly, minWinRate, btResidMode, btRollingWindow, sortKey, sortDir, cf.filters, resultsForSave]);
+  }), [universePin.serialize, model, scope, source, asOf, classFilters, classSearch, manualTickers, olsResidWindow, betaLookback, verifyDays, pMax, hlMin, hlMax, absZMin, stableOnly, minWinRate, btResidMode, btRollingWindow, sortKey, sortDir, bars, cf.filters, resultsForSave]);
 
   const restoreWorkspaceState = useCallback((state: any) => {
     if (!state) return;
@@ -163,6 +165,7 @@ export function PairsCointegrationScreener() {
     if (typeof state.minWinRate === "number") setMinWinRate(state.minWinRate);
     if (state.btResidMode === "rolling" || state.btResidMode === "insample") setBtResidMode(state.btResidMode);
     if (typeof state.btRollingWindow === "number") setBtRollingWindow(state.btRollingWindow);
+    setBars(state.bars === "weekly" ? "weekly" : "daily");
     if (state.sortKey) setSortKey(state.sortKey);
     if (state.sortDir) setSortDir(state.sortDir);
     if (state.colFilters !== undefined) cf.setAll(state.colFilters);
@@ -219,7 +222,7 @@ export function PairsCointegrationScreener() {
 
     let lastPaint = 0;
     const total = totalPairs;
-    const st = { betaLookback, olsResidWindow, verifyDays, model, absZMin, btResidMode, btRollingWindow, asOf: /^\d{4}-\d{2}-\d{2}$/.test(asOf) ? asOf : undefined };
+    const st = { betaLookback, olsResidWindow, verifyDays, model, absZMin, btResidMode, btRollingWindow, asOf: /^\d{4}-\d{2}-\d{2}$/.test(asOf) ? asOf : undefined, ...(bars === "weekly" ? { bars } : {}) };
     const filters = total > KEEP_ALL_PAIRS ? { pMax, hlMin, hlMax, absZMin, stableOnly, minWinRate } : null;
     setProgress({ current: 0, total, phase: "load" });
     try {
@@ -240,7 +243,7 @@ export function PairsCointegrationScreener() {
       setRunNote(e?.message ?? String(e));
     }
     setRunning(false);
-  }, [tickerList, totalPairs, betaLookback, olsResidWindow, verifyDays, model, absZMin, btResidMode, btRollingWindow, scope, asOf, pMax, hlMin, hlMax, stableOnly, minWinRate, source]);
+  }, [tickerList, totalPairs, betaLookback, olsResidWindow, verifyDays, model, absZMin, btResidMode, btRollingWindow, scope, asOf, pMax, hlMin, hlMax, stableOnly, minWinRate, source, bars]);
 
   const handleCancel = useCallback(() => { cancelRef.current = true; }, []);
 
@@ -404,7 +407,7 @@ export function PairsCointegrationScreener() {
               return {
                 spec: {
                   tickers: tickerList,
-                  settings: { betaLookback, olsResidWindow, verifyDays, model, absZMin, btResidMode, btRollingWindow },
+                  settings: { betaLookback, olsResidWindow, verifyDays, model, absZMin, btResidMode, btRollingWindow, ...(bars === "weekly" ? { bars } : {}) },
                   filters: { pMax, hlMin, hlMax, absZMin, stableOnly, minWinRate },
                 },
                 summary: `Every night: test the ${(tickerList.length * (tickerList.length - 1)) / 2} pairs and report pairs that newly pass the screen (p ≤ ${pMax}, half-life ${hlMin}–${hlMax}, |z| ≥ ${absZMin}). A large group stops on its time budget, says how far it got, and carries on the next night.`,
@@ -458,6 +461,15 @@ export function PairsCointegrationScreener() {
 
       {/* Settings bar */}
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2 px-3 py-2 border-b border-border bg-card/30 flex-shrink-0 text-xs">
+        <div className="flex flex-col gap-0.5" title="Bar size: daily closes, or each pair's last joint close of every COMPLETED week. The day settings convert to weeks (÷5) and half-lives come back in trading days, so the filters keep their meaning. Weekly smooths day-to-day noise and lines up cross-calendar pairs.">
+          <span className="text-[10px] text-muted-foreground">Bars</span>
+          <div className="flex rounded border border-border overflow-hidden h-7">
+            {(["daily", "weekly"] as const).map((b) => (
+              <button key={b} type="button" onClick={() => setBars(b)} data-testid={`screener-bars-${b}`}
+                className={`px-2 text-[11px] ${bars === b ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent"}`}>{b === "daily" ? "D" : "W"}</button>
+            ))}
+          </div>
+        </div>
         <NumericField label="OLS Resid Window" value={olsResidWindow} onChange={setOlsResidWindow} min={20} max={520} testId="screener-ols-window" />
         <NumericField label="Beta Lookback" value={betaLookback} onChange={setBetaLookback} min={20} max={520} testId="screener-beta-lookback" />
         <NumericField label="Verify Window (d)" value={verifyDays} onChange={setVerifyDays} min={252} max={4000} testId="screener-verifydays" />
