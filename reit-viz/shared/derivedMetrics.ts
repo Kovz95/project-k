@@ -10,6 +10,7 @@ import { conceptMetricName, CONCEPT_BY_ID } from "./fundamentalConcepts";
 import { guidancePrintsFrom, midVsInitialPairs, actualVsInitialPairs, raisesYtdPairs } from "./guidanceWalk";
 import { isSeasonalMetric } from "./seasonalRank";
 import { isRegimeMetric } from "./macroRegimes";
+import { GROWTH_ADJ_METRICS, GROWTH_ADJ_NAMES, growthAdjSources, growthAdjPairs } from "./growthAdjusted";
 
 /** Realized (historical) volatility: annualized stdev of daily log returns of
  *  `close` over a trailing window of N trading days, in PERCENT (25 = 25%). */
@@ -57,7 +58,7 @@ export function isHVMetric(metric: string): boolean {
 /** True when `metric` is resolved by derivedPairs() rather than stored. */
 export function isDerivedSeriesMetric(metric: string): boolean {
   return metric in HV_WINDOWS || metric in METRIC_ALIASES || metric in RATIO_METRICS || metric in YOY_METRICS
-    || isTransformName(metric) || parseScopedReportedName(metric) !== null;
+    || metric in GROWTH_ADJ_METRICS || isTransformName(metric) || parseScopedReportedName(metric) !== null;
 }
 
 // ── Freshness (docs/series-availability-plan.md) ──
@@ -129,6 +130,8 @@ export function derivedSeriesSources(metric: string, conceptRow?: (ticker: strin
   const r = RATIO_METRICS[metric];
   if (r) return [r.num, r.den];
   if (metric in YOY_METRICS) return [YOY_METRICS[metric]];
+  const ga = GROWTH_ADJ_METRICS[metric];
+  if (ga) return growthAdjSources(ga);
   const t = parseTransformName(metric);
   if (t) return [t.base, companionSeriesName(t.cadence)];
   return null;
@@ -312,6 +315,7 @@ export function reportedLegVirtualName(leg: ReportedLeg): string | null {
 export const DERIVED_SERIES_NAMES = [
   ...Object.keys(HV_WINDOWS), ...Object.keys(METRIC_ALIASES),
   ...Object.keys(RATIO_METRICS), ...Object.keys(YOY_METRICS),
+  ...GROWTH_ADJ_NAMES,
 ];
 
 function ratioPairs(num: [number, number][], den: [number, number][], minus1: boolean, invert = false): [number, number][] {
@@ -432,5 +436,7 @@ export function derivedPairs(
     const r = yoyPairs(s);
     return r.length ? r : undefined;
   }
+  const ga = GROWTH_ADJ_METRICS[metric];
+  if (ga) return growthAdjPairs(ga, get);
   return undefined;
 }

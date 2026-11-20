@@ -334,6 +334,8 @@ monotonically D → W/D → M/D).
 | F3 #3 Correlation matrix D/W/M | c470e500 | done |
 | F3 #4 Universal catalog day windows on W/M | d5bbe3e0 | done (keyTechnicals S/R & pattern walk-forward still need ~250 bars; seasonal edge stays daily) |
 
+| Part B V1 growth-adjusted metrics: "PEG (P/FFO, NTM)", "PEG (P/AFFO, NTM)", "FFO yield + growth (NTM)", "AFFO yield + growth (NTM)" (shared/growthAdjusted) | see git log | done · test-growth-adjusted.ts; checked on prod data (O PEG 3.6 / 11.3%, PLD 3.7, VICI 9.1, EQIX FY0-basis guard) |
+
 Left from F1: monthly "Hit" relabel on Performance › Monthly; holiday-week completeness (needs an exchange calendar; current rule is late-never-early); HRP vols in the matrix stay daily.
 
 ### Decisions (owner, 2026-11-20: "go with your recommendations")
