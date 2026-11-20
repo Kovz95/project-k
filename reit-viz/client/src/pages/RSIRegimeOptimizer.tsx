@@ -109,6 +109,7 @@ import {
   type RsiCategoryResult,
   type RsiSweepPayload,
   type RsiSweepResult,
+  rsiWarmup,
 } from "@/lib/rsiRegimeSweep";
 import { createSweepPool } from "@/lib/sweepPool";
 import { isMetricInput, loadSignalSeries, inputMetricOf, signalNote, metricHandoffSeries } from "@/lib/signalSeries";
@@ -753,7 +754,8 @@ export default function RSIRegimeOptimizer() {
         evalSignalMode === "exit_oversold" ||
         evalSignalMode === "enter_overbought" ||
         evalSignalMode === "exit_overbought";
-      const startIdx = evalRsiPeriod + 126;
+      const evalCoarse = evalFreq === "weekly" || evalFreq === "monthly" ? evalFreq : null;
+      const startIdx = rsiWarmup(evalRsiPeriod, evalFreq, evalCoarse ?? "daily");
 
       if (isTransition) {
         for (let d = startIdx + 1; d < prices.length; d++) {
@@ -792,7 +794,8 @@ export default function RSIRegimeOptimizer() {
         targetReturn,
         minHold,
         undefined,
-        "3M"
+        "3M",
+        evalCoarse // horizons stay calendar time on weekly / monthly bars
       );
       if (evalToken !== runTokenRef.current) return; // input series switched: drop the stale result
       setEvalResult(evalRes);

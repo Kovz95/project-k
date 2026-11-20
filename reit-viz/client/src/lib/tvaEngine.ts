@@ -89,8 +89,15 @@ export async function loadTvaWork(
     if (!data || data.closes.length < MIN_HISTORY_DAILY) {
       return { skip: "insufficient basket history" };
     }
-    workPrices = data.closes; workVolumes = data.volumes; dailyPrices = data.closes;
-    rawVolumes2 = data.volumes; workDates = data.priceDates; workGlobalIndices = [];
+    dailyPrices = data.closes; rawVolumes2 = data.volumes; workGlobalIndices = [];
+    if (freq === "weekly" || freq === "monthly") {
+      // A combined basket honours the frequency too (it used to run daily whatever the picker said).
+      weeklyResampled = (weeklyDownsample as any)({ dates: data.priceDates, closes: data.closes, adjCloses: data.closes, highs: data.highs, lows: data.lows, volumes: data.volumes }, freq);
+      if (weeklyResampled.adjCloses.length < (freq === "monthly" ? 24 : MIN_HISTORY_WEEKLY)) return { skip: "insufficient weekly history" };
+      workPrices = weeklyResampled.adjCloses; workVolumes = weeklyResampled.volumes; workDates = weeklyResampled.dates;
+    } else {
+      workPrices = data.closes; workVolumes = data.volumes; workDates = data.priceDates;
+    }
   } else {
     const raw = withPriceVariant(await (fetchTickerOHLCV as any)(entry.ticker), inputVariant);
     if (!raw) {

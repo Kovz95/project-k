@@ -73,6 +73,17 @@ export function buildConfigLabel(cfg: RocConfig): string {
   }
 }
 
+/** First bar a config may signal on: the ROC lookback (`p`, in signal-timeframe bars) plus a
+ *  half-year warm-up, in the bars the signals are detected on. W/D + M/D detect on DAILY bars
+ *  (coarse ROC expanded), weekly / monthly on coarse bars. Shared by the main sweep, the
+ *  grid kernel and Evaluate so all three start at the same bar. */
+export function rocWarmup(p: number, frequency: string, effectiveFreq: string): number {
+  if (frequency.endsWith("_on_daily")) return Math.max(p * (frequency === "monthly_on_daily" ? 21 : 5), 21) + 126;
+  if (effectiveFreq === "monthly") return p + Math.ceil(126 / 21);
+  if (effectiveFreq === "weekly" || frequency === "weekly") return p + Math.ceil(126 / 5);
+  return p + 126;
+}
+
 export function mapWeeklyToDaily(
   period: number,
   weeklyValues: number[],
@@ -458,12 +469,14 @@ export async function runRocGridSweep(
     const bullCats = gHandler.filter((c: string) => BULL_CATEGORIES.includes(c));
     const bearCats = gHandler.filter((c: string) => BEAR_CATEGORIES.includes(c));
     const allCats = [...bullCats, ...bearCats];
-    const startIdx =
+    // Same warm-up as the main sweep (126 days used to be applied as 126 weekly / monthly bars).
+    const startIdx = rocWarmup(
       gcfg.signalType === "fast_slow_cross"
-        ? Math.max(gcfg.period, gcfg.slowPeriod ?? gcfg.period) + 126
+        ? Math.max(gcfg.period, gcfg.slowPeriod ?? gcfg.period)
         : gcfg.signalType === "slope_curvature"
-        ? gcfg.period + (gcfg.slopeLookback ?? 5) + 126
-        : gcfg.period + 126;
+        ? gcfg.period + (gcfg.slopeLookback ?? 5)
+        : gcfg.period,
+      frequency, effectiveFreq);
 
     const tick = async () => {
       if (b % 30 === 0) {

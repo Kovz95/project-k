@@ -143,6 +143,9 @@ export async function evalMomScreenTicker(t: string, globalDates: string[], cfg:
     wodAgg = (weeklyDownsample as any).aggregate(closes, priceDates, evalActualFreq === "monthly_on_daily" ? "monthly" : undefined);
   }
   const onDailyDiv = evalActualFreq === "monthly_on_daily" ? 21 : 5;
+  // Lookbacks are trading days; on weekly / monthly bars they become bars (as the grid does).
+  const coarseDiv = freqKey === "weekly" ? 5 : freqKey === "monthly" ? 21 : 1;
+  const toBars = (days: number) => (coarseDiv === 1 ? days : Math.max(1, Math.round(days / coarseDiv)));
   const momFor = (lookback: number): (number | null)[] => {
     if (wodAgg) {
       const weeklyMom = computeMomentumReturn(wodAgg.prices, Math.max(1, Math.round(lookback / onDailyDiv)));
@@ -152,7 +155,7 @@ export async function evalMomScreenTicker(t: string, globalDates: string[], cfg:
         closes.length
       ) as number[]).map((v) => (Number.isNaN(v) ? null : v));
     }
-    return computeMomentumReturn(closes, lookback);
+    return computeMomentumReturn(closes, toBars(lookback));
   };
   const crossUp = (cfg.cross ?? (cfg.side === "long" ? "up" : "down")) === "up";
   const signalIndices: number[] = [];
@@ -171,16 +174,16 @@ export async function evalMomScreenTicker(t: string, globalDates: string[], cfg:
   };
   if (cfg.signalMode === "momentum") {
     const mom = momFor(cfg.lookback);
-    pushCrossings(mom, cfg.lookback, (i) => mom[i]);
+    pushCrossings(mom, toBars(cfg.lookback), (i) => mom[i]);
   } else if (cfg.signalMode === "revision") {
     if (!hasRevisions) return null;
-    const rev = computeRevisionMomentum(revValues, cfg.revLookback);
-    pushCrossings(rev, cfg.revLookback, (i) => rev[i]);
+    const rev = computeRevisionMomentum(revValues, toBars(cfg.revLookback));
+    pushCrossings(rev, toBars(cfg.revLookback), (i) => rev[i]);
   } else {
     const mom = momFor(cfg.lookback);
-    const window = freqKey === "monthly" || evalActualFreq === "monthly_on_daily" ? 12
-      : freqKey === "weekly" || evalActualFreq === "weekly_on_daily" ? 52 : 252;
-    pushCrossings(mom, cfg.lookback + window, (i) => computePercentileRank(mom, i, window));
+    // One year in the series' own bars (W/D + M/D are projected onto daily bars).
+    const window = freqKey === "monthly" ? 12 : freqKey === "weekly" ? 52 : 252;
+    pushCrossings(mom, toBars(cfg.lookback) + window, (i) => computePercentileRank(mom, i, window));
   }
   signalIndices.sort((a, b) => a - b);
   // `prices` feeds the screen's outcome stats: price on a metric run.

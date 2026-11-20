@@ -156,8 +156,10 @@ function momHandoffIndicators(signalMode: string, lookbackDays: number, frequenc
   const freq = momHandoffFreq(frequency);
   // W/D + M/D compute weekly/monthly momentum projected onto daily bars — the
   // page divides the daily lookback the same way (see momFor).
-  const period = frequency === "weekly_on_daily" ? Math.max(1, Math.round(lookbackDays / 5))
-    : frequency === "monthly_on_daily" ? Math.max(1, Math.round(lookbackDays / 21))
+  // The ROC runs on the hand-off's weekly / monthly bars (W/D, M/D and plain W, M alike),
+  // so the daily lookback becomes bars the same way the page divides it.
+  const period = frequency.startsWith("weekly") ? Math.max(1, Math.round(lookbackDays / 5))
+    : frequency.startsWith("monthly") ? Math.max(1, Math.round(lookbackDays / 21))
     : lookbackDays;
   const ind: HandoffIndicator = { kind: "builtin", key: "roc", params: { period } };
   return [freq ? { ...ind, freq } : ind];
@@ -508,6 +510,10 @@ export default function MomentumOptimizer() {
         wodAgg = (weeklyDownsample as any).aggregate(closes, priceDates, evalActualFreq === "monthly_on_daily" ? "monthly" : undefined);
       }
       const evalOnDailyDiv = evalActualFreq === "monthly_on_daily" ? 21 : 5;
+      // Lookbacks are entered in trading days; on weekly / monthly bars they become bars
+      // (63d = 13 weeks / 3 months), exactly as the grid divides them (momentumSweep).
+      const coarseDiv = evalFreqKey === "weekly" ? 5 : evalFreqKey === "monthly" ? 21 : 1;
+      const toBars = (days: number) => (coarseDiv === 1 ? days : Math.max(1, Math.round(days / coarseDiv)));
       const momFor = (lookback: number): (number | null)[] => {
         if (wodAgg) {
           const weeklyMom = computeMomentumReturn(wodAgg.prices, Math.max(1, Math.round(lookback / evalOnDailyDiv)));
@@ -517,7 +523,7 @@ export default function MomentumOptimizer() {
             closes.length
           ) as number[]).map((v) => (Number.isNaN(v) ? null : v));
         }
-        return computeMomentumReturn(closes, lookback);
+        return computeMomentumReturn(closes, toBars(lookback));
       };
 
       const side = evalSide === "long" ? "buy" : "sell";
@@ -526,7 +532,7 @@ export default function MomentumOptimizer() {
       if (signalMode === "momentum") {
         const mom = momFor(momentumLookback);
         let prevAbove: boolean | null = null;
-        for (let i = momentumLookback; i < closes.length; i++) {
+        for (let i = toBars(momentumLookback); i < closes.length; i++) {
           const val = mom[i];
           if (val === null) { prevAbove = null; continue; }
           const above = val >= evalThreshold;
@@ -538,9 +544,9 @@ export default function MomentumOptimizer() {
         }
       } else if (signalMode === "revision") {
         if (!hasRevisions) { setEvalRunning(false); return; }
-        const rev = computeRevisionMomentum(revValues, evalRevLookback);
+        const rev = computeRevisionMomentum(revValues, toBars(evalRevLookback));
         let prevAbove: boolean | null = null;
-        for (let i = evalRevLookback; i < rev.length; i++) {
+        for (let i = toBars(evalRevLookback); i < rev.length; i++) {
           const val = rev[i];
           if (val === null) { prevAbove = null; continue; }
           const above = val >= evalThreshold;
@@ -552,11 +558,9 @@ export default function MomentumOptimizer() {
         }
       } else {
         const mom = momFor(momentumLookback);
-        const window =
-          evalFreqKey === "monthly" || evalActualFreq === "monthly_on_daily" ? 12
-          : evalFreqKey === "weekly" || evalActualFreq === "weekly_on_daily" ? 52
-          : 252;
-        const warmup = momentumLookback + window;
+        // One year in the series' own bars (W/D + M/D are projected onto daily bars).
+        const window = evalFreqKey === "monthly" ? 12 : evalFreqKey === "weekly" ? 52 : 252;
+        const warmup = toBars(momentumLookback) + window;
         let prevAbove: boolean | null = null;
         for (let i = warmup; i < closes.length; i++) {
           const pctile = computePercentileRank(mom, i, window);
@@ -574,7 +578,9 @@ export default function MomentumOptimizer() {
       if (token !== runTokenRef.current) return; // input switched mid-evaluate
       // Outcomes (and the Hit Conditions price features) on PRICE; the signal ran on `closes`.
       const outClose = priceCloses ?? closes;
-      const evalRes = (evaluateSignals as any)(outClose, priceDates, signalIndices, evalSide, targetReturn, minHold, null, "3M");
+      // Horizons stay calendar time on weekly / monthly bars (1M = 4 weeks / 1 month).
+      const evalRes = (evaluateSignals as any)(outClose, priceDates, signalIndices, evalSide, targetReturn, minHold, null, "3M",
+        evalFreqKey === "weekly" || evalFreqKey === "monthly" ? evalFreqKey : null);
       setEvalResult(evalRes);
       setEvalRanKey(startKey);
       setEvalPriceContext({
@@ -670,7 +676,8 @@ export default function MomentumOptimizer() {
             if (r) {
               const lastBar = r.dates[r.dates.length - 1] ?? "";
               if (r.signalIndices.length > 0) {
-                const bt = (evaluateSignals as any)(r.prices, r.dates, r.signalIndices, cfg.side, targetReturn, minHold, null, "3M");
+                const bt = (evaluateSignals as any)(r.prices, r.dates, r.signalIndices, cfg.side, targetReturn, minHold, null, "3M",
+                  freqKey === "weekly" || freqKey === "monthly" ? freqKey : null);
                 const lastIdx = r.signalIndices[r.signalIndices.length - 1];
                 const h3 = bt.rows.find((x: any) => x.horizon === "3M");
                 rows.push({ ticker: t, count: bt.signalCount, lastDate: r.dates[lastIdx] ?? null, barsSince: r.dates.length - 1 - lastIdx, lastBar, hit: h3?.hitRate ?? null, avg: h3?.avgReturn ?? null, signals: bt.signals.slice(-100).map((s: any) => ({ date: s.date })) });

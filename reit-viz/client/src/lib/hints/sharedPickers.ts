@@ -345,12 +345,12 @@ export const SHARED_PICKER_EXPLAINERS: ExplainerCatalog = {
     intro: "What one bar is for the engine. D / W / M change the bars themselves; W/D and M/D keep daily bars and only compute the indicator on the coarser series.",
     rows: [
       { label: "D", does: "Daily bars; everything counted in trading days.", reads: "Most bars, finest timing." },
-      { label: "W", does: "Weekly bars (last close of each week); lookbacks and horizons in weeks.", reads: "1M horizon = 21 weekly bars." },
-      { label: "M", does: "Calendar-month bars; lookbacks and horizons in months.", reads: "Few bars: small samples." },
+      { label: "W", does: "Weekly bars (last close of each week); indicator lookbacks in weeks.", reads: "Horizons stay calendar time: 1M = 4 weekly bars, 1Y ≈ 50." },
+      { label: "M", does: "Calendar-month bars; indicator lookbacks in months.", reads: "Horizons stay calendar time: 1M = 1 bar; 1W / 2W are blank. Few bars: small samples." },
       { label: "W/D", does: "Indicator on weekly bars, projected onto every daily bar; signals at daily resolution.", reads: "Horizons stay in trading days." },
       { label: "M/D", does: "Indicator on monthly bars, projected onto every daily bar; signals at daily resolution.", reads: "Horizons stay in trading days." },
     ],
-    finding: "Only the frequencies a page's engine supports in its current mode are offered; a saved choice outside that set falls back to D so a run never differs from what the picker shows.",
+    finding: "Only the frequencies a page's engine supports in its current mode are offered; a saved choice outside that set falls back to D (a saved W/D or M/D falls back to W or M) so a run never differs from what the picker shows.",
   },
 };
 

@@ -3,6 +3,7 @@
 // (lib/universalSweep, the nightly alert worker) can use it without pulling in
 // a React component module.
 import { HORIZONS, aggregateSignalProfiles, buildSignalProfile } from "@/lib/signalUtils";
+import { horizonBars, type BarMode } from "@shared/barMode";
 
 export interface SignalProfile {
   signalIdx?: number;
@@ -52,7 +53,9 @@ export function buildBacktestResult(
   targetPct = 0.05,
   cooldown = 0,
   benchmarkPrices?: number[],
-  primaryHorizon = "1M"
+  primaryHorizon = "1M",
+  /** Bar size of `prices` (absent = daily): horizons stay calendar time (signalUtils). */
+  bar?: BarMode | null
 ): BacktestResult {
   const side: "buy" | "sell" = direction === "long" ? "buy" : "sell";
   const profiles: SignalProfile[] = [];
@@ -69,7 +72,8 @@ export function buildBacktestResult(
       side,
       null,
       cooldown,
-      benchmarkPrices
+      benchmarkPrices,
+      bar
     );
     profiles.push(profile);
     signalDates.push(dates[idx] ?? "");
@@ -79,7 +83,8 @@ export function buildBacktestResult(
 
   const agg = aggregateSignalProfiles(profiles, side);
 
-  const rows: HorizonRow[] = (HORIZONS as { label: string }[]).map(({ label }) => {
+  // A horizon shorter than half a bar (1W / 2W on monthly bars) has no row at all.
+  const rows: HorizonRow[] = HORIZONS.filter(({ days }) => horizonBars(days, bar === "weekly" || bar === "monthly" ? bar : "daily") > 0).map(({ label }) => {
     const count = profiles.filter((p) => p.returns[label] !== null).length;
     const avgReturn = agg.avgReturn[label];
     const stdReturn = agg.stdReturn[label];

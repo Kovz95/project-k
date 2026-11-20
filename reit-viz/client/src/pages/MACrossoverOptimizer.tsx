@@ -435,7 +435,9 @@ export default function MACrossoverOptimizer() {
   const [basketMode, setBasketMode] = usePersistedState<string>("macross-basket-mode", "stocks");
   const { baskets } = useBaskets();
   const [running, setRunning] = useState(false);
-  const { frequency, setFrequency, frequencyUI } = useFrequency("ma", "daily", running);
+  // Pair modes run on daily bars; a hidden leftover W used to put weekly signals on a daily axis.
+  const { frequency, setFrequency, frequencyUI } = useFrequency("ma", "daily", running,
+    mode === "pair" || mode === "pairCombo" ? ["daily"] : undefined);
   const timeframeMode = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const { results, setResults, persistResults, persistedSnapshot } = useRunResultsState<any>("ma:results", (r) => slimOptimizerRows(r as any[], { maxConfigs: 24 }) as any[]);
@@ -1024,7 +1026,8 @@ export default function MACrossoverOptimizer() {
         targetReturn,
         minHold,
         benchmark ?? undefined,
-        "3M"
+        "3M",
+        frequency === "weekly" || frequency === "monthly" ? frequency : null // horizons stay calendar time on weekly / monthly bars
       );
       setEvalResult(result);
       setEvalRanKey(startKey);
@@ -1176,9 +1179,14 @@ export default function MACrossoverOptimizer() {
         }
         const dailyCloses = closes.slice();
         let weekly: any = null;
-        if (timeframeMode === "weekly" && mode !== "pair") {
-          weekly = weeklyDownsample({ dates: priceDates, highs, lows, closes, adjCloses: closes }, "weekly");
-          if (weekly.closes.length < 52) {
+        // Weekly AND monthly (Find Best Combo used to honour W only). W/D and M/D search on
+        // weekly / monthly bars too: every hit is scored at its period-end daily close (mapHit),
+        // which is what the projected modes measure.
+        const fbCoarse = timeframeMode === "weekly" || frequency === "weekly_on_daily" ? "weekly"
+          : timeframeMode === "monthly" || frequency === "monthly_on_daily" ? "monthly" : null;
+        if (fbCoarse && mode !== "pair" && mode !== "pairCombo") {
+          weekly = weeklyDownsample({ dates: priceDates, highs, lows, closes, adjCloses: closes }, fbCoarse);
+          if (weekly.closes.length < (fbCoarse === "monthly" ? 24 : 52)) {
             return;
           }
           closes = weekly.closes;

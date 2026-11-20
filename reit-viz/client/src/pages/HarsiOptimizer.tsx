@@ -627,8 +627,10 @@ export default function HarsiOptimizer() {
   const [minHold, setMinHold] = useState(1);
   const [running, setRunning] = useState(false);
   const { frequency, setFrequency, frequencyUI } = useFrequency("harsi", "daily", running,
-    // Pair modes run on daily bars (the engine forces it) — offer only what runs.
-    runMode === "pair" || runMode === "pairCombo" ? ["daily", "weekly", "monthly"] : undefined);
+    // Offer only what runs: pairs and a combined basket load daily bars with no resampling (the
+    // worker ignores the frequency there), so they are daily-only; W/D and M/D ran on plain
+    // weekly / monthly bars (= W, M), so they are not offered (frequency plan B10, B11).
+    runMode === "pair" || runMode === "pairCombo" || (runMode === "basket" && basketMode === "combined") ? ["daily"] : ["daily", "weekly", "monthly"]);
   const resampleMode = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const [workerProgress, setWorkerProgress] = useState<{
@@ -1263,7 +1265,8 @@ export default function HarsiOptimizer() {
         targetReturn,
         minHold,
         null,
-        "3M"
+        "3M",
+        resampleMode === "weekly" || resampleMode === "monthly" ? resampleMode : null // horizons stay calendar time on weekly / monthly bars
       );
       if (evalToken !== runTokenRef.current) return; // Input Series switched: drop the stale result
       setEvalResult(evalRes);

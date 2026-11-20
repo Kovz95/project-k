@@ -33,6 +33,7 @@ import {
   buildConfigLabel,
   buildShortLabel,
   mapWeeklyToDaily,
+  rocWarmup,
   runRocSweep,
   runRocGridSweep,
   BULL_CATEGORIES,
@@ -1020,6 +1021,12 @@ export default function ROCOptimizer() {
 
       let workingCloses: number[], workingDates: string[];
       let workPx: number[] | null = px;
+      // W/D + M/D: the ROC runs on weekly / monthly closes and is expanded onto daily bars,
+      // as the grid does (Evaluate used to run plain daily ROC for both).
+      let evalWeekly: { prices: number[]; weekIndex: number[] } | null = null;
+      if (effectiveFreq === "daily" && (frequency as string).endsWith("_on_daily")) {
+        evalWeekly = downsampleWeeklyLocal(closes, priceDates, frequency === "monthly_on_daily" ? "monthly" : undefined);
+      }
       if (effectiveFreq === "weekly" || effectiveFreq === "monthly") {
         workingCloses = downsampled.closes;
         workingDates = downsampled.dates;
@@ -1036,13 +1043,18 @@ export default function ROCOptimizer() {
         opts.threshold = threshold;
       if (signalType === "fast_slow_cross") opts.slowPeriod = slowPeriod;
       if (signalType === "slope_curvature") opts.slopeLookback = slopeLookback;
+      if (evalWeekly) {
+        opts.precomputedROC = mapWeeklyToDaily(period, evalWeekly.prices, evalWeekly.weekIndex, workingCloses.length);
+        if (signalType === "fast_slow_cross") opts.precomputedSlowROC = mapWeeklyToDaily(slowPeriod, evalWeekly.prices, evalWeekly.weekIndex, workingCloses.length);
+      }
 
-      const startIdx =
-        (signalType === "fast_slow_cross"
+      const startIdx = rocWarmup(
+        signalType === "fast_slow_cross"
           ? Math.max(period, slowPeriod)
           : signalType === "slope_curvature"
           ? period + slopeLookback
-          : period) + 126;
+          : period,
+        frequency as string, effectiveFreq);
 
       const detected = detectSignals(workingCloses, handler, opts, startIdx);
       const direction = evalSide === "long" ? "buy" : "sell";
@@ -1056,7 +1068,9 @@ export default function ROCOptimizer() {
 
       if (runToken !== inputRunRef.current) return; // metric switched mid-evaluate: stale
       // Signal on the metric, outcomes on price (M5); price runs: workingCloses as before.
-      const evalResultData = buildBacktestResult(workPx ?? workingCloses, workingDates, signalIndices, evalSide, targetReturn, minHold, undefined, "3M");
+      // Horizons stay calendar time on weekly / monthly bars (1M = 4 weeks / 1 month).
+      const evalResultData = buildBacktestResult(workPx ?? workingCloses, workingDates, signalIndices, evalSide, targetReturn, minHold, undefined, "3M",
+        effectiveFreq === "weekly" || effectiveFreq === "monthly" ? effectiveFreq : undefined);
       setEvalResult(evalResultData);
       setEvalRanKey(startKey);
       setEvalPriceContext({

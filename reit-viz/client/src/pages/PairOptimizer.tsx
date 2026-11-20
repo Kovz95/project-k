@@ -936,13 +936,18 @@ export default function PairOptimizer() {
                     const plotPair = (e: React.MouseEvent) => {
                       e.stopPropagation();
                       const metric = row.metric || selectedMetric;
-                      const freq = frequency.startsWith("weekly") ? "weekly" as const : frequency.startsWith("monthly") ? "monthly" as const : undefined;
+                      // The RUN's frequency (the picker may have moved since). W/D + M/D windows are daily
+                      // bars, so they convert to the weekly / monthly bars Charts computes on.
+                      const freq = resultsFreq.startsWith("weekly") ? "weekly" as const : resultsFreq.startsWith("monthly") ? "monthly" as const : undefined;
+                      const zWin = resultsFreq.endsWith("_on_daily")
+                        ? Math.max(2, Math.round(row.bestWindow / (resultsFreq === "monthly_on_daily" ? 21 : 5)))
+                        : row.bestWindow;
                       sendConfigToCharts({
                         ticker: pairKey,
                         series: { kind: "ratio", a: row.tickerA, b: row.tickerB, metric },
                         label: `Pair ${dispTicker(row.tickerA)}/${dispTicker(row.tickerB)} ${metric} z ${row.bestWindow}${barUnit === "days" ? "d" : " bars"} ±${Math.abs(sellThreshold)}σ${spreadMethod === "ratio" ? "" : " (optimized on A−B; Charts shows A/B)"}`,
                         source: "research:pairopt",
-                        indicators: [{ kind: "registry", id: "zscore", params: { window: row.bestWindow }, ...(freq ? { freq } : {}) }],
+                        indicators: [{ kind: "registry", id: "zscore", params: { window: zWin }, ...(freq ? { freq } : {}) }],
                       });
                     };
                     const isExpanded = expandedPair === pairKey;

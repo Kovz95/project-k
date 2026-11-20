@@ -14,7 +14,7 @@ export const HINT_PAGE: HintPageSpec = { name: "Optimizer shared text (no page)"
 
 // ── Forward-return vocabulary (lib/forwardReturns.ts) ───────────────────────
 export const HORIZONS_NOTE =
-  "Horizons are trading days after the signal bar: 1W = 5, 2W = 10, 1M = 21, 2M = 42, 3M = 63, 6M = 126. Signals too close to the end of the data have no value at the longer horizons and drop out of those columns.";
+  "Horizons are calendar time after the signal: 1W = 5 trading days, 2W = 10, 1M = 21, 2M = 42, 3M = 63, 6M = 126 — on weekly bars 1M = 4 bars, on monthly bars 1M = 1 bar (horizons shorter than half a bar are blank). Signals too close to the end of the data have no value at the longer horizons and drop out of those columns.";
 
 export const HIT_DEF =
   "Hit = the return path reached the target at ANY bar inside the horizon window (peak for longs, trough for shorts), not just at its end. Band mode counts a hit when the path entered the [min, max] band instead.";

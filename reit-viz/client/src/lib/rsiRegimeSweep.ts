@@ -66,6 +66,17 @@ export const RSI_CATEGORIES = {
 } as const;
 
 export const RSI_PERIODS = [7, 14, 21];
+
+/** First bar a config may signal on: the RSI period plus a half-year (126 trading days)
+ *  settle, counted in the bars the signals run on — weekly / monthly bars on W and M
+ *  (126 used to be applied as 126 weeks / months, discarding ~10 years on monthly), daily
+ *  bars on W/D + M/D (coarse RSI expanded onto daily). */
+export function rsiWarmup(period: number, freqForCalc: string, freqForResample: string): number {
+  if (freqForCalc.endsWith("_on_daily")) return period * (freqForCalc === "monthly_on_daily" ? 21 : 5) + 126;
+  if (freqForResample === "monthly") return period + Math.ceil(126 / 21);
+  if (freqForResample === "weekly") return period + Math.ceil(126 / 5);
+  return period + 126;
+}
 export const OS_LEVELS = [20, 25, 30, 35];
 export const OB_LEVELS = [65, 70, 75, 80];
 
@@ -171,7 +182,7 @@ export async function runRsiRegimeSweep(p: RsiSweepPayload): Promise<RsiSweepRes
             overbought: [],
           };
           let prevZone: string | null = null;
-          const startIdx = period + 126;
+          const startIdx = rsiWarmup(period, freqForCalc, freqForResample as string);
           for (let n = startIdx; n < workLen; n++) {
             if (rsiValues[n] === null) continue;
             const zone = classifyRSIZone(rsiValues[n]!, osLevel, obLevel);
@@ -244,7 +255,7 @@ export async function runRsiRegimeSweep(p: RsiSweepPayload): Promise<RsiSweepRes
             enter_overbought: [],
             exit_overbought: [],
           };
-          const startIdx = period + 126;
+          const startIdx = rsiWarmup(period, freqForCalc, freqForResample as string);
           for (let n = startIdx + 1; n < workLen; n++) {
             if (rsiValues[n] === null || rsiValues[n - 1] === null) continue;
             const cur = rsiValues[n]!;

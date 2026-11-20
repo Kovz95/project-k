@@ -13,7 +13,7 @@ import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { weeklyDownsample as resampleWeekly, weeklyDownsamplePrices, expandWeeklyToDaily } from "@/lib/weeklyDownsample";
 import { fetchWorkbookSeriesForTicker as fetchWorkbookSeriesForTickerFn } from "@/lib/fetchWorkbookSeriesForTicker";
 import { isMetricInput, loadSignalSeries } from "@/lib/signalSeries";
-import { RSI_CATEGORIES, computeRSI, classifyRSIZone, type RsiSweepPayload, type RsiSweepResult } from "@/lib/rsiRegimeSweep";
+import { RSI_CATEGORIES, computeRSI, classifyRSIZone, rsiWarmup, type RsiSweepPayload, type RsiSweepResult } from "@/lib/rsiRegimeSweep";
 
 // ── Research → Charts / Screen-this-config hand-offs (docs §8.2/§8.3) ──
 // "Screen" re-runs the sweep on the current Optimize scope in the config's
@@ -244,7 +244,7 @@ export async function runRsiRegimeItem(
             rsiValues = computeRSI(computePrices, screen.period);
             barDates = freqForResample === "daily" ? tickerDates : ((weekly as any).dates as string[]) ?? tickerDates;
           }
-          const sigs = detectRsiCategorySignals(rsiValues, screen.category, screen.os, screen.ob, screen.period + 126);
+          const sigs = detectRsiCategorySignals(rsiValues, screen.category, screen.os, screen.ob, rsiWarmup(screen.period, freqForCalc, freqForResample as string));
           firing = buildFiringInfo(sigs, barDates);
         }
 

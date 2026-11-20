@@ -194,7 +194,9 @@ export async function runMomentumSweep(p: MomentumSweepPayload): Promise<Momentu
 
       let prevCategory: string | null = null;
       const isWeeklyOnDaily = actualFreq.endsWith("_on_daily");
-      const onDailyBars = actualFreq === "monthly_on_daily" ? 12 : 52;
+      // W/D + M/D: the coarse momentum is expanded onto DAILY bars, so a one-year percentile
+      // window is 252 daily bars (not 52 / 12, which were weeks / months of a daily series).
+      const onDailyBars = 252;
       const pctileWindow = fKey === "monthly" ? 12 : isWeeklyOnDaily ? onDailyBars : fKey === "weekly" ? 52 : 252;
       const warmup = Math.max(
         horizonDays + (fKey === "monthly" ? 12 : isWeeklyOnDaily ? onDailyBars : fKey === "weekly" ? 52 : 252),
@@ -232,7 +234,9 @@ export async function runMomentumSweep(p: MomentumSweepPayload): Promise<Momentu
             const isBuy = ["momentum_buy", "reversal_buy", "oversold_quality"].includes(category);
             const dir = isBuy ? "buy" : "sell";
             const bandOpts = returnMode === "band" ? { minReturn: bandMin, maxReturn: bandMax } : null;
-            const entryIdx = fKey === "weekly" && !isWeeklyOnDaily
+            // Weekly AND monthly bars map back to the daily close the forward profile reads
+            // (monthly used to pass the monthly index straight into the daily prices).
+            const entryIdx = (fKey === "weekly" || fKey === "monthly") && !isWeeklyOnDaily
               ? (getDailyIndexFromWeekly as any)(i, resampledData)
               : i;
             if (entryIdx < 0) { prevCategory = category; continue; }
@@ -301,7 +305,8 @@ export async function runMomentumSweep(p: MomentumSweepPayload): Promise<Momentu
     } else {
       momNow = computeMomentumReturn(effectivePrices, hDaysEff);
     }
-    const pctileWindow2 = actualFreq === "monthly_on_daily" || fKey === "monthly" ? 12 : fKey === "weekly" || isWeeklyOnDailyNow ? 52 : 252;
+    // One year in the series' own bars: 12 monthly, 52 weekly, 252 daily (W/D + M/D are daily).
+    const pctileWindow2 = fKey === "monthly" && !isWeeklyOnDailyNow ? 12 : fKey === "weekly" && !isWeeklyOnDailyNow ? 52 : 252;
     const lastPctile = computePercentileRank(momNow, momNow.length - 1, pctileWindow2);
     const revNow = hasRevisions ? computeRevisionMomentum(revValues, bestConfig.config.revisionLookback) : null;
     const revIdx = isWeeklyOnDailyNow

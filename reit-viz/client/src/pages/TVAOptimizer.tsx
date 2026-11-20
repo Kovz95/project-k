@@ -37,7 +37,8 @@ import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
-import { useFrequency } from "@/lib/useFrequency";
+import { useFrequency, type Frequency } from "@/lib/useFrequency";
+const TVA_FREQS: Frequency[] = ["daily", "weekly", "monthly"];
 import { UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
 import DateInput from "@/components/DateInput";
 import { Hinted, HintExplainer } from "@/components/Hinted";
@@ -255,7 +256,9 @@ export default function TVAOptimizer() {
   const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
   const filteredTickers = pinnedUniverse;
 
-  const { frequency, frequencyUI, setFrequency } = useFrequency("tva", "daily", running);
+  // D / W / M only: the engine scores a weekly / monthly signal at its week- / month-end
+  // daily close either way, so W/D and M/D were duplicates of W and M (frequency plan B11).
+  const { frequency, frequencyUI, setFrequency } = useFrequency("tva", "daily", running, TVA_FREQS);
   const resampleMode = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
 
   useEffect(() => {
@@ -442,9 +445,23 @@ export default function TVAOptimizer() {
         globalIndices = dates.map((d: string) => idxMap.get(d) ?? -1);
       }
 
-      const signals = detectTvaSignals(prices, volumes, { length, smo, mult, threshold, signalType });
+      // Weekly / monthly: detect on coarse bars (summed volume), then score each signal at its
+      // week- / month-end DAILY close, the same way the grid does (tvaEngine.loadTvaWork).
+      // Pairs stay daily (the engine forces it).
+      let sigPrices = prices, sigVolumes = volumes;
+      let toDaily: number[] | null = null;
+      if ((resampleMode === "weekly" || resampleMode === "monthly") && runMode !== "pair") {
+        const ds = (weeklyDownsample as any)({ dates, closes: prices, adjCloses: prices, highs, lows, volumes }, resampleMode);
+        if (ds.adjCloses.length < (resampleMode === "monthly" ? 24 : MIN_HISTORY_WEEKLY)) {
+          setEvalNote(`Fewer than ${resampleMode === "monthly" ? 24 : MIN_HISTORY_WEEKLY} ${resampleMode} bars in the selected range.`);
+          setEvaluating(false); return;
+        }
+        sigPrices = ds.adjCloses; sigVolumes = ds.volumes; toDaily = ds.dailyIndexMap;
+      }
+      const signals = detectTvaSignals(sigPrices, sigVolumes, { length, smo, mult, threshold, signalType });
       const side = evalSide === "long" ? "long" : "short";
-      const signalIdx = evalSide === "long" ? signals.longIdx.slice() : signals.shortIdx.slice();
+      const coarseIdx = evalSide === "long" ? signals.longIdx.slice() : signals.shortIdx.slice();
+      const signalIdx = toDaily ? coarseIdx.map((i: number) => toDaily![i] ?? -1).filter((i: number) => i >= 0) : coarseIdx;
       signalIdx.sort((a: number, b: number) => a - b);
 
       const evalRes = (buildEvalResult as any)(prices, dates, signalIdx, side, targetReturn, minHold, null, "3M");
@@ -465,7 +482,7 @@ export default function TVAOptimizer() {
     } finally {
       setEvaluating(false);
     }
-  }, [inputSelection, evaluating, runMode, selectedTicker, pairTickerA, pairTickerB, filteredAllTickers, basketTickers, basketMode, baskets, dateRange, length, smo, mult, threshold, signalType, evalSide, targetReturn, minHold]);
+  }, [inputSelection, evaluating, runMode, selectedTicker, pairTickerA, pairTickerB, filteredAllTickers, basketTickers, basketMode, baskets, dateRange, length, smo, mult, threshold, signalType, evalSide, targetReturn, minHold, resampleMode]);
 
   // ── Run optimization ───────────────────────────────────────────────────────
 

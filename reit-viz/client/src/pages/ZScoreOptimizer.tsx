@@ -212,8 +212,13 @@ function zHandoffFreq(frequency: string): HandoffFreq | undefined {
   return undefined;
 }
 
-function zHandoffIndicators(transform: TransformKind, window: number, d: number | undefined, frequency: string): HandoffIndicator[] {
+function zHandoffIndicators(transform: TransformKind, windowIn: number, d: number | undefined, frequency: string): HandoffIndicator[] {
   const freq = zHandoffFreq(frequency);
+  // W/D + M/D windows are DAILY bars (the coarse series is expanded onto daily); Charts
+  // computes on weekly / monthly bars, so convert (a 60-day window = 12 weeks, not 60 weeks).
+  const window = frequency.endsWith("_on_daily")
+    ? Math.max(2, Math.round(windowIn / (frequency === "monthly_on_daily" ? 21 : 5)))
+    : windowIn;
   const id = Z_TRANSFORM_REGISTRY_ID[transform] ?? "zscore";
   const withFreq = (ind: HandoffIndicator): HandoffIndicator => (freq ? { ...ind, freq } : ind);
   if (id === "fracdiff") {
@@ -742,7 +747,8 @@ export default function ZScoreOptimizer() {
         prevZ = z;
       }
       const signalIndices = (direction === "buy" ? buyIdx : sellIdx).sort((a, b) => a - b);
-      const result = evaluateSignals(priceVals, dates, signalIndices, evalSide, targetReturn, evalHold, undefined, "3M");
+      const result = evaluateSignals(priceVals, dates, signalIndices, evalSide, targetReturn, evalHold, undefined, "3M",
+        effEvalFreq === "weekly" || effEvalFreq === "monthly" ? effEvalFreq : null); // horizons stay calendar time on weekly / monthly bars
       setEvalResult(result);
       setEvalRanKey(startKey);
       setEvalPriceContext({
@@ -828,7 +834,8 @@ export default function ZScoreOptimizer() {
             if (r) {
               const lastBar = r.dates[r.dates.length - 1] ?? "";
               if (r.signalIndices.length > 0) {
-                const bt = evaluateSignals(r.prices, r.dates, r.signalIndices, cfg.side, targetReturn, evalHold, undefined, "3M");
+                const bt = evaluateSignals(r.prices, r.dates, r.signalIndices, cfg.side, targetReturn, evalHold, undefined, "3M",
+                  freqKey === "weekly" || freqKey === "monthly" ? freqKey : null); // horizons stay calendar time on weekly / monthly bars
                 const lastIdx = r.signalIndices[r.signalIndices.length - 1];
                 const h3 = bt.rows.find((x: any) => x.horizon === "3M");
                 rows.push({ ticker: t, count: bt.signalCount, lastDate: r.dates[lastIdx] ?? null, barsSince: r.dates.length - 1 - lastIdx, lastBar, hit: h3?.hitRate ?? null, avg: h3?.avgReturn ?? null, signals: bt.signals.slice(-100).map((s: any) => ({ date: s.date })) });

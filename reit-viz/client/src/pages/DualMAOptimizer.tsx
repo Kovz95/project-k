@@ -317,7 +317,8 @@ export default function DualMAOptimizer() {
   const pairComboPicker = usePairComboPicker(filteredTickers.map(t => t.ticker), mode === "pairCombo", "dualma-pc");
   const { frequency, setFrequency, frequencyUI } = useFrequency("dualma", "daily", running,
     // Pair modes run on daily bars only (the engine forces it) — offer only what runs.
-    mode === "pair" || mode === "pairCombo" ? ["daily"] : undefined);
+    // W/D and M/D ran on plain weekly / monthly bars (= W, M), so only D/W/M are offered (B11).
+    mode === "pair" || mode === "pairCombo" ? ["daily"] : ["daily", "weekly", "monthly"]);
 
   useEffect(() => {
     getTickers().then(t => {

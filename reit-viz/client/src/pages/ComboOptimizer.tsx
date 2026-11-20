@@ -280,7 +280,9 @@ export default function ComboOptimizer() {
   const runTokenRef = useRef(0);
   const initRef = useRef(false);
 
-  const { frequency, setFrequency, frequencyUI } = useFrequency("combo", "daily", running);
+  // Pair modes run on daily bars (the grid forces it); a hidden leftover W used to reach Evaluate.
+  const { frequency, setFrequency, frequencyUI } = useFrequency("combo", "daily", running,
+    runMode === "pair" || runMode === "pairCombo" ? ["daily"] : undefined);
 
   // Column filters — results grid (judged on each ticker's best combo; expanded
   // combos are filtered too) + the Screen table. Only the filter objects persist.
@@ -830,7 +832,8 @@ export default function ComboOptimizer() {
       }
 
       // Metric runs: signals above came from the metric; the trades and the context are on price.
-      const evalResult = evaluateSignals(workTraded ?? workPrices, dates, filteredIndices, evalDirection === "long" ? "long" : "short", targetReturn, minHold, undefined, horizon);
+      const evalResult = evaluateSignals(workTraded ?? workPrices, dates, filteredIndices, evalDirection === "long" ? "long" : "short", targetReturn, minHold, undefined, horizon,
+        frequency === "weekly" || frequency === "monthly" ? frequency : null); // horizons stay calendar time on weekly / monthly bars
       setEvalResult(evalResult);
       setEvalRanKey(startKey);
       setEvalPriceCtx({
@@ -934,7 +937,8 @@ export default function ComboOptimizer() {
             if (r) {
               const lastBar = r.dates[r.dates.length - 1] ?? "";
               if (r.signalIndices.length > 0) {
-                const bt = evaluateSignals(r.prices, r.dates, r.signalIndices, cfg.direction, targetReturn, minHold, undefined, horizon);
+                const bt = evaluateSignals(r.prices, r.dates, r.signalIndices, cfg.direction, targetReturn, minHold, undefined, horizon,
+                  frequency === "weekly" || frequency === "monthly" ? frequency : null); // horizons stay calendar time on weekly / monthly bars
                 const lastIdx = r.signalIndices[r.signalIndices.length - 1];
                 const hz = bt.rows.find((x: any) => x.horizon === horizon);
                 rows.push({ ticker: t, count: bt.signalCount, lastDate: r.dates[lastIdx] ?? null, barsSince: r.dates.length - 1 - lastIdx, lastBar, hit: hz?.hitRate ?? null, avg: hz?.avgReturn ?? null, signals: bt.signals.slice(-100).map((s: any) => ({ date: s.date })) });

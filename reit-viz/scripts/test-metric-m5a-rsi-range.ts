@@ -33,13 +33,21 @@ const PRE = "bbc5bb91";
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const oldDir = join(tmpdir(), `m5a-rsi-range-${process.pid}`);
 mkdirSync(oldDir, { recursive: true });
-const oldFile = (rel: string) => {
-  const src = execSync(`git show ${PRE}:reit-viz/client/src/lib/${rel}`, { cwd: repo, encoding: "utf8", maxBuffer: 1 << 26 });
+const oldFile = (rel: string, patch: (src: string) => string = (s) => s) => {
+  const src = patch(execSync(`git show ${PRE}:reit-viz/client/src/lib/${rel}`, { cwd: repo, encoding: "utf8", maxBuffer: 1 << 26 }));
   const p = join(oldDir, rel);
   writeFileSync(p, src);
   return pathToFileURL(p).href;
 };
-const OLD_RSI = await import(oldFile("rsiRegimeSweep.ts"));
+// 2026-11-20 (docs/frequency-coverage-plan.md B8): the warm-up is 126 trading DAYS in the bars
+// the signals run on (rsiWarmup), not 126 weekly / monthly bars. Applied to the verbatim copy so
+// the comparison still pins everything else.
+const OLD_RSI = await import(oldFile("rsiRegimeSweep.ts", (s) => {
+  const out = s.replace(/const startIdx = period \+ 126;/g,
+    "const startIdx = (freqForCalc.endsWith(\"_on_daily\") ? period * (freqForCalc === \"monthly_on_daily\" ? 21 : 5) + 126 : freqForResample === \"monthly\" ? period + Math.ceil(126 / 21) : freqForResample === \"weekly\" ? period + Math.ceil(126 / 5) : period + 126);");
+  if (out === s) throw new Error("rsi warm-up patch did not apply");
+  return out;
+}));
 const OLD_ATL = await import(oldFile("autoTrendlineEngine.ts"));
 
 // ── synthetic data ──

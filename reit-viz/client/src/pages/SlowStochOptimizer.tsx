@@ -197,8 +197,10 @@ export default function SlowStochOptimizer() {
   const [minHold, setMinHold] = useState(1);
   const [running, setRunning] = useState(false);
   const { frequency, setFrequency, frequencyUI } = useFrequency("slowstoch", "daily", running,
-    // Pair modes run on daily bars (the engine forces it) — offer only what runs.
-    mode === "pair" || mode === "pairCombo" ? ["daily", "weekly", "monthly"] : undefined);
+    // Offer only what runs: pairs and a combined basket load daily bars with no resampling, so
+    // they are daily-only; W/D and M/D ran on plain weekly / monthly bars (= W, M), so they are
+    // not offered (docs/frequency-coverage-plan.md B10, B11).
+    mode === "pair" || mode === "pairCombo" || (mode === "basket" && basketMode === "combined") ? ["daily"] : ["daily", "weekly", "monthly"]);
   const freqKey = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
   const [progress, setProgress] = useState({ current: 0, total: 0 });
   const [runningConfig, setRunningConfig] = useState<{ ticker: string; done: number; total: number } | null>(null);
@@ -685,7 +687,8 @@ export default function SlowStochOptimizer() {
       signalIndices.sort((a, b) => a - b);
       // Outcomes on PRICE: on a metric run the metric only decides when a signal fires.
       const px = series.priceCloses;
-      const evalResult = evaluateSignals(px ?? closes, priceDates, signalIndices, evalSide, targetReturn, minHold, undefined, "3M");
+      const evalResult = evaluateSignals(px ?? closes, priceDates, signalIndices, evalSide, targetReturn, minHold, undefined, "3M",
+        freqKey === "weekly" || freqKey === "monthly" ? freqKey : null); // horizons stay calendar time on weekly / monthly bars
       if (evalToken !== runTokenRef.current) return; // Input Series switched: drop the stale result
       setEvalResult(evalResult);
       setEvalRanKey(startKey);

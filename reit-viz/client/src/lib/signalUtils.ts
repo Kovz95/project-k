@@ -2,6 +2,7 @@
 // and FactorBacktest.
 
 import { getMetricSeries } from "@/lib/dataService";
+import { horizonBars, type BarMode } from "@shared/barMode";
 import { fetchMacroSeries } from "@/lib/macroStatic";
 
 export interface Horizon {
@@ -141,7 +142,11 @@ export function buildSignalProfile(
   side?: string | null,
   stopPct?: number | null,
   cooldown?: number | null,
-  benchmarkPrices?: number[] | null
+  benchmarkPrices?: number[] | null,
+  /** Bar size of `prices` (absent = daily). Horizons are CALENDAR time (1M = a month): on
+   *  weekly bars 1M = 4 bars, on monthly bars 1M = 1 bar, and a horizon shorter than half a
+   *  bar (1W on monthly) is null. */
+  bar?: BarMode | null
 ): SignalProfile;
 export function buildSignalProfile(
   signalIndices: number[],
@@ -155,7 +160,8 @@ export function buildSignalProfile(
   arg3?: any,
   _arg4?: any,
   _arg5?: any,
-  arg6?: any
+  arg6?: any,
+  arg7?: any
 ): SignalProfile {
   // Legacy form: second arg is the closes array.
   if (Array.isArray(arg1)) {
@@ -184,6 +190,7 @@ export function buildSignalProfile(
   const targetPct = typeof arg2 === "number" ? arg2 : null;
   const side = arg3 === "sell" ? "sell" : "buy";
   const benchmarkPrices = Array.isArray(arg6) ? (arg6 as number[]) : null;
+  const bar: BarMode = arg7 === "weekly" || arg7 === "monthly" ? arg7 : "daily";
 
   const returns: Record<string, number | null> = {};
   const hitTarget: Record<string, boolean> = {};
@@ -192,8 +199,9 @@ export function buildSignalProfile(
   const benchEntry = benchmarkPrices?.[signalIdx];
 
   for (const { label, days } of HORIZONS) {
-    const exitIdx = signalIdx + days;
-    const exit = prices[exitIdx];
+    const steps = horizonBars(days, bar);
+    const exitIdx = signalIdx + steps;
+    const exit = steps > 0 ? prices[exitIdx] : NaN;
     if (!(entry > 0) || !(exit > 0)) {
       returns[label] = null;
       hitTarget[label] = false;

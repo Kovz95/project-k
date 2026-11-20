@@ -76,7 +76,7 @@ import { BasketPicker } from "@/components/BasketPicker";
 import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
-import { useFrequency } from "@/lib/useFrequency";
+import { useFrequency, isValidFrequency } from "@/lib/useFrequency";
 import { weeklyDownsample, weeklyDownsamplePrices, expandWeeklyToDaily } from "@/lib/weeklyDownsample";
 import { getDailyIndexFromWeekly } from "@/lib/getDailyIndexFromWeekly";
 import { Button } from "@/components/ui/button";
@@ -388,10 +388,13 @@ export default function Oscillators() {
     "osc-pc"
   );
 
+  // Pair modes run on daily bars: offer only daily there (a disabled-but-kept W used to apply
+  // to the grid but not Evaluate).
   const { frequency, setFrequency, frequencyUI } = useFrequency(
     "osc",
     "daily",
-    isRunning || mode === "pair" || mode === "pairCombo"
+    isRunning,
+    mode === "pair" || mode === "pairCombo" ? ["daily"] : undefined
   );
   const ht = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
 
@@ -1197,7 +1200,8 @@ export default function Oscillators() {
       signalIndices.sort((a, b) => a - b);
       // Outcomes on PRICE: the metric only decides when a signal fires.
       const outPrices = tradeCloses ?? closes;
-      const result = hr(outPrices, datesArr, signalIndices, evalSide, targetReturn, minHold, null, "3M");
+      const result = hr(outPrices, datesArr, signalIndices, evalSide, targetReturn, minHold, null, "3M",
+        evalHt === "weekly" || evalHt === "monthly" ? evalHt : null); // horizons stay calendar time on weekly / monthly bars
       if (evalToken !== runTokenRef.current) return; // Input Series switched: drop the stale result
       setEvalResult(result);
       setEvalRanKey(startKey);
@@ -1318,7 +1322,7 @@ export default function Oscillators() {
     if (typeof saved.bandMax === "number") setBandMax(saved.bandMax);
     if (typeof saved.minHold === "number") setMinHold(saved.minHold);
     if (saved.ewoDisplay === "raw" || saved.ewoDisplay === "pct") setEwoDisplay(saved.ewoDisplay);
-    if (saved.frequency === "daily" || saved.frequency === "weekly" || saved.frequency === "monthly" || saved.frequency === "weekly_on_daily") {
+    if (isValidFrequency(saved.frequency)) { // every mode incl. M/D (a saved M/D used to be dropped)
       setFrequency(saved.frequency);
     } else if (saved.timeframe === "weekly" && saved.frequency === undefined) {
       setFrequency("weekly");

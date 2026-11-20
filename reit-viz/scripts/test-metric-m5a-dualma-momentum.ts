@@ -594,7 +594,10 @@ namespace OLD_MOM {
 
         let prevCategory: string | null = null;
         const isWeeklyOnDaily = actualFreq.endsWith("_on_daily");
-        const onDailyBars = actualFreq === "monthly_on_daily" ? 12 : 52;
+        // 2026-11-20 (docs/frequency-coverage-plan.md B3): the W/D + M/D percentile window is a
+        // year of DAILY bars (the coarse momentum is expanded onto daily). Applied to this copy so
+        // the comparison still pins everything else.
+        const onDailyBars = 252;
         const pctileWindow = fKey === "monthly" ? 12 : isWeeklyOnDaily ? onDailyBars : fKey === "weekly" ? 52 : 252;
         const warmup = Math.max(
           horizonDays + (fKey === "monthly" ? 12 : isWeeklyOnDaily ? onDailyBars : fKey === "weekly" ? 52 : 252),
@@ -701,7 +704,7 @@ namespace OLD_MOM {
       } else {
         momNow = computeMomentumReturn(effectivePrices, hDaysEff);
       }
-      const pctileWindow2 = actualFreq === "monthly_on_daily" || fKey === "monthly" ? 12 : fKey === "weekly" || isWeeklyOnDailyNow ? 52 : 252;
+      const pctileWindow2 = fKey === "monthly" && !isWeeklyOnDailyNow ? 12 : fKey === "weekly" && !isWeeklyOnDailyNow ? 52 : 252; // B3, as above
       const lastPctile = computePercentileRank(momNow, momNow.length - 1, pctileWindow2);
       const revNow = hasRevisions ? computeRevisionMomentum(revValues, bestConfig.config.revisionLookback) : null;
       const revIdx = isWeeklyOnDailyNow

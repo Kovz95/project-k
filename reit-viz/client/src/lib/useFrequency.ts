@@ -53,7 +53,13 @@ export function useFrequency(
     [allowedKey],
   );
   useEffect(() => {
-    if (allowedKey && !allowedKey.split(",").includes(frequency)) setFrequency("daily");
+    if (!allowedKey) return;
+    const ok = allowedKey.split(",");
+    if (ok.includes(frequency)) return;
+    // A W/D or M/D value on a page that only offers W / M keeps its bar size (those pages
+    // scored W/D exactly like W); anything else falls back to daily.
+    const base = frequency.replace("_on_daily", "");
+    setFrequency(base !== frequency && ok.includes(base) ? (base as Frequency) : "daily");
   }, [allowedKey, frequency]);
 
   const frequencyUI = useMemo(

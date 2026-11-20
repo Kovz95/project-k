@@ -177,7 +177,10 @@ const GOLDEN: Record<string, string> = {
   "roc-threshold_reversion-d": "051bb0983ad72c5c", "roc-threshold_reversion-w": "4917936f3146e3fc",
   "roc-fast_slow_cross-d": "3d19740f36d918bb", "roc-fast_slow_cross-w": "648b51cb77e0d7df",
   "roc-slope_curvature-d": "fc1169305e440feb", "roc-slope_curvature-w": "def20bdc5f0e74df",
-  "roc-grid-d": "914e06e49c407594", "roc-grid-w": "9380c04775c7c1b1",
+  // roc-grid-w re-pinned 2026-11-20 (docs/frequency-coverage-plan.md B7): the grid kernel's
+  // weekly warm-up is 126 DAYS (26 weekly bars) like the main sweep, not 126 weekly bars.
+  // Pre-fix hash: 9380c04775c7c1b1.
+  "roc-grid-d": "914e06e49c407594", "roc-grid-w": "23c5634ba7693673",
 };
 if (process.env.M5A_OLD_DIR) {
   const dir = process.env.M5A_OLD_DIR;

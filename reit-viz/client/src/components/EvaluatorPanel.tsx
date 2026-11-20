@@ -20,6 +20,7 @@ import { groupMetricsByCategory } from "@/lib/metricCategories";
 import MetricPicker from "@/components/MetricPicker";
 import { buildBacktestResult, type SignalProfile, type SignalDetailRow, type HorizonRow, type BacktestResult } from "@/lib/backtestResult";
 import { wilderRSI } from "@/lib/rsi";
+import { barsFor, BARS_PER_YEAR, type BarMode } from "@shared/barMode";
 import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
 import { ColHead } from "@/components/ColHead";
 import { getHint } from "@/lib/hints/types";
@@ -62,6 +63,9 @@ export interface PriceContext {
   /** For pair mode — use legA ticker for fundamentals */
   mode?: string;
   pairLegA?: string | null;
+  /** Bar size of `prices`; absent = inferred from the dates (an optimizer that evaluated on
+   *  weekly / monthly bars passes those bars here). */
+  bar?: BarMode | null;
 }
 
 export interface FeatureContext {
@@ -75,7 +79,26 @@ export interface FeatureContext {
   macro: Record<string, (number | null)[]>;
   /** company the fundamentals were read for (pair mode: leg A) */
   fundTicker?: string;
+  /** Bar size of `prices` (daily when absent). Features named in TIME ("1M return", "50d MA",
+   *  "1Y high") convert to these bars; features named in bars (RSI(14), ATR(14)) don't. */
+  bar?: BarMode | null;
 }
+
+/** Weekly / monthly when the typical gap between bars says so (the median of up to 60 gaps). */
+export function inferBarMode(dates: readonly string[]): BarMode {
+  const gaps: number[] = [];
+  for (let k = Math.max(1, dates.length - 60); k < dates.length; k++) {
+    const a = Date.parse(String(dates[k - 1]).slice(0, 10)), b = Date.parse(String(dates[k]).slice(0, 10));
+    if (Number.isFinite(a) && Number.isFinite(b) && b > a) gaps.push((b - a) / 86400000);
+  }
+  if (gaps.length < 3) return "daily";
+  gaps.sort((x, y) => x - y);
+  const med = gaps[gaps.length >> 1];
+  return med >= 20 ? "monthly" : med >= 5 ? "weekly" : "daily";
+}
+const barOf = (ctx: FeatureContext): BarMode => (ctx.bar === "weekly" || ctx.bar === "monthly" ? ctx.bar : "daily");
+/** A trading-day window in the context's bars (21 → 4 weekly / 1 monthly). */
+const bw = (ctx: FeatureContext, days: number): number => barsFor(days, barOf(ctx));
 
 // ── User-added features: parsed fundamentals of the evaluated company ──
 // One persisted list for every host page (ROC, MA Crossover, Oscillators…):
@@ -220,9 +243,9 @@ function rollingVolRaw(prices: number[], i: number, n: number): number | null {
   return Math.sqrt(variance);
 }
 
-function rollingVolAnnualized(prices: number[], i: number, n: number): number | null {
+function rollingVolAnnualized(prices: number[], i: number, n: number, perYear = 252): number | null {
   const v = rollingVolRaw(prices, i, n);
-  return v === null ? null : v * Math.sqrt(252);
+  return v === null ? null : v * Math.sqrt(perYear);
 }
 
 // Wilder RSI, the same series as the chart's RSI pane (this used to be a plain
@@ -470,7 +493,7 @@ const FEATURES: FeatureDef[] = [
     category: "price-action",
     format: "pct",
     decimals: 1,
-    compute: (ctx, i) => priceReturn(ctx.prices, i, 21),
+    compute: (ctx, i) => priceReturn(ctx.prices, i, bw(ctx, 21)),
   },
   {
     id: "ret_3m",
@@ -479,7 +502,7 @@ const FEATURES: FeatureDef[] = [
     category: "price-action",
     format: "pct",
     decimals: 1,
-    compute: (ctx, i) => priceReturn(ctx.prices, i, 63),
+    compute: (ctx, i) => priceReturn(ctx.prices, i, bw(ctx, 63)),
   },
   {
     id: "ret_6m",
@@ -488,7 +511,7 @@ const FEATURES: FeatureDef[] = [
     category: "price-action",
     format: "pct",
     decimals: 1,
-    compute: (ctx, i) => priceReturn(ctx.prices, i, 126),
+    compute: (ctx, i) => priceReturn(ctx.prices, i, bw(ctx, 126)),
   },
   {
     id: "ret_1y",
@@ -497,7 +520,7 @@ const FEATURES: FeatureDef[] = [
     category: "price-action",
     format: "pct",
     decimals: 1,
-    compute: (ctx, i) => priceReturn(ctx.prices, i, 252),
+    compute: (ctx, i) => priceReturn(ctx.prices, i, bw(ctx, 252)),
   },
   {
     id: "rv_21",
@@ -506,7 +529,7 @@ const FEATURES: FeatureDef[] = [
     category: "price-action",
     format: "pct",
     decimals: 1,
-    compute: (ctx, i) => rollingVolAnnualized(ctx.prices, i, 21),
+    compute: (ctx, i) => rollingVolAnnualized(ctx.prices, i, Math.max(2, bw(ctx, 21)), BARS_PER_YEAR[barOf(ctx)]),
   },
   {
     id: "rv_63",
@@ -515,7 +538,7 @@ const FEATURES: FeatureDef[] = [
     category: "price-action",
     format: "pct",
     decimals: 1,
-    compute: (ctx, i) => rollingVolAnnualized(ctx.prices, i, 63),
+    compute: (ctx, i) => rollingVolAnnualized(ctx.prices, i, Math.max(2, bw(ctx, 63)), BARS_PER_YEAR[barOf(ctx)]),
   },
   {
     id: "dist_50d",
@@ -524,7 +547,7 @@ const FEATURES: FeatureDef[] = [
     category: "price-action",
     format: "pct",
     decimals: 1,
-    compute: (ctx, i) => distFromSma(ctx.prices, i, 50),
+    compute: (ctx, i) => distFromSma(ctx.prices, i, bw(ctx, 50)),
   },
   {
     id: "dist_200d",
@@ -533,7 +556,7 @@ const FEATURES: FeatureDef[] = [
     category: "price-action",
     format: "pct",
     decimals: 1,
-    compute: (ctx, i) => distFromSma(ctx.prices, i, 200),
+    compute: (ctx, i) => distFromSma(ctx.prices, i, bw(ctx, 200)),
   },
   {
     id: "dd_252",
@@ -542,7 +565,7 @@ const FEATURES: FeatureDef[] = [
     category: "price-action",
     format: "pct",
     decimals: 1,
-    compute: (ctx, i) => drawdownFromHigh(ctx.prices, i, 252),
+    compute: (ctx, i) => drawdownFromHigh(ctx.prices, i, bw(ctx, 252)),
   },
   {
     id: "rsi_14",
@@ -698,7 +721,7 @@ const FEATURES: FeatureDef[] = [
     category: "valuation",
     format: "z",
     decimals: 2,
-    compute: (ctx, i) => rollingFundamentalZScore(ctx.fundamentals["EV/EBITDA FY2"], i, 252),
+    compute: (ctx, i) => rollingFundamentalZScore(ctx.fundamentals["EV/EBITDA FY2"], i, bw(ctx, 252)),
   },
   {
     id: "p_ffo_z_252",
@@ -707,7 +730,7 @@ const FEATURES: FeatureDef[] = [
     category: "valuation",
     format: "z",
     decimals: 2,
-    compute: (ctx, i) => rollingFundamentalZScore(ctx.fundamentals["P/FFO FY2"], i, 252),
+    compute: (ctx, i) => rollingFundamentalZScore(ctx.fundamentals["P/FFO FY2"], i, bw(ctx, 252)),
   },
   {
     id: "off_52w_high",
@@ -756,7 +779,7 @@ const FEATURES: FeatureDef[] = [
     category: "fundamentals",
     format: "num",
     decimals: metricDecimals("FFO FY2"),
-    compute: (ctx, i) => fundamentalChange(ctx.fundamentals["FFO FY2"], i, 63),
+    compute: (ctx, i) => fundamentalChange(ctx.fundamentals["FFO FY2"], i, bw(ctx, 63)),
   },
   {
     id: "short_interest",
@@ -813,7 +836,7 @@ const FEATURES: FeatureDef[] = [
     format: "bp",
     decimals: 0,
     compute: (ctx, i) => {
-      const chg = fundamentalChange(ctx.macro["DGS10"] as (number | null)[], i, 21);
+      const chg = fundamentalChange(ctx.macro["DGS10"] as (number | null)[], i, bw(ctx, 21));
       return chg === null ? null : chg * 100;
     },
   },
@@ -2709,6 +2732,7 @@ export function EvaluatorPanelLoader({
           fundamentals,
           macro,
           fundTicker,
+          bar: priceContext.bar ?? inferBarMode(priceContext.dates),
         });
       } catch (err: unknown) {
         if (!cancelled) {
