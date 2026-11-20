@@ -2,7 +2,9 @@
 // trigger × filters² sweep can run in a Web Worker
 // (workers/comboSweep.worker.ts) with the same function doubling as the
 // main-thread fallback. Pure compute: no React, no DOM, no fetching.
-import { summarizeSignals, computeForwardProfile, pickBestByRankMode } from "@/lib/forwardReturns";
+// Ported post-R4 on purpose (they change price output by design, not R4): 5eb47543 bestHitRate =
+// meanHitRate (was 0.4 × it) and 7a934c55 the comparator ranks by rankValueByMode (Rank by fix).
+import { summarizeSignals, computeForwardProfile, meanHitRate, rankValueByMode } from "@/lib/forwardReturns";
 import { computeROC as rocComputeROC } from "@/lib/rocSignalDetect";
 import { weeklyDownsamplePrices as weeklyDownsamplePricesFn, expandWeeklyToDaily as expandWeeklyToDailyFn } from "@/lib/weeklyDownsample";
 import { getDailyIndexFromWeekly as getDailyIndexFromWeeklyFn } from "@/lib/getDailyIndexFromWeekly";
@@ -20,8 +22,8 @@ export const compareSummaries = ((
   summaryA: any, scoreA: number, summaryB: any, scoreB: number,
   direction: any, weights: any,
 ) =>
-  (pickBestByRankMode as any)(summaryB, scoreB, direction, weights) -
-  (pickBestByRankMode as any)(summaryA, scoreA, direction, weights)) as any;
+  rankValueByMode(summaryB, scoreB, direction, weights) -
+  rankValueByMode(summaryA, scoreA, direction, weights)) as any;
 
 // ── Types ──
 
@@ -455,6 +457,6 @@ export async function runComboSweep(p: ComboSweepPayload): Promise<ComboSweepRes
     );
     qualified.sort((a, b) => compareSummaries(a.summary, 0, b.summary, 0, a.direction, scoreWeights));
     const topCombos = qualified.slice(0, topN);
-    const bestHitRate = topCombos.length > 0 ? (pickBestByRankMode as any)(topCombos[0].summary, 0, topCombos[0].direction, scoreWeights) : 0;
+    const bestHitRate = topCombos.length > 0 ? meanHitRate(topCombos[0].summary) ?? 0 : 0;
   return { topCombos, bestHitRate, totalTriggerCount };
 }
