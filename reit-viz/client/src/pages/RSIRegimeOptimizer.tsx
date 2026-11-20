@@ -52,6 +52,7 @@ import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
+import { HOURLY_MAX_NAMES } from "@/lib/hourlyRsiData";
 import { weeklyDownsample as resampleWeekly, weeklyDownsamplePrices, expandWeeklyToDaily } from "@/lib/weeklyDownsample";
 import { getDailyIndexFromWeekly as getDailyIndexFromWeeklyFn } from "@/lib/getDailyIndexFromWeekly";
 const getDailyIndexFromWeekly = getDailyIndexFromWeeklyFn as any;
@@ -311,8 +312,12 @@ export default function RSIRegimeOptimizer() {
   const pinPoolTickers = useMemo(() => pinPool.map((t: any) => t.ticker), [pinPool]);
   const universeTicks = pinnedUniverse;
   const { frequency, setFrequency, frequencyUI } = useFrequency("rsiregime", "daily", running,
-    // Pair modes run on daily bars only (the engine forces it) — offer only what runs.
-    runMode === "pair" || runMode === "pairCombo" ? ["daily"] : undefined);
+    // Pair modes run on daily bars only (the engine forces it) — offer only what runs. Single names
+    // also get the hourly pilot (H, D/H; docs/frequency-coverage-plan.md "Hourly").
+    runMode === "pair" || runMode === "pairCombo" ? ["daily"]
+      : runMode === "basket" ? ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"]
+      : ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily", "hourly", "daily_on_hourly"]);
+  const hourlyRun = frequency === "hourly" || frequency === "daily_on_hourly";
   const resampleMode = frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
 
   useEffect(() => {
@@ -402,6 +407,12 @@ export default function RSIRegimeOptimizer() {
 
     if (tickers.length === 0) {
       setRunning(false);
+      return;
+    }
+    // Hourly pilot: intraday history comes per name and the cache holds 60.
+    if (hourlyRun && tickers.length > HOURLY_MAX_NAMES) {
+      setRunning(false);
+      window.alert(`Hourly runs take at most ${HOURLY_MAX_NAMES} names (this scope has ${tickers.length}). Narrow the scope, or use a daily / weekly frequency.`);
       return;
     }
 
@@ -937,7 +948,8 @@ export default function RSIRegimeOptimizer() {
         state.frequency === "daily" ||
         state.frequency === "weekly" ||
         state.frequency === "monthly" ||
-        state.frequency === "weekly_on_daily" || state.frequency === "monthly_on_daily"
+        state.frequency === "weekly_on_daily" || state.frequency === "monthly_on_daily" ||
+        state.frequency === "hourly" || state.frequency === "daily_on_hourly"
       )
         setFrequency(state.frequency);
       else if (state.timeframe === "weekly") setFrequency("weekly");
@@ -1899,6 +1911,7 @@ export default function RSIRegimeOptimizer() {
                           getSpec={() => {
                             const { tickers, combinedBasket } = buildRunList();
                             if (!tickers.length) return { error: "Nothing in scope to screen." };
+                            if (hourlyRun) return { error: "Hourly runs (the pilot) aren't available as nightly alerts — use a daily, weekly or monthly frequency." };
                             if (lastScreenFreqRef.current && lastScreenFreqRef.current !== String(frequency)) return { error: "The frequency changed since this screen ran — re-run the screen first." };
                             return {
                               spec: {

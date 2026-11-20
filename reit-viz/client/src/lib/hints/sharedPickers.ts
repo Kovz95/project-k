@@ -212,6 +212,14 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
     does: "Compute the indicators on weekly bars, then project them back onto every daily bar so signals are detected at daily resolution against weekly values.",
     note: "Horizons stay in daily bars (1M = 21 trading days).",
   },
+  "shared-freq-hourly": {
+    does: "Hourly pilot: run on 60-minute bars (about 7 per session), dividend-adjusted with each day's factor. RSI, signals and entries are hourly; forward horizons keep their calendar labels (1W = 35 hourly bars).",
+    note: "A few years of intraday history and at most 60 names a run; single names only (no pairs or baskets).",
+  },
+  "shared-freq-daily_on_hourly": {
+    does: "Hourly pilot: the indicator on daily bars, projected onto the hourly bars from each day's close — a daily regime timed and measured hourly.",
+    note: "Horizons in hourly bars (1W = 35); at most 60 names a run; single names only.",
+  },
   "shared-freq-monthly_on_daily": {
     does: "Compute the indicators on calendar-month bars, then project them back onto every daily bar so signals are detected at daily resolution against monthly values.",
     note: "Horizons stay in daily bars (1M = 21 trading days).",

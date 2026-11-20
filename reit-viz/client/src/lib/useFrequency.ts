@@ -10,11 +10,13 @@ import "@/lib/hints/sharedPickers"; // registers the shared picker hints whereve
 // from JSX markers, so the equivalents are named here:
 //   <Hinted id={`shared-freq-${value}`}>  <HintExplainer id="shared-freq" />
 
-export type Frequency = "daily" | "weekly" | "monthly" | "weekly_on_daily" | "monthly_on_daily";
+export type Frequency = "daily" | "weekly" | "monthly" | "weekly_on_daily" | "monthly_on_daily" | "hourly" | "daily_on_hourly";
 
 export function isValidFrequency(v: unknown): v is Frequency {
-  return v === "daily" || v === "weekly" || v === "monthly" || v === "weekly_on_daily" || v === "monthly_on_daily";
+  return v === "daily" || v === "weekly" || v === "monthly" || v === "weekly_on_daily" || v === "monthly_on_daily" || v === "hourly" || v === "daily_on_hourly";
 }
+/** Hourly options (the hourly pilot) are opt-in: a page must list them in `allowed`. */
+const isHourlyFreq = (v: string) => v === "hourly" || v === "daily_on_hourly";
 
 export interface UseFrequencyResult {
   frequency: Frequency;
@@ -29,6 +31,8 @@ const FREQ_OPTIONS: Array<{ value: Frequency; label: string }> = [
   { value: "monthly",          label: "M" },
   { value: "weekly_on_daily",  label: "W/D" },
   { value: "monthly_on_daily", label: "M/D" },
+  { value: "hourly",           label: "H" },
+  { value: "daily_on_hourly",  label: "D/H" },
 ];
 
 /**
@@ -49,11 +53,12 @@ export function useFrequency(
   const [frequency, setFrequency] = useState<Frequency>(initial);
   const allowedKey = allowed ? allowed.join(",") : "";
   const options = useMemo(
-    () => (allowedKey ? FREQ_OPTIONS.filter((o) => allowedKey.split(",").includes(o.value)) : FREQ_OPTIONS),
+    () => (allowedKey ? FREQ_OPTIONS.filter((o) => allowedKey.split(",").includes(o.value)) : FREQ_OPTIONS.filter((o) => !isHourlyFreq(o.value))),
     [allowedKey],
   );
   useEffect(() => {
-    if (!allowedKey) return;
+    // A page that does not opt into the hourly pilot never runs on an hourly value.
+    if (!allowedKey) { if (isHourlyFreq(frequency)) setFrequency("daily"); return; }
     const ok = allowedKey.split(",");
     if (ok.includes(frequency)) return;
     // A W/D or M/D value on a page that only offers W / M keeps its bar size (those pages

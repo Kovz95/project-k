@@ -98,7 +98,10 @@ export function computeForwardProfile(
   direction: "buy" | "sell",
   band?: ReturnBand | null,
   minHold?: number | null,
-  benchmarkSeries?: number[] | null
+  benchmarkSeries?: number[] | null,
+  /** Bars per trading day of `prices` (hourly ≈ 7): the calendar horizons (1W = 5 days …) are
+   *  counted in these bars. Default 1 (daily) — every existing caller unchanged. */
+  barsPerDay = 1
 ): ForwardReturnProfile {
   const entry = prices[i];
   const returns: Record<string, number | null> = {};
@@ -107,7 +110,8 @@ export function computeForwardProfile(
   const hitTarget: Record<string, boolean> = {};
   const hitBand: Record<string, boolean> = {};
 
-  for (const { days, label } of FORWARD_HORIZONS) {
+  for (const { days: d0, label } of FORWARD_HORIZONS) {
+    const days = barsPerDay === 1 ? d0 : Math.round(d0 * barsPerDay);
     if (i + days >= prices.length) {
       returns[label] = null;
       peakReturn[label] = null;

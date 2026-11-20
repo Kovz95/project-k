@@ -13,7 +13,8 @@ import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { weeklyDownsample as resampleWeekly, weeklyDownsamplePrices, expandWeeklyToDaily } from "@/lib/weeklyDownsample";
 import { fetchWorkbookSeriesForTicker as fetchWorkbookSeriesForTickerFn } from "@/lib/fetchWorkbookSeriesForTicker";
 import { isMetricInput, loadSignalSeries } from "@/lib/signalSeries";
-import { RSI_CATEGORIES, computeRSI, classifyRSIZone, rsiWarmup, type RsiSweepPayload, type RsiSweepResult } from "@/lib/rsiRegimeSweep";
+import { RSI_CATEGORIES, computeRSI, classifyRSIZone, rsiWarmup, HOURLY_BARS_PER_DAY, type RsiSweepPayload, type RsiSweepResult } from "@/lib/rsiRegimeSweep";
+import { loadHourlyAdjusted } from "@/lib/hourlyRsiData";
 
 // ── Research → Charts / Screen-this-config hand-offs (docs §8.2/§8.3) ──
 // "Screen" re-runs the sweep on the current Optimize scope in the config's
@@ -100,6 +101,45 @@ export async function runRsiRegimeItem(
   const { dates, combinedBasket } = ctx;
   let firing: FiringInfo | null = null;
   try {
+        // ── Hourly pilot (docs/frequency-coverage-plan.md "Hourly"): H = RSI on adjusted 60-minute
+        // closes; D/H = the daily RSI projected onto the hourly bars from each day's close. Forward
+        // horizons keep their calendar labels in hourly bars (1W = 35). Single names only.
+        if (frequency === "hourly" || frequency === "daily_on_hourly") {
+          if (runMode === "pair" || runMode === "pairCombo") return null;
+          const h = await loadHourlyAdjusted(ticker.ticker);
+          if (!h || h.closes.length < 700) return null;
+          const proj = frequency === "daily_on_hourly";
+          const expanded = proj ? ({ prices: h.dailyCloses, weekIndex: h.dayIndex } as any) : null;
+          const payload: RsiSweepPayload = {
+            prices: h.closes, computePrices: h.closes, weeklyExpanded: expanded, weekly: null,
+            freqForCalc: frequency, freqForResample: "daily",
+            signalMode: runSignalMode, returnMode, bandMin, bandMax, targetReturn,
+            barsPerDay: HOURLY_BARS_PER_DAY,
+          };
+          const sweep = ctx.sweep ? await ctx.sweep(payload) : null;
+          if (ctx.sweep && !sweep) return null;
+          if (screen) {
+            const rsiValues = proj
+              ? (expandWeeklyToDaily(computeRSI(h.dailyCloses, screen.period).map((v) => (v === null ? NaN : v)), h.dayIndex, h.closes.length) as number[]).map((v) => (Number.isNaN(v) ? null : v))
+              : computeRSI(h.closes, screen.period);
+            const sigs = detectRsiCategorySignals(rsiValues, screen.category, screen.os, screen.ob, rsiWarmup(screen.period, frequency, "daily"));
+            firing = buildFiringInfo(sigs, h.dates);
+          }
+          if (!sweep) return { slot: null, firing };
+          return { firing, slot: {
+            ticker: ticker.ticker,
+            name: ticker.name,
+            configs: sweep.configs,
+            bestCategory: RSI_CATEGORIES[sweep.bestConfig.bestCategory as keyof typeof RSI_CATEGORIES]?.label ?? sweep.bestConfig.bestCategory,
+            bestScore: sweep.bestConfig.bestScore,
+            currentSignal: sweep.currentSignal,
+            currentRSI: sweep.currentRSI,
+            priceContext: {
+              prices: h.closes, highs: h.closes.slice(), lows: h.closes.slice(), volumes: null,
+              dates: h.dates, globalIndices: h.dates.map((_, i) => i), benchmarkPrices: null, mode: "single",
+            },
+          } };
+        }
         let globalIndices: number[], prices: number[];
         let ownDates: string[] | null = null;
         /** Metric runs: the traded price aligned to `prices` (the metric). Null = price run. */

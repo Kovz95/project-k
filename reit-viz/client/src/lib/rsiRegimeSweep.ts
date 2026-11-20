@@ -71,7 +71,13 @@ export const RSI_PERIODS = [7, 14, 21];
  *  settle, counted in the bars the signals run on — weekly / monthly bars on W and M
  *  (126 used to be applied as 126 weeks / months, discarding ~10 years on monthly), daily
  *  bars on W/D + M/D (coarse RSI expanded onto daily). */
+/** RSI computed on a coarser series and projected onto finer bars (W/D, M/D, D/H). */
+export const isProjectedFreq = (f: string): boolean => f.endsWith("_on_daily") || f === "daily_on_hourly";
+/** Hourly bars per US session (6.5 h → 7 bars, the last one a half bar). */
+export const HOURLY_BARS_PER_DAY = 7;
+
 export function rsiWarmup(period: number, freqForCalc: string, freqForResample: string): number {
+  if (freqForCalc === "daily_on_hourly") return period * HOURLY_BARS_PER_DAY + 126;
   if (freqForCalc.endsWith("_on_daily")) return period * (freqForCalc === "monthly_on_daily" ? 21 : 5) + 126;
   if (freqForResample === "monthly") return period + Math.ceil(126 / 21);
   if (freqForResample === "weekly") return period + Math.ceil(126 / 5);
@@ -138,6 +144,8 @@ export interface RsiSweepPayload {
    *  (which then hold the metric the RSI is computed on). Forward profiles read this when
    *  present; absent = price run, profiles on `prices` exactly as before. */
   priceCloses?: number[] | null;
+  /** Bars per trading day of `prices` (hourly runs: 7) — forward horizons count these. */
+  barsPerDay?: number;
 }
 
 export interface RsiSweepResult {
@@ -151,12 +159,13 @@ export async function runRsiRegimeSweep(p: RsiSweepPayload): Promise<RsiSweepRes
   const { prices, computePrices, weeklyExpanded, weekly, freqForCalc, freqForResample,
     signalMode, returnMode, bandMin, bandMax, targetReturn } = p;
   const rawPrices = p.priceCloses ?? prices;
+  const bpd = p.barsPerDay ?? 1;
   const configs: RsiConfig[] = [];
 
   for (const period of RSI_PERIODS) {
     await yieldMain(); // main-thread fallback stays responsive; no-op cost in a worker
     let rsiValues: (number | null)[];
-    if (freqForCalc.endsWith("_on_daily") && weeklyExpanded) {
+    if (isProjectedFreq(freqForCalc) && weeklyExpanded) {
       const wRsi = computeRSI((weeklyExpanded as any).prices as number[], period);
       rsiValues = expandWeeklyToDaily(
         wRsi.map((v: number | null) => (v === null ? NaN : v)),
@@ -167,7 +176,7 @@ export async function runRsiRegimeSweep(p: RsiSweepPayload): Promise<RsiSweepRes
       rsiValues = computeRSI(computePrices, period);
     }
 
-    const isWeeklyOnDaily = freqForCalc.endsWith("_on_daily");
+    const isWeeklyOnDaily = isProjectedFreq(freqForCalc);
     const workLen = isWeeklyOnDaily ? prices.length : computePrices.length;
 
     if (signalMode === "zone") {
@@ -207,7 +216,10 @@ export async function runRsiRegimeSweep(p: RsiSweepPayload): Promise<RsiSweepRes
                 dailyIdx,
                 targetReturn,
                 dir,
-                band
+                band,
+                null,
+                null,
+                bpd
               );
               zoneBuckets[zone].push(profile);
             }
@@ -276,7 +288,7 @@ export async function runRsiRegimeSweep(p: RsiSweepPayload): Promise<RsiSweepRes
                   : n;
               if (dailyIdx < 0) continue;
               transitionBuckets[key].push(
-                (computeForwardProfile as any)(rawPrices, dailyIdx, targetReturn, dir, band)
+                (computeForwardProfile as any)(rawPrices, dailyIdx, targetReturn, dir, band, null, null, bpd)
               );
             }
           }
@@ -318,9 +330,10 @@ export async function runRsiRegimeSweep(p: RsiSweepPayload): Promise<RsiSweepRes
 
   const bestConfig = configs.reduce((a, b) => (a.bestScore > b.bestScore ? a : b));
   const currentRsiArr =
-    freqForCalc.endsWith("_on_daily") && weeklyExpanded
+    isProjectedFreq(freqForCalc) && weeklyExpanded
       ? (() => {
-          const wRsi = computeRSI(weeklyExpanded as number[], bestConfig.config.rsiPeriod);
+          // The coarse prices (was the { prices, weekIndex } object itself → a NaN current RSI on W/D, M/D).
+          const wRsi = computeRSI((weeklyExpanded as any).prices as number[], bestConfig.config.rsiPeriod);
           return expandWeeklyToDaily(
             wRsi.map((v: number | null) => (v === null ? NaN : v)),
             (weeklyExpanded as any).weekIndex,
