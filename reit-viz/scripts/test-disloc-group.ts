@@ -65,6 +65,17 @@ async function main() {
   const big = await runDislocationScan({ ...base, tickers: over, mode: "breakdown" });
   check("no pair limit: 130 names scan every pair", big.scannedPairs === (130 * 129) / 2, big.scannedPairs);
 
+  // Weekly base (frequency plan F3 low): breakdown / spreadZ / recoupling judged on weekly bars.
+  const wParams: ScanParams = { ...params, window: 26, baseTf: "weekly" };
+  const wRows = [];
+  const sk2 = { noHourly: 0, shortHistory: 0 };
+  for (let i = 0; i < legs.length; i++) for (let j = i + 1; j < legs.length; j++) { const r = scanPairRow(legs[i], legs[j], packedAligner, wParams, sk2); if (r) wRows.push(r); }
+  check("weekly base: flagged rows are judged on weekly bars", wRows.every((r) => r.worstTF === "weekly" && r.anchorTF === "weekly" && r.histCorr === r.tf.weekly!.mean), `${wRows.length} rows`);
+  const refW = await runDislocationScan({ ...base, window: 26, baseTf: "weekly" });
+  check("weekly base reaches the workbook scan too", refW.rows.length === wRows.length && refW.rows.every((r) => r.worstTF === "weekly"), refW.rows.length);
+  const cross = (bt?: "weekly") => legs.flatMap((a, i) => legs.slice(i + 1).map((b) => scanPairRow(a, b, packedAligner, { ...params, mode: "crossTF", ...(bt ? { baseTf: bt } : {}) }, { noHourly: 0, shortHistory: 0 }))).filter(Boolean).length;
+  check("crossTF ignores the base setting", cross() === cross("weekly"));
+
   process.exit(fails ? 1 : 0);
 }
 void main();

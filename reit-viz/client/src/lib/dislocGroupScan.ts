@@ -34,6 +34,7 @@ export interface GroupScanOptions {
   anchorThreshold: number;
   minBaselineCorr: number;
   slopeBars?: number;
+  baseTf?: "daily" | "weekly";
   signal?: AbortSignal;
   onProgress?: (done: number, total: number, phase: "load" | "scan") => void;
 }
@@ -102,7 +103,7 @@ export async function runGroupDislocationScan(opts: GroupScanOptions): Promise<D
     loader.terminate();
     if (!loaded) throw new Error("The scan's loader returned nothing.");
     const { legs, missing, stale, tooShort } = loaded;
-    const params: ScanParams = { mode, window, zThreshold, anchorThreshold, minBaselineCorr, slopeBars };
+    const params: ScanParams = { mode, window, zThreshold, anchorThreshold, minBaselineCorr, slopeBars, ...(opts.baseTf === "weekly" ? { baseTf: "weekly" as const } : {}) };
 
     const subOf = new Map(uniq.map((n) => [n.label, n.subindustry ?? ""]));
     const groups = mode === "idio" ? idioGroups(legs, subOf) : undefined;

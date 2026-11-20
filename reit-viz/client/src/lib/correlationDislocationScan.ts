@@ -51,6 +51,8 @@ export interface DislocationScanOptions {
   mode?: ScanMode;
   /** Bars used for the recent-corr-change (Δρ) measure. Default 20. */
   slopeBars?: number;
+  /** Base timeframe of breakdown / spreadZ / recoupling (lib/dislocKernel ScanParams.baseTf). */
+  baseTf?: "daily" | "weekly";
   signal?: AbortSignal;
   onProgress?: (done: number, total: number, phase: "load" | "scan") => void;
   /** Replaces the series loader. Tests use it. */
@@ -170,7 +172,7 @@ export async function runDislocationScan(opts: DislocationScanOptions): Promise<
 
   const good = data.filter((d): d is TickerData => d !== null);
   const skipped = { noHourly: 0, shortHistory: 0 };
-  const params: ScanParams = { mode, window, zThreshold, anchorThreshold, minBaselineCorr, slopeBars };
+  const params: ScanParams = { mode, window, zThreshold, anchorThreshold, minBaselineCorr, slopeBars, ...(opts.baseTf === "weekly" ? { baseTf: "weekly" as const } : {}) };
 
   // ── Idio mode: names decoupling from their subindustry peer group ──
   if (mode === "idio") {

@@ -216,37 +216,54 @@ export interface ScanParams {
   anchorThreshold: number;
   minBaselineCorr: number;
   slopeBars: number;
+  /** Base timeframe of breakdown / spreadZ / recoupling (frequency plan F3 low): the pair's
+   *  correlation stats, Δρ slope and spread mean-reversion test on weekly bars instead of daily
+   *  (slope and half-life cut-off in weeks). crossTF / idio ignore it. Absent = daily. */
+  baseTf?: "daily" | "weekly";
 }
 
 export type ScanSkipped = { noHourly: number; shortHistory: number };
 
 const TFS: ScanTF[] = ["hourly", "daily", "weekly"];
+/** Every k-th aligned value counted back from the latest (oldest first). */
+function strideBack(px: { x: ArrayLike<number>; y: ArrayLike<number> }, k: number): { x: number[]; y: number[] } {
+  const x: number[] = [], y: number[] = [];
+  for (let i = px.x.length - 1; i >= 0; i -= k) { x.push(px.x[i]); y.push(px.y[i]); }
+  return { x: x.reverse(), y: y.reverse() };
+}
 const fmt1 = (v: number) => (v >= 0 ? "+" : "") + v.toFixed(1);
 
 /** One pair. Null = not flagged. */
 export function scanPairRow<L extends ScanLeg>(A: L, B: L, al: LegAligner<L>, p: ScanParams, skipped: ScanSkipped): DislocationRow | null {
-  const { mode, window, zThreshold, anchorThreshold, minBaselineCorr, slopeBars } = p;
+  const { mode, window, zThreshold, anchorThreshold, minBaselineCorr } = p;
+  // Weekly base only for the single-timeframe pair modes.
+  const baseTf: "daily" | "weekly" = (mode === "breakdown" || mode === "spreadZ" || mode === "recoupling") && p.baseTf === "weekly" ? "weekly" : "daily";
+  const wk = baseTf === "weekly";
+  const slopeBars = wk ? Math.max(1, Math.round(p.slopeBars / 5)) : p.slopeBars;
   const tfStats: Partial<Record<ScanTF, TFScanStat>> = {};
-  let dailyRolling: number[] | null = null;
+  let baseRolling: number[] | null = null;
   for (const tf of TFS) {
     if (tf === "hourly" && (mode !== "crossTF" || !A.hasHourly || !B.hasHourly)) continue;
     const { x, y } = al.rets(A, B, tf);
     if (x.length < window + 30) continue;
     const arr = rollingCorr(x, y, window);
-    if (tf === "daily") dailyRolling = arr;
+    if (tf === baseTf) baseRolling = arr;
     const st = statsOf(arr);
     if (st) tfStats[tf] = st;
   }
 
-  const daily = tfStats.daily;
+  // "daily" below is the base timeframe's stats (weekly on a weekly-base run).
+  const daily = tfStats[baseTf];
   if (!daily) { skipped.shortHistory++; return null; }
   const corrDelta =
-    dailyRolling && dailyRolling.length > slopeBars
-      ? Math.round((dailyRolling[dailyRolling.length - 1] - dailyRolling[dailyRolling.length - 1 - slopeBars]) * 10000) / 10000
+    baseRolling && baseRolling.length > slopeBars
+      ? Math.round((baseRolling[baseRolling.length - 1] - baseRolling[baseRolling.length - 1 - slopeBars]) * 10000) / 10000
       : null;
 
-  // Spread analytics (direction evidence for every pair mode)
-  const px = al.px(A, B);
+  // Spread analytics (direction evidence for every pair mode). Weekly base: every 5th aligned
+  // daily log price back from the latest (≈ week ends), half-life cut-off 52 weeks.
+  const px0 = al.px(A, B);
+  const px = wk ? strideBack(px0, 5) : px0;
   let spreadStats: TFScanStat | null = null;
   let mr: { tstat: number; halfLife: number | null } = { tstat: 0, halfLife: null };
   if (px.x.length >= 60) {
@@ -255,8 +272,9 @@ export function scanPairRow<L extends ScanLeg>(A: L, B: L, al: LegAligner<L>, p:
     spreadStats = statsOf(ratio);
     mr = spreadMRTest(ratio);
   }
-  const spreadMR = mr.tstat <= -2.86 && mr.halfLife != null && mr.halfLife < 252;
+  const spreadMR = mr.tstat <= -2.86 && mr.halfLife != null && mr.halfLife < (wk ? 52 : 252);
   const halfLife = mr.halfLife != null ? Math.round(mr.halfLife) : null;
+  const hu = wk ? "w" : "d";
 
   let worst: ScanTF | null = null;
   let anchor: ScanTF | null = null;
@@ -267,7 +285,7 @@ export function scanPairRow<L extends ScanLeg>(A: L, B: L, al: LegAligner<L>, p:
     if (daily.mean < minBaselineCorr) return null;
     if (daily.z > -zThreshold) return null;
     if (corrDelta != null && corrDelta > 0) return null;
-    worst = "daily"; anchor = "daily"; bestGap = Math.abs(daily.z);
+    worst = baseTf; anchor = baseTf; bestGap = Math.abs(daily.z);
     kind = "decorrelated";
   } else if (mode === "spreadZ") {
     // Relationship INTACT + spread stretched + statistically mean-reverting.
@@ -275,13 +293,13 @@ export function scanPairRow<L extends ScanLeg>(A: L, B: L, al: LegAligner<L>, p:
     if (Math.abs(daily.z) > anchorThreshold) return null;
     if (!spreadStats || Math.abs(spreadStats.z) < zThreshold) return null;
     if (!spreadMR) return null;
-    worst = "daily"; anchor = "daily"; bestGap = Math.abs(spreadStats.z);
+    worst = baseTf; anchor = baseTf; bestGap = Math.abs(spreadStats.z);
     kind = "stretched";
   } else if (mode === "recoupling") {
     if (daily.mean < minBaselineCorr) return null;
     if (daily.z > -zThreshold) return null;           // still depressed…
     if (corrDelta == null || corrDelta < 0.02) return null; // …but healing
-    worst = "daily"; anchor = "daily"; bestGap = Math.abs(daily.z);
+    worst = baseTf; anchor = baseTf; bestGap = Math.abs(daily.z);
     kind = "recoupling";
   } else {
     if (!tfStats.hourly && !tfStats.weekly) { skipped.noHourly++; return null; }
@@ -324,14 +342,14 @@ export function scanPairRow<L extends ScanLeg>(A: L, B: L, al: LegAligner<L>, p:
     // Ratio above its mean → A rich vs B; fade toward the mean.
     const rich = spreadStats.z > 0 ? A.ticker : B.ticker;
     const cheap = spreadStats.z > 0 ? B.ticker : A.ticker;
-    suggestion = `Spread ${fmt1(spreadStats.z)}σ, MR half-life ${halfLife}d: LONG ${cheap} / SHORT ${rich}`;
+    suggestion = `Spread ${fmt1(spreadStats.z)}σ, MR half-life ${halfLife}${hu}: LONG ${cheap} / SHORT ${rich}`;
   } else if (kind === "recoupling") {
     suggestion = spreadMR
-      ? `Recoupling (Δρ +${(corrDelta ?? 0).toFixed(2)}, HL ${halfLife}d): LONG ${laggard} / SHORT ${leader}`
+      ? `Recoupling (Δρ +${(corrDelta ?? 0).toFixed(2)}, HL ${halfLife}${hu}): LONG ${laggard} / SHORT ${leader}`
       : `Recoupling (Δρ +${(corrDelta ?? 0).toFixed(2)}) — no spread-MR basis; size small`;
   } else if (kind === "decorrelated" && daily.mean > 0) {
     suggestion = spreadMR
-      ? `Reconvergence (spread MR, HL ${halfLife}d): LONG ${laggard} / SHORT ${leader}`
+      ? `Reconvergence (spread MR, HL ${halfLife}${hu}): LONG ${laggard} / SHORT ${leader}`
       : abnormal
         ? `No MR basis — story likely in ${abnormal.t} (move z ${fmt1(abnormal.z)}); investigate before fading`
         : `No MR basis — regime-break risk; investigate before fading`;

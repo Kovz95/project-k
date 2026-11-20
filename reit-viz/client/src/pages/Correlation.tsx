@@ -862,6 +862,8 @@ interface DislocPreset {
   id: string;
   name: string;
   mode: ScanMode;
+  /** Base timeframe of breakdown / spread-z / recoupling (absent = daily). */
+  baseTf?: "daily" | "weekly";
   scope: "universe" | "basket";
   basketId: string;
   window_: string;
@@ -995,6 +997,10 @@ function DislocationScanPanel({
     ["crossTF", "breakdown", "spreadZ", "recoupling", "idio"].includes(last?.mode as string) ? (last!.mode as ScanMode) : "crossTF"
   );
   const [window_, setWindow_] = useState(typeof last?.window_ === "string" ? last.window_ : "60");
+  const [dislocBase, setDislocBase] = useState<"daily" | "weekly">(last?.baseTf === "weekly" ? "weekly" : "daily");
+  /** Weekly base applies to the single-timeframe pair modes only. */
+  const baseApplies = mode === "breakdown" || mode === "spreadZ" || mode === "recoupling";
+  const effBase: "daily" | "weekly" = baseApplies ? dislocBase : "daily";
   // Pin carries the scan's window (it used to open Pairwise on whatever window was set there).
   const pinPair = useCallback((a: string, b: string) => onPin(a, b, Math.max(20, Math.min(500, parseInt(window_) || 60))), [onPin, window_]);
   const [zTh, setZTh] = useState(typeof last?.zTh === "string" ? last.zTh : "1.5");
@@ -1104,13 +1110,14 @@ function DislocationScanPanel({
   // Persist the live configuration (and feed the named presets)
   const currentConfig = useCallback((): Omit<DislocPreset, "id" | "name"> => ({
     mode, scope, basketId, window_, zTh, anchorTh, minBase,
+    ...(dislocBase === "weekly" ? { baseTf: "weekly" as const } : {}),
     clsFilters: serializeClassFilters(group.filters),
     nations: Array.from(group.nations),
     exchanges: Array.from(group.exchanges),
     source: group.source,
     manual: Array.from(group.manual),
     limit: group.limit,
-  }), [mode, scope, basketId, window_, zTh, anchorTh, minBase, group.filters, group.nations, group.exchanges, group.source, group.manual, group.limit]);
+  }), [mode, scope, basketId, window_, zTh, anchorTh, minBase, dislocBase, group.filters, group.nations, group.exchanges, group.source, group.manual, group.limit]);
   // ── Named presets ──
   const [presets, setPresets] = useState<DislocPreset[]>(() => loadDislocPresets());
   const [presetName, setPresetName] = useState("");
@@ -1136,6 +1143,7 @@ function DislocationScanPanel({
         if (typeof srvLast.zTh === "string") setZTh(srvLast.zTh);
         if (typeof srvLast.anchorTh === "string") setAnchorTh(srvLast.anchorTh);
         if (typeof srvLast.minBase === "string") setMinBase(srvLast.minBase);
+        setDislocBase(srvLast.baseTf === "weekly" ? "weekly" : "daily");
         applyScopeConfig(srvLast);
         if ("universePin" in srvLast) universePin.hydrate((srvLast as any).universePin);
       }
@@ -1165,6 +1173,7 @@ function DislocationScanPanel({
     if (typeof p.zTh === "string") setZTh(p.zTh);
     if (typeof p.anchorTh === "string") setAnchorTh(p.anchorTh);
     if (typeof p.minBase === "string") setMinBase(p.minBase);
+    setDislocBase(p.baseTf === "weekly" ? "weekly" : "daily");
     applyScopeConfig(p);
     if (p.colFilters !== undefined) pairCf.setAll(p.colFilters);
     if (p.idioColFilters !== undefined) idioCf.setAll(p.idioColFilters);
@@ -1260,6 +1269,7 @@ function DislocationScanPanel({
         anchorThreshold: Math.max(0.1, parseFloat(anchorTh) || 0.75),
         minBaselineCorr: Math.max(0, Math.min(0.9, parseFloat(minBase) || 0.3)),
         mode,
+        ...(effBase === "weekly" ? { baseTf: "weekly" as const } : {}),
         signal: controller.signal,
         onProgress: (done: number, total: number, phase: "load" | "scan") => setProgress({ done, total, phase }),
       };
@@ -1274,7 +1284,7 @@ function DislocationScanPanel({
       setProgress(null);
       abortRef.current = null;
     }
-  }, [scanning, scopeTickers, scopeMeta, groupRun, window_, zTh, anchorTh, minBase, mode]);
+  }, [scanning, scopeTickers, scopeMeta, groupRun, window_, zTh, anchorTh, minBase, mode, effBase]);
 
   const exportCSV = useCallback(() => {
     if (!result) return;
@@ -1398,6 +1408,20 @@ function DislocationScanPanel({
             ))}
           </div>
         </div>
+
+        {baseApplies && (
+          <div className="space-y-0.5" title="Base timeframe: the pair's correlation, its change (Δρ) and the spread's mean-reversion test on daily or weekly bars. Weekly reads the slower, cleaner relationship (window in weeks, half-life cut-off 52 weeks).">
+            <div className="text-[9px] uppercase font-semibold text-muted-foreground tracking-wider">Base</div>
+            <div className="flex gap-1">
+              {(["daily", "weekly"] as const).map((b) => (
+                <button key={b} type="button" onClick={() => setDislocBase(b)} data-testid={`disloc-base-${b}`}
+                  className={`px-2 py-1 text-[10px] font-mono rounded border transition-colors ${dislocBase === b ? "bg-primary text-primary-foreground border-primary" : "border-border/40 text-muted-foreground hover:bg-accent"}`}>
+                  {b === "daily" ? "D" : "W"}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="space-y-0.5">
           <div className="text-[9px] uppercase font-semibold text-muted-foreground tracking-wider">Scope</div>
@@ -1548,6 +1572,7 @@ function DislocationScanPanel({
                   anchorThreshold: Math.max(0.1, parseFloat(anchorTh) || 0.75),
                   minBaselineCorr: Math.max(0, Math.min(0.9, parseFloat(minBase) || 0.3)),
                   mode, top: 50,
+                  ...(effBase === "weekly" ? { baseTf: "weekly" as const } : {}),
                 },
                 summary: `Every night: run the ${mode} dislocation scan on ${scopeTickers.length} tickers and report ${mode === "idio" ? "names" : "pairs"} that newly enter the top 50.${groupRun ? ` Daily closes over the ${groupHistoryLabel}. A very large group stops on its time budget, says how far it got, and carries on the next night.` : ""}`,
               };

@@ -927,7 +927,7 @@ async function groupDislocationScan(spec: any): Promise<{ rows: any[]; idioRows:
   const { legs, missing, tooShort } = await eng.loadDislocLegs(spec.names, spec.window);
   for (const m of [...missing, ...tooShort]) noteSkipped(m);
   if (legs.length < 2) throw new Error(`only ${legs.length} of ${spec.names.length} names have enough history to scan`);
-  const params = { mode: spec.mode, window: spec.window, zThreshold: spec.zThreshold, anchorThreshold: spec.anchorThreshold, minBaselineCorr: spec.minBaselineCorr, slopeBars: spec.slopeBars ?? 20 };
+  const params = { mode: spec.mode, window: spec.window, zThreshold: spec.zThreshold, anchorThreshold: spec.anchorThreshold, minBaselineCorr: spec.minBaselineCorr, slopeBars: spec.slopeBars ?? 20, ...(spec.baseTf === "weekly" ? { baseTf: "weekly" as const } : {}) };
   noteRun(`scanned the ${eng.groupHistoryLabel}`);
   const byScore = (a: { score: number }, b: { score: number }) => b.score - a.score;
   const ranked = <T extends { score: number; rank: number }>(rows: T[]) => { rows.sort(byScore).forEach((r, i) => { r.rank = i + 1; }); return rows; };
