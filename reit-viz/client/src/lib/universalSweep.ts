@@ -17,6 +17,7 @@ import { buildBacktestResult, type HorizonRow } from "@/lib/backtestResult";
 import { evaluateForwardStats, type MtfHorizon } from "@/lib/mtfEngine";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { isPeriodComplete } from "@shared/barMode";
+import { holidayCalendarFor, type HolidayFn } from "@shared/usMarketCalendar";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { fetchOhlcSeries } from "@/lib/fetchOhlcSeries";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
@@ -348,10 +349,10 @@ const MONTHLY_SWEEP_HORIZONS: MtfHorizon[] = [
  *  per bucket for every aligned series). COMPLETED periods only: the forming week / month is
  *  dropped until it closes, so a weekly signal can't fire on Tuesday, vanish on Wednesday
  *  and re-fire (with a new date, so a new alert) on Thursday. */
-export function resampleBundle(b: SeriesBundle, mode: "weekly" | "monthly"): SeriesBundle {
+export function resampleBundle(b: SeriesBundle, mode: "weekly" | "monthly", cal?: HolidayFn): SeriesBundle {
   const full = resampleBundleAll(b, mode);
   const n = full.dates.length;
-  if (!n || isPeriodComplete(full.dates[n - 1], mode)) return full;
+  if (!n || isPeriodComplete(full.dates[n - 1], mode, cal)) return full;
   const cut = <T,>(a: T[] | undefined): T[] | undefined => (a ? a.slice(0, n - 1) : a);
   return {
     ...full,
@@ -629,7 +630,7 @@ export async function runUniversalSweep(opts: {
       : await buildPairBundle(s.a, s.b, minBars);
     if (cancelRef.current) return;
     const bundleA = bundle0 && settings.asOf ? truncateBundle(bundle0, settings.asOf, minBars) : bundle0;
-    const bundle = bundleA && settings.barMode && settings.barMode !== "daily" ? resampleBundle(bundleA, settings.barMode) : bundleA;
+    const bundle = bundleA && settings.barMode && settings.barMode !== "daily" ? resampleBundle(bundleA, settings.barMode, s.kind === "single" ? holidayCalendarFor(s.ticker) : holidayCalendarFor(s.a, s.b)) : bundleA;
     if (bundle) {
       const rows = (await pool.run<QualifiedSetup[]>(
         { type: "run", payload: { bundle, settings } },
@@ -697,7 +698,7 @@ export async function refreshFiringStatus(
       ? await buildPairBundle(subject.split("/")[0], subject.split("/")[1], minBars)
       : await buildSingleBundle(subject, minBars, valMetrics);
     const bundleA = bundle0 && settings.asOf ? truncateBundle(bundle0, settings.asOf, minBars) : bundle0;
-    const bundle = bundleA && settings.barMode && settings.barMode !== "daily" ? resampleBundle(bundleA, settings.barMode) : bundleA;
+    const bundle = bundleA && settings.barMode && settings.barMode !== "daily" ? resampleBundle(bundleA, settings.barMode, holidayCalendarFor(subject)) : bundleA;
 
     for (const r of subjectRows) {
       if (!bundle) {

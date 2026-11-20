@@ -26,10 +26,12 @@ export const horizonBars = (dailyH: number, mode: BarMode): number =>
   mode === "daily" ? dailyH : (Math.abs(dailyH) / DAYS_PER_BAR[mode] < 0.5 ? 0 : Math.sign(dailyH) * Math.round(Math.abs(dailyH) / DAYS_PER_BAR[mode]));
 
 /** Is the calendar week (Mon–Sun) or month holding `date` over once `date` closes? True when
- *  no weekday is left in it after `date`. A holiday on the period's last weekday counts as
- *  left, so that period completes one session late — never early (no look-ahead). Daily bars
- *  are always complete. */
-export function isPeriodComplete(date: string, mode: BarMode): boolean {
+ *  no weekday is left in it after `date`. Without `isHoliday`, a holiday on the period's last
+ *  weekday counts as left, so that period completes one session late — never early (no
+ *  look-ahead). With a market calendar (shared/usMarketCalendar holidayCalendarFor, for series
+ *  that are entirely US-listed) its holidays are skipped, so e.g. the Thursday before Good
+ *  Friday closes the week. Daily bars are always complete. */
+export function isPeriodComplete(date: string, mode: BarMode, isHoliday?: (iso: string) => boolean): boolean {
   if (mode === "daily") return true;
   const t0 = Date.UTC(+date.slice(0, 4), +date.slice(5, 7) - 1, +date.slice(8, 10));
   if (!Number.isFinite(t0)) return false;
@@ -39,7 +41,7 @@ export function isPeriodComplete(date: string, mode: BarMode): boolean {
     const iso = d.toISOString().slice(0, 10);
     if (barKey(iso, mode) !== k0) return true;
     const dow = d.getUTCDay();
-    if (dow !== 0 && dow !== 6) return false;
+    if (dow !== 0 && dow !== 6 && !isHoliday?.(iso)) return false;
   }
 }
 

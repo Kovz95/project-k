@@ -2,6 +2,7 @@
 // the replay worker can load them without that file's app imports.
 import { wilderRSI } from "@/lib/rsi";
 import { barKey, isPeriodComplete } from "@shared/barMode";
+import { holidayCalendarFor, type HolidayFn } from "@shared/usMarketCalendar";
 import { tradeEdge, edgeEvidence, upShare } from "@/lib/tradeEdge";
 
 // ── Rolling Z-score (60-bar) ──────────────────────────────────────────────────
@@ -113,7 +114,7 @@ export const scannerHorizonLabel = (slot: number, bars: ScannerBars = "daily"): 
   bars === "weekly" ? `${SCAN_PARAMS.weekly.horizons[HORIZON_DAYS.indexOf(slot)]}w` : `${slot}d`;
 
 /** Daily points (and a metric carried on them) → each COMPLETED week's last point. */
-export function weeklyScannerInput(prices: Array<{ time: string; value: number }>, sig?: ScannerSignalInput): { prices: Array<{ time: string; value: number }>; sig?: ScannerSignalInput } {
+export function weeklyScannerInput(prices: Array<{ time: string; value: number }>, sig?: ScannerSignalInput, cal?: HolidayFn): { prices: Array<{ time: string; value: number }>; sig?: ScannerSignalInput } {
   const keepIdx: number[] = [];
   let key = Number.NaN;
   for (let i = 0; i < prices.length; i++) {
@@ -123,7 +124,7 @@ export function weeklyScannerInput(prices: Array<{ time: string; value: number }
     if (keepIdx.length && k === key) keepIdx[keepIdx.length - 1] = i;
     else { keepIdx.push(i); key = k; }
   }
-  if (keepIdx.length && !isPeriodComplete(String(prices[keepIdx[keepIdx.length - 1]].time).slice(0, 10), "weekly")) keepIdx.pop();
+  if (keepIdx.length && !isPeriodComplete(String(prices[keepIdx[keepIdx.length - 1]].time).slice(0, 10), "weekly", cal)) keepIdx.pop();
   return {
     prices: keepIdx.map((i) => prices[i]),
     ...(sig ? { sig: { ...sig, signal: keepIdx.map((i) => sig.signal[i] ?? null) } } : {}),
@@ -221,7 +222,7 @@ export interface ScannerSignalInput {
 
 export function analyzeTicker(prices: Array<{ time: string; value: number }>, ticker: string, sig?: ScannerSignalInput, bars: ScannerBars = "daily"): SingleSignalResult | null {
   if (bars === "weekly") {
-    const w = weeklyScannerInput(prices, sig);
+    const w = weeklyScannerInput(prices, sig, holidayCalendarFor(ticker));
     const prev = P;
     P = SCAN_PARAMS.weekly;
     try { return analyzeTickerOn(w.prices, ticker, w.sig); } finally { P = prev; }

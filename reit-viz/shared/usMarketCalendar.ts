@@ -99,6 +99,36 @@ export function nextNyseMonthEnd(date: string): string {
   return lastNyseTradingDayOfMonth(m === 12 ? ymd(y + 1, 1, 1) : ymd(y, m + 1, 1));
 }
 
+/** A weekday NYSE full-day closure (by the standing rules above). */
+export const isNyseHoliday = (date: string): boolean => nyseHolidays(+date.slice(0, 4)).has(date.slice(0, 10));
+
+// ── Period completeness for US-listed series (shared/barMode isPeriodComplete) ──
+// A week / month whose last weekday is an NYSE holiday completes on its last TRADING day
+// instead of a session late — but only for series that are entirely US-listed: a non-US name
+// trades on some US holidays (Juneteenth, July 4), so it keeps the late-never-early rule.
+
+// Single-letter share-class suffixes that stay US (BRK.B / BRK-B). Any other suffix, including
+// the single-letter foreign ones (.L London, .T Tokyo, .V TSX Venture, .F Frankfurt), is foreign.
+const US_CLASS_LETTERS = new Set(["A", "B", "C", "D", "E", "K"]);
+/** True only for a plain US-listed price symbol (AAPL, BRK.B, BRK-B). Pairs, baskets, indices,
+ *  global row ids (054052, *RY), crypto / FX and suffixed foreign listings are NOT — unknown is
+ *  treated as not US, which keeps the conservative rule. */
+export function isUsListedSymbol(sym: string | null | undefined): boolean {
+  const s = String(sym ?? "").trim().toUpperCase();
+  if (!s || s.includes("/") || s.includes(":") || s.startsWith("^") || s.includes("=") || /^[0-9*]/.test(s)) return false;
+  const m = /^([A-Z]{1,6})(?:[.-]([A-Z0-9]{1,4}))?$/.exec(s);
+  return !!m && (m[2] === undefined || US_CLASS_LETTERS.has(m[2]));
+}
+
+export type HolidayFn = (date: string) => boolean;
+/** The holiday calendar a period-completeness check may use for a series built from `symbols`
+ *  ("A/B" pairs split into their legs): NYSE when EVERY leg is US-listed, else undefined (no
+ *  holidays assumed, so a period never completes early). */
+export function holidayCalendarFor(...symbols: (string | null | undefined)[]): HolidayFn | undefined {
+  const legs = symbols.flatMap((s) => String(s ?? "").split("/")).map((s) => s.trim()).filter(Boolean);
+  return legs.length && legs.every(isUsListedSymbol) ? isNyseHoliday : undefined;
+}
+
 /** New York calendar date and minutes after midnight for a UTC instant. */
 export function nyClock(utcMs: number = Date.now()): { date: string; mins: number } {
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {

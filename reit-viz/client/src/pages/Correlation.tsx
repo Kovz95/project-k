@@ -12,6 +12,7 @@ import { useEarningsNow, EarningsChip } from "@/lib/earningsNow";
 import { getMetricSeries } from "@/lib/dataService";
 import PairBacktestModal from "@/components/PairBacktestModal";
 import { hrpCluster, closeVolOnBars } from "@/lib/hrp";
+import { holidayCalendarFor } from "@shared/usMarketCalendar";
 import { createSweepPool } from "@/lib/sweepPool";
 import { PENDING_DISLOC_PRESET_KEY, PENDING_PAIR_TEMPLATE_KEY } from "@/components/CommandPalette";
 import { metricUniverseFrom } from "@/lib/metricUniverse";
@@ -5675,7 +5676,7 @@ function HrpPanel({ labels, displayLabels, matrix, bar = "daily" }: { labels: st
           const idx = i++;
           try {
             const s = await getMetricSeries(tickers[idx], "close", { slim: true });
-            const v = closeVolOnBars(s, bar);
+            const v = closeVolOnBars(s, bar, holidayCalendarFor(tickers[idx]));
             if (v !== null) vols[idx] = v;
           } catch { /* default vol */ }
         }

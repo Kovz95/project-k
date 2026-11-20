@@ -6,6 +6,7 @@ import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { sliceDateRange } from "@/lib/datePresets";
 import { detectGaps, fillOdds, DEFAULT_PCT_EDGES, type FillOdds, type GapBars, type GapEvent } from "@/lib/gapAnalysis";
 import { barKey, isPeriodComplete } from "@shared/barMode";
+import { holidayCalendarFor } from "@shared/usMarketCalendar";
 
 export const MIN_BARS = 60;
 
@@ -109,7 +110,7 @@ export async function scanGapsItem(item: { ticker: string; name?: string }, st: 
   const bars = toBars(sliced);
   // The current week isn't over: it can fill a gap (that already happened) but can't make one.
   const lastI = bars.closes.length - 1;
-  const formingLast = weekly && !isPeriodComplete(bars.dates[lastI].slice(0, 10), "weekly");
+  const formingLast = weekly && !isPeriodComplete(bars.dates[lastI].slice(0, 10), "weekly", holidayCalendarFor(item.ticker));
   const events = detectGaps(item.ticker, bars, {
     type: "full", minPct: minGapPct, minAtr: 0, hourlyMode: "every", includeExDiv: true, horizons: [],
   }).filter((e) => !(formingLast && e.i === lastI));

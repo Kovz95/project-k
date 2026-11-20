@@ -26,6 +26,7 @@ import {
 import { MA_TYPES, computeMaByType, type MaType } from "@/lib/maEngine";
 import type { HandoffIndicator, HandoffSeries } from "@/lib/chartIndicatorHandoff";
 import { resampleSeries, isPeriodComplete, barKey, barsFor, type BarMode } from "@shared/barMode";
+import { holidayCalendarFor, type HolidayFn } from "@shared/usMarketCalendar";
 
 /** A condition's bar size: daily (default) or COMPLETED weekly / monthly bars. */
 export type ConditionFreq = BarMode;
@@ -37,12 +38,12 @@ export const condFreqOf = (c: { freq?: string }): ConditionFreq => (c.freq === "
 /** A daily series on completed weekly / monthly bars: the last value of each Mon–Sun week /
  *  calendar month, stamped on its last date; the still-forming period is dropped until it closes
  *  (so a weekly "close > 40-week MA" can't pass on Tuesday and fail by Friday). */
-export function seriesOnBars(series: DataPoint[], freq: ConditionFreq): DataPoint[] {
+export function seriesOnBars(series: DataPoint[], freq: ConditionFreq, cal?: HolidayFn): DataPoint[] {
   if (freq === "daily" || series.length === 0) return series;
   const r = resampleSeries(series.map((d) => String(d.time).slice(0, 10)), series.map((d) => d.value), freq);
   const out: DataPoint[] = [];
   for (let i = 0; i < r.dates.length; i++) { const v = r.values[i]; if (v != null && Number.isFinite(v)) out.push({ time: r.dates[i], value: v }); }
-  if (out.length && !isPeriodComplete(String(out[out.length - 1].time), freq)) out.pop();
+  if (out.length && !isPeriodComplete(String(out[out.length - 1].time), freq, cal)) out.pop();
   return out;
 }
 
@@ -567,7 +568,7 @@ export async function evaluateCondition(
   };
   // Resolve source series (single metric, correlation, or derived pair);
   // as-of replay cuts it after that day; weekly / monthly conditions resample to completed bars.
-  const leftRaw = seriesOnBars(cutSeriesAsOf(await resolveSourceSeries(symbol, cond), asOf), freq);
+  const leftRaw = seriesOnBars(cutSeriesAsOf(await resolveSourceSeries(symbol, cond), asOf), freq, holidayCalendarFor(symbol));
   if (leftRaw.length === 0) return { leftVal: null, pass: false, matchDate: null };
 
   // Apply indicator on top of the source series
@@ -593,7 +594,7 @@ export async function evaluateCondition(
   let rightFresh = true;
   if (cond.rightType === "metric") {
     const rightMetric = cond.rightMetric ?? DEFAULT_METRIC;
-    const rightRaw = seriesOnBars(cutSeriesAsOf((await getMetricSeries(symbol, rightMetric, { slim: true })) as DataPoint[], asOf), freq);
+    const rightRaw = seriesOnBars(cutSeriesAsOf((await getMetricSeries(symbol, rightMetric, { slim: true })) as DataPoint[], asOf), freq, holidayCalendarFor(symbol));
     if (rightRaw.length === 0) return { leftVal: latestLeft, pass: false, matchDate: null };
     rightSeries = applyIndicator(rightRaw as DataPoint[], cond.rightIndicator);
     if (rightSeries.length === 0) return { leftVal: latestLeft, pass: false, matchDate: null };

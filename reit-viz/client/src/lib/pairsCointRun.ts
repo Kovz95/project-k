@@ -6,6 +6,7 @@ import { loadBars } from "@/lib/yahooBars";
 import { createSweepPool } from "@/lib/sweepPool";
 import { screenTile, type CointTile, type PairResult, type PairScreenFilters, type PairScreenSettings } from "@/lib/pairsScreenerMath";
 import { barKey, isPeriodComplete } from "@shared/barMode";
+import { holidayCalendarFor } from "@shared/usMarketCalendar";
 
 /** Legs per block. A job carries two blocks, so it stays a few MB at any run size. */
 const TILE_LEGS = 64;
@@ -81,7 +82,7 @@ export async function runCointScreen(run: CointRun): Promise<{ rows: PairResult[
   let weekKey: Int32Array | null = null;
   if (st.bars === "weekly") {
     weekKey = Int32Array.from(dates, (d) => barKey(d.slice(0, 10), "weekly"));
-    if (limit > 0 && !isPeriodComplete(dates[limit - 1].slice(0, 10), "weekly")) {
+    if (limit > 0 && !isPeriodComplete(dates[limit - 1].slice(0, 10), "weekly", holidayCalendarFor(...legs))) {
       const k = weekKey[limit - 1];
       while (limit > 0 && weekKey[limit - 1] === k) limit--;
     }

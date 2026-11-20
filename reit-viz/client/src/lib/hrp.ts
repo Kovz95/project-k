@@ -4,11 +4,12 @@
 // HRP weights by recursive bisection with inverse-variance allocation.
 
 import { resampleSeries, isPeriodComplete, type BarMode } from "@shared/barMode";
+import type { HolidayFn } from "@shared/usMarketCalendar";
 
 /** Close-to-close log-return σ (per bar) on the matrix's bars: the last ~1y of daily closes (253),
  *  52 completed weeks or 36 completed months (period-end closes; a still-forming last period is
  *  dropped — its return is partial). Null when there's nothing to measure. */
-export function closeVolOnBars(points: readonly { time: string; value: number }[], bar: BarMode = "daily"): number | null {
+export function closeVolOnBars(points: readonly { time: string; value: number }[], bar: BarMode = "daily", cal?: HolidayFn): number | null {
   let vals: number[];
   let span = 253; // returns counted back from the last bar (daily: as before, 253)
   if (bar === "daily") {
@@ -16,7 +17,7 @@ export function closeVolOnBars(points: readonly { time: string; value: number }[
   } else {
     const ok = points.filter((p) => Number.isFinite(p.value) && p.value > 0);
     const rs = resampleSeries(ok.map((p) => String(p.time).slice(0, 10)), ok.map((p) => p.value), bar);
-    const keep = rs.dates.length && !isPeriodComplete(rs.dates[rs.dates.length - 1], bar) ? rs.dates.length - 1 : rs.dates.length;
+    const keep = rs.dates.length && !isPeriodComplete(rs.dates[rs.dates.length - 1], bar, cal) ? rs.dates.length - 1 : rs.dates.length;
     vals = rs.values.slice(0, keep).filter((v): v is number => v != null && Number.isFinite(v) && v > 0);
     span = bar === "weekly" ? 52 : 36; // returns: 52 weeks / 36 months
   }

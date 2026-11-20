@@ -1,6 +1,6 @@
 # Editable classifications on Global, synced with Workbook (plan)
 
-_Drafted 2026-11-16. Status: **P0–P3 BUILT 2026-11-16** with the §4 defaults (D1–D4 as written); verified locally end to end (build notes §5). P4 (prod) pending._
+_Drafted 2026-11-16. Status: **COMPLETE.** P0–P3 built 2026-11-16 (4eca8183) with the §4 defaults (D1–D4 as written); **P4 prod-verified 2026-11-20** (scratchpad `verify-gce-prod.mjs`): Global-only NVDA saved under its row id, workbook PLD edited on Global saved under PLD, both persist across reload (amber ●, WB tag), PLD shows on the Workbook tab; every probe key reverted per ticker and the server file matched its snapshot (0 keys)._
 
 ## 0. Ask (user's words)
 

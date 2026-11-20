@@ -13,6 +13,7 @@ import { detectSRLevels, DEFAULT_SR_CONFIG } from "@/lib/srLevels";
 import { KEY_DEFAULTS, selectKeyDiagonals, selectKeyLevels, selectKeyPatterns, patternBreakouts, patternBounds, lastCross, lineBreak, trendlineValueAt } from "@/lib/keyTechnicals";
 import { computeMacdSr, macdSrLevelStrength, type MacdSrLevel } from "@/lib/macdSrLevels";
 import { barsFor, isPeriodComplete, resampleSeries } from "@shared/barMode";
+import { holidayCalendarFor, type HolidayFn } from "@shared/usMarketCalendar";
 
 export type WallScanKind = "pattern" | "tl-near" | "tl-break" | "sr-break" | "tl-intact" | "sr-intact" | "macdsr-break" | "macdsr-intact";
 
@@ -40,11 +41,11 @@ export interface WallScanOptions {
 }
 
 /** A daily series → each completed week's last value (the forming week is left out). */
-export function weeklyScanSeries(pts: { time: string; value: number }[]): { time: string; value: number }[] {
+export function weeklyScanSeries(pts: { time: string; value: number }[], cal?: HolidayFn): { time: string; value: number }[] {
   const rs = resampleSeries(pts.map((p) => p.time), pts.map((p) => p.value), "weekly");
   const out: { time: string; value: number }[] = [];
   rs.dates.forEach((d, i) => { const v = rs.values[i]; if (v != null && Number.isFinite(v)) out.push({ time: d, value: v }); });
-  if (out.length && !isPeriodComplete(out[out.length - 1].time.slice(0, 10), "weekly")) out.pop();
+  if (out.length && !isPeriodComplete(out[out.length - 1].time.slice(0, 10), "weekly", cal)) out.pop();
   return out;
 }
 
@@ -141,7 +142,7 @@ function patternGeom(p: any, dates: string[], closes: number[], trigIdx: number 
 export function scanSeries(ticker: string, pts: { time: string; value: number }[], opts: WallScanOptions): WallScanHit[] {
   const weekly = opts.bars === "weekly";
   const clean0 = pts.filter((p) => p && typeof p.time === "string" && Number.isFinite(p.value));
-  const clean = weekly ? weeklyScanSeries(clean0) : clean0;
+  const clean = weekly ? weeklyScanSeries(clean0, holidayCalendarFor(ticker)) : clean0;
   const hist = weekly && opts.historyBars > 0 ? barsFor(opts.historyBars, "weekly") : opts.historyBars;
   const tail = hist > 0 ? clean.slice(-hist) : clean;
   const n = tail.length;

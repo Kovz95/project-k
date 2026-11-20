@@ -25,6 +25,7 @@ const CSS_COLS = {
 };
 import { wilderRSI } from "@/lib/rsi";
 import { barKey, isPeriodComplete } from "@shared/barMode";
+import { holidayCalendarFor, type HolidayFn } from "@shared/usMarketCalendar";
 
 /** Bar size of the matching: the chart's weekly / monthly bars (completed periods), else daily.
  *  Day windows become bars of that size (50 / 200-day MA → 10 / 40 weeks or 3 / 10 months, 20 /
@@ -37,7 +38,7 @@ const SIM_PARAMS: Record<SimBars, { sma50: number; sma200: number; ret20: number
   monthly: { sma50: 3, sma200: 10, ret20: 1, ret63: 3, vol30: 3, perYear: 12, fwd: [1, 3, 6, 12], min: 48, perDay: 1 / 21, unit: "months" },
 };
 /** Each COMPLETED week's / month's last bar. */
-function periodBars<T extends { time: string }>(bars: T[], mode: "weekly" | "monthly"): T[] {
+function periodBars<T extends { time: string }>(bars: T[], mode: "weekly" | "monthly", cal?: HolidayFn): T[] {
   const out: T[] = [];
   let key = Number.NaN;
   for (const b of bars) {
@@ -45,7 +46,7 @@ function periodBars<T extends { time: string }>(bars: T[], mode: "weekly" | "mon
     if (out.length && k === key) out[out.length - 1] = b;
     else { out.push(b); key = k; }
   }
-  if (out.length && !isPeriodComplete(String(out[out.length - 1].time).slice(0, 10), mode)) out.pop();
+  if (out.length && !isPeriodComplete(String(out[out.length - 1].time).slice(0, 10), mode, cal)) out.pop();
   return out;
 }
 
@@ -330,7 +331,7 @@ interface SimilarSetupsResult {
 export function computeSimilarSetups(o: { ticker: string; ohlc: Array<{ time: string; close: number }>; topN: number; excludeLast: number; enabledSignals: Set<SignalKey>; simBars: SimBars }): SimilarSetupsResult | null {
   const { ticker, ohlc, topN, excludeLast, enabledSignals, simBars } = o;
     const SP = SIM_PARAMS[simBars];
-    const series = simBars === "daily" ? ohlc : periodBars(ohlc, simBars);
+    const series = simBars === "daily" ? ohlc : periodBars(ohlc, simBars, holidayCalendarFor(o.ticker));
     if (!ticker || series.length < SP.min) return null;
     const closes = series.map((bar) => bar.close);
     const sma50 = simpleMovingAverage(closes, SP.sma50);

@@ -14,6 +14,7 @@ import type { Hint } from "@/lib/hints/types";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { createSweepPool } from "@/lib/sweepPool";
 import { buildSingleBundle, resampleBundle } from "@/lib/universalSweep";
+import { holidayCalendarFor } from "@shared/usMarketCalendar";
 import { usePublishRankSettings } from "@/lib/rankSettings";
 import { SR_DEFAULTS, SR_RANK_BY, srScore, validateSignalRank, type SRCfg, type SRRankBy, type SRTicker } from "@/lib/signalRank";
 import { computeTicker, srSignalIds } from "@/lib/signalRankRun";
@@ -64,7 +65,7 @@ export function SignalRankPanel({ tickers, minYears, enabledSignalIds, sweepBarM
           try {
             const b0 = await buildSingleBundle(t, minBars, []);
             // Weekly: completed weeks only (the forming week is dropped), as the sweep's weekly bars.
-            const b = b0 && cfg.bars === "weekly" ? resampleBundle(b0, "weekly") : b0;
+            const b = b0 && cfg.bars === "weekly" ? resampleBundle(b0, "weekly", holidayCalendarFor(t)) : b0;
             if (b && !cancel.current) { const r = await pool.run<SRTicker>({ type: "run", payload: { bundle: b, cfg, signalIds: ids } }, async () => computeTicker(b, cfg, ids)); if (r) out.push(r); else missing.push(t); }
             else if (!b) missing.push(t);
           } catch { missing.push(t); }

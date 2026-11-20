@@ -4,6 +4,7 @@
 import { getPairsData } from "@/lib/dataService";
 import { MIN_HISTORY, SPREAD_Z_WINDOW, daysToBars, scoreAlignedPair, type PairResult, type PairScreenSettings } from "@/lib/pairsScreenerMath";
 import { isPeriodComplete } from "@shared/barMode";
+import { holidayCalendarFor } from "@shared/usMarketCalendar";
 
 export * from "@/lib/pairsScreenerMath";
 
@@ -16,7 +17,7 @@ export async function screenPair(A: string, B: string, st: PairScreenSettings): 
   let coint = data.cointStats;
   // Weekly: the unfinished last week doesn't count (the nightly alert reads completed weeks).
   const lastT = data.priceA.length ? String(data.priceA[data.priceA.length - 1].time).slice(0, 10) : "";
-  if (weekly && lastT && !isPeriodComplete(lastT, "weekly")) {
+  if (weekly && lastT && !isPeriodComplete(lastT, "weekly", holidayCalendarFor(A, B))) {
     pa = pa.slice(0, -1); pb = pb.slice(0, -1);
     z = z.filter((p) => String(p.time).slice(0, 10) < lastT);
     const { engleGrangerStats } = await import("@/lib/pairsScreenerMath");

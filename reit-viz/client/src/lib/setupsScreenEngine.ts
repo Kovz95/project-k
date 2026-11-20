@@ -4,6 +4,7 @@
 // (server/alerts/adapters.ts) run the same code.
 import { fetchOhlcSeries } from "@/lib/fetchOhlcSeries";
 import { barKey, isPeriodComplete } from "@shared/barMode";
+import { holidayCalendarFor, type HolidayFn } from "@shared/usMarketCalendar";
 import { fetchCloseSeries } from "@/lib/fetchCloseSeries";
 import { computeMetricFeature, loadMetricCols, metricFeatureKeys, metricsOfFeatures } from "@/lib/similarMetricFeatures";
 import {
@@ -163,7 +164,7 @@ export function cutOhlcAsOf<T extends { times: string[] }>(o: T, asOf?: string |
 type SetupsOhlc = { times: string[]; closes: number[]; highs: number[]; lows: number[]; opens: number[]; volumes: number[]; hasVolume: boolean };
 /** Daily OHLC → COMPLETED weekly bars (first open, max high, min low, last close, summed volume;
  *  dated the week's last trading day) — the Setups Screener's weekly bars (frequency plan F3 low). */
-export function weeklySetupsOhlc(o: SetupsOhlc): SetupsOhlc {
+export function weeklySetupsOhlc(o: SetupsOhlc, cal?: HolidayFn): SetupsOhlc {
   const w: SetupsOhlc = { times: [], closes: [], highs: [], lows: [], opens: [], volumes: [], hasVolume: o.hasVolume };
   let key = Number.NaN;
   for (let i = 0; i < o.times.length; i++) {
@@ -180,7 +181,7 @@ export function weeklySetupsOhlc(o: SetupsOhlc): SetupsOhlc {
     if (Number.isFinite(o.volumes[i])) w.volumes[j] += o.volumes[i];
   }
   const n = w.times.length;
-  if (n && !isPeriodComplete(String(w.times[n - 1]).slice(0, 10), "weekly")) for (const k of ["times", "closes", "highs", "lows", "opens", "volumes"] as const) (w[k] as unknown[]).pop();
+  if (n && !isPeriodComplete(String(w.times[n - 1]).slice(0, 10), "weekly", cal)) for (const k of ["times", "closes", "highs", "lows", "opens", "volumes"] as const) (w[k] as unknown[]).pop();
   return w;
 }
 /** Forward-return offsets (1M / 3M / 6M / 1Y) and the minimum history, in bars of the run. */
@@ -207,7 +208,7 @@ export async function analyzeOneTicker(params: {
   try {
     const sb = setupsBars(params.bars);
     const cut = cutOhlcAsOf(params.preFetched ?? await loadOhlcData(params.ticker), params.asOf);
-    const ohlc = params.bars === "weekly" ? weeklySetupsOhlc(cut) : cut;
+    const ohlc = params.bars === "weekly" ? weeklySetupsOhlc(cut, holidayCalendarFor(params.ticker)) : cut;
     const { times, closes, highs, lows, opens, volumes, hasVolume } = ohlc;
 
     if (closes.length < sb.min) { result.status = "skipped"; result.errorMsg = `only ${closes.length} ${params.bars === "weekly" ? "weeks" : "bars"}`; return result; }
@@ -313,7 +314,7 @@ export async function analyzeConsensus(params: {
   try {
     // Daily bars go to each preset (analyzeOneTicker resamples when weekly).
     const ohlc = cutOhlcAsOf(await loadOhlcData(params.ticker), params.asOf);
-    const minOk = params.bars === "weekly" ? weeklySetupsOhlc(ohlc).closes.length >= 104 : ohlc.closes.length >= 252;
+    const minOk = params.bars === "weekly" ? weeklySetupsOhlc(ohlc, holidayCalendarFor(params.ticker)).closes.length >= 104 : ohlc.closes.length >= 252;
     if (!minOk) { result.status = "skipped"; result.errorMsg = `only ${ohlc.closes.length} bars`; return result; }
 
     const presetKeys = Object.keys(params.presets);
