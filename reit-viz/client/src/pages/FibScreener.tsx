@@ -605,7 +605,7 @@ export default function FibScreener() {
           </div>
           <details className="text-[10px]">
             <summary className="cursor-pointer text-muted-foreground pb-1">Advanced</summary>
-            <div className="flex items-end gap-3 pt-1">
+            <div className="flex flex-wrap items-end gap-3 pt-1">
               <div className="flex flex-col">
                 <label className={lblCls} title="Move away from the level (as % of it) that counts as a bounce">Bounce %</label>
                 <input type="number" min={0.1} step={0.1} value={bounceThreshPct}

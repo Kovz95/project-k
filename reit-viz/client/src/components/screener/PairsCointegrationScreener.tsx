@@ -384,7 +384,7 @@ export function PairsCointegrationScreener() {
 
         <label className="flex items-center gap-1 text-[10px] text-muted-foreground uppercase tracking-wider" title="As of: screen on the bars up to this date (cointegration, z-scores and the backtest as they stood that day); 'View' then opens the pair with its Fractal Trendlines / Trendlines v2 anchored there. Empty = today.">
           As of
-          <DateInput className="h-7 w-28 text-xs" value={asOf} onChange={(v) => setAsOf(v || "")} data-testid="screener-asof" />
+          <DateInput className="h-7 w-36 text-xs" value={asOf} onChange={(v) => setAsOf(v || "")} data-testid="screener-asof" />
           {asOf && (<button type="button" className="normal-case text-[10px] text-muted-foreground hover:text-foreground" onClick={() => setAsOf("")} title="Back to today" data-testid="screener-asof-clear">Latest</button>)}
         </label>
         <label className="flex items-center gap-1 text-[10px] text-muted-foreground uppercase tracking-wider">

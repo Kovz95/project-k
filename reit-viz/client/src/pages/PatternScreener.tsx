@@ -29,7 +29,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { AlertTriangle, ArrowUpDown, Loader2, ExternalLink } from "lucide-react";
 import { ColHead } from "@/components/ColHead";
 import { catalogIndex, headerOf, helpOf, type ColumnDef } from "@/lib/columns/types";
@@ -640,7 +639,8 @@ export default function PatternScreener() {
         </TabsList>
       </Tabs>
 
-      <div className="grid grid-cols-1 lg:grid-cols-[360px_1fr] gap-4">
+      {/* minmax(0,1fr): the results table scrolls in its own box instead of widening the page. */}
+      <div className="grid grid-cols-1 lg:grid-cols-[360px_minmax(0,1fr)] gap-4">
         {/* Config panel */}
         <Card>
           <CardHeader className="py-2 px-3">
@@ -970,7 +970,7 @@ export default function PatternScreener() {
         </Card>
 
         {/* Results panel */}
-        <Card>
+        <Card className="min-w-0">
           <CardHeader className="py-2 px-3 flex flex-row items-center justify-between space-y-0">
             <CardTitle className="text-xs">
               Results · {sortedHits.length} hit{sortedHits.length === 1 ? "" : "s"}
@@ -998,7 +998,8 @@ export default function PatternScreener() {
               </div>
             )}
             <ColumnFilterBar cf={cf} shown={sortedHits.length} total={filteredHits.length} className="px-3 py-1 border-b border-border" />
-            <ScrollArea className="h-[68vh]">
+            {/* A plain scroll box (both axes): Radix ScrollArea hides sideways overflow, which clipped the right-hand columns. */}
+            <div className="h-[68vh] overflow-auto" data-testid="pattern-screener-results-scroll">
               <table className="w-full text-xs">
                 <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                   <tr className="text-left">
@@ -1090,7 +1091,7 @@ export default function PatternScreener() {
                     ))}
                 </div>
               )}
-            </ScrollArea>
+            </div>
           </CardContent>
         </Card>
       </div>

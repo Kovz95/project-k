@@ -548,7 +548,8 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
               history, on every lens (Single shows the full strip in its own header). */}
           {mode === "pd" && multCtx && <ValuationStrip c={multCtx} compact testId="vwb-valuation-strip" />}
         </div>
-        <div className="flex items-center gap-2">
+        {/* Wraps (fit-to-window): at 1920 the Basis / Window / Freq / Rolling groups pushed the toggles off-screen. */}
+        <div className="flex items-center gap-2 flex-wrap min-w-0">
           {/* Mode toggle */}
           <div className="flex items-center gap-0.5 border border-border rounded">
             {WORKBENCH_MODES.map(m => (
@@ -580,7 +581,7 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
               ))}
             </div>
             <button onClick={() => setRollAdj(!rollAdj)}
-              className={`px-1.5 py-0.5 text-[10px] border rounded ${rollAdj ? "border-primary/60 text-foreground bg-primary/15" : "border-border text-muted-foreground hover:bg-muted"}`}
+              className={`px-1.5 py-0.5 text-[10px] border rounded whitespace-nowrap ${rollAdj ? "border-primary/60 text-foreground bg-primary/15" : "border-border text-muted-foreground hover:bg-muted"}`}
               title={ROLL_ADJUST_HELP} data-testid="attr-roll-adjust">
               FY roll adj {rollAdj ? "on" : "off"}
             </button>

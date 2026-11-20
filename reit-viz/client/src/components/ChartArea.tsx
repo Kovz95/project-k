@@ -1710,7 +1710,8 @@ export default function ChartArea({
                 {activeTickerLabel || activeTicker || "—"}
               </span>
               {currentTicker && (
-                <span className="text-xs text-muted-foreground truncate hidden sm:inline">
+                // Deliberately truncated: the full name is the trigger's tooltip and one click away in the list.
+                <span className="text-xs text-muted-foreground truncate hidden sm:inline" data-fit-ignore>
                   {currentTicker.name}
                 </span>
               )}
