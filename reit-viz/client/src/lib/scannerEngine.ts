@@ -10,7 +10,7 @@ import {
   signalValueFormat as pairSignalValueFormat,
   analyzePairSignals,
 } from "@/lib/pairSignalAnalyzer";
-import { analyzeTicker, type ScannerSignalInput, type SignalType } from "@/lib/scannerSingle";
+import { analyzeTicker, type ScannerBars, type ScannerSignalInput, type SignalType } from "@/lib/scannerSingle";
 import { scannerPairRow, tradeHitOf, scannerPairAlertScore, SCANNER_PAIR_ALERT, type PairResult } from "@/lib/scannerPairRow";
 import { fetchDailyAnySymbol, fetchDailyMetric } from "@/lib/mtfData";
 import { isPriceMetric } from "@shared/metricChange";
@@ -152,14 +152,14 @@ export async function loadScannerSignal(ticker: string, metric: string, asOf?: s
 }
 
 /** One Singles row, exactly as runScan builds it. `sig`: signal on a metric (absent = price). */
-export function scannerSingleRow(ticker: string, classification: string, prices: Array<{ time: string; value: number }>, sig?: ScannerSignalInput): SingleResult {
-  const analysis = analyzeTicker(prices, ticker, sig);
+export function scannerSingleRow(ticker: string, classification: string, prices: Array<{ time: string; value: number }>, sig?: ScannerSignalInput, bars: ScannerBars = "daily"): SingleResult {
+  const analysis = analyzeTicker(prices, ticker, sig, bars);
   let row: SingleResult;
   if (analysis) {
     const best = analysis.bestNow;
     row = { ticker, classification, currentPrice: analysis.currentPrice, bestSignal: best?.signal ?? null, bestSignalValue: best?.currentSignalValue ?? null, bestBucketLabel: best?.bucket.label ?? "—", direction: best?.direction ?? null, quality: best?.bucket.quality ?? 0, expectedMove20dPct: best?.expectedMove20dPct ?? null, expectedPrice20d: best?.expectedPrice20d ?? null, hit20d: best?.bucket.hit_20d ?? null, tradeHit20d: tradeHitOf(best?.bucket), n: best?.bucket.n ?? 0, halfLifeDays: analysis.halfLifeDays };
   } else {
-    row = { ticker, classification, currentPrice: prices[prices.length - 1].value, bestSignal: null, bestSignalValue: null, bestBucketLabel: sig ? `insufficient ${sig.metric} history (<250 bars)` : "insufficient history (<250 bars)", direction: null, quality: 0, expectedMove20dPct: null, expectedPrice20d: null, hit20d: null, n: 0, halfLifeDays: null };
+    row = { ticker, classification, currentPrice: prices[prices.length - 1].value, bestSignal: null, bestSignalValue: null, bestBucketLabel: sig ? `insufficient ${sig.metric} history (<${bars === "weekly" ? "120 weeks" : "250 bars"})` : `insufficient history (<${bars === "weekly" ? "120 weeks" : "250 bars"})`, direction: null, quality: 0, expectedMove20dPct: null, expectedPrice20d: null, hit20d: null, n: 0, halfLifeDays: null };
   }
   if (analysis && !analysis.bestNow) row.bestBucketLabel = "current buckets too small (n<20)";
   return row;

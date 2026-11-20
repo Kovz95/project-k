@@ -1,6 +1,7 @@
 // One name's Scanner signals and buckets, moved verbatim out of scannerEngine so
 // the replay worker can load them without that file's app imports.
 import { wilderRSI } from "@/lib/rsi";
+import { barKey, isPeriodComplete } from "@shared/barMode";
 import { tradeEdge, edgeEvidence, upShare } from "@/lib/tradeEdge";
 
 // ── Rolling Z-score (60-bar) ──────────────────────────────────────────────────
@@ -94,6 +95,40 @@ export const PCT_BINS: [number, number, string][] = [
   [60,75,"60–75 pct"],[75,90,"75–90 pct"],[90,95,"90–95 pct"],[95,100.0001,"95–100 pct"],
 ];
 export const HORIZON_DAYS = [5, 10, 20, 60];
+
+/** Bar size of a Scanner run (frequency plan F3 low). Weekly: completed weeks only; z over 12
+ *  weeks, the classic 40-week average, RSI(14) of weekly bars, forward 1 / 2 / 4 / 12 weeks in the
+ *  5d / 10d / 20d / 60d slots, half-lives back in trading days. */
+export type ScannerBars = "daily" | "weekly";
+interface ScanParams { zWin: number; maWin: number; horizons: number[]; minBars: number; barDays: number; horizonWord: string }
+const SCAN_PARAMS: Record<ScannerBars, ScanParams> = {
+  daily: { zWin: Z_WINDOW, maWin: 200, horizons: HORIZON_DAYS, minBars: 250, barDays: 1, horizonWord: "20 trading days" },
+  weekly: { zWin: 12, maWin: 40, horizons: [1, 2, 4, 12], minBars: 120, barDays: 5, horizonWord: "4 weeks" },
+};
+/** The parameters of the analysis in progress (analyzeTicker is synchronous). */
+let P: ScanParams = SCAN_PARAMS.daily;
+const halfLifeInDays = (hl: number | null) => (hl == null || P.barDays === 1 ? hl : Math.round(hl * P.barDays * 10) / 10);
+/** Display label of a horizon slot (5 / 10 / 20 / 60) on a bar size. */
+export const scannerHorizonLabel = (slot: number, bars: ScannerBars = "daily"): string =>
+  bars === "weekly" ? `${SCAN_PARAMS.weekly.horizons[HORIZON_DAYS.indexOf(slot)]}w` : `${slot}d`;
+
+/** Daily points (and a metric carried on them) → each COMPLETED week's last point. */
+export function weeklyScannerInput(prices: Array<{ time: string; value: number }>, sig?: ScannerSignalInput): { prices: Array<{ time: string; value: number }>; sig?: ScannerSignalInput } {
+  const keepIdx: number[] = [];
+  let key = Number.NaN;
+  for (let i = 0; i < prices.length; i++) {
+    const p = prices[i];
+    if (!p) continue;
+    const k = barKey(String(p.time).slice(0, 10), "weekly");
+    if (keepIdx.length && k === key) keepIdx[keepIdx.length - 1] = i;
+    else { keepIdx.push(i); key = k; }
+  }
+  if (keepIdx.length && !isPeriodComplete(String(prices[keepIdx[keepIdx.length - 1]].time).slice(0, 10), "weekly")) keepIdx.pop();
+  return {
+    prices: keepIdx.map((i) => prices[i]),
+    ...(sig ? { sig: { ...sig, signal: keepIdx.map((i) => sig.signal[i] ?? null) } } : {}),
+  };
+}
 export const SIGNAL_TYPES = ["price_z", "dist_200ma", "rsi14", "pct"] as const;
 export type SignalType = (typeof SIGNAL_TYPES)[number];
 
@@ -145,11 +180,13 @@ export function computeBuckets(signal: SignalType, signalValues: (number | null)
     const aboveCentre: boolean = signal === "rsi14" || signal === "pct" ? midVal > 50 : midVal > 0;
     const aboveCentreExpectFall: boolean = highMeansCheap ? !aboveCentre : aboveCentre;
     const row: BucketRow = { signal, label, low, high, n: idxs.length, avg_5d: null, hit_5d: null, avg_10d: null, hit_10d: null, avg_20d: null, hit_20d: null, avg_60d: null, hit_60d: null, quality: 0, priceLevelLow: null, priceLevelHigh: null };
-    for (const days of HORIZON_DAYS) {
+    // Slots keyed 5d / 10d / 20d / 60d; the run's horizons (weekly: 1 / 2 / 4 / 12 bars) fill them.
+    for (let hk = 0; hk < HORIZON_DAYS.length; hk++) {
+      const days = HORIZON_DAYS[hk], h = P.horizons[hk];
       const rets: number[] = [];
       for (const idx of idxs) {
-        if (idx + days >= n || closePrices[idx] <= 0) continue;
-        rets.push((closePrices[idx + days] - closePrices[idx]) / closePrices[idx] * 100);
+        if (idx + h >= n || closePrices[idx] <= 0) continue;
+        rets.push((closePrices[idx + h] - closePrices[idx]) / closePrices[idx] * 100);
       }
       if (!rets.length) continue;
       const avg = rets.reduce((s, v) => s + v, 0) / rets.length;
@@ -182,17 +219,27 @@ export interface ScannerSignalInput {
   highMeansCheap?: boolean;
 }
 
-export function analyzeTicker(prices: Array<{ time: string; value: number }>, ticker: string, sig?: ScannerSignalInput): SingleSignalResult | null {
+export function analyzeTicker(prices: Array<{ time: string; value: number }>, ticker: string, sig?: ScannerSignalInput, bars: ScannerBars = "daily"): SingleSignalResult | null {
+  if (bars === "weekly") {
+    const w = weeklyScannerInput(prices, sig);
+    const prev = P;
+    P = SCAN_PARAMS.weekly;
+    try { return analyzeTickerOn(w.prices, ticker, w.sig); } finally { P = prev; }
+  }
+  return analyzeTickerOn(prices, ticker, sig);
+}
+
+function analyzeTickerOn(prices: Array<{ time: string; value: number }>, ticker: string, sig?: ScannerSignalInput): SingleSignalResult | null {
   if (sig) return analyzeTickerOnMetric(prices, ticker, sig);
   const clean = prices.filter(p => p && p.value > 0 && isFinite(p.value));
-  if (clean.length < 250) return null;
+  if (clean.length < P.minBars) return null;
   const vals = clean.map(p => p.value);
   const logVals = vals.map(v => Math.log(v));
   const dates = clean.map(p => p.time);
   const n = vals.length;
   const lastIdx = n - 1;
-  const zScores = rollingZScore(logVals, Z_WINDOW);
-  const ma200 = rollingMean(vals, 200);
+  const zScores = rollingZScore(logVals, P.zWin);
+  const ma200 = rollingMean(vals, P.maWin);
   const dist200 = vals.map((v, i) => ma200[i] != null && ma200[i]! > 0 ? (v - ma200[i]!) / ma200[i]! * 100 : null);
   const rsi = computeRSI(vals, 14);
   const pct = computePercentile(vals);
@@ -205,9 +252,9 @@ export function analyzeTicker(prices: Array<{ time: string; value: number }>, ti
   // Compute price level ranges for z-score buckets
   const curZ = zScores[lastIdx];
   if (curZ != null) {
-    const logSlice = logVals.slice(lastIdx - Z_WINDOW + 1, lastIdx + 1);
-    const mu = logSlice.reduce((s, v) => s + v, 0) / Z_WINDOW;
-    const sigma = Math.sqrt(logSlice.reduce((s, v) => s + (v - mu) ** 2, 0) / Z_WINDOW);
+    const logSlice = logVals.slice(lastIdx - P.zWin + 1, lastIdx + 1);
+    const mu = logSlice.reduce((s, v) => s + v, 0) / P.zWin;
+    const sigma = Math.sqrt(logSlice.reduce((s, v) => s + (v - mu) ** 2, 0) / P.zWin);
     for (const b of priceZBuckets) {
       const lo = b.low === -Infinity ? -3.5 : b.low;
       const hi = b.high === Infinity ? 3.5 : b.high;
@@ -249,7 +296,7 @@ export function analyzeTicker(prices: Array<{ time: string; value: number }>, ti
   // Find best signal
   let bestNow: SingleSignalResult["bestNow"] = null;
   let bestQ = -Infinity;
-  const normalUp = upShare(vals);
+  const normalUp = upShare(vals, P.horizons[2]);
   for (const sig of currentSignals) {
     if (sig.value == null) continue;
     const allBuckets = buckets[sig.signal];
@@ -266,14 +313,14 @@ export function analyzeTicker(prices: Array<{ time: string; value: number }>, ti
         direction: dir,
         expectedMove20dPct: expectedMove,
         expectedPrice20d: expectedPrice,
-        rationale: `${signalLabel(sig.signal)} = ${signalValueFormat(sig.signal, sig.value)} sits in the "${b.label}" bucket. Historically, ${ticker} moved ${expectedMove >= 0 ? "+" : ""}${expectedMove.toFixed(2)}% on average over the next 20 trading days (n=${b.n}, ${edgeEvidence(edge)}). ${edge.label}.`,
+        rationale: `${signalLabel(sig.signal)} = ${signalValueFormat(sig.signal, sig.value)} sits in the "${b.label}" bucket. Historically, ${ticker} moved ${expectedMove >= 0 ? "+" : ""}${expectedMove.toFixed(2)}% on average over the next ${P.horizonWord} (n=${b.n}, ${edgeEvidence(edge)}). ${edge.label}.`,
       };
     }
   }
 
   return {
     ticker, firstDate: dates[0], lastDate: dates[lastIdx], n, currentPrice: vals[lastIdx],
-    currentSignals, buckets, bestNow, halfLifeDays: computeHalfLife(zScores),
+    currentSignals, buckets, bestNow, halfLifeDays: halfLifeInDays(computeHalfLife(zScores)),
     series: {
       price_z: { values: zScores },
       dist_200ma: { values: dist200 },
@@ -296,7 +343,7 @@ function analyzeTickerOnMetric(prices: Array<{ time: string; value: number }>, t
     const p = prices[i], s = sig.signal[i];
     if (p && p.value > 0 && isFinite(p.value) && s != null && isFinite(s)) keep.push(i);
   }
-  if (keep.length < 250) return null;
+  if (keep.length < P.minBars) return null;
   const vals = keep.map((i) => prices[i].value);
   const sv = keep.map((i) => sig.signal[i] as number);
   const dates = keep.map((i) => prices[i].time);
@@ -304,8 +351,8 @@ function analyzeTickerOnMetric(prices: Array<{ time: string; value: number }>, t
   const lastIdx = n - 1;
   const flip = !!sig.highMeansCheap;
   const positive = sv.every((v) => v > 0);
-  const zScores = rollingZScore(sv, Z_WINDOW);
-  const ma200 = rollingMean(sv, 200);
+  const zScores = rollingZScore(sv, P.zWin);
+  const ma200 = rollingMean(sv, P.maWin);
   const dist200 = sv.map((v, i) => positive && ma200[i] != null && ma200[i]! > 0 ? (v - ma200[i]!) / ma200[i]! * 100 : null);
   const rsi = computeRSI(sv, 14);
   const pct = computePercentile(sv);
@@ -317,9 +364,9 @@ function analyzeTickerOnMetric(prices: Array<{ time: string; value: number }>, t
 
   // Metric levels each bucket maps to, from today's mean / spread / 200-bar average.
   if (zScores[lastIdx] != null) {
-    const win = sv.slice(lastIdx - Z_WINDOW + 1, lastIdx + 1);
-    const mu = win.reduce((s, v) => s + v, 0) / Z_WINDOW;
-    const sigma = Math.sqrt(win.reduce((s, v) => s + (v - mu) ** 2, 0) / Z_WINDOW);
+    const win = sv.slice(lastIdx - P.zWin + 1, lastIdx + 1);
+    const mu = win.reduce((s, v) => s + v, 0) / P.zWin;
+    const sigma = Math.sqrt(win.reduce((s, v) => s + (v - mu) ** 2, 0) / P.zWin);
     for (const b of zBuckets) {
       b.priceLevelLow = mu + (b.low === -Infinity ? -3.5 : b.low) * sigma;
       b.priceLevelHigh = mu + (b.high === Infinity ? 3.5 : b.high) * sigma;
@@ -352,7 +399,7 @@ function analyzeTickerOnMetric(prices: Array<{ time: string; value: number }>, t
 
   let bestNow: SingleSignalResult["bestNow"] = null;
   let bestQ = -Infinity;
-  const normalUp = upShare(vals);
+  const normalUp = upShare(vals, P.horizons[2]);
   for (const s of currentSignals) {
     if (s.value == null) continue;
     const b = buckets[s.signal].find((r) => s.value! >= r.low && s.value! < r.high);
@@ -366,14 +413,14 @@ function analyzeTickerOnMetric(prices: Array<{ time: string; value: number }>, t
         direction: expectedMove > 0.3 ? "long" : expectedMove < -0.3 ? "short" : "neutral",
         expectedMove20dPct: expectedMove,
         expectedPrice20d: vals[lastIdx] * (1 + expectedMove / 100),
-        rationale: `${signalLabelOn(s.signal, sig.metric)} = ${signalValueFormat(s.signal, s.value)} sits in the "${b.label}" bucket. Historically, ${ticker}'s price moved ${expectedMove >= 0 ? "+" : ""}${expectedMove.toFixed(2)}% on average over the next 20 trading days (n=${b.n}, ${edgeEvidence(edge)}). ${edge.label}.`,
+        rationale: `${signalLabelOn(s.signal, sig.metric)} = ${signalValueFormat(s.signal, s.value)} sits in the "${b.label}" bucket. Historically, ${ticker}'s price moved ${expectedMove >= 0 ? "+" : ""}${expectedMove.toFixed(2)}% on average over the next ${P.horizonWord} (n=${b.n}, ${edgeEvidence(edge)}). ${edge.label}.`,
       };
     }
   }
 
   return {
     ticker, firstDate: dates[0], lastDate: dates[lastIdx], n, currentPrice: vals[lastIdx],
-    currentSignals, buckets, bestNow, halfLifeDays: computeHalfLife(zScores),
+    currentSignals, buckets, bestNow, halfLifeDays: halfLifeInDays(computeHalfLife(zScores)),
     series: { price_z: { values: zScores }, dist_200ma: { values: dist200 }, rsi14: { values: rsi }, pct: { values: pct } },
     signalOn: sig.metric,
     currentSignalLevel: sv[lastIdx],

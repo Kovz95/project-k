@@ -120,9 +120,11 @@ interface SingleSignalAnalyzerProps {
   priceOnly?: boolean;
   /** The run's metric (docs/metric-expansion-plan.md §3.11): signals on it, returns on price. Absent / "close" = price. */
   metric?: string;
+  /** The run's bar size (weekly = completed weeks). */
+  bars?: "daily" | "weekly";
 }
 
-function SingleSignalAnalyzer({ ticker, initialPrices, asFloating = false, onClose, asOf, priceOnly = false, metric }: SingleSignalAnalyzerProps) {
+function SingleSignalAnalyzer({ ticker, initialPrices, asFloating = false, onClose, asOf, priceOnly = false, metric, bars = "daily" }: SingleSignalAnalyzerProps) {
   const [activeSignal, setActiveSignal] = useState<SignalType>("price_z");
   const [prices, setPrices] = useState<Array<{ time: string; value: number }> | null>(null);
   const [signal, setSignal] = useState<number[] | null>(null);
@@ -158,10 +160,10 @@ function SingleSignalAnalyzer({ ticker, initialPrices, asFloating = false, onClo
     if (mo && (!signal || signal.length !== prices.length)) return null;
     try {
       return mo && signal
-        ? analyzeTicker(prices, ticker, { signal, metric: mo.metric, highMeansCheap: mo.highMeansCheap })
-        : analyzeTicker(prices, ticker);
+        ? analyzeTicker(prices, ticker, { signal, metric: mo.metric, highMeansCheap: mo.highMeansCheap }, bars)
+        : analyzeTicker(prices, ticker, undefined, bars);
     } catch (e) { console.warn("[SingleSignalAnalyzer]", e); return null; }
-  }, [prices, signal, ticker, mo]);
+  }, [prices, signal, ticker, mo, bars]);
 
   const panelClass = asFloating
     ? "fixed top-16 right-4 z-40 w-[640px] max-w-[95vw] max-h-[80vh] flex flex-col bg-card border border-border rounded-lg shadow-2xl overflow-hidden"
@@ -607,6 +609,11 @@ export default function Scanner() {
   const universePin = useUniversePin();
   const [skipped, setSkipped] = useState<SkippedName[]>([]);
   const [scanMode, setScanMode] = useState<ScanMode>("singles");
+  // Singles on daily or weekly bars (frequency plan F3 low); pairs + replay stay daily.
+  const [scanBars, setScanBars] = useState<"daily" | "weekly">("daily");
+  const effScanBars: "daily" | "weekly" = scanMode === "singles" ? scanBars : "daily";
+  /** The bars the shown singles rows were scanned on (the drill-down follows them). */
+  const [lastRunBars, setLastRunBars] = useState<"daily" | "weekly">("daily");
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState({ done: 0, total: 0, currentTask: "" });
   const [singleResults, setSingleResults] = useState<SingleResult[]>([]);
@@ -694,10 +701,11 @@ export default function Scanner() {
   const serializeWorkspace = useCallback(() => ({
     universeMode, selectedBasket, classField, groupScope: group.serialize(), scanMode, singleSort, pairSort,
     minN, pairRule, singleRule, replayStepSingles, replayStepPairs, filterQuery, hideSmall, asOf,
+    ...(scanBars === "weekly" ? { scanBars } : {}),
     colFiltersSingles: singlesCf.filters, colFiltersPairs: pairsCf.filters,
     universePin: universePin.serialize(),
     ...(isPriceMetric(metric) ? {} : { metric }),
-  }), [universeMode, selectedBasket, classField, group.serialize, scanMode, singleSort, pairSort, minN, pairRule, singleRule, replayStepSingles, replayStepPairs, filterQuery, hideSmall, asOf, singlesCf.filters, pairsCf.filters, universePin.serialize, metric]);
+  }), [universeMode, selectedBasket, classField, group.serialize, scanMode, singleSort, pairSort, minN, pairRule, singleRule, replayStepSingles, replayStepPairs, filterQuery, hideSmall, asOf, scanBars, singlesCf.filters, pairsCf.filters, universePin.serialize, metric]);
   /** Saved scope, or the single level + value saved before the group scope. */
   const restoreGroup = useCallback((c: any) => {
     if (c?.groupScope) group.hydrate(c.groupScope);
@@ -712,6 +720,7 @@ export default function Scanner() {
     if (typeof c.classField === "string" && c.classField) setClassField(c.classField);
     restoreGroup(c);
     if (c.scanMode === "singles" || c.scanMode === "pairs") setScanMode(c.scanMode);
+    setScanBars(c.scanBars === "weekly" ? "weekly" : "daily");
     if (c.singleSort && typeof c.singleSort.key === "string" && (c.singleSort.dir === 1 || c.singleSort.dir === -1)) setSingleSort(c.singleSort);
     if (c.pairSort && typeof c.pairSort.key === "string" && (c.pairSort.dir === 1 || c.pairSort.dir === -1)) setPairSort(c.pairSort);
     if (Number.isFinite(c.minN)) setMinN(c.minN);
@@ -795,6 +804,7 @@ export default function Scanner() {
     const live = () => tag === runTag.current;
     setScanning(true); setError(null); setSingleResults([]); setPairResults([]); setSkipped([]);
     setLastRunAsOf(asOf);
+    setLastRunBars(effScanBars);
     setResultMetric(mo ? mo.metric : "close");
     setMetricGate(null);
     let gateShown = false;
@@ -820,7 +830,7 @@ export default function Scanner() {
             const s = await loadScannerSignal(ticker, mo.metric, asOf || undefined, metricBatch?.get(ticker));
             if (s.gate && !gateShown && live()) { gateShown = true; setMetricGate(s.gate); }
             if (!s.ok) missed.push({ ticker, reason: s.reason });
-            else rowSlots[i] = scannerSingleRow(ticker, classMap.get(ticker) || "—", s.prices, { signal: s.signal, metric: mo.metric, highMeansCheap: mo.highMeansCheap });
+            else rowSlots[i] = scannerSingleRow(ticker, classMap.get(ticker) || "—", s.prices, { signal: s.signal, metric: mo.metric, highMeansCheap: mo.highMeansCheap }, effScanBars);
           }
         } catch (e) {
           console.warn(`[Scanner] fetch failed for ${ticker}:`, e);
@@ -834,7 +844,7 @@ export default function Scanner() {
       try {
         const pts = priceOnly.has(ticker) ? await loadYahooScannerPrices(ticker, asOf || undefined) : await loadScannerPrices(ticker, asOf || undefined);
         if (!pts) missed.push({ ticker, reason: "no prices, or under 250 bars" });
-        else if (singles) rowSlots[i] = scannerSingleRow(ticker, classMap.get(ticker) || "—", pts);
+        else if (singles) rowSlots[i] = scannerSingleRow(ticker, classMap.get(ticker) || "—", pts, undefined, effScanBars);
         else priceSlots[i] = pts;
       } catch (e) {
         console.warn(`[Scanner] fetch failed for ${ticker}:`, e);
@@ -1006,6 +1016,13 @@ export default function Scanner() {
               <TabsTrigger value="pairs" disabled={scanning} className="text-[11px] px-3">Pairs</TabsTrigger>
             </TabsList>
           </Tabs>
+          <div className={`flex rounded border border-border overflow-hidden h-7 ${scanMode !== "singles" ? "opacity-40" : ""}`}
+            title={scanMode !== "singles" ? "Pairs scan on daily bars." : "Bars: daily, or completed weeks — z over 12 weeks, the 40-week average, RSI(14) of weekly bars, forward 1 / 2 / 4 / 12 weeks (= the 5d / 10d / 20d / 60d columns). Replay stays daily."}>
+            {(["daily", "weekly"] as const).map((b) => (
+              <button key={b} type="button" disabled={scanning || scanMode !== "singles"} onClick={() => setScanBars(b)} data-testid={`scanner-bars-${b}`}
+                className={`px-2 text-[11px] ${effScanBars === b ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent"}`}>{b === "daily" ? "D" : "W"}</button>
+            ))}
+          </div>
           <div className="h-5 w-px bg-border mx-1" />
           <Database className="w-3.5 h-3.5 text-muted-foreground" />
           {/* Universe source */}
@@ -1075,7 +1092,7 @@ export default function Scanner() {
               return {
                 // A Global group stays live: the alert follows it. Otherwise the names are frozen.
                 // A metric (singles only; absent = price): the signals read it, returns stay on price.
-                spec: { tickers: activeTickers, mode: scanMode, minN, pairRule, universe: universeMode === "classification" && !universePin.exact ? alertUniverseOfScope(group.serialize()) : { kind: "list" }, ...(scanMode === "singles" && !isPriceMetric(metric) ? { metric } : {}) },
+                spec: { tickers: activeTickers, mode: scanMode, minN, pairRule, universe: universeMode === "classification" && !universePin.exact ? alertUniverseOfScope(group.serialize()) : { kind: "list" }, ...(scanMode === "singles" && !isPriceMetric(metric) ? { metric } : {}), ...(effScanBars === "weekly" ? { bars: "weekly" } : {}) },
                 summary: `Every night: scan ${scanMode === "pairs" ? `${(activeTickers.length * (activeTickers.length - 1)) / 2} pairs` : `${activeTickers.length} names${!isPriceMetric(metric) ? ` with the signal on ${metric} (returns on price)` : ""}`} and report ${scanMode === "pairs" ? "pairs" : "names"} that newly enter a long/short signal bucket (n ≥ ${minN}).${scanMode === "pairs" ? ` Pairs need ${pairRule.minN}+ samples, ${pairRule.minTradeHit}%+ worked and a ${pairRule.minMovePct}%+ move; the strongest ${pairRule.top} are kept.` : ""}`,
               };
             }}
@@ -1205,7 +1222,7 @@ export default function Scanner() {
       </div>
 
       {/* Floating drill-down analyzers */}
-      {drillTicker && <SingleSignalAnalyzer ticker={drillTicker} asFloating onClose={() => setDrillTicker(null)} asOf={lastRunAsOf || undefined} priceOnly={priceOnly.has(drillTicker)} metric={resultMo?.metric} />}
+      {drillTicker && <SingleSignalAnalyzer ticker={drillTicker} asFloating onClose={() => setDrillTicker(null)} asOf={lastRunAsOf || undefined} priceOnly={priceOnly.has(drillTicker)} metric={resultMo?.metric} bars={lastRunBars} />}
       {drillPair && <PairSignalAnalyzer tickerA={drillPair.a} tickerB={drillPair.b} onClose={() => setDrillPair(null)} asOf={lastRunAsOf || undefined} priceOnlyA={priceOnly.has(drillPair.a)} priceOnlyB={priceOnly.has(drillPair.b)} />}
     </div>
   );

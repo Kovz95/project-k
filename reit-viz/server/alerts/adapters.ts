@@ -1184,7 +1184,7 @@ const signalScanner: Adapter = async (spec) => {
         try {
           const s = await eng.loadScannerSignal(t, mopts.metric);
           if (!s.ok) { noteSkipped(t); return; }
-          const h = hit(t, eng.scannerSingleRow(t, "—", s.prices, { signal: s.signal, metric: mopts.metric, highMeansCheap: mopts.highMeansCheap }));
+          const h = hit(t, eng.scannerSingleRow(t, "—", s.prices, { signal: s.signal, metric: mopts.metric, highMeansCheap: mopts.highMeansCheap }, spec.bars === "weekly" ? "weekly" : "daily"));
           if (h) out.push(h);
         } catch { noteSkipped(t); }
       });
@@ -1194,7 +1194,7 @@ const signalScanner: Adapter = async (spec) => {
   }
   const perChunk = await boundedMap(chunks, async (c) => {
     const got = await loadChunk(c);
-    return c.flatMap((t) => { const p = got.get(t); const h = p ? hit(t, eng.scannerSingleRow(t, "—", p)) : undefined; return h ? [h] : []; });
+    return c.flatMap((t) => { const p = got.get(t); const h = p ? hit(t, eng.scannerSingleRow(t, "—", p, undefined, spec.bars === "weekly" ? "weekly" : "daily")) : undefined; return h ? [h] : []; });
   }, { concurrency: 2, size, units: names.length });
   return perChunk.flat();
 };
