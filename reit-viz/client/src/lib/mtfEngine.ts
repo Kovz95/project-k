@@ -7,7 +7,7 @@
 // custom bar-based horizons — the shared kernel is hardwired to daily
 // HORIZONS in three places, and generalizing it would churn ~15 pages.
 
-import type { MtfBundle } from "@/lib/mtfData";
+import type { MtfBundle, TfSeries } from "@/lib/mtfData";
 import {
   conditionInstances,
   computeConditionMatrix,
@@ -26,6 +26,15 @@ export const DAILY_MTF_HORIZONS: MtfHorizon[] = [
   { label: "1M", bars: 21 },
   { label: "2M", bars: 42 },
   { label: "3M", bars: 63 },
+];
+
+/** Weekly-base horizons (bars = weeks; calendar-matched to the daily labels). */
+export const WEEKLY_MTF_HORIZONS: MtfHorizon[] = [
+  { label: "1W", bars: 1 },
+  { label: "2W", bars: 2 },
+  { label: "1M", bars: 4 },
+  { label: "2M", bars: 9 },
+  { label: "3M", bars: 13 },
 ];
 
 /** Monthly-base horizons (bars = calendar months). */
@@ -48,8 +57,11 @@ export const HOURLY_MTF_HORIZONS: MtfHorizon[] = [
 
 export type MtfDirection = "long" | "short";
 
+/** The bar series a scan steps along (entries and forward returns). */
+export type MtfBase = "H" | "D" | "W" | "M";
+
 export interface MtfSettings {
-  baseTf: "H" | "D" | "M";
+  baseTf: MtfBase;
   /** PERCENT in the UI (5 = +5%); divided by 100 at the kernel call. */
   targetPct: number;
   cooldownBars: number;
@@ -88,8 +100,10 @@ export const DEFAULT_MTF_SETTINGS: MtfSettings = {
 
 /** Base-TF-appropriate defaults for the fields that depend on bar density. */
 export function defaultsForBase(
-  baseTf: "H" | "D" | "M",
+  baseTf: MtfBase,
 ): Pick<MtfSettings, "cooldownBars" | "horizonLabel" | "freqFloorPerYear" | "minOccurrences"> {
+  // Weekly: ~2 weeks between episodes, a 1-month read, about one setup a year.
+  if (baseTf === "W") return { cooldownBars: 2, horizonLabel: "1M", freqFloorPerYear: 1, minOccurrences: 6 };
   // Monthly conjunctions are sparse (~0.25-1/yr even on 30-year tickers) —
   // the daily floors would qualify nothing.
   if (baseTf === "M") return { cooldownBars: 2, horizonLabel: "3M", freqFloorPerYear: 0.25, minOccurrences: 5 };
@@ -98,8 +112,25 @@ export function defaultsForBase(
     : { cooldownBars: 10, horizonLabel: "1M", freqFloorPerYear: 2, minOccurrences: 8 };
 }
 
-export function horizonsForBase(baseTf: "H" | "D" | "M"): MtfHorizon[] {
-  return baseTf === "H" ? HOURLY_MTF_HORIZONS : baseTf === "M" ? MONTHLY_MTF_HORIZONS : DAILY_MTF_HORIZONS;
+export function horizonsForBase(baseTf: MtfBase): MtfHorizon[] {
+  return baseTf === "H" ? HOURLY_MTF_HORIZONS : baseTf === "M" ? MONTHLY_MTF_HORIZONS : baseTf === "W" ? WEEKLY_MTF_HORIZONS : DAILY_MTF_HORIZONS;
+}
+
+/** The base's bar series (weekly = the bundle's weekly bars; the last may be the forming week). */
+export function baseSeriesOf(bundle: MtfBundle, baseTf: MtfBase): TfSeries {
+  return baseTf === "H" ? bundle.hourly! : baseTf === "M" ? bundle.monthly : baseTf === "W" ? bundle.weekly : bundle.daily;
+}
+/** A date label per base bar (weekly = each week's last trading day). */
+export function baseDatesOf(bundle: MtfBundle, baseTf: MtfBase): string[] {
+  return baseTf === "H" ? bundle.hourlyDates : baseTf === "M" ? bundle.monthly.keys : baseTf === "W" ? bundle.weeklyEndDates : bundle.daily.keys;
+}
+/** Closes forward returns are measured on (a metric bundle's price outcome on the same bars). */
+export function baseOutcomeOf(bundle: MtfBundle, baseTf: MtfBase): number[] {
+  const base = baseSeriesOf(bundle, baseTf);
+  if (!bundle.outcome) return base.closes;
+  if (baseTf === "M") return bundle.outcome.monthly;
+  if (baseTf === "W") return bundle.weeklyDailyIndexMap.map((di) => bundle.outcome!.daily[di]);
+  return bundle.outcome.daily;
 }
 
 export interface MtfHorizonRow {
@@ -240,7 +271,7 @@ const TF_RANK = { H: 0, D: 1, W: 2, M: 3 } as const;
  * pairs (contradictions/redundancies; also enforces "cross-TF or
  * cross-indicator" by construction).
  */
-export function enumeratePairs(instances: ConditionInstance[], baseTf: "H" | "D" | "M"): ConditionInstance[][] {
+export function enumeratePairs(instances: ConditionInstance[], baseTf: MtfBase): ConditionInstance[][] {
   const legs = instances.filter((i) => TF_RANK[i.tf] >= TF_RANK[baseTf]);
   const out: ConditionInstance[][] = [];
   for (let a = 0; a < legs.length; a++) {
@@ -267,17 +298,17 @@ export async function runMtfScan(opts: {
 }): Promise<MtfScanResult> {
   const { bundle, settings, onProgress, cancelRef } = opts;
   const baseTf = settings.baseTf === "H" && !bundle.hourly ? "D" : settings.baseTf;
-  const base = baseTf === "H" ? bundle.hourly! : baseTf === "M" ? bundle.monthly : bundle.daily;
+  const base = baseSeriesOf(bundle, baseTf);
   const horizons = horizonsForBase(baseTf);
   const targetFraction = settings.targetPct / 100;
   // A close-only metric bundle (P15): conditions read the metric, returns are measured on price.
-  const outcomeCloses = bundle.outcome ? (baseTf === "M" ? bundle.outcome.monthly : bundle.outcome.daily) : base.closes;
+  const outcomeCloses = baseOutcomeOf(bundle, baseTf);
 
   const instances = conditionInstances(bundle);
   const matrix = computeConditionMatrix(bundle, baseTf, instances);
 
   // Span for freq/yr: base-series calendar span.
-  const baseKeys = baseTf === "H" ? bundle.hourlyDates : baseTf === "M" ? bundle.monthly.keys : bundle.daily.keys;
+  const baseKeys = baseDatesOf(bundle, baseTf);
   const firstDate = baseKeys[0];
   const lastDate = baseKeys[baseKeys.length - 1];
   const spanYears = Math.max(
@@ -285,7 +316,7 @@ export async function runMtfScan(opts: {
     0.25,
   );
 
-  const entryLabelOf = (idx: number) => (baseTf === "H" ? bundle.hourlyDates[idx] : baseTf === "M" ? bundle.monthly.keys[idx] : bundle.daily.keys[idx]);
+  const entryLabelOf = (idx: number) => baseKeys[idx];
 
   const evaluateCombo = (legs: ConditionInstance[]): MtfSetupRow[] => {
     const states = legs.map((l) => matrix.get(l.key)!).filter(Boolean);

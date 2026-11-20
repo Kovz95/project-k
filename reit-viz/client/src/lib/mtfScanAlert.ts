@@ -23,6 +23,11 @@ export async function runMtfScanTarget(t: MtfScanTarget, settings: MtfSettings, 
   }
   const res = await runMtfScan({ bundle: b, settings, onProgress: () => {}, cancelRef: { current: false } });
   const kept = multi ? [...res.qualified].sort((x, y) => y.hitRate - x.hitRate).slice(0, MTF_PER_SYMBOL_KEEP) : res.qualified;
-  for (const r of kept) baseBars.set(r.symbol, res.baseBars);
+  // Weekly / monthly base: the last bar may be the unfinished week / month. "Fired on the latest
+  // bar" then means the last COMPLETED one, so a nightly alert never fires on a setup that can
+  // vanish before the period closes (it fires the night the period completes instead).
+  const forming = (settings.baseTf === "W" && !b.lastWeeklyComplete) || (settings.baseTf === "M" && !b.lastMonthlyComplete);
+  const bars = forming ? res.baseBars - 1 : res.baseBars;
+  for (const r of kept) baseBars.set(r.symbol, bars);
   return { rows: kept, baseBars };
 }

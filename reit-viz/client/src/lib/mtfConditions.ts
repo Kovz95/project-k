@@ -552,10 +552,10 @@ export function conditionInstances(bundle: MtfBundle): ConditionInstance[] {
  */
 export function computeConditionMatrix(
   bundle: MtfBundle,
-  baseTf: "H" | "D" | "M",
+  baseTf: "H" | "D" | "W" | "M",
   instances: ConditionInstance[],
 ): Map<string, (boolean | null)[]> {
-  const base = baseTf === "H" ? bundle.hourly! : baseTf === "M" ? bundle.monthly : bundle.daily;
+  const base = baseTf === "H" ? bundle.hourly! : baseTf === "M" ? bundle.monthly : baseTf === "W" ? bundle.weekly : bundle.daily;
   const n = base.keys.length;
   const out = new Map<string, (boolean | null)[]>();
   for (const inst of instances) {
@@ -570,6 +570,19 @@ export function computeConditionMatrix(
     // (and the naive fallthrough below would index hourly states with weekly
     // indices) — skip it; callers treat a missing key as "leg unavailable".
     if (baseTf === "D" && inst.tf === "H") continue;
+    if (baseTf === "W") {
+      // Weekly base: D sampled at each week's last daily bar; M = the last COMPLETED month as of
+      // that day (dailyToMonthly — a month is usable from its own end-day close). Hourly excluded.
+      if (inst.tf === "H") continue;
+      const projectedW: (boolean | null)[] = new Array(n);
+      for (let i = 0; i < n; i++) {
+        const di = bundle.weeklyDailyIndexMap[i];
+        if (inst.tf === "D") projectedW[i] = di >= 0 ? own[di] : null;
+        else { const mi = di >= 0 ? bundle.dailyToMonthly[di] : -1; projectedW[i] = mi >= 0 ? own[mi] : null; }
+      }
+      out.set(inst.key, projectedW);
+      continue;
+    }
     if (baseTf === "M") {
       // Monthly base: finer-TF conditions are sampled at each month-end —
       // D via the month's last daily bar, W via the last USABLE weekly bar

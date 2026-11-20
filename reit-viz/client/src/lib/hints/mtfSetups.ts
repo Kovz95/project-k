@@ -12,7 +12,7 @@ export const HINT_PAGE: HintPageSpec = {
   name: "MTF Setups", prefix: "mtf", files: ["client/src/pages/MTFSetups.tsx"],
 };
 
-const hz = (tf: "H" | "D" | "M") => horizonsForBase(tf).map((h) => h.label).join(" / ");
+const hz = (tf: "H" | "D" | "W" | "M") => horizonsForBase(tf).map((h) => h.label).join(" / ");
 const HIT = "Hit% = share of entries whose favorable close-to-close excursion reached Target% within the horizon; Win% = share whose horizon return had the right sign.";
 const NO_LOOKAHEAD = "Weekly and monthly legs use completed bars only, projected onto the base bars; the hourly feed is the last cached bar (≤ 20 min stale).";
 
@@ -32,6 +32,11 @@ export const MTF_HINTS: HintCatalog = {
     does: "Entries and forward returns on monthly bars; daily / weekly legs cannot be used (coarser only).",
     read: `Horizons ${hz("M")}; defaults cooldown ${defaultsForBase("M").cooldownBars} bars, horizon ${defaultsForBase("M").horizonLabel}, min N ${defaultsForBase("M").minOccurrences}, floor ${defaultsForBase("M").freqFloorPerYear}/yr.`,
     note: "Monthly conjunctions are sparse (0.25–1 per year even on long histories), hence the lower floors.",
+  },
+  "mtf-base-W": {
+    does: "Entries and forward returns on weekly bars; weekly and monthly conditions pair (coarser only), monthly legs read the last completed month.",
+    read: `Horizons ${hz("W")}; defaults cooldown ${defaultsForBase("W").cooldownBars} bars, horizon ${defaultsForBase("W").horizonLabel}, min N ${defaultsForBase("W").minOccurrences}, floor ${defaultsForBase("W").freqFloorPerYear}/yr.`,
+    note: "Backtests use completed weeks; the forming week only drives \"active now\".",
   },
   "mtf-base-D": {
     does: "Entries and forward returns on daily bars (the default); weekly and monthly legs are projected onto the days.",
