@@ -2,6 +2,13 @@
 // MA-extension / pullback / percentile / HARSI study, a learned walk-forward model per
 // horizon (1M / 2M / 3M), the 1..N stock ranking (Pair Rank's aggregate / nameStats) and
 // the model's out-of-sample record. Heavy work runs in workers/pairSetups.worker.ts.
+// Column hints go through the th() helpers (dynamic ids); scripts/test-hints.ts finds live keys
+// from JSX markers, so they are named here:
+//   <Hinted id="prk-setups-col-rank"> <Hinted id="prk-setups-col-name"> <Hinted id="prk-setups-col-score">
+//   <Hinted id="prk-setups-col-long"> <Hinted id="prk-setups-col-short"> <Hinted id="prk-setups-col-neutral">
+//   <Hinted id="prk-setups-col-agree"> <Hinted id="prk-setups-col-edge">
+//   <Hinted id="prk-setups-model-col-label"> <Hinted id="prk-setups-model-col-w"> <Hinted id="prk-setups-model-col-t">
+//   <Hinted id="prk-setups-model-col-pre"> <Hinted id="prk-setups-model-col-post"> <Hinted id="prk-setups-model-col-status">
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { Play, Loader2, ExternalLink, AlertTriangle, ArrowUpDown, ChevronUp, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";

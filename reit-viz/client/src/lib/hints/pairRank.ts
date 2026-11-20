@@ -9,7 +9,7 @@ import { registerHints, type ExplainerCatalog, type HintCatalog, type HintPageSp
 
 export const HINT_PAGE: HintPageSpec = {
   routes: ["pair-rank"],
-  name: "Pair Rank", prefix: "prk", files: ["client/src/pages/PairRank.tsx", "client/src/components/pairRank/JudgeBuilder.tsx", "client/src/components/pairRank/PairBookPanel.tsx"],
+  name: "Pair Rank", prefix: "prk", files: ["client/src/pages/PairRank.tsx", "client/src/components/pairRank/JudgeBuilder.tsx", "client/src/components/pairRank/PairBookPanel.tsx", "client/src/components/pairRank/PairSetupsTab.tsx", "client/src/components/pairRank/SetupsLogView.tsx"],
   // Per-row / per-card buttons whose own text says it all.
   exempt: ["prk-row", "prk-cycle", "prk-card"],
 };
@@ -290,6 +290,16 @@ export const PRK_HINTS: HintCatalog = {
 
   // ── Setups tab ────────────────────────────────────────────────────────────
   "prk-setups-run": { does: "Load every name's Yahoo prices (dividend-adjusted) and VNQ, compute each pair's criteria, fit the model at every month-end and score today's pairs." },
+  "prk-setups-h": { does: "Holding period for the calls and the ranking: 1, 2 or 3 months (21 / 42 / 63 trading days). Each horizon has its own model, so switching re-ranks." },
+  "prk-setups-detail-close": { does: "Close the pair's detail panel and go back to the list." },
+  "prk-setups-pairs-more": { does: "Show the next block of pairs (the table renders a few hundred at a time to stay fast)." },
+  "prk-setups-pairs-sort-pair": { does: "Sort the pair calls by pair name; click again to flip the order." },
+  "prk-setups-pairs-sort-edge": { does: "Sort the pair calls by the model's expected edge; click again to flip the order." },
+  "prk-setups-pairs-sort-z": { does: "Sort the pair calls by the ratio z; click again to flip the order." },
+  "prk-setups-pairs-sort-side": { does: "Sort the pair calls by side (long A / short B or the reverse); click again to flip the order." },
+  "prk-setups-log-calls-all": { does: "Switch between the first screenful of the month-end's logged calls and all of them." },
+  "prk-setups-rank-sort": { does: "Sort the stock ranking by this column; click again to flip the order." },
+  "prk-setups-model-sort": { does: "Sort the model's criteria by this column; click again to flip the order." },
   "prk-setups-horizon": {
     does: "Holding period the calls and the ranking are for: 1, 2 or 3 months (21 / 42 / 63 trading days). Each horizon has its own model, so switching re-ranks.",
   },

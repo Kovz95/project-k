@@ -2,6 +2,12 @@
 // The server (server/setupsLog) writes one entry per month-end for each saved log; this view
 // starts / pauses / deletes logs and scores every entry against the prices that came after it
 // (lib/setupsLog scoreSetupsLogEntry), at the tab's 1M / 2M / 3M horizon.
+// Column / stat hints go through the th() and <Stat hint> helpers (dynamic ids); scripts/test-hints.ts
+// finds live keys from JSX markers, so they are named here:
+//   <Hinted id="prk-setups-log-col-asof"> <Hinted id="prk-setups-log-col-logged"> <Hinted id="prk-setups-log-col-names">
+//   <Hinted id="prk-setups-log-col-calls"> <Hinted id="prk-setups-log-col-tmb"> <Hinted id="prk-setups-log-col-ic">
+//   <Hinted id="prk-setups-log-col-spread"> <Hinted id="prk-setups-log-col-hit"> <Hinted id="prk-setups-log-col-status">
+//   <Hinted id="prk-setups-log-stat-tmb"> <Hinted id="prk-setups-log-stat-ic"> <Hinted id="prk-setups-log-stat-spread"> <Hinted id="prk-setups-log-stat-hit">
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, BookOpen, Pause, Play, Trash2, RefreshCw } from "lucide-react";
