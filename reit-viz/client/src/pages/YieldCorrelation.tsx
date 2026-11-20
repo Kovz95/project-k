@@ -27,6 +27,10 @@ const WINDOWS = [
   { v: "63", l: "63d rolling (3mo)" }, { v: "126", l: "126d rolling (6mo)" }, { v: "252", l: "252d rolling (1yr)" },
   { v: "504", l: "504d rolling (2yr)" }, { v: "756", l: "756d rolling (3yr)" },
 ];
+// Return frequency: daily REIT closes and FRED constant-maturity yields aren't snapshotted at the
+// same moment, so daily rate betas are noisy; weekly (week-end to week-end) is the usual remedy.
+const FREQS = [{ v: "daily", l: "D" }, { v: "weekly", l: "W" }, { v: "monthly", l: "M" }] as const;
+type YcFreq = (typeof FREQS)[number]["v"];
 const TAB_GROUPS = [
   { id: "core", label: "Core Analysis", tabs: [["overlay", "Price Overlay"], ["curve", "Curve Overlay"], ["rolling", "Rolling Corr"], ["adjusted", "Adjusted Rolling"], ["matrix", "Corr Matrix"], ["stats", "Stat Tests"]] },
   { id: "advanced", label: "Advanced", tabs: [["rollingCurve", "Rolling Curve"], ["ranking", "Curve Ranking"], ["regime", "Regime"], ["beta", "Rolling Beta"], ["spread", "Spread"], ["sector", "Sector Map"], ["realrate", "Real Rate"], ["excess", "Excess Return"], ["spreadTA", "Spread TA"]] },
@@ -157,17 +161,19 @@ function FreshnessBadge({ f }: { f: YcFreshness }) {
 export default function YieldCorrelation() {
   const [ticker, setTicker] = useState("VNQ");
   const [win, setWin] = useState("252");
+  const [freq, setFreq] = useState<YcFreq>("daily");
   const [tab, setTab] = useState("overlay");
-  const getState = useCallback(() => ({ ticker, win, tab }), [ticker, win, tab]);
+  const getState = useCallback(() => ({ ticker, win, tab, freq }), [ticker, win, tab, freq]);
   const restore = useCallback((s: any) => {
     if (typeof s?.ticker === "string") setTicker(s.ticker);
     if (WINDOWS.some((w) => w.v === s?.win)) setWin(s.win);
+    if (FREQS.some((f) => f.v === s?.freq)) setFreq(s.freq);
     if (ALL_TABS.includes(s?.tab)) setTab(s.tab);
   }, []);
   usePageState("yield-correlation", getState, restore);
   useWorkspaceTab("yield-correlation", getState, restore);
 
-  const dash = useQuery<YcDashboard>({ queryKey: ["/api/yc/dashboard", win, ticker], queryFn: () => getJson(`/api/yc/dashboard?window=${win}&ticker=${ticker}`), staleTime: 6 * 3600e3 });
+  const dash = useQuery<YcDashboard>({ queryKey: ["/api/yc/dashboard", win, ticker, freq], queryFn: () => getJson(`/api/yc/dashboard?window=${win}&ticker=${ticker}${freq === "daily" ? "" : `&freq=${freq}`}`), staleTime: 6 * 3600e3 });
   const heat = useQuery<{ sectors: YcSector[] }>({ queryKey: ["/api/yc/sector-heatmap"], queryFn: () => getJson("/api/yc/sector-heatmap"), staleTime: 24 * 3600e3 });
   const rank = useQuery<{ rankings: YcRankingRow[] }>({ queryKey: ["/api/yc/curve-ranking"], queryFn: () => getJson("/api/yc/curve-ranking"), staleTime: 24 * 3600e3 });
   const fresh = useQuery<YcFreshness>({ queryKey: ["/api/yc/data-freshness"], queryFn: () => getJson("/api/yc/data-freshness"), staleTime: 300e3, refetchInterval: 300e3 });
@@ -191,6 +197,13 @@ export default function YieldCorrelation() {
         <div className="flex items-center gap-2">
           {fresh.data && <FreshnessBadge f={fresh.data} />}
           {tickers.length > 0 && <TickerPicker value={ticker} onChange={setTicker} tickers={tickers} />}
+          <div className="flex items-center h-8 rounded-md border border-border overflow-hidden text-xs" data-testid="yc-freq"
+            title="Return frequency: D = daily close-to-close; W = week-end to week-end; M = month-end to month-end. The window stays in trading days (252 = a year of daily, weekly or monthly returns).">
+            {FREQS.map((f) => (
+              <button key={f.v} type="button" onClick={() => setFreq(f.v)} data-testid={`yc-freq-${f.v}`}
+                className={`px-2.5 h-full ${freq === f.v ? "bg-primary/20 text-primary font-semibold" : "text-muted-foreground hover:bg-muted/50"}`}>{f.l}</button>
+            ))}
+          </div>
           <Select value={win} onValueChange={setWin}>
             <SelectTrigger className="w-[160px] h-8 text-xs" data-testid="yc-window"><SelectValue /></SelectTrigger>
             <SelectContent>{WINDOWS.map((w) => <SelectItem key={w.v} value={w.v}>{w.l}</SelectItem>)}</SelectContent>
@@ -217,7 +230,8 @@ export default function YieldCorrelation() {
               <KpiCard label={`${ticker} vs Δ10Y`} value={m.reit_vs_10y.toFixed(4)} detail="Return vs yield chg" color={signColor(m.reit_vs_10y)} />
               <KpiCard label="Δ2Y vs Δ5Y" value={m.yield2y_vs_5y.toFixed(4)} detail="Yield changes" color={PE.reit} />
               <KpiCard label="Δ2Y vs Δ10Y" value={m.yield2y_vs_10y.toFixed(4)} detail="Yield changes" color={PE.reit} />
-              <KpiCard label="Data Points" value={d.metadata.dataPoints.toLocaleString()} detail={`${sectorGroupOf(ticker)} · ${win}d window`} />
+              <KpiCard label="Data Points" value={(((d.metadata as any).bars as number | undefined) ?? d.metadata.dataPoints).toLocaleString()}
+                detail={`${sectorGroupOf(ticker)} · ${win}d window${freq === "daily" ? "" : ` = ${(d.metadata as any).windowBars} ${freq === "weekly" ? "weeks" : "months"}`}`} />
             </div>
 
             <Tabs value={tab} onValueChange={setTab} className="space-y-4">
@@ -251,7 +265,7 @@ export default function YieldCorrelation() {
 
             <div className="text-xs text-muted-foreground flex flex-wrap gap-4 py-2">
               <span>Selected: {ticker} ({sectorGroupOf(ticker)})</span>
-              <span>Method: Returns (%) vs Δ Yield (bps)</span>
+              <span>Method: {freq === "daily" ? "Daily" : freq === "weekly" ? "Weekly" : "Monthly"} returns (%) vs Δ Yield (bps){freq === "daily" ? "" : " · Sector Map, Curve Ranking and Spread TA stay daily"}</span>
               <span>Yields: FRED DGS2, DGS5, DGS10, DFII10, T10YIE</span>
               <span>{tickers.length} REITs available</span>
               <span>Updated: {d.metadata.lastUpdated}</span>

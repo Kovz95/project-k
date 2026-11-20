@@ -33,6 +33,15 @@ const line = (key: string, name: string, stroke: string, extra: Record<string, a
 );
 
 type Common = { dash: YcDashboard; ticker: string; window: string };
+/** The bars the dashboard ran on ("daily" / "weekly" / "monthly"), for the wording. */
+const perOf = (dash: YcDashboard): string => {
+  const f = (dash.metadata as { freq?: string }).freq;
+  return f === "weekly" || f === "monthly" ? f : "daily";
+};
+const winNote = (dash: YcDashboard, window: string): string => {
+  const m = dash.metadata as { freq?: string; windowBars?: number };
+  return m.freq === "weekly" || m.freq === "monthly" ? `${window}-day (${m.windowBars} ${m.freq === "weekly" ? "weeks" : "months"})` : `${window}-day`;
+};
 
 /** REIT price normalised to % change from its first observation. */
 function useNormalised(dash: YcDashboard) {
@@ -103,7 +112,7 @@ export function RollingCorr({ dash, ticker, window }: Common) {
   const data = useMemo(() => downsample(dash.rollingCorrelations), [dash]);
   return (
     <ViewCard title={`${window}-Day Rolling Correlation: ${ticker} Returns vs Yield Changes`}
-      subtitle={`Pearson r of daily % returns vs daily yield change (bps) over a rolling ${window}-day window`}>
+      subtitle={`Pearson r of ${perOf(dash)} % returns vs ${perOf(dash)} yield change (bps) over a rolling ${winNote(dash, window)} window`}>
       <ResponsiveContainer width="100%" height={H}>
         <LineChart data={data} margin={{ top: 10, right: 20, left: 10, bottom: 10 }}>
           {grid}{xAxis(data.length)}
@@ -123,7 +132,7 @@ export function AdjustedRolling({ dash, ticker, window }: Common) {
   const data = useMemo(() => downsample(dash.adjustedRollingCorrelations ?? []), [dash]);
   return (
     <ViewCard title={`Autocorrelation-Adjusted Rolling: ${ticker} Returns vs Yield Changes`}
-      subtitle={`Rolling ${window}d correlation of daily returns vs daily Δyield (bps), with 95% Bartlett-adjusted significance bands`}>
+      subtitle={`Rolling ${winNote(dash, window)} correlation of ${perOf(dash)} returns vs ${perOf(dash)} Δyield (bps), with 95% Bartlett-adjusted significance bands`}>
       {data.length > 0 ? (
         <ResponsiveContainer width="100%" height={H}>
           <ComposedChart data={data} margin={{ top: 10, right: 20, left: 10, bottom: 10 }}>
@@ -185,16 +194,16 @@ export function StatTests({ dash, ticker }: Common) {
   const stats = dash.autocorrelationAdjusted;
   const th = "p-2 text-xs text-muted-foreground font-medium";
   return (
-    <ViewCard title={`Autocorrelation-Adjusted Significance — ${ticker}`} subtitle="Bartlett effective N on daily returns vs daily yield changes (bps)">
+    <ViewCard title={`Autocorrelation-Adjusted Significance — ${ticker}`} subtitle={`Bartlett effective N on ${perOf(dash)} returns vs ${perOf(dash)} yield changes (bps)`}>
       {stats.length > 0 ? (
         <>
           <div className="overflow-x-auto">
             <table className="w-full text-sm" data-testid="yc-stats">
               <thead>
                 <tr className="border-b border-border/50">
-                  {hth(`${th} text-left`, "pair", "Pair", { does: `${ticker}'s daily % return against the daily change in one Treasury yield (bp).` })}
-                  {hth(`${th} text-right`, "r", "Corr", { does: "Full-period Pearson correlation of daily % returns with daily yield changes (bp)." })}
-                  {hth(`${th} text-right`, "raw_n", "Days", { does: "Daily observations where the return and all three yield changes exist." })}
+                  {hth(`${th} text-left`, "pair", "Pair", { does: `${ticker}'s ${perOf(dash)} % return against the ${perOf(dash)} change in one Treasury yield (bp).` })}
+                  {hth(`${th} text-right`, "r", "Corr", { does: `Full-period Pearson correlation of ${perOf(dash)} % returns with ${perOf(dash)} yield changes (bp).` })}
+                  {hth(`${th} text-right`, "raw_n", perOf(dash) === "daily" ? "Days" : perOf(dash) === "weekly" ? "Weeks" : "Months", { does: `${perOf(dash)} observations where the return and all three yield changes exist.` })}
                   {hth(`${th} text-right`, "effective_n", "Effective days", { does: "Days after the autocorrelation adjustment N · (1 − ρx·ρy) / (1 + ρx·ρy), using each series' lag-1 autocorrelation.", read: "Fewer effective days = wider error bars." })}
                   {hth(`${th} text-right`, "adjusted_se", "Std error (adj.)", { does: "Standard error of the correlation, √((1 − r²) / (Effective days − 2))." })}
                   {hth(`${th} text-right`, "t_stat", G.tStat, { does: "Corr ÷ Std error (adj.).", read: "|t| ≥ 2 is the usual bar." })}
@@ -233,7 +242,7 @@ export function RollingCurve({ dash, ticker, window }: Common) {
   const data = useMemo(() => downsample(dash.rollingCurveCorr ?? []), [dash]);
   return (
     <ViewCard title={`${window}-Day Rolling Correlation: ${ticker} Returns vs Curve Spread Changes`}
-      subtitle="Pearson r of daily % returns vs daily change in yield curve spreads (bps) — Bartlett-adjusted 95% significance bands shown">
+      subtitle={`Pearson r of ${perOf(dash)} % returns vs ${perOf(dash)} change in yield curve spreads (bps) over a rolling ${winNote(dash, window)} window — Bartlett-adjusted 95% significance bands shown`}>
       {data.length > 0 ? (
         <ResponsiveContainer width="100%" height={H}>
           <ComposedChart data={data} margin={{ top: 10, right: 20, left: 10, bottom: 10 }}>

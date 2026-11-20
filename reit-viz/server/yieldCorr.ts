@@ -21,6 +21,7 @@ import https from "https";
 import { execFileSync } from "child_process";
 import { fetchYahooPrices } from "./yahooPrices";
 import { DATA_MODES, modeDataDir, getActiveMode, onDataModeChanged, type DataMode } from "./dataMode";
+import { barKey, barsFor, DAYS_PER_BAR, type BarMode } from "@shared/barMode";
 
 // One dataset per data mode (data/modes/<mode>/yield-corr/) — the universe is
 // that mode's workbook tickers.
@@ -157,8 +158,8 @@ function normCdf(z: number): number {
   return z > 0 ? 1 - p : p;
 }
 const ok = (v: Num | undefined): v is number => v != null && Number.isFinite(v);
-/** Sliding-window Pearson (min obs max(20, 70% of w)). */
-function rollingPearson(x: Num[], y: Num[], w: number): Num[] {
+/** Sliding-window Pearson (min obs max(20, 70% of w); `minObs` overrides for coarse bars). */
+function rollingPearson(x: Num[], y: Num[], w: number, minObs?: number): Num[] {
   const out: Num[] = new Array(x.length).fill(null);
   if (x.length < w) return out;
   let sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, count = 0;
@@ -169,7 +170,7 @@ function rollingPearson(x: Num[], y: Num[], w: number): Num[] {
       const xo = x[i - w], yo = y[i - w];
       if (ok(xo) && ok(yo)) { sx -= xo; sy -= yo; sxx -= xo * xo; syy -= yo * yo; sxy -= xo * yo; count--; }
     }
-    if (count >= Math.max(20, Math.floor(w * 0.7))) {
+    if (count >= (minObs ?? Math.max(20, Math.floor(w * 0.7)))) {
       const num = sxy - (sx * sy) / count;
       const dx = sxx - (sx * sx) / count;
       const dy = syy - (sy * sy) / count;
@@ -178,7 +179,7 @@ function rollingPearson(x: Num[], y: Num[], w: number): Num[] {
   }
   return out;
 }
-function rollingBetaR2(x: Num[], y: Num[], w: number): { beta: Num[]; r2: Num[] } {
+function rollingBetaR2(x: Num[], y: Num[], w: number, minObs?: number): { beta: Num[]; r2: Num[] } {
   const beta: Num[] = new Array(x.length).fill(null);
   const r2: Num[] = new Array(x.length).fill(null);
   if (x.length < w) return { beta, r2 };
@@ -190,7 +191,7 @@ function rollingBetaR2(x: Num[], y: Num[], w: number): { beta: Num[]; r2: Num[] 
       const xo = x[i - w], yo = y[i - w];
       if (ok(xo) && ok(yo)) { sx -= xo; sy -= yo; sxx -= xo * xo; syy -= yo * yo; sxy -= xo * yo; count--; }
     }
-    if (count >= Math.max(20, Math.floor(w * 0.7))) {
+    if (count >= (minObs ?? Math.max(20, Math.floor(w * 0.7)))) {
       const num = sxy - (sx * sy) / count;
       const dx = sxx - (sx * sx) / count;
       const dy = syy - (sy * sy) / count;
@@ -230,15 +231,32 @@ function dataset(): Dataset | null {
   return DS;
 }
 
-// Daily REIT % returns and Δyield (bps) per tenor — only on dates where the REIT has data.
-function buildAligned(ds: Dataset, ticker: string) {
-  const dates: string[] = [], reitPx: number[] = [];
-  const y2: Num[] = [], y5: Num[] = [], y10: Num[] = [], rY: Num[] = [], be: Num[] = [];
+// REIT % returns and Δyield (bps) per tenor — only on dates where the REIT has data. Weekly /
+// monthly: the last row of each Mon–Sun week / calendar month (yields carried over FRED
+// holidays), so returns and yield changes are week- / month-end to week- / month-end. Daily REIT
+// closes and FRED constant-maturity yields aren't snapshotted at the same moment, which makes
+// daily rate betas noisy; weekly is the usual remedy.
+function buildAligned(ds: Dataset, ticker: string, freq: BarMode = "daily") {
+  let dates: string[] = [], reitPx: number[] = [];
+  let y2: Num[] = [], y5: Num[] = [], y10: Num[] = [], rY: Num[] = [], be: Num[] = [];
   for (const r of ds.timeSeries) {
     const p = r[ticker];
     if (p == null) continue;
     dates.push(r.date); reitPx.push(p);
     y2.push(r.yield2y); y5.push(r.yield5y); y10.push(r.yield10y); rY.push(r.realYield10y); be.push(r.breakeven10y);
+  }
+  if (freq !== "daily") {
+    const carry = (a: Num[]): Num[] => { let last: Num = null; return a.map((v) => (v != null ? (last = v) : last)); };
+    [y2, y5, y10, rY, be] = [y2, y5, y10, rY, be].map(carry);
+    const keep: number[] = [];
+    let prevKey = Number.NaN;
+    for (let i = 0; i < dates.length; i++) {
+      const k = barKey(dates[i], freq);
+      if (k !== prevKey) { keep.push(i); prevKey = k; } else keep[keep.length - 1] = i;
+    }
+    const pick = <T,>(a: T[]): T[] => keep.map((i) => a[i]);
+    dates = pick(dates); reitPx = pick(reitPx);
+    y2 = pick(y2); y5 = pick(y5); y10 = pick(y10); rY = pick(rY); be = pick(be);
   }
   const n = reitPx.length;
   const ret: Num[] = new Array(n).fill(null), dy2: Num[] = new Array(n).fill(null), dy5: Num[] = new Array(n).fill(null);
@@ -251,25 +269,31 @@ function buildAligned(ds: Dataset, ticker: string) {
   return { dates, reitPx, y2, y5, y10, rY, be, ret, dy2, dy5, dy10, drY, dbe };
 }
 
-function buildDashboard(ds: Dataset, ticker: string, win: number) {
-  const a = buildAligned(ds, ticker);
-  if (a.dates.length < 30) return null;
+export function buildDashboard(ds: Dataset, ticker: string, win: number, freq: BarMode = "daily") {
+  const a = buildAligned(ds, ticker, freq);
+  const coarse = freq !== "daily";
+  if (a.dates.length < (coarse ? 24 : 30)) return null;
+  // The window is chosen in trading days and counted in this run's bars (252 days = 50 weekly /
+  // 12 monthly returns), with a floor so a coarse correlation has enough points.
+  const w = coarse ? Math.max(freq === "weekly" ? 8 : 12, barsFor(win, freq)) : win;
+  const minObs = coarse ? Math.max(8, Math.floor(w * 0.7)) : undefined;
+  const minSig = coarse ? 8 : 30;
   const timeSeries = ds.timeSeries.map((r) => ({
     date: r.date, yield2y: r.yield2y, yield5y: r.yield5y, yield10y: r.yield10y,
     realYield10y: r.realYield10y, breakeven10y: r.breakeven10y, reit: r[ticker] ?? null,
   }));
 
-  const rc2 = rollingPearson(a.ret, a.dy2, win);
-  const rc5 = rollingPearson(a.ret, a.dy5, win);
-  const rc10 = rollingPearson(a.ret, a.dy10, win);
+  const rc2 = rollingPearson(a.ret, a.dy2, w, minObs);
+  const rc5 = rollingPearson(a.ret, a.dy5, w, minObs);
+  const rc10 = rollingPearson(a.ret, a.dy10, w, minObs);
   const rollingCorrelations = a.dates.map((date, i) => ({ date, reit_vs_2y: rc2[i], reit_vs_5y: rc5[i], reit_vs_10y: rc10[i] }));
 
   // ±1.96/√n_eff significance band (Bartlett-adjusted, vs Δ10y)
   const sig: Num[] = a.dates.map((_, i) => {
-    if (i < win) return null;
-    const xs = (a.ret.slice(i - win + 1, i + 1) as number[]).filter(Number.isFinite);
-    const ys = (a.dy10.slice(i - win + 1, i + 1) as number[]).filter(Number.isFinite);
-    if (xs.length < 30 || ys.length < 30) return null;
+    if (i < w) return null;
+    const xs = (a.ret.slice(i - w + 1, i + 1) as number[]).filter(Number.isFinite);
+    const ys = (a.dy10.slice(i - w + 1, i + 1) as number[]).filter(Number.isFinite);
+    if (xs.length < minSig || ys.length < minSig) return null;
     const nEff = effectiveN(Math.min(xs.length, ys.length), autocorr(xs, 1), autocorr(ys, 1));
     return 1.96 / Math.sqrt(nEff);
   });
@@ -280,12 +304,12 @@ function buildDashboard(ds: Dataset, ticker: string, win: number) {
 
   const diff = (p: Num[], q: Num[]) => a.dates.map((_, i) => (p[i] != null && q[i] != null ? p[i]! - q[i]! : null));
   const dSpread10_2 = diff(a.dy10, a.dy2), dSpread5_2 = diff(a.dy5, a.dy2), dSpread10_5 = diff(a.dy10, a.dy5);
-  const cc10_2 = rollingPearson(a.ret, dSpread10_2, win);
-  const cc5_2 = rollingPearson(a.ret, dSpread5_2, win);
-  const cc10_5 = rollingPearson(a.ret, dSpread10_5, win);
+  const cc10_2 = rollingPearson(a.ret, dSpread10_2, w, minObs);
+  const cc5_2 = rollingPearson(a.ret, dSpread5_2, w, minObs);
+  const cc10_5 = rollingPearson(a.ret, dSpread10_5, w, minObs);
   const rollingCurveCorr = a.dates.map((date, i) => ({ date, corr_10y2y: cc10_2[i], corr_5y2y: cc5_2[i], corr_10y5y: cc10_5[i], ...band(i) }));
 
-  const b2 = rollingBetaR2(a.dy2, a.ret, win), b5 = rollingBetaR2(a.dy5, a.ret, win), b10 = rollingBetaR2(a.dy10, a.ret, win);
+  const b2 = rollingBetaR2(a.dy2, a.ret, w, minObs), b5 = rollingBetaR2(a.dy5, a.ret, w, minObs), b10 = rollingBetaR2(a.dy10, a.ret, w, minObs);
   const rollingBeta = a.dates.map((date, i) => ({
     date, beta_2y: b2.beta[i], beta_5y: b5.beta[i], beta_10y: b10.beta[i], r2_2y: b2.r2[i], r2_5y: b5.r2[i], r2_10y: b10.r2[i],
   }));
@@ -295,7 +319,7 @@ function buildDashboard(ds: Dataset, ticker: string, win: number) {
     spread: a.y10[i] != null && a.y2[i] != null ? +(a.y10[i]! - a.y2[i]!).toFixed(4) : null,
   }));
 
-  const cReal = rollingPearson(a.ret, a.drY, win), cBreak = rollingPearson(a.ret, a.dbe, win);
+  const cReal = rollingPearson(a.ret, a.drY, w, minObs), cBreak = rollingPearson(a.ret, a.dbe, w, minObs);
   const realRateSensitivity = a.dates.map((date, i) => ({
     date, corr_vs_real: cReal[i], corr_vs_breakeven: cBreak[i], realYield: a.rY[i], breakeven: a.be[i],
   }));
@@ -307,7 +331,8 @@ function buildDashboard(ds: Dataset, ticker: string, win: number) {
   for (let i = 0; i < a.dates.length; i++) {
     if (a.ret[i] != null) cR += a.ret[i]!;
     reitCum.push(cR);
-    if (a.y10[i] != null && a.dy10[i] != null) cT += a.y10[i]! / 365.25 - DUR * (a.dy10[i]! / 100);
+    // Carry accrues per trading day (the original convention), so a weekly / monthly bar carries 5 / 21 days.
+    if (a.y10[i] != null && a.dy10[i] != null) cT += (a.y10[i]! / 365.25) * DAYS_PER_BAR[freq] - DUR * (a.dy10[i]! / 100);
     trCum.push(cT);
   }
   const earningsYieldSpread = a.dates.map((date, i) => ({
@@ -316,7 +341,7 @@ function buildDashboard(ds: Dataset, ticker: string, win: number) {
   }));
 
   // Regimes by trailing-126d Δ10y: rising > +50bp, falling < −50bp, else flat.
-  const REGIME_WIN = 126, REGIME_THRESH = 0.5;
+  const REGIME_WIN = coarse ? barsFor(126, freq) : 126, REGIME_THRESH = 0.5; // 126 trading days in bars
   const regimes: (string | null)[] = a.dates.map((_, i) => {
     if (i < REGIME_WIN || a.y10[i] == null || a.y10[i - REGIME_WIN] == null) return null;
     const delta = a.y10[i]! - a.y10[i - REGIME_WIN]!;
@@ -370,7 +395,7 @@ function buildDashboard(ds: Dataset, ticker: string, win: number) {
   ];
 
   return {
-    metadata: { startDate: ds.startDate, endDate: ds.endDate, dataPoints: ds.dataPoints, lastUpdated: ds.lastUpdated, window: win, ticker },
+    metadata: { startDate: ds.startDate, endDate: ds.endDate, dataPoints: ds.dataPoints, lastUpdated: ds.lastUpdated, window: win, ticker, freq, windowBars: w, bars: a.dates.length },
     tickers: ds.tickers,
     sectors: ds.sectors ?? null,
     timeSeries, correlationMatrix, autocorrelationAdjusted, rollingCorrelations, adjustedRollingCorrelations,
@@ -727,14 +752,15 @@ export function registerYieldCorrRoutes(app: Express): void {
     if (!ds) return;
     const ticker = String(req.query.ticker || "VNQ").toUpperCase();
     const win = parseInt(String(req.query.window || "252"), 10);
+    const freq: BarMode = req.query.freq === "weekly" || req.query.freq === "monthly" ? req.query.freq : "daily";
     if (!ds.tickers.includes(ticker)) return res.status(404).json({ error: "unknown ticker", ticker });
     if (![63, 126, 252, 378, 504, 756].includes(win)) return res.status(400).json({ error: "bad window", win });
-    const key = `${ticker}|${win}`;
+    const key = `${ticker}|${win}|${freq}`;
     let data = dashboardCache.get(key);
     if (data) {
       dashboardCache.delete(key); // refresh LRU position
     } else {
-      data = buildDashboard(ds, ticker, win);
+      data = buildDashboard(ds, ticker, win, freq);
       if (!data) return res.status(500).json({ error: "compute failed" });
     }
     dashboardCache.set(key, data);
