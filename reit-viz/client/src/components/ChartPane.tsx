@@ -85,6 +85,7 @@ import type { DataTransform } from "@/lib/transforms";
 import { Info, Maximize2, Minimize2, Trash2, Rows3, X, EyeOff, Copy, ArrowUp, ArrowDown, LayoutGrid, Layers } from "lucide-react";
 import { VerticalLinePrimitive } from "@/lib/verticalLinePrimitive";
 import { MeasurePrimitive } from "@/lib/measurePrimitive";
+import { annualizedPct, inferAxisCadence, isDateKey, makeFutureCalendar } from "@/lib/futureBars";
 import { IchimokuCloudPrimitive, type CloudPoint } from "@/lib/ichimokuCloudPrimitive";
 import { LookbackWindowPrimitive, type LookbackEntry } from "@/lib/lookbackWindowPrimitive";
 import { detectTrendlines, detectTrendlinesAsOf, TrendlinesPanel as TRENDLINE_CFG, type TrendlineResult } from "@/lib/trendlines";
@@ -2664,6 +2665,19 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     absChange: number;
     pctChange: number;
     up: boolean;
+    /** Bars past the last bar of the endpoint in the blank space (0 = both on data). */
+    ahead?: number;
+    /** That endpoint's projected date. */
+    projDate?: string | null;
+    /** End (cursor) price and start price, shown for projected measurements. */
+    target?: number;
+    from?: number;
+    /** Compound annual rate of the move, for projected measurements. */
+    perYr?: number | null;
+    /** All-panes follower past its data: the change shown is start → this pane's last bar. */
+    toLastBar?: boolean;
+    /** All-panes follower whose whole span is projected: no price change to show. */
+    noPrice?: boolean;
   } | null>(null);
 
   // Right-click "Delete" menu for removing a single drawing (line/trendline/freehand).
@@ -2939,6 +2953,38 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     setMeasureBox(null);
   }, []);
 
+  // Width of the left price scale (shown when a pane has a left-axis overlay).
+  // LWC time coordinates start right of it, so DOM x must be shifted by it.
+  const plotLeftOffset = useCallback((): number => {
+    try { return chartRef.current?.priceScale("left").width() ?? 0; } catch { return 0; }
+  }, []);
+
+  // The blank space past the last bar (docs/measure-future-plan.md): the last
+  // real bar's time + logical index, and a memoized projector giving the date
+  // N bars past it on the axis's own cadence (NYSE calendar). The last bar is
+  // the later of the spacer axis end and every series' last point (a series can
+  // run past the global axis, e.g. Yahoo-extended prices). Null on non-date
+  // (hourly) axes — the Measure tool is disabled there anyway.
+  const measureFutureAxis = useCallback((): { lastIdx: number; lastTime: string; at: (ahead: number) => string } | null => {
+    const chart = chartRef.current;
+    if (!chart) return null;
+    const axis = spacerAxisRef.current.length ? spacerAxisRef.current : fullDates;
+    const tail = axis[axis.length - 1];
+    let lastTime: string | null = isDateKey(tail) ? tail : null;
+    for (const s of seriesMapRef.current.values()) {
+      try {
+        const d: any = (s as any).dataByIndex(Number.MAX_SAFE_INTEGER, NEAREST_LEFT);
+        const t = d?.time;
+        if (isDateKey(t) && (!lastTime || t > lastTime)) lastTime = t;
+      } catch {}
+    }
+    if (!lastTime) return null;
+    let idx: number | null = null;
+    try { idx = chart.timeScale().timeToIndex(lastTime as Time, false) as unknown as number | null; } catch {}
+    if (idx == null) return null;
+    return { lastIdx: idx, lastTime, at: makeFutureCalendar(lastTime, inferAxisCadence(axis) ?? "D") };
+  }, [fullDates]);
+
   // This pane's own series value at a given axis time (close for candles, value
   // for lines) — used by "all panes" mode to mirror a measurement onto series
   // that the cursor never touched.
@@ -2962,50 +3008,150 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     return null;
   }, []);
 
+  // This pane's last real value at or before a logical index (price series first).
+  const lastValueAtOrBefore = useCallback((idx: number): { value: number; time: string } | null => {
+    const first = getAnySeries();
+    const list = first ? [first, ...seriesMapRef.current.values()] : [...seriesMapRef.current.values()];
+    for (const s of list) {
+      try {
+        const d: any = (s as any).dataByIndex(idx, NEAREST_LEFT);
+        if (!d) continue;
+        const v = "close" in d ? d.close : d.value;
+        if (typeof v === "number" && Number.isFinite(v)) return { value: v, time: String(d.time) };
+      } catch {}
+    }
+    return null;
+  }, [getAnySeries]);
+
   // "All panes" follower: draw this pane's measurement over [startTime, endTime]
   // using its OWN series values at those times (so magnet-like on every series),
-  // with the info box anchored to this pane's end point.
-  const drawSpanMeasure = useCallback((startTime: string, endTime: string) => {
+  // with the info box anchored to this pane's end point. A span reaching past
+  // the last bar can't have a price on this pane, so the follower draws its real
+  // move up to its last bar plus a shaded time band over the projected bars.
+  const drawSpanMeasure = useCallback((d: {
+    startTime: string; endTime: string; startAhead?: number; endAhead?: number; anchorTime?: string;
+  }) => {
     const chart = chartRef.current;
     const container = containerRef.current;
     if (!chart || !container) return;
-    const s = valueAtTime(startTime);
-    const e = valueAtTime(endTime);
-    if (!s || !e) return;
     const series = getAnySeries();
     if (!series) return;
-
-    const up = e.value >= s.value;
-    try {
+    const ts = chart.timeScale();
+    const sA = d.startAhead ?? 0, eA = d.endAhead ?? 0;
+    const ensurePrim = () => {
       if (!measurePrimRef.current) {
         const prim = new MeasurePrimitive();
         series.attachPrimitive(prim);
         measurePrimRef.current = { prim, series };
       }
-      measurePrimRef.current.prim.updateCurrent({
-        startTime, startPrice: s.value, endTime, endPrice: e.value, up,
+      return measurePrimRef.current.prim;
+    };
+    const rect = container.getBoundingClientRect();
+    const left = rect.left + plotLeftOffset();
+    const ta = Date.parse(d.startTime), tb = Date.parse(d.endTime);
+    const days = isFinite(ta) && isFinite(tb) ? Math.round(Math.abs(tb - ta) / 86400000) : NaN;
+
+    if (sA <= 0 && eA <= 0) {
+      const s = valueAtTime(d.startTime);
+      const e = valueAtTime(d.endTime);
+      if (!s || !e) return;
+      const up = e.value >= s.value;
+      try {
+        ensurePrim().updateCurrent({
+          startTime: d.startTime, startPrice: s.value, endTime: d.endTime, endPrice: e.value, up,
+          showRect: measureShadeRef.current,
+        });
+      } catch { return; }
+      const bars = Math.abs(Math.round(e.logical) - Math.round(s.logical));
+      const x1 = ts.timeToCoordinate(d.startTime as Time) ?? 0;
+      const x2 = ts.timeToCoordinate(d.endTime as Time) ?? 0;
+      const y1 = series.priceToCoordinate(s.value as any) ?? 0;
+      const y2 = series.priceToCoordinate(e.value as any) ?? 0;
+      const angle = (Math.atan2(-(y2 - y1), x2 - x1) * 180) / Math.PI;
+      const absChange = e.value - s.value;
+      const pctChange = s.value !== 0 ? (absChange / s.value) * 100 : 0;
+      setMeasureBox({
+        clientX: left + x2 + 12,
+        clientY: rect.top + y2 + 12,
+        bars, days, angle, absChange, pctChange, up,
+      });
+      return;
+    }
+
+    // Projected span. The origin's anchor is its last real bar; the shared spacer
+    // axis puts that time on this pane too.
+    if (!d.anchorTime) return;
+    let aIdx: number | null = null;
+    try { aIdx = ts.timeToIndex(d.anchorTime as Time, false) as unknown as number | null; } catch {}
+    if (aIdx == null) return;
+    const bothAhead = sA > 0 && eA > 0;
+    const realTime = sA > 0 ? d.endTime : d.startTime; // the endpoint on data (unused when both are ahead)
+    const futureTime = eA >= sA ? d.endTime : d.startTime;
+    const futureAhead = Math.max(sA, eA);
+    const real = bothAhead ? null : valueAtTime(realTime);
+    const last = bothAhead ? null : lastValueAtOrBefore(aIdx);
+    const hasLine = !!(real && last);
+    // Real part, ordered start → end: the real endpoint and this pane's last bar.
+    const startVal = hasLine ? (sA > 0 ? last!.value : real!.value) : NaN;
+    const endVal = hasLine ? (sA > 0 ? real!.value : last!.value) : NaN;
+    const up = hasLine ? endVal >= startVal : true;
+    const realLogical = real ? Math.round(real.logical) : aIdx;
+    const sLogical = sA > 0 ? aIdx + sA : realLogical;
+    const eLogical = eA > 0 ? aIdx + eA : realLogical;
+    const bars = Math.abs(eLogical - sLogical);
+    try {
+      ensurePrim().updateCurrent({
+        startTime: hasLine ? (sA > 0 ? last!.time : realTime) : futureTime,
+        startPrice: hasLine ? startVal : 0,
+        endTime: hasLine ? (sA > 0 ? realTime : last!.time) : futureTime,
+        endPrice: hasLine ? endVal : 0,
+        up,
         showRect: measureShadeRef.current,
+        hideLine: !hasLine,
+        anchorTime: d.anchorTime,
+        band: {
+          fromAhead: bothAhead ? Math.min(sA, eA) : 0,
+          toAhead: futureAhead,
+          toTime: futureTime,
+          label: `${futureAhead} bar${futureAhead === 1 ? "" : "s"} → ${futureTime}`,
+        },
       });
     } catch { return; }
-
-    const ts = chart.timeScale();
-    const bars = Math.abs(Math.round(e.logical) - Math.round(s.logical));
-    const ta = Date.parse(startTime), tb = Date.parse(endTime);
-    const days = isFinite(ta) && isFinite(tb) ? Math.round(Math.abs(tb - ta) / 86400000) : NaN;
-    const x1 = ts.timeToCoordinate(startTime as Time) ?? 0;
-    const x2 = ts.timeToCoordinate(endTime as Time) ?? 0;
-    const y1 = series.priceToCoordinate(s.value as any) ?? 0;
-    const y2 = series.priceToCoordinate(e.value as any) ?? 0;
-    const angle = (Math.atan2(-(y2 - y1), x2 - x1) * 180) / Math.PI;
-    const absChange = e.value - s.value;
-    const pctChange = s.value !== 0 ? (absChange / s.value) * 100 : 0;
-    const rect = container.getBoundingClientRect();
+    const xf = ts.logicalToCoordinate((aIdx + futureAhead) as any) ?? 0;
+    const yl = hasLine ? (series.priceToCoordinate(last!.value as any) ?? 0) : 24;
+    const absChange = hasLine ? endVal - startVal : 0;
+    const pctChange = hasLine && startVal !== 0 ? (absChange / startVal) * 100 : 0;
     setMeasureBox({
-      clientX: rect.left + x2 + 12,
-      clientY: rect.top + y2 + 12,
-      bars, days, angle, absChange, pctChange, up,
+      clientX: left + xf + 12,
+      clientY: rect.top + yl + 12,
+      bars, days, angle: 0, absChange, pctChange, up,
+      ahead: futureAhead, projDate: futureTime, toLastBar: hasLine, noPrice: !hasLine,
     });
-  }, [getAnySeries, valueAtTime]);
+  }, [getAnySeries, valueAtTime, lastValueAtOrBefore, plotLeftOffset]);
+
+  // Measure "Room ahead" chips: open blank space past the last bar so a
+  // measurement can be dragged into it (drag-pan is off while a tool is armed).
+  // Keeps the left edge (unless it is past the last bar) and zooms out to fit;
+  // 0 restores the default 5-bar right offset. Every pane computes the same
+  // range and the logical-range sync keeps them aligned.
+  useEffect(() => {
+    const onRoom = (ev: Event) => {
+      const chart = chartRef.current;
+      if (!chart) return;
+      const bars = Number((ev as CustomEvent).detail?.bars);
+      if (!Number.isFinite(bars) || bars < 0) return;
+      const fut = measureFutureAxis();
+      if (!fut) return;
+      const ts = chart.timeScale();
+      const r = ts.getVisibleLogicalRange();
+      if (!r) return;
+      const to = fut.lastIdx + (bars > 0 ? bars : 5);
+      const from = Math.min(r.from as number, fut.lastIdx - 20);
+      try { ts.setVisibleLogicalRange({ from, to } as any); } catch {}
+    };
+    window.addEventListener("reit-viz-measure-room", onRoom);
+    return () => window.removeEventListener("reit-viz-measure-room", onRoom);
+  }, [measureFutureAxis]);
 
   // "All panes" wiring: follower panes redraw on span broadcasts; every pane
   // clears on a clear broadcast.
@@ -3014,7 +3160,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       const d = (ev as CustomEvent).detail;
       if (!measureAllRef.current || activeTool !== "measure") return;
       if (d.originPaneId === paneId) return; // origin draws itself
-      drawSpanMeasure(d.startTime, d.endTime);
+      drawSpanMeasure(d);
     };
     const onClear = () => clearMeasureOverlay();
     // Origin finished its drag: followers commit their mirrored measure so it
@@ -3744,6 +3890,12 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   // While dragging, draws a live line and a floating box with bars / days /
   // angle / absolute + % price change. Result stays until the next drag or
   // until the tool is switched off. Nothing is persisted to drawingsRef.
+  //
+  // Past the last bar (docs/measure-future-plan.md): a point in the blank space
+  // right of the data resolves to "N bars ahead" with an NYSE-projected date
+  // (bars snap to whole bars, so "300 bars" is exact; the price is wherever the
+  // cursor is — magnet has nothing to snap to there). Holding the drag at the
+  // right edge keeps opening more blank space (edge auto-extend).
   useEffect(() => {
     const container = containerRef.current;
     const chart = chartRef.current;
@@ -3757,12 +3909,18 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     }
 
     const ts = chart.timeScale();
-    // Logical index → axis date. The logical space is defined by the spacer
-    // series (fullDates), NOT this pane's own series data, so snap against that
-    // axis; only fall back to the pane's dates if the spacer isn't set yet.
-    const axisDates = fullDates.length
-      ? fullDates
-      : [...new Set(paneSeries.flatMap((s) => s.data.map((d) => d.time)))].sort();
+    // Axis used when the cursor is off the axis with no future context. It is
+    // the SPACER's own axis — weekly/monthly on W/M — not the daily fullDates
+    // (indexing fullDates with a weekly logical index landed on a date years back).
+    const offAxisTime = (logical: number): string | null => {
+      const axis = spacerAxisRef.current.length
+        ? spacerAxisRef.current
+        : fullDates.length
+          ? fullDates
+          : [...new Set(paneSeries.flatMap((s) => s.data.map((d) => d.time)))].sort();
+      if (!axis.length) return null;
+      return String(logical < 0 ? axis[0] : axis[axis.length - 1]);
+    };
     const daysBetween = (a: string, b: string) => {
       const ta = Date.parse(a), tb = Date.parse(b);
       if (!isFinite(ta) || !isFinite(tb)) return NaN;
@@ -3790,13 +3948,27 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       return best;
     };
 
-    type MPoint = { x: number; y: number; logical: number; time: string; price: number; series: ISeriesApi<any> };
-    const resolvePoint = (e: MouseEvent): MPoint | null => {
+    // Future context, resolved at drag start (last bar + date projector).
+    let fut: ReturnType<typeof measureFutureAxis> = null;
+
+    type MPoint = { x: number; y: number; logical: number; time: string; price: number; series: ISeriesApi<any>; ahead: number };
+    const resolvePoint = (clientX: number, clientY: number): MPoint | null => {
       const rect = container.getBoundingClientRect();
-      const x = e.clientX - rect.left;
-      const y = e.clientY - rect.top;
-      const logical = ts.coordinateToLogical(x);
-      if (logical === null) return null;
+      // Plot-area x: LWC time coordinates start right of the left price scale.
+      const x = clientX - rect.left - plotLeftOffset();
+      const y = clientY - rect.top;
+      const lg = ts.coordinateToLogical(x);
+      if (lg === null) return null;
+      let logical = Math.round(lg as number);
+      // Within 4 px of the last bar → that bar. Zoomed out, bars are sub-pixel
+      // wide, so a click "on the last close" would otherwise land a bar or two
+      // off and "N bars past the last bar" would be off by as much. (With wider
+      // bars the 4 px sit inside the bar itself, so nothing changes.)
+      let onLastBar = false;
+      if (fut && Math.abs(logical - fut.lastIdx) <= 50) {
+        const xl = ts.logicalToCoordinate(fut.lastIdx as any);
+        if (xl != null && Math.abs(x - xl) <= 4) { logical = fut.lastIdx; onLastBar = true; }
+      }
       // Find a series whose price scale yields a valid price at y (getAnySeries
       // may return a close-line series that reports null — not the scale owner).
       let series = getAnySeries();
@@ -3808,66 +3980,66 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         }
       }
       if (raw === null || raw === undefined || !series) return null;
+      // Blank space past the last bar: whole bars ahead + projected date.
+      if (fut && logical > fut.lastIdx) {
+        const ahead = logical - fut.lastIdx;
+        return { x, y, logical, time: fut.at(ahead), price: raw, series, ahead };
+      }
       // Snapped bar time under the cursor — use the chart's own axis mapping so
       // the drawn point lines up exactly with the cursor.
-      const t = ts.coordinateToTime(x);
-      let time = t != null ? String(t) : null;
-      if (time === null && axisDates.length) {
-        const idx = Math.max(0, Math.min(axisDates.length - 1, Math.round(logical as number)));
-        time = axisDates[idx];
-      }
+      const t = onLastBar ? null : ts.coordinateToTime(x);
+      const time = onLastBar ? fut!.lastTime : t != null ? String(t) : offAxisTime(logical);
       if (time === null) return null;
       let price: number = raw;
       if (measureMagnetRef.current) {
-        const snapped = snapPriceAt(logical as number, raw);
+        const snapped = snapPriceAt(logical, raw);
         if (snapped != null) price = snapped;
       }
-      return { x, y, logical: logical as number, time, price, series };
+      return { x, y, logical, time, price, series, ahead: 0 };
     };
 
     let isMeasuring = false;
     let start: MPoint | null = null;
+    let lastClient: { x: number; y: number } | null = null;
 
-    const handleMouseDown = (e: MouseEvent) => {
-      if (e.button !== 0) return; // left click only
-      const pt = resolvePoint(e);
-      if (!pt) return;
-      // Don't clear prior measurements — each drag adds another persistent one.
-      isMeasuring = true;
-      start = pt;
-      // Disable all chart interaction while measuring so the drag is ours.
-      chart.applyOptions({ handleScroll: false, handleScale: false });
-      e.preventDefault();
-    };
-
-    const handleMouseMove = (e: MouseEvent) => {
+    // Draw/broadcast the measurement from `start` to the point under (clientX, clientY).
+    const updateTo = (clientX: number, clientY: number) => {
       if (!isMeasuring || !start) return;
-      const end = resolvePoint(e);
+      const end = resolvePoint(clientX, clientY);
       if (!end) return;
 
-      const bars = Math.abs(Math.round(end.logical) - Math.round(start.logical));
+      const bars = Math.abs(end.logical - start.logical);
       const days = daysBetween(start.time, end.time);
       const absChange = end.price - start.price;
       const pctChange = start.price !== 0 ? (absChange / start.price) * 100 : 0;
       const up = absChange >= 0;
       // Angle from the actual drawn endpoints (matches the line, incl. magnet snap).
-      const x1 = ts.timeToCoordinate(start.time as Time) ?? start.x;
-      const x2 = ts.timeToCoordinate(end.time as Time) ?? end.x;
+      const x1 = ts.logicalToCoordinate(start.logical as any) ?? start.x;
+      const x2 = ts.logicalToCoordinate(end.logical as any) ?? end.x;
       const y1 = start.series.priceToCoordinate(start.price as any) ?? start.y;
       const y2 = end.series.priceToCoordinate(end.price as any) ?? end.y;
       const angle = (Math.atan2(-(y2 - y1), x2 - x1) * 180) / Math.PI;
+      const futurePt = end.ahead > 0 ? end : start.ahead > 0 ? start : null;
 
       setMeasureBox({
-        clientX: e.clientX,
-        clientY: e.clientY,
+        clientX,
+        clientY,
         bars,
         days,
         angle,
         absChange,
         pctChange,
         up,
+        ahead: futurePt?.ahead ?? 0,
+        projDate: futurePt?.time ?? null,
+        target: end.price,
+        from: start.price,
+        perYr: futurePt ? annualizedPct(pctChange, days) : null,
       });
 
+      const startAhead = start.ahead > 0 ? start.ahead : undefined;
+      const endAhead = end.ahead > 0 ? end.ahead : undefined;
+      const anchorTime = futurePt && fut ? fut.lastTime : undefined;
       // Live overlay: shaded rectangle + diagonal line via the measure primitive.
       try {
         if (!measurePrimRef.current) {
@@ -3885,20 +4057,79 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           endPrice: end.price,
           up,
           showRect: measureShadeRef.current,
+          startAhead,
+          endAhead,
+          anchorTime,
         });
       } catch {}
 
       // "All panes" mode: mirror this time span onto every other pane.
       if (measureAllRef.current) {
         window.dispatchEvent(new CustomEvent("reit-viz-measure-span", {
-          detail: { startTime: start.time, endTime: end.time, originPaneId: paneId },
+          detail: { startTime: start.time, endTime: end.time, startAhead, endAhead, anchorTime, originPaneId: paneId },
         }));
       }
+    };
+
+    // Edge auto-extend: while the drag sits in the right edge zone, widen the
+    // visible range past the last bar every frame (left edge fixed, so the start
+    // point stays on screen) and re-resolve the end point under the still cursor.
+    // Speed ramps linearly (1 → 8 bars per frame over ~2 s: ~150 bars in the
+    // first second, ~540 by two) so a short hold adds a little room and a long
+    // one a lot — growing by a % of the span compounded to the cap in ~1 s.
+    const EDGE_PX = 28;
+    const MAX_AHEAD = 2000;
+    let edgeRaf = 0;
+    let edgeFrames = 0;
+    const inEdgeZone = () => {
+      if (!lastClient) return false;
+      const rect = container.getBoundingClientRect();
+      return lastClient.x - rect.left - plotLeftOffset() >= ts.width() - EDGE_PX;
+    };
+    const edgeTick = () => {
+      edgeRaf = 0;
+      if (!isMeasuring || !fut || !lastClient || !inEdgeZone()) return;
+      const r = ts.getVisibleLogicalRange();
+      if (!r) return;
+      const from = r.from as number, to = r.to as number;
+      const cap = fut.lastIdx + MAX_AHEAD;
+      if (to >= cap) return;
+      const step = Math.min(8, 1 + Math.floor(edgeFrames / 15));
+      edgeFrames++;
+      try { ts.setVisibleLogicalRange({ from, to: Math.min(cap, to + step) } as any); } catch { return; }
+      updateTo(lastClient.x, lastClient.y);
+      edgeRaf = requestAnimationFrame(edgeTick);
+    };
+    const stopEdge = () => {
+      if (edgeRaf) cancelAnimationFrame(edgeRaf);
+      edgeRaf = 0;
+    };
+
+    const handleMouseDown = (e: MouseEvent) => {
+      if (e.button !== 0) return; // left click only
+      fut = measureFutureAxis();
+      const pt = resolvePoint(e.clientX, e.clientY);
+      if (!pt) return;
+      // Don't clear prior measurements — each drag adds another persistent one.
+      isMeasuring = true;
+      start = pt;
+      lastClient = { x: e.clientX, y: e.clientY };
+      // Disable all chart interaction while measuring so the drag is ours.
+      chart.applyOptions({ handleScroll: false, handleScale: false });
+      e.preventDefault();
+    };
+
+    const handleMouseMove = (e: MouseEvent) => {
+      if (!isMeasuring || !start) return;
+      lastClient = { x: e.clientX, y: e.clientY };
+      updateTo(e.clientX, e.clientY);
+      if (!edgeRaf && inEdgeZone()) { edgeFrames = 0; edgeRaf = requestAnimationFrame(edgeTick); }
     };
 
     const handleMouseUp = () => {
       if (!isMeasuring) return;
       isMeasuring = false;
+      stopEdge();
       // Re-enable chart interaction (pressedMouseMove stays off — tool is still active).
       chart.applyOptions({
         handleScroll: { mouseWheel: false, pressedMouseMove: false },
@@ -3918,6 +4149,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     window.addEventListener("mouseup", handleMouseUp);
 
     return () => {
+      stopEdge();
       container.removeEventListener("mousedown", handleMouseDown);
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("mouseup", handleMouseUp);
@@ -3928,7 +4160,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         });
       } catch {}
     };
-  }, [activeTool, chartReady, paneSeries, getAnySeries, fullDates, clearMeasureOverlay]);
+  }, [activeTool, chartReady, paneSeries, getAnySeries, fullDates, clearMeasureOverlay, measureFutureAxis, plotLeftOffset]);
 
   // Live-update an already-drawn measurement when the shade toggle flips.
   useEffect(() => {
@@ -6367,32 +6599,65 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           Hidden while a sub-indicator subplot is expanded to fill the pane. */}
       <div ref={containerRef} className={maxSub ? "hidden" : "w-full flex-1 min-h-0"} data-testid={`chart-pane-${paneId}`} />
       {/* Measure tool readout (TradingView-style) — follows the cursor while dragging */}
-      {measureBox && (
-        <div
-          className="rounded shadow-lg text-white text-[11px] leading-tight px-2 py-1.5 whitespace-nowrap"
-          style={{
-            position: "fixed",
-            left: measureBox.clientX + 16,
-            top: measureBox.clientY + 16,
-            zIndex: 60,
-            pointerEvents: "none",
-            background: measureBox.up ? "rgba(8,153,129,0.92)" : "rgba(242,54,69,0.92)",
-          }}
-          data-testid={`measure-box-${paneId}`}
-        >
-          <div className="font-semibold text-[13px]">
-            {measureBox.absChange >= 0 ? "+" : ""}
-            {measureBox.absChange.toFixed(2)}{"  "}
-            ({measureBox.pctChange >= 0 ? "+" : ""}
-            {measureBox.pctChange.toFixed(2)}%)
+      {measureBox && (() => {
+        const ahead = measureBox.ahead ?? 0;
+        // Flip to the cursor's left near the viewport's right edge — dragging into
+        // the blank space past the last bar puts the cursor there.
+        const flip = typeof window !== "undefined" && measureBox.clientX + 16 + 250 > window.innerWidth;
+        const signed = (v: number, d = 2) => `${v >= 0 ? "+" : ""}${v.toFixed(d)}`;
+        return (
+          <div
+            className="rounded shadow-lg text-white text-[11px] leading-tight px-2 py-1.5 whitespace-nowrap"
+            style={{
+              position: "fixed",
+              left: flip ? measureBox.clientX - 16 : measureBox.clientX + 16,
+              top: measureBox.clientY + 16,
+              transform: flip ? "translateX(-100%)" : undefined,
+              zIndex: 60,
+              pointerEvents: "none",
+              background: measureBox.noPrice
+                ? "rgba(14,116,144,0.92)"
+                : measureBox.up ? "rgba(8,153,129,0.92)" : "rgba(242,54,69,0.92)",
+            }}
+            data-testid={`measure-box-${paneId}`}
+            data-ahead={ahead}
+            data-proj-date={measureBox.projDate ?? ""}
+            data-bars={measureBox.bars}
+            data-pct={measureBox.noPrice ? "" : measureBox.pctChange.toFixed(4)}
+            data-target={measureBox.target != null ? String(measureBox.target) : ""}
+          >
+            {measureBox.noPrice ? (
+              <div className="font-semibold text-[13px]">Projected span</div>
+            ) : (
+              <div className="font-semibold text-[13px]">
+                {signed(measureBox.absChange)}{"  "}({signed(measureBox.pctChange)}%)
+                {measureBox.toLastBar ? <span className="font-normal text-[11px] opacity-90"> to last bar</span> : null}
+              </div>
+            )}
+            <div className="opacity-90">
+              {measureBox.bars} bar{measureBox.bars === 1 ? "" : "s"}
+              {Number.isFinite(measureBox.days) ? `, ${measureBox.days} day${measureBox.days === 1 ? "" : "s"}` : ""}
+            </div>
+            {ahead > 0 ? (
+              <>
+                <div className="opacity-90" data-testid={`measure-proj-${paneId}`}>
+                  → {measureBox.projDate} (projected) · {ahead} bar{ahead === 1 ? "" : "s"} past last bar
+                </div>
+                {!measureBox.toLastBar && !measureBox.noPrice && measureBox.target != null && measureBox.from != null ? (
+                  <div className="opacity-90">
+                    Target {measureBox.target.toFixed(2)} · from {measureBox.from.toFixed(2)}
+                  </div>
+                ) : null}
+                {measureBox.perYr != null && Number.isFinite(measureBox.days) && measureBox.days >= 30 ? (
+                  <div className="opacity-90">≈ {signed(measureBox.perYr, 1)}%/yr</div>
+                ) : null}
+              </>
+            ) : (
+              <div className="opacity-90">Angle {measureBox.angle.toFixed(1)}°</div>
+            )}
           </div>
-          <div className="opacity-90">
-            {measureBox.bars} bar{measureBox.bars === 1 ? "" : "s"}
-            {Number.isFinite(measureBox.days) ? `, ${measureBox.days} day${measureBox.days === 1 ? "" : "s"}` : ""}
-          </div>
-          <div className="opacity-90">Angle {measureBox.angle.toFixed(1)}°</div>
-        </div>
-      )}
+        );
+      })()}
       {/* Right-click "Delete" menu for a single drawing */}
       {drawingMenu && (
         <div

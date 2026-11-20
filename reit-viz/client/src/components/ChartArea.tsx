@@ -2941,6 +2941,43 @@ export default function ChartArea({
         )}
 
         {activeTool === "measure" && (
+          // Open blank space past the last bar to drag a measurement into (drag-pan
+          // is off while a tool is armed). Holding a drag at the right edge also
+          // keeps extending it. See docs/measure-future-plan.md.
+          <div className="flex items-center gap-0.5" data-testid="measure-room">
+            <span
+              className="text-[10px] text-muted-foreground mr-0.5"
+              title="Open empty space past the last bar so you can measure into the future (or hold a measure drag at the right edge)"
+            >
+              Room ahead
+            </span>
+            {[100, 250, 500].map((n) => (
+              <Button
+                key={n}
+                variant="ghost"
+                size="sm"
+                className="h-6 px-1.5 text-[11px] text-muted-foreground hover:text-primary"
+                onClick={() => window.dispatchEvent(new CustomEvent("reit-viz-measure-room", { detail: { bars: n } }))}
+                title={`Show ${n} empty bars past the last bar`}
+                data-testid={`measure-room-${n}`}
+              >
+                +{n}
+              </Button>
+            ))}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-6 px-1.5 text-[11px] text-muted-foreground hover:text-primary"
+              onClick={() => window.dispatchEvent(new CustomEvent("reit-viz-measure-room", { detail: { bars: 0 } }))}
+              title="Back to the normal right margin"
+              data-testid="measure-room-0"
+            >
+              <X className="w-3 h-3" />
+            </Button>
+          </div>
+        )}
+
+        {activeTool === "measure" && (
           <Button
             variant="ghost"
             size="sm"
