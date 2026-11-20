@@ -25,6 +25,24 @@ export const barsFor = (dailyBars: number, mode: BarMode): number =>
 export const horizonBars = (dailyH: number, mode: BarMode): number =>
   mode === "daily" ? dailyH : (Math.abs(dailyH) / DAYS_PER_BAR[mode] < 0.5 ? 0 : Math.sign(dailyH) * Math.round(Math.abs(dailyH) / DAYS_PER_BAR[mode]));
 
+/** Is the calendar week (Mon–Sun) or month holding `date` over once `date` closes? True when
+ *  no weekday is left in it after `date`. A holiday on the period's last weekday counts as
+ *  left, so that period completes one session late — never early (no look-ahead). Daily bars
+ *  are always complete. */
+export function isPeriodComplete(date: string, mode: BarMode): boolean {
+  if (mode === "daily") return true;
+  const t0 = Date.UTC(+date.slice(0, 4), +date.slice(5, 7) - 1, +date.slice(8, 10));
+  if (!Number.isFinite(t0)) return false;
+  const k0 = barKey(date, mode);
+  for (let t = t0 + 86400000; ; t += 86400000) {
+    const d = new Date(t);
+    const iso = d.toISOString().slice(0, 10);
+    if (barKey(iso, mode) !== k0) return true;
+    const dow = d.getUTCDay();
+    if (dow !== 0 && dow !== 6) return false;
+  }
+}
+
 /** Bucket key of an ISO date: Monday-based week number, or year·12 + month. */
 export function barKey(date: string, mode: BarMode): number {
   if (mode === "monthly") return +date.slice(0, 4) * 12 + (+date.slice(5, 7) - 1);

@@ -22,9 +22,12 @@ const pct = (v: number | null | undefined, d = 2) => (v == null || !Number.isFin
 const f2 = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
 const tone = (v: number | null | undefined) => (v == null ? "" : v > 0 ? "text-emerald-400" : v < 0 ? "text-rose-400" : "");
 
-export function SignalRankPanel({ tickers, minYears, enabledSignalIds }: {
+export function SignalRankPanel({ tickers, minYears, enabledSignalIds, sweepBarMode = "daily" }: {
   tickers: string[];
   minYears: number;
+  /** The sweep's Bars setting: the rank itself always runs on DAILY bars, and says so when the
+   *  sweep is on weekly / monthly (so the two views aren't read as the same bars). */
+  sweepBarMode?: "daily" | "weekly" | "monthly";
   /** The screener's enabled signals; the rank uses the audited price/volume ones among them. */
   enabledSignalIds: string[];
 }) {
@@ -91,6 +94,11 @@ export function SignalRankPanel({ tickers, minYears, enabledSignalIds }: {
 
   return (
     <div className="flex-1 overflow-auto p-3 space-y-2" data-testid="sr-panel">
+      {sweepBarMode !== "daily" && (
+        <div className="text-[11px] text-amber-300/90" data-testid="sr-daily-note">
+          Live Signal Rank runs on <b>daily</b> bars; the sweep's {sweepBarMode} Bars setting doesn't apply here.
+        </div>
+      )}
       <div className="text-[11px] text-muted-foreground">
         At every month-end, each stock's <b>live</b> signals (fired within the last {cfg.liveBars} bars) are scored on the trades that had <b>finished by then</b>; the best one is that month's pick.
         A stock's <b>walk-forward record</b> is how its past picks did over the next {cfg.h} bars. Today's list: stocks with a live pick, ranked by that record — the optimizer question, asked without hindsight.

@@ -884,11 +884,14 @@ export default function UniversalScreener() {
       if (!legs) return;
       subject = `${legs[0]}/${legs[1]}`;
     }
-    const cfg = universalChartConfig(r.signalId, r.presetId, subject, r.mode);
+    // The bars the library was built on (rowsSettings): weekly / monthly setups plot their
+    // indicators on those bars.
+    const cfg = universalChartConfig(r.signalId, r.presetId, subject, r.mode, rowsSettings().barMode ?? "daily");
     // As-of run: Trendlines v2 on Charts replays the same day (other overlays have no anchor).
     const asOf = resolvedSettings.asOf;
     const indicators = asOf ? cfg.indicators.map((d) => (d.kind === "autoTrendlines" ? { ...d, anchorDate: asOf } : d)) : cfg.indicators;
-    const label = `${r.mode === "pair" ? `Pair ${subject} · ` : ""}${r.signalLabel}${r.source ? ` on ${r.source}` : ""} ${r.paramsLabel} (${r.direction})${asOf ? ` @ ${asOf}` : ""}`;
+    const libBar = rowsSettings().barMode ?? "daily";
+    const label = `${r.mode === "pair" ? `Pair ${subject} · ` : ""}${r.signalLabel}${r.source ? ` on ${r.source}` : ""} ${r.paramsLabel} (${r.direction})${libBar !== "daily" ? ` · ${libBar} bars` : ""}${asOf ? ` @ ${asOf}` : ""}`;
     sendConfigToCharts({
       ticker: subject,
       // A technical setup found on a metric (P14) opens that metric's chart.
@@ -1418,6 +1421,8 @@ export default function UniversalScreener() {
             Library built {new Date(lastRunAt).toLocaleString()}
             {refreshedAt && ` · firing refreshed ${new Date(refreshedAt).toLocaleString()}`}
             {loadedScopeDesc && ` · ${loadedScopeDesc}`}
+            {/* The bars the library was built on (its labels like "252d" count those bars). */}
+            {(() => { const b = rowsSettings().barMode ?? "daily"; return b !== "daily" ? ` · ${b} bars` : ""; })()}
           </span></Hinted>
         )}
         {rows.length > 0 && loadedScopeHash && loadedScopeHash !== scopeHash && !busy && (
@@ -1427,7 +1432,7 @@ export default function UniversalScreener() {
         )}
       </div>
 
-      {view === "rank" && <SignalRankPanel tickers={universeTickers} minYears={settings.minYearsData} enabledSignalIds={resolvedSettings.enabledSignalIds} />}
+      {view === "rank" && <SignalRankPanel tickers={universeTickers} minYears={settings.minYearsData} enabledSignalIds={resolvedSettings.enabledSignalIds} sweepBarMode={settings.barMode ?? "daily"} />}
       {view !== "rank" && <>
       <ColumnFilterBar cf={cf} shown={filteredRows.length} total={baseRows.length} className="flex-shrink-0 px-3 py-1 border-b border-border bg-card/60" />
       <div className="flex-1 overflow-auto" ref={win.scrollRef}>

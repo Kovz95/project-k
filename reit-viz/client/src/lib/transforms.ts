@@ -177,6 +177,35 @@ export function toSymlog(data: DataPoint[]): DataPoint[] {
 
 export type DataTransform = "raw" | "zscore" | "percentile" | "symlog";
 
+/** Bars per trading day of a series, from its typical spacing: ~7 on hourly (epoch-second or
+ *  timestamped points), 1 daily, 1/5 weekly, 1/21 monthly, 1/63 quarterly. Used to turn a
+ *  window labelled in trading days ("63d", "1Y" = 252) into this series' own bars. */
+export function barsPerTradingDay(data: readonly { time: unknown }[]): number {
+  const n = data.length;
+  if (n < 4) return 1;
+  const toMs = (t: unknown): number => (typeof t === "number" ? (t < 1e11 ? t * 1000 : t) : Date.parse(String(t).length <= 10 ? String(t) + "T00:00:00Z" : String(t)));
+  const gaps: number[] = [];
+  for (let k = Math.max(1, n - 80); k < n; k++) {
+    const a = toMs(data[k - 1].time), b = toMs(data[k].time);
+    if (Number.isFinite(a) && Number.isFinite(b) && b > a) gaps.push((b - a) / 86400000);
+  }
+  if (gaps.length < 3) return 1;
+  gaps.sort((x, y) => x - y);
+  const med = gaps[gaps.length >> 1]; // calendar days between bars
+  if (med < 0.5) return 7; // hourly: ~7 regular-session bars a day
+  if (med < 4) return 1;
+  if (med < 15) return 1 / 5;
+  if (med < 45) return 1 / 21;
+  return 1 / 63;
+}
+
+/** A trading-day window in this series' bars (≥ 2; 0 stays 0 = expanding). */
+export function windowInBars(dailyWindow: number, data: readonly { time: unknown }[]): number {
+  if (!dailyWindow) return 0;
+  const k = barsPerTradingDay(data);
+  return k === 1 ? dailyWindow : Math.max(2, Math.round(dailyWindow * k));
+}
+
 /** Window = 0 or undefined means expanding (original behavior). */
 export function applyTransform(
   data: DataPoint[],

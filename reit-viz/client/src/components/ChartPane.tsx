@@ -80,7 +80,7 @@ import { useIndicatorColors } from "@/lib/indicatorColorsContext";
 import { GradientLinePrimitive } from "@/lib/gradientLinePrimitive";
 import { attachQuarterShading } from "@/lib/quarterShading";
 import { attachRegimeShading, type RegimeBand } from "@/lib/regimeShading";
-import { applyTransform } from "@/lib/transforms";
+import { applyTransform, windowInBars } from "@/lib/transforms";
 import type { DataTransform } from "@/lib/transforms";
 import { Info, Maximize2, Minimize2, Trash2, Rows3, X, EyeOff, Copy, ArrowUp, ArrowDown, LayoutGrid, Layers } from "lucide-react";
 import { VerticalLinePrimitive } from "@/lib/verticalLinePrimitive";
@@ -4223,7 +4223,10 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       ? freqPaneSeries
       : freqPaneSeries.map(s => ({
           ...s,
-          data: applyTransform(s.data, dataTransform, zScoreWindow || undefined),
+          // The window is labelled in trading days (63d, 1Y = 252…): count it in THIS series'
+          // bars, so "1Y" is a year on weekly / monthly / hourly panes too (it used to be
+          // 252 bars = ~5 years weekly, ~36 sessions hourly).
+          data: applyTransform(s.data, dataTransform, windowInBars(zScoreWindow, s.data) || undefined),
         }));
     const paneOhlcData = freqOhlcData;
 

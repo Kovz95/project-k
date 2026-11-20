@@ -1,0 +1,56 @@
+// Frequency plan F1-C / F1-D: completed periods, windows in a series' own bars, Universal hand-off.
+// Run from reit-viz/: npx tsx --tsconfig tsconfig.json scripts/test-window-freq.ts
+import { isPeriodComplete } from "../shared/barMode";
+import { windowInBars, barsPerTradingDay } from "../client/src/lib/transforms";
+import { universalChartConfig } from "../client/src/lib/universalChartHandoff";
+import { resampleBundle } from "../client/src/lib/universalSweep";
+
+let fails = 0;
+const check = (name: string, ok: boolean, detail: unknown = "") => {
+  if (!ok) fails++;
+  console.log(`${ok ? "ok  " : "FAIL"} ${name} ${typeof detail === "string" ? detail : JSON.stringify(detail)}`);
+};
+
+// ── isPeriodComplete: no weekday left in the week / month after the date ──
+check("weekly: Friday closes the week", isPeriodComplete("2026-11-20", "weekly"));
+check("weekly: Thursday does not", !isPeriodComplete("2026-11-19", "weekly"));
+check("weekly: a Thursday before a Friday holiday waits a session (never early)", !isPeriodComplete("2026-07-02", "weekly"));
+check("monthly: last weekday closes the month (Mon 2026-11-30)", isPeriodComplete("2026-11-30", "monthly"));
+check("monthly: Fri 2026-11-27 does not", !isPeriodComplete("2026-11-27", "monthly"));
+check("monthly: Fri 2026-07-31 closes July", isPeriodComplete("2026-07-31", "monthly"));
+check("daily is always complete", isPeriodComplete("2026-11-19", "daily"));
+
+// ── windowInBars: a trading-day window in the series' own bars ──
+const axis = (stepDays: number, n: number) => Array.from({ length: n }, (_, i) => ({ time: new Date(Date.UTC(2015, 0, 5) + i * stepDays * 86400000).toISOString().slice(0, 10), value: i }));
+const daily: { time: string; value: number }[] = [];
+for (const d = new Date("2020-01-06T00:00:00Z"); daily.length < 400; d.setUTCDate(d.getUTCDate() + 1)) if (d.getUTCDay() % 6) daily.push({ time: d.toISOString().slice(0, 10), value: daily.length });
+const hourly = Array.from({ length: 300 }, (_, i) => ({ time: 1_700_000_000 + Math.floor(i / 7) * 86400 + (i % 7) * 3600, value: i }));
+const got = { daily: windowInBars(252, daily), weekly: windowInBars(252, axis(7, 300)), monthly: windowInBars(252, axis(30.4, 200)), quarterly: windowInBars(252, axis(91, 80)), hourly: windowInBars(252, hourly), expanding: windowInBars(0, axis(7, 300)) };
+check("1Y window: daily 252 · weekly 50 · monthly 12 · quarterly 4 · hourly 1764 · All stays 0",
+  got.daily === 252 && got.weekly === 50 && got.monthly === 12 && got.quarterly === 4 && got.hourly === 1764 && got.expanding === 0, got);
+check("63d window on weekly = 13 bars", windowInBars(63, axis(7, 300)) === 13, windowInBars(63, axis(7, 300)));
+check("barsPerTradingDay on a short series defaults to daily", barsPerTradingDay(axis(7, 2)) === 1);
+
+// ── Universal hand-off: indicators compute on the library's bars ──
+const d = universalChartConfig("tech.ma_cross", "s20_50", "O", "single");
+const w = universalChartConfig("tech.ma_cross", "s20_50", "O", "single", "weekly");
+check("hand-off daily: no freq (unchanged)", d.indicators.length > 0 && d.indicators.every((i) => !i.freq), d.indicators);
+check("hand-off weekly: every indicator on weekly bars", w.indicators.length > 0 && w.indicators.every((i) => i.freq === "weekly"), w.indicators);
+const pb = universalChartConfig("tech.harsi_pullback", "wred14", "O", "single", "monthly");
+check("hand-off keeps an indicator's own frequency (HARSI weekly pane)", pb.indicators.some((i) => i.freq === "weekly") && pb.indicators.some((i) => i.freq === "monthly"), pb.indicators.map((i) => i.freq));
+
+// ── resampleBundle: the forming week / month is dropped until it closes ──
+const mk = (end: string) => {
+  const dates: string[] = [];
+  for (const dd = new Date("2025-01-06T00:00:00Z"); dd.toISOString().slice(0, 10) <= end; dd.setUTCDate(dd.getUTCDate() + 1)) if (dd.getUTCDay() % 6) dates.push(dd.toISOString().slice(0, 10));
+  return { subject: "T", dates, closes: dates.map((_, i) => 100 + i), highs: dates.map((_, i) => 101 + i), lows: dates.map((_, i) => 99 + i) } as any;
+};
+const wkThu = resampleBundle(mk("2026-11-19"), "weekly"), wkFri = resampleBundle(mk("2026-11-20"), "weekly");
+check("weekly bundle ending Thursday: last bar is the previous Friday", wkThu.dates[wkThu.dates.length - 1] === "2026-11-13", wkThu.dates.slice(-2));
+check("weekly bundle ending Friday: last bar is that Friday", wkFri.dates[wkFri.dates.length - 1] === "2026-11-20", wkFri.dates.slice(-2));
+check("every aligned series is trimmed with the dates", wkThu.closes.length === wkThu.dates.length && wkThu.highs.length === wkThu.dates.length && wkThu.lows.length === wkThu.dates.length);
+const moMid = resampleBundle(mk("2026-11-20"), "monthly");
+check("monthly bundle mid-month: last bar is October's close", moMid.dates[moMid.dates.length - 1] === "2026-10-30", moMid.dates.slice(-2));
+
+console.log(fails ? `\n${fails} FAILED` : "\nall passed");
+process.exit(fails ? 1 : 0);

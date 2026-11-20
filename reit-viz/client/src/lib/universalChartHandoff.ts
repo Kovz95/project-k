@@ -17,7 +17,17 @@ const num = (v: unknown, d: number) => {
   return Number.isFinite(n) && n > 0 ? n : d;
 };
 
-export function universalChartConfig(signalId: string, presetId: string, subject: string, mode: "single" | "pair"): UniversalChartConfig {
+/** The Charts research view for a qualified setup. `barMode` = the bars the library was built
+ *  on: on weekly / monthly every indicator computes on those bars (a weekly SMA 20/50 setup
+ *  draws 20/50-WEEK lines, not 20/50-day ones); an indicator that already names its own
+ *  frequency (the HARSI pullback's weekly pane) keeps it. */
+export function universalChartConfig(signalId: string, presetId: string, subject: string, mode: "single" | "pair", barMode: "daily" | "weekly" | "monthly" = "daily"): UniversalChartConfig {
+  const cfg = baseChartConfig(signalId, presetId, subject, mode);
+  if (barMode === "daily") return cfg;
+  return { ...cfg, indicators: cfg.indicators.map((d) => (d.freq ? d : { ...d, freq: barMode })) };
+}
+
+function baseChartConfig(signalId: string, presetId: string, subject: string, mode: "single" | "pair"): UniversalChartConfig {
   // presetId binds "Valuation z (any metric)" to the metric the row was built on.
   const sig = getCatalogSignal(signalId, presetId);
   const p: Record<string, number | string> = sig?.paramPresets.find((x) => x.id === presetId)?.params ?? {};

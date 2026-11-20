@@ -16,6 +16,7 @@ import { createYielder } from "@/lib/yieldMain";
 import { buildBacktestResult, type HorizonRow } from "@/lib/backtestResult";
 import { evaluateForwardStats, type MtfHorizon } from "@/lib/mtfEngine";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
+import { isPeriodComplete } from "@shared/barMode";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { fetchOhlcSeries } from "@/lib/fetchOhlcSeries";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
@@ -343,8 +344,26 @@ const MONTHLY_SWEEP_HORIZONS: MtfHorizon[] = [
 ];
 
 /** Downsample a whole bundle to weekly/monthly period-end bars (last value
- *  per bucket for every aligned series). */
-function resampleBundle(b: SeriesBundle, mode: "weekly" | "monthly"): SeriesBundle {
+ *  per bucket for every aligned series). COMPLETED periods only: the forming week / month is
+ *  dropped until it closes, so a weekly signal can't fire on Tuesday, vanish on Wednesday
+ *  and re-fire (with a new date, so a new alert) on Thursday. */
+export function resampleBundle(b: SeriesBundle, mode: "weekly" | "monthly"): SeriesBundle {
+  const full = resampleBundleAll(b, mode);
+  const n = full.dates.length;
+  if (!n || isPeriodComplete(full.dates[n - 1], mode)) return full;
+  const cut = <T,>(a: T[] | undefined): T[] | undefined => (a ? a.slice(0, n - 1) : a);
+  return {
+    ...full,
+    dates: full.dates.slice(0, n - 1),
+    closes: full.closes.slice(0, n - 1),
+    opens: cut(full.opens), highs: cut(full.highs), lows: cut(full.lows), volumes: cut(full.volumes),
+    benchCloses: cut(full.benchCloses),
+    valuation: full.valuation ? Object.fromEntries(Object.entries(full.valuation).map(([k, v]) => [k, v.slice(0, n - 1)])) : undefined,
+    pair: full.pair ? { aCloses: full.pair.aCloses.slice(0, n - 1), bCloses: full.pair.bCloses.slice(0, n - 1) } : undefined,
+  };
+}
+
+function resampleBundleAll(b: SeriesBundle, mode: "weekly" | "monthly"): SeriesBundle {
   const ds = weeklyDownsample(
     {
       dates: b.dates, closes: b.closes, adjCloses: b.closes,

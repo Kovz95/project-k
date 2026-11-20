@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { fetchMacroCatalog, fetchMacroSeries, clearMacroCache } from "@/lib/macroStatic";
-import { applyTransform } from "@/lib/transforms";
+import { applyTransform, windowInBars } from "@/lib/transforms";
 import {
   createChart,
   ColorType,
@@ -202,7 +202,9 @@ function MacroPane({
   const resolvedSeries = useMemo(() => pane.series.filter(s => s.visible).map(s => {
     const entry = allData[s.id];
     if (!entry?.data?.length) return null;
-    const data = applyTransform(entry.data, pane.dataTransform, pane.zScoreWindow || undefined);
+    // Windows are labelled in trading days; most macro series are monthly / weekly, so count the
+    // window in the series' own points ("1Y" on CPI = 12 prints, not 252 = 21 years).
+    const data = applyTransform(entry.data, pane.dataTransform, windowInBars(pane.zScoreWindow, entry.data) || undefined);
     return {
       id: s.id,
       label: s.label,
