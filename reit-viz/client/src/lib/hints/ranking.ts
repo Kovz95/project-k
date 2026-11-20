@@ -149,7 +149,7 @@ export const RANKING_HINTS: HintCatalog = {
   },
   "rk-val-years": { does: "How many years of month-end rebalances to walk, counted back from the latest usable month-end.", read: `Default ${DEFAULT_RV_CFG.years}; 1–15.` },
   "rk-val-every": {
-    does: "Rebalance cadence: re-score the cross-section every 1 / 3 / 6 / 12 month-ends.",
+    does: "Rebalance cadence: re-score the cross-section at every week-end (horizons 1W / 2W / 1M / 3M) or every 1 / 3 / 6 / 12 month-ends.",
     read: "Monthly gives the most rebalance dates (more t-stat power); horizons longer than the cadence overlap, and the Newey–West t only partly corrects for it.",
   },
   "rk-val-scope": {

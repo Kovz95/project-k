@@ -38,7 +38,7 @@ export interface RankingValidateProps {
   onApply: (weights: Record<string, number>, dirs: Record<string, number>) => void;
 }
 
-interface ValCfg { years: number; every: number; alpha: number; tsWindow: number; scope: string; nBuckets: number; hitThreshold: number; lambda: number }
+interface ValCfg { years: number; every: number; cadence?: "weekly"; alpha: number; tsWindow: number; scope: string; nBuckets: number; hitThreshold: number; lambda: number }
 const DEFAULT_VAL_CFG: ValCfg = { years: 5, every: 1, alpha: 1, tsWindow: 504, scope: "universe", nBuckets: 5, hitThreshold: 0, lambda: 0.1 };
 /** Batch-series takes ≤ 12 metrics per request. */
 const BATCH_METRICS = 12;
@@ -111,7 +111,8 @@ export default function RankingValidate({ tickers, metrics, weights, dirs, group
       }
       const kcfg: RankValidateCfg = {
         ...DEFAULT_RV_CFG, weights: weightsArr, dirs: dirsArr, alpha: c.alpha, tsWindow: c.tsWindow, tsMinBars: DEFAULT_RV_CFG.tsMinBars,
-        groups, every: c.every, years: c.years, nBuckets: c.nBuckets, hitThreshold: c.hitThreshold, lambda: c.lambda,
+        groups, every: c.cadence === "weekly" ? 1 : c.every, years: c.years, nBuckets: c.nBuckets, hitThreshold: c.hitThreshold, lambda: c.lambda,
+        ...(c.cadence === "weekly" ? { cadence: "weekly" as const } : {}),
       };
       setProgress("walking forward…");
       const pool = createSweepPool(() => new Worker(new URL("../../workers/rankValidate.worker.ts", import.meta.url), { type: "module" }), 1);
@@ -128,7 +129,7 @@ export default function RankingValidate({ tickers, metrics, weights, dirs, group
     } catch (e: any) {
       setNote(e?.message ?? String(e));
     } finally { setBusy(false); setProgress(null); }
-  }, [metrics, tickers, weightsArr, dirsArr, c.alpha, c.tsWindow, c.every, c.years, c.nBuckets, c.hitThreshold, c.lambda, scopeLevel, groupOf]);
+  }, [metrics, tickers, weightsArr, dirsArr, c.alpha, c.tsWindow, c.every, c.cadence, c.years, c.nBuckets, c.hitThreshold, c.lambda, scopeLevel, groupOf]);
 
   // Clear a stale note when the composite changes.
   useEffect(() => { if (note && !busy && !result) setNote(null); /* eslint-disable-line react-hooks/exhaustive-deps */ }, [metrics.join("|")]);
@@ -150,9 +151,10 @@ export default function RankingValidate({ tickers, metrics, weights, dirs, group
         <span className="text-muted-foreground">Years</span>
         <Hinted id="rk-val-years"><Input type="number" step="1" min={1} max={15} value={c.years} onChange={(e) => patch({ years: Math.max(1, Math.min(15, +e.target.value || 5)) })} className="h-6 w-12 text-[11px] px-1" data-testid="rk-val-years" /></Hinted>
         <span className="text-muted-foreground">Rebalance</span>
-        <Select value={String(c.every)} onValueChange={(v) => patch({ every: +v })}>
+        <Select value={c.cadence === "weekly" ? "w" : String(c.every)} onValueChange={(v) => patch(v === "w" ? { cadence: "weekly", every: 1 } : { cadence: undefined, every: +v })}>
           <Hinted id="rk-val-every"><SelectTrigger className="h-6 text-[11px] w-auto min-w-[96px]" data-testid="rk-val-every"><SelectValue /></SelectTrigger></Hinted>
           <SelectContent>
+            <SelectItem value="w" className="text-[11px]">Weekly</SelectItem>
             <SelectItem value="1" className="text-[11px]">Monthly</SelectItem>
             <SelectItem value="3" className="text-[11px]">Quarterly</SelectItem>
             <SelectItem value="6" className="text-[11px]">Semi-annual</SelectItem>
@@ -237,10 +239,10 @@ function ResultView({ r, meta, apply }: { r: RankValidateResult; meta: RunMeta; 
     <div className="border border-border rounded" data-testid="rk-val-result">
       <div className="px-2 py-1.5 border-b border-border flex items-center gap-3 flex-wrap">
         <b>{meta.metrics.join(" + ")}</b>
-        <span className="text-muted-foreground" data-testid="rk-val-head">{meta.n} names{meta.dropped ? ` (${meta.dropped} without a year of closes dropped)` : ""} · {meta.scopeLabel} · {r.rows.length} rebalances ({first} → {last}) · every {r.cfg.every} month-end{r.cfg.every === 1 ? "" : "s"} · XS share {r.cfg.alpha}{r.cfg.alpha < 1 ? ` (TS window ${r.cfg.tsWindow || "expanding"})` : ""} · {B} buckets · {(meta.ms / 1000).toFixed(1)}s</span>
+        <span className="text-muted-foreground" data-testid="rk-val-head">{meta.n} names{meta.dropped ? ` (${meta.dropped} without a year of closes dropped)` : ""} · {meta.scopeLabel} · {r.rows.length} rebalances ({first} → {last}) · {r.cfg.cadence === "weekly" ? "every week-end" : <>every {r.cfg.every} month-end{r.cfg.every === 1 ? "" : "s"}</>} · XS share {r.cfg.alpha}{r.cfg.alpha < 1 ? ` (TS window ${r.cfg.tsWindow || "expanding"})` : ""} · {B} buckets · {(meta.ms / 1000).toFixed(1)}s</span>
       </div>
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 p-3">
-        {r.summaries.map((s) => <SummaryCard key={s.label} s={s} nBuckets={B} periodBars={Math.max(1, r.cfg.every) * 21} />)}
+        {r.summaries.map((s) => <SummaryCard key={s.label} s={s} nBuckets={B} periodBars={Math.max(1, r.cfg.every) * (r.cfg.cadence === "weekly" ? 5 : 21)} />)}
       </div>
 
       {f && meta.metrics.length >= 2 && (

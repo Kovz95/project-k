@@ -212,5 +212,20 @@ console.log("12. assignBuckets: descending, balanced, unscored = −1");
   check(b.join(",") === "0,-1,4,1,3,2", `buckets ${b.join(",")}`);
 }
 
+console.log("weekly rebalance (frequency plan F3 low)");
+{
+  const { panel } = synth(21);
+  const wk = rebalanceIndices(panel.dates, 1, 2, 0, 5, "weekly");
+  const isWeekEnd = (i: number) => i === panel.dates.length - 1 || new Date(panel.dates[i + 1] + "T00:00:00Z").getUTCDay() < new Date(panel.dates[i] + "T00:00:00Z").getUTCDay() || (Date.parse(panel.dates[i + 1]) - Date.parse(panel.dates[i])) / 864e5 > 3;
+  check(wk.length === 104 && wk.every(isWeekEnd), `weekly: ${wk.length} week-end rebalances over 2 years, each a week's last trading day`);
+  const r = runRankValidate(panel, baseCfg({ cadence: "weekly", years: 2 }));
+  check(r.labels.join(",") === "1W,2W,1M,3M" && r.rows.length >= 100, `weekly cadence: horizons ${r.labels.join(" / ")}, ${r.rows.length} rebalances`);
+  const m = runRankValidate(panel, baseCfg({ years: 2 }));
+  check(m.labels.join(",") === "1M,3M,6M,12M" && m.rows.length <= 26, "monthly default unchanged");
+  // The composite cancels by design (signal + twin); the planted member must show at 1M on both cadences.
+  const sigW = r.byMember[0].summaries[2].icMean ?? NaN, sigM = m.byMember[0].summaries[0].icMean ?? NaN;
+  check(sigW > 0.3 && sigM > 0.3, `planted signal member: weekly-rebalance 1M IC ${sigW.toFixed(3)}, monthly ${sigM.toFixed(3)}`);
+}
+
 console.log(failures ? `\n${failures} FAILURE(S)` : "\nall rank-validate golden tests passed");
 process.exit(failures ? 1 : 0);

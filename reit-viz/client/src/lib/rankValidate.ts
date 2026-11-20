@@ -13,9 +13,20 @@
 // nightly alert's "top"); with α = 1 and universe scope the composite at a date
 // equals lib/rankingEngine.compositeZAt over the same rows.
 import { monthEndIndices, spearman, neweyWestT, fitMemberWeights, type FitRow, type FitWeightsResult } from "./pairRank";
+import { barKey } from "@shared/barMode";
 
 export const RV_HORIZONS = [21, 63, 126, 252];
 export const RV_HORIZON_LABELS = ["1M", "3M", "6M", "12M"];
+/** Weekly rebalance (frequency plan F3 low): short horizons that fit a weekly cadence. */
+export const RV_WEEKLY_HORIZONS = [5, 10, 21, 63];
+const RV_LABEL_OF: Record<number, string> = { 5: "1W", 10: "2W", 21: "1M", 63: "3M", 126: "6M", 252: "12M" };
+
+/** Last trading day of each Monday-based week. */
+export function weekEndIndices(dates: string[]): number[] {
+  const out: number[] = [];
+  for (let i = 0; i < dates.length; i++) if (i === dates.length - 1 || barKey(dates[i + 1].slice(0, 10), "weekly") !== barKey(dates[i].slice(0, 10), "weekly")) out.push(i);
+  return out;
+}
 export const RV_Z_CLAMP = 5;
 
 export interface TimeValueLike { time: string; value: number }
@@ -47,8 +58,10 @@ export interface RankValidateCfg {
   tsMinBars: number;
   /** Per ticker group id (within-group z + group-demeaned returns); omit for universe. −1 = excluded. */
   groups?: number[];
-  /** Rebalance every N month-ends. */
+  /** Rebalance every N month-ends (or N week-ends on a weekly cadence). */
   every: number;
+  /** "weekly" = re-score at each week's last trading day (default horizons 1W / 2W / 1M / 3M). */
+  cadence?: "monthly" | "weekly";
   /** How many years of rebalances (counted back from the latest usable month-end). */
   years: number;
   nBuckets: number;
@@ -253,14 +266,15 @@ export function compositeOf(members: number[][], weights: number[]): number[] {
 }
 
 /** Rebalance indices: every `every`-th month-end counted back from the latest usable one. */
-export function rebalanceIndices(dates: string[], every: number, years: number, warm: number, minHorizon: number): number[] {
+export function rebalanceIndices(dates: string[], every: number, years: number, warm: number, minHorizon: number, cadence: "monthly" | "weekly" = "monthly"): number[] {
   const T = dates.length;
-  const ends = monthEndIndices(dates).filter((i) => i >= warm && i + minHorizon < T);
+  const weekly = cadence === "weekly";
+  const ends = (weekly ? weekEndIndices(dates) : monthEndIndices(dates)).filter((i) => i >= warm && i + minHorizon < T);
   const step = Math.max(1, Math.floor(every));
   const picked: number[] = [];
   for (let k = ends.length - 1; k >= 0; k -= step) picked.push(ends[k]);
   picked.reverse();
-  const want = Math.max(6, Math.round((years * 12) / step));
+  const want = Math.max(6, Math.round((years * (weekly ? 52 : 12)) / step));
   return picked.slice(-want);
 }
 
@@ -288,8 +302,9 @@ function summarise(h: number, label: string, ics: number[], lss: number[], lag: 
 
 export function runRankValidate(panel: RankPanel, cfgIn: RankValidateCfg, onProgress?: (done: number, total: number) => void): RankValidateResult {
   const cfg: RankValidateCfg = { ...DEFAULT_RV_CFG, ...cfgIn };
-  const horizons = cfg.horizons ?? RV_HORIZONS;
-  const labels = horizons.map((h) => RV_HORIZON_LABELS[RV_HORIZONS.indexOf(h)] ?? `${h}d`);
+  const weekly = cfg.cadence === "weekly";
+  const horizons = cfg.horizons ?? (weekly ? RV_WEEKLY_HORIZONS : RV_HORIZONS);
+  const labels = horizons.map((h) => RV_LABEL_OF[h] ?? `${h}d`);
   const n = panel.tickers.length, T = panel.dates.length, K = panel.metrics.length, H = horizons.length, B = Math.max(2, cfg.nBuckets);
   const groups = cfg.groups;
   const grpOf = (i: number) => (groups ? groups[i] : 0);
@@ -298,7 +313,7 @@ export function runRankValidate(panel: RankPanel, cfgIn: RankValidateCfg, onProg
   // Time-series z only when it is blended in.
   const tsZ = cfg.alpha < 1 ? panel.values.map((rows) => rows.map((r) => tsZRow(r, cfg.tsWindow, cfg.tsMinBars))) : null;
   const warm = cfg.alpha < 1 ? cfg.tsMinBars : 0;
-  const endIdxs = rebalanceIndices(panel.dates, cfg.every, cfg.years, warm, Math.min(...horizons));
+  const endIdxs = rebalanceIndices(panel.dates, cfg.every, cfg.years, warm, Math.min(...horizons), weekly ? "weekly" : "monthly");
   const total = endIdxs.length;
 
   const rows: RvDateRow[] = [];
@@ -407,7 +422,7 @@ export function runRankValidate(panel: RankPanel, cfgIn: RankValidateCfg, onProg
     onProgress?.(di + 1, total);
   });
 
-  const periodBars = Math.max(1, cfg.every) * 21;
+  const periodBars = Math.max(1, cfg.every) * (weekly ? 5 : 21);
   const lagFor = (h: number) => Math.max(0, Math.ceil(h / periodBars) - 1);
   const summaries = horizons.map((h, hi) => summarise(h, labels[hi], icBy[hi], lsBy[hi], lagFor(h)));
   const buckets: RvBucketStat[] = [];
