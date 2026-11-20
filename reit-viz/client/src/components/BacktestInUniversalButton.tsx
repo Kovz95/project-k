@@ -9,8 +9,10 @@ import { FlaskConical } from "lucide-react";
 import { stashAlertApply } from "@/lib/alerts";
 import { UNIVERSAL_SIGNALS_HANDOFF, type UniversalSignalsHandoff } from "@/lib/universalHandoff";
 
-export function BacktestInUniversalButton({ signalIds, from, testId, title }: {
+export function BacktestInUniversalButton({ signalIds, from, testId, title, barMode }: {
   signalIds: string[];
+  /** The page's timeframe: Universal switches its Bars to it (a weekly Levels scan backtests on weekly bars). */
+  barMode?: string;
   /** Page name shown on Universal's banner. */
   from: string;
   testId: string;
@@ -24,7 +26,8 @@ export function BacktestInUniversalButton({ signalIds, from, testId, title }: {
       className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded border border-border text-muted-foreground hover:text-foreground"
       title={title ?? "Open the Universal Hit-Rate screener with this page's event selected — it backtests the event's forward returns over its own universe"}
       onClick={() => {
-        stashAlertApply(UNIVERSAL_SIGNALS_HANDOFF, { signalIds, from } satisfies UniversalSignalsHandoff);
+        const bm = barMode === "daily" || barMode === "weekly" || barMode === "monthly" ? barMode : undefined;
+        stashAlertApply(UNIVERSAL_SIGNALS_HANDOFF, { signalIds, from, ...(bm ? { barMode: bm } : {}) } satisfies UniversalSignalsHandoff);
         setLocation("/universal-screener");
       }}
     >

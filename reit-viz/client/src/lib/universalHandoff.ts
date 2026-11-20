@@ -6,6 +6,8 @@ export interface UniversalSignalsHandoff {
   /** UNIVERSAL_SIGNAL_CATALOG ids, e.g. "event.gap_reversion". */
   signalIds: string[];
   from: string;
+  /** The source page's timeframe (absent = leave Universal's Bars as they are). */
+  barMode?: "daily" | "weekly" | "monthly";
 }
 
 /** Catalog events matching each screen-only geometry page. */

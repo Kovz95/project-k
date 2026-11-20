@@ -569,7 +569,7 @@ export default function PatternScreener() {
           <AlertTriangle className="w-5 h-5 text-amber-400" />
           <h1 className="text-lg font-semibold">Pattern Screener</h1>
           <Badge variant="outline" className="text-[10px]">Patterns + Channels</Badge>
-          <BacktestInUniversalButton signalIds={PATTERN_SIGNALS} from="Pattern Screener" testId="pattern-backtest-universal"
+          <BacktestInUniversalButton signalIds={PATTERN_SIGNALS} from="Pattern Screener" testId="pattern-backtest-universal" barMode={config.timeframe}
             title="Backtest chart-pattern breakouts in the Universal Hit-Rate screener. Universal uses a different pattern detector from this page's (18 patterns, walk-forward), so the patterns it finds will differ" />
           <PagePresets
             storageKey="reit-viz:pattern-screener:presets"

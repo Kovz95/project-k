@@ -549,6 +549,8 @@ export default function UniversalScreener() {
       setSignalHandoff({ from: String(c.from ?? "another page"), labels: defs.map((d) => d.label), prev: { ids: prev.enabledSignalIds, families: prev.families } });
       return { ...prev, enabledSignalIds: defs.map((d) => d.id), families: [...new Set([...prev.families, ...defs.map((d) => d.family)])] };
     });
+    // The source page's timeframe (a weekly Levels scan backtests on weekly bars).
+    if (c.barMode === "daily" || c.barMode === "weekly" || c.barMode === "monthly") changeBarMode(c.barMode);
   });
 
   // In cointegration mode the pair list is resolved server-side at Run time,

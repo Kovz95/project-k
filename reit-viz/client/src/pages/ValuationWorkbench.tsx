@@ -473,9 +473,9 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
       if (!cumPath.length) return;
       const header = "date,total_ln_pct,multiple_ln_pct,estimate_ln_pct";
       const rows = cumPath.map(p => `${p.date},${p.total.toFixed(4)},${p.mult.toFixed(4)},${p.est.toFixed(4)}`);
-      const meta = `# ${activeTickerLabel} | basis=${resolvedBasis} ${basisPeriod} | window=${windowDays === 0 ? "YTD" : `${windowDays}d`} | start=${summary?.startDate ?? ""} | end=${summary?.endDate ?? ""}`;
+      const meta = `# ${activeTickerLabel} | basis=${resolvedBasis} ${basisPeriod} | window=${windowDays === 0 ? "YTD" : `${windowDays}d`} | bars=${attrFreq} | start=${summary?.startDate ?? ""} | end=${summary?.endDate ?? ""}`;
       const safeName = activeTickerLabel.replace(/[^A-Za-z0-9._\-]+/g, "-");
-      downloadCsv([meta, header, ...rows].join("\n"), `attribution_${safeName}_${windowDays === 0 ? "ytd" : `${windowDays}d`}.csv`);
+      downloadCsv([meta, header, ...rows].join("\n"), `attribution_${safeName}_${windowDays === 0 ? "ytd" : `${windowDays}d`}${attrFreq === "daily" ? "" : `_${attrFreq}`}.csv`);
     } else {
       if (!sortedRows.length) return;
       const header = "ticker,basis,total_pct,multiple_pct,estimate_pct,multiple_share,estimate_share,same_direction";

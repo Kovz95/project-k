@@ -263,6 +263,9 @@ const PLOT_TITLE = "Plot this config on Charts (indicator + entries) — Charts 
 const EVAL_STALE_TITLE = "Inputs changed since the last Evaluate — re-run Evaluate to plot";
 const SCREEN_TITLE = "Screen the universe for names firing this config now";
 const PAIR_PLOT_TITLE = "Pair rows can't carry indicators to Charts — use Chart (pair-ratio pane with the inflection markers)";
+// Charts research views can't be opened on hourly bars, so an hourly config would draw an
+// N-DAY MA under an N-hour signal (frequency plan F1-G).
+const HOURLY_PLOT_TITLE = "Plot can't draw an hourly MA on Charts (the research view opens on daily bars) — use Send to Charts for the flip dates, or run daily / weekly / monthly";
 const metricPlotTitle = (m: string) => `Plot draws the MA on the price chart, but these flips are on ${m}; use Chart (the flip dates as markers)`;
 
 const handoffFreqOf = (f: SlopeFreq): HandoffFreq => (f === "weekly" || f === "monthly" ? f : "chart");
@@ -707,7 +710,7 @@ export default function MaSlope() {
   // dated inflections as entries — single symbols only (pairs keep "Chart").
   const plotOnCharts = (symbol: string, cfg: ConfigEval, kinds: Array<"slope" | "curvature">) => {
     const sym = symbol.trim().toUpperCase();
-    if (!sym || sym.includes("/")) return;
+    if (!sym || sym.includes("/") || freq === "hourly") return;
     const signals = cfg.events
       .map((e, i) => ({ e, date: cfg.eventDates[i] }))
       .filter(({ e, date }) => kinds.includes(e.kind) && !!date)
@@ -1493,8 +1496,8 @@ export default function MaSlope() {
                             <>
                               <button type="button" className={`${miniBtnCls} mr-2`}
                                 data-testid={`plot-on-charts-row-${r.ticker}`}
-                                disabled={r.ticker.includes("/") || !!b.metric}
-                                title={b.metric ? metricPlotTitle(b.metric) : r.ticker.includes("/") ? PAIR_PLOT_TITLE : PLOT_TITLE}
+                                disabled={r.ticker.includes("/") || !!b.metric || freq === "hourly"}
+                                title={freq === "hourly" ? HOURLY_PLOT_TITLE : b.metric ? metricPlotTitle(b.metric) : r.ticker.includes("/") ? PAIR_PLOT_TITLE : PLOT_TITLE}
                                 onClick={() => plotOnCharts(r.ticker, b, ["slope"])}>
                                 <LineChartIcon className="w-3 h-3" /> Plot
                               </button>
@@ -1690,8 +1693,8 @@ export default function MaSlope() {
                         <LineChartIcon className="w-3.5 h-3.5" /> Send to Charts
                       </button>
                       <button type="button" className={miniBtnCls} data-testid="plot-on-charts-eval"
-                        disabled={ddTicker.includes("/") || evalPlotStale || !!deepSelected.metric}
-                        title={deepSelected.metric ? metricPlotTitle(deepSelected.metric) : ddTicker.includes("/") ? PAIR_PLOT_TITLE : evalPlotStale ? EVAL_STALE_TITLE : PLOT_TITLE}
+                        disabled={ddTicker.includes("/") || evalPlotStale || !!deepSelected.metric || freq === "hourly"}
+                        title={freq === "hourly" ? HOURLY_PLOT_TITLE : deepSelected.metric ? metricPlotTitle(deepSelected.metric) : ddTicker.includes("/") ? PAIR_PLOT_TITLE : evalPlotStale ? EVAL_STALE_TITLE : PLOT_TITLE}
                         onClick={() => !evalPlotStale && plotOnCharts(ddTicker, deepSelected, ddSide.startsWith("curv") ? ["curvature"] : ["slope"])}>
                         <LineChartIcon className="w-3 h-3" /> Plot
                       </button>
