@@ -397,7 +397,9 @@ async function loadTicker(ticker: string, periods: AllPeriods | null, bench: { d
   await Promise.all(Array.from({ length: 6 }, async () => {
     while (next < wanted.length) {
       const [, , name] = wanted[next++];
-      const pts = await getMetricSeries(t, name).catch(() => [] as TimeValue[]);
+      // Slim (the concept + its companion only, not the ~5 MB record): identical output, checked for
+      // 60 series (ADC / O / PLD × concept × level / QoQ / YoY / accel) against the full record.
+      const pts = await getMetricSeries(t, name, { slim: true }).catch(() => [] as TimeValue[]);
       series.set(name, [...pts].sort((a, b) => (a.time < b.time ? -1 : 1)));
     }
   }));
