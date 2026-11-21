@@ -409,8 +409,8 @@ function Detail({ row, yLabel, m }: { row: DriverRow; yLabel: string; m?: { metr
         <ResponsiveContainer width="100%" height="100%">
           <ScatterChart margin={{ top: 8, right: 12, bottom: 8, left: -8 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-            <XAxis type="number" dataKey={xKey} name="x" tick={{ fontSize: 10 }} domain={["auto", "auto"]} />
-            <YAxis type="number" dataKey="y" name="y" tick={{ fontSize: 10 }} domain={["auto", "auto"]} />
+            <XAxis type="number" dataKey={xKey} name="x" tick={{ fontSize: 10, fill: ct.text }} domain={["auto", "auto"]} />
+            <YAxis type="number" dataKey="y" name="y" tick={{ fontSize: 10, fill: ct.text }} domain={["auto", "auto"]} />
             <ZAxis range={[30, 30]} />
             <ReferenceLine y={0} stroke="hsl(var(--muted-foreground))" strokeOpacity={0.4} />
             <ReferenceLine x={0} stroke="hsl(var(--muted-foreground))" strokeOpacity={0.4} />
