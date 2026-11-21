@@ -156,8 +156,8 @@ export default function GuidanceFamily({ initialTicker }: { initialTicker?: stri
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={loaded.rows} margin={{ top: 8, right: 16, bottom: 4, left: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-                  <XAxis dataKey="label" tick={{ fontSize: 10 }} />
-                  <YAxis domain={["auto", "auto"]} tick={{ fontSize: 10 }} width={56} tickFormatter={(v) => fmt(Number(v))} />
+                  <XAxis dataKey="label" tick={{ fontSize: 10, fill: ct.text }} />
+                  <YAxis domain={["auto", "auto"]} tick={{ fontSize: 10, fill: ct.text }} width={56} tickFormatter={(v) => fmt(Number(v))} />
                   <Tooltip contentStyle={{ fontSize: 11 }} formatter={(v: any, name: any) => [Array.isArray(v) ? `${fmt(v[0])} – ${fmt(v[1])}` : fmt(Number(v)), name]} labelFormatter={(l, payload) => { const r = (payload?.[0]?.payload ?? {}) as Loaded["rows"][number]; return `${l} · ${r.date ?? ""}`; }} />
                   <Legend wrapperStyle={{ fontSize: 10 }} formatter={legendText} />
                   <Area type="stepAfter" dataKey="band" name="Guidance range" stroke="none" fill="hsl(var(--primary))" fillOpacity={0.18} connectNulls isAnimationActive={false} />

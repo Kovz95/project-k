@@ -346,7 +346,7 @@ export default function RatingsChart({ ticker }: RatingsChartProps) {
           />
           <XAxis
             dataKey="date"
-            tick={{ fontSize: 9, fill: themed("rgba(255,255,255,0.4)", t.theme) }}
+            tick={{ fontSize: 9, fill: t.text }}
             tickLine={false}
             axisLine={{ stroke: themed("rgba(255,255,255,0.08)", t.theme) }}
             interval={tickInterval}
@@ -356,7 +356,7 @@ export default function RatingsChart({ ticker }: RatingsChartProps) {
           />
           <YAxis
             yAxisId="left"
-            tick={{ fontSize: 9, fill: themed("rgba(255,255,255,0.4)", t.theme) }}
+            tick={{ fontSize: 9, fill: t.text }}
             tickLine={false}
             axisLine={false}
             domain={isPct ? [0, 100] : ["auto", "auto"]}
@@ -367,7 +367,7 @@ export default function RatingsChart({ ticker }: RatingsChartProps) {
             <YAxis
               yAxisId="right"
               orientation="right"
-              tick={{ fontSize: 9, fill: themed("rgba(255,255,255,0.3)", t.theme) }}
+              tick={{ fontSize: 9, fill: t.text }}
               tickLine={false}
               axisLine={false}
               domain={[0, 100]}
