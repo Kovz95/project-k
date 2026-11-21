@@ -831,6 +831,11 @@ interface ChartPaneProps {
    *  local uncontrolled state (Correlation, walls). */
   paneTransformProp?: SubTransformSetting;
   onPaneTransformChange?: (s: SubTransformSetting) => void;
+  /** Compare mode (docs/charts-compare-stocks-plan.md §7): the price scale shows % change and every
+   *  series in the pane is rebased to 0% at the left edge of the visible range (LWC Percentage mode,
+   *  each series against its own first visible bar), all on the right axis. Controlled. */
+  compareProp?: boolean;
+  onCompareChange?: (on: boolean) => void;
   /** Controlled LOG price scale (with onLogScaleChange). Absent -> local state. */
   logScaleProp?: boolean;
   onLogScaleChange?: (on: boolean) => void;
@@ -2316,6 +2321,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   paneTransformProp,
   onPaneTransformChange,
   logScaleProp,
+  compareProp,
+  onCompareChange,
   onLogScaleChange,
   series: paneSeries,
   ohlcData,
@@ -2486,6 +2493,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   const [chartReady, setChartReady] = useState(false);
   const [logScaleLocal, setLogScaleLocal] = useState(false);
   const logScale = onLogScaleChange ? !!logScaleProp : logScaleLocal;
+  const compare = !!onCompareChange && !!compareProp;
   const setLogScale = (on: boolean) => {
     if (onLogScaleChange) onLogScaleChange(on);
     else setLogScaleLocal(on);
@@ -3574,10 +3582,11 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     if (!chart || !chartReady) return;
     try {
       chart.priceScale("right").applyOptions({
-        mode: logScale ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal,
+        // Compare (% from the left edge) wins over LOG: LWC scale modes are exclusive.
+        mode: compare ? PriceScaleMode.Percentage : logScale ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal,
       });
     } catch {}
-  }, [logScale, chartReady]);
+  }, [logScale, compare, chartReady]);
 
   // Background grid line prominence — applied live so the toggle updates the
   // main chart without recreating it (sub-charts pick it up via their gridColor prop).
@@ -4644,8 +4653,25 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         continue;
       }
 
+      // Compare mode: every series on the right (% from its own first visible bar). Toggling
+      // it moves series that already exist between the axes.
+      const wantLeft = useLeftScale && ps.id !== firstSeriesId && !ps.sharedScale && !compare;
+      {
+        const existing = seriesMapRef.current.get(ps.id);
+        if (existing) {
+          try {
+            const cur = existing.options().priceScaleId || "right";
+            const want = wantLeft ? "left" : "right";
+            if (cur !== want) {
+              existing.applyOptions({ priceScaleId: want });
+              // Moved onto the left axis (Compare % switched off): show that axis's labels.
+              if (want === "left") chart.applyOptions({ leftPriceScale: { visible: true, borderColor: chartTheme().border, scaleMargins: { top: 0.1, bottom: 0.1 } } });
+            }
+          } catch {}
+        }
+      }
       if (!seriesMapRef.current.has(ps.id)) {
-        const isOverlay = useLeftScale && ps.id !== firstSeriesId && !ps.sharedScale;
+        const isOverlay = wantLeft;
         if (ps.seriesType === "area") {
           // Zero-anchored shaded area (baseline series): fill between the value
           // and zero on both sides, tinted from the series color. Used for
@@ -4781,8 +4807,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       }
     }
 
-    // Hide left scale if no overlays
-    if (!useLeftScale) {
+    // Hide left scale if no overlays (compare mode keeps everything on the right)
+    if (!useLeftScale || compare) {
       chart.applyOptions({ leftPriceScale: { visible: false } });
     }
 
@@ -5599,7 +5625,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
 
     // Notify parent about current series map for crosshair sync
     onSeriesMapUpdate?.(paneId, seriesMapRef.current);
-  }, [paneSeries, freqPaneSeries, ohlcData, freqOhlcData, paneFreq, seriesFreqEff, activeTicker, chartConfig, activeIndicators, chartReady, earningsDates, exDivDates, macroEventLines, fyBoundaryLines, dataTransform, zScoreWindow, showQuarterShading, regimeBands, colorByData, IC, IC_W, IC_S, IC_O, IC_G, detectorOhlc, autoTrendlineResults, tvAnchorIdx, tvAnchorDate, srLevelResults, fibLevelResults, patternResults, patternBars, keyBreakMarkers, keyLinesOnly]);
+  }, [paneSeries, freqPaneSeries, ohlcData, freqOhlcData, paneFreq, seriesFreqEff, activeTicker, compare, chartConfig, activeIndicators, chartReady, earningsDates, exDivDates, macroEventLines, fyBoundaryLines, dataTransform, zScoreWindow, showQuarterShading, regimeBands, colorByData, IC, IC_W, IC_S, IC_O, IC_G, detectorOhlc, autoTrendlineResults, tvAnchorIdx, tvAnchorDate, srLevelResults, fibLevelResults, patternResults, patternBars, keyBreakMarkers, keyLinesOnly]);
 
   // Toolbar "Labels" toggle: hide/show the right-axis last-value badges +
   // price lines on every series in this pane. Runs AFTER the render effect
@@ -6489,16 +6515,32 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         ))}
         <button
           className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded transition-colors ${
-            logScale
+            logScale && !compare
               ? "bg-primary text-primary-foreground"
               : "bg-background/80 text-muted-foreground dark:text-muted-foreground/80 hover:text-muted-foreground"
           }`}
-          onClick={() => setLogScale(!logScale)}
-          title="Toggle logarithmic scale"
+          onClick={() => { if (compare) { onCompareChange?.(false); setLogScale(true); } else setLogScale(!logScale); }}
+          title={compare ? "Logarithmic scale (turns Compare % off)" : "Toggle logarithmic scale"}
           data-testid={`chart-pane-${paneId}-log`}
         >
           LOG
         </button>
+        {onCompareChange && (compare || new Set(paneSeries.filter((s) => s.visible && s.data.length > 0).map((s) => s.ticker)).size > 1) && (
+          <button
+            className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded transition-colors ${
+              compare
+                ? "bg-primary text-primary-foreground"
+                : "bg-background/80 text-muted-foreground dark:text-muted-foreground/80 hover:text-muted-foreground"
+            }`}
+            onClick={() => onCompareChange(!compare)}
+            title={compare
+              ? "Compare %: every line starts at 0% at the left edge of the view (pan / zoom to re-base). Click for prices on separate axes."
+              : "Compare %: show every stock as % change from the left edge of the view, on one axis"}
+            data-testid={`chart-pane-${paneId}-compare`}
+          >
+            CMP %
+          </button>
+        )}
         {/* Per-pane data transform toggle */}
         <div className="flex items-center gap-px ml-0.5">
           {(["raw", "zscore", "percentile", "symlog"] as DataTransform[]).map((t) => {

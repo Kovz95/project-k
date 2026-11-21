@@ -211,8 +211,13 @@ interface ChartAreaProps {
   onRemovePane?: (paneId: number) => void;
   /** Compared stocks (docs/charts-compare-stocks-plan.md C3): add a stock's price pane below,
    *  swap a compared pane's stock, clear them all; `comparedStocks` = the symbols shown now. */
-  onAddStock?: (symbol: string, opts?: { copyIndicators?: boolean }) => void | Promise<void>;
-  onSwapPaneTicker?: (paneId: number, symbol: string) => void | Promise<void>;
+  onAddStock?: (symbol: string, opts?: { copyIndicators?: boolean; mode?: "below" | "overlay" }) => void | Promise<void>;
+  /** `fromTicker` = swap only that overlaid stock in the pane (overlay chips). */
+  onSwapPaneTicker?: (paneId: number, symbol: string, fromTicker?: string) => void | Promise<void>;
+  /** Remove one overlaid stock from a pane (overlay chip). */
+  onRemoveComparedFromPane?: (paneId: number, ticker: string) => void;
+  /** Persist a pane's Compare % toggle (every series from 0% at the left edge, one axis). */
+  onPaneCompareChange?: (paneId: number, on: boolean) => void;
   onClearComparedStocks?: () => void;
   comparedStocks?: string[];
   onReorderPanes?: (fromId: number, toId: number) => void;
@@ -339,6 +344,8 @@ export default function ChartArea({
   onRemovePane,
   onAddStock,
   onSwapPaneTicker,
+  onRemoveComparedFromPane,
+  onPaneCompareChange,
   onClearComparedStocks,
   comparedStocks = [],
   onReorderPanes,
@@ -606,6 +613,11 @@ export default function ChartArea({
   // "+ Add stock" popover (docs/charts-compare-stocks-plan.md C3); copying indicators is opt-in.
   const [addStockOpen, setAddStockOpen] = useState(false);
   const [addStockCopyInd, setAddStockCopyInd] = useState(false);
+  // Below (own chart) or Overlay (on the main price chart, Compare %); remembered per browser.
+  const [addStockMode, setAddStockModeState] = useState<"below" | "overlay">(() => {
+    try { return localStorage.getItem("reit-viz:add-stock-mode") === "overlay" ? "overlay" : "below"; } catch { return "below"; }
+  });
+  const setAddStockMode = (m: "below" | "overlay") => { setAddStockModeState(m); try { localStorage.setItem("reit-viz:add-stock-mode", m); } catch { /* ignore */ } };
   // Ticker-search text — typing "AKR/BXP" (or "WELL/healthcare" with a basket
   // name) surfaces a "plot the ratio" entry that remaps the whole current
   // layout onto A ÷ B (see parsePairTicker).
@@ -1969,19 +1981,38 @@ export default function ChartArea({
               </Button>
             </PopoverTrigger>
             <PopoverContent className="w-auto min-w-[320px] max-w-[520px] p-0" align="start" onOpenAutoFocus={(e) => e.preventDefault()}>
-              <div className="px-2.5 py-1.5 border-b border-border text-[11px] text-muted-foreground">
-                Add a stock's <b className="text-foreground">price chart below</b>. It stays when you switch the main ticker or pick a view.
+              <div className="flex items-center gap-2 px-2.5 py-1.5 border-b border-border text-[11px] text-muted-foreground">
+                <span className="inline-flex rounded border border-border overflow-hidden flex-shrink-0" data-testid="add-stock-mode">
+                  {([["below", "Below"], ["overlay", "Overlay %"]] as const).map(([m, lbl]) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setAddStockMode(m)}
+                      aria-pressed={addStockMode === m}
+                      className={`h-6 px-2 text-[10px] font-medium ${addStockMode === m ? "bg-primary text-primary-foreground" : "hover:bg-accent hover:text-foreground"}`}
+                      data-testid={`add-stock-mode-${m}`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </span>
+                <span>
+                  {addStockMode === "below"
+                    ? <>Its <b className="text-foreground">own price chart below</b>.</>
+                    : <>On the <b className="text-foreground">main price chart</b>, every line as % change from the left edge of the view.</>}
+                  {" "}Stays when you switch ticker or view.
+                </span>
               </div>
               <StockSymbolPicker
                 tickers={tickerList as any[]}
-                onPick={(sym) => { setAddStockOpen(false); void onAddStock(sym, { copyIndicators: addStockCopyInd }); }}
+                onPick={(sym) => { setAddStockOpen(false); void onAddStock(sym, { copyIndicators: addStockMode === "below" && addStockCopyInd, mode: addStockMode }); }}
                 testIdPrefix="add-stock"
               />
               <div className="flex items-center gap-2 px-2.5 py-1.5 border-t border-border text-[11px]">
-                <label className="flex items-center gap-1.5 cursor-pointer text-muted-foreground" title="Off: plain price chart. On: also copy the main price chart's indicators onto the new chart.">
+                {addStockMode === "below" && <label className="flex items-center gap-1.5 cursor-pointer text-muted-foreground" title="Off: plain price chart. On: also copy the main price chart's indicators onto the new chart.">
                   <input type="checkbox" checked={addStockCopyInd} onChange={(e) => setAddStockCopyInd(e.target.checked)} data-testid="add-stock-copy-indicators" />
                   Copy the main chart's indicators
-                </label>
+                </label>}
                 {comparedStocks.length > 0 && onClearComparedStocks && (
                   <button
                     type="button"
@@ -3405,21 +3436,50 @@ export default function ChartArea({
                   }}
                   paneId={pane.id}
                   paneLabel={pane.label}
-                  paneBadge={onSwapPaneTicker && isComparedTicker(paneTicker, activeTicker) && (seriesByPane[pane.id] || []).some((s) => s.ticker === paneTicker) ? (
-                    <ComparedPaneChip
-                      paneId={pane.id}
-                      symbol={paneTicker!}
-                      tickers={tickerList as any[]}
-                      onSwap={(sym) => void onSwapPaneTicker(pane.id, sym)}
-                      onRemove={onRemovePane ? () => onRemovePane(pane.id) : undefined}
-                    />
-                  ) : undefined}
+                  paneBadge={(() => {
+                    if (!onSwapPaneTicker) return undefined;
+                    const ps = seriesByPane[pane.id] || [];
+                    // A compared stock's own pane: one chip that swaps the pane's stock / removes the pane.
+                    if (isComparedTicker(paneTicker, activeTicker) && ps.some((s) => s.ticker === paneTicker)) {
+                      return (
+                        <ComparedPaneChip
+                          paneId={pane.id}
+                          symbol={paneTicker!}
+                          tickers={tickerList as any[]}
+                          onSwap={(sym) => void onSwapPaneTicker(pane.id, sym)}
+                          onRemove={onRemovePane ? () => onRemovePane(pane.id) : undefined}
+                        />
+                      );
+                    }
+                    // Stocks overlaid on this pane (overlay mode): a chip each — swap that stock / remove it.
+                    const overlays = [...new Set(ps.filter((s) => s.ticker !== paneTicker && isComparedTicker(s.ticker, activeTicker)).map((s) => s.ticker))];
+                    if (!overlays.length) return undefined;
+                    return (
+                      <>
+                        {overlays.map((tk) => (
+                          <ComparedPaneChip
+                            key={tk}
+                            paneId={pane.id}
+                            chipKey={tk}
+                            symbol={tk}
+                            color={ps.find((s) => s.ticker === tk)?.color}
+                            tickers={tickerList as any[]}
+                            onSwap={(sym) => void onSwapPaneTicker(pane.id, sym, tk)}
+                            onRemove={onRemoveComparedFromPane ? () => onRemoveComparedFromPane(pane.id, tk) : undefined}
+                            removeLabel="Remove from this chart"
+                          />
+                        ))}
+                      </>
+                    );
+                  })()}
                   paneFreqProp={pane.freq}
                   onPaneFreqChange={onPaneFreqChange ? (f: "chart" | "weekly" | "monthly") => onPaneFreqChange(pane.id, f) : undefined}
                   paneTransformProp={pane.transform}
                   onPaneTransformChange={onPaneTransformChange ? (s: SubTransformSetting) => onPaneTransformChange(pane.id, s) : undefined}
                   logScaleProp={pane.log}
                   onLogScaleChange={onPaneLogChange ? (on: boolean) => onPaneLogChange(pane.id, on) : undefined}
+                  compareProp={pane.compare}
+                  onCompareChange={onPaneCompareChange ? (on: boolean) => onPaneCompareChange(pane.id, on) : undefined}
                   series={paneSeriesView}
                   ohlcData={paneOhlc}
                   activeTicker={paneTicker}

@@ -101,6 +101,9 @@ export interface PaneInfo {
   transform?: SubTransformSetting;
   /** Per-pane LOG price scale — persisted like freq. Absent = linear. */
   log?: boolean;
+  /** Compare %: every series rebased to 0% at the left edge of the view, one axis
+   *  (docs/charts-compare-stocks-plan.md §7 overlay mode). Persisted like log. Absent = off. */
+  compare?: boolean;
 }
 
 // Preset view definitions
@@ -1128,7 +1131,7 @@ export default function Dashboard() {
   /** Add a stock's price pane below the chart. Plain price by default; `copyIndicators` copies the
    *  main price pane's indicators. Stays put when the main ticker changes (remapLayoutToTicker /
    *  loadViewForTicker carry compared stocks). */
-  const addComparedStock = useCallback(async (raw: string, opts?: { copyIndicators?: boolean }) => {
+  const addComparedStock = useCallback(async (raw: string, opts?: { copyIndicators?: boolean; mode?: "below" | "overlay" }) => {
     const sym = raw.trim().toUpperCase();
     if (!sym) return;
     if (sym === activeTickerRef.current) { toast({ title: `${sym} is already the main chart`, description: "Pick a different stock to add below it." }); return; }
@@ -1143,6 +1146,23 @@ export default function Dashboard() {
     pushLayoutHistory();
     const srcPaneId = mainPricePaneId();
     const srcPane = srcPaneId !== undefined ? panesRef.current.find((p) => p.id === srcPaneId) : undefined;
+    // Overlay: onto the main price chart, which switches to Compare % (every line from 0% at the
+    // left edge of the view, one axis). Without a main price chart it goes below instead.
+    if (opts?.mode === "overlay" && srcPaneId !== undefined) {
+      const overlay: PlottedSeries = {
+        id: uniqueSeriesId(sym, "close"),
+        ticker: sym,
+        metric: "close",
+        color: getSeriesColor(plottedSeriesRef.current.length),
+        paneIndex: srcPaneId,
+        data,
+        visible: true,
+        label: `${tickerDisplayName(sym)} - close`,
+      };
+      setPlottedSeries((prev) => [...prev, overlay]);
+      setPanes((prev) => prev.map((p) => (p.id === srcPaneId ? { ...p, compare: true } : p)));
+      return;
+    }
     const paneId = nextPaneId++;
     const series: PlottedSeries = {
       id: uniqueSeriesId(sym, "close"),
@@ -1167,11 +1187,14 @@ export default function Dashboard() {
   }, [resolveBasket, pushLayoutHistory, mainPricePaneId, stockLabel, tickerDisplayName, toast, warnNoData]);
 
   /** Swap the stock a compared pane shows (its chip's picker). Its other settings stay. */
-  const swapPaneTicker = useCallback(async (paneId: number, raw: string) => {
+  const swapPaneTicker = useCallback(async (paneId: number, raw: string, fromTicker?: string) => {
     const sym = raw.trim().toUpperCase();
     const pane = panesRef.current.find((p) => p.id === paneId);
-    const old = pane?.ticker ?? plottedSeriesRef.current.find((s) => s.paneIndex === paneId)?.ticker;
+    // `fromTicker`: swap only that stock's series (an overlay on the main chart); the pane keeps
+    // its label. Without it the pane's own stock is swapped (a compared pane below).
+    const old = fromTicker ?? pane?.ticker ?? plottedSeriesRef.current.find((s) => s.paneIndex === paneId)?.ticker;
     if (!pane || !old || !sym || sym === old) return;
+    if (plottedSeriesRef.current.some((s) => s.paneIndex === paneId && s.ticker === sym)) { toast({ title: `${sym} is already on this chart` }); return; }
     const moving = plottedSeriesRef.current.filter((s) => s.paneIndex === paneId && s.ticker === old);
     const fetched = await Promise.all(moving.map((s) => getMetricSeriesResolved(sym, s.metric, resolveBasket).catch(() => [] as { time: string; value: number }[])));
     if (!fetched.some((d) => d.length)) { warnNoData(sym); return; }
@@ -1179,8 +1202,22 @@ export default function Dashboard() {
     const repl = new Map(moving.map((s, i) => [s.id, { ...s, id: uniqueSeriesId(sym, s.metric), ticker: sym, data: fetched[i], label: `${tickerDisplayName(sym)} - ${s.metric}` } as PlottedSeries]));
     setPlottedSeries((prev) => prev.map((s) => repl.get(s.id) ?? s));
     const what = moving.length === 1 ? (moving[0].metric === "close" ? "Price" : moving[0].metric) : `${moving.length} series`;
-    setPanes((prev) => prev.map((p) => (p.id === paneId ? { ...p, ticker: sym, label: `${stockLabel(sym)} — ${what}` } : p)));
-  }, [resolveBasket, pushLayoutHistory, stockLabel, tickerDisplayName, warnNoData]);
+    if (fromTicker === undefined || pane.ticker === old) setPanes((prev) => prev.map((p) => (p.id === paneId ? { ...p, ticker: sym, label: `${stockLabel(sym)} — ${what}` } : p)));
+  }, [resolveBasket, pushLayoutHistory, stockLabel, tickerDisplayName, warnNoData, toast]);
+
+  /** Compare % only makes sense with 2+ stocks in a pane: switch it off where that's no longer so. */
+  const dropLoneCompare = (panesIn: PaneInfo[], series: PlottedSeries[]): PaneInfo[] =>
+    panesIn.map((p) => (p.compare && new Set(series.filter((x) => x.paneIndex === p.id).map((x) => x.ticker)).size < 2 ? { ...p, compare: undefined } : p));
+
+  /** Remove one overlaid stock from a pane (its chip's "Remove"). */
+  const removeComparedFromPane = useCallback((paneId: number, ticker: string) => {
+    pushLayoutHistory();
+    paneGeneration++;
+    const remaining = plottedSeriesRef.current.filter((x) => !(x.paneIndex === paneId && x.ticker === ticker));
+    const used = new Set(remaining.map((x) => x.paneIndex));
+    setPlottedSeries(remaining);
+    setPanes((prev) => dropLoneCompare(prev.filter((p) => used.has(p.id)), remaining));
+  }, [pushLayoutHistory]);
 
   /** Remove every compared stock (series of tickers other than the main one) and their panes. */
   const clearComparedStocks = useCallback(() => {
@@ -1193,7 +1230,7 @@ export default function Dashboard() {
     const remaining = plottedSeriesRef.current.filter((s) => !dropIds.has(s.id));
     const used = new Set(remaining.map((s) => s.paneIndex));
     setPlottedSeries(remaining);
-    setPanes((prev) => prev.filter((p) => used.has(p.id)));
+    setPanes((prev) => dropLoneCompare(prev.filter((p) => used.has(p.id)), remaining));
   }, [pushLayoutHistory]);
   const comparedStocks = useMemo(
     () => [...new Set(plottedSeries.filter((s) => isComparedTicker(s.ticker, activeTicker)).map((s) => s.ticker))],
@@ -1374,9 +1411,17 @@ export default function Dashboard() {
         if (comparedSeriesSnap.length) {
           const byPane = new Map<number, PlottedSeries[]>();
           for (const cs of comparedSeriesSnap) { const l = byPane.get(cs.paneIndex) ?? []; l.push(cs); byPane.set(cs.paneIndex, l); }
+          // Overlays on the old main price chart (or any Compare % pane) re-attach to the NEW main
+          // price chart, rather than getting a pane of their own.
+          const newMainPaneId = newSeries.find((x) => x.ticker === ticker && x.metric === "close")?.paneIndex;
+          const oldMainPaneId = plottedSeriesRef.current.find((x) => x.ticker === comparedMain && x.metric === "close")?.paneIndex;
           for (const [oldPaneId, list] of byPane) {
             const oldPane = comparedPanesSnap.find((p) => p.id === oldPaneId);
             const pure = !plottedSeriesRef.current.some((x) => x.paneIndex === oldPaneId && !list.includes(x));
+            if (!pure && newMainPaneId !== undefined && (oldPane?.compare || oldPaneId === oldMainPaneId)) {
+              for (const cs of list) newSeries.push({ ...cs, paneIndex: newMainPaneId });
+              continue;
+            }
             const paneId = nextPaneId++;
             if (pure) pureOldIds.push(oldPaneId);
             newPanes.push(pure && oldPane
@@ -1387,6 +1432,13 @@ export default function Dashboard() {
           }
         }
 
+        // The new main price chart holding overlays shows them in Compare %.
+        if (comparedSeriesSnap.length) {
+          const mainId = newSeries.find((x) => x.ticker === ticker && x.metric === "close")?.paneIndex;
+          if (mainId !== undefined && newSeries.some((x) => x.paneIndex === mainId && x.ticker !== ticker)) {
+            for (let n = 0; n < newPanes.length; n++) if (newPanes[n].id === mainId) newPanes[n] = { ...newPanes[n], compare: true };
+          }
+        }
         // A rebuilt preset pane that reuses a compared-only pane's old id must not inherit its
         // indicators (a mixed pane's indicators belong to its main series and stay).
         for (const id of pureOldIds) if (!(id in keptInd) && newPanes.some((np) => np.id === id)) keptInd[id] = {};
@@ -2728,6 +2780,10 @@ export default function Dashboard() {
           onRemovePane={removePane}
           onAddStock={addComparedStock}
           onSwapPaneTicker={swapPaneTicker}
+          onRemoveComparedFromPane={removeComparedFromPane}
+          onPaneCompareChange={(paneId: number, on: boolean) =>
+            setPanes((prev) => prev.map((p) => (p.id === paneId ? { ...p, compare: on || undefined } : p)))
+          }
           onClearComparedStocks={clearComparedStocks}
           comparedStocks={comparedStocks}
           onReorderPanes={reorderPanes}

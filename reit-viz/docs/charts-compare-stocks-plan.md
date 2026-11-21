@@ -150,3 +150,50 @@ coverage arrived. It now offers price only until then.
 - Contrast check passes in both themes. The chip uses `bg-sky-500/15 text-sky-800 dark:text-sky-300`, because the
   light theme remaps `bg-sky-100`.
 
+
+## 7. Overlay mode (Compare %), built 2026-11-21
+
+User: "yes build the overlay mode too".
+
+**What it does:**
+- "+ Add stock" has a **Below | Overlay %** switch, remembered per browser in localStorage
+  `reit-viz:add-stock-mode`.
+- **Overlay** puts the stock's close line on the **main price chart** and turns that pane's **Compare %** on.
+  - LWC `PriceScaleMode.Percentage`: each series is drawn against its OWN first visible bar (confirmed in LWC 5.1
+    `_internal_firstValue`), so every line starts at 0% at the left edge of the view and re-bases when you pan or zoom.
+  - The main stock stays as candles.
+- **CMP %** is a header toggle next to LOG.
+  - It shows on any pane with 2+ tickers, including Pick Series "Overlay on pane".
+  - Off = prices, with the overlays on the left axis (made visible when series move there).
+  - LOG while Compare % is on turns Compare % off.
+- **Overlay chips:** each overlaid stock gets a chip with a dot in its line colour, `compared-overlay-<pane>-<SYM>`.
+  The chip swaps that stock (`swapPaneTicker(pane, sym, fromTicker)`) or removes it (`removeComparedFromPane`).
+- **Compare % turns itself off** when fewer than 2 stocks are left in the pane (`dropLoneCompare`).
+
+**Persistence and switches:**
+- `PaneInfo.compare` is saved with the workspace, like `log`.
+- Carousel keeps pane ids, so overlays and Compare % stay.
+- A preset pick or sidebar click re-attaches overlays that were on the old main price pane (or on any Compare % pane)
+  to the NEW main price pane, with Compare % on.
+
+**ChartPane changes:**
+- `compareProp` / `onCompareChange`.
+- The scale-mode effect: compare wins over log.
+- The series-sync effect reconciles each existing series' `priceScaleId` (all right while compare is on) and depends on
+  `compare`.
+
+**Gotcha:** overlays must NOT set `sharedScale`. With it, turning Compare % off left them on the right axis at raw
+prices; compare alone forces one axis.
+
+**Verify:**
+- verify-compare.mjs, overlay section (dev client → prod, writes blocked), dark + light:
+  - AAPL overlay;
+  - Percentage mode with every series on the right, left axis hidden;
+  - MSFT as a second overlay;
+  - CMP off → left axis visible;
+  - CMP back on;
+  - carousel and preset pick keep the overlays on the new main chart;
+  - chip swap AAPL → NVDA;
+  - removing both → Compare % off.
+- verify-compare-restore.mjs `MODE=overlay` (local 5001): overlay + Compare % survive reload.
+- Not done: the hover readout still shows prices, not %.
