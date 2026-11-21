@@ -196,4 +196,11 @@ prices; compare alone forces one axis.
   - chip swap AAPL → NVDA;
   - removing both → Compare % off.
 - verify-compare-restore.mjs `MODE=overlay` (local 5001): overlay + Compare % survive reload.
-- Not done: the hover readout still shows prices, not %.
+- **Hover readout in % (built 2026-11-21, user: "yes switch the readout to % too"):**
+  - In Compare %, each readout value = (value ÷ the line's first visible bar − 1) × 100. The base comes from
+    `series.dataByIndex(floor(visibleLogicalRange.from), MismatchDirection.NearestRight)`, the same rule as LWC's
+    Percentage mode, so the readout equals the axis.
+  - The price stays in the tooltip.
+  - Only right-axis series convert. Sub-pane indicator values stay raw.
+  - verify-readout.mjs: readout % = an independent computation from `series.data()` (max diff 8.8e-6); near 0% at the
+    left edge; prices again with CMP off.

@@ -10,6 +10,7 @@ import {
   HistogramSeries,
   createSeriesMarkers,
   PriceScaleMode,
+  MismatchDirection,
 } from "lightweight-charts";
 import type { IChartApi, ISeriesApi, Time, SeriesMarker } from "lightweight-charts";
 import { createThemedChart } from "@/lib/themedChart";
@@ -2494,6 +2495,31 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   const [logScaleLocal, setLogScaleLocal] = useState(false);
   const logScale = onLogScaleChange ? !!logScaleProp : logScaleLocal;
   const compare = !!onCompareChange && !!compareProp;
+  /** Compare %: each right-axis series' base = its first visible bar — the SAME rule LWC's
+   *  Percentage mode uses (Series.firstBar: data search at floor(visible logical left), nearest
+   *  right), so the hover readout's % equals the axis. Title → base close. */
+  const compareBases = (): Map<string, number> | null => {
+    if (!compare) return null;
+    const chart = chartRef.current;
+    if (!chart) return null;
+    let from: number;
+    try { const lr = chart.timeScale().getVisibleLogicalRange(); if (!lr) return null; from = Math.floor(lr.from); } catch { return null; }
+    const out = new Map<string, number>();
+    const visit = (sr: any) => {
+      try {
+        const o = sr.options();
+        if (o.visible === false || (o.priceScaleId || "right") !== "right") return;
+        const title = readSeriesTitle(sr) || (o.upColor ? "Price" : "");
+        if (!title || out.has(title)) return;
+        const d: any = sr.dataByIndex(from, MismatchDirection.NearestRight);
+        const v = d ? (typeof d.close === "number" ? d.close : d.value) : undefined;
+        if (typeof v === "number" && Number.isFinite(v) && v !== 0) out.set(title, v);
+      } catch { /* series gone mid-render */ }
+    };
+    for (const sr of seriesMapRef.current.values()) visit(sr);
+    for (const sr of indicatorSeriesRef.current) visit(sr);
+    return out;
+  };
   const setLogScale = (on: boolean) => {
     if (onLogScaleChange) onLogScaleChange(on);
     else setLogScaleLocal(on);
@@ -6645,16 +6671,21 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           data-testid={`chart-pane-${paneId}-readout`}
         >
           <span className="text-muted-foreground dark:text-muted-foreground/85">{hoverReadout.time}</span>
-          {hoverReadout.items.map((it, i) => {
+          {(() => { const bases = compareBases(); return hoverReadout.items.map((it, i) => {
             const period = periodTextByLabel.get(it.label)?.get(it.asOf ?? hoverReadout.time);
+            // Compare %: the change since the left edge of the view (what the axis shows); the
+            // price stays in the tooltip.
+            const base = bases?.get(it.label);
+            const pct = base !== undefined && Number.isFinite(it.value) ? (it.value / base - 1) * 100 : null;
+            const raw = formatSeriesValue(it.value, readoutMetricByTitle.get(it.label) ?? null);
             return (
-              <span key={i} className="whitespace-nowrap">
+              <span key={i} className="whitespace-nowrap" title={pct !== null ? `${it.label} ${raw}` : undefined} data-readout-pct={pct !== null ? pct.toFixed(4) : undefined}>
                 <span style={{ color: guardText(it.color) }}>{it.label}</span>{" "}
-                <span className="text-foreground font-semibold">{formatSeriesValue(it.value, readoutMetricByTitle.get(it.label) ?? null)}</span>
+                <span className="text-foreground font-semibold">{pct !== null ? `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%` : raw}</span>
                 {period && <span className="text-muted-foreground dark:text-muted-foreground/85" data-testid="readout-period"> · {period}</span>}
               </span>
             );
-          })}
+          }); })()}
         </div>
       )}
       {/* Color-by gradient legend — separate row to avoid overlapping right-side buttons */}
