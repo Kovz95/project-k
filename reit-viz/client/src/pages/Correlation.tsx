@@ -2,6 +2,8 @@ import { useGridSplits } from "@/lib/useGridSplits";
 import MetricPicker from "@/components/MetricPicker";
 import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { useResolvedTheme } from "@/lib/theme";
+import { chartTheme, guardText } from "@/lib/chartTheme";
 import { useWorkspaceTab, useWorkspaceSync } from "@/lib/workspaceContext";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
@@ -354,11 +356,19 @@ function sanitizeTransform(raw: any): LegTransform | null {
 
 // ── Helpers ──
 
+// DOM text colours: `rgb(var(--c-<family>-<shade>))` is the exact Tailwind hex on
+// dark and the theme-remapped (readable 700 / slate-600) shade on light, with no
+// re-render needed. Not for canvas or SVG presentation attributes.
+const TW_SLATE_400 = "rgb(var(--c-slate-400))"; // #94a3b8 on dark
+const TW_GREEN_300 = "rgb(var(--c-green-300))"; // #86efac on dark
+const TW_RED_300 = "rgb(var(--c-red-300))"; // #fca5a5 on dark
+const TW_FUCHSIA_400 = "rgb(var(--c-fuchsia-400))"; // #e879f9 on dark
+
 function corrColor(val: number): string {
   if (val >= 0.7) return "#22c55e";
-  if (val >= 0.3) return "#86efac";
-  if (val >= -0.3) return "#94a3b8";
-  if (val >= -0.7) return "#fca5a5";
+  if (val >= 0.3) return TW_GREEN_300;
+  if (val >= -0.3) return TW_SLATE_400;
+  if (val >= -0.7) return TW_RED_300;
   return "#ef4444";
 }
 
@@ -377,22 +387,24 @@ function heatCellStyle(val: number): { backgroundColor: string; color: string; f
   const backgroundColor = val >= 0
     ? `rgba(22, 163, 74, ${a})`
     : `rgba(220, 38, 38, ${a})`;
-  if (a > 0.45) return { backgroundColor, color: "#ffffff", fontWeight: 700 };
+  // --ink: exactly white on dark; slate-900 on light, where a tinted cell over white
+  // stays light enough that white text would wash out.
+  if (a > 0.45) return { backgroundColor, color: "rgb(var(--ink))", fontWeight: 700 };
   return { backgroundColor, color: corrColor(val) };
 }
 
 // ── Driver scan helpers ──
 function driverCorrColor(v: number): string {
   if (v >= 0.7) return "#22c55e";
-  if (v >= 0.5) return "#86efac";
+  if (v >= 0.5) return TW_GREEN_300;
   if (v >= 0.3) return "#f59e0b";
-  if (v >= 0.15) return "#94a3b8";
+  if (v >= 0.15) return TW_SLATE_400;
   return "#475569";
 }
 
 function pValColor(p: number): string {
   if (p < 0.01) return "#22c55e";
-  if (p < 0.05) return "#86efac";
+  if (p < 0.05) return TW_GREEN_300;
   if (p < 0.1) return "#f59e0b";
   return "#ef4444";
 }
@@ -408,7 +420,7 @@ function fmtPval(p: number): string {
 // ── Driver scan sparkline ──
 function Sparkline({ values }: { values: number[] }) {
   if (!values || values.length === 0) {
-    return <span className="text-muted-foreground/30">—</span>;
+    return <span className="text-muted-foreground dark:text-muted-foreground/30">—</span>;
   }
   const max = Math.max(...values, 0.01);
   const points = values.map((v, i) => {
@@ -422,7 +434,7 @@ function Sparkline({ values }: { values: number[] }) {
       {values.map((v, i) => {
         const x = (i / (values.length - 1 || 1)) * 56 + 2;
         const y = 18 - (v / max) * 16;
-        return <circle key={i} cx={x} cy={y} r="1.5" fill={driverCorrColor(v)} />;
+        return <circle key={i} cx={x} cy={y} r="1.5" style={{ fill: driverCorrColor(v) }} />;
       })}
     </svg>
   );
@@ -520,27 +532,27 @@ function DriverScanResults({
         <tbody>
           {display.map((r, i) => (
             <tr key={r.spec} className="border-b border-border/20 hover:bg-accent/20 transition-colors" data-testid={`driver-row-${i}`}>
-              <td className="px-2 py-1 text-muted-foreground/60">{r.rank}</td>
+              <td className="px-2 py-1 text-muted-foreground dark:text-muted-foreground/60">{r.rank}</td>
               <td className="px-2 py-1 max-w-[200px]">
                 <span className="truncate block" title={r.label}>{r.label}</span>
-                <span className="text-[9px] text-muted-foreground/50 block truncate" title={r.spec}>{r.spec}</span>
+                <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/50 block truncate" title={r.spec}>{r.spec}</span>
               </td>
               <td className="px-2 py-1 text-muted-foreground whitespace-nowrap">
                 <span className="text-[9px]">{r.category}</span>
               </td>
-              <td className="px-2 py-1 font-bold whitespace-nowrap" style={{ color: driverCorrColor(r.bestAbsCorr) }}>
+              <td className="px-2 py-1 font-bold whitespace-nowrap" style={{ color: guardText(driverCorrColor(r.bestAbsCorr)) }}>
                 {r.bestAbsCorr.toFixed(3)}
-                <span className="text-[9px] text-muted-foreground/60 ml-0.5">({fmtSigned(r.bestCorr)})</span>
+                <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/60 ml-0.5">({fmtSigned(r.bestCorr)})</span>
               </td>
-              <td className="px-2 py-1 whitespace-nowrap" style={{ color: driverCorrColor(Math.abs(r.spearman)) }}>
+              <td className="px-2 py-1 whitespace-nowrap" style={{ color: guardText(driverCorrColor(Math.abs(r.spearman))) }}>
                 {fmtSigned(r.spearman)}
               </td>
               <td className="px-2 py-1 whitespace-nowrap text-muted-foreground">{r.bestWindow}d</td>
               <td className="px-2 py-1 whitespace-nowrap text-muted-foreground">
                 {r.bestLag === 0 ? "0" : r.bestLag > 0 ? `+${r.bestLag}d` : `${r.bestLag}d`}
               </td>
-              <td className="px-2 py-1 whitespace-nowrap" style={{ color: driverCorrColor(r.stability) }}>{r.stability.toFixed(3)}</td>
-              <td className="px-2 py-1 whitespace-nowrap" style={{ color: pValColor(r.pVal) }}>{fmtPval(r.pVal)}</td>
+              <td className="px-2 py-1 whitespace-nowrap" style={{ color: guardText(driverCorrColor(r.stability)) }}>{r.stability.toFixed(3)}</td>
+              <td className="px-2 py-1 whitespace-nowrap" style={{ color: guardText(pValColor(r.pVal)) }}>{fmtPval(r.pVal)}</td>
               <td className="px-2 py-1"><Sparkline values={r.windowCorrs} /></td>
               <td className="px-2 py-1">
                 <Hinted id="driver-pin"><button
@@ -701,14 +713,14 @@ function DriverScanPanel({ tickers, onPin }: { tickers: TickerMeta[]; onPin?: (s
             <div className="flex gap-0.5">
               <Hinted id="driver-source-stock"><button
                 onClick={() => setTargetSource("stock")}
-                className={`px-1 py-0 text-[9px] font-mono rounded border transition-colors ${!isBasketTarget ? "bg-primary/20 border-primary/50 text-primary" : "border-border/40 text-muted-foreground/50 hover:bg-accent"}`}
+                className={`px-1 py-0 text-[9px] font-mono rounded border transition-colors ${!isBasketTarget ? "bg-primary/20 border-primary/50 text-primary" : "border-border/40 text-muted-foreground dark:text-muted-foreground/50 hover:bg-accent"}`}
                 data-testid="driver-source-stock"
               >
                 Stock
               </button></Hinted>
               <Hinted id="driver-source-basket"><button
                 onClick={() => setTargetSource("basket")}
-                className={`px-1 py-0 text-[9px] font-mono rounded border transition-colors ${isBasketTarget ? "bg-amber-500/20 border-amber-500/50 text-amber-300" : "border-border/40 text-muted-foreground/50 hover:bg-accent"}`}
+                className={`px-1 py-0 text-[9px] font-mono rounded border transition-colors ${isBasketTarget ? "bg-amber-500/20 border-amber-500/50 text-amber-300" : "border-border/40 text-muted-foreground dark:text-muted-foreground/50 hover:bg-accent"}`}
                 data-testid="driver-source-basket"
               >
                 Basket
@@ -755,14 +767,14 @@ function DriverScanPanel({ tickers, onPin }: { tickers: TickerMeta[]; onPin?: (s
           <div className="flex gap-1">
             <Hinted id="driver-include-macro"><button
               onClick={() => setIncludeMacro(v => !v)}
-              className={`px-2 py-1 text-[10px] font-mono rounded border transition-colors ${includeMacro ? "bg-sky-500/20 border-sky-500/50 text-sky-300" : "border-border/40 text-muted-foreground/50 hover:bg-accent"}`}
+              className={`px-2 py-1 text-[10px] font-mono rounded border transition-colors ${includeMacro ? "bg-sky-500/20 border-sky-500/50 text-sky-300" : "border-border/40 text-muted-foreground dark:text-muted-foreground/50 hover:bg-accent"}`}
               data-testid="driver-include-macro"
             >
               Macro
             </button></Hinted>
             <Hinted id="driver-include-baskets"><button
               onClick={() => setIncludeBaskets(v => !v)}
-              className={`px-2 py-1 text-[10px] font-mono rounded border transition-colors ${includeBaskets ? "bg-amber-500/20 border-amber-500/50 text-amber-300" : "border-border/40 text-muted-foreground/50 hover:bg-accent"}`}
+              className={`px-2 py-1 text-[10px] font-mono rounded border transition-colors ${includeBaskets ? "bg-amber-500/20 border-amber-500/50 text-amber-300" : "border-border/40 text-muted-foreground dark:text-muted-foreground/50 hover:bg-accent"}`}
               data-testid="driver-include-baskets"
             >
               Baskets
@@ -855,7 +867,7 @@ function zColor(z: number): string {
   if (Math.abs(z) >= 2) return "#ef4444";
   if (Math.abs(z) >= 1.5) return "#f59e0b";
   if (Math.abs(z) >= 0.75) return "#eab308";
-  return "#94a3b8";
+  return TW_SLATE_400;
 }
 
 // ── Disloc scan presets: named snapshots of the scanner configuration ──
@@ -1387,12 +1399,12 @@ function DislocationScanPanel({
   const thCls = "px-2 py-1.5 text-left align-bottom text-[9px] uppercase tracking-wider text-muted-foreground font-semibold bg-card/50";
   const tfCell = (st?: { last: number; z: number; pct: number }) => st ? (
     <div className="whitespace-nowrap">
-      <span style={{ color: corrColor(st.last) }} className="font-bold">{st.last.toFixed(2)}</span>
-      <span className="ml-1" style={{ color: zColor(st.z) }}>
+      <span style={{ color: guardText(corrColor(st.last)) }} className="font-bold">{st.last.toFixed(2)}</span>
+      <span className="ml-1" style={{ color: guardText(zColor(st.z)) }}>
         z{st.z >= 0 ? "+" : ""}{st.z.toFixed(1)}
       </span>
     </div>
-  ) : <span className="text-muted-foreground/30">—</span>;
+  ) : <span className="text-muted-foreground dark:text-muted-foreground/30">—</span>;
 
   return (
     <div className="flex flex-col h-full">
@@ -1518,7 +1530,7 @@ function DislocationScanPanel({
                       >
                         {p.name}{isTemplateUniverse(p.universe) ? <span className="text-muted-foreground"> · {p.universe.tickers.length} names</span> : null}
                       </button></Hinted>
-                      <span className="text-[9px] text-muted-foreground/50">{SCAN_MODES.find((m) => m.value === p.mode)?.label ?? p.mode}</span>
+                      <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/50">{SCAN_MODES.find((m) => m.value === p.mode)?.label ?? p.mode}</span>
                       {choosingPreset === p.id && isTemplateUniverse(p.universe) && (
                         <span className="flex items-center gap-1 w-full">
                           <button
@@ -1679,15 +1691,15 @@ function DislocationScanPanel({
                 <tbody>
                   {displayIdio.map((r, i) => (
                     <tr key={r.ticker + r.group} className="border-b border-border/20 hover:bg-accent/20 transition-colors" data-testid={`idio-row-${i}`}>
-                      <td className="px-2 py-1 text-muted-foreground/60">{r.rank}</td>
+                      <td className="px-2 py-1 text-muted-foreground dark:text-muted-foreground/60">{r.rank}</td>
                       <td className="px-2 py-1 font-bold whitespace-nowrap">
                         {r.ticker}<OpenInChartsButton ticker={r.ticker.toUpperCase()} source="Correlation" testId={`idio-open-charts-${r.ticker}-${i}`} className="ml-1.5" /> {legChips(r.ticker)}
                       </td>
                       <td className="px-2 py-1 max-w-[220px]"><span className="truncate block text-[10px] text-muted-foreground" title={r.group}>{r.group}</span></td>
                       <td className="px-2 py-1 text-muted-foreground">{r.peers}</td>
-                      <td className="px-2 py-1" style={{ color: corrColor(r.histAvgCorr) }}>{r.histAvgCorr.toFixed(2)}</td>
-                      <td className="px-2 py-1" style={{ color: corrColor(r.curAvgCorr) }}>{r.curAvgCorr.toFixed(2)}</td>
-                      <td className="px-2 py-1 font-bold" style={{ color: zColor(r.z) }}>{r.z >= 0 ? "+" : ""}{r.z.toFixed(1)}</td>
+                      <td className="px-2 py-1" style={{ color: guardText(corrColor(r.histAvgCorr)) }}>{r.histAvgCorr.toFixed(2)}</td>
+                      <td className="px-2 py-1" style={{ color: guardText(corrColor(r.curAvgCorr)) }}>{r.curAvgCorr.toFixed(2)}</td>
+                      <td className="px-2 py-1 font-bold" style={{ color: guardText(zColor(r.z)) }}>{r.z >= 0 ? "+" : ""}{r.z.toFixed(1)}</td>
                       <td className="px-2 py-1" style={{ color: r.relRet >= 0 ? "#22c55e" : "#ef4444" }}>
                         {(r.relRet * 100).toFixed(1)}%
                       </td>
@@ -1737,23 +1749,23 @@ function DislocationScanPanel({
                 <tbody>
                   {display.map((r, i) => (
                     <tr key={`${r.a}-${r.b}`} className="border-b border-border/20 hover:bg-accent/20 transition-colors" data-testid={`disloc-row-${i}`} data-pair={`${r.a}/${r.b}`}>
-                      <td className="px-2 py-1 text-muted-foreground/60">{r.rank}</td>
+                      <td className="px-2 py-1 text-muted-foreground dark:text-muted-foreground/60">{r.rank}</td>
                       <td className="px-2 py-1 font-bold whitespace-nowrap">
                         {r.a} {legChips(r.a)}{" "}
-                        <span className="text-muted-foreground/50">×</span> {r.b}
+                        <span className="text-muted-foreground dark:text-muted-foreground/50">×</span> {r.b}
                         <OpenInChartsButton ticker={`${r.a.toUpperCase()}/${r.b.toUpperCase()}`} source="Correlation" testId={`disloc-open-charts-${r.a}/${r.b}`} className="ml-1.5" />{" "}
                         {legChips(r.b)}
-                        <span className="ml-1.5 text-[9px] text-muted-foreground/60">{TF_SHORT[r.worstTF]} vs {TF_SHORT[r.anchorTF]}</span>
+                        <span className="ml-1.5 text-[9px] text-muted-foreground dark:text-muted-foreground/60">{TF_SHORT[r.worstTF]} vs {TF_SHORT[r.anchorTF]}</span>
                       </td>
-                      <td className="px-2 py-1 whitespace-nowrap" style={{ color: corrColor(r.histCorr) }}>{r.histCorr.toFixed(2)}</td>
+                      <td className="px-2 py-1 whitespace-nowrap" style={{ color: guardText(corrColor(r.histCorr)) }}>{r.histCorr.toFixed(2)}</td>
                       <td className="px-2 py-1">{tfCell(r.tf.hourly)}</td>
                       <td className="px-2 py-1">{tfCell(r.tf.daily)}</td>
                       <td className="px-2 py-1">{tfCell(r.tf.weekly)}</td>
-                      <td className="px-2 py-1 font-bold" style={{ color: zColor(r.zGap) }}>{r.zGap.toFixed(1)}</td>
-                      <td className="px-2 py-1 whitespace-nowrap" style={{ color: (r.corrDelta ?? 0) < -0.05 ? "#ef4444" : (r.corrDelta ?? 0) > 0.05 ? "#22c55e" : "#94a3b8" }}>
+                      <td className="px-2 py-1 font-bold" style={{ color: guardText(zColor(r.zGap)) }}>{r.zGap.toFixed(1)}</td>
+                      <td className="px-2 py-1 whitespace-nowrap" style={{ color: (r.corrDelta ?? 0) < -0.05 ? "#ef4444" : (r.corrDelta ?? 0) > 0.05 ? "#22c55e" : TW_SLATE_400 }}>
                         {r.corrDelta != null ? `${r.corrDelta >= 0 ? "+" : ""}${r.corrDelta.toFixed(2)}` : "—"}
                       </td>
-                      <td className="px-2 py-1 whitespace-nowrap" style={{ color: Math.abs(r.spreadZ ?? 0) >= 2 ? "#a855f7" : "#94a3b8" }}>
+                      <td className="px-2 py-1 whitespace-nowrap" style={{ color: Math.abs(r.spreadZ ?? 0) >= 2 ? "#a855f7" : TW_SLATE_400 }}>
                         {r.spreadZ != null ? `${r.spreadZ >= 0 ? "+" : ""}${r.spreadZ.toFixed(1)}σ` : "—"}
                       </td>
                       <td className="px-2 py-1 whitespace-nowrap">
@@ -1762,7 +1774,7 @@ function DislocationScanPanel({
                             ✓ {r.spreadHalfLife}d
                           </span>
                         ) : (
-                          <span className="px-1 py-0.5 rounded text-[9px] font-bold" style={{ color: "#94a3b8", backgroundColor: "#94a3b822" }}>✗</span>
+                          <span className="px-1 py-0.5 rounded text-[9px] font-bold" style={{ color: guardText(TW_SLATE_400), backgroundColor: "#94a3b822" }}>✗</span>
                         )}
                       </td>
                       <td className="px-2 py-1 whitespace-nowrap text-[10px] text-muted-foreground">
@@ -2033,7 +2045,7 @@ function BasketSelect({
     >
       <Check className={`w-3 h-3 mr-1.5 flex-shrink-0 ${value === b.id ? "opacity-100" : "opacity-0"}`} />
       <span className="whitespace-nowrap">{b.name}</span>
-      <span className="ml-auto pl-3 text-[10px] text-muted-foreground/60 whitespace-nowrap">
+      <span className="ml-auto pl-3 text-[10px] text-muted-foreground dark:text-muted-foreground/60 whitespace-nowrap">
         {b.tickers.length} ticker{b.tickers.length === 1 ? "" : "s"}
       </span>
     </CommandItem>
@@ -2147,25 +2159,25 @@ function TFDivergenceContent({ entries, window }: { entries: TFEntry[]; window: 
               {r.state === "loading" ? (
                 <td colSpan={5} className="py-1.5 px-2 text-muted-foreground animate-pulse">computing…</td>
               ) : r.state === "unavailable" ? (
-                <td colSpan={5} className="py-1.5 px-2 text-muted-foreground/60 truncate" title={r.reason}>
+                <td colSpan={5} className="py-1.5 px-2 text-muted-foreground dark:text-muted-foreground/60 truncate" title={r.reason}>
                   unavailable — {r.reason}
                 </td>
               ) : (
                 <>
-                  <td className="text-right py-1.5 px-2 font-bold" style={{ color: corrColor(r.stats!.last) }}>
+                  <td className="text-right py-1.5 px-2 font-bold" style={{ color: guardText(corrColor(r.stats!.last)) }}>
                     {r.stats!.last.toFixed(3)}
                   </td>
                   <td className="text-right py-1.5 px-2 text-muted-foreground">
                     {r.stats!.mean.toFixed(2)} ± {r.stats!.sd.toFixed(2)}
                   </td>
-                  <td className="text-right py-1.5 px-2 font-bold" style={{ color: tfStatus(r.stats!.z).color }}>
+                  <td className="text-right py-1.5 px-2 font-bold" style={{ color: guardText(tfStatus(r.stats!.z).color) }}>
                     {r.stats!.z >= 0 ? "+" : ""}{r.stats!.z.toFixed(2)}
                   </td>
                   <td className="text-right py-1.5 px-2">{r.stats!.pct.toFixed(0)}%</td>
                   <td className="text-right py-1.5 pl-2">
                     <span
                       className="px-1.5 py-0.5 rounded text-[9px] font-bold"
-                      style={{ color: tfStatus(r.stats!.z).color, backgroundColor: `${tfStatus(r.stats!.z).color}22` }}
+                      style={{ color: guardText(tfStatus(r.stats!.z).color), backgroundColor: `${tfStatus(r.stats!.z).color}22` }}
                     >
                       {tfStatus(r.stats!.z).label}
                     </span>
@@ -2187,7 +2199,7 @@ function TFDivergenceContent({ entries, window }: { entries: TFEntry[]; window: 
           ✓ All timeframes are in line with their own historical correlation patterns.
         </div>
       ) : null}
-      <div className="text-[9px] text-muted-foreground/60 leading-snug">
+      <div className="text-[9px] text-muted-foreground dark:text-muted-foreground/60 leading-snug">
         Each timeframe's current rolling correlation is scored against that timeframe's full history
         (z-score and percentile). A timeframe |z| ≥ 1.5 while another sits |z| &lt; 0.75 flags a
         cross-timeframe mismatch. Windows are in bars of each timeframe (hourly ≈ 60-min bars).
@@ -2250,7 +2262,7 @@ function HeatmapMatrix({
               {row.map((val, j) => {
                 const trivialDiag = i === j && !lagApplied;
                 const cell = trivialDiag
-                  ? { backgroundColor: "rgba(255,255,255,0.05)", color: "rgba(255,255,255,0.3)" }
+                  ? { backgroundColor: "rgb(var(--ink) / 0.05)", color: "rgb(var(--ink) / 0.3)" }
                   : heatCellStyle(val);
                 const A = i !== j ? pairLeg(i) : null;
                 const B = i !== j ? pairLeg(j) : null;
@@ -2263,11 +2275,11 @@ function HeatmapMatrix({
                     onClick={clickable ? () => navigateToPairs(A!.ticker, B!.ticker, A!.metric) : undefined}
                     title={`${formatSpec(labels[i])} × ${formatSpec(labels[j])}: ${val.toFixed(4)} (p=${pValues[i][j].toFixed(4)})${i === j && lagApplied ? " — autocorrelation at the applied lag" : ""}${clickable ? " — click to open in Pairs" : ""}`}
                   >
-                    <span style={{ color: cell.color, fontWeight: cell.fontWeight }}>
+                    <span style={{ color: guardText(cell.color), fontWeight: cell.fontWeight }}>
                       {trivialDiag ? "1.00" : val.toFixed(2)}
                     </span>
                     {!trivialDiag && pValues[i][j] > 0.05 && (
-                      <span className="text-[8px] block" style={{ color: cell.fontWeight ? "rgba(255,255,255,0.65)" : "rgba(148,163,184,0.4)" }}>ns</span>
+                      <span className="text-[8px] block" style={{ color: cell.fontWeight ? "rgb(var(--ink) / 0.65)" : "rgb(var(--c-slate-400) / 0.4)" }}>ns</span>
                     )}
                   </td>
                 );
@@ -2308,12 +2320,14 @@ function ACFChart({
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const strongest = useMemo(() => strongestAcfLag(data, nObs), [data, nObs]);
+  const theme = useResolvedTheme();
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || data.length === 0) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    const ct = chartTheme(theme);
 
     const dpr = window.devicePixelRatio || 1;
     const rect = canvas.getBoundingClientRect();
@@ -2337,7 +2351,7 @@ function ACFChart({
 
     // Draw zero line
     const yCenter = pad.top + plotH / 2;
-    ctx.strokeStyle = "rgba(255,255,255,0.15)";
+    ctx.strokeStyle = ct.ink(0.15);
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(pad.left, yCenter);
@@ -2375,7 +2389,7 @@ function ACFChart({
     });
 
     // Y-axis labels
-    ctx.fillStyle = "#7a8a9e";
+    ctx.fillStyle = ct.text;
     ctx.font = "9px 'JetBrains Mono', monospace";
     ctx.textAlign = "right";
     const yLabel = yMax >= 1 ? "1.0" : yMax.toFixed(2);
@@ -2390,7 +2404,7 @@ function ACFChart({
       const x = pad.left + ((i + 0.5) / data.length) * plotW;
       ctx.fillText(String(data[i].lag), x, h - 4);
     }
-  }, [data, nObs, height, strongest]);
+  }, [data, nObs, height, strongest, theme]);
 
   if (hideTitle) {
     return <canvas ref={canvasRef} style={{ width: "100%", height }} className="block" />;
@@ -2404,7 +2418,7 @@ function ACFChart({
         {strongest && (
           <span className="text-[10px] font-mono" data-testid="acf-strongest">
             <span className="text-muted-foreground">strongest </span>
-            <span style={{ color: "#e879f9" }}>
+            <span style={{ color: guardText(TW_FUCHSIA_400) }}>
               lag {strongest.lag} ({strongest.value >= 0 ? "+" : ""}{strongest.value.toFixed(3)})
             </span>
             {!strongest.isSignificant && <span className="text-muted-foreground"> n.s.</span>}
@@ -2448,12 +2462,14 @@ function CrossCorrChart({
     const idx = Math.max(0, Math.min(data.length - 1, Math.floor(((x - pad.left) / plotW) * data.length)));
     onSelectLag(data[idx].lag);
   }, [onSelectLag, data]);
+  const theme = useResolvedTheme();
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || data.length === 0) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    const ct = chartTheme(theme);
 
     const dpr = window.devicePixelRatio || 1;
     const rect = canvas.getBoundingClientRect();
@@ -2470,7 +2486,7 @@ function CrossCorrChart({
     ctx.clearRect(0, 0, w, h);
 
     const yCenter = pad.top + plotH / 2;
-    ctx.strokeStyle = "rgba(255,255,255,0.15)";
+    ctx.strokeStyle = ct.ink(0.15);
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(pad.left, yCenter);
@@ -2481,7 +2497,7 @@ function CrossCorrChart({
     const lag0Idx = data.findIndex(d => d.lag === 0);
     if (lag0Idx >= 0) {
       const x0 = pad.left + ((lag0Idx + 0.5) / data.length) * plotW;
-      ctx.strokeStyle = "rgba(255,255,255,0.2)";
+      ctx.strokeStyle = ct.ink(0.2);
       ctx.beginPath();
       ctx.moveTo(x0, pad.top);
       ctx.lineTo(x0, h - pad.bottom);
@@ -2509,7 +2525,7 @@ function CrossCorrChart({
     });
 
     // Labels
-    ctx.fillStyle = "#7a8a9e";
+    ctx.fillStyle = ct.text;
     ctx.font = "9px 'JetBrains Mono', monospace";
     ctx.textAlign = "right";
     ctx.fillText("1.0", pad.left - 4, pad.top + 6);
@@ -2524,12 +2540,12 @@ function CrossCorrChart({
 
     // Lag direction labels
     ctx.font = "8px 'JetBrains Mono', monospace";
-    ctx.fillStyle = "#94a3b8";
+    ctx.fillStyle = ct.theme === "dark" ? "#94a3b8" : "#475569"; // slate-400 / slate-600
     ctx.textAlign = "left";
     ctx.fillText(`← ${labelA} leads`, pad.left + 2, h - pad.bottom + 14);
     ctx.textAlign = "right";
     ctx.fillText(`${labelB} leads →`, w - pad.right - 2, h - pad.bottom + 14);
-  }, [data, labelA, labelB, height, selectedLag]);
+  }, [data, labelA, labelB, height, selectedLag, theme]);
 
   if (hideTitle) {
     return (
@@ -2574,12 +2590,14 @@ function ScatterCanvas({
   hideTitle?: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const theme = useResolvedTheme();
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || data.length === 0) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    const ct = chartTheme(theme);
 
     const dpr = window.devicePixelRatio || 1;
     const rect = canvas.getBoundingClientRect();
@@ -2609,7 +2627,7 @@ function ScatterCanvas({
     const toY = (v: number) => pad.top + plotH - ((v - yMin + yPad) / (yRange + 2 * yPad)) * plotH;
 
     // Grid
-    ctx.strokeStyle = "rgba(255,255,255,0.06)";
+    ctx.strokeStyle = ct.ink(0.06);
     ctx.lineWidth = 0.5;
     for (let i = 0; i <= 4; i++) {
       const y = pad.top + (i / 4) * plotH;
@@ -2621,13 +2639,13 @@ function ScatterCanvas({
     // Zero lines
     if (xMin < 0 && xMax > 0) {
       const zx = toX(0);
-      ctx.strokeStyle = "rgba(255,255,255,0.15)";
+      ctx.strokeStyle = ct.ink(0.15);
       ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(zx, pad.top); ctx.lineTo(zx, h - pad.bottom); ctx.stroke();
     }
     if (yMin < 0 && yMax > 0) {
       const zy = toY(0);
-      ctx.strokeStyle = "rgba(255,255,255,0.15)";
+      ctx.strokeStyle = ct.ink(0.15);
       ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(pad.left, zy); ctx.lineTo(w - pad.right, zy); ctx.stroke();
     }
@@ -2655,7 +2673,7 @@ function ScatterCanvas({
     });
 
     // Axis labels
-    ctx.fillStyle = "#7a8a9e";
+    ctx.fillStyle = ct.text;
     ctx.font = "9px 'JetBrains Mono', monospace";
     ctx.textAlign = "center";
     ctx.fillText(labelX, pad.left + plotW / 2, h - 4);
@@ -2664,7 +2682,7 @@ function ScatterCanvas({
       const val = yMin - yPad + (yRange + 2 * yPad) * (1 - i / 4);
       ctx.fillText(val.toFixed(4), pad.left - 4, pad.top + (i / 4) * plotH + 3);
     }
-  }, [data, beta, alpha, height, labelX, labelY]);
+  }, [data, beta, alpha, height, labelX, labelY, theme]);
 
   if (hideTitle) {
     return <canvas ref={canvasRef} style={{ width: "100%", height }} className="block" />;
@@ -2732,7 +2750,7 @@ function CanvasChartWrapper({
         <div className="flex-1" />
         {headerRight}
         <Hinted id="corr-pane-maximize"><button
-          className="text-muted-foreground/60 hover:text-muted-foreground p-0.5"
+          className="text-muted-foreground dark:text-muted-foreground/60 hover:text-muted-foreground p-0.5"
           onClick={(e) => { e.stopPropagation(); onMaximize(isMaximized ? null : chartId); }}
           data-testid={`corr-pane-maximize-${chartId}`}
         >
@@ -2856,7 +2874,7 @@ function TickerClassSelect({
                   <span className="font-mono font-semibold mr-2">{t.ticker}</span>
                   <span className="text-muted-foreground whitespace-nowrap">{t.name}</span>
                   {t.subindustry && (
-                    <span className="ml-auto pl-3 text-[10px] text-muted-foreground/60 whitespace-nowrap">{t.subindustry}</span>
+                    <span className="ml-auto pl-3 text-[10px] text-muted-foreground dark:text-muted-foreground/60 whitespace-nowrap">{t.subindustry}</span>
                   )}
                 </CommandItem>
               ))}
@@ -3148,7 +3166,7 @@ function SeriesPicker({
                       >
                         <Check className={`w-3 h-3 mr-1.5 flex-shrink-0 ${metric === s.id ? "opacity-100" : "opacity-0"}`} />
                         <span className="whitespace-nowrap">{s.label}</span>
-                        <span className="ml-auto pl-3 text-[9px] text-muted-foreground/50">{s.freq}</span>
+                        <span className="ml-auto pl-3 text-[9px] text-muted-foreground dark:text-muted-foreground/50">{s.freq}</span>
                       </CommandItem>
                     ))}
                   </CommandGroup>
@@ -3965,7 +3983,7 @@ export default function Correlation() {
         <div className="flex items-center justify-end px-1 pt-1 -mb-1.5">
           <Hinted id="corr-sidebar-collapse"><button
             onClick={() => setSidebarCollapsed(true)}
-            className="p-0.5 text-muted-foreground/60 hover:text-foreground"
+            className="p-0.5 text-muted-foreground dark:text-muted-foreground/60 hover:text-foreground"
             data-testid="corr-sidebar-collapse"
           >
             <ChevronLeft className="w-3.5 h-3.5" />
@@ -4028,7 +4046,7 @@ export default function Correlation() {
               <div><span className="text-purple-400 font-bold">STRETCH</span> (Spread-Z) — the earned reconvergence trade: correlation intact, spread at a multi-sigma extreme, Dickey-Fuller confirms mean reversion. LONG cheap leg / SHORT rich leg.</div>
               <div><span className="text-green-400 font-bold">RECOUPLE</span> — broken pair whose correlation is healing (Δρ turning up): reconvergence entry timing.</div>
               <div><span className="text-foreground/80 font-bold">Idio</span> — single names decoupling from subindustry peers; collapsed peer-ρ + underperformance = SHORT candidate, + outperformance = LONG candidate.</div>
-              <div className="text-muted-foreground/80">Evidence columns on every pair row: Spread z, MR ✓/✗ + half-life, and each leg's move z ("who moved").</div>
+              <div className="text-muted-foreground dark:text-muted-foreground/80">Evidence columns on every pair row: Spread z, MR ✓/✗ + half-life, and each leg's move z ("who moved").</div>
               <div>Gap ranks how stretched the dislocated timeframe is vs the calm one. Pin any row to open the pair on the Pairwise tab with the TF Divergence panel.</div>
             </div>
             <div className="border border-border/20 rounded p-2 bg-card/20 text-[10px] text-muted-foreground space-y-1">
@@ -4280,7 +4298,7 @@ export default function Correlation() {
                       >
                         {t.name}
                       </button></Hinted>
-                      <span className="text-[9px] text-muted-foreground/50 truncate max-w-[90px]">
+                      <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/50 truncate max-w-[90px]">
                         {(t.macroA ?? t.metricA ?? "?")}/{(t.macroB ?? t.metricB ?? "?")}
                       </span>
                       <Hinted id="corr-template-delete"><button
@@ -4431,7 +4449,7 @@ export default function Correlation() {
                         >
                           {l.name}
                         </button></Hinted>
-                        <span className="text-[9px] text-muted-foreground/50">{l.specs.length}</span>
+                        <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/50">{l.specs.length}</span>
                         <Hinted id="matrix-list-update"><button
                           className="opacity-0 group-hover:opacity-100 p-0.5 text-[9px] text-muted-foreground hover:text-primary"
                           onClick={() => persistMatrixLists(matrixLists.map((x) => (x.id === l.id ? { ...x, specs: [...matrixSpecs] } : x)))}
@@ -4623,7 +4641,7 @@ export default function Correlation() {
                 renderRow={(t: any) => (
                   <div className="flex items-baseline gap-1.5 px-1.5 h-full text-[10px] font-mono text-muted-foreground hover:bg-accent/30 border-b border-border/10 overflow-hidden whitespace-nowrap">
                     <span className="font-bold text-foreground/80">{scopeLabel(t)}</span>
-                    <span className="truncate text-[9px] text-muted-foreground/60">{t.name}</span>
+                    <span className="truncate text-[9px] text-muted-foreground dark:text-muted-foreground/60">{t.name}</span>
                   </div>
                 )}
               />
@@ -5154,7 +5172,7 @@ function PairwiseView({
         {strongest && (
           <span className="text-[9px] font-mono whitespace-nowrap" data-testid="acf-strongest">
             <span className="text-muted-foreground">strongest </span>
-            <span style={{ color: "#e879f9" }}>
+            <span style={{ color: guardText(TW_FUCHSIA_400) }}>
               lag {strongest.lag} ({strongest.value >= 0 ? "+" : ""}{strongest.value.toFixed(3)})
             </span>
             {!strongest.isSignificant && <span className="text-muted-foreground"> n.s.</span>}
@@ -5279,7 +5297,7 @@ function PairwiseView({
             onMaximize={setMaximizedChart}
             height={280}
             headerRight={lagBars !== 0 ? (
-              <span className="text-[9px] font-mono px-1.5 py-0.5 rounded whitespace-nowrap" style={{ color: "#e879f9", backgroundColor: "#e879f922" }}>
+              <span className="text-[9px] font-mono px-1.5 py-0.5 rounded whitespace-nowrap" style={{ color: guardText(TW_FUCHSIA_400), backgroundColor: "#e879f922" }}>
                 lag {lagBars > 0 ? "+" : ""}{lagBars} applied
               </span>
             ) : undefined}
@@ -5337,25 +5355,25 @@ function PairwiseView({
       <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-9 gap-2">
         {[
           { label: "Pearson ρ", value: s.correlation.toFixed(4), color: corrColor(s.correlation), sub: data.diagnostics?.fisherCI ? `95% CI [${data.diagnostics.fisherCI.lower.toFixed(3)}, ${data.diagnostics.fisherCI.upper.toFixed(3)}]` : undefined },
-          ...(lagBars !== 0 ? [{ label: "Lag", value: `${lagBars > 0 ? "+" : ""}${lagBars} bars`, color: "#e879f9", sub: lagBars > 0 ? "B leads A" : "A leads B" }] : []),
+          ...(lagBars !== 0 ? [{ label: "Lag", value: `${lagBars > 0 ? "+" : ""}${lagBars} bars`, color: TW_FUCHSIA_400, sub: lagBars > 0 ? "B leads A" : "A leads B" }] : []),
           { label: "Spearman ρₛ", value: (s.spearmanCorrelation ?? 0).toFixed(4), color: corrColor(s.spearmanCorrelation ?? 0) },
-          { label: "R²", value: s.rSquared.toFixed(4), color: "#94a3b8" },
-          { label: "Beta (β)", value: s.betaUnit ? s.beta.toFixed(2) : s.beta.toFixed(4), color: "#94a3b8", sub: s.betaUnit },
-          { label: "Observations", value: String(s.observations), color: "#94a3b8" },
-          { label: "Eff. N*", value: String(s.effectiveN), color: s.effectiveN < s.observations * 0.5 ? "#ef4444" : "#94a3b8" },
-          { label: "t-Stat", value: s.tStat.toFixed(3), color: "#94a3b8" },
+          { label: "R²", value: s.rSquared.toFixed(4), color: TW_SLATE_400 },
+          { label: "Beta (β)", value: s.betaUnit ? s.beta.toFixed(2) : s.beta.toFixed(4), color: TW_SLATE_400, sub: s.betaUnit },
+          { label: "Observations", value: String(s.observations), color: TW_SLATE_400 },
+          { label: "Eff. N*", value: String(s.effectiveN), color: s.effectiveN < s.observations * 0.5 ? "#ef4444" : TW_SLATE_400 },
+          { label: "t-Stat", value: s.tStat.toFixed(3), color: TW_SLATE_400 },
           { label: "p-Value", value: s.pValue < 0.001 ? "<0.001" : s.pValue.toFixed(4), color: s.pValue < 0.05 ? "#22c55e" : "#ef4444" },
           ...(data.diagnostics?.cointegration ? [{
             label: "Coint. (EG)",
             value: data.diagnostics.cointegration.isCointegrated ? "Yes" : "No",
-            color: data.diagnostics.cointegration.isCointegrated ? "#22c55e" : "#94a3b8",
+            color: data.diagnostics.cointegration.isCointegrated ? "#22c55e" : TW_SLATE_400,
             sub: `ADF=${data.diagnostics.cointegration.stat.toFixed(2)}, p=${data.diagnostics.cointegration.pValue < 0.001 ? "<.001" : data.diagnostics.cointegration.pValue.toFixed(3)}`,
           }] : []),
         ].map(stat => (
           <div key={stat.label} className="border border-border/30 rounded p-2 bg-card/30">
             <div className="text-[9px] uppercase font-semibold text-muted-foreground tracking-wider">{stat.label}</div>
-            <div className="text-sm font-mono font-bold" style={{ color: stat.color }}>{stat.value}</div>
-            {(stat as any).sub && <div className="text-[8px] font-mono text-muted-foreground/60 mt-0.5">{(stat as any).sub}</div>}
+            <div className="text-sm font-mono font-bold" style={{ color: guardText(stat.color) }}>{stat.value}</div>
+            {(stat as any).sub && <div className="text-[8px] font-mono text-muted-foreground dark:text-muted-foreground/60 mt-0.5">{(stat as any).sub}</div>}
           </div>
         ))}
       </div>
@@ -5505,7 +5523,7 @@ function PairwiseView({
             <Hinted id="corr-toggle-axis-labels" hint={corrHint("corr-toggle-axis-labels", { read: labelsModeTitle(chartChrome.axisLabels) })}><Button
               variant="ghost"
               size="sm"
-              className={`h-6 px-2 text-[10px] gap-1 ${chartChrome.axisLabels === false ? "text-muted-foreground/50" : chartChrome.axisLabels === "hover" ? "text-primary" : ""}`}
+              className={`h-6 px-2 text-[10px] gap-1 ${chartChrome.axisLabels === false ? "text-muted-foreground dark:text-muted-foreground/50" : chartChrome.axisLabels === "hover" ? "text-primary" : ""}`}
               onClick={() => setChartChrome({ axisLabels: cycleLabelsMode(chartChrome.axisLabels) })}
               data-testid="corr-toggle-axis-labels"
               data-mode={chartChrome.axisLabels === false ? "off" : chartChrome.axisLabels === "hover" ? "hover" : "on"}
@@ -5515,7 +5533,7 @@ function PairwiseView({
             <Hinted id="corr-toggle-price-lines" hint={corrHint("corr-toggle-price-lines", { read: priceLinesModeTitle(chartChrome.priceLines) })}><Button
               variant="ghost"
               size="sm"
-              className={`h-6 px-2 text-[10px] gap-1 ${chartChrome.priceLines === false ? "text-muted-foreground/50" : chartChrome.priceLines === "hover" ? "text-primary" : ""}`}
+              className={`h-6 px-2 text-[10px] gap-1 ${chartChrome.priceLines === false ? "text-muted-foreground dark:text-muted-foreground/50" : chartChrome.priceLines === "hover" ? "text-primary" : ""}`}
               onClick={() => setChartChrome({ priceLines: cycleLabelsMode(chartChrome.priceLines) })}
               data-testid="corr-toggle-price-lines"
               data-mode={chromeModeName(chartChrome.priceLines)}
@@ -5745,7 +5763,7 @@ function HrpPanel({ labels, displayLabels, matrix, bar = "daily" }: { labels: st
               <div key={ci} className="flex flex-wrap items-center gap-1">
                 <span className="text-[9px] font-bold text-muted-foreground w-8">C{ci + 1}</span>
                 {cl.map((idx) => (
-                  <span key={idx} className="px-1 py-px rounded bg-primary/10 text-primary/80 text-[10px] font-mono">{displayLabels[idx]}</span>
+                  <span key={idx} className="px-1 py-px rounded bg-primary/10 text-primary dark:text-primary/80 text-[10px] font-mono">{displayLabels[idx]}</span>
                 ))}
               </div>
             ))}
@@ -5845,12 +5863,12 @@ function UniverseMatrixView({
         <span>·</span>
         <span>{data.mode === "returns" ? "Log Returns" : data.mode === "changes" ? "Simple Changes" : data.mode === "sensitivity" ? "Sensitivity (β units)" : "Levels"}</span>
         {transform && (
-          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold" style={{ color: "#34d399", backgroundColor: "#34d39922" }}>
+          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold" style={{ color: "rgb(var(--c-emerald-400))", backgroundColor: "#34d39922" }}>
             {TRANSFORM_TAGS[transform.kind]}{transform.period} applied to all series
           </span>
         )}
         {!!lagBars && (
-          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold" style={{ color: "#e879f9", backgroundColor: "#e879f922" }}>
+          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold" style={{ color: guardText(TW_FUCHSIA_400), backgroundColor: "#e879f922" }}>
             lead/lag {lagBars > 0 ? "+" : ""}{lagBars}: cell = corr(row(t), col(t−lag)) · diag = autocorr
           </span>
         )}
@@ -5859,7 +5877,7 @@ function UniverseMatrixView({
             <span>·</span>
             <span data-testid="uni-avg-corr">
               avg pairwise ρ{" "}
-              <span className="font-bold" style={{ color: corrColor(avgStats.avgAll) }}>
+              <span className="font-bold" style={{ color: guardText(corrColor(avgStats.avgAll)) }}>
                 {avgStats.avgAll.toFixed(3)}
               </span>
             </span>
@@ -5869,7 +5887,7 @@ function UniverseMatrixView({
         <span className="text-[9px]">
           <span className="inline-block w-2 h-2 rounded-full bg-green-500 mr-1" />+corr
           <span className="inline-block w-2 h-2 rounded-full bg-red-500 mx-1 ml-2" />−corr
-          <span className="text-muted-foreground/40 ml-2">ns = not significant (p&gt;0.05)</span>
+          <span className="text-muted-foreground dark:text-muted-foreground/40 ml-2">ns = not significant (p&gt;0.05)</span>
         </span>
       </div>
 
@@ -5898,7 +5916,7 @@ function UniverseMatrixView({
               <div className="space-y-0.5">
                 {avgStats.most.map((t) => (
                   <div key={t.label} className="flex items-center gap-2 text-[11px] font-mono">
-                    <span style={{ color: corrColor(t.avg) }} className="font-bold w-12 text-right">{t.avg.toFixed(3)}</span>
+                    <span style={{ color: guardText(corrColor(t.avg)) }} className="font-bold w-12 text-right">{t.avg.toFixed(3)}</span>
                     <span className="text-muted-foreground truncate">{t.label}</span>
                     {(() => { const cs = chartSymOfSpec(t.spec); return cs ? <OpenInChartsButton ticker={cs.ticker} label={cs.label} source="Correlation" testId={`corr-most-open-charts-${cs.ticker}`} className="-ml-0.5 shrink-0" /> : null; })()}
                   </div>
@@ -5912,7 +5930,7 @@ function UniverseMatrixView({
               <div className="space-y-0.5">
                 {avgStats.least.map((t) => (
                   <div key={t.label} className="flex items-center gap-2 text-[11px] font-mono">
-                    <span style={{ color: corrColor(t.avg) }} className="font-bold w-12 text-right">{t.avg.toFixed(3)}</span>
+                    <span style={{ color: guardText(corrColor(t.avg)) }} className="font-bold w-12 text-right">{t.avg.toFixed(3)}</span>
                     <span className="text-muted-foreground truncate">{t.label}</span>
                     {(() => { const cs = chartSymOfSpec(t.spec); return cs ? <OpenInChartsButton ticker={cs.ticker} label={cs.label} source="Correlation" testId={`corr-least-open-charts-${cs.ticker}`} className="-ml-0.5 shrink-0" /> : null; })()}
                   </div>
@@ -5961,7 +5979,7 @@ function TopCorrelations({
       <div className="space-y-0.5">
         {pairs.map((p, i) => (
           <div key={i} className="flex items-center gap-2 text-[11px] font-mono">
-            <span style={{ color: corrColor(p.corr) }} className="font-bold w-12 text-right">
+            <span style={{ color: guardText(corrColor(p.corr)) }} className="font-bold w-12 text-right">
               {p.corr.toFixed(3)}
             </span>
             <span className="text-muted-foreground truncate">

@@ -17,12 +17,15 @@ import { usePersistedSort } from "@/lib/useTableSort";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { ctrlWheelZoom } from "@/lib/ctrlWheelZoom";
 import { createChart, ColorType, CrosshairMode, LineSeries, LineStyle } from "lightweight-charts";
+import { createThemedChart } from "@/lib/themedChart";
 import type { IChartApi } from "lightweight-charts";
 import { makeViewPreserver } from "@/lib/chartView";
 import { X, RefreshCw, Users, Grid as GridIcon, Rows3, ScatterChart as ScatterIcon, LineChart as LineChartIcon, Gauge } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
 import { useGridColor } from "@/lib/gridPref";
+import { currentTheme, useResolvedTheme, type ResolvedTheme } from "@/lib/theme";
+import { guardText, themed } from "@/lib/chartTheme";
 import { useRollAdjust } from "@/lib/useRollAdjust";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -54,6 +57,9 @@ const PALETTE = [
 ];
 const COLOR_MULT = "#38bdf8";
 const COLOR_EST = "#fbbf24";
+// DOM-text versions via the theme-aware palette vars (identical in dark, 700 shades on light).
+const CSS_MULT = "rgb(var(--c-sky-400))";
+const CSS_EST = "rgb(var(--c-amber-400))";
 const UNIVERSE_CAP = 40;
 
 type CompareView = "overlay" | "grid" | "heatmap" | "scatter" | "valuation";
@@ -358,7 +364,7 @@ function OverlayView({ entries, metric }: { entries: CompareEntry[]; metric: Ove
     const init = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) { requestAnimationFrame(init); return; }
-      chart = createChart(el, {
+      chart = createThemedChart(el, {
         layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#7a8a9e", fontSize: 11, fontFamily: "'JetBrains Mono', monospace" },
         grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } },
         crosshair: { mode: CrosshairMode.Normal },
@@ -430,7 +436,7 @@ function OverlayView({ entries, metric }: { entries: CompareEntry[]; metric: Ove
           <div className="text-muted-foreground mb-0.5">{hover.date}</div>
           {hover.vals.slice(0, 16).map(v => (
             <div key={v.name} className="flex items-center justify-between gap-3">
-              <span style={{ color: v.color }} className="truncate max-w-[120px]">{v.name}</span>
+              <span style={{ color: guardText(v.color) }} className="truncate max-w-[120px]">{v.name}</span>
               <span className="font-mono">{metric === "share" ? `${v.v.toFixed(0)}%` : `${v.v >= 0 ? "+" : ""}${v.v.toFixed(1)}`}</span>
             </div>
           ))}
@@ -454,7 +460,7 @@ function GridMini({ entry }: { entry: CompareEntry }) {
     const init = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) { requestAnimationFrame(init); return; }
-      chart = createChart(el, {
+      chart = createThemedChart(el, {
         layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#7a8a9e", fontSize: 9, fontFamily: "'JetBrains Mono', monospace" },
         grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } },
         crosshair: { mode: CrosshairMode.Hidden },
@@ -495,12 +501,12 @@ function GridView({ entries, windowDays, onOpenSingle, remountKey }: {
         return (
           <div key={`${remountKey}:${e.sym}`} className="border border-border rounded p-2 hover:border-primary/50 cursor-pointer" onClick={() => onOpenSingle(e.sym)} title="Open in Single Ticker view" data-testid={`compare-grid-cell-${e.sym}`}>
             <div className="flex items-center justify-between mb-1">
-              <span className="font-mono font-bold text-[11px] truncate" style={{ color: e.color }}>{e.name}</span>
+              <span className="font-mono font-bold text-[11px] truncate" style={{ color: guardText(e.color) }}>{e.name}</span>
               {last && (
                 <span className="text-[9px] font-mono text-muted-foreground">
                   T <span className="text-foreground">{last.total >= 0 ? "+" : ""}{last.total.toFixed(1)}</span>
-                  {" "}M <span style={{ color: COLOR_MULT }}>{last.mult >= 0 ? "+" : ""}{last.mult.toFixed(1)}</span>
-                  {" "}E <span style={{ color: COLOR_EST }}>{last.est >= 0 ? "+" : ""}{last.est.toFixed(1)}</span>
+                  {" "}M <span style={{ color: guardText(CSS_MULT) }}>{last.mult >= 0 ? "+" : ""}{last.mult.toFixed(1)}</span>
+                  {" "}E <span style={{ color: guardText(CSS_EST) }}>{last.est >= 0 ? "+" : ""}{last.est.toFixed(1)}</span>
                 </span>
               )}
             </div>
@@ -530,9 +536,9 @@ function GridView({ entries, windowDays, onOpenSingle, remountKey }: {
 
 // ── Heatmap ──────────────────────────────────────────────────────────────────
 
-function shareColor(s: number): string {
-  // 0 (all estimate) = amber → 50 = dark neutral → 100 (all multiple) = sky.
-  const mid = [31, 41, 55];
+function shareColor(s: number, theme: ResolvedTheme = currentTheme()): string {
+  // 0 (all estimate) = amber → 50 = neutral (dark grey / light grey per theme) → 100 (all multiple) = sky.
+  const mid = theme === "dark" ? [31, 41, 55] : [226, 232, 240];
   const amber = [251, 191, 36];
   const sky = [56, 189, 248];
   const mix = (a: number[], b: number[], t: number) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
@@ -546,6 +552,7 @@ function HeatmapView({ entries, rollingDays, onOpenSingle }: {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<{ x: number; y: number; sym: string; name: string; date: string; share: number } | null>(null);
+  const theme = useResolvedTheme();
   const ROW_H = 20, GUTTER = 92, AXIS_H = 18;
 
   const model = useMemo(() => {
@@ -584,10 +591,10 @@ function HeatmapView({ entries, rollingDays, onOpenSingle }: {
           const s = row.byDate.get(d);
           if (s != null) lastShare = s;
           if (lastShare == null) return;
-          ctx.fillStyle = row.byDate.has(d) ? shareColor(lastShare) : "rgba(255,255,255,0.03)";
+          ctx.fillStyle = row.byDate.has(d) ? shareColor(lastShare, theme) : themed("rgba(255,255,255,0.03)", theme);
           ctx.fillRect(GUTTER + i * cellW, y + 1, Math.ceil(cellW) + 0.5, ROW_H - 2);
         });
-        ctx.fillStyle = "#cbd5e1";
+        ctx.fillStyle = theme === "dark" ? "#cbd5e1" : "#475569";
         ctx.font = "10px 'JetBrains Mono', monospace";
         ctx.textBaseline = "middle";
         const label = row.name.length > 12 ? `${row.name.slice(0, 11)}…` : row.name;
@@ -607,7 +614,7 @@ function HeatmapView({ entries, rollingDays, onOpenSingle }: {
     const ro = new ResizeObserver(draw);
     ro.observe(wrap);
     return () => ro.disconnect();
-  }, [model]);
+  }, [model, theme]);
 
   const onMove = useCallback((ev: React.MouseEvent) => {
     const canvas = canvasRef.current;
@@ -632,9 +639,9 @@ function HeatmapView({ entries, rollingDays, onOpenSingle }: {
     <div className="space-y-1" data-testid="compare-heatmap">
       <div className="flex items-center gap-3 text-[9px] text-muted-foreground">
         <span>Rolling {rollingDays}d multiple-share:</span>
-        <span className="flex items-center gap-1"><span className="inline-block w-3 h-2" style={{ background: shareColor(100) }} /> 100% multiple-driven</span>
-        <span className="flex items-center gap-1"><span className="inline-block w-3 h-2" style={{ background: shareColor(50) }} /> 50/50</span>
-        <span className="flex items-center gap-1"><span className="inline-block w-3 h-2" style={{ background: shareColor(0) }} /> 100% estimate-driven</span>
+        <span className="flex items-center gap-1"><span className="inline-block w-3 h-2" style={{ background: shareColor(100, theme) }} /> 100% multiple-driven</span>
+        <span className="flex items-center gap-1"><span className="inline-block w-3 h-2" style={{ background: shareColor(50, theme) }} /> 50/50</span>
+        <span className="flex items-center gap-1"><span className="inline-block w-3 h-2" style={{ background: shareColor(0, theme) }} /> 100% estimate-driven</span>
         <span className="ml-2">A column turning sky across every row = the whole set re-rating at once. Click a row to open it.</span>
       </div>
       <div ref={wrapRef} className="relative w-full">
@@ -649,7 +656,7 @@ function HeatmapView({ entries, rollingDays, onOpenSingle }: {
           <div className="pointer-events-none absolute z-10 rounded border border-border bg-popover/95 px-2 py-1 text-[10px] shadow-md backdrop-blur"
             style={{ left: Math.min(hover.x + 12, (wrapRef.current?.clientWidth ?? 0) - 190), top: Math.max(0, hover.y - 34) }}>
             <span className="font-mono font-bold">{hover.name}</span> · {hover.date} ·{" "}
-            <span style={{ color: hover.share >= 50 ? COLOR_MULT : COLOR_EST }}>
+            <span style={{ color: hover.share >= 50 ? CSS_MULT : CSS_EST }}>
               {hover.share.toFixed(0)}% multiple / {(100 - hover.share).toFixed(0)}% estimates
             </span>
           </div>
@@ -666,6 +673,7 @@ function ScatterView({ entries, windowDays, onOpenSingle }: {
 }) {
   const pts = entries.filter(e => e.row).map(e => ({ sym: e.sym, name: e.name, color: e.color, x: e.row!.multiplePct, y: e.row!.estimatePct, total: e.row!.totalPct, val: e.val }));
   const [hover, setHover] = useState<string | null>(null);
+  const theme = useResolvedTheme();
   const W = 720, H = 480, M = 46;
   const maxAbs = Math.max(5, ...pts.map(p => Math.max(Math.abs(p.x), Math.abs(p.y)))) * 1.15;
   const sx = (v: number) => M + ((v + maxAbs) / (2 * maxAbs)) * (W - 2 * M);
@@ -678,26 +686,26 @@ function ScatterView({ entries, windowDays, onOpenSingle }: {
         {/* grid + axes */}
         {ticks.map(t => (
           <g key={t}>
-            <line x1={sx(t)} y1={M} x2={sx(t)} y2={H - M} stroke="rgba(255,255,255,0.05)" />
-            <line x1={M} y1={sy(t)} x2={W - M} y2={sy(t)} stroke="rgba(255,255,255,0.05)" />
+            <line x1={sx(t)} y1={M} x2={sx(t)} y2={H - M} stroke="rgb(var(--ink) / 0.05)" />
+            <line x1={M} y1={sy(t)} x2={W - M} y2={sy(t)} stroke="rgb(var(--ink) / 0.05)" />
             <text x={sx(t)} y={H - M + 14} fill="#64748b" fontSize={9} textAnchor="middle" fontFamily="monospace">{t}%</text>
             <text x={M - 6} y={sy(t) + 3} fill="#64748b" fontSize={9} textAnchor="end" fontFamily="monospace">{t}%</text>
           </g>
         ))}
-        <line x1={sx(0)} y1={M} x2={sx(0)} y2={H - M} stroke="rgba(255,255,255,0.25)" />
-        <line x1={M} y1={sy(0)} x2={W - M} y2={sy(0)} stroke="rgba(255,255,255,0.25)" />
+        <line x1={sx(0)} y1={M} x2={sx(0)} y2={H - M} stroke="rgb(var(--ink) / 0.25)" />
+        <line x1={M} y1={sy(0)} x2={W - M} y2={sy(0)} stroke="rgb(var(--ink) / 0.25)" />
         {/* quadrant captions */}
         <text x={W - M - 4} y={M + 12} fill="#475569" fontSize={9} textAnchor="end">re-rated ↑ · revised ↑</text>
         <text x={M + 4} y={M + 12} fill="#475569" fontSize={9}>de-rated · revised ↑</text>
         <text x={W - M - 4} y={H - M - 6} fill="#475569" fontSize={9} textAnchor="end">re-rated ↑ · revised ↓</text>
         <text x={M + 4} y={H - M - 6} fill="#475569" fontSize={9}>de-rated · revised ↓</text>
         {/* axis titles */}
-        <text x={W / 2} y={H - 8} fill="#94a3b8" fontSize={10} textAnchor="middle">Multiple contribution ({winLabel}, ln %)</text>
-        <text x={12} y={H / 2} fill="#94a3b8" fontSize={10} textAnchor="middle" transform={`rotate(-90 12 ${H / 2})`}>Estimate contribution ({winLabel}, ln %)</text>
+        <text x={W / 2} y={H - 8} fill="rgb(var(--c-slate-400))" fontSize={10} textAnchor="middle">Multiple contribution ({winLabel}, ln %)</text>
+        <text x={12} y={H / 2} fill="rgb(var(--c-slate-400))" fontSize={10} textAnchor="middle" transform={`rotate(-90 12 ${H / 2})`}>Estimate contribution ({winLabel}, ln %)</text>
         {pts.map(p => (
           <g key={p.sym} className="cursor-pointer" onClick={() => onOpenSingle(p.sym)} onMouseEnter={() => setHover(p.sym)} onMouseLeave={() => setHover(null)} data-testid={`compare-scatter-dot-${p.sym}`}>
-            <circle cx={sx(p.x)} cy={sy(p.y)} r={hover === p.sym ? 7 : 5} fill={p.color} fillOpacity={0.85} stroke="#0b1220" strokeWidth={1} />
-            <text x={sx(p.x) + 8} y={sy(p.y) + 3} fill={hover === p.sym ? "#e2e8f0" : "#94a3b8"} fontSize={hover === p.sym ? 11 : 9} fontFamily="monospace">{p.name}</text>
+            <circle cx={sx(p.x)} cy={sy(p.y)} r={hover === p.sym ? 7 : 5} fill={p.color} fillOpacity={0.85} stroke={theme === "dark" ? "#0b1220" : "#ffffff"} strokeWidth={1} />
+            <text x={sx(p.x) + 8} y={sy(p.y) + 3} fill={hover === p.sym ? "rgb(var(--c-slate-200))" : "rgb(var(--c-slate-400))"} fontSize={hover === p.sym ? 11 : 9} fontFamily="monospace">{p.name}</text>
             {hover === p.sym && (
               <text x={sx(p.x) + 8} y={sy(p.y) + 15} fill="#64748b" fontSize={9} fontFamily="monospace">
                 M {p.x >= 0 ? "+" : ""}{p.x.toFixed(1)} · E {p.y >= 0 ? "+" : ""}{p.y.toFixed(1)} · T {p.total >= 0 ? "+" : ""}{p.total.toFixed(1)}
@@ -744,6 +752,7 @@ function ValuationView({ entries, windowDays, onOpenSingle }: {
 }) {
   const [sort, setSort] = usePersistedSort<{ key: ValSortKey; dir: 1 | -1 }>("attr-compare-val", { key: "z", dir: -1 });
   const [hover, setHover] = useState<string | null>(null);
+  const theme = useResolvedTheme();
   const cf = useColumnFilters(VAL_COLUMNS, { persistKey: "attribution-compare" });
   const baseRows = useMemo(() => entries.filter((e) => e.val), [entries]);
   const rows = useMemo(() => {
@@ -814,7 +823,7 @@ function ValuationView({ entries, windowDays, onOpenSingle }: {
               const rc = richCheap(v.z);
               return (
                 <tr key={e.sym} className="hover:bg-muted/30 cursor-pointer" onClick={() => onOpenSingle(e.sym)} onMouseEnter={() => setHover(e.sym)} onMouseLeave={() => setHover(null)} title="Open in Single Ticker view" data-testid={`compare-val-row-${e.sym}`}>
-                  <td className="pr-3 font-mono font-bold whitespace-nowrap" style={{ color: e.color }}>
+                  <td className="pr-3 font-mono font-bold whitespace-nowrap" style={{ color: guardText(e.color) }}>
                     {e.name}
                     <OpenInChartsButton ticker={e.sym} label={e.sym.startsWith("BASKET:") ? e.name : undefined} source="Attribution" className="ml-1.5" testId={`compare-val-open-charts-${e.sym}`} />
                   </td>
@@ -825,7 +834,7 @@ function ValuationView({ entries, windowDays, onOpenSingle }: {
                   <td className={`pr-3 text-right ${rc.cls}`}>{ordinal(v.pct)}</td>
                   <td className="pr-3"><MultipleRangeBar c={v} width={110} /></td>
                   <td className="pr-3 text-right text-muted-foreground">{fmtMult(v, v.atStart)} → {fmtMult(v, v.now)}</td>
-                  <td className={`pr-3 text-right ${(e.row?.multiplePct ?? 0) >= 0 ? "text-emerald-500" : "text-rose-500"}`}>{e.row ? `${e.row.multiplePct >= 0 ? "+" : ""}${e.row.multiplePct.toFixed(1)}%` : "—"}</td>
+                  <td className={`pr-3 text-right ${(e.row?.multiplePct ?? 0) >= 0 ? "text-emerald-700 dark:text-emerald-500" : "text-rose-700 dark:text-rose-500"}`}>{e.row ? `${e.row.multiplePct >= 0 ? "+" : ""}${e.row.multiplePct.toFixed(1)}%` : "—"}</td>
                   <td className={rc.cls}>{rc.label}{v.years < 4.95 ? <span className="text-muted-foreground"> ({lookbackLabel(v)})</span> : null}</td>
                 </tr>
               );
@@ -839,7 +848,7 @@ function ValuationView({ entries, windowDays, onOpenSingle }: {
           <svg width={W} height={H} className="max-w-full">
             {[-maxX / 1.15, -maxX / 2.3, 0, maxX / 2.3, maxX / 1.15].map((v) => Math.round(v)).map((t) => (
               <g key={`x${t}`}>
-                <line x1={sx(t)} y1={M} x2={sx(t)} y2={H - M} stroke="rgba(255,255,255,0.05)" />
+                <line x1={sx(t)} y1={M} x2={sx(t)} y2={H - M} stroke="rgb(var(--ink) / 0.05)" />
                 <text x={sx(t)} y={H - M + 14} fill="#64748b" fontSize={9} textAnchor="middle" fontFamily="monospace">{t > 0 ? "+" : ""}{t}%</text>
               </g>
             ))}
@@ -849,18 +858,18 @@ function ValuationView({ entries, windowDays, onOpenSingle }: {
                 <text x={M - 6} y={sy(z) + 3} fill="#64748b" fontSize={9} textAnchor="end" fontFamily="monospace">{z > 0 ? "+" : ""}{z}σ</text>
               </g>
             ))}
-            <line x1={sx(0)} y1={M} x2={sx(0)} y2={H - M} stroke="rgba(255,255,255,0.25)" />
-            <line x1={M} y1={sy(0)} x2={W - M} y2={sy(0)} stroke="rgba(255,255,255,0.25)" />
+            <line x1={sx(0)} y1={M} x2={sx(0)} y2={H - M} stroke="rgb(var(--ink) / 0.25)" />
+            <line x1={M} y1={sy(0)} x2={W - M} y2={sy(0)} stroke="rgb(var(--ink) / 0.25)" />
             <text x={W - M - 4} y={M + 12} fill="#475569" fontSize={9} textAnchor="end">re-rated · now rich (stretched)</text>
             <text x={M + 4} y={M + 12} fill="#475569" fontSize={9}>de-rated · still rich</text>
             <text x={W - M - 4} y={H - M - 6} fill="#475569" fontSize={9} textAnchor="end">re-rated · still below avg (room)</text>
             <text x={M + 4} y={H - M - 6} fill="#475569" fontSize={9}>de-rated · now cheap</text>
-            <text x={W / 2} y={H - 8} fill="#94a3b8" fontSize={10} textAnchor="middle">Multiple contribution ({winLabel}, ln %)</text>
-            <text x={12} y={H / 2} fill="#94a3b8" fontSize={10} textAnchor="middle" transform={`rotate(-90 12 ${H / 2})`}>Multiple now vs its 5Y avg (z)</text>
+            <text x={W / 2} y={H - 8} fill="rgb(var(--c-slate-400))" fontSize={10} textAnchor="middle">Multiple contribution ({winLabel}, ln %)</text>
+            <text x={12} y={H / 2} fill="rgb(var(--c-slate-400))" fontSize={10} textAnchor="middle" transform={`rotate(-90 12 ${H / 2})`}>Multiple now vs its 5Y avg (z)</text>
             {pts.map((p) => (
               <g key={p.e.sym} className="cursor-pointer" onClick={() => onOpenSingle(p.e.sym)} onMouseEnter={() => setHover(p.e.sym)} onMouseLeave={() => setHover(null)} data-testid={`compare-val-dot-${p.e.sym}`}>
-                <circle cx={sx(p.x)} cy={sy(p.y)} r={hover === p.e.sym ? 7 : 5} fill={p.e.color} fillOpacity={0.85} stroke="#0b1220" strokeWidth={1} />
-                <text x={sx(p.x) + 8} y={sy(p.y) + 3} fill={hover === p.e.sym ? "#e2e8f0" : "#94a3b8"} fontSize={hover === p.e.sym ? 11 : 9} fontFamily="monospace">{p.e.name}</text>
+                <circle cx={sx(p.x)} cy={sy(p.y)} r={hover === p.e.sym ? 7 : 5} fill={p.e.color} fillOpacity={0.85} stroke={theme === "dark" ? "#0b1220" : "#ffffff"} strokeWidth={1} />
+                <text x={sx(p.x) + 8} y={sy(p.y) + 3} fill={hover === p.e.sym ? "rgb(var(--c-slate-200))" : "rgb(var(--c-slate-400))"} fontSize={hover === p.e.sym ? 11 : 9} fontFamily="monospace">{p.e.name}</text>
                 {hover === p.e.sym && (
                   <text x={sx(p.x) + 8} y={sy(p.y) + 15} fill="#64748b" fontSize={9} fontFamily="monospace">
                     {fmtMult(p.e.val!, p.e.val!.now)} vs avg {fmtMult(p.e.val!, p.e.val!.mean)} · {ordinal(p.e.val!.pct)} pct · M {p.x >= 0 ? "+" : ""}{p.x.toFixed(1)}%

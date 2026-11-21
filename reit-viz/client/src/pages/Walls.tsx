@@ -376,7 +376,7 @@ function WallListEditor({ wall, tickers, metas, baskets, nameOf, onChange, open,
               title={`${nameOf.get(t) ?? t} — drag to reorder`}
               data-testid={`wall-list-chip-${wall.id}-${t}`}
             >
-              <span className="text-muted-foreground/60 font-mono text-[9px]">{i + 1}</span>
+              <span className="text-muted-foreground dark:text-muted-foreground/60 font-mono text-[9px]">{i + 1}</span>
               <span className="font-mono font-semibold">{t}</span>
               {nameOf.get(t) && <span className="text-muted-foreground max-w-[9rem] truncate">{nameOf.get(t)}</span>}
               <button className="px-0.5 text-muted-foreground hover:text-destructive" onClick={() => onChange(tickers.filter((x) => x !== t))} title={`Remove ${t}`} data-testid={`wall-list-remove-${wall.id}-${t}`}><X className="w-3 h-3" /></button>
@@ -619,7 +619,7 @@ function WallCard({ wall, metas, baskets, templates, arrange, onArrangeChange, n
                     {cells.map((tk, i) => (
                       <div
                         key={i}
-                        className={`h-9 rounded border text-[11px] flex flex-col items-center justify-center px-1 select-none ${tk ? "border-border bg-muted/30 cursor-grab" : "border-dashed border-border/50 text-muted-foreground/50"} ${drag && drag.page === p && drag.idx === i ? "opacity-40" : ""}`}
+                        className={`h-9 rounded border text-[11px] flex flex-col items-center justify-center px-1 select-none ${tk ? "border-border bg-muted/30 cursor-grab" : "border-dashed border-border/50 text-muted-foreground dark:text-muted-foreground/50"} ${drag && drag.page === p && drag.idx === i ? "opacity-40" : ""}`}
                         draggable={!!tk}
                         onDragStart={(e) => { dragRef.current = { page: p, idx: i }; setDrag({ page: p, idx: i }); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", tk ?? ""); }}
                         onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; }}

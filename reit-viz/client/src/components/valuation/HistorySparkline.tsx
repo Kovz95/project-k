@@ -99,7 +99,7 @@ export function HistorySparkline({ values, mean, std, current, width = 120, heig
   }, [values, mean, std, current, width, height]);
 
   if (values.length < 2)
-    return <span className="text-[10px] text-muted-foreground/40">—</span>;
+    return <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/40">—</span>;
 
   return <canvas ref={canvasRef} style={{ width, height }} />;
 }

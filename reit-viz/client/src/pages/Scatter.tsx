@@ -1,6 +1,8 @@
 // Reconstructed from recovered-bundle/Scatter-BxBV76dr.js on 2026-06-11
 import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
+import { useResolvedTheme } from "@/lib/theme";
+import { chartTheme } from "@/lib/chartTheme";
 import { API_BASE } from "@/lib/queryClient";
 import { useAppContext } from "@/lib/appContext";
 import { useWorkspaceState } from "@/lib/workspaceState";
@@ -483,6 +485,7 @@ interface ScatterPaneProps {
 // ---------------------------------------------------------------------------
 function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPaneProps) {
   const { universeTickers } = useAppContext();
+  const theme = useResolvedTheme(); // canvas chrome is read per theme; redraw on a switch
   const basketScope = useBasketScope("reit-viz:basket-scope:scatter");
   const [metricX, setMetricX] = useState("P/FFO FY2");
   const [metricY, setMetricY] = useState("Dividend Yield");
@@ -1079,27 +1082,28 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
     const py = (v: number) => mT + plotH - ((v - vMin) / (vMax - vMin)) * plotH;
 
     // Grid + y labels (growth multiples)
+    const ct = chartTheme(theme);
     ctx.font = "9px 'JetBrains Mono', monospace";
     for (let g = 0; g <= 4; g++) {
       const v = vMin + ((vMax - vMin) * g) / 4;
       const y = py(v);
-      ctx.strokeStyle = "rgba(255,255,255,0.06)";
+      ctx.strokeStyle = ct.ink(0.06);
       ctx.lineWidth = 0.5;
       ctx.beginPath(); ctx.moveTo(mL, y); ctx.lineTo(mL + plotW, y); ctx.stroke();
-      ctx.fillStyle = "#7a8a9e";
+      ctx.fillStyle = ct.text;
       ctx.textAlign = "right";
       ctx.fillText(`${v.toFixed(2)}x`, mL - 4, y + 3);
     }
     // 1.0x reference
     const y1 = py(1);
     if (y1 >= mT && y1 <= mT + plotH) {
-      ctx.strokeStyle = "rgba(255,255,255,0.18)";
+      ctx.strokeStyle = ct.ink(0.18);
       ctx.setLineDash([4, 3]);
       ctx.beginPath(); ctx.moveTo(mL, y1); ctx.lineTo(mL + plotW, y1); ctx.stroke();
       ctx.setLineDash([]);
     }
     // x date labels
-    ctx.fillStyle = "#7a8a9e";
+    ctx.fillStyle = ct.text;
     ctx.textAlign = "center";
     for (let g = 0; g <= 3; g++) {
       const i = Math.round(((n - 1) * g) / 3);
@@ -1118,7 +1122,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
     };
     btResult.curves.forEach((c, q) => drawCurve(c, BT_QUINT_COLORS[q], q === 0 || q === BT_Q - 1 ? 2 : 1.25));
     drawCurve(btResult.spreadCurve, "#06b6d4", 2, [6, 3]);
-  }, [btResult, showBacktest, resizeTick]);
+  }, [btResult, showBacktest, resizeTick, theme]);
 
   // Mahalanobis outliers (scale-invariant, uses X/Y covariance).
   const mahalResult = useMemo(() => {
@@ -1226,8 +1230,12 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
     ctx.fillStyle = "rgba(0,0,0,0)";
     ctx.fillRect(0, 0, w, h);
 
+    // Chart chrome per theme (dark values = the original literals).
+    const ct = chartTheme(theme);
+    const dark = ct.theme === "dark";
+
     // Grid
-    ctx.strokeStyle = "rgba(255,255,255,0.06)";
+    ctx.strokeStyle = ct.ink(0.06);
     ctx.lineWidth = 0.5;
     const gridX = 6;
     const gridY = 6;
@@ -1240,7 +1248,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
       ctx.moveTo(px, margins.top);
       ctx.lineTo(px, margins.top + plotH);
       ctx.stroke();
-      ctx.fillStyle = "#7a8a9e";
+      ctx.fillStyle = ct.text;
       ctx.font = "10px 'JetBrains Mono', monospace";
       ctx.textAlign = "center";
       const label = logX ? Math.pow(10, val).toFixed(1) : val.toFixed(1);
@@ -1253,7 +1261,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
       ctx.moveTo(margins.left, py);
       ctx.lineTo(margins.left + plotW, py);
       ctx.stroke();
-      ctx.fillStyle = "#7a8a9e";
+      ctx.fillStyle = ct.text;
       ctx.font = "10px 'JetBrains Mono', monospace";
       ctx.textAlign = "right";
       const label = logY ? Math.pow(10, val).toFixed(2) : val.toFixed(2);
@@ -1261,7 +1269,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
     }
 
     // Axis labels
-    ctx.fillStyle = "#94a3b8";
+    ctx.fillStyle = dark ? "#94a3b8" : "#475569";
     ctx.font = "11px 'JetBrains Mono', monospace";
     ctx.textAlign = "center";
     ctx.fillText(metricX + (logX ? " (log)" : ""), margins.left + plotW / 2, h - 8);
@@ -1273,7 +1281,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
     ctx.restore();
 
     // Border
-    ctx.strokeStyle = "rgba(255,255,255,0.1)";
+    ctx.strokeStyle = ct.ink(0.1);
     ctx.lineWidth = 1;
     ctx.strokeRect(margins.left, margins.top, plotW, plotH);
 
@@ -1339,9 +1347,11 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
     if (showQuadrants) {
       ctx.setLineDash([6, 4]);
       ctx.lineWidth = 1;
+      // amber-400 on dark; amber-600 on light (400 vanishes on white)
+      const quadLine = dark ? "rgba(251, 191, 36, 0.5)" : "rgba(217, 119, 6, 0.6)";
       if (refX !== null) {
         const rx = tx(refX);
-        ctx.strokeStyle = "rgba(251, 191, 36, 0.5)";
+        ctx.strokeStyle = quadLine;
         ctx.beginPath();
         ctx.moveTo(rx, margins.top);
         ctx.lineTo(rx, margins.top + plotH);
@@ -1349,7 +1359,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
       }
       if (refY !== null) {
         const ry = ty(refY);
-        ctx.strokeStyle = "rgba(251, 191, 36, 0.5)";
+        ctx.strokeStyle = quadLine;
         ctx.beginPath();
         ctx.moveTo(margins.left, ry);
         ctx.lineTo(margins.left + plotW, ry);
@@ -1358,7 +1368,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
       if (refX !== null && refY !== null) {
         ctx.setLineDash([]);
         ctx.font = "bold 10px 'JetBrains Mono', monospace";
-        ctx.fillStyle = "rgba(251, 191, 36, 0.35)";
+        ctx.fillStyle = dark ? "rgba(251, 191, 36, 0.35)" : "rgba(180, 83, 9, 0.5)";
         const rx = tx(refX);
         const ry = ty(refY);
         ctx.textAlign = "center";
@@ -1537,14 +1547,15 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
       }
 
       if (isHovered) {
-        ctx.strokeStyle = "#fff";
+        ctx.strokeStyle = dark ? "#fff" : ct.textStrong;
         ctx.lineWidth = 2;
         ctx.stroke();
       }
 
       if (isHovered || (isOutlier && showOutliers) || !isOutlier) {
+        // Ticker labels sit on the plot background: white on dark, slate-900 on light.
         ctx.fillStyle =
-          isHovered || isOutlier ? "#fff" : "rgba(255,255,255,0.7)";
+          isHovered || isOutlier ? (dark ? "#fff" : ct.textStrong) : dark ? "rgba(255,255,255,0.7)" : ct.ink(0.5);
         ctx.font =
           isHovered || isOutlier
             ? "bold 11px 'JetBrains Mono', monospace"
@@ -1621,9 +1632,14 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
         const labelW = ctx.measureText(label).width;
         const labelX = Math.max(margins.left + 4, Math.min(px - labelW / 2, w - margins.right - labelW - 4));
         const labelY = py - (bubbleSizeRange ? 26 : 22);
-        ctx.fillStyle = "rgba(0,0,0,0.85)";
+        ctx.fillStyle = dark ? "rgba(0,0,0,0.85)" : ct.tooltipBg;
         ctx.fillRect(labelX - 4, labelY - 12, labelW + 8, 16);
-        ctx.fillStyle = "#fff";
+        if (!dark) {
+          ctx.strokeStyle = ct.tooltipBorder;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(labelX - 3.5, labelY - 11.5, labelW + 7, 15);
+        }
+        ctx.fillStyle = dark ? "#fff" : ct.tooltipText;
         ctx.textAlign = "left";
         ctx.fillText(label, labelX, labelY);
       }
@@ -1693,7 +1709,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
     showQuadrants, refX, refY, activeRange, getScaleHelpers, margins, dragState, viewRange,
     logX, logY, colorMode, colorMetric, colorMetricRange,
     kmeansResult, knnResult, mahalResult, hullsResult, loessResult, confBandResult,
-    showKde, showMarginals, axisStd, activeFwdReturns, fwdColorScale, resizeTick,
+    showKde, showMarginals, axisStd, activeFwdReturns, fwdColorScale, resizeTick, theme,
   ]);
 
   // ---- Mouse handlers ----
@@ -2463,7 +2479,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
           </div>
         )}
         {!isLoading && (
-          <div className="absolute bottom-1 right-2 z-10 text-[9px] text-muted-foreground/60 font-mono pointer-events-none select-none">
+          <div className="absolute bottom-1 right-2 z-10 text-[9px] text-muted-foreground dark:text-muted-foreground/60 font-mono pointer-events-none select-none">
             {dragMode === "pan" ? "drag: pan" : "drag: zoom-select · shift+drag: pan"} · scroll: zoom · dbl-click: reset
           </div>
         )}

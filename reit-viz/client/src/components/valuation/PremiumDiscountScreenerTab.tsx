@@ -63,8 +63,8 @@ function VerdictBadge({ verdict }: { verdict: string }) {
     : verdict === "Expensive"
     ? "bg-rose-500/15 text-rose-300 border-rose-500/40"
     : verdict === "Neutral"
-    ? "bg-amber-500/10 text-amber-300/90 border-amber-500/30"
-    : "bg-white/5 text-muted-foreground border-white/10";
+    ? "bg-amber-500/10 text-amber-300 dark:text-amber-300/90 border-amber-500/30"
+    : "bg-ink/5 text-muted-foreground border-ink/10";
   return (
     <span className={`inline-block px-1.5 py-0.5 rounded border text-[10px] font-semibold ${cls}`}>
       {verdict}
@@ -251,7 +251,7 @@ export function PremiumDiscountScreenerTab({ scope }: { scope: ScreenerScope }) 
       <th
         key={k}
         data-col={k}
-        className={`px-2 py-1.5 cursor-pointer select-none hover:bg-white/5 align-bottom ${align === "right" ? "text-right" : "text-left"}`}
+        className={`px-2 py-1.5 cursor-pointer select-none hover:bg-ink/5 align-bottom ${align === "right" ? "text-right" : "text-left"}`}
         onClick={() => handleSort(k)}
       >
         <span className={`inline-flex items-center gap-1 ${align === "right" ? "flex-row-reverse" : ""}`}>
@@ -391,7 +391,7 @@ export function PremiumDiscountScreenerTab({ scope }: { scope: ScreenerScope }) 
             </span>
           )}
           {running && progress.total > 0 && (
-            <div className="flex-1 h-1 bg-white/5 rounded overflow-hidden max-w-xs">
+            <div className="flex-1 h-1 bg-ink/5 rounded overflow-hidden max-w-xs">
               <div className="h-full bg-amber-400/70" style={{ width: `${(progress.done / progress.total) * 100}%` }} />
             </div>
           )}
@@ -414,8 +414,8 @@ export function PremiumDiscountScreenerTab({ scope }: { scope: ScreenerScope }) 
                     ? v === "Attractive" ? "bg-emerald-500/20 text-emerald-200 border-emerald-500/50"
                     : v === "Expensive" ? "bg-rose-500/20 text-rose-200 border-rose-500/50"
                     : v === "Neutral" ? "bg-amber-500/20 text-amber-200 border-amber-500/50"
-                    : "bg-white/10 text-foreground border-white/30"
-                    : "bg-transparent text-muted-foreground border-white/10 hover:bg-white/5"
+                    : "bg-ink/10 text-foreground border-ink/30"
+                    : "bg-transparent text-muted-foreground border-ink/10 hover:bg-ink/5"
                 }`}
               >
                 {v === "all" ? "All" : v}
@@ -488,13 +488,13 @@ export function PremiumDiscountScreenerTab({ scope }: { scope: ScreenerScope }) 
             </thead>
             <tbody>
               {filteredResults.map(row => (
-                <tr key={row.ticker} className="border-b border-border/30 hover:bg-white/5" data-testid={`pd-row-${row.ticker}`} data-verdict={row.verdict}>
+                <tr key={row.ticker} className="border-b border-border/30 hover:bg-ink/5" data-testid={`pd-row-${row.ticker}`} data-verdict={row.verdict}>
                   <td className="px-2 py-1 font-semibold text-foreground whitespace-nowrap">
                     {row.ticker}
                     <OpenInChartsButton ticker={row.ticker} source="Valuation Screener · Premium ÷ Discount" testId={`pd-open-charts-${row.ticker}`} className="ml-1.5" />
                   </td>
                   <td className="px-2 py-1 text-foreground/70 truncate max-w-[180px]">{row.name}</td>
-                  <td className="px-2 py-1 text-foreground/60 truncate max-w-[160px]">{row.peerClass}</td>
+                  <td className="px-2 py-1 text-foreground dark:text-foreground/60 truncate max-w-[160px]">{row.peerClass}</td>
                   <td className="px-2 py-1"><VerdictBadge verdict={row.verdict} /></td>
                   <td className={`px-2 py-1 text-right font-semibold ${row.score > 0 ? "text-emerald-300" : row.score < 0 ? "text-rose-300" : "text-foreground/70"}`}>
                     {row.score > 0 ? `+${row.score}` : row.score}
@@ -502,7 +502,7 @@ export function PremiumDiscountScreenerTab({ scope }: { scope: ScreenerScope }) 
                   <td className="px-2 py-1 text-right">
                     {Number.isFinite(row.lastP) ? `${row.lastP > 0 ? "+" : ""}${row.lastP.toFixed(1)}%` : "—"}
                   </td>
-                  <td className={`px-2 py-1 text-right ${row.premGap < 0 ? "text-emerald-300/80" : row.premGap > 0 ? "text-rose-300/80" : ""}`}>
+                  <td className={`px-2 py-1 text-right ${row.premGap < 0 ? "text-emerald-300 dark:text-emerald-300/80" : row.premGap > 0 ? "text-rose-300 dark:text-rose-300/80" : ""}`}>
                     {Number.isFinite(row.premGap) ? `${row.premGap > 0 ? "+" : ""}${row.premGap.toFixed(1)}` : "—"}
                   </td>
                   <td className={`px-2 py-1 text-right ${row.premPctile != null && row.premPctile <= 25 ? "text-emerald-300" : row.premPctile != null && row.premPctile >= 75 ? "text-rose-300" : ""}`}>
@@ -511,14 +511,14 @@ export function PremiumDiscountScreenerTab({ scope }: { scope: ScreenerScope }) 
                   <td className="px-2 py-1 text-right">
                     {fmtDeltaG(row.lastG, growthMetricSel)}
                   </td>
-                  <td className={`px-2 py-1 text-right ${row.growthGap > 0 ? "text-emerald-300/80" : row.growthGap < 0 ? "text-rose-300/80" : ""}`}>
+                  <td className={`px-2 py-1 text-right ${row.growthGap > 0 ? "text-emerald-300 dark:text-emerald-300/80" : row.growthGap < 0 ? "text-rose-300 dark:text-rose-300/80" : ""}`}>
                     {fmtDeltaG(row.growthGap, growthMetricSel)}
                   </td>
                   <td className={`px-2 py-1 text-right ${row.growthPctile != null && row.growthPctile >= 75 ? "text-emerald-300" : row.growthPctile != null && row.growthPctile <= 25 ? "text-rose-300" : ""}`}>
                     {row.growthPctile != null ? `${row.growthPctile.toFixed(0)}%` : "—"}
                   </td>
-                  <td className="px-2 py-1 text-right text-foreground/60">{row.n || "—"}</td>
-                  <td className="px-2 py-1 text-foreground/55 text-[10px] italic truncate max-w-[260px]" title={row.rationale}>
+                  <td className="px-2 py-1 text-right text-foreground dark:text-foreground/60">{row.n || "—"}</td>
+                  <td className="px-2 py-1 text-foreground dark:text-foreground/55 text-[10px] italic truncate max-w-[260px]" title={row.rationale}>
                     {row.rationale}
                   </td>
                   <td className="px-2 py-1 text-right">

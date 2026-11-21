@@ -72,7 +72,7 @@ export function CourseBadge({ course, bull, testId, compact = false, ctx = "seas
 
 /** Rest-of-window average for the comparable occurrences (green when it goes the expected way). */
 export function CourseRest({ course, bull, testId, ctx = "seasonal", unit = "%" }: { course?: SeasonalCourse | null; bull: boolean; testId?: string; ctx?: CourseCtx; unit?: ChangeU }) {
-  if (!course || course.restMean == null) return <span className="text-muted-foreground/50">—</span>;
+  if (!course || course.restMean == null) return <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>;
   const good = bull ? course.restMean > 0 : course.restMean < 0;
   return <span className={`font-mono tabular-nums ${good ? "text-emerald-400" : "text-rose-400"}`} title={courseTitle(course, bull, ctx, unit)} data-testid={testId}>{fmtU(course.restMean, unit, 1)}</span>;
 }

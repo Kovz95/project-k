@@ -368,32 +368,49 @@ export function computeCompositeScore(
 
 // ── Shared UI helpers ──
 
-/** Color for composite score badges (dark-bg friendly) */
+// lib/theme.currentTheme(), inlined: this module is imported by sweep workers, and
+// lib/theme pulls React in. No document (a worker) = dark.
+function currentTheme(): "dark" | "light" {
+  try {
+    return document.documentElement.classList.contains("dark") ? "dark" : "light";
+  } catch {
+    return "dark";
+  }
+}
+
+/** Color for composite score badges. Dark: low-lightness fills for light text.
+ *  Light theme (read at call time — a caller shows the switch on its next render): the same
+ *  hues mirrored to pale fills (lightness ~85–95%) for scoreTextColor's dark text. */
 export function scoreColor(score: number): string {
   const t = Math.max(0, Math.min(1, score / 100));
-  if (t < 0.3) return `hsl(0, 70%, ${12 + t * 30}%)`;
+  // Mirror each dark lightness's distance from the dark page (~7%) onto the light page (~98%).
+  const L = currentTheme() === "dark" ? (l: number) => l : (l: number) => 98 - (l - 7) * 0.55;
+  if (t < 0.3) return `hsl(0, 70%, ${L(12 + t * 30)}%)`;
   if (t < 0.5) {
     const p = (t - 0.3) / 0.2;
-    return `hsl(${p * 35}, 65%, ${20 + p * 5}%)`;
+    return `hsl(${p * 35}, 65%, ${L(20 + p * 5)}%)`;
   }
   if (t < 0.7) {
     const p = (t - 0.5) / 0.2;
-    return `hsl(${35 + p * 40}, 55%, ${25 + p * 3}%)`;
+    return `hsl(${35 + p * 40}, 55%, ${L(25 + p * 3)}%)`;
   }
   const p = (t - 0.7) / 0.3;
-  return `hsl(${75 + p * 50}, ${50 + p * 20}%, ${22 + p * 8}%)`;
+  return `hsl(${75 + p * 50}, ${50 + p * 20}%, ${L(22 + p * 8)}%)`;
 }
 
+/** Text on scoreColor (also used on its own / on scoreBackgroundColor tints). Light
+ *  theme: the same hues dark (red/orange/yellow/green-800) so they read on pale fills. */
 export function scoreTextColor(score: number): string {
   const t = Math.max(0, Math.min(1, score / 100));
-  if (t < 0.3) return "#ff8a8a";
-  if (t < 0.5) return "#ffc170";
-  if (t < 0.7) return "#e8d44d";
-  return "#7ddf7d";
+  const dark = currentTheme() === "dark";
+  if (t < 0.3) return dark ? "#ff8a8a" : "#991b1b";
+  if (t < 0.5) return dark ? "#ffc170" : "#9a3412";
+  if (t < 0.7) return dark ? "#e8d44d" : "#854d0e";
+  return dark ? "#7ddf7d" : "#166534";
 }
 
 export function hitRateColor(rate: number): string {
-  if (rate === 0) return "text-muted-foreground/40";
+  if (rate === 0) return "text-muted-foreground dark:text-muted-foreground/40";
   if (rate >= 0.75) return "text-emerald-400 font-bold";
   if (rate >= 0.6) return "text-green-400";
   if (rate >= 0.5) return "text-yellow-300";

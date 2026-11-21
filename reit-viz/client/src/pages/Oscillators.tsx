@@ -2348,7 +2348,7 @@ export default function Oscillators() {
                         return (
                           <tr
                             key={e.ticker}
-                            className={`${isExpanded ? "bg-primary/10" : "hover:bg-white/5"} cursor-pointer`}
+                            className={`${isExpanded ? "bg-primary/10" : "hover:bg-ink/5"} cursor-pointer`}
                             onClick={() => setExpandedTicker(isExpanded ? null : e.ticker)}
                           >
                             <td className="px-2 py-1 font-bold text-foreground sticky left-0 bg-card z-10 border-r border-border whitespace-nowrap">

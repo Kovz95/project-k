@@ -25,6 +25,7 @@ import {
   ResponsiveContainer, ComposedChart, Area, Line, XAxis, YAxis, Tooltip, ReferenceLine, BarChart, Bar,
 } from "recharts";
 import { CartesianGrid } from "recharts";
+import { useChartTheme, guardLine } from "@/lib/chartTheme";
 import { type TickerMeta } from "@/lib/fetchWorkbookTickers";
 import { loadBasisAligned, attributionChartMetrics, BASIS_FAMILIES, BASIS_PERIODS, type AlignedData, type BasisMode, type BasisPeriod } from "@/lib/attribution";
 import { ATTR_STATES, ATTR_STATE_LABELS, type AttrState } from "@/lib/attributionBacktest";
@@ -950,6 +951,8 @@ function StudyPanel(props: StudyPanelProps) {
   } = props;
   const [showAllEvents, setShowAllEvents] = useState(false);
   const [showBand, setShowBand] = useState(false);
+  const ct = useChartTheme();
+  const line = (c: string) => guardLine(c, ct.theme);
 
   const setClause = (i: number, patch: Partial<AttrClause>) => {
     setCond({ ...cond, clauses: cond.clauses.map((c, k) => (k === i ? { ...c, ...patch } : c)) });
@@ -1174,9 +1177,9 @@ function StudyPanel(props: StudyPanelProps) {
                         <ReferenceLine y={0} stroke="hsl(var(--muted-foreground))" strokeDasharray="3 3" />
                         {study.horizons.map((h) => <ReferenceLine key={h} x={h} stroke="hsl(var(--border))" />)}
                         {showBand && <Area dataKey="band" stroke="none" fill="#38bdf8" fillOpacity={0.12} isAnimationActive={false} />}
-                        <Line dataKey="mean" stroke="#38bdf8" strokeWidth={2} dot={false} isAnimationActive={false} />
-                        <Line dataKey="median" stroke="#38bdf8" strokeWidth={1} strokeDasharray="4 3" dot={false} isAnimationActive={false} />
-                        <Line dataKey="base" stroke="#a1a1aa" strokeWidth={1.5} strokeDasharray="1 3" dot={false} isAnimationActive={false} />
+                        <Line dataKey="mean" stroke={line("#38bdf8")} strokeWidth={2} dot={false} isAnimationActive={false} />
+                        <Line dataKey="median" stroke={line("#38bdf8")} strokeWidth={1} strokeDasharray="4 3" dot={false} isAnimationActive={false} />
+                        <Line dataKey="base" stroke={line("#a1a1aa")} strokeWidth={1.5} strokeDasharray="1 3" dot={false} isAnimationActive={false} />
                       </ComposedChart>
                     </ResponsiveContainer>
                   </div>
@@ -1194,7 +1197,7 @@ function StudyPanel(props: StudyPanelProps) {
                             return it ? `${it.lo.toFixed(1)}% to ${it.hi.toFixed(1)}%` : "";
                           }} />
                         <ReferenceLine x={0} stroke="hsl(var(--muted-foreground))" />
-                        {s && <ReferenceLine x={s.median} stroke="#38bdf8" strokeDasharray="4 3" />}
+                        {s && <ReferenceLine x={s.median} stroke={line("#38bdf8")} strokeDasharray="4 3" />}
                         <Bar dataKey="count" fill="#38bdf8" fillOpacity={0.7} isAnimationActive={false} />
                       </BarChart>
                     </ResponsiveContainer>

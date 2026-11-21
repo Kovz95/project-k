@@ -55,6 +55,7 @@ import {
   Line,
 } from "recharts";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
+import { useChartTheme, themed, guardLine } from "@/lib/chartTheme";
 // Grid-search kernel + types now live in lib/dualMaSweep.ts, shared with
 // workers/dualMaSweep.worker.ts.
 import {
@@ -232,6 +233,8 @@ function drawdownColor(v: number | null | undefined): string {
 // ── Main component ──
 
 export default function DualMAOptimizer() {
+  const ct = useChartTheme();
+  const ctDark = ct.theme === "dark";
   const [tickers, setTickers] = useState<TickerMeta[]>([]);
   const [selectedTicker, setSelectedTicker] = useState("");
   const [pairTickerA, setPairTickerA] = useState("");
@@ -1123,7 +1126,7 @@ export default function DualMAOptimizer() {
                         return (
                           <React.Fragment key={r.ticker}>
                             <tr
-                              className={`${expanded ? "bg-primary/10" : "hover:bg-white/5"} cursor-pointer border-b border-border/30`}
+                              className={`${expanded ? "bg-primary/10" : "hover:bg-ink/5"} cursor-pointer border-b border-border/30`}
                               onClick={() => setExpandedTicker(expanded ? null : r.ticker)}
                             >
                               <td className="px-2 py-1 font-bold text-foreground sticky left-0 bg-card z-10 border-r border-border whitespace-nowrap">
@@ -1198,7 +1201,7 @@ export default function DualMAOptimizer() {
                                           <tr><td colSpan={9} className="px-1 py-2 text-center text-muted-foreground">No rows match the column filters.</td></tr>
                                         )}
                                         {topShown.map((res) => (
-                                          <tr key={res.idx} className="hover:bg-white/5 border-b border-border/10">
+                                          <tr key={res.idx} className="hover:bg-ink/5 border-b border-border/10">
                                             <td className="px-1 py-0.5 text-muted-foreground">{res.idx + 1}</td>
                                             <td className="px-1 py-0.5 text-foreground max-w-[220px] truncate">{paramsLabel(res.params)}</td>
                                             <td className="text-center px-1 py-0.5">{res.stats.nTrades}</td>
@@ -1443,15 +1446,15 @@ export default function DualMAOptimizer() {
                     <div className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider mb-2">Equity Curve</div>
                     <ResponsiveContainer width="100%" height={200}>
                       <LineChart data={equityChartData} margin={{ top: 4, right: 12, left: 0, bottom: 4 }}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
-                        <XAxis dataKey="bar" tick={{ fontSize: 9, fill: "#888" }} tickLine={false} axisLine={false} />
-                        <YAxis tick={{ fontSize: 9, fill: "#888" }} tickLine={false} axisLine={false} tickFormatter={(v: any) => v.toFixed(2)} width={44} />
+                        <CartesianGrid strokeDasharray="3 3" stroke={themed("rgba(255,255,255,0.06)", ct.theme)} />
+                        <XAxis dataKey="bar" tick={{ fontSize: 9, fill: ctDark ? "#888" : ct.text }} tickLine={false} axisLine={false} />
+                        <YAxis tick={{ fontSize: 9, fill: ctDark ? "#888" : ct.text }} tickLine={false} axisLine={false} tickFormatter={(v: any) => v.toFixed(2)} width={44} />
                         <Tooltip
-                          contentStyle={{ background: "#1a1a2e", border: "1px solid #333", borderRadius: 4, fontSize: 10 }}
+                          contentStyle={{ background: ctDark ? "#1a1a2e" : ct.tooltipBg, border: `1px solid ${ctDark ? "#333" : ct.tooltipBorder}`, borderRadius: 4, fontSize: 10 }}
                           formatter={(v: any) => [v.toFixed(4), "Equity"]}
                           labelFormatter={(v: any) => `Bar ${v}`}
                         />
-                        <Line type="monotone" dataKey="equity" stroke="#3b82f6" strokeWidth={1.5} dot={false} isAnimationActive={false} />
+                        <Line type="monotone" dataKey="equity" stroke={guardLine("#3b82f6", ct.theme)} strokeWidth={1.5} dot={false} isAnimationActive={false} />
                       </LineChart>
                     </ResponsiveContainer>
                   </div>
@@ -1614,7 +1617,7 @@ export default function DualMAOptimizer() {
                           <tr><td colSpan={9} className="px-2 py-3 text-center text-muted-foreground">No rows match the column filters.</td></tr>
                         )}
                         {firingRows.map((r) => (
-                          <tr key={r.ticker} className="border-b border-border/10 hover:bg-white/5" data-testid={`dualma-screen-row-${r.ticker}`}>
+                          <tr key={r.ticker} className="border-b border-border/10 hover:bg-ink/5" data-testid={`dualma-screen-row-${r.ticker}`}>
                             <td className="px-2 py-1 font-bold text-foreground whitespace-nowrap">
                               {r.ticker}
                               <OpenInChartsButton ticker={chartsSym(r.ticker)} source="DualMA Optimizer" testId={`dualma-screen-open-charts-${r.ticker}`} className="ml-1.5" />

@@ -17,6 +17,7 @@ import {
   AreaSeries,
   LineSeries,
 } from "lightweight-charts";
+import { createThemedChart } from "@/lib/themedChart";
 import { Maximize2, Minimize2, TrendingUp } from "lucide-react";
 import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
 import { renderBandIndicators } from "@/lib/bandIndicators";
@@ -686,7 +687,7 @@ export default function ChartsPdSubplots({
   useEffect(() => {
     if (!showPDRatio || !pdRatioContainerRef.current) return;
     if (!pdRatioChartRef.current) {
-      pdRatioChartRef.current = createChart(pdRatioContainerRef.current, baseChartOptions() as any);
+      pdRatioChartRef.current = createThemedChart(pdRatioContainerRef.current, baseChartOptions() as any);
       pdRatioChartRef.current.applyOptions({
         handleScale: { mouseWheel: true, pinch: false, axisPressedMouseMove: false, axisDoubleClickReset: false },
       });
@@ -735,7 +736,7 @@ export default function ChartsPdSubplots({
   useEffect(() => {
     if (!showCorrChart || !corrContainerRef.current) return;
     if (!corrChartRef.current) {
-      corrChartRef.current = createChart(corrContainerRef.current, baseChartOptions() as any);
+      corrChartRef.current = createThemedChart(corrContainerRef.current, baseChartOptions() as any);
       corrChartRef.current.applyOptions({
         handleScale: { mouseWheel: true, pinch: false, axisPressedMouseMove: false, axisDoubleClickReset: false },
       });
@@ -1184,7 +1185,7 @@ export default function ChartsPdSubplots({
               <span className="text-[9px] ml-1 opacity-60">(prem% ÷ Δg·pp)</span>
             </span>
             {ratioSeries.length === 0 && !computing && (
-              <span className="text-[9px] font-mono text-muted-foreground/50">no data</span>
+              <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/50">no data</span>
             )}
           </div>
           <button
@@ -1208,14 +1209,14 @@ export default function ChartsPdSubplots({
             <span className="text-[10px] font-mono text-muted-foreground">Prem↔Growth Corr</span>
             <span className="flex items-center gap-1">
               <span className="inline-block w-2 h-2 rounded-sm" style={{ background: "rgba(20,184,166,0.95)" }} />
-              <span className="text-[9px] font-mono text-muted-foreground/70">prem↔Δg</span>
+              <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/70">prem↔Δg</span>
             </span>
             <span className="flex items-center gap-1">
               <span className="inline-block w-2 h-2 rounded-sm" style={{ background: "rgba(217,70,239,0.95)" }} />
-              <span className="text-[9px] font-mono text-muted-foreground/70">ratio↔A/B</span>
+              <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/70">ratio↔A/B</span>
             </span>
             {rollCorrSeries.length === 0 && !computing && (
-              <span className="text-[9px] font-mono text-muted-foreground/50">no data</span>
+              <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/50">no data</span>
             )}
           </div>
           <button

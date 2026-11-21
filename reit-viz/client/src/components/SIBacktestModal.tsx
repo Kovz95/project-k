@@ -200,7 +200,7 @@ export default function SIBacktestModal({ ticker, name, onClose, metric = "Short
                   <tr key={st} className={`border-b border-border/30 ${st === result.today?.state ? "bg-primary/10" : ""}`}>
                     <td className="px-2 py-1">
                       <span className="font-semibold">{SI_STATE_LABELS[st].label}</span>
-                      <span className="text-muted-foreground/70 ml-1 hidden sm:inline">{SI_STATE_LABELS[st].thesis}</span>
+                      <span className="text-muted-foreground dark:text-muted-foreground/70 ml-1 hidden sm:inline">{SI_STATE_LABELS[st].thesis}</span>
                     </td>
                     <td className="px-1 py-1 text-right font-mono text-muted-foreground">{result.counts[st]}</td>
                     {params.horizons.map(h => {
@@ -211,12 +211,12 @@ export default function SIBacktestModal({ ticker, name, onClose, metric = "Short
                           <Fragment key={h}>
                             <td className="pl-2 pr-1 py-1 text-right font-mono border-l border-border/40">
                               <span className={s.median >= 0 ? "text-emerald-400" : "text-rose-400"}>{fmtSigned(s.median)}%</span>
-                              {b && <span className="text-muted-foreground/60" title="Median minus the all-dates median, pp"> ({fmtSigned(s.median - b.median, 1)})</span>}
+                              {b && <span className="text-muted-foreground dark:text-muted-foreground/60" title="Median minus the all-dates median, pp"> ({fmtSigned(s.median - b.median, 1)})</span>}
                             </td>
                             <td className="px-1 py-1 text-right font-mono text-muted-foreground">{s.hitRate.toFixed(0)}%</td>
                             <td className="pl-1 pr-2 py-1 text-right font-mono text-muted-foreground">{s.tStat != null ? s.tStat.toFixed(1) : "—"}</td>
                           </Fragment>
-                        ) : <td key={h} colSpan={3} className="px-2 py-1 text-center font-mono text-muted-foreground/50 border-l border-border/40">—</td>
+                        ) : <td key={h} colSpan={3} className="px-2 py-1 text-center font-mono text-muted-foreground dark:text-muted-foreground/50 border-l border-border/40">—</td>
                       );
                     })}
                   </tr>

@@ -1549,7 +1549,7 @@ export default function MomentumOptimizer() {
                           <tr><td colSpan={7} className="px-2 py-2 text-center text-muted-foreground">{firingRows.length === 0 ? "No names match the firing filter." : "No rows match the column filters."}</td></tr>
                         )}
                         {shownScreenRows.map((row) => (
-                          <tr key={row.ticker} data-testid={`screen-row-${row.ticker}`} className={`border-t border-border/40 ${row.barsSince === 0 ? "bg-amber-500/10" : "hover:bg-white/5"}`}>
+                          <tr key={row.ticker} data-testid={`screen-row-${row.ticker}`} className={`border-t border-border/40 ${row.barsSince === 0 ? "bg-amber-500/10" : "hover:bg-ink/5"}`}>
                             <td className="px-2 py-1 font-bold text-foreground whitespace-nowrap">{row.ticker}<OpenInChartsButton ticker={/BASKET:/i.test(row.ticker) ? null : row.ticker} source="Momentum Optimizer" testId={`mom-screen-open-charts-${row.ticker}`} className="ml-1.5" /></td>
                             <td className="px-2 py-1 text-muted-foreground">{row.lastDate ?? "—"}</td>
                             <td className={`px-2 py-1 text-right ${row.barsSince === 0 ? "text-amber-300 font-bold" : ""}`}>{row.barsSince ?? "—"}</td>
@@ -1931,7 +1931,7 @@ export default function MomentumOptimizer() {
                         return (
                           <tr
                             key={r.ticker}
-                            className={`${isExpanded ? "bg-primary/10" : "hover:bg-white/5"} cursor-pointer`}
+                            className={`${isExpanded ? "bg-primary/10" : "hover:bg-ink/5"} cursor-pointer`}
                             onClick={() => setExpandedTicker(isExpanded ? null : r.ticker)}
                           >
                             <td className="px-2 py-1 font-bold text-foreground sticky left-0 bg-card z-10 border-r border-border whitespace-nowrap">{r.ticker}<OpenInChartsButton ticker={/BASKET:/i.test(r.ticker) ? null : r.ticker} source="Momentum Optimizer" testId={`mom-open-charts-${r.ticker}`} className="ml-1.5" /></td>

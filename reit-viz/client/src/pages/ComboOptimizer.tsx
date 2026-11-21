@@ -1123,7 +1123,7 @@ export default function ComboOptimizer() {
   const liftColor = (lift: number) =>
     lift >= 0.10 ? "text-emerald-400 font-bold" :
     lift >= 0.05 ? "text-emerald-400" :
-    lift >= 0.02 ? "text-emerald-500/80" :
+    lift >= 0.02 ? "text-emerald-700 dark:text-emerald-500/80" :
     lift > 0     ? "text-foreground" :
     lift > -0.02 ? "text-muted-foreground" :
                    "text-red-400";
@@ -1574,7 +1574,7 @@ export default function ComboOptimizer() {
                               <td className="px-2 py-1 font-bold text-foreground sticky left-0 bg-card z-10 border-r border-border">
                                 {isFirst ? (
                                   <span className="flex items-center gap-1 whitespace-nowrap">
-                                    <span className="text-muted-foreground/60">{expanded ? "▼" : "▶"}</span>
+                                    <span className="text-muted-foreground dark:text-muted-foreground/60">{expanded ? "▼" : "▶"}</span>
                                     {tickerResult.ticker}
                                     <OpenInChartsButton ticker={/BASKET:/i.test(tickerResult.ticker) ? null : tickerResult.ticker} source="Combo Optimizer" testId={`combo-open-charts-${tickerResult.ticker}`} className="ml-1.5" />
                                   </span>
@@ -1583,7 +1583,7 @@ export default function ComboOptimizer() {
                               <td className="text-left px-2 py-1 text-foreground">{combo.triggerLabel}</td>
                               <td className="text-left px-2 py-1 text-muted-foreground">
                                 {combo.filterLabels.length === 0
-                                  ? <span className="italic text-muted-foreground/60">(trigger alone)</span>
+                                  ? <span className="italic text-muted-foreground dark:text-muted-foreground/60">(trigger alone)</span>
                                   : combo.filterLabels.join(" & ")}
                               </td>
                               <td className="text-center px-2 py-1">
@@ -1652,7 +1652,7 @@ export default function ComboOptimizer() {
                   </table>
                 </div>
 
-                <div className="text-[10px] font-mono text-muted-foreground/70 italic">
+                <div className="text-[10px] font-mono text-muted-foreground dark:text-muted-foreground/70 italic">
                   Click a row to expand all top {topN} combos for that ticker. Lift = combo hit rate − trigger-alone hit rate.
                 </div>
               </>
@@ -1916,7 +1916,7 @@ export default function ComboOptimizer() {
                           <tr><td colSpan={7} className="px-2 py-2 text-center text-muted-foreground">{baseFiringRows.length > 0 ? "No rows match the column filters." : "No names match the firing filter."}</td></tr>
                         )}
                         {firingRows.map((row) => (
-                          <tr key={row.ticker} data-testid={`screen-row-${row.ticker}`} className={`border-t border-border/40 ${row.barsSince === 0 ? "bg-amber-500/10" : "hover:bg-white/5"}`}>
+                          <tr key={row.ticker} data-testid={`screen-row-${row.ticker}`} className={`border-t border-border/40 ${row.barsSince === 0 ? "bg-amber-500/10" : "hover:bg-ink/5"}`}>
                             <td className="px-2 py-1 font-bold text-foreground whitespace-nowrap">{row.ticker}<OpenInChartsButton ticker={/BASKET:/i.test(row.ticker) ? null : row.ticker} source="Combo Optimizer" testId={`combo-screen-open-charts-${row.ticker}`} className="ml-1.5" /></td>
                             <td className="px-2 py-1 text-muted-foreground">{row.lastDate ?? "—"}</td>
                             <td className={`px-2 py-1 text-right ${row.barsSince === 0 ? "text-amber-300 font-bold" : ""}`}>{row.barsSince ?? "—"}</td>

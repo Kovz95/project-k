@@ -71,7 +71,7 @@ export default function DefaultEpsPanel() {
         title="Configure which earnings and growth metrics the EPS (Default) / EPS Growth (Default) pseudo-metrics resolve to per company"
         data-testid="default-eps-toggle"
       >
-        <Calculator className="w-3 h-3 text-sky-500/80" />
+        <Calculator className="w-3 h-3 text-sky-700 dark:text-sky-500/80" />
         <span className="font-medium">Default metrics</span>
         {totalRules > 0 && (
           <span className="px-1.5 py-px rounded-full bg-sky-500/15 text-sky-600 dark:text-sky-400 font-mono text-[10px]">

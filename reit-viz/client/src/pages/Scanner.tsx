@@ -224,7 +224,7 @@ function SignalAnalysisPanel({ result, activeSignal, setActiveSignal, mo = null 
             <MiniStat label={`${result.ticker} target`} value={`$${best.expectedPrice20d.toFixed(2)}`} valueClass={best.expectedMove20dPct < 0 ? "text-rose-400" : "text-emerald-400"} />
             <MiniStat label="Current price" value={`$${result.currentPrice.toFixed(2)}`} />
           </div>
-          <div className="text-[10px] text-muted-foreground/80 pt-1 border-t border-amber-500/10">
+          <div className="text-[10px] text-muted-foreground dark:text-muted-foreground/80 pt-1 border-t border-amber-500/10">
             {best.direction === "short" ? `Setup: SHORT ${result.ticker} — price expected to fall toward $${best.expectedPrice20d.toFixed(2)}`
               : best.direction === "long" ? `Setup: LONG ${result.ticker} — price expected to rise toward $${best.expectedPrice20d.toFixed(2)}`
               : "No clear bias — bucket is statistically flat."}
@@ -268,17 +268,17 @@ function SignalAnalysisPanel({ result, activeSignal, setActiveSignal, mo = null 
               return (
                 <tr key={b.label} className={`border-t border-border/20 ${isActive ? "bg-amber-500/10" : ""}`} data-testid={`single-signal-bucket-${activeSignal}-${i}`}>
                   <td className="px-2 py-1 text-foreground/90">{isActive && <span className="text-amber-400 mr-1">▶</span>}{b.label}</td>
-                  <td className={`px-2 py-1 text-right ${b.n < 20 ? "text-muted-foreground/50" : "text-foreground/80"}`}>{b.n}</td>
+                  <td className={`px-2 py-1 text-right ${b.n < 20 ? "text-muted-foreground dark:text-muted-foreground/50" : "text-foreground/80"}`}>{b.n}</td>
                   {HORIZON_LABELS.map(h => <AvgHitCells key={h.key} avg={(b as any)[`avg_${h.key}`]} hit={(b as any)[`hit_${h.key}`]} />)}
                   <td className="px-2 py-1 text-right text-foreground/70">{fmtLevel(b.priceLevelLow)} – {fmtLevel(b.priceLevelHigh)}</td>
-                  <td className={`px-2 py-1 text-right ${b.quality >= 1.5 ? "text-emerald-400 font-semibold" : b.quality >= 0.5 ? "text-emerald-400/70" : b.quality <= -0.5 ? "text-rose-400/70" : "text-muted-foreground"}`}>{b.quality.toFixed(2)}</td>
+                  <td className={`px-2 py-1 text-right ${b.quality >= 1.5 ? "text-emerald-400 font-semibold" : b.quality >= 0.5 ? "text-emerald-400 dark:text-emerald-400/70" : b.quality <= -0.5 ? "text-rose-400 dark:text-rose-400/70" : "text-muted-foreground"}`}>{b.quality.toFixed(2)}</td>
                 </tr>
               );
             })}
           </tbody>
         </table>
       </div>
-      <div className="text-[9.5px] text-muted-foreground/70 leading-snug px-1">
+      <div className="text-[9.5px] text-muted-foreground dark:text-muted-foreground/70 leading-snug px-1">
         {mo && <><span className="font-semibold">Signals on {mo.metric} · returns on price.</span>{" "}</>}
         <span className="font-semibold">avg</span> = mean forward % change in {result.ticker}{mo ? "'s price" : ""}.{" "}
         <span className="font-semibold">% reverted</span> = % of observations that moved back {reversionDir(activeSignal).trim()}.{" "}
@@ -346,7 +346,7 @@ function PairSignalAnalyzer({ tickerA, tickerB, onClose, asOf, priceOnlyA = fals
               <PairMiniStat label={`${tickerA} target (${tickerB} flat)`} value={`$${result.bestNow.expectedAPrice20dIfBHolds.toFixed(2)}`} />
               <PairMiniStat label={`${tickerB} target (${tickerA} flat)`} value={`$${result.bestNow.expectedBPrice20dIfAHolds.toFixed(2)}`} />
             </div>
-            <div className="text-[10px] text-muted-foreground/80 pt-1">
+            <div className="text-[10px] text-muted-foreground dark:text-muted-foreground/80 pt-1">
               {(result.bestNow.direction as string) === "short_ratio" ? `Setup: short ${tickerA} / long ${tickerB} (sell the ratio)`
                 : (result.bestNow.direction as string) === "long_ratio" ? `Setup: long ${tickerA} / short ${tickerB} (buy the ratio)`
                 : "No clear bias."}
@@ -518,7 +518,7 @@ function SinglesTable({ rows, baseRows, cf, sort, setSort, onDrill, w, mo = null
                 : t.direction === "short" ? <span className="text-rose-400">SHORT</span>
                 : <span className="text-muted-foreground">—</span>}
             </td>
-            <td className={`px-2 py-1 text-right ${t.quality >= 1.5 ? "text-emerald-400 font-semibold" : t.quality >= 0.5 ? "text-emerald-400/70" : t.quality <= -0.5 ? "text-rose-400/70" : "text-muted-foreground"}`}>{t.quality ? t.quality.toFixed(2) : "—"}</td>
+            <td className={`px-2 py-1 text-right ${t.quality >= 1.5 ? "text-emerald-400 font-semibold" : t.quality >= 0.5 ? "text-emerald-400 dark:text-emerald-400/70" : t.quality <= -0.5 ? "text-rose-400 dark:text-rose-400/70" : "text-muted-foreground"}`}>{t.quality ? t.quality.toFixed(2) : "—"}</td>
             <td className={`px-2 py-1 text-right ${(t.expectedMove20dPct ?? 0) > 0 ? "text-emerald-400" : (t.expectedMove20dPct ?? 0) < 0 ? "text-rose-400" : ""}`}>{t.expectedMove20dPct != null ? `${t.expectedMove20dPct >= 0 ? "+" : ""}${t.expectedMove20dPct.toFixed(2)}%` : "—"}</td>
             <td className="px-2 py-1 text-right font-semibold">{t.expectedPrice20d != null ? `$${t.expectedPrice20d.toFixed(2)}` : "—"}</td>
             <td className={`px-2 py-1 text-right ${(t.tradeHit20d ?? 0) >= 65 ? "text-emerald-400 font-semibold" : t.tradeHit20d != null && t.tradeHit20d <= 35 ? "text-rose-400 font-semibold" : ""}`}>{t.tradeHit20d != null ? `${t.tradeHit20d.toFixed(0)}%` : "—"}</td>
@@ -585,7 +585,7 @@ function PairsTable({ rows, baseRows, cf, sort, setSort, onDrill, asOf, w }: { r
                 : t.direction === "short_ratio" ? <span><span className="text-rose-400">SHORT</span> {t.tickerA} / <span className="text-emerald-400">LONG</span> {t.tickerB}</span>
                 : <span className="text-muted-foreground">—</span>}
             </td>
-            <td className={`px-2 py-1 text-right ${t.quality >= 1.5 ? "text-emerald-400 font-semibold" : t.quality >= 0.5 ? "text-emerald-400/70" : t.quality <= -0.5 ? "text-rose-400/70" : "text-muted-foreground"}`}>{t.quality ? t.quality.toFixed(2) : "—"}</td>
+            <td className={`px-2 py-1 text-right ${t.quality >= 1.5 ? "text-emerald-400 font-semibold" : t.quality >= 0.5 ? "text-emerald-400 dark:text-emerald-400/70" : t.quality <= -0.5 ? "text-rose-400 dark:text-rose-400/70" : "text-muted-foreground"}`}>{t.quality ? t.quality.toFixed(2) : "—"}</td>
             <td className={`px-2 py-1 text-right ${(t.expectedMove20dPct ?? 0) > 0 ? "text-emerald-400" : (t.expectedMove20dPct ?? 0) < 0 ? "text-rose-400" : ""}`}>{t.expectedMove20dPct != null ? `${t.expectedMove20dPct >= 0 ? "+" : ""}${t.expectedMove20dPct.toFixed(2)}%` : "—"}</td>
             <td className="px-2 py-1 text-right">{t.expectedRatio20d != null ? t.expectedRatio20d.toFixed(4) : "—"}</td>
             <td className="px-2 py-1 text-right font-semibold">{t.expectedAIfBFlat != null ? `$${t.expectedAIfBFlat.toFixed(2)}` : "—"}</td>

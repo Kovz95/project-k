@@ -373,7 +373,7 @@ function BasketCard({
                     <OpenInChartsButton
                       ticker={t}
                       source={`Basket · ${basket.name}`}
-                      className="text-sky-300/70 hover:text-sky-100"
+                      className="text-sky-300 dark:text-sky-300/70 hover:text-sky-100"
                       iconClassName="w-2.5 h-2.5"
                       testId={`basket-${basket.id}-open-charts-${t}`}
                     />
@@ -667,7 +667,7 @@ function AutoBasketCard({
               <OpenInChartsButton
                 ticker={t}
                 source={`Basket · ${basket.name}`}
-                className="text-sky-300/70 hover:text-sky-100"
+                className="text-sky-300 dark:text-sky-300/70 hover:text-sky-100"
                 iconClassName="w-2.5 h-2.5"
                 testId={`basket-${basket.id}-open-charts-${t}`}
               />
@@ -801,7 +801,7 @@ export function BasketManager({ tickers }: { tickers: TickerLike[] }) {
           <span className="text-[10px] font-mono text-sky-200">
             {selectedIds.size} selected
             {selectedBaskets.length >= 2 && (
-              <span className="text-sky-300/70">
+              <span className="text-sky-300 dark:text-sky-300/70">
                 {" "}
                 → {mergedTickerCount} unique tickers
               </span>
@@ -892,7 +892,7 @@ export function BasketManager({ tickers }: { tickers: TickerLike[] }) {
                     >
                       {open ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
                       {AUTO_GROUP_LABELS[groupKey] ?? groupKey}
-                      <span className="font-mono text-muted-foreground/70">({groupBaskets.length})</span>
+                      <span className="font-mono text-muted-foreground dark:text-muted-foreground/70">({groupBaskets.length})</span>
                     </button>
                     {open && (
                       <div className="flex flex-col gap-1 pl-4 mt-0.5">

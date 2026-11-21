@@ -4,6 +4,8 @@
 
 import type { ReactNode } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { guardText } from "@/lib/chartTheme";
+import { currentTheme } from "@/lib/theme";
 
 // ── API shapes ──
 export type Num = number | null;
@@ -92,13 +94,28 @@ export function sectorGroupOf(t: string): string {
 }
 
 // ── Heat colours ──
+// Light theme (docs/light-mode-plan.md): pale cells of the same hues, getting
+// stronger with |v|, dark text until the cell is dark enough for white.
+const LIGHT_FG = "hsl(222, 25%, 15%)";
+function lightCell(hue: number, strength: number): { bg: string; fg: string } {
+  const l = Math.round(96 - strength * 46); // 96% (≈0) → 50% (|v| = 1)
+  return { bg: `hsl(${hue}, ${Math.round(35 + strength * 40)}%, ${l}%)`, fg: l < 58 ? "hsl(0, 0%, 100%)" : LIGHT_FG };
+}
 export function matrixCell(v: number): { bg: string; fg: string } {
+  if (currentTheme() === "light") {
+    if (v === 1) return { bg: "hsl(220, 14%, 90%)", fg: LIGHT_FG };
+    return lightCell(v > 0 ? 160 : 0, Math.abs(v));
+  }
   if (v === 1) return { bg: "hsl(220, 12%, 20%)", fg: "hsl(0, 0%, 95%)" };
   const a = Math.abs(v);
   const bg = v > 0 ? `hsl(160, ${Math.round(a * 70)}%, ${Math.round(50 - a * 20)}%)` : `hsl(0, ${Math.round(a * 70)}%, ${Math.round(50 - a * 15)}%)`;
   return { bg, fg: a > 0.5 ? "hsl(0, 0%, 95%)" : "hsl(0, 0%, 85%)" };
 }
 export function sectorCell(v: Num): { bg: string; fg: string } {
+  if (currentTheme() === "light") {
+    if (v == null) return { bg: "hsl(220, 14%, 94%)", fg: "hsl(220, 9%, 40%)" };
+    return lightCell(v > 0 ? 160 : 0, Math.min(Math.abs(v) * 1.5, 1));
+  }
   if (v == null) return { bg: "hsl(220, 12%, 18%)", fg: "hsl(215, 8%, 45%)" };
   const r = Math.min(Math.abs(v) * 1.5, 1);
   const fg = r > 0.3 ? "hsl(0,0%,95%)" : "hsl(0,0%,85%)";
@@ -113,7 +130,7 @@ export function KpiCard({ label, value, detail, color }: { label: string; value:
     <Card className="border border-border/60">
       <CardContent className="pt-4 pb-3 px-4">
         <p className="text-xs text-muted-foreground uppercase tracking-wider mb-1">{label}</p>
-        <p className="text-xl font-semibold tabular-nums" style={color ? { color } : undefined}>{value}</p>
+        <p className="text-xl font-semibold tabular-nums" style={color ? { color: guardText(color) } : undefined}>{value}</p>
         {detail && <p className="text-xs text-muted-foreground mt-0.5">{detail}</p>}
       </CardContent>
     </Card>

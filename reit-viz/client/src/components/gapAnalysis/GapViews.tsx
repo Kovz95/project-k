@@ -17,8 +17,20 @@ import { TableWindow, SpacerRow } from "@/components/TableWindow";
 import { ColHead } from "@/components/ColHead";
 import { GH } from "@/lib/columns/glossary";
 import type { Hint } from "@/lib/hints/types";
+import { useChartTheme, guardLine } from "@/lib/chartTheme";
 
 const UP = "#34d399", DOWN = "#fb7185", ALL = "#60a5fa", GRID = "rgba(148,163,184,0.15)", TICK = { fill: "#94a3b8", fontSize: 10 };
+// Chart chrome per theme: dark keeps the original literals, light takes chartTheme's.
+function useGapChrome() {
+  const t = useChartTheme();
+  const dark = t.theme === "dark";
+  return {
+    grid: dark ? GRID : t.grid,
+    tick: dark ? TICK : { fill: t.text, fontSize: 10 },
+    tip: { background: t.tooltipBg, border: `1px solid ${t.tooltipBorder}`, fontSize: 11 },
+    line: (c: string) => guardLine(c, t.theme),
+  };
+}
 const pctFmt = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? "—" : `${v.toFixed(d)}%`);
 const numFmt = (v: number | null | undefined, d = 1) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
 const signFmt = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
@@ -56,6 +68,7 @@ export interface ViewProps {
 
 export function SummaryView({ events, freq, horizons, hIdx, hourlySession }: ViewProps & { hourlySession: boolean }) {
   const h = horizons[hIdx];
+  const ch = useGapChrome();
   const cols = useMemo(() => ([
     { key: "all", label: "All gaps", s: summarize(events, horizons), evs: events },
     { key: "up", label: "▲ Up", s: summarize(events.filter((e) => e.dir === "up"), horizons), evs: events.filter((e) => e.dir === "up") },
@@ -96,16 +109,16 @@ export function SummaryView({ events, freq, horizons, hIdx, hourlySession }: Vie
         <div className="h-60 border border-border rounded p-1" data-testid="gapan-timeline">
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={tl} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
-              <CartesianGrid stroke={GRID} vertical={false} />
-              <XAxis dataKey="period" tick={TICK} />
-              <YAxis yAxisId="n" tick={TICK} width={36} allowDecimals={false} />
-              <YAxis yAxisId="r" orientation="right" tick={TICK} width={36} domain={[0, 100]} unit="%" />
-              <Tooltip contentStyle={{ background: "#0f172a", border: "1px solid #334155", fontSize: 11 }}
+              <CartesianGrid stroke={ch.grid} vertical={false} />
+              <XAxis dataKey="period" tick={ch.tick} />
+              <YAxis yAxisId="n" tick={ch.tick} width={36} allowDecimals={false} />
+              <YAxis yAxisId="r" orientation="right" tick={ch.tick} width={36} domain={[0, 100]} unit="%" />
+              <Tooltip contentStyle={ch.tip}
                 formatter={(v: any, name: any) => (name === "Fill rate" ? [pctFmt(v), name] : [v, name])} />
               <Legend wrapperStyle={{ fontSize: 10 }} />
               <Bar yAxisId="n" dataKey="up" stackId="g" fill={UP} name="Up gaps" isAnimationActive={false} />
               <Bar yAxisId="n" dataKey="down" stackId="g" fill={DOWN} name="Down gaps" isAnimationActive={false} />
-              <Line yAxisId="r" dataKey="rate" stroke={ALL} dot={false} strokeWidth={2} name="Fill rate" connectNulls isAnimationActive={false} />
+              <Line yAxisId="r" dataKey="rate" stroke={ch.line(ALL)} dot={false} strokeWidth={2} name="Fill rate" connectNulls isAnimationActive={false} />
             </ComposedChart>
           </ResponsiveContainer>
         </div>
@@ -118,6 +131,7 @@ export function SummaryView({ events, freq, horizons, hIdx, hourlySession }: Vie
 
 export function ThresholdsView({ events, freq, horizons, hIdx, unit, edges, splitDir }: ViewProps & { unit: GapSizeUnit; edges: number[]; splitDir: boolean }) {
   const h = horizons[hIdx];
+  const ch = useGapChrome();
   const buckets = useMemo(() => makeBuckets(edges, unit), [edges, unit]);
   const rows = useMemo(() => bucketTable(events, buckets, unit, horizons, splitDir), [events, buckets, unit, horizons, splitDir]);
   const curve = useMemo(() => thresholdCurve(events, unit, h), [events, unit, h]);
@@ -166,13 +180,13 @@ export function ThresholdsView({ events, freq, horizons, hIdx, unit, edges, spli
         <div className="h-56 border border-border rounded p-1" data-testid="gapan-threshold-curve">
           <ResponsiveContainer width="100%" height="100%">
             <LineChart data={curve} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
-              <CartesianGrid stroke={GRID} />
-              <XAxis dataKey="x" type="number" domain={["dataMin", "dataMax"]} tick={TICK} tickFormatter={(v) => `${(+v).toFixed(unit === "pct" ? 1 : 2)}${u}`} />
-              <YAxis tick={TICK} width={36} domain={[0, 100]} unit="%" />
-              <Tooltip contentStyle={{ background: "#0f172a", border: "1px solid #334155", fontSize: 11 }}
+              <CartesianGrid stroke={ch.grid} />
+              <XAxis dataKey="x" type="number" domain={["dataMin", "dataMax"]} tick={ch.tick} tickFormatter={(v) => `${(+v).toFixed(unit === "pct" ? 1 : 2)}${u}`} />
+              <YAxis tick={ch.tick} width={36} domain={[0, 100]} unit="%" />
+              <Tooltip contentStyle={ch.tip}
                 labelFormatter={(v: any) => `gaps ≥ ${(+v).toFixed(2)}${u}`}
                 formatter={(v: any, _n: any, p: any) => [`${pctFmt(v)} (n=${p?.payload?.n ?? 0})`, "Fill rate"]} />
-              <Line dataKey="rate" stroke={ALL} dot={false} strokeWidth={2} isAnimationActive={false} />
+              <Line dataKey="rate" stroke={ch.line(ALL)} dot={false} strokeWidth={2} isAnimationActive={false} />
             </LineChart>
           </ResponsiveContainer>
         </div>
@@ -185,6 +199,7 @@ export function ThresholdsView({ events, freq, horizons, hIdx, unit, edges, spli
 
 export function TimeToFillView({ events, freq, horizons, unit, edges, bySize, hourlySession }: ViewProps & { unit: GapSizeUnit; edges: number[]; bySize: boolean; hourlySession: boolean }) {
   const maxBars = Math.max(horizons[horizons.length - 1] * 2, 10);
+  const ch = useGapChrome();
   const series = useMemo(() => {
     const groups: Array<{ key: string; label: string; color: string; evs: GapEvent[] }> = [];
     if (bySize) {
@@ -230,13 +245,13 @@ export function TimeToFillView({ events, freq, horizons, unit, edges, bySize, ho
       <div className="h-64 border border-border rounded p-1" data-testid="gapan-ttf-chart">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={data} margin={{ top: 8, right: 12, bottom: 0, left: 0 }}>
-            <CartesianGrid stroke={GRID} />
-            <XAxis dataKey="k" tick={TICK} />
-            <YAxis tick={TICK} width={36} domain={[0, 100]} unit="%" />
-            <Tooltip contentStyle={{ background: "#0f172a", border: "1px solid #334155", fontSize: 11 }}
+            <CartesianGrid stroke={ch.grid} />
+            <XAxis dataKey="k" tick={ch.tick} />
+            <YAxis tick={ch.tick} width={36} domain={[0, 100]} unit="%" />
+            <Tooltip contentStyle={ch.tip}
               labelFormatter={(v: any) => `${v} ${BAR_UNIT[freq]} after the gap`} formatter={(v: any, name: any) => [pctFmt(v), name]} />
             <Legend wrapperStyle={{ fontSize: 10 }} />
-            {series.map((s) => <Line key={s.key} dataKey={s.key} name={s.label} stroke={s.color} dot={false} strokeWidth={2} type="stepAfter" isAnimationActive={false} />)}
+            {series.map((s) => <Line key={s.key} dataKey={s.key} name={s.label} stroke={ch.line(s.color)} dot={false} strokeWidth={2} type="stepAfter" isAnimationActive={false} />)}
           </LineChart>
         </ResponsiveContainer>
       </div>
@@ -247,7 +262,7 @@ export function TimeToFillView({ events, freq, horizons, unit, edges, bySize, ho
         <tbody>
           {series.map((s) => (
             <tr key={s.key} className="border-t border-border">
-              <td className="px-2 py-1" style={{ color: s.color }}>{s.label}</td>
+              <td className="px-2 py-1" style={{ color: ch.line(s.color) }}>{s.label}</td>
               {horizons.map((h) => <td key={h} className="px-2 py-1 text-right">{pctFmt(s.curve[h])}</td>)}
               <td className="px-2 py-1 text-right">{pctFmt(s.curve[maxBars])}</td>
             </tr>

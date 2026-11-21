@@ -20,7 +20,8 @@ import { inSelection, scopeLabel, type ScopeRow } from "@/lib/groupScope";
 import { useBasketOutsiders } from "@/lib/basketMembers";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { SourceToggle } from "@/components/SourceToggle";
-import { CanvasMatrix } from "@/components/CanvasMatrix";
+import { CanvasMatrix, matrixCellRgb, matrixEmptyRgb } from "@/components/CanvasMatrix";
+import { useResolvedTheme } from "@/lib/theme";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { useTickerClassFilter, ClassFilterRow, serializeClassFilters, deserializeClassFilters } from "@/components/ClassificationFilters";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -323,6 +324,7 @@ const uniq = <T,>(a: T[]) => [...new Set(a)];
 export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   // ── Scope ────────────────────────────────────────────────────────────────
   const { universeTickers } = useUniverse();
+  const theme = useResolvedTheme(); // matrix colours follow the theme
   const basketScope = useBasketScope("reit-viz:basket-scope:pair-rank");
   // A template's exact saved leg set (lib/universePin); pairs are all combos of it.
   const universePin = useUniversePin();
@@ -941,14 +943,14 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   }, [legs, cfg, activeSpecs, presetLabel, loadCloses, loadJudgeSeries, judgeSeries.length, setResults, persistResults, canRun, within, pairing, groupOf, pairingLevelLabel, effConfMin, effBasisMode, combineCfg, effLadder, effFreq, needHourly, priceOnlyLegs, priceGate, global, workbookLegs]);
 
   const cancel = () => { cancelRef.current = true; };
+  // Neutral middle = the theme background (matrixCellRgb; dark = the original scale).
   const matrixColorAt = useCallback((i: number, j: number): [number, number, number] => {
-    if (!matrix || !derived || i === j) return [38, 38, 44];
+    if (!matrix || !derived || i === j) return matrixEmptyRgb(theme);
     const a = derived.order[i], b = derived.order[j];
     const v = matrix.s[a * matrix.n + b];
-    if (v !== v) return [38, 38, 44];
-    const t = Math.min(1, Math.abs(v));
-    return v >= 0 ? [24, Math.round(40 + 170 * t), Math.round(44 + 50 * t)] : [Math.round(44 + 190 * t), 36, 44];
-  }, [matrix, derived]);
+    if (v !== v) return matrixEmptyRgb(theme);
+    return matrixCellRgb(v, theme);
+  }, [matrix, derived, theme]);
 
   // ── Walk-forward validation ──────────────────────────────────────────────
   const [valBusy, setValBusy] = useState(false);
@@ -2287,15 +2289,15 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                           {altRanks && <td className="text-right pr-2 font-mono" data-testid={`prk-alt-ingroup-${r.ticker}`}>{r.groupRank == null ? "" : <>{r.groupRank}<span className="text-muted-foreground">/{r.altSize}</span></>}</td>}
                           {(altRanks || (result.groups && !pooled)) && <td className="text-right pr-2 font-mono" data-testid={`prk-alt-pooled-${r.ticker}`}>{r.pooled ?? ""}</td>}
                           <td className={`text-right pr-2 font-mono ${r.score >= 0 ? "text-emerald-400" : "text-rose-400"}`}>{fmtS(r.score)}</td>
-                          <td className="text-right pr-2 font-mono text-emerald-400/90">{r.wins}</td>
-                          <td className="text-right pr-2 font-mono text-rose-400/90">{r.losses}</td>
+                          <td className="text-right pr-2 font-mono text-emerald-400 dark:text-emerald-400/90">{r.wins}</td>
+                          <td className="text-right pr-2 font-mono text-rose-400 dark:text-rose-400/90">{r.losses}</td>
                           <td className="text-right pr-2 font-mono text-muted-foreground">{r.neutral}</td>
                           <td className="text-right pr-2 font-mono">{fmtS(r.margin)}</td>
                           <td className={`text-right pr-2 font-mono ${r.agree == null ? "text-muted-foreground" : r.agree >= 0.9 ? "text-emerald-400" : r.agree >= 0.75 ? "text-amber-400" : "text-rose-400"}`}>{r.agree == null ? "—" : `${Math.round(r.agree * 100)}%`}</td>
                           <td className="text-right pr-2 whitespace-nowrap" data-testid={`prk-course-${r.ticker}`} title={r.course ? `Live ${r.course.bull ? "bullish" : "bearish"} window ${r.course.label} (t ${r.course.t.toFixed(2)})` : "No live seasonal window with a reading on the side this ranking favours"}>
-                            {r.course ? <CourseBadge course={r.course.c} bull={r.course.bull} compact /> : <span className="text-muted-foreground/50">—</span>}
+                            {r.course ? <CourseBadge course={r.course.c} bull={r.course.bull} compact /> : <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>}
                           </td>
-                          <td className="text-right pr-2" data-testid={`prk-rest-${r.ticker}`}>{r.course ? <CourseRest course={r.course.c} bull={r.course.bull} /> : <span className="text-muted-foreground/50">—</span>}</td>
+                          <td className="text-right pr-2" data-testid={`prk-rest-${r.ticker}`}>{r.course ? <CourseRest course={r.course.c} bull={r.course.bull} /> : <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>}</td>
                           {rungRanks && rungRanks.freqs.map((f, k) => {
                             const rr = (r as any)[`rung${k}`] as number | null;
                             const far = rr !== null && Math.abs(rr - r.rank) > Math.max(2, r.groupSize / 4);

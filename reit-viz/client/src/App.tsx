@@ -44,6 +44,8 @@ import {
 } from "lucide-react";
 import DataManager from "@/components/DataManager";
 import AlertsNavButton from "@/components/AlertsNavButton";
+import ThemeToggle from "@/components/ThemeToggle";
+import { useResolvedTheme } from "@/lib/theme";
 import StaleDataBanner from "@/components/StaleDataBanner";
 import { DataModeSwitch, EmptyDataModeBanner } from "@/components/DataModeSwitch";
 import AutoSaveManager from "@/components/AutoSaveManager";
@@ -413,7 +415,7 @@ function NavBar() {
                       groupActive
                         ? "border-amber-500 text-amber-200 bg-amber-500/5"
                         : universeControlled
-                          ? "border-transparent text-red-400/50 hover:text-foreground hover:bg-accent"
+                          ? "border-transparent text-muted-foreground dark:text-red-400/50 hover:text-foreground hover:bg-accent"
                           : "border-transparent text-muted-foreground hover:text-foreground hover:bg-accent"
                     }`}
                     data-testid={`nav-${label.toLowerCase().replace(" ", "-")}`}
@@ -473,9 +475,9 @@ function NavBar() {
                         ? "border-red-500 text-red-300 bg-red-500/10"
                         : "border-amber-500 text-amber-200 bg-amber-500/5"
                       : isUniverse
-                        ? "border-transparent text-red-400/80 hover:text-red-300 hover:bg-red-500/5"
+                        ? "border-transparent text-red-400 dark:text-red-400/80 hover:text-red-300 hover:bg-red-500/5"
                         : universeControlled
-                          ? "border-transparent text-red-400/50 hover:text-foreground hover:bg-accent"
+                          ? "border-transparent text-muted-foreground dark:text-red-400/50 hover:text-foreground hover:bg-accent"
                           : "border-transparent text-muted-foreground hover:text-foreground hover:bg-accent"
                   }`}
                   data-testid={`nav-${label.toLowerCase().replace(" ", "-")}`}
@@ -496,6 +498,8 @@ function NavBar() {
         {/* Bloomberg / FactSet dataset (docs/data-source-modes-plan.md) */}
         <DataModeSwitch />
         {/* Save / load the whole app from any page (not just Charts). */}
+        {/* Dark / Light / System (docs/light-mode-plan.md) */}
+        <ThemeToggle />
         <AlertsNavButton />
         <WorkspaceManager compact />
         <UploadStatus />
@@ -527,7 +531,7 @@ const MARKET_TEXT: Record<string, string> = {
   REGULAR: "text-green-400",
   PRE: "text-amber-400",
   POST: "text-amber-400",
-  CLOSED: "text-red-400/90",
+  CLOSED: "text-red-400 dark:text-red-400/90",
   UNKNOWN: "text-muted-foreground",
 };
 
@@ -581,7 +585,7 @@ function StatusBar({ onOpenPalette }: { onOpenPalette?: () => void }) {
       ? "text-red-400"
       : autosaveState === "saved"
       ? "text-muted-foreground"
-      : "text-muted-foreground/70";
+      : "text-muted-foreground dark:text-muted-foreground/70";
 
   return (
     <div
@@ -596,22 +600,22 @@ function StatusBar({ onOpenPalette }: { onOpenPalette?: () => void }) {
       </div>
       <StatusDivider />
       <div className="flex items-center gap-1.5" data-testid="status-autosave">
-        <span className="text-muted-foreground/60 uppercase tracking-wider">SAVE</span>
+        <span className="text-muted-foreground dark:text-muted-foreground/60 uppercase tracking-wider">SAVE</span>
         <span className={saveClass}>{saveLabel}</span>
       </div>
       <StatusDivider />
       <div className="flex items-center gap-1.5" data-testid="status-quotes">
-        <span className="text-muted-foreground/60 uppercase tracking-wider">QTE</span>
+        <span className="text-muted-foreground dark:text-muted-foreground/60 uppercase tracking-wider">QTE</span>
         <span className="text-muted-foreground">
           {lastQuoteFetchedAt ? formatAgo(lastQuoteFetchedAt) : "—"}
         </span>
       </div>
       <StatusDivider />
       <div className="flex items-center gap-1.5" data-testid="status-universe">
-        <span className="text-muted-foreground/60 uppercase tracking-wider">UNI</span>
+        <span className="text-muted-foreground dark:text-muted-foreground/60 uppercase tracking-wider">UNI</span>
         <span className={isFiltered ? "text-amber-400" : "text-muted-foreground"}>
           {filteredCount}
-          <span className="text-muted-foreground/60">/{totalCount}</span>
+          <span className="text-muted-foreground dark:text-muted-foreground/60">/{totalCount}</span>
         </span>
         {universeBasketName && (
           <span
@@ -625,7 +629,7 @@ function StatusBar({ onOpenPalette }: { onOpenPalette?: () => void }) {
       </div>
       <div className="flex-1" />
       <div className="flex items-center gap-1.5" data-testid="status-env">
-        <span className="text-muted-foreground/60 uppercase tracking-wider">ENV</span>
+        <span className="text-muted-foreground dark:text-muted-foreground/60 uppercase tracking-wider">ENV</span>
         <span className={isDeployed ? "text-amber-400" : "text-muted-foreground"}>
           {isDeployed ? "DEPLOYED" : "LOCAL"}
         </span>
@@ -636,7 +640,7 @@ function StatusBar({ onOpenPalette }: { onOpenPalette?: () => void }) {
         className="flex items-center gap-1 hover:text-foreground transition-colors"
         data-testid="status-cmdk"
       >
-        <span className="text-muted-foreground/60 uppercase tracking-wider">CMD</span>
+        <span className="text-muted-foreground dark:text-muted-foreground/60 uppercase tracking-wider">CMD</span>
         <span className="border border-border rounded px-1 text-[9px]">⌘K</span>
       </button>
     </div>
@@ -933,6 +937,10 @@ function AppShell() {
 // ─── App ──────────────────────────────────────────────────────────────────────
 
 function App() {
+  // Re-render the tree on a theme switch (docs/light-mode-plan.md): colours read
+  // at render (guardText, chartTheme(), canvas draws keyed on renders) update
+  // without a reload. Rare user action, so one full re-render is fine.
+  useResolvedTheme();
   return (
     <QueryClientProvider client={queryClient}>
       <UploadProvider>

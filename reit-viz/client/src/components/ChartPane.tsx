@@ -12,6 +12,7 @@ import {
   PriceScaleMode,
 } from "lightweight-charts";
 import type { IChartApi, ISeriesApi, Time, SeriesMarker } from "lightweight-charts";
+import { createThemedChart } from "@/lib/themedChart";
 import type { PlottedSeries, ChartConfig } from "@/pages/Dashboard";
 import { getDates, canonicalMetric, formatMetricDisplay, metricDecimals } from "@/lib/dataService";
 import { fundamentalInfo } from "@/lib/metricCatalog";
@@ -85,6 +86,8 @@ import type { DataTransform } from "@/lib/transforms";
 import { Info, Maximize2, Minimize2, Trash2, Rows3, X, EyeOff, Copy, ArrowUp, ArrowDown, LayoutGrid, Layers } from "lucide-react";
 import { VerticalLinePrimitive } from "@/lib/verticalLinePrimitive";
 import { MeasurePrimitive } from "@/lib/measurePrimitive";
+import { chartTheme, guardText, themed } from "@/lib/chartTheme";
+import { useResolvedTheme } from "@/lib/theme";
 import { annualizedPct, inferAxisCadence, isDateKey, makeFutureCalendar } from "@/lib/futureBars";
 import { IchimokuCloudPrimitive, type CloudPoint } from "@/lib/ichimokuCloudPrimitive";
 import { LookbackWindowPrimitive, type LookbackEntry } from "@/lib/lookbackWindowPrimitive";
@@ -922,10 +925,12 @@ interface ChartPaneProps {
 
 // Background grid line color by the user's prominence setting. "normal" is a
 // touch brighter than the old hardcoded value; "bold" is clearly visible.
+// Themed (docs/light-mode-plan.md): white ink on dark, dark ink on light.
 export function gridColorFor(prominence?: "off" | "normal" | "bold"): string {
-  if (prominence === "off") return "rgba(255,255,255,0)";
-  if (prominence === "bold") return "rgba(255,255,255,0.14)";
-  return "rgba(255,255,255,0.06)";
+  const ink = chartTheme().ink;
+  if (prominence === "off") return ink(0);
+  if (prominence === "bold") return ink(0.14);
+  return ink(0.06);
 }
 
 /** Map a moving-average line-style token to lightweight-charts' LineStyle enum. */
@@ -1011,7 +1016,7 @@ export function applySubChartTransform(
   chart: IChartApi,
   transform: DataTransform,
   window: number,
-  refColor = "rgba(255,255,255,0.15)",
+  refColor = themed("rgba(255,255,255,0.15)"),
 ): void {
   if (transform === "raw") return;
   const key = (t: unknown) => (typeof t === "object" ? JSON.stringify(t) : String(t));
@@ -1069,7 +1074,7 @@ export function SubTransformToggle({
           className={`text-[9px] font-mono font-bold px-1 py-0.5 rounded transition-colors ${
             transform === t
               ? "bg-primary text-primary-foreground"
-              : "bg-background/80 text-muted-foreground/60 hover:text-muted-foreground"
+              : "bg-background/80 text-muted-foreground dark:text-muted-foreground/60 hover:text-muted-foreground"
           }`}
           onClick={(e) => { e.stopPropagation(); onTransform(t); }}
           title={t === "raw" ? "Raw indicator values"
@@ -1242,12 +1247,12 @@ function SubIndicatorChart({
     }
 
     const rect = el.getBoundingClientRect();
-    const chart = createChart(el, {
+    const chart = createThemedChart(el, {
       width: rect.width || 300,
       height: rect.height || 80,
       layout: {
         background: { type: ColorType.Solid, color: "transparent" },
-        textColor: "#7a8a9e",
+        textColor: chartTheme().text,
         fontSize: 10,
         fontFamily: "'JetBrains Mono', 'SF Mono', monospace",
       },
@@ -1257,12 +1262,12 @@ function SubIndicatorChart({
       },
       crosshair: {
         mode: CrosshairMode.Normal,
-        vertLine: { color: "rgba(125, 211, 252, 0.9)", width: 1, style: LineStyle.LargeDashed, labelBackgroundColor: "#0ea5e9" },
-        horzLine: { color: "rgba(125, 211, 252, 0.9)", width: 1, style: LineStyle.LargeDashed, labelBackgroundColor: "#0ea5e9" },
+        vertLine: { color: chartTheme().crosshair, width: 1, style: LineStyle.LargeDashed, labelBackgroundColor: chartTheme().crosshairLabelBg },
+        horzLine: { color: chartTheme().crosshair, width: 1, style: LineStyle.LargeDashed, labelBackgroundColor: chartTheme().crosshairLabelBg },
       },
-      rightPriceScale: { borderColor: "rgba(255,255,255,0.06)", minimumWidth: 70 },
+      rightPriceScale: { borderColor: chartTheme().border, minimumWidth: 70 },
       timeScale: {
-        borderColor: "rgba(255,255,255,0.06)",
+        borderColor: chartTheme().border,
         visible: false,
         rightOffset: 5,
         barSpacing: 3,
@@ -1345,7 +1350,7 @@ function SubIndicatorChart({
           if (!firstSubSeries && title) firstSubSeries = s;
           return s;
         };
-        const dotted = (points: { time: any; value: number }[], color = "rgba(255,255,255,0.15)") =>
+        const dotted = (points: { time: any; value: number }[], color = themed("rgba(255,255,255,0.15)")) =>
           addL(points, "", color, { lineStyle: LineStyle.Dotted, crosshairMarkerVisible: false, lastValueVisible: false });
         const refSpan = (data: { time: any; value: number }[], lvl: number, color?: string) => {
           if (data.length >= 2) dotted([{ time: data[0].time, value: lvl }, { time: data[data.length - 1].time, value: lvl }], color);
@@ -1531,7 +1536,7 @@ function SubIndicatorChart({
       });
       if (zeroSpan.length >= 2) {
         const zl = chart.addSeries(LineSeries, {
-          color: "rgba(255,255,255,0.15)",
+          color: themed("rgba(255,255,255,0.15)"),
           lineWidth: 1,
           lineStyle: LineStyle.Dotted,
           title: "",
@@ -1619,7 +1624,7 @@ function SubIndicatorChart({
         // Zero line
         if (rocData.length >= 2) {
           const zl = chart.addSeries(LineSeries, {
-            color: "rgba(255,255,255,0.15)",
+            color: themed("rgba(255,255,255,0.15)"),
             lineWidth: 1,
             lineStyle: LineStyle.Dotted,
             title: "",
@@ -2192,7 +2197,7 @@ function SubIndicatorChart({
     <div
       // Strong top rule + faint tint so each subplot's start/end reads at a
       // glance when several stack under the price chart.
-      className={`relative w-full border-t-2 border-border/80 bg-white/[0.015] ${isMaximized ? "flex-1 min-h-0" : "flex-shrink-0"}`}
+      className={`relative w-full border-t-2 border-border/80 bg-ink/[0.015] ${isMaximized ? "flex-1 min-h-0" : "flex-shrink-0"}`}
       style={isMaximized ? undefined : { height: height ?? (type === "ha" ? 100 : 80) }}
       onDoubleClick={(e) => { e.stopPropagation(); onToggleMaximize?.(); }}
       data-testid={`sub-indicator-${type}`}
@@ -2209,7 +2214,7 @@ function SubIndicatorChart({
         </div>
       )}
       <div className="absolute left-2 z-10 mt-0.5 flex items-center gap-1">
-        <span className="text-[9px] font-mono text-muted-foreground/80 bg-background/90 border border-border/50 px-1 py-0.5 rounded">
+        <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/80 bg-background/90 border border-border/50 px-1 py-0.5 rounded">
           {label}
         </span>
         {baseId !== "ha" && (
@@ -2226,7 +2231,7 @@ function SubIndicatorChart({
         {onReorder && !isMaximized && (
           <>
             <button
-              className="text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
+              className="text-muted-foreground dark:text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
               onClick={(e) => { e.stopPropagation(); onReorder(-1); }}
               title={`Move ${label} up`}
               data-testid={`sub-indicator-${type}-up`}
@@ -2234,7 +2239,7 @@ function SubIndicatorChart({
               <ArrowUp className="w-3 h-3" />
             </button>
             <button
-              className="text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
+              className="text-muted-foreground dark:text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
               onClick={(e) => { e.stopPropagation(); onReorder(1); }}
               title={`Move ${label} down`}
               data-testid={`sub-indicator-${type}-down`}
@@ -2245,7 +2250,7 @@ function SubIndicatorChart({
         )}
         {onApplyOverlay && (
           <button
-            className="text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
+            className="text-muted-foreground dark:text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
             onClick={(e) => { e.stopPropagation(); onApplyOverlay(); }}
             title={`Apply an indicator to ${label} (RSI, Z-score, MA, … computed on this line)`}
             data-testid={`sub-indicator-${type}-apply`}
@@ -2255,7 +2260,7 @@ function SubIndicatorChart({
         )}
         {onToggleMaximize && (
           <button
-            className="text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
+            className="text-muted-foreground dark:text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
             onClick={(e) => { e.stopPropagation(); onToggleMaximize(); }}
             title={isMaximized ? "Restore" : "Expand full pane"}
             data-testid={`sub-indicator-${type}-maximize`}
@@ -2265,7 +2270,7 @@ function SubIndicatorChart({
         )}
         {onHide && (
           <button
-            className="text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
+            className="text-muted-foreground dark:text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
             onClick={(e) => { e.stopPropagation(); onHide(); }}
             title={`Hide ${label} (keeps its settings — bring it back from the sidebar's Current Layout)`}
             data-testid={`sub-indicator-${type}-hide`}
@@ -2275,7 +2280,7 @@ function SubIndicatorChart({
         )}
         {onClose && (
           <button
-            className="text-muted-foreground/50 hover:text-destructive bg-background/80 rounded p-0.5"
+            className="text-muted-foreground dark:text-muted-foreground/50 hover:text-destructive bg-background/80 rounded p-0.5"
             onClick={(e) => { e.stopPropagation(); onClose(); }}
             title={`Remove ${label} from this pane`}
             data-testid={`sub-indicator-${type}-close`}
@@ -2628,6 +2633,9 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   // Track data fingerprint so we only fitContent when actual series data changes,
   // not on indicator/marker/transform toggles that cause scroll bounce-back
   const prevDataFingerprintRef = useRef<string>("");
+  // Re-render on a theme switch: grid colours handed to sub-charts are themed,
+  // and the chrome effect below restyles the main chart in place.
+  const theme = useResolvedTheme();
   const drawStateRef = useRef<{
     pending: boolean;
     startPoint?: { time: string; price: number };
@@ -3251,12 +3259,12 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         return;
       }
 
-      const chart = createChart(container, {
+      const chart = createThemedChart(container, {
         width: rect.width,
         height: rect.height,
         layout: {
           background: { type: ColorType.Solid, color: "transparent" },
-          textColor: "#7a8a9e",
+          textColor: chartTheme().text,
           fontSize: 11,
           fontFamily: "'JetBrains Mono', 'SF Mono', monospace",
         },
@@ -3267,25 +3275,25 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         crosshair: {
           mode: CrosshairMode.Normal,
           vertLine: {
-            color: "rgba(125, 211, 252, 0.9)",
+            color: chartTheme().crosshair,
             width: 1,
             style: LineStyle.LargeDashed,
-            labelBackgroundColor: "#0ea5e9",
+            labelBackgroundColor: chartTheme().crosshairLabelBg,
           },
           horzLine: {
-            color: "rgba(125, 211, 252, 0.9)",
+            color: chartTheme().crosshair,
             width: 1,
             style: LineStyle.LargeDashed,
-            labelBackgroundColor: "#0ea5e9",
+            labelBackgroundColor: chartTheme().crosshairLabelBg,
           },
         },
         rightPriceScale: {
-          borderColor: "rgba(255,255,255,0.08)",
+          borderColor: chartTheme().border,
           scaleMargins: { top: 0.1, bottom: 0.1 },
           minimumWidth: 70,
         },
         timeScale: {
-          borderColor: "rgba(255,255,255,0.08)",
+          borderColor: chartTheme().border,
           timeVisible: false,
           rightOffset: 5,
           barSpacing: 3,
@@ -3587,7 +3595,25 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     } else {
       minorGridRef.current?.prim.setColor(minor);
     }
-  }, [gridLines.horz, gridLines.vert, gridLines.horzMinor, chartReady]);
+  }, [gridLines.horz, gridLines.vert, gridLines.horzMinor, chartReady, theme]);
+
+  // Theme switch (docs/light-mode-plan.md): restyle the persistent main chart's
+  // chrome in place — no rebuild, so pan/zoom, drawings and measurements stay.
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart || !chartReady) return;
+    const t = chartTheme(theme);
+    const cross = { color: t.crosshair, labelBackgroundColor: t.crosshairLabelBg };
+    try {
+      chart.applyOptions({
+        layout: { textColor: t.text },
+        crosshair: { vertLine: cross, horzLine: cross },
+        rightPriceScale: { borderColor: t.border },
+        leftPriceScale: { borderColor: t.border },
+        timeScale: { borderColor: t.border },
+      });
+    } catch {}
+  }, [theme, chartReady]);
 
   // Quarter shading — attach/detach inside the series rendering effect
   // (handled below in the main Sync series useEffect since it needs a series ref)
@@ -4674,7 +4700,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           chart.applyOptions({
             leftPriceScale: {
               visible: true,
-              borderColor: "rgba(255,255,255,0.08)",
+              borderColor: chartTheme().border,
               scaleMargins: { top: 0.1, bottom: 0.1 },
             },
           });
@@ -6429,18 +6455,18 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       {/* Pane label */}
       {/* Bounded on the right (pane icons live there) so the row wraps in a narrow pane instead of running past its edge. */}
       <div className="absolute top-1 left-2 right-[4.5rem] z-10 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pointer-events-none [&>*]:pointer-events-auto">
-        <span className="text-[10px] font-mono text-muted-foreground/60 bg-background/80 px-1.5 py-0.5 rounded">
+        <span className="text-[10px] font-mono text-muted-foreground dark:text-muted-foreground/60 bg-background/80 px-1.5 py-0.5 rounded">
           {paneLabel}
         </span>
         {paneSeries.length > 0 && (
-          <span className="text-[10px] text-muted-foreground/40">
+          <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/40">
             {paneSeries.length} series
           </span>
         )}
         {fundamentalLatest.map((f) => (
           <span
             key={f.id}
-            className="text-[10px] font-mono text-muted-foreground/80 bg-background/80 px-1.5 py-0.5 rounded whitespace-nowrap max-w-[18rem] truncate"
+            className="text-[10px] font-mono text-muted-foreground dark:text-muted-foreground/80 bg-background/80 px-1.5 py-0.5 rounded whitespace-nowrap max-w-[18rem] truncate"
             title={f.title}
             data-testid={`chart-pane-${paneId}-period`}
           >
@@ -6450,7 +6476,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         {noDataSeries.map((s) => (
           <span
             key={s.id}
-            className="text-[10px] font-mono text-amber-500/80 bg-background/80 px-1.5 py-0.5 rounded max-w-[16rem] truncate"
+            className="text-[10px] font-mono text-amber-700 dark:text-amber-500/80 bg-background/80 px-1.5 py-0.5 rounded max-w-[16rem] truncate"
             title={`No data for ${s.ticker} · ${s.metric} — this series isn't in the loaded data`}
             data-testid={`chart-pane-${paneId}-nodata`}
           >
@@ -6461,7 +6487,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded transition-colors ${
             logScale
               ? "bg-primary text-primary-foreground"
-              : "bg-background/80 text-muted-foreground/60 hover:text-muted-foreground"
+              : "bg-background/80 text-muted-foreground dark:text-muted-foreground/60 hover:text-muted-foreground"
           }`}
           onClick={() => setLogScale(!logScale)}
           title="Toggle logarithmic scale"
@@ -6483,7 +6509,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
                 className={`text-[9px] font-mono font-bold px-1 py-0.5 rounded transition-colors ${
                   dataTransform === t
                     ? "bg-primary text-primary-foreground"
-                    : "bg-background/80 text-muted-foreground/60 hover:text-muted-foreground"
+                    : "bg-background/80 text-muted-foreground dark:text-muted-foreground/60 hover:text-muted-foreground"
                 }`}
                 onClick={() => setDataTransform(t)}
                 title={title}
@@ -6515,7 +6541,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           )}
           {/* Info: explains the Log (symlog) transform */}
           <span
-            className="ml-0.5 text-muted-foreground/50 hover:text-muted-foreground cursor-help"
+            className="ml-0.5 text-muted-foreground dark:text-muted-foreground/50 hover:text-muted-foreground cursor-help"
             data-testid={`chart-pane-${paneId}-transform-info`}
             title={
               "Log — symmetric log scale: sign(v) · log10(1 + |v|).\n\n" +
@@ -6539,7 +6565,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
               className={`text-[9px] font-mono font-bold px-1 py-0.5 rounded transition-colors ${
                 paneFreq === f
                   ? "bg-primary text-primary-foreground"
-                  : "bg-background/80 text-muted-foreground/60 hover:text-muted-foreground"
+                  : "bg-background/80 text-muted-foreground dark:text-muted-foreground/60 hover:text-muted-foreground"
               }`}
               onClick={() => setPaneFreq(f)}
               title={
@@ -6572,14 +6598,14 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           style={{ top: colorByMetric ? 44 : 26 }}
           data-testid={`chart-pane-${paneId}-readout`}
         >
-          <span className="text-muted-foreground/70">{hoverReadout.time}</span>
+          <span className="text-muted-foreground dark:text-muted-foreground/70">{hoverReadout.time}</span>
           {hoverReadout.items.map((it, i) => {
             const period = periodTextByLabel.get(it.label)?.get(it.asOf ?? hoverReadout.time);
             return (
               <span key={i} className="whitespace-nowrap">
-                <span style={{ color: it.color }}>{it.label}</span>{" "}
+                <span style={{ color: guardText(it.color) }}>{it.label}</span>{" "}
                 <span className="text-foreground font-semibold">{formatSeriesValue(it.value, readoutMetricByTitle.get(it.label) ?? null)}</span>
-                {period && <span className="text-muted-foreground/80" data-testid="readout-period"> · {period}</span>}
+                {period && <span className="text-muted-foreground dark:text-muted-foreground/80" data-testid="readout-period"> · {period}</span>}
               </span>
             );
           })}
@@ -6593,7 +6619,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
             {formatMetricDisplay(colorByRange.min, canonicalMetric(colorByMetric))}
           </span>
           <div
-            className="h-4 rounded-sm flex-shrink-0 border border-white/20"
+            className="h-4 rounded-sm flex-shrink-0 border border-ink/20"
             style={{
               width: 120,
               background: `linear-gradient(to right, ${gradientColorHsl(0)}, ${gradientColorHsl(0.25)}, ${gradientColorHsl(0.5)}, ${gradientColorHsl(0.75)}, ${gradientColorHsl(1)})`,
@@ -6608,7 +6634,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           {onClearColorBy && (
             <button
               onClick={onClearColorBy}
-              className="text-[10px] text-muted-foreground/60 hover:text-foreground ml-0.5 font-bold"
+              className="text-[10px] text-muted-foreground dark:text-muted-foreground/60 hover:text-foreground ml-0.5 font-bold"
               title="Clear color-by"
               data-testid={`chart-pane-${paneId}-clear-colorby`}
             >
@@ -6869,7 +6895,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       })}
       {paneSeries.length === 0 && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-          <span className="text-xs text-muted-foreground/40">Empty pane — add series</span>
+          <span className="text-xs text-muted-foreground dark:text-muted-foreground/40">Empty pane — add series</span>
         </div>
       )}
     </div>

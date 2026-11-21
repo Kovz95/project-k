@@ -720,7 +720,7 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
                             Live
                           </span>
                         ) : ended ? (
-                          <span className="text-[10px] text-muted-foreground/70">Ended</span>
+                          <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/70">Ended</span>
                         ) : (
                           <span className="text-[10px] text-blue-400">Soon</span>
                         )}
@@ -784,7 +784,7 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
                       </td>
                       <td className="px-2 py-1 text-right whitespace-nowrap" data-testid={`upcoming-now-${row.ticker}-${idx}`}>
                         {(() => {
-                          if (!row.isActive) return <span className="text-muted-foreground/50">—</span>;
+                          if (!row.isActive) return <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>;
                           const c = row.window.current;
                           if (!c || c.ret == null) {
                             return <span className="text-muted-foreground" title={c ? `Started ${c.start}; no close after the start yet` : "No close inside this window yet (the last close is before its start)"}>—</span>;
@@ -805,10 +805,10 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
                         })()}
                       </td>
                       <td className="px-2 py-1 text-right whitespace-nowrap" data-testid={`upcoming-course-${row.ticker}-${idx}`}>
-                        {row.isActive && row.window.course ? <CourseBadge course={row.window.course} bull={row.direction === "bullish"} compact unit={mv.unit} /> : <span className="text-muted-foreground/50">—</span>}
+                        {row.isActive && row.window.course ? <CourseBadge course={row.window.course} bull={row.direction === "bullish"} compact unit={mv.unit} /> : <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>}
                       </td>
                       <td className="px-2 py-1 text-right" data-testid={`upcoming-rest-${row.ticker}-${idx}`}>
-                        {row.isActive ? <CourseRest course={row.window.course} bull={row.direction === "bullish"} unit={mv.unit} /> : <span className="text-muted-foreground/50">—</span>}
+                        {row.isActive ? <CourseRest course={row.window.course} bull={row.direction === "bullish"} unit={mv.unit} /> : <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>}
                       </td>
                       <td className="px-2 py-1 text-right">
                         <span className={`font-mono tabular-nums ${(row.window.avgReturn > 0) === mv.upGreen ? "text-emerald-400" : "text-red-400"}`}>
@@ -884,7 +884,7 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
 // unchanged output) and `upGreen` = a rise is the favourable (green) side (false for multiples).
 function ReturnCell({ value, suffix = "%", unit = "%", upGreen = true }: { value: number | null; suffix?: string; unit?: MetricView["unit"]; upGreen?: boolean }) {
   if (value === null) return <span className="text-muted-foreground">-</span>;
-  const colorClass = value > 0 ? (upGreen ? "text-emerald-500" : "text-red-500") : value < 0 ? (upGreen ? "text-red-500" : "text-emerald-500") : "text-foreground";
+  const colorClass = value > 0 ? (upGreen ? "text-emerald-700 dark:text-emerald-500" : "text-red-700 dark:text-red-500") : value < 0 ? (upGreen ? "text-red-700 dark:text-red-500" : "text-emerald-700 dark:text-emerald-500") : "text-foreground";
   return (
     <span className={`font-mono text-xs tabular-nums ${colorClass}`}>
       {unit === "%" ? <>{value > 0 ? "+" : ""}{value.toFixed(2)}{suffix}</> : fmtChange(value, unit, 2)}
@@ -2053,7 +2053,7 @@ export default function PerfFamily() {
         <Hinted id="perf-metric-gate" span><span className="text-amber-400" data-testid="perf-metric-gate-warn">{metricGate.reason}</span></Hinted>
       )}
       {compositesHidden && (
-        <Hinted id="perf-metric-composites" span><span className="text-amber-400/90" data-testid="perf-metric-composites">Pair rows: price only for now, so they are left out of this {mv.metric} run (basket rows use each basket's weighted-average {mv.metric}).</span></Hinted>
+        <Hinted id="perf-metric-composites" span><span className="text-amber-400 dark:text-amber-400/90" data-testid="perf-metric-composites">Pair rows: price only for now, so they are left out of this {mv.metric} run (basket rows use each basket's weighted-average {mv.metric}).</span></Hinted>
       )}
       {noMetricNames.length > 0 && (
         <Hinted id="perf-metric-missing" span>

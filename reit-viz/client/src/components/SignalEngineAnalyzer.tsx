@@ -1516,7 +1516,7 @@ function ResultView({
         </div>
         <div className="grid grid-cols-3 gap-2 text-[11px]">
           <div className="bg-card/30 border border-border/30 rounded px-2 py-1.5">
-            <div className="text-[9px] uppercase tracking-wider text-emerald-400/80">
+            <div className="text-[9px] uppercase tracking-wider text-emerald-400 dark:text-emerald-400/80">
               Long firing
             </div>
             <div className="text-[12px] font-mono font-semibold text-emerald-400">
@@ -1524,7 +1524,7 @@ function ResultView({
             </div>
           </div>
           <div className="bg-card/30 border border-border/30 rounded px-2 py-1.5">
-            <div className="text-[9px] uppercase tracking-wider text-rose-400/80">
+            <div className="text-[9px] uppercase tracking-wider text-rose-400 dark:text-rose-400/80">
               Short firing
             </div>
             <div className="text-[12px] font-mono font-semibold text-rose-400">
@@ -1549,7 +1549,7 @@ function ResultView({
           </div>
         </div>
         {result.bestSingle && (
-          <div className="text-[10px] text-muted-foreground/80 pt-1 border-t border-border/30">
+          <div className="text-[10px] text-muted-foreground dark:text-muted-foreground/80 pt-1 border-t border-border/30">
             Best single:{" "}
             <span className="font-semibold text-foreground/80">
               {SIGNAL_DEFS[result.bestSingle.signal].label}
@@ -1657,7 +1657,7 @@ function ResultView({
         })}
       </div>
 
-      <div className="text-[9.5px] text-muted-foreground/70 leading-snug px-1 pt-1 border-t border-border/20">
+      <div className="text-[9.5px] text-muted-foreground dark:text-muted-foreground/70 leading-snug px-1 pt-1 border-t border-border/20">
         <span className="font-semibold">20d edge</span> = mean forward % change at trigger,{" "}
         <span className="font-semibold">Hit</span> = % triggers that moved in expected
         direction over 20 trading days (20 daily bars; the engine always uses daily prices, whatever the chart's frequency),{" "}
@@ -1711,11 +1711,11 @@ function SignalRow({
       : value >= 60
       ? "text-emerald-400 font-semibold"
       : value >= 55
-      ? "text-emerald-400/70"
+      ? "text-emerald-400 dark:text-emerald-400/70"
       : value <= 40
       ? "text-rose-400 font-semibold"
       : value <= 45
-      ? "text-rose-400/70"
+      ? "text-rose-400 dark:text-rose-400/70"
       : "text-muted-foreground";
 
   return (
@@ -1815,7 +1815,7 @@ function SignalDetail({ sig }: { sig: SignalResult }) {
                   </td>
                   <td
                     className={`px-2 py-1 text-right ${
-                      bucket.n < 20 ? "text-muted-foreground/50" : "text-foreground/80"
+                      bucket.n < 20 ? "text-muted-foreground dark:text-muted-foreground/50" : "text-foreground/80"
                     }`}
                   >
                     {bucket.n}
@@ -1832,8 +1832,8 @@ function SignalDetail({ sig }: { sig: SignalResult }) {
                           : "text-rose-400 font-semibold"
                         : Math.abs(bucket.quality) >= 0.5
                         ? bucket.quality > 0
-                          ? "text-emerald-400/70"
-                          : "text-rose-400/70"
+                          ? "text-emerald-400 dark:text-emerald-400/70"
+                          : "text-rose-400 dark:text-rose-400/70"
                         : "text-muted-foreground"
                     }`}
                   >
@@ -1864,7 +1864,7 @@ function AvgHitCell({ avg, hit }: { avg: number | null; hit: number | null }) {
   return (
     <td className="px-2 py-1 text-right">
       <span className={avgClass}>{avgText}</span>
-      <span className="text-muted-foreground/60 mx-1">/</span>
+      <span className="text-muted-foreground dark:text-muted-foreground/60 mx-1">/</span>
       <span className="text-foreground/70">{hitText}</span>
     </td>
   );

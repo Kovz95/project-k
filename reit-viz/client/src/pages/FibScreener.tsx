@@ -854,7 +854,7 @@ export default function FibScreener() {
                                     <td className="pr-4">{l.lastTouchDate ? shortDate(l.lastTouchDate) : "—"}</td>
                                     <td className="pr-4">
                                       <button onClick={() => sendToCharts([{ row, levels: [l] }])}
-                                        className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-300/80 border border-amber-500/30 hover:bg-amber-500/25"
+                                        className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-300 dark:text-amber-300/80 border border-amber-500/30 hover:bg-amber-500/25"
                                         title="Draw just this level on the Charts tab">
                                         → Charts
                                       </button>

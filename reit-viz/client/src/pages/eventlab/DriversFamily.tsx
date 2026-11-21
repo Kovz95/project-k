@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { sendRerateToCharts } from "@/lib/chartIndicatorHandoff";
 import { useQuery } from "@tanstack/react-query";
 import { ScatterChart, Scatter, XAxis, YAxis, ZAxis, Tooltip, ResponsiveContainer, CartesianGrid, ReferenceLine, Cell } from "recharts";
+import { useChartTheme } from "@/lib/chartTheme";
 import { getTickers, type TickerMeta } from "@/lib/dataService";
 import { useUniverse } from "@/lib/universeContext";
 import { useBasketScope, BasketScopeSelect, BasketLeftOutNote } from "@/components/BasketScopeSelect";
@@ -391,6 +392,7 @@ function Detail({ row, yLabel, m }: { row: DriverRow; yLabel: string; m?: { metr
   const pooled = row.ticker == null;
   const xKey = pooled ? "z" : "x";
   const tickers = useMemo(() => [...new Set(row.obs.map((o) => o.ticker))], [row.obs]);
+  const ct = useChartTheme();
   const colorOf = (t: string) => PALETTE[tickers.indexOf(t) % PALETTE.length];
   const xs = row.obs.map((o) => (pooled ? o.z : o.x));
   const x0 = Math.min(...xs), x1 = Math.max(...xs);
@@ -419,7 +421,7 @@ function Detail({ row, yLabel, m }: { row: DriverRow; yLabel: string; m?: { metr
               return <div className="rounded border border-border bg-popover px-2 py-1 text-[11px]"><div className="font-semibold">{p.ticker} {p.period || p.reportDate}</div><div>x {signed(p.x, 2, ` ${unit}`)}{pooled ? ` (z ${signed(p.z, 2)})` : ""}</div><div>y {yFmtOf(m ? m.unit : null)(p.y)}</div></div>;
             }} />
             <Scatter data={row.obs} isAnimationActive={false}>
-              {row.obs.map((o, i) => <Cell key={i} fill={pooled ? colorOf(o.ticker) : "#60a5fa"} fillOpacity={latest && o.reportDate === latest.reportDate && o.ticker === latest.ticker ? 1 : 0.65} stroke={latest && o.reportDate === latest.reportDate && o.ticker === latest.ticker ? "#fff" : "none"} />)}
+              {row.obs.map((o, i) => <Cell key={i} fill={pooled ? colorOf(o.ticker) : "#60a5fa"} fillOpacity={latest && o.reportDate === latest.reportDate && o.ticker === latest.ticker ? 1 : 0.65} stroke={latest && o.reportDate === latest.reportDate && o.ticker === latest.ticker ? (ct.theme === "dark" ? "#fff" : ct.textStrong) : "none"} />)}
             </Scatter>
           </ScatterChart>
         </ResponsiveContainer>

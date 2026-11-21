@@ -2062,7 +2062,7 @@ export default function RSIRegimeOptimizer() {
                           <tr
                             key={row.ticker}
                             className={`${
-                              isExpanded ? "bg-primary/10" : "hover:bg-white/5"
+                              isExpanded ? "bg-primary/10" : "hover:bg-ink/5"
                             } cursor-pointer`}
                             onClick={() =>
                               setExpandedTicker(isExpanded ? null : row.ticker)

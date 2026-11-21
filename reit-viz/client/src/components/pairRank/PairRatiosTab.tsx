@@ -41,6 +41,8 @@ import { listedBaskets, isAutoBasketId } from "@/lib/autoBaskets";
 import { getBasketMetricSeries } from "@/lib/basketMetricSeries";
 import { matchBasketsByName } from "@/lib/ratioLegSearch";
 import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
+import { useResolvedTheme } from "@/lib/theme";
+import { chartTheme, guardLine } from "@/lib/chartTheme";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -79,7 +81,9 @@ interface RatioPair {
 
 const nanToNull = (v: number): number | null => (v === v ? v : null);
 const fmtChg = (v: number | null) => (v == null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(1)}%`);
-const chgColor = (v: number | null) => (v == null ? "#94a3b8" : v > 0 ? "#22c55e" : v < 0 ? "#ef4444" : "#94a3b8");
+// DOM text: rgb(var(--c-slate-400)) is exactly #94a3b8 on dark, slate-600 on light.
+const SLATE_400_TEXT = "rgb(var(--c-slate-400))";
+const chgColor = (v: number | null) => (v == null ? SLATE_400_TEXT : v > 0 ? "#22c55e" : v < 0 ? "#ef4444" : SLATE_400_TEXT);
 
 /** "A/B" as shown to the user — basket legs by name. */
 function pairLabel(p: RatioPair): string {
@@ -138,6 +142,20 @@ function zScoreColor(z: number): string {
     : "#94a3b8";
 }
 
+/** zScoreColor for DOM text: the palette CSS variables are the same hex on dark and
+ *  the readable 700 / slate-600 shade on light (no re-render needed). Canvas keeps
+ *  zScoreColor (through guardLine). */
+function zScoreTextColor(z: number): string {
+  const abs = Math.abs(z);
+  return abs >= 2.5
+    ? z > 0 ? "#ef4444" : "#22c55e"
+    : abs >= 2
+    ? z > 0 ? "#f97316" : "rgb(var(--c-green-400))"
+    : abs >= 1.5
+    ? z > 0 ? "rgb(var(--c-amber-400))" : "rgb(var(--c-emerald-300))"
+    : SLATE_400_TEXT;
+}
+
 function zScoreBgColor(z: number): string {
   const abs = Math.abs(z);
   return abs >= 2.5
@@ -165,12 +183,14 @@ function downsample<T>(arr: T[], n: number) {
 function PairSparkline({ pair, getZ }: { pair: RatioPair; /** Built when the row is on screen. */ getZ: (pair: RatioPair) => number[] }) {
   const zSeries = useMemo(() => getZ(pair), [getZ, pair]);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const theme = useResolvedTheme();
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || zSeries.length === 0) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    const t = chartTheme(theme);
 
     const dpr = window.devicePixelRatio || 1;
     const w = SPARK_WIDTH;
@@ -194,14 +214,14 @@ function PairSparkline({ pair, getZ }: { pair: RatioPair; /** Built when the row
     ctx.fillStyle = "rgba(34,197,94,0.06)";
     ctx.fillRect(pad, yMinus2, plotW, h - pad - yMinus2);
 
-    ctx.strokeStyle = "rgba(255,255,255,0.1)";
+    ctx.strokeStyle = t.ink(0.1);
     ctx.lineWidth = 0.5;
     ctx.beginPath();
     ctx.moveTo(pad, midY);
     ctx.lineTo(w - pad, midY);
     ctx.stroke();
 
-    ctx.strokeStyle = "rgba(255,255,255,0.08)";
+    ctx.strokeStyle = t.ink(0.08);
     ctx.setLineDash([2, 2]);
     ctx.beginPath();
     ctx.moveTo(pad, yPlus2);
@@ -213,7 +233,7 @@ function PairSparkline({ pair, getZ }: { pair: RatioPair; /** Built when the row
     ctx.stroke();
     ctx.setLineDash([]);
 
-    ctx.strokeStyle = "#0ea5e9";
+    ctx.strokeStyle = guardLine("#0ea5e9", theme);
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let i = 0; i < samples.length; i++) {
@@ -226,9 +246,9 @@ function PairSparkline({ pair, getZ }: { pair: RatioPair; /** Built when the row
     const lastY = midY - (samples[samples.length - 1].value / maxAbs) * (plotH / 2);
     ctx.beginPath();
     ctx.arc(w - pad, lastY, 2, 0, Math.PI * 2);
-    ctx.fillStyle = zScoreColor(pair.zScore);
+    ctx.fillStyle = guardLine(zScoreColor(pair.zScore), theme);
     ctx.fill();
-  }, [pair, zSeries]);
+  }, [pair, zSeries, theme]);
 
   return (
     <canvas
@@ -819,7 +839,7 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
                 </span>
                 <span
                   className="font-mono font-bold"
-                  style={{ color: zScoreColor(selectedPair.zScore) }}
+                  style={{ color: zScoreTextColor(selectedPair.zScore) }}
                 >
                   {selectedPair.zScore.toFixed(3)}
                 </span>
@@ -1075,7 +1095,7 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
                 placeholder='Search pairs — e.g. "AMT", "AMT/SBAC", "PLD REXR", "WELL/health"'
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="h-6 text-[11px] font-mono bg-transparent border-none shadow-none focus-visible:ring-0 px-0 placeholder:text-muted-foreground/50"
+                className="h-6 text-[11px] font-mono bg-transparent border-none shadow-none focus-visible:ring-0 px-0 placeholder:text-muted-foreground dark:placeholder:text-muted-foreground/50"
                 data-testid="pair-search"
               />
               {searchQuery && (
@@ -1194,7 +1214,7 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
                         <div className="flex items-center">
                           <span className="truncate min-w-0" title={pairLabel(pair)}>
                             <span className={pair.tickerA.startsWith("BASKET:") ? "text-amber-300" : "text-foreground"}>{pair.labelA ?? pair.tickerA}</span>
-                            <span className="text-muted-foreground/60">/</span>
+                            <span className="text-muted-foreground dark:text-muted-foreground/60">/</span>
                             <span className={pair.tickerB.startsWith("BASKET:") ? "text-amber-300" : "text-foreground"}>{pair.labelB ?? pair.tickerB}</span>
                           </span>
                           <button
@@ -1212,7 +1232,7 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
                       </td>
                       <td className="text-right px-2 py-1.5">{pair.currentRatio.toFixed(3)}</td>
                       <td className="text-right px-2 py-1.5">
-                        <span className="font-bold" style={{ color: zScoreColor(pair.zScore) }}>
+                        <span className="font-bold" style={{ color: zScoreTextColor(pair.zScore) }}>
                           {pair.zScore >= 0 ? "+" : ""}{pair.zScore.toFixed(2)}
                         </span>
                       </td>

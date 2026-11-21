@@ -110,7 +110,7 @@ export default function GridLayoutPicker({ value, onChange, testId }: GridLayout
             </button></Hinted>
           ))}
         </div>
-        <p className="text-[9px] text-muted-foreground/60 mt-2 px-1">
+        <p className="text-[9px] text-muted-foreground dark:text-muted-foreground/60 mt-2 px-1">
           Double-click a chart to expand it full-screen.
         </p>
       </PopoverContent>

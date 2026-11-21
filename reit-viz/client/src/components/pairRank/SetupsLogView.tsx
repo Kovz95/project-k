@@ -154,7 +154,7 @@ export function SetupsLogView({ legs, settings, h }: { legs: string[]; settings:
             {" · "}<span data-testid="prk-setups-log-count">{log.entries.length}</span> logged
           </div>
           {tabSpec && !sameSetupsLogSpec(log.spec, tabSpec) && (
-            <div className="text-[11px] text-amber-300/90" data-testid="prk-setups-log-mismatch">This log runs its own saved names and settings, not the tab's current ones (they're shown above).</div>
+            <div className="text-[11px] text-amber-300 dark:text-amber-300/90" data-testid="prk-setups-log-mismatch">This log runs its own saved names and settings, not the tab's current ones (they're shown above).</div>
           )}
           {log.entries.length === 0 ? (
             <div className="text-xs text-muted-foreground" data-testid="prk-setups-log-empty">

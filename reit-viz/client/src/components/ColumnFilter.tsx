@@ -40,7 +40,7 @@ export function ColumnFilterButton<T>({ cf, columnKey, rows, className }: { cf: 
           onMouseDown={(e) => e.stopPropagation()}
           className={cn(
             "inline-flex items-center justify-center w-4 h-4 rounded-sm align-middle shrink-0 transition-colors",
-            active ? "text-primary bg-primary/15" : "text-muted-foreground/40 hover:text-foreground hover:bg-muted/60",
+            active ? "text-primary bg-primary/15" : "text-muted-foreground dark:text-muted-foreground/40 hover:text-foreground hover:bg-muted/60",
             className,
           )}
           data-testid={tid}

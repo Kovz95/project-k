@@ -8,6 +8,7 @@ import { ctrlWheelZoom } from "@/lib/ctrlWheelZoom";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { Button } from "@/components/ui/button";
 import { createChart, ColorType, CrosshairMode, LineSeries, HistogramSeries, LineStyle } from "lightweight-charts";
+import { createThemedChart } from "@/lib/themedChart";
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
 import { makeSplitViewPreserver } from "@/lib/chartView";
 import { RefreshCw, Info, SortAsc, SortDesc, Maximize2, Minimize2, ExternalLink, CopyPlus, X, Plus } from "lucide-react";
@@ -128,6 +129,11 @@ type ChartSyncGroup = ReturnType<typeof createChartSyncGroup>;
 const COLOR_TOTAL = "#e5e7eb";
 const COLOR_MULT = "#38bdf8";
 const COLOR_EST = "#fbbf24";
+// Same colours for DOM text (tooltip labels) via the theme-aware palette vars:
+// identical in dark, the readable 700 shades on light.
+const CSS_TOTAL = "rgb(var(--c-gray-200))";
+const CSS_MULT = "rgb(var(--c-sky-400))";
+const CSS_EST = "rgb(var(--c-amber-400))";
 
 // Fired by the header Auto-size button; SinglePanel resets chart heights and
 // every chart refits its time scale (same pattern as reit-viz-reset-subcharts).
@@ -180,7 +186,7 @@ export function downloadCsv(content: string, filename: string) {
 
 export const fmtPct = (v: number, dp = 2) => Number.isFinite(v) ? `${v >= 0 ? "+" : ""}${v.toFixed(dp)}%` : "—";
 export const fmtShare = (v: number) => Number.isFinite(v) ? `${(v * 100).toFixed(0)}%` : "—";
-export const colorForValue = (v: number) => !Number.isFinite(v) || v === 0 ? "text-muted-foreground" : v > 0 ? "text-emerald-500" : "text-rose-500";
+export const colorForValue = (v: number) => !Number.isFinite(v) || v === 0 ? "text-muted-foreground" : v > 0 ? "text-emerald-700 dark:text-emerald-500" : "text-rose-700 dark:text-rose-500";
 
 // ── Earnings vertical-line helper (same idea as the Charts tab markers) ──────
 
@@ -265,7 +271,7 @@ function CumulativeChart({ data, earningsDates = [], spacerTimes = [], sync, hei
     const init = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) { requestAnimationFrame(init); return; }
-      const chart = createChart(el, { ...CHART_OPTIONS_BASE, grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } }, width: rect.width, height: rect.height });
+      const chart = createThemedChart(el, { ...CHART_OPTIONS_BASE, grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } }, width: rect.width, height: rect.height });
       ctrlWheelZoom(el, chart);
       chartRef.current = chart;
       viewRef.current.markRecreated();
@@ -348,9 +354,9 @@ function CumulativeChart({ data, earningsDates = [], spacerTimes = [], sync, hei
         <div className="pointer-events-none absolute z-10 rounded border border-border bg-popover/95 px-2 py-1 text-[10px] shadow-md backdrop-blur"
           style={{ left: Math.min(tooltip.x + 12, (containerRef.current?.clientWidth ?? 0) - 160), top: Math.max(8, tooltip.y - 60) }}>
           <div className="text-muted-foreground mb-0.5">{tooltip.date}</div>
-          <div className="flex items-center justify-between gap-3"><span style={{ color: COLOR_TOTAL }}>Total</span><span className="font-mono">{tooltip.total.toFixed(2)}%</span></div>
-          <div className="flex items-center justify-between gap-3"><span style={{ color: COLOR_MULT }}>Multiple</span><span className="font-mono">{tooltip.mult.toFixed(2)}%</span></div>
-          <div className="flex items-center justify-between gap-3"><span style={{ color: COLOR_EST }}>Estimates</span><span className="font-mono">{tooltip.est.toFixed(2)}%</span></div>
+          <div className="flex items-center justify-between gap-3"><span style={{ color: CSS_TOTAL }}>Total</span><span className="font-mono">{tooltip.total.toFixed(2)}%</span></div>
+          <div className="flex items-center justify-between gap-3"><span style={{ color: CSS_MULT }}>Multiple</span><span className="font-mono">{tooltip.mult.toFixed(2)}%</span></div>
+          <div className="flex items-center justify-between gap-3"><span style={{ color: CSS_EST }}>Estimates</span><span className="font-mono">{tooltip.est.toFixed(2)}%</span></div>
         </div>
       )}
     </div>
@@ -386,7 +392,7 @@ function MultipleLevelChart({ data, ctx, spacerTimes = [], sync, height = 200, f
     const init = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) { requestAnimationFrame(init); return; }
-      const chart = createChart(el, { ...CHART_OPTIONS_BASE, grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } }, width: rect.width, height: rect.height });
+      const chart = createThemedChart(el, { ...CHART_OPTIONS_BASE, grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } }, width: rect.width, height: rect.height });
       ctrlWheelZoom(el, chart);
       chartRef.current = chart;
       viewRef.current.markRecreated();
@@ -476,7 +482,7 @@ function RollingChart({ data, earningsDates = [], spacerTimes = [], sync, height
     const init = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) { requestAnimationFrame(init); return; }
-      const chart = createChart(el, { ...CHART_OPTIONS_BASE, grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } }, width: rect.width, height: rect.height });
+      const chart = createThemedChart(el, { ...CHART_OPTIONS_BASE, grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } }, width: rect.width, height: rect.height });
       ctrlWheelZoom(el, chart);
       chartRef.current = chart;
       viewRef.current.markRecreated();
@@ -555,9 +561,9 @@ function RollingChart({ data, earningsDates = [], spacerTimes = [], sync, height
         <div className="pointer-events-none absolute z-10 rounded border border-border bg-popover/95 px-2 py-1 text-[10px] shadow-md backdrop-blur"
           style={{ left: Math.min(tooltip.x + 12, (containerRef.current?.clientWidth ?? 0) - 180), top: Math.max(8, tooltip.y - 70) }}>
           <div className="text-muted-foreground mb-0.5">{tooltip.date}</div>
-          <div className="flex items-center justify-between gap-3"><span style={{ color: COLOR_TOTAL }}>Total Δln(P)</span><span className="font-mono">{tooltip.total.toFixed(2)}%</span></div>
-          <div className="flex items-center justify-between gap-3"><span style={{ color: COLOR_MULT }}>Δln(Multiple)</span><span className="font-mono">{tooltip.mult.toFixed(2)}%</span></div>
-          <div className="flex items-center justify-between gap-3"><span style={{ color: COLOR_EST }}>Δln(Estimate)</span><span className="font-mono">{tooltip.est.toFixed(2)}%</span></div>
+          <div className="flex items-center justify-between gap-3"><span style={{ color: CSS_TOTAL }}>Total Δln(P)</span><span className="font-mono">{tooltip.total.toFixed(2)}%</span></div>
+          <div className="flex items-center justify-between gap-3"><span style={{ color: CSS_MULT }}>Δln(Multiple)</span><span className="font-mono">{tooltip.mult.toFixed(2)}%</span></div>
+          <div className="flex items-center justify-between gap-3"><span style={{ color: CSS_EST }}>Δln(Estimate)</span><span className="font-mono">{tooltip.est.toFixed(2)}%</span></div>
         </div>
       )}
     </div>
@@ -592,7 +598,7 @@ function ShareChart({ data, earningsDates = [], spacerTimes = [], sync, height =
     const init = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) { requestAnimationFrame(init); return; }
-      const chart = createChart(el, { ...CHART_OPTIONS_BASE, grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } }, width: rect.width, height: rect.height });
+      const chart = createThemedChart(el, { ...CHART_OPTIONS_BASE, grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } }, width: rect.width, height: rect.height });
       ctrlWheelZoom(el, chart);
       chartRef.current = chart;
       viewRef.current.markRecreated();
@@ -687,8 +693,8 @@ function ShareChart({ data, earningsDates = [], spacerTimes = [], sync, height =
         <div className="pointer-events-none absolute z-10 rounded border border-border bg-popover/95 px-2 py-1 text-[10px] shadow-md backdrop-blur"
           style={{ left: Math.min(tooltip.x + 12, (containerRef.current?.clientWidth ?? 0) - 170), top: Math.max(8, tooltip.y - 55) }}>
           <div className="text-muted-foreground mb-0.5">{tooltip.date}</div>
-          <div className="flex items-center justify-between gap-3"><span style={{ color: COLOR_MULT }}>Multiple share</span><span className="font-mono">{tooltip.mult.toFixed(0)}%</span></div>
-          <div className="flex items-center justify-between gap-3"><span style={{ color: COLOR_EST }}>Est share</span><span className="font-mono">{tooltip.est.toFixed(0)}%</span></div>
+          <div className="flex items-center justify-between gap-3"><span style={{ color: CSS_MULT }}>Multiple share</span><span className="font-mono">{tooltip.mult.toFixed(0)}%</span></div>
+          <div className="flex items-center justify-between gap-3"><span style={{ color: CSS_EST }}>Est share</span><span className="font-mono">{tooltip.est.toFixed(0)}%</span></div>
         </div>
       )}
     </div>
@@ -1473,7 +1479,7 @@ export function TablePanel({ rows, sortKey, sortDir, handleSort, loadingTable, t
                 <td className={`px-2 py-1 text-right font-mono ${colorForValue(row.estimatePct)}`}>{fmtPct(row.estimatePct)}</td>
                 <td className="px-2 py-1 text-right font-mono">{fmtShare(row.multipleShare)}</td>
                 <td className="px-2 py-1 text-center">
-                  <span className={`px-1.5 py-0.5 rounded text-[9px] ${row.sameDirection ? "bg-emerald-500/15 text-emerald-500" : "bg-rose-500/15 text-rose-500"}`}>
+                  <span className={`px-1.5 py-0.5 rounded text-[9px] ${row.sameDirection ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-500" : "bg-rose-500/15 text-rose-700 dark:text-rose-500"}`}>
                     {row.sameDirection ? "aligned" : "offsetting"}
                   </span>
                 </td>

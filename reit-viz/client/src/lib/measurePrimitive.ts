@@ -12,6 +12,7 @@
  * last bar, and the projected date is labelled on the time axis.
  */
 import type { IChartApi, ISeriesApi, Time } from "lightweight-charts";
+import { currentTheme } from "./theme";
 
 /* ── Types ────────────────────────────────────────────────────────── */
 
@@ -46,8 +47,10 @@ const UP_FILL = "rgba(8, 153, 129, 0.18)";
 const UP_LINE = "rgba(8, 153, 129, 0.95)";
 const DOWN_FILL = "rgba(242, 54, 69, 0.18)";
 const DOWN_LINE = "rgba(242, 54, 69, 0.95)";
-const BAND_FILL = "rgba(125, 211, 252, 0.08)";
-const BAND_LINE = "rgba(125, 211, 252, 0.55)";
+// Projected-span band (all-panes followers): sky on dark, deeper sky on light.
+const bandFill = () => (currentTheme() === "light" ? "rgba(2, 132, 199, 0.08)" : "rgba(125, 211, 252, 0.08)");
+const bandLine = () => (currentTheme() === "light" ? "rgba(2, 132, 199, 0.6)" : "rgba(125, 211, 252, 0.55)");
+const bandText = () => (currentTheme() === "light" ? "rgba(3, 105, 161, 0.95)" : "rgba(186, 230, 253, 0.95)");
 
 const isAhead = (n: number | undefined): n is number => typeof n === "number" && n > 0;
 export const specHasFuture = (s: MeasureSpec) => isAhead(s.startAhead) || isAhead(s.endAhead) || !!s.band;
@@ -197,9 +200,9 @@ class MeasureRenderer {
     const xb = ts.logicalToCoordinate((a + b.toAhead) as any);
     if (xa == null || xb == null) return;
     const left = Math.min(xa, xb), w = Math.max(Math.abs(xb - xa), 1);
-    ctx.fillStyle = BAND_FILL;
+    ctx.fillStyle = bandFill();
     ctx.fillRect(left, 0, w, paneH);
-    ctx.strokeStyle = BAND_LINE;
+    ctx.strokeStyle = bandLine();
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 4]);
     ctx.beginPath();
@@ -209,7 +212,7 @@ class MeasureRenderer {
     ctx.setLineDash([]);
     if (b.label) {
       ctx.font = "11px 'JetBrains Mono', 'SF Mono', monospace";
-      ctx.fillStyle = "rgba(186, 230, 253, 0.95)";
+      ctx.fillStyle = bandText();
       ctx.textAlign = "right";
       ctx.fillText(b.label, left + w - 4, 14);
     }
@@ -274,7 +277,7 @@ export class MeasurePrimitive {
     if (!chart) return [];
     const spec = this._current ?? this._committed[this._committed.length - 1] ?? null;
     if (!spec || !specHasFuture(spec)) return [];
-    const back = spec.band ? BAND_LINE : spec.up ? UP_LINE : DOWN_LINE;
+    const back = spec.band ? bandLine() : spec.up ? UP_LINE : DOWN_LINE;
     const out: any[] = [];
     const label = (time: string, ahead: number | undefined) => {
       if (!isAhead(ahead)) return;

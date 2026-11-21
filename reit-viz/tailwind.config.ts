@@ -1,4 +1,48 @@
 import type { Config } from "tailwindcss";
+import twColors from "tailwindcss/colors";
+import plugin from "tailwindcss/plugin";
+
+// ── Theme-aware Tailwind palette (docs/light-mode-plan.md §3) ─────────────────
+// The app was written dark-first: ~2,000 `text-<colour>-300/400` classes that
+// wash out on white. Instead of editing each one, every palette colour is a CSS
+// variable whose value depends on the theme:
+//   .dark  → exactly Tailwind's own colours (dark mode unchanged)
+//   :root  → (light) the pale shades 50–400 swap for darker ones of the same hue.
+//            (300 → 800: 300 is the "active chip" text on its own 15% tint, where
+//            700 dips just under AA at 9–10px.) 700 is the darkest shade that still reads as the hue and passes WCAG
+//            AA text contrast on white for every family (worst: yellow-700 4.92).
+//            Neutrals map one step lighter (400 → 600) so muted grey text keeps
+//            its hierarchy below the foreground. 500–950 are solid fills and
+//            translucent tints — they already work on white, so they stay.
+// `white` / `black` are NOT remapped: text-white on a solid button must stay white.
+const PALETTE_FAMILIES = [
+  "red", "orange", "amber", "yellow", "lime", "green", "emerald", "teal", "cyan", "sky", "blue",
+  "indigo", "violet", "purple", "fuchsia", "pink", "rose", "slate", "gray", "zinc", "neutral", "stone",
+] as const;
+const NEUTRALS = new Set(["slate", "gray", "zinc", "neutral", "stone"]);
+const SHADES = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950] as const;
+const LIGHT_SHADE: Record<number, number> = { 50: 950, 100: 900, 200: 800, 300: 800, 400: 700 };
+const LIGHT_SHADE_NEUTRAL: Record<number, number> = { 50: 900, 100: 800, 200: 700, 300: 600, 400: 600 };
+const hexRgb = (hex: string) => {
+  const h = hex.replace("#", "");
+  return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)).join(" ");
+};
+const paletteColors = Object.fromEntries(
+  PALETTE_FAMILIES.map((f) => [f, Object.fromEntries(SHADES.map((sh) => [sh, `rgb(var(--c-${f}-${sh}) / <alpha-value>)`]))]),
+);
+const paletteVars = (light: boolean) =>
+  Object.fromEntries(
+    PALETTE_FAMILIES.flatMap((f) =>
+      SHADES.map((sh) => {
+        const map = NEUTRALS.has(f) ? LIGHT_SHADE_NEUTRAL : LIGHT_SHADE;
+        const src = light ? map[sh] ?? sh : sh;
+        return [`--c-${f}-${sh}`, hexRgb((twColors as any)[f][src])];
+      }),
+    ),
+  );
+const themedPalette = plugin(({ addBase }) => {
+  addBase({ ":root": paletteVars(true), ".dark": paletteVars(false) });
+});
 
 export default {
   darkMode: ["class"],
@@ -11,6 +55,10 @@ export default {
         sm: ".1875rem", /* 3px */
       },
       colors: {
+        ...paletteColors,
+        // Contrast colour against the page: exactly white in dark (so former
+        // `bg-white/5`-style overlays render identically there), slate-900 in light.
+        ink: "rgb(var(--ink) / <alpha-value>)",
         // Flat / base colors (regular buttons)
         background: "hsl(var(--background) / <alpha-value>)",
         foreground: "hsl(var(--foreground) / <alpha-value>)",
@@ -103,5 +151,5 @@ export default {
       },
     },
   },
-  plugins: [require("tailwindcss-animate"), require("@tailwindcss/typography")],
+  plugins: [require("tailwindcss-animate"), require("@tailwindcss/typography"), themedPalette],
 } satisfies Config;

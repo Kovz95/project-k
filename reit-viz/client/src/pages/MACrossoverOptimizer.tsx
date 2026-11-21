@@ -2688,11 +2688,11 @@ export default function MACrossoverOptimizer() {
                                         <td className="px-2 py-1">{p.legAlabel}</td>
                                         <td className="px-2 py-1">{p.legBlabel}</td>
                                         <td className="px-2 py-1 text-right text-muted-foreground">{p.bullSignals}</td>
-                                        <td className={`px-2 py-1 text-right ${s?.hitRate["1M"] !== null && s?.hitRate["1M"] !== undefined ? hitRateColor(s.hitRate["1M"]) : "text-muted-foreground/40"}`}>{s?.hitRate["1M"] !== null && s?.hitRate["1M"] !== undefined ? pct(s.hitRate["1M"]) : "—"}</td>
-                                        <td className={`px-2 py-1 text-right ${s?.hitRate["3M"] !== null && s?.hitRate["3M"] !== undefined ? hitRateColor(s.hitRate["3M"]) : "text-muted-foreground/40"}`}>{s?.hitRate["3M"] !== null && s?.hitRate["3M"] !== undefined ? pct(s.hitRate["3M"]) : "—"}</td>
-                                        <td className={`px-2 py-1 text-right ${s?.hitRate["6M"] !== null && s?.hitRate["6M"] !== undefined ? hitRateColor(s.hitRate["6M"]) : "text-muted-foreground/40"}`}>{s?.hitRate["6M"] !== null && s?.hitRate["6M"] !== undefined ? pct(s.hitRate["6M"]) : "—"}</td>
+                                        <td className={`px-2 py-1 text-right ${s?.hitRate["1M"] !== null && s?.hitRate["1M"] !== undefined ? hitRateColor(s.hitRate["1M"]) : "text-muted-foreground dark:text-muted-foreground/40"}`}>{s?.hitRate["1M"] !== null && s?.hitRate["1M"] !== undefined ? pct(s.hitRate["1M"]) : "—"}</td>
+                                        <td className={`px-2 py-1 text-right ${s?.hitRate["3M"] !== null && s?.hitRate["3M"] !== undefined ? hitRateColor(s.hitRate["3M"]) : "text-muted-foreground dark:text-muted-foreground/40"}`}>{s?.hitRate["3M"] !== null && s?.hitRate["3M"] !== undefined ? pct(s.hitRate["3M"]) : "—"}</td>
+                                        <td className={`px-2 py-1 text-right ${s?.hitRate["6M"] !== null && s?.hitRate["6M"] !== undefined ? hitRateColor(s.hitRate["6M"]) : "text-muted-foreground dark:text-muted-foreground/40"}`}>{s?.hitRate["6M"] !== null && s?.hitRate["6M"] !== undefined ? pct(s.hitRate["6M"]) : "—"}</td>
                                         <td className="px-2 py-1 text-right">{s?.avgReturn["3M"] !== null && s?.avgReturn["3M"] !== undefined ? pctSigned(s.avgReturn["3M"]) : "—"}</td>
-                                        <td className={`px-2 py-1 text-right ${s?.profitFactor["3M"] !== null && s?.profitFactor["3M"] !== undefined ? profitFactorColor(s.profitFactor["3M"]) : "text-muted-foreground/40"}`}>{s?.profitFactor["3M"] !== null && s?.profitFactor["3M"] !== undefined ? s.profitFactor["3M"].toFixed(2) : "—"}</td>
+                                        <td className={`px-2 py-1 text-right ${s?.profitFactor["3M"] !== null && s?.profitFactor["3M"] !== undefined ? profitFactorColor(s.profitFactor["3M"]) : "text-muted-foreground dark:text-muted-foreground/40"}`}>{s?.profitFactor["3M"] !== null && s?.profitFactor["3M"] !== undefined ? s.profitFactor["3M"].toFixed(2) : "—"}</td>
                                         <td className={`px-2 py-1 text-right font-bold ${scoreTextColor(p.bullScore)}`}>{p.bullScore.toFixed(0)}</td>
                                       </tr>
                                     );
@@ -2738,11 +2738,11 @@ export default function MACrossoverOptimizer() {
                                         <td className="px-2 py-1">{p.legAlabel}</td>
                                         <td className="px-2 py-1">{p.legBlabel}</td>
                                         <td className="px-2 py-1 text-right text-muted-foreground">{p.bearSignals}</td>
-                                        <td className={`px-2 py-1 text-right ${s?.hitRate["1M"] !== null && s?.hitRate["1M"] !== undefined ? hitRateColor(s.hitRate["1M"]) : "text-muted-foreground/40"}`}>{s?.hitRate["1M"] !== null && s?.hitRate["1M"] !== undefined ? pct(s.hitRate["1M"]) : "—"}</td>
-                                        <td className={`px-2 py-1 text-right ${s?.hitRate["3M"] !== null && s?.hitRate["3M"] !== undefined ? hitRateColor(s.hitRate["3M"]) : "text-muted-foreground/40"}`}>{s?.hitRate["3M"] !== null && s?.hitRate["3M"] !== undefined ? pct(s.hitRate["3M"]) : "—"}</td>
-                                        <td className={`px-2 py-1 text-right ${s?.hitRate["6M"] !== null && s?.hitRate["6M"] !== undefined ? hitRateColor(s.hitRate["6M"]) : "text-muted-foreground/40"}`}>{s?.hitRate["6M"] !== null && s?.hitRate["6M"] !== undefined ? pct(s.hitRate["6M"]) : "—"}</td>
+                                        <td className={`px-2 py-1 text-right ${s?.hitRate["1M"] !== null && s?.hitRate["1M"] !== undefined ? hitRateColor(s.hitRate["1M"]) : "text-muted-foreground dark:text-muted-foreground/40"}`}>{s?.hitRate["1M"] !== null && s?.hitRate["1M"] !== undefined ? pct(s.hitRate["1M"]) : "—"}</td>
+                                        <td className={`px-2 py-1 text-right ${s?.hitRate["3M"] !== null && s?.hitRate["3M"] !== undefined ? hitRateColor(s.hitRate["3M"]) : "text-muted-foreground dark:text-muted-foreground/40"}`}>{s?.hitRate["3M"] !== null && s?.hitRate["3M"] !== undefined ? pct(s.hitRate["3M"]) : "—"}</td>
+                                        <td className={`px-2 py-1 text-right ${s?.hitRate["6M"] !== null && s?.hitRate["6M"] !== undefined ? hitRateColor(s.hitRate["6M"]) : "text-muted-foreground dark:text-muted-foreground/40"}`}>{s?.hitRate["6M"] !== null && s?.hitRate["6M"] !== undefined ? pct(s.hitRate["6M"]) : "—"}</td>
                                         <td className="px-2 py-1 text-right">{s?.avgReturn["3M"] !== null && s?.avgReturn["3M"] !== undefined ? pctSigned(s.avgReturn["3M"]) : "—"}</td>
-                                        <td className={`px-2 py-1 text-right ${s?.profitFactor["3M"] !== null && s?.profitFactor["3M"] !== undefined ? profitFactorColor(s.profitFactor["3M"]) : "text-muted-foreground/40"}`}>{s?.profitFactor["3M"] !== null && s?.profitFactor["3M"] !== undefined ? s.profitFactor["3M"].toFixed(2) : "—"}</td>
+                                        <td className={`px-2 py-1 text-right ${s?.profitFactor["3M"] !== null && s?.profitFactor["3M"] !== undefined ? profitFactorColor(s.profitFactor["3M"]) : "text-muted-foreground dark:text-muted-foreground/40"}`}>{s?.profitFactor["3M"] !== null && s?.profitFactor["3M"] !== undefined ? s.profitFactor["3M"].toFixed(2) : "—"}</td>
                                         <td className={`px-2 py-1 text-right font-bold ${scoreTextColor(p.bearScore)}`}>{p.bearScore.toFixed(0)}</td>
                                       </tr>
                                     );
@@ -2876,7 +2876,7 @@ export default function MACrossoverOptimizer() {
                               const val = currentValueFor(r.tr, screenCfg.label);
                               const detail = currentDetailFor(r.tr, screenCfg.label);
                               return (
-                                <tr key={r.tr.ticker} className="border-b border-border/10 hover:bg-white/5" data-testid={`ma-screen-row-${r.tr.ticker}`}>
+                                <tr key={r.tr.ticker} className="border-b border-border/10 hover:bg-ink/5" data-testid={`ma-screen-row-${r.tr.ticker}`}>
                                   <td className="px-2 py-1 font-bold text-foreground whitespace-nowrap">
                                     {r.tr.ticker}
                                     <OpenInChartsButton ticker={chartsSym(r.tr.ticker)} source="MA Crossover" testId={`ma-screen-open-charts-${r.tr.ticker}`} className="ml-1.5" />
@@ -2927,7 +2927,7 @@ export default function MACrossoverOptimizer() {
                         Clear
                       </button></Hinted>
                     )}
-                    <span className="text-[9px] font-mono text-muted-foreground/70 mx-1">click column to sort</span>
+                    <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/70 mx-1">click column to sort</span>
                     <div className="flex items-center gap-1">
                       <label className="text-[10px] font-mono text-muted-foreground">RANK BY</label>
                       <Hinted id="ma-rank-by"><select data-testid="ma-rank-by" value={rankBy} onChange={(e) => setRankBy(e.target.value)} className="text-[10px] font-mono bg-background border border-border rounded px-1.5 py-0.5">
@@ -3001,7 +3001,7 @@ export default function MACrossoverOptimizer() {
                           const rawVal = data ? tr.currentValueByConfig?.[data.cfg.configLabel] : undefined;
                           const curDetail = currentDetailFor(tr, data?.cfg.configLabel);
                           const dir = signalDirection(curSig);
-                          const rowCls = expanded ? "bg-primary/10" : dir === "buy" ? "bg-emerald-600/10 hover:bg-emerald-600/15" : dir === "short" ? "bg-red-600/10 hover:bg-red-600/15" : "hover:bg-white/5";
+                          const rowCls = expanded ? "bg-primary/10" : dir === "buy" ? "bg-emerald-600/10 hover:bg-emerald-600/15" : dir === "short" ? "bg-red-600/10 hover:bg-red-600/15" : "hover:bg-ink/5";
                           return (
                             <tr key={`${tr.ticker}-${key}`} className={`${rowCls} cursor-pointer ${first ? "border-t border-border" : "border-t border-border/30"}`} onClick={() => setExpandedTicker(expanded ? null : tr.ticker)} data-testid={`row-${tr.ticker}-${key}`}>
                               <td className="px-2 py-1 font-bold text-foreground sticky left-0 bg-card z-10 border-r border-border whitespace-nowrap">
@@ -3059,7 +3059,7 @@ export default function MACrossoverOptimizer() {
                                     {score.toFixed(0)}
                                   </span>
                                 ) : (
-                                  <span className="text-muted-foreground/40">–</span>
+                                  <span className="text-muted-foreground dark:text-muted-foreground/40">–</span>
                                 )}
                               </td>
                               <td className="text-right px-2 py-1 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>

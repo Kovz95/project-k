@@ -167,7 +167,7 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
                     <div key={t.ticker} className={`font-mono text-[11px] flex items-center gap-2 ${isExcluded(t.ticker) ? "text-muted-foreground" : ""}`} data-testid={`series-health-ticker-${t.ticker}`}>
                       <span>
                         {t.ticker} <span className="text-muted-foreground">ends {t.lastDate}{isExcluded(t.ticker) ? (autoExcluded[t.ticker] ? " · hidden automatically" : " · excluded") : ""}</span>
-                        {autoExcluded[t.ticker] && <span className="text-muted-foreground/70" title={autoExcluded[t.ticker]}> ({autoExcluded[t.ticker].split(" · ")[0]})</span>}
+                        {autoExcluded[t.ticker] && <span className="text-muted-foreground dark:text-muted-foreground/70" title={autoExcluded[t.ticker]}> ({autoExcluded[t.ticker].split(" · ")[0]})</span>}
                       </span>
                       {!isExcluded(t.ticker) && (
                         <button

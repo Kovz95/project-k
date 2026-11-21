@@ -13,6 +13,7 @@
  * the caller so the gradient matches the MA's chosen thickness / style.
  */
 import type { IChartApi, ISeriesApi, Time } from "lightweight-charts";
+import { guardLine } from "./chartTheme";
 
 export interface GLPoint {
   time: Time;
@@ -78,7 +79,8 @@ class GradientLineRenderer {
 
       const rgb = toRgb(this._opts.color);
       if (!rgb) return;
-      const [r, g, b] = rgb;
+      // Light theme: the same contrast guard every other line gets.
+      const [r, g, b] = toRgb(guardLine(this._opts.color)) ?? rgb;
 
       ctx.save();
       ctx.lineWidth = this._opts.width;

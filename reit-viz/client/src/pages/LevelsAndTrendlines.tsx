@@ -74,6 +74,7 @@ import {
   LineSeries,
   LineStyle,
 } from "lightweight-charts";
+import { createThemedChart } from "@/lib/themedChart";
 import { PagePresets } from "@/components/PagePresets";
 import { useUniversePin } from "@/lib/universePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
@@ -219,7 +220,7 @@ function CombinedChart({ bars, levels, lines, ticker, height = 480, futureBars =
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    const chart = createChart(el, {
+    const chart = createThemedChart(el, {
       width: el.clientWidth,
       height,
       layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#9ca3af", fontSize: 11, fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" },
@@ -1309,7 +1310,7 @@ export default function LevelsAndTrendlines() {
               {pcLegs.length < 2 ? ("Pick at least two legs to generate pairs. Each selection level intersects with the others.") : (
                 <>{pcLegs.length} legs → <span className="font-bold">{pcPairCount}</span> unordered pairs (A/B == B/A)</>
               )}
-              {pcLegs.length > 0 && pcLegs.length <= 24 && (<span className="ml-2 text-muted-foreground/70">[{pcLegs.join(", ")}]</span>)}
+              {pcLegs.length > 0 && pcLegs.length <= 24 && (<span className="ml-2 text-muted-foreground dark:text-muted-foreground/70">[{pcLegs.join(", ")}]</span>)}
             </div>
           </div>
         )}
@@ -1744,7 +1745,7 @@ export default function LevelsAndTrendlines() {
                               <span className="text-muted-foreground">Plotting {selectedLevels.length} of {item.topLevels.length} levels</span>
                               <Hinted id="sr-select-all"><button onClick={() => setSelectedLevelIdxs((prev) => ({ ...prev, [item.ticker]: new Set(item.topLevels.map((_: any, i: number) => i)) }))} className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground hover:text-foreground" data-testid={`sr-select-all-${item.ticker}`}>Select all</button></Hinted>
                               <Hinted id="sr-clear"><button onClick={() => setSelectedLevelIdxs((prev) => ({ ...prev, [item.ticker]: new Set() }))} className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground hover:text-foreground" data-testid={`sr-clear-${item.ticker}`}>Clear</button></Hinted>
-                              <Hinted id="sr-send-all-charts"><button onClick={() => sendLevelsToCharts(item.ticker, selectedLevels, item.pairA, item.pairB)} disabled={selectedLevels.length === 0} className={`px-2 py-0.5 rounded ${selectedLevels.length === 0 ? "bg-muted text-muted-foreground/40 cursor-not-allowed" : "bg-cyan-500/20 text-cyan-400 hover:bg-cyan-500/30"}`} data-testid={`sr-send-all-charts-${item.ticker}`}>Send {selectedLevels.length} → Charts</button></Hinted>
+                              <Hinted id="sr-send-all-charts"><button onClick={() => sendLevelsToCharts(item.ticker, selectedLevels, item.pairA, item.pairB)} disabled={selectedLevels.length === 0} className={`px-2 py-0.5 rounded ${selectedLevels.length === 0 ? "bg-muted text-muted-foreground dark:text-muted-foreground/40 cursor-not-allowed" : "bg-cyan-500/20 text-cyan-400 hover:bg-cyan-500/30"}`} data-testid={`sr-send-all-charts-${item.ticker}`}>Send {selectedLevels.length} → Charts</button></Hinted>
                             </div>
                           </div>
                         )}
@@ -1803,7 +1804,7 @@ export default function LevelsAndTrendlines() {
                                         <td className="py-1 px-1 text-right">{(line.rSquared * 100).toFixed(1)}%</td>
                                         <td className="py-1 px-1 text-right">{line.spanBars}</td>
                                         <td className="py-1 px-1 text-right text-muted-foreground">{line.daysSinceLastTouch !== null ? `${line.daysSinceLastTouch}d` : "—"}</td>
-                                        <td className="py-1 px-1">{line.broken ? <span className="px-1 py-0.5 rounded text-[9px] font-bold bg-orange-500/20 text-orange-400">B</span> : <span className="text-muted-foreground/40">—</span>}</td>
+                                        <td className="py-1 px-1">{line.broken ? <span className="px-1 py-0.5 rounded text-[9px] font-bold bg-orange-500/20 text-orange-400">B</span> : <span className="text-muted-foreground dark:text-muted-foreground/40">—</span>}</td>
                                         <td className="py-1 px-1 text-right"><span className="px-1 py-0.5 rounded font-bold" style={{ backgroundColor: scoreBg(line.compositeScore) }}>{(line.compositeScore * 100).toFixed(1)}</span></td>
                                         <td className="py-1 px-1 text-right"><Hinted id="tl-send-charts"><button onClick={(e) => { e.stopPropagation(); sendLinesToCharts(item, [line]); }} className="px-1.5 py-0.5 rounded text-[9px] bg-cyan-500/20 text-cyan-400 hover:bg-cyan-500/30 hover:text-cyan-300" data-testid={`tl-send-charts-${originalIdx}`}>→ Charts</button></Hinted></td>
                                       </tr>
@@ -1817,7 +1818,7 @@ export default function LevelsAndTrendlines() {
                               <span className="text-muted-foreground">Plotting {selectedLines.length} of {item.topLines.length} trendlines</span>
                               <Hinted id="tl-select-all"><button onClick={() => setSelectedLineIdxs((prev) => ({ ...prev, [item.ticker]: new Set(item.topLines.map((_: any, i: number) => i)) }))} className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground hover:text-foreground" data-testid={`tl-select-all-${item.ticker}`}>Select all</button></Hinted>
                               <Hinted id="tl-clear"><button onClick={() => setSelectedLineIdxs((prev) => ({ ...prev, [item.ticker]: new Set() }))} className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground hover:text-foreground" data-testid={`tl-clear-${item.ticker}`}>Clear</button></Hinted>
-                              <Hinted id="tl-send-all-charts"><button onClick={() => sendLinesToCharts(item, selectedLines)} disabled={selectedLines.length === 0} className={`px-2 py-0.5 rounded ${selectedLines.length === 0 ? "bg-muted text-muted-foreground/40 cursor-not-allowed" : "bg-cyan-500/20 text-cyan-400 hover:bg-cyan-500/30"}`} data-testid={`tl-send-all-charts-${item.ticker}`}>Send {selectedLines.length} → Charts</button></Hinted>
+                              <Hinted id="tl-send-all-charts"><button onClick={() => sendLinesToCharts(item, selectedLines)} disabled={selectedLines.length === 0} className={`px-2 py-0.5 rounded ${selectedLines.length === 0 ? "bg-muted text-muted-foreground dark:text-muted-foreground/40 cursor-not-allowed" : "bg-cyan-500/20 text-cyan-400 hover:bg-cyan-500/30"}`} data-testid={`tl-send-all-charts-${item.ticker}`}>Send {selectedLines.length} → Charts</button></Hinted>
                             </div>
                           </div>
                         )}

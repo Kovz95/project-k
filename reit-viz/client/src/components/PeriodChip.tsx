@@ -9,7 +9,7 @@ export default function PeriodChip({ period, className = "", testId }: { period:
   if (!period) return null;
   return (
     <span
-      className={`inline-block align-baseline font-mono font-normal text-[9px] leading-[13px] text-muted-foreground/80 bg-muted px-1 rounded whitespace-nowrap ${className}`}
+      className={`inline-block align-baseline font-mono font-normal text-[9px] leading-[13px] text-muted-foreground dark:text-muted-foreground/80 bg-muted px-1 rounded whitespace-nowrap ${className}`}
       title={`Latest print — ${period.full}`}
       data-testid={testId}
     >

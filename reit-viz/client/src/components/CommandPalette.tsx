@@ -1,7 +1,8 @@
 // Reconstructed from recovered-bundle/index-CsG73Aq_.js (fn jHe + FT helper) on 2026-06-17
 import { useState, useRef, useEffect, useMemo } from "react";
 import { useLocation } from "wouter";
-import { Search, FileText, CornerDownLeft, TrendingUp, Bookmark, Radar, Layers } from "lucide-react";
+import { Search, FileText, CornerDownLeft, TrendingUp, Bookmark, Radar, Layers, Moon, Sun, Monitor } from "lucide-react";
+import { setThemePref, useThemePref, type ThemePref } from "@/lib/theme";
 import { getTickers, type TickerMeta } from "@/lib/dataService";
 import { loadServerPref } from "@/lib/serverPrefs";
 
@@ -29,7 +30,16 @@ export const PENDING_PAIR_TEMPLATE_KEY = "reit-viz:pending-pair-template";
 type PageResult = { kind: "page"; path: string; label: string };
 type TickerResult = { kind: "ticker"; ticker: string; name: string; sector: string };
 type SavedResult = { kind: "screen" | "dislocPreset" | "pairTemplate"; name: string };
-type ResultItem = PageResult | TickerResult | SavedResult;
+type ThemeResult = { kind: "theme"; pref: ThemePref; label: string };
+type ResultItem = PageResult | TickerResult | SavedResult | ThemeResult;
+
+// Theme commands (docs/light-mode-plan.md) — offered once something is typed.
+const THEME_COMMANDS: ThemeResult[] = [
+  { kind: "theme", pref: "dark", label: "Theme: Dark" },
+  { kind: "theme", pref: "light", label: "Theme: Light" },
+  { kind: "theme", pref: "system", label: "Theme: System (follow computer)" },
+];
+const THEME_ICON = { dark: Moon, light: Sun, system: Monitor } as const;
 
 const SAVED_META: Record<SavedResult["kind"], { prefix: string; path: string; pendingKey: string }> = {
   screen: { prefix: "Screen", path: "/universal-screener", pendingKey: PENDING_SCREEN_KEY },
@@ -71,6 +81,7 @@ export default function CommandPalette({ open, onClose, pages }: CommandPaletteP
   const [tickers, setTickers] = useState<TickerMeta[]>([]);
   const [saved, setSaved] = useState<SavedResult[]>([]);
   const [selected, setSelected] = useState(0);
+  const [themePref] = useThemePref();
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -139,6 +150,12 @@ export default function CommandPalette({ open, onClose, pages }: CommandPaletteP
       const score = FT(query, label) ?? FT(query, item.name);
       if (score !== null) scored.push({ item, score: score - 25 });
     }
+    if (query.trim().length >= 2) {
+      for (const cmd of THEME_COMMANDS) {
+        const score = FT(query, cmd.label) ?? FT(query, `${cmd.pref} mode`);
+        if (score !== null) scored.push({ item: cmd, score: score - 40 });
+      }
+    }
     scored.sort((a, b) => a.score - b.score);
     return scored.slice(0, 50).map((s) => s.item);
   }, [query, pages, tickers, saved]);
@@ -157,7 +174,9 @@ export default function CommandPalette({ open, onClose, pages }: CommandPaletteP
   }, [selected]);
 
   function activate(item: ResultItem) {
-    if (item.kind === "page") {
+    if (item.kind === "theme") {
+      setThemePref(item.pref);
+    } else if (item.kind === "page") {
       setLocation(item.path);
     } else if (item.kind === "ticker") {
       // Charts hand-off: if the Dashboard is mounted it consumes the
@@ -255,6 +274,26 @@ export default function CommandPalette({ open, onClose, pages }: CommandPaletteP
                   </button>
                 );
               }
+              if (item.kind === "theme") {
+                const Icon = THEME_ICON[item.pref];
+                return (
+                  <button
+                    key={`th-${item.pref}`}
+                    data-idx={idx}
+                    onMouseEnter={() => setSelected(idx)}
+                    onClick={() => activate(item)}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2 text-sm text-left transition-colors ${
+                      isSel ? "bg-amber-500/15 text-amber-200" : "text-foreground hover:bg-accent"
+                    }`}
+                    data-testid={`cmd-theme-${item.pref}`}
+                  >
+                    <Icon className="w-3.5 h-3.5 text-muted-foreground" />
+                    <span className="flex-1">{item.label}</span>
+                    {themePref === item.pref && <span className="text-[10px] text-muted-foreground font-mono">current</span>}
+                    {isSel && <CornerDownLeft className="w-3.5 h-3.5 text-amber-400" />}
+                  </button>
+                );
+              }
               if (item.kind === "page") {
                 return (
                   <button
@@ -290,7 +329,7 @@ export default function CommandPalette({ open, onClose, pages }: CommandPaletteP
                   <span className="font-mono font-semibold w-16">{tk.ticker}</span>
                   <span className="flex-1 truncate text-muted-foreground">{tk.name}</span>
                   {tk.sector && (
-                    <span className="text-[10px] text-muted-foreground/70 truncate max-w-[120px]">
+                    <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/70 truncate max-w-[120px]">
                       {tk.sector}
                     </span>
                   )}

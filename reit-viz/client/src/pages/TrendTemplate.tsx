@@ -7,6 +7,7 @@ import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Play, Square, Download, ExternalLink, X } from "lucide-react";
 import { ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid } from "recharts";
+import { useChartTheme, themed, guardLine } from "@/lib/chartTheme";
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
 import { useUniverse } from "@/lib/universeContext";
 import { useGroupScope } from "@/lib/useGroupScope";
@@ -100,7 +101,7 @@ const fmtPct = (v: number | null | undefined, dp = 1) => (v == null || !Number.i
 
 function Mark({ p, title }: { p: boolean | null | undefined; title: string }) {
   return (
-    <span title={title} className={`inline-block w-4 text-center font-semibold ${p === true ? "text-emerald-400" : p === false ? "text-red-400" : "text-muted-foreground/50"}`}>
+    <span title={title} className={`inline-block w-4 text-center font-semibold ${p === true ? "text-emerald-400" : p === false ? "text-red-400" : "text-muted-foreground dark:text-muted-foreground/50"}`}>
       {p === true ? "✓" : p === false ? "✗" : "–"}
     </span>
   );
@@ -486,6 +487,11 @@ function openInCharts(ticker: string, frame: TrendFrame, params: TrendTemplatePa
 function TrendDetail({ row, frame, params, metric, onClose }: { row: TrendRow; frame: TrendFrame; params: TrendTemplateParams; metric?: string | null; onClose: () => void }) {
   const [data, setData] = useState<any[] | null>(null);
   const spec = TREND_FRAMES[frame];
+  // Chart chrome per theme: dark keeps the original literals; data lines get guardLine.
+  const ct = useChartTheme();
+  const dark = ct.theme === "dark";
+  const L = (c: string) => guardLine(c, ct.theme);
+  const tick = { fontSize: 10, fill: dark ? "#a1a1aa" : ct.text };
   useEffect(() => {
     let live = true;
     (metric ? loadTrendMetricBars(row.ticker, metric) : loadTrendBars(row.ticker)).then((r) => {
@@ -539,16 +545,16 @@ function TrendDetail({ row, frame, params, metric, onClose }: { row: TrendRow; f
             : (
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={data} margin={{ top: 4, right: 8, bottom: 0, left: 0 }}>
-                  <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
-                  <XAxis dataKey="t" tick={{ fontSize: 10, fill: "#a1a1aa" }} minTickGap={40} />
-                  <YAxis domain={["auto", "auto"]} tick={{ fontSize: 10, fill: "#a1a1aa" }} width={48} />
-                  <Tooltip contentStyle={{ background: "#18181b", border: "1px solid #3f3f46", fontSize: 11 }} formatter={(v: any, k: any) => [typeof v === "number" ? v.toFixed(2) : v, ({ close: "Close", fast: `${spec.fast}${u} MA`, mid: `${spec.mid}${u} MA`, slow: `${spec.slow}${u} MA`, low52: "52w low", high52: "52w high" } as any)[k] ?? k]} />
-                  <Line dataKey="high52" stroke="#34d399" strokeDasharray="3 3" strokeWidth={1} dot={false} isAnimationActive={false} />
-                  <Line dataKey="low52" stroke="#f87171" strokeDasharray="3 3" strokeWidth={1} dot={false} isAnimationActive={false} />
-                  <Line dataKey="slow" stroke="#a78bfa" strokeWidth={1.2} dot={false} isAnimationActive={false} />
-                  <Line dataKey="mid" stroke="#60a5fa" strokeWidth={1.2} dot={false} isAnimationActive={false} />
-                  <Line dataKey="fast" stroke="#fbbf24" strokeWidth={1.2} dot={false} isAnimationActive={false} />
-                  <Line dataKey="close" stroke="#e4e4e7" strokeWidth={1.6} dot={false} isAnimationActive={false} />
+                  <CartesianGrid stroke={themed("rgba(255,255,255,0.05)", ct.theme)} vertical={false} />
+                  <XAxis dataKey="t" tick={tick} minTickGap={40} />
+                  <YAxis domain={["auto", "auto"]} tick={tick} width={48} />
+                  <Tooltip contentStyle={{ background: dark ? "#18181b" : ct.tooltipBg, border: `1px solid ${dark ? "#3f3f46" : ct.tooltipBorder}`, fontSize: 11 }} formatter={(v: any, k: any) => [typeof v === "number" ? v.toFixed(2) : v, ({ close: "Close", fast: `${spec.fast}${u} MA`, mid: `${spec.mid}${u} MA`, slow: `${spec.slow}${u} MA`, low52: "52w low", high52: "52w high" } as any)[k] ?? k]} />
+                  <Line dataKey="high52" stroke={L("#34d399")} strokeDasharray="3 3" strokeWidth={1} dot={false} isAnimationActive={false} />
+                  <Line dataKey="low52" stroke={L("#f87171")} strokeDasharray="3 3" strokeWidth={1} dot={false} isAnimationActive={false} />
+                  <Line dataKey="slow" stroke={L("#a78bfa")} strokeWidth={1.2} dot={false} isAnimationActive={false} />
+                  <Line dataKey="mid" stroke={L("#60a5fa")} strokeWidth={1.2} dot={false} isAnimationActive={false} />
+                  <Line dataKey="fast" stroke={L("#fbbf24")} strokeWidth={1.2} dot={false} isAnimationActive={false} />
+                  <Line dataKey="close" stroke={dark ? "#e4e4e7" : ct.textStrong} strokeWidth={1.6} dot={false} isAnimationActive={false} />
                 </ComposedChart>
               </ResponsiveContainer>
             )}

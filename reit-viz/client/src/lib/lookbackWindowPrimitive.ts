@@ -10,6 +10,7 @@
  * requestUpdate(); entries carry {bars, color, label}.
  */
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
+import { chartTheme, guardLine } from "./chartTheme";
 
 export interface LookbackEntry {
   bars: number;
@@ -44,7 +45,7 @@ class LookbackRenderer {
       const maxBars = Math.max(...this._entries.map((e) => e.bars));
       const bandStartX = ts.logicalToCoordinate((this._hoverLogical! - maxBars) as any);
       if (bandStartX !== null && hoverX > bandStartX) {
-        ctx.fillStyle = "rgba(125, 211, 252, 0.05)";
+        ctx.fillStyle = chartTheme().theme === "light" ? "rgba(2, 132, 199, 0.07)" : "rgba(125, 211, 252, 0.05)";
         ctx.fillRect(bandStartX, 0, hoverX - bandStartX, h);
       }
 
@@ -57,12 +58,12 @@ class LookbackRenderer {
       for (const e of this._entries) {
         const x = ts.logicalToCoordinate((this._hoverLogical! - e.bars) as any);
         if (x === null) continue;
-        ctx.strokeStyle = e.color;
+        ctx.strokeStyle = guardLine(e.color);
         ctx.beginPath();
         ctx.moveTo(x, 0);
         ctx.lineTo(x, h);
         ctx.stroke();
-        ctx.fillStyle = e.color;
+        ctx.fillStyle = guardLine(e.color);
         ctx.fillText(`${e.label} −${e.bars}`, x + 3, 2 + labelRow * 11);
         labelRow = (labelRow + 1) % 6;
       }

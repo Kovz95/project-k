@@ -729,7 +729,7 @@ function IndicatorPanel({
                       type="button"
                       data-testid={`range-ind-remove-${ind.id}`}
                       onClick={() => onRemove(ind.id)}
-                      className="text-muted-foreground hover:text-red-500"
+                      className="text-muted-foreground hover:text-red-700 dark:hover:text-red-500"
                     >
                       <Trash2 className="w-3 h-3" />
                     </button></Hinted>
@@ -842,7 +842,7 @@ function BandTable({
   plotTicker?: string | null;
   onPlot?: (band: Band, origIdx: number) => void;
 }) {
-  const titleColor = accent === "green" ? "text-emerald-500" : "text-red-500";
+  const titleColor = accent === "green" ? "text-emerald-700 dark:text-emerald-500" : "text-red-700 dark:text-red-500";
   const side = accent === "green" ? "long" : "short"; // testid suffix (two tables on the page)
   const sort = useTableSort<{ band: Band; origIdx: number }>("", "desc", "desc", "rangeoptimizer-bands");
   // Bars since a band last fired: pool mode = 0 when any ticker sits in it now,
@@ -898,7 +898,7 @@ function BandTable({
         <span className="text-[10px] font-mono text-muted-foreground">
           {bands.length} qualifying band{bands.length === 1 ? "" : "s"}
           {filteredCount.hidden > 0 && (
-            <span className="text-amber-400/80"> · {filteredCount.hidden} hidden by firing filter</span>
+            <span className="text-amber-400 dark:text-amber-400/80"> · {filteredCount.hidden} hidden by firing filter</span>
           )}
         </span>
         <div className="ml-auto flex items-center gap-1">
@@ -984,7 +984,7 @@ function BandTable({
                     <td className="px-2 py-1 text-right">{(band.winRate * 100).toFixed(0)}%</td>
                     <td
                       className={`px-2 py-1 text-right font-bold ${
-                        band.meanReturn > 0 ? "text-emerald-500" : "text-red-500"
+                        band.meanReturn > 0 ? "text-emerald-700 dark:text-emerald-500" : "text-red-700 dark:text-red-500"
                       }`}
                     >
                       {fmtSigned(band.meanReturn)}
@@ -995,7 +995,7 @@ function BandTable({
                     </td>
                     <td
                       className={`px-2 py-1 text-right font-bold ${
-                        band.lift > 0 ? "text-emerald-500" : "text-red-500"
+                        band.lift > 0 ? "text-emerald-700 dark:text-emerald-500" : "text-red-700 dark:text-red-500"
                       }`}
                     >
                       {fmtSigned(band.lift)}
@@ -1048,19 +1048,19 @@ function BandTable({
                       {hasPool ? (
                         tickers.length > 0 ? (
                           <span
-                            className="text-amber-500 font-bold"
+                            className="text-amber-700 dark:text-amber-500 font-bold"
                             title={tickers.join(", ")}
                           >
                             {tickers.slice(0, 3).join(", ")}
                             {tickers.length > 3 ? ` +${tickers.length - 3}` : ""}
                           </span>
                         ) : (
-                          <span className="text-muted-foreground/40">·</span>
+                          <span className="text-muted-foreground dark:text-muted-foreground/40">·</span>
                         )
                       ) : band.currentlyIn ? (
-                        <span className="text-amber-500 font-bold">●</span>
+                        <span className="text-amber-700 dark:text-amber-500 font-bold">●</span>
                       ) : (
-                        <span className="text-muted-foreground/40">·</span>
+                        <span className="text-muted-foreground dark:text-muted-foreground/40">·</span>
                       )}
                     </td>
                     {onPlot && (
@@ -1154,7 +1154,7 @@ function LiveSignalsPanel({
               <span className="text-foreground font-bold">{ticker}</span>
               <span className="text-emerald-400">·{counts.longs}L</span>
               {counts.shorts > 0 && (
-                <span className="text-red-400/80">{counts.shorts}S</span>
+                <span className="text-red-400 dark:text-red-400/80">{counts.shorts}S</span>
               )}
             </span>
           ))}
@@ -1174,7 +1174,7 @@ function LiveSignalsPanel({
               <span className="text-foreground font-bold">{ticker}</span>
               <span className="text-red-400">·{counts.shorts}S</span>
               {counts.longs > 0 && (
-                <span className="text-emerald-400/80">{counts.longs}L</span>
+                <span className="text-emerald-400 dark:text-emerald-400/80">{counts.longs}L</span>
               )}
             </span>
           ))}
@@ -2650,7 +2650,7 @@ export default function RangeOptimizer() {
 
       {/* Error */}
       {errorMsg && (
-        <div className="text-[11px] font-mono text-red-500 bg-red-500/10 border border-red-500/30 rounded px-2 py-1.5">
+        <div className="text-[11px] font-mono text-red-700 dark:text-red-500 bg-red-500/10 border border-red-500/30 rounded px-2 py-1.5">
           {errorMsg}
         </div>
       )}

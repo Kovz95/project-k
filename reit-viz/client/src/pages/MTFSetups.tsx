@@ -802,7 +802,7 @@ export default function MTFSetups() {
           {bundleLoading && <span className="text-[10px] text-muted-foreground">Loading {ambientLabel} data…</span>}
           {bundleErr && <span className="text-[11px] text-destructive">{bundleErr}</span>}
           {bundle && !bundle.hourly && (
-            <span className="text-[10px] text-yellow-500">No usable hourly data — Daily base only.</span>
+            <span className="text-[10px] text-yellow-700 dark:text-yellow-500">No usable hourly data — Daily base only.</span>
           )}
           {scanTargets.length > 1 && (
             <span className="text-[10px] text-muted-foreground font-mono">
@@ -815,7 +815,7 @@ export default function MTFSetups() {
             </span>
           )}
           {settings.baseTf === "H" && scanTargets.length >= LARGE_RUN_NAMES && (
-            <span className="text-[10px] text-yellow-500" data-testid="mtf-hourly-note">Hourly base loads hourly bars for every symbol, which is slow on a run this size. Daily or Monthly base skips them.</span>
+            <span className="text-[10px] text-yellow-700 dark:text-yellow-500" data-testid="mtf-hourly-note">Hourly base loads hourly bars for every symbol, which is slow on a run this size. Daily or Monthly base skips them.</span>
           )}
         </div>
         {scope === "universe" && (
@@ -896,7 +896,7 @@ export default function MTFSetups() {
               {scan && (
                 <span className="inline-flex items-center gap-1.5 text-[11px]" data-testid="mtf-bias">
                   <span className="text-muted-foreground">Bias:</span>
-                  <span className={`font-bold ${bias.label === "Long" ? "text-green-400" : bias.label === "Short" ? "text-red-400" : "text-yellow-500"}`}>
+                  <span className={`font-bold ${bias.label === "Long" ? "text-green-400" : bias.label === "Short" ? "text-red-400" : "text-yellow-700 dark:text-yellow-500"}`}>
                     {bias.label}
                   </span>
                   <span className="font-mono text-muted-foreground">({bias.score >= 0 ? "+" : ""}{bias.score.toFixed(2)} · {bias.longs}L / {bias.shorts}S active)</span>
@@ -924,9 +924,9 @@ export default function MTFSetups() {
                       {cells.map((cell, i) => (
                         <td key={i} className="text-center px-3 py-0.5">
                           {cell === null ? (
-                            <span className="text-muted-foreground/40">·</span>
+                            <span className="text-muted-foreground dark:text-muted-foreground/40">·</span>
                           ) : cell.on === null ? (
-                            <span className="text-muted-foreground/60">—</span>
+                            <span className="text-muted-foreground dark:text-muted-foreground/60">—</span>
                           ) : (
                             <span className={`inline-flex items-center gap-1 px-1 rounded ${cell.on ? "bg-primary/15 text-primary" : "text-muted-foreground"}`}>
                               {cell.on ? "ON" : "off"}

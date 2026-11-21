@@ -532,7 +532,7 @@ export default function MacroSensitivity() {
               With a market control, the controlled β (β ctrl) is the factor's effect with the market's move held constant.
             </p>
             {!yMv.isPrice && (
-              <Hinted id="msens-y-summary" span><p className="text-[10px] text-amber-300/90 max-w-4xl" data-testid="msens-y-summary">
+              <Hinted id="msens-y-summary" span><p className="text-[10px] text-amber-300 dark:text-amber-300/90 max-w-4xl" data-testid="msens-y-summary">
                 Y = the change in {yMv.label}{yMv.mode === "level" ? ` — β is ${yMv.unit || "units"} of ${yMv.metric} per bp of a rate factor (per +1% of other factors)` : ` — β is the % change in ${yMv.metric} per +100bp (per +1% of other factors)`}.
                 Series that update quarterly only run at Quarterly sampling, monthly ones at Monthly or Quarterly; names without {yMv.metric} are skipped.
               </p></Hinted>

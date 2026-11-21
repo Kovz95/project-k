@@ -507,7 +507,7 @@ export default function Universe() {
               value={advFilter}
               onChange={(e) => setAdvFilter(e.target.value)}
               placeholder=">5, 5-50, <100"
-              className="h-6 px-2 w-32 text-[11px] font-mono bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary placeholder:text-muted-foreground/50"
+              className="h-6 px-2 w-32 text-[11px] font-mono bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary placeholder:text-muted-foreground dark:placeholder:text-muted-foreground/50"
               data-testid="universe-adv-filter"
             />
             {advFilter && (
@@ -592,7 +592,7 @@ export default function Universe() {
             <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-primary/10 border border-primary/20 text-primary">
               <Check className="w-3 h-3" />
               <span className="font-medium">{filteredCount}</span>
-              <span className="text-primary/70">
+              <span className="text-primary dark:text-primary/70">
                 of {totalCount} tickers active across all tabs
               </span>
             </div>
@@ -684,7 +684,7 @@ export default function Universe() {
             className="w-full flex items-center gap-2 px-2 py-1 text-[11px] hover:bg-muted/40"
             title="Manage tickers hidden from every tab"
           >
-            <EyeOff className="w-3 h-3 text-red-500/80" />
+            <EyeOff className="w-3 h-3 text-red-700 dark:text-red-500/80" />
             <span className="font-medium">Exclusions</span>
             {excludedTickers.size > 0 && (
               <span className="px-1.5 py-px rounded-full bg-red-500/15 text-red-600 dark:text-red-400 font-mono text-[10px]">
@@ -709,7 +709,7 @@ export default function Universe() {
                 <Button variant="outline" size="sm" className="h-6 px-2 text-[11px]" onClick={addExclusion}>
                   <EyeOff className="w-3 h-3 mr-0.5" /> Hide
                 </Button>
-                {excludeInvalid && <span className="text-[10px] text-red-500">Unknown ticker</span>}
+                {excludeInvalid && <span className="text-[10px] text-red-700 dark:text-red-500">Unknown ticker</span>}
                 {excludedTickers.size > 0 && (
                   <Button
                     variant="ghost" size="sm"
@@ -961,7 +961,7 @@ export default function Universe() {
                             `Hide ${ticker.ticker} from the universe?\n\nIt will be excluded from EVERY tab (Ranking, Scatter, Valuation, etc.).\nRestorable from the Universe page header.`
                           ) && excludeTicker("workbook", ticker.ticker);
                         }}
-                        className="text-muted-foreground hover:text-red-500"
+                        className="text-muted-foreground hover:text-red-700 dark:hover:text-red-500"
                         title={`Hide ${ticker.ticker} from all tabs`}
                       >
                         <Trash2 className="w-3 h-3" />

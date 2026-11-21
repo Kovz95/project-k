@@ -206,11 +206,11 @@ const TAIL_HINT = {
 function TailLine({ tail }: { tail: TailStats }) {
   return (
     <Hinted id="dist-stat-tails" hint={TAIL_HINT}>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 font-mono text-[10px] text-foreground/40">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 font-mono text-[10px] text-foreground dark:text-foreground/40">
         <span>Skew {Number.isFinite(tail.skew) ? tail.skew.toFixed(2) : "—"}</span>
         <span>Fat tails {Number.isFinite(tail.exKurt) ? tail.exKurt.toFixed(2) : "—"}</span>
-        <span className="text-red-400/70">Bad day (1 in 20) {fmtRetPct(tail.var5)}</span>
-        <span className="text-red-400/70">Avg of worst 5% {fmtRetPct(tail.cvar5)}</span>
+        <span className="text-red-400 dark:text-red-400/70">Bad day (1 in 20) {fmtRetPct(tail.var5)}</span>
+        <span className="text-red-400 dark:text-red-400/70">Avg of worst 5% {fmtRetPct(tail.cvar5)}</span>
       </div>
     </Hinted>
   );
@@ -233,7 +233,7 @@ export function SmallCard({ r, metric, onOpen, lowIsCheap }: { r: DistResult; me
       <div className="flex items-baseline justify-between mb-1">
         <div className="flex items-baseline gap-1.5">
           <span className="font-mono font-bold text-xs text-foreground">{r.ticker}</span>
-          <span className="font-mono text-[10px] text-foreground/40">{r.n} obs.</span>
+          <span className="font-mono text-[10px] text-foreground dark:text-foreground/40">{r.n} obs.</span>
         </div>
         <span className={`font-mono text-xs ${zClass(r.z, lic)}`}>
           {fmtC(r.current)}
@@ -242,7 +242,7 @@ export function SmallCard({ r, metric, onOpen, lowIsCheap }: { r: DistResult; me
       </div>
       <Histogram r={r} />
       <Hinted id="dist-stat-line" hint={isRet ? STATS_HINT_RETURN : STATS_HINT_LEVEL}>
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 font-mono text-[10px] text-foreground/50">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 font-mono text-[10px] text-foreground dark:text-foreground/50">
           <span>Avg {fmtC(r.mean)}</span>
           <span>{isRet && tail ? "Annual volatility" : "Std dev"} {isRet && tail ? fmtRetPct(tail.annVol) : fmtVal(r.stdev, metric, isRet)}</span>
           <span className={zClass(r.z, lic)}>z-score {r.z.toFixed(2)}</span>
@@ -275,16 +275,16 @@ export function ReturnDistCard({ label, dist, asOf, source, crossCal, onOpen, te
           <span className="font-mono font-bold text-xs text-foreground">{label}</span>
           {crossCal && (
             <Hinted id="dist-stat-mixed-cal" hint={{ does: "Cross-calendar pair: the two legs trade on different market calendars, so the ratio is non-synchronous.", read: "The tail stats are unreliable." }} span>
-              <span className="font-mono text-[9px] text-amber-400/90 border border-amber-500/40 rounded px-1">Mixed calendars</span>
+              <span className="font-mono text-[9px] text-amber-400 dark:text-amber-400/90 border border-amber-500/40 rounded px-1">Mixed calendars</span>
             </Hinted>
           )}
-          <span className="font-mono text-[10px] text-foreground/40">{r.n} obs.</span>
+          <span className="font-mono text-[10px] text-foreground dark:text-foreground/40">{r.n} obs.</span>
         </div>
         <span className={`font-mono text-xs ${zClass(r.z)}`}>{fmtRetPct(r.current)}</span>
       </div>
       <Histogram r={r} />
       <Hinted id="dist-stat-line" hint={STATS_HINT_RETURN}>
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 font-mono text-[10px] text-foreground/50">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 font-mono text-[10px] text-foreground dark:text-foreground/50">
           <span>Avg {fmtRetPct(r.mean)}</span>
           {tail && <span>Annual volatility {fmtRetPct(tail.annVol)}</span>}
           <span className={zClass(r.z)}>z-score {r.z.toFixed(2)}</span>
@@ -334,9 +334,9 @@ export function LongsShorts({
           className={`flex items-center gap-1.5 px-1 py-0.5 rounded ${onOpen ? "cursor-pointer" : "cursor-default"} ${hoverTicker === r.ticker ? "bg-accent/40" : "hover:bg-accent/20"}`}
         >
           <span className="w-1.5 h-1.5 rounded-sm flex-shrink-0" style={{ backgroundColor: tickerColor(r.ticker, 1) }} />
-          <span className="text-foreground/85 truncate">{r.ticker}{r.grouped ? <span className="text-foreground/30 text-[9px]">·grp</span> : null}</span>
+          <span className="text-foreground/85 truncate">{r.ticker}{r.grouped ? <span className="text-foreground dark:text-foreground/30 text-[9px]">·grp</span> : null}</span>
           <span className={`ml-auto tabular-nums ${zClass(r.z, lowIsCheap)}`}>{(r.z >= 0 ? "+" : "") + r.z.toFixed(2)}</span>
-          <span className="text-foreground/35 tabular-nums w-8 text-right">{fmtPct(r.pct)}</span>
+          <span className="text-foreground dark:text-foreground/35 tabular-nums w-8 text-right">{fmtPct(r.pct)}</span>
         </div>
       ))}
     </div>
@@ -345,8 +345,8 @@ export function LongsShorts({
   const shortLabel = isReturn ? "Strongest by z" : "Rich · short";
   return (
     <div className="flex gap-1 text-[11px] font-mono">
-      {col(longLabel, longs, "text-emerald-400/80", "dist-shortlist-long")}
-      {col(shortLabel, shorts, "text-red-400/80", "dist-shortlist-short")}
+      {col(longLabel, longs, "text-emerald-400 dark:text-emerald-400/80", "dist-shortlist-long")}
+      {col(shortLabel, shorts, "text-red-400 dark:text-red-400/80", "dist-shortlist-short")}
     </div>
   );
 }
@@ -414,18 +414,18 @@ export function OverlayView({ results, hoverTicker, setHoverTicker, metric, lowI
     <div className="flex h-full" data-testid="dist-overlay">
       <div className="flex-1 overflow-auto">
         <svg width="100%" viewBox={`0 0 ${SVG_W} ${SVG_H}`} className="block">
-          <line x1={leftPad} x2={leftPad + plotW} y1={topPad + plotH} y2={topPad + plotH} stroke="rgba(255,255,255,0.15)" />
-          <line x1={leftPad} x2={leftPad} y1={topPad} y2={topPad + plotH} stroke="rgba(255,255,255,0.15)" />
+          <line x1={leftPad} x2={leftPad + plotW} y1={topPad + plotH} y2={topPad + plotH} stroke="rgb(var(--ink) / 0.15)" />
+          <line x1={leftPad} x2={leftPad} y1={topPad} y2={topPad + plotH} stroke="rgb(var(--ink) / 0.15)" />
           {xTicks.map((v, i) => (
             <g key={i}>
-              <line x1={toX(v)} x2={toX(v)} y1={topPad + plotH} y2={topPad + plotH + 4} stroke="rgba(255,255,255,0.3)" />
-              <text x={toX(v)} y={topPad + plotH + 16} fontSize={10} textAnchor="middle" fill="rgba(255,255,255,0.5)" fontFamily="ui-monospace, monospace">
+              <line x1={toX(v)} x2={toX(v)} y1={topPad + plotH} y2={topPad + plotH + 4} stroke="rgb(var(--ink) / 0.3)" />
+              <text x={toX(v)} y={topPad + plotH + 16} fontSize={10} textAnchor="middle" fill="rgb(var(--ink) / 0.5)" fontFamily="ui-monospace, monospace">
                 {fmtVal(v, metric, isReturn)}
               </text>
             </g>
           ))}
-          <text x={leftPad + plotW / 2} y={SVG_H - 6} fontSize={10} textAnchor="middle" fill="rgba(255,255,255,0.45)" fontFamily="ui-monospace, monospace">{metric}</text>
-          <text x={12} y={topPad + plotH / 2} fontSize={10} textAnchor="middle" fill="rgba(255,255,255,0.45)" fontFamily="ui-monospace, monospace" transform={`rotate(-90 12 ${topPad + plotH / 2})`}>density</text>
+          <text x={leftPad + plotW / 2} y={SVG_H - 6} fontSize={10} textAnchor="middle" fill="rgb(var(--ink) / 0.45)" fontFamily="ui-monospace, monospace">{metric}</text>
+          <text x={12} y={topPad + plotH / 2} fontSize={10} textAnchor="middle" fill="rgb(var(--ink) / 0.45)" fontFamily="ui-monospace, monospace" transform={`rotate(-90 12 ${topPad + plotH / 2})`}>density</text>
           {curves.curves.map((curve) => {
             const isTop = top30.has(curve.ticker);
             const isHover = hoverTicker === curve.ticker;
@@ -451,7 +451,7 @@ export function OverlayView({ results, hoverTicker, setHoverTicker, metric, lowI
         </svg>
       </div>
       <div className="w-[280px] border-l border-border/40 bg-card/20 overflow-y-auto p-1">
-        <div className="px-1 py-0.5 text-foreground/40 uppercase tracking-wide text-[10px]">
+        <div className="px-1 py-0.5 text-foreground dark:text-foreground/40 uppercase tracking-wide text-[10px]">
           Shortlist (vs own history)
         </div>
         <LongsShorts scored={scored} lowIsCheap={lowIsCheap} isReturn={isReturn} hoverTicker={hoverTicker} setHoverTicker={setHoverTicker} onOpen={onOpen} n={18} />
@@ -493,14 +493,14 @@ export function BoxView({ results, metric, lowIsCheap }: { results: DistResult[]
   return (
     <div className="relative" data-testid="dist-box">
       <svg width="100%" viewBox={`0 0 ${SVG_W} ${svgH}`} className="block">
-        <line x1={LBL + LBL_PAD} x2={LBL + LBL_PAD + plotW} y1={20} y2={20} stroke="rgba(255,255,255,0.15)" />
+        <line x1={LBL + LBL_PAD} x2={LBL + LBL_PAD + plotW} y1={20} y2={20} stroke="rgb(var(--ink) / 0.15)" />
         {ticks.map((v, i) => (
           <g key={i}>
-            <line x1={toX(v)} x2={toX(v)} y1={16} y2={20} stroke="rgba(255,255,255,0.3)" />
-            <text x={toX(v)} y={12} fontSize={10} textAnchor="middle" fill="rgba(255,255,255,0.5)" fontFamily="ui-monospace, monospace">{fv(v)}</text>
+            <line x1={toX(v)} x2={toX(v)} y1={16} y2={20} stroke="rgb(var(--ink) / 0.3)" />
+            <text x={toX(v)} y={12} fontSize={10} textAnchor="middle" fill="rgb(var(--ink) / 0.5)" fontFamily="ui-monospace, monospace">{fv(v)}</text>
           </g>
         ))}
-        <text x={SVG_W - RIGHT_PAD + 4} y={12} fontSize={9} fill="rgba(255,255,255,0.4)" fontFamily="ui-monospace, monospace">{metric}</text>
+        <text x={SVG_W - RIGHT_PAD + 4} y={12} fontSize={9} fill="rgb(var(--ink) / 0.4)" fontFamily="ui-monospace, monospace">{metric}</text>
         {results.map((r, i) => {
           const rowY = TOP + i * ROW_H;
           const midY = rowY + ROW_H / 2;
@@ -525,10 +525,10 @@ export function BoxView({ results, metric, lowIsCheap }: { results: DistResult[]
               style={{ cursor: "pointer" }}
             >
               <rect x={0} y={rowY} width={SVG_W} height={ROW_H} fill="transparent" />
-              <text x={LBL + 4} y={midY + 3} fontSize={11} textAnchor="end" fill="rgba(255,255,255,0.85)" fontFamily="ui-monospace, monospace">{r.ticker}</text>
-              <line x1={minX} x2={maxX} y1={midY} y2={midY} stroke="rgba(255,255,255,0.35)" />
-              <line x1={minX} x2={minX} y1={midY - 4} y2={midY + 4} stroke="rgba(255,255,255,0.35)" />
-              <line x1={maxX} x2={maxX} y1={midY - 4} y2={midY + 4} stroke="rgba(255,255,255,0.35)" />
+              <text x={LBL + 4} y={midY + 3} fontSize={11} textAnchor="end" fill="rgb(var(--ink) / 0.85)" fontFamily="ui-monospace, monospace">{r.ticker}</text>
+              <line x1={minX} x2={maxX} y1={midY} y2={midY} stroke="rgb(var(--ink) / 0.35)" />
+              <line x1={minX} x2={minX} y1={midY - 4} y2={midY + 4} stroke="rgb(var(--ink) / 0.35)" />
+              <line x1={maxX} x2={maxX} y1={midY - 4} y2={midY + 4} stroke="rgb(var(--ink) / 0.35)" />
               <rect x={x1} y={rowY + 3} width={Math.max(1, x2 - x1)} height={ROW_H - 6} fill={tickerColor(r.ticker, 0.25)} stroke={color} strokeWidth={1} />
               <line x1={medX} x2={medX} y1={rowY + 3} y2={rowY + ROW_H - 3} stroke="white" strokeWidth={1.5} />
               <circle cx={curX} cy={midY} r={3.5} fill={dotColor} stroke="rgba(0,0,0,0.6)" strokeWidth={0.5} />
@@ -621,12 +621,12 @@ export function PeerView({ peer, metric, hoverTicker, setHoverTicker, onOpen }: 
   return (
     <div className="flex h-full" data-testid="dist-peers">
       <div className="flex-1 overflow-auto p-2">
-        <div className="text-[11px] font-mono text-foreground/50 mb-1">
+        <div className="text-[11px] font-mono text-foreground dark:text-foreground/50 mb-1">
           Cross-section of <span className="text-foreground/80">{metric}</span> across {r.n} names
           {peer.isReturn ? " · latest daily log-return" : " · current value"} · Avg {fmtC(r.mean)} · Median {fmtC(r.median)}
         </div>
         <svg width="100%" viewBox={`0 0 ${SVG_W} ${SVG_H}`} className="block">
-          <line x1={L} x2={L + plotW} y1={T + plotH} y2={T + plotH} stroke="rgba(255,255,255,0.15)" />
+          <line x1={L} x2={L + plotW} y1={T + plotH} y2={T + plotH} stroke="rgb(var(--ink) / 0.15)" />
           {r.hist.map((count, i) => {
             const barH = (count / maxCount) * plotH;
             return <rect key={i} x={L + i * barW} y={T + plotH - barH} width={Math.max(0.5, barW - 0.5)} height={barH} fill="rgba(120,130,150,0.25)" />;
@@ -643,13 +643,13 @@ export function PeerView({ peer, metric, hoverTicker, setHoverTicker, onOpen }: 
             );
           })}
           {ticks.map((v, i) => (
-            <text key={i} x={toX(v)} y={T + plotH + 16} fontSize={10} textAnchor="middle" fill="rgba(255,255,255,0.5)" fontFamily="ui-monospace, monospace">{fmtC(v)}</text>
+            <text key={i} x={toX(v)} y={T + plotH + 16} fontSize={10} textAnchor="middle" fill="rgb(var(--ink) / 0.5)" fontFamily="ui-monospace, monospace">{fmtC(v)}</text>
           ))}
-          <text x={L + plotW / 2} y={SVG_H - 4} fontSize={10} textAnchor="middle" fill="rgba(255,255,255,0.45)" fontFamily="ui-monospace, monospace">{metric}{peer.isReturn ? " (log-return)" : ""}</text>
+          <text x={L + plotW / 2} y={SVG_H - 4} fontSize={10} textAnchor="middle" fill="rgb(var(--ink) / 0.45)" fontFamily="ui-monospace, monospace">{metric}{peer.isReturn ? " (log-return)" : ""}</text>
         </svg>
       </div>
       <div className="w-[280px] border-l border-border/40 bg-card/20 overflow-y-auto p-1">
-        <div className="px-1 py-0.5 text-foreground/40 uppercase tracking-wide text-[10px]">Cross-section shortlist</div>
+        <div className="px-1 py-0.5 text-foreground dark:text-foreground/40 uppercase tracking-wide text-[10px]">Cross-section shortlist</div>
         <LongsShorts scored={peer.scored} lowIsCheap={peer.lowIsCheap} isReturn={peer.isReturn} hoverTicker={hoverTicker} setHoverTicker={setHoverTicker} onOpen={onOpen} n={18} />
       </div>
     </div>
@@ -670,16 +670,16 @@ export function RegimeStrip({ scored, label }: { scored: ScoredName[]; label: st
   const pc = (x: number) => `${Math.round((x / n) * 100)}%`;
   return (
     <div className="flex items-center gap-3 px-3 py-1.5 text-[11px] font-mono border-b border-border/30 bg-card/20" data-testid="dist-breadth">
-      <span className="text-foreground/40 uppercase tracking-wide text-[10px]">{label}</span>
-      <span className="text-emerald-400/90">cheap/long {cheap} <span className="text-foreground/35">({pc(cheap)})</span></span>
-      <span className="text-foreground/45">neutral {neutral}</span>
-      <span className="text-red-400/90">rich/short {rich} <span className="text-foreground/35">({pc(rich)})</span></span>
+      <span className="text-foreground dark:text-foreground/40 uppercase tracking-wide text-[10px]">{label}</span>
+      <span className="text-emerald-400 dark:text-emerald-400/90">cheap/long {cheap} <span className="text-foreground dark:text-foreground/35">({pc(cheap)})</span></span>
+      <span className="text-foreground dark:text-foreground/45">neutral {neutral}</span>
+      <span className="text-red-400 dark:text-red-400/90">rich/short {rich} <span className="text-foreground dark:text-foreground/35">({pc(rich)})</span></span>
       <div className="flex h-2.5 w-[260px] rounded-sm overflow-hidden border border-border/40">
         <div style={{ width: w(cheap) }} className="bg-emerald-500/60" />
         <div style={{ width: w(neutral) }} className="bg-muted/40" />
         <div style={{ width: w(rich) }} className="bg-red-500/60" />
       </div>
-      <span className="text-foreground/45">median z {medRichZ >= 0 ? "+" : ""}{medRichZ.toFixed(2)}</span>
+      <span className="text-foreground dark:text-foreground/45">median z {medRichZ >= 0 ? "+" : ""}{medRichZ.toFixed(2)}</span>
     </div>
   );
 }

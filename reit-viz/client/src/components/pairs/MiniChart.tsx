@@ -6,6 +6,7 @@
 // chart components from another page file.
 import { useState, useEffect, useRef, useMemo, useCallback, type MouseEvent as ReactMouseEvent } from "react";
 import { createChart, ColorType, CrosshairMode, LineSeries, CandlestickSeries, HistogramSeries, LineStyle, PriceScaleMode, createSeriesMarkers } from "lightweight-charts";
+import { createThemedChart } from "@/lib/themedChart";
 import type { IChartApi, ISeriesApi, Time, LineWidth } from "lightweight-charts";
 import { Button } from "@/components/ui/button";
 import { ArrowUp, ArrowDown, Maximize2, Minimize2, X, Eye, EyeOff } from "lucide-react";
@@ -37,6 +38,7 @@ import type { IndicatorOverlay } from "@/components/ChartPane";
 import { useChartChrome } from "@/lib/gridPref";
 import { ALL_REGISTRY_INDICATORS, getIndicatorDef, resolveParams, resolveParamList, resampleIndicatorBars, type RegistryIndicatorState } from "@/lib/indicatorRegistry";
 import ExportMenu from "@/components/ExportMenu";
+import { guardText } from "@/lib/chartTheme";
 
 // ── Shared chart registry + logical-range/crosshair sync harness ──
 // Used by this page's chart grid AND the Pair Ratios detail view (same
@@ -591,7 +593,7 @@ function PairsSubIndicatorChart({
     }
 
     const rect = el.getBoundingClientRect();
-    const chart = createChart(el, {
+    const chart = createThemedChart(el, {
       width: rect.width || 300,
       height: rect.height || SUB_CHART_HEIGHT,
       layout: {
@@ -1134,7 +1136,7 @@ function PairsSubIndicatorChart({
         const opts = series.options?.() ?? {};
         if (val === undefined || val === null || !opts.title || seen.has(opts.title)) return;
         seen.add(opts.title);
-        items.push({ label: opts.title, value: val, color: opts.color || "#e2e8f0" });
+        items.push({ label: opts.title, value: val, color: opts.color || "rgb(var(--c-slate-200))" });
       });
       setHoverReadout(items.length > 0 ? { time: String(param.time), items } : null);
     };
@@ -1271,7 +1273,7 @@ function PairsSubIndicatorChart({
     <div
       // Same chrome as the Charts tab (ChartPane SubIndicatorChart): strong top
       // rule, drag-resize handle, expand/hide/close buttons, double-click expands.
-      className={`relative w-full border-t-2 border-border/80 bg-white/[0.015] ${isMaximized ? "flex-1 min-h-0" : "flex-shrink-0"}`}
+      className={`relative w-full border-t-2 border-border/80 bg-ink/[0.015] ${isMaximized ? "flex-1 min-h-0" : "flex-shrink-0"}`}
       style={isMaximized ? undefined : { height: height ?? defaultH }}
       onDoubleClick={(e) => { e.stopPropagation(); onToggleMaximize?.(); }}
       onMouseLeave={() => setHoverReadout(null)}
@@ -1289,7 +1291,7 @@ function PairsSubIndicatorChart({
         </div>
       )}
       <div className="absolute left-2 z-10 mt-0.5 flex items-center gap-1">
-        <span className="text-[9px] font-mono text-muted-foreground/80 bg-background/90 border border-border/50 px-1 py-0.5 rounded">
+        <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/80 bg-background/90 border border-border/50 px-1 py-0.5 rounded">
           {label}
         </span>
         {type !== "ha" && (
@@ -1306,7 +1308,7 @@ function PairsSubIndicatorChart({
         {onReorder && !isMaximized && (
           <>
             <button
-              className="text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
+              className="text-muted-foreground dark:text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
               onClick={(e) => { e.stopPropagation(); onReorder(-1); }}
               title={`Move ${label} up`}
               data-testid={`pairs-sub-indicator-${type}-up`}
@@ -1314,7 +1316,7 @@ function PairsSubIndicatorChart({
               <ArrowUp className="w-3 h-3" />
             </button>
             <button
-              className="text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
+              className="text-muted-foreground dark:text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
               onClick={(e) => { e.stopPropagation(); onReorder(1); }}
               title={`Move ${label} down`}
               data-testid={`pairs-sub-indicator-${type}-down`}
@@ -1325,7 +1327,7 @@ function PairsSubIndicatorChart({
         )}
         {onToggleMaximize && (
           <button
-            className="text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
+            className="text-muted-foreground dark:text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
             onClick={(e) => { e.stopPropagation(); onToggleMaximize(); }}
             title={isMaximized ? "Restore" : "Expand full pane"}
             data-testid={`pairs-sub-indicator-${type}-maximize`}
@@ -1335,7 +1337,7 @@ function PairsSubIndicatorChart({
         )}
         {onHide && (
           <button
-            className="text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
+            className="text-muted-foreground dark:text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
             onClick={(e) => { e.stopPropagation(); onHide(); }}
             title={`Hide ${label} (keeps its settings — bring it back from the Indicators panel)`}
             data-testid={`pairs-sub-indicator-${type}-hide`}
@@ -1345,7 +1347,7 @@ function PairsSubIndicatorChart({
         )}
         {onClose && (
           <button
-            className="text-muted-foreground/50 hover:text-destructive bg-background/80 rounded p-0.5"
+            className="text-muted-foreground dark:text-muted-foreground/50 hover:text-destructive bg-background/80 rounded p-0.5"
             onClick={(e) => { e.stopPropagation(); onClose(); }}
             title={`Remove ${label} from this chart`}
             data-testid={`pairs-sub-indicator-${type}-close`}
@@ -1361,7 +1363,7 @@ function PairsSubIndicatorChart({
         >
           {hoverReadout.items.map((it, i) => (
             <span key={i} className="whitespace-nowrap">
-              <span style={{ color: it.color }}>{it.label}</span>{" "}
+              <span style={{ color: guardText(it.color) }}>{it.label}</span>{" "}
               <span className="text-foreground font-semibold">{fmtReadoutVal(it.value)}</span>
             </span>
           ))}
@@ -1595,7 +1597,7 @@ export function MiniChart({
     const dataChanged = dataFp !== dataFpRef.current;
     dataFpRef.current = dataFp;
 
-    const chart = createChart(el, {
+    const chart = createThemedChart(el, {
       ...CHART_OPTIONS,
       grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } },
       width: el.clientWidth,
@@ -2225,7 +2227,7 @@ export function MiniChart({
           const label = meta?.label || opts.title;
           if (label && !seen.has(label)) {
             seen.add(label);
-            items.push({ label, value: val, color: meta?.color || opts.color || "#e2e8f0" });
+            items.push({ label, value: val, color: meta?.color || opts.color || "rgb(var(--c-slate-200))" });
           }
         }
       });
@@ -2428,7 +2430,7 @@ export function MiniChart({
           {title}
         </span>
         {secondaryLabel && (
-          <span className="text-[10px] text-muted-foreground/60">
+          <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/60">
             {secondaryLabel}
           </span>
         )}
@@ -2441,7 +2443,7 @@ export function MiniChart({
               className={`text-[9px] font-mono font-bold px-1 py-0.5 rounded transition-colors ${
                 chartFreq === f
                   ? "bg-primary text-primary-foreground"
-                  : "text-muted-foreground/60 hover:text-muted-foreground bg-transparent"
+                  : "text-muted-foreground dark:text-muted-foreground/60 hover:text-muted-foreground bg-transparent"
               }`}
               onClick={() => setChartFreq(f)}
               title={f === "chart" ? `Native (${nativeBars}) bars` : `Downsample this chart to ${f === "weekly" ? "weekly" : "calendar-month"} period-end bars`}
@@ -2455,7 +2457,7 @@ export function MiniChart({
           className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded transition-colors ${
             logScale
               ? "bg-primary text-primary-foreground"
-              : "text-muted-foreground/60 hover:text-muted-foreground bg-transparent"
+              : "text-muted-foreground dark:text-muted-foreground/60 hover:text-muted-foreground bg-transparent"
           }`}
           onClick={(e) => { e.stopPropagation(); setLogScale(!logScale); }}
           title="Toggle logarithmic scale"
@@ -2505,10 +2507,10 @@ export function MiniChart({
             className="absolute left-1/2 -translate-x-1/2 top-1.5 z-20 flex items-center gap-2 text-[10px] font-mono tabular-nums bg-background/85 px-1.5 py-0.5 rounded pointer-events-none max-w-[calc(100%-1rem)] overflow-hidden"
             data-testid={`pairs-chart-${id}-readout`}
           >
-            <span className="text-muted-foreground/70">{hoverReadout.time}</span>
+            <span className="text-muted-foreground dark:text-muted-foreground/70">{hoverReadout.time}</span>
             {hoverReadout.items.map((it, i) => (
               <span key={i} className="whitespace-nowrap">
-                <span style={{ color: it.color }}>{it.label}</span>{" "}
+                <span style={{ color: guardText(it.color) }}>{it.label}</span>{" "}
                 <span className="text-foreground font-semibold">{fmtReadoutVal(it.value)}</span>
               </span>
             ))}

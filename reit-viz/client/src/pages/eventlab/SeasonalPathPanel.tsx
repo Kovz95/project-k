@@ -17,6 +17,7 @@ import {
 import type { SeasonalWindow } from "@/lib/seasonalWindows";
 import { Hinted } from "@/components/Hinted";
 import { fmtChange } from "@/lib/metricView";
+import { useChartTheme, themed, guardLine } from "@/lib/chartTheme";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const dayLabel = (startMMDD: string, d: number) => {
@@ -52,6 +53,13 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
   const pct = (v: number | null | undefined, dp = 2) => fmtChange(v, unit, dp);
   const uSfx = unit === "%" ? " %" : ` (${unit || "chg"})`;
   const [showYears, setShowYears] = useState(false);
+  // Chart chrome per theme: dark keeps the original literals; data lines get guardLine.
+  const ct = useChartTheme();
+  const dark = ct.theme === "dark";
+  const L = (c: string) => guardLine(c, ct.theme);
+  const tick = { fontSize: 10, fill: dark ? "#a1a1aa" : ct.text };
+  const grid = themed("rgba(255,255,255,0.05)", ct.theme);
+  const tip = { background: dark ? "#18181b" : ct.tooltipBg, border: `1px solid ${dark ? "#3f3f46" : ct.tooltipBorder}`, fontSize: 11 };
   // C1: only the past years that stood like this one by today (docs/live-window-course-plan.md).
   const [showLike, setShowLike] = useState(false);
   const { data, isLoading, error } = useQuery({
@@ -143,17 +151,17 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
         <div className="grid gap-3" style={{ gridTemplateColumns: "minmax(0, 1.6fr) minmax(280px, 1fr)" }}>
           <div className="min-w-0">
             <div className="text-[10px] text-muted-foreground mb-0.5">
-              {unit === "%" ? "Cumulative return" : `Cumulative change (${unit || "own units"})`} through the window —<span style={{ color: accent }}>average</span> · <span className="text-zinc-300">median</span> (dashed) · middle half of years (band) · best / worst year (faint){cur ? <> · <span className="text-amber-400">this year</span></> : null}
+              {unit === "%" ? "Cumulative return" : `Cumulative change (${unit || "own units"})`} through the window —<span style={{ color: L(accent) }}>average</span> · <span className="text-zinc-300">median</span> (dashed) · middle half of years (band) · best / worst year (faint){cur ? <> · <span className="text-amber-400">this year</span></> : null}
             </div>
             <div className="h-[230px]" data-testid="seasonal-path-chart">
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={chartRows} margin={{ top: 4, right: 8, bottom: 0, left: -8 }}>
-                  <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
-                  <XAxis dataKey="d" type="number" domain={[0, days]} tick={{ fontSize: 10, fill: "#a1a1aa" }} tickFormatter={(d) => dayLabel(w.startMMDD, d)} tickCount={7} />
-                  <YAxis tick={{ fontSize: 10, fill: "#a1a1aa" }} tickFormatter={(v) => `${v.toFixed(0)}${unit}`} width={44} />
+                  <CartesianGrid stroke={grid} vertical={false} />
+                  <XAxis dataKey="d" type="number" domain={[0, days]} tick={tick} tickFormatter={(d) => dayLabel(w.startMMDD, d)} tickCount={7} />
+                  <YAxis tick={tick} tickFormatter={(v) => `${v.toFixed(0)}${unit}`} width={44} />
                   <ReferenceLine y={0} stroke="#71717a" />
                   <Tooltip
-                    contentStyle={{ background: "#18181b", border: "1px solid #3f3f46", fontSize: 11 }}
+                    contentStyle={tip}
                     labelFormatter={(d) => `Day ${d} · ${dayLabel(w.startMMDD, Number(d))}`}
                     formatter={(v: any, k: any) => {
                       const label: Record<string, string> = { mean: "Average", median: "Median", cur: "This year", band: "Middle half", range: "Worst–best", likeMean: "Years like this one (avg)" };
@@ -164,16 +172,16 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
                   <Area dataKey="range" stroke="none" fill={accent} fillOpacity={0.06} isAnimationActive={false} />
                   <Area dataKey="band" stroke="none" fill={accent} fillOpacity={0.18} isAnimationActive={false} />
                   {showYears && recentYears.map((y, i) => (
-                    <Line key={y.year} dataKey={`y${y.year}`} stroke={YEAR_COLORS[i % YEAR_COLORS.length]} strokeWidth={1} strokeOpacity={0.55} dot={false} isAnimationActive={false} />
+                    <Line key={y.year} dataKey={`y${y.year}`} stroke={L(YEAR_COLORS[i % YEAR_COLORS.length])} strokeWidth={1} strokeOpacity={0.55} dot={false} isAnimationActive={false} />
                   ))}
                   {showLike && likeYears.map((y) => (
-                    <Line key={`l${y.year}`} dataKey={`l${y.year}`} stroke={sgnS * y.final > 0 ? "#34d399" : "#f87171"} strokeWidth={1} strokeOpacity={0.6} dot={false} isAnimationActive={false} />
+                    <Line key={`l${y.year}`} dataKey={`l${y.year}`} stroke={L(sgnS * y.final > 0 ? "#34d399" : "#f87171")} strokeWidth={1} strokeOpacity={0.6} dot={false} isAnimationActive={false} />
                   ))}
-                  {showLike && likeYears.length > 0 && <Line dataKey="likeMean" stroke="#e4e4e7" strokeDasharray="2 3" strokeWidth={1.6} dot={false} isAnimationActive={false} />}
-                  {course && <ReferenceLine x={course.day} stroke="#fbbf24" strokeDasharray="3 3" label={{ value: "today", fontSize: 9, fill: "#fbbf24", position: "top" }} />}
-                  <Line dataKey="median" stroke="#d4d4d8" strokeDasharray="4 3" strokeWidth={1.2} dot={false} isAnimationActive={false} />
-                  <Line dataKey="mean" stroke={accent} strokeWidth={2.2} dot={false} isAnimationActive={false} />
-                  {cur && <Line dataKey="cur" stroke="#fbbf24" strokeWidth={2} dot={false} connectNulls={false} isAnimationActive={false} />}
+                  {showLike && likeYears.length > 0 && <Line dataKey="likeMean" stroke={L("#e4e4e7")} strokeDasharray="2 3" strokeWidth={1.6} dot={false} isAnimationActive={false} />}
+                  {course && <ReferenceLine x={course.day} stroke={L("#fbbf24")} strokeDasharray="3 3" label={{ value: "today", fontSize: 9, fill: L("#fbbf24"), position: "top" }} />}
+                  <Line dataKey="median" stroke={L("#d4d4d8")} strokeDasharray="4 3" strokeWidth={1.2} dot={false} isAnimationActive={false} />
+                  <Line dataKey="mean" stroke={L(accent)} strokeWidth={2.2} dot={false} isAnimationActive={false} />
+                  {cur && <Line dataKey="cur" stroke={L("#fbbf24")} strokeWidth={2} dot={false} connectNulls={false} isAnimationActive={false} />}
                 </ComposedChart>
               </ResponsiveContainer>
             </div>
@@ -181,12 +189,12 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
             <div className="h-[90px]" data-testid="seasonal-onside-chart">
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={chartRows} margin={{ top: 2, right: 8, bottom: 0, left: -8 }}>
-                  <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
-                  <XAxis dataKey="d" type="number" domain={[0, days]} tick={{ fontSize: 10, fill: "#a1a1aa" }} tickFormatter={(d) => dayLabel(w.startMMDD, d)} tickCount={7} />
-                  <YAxis domain={[0, 100]} ticks={[0, 50, 100]} tick={{ fontSize: 10, fill: "#a1a1aa" }} tickFormatter={(v) => `${v}%`} width={44} />
+                  <CartesianGrid stroke={grid} vertical={false} />
+                  <XAxis dataKey="d" type="number" domain={[0, days]} tick={tick} tickFormatter={(d) => dayLabel(w.startMMDD, d)} tickCount={7} />
+                  <YAxis domain={[0, 100]} ticks={[0, 50, 100]} tick={tick} tickFormatter={(v) => `${v}%`} width={44} />
                   <ReferenceLine y={50} stroke="#71717a" strokeDasharray="3 3" />
-                  <Tooltip contentStyle={{ background: "#18181b", border: "1px solid #3f3f46", fontSize: 11 }} labelFormatter={(d) => `Day ${d} · ${dayLabel(w.startMMDD, Number(d))}`} formatter={(v: any) => [`${Number(v).toFixed(0)}% of years`, bull ? "Up so far" : "Down so far"]} />
-                  <Area dataKey="onSide" stroke={accent} fill={accent} fillOpacity={0.15} strokeWidth={1.5} isAnimationActive={false} connectNulls />
+                  <Tooltip contentStyle={tip} labelFormatter={(d) => `Day ${d} · ${dayLabel(w.startMMDD, Number(d))}`} formatter={(v: any) => [`${Number(v).toFixed(0)}% of years`, bull ? "Up so far" : "Down so far"]} />
+                  <Area dataKey="onSide" stroke={L(accent)} fill={accent} fillOpacity={0.15} strokeWidth={1.5} isAnimationActive={false} connectNulls />
                 </ComposedChart>
               </ResponsiveContainer>
             </div>
@@ -240,7 +248,7 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
                     Day {course.day} of {course.days}, this year {pct(course.soFar)}. Past years {course.against ? "also against" : "on track"} by day {course.day}: <b className="text-foreground">{n} of {course.n}</b>; <b className="text-foreground">{k}</b> {course.against ? "recovered and" : ""} finished {bull ? "up" : "down"}{share != null ? ` (${share.toFixed(0)}%)` : ""}. Rest of window for them: avg <b className="text-foreground">{pct(course.restMean)}</b>, median {pct(course.restMedian)}.
                     {" "}As far {course.against ? "against" : "ahead"} or more: {course.nDeep} years, {course.deepFinished} finished {bull ? "up" : "down"}.
                   </div>
-                  <div className="text-[10px] text-muted-foreground/80 mt-0.5">This window was chosen because it worked most years, so these counts flatter it — Seasonal Rank › Windows › "Does it stay the course?" tests it out of sample.</div>
+                  <div className="text-[10px] text-muted-foreground dark:text-muted-foreground/80 mt-0.5">This window was chosen because it worked most years, so these counts flatter it — Seasonal Rank › Windows › "Does it stay the course?" tests it out of sample.</div>
                 </div>
               );
             })()}

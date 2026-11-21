@@ -159,7 +159,7 @@ export function IndicatorChipsRow({
         <span
           key={b.subChart ?? `${b.label}-${bi}`}
           className={`group/chip inline-flex items-center rounded text-[9px] leading-tight whitespace-nowrap transition-colors ${
-            b.hidden ? "bg-muted text-muted-foreground/60" : "bg-primary/10 text-primary/80"
+            b.hidden ? "bg-muted text-muted-foreground dark:text-muted-foreground/60" : "bg-primary/10 text-primary dark:text-primary/80"
           }`}
         >
           {b.subChart && onToggleSubChart ? (
@@ -193,7 +193,7 @@ export function IndicatorChipsRow({
                   </button>
                 </PopoverTrigger>
                 <PopoverContent className="w-auto min-w-[8rem] p-1" align="start">
-                  <div className="text-[9px] text-muted-foreground/70 px-1.5 py-0.5 uppercase tracking-wider truncate">{b.label}</div>
+                  <div className="text-[9px] text-muted-foreground dark:text-muted-foreground/70 px-1.5 py-0.5 uppercase tracking-wider truncate">{b.label}</div>
                   {b.subChart && onToggleSubChart && (
                     <button type="button" className={entry} data-testid="chip-hide"
                       onClick={() => onToggleSubChart(b.subChart!)}>
@@ -255,7 +255,7 @@ export function IndicatorChipsRow({
               type="button"
               title="Remove ALL indicators from this pane"
               data-testid={`layout-clear-indicators-${idKey}`}
-              className="px-1 py-px rounded text-muted-foreground/50 hover:text-destructive"
+              className="px-1 py-px rounded text-muted-foreground dark:text-muted-foreground/50 hover:text-destructive"
             >
               <Trash2 className="w-2.5 h-2.5" />
             </button>

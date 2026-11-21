@@ -357,7 +357,7 @@ export function ResponseLegsPanel({
                   </table>
                 </div>
               )}
-              <p className="text-[9px] font-mono text-muted-foreground/70">
+              <p className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/70">
                 Rows sorted weakest response first (the percentile&apos;s order); ★ = the leg in progress as of the evaluated bar. &quot;Price @ match&quot; =
                 price&apos;s move by the bar where that leg had covered the distance the ★ leg had; Fwd = price after that bar (for ★, after the evaluated
                 bar). Hover the chart with &quot;Follow cursor&quot; on to replay any past date; Pin to hold it; &quot;Show on chart&quot; points the A1, A2…

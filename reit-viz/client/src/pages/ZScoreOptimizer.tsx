@@ -1344,7 +1344,7 @@ export default function ZScoreOptimizer() {
                           <tr><td colSpan={7} className="px-2 py-2 text-center text-muted-foreground">No rows match the column filters.</td></tr>
                         )}
                         {firingRows.map((row) => (
-                          <tr key={row.ticker} data-testid={`screen-row-${row.ticker}`} className={`border-t border-border/40 ${row.barsSince === 0 ? "bg-amber-500/10" : "hover:bg-white/5"}`}>
+                          <tr key={row.ticker} data-testid={`screen-row-${row.ticker}`} className={`border-t border-border/40 ${row.barsSince === 0 ? "bg-amber-500/10" : "hover:bg-ink/5"}`}>
                             <td className="px-2 py-1 font-bold text-foreground whitespace-nowrap">{row.ticker}<OpenInChartsButton ticker={row.ticker.startsWith("BASKET:") ? null : row.ticker} source="Z-Score Optimizer" testId={`z-screen-open-charts-${row.ticker}`} className="ml-1.5" /></td>
                             <td className="px-2 py-1 text-muted-foreground">{row.lastDate ?? "—"}</td>
                             <td className={`px-2 py-1 text-right ${row.barsSince === 0 ? "text-amber-300 font-bold" : ""}`}>{row.barsSince ?? "—"}</td>
@@ -1595,7 +1595,7 @@ export default function ZScoreOptimizer() {
                   <div className="flex items-center gap-3 text-[9px] font-mono text-muted-foreground">
                     {[0, 25, 50, 75, 100].map((e) => (
                       <span key={e} className="flex items-center gap-1">
-                        <span className="w-4 h-3 rounded-sm border border-white/10" style={{ background: scoreColor(e) }} />
+                        <span className="w-4 h-3 rounded-sm border border-ink/10" style={{ background: scoreColor(e) }} />
                         <span style={{ color: scoreTextColor(e) }}>{e}</span>
                       </span>
                     ))}
@@ -1632,10 +1632,10 @@ export default function ZScoreOptimizer() {
                       {(sortedMatrix ?? []).map((e) => {
                         const tr = results.find((r) => r.ticker === e.ticker);
                         return (
-                          <tr key={e.ticker} className="hover:bg-white/5 cursor-pointer" onClick={() => setExpandedTicker(expandedTicker === e.ticker ? null : e.ticker)}>
+                          <tr key={e.ticker} className="hover:bg-ink/5 cursor-pointer" onClick={() => setExpandedTicker(expandedTicker === e.ticker ? null : e.ticker)}>
                             <td className="px-2 py-1 text-foreground font-bold sticky left-0 bg-card z-10 border-r border-border whitespace-nowrap">{e.ticker}<OpenInChartsButton ticker={e.ticker.startsWith("BASKET:") ? null : e.ticker} source="Z-Score Optimizer" testId={`z-heatmap-open-charts-${e.ticker}`} className="ml-1.5" /></td>
                             {e.scores.map((r, d) => (
-                              <td key={d} className="text-center px-2 py-1 font-bold" style={{ backgroundColor: r !== null ? scoreColor(r) : "rgba(255,255,255,0.04)", color: r !== null ? scoreTextColor(r) : "#555" }} title={r !== null ? `${r}` : "N/A"}>
+                              <td key={d} className="text-center px-2 py-1 font-bold" style={{ backgroundColor: r !== null ? scoreColor(r) : "rgb(var(--ink) / 0.04)", color: r !== null ? scoreTextColor(r) : "#555" }} title={r !== null ? `${r}` : "N/A"}>
                                 {r !== null ? r : "–"}
                               </td>
                             ))}
@@ -1716,7 +1716,7 @@ export default function ZScoreOptimizer() {
                     <div key={e.ticker} className="mb-3">
                       {mode === "universe" ? (
                         <div className="flex items-center gap-1 pr-2">
-                          <Hinted id={`z-expand-${e.ticker}`}><div role="button" tabIndex={0} aria-expanded={isExpanded} data-testid={`z-expand-${e.ticker}`} className="flex items-center gap-2 flex-1 min-w-0 text-left px-2 py-1.5 rounded hover:bg-white/5 transition-colors cursor-pointer" onClick={() => setExpandedTicker(isExpanded ? null : e.ticker)} onKeyDown={(ev) => { if (ev.target === ev.currentTarget && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); setExpandedTicker(isExpanded ? null : e.ticker); } }}>
+                          <Hinted id={`z-expand-${e.ticker}`}><div role="button" tabIndex={0} aria-expanded={isExpanded} data-testid={`z-expand-${e.ticker}`} className="flex items-center gap-2 flex-1 min-w-0 text-left px-2 py-1.5 rounded hover:bg-ink/5 transition-colors cursor-pointer" onClick={() => setExpandedTicker(isExpanded ? null : e.ticker)} onKeyDown={(ev) => { if (ev.target === ev.currentTarget && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); setExpandedTicker(isExpanded ? null : e.ticker); } }}>
                             <span className={`text-[10px] transition-transform ${isExpanded ? "rotate-90" : ""}`}>▶</span>
                             <span className="text-xs font-mono font-bold text-foreground whitespace-nowrap">{e.ticker}<OpenInChartsButton ticker={plotOk ? e.ticker : null} source="Z-Score Optimizer" testId={`z-open-charts-${e.ticker}`} className="ml-1.5" /></span>
                             <span className="text-[10px] font-mono text-muted-foreground">{e.name}</span>
@@ -1767,7 +1767,7 @@ export default function ZScoreOptimizer() {
                                   subRows.push({ key: `${r.window}`, label: "", bs: r.buySummary, ss: r.sellSummary, score: r.compositeScore, highlight: isBest });
                                 }
                                 return subRows.map((s, x) => (
-                                  <tr key={s.key} className={`${s.highlight ? "bg-primary/15 ring-1 ring-inset ring-primary/30" : signalType === "both" && x === 1 ? "bg-white/[0.02] border-b border-border/30" : "hover:bg-white/5"}`}>
+                                  <tr key={s.key} className={`${s.highlight ? "bg-primary/15 ring-1 ring-inset ring-primary/30" : signalType === "both" && x === 1 ? "bg-ink/[0.02] border-b border-border/30" : "hover:bg-ink/5"}`}>
                                     {x === 0 ? (
                                       <td className={`px-2 py-1 font-bold ${isBest ? "text-primary" : "text-foreground"}`} rowSpan={signalType === "both" ? subRows.length : 1}>
                                         {windowLabelFor(r.window, frequency)}{r.d != null && ` · d=${r.d}`}{isBest && " ★"}

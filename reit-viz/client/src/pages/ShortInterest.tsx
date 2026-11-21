@@ -46,7 +46,7 @@ interface SICell {
 
 function SIValue({ value, format }: { value: number | null; format: "pct" | "pp" }) {
   if (value == null)
-    return <span className="text-muted-foreground/50">-</span>;
+    return <span className="text-muted-foreground dark:text-muted-foreground/50">-</span>;
   const colorClass =
     format === "pp"
       ? value > 0.1
@@ -117,14 +117,14 @@ function SIBar({ value, max }: { value: number | null; max: number }) {
 
 /** SI percentile vs own trailing history — extremes colored. */
 function PctileCell({ value }: { value: number | null }) {
-  if (value == null) return <span className="text-muted-foreground/50">-</span>;
+  if (value == null) return <span className="text-muted-foreground dark:text-muted-foreground/50">-</span>;
   const colorClass = value >= 90 ? "text-red-400" : value >= 70 ? "text-amber-400" : value <= 10 ? "text-emerald-400" : "text-foreground";
   return <span className={`font-mono text-xs tabular-nums ${colorClass}`}>{value.toFixed(0)}</span>;
 }
 
 function ZCell({ value }: { value: number | null }) {
-  if (value == null) return <span className="text-muted-foreground/50">-</span>;
-  const colorClass = value >= 2 ? "text-red-400" : value <= -2 ? "text-emerald-400" : Math.abs(value) >= 1 ? "text-amber-400/90" : "text-foreground";
+  if (value == null) return <span className="text-muted-foreground dark:text-muted-foreground/50">-</span>;
+  const colorClass = value >= 2 ? "text-red-400" : value <= -2 ? "text-emerald-400" : Math.abs(value) >= 1 ? "text-amber-400 dark:text-amber-400/90" : "text-foreground";
   return <span className={`font-mono text-xs tabular-nums ${colorClass}`}>{value >= 0 ? "+" : ""}{value.toFixed(1)}</span>;
 }
 
@@ -132,7 +132,7 @@ function DeltaIcon({ value }: { value: number | null }) {
   if (value === null) return <Minus className="w-3 h-3 text-muted-foreground" />;
   if (value > 0.1) return <TrendingUp className="w-3 h-3 text-red-400" />;
   if (value < -0.1) return <TrendingDown className="w-3 h-3 text-emerald-400" />;
-  return <Minus className="w-3 h-3 text-muted-foreground/50" />;
+  return <Minus className="w-3 h-3 text-muted-foreground dark:text-muted-foreground/50" />;
 }
 
 
@@ -571,17 +571,17 @@ export default function ShortInterest() {
                   </td>
                   {isFinra && (
                     <td className="px-2 py-1 text-right font-mono text-xs tabular-nums" data-testid={`si-dtc-${row.ticker}`}>
-                      {row.dtc == null ? <span className="text-muted-foreground/50">-</span> : formatMetricDisplay(row.dtc, "Days to Cover (FINRA)")}
+                      {row.dtc == null ? <span className="text-muted-foreground dark:text-muted-foreground/50">-</span> : formatMetricDisplay(row.dtc, "Days to Cover (FINRA)")}
                     </td>
                   )}
                   {isFinra && (
                     <td className="px-2 py-1 text-right font-mono text-xs tabular-nums text-muted-foreground">
-                      {row.sharesShort == null ? <span className="text-muted-foreground/50">-</span> : formatMetricDisplay(row.sharesShort, "Shares Short (FINRA)")}
+                      {row.sharesShort == null ? <span className="text-muted-foreground dark:text-muted-foreground/50">-</span> : formatMetricDisplay(row.sharesShort, "Shares Short (FINRA)")}
                     </td>
                   )}
                   <td className="px-1 py-1 text-center">
                     <button
-                      className="p-0.5 rounded text-muted-foreground/60 hover:text-primary hover:bg-accent"
+                      className="p-0.5 rounded text-muted-foreground dark:text-muted-foreground/60 hover:text-primary hover:bg-accent"
                       onClick={(e) => { e.stopPropagation(); setBacktestRow({ ticker: row.ticker, name: row.name }); }}
                       title="Backtest: forward returns conditioned on this name's SI state"
                       data-testid={`si-bt-open-${row.ticker}`}
@@ -611,7 +611,7 @@ export default function ShortInterest() {
                     onClick={() => openOnCharts(row.ticker)}
                     title="Open on Charts: price + Short Interest"
                   >
-                    <span className="text-muted-foreground/60 font-mono w-5 text-right">
+                    <span className="text-muted-foreground dark:text-muted-foreground/60 font-mono w-5 text-right">
                       {idx + 1}
                     </span>
                     <span className="font-mono font-bold text-primary w-14">{row.ticker}</span>
@@ -641,7 +641,7 @@ export default function ShortInterest() {
                     onClick={() => openOnCharts(row.ticker)}
                     title="Open on Charts: price + Short Interest"
                   >
-                    <span className="text-muted-foreground/60 font-mono w-5 text-right">
+                    <span className="text-muted-foreground dark:text-muted-foreground/60 font-mono w-5 text-right">
                       {idx + 1}
                     </span>
                     <span className="font-mono font-bold text-primary w-14">{row.ticker}</span>

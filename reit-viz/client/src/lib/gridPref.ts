@@ -9,6 +9,8 @@
 // hue differences between surfaces are preserved.
 
 import { useSyncExternalStore } from "react";
+import { chartTheme, themed } from "./chartTheme";
+import { useResolvedTheme } from "./theme";
 
 export type GridProminence = "off" | "normal" | "bold";
 
@@ -17,7 +19,11 @@ const CHANGE_EVENT = "reit-viz:grid-prominence-changed";
 
 export const DEFAULT_GRID_BASE = "rgba(255,255,255,0.04)";
 
+/** Grid colour for a prominence, scaled from `base`. Dark-first white bases
+ *  (`rgba(255,255,255,a)`) are themed (light theme: dark ink at a similar
+ *  weight), so the ~14 surfaces passing their own white base need no change. */
 export function gridColorFor(p: GridProminence, base: string = DEFAULT_GRID_BASE): string {
+  base = themed(base);
   const m = base.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/);
   const r = m ? +m[1] : 255, g = m ? +m[2] : 255, b = m ? +m[3] : 255;
   const a = m && m[4] !== undefined ? +m[4] : 0.04;
@@ -44,7 +50,7 @@ export function resolveGridLines(lines: GridLines | undefined, fallback: GridPro
 /** Minor-line colour: about half as strong as the major line of the same level. */
 export function minorGridColorFor(p: GridProminence | undefined): string | null {
   if (!p || p === "off") return null;
-  return p === "bold" ? "rgba(255,255,255,0.07)" : "rgba(255,255,255,0.03)";
+  return chartTheme().ink(p === "bold" ? 0.07 : 0.03);
 }
 
 function read(): GridProminence {
@@ -74,9 +80,12 @@ export function useGridProminence(): [GridProminence, (p: GridProminence) => voi
   return [p, setGridProminence];
 }
 
-/** Grid color for the current global prominence, scaled from the page's base color. */
+/** Grid color for the current global prominence, scaled from the page's base color.
+ *  Re-renders on a theme change too, so every chart that rebuilds/re-applies on
+ *  `gridColor` also picks up the new theme. */
 export function useGridColor(base?: string): string {
   const [p] = useGridProminence();
+  useResolvedTheme();
   return gridColorFor(p, base);
 }
 

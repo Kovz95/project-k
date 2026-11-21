@@ -509,10 +509,10 @@ export function WindowsSection({
       <td className="px-1.5 py-1 text-right font-mono text-xs tabular-nums text-muted-foreground">{w.years}</td>
       <td className={`px-1.5 py-1 text-right font-mono text-xs tabular-nums ${Math.abs(w.tStat) >= 3 ? "text-foreground font-semibold" : "text-muted-foreground"}`}>{w.tStat.toFixed(2)}</td>
       <td className="px-1.5 py-1 text-right text-xs whitespace-nowrap" data-testid={row ? `seasonal-${side}-course-${row.ticker}` : undefined}>
-        {w.course ? <CourseBadge course={w.course} bull={bull} compact testId="seasonal-live-course" unit={mv.unit} /> : <span className="text-muted-foreground/50">—</span>}
+        {w.course ? <CourseBadge course={w.course} bull={bull} compact testId="seasonal-live-course" unit={mv.unit} /> : <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>}
       </td>
       <td className="px-1.5 py-1 text-right text-xs" data-testid={row ? `seasonal-${side}-rest-${row.ticker}` : undefined}>
-        {w.course ? <CourseRest course={w.course} bull={bull} unit={mv.unit} /> : <span className="text-muted-foreground/50">—</span>}
+        {w.course ? <CourseRest course={w.course} bull={bull} unit={mv.unit} /> : <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>}
       </td>
     </>
   );

@@ -3,6 +3,7 @@
 // pairs show as off-colour cells. Cell = s(row, col): green = row beats col.
 import { useEffect, useRef, useState } from "react";
 import type { VerdictMatrix } from "@/lib/pairRank";
+import { useResolvedTheme } from "@/lib/theme";
 
 export function PairRankMatrix({
   m, order, legs, tau, confMin, overrideKeys, onCell, blocks,
@@ -25,9 +26,11 @@ export function PairRankMatrix({
   const LABEL = 58;
   const cell = Math.max(6, Math.min(22, Math.floor(820 / Math.max(1, n))));
   const W = LABEL + n * cell, H = LABEL + n * cell;
+  const theme = useResolvedTheme();
 
   useEffect(() => {
     const cv = canvasRef.current; if (!cv) return;
+    const dark = theme === "dark";
     const dpr = window.devicePixelRatio || 1;
     cv.width = W * dpr; cv.height = H * dpr; cv.style.width = `${W}px`; cv.style.height = `${H}px`;
     const ctx = cv.getContext("2d"); if (!ctx) return;
@@ -48,7 +51,7 @@ export function PairRankMatrix({
         else if (s > 0) ctx.fillStyle = `rgba(16,185,129,${0.25 + 0.75 * Math.min(1, Math.abs(s))})`;
         else ctx.fillStyle = `rgba(244,63,94,${0.25 + 0.75 * Math.min(1, Math.abs(s))})`;
         ctx.fillRect(x, y, cell - 1, cell - 1);
-        if (overrideKeys.has(`${i}:${j}`)) { ctx.strokeStyle = "#fbbf24"; ctx.lineWidth = 1.5; ctx.strokeRect(x + 1, y + 1, cell - 3, cell - 3); }
+        if (overrideKeys.has(`${i}:${j}`)) { ctx.strokeStyle = dark ? "#fbbf24" : "#d97706"; ctx.lineWidth = 1.5; ctx.strokeRect(x + 1, y + 1, cell - 3, cell - 3); }
       }
     }
     // Block separators (within-group runs).
@@ -61,8 +64,8 @@ export function PairRankMatrix({
         ctx.beginPath(); ctx.moveTo(LABEL, p); ctx.lineTo(W, p); ctx.moveTo(p, LABEL); ctx.lineTo(p, H); ctx.stroke();
       }
     }
-    // Labels
-    ctx.fillStyle = "#94a3b8";
+    // Labels (slate-400 on dark, slate-600 on light)
+    ctx.fillStyle = dark ? "#94a3b8" : "#475569";
     if (cell >= 7) {
       for (let r = 0; r < n; r++) {
         ctx.textAlign = "right";
@@ -77,7 +80,7 @@ export function PairRankMatrix({
         ctx.restore();
       }
     }
-  }, [m, order, legs, tau, confMin, overrideKeys, n, cell, W, H, blocks]);
+  }, [m, order, legs, tau, confMin, overrideKeys, n, cell, W, H, blocks, theme]);
 
   const locate = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();

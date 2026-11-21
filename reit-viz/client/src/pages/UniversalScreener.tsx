@@ -1179,7 +1179,7 @@ export default function UniversalScreener() {
                               }}
                             />
                             <span>{s.label}</span>
-                            {s.costly && <span className="text-[9px] text-yellow-500">(slow)</span>}
+                            {s.costly && <span className="text-[9px] text-yellow-700 dark:text-yellow-500">(slow)</span>}
                             <span className="ml-auto text-[9px] text-muted-foreground">
                               {s.paramPresets.length}×{s.directions.length}
                             </span>
@@ -1428,7 +1428,7 @@ export default function UniversalScreener() {
           </span></Hinted>
         )}
         {rows.length > 0 && loadedScopeHash && loadedScopeHash !== scopeHash && !busy && (
-          <Hinted id="uhs-scope-mismatch"><span className="text-[10px] text-yellow-500" data-testid="uhs-scope-mismatch">
+          <Hinted id="uhs-scope-mismatch"><span className="text-[10px] text-yellow-700 dark:text-yellow-500" data-testid="uhs-scope-mismatch">
             Current scope/settings differ from the cached library — Run to rebuild.
           </span></Hinted>
         )}

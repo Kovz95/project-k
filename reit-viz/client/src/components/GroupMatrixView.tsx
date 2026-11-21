@@ -8,10 +8,14 @@ import { Input } from "@/components/ui/input";
 import { Hinted } from "@/components/Hinted";
 import { VirtualRows } from "@/components/VirtualRows";
 import type { GroupMatrixData } from "@/lib/correlationEngine";
+import { matrixEmptyRgb, matrixLightRgb, matrixFocusStroke } from "@/components/CanvasMatrix";
+import { useResolvedTheme } from "@/lib/theme";
 
 const short = (spec: string) => (spec.startsWith("MACRO:") ? spec.slice(6) : spec.replace(/:close$/, ""));
 
-function rhoColor(v: number): [number, number, number] {
+// Light theme: neutral middle = the page background (shared matrix scale); dark = the original.
+function rhoColor(v: number, light: boolean): [number, number, number] {
+  if (light) return v !== v ? matrixEmptyRgb("light") : matrixLightRgb(v);
   if (v !== v) return [38, 38, 44];
   const a = Math.min(1, Math.abs(v));
   return v >= 0 ? [Math.round(24 + 10 * a), Math.round(30 + 170 * a), Math.round(40 + 40 * a)] : [Math.round(30 + 200 * a), Math.round(30 + 20 * a), Math.round(40 + 20 * a)];
@@ -26,6 +30,7 @@ function Heat({ data, onPair, focus }: { data: GroupMatrixData; onPair: (a: numb
   const [view, setView] = useState({ x: 0, y: 0, span: N });
   const [hover, setHover] = useState<{ i: number; j: number } | null>(null);
   const SIZE = 720;
+  const theme = useResolvedTheme();
 
   useEffect(() => { setView({ x: 0, y: 0, span: N }); }, [data, N]);
 
@@ -36,12 +41,13 @@ function Heat({ data, onPair, focus }: { data: GroupMatrixData; onPair: (a: numb
     const ctx = c?.getContext("2d");
     if (!c || !ctx) return;
     const img = ctx.createImageData(SIZE, SIZE);
+    const light = theme === "light";
     const cols = new Int32Array(SIZE);
     for (let px = 0; px < SIZE; px++) cols[px] = Math.min(N - 1, Math.floor(view.x + ((px + 0.5) / SIZE) * view.span));
     for (let py = 0; py < SIZE; py++) {
       const row = Math.min(N - 1, Math.floor(view.y + ((py + 0.5) / SIZE) * view.span)) * N;
       for (let px = 0; px < SIZE; px++) {
-        const [r, g, b] = rhoColor(data.flat[row + cols[px]]);
+        const [r, g, b] = rhoColor(data.flat[row + cols[px]], light);
         const o = (py * SIZE + px) * 4;
         img.data[o] = r; img.data[o + 1] = g; img.data[o + 2] = b; img.data[o + 3] = 255;
       }
@@ -50,13 +56,13 @@ function Heat({ data, onPair, focus }: { data: GroupMatrixData; onPair: (a: numb
     if (focus != null) {
       const px = ((focus + 0.5 - view.x) / view.span) * SIZE;
       const py = ((focus + 0.5 - view.y) / view.span) * SIZE;
-      ctx.strokeStyle = "rgba(250,204,21,0.8)";
+      ctx.strokeStyle = matrixFocusStroke(theme);
       ctx.beginPath();
       ctx.moveTo(px, 0); ctx.lineTo(px, SIZE);
       ctx.moveTo(0, py); ctx.lineTo(SIZE, py);
       ctx.stroke();
     }
-  }, [view, data, focus]);
+  }, [view, data, focus, theme]);
 
   const cellAt = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const r = e.currentTarget.getBoundingClientRect();

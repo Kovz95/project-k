@@ -4,6 +4,7 @@
  * so lines appear on EVERY pane the primitive is attached to.
  */
 import type { IChartApi, ISeriesApi, Time } from "lightweight-charts";
+import { guardLine } from "./chartTheme";
 
 /* ── Types ────────────────────────────────────────────────────────── */
 
@@ -41,7 +42,7 @@ class VerticalLineRenderer {
         if (x === null) continue;
 
         ctx.save();
-        ctx.strokeStyle = entry.color;
+        ctx.strokeStyle = guardLine(entry.color);
         ctx.lineWidth = 1;
         ctx.setLineDash([4, 3]);
         ctx.globalAlpha = 0.7;
@@ -55,7 +56,7 @@ class VerticalLineRenderer {
           ctx.setLineDash([]);
           ctx.globalAlpha = 0.85;
           ctx.font = "bold 9px sans-serif";
-          ctx.fillStyle = entry.color;
+          ctx.fillStyle = guardLine(entry.color);
           ctx.textAlign = "center";
           ctx.fillText(entry.label, x, 10);
         }

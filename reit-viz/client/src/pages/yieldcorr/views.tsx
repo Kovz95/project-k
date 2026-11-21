@@ -19,17 +19,43 @@ import {
   AXIS_LABEL, BandTip, Empty, GRID, matrixCell, monthYear, Note, OverlayTip, PE, sectorCell, TICK, ValueTip, ViewCard,
   downsample, fullDate, type Num, type YcDashboard, type YcRankingRow, type YcSector,
 } from "./shared";
+import { chartTheme, guardLine, guardText, useChartTheme } from "@/lib/chartTheme";
+import { currentTheme } from "@/lib/theme";
 
 const H = 420;
-const grid = <CartesianGrid strokeDasharray="3 3" stroke={GRID} opacity={0.4} />;
+// Chart chrome per theme: dark = the original shared literals, light = chartTheme's.
+// The helpers read the theme on screen; every chart component calls useChartTheme()
+// so it re-renders on a switch.
+const YC_DARK = { grid: GRID, axis: GRID, tick: TICK, label: AXIS_LABEL };
+const YC_LIGHT = (() => {
+  const t = chartTheme("light");
+  return { grid: t.border, axis: t.border, tick: { ...TICK, fill: t.text }, label: { ...AXIS_LABEL, fill: t.text } };
+})();
+const ch = () => (currentTheme() === "dark" ? YC_DARK : YC_LIGHT);
+/** "hsl(h, s%, l%)" → "#rrggbb" so guardLine (hex / rgb only) can check it; anything else passes through. */
+const HSL = /^hsl\(\s*([\d.]+)\s*,\s*([\d.]+)%\s*,\s*([\d.]+)%\s*\)$/i;
+const hslHex = (c: string): string => {
+  const m = HSL.exec(c.trim());
+  if (!m) return c;
+  const h = +m[1], sat = +m[2] / 100, l = +m[3] / 100;
+  const a = sat * Math.min(l, 1 - l);
+  const f = (n: number) => {
+    const k = (n + h / 30) % 12;
+    return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, "0");
+  };
+  return `#${f(0)}${f(8)}${f(4)}`;
+};
+/** A data line colour: unchanged in dark, contrast-guarded on the light background. */
+const lc = (c: string): string => (currentTheme() === "dark" ? c : guardLine(hslHex(c), "light"));
+const grid = () => <CartesianGrid strokeDasharray="3 3" stroke={ch().grid} opacity={0.4} />;
 const xAxis = (n: number, fontSize = 11) => (
-  <XAxis dataKey="date" tickFormatter={monthYear} tick={{ ...TICK, fontSize }} stroke={GRID} interval={Math.max(0, Math.floor(n / 8))} />
+  <XAxis dataKey="date" tickFormatter={monthYear} tick={{ ...ch().tick, fontSize }} stroke={ch().axis} interval={Math.max(0, Math.floor(n / 8))} />
 );
-const legend = (payload?: any[]) => <Legend wrapperStyle={{ fontSize: 11 }} iconType="line" payload={payload} />;
+const legend = (payload?: any[]) => <Legend wrapperStyle={{ fontSize: 11 }} iconType="line" payload={payload?.map((p) => (p.color ? { ...p, color: lc(p.color) } : p))} />;
 const zero = (yAxisId?: string) => <ReferenceLine yAxisId={yAxisId} y={0} stroke="hsl(215, 8%, 35%)" strokeDasharray="4 4" />;
 const pctTick = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(0)}%`;
 const line = (key: string, name: string, stroke: string, extra: Record<string, any> = {}) => (
-  <Line type="monotone" dataKey={key} name={name} stroke={stroke} dot={false} strokeWidth={1.5} connectNulls isAnimationActive={false} {...extra} />
+  <Line type="monotone" dataKey={key} name={name} stroke={lc(stroke)} dot={false} strokeWidth={1.5} connectNulls isAnimationActive={false} {...extra} />
 );
 
 type Common = { dash: YcDashboard; ticker: string; window: string };
@@ -61,14 +87,15 @@ function useNormalised(dash: YcDashboard) {
 }
 
 export function PriceOverlay({ dash, ticker }: Common) {
+  useChartTheme(); // re-render on a theme switch (the chrome helpers read the theme)
   const data = useNormalised(dash);
   return (
     <ViewCard title={`${ticker} (% chg) vs Treasury Yields`} subtitle={`${ticker} shown as cumulative % change from start; yields on right axis`}>
       <ResponsiveContainer width="100%" height={H}>
         <LineChart data={data} margin={{ top: 10, right: 60, left: 10, bottom: 10 }}>
-          {grid}{xAxis(data.length)}
-          <YAxis yAxisId="left" tick={TICK} stroke={GRID} tickFormatter={pctTick} label={{ value: `${ticker} % Chg`, angle: -90, position: "insideLeft", style: AXIS_LABEL }} />
-          <YAxis yAxisId="right" orientation="right" tick={TICK} stroke={GRID} tickFormatter={(v) => `${v.toFixed(1)}%`} label={{ value: "Yield %", angle: 90, position: "insideRight", style: AXIS_LABEL }} />
+          {grid()}{xAxis(data.length)}
+          <YAxis yAxisId="left" tick={ch().tick} stroke={ch().axis} tickFormatter={pctTick} label={{ value: `${ticker} % Chg`, angle: -90, position: "insideLeft", style: ch().label }} />
+          <YAxis yAxisId="right" orientation="right" tick={ch().tick} stroke={ch().axis} tickFormatter={(v) => `${v.toFixed(1)}%`} label={{ value: "Yield %", angle: 90, position: "insideRight", style: ch().label }} />
           <Tooltip content={<OverlayTip unit="%" />} />
           {legend()}
           {line("reit_norm", `${ticker} (% Chg)`, PE.reit, { yAxisId: "left" })}
@@ -82,18 +109,19 @@ export function PriceOverlay({ dash, ticker }: Common) {
 }
 
 export function CurveOverlay({ dash, ticker }: Common) {
+  useChartTheme(); // re-render on a theme switch (the chrome helpers read the theme)
   const data = useNormalised(dash);
   return (
     <ViewCard title={`${ticker} vs Yield Curve Slope`}
       subtitle={`${ticker} cumulative % return (left axis) overlaid with yield curve spreads: 10Y-2Y, 5Y-2Y, and 10Y-5Y (right axis, in percentage points)`}>
       <ResponsiveContainer width="100%" height={H}>
         <LineChart data={data} margin={{ top: 10, right: 60, left: 10, bottom: 10 }}>
-          {grid}{xAxis(data.length)}
-          <YAxis yAxisId="left" tick={TICK} stroke={GRID} tickFormatter={pctTick} label={{ value: `${ticker} % Chg`, angle: -90, position: "insideLeft", style: AXIS_LABEL }} />
-          <YAxis yAxisId="right" orientation="right" tick={TICK} stroke={GRID} tickFormatter={(v) => `${v.toFixed(1)}%`} label={{ value: "Curve Spread (pp)", angle: 90, position: "insideRight", style: AXIS_LABEL }} />
+          {grid()}{xAxis(data.length)}
+          <YAxis yAxisId="left" tick={ch().tick} stroke={ch().axis} tickFormatter={pctTick} label={{ value: `${ticker} % Chg`, angle: -90, position: "insideLeft", style: ch().label }} />
+          <YAxis yAxisId="right" orientation="right" tick={ch().tick} stroke={ch().axis} tickFormatter={(v) => `${v.toFixed(1)}%`} label={{ value: "Curve Spread (pp)", angle: 90, position: "insideRight", style: ch().label }} />
           <Tooltip content={<OverlayTip unit="pp" />} />
           {legend()}
-          <ReferenceLine yAxisId="right" y={0} stroke="hsl(0, 72%, 55%)" strokeDasharray="4 4" opacity={0.5} />
+          <ReferenceLine yAxisId="right" y={0} stroke={lc("hsl(0, 72%, 55%)")} strokeDasharray="4 4" opacity={0.5} />
           {line("reit_norm", `${ticker} (% Chg)`, PE.reit, { yAxisId: "left" })}
           {line("spread_10y_2y", "10Y-2Y Spread", PE.yield10y, { yAxisId: "right" })}
           {line("spread_5y_2y", "5Y-2Y Spread", PE.yield5y, { yAxisId: "right", strokeWidth: 1.2, opacity: 0.8 })}
@@ -109,14 +137,15 @@ export function CurveOverlay({ dash, ticker }: Common) {
 }
 
 export function RollingCorr({ dash, ticker, window }: Common) {
+  useChartTheme(); // re-render on a theme switch (the chrome helpers read the theme)
   const data = useMemo(() => downsample(dash.rollingCorrelations), [dash]);
   return (
     <ViewCard title={`${window}-Day Rolling Correlation: ${ticker} Returns vs Yield Changes`}
       subtitle={`Pearson r of ${perOf(dash)} % returns vs ${perOf(dash)} yield change (bps) over a rolling ${winNote(dash, window)} window`}>
       <ResponsiveContainer width="100%" height={H}>
         <LineChart data={data} margin={{ top: 10, right: 20, left: 10, bottom: 10 }}>
-          {grid}{xAxis(data.length)}
-          <YAxis domain={[-1, 1]} tick={TICK} stroke={GRID} tickFormatter={(v) => v.toFixed(1)} />
+          {grid()}{xAxis(data.length)}
+          <YAxis domain={[-1, 1]} tick={ch().tick} stroke={ch().axis} tickFormatter={(v) => v.toFixed(1)} />
           <Tooltip content={<ValueTip />} />
           {legend()}{zero()}
           {line("reit_vs_2y", "vs 2Y", PE.reit_2y)}
@@ -129,6 +158,7 @@ export function RollingCorr({ dash, ticker, window }: Common) {
 }
 
 export function AdjustedRolling({ dash, ticker, window }: Common) {
+  useChartTheme(); // re-render on a theme switch (the chrome helpers read the theme)
   const data = useMemo(() => downsample(dash.adjustedRollingCorrelations ?? []), [dash]);
   return (
     <ViewCard title={`Autocorrelation-Adjusted Rolling: ${ticker} Returns vs Yield Changes`}
@@ -136,8 +166,8 @@ export function AdjustedRolling({ dash, ticker, window }: Common) {
       {data.length > 0 ? (
         <ResponsiveContainer width="100%" height={H}>
           <ComposedChart data={data} margin={{ top: 10, right: 20, left: 10, bottom: 10 }}>
-            {grid}{xAxis(data.length)}
-            <YAxis domain={[-1, 1]} tick={TICK} stroke={GRID} tickFormatter={(v) => v.toFixed(1)} />
+            {grid()}{xAxis(data.length)}
+            <YAxis domain={[-1, 1]} tick={ch().tick} stroke={ch().axis} tickFormatter={(v) => v.toFixed(1)} />
             <Tooltip content={<BandTip />} />
             {legend([
               { value: "±Sig. Threshold", type: "line", color: PE.sigBand },
@@ -239,6 +269,7 @@ export function StatTests({ dash, ticker }: Common) {
 }
 
 export function RollingCurve({ dash, ticker, window }: Common) {
+  useChartTheme(); // re-render on a theme switch (the chrome helpers read the theme)
   const data = useMemo(() => downsample(dash.rollingCurveCorr ?? []), [dash]);
   return (
     <ViewCard title={`${window}-Day Rolling Correlation: ${ticker} Returns vs Curve Spread Changes`}
@@ -246,8 +277,8 @@ export function RollingCurve({ dash, ticker, window }: Common) {
       {data.length > 0 ? (
         <ResponsiveContainer width="100%" height={H}>
           <ComposedChart data={data} margin={{ top: 10, right: 20, left: 10, bottom: 10 }}>
-            {grid}{xAxis(data.length)}
-            <YAxis domain={[-0.5, 0.5]} tick={TICK} stroke={GRID} tickFormatter={(v) => v.toFixed(2)} allowDataOverflow />
+            {grid()}{xAxis(data.length)}
+            <YAxis domain={[-0.5, 0.5]} tick={ch().tick} stroke={ch().axis} tickFormatter={(v) => v.toFixed(2)} allowDataOverflow />
             <Tooltip content={<BandTip />} />
             {legend([
               { value: "vs Δ(10Y-2Y)", type: "line", color: PE.yield10y },
@@ -256,8 +287,8 @@ export function RollingCurve({ dash, ticker, window }: Common) {
               { value: "95% Sig Band", type: "line", color: PE.sigBand },
             ])}
             {zero()}
-            <Area type="monotone" dataKey="sig_upper" stroke={PE.sigBand} strokeDasharray="4 4" strokeWidth={0.8} strokeOpacity={0.5} fill={PE.sigBand} fillOpacity={0.08} legendType="none" connectNulls isAnimationActive={false} />
-            <Area type="monotone" dataKey="sig_lower" stroke={PE.sigBand} strokeDasharray="4 4" strokeWidth={0.8} strokeOpacity={0.5} fill={PE.sigBand} fillOpacity={0.08} legendType="none" connectNulls isAnimationActive={false} />
+            <Area type="monotone" dataKey="sig_upper" stroke={lc(PE.sigBand)} strokeDasharray="4 4" strokeWidth={0.8} strokeOpacity={0.5} fill={PE.sigBand} fillOpacity={0.08} legendType="none" connectNulls isAnimationActive={false} />
+            <Area type="monotone" dataKey="sig_lower" stroke={lc(PE.sigBand)} strokeDasharray="4 4" strokeWidth={0.8} strokeOpacity={0.5} fill={PE.sigBand} fillOpacity={0.08} legendType="none" connectNulls isAnimationActive={false} />
             {line("corr_10y2y", "vs Δ(10Y-2Y)", PE.yield10y, { strokeWidth: 1.8 })}
             {line("corr_5y2y", "vs Δ(5Y-2Y)", PE.yield5y, { strokeWidth: 1.3, opacity: 0.85 })}
             {line("corr_10y5y", "vs Δ(10Y-5Y)", PE.reit_5y, { strokeWidth: 1.3, opacity: 0.85, strokeDasharray: "6 3" })}
@@ -309,7 +340,7 @@ const hth = (cls: string, col: string, label: string, hint: Hint) => (
   </th>
 );
 const tone = (v: Num, flip = false) => {
-  if (v == null) return "text-muted-foreground/50";
+  if (v == null) return "text-muted-foreground dark:text-muted-foreground/50";
   const x = flip ? -v : v;
   return x > 0.15 ? "text-green-400" : x < -0.15 ? "text-red-400" : "text-muted-foreground";
 };
@@ -417,6 +448,7 @@ const regimeColor = (r: string | null) => (r === "rising" ? PE.rising : r === "f
 const regimeLabel = (r: string) => (r === "rising" ? "Rising (+50bps)" : r === "falling" ? "Falling (-50bps)" : r === "flat" ? "Flat (±50bps)" : "All");
 
 export function Regime({ dash, ticker }: Common) {
+  useChartTheme(); // re-render on a theme switch (the chrome helpers read the theme)
   const rc = dash.regimeCorrelations;
   const bars = useMemo(() => downsample(rc?.timeSeries ?? [], 500).filter((r) => r.yieldChange != null), [rc]);
   const cellColor = (v: Num) => (v != null ? (v >= 0 ? PE.positive : PE.negative) : undefined);
@@ -438,7 +470,7 @@ export function Regime({ dash, ticker }: Common) {
                     <tr key={k.regime} className="border-b border-border/30">
                       <td className="p-2 text-sm font-medium"><span className="inline-flex items-center gap-2"><span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: k.regime === "all" ? "hsl(215, 8%, 55%)" : regimeColor(k.regime) }} />{regimeLabel(k.regime)}</span></td>
                       <td className="p-2 text-right tabular-nums text-muted-foreground">{k.count.toLocaleString()}</td>
-                      {[k.r_vs_2y, k.r_vs_5y, k.r_vs_10y].map((v, i) => <td key={i} className="p-2 text-right tabular-nums" style={{ color: cellColor(v) }}>{v != null ? v.toFixed(4) : "—"}</td>)}
+                      {[k.r_vs_2y, k.r_vs_5y, k.r_vs_10y].map((v, i) => <td key={i} className="p-2 text-right tabular-nums" style={{ color: guardText(cellColor(v)) }}>{v != null ? v.toFixed(4) : "—"}</td>)}
                     </tr>
                   ))}
                 </tbody>
@@ -452,8 +484,8 @@ export function Regime({ dash, ticker }: Common) {
         {bars.length > 0 ? (
           <ResponsiveContainer width="100%" height={300}>
             <BarChart data={bars} margin={{ top: 10, right: 20, left: 10, bottom: 10 }}>
-              {grid}{xAxis(bars.length * 8 / 6, 10)}
-              <YAxis tick={{ ...TICK, fontSize: 10 }} stroke={GRID} tickFormatter={(v) => `${v > 0 ? "+" : ""}${(v * 100).toFixed(0)}bp`} />
+              {grid()}{xAxis(bars.length * 8 / 6, 10)}
+              <YAxis tick={{ ...ch().tick, fontSize: 10 }} stroke={ch().axis} tickFormatter={(v) => `${v > 0 ? "+" : ""}${(v * 100).toFixed(0)}bp`} />
               <Tooltip content={({ active, payload, label }: any) => {
                 if (!active || !payload?.length) return null;
                 const p = payload[0]?.payload;
@@ -464,8 +496,8 @@ export function Regime({ dash, ticker }: Common) {
                   </div>
                 );
               }} />
-              <ReferenceLine y={0.5} stroke={PE.rising} strokeDasharray="4 4" opacity={0.5} />
-              <ReferenceLine y={-0.5} stroke={PE.falling} strokeDasharray="4 4" opacity={0.5} />
+              <ReferenceLine y={0.5} stroke={lc(PE.rising)} strokeDasharray="4 4" opacity={0.5} />
+              <ReferenceLine y={-0.5} stroke={lc(PE.falling)} strokeDasharray="4 4" opacity={0.5} />
               <Bar dataKey="yieldChange" name="Yield Change" isAnimationActive={false}>
                 {bars.map((b, i) => <Cell key={i} fill={regimeColor(b.regime)} opacity={0.7} />)}
               </Bar>
@@ -478,6 +510,7 @@ export function Regime({ dash, ticker }: Common) {
 }
 
 export function RollingBeta({ dash, ticker, window }: Common) {
+  useChartTheme(); // re-render on a theme switch (the chrome helpers read the theme)
   const data = useMemo(() => downsample(dash.rollingBeta ?? []), [dash]);
   return (
     <ViewCard title={`${window}-Day Rolling Beta: ${ticker} Returns vs Yield Changes`}
@@ -486,9 +519,9 @@ export function RollingBeta({ dash, ticker, window }: Common) {
         <>
           <ResponsiveContainer width="100%" height={H}>
             <ComposedChart data={data} margin={{ top: 10, right: 60, left: 10, bottom: 10 }}>
-              {grid}{xAxis(data.length)}
-              <YAxis yAxisId="left" tick={TICK} stroke={GRID} label={{ value: "Beta (β)", angle: -90, position: "insideLeft", style: AXIS_LABEL }} />
-              <YAxis yAxisId="right" orientation="right" domain={[0, 1]} tick={TICK} stroke={GRID} tickFormatter={(v) => v.toFixed(1)} label={{ value: "R²", angle: 90, position: "insideRight", style: AXIS_LABEL }} />
+              {grid()}{xAxis(data.length)}
+              <YAxis yAxisId="left" tick={ch().tick} stroke={ch().axis} label={{ value: "Beta (β)", angle: -90, position: "insideLeft", style: ch().label }} />
+              <YAxis yAxisId="right" orientation="right" domain={[0, 1]} tick={ch().tick} stroke={ch().axis} tickFormatter={(v) => v.toFixed(1)} label={{ value: "R²", angle: 90, position: "insideRight", style: ch().label }} />
               <Tooltip content={<ValueTip />} />
               {legend()}{zero("left")}
               {line("beta_2y", "β vs 2Y", PE.reit_2y, { yAxisId: "left" })}
@@ -505,6 +538,7 @@ export function RollingBeta({ dash, ticker, window }: Common) {
 }
 
 export function SpreadSensitivity({ dash, ticker }: Common) {
+  useChartTheme(); // re-render on a theme switch (the chrome helpers read the theme)
   const data = useMemo(() => downsample(dash.spreadSensitivity ?? []), [dash]);
   return (
     <ViewCard title={`Yield Curve Spread Sensitivity: ${ticker}`}
@@ -513,9 +547,9 @@ export function SpreadSensitivity({ dash, ticker }: Common) {
         <>
           <ResponsiveContainer width="100%" height={H}>
             <ComposedChart data={data} margin={{ top: 10, right: 60, left: 10, bottom: 10 }}>
-              {grid}{xAxis(data.length)}
-              <YAxis yAxisId="left" domain={[-1, 1]} tick={TICK} stroke={GRID} tickFormatter={(v) => v.toFixed(1)} label={{ value: "Correlation", angle: -90, position: "insideLeft", style: AXIS_LABEL }} />
-              <YAxis yAxisId="right" orientation="right" tick={TICK} stroke={GRID} tickFormatter={(v) => `${v.toFixed(1)}%`} label={{ value: "10Y-2Y Spread", angle: 90, position: "insideRight", style: AXIS_LABEL }} />
+              {grid()}{xAxis(data.length)}
+              <YAxis yAxisId="left" domain={[-1, 1]} tick={ch().tick} stroke={ch().axis} tickFormatter={(v) => v.toFixed(1)} label={{ value: "Correlation", angle: -90, position: "insideLeft", style: ch().label }} />
+              <YAxis yAxisId="right" orientation="right" tick={ch().tick} stroke={ch().axis} tickFormatter={(v) => `${v.toFixed(1)}%`} label={{ value: "10Y-2Y Spread", angle: 90, position: "insideRight", style: ch().label }} />
               <Tooltip content={<ValueTip />} />
               {legend()}{zero("left")}
               {line("corr_vs_spread", "Corr vs Spread", PE.spread, { yAxisId: "left" })}
@@ -564,6 +598,7 @@ export function SectorMap({ sectors }: { sectors: YcSector[] | undefined }) {
 }
 
 export function RealRate({ dash, ticker }: Common) {
+  useChartTheme(); // re-render on a theme switch (the chrome helpers read the theme)
   const data = useMemo(() => downsample(dash.realRateSensitivity ?? []), [dash]);
   return (
     <ViewCard title={`Real Rate vs Inflation Breakeven Sensitivity: ${ticker}`}
@@ -572,9 +607,9 @@ export function RealRate({ dash, ticker }: Common) {
         <>
           <ResponsiveContainer width="100%" height={H}>
             <ComposedChart data={data} margin={{ top: 10, right: 60, left: 10, bottom: 10 }}>
-              {grid}{xAxis(data.length)}
-              <YAxis yAxisId="left" domain={[-1, 1]} tick={TICK} stroke={GRID} tickFormatter={(v) => v.toFixed(1)} label={{ value: "Correlation", angle: -90, position: "insideLeft", style: AXIS_LABEL }} />
-              <YAxis yAxisId="right" orientation="right" tick={TICK} stroke={GRID} tickFormatter={(v) => `${v.toFixed(1)}%`} label={{ value: "Rate / Breakeven %", angle: 90, position: "insideRight", style: AXIS_LABEL }} />
+              {grid()}{xAxis(data.length)}
+              <YAxis yAxisId="left" domain={[-1, 1]} tick={ch().tick} stroke={ch().axis} tickFormatter={(v) => v.toFixed(1)} label={{ value: "Correlation", angle: -90, position: "insideLeft", style: ch().label }} />
+              <YAxis yAxisId="right" orientation="right" tick={ch().tick} stroke={ch().axis} tickFormatter={(v) => `${v.toFixed(1)}%`} label={{ value: "Rate / Breakeven %", angle: 90, position: "insideRight", style: ch().label }} />
               <Tooltip content={<ValueTip />} />
               {legend()}{zero("left")}
               {line("corr_vs_real", "Corr vs Real Yield", PE.realYield, { yAxisId: "left" })}
@@ -591,6 +626,7 @@ export function RealRate({ dash, ticker }: Common) {
 }
 
 export function ExcessReturn({ dash, ticker }: Common) {
+  useChartTheme(); // re-render on a theme switch (the chrome helpers read the theme)
   const data = useMemo(() => downsample(dash.earningsYieldSpread ?? []), [dash]);
   return (
     <ViewCard title={`Cumulative Excess Return: ${ticker} vs 10Y Treasury`}
@@ -599,9 +635,9 @@ export function ExcessReturn({ dash, ticker }: Common) {
         <>
           <ResponsiveContainer width="100%" height={H}>
             <ComposedChart data={data} margin={{ top: 10, right: 60, left: 10, bottom: 10 }}>
-              {grid}{xAxis(data.length)}
-              <YAxis yAxisId="left" tick={TICK} stroke={GRID} tickFormatter={pctTick} label={{ value: "Cumulative Return %", angle: -90, position: "insideLeft", style: AXIS_LABEL }} />
-              <YAxis yAxisId="right" orientation="right" tick={TICK} stroke={GRID} tickFormatter={(v) => `${v.toFixed(1)}%`} label={{ value: "10Y Yield", angle: 90, position: "insideRight", style: AXIS_LABEL }} />
+              {grid()}{xAxis(data.length)}
+              <YAxis yAxisId="left" tick={ch().tick} stroke={ch().axis} tickFormatter={pctTick} label={{ value: "Cumulative Return %", angle: -90, position: "insideLeft", style: ch().label }} />
+              <YAxis yAxisId="right" orientation="right" tick={ch().tick} stroke={ch().axis} tickFormatter={(v) => `${v.toFixed(1)}%`} label={{ value: "10Y Yield", angle: 90, position: "insideRight", style: ch().label }} />
               <Tooltip content={<ValueTip />} />
               {legend()}{zero("left")}
               {line("reitCumReturn", `${ticker} Return`, PE.reit, { yAxisId: "left" })}

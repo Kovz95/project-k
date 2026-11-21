@@ -2,6 +2,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback, Fragment } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { createChart, ColorType, CrosshairMode, AreaSeries, LineSeries } from "lightweight-charts";
+import { createThemedChart } from "@/lib/themedChart";
 import type { IChartApi, ISeriesApi } from "lightweight-charts";
 import { PANE_HANDLERS, PANE_TIME_SCALE } from "@/lib/chartView";
 import { useAppContext } from "@/lib/appContext";
@@ -54,6 +55,7 @@ const GRANULAR_REGIMES = [
   "STRONG_DEFLATION",
   "MILD_DEFLATION",
 ] as const;
+import { guardText } from "@/lib/chartTheme";
 
 type GranularRegime = (typeof GRANULAR_REGIMES)[number];
 
@@ -482,7 +484,7 @@ function StatCard({ label, value, delta, deltaSuffix, asOf, latest }: StatCardPr
     <div className="rounded-md p-3 border border-border bg-card">
       <div className="flex items-baseline justify-between gap-2">
         <div className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</div>
-        {asOf && <div className="text-[10px] text-muted-foreground/70" data-testid={`readout-asof-${label.toLowerCase().replace(/\s+/g, "-")}`}>as of {asOf}</div>}
+        {asOf && <div className="text-[10px] text-muted-foreground dark:text-muted-foreground/70" data-testid={`readout-asof-${label.toLowerCase().replace(/\s+/g, "-")}`}>as of {asOf}</div>}
       </div>
       <div className="text-lg font-bold font-mono mt-0.5" data-testid={`readout-${label.toLowerCase().replace(/\s+/g, "-")}`}>
         {value}
@@ -507,7 +509,7 @@ interface StatCellProps { label: string; value: string }
 function StatCell({ label, value }: StatCellProps) {
   return (
     <div className="flex flex-col">
-      <span className="text-[10px] uppercase tracking-wider text-muted-foreground/80">{label}</span>
+      <span className="text-[10px] uppercase tracking-wider text-muted-foreground dark:text-muted-foreground/80">{label}</span>
       <span className="text-foreground">{value}</span>
     </div>
   );
@@ -591,9 +593,9 @@ function TransitionPanel({ transitions, growthDelta, inflationDelta }: Transitio
             <div className="flex items-baseline justify-between gap-2 mb-1.5">
               <span className="flex items-center gap-1.5">
                 <span className="inline-block w-2.5 h-2.5 rounded-sm" style={{ background: meta.color }} />
-                <span className="text-[12px] font-semibold" style={{ color: meta.color }}>Flip to {meta.label}</span>
+                <span className="text-[12px] font-semibold" style={{ color: guardText(meta.color) }}>Flip to {meta.label}</span>
               </span>
-              <span className="text-[11px] font-mono font-semibold" style={{ color: primaryInfo.moveAbs === 0 ? undefined : meta.color }}>{distText}</span>
+              <span className="text-[11px] font-mono font-semibold" style={{ color: primaryInfo.moveAbs === 0 ? undefined : guardText(meta.color) }}>{distText}</span>
             </div>
             <GaugeBar kind={primaryInfo.kind} currentValue={primaryInfo.currentValue} moveSigned={primaryInfo.moveSigned} domain={domain} color={meta.color} />
             {secondaryInfo && (
@@ -686,17 +688,17 @@ function TrajectoryScatter({ trajectory, intensityCutoff }: TrajectoryScatterPro
         <line x1={weakX} y1={28} x2={weakX} y2={292} stroke="rgba(148,163,184,0.25)" strokeWidth={1} strokeDasharray="3 3" />
         <line x1={28} y1={strongY} x2={292} y2={strongY} stroke="rgba(148,163,184,0.25)" strokeWidth={1} strokeDasharray="3 3" />
         <line x1={28} y1={weakY} x2={292} y2={weakY} stroke="rgba(148,163,184,0.25)" strokeWidth={1} strokeDasharray="3 3" />
-        <text x={288} y={40} textAnchor="end" fontSize="9" fill={COARSE_META.REFLATION.color} fontWeight="600">REFLATION</text>
-        <text x={32} y={40} textAnchor="start" fontSize="9" fill={COARSE_META.STAGFLATION.color} fontWeight="600">STAGFLATION</text>
-        <text x={288} y={286} textAnchor="end" fontSize="9" fill={COARSE_META.GOLDILOCKS.color} fontWeight="600">GOLDILOCKS</text>
-        <text x={32} y={286} textAnchor="start" fontSize="9" fill={COARSE_META.DEFLATION.color} fontWeight="600">DEFLATION</text>
-        <text x={292} y={cy - 3} textAnchor="end" fontSize="8" fill="#94a3b8">+Δ GDP YoY</text>
-        <text x={cx + 4} y={36} textAnchor="start" fontSize="8" fill="#94a3b8">+Δ CPI YoY</text>
-        <text x={cx - 4} y={cy + 12} textAnchor="end" fontSize="8" fill="#94a3b8">0</text>
+        <text x={288} y={40} textAnchor="end" fontSize="9" fill={guardText(COARSE_META.REFLATION.color)} fontWeight="600">REFLATION</text>
+        <text x={32} y={40} textAnchor="start" fontSize="9" fill={guardText(COARSE_META.STAGFLATION.color)} fontWeight="600">STAGFLATION</text>
+        <text x={288} y={286} textAnchor="end" fontSize="9" fill={guardText(COARSE_META.GOLDILOCKS.color)} fontWeight="600">GOLDILOCKS</text>
+        <text x={32} y={286} textAnchor="start" fontSize="9" fill={guardText(COARSE_META.DEFLATION.color)} fontWeight="600">DEFLATION</text>
+        <text x={292} y={cy - 3} textAnchor="end" fontSize="8" fill="rgb(var(--c-slate-400))">+Δ GDP YoY</text>
+        <text x={cx + 4} y={36} textAnchor="start" fontSize="8" fill="rgb(var(--c-slate-400))">+Δ CPI YoY</text>
+        <text x={cx - 4} y={cy + 12} textAnchor="end" fontSize="8" fill="rgb(var(--c-slate-400))">0</text>
         {points.slice(1).map((p, i) => {
           const prevPt = points[i];
           const op = 0.15 + 0.85 * (i + 1) / points.length;
-          return <line key={`seg-${i}`} x1={prevPt.x} y1={prevPt.y} x2={p.x} y2={p.y} stroke="#e2e8f0" strokeWidth={1.5} strokeOpacity={op} />;
+          return <line key={`seg-${i}`} x1={prevPt.x} y1={prevPt.y} x2={p.x} y2={p.y} stroke="rgb(var(--c-slate-200))" strokeWidth={1.5} strokeOpacity={op} />;
         })}
         {points.map((p, i) => {
           const op = 0.35 + 0.65 * (i + 1) / points.length;
@@ -705,19 +707,19 @@ function TrajectoryScatter({ trajectory, intensityCutoff }: TrajectoryScatterPro
           return <circle key={`pt-${i}`} cx={p.x} cy={p.y} r={isLast ? 6 : 3} fill={color} fillOpacity={op} stroke={isLast ? "#0f172a" : "none"} strokeWidth={isLast ? 2 : 0} />;
         })}
         {prev && last && (
-          <polygon points={arrowheadPoints(prev.x, prev.y, last.x, last.y, 8)} fill="#fff" />
+          <polygon points={arrowheadPoints(prev.x, prev.y, last.x, last.y, 8)} fill="rgb(var(--ink))" />
         )}
         {points.length > 0 && (
           <text x={points[0].x + 6} y={points[0].y + 3} fontSize="8" fill="#64748b">{points[0].month.slice(0, 7)}</text>
         )}
         {last && (
-          <text x={last.x + 8} y={last.y + 3} fontSize="9" fill={lastMeta?.color ?? "#fff"} fontWeight="700" data-testid="quadrant-current-label">{trajectory[trajectory.length - 1].month.slice(0, 7)}</text>
+          <text x={last.x + 8} y={last.y + 3} fontSize="9" fill={guardText(lastMeta?.color) ?? "rgb(var(--ink))"} fontWeight="700" data-testid="quadrant-current-label">{trajectory[trajectory.length - 1].month.slice(0, 7)}</text>
         )}
       </svg>
       <div className="text-[10px] text-muted-foreground px-1 mt-1 leading-tight">
         Dashed lines = Mild/Strong threshold (±{intensityCutoff.toFixed(2)}pp). Solid axes = regime boundaries.
         {familyMismatch && lastFamily && lastRawFamily && (
-          <span className="block mt-0.5 text-amber-400/80">
+          <span className="block mt-0.5 text-amber-400 dark:text-amber-400/80">
             Latest raw point sits in {lastRawFamily.toLowerCase()} territory; smoothed regime is still {lastFamily.toLowerCase()} (awaiting confirmation).
           </span>
         )}
@@ -750,7 +752,7 @@ function RegimeTimeline({ classifications, episodes, granularEpisodes, shading, 
 
   useEffect(() => {
     if (!containerRef.current) return;
-    const chart = createChart(containerRef.current, {
+    const chart = createThemedChart(containerRef.current, {
       layout: {
         background: { type: ColorType.Solid, color: "transparent" },
         textColor: "#94a3b8",
@@ -1074,7 +1076,7 @@ function PerTickerTable({ rows, baseRows, cf, sortColumn, sortDir, onSort, text,
                   return (
                     <Fragment key={r}>
                       {mv.isPrice
-                        ? <td className="px-1.5 py-1 text-right border-l border-border" style={{ color: s ? (s.annualizedReturn >= 0 ? "#34d399" : "#f87171") : "#475569" }}>{s ? fmtPct(s.annualizedReturn) : "—"}</td>
+                        ? <td className="px-1.5 py-1 text-right border-l border-border" style={{ color: s ? (s.annualizedReturn >= 0 ? "rgb(var(--c-emerald-400))" : "rgb(var(--c-red-400))") : "#475569" }}>{s ? fmtPct(s.annualizedReturn) : "—"}</td>
                         : <td className={`px-1.5 py-1 text-right border-l border-border ${s ? annColor(s.annualizedReturn) : "text-muted-foreground"}`}>{s ? annCell(s.annualizedReturn) : "—"}</td>}
                       <td className="px-1.5 py-1 text-right text-muted-foreground">{s ? `${s.hitRate.toFixed(0)}%` : "—"}</td>
                       {text.sharpe && <td className="px-1.5 py-1 text-right text-muted-foreground">{s ? fmtNum(s.sharpe) : "—"}</td>}
@@ -1418,7 +1420,7 @@ export default function MacroRegime() {
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Current Regime</div>
-                    <div className="text-3xl font-bold mt-1" style={{ color: granularMeta?.color ?? coarseMeta?.color }} data-testid="text-current-regime">
+                    <div className="text-3xl font-bold mt-1" style={{ color: guardText(granularMeta?.color ?? coarseMeta?.color) }} data-testid="text-current-regime">
                       {granularMeta?.label ?? coarseMeta?.label ?? "—"}
                     </div>
                     {currentGranular && (
@@ -1431,7 +1433,7 @@ export default function MacroRegime() {
                       <TooltipProvider>
                         <Tooltip delayDuration={150}>
                           <TooltipTrigger asChild>
-                            <button type="button" className="inline-flex items-center text-muted-foreground/70 hover:text-foreground" aria-label="Regime cadence info">
+                            <button type="button" className="inline-flex items-center text-muted-foreground dark:text-muted-foreground/70 hover:text-foreground" aria-label="Regime cadence info">
                               <Info className="w-3 h-3" />
                             </button>
                           </TooltipTrigger>
@@ -1524,7 +1526,7 @@ export default function MacroRegime() {
                     <div key={r} className="rounded-md p-2.5 border bg-card relative" style={{ borderColor: isCurrent ? meta.color : meta.color + "55", boxShadow: isCurrent ? `0 0 0 2px ${meta.color}66` : "none", background: isCurrent ? meta.bg : undefined }} data-testid={`def-${r.toLowerCase()}`}>
                       <div className="flex items-center gap-1.5">
                         <span className="inline-block w-3 h-3 rounded-sm flex-shrink-0" style={{ background: meta.color }} />
-                        <div className="text-xs font-semibold leading-tight" style={{ color: meta.color }}>{meta.label}</div>
+                        <div className="text-xs font-semibold leading-tight" style={{ color: guardText(meta.color) }}>{meta.label}</div>
                         {isCurrent && <span className="ml-auto text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded" style={{ background: meta.color, color: "white" }} data-testid={`def-current-marker-${r.toLowerCase()}`}>Now</span>}
                       </div>
                       <div className="text-[11px] text-foreground mt-1.5 leading-snug">Growth {gDir} <span className="text-muted-foreground">×</span> Inflation {iDir}</div>

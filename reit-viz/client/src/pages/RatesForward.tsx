@@ -10,10 +10,12 @@ import {
   BaselineSeries,
 } from "lightweight-charts";
 import type { IChartApi } from "lightweight-charts";
+import { createThemedChart } from "@/lib/themedChart";
 import { PANE_HANDLERS, PANE_TIME_SCALE, makeViewPreserver, seriesFingerprint } from "@/lib/chartView";
 import { fetchFredSeries } from "@/lib/macroStatic";
 import { TrendingDown, TrendingUp, Activity } from "lucide-react";
 import { useGridColor } from "@/lib/gridPref";
+import { useResolvedTheme } from "@/lib/theme";
 import GridProminenceToggle from "@/components/GridProminenceToggle";
 import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
 import { renderBandIndicators } from "@/lib/bandIndicators";
@@ -273,6 +275,7 @@ export default function RatesForward() {
   };
   const [error, setError] = useState<string | null>(null);
   const gridColor = useGridColor("rgba(82, 82, 91, 0.15)");
+  const theme = useResolvedTheme(); // forward-curve canvas text colours
   // Canonical indicators panel: per-chart configs, rendered via the shared
   // band renderer inside each chart's rebuild effect.
   const [indicatorsMap, setIndicatorsMap] = useState<Record<string, ActiveIndicators>>({});
@@ -490,7 +493,7 @@ export default function RatesForward() {
   useEffect(() => {
     if (!scoreHistoryRef.current || !scoreHistory.length) return;
     const el = scoreHistoryRef.current;
-    const chart = createChart(el, {
+    const chart = createThemedChart(el, {
       ...makeChartOptions(gridColor), width: el.clientWidth, height: 280,
       timeScale: { borderVisible: false, timeVisible: false, secondsVisible: false, fixLeftEdge: false, fixRightEdge: false, ...PANE_TIME_SCALE },
       leftPriceScale: { visible: true, borderVisible: false },
@@ -532,7 +535,7 @@ export default function RatesForward() {
   useEffect(() => {
     if (!twoYearRef.current || !allSeries["DGS2"]?.length) return;
     const el = twoYearRef.current;
-    const chart = createChart(el, { ...makeChartOptions(gridColor), width: el.clientWidth, height: 280 });
+    const chart = createThemedChart(el, { ...makeChartOptions(gridColor), width: el.clientWidth, height: 280 });
     chart.addSeries(LineSeries, { color: "#3b82f6", lineWidth: 2, priceFormat: { type: "price" as const, precision: 2, minMove: 0.01 } })
       .setData(allSeries["DGS2"].map(p => ({ time: p.time, value: p.value })));
     try { renderBandIndicators(chart, allSeries["DGS2"], indicatorsMap["dgs2"] ?? {}, () => {}); } catch {}
@@ -547,7 +550,7 @@ export default function RatesForward() {
   useEffect(() => {
     if (!tenDecompRef.current || !expSeries.length || !tpSeries.length) return;
     const el = tenDecompRef.current;
-    const chart = createChart(el, { ...makeChartOptions(gridColor), width: el.clientWidth, height: 320 });
+    const chart = createThemedChart(el, { ...makeChartOptions(gridColor), width: el.clientWidth, height: 320 });
     const tpMap = new Map(tpSeries.map(p => [p.time, p.value]));
     const combined = expSeries.filter(p => tpMap.has(p.time)).map(p => ({ time: p.time, exp: p.value, total: p.value + tpMap.get(p.time)! }));
     chart.addSeries(AreaSeries, { lineColor: "#3b82f6", topColor: "rgba(59, 130, 246, 0.45)", bottomColor: "rgba(59, 130, 246, 0.05)", lineWidth: 2, priceFormat: { type: "price" as const, precision: 2, minMove: 0.01 } })
@@ -566,7 +569,7 @@ export default function RatesForward() {
   useEffect(() => {
     if (!twoTenRef.current || !twoTenSpread.length) return;
     const el = twoTenRef.current;
-    const chart = createChart(el, { ...makeChartOptions(gridColor), width: el.clientWidth, height: 280 });
+    const chart = createThemedChart(el, { ...makeChartOptions(gridColor), width: el.clientWidth, height: 280 });
     chart.addSeries(AreaSeries, { lineColor: "#10b981", topColor: "rgba(16, 185, 129, 0.35)", bottomColor: "rgba(239, 68, 68, 0.20)", lineWidth: 2, priceFormat: { type: "price" as const, precision: 2, minMove: 0.01 } })
       .setData(twoTenSpread.map(p => ({ time: p.time, value: p.value })));
     try { renderBandIndicators(chart, twoTenSpread, indicatorsMap["two-ten"] ?? {}, () => {}); } catch {}
@@ -598,8 +601,10 @@ export default function RatesForward() {
     const toCanvasX = (y: number) => padL + (y - xMin) / ((xMax - xMin) || 1) * plotW;
     const toCanvasY = (v: number) => padT + (1 - (v - yMin) / ((yMax - yMin) || 1)) * plotH;
     // Grid
+    const dark = theme === "dark";
+    const axisText = dark ? "#a1a1aa" : "#52525b";
     ctx.font = "11px ui-sans-serif, system-ui";
-    ctx.fillStyle = "#a1a1aa";
+    ctx.fillStyle = axisText;
     ctx.strokeStyle = gridColor;
     ctx.lineWidth = 1;
     for (let i = 0; i <= 5; i++) {
@@ -631,10 +636,10 @@ export default function RatesForward() {
     // Spot 3M line
     if (spot3m != null) {
       const cy = toCanvasY(spot3m);
-      ctx.strokeStyle = "rgba(161, 161, 170, 0.6)"; ctx.setLineDash([2, 4]); ctx.lineWidth = 1.2;
+      ctx.strokeStyle = dark ? "rgba(161, 161, 170, 0.6)" : "rgba(113, 113, 122, 0.7)"; ctx.setLineDash([2, 4]); ctx.lineWidth = 1.2;
       ctx.beginPath(); ctx.moveTo(padL, cy); ctx.lineTo(padL + plotW, cy); ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = "#a1a1aa"; ctx.font = "10px ui-sans-serif, system-ui"; ctx.textAlign = "left";
+      ctx.fillStyle = axisText; ctx.font = "10px ui-sans-serif, system-ui"; ctx.textAlign = "left";
       ctx.fillText(`Spot 3M ${spot3m.toFixed(2)}%`, padL + 6, cy - 4);
     }
     // Curves
@@ -660,10 +665,10 @@ export default function RatesForward() {
       c.dash ? ctx.setLineDash(c.dash) : ctx.setLineDash([]);
       ctx.beginPath(); ctx.moveTo(lx, ly + 6); ctx.lineTo(lx + 18, ly + 6); ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = "#d4d4d8"; ctx.fillText(c.name, lx + 22, ly);
+      ctx.fillStyle = dark ? "#d4d4d8" : "#52525b"; ctx.fillText(c.name, lx + 22, ly);
       lx += 80;
     }
-  }, [forwardScenarios, spot3m, gridColor]);
+  }, [forwardScenarios, spot3m, gridColor, theme]);
 
   if (isLoading) {
     return <div className="flex items-center justify-center h-full text-muted-foreground" data-testid="rates-forward-loading">Loading rates data...</div>;
@@ -834,7 +839,7 @@ export default function RatesForward() {
             <div className="mt-2 flex items-center gap-3 text-[11px] flex-wrap">
               <span className="flex items-center gap-1.5"><span className="inline-block w-2.5 h-2.5 rounded-sm bg-blue-500/60" /><span className="text-muted-foreground">Risk-neutral expectations</span></span>
               <span className="flex items-center gap-1.5"><span className="inline-block w-2.5 h-2.5 rounded-sm bg-amber-500" /><span className="text-muted-foreground">Fitted total (= exp + TP)</span></span>
-              <span className="text-muted-foreground/70">Vertical band = term premium</span>
+              <span className="text-muted-foreground dark:text-muted-foreground/70">Vertical band = term premium</span>
             </div>
             <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
               <StatCard label="Term premium" value={<span className="font-semibold text-amber-400" data-testid="term-premium-latest">{fmtRate(tenDecompInfo.tp?.value)}</span>} sub={tenDecompInfo.tp30 != null ? `${tenDecompInfo.tp30 >= 0 ? "+" : ""}${(tenDecompInfo.tp30 * 100).toFixed(0)}bp 30d` : undefined} />

@@ -9,6 +9,7 @@ import { CalendarRange, Loader2, X } from "lucide-react";
 import type { PathSet } from "@shared/perfPaths";
 import { Hinted } from "@/components/Hinted";
 import { fmtChange } from "@/lib/metricView";
+import { useChartTheme, themed, guardLine } from "@/lib/chartTheme";
 
 const pctFmt = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 type PathUnit = "%" | "bp" | "pp" | "";
@@ -38,6 +39,11 @@ export function PathPanel({ ticker, name, title, subtitle, queryKey, load, keys,
   tableNote?: string;
 }) {
   const [showAll, setShowAll] = useState(false);
+  // Chart chrome per theme: dark keeps the original literals; data lines get guardLine.
+  const ct = useChartTheme();
+  const dark = ct.theme === "dark";
+  const L = (c: string) => guardLine(c, ct.theme);
+  const tick = { fontSize: 10, fill: dark ? "#a1a1aa" : ct.text };
   const pct = fmtU(unit);
   const uh = unit === "%" ? "%" : `(${unit || "chg"})`;
   const what = metric ? `change in ${metric}` : "return";
@@ -100,13 +106,13 @@ export function PathPanel({ ticker, name, title, subtitle, queryKey, load, keys,
             <div className="h-[220px]" data-testid="perf-path-chart">
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={rows} margin={{ top: 4, right: 8, bottom: 0, left: -8 }}>
-                  <CartesianGrid stroke="rgba(255,255,255,0.05)" vertical={false} />
-                  <XAxis dataKey="k" type="number" domain={[0, Math.max(1, rows.length - 1)]} tick={{ fontSize: 10, fill: "#a1a1aa" }} tickFormatter={(k) => data.xLabels[k] ?? ""} tickCount={6} />
-                  <YAxis tick={{ fontSize: 10, fill: "#a1a1aa" }} tickFormatter={(v) => (unit === "%" ? `${Number(v).toFixed(0)}%` : unit === "bp" ? `${Number(v).toFixed(0)}bp` : `${Number(v).toFixed(2)}${unit}`)} width={44} />
+                  <CartesianGrid stroke={themed("rgba(255,255,255,0.05)", ct.theme)} vertical={false} />
+                  <XAxis dataKey="k" type="number" domain={[0, Math.max(1, rows.length - 1)]} tick={tick} tickFormatter={(k) => data.xLabels[k] ?? ""} tickCount={6} />
+                  <YAxis tick={tick} tickFormatter={(v) => (unit === "%" ? `${Number(v).toFixed(0)}%` : unit === "bp" ? `${Number(v).toFixed(0)}bp` : `${Number(v).toFixed(2)}${unit}`)} width={44} />
                   <ReferenceLine y={0} stroke="#71717a" />
-                  {data.zeroIndex !== undefined && <ReferenceLine x={data.zeroIndex} stroke="#fbbf24" strokeDasharray="3 3" label={{ value: "event", fontSize: 9, fill: "#fbbf24", position: "top" }} />}
-                  {data.marks?.map((m, i) => <ReferenceLine key={i} x={m.index} stroke="#a1a1aa" strokeDasharray="2 3" label={{ value: m.label, fontSize: 9, fill: "#a1a1aa", position: "top" }} />)}
-                  <Tooltip contentStyle={{ background: "#18181b", border: "1px solid #3f3f46", fontSize: 11 }} labelFormatter={(k) => data.xLabels[Number(k)] ?? ""}
+                  {data.zeroIndex !== undefined && <ReferenceLine x={data.zeroIndex} stroke={L("#fbbf24")} strokeDasharray="3 3" label={{ value: "event", fontSize: 9, fill: L("#fbbf24"), position: "top" }} />}
+                  {data.marks?.map((m, i) => <ReferenceLine key={i} x={m.index} stroke={L("#a1a1aa")} strokeDasharray="2 3" label={{ value: m.label, fontSize: 9, fill: L("#a1a1aa"), position: "top" }} />)}
+                  <Tooltip contentStyle={{ background: dark ? "#18181b" : ct.tooltipBg, border: `1px solid ${dark ? "#3f3f46" : ct.tooltipBorder}`, fontSize: 11 }} labelFormatter={(k) => data.xLabels[Number(k)] ?? ""}
                     formatter={(v: any, key: any) => {
                       const lbl: Record<string, string> = { mean: single ? (metric ? "Change" : "Return") : "Average", median: "Median", band: "Middle half", range: "Worst–best", live: "In progress" };
                       if (Array.isArray(v)) return [`${pct(v[0], 1)} … ${pct(v[1], 1)}`, lbl[key] ?? key];
@@ -114,10 +120,10 @@ export function PathPanel({ ticker, name, title, subtitle, queryKey, load, keys,
                     }} />
                   {!single && <Area dataKey="range" stroke="none" fill="#34d399" fillOpacity={0.06} isAnimationActive={false} />}
                   {!single && <Area dataKey="band" stroke="none" fill="#34d399" fillOpacity={0.16} isAnimationActive={false} />}
-                  {(showAll && !single) && data.instances.slice(-10).map((i, n) => <Line key={i.label} dataKey={`i_${i.label}`} stroke={COLORS[n % COLORS.length]} strokeWidth={1} strokeOpacity={0.55} dot={false} isAnimationActive={false} connectNulls={false} />)}
-                  {!single && <Line dataKey="median" stroke="#d4d4d8" strokeDasharray="4 3" strokeWidth={1.2} dot={false} isAnimationActive={false} />}
-                  <Line dataKey="mean" stroke={endMean >= 0 ? "#34d399" : "#f87171"} strokeWidth={2.2} dot={false} isAnimationActive={false} />
-                  {live && !single && <Line dataKey="live" stroke="#fbbf24" strokeWidth={2} dot={false} isAnimationActive={false} connectNulls={false} />}
+                  {(showAll && !single) && data.instances.slice(-10).map((i, n) => <Line key={i.label} dataKey={`i_${i.label}`} stroke={L(COLORS[n % COLORS.length])} strokeWidth={1} strokeOpacity={0.55} dot={false} isAnimationActive={false} connectNulls={false} />)}
+                  {!single && <Line dataKey="median" stroke={L("#d4d4d8")} strokeDasharray="4 3" strokeWidth={1.2} dot={false} isAnimationActive={false} />}
+                  <Line dataKey="mean" stroke={L(endMean >= 0 ? "#34d399" : "#f87171")} strokeWidth={2.2} dot={false} isAnimationActive={false} />
+                  {live && !single && <Line dataKey="live" stroke={L("#fbbf24")} strokeWidth={2} dot={false} isAnimationActive={false} connectNulls={false} />}
                 </ComposedChart>
               </ResponsiveContainer>
             </div>

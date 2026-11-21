@@ -441,7 +441,7 @@ export default function GlobalUniverseExplorer() {
             className="w-full flex items-center gap-2 px-2 py-1 hover:bg-muted/40"
             title="Manage tickers hidden from the global universe"
           >
-            <EyeOff className="w-3 h-3 text-red-500/80" />
+            <EyeOff className="w-3 h-3 text-red-700 dark:text-red-500/80" />
             <span className="font-bold">Exclusions</span>
             {excludedGlobal.size > 0 && (
               <span className="px-1.5 py-px rounded-full bg-red-500/15 text-red-600 dark:text-red-400">
@@ -469,7 +469,7 @@ export default function GlobalUniverseExplorer() {
                 >
                   <EyeOff className="w-3 h-3" /> Hide
                 </button>
-                {excludeInvalid && <span className="text-red-500">Unknown ticker</span>}
+                {excludeInvalid && <span className="text-red-700 dark:text-red-500">Unknown ticker</span>}
                 {excludedGlobal.size > 0 && (
                   <button
                     type="button"
@@ -782,7 +782,7 @@ ${orphans.join(", ")}
                           `Hide ${row.ticker} (${row.name}) from the global universe?\n\nIt will be excluded from every place that uses the global universe — pair-combo, optimizer "Global" mode, this explorer.\n\nRestorable from the header above.`
                         ) && excludeTicker("global", row.ticker);
                       }}
-                      className="text-muted-foreground hover:text-red-500"
+                      className="text-muted-foreground hover:text-red-700 dark:hover:text-red-500"
                       title={`Hide ${row.ticker} from global universe`}
                     >
                       <Trash2 className="w-3 h-3" />

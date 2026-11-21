@@ -1327,7 +1327,7 @@ function DistBar({ p25, p75, median: med, lo, hi, color }: DistBarProps) {
         style={{ left: `${toPercent(p25)}%`, width: `${toPercent(p75) - toPercent(p25)}%` }}
       />
       <div
-        className="absolute h-2 w-[2px] bg-white/80"
+        className="absolute h-2 w-[2px] bg-ink/80"
         style={{ left: `${toPercent(med)}%` }}
       />
     </div>
@@ -1594,7 +1594,7 @@ function SignalStatsTable({ rows }: SignalStatsTableProps) {
               </td>
               <td
                 className={`text-right px-2 py-1 font-mono ${
-                  row.medianReturn >= 0 ? "text-emerald-300/80" : "text-red-300/80"
+                  row.medianReturn >= 0 ? "text-emerald-300 dark:text-emerald-300/80" : "text-red-300 dark:text-red-300/80"
                 }`}
               >
                 {formatRetPct(row.medianReturn)}
@@ -1605,7 +1605,7 @@ function SignalStatsTable({ rows }: SignalStatsTableProps) {
               <td className="text-right px-2 py-1 font-mono">
                 <TStatBadge value={row.tStat} />
               </td>
-              <td className="text-right px-2 py-1 font-mono text-red-300/80">
+              <td className="text-right px-2 py-1 font-mono text-red-300 dark:text-red-300/80">
                 {formatRetPct(row.avgTrough)}
               </td>
             </tr>
@@ -1814,7 +1814,7 @@ function SignalDetailTable({ signals, filterKey }: SignalDetailTableProps) {
                         return (
                           <td
                             key={h.label}
-                            className="text-right px-2 py-1 text-muted-foreground/40"
+                            className="text-right px-2 py-1 text-muted-foreground dark:text-muted-foreground/40"
                           >
                             —
                           </td>

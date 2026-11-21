@@ -5,6 +5,7 @@ import { startDataModeWatch } from "./lib/dataMode";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./index.css";
+import "./lib/theme"; // keeps the <html> dark/light class in sync after the index.html boot script
 import { installFreezeRecorder } from "./lib/freezeRecorder";
 import { API_BASE } from "./lib/queryClient";
 

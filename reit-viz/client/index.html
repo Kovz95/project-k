@@ -1,7 +1,25 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="dark" style="color-scheme: dark">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      // Theme before first paint (docs/light-mode-plan.md; kept in sync later by
+      // client/src/lib/theme.ts). Dark is the default baked into <html>.
+      (function () {
+        try {
+          var p = localStorage.getItem("reit-viz:theme");
+          var q = new URLSearchParams(location.search).get("theme");
+          if (q === "dark" || q === "light" || q === "system") p = q;
+          var light = p === "light" || (p === "system" && window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches);
+          if (light) {
+            var el = document.documentElement;
+            el.classList.remove("dark");
+            el.classList.add("light");
+            el.style.colorScheme = "light";
+          }
+        } catch (e) {}
+      })();
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1" />
     <link rel="icon" type="image/png" href="/favicon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />

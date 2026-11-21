@@ -1,6 +1,7 @@
 // Reconstructed from recovered-bundle/DataExplorer-Y0Xg6AZ4.js on 2026-06-11
 
 import { useState, useEffect, useMemo, useRef, useCallback, memo } from "react";
+import { currentTheme, useResolvedTheme } from "@/lib/theme";
 import { sendRerateToCharts } from "@/lib/chartIndicatorHandoff";
 import { createLucideIcon } from "@/lib/createLucideIcon";
 import { usePageState } from "@/lib/pageState";
@@ -167,9 +168,20 @@ function quantile(sorted: number[], q: number): number {
 const HEAT_WARM = [251, 113, 133]; // top of the range
 const HEAT_COOL = [96, 165, 250]; // bottom of the range
 const HEAT_MID = [148, 163, 184]; // ~50th percentile
+// Light theme: the same hues one step darker for text on white (rose-700 / blue-700 / slate-600).
+const HEAT_WARM_LIGHT = [190, 18, 60];
+const HEAT_COOL_LIGHT = [29, 78, 216];
+const HEAT_MID_LIGHT = [71, 85, 105];
+const heatRamp = () =>
+  currentTheme() === "dark"
+    ? { warm: HEAT_WARM, cool: HEAT_COOL, mid: HEAT_MID }
+    : { warm: HEAT_WARM_LIGHT, cool: HEAT_COOL_LIGHT, mid: HEAT_MID_LIGHT };
 const rgbStr = (c: number[]) => `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
 // Continuous cool→neutral→warm bar for the legend, matching the text ramp exactly.
-const HEAT_GRADIENT_CSS = `linear-gradient(to right, ${rgbStr(HEAT_COOL)}, ${rgbStr(HEAT_MID)} 50%, ${rgbStr(HEAT_WARM)})`;
+const heatGradientCss = () => {
+  const r = heatRamp();
+  return `linear-gradient(to right, ${rgbStr(r.cool)}, ${rgbStr(r.mid)} 50%, ${rgbStr(r.warm)})`;
+};
 
 // --- Sticky-header cell backgrounds -----------------------------------------
 // The stat/header rows live in a `position: sticky` <thead>. With
@@ -194,9 +206,10 @@ const primaryTint = (a: number) => `hsl(var(--primary) / ${a})`;
 function pctHeatColor(pct: number | null): string | undefined {
   if (pct === null) return undefined;
   const d = (pct - 50) / 50; // -1 (low) .. 0 (median) .. 1 (high)
-  const end = d >= 0 ? HEAT_WARM : HEAT_COOL;
+  const ramp = heatRamp();
+  const end = d >= 0 ? ramp.warm : ramp.cool;
   const t = Math.min(1, Math.abs(d));
-  const c = HEAT_MID.map((m, i) => Math.round(m + (end[i] - m) * t));
+  const c = ramp.mid.map((m, i) => Math.round(m + (end[i] - m) * t));
   return `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
 }
 
@@ -335,6 +348,8 @@ const DataRow = memo(function DataRow({ row, colWindow, pinnedMetrics, rowHeight
 });
 
 export default function DataExplorer() {
+  // The percentile heat text ramp (pctHeatColor) is per theme — re-render on a switch.
+  const theme = useResolvedTheme();
   const [tickers, setTickers] = useState<TickerEntry[]>([]);
   const basketScope = useBasketScope("reit-viz:basket-scope:data");
   const [activeTicker, setActiveTicker] = useState("ESS");
@@ -1122,16 +1137,16 @@ export default function DataExplorer() {
                     <ChevronRight className="w-3 h-3" />
                   )}
                   <span>Stats</span>
-                  <span className="font-normal text-muted-foreground/70">{lookbackLabel}</span>
+                  <span className="font-normal text-muted-foreground dark:text-muted-foreground/70">{lookbackLabel}</span>
                   {!statsExpanded && (
                     <>
-                      <span className="font-normal text-muted-foreground/50">·</span>
+                      <span className="font-normal text-muted-foreground dark:text-muted-foreground/50">·</span>
                       <Popover open={previewPickerOpen} onOpenChange={setPreviewPickerOpen}>
                         <PopoverTrigger asChild>
                           <button
                             type="button"
                             onClick={(e) => e.stopPropagation()}
-                            className="font-normal text-muted-foreground/70 hover:text-foreground inline-flex items-center gap-0.5"
+                            className="font-normal text-muted-foreground dark:text-muted-foreground/70 hover:text-foreground inline-flex items-center gap-0.5"
                             title="Choose which statistic to preview"
                             data-testid="data-preview-stat-picker"
                           >
@@ -1172,7 +1187,7 @@ export default function DataExplorer() {
                   <td
                     key={idx}
                     style={{ width: w, maxWidth: w, backgroundImage: cellTint(pinnedMetrics.has(m) ? primaryTint(0.05) : null, mutedTint(0.6)) }}
-                    className={`text-right px-2 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground/90 whitespace-nowrap bg-card overflow-hidden transition-[filter] group-hover/sttoggle:brightness-125 ${statsExpanded ? "border-b border-border/20" : "border-b-2 border-b-border"}`}
+                    className={`text-right px-2 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground dark:text-muted-foreground/90 whitespace-nowrap bg-card overflow-hidden transition-[filter] group-hover/sttoggle:brightness-125 ${statsExpanded ? "border-b border-border/20" : "border-b-2 border-b-border"}`}
                   >
                     {!statsExpanded && s ? formatStat(s, previewStat, m) : ""}
                   </td>
@@ -1206,7 +1221,7 @@ export default function DataExplorer() {
                         <td
                           key={idx}
                           style={{ width: w, maxWidth: w, backgroundImage: cellTint(pinnedMetrics.has(m) ? primaryTint(0.05) : null, mutedTint(isMedian ? 0.8 : 0.4)) }}
-                          className={`text-right px-2 py-0.5 font-mono text-[10px] tabular-nums whitespace-nowrap bg-card overflow-hidden ${isMedian ? "text-foreground font-medium" : "text-muted-foreground/90"} ${isLast ? "border-b border-b-border/60" : "border-b border-border/20"}`}
+                          className={`text-right px-2 py-0.5 font-mono text-[10px] tabular-nums whitespace-nowrap bg-card overflow-hidden ${isMedian ? "text-foreground font-medium" : "text-muted-foreground dark:text-muted-foreground/90"} ${isLast ? "border-b border-b-border/60" : "border-b border-border/20"}`}
                         >
                           {s ? formatStat(s, sr.key, m) : ""}
                         </td>
@@ -1255,7 +1270,7 @@ export default function DataExplorer() {
                         ? ""
                         : isCurrent
                           ? "text-foreground"
-                          : "text-muted-foreground/90";
+                          : "text-muted-foreground dark:text-muted-foreground/90";
                       return (
                         <td
                           key={idx}
@@ -1279,7 +1294,7 @@ export default function DataExplorer() {
                           {s ? formatStat(s, sr.key, m) : ""}
                           {isCurrent && s && (() => {
                             const period = latestPeriodOf(m, s.currentIdx);
-                            return period ? <span className="font-normal text-muted-foreground/80" title={`Latest print — ${period.full}`} data-testid={`dx-current-period-${m}`}> · {period.label}</span> : null;
+                            return period ? <span className="font-normal text-muted-foreground dark:text-muted-foreground/80" title={`Latest print — ${period.full}`} data-testid={`dx-current-period-${m}`}> · {period.label}</span> : null;
                           })()}
                         </td>
                       );
@@ -1298,7 +1313,7 @@ export default function DataExplorer() {
         )}
       </thead>
     ),
-    [colWindow, pinnedMetrics, staleCols, showStats, statsExpanded, lookbackLabel, previewStat, previewPickerOpen, columnStats]
+    [colWindow, pinnedMetrics, staleCols, showStats, statsExpanded, lookbackLabel, previewStat, previewPickerOpen, columnStats, theme]
   );
 
   return (
@@ -1679,12 +1694,12 @@ export default function DataExplorer() {
             title="Heat on the Current & %ile rows shows where the latest value sits within its look-back range: blue = low (near the bottom), rose = high (near the top), neutral in the middle."
             data-testid="data-heat-legend"
           >
-            <span className="text-[9px] text-muted-foreground/70 leading-none">Low</span>
+            <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/70 leading-none">Low</span>
             <div
               className="h-2 w-14 rounded-sm border border-border/40"
-              style={{ background: HEAT_GRADIENT_CSS }}
+              style={{ background: heatGradientCss() }}
             />
-            <span className="text-[9px] text-muted-foreground/70 leading-none">High</span>
+            <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/70 leading-none">High</span>
           </div>
         )}
 
@@ -1784,7 +1799,7 @@ export default function DataExplorer() {
           />
           Hide stale columns
           {staleHiddenCount > 0 && (
-            <span className="tabular-nums text-[10px] text-muted-foreground/80" data-testid="dx-stale-hidden-count">
+            <span className="tabular-nums text-[10px] text-muted-foreground dark:text-muted-foreground/80" data-testid="dx-stale-hidden-count">
               ({staleHiddenCount} stale hidden)
             </span>
           )}

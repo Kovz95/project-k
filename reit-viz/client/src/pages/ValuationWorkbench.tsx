@@ -678,7 +678,7 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
             <Button
               variant="outline"
               size="sm"
-              className={`h-7 px-2 text-[10px] ${showAxisLabels === false ? "text-muted-foreground/50" : showAxisLabels === "hover" ? "text-primary" : ""}`}
+              className={`h-7 px-2 text-[10px] ${showAxisLabels === false ? "text-muted-foreground dark:text-muted-foreground/50" : showAxisLabels === "hover" ? "text-primary" : ""}`}
               onClick={toggleAxisLabels}
               data-testid="attr-toggle-labels"
               data-mode={showAxisLabels === false ? "off" : showAxisLabels === "hover" ? "hover" : "on"}

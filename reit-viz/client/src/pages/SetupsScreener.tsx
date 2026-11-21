@@ -59,7 +59,7 @@ import { metricFeatureKeys } from "@/lib/similarMetricFeatures";
 
 function TopSetupsList({ title, tone, rows, horizon, consensus, onOpen }: { title: string; tone: "long" | "short"; rows: TickerResult[]; horizon: Horizon; consensus: boolean; onOpen: (ticker: string) => void }) {
   const colorClass = tone === "long" ? "text-green-400" : "text-red-400";
-  const retColor = (v: number | undefined) => Number.isFinite(v ?? NaN) ? ((v ?? 0) >= 0 ? "text-green-400" : "text-red-400") : "text-muted-foreground/50";
+  const retColor = (v: number | undefined) => Number.isFinite(v ?? NaN) ? ((v ?? 0) >= 0 ? "text-green-400" : "text-red-400") : "text-muted-foreground dark:text-muted-foreground/50";
   return (
     <div className="bg-card px-3 py-2">
       <div className={`text-[10px] font-mono uppercase tracking-wider mb-1 ${colorClass}`}>{title} · {horizon}</div>
@@ -67,7 +67,7 @@ function TopSetupsList({ title, tone, rows, horizon, consensus, onOpen }: { titl
         <div className="text-[10px] font-mono text-muted-foreground py-1">(none)</div>
       ) : (
         <table className="w-full text-[10px] font-mono">
-          <thead><tr className="text-muted-foreground/70">
+          <thead><tr className="text-muted-foreground dark:text-muted-foreground/70">
             <th className="text-left font-normal py-0.5 pr-2 align-bottom"><Hinted id="col-ss-top-rank" hint={{ does: "Rank by setup score (highest first for longs, lowest first for shorts)." }} span><span>Rank</span></Hinted></th>
             {(["ticker", "composite", "median", "hitLong", "hitShort"] as const).map((k, i, arr) => {
               const h = setupsColHead(k, horizon, consensus);
@@ -83,7 +83,7 @@ function TopSetupsList({ title, tone, rows, horizon, consensus, onOpen }: { titl
               const h = getHorizonStats(row, horizon);
               return (
                 <tr key={row.ticker} onClick={() => onOpen(row.ticker)} className="hover:bg-accent/30 cursor-pointer border-t border-border/30">
-                  <td className="py-0.5 pr-2 text-muted-foreground/60">{idx + 1}</td>
+                  <td className="py-0.5 pr-2 text-muted-foreground dark:text-muted-foreground/60">{idx + 1}</td>
                   <td className="py-0.5 pr-2 text-foreground font-semibold whitespace-nowrap">
                     {row.ticker}
                     <OpenInChartsButton ticker={row.ticker} source="Setups Screener" testId={`setups-top-${tone}-open-charts-${row.ticker}`} className="ml-1.5" />
@@ -459,8 +459,8 @@ export default function SetupsScreener() {
   const fmtRet = (v: number | undefined) => Number.isFinite(v ?? NaN) ? `${v! >= 0 ? "+" : ""}${v!.toFixed(1)}%` : "—";
   const fmtEdge = (v: number | undefined) => Number.isFinite(v ?? NaN) ? `${v! >= 0 ? "+" : ""}${v!.toFixed(0)}pp` : "—";
   const fmtNum = (v: number | undefined) => Number.isFinite(v ?? NaN) ? v!.toFixed(2) : "—";
-  const retColor = (v: number | undefined) => Number.isFinite(v ?? NaN) ? ((v! >= 0) ? "text-green-400" : "text-red-400") : "text-muted-foreground/50";
-  const edgeColor = (v: number | undefined, positive: boolean) => Number.isFinite(v ?? NaN) ? (positive ? ((v! >= 0) ? "text-green-400/80" : "text-red-400/80") : ((v! >= 0) ? "text-red-400/80" : "text-green-400/80")) : "text-muted-foreground/50";
+  const retColor = (v: number | undefined) => Number.isFinite(v ?? NaN) ? ((v! >= 0) ? "text-green-400" : "text-red-400") : "text-muted-foreground dark:text-muted-foreground/50";
+  const edgeColor = (v: number | undefined, positive: boolean) => Number.isFinite(v ?? NaN) ? (positive ? ((v! >= 0) ? "text-green-400 dark:text-green-400/80" : "text-red-400 dark:text-red-400/80") : ((v! >= 0) ? "text-red-400 dark:text-red-400/80" : "text-green-400 dark:text-green-400/80")) : "text-muted-foreground dark:text-muted-foreground/50";
 
   return (
     <div className="flex flex-col h-full bg-background overflow-auto" data-testid="setups-screener-page">
@@ -504,7 +504,7 @@ export default function SetupsScreener() {
             {results.filter(r => r.status === "ok").length} ok · {results.filter(r => r.status === "skipped").length} skipped · {results.filter(r => r.status === "error").length} error
           </span>
         )}
-        <span className="text-[10px] font-mono text-muted-foreground/60">
+        <span className="text-[10px] font-mono text-muted-foreground dark:text-muted-foreground/60">
           horizon: <span className="text-foreground">{selectedHorizon}</span> · {(algoMeta as Record<string, { label: string }>)[algo]?.label} · {consensusMode ? <span className="text-amber-300">consensus ({consensusPresets.size} presets)</span> : <>features {enabledFeatures.size}</>}
         </span>
       </div>
@@ -715,7 +715,7 @@ export default function SetupsScreener() {
           })}
           <button onClick={() => setConsensusPresets(new Set(Object.keys(featurePresets as object)))} className="text-[10px] font-mono px-2 py-0.5 border border-border rounded text-muted-foreground hover:text-foreground hover:bg-accent ml-2">All</button>
           <button onClick={() => setConsensusPresets(new Set())} className="text-[10px] font-mono px-2 py-0.5 border border-border rounded text-muted-foreground hover:text-foreground hover:bg-accent">None</button>
-          <span className="text-[10px] font-mono text-muted-foreground/70 ml-2">{consensusPresets.size} preset{consensusPresets.size === 1 ? "" : "s"} selected · per-ticker runs {consensusPresets.size}× algorithm</span>
+          <span className="text-[10px] font-mono text-muted-foreground dark:text-muted-foreground/70 ml-2">{consensusPresets.size} preset{consensusPresets.size === 1 ? "" : "s"} selected · per-ticker runs {consensusPresets.size}× algorithm</span>
         </div>
       )}
 
@@ -756,7 +756,7 @@ export default function SetupsScreener() {
           <ColumnFilterBar cf={cf} shown={sortedResults.length} total={resultsWithComposite.length} className="px-3 py-1 border-b border-border" />
           <table className="w-full text-[10px] font-mono">
             <thead className="sticky top-0 bg-card border-b border-border z-20 [&_th]:bg-card">
-              <tr className="text-muted-foreground/80">
+              <tr className="text-muted-foreground dark:text-muted-foreground/80">
                 {sortHeader("ticker", "left")}
                 {sortHeader("composite")}
                 {sortHeader("median")}
@@ -813,13 +813,13 @@ export default function SetupsScreener() {
                         {(() => {
                           const verdict = row.consensus_verdict ?? "";
                           const dir = row.consensus_direction;
-                          if (!verdict) return <span className="text-muted-foreground/50">—</span>;
+                          if (!verdict) return <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>;
                           const cls = verdict.startsWith("Strong") && dir === "long" ? "text-green-300 font-semibold"
                             : verdict.startsWith("Strong") && dir === "short" ? "text-red-300 font-semibold"
-                            : verdict.startsWith("Moderate") && dir === "long" ? "text-green-400/90"
-                            : verdict.startsWith("Moderate") && dir === "short" ? "text-red-400/90"
-                            : verdict.startsWith("Weak") && dir === "long" ? "text-green-400/70"
-                            : verdict.startsWith("Weak") && dir === "short" ? "text-red-400/70"
+                            : verdict.startsWith("Moderate") && dir === "long" ? "text-green-400 dark:text-green-400/90"
+                            : verdict.startsWith("Moderate") && dir === "short" ? "text-red-400 dark:text-red-400/90"
+                            : verdict.startsWith("Weak") && dir === "long" ? "text-green-400 dark:text-green-400/70"
+                            : verdict.startsWith("Weak") && dir === "short" ? "text-red-400 dark:text-red-400/70"
                             : "text-muted-foreground";
                           return <span className={cls}>{verdict}</span>;
                         })()}
@@ -827,9 +827,9 @@ export default function SetupsScreener() {
                     )}
                     <td className="py-0.5 px-2 text-muted-foreground">
                       {row.status === "running" && <span className="text-amber-300">running…</span>}
-                      {row.status === "pending" && <span className="text-muted-foreground/60">queued</span>}
-                      {row.status === "ok" && <span className="text-green-400/80">ok</span>}
-                      {row.metricNote && <span className="ml-1 text-amber-300/80" title={`Metric feature left out: ${row.metricNote}`} data-testid="setups-mfeat-note">· no metric</span>}
+                      {row.status === "pending" && <span className="text-muted-foreground dark:text-muted-foreground/60">queued</span>}
+                      {row.status === "ok" && <span className="text-green-400 dark:text-green-400/80">ok</span>}
+                      {row.metricNote && <span className="ml-1 text-amber-300 dark:text-amber-300/80" title={`Metric feature left out: ${row.metricNote}`} data-testid="setups-mfeat-note">· no metric</span>}
                       {row.status === "skipped" && <span className="text-muted-foreground" title={row.errorMsg}>skipped</span>}
                       {row.status === "error" && <span className="text-red-400" title={row.errorMsg}>error</span>}
                     </td>

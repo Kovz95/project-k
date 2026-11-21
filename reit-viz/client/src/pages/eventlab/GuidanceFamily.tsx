@@ -9,6 +9,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ComposedChart, Area, Line, Scatter, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend } from "recharts";
+import { useChartTheme, guardLine } from "@/lib/chartTheme";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Target } from "lucide-react";
 import { getTickers, getMetricSeries, formatMetricDisplay, type TickerMeta } from "@/lib/dataService";
@@ -100,6 +101,7 @@ async function loadWalk(ticker: string, f: Family): Promise<Loaded | null> {
 export default function GuidanceFamily({ initialTicker }: { initialTicker?: string }) {
   const { data: allTickers = [] } = useQuery({ queryKey: ["/api/tickers"], queryFn: () => getTickers() });
   const catalog = useMetricCatalog();
+  const ct = useChartTheme();
   const companies = useMemo(() => {
     const covered = Object.keys(catalog?.concepts ?? {}).filter((t) => FAMILIES.some((f) => guided(t, f)));
     const nameOf = new Map((allTickers as TickerMeta[]).map((t) => [t.ticker, t.name]));
@@ -160,7 +162,7 @@ export default function GuidanceFamily({ initialTicker }: { initialTicker?: stri
                   <Legend wrapperStyle={{ fontSize: 10 }} />
                   <Area type="stepAfter" dataKey="band" name="Guidance range" stroke="none" fill="hsl(var(--primary))" fillOpacity={0.18} connectNulls isAnimationActive={false} />
                   <Line type="stepAfter" dataKey="mid" name="Guidance midpoint" stroke="hsl(var(--primary))" strokeWidth={2} dot={{ r: 2 }} connectNulls isAnimationActive={false} />
-                  <Line type="monotone" dataKey="street" name={`Street ${loaded.family.fy1}`} stroke="#f59e0b" strokeWidth={1.5} dot={false} connectNulls isAnimationActive={false} />
+                  <Line type="monotone" dataKey="street" name={`Street ${loaded.family.fy1}`} stroke={guardLine("#f59e0b", ct.theme)} strokeWidth={1.5} dot={false} connectNulls isAnimationActive={false} />
                   <Scatter dataKey="actual" name="FY actual" fill="#22c55e" shape="diamond" isAnimationActive={false} />
                 </ComposedChart>
               </ResponsiveContainer>

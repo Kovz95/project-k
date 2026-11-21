@@ -236,8 +236,8 @@ function CatalogTree({ catalog }: { catalog: MetricCatalog }) {
                           <div key={r.name} className="flex gap-2 whitespace-nowrap" data-testid={`fund-tree-metric-${ticker}-${r.name}`}>
                             <span>{r.name}</span>
                             <span className="text-muted-foreground">{r.unit}</span>
-                            {r.source && <span className="text-muted-foreground/70">[{r.source}]</span>}
-                            <span className="text-muted-foreground/70 ml-auto">{r.cadences.join(" + ")}</span>
+                            {r.source && <span className="text-muted-foreground dark:text-muted-foreground/70">[{r.source}]</span>}
+                            <span className="text-muted-foreground dark:text-muted-foreground/70 ml-auto">{r.cadences.join(" + ")}</span>
                           </div>
                         ))}
                       </div>

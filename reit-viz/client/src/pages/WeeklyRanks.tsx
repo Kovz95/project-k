@@ -683,9 +683,9 @@ export default function WeeklyRanks() {
           const lc = courseOf(t);
           return (<>
             <td className="text-right pr-2 whitespace-nowrap" data-testid={`wr-course-${t}`} title={lc ? `Live ${lc.bull ? "bullish" : "bearish"} window ${lc.label} (t ${lc.t.toFixed(2)})` : "No live seasonal window with a reading on the side your order implies"}>
-              {lc ? <CourseBadge course={lc.c} bull={lc.bull} compact /> : <span className="text-muted-foreground/50">—</span>}
+              {lc ? <CourseBadge course={lc.c} bull={lc.bull} compact /> : <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>}
             </td>
-            <td className="text-right pr-2" data-testid={`wr-rest-${t}`}>{lc ? <CourseRest course={lc.c} bull={lc.bull} /> : <span className="text-muted-foreground/50">—</span>}</td>
+            <td className="text-right pr-2" data-testid={`wr-rest-${t}`}>{lc ? <CourseRest course={lc.c} bull={lc.bull} /> : <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>}</td>
           </>);
         })()}
         <td className="text-right pr-2 whitespace-nowrap">
@@ -931,7 +931,7 @@ export default function WeeklyRanks() {
           {/* Pins list */}
           <div className="flex-1 overflow-auto p-3">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1.5">
-              Your calls ({pins.length}) {analysis.impliedPairs.length > 0 && <span className="text-cyan-300/80 font-normal normal-case">+ {analysis.impliedPairs.length} implied</span>}
+              Your calls ({pins.length}) {analysis.impliedPairs.length > 0 && <span className="text-cyan-300 dark:text-cyan-300/80 font-normal normal-case">+ {analysis.impliedPairs.length} implied</span>}
             </div>
             <div className="space-y-0.5" data-testid="wr-pins-list">
               {pins.length === 0 && <div className="text-[10px] text-muted-foreground">No calls yet. Use the flag icon on a row, or the quick duel.</div>}
@@ -953,7 +953,7 @@ export default function WeeklyRanks() {
                 <div className="text-[9.5px] text-muted-foreground mb-1">Implied by transitivity:</div>
                 <div className="flex flex-wrap gap-1" data-testid="wr-implied-list">
                   {analysis.impliedPairs.slice(0, 40).map(([a, b]) => (
-                    <span key={`${a}>${b}`} className="text-[9px] font-mono px-1 py-0.5 rounded border border-cyan-500/25 text-cyan-300/80">{a}▸{b}</span>
+                    <span key={`${a}>${b}`} className="text-[9px] font-mono px-1 py-0.5 rounded border border-cyan-500/25 text-cyan-300 dark:text-cyan-300/80">{a}▸{b}</span>
                   ))}
                 </div>
               </div>

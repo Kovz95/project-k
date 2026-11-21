@@ -107,7 +107,7 @@ export default function StaleDataBanner() {
       </button>
       <button
         onClick={dismiss}
-        className="p-0.5 rounded hover:bg-amber-500/20 text-amber-300/80"
+        className="p-0.5 rounded hover:bg-amber-500/20 text-amber-300 dark:text-amber-300/80"
         title="Hide for 3 days (it returns if the data is still stale)"
         aria-label="Dismiss"
         data-testid="stale-data-dismiss"

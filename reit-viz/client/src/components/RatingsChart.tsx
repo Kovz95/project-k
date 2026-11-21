@@ -20,6 +20,7 @@ import {
   Legend,
   ReferenceLine,
 } from "recharts";
+import { useChartTheme, themed, guardLine } from "@/lib/chartTheme";
 
 interface RatingsChartProps {
   ticker: string;
@@ -41,6 +42,7 @@ interface ChartRow {
 
 export default function RatingsChart({ ticker }: RatingsChartProps) {
   const [viewMode, setViewMode] = useState<"pct" | "counts">("pct");
+  const t = useChartTheme();
 
   const { data, isLoading } = useQuery({
     queryKey: ["ratings-chart", ticker],
@@ -294,7 +296,7 @@ export default function RatingsChart({ ticker }: RatingsChartProps) {
               className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded transition-colors ${
                 viewMode === m
                   ? "bg-primary text-primary-foreground"
-                  : "bg-background/80 text-muted-foreground/60 hover:text-muted-foreground"
+                  : "bg-background/80 text-muted-foreground dark:text-muted-foreground/60 hover:text-muted-foreground"
               }`}
               onClick={(e) => { e.stopPropagation(); setViewMode(m); }}
               data-testid={`ratings-chart-toggle-${m}`}
@@ -339,14 +341,14 @@ export default function RatingsChart({ ticker }: RatingsChartProps) {
         >
           <CartesianGrid
             strokeDasharray="3 3"
-            stroke="rgba(255,255,255,0.05)"
+            stroke={themed("rgba(255,255,255,0.05)", t.theme)}
             vertical={false}
           />
           <XAxis
             dataKey="date"
-            tick={{ fontSize: 9, fill: "rgba(255,255,255,0.4)" }}
+            tick={{ fontSize: 9, fill: themed("rgba(255,255,255,0.4)", t.theme) }}
             tickLine={false}
-            axisLine={{ stroke: "rgba(255,255,255,0.08)" }}
+            axisLine={{ stroke: themed("rgba(255,255,255,0.08)", t.theme) }}
             interval={tickInterval}
             angle={chartData.length > 30 ? -45 : 0}
             textAnchor={chartData.length > 30 ? "end" : "middle"}
@@ -354,7 +356,7 @@ export default function RatingsChart({ ticker }: RatingsChartProps) {
           />
           <YAxis
             yAxisId="left"
-            tick={{ fontSize: 9, fill: "rgba(255,255,255,0.4)" }}
+            tick={{ fontSize: 9, fill: themed("rgba(255,255,255,0.4)", t.theme) }}
             tickLine={false}
             axisLine={false}
             domain={isPct ? [0, 100] : ["auto", "auto"]}
@@ -365,7 +367,7 @@ export default function RatingsChart({ ticker }: RatingsChartProps) {
             <YAxis
               yAxisId="right"
               orientation="right"
-              tick={{ fontSize: 9, fill: "rgba(255,255,255,0.3)" }}
+              tick={{ fontSize: 9, fill: themed("rgba(255,255,255,0.3)", t.theme) }}
               tickLine={false}
               axisLine={false}
               domain={[0, 100]}
@@ -375,7 +377,7 @@ export default function RatingsChart({ ticker }: RatingsChartProps) {
           )}
           <Tooltip
             content={<CustomTooltip />}
-            cursor={{ fill: "rgba(255,255,255,0.04)" }}
+            cursor={{ fill: themed("rgba(255,255,255,0.04)", t.theme) }}
           />
           {/* Stacked bars */}
           <Bar
@@ -409,7 +411,7 @@ export default function RatingsChart({ ticker }: RatingsChartProps) {
                 yAxisId="right"
                 type="monotone"
                 dataKey="bull"
-                stroke="#4ade80"
+                stroke={guardLine("#4ade80", t.theme)}
                 strokeWidth={1.5}
                 strokeDasharray="4 3"
                 dot={false}
@@ -420,7 +422,7 @@ export default function RatingsChart({ ticker }: RatingsChartProps) {
                 yAxisId="right"
                 type="monotone"
                 dataKey="bear"
-                stroke="#f87171"
+                stroke={guardLine("#f87171", t.theme)}
                 strokeWidth={1.5}
                 strokeDasharray="4 3"
                 dot={false}

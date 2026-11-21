@@ -395,19 +395,19 @@ function RevisionSparkline({ values, width = 80, height = 22 }: {
     ctx.fill();
   }, [values, width, height]);
 
-  if (values.length < 2) return <span className="text-[10px] text-muted-foreground/40">—</span>;
+  if (values.length < 2) return <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/40">—</span>;
   return <canvas ref={canvasRef} style={{ width, height }} />;
 }
 
 // Momentum color helper
 function revColor(rev: number | null): string {
-  if (rev === null) return "text-muted-foreground/40";
+  if (rev === null) return "text-muted-foreground dark:text-muted-foreground/40";
   if (rev > 2) return "text-green-400 font-semibold";
   if (rev > 0.5) return "text-green-400";
-  if (rev > 0) return "text-green-300/60";
+  if (rev > 0) return "text-green-300 dark:text-green-300/60";
   if (rev < -2) return "text-red-400 font-semibold";
   if (rev < -0.5) return "text-red-400";
-  if (rev < 0) return "text-red-300/60";
+  if (rev < 0) return "text-red-300 dark:text-red-300/60";
   return "text-muted-foreground";
 }
 
@@ -432,7 +432,7 @@ const fmtAttrPct = (v: number | null | undefined) =>
 
 // Horizontal bar showing the multiple-share vs estimate-share split of |move|.
 function AttrCompositionBar({ row, width = 64, height = 10 }: { row: AttributionRow | undefined; width?: number; height?: number }) {
-  if (!row) return <span className="text-[10px] text-muted-foreground/40">—</span>;
+  if (!row) return <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/40">—</span>;
   const mW = Math.round(row.multipleShare * width);
   const eW = Math.round(row.estimateShare * width);
   const multSign = Math.sign(row.multiplePct);
@@ -511,7 +511,7 @@ function Sparkline({ values, currentValue, width = 80, height = 24 }: {
     }
   }, [values, currentValue, width, height]);
 
-  if (values.length < 2) return <span className="text-[10px] text-muted-foreground/40">—</span>;
+  if (values.length < 2) return <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/40">—</span>;
   return <canvas ref={canvasRef} style={{ width, height }} />;
 }
 
@@ -1241,9 +1241,9 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
     if (pctile === null) return "";
     const p = invert ? 100 - pctile : pctile;
     if (p < 20) return "text-green-400";
-    if (p < 40) return "text-green-300/70";
+    if (p < 40) return "text-green-300 dark:text-green-300/70";
     if (p > 80) return "text-red-400";
-    if (p > 60) return "text-red-300/70";
+    if (p > 60) return "text-red-300 dark:text-red-300/70";
     return "text-muted-foreground";
   };
 
@@ -1251,9 +1251,9 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
   const zColor = (z: number | null) => {
     if (z === null) return "";
     if (z < -1.5) return "text-green-400";
-    if (z < -0.5) return "text-green-300/70";
+    if (z < -0.5) return "text-green-300 dark:text-green-300/70";
     if (z > 1.5) return "text-red-400";
-    if (z > 0.5) return "text-red-300/70";
+    if (z > 0.5) return "text-red-300 dark:text-red-300/70";
     return "text-muted-foreground";
   };
 
@@ -1906,7 +1906,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
           <table className="w-full text-[11px]" data-testid="rank-table">
             <thead className="sticky top-0 bg-card z-20 [&_th]:bg-card">
               {(showRevisions || showAttribution) && (
-                <tr className="border-b border-border/30 text-[9px] uppercase tracking-wider text-muted-foreground/70" data-testid="rank-section-row">
+                <tr className="border-b border-border/30 text-[9px] uppercase tracking-wider text-muted-foreground dark:text-muted-foreground/70" data-testid="rank-section-row">
                   <th colSpan={4} />
                   <th colSpan={activeMetrics.length * countVisibleCols(colVis) + (activeMetrics.length > 1 ? 1 : 0)} className="text-center px-1 py-0.5 font-semibold border-l border-border/30">{RANK_SECTIONS.metric}</th>
                   {showRevisions && <th colSpan={5} className="text-center px-1 py-0.5 font-semibold border-l border-border/30">{RANK_SECTIONS.revisions}</th>}
@@ -1959,7 +1959,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                 )}
               </tr>
               {/* Dynamic sub-headers based on colVis */}
-              <tr className="border-b border-border/30 text-[9px] text-muted-foreground/60 [&>th]:align-bottom">
+              <tr className="border-b border-border/30 text-[9px] text-muted-foreground dark:text-muted-foreground/60 [&>th]:align-bottom">
                 <th /><th /><th /><th />
                 {activeMetrics.map((m) => (
                   <React.Fragment key={m + "-sub"}>
@@ -2053,7 +2053,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                   <td className="px-2 py-1 text-muted-foreground font-mono tabular-nums">{rank}</td>
                   <td className="px-2 py-1 font-mono font-bold whitespace-nowrap">
                     <Hinted id="rank-open"><button
-                      className="hover:underline inline-flex items-center gap-0.5 text-primary hover:text-primary/80"
+                      className="hover:underline inline-flex items-center gap-0.5 text-primary hover:text-primary dark:hover:text-primary/80"
                       onClick={(e) => { e.stopPropagation(); openRow(); }}
                       data-testid={`rank-open-${row.ticker}`}
                     >

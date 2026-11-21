@@ -17,6 +17,7 @@ import { useClassTaxonomy, visibleClassKey } from "@/lib/classLevels";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { createChart, ColorType, CrosshairMode, LineSeries } from "lightweight-charts";
+import { createThemedChart } from "@/lib/themedChart";
 import type { Time, LineWidth } from "lightweight-charts";
 import { makeViewPreserver, seriesFingerprint } from "@/lib/chartView";
 import {
@@ -49,6 +50,8 @@ import { sinceForWindow } from "@/lib/yahooBars";
 import { getMetricSeries } from "@/lib/dataService";
 import { usePersistedState } from "@/lib/persistedState";
 import { useGridColor } from "@/lib/gridPref";
+import { useResolvedTheme } from "@/lib/theme";
+import { chartTheme, useChartTheme } from "@/lib/chartTheme";
 import GridProminenceToggle from "@/components/GridProminenceToggle";
 import MetricPicker from "@/components/MetricPicker";
 import MetricChangeControl from "@/components/MetricChangeControl";
@@ -259,6 +262,7 @@ function ScatterPanel({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [resizeKey, setResizeKey] = useState(0);
+  const theme = useResolvedTheme();
 
   useEffect(() => {
     const el = containerRef.current;
@@ -272,6 +276,7 @@ function ScatterPanel({
     const canvas = canvasRef.current;
     const container = containerRef.current;
     if (!canvas || !container || labels.length === 0) return;
+    const t = chartTheme(theme);
 
     const dpr = window.devicePixelRatio || 1;
     const w = container.clientWidth;
@@ -285,7 +290,7 @@ function ScatterPanel({
     if (!ctx) return;
     ctx.scale(dpr, dpr);
 
-    ctx.fillStyle = "#0d1117";
+    ctx.fillStyle = t.theme === "dark" ? "#0d1117" : t.bg;
     ctx.fillRect(0, 0, w, h);
 
     const margin = { top: 16, right: 16, bottom: 34, left: 48 };
@@ -306,7 +311,7 @@ function ScatterPanel({
     const toY = (v: number) => margin.top + ph - ((v - minY) / (maxY - minY)) * ph;
 
     // Grid + zero lines
-    ctx.strokeStyle = "rgba(255,255,255,0.06)";
+    ctx.strokeStyle = t.ink(0.06);
     ctx.lineWidth = 0.5;
     for (let i = 0; i <= 4; i++) {
       const y = margin.top + (ph / 4) * i;
@@ -314,7 +319,7 @@ function ScatterPanel({
       const x = margin.left + (pw / 4) * i;
       ctx.beginPath(); ctx.moveTo(x, margin.top); ctx.lineTo(x, margin.top + ph); ctx.stroke();
     }
-    ctx.strokeStyle = "rgba(255,255,255,0.15)";
+    ctx.strokeStyle = t.ink(0.15);
     if (minX < 0 && maxX > 0) {
       const x0 = toX(0);
       ctx.beginPath(); ctx.moveTo(x0, margin.top); ctx.lineTo(x0, margin.top + ph); ctx.stroke();
@@ -333,14 +338,14 @@ function ScatterPanel({
       ctx.beginPath();
       ctx.arc(px, py, 3, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = "rgba(224,224,224,0.7)";
+      ctx.fillStyle = t.theme === "dark" ? "rgba(224,224,224,0.7)" : t.ink(0.5);
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
       ctx.fillText(labels[i], px + 5, py);
     }
 
     // Axis labels
-    ctx.fillStyle = "#7a8a9e";
+    ctx.fillStyle = t.text;
     ctx.font = "10px 'JetBrains Mono', monospace";
     ctx.textAlign = "center";
     ctx.textBaseline = "bottom";
@@ -351,7 +356,7 @@ function ScatterPanel({
     ctx.textBaseline = "top";
     ctx.fillText(yLabel, 0, 0);
     ctx.restore();
-  }, [labels, xs, ys, colorKeys, colorMap, xLabel, yLabel, resizeKey]);
+  }, [labels, xs, ys, colorKeys, colorMap, xLabel, yLabel, resizeKey, theme]);
 
   return (
     <div ref={containerRef} className="absolute inset-0">
@@ -378,7 +383,7 @@ function FactorTimeSeries({
   useEffect(() => {
     const el = containerRef.current;
     if (!el || series.length === 0) return;
-    const chart = createChart(el, {
+    const chart = createThemedChart(el, {
       ...CHART_OPTIONS,
       grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } },
       width: el.clientWidth,
@@ -451,7 +456,7 @@ function LoadingsHeatmap({
                   col={`pc-${c + 1}`}
                   hintId={`pca-col-pc-${c + 1}`}
                   align="center"
-                  label={<>Factor {c + 1}<span className="block text-[8px] text-muted-foreground/60">explains {(varianceExplained[c] * 100).toFixed(1)}%</span></>}
+                  label={<>Factor {c + 1}<span className="block text-[8px] text-muted-foreground dark:text-muted-foreground/60">explains {(varianceExplained[c] * 100).toFixed(1)}%</span></>}
                   hint={{
                     does: `Principal component ${c + 1}: a blend of the inputs that explains ${(varianceExplained[c] * 100).toFixed(1)}% of their variance. Factors are ordered by how much they explain.`,
                     read: tickerRows
@@ -616,7 +621,7 @@ function ResidualTable({
               <td className="p-1 font-semibold whitespace-nowrap">{r.ticker}<OpenInChartsButton ticker={r.ticker} source="PCA" testId={`pca-resid-open-charts-${r.ticker}`} className="ml-1.5" /></td>
               <td
                 className="p-1 text-right"
-                style={{ color: Math.abs(r.residualZ) >= 2 ? "#f59e0b" : "#94a3b8" }}
+                style={{ color: Math.abs(r.residualZ) >= 2 ? "#f59e0b" : "rgb(var(--c-slate-400))" }}
               >
                 {Number.isFinite(r.residualZ) ? r.residualZ.toFixed(2) : "—"}
               </td>
@@ -624,7 +629,7 @@ function ResidualTable({
                 {Number.isFinite(r.halfLife) ? r.halfLife.toFixed(0) : "∞"}
               </td>
               {Array.from({ length: numFactors }, (_, c) => (
-                <td key={c} className="p-1 text-right text-muted-foreground/70">
+                <td key={c} className="p-1 text-right text-muted-foreground dark:text-muted-foreground/70">
                   {(r.betas[c] ?? 0).toFixed(2)}
                 </td>
               ))}
@@ -705,7 +710,7 @@ function HelpOverlay({ onClose }: { onClose: () => void }) {
             </ul>
           </div>
 
-          <p className="text-[10px] text-muted-foreground/70">
+          <p className="text-[10px] text-muted-foreground dark:text-muted-foreground/70">
             Note: PCs are statistical patterns, not causes; their sign/order can shift as the universe changes (signs are
             stabilized so PC1 stays positive). Return modes use daily or weekly log-returns (the Returns control); half-lives are then in days or weeks.
           </p>
@@ -723,6 +728,7 @@ export default function PCA() {
   const { filteredTickersList } = useUniverse();
   const basketScope = useBasketScope("reit-viz:basket-scope:pca");
   const universePin = useUniversePin();
+  const ct = useChartTheme(); // scree recharts axis/tooltip/line colours
 
   const [mode, setMode] = usePersistedState<PcaMode>("pca.mode", "factors");
   const [minObs, setMinObs] = usePersistedState<number>("pca.minObs", 120);
@@ -1479,13 +1485,13 @@ export default function PCA() {
                   <div className="absolute inset-0 p-2">
                     <ResponsiveContainer width="100%" height="100%">
                       <ComposedChart data={screeData} margin={{ top: 8, right: 8, bottom: 4, left: -12 }}>
-                        <CartesianGrid stroke="rgba(255,255,255,0.05)" />
-                        <XAxis dataKey="name" tick={{ fontSize: 9, fill: "#7a8a9e" }} />
-                        <YAxis tick={{ fontSize: 9, fill: "#7a8a9e" }} />
+                        <CartesianGrid stroke="rgb(var(--ink) / 0.05)" />
+                        <XAxis dataKey="name" tick={{ fontSize: 9, fill: ct.text }} />
+                        <YAxis tick={{ fontSize: 9, fill: ct.text }} />
                         <Tooltip
                           contentStyle={{
-                            background: "#0d1117",
-                            border: "1px solid rgba(255,255,255,0.1)",
+                            background: ct.theme === "dark" ? "#0d1117" : ct.tooltipBg,
+                            border: "1px solid rgb(var(--ink) / 0.1)",
                             fontSize: 10,
                             fontFamily: "monospace",
                           }}
@@ -1499,7 +1505,7 @@ export default function PCA() {
                           type="monotone"
                           dataKey="cumulative"
                           name="Cumulative %"
-                          stroke="#e0e0e0"
+                          stroke={ct.theme === "dark" ? "#e0e0e0" : ct.textStrong}
                           strokeWidth={1.5}
                           dot={{ r: 2 }}
                         />

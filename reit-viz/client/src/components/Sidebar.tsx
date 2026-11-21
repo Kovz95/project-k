@@ -1186,7 +1186,7 @@ export default function Sidebar({
                     Click to add/remove series for <span className="font-mono font-semibold text-primary">{tickerDisplayName(seriesTicker)}</span>
                   </div>
                   {tickerDataEnds && (
-                    <div className="text-[10px] text-amber-500" data-testid="series-ticker-stale">
+                    <div className="text-[10px] text-amber-700 dark:text-amber-500" data-testid="series-ticker-stale">
                       Data for {tickerDisplayName(seriesTicker)} ends {tickerDataEnds}
                     </div>
                   )}
@@ -1376,7 +1376,7 @@ export default function Sidebar({
                               try { e.dataTransfer.setData("text/plain", String(pane.id)); } catch {}
                             }}
                             onDragEnd={() => { setDragPaneId(null); setDragOverPaneId(null); }}
-                            className="cursor-grab active:cursor-grabbing text-muted-foreground/50 hover:text-muted-foreground flex-shrink-0"
+                            className="cursor-grab active:cursor-grabbing text-muted-foreground dark:text-muted-foreground/50 hover:text-muted-foreground flex-shrink-0"
                             title="Drag to reorder plots"
                             data-testid={`drag-pane-${pane.id}`}
                           >
@@ -1419,7 +1419,7 @@ export default function Sidebar({
                           <Popover>
                             <PopoverTrigger asChild>
                               <button
-                                className="w-2.5 h-2.5 rounded-sm flex-shrink-0 ring-1 ring-white/10 hover:ring-white/30 transition-all cursor-pointer"
+                                className="w-2.5 h-2.5 rounded-sm flex-shrink-0 ring-1 ring-ink/10 hover:ring-ink/30 transition-all cursor-pointer"
                                 style={{ backgroundColor: s.color }}
                                 title="Change color & style"
                                 data-testid={`series-style-${s.id}`}
@@ -1445,7 +1445,7 @@ export default function Sidebar({
                                     <button
                                       key={c}
                                       className={`w-4 h-4 rounded-sm ring-1 transition-all ${
-                                        s.color === c ? "ring-white scale-110" : "ring-white/20 hover:ring-white/50"
+                                        s.color === c ? "ring-ink scale-110" : "ring-ink/20 hover:ring-ink/50"
                                       }`}
                                       style={{ backgroundColor: c }}
                                       onClick={() => onUpdateSeries(s.id, { color: c })}
@@ -1530,7 +1530,7 @@ export default function Sidebar({
                           </span>
                           {/* Move this series to the pane above / below */}
                           <button
-                            className="p-0.5 text-muted-foreground/60 hover:text-foreground disabled:opacity-20 disabled:hover:text-muted-foreground/60"
+                            className="p-0.5 text-muted-foreground dark:text-muted-foreground/60 hover:text-foreground disabled:opacity-20 disabled:hover:text-muted-foreground dark:disabled:hover:text-muted-foreground/60"
                             disabled={paneIdx === 0}
                             onClick={() => onMoveSeriesToPane(s.id, panes[paneIdx - 1].id)}
                             title="Move to pane above"
@@ -1539,7 +1539,7 @@ export default function Sidebar({
                             <ChevronUp className="w-3 h-3" />
                           </button>
                           <button
-                            className="p-0.5 text-muted-foreground/60 hover:text-foreground disabled:opacity-20 disabled:hover:text-muted-foreground/60"
+                            className="p-0.5 text-muted-foreground dark:text-muted-foreground/60 hover:text-foreground disabled:opacity-20 disabled:hover:text-muted-foreground dark:disabled:hover:text-muted-foreground/60"
                             disabled={paneIdx === panes.length - 1}
                             onClick={() => onMoveSeriesToPane(s.id, panes[paneIdx + 1].id)}
                             title="Move to pane below"
@@ -1549,7 +1549,7 @@ export default function Sidebar({
                           </button>
                           {/* Duplicate this series into a brand-new pane (copy, not move) */}
                           <button
-                            className="opacity-0 group-hover:opacity-100 p-0.5 text-muted-foreground/60 hover:text-foreground"
+                            className="opacity-0 group-hover:opacity-100 p-0.5 text-muted-foreground dark:text-muted-foreground/60 hover:text-foreground"
                             onClick={() => onDuplicateSeries(s.id)}
                             title="Duplicate to new pane"
                             data-testid={`duplicate-series-${s.id}`}
@@ -1579,7 +1579,7 @@ export default function Sidebar({
                         </div>
                       ))}
                       {(seriesByPane[pane.id] || []).length === 0 && (
-                        <div className="text-[10px] text-muted-foreground/40 px-1">
+                        <div className="text-[10px] text-muted-foreground dark:text-muted-foreground/40 px-1">
                           Empty
                         </div>
                       )}
@@ -1710,7 +1710,7 @@ export default function Sidebar({
                                   >
                                     {open ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
                                     {AUTO_BASKET_GROUP_LABELS[groupKey] ?? groupKey}
-                                    <span className="font-mono text-muted-foreground/70">({groupList.length})</span>
+                                    <span className="font-mono text-muted-foreground dark:text-muted-foreground/70">({groupList.length})</span>
                                   </button>
                                   {open && <div className="space-y-1 pl-3">{groupList.map(basketRow)}</div>}
                                 </div>
@@ -1928,7 +1928,7 @@ function MacroOverlaySection({
                 <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
                   {cat}
                 </span>
-                <span className="text-[9px] text-muted-foreground/60 ml-auto">
+                <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/60 ml-auto">
                   {filteredCategorized[cat]?.filter(s => overlaidMacroIds.has(s.id)).length || 0}/
                   {filteredCategorized[cat]?.length || 0}
                 </span>
@@ -1951,7 +1951,7 @@ function MacroOverlaySection({
                       <Plus className="w-3 h-3 mr-2 flex-shrink-0 opacity-30" />
                     )}
                     <span className="truncate flex-1">{s.label}</span>
-                    <span className="text-[9px] text-muted-foreground/50 font-mono ml-1">{s.freq}</span>
+                    <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/50 font-mono ml-1">{s.freq}</span>
                   </button>
                 );
               })}
@@ -2678,7 +2678,7 @@ function PairsFormulaSection({
                         ? Math.abs(r) > 0.5
                           ? r > 0 ? "text-emerald-400" : "text-rose-400"
                           : Math.abs(r) > 0.2
-                            ? r > 0 ? "text-emerald-300/70" : "text-rose-300/70"
+                            ? r > 0 ? "text-emerald-300 dark:text-emerald-300/70" : "text-rose-300 dark:text-rose-300/70"
                             : "text-muted-foreground"
                         : "text-muted-foreground";
                       return (

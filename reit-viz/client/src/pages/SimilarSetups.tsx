@@ -813,7 +813,7 @@ function StatCard({ label, stats }: { label: string; stats: WeightedStats | null
         <span className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
           {label}
         </span>
-        <span className="text-base font-mono text-muted-foreground/50">—</span>
+        <span className="text-base font-mono text-muted-foreground dark:text-muted-foreground/50">—</span>
       </div>
     );
   }
@@ -839,7 +839,7 @@ function StatCard({ label, stats }: { label: string; stats: WeightedStats | null
         </span>
         <span className="text-[10px] font-mono text-muted-foreground">median</span>
       </div>
-      <div className="text-[9px] font-mono text-muted-foreground/80 flex flex-wrap gap-x-3">
+      <div className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/80 flex flex-wrap gap-x-3">
         <span>mean {fmt(stats.mean)}</span>
         <span>n={stats.n}</span>
       </div>
@@ -852,8 +852,8 @@ function StatCard({ label, stats }: { label: string; stats: WeightedStats | null
             <span
               className={
                 stats.hitRateLong - stats.baseLong >= 0
-                  ? "text-green-400/70"
-                  : "text-red-400/70"
+                  ? "text-green-400 dark:text-green-400/70"
+                  : "text-red-400 dark:text-red-400/70"
               }
               title={`base rate ${stats.baseLong.toFixed(0)}% over ${stats.baseN} windows`}
             >
@@ -871,8 +871,8 @@ function StatCard({ label, stats }: { label: string; stats: WeightedStats | null
             <span
               className={
                 stats.hitRateShort - stats.baseShort >= 0
-                  ? "text-red-400/70"
-                  : "text-green-400/70"
+                  ? "text-red-400 dark:text-red-400/70"
+                  : "text-green-400 dark:text-green-400/70"
               }
               title={`base rate ${stats.baseShort.toFixed(0)}% over ${stats.baseN} windows`}
             >
@@ -883,7 +883,7 @@ function StatCard({ label, stats }: { label: string; stats: WeightedStats | null
           )}
         </span>
       </div>
-      <div className="text-[9px] font-mono text-muted-foreground/60 flex flex-wrap gap-x-3">
+      <div className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/60 flex flex-wrap gap-x-3">
         <span>p25 {fmt(stats.p25)}</span>
         <span>p75 {fmt(stats.p75)}</span>
       </div>
@@ -934,7 +934,7 @@ function PerTickerTable({
         : v < 0
         ? "text-red-400"
         : "text-foreground"
-      : "text-muted-foreground/50";
+      : "text-muted-foreground dark:text-muted-foreground/50";
   const sortSuffix = (key: string) =>
     sort.key === key ? (sort.dir === "desc" ? " ↓" : " ↑") : "";
 
@@ -1018,7 +1018,7 @@ function PerTickerTable({
   return (
     <div className="flex flex-col">
       <div className="px-3 py-2 border-b border-border bg-card/40 flex flex-wrap items-baseline gap-x-4 gap-y-1">
-        <span className="text-[10px] font-mono text-amber-300/90 uppercase tracking-wider">
+        <span className="text-[10px] font-mono text-amber-300 dark:text-amber-300/90 uppercase tracking-wider">
           per-ticker · {valid.length}/{rows.length} valid
           {running && (
             <>
@@ -1050,7 +1050,7 @@ function PerTickerTable({
       <ColumnFilterBar cf={cf} shown={rows.length} total={allRows.length} className="px-3 py-1" />
       <div className="px-3 pb-2 overflow-x-auto max-h-[72vh]">
         <table className="w-full text-[11px] font-mono" data-testid="ss-per-ticker-table">
-          <thead className="sticky top-0 z-20 bg-card text-muted-foreground/70 [&_th]:bg-card">
+          <thead className="sticky top-0 z-20 bg-card text-muted-foreground dark:text-muted-foreground/70 [&_th]:bg-card">
             <tr>
               {sortTh("ticker", "left")}
               {sortTh("nMatches")}
@@ -1117,8 +1117,8 @@ function PerTickerTable({
                     <span
                       className={
                         row.hLong3M - row.baseLong3M >= 0
-                          ? "text-green-400/70"
-                          : "text-red-400/70"
+                          ? "text-green-400 dark:text-green-400/70"
+                          : "text-red-400 dark:text-red-400/70"
                       }
                       title={`base rate ${row.baseLong3M.toFixed(0)}%`}
                     >
@@ -1137,8 +1137,8 @@ function PerTickerTable({
                     <span
                       className={
                         row.hShort3M - row.baseShort3M >= 0
-                          ? "text-red-400/70"
-                          : "text-green-400/70"
+                          ? "text-red-400 dark:text-red-400/70"
+                          : "text-green-400 dark:text-green-400/70"
                       }
                       title={`base rate ${row.baseShort3M.toFixed(0)}%`}
                     >
@@ -1147,7 +1147,7 @@ function PerTickerTable({
                     </span>
                   )}
                 </td>
-                <td className="text-left text-muted-foreground/70 pr-3 py-0.5">
+                <td className="text-left text-muted-foreground dark:text-muted-foreground/70 pr-3 py-0.5">
                   {row.note ?? ""}
                 </td>
               </tr>
@@ -1177,7 +1177,7 @@ function ConsensusView({ consensus, cf }: { consensus: ConsensusResult; cf: Colu
         : v < 0
         ? "text-red-400"
         : "text-foreground"
-      : "text-muted-foreground/50";
+      : "text-muted-foreground dark:text-muted-foreground/50";
 
   const verdict = consensus.verdict;
   const direction = consensus.direction ?? "mixed";
@@ -1187,13 +1187,13 @@ function ConsensusView({ consensus, cf }: { consensus: ConsensusResult; cf: Colu
   else if (verdict.startsWith("Strong") && direction === "short")
     verdictCls = "text-red-300 bg-red-500/10 border-red-500/40";
   else if (verdict.startsWith("Moderate") && direction === "long")
-    verdictCls = "text-green-300/90 bg-green-500/5 border-green-500/30";
+    verdictCls = "text-green-300 dark:text-green-300/90 bg-green-500/5 border-green-500/30";
   else if (verdict.startsWith("Moderate") && direction === "short")
-    verdictCls = "text-red-300/90 bg-red-500/5 border-red-500/30";
+    verdictCls = "text-red-300 dark:text-red-300/90 bg-red-500/5 border-red-500/30";
   else if (verdict.startsWith("Weak") && direction === "long")
-    verdictCls = "text-green-300/70 border-green-500/20";
+    verdictCls = "text-green-300 dark:text-green-300/70 border-green-500/20";
   else if (verdict.startsWith("Weak") && direction === "short")
-    verdictCls = "text-red-300/70 border-red-500/20";
+    verdictCls = "text-red-300 dark:text-red-300/70 border-red-500/20";
 
   const cons = consensus.cons;
   const validCount = consensus.valid.length;
@@ -1224,7 +1224,7 @@ function ConsensusView({ consensus, cf }: { consensus: ConsensusResult; cf: Colu
             <span className="text-foreground">{validCount}</span> presets agree{" "}
             {direction} at 3M
             {validCount < totalRows && (
-              <span className="text-muted-foreground/60">
+              <span className="text-muted-foreground dark:text-muted-foreground/60">
                 {" "}({totalRows - validCount} dropped)
               </span>
             )}
@@ -1252,7 +1252,7 @@ function ConsensusView({ consensus, cf }: { consensus: ConsensusResult; cf: Colu
         <ColumnFilterBar cf={cf} shown={shownRows.length} total={consensus.rows.length} className="py-1" />
         <table className="w-full text-[10px] font-mono" data-testid="ss-consensus-table">
           <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
-            <tr className="text-muted-foreground/70">
+            <tr className="text-muted-foreground dark:text-muted-foreground/70">
               {([["preset", "preset", "left"], ["n", "n", "right"], ["med1M", "med1M", "right"], ["med3M", "med3M", "right"], ["med6M", "med6M", "right"], ["med1Y", "med1Y", "right"],
                 ["hLong3M", "cHLong3M", "right"], ["hShort3M", "cHShort3M", "right"], ["dir3M", "dir3M", "center"]] as [string, string, "left" | "right" | "center"][]).map(([k, ck, al]) => {
                 const c = ck.startsWith("med") ? SS_MED(ck.slice(3), true) : SS_COLS[ck];
@@ -1300,8 +1300,8 @@ function ConsensusView({ consensus, cf }: { consensus: ConsensusResult; cf: Colu
                         <span
                           className={
                             row.hLong3M - row.baseLong3M >= 0
-                              ? "text-green-400/70"
-                              : "text-red-400/70"
+                              ? "text-green-400 dark:text-green-400/70"
+                              : "text-red-400 dark:text-red-400/70"
                           }
                         >
                           {" "}({fmtPp(row.hLong3M - row.baseLong3M)})
@@ -1309,7 +1309,7 @@ function ConsensusView({ consensus, cf }: { consensus: ConsensusResult; cf: Colu
                       )}
                     </>
                   ) : (
-                    <span className="text-muted-foreground/50">—</span>
+                    <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>
                   )}
                 </td>
                 <td className="text-right pr-3 py-0.5">
@@ -1322,8 +1322,8 @@ function ConsensusView({ consensus, cf }: { consensus: ConsensusResult; cf: Colu
                         <span
                           className={
                             row.hShort3M - row.baseShort3M >= 0
-                              ? "text-red-400/70"
-                              : "text-green-400/70"
+                              ? "text-red-400 dark:text-red-400/70"
+                              : "text-green-400 dark:text-green-400/70"
                           }
                         >
                           {" "}({fmtPp(row.hShort3M - row.baseShort3M)})
@@ -1331,7 +1331,7 @@ function ConsensusView({ consensus, cf }: { consensus: ConsensusResult; cf: Colu
                       )}
                     </>
                   ) : (
-                    <span className="text-muted-foreground/50">—</span>
+                    <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>
                   )}
                 </td>
                 <td className={`text-center py-0.5 ${retColor(row.med3M)}`}>
@@ -1360,7 +1360,7 @@ function ConsensusView({ consensus, cf }: { consensus: ConsensusResult; cf: Colu
                   {fmtRet(cons.med1Y)}
                 </td>
                 <td
-                  className="text-right pr-3 py-1 text-muted-foreground/70"
+                  className="text-right pr-3 py-1 text-muted-foreground dark:text-muted-foreground/70"
                   colSpan={2}
                 >
                   ±sd 3M: {Number.isFinite(cons.sd3M) ? cons.sd3M.toFixed(1) : "—"}pp
@@ -1373,7 +1373,7 @@ function ConsensusView({ consensus, cf }: { consensus: ConsensusResult; cf: Colu
           </tbody>
         </table>
       </div>
-      <div className="text-[10px] font-mono text-muted-foreground/60 leading-relaxed">
+      <div className="text-[10px] font-mono text-muted-foreground dark:text-muted-foreground/60 leading-relaxed">
         Each row shows a different feature subspace (preset). Robust setups agree across
         presets; fragile setups only &quot;work&quot; under one specific lens. Consensus
         median is weighted by √N so thinly-matched presets contribute less. SNR =
@@ -2200,13 +2200,13 @@ export default function SimilarSetups() {
           </span>
         )}
         {consensusMode && consensusResult && (
-          <span className="text-[10px] font-mono text-amber-300/80">
+          <span className="text-[10px] font-mono text-amber-300 dark:text-amber-300/80">
             consensus · {consensusResult.valid.length}/{consensusResult.rows.length} valid
             presets · {(algoMeta as Record<string, { label: string }>)[algo]?.label}
           </span>
         )}
         {priceSeries && (
-          <span className="text-[10px] font-mono text-muted-foreground/60">
+          <span className="text-[10px] font-mono text-muted-foreground dark:text-muted-foreground/60">
             {hasVolume ? "OHLCV" : priceSeries.hasOHLC ? "OHLC" : "close-only"}
             {hasBench ? " · SPY benchmark loaded" : " · no benchmark"}
           </span>
@@ -2250,7 +2250,7 @@ export default function SimilarSetups() {
                 clearTypedPair();
               }}
             />
-            <span className="text-[10px] font-mono text-muted-foreground/60 uppercase tracking-wider">
+            <span className="text-[10px] font-mono text-muted-foreground dark:text-muted-foreground/60 uppercase tracking-wider">
               or
             </span>
             <input
@@ -2264,7 +2264,7 @@ export default function SimilarSetups() {
               onKeyDown={(e) => {
                 if (e.key === "Enter") applyTypedPair();
               }}
-              className="text-[11px] font-mono px-2 py-1 w-[130px] bg-background border border-border rounded text-foreground placeholder:text-muted-foreground/50"
+              className="text-[11px] font-mono px-2 py-1 w-[130px] bg-background border border-border rounded text-foreground placeholder:text-muted-foreground dark:placeholder:text-muted-foreground/50"
               data-testid="similar-pair-input"
               title="Type a pair ratio subject as A/B (e.g. VNQ/IYR) and press Enter. Forward returns become spread returns. Picking a ticker from the list goes back to single mode."
             />
@@ -2276,7 +2276,7 @@ export default function SimilarSetups() {
                 PAIR {typedPair}
                 <button
                   onClick={clearTypedPair}
-                  className="text-amber-300/70 hover:text-amber-200"
+                  className="text-amber-300 dark:text-amber-300/70 hover:text-amber-200"
                   data-testid="similar-pair-clear"
                   title="Clear pair — back to single ticker"
                 >
@@ -2337,7 +2337,7 @@ export default function SimilarSetups() {
                   : `${industryTickers.length} tickers · equal-weight composite · ${industryLabel}`}
               </span>
               {industryTickers.length > 0 && industryTickers.length <= 24 && (
-                <span className="text-[9px] font-mono text-muted-foreground/70 truncate max-w-[600px]">
+                <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/70 truncate max-w-[600px]">
                   [{industryTickers.slice(0, 24).join(", ")}
                   {industryTickers.length > 24 ? "…" : ""}]
                 </span>
@@ -2413,7 +2413,7 @@ export default function SimilarSetups() {
                   }
                 )}
                 {pairComboCtx.pairs.length > 48 && (
-                  <span className="text-[9px] font-mono text-muted-foreground/70">
+                  <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/70">
                     +{pairComboCtx.pairs.length - 48} more — use Per-ticker to score all pairs
                   </span>
                 )}
@@ -2674,7 +2674,7 @@ export default function SimilarSetups() {
           >
             None
           </button>
-          <span className="text-[10px] font-mono text-muted-foreground/70 ml-2">
+          <span className="text-[10px] font-mono text-muted-foreground dark:text-muted-foreground/70 ml-2">
             {consensusPresets.size} preset{consensusPresets.size === 1 ? "" : "s"} selected
           </span>
         </div>
@@ -2733,7 +2733,7 @@ export default function SimilarSetups() {
           >
             None
           </button>
-          <span className="text-[10px] font-mono text-muted-foreground/70 ml-2">
+          <span className="text-[10px] font-mono text-muted-foreground dark:text-muted-foreground/70 ml-2">
             {enabledFeatures.size}/
             {(featureKeys as string[]).length + timeFeatureKeys.length}{" "}
             enabled
@@ -2752,7 +2752,7 @@ export default function SimilarSetups() {
           if (keys.length === 0) return null;
           return (
             <div key={category} className="flex items-start gap-1.5 flex-wrap">
-              <span className="text-[9px] font-mono text-muted-foreground/70 uppercase tracking-wider w-24 pt-0.5 shrink-0">
+              <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/70 uppercase tracking-wider w-24 pt-0.5 shrink-0">
                 {category}
               </span>
               <div className="flex items-center gap-1.5 flex-wrap flex-1">
@@ -2780,7 +2780,7 @@ export default function SimilarSetups() {
                       }
                       className={`text-[10px] font-mono px-2 py-0.5 border rounded transition-colors ${
                         disabled
-                          ? "border-border/40 text-muted-foreground/40 cursor-not-allowed"
+                          ? "border-border/40 text-muted-foreground dark:text-muted-foreground/40 cursor-not-allowed"
                           : enabled
                           ? "border-amber-500 bg-amber-500/15 text-amber-300"
                           : "border-border hover:bg-accent text-muted-foreground hover:text-foreground"
@@ -2797,7 +2797,7 @@ export default function SimilarSetups() {
         })}
         <MetricFeatureSlots enabled={enabledFeatures} onChange={setEnabledFeatures} testIdPrefix="ss-mfeat" unavailable={metricFeatureUnavailable} />
         {singleNameTarget && mainMetricCols && Object.keys(mainMetricCols.skipped).length > 0 && (
-          <div className="text-[10px] font-mono text-amber-300/80" data-testid="ss-mfeat-skipped">
+          <div className="text-[10px] font-mono text-amber-300 dark:text-amber-300/80" data-testid="ss-mfeat-skipped">
             Left out: {Object.values(mainMetricCols.skipped).join("; ")}
           </div>
         )}
@@ -2805,7 +2805,7 @@ export default function SimilarSetups() {
 
       {/* Today z-scores bar */}
       {mainResult && (
-        <div className="px-3 py-1.5 border-b border-border bg-card/30 text-[10px] font-mono text-muted-foreground/80 overflow-x-auto whitespace-nowrap">
+        <div className="px-3 py-1.5 border-b border-border bg-card/30 text-[10px] font-mono text-muted-foreground dark:text-muted-foreground/80 overflow-x-auto whitespace-nowrap">
           today z:{" "}
           {mainResult.enabledList.map((key, idx) => (
             <span key={key} className="mr-2">
@@ -2910,7 +2910,7 @@ export default function SimilarSetups() {
                 <div className="px-3 pb-2 overflow-x-auto max-h-[60vh]">
                   <table className="w-full text-[10px] font-mono" data-testid="ss-matches-table">
                     <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
-                      <tr className="text-muted-foreground/70">
+                      <tr className="text-muted-foreground dark:text-muted-foreground/70">
                         <th
                           data-col="date"
                           className="align-bottom text-left font-normal pr-3 py-1 cursor-pointer select-none hover:text-foreground"
@@ -3039,7 +3039,7 @@ export default function SimilarSetups() {
                                 ? match.fwd1M >= 0
                                   ? "text-green-400"
                                   : "text-red-400"
-                                : "text-muted-foreground/50"
+                                : "text-muted-foreground dark:text-muted-foreground/50"
                             }`}
                           >
                             {fmtReturn(match.fwd1M)}
@@ -3050,7 +3050,7 @@ export default function SimilarSetups() {
                                 ? match.fwd3M >= 0
                                   ? "text-green-400"
                                   : "text-red-400"
-                                : "text-muted-foreground/50"
+                                : "text-muted-foreground dark:text-muted-foreground/50"
                             }`}
                           >
                             {fmtReturn(match.fwd3M)}
@@ -3061,7 +3061,7 @@ export default function SimilarSetups() {
                                 ? match.fwd6M >= 0
                                   ? "text-green-400"
                                   : "text-red-400"
-                                : "text-muted-foreground/50"
+                                : "text-muted-foreground dark:text-muted-foreground/50"
                             }`}
                           >
                             {fmtReturn(match.fwd6M)}
@@ -3072,7 +3072,7 @@ export default function SimilarSetups() {
                                 ? match.fwd1Y >= 0
                                   ? "text-green-400"
                                   : "text-red-400"
-                                : "text-muted-foreground/50"
+                                : "text-muted-foreground dark:text-muted-foreground/50"
                             }`}
                           >
                             {fmtReturn(match.fwd1Y)}

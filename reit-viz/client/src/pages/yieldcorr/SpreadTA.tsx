@@ -7,6 +7,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { API_BASE } from "@/lib/queryClient";
 import { createChart, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, type IChartApi, type ISeriesApi } from "lightweight-charts";
+import { createThemedChart } from "@/lib/themedChart";
+import { currentTheme, useResolvedTheme, type ResolvedTheme } from "@/lib/theme";
+import { chartTheme } from "@/lib/chartTheme";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { computeBollingerBands, computeMACD, computeRSI } from "@/lib/indicators";
@@ -28,17 +31,35 @@ const MA_DEFS = [
   ...["dema", "tema"].flatMap((t) => SHORT_PERIODS.map((p) => ({ key: `${t}_${p}`, type: t, period: p, width: 1, style: t === "tema" ? LineStyle.Dotted : LineStyle.Solid }))),
 ];
 
-const chartOptions = (fontSize: number, margins: number, hideTime = false) => ({
-  layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "hsl(215, 8%, 55%)", fontFamily: "Inter, system-ui, sans-serif", fontSize },
-  grid: { vertLines: { color: "hsl(220, 12%, 16%)" }, horzLines: { color: "hsl(220, 12%, 16%)" } },
-  crosshair: { mode: CrosshairMode.Normal },
-  // Same axis width on every pane so the synced panes line up horizontally.
-  rightPriceScale: { borderColor: "hsl(220, 12%, 20%)", scaleMargins: { top: margins, bottom: margins }, minimumWidth: 84 },
-  // minBarSpacing below the 0.5 default so fitContent can show all ~4,200 daily bars.
-  timeScale: { borderColor: "hsl(220, 12%, 20%)", timeVisible: false, visible: !hideTime, minBarSpacing: 0.1 },
-  handleScroll: { vertTouchDrag: false },
-  autoSize: true,
-});
+// Chrome colours per theme. The dark values are hsl() strings, which
+// createThemedChart can't map by role (it only parses hex/rgb), so the light
+// values are chosen here and re-applied on a theme switch (see the effect below).
+const chrome = (t: ResolvedTheme) => {
+  const lt = chartTheme("light");
+  const text = t === "dark" ? "hsl(215, 8%, 55%)" : lt.text;
+  const grid = t === "dark" ? "hsl(220, 12%, 16%)" : lt.grid;
+  const border = t === "dark" ? "hsl(220, 12%, 20%)" : lt.border;
+  return {
+    layout: { textColor: text },
+    grid: { vertLines: { color: grid }, horzLines: { color: grid } },
+    rightPriceScale: { borderColor: border },
+    timeScale: { borderColor: border },
+  };
+};
+const chartOptions = (fontSize: number, margins: number, hideTime = false) => {
+  const c = chrome(currentTheme());
+  return {
+    layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: c.layout.textColor, fontFamily: "Inter, system-ui, sans-serif", fontSize },
+    grid: c.grid,
+    crosshair: { mode: CrosshairMode.Normal },
+    // Same axis width on every pane so the synced panes line up horizontally.
+    rightPriceScale: { borderColor: c.rightPriceScale.borderColor, scaleMargins: { top: margins, bottom: margins }, minimumWidth: 84 },
+    // minBarSpacing below the 0.5 default so fitContent can show all ~4,200 daily bars.
+    timeScale: { borderColor: c.timeScale.borderColor, timeVisible: false, visible: !hideTime, minBarSpacing: 0.1 },
+    handleScroll: { vertTouchDrag: false },
+    autoSize: true,
+  };
+};
 const bps = (d = 0) => ({ type: "custom" as const, formatter: (v: number) => (v * 100).toFixed(d) });
 
 type Pt = { time: string; value: number };
@@ -86,19 +107,26 @@ export default function SpreadTA() {
   const main = useRef<IChartApi | null>(null);
   const maSeries = useRef(new Map<string, ISeriesApi<"Line">>());
   const bbSeries = useRef<ISeriesApi<"Line">[]>([]);
+  // Every live pane, so a theme switch can restyle the hsl() chrome in place.
+  const liveCharts = useRef(new Set<IChartApi>());
+  const theme = useResolvedTheme();
+  useEffect(() => {
+    for (const c of liveCharts.current) { try { c.applyOptions(chrome(theme)); } catch { /* disposed */ } }
+  }, [theme]);
 
   // Main pane: spread + zero line (rebuilt when the series changes).
   useEffect(() => {
     if (!mainEl.current || pts.length === 0) return;
-    const c = createChart(mainEl.current, chartOptions(11, 0.05));
+    const c = createThemedChart(mainEl.current, chartOptions(11, 0.05));
     main.current = c;
+    liveCharts.current.add(c);
     maSeries.current.clear();
     bbSeries.current = [];
     c.addSeries(LineSeries, { color: "#60a5fa", lineWidth: 2, title: SPREADS.find((s) => s.value === spread)?.label ?? "Spread", priceFormat: { type: "custom", formatter: (v: number) => `${(v * 100).toFixed(0)} bps` } }).setData(pts);
     c.addSeries(LineSeries, { color: "rgba(255,255,255,0.15)", lineWidth: 1, lineStyle: LineStyle.Dashed, priceFormat: { type: "custom", formatter: () => "0" }, lastValueVisible: false, priceLineVisible: false })
       .setData(pts.map((p) => ({ time: p.time, value: 0 })));
     c.timeScale().fitContent();
-    return () => { c.remove(); main.current = null; };
+    return () => { liveCharts.current.delete(c); c.remove(); main.current = null; };
   }, [pts, spread]);
 
   // Moving-average overlays follow the toggles.
@@ -145,17 +173,19 @@ export default function SpreadTA() {
 
   // Sub-pane helper: build a chart and keep its visible range synced to the main pane.
   const subPane = useCallback((el: HTMLDivElement, fill: (c: IChartApi) => void) => {
-    const c = createChart(el, chartOptions(10, 0.1));
+    const c = createThemedChart(el, chartOptions(10, 0.1));
+    liveCharts.current.add(c);
     fill(c);
     c.timeScale().fitContent();
     const m = main.current;
-    if (!m) return () => c.remove();
+    if (!m) return () => { liveCharts.current.delete(c); c.remove(); };
     const toSub = (r: any) => { if (r) try { c.timeScale().setVisibleLogicalRange(r); } catch { /* disposed */ } };
     const toMain = (r: any) => { if (r) try { m.timeScale().setVisibleLogicalRange(r); } catch { /* disposed */ } };
     m.timeScale().subscribeVisibleLogicalRangeChange(toSub);
     c.timeScale().subscribeVisibleLogicalRangeChange(toMain);
     return () => {
       try { m.timeScale().unsubscribeVisibleLogicalRangeChange(toSub); } catch { /* main already gone */ }
+      liveCharts.current.delete(c);
       c.remove();
     };
   }, []);

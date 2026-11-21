@@ -99,7 +99,7 @@ function hitRateClass(val: number): string {
     ? val >= 0.7
       ? "text-emerald-400 font-semibold"
       : val >= 0.6
-      ? "text-emerald-500"
+      ? "text-emerald-700 dark:text-emerald-500"
       : val >= 0.5
       ? "text-amber-400"
       : "text-red-400"
@@ -1159,7 +1159,7 @@ export default function AutoTrendlineBacktest() {
                   </td>
                   <td className="px-2 py-1 text-right" title={`${signalsUsed(row, primaryHorizon)} of ${row.count} crosses have a full ${primaryHorizon} window`}>
                     {signalsUsed(row, primaryHorizon)}
-                    {signalsUsed(row, primaryHorizon) !== row.count && <span className="text-muted-foreground/60"> / {row.count}</span>}
+                    {signalsUsed(row, primaryHorizon) !== row.count && <span className="text-muted-foreground dark:text-muted-foreground/60"> / {row.count}</span>}
                   </td>
                   <td className="px-2 py-1 text-right">{row.barsSinceLast}</td>
                   <td className="px-2 py-1 text-right text-muted-foreground">
@@ -1180,7 +1180,7 @@ export default function AutoTrendlineBacktest() {
                       <span className={hitRateClass(row.hitRate[h.label])}>
                         {formatHitRate(row.hitRate[h.label])}
                       </span>
-                      <span className="text-muted-foreground/60"> · </span>
+                      <span className="text-muted-foreground dark:text-muted-foreground/60"> · </span>
                       <span className={returnClass(row.avgReturn[h.label])}>
                         {formatReturn(row.avgReturn[h.label])}
                       </span>

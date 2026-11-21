@@ -267,9 +267,9 @@ export default function WallScanPanel(p: WallScanPanelProps) {
                 <span className="font-mono font-semibold">{h.ticker}</span>
                 <span className="truncate">{h.label}</span>
                 <span className="ml-auto flex items-center gap-1 shrink-0">
-                  {canDraw && <Eye className={`w-3 h-3 ${on ? "text-amber-300" : "text-muted-foreground/30"}`} />}
+                  {canDraw && <Eye className={`w-3 h-3 ${on ? "text-amber-300" : "text-muted-foreground dark:text-muted-foreground/30"}`} />}
                   <button
-                    className="text-muted-foreground/60 hover:text-foreground"
+                    className="text-muted-foreground dark:text-muted-foreground/60 hover:text-foreground"
                     onClick={(e) => { e.stopPropagation(); p.onJump(h.ticker); }}
                     title="Go to this tile"
                     data-testid={`wall-scan-hit-jump-${i}`}

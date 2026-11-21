@@ -6,6 +6,7 @@
  */
 import { useState, useMemo, useCallback, useRef } from "react";
 import type { LagRow } from "@/lib/leadLag";
+import { useChartTheme, guardLine } from "@/lib/chartTheme";
 
 interface LeadLagChartProps {
   data: LagRow[];
@@ -28,6 +29,13 @@ export default function LeadLagChart({
 }: LeadLagChartProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [hoveredLag, setHoveredLag] = useState<number | null>(null);
+  // Chart chrome per theme: dark keeps the original literals; lines get guardLine.
+  const ct = useChartTheme();
+  const dark = ct.theme === "dark";
+  const L = (c: string) => guardLine(c, ct.theme);
+  const tickFill = dark ? "#94a3b8" : ct.text;
+  const boxFill = dark ? "#0f172a" : ct.tooltipBg;
+  const cyan = L("#22d3ee");
 
   const marginLeft = 36;
   const marginRight = 12;
@@ -178,7 +186,7 @@ export default function LeadLagChart({
               x={marginLeft - 4}
               y={yScale(r) + 3}
               fontSize="9"
-              fill="#94a3b8"
+              fill={tickFill}
               textAnchor="end"
               fontFamily="ui-monospace, monospace"
             >
@@ -200,7 +208,7 @@ export default function LeadLagChart({
               x={xScale(k)}
               y={marginTop + plotH + 14}
               fontSize="9"
-              fill="#94a3b8"
+              fill={tickFill}
               textAnchor="middle"
               fontFamily="ui-monospace, monospace"
             >
@@ -213,7 +221,7 @@ export default function LeadLagChart({
           y1={marginTop}
           x2={xScale(0)}
           y2={marginTop + plotH}
-          stroke="#94a3b8"
+          stroke={L("#94a3b8")}
           strokeWidth="0.5"
           strokeDasharray="3 3"
         />
@@ -222,10 +230,10 @@ export default function LeadLagChart({
           y1={marginTop}
           x2={xScale(lagBars)}
           y2={marginTop + plotH}
-          stroke="#fbbf24"
+          stroke={L("#fbbf24")}
           strokeWidth="1.25"
         />
-        <path d={linePath} fill="none" stroke="#60a5fa" strokeWidth="1.5" />
+        <path d={linePath} fill="none" stroke={L("#60a5fa")} strokeWidth="1.5" />
         {Number.isFinite(bestRow.r) && (
           <circle
             cx={xScale(bestRow.k)}
@@ -243,7 +251,7 @@ export default function LeadLagChart({
               y1={yScale(hoveredRow.r)}
               x2={marginLeft + plotW}
               y2={yScale(hoveredRow.r)}
-              stroke="#22d3ee"
+              stroke={cyan}
               strokeWidth="1"
               opacity={0.85}
             />
@@ -254,15 +262,15 @@ export default function LeadLagChart({
                 width={marginLeft - 6}
                 height={13}
                 rx={2}
-                fill="#0f172a"
-                stroke="#22d3ee"
+                fill={boxFill}
+                stroke={cyan}
                 strokeWidth="0.6"
               />
               <text
                 x={marginLeft - 4}
                 y={yScale(hoveredRow.r) + 3}
                 fontSize="9.5"
-                fill="#22d3ee"
+                fill={cyan}
                 textAnchor="end"
                 fontFamily="ui-monospace, monospace"
               >
@@ -274,7 +282,7 @@ export default function LeadLagChart({
               y1={marginTop}
               x2={xScale(hoveredRow.k)}
               y2={marginTop + plotH}
-              stroke="#22d3ee"
+              stroke={cyan}
               strokeWidth="1"
               opacity={0.85}
             />
@@ -285,15 +293,15 @@ export default function LeadLagChart({
                 width={32}
                 height={13}
                 rx={2}
-                fill="#0f172a"
-                stroke="#22d3ee"
+                fill={boxFill}
+                stroke={cyan}
                 strokeWidth="0.6"
               />
               <text
                 x={xScale(hoveredRow.k)}
                 y={marginTop + plotH + 12}
                 fontSize="9.5"
-                fill="#22d3ee"
+                fill={cyan}
                 textAnchor="middle"
                 fontFamily="ui-monospace, monospace"
               >
@@ -304,8 +312,8 @@ export default function LeadLagChart({
               cx={xScale(hoveredRow.k)}
               cy={yScale(hoveredRow.r)}
               r="3.5"
-              fill="#22d3ee"
-              stroke="#0f172a"
+              fill={cyan}
+              stroke={boxFill}
               strokeWidth="1"
             />
             {(() => {
@@ -327,15 +335,15 @@ export default function LeadLagChart({
                     width={boxW}
                     height={boxH}
                     rx={3}
-                    fill="#0f172a"
-                    stroke="#334155"
+                    fill={boxFill}
+                    stroke={dark ? "#334155" : ct.tooltipBorder}
                     strokeWidth="0.5"
                   />
                   <text
                     x={boxX + 5}
                     y={boxY + 12}
                     fontSize="9.5"
-                    fill="#e2e8f0"
+                    fill={dark ? "#e2e8f0" : ct.tooltipText}
                     fontFamily="ui-monospace, monospace"
                   >
                     lag: {hoveredRow.k >= 0 ? "+" : ""}
@@ -346,7 +354,7 @@ export default function LeadLagChart({
                     y={boxY + 24}
                     fontSize="9.5"
                     fontFamily="ui-monospace, monospace"
-                    fill={hoveredRow.r >= 0 ? "#34d399" : "#fb7185"}
+                    fill={L(hoveredRow.r >= 0 ? "#34d399" : "#fb7185")}
                   >
                     r={hoveredRow.r.toFixed(3)} · n={hoveredRow.n}
                   </text>

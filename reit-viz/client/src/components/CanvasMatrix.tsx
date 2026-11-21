@@ -3,9 +3,42 @@
 import { useEffect, useRef, useState } from "react";
 import { Hinted } from "@/components/Hinted";
 import { Input } from "@/components/ui/input";
+import { useResolvedTheme, type ResolvedTheme } from "@/lib/theme";
 import "@/lib/hints/sharedPickers";
 
 const SIZE = 720;
+
+type RGB = [number, number, number];
+
+// Light theme: the scale's neutral middle is the page background (a dark "0" cell
+// would read as a hole on white), running out to green-600 / red-600.
+const LIGHT_MID: RGB = [246, 247, 249];
+const LIGHT_POS: RGB = [22, 163, 74];
+const LIGHT_NEG: RGB = [220, 38, 38];
+const lerpRgb = (a: RGB, b: RGB, t: number): RGB =>
+  [Math.round(a[0] + (b[0] - a[0]) * t), Math.round(a[1] + (b[1] - a[1]) * t), Math.round(a[2] + (b[2] - a[2]) * t)];
+
+/** A cell with nothing to show (diagonal, no data). Dark is the original grey. */
+export function matrixEmptyRgb(theme: ResolvedTheme): RGB {
+  return theme === "dark" ? [38, 38, 44] : [229, 231, 235];
+}
+
+/** Light-theme diverging cell colour for `s` in −1..1 (clamped): background → green (s ≥ 0) / red. */
+export function matrixLightRgb(s: number): RGB {
+  const a = Math.min(1, Math.abs(s));
+  return lerpRgb(LIGHT_MID, s >= 0 ? LIGHT_POS : LIGHT_NEG, a);
+}
+
+/** Diverging green/red cell colour for `s` in −1..1 (clamped) — the Heatmap / Pair
+ *  Rank matrix scale. Dark returns the original values exactly. */
+export function matrixCellRgb(s: number, theme: ResolvedTheme): RGB {
+  if (theme !== "dark") return matrixLightRgb(s);
+  const a = Math.min(1, Math.abs(s));
+  return s >= 0 ? [24, Math.round(40 + 170 * a), Math.round(44 + 50 * a)] : [Math.round(44 + 190 * a), 36, 44];
+}
+
+/** The search-focus crosshair over a matrix canvas. */
+export const matrixFocusStroke = (theme: ResolvedTheme) => (theme === "dark" ? "rgba(250,204,21,0.8)" : "rgba(217,119,6,0.9)");
 
 /** Search box that marks a name on the matrix. */
 export function MatrixFind({ value, onChange, testId }: { value: string; onChange: (v: string) => void; testId: string }) {
@@ -37,6 +70,8 @@ export function CanvasMatrix({
   const sourceRef = useRef<HTMLCanvasElement | null>(null);
   const [view, setView] = useState({ x: 0, y: 0, span: N });
   const [hover, setHover] = useState<{ i: number; j: number } | null>(null);
+  const theme = useResolvedTheme();
+  const builtTheme = useRef(theme);
 
   useEffect(() => {
     const off = document.createElement("canvas");
@@ -57,8 +92,10 @@ export function CanvasMatrix({
     }
     ctx.putImageData(img, 0, 0);
     sourceRef.current = off;
-    setView({ x: 0, y: 0, span: N });
-  }, [colorAt, N]);
+    // New data resets the zoom; a theme switch (colorAt re-themed) keeps it.
+    if (builtTheme.current === theme) setView({ x: 0, y: 0, span: N });
+    builtTheme.current = theme;
+  }, [colorAt, N, theme]);
 
   useEffect(() => {
     const c = canvasRef.current;
@@ -71,13 +108,13 @@ export function CanvasMatrix({
     if (focus != null) {
       const px = ((focus + 0.5 - view.x) / view.span) * SIZE;
       const py = ((focus + 0.5 - view.y) / view.span) * SIZE;
-      ctx.strokeStyle = "rgba(250,204,21,0.8)";
+      ctx.strokeStyle = matrixFocusStroke(theme);
       ctx.beginPath();
       ctx.moveTo(px, 0); ctx.lineTo(px, SIZE);
       ctx.moveTo(0, py); ctx.lineTo(SIZE, py);
       ctx.stroke();
     }
-  }, [view, colorAt, focus]);
+  }, [view, colorAt, focus, theme]);
 
   const cellAt = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const r = e.currentTarget.getBoundingClientRect();

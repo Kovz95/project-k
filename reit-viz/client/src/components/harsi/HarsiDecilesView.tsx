@@ -391,7 +391,7 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
                       title={`${cap(ax.row)} ${decLabel(mode, w)} × ${ax.col} ${decLabel(mode, d)} · ${horizon} · ${SPLIT_LABEL[split]}\n${tip(c, base)}`}
                       data-testid={`hd-cell-${mode}-${w}-${d}`}
                     >
-                      {ok ? <>{show(c)}{sigMark(c) && <span className="text-[8px] align-super ml-px">{sigMark(c)}</span>}</> : c.n > 0 ? <span className="text-muted-foreground/50">{c.n}</span> : ""}
+                      {ok ? <>{show(c)}{sigMark(c) && <span className="text-[8px] align-super ml-px">{sigMark(c)}</span>}</> : c.n > 0 ? <span className="text-muted-foreground dark:text-muted-foreground/50">{c.n}</span> : ""}
                     </td>
                   );
                 })}

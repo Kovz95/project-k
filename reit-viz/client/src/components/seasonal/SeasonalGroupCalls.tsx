@@ -91,7 +91,7 @@ function Card({ r, levelLabel, open, onToggle, range, k, kb, mv = PRICE_VIEW }: 
       {open && (
         <div className="mt-1 border-t border-border/50 pt-1 space-y-0.5" data-testid="sgc-card-detail">
           {r.votes.slice(0, 40).map((v, i) => (
-            <div key={i} className={v.against ? "text-yellow-300/80" : ""}>
+            <div key={i} className={v.against ? "text-yellow-300 dark:text-yellow-300/80" : ""}>
               <span className={v.sign > 0 ? "text-emerald-300" : "text-rose-300"}>{v.sign > 0 ? "▲" : "▼"}</span> {v.name}{v.counter ? ` vs ${v.counter}` : ""} · {v.subject} · {v.label} · w {v.weight.toFixed(2)}{v.against ? " · live, moving against" : ""}
             </div>
           ))}
@@ -369,7 +369,7 @@ export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled
               {res.levels.map((l) => (
                 <Hinted key={l.level} id="sgc-level"><button disabled={!l.contrast} onClick={() => setLevel(l.level)} data-testid={`sgc-level-${l.level}`}
                   title={l.contrast ? `${l.groups} groups` : "Every name in scope is in one group at this level — no contrast"}
-                  className={`px-1.5 py-0.5 ${lv === l.level ? "bg-primary text-primary-foreground" : l.contrast ? "hover:bg-muted" : "text-muted-foreground/40"}`}>{tax.label(l.level)}</button></Hinted>
+                  className={`px-1.5 py-0.5 ${lv === l.level ? "bg-primary text-primary-foreground" : l.contrast ? "hover:bg-muted" : "text-muted-foreground dark:text-muted-foreground/40"}`}>{tax.label(l.level)}</button></Hinted>
               ))}
             </div>
             <div className="flex border border-border rounded">

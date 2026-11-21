@@ -1049,7 +1049,7 @@ export default function DataManager() {
                 <div>
                   {activeJob.status === "uploading" ? `Uploading ${activeJob.workbookName}...` : `Processing ${activeJob.workbookName}...`}
                   <br />
-                  <span className="text-primary/60 text-[10px]">You can close this panel and keep using the app.</span>
+                  <span className="text-primary dark:text-primary/60 text-[10px]">You can close this panel and keep using the app.</span>
                 </div>
               </div>
             )}
@@ -1252,7 +1252,7 @@ export default function DataManager() {
                 <div>
                   {mergeResult}
                   <br />
-                  <span className="text-green-400/70 text-[10px]">Close this dialog to see the updated data across all tabs.</span>
+                  <span className="text-green-400 dark:text-green-400/70 text-[10px]">Close this dialog to see the updated data across all tabs.</span>
                 </div>
               </div>
             )}
@@ -1271,7 +1271,7 @@ export default function DataManager() {
                 <div>
                   Processing workbook {activeJob.batchCurrent || 1}/{activeJob.batchTotal}: {activeJob.batchWorkbooks?.[Math.max(0, (activeJob.batchCurrent || 1) - 1)] || "..."}
                   <br />
-                  <span className="text-primary/60 text-[10px]">You can close this panel and keep using the app.</span>
+                  <span className="text-primary dark:text-primary/60 text-[10px]">You can close this panel and keep using the app.</span>
                 </div>
               </div>
             )}
@@ -1284,13 +1284,13 @@ export default function DataManager() {
                   {activeJob.batchResults && (
                     <>
                       <br />
-                      <span className="text-green-400/80 text-[10px]">
+                      <span className="text-green-400 dark:text-green-400/80 text-[10px]">
                         {activeJob.batchResults.filter(r => r.status === "ok").length}/{activeJob.batchTotal} workbooks processed successfully.
                       </span>
                     </>
                   )}
                   <br />
-                  <span className="text-green-400/70 text-[10px]">Close this dialog to see the updated data across all tabs.</span>
+                  <span className="text-green-400 dark:text-green-400/70 text-[10px]">Close this dialog to see the updated data across all tabs.</span>
                 </div>
               </div>
             )}
@@ -1347,7 +1347,7 @@ export default function DataManager() {
                       : activeJob.status === "parsing" && `Parsing ${activeJob.workbookName}...`}
                   {activeJob.status === "writing" && "Finalizing..."}
                   <br />
-                  <span className="text-primary/60 text-[10px]">You can close this panel and keep using the app. Progress is shown in the nav bar.</span>
+                  <span className="text-primary dark:text-primary/60 text-[10px]">You can close this panel and keep using the app. Progress is shown in the nav bar.</span>
                 </div>
               </div>
             )}
@@ -1360,7 +1360,7 @@ export default function DataManager() {
                   {activeJob.batchTotal && activeJob.batchTotal > 1 && activeJob.batchResults && (
                     <>
                       <br />
-                      <span className="text-green-400/80 text-[10px]">
+                      <span className="text-green-400 dark:text-green-400/80 text-[10px]">
                         {activeJob.batchResults.filter(r => r.status === "ok").length}/{activeJob.batchTotal} workbooks processed successfully.
                         {activeJob.batchResults.some(r => r.status !== "ok") && (
                           <> {activeJob.batchResults.filter(r => r.status !== "ok").length} had errors.</>
@@ -1369,7 +1369,7 @@ export default function DataManager() {
                     </>
                   )}
                   <br />
-                  <span className="text-green-400/70 text-[10px]">Close this dialog to see the updated data across all tabs.</span>
+                  <span className="text-green-400 dark:text-green-400/70 text-[10px]">Close this dialog to see the updated data across all tabs.</span>
                 </div>
               </div>
             )}
@@ -1387,7 +1387,7 @@ export default function DataManager() {
                 <div>
                   {uploadResult}
                   <br />
-                  <span className="text-green-400/70 text-[10px]">Close this dialog to see the updated data across all tabs.</span>
+                  <span className="text-green-400 dark:text-green-400/70 text-[10px]">Close this dialog to see the updated data across all tabs.</span>
                 </div>
               </div>
             )}
@@ -1471,7 +1471,7 @@ export default function DataManager() {
                                       </span>
                                     )}
                                   </div>
-                                  <div className={`text-[10px] flex gap-3 mt-0.5 ${wbStale ? "text-red-400/70" : "text-muted-foreground"}`}>
+                                  <div className={`text-[10px] flex gap-3 mt-0.5 ${wbStale ? "text-red-400 dark:text-red-400/70" : "text-muted-foreground"}`}>
                                     <span>{wb.tickers.length} ticker{wb.tickers.length !== 1 ? "s" : ""}</span>
                                     <span>{formatBytes(wb.totalSize)}</span>
                                     <span>{formatDate(wb.uploadedAt)}</span>
@@ -1574,7 +1574,7 @@ export default function DataManager() {
           ) : (
             <div className="rounded-md border border-red-500/30 bg-red-500/10 p-2.5 space-y-2">
               <div className="text-xs text-red-400 font-medium">Are you sure?</div>
-              <div className="text-[11px] text-red-400/80">
+              <div className="text-[11px] text-red-400 dark:text-red-400/80">
                 This will permanently delete all ticker data, dates, events, and source tracking. Saved workspaces will remain but have no data to display.
               </div>
               <div className="flex gap-2">
@@ -1704,9 +1704,9 @@ function WorkbookTickerTable({
                     </span>
                   )}
                 </td>
-                <td className={`py-1 px-2 text-right tabular-nums ${tickerStale ? "text-red-400/70" : "text-muted-foreground"}`}>{info.dates.toLocaleString()}</td>
-                <td className={`py-1 px-2 text-right tabular-nums ${tickerStale ? "text-red-400/70" : "text-muted-foreground"}`}>{info.metrics}</td>
-                <td className={`py-1 pl-2 text-right tabular-nums ${tickerStale ? "text-red-400/70" : "text-muted-foreground"}`}>{formatBytes(info.fileSize)}</td>
+                <td className={`py-1 px-2 text-right tabular-nums ${tickerStale ? "text-red-400 dark:text-red-400/70" : "text-muted-foreground"}`}>{info.dates.toLocaleString()}</td>
+                <td className={`py-1 px-2 text-right tabular-nums ${tickerStale ? "text-red-400 dark:text-red-400/70" : "text-muted-foreground"}`}>{info.metrics}</td>
+                <td className={`py-1 pl-2 text-right tabular-nums ${tickerStale ? "text-red-400 dark:text-red-400/70" : "text-muted-foreground"}`}>{formatBytes(info.fileSize)}</td>
               </tr>
             );
           })}

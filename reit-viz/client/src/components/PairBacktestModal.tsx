@@ -197,10 +197,10 @@ export default function PairBacktestModal({ a, b, onClose }: { a: string; b: str
                     <span
                       key={m.date}
                       className={`text-[9px] font-mono px-1 py-0.5 rounded border ${
-                        m.fwd20d == null ? "border-border/40 text-muted-foreground/60"
+                        m.fwd20d == null ? "border-border/40 text-muted-foreground dark:text-muted-foreground/60"
                           : (analogs.isLong ? m.fwd20d >= 0 : m.fwd20d < 0)
-                          ? "border-emerald-500/30 text-emerald-300/90"
-                          : "border-rose-500/30 text-rose-300/90"
+                          ? "border-emerald-500/30 text-emerald-300 dark:text-emerald-300/90"
+                          : "border-rose-500/30 text-rose-300 dark:text-rose-300/90"
                       }`}
                       title={`z ${m.value >= 0 ? "+" : ""}${m.value.toFixed(2)} · fwd ${anHz[1]} ${m.fwd20d == null ? "—" : `${m.fwd20d >= 0 ? "+" : ""}${m.fwd20d.toFixed(2)}%`}`}
                     >
@@ -239,7 +239,7 @@ export default function PairBacktestModal({ a, b, onClose }: { a: string; b: str
                       <td className={`px-2 py-0.5 text-right font-mono font-bold ${t.retPct >= 0 ? "text-emerald-400" : "text-red-400"}`}>
                         {t.retPct >= 0 ? "+" : ""}{t.retPct.toFixed(2)}%
                       </td>
-                      <td className="px-2 py-0.5 text-right font-mono text-red-400/70">{t.maePct.toFixed(2)}%</td>
+                      <td className="px-2 py-0.5 text-right font-mono text-red-400 dark:text-red-400/70">{t.maePct.toFixed(2)}%</td>
                       <td className="px-2 py-0.5 text-muted-foreground">{t.exitReason}</td>
                     </tr>
                   ))}

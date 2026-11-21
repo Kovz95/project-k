@@ -863,13 +863,13 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
 
   const STICKY0 = "sticky left-0 bg-card z-10";
   const STICKY1 = "sticky left-7 bg-card z-10";
-  const lowMark = <span className="text-[8px] align-super text-amber-400/70">*</span>;
+  const lowMark = <span className="text-[8px] align-super text-amber-400 dark:text-amber-400/70">*</span>;
 
   const renderMetricCells = (meta: TickerMetaLite, c: Cell | undefined, m: RerateMetric) => {
     if (!c) return (
       <>
         {Array.from({ length: colsPerMetric }).map((_, i) => (
-          <td key={i} className={`px-2 py-1 text-right text-muted-foreground/40 ${i === 0 ? "border-l border-border/60" : ""}`}>—</td>
+          <td key={i} className={`px-2 py-1 text-right text-muted-foreground dark:text-muted-foreground/40 ${i === 0 ? "border-l border-border/60" : ""}`}>—</td>
         ))}
       </>
     );
@@ -896,7 +896,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
         {showLevel && (
           <>
             <td onClick={onCell} className={`${cls} border-l border-border/60 text-muted-foreground`}>{fmtVal(rr?.stats.mean, vk)}</td>
-            <td onClick={onCell} className={`${cls} text-muted-foreground/60`}>{fmtVal(rr?.stats.std, vk)}</td>
+            <td onClick={onCell} className={`${cls} text-muted-foreground dark:text-muted-foreground/60`}>{fmtVal(rr?.stats.std, vk)}</td>
             <td onClick={onCell} className={`${cls} ${rr ? (m.lowIsCheap ? premOf(rr) < -10 : premOf(rr) > 10) ? "text-emerald-400" : (m.lowIsCheap ? premOf(rr) > 10 : premOf(rr) < -10) ? "text-red-400" : "text-muted-foreground" : ""}`}>{Number.isFinite(premOf(rr)) ? `${premOf(rr) > 0 ? "+" : ""}${premOf(rr).toFixed(1)}%` : "—"}</td>
             <td onClick={onCell} className="px-1 py-1 cursor-pointer"><HistorySparkline values={c.trailing?.filter(Number.isFinite) ?? []} mean={rr?.stats.mean ?? null} std={rr?.stats.std ?? null} current={rr?.m0 ?? null} /></td>
           </>
@@ -909,8 +909,8 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
               <td onClick={onCell} className={`${cls} border-l border-border/60 text-muted-foreground`}>{t ? fmtRetPct(t.annVol) : "—"}</td>
               <td onClick={onCell} className={`${cls} text-muted-foreground`}>{f2(t?.skew)}</td>
               <td onClick={onCell} className={`${cls} text-muted-foreground`}>{f2(t?.exKurt)}</td>
-              <td onClick={onCell} className={`${cls} text-red-400/80`}>{t ? fmtRetPct(t.var5) : "—"}</td>
-              <td onClick={onCell} className={`${cls} text-red-400/80`}>{t ? fmtRetPct(t.cvar5) : "—"}</td>
+              <td onClick={onCell} className={`${cls} text-red-400 dark:text-red-400/80`}>{t ? fmtRetPct(t.var5) : "—"}</td>
+              <td onClick={onCell} className={`${cls} text-red-400 dark:text-red-400/80`}>{t ? fmtRetPct(t.cvar5) : "—"}</td>
             </>
           );
         })()}
@@ -945,19 +945,19 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
         )}
         {showResidence && (
           <>
-            <td onClick={onCell} className={`${cls} border-l border-border/60 text-red-400/80`}>{fmtPct(res?.richPctTime)}</td>
-            <td onClick={onCell} className={`${cls} text-emerald-400/80`}>{fmtPct(res?.cheapPctTime)}</td>
+            <td onClick={onCell} className={`${cls} border-l border-border/60 text-red-400 dark:text-red-400/80`}>{fmtPct(res?.richPctTime)}</td>
+            <td onClick={onCell} className={`${cls} text-emerald-400 dark:text-emerald-400/80`}>{fmtPct(res?.cheapPctTime)}</td>
             <td onClick={onCell} className={`${cls} text-muted-foreground`}>
-              {fmtNum(res?.richCount)}{res && Number.isFinite(res.richMedDur) ? <span className="text-muted-foreground/50"> ({fmtNum(res.richMedDur)}d)</span> : null}
+              {fmtNum(res?.richCount)}{res && Number.isFinite(res.richMedDur) ? <span className="text-muted-foreground dark:text-muted-foreground/50"> ({fmtNum(res.richMedDur)}d)</span> : null}
             </td>
             <td onClick={onCell} className={`${cls} text-muted-foreground`}>
-              {fmtNum(res?.cheapCount)}{res && Number.isFinite(res.cheapMedDur) ? <span className="text-muted-foreground/50"> ({fmtNum(res.cheapMedDur)}d)</span> : null}
+              {fmtNum(res?.cheapCount)}{res && Number.isFinite(res.cheapMedDur) ? <span className="text-muted-foreground dark:text-muted-foreground/50"> ({fmtNum(res.cheapMedDur)}d)</span> : null}
             </td>
             <td onClick={onCell} className={`${cls} ${retColor(f?.rich.median)} ${richLow ? "opacity-40" : ""}`} title={f ? `n=${f.rich.n} days${richLow ? " — low sample" : ""}` : ""}>{fmtRet(f?.rich.median)}{richLow && f ? lowMark : null}</td>
             <td onClick={onCell} className={`${cls} ${retColor(f?.cheap.median)} ${cheapLow ? "opacity-40" : ""}`} title={f ? `n=${f.cheap.n} days${cheapLow ? " — low sample" : ""}` : ""}>{fmtRet(f?.cheap.median)}{cheapLow && f ? lowMark : null}</td>
             <td onClick={onCell} className={`${cls} ${retColor(edge)} ${richLow ? "opacity-40" : ""}`}>{fmtRet(edge)}{richLow && f ? lowMark : null}</td>
             <td onClick={onCell} className={`${cls} ${retColor(cheapEdge)} ${cheapLow ? "opacity-40" : ""}`}>{fmtRet(cheapEdge)}{cheapLow && f ? lowMark : null}</td>
-            <td onClick={onCell} className="px-2 py-1 cursor-pointer">{res ? <OccupancyBar residence={res.residence} /> : <span className="text-muted-foreground/40">—</span>}</td>
+            <td onClick={onCell} className="px-2 py-1 cursor-pointer">{res ? <OccupancyBar residence={res.residence} /> : <span className="text-muted-foreground dark:text-muted-foreground/40">—</span>}</td>
           </>
         )}
       </>
@@ -1274,9 +1274,9 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
         )}
         <div className="text-[11px] text-muted-foreground ml-auto self-center">
           {visible.length} {pairMode ? "pairs" : "names"}
-          {classNoMatch && <span className="text-amber-400/80" data-testid="vrr-class-no-match"> · no workbook name matches these filters</span>}
+          {classNoMatch && <span className="text-amber-400 dark:text-amber-400/80" data-testid="vrr-class-no-match"> · no workbook name matches these filters</span>}
           {pairRunWaiting && (
-            <span className="text-amber-400/80" data-testid="vrr-pairs-size-note">
+            <span className="text-amber-400 dark:text-amber-400/80" data-testid="vrr-pairs-size-note">
               {" "}· {pairLegs.length} legs, {pairCount.toLocaleString()} pairs, may be slow{" "}
               <Hinted id="shared-vrr-pairs-run-anyway">
                 <button type="button" onClick={() => setConfirmedLegKey(pairLegKey)} className="underline hover:text-amber-300" data-testid="vrr-pairs-run-anyway">Run anyway</button>
@@ -1293,7 +1293,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
           <span className="flex-1">
             Hover a column header for its definition, or click <b>?</b> on a section for all of its columns. Richness 100 = most expensive vs its own {vrrCtx.lookback}; click any cell for the full distribution detail.
             {view !== "table" && <> <b>View</b> = the {DIST_VIEWS.find((v) => v.key === view)?.label} of {distBasis === "returns" ? "daily log-returns" : "the level"} of {sortMetricDef?.label ?? "the sort metric"} for the rows in scope (filters + sort apply); click a name to chart it.</>}
-            {pairMode && <em className="text-sky-300/80"> Pairs: each row is the A/B {pairBasis === "price" ? "price" : "metric"} ratio, judged against its own history.</em>}
+            {pairMode && <em className="text-sky-300 dark:text-sky-300/80"> Pairs: each row is the A/B {pairBasis === "price" ? "price" : "metric"} ratio, judged against its own history.</em>}
           </span>
           <button type="button" onClick={() => setGuideOpen(!guideOpen)} className="flex-shrink-0 underline hover:text-foreground" data-testid="vrr-colguide-toggle">
             {guideOpen ? "Hide column guide" : "Column guide"}
@@ -1352,7 +1352,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
                   data-testid={`vrr-chip-${c.key}`}>{c.label}: {c.count}</button>
               );
             })}
-            <span className="text-[10px] text-muted-foreground/60 font-mono" data-testid="vrr-median-z">Med z: {zSummary.medianZ.toFixed(2)}</span>
+            <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/60 font-mono" data-testid="vrr-median-z">Med z: {zSummary.medianZ.toFixed(2)}</span>
           </div>
         )}
       </div>
@@ -1484,7 +1484,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
                 <div>
                   <div className="text-sm font-semibold">{detail.meta.ticker} <span className="text-muted-foreground font-normal">· {detail.meta.name}</span></div>
                   <div className="text-[11px] text-muted-foreground mt-0.5">
-                    {m.label}{detail.meta.legA && !pairMode ? <span className="text-purple-300/80"> (A/B ratio · fwd = price ratio)</span> : null} · {basis === "trailing" ? `trailing ${lookbackLabel(lookbackDays)}` : "expanding history"}{res ? ` · ${res.n.toLocaleString()} obs` : ""}
+                    {m.label}{detail.meta.legA && !pairMode ? <span className="text-purple-300 dark:text-purple-300/80"> (A/B ratio · fwd = price ratio)</span> : null} · {basis === "trailing" ? `trailing ${lookbackLabel(lookbackDays)}` : "expanding history"}{res ? ` · ${res.n.toLocaleString()} obs` : ""}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1532,8 +1532,8 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
                       <div><div className="text-[10px] text-muted-foreground">Ann.σ</div><div>{fmtRetPct(t.annVol)}</div></div>
                       <div><div className="text-[10px] text-muted-foreground">Skew</div><div>{t.skew.toFixed(2)}</div></div>
                       <div><div className="text-[10px] text-muted-foreground">ExKurt</div><div>{t.exKurt.toFixed(2)}</div></div>
-                      <div><div className="text-[10px] text-muted-foreground">VaR5</div><div className="text-red-400/80">{fmtRetPct(t.var5)}</div></div>
-                      <div><div className="text-[10px] text-muted-foreground">CVaR5</div><div className="text-red-400/80">{fmtRetPct(t.cvar5)}</div></div>
+                      <div><div className="text-[10px] text-muted-foreground">VaR5</div><div className="text-red-400 dark:text-red-400/80">{fmtRetPct(t.var5)}</div></div>
+                      <div><div className="text-[10px] text-muted-foreground">CVaR5</div><div className="text-red-400 dark:text-red-400/80">{fmtRetPct(t.cvar5)}</div></div>
                     </div>
                   </div>
                 );
@@ -1605,8 +1605,8 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
                   <OccupancyBar residence={res.residence} wide />
                   <div className="flex justify-between text-[9px] text-muted-foreground mt-0.5"><span>cheap (0)</span><span>rich (100)</span></div>
                   <div className="text-[11px] text-muted-foreground mt-2">
-                    Rich tail (≥90): <b className="text-red-400/90">{fmtPct(res.richPctTime)}%</b> of time over <b>{fmtNum(res.richCount)}</b> visits (median {fmtNum(res.richMedDur)}d).
-                    {" "}Cheap tail (≤10): <b className="text-emerald-400/90">{fmtPct(res.cheapPctTime)}%</b> over <b>{fmtNum(res.cheapCount)}</b> visits (median {fmtNum(res.cheapMedDur)}d).
+                    Rich tail (≥90): <b className="text-red-400 dark:text-red-400/90">{fmtPct(res.richPctTime)}%</b> of time over <b>{fmtNum(res.richCount)}</b> visits (median {fmtNum(res.richMedDur)}d).
+                    {" "}Cheap tail (≤10): <b className="text-emerald-400 dark:text-emerald-400/90">{fmtPct(res.cheapPctTime)}%</b> over <b>{fmtNum(res.cheapCount)}</b> visits (median {fmtNum(res.cheapMedDur)}d).
                   </div>
                 </div>
               )}

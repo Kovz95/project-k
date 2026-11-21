@@ -470,10 +470,10 @@ export function BullBearScreenerTab({ scope }: { scope: ScreenerScope }) {
             </thead>
             <tbody>
               {sorted.map((r) => (
-                <tr key={r.ticker} className="border-b border-border/30 hover:bg-white/5" data-testid={`bbs-row-${r.ticker}`}>
+                <tr key={r.ticker} className="border-b border-border/30 hover:bg-ink/5" data-testid={`bbs-row-${r.ticker}`}>
                   <td className="px-2 py-1 font-semibold whitespace-nowrap">{r.ticker}<OpenInChartsButton ticker={r.ticker} source="Valuation Screener · Bull / Bear" testId={`bbs-open-charts-${r.ticker}`} className="ml-1.5" /></td>
                   <td className="px-2 py-1 text-foreground/70 truncate max-w-[170px]" title={r.name}>{r.name}</td>
-                  <td className="px-2 py-1 text-foreground/60 truncate max-w-[150px]" title={`${r.subindustry} · peers: ${r.peers} at ${r.peerLevel}`}>{r.subindustry}</td>
+                  <td className="px-2 py-1 text-foreground dark:text-foreground/60 truncate max-w-[150px]" title={`${r.subindustry} · peers: ${r.peers} at ${r.peerLevel}`}>{r.subindustry}</td>
                   <td className="px-2 py-1 text-right">{fx(r.m0)}</td>
                   <td className="px-2 py-1 text-right text-foreground/70">{fx(r.pct, 0)}</td>
                   <td className="px-2 py-1 text-right text-rose-300">{fx(r.bear)}</td>
@@ -481,12 +481,12 @@ export function BullBearScreenerTab({ scope }: { scope: ScreenerScope }) {
                   <td className="px-2 py-1 text-right text-emerald-300">{fx(r.bull)}</td>
                   <td className="px-2 py-1 text-right text-rose-300">{fpct(r.down, 0)}</td>
                   <td className="px-2 py-1 text-right text-emerald-300">{fpct(r.up, 0)}</td>
-                  <td className={`px-2 py-1 text-right font-semibold ${fin(r.skew) ? (r.skew >= 1.5 ? "text-emerald-300" : r.skew <= 0.67 ? "text-rose-300" : "") : "text-muted-foreground"}`} data-testid={`bbs-skew-${r.ticker}`} title={fin(r.down) && r.down >= 0 ? "The bear case is above today's multiple — no downside on this read" : undefined}>{fin(r.down) && r.down >= 0 ? <span className="text-emerald-300/80 font-normal">all ↑</span> : fx(r.skew, 2)}</td>
+                  <td className={`px-2 py-1 text-right font-semibold ${fin(r.skew) ? (r.skew >= 1.5 ? "text-emerald-300" : r.skew <= 0.67 ? "text-rose-300" : "") : "text-muted-foreground"}`} data-testid={`bbs-skew-${r.ticker}`} title={fin(r.down) && r.down >= 0 ? "The bear case is above today's multiple — no downside on this read" : undefined}>{fin(r.down) && r.down >= 0 ? <span className="text-emerald-300 dark:text-emerald-300/80 font-normal">all ↑</span> : fx(r.skew, 2)}</td>
                   <td className="px-2 py-1 text-right text-foreground/70">{fusd(r.bearPrice)}</td>
                   <td className="px-2 py-1 text-right text-foreground/70">{fusd(r.bullPrice)}</td>
-                  <td className={`px-2 py-1 text-right ${r.disagree ? "text-amber-400" : "text-foreground/60"}`}>{fin(r.spread) && r.nOk > 0 ? `${fx(r.spread, 0)}%` : "—"}</td>
-                  <td className="px-2 py-1 text-right text-foreground/60">{r.nOk}</td>
-                  {showAnchors && ANCHOR_KEYS.map((k) => <td key={k} className={`px-2 py-1 text-right whitespace-nowrap ${r.a[k].ok ? "" : "text-muted-foreground/60"}`}>{fin(r.a[k].bear) ? `${fx(r.a[k].bear)}–${fx(r.a[k].bull)}` : "—"}{r.a[k].ok ? "" : " ✗"}</td>)}
+                  <td className={`px-2 py-1 text-right ${r.disagree ? "text-amber-400" : "text-foreground dark:text-foreground/60"}`}>{fin(r.spread) && r.nOk > 0 ? `${fx(r.spread, 0)}%` : "—"}</td>
+                  <td className="px-2 py-1 text-right text-foreground dark:text-foreground/60">{r.nOk}</td>
+                  {showAnchors && ANCHOR_KEYS.map((k) => <td key={k} className={`px-2 py-1 text-right whitespace-nowrap ${r.a[k].ok ? "" : "text-muted-foreground dark:text-muted-foreground/60"}`}>{fin(r.a[k].bear) ? `${fx(r.a[k].bear)}–${fx(r.a[k].bull)}` : "—"}{r.a[k].ok ? "" : " ✗"}</td>)}
                   <td className="px-2 py-1 text-right text-sky-300">{fx(r.yours)}</td>
                   <td className="px-2 py-1 text-right text-sky-300">{fpct(r.yoursMove, 0)}</td>
                   <td className="px-2 py-1 text-right">

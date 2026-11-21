@@ -145,7 +145,7 @@ export default function MarketHours() {
 
   const zoneFor = (r: Row) => (localView ? r.ex.tz : LONDON);
   const time = (r: Row, ms: number | null | undefined) => {
-    if (ms == null) return <span className="text-muted-foreground/50">—</span>;
+    if (ms == null) return <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>;
     const tz = zoneFor(r);
     const delta = dayDelta(ms, date, tz);
     return (
@@ -156,11 +156,11 @@ export default function MarketHours() {
     );
   };
   const spanCell = (r: Row, x: Span | null) => {
-    if (!x) return <span className="text-muted-foreground/50">—</span>;
+    if (!x) return <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>;
     return (
       <span className="inline-flex items-center gap-1.5">
         <span>{time(r, x.startUtc)}–{time(r, x.endUtc)}</span>
-        <span className={`text-[9px] uppercase tracking-wide ${x.tradable ? "text-emerald-400/80" : "text-muted-foreground/70"}`}>{x.tradable ? "Trading" : "Auction"}</span>
+        <span className={`text-[9px] uppercase tracking-wide ${x.tradable ? "text-emerald-400 dark:text-emerald-400/80" : "text-muted-foreground dark:text-muted-foreground/70"}`}>{x.tradable ? "Trading" : "Auction"}</span>
       </span>
     );
   };
@@ -231,7 +231,7 @@ export default function MarketHours() {
                   <span className={`rounded px-1.5 py-0.5 text-[10px] ${STATUS_TONE[r.status] ?? "bg-muted text-muted-foreground"}`} data-testid={`mh-status-${r.ex.id}`}>{r.status}</span>
                   {r.plan.state === "holiday" && live && <span className="ml-1 rounded px-1.5 py-0.5 text-[10px] bg-red-500/15 text-red-400">Holiday</span>}
                   {r.plan.state === "early" && live && <span className="ml-1 rounded px-1.5 py-0.5 text-[10px] bg-amber-500/15 text-amber-400">Early close</span>}
-                  {r.plan.unconfirmed && <span className="ml-1 text-[10px] text-amber-400/80" title="The holiday calendar doesn't reach this date, so a closure can't be ruled out." data-testid={`mh-unconfirmed-${r.ex.id}`}>Not confirmed</span>}
+                  {r.plan.unconfirmed && <span className="ml-1 text-[10px] text-amber-400 dark:text-amber-400/80" title="The holiday calendar doesn't reach this date, so a closure can't be ruled out." data-testid={`mh-unconfirmed-${r.ex.id}`}>Not confirmed</span>}
                 </td>
                 <td className="font-sans whitespace-nowrap" title={`${r.ex.note ? `${to12hText(r.ex.note)}\n\n` : ""}Times checked ${r.ex.verifiedOn} against ${r.ex.quality === "primary" ? "the exchange's own information" : "secondary sources"}.`}>
                   {r.ex.name}
@@ -241,10 +241,10 @@ export default function MarketHours() {
                 <td className="text-muted-foreground">{offsetLabel(r.offsetMin)}</td>
                 <td data-testid={`mh-pre-${r.ex.id}`}>{spanCell(r, r.sum.pre)}</td>
                 <td data-testid={`mh-open-${r.ex.id}`}>{time(r, r.sum.open)}</td>
-                <td>{r.sum.lunch ? <span>{time(r, r.sum.lunch.startUtc)}–{time(r, r.sum.lunch.endUtc)}</span> : <span className="text-muted-foreground/50">—</span>}</td>
+                <td>{r.sum.lunch ? <span>{time(r, r.sum.lunch.startUtc)}–{time(r, r.sum.lunch.endUtc)}</span> : <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>}</td>
                 <td data-testid={`mh-close-${r.ex.id}`}>{time(r, r.sum.close)}</td>
                 <td data-testid={`mh-post-${r.ex.id}`}>{spanCell(r, r.sum.post)}</td>
-                <td>{r.sum.overnight ? <span>{time(r, r.sum.overnight.startUtc)}–{time(r, r.sum.overnight.endUtc)}</span> : <span className="text-muted-foreground/50">—</span>}</td>
+                <td>{r.sum.overnight ? <span>{time(r, r.sum.overnight.startUtc)}–{time(r, r.sum.overnight.endUtc)}</span> : <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>}</td>
                 {live && (
                   <td className="whitespace-nowrap font-sans" data-testid={`mh-next-${r.ex.id}`}>
                     {r.live?.next ? <>{r.live.next.label} <span className="font-mono text-muted-foreground">in {countdown(r.live.next.atUtc - now)}</span></> : "—"}
@@ -300,7 +300,7 @@ export default function MarketHours() {
       <section className="rounded border border-border bg-card p-3 space-y-2" data-testid="mh-changes">
         <h2 className="text-xs font-semibold">Clock changes in the next 12 months</h2>
         {gaps.map((g) => (
-          <p key={g.from} className="text-xs text-amber-400/90" data-testid="mh-gap">
+          <p key={g.from} className="text-xs text-amber-400 dark:text-amber-400/90" data-testid="mh-gap">
             US and UK clocks are out of step from {niceDate(g.from)} to {niceDate(g.to)}, so NYSE and Nasdaq open at {to12h(g.usOpenLondon)} in London, an hour earlier than usual.
           </p>
         ))}

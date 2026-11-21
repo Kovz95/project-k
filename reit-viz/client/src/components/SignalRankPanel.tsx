@@ -100,7 +100,7 @@ export function SignalRankPanel({ tickers, minYears, enabledSignalIds, sweepBarM
   return (
     <div className="flex-1 overflow-auto p-3 space-y-2" data-testid="sr-panel">
       {sweepBarMode !== (cfg.bars ?? "daily") && (
-        <div className="text-[11px] text-amber-300/90" data-testid="sr-daily-note">
+        <div className="text-[11px] text-amber-300 dark:text-amber-300/90" data-testid="sr-daily-note">
           Live Signal Rank runs on <b>{cfg.bars ?? "daily"}</b> bars (its own Bars setting{sweepBarMode === "monthly" ? "; monthly isn't offered here" : ""}); the sweep is on {sweepBarMode} bars.
         </div>
       )}

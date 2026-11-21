@@ -580,7 +580,7 @@ export function PairsCointegrationScreener() {
                 <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("pValue")}><div className="flex items-center gap-1"><ColHead col="pValue" label={PS.cointP} hint={colHint.pValue} /> <SortIcon col="pValue" /><ColumnFilterButton cf={cf} columnKey="pValue" rows={baseResults} /></div></th>
                 <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("adfStat")}><div className="flex items-center gap-1"><ColHead col="adfStat" label={PS.adf} hint={colHint.adfStat} /> <SortIcon col="adfStat" /><ColumnFilterButton cf={cf} columnKey="adfStat" rows={baseResults} /></div></th>
                 <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("halfLife")}><div className="flex items-center gap-1"><ColHead col="halfLife" label={PS.halfLife("days")} hint={colHint.halfLife} /> <SortIcon col="halfLife" /><ColumnFilterButton cf={cf} columnKey="halfLife" rows={baseResults} /></div></th>
-                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("hedgeRatio")}><div className="flex items-center gap-1"><ColHead col="hedgeRatio" label={PS.hedgeRatio} hint={colHint.hedgeRatio} />{model === "ratio" && <span className="text-muted-foreground/60">(=1)</span>} <SortIcon col="hedgeRatio" /><ColumnFilterButton cf={cf} columnKey="hedgeRatio" rows={baseResults} /></div></th>
+                <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("hedgeRatio")}><div className="flex items-center gap-1"><ColHead col="hedgeRatio" label={PS.hedgeRatio} hint={colHint.hedgeRatio} />{model === "ratio" && <span className="text-muted-foreground dark:text-muted-foreground/60">(=1)</span>} <SortIcon col="hedgeRatio" /><ColumnFilterButton cf={cf} columnKey="hedgeRatio" rows={baseResults} /></div></th>
                 <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("absZ")}><div className="flex items-center gap-1"><ColHead col="absZ" label={zHeader} hint={colHint.absZ} /> <SortIcon col="absZ" /><ColumnFilterButton cf={cf} columnKey="absZ" rows={baseResults} /></div></th>
                 <th className="px-3 py-2 cursor-pointer hover:text-foreground" onClick={() => handleSort("backtestWinRate")}>
                   <div className="flex items-center gap-1"><ColHead col="backtestWinRate" label="Backtest: trades · win %" hint={colHint.backtestWinRate} /> <SortIcon col="backtestWinRate" /><ColumnFilterButton cf={cf} columnKey="backtestWinRate" rows={baseResults} /></div>
@@ -611,24 +611,24 @@ export function PairsCointegrationScreener() {
                     <td className={`px-3 py-1.5 ${pValueColor(row.pValue)}`}>{row.pValue.toFixed(2)}</td>
                     <td className="px-3 py-1.5 text-muted-foreground">{row.adfStat.toFixed(2)}</td>
                     <td className="px-3 py-1.5 text-foreground">{Number.isFinite(row.halfLife) ? row.halfLife.toFixed(1) : "∞"}</td>
-                    <td className={`px-3 py-1.5 ${model === "ratio" ? "text-muted-foreground/50" : "text-muted-foreground"}`}>{row.hedgeRatio.toFixed(3)}</td>
+                    <td className={`px-3 py-1.5 ${model === "ratio" ? "text-muted-foreground dark:text-muted-foreground/50" : "text-muted-foreground"}`}>{row.hedgeRatio.toFixed(3)}</td>
                     <td className={`px-3 py-1.5 font-semibold ${zColor(row.currentZ)}`}>{Number.isFinite(row.currentZ) ? row.currentZ.toFixed(2) : "—"}</td>
                     <td className="px-3 py-1.5">
                       {row.backtestN > 0 && Number.isFinite(row.backtestWinRate)
                         ? <div className="flex items-center gap-1.5">
-                            <span className="text-muted-foreground/80">{row.backtestN}</span>
-                            <span className="text-muted-foreground/60">·</span>
+                            <span className="text-muted-foreground dark:text-muted-foreground/80">{row.backtestN}</span>
+                            <span className="text-muted-foreground dark:text-muted-foreground/60">·</span>
                             <span className={`font-semibold ${winRateColor(row.backtestWinRate, row.backtestN)}`}>{(row.backtestWinRate * 100).toFixed(0)}%</span>
-                            {Number.isFinite(row.backtestAvgPnL) && <span className="text-muted-foreground/60 text-[10px]">({(row.backtestAvgPnL * 1e4).toFixed(0)}bps)</span>}
+                            {Number.isFinite(row.backtestAvgPnL) && <span className="text-muted-foreground dark:text-muted-foreground/60 text-[10px]">({(row.backtestAvgPnL * 1e4).toFixed(0)}bps)</span>}
                           </div>
                         : <span className="text-muted-foreground">—</span>
                       }
                     </td>
                     <td className="px-3 py-1.5">
                       {stableFullOk && stableRecentOk
-                        ? <div className="flex items-center gap-1.5"><ShieldCheck className="w-3.5 h-3.5 text-emerald-500" /><span className="text-emerald-500">{recentP}</span></div>
+                        ? <div className="flex items-center gap-1.5"><ShieldCheck className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-500" /><span className="text-emerald-700 dark:text-emerald-500">{recentP}</span></div>
                         : stableFullOk && !stableRecentOk
-                          ? <div className="flex items-center gap-1.5"><ShieldAlert className="w-3.5 h-3.5 text-amber-500" /><span className="text-amber-500">{recentP}</span></div>
+                          ? <div className="flex items-center gap-1.5"><ShieldAlert className="w-3.5 h-3.5 text-amber-700 dark:text-amber-500" /><span className="text-amber-700 dark:text-amber-500">{recentP}</span></div>
                           : <div className="flex items-center gap-1.5"><Shield className="w-3.5 h-3.5 text-muted-foreground" /><span className="text-muted-foreground">{recentP}</span></div>
                       }
                     </td>
@@ -651,7 +651,7 @@ export function PairsCointegrationScreener() {
       <div className="border-t border-border px-3 py-1.5 text-[11px] font-mono text-muted-foreground bg-card/40 flex items-center gap-4 flex-shrink-0">
         <span>Total scanned: <span className="text-foreground">{allResults.length.toLocaleString()}</span></span>
         <span>Passing filters: <span className="text-foreground">{filteredResults.length.toLocaleString()}</span></span>
-        <span className="text-muted-foreground/60">Model: {model === "ols" ? "OLS Residual Z" : "Raw Log-Ratio (β=1)"} · OLS resid {olsResidWindow}d · β-lookback {betaLookback}d · MacKinnon CV (1%/5%/10% = -3.96/-3.37/-3.07)</span>
+        <span className="text-muted-foreground dark:text-muted-foreground/60">Model: {model === "ols" ? "OLS Residual Z" : "Raw Log-Ratio (β=1)"} · OLS resid {olsResidWindow}d · β-lookback {betaLookback}d · MacKinnon CV (1%/5%/10% = -3.96/-3.37/-3.07)</span>
       </div>
     </div>
   );
