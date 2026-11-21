@@ -123,12 +123,19 @@ try {
   // ── Wait for a pane with data (click next-ticker if the default one is blank) ──
   let paneId = null;
   for (let attempt = 0; attempt < 10 && paneId == null; attempt++) {
-    for (let k = 0; k < 40; k++) {
-      await installHelpers();
-      const found = await page.evaluate(() => {
-        for (const [id, chart] of window.__mf.panes()) if (window.__mf.dataLen(chart) > 200 && window.__mf.lastBar(chart)) return id;
-        return null;
-      });
+    for (let k = 0; k < 60; k++) {
+      // The app may reload itself once at boot (stale-chunk recovery after a
+      // deploy, data-mode check) — a destroyed context just means "try again".
+      let found = null;
+      try {
+        await installHelpers();
+        found = await page.evaluate(() => {
+          for (const [id, chart] of window.__mf.panes()) if (window.__mf.dataLen(chart) > 200 && window.__mf.lastBar(chart)) return id;
+          return null;
+        });
+      } catch (e) {
+        if (!/context was destroyed|Cannot find context|detached/i.test(String(e?.message ?? e))) throw e;
+      }
       if (found != null) { paneId = found; break; }
       await sleep(500);
     }
@@ -303,7 +310,7 @@ try {
   await sleep(800);
 } catch (e) {
   fails++;
-  console.log("FAIL exception —", e?.message ?? e);
+  console.log("FAIL exception —", e?.message ?? e, String(e?.stack || "").split(String.fromCharCode(10)).filter((l) => l.includes("verify-measure-future")).join(" | "));
   await shot("error");
 }
 
