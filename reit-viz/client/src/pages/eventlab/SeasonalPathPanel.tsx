@@ -5,7 +5,7 @@
 // return the tables average); stats from summarizeSeasonalPaths.
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Loader2, ExternalLink, X, CalendarRange } from "lucide-react";
+import { Loader2, ExternalLink, X, CalendarRange, Maximize2 } from "lucide-react";
 import { seasonalBands, openPeriodInCharts, rangeForYears } from "@/lib/periodCharts";
 import {
   Area, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid,
@@ -27,7 +27,12 @@ const dayLabel = (startMMDD: string, d: number) => {
 
 const YEAR_COLORS = ["#60a5fa", "#a78bfa", "#f472b6", "#2dd4bf", "#facc15", "#fb923c", "#94a3b8", "#4ade80", "#e879f9", "#38bdf8"];
 
-export function SeasonalPathPanel({ ticker, name, window: w, direction, load, onOpenCharts, onClose, chartSymbol, unit = "%", metricKey = "", bar }: {
+export function SeasonalPathPanel({ ticker, name, window: w, direction, load, onOpenCharts, onClose, chartSymbol, unit = "%", metricKey = "", bar, variant = "inline", onExpand }: {
+  /** "dialog" = inside the PathDialog pop-up: taller charts, no own close button
+   *  (docs/eventlab-path-sparklines-plan.md S4). */
+  variant?: "inline" | "dialog";
+  /** Inline only: pop this panel out into the large dialog. */
+  onExpand?: () => void;
   /** The view's weekly / monthly bars (absent = daily): part of the cache key, so switching
    *  D → W never shows the cached daily paths. */
   bar?: string;
@@ -47,6 +52,7 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
   onClose: () => void;
 }) {
   const side = direction === "bullish" ? "bull" : "bear";
+  const dlg = variant === "dialog";
   const bull = side === "bull";
   const days = w.calendarDays ?? 30;
   // Unit-aware change text (shadows the module's % formatter): "+1.23%" / "+12.3bp".
@@ -105,7 +111,7 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
   const cur = data?.current;
 
   return (
-    <div className="px-3 py-2 bg-background/60 border-y border-border/60" data-testid={`seasonal-path-${ticker}`} onClick={(e) => e.stopPropagation()}>
+    <div className={dlg ? "px-4 py-3" : "px-3 py-2 bg-background/60 border-y border-border/60"} data-testid={`seasonal-path-${ticker}`} data-variant={variant} onClick={(e) => e.stopPropagation()}>
       <div className="flex items-center gap-2 mb-1.5 flex-wrap">
         <span className="font-mono font-semibold text-xs">{ticker}</span>
         {name && <span className="text-[11px] text-muted-foreground truncate max-w-[220px]">{name}</span>}
@@ -137,9 +143,16 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
               <ExternalLink className="w-3 h-3" /> Charts
             </button>
           )}
-          <button className="text-muted-foreground hover:text-foreground" onClick={onClose} aria-label="Close path" data-testid="seasonal-path-close">
-            <X className="w-3.5 h-3.5" />
-          </button>
+          {onExpand && !dlg && (
+            <button className="flex items-center gap-1 text-[10px] text-muted-foreground hover:text-primary" onClick={onExpand} title="Open this chart large (← / → step through the rows)" data-testid="seasonal-path-expand">
+              <Maximize2 className="w-3 h-3" /> Expand
+            </button>
+          )}
+          {!dlg && (
+            <button className="text-muted-foreground hover:text-foreground" onClick={onClose} aria-label="Close path" data-testid="seasonal-path-close">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </span>
       </div>
 
@@ -153,7 +166,7 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
             <div className="text-[10px] text-muted-foreground mb-0.5">
               {unit === "%" ? "Cumulative return" : `Cumulative change (${unit || "own units"})`} through the window —<span style={{ color: L(accent) }}>average</span> · <span className="text-zinc-300">median</span> (dashed) · middle half of years (band) · best / worst year (faint){cur ? <> · <span className="text-amber-400">this year</span></> : null}
             </div>
-            <div className="h-[230px]" data-testid="seasonal-path-chart">
+            <div className={dlg ? "h-[440px]" : "h-[230px]"} data-testid="seasonal-path-chart">
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={chartRows} margin={{ top: 4, right: 8, bottom: 0, left: -8 }}>
                   <CartesianGrid stroke={grid} vertical={false} />
@@ -186,7 +199,7 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
               </ResponsiveContainer>
             </div>
             <div className="text-[10px] text-muted-foreground mt-1 mb-0.5">% of years on the right side at each day (50% = coin flip)</div>
-            <div className="h-[90px]" data-testid="seasonal-onside-chart">
+            <div className={dlg ? "h-[130px]" : "h-[90px]"} data-testid="seasonal-onside-chart">
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={chartRows} margin={{ top: 2, right: 8, bottom: 0, left: -8 }}>
                   <CartesianGrid stroke={grid} vertical={false} />
@@ -264,7 +277,7 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
 
             <div className="min-h-0">
               <div className="text-[10px] text-muted-foreground mb-0.5">Year by year (newest first)</div>
-              <div className="max-h-[150px] overflow-y-auto rounded border border-border/50">
+              <div className={`${dlg ? "max-h-[340px]" : "max-h-[150px]"} overflow-y-auto rounded border border-border/50`}>
                 <table className="w-full text-[10px]" data-testid="seasonal-path-years">
                   <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
                     <tr className="text-muted-foreground">

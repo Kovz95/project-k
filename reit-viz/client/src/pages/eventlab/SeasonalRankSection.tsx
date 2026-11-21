@@ -9,7 +9,7 @@
 // windows in and out of sample.
 import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { usePersistedSort } from "@/lib/useTableSort";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Download, ChevronDown, ChevronRight, LayoutGrid as WallIcon, ListOrdered, Play, Square } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -33,6 +33,8 @@ import { usePublishRankSettings } from "@/lib/rankSettings";
 import { SeasonalPathPanel } from "./SeasonalPathPanel";
 import "@/lib/hints/seasonalRank"; // registers the srk-* hint catalog
 import { Sparkline } from "@/components/perf/Sparkline";
+import { SparkCell } from "@/components/perf/SparkCell";
+import { PathDialog } from "@/components/perf/PathDialog";
 import { useSeasonalSparksLive, type BarsByName } from "@/lib/perfPathsData";
 import { checkWindowRelevance, seasonalStrength, liveTrack, rowHoverClass, LIVE_TITLE, type SeasonalPatternRow, type SeasonalWindow, type SeasonalRankBy, type SeasonalSide } from "@/lib/seasonalWindows";
 import { seasonalWindowPaths, type SeasonalPaths } from "@shared/seasonalScan";
@@ -299,7 +301,19 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, pairsBusy, loadPa
   const handoff = useMemo(() => ({ bull: cf.apply(ranked.bull), bear: cf.apply(ranked.bear) }), [ranked, cf]); // eslint-disable-line react-hooks/exhaustive-deps
   const allRanked = useMemo(() => [...ranked.bull, ...ranked.bear], [ranked]);
 
-  const sparkItems = useMemo(() => (showPaths ? (["bull", "bear"] as SeasonalSide[]).flatMap((side) => picks[side].slice(0, 200).map((p) => ({ key: `${p.row.ticker}|${p.w.startMMDD}|${p.w.calendarDays}`, row: p.row as any, startMMDD: p.w.startMMDD, days: p.w.calendarDays ?? 30 }))) : []), [showPaths, picks]);
+  // Every shown row of both tables, in table order (no cap: docs/eventlab-path-sparklines-plan.md S1).
+  const sparkItems = useMemo(() => (showPaths ? (["bull", "bear"] as SeasonalSide[]).flatMap((side) => shownBy[side].map((p) => ({ key: `${p.row.ticker}|${p.w.startMMDD}|${p.w.calendarDays}`, row: p.row as any, startMMDD: p.w.startMMDD, days: p.w.calendarDays ?? 30 }))) : []), [showPaths, shownBy]);
+  const srkFmt = (v: number) => (mv.isPrice ? `${v >= 0 ? "+" : ""}${v.toFixed(1)}%` : fmtChange(v, mv.unit, 1));
+  // Sparkline click → the large pop-up; ← / → step through that side's table.
+  const [dlg, setDlg] = useState<{ side: SeasonalSide; ticker: string } | null>(null);
+  const dlgList = dlg ? shownBy[dlg.side] : [];
+  const dlgIdx = dlg ? dlgList.findIndex((p) => p.row.ticker === dlg.ticker) : -1;
+  const stepDlg = useCallback((dir: -1 | 1) => setDlg((cur) => {
+    if (!cur) return cur;
+    const list = shownBy[cur.side];
+    const nx = list[list.findIndex((p) => p.row.ticker === cur.ticker) + dir];
+    return nx ? { side: cur.side, ticker: nx.row.ticker } : cur;
+  }), [shownBy]);
   const sparks = useSeasonalSparksLive(sparkItems, barsByName, showPaths, mv.metric, mv.isPrice ? undefined : { mode: mv.mode, scale: mv.spec.scale }, mv.bar);
   const [open, setOpen] = useState<string | null>(null);
   useExpandedSync("seasonal-rank-windows-open", open, setOpen);
@@ -357,9 +371,22 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, pairsBusy, loadPa
                     <td className="px-1.5 font-mono font-medium" title={p.row.name}>{p.row.ticker}</td>
                     <td className="px-1.5 whitespace-nowrap">{p.w.startLabel} → {p.w.endLabel} <span className="text-muted-foreground">({p.w.calendarDays ?? "?"}d)</span></td>
                     {showPaths && (() => {
-                      const v = sparks.get(`${p.row.ticker}|${p.w.startMMDD}|${p.w.calendarDays}`);
                       const dd = p.w.calendarDays ?? 30;
-                      return <td className="px-1">{v === undefined ? <span className="inline-block w-[84px] h-[18px] rounded bg-muted/30 animate-pulse" /> : v === null ? <span className="text-[9px] text-muted-foreground">—</span> : <Sparkline values={v.mean} overlay={v.live} zoom invert={!bull} labelAt={(i) => `day ${Math.round((i / (v.mean.length - 1)) * dd)}`} testId={`srk-w-spark-${side}-${p.row.ticker}`} />}</td>;
+                      return (
+                        <td className="px-1">
+                          <SparkCell
+                            id={`${p.row.ticker}|${p.w.startMMDD}|${p.w.calendarDays}`}
+                            q={sparks}
+                            testId={`srk-w-spark-${side}-${p.row.ticker}`}
+                            none="No finished years for this window"
+                            render={(v) => (
+                              <Sparkline values={v.mean} overlay={v.live} invert={!bull} fmt={srkFmt} labelAt={(i) => `day ${Math.round((i / (v.mean.length - 1)) * dd)}`}
+                                testId={`srk-w-spark-${side}-${p.row.ticker}`} onClick={() => setDlg({ side, ticker: p.row.ticker })}
+                                title={`${p.row.ticker} · ${p.w.startLabel} → ${p.w.endLabel} (${dd} days, ${bull ? "bullish" : "bearish"})`} />
+                            )}
+                          />
+                        </td>
+                      );
                     })()}
                     <td className="px-1.5 whitespace-nowrap">{p.status?.live ? <span className={sideGreen ? "text-emerald-400" : "text-rose-400"}>live · {p.status.endsIn}d left</span> : p.status && p.status.startsIn >= 0 ? `in ${p.status.startsIn}d` : <span className="text-muted-foreground">—</span>}</td>
                     <td className={`px-1.5 text-right font-mono ${tone(p.w.avgReturn)}`}>{pct(p.w.avgReturn, 1)}</td>
@@ -375,7 +402,8 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, pairsBusy, loadPa
                   </tr>
                   {isOpen && loadPaths && (
                     <tr className="border-b border-border"><td colSpan={15} className="px-2 py-2 bg-card/30">
-                      <SeasonalPathPanel ticker={p.row.ticker} name={p.row.name} window={p.w} direction={bull ? "bullish" : "bearish"} load={() => loadPaths(p.row, p.w)} chartSymbol={p.row.ticker} onClose={() => setOpen(null)} unit={mv.unit} bar={mv.bar} metricKey={mv.isPrice ? "" : `${mv.metric}|${mv.mode}`} />
+                      <SeasonalPathPanel ticker={p.row.ticker} name={p.row.name} window={p.w} direction={bull ? "bullish" : "bearish"} load={() => loadPaths(p.row, p.w)} chartSymbol={p.row.ticker} onClose={() => setOpen(null)} unit={mv.unit} bar={mv.bar} metricKey={mv.isPrice ? "" : `${mv.metric}|${mv.mode}`}
+                        onExpand={() => { setOpen(null); setDlg({ side, ticker: p.row.ticker }); }} />
                     </td></tr>
                   )}
                 </Fragment>
@@ -418,6 +446,16 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, pairsBusy, loadPa
         {table("bull")}
         {table("bear")}
       </div>
+      {dlg && dlgIdx >= 0 && loadPaths && (() => {
+        const p = dlgList[dlgIdx];
+        return (
+          <PathDialog open onClose={() => setDlg(null)} index={dlgIdx} count={dlgList.length} onStep={stepDlg}
+            title={`${p.row.ticker} · ${p.w.startLabel} → ${p.w.endLabel} (${dlg.side === "bull" ? "bullish" : "bearish"})`}>
+            <SeasonalPathPanel ticker={p.row.ticker} name={p.row.name} window={p.w} direction={dlg.side === "bull" ? "bullish" : "bearish"} load={() => loadPaths(p.row, p.w)} chartSymbol={p.row.ticker}
+              onClose={() => setDlg(null)} unit={mv.unit} bar={mv.bar} metricKey={mv.isPrice ? "" : `${mv.metric}|${mv.mode}`} variant="dialog" />
+          </PathDialog>
+        );
+      })()}
     </div>
   );
 }

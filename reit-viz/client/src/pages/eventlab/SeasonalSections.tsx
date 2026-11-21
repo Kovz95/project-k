@@ -11,6 +11,8 @@ import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } f
 import type { SeasonalPaths } from "@shared/seasonalScan";
 import { SeasonalPathPanel } from "./SeasonalPathPanel";
 import { Sparkline } from "@/components/perf/Sparkline";
+import { SparkCell } from "@/components/perf/SparkCell";
+import { PathDialog } from "@/components/perf/PathDialog";
 import { useSeasonalSparksLive, type BarsByName } from "@/lib/perfPathsData";
 import { ChevronDown, ChevronRight, Loader2, RotateCcw } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -451,22 +453,42 @@ export function WindowsSection({
   const tf = (k: string) => <ColumnFilterButton cf={cfTicker} columnKey={k} rows={tickerPool} />;
   const wf = (k: string) => <ColumnFilterButton cf={cfWin} columnKey={k} rows={pool} />;
 
-  // Average-path sparklines for the rendered windows.
-  const sparkItems = useMemo(() => {
-    if (!showPaths) return [];
-    const list = layout === "ticker" ? tickerGroups.flatMap(({ row, ws }) => ws.map((w) => ({ row, w }))) : flatItems.slice(0, FLAT_RENDER_CAP);
-    return list.slice(0, 600).map(({ row, w }) => ({ key: `${row.ticker}|${w.startMMDD}|${w.calendarDays}`, row: row as any, startMMDD: w.startMMDD, days: w.calendarDays ?? 30 }));
-  }, [showPaths, layout, tickerGroups, flatItems]);
+  // Every rendered window, in render order (no cap: docs/eventlab-path-sparklines-plan.md S1);
+  // the pop-up steps through the same list.
+  const renderedWindows = useMemo(
+    () => (layout === "ticker" ? tickerGroups.flatMap(({ row, ws }) => ws.map((w) => ({ row, w }))) : flatItems.slice(0, FLAT_RENDER_CAP)),
+    [layout, tickerGroups, flatItems],
+  );
+  const sparkItems = useMemo(
+    () => (showPaths ? renderedWindows.map(({ row, w }) => ({ key: `${row.ticker}|${w.startMMDD}|${w.calendarDays}`, row: row as any, startMMDD: w.startMMDD, days: w.calendarDays ?? 30 })) : []),
+    [showPaths, renderedWindows],
+  );
   const sparks = useSeasonalSparksLive(sparkItems, barsByName, showPaths, mv.metric, mv.isPrice ? undefined : { mode: mv.mode, scale: mv.spec.scale }, mv.bar);
+  const winFmt = (v: number) => (mv.isPrice ? `${v >= 0 ? "+" : ""}${v.toFixed(1)}%` : fmtChange(v, mv.unit, 1));
+  const [dlgKey, setDlgKey] = useState<string | null>(null);
+  const keyOf = (row: SeasonalPatternRow, w: SeasonalWindow) => `${row.ticker}|${w.startMMDD}|${w.calendarDays}`;
+  const dlgIdx = dlgKey ? renderedWindows.findIndex(({ row, w }) => keyOf(row, w) === dlgKey) : -1;
+  const stepDlg = useCallback((dir: -1 | 1) => setDlgKey((cur) => {
+    const i = cur ? renderedWindows.findIndex(({ row, w }) => keyOf(row, w) === cur) : -1;
+    const nx = i >= 0 ? renderedWindows[i + dir] : undefined;
+    return nx ? keyOf(nx.row, nx.w) : cur;
+  }), [renderedWindows]); // eslint-disable-line react-hooks/exhaustive-deps
   const sparkCell = (row: SeasonalPatternRow, w: SeasonalWindow) => {
     if (!showPaths) return null;
-    const v = sparks.get(`${row.ticker}|${w.startMMDD}|${w.calendarDays}`);
     const days = w.calendarDays ?? 30;
     return (
       <td className="px-1 py-1">
-        {v === undefined ? <span className="inline-block w-[84px] h-[18px] rounded bg-muted/30 animate-pulse" />
-          : v === null ? <span className="text-[9px] text-muted-foreground">—</span>
-          : <Sparkline values={v.mean} overlay={v.live} zoom invert={!bull} labelAt={(i) => `day ${Math.round((i / (v.mean.length - 1)) * days)}`} testId={`seasonal-${side}-spark-${row.ticker}`} />}
+        <SparkCell
+          id={keyOf(row, w)}
+          q={sparks}
+          testId={`seasonal-${side}-spark-${row.ticker}`}
+          none="No finished years for this window"
+          render={(v) => (
+            <Sparkline values={v.mean} overlay={v.live} invert={!bull} fmt={winFmt} labelAt={(i) => `day ${Math.round((i / (v.mean.length - 1)) * days)}`}
+              testId={`seasonal-${side}-spark-${row.ticker}`} onClick={() => setDlgKey(keyOf(row, w))}
+              title={`${row.ticker} · ${w.startLabel} → ${w.endLabel} (${days} days, ${bull ? "bullish" : "bearish"})`} />
+          )}
+        />
       </td>
     );
   };
@@ -521,27 +543,32 @@ export function WindowsSection({
   useExpandedSync(`seasonal-path:${side}`, openPath, setOpenPath);
   const pathKey = (row: SeasonalPatternRow, w: SeasonalWindow) => `${row.ticker}|${w.startMMDD}|${w.calendarDays}`;
   const togglePath = (row: SeasonalPatternRow, w: SeasonalWindow) => setOpenPath((k) => (k === pathKey(row, w) ? null : pathKey(row, w)));
-  const pathRow = (row: SeasonalPatternRow, w: SeasonalWindow) => {
+  const windowPanel = (row: SeasonalPatternRow, w: SeasonalWindow, variant: "inline" | "dialog") => {
     const plain = !row.ticker.includes("/") && !(row as any).isBasket && !(row as any).isPair;
     return (
-      <tr className="border-b border-border/40">
-        <td colSpan={13} className="p-0">
-          <SeasonalPathPanel
-            ticker={row.ticker}
-            name={row.name}
-            window={w}
-            direction={bull ? "bullish" : "bearish"}
-            unit={mv.unit}
-            bar={mv.bar} metricKey={mv.isPrice ? "" : `${mv.metric}|${mv.mode}`}
-            load={() => loadPaths(row, w)}
-            chartSymbol={symOf(row)}
-            onOpenCharts={plain ? () => navigateToTicker(row.ticker) : undefined}
-            onClose={() => setOpenPath(null)}
-          />
-        </td>
-      </tr>
+      <SeasonalPathPanel
+        ticker={row.ticker}
+        name={row.name}
+        window={w}
+        direction={bull ? "bullish" : "bearish"}
+        unit={mv.unit}
+        bar={mv.bar} metricKey={mv.isPrice ? "" : `${mv.metric}|${mv.mode}`}
+        load={() => loadPaths(row, w)}
+        chartSymbol={symOf(row)}
+        onOpenCharts={plain ? () => navigateToTicker(row.ticker) : undefined}
+        onClose={() => (variant === "dialog" ? setDlgKey(null) : setOpenPath(null))}
+        variant={variant}
+        onExpand={variant === "inline" ? () => { setOpenPath(null); setDlgKey(keyOf(row, w)); } : undefined}
+      />
     );
   };
+  const pathRow = (row: SeasonalPatternRow, w: SeasonalWindow) => (
+    <tr className="border-b border-border/40">
+      <td colSpan={13} className="p-0">
+        {windowPanel(row, w, "inline")}
+      </td>
+    </tr>
+  );
 
   // Plain names open Charts on click; composites (pairs / baskets) get the icon.
   const tickerCell = (row: SeasonalPatternRow, rowSpan?: number, idx?: number) => {
@@ -696,6 +723,12 @@ export function WindowsSection({
             </tbody>
           </table>
         </>
+      )}
+      {dlgKey && dlgIdx >= 0 && (
+        <PathDialog open onClose={() => setDlgKey(null)} index={dlgIdx} count={renderedWindows.length} onStep={stepDlg}
+          title={`${renderedWindows[dlgIdx].row.ticker} · ${renderedWindows[dlgIdx].w.startLabel} → ${renderedWindows[dlgIdx].w.endLabel} (${bull ? "bullish" : "bearish"})`}>
+          {windowPanel(renderedWindows[dlgIdx].row, renderedWindows[dlgIdx].w, "dialog")}
+        </PathDialog>
       )}
     </div>
   );

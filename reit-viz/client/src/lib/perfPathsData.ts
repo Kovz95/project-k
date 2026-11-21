@@ -5,11 +5,12 @@
 //   workbook names  → closes on the global date axis (getDates + the ticker's close map),
 //   price-only names → their Yahoo closes on their own calendar (as the group route does),
 //   baskets / pairs  → their composite bars (already loaded for the composite rows).
-import { useEffect, useRef, useState } from "react";
+import { useMemo } from "react";
+import { useSparkQueue, SPARK_PENDING, type SparkState, type SparkTask } from "@/lib/sparkQueue";
 import { getDates, getCloseIndexMap, getMetricSeries, getEventDatesFor, type EventType } from "@/lib/dataService";
 import {
-  periodsSpark, quarterSpark, monthSpark, eventDetail, seasonalSpark, periodDetail, quarterDetail, monthDetail, resample,
-  periodsSparkComposite, periodDetailComposite, calendarDetailComposite, quarterSparkComposite, monthSparkComposite, seasonalSparkComposite, seasonalSparkLive, seasonalSparkCompositeLive, type SparkWithLive,
+  periodsSpark, quarterSpark, monthSpark, eventDetail, periodDetail, quarterDetail, monthDetail, resample,
+  periodsSparkComposite, periodDetailComposite, calendarDetailComposite, quarterSparkComposite, monthSparkComposite, seasonalSparkLive, seasonalSparkCompositeLive, type SparkWithLive,
   QUARTER_POINTS, MONTH_POINTS,
   type PeriodsSpark, type CalendarSpark, type PathSet, type PathChange,
 } from "@shared/perfPaths";
@@ -21,6 +22,8 @@ export interface PathRowLike { ticker: string; isBasket?: boolean; isPair?: bool
 export type BarsByName = Record<string, Array<{ date: string; close: number }>> | undefined;
 
 const srcCache = new Map<string, Promise<PathSource | null>>();
+const compSrc = new WeakMap<object, PathSource>();
+const compSrcLevel = new WeakMap<object, PathSource>();
 function fromBars(bars: Array<{ date: string; close: number }>, rules: PathSource["rules"], keepNonPositive = false): PathSource {
   return { dates: bars.map((b) => b.date), c: Float64Array.from(bars, (b) => (keepNonPositive ? (Number.isFinite(b.close) ? b.close : NaN) : b.close > 0 ? b.close : NaN)), rules, bars };
 }
@@ -37,11 +40,23 @@ async function onGlobalAxis(bars: Array<{ date: string; close: number }>, keepNo
  *  whatever bars the caller priced (barsByName). A price-only (Yahoo) name has no
  *  other metric → null, never a silent fallback to price. */
 export function pathSource(row: PathRowLike, barsByName?: BarsByName, metric = "close"): Promise<PathSource | null> {
+  return pathSourceOrPending(row, barsByName, metric).then((r) => (r === SPARK_PENDING ? null : r));
+}
+
+/** pathSource, but a composite whose bars haven't arrived yet answers SPARK_PENDING (the
+ *  sparkline queue retries it when the bars land) instead of null ("no data", final). */
+export function pathSourceOrPending(row: PathRowLike, barsByName?: BarsByName, metric = "close"): Promise<PathSource | null | typeof SPARK_PENDING> {
   const isPrice = metric === "close";
   if (row.isBasket || row.isPair) {
     // On a metric run the caller's composite bars are the metric's (values can be ≤ 0).
     const bars = barsByName?.[row.ticker];
-    return Promise.resolve(bars && bars.length > 2 ? fromBars(bars, "composite", !isPrice) : null);
+    if (bars === undefined) return Promise.resolve(SPARK_PENDING);
+    if (bars.length <= 2) return Promise.resolve(null);
+    // One source per bars array (a name's 5+ windows each asked for it, rebuilding ~5k points).
+    const memo = isPrice ? compSrc : compSrcLevel;
+    let src = memo.get(bars);
+    if (!src) { src = fromBars(bars, "composite", !isPrice); memo.set(bars, src); }
+    return Promise.resolve(src);
   }
   if (!isPrice && row.priceOnly) return Promise.resolve(null);
   const key = `${row.priceOnly ? "y" : "w"}|${row.ticker.toUpperCase()}${isPrice ? "" : `|${metric}`}`;
@@ -63,11 +78,18 @@ export function pathSource(row: PathRowLike, barsByName?: BarsByName, metric = "
         return bars.length > 2 ? fromBars(bars, "server") : null;
       }
       const [dates, map] = await Promise.all([getDates(), getCloseIndexMap(row.ticker)]);
-      if (!map.size) return null;
+      // A workbook row is in the table because it has closes, so an empty answer means the
+      // load failed (the loaders fall back to an empty record): an error the queue retries and
+      // then offers to retry — not a final "—".
+      if (!map.size) throw new Error(`couldn't load ${row.ticker}'s closes`);
       const c = new Float64Array(dates.length).fill(NaN);
       for (const [i, v] of map) if (i < dates.length && Number.isFinite(v) && v !== 0) c[i] = v;
       return { dates, c, rules: "server" as const };
-    })().catch(() => null);
+    })();
+    // Only a source that loaded stays cached: a failure (or an empty answer, which a flaky
+    // fetch can also produce) is asked again next time — it used to stick until a reload.
+    const mine = p;
+    p.then((r) => { if (!r && srcCache.get(key) === mine) srcCache.delete(key); }, () => { if (srcCache.get(key) === mine) srcCache.delete(key); });
     srcCache.set(key, p);
   }
   return p;
@@ -103,9 +125,9 @@ async function eventPathOn(raw: PathSource, src: PathSource, row: PathRowLike, o
   return eventDetail(ax.dates, ax.c, evDates, undefined, undefined, o.change);
 }
 
-async function sparkFor(view: PerfPathView, row: PathRowLike, o: SparkOpts): Promise<Spark | null> {
-  const raw = await pathSource(row, o.barsByName, o.metric);
-  if (!raw) return null;
+async function sparkFor(view: PerfPathView, row: PathRowLike, o: SparkOpts): Promise<Spark | null | typeof SPARK_PENDING> {
+  const raw = await pathSourceOrPending(row, o.barsByName, o.metric);
+  if (raw === SPARK_PENDING || !raw) return raw;
   const src = onBars(raw, o.bar);
   const ch = o.change;
   const comp = src.rules === "composite";
@@ -125,36 +147,34 @@ async function sparkFor(view: PerfPathView, row: PathRowLike, o: SparkOpts): Pro
   return { kind: "events", mean: resample(d.mean.map((v) => (Number.isFinite(v) ? v : 0)), 43), zero: d.zeroIndex! / (d.mean.length - 1), n: d.instances.length };
 }
 
-const yieldMain = () => new Promise<void>((r) => setTimeout(r, 0));
+/** A table's sparklines by row id (ticker / window key): state + retry + on-screen watch. */
+export interface SparkLookup<T> {
+  get(id: string): SparkState<T>;
+  subscribe(id: string, cb: () => void): () => void;
+  retry(id: string): void;
+  watch(id: string, el: Element | null): void;
+}
 
-/** Sparklines for the rows on screen, computed progressively (cached per row + settings). */
-export function usePerfSparks(view: string, rows: PathRowLike[], o: SparkOpts, enabled: boolean): Map<string, Spark | null> {
-  const cache = useRef(new Map<string, Spark | null>());
-  const [, bump] = useState(0);
+/** Sparklines for a Performance table (docs/eventlab-path-sparklines-plan.md S1). `rows` in
+ *  RENDER order (groups as drawn, collapsed groups left out) and uncapped: on-screen cells go
+ *  first, the rest fill in behind. Cached per row + settings. */
+export function usePerfSparks(view: string, rows: PathRowLike[], o: SparkOpts, enabled: boolean): SparkLookup<Spark> {
   const v = (["periods", "seasonality", "monthly", "events"] as const).includes(view as PerfPathView) ? (view as PerfPathView) : null;
   const optKey = `${v}|${o.customStart ?? ""}|${o.customEnd ?? ""}|${o.eventType ?? ""}${o.metric && o.metric !== "close" ? `|${o.metric}|${o.change?.mode ?? ""}|${o.change?.scale ?? ""}` : ""}${o.bar && o.bar !== "daily" ? `|${o.bar}` : ""}`;
   const tickKey = rows.map((r) => r.ticker).join(",");
-  useEffect(() => {
-    if (!enabled || !v) return;
-    let cancelled = false;
-    void (async () => {
-      let since = 0;
-      for (const row of rows) {
-        if (cancelled) return;
-        const key = `${optKey}|${row.ticker}`;
-        if (cache.current.has(key)) continue;
-        cache.current.set(key, await sparkFor(v, row, o).catch(() => null));
-        if (++since % 12 === 0) { bump((n) => n + 1); await yieldMain(); }
-      }
-      if (!cancelled) bump((n) => n + 1);
-    })();
-    return () => { cancelled = true; };
+  // Tasks read the latest options through the closure built with them (rebuilt when they change).
+  const tasks = useMemo<SparkTask<Spark>[]>(
+    () => (v ? rows.map((row) => ({ key: `${optKey}|${row.ticker}`, run: () => sparkFor(v, row, o) })) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, optKey, tickKey, o.barsByName]);
-  // Re-read every render (the bump above drives it).
-  const m = new Map<string, Spark | null>();
-  for (const r of rows) { const s = cache.current.get(`${optKey}|${r.ticker}`); if (s !== undefined) m.set(r.ticker, s); }
-  return m;
+    [v, optKey, tickKey, o.barsByName],
+  );
+  const q = useSparkQueue<Spark>(tasks, enabled && !!v, o.barsByName);
+  return useMemo(() => ({
+    get: (t: string) => q.get(`${optKey}|${t}`),
+    subscribe: (t: string, cb: () => void) => q.subscribe(`${optKey}|${t}`, cb),
+    retry: (t: string) => q.retry(`${optKey}|${t}`),
+    watch: (t: string, el: Element | null) => q.watch(`${optKey}|${t}`, el),
+  }), [q, optKey]);
 }
 
 /** The detail PathSet for one cell (key = "1M" / "Q2" / "Mar" / "events"). */
@@ -173,60 +193,31 @@ export async function pathDetailFor(view: PerfPathView, row: PathRowLike, key: s
 }
 const MONTH_INDEX: Record<string, number> = { Jan: 1, Feb: 2, Mar: 3, Apr: 4, May: 5, Jun: 6, Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12 };
 
-/** Average-path sparklines for seasonal windows (Seasonal Patterns / Upcoming / Seasonal Rank rows). */
-/** Seasonal sparklines with this year's live path (C3): Map key → { mean, live } (null = no history). */
-export function useSeasonalSparksLive(items: Array<{ key: string; row: PathRowLike; startMMDD: string; days: number }>, barsByName: BarsByName, enabled = true, metric = "close", change?: PathChange, bar?: BarMode): Map<string, SparkWithLive | null> {
-  const cache = useRef(new Map<string, SparkWithLive | null>());
-  const [, bump] = useState(0);
+/** Average-path sparklines for seasonal windows (Seasonal Patterns / Upcoming / Seasonal Rank rows),
+ *  with this year's live path (C3). Items in render order, uncapped (see usePerfSparks). */
+export function useSeasonalSparksLive(items: Array<{ key: string; row: PathRowLike; startMMDD: string; days: number }>, barsByName: BarsByName, enabled = true, metric = "close", change?: PathChange, bar?: BarMode): SparkLookup<SparkWithLive> {
   // Metric runs (docs/metric-expansion-plan.md M1 / M2): the metric's path with its change rule
   // (% or level); the cache key carries the metric and the rule.
   const mk = (metric === "close" ? "" : `|${metric}|${change?.mode ?? "pct"}|${change?.scale ?? 1}`) + (bar && bar !== "daily" ? `|${bar}` : "");
-  const sig = items.map((i) => i.key).join(",") + mk;
-  useEffect(() => {
-    if (!enabled) return;
-    let cancelled = false;
-    void (async () => {
-      let since = 0;
-      for (const it of items) {
-        if (cancelled) return;
-        if (cache.current.has(it.key + mk)) continue;
-        const raw = await pathSource(it.row, barsByName, metric);
-        const src = raw ? onBars(raw, bar) : null;
-        cache.current.set(it.key + mk, src ? (src.rules === "composite" ? seasonalSparkCompositeLive : seasonalSparkLive)(src.dates, src.c, it.startMMDD, it.days, 40, metric === "close" ? undefined : change) : null);
-        if (++since % 10 === 0) { bump((n) => n + 1); await yieldMain(); }
-      }
-      if (!cancelled) bump((n) => n + 1);
-    })();
-    return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sig, enabled, barsByName]);
-  const m = new Map<string, SparkWithLive | null>();
-  for (const it of items) { const s = cache.current.get(it.key + mk); if (s !== undefined) m.set(it.key, s); }
-  return m;
-}
-
-export function useSeasonalSparks(items: Array<{ key: string; row: PathRowLike; startMMDD: string; days: number }>, barsByName: BarsByName, enabled = true): Map<string, number[] | null> {
-  const cache = useRef(new Map<string, number[] | null>());
-  const [, bump] = useState(0);
   const sig = items.map((i) => i.key).join(",");
-  useEffect(() => {
-    if (!enabled) return;
-    let cancelled = false;
-    void (async () => {
-      let since = 0;
-      for (const it of items) {
-        if (cancelled) return;
-        if (cache.current.has(it.key)) continue;
-        const src = await pathSource(it.row, barsByName);
-        cache.current.set(it.key, src ? (src.rules === "composite" ? seasonalSparkComposite : seasonalSpark)(src.dates, src.c, it.startMMDD, it.days) : null);
-        if (++since % 10 === 0) { bump((n) => n + 1); await yieldMain(); }
-      }
-      if (!cancelled) bump((n) => n + 1);
-    })();
-    return () => { cancelled = true; };
+  const tasks = useMemo<SparkTask<SparkWithLive>[]>(
+    () => items.map((it) => ({
+      key: it.key + mk,
+      run: async () => {
+        const raw = await pathSourceOrPending(it.row, barsByName, metric);
+        if (raw === SPARK_PENDING || !raw) return raw;
+        const src = onBars(raw, bar);
+        return (src.rules === "composite" ? seasonalSparkCompositeLive : seasonalSparkLive)(src.dates, src.c, it.startMMDD, it.days, 40, metric === "close" ? undefined : change);
+      },
+    })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sig, enabled, barsByName]);
-  const m = new Map<string, number[] | null>();
-  for (const it of items) { const s = cache.current.get(it.key); if (s !== undefined) m.set(it.key, s); }
-  return m;
+    [sig, mk, barsByName],
+  );
+  const q = useSparkQueue<SparkWithLive>(tasks, enabled, barsByName);
+  return useMemo(() => ({
+    get: (k: string) => q.get(k + mk),
+    subscribe: (k: string, cb: () => void) => q.subscribe(k + mk, cb),
+    retry: (k: string) => q.retry(k + mk),
+    watch: (k: string, el: Element | null) => q.watch(k + mk, el),
+  }), [q, mk]);
 }

@@ -5,7 +5,7 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ResponsiveContainer, ComposedChart, Line, Area, XAxis, YAxis, Tooltip, ReferenceLine, CartesianGrid } from "recharts";
-import { CalendarRange, Loader2, X } from "lucide-react";
+import { CalendarRange, Loader2, Maximize2, X } from "lucide-react";
 import type { PathSet } from "@shared/perfPaths";
 import { Hinted } from "@/components/Hinted";
 import { fmtChange } from "@/lib/metricView";
@@ -18,7 +18,12 @@ const fmtU = (unit: PathUnit) => (v: number | null | undefined, d = 2) => (unit 
 const quant = (s: number[], q: number) => { if (!s.length) return NaN; const p = (s.length - 1) * q, lo = Math.floor(p), hi = Math.ceil(p); return s[lo] + (s[hi] - s[lo]) * (p - lo); };
 const COLORS = ["#60a5fa", "#a78bfa", "#f472b6", "#fb923c", "#facc15", "#4ade80", "#22d3ee", "#e879f9", "#f87171", "#94a3b8"];
 
-export function PathPanel({ ticker, name, title, subtitle, queryKey, load, keys, activeKey, onKey, onClose, tableNote, onOpenPeriod, unit = "%", metric }: {
+export function PathPanel({ ticker, name, title, subtitle, queryKey, load, keys, activeKey, onKey, onClose, tableNote, onOpenPeriod, unit = "%", metric, variant = "inline", onExpand }: {
+  /** "dialog" = inside the PathDialog pop-up: a tall chart, no own close button
+   *  (docs/eventlab-path-sparklines-plan.md S4). */
+  variant?: "inline" | "dialog";
+  /** Inline only: pop this panel out into the large dialog. */
+  onExpand?: () => void;
   /** "Period in Charts" (docs/live-window-course-plan.md C2): open Charts with this period shaded in every year. */
   onOpenPeriod?: (data: PathSet) => void;
   /** Metric runs (docs/metric-expansion-plan.md M2): the path's change unit ("%" = price) and the metric's name. */
@@ -39,6 +44,7 @@ export function PathPanel({ ticker, name, title, subtitle, queryKey, load, keys,
   tableNote?: string;
 }) {
   const [showAll, setShowAll] = useState(false);
+  const dlg = variant === "dialog";
   // Chart chrome per theme: dark keeps the original literals; data lines get guardLine.
   const ct = useChartTheme();
   const dark = ct.theme === "dark";
@@ -66,7 +72,7 @@ export function PathPanel({ ticker, name, title, subtitle, queryKey, load, keys,
   const up = done.filter((i) => i.final > 0).length;
 
   return (
-    <div className="px-3 py-2 bg-background/60 border-y border-border/60 text-xs" data-testid={`perf-path-${ticker}`} onClick={(e) => e.stopPropagation()}>
+    <div className={dlg ? "px-4 py-3 text-xs" : "px-3 py-2 bg-background/60 border-y border-border/60 text-xs"} data-testid={`perf-path-${ticker}`} data-variant={variant} onClick={(e) => e.stopPropagation()}>
       <div className="flex items-center gap-2 mb-1.5 flex-wrap">
         <span className="font-mono font-semibold">{ticker}</span>
         {name && <span className="text-[11px] text-muted-foreground truncate max-w-[220px]">{name}</span>}
@@ -91,7 +97,12 @@ export function PathPanel({ ticker, name, title, subtitle, queryKey, load, keys,
               <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} data-testid="perf-path-show-all" /> Each (last 10)
             </label>
           )}
-          <button className="text-muted-foreground hover:text-foreground" onClick={onClose} aria-label="Close path" data-testid="perf-path-close"><X className="w-3.5 h-3.5" /></button>
+          {onExpand && !dlg && (
+            <button className="flex items-center gap-1 text-[10px] text-muted-foreground hover:text-primary" onClick={onExpand} title="Open this chart large (← / → step through the rows)" data-testid="perf-path-expand">
+              <Maximize2 className="w-3 h-3" /> Expand
+            </button>
+          )}
+          {!dlg && <button className="text-muted-foreground hover:text-foreground" onClick={onClose} aria-label="Close path" data-testid="perf-path-close"><X className="w-3.5 h-3.5" /></button>}
         </span>
       </div>
       {isLoading && <div className="flex items-center gap-2 text-[11px] text-muted-foreground py-6 justify-center"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Building the path…</div>}
@@ -103,7 +114,7 @@ export function PathPanel({ ticker, name, title, subtitle, queryKey, load, keys,
             <div className="text-[10px] text-muted-foreground mb-0.5">
               {single ? `Cumulative ${what} through the period` : <>Cumulative {what} — <span className="text-emerald-400">average</span> (ends on the table's number) · median (dashed) · middle half (band) · best / worst (faint){live ? <> · <span className="text-amber-400">in progress</span></> : null}</>}
             </div>
-            <div className="h-[220px]" data-testid="perf-path-chart">
+            <div className={dlg ? "h-[460px]" : "h-[220px]"} data-testid="perf-path-chart">
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={rows} margin={{ top: 4, right: 8, bottom: 0, left: -8 }}>
                   <CartesianGrid stroke={themed("rgba(255,255,255,0.05)", ct.theme)} vertical={false} />
@@ -144,7 +155,7 @@ export function PathPanel({ ticker, name, title, subtitle, queryKey, load, keys,
               )}
             </div>
             {!single && (
-              <div className="max-h-[170px] overflow-y-auto rounded border border-border/50">
+              <div className={`${dlg ? "max-h-[400px]" : "max-h-[170px]"} overflow-y-auto rounded border border-border/50`}>
                 <table className="w-full text-[10px]" data-testid="perf-path-instances">
                   <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card"><tr className="text-muted-foreground"><th className="text-left px-1.5 py-0.5 font-medium">{data.zeroIndex !== undefined ? "Event" : "Year"}</th><th className="text-right px-1.5 py-0.5 font-medium" data-col="final"><Hinted id="ppath-col-final" span hint={{ does: `${metric ? `Change in ${metric}` : "Return"} at the end of the ${data.zeroIndex !== undefined ? "event window" : "period"} for this ${data.zeroIndex !== undefined ? "event" : "year"}.` }}><span>Final {uh}</span></Hinted></th><th className="text-right px-1.5 py-0.5 font-medium" data-col="low"><Hinted id="ppath-col-low" span hint={{ does: `Lowest running ${what} reached during the instance (vs its start).`, read: "The worst drawdown along the way." }}><span>Lowest {uh}</span></Hinted></th><th className="text-right px-1.5 py-0.5 font-medium" data-col="high"><Hinted id="ppath-col-high" span hint={{ does: `Highest running ${what} reached during the instance (vs its start).` }}><span>Highest {uh}</span></Hinted></th></tr></thead>
                   <tbody>
