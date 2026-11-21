@@ -156,7 +156,7 @@ export default function PatternsPanel({ paneId }: PatternsPanelProps) {
               onValueChange={(v) => change({ sensitivity: v[0] ?? 60 })}
               data-testid="patterns-sensitivity-slider"
             />
-            <div className="flex justify-between text-[9px] text-muted-foreground dark:text-muted-foreground/60">
+            <div className="flex justify-between text-[9px] text-muted-foreground dark:text-muted-foreground/85">
               <span>Strict (few, strong)</span>
               <span>Loose (many, weak)</span>
             </div>
@@ -178,7 +178,7 @@ export default function PatternsPanel({ paneId }: PatternsPanelProps) {
               onValueChange={(v) => change({ maxPatterns: v[0] ?? 12 })}
               data-testid="patterns-maxpatterns-slider"
             />
-            <div className="flex justify-between text-[9px] text-muted-foreground dark:text-muted-foreground/60">
+            <div className="flex justify-between text-[9px] text-muted-foreground dark:text-muted-foreground/85">
               <span>0 = unlimited</span>
               <span>50</span>
             </div>
@@ -200,7 +200,7 @@ export default function PatternsPanel({ paneId }: PatternsPanelProps) {
               onValueChange={(v) => change({ lookbackBars: v[0] ?? 0 })}
               data-testid="patterns-lookback-slider"
             />
-            <div className="flex justify-between text-[9px] text-muted-foreground dark:text-muted-foreground/60">
+            <div className="flex justify-between text-[9px] text-muted-foreground dark:text-muted-foreground/85">
               <span>0 = all history</span>
               <span>last 1000</span>
             </div>
@@ -225,7 +225,7 @@ export default function PatternsPanel({ paneId }: PatternsPanelProps) {
                 </Button>
               ))}
             </div>
-            <div className="text-[9px] text-muted-foreground dark:text-muted-foreground/60">
+            <div className="text-[9px] text-muted-foreground dark:text-muted-foreground/85">
               Weekly patterns overlay on the daily chart (dashed lines)
             </div>
           </div>
@@ -251,7 +251,7 @@ export default function PatternsPanel({ paneId }: PatternsPanelProps) {
                     item.direction > 0
                       ? "text-green-700 dark:text-green-500"
                       : item.direction < 0
-                        ? "text-red-700 dark:text-red-500"
+                        ? "text-red-700 dark:text-red-400"
                         : "text-blue-700 dark:text-blue-500";
                   const arrow =
                     item.direction > 0 ? "↑" : item.direction < 0 ? "↓" : "↔";
@@ -284,7 +284,7 @@ export default function PatternsPanel({ paneId }: PatternsPanelProps) {
               </div>
             )}
             {settings.showMostRelevant && relevant.length === 0 && (
-              <div className="text-[10px] text-muted-foreground dark:text-muted-foreground/60 italic py-0.5">
+              <div className="text-[10px] text-muted-foreground dark:text-muted-foreground/85 italic py-0.5">
                 No active patterns near current price.
               </div>
             )}

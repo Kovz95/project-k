@@ -484,7 +484,7 @@ function StatCard({ label, value, delta, deltaSuffix, asOf, latest }: StatCardPr
     <div className="rounded-md p-3 border border-border bg-card">
       <div className="flex items-baseline justify-between gap-2">
         <div className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</div>
-        {asOf && <div className="text-[10px] text-muted-foreground dark:text-muted-foreground/70" data-testid={`readout-asof-${label.toLowerCase().replace(/\s+/g, "-")}`}>as of {asOf}</div>}
+        {asOf && <div className="text-[10px] text-muted-foreground dark:text-muted-foreground/85" data-testid={`readout-asof-${label.toLowerCase().replace(/\s+/g, "-")}`}>as of {asOf}</div>}
       </div>
       <div className="text-lg font-bold font-mono mt-0.5" data-testid={`readout-${label.toLowerCase().replace(/\s+/g, "-")}`}>
         {value}
@@ -509,7 +509,7 @@ interface StatCellProps { label: string; value: string }
 function StatCell({ label, value }: StatCellProps) {
   return (
     <div className="flex flex-col">
-      <span className="text-[10px] uppercase tracking-wider text-muted-foreground dark:text-muted-foreground/80">{label}</span>
+      <span className="text-[10px] uppercase tracking-wider text-muted-foreground dark:text-muted-foreground/85">{label}</span>
       <span className="text-foreground">{value}</span>
     </div>
   );
@@ -710,7 +710,7 @@ function TrajectoryScatter({ trajectory, intensityCutoff }: TrajectoryScatterPro
           <polygon points={arrowheadPoints(prev.x, prev.y, last.x, last.y, 8)} fill="rgb(var(--ink))" />
         )}
         {points.length > 0 && (
-          <text x={points[0].x + 6} y={points[0].y + 3} fontSize="8" fill="#64748b">{points[0].month.slice(0, 7)}</text>
+          <text x={points[0].x + 6} y={points[0].y + 3} fontSize="8" className="fill-slate-500 dark:fill-slate-400">{points[0].month.slice(0, 7)}</text>
         )}
         {last && (
           <text x={last.x + 8} y={last.y + 3} fontSize="9" fill={guardText(lastMeta?.color) ?? "rgb(var(--ink))"} fontWeight="700" data-testid="quadrant-current-label">{trajectory[trajectory.length - 1].month.slice(0, 7)}</text>
@@ -1433,7 +1433,7 @@ export default function MacroRegime() {
                       <TooltipProvider>
                         <Tooltip delayDuration={150}>
                           <TooltipTrigger asChild>
-                            <button type="button" className="inline-flex items-center text-muted-foreground dark:text-muted-foreground/70 hover:text-foreground" aria-label="Regime cadence info">
+                            <button type="button" className="inline-flex items-center text-muted-foreground dark:text-muted-foreground/85 hover:text-foreground" aria-label="Regime cadence info">
                               <Info className="w-3 h-3" />
                             </button>
                           </TooltipTrigger>

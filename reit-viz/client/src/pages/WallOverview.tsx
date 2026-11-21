@@ -356,12 +356,12 @@ function Thumb({ tk, name, series, loading, bars, page, metricBadge, tileMetric,
             <path d={spark.path} fill="none" stroke={stroke} strokeWidth={1.2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
           </svg>
         ) : (
-          <div className="absolute inset-0 flex items-center justify-center text-[10px] text-muted-foreground dark:text-muted-foreground/60" title={priceOnlyNote ?? undefined}>{loading ? "…" : priceOnlyNote ? "price only" : "no data"}</div>
+          <div className="absolute inset-0 flex items-center justify-center text-[10px] text-muted-foreground dark:text-muted-foreground/85" title={priceOnlyNote ?? undefined}>{loading ? "…" : priceOnlyNote ? "price only" : "no data"}</div>
         )}
         {spark && (
           <>
-            <span className="absolute left-1 top-0 text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/60 leading-none">{fmt(spark.max)}</span>
-            <span className="absolute left-1 bottom-0 text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/60 leading-none">{fmt(spark.min)}</span>
+            <span className="absolute left-1 top-0 text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/85 leading-none">{fmt(spark.max)}</span>
+            <span className="absolute left-1 bottom-0 text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/85 leading-none">{fmt(spark.min)}</span>
           </>
         )}
       </div>

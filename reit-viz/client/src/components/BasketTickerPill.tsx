@@ -70,7 +70,7 @@ function BasketTickerPill({
               ({activeBasket.tickers.length})
             </span>
           )}
-          <ChevronsUpDown className="w-3 h-3 text-muted-foreground dark:text-muted-foreground/50 flex-shrink-0" />
+          <ChevronsUpDown className="w-3 h-3 text-muted-foreground dark:text-muted-foreground/85 flex-shrink-0" />
         </Button>
       </PopoverTrigger></Hinted>
       <PopoverContent className="w-[360px] p-0" align="start">
@@ -96,7 +96,7 @@ function BasketTickerPill({
                   <X className="w-3 h-3 mr-1.5 flex-shrink-0" />
                   Exit basket mode
                   {(lastNonBasketRef.current || fallbackTicker) && (
-                    <span className="ml-auto text-[10px] font-mono text-muted-foreground dark:text-muted-foreground/70">
+                    <span className="ml-auto text-[10px] font-mono text-muted-foreground dark:text-muted-foreground/85">
                       → {lastNonBasketRef.current ?? fallbackTicker}
                     </span>
                   )}
@@ -124,7 +124,7 @@ function BasketTickerPill({
                   >
                     {basket.name}
                   </span>
-                  <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/70 ml-auto flex-shrink-0">
+                  <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/85 ml-auto flex-shrink-0">
                     {basket.tickers.length} • {basket.weighting ?? "market_cap"}
                   </span>
                 </CommandItem>

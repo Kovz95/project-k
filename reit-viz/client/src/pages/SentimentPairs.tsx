@@ -92,7 +92,7 @@ function GapValue({ value, posIsBad, digits = 2, className = "" }: {
   className?: string;
 }) {
   if (value == null || !Number.isFinite(value))
-    return <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>;
+    return <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>;
   const hot = value > 0.05 ? (posIsBad ? "text-red-400" : "text-emerald-400")
     : value < -0.05 ? (posIsBad ? "text-emerald-400" : "text-red-400")
     : "text-foreground";
@@ -131,7 +131,7 @@ function GapSection({ kind, title, hint, stats, missing, posIsBad, digits, legA,
         </div>
       </Hinted>
       {stats == null ? (
-        <div className="text-xs text-muted-foreground dark:text-muted-foreground/60">
+        <div className="text-xs text-muted-foreground dark:text-muted-foreground/85">
           — {missing.length > 0
             ? `no current data for ${missing.join(", ")} (workbook tickers only)`
             : "no overlapping history"}
@@ -173,9 +173,9 @@ function GapSection({ kind, title, hint, stats, missing, posIsBad, digits, legA,
               </Hinted>
             )}
           </div>
-          <div className="mt-1 text-[10px] text-muted-foreground dark:text-muted-foreground/70 font-mono tabular-nums">
+          <div className="mt-1 text-[10px] text-muted-foreground dark:text-muted-foreground/85 font-mono tabular-nums">
             {legA} {stats.curA != null ? `${stats.curA.toFixed(digits)}${unit}` : "—"}
-            <span className="mx-1 text-muted-foreground dark:text-muted-foreground/40">·</span>
+            <span className="mx-1 text-muted-foreground dark:text-muted-foreground/85">·</span>
             {legB} {stats.curB != null ? `${stats.curB.toFixed(digits)}${unit}` : "—"}
           </div>
         </>
@@ -228,7 +228,7 @@ function PairCard({ pair, onRemove, onOpenDetail }: { pair: Pair; onRemove: () =
           <span className="text-[10px] text-muted-foreground ml-1 truncate">{readThrough}</span>
         )}
         <button
-          className="ml-auto p-0.5 rounded text-muted-foreground dark:text-muted-foreground/60 hover:text-foreground hover:bg-accent"
+          className="ml-auto p-0.5 rounded text-muted-foreground dark:text-muted-foreground/85 hover:text-foreground hover:bg-accent"
           onClick={onRemove}
           title="Remove pair"
           data-testid={`sentpair-card-remove-${a}-${b}`}
@@ -370,7 +370,7 @@ export default function SentimentPairs() {
             onChange={(e) => { setInput(e.target.value); setInputError(null); }}
             onKeyDown={(e) => { if (e.key === "Enter") addPair(); }}
             placeholder="Pair A/B (e.g. PLD/REXR)"
-            className="h-6 w-44 px-2 text-[11px] font-mono bg-muted border border-border rounded outline-none focus:border-primary/50 placeholder:text-muted-foreground dark:placeholder:text-muted-foreground/60 placeholder:font-sans"
+            className="h-6 w-44 px-2 text-[11px] font-mono bg-muted border border-border rounded outline-none focus:border-primary/50 placeholder:text-muted-foreground dark:placeholder:text-muted-foreground/90 placeholder:font-sans"
             data-testid="sentpair-input"
           />
           <button

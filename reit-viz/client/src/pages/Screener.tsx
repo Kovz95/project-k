@@ -1526,7 +1526,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
   // ── Sort icon ──
   function SortIcon({ colKey }: { colKey: SortKey }) {
     if (sort.key !== colKey)
-      return <ArrowUpDown size={10} className="ml-0.5 text-muted-foreground dark:text-muted-foreground/50 inline" />;
+      return <ArrowUpDown size={10} className="ml-0.5 text-muted-foreground dark:text-muted-foreground/85 inline" />;
     return sort.dir === "asc"
       ? <ArrowUp size={10} className="ml-0.5 text-primary inline" />
       : <ArrowDown size={10} className="ml-0.5 text-primary inline" />;
@@ -1555,7 +1555,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
   // ── Pairs sort icon ──
   function PairsSortIcon({ colKey }: { colKey: string }) {
     if (pairsSort.key !== colKey)
-      return <ArrowUpDown size={10} className="ml-0.5 text-muted-foreground dark:text-muted-foreground/50 inline" />;
+      return <ArrowUpDown size={10} className="ml-0.5 text-muted-foreground dark:text-muted-foreground/85 inline" />;
     return pairsSort.dir === "asc"
       ? <ArrowUp size={10} className="ml-0.5 text-primary inline" />
       : <ArrowDown size={10} className="ml-0.5 text-primary inline" />;
@@ -2072,7 +2072,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
             {!hasRun && !isScanning && (
               <div className="flex flex-col items-center justify-center h-full gap-3 text-muted-foreground">
                 <div className="w-10 h-10 rounded-full bg-muted/30 flex items-center justify-center">
-                  <Search size={18} className="text-muted-foreground dark:text-muted-foreground/60" />
+                  <Search size={18} className="text-muted-foreground dark:text-muted-foreground/85" />
                 </div>
                 <div className="text-center">
                   <p className="text-sm font-medium text-foreground/70">Define conditions and run the screen</p>
@@ -2135,7 +2135,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
 
                 {results.length === 0 ? (
                   <div className="flex flex-col items-center justify-center flex-1 gap-2 text-muted-foreground">
-                    <AlertCircle size={18} className="text-muted-foreground dark:text-muted-foreground/50" />
+                    <AlertCircle size={18} className="text-muted-foreground dark:text-muted-foreground/85" />
                     <p className="text-xs">No tickers matched all conditions. Try relaxing your criteria.</p>
                   </div>
                 ) : (
@@ -2683,7 +2683,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
             {!pairsHasRun && !isScanning && (
               <div className="flex flex-col items-center justify-center h-full gap-3 text-muted-foreground">
                 <div className="w-10 h-10 rounded-full bg-muted/30 flex items-center justify-center">
-                  <ArrowRightLeft size={18} className="text-muted-foreground dark:text-muted-foreground/60" />
+                  <ArrowRightLeft size={18} className="text-muted-foreground dark:text-muted-foreground/85" />
                 </div>
                 <div className="text-center">
                   <p className="text-sm font-medium text-foreground/70">Pairs screening</p>
@@ -2745,7 +2745,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
 
                 {pairsBaseRows.length === 0 ? (
                   <div className="flex flex-col items-center justify-center flex-1 gap-2 text-muted-foreground">
-                    <AlertCircle size={18} className="text-muted-foreground dark:text-muted-foreground/50" />
+                    <AlertCircle size={18} className="text-muted-foreground dark:text-muted-foreground/85" />
                     <p className="text-xs">No pairs matched the current filters. Try relaxing correlation or half-life thresholds.</p>
                   </div>
                 ) : (

@@ -835,7 +835,7 @@ export default function PairOptimizer() {
             {showLoading ? (
               <Hinted id="pairopt-cancel"><button
                 data-testid="pairopt-cancel"
-                className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-700 dark:hover:bg-red-500"
+                className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-700"
                 onClick={() => { cancelRef.current = true; }}
               >
                 Cancel ({progress.current}/{progress.total})

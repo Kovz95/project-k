@@ -1185,7 +1185,7 @@ export default function ChartsPdSubplots({
               <span className="text-[9px] ml-1 opacity-60">(prem% ÷ Δg·pp)</span>
             </span>
             {ratioSeries.length === 0 && !computing && (
-              <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/50">no data</span>
+              <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/85">no data</span>
             )}
           </div>
           <button
@@ -1209,14 +1209,14 @@ export default function ChartsPdSubplots({
             <span className="text-[10px] font-mono text-muted-foreground">Prem↔Growth Corr</span>
             <span className="flex items-center gap-1">
               <span className="inline-block w-2 h-2 rounded-sm" style={{ background: "rgba(20,184,166,0.95)" }} />
-              <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/70">prem↔Δg</span>
+              <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/85">prem↔Δg</span>
             </span>
             <span className="flex items-center gap-1">
               <span className="inline-block w-2 h-2 rounded-sm" style={{ background: "rgba(217,70,239,0.95)" }} />
-              <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/70">ratio↔A/B</span>
+              <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/85">ratio↔A/B</span>
             </span>
             {rollCorrSeries.length === 0 && !computing && (
-              <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/50">no data</span>
+              <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/85">no data</span>
             )}
           </div>
           <button

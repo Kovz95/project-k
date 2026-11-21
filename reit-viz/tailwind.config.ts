@@ -130,6 +130,13 @@ export default {
           offline: "rgb(156 163 175)",
         },
       },
+      // `text-primary` / `text-destructive` read text-only tokens: on dark they're
+      // lighter than the FILL (which must stay as is for text on solid buttons).
+      // Deep-merged with colors, so text-*-foreground is unchanged.
+      textColor: {
+        primary: { DEFAULT: "hsl(var(--primary-text) / <alpha-value>)" },
+        destructive: { DEFAULT: "hsl(var(--destructive-text) / <alpha-value>)" },
+      },
       fontFamily: {
         sans: ["var(--font-sans)"],
         serif: ["var(--font-serif)"],

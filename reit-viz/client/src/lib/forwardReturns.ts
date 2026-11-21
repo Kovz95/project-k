@@ -410,7 +410,7 @@ export function scoreTextColor(score: number): string {
 }
 
 export function hitRateColor(rate: number): string {
-  if (rate === 0) return "text-muted-foreground dark:text-muted-foreground/40";
+  if (rate === 0) return "text-muted-foreground dark:text-muted-foreground/85";
   if (rate >= 0.75) return "text-emerald-400 font-bold";
   if (rate >= 0.6) return "text-green-400";
   if (rate >= 0.5) return "text-yellow-300";

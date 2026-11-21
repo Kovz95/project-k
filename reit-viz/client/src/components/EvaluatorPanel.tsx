@@ -1814,7 +1814,7 @@ function SignalDetailTable({ signals, filterKey }: SignalDetailTableProps) {
                         return (
                           <td
                             key={h.label}
-                            className="text-right px-2 py-1 text-muted-foreground dark:text-muted-foreground/40"
+                            className="text-right px-2 py-1 text-muted-foreground dark:text-muted-foreground/85"
                           >
                             —
                           </td>

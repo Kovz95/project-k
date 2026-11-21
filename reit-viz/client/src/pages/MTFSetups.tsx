@@ -924,9 +924,9 @@ export default function MTFSetups() {
                       {cells.map((cell, i) => (
                         <td key={i} className="text-center px-3 py-0.5">
                           {cell === null ? (
-                            <span className="text-muted-foreground dark:text-muted-foreground/40">·</span>
+                            <span className="text-muted-foreground dark:text-muted-foreground/85">·</span>
                           ) : cell.on === null ? (
-                            <span className="text-muted-foreground dark:text-muted-foreground/60">—</span>
+                            <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>
                           ) : (
                             <span className={`inline-flex items-center gap-1 px-1 rounded ${cell.on ? "bg-primary/15 text-primary" : "text-muted-foreground"}`}>
                               {cell.on ? "ON" : "off"}

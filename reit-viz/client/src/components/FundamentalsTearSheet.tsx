@@ -65,7 +65,7 @@ function lastValueOf(raw: RawTickerData, metric: string): number | null {
 
 function Spark({ vals, pct }: { vals: (number | null)[]; pct: boolean }) {
   const pts = vals.map((v, i) => [i, v] as const).filter((p) => p[1] != null) as (readonly [number, number])[];
-  if (pts.length < 2) return <span className="text-muted-foreground dark:text-muted-foreground/50">·</span>;
+  if (pts.length < 2) return <span className="text-muted-foreground dark:text-muted-foreground/85">·</span>;
   const w = 72, h = 16, n = vals.length;
   const lo = Math.min(...pts.map((p) => p[1])), hi = Math.max(...pts.map((p) => p[1]));
   const span = hi - lo || Math.abs(hi) || 1;
@@ -166,7 +166,7 @@ export default function FundamentalsTearSheet({ ticker, onPlot }: { ticker: stri
   const latestQ = q.length ? q[q.length - 1] : null, latestFY = fy.length ? fy[fy.length - 1] : null;
   const fmt = (x: number | null, name: string, cad: Cadence) => (x == null ? "—" : formatMetricValue(x, `${table.ticker} · ${name} (${cad})`));
   const fmtDelta = (d: number | null, pct: boolean) => {
-    if (d == null || !Number.isFinite(d)) return <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>;
+    if (d == null || !Number.isFinite(d)) return <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>;
     const cls = d > 0 ? "text-emerald-400" : d < 0 ? "text-red-400" : "text-muted-foreground";
     const s = Math.abs(d) >= 100 ? d.toFixed(0) : d.toFixed(1);
     return <span className={cls}>{d > 0 ? "+" : ""}{s}{pct ? " pts" : "%"}</span>;

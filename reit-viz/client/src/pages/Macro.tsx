@@ -368,7 +368,7 @@ function MacroPane({
             />
           ))}
           <button
-            className="text-[9px] text-muted-foreground dark:text-muted-foreground/60 hover:text-muted-foreground ml-0.5"
+            className="text-[9px] text-muted-foreground dark:text-muted-foreground/85 hover:text-muted-foreground ml-0.5"
             onClick={(e) => { e.stopPropagation(); setShowLegend(!showLegend); }}
             title="Toggle legend"
           >
@@ -385,7 +385,7 @@ function MacroPane({
                 className={`text-[9px] font-mono font-bold px-1 py-0.5 rounded transition-colors ${
                   pane.dataTransform === transform
                     ? "bg-primary text-primary-foreground"
-                    : "bg-background/80 text-muted-foreground dark:text-muted-foreground/60 hover:text-muted-foreground"
+                    : "bg-background/80 text-muted-foreground dark:text-muted-foreground/80 hover:text-muted-foreground"
                 }`}
                 onClick={(e) => { e.stopPropagation(); onUpdatePane(pane.id, { dataTransform: transform }); }}
                 title={transform === "raw" ? "Raw data" : transform === "zscore" ? "Z-Score" : "Percentile"}
@@ -418,7 +418,7 @@ function MacroPane({
           className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded transition-colors ${
             logScale
               ? "bg-primary text-primary-foreground"
-              : "text-muted-foreground dark:text-muted-foreground/60 hover:text-muted-foreground bg-transparent"
+              : "text-muted-foreground dark:text-muted-foreground/85 hover:text-muted-foreground bg-transparent"
           }`}
           onClick={(e) => { e.stopPropagation(); setLogScale(!logScale); }}
           title="Toggle logarithmic scale"
@@ -455,7 +455,7 @@ function MacroPane({
                 }}
                 title="Click to change color"
               />
-              <span className={`text-[10px] font-mono truncate flex-1 ${s.visible ? "text-foreground" : "text-muted-foreground dark:text-muted-foreground/40 line-through"}`}>
+              <span className={`text-[10px] font-mono truncate flex-1 ${s.visible ? "text-foreground" : "text-muted-foreground dark:text-muted-foreground/85 line-through"}`}>
                 {s.label}
               </span>
               <select
@@ -479,14 +479,14 @@ function MacroPane({
                 ))}
               </select>
               <button
-                className="text-muted-foreground dark:text-muted-foreground/60 hover:text-foreground"
+                className="text-muted-foreground dark:text-muted-foreground/85 hover:text-foreground"
                 onClick={() => onToggleSeriesVisibility(pane.id, s.id)}
                 title={s.visible ? "Hide" : "Show"}
               >
                 {s.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
               </button>
               <button
-                className="text-muted-foreground dark:text-muted-foreground/40 hover:text-red-400"
+                className="text-muted-foreground dark:text-muted-foreground/85 hover:text-red-400"
                 onClick={() => onRemoveSeriesFromPane(pane.id, s.id)}
                 title="Remove from pane"
               >
@@ -924,7 +924,7 @@ export default function Macro() {
             if (groupPresets.length === 0) return null;
             return (
               <div key={group} className="mb-1.5">
-                <p className="text-[9px] font-semibold text-muted-foreground dark:text-muted-foreground/60 uppercase tracking-wider mb-0.5">{group}</p>
+                <p className="text-[9px] font-semibold text-muted-foreground dark:text-muted-foreground/85 uppercase tracking-wider mb-0.5">{group}</p>
                 <div className="flex flex-wrap gap-1">
                   {groupPresets.map(p => (
                     <Button key={p.label} variant="ghost" size="sm"
@@ -959,7 +959,7 @@ export default function Macro() {
                 <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
                   {cat}
                 </span>
-                <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/60 ml-auto">
+                <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/85 ml-auto">
                   {categorized[cat].filter(s => selectedIds.includes(s.id)).length}/{categorized[cat].length}
                 </span>
               </button>
@@ -984,7 +984,7 @@ export default function Macro() {
                     <span className="text-[11px] text-foreground truncate flex-1">
                       {s.label}
                     </span>
-                    <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/60 font-mono">{s.freq}</span>
+                    <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/85 font-mono">{s.freq}</span>
                   </label>
                 );
               })}
@@ -1032,7 +1032,7 @@ export default function Macro() {
               <> · Last refresh: {new Date(refreshMutation.data.timestamp).toLocaleString()}</>
             )}
           </span>
-          <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/60">· Source: FRED (St. Louis Fed)</span>
+          <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/85">· Source: FRED (St. Louis Fed)</span>
           <div className="flex-1" />
           <GridLayoutPicker
             value={macroGridLayout}

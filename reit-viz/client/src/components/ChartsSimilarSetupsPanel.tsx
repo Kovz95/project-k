@@ -225,7 +225,7 @@ function StatCard({ label, stats }: StatCardProps) {
         <span className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">
           {label}
         </span>
-        <span className="text-base font-mono text-muted-foreground dark:text-muted-foreground/50">—</span>
+        <span className="text-base font-mono text-muted-foreground dark:text-muted-foreground/85">—</span>
       </div>
     );
   }
@@ -249,7 +249,7 @@ function StatCard({ label, stats }: StatCardProps) {
         </span>
         <span className="text-[10px] font-mono text-muted-foreground">median</span>
       </div>
-      <div className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/80 flex flex-wrap gap-x-3">
+      <div className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/85 flex flex-wrap gap-x-3">
         <span>mean {fmt(stats.mean)}</span>
         <span>n={stats.n}</span>
       </div>
@@ -261,7 +261,7 @@ function StatCard({ label, stats }: StatCardProps) {
               className={
                 stats.hitRateLong - stats.baseLong >= 0
                   ? "text-green-400 dark:text-green-400/70"
-                  : "text-red-400 dark:text-red-400/70"
+                  : "text-red-400 dark:text-red-400/85"
               }
               title={`base rate ${stats.baseLong.toFixed(0)}% over ${stats.baseN} windows`}
             >
@@ -277,7 +277,7 @@ function StatCard({ label, stats }: StatCardProps) {
             <span
               className={
                 stats.hitRateShort - stats.baseShort >= 0
-                  ? "text-red-400 dark:text-red-400/70"
+                  ? "text-red-400 dark:text-red-400/85"
                   : "text-green-400 dark:text-green-400/70"
               }
               title={`base rate ${stats.baseShort.toFixed(0)}% over ${stats.baseN} windows`}
@@ -289,7 +289,7 @@ function StatCard({ label, stats }: StatCardProps) {
           )}
         </span>
       </div>
-      <div className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/60 flex flex-wrap gap-x-3">
+      <div className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/85 flex flex-wrap gap-x-3">
         <span>p25 {fmt(stats.p25)}</span>
         <span>p75 {fmt(stats.p75)}</span>
       </div>
@@ -629,7 +629,7 @@ export function ChartsSimilarSetupsPanel({
               );
             })}
             {result && (
-              <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/70 ml-2">
+              <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/85 ml-2">
                 today z:{" "}
                 {result.enabledList
                   .map(
@@ -660,7 +660,7 @@ export function ChartsSimilarSetupsPanel({
                 <ColumnFilterBar cf={cf} shown={filteredMatches.length} total={baseMatches.length} className="py-1" />
                 <table className="w-full text-[10px] font-mono">
                   <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
-                    <tr className="text-muted-foreground dark:text-muted-foreground/70">
+                    <tr className="text-muted-foreground dark:text-muted-foreground/85">
                       <th className="text-left font-normal pr-3 py-1"><SortHeader label={CSS_COLS.date.label} hint={CSS_COLS.date.hint} hintId="col-css-date" columnKey="date" sort={sort} filter={fb("date")} /></th>
                       {result.enabledList.map((key) => (
                         <th className="text-right font-normal pr-3 py-1" key={key}>
@@ -702,7 +702,7 @@ export function ChartsSimilarSetupsPanel({
                               ? match.fwd1M >= 0
                                 ? "text-green-400"
                                 : "text-red-400"
-                              : "text-muted-foreground dark:text-muted-foreground/50"
+                              : "text-muted-foreground dark:text-muted-foreground/85"
                           }`}
                         >
                           {fmtPct(match.fwd1M)}
@@ -713,7 +713,7 @@ export function ChartsSimilarSetupsPanel({
                               ? match.fwd3M >= 0
                                 ? "text-green-400"
                                 : "text-red-400"
-                              : "text-muted-foreground dark:text-muted-foreground/50"
+                              : "text-muted-foreground dark:text-muted-foreground/85"
                           }`}
                         >
                           {fmtPct(match.fwd3M)}
@@ -724,7 +724,7 @@ export function ChartsSimilarSetupsPanel({
                               ? match.fwd6M >= 0
                                 ? "text-green-400"
                                 : "text-red-400"
-                              : "text-muted-foreground dark:text-muted-foreground/50"
+                              : "text-muted-foreground dark:text-muted-foreground/85"
                           }`}
                         >
                           {fmtPct(match.fwd6M)}
@@ -735,7 +735,7 @@ export function ChartsSimilarSetupsPanel({
                               ? match.fwd1Y >= 0
                                 ? "text-green-400"
                                 : "text-red-400"
-                              : "text-muted-foreground dark:text-muted-foreground/50"
+                              : "text-muted-foreground dark:text-muted-foreground/85"
                           }`}
                         >
                           {fmtPct(match.fwd1Y)}

@@ -101,7 +101,7 @@ const fmtPct = (v: number | null | undefined, dp = 1) => (v == null || !Number.i
 
 function Mark({ p, title }: { p: boolean | null | undefined; title: string }) {
   return (
-    <span title={title} className={`inline-block w-4 text-center font-semibold ${p === true ? "text-emerald-400" : p === false ? "text-red-400" : "text-muted-foreground dark:text-muted-foreground/50"}`}>
+    <span title={title} className={`inline-block w-4 text-center font-semibold ${p === true ? "text-emerald-400" : p === false ? "text-red-400" : "text-muted-foreground dark:text-muted-foreground/85"}`}>
       {p === true ? "✓" : p === false ? "✗" : "–"}
     </span>
   );

@@ -486,7 +486,7 @@ export function BullBearScreenerTab({ scope }: { scope: ScreenerScope }) {
                   <td className="px-2 py-1 text-right text-foreground/70">{fusd(r.bullPrice)}</td>
                   <td className={`px-2 py-1 text-right ${r.disagree ? "text-amber-400" : "text-foreground dark:text-foreground/60"}`}>{fin(r.spread) && r.nOk > 0 ? `${fx(r.spread, 0)}%` : "—"}</td>
                   <td className="px-2 py-1 text-right text-foreground dark:text-foreground/60">{r.nOk}</td>
-                  {showAnchors && ANCHOR_KEYS.map((k) => <td key={k} className={`px-2 py-1 text-right whitespace-nowrap ${r.a[k].ok ? "" : "text-muted-foreground dark:text-muted-foreground/60"}`}>{fin(r.a[k].bear) ? `${fx(r.a[k].bear)}–${fx(r.a[k].bull)}` : "—"}{r.a[k].ok ? "" : " ✗"}</td>)}
+                  {showAnchors && ANCHOR_KEYS.map((k) => <td key={k} className={`px-2 py-1 text-right whitespace-nowrap ${r.a[k].ok ? "" : "text-muted-foreground dark:text-muted-foreground/85"}`}>{fin(r.a[k].bear) ? `${fx(r.a[k].bear)}–${fx(r.a[k].bull)}` : "—"}{r.a[k].ok ? "" : " ✗"}</td>)}
                   <td className="px-2 py-1 text-right text-sky-300">{fx(r.yours)}</td>
                   <td className="px-2 py-1 text-right text-sky-300">{fpct(r.yoursMove, 0)}</td>
                   <td className="px-2 py-1 text-right">

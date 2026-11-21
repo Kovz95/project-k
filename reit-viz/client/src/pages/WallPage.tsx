@@ -872,7 +872,7 @@ export default function WallPage() {
           </span>
         )}
         <span className="flex-1" />
-        {isKiosk && <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/70">kiosk</span>}
+        {isKiosk && <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/85">kiosk</span>}
         {expandedPane !== null && (
           <span className="inline-flex items-center text-primary">
             <button className="px-0.5 hover:text-foreground" onClick={() => stepExpanded(-1)} title="Previous tile (←)" data-testid="wall-expand-prev"><ChevronLeft className="w-3 h-3" /></button>
@@ -1100,7 +1100,7 @@ export default function WallPage() {
                   </button>
                 )}
                 <button
-                  className="px-1 text-muted-foreground dark:text-muted-foreground/60 hover:text-primary"
+                  className="px-1 text-muted-foreground dark:text-muted-foreground/85 hover:text-primary"
                   onClick={(e) => { e.stopPropagation(); openTile(tk); }}
                   onMouseDown={(e) => e.stopPropagation()}
                   title={pairOpt ? `Open ${tk} (the A/B ratio) on the Charts tab` : `Open ${tk} on the Charts tab with this tile's metrics, indicators and view`}
@@ -1109,7 +1109,7 @@ export default function WallPage() {
                   <LineChart className="w-3 h-3" />
                 </button>
                 <button
-                  className={`px-1 hover:text-foreground ${isExpanded ? "text-primary" : "text-muted-foreground dark:text-muted-foreground/60"}`}
+                  className={`px-1 hover:text-foreground ${isExpanded ? "text-primary" : "text-muted-foreground dark:text-muted-foreground/85"}`}
                   onClick={(e) => { e.stopPropagation(); setExpandedPane(isExpanded ? null : paneId); }}
                   onMouseDown={(e) => e.stopPropagation()}
                   title={isExpanded ? "Back to the grid (Esc or double-click)" : "Enlarge to fill the page (or double-click the chart) · ← / → step through tiles"}
@@ -1118,7 +1118,7 @@ export default function WallPage() {
                   {isExpanded ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
                 </button>
                 <button
-                  className="px-1 text-muted-foreground dark:text-muted-foreground/60 hover:text-foreground"
+                  className="px-1 text-muted-foreground dark:text-muted-foreground/85 hover:text-foreground"
                   onClick={(e) => { e.stopPropagation(); const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); setTileMenu({ paneId, ticker: tk, x: r.left, y: r.bottom }); }}
                   onMouseDown={(e) => e.stopPropagation()}
                   title="Tile menu"

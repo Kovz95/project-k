@@ -456,7 +456,7 @@ function LoadingsHeatmap({
                   col={`pc-${c + 1}`}
                   hintId={`pca-col-pc-${c + 1}`}
                   align="center"
-                  label={<>Factor {c + 1}<span className="block text-[8px] text-muted-foreground dark:text-muted-foreground/60">explains {(varianceExplained[c] * 100).toFixed(1)}%</span></>}
+                  label={<>Factor {c + 1}<span className="block text-[8px] text-muted-foreground dark:text-muted-foreground/85">explains {(varianceExplained[c] * 100).toFixed(1)}%</span></>}
                   hint={{
                     does: `Principal component ${c + 1}: a blend of the inputs that explains ${(varianceExplained[c] * 100).toFixed(1)}% of their variance. Factors are ordered by how much they explain.`,
                     read: tickerRows
@@ -629,7 +629,7 @@ function ResidualTable({
                 {Number.isFinite(r.halfLife) ? r.halfLife.toFixed(0) : "∞"}
               </td>
               {Array.from({ length: numFactors }, (_, c) => (
-                <td key={c} className="p-1 text-right text-muted-foreground dark:text-muted-foreground/70">
+                <td key={c} className="p-1 text-right text-muted-foreground dark:text-muted-foreground/85">
                   {(r.betas[c] ?? 0).toFixed(2)}
                 </td>
               ))}
@@ -710,7 +710,7 @@ function HelpOverlay({ onClose }: { onClose: () => void }) {
             </ul>
           </div>
 
-          <p className="text-[10px] text-muted-foreground dark:text-muted-foreground/70">
+          <p className="text-[10px] text-muted-foreground dark:text-muted-foreground/85">
             Note: PCs are statistical patterns, not causes; their sign/order can shift as the universe changes (signs are
             stabilized so PC1 stays positive). Return modes use daily or weekly log-returns (the Returns control); half-lives are then in days or weeks.
           </p>

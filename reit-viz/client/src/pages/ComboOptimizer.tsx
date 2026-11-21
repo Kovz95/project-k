@@ -1461,7 +1461,7 @@ export default function ComboOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider"> </label>
                 {running ? (
                   <Hinted id="combo-cancel"><button data-testid="combo-cancel"
-                    className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-700 dark:hover:bg-red-500"
+                    className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-700"
                     onClick={() => { cancelRef.current = true; }}
                   >Cancel ({progress.current}/{progress.total})</button></Hinted>
                 ) : (
@@ -1574,7 +1574,7 @@ export default function ComboOptimizer() {
                               <td className="px-2 py-1 font-bold text-foreground sticky left-0 bg-card z-10 border-r border-border">
                                 {isFirst ? (
                                   <span className="flex items-center gap-1 whitespace-nowrap">
-                                    <span className="text-muted-foreground dark:text-muted-foreground/60">{expanded ? "▼" : "▶"}</span>
+                                    <span className="text-muted-foreground dark:text-muted-foreground/85">{expanded ? "▼" : "▶"}</span>
                                     {tickerResult.ticker}
                                     <OpenInChartsButton ticker={/BASKET:/i.test(tickerResult.ticker) ? null : tickerResult.ticker} source="Combo Optimizer" testId={`combo-open-charts-${tickerResult.ticker}`} className="ml-1.5" />
                                   </span>
@@ -1583,7 +1583,7 @@ export default function ComboOptimizer() {
                               <td className="text-left px-2 py-1 text-foreground">{combo.triggerLabel}</td>
                               <td className="text-left px-2 py-1 text-muted-foreground">
                                 {combo.filterLabels.length === 0
-                                  ? <span className="italic text-muted-foreground dark:text-muted-foreground/60">(trigger alone)</span>
+                                  ? <span className="italic text-muted-foreground dark:text-muted-foreground/85">(trigger alone)</span>
                                   : combo.filterLabels.join(" & ")}
                               </td>
                               <td className="text-center px-2 py-1">
@@ -1652,7 +1652,7 @@ export default function ComboOptimizer() {
                   </table>
                 </div>
 
-                <div className="text-[10px] font-mono text-muted-foreground dark:text-muted-foreground/70 italic">
+                <div className="text-[10px] font-mono text-muted-foreground dark:text-muted-foreground/85 italic">
                   Click a row to expand all top {topN} combos for that ticker. Lift = combo hit rate − trigger-alone hit rate.
                 </div>
               </>
@@ -1719,7 +1719,7 @@ export default function ComboOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Side</label>
                 <div className="flex gap-px">
                   <Hinted id="combo-eval-side-long"><button data-testid="combo-eval-side-long"
-                    className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalDirection === "long" ? "bg-emerald-700 dark:bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
+                    className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalDirection === "long" ? "bg-emerald-700 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                     onClick={() => setEvalDirection("long")}
                   >Long</button></Hinted>
                   <Hinted id="combo-eval-side-short"><button data-testid="combo-eval-side-short"

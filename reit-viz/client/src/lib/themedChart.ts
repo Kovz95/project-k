@@ -46,6 +46,8 @@ export function chromeColor(authored: string, role: Role, t: ResolvedTheme): str
   const light = chartTheme("light");
   const isLightInk = c.r === 15 && c.g === 23 && c.b === 42 && c.a < 1;
   if (role === "text" && authored === light.text) return th.text;
+  // Axis / label text authored too dim for the dark page: lift it to 4.5:1.
+  if (role === "text") return ensureContrast(authored, th.bg, 4.5);
   if ((role === "grid" || role === "border") && isLightInk) return th.ink(+(c.a / 1.4).toFixed(3));
   if (role === "crosshair" && authored === light.crosshair) return th.crosshair;
   if (role === "crosshairLabel" && authored === light.crosshairLabelBg) return th.crosshairLabelBg;

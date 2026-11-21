@@ -226,7 +226,7 @@ export function PerfGroupCalls({ title, scores, busy, busyText, scope, fmtScore,
                   {res.levels.map((l) => (
                     <Hinted key={l.level} id="pgc-level"><button disabled={!l.contrast} onClick={() => setLevel(l.level)} data-testid={`pgc-level-${l.level}`}
                       title={l.contrast ? `${l.groups} groups` : "Every scored name is in one group at this level — no contrast"}
-                      className={`px-1.5 py-0.5 ${lv === l.level ? "bg-primary text-primary-foreground" : l.contrast ? "hover:bg-muted" : "text-muted-foreground dark:text-muted-foreground/40"}`}>{tax.label(l.level)}</button></Hinted>
+                      className={`px-1.5 py-0.5 ${lv === l.level ? "bg-primary text-primary-foreground" : l.contrast ? "hover:bg-muted" : "text-muted-foreground dark:text-muted-foreground/85"}`}>{tax.label(l.level)}</button></Hinted>
                   ))}
                 </div>
                 <span className="text-muted-foreground">calls need ≥ 3 scored names, ≥ 60% on their side, q ≤ 0.10 (FDR), and must not rest on one name or one other group</span>

@@ -2295,9 +2295,9 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                           <td className="text-right pr-2 font-mono">{fmtS(r.margin)}</td>
                           <td className={`text-right pr-2 font-mono ${r.agree == null ? "text-muted-foreground" : r.agree >= 0.9 ? "text-emerald-400" : r.agree >= 0.75 ? "text-amber-400" : "text-rose-400"}`}>{r.agree == null ? "—" : `${Math.round(r.agree * 100)}%`}</td>
                           <td className="text-right pr-2 whitespace-nowrap" data-testid={`prk-course-${r.ticker}`} title={r.course ? `Live ${r.course.bull ? "bullish" : "bearish"} window ${r.course.label} (t ${r.course.t.toFixed(2)})` : "No live seasonal window with a reading on the side this ranking favours"}>
-                            {r.course ? <CourseBadge course={r.course.c} bull={r.course.bull} compact /> : <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>}
+                            {r.course ? <CourseBadge course={r.course.c} bull={r.course.bull} compact /> : <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>}
                           </td>
-                          <td className="text-right pr-2" data-testid={`prk-rest-${r.ticker}`}>{r.course ? <CourseRest course={r.course.c} bull={r.course.bull} /> : <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>}</td>
+                          <td className="text-right pr-2" data-testid={`prk-rest-${r.ticker}`}>{r.course ? <CourseRest course={r.course.c} bull={r.course.bull} /> : <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>}</td>
                           {rungRanks && rungRanks.freqs.map((f, k) => {
                             const rr = (r as any)[`rung${k}`] as number | null;
                             const far = rr !== null && Math.abs(rr - r.rank) > Math.max(2, r.groupSize / 4);

@@ -38,7 +38,7 @@ export default function MetricFeatureSlots({ enabled, onChange, testIdPrefix: p,
   return (
     <div className="flex items-center gap-1.5 flex-wrap" data-testid={`${p}-row`}>
       <Hinted id={`${p}-hint`} span hint={HINT}>
-        <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/70 uppercase tracking-wider w-24 shrink-0">Metric</span>
+        <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/85 uppercase tracking-wider w-24 shrink-0">Metric</span>
       </Hinted>
       {keys.map((key, i) => {
         const f = parseMetricFeatureKey(key)!;

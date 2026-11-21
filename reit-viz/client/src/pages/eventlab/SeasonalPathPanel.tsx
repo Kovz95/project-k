@@ -248,7 +248,7 @@ export function SeasonalPathPanel({ ticker, name, window: w, direction, load, on
                     Day {course.day} of {course.days}, this year {pct(course.soFar)}. Past years {course.against ? "also against" : "on track"} by day {course.day}: <b className="text-foreground">{n} of {course.n}</b>; <b className="text-foreground">{k}</b> {course.against ? "recovered and" : ""} finished {bull ? "up" : "down"}{share != null ? ` (${share.toFixed(0)}%)` : ""}. Rest of window for them: avg <b className="text-foreground">{pct(course.restMean)}</b>, median {pct(course.restMedian)}.
                     {" "}As far {course.against ? "against" : "ahead"} or more: {course.nDeep} years, {course.deepFinished} finished {bull ? "up" : "down"}.
                   </div>
-                  <div className="text-[10px] text-muted-foreground dark:text-muted-foreground/80 mt-0.5">This window was chosen because it worked most years, so these counts flatter it — Seasonal Rank › Windows › "Does it stay the course?" tests it out of sample.</div>
+                  <div className="text-[10px] text-muted-foreground dark:text-muted-foreground/85 mt-0.5">This window was chosen because it worked most years, so these counts flatter it — Seasonal Rank › Windows › "Does it stay the course?" tests it out of sample.</div>
                 </div>
               );
             })()}

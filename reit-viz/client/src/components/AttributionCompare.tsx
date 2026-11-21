@@ -688,17 +688,17 @@ function ScatterView({ entries, windowDays, onOpenSingle }: {
           <g key={t}>
             <line x1={sx(t)} y1={M} x2={sx(t)} y2={H - M} stroke="rgb(var(--ink) / 0.05)" />
             <line x1={M} y1={sy(t)} x2={W - M} y2={sy(t)} stroke="rgb(var(--ink) / 0.05)" />
-            <text x={sx(t)} y={H - M + 14} fill="#64748b" fontSize={9} textAnchor="middle" fontFamily="monospace">{t}%</text>
-            <text x={M - 6} y={sy(t) + 3} fill="#64748b" fontSize={9} textAnchor="end" fontFamily="monospace">{t}%</text>
+            <text x={sx(t)} y={H - M + 14} className="fill-slate-500 dark:fill-slate-400" fontSize={9} textAnchor="middle" fontFamily="monospace">{t}%</text>
+            <text x={M - 6} y={sy(t) + 3} className="fill-slate-500 dark:fill-slate-400" fontSize={9} textAnchor="end" fontFamily="monospace">{t}%</text>
           </g>
         ))}
         <line x1={sx(0)} y1={M} x2={sx(0)} y2={H - M} stroke="rgb(var(--ink) / 0.25)" />
         <line x1={M} y1={sy(0)} x2={W - M} y2={sy(0)} stroke="rgb(var(--ink) / 0.25)" />
         {/* quadrant captions */}
-        <text x={W - M - 4} y={M + 12} fill="#475569" fontSize={9} textAnchor="end">re-rated ↑ · revised ↑</text>
-        <text x={M + 4} y={M + 12} fill="#475569" fontSize={9}>de-rated · revised ↑</text>
-        <text x={W - M - 4} y={H - M - 6} fill="#475569" fontSize={9} textAnchor="end">re-rated ↑ · revised ↓</text>
-        <text x={M + 4} y={H - M - 6} fill="#475569" fontSize={9}>de-rated · revised ↓</text>
+        <text x={W - M - 4} y={M + 12} className="fill-slate-600 dark:fill-slate-400" fontSize={9} textAnchor="end">re-rated ↑ · revised ↑</text>
+        <text x={M + 4} y={M + 12} className="fill-slate-600 dark:fill-slate-400" fontSize={9}>de-rated · revised ↑</text>
+        <text x={W - M - 4} y={H - M - 6} className="fill-slate-600 dark:fill-slate-400" fontSize={9} textAnchor="end">re-rated ↑ · revised ↓</text>
+        <text x={M + 4} y={H - M - 6} className="fill-slate-600 dark:fill-slate-400" fontSize={9}>de-rated · revised ↓</text>
         {/* axis titles */}
         <text x={W / 2} y={H - 8} fill="rgb(var(--c-slate-400))" fontSize={10} textAnchor="middle">Multiple contribution ({winLabel}, ln %)</text>
         <text x={12} y={H / 2} fill="rgb(var(--c-slate-400))" fontSize={10} textAnchor="middle" transform={`rotate(-90 12 ${H / 2})`}>Estimate contribution ({winLabel}, ln %)</text>
@@ -707,7 +707,7 @@ function ScatterView({ entries, windowDays, onOpenSingle }: {
             <circle cx={sx(p.x)} cy={sy(p.y)} r={hover === p.sym ? 7 : 5} fill={p.color} fillOpacity={0.85} stroke={theme === "dark" ? "#0b1220" : "#ffffff"} strokeWidth={1} />
             <text x={sx(p.x) + 8} y={sy(p.y) + 3} fill={hover === p.sym ? "rgb(var(--c-slate-200))" : "rgb(var(--c-slate-400))"} fontSize={hover === p.sym ? 11 : 9} fontFamily="monospace">{p.name}</text>
             {hover === p.sym && (
-              <text x={sx(p.x) + 8} y={sy(p.y) + 15} fill="#64748b" fontSize={9} fontFamily="monospace">
+              <text x={sx(p.x) + 8} y={sy(p.y) + 15} className="fill-slate-500 dark:fill-slate-400" fontSize={9} fontFamily="monospace">
                 M {p.x >= 0 ? "+" : ""}{p.x.toFixed(1)} · E {p.y >= 0 ? "+" : ""}{p.y.toFixed(1)} · T {p.total >= 0 ? "+" : ""}{p.total.toFixed(1)}
                 {p.val ? ` · ${fmtMult(p.val, p.val.now)} (${ordinal(p.val.pct)} pct)` : ""}
               </text>
@@ -849,21 +849,21 @@ function ValuationView({ entries, windowDays, onOpenSingle }: {
             {[-maxX / 1.15, -maxX / 2.3, 0, maxX / 2.3, maxX / 1.15].map((v) => Math.round(v)).map((t) => (
               <g key={`x${t}`}>
                 <line x1={sx(t)} y1={M} x2={sx(t)} y2={H - M} stroke="rgb(var(--ink) / 0.05)" />
-                <text x={sx(t)} y={H - M + 14} fill="#64748b" fontSize={9} textAnchor="middle" fontFamily="monospace">{t > 0 ? "+" : ""}{t}%</text>
+                <text x={sx(t)} y={H - M + 14} className="fill-slate-500 dark:fill-slate-400" fontSize={9} textAnchor="middle" fontFamily="monospace">{t > 0 ? "+" : ""}{t}%</text>
               </g>
             ))}
             {[-2, -1, 1, 2].map((z) => (
               <g key={z}>
                 <line x1={M} y1={sy(z)} x2={W - M} y2={sy(z)} stroke={z > 0 ? "rgba(251,113,133,0.25)" : "rgba(52,211,153,0.25)"} strokeDasharray="3 3" />
-                <text x={M - 6} y={sy(z) + 3} fill="#64748b" fontSize={9} textAnchor="end" fontFamily="monospace">{z > 0 ? "+" : ""}{z}σ</text>
+                <text x={M - 6} y={sy(z) + 3} className="fill-slate-500 dark:fill-slate-400" fontSize={9} textAnchor="end" fontFamily="monospace">{z > 0 ? "+" : ""}{z}σ</text>
               </g>
             ))}
             <line x1={sx(0)} y1={M} x2={sx(0)} y2={H - M} stroke="rgb(var(--ink) / 0.25)" />
             <line x1={M} y1={sy(0)} x2={W - M} y2={sy(0)} stroke="rgb(var(--ink) / 0.25)" />
-            <text x={W - M - 4} y={M + 12} fill="#475569" fontSize={9} textAnchor="end">re-rated · now rich (stretched)</text>
-            <text x={M + 4} y={M + 12} fill="#475569" fontSize={9}>de-rated · still rich</text>
-            <text x={W - M - 4} y={H - M - 6} fill="#475569" fontSize={9} textAnchor="end">re-rated · still below avg (room)</text>
-            <text x={M + 4} y={H - M - 6} fill="#475569" fontSize={9}>de-rated · now cheap</text>
+            <text x={W - M - 4} y={M + 12} className="fill-slate-600 dark:fill-slate-400" fontSize={9} textAnchor="end">re-rated · now rich (stretched)</text>
+            <text x={M + 4} y={M + 12} className="fill-slate-600 dark:fill-slate-400" fontSize={9}>de-rated · still rich</text>
+            <text x={W - M - 4} y={H - M - 6} className="fill-slate-600 dark:fill-slate-400" fontSize={9} textAnchor="end">re-rated · still below avg (room)</text>
+            <text x={M + 4} y={H - M - 6} className="fill-slate-600 dark:fill-slate-400" fontSize={9}>de-rated · now cheap</text>
             <text x={W / 2} y={H - 8} fill="rgb(var(--c-slate-400))" fontSize={10} textAnchor="middle">Multiple contribution ({winLabel}, ln %)</text>
             <text x={12} y={H / 2} fill="rgb(var(--c-slate-400))" fontSize={10} textAnchor="middle" transform={`rotate(-90 12 ${H / 2})`}>Multiple now vs its 5Y avg (z)</text>
             {pts.map((p) => (
@@ -871,7 +871,7 @@ function ValuationView({ entries, windowDays, onOpenSingle }: {
                 <circle cx={sx(p.x)} cy={sy(p.y)} r={hover === p.e.sym ? 7 : 5} fill={p.e.color} fillOpacity={0.85} stroke={theme === "dark" ? "#0b1220" : "#ffffff"} strokeWidth={1} />
                 <text x={sx(p.x) + 8} y={sy(p.y) + 3} fill={hover === p.e.sym ? "rgb(var(--c-slate-200))" : "rgb(var(--c-slate-400))"} fontSize={hover === p.e.sym ? 11 : 9} fontFamily="monospace">{p.e.name}</text>
                 {hover === p.e.sym && (
-                  <text x={sx(p.x) + 8} y={sy(p.y) + 15} fill="#64748b" fontSize={9} fontFamily="monospace">
+                  <text x={sx(p.x) + 8} y={sy(p.y) + 15} className="fill-slate-500 dark:fill-slate-400" fontSize={9} fontFamily="monospace">
                     {fmtMult(p.e.val!, p.e.val!.now)} vs avg {fmtMult(p.e.val!, p.e.val!.mean)} · {ordinal(p.e.val!.pct)} pct · M {p.x >= 0 ? "+" : ""}{p.x.toFixed(1)}%
                   </text>
                 )}

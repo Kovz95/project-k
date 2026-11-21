@@ -296,7 +296,7 @@ export default function RatingsChart({ ticker }: RatingsChartProps) {
               className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded transition-colors ${
                 viewMode === m
                   ? "bg-primary text-primary-foreground"
-                  : "bg-background/80 text-muted-foreground dark:text-muted-foreground/60 hover:text-muted-foreground"
+                  : "bg-background/80 text-muted-foreground dark:text-muted-foreground/80 hover:text-muted-foreground"
               }`}
               onClick={(e) => { e.stopPropagation(); setViewMode(m); }}
               data-testid={`ratings-chart-toggle-${m}`}

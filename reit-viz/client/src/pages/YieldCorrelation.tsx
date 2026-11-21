@@ -242,7 +242,7 @@ export default function YieldCorrelation() {
                     <TabsList className="bg-muted/50 h-8">
                       {g.tabs.map(([v, l]) => <TabsTrigger key={v} value={v} className="text-xs h-7 px-2.5" data-testid={`yc-tab-${v}`}>{l}</TabsTrigger>)}
                     </TabsList>
-                    {g.id === "core" && <span className="text-muted-foreground dark:text-muted-foreground/30 mx-1">|</span>}
+                    {g.id === "core" && <span className="text-muted-foreground dark:text-muted-foreground/85 mx-1">|</span>}
                   </div>
                 ))}
               </div>

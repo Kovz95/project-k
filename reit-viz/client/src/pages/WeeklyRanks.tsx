@@ -683,9 +683,9 @@ export default function WeeklyRanks() {
           const lc = courseOf(t);
           return (<>
             <td className="text-right pr-2 whitespace-nowrap" data-testid={`wr-course-${t}`} title={lc ? `Live ${lc.bull ? "bullish" : "bearish"} window ${lc.label} (t ${lc.t.toFixed(2)})` : "No live seasonal window with a reading on the side your order implies"}>
-              {lc ? <CourseBadge course={lc.c} bull={lc.bull} compact /> : <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>}
+              {lc ? <CourseBadge course={lc.c} bull={lc.bull} compact /> : <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>}
             </td>
-            <td className="text-right pr-2" data-testid={`wr-rest-${t}`}>{lc ? <CourseRest course={lc.c} bull={lc.bull} /> : <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>}</td>
+            <td className="text-right pr-2" data-testid={`wr-rest-${t}`}>{lc ? <CourseRest course={lc.c} bull={lc.bull} /> : <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>}</td>
           </>);
         })()}
         <td className="text-right pr-2 whitespace-nowrap">

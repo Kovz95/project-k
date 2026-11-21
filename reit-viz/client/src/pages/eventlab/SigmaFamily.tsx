@@ -634,7 +634,7 @@ function SigmaHistogram({
       </div>
       {n === 0 ? (
         <div
-          className="flex items-center justify-center text-[10px] text-muted-foreground dark:text-muted-foreground/60 border border-dashed border-border rounded"
+          className="flex items-center justify-center text-[10px] text-muted-foreground dark:text-muted-foreground/85 border border-dashed border-border rounded"
           style={{ width, height }}
         >
           no data
@@ -679,7 +679,7 @@ function SigmaHistogram({
               x={xFor(t)}
               y={height - 3}
               fontSize={8}
-              fill={currentTheme() === "light" ? "rgb(var(--c-slate-400))" : "rgba(148,163,184,0.7)"}
+              fill={currentTheme() === "light" ? "rgb(var(--c-slate-400))" : "rgb(148,163,184)"}
               textAnchor="middle"
               fontFamily="monospace"
             >
@@ -2563,7 +2563,7 @@ export default function SigmaFamily({ onOpenStudy }: {
             <div
               className="flex items-center rounded border border-border overflow-hidden text-[10px] font-mono"
             >
-              <Hinted id="sigma-window-label"><span className="px-1.5 py-1 text-[9px] uppercase tracking-wider text-muted-foreground dark:text-muted-foreground/80 border-r border-border" data-testid="sigma-window-label">
+              <Hinted id="sigma-window-label"><span className="px-1.5 py-1 text-[9px] uppercase tracking-wider text-muted-foreground dark:text-muted-foreground/85 border-r border-border" data-testid="sigma-window-label">
                 Window
               </span></Hinted>
               {PERIOD_WINDOW_OPTIONS.map((opt) => (
@@ -2617,7 +2617,7 @@ export default function SigmaFamily({ onOpenStudy }: {
           <div
             className={`flex items-center rounded border border-border overflow-hidden text-[10px] font-mono ${isEarningsMode ? "opacity-40" : ""}`}
           >
-            <Hinted id="sigma-freq-label"><span className="px-1.5 py-1 text-[9px] uppercase tracking-wider text-muted-foreground dark:text-muted-foreground/80 border-r border-border" data-testid="sigma-freq-label">
+            <Hinted id="sigma-freq-label"><span className="px-1.5 py-1 text-[9px] uppercase tracking-wider text-muted-foreground dark:text-muted-foreground/85 border-r border-border" data-testid="sigma-freq-label">
               Freq
             </span></Hinted>
             {([["daily", "D"], ["weekly", "W"], ["monthly", "M"]] as const).map(([f, label]) => (
@@ -2641,7 +2641,7 @@ export default function SigmaFamily({ onOpenStudy }: {
           <div
             className="flex items-center rounded border border-border overflow-hidden text-[10px] font-mono"
           >
-            <Hinted id="sigma-lookback-label"><span className="px-1.5 py-1 text-[9px] uppercase tracking-wider text-muted-foreground dark:text-muted-foreground/80 border-r border-border" data-testid="sigma-lookback-label">
+            <Hinted id="sigma-lookback-label"><span className="px-1.5 py-1 text-[9px] uppercase tracking-wider text-muted-foreground dark:text-muted-foreground/85 border-r border-border" data-testid="sigma-lookback-label">
               σ LB
             </span></Hinted>
             {LOOKBACK_OPTIONS.map((opt) => (
@@ -2666,7 +2666,7 @@ export default function SigmaFamily({ onOpenStudy }: {
           <div
             className="flex items-center rounded border border-border overflow-hidden text-[10px] font-mono"
           >
-            <Hinted id="sigma-horizon-label"><span className="px-1.5 py-1 text-[9px] uppercase tracking-wider text-muted-foreground dark:text-muted-foreground/80 border-r border-border" data-testid="sigma-horizon-label">
+            <Hinted id="sigma-horizon-label"><span className="px-1.5 py-1 text-[9px] uppercase tracking-wider text-muted-foreground dark:text-muted-foreground/85 border-r border-border" data-testid="sigma-horizon-label">
               Horizon
             </span></Hinted>
             {HORIZON_OPTIONS.map((opt) => (
@@ -2996,7 +2996,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                   className="flex items-center gap-1.5 flex-wrap mb-1"
                   data-testid={`index-group-row-${group}`}
                 >
-                  <span className="inline-block w-[68px] text-[9px] uppercase tracking-wider text-muted-foreground dark:text-muted-foreground/80">
+                  <span className="inline-block w-[68px] text-[9px] uppercase tracking-wider text-muted-foreground dark:text-muted-foreground/85">
                     {INDEX_GROUP_SHORT[group]}:
                   </span>
                   {liveEntries.map((entry) => {
@@ -3097,7 +3097,7 @@ export default function SigmaFamily({ onOpenStudy }: {
             <div
               className="flex items-center rounded border border-border overflow-hidden text-[10px] font-mono ml-2"
             >
-              <Hinted id="sigma-dist-lb-label"><span className="px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-muted-foreground dark:text-muted-foreground/80 border-r border-border" data-testid="sigma-dist-lb-label">
+              <Hinted id="sigma-dist-lb-label"><span className="px-1.5 py-0.5 text-[9px] uppercase tracking-wider text-muted-foreground dark:text-muted-foreground/85 border-r border-border" data-testid="sigma-dist-lb-label">
                 Dist LB
               </span></Hinted>
               {DIST_LOOKBACK_OPTIONS.map((opt) => (
@@ -3268,7 +3268,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                             : undefined
                         }
                       >
-                        {row.note && row.sigmaAnnualized == null ? <span className="text-muted-foreground dark:text-muted-foreground/60" title={row.noteTitle}>—</span> : fmtVol(row.sigmaAnnualized)}
+                        {row.note && row.sigmaAnnualized == null ? <span className="text-muted-foreground dark:text-muted-foreground/85" title={row.noteTitle}>—</span> : fmtVol(row.sigmaAnnualized)}
                       </td>
                       <td
                         className="px-3 py-1.5 text-right text-muted-foreground"
@@ -3281,7 +3281,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                         {fmtVol(row.sigmaEwmaAnnualized)}
                       </td>
                       <td className={`px-3 py-1.5 text-right ${sigmaColor(tn(row.sigmaMove))}`} data-testid={row.note ? `sigma-note-${row.ticker}` : undefined}>
-                        {row.note && row.sigmaMove == null ? <span className="text-muted-foreground dark:text-muted-foreground/70 text-[10px]" title={row.noteTitle}>— {row.note}</span> : formatSigma(row.sigmaMove)}
+                        {row.note && row.sigmaMove == null ? <span className="text-muted-foreground dark:text-muted-foreground/85 text-[10px]" title={row.noteTitle}>— {row.note}</span> : formatSigma(row.sigmaMove)}
                       </td>
                       <td
                         className={`px-3 py-1.5 text-right ${sigmaColor(tn(row.sigmaMoveEwma))}`}
@@ -3460,13 +3460,13 @@ export default function SigmaFamily({ onOpenStudy }: {
                     const cont = an ? an.continuation[slot]?.pSameSign ?? null : null;
                     const dim = !an || an.thin || an.n === 0;
                     return (
-                      <td className={`px-2 py-1 text-right leading-tight ${dim ? "text-muted-foreground dark:text-muted-foreground/60" : ""}`} data-testid={`sigma-analog-${h}-${row.ticker}`}>
+                      <td className={`px-2 py-1 text-right leading-tight ${dim ? "text-muted-foreground dark:text-muted-foreground/85" : ""}`} data-testid={`sigma-analog-${h}-${row.ticker}`}>
                         {subSigma || row.sigmaMove == null ? "" : an && an.n > 0 ? (
                           <>
                             <div className={dim ? "" : pctChangeColor(tn(med))}>{med == null ? "—" : lvl != null ? fmtChange(med, mv.unit, 2) : `${med >= 0 ? "+" : ""}${med.toFixed(1)}%`}</div>
                             <div className="text-[9px] text-muted-foreground">{cont == null ? "" : `${Math.round(cont * 100)}% on`}</div>
                           </>
-                        ) : an === undefined ? <span className="text-muted-foreground dark:text-muted-foreground/40">…</span> : "—"}
+                        ) : an === undefined ? <span className="text-muted-foreground dark:text-muted-foreground/85">…</span> : "—"}
                       </td>
                     );
                   };
@@ -3506,7 +3506,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                             : undefined
                         }
                       >
-                        {row.note && row.sigmaAnnualized == null ? <span className="text-muted-foreground dark:text-muted-foreground/60" title={row.noteTitle}>—</span> : fmtVol(row.sigmaAnnualized)}
+                        {row.note && row.sigmaAnnualized == null ? <span className="text-muted-foreground dark:text-muted-foreground/85" title={row.noteTitle}>—</span> : fmtVol(row.sigmaAnnualized)}
                       </td>
                       <td
                         className="px-3 py-1.5 text-right text-muted-foreground"
@@ -3519,7 +3519,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                         {fmtVol(row.sigmaEwmaAnnualized)}
                       </td>
                       <td className={`px-3 py-1.5 text-right ${sigmaColor(tn(row.sigmaMove))}`} data-testid={row.note ? `sigma-note-${row.ticker}` : undefined}>
-                        {row.note && row.sigmaMove == null ? <span className="text-muted-foreground dark:text-muted-foreground/70 text-[10px]" title={row.noteTitle}>— {row.note}</span> : formatSigma(row.sigmaMove)}
+                        {row.note && row.sigmaMove == null ? <span className="text-muted-foreground dark:text-muted-foreground/85 text-[10px]" title={row.noteTitle}>— {row.note}</span> : formatSigma(row.sigmaMove)}
                       </td>
                       <td
                         className={`px-3 py-1.5 text-right ${sigmaColor(tn(row.sigmaMoveEwma))}`}
@@ -3541,11 +3541,11 @@ export default function SigmaFamily({ onOpenStudy }: {
                         {formatPercentile(row.percentile)}
                       </td>
                       {analogDailyOk && (
-                        <td className={`px-2 py-1 text-right ${an && an.n > 0 ? "cursor-pointer hover:text-primary" : "text-muted-foreground dark:text-muted-foreground/60"} ${an?.thin ? "text-muted-foreground dark:text-muted-foreground/60" : ""}`}
+                        <td className={`px-2 py-1 text-right ${an && an.n > 0 ? "cursor-pointer hover:text-primary" : "text-muted-foreground dark:text-muted-foreground/85"} ${an?.thin ? "text-muted-foreground dark:text-muted-foreground/85" : ""}`}
                           data-testid={`sigma-analog-n-${row.ticker}`}
                           title={subSigma ? `Under ${ANALOG_MIN_SIGMA}σ today — not a move, nothing to match` : an ? (an.thin ? `${an.n} past days — thin sample (< ${THIN_N})` : `${an.n} past days — click for the list`) : undefined}
                           onClick={(e) => { if (!an || an.n === 0 || subSigma) return; e.stopPropagation(); setAnalogOpen((o) => (o === row.ticker ? null : row.ticker)); }}>
-                          {subSigma ? <span className="text-muted-foreground dark:text-muted-foreground/40">&lt;{ANALOG_MIN_SIGMA}σ</span> : an ? an.n : row.sigmaMove == null ? "" : <span className="text-muted-foreground dark:text-muted-foreground/40">…</span>}
+                          {subSigma ? <span className="text-muted-foreground dark:text-muted-foreground/85">&lt;{ANALOG_MIN_SIGMA}σ</span> : an ? an.n : row.sigmaMove == null ? "" : <span className="text-muted-foreground dark:text-muted-foreground/85">…</span>}
                         </td>
                       )}
                       {anCell(1)}
@@ -3555,7 +3555,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                         <td className="px-1 py-1.5 text-center">
                           {row.sigmaMove != null && !isMetric && (
                             <Hinted id="sigma-study"><button
-                              className="p-0.5 rounded text-muted-foreground dark:text-muted-foreground/60 hover:text-primary hover:bg-accent"
+                              className="p-0.5 rounded text-muted-foreground dark:text-muted-foreground/85 hover:text-primary hover:bg-accent"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 openStudyFor(row);
@@ -3646,12 +3646,12 @@ export default function SigmaFamily({ onOpenStudy }: {
                       <td className={`px-3 py-1.5 text-right ${pctChangeColor(tn(row.dollarChange))}`}>{formatNumSigned(row.dollarChange)}</td>
                       <td className={`px-3 py-1.5 text-right ${pctChangeColor(tn(row.pctChange))}`}>{fmtMove(row.pctChange)}</td>
                       <td className="px-3 py-1.5 text-right text-muted-foreground" title={row.sigmaDaily != null ? `per bar: ${fmtVolBar(row.sigmaDaily)} · window: ${row.hvWindow} returns` : undefined}>
-                        {row.note && row.sigmaAnnualized == null ? <span className="text-muted-foreground dark:text-muted-foreground/60" title={row.noteTitle}>—</span> : fmtVol(row.sigmaAnnualized)}
+                        {row.note && row.sigmaAnnualized == null ? <span className="text-muted-foreground dark:text-muted-foreground/85" title={row.noteTitle}>—</span> : fmtVol(row.sigmaAnnualized)}
                       </td>
                       <td className="px-3 py-1.5 text-right text-muted-foreground" title={row.sigmaEwmaDaily != null ? `EWMA per bar (λ=${EWMA_LAMBDA}): ${fmtVolBar(row.sigmaEwmaDaily)}` : undefined}>
                         {fmtVol(row.sigmaEwmaAnnualized)}
                       </td>
-                      <td className={`px-3 py-1.5 text-right ${sigmaColor(tn(row.sigmaMove))}`} data-testid={row.note ? `sigma-period-note-${row.ticker}` : undefined}>{row.note && row.sigmaMove == null ? <span className="text-muted-foreground dark:text-muted-foreground/70 text-[10px]" title={row.noteTitle}>— {row.note}</span> : formatSigma(row.sigmaMove)}</td>
+                      <td className={`px-3 py-1.5 text-right ${sigmaColor(tn(row.sigmaMove))}`} data-testid={row.note ? `sigma-period-note-${row.ticker}` : undefined}>{row.note && row.sigmaMove == null ? <span className="text-muted-foreground dark:text-muted-foreground/85 text-[10px]" title={row.noteTitle}>— {row.note}</span> : formatSigma(row.sigmaMove)}</td>
                       <td className={`px-3 py-1.5 text-right ${sigmaColor(tn(row.sigmaMoveEwma))}`} title={row.sigmaMoveEwma != null ? `Log return / (σ_EWMA · √${periodWindow})` : undefined}>
                         {formatSigma(row.sigmaMoveEwma)}
                       </td>

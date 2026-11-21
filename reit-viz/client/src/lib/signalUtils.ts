@@ -35,7 +35,7 @@ export function formatHitRate(hitRate: number | null | undefined): string {
 export function hitRateColorClass(hitRate: number | null | undefined): string {
   if (hitRate == null) return "text-muted-foreground";
   if (hitRate >= 0.6) return "text-green-700 dark:text-green-500";
-  if (hitRate <= 0.4) return "text-red-700 dark:text-red-500";
+  if (hitRate <= 0.4) return "text-red-700 dark:text-red-400";
   return "text-yellow-700 dark:text-yellow-500";
 }
 

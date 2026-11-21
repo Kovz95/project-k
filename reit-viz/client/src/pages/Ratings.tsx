@@ -118,14 +118,14 @@ function sellColor(pct: number): string {
 
 /** Buy% percentile vs own trailing history — extremes colored (100 = most loved it has been). */
 function PctileCell({ value }: { value: number | null }) {
-  if (value == null) return <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>;
-  const cls = value >= 90 ? "text-emerald-400" : value >= 70 ? "text-emerald-400 dark:text-emerald-400/70" : value <= 10 ? "text-red-400" : value <= 30 ? "text-red-400 dark:text-red-400/70" : "text-foreground";
+  if (value == null) return <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>;
+  const cls = value >= 90 ? "text-emerald-400" : value >= 70 ? "text-emerald-400 dark:text-emerald-400/70" : value <= 10 ? "text-red-400" : value <= 30 ? "text-red-400 dark:text-red-400/85" : "text-foreground";
   return <span className={`font-mono tabular-nums ${cls}`}>{value.toFixed(0)}</span>;
 }
 
 /** Signed pp delta — upgrades green, downgrades red (0.5pp deadband). */
 function DeltaCell({ value, dp = 1 }: { value: number | null; dp?: number }) {
-  if (value == null) return <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>;
+  if (value == null) return <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>;
   const cls = value > 0.5 ? "text-emerald-400" : value < -0.5 ? "text-red-400" : "text-muted-foreground";
   return <span className={`font-mono tabular-nums ${cls}`}>{value >= 0 ? "+" : ""}{value.toFixed(dp)}</span>;
 }
@@ -431,7 +431,7 @@ export default function Ratings() {
     const avgSell = gr.reduce((s, r) => s + (r.sellPct ?? 0), 0) / gr.length;
     return (
       <div className="flex h-4 rounded overflow-hidden w-24">
-        {barSegment(avgBuy, "bg-emerald-700 dark:bg-emerald-600", "Buy", "text-white")}
+        {barSegment(avgBuy, "bg-emerald-700", "Buy", "text-white")}
         {barSegment(avgHold, "bg-zinc-500", "Hold", "text-white")}
         {barSegment(avgSell, "bg-red-600", "Sell", "text-white")}
       </div>
@@ -703,7 +703,7 @@ export default function Ratings() {
                         <div className="flex h-5 rounded overflow-hidden bg-muted/30">
                           {barSegment(
                             r.buyPct ?? 0,
-                            "bg-emerald-700 dark:bg-emerald-600",
+                            "bg-emerald-700",
                             "Buy",
                             "text-white"
                           )}
@@ -764,13 +764,13 @@ export default function Ratings() {
                         {/* Bull%/Bear% arrive pre-scaled (batch path) → display-unit formatter */}
                         {formatMetricDisplay(r.bullPct, "Bull%") || "—"}
                       </td>
-                      <td className="px-2 py-1 text-right font-mono tabular-nums text-red-400 dark:text-red-400/80">
+                      <td className="px-2 py-1 text-right font-mono tabular-nums text-red-400 dark:text-red-400/85">
                         {formatMetricDisplay(r.bearPct, "Bear%") || "—"}
                       </td>
                       {/* Actions: open on Charts · backtest */}
                       <td className="px-1 py-1 text-center whitespace-nowrap">
                         <button
-                          className="p-0.5 rounded text-muted-foreground dark:text-muted-foreground/60 hover:text-primary hover:bg-accent"
+                          className="p-0.5 rounded text-muted-foreground dark:text-muted-foreground/85 hover:text-primary hover:bg-accent"
                           onClick={(e) => { e.stopPropagation(); openOnCharts(r.ticker); }}
                           title="Open on Charts: price + Buy Ratings"
                           data-testid={`ratings-charts-${r.ticker}`}
@@ -778,7 +778,7 @@ export default function Ratings() {
                           <CandlestickChart className="w-3 h-3" />
                         </button>
                         <button
-                          className="p-0.5 rounded text-muted-foreground dark:text-muted-foreground/60 hover:text-primary hover:bg-accent"
+                          className="p-0.5 rounded text-muted-foreground dark:text-muted-foreground/85 hover:text-primary hover:bg-accent"
                           onClick={(e) => { e.stopPropagation(); setBacktestRow({ ticker: r.ticker, name: r.name }); }}
                           title="Backtest: forward returns conditioned on this name's Buy% state"
                           data-testid={`ratings-bt-open-${r.ticker}`}

@@ -59,7 +59,7 @@ export function LiveTally({ counts, noun = "live windows", expected = "the patte
       <span className={`inline-flex items-center gap-1.5 ${updating ? "opacity-50" : ""}`}>
       <span className="text-muted-foreground font-sans">{n} live:</span>
       <span className="text-emerald-400" data-testid={testId ? `${testId}-with` : undefined}>{pw}% with</span>
-      <span className="text-muted-foreground dark:text-muted-foreground/60">·</span>
+      <span className="text-muted-foreground dark:text-muted-foreground/85">·</span>
       <span className="text-yellow-300" data-testid={testId ? `${testId}-against` : undefined}>{pa}% against</span>
       {n > 0 && (
         <span className="inline-flex h-1.5 w-12 overflow-hidden rounded-full bg-yellow-400/40" aria-hidden>

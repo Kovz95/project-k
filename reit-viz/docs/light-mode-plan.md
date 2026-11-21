@@ -25,9 +25,9 @@ no-flash, persistence, System, tabs). What changed from the plan while building:
   Charts restyle in place with the range preserved.
 - **Chips (follow-up, 2026-11-21):** small chips with text on their own tint
   (`bg-green-500/15 text-green-400`) sat at 3.8–4.4:1 in light, because the 400 → 700 remap
-  isn't enough on a tint. `scripts/check-chip-contrast.mjs` now computes the light contrast of
-  every class string (base and hover / state variants) and fails under 4.5:1. 274 failures
-  became 0. The fixes:
+  isn't enough on a tint. A static checker (now `scripts/check-text-contrast.mjs`) computes
+  the contrast of every class string (base and hover / state variants) and fails under 4.5:1.
+  274 failures became 0. The fixes:
   - light text 800 (900 on /40 tints), with the dark class kept behind `dark:`;
   - light `--primary` 28% and `--destructive` 38% lightness;
   - white-text buttons on 600 shades get a 700 background in light;
@@ -36,6 +36,18 @@ no-flash, persistence, System, tabs). What changed from the plan while building:
   - perf sparkline strokes are guarded with `guardLine`.
 
   Dark is pixel-identical.
+- **Dark readability (follow-up, 2026-11-21):** dark's faint grey text (649 crawl flags, 301
+  under 3:1) now reaches 4.5:1. `check-text-contrast.mjs --plain` checks both themes, including
+  text with no background, and reports 0. Light is pixel-identical. The fixes:
+  - dark `--muted-foreground` 55% → 62% lightness;
+  - text-only tokens `--primary-text` (dark 58%) and `--destructive-text` (dark 70%) via
+    Tailwind `textColor`, so the fills (and white-on-red / white-on-blue buttons) are untouched;
+  - dark fades raised to the lowest opacity that passes, by codemod (518 class strings):
+    `dark:text-muted-foreground/50` → `/85`, `foreground/40` → `/55`;
+  - white-text buttons use 700 fills in both themes;
+  - `guardText` / `legendText` floor dark at 5:1, and `createThemedChart` lifts dim dark axis
+    text to 4.5:1;
+  - faint SVG labels use `fill-slate-500 dark:fill-slate-400`-style classes.
 
 ## Where things stand (measured 2026-11-21)
 

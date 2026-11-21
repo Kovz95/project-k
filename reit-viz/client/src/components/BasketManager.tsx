@@ -892,7 +892,7 @@ export function BasketManager({ tickers }: { tickers: TickerLike[] }) {
                     >
                       {open ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
                       {AUTO_GROUP_LABELS[groupKey] ?? groupKey}
-                      <span className="font-mono text-muted-foreground dark:text-muted-foreground/70">({groupBaskets.length})</span>
+                      <span className="font-mono text-muted-foreground dark:text-muted-foreground/85">({groupBaskets.length})</span>
                     </button>
                     {open && (
                       <div className="flex flex-col gap-1 pl-4 mt-0.5">

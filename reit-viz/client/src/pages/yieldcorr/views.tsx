@@ -340,7 +340,7 @@ const hth = (cls: string, col: string, label: string, hint: Hint) => (
   </th>
 );
 const tone = (v: Num, flip = false) => {
-  if (v == null) return "text-muted-foreground dark:text-muted-foreground/50";
+  if (v == null) return "text-muted-foreground dark:text-muted-foreground/85";
   const x = flip ? -v : v;
   return x > 0.15 ? "text-green-400" : x < -0.15 ? "text-red-400" : "text-muted-foreground";
 };

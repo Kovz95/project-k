@@ -1643,7 +1643,7 @@ export default function Oscillators() {
                 <div className="flex gap-px">
                   <Hinted id="osc-eval-side-long"><button
                     data-testid="osc-eval-side-long"
-                    className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "long" ? "bg-emerald-700 dark:bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
+                    className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "long" ? "bg-emerald-700 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                     onClick={() => setEvalSide("long")}
                   >
                     Long
@@ -2138,7 +2138,7 @@ export default function Oscillators() {
                 {isRunning ? (
                   <Hinted id="osc-cancel"><button
                     data-testid="osc-cancel"
-                    className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-700 dark:hover:bg-red-500"
+                    className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-700"
                     onClick={() => {
                       cancelRef.current = true;
                       workerPoolRef.current?.terminate();

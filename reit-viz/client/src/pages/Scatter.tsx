@@ -2479,7 +2479,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
           </div>
         )}
         {!isLoading && (
-          <div className="absolute bottom-1 right-2 z-10 text-[9px] text-muted-foreground dark:text-muted-foreground/60 font-mono pointer-events-none select-none">
+          <div className="absolute bottom-1 right-2 z-10 text-[9px] text-muted-foreground dark:text-muted-foreground/85 font-mono pointer-events-none select-none">
             {dragMode === "pan" ? "drag: pan" : "drag: zoom-select · shift+drag: pan"} · scroll: zoom · dbl-click: reset
           </div>
         )}

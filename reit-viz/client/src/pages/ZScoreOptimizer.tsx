@@ -1202,7 +1202,7 @@ export default function ZScoreOptimizer() {
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Side</label>
                 <div className="flex gap-px">
-                  <Hinted id="z-eval-side-long"><button data-testid="z-eval-side-long" className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "long" ? "bg-emerald-700 dark:bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setEvalSide("long")}>Long</button></Hinted>
+                  <Hinted id="z-eval-side-long"><button data-testid="z-eval-side-long" className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "long" ? "bg-emerald-700 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setEvalSide("long")}>Long</button></Hinted>
                   <Hinted id="z-eval-side-short"><button data-testid="z-eval-side-short" className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "short" ? "bg-red-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setEvalSide("short")}>Short</button></Hinted>
                 </div>
               </div>
@@ -1558,7 +1558,7 @@ export default function ZScoreOptimizer() {
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">&nbsp;</label>
                 {running ? (
-                  <Hinted id="optimizer-cancel"><button className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-700 dark:hover:bg-red-500 transition-colors" onClick={() => { abortRef.current = true; }} data-testid="optimizer-cancel">
+                  <Hinted id="optimizer-cancel"><button className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-700 transition-colors" onClick={() => { abortRef.current = true; }} data-testid="optimizer-cancel">
                     Cancel ({progress.current}/{progress.total})
                   </button></Hinted>
                 ) : (

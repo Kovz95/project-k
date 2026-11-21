@@ -950,7 +950,7 @@ export default function LiquidityCapacity() {
           <div className="flex items-center gap-0.5 pb-0.5 mr-2">
             {(["names", "pairs"] as const).map((v) => (
               <button key={v} onClick={() => setPageView(v)}
-                className={`text-[10px] px-2 py-1 rounded border ${pageView === v ? "bg-sky-700 dark:bg-sky-600 text-white border-sky-700 dark:border-sky-600" : "bg-background text-muted-foreground border-border hover:text-foreground"}`}
+                className={`text-[10px] px-2 py-1 rounded border ${pageView === v ? "bg-sky-700 text-white border-sky-700" : "bg-background text-muted-foreground border-border hover:text-foreground"}`}
                 data-testid={`liqcap-view-${v}`}>
                 {v === "names" ? "Names" : "Pairs"}
               </button>
@@ -1221,7 +1221,7 @@ function PairRow({ p, stats, bucketName }: {
             <td className="px-2 py-1 text-right text-muted-foreground">{fmtUsdMM(p.b.effAdvMM)}</td>
             <td className="px-2 py-1 text-right">{(p.advRatio * 100).toFixed(0)}%</td>
             <td className={`px-2 py-1 text-right ${corr != null && corr >= 0.7 ? "text-emerald-400" : corr != null && corr < 0.3 ? "text-rose-400" : ""}`}>{fmtCorr(corr)}</td>
-            <td className={`px-2 py-1 text-right ${st?.stale ? "text-muted-foreground dark:text-muted-foreground/60 line-through" : z != null && Math.abs(z) >= 2 ? "font-bold text-amber-400" : z != null && Math.abs(z) >= 1 ? "text-amber-300 dark:text-amber-300/70" : "text-muted-foreground"}`}
+            <td className={`px-2 py-1 text-right ${st?.stale ? "text-muted-foreground dark:text-muted-foreground/85 line-through" : z != null && Math.abs(z) >= 2 ? "font-bold text-amber-400" : z != null && Math.abs(z) >= 1 ? "text-amber-300 dark:text-amber-300/70" : "text-muted-foreground"}`}
               title={st?.stale ? `Stale — bars end ${st.asOf}; the ratio is no longer live` : z == null ? undefined : z > 0 ? `${p.a.display} rich vs ${p.b.display} — fade: short ${p.a.display} / long ${p.b.display}` : `${p.a.display} cheap vs ${p.b.display} — fade: long ${p.a.display} / short ${p.b.display}`}>
               {z == null ? "—" : `${z >= 0 ? "+" : ""}${z.toFixed(2)}`}
             </td>

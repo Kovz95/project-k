@@ -82,10 +82,10 @@ export default function WallInfoPopover({ wall, tickers, basketName, onClose }: 
         <Row k={<span className="font-mono text-muted-foreground">ADC · 1 series · LOG · Raw Z % SymLog · ⓘ · C W M · 📷</span>}>
           The chart's own toolbar: how many lines are plotted, log scale, a display transform (Raw value / Z-score / percentile / sign-preserving log), bar frequency (C = chart's, W = weekly, M = monthly) and PNG export. These change only that tile, only in this window.
         </Row>
-        <Row k={<span className="px-1 rounded bg-sky-700 dark:bg-sky-500 text-white font-mono">ADC P/FFO FY2 15.16</span>}>
+        <Row k={<span className="px-1 rounded bg-sky-700 text-white font-mono">ADC P/FFO FY2 15.16</span>}>
           Right-axis tag = a line's <b>last value</b>, in that line's color. The dotted horizontal line carries the same level across the chart.
         </Row>
-        <Row k={<span className="px-1 rounded bg-cyan-700 dark:bg-cyan-500 text-white font-mono">HMA 200 (P/FFO FY2) 15.82</span>}>
+        <Row k={<span className="px-1 rounded bg-cyan-700 text-white font-mono">HMA 200 (P/FFO FY2) 15.82</span>}>
           An indicator line: <b>HMA 200</b> = 200-day Hull moving average, computed on the tile's {metric} series (the part in parentheses).
           {ind.length ? <> This wall adds <span className="font-mono">{ind.join(", ")}</span> to every tile.</> : null} Change it with the ↗ Indicators button.
         </Row>

@@ -186,7 +186,7 @@ export default function AttributionBacktestModal({ aligned, symbolLabel, basisLa
                   <tr key={st} className={`border-b border-border/30 ${st === result.todayState ? "bg-primary/10" : ""}`}>
                     <td className="px-2 py-1">
                       <span className="font-semibold">{ATTR_STATE_LABELS[st].label}</span>
-                      <span className="text-muted-foreground dark:text-muted-foreground/70 ml-1 hidden sm:inline">{ATTR_STATE_LABELS[st].thesis}</span>
+                      <span className="text-muted-foreground dark:text-muted-foreground/85 ml-1 hidden sm:inline">{ATTR_STATE_LABELS[st].thesis}</span>
                     </td>
                     <td className="px-1 py-1 text-right font-mono text-muted-foreground">{result.counts[st]}</td>
                     {params.horizons.map(h => {
@@ -197,10 +197,10 @@ export default function AttributionBacktestModal({ aligned, symbolLabel, basisLa
                           {s ? (
                             <>
                               <span className={s.median >= 0 ? "text-emerald-400" : "text-rose-400"}>{fmtSigned(s.median)}%</span>
-                              {b && <span className="text-muted-foreground dark:text-muted-foreground/60" title="edge vs unconditional median"> ({fmtSigned(s.median - b.median, 1)})</span>}
+                              {b && <span className="text-muted-foreground dark:text-muted-foreground/85" title="edge vs unconditional median"> ({fmtSigned(s.median - b.median, 1)})</span>}
                               <span className="text-muted-foreground"> · {s.hitRate.toFixed(0)}%{s.tStat != null ? ` · t ${s.tStat.toFixed(1)}` : ""}</span>
                             </>
-                          ) : <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>}
+                          ) : <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>}
                         </td>
                       );
                     })}

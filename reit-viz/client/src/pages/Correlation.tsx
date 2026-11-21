@@ -420,7 +420,7 @@ function fmtPval(p: number): string {
 // ── Driver scan sparkline ──
 function Sparkline({ values }: { values: number[] }) {
   if (!values || values.length === 0) {
-    return <span className="text-muted-foreground dark:text-muted-foreground/30">—</span>;
+    return <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>;
   }
   const max = Math.max(...values, 0.01);
   const points = values.map((v, i) => {
@@ -532,17 +532,17 @@ function DriverScanResults({
         <tbody>
           {display.map((r, i) => (
             <tr key={r.spec} className="border-b border-border/20 hover:bg-accent/20 transition-colors" data-testid={`driver-row-${i}`}>
-              <td className="px-2 py-1 text-muted-foreground dark:text-muted-foreground/60">{r.rank}</td>
+              <td className="px-2 py-1 text-muted-foreground dark:text-muted-foreground/85">{r.rank}</td>
               <td className="px-2 py-1 max-w-[200px]">
                 <span className="truncate block" title={r.label}>{r.label}</span>
-                <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/50 block truncate" title={r.spec}>{r.spec}</span>
+                <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/85 block truncate" title={r.spec}>{r.spec}</span>
               </td>
               <td className="px-2 py-1 text-muted-foreground whitespace-nowrap">
                 <span className="text-[9px]">{r.category}</span>
               </td>
               <td className="px-2 py-1 font-bold whitespace-nowrap" style={{ color: guardText(driverCorrColor(r.bestAbsCorr)) }}>
                 {r.bestAbsCorr.toFixed(3)}
-                <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/60 ml-0.5">({fmtSigned(r.bestCorr)})</span>
+                <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/85 ml-0.5">({fmtSigned(r.bestCorr)})</span>
               </td>
               <td className="px-2 py-1 whitespace-nowrap" style={{ color: guardText(driverCorrColor(Math.abs(r.spearman))) }}>
                 {fmtSigned(r.spearman)}
@@ -713,14 +713,14 @@ function DriverScanPanel({ tickers, onPin }: { tickers: TickerMeta[]; onPin?: (s
             <div className="flex gap-0.5">
               <Hinted id="driver-source-stock"><button
                 onClick={() => setTargetSource("stock")}
-                className={`px-1 py-0 text-[9px] font-mono rounded border transition-colors ${!isBasketTarget ? "bg-primary/20 border-primary/50 text-primary" : "border-border/40 text-muted-foreground dark:text-muted-foreground/50 hover:bg-accent"}`}
+                className={`px-1 py-0 text-[9px] font-mono rounded border transition-colors ${!isBasketTarget ? "bg-primary/20 border-primary/50 text-primary" : "border-border/40 text-muted-foreground dark:text-muted-foreground/90 hover:bg-accent"}`}
                 data-testid="driver-source-stock"
               >
                 Stock
               </button></Hinted>
               <Hinted id="driver-source-basket"><button
                 onClick={() => setTargetSource("basket")}
-                className={`px-1 py-0 text-[9px] font-mono rounded border transition-colors ${isBasketTarget ? "bg-amber-500/20 border-amber-500/50 text-amber-300" : "border-border/40 text-muted-foreground dark:text-muted-foreground/50 hover:bg-accent"}`}
+                className={`px-1 py-0 text-[9px] font-mono rounded border transition-colors ${isBasketTarget ? "bg-amber-500/20 border-amber-500/50 text-amber-300" : "border-border/40 text-muted-foreground dark:text-muted-foreground/90 hover:bg-accent"}`}
                 data-testid="driver-source-basket"
               >
                 Basket
@@ -767,14 +767,14 @@ function DriverScanPanel({ tickers, onPin }: { tickers: TickerMeta[]; onPin?: (s
           <div className="flex gap-1">
             <Hinted id="driver-include-macro"><button
               onClick={() => setIncludeMacro(v => !v)}
-              className={`px-2 py-1 text-[10px] font-mono rounded border transition-colors ${includeMacro ? "bg-sky-500/20 border-sky-500/50 text-sky-300" : "border-border/40 text-muted-foreground dark:text-muted-foreground/50 hover:bg-accent"}`}
+              className={`px-2 py-1 text-[10px] font-mono rounded border transition-colors ${includeMacro ? "bg-sky-500/20 border-sky-500/50 text-sky-300" : "border-border/40 text-muted-foreground dark:text-muted-foreground/90 hover:bg-accent"}`}
               data-testid="driver-include-macro"
             >
               Macro
             </button></Hinted>
             <Hinted id="driver-include-baskets"><button
               onClick={() => setIncludeBaskets(v => !v)}
-              className={`px-2 py-1 text-[10px] font-mono rounded border transition-colors ${includeBaskets ? "bg-amber-500/20 border-amber-500/50 text-amber-300" : "border-border/40 text-muted-foreground dark:text-muted-foreground/50 hover:bg-accent"}`}
+              className={`px-2 py-1 text-[10px] font-mono rounded border transition-colors ${includeBaskets ? "bg-amber-500/20 border-amber-500/50 text-amber-300" : "border-border/40 text-muted-foreground dark:text-muted-foreground/90 hover:bg-accent"}`}
               data-testid="driver-include-baskets"
             >
               Baskets
@@ -1404,7 +1404,7 @@ function DislocationScanPanel({
         z{st.z >= 0 ? "+" : ""}{st.z.toFixed(1)}
       </span>
     </div>
-  ) : <span className="text-muted-foreground dark:text-muted-foreground/30">—</span>;
+  ) : <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>;
 
   return (
     <div className="flex flex-col h-full">
@@ -1530,7 +1530,7 @@ function DislocationScanPanel({
                       >
                         {p.name}{isTemplateUniverse(p.universe) ? <span className="text-muted-foreground"> · {p.universe.tickers.length} names</span> : null}
                       </button></Hinted>
-                      <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/50">{SCAN_MODES.find((m) => m.value === p.mode)?.label ?? p.mode}</span>
+                      <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/85">{SCAN_MODES.find((m) => m.value === p.mode)?.label ?? p.mode}</span>
                       {choosingPreset === p.id && isTemplateUniverse(p.universe) && (
                         <span className="flex items-center gap-1 w-full">
                           <button
@@ -1691,7 +1691,7 @@ function DislocationScanPanel({
                 <tbody>
                   {displayIdio.map((r, i) => (
                     <tr key={r.ticker + r.group} className="border-b border-border/20 hover:bg-accent/20 transition-colors" data-testid={`idio-row-${i}`}>
-                      <td className="px-2 py-1 text-muted-foreground dark:text-muted-foreground/60">{r.rank}</td>
+                      <td className="px-2 py-1 text-muted-foreground dark:text-muted-foreground/85">{r.rank}</td>
                       <td className="px-2 py-1 font-bold whitespace-nowrap">
                         {r.ticker}<OpenInChartsButton ticker={r.ticker.toUpperCase()} source="Correlation" testId={`idio-open-charts-${r.ticker}-${i}`} className="ml-1.5" /> {legChips(r.ticker)}
                       </td>
@@ -1749,13 +1749,13 @@ function DislocationScanPanel({
                 <tbody>
                   {display.map((r, i) => (
                     <tr key={`${r.a}-${r.b}`} className="border-b border-border/20 hover:bg-accent/20 transition-colors" data-testid={`disloc-row-${i}`} data-pair={`${r.a}/${r.b}`}>
-                      <td className="px-2 py-1 text-muted-foreground dark:text-muted-foreground/60">{r.rank}</td>
+                      <td className="px-2 py-1 text-muted-foreground dark:text-muted-foreground/85">{r.rank}</td>
                       <td className="px-2 py-1 font-bold whitespace-nowrap">
                         {r.a} {legChips(r.a)}{" "}
-                        <span className="text-muted-foreground dark:text-muted-foreground/50">×</span> {r.b}
+                        <span className="text-muted-foreground dark:text-muted-foreground/85">×</span> {r.b}
                         <OpenInChartsButton ticker={`${r.a.toUpperCase()}/${r.b.toUpperCase()}`} source="Correlation" testId={`disloc-open-charts-${r.a}/${r.b}`} className="ml-1.5" />{" "}
                         {legChips(r.b)}
-                        <span className="ml-1.5 text-[9px] text-muted-foreground dark:text-muted-foreground/60">{TF_SHORT[r.worstTF]} vs {TF_SHORT[r.anchorTF]}</span>
+                        <span className="ml-1.5 text-[9px] text-muted-foreground dark:text-muted-foreground/85">{TF_SHORT[r.worstTF]} vs {TF_SHORT[r.anchorTF]}</span>
                       </td>
                       <td className="px-2 py-1 whitespace-nowrap" style={{ color: guardText(corrColor(r.histCorr)) }}>{r.histCorr.toFixed(2)}</td>
                       <td className="px-2 py-1">{tfCell(r.tf.hourly)}</td>
@@ -2045,7 +2045,7 @@ function BasketSelect({
     >
       <Check className={`w-3 h-3 mr-1.5 flex-shrink-0 ${value === b.id ? "opacity-100" : "opacity-0"}`} />
       <span className="whitespace-nowrap">{b.name}</span>
-      <span className="ml-auto pl-3 text-[10px] text-muted-foreground dark:text-muted-foreground/60 whitespace-nowrap">
+      <span className="ml-auto pl-3 text-[10px] text-muted-foreground dark:text-muted-foreground/85 whitespace-nowrap">
         {b.tickers.length} ticker{b.tickers.length === 1 ? "" : "s"}
       </span>
     </CommandItem>
@@ -2159,7 +2159,7 @@ function TFDivergenceContent({ entries, window }: { entries: TFEntry[]; window: 
               {r.state === "loading" ? (
                 <td colSpan={5} className="py-1.5 px-2 text-muted-foreground animate-pulse">computing…</td>
               ) : r.state === "unavailable" ? (
-                <td colSpan={5} className="py-1.5 px-2 text-muted-foreground dark:text-muted-foreground/60 truncate" title={r.reason}>
+                <td colSpan={5} className="py-1.5 px-2 text-muted-foreground dark:text-muted-foreground/85 truncate" title={r.reason}>
                   unavailable — {r.reason}
                 </td>
               ) : (
@@ -2199,7 +2199,7 @@ function TFDivergenceContent({ entries, window }: { entries: TFEntry[]; window: 
           ✓ All timeframes are in line with their own historical correlation patterns.
         </div>
       ) : null}
-      <div className="text-[9px] text-muted-foreground dark:text-muted-foreground/60 leading-snug">
+      <div className="text-[9px] text-muted-foreground dark:text-muted-foreground/85 leading-snug">
         Each timeframe's current rolling correlation is scored against that timeframe's full history
         (z-score and percentile). A timeframe |z| ≥ 1.5 while another sits |z| &lt; 0.75 flags a
         cross-timeframe mismatch. Windows are in bars of each timeframe (hourly ≈ 60-min bars).
@@ -2750,7 +2750,7 @@ function CanvasChartWrapper({
         <div className="flex-1" />
         {headerRight}
         <Hinted id="corr-pane-maximize"><button
-          className="text-muted-foreground dark:text-muted-foreground/60 hover:text-muted-foreground p-0.5"
+          className="text-muted-foreground dark:text-muted-foreground/85 hover:text-muted-foreground p-0.5"
           onClick={(e) => { e.stopPropagation(); onMaximize(isMaximized ? null : chartId); }}
           data-testid={`corr-pane-maximize-${chartId}`}
         >
@@ -2874,7 +2874,7 @@ function TickerClassSelect({
                   <span className="font-mono font-semibold mr-2">{t.ticker}</span>
                   <span className="text-muted-foreground whitespace-nowrap">{t.name}</span>
                   {t.subindustry && (
-                    <span className="ml-auto pl-3 text-[10px] text-muted-foreground dark:text-muted-foreground/60 whitespace-nowrap">{t.subindustry}</span>
+                    <span className="ml-auto pl-3 text-[10px] text-muted-foreground dark:text-muted-foreground/85 whitespace-nowrap">{t.subindustry}</span>
                   )}
                 </CommandItem>
               ))}
@@ -3166,7 +3166,7 @@ function SeriesPicker({
                       >
                         <Check className={`w-3 h-3 mr-1.5 flex-shrink-0 ${metric === s.id ? "opacity-100" : "opacity-0"}`} />
                         <span className="whitespace-nowrap">{s.label}</span>
-                        <span className="ml-auto pl-3 text-[9px] text-muted-foreground dark:text-muted-foreground/50">{s.freq}</span>
+                        <span className="ml-auto pl-3 text-[9px] text-muted-foreground dark:text-muted-foreground/85">{s.freq}</span>
                       </CommandItem>
                     ))}
                   </CommandGroup>
@@ -3983,7 +3983,7 @@ export default function Correlation() {
         <div className="flex items-center justify-end px-1 pt-1 -mb-1.5">
           <Hinted id="corr-sidebar-collapse"><button
             onClick={() => setSidebarCollapsed(true)}
-            className="p-0.5 text-muted-foreground dark:text-muted-foreground/60 hover:text-foreground"
+            className="p-0.5 text-muted-foreground dark:text-muted-foreground/85 hover:text-foreground"
             data-testid="corr-sidebar-collapse"
           >
             <ChevronLeft className="w-3.5 h-3.5" />
@@ -4046,7 +4046,7 @@ export default function Correlation() {
               <div><span className="text-purple-400 font-bold">STRETCH</span> (Spread-Z) — the earned reconvergence trade: correlation intact, spread at a multi-sigma extreme, Dickey-Fuller confirms mean reversion. LONG cheap leg / SHORT rich leg.</div>
               <div><span className="text-green-400 font-bold">RECOUPLE</span> — broken pair whose correlation is healing (Δρ turning up): reconvergence entry timing.</div>
               <div><span className="text-foreground/80 font-bold">Idio</span> — single names decoupling from subindustry peers; collapsed peer-ρ + underperformance = SHORT candidate, + outperformance = LONG candidate.</div>
-              <div className="text-muted-foreground dark:text-muted-foreground/80">Evidence columns on every pair row: Spread z, MR ✓/✗ + half-life, and each leg's move z ("who moved").</div>
+              <div className="text-muted-foreground dark:text-muted-foreground/85">Evidence columns on every pair row: Spread z, MR ✓/✗ + half-life, and each leg's move z ("who moved").</div>
               <div>Gap ranks how stretched the dislocated timeframe is vs the calm one. Pin any row to open the pair on the Pairwise tab with the TF Divergence panel.</div>
             </div>
             <div className="border border-border/20 rounded p-2 bg-card/20 text-[10px] text-muted-foreground space-y-1">
@@ -4298,7 +4298,7 @@ export default function Correlation() {
                       >
                         {t.name}
                       </button></Hinted>
-                      <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/50 truncate max-w-[90px]">
+                      <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/85 truncate max-w-[90px]">
                         {(t.macroA ?? t.metricA ?? "?")}/{(t.macroB ?? t.metricB ?? "?")}
                       </span>
                       <Hinted id="corr-template-delete"><button
@@ -4449,7 +4449,7 @@ export default function Correlation() {
                         >
                           {l.name}
                         </button></Hinted>
-                        <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/50">{l.specs.length}</span>
+                        <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/85">{l.specs.length}</span>
                         <Hinted id="matrix-list-update"><button
                           className="opacity-0 group-hover:opacity-100 p-0.5 text-[9px] text-muted-foreground hover:text-primary"
                           onClick={() => persistMatrixLists(matrixLists.map((x) => (x.id === l.id ? { ...x, specs: [...matrixSpecs] } : x)))}
@@ -4641,7 +4641,7 @@ export default function Correlation() {
                 renderRow={(t: any) => (
                   <div className="flex items-baseline gap-1.5 px-1.5 h-full text-[10px] font-mono text-muted-foreground hover:bg-accent/30 border-b border-border/10 overflow-hidden whitespace-nowrap">
                     <span className="font-bold text-foreground/80">{scopeLabel(t)}</span>
-                    <span className="truncate text-[9px] text-muted-foreground dark:text-muted-foreground/60">{t.name}</span>
+                    <span className="truncate text-[9px] text-muted-foreground dark:text-muted-foreground/85">{t.name}</span>
                   </div>
                 )}
               />
@@ -5373,7 +5373,7 @@ function PairwiseView({
           <div key={stat.label} className="border border-border/30 rounded p-2 bg-card/30">
             <div className="text-[9px] uppercase font-semibold text-muted-foreground tracking-wider">{stat.label}</div>
             <div className="text-sm font-mono font-bold" style={{ color: guardText(stat.color) }}>{stat.value}</div>
-            {(stat as any).sub && <div className="text-[8px] font-mono text-muted-foreground dark:text-muted-foreground/60 mt-0.5">{(stat as any).sub}</div>}
+            {(stat as any).sub && <div className="text-[8px] font-mono text-muted-foreground dark:text-muted-foreground/85 mt-0.5">{(stat as any).sub}</div>}
           </div>
         ))}
       </div>
@@ -5523,7 +5523,7 @@ function PairwiseView({
             <Hinted id="corr-toggle-axis-labels" hint={corrHint("corr-toggle-axis-labels", { read: labelsModeTitle(chartChrome.axisLabels) })}><Button
               variant="ghost"
               size="sm"
-              className={`h-6 px-2 text-[10px] gap-1 ${chartChrome.axisLabels === false ? "text-muted-foreground dark:text-muted-foreground/50" : chartChrome.axisLabels === "hover" ? "text-primary" : ""}`}
+              className={`h-6 px-2 text-[10px] gap-1 ${chartChrome.axisLabels === false ? "text-muted-foreground dark:text-muted-foreground/85" : chartChrome.axisLabels === "hover" ? "text-primary" : ""}`}
               onClick={() => setChartChrome({ axisLabels: cycleLabelsMode(chartChrome.axisLabels) })}
               data-testid="corr-toggle-axis-labels"
               data-mode={chartChrome.axisLabels === false ? "off" : chartChrome.axisLabels === "hover" ? "hover" : "on"}
@@ -5533,7 +5533,7 @@ function PairwiseView({
             <Hinted id="corr-toggle-price-lines" hint={corrHint("corr-toggle-price-lines", { read: priceLinesModeTitle(chartChrome.priceLines) })}><Button
               variant="ghost"
               size="sm"
-              className={`h-6 px-2 text-[10px] gap-1 ${chartChrome.priceLines === false ? "text-muted-foreground dark:text-muted-foreground/50" : chartChrome.priceLines === "hover" ? "text-primary" : ""}`}
+              className={`h-6 px-2 text-[10px] gap-1 ${chartChrome.priceLines === false ? "text-muted-foreground dark:text-muted-foreground/85" : chartChrome.priceLines === "hover" ? "text-primary" : ""}`}
               onClick={() => setChartChrome({ priceLines: cycleLabelsMode(chartChrome.priceLines) })}
               data-testid="corr-toggle-price-lines"
               data-mode={chromeModeName(chartChrome.priceLines)}
@@ -5887,7 +5887,7 @@ function UniverseMatrixView({
         <span className="text-[9px]">
           <span className="inline-block w-2 h-2 rounded-full bg-green-500 mr-1" />+corr
           <span className="inline-block w-2 h-2 rounded-full bg-red-500 mx-1 ml-2" />−corr
-          <span className="text-muted-foreground dark:text-muted-foreground/40 ml-2">ns = not significant (p&gt;0.05)</span>
+          <span className="text-muted-foreground dark:text-muted-foreground/85 ml-2">ns = not significant (p&gt;0.05)</span>
         </span>
       </div>
 

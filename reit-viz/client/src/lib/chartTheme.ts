@@ -56,7 +56,7 @@ const THEMES: Record<ResolvedTheme, ChartTheme> = {
     theme: "dark",
     bg: "#0e1115",
     text: "#7a8a9e",
-    textMuted: "rgba(255,255,255,0.45)",
+    textMuted: "rgba(255,255,255,0.55)",
     textStrong: "#e2e8f0",
     border: "rgba(255,255,255,0.08)",
     grid: "rgba(255,255,255,0.04)",
@@ -120,25 +120,25 @@ export function guardLine(color: string, t: ResolvedTheme = currentTheme()): str
 
 /**
  * Data-coloured TEXT (a value printed in its series / signal colour) made
- * readable on the current theme: light → 5:1 against the page (AA + tint headroom);
- * dark → unchanged. Read at render — the App root re-renders on a theme switch.
+ * readable on the current theme: 5:1 against the page in both (AA + headroom for
+ * cards / tints) — light darkens, dark lightens; colours that already pass are
+ * returned as is. Read at render — the App root re-renders on a theme switch.
  */
 export function guardText(color: string, t?: ResolvedTheme): string;
 export function guardText(color: string | undefined, t?: ResolvedTheme): string | undefined;
 export function guardText(color: string | undefined, t: ResolvedTheme = currentTheme()): string | undefined {
   if (!color) return color;
-  // 5:1 against the page leaves AA (4.5) headroom when the text sits on a pale tint.
-  return t === "light" ? ensureContrast(color, THEMES[t].bg, 5) : color;
+  // 5:1 against the page leaves AA (4.5) headroom when the text sits on a card or tint.
+  return ensureContrast(color, THEMES[t].bg, 5);
 }
 
 /**
  * Recharts `<Legend formatter={legendText}>`: legend labels are TEXT, but Recharts
- * paints them in the series colour (a line colour, guarded only to 3:1). Light →
- * the label gets the 5:1 text guard while the icon keeps the series colour;
- * dark → the label is returned untouched.
+ * paints them in the series colour (a line colour, guarded only to 3:1 / 2:1). The
+ * label gets the 5:1 text guard while the icon keeps the series colour.
  */
 export function legendText(value: unknown, entry?: { color?: string }): ReactNode {
   const label = value as ReactNode;
-  if (currentTheme() === "dark" || !entry?.color) return label;
-  return createElement("span", { style: { color: guardText(entry.color, "light") } }, label);
+  if (!entry?.color) return label;
+  return createElement("span", { style: { color: guardText(entry.color) } }, label);
 }

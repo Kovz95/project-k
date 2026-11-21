@@ -479,7 +479,7 @@ export function MaRow({
               <Hinted id="shared-ind-row-remove" hint={indHint("shared-ind-row-remove", `${label} ${l.p}.`)}><button
                 type="button"
                 onClick={() => removeLine(i)}
-                className="p-0.5 text-muted-foreground dark:text-muted-foreground/60 hover:text-foreground"
+                className="p-0.5 text-muted-foreground dark:text-muted-foreground/85 hover:text-foreground"
                 data-testid={`ma-remove-${colorKey}-${i}`}
               >
                 <X className="w-3 h-3" />
@@ -712,7 +712,7 @@ export function InstanceRows({
               <Hinted id="shared-ind-row-duplicate" hint={indHint("shared-ind-row-duplicate", `${instanceLabel(indKey, inst)}.`)}><button
                 type="button"
                 onClick={() => onChange([...instances, { ...inst, iid: nextIid(instances), pane: undefined }])}
-                className="p-0.5 text-muted-foreground dark:text-muted-foreground/60 hover:text-foreground"
+                className="p-0.5 text-muted-foreground dark:text-muted-foreground/85 hover:text-foreground"
                 data-testid={`inst-dup-${indKey}-${i}`}
               >
                 <Copy className="w-3 h-3" />
@@ -720,12 +720,12 @@ export function InstanceRows({
               <Hinted id="shared-ind-row-remove" hint={indHint("shared-ind-row-remove", `${instanceLabel(indKey, inst)}.`)}><button
                 type="button"
                 onClick={() => removeInstance(i)}
-                className="p-0.5 text-muted-foreground dark:text-muted-foreground/60 hover:text-foreground"
+                className="p-0.5 text-muted-foreground dark:text-muted-foreground/85 hover:text-foreground"
                 data-testid={`inst-remove-${indKey}-${i}`}
               >
                 <X className="w-3 h-3" />
               </button></Hinted>
-              <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/50 truncate max-w-[70px]" title={instanceLabel(indKey, inst)}>
+              <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/85 truncate max-w-[70px]" title={instanceLabel(indKey, inst)}>
                 {instanceLabel(indKey, inst)}
               </span>
             </div>
@@ -1129,11 +1129,11 @@ export function RegistryIndicatorControls({
         data-testid="indicator-search"
       /></Hinted>
       {categories.length === 0 && (
-        <div className="text-[10px] text-muted-foreground dark:text-muted-foreground/50 px-0.5">No indicators match “{indSearch}”.</div>
+        <div className="text-[10px] text-muted-foreground dark:text-muted-foreground/85 px-0.5">No indicators match “{indSearch}”.</div>
       )}
       {categories.map((cat) => (
         <div key={cat} className="space-y-3">
-          <div className="text-[9px] text-muted-foreground dark:text-muted-foreground/70 font-semibold uppercase tracking-wider">{cat}</div>
+          <div className="text-[9px] text-muted-foreground dark:text-muted-foreground/85 font-semibold uppercase tracking-wider">{cat}</div>
           {ALL_REGISTRY_INDICATORS.filter((d) => d.category === cat && matchDef(d)).map((def) => {
             const st = reg[def.id];
             const instances = getInstances(activeIndicators, def.id);
@@ -1145,7 +1145,7 @@ export function RegistryIndicatorControls({
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-baseline gap-1.5">
                     <Label className="text-xs font-medium">{def.label}</Label>
-                    <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/50">
+                    <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/85">
                       {def.renderTarget === "pane" ? "sub-pane" : "overlay"}
                     </span>
                   </div>
@@ -1155,14 +1155,14 @@ export function RegistryIndicatorControls({
                         <Hinted id="shared-ind-copy-indicator" hint={indHint("shared-ind-copy-indicator", `${def.label}: ${instances.length} instance(s) → pick a target pane.`)}><PopoverTrigger asChild>
                           <button
                             type="button"
-                            className="p-0.5 text-muted-foreground dark:text-muted-foreground/60 hover:text-foreground"
+                            className="p-0.5 text-muted-foreground dark:text-muted-foreground/85 hover:text-foreground"
                             data-testid={`copy-indicator-${def.id}`}
                           >
                             <Copy className="w-3 h-3" />
                           </button>
                         </PopoverTrigger></Hinted>
                         <PopoverContent className="w-auto min-w-[9rem] p-1" align="end">
-                          <div className="text-[9px] text-muted-foreground dark:text-muted-foreground/70 px-1.5 py-0.5 uppercase tracking-wider truncate">Copy “{def.label}” to</div>
+                          <div className="text-[9px] text-muted-foreground dark:text-muted-foreground/85 px-1.5 py-0.5 uppercase tracking-wider truncate">Copy “{def.label}” to</div>
                           {copyTargets.map((t) => (
                             <Hinted key={String(t.id)} id="shared-ind-copy-indicator-target" hint={indHint("shared-ind-copy-indicator-target", `${def.label} → ${t.label}.`)}><button
                               type="button"
@@ -1522,12 +1522,12 @@ export default function IndicatorsPanel<Id extends number | string>({
                 /></Hinted>
                 <span className="text-[10px] text-muted-foreground">
                   Lookback window lines on hover
-                  {total > 0 && <span className="ml-1 text-muted-foreground dark:text-muted-foreground/70" data-testid="lookback-count">· {shown} of {total}</span>}
+                  {total > 0 && <span className="ml-1 text-muted-foreground dark:text-muted-foreground/85" data-testid="lookback-count">· {shown} of {total}</span>}
                 </span>
               </label>
               <HintExplainer id="shared-ind-lookback-master" />
               {total > 0 && masterOn && (
-                <span className="flex items-center gap-1 text-[9px] text-muted-foreground dark:text-muted-foreground/70">
+                <span className="flex items-center gap-1 text-[9px] text-muted-foreground dark:text-muted-foreground/85">
                   <Hinted id="shared-ind-lookback-all" hint={indHint("shared-ind-lookback-all", shown === total ? "Every line is already on." : `${total - shown} line(s) are turned off now.`)}><button
                     type="button"
                     className={`underline-offset-2 ${shown === total ? "opacity-40" : "hover:underline hover:text-foreground"}`}
@@ -1564,7 +1564,7 @@ export default function IndicatorsPanel<Id extends number | string>({
                     className="scale-75"
                     data-testid="toggle-lookback-mirror"
                   /></Hinted>
-                  <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/80">Also on indicator sub-panes</span>
+                  <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/85">Also on indicator sub-panes</span>
                 </label>
               )}
             </div>
@@ -2761,7 +2761,7 @@ export function IndicatorOverlays({
               </Button></Hinted>
             </div>
           ) : (
-            <p className="text-[10px] text-muted-foreground dark:text-muted-foreground/60 italic">
+            <p className="text-[10px] text-muted-foreground dark:text-muted-foreground/85 italic">
               Enable a sub-chart indicator (RSI, MACD, ATR, etc.) first, then add overlays here.
             </p>
           )}
@@ -2990,7 +2990,7 @@ export function IndicatorColorEditor() {
         <div className="space-y-3">
           {/* Moving Averages */}
           <div className="space-y-1">
-            <p className="text-[9px] text-muted-foreground dark:text-muted-foreground/70 font-medium">Moving Averages</p>
+            <p className="text-[9px] text-muted-foreground dark:text-muted-foreground/85 font-medium">Moving Averages</p>
             <div className="grid grid-cols-2 gap-x-3 gap-y-1">
               <ColorSwatch colorKey="sma" label="SMA" />
               <ColorSwatch colorKey="ema" label="EMA" />
@@ -3010,7 +3010,7 @@ export function IndicatorColorEditor() {
 
           {/* Bollinger */}
           <div className="space-y-1">
-            <p className="text-[9px] text-muted-foreground dark:text-muted-foreground/70 font-medium">Bollinger Bands</p>
+            <p className="text-[9px] text-muted-foreground dark:text-muted-foreground/85 font-medium">Bollinger Bands</p>
             <div className="grid grid-cols-2 gap-x-3 gap-y-1">
               <ColorSwatch colorKey="bollinger_basis" label="Basis" />
               <ColorSwatch colorKey="bollinger_band" label="Bands" />
@@ -3019,7 +3019,7 @@ export function IndicatorColorEditor() {
 
           {/* RSI */}
           <div className="space-y-1">
-            <p className="text-[9px] text-muted-foreground dark:text-muted-foreground/70 font-medium">RSI</p>
+            <p className="text-[9px] text-muted-foreground dark:text-muted-foreground/85 font-medium">RSI</p>
             <div className="grid grid-cols-2 gap-x-3 gap-y-1">
               <ColorSwatch colorKey="rsi_line" label="Line" />
             </div>
@@ -3027,7 +3027,7 @@ export function IndicatorColorEditor() {
 
           {/* MACD */}
           <div className="space-y-1">
-            <p className="text-[9px] text-muted-foreground dark:text-muted-foreground/70 font-medium">MACD</p>
+            <p className="text-[9px] text-muted-foreground dark:text-muted-foreground/85 font-medium">MACD</p>
             <div className="grid grid-cols-2 gap-x-3 gap-y-1">
               <ColorSwatch colorKey="macd_line" label="MACD" />
               <ColorSwatch colorKey="macd_signal" label="Signal" />
@@ -3038,7 +3038,7 @@ export function IndicatorColorEditor() {
 
           {/* Stochastic */}
           <div className="space-y-1">
-            <p className="text-[9px] text-muted-foreground dark:text-muted-foreground/70 font-medium">Stochastic</p>
+            <p className="text-[9px] text-muted-foreground dark:text-muted-foreground/85 font-medium">Stochastic</p>
             <div className="grid grid-cols-2 gap-x-3 gap-y-1">
               <ColorSwatch colorKey="stoch_k" label="%K" />
               <ColorSwatch colorKey="stoch_d" label="%D" />
@@ -3047,7 +3047,7 @@ export function IndicatorColorEditor() {
 
           {/* Other */}
           <div className="space-y-1">
-            <p className="text-[9px] text-muted-foreground dark:text-muted-foreground/70 font-medium">Other</p>
+            <p className="text-[9px] text-muted-foreground dark:text-muted-foreground/85 font-medium">Other</p>
             <div className="grid grid-cols-2 gap-x-3 gap-y-1">
               <ColorSwatch colorKey="atr" label="ATR" />
               <ColorSwatch colorKey="roc" label="ROC" />
@@ -3058,7 +3058,7 @@ export function IndicatorColorEditor() {
 
           {/* Heikin-Ashi */}
           <div className="space-y-1">
-            <p className="text-[9px] text-muted-foreground dark:text-muted-foreground/70 font-medium">Heikin-Ashi</p>
+            <p className="text-[9px] text-muted-foreground dark:text-muted-foreground/85 font-medium">Heikin-Ashi</p>
             <div className="grid grid-cols-2 gap-x-3 gap-y-1">
               <ColorSwatch colorKey="ha_up" label="Up" />
               <ColorSwatch colorKey="ha_down" label="Down" />

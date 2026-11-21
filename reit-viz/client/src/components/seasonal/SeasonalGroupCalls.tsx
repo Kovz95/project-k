@@ -369,7 +369,7 @@ export function SeasonalGroupCalls({ rows, exRows, exBusy, exProgress, exEnabled
               {res.levels.map((l) => (
                 <Hinted key={l.level} id="sgc-level"><button disabled={!l.contrast} onClick={() => setLevel(l.level)} data-testid={`sgc-level-${l.level}`}
                   title={l.contrast ? `${l.groups} groups` : "Every name in scope is in one group at this level — no contrast"}
-                  className={`px-1.5 py-0.5 ${lv === l.level ? "bg-primary text-primary-foreground" : l.contrast ? "hover:bg-muted" : "text-muted-foreground dark:text-muted-foreground/40"}`}>{tax.label(l.level)}</button></Hinted>
+                  className={`px-1.5 py-0.5 ${lv === l.level ? "bg-primary text-primary-foreground" : l.contrast ? "hover:bg-muted" : "text-muted-foreground dark:text-muted-foreground/85"}`}>{tax.label(l.level)}</button></Hinted>
               ))}
             </div>
             <div className="flex border border-border rounded">

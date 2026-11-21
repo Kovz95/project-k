@@ -70,7 +70,7 @@ export function UniversePinBanner({
         <span className="inline-flex flex-wrap gap-x-2">
           <span className="text-muted-foreground">Live definition vs saved:</span>
           <Names label="+ new" names={diff.added} tone="text-emerald-700 dark:text-emerald-400" testId={`${testIdPrefix}-added`} />
-          <Names label="− gone" names={diff.dropped} tone="text-rose-600 dark:text-rose-400" testId={`${testIdPrefix}-dropped`} />
+          <Names label="− gone" names={diff.dropped} tone="text-rose-700 dark:text-rose-400" testId={`${testIdPrefix}-dropped`} />
         </span>
       )}
       {s.mode === "exact" && missing.length > 0 && (

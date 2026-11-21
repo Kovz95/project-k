@@ -174,7 +174,7 @@ export default function FundamentalsConceptEditor({ companies }: { companies: st
                           <td className="px-1.5 py-0.5 whitespace-nowrap">
                             {busyRow === c.id ? <Loader2 className="w-3 h-3 animate-spin" /> : cur ? (
                               <span className={`px-1 rounded ${SOURCE_CLASS[cur.source] ?? ""}`} data-testid={`fund-concept-source-${c.id}`}>{SOURCE_LABEL[cur.source] ?? cur.source}</span>
-                            ) : <span className="text-muted-foreground dark:text-muted-foreground/60">—</span>}
+                            ) : <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>}
                           </td>
                         </tr>
                       );

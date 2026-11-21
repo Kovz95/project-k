@@ -368,8 +368,8 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, pairsBusy, loadPa
                     <td className="px-1.5 text-right font-mono font-semibold">{fmt(p.w.tStat)}</td>
                     <td className="px-1.5 text-right font-mono">{p.w.years}</td>
                     <td className={`px-1.5 text-right font-mono whitespace-nowrap ${tone(p.w.current?.ret ?? null)}`}>{p.w.current ? pct(p.w.current.ret, 1) : "—"}{track === "against" && <span className="ml-1 px-1 rounded bg-yellow-400/25 text-yellow-900 dark:text-yellow-300 text-[9px] font-semibold font-sans" data-testid={`srk-w-against-${side}-${p.row.ticker}`}>against</span>}{track === "with" && <span className="ml-0.5 text-[9px] text-emerald-400">✓</span>}</td>
-                    <td className="px-1.5 text-right whitespace-nowrap" data-testid={`srk-w-course-${side}-${p.row.ticker}`}>{p.w.course ? <CourseBadge course={p.w.course} bull={bull} compact unit={mv.unit} /> : <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>}</td>
-                    <td className="px-1.5 text-right">{p.w.course ? <CourseRest course={p.w.course} bull={bull} unit={mv.unit} /> : <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>}</td>
+                    <td className="px-1.5 text-right whitespace-nowrap" data-testid={`srk-w-course-${side}-${p.row.ticker}`}>{p.w.course ? <CourseBadge course={p.w.course} bull={bull} compact unit={mv.unit} /> : <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>}</td>
+                    <td className="px-1.5 text-right">{p.w.course ? <CourseRest course={p.w.course} bull={bull} unit={mv.unit} /> : <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>}</td>
                     <td className="px-1.5 text-right font-mono text-muted-foreground">{p.count}</td>
                     <td className="px-1 whitespace-nowrap" onClick={(e) => e.stopPropagation()}><OpenInChartsButton ticker={p.row.ticker} source="Event Lab · Seasonal Rank" testId={`srk-w-chart-${side}-${p.row.ticker}`} />{loadPaths && <PeriodChartsButton symbol={p.row.ticker} label={`${p.row.ticker} · ${p.w.startLabel} → ${p.w.endLabel} (${bull ? "bullish" : "bearish"})`} source="Event Lab · Seasonal Rank" bullish={bull} load={() => loadPaths(p.row, p.w)} className="ml-1" testId={`srk-w-period-${side}-${p.row.ticker}`} />}</td>
                   </tr>
@@ -762,9 +762,9 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars, mv = P
                     return (
                       <>
                         <td className="px-1.5 text-right whitespace-nowrap" data-testid={`srk-course-${v.ticker}`} title={lc ? `Live window ${lc.label} (t ${lc.t.toFixed(2)})` : none}>
-                          {lc ? <CourseBadge course={lc.c} bull={lc.bull} compact unit={mv.unit} /> : <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>}
+                          {lc ? <CourseBadge course={lc.c} bull={lc.bull} compact unit={mv.unit} /> : <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>}
                         </td>
-                        <td className="px-1.5 text-right" data-testid={`srk-rest-${v.ticker}`}>{lc ? <CourseRest course={lc.c} bull={lc.bull} unit={mv.unit} /> : <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>}</td>
+                        <td className="px-1.5 text-right" data-testid={`srk-rest-${v.ticker}`}>{lc ? <CourseRest course={lc.c} bull={lc.bull} unit={mv.unit} /> : <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>}</td>
                       </>
                     );
                   })()}

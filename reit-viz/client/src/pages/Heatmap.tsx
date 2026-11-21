@@ -814,10 +814,10 @@ export default function Heatmap() {
         return (<>
           <td className="px-2 py-1 text-right text-[11px] whitespace-nowrap" data-testid={`heatmap-course-${r.ticker}`}
             title={lc ? `Live ${lc.bull ? "bullish" : "bearish"} window ${lc.label} (t ${lc.t.toFixed(2)})` : asOfOffset > 0 ? "Blank on an as-of date — “Seasonal: on track?” reads today's live window" : "No live seasonal window with a reading on the side conviction favours"}>
-            {lc ? <CourseBadge course={lc.c} bull={lc.bull} compact /> : <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>}
+            {lc ? <CourseBadge course={lc.c} bull={lc.bull} compact /> : <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>}
           </td>
           <td className="px-2 py-1 text-right text-[11px] whitespace-nowrap border-r border-border/40" data-testid={`heatmap-rest-${r.ticker}`}>
-            {lc ? <CourseRest course={lc.c} bull={lc.bull} /> : <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>}
+            {lc ? <CourseRest course={lc.c} bull={lc.bull} /> : <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>}
           </td>
         </>);
       })()}
@@ -1345,7 +1345,7 @@ export default function Heatmap() {
                 <span className={`truncate flex-1 ${e.cross ? "text-amber-300 dark:text-amber-300/80" : "text-foreground/85"}`}>{e.a}/{e.b}{e.cross ? "†" : ""}</span>
                 <span className={`tabular-nums w-9 text-right ${e.z >= 0 ? "text-emerald-400" : "text-red-400"}`}>{e.z >= 0 ? "+" : ""}{e.z.toFixed(1)}</span>
                 <span
-                  className={`tabular-nums w-10 text-right text-[10px] ${e.cross ? "text-amber-400 dark:text-amber-400/50" : e.hl == null ? "text-amber-400 dark:text-amber-400/80" : e.hl <= trailingDays / 3 ? "text-foreground/70" : "text-foreground dark:text-foreground/35"}`}
+                  className={`tabular-nums w-10 text-right text-[10px] ${e.cross ? "text-amber-400 dark:text-amber-400/65" : e.hl == null ? "text-amber-400 dark:text-amber-400/80" : e.hl <= trailingDays / 3 ? "text-foreground/70" : "text-foreground dark:text-foreground/55"}`}
                 >
                   {e.cross ? "cal?" : e.hl != null ? `${Math.round(e.hl)}d` : "∞"}
                 </span>
@@ -1456,9 +1456,9 @@ export default function Heatmap() {
               {/* Metric-family section row (plain-English plan §1.4 / §C13). */}
               <tr className="border-b border-border/40" data-testid="heatmap-section-row">
                 <th colSpan={4} className="sticky left-0 bg-card z-30 border-r border-border/40" />
-                <th colSpan={2} className="px-2 pt-1 text-center text-[9px] font-medium uppercase tracking-wider text-muted-foreground dark:text-muted-foreground/70 border-r border-border/40">Seasonal</th>
+                <th colSpan={2} className="px-2 pt-1 text-center text-[9px] font-medium uppercase tracking-wider text-muted-foreground dark:text-muted-foreground/85 border-r border-border/40">Seasonal</th>
                 {sectionSpans.map((s, i) => (
-                  <th key={`${s.title}-${i}`} colSpan={s.span} className="px-2 pt-1 text-center text-[9px] font-medium uppercase tracking-wider text-muted-foreground dark:text-muted-foreground/70 border-l border-border/40 whitespace-nowrap" data-testid={`heatmap-section-${i}`}>{s.title}</th>
+                  <th key={`${s.title}-${i}`} colSpan={s.span} className="px-2 pt-1 text-center text-[9px] font-medium uppercase tracking-wider text-muted-foreground dark:text-muted-foreground/85 border-l border-border/40 whitespace-nowrap" data-testid={`heatmap-section-${i}`}>{s.title}</th>
                 ))}
               </tr>
               <tr>
@@ -1505,7 +1505,7 @@ export default function Heatmap() {
                     <div className="flex items-center justify-end gap-1">
                       {/* header/help fall back to short/label: saved user columns carry only those (§4 item 1). */}
                       <Hinted id={`heatmap-col-${col.key}`} hint={modeNote ? { ...colHelp(col), note: modeNote } : colHelp(col)} span>
-                        <span className="whitespace-normal inline-block max-w-[7rem] text-right">{colHeader(col)}{modeSuffix && <span className="block normal-case font-normal tracking-normal text-muted-foreground dark:text-muted-foreground/80">{modeSuffix.trim()}</span>}</span>
+                        <span className="whitespace-normal inline-block max-w-[7rem] text-right">{colHeader(col)}{modeSuffix && <span className="block normal-case font-normal tracking-normal text-muted-foreground dark:text-muted-foreground/85">{modeSuffix.trim()}</span>}</span>
                       </Hinted>
                       <SortIcon colKey={col.key} />
                       <ColumnFilterButton cf={cf} columnKey={col.key} rows={baseRows} />
@@ -1513,14 +1513,14 @@ export default function Heatmap() {
                         <>
                           <button
                             type="button"
-                            className="text-muted-foreground dark:text-muted-foreground/70 hover:text-foreground font-mono normal-case"
+                            className="text-muted-foreground dark:text-muted-foreground/85 hover:text-foreground font-mono normal-case"
                             onClick={(e) => { e.stopPropagation(); flipExtraCol(col.key); }}
                             title={col.lowerIsGreen ? "Lower = green (cheap). Click: higher = green" : "Higher = green. Click: lower = green (cheap)"}
                             data-testid={`heatmap-flip-${col.key}`}
                           >{col.lowerIsGreen ? "low = green" : "high = green"}</button>
                           <button
                             type="button"
-                            className="text-muted-foreground dark:text-muted-foreground/70 hover:text-destructive"
+                            className="text-muted-foreground dark:text-muted-foreground/85 hover:text-destructive"
                             onClick={(e) => { e.stopPropagation(); removeExtraCol(col.key); }}
                             title={`Remove column ${col.label}`}
                             data-testid={`heatmap-remove-${col.key}`}

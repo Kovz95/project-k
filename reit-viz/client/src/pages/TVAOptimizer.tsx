@@ -883,7 +883,7 @@ export default function TVAOptimizer() {
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Side</label>
                 <div className="flex gap-px">
-                  <Hinted id="tva-eval-side-long"><button data-testid="tva-eval-side-long" className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "long" ? "bg-emerald-700 dark:bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setEvalSide("long")}>Long</button></Hinted>
+                  <Hinted id="tva-eval-side-long"><button data-testid="tva-eval-side-long" className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "long" ? "bg-emerald-700 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setEvalSide("long")}>Long</button></Hinted>
                   <Hinted id="tva-eval-side-short"><button data-testid="tva-eval-side-short" className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "short" ? "bg-red-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`} onClick={() => setEvalSide("short")}>Short</button></Hinted>
                 </div>
               </div>
@@ -1294,8 +1294,8 @@ export default function TVAOptimizer() {
                       <OpenInChartsButton ticker={chartsSym(e.ticker)} source="TVA Optimizer" testId={`tva-open-charts-${e.ticker}`} className="ml-1.5" />
                     </span>
                     <span className="text-[10px] font-mono text-muted-foreground flex-1 truncate">{e.name}</span>
-                    <span className={`font-mono text-[10px] font-bold w-12 text-center ${signal === "BULL" ? "text-green-700 dark:text-green-500" : signal === "BEAR" ? "text-red-700 dark:text-red-500" : "text-muted-foreground"}`}>{signal}</span>
-                    <span className={`font-mono text-[10px] w-16 text-center ${e.bestDirection === "long" ? "text-green-700 dark:text-green-500" : "text-red-700 dark:text-red-500"}`}>{e.bestDirection.toUpperCase()}</span>
+                    <span className={`font-mono text-[10px] font-bold w-12 text-center ${signal === "BULL" ? "text-green-700 dark:text-green-500" : signal === "BEAR" ? "text-red-700 dark:text-red-400" : "text-muted-foreground"}`}>{signal}</span>
+                    <span className={`font-mono text-[10px] w-16 text-center ${e.bestDirection === "long" ? "text-green-700 dark:text-green-500" : "text-red-700 dark:text-red-400"}`}>{e.bestDirection.toUpperCase()}</span>
                     <span className="font-mono text-xs font-bold w-12 text-center rounded px-1 py-0.5"
                       style={{ backgroundColor: (scoreBackgroundColor as any)(e.bestScore), color: (scoreTextColor as any)(e.bestScore) }}>
                       {e.bestScore.toFixed(0)}
@@ -1358,7 +1358,7 @@ export default function TVAOptimizer() {
                                 <React.Fragment key={c.configLabel + dir.direction}>
                                   <tr className="border-b border-border/30">
                                     <td className="p-1 truncate max-w-[260px]">{c.configLabel}</td>
-                                    <td className={`p-1 text-center ${dir.direction === "long" ? "text-green-700 dark:text-green-500" : "text-red-700 dark:text-red-500"}`}>{dir.direction === "long" ? "L" : "S"}</td>
+                                    <td className={`p-1 text-center ${dir.direction === "long" ? "text-green-700 dark:text-green-500" : "text-red-700 dark:text-red-400"}`}>{dir.direction === "long" ? "L" : "S"}</td>
                                     <td className="p-1 text-center">{dir.summary.count}</td>
                                     <td className="p-1 text-center"
                                       style={{ color: (scoreTextColor as any)(dir.composite.score), backgroundColor: (scoreBackgroundColor as any)(dir.composite.score) }}>
@@ -1372,7 +1372,7 @@ export default function TVAOptimizer() {
                                           {expanded ? "▾" : "▸"}
                                         </button></Hinted>
                                       ) : (
-                                        <span className="text-muted-foreground dark:text-muted-foreground/40">—</span>
+                                        <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>
                                       )}
                                     </td>
                                     {(FORWARD_HORIZONS as unknown as any[]).map((h: any) => (

@@ -1315,7 +1315,7 @@ export default function RSIRegimeOptimizer() {
                     data-testid="rsi-eval-side-long"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
                       evalSide === "long"
-                        ? "bg-emerald-700 dark:bg-emerald-600 text-white"
+                        ? "bg-emerald-700 text-white"
                         : "bg-background text-muted-foreground hover:text-foreground border border-border"
                     }`}
                     onClick={() => setEvalSide("long")}
@@ -1806,7 +1806,7 @@ export default function RSIRegimeOptimizer() {
                 {running ? (
                   <Hinted id="rsi-cancel"><button
                     data-testid="rsi-cancel"
-                    className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-700 dark:hover:bg-red-500"
+                    className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-700"
                     onClick={() => {
                       cancelRef.current = true;
                     }}

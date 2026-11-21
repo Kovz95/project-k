@@ -839,7 +839,7 @@ export default function RatesForward() {
             <div className="mt-2 flex items-center gap-3 text-[11px] flex-wrap">
               <span className="flex items-center gap-1.5"><span className="inline-block w-2.5 h-2.5 rounded-sm bg-blue-500/60" /><span className="text-muted-foreground">Risk-neutral expectations</span></span>
               <span className="flex items-center gap-1.5"><span className="inline-block w-2.5 h-2.5 rounded-sm bg-amber-500" /><span className="text-muted-foreground">Fitted total (= exp + TP)</span></span>
-              <span className="text-muted-foreground dark:text-muted-foreground/70">Vertical band = term premium</span>
+              <span className="text-muted-foreground dark:text-muted-foreground/85">Vertical band = term premium</span>
             </div>
             <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
               <StatCard label="Term premium" value={<span className="font-semibold text-amber-400" data-testid="term-premium-latest">{fmtRate(tenDecompInfo.tp?.value)}</span>} sub={tenDecompInfo.tp30 != null ? `${tenDecompInfo.tp30 >= 0 ? "+" : ""}${(tenDecompInfo.tp30 * 100).toFixed(0)}bp 30d` : undefined} />

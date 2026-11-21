@@ -52,6 +52,9 @@ html {
   --accent-foreground: 222 25% 12%;
   --destructive: 0 72% 38%;
   --destructive-foreground: 0 0% 100%;
+  /* text-primary / text-destructive (Tailwind textColor) — same as the fills in light. */
+  --primary-text: 201 92% 28%;
+  --destructive-text: 0 72% 38%;
   --input: 220 13% 80%;
   --ring: 201 92% 31%;
   --chart-1: 201 92% 31%;
@@ -112,11 +115,16 @@ html {
   --secondary: 220 15% 18%;
   --secondary-foreground: 210 20% 92%;
   --muted: 220 15% 16%;
-  --muted-foreground: 215 12% 55%;
+  /* 62% (was 55%): grey text reads ≥ 4.5:1 even on muted / secondary fills. */
+  --muted-foreground: 215 12% 62%;
   --accent: 220 14% 16%;
   --accent-foreground: 210 20% 92%;
   --destructive: 0 72% 51%;
   --destructive-foreground: 0 0% 98%;
+  /* Accent / error TEXT is lighter than its fill so it reads on dark surfaces and on
+     its own /20–/30 tint; the fills stay put so text on solid buttons keeps contrast. */
+  --primary-text: 199 89% 58%;
+  --destructive-text: 0 90% 70%;
   --input: 220 15% 22%;
   --ring: 199 89% 48%;
   --chart-1: 199 89% 48%;

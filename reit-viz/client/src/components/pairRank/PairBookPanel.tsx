@@ -171,7 +171,7 @@ export function PairBookPanel({ legs, matrix, order, tau, confMin, specs, onDeta
             <option value="">latest before today</option>
             {(snaps ?? []).map((x) => <option key={x.id} value={x.id}>{x.date}</option>)}
           </select></label></Hinted>
-        <Hinted id="prk-book-only-new"><label className={`flex items-center gap-1 cursor-pointer ${diff ? "text-muted-foreground" : "text-muted-foreground dark:text-muted-foreground/40"}`}>
+        <Hinted id="prk-book-only-new"><label className={`flex items-center gap-1 cursor-pointer ${diff ? "text-muted-foreground" : "text-muted-foreground dark:text-muted-foreground/85"}`}>
           <input type="checkbox" checked={onlyNew} disabled={!diff} onChange={(e) => setOnlyNew(e.target.checked)} data-testid="prk-book-only-new" /> only new ({newCount})</label></Hinted>
         <Hinted id="prk-book-limit"><label className="flex items-center gap-1 text-muted-foreground">top
           <Input type="number" min={1} step={10} value={limit} onChange={(e) => setLimit(Math.max(1, Math.round(+e.target.value || 1)))} className="h-6 w-14 text-[11px]" data-testid="prk-book-limit" /></label></Hinted>

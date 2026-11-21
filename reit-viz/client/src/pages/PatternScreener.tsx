@@ -1077,7 +1077,7 @@ export default function PatternScreener() {
                     .filter((r) => r.status === "error")
                     .slice(0, 10)
                     .map((r) => (
-                      <div key={r.ticker} className="text-rose-400 dark:text-rose-400/80">
+                      <div key={r.ticker} className="text-rose-400 dark:text-rose-400/85">
                         err · {r.ticker}: {r.errorMsg}
                       </div>
                     ))}

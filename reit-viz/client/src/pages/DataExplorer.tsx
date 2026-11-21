@@ -1137,16 +1137,16 @@ export default function DataExplorer() {
                     <ChevronRight className="w-3 h-3" />
                   )}
                   <span>Stats</span>
-                  <span className="font-normal text-muted-foreground dark:text-muted-foreground/70">{lookbackLabel}</span>
+                  <span className="font-normal text-muted-foreground">{lookbackLabel}</span>
                   {!statsExpanded && (
                     <>
-                      <span className="font-normal text-muted-foreground dark:text-muted-foreground/50">·</span>
+                      <span className="font-normal text-muted-foreground">·</span>
                       <Popover open={previewPickerOpen} onOpenChange={setPreviewPickerOpen}>
                         <PopoverTrigger asChild>
                           <button
                             type="button"
                             onClick={(e) => e.stopPropagation()}
-                            className="font-normal text-muted-foreground dark:text-muted-foreground/70 hover:text-foreground inline-flex items-center gap-0.5"
+                            className="font-normal text-muted-foreground hover:text-foreground inline-flex items-center gap-0.5"
                             title="Choose which statistic to preview"
                             data-testid="data-preview-stat-picker"
                           >
@@ -1294,7 +1294,7 @@ export default function DataExplorer() {
                           {s ? formatStat(s, sr.key, m) : ""}
                           {isCurrent && s && (() => {
                             const period = latestPeriodOf(m, s.currentIdx);
-                            return period ? <span className="font-normal text-muted-foreground dark:text-muted-foreground/80" title={`Latest print — ${period.full}`} data-testid={`dx-current-period-${m}`}> · {period.label}</span> : null;
+                            return period ? <span className="font-normal text-muted-foreground dark:text-muted-foreground/85" title={`Latest print — ${period.full}`} data-testid={`dx-current-period-${m}`}> · {period.label}</span> : null;
                           })()}
                         </td>
                       );
@@ -1694,12 +1694,12 @@ export default function DataExplorer() {
             title="Heat on the Current & %ile rows shows where the latest value sits within its look-back range: blue = low (near the bottom), rose = high (near the top), neutral in the middle."
             data-testid="data-heat-legend"
           >
-            <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/70 leading-none">Low</span>
+            <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/85 leading-none">Low</span>
             <div
               className="h-2 w-14 rounded-sm border border-border/40"
               style={{ background: heatGradientCss() }}
             />
-            <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/70 leading-none">High</span>
+            <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/85 leading-none">High</span>
           </div>
         )}
 
@@ -1799,7 +1799,7 @@ export default function DataExplorer() {
           />
           Hide stale columns
           {staleHiddenCount > 0 && (
-            <span className="tabular-nums text-[10px] text-muted-foreground dark:text-muted-foreground/80" data-testid="dx-stale-hidden-count">
+            <span className="tabular-nums text-[10px] text-muted-foreground dark:text-muted-foreground/85" data-testid="dx-stale-hidden-count">
               ({staleHiddenCount} stale hidden)
             </span>
           )}

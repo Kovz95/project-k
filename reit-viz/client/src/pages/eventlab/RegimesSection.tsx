@@ -451,9 +451,9 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
     return (
       <>
         <td className="px-1.5 text-right whitespace-nowrap border-l border-border" data-testid={`rg-course-${r.ticker}`}>
-          {c ? <CourseBadge course={c} bull={c.dir > 0} compact ctx="regime" unit={mv.unit} /> :<span className="text-muted-foreground dark:text-muted-foreground/50" title={summary && summary.daysIn ? `Today's spell is ${summary.daysIn} calendar days old — past the +${AFTER_LABEL[H]} horizon, or this name has no finished past spells${rel && (r.isBasket || r.isPair || r.priceOnly) ? " (no subindustry peers: switch to Absolute)" : ""}` : "No current spell"}>—</span>}
+          {c ? <CourseBadge course={c} bull={c.dir > 0} compact ctx="regime" unit={mv.unit} /> :<span className="text-muted-foreground dark:text-muted-foreground/85" title={summary && summary.daysIn ? `Today's spell is ${summary.daysIn} calendar days old — past the +${AFTER_LABEL[H]} horizon, or this name has no finished past spells${rel && (r.isBasket || r.isPair || r.priceOnly) ? " (no subindustry peers: switch to Absolute)" : ""}` : "No current spell"}>—</span>}
         </td>
-        <td className="px-1.5 text-right" data-testid={`rg-rest-${r.ticker}`}>{c ? <CourseRest course={c} bull={c.dir > 0} ctx="regime" unit={mv.unit} /> : <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>}</td>
+        <td className="px-1.5 text-right" data-testid={`rg-rest-${r.ticker}`}>{c ? <CourseRest course={c} bull={c.dir > 0} ctx="regime" unit={mv.unit} /> : <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>}</td>
       </>
     );
   };
@@ -1060,7 +1060,7 @@ function SensitivityPanel({ q, rel, names, target, setTarget, options, isComposi
                     one ? `luck ${luck == null ? "—" : luck.toFixed(2)}` : `${fmt(rel ? cell.posShareRel : cell.posShare)}% of ${cell.names} names have a positive spread`,
                   ].join("\n");
                   return (
-                    <td key={c.label} className={`px-2 py-0.5 text-right font-mono tabular-nums ${cell.ok ? "cursor-pointer hover:outline hover:outline-1 hover:outline-foreground/40" : "text-muted-foreground dark:text-muted-foreground/40"} ${cell.current ? "outline outline-2 outline-primary" : ""} ${thin ? "opacity-40" : ""}`}
+                    <td key={c.label} className={`px-2 py-0.5 text-right font-mono tabular-nums ${cell.ok ? "cursor-pointer hover:outline hover:outline-1 hover:outline-foreground/40" : "text-muted-foreground dark:text-muted-foreground/85"} ${cell.current ? "outline outline-2 outline-primary" : ""} ${thin ? "opacity-40" : ""}`}
                       style={{ background: bg(v) }} title={title} onClick={() => cell.ok && onPick({ ...r.patch, ...c.patch })} data-testid={`rg-sens-${i}-${j}`}>
                       {cell.ok ? fv(v) : "·"}{one && luck != null && luck < 0.05 ? "*" : ""}
                     </td>

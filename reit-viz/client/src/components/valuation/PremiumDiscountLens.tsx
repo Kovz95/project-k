@@ -2186,7 +2186,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
   const chartShown = (id: string) => visibleCharts.has(id) && (!maxActive || maximizedChart === id);
   const maxBtn = (id: string) => (
     <button
-      className="p-0.5 rounded text-muted-foreground dark:text-muted-foreground/60 hover:text-foreground hover:bg-accent flex-shrink-0"
+      className="p-0.5 rounded text-muted-foreground dark:text-muted-foreground/85 hover:text-foreground hover:bg-accent flex-shrink-0"
       onClick={() => setMaximizedChart((v) => (v === id ? null : id))}
       title={maximizedChart === id ? "Restore layout" : "Maximize this chart"}
       data-testid={`pd-max-${id}`}
@@ -2197,7 +2197,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
   // Opens the shared indicator detail (series + rolling z + full indicator suite).
   const detailBtn = (id: string) => (
     <button
-      className="p-0.5 rounded text-muted-foreground dark:text-muted-foreground/60 hover:text-foreground hover:bg-accent flex-shrink-0"
+      className="p-0.5 rounded text-muted-foreground dark:text-muted-foreground/85 hover:text-foreground hover:bg-accent flex-shrink-0"
       onClick={() => setPdDetail(id)}
       title="Open with indicators (full chart + rolling z + Charts-tab indicator suite)"
       data-testid={`pd-detail-${id}`}
@@ -2501,26 +2501,26 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
         <div className="mt-2 text-[10px] font-mono text-muted-foreground flex flex-wrap gap-x-4 gap-y-1">
           {compareMode === "peer" ? (
             <>
-              <span><span className="text-muted-foreground dark:text-muted-foreground/60">PEER GROUP:</span> <span className="text-foreground">{peerLabel || "—"}</span> <span className="text-muted-foreground dark:text-muted-foreground/60">({DIMENSION_LABELS[dimension]})</span></span>
-              <span><span className="text-muted-foreground dark:text-muted-foreground/60">PEERS:</span> <span className="text-foreground">{peerTickers.length}</span>{peerCount > 0 && peerCount !== peerTickers.length && <span className="text-muted-foreground dark:text-muted-foreground/60"> · {peerCount} with data</span>}</span>
-              <span><span className="text-muted-foreground dark:text-muted-foreground/60">METHOD:</span> <span className="text-foreground">median of peers (excl. self), % diff</span></span>
+              <span><span className="text-muted-foreground dark:text-muted-foreground/85">PEER GROUP:</span> <span className="text-foreground">{peerLabel || "—"}</span> <span className="text-muted-foreground dark:text-muted-foreground/85">({DIMENSION_LABELS[dimension]})</span></span>
+              <span><span className="text-muted-foreground dark:text-muted-foreground/85">PEERS:</span> <span className="text-foreground">{peerTickers.length}</span>{peerCount > 0 && peerCount !== peerTickers.length && <span className="text-muted-foreground dark:text-muted-foreground/85"> · {peerCount} with data</span>}</span>
+              <span><span className="text-muted-foreground dark:text-muted-foreground/85">METHOD:</span> <span className="text-foreground">median of peers (excl. self), % diff</span></span>
             </>
           ) : compareMode === "ticker" ? (
             <>
-              <span><span className="text-muted-foreground dark:text-muted-foreground/60">PAIR:</span> <span className="text-foreground">{target || "—"}</span> <span className="text-muted-foreground dark:text-muted-foreground/60">vs</span> <span className="text-foreground">{peerTicker || "—"}</span>{peerTickerName && peerTickerName !== peerTicker && <span className="text-muted-foreground dark:text-muted-foreground/60"> · {peerTickerName}</span>}</span>
-              <span><span className="text-muted-foreground dark:text-muted-foreground/60">METHOD:</span> <span className="text-foreground">% diff vs ticker</span></span>
+              <span><span className="text-muted-foreground dark:text-muted-foreground/85">PAIR:</span> <span className="text-foreground">{target || "—"}</span> <span className="text-muted-foreground dark:text-muted-foreground/85">vs</span> <span className="text-foreground">{peerTicker || "—"}</span>{peerTickerName && peerTickerName !== peerTicker && <span className="text-muted-foreground dark:text-muted-foreground/85"> · {peerTickerName}</span>}</span>
+              <span><span className="text-muted-foreground dark:text-muted-foreground/85">METHOD:</span> <span className="text-foreground">% diff vs ticker</span></span>
             </>
           ) : compareMode === "basket" ? (
             <>
-              <span><span className="text-muted-foreground dark:text-muted-foreground/60">BASKET:</span> <span className="text-foreground">{basketLabel}</span> {basketSelected && <span className="text-muted-foreground dark:text-muted-foreground/60">({basketSelected.tickers.length} tickers)</span>}</span>
-              <span><span className="text-muted-foreground dark:text-muted-foreground/60">TARGET:</span> <span className="text-foreground">{target || "—"}</span></span>
-              <span><span className="text-muted-foreground dark:text-muted-foreground/60">METHOD:</span> <span className="text-foreground">basket median, % diff</span></span>
+              <span><span className="text-muted-foreground dark:text-muted-foreground/85">BASKET:</span> <span className="text-foreground">{basketLabel}</span> {basketSelected && <span className="text-muted-foreground dark:text-muted-foreground/85">({basketSelected.tickers.length} tickers)</span>}</span>
+              <span><span className="text-muted-foreground dark:text-muted-foreground/85">TARGET:</span> <span className="text-foreground">{target || "—"}</span></span>
+              <span><span className="text-muted-foreground dark:text-muted-foreground/85">METHOD:</span> <span className="text-foreground">basket median, % diff</span></span>
             </>
           ) : (
             <>
-              <span><span className="text-muted-foreground dark:text-muted-foreground/60">GROUP A:</span> <span className="text-foreground">{groupALabel}</span> <span className="text-muted-foreground dark:text-muted-foreground/60">({groupAKind === "basket" ? `basket · ${peerCountA}` : `${DIMENSION_LABELS[groupADim]} · ${peerCountA}`})</span></span>
-              <span><span className="text-muted-foreground dark:text-muted-foreground/60">GROUP B:</span> <span className="text-foreground">{groupBLabel}</span> <span className="text-muted-foreground dark:text-muted-foreground/60">({groupBKind === "basket" ? `basket · ${peerCountB}` : `${DIMENSION_LABELS[groupBDim]} · ${peerCountB}`})</span></span>
-              <span><span className="text-muted-foreground dark:text-muted-foreground/60">METHOD:</span> <span className="text-foreground">median × median, % diff A vs B</span></span>
+              <span><span className="text-muted-foreground dark:text-muted-foreground/85">GROUP A:</span> <span className="text-foreground">{groupALabel}</span> <span className="text-muted-foreground dark:text-muted-foreground/85">({groupAKind === "basket" ? `basket · ${peerCountA}` : `${DIMENSION_LABELS[groupADim]} · ${peerCountA}`})</span></span>
+              <span><span className="text-muted-foreground dark:text-muted-foreground/85">GROUP B:</span> <span className="text-foreground">{groupBLabel}</span> <span className="text-muted-foreground dark:text-muted-foreground/85">({groupBKind === "basket" ? `basket · ${peerCountB}` : `${DIMENSION_LABELS[groupBDim]} · ${peerCountB}`})</span></span>
+              <span><span className="text-muted-foreground dark:text-muted-foreground/85">METHOD:</span> <span className="text-foreground">median × median, % diff A vs B</span></span>
             </>
           )}
           {error && <span className="text-red-400">{error}</span>}
@@ -2587,7 +2587,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
             </div>
             {rvBacktest && (
               <div className="px-3 pb-2 flex items-center gap-x-4 gap-y-1 flex-wrap text-[10px] font-mono" data-testid="rv-backtest">
-                <span className="text-muted-foreground dark:text-muted-foreground/60 uppercase tracking-wider">Verdict track record</span>
+                <span className="text-muted-foreground dark:text-muted-foreground/85 uppercase tracking-wider">Verdict track record</span>
                 {([
                   ["Attractive", rvBacktest.attractive, "text-emerald-300", "hit"],
                   ["Neutral", rvBacktest.neutral, "text-amber-300 dark:text-amber-300/90", "pos"],
@@ -2598,7 +2598,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
                     {s ? <span className="text-foreground/90">med {fmtPP(s.median)} · {hitWord} {s.hitRate.toFixed(0)}% · n={s.n}</span> : <span className="text-muted-foreground">too few samples</span>}
                   </span>
                 ))}
-                <span className="text-muted-foreground dark:text-muted-foreground/50">fwd 1Y (252bd) rel return vs comparison · verdict recomputed walk-forward, sampled every 5bd</span>
+                <span className="text-muted-foreground dark:text-muted-foreground/85">fwd 1Y (252bd) rel return vs comparison · verdict recomputed walk-forward, sampled every 5bd</span>
               </div>
             )}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-px bg-border border-t border-border">
@@ -2606,7 +2606,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
               <div className="px-3 py-2 bg-card/60" data-testid="rv-prem-given-growth">
                 <div className="flex items-baseline justify-between gap-2 mb-1">
                   <span className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider">Premium given growth</span>
-                  <span className="text-[10px] font-mono text-muted-foreground dark:text-muted-foreground/70">
+                  <span className="text-[10px] font-mono text-muted-foreground dark:text-muted-foreground/85">
                     when Δg ∈ [{fmtDg(rv.premGivenGrowth?.bandLo ?? NaN)}, {fmtDg(rv.premGivenGrowth?.bandHi ?? NaN)}]{rv.premGivenGrowth ? ` · n=${rv.premGivenGrowth.n}` : ""}
                   </span>
                 </div>
@@ -2620,12 +2620,12 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
                       </span>
                     </div>
                     <IQRBar p25={rv.premGivenGrowth.p25} p50={rv.premGivenGrowth.median} p75={rv.premGivenGrowth.p75} today={summaryStats.lastP} fmt={fmtPct2} />
-                    <div className="flex justify-between text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/70 mt-1">
+                    <div className="flex justify-between text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/85 mt-1">
                       <span>p25 {fmtPct2(rv.premGivenGrowth.p25)}</span>
                       <span>median {fmtPct2(rv.premGivenGrowth.median)}</span>
                       <span>p75 {fmtPct2(rv.premGivenGrowth.p75)}</span>
                     </div>
-                    <div className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/70 mt-0.5">
+                    <div className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/85 mt-0.5">
                       today is at <span className="text-amber-300">{rv.premGivenGrowth.todayPctile.toFixed(0)}th pctile</span> of conditional sample
                     </div>
                   </>
@@ -2637,7 +2637,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
               <div className="px-3 py-2 bg-card/60" data-testid="rv-growth-given-prem">
                 <div className="flex items-baseline justify-between gap-2 mb-1">
                   <span className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider">Growth given premium</span>
-                  <span className="text-[10px] font-mono text-muted-foreground dark:text-muted-foreground/70">
+                  <span className="text-[10px] font-mono text-muted-foreground dark:text-muted-foreground/85">
                     {/* The band exists only with a sample (it used to print "[NaN%, NaN%]" next to "insufficient sample"). */}
                     {rv.growthGivenPrem ? `when premium ∈ [${fmtPct2(rv.growthGivenPrem.bandLo)}, ${fmtPct2(rv.growthGivenPrem.bandHi)}] · n=${rv.growthGivenPrem.n}` : ""}
                   </span>
@@ -2652,12 +2652,12 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
                       </span>
                     </div>
                     <IQRBar p25={rv.growthGivenPrem.p25} p50={rv.growthGivenPrem.median} p75={rv.growthGivenPrem.p75} today={summaryStats.lastG} fmt={fmtDg} />
-                    <div className="flex justify-between text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/70 mt-1">
+                    <div className="flex justify-between text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/85 mt-1">
                       <span>p25 {fmtDg(rv.growthGivenPrem.p25)}</span>
                       <span>median {fmtDg(rv.growthGivenPrem.median)}</span>
                       <span>p75 {fmtDg(rv.growthGivenPrem.p75)}</span>
                     </div>
-                    <div className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/70 mt-0.5">
+                    <div className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/85 mt-0.5">
                       today is at <span className="text-amber-300">{rv.growthGivenPrem.todayPctile.toFixed(0)}th pctile</span> of conditional sample
                     </div>
                   </>
@@ -2679,7 +2679,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
               {similarAnalysis && (
                 <span className="text-[9px] font-mono text-muted-foreground">
                   today z=({similarAnalysis.todayZPrem.toFixed(2)}, {similarAnalysis.todayZGrowth.toFixed(2)}) · {similarAnalysis.matches.length}/{similarAnalysis.totalCandidates} bars matched
-                  {similarAnalysis.droppedByGap > 0 && <span className="text-muted-foreground dark:text-muted-foreground/70"> · {similarAnalysis.droppedByGap} dropped by gap</span>}
+                  {similarAnalysis.droppedByGap > 0 && <span className="text-muted-foreground dark:text-muted-foreground/85"> · {similarAnalysis.droppedByGap} dropped by gap</span>}
                 </span>
               )}
             </div>
@@ -2696,7 +2696,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
                   }
                   return bars;
                 })()}
-                <span className="text-[8px] font-mono text-muted-foreground dark:text-muted-foreground/70 ml-1 leading-none self-center">{similarAnalysis.yearMin}–{similarAnalysis.yearMax}</span>
+                <span className="text-[8px] font-mono text-muted-foreground dark:text-muted-foreground/85 ml-1 leading-none self-center">{similarAnalysis.yearMin}–{similarAnalysis.yearMax}</span>
               </div>
             )}
             {similarAnalysis?.cluster && (
@@ -2740,7 +2740,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
                 <ColumnFilterBar cf={cfAnalog} shown={sortedAnalogMatches.length} total={similarAnalysis.matches.length} className="py-1" />
                 <table className="w-full text-[10px] font-mono">
                   <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card">
-                    <tr className="text-muted-foreground dark:text-muted-foreground/70 uppercase tracking-wider">
+                    <tr className="text-muted-foreground dark:text-muted-foreground/85 uppercase tracking-wider">
                       {(["date", "zPrem", "zGrowth", "distance", "fwd3M", "fwd6M", "fwd1Y"] as const).map((k) => (
                         <th key={k} className={`${k === "date" ? "text-left" : "text-right"} font-normal ${k === "fwd1Y" ? "" : "pr-3"} py-1 align-bottom`}>
                           <ColHead label={ANALOG_HEAD[k].header} col={k} hint={ANALOG_HEAD[k].hint} hintId={`pd-analog-col-${k}`} sort={analogSort}
@@ -2759,9 +2759,9 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
                         <td className="text-right text-muted-foreground pr-3 py-0.5">{m.zPrem.toFixed(2)}</td>
                         <td className="text-right text-muted-foreground pr-3 py-0.5">{m.zGrowth.toFixed(2)}</td>
                         <td className="text-right text-muted-foreground pr-3 py-0.5">{m.distance.toFixed(2)}</td>
-                        <td className={`text-right pr-3 py-0.5 ${Number.isFinite(m.fwd3M) ? m.fwd3M >= 0 ? "text-green-400" : "text-red-400" : "text-muted-foreground dark:text-muted-foreground/50"}`}>{Number.isFinite(m.fwd3M) ? `${m.fwd3M >= 0 ? "+" : ""}${m.fwd3M.toFixed(1)}` : "—"}</td>
-                        <td className={`text-right pr-3 py-0.5 ${Number.isFinite(m.fwd6M) ? m.fwd6M >= 0 ? "text-green-400" : "text-red-400" : "text-muted-foreground dark:text-muted-foreground/50"}`}>{Number.isFinite(m.fwd6M) ? `${m.fwd6M >= 0 ? "+" : ""}${m.fwd6M.toFixed(1)}` : "—"}</td>
-                        <td className={`text-right py-0.5 ${Number.isFinite(m.fwd1Y) ? m.fwd1Y >= 0 ? "text-green-400" : "text-red-400" : "text-muted-foreground dark:text-muted-foreground/50"}`}>{Number.isFinite(m.fwd1Y) ? `${m.fwd1Y >= 0 ? "+" : ""}${m.fwd1Y.toFixed(1)}` : "—"}</td>
+                        <td className={`text-right pr-3 py-0.5 ${Number.isFinite(m.fwd3M) ? m.fwd3M >= 0 ? "text-green-400" : "text-red-400" : "text-muted-foreground dark:text-muted-foreground/85"}`}>{Number.isFinite(m.fwd3M) ? `${m.fwd3M >= 0 ? "+" : ""}${m.fwd3M.toFixed(1)}` : "—"}</td>
+                        <td className={`text-right pr-3 py-0.5 ${Number.isFinite(m.fwd6M) ? m.fwd6M >= 0 ? "text-green-400" : "text-red-400" : "text-muted-foreground dark:text-muted-foreground/85"}`}>{Number.isFinite(m.fwd6M) ? `${m.fwd6M >= 0 ? "+" : ""}${m.fwd6M.toFixed(1)}` : "—"}</td>
+                        <td className={`text-right py-0.5 ${Number.isFinite(m.fwd1Y) ? m.fwd1Y >= 0 ? "text-green-400" : "text-red-400" : "text-muted-foreground dark:text-muted-foreground/85"}`}>{Number.isFinite(m.fwd1Y) ? `${m.fwd1Y >= 0 ? "+" : ""}${m.fwd1Y.toFixed(1)}` : "—"}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -2866,12 +2866,12 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
           <div className="flex flex-col bg-card flex-1 min-h-0" style={{ display: chartShown("relReturn") ? undefined : "none" }}>
             <div className="px-3 py-1.5 border-b border-border flex items-center justify-between gap-2">
               <span className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider whitespace-nowrap">
-                Rel Return (pp) <span className="text-muted-foreground dark:text-muted-foreground/60 normal-case tracking-normal">{anchorDate ? `vs anchor: ${anchorDate}${pinDate ? " (pin)" : " · set Pin Date to move"}` : "— no aligned close data"}</span>
+                Rel Return (pp) <span className="text-muted-foreground dark:text-muted-foreground/85 normal-case tracking-normal">{anchorDate ? `vs anchor: ${anchorDate}${pinDate ? " (pin)" : " · set Pin Date to move"}` : "— no aligned close data"}</span>
               </span>
               <div className="flex items-center gap-2 text-[10px] font-mono">
                 <HoverValue hoverTime={crosshairTime} value={crosshairTime != null ? relReturnMap.get(crosshairTime) : undefined} format={(v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}pp`} color="text-emerald-300" testId="hover-relreturn" />
                 {loadingCloses ? (
-                  <span className="text-muted-foreground dark:text-muted-foreground/60">loading…</span>
+                  <span className="text-muted-foreground dark:text-muted-foreground/85">loading…</span>
                 ) : (
                   <span className="text-emerald-300">
                     {compareMode === "peer" ? "A vs peer median" : compareMode === "ticker" ? `A vs ${peerTicker || "—"}` : `${groupALabel} vs ${groupBLabel}`}
@@ -2884,7 +2884,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
               <div ref={relReturnContainerRef} className="absolute inset-0" data-testid="chart-rel-return" />
               {!anchorDate && !loadingCloses && (
                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                  <span className="text-[11px] font-mono text-muted-foreground dark:text-muted-foreground/70 border border-dashed border-border rounded px-3 py-1.5 bg-card/80">No aligned close data for this pairing — target and comparison need overlapping price history</span>
+                  <span className="text-[11px] font-mono text-muted-foreground dark:text-muted-foreground/80 border border-dashed border-border rounded px-3 py-1.5 bg-card/80">No aligned close data for this pairing — target and comparison need overlapping price history</span>
                 </div>
               )}
             </div>
@@ -2894,12 +2894,12 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
           <div className="flex flex-col bg-card flex-1 min-h-0" style={{ display: chartShown("relRatio") ? undefined : "none" }}>
             <div className="px-3 py-1.5 border-b border-border flex items-center justify-between gap-2">
               <span className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider whitespace-nowrap">
-                Rel Strength (×, log) <span className="text-muted-foreground dark:text-muted-foreground/60 normal-case tracking-normal">{anchorDate ? `vs anchor: ${anchorDate}${pinDate ? " (pin)" : " · set Pin Date to move"}` : "— no aligned close data"}</span>
+                Rel Strength (×, log) <span className="text-muted-foreground dark:text-muted-foreground/85 normal-case tracking-normal">{anchorDate ? `vs anchor: ${anchorDate}${pinDate ? " (pin)" : " · set Pin Date to move"}` : "— no aligned close data"}</span>
               </span>
               <div className="flex items-center gap-2 text-[10px] font-mono">
                 <HoverValue hoverTime={crosshairTime} value={crosshairTime != null ? relRatioMap.get(crosshairTime) : undefined} format={(v) => `${v.toFixed(3)}×`} color="text-rose-300" testId="hover-relratio" />
                 {loadingCloses ? (
-                  <span className="text-muted-foreground dark:text-muted-foreground/60">loading…</span>
+                  <span className="text-muted-foreground dark:text-muted-foreground/85">loading…</span>
                 ) : (
                   <span className="text-rose-300">
                     {compareMode === "peer" ? "A / peer median" : compareMode === "ticker" ? `A / ${peerTicker || "—"}` : `${groupALabel} / ${groupBLabel}`}
@@ -2912,7 +2912,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
               <div ref={relRatioContainerRef} className="absolute inset-0" data-testid="chart-rel-ratio" />
               {!anchorDate && !loadingCloses && (
                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                  <span className="text-[11px] font-mono text-muted-foreground dark:text-muted-foreground/70 border border-dashed border-border rounded px-3 py-1.5 bg-card/80">No aligned close data for this pairing — target and comparison need overlapping price history</span>
+                  <span className="text-[11px] font-mono text-muted-foreground dark:text-muted-foreground/80 border border-dashed border-border rounded px-3 py-1.5 bg-card/80">No aligned close data for this pairing — target and comparison need overlapping price history</span>
                 </div>
               )}
             </div>
@@ -2922,12 +2922,12 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
           <div className="flex flex-col bg-card flex-1 min-h-0" style={{ display: chartShown("rawRatio") ? undefined : "none" }}>
             <div className="px-3 py-1.5 border-b border-border flex items-center justify-between gap-2">
               <span className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider whitespace-nowrap">
-                A / B Ratio (×, log) <span className="text-muted-foreground dark:text-muted-foreground/60 normal-case tracking-normal">raw price ratio — no anchor</span>
+                A / B Ratio (×, log) <span className="text-muted-foreground dark:text-muted-foreground/85 normal-case tracking-normal">raw price ratio — no anchor</span>
               </span>
               <div className="flex items-center gap-2 text-[10px] font-mono">
                 <HoverValue hoverTime={crosshairTime} value={crosshairTime != null ? rawRatioMap.get(crosshairTime) : undefined} format={(v) => `${v.toFixed(3)}×`} color="text-sky-300" testId="hover-rawratio" />
                 {loadingCloses ? (
-                  <span className="text-muted-foreground dark:text-muted-foreground/60">loading…</span>
+                  <span className="text-muted-foreground dark:text-muted-foreground/85">loading…</span>
                 ) : (
                   <span className="text-sky-300">
                     {compareMode === "peer" ? "A / peer median" : compareMode === "ticker" ? `A / ${peerTicker || "—"}` : `${groupALabel} / ${groupBLabel}`}
@@ -2944,7 +2944,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
             <div className="px-3 py-1.5 border-b border-border flex items-center justify-between gap-2">
               <span className="text-[10px] font-mono text-muted-foreground uppercase tracking-wider whitespace-nowrap">
                 RV Verdict (history){" "}
-                <span className="text-muted-foreground dark:text-muted-foreground/60 normal-case tracking-normal">
+                <span className="text-muted-foreground dark:text-muted-foreground/85 normal-case tracking-normal">
                   green = attractive · red = expensive · gray = neutral
                 </span>
               </span>
@@ -2952,7 +2952,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
                 {(() => {
                   const rvVerdictData = rvVerdictSeries;
                   const lastEntry = rvVerdictData.length ? rvVerdictData[rvVerdictData.length - 1] : null;
-                  if (!lastEntry) return <span className="text-muted-foreground dark:text-muted-foreground/60">—</span>;
+                  if (!lastEntry) return <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>;
                   const labelClass =
                     lastEntry.label === "Attractive" ? "text-emerald-400" :
                     lastEntry.label === "Expensive" ? "text-rose-400" :
@@ -3042,7 +3042,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
                     const end = m ? m[2] : "";
                     setPeriodFilter(start && end ? `${start}..${end}` : start ? `${start}..${start}` : "");
                   }}
-                  className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[140px] text-foreground placeholder:text-muted-foreground dark:placeholder:text-muted-foreground/50 [color-scheme:dark]"
+                  className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[140px] text-foreground placeholder:text-muted-foreground dark:placeholder:text-muted-foreground/80 [color-scheme:dark]"
                   data-testid="input-period-start"
                 />
                 <span className="text-[10px] font-mono text-muted-foreground">to</span>
@@ -3057,7 +3057,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
                     const start = m ? m[1] : "";
                     setPeriodFilter(start && end ? `${start}..${end}` : end ? `${end}..${end}` : "");
                   }}
-                  className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[140px] text-foreground placeholder:text-muted-foreground dark:placeholder:text-muted-foreground/50 [color-scheme:dark]"
+                  className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[140px] text-foreground placeholder:text-muted-foreground dark:placeholder:text-muted-foreground/80 [color-scheme:dark]"
                   data-testid="input-period-end"
                 />
                 {periodFilter && (
@@ -3093,7 +3093,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
             <canvas ref={scatterCanvasRef} className="w-full h-full block" data-testid="canvas-scatter" />
           </div>
 
-          <div className="px-3 py-1.5 border-t border-border text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/70 leading-snug">
+          <div className="px-3 py-1.5 border-t border-border text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/85 leading-snug">
             {scatterView === "heatmap" ? (
               <>
                 Each cell shows how many trading days landed in that (Δgrowth, premium) bucket — brighter = more frequent. Top-right = expensive AND faster-growing than{" "}
@@ -3259,7 +3259,7 @@ function StatCard({ label, value, sub, tone }: StatCardProps) {
         {ToneIcon && <ToneIcon className="w-3.5 h-3.5" />}
         {value}
       </span>
-      <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/70 truncate">{sub}</span>
+      <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/85 truncate">{sub}</span>
     </div>
   );
 }
@@ -3283,8 +3283,8 @@ function SimilarStatsCard({ label, stats }: SimilarStatsCardProps) {
     return (
       <div className="bg-card px-3 py-2.5 flex flex-col gap-1">
         <span className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">{label}</span>
-        <span className="text-base font-mono text-muted-foreground dark:text-muted-foreground/50">—</span>
-        <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/60">no data</span>
+        <span className="text-base font-mono text-muted-foreground dark:text-muted-foreground/85">—</span>
+        <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/85">no data</span>
       </div>
     );
   }
@@ -3294,17 +3294,17 @@ function SimilarStatsCard({ label, stats }: SimilarStatsCardProps) {
     <div className="bg-card px-3 py-2.5 flex flex-col gap-0.5">
       <div className="flex items-center justify-between">
         <span className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">{label}</span>
-        <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/70">n={stats.n}</span>
+        <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/85">n={stats.n}</span>
       </div>
       <div className="flex items-baseline gap-2">
         <span className={`text-base font-mono font-semibold ${valueClass}`}>{fmt(stats.median)}</span>
         <span className="text-[10px] font-mono text-muted-foreground">median</span>
       </div>
-      <div className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/80 flex flex-wrap gap-x-3">
+      <div className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/85 flex flex-wrap gap-x-3">
         <span>mean {fmt(stats.mean)}</span>
         <span>hit {stats.hitRate.toFixed(0)}%</span>
       </div>
-      <div className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/60 flex flex-wrap gap-x-3">
+      <div className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/85 flex flex-wrap gap-x-3">
         <span>p25 {fmt(stats.p25)}</span>
         <span>p75 {fmt(stats.p75)}</span>
       </div>

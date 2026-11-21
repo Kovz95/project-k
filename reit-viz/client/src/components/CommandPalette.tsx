@@ -329,7 +329,7 @@ export default function CommandPalette({ open, onClose, pages }: CommandPaletteP
                   <span className="font-mono font-semibold w-16">{tk.ticker}</span>
                   <span className="flex-1 truncate text-muted-foreground">{tk.name}</span>
                   {tk.sector && (
-                    <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/70 truncate max-w-[120px]">
+                    <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/85 truncate max-w-[120px]">
                       {tk.sector}
                     </span>
                   )}

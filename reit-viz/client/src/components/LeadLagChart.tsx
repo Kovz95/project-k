@@ -367,7 +367,7 @@ export default function LeadLagChart({
           x={marginLeft + plotW / 2}
           y={height - 3}
           fontSize="9"
-          fill="#64748b"
+          className="fill-slate-500 dark:fill-slate-400"
           textAnchor="middle"
         >
           Lag (bars) — A shifted; r&gt;0 at +k ⇒ A leads B

@@ -1308,7 +1308,7 @@ function PairsSubIndicatorChart({
         {onReorder && !isMaximized && (
           <>
             <button
-              className="text-muted-foreground dark:text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
+              className="text-muted-foreground dark:text-muted-foreground/80 hover:text-foreground bg-background/80 rounded p-0.5"
               onClick={(e) => { e.stopPropagation(); onReorder(-1); }}
               title={`Move ${label} up`}
               data-testid={`pairs-sub-indicator-${type}-up`}
@@ -1316,7 +1316,7 @@ function PairsSubIndicatorChart({
               <ArrowUp className="w-3 h-3" />
             </button>
             <button
-              className="text-muted-foreground dark:text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
+              className="text-muted-foreground dark:text-muted-foreground/80 hover:text-foreground bg-background/80 rounded p-0.5"
               onClick={(e) => { e.stopPropagation(); onReorder(1); }}
               title={`Move ${label} down`}
               data-testid={`pairs-sub-indicator-${type}-down`}
@@ -1327,7 +1327,7 @@ function PairsSubIndicatorChart({
         )}
         {onToggleMaximize && (
           <button
-            className="text-muted-foreground dark:text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
+            className="text-muted-foreground dark:text-muted-foreground/80 hover:text-foreground bg-background/80 rounded p-0.5"
             onClick={(e) => { e.stopPropagation(); onToggleMaximize(); }}
             title={isMaximized ? "Restore" : "Expand full pane"}
             data-testid={`pairs-sub-indicator-${type}-maximize`}
@@ -1337,7 +1337,7 @@ function PairsSubIndicatorChart({
         )}
         {onHide && (
           <button
-            className="text-muted-foreground dark:text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
+            className="text-muted-foreground dark:text-muted-foreground/80 hover:text-foreground bg-background/80 rounded p-0.5"
             onClick={(e) => { e.stopPropagation(); onHide(); }}
             title={`Hide ${label} (keeps its settings — bring it back from the Indicators panel)`}
             data-testid={`pairs-sub-indicator-${type}-hide`}
@@ -1347,7 +1347,7 @@ function PairsSubIndicatorChart({
         )}
         {onClose && (
           <button
-            className="text-muted-foreground dark:text-muted-foreground/50 hover:text-destructive bg-background/80 rounded p-0.5"
+            className="text-muted-foreground dark:text-muted-foreground/80 hover:text-destructive bg-background/80 rounded p-0.5"
             onClick={(e) => { e.stopPropagation(); onClose(); }}
             title={`Remove ${label} from this chart`}
             data-testid={`pairs-sub-indicator-${type}-close`}
@@ -2430,7 +2430,7 @@ export function MiniChart({
           {title}
         </span>
         {secondaryLabel && (
-          <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/60">
+          <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/85">
             {secondaryLabel}
           </span>
         )}
@@ -2443,7 +2443,7 @@ export function MiniChart({
               className={`text-[9px] font-mono font-bold px-1 py-0.5 rounded transition-colors ${
                 chartFreq === f
                   ? "bg-primary text-primary-foreground"
-                  : "text-muted-foreground dark:text-muted-foreground/60 hover:text-muted-foreground bg-transparent"
+                  : "text-muted-foreground dark:text-muted-foreground/85 hover:text-muted-foreground bg-transparent"
               }`}
               onClick={() => setChartFreq(f)}
               title={f === "chart" ? `Native (${nativeBars}) bars` : `Downsample this chart to ${f === "weekly" ? "weekly" : "calendar-month"} period-end bars`}
@@ -2457,7 +2457,7 @@ export function MiniChart({
           className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded transition-colors ${
             logScale
               ? "bg-primary text-primary-foreground"
-              : "text-muted-foreground dark:text-muted-foreground/60 hover:text-muted-foreground bg-transparent"
+              : "text-muted-foreground dark:text-muted-foreground/85 hover:text-muted-foreground bg-transparent"
           }`}
           onClick={(e) => { e.stopPropagation(); setLogScale(!logScale); }}
           title="Toggle logarithmic scale"
@@ -2507,7 +2507,7 @@ export function MiniChart({
             className="absolute left-1/2 -translate-x-1/2 top-1.5 z-20 flex items-center gap-2 text-[10px] font-mono tabular-nums bg-background/85 px-1.5 py-0.5 rounded pointer-events-none max-w-[calc(100%-1rem)] overflow-hidden"
             data-testid={`pairs-chart-${id}-readout`}
           >
-            <span className="text-muted-foreground dark:text-muted-foreground/70">{hoverReadout.time}</span>
+            <span className="text-muted-foreground dark:text-muted-foreground/85">{hoverReadout.time}</span>
             {hoverReadout.items.map((it, i) => (
               <span key={i} className="whitespace-nowrap">
                 <span style={{ color: guardText(it.color) }}>{it.label}</span>{" "}

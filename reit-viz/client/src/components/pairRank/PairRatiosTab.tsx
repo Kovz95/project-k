@@ -1095,7 +1095,7 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
                 placeholder='Search pairs — e.g. "AMT", "AMT/SBAC", "PLD REXR", "WELL/health"'
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="h-6 text-[11px] font-mono bg-transparent border-none shadow-none focus-visible:ring-0 px-0 placeholder:text-muted-foreground dark:placeholder:text-muted-foreground/50"
+                className="h-6 text-[11px] font-mono bg-transparent border-none shadow-none focus-visible:ring-0 px-0 placeholder:text-muted-foreground dark:placeholder:text-muted-foreground/85"
                 data-testid="pair-search"
               />
               {searchQuery && (
@@ -1214,7 +1214,7 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
                         <div className="flex items-center">
                           <span className="truncate min-w-0" title={pairLabel(pair)}>
                             <span className={pair.tickerA.startsWith("BASKET:") ? "text-amber-300" : "text-foreground"}>{pair.labelA ?? pair.tickerA}</span>
-                            <span className="text-muted-foreground dark:text-muted-foreground/60">/</span>
+                            <span className="text-muted-foreground dark:text-muted-foreground/85">/</span>
                             <span className={pair.tickerB.startsWith("BASKET:") ? "text-amber-300" : "text-foreground"}>{pair.labelB ?? pair.tickerB}</span>
                           </span>
                           <button

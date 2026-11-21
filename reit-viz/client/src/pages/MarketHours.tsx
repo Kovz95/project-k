@@ -145,7 +145,7 @@ export default function MarketHours() {
 
   const zoneFor = (r: Row) => (localView ? r.ex.tz : LONDON);
   const time = (r: Row, ms: number | null | undefined) => {
-    if (ms == null) return <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>;
+    if (ms == null) return <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>;
     const tz = zoneFor(r);
     const delta = dayDelta(ms, date, tz);
     return (
@@ -156,11 +156,11 @@ export default function MarketHours() {
     );
   };
   const spanCell = (r: Row, x: Span | null) => {
-    if (!x) return <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>;
+    if (!x) return <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>;
     return (
       <span className="inline-flex items-center gap-1.5">
         <span>{time(r, x.startUtc)}–{time(r, x.endUtc)}</span>
-        <span className={`text-[9px] uppercase tracking-wide ${x.tradable ? "text-emerald-400 dark:text-emerald-400/80" : "text-muted-foreground dark:text-muted-foreground/70"}`}>{x.tradable ? "Trading" : "Auction"}</span>
+        <span className={`text-[9px] uppercase tracking-wide ${x.tradable ? "text-emerald-400 dark:text-emerald-400/80" : "text-muted-foreground dark:text-muted-foreground/85"}`}>{x.tradable ? "Trading" : "Auction"}</span>
       </span>
     );
   };
@@ -241,10 +241,10 @@ export default function MarketHours() {
                 <td className="text-muted-foreground">{offsetLabel(r.offsetMin)}</td>
                 <td data-testid={`mh-pre-${r.ex.id}`}>{spanCell(r, r.sum.pre)}</td>
                 <td data-testid={`mh-open-${r.ex.id}`}>{time(r, r.sum.open)}</td>
-                <td>{r.sum.lunch ? <span>{time(r, r.sum.lunch.startUtc)}–{time(r, r.sum.lunch.endUtc)}</span> : <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>}</td>
+                <td>{r.sum.lunch ? <span>{time(r, r.sum.lunch.startUtc)}–{time(r, r.sum.lunch.endUtc)}</span> : <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>}</td>
                 <td data-testid={`mh-close-${r.ex.id}`}>{time(r, r.sum.close)}</td>
                 <td data-testid={`mh-post-${r.ex.id}`}>{spanCell(r, r.sum.post)}</td>
-                <td>{r.sum.overnight ? <span>{time(r, r.sum.overnight.startUtc)}–{time(r, r.sum.overnight.endUtc)}</span> : <span className="text-muted-foreground dark:text-muted-foreground/50">—</span>}</td>
+                <td>{r.sum.overnight ? <span>{time(r, r.sum.overnight.startUtc)}–{time(r, r.sum.overnight.endUtc)}</span> : <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>}</td>
                 {live && (
                   <td className="whitespace-nowrap font-sans" data-testid={`mh-next-${r.ex.id}`}>
                     {r.live?.next ? <>{r.live.next.label} <span className="font-mono text-muted-foreground">in {countdown(r.live.next.atUtc - now)}</span></> : "—"}

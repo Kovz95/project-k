@@ -176,7 +176,7 @@ function hitColorClass(v: number | null | undefined): string {
     : v <= 35
     ? "text-rose-400 font-semibold"
     : v <= 45
-    ? "text-rose-400 dark:text-rose-400/70"
+    ? "text-rose-400 dark:text-rose-400/85"
     : "text-muted-foreground";
 }
 
@@ -330,7 +330,7 @@ function SignalAnalyzerChart({
               <SignalStat label={`${tickerA} target (${tickerB} flat)`} value={fmtLegA(best.expectedAPrice20dIfBHolds)} />
               <SignalStat label={`${tickerB} target (${tickerA} flat)`} value={fmtLegB(best.expectedBPrice20dIfAHolds)} />
             </div>
-            <div className="text-[10px] text-muted-foreground dark:text-muted-foreground/80 pt-1 border-t border-amber-500/10">
+            <div className="text-[10px] text-muted-foreground dark:text-muted-foreground/85 pt-1 border-t border-amber-500/10">
               {best.direction === "short_ratio"
                 ? `Setup: short ${tickerA} / long ${tickerB} (sell the ratio)`
                 : best.direction === "long_ratio"
@@ -401,7 +401,7 @@ function SignalAnalyzerChart({
                       {isActive && <span className="text-amber-800 dark:text-amber-400 mr-1">▶</span>}
                       {b.label}
                     </td>
-                    <td className={`px-2 py-1 text-right ${b.n < 20 ? "text-muted-foreground dark:text-muted-foreground/50" : "text-foreground/80"}`}>
+                    <td className={`px-2 py-1 text-right ${b.n < 20 ? "text-muted-foreground dark:text-muted-foreground/85" : "text-foreground/80"}`}>
                       {b.n}
                     </td>
                     {SIGNAL_HORIZONS.map((hz) => (
@@ -427,7 +427,7 @@ function SignalAnalyzerChart({
                           : b.quality >= 0.5
                           ? "text-emerald-400 dark:text-emerald-400/70"
                           : b.quality <= -0.5
-                          ? "text-rose-400 dark:text-rose-400/70"
+                          ? "text-rose-400 dark:text-rose-400/85"
                           : "text-muted-foreground"
                       }`}
                     >
@@ -439,7 +439,7 @@ function SignalAnalyzerChart({
             </tbody>
           </table>
         </div>
-        <div className="text-[9.5px] text-muted-foreground dark:text-muted-foreground/70 leading-snug px-1">
+        <div className="text-[9.5px] text-muted-foreground dark:text-muted-foreground/85 leading-snug px-1">
           <span className="font-semibold">avg</span> = mean forward % change in {tickerA}/{tickerB} ratio.{" "}
           <span className="font-semibold">% reverted</span> = % of observations where the ratio moved back toward the
           centre (the mean-reversion direction). <span className="font-semibold">Q</span> = quality score on the 20-day
@@ -493,7 +493,7 @@ function SignalAnalyzerChart({
                           <span className={hitColorClass(s.hitRate)}>{s.hitRate.toFixed(0)}%</span>
                           <span className="text-muted-foreground text-[10px]"> reverted</span>
                         </div>
-                        <div className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/80">
+                        <div className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/85">
                           p25 {fmtSignalPct(s.p25)} · p75 {fmtSignalPct(s.p75)} · n={s.n}
                         </div>
                       </>
@@ -508,7 +508,7 @@ function SignalAnalyzerChart({
                   <span
                     key={m.date}
                     className={`text-[9px] font-mono px-1.5 py-0.5 rounded border ${
-                      m.fwd20d == null ? "border-border/30 text-muted-foreground dark:text-muted-foreground/60"
+                      m.fwd20d == null ? "border-border/30 text-muted-foreground dark:text-muted-foreground/85"
                         : (an.isLong ? m.fwd20d >= 0 : m.fwd20d < 0)
                         ? "border-emerald-500/30 text-emerald-300 dark:text-emerald-300/90 bg-emerald-500/5"
                         : "border-rose-500/30 text-rose-300 dark:text-rose-300/90 bg-rose-500/5"
@@ -519,7 +519,7 @@ function SignalAnalyzerChart({
                   </span>
                 ))}
               </div>
-              <div className="text-[9.5px] text-muted-foreground dark:text-muted-foreground/70 leading-snug">
+              <div className="text-[9.5px] text-muted-foreground dark:text-muted-foreground/85 leading-snug">
                 Forward % change in the {tickerA}/{tickerB} ratio after each matched date. "Reverted" = moved in the
                 mean-reversion direction implied by today's reading ({an.isLong ? "ratio up" : "ratio down"}). Chip color = {midLabel} outcome.
               </div>
@@ -765,7 +765,7 @@ function PairResidenceChart({
             />
           </div>
 
-          <div className="text-[9.5px] text-muted-foreground dark:text-muted-foreground/70 leading-snug px-1">
+          <div className="text-[9.5px] text-muted-foreground dark:text-muted-foreground/85 leading-snug px-1">
             % of {barWord} the {tickerA}/{tickerB} ratio spent in each{" "}
             {basis === "zscore" ? `${zWindow}${unit} z-score` : "rolling-percentile"} band. <span className="font-semibold">Dwell</span> ={" "}
             median run length × number of excursions into that tail. A pair that spends little time in the middle and reverts
@@ -1945,7 +1945,7 @@ export default function Pairs() {
                 </Button>
               </div>
               {extraOlsZPlots.length === 0 ? (
-                <div className="text-[9px] text-muted-foreground dark:text-muted-foreground/70 leading-tight">
+                <div className="text-[9px] text-muted-foreground dark:text-muted-foreground/85 leading-tight">
                   Add additional OLS Residual Z plots with different metric pairs (e.g., P/FFO FY2, EV/EBITDA, FFO Yield).
                 </div>
               ) : (
@@ -1987,7 +1987,7 @@ export default function Pairs() {
                 </div>
               )}
             </div>
-            <div className="text-[9px] text-muted-foreground dark:text-muted-foreground/70 leading-tight">
+            <div className="text-[9px] text-muted-foreground dark:text-muted-foreground/85 leading-tight">
               Spread Z: log(A) - {"\u03B2"}*log(B), {"\u03B2"} from rolling OLS, then z-scored.<br />
               OLS Resid Z: residual from rolling OLS with intercept, then z = resid / {"\u03C3"}.
             </div>
@@ -2087,7 +2087,7 @@ export default function Pairs() {
         {/* Axis labels + current-value lines (Charts parity — global pref) */}
         <Button
           variant="ghost" size="sm"
-          className={`h-7 gap-1 text-xs ${pageChrome.axisLabels === false ? "text-muted-foreground dark:text-muted-foreground/50" : pageChrome.axisLabels === "hover" ? "text-primary" : ""}`}
+          className={`h-7 gap-1 text-xs ${pageChrome.axisLabels === false ? "text-muted-foreground dark:text-muted-foreground/85" : pageChrome.axisLabels === "hover" ? "text-primary" : ""}`}
           onClick={() => setPageChrome({ axisLabels: cycleLabelsMode(pageChrome.axisLabels) })}
           title={labelsModeTitle(pageChrome.axisLabels)}
           data-testid="pairs-toggle-axis-labels"
@@ -2097,7 +2097,7 @@ export default function Pairs() {
         </Button>
         <Button
           variant="ghost" size="sm"
-          className={`h-7 gap-1 text-xs ${pageChrome.priceLines === false ? "text-muted-foreground dark:text-muted-foreground/50" : pageChrome.priceLines === "hover" ? "text-primary" : ""}`}
+          className={`h-7 gap-1 text-xs ${pageChrome.priceLines === false ? "text-muted-foreground dark:text-muted-foreground/85" : pageChrome.priceLines === "hover" ? "text-primary" : ""}`}
           onClick={() => setPageChrome({ priceLines: cycleLabelsMode(pageChrome.priceLines) })}
           title={priceLinesModeTitle(pageChrome.priceLines)}
           data-testid="pairs-toggle-price-lines"

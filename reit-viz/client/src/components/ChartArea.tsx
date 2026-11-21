@@ -1719,14 +1719,14 @@ export default function ChartArea({
                 </span>
               )}
               {carouselTickerList.length > 0 && (
-                <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/50 flex-shrink-0">
+                <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/85 flex-shrink-0">
                   {currentTickerIndex >= 0 ? `${currentTickerIndex + 1}/${carouselTickerList.length}` : `${carouselTickerList.length}`}
                 </span>
               )}
               {anyCarouselFilterActive && (
                 <Filter className="w-3 h-3 text-primary flex-shrink-0" data-testid="carousel-filter-active" />
               )}
-              <ChevronsUpDown className="w-3 h-3 text-muted-foreground dark:text-muted-foreground/50 flex-shrink-0" />
+              <ChevronsUpDown className="w-3 h-3 text-muted-foreground dark:text-muted-foreground/85 flex-shrink-0" />
             </Button>
           </PopoverTrigger>
           <PopoverContent className="w-auto min-w-[280px] max-w-[520px] p-0" align="start">
@@ -2211,7 +2211,7 @@ export default function ChartArea({
                         />
                         <span>
                           Autosave {autoSaveEnabled ? "on" : "off"}
-                          <span className="text-muted-foreground dark:text-muted-foreground/70">
+                          <span className="text-muted-foreground dark:text-muted-foreground/85">
                             {" · "}
                             {autoSaveEnabled ? "writes 2s after edits" : "manual save only"}
                           </span>
@@ -2250,7 +2250,7 @@ export default function ChartArea({
                     <DropdownMenuSeparator />
                     <DropdownMenuLabel className="text-[10px] font-medium text-muted-foreground flex items-center justify-between">
                       <span>Saved Charts</span>
-                      <span className="font-normal text-muted-foreground dark:text-muted-foreground/70">
+                      <span className="font-normal text-muted-foreground dark:text-muted-foreground/85">
                         {totalFilteredCharts}
                         {totalFilteredCharts !== savedCustomCharts.length && ` / ${savedCustomCharts.length}`}
                       </span>
@@ -2292,7 +2292,7 @@ export default function ChartArea({
                           />
                           <span>
                             {activeTicker} only
-                            <span className="text-muted-foreground dark:text-muted-foreground/70"> · charts saved on this ticker</span>
+                            <span className="text-muted-foreground dark:text-muted-foreground/85"> · charts saved on this ticker</span>
                           </span>
                         </label>
                       )}
@@ -2310,7 +2310,7 @@ export default function ChartArea({
                     ) : (
                       groupedSavedCharts.map((grp) => (
                         <div key={grp.ticker || "__none__"}>
-                          <div className="px-2 pt-1 pb-0.5 text-[9px] font-semibold uppercase tracking-wide text-muted-foreground dark:text-muted-foreground/80 flex items-center gap-1.5">
+                          <div className="px-2 pt-1 pb-0.5 text-[9px] font-semibold uppercase tracking-wide text-muted-foreground dark:text-muted-foreground/85 flex items-center gap-1.5">
                             <span className="truncate">{grp.ticker || "No ticker"}</span>
                             {!!grp.ticker && activeTicker && grp.ticker.toUpperCase() === activeTicker.toUpperCase() && (
                               <span className="text-[8px] font-normal normal-case text-primary dark:text-primary/80">current</span>
@@ -3209,7 +3209,7 @@ export default function ChartArea({
         <Button
           variant="ghost"
           size="sm"
-          className={`h-7 px-2 text-[10px] font-mono font-semibold ${chartConfig.axisLabels === false ? "text-muted-foreground dark:text-muted-foreground/50" : chartConfig.axisLabels === "hover" ? "text-primary" : ""}`}
+          className={`h-7 px-2 text-[10px] font-mono font-semibold ${chartConfig.axisLabels === false ? "text-muted-foreground dark:text-muted-foreground/85" : chartConfig.axisLabels === "hover" ? "text-primary" : ""}`}
           // on → hover (labels only while the pointer is over a pane) → off → on
           onClick={() => { const next = cycleLabelsMode(chartConfig.axisLabels); onChartConfigChange?.({ ...chartConfig, axisLabels: next === true ? undefined : next }); }}
           title={labelsModeTitle(chartConfig.axisLabels)}
@@ -3225,7 +3225,7 @@ export default function ChartArea({
         <Button
           variant="ghost"
           size="sm"
-          className={`h-7 px-2 text-[10px] font-mono font-semibold ${chartConfig.priceLines === false ? "text-muted-foreground dark:text-muted-foreground/50" : chartConfig.priceLines === "hover" ? "text-primary" : ""}`}
+          className={`h-7 px-2 text-[10px] font-mono font-semibold ${chartConfig.priceLines === false ? "text-muted-foreground dark:text-muted-foreground/85" : chartConfig.priceLines === "hover" ? "text-primary" : ""}`}
           // on → hover (lines only while the pointer is over a pane) → off → on
           onClick={() => { const next = cycleLabelsMode(chartConfig.priceLines); onChartConfigChange?.({ ...chartConfig, priceLines: next === true ? undefined : next }); }}
           title={priceLinesModeTitle(chartConfig.priceLines)}

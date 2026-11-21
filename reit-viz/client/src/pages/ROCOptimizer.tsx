@@ -330,7 +330,7 @@ function SignalDatesTable({ dates, persistKey, variant }: { dates: SignalDate[];
   const shown = filtered.slice(-50).reverse();
   const extra = filtered.length > 50 ? filtered.length - 50 : 0;
   const grid = variant === "grid";
-  const retCls = (v: number | null) => (v !== null ? (v >= 0 ? "text-green-400" : "text-red-400") : "text-muted-foreground dark:text-muted-foreground/40");
+  const retCls = (v: number | null) => (v !== null ? (v >= 0 ? "text-green-400" : "text-red-400") : "text-muted-foreground dark:text-muted-foreground/85");
   const cellPad = grid ? "pr-4 py-0.5" : "px-2 py-0.5";
   const SIG_DATE_HINT: Record<string, string> = {
     date: "Date of the signal bar.",
@@ -1990,7 +1990,7 @@ export default function ROCOptimizer() {
                 <div className="flex gap-px">
                   <Hinted id="roc-eval-side-long"><button data-testid="roc-eval-side-long"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
-                      evalSide === "long" ? "bg-emerald-700 dark:bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"
+                      evalSide === "long" ? "bg-emerald-700 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"
                     }`}
                     onClick={() => setEvalSide("long")}
                   >
@@ -2717,7 +2717,7 @@ export default function ROCOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider"> </label>
                 {running ? (
                   <Hinted id="roc-cancel"><button data-testid="roc-cancel"
-                    className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-700 dark:hover:bg-red-500"
+                    className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-700"
                     onClick={() => {
                       cancelRef.current = true;
                     }}
@@ -2759,7 +2759,7 @@ export default function ROCOptimizer() {
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider"> </label>
                     <Hinted id="grid-search-btn" hint={ROC_GRID_SEARCH_HINT}><button
                       data-testid="grid-search-btn"
-                      className="text-xs font-mono font-bold px-4 py-1 rounded bg-emerald-700 dark:bg-emerald-600 text-white hover:bg-emerald-800 dark:hover:bg-emerald-500"
+                      className="text-xs font-mono font-bold px-4 py-1 rounded bg-emerald-700 text-white hover:bg-emerald-800"
                       onClick={runGridSearch}
                      
                     >
@@ -2983,19 +2983,19 @@ export default function ROCOptimizer() {
                                             </button></Hinted>
                                           </td>
                                           <td className="px-2 py-1 text-right text-muted-foreground">{combo.bullSignals}</td>
-                                          <td className={`px-2 py-1 text-right ${s?.hitRate["1M"] != null ? hitRateColor(s.hitRate["1M"]) : "text-muted-foreground dark:text-muted-foreground/40"}`}>
+                                          <td className={`px-2 py-1 text-right ${s?.hitRate["1M"] != null ? hitRateColor(s.hitRate["1M"]) : "text-muted-foreground dark:text-muted-foreground/85"}`}>
                                             {s?.hitRate["1M"] != null ? pctSigned(s.hitRate["1M"]) : "—"}
                                           </td>
-                                          <td className={`px-2 py-1 text-right ${s?.hitRate["3M"] != null ? hitRateColor(s.hitRate["3M"]) : "text-muted-foreground dark:text-muted-foreground/40"}`}>
+                                          <td className={`px-2 py-1 text-right ${s?.hitRate["3M"] != null ? hitRateColor(s.hitRate["3M"]) : "text-muted-foreground dark:text-muted-foreground/85"}`}>
                                             {s?.hitRate["3M"] != null ? pctSigned(s.hitRate["3M"]) : "—"}
                                           </td>
-                                          <td className={`px-2 py-1 text-right ${s?.hitRate["6M"] != null ? hitRateColor(s.hitRate["6M"]) : "text-muted-foreground dark:text-muted-foreground/40"}`}>
+                                          <td className={`px-2 py-1 text-right ${s?.hitRate["6M"] != null ? hitRateColor(s.hitRate["6M"]) : "text-muted-foreground dark:text-muted-foreground/85"}`}>
                                             {s?.hitRate["6M"] != null ? pctSigned(s.hitRate["6M"]) : "—"}
                                           </td>
                                           <td className="px-2 py-1 text-right">
                                             {s?.avgReturn["3M"] != null ? pctSigned(s.avgReturn["3M"]) : "—"}
                                           </td>
-                                          <td className={`px-2 py-1 text-right ${s?.profitFactor["3M"] != null ? profitFactorColor(s.profitFactor["3M"]) : "text-muted-foreground dark:text-muted-foreground/40"}`}>
+                                          <td className={`px-2 py-1 text-right ${s?.profitFactor["3M"] != null ? profitFactorColor(s.profitFactor["3M"]) : "text-muted-foreground dark:text-muted-foreground/85"}`}>
                                             {s?.profitFactor["3M"] != null ? s.profitFactor["3M"].toFixed(2) : "—"}
                                           </td>
                                           <td className={`px-2 py-1 text-right font-bold ${scoreTextColor(combo.bullScore)}`}>
@@ -3098,19 +3098,19 @@ export default function ROCOptimizer() {
                                             </button></Hinted>
                                           </td>
                                           <td className="px-2 py-1 text-right text-muted-foreground">{combo.bearSignals}</td>
-                                          <td className={`px-2 py-1 text-right ${s?.hitRate["1M"] != null ? hitRateColor(s.hitRate["1M"]) : "text-muted-foreground dark:text-muted-foreground/40"}`}>
+                                          <td className={`px-2 py-1 text-right ${s?.hitRate["1M"] != null ? hitRateColor(s.hitRate["1M"]) : "text-muted-foreground dark:text-muted-foreground/85"}`}>
                                             {s?.hitRate["1M"] != null ? pctSigned(s.hitRate["1M"]) : "—"}
                                           </td>
-                                          <td className={`px-2 py-1 text-right ${s?.hitRate["3M"] != null ? hitRateColor(s.hitRate["3M"]) : "text-muted-foreground dark:text-muted-foreground/40"}`}>
+                                          <td className={`px-2 py-1 text-right ${s?.hitRate["3M"] != null ? hitRateColor(s.hitRate["3M"]) : "text-muted-foreground dark:text-muted-foreground/85"}`}>
                                             {s?.hitRate["3M"] != null ? pctSigned(s.hitRate["3M"]) : "—"}
                                           </td>
-                                          <td className={`px-2 py-1 text-right ${s?.hitRate["6M"] != null ? hitRateColor(s.hitRate["6M"]) : "text-muted-foreground dark:text-muted-foreground/40"}`}>
+                                          <td className={`px-2 py-1 text-right ${s?.hitRate["6M"] != null ? hitRateColor(s.hitRate["6M"]) : "text-muted-foreground dark:text-muted-foreground/85"}`}>
                                             {s?.hitRate["6M"] != null ? pctSigned(s.hitRate["6M"]) : "—"}
                                           </td>
                                           <td className="px-2 py-1 text-right">
                                             {s?.avgReturn["3M"] != null ? pctSigned(s.avgReturn["3M"]) : "—"}
                                           </td>
-                                          <td className={`px-2 py-1 text-right ${s?.profitFactor["3M"] != null ? profitFactorColor(s.profitFactor["3M"]) : "text-muted-foreground dark:text-muted-foreground/40"}`}>
+                                          <td className={`px-2 py-1 text-right ${s?.profitFactor["3M"] != null ? profitFactorColor(s.profitFactor["3M"]) : "text-muted-foreground dark:text-muted-foreground/85"}`}>
                                             {s?.profitFactor["3M"] != null ? s.profitFactor["3M"].toFixed(2) : "—"}
                                           </td>
                                           <td className={`px-2 py-1 text-right font-bold ${scoreTextColor(combo.bearScore)}`}>
@@ -3207,7 +3207,7 @@ export default function ROCOptimizer() {
                         Clear
                       </button></Hinted>
                     )}
-                    <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/70 mx-1">
+                    <span className="text-[9px] font-mono text-muted-foreground dark:text-muted-foreground/85 mx-1">
                       click column to sort
                     </span>
                     <Hinted id="export-csv"><Button
@@ -3379,7 +3379,7 @@ export default function ROCOptimizer() {
                                     {score.toFixed(0)}
                                   </span>
                                 ) : (
-                                  <span className="text-muted-foreground dark:text-muted-foreground/40">–</span>
+                                  <span className="text-muted-foreground dark:text-muted-foreground/85">–</span>
                                 )}
                               </td>
                               <td className="px-2 py-1">

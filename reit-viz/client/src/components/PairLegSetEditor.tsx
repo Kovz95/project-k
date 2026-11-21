@@ -83,7 +83,7 @@ export function PairLegSetEditor({ tickers, legs, pairCount, capped, maxLegs, on
         </div>
       )}
       {legs.length === 1 && (
-        <span className="text-[10px] font-mono text-muted-foreground dark:text-muted-foreground/70">
+        <span className="text-[10px] font-mono text-muted-foreground dark:text-muted-foreground/85">
           Add at least 2 legs to form pairs.
         </span>
       )}

@@ -1074,7 +1074,7 @@ export function SubTransformToggle({
           className={`text-[9px] font-mono font-bold px-1 py-0.5 rounded transition-colors ${
             transform === t
               ? "bg-primary text-primary-foreground"
-              : "bg-background/80 text-muted-foreground dark:text-muted-foreground/60 hover:text-muted-foreground"
+              : "bg-background/80 text-muted-foreground dark:text-muted-foreground/80 hover:text-muted-foreground"
           }`}
           onClick={(e) => { e.stopPropagation(); onTransform(t); }}
           title={t === "raw" ? "Raw indicator values"
@@ -2231,7 +2231,7 @@ function SubIndicatorChart({
         {onReorder && !isMaximized && (
           <>
             <button
-              className="text-muted-foreground dark:text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
+              className="text-muted-foreground dark:text-muted-foreground/80 hover:text-foreground bg-background/80 rounded p-0.5"
               onClick={(e) => { e.stopPropagation(); onReorder(-1); }}
               title={`Move ${label} up`}
               data-testid={`sub-indicator-${type}-up`}
@@ -2239,7 +2239,7 @@ function SubIndicatorChart({
               <ArrowUp className="w-3 h-3" />
             </button>
             <button
-              className="text-muted-foreground dark:text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
+              className="text-muted-foreground dark:text-muted-foreground/80 hover:text-foreground bg-background/80 rounded p-0.5"
               onClick={(e) => { e.stopPropagation(); onReorder(1); }}
               title={`Move ${label} down`}
               data-testid={`sub-indicator-${type}-down`}
@@ -2250,7 +2250,7 @@ function SubIndicatorChart({
         )}
         {onApplyOverlay && (
           <button
-            className="text-muted-foreground dark:text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
+            className="text-muted-foreground dark:text-muted-foreground/80 hover:text-foreground bg-background/80 rounded p-0.5"
             onClick={(e) => { e.stopPropagation(); onApplyOverlay(); }}
             title={`Apply an indicator to ${label} (RSI, Z-score, MA, … computed on this line)`}
             data-testid={`sub-indicator-${type}-apply`}
@@ -2260,7 +2260,7 @@ function SubIndicatorChart({
         )}
         {onToggleMaximize && (
           <button
-            className="text-muted-foreground dark:text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
+            className="text-muted-foreground dark:text-muted-foreground/80 hover:text-foreground bg-background/80 rounded p-0.5"
             onClick={(e) => { e.stopPropagation(); onToggleMaximize(); }}
             title={isMaximized ? "Restore" : "Expand full pane"}
             data-testid={`sub-indicator-${type}-maximize`}
@@ -2270,7 +2270,7 @@ function SubIndicatorChart({
         )}
         {onHide && (
           <button
-            className="text-muted-foreground dark:text-muted-foreground/50 hover:text-foreground bg-background/80 rounded p-0.5"
+            className="text-muted-foreground dark:text-muted-foreground/80 hover:text-foreground bg-background/80 rounded p-0.5"
             onClick={(e) => { e.stopPropagation(); onHide(); }}
             title={`Hide ${label} (keeps its settings — bring it back from the sidebar's Current Layout)`}
             data-testid={`sub-indicator-${type}-hide`}
@@ -2280,7 +2280,7 @@ function SubIndicatorChart({
         )}
         {onClose && (
           <button
-            className="text-muted-foreground dark:text-muted-foreground/50 hover:text-destructive bg-background/80 rounded p-0.5"
+            className="text-muted-foreground dark:text-muted-foreground/80 hover:text-destructive bg-background/80 rounded p-0.5"
             onClick={(e) => { e.stopPropagation(); onClose(); }}
             title={`Remove ${label} from this pane`}
             data-testid={`sub-indicator-${type}-close`}
@@ -6455,11 +6455,11 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       {/* Pane label */}
       {/* Bounded on the right (pane icons live there) so the row wraps in a narrow pane instead of running past its edge. */}
       <div className="absolute top-1 left-2 right-[4.5rem] z-10 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pointer-events-none [&>*]:pointer-events-auto">
-        <span className="text-[10px] font-mono text-muted-foreground dark:text-muted-foreground/60 bg-background/80 px-1.5 py-0.5 rounded">
+        <span className="text-[10px] font-mono text-muted-foreground dark:text-muted-foreground/80 bg-background/80 px-1.5 py-0.5 rounded">
           {paneLabel}
         </span>
         {paneSeries.length > 0 && (
-          <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/40">
+          <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/85">
             {paneSeries.length} series
           </span>
         )}
@@ -6487,7 +6487,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded transition-colors ${
             logScale
               ? "bg-primary text-primary-foreground"
-              : "bg-background/80 text-muted-foreground dark:text-muted-foreground/60 hover:text-muted-foreground"
+              : "bg-background/80 text-muted-foreground dark:text-muted-foreground/80 hover:text-muted-foreground"
           }`}
           onClick={() => setLogScale(!logScale)}
           title="Toggle logarithmic scale"
@@ -6509,7 +6509,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
                 className={`text-[9px] font-mono font-bold px-1 py-0.5 rounded transition-colors ${
                   dataTransform === t
                     ? "bg-primary text-primary-foreground"
-                    : "bg-background/80 text-muted-foreground dark:text-muted-foreground/60 hover:text-muted-foreground"
+                    : "bg-background/80 text-muted-foreground dark:text-muted-foreground/80 hover:text-muted-foreground"
                 }`}
                 onClick={() => setDataTransform(t)}
                 title={title}
@@ -6541,7 +6541,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           )}
           {/* Info: explains the Log (symlog) transform */}
           <span
-            className="ml-0.5 text-muted-foreground dark:text-muted-foreground/50 hover:text-muted-foreground cursor-help"
+            className="ml-0.5 text-muted-foreground dark:text-muted-foreground/85 hover:text-muted-foreground cursor-help"
             data-testid={`chart-pane-${paneId}-transform-info`}
             title={
               "Log — symmetric log scale: sign(v) · log10(1 + |v|).\n\n" +
@@ -6565,7 +6565,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
               className={`text-[9px] font-mono font-bold px-1 py-0.5 rounded transition-colors ${
                 paneFreq === f
                   ? "bg-primary text-primary-foreground"
-                  : "bg-background/80 text-muted-foreground dark:text-muted-foreground/60 hover:text-muted-foreground"
+                  : "bg-background/80 text-muted-foreground dark:text-muted-foreground/80 hover:text-muted-foreground"
               }`}
               onClick={() => setPaneFreq(f)}
               title={
@@ -6598,14 +6598,14 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           style={{ top: colorByMetric ? 44 : 26 }}
           data-testid={`chart-pane-${paneId}-readout`}
         >
-          <span className="text-muted-foreground dark:text-muted-foreground/70">{hoverReadout.time}</span>
+          <span className="text-muted-foreground dark:text-muted-foreground/85">{hoverReadout.time}</span>
           {hoverReadout.items.map((it, i) => {
             const period = periodTextByLabel.get(it.label)?.get(it.asOf ?? hoverReadout.time);
             return (
               <span key={i} className="whitespace-nowrap">
                 <span style={{ color: guardText(it.color) }}>{it.label}</span>{" "}
                 <span className="text-foreground font-semibold">{formatSeriesValue(it.value, readoutMetricByTitle.get(it.label) ?? null)}</span>
-                {period && <span className="text-muted-foreground dark:text-muted-foreground/80" data-testid="readout-period"> · {period}</span>}
+                {period && <span className="text-muted-foreground dark:text-muted-foreground/85" data-testid="readout-period"> · {period}</span>}
               </span>
             );
           })}
@@ -6634,7 +6634,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           {onClearColorBy && (
             <button
               onClick={onClearColorBy}
-              className="text-[10px] text-muted-foreground dark:text-muted-foreground/60 hover:text-foreground ml-0.5 font-bold"
+              className="text-[10px] text-muted-foreground dark:text-muted-foreground/85 hover:text-foreground ml-0.5 font-bold"
               title="Clear color-by"
               data-testid={`chart-pane-${paneId}-clear-colorby`}
             >
@@ -6895,7 +6895,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       })}
       {paneSeries.length === 0 && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-          <span className="text-xs text-muted-foreground dark:text-muted-foreground/40">Empty pane — add series</span>
+          <span className="text-xs text-muted-foreground dark:text-muted-foreground/85">Empty pane — add series</span>
         </div>
       )}
     </div>
