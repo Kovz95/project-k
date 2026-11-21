@@ -1763,10 +1763,10 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
                 className={`flex items-center gap-1 text-[10px] h-5 px-1.5 rounded border transition-colors ${
                   rvFilter !== "all"
                     ? rvFilter === "attractive"
-                      ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                      ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
                       : rvFilter === "expensive"
                         ? "border-rose-500/50 bg-rose-500/10 text-rose-600 dark:text-rose-400"
-                        : "border-amber-500/50 bg-amber-500/10 text-amber-600 dark:text-amber-400"
+                        : "border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-400"
                     : "border-border text-muted-foreground hover:text-foreground"
                 }`}
                 data-testid="btn-toggle-rv-filter"

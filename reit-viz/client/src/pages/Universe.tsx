@@ -616,7 +616,7 @@ export default function Universe() {
           <div className="ml-auto flex items-center gap-1.5">
             {overrideCount > 0 && (
               <div
-                className="flex items-center gap-1 px-2 py-1 rounded bg-amber-500/10 border border-amber-500/30 text-amber-600 dark:text-amber-400"
+                className="flex items-center gap-1 px-2 py-1 rounded bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-400"
                 title={
                   inertOverrideCount > 0
                     ? `${activeOverrideCount} reclassified name(s) in this workbook · ${inertOverrideCount} on names outside it (Global-only names edited on the Global tab, or tickers no longer in the workbook — those re-activate if the ticker returns)`
@@ -625,9 +625,9 @@ export default function Universe() {
               >
                 <Pencil className="w-3 h-3" />
                 <span className="font-medium">{activeOverrideCount}</span>
-                <span className="opacity-80">reclassified</span>
+                <span className="dark:opacity-80">reclassified</span>
                 {inertOverrideCount > 0 && (
-                  <span className="opacity-70 text-[10px] ml-1">
+                  <span className="dark:opacity-70 text-[10px] ml-1">
                     (+{inertOverrideCount} outside workbook)
                   </span>
                 )}

@@ -618,9 +618,9 @@ export default function GlobalUniverseExplorer() {
       {!loading && !error && (
         <div className="flex-shrink-0 px-4 py-1 border-b border-border bg-card/40 text-[10px] text-muted-foreground flex items-center gap-3 flex-wrap" data-testid="gu-reclass-bar">
           <span className="italic">Click any classification cell to reclassify (Enter saves, Esc cancels, clear the text to revert). Edits are shared with Universe › Workbook: a workbook name (<span className="text-primary">WB</span>) changes on both tabs, and groups, scopes and auto baskets follow.</span>
-          {globalEditCount > 0 && <span className="text-amber-600 dark:text-amber-400" data-testid="gu-reclass-count">{globalEditCount} Global-only name{globalEditCount === 1 ? "" : "s"} reclassified</span>}
+          {globalEditCount > 0 && <span className="text-amber-700 dark:text-amber-400" data-testid="gu-reclass-count">{globalEditCount} Global-only name{globalEditCount === 1 ? "" : "s"} reclassified</span>}
           {orphans.length > 0 && (
-            <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400" data-testid="gu-reclass-orphans" title={orphans.join(", ")}>
+            <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400" data-testid="gu-reclass-orphans" title={orphans.join(", ")}>
               {orphans.length} reclassification{orphans.length === 1 ? "" : "s"} on names in neither file
               <button
                 type="button"

@@ -253,7 +253,7 @@ function UnifiedTickerPicker({
                       {inputValue.trim().toUpperCase()}
                     </span>
                     <span className="text-muted-foreground flex-1">Use as Yahoo symbol</span>
-                    <span className="text-[9px] font-mono px-1 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 shrink-0">
+                    <span className="text-[9px] font-mono px-1 rounded bg-amber-500/15 text-amber-700 dark:text-amber-400 shrink-0">
                       Yahoo
                     </span>
                   </button>
@@ -266,7 +266,7 @@ function UnifiedTickerPicker({
         {value && allowYahoo && (
           <Hinted id="shared-ticker-source-badge" hint={{ ...SHARED_PICKER_HINTS["shared-ticker-source-badge"], read: isInUniverse ? `${value}: from the workbook universe.` : `${value}: live from Yahoo Finance.` }}>
           <span
-            className={`text-[9px] font-mono px-1 py-0.5 rounded shrink-0 ${isInUniverse ? "bg-blue-500/15 text-blue-600 dark:text-blue-400" : "bg-amber-500/15 text-amber-600 dark:text-amber-400"}`}
+            className={`text-[9px] font-mono px-1 py-0.5 rounded shrink-0 ${isInUniverse ? "bg-blue-500/15 text-blue-600 dark:text-blue-400" : "bg-amber-500/15 text-amber-700 dark:text-amber-400"}`}
           >
             {isInUniverse ? "Universe" : "Yahoo"}
           </span>

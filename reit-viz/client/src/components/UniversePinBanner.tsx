@@ -69,12 +69,12 @@ export function UniversePinBanner({
       ) : (
         <span className="inline-flex flex-wrap gap-x-2">
           <span className="text-muted-foreground">Live definition vs saved:</span>
-          <Names label="+ new" names={diff.added} tone="text-emerald-600 dark:text-emerald-400" testId={`${testIdPrefix}-added`} />
+          <Names label="+ new" names={diff.added} tone="text-emerald-700 dark:text-emerald-400" testId={`${testIdPrefix}-added`} />
           <Names label="− gone" names={diff.dropped} tone="text-rose-600 dark:text-rose-400" testId={`${testIdPrefix}-dropped`} />
         </span>
       )}
       {s.mode === "exact" && missing.length > 0 && (
-        <Names label="Not available now:" names={missing} tone="text-amber-600 dark:text-amber-400" testId={`${testIdPrefix}-missing`} />
+        <Names label="Not available now:" names={missing} tone="text-amber-700 dark:text-amber-400" testId={`${testIdPrefix}-missing`} />
       )}
       <span className="ml-auto inline-flex items-center gap-2">
         {s.mode === "exact" ? (

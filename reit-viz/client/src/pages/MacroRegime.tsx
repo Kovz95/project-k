@@ -1450,7 +1450,7 @@ export default function MacroRegime() {
                         </Tooltip>
                       </TooltipProvider>
                       {macroMeta.nowcast && (
-                        <span className="inline-flex items-center rounded-sm bg-amber-500/15 text-amber-600 dark:text-amber-400 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider" title={`GDPNow nowcast: ${macroMeta.nowcast.valueSAAR.toFixed(2)}% SAAR for ${macroMeta.nowcast.date}`}>Nowcast</span>
+                        <span className="inline-flex items-center rounded-sm bg-amber-500/15 text-amber-700 dark:text-amber-400 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wider" title={`GDPNow nowcast: ${macroMeta.nowcast.valueSAAR.toFixed(2)}% SAAR for ${macroMeta.nowcast.date}`}>Nowcast</span>
                       )}
                     </div>
                   </div>

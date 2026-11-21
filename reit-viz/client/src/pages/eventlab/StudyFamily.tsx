@@ -342,7 +342,7 @@ function MetricCondDensity({ cond, symbol }: { cond: StudyCondition; symbol?: st
   if (!symbol || !pts) return null;
   const gate = metricConditionGate(cond, pts);
   const cls = gate.verdict === "block" ? "border-red-500/60 text-red-600 dark:text-red-400"
-    : gate.verdict === "warn" ? "border-amber-500/60 text-amber-600 dark:text-amber-400" : "border-border text-muted-foreground";
+    : gate.verdict === "warn" ? "border-amber-500/60 text-amber-700 dark:text-amber-400" : "border-border text-muted-foreground";
   return (
     <Hinted id="study-mc-density" hint={{ does: `How often ${p.metric} updates for ${symbol}, and whether this condition can run on it.`, read: gate.reason || "OK for this condition." }}>
       <span data-testid="study-mc-density" data-verdict={gate.verdict}

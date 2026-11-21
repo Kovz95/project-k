@@ -41,7 +41,7 @@ export interface MetricChangeControlProps {
 
 const VERDICT_CLS: Record<GateResult["verdict"], string> = {
   allow: "border-border text-muted-foreground",
-  warn: "border-amber-500/60 text-amber-600 dark:text-amber-400",
+  warn: "border-amber-500/60 text-amber-700 dark:text-amber-400",
   block: "border-red-500/60 text-red-600 dark:text-red-400",
 };
 

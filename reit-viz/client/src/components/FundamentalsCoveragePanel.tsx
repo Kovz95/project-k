@@ -80,7 +80,7 @@ export default function FundamentalsCoveragePanel({ companies }: { companies: Re
             <div key={g.name} className="text-[11px] grid grid-cols-[minmax(0,180px)_56px_1fr] gap-2 items-start" data-testid={`fund-coverage-group-${slug(g.name)}`} data-covered={g.have.length} data-total={g.tickers.length}>
               <div className="truncate" title={g.name}>{g.name}</div>
               <div className="font-mono tabular-nums text-right">
-                <span className={g.missing.length === 0 ? "text-emerald-600 dark:text-emerald-400" : g.have.length ? "text-foreground" : "text-muted-foreground"}>{g.have.length}</span>
+                <span className={g.missing.length === 0 ? "text-emerald-700 dark:text-emerald-400" : g.have.length ? "text-foreground" : "text-muted-foreground"}>{g.have.length}</span>
                 <span className="text-muted-foreground"> / {g.tickers.length}</span>
               </div>
               <div className="min-w-0">

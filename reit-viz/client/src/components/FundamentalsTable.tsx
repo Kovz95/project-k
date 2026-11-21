@@ -172,7 +172,7 @@ export default function FundamentalsTable({ ticker }: { ticker: string }) {
                   const revised = !!revs?.length;
                   const title = revised ? revs!.map((rv) => `${fmt(rv.old, cad)} → ${fmt(rv.new, cad)} on ${fmtWhen(rv.uploadedAt)} (${rv.workbook})`).join("\n") : undefined;
                   return (
-                    <td key={cad + k} className={`px-1.5 py-0.5 text-right tabular-nums ${revised ? "underline decoration-amber-500 decoration-2 underline-offset-2 text-amber-600 dark:text-amber-400" : ""}`} title={title} data-testid={`dx-fund-cell-${name}-${p.label}`} data-revised={revised ? "1" : undefined}>
+                    <td key={cad + k} className={`px-1.5 py-0.5 text-right tabular-nums ${revised ? "underline decoration-amber-500 decoration-2 underline-offset-2 text-amber-700 dark:text-amber-400" : ""}`} title={title} data-testid={`dx-fund-cell-${name}-${p.label}`} data-revised={revised ? "1" : undefined}>
                       {fmt(x, cad)}
                     </td>
                   );

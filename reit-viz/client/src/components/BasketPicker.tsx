@@ -317,7 +317,7 @@ function BasketPicker({
               >
                 <span className="font-bold w-14 shrink-0">{inputValue.trim().toUpperCase()}</span>
                 <span className="text-muted-foreground flex-1">Add as Yahoo symbol</span>
-                <span className="text-[9px] font-mono px-1 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 shrink-0">
+                <span className="text-[9px] font-mono px-1 rounded bg-amber-500/15 text-amber-700 dark:text-amber-400 shrink-0">
                   Yahoo
                 </span>
               </button>
