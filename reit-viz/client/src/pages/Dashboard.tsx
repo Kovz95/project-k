@@ -169,6 +169,8 @@ export interface PairsPresetDef {
 import type { ActiveIndicators } from "@/components/ChartPane";
 import { deleteIndicatorBadge, setBadgeChrome } from "@/lib/indicatorInstances";
 import { useToast } from "@/hooks/use-toast";
+import { rememberedSymbolName } from "@/lib/symbolNames";
+import { SYNTHETIC_TICKERS, isComparedTicker } from "@/lib/comparedStocks";
 
 const PAIRS_PRESETS: PairsPresetDef[] = [
   {
@@ -470,14 +472,9 @@ export async function getMetricSeriesResolved(
   return getMetricSeries(ticker, metric, slim ? { slim: true } : undefined);
 }
 
-// Synthetic tickers back client-derived series (ratios, z-scores, attribution…):
-// no server data exists for them, and their series data persists inline in
-// workspace saves rather than being re-fetched.
-const SYNTHETIC_TICKERS = new Set([
-  "CORR", "RATIO", "LOGRATIO", "ZSCORE", "SPREADZ",
-  "OLSRESIDZ", "PERCENTILE", "BETA", "R2", "BETAADJSPREAD",
-  "SPREAD", "BETASPRD", "PCTRANK", "RELVAL", "PAIRS", "ATTR",
-]);
+// Synthetic tickers (SYNTHETIC_TICKERS, lib/comparedStocks) back client-derived series (ratios,
+// z-scores, attribution…): no server data exists for them, and their series data persists
+// inline in workspace saves rather than being re-fetched.
 
 // Drop series data that a load/restore re-fetches (refetchSeriesData), keeping
 // it inline only for derived (synthetic / BASKET:) series, which have no
@@ -1110,6 +1107,99 @@ export default function Dashboard() {
     });
   }, [tickerDisplayName]);
 
+  // ── Compared stocks (docs/charts-compare-stocks-plan.md C3) ────────────────
+  /** "NVDA · NVIDIA Corporation": workbook name, else the name remembered from the picker. */
+  const stockLabel = useCallback((sym: string): string => {
+    const nm = tickers.find((t) => t.ticker === sym)?.name ?? rememberedSymbolName(sym);
+    return nm ? `${sym} · ${nm}` : tickerDisplayName(sym);
+  }, [tickers, tickerDisplayName]);
+  /** The main chart's price pane (its frequency / log / indicators are what "+ Add stock" copies). */
+  const mainPricePaneId = useCallback((): number | undefined => {
+    const main = activeTickerRef.current;
+    return plottedSeriesRef.current.find((s) => s.ticker === main && s.metric === "close")?.paneIndex;
+  }, []);
+  const uniqueSeriesId = (sym: string, metric: string) => {
+    const ids = new Set(plottedSeriesRef.current.map((s) => s.id));
+    let id = `${sym}:${metric}:${nextSeriesSeq++}`;
+    while (ids.has(id)) id = `${sym}:${metric}:${nextSeriesSeq++}`;
+    return id;
+  };
+
+  /** Add a stock's price pane below the chart. Plain price by default; `copyIndicators` copies the
+   *  main price pane's indicators. Stays put when the main ticker changes (remapLayoutToTicker /
+   *  loadViewForTicker carry compared stocks). */
+  const addComparedStock = useCallback(async (raw: string, opts?: { copyIndicators?: boolean }) => {
+    const sym = raw.trim().toUpperCase();
+    if (!sym) return;
+    if (sym === activeTickerRef.current) { toast({ title: `${sym} is already the main chart`, description: "Pick a different stock to add below it." }); return; }
+    const existing = plottedSeriesRef.current.find((s) => s.ticker === sym && s.metric === "close");
+    if (existing) {
+      toast({ title: `${sym} is already on the chart` });
+      document.querySelector(`[data-testid="chart-pane-${existing.paneIndex}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      return;
+    }
+    const data = await getMetricSeriesResolved(sym, "close", resolveBasket).catch(() => [] as { time: string; value: number }[]);
+    if (!data.length) { warnNoData(sym); return; }
+    pushLayoutHistory();
+    const srcPaneId = mainPricePaneId();
+    const srcPane = srcPaneId !== undefined ? panesRef.current.find((p) => p.id === srcPaneId) : undefined;
+    const paneId = nextPaneId++;
+    const series: PlottedSeries = {
+      id: uniqueSeriesId(sym, "close"),
+      ticker: sym,
+      metric: "close",
+      color: getSeriesColor(plottedSeriesRef.current.length),
+      paneIndex: paneId,
+      data,
+      visible: true,
+      label: `${tickerDisplayName(sym)} - close`,
+    };
+    setPanes((prev) => [...prev, { id: paneId, label: `${stockLabel(sym)} — Price`, ticker: sym, freq: srcPane?.freq, log: srcPane?.log }]);
+    setPlottedSeries((prev) => [...prev, series]);
+    if (opts?.copyIndicators && srcPaneId !== undefined) {
+      setIndicatorsMap((prev) => {
+        const ind = prev[srcPaneId];
+        if (!ind) return prev;
+        try { return { ...prev, [paneId]: JSON.parse(JSON.stringify(ind)) }; } catch { return prev; }
+      });
+    }
+    setTimeout(() => document.querySelector(`[data-testid="chart-pane-${paneId}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 300);
+  }, [resolveBasket, pushLayoutHistory, mainPricePaneId, stockLabel, tickerDisplayName, toast, warnNoData]);
+
+  /** Swap the stock a compared pane shows (its chip's picker). Its other settings stay. */
+  const swapPaneTicker = useCallback(async (paneId: number, raw: string) => {
+    const sym = raw.trim().toUpperCase();
+    const pane = panesRef.current.find((p) => p.id === paneId);
+    const old = pane?.ticker ?? plottedSeriesRef.current.find((s) => s.paneIndex === paneId)?.ticker;
+    if (!pane || !old || !sym || sym === old) return;
+    const moving = plottedSeriesRef.current.filter((s) => s.paneIndex === paneId && s.ticker === old);
+    const fetched = await Promise.all(moving.map((s) => getMetricSeriesResolved(sym, s.metric, resolveBasket).catch(() => [] as { time: string; value: number }[])));
+    if (!fetched.some((d) => d.length)) { warnNoData(sym); return; }
+    pushLayoutHistory();
+    const repl = new Map(moving.map((s, i) => [s.id, { ...s, id: uniqueSeriesId(sym, s.metric), ticker: sym, data: fetched[i], label: `${tickerDisplayName(sym)} - ${s.metric}` } as PlottedSeries]));
+    setPlottedSeries((prev) => prev.map((s) => repl.get(s.id) ?? s));
+    const what = moving.length === 1 ? (moving[0].metric === "close" ? "Price" : moving[0].metric) : `${moving.length} series`;
+    setPanes((prev) => prev.map((p) => (p.id === paneId ? { ...p, ticker: sym, label: `${stockLabel(sym)} — ${what}` } : p)));
+  }, [resolveBasket, pushLayoutHistory, stockLabel, tickerDisplayName, warnNoData]);
+
+  /** Remove every compared stock (series of tickers other than the main one) and their panes. */
+  const clearComparedStocks = useCallback(() => {
+    const main = activeTickerRef.current;
+    const drop = plottedSeriesRef.current.filter((s) => isComparedTicker(s.ticker, main));
+    if (!drop.length) return;
+    pushLayoutHistory();
+    paneGeneration++;
+    const dropIds = new Set(drop.map((s) => s.id));
+    const remaining = plottedSeriesRef.current.filter((s) => !dropIds.has(s.id));
+    const used = new Set(remaining.map((s) => s.paneIndex));
+    setPlottedSeries(remaining);
+    setPanes((prev) => prev.filter((p) => used.has(p.id)));
+  }, [pushLayoutHistory]);
+  const comparedStocks = useMemo(
+    () => [...new Set(plottedSeries.filter((s) => isComparedTicker(s.ticker, activeTicker)).map((s) => s.ticker))],
+    [plottedSeries, activeTicker],
+  );
+
   // Inline metric swap (per-pane picker): change a series' metric in place and
   // refetch its data — no remove + re-add. Optimistically retitles the series
   // (and the pane, if that's the pane's only series), blanks the data, then
@@ -1150,7 +1240,14 @@ export default function Dashboard() {
 
   // Load a preset view for a given ticker
   const loadViewForTicker = useCallback(
-    async (ticker: string, viewName?: string) => {
+    async (ticker: string, viewName?: string, opts?: { keepCompared?: boolean }) => {
+      // Compared stocks (docs/charts-compare-stocks-plan.md C4) ride along on a preset pick or a
+      // company switch: snapshot them now, append them below the rebuilt panes at the end.
+      const keepCompared = opts?.keepCompared !== false;
+      const comparedMain = activeTickerRef.current;
+      const comparedSeriesSnap = keepCompared ? plottedSeriesRef.current.filter((s) => isComparedTicker(s.ticker, comparedMain) && s.ticker !== ticker) : [];
+      const comparedPanesSnap = panesRef.current;
+      const comparedIndSnap = indicatorsMapRef.current;
       let view = viewName || activeView;
       let metrics = allViews[view];
       if (!metrics) {
@@ -1269,8 +1366,34 @@ export default function Dashboard() {
           });
         }
 
+        // Compared stocks go below the preset's panes. A pane holding only compared series keeps
+        // its settings and indicators (under a new id); compared series that were overlaid on a
+        // main pane get a pane of their own, one per original pane.
+        const keptInd: Record<number, any> = {};
+        const pureOldIds: number[] = [];
+        if (comparedSeriesSnap.length) {
+          const byPane = new Map<number, PlottedSeries[]>();
+          for (const cs of comparedSeriesSnap) { const l = byPane.get(cs.paneIndex) ?? []; l.push(cs); byPane.set(cs.paneIndex, l); }
+          for (const [oldPaneId, list] of byPane) {
+            const oldPane = comparedPanesSnap.find((p) => p.id === oldPaneId);
+            const pure = !plottedSeriesRef.current.some((x) => x.paneIndex === oldPaneId && !list.includes(x));
+            const paneId = nextPaneId++;
+            if (pure) pureOldIds.push(oldPaneId);
+            newPanes.push(pure && oldPane
+              ? { ...oldPane, id: paneId }
+              : { id: paneId, label: `${tickerDisplayName(list[0].ticker)} — ${list[0].metric === "close" ? "Price" : list[0].metric}`, ticker: list[0].ticker, freq: oldPane?.freq });
+            for (const cs of list) newSeries.push({ ...cs, paneIndex: paneId });
+            if (pure && comparedIndSnap[oldPaneId]) keptInd[paneId] = comparedIndSnap[oldPaneId];
+          }
+        }
+
+        // A rebuilt preset pane that reuses a compared-only pane's old id must not inherit its
+        // indicators (a mixed pane's indicators belong to its main series and stay).
+        for (const id of pureOldIds) if (!(id in keptInd) && newPanes.some((np) => np.id === id)) keptInd[id] = {};
+
         setPanes(newPanes);
         setPlottedSeries(newSeries);
+        if (Object.keys(keptInd).length) setIndicatorsMap((prev) => ({ ...prev, ...keptInd }));
       } catch (e) {
         console.error("Failed to load view", e);
       }
@@ -2336,6 +2459,8 @@ export default function Dashboard() {
       // (Filtered against the preset in loadViewForTicker, so preset metrics are
       // no-ops here.)
       for (const s of seriesList) {
+        // A compared stock's metric (another ticker) isn't a metric to add to the next company.
+        if (isComparedTicker(s.ticker, activeTickerRef.current)) continue;
         if (s.metric && !extraMetricsRef.current.includes(s.metric)) {
           extraMetricsRef.current = [...extraMetricsRef.current, s.metric];
         }
@@ -2425,7 +2550,7 @@ export default function Dashboard() {
     setPlottedSeries([]);
     // Then reload after React flushes the empty state
     setTimeout(() => {
-      loadViewForTicker(ticker, view);
+      loadViewForTicker(ticker, view, { keepCompared: false });
     }, 0);
   }, [activeTicker, activeView, loadViewForTicker, pushLayoutHistory]);
 
@@ -2532,6 +2657,7 @@ export default function Dashboard() {
           onAddSeriesWithMode={addSeriesWithMode}
           onRemoveSeries={removeSeries}
           onRemovePane={removePane}
+          onAddStock={(sym) => void addComparedStock(sym)}
           onMoveSeriesToPane={moveSeriesToPane}
           onDuplicateSeries={duplicateSeriesToNewPane}
           onReorderPanes={reorderPanes}
@@ -2600,6 +2726,10 @@ export default function Dashboard() {
           onAddFormulaSeries={addFormulaSeries}
           onDuplicateSeries={duplicateSeriesToNewPane}
           onRemovePane={removePane}
+          onAddStock={addComparedStock}
+          onSwapPaneTicker={swapPaneTicker}
+          onClearComparedStocks={clearComparedStocks}
+          comparedStocks={comparedStocks}
           onReorderPanes={reorderPanes}
           onChangeSeriesMetric={changeSeriesMetric}
           onCrosshairTimeChange={setCrosshairTime}

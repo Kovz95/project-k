@@ -1,6 +1,9 @@
 import { useGridSplits } from "@/lib/useGridSplits";
 import { useClassTaxonomy } from "@/lib/classLevels";
 import { GlobalPickerSwitch } from "@/components/GlobalTickerPicker";
+import { StockSymbolPicker } from "@/components/charts/StockSymbolPicker";
+import { ComparedPaneChip } from "@/components/charts/ComparedPaneChip";
+import { isComparedTicker } from "@/lib/comparedStocks";
 import { useRef, useEffect, useState, useMemo, useCallback } from "react";
 import { pairAnchor } from "@/lib/pairSymbol";
 import { getTickerEvents, getMacroEventDates, MACRO_EVENT_TYPES } from "@/lib/dataService";
@@ -206,6 +209,12 @@ interface ChartAreaProps {
   /** Right-click pane menu handlers (Charts) — threaded to each ChartPane. */
   onDuplicateSeries?: (seriesId: string) => void;
   onRemovePane?: (paneId: number) => void;
+  /** Compared stocks (docs/charts-compare-stocks-plan.md C3): add a stock's price pane below,
+   *  swap a compared pane's stock, clear them all; `comparedStocks` = the symbols shown now. */
+  onAddStock?: (symbol: string, opts?: { copyIndicators?: boolean }) => void | Promise<void>;
+  onSwapPaneTicker?: (paneId: number, symbol: string) => void | Promise<void>;
+  onClearComparedStocks?: () => void;
+  comparedStocks?: string[];
   onReorderPanes?: (fromId: number, toId: number) => void;
   /** Inline metric swap: change a series' metric in place (refetches data). */
   onChangeSeriesMetric?: (seriesId: string, newMetric: string) => void;
@@ -328,6 +337,10 @@ export default function ChartArea({
   onAddFormulaSeries,
   onDuplicateSeries,
   onRemovePane,
+  onAddStock,
+  onSwapPaneTicker,
+  onClearComparedStocks,
+  comparedStocks = [],
   onReorderPanes,
   onChangeSeriesMetric,
   toolbarRight,
@@ -590,6 +603,9 @@ export default function ChartArea({
     window.dispatchEvent(new CustomEvent("reit-viz-measure-clear"));
   }, [drawAll]);
   const [tickerPopoverOpen, setTickerPopoverOpen] = useState(false);
+  // "+ Add stock" popover (docs/charts-compare-stocks-plan.md C3); copying indicators is opt-in.
+  const [addStockOpen, setAddStockOpen] = useState(false);
+  const [addStockCopyInd, setAddStockCopyInd] = useState(false);
   // Ticker-search text — typing "AKR/BXP" (or "WELL/healthcare" with a basket
   // name) surfaces a "plot the ratio" entry that remaps the whole current
   // layout onto A ÷ B (see parsePairTicker).
@@ -1940,6 +1956,47 @@ export default function ChartArea({
           <ChevronRight className="w-4 h-4" />
         </Button>
         </div>
+
+        {onAddStock && (
+          <Popover open={addStockOpen} onOpenChange={setAddStockOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                variant="outline" size="sm" className="h-7 text-[11px] gap-1 px-2 ml-1"
+                title="Add another stock's price chart below (any workbook name, Global Universe name or Yahoo symbol). It stays when you switch the main ticker."
+                data-testid="add-stock-btn"
+              >
+                <Plus className="w-3 h-3" /> Add stock{comparedStocks.length ? ` (${comparedStocks.length})` : ""}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-auto min-w-[320px] max-w-[520px] p-0" align="start" onOpenAutoFocus={(e) => e.preventDefault()}>
+              <div className="px-2.5 py-1.5 border-b border-border text-[11px] text-muted-foreground">
+                Add a stock's <b className="text-foreground">price chart below</b>. It stays when you switch the main ticker or pick a view.
+              </div>
+              <StockSymbolPicker
+                tickers={tickerList as any[]}
+                onPick={(sym) => { setAddStockOpen(false); void onAddStock(sym, { copyIndicators: addStockCopyInd }); }}
+                testIdPrefix="add-stock"
+              />
+              <div className="flex items-center gap-2 px-2.5 py-1.5 border-t border-border text-[11px]">
+                <label className="flex items-center gap-1.5 cursor-pointer text-muted-foreground" title="Off: plain price chart. On: also copy the main price chart's indicators onto the new chart.">
+                  <input type="checkbox" checked={addStockCopyInd} onChange={(e) => setAddStockCopyInd(e.target.checked)} data-testid="add-stock-copy-indicators" />
+                  Copy the main chart's indicators
+                </label>
+                {comparedStocks.length > 0 && onClearComparedStocks && (
+                  <button
+                    type="button"
+                    className="ml-auto text-[10px] text-red-800 hover:underline dark:text-red-400"
+                    onClick={() => { setAddStockOpen(false); onClearComparedStocks(); }}
+                    title={`Remove ${comparedStocks.join(", ")}`}
+                    data-testid="add-stock-clear"
+                  >
+                    Clear added stocks ({comparedStocks.length})
+                  </button>
+                )}
+              </div>
+            </PopoverContent>
+          </Popover>
+        )}
 
         <div className="mx-1 w-px h-4 bg-border" />
 
@@ -3348,6 +3405,15 @@ export default function ChartArea({
                   }}
                   paneId={pane.id}
                   paneLabel={pane.label}
+                  paneBadge={onSwapPaneTicker && isComparedTicker(paneTicker, activeTicker) && (seriesByPane[pane.id] || []).some((s) => s.ticker === paneTicker) ? (
+                    <ComparedPaneChip
+                      paneId={pane.id}
+                      symbol={paneTicker!}
+                      tickers={tickerList as any[]}
+                      onSwap={(sym) => void onSwapPaneTicker(pane.id, sym)}
+                      onRemove={onRemovePane ? () => onRemovePane(pane.id) : undefined}
+                    />
+                  ) : undefined}
                   paneFreqProp={pane.freq}
                   onPaneFreqChange={onPaneFreqChange ? (f: "chart" | "weekly" | "monthly") => onPaneFreqChange(pane.id, f) : undefined}
                   paneTransformProp={pane.transform}

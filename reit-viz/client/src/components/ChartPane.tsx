@@ -1,4 +1,4 @@
-import { useRef, useEffect, useState, useCallback, useMemo, useImperativeHandle, forwardRef } from "react";
+import { useRef, useEffect, useState, useCallback, useMemo, useImperativeHandle, forwardRef, type ReactNode } from "react";
 import {
   createChart,
   ColorType,
@@ -809,6 +809,8 @@ export interface ChartPaneHandle {
 interface ChartPaneProps {
   paneId: number;
   paneLabel: string;
+  /** Shown before the label — the compared-stock chip (docs/charts-compare-stocks-plan.md C3). */
+  paneBadge?: ReactNode;
   /** Namespace for pattern-recognition settings. The settings store is global
    *  and keyed by paneId, so hosts whose pane ids overlap the Charts tab's
    *  (e.g. Correlation's 1/2/3) must scope their keys ("corr" → "corr:1") or
@@ -2304,6 +2306,7 @@ const NO_LINES: readonly never[] = Object.freeze([]) as readonly never[];
 const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   paneId,
   paneLabel,
+  paneBadge,
   patternsScope,
   // 1 px/bar capped the visible window at ~chart-width bars (~5Y of daily
   // data), so 10Y / Max silently showed 5Y. Walls use the same 0.05.
@@ -6455,6 +6458,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       {/* Pane label */}
       {/* Bounded on the right (pane icons live there) so the row wraps in a narrow pane instead of running past its edge. */}
       <div className="absolute top-1 left-2 right-[4.5rem] z-10 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pointer-events-none [&>*]:pointer-events-auto">
+        {paneBadge}
         <span className="text-[10px] font-mono text-muted-foreground dark:text-muted-foreground/80 bg-background/80 px-1.5 py-0.5 rounded">
           {paneLabel}
         </span>

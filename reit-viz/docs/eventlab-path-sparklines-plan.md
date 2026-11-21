@@ -1,6 +1,6 @@
 # Event Lab › Performance: path sparklines that always draw, bigger, click to open (plan)
 
-_Drafted 2026-11-21. Status: **S1–S5 BUILT 2026-11-21** (user approved: "build all of it, use the pop-up"); build notes in §7. Builds on docs/perf-path-charts-plan.md (the sparklines shipped 2026-11-11)._
+_Drafted 2026-11-21. Status: **S1–S5 SHIPPED 723f969e 2026-11-21, prod-verified** (user approved: "build all of it, use the pop-up"); build notes in §7. Builds on docs/perf-path-charts-plan.md (the sparklines shipped 2026-11-11)._
 
 ## 0. Ask (user's words)
 
@@ -214,6 +214,11 @@ is one commit, verified on prod before the next.
   unblocked. Passes in dark and light.
 - **Probe gotcha:** block writes with CDP `Fetch.enable` patterns limited to `*/api/*`. Puppeteer's
   `setRequestInterception` also intercepts module-worker scripts, and the worker can then never evaluate.
-- **Remaining stalls:** 1.4–2.3 s right after switching to Seasonal Patterns / Seasonal Rank. Those tables put every row
-  on the page at once (3,936 / 1,158 rows) and don't page through them; that's a separate fix.
+- **Prod (after deploy), the user's saved state:** all six views pass, and stalls over 200 ms went from **103 to 6** (same
+  probe flow on the old prod build: 103, 66 of them from the main-thread pair build during load).
+- **Remaining stalls:** about 2 s right after switching to Seasonal Patterns, and about 1.2 s for Seasonal Rank. These
+  predate this change. An old-vs-new A/B trace on the same dev setup shows the same work: about 490k layout objects and
+  layout ~1.4 s vs ~1.6 s, script ~2.4 s vs ~2.6 s. The tables put every row on the page at once (3,936 / 1,158 rows).
+  The fix is to show only the rows in view (follow-up). CSS containment on the cells and disabling the
+  IntersectionObserver were both tried: neither changed it.
 

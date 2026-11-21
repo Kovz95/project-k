@@ -21,7 +21,8 @@ function GlobalTickerList({
   height,
 }: {
   workbook: ScopeRow[];
-  onPick: (symbol: string) => void;
+  /** `name` = the record's company name (callers may remember it for labels). */
+  onPick: (symbol: string, name?: string) => void;
   testIdPrefix: string;
   height: number;
 }) {
@@ -33,16 +34,20 @@ function GlobalTickerList({
     () => scope.taxonomy.keys.map((k) => ({ key: k, label: scope.taxonomy.label(k), counts: levelOptions(scope.pool, scope.selection, k) })),
     [scope.taxonomy, scope.pool, scope.selection],
   );
+  // Global starts blank everywhere else (docs/global-blank-start-plan.md): members is [] until a
+  // filter is picked. A picker must search every name instead, or typing finds nothing
+  // ("Search 0 names" — docs/charts-compare-stocks-plan.md C1). Filters still narrow it.
+  const base = scope.isBlank ? scope.pool : scope.members;
   const rows = useMemo(() => {
     const q = query.trim().toUpperCase();
     const hits = q
-      ? scope.members.filter((r) =>
+      ? base.filter((r) =>
           String(r.ticker).toUpperCase().includes(q) ||
           String(r.fdsTicker ?? "").toUpperCase().includes(q) ||
           String(r.name ?? "").toUpperCase().includes(q))
-      : scope.members;
+      : base;
     return [...hits].sort((a, b) => (b.marketCapMM ?? -1) - (a.marketCapMM ?? -1));
-  }, [scope.members, query]);
+  }, [base, query]);
 
   return (
     <div data-testid={`${testIdPrefix}-global-list`}>
@@ -86,7 +91,7 @@ function GlobalTickerList({
               <button
                 type="button"
                 disabled={!sym}
-                onClick={() => sym && onPick(sym)}
+                onClick={() => sym && onPick(sym, r.name ? String(r.name) : undefined)}
                 className="w-full h-full flex items-center gap-2 px-3 text-xs hover:bg-accent/50 disabled:opacity-40"
                 data-testid={`${testIdPrefix}-global-pick-${sym ?? r.ticker}`}
                 title={r.inWorkbook ? "In the workbook: full data" : "Yahoo price and volume only, local currency"}
@@ -112,7 +117,7 @@ export function GlobalPickerSwitch({
   children,
 }: {
   workbook: ScopeRow[];
-  onPick: (symbol: string) => void;
+  onPick: (symbol: string, name?: string) => void;
   testIdPrefix: string;
   height?: number;
   children: ReactNode;

@@ -13,7 +13,7 @@ import { ALL_REGISTRY_INDICATORS } from "@/lib/indicatorRegistry";
 import { type BadgeDel } from "@/lib/indicatorInstances";
 import { IndicatorChipsRow } from "@/components/IndicatorChips";
 import { useTickerClassFilter, ClassFilterRow } from "@/components/ClassificationFilters";
-import { GlobalPickerSwitch } from "@/components/GlobalTickerPicker";
+import { StockSymbolPicker } from "@/components/charts/StockSymbolPicker";
 
 import { getMetricSeries, getSeriesCoverage, getDates } from "@/lib/dataService";
 import { isFreshAt } from "@shared/derivedMetrics";
@@ -147,6 +147,8 @@ interface SidebarProps {
   ) => void;
   onRemoveSeries: (id: string) => void;
   onRemovePane: (paneId: number) => void;
+  /** Add a stock's price pane below the main chart (docs/charts-compare-stocks-plan.md C5). */
+  onAddStock?: (symbol: string) => void;
   /** Move a series to a different existing pane (Current Layout up/down arrows). */
   onMoveSeriesToPane: (seriesId: string, targetPaneId: number) => void;
   /** Duplicate a series into a brand-new pane (Current Layout duplicate button). */
@@ -207,6 +209,7 @@ export default function Sidebar({
   onAddSeriesWithMode,
   onRemoveSeries,
   onRemovePane,
+  onAddStock,
   onMoveSeriesToPane,
   onDuplicateSeries,
   onReorderPanes,
@@ -390,8 +393,6 @@ export default function Sidebar({
   // Series ticker picker (independent of carousel activeTicker)
   const [seriesTicker, setSeriesTicker] = useState<string>("");
   const [seriesTickerOpen, setSeriesTickerOpen] = useState(false);
-  // Classification chips for the Pick Series ticker popover (Charts-carousel style).
-  const seriesClf = useTickerClassFilter(tickers);
 
   // Sync seriesTicker when activeTicker changes (so preset views keep working)
   useEffect(() => {
@@ -545,7 +546,17 @@ export default function Sidebar({
     return !isFreshAt(m, idx, closeLastIdx);
   }, [coverage, closeLastIdx]);
 
+  // A symbol outside the workbook (Yahoo / Global price-only) has price and volume only: until its
+  // coverage arrives (a Yahoo fetch, slower than the workbook's), offer the price series rather
+  // than the whole catalogue (docs/charts-compare-stocks-plan.md C2).
+  const seriesIsOffUniverse = !!seriesTicker && !seriesTicker.includes("/") && !seriesTicker.includes("BASKET:") && !tickers.some((t) => t.ticker === seriesTicker);
   const { seriesMetricCategories, staleSeriesCount } = useMemo(() => {
+    if (!coverage && seriesIsOffUniverse) {
+      const PRICE = new Set(["close", "open", "high", "low"]);
+      const out: Record<string, string[]> = {};
+      for (const [cat, ms] of Object.entries(metricCategories)) { const keep = ms.filter((m) => PRICE.has(m)); if (keep.length) out[cat] = keep; }
+      return { seriesMetricCategories: out, staleSeriesCount: 0 };
+    }
     if (!coverage) return { seriesMetricCategories: metricCategories, staleSeriesCount: 0 };
     const out: Record<string, string[]> = {};
     let stale = 0;
@@ -559,7 +570,7 @@ export default function Sidebar({
       if (keep.length) out[cat] = keep;
     }
     return { seriesMetricCategories: out, staleSeriesCount: stale };
-  }, [metricCategories, coverage, isStaleSeries, showStaleSeries]);
+  }, [metricCategories, coverage, isStaleSeries, showStaleSeries, seriesIsOffUniverse]);
 
   // Whole ticker stale (workbook rows stopped updating): flag, don't hide.
   const tickerDataEnds = closeLastIdx !== undefined && axisDates.length - 1 - closeLastIdx > 5
@@ -981,6 +992,16 @@ export default function Sidebar({
                                 Yahoo
                               </span>
                             </button>
+                            {onAddStock && activeTicker !== sym && (
+                              <button
+                                onClick={(e) => { e.stopPropagation(); onAddStock(sym); }}
+                                className="flex items-center gap-0.5 px-1 rounded text-[10px] text-muted-foreground hover:text-primary hover:bg-primary/10"
+                                title={`Add ${sym}'s price chart below the current chart (keeps the main chart)`}
+                                data-testid={`yahoo-ticker-add-below-${sym}`}
+                              >
+                                <Plus className="w-3 h-3" /> below
+                              </button>
+                            )}
                             <button
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -1073,43 +1094,15 @@ export default function Sidebar({
                     <ChevronsUpDown className="w-3 h-3 ml-1 opacity-50" />
                   </Button>
                 </PopoverTrigger>
-                <PopoverContent className="w-auto min-w-[260px] max-w-[520px] p-0" align="start">
-                  <GlobalPickerSwitch
-                    workbook={tickers as any[]}
+                <PopoverContent className="w-auto min-w-[300px] max-w-[520px] p-0" align="start">
+                  {/* Workbook + Global + Yahoo (docs/charts-compare-stocks-plan.md C2): any stock can be
+                      picked here, then its metrics added below. */}
+                  <StockSymbolPicker
+                    tickers={tickers as any[]}
+                    selected={seriesTicker}
                     onPick={(sym) => { setSeriesTicker(sym); setSeriesTickerOpen(false); }}
                     testIdPrefix="series-ticker"
-                    height={250}
-                  >
-                  <ClassFilterRow
-                    filters={seriesClf.classFilters}
-                    onChange={seriesClf.setClassFilters}
-                    options={seriesClf.classOptions}
-                    testIdPrefix="series-ticker"
                   />
-                  <Command>
-                    <CommandInput placeholder="Search ticker..." className="h-8 text-xs" />
-                    <CommandList className="max-h-[250px]">
-                      <CommandEmpty>No ticker found.</CommandEmpty>
-                      <CommandGroup>
-                        {seriesClf.filtered.map(t => (
-                          <CommandItem
-                            key={t.ticker}
-                            value={`${t.ticker} ${t.name} ${t.subindustry}`}
-                            onSelect={() => {
-                              setSeriesTicker(t.ticker);
-                              setSeriesTickerOpen(false);
-                            }}
-                            className="text-xs"
-                          >
-                            <Check className={`w-3 h-3 mr-1.5 flex-shrink-0 ${seriesTicker === t.ticker ? "opacity-100" : "opacity-0"}`} />
-                            <span className="font-mono font-semibold mr-2">{t.ticker}</span>
-                            <span className="text-muted-foreground whitespace-nowrap">{t.name}</span>
-                          </CommandItem>
-                        ))}
-                      </CommandGroup>
-                    </CommandList>
-                  </Command>
-                  </GlobalPickerSwitch>
                 </PopoverContent>
               </Popover>
 
