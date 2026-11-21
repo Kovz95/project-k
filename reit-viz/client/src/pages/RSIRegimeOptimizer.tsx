@@ -1122,12 +1122,12 @@ export default function RSIRegimeOptimizer() {
   };
 
   const signalBadgeClass = (signal: string) => {
-    if (signal.includes("Oversold")) return "bg-emerald-600/20 text-emerald-400 border-emerald-600/30";
-    if (signal.includes("Neutral Low")) return "bg-green-600/20 text-green-400 border-green-600/30";
-    if (signal.includes("Neutral High")) return "bg-orange-600/20 text-orange-400 border-orange-600/30";
-    if (signal.includes("Overbought")) return "bg-red-600/20 text-red-400 border-red-600/30";
-    if (signal.includes("Neutral")) return "bg-yellow-600/20 text-yellow-400 border-yellow-600/30";
-    if (signal.includes("→")) return "bg-blue-600/20 text-blue-400 border-blue-600/30";
+    if (signal.includes("Oversold")) return "bg-emerald-600/20 text-emerald-800 dark:text-emerald-400 border-emerald-600/30";
+    if (signal.includes("Neutral Low")) return "bg-green-600/20 text-green-800 dark:text-green-400 border-green-600/30";
+    if (signal.includes("Neutral High")) return "bg-orange-600/20 text-orange-800 dark:text-orange-400 border-orange-600/30";
+    if (signal.includes("Overbought")) return "bg-red-600/20 text-red-800 dark:text-red-400 border-red-600/30";
+    if (signal.includes("Neutral")) return "bg-yellow-600/20 text-yellow-800 dark:text-yellow-400 border-yellow-600/30";
+    if (signal.includes("→")) return "bg-blue-600/20 text-blue-800 dark:text-blue-400 border-blue-600/30";
     if (signal.includes("←")) return "bg-purple-600/20 text-purple-400 border-purple-600/30";
     return "bg-muted text-muted-foreground border-border";
   };
@@ -1315,7 +1315,7 @@ export default function RSIRegimeOptimizer() {
                     data-testid="rsi-eval-side-long"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
                       evalSide === "long"
-                        ? "bg-emerald-600 text-white"
+                        ? "bg-emerald-700 dark:bg-emerald-600 text-white"
                         : "bg-background text-muted-foreground hover:text-foreground border border-border"
                     }`}
                     onClick={() => setEvalSide("long")}
@@ -1509,7 +1509,7 @@ export default function RSIRegimeOptimizer() {
                 <div className="flex items-center gap-2">
                   <h2 className="text-sm font-bold text-foreground tracking-tight">RSI Regime</h2>
                   {isFiltered && (
-                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-red-600/20 text-red-400 border border-red-600/30">
+                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-red-600/20 text-red-800 dark:text-red-400 border border-red-600/30">
                       {filteredByUniverse.length}/{allTickers.length}
                     </span>
                   )}
@@ -1806,7 +1806,7 @@ export default function RSIRegimeOptimizer() {
                 {running ? (
                   <Hinted id="rsi-cancel"><button
                     data-testid="rsi-cancel"
-                    className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-500"
+                    className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-700 dark:hover:bg-red-500"
                     onClick={() => {
                       cancelRef.current = true;
                     }}

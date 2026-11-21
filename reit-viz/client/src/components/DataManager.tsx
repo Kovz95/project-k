@@ -1054,7 +1054,7 @@ export default function DataManager() {
               </div>
             )}
             {activeJob && activeJob.status === "complete" && !activeJob.result?.compareOnly && (
-              <div className="flex items-start gap-2 text-xs text-green-400 bg-green-400/10 rounded-md p-2" data-testid="update-status">
+              <div className="flex items-start gap-2 text-xs text-green-800 dark:text-green-400 bg-green-400/10 rounded-md p-2" data-testid="update-status">
                 <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
                 <div>Updated. {activeJob.result?.tickers} tickers, {activeJob.result?.dates} dates on file.</div>
               </div>
@@ -1129,7 +1129,7 @@ export default function DataManager() {
                   {preview.newTickers.length > 0 && (
                     <div className="flex flex-wrap gap-1">
                       {preview.newTickers.map(t => (
-                        <span key={t} className="px-1.5 py-0.5 rounded bg-green-400/10 text-green-400 text-[10px] font-mono">
+                        <span key={t} className="px-1.5 py-0.5 rounded bg-green-400/10 text-green-800 dark:text-green-400 text-[10px] font-mono">
                           {t}
                         </span>
                       ))}
@@ -1159,7 +1159,7 @@ export default function DataManager() {
                     </div>
                     <div className="flex flex-wrap gap-1">
                       {preview.newTickers.map(t => (
-                        <span key={t} className="px-1.5 py-0.5 rounded bg-green-400/10 text-green-400 text-[10px] font-mono">
+                        <span key={t} className="px-1.5 py-0.5 rounded bg-green-400/10 text-green-800 dark:text-green-400 text-[10px] font-mono">
                           {t}
                         </span>
                       ))}
@@ -1247,7 +1247,7 @@ export default function DataManager() {
 
             {/* Step 5: Done */}
             {mergeStep === "done" && mergeResult && (
-              <div className="flex items-start gap-2 text-xs text-green-400 bg-green-400/10 rounded-md p-2.5">
+              <div className="flex items-start gap-2 text-xs text-green-800 dark:text-green-400 bg-green-400/10 rounded-md p-2.5">
                 <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
                 <div>
                   {mergeResult}
@@ -1277,7 +1277,7 @@ export default function DataManager() {
             )}
 
             {activeJob && activeJob.batchTotal && activeJob.batchTotal > 1 && activeJob.status === "complete" && (
-              <div className="flex items-start gap-2 text-xs text-green-400 bg-green-400/10 rounded-md p-2.5">
+              <div className="flex items-start gap-2 text-xs text-green-800 dark:text-green-400 bg-green-400/10 rounded-md p-2.5">
                 <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
                 <div>
                   Merged {activeJob.result?.tickers} tickers with {activeJob.result?.dates} dates.
@@ -1353,7 +1353,7 @@ export default function DataManager() {
             )}
 
             {activeJob && activeJob.status === "complete" && !activeJob.result?.compareOnly && (
-              <div className="flex items-start gap-2 text-xs text-green-400 bg-green-400/10 rounded-md p-2">
+              <div className="flex items-start gap-2 text-xs text-green-800 dark:text-green-400 bg-green-400/10 rounded-md p-2">
                 <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
                 <div>
                   Successfully loaded {activeJob.result?.tickers} tickers with {activeJob.result?.dates} dates.
@@ -1382,7 +1382,7 @@ export default function DataManager() {
             )}
 
             {uploadResult && !activeJob && (
-              <div className="flex items-start gap-2 text-xs text-green-400 bg-green-400/10 rounded-md p-2">
+              <div className="flex items-start gap-2 text-xs text-green-800 dark:text-green-400 bg-green-400/10 rounded-md p-2">
                 <CheckCircle2 className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
                 <div>
                   {uploadResult}

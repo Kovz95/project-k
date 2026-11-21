@@ -1008,7 +1008,7 @@ export default function DualMAOptimizer() {
               )}
 
               {isFiltered && (
-                <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-red-600/20 text-red-400 border border-red-600/30 self-end mb-1">
+                <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-red-600/20 text-red-800 dark:text-red-400 border border-red-600/30 self-end mb-1">
                   {filteredTickers.length}/{tickers.length}
                 </span>
               )}
@@ -1018,7 +1018,7 @@ export default function DualMAOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">&nbsp;</label>
                 {running ? (
                   <Hinted id="dualma-cancel"><button data-testid="dualma-cancel"
-                    className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-500"
+                    className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-700 dark:hover:bg-red-500"
                     onClick={() => { cancelRef.current = true; }}
                   >
                     Cancel ({progress.current}/{progress.total})
@@ -1493,7 +1493,7 @@ export default function DualMAOptimizer() {
                               >
                                 <td className="px-1 py-0.5 text-muted-foreground">{globalIdx + 1}</td>
                                 <td className="text-center px-1 py-0.5">
-                                  <span className={`px-1 rounded text-[8px] font-bold ${t.side === "long" ? "bg-blue-600/20 text-blue-400" : "bg-orange-600/20 text-orange-400"}`}>
+                                  <span className={`px-1 rounded text-[8px] font-bold ${t.side === "long" ? "bg-blue-600/20 text-blue-800 dark:text-blue-400" : "bg-orange-600/20 text-orange-800 dark:text-orange-400"}`}>
                                     {t.side}
                                   </span>
                                 </td>
@@ -1625,7 +1625,7 @@ export default function DualMAOptimizer() {
                             <td className="px-2 py-1">
                               {r.lastEntry ? (
                                 <span className="inline-flex items-center gap-1">
-                                  <span className={`px-1 rounded text-[8px] font-bold ${r.lastEntry.side === "long" ? "bg-blue-600/20 text-blue-400" : "bg-orange-600/20 text-orange-400"}`}>{r.lastEntry.side}</span>
+                                  <span className={`px-1 rounded text-[8px] font-bold ${r.lastEntry.side === "long" ? "bg-blue-600/20 text-blue-800 dark:text-blue-400" : "bg-orange-600/20 text-orange-800 dark:text-orange-400"}`}>{r.lastEntry.side}</span>
                                   <span className="text-muted-foreground">{r.lastEntry.date}</span>
                                 </span>
                               ) : <span className="text-muted-foreground">—</span>}

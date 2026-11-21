@@ -1479,7 +1479,7 @@ export function TablePanel({ rows, sortKey, sortDir, handleSort, loadingTable, t
                 <td className={`px-2 py-1 text-right font-mono ${colorForValue(row.estimatePct)}`}>{fmtPct(row.estimatePct)}</td>
                 <td className="px-2 py-1 text-right font-mono">{fmtShare(row.multipleShare)}</td>
                 <td className="px-2 py-1 text-center">
-                  <span className={`px-1.5 py-0.5 rounded text-[9px] ${row.sameDirection ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-500" : "bg-rose-500/15 text-rose-700 dark:text-rose-500"}`}>
+                  <span className={`px-1.5 py-0.5 rounded text-[9px] ${row.sameDirection ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-500" : "bg-rose-500/15 text-rose-800 dark:text-rose-500"}`}>
                     {row.sameDirection ? "aligned" : "offsetting"}
                   </span>
                 </td>

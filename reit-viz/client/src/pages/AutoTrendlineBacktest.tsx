@@ -660,7 +660,7 @@ export default function AutoTrendlineBacktest() {
                   onClick={() => setScopeMode(mode)}
                   className={`text-[10px] px-2 py-0.5 rounded border ${
                     scopeMode === mode
-                      ? "bg-cyan-600/30 border-cyan-500 text-cyan-200"
+                      ? "bg-cyan-600/30 border-cyan-500 text-cyan-900 dark:text-cyan-200"
                       : "bg-background border-border text-muted-foreground hover:border-foreground/30"
                   }`}
                   data-testid={`atl-scope-${mode}`}
@@ -699,7 +699,7 @@ export default function AutoTrendlineBacktest() {
                   onClick={() => setTimeframe(tf)}
                   className={`text-[10px] px-2 py-0.5 rounded border ${
                     timeframe === tf
-                      ? "bg-cyan-600/30 border-cyan-500 text-cyan-200"
+                      ? "bg-cyan-600/30 border-cyan-500 text-cyan-900 dark:text-cyan-200"
                       : "bg-background border-border text-muted-foreground hover:border-foreground/30"
                   }`}
                   data-testid={`atl-tf-${tf}`}
@@ -1188,7 +1188,7 @@ export default function AutoTrendlineBacktest() {
                   ))}
                   <td className="px-2 py-1 text-center">
                     <button
-                      className="p-0.5 rounded hover:bg-cyan-500/20 text-cyan-400"
+                      className="p-0.5 rounded hover:bg-cyan-500/20 text-cyan-800 dark:text-cyan-400"
                       title={
                         row.pairA && row.pairB
                           ? `Open ${row.pairA}/${row.pairB} ratio in Charts (overlay skipped — ratio is unitless)`

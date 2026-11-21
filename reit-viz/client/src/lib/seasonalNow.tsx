@@ -125,7 +125,7 @@ export function SeasonalChip({ ticker, status }: { ticker: string; status: Seaso
     }).catch(() => setEdge(null));
   };
   const active = startsInDays === 0;
-  const color = dir === "bull" ? "text-emerald-400 border-emerald-500/50" : "text-red-400 border-red-500/50";
+  const color = dir === "bull" ? "text-emerald-800 dark:text-emerald-400 border-emerald-500/50" : "text-red-800 dark:text-red-400 border-red-500/50";
   const fill = active ? (dir === "bull" ? "bg-emerald-500/20" : "bg-red-500/20") : "bg-transparent";
   const title =
     `${ticker}: seasonally ${dir === "bull" ? "BULLISH" : "BEARISH"} ${w.startLabel}–${w.endLabel}` +

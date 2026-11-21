@@ -1340,7 +1340,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
         {zSummary && (
           <div className="flex items-center gap-2 ml-auto">
             {([
-              { key: "cheap", label: "Cheap", count: zSummary.cheap, band: zSummary.cheapBand, cls: "bg-green-500/10 text-green-400" },
+              { key: "cheap", label: "Cheap", count: zSummary.cheap, band: zSummary.cheapBand, cls: "bg-green-500/10 text-green-800 dark:text-green-400" },
               { key: "fair", label: "Fair", count: zSummary.fair, band: { zMin: -1, zMax: 1 }, cls: "bg-muted text-muted-foreground" },
               { key: "rich", label: "Rich", count: zSummary.rich, band: zSummary.richBand, cls: "bg-red-500/10 text-red-400" },
             ] as const).map((c) => {

@@ -71,7 +71,7 @@ import "@/lib/hints/mtfSetups"; // registers the page's control hints
 
 const TF_LABEL: Record<Timeframe, string> = { H: "Hourly", D: "Daily", W: "Weekly", M: "Monthly" };
 const TF_CHIP_CLASS: Record<Timeframe, string> = {
-  H: "border-amber-500/40 bg-amber-500/10 text-amber-400",
+  H: "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-400",
   D: "border-sky-500/40 bg-sky-500/10 text-sky-400",
   W: "border-violet-500/40 bg-violet-500/10 text-violet-400",
   M: "border-rose-500/40 bg-rose-500/10 text-rose-400",
@@ -1144,7 +1144,7 @@ export default function MTFSetups() {
               <div className="flex items-center rounded border border-border overflow-hidden">
                 {(["long", "short"] as MtfDirection[]).map((d) => (
                   <Hinted key={d} id={`mtf-custom-dir-${d}`}><button type="button" onClick={() => setCustomDir(d)} data-testid={`mtf-custom-dir-${d}`}
-                    className={`px-2 py-0.5 text-[10px] font-mono ${customDir === d ? (d === "long" ? "bg-green-500/20 text-green-400" : "bg-red-500/20 text-red-400") : "text-muted-foreground hover:text-foreground"}`}>
+                    className={`px-2 py-0.5 text-[10px] font-mono ${customDir === d ? (d === "long" ? "bg-green-500/20 text-green-800 dark:text-green-400" : "bg-red-500/20 text-red-800 dark:text-red-400") : "text-muted-foreground hover:text-foreground"}`}>
                     {d}
                   </button></Hinted>
                 ))}

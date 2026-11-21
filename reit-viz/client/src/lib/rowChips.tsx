@@ -147,7 +147,7 @@ export function ValuationChip({ ticker, status }: { ticker: string; status: ValS
   const rich = status.richPct >= 80;
   if (!cheap && !rich) return null;
   const cls = cheap
-    ? "text-emerald-400 border-emerald-500/50 bg-emerald-500/15"
+    ? "text-emerald-800 dark:text-emerald-400 border-emerald-500/50 bg-emerald-500/15"
     : "text-red-400 border-red-500/50 bg-red-500/15";
   const title =
     `${ticker}: ${status.metric} ${status.latest.toFixed(1)}x — ${ordinal(status.richPct)} pct of own history ` +
@@ -171,7 +171,7 @@ export function CrowdingChip({ ticker, status }: { ticker: string; status: SiSta
   if (!crowded && !rising) return null;
   const cls = crowded
     ? "text-red-400 border-red-500/50 bg-red-500/15"
-    : "text-amber-400 border-amber-500/50 bg-amber-500/15";
+    : "text-amber-800 dark:text-amber-400 border-amber-500/50 bg-amber-500/15";
   const title =
     `${ticker}: short interest ${status.latest.toFixed(1)}% of float — ${ordinal(status.pct)} pct of own history` +
     (status.delta3m !== null ? `, ${status.delta3m >= 0 ? "+" : ""}${status.delta3m.toFixed(1)}pp over ~3m` : "") +

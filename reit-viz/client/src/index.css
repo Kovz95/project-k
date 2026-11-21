@@ -32,7 +32,7 @@ html {
   --sidebar: 0 0% 100%;
   --sidebar-foreground: 222 25% 12%;
   --sidebar-border: 220 13% 88%;
-  --sidebar-primary: 201 92% 31%;
+  --sidebar-primary: 201 92% 28%;
   --sidebar-primary-foreground: 0 0% 100%;
   --sidebar-accent: 220 14% 94%;
   --sidebar-accent-foreground: 222 25% 12%;
@@ -40,7 +40,9 @@ html {
   --popover: 0 0% 100%;
   --popover-foreground: 222 25% 12%;
   --popover-border: 220 13% 84%;
-  --primary: 201 92% 31%;
+  /* primary 28% / destructive 38% lightness: dark enough that text-primary on a
+     bg-primary/20 chip (and text-destructive on /20) still clears 4.5:1. */
+  --primary: 201 92% 28%;
   --primary-foreground: 0 0% 100%;
   --secondary: 220 14% 92%;
   --secondary-foreground: 222 25% 12%;
@@ -48,7 +50,7 @@ html {
   --muted-foreground: 220 9% 38%;
   --accent: 220 14% 92%;
   --accent-foreground: 222 25% 12%;
-  --destructive: 0 72% 45%;
+  --destructive: 0 72% 38%;
   --destructive-foreground: 0 0% 100%;
   --input: 220 13% 80%;
   --ring: 201 92% 31%;

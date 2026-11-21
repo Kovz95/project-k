@@ -1906,7 +1906,7 @@ export default function HarsiOptimizer() {
                     data-testid="harsi-eval-side-long"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
                       evalSide === "long"
-                        ? "bg-emerald-600 text-white"
+                        ? "bg-emerald-700 dark:bg-emerald-600 text-white"
                         : "bg-background text-muted-foreground hover:text-foreground border border-border"
                     }`}
                     onClick={() => setEvalSide("long")}

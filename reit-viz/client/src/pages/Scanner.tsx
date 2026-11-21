@@ -267,7 +267,7 @@ function SignalAnalysisPanel({ result, activeSignal, setActiveSignal, mo = null 
               const isActive = i === activeBucketIdx;
               return (
                 <tr key={b.label} className={`border-t border-border/20 ${isActive ? "bg-amber-500/10" : ""}`} data-testid={`single-signal-bucket-${activeSignal}-${i}`}>
-                  <td className="px-2 py-1 text-foreground/90">{isActive && <span className="text-amber-400 mr-1">▶</span>}{b.label}</td>
+                  <td className="px-2 py-1 text-foreground/90">{isActive && <span className="text-amber-800 dark:text-amber-400 mr-1">▶</span>}{b.label}</td>
                   <td className={`px-2 py-1 text-right ${b.n < 20 ? "text-muted-foreground dark:text-muted-foreground/50" : "text-foreground/80"}`}>{b.n}</td>
                   {HORIZON_LABELS.map(h => <AvgHitCells key={h.key} avg={(b as any)[`avg_${h.key}`]} hit={(b as any)[`hit_${h.key}`]} />)}
                   <td className="px-2 py-1 text-right text-foreground/70">{fmtLevel(b.priceLevelLow)} – {fmtLevel(b.priceLevelHigh)}</td>

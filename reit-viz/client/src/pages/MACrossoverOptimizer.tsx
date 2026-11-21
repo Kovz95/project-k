@@ -1598,17 +1598,17 @@ export default function MACrossoverOptimizer() {
 
   const signalBadgeColor = (s: string) =>
     s.includes("Combo Bull") || s.includes("Combo On")
-      ? "bg-emerald-600/20 text-emerald-400 border-emerald-600/30"
+      ? "bg-emerald-600/20 text-emerald-800 dark:text-emerald-400 border-emerald-600/30"
       : s.includes("Combo Bear") || s.includes("Combo Off")
-      ? "bg-red-600/20 text-red-400 border-red-600/30"
+      ? "bg-red-600/20 text-red-800 dark:text-red-400 border-red-600/30"
       : s.includes("Golden") || s.includes("Above") || s.includes("Slope Up") || s.includes("Curvature Up")
-      ? "bg-emerald-600/20 text-emerald-400 border-emerald-600/30"
+      ? "bg-emerald-600/20 text-emerald-800 dark:text-emerald-400 border-emerald-600/30"
       : s.includes("Death") || s.includes("Below") || s.includes("Slope Down") || s.includes("Curvature Down")
-      ? "bg-red-600/20 text-red-400 border-red-600/30"
+      ? "bg-red-600/20 text-red-800 dark:text-red-400 border-red-600/30"
       : s.includes("Bullish")
-      ? "bg-blue-600/20 text-blue-400 border-blue-600/30"
+      ? "bg-blue-600/20 text-blue-800 dark:text-blue-400 border-blue-600/30"
       : s.includes("Bearish")
-      ? "bg-orange-600/20 text-orange-400 border-orange-600/30"
+      ? "bg-orange-600/20 text-orange-800 dark:text-orange-400 border-orange-600/30"
       : "bg-muted text-muted-foreground border-border";
 
   const signalDirection = maSignalDirection;
@@ -1887,7 +1887,7 @@ export default function MACrossoverOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Side</label>
                 <div className="flex gap-px">
                   <Hinted id="ma-eval-side-long"><button data-testid="ma-eval-side-long"
-                    className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "long" ? "bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
+                    className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "long" ? "bg-emerald-700 dark:bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                     onClick={() => setEvalSide("long")}
                   >
                     Long
@@ -2165,7 +2165,7 @@ export default function MACrossoverOptimizer() {
                 <div className="flex items-center gap-2">
                   <h2 className="text-sm font-bold text-foreground tracking-tight">MA Crossover</h2>
                   {isFiltered && (
-                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-red-600/20 text-red-400 border border-red-600/30">
+                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-red-600/20 text-red-800 dark:text-red-400 border border-red-600/30">
                       {tickers.length}/{allTickers.length}
                     </span>
                   )}
@@ -2548,7 +2548,7 @@ export default function MACrossoverOptimizer() {
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">&nbsp;</label>
                 {running ? (
-                  <Hinted id="ma-cancel"><button data-testid="ma-cancel" className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-500" onClick={() => { abortRef.current = true; }}>
+                  <Hinted id="ma-cancel"><button data-testid="ma-cancel" className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-700 dark:hover:bg-red-500" onClick={() => { abortRef.current = true; }}>
                     Cancel ({progress.current}/{progress.total})
                   </button></Hinted>
                 ) : (
@@ -2568,7 +2568,7 @@ export default function MACrossoverOptimizer() {
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">&nbsp;</label>
                   <Hinted id="grid-search-btn" hint={MA_GRID_SEARCH_HINT}><button
                     data-testid="grid-search-btn"
-                    className="text-xs font-mono font-bold px-4 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-500"
+                    className="text-xs font-mono font-bold px-4 py-1 rounded bg-emerald-700 dark:bg-emerald-600 text-white hover:bg-emerald-800 dark:hover:bg-emerald-500"
                     onClick={runGridSearch}
                    
                   >
@@ -2627,7 +2627,7 @@ export default function MACrossoverOptimizer() {
                           {topLong && (
                             <div className="flex items-center gap-2 ml-16">
                               <span className="text-[10px] font-mono text-muted-foreground w-20">best long:</span>
-                              <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border bg-emerald-600/20 text-emerald-400 border-emerald-600/30">Combo Bull</span>
+                              <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border bg-emerald-600/20 text-emerald-800 dark:text-emerald-400 border-emerald-600/30">Combo Bull</span>
                               <span className="text-[10px] font-mono text-foreground">
                                 {topLong.legAlabel} ∧ {topLong.legBlabel}
                               </span>
@@ -2637,7 +2637,7 @@ export default function MACrossoverOptimizer() {
                           {topShort && (
                             <div className="flex items-center gap-2 ml-16">
                               <span className="text-[10px] font-mono text-muted-foreground w-20">best short:</span>
-                              <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border bg-red-600/20 text-red-400 border-red-600/30">Combo Bear</span>
+                              <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border bg-red-600/20 text-red-800 dark:text-red-400 border-red-600/30">Combo Bear</span>
                               <span className="text-[10px] font-mono text-foreground">
                                 {topShort.legAlabel} ∧ {topShort.legBlabel}
                               </span>
@@ -2683,7 +2683,7 @@ export default function MACrossoverOptimizer() {
                                       <tr key={`l-${v}`} className="border-b border-border/50 hover:bg-accent/30">
                                         <td className="px-2 py-1 text-muted-foreground">{v + 1}</td>
                                         <td className="px-2 py-1">
-                                          <span className="px-1.5 py-0.5 rounded border text-[9px] font-bold bg-emerald-600/20 text-emerald-400 border-emerald-600/30">Long</span>
+                                          <span className="px-1.5 py-0.5 rounded border text-[9px] font-bold bg-emerald-600/20 text-emerald-800 dark:text-emerald-400 border-emerald-600/30">Long</span>
                                         </td>
                                         <td className="px-2 py-1">{p.legAlabel}</td>
                                         <td className="px-2 py-1">{p.legBlabel}</td>
@@ -2733,7 +2733,7 @@ export default function MACrossoverOptimizer() {
                                       <tr key={`s-${v}`} className="border-b border-border/50 hover:bg-accent/30">
                                         <td className="px-2 py-1 text-muted-foreground">{v + 1}</td>
                                         <td className="px-2 py-1">
-                                          <span className="px-1.5 py-0.5 rounded border text-[9px] font-bold bg-red-600/20 text-red-400 border-red-600/30">Short</span>
+                                          <span className="px-1.5 py-0.5 rounded border text-[9px] font-bold bg-red-600/20 text-red-800 dark:text-red-400 border-red-600/30">Short</span>
                                         </td>
                                         <td className="px-2 py-1">{p.legAlabel}</td>
                                         <td className="px-2 py-1">{p.legBlabel}</td>
@@ -2753,7 +2753,7 @@ export default function MACrossoverOptimizer() {
                           )}
                           <div className="px-2 py-2 flex justify-end gap-2">
                             {topLong && (
-                              <Hinted id={`apply-top-long-${t.ticker}`}><button className="text-[10px] font-mono px-2 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-700" onClick={() => { setLegA(topLong.legA); setLegB(topLong.legB); }} data-testid={`apply-top-long-${t.ticker}`}>
+                              <Hinted id={`apply-top-long-${t.ticker}`}><button className="text-[10px] font-mono px-2 py-1 rounded bg-emerald-700 dark:bg-emerald-600 text-white hover:bg-emerald-800 dark:hover:bg-emerald-700" onClick={() => { setLegA(topLong.legA); setLegB(topLong.legB); }} data-testid={`apply-top-long-${t.ticker}`}>
                                 Apply Top Long
                               </button></Hinted>
                             )}
@@ -2992,7 +2992,7 @@ export default function MACrossoverOptimizer() {
                         const key = sr.side;
                         const data = sr.data;
                           const sideLabel = key === "long" ? "Long" : "Short";
-                          const sideBadge = key === "long" ? "bg-emerald-600/20 text-emerald-400 border-emerald-600/30" : "bg-red-600/20 text-red-400 border-red-600/30";
+                          const sideBadge = key === "long" ? "bg-emerald-600/20 text-emerald-800 dark:text-emerald-400 border-emerald-600/30" : "bg-red-600/20 text-red-800 dark:text-red-400 border-red-600/30";
                           const summary = data?.cat.summary ?? null;
                           const score = data?.score ?? 0;
                           const first = vi === 0 || visibleSubRows[vi - 1].tr !== tr;

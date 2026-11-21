@@ -1234,12 +1234,12 @@ export default function MomentumOptimizer() {
 
   const signalBadgeClass = (signal: string): string => {
     switch (signal) {
-      case "Deep Value": return "bg-emerald-600/30 text-emerald-400 border-emerald-600/40";
-      case "Oversold Quality": return "bg-green-600/20 text-green-400 border-green-600/30";
-      case "Momentum Long": return "bg-blue-600/20 text-blue-400 border-blue-600/30";
-      case "Overbought Fade": return "bg-orange-600/20 text-orange-400 border-orange-600/30";
-      case "Momentum Short": return "bg-red-600/20 text-red-400 border-red-600/30";
-      case "Value Trap": return "bg-red-800/30 text-red-300 border-red-800/40";
+      case "Deep Value": return "bg-emerald-600/30 text-emerald-800 dark:text-emerald-400 border-emerald-600/40";
+      case "Oversold Quality": return "bg-green-600/20 text-green-800 dark:text-green-400 border-green-600/30";
+      case "Momentum Long": return "bg-blue-600/20 text-blue-800 dark:text-blue-400 border-blue-600/30";
+      case "Overbought Fade": return "bg-orange-600/20 text-orange-800 dark:text-orange-400 border-orange-600/30";
+      case "Momentum Short": return "bg-red-600/20 text-red-800 dark:text-red-400 border-red-600/30";
+      case "Value Trap": return "bg-red-800/30 text-red-900 dark:text-red-300 border-red-800/40";
       default: return "bg-muted text-muted-foreground border-border";
     }
   };
@@ -1344,7 +1344,7 @@ export default function MomentumOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Side</label>
                 <div className="flex gap-px">
                   <Hinted id="mom-eval-side-long"><button data-testid="mom-eval-side-long"
-                    className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "long" ? "bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
+                    className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "long" ? "bg-emerald-700 dark:bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                     onClick={() => setEvalSide("long")}
                   >Long</button></Hinted>
                   <Hinted id="mom-eval-side-short"><button data-testid="mom-eval-side-short"
@@ -1582,7 +1582,7 @@ export default function MomentumOptimizer() {
                 <div className="flex items-center gap-2">
                   <h2 className="text-sm font-bold text-foreground tracking-tight">Momentum / Reversal</h2>
                   {isFiltered && (
-                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-red-600/20 text-red-400 border border-red-600/30">
+                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-red-600/20 text-red-800 dark:text-red-400 border border-red-600/30">
                       {filteredByUniverse.length}/{tickers.length}
                     </span>
                   )}
@@ -1817,7 +1817,7 @@ export default function MomentumOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">&nbsp;</label>
                 {running ? (
                   <Hinted id="mom-cancel"><button data-testid="mom-cancel"
-                    className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-500"
+                    className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-700 dark:hover:bg-red-500"
                     onClick={() => { cancelRef.current = true; }}
                   >Cancel ({progress.current}/{progress.total})</button></Hinted>
                 ) : (

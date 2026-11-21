@@ -116,7 +116,7 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
           )}
           {loading && <Loader2 className="w-3 h-3 animate-spin" />}
           {audit && newCount > 0 && (
-            <span className="ml-1 px-1.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30" data-testid="series-health-new">
+            <span className="ml-1 px-1.5 rounded bg-amber-500/15 text-amber-800 dark:text-amber-400 border border-amber-500/30" data-testid="series-health-new">
               {newCount} new since last upload
             </span>
           )}

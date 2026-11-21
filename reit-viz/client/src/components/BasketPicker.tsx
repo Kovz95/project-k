@@ -234,7 +234,7 @@ function BasketPicker({
           const inUniverse = isInUniverse(ticker);
           return (
             <Hinted key={`${ticker}-${idx}`} id={`shared-basketpicker-chip-${inUniverse ? "workbook" : "yahoo"}`}><span
-              className={`inline-flex items-center gap-1 text-[10px] font-mono rounded px-1.5 py-0.5 ${inUniverse ? "bg-blue-500/15 text-blue-700 dark:text-blue-300" : "bg-amber-500/15 text-amber-700 dark:text-amber-300"}`}
+              className={`inline-flex items-center gap-1 text-[10px] font-mono rounded px-1.5 py-0.5 ${inUniverse ? "bg-blue-500/15 text-blue-700 dark:text-blue-300" : "bg-amber-500/15 text-amber-800 dark:text-amber-300"}`}
               data-testid={`${testIdPrefix}-chip-${ticker}`}
             >
               <span className="font-bold">{ticker}</span>
@@ -297,7 +297,7 @@ function BasketPicker({
               >
                 <span className="font-bold w-14 shrink-0">{entry.ticker}</span>
                 <span className="text-muted-foreground truncate flex-1">{entry.name || ""}</span>
-                <span className="text-[9px] font-mono px-1 rounded bg-blue-500/15 text-blue-600 dark:text-blue-400 shrink-0">
+                <span className="text-[9px] font-mono px-1 rounded bg-blue-500/15 text-blue-700 dark:text-blue-400 shrink-0">
                   REIT
                 </span>
               </button>
@@ -317,7 +317,7 @@ function BasketPicker({
               >
                 <span className="font-bold w-14 shrink-0">{inputValue.trim().toUpperCase()}</span>
                 <span className="text-muted-foreground flex-1">Add as Yahoo symbol</span>
-                <span className="text-[9px] font-mono px-1 rounded bg-amber-500/15 text-amber-700 dark:text-amber-400 shrink-0">
+                <span className="text-[9px] font-mono px-1 rounded bg-amber-500/15 text-amber-800 dark:text-amber-400 shrink-0">
                   Yahoo
                 </span>
               </button>

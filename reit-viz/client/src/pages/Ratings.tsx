@@ -83,9 +83,9 @@ type GroupByKey = (typeof CLASSIFICATION_KEYS)[number] | "none";
 function buyColor(pct: number): string {
   // 0% → red, 50% → yellow, 100% → green
   if (pct >= 70) return "bg-emerald-600/70 text-emerald-950 dark:text-white";
-  if (pct >= 50) return "bg-emerald-600/40 text-emerald-200";
-  if (pct >= 30) return "bg-yellow-600/40 text-yellow-200";
-  return "bg-red-600/40 text-red-200";
+  if (pct >= 50) return "bg-emerald-600/40 text-emerald-900 dark:text-emerald-200";
+  if (pct >= 30) return "bg-yellow-600/40 text-yellow-900 dark:text-yellow-200";
+  return "bg-red-600/40 text-red-900 dark:text-red-200";
 }
 
 /** Buy% cell color, PEER-relative when possible: colored by the excess over
@@ -96,9 +96,9 @@ function buyCellClass(buyPct: number | null, exSub: number | null): string {
   if (buyPct == null) return "";
   if (exSub != null) {
     if (exSub >= 15) return "bg-emerald-600/70 text-emerald-950 dark:text-white";
-    if (exSub >= 5) return "bg-emerald-600/40 text-emerald-200";
-    if (exSub <= -15) return "bg-red-600/40 text-red-200";
-    if (exSub <= -5) return "bg-yellow-600/40 text-yellow-200";
+    if (exSub >= 5) return "bg-emerald-600/40 text-emerald-900 dark:text-emerald-200";
+    if (exSub <= -15) return "bg-red-600/40 text-red-900 dark:text-red-200";
+    if (exSub <= -5) return "bg-yellow-600/40 text-yellow-900 dark:text-yellow-200";
     return "";
   }
   return buyColor(buyPct);
@@ -111,7 +111,7 @@ function avgOrNull(vals: Array<number | null>): number | null {
 
 function sellColor(pct: number): string {
   if (pct >= 20) return "bg-red-600/70 text-red-950 dark:text-white";
-  if (pct >= 10) return "bg-red-600/40 text-red-200";
+  if (pct >= 10) return "bg-red-600/40 text-red-900 dark:text-red-200";
   if (pct >= 5) return "bg-yellow-600/30 text-yellow-200";
   return "bg-emerald-600/30 text-emerald-200";
 }

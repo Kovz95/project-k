@@ -84,7 +84,7 @@ export function EarningsChip({ ticker, status }: { ticker: string; status: Earni
     status.days <= 2
       ? "text-red-400 border-red-500/50 bg-red-500/15"
       : status.days <= 7
-        ? "text-amber-400 border-amber-500/50 bg-amber-500/15"
+        ? "text-amber-800 dark:text-amber-400 border-amber-500/50 bg-amber-500/15"
         : "text-muted-foreground border-border bg-muted/30";
   const when = status.time === "bmo" ? " (pre-market)" : status.time === "amc" ? " (after close)" : "";
   const title =

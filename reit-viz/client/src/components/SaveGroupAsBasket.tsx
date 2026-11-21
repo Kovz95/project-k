@@ -61,7 +61,7 @@ export function SaveGroupAsBasket({
           <button
             type="button"
             onClick={save}
-            className="h-6 px-2 rounded bg-primary/15 text-primary text-[10px] font-medium hover:bg-primary/25"
+            className="h-6 px-2 rounded bg-primary/15 text-primary text-[10px] font-medium hover:bg-primary/25 hover:text-sky-900 dark:hover:text-primary"
             data-testid={`${testIdPrefix}-basket-save`}
           >
             Save {symbols.length.toLocaleString()}

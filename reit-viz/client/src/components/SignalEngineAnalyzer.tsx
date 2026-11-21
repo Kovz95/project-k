@@ -1810,7 +1810,7 @@ function SignalDetail({ sig }: { sig: SignalResult }) {
                   key={bucket.label + i}
                 >
                   <td className="px-2 py-1 text-foreground/90">
-                    {isCurrent && <span className="text-amber-400 mr-1">▶</span>}
+                    {isCurrent && <span className="text-amber-800 dark:text-amber-400 mr-1">▶</span>}
                     {bucket.label}
                   </td>
                   <td

@@ -32,9 +32,9 @@ const LIVE_LABEL: Record<string, string> = {
 };
 const DAY_LABEL: Record<string, string> = { trading: "Trading", early: "Early close", holiday: "Holiday", weekend: "Weekend" };
 const STATUS_TONE: Record<string, string> = {
-  Open: "bg-emerald-500/15 text-emerald-400", Trading: "bg-emerald-500/15 text-emerald-400",
-  "Pre-market": "bg-sky-500/15 text-sky-400", "Post-market": "bg-violet-500/15 text-violet-400",
-  Auction: "bg-amber-500/15 text-amber-400", "Early close": "bg-amber-500/15 text-amber-400",
+  Open: "bg-emerald-500/15 text-emerald-800 dark:text-emerald-400", Trading: "bg-emerald-500/15 text-emerald-800 dark:text-emerald-400",
+  "Pre-market": "bg-sky-500/15 text-sky-800 dark:text-sky-400", "Post-market": "bg-violet-500/15 text-violet-400",
+  Auction: "bg-amber-500/15 text-amber-800 dark:text-amber-400", "Early close": "bg-amber-500/15 text-amber-800 dark:text-amber-400",
   Overnight: "bg-indigo-500/15 text-indigo-400", Holiday: "bg-red-500/15 text-red-400",
 };
 const KIND_BAR: Record<SessionKind, string> = {
@@ -230,7 +230,7 @@ export default function MarketHours() {
                 <td className="font-sans whitespace-nowrap">
                   <span className={`rounded px-1.5 py-0.5 text-[10px] ${STATUS_TONE[r.status] ?? "bg-muted text-muted-foreground"}`} data-testid={`mh-status-${r.ex.id}`}>{r.status}</span>
                   {r.plan.state === "holiday" && live && <span className="ml-1 rounded px-1.5 py-0.5 text-[10px] bg-red-500/15 text-red-400">Holiday</span>}
-                  {r.plan.state === "early" && live && <span className="ml-1 rounded px-1.5 py-0.5 text-[10px] bg-amber-500/15 text-amber-400">Early close</span>}
+                  {r.plan.state === "early" && live && <span className="ml-1 rounded px-1.5 py-0.5 text-[10px] bg-amber-500/15 text-amber-800 dark:text-amber-400">Early close</span>}
                   {r.plan.unconfirmed && <span className="ml-1 text-[10px] text-amber-400 dark:text-amber-400/80" title="The holiday calendar doesn't reach this date, so a closure can't be ruled out." data-testid={`mh-unconfirmed-${r.ex.id}`}>Not confirmed</span>}
                 </td>
                 <td className="font-sans whitespace-nowrap" title={`${r.ex.note ? `${to12hText(r.ex.note)}\n\n` : ""}Times checked ${r.ex.verifiedOn} against ${r.ex.quality === "primary" ? "the exchange's own information" : "secondary sources"}.`}>

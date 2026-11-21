@@ -97,9 +97,9 @@ function TickerPicker({ value, onChange, tickers }: { value: string; onChange: (
 }
 
 const FRESH = {
-  current: { label: "Live", badge: "All Current", cls: "border-green-500/30 bg-green-500/10 text-green-400 hover:bg-green-500/20", dot: "bg-green-400" },
-  slightly_stale: { label: "Warning", badge: "Some Issues", cls: "border-yellow-500/30 bg-yellow-500/10 text-yellow-400 hover:bg-yellow-500/20", dot: "bg-yellow-400 animate-pulse" },
-  stale: { label: "Stale", badge: "Data Stale", cls: "border-red-500/30 bg-red-500/10 text-red-400 hover:bg-red-500/20", dot: "bg-red-400 animate-pulse" },
+  current: { label: "Live", badge: "All Current", cls: "border-green-500/30 bg-green-500/10 text-green-800 dark:text-green-400 hover:bg-green-500/20", dot: "bg-green-400" },
+  slightly_stale: { label: "Warning", badge: "Some Issues", cls: "border-yellow-500/30 bg-yellow-500/10 text-yellow-800 dark:text-yellow-400 hover:bg-yellow-500/20", dot: "bg-yellow-400 animate-pulse" },
+  stale: { label: "Stale", badge: "Data Stale", cls: "border-red-500/30 bg-red-500/10 text-red-800 dark:text-red-400 hover:bg-red-500/20", dot: "bg-red-400 animate-pulse" },
 };
 
 function FreshnessBadge({ f }: { f: YcFreshness }) {

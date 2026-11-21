@@ -23,6 +23,19 @@ no-flash, persistence, System, tabs). What changed from the plan while building:
 - **Results:** light-theme contrast flags across the full crawl went 229 → 39 on the re-crawled
   pages, with 1 below 3:1 left: a decorative "|" separator. Dark (unchanged design) has 649.
   Charts restyle in place with the range preserved.
+- **Chips (follow-up, 2026-11-21):** small chips with text on their own tint
+  (`bg-green-500/15 text-green-400`) sat at 3.8–4.4:1 in light, because the 400 → 700 remap
+  isn't enough on a tint. `scripts/check-chip-contrast.mjs` now computes the light contrast of
+  every class string (base and hover / state variants) and fails under 4.5:1. 274 failures
+  became 0. The fixes:
+  - light text 800 (900 on /40 tints), with the dark class kept behind `dark:`;
+  - light `--primary` 28% and `--destructive` 38% lightness;
+  - white-text buttons on 600 shades get a 700 background in light;
+  - dark-only tooltips get a light popover;
+  - Recharts legend labels use `legendText`;
+  - perf sparkline strokes are guarded with `guardLine`.
+
+  Dark is pixel-identical.
 
 ## Where things stand (measured 2026-11-21)
 

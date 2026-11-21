@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ComposedChart, Area, Line, Scatter, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend } from "recharts";
-import { useChartTheme, guardLine } from "@/lib/chartTheme";
+import { useChartTheme, guardLine, legendText } from "@/lib/chartTheme";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Target } from "lucide-react";
 import { getTickers, getMetricSeries, formatMetricDisplay, type TickerMeta } from "@/lib/dataService";
@@ -159,7 +159,7 @@ export default function GuidanceFamily({ initialTicker }: { initialTicker?: stri
                   <XAxis dataKey="label" tick={{ fontSize: 10 }} />
                   <YAxis domain={["auto", "auto"]} tick={{ fontSize: 10 }} width={56} tickFormatter={(v) => fmt(Number(v))} />
                   <Tooltip contentStyle={{ fontSize: 11 }} formatter={(v: any, name: any) => [Array.isArray(v) ? `${fmt(v[0])} – ${fmt(v[1])}` : fmt(Number(v)), name]} labelFormatter={(l, payload) => { const r = (payload?.[0]?.payload ?? {}) as Loaded["rows"][number]; return `${l} · ${r.date ?? ""}`; }} />
-                  <Legend wrapperStyle={{ fontSize: 10 }} />
+                  <Legend wrapperStyle={{ fontSize: 10 }} formatter={legendText} />
                   <Area type="stepAfter" dataKey="band" name="Guidance range" stroke="none" fill="hsl(var(--primary))" fillOpacity={0.18} connectNulls isAnimationActive={false} />
                   <Line type="stepAfter" dataKey="mid" name="Guidance midpoint" stroke="hsl(var(--primary))" strokeWidth={2} dot={{ r: 2 }} connectNulls isAnimationActive={false} />
                   <Line type="monotone" dataKey="street" name={`Street ${loaded.family.fy1}`} stroke={guardLine("#f59e0b", ct.theme)} strokeWidth={1.5} dot={false} connectNulls isAnimationActive={false} />

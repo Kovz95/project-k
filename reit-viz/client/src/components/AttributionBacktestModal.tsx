@@ -90,9 +90,9 @@ export default function AttributionBacktestModal({ aligned, symbolLabel, basisLa
   };
 
   const verdictColor = result?.verdict.side === "LONG"
-    ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/40"
+    ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-400 border-emerald-500/40"
     : result?.verdict.side === "SHORT"
-      ? "bg-rose-500/15 text-rose-400 border-rose-500/40"
+      ? "bg-rose-500/15 text-rose-800 dark:text-rose-400 border-rose-500/40"
       : "bg-muted/40 text-muted-foreground border-border";
 
   return (

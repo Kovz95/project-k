@@ -11,6 +11,7 @@
 
 import { currentTheme, useResolvedTheme, type ResolvedTheme } from "./theme";
 import { ensureContrast, lineContrastMin } from "./colorContrast";
+import { createElement, type ReactNode } from "react";
 
 export interface ChartTheme {
   theme: ResolvedTheme;
@@ -128,4 +129,16 @@ export function guardText(color: string | undefined, t: ResolvedTheme = currentT
   if (!color) return color;
   // 5:1 against the page leaves AA (4.5) headroom when the text sits on a pale tint.
   return t === "light" ? ensureContrast(color, THEMES[t].bg, 5) : color;
+}
+
+/**
+ * Recharts `<Legend formatter={legendText}>`: legend labels are TEXT, but Recharts
+ * paints them in the series colour (a line colour, guarded only to 3:1). Light →
+ * the label gets the 5:1 text guard while the icon keeps the series colour;
+ * dark → the label is returned untouched.
+ */
+export function legendText(value: unknown, entry?: { color?: string }): ReactNode {
+  const label = value as ReactNode;
+  if (currentTheme() === "dark" || !entry?.color) return label;
+  return createElement("span", { style: { color: guardText(entry.color, "light") } }, label);
 }

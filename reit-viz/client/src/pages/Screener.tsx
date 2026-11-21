@@ -1763,10 +1763,10 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
                 className={`flex items-center gap-1 text-[10px] h-5 px-1.5 rounded border transition-colors ${
                   rvFilter !== "all"
                     ? rvFilter === "attractive"
-                      ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                      ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-800 dark:text-emerald-400"
                       : rvFilter === "expensive"
-                        ? "border-rose-500/50 bg-rose-500/10 text-rose-600 dark:text-rose-400"
-                        : "border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-400"
+                        ? "border-rose-500/50 bg-rose-500/10 text-rose-700 dark:text-rose-400"
+                        : "border-amber-500/50 bg-amber-500/10 text-amber-800 dark:text-amber-400"
                     : "border-border text-muted-foreground hover:text-foreground"
                 }`}
                 data-testid="btn-toggle-rv-filter"
@@ -2111,7 +2111,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
                   {isStale && (
                     <button
                       onClick={runScreen}
-                      className="ml-auto inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30 hover:bg-amber-500/25 transition-colors"
+                      className="ml-auto inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-800 dark:text-amber-400 border border-amber-500/30 hover:bg-amber-500/25 transition-colors"
                       title="Filters have changed since the last run. Click to re-run."
                       data-testid="banner-stale-results"
                     >
@@ -2305,10 +2305,10 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
                                     <span
                                       className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold ${
                                         row.rv.label === "Attractive"
-                                          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30"
+                                          ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-400 border border-emerald-500/30"
                                           : row.rv.label === "Expensive"
-                                            ? "bg-rose-500/15 text-rose-700 dark:text-rose-400 border border-rose-500/30"
-                                            : "bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30"
+                                            ? "bg-rose-500/15 text-rose-800 dark:text-rose-400 border border-rose-500/30"
+                                            : "bg-amber-500/15 text-amber-800 dark:text-amber-400 border border-amber-500/30"
                                       }`}
                                       title={row.rv.rationale || ""}
                                     >

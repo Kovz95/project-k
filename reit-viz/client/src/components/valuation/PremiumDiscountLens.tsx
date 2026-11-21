@@ -2482,7 +2482,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
             >
               <CandlestickChart className="w-3.5 h-3.5" /> Charts
             </button>
-            <button onClick={() => setShowEarnings(!showEarnings)} className={`flex items-center gap-1.5 text-xs font-mono px-2.5 py-1 border rounded ${showEarnings ? "border-amber-500 bg-amber-500/10 text-amber-400" : "border-border hover:bg-accent text-muted-foreground hover:text-foreground"}`} data-testid="toggle-earnings" title="Toggle earnings date markers">
+            <button onClick={() => setShowEarnings(!showEarnings)} className={`flex items-center gap-1.5 text-xs font-mono px-2.5 py-1 border rounded ${showEarnings ? "border-amber-500 bg-amber-500/10 text-amber-800 dark:text-amber-400" : "border-border hover:bg-accent text-muted-foreground hover:text-foreground"}`} data-testid="toggle-earnings" title="Toggle earnings date markers">
               <Calendar className="w-3.5 h-3.5" /> Earnings
             </button>
             <button onClick={handleExportCSV} className="flex items-center gap-1.5 text-xs font-mono px-2.5 py-1 border border-border rounded hover:bg-accent text-muted-foreground hover:text-foreground" data-testid="btn-csv" disabled={premiumSeries.length === 0}>
@@ -2700,7 +2700,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
               </div>
             )}
             {similarAnalysis?.cluster && (
-              <span className="text-[9px] font-mono text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded px-1.5 py-0.5" title="More than half of the matches fall in a single ~4-month window. Forward stats reflect that one regime, not a broad base rate." data-testid="similar-cluster-warning">
+              <span className="text-[9px] font-mono text-amber-800 dark:text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded px-1.5 py-0.5" title="More than half of the matches fall in a single ~4-month window. Forward stats reflect that one regime, not a broad base rate." data-testid="similar-cluster-warning">
                 ⚠ {Math.round(similarAnalysis.cluster.share * 100)}% in {similarAnalysis.cluster.dominantMonth}
               </span>
             )}

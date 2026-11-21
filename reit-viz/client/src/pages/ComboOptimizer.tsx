@@ -1461,7 +1461,7 @@ export default function ComboOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider"> </label>
                 {running ? (
                   <Hinted id="combo-cancel"><button data-testid="combo-cancel"
-                    className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-500"
+                    className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-700 dark:hover:bg-red-500"
                     onClick={() => { cancelRef.current = true; }}
                   >Cancel ({progress.current}/{progress.total})</button></Hinted>
                 ) : (
@@ -1587,7 +1587,7 @@ export default function ComboOptimizer() {
                                   : combo.filterLabels.join(" & ")}
                               </td>
                               <td className="text-center px-2 py-1">
-                                <span className={`inline-block px-1.5 py-0.5 rounded text-[9px] font-bold border ${combo.direction === "buy" ? "bg-emerald-600/20 text-emerald-400 border-emerald-600/30" : "bg-red-600/20 text-red-400 border-red-600/30"}`}>
+                                <span className={`inline-block px-1.5 py-0.5 rounded text-[9px] font-bold border ${combo.direction === "buy" ? "bg-emerald-600/20 text-emerald-800 dark:text-emerald-400 border-emerald-600/30" : "bg-red-600/20 text-red-800 dark:text-red-400 border-red-600/30"}`}>
                                   {combo.direction === "buy" ? "Buy" : "Sell"}
                                 </span>
                               </td>
@@ -1719,7 +1719,7 @@ export default function ComboOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Side</label>
                 <div className="flex gap-px">
                   <Hinted id="combo-eval-side-long"><button data-testid="combo-eval-side-long"
-                    className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalDirection === "long" ? "bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
+                    className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalDirection === "long" ? "bg-emerald-700 dark:bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                     onClick={() => setEvalDirection("long")}
                   >Long</button></Hinted>
                   <Hinted id="combo-eval-side-short"><button data-testid="combo-eval-side-short"

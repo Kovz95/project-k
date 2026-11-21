@@ -986,7 +986,7 @@ export default function Sidebar({
                                 e.stopPropagation();
                                 removeYahooTicker(sym);
                               }}
-                              className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-red-500/20 text-muted-foreground hover:text-red-400 transition-opacity"
+                              className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-red-500/20 text-muted-foreground hover:text-red-800 dark:hover:text-red-400 transition-opacity"
                               title={`Remove ${sym}`}
                               data-testid={`yahoo-ticker-remove-${sym}`}
                             >
@@ -1939,7 +1939,7 @@ function MacroOverlaySection({
                   <button
                     key={s.id}
                     className={`flex items-center w-full text-left px-3 py-0.5 text-xs rounded ${
-                      isOverlaid ? "bg-amber-500/10 text-amber-400" : "hover:bg-accent"
+                      isOverlaid ? "bg-amber-500/10 text-amber-800 dark:text-amber-400" : "hover:bg-accent"
                     }`}
                     disabled={macroOverlayLoading}
                     onClick={() => addMacroOverlay(s)}

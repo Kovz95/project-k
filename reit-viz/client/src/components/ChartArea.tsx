@@ -3472,7 +3472,7 @@ export default function ChartArea({
                         panes.length > 1 ? "right-8" : "right-2"
                       } ${
                         colorByMap[pane.id]
-                          ? "bg-primary/20 text-primary hover:bg-primary/30"
+                          ? "bg-primary/20 text-primary hover:bg-primary/30 hover:text-sky-900 dark:hover:text-primary"
                           : "bg-background/80 hover:bg-accent text-muted-foreground hover:text-foreground"
                       }`}
                       title="Color line by metric"

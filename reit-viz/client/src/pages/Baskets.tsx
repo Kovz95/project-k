@@ -63,7 +63,7 @@ export default function Baskets() {
             className={`px-2 py-1 rounded border transition-colors ${
               source === "workbook"
                 ? "bg-sky-500/20 border-sky-500/60 text-sky-200"
-                : "bg-slate-800/40 border-slate-700 text-slate-400 hover:text-slate-200 hover:border-slate-500"
+                : "bg-ink/5 dark:bg-slate-800/40 border-border dark:border-slate-700 text-slate-400 hover:text-slate-200 hover:border-slate-500"
             }`}
             data-testid="baskets-source-workbook"
           >
@@ -75,7 +75,7 @@ export default function Baskets() {
             className={`px-2 py-1 rounded border transition-colors ${
               source === "global"
                 ? "bg-sky-500/20 border-sky-500/60 text-sky-200"
-                : "bg-slate-800/40 border-slate-700 text-slate-400 hover:text-slate-200 hover:border-slate-500"
+                : "bg-ink/5 dark:bg-slate-800/40 border-border dark:border-slate-700 text-slate-400 hover:text-slate-200 hover:border-slate-500"
             }`}
             data-testid="baskets-source-global"
             title="FactSet/RBICS GLOBAL universe (~9,000 tickers, Yahoo-priced)"

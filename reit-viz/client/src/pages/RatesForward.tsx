@@ -725,7 +725,7 @@ export default function RatesForward() {
             </div>
             <div className="flex-1 min-w-[440px] grid grid-cols-2 gap-2">
               {convexityScore.components.map(c => {
-                const cls = c.score >= 30 ? "text-emerald-400 bg-emerald-500/10 border-emerald-500/30"
+                const cls = c.score >= 30 ? "text-emerald-800 dark:text-emerald-400 bg-emerald-500/10 border-emerald-500/30"
                   : c.score >= -30 ? "text-zinc-300 bg-zinc-500/10 border-zinc-500/30"
                   : "text-rose-400 bg-rose-500/10 border-rose-500/30";
                 return (

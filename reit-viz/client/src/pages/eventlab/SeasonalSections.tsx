@@ -87,9 +87,9 @@ export function SectionHeader({
 export function Badge({ children, tone = "neutral", title }: { children: ReactNode; tone?: "neutral" | "amber" | "blue" | "bull" | "bear"; title?: string }) {
   const cls = {
     neutral: "bg-muted text-muted-foreground",
-    amber: "bg-amber-500/20 text-amber-400",
+    amber: "bg-amber-500/20 text-amber-800 dark:text-amber-400",
     blue: "bg-blue-500/20 text-blue-400",
-    bull: "bg-emerald-500/15 text-emerald-400",
+    bull: "bg-emerald-500/15 text-emerald-800 dark:text-emerald-400",
     bear: "bg-red-500/15 text-red-400",
   }[tone];
   return <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium whitespace-nowrap ${cls}`} title={title}>{children}</span>;
@@ -495,7 +495,7 @@ export function WindowsSection({
           >
             <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
             {w.current.ret == null ? "live" : liveChg(w.current.ret, 1)}
-            {liveTrack(w, bull) === "against" && <span className="ml-0.5 px-1 rounded bg-yellow-400/25 text-yellow-300 font-semibold" data-testid="seasonal-live-against">against</span>}
+            {liveTrack(w, bull) === "against" && <span className="ml-0.5 px-1 rounded bg-yellow-400/25 text-yellow-900 dark:text-yellow-300 font-semibold" data-testid="seasonal-live-against">against</span>}
             {liveTrack(w, bull) === "with" && <span className="ml-0.5 text-emerald-400">✓</span>}
           </span>
         )}

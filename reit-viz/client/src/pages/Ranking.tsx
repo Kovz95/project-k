@@ -1469,7 +1469,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                           <span className="font-mono w-[140px] truncate" title={m}>{m}</span>
                           <Hinted id="rank-weight-sign"><button
                             onClick={() => setMetricDirections((prev) => ({ ...prev, [m]: dir === 1 ? -1 : 1 }))}
-                            className={`w-6 h-6 rounded font-mono text-sm font-bold border ${dir === 1 ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30" : "bg-rose-500/10 text-rose-400 border-rose-500/30"}`}
+                            className={`w-6 h-6 rounded font-mono text-sm font-bold border ${dir === 1 ? "bg-emerald-500/10 text-emerald-800 dark:text-emerald-400 border-emerald-500/30" : "bg-rose-500/10 text-rose-400 border-rose-500/30"}`}
                             data-testid={`rank-weight-sign-${m}`}
                           >
                             {dir === 1 ? "+" : "−"}

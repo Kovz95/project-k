@@ -267,7 +267,7 @@ function JobStatus({ job, onDismiss }: { job: FundamentalsJob; onDismiss: () => 
           : job.status === "complete"
             ? `Applied ${job.tickers.length} name${job.tickers.length === 1 ? "" : "s"} from ${job.results.filter((r) => r.status === "ok").length}/${job.batchTotal} workbook${job.batchTotal === 1 ? "" : "s"}${job.metrics != null ? ` · ${job.metrics} series in the catalog` : ""}.`
             : "Upload failed.";
-  const tone = job.status === "complete" ? "text-green-400 bg-green-400/10" : job.status === "error" ? "text-destructive bg-destructive/10" : "text-primary bg-primary/10";
+  const tone = job.status === "complete" ? "text-green-800 dark:text-green-400 bg-green-400/10" : job.status === "error" ? "text-destructive bg-destructive/10" : "text-primary bg-primary/10";
   return (
     <div className={`rounded-md p-2 text-xs space-y-1 ${tone}`} data-testid="fund-job-status" data-status={job.status}>
       <div className="flex items-start gap-2">

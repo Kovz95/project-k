@@ -210,7 +210,7 @@ export function FindBestMAPanel({
           </Button>
 
           {error && (
-            <div className="text-[10px] text-rose-400 bg-rose-950/30 rounded p-1.5" data-testid="find-best-ma-error">
+            <div className="text-[10px] text-rose-400 bg-rose-500/10 dark:bg-rose-950/30 rounded p-1.5" data-testid="find-best-ma-error">
               {error}
             </div>
           )}

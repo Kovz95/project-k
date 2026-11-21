@@ -176,7 +176,7 @@ export default function BulkAddByGroup({
               type="button"
               disabled={groupMatches.length === 0}
               onClick={addGroup}
-              className="flex items-center gap-1 rounded bg-primary/15 px-2 py-1 text-[11px] font-medium text-primary hover:bg-primary/25 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="flex items-center gap-1 rounded bg-primary/15 px-2 py-1 text-[11px] font-medium text-primary hover:bg-primary/25 hover:text-sky-900 dark:hover:text-primary disabled:opacity-40 disabled:cursor-not-allowed"
               data-testid={`${testIdPrefix}-add-group`}
             >
               <Plus className="w-3 h-3" />

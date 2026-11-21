@@ -444,7 +444,7 @@ export default function GlobalUniverseExplorer() {
             <EyeOff className="w-3 h-3 text-red-700 dark:text-red-500/80" />
             <span className="font-bold">Exclusions</span>
             {excludedGlobal.size > 0 && (
-              <span className="px-1.5 py-px rounded-full bg-red-500/15 text-red-600 dark:text-red-400">
+              <span className="px-1.5 py-px rounded-full bg-red-500/15 text-red-700 dark:text-red-400">
                 {excludedGlobal.size.toLocaleString()}
               </span>
             )}

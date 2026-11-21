@@ -416,18 +416,18 @@ function getSignalLabelClass(label: string): string {
     label.includes("Up") ||
     label.includes("Breakout")
   )
-    return "bg-emerald-600/20 text-emerald-400 border-emerald-600/30";
+    return "bg-emerald-600/20 text-emerald-800 dark:text-emerald-400 border-emerald-600/30";
   if (
     label.includes("Bear") ||
     label.includes("Below") ||
     label.includes("Down") ||
     label.includes("Breakdown")
   )
-    return "bg-red-600/20 text-red-400 border-red-600/30";
+    return "bg-red-600/20 text-red-800 dark:text-red-400 border-red-600/30";
   if (label.includes("Bullish") || label.includes("Acceleration"))
-    return "bg-blue-600/20 text-blue-400 border-blue-600/30";
+    return "bg-blue-600/20 text-blue-800 dark:text-blue-400 border-blue-600/30";
   if (label.includes("Bearish") || label.includes("Deceleration"))
-    return "bg-orange-600/20 text-orange-400 border-orange-600/30";
+    return "bg-orange-600/20 text-orange-800 dark:text-orange-400 border-orange-600/30";
   return "bg-muted text-muted-foreground border-border";
 }
 
@@ -1990,7 +1990,7 @@ export default function ROCOptimizer() {
                 <div className="flex gap-px">
                   <Hinted id="roc-eval-side-long"><button data-testid="roc-eval-side-long"
                     className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${
-                      evalSide === "long" ? "bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"
+                      evalSide === "long" ? "bg-emerald-700 dark:bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"
                     }`}
                     onClick={() => setEvalSide("long")}
                   >
@@ -2717,7 +2717,7 @@ export default function ROCOptimizer() {
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider"> </label>
                 {running ? (
                   <Hinted id="roc-cancel"><button data-testid="roc-cancel"
-                    className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-500"
+                    className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-700 dark:hover:bg-red-500"
                     onClick={() => {
                       cancelRef.current = true;
                     }}
@@ -2759,7 +2759,7 @@ export default function ROCOptimizer() {
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider"> </label>
                     <Hinted id="grid-search-btn" hint={ROC_GRID_SEARCH_HINT}><button
                       data-testid="grid-search-btn"
-                      className="text-xs font-mono font-bold px-4 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-500"
+                      className="text-xs font-mono font-bold px-4 py-1 rounded bg-emerald-700 dark:bg-emerald-600 text-white hover:bg-emerald-800 dark:hover:bg-emerald-500"
                       onClick={runGridSearch}
                      
                     >
@@ -2962,7 +2962,7 @@ export default function ROCOptimizer() {
                                         <tr className="border-b border-border/50 hover:bg-accent/30">
                                           <td className="px-2 py-1 text-muted-foreground">{idx + 1}</td>
                                           <td className="px-2 py-1">
-                                            <span className="px-1.5 py-0.5 rounded border text-[9px] font-bold bg-emerald-600/20 text-emerald-400 border-emerald-600/30">
+                                            <span className="px-1.5 py-0.5 rounded border text-[9px] font-bold bg-emerald-600/20 text-emerald-800 dark:text-emerald-400 border-emerald-600/30">
                                               Long
                                             </span>
                                           </td>
@@ -3077,7 +3077,7 @@ export default function ROCOptimizer() {
                                         <tr className="border-b border-border/50 hover:bg-accent/30">
                                           <td className="px-2 py-1 text-muted-foreground">{idx + 1}</td>
                                           <td className="px-2 py-1">
-                                            <span className="px-1.5 py-0.5 rounded border text-[9px] font-bold bg-red-600/20 text-red-400 border-red-600/30">
+                                            <span className="px-1.5 py-0.5 rounded border text-[9px] font-bold bg-red-600/20 text-red-800 dark:text-red-400 border-red-600/30">
                                               Short
                                             </span>
                                           </td>
@@ -3280,8 +3280,8 @@ export default function ROCOptimizer() {
                           const sideFiring = rowFiring(tr, best?.cat);
                           const plottable = canPlotTicker(tr.ticker);
                           const sideCls = isLong
-                            ? "bg-emerald-600/20 text-emerald-400 border-emerald-600/30"
-                            : "bg-red-600/20 text-red-400 border-red-600/30";
+                            ? "bg-emerald-600/20 text-emerald-800 dark:text-emerald-400 border-emerald-600/30"
+                            : "bg-red-600/20 text-red-800 dark:text-red-400 border-red-600/30";
                           const summary = best?.cat.summary ?? null;
                           const score = best?.score ?? 0;
                           const isFirst = mIdx === 0 || mainRows[mIdx - 1].tr.ticker !== tr.ticker;

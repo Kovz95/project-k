@@ -50,7 +50,7 @@ export function ClassOverrideCell({ overrideKey, field, value, base, overridden,
   const title = [overridden ? "Reclassified (click to edit; clear text to revert)" : "Click to reclassify", note].filter(Boolean).join("\n");
   return (
     <td
-      className={`py-1 px-2 cursor-text ${overridden ? "text-amber-700 dark:text-amber-400 font-medium bg-amber-500/5" : className}`}
+      className={`py-1 px-2 cursor-text ${overridden ? "text-amber-800 dark:text-amber-400 font-medium bg-amber-500/5" : className}`}
       onClick={() => !editing && start()}
       title={editing ? undefined : `${value ? value + "\n" : ""}${title}`}
       data-testid={testId}

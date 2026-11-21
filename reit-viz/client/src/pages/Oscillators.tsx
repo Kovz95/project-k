@@ -1485,11 +1485,11 @@ export default function Oscillators() {
 
   const getSignalClass = (sig: string) => {
     if (sig.includes("Oversold") || sig.includes("Buy") || sig.includes("Cross Up") || sig.includes("Above +Thr") || sig.includes("Above 0") || sig.includes("Exit OS"))
-      return "bg-emerald-600/20 text-emerald-400 border-emerald-600/30";
+      return "bg-emerald-600/20 text-emerald-800 dark:text-emerald-400 border-emerald-600/30";
     if (sig.includes("Overbought") || sig.includes("Sell") || sig.includes("Cross Down") || sig.includes("Below -Thr") || sig.includes("Below 0") || sig.includes("Exit OB"))
-      return "bg-red-600/20 text-red-400 border-red-600/30";
-    if (sig.includes("→")) return "bg-blue-600/20 text-blue-400 border-blue-600/30";
-    if (sig.includes("Neutral") || sig.includes("In Zone")) return "bg-yellow-600/20 text-yellow-400 border-yellow-600/30";
+      return "bg-red-600/20 text-red-800 dark:text-red-400 border-red-600/30";
+    if (sig.includes("→")) return "bg-blue-600/20 text-blue-800 dark:text-blue-400 border-blue-600/30";
+    if (sig.includes("Neutral") || sig.includes("In Zone")) return "bg-yellow-600/20 text-yellow-800 dark:text-yellow-400 border-yellow-600/30";
     return "bg-muted text-muted-foreground border-border";
   };
 
@@ -1643,7 +1643,7 @@ export default function Oscillators() {
                 <div className="flex gap-px">
                   <Hinted id="osc-eval-side-long"><button
                     data-testid="osc-eval-side-long"
-                    className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "long" ? "bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
+                    className={`text-[10px] font-mono font-bold px-2 py-1 rounded transition-colors ${evalSide === "long" ? "bg-emerald-700 dark:bg-emerald-600 text-white" : "bg-background text-muted-foreground hover:text-foreground border border-border"}`}
                     onClick={() => setEvalSide("long")}
                   >
                     Long
@@ -1784,7 +1784,7 @@ export default function Oscillators() {
           </div>
           <div className="flex-1 overflow-auto p-4 space-y-3">
             {evalNote && !evalResult && !isEvaluating && (
-              <Hinted id="osc-eval-note"><div className="text-[11px] font-mono text-amber-400 border border-amber-500/30 bg-amber-500/10 rounded px-3 py-2" data-testid="osc-eval-note">
+              <Hinted id="osc-eval-note"><div className="text-[11px] font-mono text-amber-800 dark:text-amber-400 border border-amber-500/30 bg-amber-500/10 rounded px-3 py-2" data-testid="osc-eval-note">
                 {evalNote}
               </div></Hinted>
             )}
@@ -1826,7 +1826,7 @@ export default function Oscillators() {
                 <div className="flex items-center gap-2">
                   <h2 className="text-sm font-bold text-foreground tracking-tight">Oscillators</h2>
                   {isUniverseFiltered && (
-                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-red-600/20 text-red-400 border border-red-600/30">
+                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-red-600/20 text-red-800 dark:text-red-400 border border-red-600/30">
                       {filteredAllTickers.length}/{allTickers.length}
                     </span>
                   )}
@@ -2138,7 +2138,7 @@ export default function Oscillators() {
                 {isRunning ? (
                   <Hinted id="osc-cancel"><button
                     data-testid="osc-cancel"
-                    className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-500"
+                    className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-700 dark:hover:bg-red-500"
                     onClick={() => {
                       cancelRef.current = true;
                       workerPoolRef.current?.terminate();

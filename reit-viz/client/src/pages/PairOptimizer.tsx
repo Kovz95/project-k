@@ -543,7 +543,7 @@ export default function PairOptimizer() {
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-bold text-foreground tracking-tight">Pair Optimizer</h2>
               {isFiltered && (
-                <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-red-600/20 text-red-400 border border-red-600/30">
+                <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-red-600/20 text-red-800 dark:text-red-400 border border-red-600/30">
                   {effectiveTickers.length}/{allTickers.length}
                 </span>
               )}
@@ -835,7 +835,7 @@ export default function PairOptimizer() {
             {showLoading ? (
               <Hinted id="pairopt-cancel"><button
                 data-testid="pairopt-cancel"
-                className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-500"
+                className="text-xs font-mono font-bold px-4 py-1 rounded bg-red-600 text-white hover:bg-red-700 dark:hover:bg-red-500"
                 onClick={() => { cancelRef.current = true; }}
               >
                 Cancel ({progress.current}/{progress.total})

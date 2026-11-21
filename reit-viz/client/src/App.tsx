@@ -144,7 +144,7 @@ function FundamentalsUploadStatus() {
   const j = fundamentalsJob;
     if (j.status === "complete") {
       return (
-        <div className="flex items-center gap-2 px-3 py-1 rounded bg-green-500/15 text-green-400 text-xs font-medium mr-2 animate-in fade-in" data-testid="fund-upload-status" data-status="complete">
+        <div className="flex items-center gap-2 px-3 py-1 rounded bg-green-500/15 text-green-800 dark:text-green-400 text-xs font-medium mr-2 animate-in fade-in" data-testid="fund-upload-status" data-status="complete">
           <CheckCircle2 className="w-3.5 h-3.5" />
           <span>Fundamentals: {j.tickers.length} name{j.tickers.length === 1 ? "" : "s"} from {j.results.filter((r) => r.status === "ok").length}/{j.batchTotal} workbook{j.batchTotal === 1 ? "" : "s"}</span>
           <button onClick={dismissFundamentalsJob} className="ml-1 hover:text-green-200" data-testid="dismiss-fund-upload"><X className="w-3 h-3" /></button>
@@ -188,7 +188,7 @@ function MarketUploadStatus() {
   // Show merge-preview-ready banner (even after activeJob is dismissed)
   if (mergePreviewResult && (!activeJob || activeJob.status === "complete")) {
     return (
-      <div className="flex items-center gap-2 px-3 py-1 rounded bg-amber-500/15 text-amber-400 text-xs font-medium mr-2 animate-in fade-in">
+      <div className="flex items-center gap-2 px-3 py-1 rounded bg-amber-500/15 text-amber-800 dark:text-amber-400 text-xs font-medium mr-2 animate-in fade-in">
         <CheckCircle2 className="w-3.5 h-3.5" />
         <span>Merge preview ready — open Data Management</span>
         {activeJob && (
@@ -206,7 +206,7 @@ function MarketUploadStatus() {
 
   if (status === "complete") {
     return (
-      <div className="flex items-center gap-2 px-3 py-1 rounded bg-green-500/15 text-green-400 text-xs font-medium mr-2 animate-in fade-in">
+      <div className="flex items-center gap-2 px-3 py-1 rounded bg-green-500/15 text-green-800 dark:text-green-400 text-xs font-medium mr-2 animate-in fade-in">
         <CheckCircle2 className="w-3.5 h-3.5" />
         <span>{result?.tickers} tickers loaded</span>
         <button onClick={dismissJob} className="ml-1 hover:text-green-200" data-testid="dismiss-upload">
@@ -619,7 +619,7 @@ function StatusBar({ onOpenPalette }: { onOpenPalette?: () => void }) {
         </span>
         {universeBasketName && (
           <span
-            className="px-1 rounded bg-cyan-500/15 text-cyan-400 truncate max-w-[140px]"
+            className="px-1 rounded bg-cyan-500/15 text-cyan-800 dark:text-cyan-400 truncate max-w-[140px]"
             title={`Universe restricted to basket "${universeBasketName}" — change it on the Universe tab`}
             data-testid="status-universe-basket"
           >

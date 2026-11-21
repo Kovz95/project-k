@@ -2514,7 +2514,7 @@ export function IndicatorOverlays({
                               indicatorOverlays: overlays.map((x) => (x.id === o.id ? { ...x, sourceLine: mm.primary.key } : x)),
                             })
                           }
-                          className="px-0.5 rounded border border-amber-500/60 text-amber-700 dark:text-amber-500 hover:bg-amber-500/10"
+                          className="px-0.5 rounded border border-amber-500/60 text-amber-800 dark:text-amber-500 hover:bg-amber-500/10"
                           data-testid={`ovl-line-fix-${o.id}`}
                         >
                           use {mm.primary.label}

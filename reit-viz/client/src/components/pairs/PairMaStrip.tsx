@@ -98,7 +98,7 @@ export function PairMaStrip({ labelA, labelB, a, b, cfg: cfgProp, onCfg, locked,
       </Hinted>
       <StateChip label={labelA} s={st.a} maLabel={maLabel} testid={`${testid}-a`} />
       <StateChip label={labelB} s={st.b} maLabel={maLabel} testid={`${testid}-b`} />
-      <span className="text-border">|</span>
+      <span className="text-border" aria-hidden>|</span>
       <StateChip label={ratioLabel} s={st.ratio} maLabel={maLabel} testid={`${testid}-ratio`}
         extra={roc != null ? (
           <span className="text-muted-foreground" data-testid={`${testid}-roc`} data-roc={roc.toFixed(3)}> · {PAIR_MA_ROC_WEEKS}-wk <span className={roc > 0 ? "text-emerald-400" : roc < 0 ? "text-rose-400" : ""}>{roc > 0 ? "▲" : roc < 0 ? "▼" : ""} {pctTxt(roc)}</span></span>

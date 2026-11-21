@@ -398,7 +398,7 @@ function SignalAnalyzerChart({
                     data-testid={`signal-bucket-${activeSignal}-${idx}`}
                   >
                     <td className="px-2 py-1 text-foreground/90">
-                      {isActive && <span className="text-amber-400 mr-1">▶</span>}
+                      {isActive && <span className="text-amber-800 dark:text-amber-400 mr-1">▶</span>}
                       {b.label}
                     </td>
                     <td className={`px-2 py-1 text-right ${b.n < 20 ? "text-muted-foreground dark:text-muted-foreground/50" : "text-foreground/80"}`}>
@@ -1726,7 +1726,7 @@ export default function Pairs() {
           const cov = basketMetricCoverage(extractBasketId(tk) ?? "", m);
           if (!cov || cov.missing.length === 0) return null;
           return (
-            <span key={leg} className="text-[10px] font-mono px-1 rounded bg-amber-500/15 text-amber-700 dark:text-amber-400" title={`${m}: ${cov.covered.length} of ${cov.covered.length + cov.missing.length} members have it — missing ${cov.missing.join(", ")}`} data-testid={`pairs-basket-coverage-${leg}`}>
+            <span key={leg} className="text-[10px] font-mono px-1 rounded bg-amber-500/15 text-amber-800 dark:text-amber-400" title={`${m}: ${cov.covered.length} of ${cov.covered.length + cov.missing.length} members have it — missing ${cov.missing.join(", ")}`} data-testid={`pairs-basket-coverage-${leg}`}>
               {leg.toUpperCase()} {cov.covered.length}/{cov.covered.length + cov.missing.length} members
             </span>
           );

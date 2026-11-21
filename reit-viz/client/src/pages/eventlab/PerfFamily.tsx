@@ -625,8 +625,8 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
                       ? d === "all"
                         ? "bg-background text-foreground shadow-sm"
                         : upGreenDir(d)
-                        ? "bg-emerald-600/30 text-emerald-400 shadow-sm"
-                        : "bg-red-600/30 text-red-400 shadow-sm"
+                        ? "bg-emerald-600/30 text-emerald-800 dark:text-emerald-400 shadow-sm"
+                        : "bg-red-600/30 text-red-800 dark:text-red-400 shadow-sm"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                   onClick={() => setDirFilter(d)}
@@ -799,7 +799,7 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
                                 : `Change in ${mv.metric} so far: ${c.start} → ${c.asOf} (${c.daysIn} of ${row.window.calendarDays ?? "?"} days). Window average ${fmtChange(row.window.avgReturn, mv.unit)}. ${onTrack ? "Moving the pattern's way." : "Moving against the pattern so far."}`}
                             >
                               {fmtChange(c.ret, mv.unit, 2)}
-                              {onTrack ? <span className="ml-0.5 text-[9px] text-emerald-400">✓</span> : <span className="ml-1 px-1 rounded bg-yellow-400/25 text-yellow-300 text-[9px] font-semibold" data-testid={`upcoming-against-${row.ticker}-${idx}`}>against</span>}
+                              {onTrack ? <span className="ml-0.5 text-[9px] text-emerald-400">✓</span> : <span className="ml-1 px-1 rounded bg-yellow-400/25 text-yellow-900 dark:text-yellow-300 text-[9px] font-semibold" data-testid={`upcoming-against-${row.ticker}-${idx}`}>against</span>}
                             </span>
                           );
                         })()}

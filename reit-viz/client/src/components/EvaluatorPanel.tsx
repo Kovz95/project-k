@@ -2251,7 +2251,7 @@ function HitConditionsTable({
                   <td className="text-center px-1 py-1">
                     <Hinted id="shared-eval-hc-add-filter">
                     <button
-                      className="text-[9px] px-1.5 py-0.5 rounded bg-primary/20 hover:bg-primary/30 text-primary disabled:opacity-30"
+                      className="text-[9px] px-1.5 py-0.5 rounded bg-primary/20 hover:bg-primary/30 text-primary hover:text-sky-900 dark:hover:text-primary disabled:opacity-30"
                       disabled={
                         filters.length >= 3 ||
                         filters.some((f) => f.featureId === row.feature.id)

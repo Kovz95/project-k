@@ -950,7 +950,7 @@ export default function LiquidityCapacity() {
           <div className="flex items-center gap-0.5 pb-0.5 mr-2">
             {(["names", "pairs"] as const).map((v) => (
               <button key={v} onClick={() => setPageView(v)}
-                className={`text-[10px] px-2 py-1 rounded border ${pageView === v ? "bg-sky-600 text-white border-sky-600" : "bg-background text-muted-foreground border-border hover:text-foreground"}`}
+                className={`text-[10px] px-2 py-1 rounded border ${pageView === v ? "bg-sky-700 dark:bg-sky-600 text-white border-sky-700 dark:border-sky-600" : "bg-background text-muted-foreground border-border hover:text-foreground"}`}
                 data-testid={`liqcap-view-${v}`}>
                 {v === "names" ? "Names" : "Pairs"}
               </button>
@@ -1207,7 +1207,7 @@ function PairRow({ p, stats, bucketName }: {
               <OpenInChartsButton ticker={`${p.a.ticker.toUpperCase()}/${p.b.ticker.toUpperCase()}`} source="Liquidity Capacity" className="ml-1.5"
                 testId={`liqcap-open-charts-${p.a.ticker}/${p.b.ticker}`} />
               {st?.stale && (
-                <span className="ml-1.5 px-1 rounded text-[9px] font-normal bg-amber-500/15 text-amber-400 border border-amber-500/40"
+                <span className="ml-1.5 px-1 rounded text-[9px] font-normal bg-amber-500/15 text-amber-800 dark:text-amber-400 border border-amber-500/40"
                   title={`A leg stopped trading — bars end ${st.asOf} (delisting or corporate action, e.g. a merger close). Corr/z are as of that date.`}
                   data-testid={`liqcap-pair-stale-${p.a.ticker}-${p.b.ticker}`}>
                   stale {st.asOf?.slice(5)}

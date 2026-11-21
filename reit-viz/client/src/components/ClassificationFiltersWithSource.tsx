@@ -100,7 +100,7 @@ export function ClassificationFiltersWithSource({
           className={`px-2 py-1 rounded border transition-colors ${
             effectiveSource === "workbook"
               ? "bg-sky-500/20 border-sky-500/60 text-sky-200"
-              : "bg-slate-800/40 border-slate-700 text-slate-400 hover:text-slate-200 hover:border-slate-500"
+              : "bg-ink/5 dark:bg-slate-800/40 border-border dark:border-slate-700 text-slate-400 hover:text-slate-200 hover:border-slate-500"
           }`}
           data-testid={`${testIdPrefix}-source-workbook`}
         >
@@ -114,7 +114,7 @@ export function ClassificationFiltersWithSource({
           className={`px-2 py-1 rounded border transition-colors ${
             effectiveSource === "global"
               ? "bg-sky-500/20 border-sky-500/60 text-sky-200"
-              : "bg-slate-800/40 border-slate-700 text-slate-400 hover:text-slate-200 hover:border-slate-500"
+              : "bg-ink/5 dark:bg-slate-800/40 border-border dark:border-slate-700 text-slate-400 hover:text-slate-200 hover:border-slate-500"
           }`}
           data-testid={`${testIdPrefix}-source-global`}
         >

@@ -222,7 +222,7 @@ function PresetBar({ kind, captureInputs, applyInputs, universe, pin }: PresetBa
         </span>
       )}
       {appliedLabel && (
-        <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 animate-in fade-in shrink-0">
+        <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-800 dark:text-emerald-400 border border-emerald-500/30 animate-in fade-in shrink-0">
           Applied: {appliedLabel}
         </span>
       )}

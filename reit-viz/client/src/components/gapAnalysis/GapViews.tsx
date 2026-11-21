@@ -17,7 +17,7 @@ import { TableWindow, SpacerRow } from "@/components/TableWindow";
 import { ColHead } from "@/components/ColHead";
 import { GH } from "@/lib/columns/glossary";
 import type { Hint } from "@/lib/hints/types";
-import { useChartTheme, guardLine } from "@/lib/chartTheme";
+import { useChartTheme, guardLine, legendText } from "@/lib/chartTheme";
 
 const UP = "#34d399", DOWN = "#fb7185", ALL = "#60a5fa", GRID = "rgba(148,163,184,0.15)", TICK = { fill: "#94a3b8", fontSize: 10 };
 // Chart chrome per theme: dark keeps the original literals, light takes chartTheme's.
@@ -115,7 +115,7 @@ export function SummaryView({ events, freq, horizons, hIdx, hourlySession }: Vie
               <YAxis yAxisId="r" orientation="right" tick={ch.tick} width={36} domain={[0, 100]} unit="%" />
               <Tooltip contentStyle={ch.tip}
                 formatter={(v: any, name: any) => (name === "Fill rate" ? [pctFmt(v), name] : [v, name])} />
-              <Legend wrapperStyle={{ fontSize: 10 }} />
+              <Legend wrapperStyle={{ fontSize: 10 }} formatter={legendText} />
               <Bar yAxisId="n" dataKey="up" stackId="g" fill={UP} name="Up gaps" isAnimationActive={false} />
               <Bar yAxisId="n" dataKey="down" stackId="g" fill={DOWN} name="Down gaps" isAnimationActive={false} />
               <Line yAxisId="r" dataKey="rate" stroke={ch.line(ALL)} dot={false} strokeWidth={2} name="Fill rate" connectNulls isAnimationActive={false} />
@@ -250,7 +250,7 @@ export function TimeToFillView({ events, freq, horizons, unit, edges, bySize, ho
             <YAxis tick={ch.tick} width={36} domain={[0, 100]} unit="%" />
             <Tooltip contentStyle={ch.tip}
               labelFormatter={(v: any) => `${v} ${BAR_UNIT[freq]} after the gap`} formatter={(v: any, name: any) => [pctFmt(v), name]} />
-            <Legend wrapperStyle={{ fontSize: 10 }} />
+            <Legend wrapperStyle={{ fontSize: 10 }} formatter={legendText} />
             {series.map((s) => <Line key={s.key} dataKey={s.key} name={s.label} stroke={ch.line(s.color)} dot={false} strokeWidth={2} type="stepAfter" isAnimationActive={false} />)}
           </LineChart>
         </ResponsiveContainer>

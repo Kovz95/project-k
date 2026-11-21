@@ -470,7 +470,7 @@ export default function Universe() {
             <button
               type="button"
               onClick={excludeOffFilterNations}
-              className="inline-flex items-center gap-1 h-6 px-2 text-[10px] font-mono rounded border border-red-500/40 text-red-600 dark:text-red-400 hover:bg-red-500/10"
+              className="inline-flex items-center gap-1 h-6 px-2 text-[10px] font-mono rounded border border-red-500/40 text-red-700 dark:text-red-400 hover:bg-red-500/10"
               title={`Hide the ${offFilterNationTickers.length} ticker(s) whose nation is not ${[...nationFilter].join(", ")} from every tab (restorable from the Exclusions panel)`}
               data-testid="universe-exclude-offfilter-nation"
             >
@@ -482,7 +482,7 @@ export default function Universe() {
             <button
               type="button"
               onClick={excludeOffFilterExchanges}
-              className="inline-flex items-center gap-1 h-6 px-2 text-[10px] font-mono rounded border border-red-500/40 text-red-600 dark:text-red-400 hover:bg-red-500/10"
+              className="inline-flex items-center gap-1 h-6 px-2 text-[10px] font-mono rounded border border-red-500/40 text-red-700 dark:text-red-400 hover:bg-red-500/10"
               title={`Hide the ${offFilterExchangeTickers.length} ticker(s) whose exchange is not ${[...exchangeFilter].join(", ")} from every tab (restorable from the Exclusions panel)`}
               data-testid="universe-exclude-offfilter-exchange"
             >
@@ -578,7 +578,7 @@ export default function Universe() {
             <button
               type="button"
               onClick={excludeOffFilter}
-              className="inline-flex items-center gap-1 h-6 px-2 text-[10px] font-mono rounded border border-red-500/40 text-red-600 dark:text-red-400 hover:bg-red-500/10"
+              className="inline-flex items-center gap-1 h-6 px-2 text-[10px] font-mono rounded border border-red-500/40 text-red-700 dark:text-red-400 hover:bg-red-500/10"
               title={`Hide the ${offFilterTickers.length} ticker(s) whose ${advWindow}-day $ ADV doesn't match "${advFilter.trim()}" from every tab (restorable from the Exclusions panel)`}
               data-testid="universe-exclude-offfilter"
             >
@@ -616,7 +616,7 @@ export default function Universe() {
           <div className="ml-auto flex items-center gap-1.5">
             {overrideCount > 0 && (
               <div
-                className="flex items-center gap-1 px-2 py-1 rounded bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-400"
+                className="flex items-center gap-1 px-2 py-1 rounded bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-400"
                 title={
                   inertOverrideCount > 0
                     ? `${activeOverrideCount} reclassified name(s) in this workbook · ${inertOverrideCount} on names outside it (Global-only names edited on the Global tab, or tickers no longer in the workbook — those re-activate if the ticker returns)`
@@ -687,7 +687,7 @@ export default function Universe() {
             <EyeOff className="w-3 h-3 text-red-700 dark:text-red-500/80" />
             <span className="font-medium">Exclusions</span>
             {excludedTickers.size > 0 && (
-              <span className="px-1.5 py-px rounded-full bg-red-500/15 text-red-600 dark:text-red-400 font-mono text-[10px]">
+              <span className="px-1.5 py-px rounded-full bg-red-500/15 text-red-700 dark:text-red-400 font-mono text-[10px]">
                 {excludedTickers.size}
               </span>
             )}
@@ -808,7 +808,7 @@ export default function Universe() {
                         advMap.get(key)?.delisted === true || adv30Map.get(key)?.delisted === true;
                       return delisted ? (
                         <span
-                          className="ml-1.5 align-middle text-[8px] font-sans font-medium uppercase tracking-wide px-1 py-px rounded bg-rose-500/15 text-rose-400 border border-rose-500/30"
+                          className="ml-1.5 align-middle text-[8px] font-sans font-medium uppercase tracking-wide px-1 py-px rounded bg-rose-500/15 text-rose-800 dark:text-rose-400 border border-rose-500/30"
                           title="No live market data — Yahoo reports this symbol as delisted"
                         >
                           delisted

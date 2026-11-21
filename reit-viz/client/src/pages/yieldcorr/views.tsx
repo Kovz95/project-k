@@ -19,7 +19,7 @@ import {
   AXIS_LABEL, BandTip, Empty, GRID, matrixCell, monthYear, Note, OverlayTip, PE, sectorCell, TICK, ValueTip, ViewCard,
   downsample, fullDate, type Num, type YcDashboard, type YcRankingRow, type YcSector,
 } from "./shared";
-import { chartTheme, guardLine, guardText, useChartTheme } from "@/lib/chartTheme";
+import { chartTheme, guardLine, guardText, legendText, useChartTheme } from "@/lib/chartTheme";
 import { currentTheme } from "@/lib/theme";
 
 const H = 420;
@@ -51,7 +51,7 @@ const grid = () => <CartesianGrid strokeDasharray="3 3" stroke={ch().grid} opaci
 const xAxis = (n: number, fontSize = 11) => (
   <XAxis dataKey="date" tickFormatter={monthYear} tick={{ ...ch().tick, fontSize }} stroke={ch().axis} interval={Math.max(0, Math.floor(n / 8))} />
 );
-const legend = (payload?: any[]) => <Legend wrapperStyle={{ fontSize: 11 }} iconType="line" payload={payload?.map((p) => (p.color ? { ...p, color: lc(p.color) } : p))} />;
+const legend = (payload?: any[]) => <Legend wrapperStyle={{ fontSize: 11 }} iconType="line" formatter={legendText} payload={payload?.map((p) => (p.color ? { ...p, color: lc(p.color) } : p))} />;
 const zero = (yAxisId?: string) => <ReferenceLine yAxisId={yAxisId} y={0} stroke="hsl(215, 8%, 35%)" strokeDasharray="4 4" />;
 const pctTick = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(0)}%`;
 const line = (key: string, name: string, stroke: string, extra: Record<string, any> = {}) => (
