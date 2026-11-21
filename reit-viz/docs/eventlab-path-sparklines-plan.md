@@ -221,4 +221,17 @@ is one commit, verified on prod before the next.
   layout ~1.4 s vs ~1.6 s, script ~2.4 s vs ~2.6 s. The tables put every row on the page at once (3,936 / 1,158 rows).
   The fix is to show only the rows in view (follow-up). CSS containment on the cells and disabling the
   IntersectionObserver were both tried: neither changed it.
+- **Follow-up BUILT 2026-11-21 (user: "build the seasonal patterns table windowing too").**
+  - `TableWindow` gained optional per-item `heights` (prefix sums + binary search; the fixed-height path is unchanged
+    for its 15 other users).
+  - Seasonal Patterns bull / bear tables (`WindowsSection`):
+    - items = name groups (ticker layout: rows share rowSpan cells) or single rows (flat);
+    - height = measured row height × windows, plus the measured open-panel height;
+    - the measurement effect runs only when row height can change.
+  - The flat layout's 2,000-row cap is gone (every window is reachable).
+  - Both Seasonal Rank tables are windowed the same way.
+  - Dev client with the user's state: Seasonal Patterns has 49 rows on the page of 3,905. Rows were on screen at every
+    scroll position (both tables, with a panel open, flat layout); the flat layout reaches row 3,905; Seasonal Rank
+    reaches rank 556 of 556.
+  - Probe: scratchpad verify-window.mjs.
 

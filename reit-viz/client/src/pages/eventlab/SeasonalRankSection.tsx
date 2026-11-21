@@ -9,7 +9,8 @@
 // windows in and out of sample.
 import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { usePersistedSort } from "@/lib/useTableSort";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { TableWindow, SpacerRow } from "@/components/TableWindow";
 import { Loader2, Download, ChevronDown, ChevronRight, LayoutGrid as WallIcon, ListOrdered, Play, Square } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -35,6 +36,7 @@ import "@/lib/hints/seasonalRank"; // registers the srk-* hint catalog
 import { Sparkline } from "@/components/perf/Sparkline";
 import { SparkCell } from "@/components/perf/SparkCell";
 import { PathDialog } from "@/components/perf/PathDialog";
+import { usePathSize } from "@/components/perf/pathSize";
 import { useSeasonalSparksLive, type BarsByName } from "@/lib/perfPathsData";
 import { checkWindowRelevance, seasonalStrength, liveTrack, rowHoverClass, LIVE_TITLE, type SeasonalPatternRow, type SeasonalWindow, type SeasonalRankBy, type SeasonalSide } from "@/lib/seasonalWindows";
 import { seasonalWindowPaths, type SeasonalPaths } from "@shared/seasonalScan";
@@ -345,13 +347,31 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, pairsBusy, loadPa
       </span>
     </th>
   );
+  // Windowing (both tables): only rows near the view are on the page. Row / open-panel heights
+  // are measured from whichever table rendered one.
+  const srkGridRef = useRef<HTMLDivElement | null>(null);
+  const [srkRowH, setSrkRowH] = useState(27);
+  const [srkPanelH, setSrkPanelH] = useState(440);
+  // Re-measured only when a row's height can change (reading geometry forces a layout).
+  const srkPathH = usePathSize().h;
+  const srkHasRows = shownBy.bull.length + shownBy.bear.length > 0;
+  useLayoutEffect(() => {
+    const root = srkGridRef.current;
+    if (!root) return;
+    const tr = root.querySelector("tr[data-srow]") as HTMLElement | null;
+    if (tr) { const h = Math.round(tr.getBoundingClientRect().height); if (h > 10 && Math.abs(h - srkRowH) > 1) setSrkRowH(h); }
+    const pr = root.querySelector("tr[data-spanel]") as HTMLElement | null;
+    if (pr) { const h = Math.round(pr.getBoundingClientRect().height); if (h > 50 && Math.abs(h - srkPanelH) > 4) setSrkPanelH(h); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [srkHasRows, showPaths, srkPathH, open]);
   const table = (side: SeasonalSide) => {
     const list = shownBy[side];
+    const heights = list.map((p) => srkRowH + (open === `${side}:${p.row.ticker}` ? srkPanelH : 0));
     const total = picks[side].length;
     const bull = side === "bull";
     const sideGreen = bull === mv.upGreen;
     return (
-      <div className="min-w-0 overflow-auto max-h-[70vh]" data-scroll-table="" data-testid={`srk-w-${side}`}>
+      <TableWindow count={list.length} heights={heights} threshold={list.length > 150 ? 0 : Number.POSITIVE_INFINITY} className="min-w-0" testId={`srk-w-${side}`}>{(win) => (<>
         <div className={`px-3 py-1 font-semibold ${sideGreen ? "text-emerald-400" : "text-rose-400"}`}>{pairsMode ? (bull ? "Top bullish pairs (A outperforms B)" : "Top bearish pairs (A underperforms B)") : `Top ${bull ? upWord : downWord} stocks${mv.isPrice ? "" : ` (${mv.metric} ${bull ? "rises" : "falls"})`}`} <span className="text-muted-foreground font-normal">({list.length === total ? total : `${list.length} of ${total}`})</span> <LiveTally counts={tallyLive(list.map((p) => (p.status?.live ? liveTrack(p.w, bull) : null)))} testId={`srk-w-live-tally-${side}`} className="ml-1 font-normal" updating={updating} /></div>
         <table className="w-full text-xs">
           <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card text-muted-foreground border-b border-border"><tr>
@@ -360,13 +380,14 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, pairsBusy, loadPa
             {wth("now", swHeader("now"), "text-right", undefined, "now")}{wth("course", swHeader("course"), "text-right", undefined, "course")}{wth("rest", swHeader("rest"), "text-right", undefined, "rest")}{wth("count", swHeader("count"), "text-right", undefined, "count")}<th />
           </tr></thead>
           <tbody>
-            {list.map((p) => {
+            <SpacerRow height={win.padTop} colSpan={15} />
+            {list.slice(win.start, win.end).map((p) => {
               const key = `${side}:${p.row.ticker}`;
               const isOpen = open === key;
               const track = p.status?.live ? liveTrack(p.w, bull) ?? "live" : null;
               return (
                 <Fragment key={key}>
-                  <tr className={`border-b border-border/40 cursor-pointer ${rowHoverClass(track, { hover: "hover:bg-muted/40", open: "bg-muted/40" }, isOpen)}`} onClick={() => setOpen(isOpen ? null : key)} title={track ? LIVE_TITLE[track] : undefined} data-live={track ?? undefined} data-testid={`srk-w-row-${side}-${p.row.ticker}`}>
+                  <tr className={`border-b border-border/40 cursor-pointer ${rowHoverClass(track, { hover: "hover:bg-muted/40", open: "bg-muted/40" }, isOpen)}`} onClick={() => setOpen(isOpen ? null : key)} title={track ? LIVE_TITLE[track] : undefined} data-live={track ?? undefined} data-srow="" data-testid={`srk-w-row-${side}-${p.row.ticker}`}>
                     <td className="px-1.5 py-0.5 text-right font-mono text-muted-foreground">{p.rank}</td>
                     <td className="px-1.5 font-mono font-medium" title={p.row.name}>{p.row.ticker}</td>
                     <td className="px-1.5 whitespace-nowrap">{p.w.startLabel} → {p.w.endLabel} <span className="text-muted-foreground">({p.w.calendarDays ?? "?"}d)</span></td>
@@ -401,7 +422,7 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, pairsBusy, loadPa
                     <td className="px-1 whitespace-nowrap" onClick={(e) => e.stopPropagation()}><OpenInChartsButton ticker={p.row.ticker} source="Event Lab · Seasonal Rank" testId={`srk-w-chart-${side}-${p.row.ticker}`} />{loadPaths && <PeriodChartsButton symbol={p.row.ticker} label={`${p.row.ticker} · ${p.w.startLabel} → ${p.w.endLabel} (${bull ? "bullish" : "bearish"})`} source="Event Lab · Seasonal Rank" bullish={bull} load={() => loadPaths(p.row, p.w)} className="ml-1" testId={`srk-w-period-${side}-${p.row.ticker}`} />}</td>
                   </tr>
                   {isOpen && loadPaths && (
-                    <tr className="border-b border-border"><td colSpan={15} className="px-2 py-2 bg-card/30">
+                    <tr className="border-b border-border" data-spanel=""><td colSpan={15} className="px-2 py-2 bg-card/30">
                       <SeasonalPathPanel ticker={p.row.ticker} name={p.row.name} window={p.w} direction={bull ? "bullish" : "bearish"} load={() => loadPaths(p.row, p.w)} chartSymbol={p.row.ticker} onClose={() => setOpen(null)} unit={mv.unit} bar={mv.bar} metricKey={mv.isPrice ? "" : `${mv.metric}|${mv.mode}`}
                         onExpand={() => { setOpen(null); setDlg({ side, ticker: p.row.ticker }); }} />
                     </td></tr>
@@ -409,11 +430,12 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, pairsBusy, loadPa
                 </Fragment>
               );
             })}
+            <SpacerRow height={win.padBottom} colSpan={15} />
           </tbody>
         </table>
         {!list.length && total > 0 && <div className="px-3 py-3 text-muted-foreground text-[11px]">No {bull ? upWord : downWord} rows match the column filters.</div>}
         {!total && <div className="px-3 py-3 text-muted-foreground text-[11px]">No stock has a qualifying {bull ? upWord : downWord} window{cfg.timing === "any" ? "" : " with this timing"}.</div>}
-      </div>
+      </>)}</TableWindow>
     );
   };
 
@@ -442,7 +464,7 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, pairsBusy, loadPa
       <CourseStudyPanel subject={pairsMode ? "pairs" : "stocks"} tickers={studyTickers} pairBars={pairBars} scanOpts={scanOpts} mv={mv} />
       <div className="px-3 py-1 text-[10px] text-amber-400 dark:text-amber-400/90 border-b border-border" data-testid="srk-w-caveat">These windows are picked from every year of history, so their stats look better than they will trade. Picked on prior years only, the same best windows ranked the REIT universe at rank corr. t ≈ 0.7 (forecast mode › Validate, 2026-11-11).</div>
       <ColumnFilterBar cf={cf} shown={shownBy.bull.length + shownBy.bear.length} total={picks.bull.length + picks.bear.length} className="px-3 py-1 border-b border-border bg-card/30" />
-      <div className="grid grid-cols-1 min-[1680px]:grid-cols-2 gap-x-3">
+      <div ref={srkGridRef} className="grid grid-cols-1 min-[1680px]:grid-cols-2 gap-x-3">
         {table("bull")}
         {table("bear")}
       </div>

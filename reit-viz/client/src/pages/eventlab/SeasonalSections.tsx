@@ -7,12 +7,14 @@
 // (lib/seasonalWindows visibleSeasonalRows). These tables only re-ORDER what
 // that pipeline made visible; they never change which windows are visible.
 import { useExpandedSync } from "@/lib/usePersistedExpanded";
-import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { TableWindow, SpacerRow } from "@/components/TableWindow";
 import type { SeasonalPaths } from "@shared/seasonalScan";
 import { SeasonalPathPanel } from "./SeasonalPathPanel";
 import { Sparkline } from "@/components/perf/Sparkline";
 import { SparkCell } from "@/components/perf/SparkCell";
 import { PathDialog } from "@/components/perf/PathDialog";
+import { usePathSize } from "@/components/perf/pathSize";
 import { useSeasonalSparksLive, type BarsByName } from "@/lib/perfPathsData";
 import { ChevronDown, ChevronRight, Loader2, RotateCcw } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -303,7 +305,6 @@ function WinCell({ value }: { value: number }) {
   return <span className={`font-mono text-xs tabular-nums ${cls}`}>{value.toFixed(0)}%</span>;
 }
 
-const FLAT_RENDER_CAP = 2000;
 
 /** Chartable symbol for a composite row (Charts' own form): pairs "A/B",
  *  baskets `BASKET:<id>` (rows carry the basket NAME — mapped back via
@@ -456,7 +457,7 @@ export function WindowsSection({
   // Every rendered window, in render order (no cap: docs/eventlab-path-sparklines-plan.md S1);
   // the pop-up steps through the same list.
   const renderedWindows = useMemo(
-    () => (layout === "ticker" ? tickerGroups.flatMap(({ row, ws }) => ws.map((w) => ({ row, w }))) : flatItems.slice(0, FLAT_RENDER_CAP)),
+    () => (layout === "ticker" ? tickerGroups.flatMap(({ row, ws }) => ws.map((w) => ({ row, w }))) : flatItems),
     [layout, tickerGroups, flatItems],
   );
   const sparkItems = useMemo(
@@ -563,7 +564,7 @@ export function WindowsSection({
     );
   };
   const pathRow = (row: SeasonalPatternRow, w: SeasonalWindow) => (
-    <tr className="border-b border-border/40">
+    <tr className="border-b border-border/40" data-wpanel="">
       <td colSpan={13} className="p-0">
         {windowPanel(row, w, "inline")}
       </td>
@@ -594,6 +595,34 @@ export function WindowsSection({
       </td>
     );
   };
+
+  // Windowing: only the rows near the view are on the page. Every row used to be (3,936 with a
+  // big pair set: ~490k layout objects, a ~2 s pause on switching here). Items = name groups
+  // (ticker layout: rows share rowSpan cells) or single rows (flat); heights from a measured
+  // row, plus the open path panel.
+  const tbodyRef = useRef<HTMLTableSectionElement | null>(null);
+  const [rowH, setRowH] = useState(31);
+  const [panelH, setPanelH] = useState(430);
+  // Re-measured only when a row's height can change (reading geometry forces a layout).
+  const pathSizeH = usePathSize().h;
+  const hasRows = tickerGroups.length > 0 || flatItems.length > 0;
+  useLayoutEffect(() => {
+    const tb = tbodyRef.current;
+    if (!tb) return;
+    const tr = tb.querySelector("tr[data-wrow]") as HTMLElement | null;
+    if (tr) { const h = Math.round(tr.getBoundingClientRect().height); if (h > 10 && Math.abs(h - rowH) > 1) setRowH(h); }
+    const pr = tb.querySelector("tr[data-wpanel]") as HTMLElement | null;
+    if (pr) { const h = Math.round(pr.getBoundingClientRect().height); if (h > 50 && Math.abs(h - panelH) > 4) setPanelH(h); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasRows, layout, showPaths, pathSizeH, openPath, collapsed]);
+  const winHeights = useMemo(
+    () => (layout === "ticker"
+      ? tickerGroups.map(({ row, ws }) => ws.length * rowH + (ws.some((w) => openPath === pathKey(row, w)) ? panelH : 0))
+      : flatItems.map(({ row, w }) => rowH + (openPath === pathKey(row, w) ? panelH : 0))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [layout, tickerGroups, flatItems, rowH, panelH, openPath],
+  );
+  const winRows = layout === "ticker" ? tickerGroups.reduce((n, g) => n + g.ws.length, 0) : flatItems.length;
 
   return (
     <div data-testid={`seasonal-${side}-section`}>
@@ -634,6 +663,7 @@ export function WindowsSection({
       {!collapsed && (
         <>
           <ColumnFilterBar cf={cfWin} shown={windowCount} total={pool.length} className="px-3 py-1 border-b border-border bg-card/30" />
+          <TableWindow count={winHeights.length} heights={winHeights} threshold={winRows > 150 ? 0 : Number.POSITIVE_INFINITY} testId={`seasonal-${side}-window`}>{(win) => (
           <table className="w-full text-xs" data-testid={`seasonal-${side}-table`}>
             <thead className="sticky top-0 bg-card border-b border-border z-20 [&_th]:bg-card">
               <tr>
@@ -652,9 +682,11 @@ export function WindowsSection({
                 {th("rest", swHeader("rest", swCtx), "right", wf("rest"), undefined, "rest")}
               </tr>
             </thead>
-            <tbody>
+            <tbody ref={tbodyRef}>
+              <SpacerRow height={win.padTop} colSpan={13} />
               {layout === "ticker"
-                ? tickerGroups.map(({ row, ws }, gi) => {
+                ? tickerGroups.slice(win.start, win.end).map(({ row, ws }, k) => {
+                    const gi = win.start + k;
                     // The open window's panel goes under the whole name group (the
                     // ticker / name / yrs cells span the group's rows).
                     const openW = ws.find((w) => openPath === pathKey(row, w));
@@ -670,6 +702,7 @@ export function WindowsSection({
                               title={liveTitle(w) ?? (isOpen ? "Hide the in-window path" : "Show how this window's move unfolds day by day")}
                               data-live={liveTrack(w, bull) ?? undefined}
                               aria-expanded={isOpen}
+                              data-wrow=""
                               data-testid={i === 0 ? `seasonal-${side}-row-${row.ticker}` : `seasonal-${side}-row-${row.ticker}-${i}`}
                             >
                               {i === 0 && (
@@ -687,7 +720,8 @@ export function WindowsSection({
                       </Fragment>
                     );
                   })
-                : flatItems.slice(0, FLAT_RENDER_CAP).map(({ row, w }, i) => {
+                : flatItems.slice(win.start, win.end).map(({ row, w }, k) => {
+                    const i = win.start + k;
                     const isOpen = openPath === pathKey(row, w);
                     return (
                       <Fragment key={`${row.ticker}-${w.startMMDD}-${w.calendarDays}-${i}`}>
@@ -697,6 +731,7 @@ export function WindowsSection({
                           title={liveTitle(w) ?? (isOpen ? "Hide the in-window path" : "Show how this window's move unfolds day by day")}
                           data-live={liveTrack(w, bull) ?? undefined}
                           aria-expanded={isOpen}
+                          data-wrow=""
                           data-testid={`seasonal-${side}-flat-${i}`}
                         >
                           {tickerCell(row, undefined, i)}
@@ -708,9 +743,7 @@ export function WindowsSection({
                       </Fragment>
                     );
                   })}
-              {layout === "flat" && flatItems.length > FLAT_RENDER_CAP && (
-                <tr><td colSpan={12} className="text-center py-2 text-[11px] text-muted-foreground">Showing the first {FLAT_RENDER_CAP.toLocaleString()} of {flatItems.length.toLocaleString()} windows — narrow with the filters.</td></tr>
-              )}
+              <SpacerRow height={win.padBottom} colSpan={13} />
               {withWindows.length === 0 && (
                 <tr>
                   <td colSpan={12} className="text-center py-6 text-[11px] text-muted-foreground">
@@ -722,6 +755,7 @@ export function WindowsSection({
               )}
             </tbody>
           </table>
+          )}</TableWindow>
         </>
       )}
       {dlgKey && dlgIdx >= 0 && (
