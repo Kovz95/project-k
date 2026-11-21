@@ -68,14 +68,27 @@ export function Sparkline({
   // Line colours are authored for dark; guardLine darkens them to 3:1 on the light page.
   const theme = useResolvedTheme();
   const g = (c: string) => guardLine(c, theme);
-  // A preview anchored to a row that scrolled away would float in the wrong place: close it.
+  // Keep the preview on its sparkline when anything scrolls — the user's wheel, or the browser's
+  // scroll anchoring when content above changes height as data loads (that used to close it
+  // ~150 ms after it opened). Close only once the sparkline has left the window.
+  const anchorOpen = !!anchor;
   useEffect(() => {
-    if (!anchor) return;
-    const close = () => { setAnchor(null); setHover(null); };
-    window.addEventListener("scroll", close, true);
-    window.addEventListener("resize", close);
-    return () => { window.removeEventListener("scroll", close, true); window.removeEventListener("resize", close); };
-  }, [anchor]);
+    if (!anchorOpen) return;
+    let raf = 0;
+    const follow = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        const el = elRef.current;
+        const r = el?.getBoundingClientRect();
+        if (!el || !el.isConnected || !r || r.bottom < 0 || r.top > window.innerHeight || r.width === 0) { setAnchor(null); setHover(null); return; }
+        setAnchor(r);
+      });
+    };
+    window.addEventListener("scroll", follow, true);
+    window.addEventListener("resize", follow);
+    return () => { cancelAnimationFrame(raf); window.removeEventListener("scroll", follow, true); window.removeEventListener("resize", follow); };
+  }, [anchorOpen]);
   useEffect(() => () => window.clearTimeout(openTimer.current), []);
 
   const vals = values.filter((v) => Number.isFinite(v));
