@@ -300,3 +300,13 @@ export function unpackBarsArr(p: { dates: string[]; values: Float64Array }): Bas
   for (let i = 0; i < p.dates.length; i++) out[i] = { date: p.dates[i], close: p.values[i] };
   return out;
 }
+
+/** Seasonal rows only, keyed by subject id (the "vs rest of scope" / "vs own sub-industry" excess
+ *  rows: one scan per name — 144 scans held the main thread for seconds). */
+export function buildSeasonalRows(items: ReadonlyArray<{ subject: CompositeSubject; bars: BasketBar[] }>, o: { scan: SeasonalScanOpts; bar: BarMode; view: CompositeView }): Array<{ id: string; row: SeasonalPatternRow }> {
+  const out: Array<{ id: string; row: SeasonalPatternRow }> = [];
+  for (const { subject, bars } of items) {
+    try { out.push({ id: subject.id ?? subject.name, row: basketSeasonalRow(subject, resampleBars(bars, o.bar), o.scan, o.view) }); } catch { /* skip */ }
+  }
+  return out;
+}

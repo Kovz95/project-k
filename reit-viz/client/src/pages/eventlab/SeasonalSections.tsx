@@ -7,7 +7,7 @@
 // (lib/seasonalWindows visibleSeasonalRows). These tables only re-ORDER what
 // that pipeline made visible; they never change which windows are visible.
 import { useExpandedSync } from "@/lib/usePersistedExpanded";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { TableWindow, SpacerRow } from "@/components/TableWindow";
 import type { SeasonalPaths } from "@shared/seasonalScan";
 import { SeasonalPathPanel } from "./SeasonalPathPanel";
@@ -603,16 +603,20 @@ export function WindowsSection({
   const tbodyRef = useRef<HTMLTableSectionElement | null>(null);
   const [rowH, setRowH] = useState(31);
   const [panelH, setPanelH] = useState(430);
-  // Re-measured only when a row's height can change (reading geometry forces a layout).
+  // Re-measured only when a row's height can change, one frame after the commit: reading geometry
+  // inside the commit forced the whole freshly-mounted view to lay out synchronously.
   const pathSizeH = usePathSize().h;
   const hasRows = tickerGroups.length > 0 || flatItems.length > 0;
-  useLayoutEffect(() => {
-    const tb = tbodyRef.current;
-    if (!tb) return;
-    const tr = tb.querySelector("tr[data-wrow]") as HTMLElement | null;
-    if (tr) { const h = Math.round(tr.getBoundingClientRect().height); if (h > 10 && Math.abs(h - rowH) > 1) setRowH(h); }
-    const pr = tb.querySelector("tr[data-wpanel]") as HTMLElement | null;
-    if (pr) { const h = Math.round(pr.getBoundingClientRect().height); if (h > 50 && Math.abs(h - panelH) > 4) setPanelH(h); }
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      const tb = tbodyRef.current;
+      if (!tb) return;
+      const tr = tb.querySelector("tr[data-wrow]") as HTMLElement | null;
+      if (tr) { const h = Math.round(tr.getBoundingClientRect().height); if (h > 10 && Math.abs(h - rowH) > 1) setRowH(h); }
+      const pr = tb.querySelector("tr[data-wpanel]") as HTMLElement | null;
+      if (pr) { const h = Math.round(pr.getBoundingClientRect().height); if (h > 50 && Math.abs(h - panelH) > 4) setPanelH(h); }
+    });
+    return () => cancelAnimationFrame(raf);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasRows, layout, showPaths, pathSizeH, openPath, collapsed]);
   const winHeights = useMemo(

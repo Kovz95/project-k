@@ -41,11 +41,16 @@ const SLICE_MS = 8;
 const CACHE_CAP = 40000;
 const RETRY_MS = 3000;
 const PENDING_GIVE_UP_MS = 20000;
+/** Background work stops this many tasks past the furthest on-screen one: windowed tables mount
+ *  ~50 rows, and computing all 3,905 off-screen Seasonal Patterns sparks cost seconds of main
+ *  thread. Rows scrolled into view jump the queue (IntersectionObserver), so nothing waits long. */
+const PREFETCH = 150;
 
 interface State<T> {
   cache: Map<string, T | null | SparkFailure>;
   tasks: readonly SparkTask<T>[];
   byKey: Map<string, SparkTask<T>>;
+  indexOf: Map<string, number>;
   cursor: number;
   inflight: Set<string>;
   visible: Set<string>;
@@ -73,7 +78,7 @@ export function useSparkQueue<T>(tasks: readonly SparkTask<T>[], enabled: boolea
   const ref = useRef<{ s: State<T>; q: SparkQueue<T>; pump: () => void } | null>(null);
   if (!ref.current) {
     const s: State<T> = {
-      cache: new Map(), tasks: [], byKey: new Map(), cursor: 0, inflight: new Set(), visible: new Set(),
+      cache: new Map(), tasks: [], byKey: new Map(), indexOf: new Map(), cursor: 0, inflight: new Set(), visible: new Set(),
       waitUntil: new Map(), attempts: new Map(), pendingSince: new Map(), pendingBlocked: new Set(),
       running: 0, alive: true, enabled, sliceStart: 0, io: null, elKey: new Map(), keyEls: new Map(), bumpQueued: false,
       subs: new Map(), changed: new Set(),
@@ -102,8 +107,17 @@ export function useSparkQueue<T>(tasks: readonly SparkTask<T>[], enabled: boolea
       !s.cache.has(k) && !s.inflight.has(k) && !s.pendingBlocked.has(k) && !((s.waitUntil.get(k) ?? 0) > now);
     const next = (): string | null => {
       const now = Date.now();
-      for (const k of s.visible) if (s.byKey.has(k) && eligible(k, now)) return k;
-      while (s.cursor < s.tasks.length) {
+      let maxVisible = -1;
+      for (const k of s.visible) {
+        const i = s.indexOf.get(k);
+        if (i === undefined) continue;
+        if (i > maxVisible) maxVisible = i;
+        if (eligible(k, now)) return k;
+      }
+      // Background, in order, up to PREFETCH past the furthest on-screen task (the cursor waits
+      // there; scrolling moves the limit and the IntersectionObserver pumps again).
+      const limit = Math.min(s.tasks.length, maxVisible + 1 + PREFETCH);
+      while (s.cursor < limit) {
         const k = s.tasks[s.cursor++].key;
         if (eligible(k, now)) return k;
       }
@@ -219,6 +233,7 @@ export function useSparkQueue<T>(tasks: readonly SparkTask<T>[], enabled: boolea
   if (s.tasks !== tasks) {
     s.tasks = tasks;
     s.byKey = new Map(tasks.map((t) => [t.key, t] as [string, SparkTask<T>]));
+    s.indexOf = new Map(tasks.map((t, i) => [t.key, i] as [string, number]));
     s.cursor = 0;
   }
   s.enabled = enabled;

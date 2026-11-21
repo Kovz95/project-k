@@ -36,7 +36,7 @@ import { legsOf } from "@/lib/pairSet";
 import { splitPairKey } from "@/lib/wallPairs";
 import { loadLegCloses, mapPool, ratioBars, type LegPoint } from "@/lib/pairLegSeries";
 import { basketSeasonalRow, barsSeasonalPricing, type BasketBar } from "@/lib/perfCompositeRows";
-import { runPairRows, runBasketRows } from "@/lib/perfCompositeRun";
+import { runPairRows, runBasketRows, runSeasonalRows } from "@/lib/perfCompositeRun";
 import { lazyBarsRecord, mergeBarsRecords, type BarsRecord } from "@/lib/lazyBars";
 import { excessVsOthersBars } from "@/lib/excessBars";
 import { SeasonalGroupCalls } from "@/components/seasonal/SeasonalGroupCalls";
@@ -1579,32 +1579,41 @@ export default function PerfFamily() {
   const { data: exRowData, isFetching: exRowsFetching } = useQuery({
     queryKey: ["/perf-ex-rows", sgcScope.join("|"), seasonalScanKey, !!scopeBars, mvKey, barMode],
     enabled: viewMode === "seasonal-patterns" && sgcEx && !!scopeBars,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const series = scopeBars!.series;
       // The page's bars (weekly / monthly excess indices; daily = as loaded).
       const bars = new Map([...scopeBars!.ex].map(([t, b]) => [t, resampleBars(b as BasketBar[], barMode)] as const));
-      const seasonal: any[] = [];
-      let i = 0;
-      for (const [t, b] of bars) {
-        if (++i % 10 === 0) await yieldMain();
-        const row: any = basketSeasonalRow({ id: `EX:${t}`, name: `${t} ÷ scope`, tickers: [t] } as Basket, b as BasketBar[], seasonalScan, mv);
-        seasonal.push(Object.assign(row, { name: "vs rest of scope", isEx: true, exOf: t, isBasket: false }));
-      }
       // Each name ÷ the other members of its own sub-industry (same closes, no extra fetch):
       // who leads / lags inside each group. Groups need ≥ 3 names (≥ 2 peers).
       const subOf = new Map((await getTickers().catch(() => [])).map((t: any) => [t.ticker as string, t.subindustry as string | undefined]));
       const groups = new Map<string, string[]>();
       for (const t of series.keys()) { const g = subOf.get(t); if (g) groups.set(g, [...(groups.get(g) ?? []), t]); }
-      const inSeasonal: any[] = [];
+      const inMeta: Array<{ id: string; t: string; g: string }> = [];
+      const items: Array<{ subject: { id: string; name: string; tickers: string[] }; bars: BasketBar[] }> = [];
+      for (const [t, b] of scopeBars!.ex) items.push({ subject: { id: `EX:${t}`, name: `${t} ÷ scope`, tickers: [t] }, bars: b as BasketBar[] });
       for (const [g, members] of groups) {
         if (members.length < 3) continue;
         const inBars = (mv.mode === "level" ? excessVsOthersLevelBars : excessVsOthersBars)(new Map(members.map((m) => [m, series.get(m)!])), 2);
         for (const [t, b0] of inBars) {
-          if (++i % 10 === 0) await yieldMain();
-          const b = resampleBars(b0 as BasketBar[], barMode);
-          const row: any = basketSeasonalRow({ id: `IN:${t}`, name: `${t} ÷ ${g}`, tickers: [t] } as Basket, b as BasketBar[], seasonalScan, mv);
-          inSeasonal.push(Object.assign(row, { name: "vs own sub-industry", isIn: true, inOf: t, inLevel: "subindustry", inGroup: g, isBasket: false }));
+          const id = `IN:${t}`;
+          inMeta.push({ id, t, g });
+          items.push({ subject: { id, name: `${t} ÷ ${g}`, tickers: [t] }, bars: b0 as BasketBar[] });
         }
+      }
+      // One seasonal scan per name — ~144 of them held the main thread for seconds on switching to
+      // Seasonal Patterns. Now in workers/perfComposite.worker.ts (same kernel; resampled there).
+      const byId = new Map((await runSeasonalRows(items, {
+        scan: seasonalScan, bar: barMode, view: { mode: mv.mode, spec: { scale: mv.spec.scale }, ...(mv.bar ? { bar: mv.bar } : {}) },
+      }, signal)).map((r) => [r.id, r.row] as const));
+      const seasonal: any[] = [];
+      for (const t of scopeBars!.ex.keys()) {
+        const row: any = byId.get(`EX:${t}`);
+        if (row) seasonal.push(Object.assign(row, { name: "vs rest of scope", isEx: true, exOf: t, isBasket: false }));
+      }
+      const inSeasonal: any[] = [];
+      for (const { id, t, g } of inMeta) {
+        const row: any = byId.get(id);
+        if (row) inSeasonal.push(Object.assign(row, { name: "vs own sub-industry", isIn: true, inOf: t, inLevel: "subindustry", inGroup: g, isBasket: false }));
       }
       // Bars stay in the query cache (never persisted) for the panel's walk-forward check (G3).
       return { seasonal, inSeasonal, bars: Object.fromEntries(bars) as Record<string, BasketBar[]> };

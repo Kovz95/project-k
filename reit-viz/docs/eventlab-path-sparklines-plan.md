@@ -234,4 +234,14 @@ is one commit, verified on prod before the next.
     scroll position (both tables, with a panel open, flat layout); the flat layout reaches row 3,905; Seasonal Rank
     reaches rank 556 of 556.
   - Probe: scratchpad verify-window.mjs.
+  - **The windowing alone didn't remove the switch pause.** Profiling the Seasonal Rank → Seasonal Patterns switch
+    found:
+    - (a) the "vs rest of scope / vs own sub-industry" excess rows: ~144 seasonal scans on the main thread in 10-scan
+      chunks (~350 ms tasks for ~7 s on prod). Moved to the worker (`buildSeasonalRows` / `runSeasonalRows`); parity
+      test section 3. Group calls output is identical (37 / 6 vs-scope, 19 sub-industry lines);
+    - (b) the spark queue precomputing all 3,905 off-screen sparks. Background work now stops 150 tasks past the
+      furthest on-screen task (`PREFETCH`); scrolled-in rows jump the queue;
+    - (c) the row measurement forcing a synchronous layout inside the commit. It now runs one animation frame later.
+  - Dev build, user state: Seasonal Patterns switch 2.6 s → 1.4 s; Seasonal Rank 1.75 s → 1.15 s; no chunked stalls
+    after; scrolling has no task over 200 ms.
 

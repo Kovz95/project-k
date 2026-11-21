@@ -3,7 +3,7 @@
 // through structuredClone like a postMessage) must equal the old inline PerfFamily loop exactly.
 // The old loop and lib/pairLegSeries.ratioBars are copied here verbatim.
 // Run: npx tsx scripts/test-perf-composite-rows.ts
-import { basketPerfRow, basketMonthlyRow, basketSeasonalRow, buildPairRows, buildBasketRows, packBarsArr, unpackBarsArr, type PackedLeg, type BasketBar } from "../client/src/lib/perfCompositeRows";
+import { basketPerfRow, basketMonthlyRow, basketSeasonalRow, buildPairRows, buildBasketRows, buildSeasonalRows, packBarsArr, unpackBarsArr, type PackedLeg, type BasketBar } from "../client/src/lib/perfCompositeRows";
 import { resampleBars, type BarMode } from "../shared/barMode";
 import { SEASONAL_SCAN_DEFAULTS } from "../shared/seasonalScan";
 
@@ -97,6 +97,18 @@ for (const view of [{ mode: "pct" as const, spec: { scale: 1 } }, { mode: "level
     const got = buildBasketRows(wire.map((it) => ({ subject: it.subject, bars: unpackBarsArr(it) })), { scan: SEASONAL_SCAN_DEFAULTS, touchNum: 3, bar, view: mv });
     const tag = `${view.mode} ${bar}`;
     check(same(got.perf, want.perf) && same(got.monthly, want.monthly) && same(got.seasonal, want.seasonal), `${tag}: Periods / Monthly / Seasonal rows identical`);
+  }
+}
+
+console.log("3. Seasonal-only rows (excess vs scope / sub-industry): kernel == the old per-name loop");
+for (const view of [{ mode: "pct" as const, spec: { scale: 1 } }, { mode: "level" as const, spec: { scale: 100 } }]) {
+  for (const bar of ["daily", "weekly", "monthly"] as BarMode[]) {
+    const mv = bar === "daily" ? view : { ...view, bar };
+    const items = ["AAA", "BBB", "DDD"].map((sym) => ({ subject: { id: `EX:${sym}`, name: `${sym} ÷ scope`, tickers: [sym] }, bars: legs.get(sym)!.map((p) => ({ date: p.time, close: p.value })) }));
+    const want = items.map(({ subject, bars }) => ({ id: subject.id, row: basketSeasonalRow(subject, resampleBars(bars, bar), SEASONAL_SCAN_DEFAULTS, mv) }));
+    const wire = structuredClone(items.map((it) => ({ subject: it.subject, ...packBarsArr(it.bars) })));
+    const got = buildSeasonalRows(wire.map((it) => ({ subject: it.subject, bars: unpackBarsArr(it) })), { scan: SEASONAL_SCAN_DEFAULTS, bar, view: mv });
+    check(same(got, want), `${view.mode} ${bar}: ${want.length} seasonal rows identical`);
   }
 }
 

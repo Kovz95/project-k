@@ -2,7 +2,7 @@
 // S1.6), falling back to the same kernel inline when a worker can't start. One worker per run,
 // terminated when the run ends or the caller's query is cancelled.
 import {
-  buildPairRows, buildBasketRows, packBarsArr,
+  buildPairRows, buildBasketRows, buildSeasonalRows, packBarsArr,
   type PackedLeg, type CompositeRowsOpts, type CompositeRowsResult, type CompositeView, type CompositeSubject, type BasketBar,
 } from "@/lib/perfCompositeRows";
 import type { LegPoint } from "@/lib/pairLegSeries";
@@ -16,16 +16,16 @@ const READY_MS = 8000;
 /** Runs `msg` in a fresh worker; `fallback` runs the same kernel inline when the worker can't
  *  start, errors while loading, or never reports ready (a module that fails to evaluate would
  *  otherwise leave the rows "building" forever). */
-function inWorker(
+function inWorker<R = CompositeRowsResult>(
   msg: Record<string, unknown>,
-  fallback: () => Promise<CompositeRowsResult>,
+  fallback: () => Promise<R>,
   onProgress?: (done: number, total: number) => void,
   signal?: AbortSignal,
-): Promise<CompositeRowsResult> {
+): Promise<R> {
   let w: Worker;
   try { w = new Worker(new URL("../workers/perfComposite.worker.ts", import.meta.url), { type: "module" }); } catch { return fallback(); }
   const id = ++seq;
-  return new Promise<CompositeRowsResult>((resolve, reject) => {
+  return new Promise<R>((resolve, reject) => {
     let ready = false, settled = false;
     const finish = () => { settled = true; clearTimeout(watchdog); w.terminate(); signal?.removeEventListener("abort", onAbort); };
     const toInline = () => { if (settled) return; finish(); fallback().then(resolve, reject); };
@@ -42,7 +42,7 @@ function inWorker(
       if (m.type === "progress") { onProgress?.(m.done, m.total); return; }
       if (settled) return;
       finish();
-      if (m.type === "result") resolve(m.result as CompositeRowsResult);
+      if (m.type === "result") resolve(m.result as R);
       else reject(new Error(m.error));
     };
     // A load / evaluation error before the worker ran anything: do it inline instead.
@@ -87,4 +87,15 @@ export async function runBasketRows(
 ): Promise<CompositeRowsResult> {
   const packed = items.map((it) => ({ subject: { id: it.subject.id, name: it.subject.name, tickers: [...it.subject.tickers].map(String) }, ...packBarsArr(it.bars) }));
   return inWorker({ type: "baskets", items: packed, opts }, async () => buildBasketRows(items, opts), undefined, signal);
+}
+
+/** Seasonal rows only (the excess "vs rest of scope" / "vs own sub-industry" rows), off the
+ *  main thread; keyed by each subject's id. */
+export async function runSeasonalRows(
+  items: ReadonlyArray<{ subject: CompositeSubject; bars: BasketBar[] }>,
+  opts: { scan: CompositeRowsOpts["scan"]; bar: CompositeRowsOpts["bar"]; view: CompositeView },
+  signal?: AbortSignal,
+): Promise<Array<{ id: string; row: import("@/lib/seasonalWindows").SeasonalPatternRow }>> {
+  const packed = items.map((it) => ({ subject: { id: it.subject.id, name: it.subject.name, tickers: [...it.subject.tickers].map(String) }, ...packBarsArr(it.bars) }));
+  return inWorker({ type: "seasonal", items: packed, opts }, async () => buildSeasonalRows(items, opts), undefined, signal);
 }

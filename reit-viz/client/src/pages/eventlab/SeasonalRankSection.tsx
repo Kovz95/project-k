@@ -9,7 +9,7 @@
 // windows in and out of sample.
 import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { usePersistedSort } from "@/lib/useTableSort";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TableWindow, SpacerRow } from "@/components/TableWindow";
 import { Loader2, Download, ChevronDown, ChevronRight, LayoutGrid as WallIcon, ListOrdered, Play, Square } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -352,16 +352,20 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, pairsBusy, loadPa
   const srkGridRef = useRef<HTMLDivElement | null>(null);
   const [srkRowH, setSrkRowH] = useState(27);
   const [srkPanelH, setSrkPanelH] = useState(440);
-  // Re-measured only when a row's height can change (reading geometry forces a layout).
+  // Re-measured only when a row's height can change, one frame after the commit: reading geometry
+  // inside the commit forced the whole freshly-mounted view to lay out synchronously.
   const srkPathH = usePathSize().h;
   const srkHasRows = shownBy.bull.length + shownBy.bear.length > 0;
-  useLayoutEffect(() => {
-    const root = srkGridRef.current;
-    if (!root) return;
-    const tr = root.querySelector("tr[data-srow]") as HTMLElement | null;
-    if (tr) { const h = Math.round(tr.getBoundingClientRect().height); if (h > 10 && Math.abs(h - srkRowH) > 1) setSrkRowH(h); }
-    const pr = root.querySelector("tr[data-spanel]") as HTMLElement | null;
-    if (pr) { const h = Math.round(pr.getBoundingClientRect().height); if (h > 50 && Math.abs(h - srkPanelH) > 4) setSrkPanelH(h); }
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      const root = srkGridRef.current;
+      if (!root) return;
+      const tr = root.querySelector("tr[data-srow]") as HTMLElement | null;
+      if (tr) { const h = Math.round(tr.getBoundingClientRect().height); if (h > 10 && Math.abs(h - srkRowH) > 1) setSrkRowH(h); }
+      const pr = root.querySelector("tr[data-spanel]") as HTMLElement | null;
+      if (pr) { const h = Math.round(pr.getBoundingClientRect().height); if (h > 50 && Math.abs(h - srkPanelH) > 4) setSrkPanelH(h); }
+    });
+    return () => cancelAnimationFrame(raf);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [srkHasRows, showPaths, srkPathH, open]);
   const table = (side: SeasonalSide) => {
