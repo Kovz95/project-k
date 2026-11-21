@@ -81,9 +81,10 @@ interface RatioPair {
 
 const nanToNull = (v: number): number | null => (v === v ? v : null);
 const fmtChg = (v: number | null) => (v == null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(1)}%`);
-// DOM text: rgb(var(--c-slate-400)) is exactly #94a3b8 on dark, slate-600 on light.
-const SLATE_400_TEXT = "rgb(var(--c-slate-400))";
-const chgColor = (v: number | null) => (v == null ? SLATE_400_TEXT : v > 0 ? "#22c55e" : v < 0 ? "#ef4444" : SLATE_400_TEXT);
+// DOM text as classes: dark keeps the original 500 hues; light uses 800 so the text
+// still reads ≥ 4.5:1 on the red/green z-tinted rows (zScoreBgColor).
+const chgCls = (v: number | null) =>
+  v == null || v === 0 ? "text-slate-400" : v > 0 ? "text-green-800 dark:text-green-500" : "text-red-800 dark:text-red-400";
 
 /** "A/B" as shown to the user — basket legs by name. */
 function pairLabel(p: RatioPair): string {
@@ -142,18 +143,18 @@ function zScoreColor(z: number): string {
     : "#94a3b8";
 }
 
-/** zScoreColor for DOM text: the palette CSS variables are the same hex on dark and
- *  the readable 700 / slate-600 shade on light (no re-render needed). Canvas keeps
- *  zScoreColor (through guardLine). */
-function zScoreTextColor(z: number): string {
+/** zScoreColor for DOM text, as classes: dark = the same hues as zScoreColor; light =
+ *  800 shades where the row carries a z tint (|z| ≥ 2), remapped 700/800 elsewhere.
+ *  Canvas keeps zScoreColor (through guardLine). */
+function zScoreTextCls(z: number): string {
   const abs = Math.abs(z);
   return abs >= 2.5
-    ? z > 0 ? "#ef4444" : "#22c55e"
+    ? z > 0 ? "text-red-800 dark:text-red-400" : "text-green-800 dark:text-green-500"
     : abs >= 2
-    ? z > 0 ? "#f97316" : "rgb(var(--c-green-400))"
+    ? z > 0 ? "text-orange-800 dark:text-orange-500" : "text-green-800 dark:text-green-400"
     : abs >= 1.5
-    ? z > 0 ? "rgb(var(--c-amber-400))" : "rgb(var(--c-emerald-300))"
-    : SLATE_400_TEXT;
+    ? z > 0 ? "text-amber-400" : "text-emerald-300"
+    : "text-slate-400";
 }
 
 function zScoreBgColor(z: number): string {
@@ -838,8 +839,7 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
                   {rc.zscore.label}:{" "}
                 </span>
                 <span
-                  className="font-mono font-bold"
-                  style={{ color: zScoreTextColor(selectedPair.zScore) }}
+                  className={`font-mono font-bold ${zScoreTextCls(selectedPair.zScore)}`}
                 >
                   {selectedPair.zScore.toFixed(3)}
                 </span>
@@ -1232,17 +1232,17 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
                       </td>
                       <td className="text-right px-2 py-1.5">{pair.currentRatio.toFixed(3)}</td>
                       <td className="text-right px-2 py-1.5">
-                        <span className="font-bold" style={{ color: zScoreTextColor(pair.zScore) }}>
+                        <span className={`font-bold ${zScoreTextCls(pair.zScore)}`}>
                           {pair.zScore >= 0 ? "+" : ""}{pair.zScore.toFixed(2)}
                         </span>
                       </td>
                       <td className="text-right px-2 py-1.5 text-muted-foreground">{pair.mean.toFixed(3)}</td>
                       <td className="text-right px-2 py-1.5 text-muted-foreground">{pair.std.toFixed(3)}</td>
                       <td className="text-right px-2 py-1.5">
-                        <span style={{ color: chgColor(pair.pctChange30d) }}>{fmtChg(pair.pctChange30d)}</span>
+                        <span className={chgCls(pair.pctChange30d)}>{fmtChg(pair.pctChange30d)}</span>
                       </td>
                       <td className="text-right px-2 py-1.5">
-                        <span style={{ color: chgColor(pair.pctChange90d) }}>{fmtChg(pair.pctChange90d)}</span>
+                        <span className={chgCls(pair.pctChange90d)}>{fmtChg(pair.pctChange90d)}</span>
                       </td>
                       <td
                         className="px-2 py-0.5 w-[180px] min-w-[180px] max-w-[180px] cursor-zoom-in"

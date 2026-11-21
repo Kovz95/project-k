@@ -47,7 +47,7 @@ const PALETTE = ["#60a5fa", "#f472b6", "#34d399", "#fbbf24", "#a78bfa", "#fb923c
 const num = (v: number | null | undefined, d = 2): string => (v == null || !Number.isFinite(v) ? "—" : v === Infinity ? "∞" : v.toFixed(d));
 const signed = (v: number | null | undefined, d = 2, suffix = ""): string => (v == null || !Number.isFinite(v) ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(d)}${suffix}`);
 const pct = (v: number | null | undefined, d = 1): string => (v == null || !Number.isFinite(v) ? "—" : `${(v * 100).toFixed(d)}%`);
-const signCls = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "text-muted-foreground" : v > 0 ? "text-green-400" : v < 0 ? "text-red-400" : "");
+const signCls = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "text-muted-foreground" : v > 0 ? "text-green-800 dark:text-green-400" : v < 0 ? "text-red-400" : "");
 const tCls = (t: number | null | undefined) => (t == null || !Number.isFinite(t) ? "" : Math.abs(t) >= 3 ? "font-bold" : Math.abs(t) >= 2 ? "font-semibold" : "text-muted-foreground");
 const rowKey = (r: DriverRow) => `${r.ticker ?? "*"}|${r.concept}|${r.measure}`;
 

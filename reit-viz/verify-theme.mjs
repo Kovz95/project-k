@@ -6,7 +6,7 @@
 //   · dark-canvas check (light theme): chart canvases that paint a dark background
 //   · console errors
 //
-//   node verify-theme.mjs [base] [--only=/,/pairs] [--themes=light,dark] [--out=dir]
+//   node verify-theme.mjs [base] [--only=/,/pairs] [--themes=light,dark] [--out=dir] [--wait-for=css]
 //
 // Write-safe: ?kiosk=1 (no AutoSaveManager), non-GET /api aborted except read-only
 // computation POSTs, GET /api/workspaces + /api/custom-charts stubbed to [] (clean
@@ -23,6 +23,7 @@ const BASE = (args.find((a) => /^https?:/.test(a)) || "http://localhost:5210/").
 const ONLY = (args.find((a) => a.startsWith("--only=")) || "").slice(7).split(",").filter(Boolean);
 const THEMES = ((args.find((a) => a.startsWith("--themes=")) || "").slice(9) || "light,dark").split(",");
 const OUT = (args.find((a) => a.startsWith("--out=")) || "").slice(6) || path.join(process.env.TEMP || ".", "verify-theme");
+const WAIT_FOR = (args.find((a) => a.startsWith("--wait-for=")) || "").slice(11);
 const READ_POST = /\/api\/(batch-[a-z-]+|basket\/(ohlc|series)|cohort-backtest|formula|liquidity\/adv$|pairs-screen|quotes\/live|rv-verdict-batch|yahoo-prices\/closes)(\?|$)/;
 fs.mkdirSync(path.join(OUT, "shots"), { recursive: true });
 
@@ -161,6 +162,13 @@ for (const route of routes) {
       await page.goto(`${BASE}?kiosk=1&theme=${theme}#${route}`, { waitUntil: "domcontentloaded", timeout: 90_000 });
       // Settle: network quiet for 2.5 s (max 30 s), then a beat for charts to paint.
       while (Date.now() - t0 < 30_000 && !(inflight === 0 && Date.now() - lastNet > 2500)) await sleep(300);
+      // --wait-for=<css>: slow client-side compute (Pair Ratios' 4,851 pairs) finishes
+      // long after the network goes quiet — poll up to 3 min for the content to exist.
+      if (WAIT_FOR) {
+        const tw = Date.now();
+        while (Date.now() - tw < 180_000 && !(await page.$(WAIT_FOR).catch(() => null))) await sleep(1000);
+        if (!(await page.$(WAIT_FOR).catch(() => null))) errors.push(`wait-for: ${WAIT_FOR} never appeared`);
+      }
       await sleep(1500);
       result = await page.evaluate(audit);
       await page.screenshot({ path: path.join(OUT, "shots", `${route.replace(/[^a-z0-9]+/gi, "_") || "_root"}-${theme}.png`) });
