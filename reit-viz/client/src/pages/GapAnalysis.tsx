@@ -457,7 +457,7 @@ export default function GapAnalysis({ initialTab }: { initialTab?: Tab } = {}) {
             <div className="flex flex-col">
               <span className={label}>As of</span>
               <div className="flex items-center gap-1 mt-0.5">
-                <Hinted id="gapan-asof"><DateInput className="h-7 text-[11px] px-1.5 w-28" value={s.asOf} onChange={(x) => set("asOf", x || "")} data-testid="gapan-asof" /></Hinted>
+                <Hinted id="gapan-asof" span><DateInput className="h-7 text-[11px] px-1.5 w-28" value={s.asOf} onChange={(x) => set("asOf", x || "")} data-testid="gapan-asof" /></Hinted>
                 {s.asOf && <button type="button" className="text-[10px] text-muted-foreground hover:text-foreground" onClick={() => set("asOf", "")} data-testid="gapan-asof-clear">Latest</button>}
               </div>
             </div>
