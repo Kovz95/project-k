@@ -245,3 +245,17 @@ is one commit, verified on prod before the next.
   - Dev build, user state: Seasonal Patterns switch 2.6 s → 1.4 s; Seasonal Rank 1.75 s → 1.15 s; no chunked stalls
     after; scrolling has no task over 200 ms.
 
+  - **Second pass on the remaining ~1.2 s switch pause (2026-11-22).** Profiles (prod + dev, user state):
+    - Seasonal Patterns: the Upcoming windows table drew every window for one frame on mount (before the saved
+      search restored): 1,845 rows, ~80k elements → a 300 ms layout + 160 ms style recalc over 127k layout objects.
+      The Upcoming table now uses `TableWindow` too (variable heights for the open path panel, `maxHeight` prop for
+      its 38vh / 70vh caps, threshold 150, markers `data-urow` / `data-upanel`). Peak DOM during the switch:
+      84k → 6.3k elements.
+    - Seasonal Rank: `seasonalRankScores` (the Group calls panel's live scores) ran in a render `useMemo`
+      (~0.3–0.8 s). Now `runSeasonalRankScores` in `perfGroupValidate.worker.ts` (`view: "sr-scores"`, packed
+      dates + Float64Array closes), cached per (bars, settings, day); the panel shows "Scoring…" meanwhile. Calls
+      identical to the old build (same-day text diff).
+    - `shared/seasonalScan.isoAddDays` (millions of calls from scans and path charts) — a Date-free fast path for
+      valid YYYY-MM-DD + whole days, 3.5× faster; identical to the Date version on 29.5M date × offset pairs plus
+      edge cases (`scripts/test-iso-add-days.ts`). Anything else falls through to the Date code.
+    - Dev build: Seasonal Patterns switch 1.59 s → 0.31 s; Seasonal Rank 0.94 s → 0.21 s.

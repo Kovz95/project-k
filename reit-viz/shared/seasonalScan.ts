@@ -162,10 +162,42 @@ export function seasonalCandidateCount(o: Pick<SeasonalScanOpts, "grid" | "minDa
   return seasonalStarts(o.grid).length * seasonalDurations(o.minDays, o.maxDays, o.steps).length;
 }
 
+/** Days since 1970-01-01 of a valid proleptic-Gregorian date (H. Hinnant's days_from_civil). */
+function daysFromCivil(y: number, m: number, d: number): number {
+  const yy = m <= 2 ? y - 1 : y;
+  const era = Math.floor(yy / 400);
+  const yoe = yy - era * 400;
+  const doy = Math.floor((153 * (m > 2 ? m - 3 : m + 9) + 2) / 5) + d - 1;
+  return era * 146097 + yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy - 719468;
+}
+const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const isLeap = (y: number) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+const pad2 = (n: number) => (n < 10 ? `0${n}` : String(n));
+
 export function isoAddDays(iso: string, days: number): string {
-  const d = new Date(iso + "T00:00:00Z");
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
+  // Fast path for a valid "YYYY-MM-DD" and whole days: plain day arithmetic, no Date objects —
+  // the seasonal scans and path charts call this millions of times. Identical to the Date
+  // version below (exhaustively checked: scripts/test-iso-add-days.ts); anything else goes there.
+  if (iso.length === 10 && iso.charCodeAt(4) === 45 && iso.charCodeAt(7) === 45 && Number.isInteger(days)) {
+    const y = +iso.slice(0, 4), m = +iso.slice(5, 7), d = +iso.slice(8, 10);
+    if (Number.isInteger(y) && Number.isInteger(m) && Number.isInteger(d) && y >= 1000 && m >= 1 && m <= 12 && d >= 1
+      && d <= (m === 2 && isLeap(y) ? 29 : DAYS_IN_MONTH[m - 1])) {
+      const z = daysFromCivil(y, m, d) + days + 719468;
+      const era = Math.floor(z / 146097);
+      const doe = z - era * 146097;
+      const yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+      const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+      const mp = Math.floor((5 * doy + 2) / 153);
+      const dd = doy - Math.floor((153 * mp + 2) / 5) + 1;
+      const mm = mp < 10 ? mp + 3 : mp - 9;
+      const yy = yoe + era * 400 + (mm <= 2 ? 1 : 0);
+      if (yy >= 1000 && yy <= 9999) return `${yy}-${pad2(mm)}-${pad2(dd)}`;
+      // out of the 4-digit range: the Date path below formats it
+    }
+  }
+  const dt = new Date(iso + "T00:00:00Z");
+  dt.setUTCDate(dt.getUTCDate() + days);
+  return dt.toISOString().slice(0, 10);
 }
 
 const labelOf = (iso: string) => `${MONTHS[parseInt(iso.slice(5, 7)) - 1]} ${parseInt(iso.slice(8, 10))}`;

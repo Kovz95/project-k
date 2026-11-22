@@ -24,6 +24,7 @@ export function TableWindow({
   rowHeight = 25,
   heights,
   threshold = 200,
+  maxHeight,
   className = "",
   testId,
   children,
@@ -36,13 +37,15 @@ export function TableWindow({
    *  length. Seasonal Patterns uses it (docs/eventlab-path-sparklines-plan.md follow-up). */
   heights?: readonly number[];
   threshold?: number;
+  /** Scroller height cap in px (default 70% of the window). */
+  maxHeight?: number;
   className?: string;
   testId?: string;
   children: (w: RowWindow) => ReactNode;
 }) {
   const [top, setTop] = useState(0);
   const on = count > threshold;
-  const height = typeof window === "undefined" ? 640 : Math.round(window.innerHeight * 0.7);
+  const height = maxHeight ?? (typeof window === "undefined" ? 640 : Math.round(window.innerHeight * 0.7));
   // Prefix offsets for variable heights: offs[i] = top of item i, offs[n] = total.
   const offs = useMemo(() => {
     if (!heights) return null;

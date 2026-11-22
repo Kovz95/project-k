@@ -37,12 +37,13 @@ import { splitPairKey } from "@/lib/wallPairs";
 import { loadLegCloses, mapPool, ratioBars, type LegPoint } from "@/lib/pairLegSeries";
 import { basketSeasonalRow, barsSeasonalPricing, type BasketBar } from "@/lib/perfCompositeRows";
 import { runPairRows, runBasketRows, runSeasonalRows } from "@/lib/perfCompositeRun";
+import { runSeasonalRankScores } from "@/lib/perfGroupRun";
 import { lazyBarsRecord, mergeBarsRecords, type BarsRecord } from "@/lib/lazyBars";
 import { excessVsOthersBars } from "@/lib/excessBars";
 import { SeasonalGroupCalls } from "@/components/seasonal/SeasonalGroupCalls";
 import { PerfGroupCalls } from "@/components/perf/PerfGroupCalls";
 import { Hinted } from "@/components/Hinted";
-import { monthlyScores, seasonalRankScores, momentumScores, eventScores, monthlyGroupRange, seasonalRankGroupRange, momentumGroupRange, eventGroupRange } from "@/lib/perfGroupScores";
+import { monthlyScores, momentumScores, eventScores, monthlyGroupRange, seasonalRankGroupRange, momentumGroupRange, eventGroupRange } from "@/lib/perfGroupScores";
 import { srHorizon } from "@shared/seasonalRank";
 import "@/lib/hints/perfGroupCalls";
 
@@ -368,6 +369,26 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
     );
   };
   const upSparks = useSeasonalSparksLive(upSparkItems, barsByName, showPaths, mv.metric, mv.isPrice ? undefined : { mode: mv.mode, scale: mv.spec.scale }, mv.bar);
+  // Windowing (only rows near the view are on the page). The first render, before the saved
+  // search / column filters restore, used to draw every upcoming window — 1,845 rows, ~80k
+  // elements — for one frame on switching to Seasonal Patterns. Heights: a measured row, plus
+  // the measured open path panel; measured one frame after the commit.
+  const upBodyRef = useRef<HTMLTableSectionElement | null>(null);
+  const [upRowH, setUpRowH] = useState(31);
+  const [upPanelH, setUpPanelH] = useState(430);
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      const tb = upBodyRef.current;
+      if (!tb) return;
+      const tr = tb.querySelector("tr[data-urow]") as HTMLElement | null;
+      if (tr) { const h = Math.round(tr.getBoundingClientRect().height); if (h > 10 && Math.abs(h - upRowH) > 1) setUpRowH(h); }
+      const pr = tb.querySelector("tr[data-upanel]") as HTMLElement | null;
+      if (pr) { const h = Math.round(pr.getBoundingClientRect().height); if (h > 50 && Math.abs(h - upPanelH) > 4) setUpPanelH(h); }
+    });
+    return () => cancelAnimationFrame(raf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [windows.length > 0, showPaths, openPath, collapsed]);
+  const upHeights = useMemo(() => windows.map((r: any) => upRowH + (openPath === upKey(r) ? upPanelH : 0)), [windows, upRowH, upPanelH, openPath]);
 
   const activeCount = windows.filter((w) => w.isActive).length;
   const upcomingCount = windows.filter((w) => !w.isActive && w.daysUntilStart > 0).length;
@@ -513,7 +534,14 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
 
           <ColumnFilterBar cf={cfUp} shown={windows.length} total={baseWindows.length} className="mb-1.5" />
           {baseWindows.length > 0 ? (
-            <div className={`${tall || openPath ? "max-h-[70vh]" : "max-h-[38vh]"} overflow-y-auto rounded border border-border/50`}>
+            <TableWindow
+              count={windows.length}
+              heights={upHeights}
+              threshold={150}
+              maxHeight={Math.round((typeof window === "undefined" ? 900 : window.innerHeight) * (tall || openPath ? 0.7 : 0.38))}
+              className="rounded border border-border/50"
+              testId="upcoming-windows-window"
+            >{(win) => (
               <table className="w-full text-xs" data-testid="upcoming-windows-table">
                 <thead className="sticky top-0 bg-card border-b border-border/50 z-20 [&_th]:bg-card">
                   <tr>
@@ -534,8 +562,10 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
                     {sortableTh("t", swHeader("t", swc), "text-right w-12", "t")}
                   </tr>
                 </thead>
-                <tbody>
-                  {windows.map((row, idx) => {
+                <tbody ref={upBodyRef}>
+                  <SpacerRow height={win.padTop} colSpan={16} />
+                  {windows.slice(win.start, win.end).map((row, k) => {
+                    const idx = win.start + k;
                     const ended = !row.isActive && row.daysUntilEnd < 0;
                     const plainTicker = !row.ticker.includes("/") && !(row as any).isBasket && !(row as any).isPair && !(row.name || "").startsWith("Basket");
                     // Plain names open Charts on click; composites get the icon.
@@ -550,6 +580,7 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
                       onClick={() => setOpenPath(isOpen ? null : pathKey)}
                       title={track ? LIVE_TITLE[track] : isOpen ? "Hide the in-window path" : "Show how this window's move unfolds day by day"}
                       data-live={track ?? undefined}
+                      data-urow=""
                       data-testid={`upcoming-row-${row.ticker}-${idx}`}
                       aria-expanded={isOpen}
                     >
@@ -683,7 +714,7 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
                       </td>
                     </tr>
                     {isOpen && (
-                      <tr className="border-b border-border/40">
+                      <tr className="border-b border-border/40" data-upanel="">
                         <td colSpan={13} className="p-0">
                           {upPanel(row, "inline")}
                         </td>
@@ -692,6 +723,7 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
                     </Fragment>
                     );
                   })}
+                  <SpacerRow height={win.padBottom} colSpan={16} />
                   {windows.length === 0 && (
                     <tr>
                       <td colSpan={13} className="text-center py-3 text-[11px] text-muted-foreground">
@@ -701,7 +733,7 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
                   )}
                 </tbody>
               </table>
-            </div>
+            )}</TableWindow>
           ) : (
             <div className="text-center py-3 text-[11px] text-muted-foreground">
               {search.trim()
@@ -1538,7 +1570,23 @@ export default function PerfFamily() {
   // The change definition rides along (omitted on price, so the price run is unchanged).
   const srChangeOpt = useMemo<{ change?: { mode: ChangeMode; scale: number } }>(() => (mv.isPrice ? {} : { change: { mode: mv.mode, scale: mv.spec.scale } }), [mv]);
   const srOpts = useMemo(() => ({ horizonDays: srHorizon(seasonalRank.horizon).days, minYears: seasonalRank.minYears, lookback: seasonalRank.lookback, shrinkK: seasonalRank.shrinkK, ...srChangeOpt, ...(barMode !== "daily" ? { bar: barMode } : {}) }), [seasonalRank.horizon, seasonalRank.minYears, seasonalRank.lookback, seasonalRank.shrinkK, srChangeOpt, barMode]);
-  const srGroupScores = useMemo(() => (viewMode === "seasonal-rank" && exBarsObj ? seasonalRankScores(exBarsObj, new Date().toISOString().slice(0, 10), srOpts) : null), [viewMode, exBarsObj, srOpts]);
+  // Seasonal Rank's live group scores: in the worker (they held the render for ~0.3–0.8 s on
+  // switching to Seasonal Rank). The last result is kept per (bars, settings, day), so switching
+  // back shows it at once.
+  const [srGroupScores, setSrGroupScores] = useState<Map<string, number> | null>(null);
+  const srScoresCacheRef = useRef<{ bars: unknown; opts: unknown; iso: string; scores: Map<string, number> } | null>(null);
+  useEffect(() => {
+    if (viewMode !== "seasonal-rank" || !exBarsObj) { setSrGroupScores(null); return; }
+    const iso = new Date().toISOString().slice(0, 10);
+    const hit = srScoresCacheRef.current;
+    if (hit && hit.bars === exBarsObj && hit.opts === srOpts && hit.iso === iso) { setSrGroupScores(hit.scores); return; }
+    setSrGroupScores(null);
+    const ctrl = new AbortController();
+    runSeasonalRankScores(exBarsObj, iso, srOpts, ctrl.signal)
+      .then((scores) => { srScoresCacheRef.current = { bars: exBarsObj, opts: srOpts, iso, scores }; setSrGroupScores(scores); })
+      .catch(() => { /* cancelled / failed: the panel shows nothing */ });
+    return () => ctrl.abort();
+  }, [viewMode, exBarsObj, srOpts]);
   // Periods / Quarterly group calls (P3): trailing excess return = relative momentum.
   const [pgcLookback, setPgcLookback] = useState<21 | 63 | 126 | 252>(63);
   /** The lookback in this view's bars (63 trading days = 13 weeks = 3 months). */
@@ -2374,8 +2422,8 @@ export default function PerfFamily() {
             <PerfGroupCalls
               title={`for the next ${seasonalRank.horizon}${mv.isPrice ? "" : ` · ${mv.metric}`}`}
               scores={srGroupScores}
-              busy={scopeBarsLoading}
-              busyText={`Loading ${mv.isPrice ? "closes" : mv.metric}${exProgress ? ` ${exProgress[0]}/${exProgress[1]}` : ""}…`}
+              busy={scopeBarsLoading || (!!exBarsObj && !srGroupScores)}
+              busyText={scopeBarsLoading ? `Loading ${mv.isPrice ? "closes" : mv.metric}${exProgress ? ` ${exProgress[0]}/${exProgress[1]}` : ""}…` : "Scoring…"}
               scope={sgcScope}
               fmtScore={(x) => `${x >= 0 ? "+" : ""}${x.toFixed(2)}`}
               scoreNote={mv.isPrice
