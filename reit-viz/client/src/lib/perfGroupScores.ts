@@ -67,8 +67,17 @@ const meanOf = (xs: (number | null)[], need: number) => { const v = xs.filter((x
 export type Bars = { date: string; close: number }[];
 
 const MM = (m: number) => String(m).padStart(2, "0");
-/** Excess % return of one name over calendar month m (1–12) of year y (first bar on / after the 1st). */
-function monthReturn(rf: (s: string, e: string) => number | null, y: number, m: number): number | null {
+/** Last calendar day of month m (1–12) of year y; m = 0 → 31 Dec of y − 1. */
+const lastDayOf = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+/** % return of one name over calendar month m (1–12) of year y.
+ *  Daily: first bar on / after the 1st → first bar on / after the next 1st.
+ *  Weekly / monthly (priced "bar on or before"): the prior month's last day → this month's last
+ *  day, i.e. the prior month's last bar → this month's last bar, as the Monthly table does
+ *  (perfMonthStats). Anchoring on the 1sts instead took a bar stamped ON the 1st (a week ending on
+ *  the 1st; the forming monthly bar on a month's first trading day) as the previous month's end:
+ *  on weekly bars that mispriced ~28% of months (scripts/test-bar-mode.ts). */
+function monthReturn(rf: (s: string, e: string) => number | null, y: number, m: number, bar?: BarMode): number | null {
+  if (bar && bar !== "daily") return rf(lastDayOf(y, m - 1), lastDayOf(y, m));
   const s = `${y}-${MM(m)}-01`, e = m === 12 ? `${y + 1}-01-01` : `${y}-${MM(m + 1)}-01`;
   return rf(s, e);
 }
@@ -80,7 +89,7 @@ export interface MonthTable { years: number[]; rets: Map<number, number[]> }
 export function monthTable(bars: Bars, change?: SRChange, bar?: BarMode): MonthTable {
   const { years, returnFor } = barsPricingOn(bars, change, bar);
   const rets = new Map<number, number[]>();
-  for (const y of years) rets.set(y, Array.from({ length: 12 }, (_, i) => { const r = monthReturn(returnFor, y, i + 1); return r == null || !Number.isFinite(r) ? NaN : r; }));
+  for (const y of years) rets.set(y, Array.from({ length: 12 }, (_, i) => { const r = monthReturn(returnFor, y, i + 1, bar); return r == null || !Number.isFinite(r) ? NaN : r; }));
   return { years, rets };
 }
 

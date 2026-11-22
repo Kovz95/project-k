@@ -3,7 +3,8 @@
 import fs from "fs";
 import path from "path";
 import { coarseAxis, coarseIdxMap, resampleBars, resampleSeries, barKey, horizonBars, barsFor } from "../shared/barMode";
-import { perfBars, perfMonthStats, perfPeriodContext, perfFillPeriodRow, perfFillSeasonalRow, seasonalPricing } from "../server/perfCore";
+import { perfBars, perfMonthStats, perfPeriodContext, perfFillPeriodRow, perfFillSeasonalRow, seasonalPricing, perfFindDateIdx } from "../server/perfCore";
+import { periodStartDate } from "../shared/periodStart";
 import { afterStats, regimeStats, statesForReturns, dailyReturns, rankToday, regimeCourseAll, AFTER_H, barScale } from "../shared/macroRegimes";
 import { buildReturnTable, yearAxis } from "../shared/seasonalRank";
 import { fillEventStats } from "../client/src/lib/eventWindowStats";
@@ -62,8 +63,17 @@ perfFillPeriodRow(rowD, O.closeMap, O.dates, perfPeriodContext(O.dates));
 perfFillPeriodRow(rowM, mB.closeMap, mB.dates, perfPeriodContext(mB.dates));
 perfFillPeriodRow(rowW, wB.closeMap, wB.dates, perfPeriodContext(wB.dates));
 console.log("   12M d/w/m", rowD["12M"]?.toFixed(2), rowW["12M"]?.toFixed(2), rowM["12M"]?.toFixed(2), "| Q1 d/m", rowD.Q1?.toFixed(3), rowM.Q1?.toFixed(3));
-ok(rowM["12M"] != null && Math.abs(rowM["12M"] - rowD["12M"]) < 8, "12M on monthly bars close to daily");
-ok(rowM["12MMax"] <= rowD["12MMax"] + 1e-9 && rowM["12MMin"] >= rowD["12MMin"] - 1e-9, "monthly Max/Min inside daily Max/Min");
+// Monthly 12M prices from the month-end bar on or before the start date ("bar on or before"),
+// not the daily start bar, so compare it with daily closes measured from THAT bar. Comparing
+// against the daily 12M (a different start close) made these checks depend on the run date:
+// swept over 2,000 end dates, the old Max/Min check failed on 56% and "within 8 pts" on 7%.
+const mLast = mB.dates[mB.dates.length - 1], m12Target = periodStartDate(mLast, "12M");
+const m12Start = mB.dates[Math.max(0, perfFindDateIdx(mB.dates, m12Target))];
+const rowDs: any = {};
+perfFillPeriodRow(rowDs, O.closeMap, O.dates, perfPeriodContext(O.dates, m12Start, mLast));
+ok(m12Start <= m12Target && O.dates.includes(m12Start),`monthly 12M starts at the month-end bar on or before ${m12Target} (${m12Start})`);
+ok(close(rowM["12M"], rowDs.custom, 1e-9), "monthly 12M = daily return from the same bar");
+ok(rowM["12MMax"] <= rowDs.customMax + 1e-9 && rowM["12MMin"] >= rowDs.customMin - 1e-9, "monthly Max/Min inside daily Max/Min (same start bar)");
 ok(rowW["1W"] != null, "weekly 1W has a value");
 // Quarter returns on monthly bars: prior quarter-end close → quarter-end close.
 ok(rowM.Q1 != null && rowM.Q4 != null, "quarters on monthly bars");
@@ -148,6 +158,20 @@ ok(close(row1.avg[63], (mM.get(idxM.get(mayE)!)! / mM.get(idxM.get(febEnd)!)! - 
   ok(n2 > 100 && eq === n2, `group monthTable on monthly bars = Monthly table (${eq}/${n2})`);
   const tbDailyRule = monthTable(mBars);
   ok([...tbDailyRule.rets.values()].flat().filter(Number.isFinite).length < n2 / 2, "daily pricing on monthly bars would lose most months (why bar is needed)");
+  // Weekly bars: a week ending ON the 1st belongs to its own month (prior month's last bar → this
+  // month's last bar, as the Monthly table). Anchoring on the 1sts mispriced ~56 of 201 months.
+  const wTb = monthTable(resampleBars(bD, "weekly"), undefined, "weekly");
+  let weq = 0, wn = 0;
+  for (const y of wTb.years) for (let m = 1; m <= 12; m++) { const v = wTb.rets.get(y)![m - 1]; const ref = wS.ymRet.get(`${y}-${String(m).padStart(2, "0")}`); if (Number.isFinite(v) && ref != null) { wn++; if (close(v, ref, 1e-9)) weq++; } }
+  ok(wn > 100 && weq === wn, `group monthTable on weekly bars = Monthly table (${weq}/${wn})`);
+  // The forming monthly bar on a month's first trading day (data ending Wed 1 Oct 2025) must not
+  // end September: Sep = Aug month-end close → Sep month-end close.
+  if (O.dates.includes("2025-10-01")) {
+    const cut = bD.filter((b) => b.date <= "2025-10-01");
+    const at = (d: string) => cut.filter((b) => b.date <= d).pop()!.close;
+    const sep = monthTable(resampleBars(cut, "monthly"), undefined, "monthly").rets.get(2025)![8];
+    ok(close(sep, (at("2025-09-30") / at("2025-08-31") - 1) * 100, 1e-9), `forming bar on the 1st doesn't move the prior month (Sep 2025 ${sep.toFixed(2)}%)`);
+  }
   ok(close(eventReaction(mBars, "2019-02-20", 3, undefined, "monthly"), row1.avg[63], 1e-9), "group eventReaction (monthly, 3 bars) = Event Returns +3M");
   ok(eventReaction(mBars, "2019-02-20", 3) === null, "daily 5-day tolerance can't find the monthly event bar");
   const pr = barsPricingOn(mBars, null, "monthly");
