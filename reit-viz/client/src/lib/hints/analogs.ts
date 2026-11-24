@@ -88,8 +88,8 @@ export const ANALOGS_HINTS: HintCatalog = {
   },
   "analogs-cond-tf": {
     does: "Read this indicator on weekly or monthly bars instead of the page's bars, e.g. weekly RSI next to daily RSI.",
-    read: "Each day carries the last COMPLETED week's (or month's) value, so a past match never uses a week that hadn't finished yet. Today's reading is last week's close.",
-    note: "Weekly and monthly bars are built like the Charts W and M bars. On a pair they're the ratio's own weekly bars.",
+    read: "\"Last completed\": each day carries the last finished week's (or month's) value, counted from the next trading day, so on a Friday close it's still the week before. \"Incl. Friday's close\" also counts the week on its own last close (month-end close for monthly), so a Friday reading includes that week. Neither ever uses an unfinished week.",
+    note: "Weekly and monthly bars are built like the Charts W and M bars. On a pair they're the ratio's own weekly bars. With Friday's close, a holiday-shortened week counts on its last trading day (e.g. the Thursday before Good Friday) once the next bar is in.",
   },
   "analogs-cond-width": { does: "How far from today's reading still counts as a match." },
   "analogs-cond-lo": { does: "Lowest reading that counts. Blank means no lower limit." },

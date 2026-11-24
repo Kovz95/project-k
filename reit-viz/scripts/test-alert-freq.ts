@@ -75,6 +75,9 @@ async function main() {
   const ht = (await ADAPTERS.analogs({ tickers: ["TEST"], bands: [wBand], setup: "t" }))[0];
   const wantT = measureSeries(rsiM, daily, { period: 14, tf: "W" }).at(-1)!.value;
   check("analogs: weekly-timeframe band reads last completed week", Math.abs(readingOf(ht) - wantT) < 0.06 && /^Weekly RSI 14 /.test(ht?.detail ?? "") && Math.abs(wantT - wantW) > 0.05, { got: readingOf(ht), want: wantT, liveWeek: wantW, detail: ht?.detail });
+  const cParams = { period: 14, tf: "W", tfAt: "close" };
+  const hc = (await ADAPTERS.analogs({ tickers: ["TEST"], bands: [{ ...band, params: cParams }], setup: "t" }))[0];
+  check("analogs: Friday-close band keeps its timing", Math.abs(readingOf(hc) - measureSeries(rsiM, daily, cParams).at(-1)!.value) < 0.06 && /^Weekly RSI 14 \(Fri close\) /.test(hc?.detail ?? ""), hc?.detail);
   const hp = (await ADAPTERS.analogs({ tickers: ["TEST"], bands: [band], setup: "t", pairB: "PEER" }))[0];
   const r = ratioOhlcv(await fetchTickerOHLCV("TEST"), await fetchTickerOHLCV("PEER"));
   const ratioBars = r.dates.map((time, i) => ({ time, open: r.opens[i], high: r.highs[i], low: r.lows[i], close: r.closes[i] }));

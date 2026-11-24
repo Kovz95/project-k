@@ -39,7 +39,7 @@ import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { buildHistogram } from "@/lib/eventStudy";
 import type { OhlcBar } from "@/lib/indicators";
 import {
-  MEASURES, MEASURE_BY_ID, MEASURE_GROUPS, TF_LABEL, defaultParams, formatReading, tfChoices, tfOf, type MatchMode, type MeasureDef, type MeasureTf,
+  MEASURES, MEASURE_BY_ID, MEASURE_GROUPS, TF_LABEL, defaultParams, formatReading, tfAtClose, tfChoices, tfCloseTag, tfOf, type MatchMode, type MeasureDef, type MeasureTf,
 } from "@/lib/analogMeasures";
 import {
   THIN_N, decileOf, readToday, runAnalogs, type AnalogCondition, type AnalogRequest, type AnalogResult, type AnalogSet, type HorizonRow, type Reading,
@@ -95,7 +95,7 @@ const rsiDeciles = (): AnalogCondition[] => {
 const fitTf = (c: AnalogCondition, freq: string): AnalogCondition => {
   const tf = tfOf(c.params);
   if (!tf || tfChoices(freq).includes(tf)) return c;
-  const { tf: _drop, ...params } = c.params;
+  const { tf: _drop, tfAt: _at, ...params } = c.params;
   return { ...c, params };
 };
 const DEFAULT_CONFIG = (): Config => ({
@@ -210,22 +210,29 @@ function ConditionRow({ c, reading, ticker, macro, freq, onChange, onRemove }: {
   const barName = freq === "daily" ? "Daily" : freq === "weekly" ? "Weekly" : "Monthly";
   return (
     <div className="flex items-center gap-2 flex-wrap py-1 border-b border-border/20 text-[11px]" data-testid={`analogs-cond-${c.measure}`} data-tf={tf ?? ""}>
-      <span className="font-medium min-w-[170px]">{tf ? `${TF_LABEL[tf]} ${m.label}` : m.label}</span>
+      <span className="font-medium min-w-[170px]">{tf ? `${TF_LABEL[tf]} ${m.label}${tfAtClose(c.params) ? ` ${tfCloseTag(tf)}` : ""}` : m.label}</span>
       {tfs.length > 0 && (
         <label className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
           Timeframe
           <Hinted id="analogs-cond-tf">
             <select
-              value={tf ?? ""}
+              value={tf ? `${tf}${tfAtClose(c.params) ? "+" : ""}` : ""}
               onChange={(e) => {
-                const { tf: _drop, ...rest } = c.params;
-                onChange({ ...c, params: e.target.value ? { ...rest, tf: e.target.value as MeasureTf } : rest });
+                // "W" = from the next bar; "W+" = also on the week's own last close (params.tfAt).
+                const { tf: _drop, tfAt: _at, ...rest } = c.params;
+                const v = e.target.value;
+                onChange({ ...c, params: v ? { ...rest, tf: v.replace("+", "") as MeasureTf, ...(v.endsWith("+") ? { tfAt: "close" } : {}) } : rest });
               }}
               className={`h-6 bg-background border border-border rounded text-[11px] ${tf ? "text-violet-300" : ""}`}
               data-testid={`analogs-cond-tf-${c.measure}`}
             >
               <option value="">{barName} (the bars)</option>
-              {tfs.map((x) => <option key={x} value={x}>{TF_LABEL[x]}, last completed</option>)}
+              {tfs.map((x) => (
+                <Fragment key={x}>
+                  <option value={x}>{TF_LABEL[x]}, last completed</option>
+                  <option value={`${x}+`}>{TF_LABEL[x]}, incl. {x === "W" ? "Friday's" : "month-end"} close</option>
+                </Fragment>
+              ))}
             </select>
           </Hinted>
         </label>

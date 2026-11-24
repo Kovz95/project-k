@@ -27,6 +27,11 @@ export const TF_LABEL: Record<MeasureTf, string> = { W: "Weekly", M: "Monthly" }
 const TF_FREQ: Record<MeasureTf, "weekly" | "monthly"> = { W: "weekly", M: "monthly" };
 export const tfOf = (params: Record<string, ParamValue> | undefined): MeasureTf | null =>
   params?.tf === "W" || params?.tf === "M" ? params.tf : null;
+/** `tfAt: "close"` = a week (month) counts on its own last close (Friday's, or the
+ *  month-end's) instead of from the next bar. Absent = from the next bar. */
+export const tfAtClose = (params: Record<string, ParamValue> | undefined): boolean => !!tfOf(params) && params?.tfAt === "close";
+/** "(Fri close)" / "(month-end close)" for names, or "". */
+export const tfCloseTag = (tf: MeasureTf) => (tf === "W" ? "(Fri close)" : "(month-end close)");
 /** Timeframes coarser than the run's bars: the only ones a condition can pick. */
 export function tfChoices(freq: string): MeasureTf[] {
   return freq === "daily" ? ["W", "M"] : freq === "weekly" ? ["M"] : [];
@@ -188,7 +193,20 @@ export function measureName(m: MeasureDef, params: Record<string, ParamValue>): 
   const bits = m.params.map((p) => params[p.key] ?? p.def).join(" / ");
   const tf = m.external ? null : tfOf(params);
   const name = bits ? `${m.label} ${bits}` : m.label;
-  return tf ? `${TF_LABEL[tf]} ${name}` : name;
+  return tf ? `${TF_LABEL[tf]} ${name}${tfAtClose(params) ? ` ${tfCloseTag(tf)}` : ""}` : name;
+}
+
+const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+/** The date the bar after the last one would carry: the next weekday for daily bars,
+ *  a week on for weekly bars. Only its calendar period matters. */
+function nextBarDate(bars: OhlcBar[]): string {
+  const n = bars.length;
+  const t = Date.parse(`${bars[n - 1].time}T00:00:00Z`);
+  const gap = n > 1 ? (t - Date.parse(`${bars[n - 2].time}T00:00:00Z`)) / 864e5 : 1;
+  if (gap > 5) return isoDay(t + 7 * 864e5);
+  let d = t + 864e5;
+  while ([0, 6].includes(new Date(d).getUTCDay())) d += 864e5;
+  return isoDay(d);
 }
 
 /** A measure's readings on `bars`. With a coarser timeframe in params (`tf`), the
@@ -196,7 +214,13 @@ export function measureName(m: MeasureDef, params: Record<string, ParamValue>): 
  *  (lib/chartFrequency), and each bar gets the LAST COMPLETED week's or month's
  *  value: a week isn't finished on any of its own days, so it counts from the next
  *  bar on (the same timing as lib/completedWeeks and the MTF Deciles tab). Bars
- *  already that coarse are complete when they print, so they're used as they are. */
+ *  already that coarse are complete when they print, so they're used as they are.
+ *
+ *  `tfAt: "close"` also counts a week on its own last bar (normally Friday): that
+ *  bar's close IS the week's close, so no later price is used. Whether a bar is its
+ *  week's last is a calendar fact: the next bar falls in a new week, or, on the
+ *  newest bar, the next weekday does (so a Friday close counts; a Thursday before a
+ *  Good Friday only counts once the next bar arrives). Month-ends work the same way. */
 export function measureSeries(m: MeasureDef, bars: OhlcBar[], params: Record<string, ParamValue>): DataPoint[] {
   const tf = m.external ? null : tfOf(params);
   if (!tf) return m.series(bars, params);
@@ -213,9 +237,14 @@ export function measureSeries(m: MeasureDef, bars: OhlcBar[], params: Record<str
   }
   const at = new Map(m.series(coarse, params).map((p) => [String(p.time), p.value]));
   const vals = coarse.map((b) => at.get(String(b.time)));
+  const atClose = params.tfAt === "close";
+  const n = bars.length;
+  const lastDone = atClose && periodKey(nextBarDate(bars), freq) !== periodKey(String(bars[n - 1].time), freq);
   const out: DataPoint[] = [];
-  for (let i = 0; i < bars.length; i++) {
-    const v = groupOf[i] > 0 ? vals[groupOf[i] - 1] : undefined;
+  for (let i = 0; i < n; i++) {
+    const ownDone = atClose && (i + 1 < n ? groupOf[i + 1] !== groupOf[i] : lastDone);
+    const k = ownDone ? groupOf[i] : groupOf[i] - 1;
+    const v = k >= 0 ? vals[k] : undefined;
     if (v != null && Number.isFinite(v)) out.push({ time: bars[i].time, value: v });
   }
   return out;

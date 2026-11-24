@@ -383,6 +383,48 @@ const group = (n: number, step: (i: number) => number) => Array.from({ length: 8
   check("a decile band keeps its timeframe", bands[0].kind === "percentile" && bands[0].params.tf === "W" && bands[0].lo === both.readings[0].lo);
   check("a saved weekly band fires on today's week", setupToday(wkBars, bands).inNow && setupToday(wkBars, bands).readings[0] === wk[wk.length - 1]);
 
+  // "Incl. Friday's close": a week also counts on its own last bar.
+  const C = { period: 14, tf: "W", tfAt: "close" };
+  const wc = alignSeries(wkTimes, measureSeries(rsi, wkBars, C));
+  let onClose = 0, midWeek = 0, closes = 0, mids = 0;
+  for (let i = 400; i < wkBars.length - 1; i++) {
+    const last = keyOf(wkTimes[i + 1]) !== keyOf(wkTimes[i]);
+    if (last) { closes++; if (wc[i] === onWeekly.get(wkTimes[i])) onClose++; } // this week's own value
+    else { mids++; if (wc[i] === wk[i]) midWeek++; } // mid-week: same as "last completed"
+  }
+  check("Friday close counts its own week", onClose === closes && closes > 100, `${onClose} of ${closes}`);
+  check("mid-week matches last completed", midWeek === mids, `${midWeek} of ${mids}`);
+  check("Friday-close name", measureName(rsi, C) === "Weekly RSI 14 (Fri close)" && measureName(rsi, { period: 14, tf: "M", tfAt: "close" }) === "Monthly RSI 14 (month-end close)");
+  // The newest bar: a Friday counts its week, a Wednesday doesn't (makeBars has every weekday).
+  const dow = (t: string) => new Date(`${t}T00:00:00Z`).getUTCDay();
+  const friEnd = wkTimes.findLastIndex((t, i) => i < 1490 && dow(t) === 5);
+  const wedEnd = wkTimes.findLastIndex((t, i) => i < 1490 && dow(t) === 3);
+  const tail = (end: number, p: Record<string, string | number>) => measureSeries(rsi, wkBars.slice(0, end + 1), p).at(-1)!.value;
+  check("newest bar on a Friday includes its week", tail(friEnd, C) === onWeekly.get(wkTimes[friEnd]) && tail(friEnd, W) !== tail(friEnd, C));
+  check("newest bar mid-week is last week's", tail(wedEnd, C) === tail(wedEnd, W));
+  // Month-end close, and no look-ahead for any measure at either timing, cut on a Friday and mid-week.
+  const mBars = downsampleOhlc(wkBars, "monthly");
+  const onMonthly = new Map(rsi.series(mBars, { period: 14 }).map((p) => [String(p.time), p.value]));
+  const mc = alignSeries(wkTimes, measureSeries(rsi, wkBars, { period: 14, tf: "M", tfAt: "close" }));
+  let mOk = 0, mN = 0;
+  for (let i = 400; i < wkBars.length - 1; i++) if (periodKey(wkTimes[i + 1], "monthly") !== periodKey(wkTimes[i], "monthly")) { mN++; if (mc[i] === onMonthly.get(wkTimes[i])) mOk++; }
+  check("month-end close counts its own month", mOk === mN && mN > 30, `${mOk} of ${mN}`);
+  const leaksC: string[] = [];
+  for (const tf of ["W", "M"]) for (const m of MEASURES.filter((x) => !x.external)) {
+    const p = { ...defaultParams(m), tf, tfAt: "close" };
+    const a = alignSeries(wkTimes, measureSeries(m, wkBars, p));
+    for (const cut of [friEnd + 1, wedEnd + 1]) {
+      const short = wkBars.slice(0, cut);
+      const b = alignSeries(short.map((x) => x.time), measureSeries(m, short, p));
+      for (let i = cut - 60; i < cut; i++) {
+        if (Number.isFinite(a[i]) !== Number.isFinite(b[i]) || (Number.isFinite(a[i]) && Math.abs(a[i] - b[i]) > 1e-6 * (1 + Math.abs(a[i])))) { leaksC.push(`${m.id}@${tf}`); break; }
+      }
+    }
+  }
+  check("Friday-close readings never look ahead", leaksC.length === 0, [...new Set(leaksC)].join(" "));
+  const cBand = bandsFrom([cond({ measure: "rsi", params: C, mode: "decile", width: 10 })], [runAnalogs({ bars: wkBars, prices: wkBars.map((b) => b.close), horizons: [21], trials: 0, conditions: [cond({ measure: "rsi", params: C, mode: "decile", width: 10 })] }).readings[0]]);
+  check("a Friday-close band keeps its timing", cBand[0].params.tfAt === "close" && setupToday(wkBars, cBand).readings[0] === wc[wc.length - 1]);
+
   // Pairs: the ratio, on common dates only.
   const A = { dates: ["d1", "d2", "d3"], opens: [1, 1, 1], highs: [1, 1, 1], lows: [1, 1, 1], closes: [10, 12, 9], adjCloses: [5, 6, 4.5] };
   const B = { dates: ["d1", "d3"], opens: [1, 1], highs: [1, 1], lows: [1, 1], closes: [2, 3], adjCloses: [1, 1.5] };

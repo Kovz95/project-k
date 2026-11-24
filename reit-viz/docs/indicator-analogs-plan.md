@@ -451,5 +451,12 @@ The user asked to read a setup as "weekly RSI is in decile X and daily RSI is in
 - **Tests:** `scripts/test-analogs.ts` (weekly = last completed week's RSI; constant through the week; equals the
   weekly-bars run; no look-ahead for every measure at W and M cut mid-week/month; decile band; band keeps tf;
   ratio), `scripts/test-alert-freq.ts` (weekly-timeframe band, pair alert, pair + weekly, missing leg).
+- **"Incl. Friday's close" timing** (`params.tfAt = "close"`, added the same day on the user's ask): a week (month)
+  also counts on its own last bar, whose close IS the week's close, so no later price is used. "Last bar of its
+  week" is a calendar fact: the next bar is in a new week, or on the newest bar the next weekday is (Friday counts;
+  a Thursday before Good Friday counts only once the next bar arrives). Named "Weekly RSI 14 (Fri close)" /
+  "(month-end close)"; picked as "Weekly, incl. Friday's close" in the Timeframe picker; absent = from the next bar.
+  Tests: own-week value on every week's last bar, mid-week = last completed, newest-bar Friday vs Wednesday,
+  month-end, no look-ahead for every measure at W and M, band and alert keep it.
 - **Not built:** a "live week" option (the in-progress week as a bar, like MTF Deciles' live mode) and peers /
   Rank the group for pairs.
