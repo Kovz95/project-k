@@ -6,6 +6,7 @@
 // itself as `BASKET:<id>`) so any listed name is one click from its chart.
 import { LineChart } from "lucide-react";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
+import { pairToCharts } from "@/lib/pairToCharts";
 
 export function OpenInChartsButton({
   ticker,
@@ -14,6 +15,7 @@ export function OpenInChartsButton({
   testId,
   className = "",
   iconClassName = "w-3 h-3",
+  pairB,
 }: {
   /** A chartable symbol: workbook ticker, Yahoo symbol, or Global scope symbol. */
   ticker: string | null | undefined;
@@ -24,17 +26,21 @@ export function OpenInChartsButton({
   testId?: string;
   className?: string;
   iconClassName?: string;
+  /** Open the ticker ÷ pairB ratio (the Charts RELVAL pane, lib/pairToCharts) instead of the ticker. */
+  pairB?: string;
 }) {
   const sym = (ticker ?? "").trim();
   if (!sym) return null;
   // Basket ids are case-sensitive; plain symbols display upper-case.
-  const name = label ?? (sym.startsWith("BASKET:") ? sym : sym.toUpperCase());
+  const b = (pairB ?? "").trim().toUpperCase();
+  const name = label ?? (b ? `${sym.toUpperCase()}/${b}` : sym.startsWith("BASKET:") ? sym : sym.toUpperCase());
   return (
     <button
       type="button"
       onClick={(e) => {
         e.stopPropagation();
-        sendConfigToCharts({ ticker: sym, label: `${name} · ${source}`, source, indicators: [] });
+        if (b) pairToCharts(sym, b, `${name} · ${source}`, []);
+        else sendConfigToCharts({ ticker: sym, label: `${name} · ${source}`, source, indicators: [] });
       }}
       className={`inline-flex items-center align-middle ${/(^|\s)text-/.test(className) ? "" : "text-muted-foreground hover:text-primary"} ${className}`}
       title={`Open ${name} on the Charts tab`}

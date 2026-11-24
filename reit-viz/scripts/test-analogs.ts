@@ -6,6 +6,8 @@ import {
 import { MEASURES, MEASURE_BY_ID, carryOnto, changeOver, defaultParams, measureName, measureSeries, publicationLagDays } from "../client/src/lib/analogMeasures";
 import { analyzeName, bandsFrom, makeShifts, poolRegime, setupToday, summarizePool, type PoolBand } from "../client/src/lib/analogPool";
 import { ratioOhlcv } from "../client/src/lib/analogPair";
+import { legSpecs, pairSetOf, splitPair } from "../client/src/lib/analogPairSet";
+import { buildPairName, buildRankName } from "../client/src/lib/analogRankBuild";
 import { downsampleOhlc, periodKey } from "../client/src/lib/chartFrequency";
 import { regimeLabels } from "../client/src/lib/analogRegime";
 import type { OhlcBar } from "../client/src/lib/indicators";
@@ -430,6 +432,29 @@ const group = (n: number, step: (i: number) => number) => Array.from({ length: 8
   const B = { dates: ["d1", "d3"], opens: [1, 1], highs: [1, 1], lows: [1, 1], closes: [2, 3], adjCloses: [1, 1.5] };
   const r = ratioOhlcv(A, B);
   check("pair ratio on shared dates", r.dates.join() === "d1,d3" && r.closes.join() === "5,3" && r.adjCloses.join() === "5,3" && r.highs === r.closes);
+
+  // Pair sets for peers and rank.
+  const grp = ["adc", "O", "NNN", "EPRT", "O"];
+  const lab = (ps: { label: string }[]) => ps.map((x) => x.label).join(" ");
+  check("each name ÷ B", lab(pairSetOf("vsB", "ADC", "O", grp, false)) === "ADC/O NNN/O EPRT/O", lab(pairSetOf("vsB", "ADC", "O", grp, false)));
+  check("each name ÷ B, peers leave the anchor out", lab(pairSetOf("vsB", "ADC", "O", grp, true)) === "NNN/O EPRT/O");
+  check("A ÷ each name", lab(pairSetOf("aVs", "ADC", "O", grp, false)) === "ADC/O ADC/NNN ADC/EPRT" && lab(pairSetOf("aVs", "ADC", "O", grp, true)) === "ADC/NNN ADC/EPRT");
+  check("every pair, once each", lab(pairSetOf("all", "ADC", "O", grp, false)) === "ADC/O ADC/NNN ADC/EPRT O/NNN O/EPRT NNN/EPRT", lab(pairSetOf("all", "ADC", "O", grp, false)));
+  check("every pair keeps the anchor's way up", lab(pairSetOf("all", "ADC", "O", ["O", "ADC", "NNN"], false)) === "ADC/O O/NNN ADC/NNN");
+  check("every pair, peers leave the anchor out", !pairSetOf("all", "ADC", "O", grp, true).some((x) => x.label === "ADC/O" || x.label === "O/ADC"));
+  const specs = legSpecs(pairSetOf("vsB", "ADC", "SPY", ["ADC", "GLOBALX"], false), [{ id: "ADC", label: "ADC", inWorkbook: true }, { id: "GLOBALX.L", label: "GLOBALX", inWorkbook: false }], new Set(["ADC"]));
+  check("legs load as the group lists them", JSON.stringify(specs) === JSON.stringify([{ id: "ADC", label: "ADC", inWorkbook: true }, { id: "SPY", label: "SPY", inWorkbook: false }, { id: "GLOBALX.L", label: "GLOBALX", inWorkbook: false }]), JSON.stringify(specs));
+  check("split a pair label", JSON.stringify(splitPair("ADC/O")) === '["ADC","O"]' && splitPair("ADC") === null);
+
+  // Pair ratios built from leg prices (the worker's path) = the page's ratio, resampled the page's way.
+  const legPx = (bs: OhlcBar[], k: number) => ({ dates: bs.map((b) => b.time), opens: bs.map((b) => b.open), highs: bs.map((b) => b.high), lows: bs.map((b) => b.low), closes: bs.map((b) => b.close), adjCloses: bs.map((b) => b.close * k) });
+  const legA = makeBars(900, () => gauss() * 0.01), legB = makeBars(900, () => gauss() * 0.01);
+  const rawLegs = { AAA: legPx(legA, 1), BBB: legPx(legB.filter((_, i) => i % 7 !== 3), 1.5) };
+  const built = buildPairName({ a: "AAA", b: "BBB", label: "AAA/BBB" }, rawLegs, "weekly", legA[700].time);
+  const direct = buildRankName("AAA/BBB", "AAA/BBB", ratioOhlcv(rawLegs.AAA, rawLegs.BBB), "weekly", legA[700].time);
+  check("pair built from legs = page ratio", "name" in built && JSON.stringify(built.name) === JSON.stringify(direct) && built.name.bars.at(-1)!.time <= legA[700].time);
+  const noLeg = buildPairName({ a: "AAA", b: "ZZZ", label: "AAA/ZZZ" }, rawLegs, "daily", "");
+  check("missing leg is named", "skip" in noLeg && noLeg.skip === "AAA/ZZZ (no prices for ZZZ)", JSON.stringify(noLeg));
 }
 
 console.log(fails ? `\n${fails} FAILED` : "\nall passed");

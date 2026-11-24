@@ -45,7 +45,16 @@ export const ANALOGS_HINTS: HintCatalog = {
   },
   "analogs-pair": {
     does: "Enter a second stock to run everything on the ratio, so returns are the first stock against the second.",
-    note: "Alerts work on the ratio too.",
+    note: "Alerts work on the ratio too, and Across peers and Rank the group then run on other pairs.",
+  },
+  "analogs-peers-pairs": {
+    does: "Which pairs count as this pair's peers: every group name over your second leg, your first leg over every group name, or every pair in the group. Your own pair is left out.",
+    read: "The ranges stay this pair's, so a peer pair matches at the same readings, not at its own today.",
+  },
+  "analogs-rank-pairs": {
+    does: "Which pairs to rank: every group name over your second leg, your first leg over every group name (which hedge for it), or every pair in the group.",
+    read: "Every pair in the group lists each pair one way up only: the bottom of the list is the best the other way up.",
+    note: "Each leg's prices load once, the way the study above loads them, so your own pair's row matches the study.",
   },
   "analogs-rsi-deciles": {
     does: "Set the conditions to weekly RSI 14 and daily RSI 14, each matched on the decile of its own history it's in today.",

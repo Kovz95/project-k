@@ -1,36 +1,22 @@
-// Prices for Analogs › Rank the group, loaded the way the single-stock study
-// loads them (pages/Analogs.tsx): workbook names through fetchTickerOHLCV (OHLC
-// + adjusted closes), anything else from the Yahoo bar cache. So a rank row is
-// exactly the study on that name. Main thread (fetchTickerOHLCV reaches
-// dataService, which a worker can't load); the worker gets the bars.
+// Prices for Analogs › Rank the group (and Across peers on a pair), loaded the
+// way the study loads them (pages/Analogs.tsx): workbook names through
+// fetchTickerOHLCV (OHLC + adjusted closes), anything else from the Yahoo bar
+// cache. So a rank row is exactly the study on that name, and a pair row is the
+// study on that ratio. Main thread (fetchTickerOHLCV reaches dataService, which
+// a worker can't load); the worker gets the prices. Pair ratios are built in the
+// worker, one at a time (lib/analogRankBuild).
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { loadBars } from "@/lib/yahooBars";
-import { downsampleOhlc, downsampleSeries } from "@/lib/chartFrequency";
-import type { OhlcBar } from "@/lib/indicators";
+import { buildRankName, type RankFreq, type RawPx } from "@/lib/analogRankBuild";
 import type { RankName } from "@/lib/analogRank";
 
-type Freq = "daily" | "weekly" | "monthly";
+type Id = { id: string; label: string; inWorkbook: boolean };
 
-function build(id: string, label: string, dates: string[], o: number[], h: number[], l: number[], c: number[], adj: number[], freq: Freq, asOf: string): RankName | null {
-  const keep = asOf ? dates.filter((d) => d <= asOf).length : dates.length;
-  const daily: OhlcBar[] = [];
-  const adjPts: { time: string; value: number }[] = [];
-  for (let i = 0; i < keep; i++) {
-    if (!(c[i] > 0) || !(adj[i] > 0)) continue;
-    daily.push({ time: dates[i], open: o[i] || c[i], high: h[i] || c[i], low: l[i] || c[i], close: c[i] });
-    adjPts.push({ time: dates[i], value: adj[i] });
-  }
-  if (daily.length < 30) return null;
-  const bars = freq === "daily" ? daily : downsampleOhlc(daily, freq);
-  const on = freq === "daily" ? adjPts : downsampleSeries(adjPts, freq);
-  return { id, label, bars, prices: bars.map((b, i) => on[i]?.value ?? b.close) };
-}
-
-export async function loadRankNames(
-  ids: Array<{ id: string; label: string; inWorkbook: boolean }>, freq: Freq, asOf: string,
-  onProgress?: (done: number, total: number) => void, isCancelled?: () => boolean,
-): Promise<{ names: RankName[]; missing: string[] }> {
-  const names: RankName[] = []; const missing: string[] = [];
+/** Raw daily prices by label (workbook names first, the rest from Yahoo). */
+export async function loadRankLegs(
+  ids: Id[], onProgress?: (done: number, total: number) => void, isCancelled?: () => boolean,
+): Promise<{ raw: Record<string, RawPx>; missing: string[] }> {
+  const raw: Record<string, RawPx> = {}; const missing: string[] = [];
   const wb = ids.filter((x) => x.inWorkbook), yh = ids.filter((x) => !x.inWorkbook);
   let done = 0; const total = ids.length;
   let next = 0;
@@ -39,30 +25,40 @@ export async function loadRankNames(
       const x = wb[next++];
       try {
         const r = await fetchTickerOHLCV(x.id);
-        const n = r.dates.length ? build(x.id, x.label, r.dates, r.opens, r.highs, r.lows, r.closes, r.adjCloses, freq, asOf) : null;
-        if (n) names.push(n); else missing.push(x.label);
+        if (r.dates.length) raw[x.label] = { dates: r.dates, opens: r.opens, highs: r.highs, lows: r.lows, closes: r.closes, adjCloses: r.adjCloses };
+        else missing.push(x.label);
       } catch { missing.push(x.label); }
       onProgress?.(++done, total);
     }
   }));
   if (yh.length && !isCancelled?.()) {
-    const got = new Set<string>();
-    const report = await loadBars(yh.map((x) => x.id), {
+    await loadBars(yh.map((x) => x.id), {
       fields: ["opens", "highs", "lows", "closes", "adjCloses"], isCancelled,
       onChunk: (rows) => {
         for (const [sym, r] of Object.entries(rows)) {
           const x = yh.find((y) => y.id.toUpperCase() === sym.toUpperCase()); if (!x) continue;
-          const n = build(x.id, x.label, r.dates, r.opens ?? [], r.highs ?? [], r.lows ?? [], r.closes ?? [], r.adjCloses ?? r.closes ?? [], freq, asOf);
-          if (n) { names.push(n); got.add(x.id.toUpperCase()); }
+          if (r.dates.length) raw[x.label] = { dates: r.dates, opens: r.opens ?? [], highs: r.highs ?? [], lows: r.lows ?? [], closes: r.closes ?? [], adjCloses: r.adjCloses ?? r.closes ?? [] };
           onProgress?.(++done, total);
         }
       },
     });
-    for (const x of yh) if (!got.has(x.id.toUpperCase())) missing.push(x.label);
-    void report;
+    for (const x of yh) if (!raw[x.label]) missing.push(x.label);
   }
+  return { raw, missing };
+}
+
+export async function loadRankNames(
+  ids: Id[], freq: RankFreq, asOf: string,
+  onProgress?: (done: number, total: number) => void, isCancelled?: () => boolean,
+): Promise<{ names: RankName[]; missing: string[] }> {
+  const { raw, missing } = await loadRankLegs(ids, onProgress, isCancelled);
+  const names: RankName[] = [];
   // Keep the scope's order.
-  const order = new Map(ids.map((x, i) => [x.label, i]));
-  names.sort((a, b) => (order.get(a.label) ?? 0) - (order.get(b.label) ?? 0));
+  for (const x of ids) {
+    const r = raw[x.label];
+    if (!r) continue;
+    const n = buildRankName(x.id, x.label, r, freq, asOf);
+    if (n) names.push(n); else missing.push(x.label);
+  }
   return { names, missing };
 }

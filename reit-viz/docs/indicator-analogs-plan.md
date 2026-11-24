@@ -458,5 +458,14 @@ The user asked to read a setup as "weekly RSI is in decile X and daily RSI is in
   "(month-end close)"; picked as "Weekly, incl. Friday's close" in the Timeframe picker; absent = from the next bar.
   Tests: own-week value on every week's last bar, mid-week = last completed, newest-bar Friday vs Wednesday,
   month-end, no look-ahead for every measure at W and M, band and alert keep it.
-- **Not built:** a "live week" option (the in-progress week as a bar, like MTF Deciles' live mode) and peers /
-  Rank the group for pairs.
+- **Peers and Rank the group on a pair** (same day): a "pair set" picker in each section (`lib/analogPairSet`):
+  each name ÷ B, A ÷ each name (which hedge for A), or every unordered pair in the group (first-listed on top;
+  the anchor keeps the page's orientation; a ranking's bottom = the other way up's top). Peers leave the anchor
+  pair out; Rank keeps it, and its row equals the study above (same loader). Legs load once on the main thread
+  (`analogRankLoad.loadRankLegs`, the study's sources); the worker builds each ratio, uses it and drops it
+  (`lib/analogRankBuild.buildPairName`, worker `pairs` + `raw` payload on pool / rank / rankValidate), so memory
+  stays flat (990 synthetic pairs: rank 24 s, peers 8 s, ~175 MB heap). Caps: 2,000 pairs per run, 150 for
+  Validate (it holds every series). Pair rows: study button opens that pair; chart button opens the ratio pane
+  (`OpenInChartsButton pairB` → `pairToCharts`); no Weekly Ranks / Wall. Choices persist as `peerPairs` /
+  `rankPairs` in the page config.
+- **Not built:** a "live week" option (the in-progress week as a bar, like MTF Deciles' live mode).

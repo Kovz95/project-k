@@ -45,6 +45,7 @@ import {
   THIN_N, decileOf, readToday, runAnalogs, type AnalogCondition, type AnalogRequest, type AnalogResult, type AnalogSet, type HorizonRow, type Reading,
 } from "@/lib/analogEngine";
 import { ratioOhlcv } from "@/lib/analogPair";
+import type { PairSetMode } from "@/lib/analogPairSet";
 import "@/lib/hints/analogs";
 
 type Freq = "daily" | "weekly" | "monthly";
@@ -73,6 +74,9 @@ interface Config {
   peerScope?: unknown;
   /** Analogs › Rank the group scope. */
   rankScope?: unknown;
+  /** On a pair: which pairs Across peers and Rank the group run on (lib/analogPairSet). */
+  peerPairs?: PairSetMode;
+  rankPairs?: PairSetMode;
   regime?: RegimeConfig;
   /** Forward stats measured on this metric's change (P10). Absent / "close" = price. */
   outcome?: string;
@@ -593,18 +597,19 @@ export default function Analogs() {
 
       <AnalogRegimeControls value={regime} macro={macro} onChange={(r) => patch({ regime: r })} />
 
-      {pairB ? <div className="text-[11px] text-muted-foreground" data-testid="analogs-pair-note">Running on the {cfg.ticker} / {pairB} ratio. A ratio has one value a day, so range-based indicators such as ATR read on closes only. Weekly and monthly timeframes read the ratio's own weekly or monthly bars. Workbook metrics and peers don't apply.</div> : <AnalogPeers
+      {pairB && <div className="text-[11px] text-muted-foreground" data-testid="analogs-pair-note">Running on the {cfg.ticker} / {pairB} ratio. A ratio has one value a day, so range-based indicators such as ATR read on closes only. Weekly and monthly timeframes read the ratio's own weekly or monthly bars. Workbook metrics don't apply. Across peers and Rank the group run on other pairs.</div>}
+      <AnalogPeers
         ticker={cfg.ticker} tickers={tickers} conditions={cfg.conditions} readings={readings} freq={cfg.freq} asOf={cfg.asOf}
         extra={extra} horizons={horizons} hPick={hPick} savedScope={cfg.peerScope} onScopeChange={(s) => patch({ peerScope: s })}
         regime={regime} regimeName={regimeName} barTimes={barTimes} outcome={outcome}
-      />}
-      {!pairB && (
-        <AnalogRank
-          ticker={cfg.ticker} tickers={tickers} conditions={cfg.conditions} freq={cfg.freq} asOf={cfg.asOf}
-          horizons={horizons} hPick={hPick} savedScope={cfg.rankScope} onScopeChange={(s) => patch({ rankScope: s })}
-          onStudy={(t) => { patch({ ticker: t }); window.scrollTo?.({ top: 0 }); document.querySelector('[data-testid="analogs-page"]')?.scrollTo({ top: 0, behavior: "smooth" }); }}
-        />
-      )}
+        pairB={pairB || undefined} pairMode={cfg.peerPairs} onPairMode={(m) => patch({ peerPairs: m })}
+      />
+      <AnalogRank
+        ticker={cfg.ticker} tickers={tickers} conditions={cfg.conditions} freq={cfg.freq} asOf={cfg.asOf}
+        horizons={horizons} hPick={hPick} savedScope={cfg.rankScope} onScopeChange={(s) => patch({ rankScope: s })}
+        pairB={pairB || undefined} pairMode={cfg.rankPairs} onPairMode={(m) => patch({ rankPairs: m })}
+        onStudy={(t, b) => { patch({ ticker: t, pairB: b ?? "" }); window.scrollTo?.({ top: 0 }); document.querySelector('[data-testid="analogs-page"]')?.scrollTo({ top: 0, behavior: "smooth" }); }}
+      />
 
       {running && <div className="flex items-center gap-2 text-xs text-muted-foreground" data-testid="analogs-running"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Finding past matches and testing them…</div>}
       {!running && !current && <div className="text-xs text-muted-foreground" data-testid="analogs-idle">{result ? "Settings changed. Press Run for new results." : "Press Run to find past matches."}</div>}
