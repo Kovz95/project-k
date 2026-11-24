@@ -45,6 +45,11 @@ export const ANALOGS_HINTS: HintCatalog = {
   },
   "analogs-pair": {
     does: "Enter a second stock to run everything on the ratio, so returns are the first stock against the second.",
+    note: "Alerts work on the ratio too.",
+  },
+  "analogs-rsi-deciles": {
+    does: "Set the conditions to weekly RSI 14 and daily RSI 14, each matched on the decile of its own history it's in today.",
+    read: "Answers \"weekly RSI is in decile 2 and daily RSI is in decile 8: what happened next?\" for this stock or pair. Daily bars only.",
   },
   "analogs-freq": { does: "Bar size for the indicators and returns. Weekly and monthly use completed bars." },
   "analogs-asof": {
@@ -79,7 +84,12 @@ export const ANALOGS_HINTS: HintCatalog = {
   },
   "analogs-cond-mode": {
     does: "How close a past date must be to count.",
-    note: "Exact rarely matches, because indicators are seldom identical twice. Percentile compares each date with its own earlier history.",
+    note: "Exact rarely matches, because indicators are seldom identical twice. Percentile compares each date with its own earlier history. Same decile matches dates in the same tenth of that history as today (10th–20th percentile = decile 2).",
+  },
+  "analogs-cond-tf": {
+    does: "Read this indicator on weekly or monthly bars instead of the page's bars, e.g. weekly RSI next to daily RSI.",
+    read: "Each day carries the last COMPLETED week's (or month's) value, so a past match never uses a week that hadn't finished yet. Today's reading is last week's close.",
+    note: "Weekly and monthly bars are built like the Charts W and M bars. On a pair they're the ratio's own weekly bars.",
   },
   "analogs-cond-width": { does: "How far from today's reading still counts as a match." },
   "analogs-cond-lo": { does: "Lowest reading that counts. Blank means no lower limit." },

@@ -38,6 +38,8 @@ g.fetch = async (u: any, init?: any) => {
   if (p.startsWith("/api/excluded-tickers/")) return json({ tickers: [] });
   if (p === "/api/data-mode") return json({ active: "factset" });
   if (p === "/api/ticker/TEST") return json({ dates, metrics: { close, open, high, low } });
+  // A second leg on every other date, for pair alerts.
+  if (p === "/api/ticker/PEER") { const k = dates.map((_, i) => i).filter((i) => i % 2 === 0); return json({ dates: k.map((i) => dates[i]), metrics: { close: k.map((i) => 20 + Math.sin(i / 9) * 3), open: k.map((i) => 20 + Math.sin(i / 9) * 3), high: k.map((i) => 24), low: k.map((i) => 16) } }); }
   if (p === "/api/performance/seasonal-patterns") return json([]);
   if (p === "/api/performance/group") return json({ rows: [], missing: [], pending: [] });
   if (p === "/api/performance/regimes") return json({ summary: { today: -1 }, names: [], rows: [] });
@@ -63,6 +65,24 @@ async function main() {
   check("analogs: weekly alert reads weekly RSI", Math.abs(readingOf(hw) - wantW) < 0.06 && /\(weekly\)/.test(hw?.label ?? ""), { got: readingOf(hw), want: wantW, label: hw?.label });
   check("analogs: monthly alert reads monthly RSI", Math.abs(readingOf(hm) - wantM) < 0.06 && /\(monthly\)/.test(hm?.label ?? ""), { got: readingOf(hm), want: wantM });
   check("analogs: the three readings differ", new Set([readingOf(hd), readingOf(hw), readingOf(hm)].map((v) => v.toFixed(1))).size === 3);
+
+  // ── Analogs: a condition's own timeframe (weekly RSI on daily bars) and pair setups ──
+  const { measureSeries } = await import("../client/src/lib/analogMeasures");
+  const { fetchTickerOHLCV } = await import("../client/src/lib/fetchTickerOHLCV");
+  const { ratioOhlcv } = await import("../client/src/lib/analogPair");
+  const rsiM = MEASURE_BY_ID.get("rsi")!;
+  const wBand = { ...band, params: { period: 14, tf: "W" } };
+  const ht = (await ADAPTERS.analogs({ tickers: ["TEST"], bands: [wBand], setup: "t" }))[0];
+  const wantT = measureSeries(rsiM, daily, { period: 14, tf: "W" }).at(-1)!.value;
+  check("analogs: weekly-timeframe band reads last completed week", Math.abs(readingOf(ht) - wantT) < 0.06 && /^Weekly RSI 14 /.test(ht?.detail ?? "") && Math.abs(wantT - wantW) > 0.05, { got: readingOf(ht), want: wantT, liveWeek: wantW, detail: ht?.detail });
+  const hp = (await ADAPTERS.analogs({ tickers: ["TEST"], bands: [band], setup: "t", pairB: "PEER" }))[0];
+  const r = ratioOhlcv(await fetchTickerOHLCV("TEST"), await fetchTickerOHLCV("PEER"));
+  const ratioBars = r.dates.map((time, i) => ({ time, open: r.opens[i], high: r.highs[i], low: r.lows[i], close: r.closes[i] }));
+  const wantP = rsiLast(ratioBars);
+  check("analogs: pair alert reads the ratio's RSI", hp?.subject === "TEST/PEER" && Math.abs(readingOf(hp) - wantP) < 0.06 && ratioBars.length === 300, { subject: hp?.subject, got: readingOf(hp), want: wantP, bars: ratioBars.length });
+  const hpw = (await ADAPTERS.analogs({ tickers: ["TEST"], bands: [wBand], setup: "t", pairB: "PEER" }))[0];
+  check("analogs: pair + weekly timeframe", Math.abs(readingOf(hpw) - measureSeries(rsiM, ratioBars, { period: 14, tf: "W" }).at(-1)!.value) < 0.06, hpw?.detail);
+  check("analogs: missing pair leg skips, not throws", (await ADAPTERS.analogs({ tickers: ["TEST"], bands: [band], setup: "t", pairB: "NOPE" })).length === 0);
 
   // ── Seasonal Upcoming: the scan and the out-of-workbook rows both ask for the bars ──
   const seasonalSpec = { tickers: ["TEST", "OUTSIDE"], minYears: 5, minDays: 30, maxDays: 90, steps: 2, grid: "semimonth", top: 5, distinct: true, view: null, lookaheadDays: 14, dirFilter: "all" };

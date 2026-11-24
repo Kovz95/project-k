@@ -10,7 +10,7 @@
 //  - Today is never its own match, and an unfinished horizon is left out.
 //  - Percentile matching ranks each date against earlier dates only.
 import type { OhlcBar } from "@/lib/indicators";
-import { MEASURE_BY_ID, measureName, type MatchMode, type ParamValue } from "@/lib/analogMeasures";
+import { MEASURE_BY_ID, measureName, measureSeries, type MatchMode, type ParamValue } from "@/lib/analogMeasures";
 import { regimeLabels, splitByRegime, type RegimeResult, type RegimeSpec } from "@/lib/analogRegime";
 
 export interface AnalogCondition {
@@ -18,7 +18,7 @@ export interface AnalogCondition {
   measure: string;
   params: Record<string, ParamValue>;
   mode: MatchMode;
-  /** ± for near, ±% for nearPct, ± percentile points for percentile. */
+  /** ± for near, ±% for nearPct, ± percentile points for percentile. Unused by decile. */
   width: number;
   /** Used by range. */
   lo?: number | null;
@@ -183,6 +183,9 @@ export function causalPercentile(values: Float64Array, minHistory = MIN_PCT_HIST
 
 const roundTo = (v: number, digits: number) => Number(v.toFixed(digits));
 
+/** 1–10: which tenth of its history a 0–100 percentile falls in. */
+export const decileOf = (p: number) => Math.min(10, Math.max(1, Math.floor(p / 10) + 1));
+
 export interface MatchOut { mask: Uint8Array; lo: number | null; hi: number | null; pct: Float64Array | null }
 
 /** Which bars before `today` match a condition. */
@@ -218,11 +221,15 @@ export function matchCondition(values: Float64Array, c: AnalogCondition, today: 
       test = (i) => values[i] >= a && values[i] <= b;
       break;
     }
-    case "percentile": {
+    case "percentile":
+    case "decile": {
       pct = causalPercentile(values);
       const p = pct[today];
       if (!Number.isFinite(p)) return { mask, lo: null, hi: null, pct };
-      lo = Math.max(0, p - c.width); hi = Math.min(100, p + c.width);
+      // Decile: the fixed tenth of its own history today's reading sits in
+      // (10th–20th pct = decile 2), both edges included, as a peer band reads it.
+      if (c.mode === "decile") { lo = decileOf(p) * 10 - 10; hi = lo + 10; }
+      else { lo = Math.max(0, p - c.width); hi = Math.min(100, p + c.width); }
       const a = lo, b = hi, ranks = pct;
       test = (i) => ranks[i] >= a && ranks[i] <= b;
       break;
@@ -461,7 +468,7 @@ export function runAnalogs(req: AnalogRequest): AnalogResult {
     const m = MEASURE_BY_ID.get(c.measure);
     const name = m ? measureName(m, c.params) : c.measure;
     if (!m) { readings.push({ id: c.id, name, today: null, todayPct: null, rising: null, lo: null, hi: null, inPercentile: false, matchedDays: 0, error: "Unknown measure" }); masks.push(new Uint8Array(n)); series.push(new Float64Array(n).fill(NaN)); continue; }
-    const values = alignSeries(times, m.external ? req.extra?.[c.id] ?? [] : m.series(bars, c.params));
+    const values = alignSeries(times, m.external ? req.extra?.[c.id] ?? [] : measureSeries(m, bars, c.params));
     const out = matchCondition(values, c, today, m.digits);
     const prev = values[today - SLOPE_BARS];
     readings.push({
@@ -470,7 +477,7 @@ export function runAnalogs(req: AnalogRequest): AnalogResult {
       rising: Number.isFinite(values[today]) && Number.isFinite(prev) ? values[today] > prev : null,
       lo: out.lo != null && Number.isFinite(out.lo) ? out.lo : null,
       hi: out.hi != null && Number.isFinite(out.hi) ? out.hi : null,
-      inPercentile: c.mode === "percentile",
+      inPercentile: c.mode === "percentile" || c.mode === "decile",
       matchedDays: out.mask.reduce((a, b) => a + b, 0),
       error: Number.isFinite(values[today]) ? undefined : "No reading on the last bar",
     });

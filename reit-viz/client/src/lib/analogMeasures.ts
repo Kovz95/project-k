@@ -15,9 +15,22 @@ import {
   computeTTMSqueeze, computeVortex,
 } from "@/lib/quantIndicators";
 import { MA_TYPES, type MaType } from "@/lib/maEngine";
+import { downsampleOhlc, periodKey } from "@/lib/chartFrequency";
 
-export type MatchMode = "near" | "nearPct" | "exact" | "range" | "percentile" | "state";
+export type MatchMode = "near" | "nearPct" | "exact" | "range" | "percentile" | "decile" | "state";
 export type ParamValue = number | string;
+
+/** A condition's own timeframe, kept in its params as `tf` so it rides along into
+ *  peer bands, rank runs and alerts. Absent = the run's bars. */
+export type MeasureTf = "W" | "M";
+export const TF_LABEL: Record<MeasureTf, string> = { W: "Weekly", M: "Monthly" };
+const TF_FREQ: Record<MeasureTf, "weekly" | "monthly"> = { W: "weekly", M: "monthly" };
+export const tfOf = (params: Record<string, ParamValue> | undefined): MeasureTf | null =>
+  params?.tf === "W" || params?.tf === "M" ? params.tf : null;
+/** Timeframes coarser than the run's bars: the only ones a condition can pick. */
+export function tfChoices(freq: string): MeasureTf[] {
+  return freq === "daily" ? ["W", "M"] : freq === "weekly" ? ["M"] : [];
+}
 
 export interface MeasureParam {
   key: string;
@@ -168,12 +181,44 @@ export function defaultParams(m: MeasureDef): Record<string, ParamValue> {
   return Object.fromEntries(m.params.map((p) => [p.key, p.def]));
 }
 
-/** "RSI 14", "Distance from moving average 200 SMA". */
+/** "RSI 14", "Distance from moving average 200 SMA", "Weekly RSI 14". */
 export function measureName(m: MeasureDef, params: Record<string, ParamValue>): string {
   if (m.id === "metric") return String(params.metric ?? m.label);
   if (m.id === "macro") return `${params.series}${Number(params.change) > 0 ? ` change over ${params.change} bars` : ""}`;
   const bits = m.params.map((p) => params[p.key] ?? p.def).join(" / ");
-  return bits ? `${m.label} ${bits}` : m.label;
+  const tf = m.external ? null : tfOf(params);
+  const name = bits ? `${m.label} ${bits}` : m.label;
+  return tf ? `${TF_LABEL[tf]} ${name}` : name;
+}
+
+/** A measure's readings on `bars`. With a coarser timeframe in params (`tf`), the
+ *  measure runs on weekly or monthly bars, built exactly like the Charts W / M bars
+ *  (lib/chartFrequency), and each bar gets the LAST COMPLETED week's or month's
+ *  value: a week isn't finished on any of its own days, so it counts from the next
+ *  bar on (the same timing as lib/completedWeeks and the MTF Deciles tab). Bars
+ *  already that coarse are complete when they print, so they're used as they are. */
+export function measureSeries(m: MeasureDef, bars: OhlcBar[], params: Record<string, ParamValue>): DataPoint[] {
+  const tf = m.external ? null : tfOf(params);
+  if (!tf) return m.series(bars, params);
+  const freq = TF_FREQ[tf];
+  const coarse = downsampleOhlc(bars, freq);
+  if (coarse.length >= bars.length) return m.series(bars, params);
+  // Which coarse bar each bar belongs to (same keys downsampleOhlc groups by).
+  const groupOf = new Int32Array(bars.length);
+  let g = -1, cur = "";
+  for (let i = 0; i < bars.length; i++) {
+    const k = periodKey(String(bars[i].time), freq);
+    if (k !== cur || g < 0) { g++; cur = k; }
+    groupOf[i] = g;
+  }
+  const at = new Map(m.series(coarse, params).map((p) => [String(p.time), p.value]));
+  const vals = coarse.map((b) => at.get(String(b.time)));
+  const out: DataPoint[] = [];
+  for (let i = 0; i < bars.length; i++) {
+    const v = groupOf[i] > 0 ? vals[groupOf[i] - 1] : undefined;
+    if (v != null && Number.isFinite(v)) out.push({ time: bars[i].time, value: v });
+  }
+  return out;
 }
 
 const DAY = 86400000;

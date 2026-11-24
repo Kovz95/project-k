@@ -430,3 +430,26 @@ mean up to the date).
   and random walks show t 0.8.
 - **Local (ADC's subindustry, 15 names, RSI + % from MA, 3M, 33 month-ends):** analog score IC t 0.26 (no edge),
   drift t 1.68.
+
+## Indicator timeframe + Same decile + pair alerts (2026-11-24)
+
+The user asked to read a setup as "weekly RSI is in decile X and daily RSI is in decile Y" for a stock or a pair.
+- **Timeframe per condition:** `params.tf` = `"W"` / `"M"` (absent = the run's bars, so old configs, presets and
+  alerts are unchanged). `lib/analogMeasures.measureSeries` runs the measure on Charts-identical W/M bars
+  (`downsampleOhlc`) and gives each bar the **last completed** week's / month's value: a week counts from the next
+  bar after it ends, the same timing as `lib/completedWeeks` and HARSI › MTF Deciles. On a Friday close the weekly
+  reading is still the week before. Only coarser-than-the-bars choices are offered (`tfChoices`); switching the
+  bars drops a timeframe that's no longer coarser. `measureName` prefixes it ("Weekly RSI 14"). Because `tf` lives
+  in params, peer bands, Rank the group, Rank Matrix and alerts all carry it without extra plumbing; every
+  `m.series` call site in the analog libs now goes through `measureSeries`.
+- **Same decile** match mode (`MatchMode "decile"`): the fixed tenth of its own causal-percentile history today's
+  reading sits in (10th–20th pct = decile 2), both edges included, like a peer band. `decileOf` in analogEngine.
+- **"Weekly × daily RSI deciles"** button: sets weekly RSI 14 + daily RSI 14, both Same decile (daily bars only).
+- **Pairs:** the ratio is built by `lib/analogPair.ratioOhlcv`, shared by the page and the nightly alert, so the
+  weekly timeframe reads the ratio's own weekly bars. **Alerts now work on a pair** (`spec.pairB`; absent = single
+  stock); workbook-metric conditions are refused on a pair. Hit subject = `A/B`.
+- **Tests:** `scripts/test-analogs.ts` (weekly = last completed week's RSI; constant through the week; equals the
+  weekly-bars run; no look-ahead for every measure at W and M cut mid-week/month; decile band; band keeps tf;
+  ratio), `scripts/test-alert-freq.ts` (weekly-timeframe band, pair alert, pair + weekly, missing leg).
+- **Not built:** a "live week" option (the in-progress week as a bar, like MTF Deciles' live mode) and peers /
+  Rank the group for pairs.

@@ -1,10 +1,12 @@
 // Analogs engine (docs/indicator-analogs-plan.md §A7). Run from reit-viz/:
 // npx tsx --tsconfig tsconfig.json scripts/test-analogs.ts
 import {
-  adjustForManyTests, alignSeries, causalPercentile, matchCondition, runAnalogs, spaced, toEpisodes, type AnalogCondition,
+  adjustForManyTests, alignSeries, causalPercentile, decileOf, matchCondition, runAnalogs, spaced, toEpisodes, type AnalogCondition,
 } from "../client/src/lib/analogEngine";
-import { MEASURES, carryOnto, changeOver, defaultParams, publicationLagDays } from "../client/src/lib/analogMeasures";
-import { analyzeName, makeShifts, poolRegime, setupToday, summarizePool, type PoolBand } from "../client/src/lib/analogPool";
+import { MEASURES, MEASURE_BY_ID, carryOnto, changeOver, defaultParams, measureName, measureSeries, publicationLagDays } from "../client/src/lib/analogMeasures";
+import { analyzeName, bandsFrom, makeShifts, poolRegime, setupToday, summarizePool, type PoolBand } from "../client/src/lib/analogPool";
+import { ratioOhlcv } from "../client/src/lib/analogPair";
+import { downsampleOhlc, periodKey } from "../client/src/lib/chartFrequency";
 import { regimeLabels } from "../client/src/lib/analogRegime";
 import type { OhlcBar } from "../client/src/lib/indicators";
 
@@ -307,6 +309,85 @@ const group = (n: number, step: (i: number) => number) => Array.from({ length: 8
   }
   const x = peerRun(group(3000, (i) => steps[i]), r, rsiBand(0, 35), 500).rows[0];
   check("a one-regime group setup shows", (x.gap ?? 0) > 3 && (x.luck ?? 1) < 0.05, `gap ${x.gap?.toFixed(2)}, luck ${x.luck}, months ${x.a.months} and ${x.b.months}`);
+}
+
+// ── Indicator timeframe (weekly / monthly on daily bars) and Same decile ──
+{
+  const wkBars = makeBars(1500, () => 0.0002 + gauss() * 0.012);
+  const wkTimes = wkBars.map((b) => b.time);
+  const rsi = MEASURE_BY_ID.get("rsi")!;
+  const W = { period: 14, tf: "W" };
+  const wk = alignSeries(wkTimes, measureSeries(rsi, wkBars, W));
+  // Each day carries the last COMPLETED week: the weekly RSI of the bars up to the
+  // end of the previous week, exactly as the Charts weekly bars compute it.
+  const keyOf = (t: string) => periodKey(t, "weekly");
+  let parity = 0, tried = 0;
+  for (const i of [300, 301, 555, 900, 1203, 1499]) {
+    let j = i; while (j > 0 && keyOf(wkTimes[j - 1]) === keyOf(wkTimes[i])) j--; // first day of i's week
+    const prior = downsampleOhlc(wkBars.slice(0, j), "weekly");
+    const want = rsi.series(prior, { period: 14 }).at(-1)!.value;
+    tried++;
+    if (Math.abs(wk[i] - want) < 1e-9) parity++;
+  }
+  check("weekly RSI = last completed week's RSI", parity === tried, `${parity} of ${tried}`);
+  let flat = true;
+  for (let i = 400; i < 1400; i++) if (keyOf(wkTimes[i]) === keyOf(wkTimes[i - 1]) && wk[i] !== wk[i - 1]) flat = false;
+  check("weekly reading holds through the week", flat);
+  // The weekly reading on the first day of each week = the weekly-bar run's reading
+  // on the previous week, so a weekly-bars page and daily + weekly timeframe agree.
+  const wBars = downsampleOhlc(wkBars, "weekly");
+  const onWeekly = new Map(rsi.series(wBars, { period: 14 }).map((p) => [String(p.time), p.value]));
+  let agree = 0, firsts = 0;
+  for (let i = 400; i < wkBars.length; i++) {
+    if (keyOf(wkTimes[i]) === keyOf(wkTimes[i - 1])) continue;
+    firsts++;
+    if (onWeekly.get(wkTimes[i - 1]) === wk[i]) agree++;
+  }
+  check("matches the weekly-bars run", agree === firsts && firsts > 100, `${agree} of ${firsts}`);
+  check("already-weekly bars are used as they are", JSON.stringify(measureSeries(rsi, wBars, W)) === JSON.stringify(rsi.series(wBars, { period: 14 })));
+  check("name says the timeframe", measureName(rsi, W) === "Weekly RSI 14" && measureName(rsi, { period: 14 }) === "RSI 14");
+
+  // No look-ahead on a coarser timeframe, cutting mid-week and mid-month.
+  const leaks: string[] = [];
+  for (const tf of ["W", "M"]) for (const m of MEASURES.filter((x) => !x.external)) {
+    const p = { ...defaultParams(m), tf };
+    const a = alignSeries(wkTimes, measureSeries(m, wkBars, p));
+    for (const cut of [1203, 1207]) {
+      const short = wkBars.slice(0, cut);
+      const b = alignSeries(short.map((x) => x.time), measureSeries(m, short, p));
+      for (let i = cut - 60; i < cut; i++) {
+        if (Number.isFinite(a[i]) !== Number.isFinite(b[i]) || (Number.isFinite(a[i]) && Math.abs(a[i] - b[i]) > 1e-6 * (1 + Math.abs(a[i])))) { leaks.push(`${m.id}@${tf}`); break; }
+      }
+    }
+  }
+  check("no timeframe reading looks ahead", leaks.length === 0, [...new Set(leaks)].join(" "));
+
+  // Same decile: the fixed tenth today sits in, both edges in.
+  check("decile of a percentile", decileOf(0.4) === 1 && decileOf(10) === 2 && decileOf(19.99) === 2 && decileOf(95) === 10 && decileOf(100) === 10);
+  const ramp = Float64Array.from({ length: 400 }, (_, i) => Math.sin(i / 11) * 30 + 50);
+  const dm = matchCondition(ramp, { id: "d", measure: "x", params: {}, mode: "decile", width: 10, direction: "any" }, 399);
+  const pr = causalPercentile(ramp);
+  const d = decileOf(pr[399]);
+  check("decile band is today's tenth", dm.lo === d * 10 - 10 && dm.hi === d * 10, `${dm.lo}–${dm.hi}, today ${pr[399].toFixed(1)}`);
+  let inside = true;
+  for (let i = 0; i < 399; i++) if (dm.mask[i] && !(pr[i] >= dm.lo! && pr[i] <= dm.hi!)) inside = false;
+  check("decile matches stay inside it", inside && dm.mask.reduce((a, b) => a + b, 0) > 10);
+
+  // Weekly × daily deciles end to end, and a saved band reads the same weekly value.
+  const both = runAnalogs({
+    bars: wkBars, prices: wkBars.map((b) => b.close), horizons: [21], trials: 0,
+    conditions: [cond({ measure: "rsi", params: W, mode: "decile", width: 10 }), { ...cond({ measure: "rsi", mode: "decile", width: 10 }), id: "rsi-d" }],
+  });
+  check("weekly × daily run", both.readings[0].name === "Weekly RSI 14" && both.readings[0].today === wk[wk.length - 1] && both.readings[1].name === "RSI 14", both.readings.map((r) => `${r.name} ${r.today?.toFixed(1)}`).join(", "));
+  const bands = bandsFrom([cond({ measure: "rsi", params: W, mode: "decile", width: 10 })], [both.readings[0]]);
+  check("a decile band keeps its timeframe", bands[0].kind === "percentile" && bands[0].params.tf === "W" && bands[0].lo === both.readings[0].lo);
+  check("a saved weekly band fires on today's week", setupToday(wkBars, bands).inNow && setupToday(wkBars, bands).readings[0] === wk[wk.length - 1]);
+
+  // Pairs: the ratio, on common dates only.
+  const A = { dates: ["d1", "d2", "d3"], opens: [1, 1, 1], highs: [1, 1, 1], lows: [1, 1, 1], closes: [10, 12, 9], adjCloses: [5, 6, 4.5] };
+  const B = { dates: ["d1", "d3"], opens: [1, 1], highs: [1, 1], lows: [1, 1], closes: [2, 3], adjCloses: [1, 1.5] };
+  const r = ratioOhlcv(A, B);
+  check("pair ratio on shared dates", r.dates.join() === "d1,d3" && r.closes.join() === "5,3" && r.adjCloses.join() === "5,3" && r.highs === r.closes);
 }
 
 console.log(fails ? `\n${fails} FAILED` : "\nall passed");

@@ -8,7 +8,7 @@
 //    the random version keeps the same clustering across names and through time.
 import type { OhlcBar } from "@/lib/indicators";
 import { outcomeChangeFn, type OutcomeChange } from "@/lib/analogEngine";
-import { MEASURE_BY_ID, carryOnto, type ParamValue } from "@/lib/analogMeasures";
+import { MEASURE_BY_ID, carryOnto, measureSeries, type ParamValue } from "@/lib/analogMeasures";
 import {
   addNameToRegime, calendarPositions, regimeCalendar, regimeLabels, regimePoolAcc, summarizeRegimePool,
   type PoolRegimeResult, type RegimePoolAcc, type RegimeSpec,
@@ -111,7 +111,7 @@ function bandHits(values: Float64Array, b: PoolBand): Uint8Array {
 export function setupToday(bars: OhlcBar[], bands: PoolBand[]): { inNow: boolean; date: string; readings: (number | null)[] } {
   const times = bars.map((b) => String(b.time));
   const last = times.length - 1;
-  const values = bands.map((b) => alignSeries(times, b.extra ?? MEASURE_BY_ID.get(b.measure)!.series(bars, b.params)));
+  const values = bands.map((b) => alignSeries(times, b.extra ?? measureSeries(MEASURE_BY_ID.get(b.measure)!, bars, b.params)));
   const inNow = bands.length > 0 && bands.every((b, i) => bandHits(values[i], b)[last] === 1);
   return { inNow, date: times[last] ?? "", readings: values.map((v) => (Number.isFinite(v[last]) ? v[last] : null)) };
 }
@@ -130,7 +130,7 @@ export function analyzeName(name: PoolName, bands: PoolBand[], horizons: number[
   if (n < MIN_BARS) return null;
   const today = n - 1;
   const times = bars.map((b) => String(b.time));
-  const series = bands.map((b) => alignSeries(times, b.extra ? carryOnto(times, b.extra, 0, 10) : MEASURE_BY_ID.get(b.measure)!.series(bars, b.params)));
+  const series = bands.map((b) => alignSeries(times, b.extra ? carryOnto(times, b.extra, 0, 10) : measureSeries(MEASURE_BY_ID.get(b.measure)!, bars, b.params)));
   const hits = bands.map((b, i) => bandHits(series[i], b));
   const mask = new Uint8Array(n);
   for (let i = 0; i < today; i++) mask[i] = hits.every((h) => h[i]) ? 1 : 0;

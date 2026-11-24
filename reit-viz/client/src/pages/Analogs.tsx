@@ -39,11 +39,12 @@ import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { buildHistogram } from "@/lib/eventStudy";
 import type { OhlcBar } from "@/lib/indicators";
 import {
-  MEASURES, MEASURE_BY_ID, MEASURE_GROUPS, defaultParams, formatReading, type MatchMode, type MeasureDef,
+  MEASURES, MEASURE_BY_ID, MEASURE_GROUPS, TF_LABEL, defaultParams, formatReading, tfChoices, tfOf, type MatchMode, type MeasureDef, type MeasureTf,
 } from "@/lib/analogMeasures";
 import {
-  THIN_N, readToday, runAnalogs, type AnalogCondition, type AnalogRequest, type AnalogResult, type AnalogSet, type HorizonRow, type Reading,
+  THIN_N, decileOf, readToday, runAnalogs, type AnalogCondition, type AnalogRequest, type AnalogResult, type AnalogSet, type HorizonRow, type Reading,
 } from "@/lib/analogEngine";
+import { ratioOhlcv } from "@/lib/analogPair";
 import "@/lib/hints/analogs";
 
 type Freq = "daily" | "weekly" | "monthly";
@@ -56,6 +57,7 @@ const MODES: { id: MatchMode; label: string }[] = [
   { id: "near", label: "Near today ±" },
   { id: "nearPct", label: "Near today ±%" },
   { id: "percentile", label: "Same percentile ±" },
+  { id: "decile", label: "Same decile" },
   { id: "range", label: "Your range" },
   { id: "exact", label: "Exact" },
 ];
@@ -81,6 +83,21 @@ let nextId = 1;
 const newCondition = (m: MeasureDef): AnalogCondition => ({
   id: `${m.id}-${Date.now().toString(36)}-${nextId++}`, measure: m.id, params: defaultParams(m), mode: m.mode, width: m.width, lo: null, hi: null, direction: "any",
 });
+/** Weekly RSI and daily RSI, each matched on the tenth of its own history it sits in today. */
+const rsiDeciles = (): AnalogCondition[] => {
+  const m = MEASURE_BY_ID.get("rsi")!;
+  return [
+    { ...newCondition(m), params: { ...defaultParams(m), tf: "W" }, mode: "decile", width: 10 },
+    { ...newCondition(m), mode: "decile", width: 10 },
+  ];
+};
+/** Drop a timeframe the bars can't take (not coarser than them). */
+const fitTf = (c: AnalogCondition, freq: string): AnalogCondition => {
+  const tf = tfOf(c.params);
+  if (!tf || tfChoices(freq).includes(tf)) return c;
+  const { tf: _drop, ...params } = c.params;
+  return { ...c, params };
+};
 const DEFAULT_CONFIG = (): Config => ({
   ticker: "ADC", freq: "daily", asOf: "", bench: "",
   conditions: [newCondition(MEASURE_BY_ID.get("rsi")!), newCondition(MEASURE_BY_ID.get("madist")!)],
@@ -182,15 +199,37 @@ function Histogram({ values, u = "%" }: { values: number[]; u?: ChangeUnitLabel 
   );
 }
 
-function ConditionRow({ c, reading, ticker, macro, onChange, onRemove }: { c: AnalogCondition; reading?: Reading; ticker: string; macro: MacroSeriesMeta[]; onChange: (next: AnalogCondition) => void; onRemove: () => void }) {
+function ConditionRow({ c, reading, ticker, macro, freq, onChange, onRemove }: { c: AnalogCondition; reading?: Reading; ticker: string; macro: MacroSeriesMeta[]; freq: Freq; onChange: (next: AnalogCondition) => void; onRemove: () => void }) {
   const m = MEASURE_BY_ID.get(c.measure);
   if (!m) return null;
   const inputCls = "h-6 text-[11px] font-mono px-1";
   const isState = m.kind === "state";
   const shown = (v: number | null | undefined) => (reading?.inPercentile ? (v == null ? "—" : `${v.toFixed(0)}th pct`) : formatReading(m, v));
+  const tf = tfOf(c.params);
+  const tfs = m.external ? [] : tfChoices(freq);
+  const barName = freq === "daily" ? "Daily" : freq === "weekly" ? "Weekly" : "Monthly";
   return (
-    <div className="flex items-center gap-2 flex-wrap py-1 border-b border-border/20 text-[11px]" data-testid={`analogs-cond-${c.measure}`}>
-      <span className="font-medium min-w-[170px]">{m.label}</span>
+    <div className="flex items-center gap-2 flex-wrap py-1 border-b border-border/20 text-[11px]" data-testid={`analogs-cond-${c.measure}`} data-tf={tf ?? ""}>
+      <span className="font-medium min-w-[170px]">{tf ? `${TF_LABEL[tf]} ${m.label}` : m.label}</span>
+      {tfs.length > 0 && (
+        <label className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
+          Timeframe
+          <Hinted id="analogs-cond-tf">
+            <select
+              value={tf ?? ""}
+              onChange={(e) => {
+                const { tf: _drop, ...rest } = c.params;
+                onChange({ ...c, params: e.target.value ? { ...rest, tf: e.target.value as MeasureTf } : rest });
+              }}
+              className={`h-6 bg-background border border-border rounded text-[11px] ${tf ? "text-violet-300" : ""}`}
+              data-testid={`analogs-cond-tf-${c.measure}`}
+            >
+              <option value="">{barName} (the bars)</option>
+              {tfs.map((x) => <option key={x} value={x}>{TF_LABEL[x]}, last completed</option>)}
+            </select>
+          </Hinted>
+        </label>
+      )}
       {m.params.map((p) => (
         <label key={p.key} className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
           {p.label}
@@ -221,7 +260,7 @@ function ConditionRow({ c, reading, ticker, macro, onChange, onRemove }: { c: An
       ))}
       <span className="text-[10px] text-muted-foreground">today</span>
       <span className="font-mono font-semibold text-foreground" data-testid={`analogs-today-${c.measure}`}>{reading ? formatReading(m, reading.today) : "…"}</span>
-      {reading?.todayPct != null && !isState && <span className="text-[10px] text-muted-foreground">({reading.todayPct.toFixed(0)}th pct of its history)</span>}
+      {reading?.todayPct != null && !isState && <span className="text-[10px] text-muted-foreground">({reading.todayPct.toFixed(0)}th pct of its history{c.mode === "decile" ? <>, <b className="text-foreground" data-testid={`analogs-decile-${c.measure}`}>decile {decileOf(reading.todayPct)}</b></> : null})</span>}
       {isState ? (
         <span className="text-[10px] text-muted-foreground">matches dates with the same state</span>
       ) : (
@@ -236,7 +275,7 @@ function ConditionRow({ c, reading, ticker, macro, onChange, onRemove }: { c: An
               <Hinted id="analogs-cond-lo"><Input type="number" placeholder="From" value={c.lo ?? ""} onChange={(e) => onChange({ ...c, lo: e.target.value === "" ? null : Number(e.target.value) })} className={`${inputCls} w-16`} data-testid={`analogs-cond-lo-${c.measure}`} /></Hinted>
               <Hinted id="analogs-cond-hi"><Input type="number" placeholder="To" value={c.hi ?? ""} onChange={(e) => onChange({ ...c, hi: e.target.value === "" ? null : Number(e.target.value) })} className={`${inputCls} w-16`} data-testid={`analogs-cond-hi-${c.measure}`} /></Hinted>
             </>
-          ) : c.mode !== "exact" && (
+          ) : c.mode !== "exact" && c.mode !== "decile" && (
             <Hinted id="analogs-cond-width"><Input type="number" min={0} step="any" value={c.width} onChange={(e) => { const v = Number(e.target.value); if (v >= 0) onChange({ ...c, width: v }); }} className={`${inputCls} w-16`} data-testid={`analogs-cond-width-${c.measure}`} /></Hinted>
           )}
           <Hinted id="analogs-cond-direction">
@@ -317,13 +356,9 @@ export default function Analogs() {
       if (pairB) {
         const b = await fetchTickerOHLCV(pairB);
         if (!b.dates.length) return { key: dataKey, bars: [], prices: [], error: `No prices for ${pairB}.` };
-        const at = new Map(b.dates.map((d, i) => [d, i] as const));
-        const keepIdx = o.dates.map((d, i) => (at.has(d) && b.closes[at.get(d)!] > 0 && b.adjCloses[at.get(d)!] > 0 ? i : -1)).filter((i) => i >= 0);
-        dates = keepIdx.map((i) => o.dates[i]);
-        // A ratio has one value per day, so high and low are that value.
-        closes = keepIdx.map((i) => o.closes[i] / b.closes[at.get(o.dates[i])!]);
-        adj = keepIdx.map((i) => o.adjCloses[i] / b.adjCloses[at.get(o.dates[i])!]);
-        opens = closes; highs = closes; lows = closes;
+        // A ratio has one value per day, so high and low are that value (lib/analogPair, shared with alerts).
+        const r = ratioOhlcv(o, b);
+        dates = r.dates; opens = r.opens; highs = r.highs; lows = r.lows; closes = r.closes; adj = r.adjCloses;
       }
       const keep = dates.filter((d) => !cfg.asOf || d <= cfg.asOf).length;
       const daily: OhlcBar[] = dates.slice(0, keep).map((time, i) => ({ time, open: opens[i], high: highs[i], low: lows[i], close: closes[i] }));
@@ -441,17 +476,17 @@ export default function Analogs() {
             screenId="analogs"
             route="/analogs"
             presetKey="reit-viz:analogs:presets"
-            defaultName={`Analogs · ${cfg.ticker} · ${cfg.conditions.length} conditions`}
+            defaultName={`Analogs · ${cfg.ticker}${pairB ? `/${pairB}` : ""} · ${cfg.conditions.length} conditions`}
             getSpec={() => {
-              if (pairB) return { error: "Alerts work on a single stock, not a pair." };
+              if (pairB && cfg.conditions.some((c) => MEASURE_BY_ID.get(c.measure)?.external === "metric")) return { error: "Workbook-metric conditions don't apply to a pair. Remove them first." };
               if (cfg.asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
               if (!cfg.conditions.length || readings.length !== cfg.conditions.length) return { error: "Add conditions and wait for today's readings." };
               const names = readings.map((r) => r.name).join(", ");
               // freq: the bands were read on these bars, so the nightly check resamples the same way
               // (absent in alerts saved before 2026-11-20 = daily, what they always ran on).
               return {
-                spec: { tickers: [cfg.ticker], bands: bandsFrom(cfg.conditions, readings, undefined, true), setup: names, ...(cfg.freq !== "daily" ? { freq: cfg.freq } : {}) },
-                summary: `Every night: report ${cfg.ticker} when it's back inside these ranges together on ${cfg.freq} bars: ${names}. The ranges stay as they are now.`,
+                spec: { tickers: [cfg.ticker], bands: bandsFrom(cfg.conditions, readings, undefined, true), setup: names, ...(cfg.freq !== "daily" ? { freq: cfg.freq } : {}), ...(pairB ? { pairB } : {}) },
+                summary: `Every night: report ${pairB ? `the ${cfg.ticker} / ${pairB} ratio` : cfg.ticker} when it's back inside these ranges together on ${cfg.freq} bars: ${names}. The ranges stay as they are now.`,
               };
             }}
             getConfig={() => cfg}
@@ -478,7 +513,7 @@ export default function Analogs() {
         <label className="flex flex-col gap-0.5 text-[10px] text-muted-foreground">
           Bars
           <Hinted id="analogs-freq">
-            <select value={cfg.freq} onChange={(e) => patch({ freq: e.target.value as Freq })} className="h-7 bg-background border border-border rounded text-[11px]" data-testid="analogs-freq">
+            <select value={cfg.freq} onChange={(e) => { const freq = e.target.value as Freq; patch({ freq, conditions: cfg.conditions.map((c) => fitTf(c, freq)) }); }} className="h-7 bg-background border border-border rounded text-[11px]" data-testid="analogs-freq">
               <option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option>
             </select>
           </Hinted>
@@ -523,6 +558,9 @@ export default function Analogs() {
             </select>
           </Hinted>
         </label>
+        <Hinted id="analogs-rsi-deciles">
+          <Button size="sm" variant="outline" className="h-7 text-xs" disabled={cfg.freq !== "daily"} onClick={() => patch({ conditions: rsiDeciles() })} data-testid="analogs-rsi-deciles">Weekly × daily RSI deciles</Button>
+        </Hinted>
         {running ? (
           <Hinted id="analogs-cancel"><Button size="sm" variant="outline" className="h-7 text-xs gap-1" onClick={() => abortRef.current?.abort()} data-testid="analogs-cancel"><Square className="w-3 h-3" /> Cancel</Button></Hinted>
         ) : (
@@ -538,7 +576,7 @@ export default function Analogs() {
           {series?.bars.length ? `Conditions, reading as of ${series.bars[series.bars.length - 1].time}` : "Conditions"}
         </div>
         {cfg.conditions.map((c, i) => (
-          <ConditionRow key={c.id} c={c} reading={readings.find((r) => r.id === c.id)} ticker={cfg.ticker} macro={macro} onChange={(n) => setCondition(i, n)} onRemove={() => patch({ conditions: cfg.conditions.filter((_, k) => k !== i) })} />
+          <ConditionRow key={c.id} c={c} reading={readings.find((r) => r.id === c.id)} ticker={cfg.ticker} macro={macro} freq={cfg.freq} onChange={(n) => setCondition(i, n)} onRemove={() => patch({ conditions: cfg.conditions.filter((_, k) => k !== i) })} />
         ))}
         {!cfg.conditions.length && <div className="text-[11px] text-muted-foreground py-1 flex items-center gap-1"><Plus className="w-3 h-3" /> Add an indicator to begin.</div>}
         {cfg.conditions.some((c) => c.measure === "metric") && (
@@ -548,7 +586,7 @@ export default function Analogs() {
 
       <AnalogRegimeControls value={regime} macro={macro} onChange={(r) => patch({ regime: r })} />
 
-      {pairB ? <div className="text-[11px] text-muted-foreground" data-testid="analogs-pair-note">Running on the {cfg.ticker} / {pairB} ratio. A ratio has one value a day, so range-based indicators such as ATR read on closes only. Workbook metrics and peers don't apply.</div> : <AnalogPeers
+      {pairB ? <div className="text-[11px] text-muted-foreground" data-testid="analogs-pair-note">Running on the {cfg.ticker} / {pairB} ratio. A ratio has one value a day, so range-based indicators such as ATR read on closes only. Weekly and monthly timeframes read the ratio's own weekly or monthly bars. Workbook metrics and peers don't apply.</div> : <AnalogPeers
         ticker={cfg.ticker} tickers={tickers} conditions={cfg.conditions} readings={readings} freq={cfg.freq} asOf={cfg.asOf}
         extra={extra} horizons={horizons} hPick={hPick} savedScope={cfg.peerScope} onScopeChange={(s) => patch({ peerScope: s })}
         regime={regime} regimeName={regimeName} barTimes={barTimes} outcome={outcome}

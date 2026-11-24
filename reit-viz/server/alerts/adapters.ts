@@ -85,12 +85,19 @@ const analogSetup: Adapter = async (spec) => {
   const { fetchTickerOHLCV } = await import("@/lib/fetchTickerOHLCV");
   const { MEASURE_BY_ID, formatReading, measureName } = await import("@/lib/analogMeasures");
   const { downsampleOhlc } = await import("@/lib/chartFrequency");
+  const { ratioOhlcv } = await import("@/lib/analogPair");
   // The page's bar size (absent = daily, every alert saved before 2026-11-20): the bands were
   // read on these bars, so check them on the same bars, resampled exactly as the page does.
   const freq: "weekly" | "monthly" | null = spec.freq === "weekly" || spec.freq === "monthly" ? spec.freq : null;
+  // A pair setup (absent = single stock, every alert saved before 2026-11-24): the bands were
+  // read on the ticker ÷ pairB ratio, built the page's way (lib/analogPair).
+  const pairB = typeof spec.pairB === "string" && spec.pairB.trim() ? spec.pairB.trim().toUpperCase() : null;
+  const legB = pairB ? await fetchTickerOHLCV(pairB) : null;
+  if (pairB && !legB?.dates.length) { noteSkipped(pairB); return []; }
   const hits: AlertHit[] = [];
   for (const ticker of await resolveTargets(spec.tickers, spec.universe)) {
-    const o = await fetchTickerOHLCV(ticker);
+    const raw = await fetchTickerOHLCV(ticker);
+    const o = legB ? ratioOhlcv(raw, legB) : raw;
     if (!o.dates.length) { noteSkipped(ticker); continue; }
     const daily = o.dates.map((time, i) => ({ time, open: o.opens[i], high: o.highs[i], low: o.lows[i], close: o.closes[i] }));
     const bars = freq ? downsampleOhlc(daily, freq) : daily;
@@ -100,7 +107,8 @@ const analogSetup: Adapter = async (spec) => {
     const now = setupToday(bars, bands);
     if (!now.inNow) continue;
     const parts = bands.map((b, i) => { const m = MEASURE_BY_ID.get(b.measure)!; return `${measureName(m, b.params)} ${formatReading(m, now.readings[i])}`; });
-    hits.push({ key: `${ticker}|${spec.setup ?? "setup"}`, subject: ticker, label: `Back in setup · ${spec.setup ?? "Analogs"}${freq ? ` (${freq})` : ""}`, date: now.date, detail: parts.join(" · ") });
+    const subject = pairB ? `${ticker}/${pairB}` : ticker;
+    hits.push({ key: `${subject}|${spec.setup ?? "setup"}`, subject, label: `Back in setup · ${spec.setup ?? "Analogs"}${freq ? ` (${freq})` : ""}`, date: now.date, detail: parts.join(" · ") });
   }
   return hits;
 };
