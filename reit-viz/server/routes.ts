@@ -61,7 +61,7 @@ import { modeDataDir, sharedDataDir, getActiveMode, setActiveMode, isDataMode, d
 
 // Ticker data lives in the active mode's folder (data/modes/<mode>/, server/dataMode.ts); shared caches in data/.
 
-function readExtensionStateSync(): { state?: string; workbookLastDate?: string; extendedThrough?: string } {
+function readExtensionStateSync(): { state?: string; workbookLastDate?: string; extendedThrough?: string; extended?: number } {
   try { return JSON.parse(fs.readFileSync(path.join(modeDataDir(), "price-extension.json"), "utf-8")); } catch { return {}; }
 }
 
@@ -4962,6 +4962,7 @@ export async function registerRoutes(server: Server, app: Express) {
         lastDate: dates[dates.length - 1] || null,
         workbookLastDate: extended ? ext.workbookLastDate : dates[dates.length - 1] || null,
         pricesExtendedThrough: extended ? ext.extendedThrough : null,
+        pricesExtendedNames: extended ? ext.extended ?? null : null,
         lastUpdated: stat.mtime.toISOString(),
       });
     } catch (e: any) {

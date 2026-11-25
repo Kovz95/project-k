@@ -17,6 +17,8 @@ export const OPEN_DATA_MANAGER_EVENT = "reit-viz:open-data-manager";
 const STALE_DAYS = 7;
 /** A dismissal lasts this long, per last-data-date. */
 const DISMISS_MS = 3 * 24 * 60 * 60 * 1000;
+/** Below this share of names extended, the daily price update has gone wrong. */
+const MIN_EXTENDED_SHARE = 0.8;
 const DISMISS_KEY = "reit-viz:stale-data-dismissed";
 
 interface DataStatus {
@@ -27,6 +29,8 @@ interface DataStatus {
   workbookLastDate?: string | null;
   /** Last Yahoo-extended price date, or null when prices end with the workbook. */
   pricesExtendedThrough?: string | null;
+  /** How many names the Yahoo extension reached. */
+  pricesExtendedNames?: number | null;
   lastUpdated: string;
 }
 
@@ -67,8 +71,12 @@ export default function StaleDataBanner() {
   const pricesThrough = data?.pricesExtendedThrough ?? null;
   if (!lastDate) return null;
   const age = daysSince(lastDate);
-  if (!(age > STALE_DAYS)) return null;
-  if (dismissal && dismissal.lastDate === lastDate && Date.now() - dismissal.at < DISMISS_MS) return null;
+  // Most names left behind: their prices silently end with the workbook, whatever its age.
+  const extendedNames = data?.pricesExtendedNames ?? null;
+  const leftBehind = pricesThrough && extendedNames != null && data && extendedNames < data.tickers * MIN_EXTENDED_SHARE ? data.tickers - extendedNames : 0;
+  if (!(age > STALE_DAYS) && !leftBehind) return null;
+  const dismissId = leftBehind ? `${lastDate}|prices` : lastDate;
+  if (dismissal && dismissal.lastDate === dismissId && Date.now() - dismissal.at < DISMISS_MS) return null;
 
   const uploaded = data?.lastUpdated ? new Date(data.lastUpdated) : null;
   const uploadedLabel = uploaded && !Number.isNaN(uploaded.getTime())
@@ -76,7 +84,7 @@ export default function StaleDataBanner() {
     : null;
 
   const dismiss = () => {
-    const v = { lastDate, at: Date.now() };
+    const v = { lastDate: dismissId, at: Date.now() };
     try { localStorage.setItem(DISMISS_KEY, JSON.stringify(v)); } catch { /* private mode */ }
     setDismissal(v);
   };
@@ -91,7 +99,9 @@ export default function StaleDataBanner() {
       <span className="truncate">
         REIT workbook data ends <b>{lastDate}</b> — {age} days old
         {uploadedLabel ? ` (last upload ${uploadedLabel})` : ""}.{" "}
-        {pricesThrough ? (
+        {leftBehind ? (
+          <span data-testid="stale-data-left-behind">The daily price update reached only <b>{extendedNames} of {data!.tickers}</b> names (through {pricesThrough}): the other {leftBehind} stop at {lastDate}.</span>
+        ) : pricesThrough ? (
           <>Prices, P/x multiples and yields are extended from Yahoo through <b>{pricesThrough}</b>; estimates stay as of the workbook until a new REITS.xlsm is uploaded.</>
         ) : (
           <>Prices, estimates and multiples for workbook tickers stop there until a new REITS.xlsm is uploaded.</>

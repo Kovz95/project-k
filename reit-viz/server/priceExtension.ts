@@ -94,6 +94,9 @@ function autoExclude(dir: string, skipped: Record<string, string>, n: number, wb
 }
 const ANCHOR_DAYS = 20;
 const MAX_K_SPREAD = 0.015;
+/** A day this far off the window's median ratio is a stray, as long as no more than MAX_STRAY_DAYS are. */
+const STRAY_K = 0.003;
+const MAX_STRAY_DAYS = 2;
 const CONCURRENCY = 6;
 
 export interface ExtensionState {
@@ -181,22 +184,32 @@ async function stripInPlace(dir: string): Promise<boolean> {
   return true;
 }
 
-/** Workbook close ÷ Yahoo close over the last shared days; null when unsteady. */
-function anchorK(wbDates: string[], wbClose: (number | null)[], lastIdx: number, y: YahooPriceData): { k: number; at: number } | { error: string } {
+/** True on a row that only repeats the previous close (no open/high/low though the day before has
+ *  them): a workbook saved before that day's close. Not a price, so it says nothing about the scale. */
+export function isPlaceholderRow(close: (number | null)[], ohl: (number | null)[][], i: number): boolean {
+  return i > 0 && close[i] != null && close[i] === close[i - 1]
+    && ohl.length > 0 && ohl.every((a) => a[i] == null) && ohl.some((a) => a[i - 1] != null);
+}
+
+/** Workbook close ÷ Yahoo close over the last shared days; an error when unsteady.
+ *  Placeholder rows are left out, and so are up to 2 stray days (a row captured during the
+ *  trading day) when every other day agrees; anything wider is refused as before. */
+export function anchorK(wbDates: string[], wbClose: (number | null)[], lastIdx: number, y: Pick<YahooPriceData, "dates" | "closes">, ohl: (number | null)[][] = []): { k: number; at: number } | { error: string } {
   const yIdx = new Map(y.dates.map((d, i) => [d, i]));
-  const ks: number[] = [];
-  let at = -1;
+  let ks: { k: number; i: number }[] = [];
   for (let i = lastIdx; i >= 0 && ks.length < ANCHOR_DAYS; i--) {
     const c = wbClose[i];
     const yi = yIdx.get(wbDates[i]);
-    if (c == null || yi == null || !(y.closes[yi] > 0)) continue;
-    ks.push(c / y.closes[yi]);
-    if (at < 0) at = i;
+    if (c == null || yi == null || !(y.closes[yi] > 0) || isPlaceholderRow(wbClose, ohl, i)) continue;
+    ks.push({ k: c / y.closes[yi], i });
   }
   if (ks.length < 5) return { error: "too few shared days with Yahoo" };
-  const lo = Math.min(...ks), hi = Math.max(...ks);
+  const med = [...ks].sort((a, b) => a.k - b.k)[ks.length >> 1].k;
+  const agree = ks.filter((x) => Math.abs(x.k / med - 1) <= STRAY_K);
+  if (ks.length >= 10 && ks.length - agree.length <= MAX_STRAY_DAYS) ks = agree;
+  const lo = Math.min(...ks.map((x) => x.k)), hi = Math.max(...ks.map((x) => x.k));
   if (hi / lo - 1 > MAX_K_SPREAD) return { error: `workbook vs Yahoo price ratio not steady (${lo.toFixed(4)}–${hi.toFixed(4)})` };
-  return { k: ks[0], at };
+  return { k: ks[0].k, at: ks[0].i };
 }
 
 async function mapLimit<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>): Promise<R[]> {
@@ -208,10 +221,13 @@ async function mapLimit<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>): 
   return out;
 }
 
+/** Part of the fingerprint: bump it when the rules change, so the next run rebuilds. */
+const RULES = "anchor-v2";
 /** Fingerprint of the Yahoo bars an extension is built from: every bar after
  *  `wbLast` (minus the zero-volume phantom "today" row) and the anchor window. */
 function yahooSignature(yahoo: Map<string, YahooPriceData | string>, wbLast: string): string {
   const h = crypto.createHash("sha1");
+  h.update(`${RULES};`);
   for (const t of [...yahoo.keys()].sort()) {
     const y = yahoo.get(t)!;
     if (!y || typeof y === "string") { h.update(`${t}|-;`); continue; }
@@ -284,7 +300,8 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
       while (lastIdx >= 0 && close[lastIdx] == null) lastIdx--;
       if (lastIdx < 0) { skipped[t] = "no workbook closes"; continue; }
       if (lastIdx < n - 1 - MAX_METRIC_LAG) { skipped[t] = `workbook closes stop at ${wbDates[lastIdx]}`; continue; }
-      const a = anchorK(wbDates, close, lastIdx, y);
+      const ohl = OHLC.filter((m) => m !== "close" && Array.isArray(raw[m])).map((m) => rleDecode(raw[m], n));
+      const a = anchorK(wbDates, close, lastIdx, y, ohl);
       if ("error" in a) { skipped[t] = a.error; continue; }
       // Tail bars strictly after the workbook's last date, up to today; a
       // zero-volume LAST bar is Yahoo's phantom "today" row.
