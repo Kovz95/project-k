@@ -1,5 +1,8 @@
 import { useGridSplits } from "@/lib/useGridSplits";
 import MetricPicker from "@/components/MetricPicker";
+import { ChangeModeToggle } from "@/components/MetricChangeControl";
+import { isDefaultMetricName, resolveDefaultMetricFor } from "@/lib/defaultEarningsMetric";
+import { isPriceMetric, parseChangeParam, type ChangeMode } from "@shared/metricChange";
 import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useResolvedTheme } from "@/lib/theme";
@@ -271,7 +274,33 @@ const CORR_FREQS: { value: CorrFrequency; label: string }[] = [
   { value: "daily", label: "D" },
   { value: "weekly", label: "W" },
   { value: "monthly", label: "M" },
+  { value: "quarterly", label: "Q" },
 ];
+const asCorrFreq = (v: unknown): CorrFrequency | undefined => CORR_FREQS.find((f) => f.value === v)?.value;
+
+/** Sensitivity mode: how a leg's metric is measured, when chosen. Kept with the metric it was chosen
+ *  for, so a new ticker keeps it and a new metric starts on its own default. */
+interface LegChange { metric: string; mode: ChangeMode }
+type LegChanges = { a?: LegChange; b?: LegChange };
+/** The stock metric whose change can be measured either way; null for price, macro and basket legs,
+ *  and for an indicator that replaces the metric's units. */
+function changeableMetric(spec: string, t: LegTransform | null): string | null {
+  if (!spec || /^(MACRO|BASKET):/i.test(spec)) return null;
+  if (t && t.kind !== "sma" && t.kind !== "ema") return null;
+  const m = spec.slice(spec.indexOf(":") + 1);
+  return !spec.includes(":") || isPriceMetric(m) || ["open", "high", "low"].includes(m) ? null : m;
+}
+function legChangeMode(spec: string, t: LegTransform | null, c: LegChange | undefined): ChangeMode | undefined {
+  return c && changeableMetric(spec, t) === c.metric ? c.mode : undefined;
+}
+function asLegChanges(v: any): LegChanges {
+  const one = (x: any): LegChange | undefined => {
+    const mode = parseChangeParam(x?.mode);
+    return mode && typeof x?.metric === "string" ? { metric: x.metric, mode } : undefined;
+  };
+  const a = one(v?.a), b = one(v?.b);
+  return { ...(a ? { a } : {}), ...(b ? { b } : {}) };
+}
 
 // Short tags for per-leg indicator transforms (RSI14(SPG:close) etc.)
 const TRANSFORM_TAGS: Record<LegTransform["kind"], string> = {
@@ -316,6 +345,7 @@ interface PairTemplate {
   corrPanesVisible: number | "all";
   corrTimeRange: string;
   corrSample?: CorrSample;
+  corrChange?: LegChanges;
   indicators: Record<number, ActiveIndicators>;
 }
 
@@ -1963,7 +1993,8 @@ function CorrLwcPane({
       gridProminence,
       axisLabels: chrome.axisLabels,
       priceLines: chrome.priceLines,
-      frequency,
+      // Charts' coarsest bar: indicators on quarterly bars read those bars as they are.
+      frequency: frequency === "quarterly" ? "monthly" as const : frequency,
     }),
     [gridProminence, chrome, frequency]
   );
@@ -3241,8 +3272,8 @@ const NO_INDICATORS: ActiveIndicators = Object.freeze({}) as ActiveIndicators;
 const ROLLING_WINDOWS = [30, 60, 120, 252] as const;
 /** Rolling-window preset label in the active bar frequency's units. */
 function rollingWindowLabel(w: number, freq: string): string {
-  const unit = freq === "hourly" ? "h" : freq === "weekly" ? "w" : freq === "monthly" ? "mo" : "d";
-  const ann = freq === "daily" && w === 252 ? " (1Y)" : freq === "monthly" && w >= 12 ? ` (${(w / 12).toFixed(0)}Y)` : "";
+  const unit = freq === "hourly" ? "h" : freq === "weekly" ? "w" : freq === "monthly" ? "mo" : freq === "quarterly" ? "q" : "d";
+  const ann = freq === "daily" && w === 252 ? " (1Y)" : freq === "monthly" && w >= 12 ? ` (${(w / 12).toFixed(0)}Y)` : freq === "quarterly" ? ` (${(w / 4).toFixed(0)}Y)` : "";
   return `${w}${unit}${ann}`;
 }
 
@@ -3258,6 +3289,8 @@ interface CorrHandoff {
   mode?: string; freq?: CorrFrequency; window?: number; timeRange?: string;
   /** Statistics' lookback and lead/lag of the run it came from. */
   sample?: CorrSample; lag?: number;
+  /** How the run measured its metric's change. */
+  changeA?: ChangeMode;
 }
 /** How much history the Pair tab's statistics use (rolling lines always use all of it). */
 export type CorrSample = "all" | "1y" | "3y" | "5y" | "10y";
@@ -3275,16 +3308,22 @@ function takeCorrHandoff(): CorrHandoff | null {
       value = {
         specA: h.specA, specB: h.specB, until: Date.now() + 10000,
         mode: ["returns", "changes", "levels", "sensitivity"].includes(h.mode) ? h.mode : undefined,
-        freq: ["daily", "weekly", "monthly"].includes(h.freq) ? h.freq : undefined,
+        freq: h.freq === "hourly" ? undefined : asCorrFreq(h.freq),
         window: Number.isFinite(h.window) && h.window >= 5 && h.window <= 2520 ? Math.round(h.window) : undefined,
         timeRange: ["1Y", "3Y", "5Y", "YTD", "all"].includes(h.timeRange) ? h.timeRange : undefined,
         sample: asCorrSample(h.sample),
         lag: Number.isInteger(h.lag) && Math.abs(h.lag) <= 500 ? h.lag : 0,
+        changeA: parseChangeParam(h.changeA),
       };
     }
   } catch { /* storage unavailable / bad JSON */ }
   _corrHandoffMemo = { at: Date.now(), value };
   return value;
+}
+/** The hand-off's change mode as Pair state. */
+function handoffChange(h: CorrHandoff | null): LegChanges {
+  const metric = h?.changeA ? changeableMetric(h.specA, null) : null;
+  return metric ? { a: { metric, mode: h!.changeA! } } : {};
 }
 
 export default function Correlation() {
@@ -3365,9 +3404,12 @@ export default function Correlation() {
   }, [sidebarWidth]);
   // Bar frequency for the pairwise analysis (hourly / daily / weekly)
   const [corrFreq, setCorrFreq] = useState<CorrFrequency>(initialHandoff?.freq ?? "daily");
-  // Custom rolling window (bars) alongside the 30/60/120/252 presets
-  const [customWindow, setCustomWindow] = useState("90");
-  const [customWindowOn, setCustomWindowOn] = useState(false);
+  const [corrChange, setCorrChange] = useState<LegChanges>(() => handoffChange(initialHandoff));
+  // Custom rolling window (bars) alongside the 30/60/120/252 presets. A quarterly run's window is
+  // shown on its own line: the presets are 7 to 63 years of quarters.
+  const handoffCustom = initialHandoff?.freq === "quarterly" && initialHandoff.window ? String(initialHandoff.window) : null;
+  const [customWindow, setCustomWindow] = useState(handoffCustom ?? "90");
+  const [customWindowOn, setCustomWindowOn] = useState(!!handoffCustom);
   // Lag in bars: correlate A(t) with B(t − lag); same series + lag = autocorrelation
   const [corrLag, setCorrLag] = useState(String(initialHandoff?.lag ?? 0));
   // Optional per-leg technical transforms (RSI/SMA/… of the chosen series)
@@ -3375,7 +3417,9 @@ export default function Correlation() {
   const [corrTransformB, setCorrTransformB] = useState<LegTransform | null>(null);
   const corrLagNum = Math.max(-500, Math.min(500, Math.round(parseInt(corrLag) || 0)));
   const corrStart = lookbackStart(corrSample);
-  const legKey = JSON.stringify({ l: corrLagNum, a: corrTransformA, b: corrTransformB, ...(corrStart ? { s: corrStart } : {}) });
+  const changeA = corrMode === "sensitivity" ? legChangeMode(specA, corrTransformA, corrChange.a) : undefined;
+  const changeB = corrMode === "sensitivity" ? legChangeMode(specB, corrTransformB, corrChange.b) : undefined;
+  const legKey = JSON.stringify({ l: corrLagNum, a: corrTransformA, b: corrTransformB, ...(corrStart ? { s: corrStart } : {}), ...(changeA ? { ca: changeA } : {}), ...(changeB ? { cb: changeB } : {}) });
   // Per-pane indicator state for the LWC panes (Charts-tab indicators panel)
   const [indicatorsMap, setIndicatorsMap] = useState<Record<number, ActiveIndicators>>({});
 
@@ -3492,6 +3536,7 @@ export default function Correlation() {
     corrPanesVisible,
     corrTimeRange,
     corrSample,
+    corrChange,
     corrFreq,
     customWindow,
     customWindowOn,
@@ -3518,13 +3563,14 @@ export default function Correlation() {
     sidebarWidth,
     dislocIndicators: dislocIndicatorsWs,
     regression,
-  }), [corrSample, regression, activeTab, specA, specB, corrMode, corrWindow, matrixSpecs, visibleWindows, visibleCorrCharts, corrLayout, corrPanesVisible, corrTimeRange, corrFreq, customWindow, customWindowOn, corrLag, corrTransformA, corrTransformB, indicatorsMap, uniMode, uniWindow, uniCustomWindow, uniMetric, uniScope, uniTransform, uniLag, uniGroup.filters, uniGroup.nations, uniGroup.exchanges, uniGroup.source, uniGroup.manual, uniGroup.limit, uniFreq, corrBasketId, sidebarCollapsed, sidebarWidth, dislocIndicatorsWs]);
+  }), [corrSample, corrChange, regression, activeTab, specA, specB, corrMode, corrWindow, matrixSpecs, visibleWindows, visibleCorrCharts, corrLayout, corrPanesVisible, corrTimeRange, corrFreq, customWindow, customWindowOn, corrLag, corrTransformA, corrTransformB, indicatorsMap, uniMode, uniWindow, uniCustomWindow, uniMetric, uniScope, uniTransform, uniLag, uniGroup.filters, uniGroup.nations, uniGroup.exchanges, uniGroup.source, uniGroup.manual, uniGroup.limit, uniFreq, corrBasketId, sidebarCollapsed, sidebarWidth, dislocIndicatorsWs]);
 
   const pinFromDriver = useCallback((a: string, b: string, window: number) => {
     setSpecA(a);
     setSpecB(b);
     setCorrWindow(String(window));
     setCorrSample("all"); // the scan reads all history
+    setCorrChange({});
     setActiveTab("pairwise");
   }, []);
 
@@ -3563,14 +3609,14 @@ export default function Correlation() {
       visibleWindows: Array.from(visibleWindows),
       customWindow, customWindowOn,
       visibleCorrCharts: Array.from(visibleCorrCharts),
-      corrLayout, corrPanesVisible, corrTimeRange, corrSample,
+      corrLayout, corrPanesVisible, corrTimeRange, corrSample, corrChange,
       indicators: indicatorsMap,
     };
     const next = [...pairTemplates.filter((t) => t.name !== name), tpl];
     setPairTemplates(next);
     persistPairTemplates(next);
     setTemplateName("");
-  }, [corrSample, templateName, pairTemplates, specA, specB, corrTransformA, corrTransformB, corrMode, corrFreq, corrWindow, corrLag, visibleWindows, customWindow, customWindowOn, visibleCorrCharts, corrLayout, corrPanesVisible, corrTimeRange, indicatorsMap]);
+  }, [corrSample, corrChange, templateName, pairTemplates, specA, specB, corrTransformA, corrTransformB, corrMode, corrFreq, corrWindow, corrLag, visibleWindows, customWindow, customWindowOn, visibleCorrCharts, corrLayout, corrPanesVisible, corrTimeRange, indicatorsMap]);
 
   const applyPairTemplate = useCallback((tpl: PairTemplate) => {
     // Legs: keep the CURRENT ticker, swap in the template's metric; macro legs
@@ -3585,7 +3631,7 @@ export default function Correlation() {
     setCorrTransformA(sanitizeTransform(tpl.transformA));
     setCorrTransformB(sanitizeTransform(tpl.transformB));
     if (["returns", "changes", "levels", "sensitivity"].includes(tpl.corrMode)) setCorrMode(tpl.corrMode);
-    if (["hourly", "daily", "weekly", "monthly"].includes(tpl.corrFreq)) setCorrFreq(tpl.corrFreq);
+    if (asCorrFreq(tpl.corrFreq)) setCorrFreq(tpl.corrFreq);
     if (typeof tpl.corrWindow === "string") setCorrWindow(tpl.corrWindow);
     if (typeof tpl.corrLag === "string") setCorrLag(tpl.corrLag);
     if (Array.isArray(tpl.visibleWindows)) setVisibleWindows(new Set(tpl.visibleWindows.filter((w) => Number.isFinite(w))));
@@ -3600,6 +3646,7 @@ export default function Correlation() {
     }
     if (["1Y", "3Y", "5Y", "YTD", "all"].includes(tpl.corrTimeRange)) setCorrTimeRange(tpl.corrTimeRange);
     setCorrSample(asCorrSample(tpl.corrSample)); // absent on older templates = all history
+    setCorrChange(asLegChanges(tpl.corrChange)); // absent = each metric's default
     if (tpl.indicators && typeof tpl.indicators === "object") setIndicatorsMap(tpl.indicators);
     setActiveTab("pairwise");
   }, [specA, specB]);
@@ -3652,6 +3699,7 @@ export default function Correlation() {
     // The scan's window and daily bars, so the pairwise / TF-divergence numbers match the row.
     if (window) setCorrWindow(String(window));
     setCorrSample("all");
+    setCorrChange({});
     setCorrFreq("daily");
     setVisibleCorrCharts(prev => {
       const next = new Set(prev);
@@ -3675,7 +3723,9 @@ export default function Correlation() {
     if (h.freq) setCorrFreq(h.freq);
     if (h.window) setCorrWindow(String(h.window));
     if (h.timeRange) setCorrTimeRange(h.timeRange);
+    if (h.freq === "quarterly" && h.window) { setCustomWindow(String(h.window)); setCustomWindowOn(true); }
     setCorrSample(h.sample ?? "all");
+    setCorrChange(handoffChange(h));
     setCorrLag(String(h.lag ?? 0));
     setCorrTransformA(null);
     setCorrTransformB(null);
@@ -3726,11 +3776,11 @@ export default function Correlation() {
     if (state.corrPanesVisible === "all" || (typeof state.corrPanesVisible === "number" && state.corrPanesVisible >= 1)) {
       setCorrPanesVisible(state.corrPanesVisible);
     }
-    if (state.corrFreq === "hourly" || state.corrFreq === "daily" || state.corrFreq === "weekly" || state.corrFreq === "monthly") {
-      setCorrFreq(state.corrFreq);
-    }
+    const savedFreq = asCorrFreq(state.corrFreq);
+    if (savedFreq) setCorrFreq(savedFreq);
     if (["1Y", "3Y", "5Y", "YTD", "all"].includes(state.corrTimeRange)) setCorrTimeRange(state.corrTimeRange);
     setCorrSample(asCorrSample(state.corrSample)); // absent on older saves = all history
+    setCorrChange(asLegChanges(state.corrChange)); // absent = each metric's default
     if (typeof state.customWindow === "string") setCustomWindow(state.customWindow);
     if (typeof state.customWindowOn === "boolean") setCustomWindowOn(state.customWindowOn);
     if (typeof state.corrLag === "string") setCorrLag(state.corrLag);
@@ -3838,6 +3888,7 @@ export default function Correlation() {
       transformA: corrTransformA,
       transformB: corrTransformB,
       startDate: corrStart,
+      changeA, changeB,
     }),
     enabled: activeTab === "pairwise" && !!specA && !!specB,
   });
@@ -3846,7 +3897,7 @@ export default function Correlation() {
   // Key shape matches the main pairwise query so results are shared when possible.
   const tfEnabled = activeTab === "pairwise" && visibleCorrCharts.has("tfDivergence") && !!specA && !!specB;
   const tfWindow = parseInt(corrWindow) || 60;
-  const tfOpts = { lagBars: corrLagNum, transformA: corrTransformA, transformB: corrTransformB, startDate: corrStart };
+  const tfOpts = { lagBars: corrLagNum, transformA: corrTransformA, transformB: corrTransformB, startDate: corrStart, changeA, changeB };
   const tfHourly = useQuery<PairwiseResult>({
     queryKey: ["correlation-pairwise", basketLegSig(specA), basketLegSig(specB), corrWindow, corrMode, 0, "hourly", legKey],
     queryFn: () => fetchPairwiseWithBaskets(specA, specB, tfWindow, corrMode, { ...tfOpts, freq: "hourly" }),
@@ -4151,6 +4202,12 @@ export default function Correlation() {
                   (e.g. 12/24/36 via the custom input); 252 monthly bars is 21 years of history.
                 </div>
               )}
+              {corrFreq === "quarterly" && (
+                <div className="text-[9px] text-muted-foreground leading-snug" data-testid="corr-freq-quarterly-note">
+                  Last value per calendar quarter, including the one under way. Windows are in quarters —
+                  use a short custom window (e.g. 8/12/20); 30 quarters is already 7½ years.
+                </div>
+              )}
             </div>
 
             <SeriesPicker
@@ -4194,11 +4251,26 @@ export default function Correlation() {
               {corrMode === "sensitivity" && (
                 <div className="text-[9px] text-muted-foreground leading-snug" data-testid="corr-mode-sens-note">
                   Same units as Macro Sensitivity: prices and multiples as % changes, yields, rates and
-                  growth rates as changes in percentage points, other macro series as % changes, and
-                  anything that can be negative in its own units. β is then, for example, % per +100bp
-                  or % per +1%. Periods with no % change (a value at or below zero) are left out.
+                  growth rates as level changes, other macro series as % changes, and anything that can
+                  be negative in its own units. β is then, for example, % per +100bp, pp per +100bp or
+                  bp per +1%. A value at or below zero has no % change: that period is left out, and the
+                  next change runs from the last usable one.
                 </div>
               )}
+              {corrMode === "sensitivity" && ([["a", specA, corrTransformA], ["b", specB, corrTransformB]] as const).map(([leg, spec, t]) => {
+                const metric = changeableMetric(spec, t);
+                if (!metric) return null;
+                // "FFO (Default)" follows the ticker's own metric, as the engine does.
+                const sym = spec.split(":")[0].toUpperCase();
+                const resolved = isDefaultMetricName(metric) ? resolveDefaultMetricFor(metric, tickers.find((x) => x.ticker.toUpperCase() === sym) as any) : metric;
+                return (
+                  <div key={leg} className="space-y-0.5" data-testid={`corr-change-row-${leg}`}>
+                    <div className="text-[9px] text-muted-foreground truncate">{leg.toUpperCase()}: how {metric} changes</div>
+                    <ChangeModeToggle compact metric={resolved} changeMode={legChangeMode(spec, t, corrChange[leg])} testIdPrefix={`corr-${leg}`}
+                      onChange={(mode) => setCorrChange((c) => ({ ...c, [leg]: { metric, mode } }))} />
+                  </div>
+                );
+              })}
             </div>
 
             <div className="space-y-1">
@@ -4991,7 +5063,7 @@ function PairwiseView({
   const hourlySpacerTimes = useMemo(() => {
     if (!data?.levelsA?.length) return null;
     if (isIntraday) return data.levelsA.map((d) => Number(d.time));
-    if (freq === "weekly" || freq === "monthly") return data.levelsA.map((d) => String(d.time));
+    if (freq !== "daily") return data.levelsA.map((d) => String(d.time));
     return null;
   }, [isIntraday, freq, data]);
 

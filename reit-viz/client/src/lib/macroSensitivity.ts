@@ -13,7 +13,8 @@
 //
 // Y on a metric (docs/metric-expansion-plan.md §3.7): cfg.yKind "level" makes r the level
 // change of the metric × cfg.yScale (bp for a yield, client units) and β "bp of Y per bp of
-// the factor" (diff) or "bp of Y per +1% factor move" (pct). yKind absent / "log" = the log
+// the factor" (diff) or "bp of Y per +1% factor move" (pct); a Y with no bp unit (yPer100) is
+// "units of Y per +100bp" on a rate factor. yKind absent / "log" = the log
 // change in %, exactly the price model (a multiple in % mode is priced like a stock).
 
 export type SensFreq = "daily" | "weekly" | "monthly" | "quarterly";
@@ -47,12 +48,15 @@ export interface SensConfig {
   yKind?: "log" | "level";
   /** Level-change scale for Y in level mode (bp of a points series = 100). */
   yScale?: number;
+  /** A level Y in its own units (a multiple's turns): β on a rate factor is per +100bp, since per
+   *  single bp it rounds to 0.00. */
+  yPer100?: boolean;
 }
 
-/** β multiplier: per +100bp for a rate factor on a log Y (the price convention), per bp for a
- *  level Y on a rate factor ("bp per bp"), per +1% for a level-type factor. */
-export function betaScaleOf(cfg: Pick<SensConfig, "factorKind" | "yKind">): number {
-  if (cfg.yKind === "level") return 1;
+/** β multiplier: per +100bp for a rate factor on a log Y (the price convention) or on a Y in its own
+ *  units, per bp for a Y in bp ("bp per bp"), per +1% for a level-type factor. */
+export function betaScaleOf(cfg: Pick<SensConfig, "factorKind" | "yKind" | "yPer100">): number {
+  if (cfg.yKind === "level" && !cfg.yPer100) return 1;
   return cfg.factorKind === "diff" ? 100 : 1;
 }
 

@@ -29,7 +29,7 @@ import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { createSweepPool } from "@/lib/sweepPool";
-import { LOOKBACKS, loadMacroSensInputs, loadMacroSensY, betaUnitLabel, type MacroSensRunMeta } from "@/lib/macroSensEngine";
+import { LOOKBACKS, loadMacroSensInputs, loadMacroSensY, betaUnitLabel, corrHandoffFor, type MacroSensRunMeta } from "@/lib/macroSensEngine";
 import MetricChangeControl from "@/components/MetricChangeControl";
 import { metricView } from "@/lib/metricView";
 import { normalizeMetricParam, parseChangeParam, type ChangeMode } from "@shared/metricChange";
@@ -480,20 +480,7 @@ export default function MacroSensitivity() {
   const openCorrelation = useCallback((ticker: string) => {
     if (!runMeta) return;
     try {
-      // Correlation has no quarterly bars: quarterly runs open at monthly with
-      // the same rolling span (×3 months).
-      const q = runMeta.freq === "quarterly";
-      sessionStorage.setItem(CORR_HANDOFF_KEY, JSON.stringify({
-        specA: `${ticker}:${runMeta.yMetric ?? "close"}`,
-        specB: runMeta.factorSpec,
-        // The run's lookback and lead/lag, so Correlation's β is this row's factor-only β.
-        sample: runMeta.lookback,
-        lag: q ? runMeta.lag * 3 : runMeta.lag,
-        mode: "sensitivity",
-        freq: q ? "monthly" : runMeta.freq,
-        window: q ? runMeta.rollWindow * 3 : runMeta.rollWindow,
-        timeRange: ({ "1y": "1Y", "3y": "3Y", "5y": "5Y" } as Record<string, string>)[runMeta.lookback] ?? "all",
-      }));
+      sessionStorage.setItem(CORR_HANDOFF_KEY, JSON.stringify(corrHandoffFor(ticker, runMeta)));
     } catch {}
     window.location.hash = "#/correlation";
   }, [runMeta]);
@@ -540,7 +527,7 @@ export default function MacroSensitivity() {
             </p>
             {!yMv.isPrice && (
               <Hinted id="msens-y-summary" span><p className="text-[10px] text-amber-300 dark:text-amber-300/90 max-w-4xl" data-testid="msens-y-summary">
-                Y = the change in {yMv.label}{yMv.mode === "level" ? ` — β is ${yMv.unit || "units"} of ${yMv.metric} per bp of a rate factor (per +1% of other factors)` : ` — β is the % change in ${yMv.metric} per +100bp (per +1% of other factors)`}.
+                Y = the change in {yMv.label}{yMv.mode === "level" ? ` — β is ${yMv.unit || "units"} of ${yMv.metric} per ${yMv.unit ? "bp" : "+100bp"} of a rate factor (per +1% of other factors)` : ` — β is the % change in ${yMv.metric} per +100bp (per +1% of other factors)`}.
                 Series that update quarterly only run at Quarterly sampling, monthly ones at Monthly or Quarterly; names without {yMv.metric} are skipped.
               </p></Hinted>
             )}
@@ -863,7 +850,7 @@ export default function MacroSensitivity() {
                       <td className="px-2 py-1 whitespace-nowrap">
                         <button onClick={() => openCorrelation(r.ticker)} disabled={running || !runMeta}
                           className="text-[10px] px-1.5 py-0.5 rounded border border-sky-500/40 text-sky-300 bg-sky-500/10 enabled:hover:bg-sky-500/25 mr-1 disabled:opacity-40 disabled:cursor-not-allowed"
-                          title={running ? MID_RUN_TITLE : "Open this stock vs the factor on the Correlation page in Sensitivity mode (same β units, frequency and rolling window as this table). Its rolling β matches this table's rolling β when there's no market control; its β is this table's factor-only β: same lookback and lag (a quarterly run opens on monthly bars, so it can differ)."}
+                          title={running ? MID_RUN_TITLE : "Open this stock vs the factor on the Correlation page in Sensitivity mode (same change measure, frequency, lookback, lag and rolling window as this table). Its β is this table's factor-only β; its rolling β matches this table's when there's no market control."}
                           data-testid={`msens-corr-${r.ticker}`}>
                           Corr →
                         </button>

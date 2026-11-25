@@ -47,7 +47,7 @@ still matches its table.
   a "Statistics use" control (All / 1Y / 3Y / 5Y / 10Y, `corrSample`, saved in workspaces and templates, All when absent).
   It limits the cards, scatter, lag profile, ACF and diagnostics (`PairwiseOpts.startDate`, by leg A's date like the
   table); rolling lines and levels keep all history. Beta and period count match the table for 1Y-10Y, lag 2, and metric
-  runs. A quarterly run still opens on monthly bars, and a run with a non-default change mode isn't carried over.
+  runs. (Quarterly runs and change modes: see the follow-up below.)
 - **Calculated metrics had no data on the Pair tab** (63 of 323 offered for ADC): `resolveSeriesDataStatic` read stored
   columns only. It now falls back to `getMetricSeries` / `metricMultiplier` (stored units). Unit rule and display
   multiplier agree for all 886 metrics.
@@ -58,3 +58,21 @@ still matches its table.
   whose standard errors were right. Use mulberry32.
 - `getMetricSeriesForTickers` returns client units (decimal-percent metrics x100); Correlation's pair engine reads stored
   units. The two need `clientSeriesChangeSpec` and `clientChangeSpec` respectively.
+
+## Follow-up: quarterly and change-mode "Corr →" (2026-11-25)
+`corrHandoffFor` (lib/macroSensEngine) is the one hand-off from a Macro Sensitivity row to Correlation > Pair. The Pair tab
+gives back the row's beta, number of periods and rolling beta:
+- **Quarterly bars** on Pair (Q): last value per calendar quarter, the current one included. Charts stays at monthly.
+- **Change % / Level per leg** in Sensitivity mode (`corrChange`, stored with the metric it was chosen for; absent = the metric's
+  default). The hand-off always sends the run's mode, so "(Default)" metrics match too.
+- **Values at or below zero** on a % leg: the period is dropped and the next change runs from the last usable one, the table's rule
+  (`usablePeriods`). Pair used to leave out both changes, which flipped the sign for names with negative estimates (DRH, PK, PEB, RHP).
+- **Units**: a yield on something that isn't a rate reads "bp per +1%" (it was pp, 100x smaller than the table). In the table, a level
+  change in a metric's own units reads per +100bp on a rate factor (`yPer100`; per bp it rounded to 0.00).
+- Pair reports from 8 periods (the table's floor) instead of 10.
+- RSI / realized vol of a yield is no longer scaled as if it were the yield.
+
+Known difference: a Yahoo ticker as the factor (SPY, TLT) or as Y. The table uses dividend-adjusted closes, Pair raw closes, so beta
+differs by about 0.01.
+
+Check: `scripts/test-metric-regression.ts` compares the table's row with the Pair engine over 32 set-ups.

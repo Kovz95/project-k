@@ -26,8 +26,12 @@ type OhlcBar = { time: string; open: number; high: number; low: number; close: n
 
 // ── Period keys ──────────────────────────────────────────────────────────────
 
-export function periodKey(date: string, freq: "weekly" | "monthly"): string {
+/** Coarse bars. Quarterly is for Correlation's Pair tab; Charts stops at monthly. */
+export type CoarseFrequency = "weekly" | "monthly" | "quarterly";
+
+export function periodKey(date: string, freq: CoarseFrequency): string {
   if (freq === "monthly") return date.slice(0, 7);
+  if (freq === "quarterly") return `${date.slice(0, 4)}-Q${Math.ceil(Number(date.slice(5, 7)) / 3)}`;
   // ISO week key
   const dt = new Date(date + "T00:00:00Z");
   const tmp = new Date(dt);
@@ -40,7 +44,7 @@ export function periodKey(date: string, freq: "weekly" | "monthly"): string {
 // ── Weekly / monthly downsampling ────────────────────────────────────────────
 
 /** Last value per period, stamped with the period's last date. */
-export function downsampleSeries(data: TimeValue[], freq: "weekly" | "monthly"): TimeValue[] {
+export function downsampleSeries(data: TimeValue[], freq: CoarseFrequency): TimeValue[] {
   if (!Array.isArray(data) || data.length === 0) return data ?? [];
   const out: TimeValue[] = [];
   let curKey = "";

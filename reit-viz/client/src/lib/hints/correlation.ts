@@ -35,7 +35,7 @@ const MODE_LINES =
   "Levels: raw values — only meaningful for cointegrated pairs; ADF and Engle–Granger diagnostics appear.";
 
 const SENS_LINE =
-  "Sensitivity (β units): the Macro Sensitivity convention — prices and multiples as % changes, yields, rates and growth rates as percentage-point changes, other macro as % changes, anything that can be negative in its own units, so β reads as % per +100bp or % per +1%.";
+  "Sensitivity (β units): the Macro Sensitivity convention — prices and multiples as % changes, yields, rates and growth rates as level changes, other macro as % changes, anything that can be negative in its own units, so β reads as % per +100bp, % per +1%, pp per +100bp or bp per +1%. A stock metric can be switched between Change % and Level below the mode.";
 
 export const CORR_HINTS: HintCatalog = {
   // ── Regression (lib/metricRegression) ──
@@ -127,6 +127,11 @@ export const CORR_HINTS: HintCatalog = {
     does: "Compute on the last value of each calendar month.",
     read: "Windows and lag count months.",
     note: "252 monthly bars is 21 years — use a custom window such as 12, 24 or 36.",
+  },
+  "corr-freq-quarterly": {
+    does: "Compute on the last value of each calendar quarter (the current quarter's value so far).",
+    read: "Windows and lag count quarters. For series that update quarterly, and for Macro Sensitivity's quarterly runs.",
+    note: "Few periods: 10 years is 40 quarters. Use a short custom window such as 8, 12 or 20.",
   },
   "corr-series-a": {
     does: "Leg A of the pair: a ticker metric, a macro series or a basket's weighted aggregate close, optionally run through an indicator (RSI, SMA, …) first.",
@@ -482,7 +487,7 @@ export const CORR_EXPLAINERS: ExplainerCatalog = {
       { label: "Log Returns", does: "ln(x_t / x_t−1). Removes trend and makes the series stationary.", reads: "Do they move together day to day? The standard for co-movement and beta." },
       { label: "Simple Changes", does: "x_t − x_t−1. For series already in rates or points: yields, spreads, RSI, occupancy.", reads: "A 10 bp move, not a 2.5 % move." },
       { label: "Levels", does: "Raw values. ADF tests each leg for a unit root; Engle–Granger tests the pair for cointegration.", reads: "Only meaningful when the pair is cointegrated — otherwise two trends correlate for no reason." },
-      { label: "Sensitivity (β units)", does: "Prices and multiples as % changes, yields, rates and growth rates as percentage-point changes, other macro as % changes, anything that can be negative in its own units.", reads: "β = % move per +100 bp or per +1 %, matching the Macro Sensitivity page." },
+      { label: "Sensitivity (β units)", does: "Prices and multiples as % changes, yields, rates and growth rates as level changes, other macro as % changes, anything that can be negative in its own units. A stock metric can be switched between Change % and Level.", reads: "β = % move per +100 bp or per +1 % (pp or bp for a yield), matching the Macro Sensitivity page." },
     ],
     finding: "Diagnostics follow the mode: in Levels a non-stationary leg or a failed cointegration test is flagged as possibly spurious; in Log Returns a Pearson–Spearman gap above 0.15 is flagged as outlier-driven. Effective N shrinks with AC(1) in every mode.",
   },

@@ -87,15 +87,17 @@ export interface MacroSensRunMeta {
   yMetric?: string;
   yMode?: ChangeMode;
   yUnit?: string;
+  /** Own-unit level run quoted per +100bp (absent on rows saved before that, which are per bp). */
+  yPer100?: boolean;
 }
 
 /** Beta unit label for a run: price "% per +100bp" / "% per +1%"; a metric Y names both units
- *  ("bp of Dividend Yield per bp", "% of P/FFO FY2 per +100bp"). */
-export function betaUnitLabel(meta: Pick<MacroSensRunMeta, "factorKind" | "yMetric" | "yMode" | "yUnit">): string {
+ *  ("bp of Dividend Yield per bp", "% of P/FFO FY2 per +100bp", "units of P/FFO FY2 per +100bp"). */
+export function betaUnitLabel(meta: Pick<MacroSensRunMeta, "factorKind" | "yMetric" | "yMode" | "yUnit" | "yPer100">): string {
   if (!meta.yMetric) return meta.factorKind === "diff" ? "% per +100bp" : "% per +1%";
   if (meta.yMode === "level") {
     const u = meta.yUnit || "units";
-    return meta.factorKind === "diff" ? `${u} of ${meta.yMetric} per bp` : `${u} of ${meta.yMetric} per +1%`;
+    return `${u} of ${meta.yMetric} per ${meta.factorKind !== "diff" ? "+1%" : meta.yPer100 ? "+100bp" : "bp"}`;
   }
   return meta.factorKind === "diff" ? `% of ${meta.yMetric} per +100bp` : `% of ${meta.yMetric} per +1%`;
 }
@@ -122,6 +124,7 @@ export async function loadMacroSensInputs(st: MacroSensSettings): Promise<MacroS
   const yIsMetric = !isPriceMetric(st.yMetric);
   // Client units (getMetricSeries: decimal-percent metrics ×100), so the CLIENT spec's scale.
   const yView = yIsMetric ? metricView(st.yMetric, st.yChange) : null;
+  const yPer100 = yView?.mode === "level" && !yView.unit;
   const minObs = minObsFor(effFreq, lookback);
   if (minObs == null) {
     return { error: `A ${LOOKBACKS.find((l) => l.key === lookback)?.label} lookback holds too few ${effFreq} periods for a regression. Choose a longer lookback.` };
@@ -184,13 +187,31 @@ export async function loadMacroSensInputs(st: MacroSensSettings): Promise<MacroS
     minObs,
     sparkPoints: 60,
     ...(yView ? { yKind: yView.mode === "level" ? "level" as const : "log" as const, yScale: yView.spec.scale } : {}),
+    ...(yPer100 ? { yPer100 } : {}),
   };
   const meta: MacroSensRunMeta = {
     factorLabel, factorKind: kind, freq: effFreq, market: marketSym, lag,
     lookback, rollWindow: effRoll, regimeWindow: effRegime, factorSpec,
     ...(yView ? { yMetric: yView.metric, yMode: yView.mode, yUnit: yView.unit } : {}),
+    ...(yPer100 ? { yPer100 } : {}),
   };
   return { factor, market, cfg, meta };
+}
+
+/** What "Corr →" opens for a row: Correlation's Pair tab in Sensitivity mode with the run's own
+ *  settings, so its β, number of periods and rolling β are the row's (read in Correlation.tsx). */
+export function corrHandoffFor(ticker: string, meta: MacroSensRunMeta) {
+  return {
+    specA: `${ticker}:${meta.yMetric ?? "close"}`,
+    specB: meta.factorSpec,
+    mode: "sensitivity",
+    freq: meta.freq,
+    sample: meta.lookback,
+    lag: meta.lag,
+    window: Math.max(10, Math.floor(meta.rollWindow)), // the table's own floor
+    timeRange: ({ "1y": "1Y", "3y": "3Y", "5y": "5Y" } as Record<string, string>)[meta.lookback] ?? "all",
+    ...(meta.yMetric && meta.yMode ? { changeA: meta.yMode } : {}),
+  };
 }
 
 /** One ticker's stock series as runItem samples it (null = no price data). */

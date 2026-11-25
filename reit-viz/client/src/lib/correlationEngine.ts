@@ -5,7 +5,8 @@
 import { resolveSeriesDataStatic, isStaticMode, fetchMacroCatalog, DataPoint } from "./macroStatic";
 import { clientChangeSpec } from "./metricChangeClient";
 import { apiRequest } from "./queryClient";
-import { downsampleSeries, dateOfTimestamp, periodKey } from "./chartFrequency";
+import { downsampleSeries, dateOfTimestamp, periodKey, type CoarseFrequency } from "./chartFrequency";
+import type { ChangeMode } from "@shared/metricChange";
 import { fetchIntradayBars } from "./fetchIntradayBars";
 // LegTransform + the shared correlation math now live in lib/corrMatrixMath.ts
 // (pure, worker-safe — workers/corrMath.worker.ts imports them) and are
@@ -29,9 +30,10 @@ export { applyLegTransform } from "./corrMatrixMath";
 export type { LegTransform } from "./corrMatrixMath";
 
 /** Bar frequency for pairwise correlation. Hourly uses Yahoo 60-min bars
- *  (epoch-second time keys as strings); weekly/monthly downsample daily to
- *  last-value-per-ISO-week / per-calendar-month. */
-export type CorrFrequency = "hourly" | "daily" | "weekly" | "monthly";
+ *  (epoch-second time keys as strings); weekly/monthly/quarterly downsample daily to
+ *  last-value-per-ISO-week / per-calendar-month / per-calendar-quarter. */
+export type CorrFrequency = "hourly" | "daily" | "weekly" | "monthly" | "quarterly";
+const isCoarse = (f: CorrFrequency): f is CoarseFrequency => f === "weekly" || f === "monthly" || f === "quarterly";
 
 
 export interface PairwiseOpts {
@@ -47,6 +49,9 @@ export interface PairwiseOpts {
    *  (YYYY-MM-DD, by leg A's date, as Macro Sensitivity's lookback does). Rolling lines and levels
    *  always use all history. Absent = all history. */
   startDate?: string;
+  /** "sensitivity" mode: how a stock metric leg's change is measured. Absent = the metric's default. */
+  changeA?: ChangeMode;
+  changeB?: ChangeMode;
   /** Pre-resolved series for synthetic legs (e.g. BASKET: specs) — replaces the
    *  spec lookup for that leg. Daily-dated {time,value} points; hourly frequency
    *  forward-fills them onto the other leg's intraday axis like macro series. */
@@ -456,7 +461,7 @@ function fillDailyOntoAxisStrict(daily: DataPoint[], axisTimes: number[]): DataP
 async function applyFrequency(
   specA: string, specB: string, dataA: DataPoint[], dataB: DataPoint[], freq: CorrFrequency
 ): Promise<{ a: DataPoint[]; b: DataPoint[] } | { error: string }> {
-  if (freq === "weekly" || freq === "monthly") {
+  if (isCoarse(freq)) {
     return { a: downsampleSeries(dataA, freq), b: downsampleSeries(dataB, freq) };
   }
   if (freq !== "hourly") return { a: dataA, b: dataB };
@@ -496,6 +501,9 @@ function emptyPairwiseResult(mode: string, error: string, observations = 0): Pai
 
 // ── Core computation (mirrors server logic exactly) ──
 
+/** Fewest periods worth reporting: Macro Sensitivity's floor, so any row it shows can be opened. */
+const MIN_PERIODS = 8;
+
 type AlignedPair = { dates: string[]; valuesA: number[]; valuesB: number[] };
 
 // "Sensitivity" mode: each leg in its natural sensitivity unit, matching the
@@ -504,16 +512,20 @@ type AlignedPair = { dates: string[]; valuesA: number[]; valuesB: number[] };
 // A stock metric follows the app's one change rule (shared/metricChange): yields,
 // cap rates and growth rates in percentage points, anything else that can be ≤ 0
 // (revisions, spreads, z-scores) in its own units.
-// β of A on B is then "% per +100bp", "% per +1%", "pp per …" or "units per …".
-export type SensLeg = { kind: "pct" } | { kind: "diff"; perPoint: number } | { kind: "level" };
+// β of A on B is then "% per +100bp", "% per +1%", "pp per +100bp", "bp per +1%" or "units per …".
+export type SensLeg = { kind: "pct" } | { kind: "diff"; perPoint: number; bp?: boolean } | { kind: "level" };
 
-export async function sensitivityLeg(spec: string, transform?: LegTransform | null): Promise<SensLeg> {
+/** `change` overrides a stock metric's default change mode (no effect on price, macro or basket legs). */
+export async function sensitivityLeg(spec: string, transform?: LegTransform | null, change?: ChangeMode): Promise<SensLeg> {
+  const t = transform && transform.period >= 2 ? transform.kind : null;
   // A rate of change or z-score of any series has no % change: it crosses zero.
-  if (transform && (transform.kind === "roc" || transform.kind === "zscore") && transform.period >= 2) return { kind: "level" };
+  if (t === "roc" || t === "zscore") return { kind: "level" };
   if (!spec.toUpperCase().startsWith("MACRO:")) {
     if (/^BASKET:/i.test(spec)) return { kind: "pct" };
+    // RSI and realized vol replace the metric's units with their own.
+    if (t === "rsi" || t === "vol") return { kind: "pct" };
     // Stored units here (a decimal yield is 0.045): clientChangeSpec, not the ×100 client one.
-    const cs = clientChangeSpec(spec.slice(spec.indexOf(":") + 1));
+    const cs = clientChangeSpec(spec.slice(spec.indexOf(":") + 1), change);
     if (cs.mode === "pct") return { kind: "pct" };
     return cs.unit === "bp" ? { kind: "diff", perPoint: cs.scale / 100 } : cs.unit === "pp" ? { kind: "diff", perPoint: cs.scale } : { kind: "level" };
   }
@@ -536,21 +548,34 @@ function sensitivityChanges(values: number[], leg: SensLeg): number[] {
   return out;
 }
 
+/** Both legs of a pair. A yield against something that isn't a rate reads in bp ("bp per +1%", as in
+ *  Macro Sensitivity): in points it would round to 0.00. */
+export async function sensitivityLegs(specA: string, specB: string, o: { transformA?: LegTransform | null; transformB?: LegTransform | null; changeA?: ChangeMode; changeB?: ChangeMode } = {}): Promise<{ a: SensLeg; b: SensLeg }> {
+  const a = await sensitivityLeg(specA, o.transformA, o.changeA), b = await sensitivityLeg(specB, o.transformB, o.changeB);
+  return { a: a.kind === "diff" && b.kind !== "diff" ? { kind: "diff", perPoint: a.perPoint * 100, bp: true } : a, b };
+}
+
 export function sensitivityBetaUnit(legA: SensLeg, legB: SensLeg): string {
-  const a = { pct: "%", diff: "pp", level: "units" }[legA.kind], b = { pct: "1%", diff: "100bp", level: "1 unit" }[legB.kind];
+  const a = legA.kind === "diff" && legA.bp ? "bp" : { pct: "%", diff: "pp", level: "units" }[legA.kind], b = { pct: "1%", diff: "100bp", level: "1 unit" }[legB.kind];
   return `${a} per +${b}`;
 }
 
-/** Both legs' changes on the same dates. Dates where either has none are left out (they used to
- *  count as "no change", which dragged β toward zero). */
-export function sensitivityPair(al: { dates: string[]; valuesA: number[]; valuesB: number[] }, legs: { a: SensLeg; b: SensLeg }): { a: number[]; b: number[]; dates: string[]; skipped: number; skippedDates: string[] } {
-  const ca = sensitivityChanges(al.valuesA, legs.a), cb = sensitivityChanges(al.valuesB, legs.b);
-  const out = { a: [] as number[], b: [] as number[], dates: [] as string[], skipped: 0, skippedDates: [] as string[] };
-  for (let i = 0; i < ca.length; i++) {
-    if (!Number.isFinite(ca[i]) || !Number.isFinite(cb[i])) { out.skipped++; out.skippedDates.push(al.dates[i + 1]); continue; }
-    out.a.push(ca[i]); out.b.push(cb[i]); out.dates.push(al.dates[i + 1]);
+/** The periods both legs can use. A value at or below zero has no % change, so a % leg drops that
+ *  period and the next change runs from the last usable one, for both legs: the rule the Macro
+ *  Sensitivity table uses (it once counted as "no change", which dragged β toward zero). */
+export function usablePeriods(al: AlignedPair, legs: { a: SensLeg; b: SensLeg }): AlignedPair & { skippedDates: string[] } {
+  const out = { dates: [] as string[], valuesA: [] as number[], valuesB: [] as number[], skippedDates: [] as string[] };
+  const ok = (v: number, leg: SensLeg) => Number.isFinite(v) && (leg.kind !== "pct" || v > 0);
+  for (let i = 0; i < al.dates.length; i++) {
+    if (!ok(al.valuesA[i], legs.a) || !ok(al.valuesB[i], legs.b)) { out.skippedDates.push(al.dates[i]); continue; }
+    out.dates.push(al.dates[i]); out.valuesA.push(al.valuesA[i]); out.valuesB.push(al.valuesB[i]);
   }
   return out;
+}
+
+/** Both legs' changes on the same dates (rows from usablePeriods, so every change exists). */
+export function sensitivityPair(al: AlignedPair, legs: { a: SensLeg; b: SensLeg }): { a: number[]; b: number[]; dates: string[] } {
+  return { a: sensitivityChanges(al.valuesA, legs.a), b: sensitivityChanges(al.valuesB, legs.b), dates: al.dates.slice(1) };
 }
 
 /** The part of a transformed pair dated on or after `start` ("" = all of it, same object). */
@@ -562,7 +587,7 @@ function since<T extends { a: number[]; b: number[]; dates: string[] }>(p: T, st
 
 function modeTransformPair(
   al: AlignedPair, mode: string, legs?: { a: SensLeg; b: SensLeg } | null,
-): { a: number[]; b: number[]; dates: string[]; skippedDates?: string[] } {
+): { a: number[]; b: number[]; dates: string[] } {
   if (mode === "sensitivity" && legs) return sensitivityPair(al, legs);
   if (mode === "returns") return { a: logReturns(al.valuesA), b: logReturns(al.valuesB), dates: al.dates.slice(1) };
   if (mode === "changes") return { a: simpleChanges(al.valuesA), b: simpleChanges(al.valuesB), dates: al.dates.slice(1) };
@@ -572,7 +597,7 @@ function modeTransformPair(
 async function computePairwiseStatic(
   specA: string, specB: string, window: number, mode: string, opts: PairwiseOpts = {}
 ): Promise<PairwiseResult> {
-  const { extraWindows = [], freq = "daily", lagBars = 0, transformA: legTA = null, transformB: legTB = null, startDate = "", overrideA = null, overrideB = null } = opts;
+  const { extraWindows = [], freq = "daily", lagBars = 0, transformA: legTA = null, transformB: legTB = null, startDate = "", changeA, changeB, overrideA = null, overrideB = null } = opts;
   let [dataA, dataB] = await Promise.all([
     overrideA ? Promise.resolve(overrideA) : resolveSeriesDataStatic(specA),
     overrideB ? Promise.resolve(overrideB) : resolveSeriesDataStatic(specB),
@@ -583,39 +608,39 @@ async function computePairwiseStatic(
   dataA = applyLegTransform(fx.a, legTA);
   dataB = applyLegTransform(fx.b, legTB);
   const alignedFull = alignSeries(dataA, dataB,
-    freq === "weekly" || freq === "monthly" ? (t) => periodKey(t, freq) : undefined);
-  const sensLegs = mode === "sensitivity"
-    ? { a: await sensitivityLeg(specA, legTA), b: await sensitivityLeg(specB, legTB) }
-    : null;
+    isCoarse(freq) ? (t) => periodKey(t, freq) : undefined);
+  const sensLegs = mode === "sensitivity" ? await sensitivityLegs(specA, specB, { transformA: legTA, transformB: legTB, changeA, changeB }) : null;
+  const usable = sensLegs ? usablePeriods(alignedFull, sensLegs) : null;
+  const rows: AlignedPair = usable ?? alignedFull;
 
-  if (alignedFull.dates.length < 10) {
-    return emptyPairwiseResult(mode, "Insufficient overlapping data", alignedFull.dates.length);
+  if (rows.dates.length < MIN_PERIODS) {
+    return emptyPairwiseResult(mode, "Insufficient overlapping data", rows.dates.length);
   }
 
   // Unlagged mode-transformed pair — drives the correlation-vs-lag profile.
-  const ccPair = since(modeTransformPair(alignedFull, mode, sensLegs), startDate);
+  const ccPair = since(modeTransformPair(rows, mode, sensLegs), startDate);
 
   // Apply the lag: correlate A(t) against B(t − lag); dates follow the A axis.
   const lag = Math.round(lagBars) || 0;
-  let aligned: AlignedPair = alignedFull;
+  let aligned: AlignedPair = rows;
   if (lag !== 0) {
-    const n0 = alignedFull.dates.length;
+    const n0 = rows.dates.length;
     const k = Math.abs(lag);
-    if (n0 - k < 10) return emptyPairwiseResult(mode, "Insufficient overlap after applying the lag");
+    if (n0 - k < MIN_PERIODS) return emptyPairwiseResult(mode, "Insufficient overlap after applying the lag");
     aligned = lag > 0
-      ? { dates: alignedFull.dates.slice(k), valuesA: alignedFull.valuesA.slice(k), valuesB: alignedFull.valuesB.slice(0, n0 - k) }
-      : { dates: alignedFull.dates.slice(0, n0 - k), valuesA: alignedFull.valuesA.slice(0, n0 - k), valuesB: alignedFull.valuesB.slice(k) };
+      ? { dates: rows.dates.slice(k), valuesA: rows.valuesA.slice(k), valuesB: rows.valuesB.slice(0, n0 - k) }
+      : { dates: rows.dates.slice(0, n0 - k), valuesA: rows.valuesA.slice(0, n0 - k), valuesB: rows.valuesB.slice(k) };
   }
 
   const mt = modeTransformPair(aligned, mode, sensLegs);
-  if (mt.a.length < 10) return emptyPairwiseResult(mode, "Too few periods with a usable change on both series", mt.a.length);
+  if (mt.a.length < MIN_PERIODS) return emptyPairwiseResult(mode, "Too few periods with a usable change on both series", mt.a.length);
   const transformedA: number[] = mt.a;
   const transformedB: number[] = mt.b;
   const transformDates: string[] = mt.dates;
   // The statistics' sample (the whole pair without a start date); rolling lines keep all history.
   const st = since(mt, startDate);
-  const skipped = (mt.skippedDates ?? []).filter((d) => !startDate || d.slice(0, 10) >= startDate).length;
-  if (st.a.length < 10) return emptyPairwiseResult(mode, `Only ${st.a.length} periods since ${startDate}`, st.a.length);
+  const skipped = (usable?.skippedDates ?? []).filter((d) => !startDate || d.slice(0, 10) >= startDate).length;
+  if (st.a.length < MIN_PERIODS) return emptyPairwiseResult(mode, `Only ${st.a.length} periods since ${startDate}`, st.a.length);
 
   // Full-sample correlation (Pearson + Spearman)
   const fullCorr = pearsonCorrelation(st.a, st.b);

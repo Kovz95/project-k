@@ -178,10 +178,17 @@ async function main() {
   check("price, multiple and basket legs are unchanged (%)", [0, 1, 6].every((i) => legs[i].kind === "pct"), legs.map((l) => l.kind).join(" "));
   check("yields and growth rates are read in percentage points", [2, 3, 4].every((i) => legs[i].kind === "diff" && (legs[i] as any).perPoint === 100) && (legs[5] as any).perPoint === 1, legs.slice(2, 6));
   check("a z-score or rate of change is read in its own units", (await E.sensitivityLeg("ADC:close", { kind: "zscore", period: 20 })).kind === "level" && (await E.sensitivityLeg("ADC:close", { kind: "rsi", period: 14 })).kind === "pct");
-  const sp2 = E.sensitivityPair({ dates: ["a", "b", "c", "d", "e"], valuesA: [10, 11, 12, 13, 14], valuesB: [1, 2, -1, 3, 6] }, { a: { kind: "pct" }, b: { kind: "pct" } });
-  check("a change to or from a negative value is left out, not zero", sp2.skipped === 2 && sp2.dates.join() === "b,e" && sp2.b.every((v) => Math.abs(v - 100 * Math.log(2)) < 1e-9), sp2);
+  check("RSI and realized vol of a yield are read as the indicator, not in the yield's points", (await E.sensitivityLeg("ADC:Dividend Yield", { kind: "rsi", period: 14 })).kind === "pct" && (await E.sensitivityLeg("ADC:Dividend Yield", { kind: "vol", period: 20 })).kind === "pct" && (await E.sensitivityLeg("ADC:Dividend Yield", { kind: "sma", period: 20 })).kind === "diff");
+  const al2 = { dates: ["a", "b", "c", "d", "e"], valuesA: [10, 11, 12, 13, 14], valuesB: [1, 2, -1, 3, 6] }, pp = { a: { kind: "pct" as const }, b: { kind: "pct" as const } };
+  const us = E.usablePeriods(al2, pp), sp2 = E.sensitivityPair(us, pp);
+  check("a value at or below zero drops its period; the next change runs from the last usable one", us.skippedDates.join() === "c" && sp2.dates.join() === "b,d,e" && Math.abs(sp2.b[1] - 100 * Math.log(1.5)) < 1e-9 && Math.abs(sp2.a[1] - 100 * Math.log(13 / 11)) < 1e-9, sp2);
+  check("a level leg keeps values at or below zero", E.usablePeriods(al2, { a: { kind: "pct" }, b: { kind: "level" } }).dates.length === 5);
+  // The change mode can be chosen for a stock metric.
+  check("a multiple can be read as a level change, a yield as a % change", (await E.sensitivityLeg("ADC:P/FFO FY2", null, "level")).kind === "level" && (await E.sensitivityLeg("ADC:Dividend Yield", null, "pct")).kind === "pct" && (await E.sensitivityLeg("ADC:close", null, "level")).kind === "pct" && (await E.sensitivityLeg("ADC:P/FFO FY2", { kind: "zscore", period: 20 }, "pct")).kind === "level");
+  const lg = await E.sensitivityLegs("ADC:Dividend Yield", "ADC:close"), lr = await E.sensitivityLegs("ADC:Dividend Yield", "MACRO:DGS10");
+  check("a yield on a price reads bp per +1%", E.sensitivityBetaUnit(lg.a, lg.b) === "bp per +1%" && (lg.a as any).perPoint === 10000 && (lr.b.kind !== "diff" || E.sensitivityBetaUnit(lr.a, lr.b) === "pp per +100bp"), lg);
   const sp3 = E.sensitivityPair({ dates: ["a", "b", "c"], valuesA: [0.045, 0.046, 0.044], valuesB: [100, 101, 99] }, { a: { kind: "diff", perPoint: 100 }, b: { kind: "pct" } });
-  check("a decimal yield moves in points", Math.abs(sp3.a[0] - 0.1) < 1e-9 && Math.abs(sp3.a[1] + 0.2) < 1e-9 && sp3.skipped === 0, sp3.a);
+  check("a decimal yield moves in points", Math.abs(sp3.a[0] - 0.1) < 1e-9 && Math.abs(sp3.a[1] + 0.2) < 1e-9, sp3.a);
   check("beta units", E.sensitivityBetaUnit({ kind: "pct" }, { kind: "pct" }) === "% per +1%" && E.sensitivityBetaUnit({ kind: "pct" }, { kind: "diff", perPoint: 1 }) === "% per +100bp" && E.sensitivityBetaUnit({ kind: "diff", perPoint: 1 }, { kind: "level" }) === "pp per +1 unit");
 
   // ── Correlation statistics on part of the history ──
@@ -199,6 +206,36 @@ async function main() {
   check("works with a lag", lagd.summary.observations === 600 && Math.abs(lagd.summary.beta) < 0.2, lagd.summary.beta);
   const few = await E.fetchPairwiseCorrelation("T:close", "U:close", 60, "sensitivity", { ...ov, startDate: dd[1195] });
   check("too little since the start date is said", /Only 5 periods since/.test(few.error ?? ""), few.error);
+
+  // ── Macro Sensitivity "Corr →": the Pair tab gives back the row ──
+  const MS = await import("../client/src/lib/macroSensitivity"), SE = await import("../client/src/lib/macroSensEngine"), CF = await import("../client/src/lib/chartFrequency");
+  check("quarter keys", CF.periodKey("2026-01-02", "quarterly") === "2026-Q1" && CF.periodKey("2026-03-31", "quarterly") === "2026-Q1" && CF.periodKey("2026-04-01", "quarterly") === "2026-Q2" && CF.periodKey("2026-12-31", "quarterly") === "2026-Q4" && CF.periodKey("2026-11-25", "monthly") === "2026-11");
+  const qs = CF.downsampleSeries([["2026-01-05", 1], ["2026-03-30", 2], ["2026-04-01", 3], ["2026-06-30", 4], ["2026-07-01", 5]].map(([time, value]) => ({ time: time as string, value: value as number })), "quarterly");
+  check("quarterly bars hold the quarter's last value", qs.map((p) => `${p.time}=${p.value}`).join() === "2026-03-30=2,2026-06-30=4,2026-07-01=5", qs);
+  const long = days(4200); let fx = 60, yv = 15;
+  // Y dips to or below zero for a while (a negative estimate), so the zero rule is exercised.
+  const raw4 = long.map((time, i) => { const x = gauss(); fx = Math.max(1, fx * Math.exp(x / 100)); yv *= Math.exp((0.6 * x + 0.5 * gauss()) / 100); return { time, f: fx, y: i > 1500 && i < 1640 ? -2 : yv }; });
+  const fP = raw4.map((p) => ({ time: p.time, value: p.f })), yP = raw4.map((p) => ({ time: p.time, value: p.y }));
+  const off: string[] = []; let tried = 0;
+  for (const freq of ["daily", "weekly", "monthly", "quarterly"] as const) for (const lag of [0, 2]) for (const lookback of ["5y", "all"]) for (const mode of ["pct", "level"] as const) {
+    const start = lookback === "all" ? "" : long[long.length - 1300];
+    const cfg: any = { factorKind: "pct", factorToBp: 1, lag, startDate: start, rollWindow: 12, regimeWindow: 4, minObs: 8, sparkPoints: 60, yKind: mode === "level" ? "level" : "log", yScale: 1 };
+    const row: any = MS.computeMacroSensitivity({ ticker: "T", stock: MS.samplePeriods(yP.map((p) => p.time), yP.map((p) => p.value), freq), factor: MS.samplePeriods(fP.map((p) => p.time), fP.map((p) => p.value), freq), market: null, cfg });
+    const h = SE.corrHandoffFor("T", { factorLabel: "", factorKind: "pct", freq, market: null, lag, lookback, rollWindow: 12, regimeWindow: 4, factorSpec: "U:close", yMetric: "P/FFO FY2", yMode: mode, yUnit: "" });
+    const pr: any = await E.fetchPairwiseCorrelation(h.specA, h.specB, h.window, h.mode, { freq: h.freq, lagBars: h.lag, startDate: start, changeA: h.changeA, overrideA: yP, overrideB: fP });
+    tried++;
+    const roll = pr.rollingBeta?.[pr.rollingBeta.length - 1]?.value;
+    if (row.skip || pr.error || Math.abs(row.beta - pr.summary.beta) > 6e-5 || row.n !== pr.summary.observations || Math.abs(row.rollNow - roll) > 1e-3) off.push(`${freq} lag ${lag} ${lookback} ${mode}: row ${row.skip ?? `${row.beta} n${row.n} roll ${row.rollNow}`} vs ${pr.error ?? `${pr.summary.beta} n${pr.summary.observations} roll ${roll}`}`);
+  }
+  check(`the hand-off gives back the row's beta, periods and rolling beta (${tried} set-ups, values at or below zero included)`, off.length === 0, off.slice(0, 4));
+  const hq = SE.corrHandoffFor("ADC", { factorLabel: "", factorKind: "diff", freq: "quarterly", market: null, lag: 1, lookback: "10y", rollWindow: 6, regimeWindow: 2, factorSpec: "MACRO:DGS10" });
+  check("a price run hands off quarterly bars, its own lag and the table's window floor", hq.freq === "quarterly" && hq.lag === 1 && hq.window === 10 && hq.specA === "ADC:close" && !("changeA" in hq) && hq.timeRange === "all", hq);
+  check("own-unit level runs are quoted per +100bp, bp ones per bp", SE.betaUnitLabel({ factorKind: "diff", yMetric: "P/FFO FY2", yMode: "level", yUnit: "", yPer100: true }) === "units of P/FFO FY2 per +100bp" && SE.betaUnitLabel({ factorKind: "diff", yMetric: "Dividend Yield", yMode: "level", yUnit: "bp" }) === "bp of Dividend Yield per bp" && SE.betaUnitLabel({ factorKind: "pct", yMetric: "P/FFO FY2", yMode: "level", yUnit: "", yPer100: true }) === "units of P/FFO FY2 per +1%" && MS.betaScaleOf({ factorKind: "diff", yKind: "level", yPer100: true }) === 100 && MS.betaScaleOf({ factorKind: "diff", yKind: "level" }) === 1 && MS.betaScaleOf({ factorKind: "pct", yKind: "level", yPer100: true }) === 1);
+  check("a run saved before that keeps its per-bp label", SE.betaUnitLabel({ factorKind: "diff", yMetric: "P/FFO FY2", yMode: "level", yUnit: "" }) === "units of P/FFO FY2 per bp");
+  // Few periods: as few as the table shows.
+  const short = long.slice(-9 * 66);
+  const sh: any = await E.fetchPairwiseCorrelation("T:close", "U:close", 12, "sensitivity", { freq: "quarterly", overrideA: short.map((time, i) => ({ time, value: 50 + i * 0.1 + gauss() })), overrideB: short.map((time) => ({ time, value: 80 + gauss() })) });
+  check("a row with 8 or 9 periods opens", !sh.error && sh.summary.observations >= 8 && sh.summary.observations <= 10 && JSON.stringify(sh).indexOf("NaN") < 0 && [sh.summary.beta, sh.summary.correlation, sh.summary.pValue].every(Number.isFinite) && sh.acfA.every((p: any) => Number.isFinite(p.value)), { n: sh.summary.observations, err: sh.error });
 
   check("last complete month", L.lastCompleteMonth("2026-11-25") === "2026-10" && L.lastCompleteMonth("2026-10-30") === "2026-10" && L.lastCompleteMonth("2026-11-30") === "2026-11");
   const mi = new Map([["2026-01", 0], ["2026-02", 1], ["2026-03", 2]]);
