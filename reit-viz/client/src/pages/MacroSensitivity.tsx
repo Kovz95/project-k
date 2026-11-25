@@ -71,6 +71,8 @@ interface SkippedEntry { ticker: string; reason: string }
 
 /** Correlation page pick-up key (read in Correlation.tsx). */
 export const CORR_HANDOFF_KEY = "reit-viz:corr-handoff";
+/** Row buttons that leave the page, while a run is going. */
+const MID_RUN_TITLE = "Available when the run finishes: leaving this page mid-run loses the names still to come. Press Stop to open it now.";
 
 const FREQS: Array<{ key: SensFreq; label: string; short: string }> = [
   { key: "daily", label: "Daily", short: "D" },
@@ -861,12 +863,14 @@ export default function MacroSensitivity() {
                       <td className="px-2 py-1 whitespace-nowrap">
                         <button onClick={() => openCorrelation(r.ticker)} disabled={running || !runMeta}
                           className="text-[10px] px-1.5 py-0.5 rounded border border-sky-500/40 text-sky-300 bg-sky-500/10 enabled:hover:bg-sky-500/25 mr-1 disabled:opacity-40 disabled:cursor-not-allowed"
-                          title={running ? "Available when the run finishes: leaving this page mid-run loses the names still to come. Press Stop to open it now." : "Open this stock vs the factor on the Correlation page in Sensitivity mode (same β units, frequency and rolling window as this table). Its rolling β matches this table's rolling β when there's no market control; its β is this table's factor-only β: same lookback and lag (a quarterly run opens on monthly bars, so it can differ)."}
+                          title={running ? MID_RUN_TITLE : "Open this stock vs the factor on the Correlation page in Sensitivity mode (same β units, frequency and rolling window as this table). Its rolling β matches this table's rolling β when there's no market control; its β is this table's factor-only β: same lookback and lag (a quarterly run opens on monthly bars, so it can differ)."}
                           data-testid={`msens-corr-${r.ticker}`}>
                           Corr →
                         </button>
                         <button onClick={() => sendConfigToCharts({ ticker: r.ticker, label: "Macro sensitivity", source: "research:macrosens", indicators: [] })}
-                          className="text-[10px] px-1.5 py-0.5 rounded border border-border text-muted-foreground hover:text-foreground hover:bg-muted/40"
+                          disabled={running}
+                          className="text-[10px] px-1.5 py-0.5 rounded border border-border text-muted-foreground enabled:hover:text-foreground enabled:hover:bg-muted/40 disabled:opacity-40 disabled:cursor-not-allowed"
+                          title={running ? MID_RUN_TITLE : undefined}
                           data-testid={`msens-chart-${r.ticker}`}>
                           Chart →
                         </button>
