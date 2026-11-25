@@ -3,6 +3,7 @@
  * Mirrors the server-side correlation routes and returns identical response shapes.
  */
 import { resolveSeriesDataStatic, isStaticMode, fetchMacroCatalog, DataPoint } from "./macroStatic";
+import { clientChangeSpec } from "./metricChangeClient";
 import { apiRequest } from "./queryClient";
 import { downsampleSeries, dateOfTimestamp, periodKey } from "./chartFrequency";
 import { fetchIntradayBars } from "./fetchIntradayBars";
@@ -367,6 +368,8 @@ export interface PairwiseResult {
     mode: string;
     /** "sensitivity" mode only: unit of β (e.g. "% per +100bp"). */
     betaUnit?: string;
+    /** "sensitivity" mode only: periods left out because a value at or below zero has no % change. */
+    skipped?: number;
     autoCorrelationA: number;
     autoCorrelationB: number;
     effectiveN: number;
@@ -491,12 +494,23 @@ type AlignedPair = { dates: string[]; valuesA: number[]; valuesB: number[] };
 
 // "Sensitivity" mode: each leg in its natural sensitivity unit, matching the
 // Macro Sensitivity table — rate-type macro series (unit "%" / "bps") as the
-// change in percentage points (1 = 100bp), everything else as log % change.
-// β of A on B is then "% per +100bp" or "% per +1%".
-type SensLeg = { kind: "pct" } | { kind: "diff"; perPoint: number };
+// change in percentage points (1 = 100bp), prices and multiples as log % change.
+// A stock metric follows the app's one change rule (shared/metricChange): yields,
+// cap rates and growth rates in percentage points, anything else that can be ≤ 0
+// (revisions, spreads, z-scores) in its own units.
+// β of A on B is then "% per +100bp", "% per +1%", "pp per …" or "units per …".
+export type SensLeg = { kind: "pct" } | { kind: "diff"; perPoint: number } | { kind: "level" };
 
-async function sensitivityLeg(spec: string): Promise<SensLeg> {
-  if (!spec.toUpperCase().startsWith("MACRO:")) return { kind: "pct" };
+export async function sensitivityLeg(spec: string, transform?: LegTransform | null): Promise<SensLeg> {
+  // A rate of change or z-score of any series has no % change: it crosses zero.
+  if (transform && (transform.kind === "roc" || transform.kind === "zscore") && transform.period >= 2) return { kind: "level" };
+  if (!spec.toUpperCase().startsWith("MACRO:")) {
+    if (/^BASKET:/i.test(spec)) return { kind: "pct" };
+    // Stored units here (a decimal yield is 0.045): clientChangeSpec, not the ×100 client one.
+    const cs = clientChangeSpec(spec.slice(spec.indexOf(":") + 1));
+    if (cs.mode === "pct") return { kind: "pct" };
+    return cs.unit === "bp" ? { kind: "diff", perPoint: cs.scale / 100 } : cs.unit === "pp" ? { kind: "diff", perPoint: cs.scale } : { kind: "level" };
+  }
   const id = spec.slice(spec.indexOf(":") + 1);
   try {
     const meta = (await fetchMacroCatalog()).find((c) => c.id === id);
@@ -506,23 +520,37 @@ async function sensitivityLeg(spec: string): Promise<SensLeg> {
   return { kind: "pct" };
 }
 
+/** Period changes in the leg's unit; NaN where there's no % change (a value at or below zero). */
 function sensitivityChanges(values: number[], leg: SensLeg): number[] {
-  if (leg.kind === "pct") return logReturns(values).map((r) => r * 100);
   const out: number[] = [];
-  for (let i = 1; i < values.length; i++) out.push((values[i] - values[i - 1]) * leg.perPoint);
+  for (let i = 1; i < values.length; i++) {
+    const a = values[i - 1], b = values[i];
+    out.push(leg.kind === "pct" ? (a > 0 && b > 0 ? Math.log(b / a) * 100 : NaN) : (b - a) * (leg.kind === "diff" ? leg.perPoint : 1));
+  }
   return out;
 }
 
 export function sensitivityBetaUnit(legA: SensLeg, legB: SensLeg): string {
-  return `${legA.kind === "pct" ? "%" : "pp"} per +${legB.kind === "pct" ? "1%" : "100bp"}`;
+  const a = { pct: "%", diff: "pp", level: "units" }[legA.kind], b = { pct: "1%", diff: "100bp", level: "1 unit" }[legB.kind];
+  return `${a} per +${b}`;
+}
+
+/** Both legs' changes on the same dates. Dates where either has none are left out (they used to
+ *  count as "no change", which dragged β toward zero). */
+export function sensitivityPair(al: { dates: string[]; valuesA: number[]; valuesB: number[] }, legs: { a: SensLeg; b: SensLeg }): { a: number[]; b: number[]; dates: string[]; skipped: number } {
+  const ca = sensitivityChanges(al.valuesA, legs.a), cb = sensitivityChanges(al.valuesB, legs.b);
+  const out = { a: [] as number[], b: [] as number[], dates: [] as string[], skipped: 0 };
+  for (let i = 0; i < ca.length; i++) {
+    if (!Number.isFinite(ca[i]) || !Number.isFinite(cb[i])) { out.skipped++; continue; }
+    out.a.push(ca[i]); out.b.push(cb[i]); out.dates.push(al.dates[i + 1]);
+  }
+  return out;
 }
 
 function modeTransformPair(
   al: AlignedPair, mode: string, legs?: { a: SensLeg; b: SensLeg } | null,
-): { a: number[]; b: number[]; dates: string[] } {
-  if (mode === "sensitivity" && legs) {
-    return { a: sensitivityChanges(al.valuesA, legs.a), b: sensitivityChanges(al.valuesB, legs.b), dates: al.dates.slice(1) };
-  }
+): { a: number[]; b: number[]; dates: string[]; skipped?: number } {
+  if (mode === "sensitivity" && legs) return sensitivityPair(al, legs);
   if (mode === "returns") return { a: logReturns(al.valuesA), b: logReturns(al.valuesB), dates: al.dates.slice(1) };
   if (mode === "changes") return { a: simpleChanges(al.valuesA), b: simpleChanges(al.valuesB), dates: al.dates.slice(1) };
   return { a: al.valuesA, b: al.valuesB, dates: al.dates };
@@ -544,7 +572,7 @@ async function computePairwiseStatic(
   const alignedFull = alignSeries(dataA, dataB,
     freq === "weekly" || freq === "monthly" ? (t) => periodKey(t, freq) : undefined);
   const sensLegs = mode === "sensitivity"
-    ? { a: await sensitivityLeg(specA), b: await sensitivityLeg(specB) }
+    ? { a: await sensitivityLeg(specA, legTA), b: await sensitivityLeg(specB, legTB) }
     : null;
 
   if (alignedFull.dates.length < 10) {
@@ -567,6 +595,7 @@ async function computePairwiseStatic(
   }
 
   const mt = modeTransformPair(aligned, mode, sensLegs);
+  if (mt.a.length < 10) return emptyPairwiseResult(mode, "Too few periods with a usable change on both series", mt.a.length);
   const transformedA: number[] = mt.a;
   const transformedB: number[] = mt.b;
   const transformDates: string[] = mt.dates;
@@ -691,7 +720,7 @@ async function computePairwiseStatic(
       alpha: Math.round(alpha * 100000) / 100000,
       observations: n,
       mode,
-      ...(sensLegs ? { betaUnit: sensitivityBetaUnit(sensLegs.a, sensLegs.b) } : {}),
+      ...(sensLegs ? { betaUnit: sensitivityBetaUnit(sensLegs.a, sensLegs.b), ...(mt.skipped ? { skipped: mt.skipped } : {}) } : {}),
       autoCorrelationA: acfA[0]?.value || 0,
       autoCorrelationB: acfB[0]?.value || 0,
       effectiveN: adj.effectiveN,

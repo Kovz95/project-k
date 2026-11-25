@@ -117,6 +117,7 @@ import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { fetchGroupMatrix, type GroupMatrixData } from "@/lib/correlationEngine";
 import type { DataPoint } from "@/lib/macroStatic";
 import { GroupMatrixView } from "@/components/GroupMatrixView";
+import { DEFAULT_REGRESSION, RegressionPanel, normalizeRegression, type RegressionCfg } from "@/components/RegressionPanel";
 import { VirtualRows } from "@/components/VirtualRows";
 import { useGroupScope } from "@/lib/useGroupScope";
 import { hasScopeFilters, scopeLabel, type ScopeRow, type ScopeSource } from "@/lib/groupScope";
@@ -152,6 +153,7 @@ interface PairwiseResult {
     mode: string;
     /** "sensitivity" mode only: unit of β (e.g. "% per +100bp"). */
     betaUnit?: string;
+    skipped?: number;
     autoCorrelationA: number;
     autoCorrelationB: number;
     effectiveN: number;
@@ -3276,7 +3278,8 @@ function takeCorrHandoff(): CorrHandoff | null {
 
 export default function Correlation() {
   const [initialHandoff] = useState(takeCorrHandoff);
-  const [activeTab, setActiveTab] = useState<"pairwise" | "matrix" | "drivers" | "dislocations">("pairwise");
+  const [activeTab, setActiveTab] = useState<"pairwise" | "matrix" | "drivers" | "dislocations" | "regression">("pairwise");
+  const [regression, setRegression] = useState<RegressionCfg>(DEFAULT_REGRESSION);
 
   // Pairwise state
   const [specA, setSpecA] = useState(initialHandoff?.specA ?? "SPG:close");
@@ -3499,7 +3502,8 @@ export default function Correlation() {
     sidebarCollapsed,
     sidebarWidth,
     dislocIndicators: dislocIndicatorsWs,
-  }), [activeTab, specA, specB, corrMode, corrWindow, matrixSpecs, visibleWindows, visibleCorrCharts, corrLayout, corrPanesVisible, corrTimeRange, corrFreq, customWindow, customWindowOn, corrLag, corrTransformA, corrTransformB, indicatorsMap, uniMode, uniWindow, uniCustomWindow, uniMetric, uniScope, uniTransform, uniLag, uniGroup.filters, uniGroup.nations, uniGroup.exchanges, uniGroup.source, uniGroup.manual, uniGroup.limit, uniFreq, corrBasketId, sidebarCollapsed, sidebarWidth, dislocIndicatorsWs]);
+    regression,
+  }), [regression, activeTab, specA, specB, corrMode, corrWindow, matrixSpecs, visibleWindows, visibleCorrCharts, corrLayout, corrPanesVisible, corrTimeRange, corrFreq, customWindow, customWindowOn, corrLag, corrTransformA, corrTransformB, indicatorsMap, uniMode, uniWindow, uniCustomWindow, uniMetric, uniScope, uniTransform, uniLag, uniGroup.filters, uniGroup.nations, uniGroup.exchanges, uniGroup.source, uniGroup.manual, uniGroup.limit, uniFreq, corrBasketId, sidebarCollapsed, sidebarWidth, dislocIndicatorsWs]);
 
   const pinFromDriver = useCallback((a: string, b: string, window: number) => {
     setSpecA(a);
@@ -3668,6 +3672,7 @@ export default function Correlation() {
   }, []);
 
   const restoreCorrelation = useCallback((state: any) => {
+    if (state.regression !== undefined) setRegression(normalizeRegression(state.regression));
     if (state.activeTab !== undefined) {
       // Old Universe/Basket/Matrix tabs all merged into ONE Matrix tab with a
       // scope selector; map legacy saves onto it.
@@ -4028,11 +4033,33 @@ export default function Correlation() {
             >
               <Radar className="w-3 h-3 mr-0.5" /> Disloc
             </Button></Hinted>
+            <Hinted id="tab-regression"><Button
+              variant={activeTab === "regression" ? "default" : "secondary"}
+              size="sm"
+              className="h-7 text-[10px] px-1.5 w-full col-span-2"
+              onClick={() => setActiveTab("regression")}
+              data-testid="tab-regression"
+            >
+              <TrendingUp className="w-3 h-3 mr-0.5" /> Regression
+            </Button></Hinted>
           </div>
           <GridProminenceToggle className="mt-1.5" />
         </div>
 
-        {activeTab === "dislocations" ? (
+        {activeTab === "regression" ? (
+          <div className="p-3 flex-1 overflow-y-auto space-y-3">
+            <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">Regression</div>
+            <div className="text-[11px] text-muted-foreground leading-relaxed">
+              Pick X and Y in the main panel, type how far X moves, and press Run. The answer is how far Y has moved with it, with a likely range.
+            </div>
+            <div className="border border-border/20 rounded p-2 bg-card/20 text-[10px] text-muted-foreground space-y-1">
+              <div className="font-semibold text-foreground/70">How to read it</div>
+              <div>Pool a group for the steadier number; one name's history is usually too noisy on its own.</div>
+              <div>When Y contains X (a multiple and its estimate), the arithmetic is split from what actually reacted.</div>
+              <div>It measures how two things have moved together, not whether one causes the other.</div>
+            </div>
+          </div>
+        ) : activeTab === "dislocations" ? (
           <div className="p-3 flex-1 overflow-y-auto space-y-3">
             <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">Dislocation Scan</div>
             <div className="text-[11px] text-muted-foreground leading-relaxed">
@@ -4145,9 +4172,10 @@ export default function Correlation() {
               </Select>
               {corrMode === "sensitivity" && (
                 <div className="text-[9px] text-muted-foreground leading-snug" data-testid="corr-mode-sens-note">
-                  Same units as Macro Sensitivity: stocks as % returns, rate-type macro series
-                  (yields, spreads) as changes in percentage points, other macro series as % changes.
-                  β is then % per +100bp or % per +1%.
+                  Same units as Macro Sensitivity: prices and multiples as % changes, yields, rates and
+                  growth rates as changes in percentage points, other macro series as % changes, and
+                  anything that can be negative in its own units. β is then, for example, % per +100bp
+                  or % per +1%. Periods with no % change (a value at or below zero) are left out.
                 </div>
               )}
             </div>
@@ -4660,7 +4688,9 @@ export default function Correlation() {
 
       {/* Main content area */}
       <div className="flex-1 flex flex-col overflow-hidden min-h-0">
-        {activeTab === "dislocations" ? (
+        {activeTab === "regression" ? (
+          <RegressionPanel cfg={regression} onChange={setRegression} tickers={tickers as any} macro={macroCatalog} />
+        ) : activeTab === "dislocations" ? (
           <DislocationScanPanel
             universeMeta={uniBaseList}
             allMeta={tickers as any}
@@ -5358,7 +5388,7 @@ function PairwiseView({
           ...(lagBars !== 0 ? [{ label: "Lag", value: `${lagBars > 0 ? "+" : ""}${lagBars} bars`, color: TW_FUCHSIA_400, sub: lagBars > 0 ? "B leads A" : "A leads B" }] : []),
           { label: "Spearman ρₛ", value: (s.spearmanCorrelation ?? 0).toFixed(4), color: corrColor(s.spearmanCorrelation ?? 0) },
           { label: "R²", value: s.rSquared.toFixed(4), color: TW_SLATE_400 },
-          { label: "Beta (β)", value: s.betaUnit ? s.beta.toFixed(2) : s.beta.toFixed(4), color: TW_SLATE_400, sub: s.betaUnit },
+          { label: "Beta (β)", value: s.betaUnit ? s.beta.toFixed(2) : s.beta.toFixed(4), color: TW_SLATE_400, sub: s.betaUnit ? `${s.betaUnit}${s.skipped ? ` · ${s.skipped} periods left out (value ≤ 0)` : ""}` : s.betaUnit },
           { label: "Observations", value: String(s.observations), color: TW_SLATE_400 },
           { label: "Eff. N*", value: String(s.effectiveN), color: s.effectiveN < s.observations * 0.5 ? "#ef4444" : TW_SLATE_400 },
           { label: "t-Stat", value: s.tStat.toFixed(3), color: TW_SLATE_400 },

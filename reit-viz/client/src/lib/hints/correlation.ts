@@ -23,7 +23,7 @@ export const HINT_PAGE: HintPageSpec = {
     "corr", "uni", "disloc", "driver", "matrix", "hrp", "acf", "tab",
     "toggle-corr-chart", "methodology-toggle", "run-driver-scan", "run-disloc-scan", "group-matrix",
   ],
-  files: ["client/src/pages/Correlation.tsx", "client/src/components/GroupMatrixView.tsx", "client/src/components/DislocRankPanel.tsx"],
+  files: ["client/src/pages/Correlation.tsx", "client/src/components/GroupMatrixView.tsx", "client/src/components/DislocRankPanel.tsx", "client/src/components/RegressionPanel.tsx"],
   // Shared components mounted under this page's prefixes (phase T5 catalogs):
   // the matrix metric picker is `MetricPicker`, not a page control.
   exempt: ["uni-corr-metric"],
@@ -35,9 +35,26 @@ const MODE_LINES =
   "Levels: raw values — only meaningful for cointegrated pairs; ADF and Engle–Granger diagnostics appear.";
 
 const SENS_LINE =
-  "Sensitivity (β units): the Macro Sensitivity convention — stocks as % returns, yield-type macro as percentage-point changes, other macro as % changes, so β reads as % per +100bp or % per +1%.";
+  "Sensitivity (β units): the Macro Sensitivity convention — prices and multiples as % changes, yields, rates and growth rates as percentage-point changes, other macro as % changes, anything that can be negative in its own units, so β reads as % per +100bp or % per +1%.";
 
 export const CORR_HINTS: HintCatalog = {
+  // ── Regression (lib/metricRegression) ──
+  "tab-regression": { does: "If one metric moves this much, how much does another move? Any two metrics, on one name or pooled over a group." },
+  "corr-reg-xkind": { does: "Where X comes from: each stock's own metric (its estimate, its multiple, its price), one macro series, or one ticker's price or metric.", note: "With a macro series or one ticker, every name faces the same X, so 'vs peers' can't be used." },
+  "corr-reg-macro": { does: "The macro series whose move is X. Rates and spreads move in basis points, other series in %." },
+  "corr-reg-move": { does: "How far X moves. The answer updates as you type.", read: "In % for prices, multiples and per-share estimates, in bp for yields and rates, otherwise in the metric's own units." },
+  "corr-reg-run": { does: "Load both metrics for the names below and fit the line. Changing the settings after that refits without another click." },
+  "corr-reg-cancel": { does: "Stop the run." },
+  "corr-reg-window": { does: "Changes are measured over windows this long that never overlap.", read: "Longer windows let slow reactions show but leave fewer observations." },
+  "corr-reg-lag": { does: "Compare Y's move with X's move this many windows earlier (+) or later (−). 0 = the same window." },
+  "corr-reg-trim": { does: "Leave out the biggest X moves, rises and falls alike.", read: "A few data glitches or near-zero estimates can decide the whole answer. The cutoff used is shown under the size table.", note: "Only X is used to drop points, so the answer isn't picked by how Y did." },
+  "corr-reg-side": { does: "Use both directions, or only the windows where X rose or fell." },
+  "corr-reg-years": { does: "How much history to use." },
+  "corr-reg-peers": { does: "Measure both moves against the group's average that window, so a market or rate move that hit every name isn't credited to X.", note: "Off for one name, or when every name faces the same X." },
+  "corr-reg-roll": { does: "Take out the yearly step when FY1 and FY2 move on to the next fiscal year, from estimates and the multiples and yields built on them.", read: "Without this, the roll looks like a big estimate raise and a drop in the multiple every year." },
+  "corr-reg-scope": { does: "Pool a group into one answer, or use one name's history alone.", read: "One name is usually too noisy to trust by itself." },
+  "corr-reg-focus-clear": { does: "Stop highlighting this name." },
+  "corr-reg-csv": { does: "Download the by-name table." },
   // ── Disloc › Reversion rank (lib/dislocRank) ──
   "disloc-rank": {
     does: "Reversion-rank settings: the |z| a spread counts as stretched at, the trailing window its z is measured over, when it counts as reverted, and the fewest past episodes a pair needs to be ranked.",
@@ -210,7 +227,8 @@ export const CORR_HINTS: HintCatalog = {
   "matrix-list-load": { does: "Replace the custom list with this saved list." },
   "matrix-list-update": { does: "Overwrite this saved list with the current custom series." },
   "matrix-list-delete": { does: "Delete this saved list (no undo)." },
-  "matrix-preset": { does: "Replace the custom list with this preset set of REITs and macro series." },  "uni-corr-mode": {
+  "matrix-preset": { does: "Replace the custom list with this preset set of REITs and macro series." },
+  "uni-corr-mode": {
     does: "How every series is transformed before the matrix is computed.",
     read: MODE_LINES,
     note: "Applies to all three scopes. Sensitivity mode exists only on the Pair tab.",
@@ -439,6 +457,20 @@ export function corrHint(id: string, extra?: Partial<Hint>): Hint {
 
 // ── Explainers ("?" popovers) ───────────────────────────────────────────────
 export const CORR_EXPLAINERS: ExplainerCatalog = {
+  "corr-reg-how": {
+    title: "How Regression works",
+    intro: "It measures how Y has moved when X moved, over windows that never overlap, and turns that into an answer for the move you type.",
+    rows: [
+      { label: "Pooling", does: "Every name's windows go into one line.", reads: "One name's history is usually too noisy to answer this alone." },
+      { label: "vs peers", does: "Each window's moves are measured against the group's average that window.", reads: "A rate or market move that hit every name isn't credited to X." },
+      { label: "Likely range", does: "95% range. Errors are clustered by window and by name.", reads: "If it crosses zero there's no clear link." },
+      { label: "Arithmetic and the rest", does: "When Y is built from X, such as P/FFO and FFO, part of the move is certain by construction.", reads: "Only the rest tells you how the market reacted." },
+      { label: "By size", does: "The same line fitted on small, medium and large X moves.", reads: "If it fades, a big move does less per step than a small one." },
+      { label: "Pulled slope", does: "A name's own slope, moved toward the group by how noisy it is.", reads: "The better single-name number." },
+      { label: "Placebo and slid dates", does: "The same test with another name's X, and with the dates shifted out of line.", reads: "Both should find nothing. If they do, don't trust the answer." },
+    ],
+    more: "docs/metric-regression-plan.md",
+  },
   "corr-mode": {
     title: "Correlation modes",
     intro: "Each leg is transformed bar by bar before anything is correlated. The mode decides what question the ρ answers; Sensitivity exists only on the Pair tab.",
@@ -446,7 +478,7 @@ export const CORR_EXPLAINERS: ExplainerCatalog = {
       { label: "Log Returns", does: "ln(x_t / x_t−1). Removes trend and makes the series stationary.", reads: "Do they move together day to day? The standard for co-movement and beta." },
       { label: "Simple Changes", does: "x_t − x_t−1. For series already in rates or points: yields, spreads, RSI, occupancy.", reads: "A 10 bp move, not a 2.5 % move." },
       { label: "Levels", does: "Raw values. ADF tests each leg for a unit root; Engle–Granger tests the pair for cointegration.", reads: "Only meaningful when the pair is cointegrated — otherwise two trends correlate for no reason." },
-      { label: "Sensitivity (β units)", does: "Stocks as % returns, yield-type macro as percentage-point changes, other macro as % changes.", reads: "β = % move per +100 bp or per +1 %, matching the Macro Sensitivity page." },
+      { label: "Sensitivity (β units)", does: "Prices and multiples as % changes, yields, rates and growth rates as percentage-point changes, other macro as % changes, anything that can be negative in its own units.", reads: "β = % move per +100 bp or per +1 %, matching the Macro Sensitivity page." },
     ],
     finding: "Diagnostics follow the mode: in Levels a non-stationary leg or a failed cointegration test is flagged as possibly spurious; in Log Returns a Pearson–Spearman gap above 0.15 is flagged as outlier-driven. Effective N shrinks with AC(1) in every mode.",
   },

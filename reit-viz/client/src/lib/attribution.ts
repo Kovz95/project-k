@@ -334,7 +334,7 @@ async function fyRollInfo(ticker: string, family: BasisFamily, period: BasisPeri
 }
 
 /** Factor lookup forward-filled onto ascending dates. */
-function rollFactorsOn(dates: string[], info: RollInfo): number[] {
+export function rollFactorsOn(dates: string[], info: RollInfo): number[] {
   const keys = [...info.factor.keys()].sort();
   const out: number[] = [];
   let k = 0, cur = keys.length ? info.factor.get(keys[0])! : 1;
