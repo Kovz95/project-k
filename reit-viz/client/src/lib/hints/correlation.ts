@@ -141,6 +141,10 @@ export const CORR_HINTS: HintCatalog = {
     read: MODE_LINES + "\n" + SENS_LINE,
     note: "Cointegration is only tested in Levels mode or when both legs fail the ADF test. In Log Returns a Pearson–Spearman gap above 0.15 is flagged as outlier-driven.",
   },
+  "corr-sample": {
+    does: "How much history the cards, scatter, lag profile, ACF and diagnostics use. Rolling lines and levels always use all of it.",
+    read: "All is the default. Opening a row from Macro Sensitivity sets it to that run's lookback, so the beta matches its table.",
+  },
   "corr-lag-dec": { does: "Shift the lag one bar lower (towards A leading B)." },
   "corr-lag-input": {
     does: "Lag in bars: correlate A(t) with B(t − lag). Positive = B leads A, negative = A leads B, 0 = contemporaneous. Clamped to ±500.",

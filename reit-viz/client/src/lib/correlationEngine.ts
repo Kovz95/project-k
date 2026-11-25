@@ -43,6 +43,10 @@ export interface PairwiseOpts {
   lagBars?: number;
   transformA?: LegTransform | null;
   transformB?: LegTransform | null;
+  /** Statistics (cards, scatter, lag profile, ACF, diagnostics) use changes dated on or after this
+   *  (YYYY-MM-DD, by leg A's date, as Macro Sensitivity's lookback does). Rolling lines and levels
+   *  always use all history. Absent = all history. */
+  startDate?: string;
   /** Pre-resolved series for synthetic legs (e.g. BASKET: specs) — replaces the
    *  spec lookup for that leg. Daily-dated {time,value} points; hourly frequency
    *  forward-fills them onto the other leg's intraday axis like macro series. */
@@ -368,6 +372,8 @@ export interface PairwiseResult {
     mode: string;
     /** "sensitivity" mode only: unit of β (e.g. "% per +100bp"). */
     betaUnit?: string;
+    /** First date the statistics use, when they're limited to part of the history. */
+    since?: string;
     /** "sensitivity" mode only: periods left out because a value at or below zero has no % change. */
     skipped?: number;
     autoCorrelationA: number;
@@ -537,19 +543,26 @@ export function sensitivityBetaUnit(legA: SensLeg, legB: SensLeg): string {
 
 /** Both legs' changes on the same dates. Dates where either has none are left out (they used to
  *  count as "no change", which dragged β toward zero). */
-export function sensitivityPair(al: { dates: string[]; valuesA: number[]; valuesB: number[] }, legs: { a: SensLeg; b: SensLeg }): { a: number[]; b: number[]; dates: string[]; skipped: number } {
+export function sensitivityPair(al: { dates: string[]; valuesA: number[]; valuesB: number[] }, legs: { a: SensLeg; b: SensLeg }): { a: number[]; b: number[]; dates: string[]; skipped: number; skippedDates: string[] } {
   const ca = sensitivityChanges(al.valuesA, legs.a), cb = sensitivityChanges(al.valuesB, legs.b);
-  const out = { a: [] as number[], b: [] as number[], dates: [] as string[], skipped: 0 };
+  const out = { a: [] as number[], b: [] as number[], dates: [] as string[], skipped: 0, skippedDates: [] as string[] };
   for (let i = 0; i < ca.length; i++) {
-    if (!Number.isFinite(ca[i]) || !Number.isFinite(cb[i])) { out.skipped++; continue; }
+    if (!Number.isFinite(ca[i]) || !Number.isFinite(cb[i])) { out.skipped++; out.skippedDates.push(al.dates[i + 1]); continue; }
     out.a.push(ca[i]); out.b.push(cb[i]); out.dates.push(al.dates[i + 1]);
   }
   return out;
 }
 
+/** The part of a transformed pair dated on or after `start` ("" = all of it, same object). */
+function since<T extends { a: number[]; b: number[]; dates: string[] }>(p: T, start: string): { a: number[]; b: number[]; dates: string[] } {
+  if (!start) return p;
+  const i = p.dates.findIndex((d) => d.slice(0, 10) >= start);
+  return i < 0 ? { a: [], b: [], dates: [] } : { a: p.a.slice(i), b: p.b.slice(i), dates: p.dates.slice(i) };
+}
+
 function modeTransformPair(
   al: AlignedPair, mode: string, legs?: { a: SensLeg; b: SensLeg } | null,
-): { a: number[]; b: number[]; dates: string[]; skipped?: number } {
+): { a: number[]; b: number[]; dates: string[]; skippedDates?: string[] } {
   if (mode === "sensitivity" && legs) return sensitivityPair(al, legs);
   if (mode === "returns") return { a: logReturns(al.valuesA), b: logReturns(al.valuesB), dates: al.dates.slice(1) };
   if (mode === "changes") return { a: simpleChanges(al.valuesA), b: simpleChanges(al.valuesB), dates: al.dates.slice(1) };
@@ -559,7 +572,7 @@ function modeTransformPair(
 async function computePairwiseStatic(
   specA: string, specB: string, window: number, mode: string, opts: PairwiseOpts = {}
 ): Promise<PairwiseResult> {
-  const { extraWindows = [], freq = "daily", lagBars = 0, transformA: legTA = null, transformB: legTB = null, overrideA = null, overrideB = null } = opts;
+  const { extraWindows = [], freq = "daily", lagBars = 0, transformA: legTA = null, transformB: legTB = null, startDate = "", overrideA = null, overrideB = null } = opts;
   let [dataA, dataB] = await Promise.all([
     overrideA ? Promise.resolve(overrideA) : resolveSeriesDataStatic(specA),
     overrideB ? Promise.resolve(overrideB) : resolveSeriesDataStatic(specB),
@@ -580,7 +593,7 @@ async function computePairwiseStatic(
   }
 
   // Unlagged mode-transformed pair — drives the correlation-vs-lag profile.
-  const ccPair = modeTransformPair(alignedFull, mode, sensLegs);
+  const ccPair = since(modeTransformPair(alignedFull, mode, sensLegs), startDate);
 
   // Apply the lag: correlate A(t) against B(t − lag); dates follow the A axis.
   const lag = Math.round(lagBars) || 0;
@@ -599,20 +612,24 @@ async function computePairwiseStatic(
   const transformedA: number[] = mt.a;
   const transformedB: number[] = mt.b;
   const transformDates: string[] = mt.dates;
+  // The statistics' sample (the whole pair without a start date); rolling lines keep all history.
+  const st = since(mt, startDate);
+  const skipped = (mt.skippedDates ?? []).filter((d) => !startDate || d.slice(0, 10) >= startDate).length;
+  if (st.a.length < 10) return emptyPairwiseResult(mode, `Only ${st.a.length} periods since ${startDate}`, st.a.length);
 
   // Full-sample correlation (Pearson + Spearman)
-  const fullCorr = pearsonCorrelation(transformedA, transformedB);
-  const fullSpearman = spearmanCorrelation(transformedA, transformedB);
-  const adj = adjustedCorrelation(transformedA, transformedB, fullCorr);
-  const fullCI = fisherCI(fullCorr, Math.min(transformedA.length, transformedB.length));
+  const fullCorr = pearsonCorrelation(st.a, st.b);
+  const fullSpearman = spearmanCorrelation(st.a, st.b);
+  const adj = adjustedCorrelation(st.a, st.b, fullCorr);
+  const fullCI = fisherCI(fullCorr, Math.min(st.a.length, st.b.length));
 
   // ACF + PACF profiles (up to 60 lags, bounded by sample size)
-  const maxLag = Math.max(10, Math.min(60, Math.floor(transformedA.length / 4)));
+  const maxLag = Math.max(10, Math.min(60, Math.floor(st.a.length / 4)));
   const acfA: { lag: number; value: number }[] = [];
   const acfB: { lag: number; value: number }[] = [];
   for (let k = 1; k <= maxLag; k++) {
-    acfA.push({ lag: k, value: Math.round(autocorrelation(transformedA, k) * 10000) / 10000 });
-    acfB.push({ lag: k, value: Math.round(autocorrelation(transformedB, k) * 10000) / 10000 });
+    acfA.push({ lag: k, value: Math.round(autocorrelation(st.a, k) * 10000) / 10000 });
+    acfB.push({ lag: k, value: Math.round(autocorrelation(st.b, k) * 10000) / 10000 });
   }
   const pacfA = pacfFromAcf(acfA.map((d) => d.value)).map((v, i) => ({ lag: i + 1, value: Math.round(v * 10000) / 10000 }));
   const pacfB = pacfFromAcf(acfB.map((d) => d.value)).map((v, i) => ({ lag: i + 1, value: Math.round(v * 10000) / 10000 }));
@@ -676,11 +693,11 @@ async function computePairwiseStatic(
   }
 
   // OLS regression
-  const n = Math.min(transformedA.length, transformedB.length);
+  const n = Math.min(st.a.length, st.b.length);
   let sumX = 0, sumY = 0, sumXY = 0, sumXX = 0;
   for (let i = 0; i < n; i++) {
-    sumX += transformedB[i]; sumY += transformedA[i];
-    sumXY += transformedB[i] * transformedA[i]; sumXX += transformedB[i] * transformedB[i];
+    sumX += st.b[i]; sumY += st.a[i];
+    sumXY += st.b[i] * st.a[i]; sumXX += st.b[i] * st.b[i];
   }
   const mX = sumX / n; const mY = sumY / n;
   const ssXX = sumXX - n * mX * mX;
@@ -693,7 +710,7 @@ async function computePairwiseStatic(
   const step = Math.max(1, Math.floor(n / 500));
   const scatter: { x: number; y: number; date: string }[] = [];
   for (let i = 0; i < n; i += step) {
-    scatter.push({ x: transformedB[i], y: transformedA[i], date: transformDates[i] });
+    scatter.push({ x: st.b[i], y: st.a[i], date: st.dates[i] });
   }
 
   // Level series — the transformed legs as the user sees them (unlagged)
@@ -701,13 +718,14 @@ async function computePairwiseStatic(
   const levelsB = alignedFull.dates.map((d, i) => ({ time: d, value: alignedFull.valuesB[i] }));
 
   // Stationarity tests (ADF on the transformed series)
-  const adfResultA = adfTest(transformedA);
-  const adfResultB = adfTest(transformedB);
+  const adfResultA = adfTest(st.a);
+  const adfResultB = adfTest(st.b);
 
   // Cointegration test (only meaningful for levels/non-stationary series)
   let cointResult: { stat: number; pValue: number; lags: number; isCointegrated: boolean } | null = null;
   if (mode === "levels" || (!adfResultA.isStationary && !adfResultB.isStationary)) {
-    const coint = cointegrationTest(aligned.valuesA, aligned.valuesB);
+    const lv = since({ a: aligned.valuesA, b: aligned.valuesB, dates: aligned.dates }, startDate);
+    const coint = cointegrationTest(lv.a, lv.b);
     cointResult = { stat: coint.stat, pValue: coint.pValue, lags: coint.lags, isCointegrated: coint.isCointegrated };
   }
 
@@ -720,7 +738,8 @@ async function computePairwiseStatic(
       alpha: Math.round(alpha * 100000) / 100000,
       observations: n,
       mode,
-      ...(sensLegs ? { betaUnit: sensitivityBetaUnit(sensLegs.a, sensLegs.b), ...(mt.skipped ? { skipped: mt.skipped } : {}) } : {}),
+      ...(startDate ? { since: st.dates[0] } : {}),
+      ...(sensLegs ? { betaUnit: sensitivityBetaUnit(sensLegs.a, sensLegs.b), ...(skipped ? { skipped } : {}) } : {}),
       autoCorrelationA: acfA[0]?.value || 0,
       autoCorrelationB: acfB[0]?.value || 0,
       effectiveN: adj.effectiveN,

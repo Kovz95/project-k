@@ -480,8 +480,11 @@ export default function MacroSensitivity() {
       // the same rolling span (×3 months).
       const q = runMeta.freq === "quarterly";
       sessionStorage.setItem(CORR_HANDOFF_KEY, JSON.stringify({
-        specA: `${ticker}:close`,
+        specA: `${ticker}:${runMeta.yMetric ?? "close"}`,
         specB: runMeta.factorSpec,
+        // The run's lookback and lead/lag, so Correlation's β is this row's factor-only β.
+        sample: runMeta.lookback,
+        lag: q ? runMeta.lag * 3 : runMeta.lag,
         mode: "sensitivity",
         freq: q ? "monthly" : runMeta.freq,
         window: q ? runMeta.rollWindow * 3 : runMeta.rollWindow,
@@ -856,7 +859,7 @@ export default function MacroSensitivity() {
                       <td className="px-2 py-1 whitespace-nowrap">
                         <button onClick={() => openCorrelation(r.ticker)}
                           className="text-[10px] px-1.5 py-0.5 rounded border border-sky-500/40 text-sky-300 bg-sky-500/10 hover:bg-sky-500/25 mr-1"
-                          title="Open this stock vs the factor on the Correlation page in Sensitivity mode (same β units, frequency and rolling window as this table). Its rolling β matches this table's rolling β when there's no market control; its full-sample β is the raw β over all history, not just the lookback."
+                          title="Open this stock vs the factor on the Correlation page in Sensitivity mode (same β units, frequency and rolling window as this table). Its rolling β matches this table's rolling β when there's no market control; its β is this table's factor-only β: same lookback and lag (a quarterly run opens on monthly bars, so it can differ)."
                           data-testid={`msens-corr-${r.ticker}`}>
                           Corr →
                         </button>

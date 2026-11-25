@@ -41,6 +41,18 @@ negative in its own units), a ROC or z-score transform is read in its own units,
 out with a count on the beta card. Price, multiple, macro and basket legs are unchanged, so Macro Sensitivity's hand-off
 still matches its table.
 
+## Follow-up (2026-11-25): two older Pair-tab problems
+- **Macro Sensitivity's "Corr ->"** passed neither the lookback, the lag nor the Y metric, so Correlation showed a different
+  beta (ADC weekly 5Y: -6.12 in the table, -3.95 on Correlation). The hand-off now carries all three, and the Pair tab has
+  a "Statistics use" control (All / 1Y / 3Y / 5Y / 10Y, `corrSample`, saved in workspaces and templates, All when absent).
+  It limits the cards, scatter, lag profile, ACF and diagnostics (`PairwiseOpts.startDate`, by leg A's date like the
+  table); rolling lines and levels keep all history. Beta and period count match the table for 1Y-10Y, lag 2, and metric
+  runs. A quarterly run still opens on monthly bars, and a run with a non-default change mode isn't carried over.
+- **Calculated metrics had no data on the Pair tab** (63 of 323 offered for ADC): `resolveSeriesDataStatic` read stored
+  columns only. It now falls back to `getMetricSeries` / `metricMultiplier` (stored units). Unit rule and display
+  multiplier agree for all 886 metrics.
+- Data problem found, not fixed: stored "Implied Cap Rate" is 0 (or junk) in FactSet mode.
+
 ## Gotchas
 - Never test randomness with the repo's old LCG (`seed * 1103515245` overflows 2^53): it produced 85% coverage in a test
   whose standard errors were right. Use mulberry32.

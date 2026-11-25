@@ -184,6 +184,22 @@ async function main() {
   check("a decimal yield moves in points", Math.abs(sp3.a[0] - 0.1) < 1e-9 && Math.abs(sp3.a[1] + 0.2) < 1e-9 && sp3.skipped === 0, sp3.a);
   check("beta units", E.sensitivityBetaUnit({ kind: "pct" }, { kind: "pct" }) === "% per +1%" && E.sensitivityBetaUnit({ kind: "pct" }, { kind: "diff", perPoint: 1 }) === "% per +100bp" && E.sensitivityBetaUnit({ kind: "diff", perPoint: 1 }, { kind: "level" }) === "pp per +1 unit");
 
+  // ── Correlation statistics on part of the history ──
+  const days = (n: number) => { const out: string[] = []; for (const d = new Date("2015-01-01T00:00:00Z"); out.length < n; d.setUTCDate(d.getUTCDate() + 1)) if (d.getUTCDay() % 6) out.push(d.toISOString().slice(0, 10)); return out; };
+  const dd = days(1200); let pa = 50, pb = 80;
+  const sb = dd.map((time, i) => { const x = gauss(); pb *= Math.exp(x / 100); pa *= Math.exp(((i < 600 ? 0.2 : 1.5) * x + 0.2 * gauss()) / 100); return { a: { time, value: pa }, b: { time, value: pb } }; });
+  const ov = { overrideA: sb.map((s) => s.a), overrideB: sb.map((s) => s.b) };
+  const all = await E.fetchPairwiseCorrelation("T:close", "U:close", 60, "sensitivity", ov), none = await E.fetchPairwiseCorrelation("T:close", "U:close", 60, "sensitivity", { ...ov, startDate: "" });
+  const late = await E.fetchPairwiseCorrelation("T:close", "U:close", 60, "sensitivity", { ...ov, startDate: dd[600] });
+  check("no start date = exactly the old result", JSON.stringify(all) === JSON.stringify(none) && all.summary.since === undefined && all.summary.observations === 1199);
+  check("a start date limits the statistics", near(late.summary.beta, 1.5, 0.05) && near(all.summary.beta, 0.85, 0.15) && late.summary.observations === 600 && late.summary.since === dd[600], { late: late.summary.beta, all: all.summary.beta, n: late.summary.observations, since: late.summary.since });
+  check("rolling lines and levels keep all history", JSON.stringify(late.rolling) === JSON.stringify(all.rolling) && JSON.stringify(late.rollingBeta) === JSON.stringify(all.rollingBeta) && late.levelsA.length === all.levelsA.length);
+  check("scatter follows the statistics", late.scatter.every((p) => p.date >= dd[600]) && all.scatter.some((p) => p.date < dd[600]));
+  const lagd = await E.fetchPairwiseCorrelation("T:close", "U:close", 60, "sensitivity", { ...ov, startDate: dd[600], lagBars: 2 });
+  check("works with a lag", lagd.summary.observations === 600 && Math.abs(lagd.summary.beta) < 0.2, lagd.summary.beta);
+  const few = await E.fetchPairwiseCorrelation("T:close", "U:close", 60, "sensitivity", { ...ov, startDate: dd[1195] });
+  check("too little since the start date is said", /Only 5 periods since/.test(few.error ?? ""), few.error);
+
   check("last complete month", L.lastCompleteMonth("2026-11-25") === "2026-10" && L.lastCompleteMonth("2026-10-30") === "2026-10" && L.lastCompleteMonth("2026-11-30") === "2026-11");
   const mi = new Map([["2026-01", 0], ["2026-02", 1], ["2026-03", 2]]);
   const pts = [{ time: "2026-01-30", value: 1 }, { time: "2026-02-10", value: 2 }, { time: "2026-03-31", value: 3 }, { time: "2026-03-02", value: 9 }];

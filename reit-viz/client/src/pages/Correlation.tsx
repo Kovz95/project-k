@@ -117,6 +117,7 @@ import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { fetchGroupMatrix, type GroupMatrixData } from "@/lib/correlationEngine";
 import type { DataPoint } from "@/lib/macroStatic";
 import { GroupMatrixView } from "@/components/GroupMatrixView";
+import { lookbackStart } from "@/lib/macroSensEngine";
 import { DEFAULT_REGRESSION, RegressionPanel, normalizeRegression, type RegressionCfg } from "@/components/RegressionPanel";
 import { VirtualRows } from "@/components/VirtualRows";
 import { useGroupScope } from "@/lib/useGroupScope";
@@ -154,6 +155,7 @@ interface PairwiseResult {
     /** "sensitivity" mode only: unit of β (e.g. "% per +100bp"). */
     betaUnit?: string;
     skipped?: number;
+    since?: string;
     autoCorrelationA: number;
     autoCorrelationB: number;
     effectiveN: number;
@@ -313,6 +315,7 @@ interface PairTemplate {
   corrLayout: GridLayout;
   corrPanesVisible: number | "all";
   corrTimeRange: string;
+  corrSample?: CorrSample;
   indicators: Record<number, ActiveIndicators>;
 }
 
@@ -3253,7 +3256,13 @@ function rollingWindowLabel(w: number, freq: string): string {
 interface CorrHandoff {
   specA: string; specB: string; until: number;
   mode?: string; freq?: CorrFrequency; window?: number; timeRange?: string;
+  /** Statistics' lookback and lead/lag of the run it came from. */
+  sample?: CorrSample; lag?: number;
 }
+/** How much history the Pair tab's statistics use (rolling lines always use all of it). */
+export type CorrSample = "all" | "1y" | "3y" | "5y" | "10y";
+const CORR_SAMPLES: { key: CorrSample; label: string }[] = [{ key: "all", label: "All" }, { key: "1y", label: "1Y" }, { key: "3y", label: "3Y" }, { key: "5y", label: "5Y" }, { key: "10y", label: "10Y" }];
+const asCorrSample = (v: unknown): CorrSample => (CORR_SAMPLES.some((s) => s.key === v) ? (v as CorrSample) : "all");
 let _corrHandoffMemo: { at: number; value: CorrHandoff | null } | null = null;
 function takeCorrHandoff(): CorrHandoff | null {
   if (_corrHandoffMemo && Date.now() - _corrHandoffMemo.at < 1000) return _corrHandoffMemo.value;
@@ -3269,6 +3278,8 @@ function takeCorrHandoff(): CorrHandoff | null {
         freq: ["daily", "weekly", "monthly"].includes(h.freq) ? h.freq : undefined,
         window: Number.isFinite(h.window) && h.window >= 5 && h.window <= 2520 ? Math.round(h.window) : undefined,
         timeRange: ["1Y", "3Y", "5Y", "YTD", "all"].includes(h.timeRange) ? h.timeRange : undefined,
+        sample: asCorrSample(h.sample),
+        lag: Number.isInteger(h.lag) && Math.abs(h.lag) <= 500 ? h.lag : 0,
       };
     }
   } catch { /* storage unavailable / bad JSON */ }
@@ -3296,6 +3307,8 @@ export default function Correlation() {
   // Visible time window for the LWC panes (Charts parity): data stays loaded,
   // so anything tighter than Max leaves room to pan/scroll back through history.
   const [corrTimeRange, setCorrTimeRange] = useState(initialHandoff?.timeRange ?? "1Y");
+  // History the cards, scatter, lag profile and diagnostics use.
+  const [corrSample, setCorrSample] = useState<CorrSample>(initialHandoff?.sample ?? "all");
 
   // ── Collapsible / drag-resizable sidebar ──
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
@@ -3356,12 +3369,13 @@ export default function Correlation() {
   const [customWindow, setCustomWindow] = useState("90");
   const [customWindowOn, setCustomWindowOn] = useState(false);
   // Lag in bars: correlate A(t) with B(t − lag); same series + lag = autocorrelation
-  const [corrLag, setCorrLag] = useState("0");
+  const [corrLag, setCorrLag] = useState(String(initialHandoff?.lag ?? 0));
   // Optional per-leg technical transforms (RSI/SMA/… of the chosen series)
   const [corrTransformA, setCorrTransformA] = useState<LegTransform | null>(null);
   const [corrTransformB, setCorrTransformB] = useState<LegTransform | null>(null);
   const corrLagNum = Math.max(-500, Math.min(500, Math.round(parseInt(corrLag) || 0)));
-  const legKey = JSON.stringify({ l: corrLagNum, a: corrTransformA, b: corrTransformB });
+  const corrStart = lookbackStart(corrSample);
+  const legKey = JSON.stringify({ l: corrLagNum, a: corrTransformA, b: corrTransformB, ...(corrStart ? { s: corrStart } : {}) });
   // Per-pane indicator state for the LWC panes (Charts-tab indicators panel)
   const [indicatorsMap, setIndicatorsMap] = useState<Record<number, ActiveIndicators>>({});
 
@@ -3477,6 +3491,7 @@ export default function Correlation() {
     corrLayout,
     corrPanesVisible,
     corrTimeRange,
+    corrSample,
     corrFreq,
     customWindow,
     customWindowOn,
@@ -3503,12 +3518,13 @@ export default function Correlation() {
     sidebarWidth,
     dislocIndicators: dislocIndicatorsWs,
     regression,
-  }), [regression, activeTab, specA, specB, corrMode, corrWindow, matrixSpecs, visibleWindows, visibleCorrCharts, corrLayout, corrPanesVisible, corrTimeRange, corrFreq, customWindow, customWindowOn, corrLag, corrTransformA, corrTransformB, indicatorsMap, uniMode, uniWindow, uniCustomWindow, uniMetric, uniScope, uniTransform, uniLag, uniGroup.filters, uniGroup.nations, uniGroup.exchanges, uniGroup.source, uniGroup.manual, uniGroup.limit, uniFreq, corrBasketId, sidebarCollapsed, sidebarWidth, dislocIndicatorsWs]);
+  }), [corrSample, regression, activeTab, specA, specB, corrMode, corrWindow, matrixSpecs, visibleWindows, visibleCorrCharts, corrLayout, corrPanesVisible, corrTimeRange, corrFreq, customWindow, customWindowOn, corrLag, corrTransformA, corrTransformB, indicatorsMap, uniMode, uniWindow, uniCustomWindow, uniMetric, uniScope, uniTransform, uniLag, uniGroup.filters, uniGroup.nations, uniGroup.exchanges, uniGroup.source, uniGroup.manual, uniGroup.limit, uniFreq, corrBasketId, sidebarCollapsed, sidebarWidth, dislocIndicatorsWs]);
 
   const pinFromDriver = useCallback((a: string, b: string, window: number) => {
     setSpecA(a);
     setSpecB(b);
     setCorrWindow(String(window));
+    setCorrSample("all"); // the scan reads all history
     setActiveTab("pairwise");
   }, []);
 
@@ -3547,14 +3563,14 @@ export default function Correlation() {
       visibleWindows: Array.from(visibleWindows),
       customWindow, customWindowOn,
       visibleCorrCharts: Array.from(visibleCorrCharts),
-      corrLayout, corrPanesVisible, corrTimeRange,
+      corrLayout, corrPanesVisible, corrTimeRange, corrSample,
       indicators: indicatorsMap,
     };
     const next = [...pairTemplates.filter((t) => t.name !== name), tpl];
     setPairTemplates(next);
     persistPairTemplates(next);
     setTemplateName("");
-  }, [templateName, pairTemplates, specA, specB, corrTransformA, corrTransformB, corrMode, corrFreq, corrWindow, corrLag, visibleWindows, customWindow, customWindowOn, visibleCorrCharts, corrLayout, corrPanesVisible, corrTimeRange, indicatorsMap]);
+  }, [corrSample, templateName, pairTemplates, specA, specB, corrTransformA, corrTransformB, corrMode, corrFreq, corrWindow, corrLag, visibleWindows, customWindow, customWindowOn, visibleCorrCharts, corrLayout, corrPanesVisible, corrTimeRange, indicatorsMap]);
 
   const applyPairTemplate = useCallback((tpl: PairTemplate) => {
     // Legs: keep the CURRENT ticker, swap in the template's metric; macro legs
@@ -3583,6 +3599,7 @@ export default function Correlation() {
       setCorrPanesVisible(tpl.corrPanesVisible);
     }
     if (["1Y", "3Y", "5Y", "YTD", "all"].includes(tpl.corrTimeRange)) setCorrTimeRange(tpl.corrTimeRange);
+    setCorrSample(asCorrSample(tpl.corrSample)); // absent on older templates = all history
     if (tpl.indicators && typeof tpl.indicators === "object") setIndicatorsMap(tpl.indicators);
     setActiveTab("pairwise");
   }, [specA, specB]);
@@ -3634,6 +3651,7 @@ export default function Correlation() {
     setSpecB(`${b}:close`);
     // The scan's window and daily bars, so the pairwise / TF-divergence numbers match the row.
     if (window) setCorrWindow(String(window));
+    setCorrSample("all");
     setCorrFreq("daily");
     setVisibleCorrCharts(prev => {
       const next = new Set(prev);
@@ -3657,7 +3675,8 @@ export default function Correlation() {
     if (h.freq) setCorrFreq(h.freq);
     if (h.window) setCorrWindow(String(h.window));
     if (h.timeRange) setCorrTimeRange(h.timeRange);
-    setCorrLag("0");
+    setCorrSample(h.sample ?? "all");
+    setCorrLag(String(h.lag ?? 0));
     setCorrTransformA(null);
     setCorrTransformB(null);
     setVisibleCorrCharts(prev => {
@@ -3711,6 +3730,7 @@ export default function Correlation() {
       setCorrFreq(state.corrFreq);
     }
     if (["1Y", "3Y", "5Y", "YTD", "all"].includes(state.corrTimeRange)) setCorrTimeRange(state.corrTimeRange);
+    setCorrSample(asCorrSample(state.corrSample)); // absent on older saves = all history
     if (typeof state.customWindow === "string") setCustomWindow(state.customWindow);
     if (typeof state.customWindowOn === "boolean") setCustomWindowOn(state.customWindowOn);
     if (typeof state.corrLag === "string") setCorrLag(state.corrLag);
@@ -3817,6 +3837,7 @@ export default function Correlation() {
       lagBars: corrLagNum,
       transformA: corrTransformA,
       transformB: corrTransformB,
+      startDate: corrStart,
     }),
     enabled: activeTab === "pairwise" && !!specA && !!specB,
   });
@@ -3825,7 +3846,7 @@ export default function Correlation() {
   // Key shape matches the main pairwise query so results are shared when possible.
   const tfEnabled = activeTab === "pairwise" && visibleCorrCharts.has("tfDivergence") && !!specA && !!specB;
   const tfWindow = parseInt(corrWindow) || 60;
-  const tfOpts = { lagBars: corrLagNum, transformA: corrTransformA, transformB: corrTransformB };
+  const tfOpts = { lagBars: corrLagNum, transformA: corrTransformA, transformB: corrTransformB, startDate: corrStart };
   const tfHourly = useQuery<PairwiseResult>({
     queryKey: ["correlation-pairwise", basketLegSig(specA), basketLegSig(specB), corrWindow, corrMode, 0, "hourly", legKey],
     queryFn: () => fetchPairwiseWithBaskets(specA, specB, tfWindow, corrMode, { ...tfOpts, freq: "hourly" }),
@@ -4176,6 +4197,28 @@ export default function Correlation() {
                   growth rates as changes in percentage points, other macro series as % changes, and
                   anything that can be negative in its own units. β is then, for example, % per +100bp
                   or % per +1%. Periods with no % change (a value at or below zero) are left out.
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-1">
+              <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">
+                Statistics use
+              </div>
+              <div className="flex gap-0.5">
+                {CORR_SAMPLES.map((o) => (
+                  <Hinted key={o.key} id="corr-sample" className="flex-1"><button
+                    onClick={() => setCorrSample(o.key)}
+                    className={`flex-1 px-2 py-1 text-[10px] font-mono rounded border transition-colors ${corrSample === o.key ? "bg-primary text-primary-foreground border-primary" : "border-border/40 text-muted-foreground hover:bg-accent/40"}`}
+                    data-testid={`corr-sample-${o.key}`}
+                  >
+                    {o.label}
+                  </button></Hinted>
+                ))}
+              </div>
+              {corrSample !== "all" && (
+                <div className="text-[9px] text-muted-foreground leading-snug" data-testid="corr-sample-note">
+                  Cards, scatter and diagnostics use changes since {corrStart}. Rolling lines still use all history.
                 </div>
               )}
             </div>
@@ -5389,7 +5432,7 @@ function PairwiseView({
           { label: "Spearman ρₛ", value: (s.spearmanCorrelation ?? 0).toFixed(4), color: corrColor(s.spearmanCorrelation ?? 0) },
           { label: "R²", value: s.rSquared.toFixed(4), color: TW_SLATE_400 },
           { label: "Beta (β)", value: s.betaUnit ? s.beta.toFixed(2) : s.beta.toFixed(4), color: TW_SLATE_400, sub: s.betaUnit ? `${s.betaUnit}${s.skipped ? ` · ${s.skipped} periods left out (value ≤ 0)` : ""}` : s.betaUnit },
-          { label: "Observations", value: String(s.observations), color: TW_SLATE_400 },
+          { label: "Observations", value: String(s.observations), color: TW_SLATE_400, sub: s.since ? `since ${s.since}` : undefined },
           { label: "Eff. N*", value: String(s.effectiveN), color: s.effectiveN < s.observations * 0.5 ? "#ef4444" : TW_SLATE_400 },
           { label: "t-Stat", value: s.tStat.toFixed(3), color: TW_SLATE_400 },
           { label: "p-Value", value: s.pValue < 0.001 ? "<0.001" : s.pValue.toFixed(4), color: s.pValue < 0.05 ? "#22c55e" : "#ef4444" },

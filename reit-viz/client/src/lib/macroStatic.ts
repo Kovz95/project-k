@@ -175,6 +175,9 @@ export async function fetchMacroSeries(
 
 /** Resolve a single series spec (MACRO:ID or TICKER:metric) to data points.
  *  Used by the correlation engine client-side. */
+/** Always stored columns: an empty one means no data, never a calculated metric. */
+const PRICE_FIELDS = new Set(["close", "open", "high", "low", "volume", "adj close", "adjclose", "price"]);
+
 export async function resolveSeriesDataStatic(
   seriesSpec: string
 ): Promise<DataPoint[]> {
@@ -215,8 +218,15 @@ export async function resolveSeriesDataStatic(
     // the correlation engine silently failed.
     const { fetchTickerRawSlim, getDenseSeries, denseSeriesInputs } = await import("./tickerData");
     const raw = await fetchTickerRawSlim(ticker, denseSeriesInputs(metric)); // one series, not the full record
-    if (!raw) return [];
-    return getDenseSeries(raw, metric) as DataPoint[];
+    const stored = raw ? (getDenseSeries(raw, metric) as DataPoint[]) : [];
+    if (stored.length || PRICE_FIELDS.has(metric.toLowerCase())) return stored;
+    // Not a stored column: a calculated metric (FFO Yield FY2, HV 30D, dividend spreads, PEG,
+    // "Reported ·" and seasonal series …). dataService builds it in display units; this engine
+    // reads stored units (a decimal yield is 0.065), so undo the display ×100.
+    const { getMetricSeries, metricMultiplier } = await import("./dataService");
+    const k = metricMultiplier(metric);
+    const built = await getMetricSeries(ticker, metric, { slim: true }).catch(() => [] as { time: string; value: number }[]);
+    return built.map((p) => ({ time: String(p.time), value: p.value / k }));
   }
 }
 
