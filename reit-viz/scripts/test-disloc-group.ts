@@ -2,6 +2,7 @@
 // scans must flag the same pairs, with the same numbers, as the workbook scan.
 // Run from reit-viz/: npx tsx --tsconfig tsconfig.json scripts/test-disloc-group.ts
 import { runDislocationScan } from "../client/src/lib/correlationDislocationScan";
+import { dislocSpread } from "../client/src/lib/dislocDetail";
 import { idioGroupRows, packLeg, packedAligner, scanPairRow, type ScanParams } from "../client/src/lib/dislocKernel";
 
 let fails = 0;
@@ -75,6 +76,21 @@ async function main() {
   check("weekly base reaches the workbook scan too", refW.rows.length === wRows.length && refW.rows.every((r) => r.worstTF === "weekly"), refW.rows.length);
   const cross = (bt?: "weekly") => legs.flatMap((a, i) => legs.slice(i + 1).map((b) => scanPairRow(a, b, packedAligner, { ...params, mode: "crossTF", ...(bt ? { baseTf: bt } : {}) }, { noHourly: 0, shortHistory: 0 }))).filter(Boolean).length;
   check("crossTF ignores the base setting", cross() === cross("weekly"));
+
+  // A row's chart (lib/dislocDetail): its last z is the row's Spread z, on either base.
+  const every: ScanParams = { ...params, zThreshold: -99, minBaselineCorr: -9 };
+  for (const wk of [false, true]) {
+    let n = 0; const off: string[] = [];
+    for (let i = 0; i < legs.length; i++) for (let j = i + 1; j < legs.length; j++) {
+      const r = scanPairRow(legs[i], legs[j], packedAligner, { ...every, window: wk ? 26 : 60, ...(wk ? { baseTf: "weekly" as const } : {}) }, { noHourly: 0, shortHistory: 0 });
+      if (r?.spreadZ == null) continue;
+      const d = dislocSpread(store[r.a], store[r.b], wk); n++;
+      if (d.lastZ == null || Math.abs(d.lastZ - r.spreadZ) > 0.005001 || d.z.length !== d.ratio.length || d.z.some((p, k) => p.time !== d.ratio[k].time)) off.push(`${r.a}/${r.b} ${r.spreadZ} vs ${d.lastZ}`);
+    }
+    check(`the chart's last z is the row's Spread z (${wk ? "weekly" : "daily"} base)`, n > 20 && off.length === 0, `${n} pairs ${off.slice(0, 3).join(" | ")}`);
+  }
+  const dd = dislocSpread([{ time: "a", value: 2 }, { time: "b", value: -1 }, { time: "c", value: 3 }], [{ time: "a", value: 1 }, { time: "b", value: 1 }, { time: "d", value: 1 }]);
+  check("the chart joins on shared days and drops unusable prices", dd.ratio.length === 1 && dd.ratio[0].value === 2 && dd.lastZ === null && dislocSpread([], []).ratio.length === 0);
 
   process.exit(fails ? 1 : 0);
 }

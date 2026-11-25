@@ -17,6 +17,10 @@ export interface GroupScanReport {
   missing: string[];
   stale: string[];
   tooShort: string[];
+  /** First date asked for, and the names loaded as Yahoo bars (dividend-adjusted), so a row's
+   *  chart can read the same series (lib/dislocDetail). */
+  since: string;
+  bars: ReadonlySet<string>;
 }
 
 export interface GroupScanName {
@@ -96,7 +100,7 @@ export async function runGroupDislocationScan(opts: GroupScanOptions): Promise<D
   try {
     const loader = new RealWorkerPool(newWorker, 1);
     pools.push(loader);
-    const loaded = await Promise.race([aborted, loader.run<{ legs: PackedLeg[] } & GroupScanReport>(
+    const loaded = await Promise.race([aborted, loader.run<{ legs: PackedLeg[]; missing: string[]; stale: string[]; tooShort: string[] }>(
       { type: "load", ids, given, window, since, origin: self.location.origin },
       (m) => onProgress?.(m.done, m.total, "load"),
     )]);
@@ -143,7 +147,7 @@ export async function runGroupDislocationScan(opts: GroupScanOptions): Promise<D
       tickers: legs.length, window,
       durationMs: Math.round(performance.now() - t0),
       skipped,
-      report: { missing, stale, tooShort },
+      report: { missing, stale, tooShort, since, bars: new Set(ids.map((x) => x.label)) },
     };
   } finally {
     abort();

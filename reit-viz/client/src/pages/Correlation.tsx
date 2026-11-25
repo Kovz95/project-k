@@ -40,6 +40,7 @@ import { runDriverScan, driverScanToCsv, SCAN_WINDOWS } from "@/lib/driverScan";
 import { runDislocationScan, dislocationScanToCsv } from "@/lib/correlationDislocationScan";
 import { DislocRankPanel } from "@/components/DislocRankPanel";
 import { groupHistoryLabel, runGroupDislocationScan, type GroupScanReport } from "@/lib/dislocGroupScan";
+import { loadDislocDetail } from "@/lib/dislocDetail";
 import { PagedRowsBar, usePagedRows } from "@/components/PagedRows";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useUniversePin, isTemplateUniverse, makeTemplateUniverse, type TemplateUniverse, type PinMode } from "@/lib/universePin";
@@ -1094,48 +1095,14 @@ function DislocationScanPanel({
     return () => window.removeEventListener(DISLOC_INDICATORS_APPLY_EVENT, onApply);
   }, []);
 
+  // The legs, join and points of the run that flagged the row, so the z is the row's Spread z.
+  const detailRun = result?.report ? { since: result.report.since, bars: result.report.bars } : null;
+  const detailWeekly = resultBase === "weekly";
   const { data: dislocDetailData } = useQuery({
-    queryKey: ["disloc-detail", dislocDetail?.a, dislocDetail?.b],
+    queryKey: ["disloc-detail", dislocDetail?.a, dislocDetail?.b, detailWeekly, detailRun?.since ?? "", detailRun ? [dislocDetail?.a, dislocDetail?.b].map((l) => !!l && detailRun.bars.has(l)).join() : ""],
     enabled: !!dislocDetail,
     staleTime: 5 * 60_000,
-    queryFn: async () => {
-      // Same loader + join the scan itself uses, so the z matches the row.
-      const [sa, sb] = await Promise.all([
-        resolveSeriesDataStatic(`${dislocDetail!.a}:close`),
-        resolveSeriesDataStatic(`${dislocDetail!.b}:close`),
-      ]);
-      const mb = new Map((sb || []).filter((p: any) => Number.isFinite(p.value) && p.value > 0).map((p: any) => [p.time, p.value]));
-      const ratio: { time: string; value: number }[] = [];
-      const logR: number[] = [];
-      for (const p of sa || []) {
-        const bv = mb.get(p.time);
-        if (bv == null || !Number.isFinite(p.value) || p.value <= 0) continue;
-        ratio.push({ time: String(p.time), value: p.value / bv });
-        logR.push(Math.log(p.value / bv));
-      }
-      // Expanding z of the LOG spread, population σ — statsOf() over full
-      // history at the last bar, i.e. the row's Spread z.
-      const n = logR.length;
-      const pre = new Float64Array(n + 1);
-      const pre2 = new Float64Array(n + 1);
-      for (let i = 0; i < n; i++) {
-        pre[i + 1] = pre[i] + logR[i];
-        pre2[i + 1] = pre2[i] + logR[i] * logR[i];
-      }
-      const z = ratio.map((pt, i) => {
-        const cnt = i + 1;
-        if (cnt < 30) return { time: pt.time, value: null as number | null };
-        const mean = pre[i + 1] / cnt;
-        const sd = Math.sqrt(Math.max(0, pre2[i + 1] / cnt - mean * mean));
-        if (sd < 1e-9) return { time: pt.time, value: null as number | null };
-        return { time: pt.time, value: (logR[i] - mean) / sd };
-      });
-      let lastZ: number | null = null;
-      for (let i = z.length - 1; i >= 0; i--) {
-        if (z[i].value != null) { lastZ = z[i].value; break; }
-      }
-      return { ratio, z, lastZ };
-    },
+    queryFn: () => loadDislocDetail(dislocDetail!.a, dislocDetail!.b, detailRun, detailWeekly),
   });
 
   // ── Scope: source, classification levels, geography, typed names ──
@@ -1806,7 +1773,7 @@ function DislocationScanPanel({
                       <td className="px-2 py-1 whitespace-nowrap">
                         {r.spreadMR ? (
                           <span className="px-1 py-0.5 rounded text-[9px] font-bold" style={{ color: "#22c55e", backgroundColor: "#22c55e22" }}>
-                            ✓ {r.spreadHalfLife}d
+                            ✓ {r.spreadHalfLife}{resultBase === "weekly" ? "w" : "d"}
                           </span>
                         ) : (
                           <span className="px-1 py-0.5 rounded text-[9px] font-bold" style={{ color: guardText(TW_SLATE_400), backgroundColor: "#94a3b822" }}>✗</span>
@@ -1920,7 +1887,7 @@ function DislocationScanPanel({
               {dislocDetail.spreadHalfLife != null && (
                 <span className="border border-border/30 rounded px-2 py-1">
                   <span className="text-muted-foreground">HL </span>
-                  <span>{dislocDetail.spreadHalfLife}d</span>
+                  <span>{dislocDetail.spreadHalfLife}{detailWeekly ? "w" : "d"}</span>
                 </span>
               )}
             </div>
@@ -1930,8 +1897,8 @@ function DislocationScanPanel({
               <PairDetailCharts
                 ratioSeries={dislocDetailData.ratio}
                 zScoreSeries={dislocDetailData.z}
-                ratioTitle={`Ratio: ${dislocDetail.a} / ${dislocDetail.b} — Price (${dislocDetailData.ratio.length} pts)`}
-                zScoreTitle="Log-spread z (expanding full-history window — matches Spread z)"
+                ratioTitle={`Ratio: ${dislocDetail.a} / ${dislocDetail.b} — Price (${dislocDetailData.ratio.length} ${detailWeekly ? "points, every 5th day" : "pts"}${dislocDetailData.adjusted.length ? `; ${dislocDetailData.adjusted.join(" and ")} dividend-adjusted, ${groupHistoryLabel}` : ""})`}
+                zScoreTitle="Log-spread z (expanding over the scan's history — matches Spread z unless prices moved since the scan)"
                 indicatorsMap={dislocIndicators}
                 onChangeIndicatorsMap={setDislocIndicators}
               />

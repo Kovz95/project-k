@@ -123,7 +123,7 @@ export const DISLOC_PAIR_COLUMNS: ColumnDef<CorrColCtx>[] = [
   {
     key: "spreadZ", header: "Price spread z",
     help: {
-      does: "z of the log-price spread ln A − ln B against its own full history (signed). Purple at |z| ≥ 2.",
+      does: "z of the log-price spread ln A − ln B against its own history in the run (signed): all of it for workbook names, the last 10 years for Yahoo names in a group run. Purple at |z| ≥ 2.",
       read: "Sorts by |z|; the filter reads the signed value.",
     },
   },

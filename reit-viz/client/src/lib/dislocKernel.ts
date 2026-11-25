@@ -226,7 +226,7 @@ export type ScanSkipped = { noHourly: number; shortHistory: number };
 
 const TFS: ScanTF[] = ["hourly", "daily", "weekly"];
 /** Every k-th aligned value counted back from the latest (oldest first). */
-function strideBack(px: { x: ArrayLike<number>; y: ArrayLike<number> }, k: number): { x: number[]; y: number[] } {
+export function strideBack(px: { x: ArrayLike<number>; y: ArrayLike<number> }, k: number): { x: number[]; y: number[] } {
   const x: number[] = [], y: number[] = [];
   for (let i = px.x.length - 1; i >= 0; i -= k) { x.push(px.x[i]); y.push(px.y[i]); }
   return { x: x.reverse(), y: y.reverse() };

@@ -546,3 +546,9 @@ older Global pair-combo alert's hits re-post once, because its keys held row ids
 - **Silent coverage gaps.** Roughly 5% of names lack ADV or prices nightly. The run report is the
   guard against these being invisible.
 - **`[audit]` findings may be wrong in the details.** They came from reading code, not running it.
+
+### Disloc row chart (2026-11-25)
+`lib/dislocDetail` loads a row's chart the way the run loaded its legs: a group run's Yahoo names as dividend-adjusted bars from the
+run's first date (`report.since`, `report.bars`), workbook names as stored closes; a weekly-base run takes every 5th joined day. Its
+last z is then the row's Spread z (it used raw closes and all history: 0 of 73 pairs with a Yahoo leg agreed, some with the wrong
+sign). Prices that move between the scan and the click still show. Half-lives on a weekly base are in weeks.
