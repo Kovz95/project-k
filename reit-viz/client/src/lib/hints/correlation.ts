@@ -144,7 +144,7 @@ export const CORR_HINTS: HintCatalog = {
   "corr-mode": {
     does: "How each leg is transformed before correlating.",
     read: MODE_LINES + "\n" + SENS_LINE,
-    note: "Cointegration is only tested in Levels mode or when both legs fail the ADF test. In Log Returns a Pearson–Spearman gap above 0.15 is flagged as outlier-driven.",
+    note: "Changes in a Yahoo name (SPY, TLT, any name outside the workbook) use its dividend-adjusted closes, as in Matrix, Disloc and Macro Sensitivity; Levels and the Levels chart show the price. Cointegration is only tested in Levels mode or when both legs fail the ADF test. In Log Returns a Pearson–Spearman gap above 0.15 is flagged as outlier-driven.",
   },
   "corr-sample": {
     does: "How much history the cards, scatter, lag profile, ACF and diagnostics use. Rolling lines and levels always use all of it.",

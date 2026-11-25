@@ -72,7 +72,8 @@ gives back the row's beta, number of periods and rolling beta:
 - Pair reports from 8 periods (the table's floor) instead of 10.
 - RSI / realized vol of a yield is no longer scaled as if it were the yield.
 
-Known difference: a Yahoo ticker as the factor (SPY, TLT) or as Y. The table uses dividend-adjusted closes, Pair raw closes, so beta
-differs by about 0.01.
+- **Yahoo names** (SPY or TLT as the factor, any name outside the workbook as Y): Pair measures changes on dividend-adjusted closes
+  (`adjustedCloseStatic`), as the table, Matrix group runs and Disloc do. Levels mode and the Levels pane keep the price. A leg with
+  an indicator, or on hourly bars, reads the price.
 
 Check: `scripts/test-metric-regression.ts` compares the table's row with the Pair engine over 32 set-ups.

@@ -2,7 +2,7 @@
  * Client-side correlation engine for static mode.
  * Mirrors the server-side correlation routes and returns identical response shapes.
  */
-import { resolveSeriesDataStatic, isStaticMode, fetchMacroCatalog, DataPoint } from "./macroStatic";
+import { resolveSeriesDataStatic, adjustedCloseStatic, isStaticMode, fetchMacroCatalog, DataPoint } from "./macroStatic";
 import { clientChangeSpec } from "./metricChangeClient";
 import { apiRequest } from "./queryClient";
 import { downsampleSeries, dateOfTimestamp, periodKey, type CoarseFrequency } from "./chartFrequency";
@@ -607,8 +607,17 @@ async function computePairwiseStatic(
   // Per-leg technical transforms (RSI / SMA / … of the resolved series)
   dataA = applyLegTransform(fx.a, legTA);
   dataB = applyLegTransform(fx.b, legTB);
-  const alignedFull = alignSeries(dataA, dataB,
-    isCoarse(freq) ? (t) => periodKey(t, freq) : undefined);
+  const keyOf = isCoarse(freq) ? (t: string) => periodKey(t, freq) : undefined;
+  const shown = alignSeries(dataA, dataB, keyOf);
+  // Changes in a Yahoo name run on its dividend-adjusted closes; the Levels pane and Levels mode
+  // show the price itself.
+  const adjustedLeg = async (spec: string, t: LegTransform | null, override: DataPoint[] | null) => {
+    if (mode === "levels" || freq === "hourly" || t || override) return null;
+    const pts = await adjustedCloseStatic(spec);
+    return pts && isCoarse(freq) ? downsampleSeries(pts, freq) : pts;
+  };
+  const [adjA, adjB] = await Promise.all([adjustedLeg(specA, legTA, overrideA), adjustedLeg(specB, legTB, overrideB)]);
+  const alignedFull = adjA || adjB ? alignSeries(adjA ?? dataA, adjB ?? dataB, keyOf) : shown;
   const sensLegs = mode === "sensitivity" ? await sensitivityLegs(specA, specB, { transformA: legTA, transformB: legTB, changeA, changeB }) : null;
   const usable = sensLegs ? usablePeriods(alignedFull, sensLegs) : null;
   const rows: AlignedPair = usable ?? alignedFull;
@@ -739,8 +748,8 @@ async function computePairwiseStatic(
   }
 
   // Level series — the transformed legs as the user sees them (unlagged)
-  const levelsA = alignedFull.dates.map((d, i) => ({ time: d, value: alignedFull.valuesA[i] }));
-  const levelsB = alignedFull.dates.map((d, i) => ({ time: d, value: alignedFull.valuesB[i] }));
+  const levelsA = shown.dates.map((d, i) => ({ time: d, value: shown.valuesA[i] }));
+  const levelsB = shown.dates.map((d, i) => ({ time: d, value: shown.valuesB[i] }));
 
   // Stationarity tests (ADF on the transformed series)
   const adfResultA = adfTest(st.a);

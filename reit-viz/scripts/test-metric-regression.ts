@@ -237,6 +237,29 @@ async function main() {
   const sh: any = await E.fetchPairwiseCorrelation("T:close", "U:close", 12, "sensitivity", { freq: "quarterly", overrideA: short.map((time, i) => ({ time, value: 50 + i * 0.1 + gauss() })), overrideB: short.map((time) => ({ time, value: 80 + gauss() })) });
   check("a row with 8 or 9 periods opens", !sh.error && sh.summary.observations >= 8 && sh.summary.observations <= 10 && JSON.stringify(sh).indexOf("NaN") < 0 && [sh.summary.beta, sh.summary.correlation, sh.summary.pValue].every(Number.isFinite) && sh.acfA.every((p: any) => Number.isFinite(p.value)), { n: sh.summary.observations, err: sh.error });
 
+  // ── A Yahoo name: changes on dividend-adjusted closes, levels on the price ──
+  const yDays = days(900); let px0 = 100, adjF = 1;
+  // A 1% dividend every 60 days: the price drops by it, the adjusted close doesn't.
+  const tr = yDays.map(() => gauss() / 100), adjUp: number[] = [], rawPx: number[] = [];
+  yDays.forEach((_, i) => { if (i % 60 === 59) px0 *= 0.99; px0 *= Math.exp(tr[i]); rawPx.push(px0); });
+  yDays.slice().reverse().forEach((_, r) => { const i = yDays.length - 1 - r; adjUp[i] = rawPx[i] * adjF; if (i % 60 === 59) adjF *= 0.99; });
+  const realFetch = globalThis.fetch;
+  (globalThis as any).fetch = async (u: any) => {
+    const json = (v: any) => new Response(JSON.stringify(v), { headers: { "content-type": "application/json" } });
+    if (/yahoo-prices\/ZZYA/i.test(String(u))) return json({ dates: yDays, opens: rawPx, highs: rawPx, lows: rawPx, closes: rawPx, adjCloses: adjUp, volumes: rawPx.map(() => 1) });
+    if (/yahoo-prices\/ZZNA/i.test(String(u))) return json({ dates: yDays, opens: rawPx, highs: rawPx, lows: rawPx, closes: rawPx, volumes: rawPx.map(() => 1) });
+    return /api\/tickers/.test(String(u)) ? json([]) : new Response("", { status: 404 });
+  };
+  const mirror = yDays.map((time, i) => ({ time, value: 20 * Math.exp(tr.slice(0, i + 1).reduce((x, v) => x + v, 0)) })); // moves one for one with total return
+  const yRun = async (mode: string, o: any = {}) => E.fetchPairwiseCorrelation("T:close", "ZZYA:close", 60, mode, { overrideA: mirror, ...o }) as any;
+  const [ySens, yRet, yLev, yMon, ySma] = [await yRun("sensitivity"), await yRun("returns"), await yRun("levels"), await yRun("sensitivity", { freq: "monthly" }), await yRun("returns", { transformB: { kind: "sma", period: 5 } })];
+  check("a Yahoo leg's changes have the dividends added back", near(ySens.summary.beta, 1, 1e-3) && near(yRet.summary.beta, 1, 1e-3) && near(yMon.summary.beta, 1, 1e-3) && ySens.summary.correlation > 0.9999, [ySens.summary.beta, yRet.summary.beta, yMon.summary.beta]);
+  check("the Levels pane and Levels mode keep the price", near(ySens.levelsB[0].value, rawPx[0], 1e-9) && near(yLev.levelsB[0].value, rawPx[0], 1e-9) && near(yLev.scatter[0].x, rawPx[0], 1e-9) && Math.abs(adjUp[0] - rawPx[0]) > 5 && ySens.levelsB.length === yDays.length);
+  check("an indicator leg reads the price it is drawn on", ySma.levelsB[10].time === yDays[14] && near(ySma.levelsB[10].value, rawPx.slice(10, 15).reduce((x, v) => x + v, 0) / 5, 1e-6), ySma.levelsB[10]);
+  const yNone: any = await E.fetchPairwiseCorrelation("T:close", "ZZNA:close", 60, "returns", { overrideA: mirror });
+  check("with no adjusted closes it reads the close", yNone.summary.correlation < 0.999 && yNone.summary.correlation > 0.9, yNone.summary.correlation);
+  (globalThis as any).fetch = realFetch;
+
   check("last complete month", L.lastCompleteMonth("2026-11-25") === "2026-10" && L.lastCompleteMonth("2026-10-30") === "2026-10" && L.lastCompleteMonth("2026-11-30") === "2026-11");
   const mi = new Map([["2026-01", 0], ["2026-02", 1], ["2026-03", 2]]);
   const pts = [{ time: "2026-01-30", value: 1 }, { time: "2026-02-10", value: 2 }, { time: "2026-03-31", value: 3 }, { time: "2026-03-02", value: 9 }];

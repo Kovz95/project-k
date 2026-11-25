@@ -230,6 +230,19 @@ export async function resolveSeriesDataStatic(
   }
 }
 
+/** A Yahoo name's dividend-adjusted closes for a "TICKER:close" spec: the series Macro Sensitivity,
+ *  Matrix group runs and Disloc measure its changes on. null for anything else (workbook names hold
+ *  only the close). Same rows as the close itself, so the two line up date by date. */
+export async function adjustedCloseStatic(seriesSpec: string): Promise<DataPoint[] | null> {
+  const i = seriesSpec.indexOf(":");
+  if (i <= 0 || /^(MACRO|BASKET):/i.test(seriesSpec) || seriesSpec.slice(i + 1).toLowerCase() !== "close") return null;
+  const { fetchTickerRawSlim, toDenseOHLCV, denseSeriesInputs } = await import("./tickerData");
+  const raw = await fetchTickerRawSlim(seriesSpec.slice(0, i).toUpperCase(), denseSeriesInputs("close")); // the record already loaded for the close
+  if (!raw?.metrics.adjClose) return null;
+  const d = toDenseOHLCV(raw);
+  return d.dates.map((time, k) => ({ time, value: d.adjCloses[k] }));
+}
+
 /** Clear caches (useful after refresh) */
 export function clearMacroCache() {
   _catalogCache = null;
