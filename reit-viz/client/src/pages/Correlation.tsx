@@ -39,7 +39,7 @@ import { useUniverseSignature } from "@/lib/universeSignature";
 import { runDriverScan, driverScanToCsv, SCAN_WINDOWS } from "@/lib/driverScan";
 import { runDislocationScan, dislocationScanToCsv } from "@/lib/correlationDislocationScan";
 import { DislocRankPanel } from "@/components/DislocRankPanel";
-import { groupHistoryLabel, runGroupDislocationScan, type GroupScanReport } from "@/lib/dislocGroupScan";
+import { groupHistoryLabel, HISTORY_YEARS, runGroupDislocationScan, type GroupScanReport } from "@/lib/dislocGroupScan";
 import { loadDislocDetail } from "@/lib/dislocDetail";
 import { PagedRowsBar, usePagedRows } from "@/components/PagedRows";
 import { AlertMeButton } from "@/components/AlertMeButton";
@@ -166,6 +166,8 @@ interface PairwiseResult {
     tStat: number;
     pValue: number;
   };
+  /** First `rolling` point whose whole window lies inside the statistics' sample (absent = all history). */
+  rollingSampleFrom?: number;
   rolling: { time: string; value: number }[];
   rollingCI?: { time: string; upper: number; lower: number }[];
   rollingBeta?: { time: string; value: number }[];
@@ -1035,8 +1037,8 @@ function DislocationScanPanel({
   universeMeta: ScopeRow[];
   allMeta: { ticker: string; subindustry?: string }[];
   baskets: Basket[];
-  /** `window`: the scan's rolling window, so the Pairwise numbers match the flagged row. */
-  onPin: (a: string, b: string, window?: number) => void;
+  /** `window` and `sample`: the scan's rolling window and how much history it read, so the Pairwise numbers match the flagged row. */
+  onPin: (a: string, b: string, window?: number, sample?: CorrSample) => void;
 }) {
   // Restore the last-used configuration — scan setups shouldn't evaporate on navigation.
   const last = useMemo(() => loadDislocLast(), []);
@@ -1051,7 +1053,9 @@ function DislocationScanPanel({
   const baseApplies = mode === "breakdown" || mode === "spreadZ" || mode === "recoupling";
   const effBase: "daily" | "weekly" = baseApplies ? dislocBase : "daily";
   // Pin carries the scan's window (it used to open Pairwise on whatever window was set there).
-  const pinPair = useCallback((a: string, b: string) => onPin(a, b, Math.max(20, Math.min(500, parseInt(window_) || 60))), [onPin, window_]);
+  // A group run reads its Yahoo names over the last 10 years; workbook pairs use all history.
+  const runBars = useRef<ReadonlySet<string> | null>(null);
+  const pinPair = useCallback((a: string, b: string) => onPin(a, b, Math.max(20, Math.min(500, parseInt(window_) || 60)), runBars.current?.has(a) || runBars.current?.has(b) ? `${HISTORY_YEARS}y` as CorrSample : "all"), [onPin, window_]);
   const [zTh, setZTh] = useState(typeof last?.zTh === "string" ? last.zTh : "1.5");
   const [anchorTh, setAnchorTh] = useState(typeof last?.anchorTh === "string" ? last.anchorTh : "0.75");
   const [minBase, setMinBase] = useState(typeof last?.minBase === "string" ? last.minBase : "0.3");
@@ -1097,6 +1101,7 @@ function DislocationScanPanel({
 
   // The legs, join and points of the run that flagged the row, so the z is the row's Spread z.
   const detailRun = result?.report ? { since: result.report.since, bars: result.report.bars } : null;
+  runBars.current = result?.report?.bars ?? null;
   const detailWeekly = resultBase === "weekly";
   const { data: dislocDetailData } = useQuery({
     queryKey: ["disloc-detail", dislocDetail?.a, dislocDetail?.b, detailWeekly, detailRun?.since ?? "", detailRun ? [dislocDetail?.a, dislocDetail?.b].map((l) => !!l && detailRun.bars.has(l)).join() : ""],
@@ -2110,13 +2115,14 @@ function tfStatus(z: number): { label: string; color: string } {
   return { label: "IN LINE", color: "#22c55e" };
 }
 
-function TFDivergenceContent({ entries, window }: { entries: TFEntry[]; window: number }) {
+function TFDivergenceContent({ entries, window, since }: { entries: TFEntry[]; window: number; since: string }) {
   const rows = entries.map((e) => {
     if (e.loading) return { ...e, state: "loading" as const };
     if (!e.res || e.res.error || !e.res.rolling?.length) {
       return { ...e, state: "unavailable" as const, reason: e.res?.error || "no data" };
     }
-    const stats = tfStats(e.res.rolling);
+    // "Statistics use" limits the history here too.
+    const stats = tfStats(e.res.rolling.slice(e.res.rollingSampleFrom ?? 0));
     if (!stats) return { ...e, state: "unavailable" as const, reason: "history too short" };
     return { ...e, state: "ok" as const, stats };
   });
@@ -2139,7 +2145,7 @@ function TFDivergenceContent({ entries, window }: { entries: TFEntry[]; window: 
   return (
     <div className="h-full overflow-auto p-2 space-y-2 text-[11px] font-mono">
       <div className="text-[9px] text-muted-foreground uppercase tracking-wider">
-        Rolling ρ ({window} bars per timeframe) vs its own history
+        Rolling ρ ({window} bars per timeframe) vs its own history<span data-testid="tf-div-since">{since ? ` since ${since}` : ""}</span>
       </div>
       <table className="w-full border-collapse">
         <thead>
@@ -3660,12 +3666,16 @@ export default function Correlation() {
   }, [pairTemplates, applyPairTemplate]);
 
   // Open a scanned dislocation pair on the Pairwise tab with the TF Divergence panel up.
-  const pinFromDisloc = useCallback((a: string, b: string, window?: number) => {
+  const pinFromDisloc = useCallback((a: string, b: string, window?: number, sample: CorrSample = "all") => {
     setSpecA(`${a}:close`);
     setSpecB(`${b}:close`);
-    // The scan's window and daily bars, so the pairwise / TF-divergence numbers match the row.
+    // The scan's window, history and daily log returns, so the pairwise / TF-divergence numbers match the row.
     if (window) setCorrWindow(String(window));
-    setCorrSample("all");
+    setCorrSample(sample);
+    setCorrMode("returns");
+    setCorrLag("0");
+    setCorrTransformA(null);
+    setCorrTransformB(null);
     setCorrChange({});
     setCorrFreq("daily");
     setVisibleCorrCharts(prev => {
@@ -4257,7 +4267,7 @@ export default function Correlation() {
               </div>
               {corrSample !== "all" && (
                 <div className="text-[9px] text-muted-foreground leading-snug" data-testid="corr-sample-note">
-                  Cards, scatter and diagnostics use changes since {corrStart}. Rolling lines still use all history.
+                  Cards, scatter, TF Divergence and diagnostics use changes since {corrStart}. Rolling lines still use all history.
                 </div>
               )}
             </div>
@@ -4800,6 +4810,7 @@ export default function Correlation() {
             onIndicatorsMapChange={setIndicatorsMap}
             tfEntries={tfEntries}
             tfWindow={tfWindow}
+            tfSince={corrStart}
             lagBars={corrLagNum}
             onLagChange={(l) => setCorrLag(String(l))}
             transformA={corrTransformA}
@@ -4922,6 +4933,7 @@ function PairwiseView({
   onIndicatorsMapChange,
   tfEntries,
   tfWindow,
+  tfSince,
   lagBars,
   onLagChange,
   transformA,
@@ -4946,6 +4958,8 @@ function PairwiseView({
   onIndicatorsMapChange: React.Dispatch<React.SetStateAction<Record<number, ActiveIndicators>>>;
   tfEntries: TFEntry[];
   tfWindow: number;
+  /** Start of the statistics' sample ("" = all history). */
+  tfSince: string;
   lagBars: number;
   onLagChange: (lag: number) => void;
   transformA: LegTransform | null;
@@ -5373,7 +5387,7 @@ function PairwiseView({
           >
             {(h) => (
               <div style={{ height: h }}>
-                <TFDivergenceContent entries={tfEntries} window={tfWindow} />
+                <TFDivergenceContent entries={tfEntries} window={tfWindow} since={tfSince} />
               </div>
             )}
           </CanvasChartWrapper>

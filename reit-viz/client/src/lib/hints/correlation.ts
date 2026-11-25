@@ -147,8 +147,8 @@ export const CORR_HINTS: HintCatalog = {
     note: "Changes in a Yahoo name (SPY, TLT, any name outside the workbook) use its dividend-adjusted closes, as in Matrix, Disloc and Macro Sensitivity; Levels and the Levels chart show the price. Cointegration is only tested in Levels mode or when both legs fail the ADF test. In Log Returns a Pearson–Spearman gap above 0.15 is flagged as outlier-driven.",
   },
   "corr-sample": {
-    does: "How much history the cards, scatter, lag profile, ACF and diagnostics use. Rolling lines and levels always use all of it.",
-    read: "All is the default. Opening a row from Macro Sensitivity sets it to that run's lookback, so the beta matches its table.",
+    does: "How much history the cards, scatter, lag profile, ACF, TF Divergence and diagnostics use. Rolling lines and levels always use all of it.",
+    read: "All is the default. Opening a row from Macro Sensitivity sets it to that run's lookback, so the beta matches its table; opening a Disloc group-run pair with a Yahoo name sets 10Y, the history that run read.",
   },
   "corr-lag-dec": { does: "Shift the lag one bar lower (towards A leading B)." },
   "corr-lag-input": {
@@ -369,7 +369,7 @@ export const CORR_HINTS: HintCatalog = {
   "disloc-export-csv": { does: "Download the result rows as CSV (column filters applied)." },
   "disloc-show-all": { does: "Toggle between the top 50 rows and every row that passed the thresholds." },
   "disloc-pin": {
-    does: "Open this pair on the Pair tab (A:close vs B:close) with the Levels, Rolling Corr and TF Divergence panes on.",
+    does: "Open this pair on the Pair tab (A:close vs B:close) with the Levels, Rolling Corr and TF Divergence panes on, set to the scan's window, history and daily log returns.",
   },
   "disloc-bt": {
     does: "Backtest this spread: enter when |z| ≥ 2, exit at |z| ≤ 0.5 — historical win rate, days to reconverge and drawdown.",

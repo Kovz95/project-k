@@ -388,6 +388,8 @@ export interface PairwiseResult {
     pValue: number;
   };
   rolling: { time: string; value: number }[];
+  /** First `rolling` point whose whole window lies inside the statistics' sample (0 = all history). */
+  rollingSampleFrom?: number;
   rollingCI: { time: string; upper: number; lower: number }[];
   rollingBeta: { time: string; value: number }[];
   multiWindowRolling: Record<number, { time: string; value: number }[]>;
@@ -579,9 +581,11 @@ export function sensitivityPair(al: AlignedPair, legs: { a: SensLeg; b: SensLeg 
 }
 
 /** The part of a transformed pair dated on or after `start` ("" = all of it, same object). */
+/** A bar's calendar date; hourly bars are keyed by epoch seconds. */
+const barDate = (t: string) => (/^\d{9,}$/.test(t) ? dateOfTimestamp(Number(t)) : t.slice(0, 10));
 function since<T extends { a: number[]; b: number[]; dates: string[] }>(p: T, start: string): { a: number[]; b: number[]; dates: string[] } {
   if (!start) return p;
-  const i = p.dates.findIndex((d) => d.slice(0, 10) >= start);
+  const i = p.dates.findIndex((d) => barDate(d) >= start);
   return i < 0 ? { a: [], b: [], dates: [] } : { a: p.a.slice(i), b: p.b.slice(i), dates: p.dates.slice(i) };
 }
 
@@ -648,7 +652,7 @@ async function computePairwiseStatic(
   const transformDates: string[] = mt.dates;
   // The statistics' sample (the whole pair without a start date); rolling lines keep all history.
   const st = since(mt, startDate);
-  const skipped = (usable?.skippedDates ?? []).filter((d) => !startDate || d.slice(0, 10) >= startDate).length;
+  const skipped = (usable?.skippedDates ?? []).filter((d) => !startDate || barDate(d) >= startDate).length;
   if (st.a.length < MIN_PERIODS) return emptyPairwiseResult(mode, `Only ${st.a.length} periods since ${startDate}`, st.a.length);
 
   // Full-sample correlation (Pearson + Spearman)
@@ -781,6 +785,7 @@ async function computePairwiseStatic(
       pValue: adj.pValue,
     },
     rolling,
+    ...(startDate ? { rollingSampleFrom: mt.a.length - st.a.length } : {}),
     rollingCI: rollingCIArr,
     rollingBeta: rollingBetaArr,
     multiWindowRolling,
