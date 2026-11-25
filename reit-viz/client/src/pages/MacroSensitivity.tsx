@@ -388,6 +388,9 @@ export default function MacroSensitivity() {
       return;
     }
     const { factor, market, cfg, meta } = inputs;
+    // Now, not at the end: the rows that stream in belong to this run, so the labels, the CSV
+    // and "Corr →" must not describe the previous one.
+    setRunMeta(meta);
 
     const rows: Row[] = [];
     const skip: SkippedEntry[] = [];
@@ -425,7 +428,6 @@ export default function MacroSensitivity() {
     pool.terminate();
     setResults(rows);
     setSkipped(skip);
-    setRunMeta(meta);
     setRunning(false);
   }, [targets, factorSource, macroId, factorTicker, factorMeta, effFreq, marketSym, lag, lookback, effRoll, effRegime, metaByTicker, groupField, ySettings]);
 
@@ -857,9 +859,9 @@ export default function MacroSensitivity() {
                       <td className={`px-2 py-1 text-right ${betaCls(r.betaFalling)}`} title={`${r.nFalling} periods`}>{fmtB(r.betaFalling)}</td>
                       <td className="px-2 py-1 text-right text-muted-foreground" title={`${r.start} → ${r.end}`}>{r.n}</td>
                       <td className="px-2 py-1 whitespace-nowrap">
-                        <button onClick={() => openCorrelation(r.ticker)}
-                          className="text-[10px] px-1.5 py-0.5 rounded border border-sky-500/40 text-sky-300 bg-sky-500/10 hover:bg-sky-500/25 mr-1"
-                          title="Open this stock vs the factor on the Correlation page in Sensitivity mode (same β units, frequency and rolling window as this table). Its rolling β matches this table's rolling β when there's no market control; its β is this table's factor-only β: same lookback and lag (a quarterly run opens on monthly bars, so it can differ)."
+                        <button onClick={() => openCorrelation(r.ticker)} disabled={running || !runMeta}
+                          className="text-[10px] px-1.5 py-0.5 rounded border border-sky-500/40 text-sky-300 bg-sky-500/10 enabled:hover:bg-sky-500/25 mr-1 disabled:opacity-40 disabled:cursor-not-allowed"
+                          title={running ? "Available when the run finishes: leaving this page mid-run loses the names still to come. Press Stop to open it now." : "Open this stock vs the factor on the Correlation page in Sensitivity mode (same β units, frequency and rolling window as this table). Its rolling β matches this table's rolling β when there's no market control; its β is this table's factor-only β: same lookback and lag (a quarterly run opens on monthly bars, so it can differ)."}
                           data-testid={`msens-corr-${r.ticker}`}>
                           Corr →
                         </button>
