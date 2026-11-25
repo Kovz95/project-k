@@ -32,6 +32,9 @@
 //     "as of the workbook". Without this the shared freshness rule (63 trading
 //     days) would blank every estimate once prices run 3 months past an upload.
 //     Sparse/event series are left alone.
+//   - workbook rows that aren't closing prices (saved before the close or during
+//     the session) are overlaid with Yahoo's bar, originals kept and put back by
+//     the strip: see server/priceOverlay.ts.
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
@@ -39,6 +42,7 @@ import { rleDecode, rleEncode, type RleArray } from "./realign";
 import { onBeforeDataWrite, onDataWritten, withDataWrite, yieldToLoop } from "./dataWriteLock";
 import { DATA_MODES, getActiveMode, type DataMode } from "./dataMode";
 import { fetchYahooPrices, type YahooPriceData } from "./yahooPrices";
+import { findBadDates, overlayName, restoreCells, type Dense, type NameSeries, type OverlayCell, type OverlayFile } from "./priceOverlay";
 
 const LABEL = "price-extension";
 const OHLC = ["open", "high", "low", "close"] as const;
@@ -114,6 +118,8 @@ export interface ExtensionState {
   autoExcluded?: Record<string, string>;
   /** Fingerprint of the Yahoo bars this extension was built from. */
   yahooSig?: string;
+  /** Workbook rows overlaid with Yahoo's bar (server/priceOverlay.ts). */
+  overlay?: { dates: string[]; names: number; cells: number };
   lastRun?: { at: string; ok: boolean; message: string };
 }
 
@@ -136,6 +142,18 @@ let running: Promise<string> | null = null;
 let rerunTimer: ReturnType<typeof setTimeout> | null = null;
 
 const stateFile = (dir: string) => path.join(dir, "price-extension.json");
+const overlayFile = (dir: string) => path.join(dir, "price-overlay.json");
+function readOverlay(dir: string): OverlayFile | null {
+  try { const o = JSON.parse(fs.readFileSync(overlayFile(dir), "utf8")); return o && typeof o.cells === "object" ? o : null; } catch { return null; }
+}
+/** How a price-based value on an overlaid row moves when its close moves by the factor f. */
+function rescaleOnRow(m: string, v: number, f: number): number | undefined {
+  if (PRICE_NUMERATOR(m)) return v * f;
+  if (PRICE_DENOMINATOR(m)) return v / f;
+  if (PRICE_CHG.test(m)) return ((1 + v / 100) * f - 1) * 100;
+  if (m === "% off 52wk High" || m === "% off 52wk Low") return (1 + v) * f - 1;
+  return undefined;
+}
 const datesFile = (dir: string) => path.join(dir, "dates.json");
 const tickersDir = (dir: string) => path.join(dir, "tickers");
 
@@ -153,34 +171,47 @@ function writeAtomic(file: string, body: string): void {
 }
 const readJson = (f: string) => JSON.parse(fs.readFileSync(f, "utf8"));
 
-/** Truncate dates.json and every ticker file back to the workbook axis.
- *  Caller holds the write lock. Returns false when the files don't look like
- *  our extension (then nothing is touched and the state is reset). */
+/** Truncate dates.json and every ticker file back to the workbook axis, and put back the
+ *  workbook's values on overlaid rows. Caller holds the write lock. Returns false when the files
+ *  don't look like our extension (then only overlaid values are put back and the state is reset). */
 async function stripInPlace(dir: string): Promise<boolean> {
   const st = readExtensionState(dir);
-  if (st.state !== "extended" || !st.workbookLen) return true;
+  const ov = readOverlay(dir);
+  const extended = st.state === "extended" && !!st.workbookLen;
+  if (!extended && !ov) return true;
   const dates: string[] = readJson(datesFile(dir));
-  if (dates.length !== st.totalLen || dates[st.workbookLen - 1] !== st.workbookLastDate) {
-    console.warn(`[price-extension] dates.json doesn't match the recorded extension (len ${dates.length} vs ${st.totalLen}); leaving files as they are`);
-    writeState(dir, { ...st, state: "clean", lastRun: { at: new Date().toISOString(), ok: false, message: "extension state mismatch — reset without stripping" } });
-    return false;
-  }
-  const n = st.workbookLen;
+  const mismatch = extended && (dates.length !== st.totalLen || dates[st.workbookLen! - 1] !== st.workbookLastDate);
+  if (mismatch) console.warn(`[price-extension] dates.json doesn't match the recorded extension (len ${dates.length} vs ${st.totalLen}); leaving files as they are`);
+  const truncate = extended && !mismatch;
+  const n = truncate ? st.workbookLen! : dates.length;
   // dates first: readers decode every array to dates.length, so longer
   // ticker arrays during the next step are harmless.
-  writeAtomic(datesFile(dir), JSON.stringify(dates.slice(0, n)));
-  opts!.invalidate();
+  if (truncate) { writeAtomic(datesFile(dir), JSON.stringify(dates.slice(0, n))); opts!.invalidate(); }
+  // An overlaid value goes back only where the file still holds it, so this is safe on any axis.
+  const at = new Map(dates.slice(0, n).map((d, i) => [d, i]));
   for (const f of fs.readdirSync(tickersDir(dir))) {
     if (!f.endsWith(".json")) continue;
+    const cells = ov?.cells[f.slice(0, -5)];
+    if (!truncate && !cells?.length) continue;
     const fp = path.join(tickersDir(dir), f);
     let raw: Record<string, RleArray>;
     try { raw = readJson(fp); } catch { continue; }
+    const dense: Record<string, Dense> = {};
+    for (const m of new Set(cells?.map((c) => c.m))) if (Array.isArray(raw[m])) dense[m] = rleDecode(raw[m], n);
+    if (cells?.length) restoreCells(dense, at, cells);
     const out: Record<string, RleArray> = {};
-    for (const [m, arr] of Object.entries(raw)) out[m] = Array.isArray(arr) ? rleEncode(rleDecode(arr, n)) : arr;
+    for (const [m, arr] of Object.entries(raw)) {
+      out[m] = !Array.isArray(arr) ? arr : dense[m] ? rleEncode(dense[m]) : truncate ? rleEncode(rleDecode(arr, n)) : arr;
+    }
     writeAtomic(fp, JSON.stringify(out));
     await yieldToLoop();
   }
-  writeState(dir, { ...st, state: "clean" });
+  if (ov) fs.rmSync(overlayFile(dir), { force: true });
+  if (mismatch) {
+    writeState(dir, { ...st, state: "clean", overlay: undefined, lastRun: { at: new Date().toISOString(), ok: false, message: "extension state mismatch — reset without stripping" } });
+    return false;
+  }
+  writeState(dir, { ...st, state: "clean", overlay: undefined });
   return true;
 }
 
@@ -222,7 +253,7 @@ async function mapLimit<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>): 
 }
 
 /** Part of the fingerprint: bump it when the rules change, so the next run rebuilds. */
-const RULES = "anchor-v2";
+const RULES = "anchor-v2+overlay-v1";
 /** Fingerprint of the Yahoo bars an extension is built from: every bar after
  *  `wbLast` (minus the zero-volume phantom "today" row) and the anchor window. */
 function yahooSignature(yahoo: Map<string, YahooPriceData | string>, wbLast: string): string {
@@ -288,6 +319,19 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
     const plans: Plan[] = [];
     const dateCount = new Map<string, number>();
 
+    // Rows that aren't closing prices: find them across every name first (closes only).
+    const series: NameSeries[] = [];
+    for (const t of tickers) {
+      const y = yahoo.get(t);
+      if (!y || typeof y === "string") continue;
+      try { const raw = readJson(path.join(tickersDir(dir), `${t}.json`)); if (Array.isArray(raw.close)) series.push({ close: rleDecode(raw.close, n), yahoo: y }); } catch { /* unreadable: skipped below */ }
+      await yieldToLoop();
+    }
+    const { bad } = findBadDates(series, wbDates);
+    series.length = 0;
+    const overlay: Record<string, OverlayCell[]> = {};
+    const overlaid = new Map<string, { fp: string; raw: Record<string, RleArray> }>();
+
     for (const t of tickers) {
       const y = yahoo.get(t);
       if (!y || typeof y === "string") { skipped[t] = `Yahoo: ${y ?? "no data"}`; continue; }
@@ -295,6 +339,16 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
       let raw: Record<string, RleArray>;
       try { raw = readJson(fp); } catch { skipped[t] = "unreadable ticker file"; continue; }
       if (!Array.isArray(raw.close)) { skipped[t] = "no close series"; continue; }
+      if (bad.size) {
+        const dense: Record<string, Dense> = {};
+        for (const [m, arr] of Object.entries(raw)) if (Array.isArray(arr)) dense[m] = rleDecode(arr, n);
+        const cells = overlayName(dense, wbDates, y, bad, rescaleOnRow);
+        if (cells.length) {
+          for (const m of new Set(cells.map((c) => c.m))) raw[m] = rleEncode(dense[m]);
+          overlay[t] = cells;
+          overlaid.set(t, { fp, raw });
+        }
+      }
       const close = rleDecode(raw.close, n);
       let lastIdx = n - 1;
       while (lastIdx >= 0 && close[lastIdx] == null) lastIdx--;
@@ -318,14 +372,29 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
 
     const autoExcluded = autoExclude(dir, skipped, n, wbDates, readExtensionState(dir).autoExcluded ?? {});
 
+    // The overlay's record goes down before the values it records: a value the strip finds
+    // unchanged is put back, one never written is simply not there.
+    const overlayInfo = overlaid.size
+      ? { dates: [...bad].filter((d) => Object.values(overlay).some((cs) => cs.some((c) => c.d === d))).sort(), names: overlaid.size, cells: Object.values(overlay).reduce((a, cs) => a + cs.length, 0) }
+      : undefined;
+    if (overlayInfo) writeAtomic(overlayFile(dir), JSON.stringify({ dates: overlayInfo.dates, cells: overlay } satisfies OverlayFile));
+    const planned = new Set(plans.map((p) => p.ticker));
+    const flushOverlay = async (all: boolean) => {
+      for (const [t, o] of overlaid) if (all || !planned.has(t)) { writeAtomic(o.fp, JSON.stringify(o.raw)); await yieldToLoop(); }
+    };
+    const overlayMsg = overlayInfo ? `; ${overlayInfo.dates.length} workbook rows set to Yahoo's bar (${overlayInfo.dates.join(", ")})` : "";
+
     // New axis days: those at least a quarter of the extended names traded
     // (drops a lone foreign holiday bar / stray row).
     const minCount = Math.max(1, Math.ceil(plans.length * 0.25));
     const ext = [...dateCount.entries()].filter(([, c]) => c >= minCount).map(([d]) => d).sort();
     if (!ext.length || !plans.length) {
-      writeState(dir, { state: "clean", workbookLen: n, workbookLastDate: wbLast, skipped, autoExcluded, lastRun: { at: new Date().toISOString(), ok: true, message: `nothing to extend past ${wbLast}` } });
-      return `nothing to extend past ${wbLast}`;
+      await flushOverlay(true);
+      const message = `nothing to extend past ${wbLast}${overlayMsg}`;
+      writeState(dir, { state: "clean", workbookLen: n, workbookLastDate: wbLast, skipped, autoExcluded, overlay: overlayInfo, lastRun: { at: new Date().toISOString(), ok: true, message } });
+      return message;
     }
+    await flushOverlay(false);
 
     for (const p of plans) {
       const y = yahoo.get(p.ticker) as YahooPriceData;
@@ -404,12 +473,12 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
     const total = [...wbDates, ...ext];
     writeAtomic(datesFile(dir), JSON.stringify(total));
     opts!.invalidate();
-    const msg = `extended ${plans.length} tickers ${ext[0]} → ${ext[ext.length - 1]} (${ext.length} days); skipped ${Object.keys(skipped).length}`;
+    const msg = `extended ${plans.length} tickers ${ext[0]} → ${ext[ext.length - 1]} (${ext.length} days); skipped ${Object.keys(skipped).length}${overlayMsg}`;
     const appliedAt = new Date().toISOString();
     writeState(dir, {
       yahooSig: yahooSignature(yahoo, wbLast),
       state: "extended", workbookLen: n, workbookLastDate: wbLast, totalLen: total.length, extendedThrough: ext[ext.length - 1],
-      appliedAt, extended: plans.length, skipped, autoExcluded, lastRun: { at: appliedAt, ok: true, message: msg },
+      appliedAt, extended: plans.length, skipped, autoExcluded, overlay: overlayInfo, lastRun: { at: appliedAt, ok: true, message: msg },
     });
     console.log(`[price-extension] ${msg}`);
     if (opts!.afterExtend) await opts!.afterExtend(dir, appliedAt);
