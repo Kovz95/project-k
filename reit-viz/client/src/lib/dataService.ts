@@ -9,7 +9,7 @@
 import { isRetiredMetric } from "@shared/retiredMetrics";
 import { barKey, coarseAxis, coarseIdxMap, horizonBars, type BarMode, type CoarseAxis } from "@shared/barMode";
 import { engleGrangerStats, olsResidZAt } from "@/lib/pairsScreenerMath";
-import { computeRevisionMomentum } from "@shared/revisionMomentum";
+import { computeRevisionMomentum, fyFamilyOf } from "@shared/revisionMomentum";
 import { periodStartDate, quarterBounds } from "@shared/periodStart";
 import { setClassTaxonomyFrom } from "./classTaxonomy";
 import type { ClassificationField } from "@/lib/reclassificationOverrides";
@@ -2323,17 +2323,20 @@ export interface RevisionData {
 
 /** Compute revision momentum for a given estimate metric across all tickers.
  *  revNd = % change in the estimate over the last N calendar days ending on
- *  `asOf` (the Ranking Date; latest data when omitted). */
+ *  `asOf` (the Ranking Date; latest data when omitted). With `rollAdjust` (the
+ *  app-wide Roll adjust setting, default on) FY1/FY2 estimates are chain-linked
+ *  across the fiscal-year roll, so the step isn't counted as a revision. */
 export async function getRevisionMomentumAll(
   metric: string = "FFO FY2",
   asOf?: string | null,
+  rollAdjust = true,
 ): Promise<RevisionData[]> {
   const tickersMeta = await getTickers();
 
   // Try server-side batch endpoint first
   try {
     const { apiRequest } = await import("@/lib/queryClient");
-    const resp = await apiRequest("POST", "/api/batch-revision-momentum", asOf ? { metric, asOf } : { metric });
+    const resp = await apiRequest("POST", "/api/batch-revision-momentum", { metric, ...(asOf ? { asOf } : {}), rollAdjust });
     if (resp.ok) {
       const json = await resp.json();
       const batchData = json.data as Record<string, {
@@ -2376,7 +2379,15 @@ export async function getRevisionMomentumAll(
         try {
           const rawData = await getTickerRaw(t.ticker);
           if (!rawData[metric]) return base;
-          const rm = computeRevisionMomentum(rawData[metric] as [number, number][], allDates, asOf);
+          const fam = rollAdjust ? fyFamilyOf(metric) : null;
+          const known = fam ? (await getTickerEvents(t.ticker).catch(() => ({} as Record<string, any>)))?.fy_roll : undefined;
+          const roll = fam ? {
+            period: fam.period,
+            fy1: (rawData[fam.fy1] ?? []) as [number, number][],
+            fy2: (rawData[fam.fy2] ?? []) as [number, number][],
+            knownRolls: Array.isArray(known) ? known.filter((d: unknown): d is string => typeof d === "string") : undefined,
+          } : null;
+          const rm = computeRevisionMomentum(rawData[metric] as [number, number][], allDates, asOf, roll);
           if (rm.currentEstimate == null) return base;
           Object.assign(base, { currentEstimate: rm.currentEstimate, rev30d: rm.rev30d, rev60d: rm.rev60d, rev90d: rm.rev90d, trailValues: rm.trailValues, trailDates: rm.trailDates });
         } catch { /* skip */ }

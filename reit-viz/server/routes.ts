@@ -33,7 +33,7 @@ import { getMarketHolidays } from "./marketHolidays";
 import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
 import { isGrowthAdjPlain } from "@shared/growthAdjusted";
 import { parseTransformName } from "@shared/fundamentalTransforms";
-import { computeRevisionMomentum, type RevisionMomentum } from "@shared/revisionMomentum";
+import { computeRevisionMomentum, fyFamilyOf, type RevisionMomentum } from "@shared/revisionMomentum";
 import { parseConceptMetric, resolveConceptMetricName } from "@shared/fundamentalConcepts";
 import { isReportedDerivedName, scopedReportedName, reportedDerivedMapped } from "@shared/derivedMetrics";
 import { registerFundamentalsRoutes, ingestFundamentalsFromWorkbook, parseFundamentalsSheets, applyFundamentalsDirIfAny } from "./fundamentals/routes";
@@ -1028,13 +1028,24 @@ export async function registerRoutes(server: Server, app: Express) {
   // Returns: { data: { ADC: { currentEstimate, rev30d, rev60d, rev90d, trailValues, trailDates }, ... } }
   app.post("/api/batch-revision-momentum", cachedScanRoute("/api/batch-revision-momentum", async (req, res) => {
     try {
-      const { metric = "FFO FY2", asOf = null } = req.body as { metric?: string; asOf?: string | null };
+      // rollAdjust (default on, the app-wide Roll adjust setting): FY1/FY2 estimates are
+      // chain-linked across the fiscal-year roll so the step isn't read as a revision.
+      const { metric = "FFO FY2", asOf = null, rollAdjust = true } = req.body as { metric?: string; asOf?: string | null; rollAdjust?: boolean };
 
       const tickerDir = path.join(modeDataDir(), "tickers");
       if (!fs.existsSync(tickerDir)) return res.json({ data: {} });
 
       const datesPath = path.join(modeDataDir(), "dates.json");
       const allDates: string[] = fs.existsSync(datesPath) ? readJSON(datesPath) : [];
+      const fam = rollAdjust !== false ? fyFamilyOf(metric) : null;
+      let events: Record<string, any> = {};
+      if (fam) { try { events = readJSON(path.join(modeDataDir(), "events.json")) ?? {}; } catch { /* none */ } }
+      const toPairs = (encoded: unknown): [number, number][] => {
+        if (!encoded) return [];
+        const out: [number, number][] = [];
+        for (const [idx, val] of decodeMetricToMap(encoded as any).entries()) if (idx < allDates.length) out.push([idx, val]);
+        return out;
+      };
 
       const files = fs.readdirSync(tickerDir).filter(f => f.endsWith(".json"));
       const result: Record<string, RevisionMomentum> = {};
@@ -1047,12 +1058,13 @@ export async function registerRoutes(server: Server, app: Express) {
           const encoded = rawData[metric];
           if (!encoded) continue;
 
-          const decoded = decodeMetricToMap(encoded);
-          const pairs: [number, number][] = [];
-          for (const [idx, val] of decoded.entries()) {
-            if (idx < allDates.length) pairs.push([idx, val]);
-          }
-          const rm = computeRevisionMomentum(pairs, allDates, asOf);
+          const pairs = toPairs(encoded);
+          const known = events[ticker]?.fy_roll;
+          const roll = fam ? {
+            period: fam.period, fy1: toPairs(rawData[fam.fy1]), fy2: toPairs(rawData[fam.fy2]),
+            knownRolls: Array.isArray(known) ? known.filter((d: unknown) => typeof d === "string") : undefined,
+          } : null;
+          const rm = computeRevisionMomentum(pairs, allDates, asOf, roll);
           if (rm.currentEstimate == null) continue;
           result[ticker] = rm;
         } catch { /* skip */ }

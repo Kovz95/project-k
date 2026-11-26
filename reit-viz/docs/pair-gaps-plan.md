@@ -1,6 +1,6 @@
 # Pair Gaps: make it useful (plan)
 
-Status: **Phase 1 run and Phase 2b built, 2026-11-26** (see "Phase 1 results" at the end). Not yet deployed. The tests are `scripts/study-pair-gaps.py` and `scripts/study-revision-gap.py`.
+Status: **Phase 1 run and Phase 2b shipped (bd9ca0c7), 2026-11-26** (see "Phase 1 results" at the end). The Ranking revisions fix found along the way shipped separately. The tests are `scripts/study-pair-gaps.py` and `scripts/study-revision-gap.py`.
 
 ## What it does today
 
@@ -126,4 +126,14 @@ The user chose the recommendations (2026-11-26): Phase 1 first, then the path it
 - Wired on Pair Ratios, Pair Rank, Correlation's Disloc detail, the Heatmap pair matrix and Re-Rate (pair rows). Premium/Discount isn't a two-name pair, so it has no line.
 - `verify-pairs-pages.mjs` R-13 now checks that Sentiment has only Short Interest and Ratings.
 
-**Found along the way (not fixed):** Ranking's "Estimate Revisions" preset uses `shared/revisionMomentum.ts`, a raw 30/60/90-day % change in FFO FY2. It does **not** remove the fiscal-year roll. So for up to 90 days after each name's Q4 report (mostly Feb–May), its "revision" includes the step to the next year's estimate, which is the growth spread rather than a revision. The fix is to chain-link the roll the way `lib/attribution.ts` does. That is where the revision signal belongs, so it's worth fixing.
+**Found along the way, fixed 2026-11-26:** Ranking's "Estimate Revisions" preset used `shared/revisionMomentum.ts`, a raw 30/60/90-day % change in FFO FY2, without removing the fiscal-year roll. So for up to 90 days after each name's Q4 report (mostly Feb–May), its "revision" included the step to the next year's estimate, which is the growth spread rather than a revision.
+
+- **Size, on the FactSet data:**
+  - As of 2026-03-31, 68 of 76 names changed by more than 0.5pp. The median 90-day change fell from +4.3% to 0.0%; RYN went from +15.4% to −10.0%, and WELL from +18.0% to +5.2%.
+  - As of 2026-05-15, 26 names changed.
+  - As of 2026-11-19, none did.
+- **Fix:**
+  - The roll functions moved unchanged into `shared/fyRoll.ts`; `lib/attribution.ts` re-exports them.
+  - `computeRevisionMomentum` takes the FY1/FY2 siblings and chain-links across rolls. It uses Bloomberg `fy_roll` dates when recorded and detection otherwise, and detection sees only data up to the Ranking Date. The current estimate is unchanged, and the sparkline uses the same basis.
+  - The server route and the client fallback pass the siblings. Ranking follows the app-wide Roll adjust setting (on by default), with the setting in its query key.
+  - `scripts/test-revision-roll.ts` (12 checks).

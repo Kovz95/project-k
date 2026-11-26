@@ -845,8 +845,9 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
 
   // Fetch revision momentum data
   const { data: revisionData = [], isLoading: revLoading } = useQuery({
-    queryKey: ["revision-momentum", revMetric, dateInput],
-    queryFn: () => getRevisionMomentumAll(revMetric, dateInput || undefined),
+    // rollAdj: the app-wide Roll adjust setting (the return split uses it too).
+    queryKey: ["revision-momentum", revMetric, dateInput, rollAdj],
+    queryFn: () => getRevisionMomentumAll(revMetric, dateInput || undefined, rollAdj),
     enabled: showRevisions,
   });
 
