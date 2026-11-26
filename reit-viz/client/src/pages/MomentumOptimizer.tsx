@@ -27,7 +27,7 @@ import type { ForwardReturnProfile, SignalSummary, CompositeScore } from "@/lib/
 import { pct } from "@/lib/forwardReturns";
 import { TARGET_RETURN_OPTIONS } from "@/lib/optimizerConstants";
 import { filterByDateRange, isBasketTicker } from "@/lib/optimizerInputSeries";
-import { getTickers, getDates, getTickerRaw, refreshTickerData } from "@/lib/dataService";
+import { getTickers, getDates, refreshTickerData } from "@/lib/dataService";
 import { isPriceOnlyName } from "@/lib/priceOnlyAxis";
 import { groupMetricsByCategory } from "@/lib/metricCategories";
 import MetricPicker from "@/components/MetricPicker";
@@ -88,6 +88,8 @@ import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import "@/lib/hints/momentumOptimizer";
 import { MOM_COL, MOM_PLOT_ROW } from "@/lib/hints/momentumOptimizer";
 import { evalMomScreenTicker, firingPass, signalOntoAxis, type FiringMode, type ScreenCfg, type SeriesData, type MomScreenSettings } from "@/lib/momentumEngine";
+import { loadRevisionValues } from "@/lib/revisionSeries";
+import { useRollAdjust } from "@/lib/useRollAdjust";
 import { inputMetricOf, isMetricInput, loadSignalSeries, signalNote, metricHandoffSeries } from "@/lib/signalSeries";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { MaPairRankingPanel } from "@/components/MaPairRankingPanel";
@@ -238,6 +240,8 @@ export default function MomentumOptimizer() {
   const [bandMin, setBandMin] = useState(0.05);
   const [bandMax, setBandMax] = useState(0.10);
   const [selectedRevMetric, setSelectedRevMetric] = useState("FFO FY2");
+  // App-wide fiscal-year roll switch (on by default): revision signals chain-link the roll out.
+  const [rollAdj] = useRollAdjust();
   const [momThreshold, setMomThreshold] = useState(0.2);
   const [revThreshold, setRevThreshold] = useState(0.02);
   const [minHold, setMinHold] = useState(0);
@@ -429,20 +433,15 @@ export default function MomentumOptimizer() {
     let hasRevisions = false;
     if (signalMode === "revision" && !priceOnly) {
       try {
-        const revData = await (getTickerRaw as any)(ticker);
-        const metricData = revData?.[selectedRevMetric];
-        if (metricData?.length) {
-          const revMap = new Map<number, number>();
-          for (const [idx, val] of metricData) revMap.set(idx, val);
-          revValues = globalIndices.map(idx => revMap.get(idx) ?? NaN);
-          hasRevisions = revValues.some(v => !isNaN(v));
-        }
+        // Evaluate's own Rev Metric (it read the sweep's picker, so a different choice
+        // here was ignored); fiscal-year roll chain-linked out unless Roll adjust is off.
+        ({ revValues, hasRevisions } = await loadRevisionValues(ticker, evalRevMetric, globalIndices, globalDates, rollAdj));
       } catch {}
     }
 
     const priceDates = ownDates ?? globalIndices.map(idx => globalDates[idx] || "");
     return priceCloses ? { closes, priceDates, globalIndices, revValues, hasRevisions, priceCloses } : { closes, priceDates, globalIndices, revValues, hasRevisions };
-  }, [pairTickerA, pairTickerB, selectedRevMetric, signalMode, dateRange, inputSelection]);
+  }, [pairTickerA, pairTickerB, evalRevMetric, rollAdj, signalMode, dateRange, inputSelection]);
 
   const runEvaluate = useCallback(async () => {
     setEvalRunning(true);
@@ -705,8 +704,8 @@ export default function MomentumOptimizer() {
     }
   }, [evalOneTicker, targetReturn, minHold, momConfigLabel, frequency, setScreenRows, setScreenMeta]);
 
-  const currentEvalCfg = useMemo((): ScreenCfg => ({ signalMode, lookback: momentumLookback, threshold: evalThreshold, side: evalSide, revMetric: evalRevMetric, revLookback: evalRevLookback }),
-    [signalMode, momentumLookback, evalThreshold, evalSide, evalRevMetric, evalRevLookback]);
+  const currentEvalCfg = useMemo((): ScreenCfg => ({ signalMode, lookback: momentumLookback, threshold: evalThreshold, side: evalSide, revMetric: evalRevMetric, revLookback: evalRevLookback, rollAdjust: rollAdj }),
+    [signalMode, momentumLookback, evalThreshold, evalSide, evalRevMetric, evalRevLookback, rollAdj]);
 
   const bestConfigOf = (r: MomentumTickerResult) => r.configs.reduce((a, b) => ((a.bestRank ?? a.bestScore) > (b.bestRank ?? b.bestScore) ? a : b), r.configs[0]);
   const isBuyCategory = (cat: string) => ["momentum_buy", "reversal_buy", "oversold_quality"].includes(cat);
@@ -979,14 +978,10 @@ export default function MomentumOptimizer() {
           revValues = new Array(closes.length).fill(NaN);
           hasRevisions = false;
           try {
-            // Price-only names have no estimates to load.
-            const revRaw = priceOnly || (entry as any).priceOnly ? null : await (getTickerRaw as any)(entry.ticker);
-            const metricData = revRaw?.[selectedRevMetric];
-            if (metricData?.length) {
-              const revMap = new Map<number, number>();
-              for (const [idx, val] of metricData) revMap.set(idx, val);
-              revValues = globalIndices.map(idx => revMap.get(idx) ?? NaN);
-              hasRevisions = revValues.some(v => !isNaN(v));
+            // Price-only names have no estimates to load. Fiscal-year roll chain-linked
+            // out unless Roll adjust is off (lib/revisionSeries).
+            if (!(priceOnly || (entry as any).priceOnly)) {
+              ({ revValues, hasRevisions } = await loadRevisionValues(entry.ticker, selectedRevMetric, globalIndices, globalDates, rollAdj));
             }
           } catch {}
         }
@@ -1072,7 +1067,7 @@ export default function MomentumOptimizer() {
     rank.finish(slots.filter(Boolean));
     setRunning(false);
   }, [rank.clear, rank.finish, filteredByUniverse, selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode,
-      baskets, selectedRevMetric, momThreshold, revThreshold, targetReturn, runMode, returnMode,
+      baskets, selectedRevMetric, rollAdj, momThreshold, revThreshold, targetReturn, runMode, returnMode,
       bandMin, bandMax, minHold, frequency, freqKey, dateRange, pairComboPicker.pairs,
       inputSelection, filteredTickers]);
   useOptimizerRunAll(runOptimizer); // unified /optimizers "Run selected" fan-out

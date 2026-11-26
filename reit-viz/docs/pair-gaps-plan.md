@@ -137,3 +137,19 @@ The user chose the recommendations (2026-11-26): Phase 1 first, then the path it
   - `computeRevisionMomentum` takes the FY1/FY2 siblings and chain-links across rolls. It uses Bloomberg `fy_roll` dates when recorded and detection otherwise, and detection sees only data up to the Ranking Date. The current estimate is unchanged, and the sparkline uses the same basis.
   - The server route and the client fallback pass the siblings. Ranking follows the app-wide Roll adjust setting (on by default), with the setting in its query key.
   - `scripts/test-revision-roll.ts` (12 checks).
+  - Shipped as dd775cca.
+
+**Follow-up, 2026-11-26: Momentum Optimizer's revision signal had the same problem.** It's a raw bar-to-bar % change in the chosen estimate. It's used for the sweep's revision trend (±2% by default), the Evaluate "revision crosses N%" signal, the Evaluate Screen and the nightly `momentum-signal` alert.
+
+- **Size, FactSet data, 2011 to 2026:**
+  - The default Evaluate setup (63-day revision crossing +5% on FFO FY2) fired 1,185 times raw. 827 of those came within 63 bars after a roll; adjusted, it fires 481 times.
+  - The sweep's 63-day revision trend changes on 18% of all bars, and on 54% of bars from February to May.
+  - Sales FY2 and EBITDA FY2 are affected about as much.
+- **Fix:**
+  - New `lib/revisionSeries.ts` `loadRevisionValues` lays the estimate on the price path's dates and chain-links it with `rollAdjustValues` (shared/revisionMomentum). The default pseudo-metrics resolve per ticker first.
+  - Used by the page's Evaluate loader, the sweep and `lib/momentumEngine` (Screen and alert).
+  - It follows Roll adjust. `ScreenCfg.rollAdjust` is saved with Screen configs; when it's absent, the app-wide setting applies (on).
+  - Evaluate's single run also read the sweep's Rev Metric instead of its own; it now uses its own.
+- **Coverage widened (Ranking too):** `fyFamilyOf` now covers every "<estimate> FY1/FY2" level (FFO, AFFO, EPS, Sales, EBITDA), not just FFO, AFFO and EPS. Ranking's picker offers Sales and EBITDA too. On 2026-03-31 those had the same distortion: Sales FY2's median 90-day change fell from 4.3% to 0.5%, and EBITDA FY1's from 4.6% to 0.2%.
+- **Left raw:** the "(consensus FYn)" lines. Roll detection on them isn't reliable: the Dividend per share and Net interest income "rolls" all fell between June and November, and Book value had about 40 off-season of 723.
+- **Not changed:** the Evaluate "Plot" hand-off still opens Charts with the raw estimate and an ROC, so that chart includes the roll step.

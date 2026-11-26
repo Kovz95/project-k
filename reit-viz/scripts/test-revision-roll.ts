@@ -1,6 +1,7 @@
-// Ranking › Est. revisions: the fiscal-year roll isn't counted as a revision (shared/revisionMomentum.ts).
+// Ranking › Est. revisions and Momentum Optimizer's revision signal: the fiscal-year roll
+// isn't counted as a revision (shared/revisionMomentum.ts).
 // Run from reit-viz/: npx tsx scripts/test-revision-roll.ts
-import { computeRevisionMomentum, fyFamilyOf } from "../shared/revisionMomentum";
+import { computeRevisionMomentum, fyFamilyOf, rollAdjustValues } from "../shared/revisionMomentum";
 
 let fails = 0;
 const check = (name: string, ok: boolean, detail: unknown = "") => {
@@ -51,10 +52,26 @@ const late = computeRevisionMomentum(fy2, dates, "2025-06-30", { period: "FY2", 
 const lateRaw = computeRevisionMomentum(fy2, dates, "2025-06-30");
 check("once the roll is older than 90 days nothing changes", late.rev90d === lateRaw.rev90d || near(late.rev90d, lateRaw.rev90d as number, 1e-9), [late.rev90d, lateRaw.rev90d]);
 
-check("fyFamilyOf maps FY1/FY2 estimates and nothing else",
+check("fyFamilyOf maps FY1/FY2 estimate levels",
   JSON.stringify(fyFamilyOf("FFO FY2")) === JSON.stringify({ fy1: "FFO FY1", fy2: "FFO FY2", period: "FY2" })
   && fyFamilyOf("EPS FY1")?.period === "FY1" && fyFamilyOf("AFFO FY2")?.fy1 === "AFFO FY1"
-  && fyFamilyOf("Dividend Yield") === null && fyFamilyOf("FFO LTM") === null && fyFamilyOf("P/FFO FY2") === null);
+  && JSON.stringify(fyFamilyOf("Sales FY2")) === JSON.stringify({ fy1: "Sales FY1", fy2: "Sales FY2", period: "FY2" })
+  && fyFamilyOf("EBITDA FY1")?.fy2 === "EBITDA FY2");
+const notLevels = ["Dividend Yield", "FFO LTM", "P/FFO FY2", "P/E FY2", "EV/EBITDA FY2", "P/AFFO (FY1)", "FY2 FFO Growth", "Sales growth (FY2)",
+  "Return on equity (consensus FY2)", "AFFO (guidance FY1)", "EPS FY1 (Default)", "Book value (consensus FY2)", "Dividend per share (consensus FY1)"];
+check("…and leaves multiples, growth, returns, guidance, consensus lines and pseudo-metrics alone", notLevels.every((m) => fyFamilyOf(m) === null), notLevels.filter((m) => fyFamilyOf(m) !== null));
+
+// Momentum Optimizer: the estimate laid on bar dates, chain-linked, so a bar-to-bar % change is the revision.
+const withGap = fy2.map(([, v], i) => (i === 5 ? NaN : v));
+const adjVals = rollAdjustValues(withGap, dates, { period: "FY2", fy1, fy2 }, dates);
+const iEnd = at(asOf), iBack = iEnd - 63;
+const pct = (v: number[]) => (v[iEnd] - v[iBack]) / Math.abs(v[iBack]) * 100;
+check("optimizer: raw 63-bar change across the roll counts the step", near(pct(withGap), 11.1, 0.1), pct(withGap));
+check("optimizer: roll-adjusted 63-bar change = the genuine +1% revision", near(pct(adjVals.values), 1.0), pct(adjVals.values));
+check("optimizer: latest values unchanged, gaps stay gaps, the roll reported",
+  adjVals.values[dates.length - 1] === withGap[dates.length - 1] && Number.isNaN(adjVals.values[5]) && JSON.stringify(adjVals.rolls) === JSON.stringify([ROLL]));
+const noRoll = rollAdjustValues(withGap.slice(0, at("2025-02-01")), dates.slice(0, at("2025-02-01")), { period: "FY2", fy1: fy1.slice(0, at("2025-02-01")), fy2: fy2.slice(0, at("2025-02-01")) }, dates);
+check("optimizer: no roll in the data → values untouched", noRoll.rolls.length === 0 && noRoll.values.every((v, i) => Object.is(v, withGap[i])));
 
 console.log(fails ? `\n${fails} FAILED` : "\nall passed");
 process.exit(fails ? 1 : 0);

@@ -4,7 +4,8 @@
 import { filterByDateRange } from "@/lib/optimizerInputSeries";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
-import { getTickerRaw } from "@/lib/dataService";
+import { loadRevisionValues } from "@/lib/revisionSeries";
+import { getRollAdjust } from "@/lib/attribution";
 import { isPriceOnlyName } from "@/lib/priceOnlyAxis";
 import { weeklyDownsample, expandWeeklyToDaily } from "@/lib/weeklyDownsample";
 import { fetchWorkbookSeriesForTicker } from "@/lib/fetchWorkbookSeriesForTicker";
@@ -27,6 +28,8 @@ export interface ScreenCfg {
   revLookback: number;
   /** Crossing direction; default follows the side (long = cross up, short = cross down). Reversal categories invert it. */
   cross?: "up" | "down";
+  /** Revision mode: chain-link the fiscal-year roll out of the estimate (default: the app-wide Roll adjust setting, on). */
+  rollAdjust?: boolean;
 }
 
 export interface SeriesData {
@@ -107,14 +110,8 @@ export async function loadMomScreenSeries(ticker: string, globalDates: string[],
   let hasRevisions = false;
   if (cfg.signalMode === "revision" && !priceOnly) {
     try {
-      const revData = await (getTickerRaw as any)(ticker);
-      const metricData = revData?.[cfg.revMetric];
-      if (metricData?.length) {
-        const revMap = new Map<number, number>();
-        for (const [idx, val] of metricData) revMap.set(idx, val);
-        revValues = globalIndices.map(idx => revMap.get(idx) ?? NaN);
-        hasRevisions = revValues.some(v => !isNaN(v));
-      }
+      // Fiscal-year roll chain-linked out unless Roll adjust is off (lib/revisionSeries).
+      ({ revValues, hasRevisions } = await loadRevisionValues(ticker, cfg.revMetric, globalIndices, globalDates, cfg.rollAdjust ?? getRollAdjust()));
     } catch {}
   }
   const priceDates = ownDates ?? globalIndices.map(idx => globalDates[idx] || "");

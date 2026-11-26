@@ -17,7 +17,7 @@ export const HINT_PAGE: HintPageSpec = {
 };
 
 const MOM_DEF = "Momentum = price[i] / price[i − N] − 1 over the lookback; its percentile is taken against the trailing year (252 daily / 52 weekly / 12 monthly bars).";
-const REV_DEF = "Revision momentum = (estimate[i] − estimate[i − N]) / |estimate[i − N]| on the chosen estimate series (EPS / FFO / AFFO / Sales / EBITDA FY1 / FY2).";
+const REV_DEF = "Revision momentum = (estimate[i] − estimate[i − N]) / |estimate[i − N]| on the chosen estimate series (EPS / FFO / AFFO / Sales / EBITDA FY1 / FY2). With Roll adjust on (the app-wide setting, on by default), the step to the next fiscal year's estimate at the Q4 report isn't counted as a revision.";
 const CLASSES =
   "Classes (price momentum percentile × revision trend): Momentum Long = top band and revisions not negative; Momentum Short = bottom band and revisions negative; Oversold Quality = bottom band and revisions not negative; Overbought Fade = top band and revisions negative; Deep Value = bottom half-band and revisions positive; Value Trap = bottom half-band and revisions negative.";
 

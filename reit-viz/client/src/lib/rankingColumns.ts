@@ -80,7 +80,7 @@ export const RANK_TABLE_COLUMNS: ColumnDef<RankColCtx>[] = [
     help: (c) => ({
       does: `% change in the consensus ${c.revMetric} over the last ${d} calendar days, ending on the ranking date (latest data when none is set).`,
       read: "Above 0 = upward revisions.",
-      note: `The estimate is step-held: its value ${d} days ago is the last print on or before that date. Blank when the history doesn't reach back that far. For FY1 / FY2 estimates, the step to the next fiscal year at the Q4 report is removed (Roll adjust, on by default), so only genuine revisions count.`,
+      note: `The estimate is step-held: its value ${d} days ago is the last print on or before that date. Blank when the history doesn't reach back that far. For the FY1 / FY2 estimates (FFO, AFFO, EPS, Sales, EBITDA), the step to the next fiscal year at the Q4 report is removed (Roll adjust, on by default), so only genuine revisions count. The "(consensus FYn)" lines are left raw.`,
     }),
   })),
   {
