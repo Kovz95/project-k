@@ -718,6 +718,13 @@ export default function MomentumOptimizer() {
     const mSeries = singleName ? metricHandoffSeries(inputSelection) : undefined;
     // The revision leg as the sweep read it (roll-adjusted when Roll adjust is on).
     const revLeg = best.config.revisionMetric && singleName ? await revisionChartMetric(r.ticker, best.config.revisionMetric, rollAdj) : best.config.revisionMetric;
+    // The best class's entry dates as markers (live run only: a saved run keeps no per-signal data).
+    const entries = best.categories.find((c) => c.category === best.bestCategory)?.entries;
+    const barDates: string[] | undefined = r.priceContext?.dates;
+    const dir = isBuyCategory(best.bestCategory) ? "up" : "down";
+    const signals = entries && barDates
+      ? entries.map((i) => barDates[i]).filter((d): d is string => !!d).map((date) => ({ date, direction: dir, label: catLabel }))
+      : [];
     sendConfigToCharts({
       priceVariant: priceVariantOf(inputSelection),
       ticker: r.ticker,
@@ -727,6 +734,7 @@ export default function MomentumOptimizer() {
       indicators: momHandoffIndicators("momentum", best.config.lookback, frequency),
       // The category conditions on BOTH legs: show the revision metric under price.
       extraSeries: revLeg ? [{ kind: "metric", metric: revLeg }] : undefined,
+      ...(signals.length ? { signals } : {}),
     });
   }, [inputSelection, frequency, rollAdj]);
 

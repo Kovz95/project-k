@@ -19,7 +19,7 @@
 // bollinger) and registry ids (slowstoch, zscore, madist, maslope, williamsr…).
 // HARSI / TVA / EWO have no chart renderer; their pages hand off signals only.
 
-import { stashChartSignals, type ChartSignal } from "@/lib/chartBridge";
+import { stashChartSignals, clearChartSignals, type ChartSignal } from "@/lib/chartBridge";
 import { markResearchOrigin } from "@/lib/researchReturn";
 import { MA_TYPES as REGISTRY_MA_TYPES } from "@/lib/maEngine";
 import { PRICE_VARIANT_LABELS, type PriceVariant } from "@/lib/priceVariant";
@@ -223,7 +223,10 @@ export function sendConfigToCharts(payload: Omit<ChartIndicatorHandoff, "created
   const normSeries: HandoffSeries = series.kind === "ratio" ? { ...series, a: norm(series.a), b: norm(series.b) } : series;
   writeIndicatorHandoff({ ...payload, ticker: anchor, series: normSeries });
   const signals = (payload.signals ?? []).filter((s) => s && typeof s.date === "string" && s.date.length > 0);
+  // A Plot without dates clears the name's old ones: the research view shows only THIS
+  // config's entries, never the lines a previous Plot left for the same name.
   if (signals.length) stashChartSignals({ ticker: anchor, label: payload.label, signals: signals.map((s) => ({ ...s, ticker: anchor })) });
+  else clearChartSignals(anchor);
   const extraSeries = (payload.extraSeries ?? []).filter((x) => x.kind === "metric" || x.kind === "price");
   const req: ResearchViewRequest = { ticker: anchor, series: normSeries, ...(extraSeries.length ? { extraSeries } : {}), ...(payload.rerate ? { rerate: payload.rerate } : {}), ...(payload.periods?.length ? { periods: payload.periods } : {}), ...(payload.range ? { range: payload.range } : {}), label: payload.label, source: payload.source, createdAt: Date.now() };
   try { sessionStorage.setItem(RESEARCH_VIEW_KEY, JSON.stringify(req)); } catch {}

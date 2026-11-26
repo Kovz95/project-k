@@ -31,13 +31,13 @@ export const MOM_COL: Record<string, Hint> = {
   pf: C.COL_PF,
   // Score here is pickBestByRankMode (0.6 × composite + 0.4 × mean hit %, 0–100), not the raw composite.
   score: scoreHelp("blend", "config"),
-  charts: { does: "Actions: Plot = open the best config's momentum series on Charts with its signal dates; Screen = run this config over the scope and list the names in the class now." },
+  charts: { does: "Actions: Plot = open the best config's momentum series on Charts with the best class's entry dates; Screen = run this config over the scope and list the names in the class now." },
 };
 
 /** Inline text for the row Plot button (shared testid). */
 export const MOM_PLOT_ROW: Hint = {
-  does: "Open Charts in the research view on this name with the best config's momentum lookback drawn as an indicator and its class-entry dates as markers.",
-  note: "Disabled for combined baskets (no chartable series).",
+  does: "Open Charts in the research view on this name: price with the best config's momentum lookback as an indicator, the revision estimate in a pane below (roll-adjusted when Roll adjust is on), and the best class's entry dates as markers.",
+  note: "The markers need a run from this session: a saved run (reloaded page or workspace) keeps no per-signal dates, so Plot opens without them until you re-run. Disabled for combined baskets (no chartable series).",
 };
 
 export const MOM_HINTS: HintCatalog = {

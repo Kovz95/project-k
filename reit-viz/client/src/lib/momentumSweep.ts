@@ -103,6 +103,10 @@ export interface MomentumCategoryResult {
   summary: SignalSummary;
   composite: CompositeScore;
   profiles?: ForwardReturnProfile[];
+  /** The bar each signal entered this class: indexes into the run's daily price series
+   *  (the page's priceContext.dates), one per signal. Kept for every config (small) so the
+   *  row Plot can mark the class entries; live run only (slimOptimizerRows drops it). */
+  entries?: number[];
 }
 
 export interface MomentumConfig {
@@ -191,6 +195,10 @@ export async function runMomentumSweep(p: MomentumSweepPayload): Promise<Momentu
         momentum_buy: [], momentum_sell: [], reversal_buy: [],
         reversal_sell: [], oversold_quality: [], value_trap: [],
       };
+      const catEntries: Record<string, number[]> = {
+        momentum_buy: [], momentum_sell: [], reversal_buy: [],
+        reversal_sell: [], oversold_quality: [], value_trap: [],
+      };
 
       let prevCategory: string | null = null;
       const isWeeklyOnDaily = actualFreq.endsWith("_on_daily");
@@ -243,6 +251,7 @@ export async function runMomentumSweep(p: MomentumSweepPayload): Promise<Momentu
             catAccumulator[category].push(
               (computeForwardProfile as any)(rawPrices, entryIdx, targetReturn, dir, bandOpts, minHold)
             );
+            catEntries[category].push(entryIdx);
           }
           prevCategory = category;
         }
@@ -262,6 +271,7 @@ export async function runMomentumSweep(p: MomentumSweepPayload): Promise<Momentu
           summary,
           composite,
           profiles,
+          entries: catEntries[cat],
         });
       }
 

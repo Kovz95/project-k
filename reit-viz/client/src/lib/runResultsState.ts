@@ -97,7 +97,7 @@ export function slimOptimizerRows(rows: any[], opts?: { maxConfigs?: number }): 
       let cfgs = out.configs.map((cfg: any) => {
         let c = cfg;
         if (Array.isArray(c?.categories)) {
-          c = { ...c, categories: c.categories.map((cat: any) => ({ ...cat, profiles: undefined })) };
+          c = { ...c, categories: c.categories.map((cat: any) => ({ ...cat, profiles: undefined, entries: undefined })) };
         }
         if (Array.isArray(c?.directions)) {
           c = { ...c, directions: c.directions.map((d: any) => ({ ...d, profiles: undefined })) };

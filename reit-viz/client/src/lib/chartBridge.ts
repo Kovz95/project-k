@@ -88,9 +88,14 @@ export function getChartSignals(ticker: string): ChartSignalPayload | null {
   return cache.get(key) ?? readPersisted(key);
 }
 
-/** Remove the cached signals for a ticker (Charts calls this on dismiss). */
+/** Remove the cached signals for a ticker (Charts' dismiss; a research Plot with no dates).
+ *  Live listeners get an empty payload so a chart already showing them drops them too. */
 export function clearChartSignals(ticker: string): void {
   const key = (ticker || "").toUpperCase();
+  if (!key) return;
   cache.delete(key);
   try { sessionStorage.removeItem(storageKey(key)); } catch {}
+  for (const l of listeners) {
+    try { l({ ticker: key, signals: [] }); } catch {}
+  }
 }
