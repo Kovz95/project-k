@@ -15,7 +15,6 @@ export function getMetricScalar(metric: string): number {
     "FFO Yield FY2",
     "AFFO Yield LTM",
     "AFFO Yield FY2",
-    "Implied Cap Rate",
   ]);
   return yieldLike.has(metric) ? 0.01 : 1;
 }

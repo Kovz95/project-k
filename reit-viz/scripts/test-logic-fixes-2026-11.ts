@@ -15,7 +15,7 @@ const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "
 // ── 1. P/D orientation ──
 check("P/FFO is a multiple (low = cheap)", valuationHighIsCheap("P/FFO FY2") === false);
 check("Dividend Yield is high = cheap", valuationHighIsCheap("Dividend Yield") === true);
-check("Implied cap rate is high = cheap", valuationHighIsCheap("Implied Cap Rate") === true);
+check("a cap rate is high = cheap", valuationHighIsCheap("ADC · Acquisition cap rate (Q)") === true);
 check("low premium on a multiple = cheap (+1)", premiumScore(10, false) === 1);
 check("low premium on a yield = rich (−1)", premiumScore(10, true) === -1);
 check("high premium on a yield = cheap (+1)", premiumScore(90, true) === 1);

@@ -7,7 +7,6 @@ export function getDividendYieldMultiplier(metric: string): number {
     "FFO Yield FY2",
     "AFFO Yield LTM",
     "AFFO Yield FY2",
-    "Implied Cap Rate",
   ]);
   return pctMetrics.has(metric) ? 100 : 1;
 }

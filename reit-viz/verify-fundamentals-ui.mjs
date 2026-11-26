@@ -822,7 +822,7 @@ try {
   await sleep(1500);
   await page.click('[data-testid="scatter-templates-btn"]');
   await sleep(500);
-  // The market fixture has no P/FFO / P/AFFO / Implied Cap Rate, so every reported preset is hidden here by its
+  // The market fixture has no P/FFO / P/AFFO, so every reported preset is hidden here by its
   // MARKET axis (the prod probe sees them); the reported axes themselves must be backed.
   const scatterPresets = await page.$$eval('[data-testid^="scatter-preset-view-"]', (els) => els.map((e) => e.innerText.trim()));
   const axes = await page.evaluate(async () => { const mc = await import("/src/lib/metricCategories.ts"); return { ssNoi: mc.allMetricsAvailable(["Reported · Same-store NOI growth (Q)"]), ffoTtm: mc.allMetricsAvailable(["Reported · FFO per share (Q) TTM YoY %"]), lev: mc.allMetricsAvailable(["Net debt / Reported EBITDA (annualised)"]), pffo: mc.allMetricsAvailable(["P/FFO FY2"]) }; });

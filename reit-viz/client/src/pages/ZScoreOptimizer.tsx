@@ -115,7 +115,6 @@ const METRICS = [
   "AFFO Yield FY1",
   "AFFO Yield FY2",
   "Dividend Yield",
-  "Implied Cap Rate",
   "Short Interest%",
 ];
 // Pinned on top of the shared picker (unavailable ones are hidden there).

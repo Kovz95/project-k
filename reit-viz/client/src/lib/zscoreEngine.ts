@@ -13,7 +13,7 @@ import { standardizedSignal, type TransformKind } from "@/lib/zscoreSweep";
 /** Sign multiplier: yield-type metrics are inverted so that "cheap" maps to a low z-score. */
 export const YIELD_METRICS = new Set([
   "FFO Yield LTM", "FFO Yield FY1", "FFO Yield FY2", "AFFO Yield LTM", "AFFO Yield FY1", "AFFO Yield FY2",
-  "Dividend Yield", "Implied Cap Rate", "Short Interest%",
+  "Dividend Yield", "Short Interest%",
 ]);
 export function metricSign(metric: string): number {
   return YIELD_METRICS.has(metric) ? -1 : 1;

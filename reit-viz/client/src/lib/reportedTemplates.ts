@@ -90,5 +90,4 @@ export const REPORTED_SCATTER_PRESETS: { label: string; x: string; y: string; z?
   { label: "Reported SS NOI growth vs P/FFO", x: "P/FFO FY2", y: level("ss_noi_growth") },
   { label: "Reported FFO acceleration vs P/FFO", x: "P/FFO FY2", y: ttmYoyAccel("ffo_ps") },
   { label: "Reported leverage vs P/FFO", x: REPORTED_LEVERAGE, y: "P/FFO FY2" },
-  { label: "Reported occupancy vs implied cap rate", x: level("occupancy"), y: "Implied Cap Rate" },
 ];

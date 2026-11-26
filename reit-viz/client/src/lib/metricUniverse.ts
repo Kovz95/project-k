@@ -27,7 +27,7 @@ export const CURATED_BASE_METRICS: readonly string[] = [
   // Multiples
   "P/E LTM", "P/E FY2", "P/S LTM", "P/S FY2",
   "EV/EBITDA LTM", "EV/EBITDA FY2", "P/FFO LTM", "P/FFO FY2",
-  "P/AFFO LTM", "P/AFFO FY2", "Implied Cap Rate", "Enterprise Value",
+  "P/AFFO LTM", "P/AFFO FY2", "Enterprise Value",
   // Yields
   "FFO Yield LTM", "FFO Yield FY2", "AFFO Yield LTM", "AFFO Yield FY2", "Dividend Yield",
   // Estimates / reported

@@ -379,7 +379,7 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
 
   const VALID_RATIO_METRICS = new Set([
     "close","P/E LTM","P/E FY2","P/S LTM","P/S FY2","EV/EBITDA LTM","EV/EBITDA FY2",
-    "P/FFO LTM","P/FFO FY2","P/AFFO LTM","P/AFFO FY2","Implied Cap Rate",
+    "P/FFO LTM","P/FFO FY2","P/AFFO LTM","P/AFFO FY2",
     "FFO Yield LTM","FFO Yield FY2","AFFO Yield LTM","AFFO Yield FY2","Dividend Yield",
     "FFO FY1","FFO FY2","AFFO FY1","AFFO FY2","EPS FY1","EPS FY2","EBITDA FY1",
     "EBITDA FY2","FY1 FFO Growth","FY2 FFO Growth","FY1 AFFO Growth","FY2 AFFO Growth",

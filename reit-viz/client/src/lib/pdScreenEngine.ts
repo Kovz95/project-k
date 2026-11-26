@@ -27,7 +27,6 @@ export const VALUATION_METRICS = [
   { id: "FFO Yield LTM", label: "FFO Yield LTM" },
   { id: "AFFO Yield FY2", label: "AFFO Yield FY2" },
   { id: "AFFO Yield LTM", label: "AFFO Yield LTM" },
-  { id: "Implied Cap Rate", label: "Implied Cap Rate" },
 ];
 
 export const GROWTH_METRICS = [
@@ -89,7 +88,7 @@ export const PD_COLUMN_HELP: Record<string, { does: string; read?: string; note?
   score: {
     does: "+1 if today's premium is in the bottom quarter of what history paid at similar growth (−1 if in the top quarter), plus +1 if growth is in the top quarter of what history saw at a similar premium (−1 if in the bottom quarter).",
     read: "+2 = cheapest on both reads, −2 = richest.",
-    note: "Direction-aware: for a multiple a low premium to peers counts as cheap; for a yield metric (dividend / FFO / AFFO yield, implied cap rate) a HIGH premium (more yield than peers) counts as cheap.",
+    note: "Direction-aware: for a multiple a low premium to peers counts as cheap; for a yield metric (dividend / FFO / AFFO yield) a HIGH premium (more yield than peers) counts as cheap.",
   },
   lastP: {
     does: "Today's metric vs the peer-group median, as a % premium (+) or discount (−).",

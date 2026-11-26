@@ -33,7 +33,7 @@ const HEATMAP_COURSE_HINT_ASOF = { ...HEATMAP_COURSE_HINT, note: "Blank on an as
 /** Conviction column (plain-English plan §C13). Key `conviction` unchanged. */
 const CONV_HEADER = "Cheapness score (z)";
 const CONV_HINT = {
-  does: "Average cheap-side z across P/FFO FY2, P/AFFO FY2, P/E FY2, EV/EBITDA FY2, FFO yield, dividend yield and implied cap rate (yields flipped so + = cheap), each measured vs peers or vs the name's own history per the Reference setting.",
+  does: "Average cheap-side z across P/FFO FY2, P/AFFO FY2, P/E FY2, EV/EBITDA FY2, FFO yield and dividend yield (yields flipped so + = cheap), each measured vs peers or vs the name's own history per the Reference setting.",
   read: "Above 0 = cheap on average across those lenses; high = cheap on everything. Needs at least 2 of the metrics.",
 };
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -115,8 +115,8 @@ const LOOKBACK_PRESETS = [
 export default function Heatmap() {
   const { universeTickers } = useUniverse();
   const theme = useResolvedTheme();
-  // Columns whose metric no loaded ticker backs (e.g. Implied Cap Rate before
-  // a cap-rate upload) are dropped — shadows the module list for the page body.
+  // Columns whose metric no loaded ticker backs are dropped — shadows the
+  // module list for the page body.
   // User-added columns ("Add column…"): any picker metric — parsed fundamentals
   // and their transforms included — appended after the built-ins. Persisted
   // per browser and in the workspace; orientation flips from the header.

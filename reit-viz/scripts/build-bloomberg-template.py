@@ -163,7 +163,6 @@ FIELDS = [
     ("AFFO (guidance FY1)", "", NO, 1, "Verify", ""),
     ("Sales (guidance FY1)", "", NO, 1, "Verify", ""),
     ("EBITDA (guidance FY1)", "", NO, 1, "Verify", ""),
-    ("Implied cap rate", "", NO, 1, "None", "Comes from your implied-cap-rate workbook, not a data field."),
     ("EPRA NTA per share", "", NO, 1, "Verify", "European REIT (EPRA) metrics — check FLDS <GO> 'EPRA'."),
     ("EPRA Earnings per share (FY0)", "", NO, 1, "Verify", ""),
     ("EPRA LTV", "", NO, 1, "Verify", ""),

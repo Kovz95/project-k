@@ -152,18 +152,18 @@ const RANKING_TEMPLATES: RankingTemplate[] = [
       "Dividend Yield", "FY1 FFO Growth", "FY2 FFO Growth", "% off 52wk High", "1M Price Chg%",
       "Short Interest%", "SI Δ Last Report", "SI Δ 1M", "SI Δ 3M", "P/FFO LTM", "P/AFFO LTM", "P/E LTM",
       "EV/EBITDA LTM", "AFFO Yield FY2", "FFO Yield LTM", "AFFO Yield LTM", "FY1 AFFO Growth",
-      "FY2 AFFO Growth", "FY1 EPS Growth", "FY2 EPS Growth", "Implied Cap Rate",
+      "FY2 AFFO Growth", "FY1 EPS Growth", "FY2 EPS Growth",
     ],
   },
   {
     label: "REIT FFO Overview",
-    metrics: ["Implied Cap Rate", "P/FFO FY2", "FFO FY2", "FY2 FFO Growth", "Dividend Yield"],
+    metrics: ["P/FFO FY2", "FFO FY2", "FY2 FFO Growth", "Dividend Yield"],
     showRevisions: true,
     revMetric: "FFO FY2",
   },
   {
     label: "REIT AFFO Overview",
-    metrics: ["Implied Cap Rate", "P/AFFO FY2", "AFFO FY2", "FY2 AFFO Growth", "Dividend Yield"],
+    metrics: ["P/AFFO FY2", "AFFO FY2", "FY2 AFFO Growth", "Dividend Yield"],
     showRevisions: true,
     revMetric: "AFFO FY2",
   },
@@ -185,7 +185,7 @@ const RANKING_TEMPLATES: RankingTemplate[] = [
   },
   {
     label: "Yields & Income",
-    metrics: ["FFO Yield FY2", "AFFO Yield FY2", "Dividend Yield", "Implied Cap Rate"],
+    metrics: ["FFO Yield FY2", "AFFO Yield FY2", "Dividend Yield"],
   },
   {
     label: "Growth",

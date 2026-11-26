@@ -135,22 +135,18 @@ const FUNDAMENTAL_VIEWS: Record<string, string[]> = {
   "Yield Stack": ["Dividend Yield", "FFO Yield LTM", "FFO Yield FY2", "AFFO Yield FY2"],
   "Valuation Multiples (FY2)": ["P/FFO FY2", "P/AFFO FY2", "P/E FY2", "EV/EBITDA FY2"],
   "Valuation Multiples (LTM)": ["P/FFO LTM", "P/E LTM", "EV/EBITDA LTM", "P/S LTM"],
-  "Implied Cap Rate vs Div Yield": ["Implied Cap Rate", "Dividend Yield"],
   "Enterprise Value vs EBITDA": ["Enterprise Value", "EBITDA LTM"],
   "Analyst Sentiment": ["Buy Ratings", "Hold Ratings", "Sell Ratings"],
   "Sentiment + Short Interest": ["Bull%", "Bear%", "Short Interest%"],
-  "Price vs Implied Cap Rate": ["close", "Implied Cap Rate"],
 };
 
 const INTERVIEW_VIEWS: Record<string, string[]> = {
-  "NAV Proxy (Cap Rate + Yield)": ["close", "Implied Cap Rate", "Dividend Yield"],
   "Earnings Power": ["close", "FFO FY2", "AFFO FY2"],
   "Multiple Expansion/Compression": ["P/FFO FY2", "FFO Yield FY2"],
   "Estimate Momentum": ["FFO FY1", "FFO FY2", "EPS FY1", "EPS FY2"],
   "Relative Value Quick Look": ["close", "P/FFO FY2", "Dividend Yield"],
   "Growth vs Valuation": ["FY1 FFO Growth", "FY2 FFO Growth", "P/FFO FY2"],
   "Positioning & Crowding": ["close", "Short Interest%", "Bull%", "Bear%"],
-  "Private vs Public (Cap Rate vs Multiple)": ["Implied Cap Rate", "P/FFO FY2"],
   "Dividend Safety": ["Dividend", "FFO FY2", "AFFO FY2"],
   "52-Week Range Context": ["close", "52wk High", "52wk Low"],
   "EV & EBITDA Trajectory": ["Enterprise Value", "EBITDA LTM", "EBITDA FY2"],

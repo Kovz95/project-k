@@ -58,6 +58,7 @@ import {
 } from "@shared/metricChange";
 import { yieldToLoop, acquireDataRead, releaseDataRead, isDataWriteActive, beginDataWrite, onDataWritten } from "./dataWriteLock";
 import { modeDataDir, sharedDataDir, getActiveMode, setActiveMode, isDataMode, dataModeStatus, onDataModeChanged, type DataMode } from "./dataMode";
+import { isRetiredMetric } from "../shared/retiredMetrics";
 
 // Ticker data lives in the active mode's folder (data/modes/<mode>/, server/dataMode.ts); shared caches in data/.
 
@@ -201,9 +202,9 @@ function mergeTickerMeta(prev: any, next: any, updateMode: boolean): any {
       }
     }
   }
-  merged.metrics = updateMode
+  merged.metrics = (updateMode
     ? Array.from(new Set([...(prev.metrics || []), ...(next.metrics || [])]))
-    : next.metrics;
+    : next.metrics || []).filter((m: string) => !isRetiredMetric(m));
   merged.dates = updateMode ? Math.max(prev.dates || 0, next.dates || 0) : next.dates;
   return merged;
 }
@@ -5002,7 +5003,6 @@ export async function registerRoutes(server: Server, app: Express) {
     }
   });
 
-  // ── Cap rate metadata ──
   // Outside data sources health (docs/external-data-sources-plan.md). Reads
   // only local caches — no outside calls — so it's cheap and uncached:
   // FRED macro series overdue for their cadence, yield-corr build provider

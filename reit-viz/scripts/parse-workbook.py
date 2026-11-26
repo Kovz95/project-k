@@ -51,6 +51,25 @@ except ImportError:
 #   - lowercase string: must match a token exactly ("eps" matches "eps" not "epsfy1")
 #   - if multiple patterns, they must appear in the label in order, with any
 #     number of tokens (including zero) between them
+# Rows reit-viz no longer carries, dropped whatever the workbook holds. Keep identical to
+# shared/retiredMetrics.ts RETIRED_METRICS (scripts/test-retired-metrics.ts checks).
+RETIRED_METRICS = ["Implied cap rate"]
+
+
+def drop_retired_rows(pending_tickers, tickers_map):
+    """Remove retired rows (any capitalisation) from every parsed name, all layouts."""
+    retired = {m.strip().lower() for m in RETIRED_METRICS}
+    dropped = {}
+    for ticker, _, data in pending_tickers:
+        for name in [n for n in data if n.strip().lower() in retired]:
+            del data[name]
+            dropped[name] = dropped.get(name, 0) + 1
+        if ticker in tickers_map:
+            tickers_map[ticker]["metrics"] = [m for m in tickers_map[ticker]["metrics"] if m.strip().lower() not in retired]
+    for name, n in dropped.items():
+        print(f"  dropped retired row '{name}' for {n} names", file=sys.stderr)
+
+
 METRIC_LABEL_RULES = [
     # name                     ordered token sequence (must appear in label, in order)
     ("close",                  ("stock", "price", "close")),
@@ -951,7 +970,8 @@ def parse_workbook(file_path, output_dir=None):
             pending_tickers, tickers_map, events,
         )
 
-    # Stray duplicate rows (a mislabeled copy of another series) — see helper.
+    # Retired rows (shared/retiredMetrics.ts), then stray duplicates — see helpers.
+    drop_retired_rows(pending_tickers, tickers_map)
     drop_stray_duplicates(pending_tickers, tickers_map, {m for m, _ in METRIC_LABEL_RULES})
 
     # Build global date axis as UNION of all tickers' dates (sorted ISO strings sort chronologically)

@@ -110,7 +110,6 @@ const DEFAULT_FUNDAMENTAL_METRICS = [
   "Dividend Yield",
   "FFO Yield FY2",
   "AFFO Yield FY2",
-  "Implied Cap Rate",
   "1Y Price Chg%",
   "% off 52wk High",
   // Beyond the first six defaults: more multiples, growth and positioning.
@@ -832,7 +831,7 @@ export default function PCA() {
         const ms = (t as any).metrics as (string | { name: string })[] | undefined;
         if (ms) for (const m of ms) metricSet.add(typeof m === "string" ? m : m.name);
       }
-      // Stored OR derived from stored series (earnings yields, cap-rate alias).
+      // Stored OR derived from stored series (earnings yields).
       const present = DEFAULT_FUNDAMENTAL_METRICS.filter((m) => isMetricBacked(m, (s) => metricSet.has(s)));
       if (present.length > 0) {
         setAvailableMetrics(present);

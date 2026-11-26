@@ -6,6 +6,7 @@
  * Example: "close": [[0, 23.29], [1, 23.73], ...]
  */
 
+import { isRetiredMetric } from "@shared/retiredMetrics";
 import { barKey, coarseAxis, coarseIdxMap, horizonBars, type BarMode, type CoarseAxis } from "@shared/barMode";
 import { engleGrangerStats, olsResidZAt } from "@/lib/pairsScreenerMath";
 import { computeRevisionMomentum } from "@shared/revisionMomentum";
@@ -1978,12 +1979,14 @@ function isBackedIn(set: Set<string>, meta: TickerMeta, metric: string, depth = 
 
 /** True when this ticker stores `metric` or every series it derives from. */
 export function isMetricBackedFor(meta: TickerMeta, metric: string): boolean {
+  if (isRetiredMetric(metric)) return false;
   return isBackedIn(new Set(meta.metrics || []), meta, metric);
 }
 
 /** True when SOME loaded ticker backs `metric`. Before the ticker list loads
  *  nothing is hidden (pickers re-render once it arrives). */
 export function isMetricBackedInUniverse(metric: string): boolean {
+  if (isRetiredMetric(metric)) return false; // shared/retiredMetrics.ts: hidden even before a mode's stored copy is removed
   if (SYNTHETIC_METRIC_PREFIXES.some((p) => metric.startsWith(p))) return true;
   const sets = metricSets();
   if (!sets) return true;

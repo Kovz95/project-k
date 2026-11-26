@@ -100,7 +100,8 @@ Anything else is **dead**: a hardcoded name with no rows and no compute.
 ## Data follow-ups (owner: user, not code)
 
 - NSA / AVB rows stopped updating in REITS.xlsm.
-- Upload a current cap-rate file if Implied Cap Rate is wanted; it reappears
-  automatically.
+- ~~Upload a current cap-rate file if Implied Cap Rate is wanted; it reappears
+  automatically.~~ Retired 2026-11-25: uploads drop it and the stored series was
+  deleted (docs/implied-cap-rate-removal-plan.md, shared/retiredMetrics.ts).
 - Vendor-dropped series (FCF multiples, old guidance) stay hidden as stale unless
   the workbook refreshes them.

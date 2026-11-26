@@ -14,6 +14,7 @@
 import fs from "fs";
 import path from "path";
 import { yieldToLoop } from "./dataWriteLock";
+import { isRetiredMetric } from "../shared/retiredMetrics";
 
 export type RleArray = (number | string | null)[];
 
@@ -161,7 +162,7 @@ export async function realignTickerFilesAsync(
  * non-null values win on the dates they cover; every other date keeps the
  * existing value, so a short-window workbook (e.g. the last two weeks)
  * refreshes those dates without truncating older history. Metrics present on
- * only one side are kept.
+ * only one side are kept, except retired ones (shared/retiredMetrics.ts).
  */
 /**
  * Drop a stray row that's an exact copy of another series on the same ticker
@@ -225,6 +226,7 @@ export function mergeTickerDataByDate(
   };
   const out: Record<string, RleArray> = {};
   for (const metric of new Set([...Object.keys(existing), ...Object.keys(incoming)])) {
+    if (isRetiredMetric(metric)) continue;
     const dense: (number | null)[] = new Array(mergedLen).fill(null);
     place(dense, existing, existingDates, metric);
     place(dense, incoming, incomingDates, metric);

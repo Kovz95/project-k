@@ -320,7 +320,6 @@ const WORKBOOK_METRICS_BASE = [
   "FFO Yield FY2",
   "AFFO Yield FY2",
   "Dividend Yield",
-  "Implied Cap Rate",
 ];
 
 // Base + any Valuation/Yields metrics present in the loaded universe.

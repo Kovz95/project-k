@@ -9,6 +9,7 @@ import { execFile } from "child_process";
 import { promisify } from "util";
 import { realignTickerData } from "./realign";
 import { modeDataDir } from "./dataMode";
+import { retireStoredMetrics } from "./retireMetrics";
 
 // Bloomberg-calculated multiples (pe_ratio() on Bloomberg-adjusted EPS;
 // ev_to_ebitda() / ev_to_sales() on Bloomberg's own EV). They were briefly
@@ -82,6 +83,16 @@ const MIGRATIONS: { id: string; run: (dataDir: string, done: Record<string, { at
       } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
       }
+    },
+  },
+  {
+    // Retired metrics (shared/retiredMetrics.ts, docs/implied-cap-rate-removal-plan.md): the
+    // parsers and "update" merges drop them from new uploads; this clears what is stored.
+    id: "2026-11-25-retire-implied-cap-rate",
+    run: async (dataDir) => {
+      const mode = path.basename(dataDir);
+      const r = await retireStoredMetrics(dataDir, mode, path.join(dataDir, "audit", "retired-metrics"));
+      return r.note ?? `removed ${r.series} series from ${r.names} names and ${r.listed} metric lists${r.backup ? ` (copy: audit/retired-metrics/${r.backup})` : ""}`;
     },
   },
 ];

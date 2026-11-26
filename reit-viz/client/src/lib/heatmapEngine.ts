@@ -75,8 +75,6 @@ export const ALL_COLUMNS: ColDef[] = [
   { key: "affo_gr_fy2", label: "FY2 AFFO Growth", short: "AFFO Gr2", metric: "FY2 AFFO Growth", lowerIsGreen: false, header: "AFFO growth FY2 %", help: { does: "Consensus AFFO per share growth for next fiscal year.", read: "Higher = green." }, section: S_GROWTH2 },
   { key: "eps_gr_fy1", label: "FY1 EPS Growth", short: "EPS Gr1", metric: "FY1 EPS Growth", lowerIsGreen: false, header: "EPS growth FY1 %", help: { does: "Consensus EPS growth for the current fiscal year.", read: "Higher = green." }, section: S_GROWTH2 },
   { key: "eps_gr_fy2", label: "FY2 EPS Growth", short: "EPS Gr2", metric: "FY2 EPS Growth", lowerIsGreen: false, header: "EPS growth FY2 %", help: { does: "Consensus EPS growth for next fiscal year.", read: "Higher = green." }, section: S_GROWTH2 },
-  // Implied Cap Rate
-  { key: "imp_cap_rate", label: "Implied Cap Rate", short: "Cap Rate", metric: "Implied Cap Rate", lowerIsGreen: false, header: "Implied cap rate %", help: { does: "NOI ÷ the real-estate value implied by the share price.", read: YLD_READ }, section: S_RE },
 ];
 
 export const ALL_METRICS = ALL_COLUMNS.map(c => c.metric);
@@ -84,7 +82,7 @@ export const ALL_METRICS = ALL_COLUMNS.map(c => c.metric);
 // Columns that fold into the "Conviction" composite — the valuation lenses where
 // cheap = attractive. Each name's conviction = mean attractiveness z across these
 // (orientation-adjusted so + = cheap/long), so a high score = cheap on EVERYTHING.
-export const CONVICTION_KEYS = ["pffo_fy2", "paffo_fy2", "pe_fy2", "eveb_fy2", "ffo_yield", "div_yield", "imp_cap_rate"];
+export const CONVICTION_KEYS = ["pffo_fy2", "paffo_fy2", "pe_fy2", "eveb_fy2", "ffo_yield", "div_yield"];
 
 // Metrics that are computed from deltas on the client side (SI Δ) — no trailing history available
 export const COMPUTED_METRICS = new Set(["SI Δ Last Report", "SI Δ 1W", "SI Δ 1M", "SI Δ 3M", "SI Δ 6M"]);

@@ -446,7 +446,6 @@ export const ALL_METRICS = [
   "P/AFFO LTM", "P/AFFO FY2",
   "FFO Yield LTM", "FFO Yield FY2",
   "AFFO Yield LTM", "AFFO Yield FY2",
-  "Implied Cap Rate",
   // Income / yield
   "Dividend Yield",
   // Technicals

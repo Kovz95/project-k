@@ -130,7 +130,6 @@ const PRESET_VIEWS = [
   { label: "P/FFO vs FFO Growth", x: "P/FFO FY2", y: "FY2 FFO Growth" },
   { label: "P/AFFO vs AFFO Growth", x: "P/AFFO FY2", y: "FY2 AFFO Growth" },
   { label: "EV/EBITDA vs Growth", x: "EV/EBITDA FY2", y: "FY2 FFO Growth" },
-  { label: "Implied Cap Rate vs Growth", x: "Implied Cap Rate", y: "FY2 FFO Growth" },
   { label: "Price Chg vs SI%", x: "Short Interest%", y: "1M Price Chg%" },
   { label: "SI% vs P/FFO", x: "Short Interest%", y: "P/FFO FY2" },
   { label: "Yield vs 52wk Drawdown", x: "% off 52wk High", y: "Dividend Yield" },

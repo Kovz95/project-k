@@ -73,7 +73,7 @@ export async function fetchWorkbookData(
   }
   sparse.ticker = ticker;
   sparse.dates = raw.dates;
-  // Derived picker metrics (earnings yields, "Implied Cap Rate" alias, HV nD…,
+  // Derived picker metrics (earnings yields, HV nD…,
   // shared/derivedMetrics): lazy, non-enumerable — a data[metric] read resolves
   // them like a stored series (was: silently empty).
   for (const m of DERIVED_SERIES_NAMES) {

@@ -25,7 +25,7 @@
 //     last value × close_then / close_t.
 //   - 1M/3M/6M/1Y price change, 52-week high/low, % off 52-week high/low:
 //     rebuilt from the extended bars with the workbook's conventions.
-//   - EV-based multiples, Enterprise Value, PEG, volumes, implied cap rate:
+//   - EV-based multiples, Enterprise Value, PEG, volumes:
 //     left empty on the new days (they need more than price).
 //   - everything else that is a DAILY series at the workbook's end (estimates,
 //     guidance, ratings, short interest …): carried at its last workbook value,
@@ -52,7 +52,7 @@ const PRICE_NUMERATOR = (m: string) => /^P\s*\//.test(m);
 const PRICE_DENOMINATOR = (m: string) => /^(Dividend Yield|FFO Yield|AFFO Yield|FFO\/AFFO Yield|Earnings Yield|FCF Yield|FCF\/P)\b/i.test(m);
 // Price- or volume-dependent series this job can't rebuild exactly: left empty on new days.
 const PRICE_DEPENDENT = (m: string) =>
-  /^(EV\/|FCF\/EV|Enterprise Value|PEG|\d+M Avg Daily|Dollar Volume|Volume|Implied cap rate|HV )/i.test(m);
+  /^(EV\/|FCF\/EV|Enterprise Value|PEG|\d+M Avg Daily|Dollar Volume|Volume|HV )/i.test(m);
 // Price statistics rebuilt from the extended bars with the workbook's own
 // conventions (checked against it: exact): N-month change = close vs the last
 // close on/before the same calendar day N months back, in percent; 52-week

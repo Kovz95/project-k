@@ -24,9 +24,6 @@ export const HV_WINDOWS: Record<string, number> = {
 /** Picker names that read another stored series verbatim. */
 export const METRIC_ALIASES: Record<string, string> = {
   "Volume": "Volume (shares)",
-  // Optimizer / screener lists use the capitalized name; the workbook row is
-  // "Implied cap rate" (the capitalized name loaded nothing before).
-  "Implied Cap Rate": "Implied cap rate",
 };
 
 /** num ÷ den − 1 (growth) or num ÷ den (ratio), den forward-filled onto num's

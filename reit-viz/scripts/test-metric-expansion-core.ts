@@ -36,7 +36,7 @@ const cases: Array<[string, "pct" | "level", string]> = [
   ["P/FFO FY2", "pct", "%"],
   ["EV/EBITDA FY2", "pct", "%"],
   ["Dividend Yield", "level", "bp"],
-  ["Implied Cap Rate", "level", "bp"],
+  ["ADC · Acquisition cap rate (Q)", "level", "bp"],
   ["Dividend Yield − 10Y Treasury", "level", "bp"],
   ["2s10s", "level", "bp"],
   ["Short Interest%", "level", "bp"],
@@ -68,8 +68,8 @@ check("toMacroChangeUnit", toMacroChangeUnit("%") === "%chg" && toMacroChangeUni
   check("P/FFO falling = Cheapening", pffo.kind === "valuation" && pffo.down === "Cheapening" && pffo.up === "Richening" && pffo.upGood === false);
   const dy = directionWords("Dividend Yield");
   check("Dividend Yield rising = Cheapening", dy.kind === "valuation" && dy.up === "Cheapening" && dy.upGood === true);
-  const cap = directionWords("Implied Cap Rate");
-  check("Implied Cap Rate rising = Cheapening", cap.kind === "valuation" && cap.up === "Cheapening");
+  const cap = directionWords("ADC · Acquisition cap rate (Q)");
+  check("a cap rate rising = Cheapening", cap.kind === "valuation" && cap.up === "Cheapening");
   const si = directionWords("Short Interest%"), ffo = directionWords("FFO FY2");
   check("other metrics → Rising / Falling", si.up === "Rising" && si.down === "Falling" && ffo.kind === "other" && si.upGood === null);
 }

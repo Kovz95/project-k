@@ -17,7 +17,7 @@ export const HINT_PAGE: HintPageSpec = {
   exempt: ["z-date-start", "z-date-end", "z-eval-date-start", "z-eval-date-end", "optimizer-metric"],
 };
 
-const SIGN_NOTE = "Yield-type metrics (FFO / AFFO yield, dividend yield, implied cap rate, short interest) are sign-flipped before standardising, so a LOW score always means cheap / depressed and a HIGH score rich / stretched.";
+const SIGN_NOTE = "Yield-type metrics (FFO / AFFO yield, dividend yield, short interest) are sign-flipped before standardising, so a LOW score always means cheap / depressed and a HIGH score rich / stretched.";
 const SIGNALS =
   "Breakout: buy when the score crosses DOWN through Buy σ (entering the cheap extreme), sell when it crosses UP through Sell σ (entering the rich extreme). Reversion: buy when it crosses back UP through Buy σ (leaving the cheap extreme), sell when it crosses back DOWN through Sell σ.";
 const WINDOWS = `Windows: ${CANDIDATE_WINDOWS.join(" / ")} bars (21 bars ≈ 1 month on daily data).`;

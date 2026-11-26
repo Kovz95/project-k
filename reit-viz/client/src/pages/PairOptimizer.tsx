@@ -85,7 +85,7 @@ const DEFAULT_METRICS = [
   "P/E (FY1)", "P/FFO (FY1)", "P/AFFO (FY1)",
   "P/FFO LTM", "P/FFO FY2", "P/AFFO LTM", "P/AFFO FY2",
   "FFO Yield LTM", "FFO Yield FY1", "FFO Yield FY2", "AFFO Yield LTM", "AFFO Yield FY1", "AFFO Yield FY2",
-  "Dividend Yield", "Implied Cap Rate",
+  "Dividend Yield",
 ];
 
 const GROUP_BY_OPTIONS = [
