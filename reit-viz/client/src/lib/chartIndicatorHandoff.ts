@@ -212,7 +212,12 @@ export function peekIndicatorHandoff(ticker: string): ChartIndicatorHandoff | nu
  * The user's own layout is not touched (Charts keeps autosaving it and offers
  * "Restore my layout"); Charts also offers "← Back to Research".
  */
-export function sendConfigToCharts(payload: Omit<ChartIndicatorHandoff, "createdAt">): void {
+export function sendConfigToCharts(
+  payload: Omit<ChartIndicatorHandoff, "createdAt">,
+  /** keepSignals: a plain "open this name" (navigateToTicker, the tables' chart icon) leaves the
+   *  name's stored markers alone — emitChartSignals stores its dates and then opens through here. */
+  opts?: { keepSignals?: boolean },
+): void {
   const raw = (payload.ticker || "").trim();
   if (!raw) return;
   let series = resolveHandoffSeries(raw, payload.series);
@@ -226,7 +231,7 @@ export function sendConfigToCharts(payload: Omit<ChartIndicatorHandoff, "created
   // A Plot without dates clears the name's old ones: the research view shows only THIS
   // config's entries, never the lines a previous Plot left for the same name.
   if (signals.length) stashChartSignals({ ticker: anchor, label: payload.label, signals: signals.map((s) => ({ ...s, ticker: anchor })) });
-  else clearChartSignals(anchor);
+  else if (!opts?.keepSignals) clearChartSignals(anchor);
   const extraSeries = (payload.extraSeries ?? []).filter((x) => x.kind === "metric" || x.kind === "price");
   const req: ResearchViewRequest = { ticker: anchor, series: normSeries, ...(extraSeries.length ? { extraSeries } : {}), ...(payload.rerate ? { rerate: payload.rerate } : {}), ...(payload.periods?.length ? { periods: payload.periods } : {}), ...(payload.range ? { range: payload.range } : {}), label: payload.label, source: payload.source, createdAt: Date.now() };
   try { sessionStorage.setItem(RESEARCH_VIEW_KEY, JSON.stringify(req)); } catch {}

@@ -854,7 +854,7 @@ export default function MacroSensitivity() {
                           data-testid={`msens-corr-${r.ticker}`}>
                           Corr →
                         </button>
-                        <button onClick={() => sendConfigToCharts({ ticker: r.ticker, label: "Macro sensitivity", source: "research:macrosens", indicators: [] })}
+                        <button onClick={() => sendConfigToCharts({ ticker: r.ticker, label: "Macro sensitivity", source: "research:macrosens", indicators: [] }, { keepSignals: true })}
                           disabled={running}
                           className="text-[10px] px-1.5 py-0.5 rounded border border-border text-muted-foreground enabled:hover:text-foreground enabled:hover:bg-muted/40 disabled:opacity-40 disabled:cursor-not-allowed"
                           title={running ? MID_RUN_TITLE : undefined}

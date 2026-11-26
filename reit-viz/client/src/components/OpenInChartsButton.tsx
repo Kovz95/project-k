@@ -40,7 +40,7 @@ export function OpenInChartsButton({
       onClick={(e) => {
         e.stopPropagation();
         if (b) pairToCharts(sym, b, `${name} · ${source}`, []);
-        else sendConfigToCharts({ ticker: sym, label: `${name} · ${source}`, source, indicators: [] });
+        else sendConfigToCharts({ ticker: sym, label: `${name} · ${source}`, source, indicators: [] }, { keepSignals: true });
       }}
       className={`inline-flex items-center align-middle ${/(^|\s)text-/.test(className) ? "" : "text-muted-foreground hover:text-primary"} ${className}`}
       title={`Open ${name} on the Charts tab`}

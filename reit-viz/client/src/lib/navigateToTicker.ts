@@ -24,5 +24,6 @@ export function navigateToTicker(ticker: string, source?: string): void {
   if (!sym) return;
   const src = source ?? currentPageLabel();
   const name = sym.startsWith("BASKET:") ? sym : sym.toUpperCase();
-  sendConfigToCharts({ ticker: sym, label: `${name} · ${src}`, source: src, indicators: [] });
+  // keepSignals: emitChartSignals ("Show on chart") stores its dates, then opens through here.
+  sendConfigToCharts({ ticker: sym, label: `${name} · ${src}`, source: src, indicators: [] }, { keepSignals: true });
 }

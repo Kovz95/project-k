@@ -68,5 +68,15 @@ stashChartSignals({ ticker: "ADC", signals: [{ date: "2012-05-01" }] });
 sendConfigToCharts({ ...base, ticker: "ADC/O" });
 check("a pair Plot without dates clears its anchor leg's (A) markers", getChartSignals("ADC") === null);
 
+// "Show on chart" (Event Lab, MTF Setups): emitChartSignals stores the dates, then opens via navigateToTicker.
+const { emitChartSignals } = await import("../client/src/lib/chartBridge");
+const { navigateToTicker } = await import("../client/src/lib/navigateToTicker");
+emitChartSignals({ ticker: "adc", label: "Price Action · 3 signals", signals: [{ date: "2021-01-04" }, { date: "2022-01-03" }, { date: "2023-01-03" }] });
+check("\"Show on chart\" keeps the dates it just stored (it opens Charts through the same hand-off)", getChartSignals("ADC")?.signals.length === 3, getChartSignals("ADC"));
+navigateToTicker("ADC");
+check("a plain open of the name (row click, chart icon) leaves its markers alone", getChartSignals("ADC")?.signals.length === 3);
+sendConfigToCharts({ ...base, ticker: "ADC" }, { keepSignals: true });
+check("keepSignals leaves them; a config Plot without dates still clears", getChartSignals("ADC")?.signals.length === 3 && (sendConfigToCharts({ ...base, ticker: "ADC" }), getChartSignals("ADC") === null));
+
 console.log(fails ? `\n${fails} FAILED` : "\nall passed");
 process.exit(fails ? 1 : 0);

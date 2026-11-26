@@ -578,7 +578,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
   // (the user's layout is parked; "Restore my layout" + "Back" come with it),
   // the same hand-off as the row's chart icon.
   const navigateToChart = (ticker: string) => {
-    sendConfigToCharts({ ticker, label: `${ticker.toUpperCase()} · Ranking`, source: "Ranking", indicators: [] });
+    sendConfigToCharts({ ticker, label: `${ticker.toUpperCase()} · Ranking`, source: "Ranking", indicators: [] }, { keepSignals: true });
   };
 
   // ── In-memory fallback for static mode (no backend) ──
