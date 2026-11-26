@@ -1,7 +1,7 @@
 // Ranking › Est. revisions and Momentum Optimizer's revision signal: the fiscal-year roll
 // isn't counted as a revision (shared/revisionMomentum.ts).
 // Run from reit-viz/: npx tsx scripts/test-revision-roll.ts
-import { computeRevisionMomentum, fyFamilyOf, rollAdjustValues } from "../shared/revisionMomentum";
+import { computeRevisionMomentum, fyFamilyOf, rollAdjustValues, rollAdjustedName, rollAdjustedBase } from "../shared/revisionMomentum";
 
 let fails = 0;
 const check = (name: string, ok: boolean, detail: unknown = "") => {
@@ -71,6 +71,10 @@ check("optimizer: roll-adjusted 63-bar change = the genuine +1% revision", near(
 check("optimizer: latest values unchanged, gaps stay gaps, the roll reported",
   adjVals.values[dates.length - 1] === withGap[dates.length - 1] && Number.isNaN(adjVals.values[5]) && JSON.stringify(adjVals.rolls) === JSON.stringify([ROLL]));
 const noRoll = rollAdjustValues(withGap.slice(0, at("2025-02-01")), dates.slice(0, at("2025-02-01")), { period: "FY2", fy1: fy1.slice(0, at("2025-02-01")), fy2: fy2.slice(0, at("2025-02-01")) }, dates);
+check("chart series name: \"FFO FY2 (roll-adjusted)\" ↔ FFO FY2; only for estimates that roll",
+  rollAdjustedName("FFO FY2") === "FFO FY2 (roll-adjusted)" && rollAdjustedBase("FFO FY2 (roll-adjusted)") === "FFO FY2"
+  && rollAdjustedBase("Sales FY1 (roll-adjusted)") === "Sales FY1" && rollAdjustedBase("FFO FY2") === null
+  && rollAdjustedBase("P/FFO FY2 (roll-adjusted)") === null && rollAdjustedBase("Book value (consensus FY2) (roll-adjusted)") === null);
 check("optimizer: no roll in the data → values untouched", noRoll.rolls.length === 0 && noRoll.values.every((v, i) => Object.is(v, withGap[i])));
 
 console.log(fails ? `\n${fails} FAILED` : "\nall passed");

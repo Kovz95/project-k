@@ -88,7 +88,7 @@ import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import "@/lib/hints/momentumOptimizer";
 import { MOM_COL, MOM_PLOT_ROW } from "@/lib/hints/momentumOptimizer";
 import { evalMomScreenTicker, firingPass, signalOntoAxis, type FiringMode, type ScreenCfg, type SeriesData, type MomScreenSettings } from "@/lib/momentumEngine";
-import { loadRevisionValues } from "@/lib/revisionSeries";
+import { loadRevisionValues, revisionChartMetric } from "@/lib/revisionSeries";
 import { useRollAdjust } from "@/lib/useRollAdjust";
 import { inputMetricOf, isMetricInput, loadSignalSeries, signalNote, metricHandoffSeries } from "@/lib/signalSeries";
 import { AlertMeButton } from "@/components/AlertMeButton";
@@ -710,11 +710,14 @@ export default function MomentumOptimizer() {
   const bestConfigOf = (r: MomentumTickerResult) => r.configs.reduce((a, b) => ((a.bestRank ?? a.bestScore) > (b.bestRank ?? b.bestScore) ? a : b), r.configs[0]);
   const isBuyCategory = (cat: string) => ["momentum_buy", "reversal_buy", "oversold_quality"].includes(cat);
 
-  const handlePlotRow = useCallback((r: MomentumTickerResult) => {
+  const handlePlotRow = useCallback(async (r: MomentumTickerResult) => {
     const best = bestConfigOf(r);
     if (!best) return;
     const catLabel = SIGNAL_CATEGORY_META[best.bestCategory]?.label ?? best.bestCategory;
-    const mSeries = isBasketTicker(r.ticker) || r.ticker.includes("/") ? undefined : metricHandoffSeries(inputSelection);
+    const singleName = !(isBasketTicker(r.ticker) || r.ticker.includes("/"));
+    const mSeries = singleName ? metricHandoffSeries(inputSelection) : undefined;
+    // The revision leg as the sweep read it (roll-adjusted when Roll adjust is on).
+    const revLeg = best.config.revisionMetric && singleName ? await revisionChartMetric(r.ticker, best.config.revisionMetric, rollAdj) : best.config.revisionMetric;
     sendConfigToCharts({
       priceVariant: priceVariantOf(inputSelection),
       ticker: r.ticker,
@@ -723,9 +726,9 @@ export default function MomentumOptimizer() {
       source: "research:momentum",
       indicators: momHandoffIndicators("momentum", best.config.lookback, frequency),
       // The category conditions on BOTH legs: show the revision metric under price.
-      extraSeries: best.config.revisionMetric ? [{ kind: "metric", metric: best.config.revisionMetric }] : undefined,
+      extraSeries: revLeg ? [{ kind: "metric", metric: revLeg }] : undefined,
     });
-  }, [inputSelection, frequency]);
+  }, [inputSelection, frequency, rollAdj]);
 
   /** Screen one given config under one category (the internals of handleScreenRow). */
   const screenMomConfig = useCallback((config: MomentumConfigResult["config"], cat: string) => {
@@ -773,11 +776,13 @@ export default function MomentumOptimizer() {
   evalPlotKeyRef.current = evalPlotKey;
   const evalPlotStale = evalRanKey !== evalPlotKey;
 
-  const handlePlotEval = useCallback(() => {
+  const handlePlotEval = useCallback(async () => {
     if (!evalTicker || !evalResult || evalPlotStale) return;
     const label = momConfigLabel(currentEvalCfg);
     const dir = evalSide === "long" ? "up" : "down";
-    const h = momHandoff(signalMode, momentumLookback, frequency, evalRevMetric, evalRevLookback);
+    // Revision: plot the series the signal read (roll-adjusted when Roll adjust is on).
+    const revSeries = signalMode === "revision" ? await revisionChartMetric(evalTicker, evalRevMetric, rollAdj) : evalRevMetric;
+    const h = momHandoff(signalMode, momentumLookback, frequency, revSeries, evalRevLookback);
     const mSeries = h.series ? undefined : metricHandoffSeries(inputSelection); // M5: plot the signal metric
     sendConfigToCharts({
       priceVariant: priceVariantOf(inputSelection),
@@ -788,13 +793,14 @@ export default function MomentumOptimizer() {
       ...(mSeries ? { series: mSeries } : {}),
       signals: ((evalResult.signals ?? []) as any[]).filter((s) => s?.date).map((s) => ({ date: s.date, direction: dir, label })),
     });
-  }, [inputSelection, evalTicker, evalResult, evalPlotStale, momConfigLabel, currentEvalCfg, evalSide, signalMode, momentumLookback, frequency, evalRevMetric, evalRevLookback]);
+  }, [inputSelection, evalTicker, evalResult, evalPlotStale, momConfigLabel, currentEvalCfg, evalSide, signalMode, momentumLookback, frequency, evalRevMetric, evalRevLookback, rollAdj]);
 
-  const handlePlotScreenRow = useCallback((row: ScreenRow) => {
+  const handlePlotScreenRow = useCallback(async (row: ScreenRow) => {
     if (!screenMeta) return;
     const { cfg } = screenMeta;
     const dir = cfg.side === "long" ? "up" : "down";
-    const h = momHandoff(cfg.signalMode, cfg.lookback, screenMeta.frequency, cfg.revMetric, cfg.revLookback);
+    const revSeries = cfg.signalMode === "revision" ? await revisionChartMetric(row.ticker, cfg.revMetric, cfg.rollAdjust ?? rollAdj) : cfg.revMetric;
+    const h = momHandoff(cfg.signalMode, cfg.lookback, screenMeta.frequency, revSeries, cfg.revLookback);
     const mSeries = h.series ? undefined : metricHandoffSeries(inputSelection); // M5: plot the signal metric
     sendConfigToCharts({
       priceVariant: priceVariantOf(inputSelection),
@@ -805,7 +811,7 @@ export default function MomentumOptimizer() {
       ...(mSeries ? { series: mSeries } : {}),
       signals: row.signals.map((s) => ({ date: s.date, direction: dir, label: screenMeta.label })),
     });
-  }, [inputSelection, screenMeta]);
+  }, [inputSelection, screenMeta, rollAdj]);
 
   const evalBarsSince = useMemo(() => {
     if (!evalResult?.lastSignalDate || !evalPriceContext?.dates) return null;

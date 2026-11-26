@@ -60,6 +60,18 @@ export function fyFamilyOf(metric: string): { fy1: string; fy2: string; period: 
   return m ? { fy1: `${m[1]} FY1`, fy2: `${m[1]} FY2`, period: m[2] === "1" ? "FY1" : "FY2" } : null;
 }
 
+/** Chart series name of an estimate chain-linked across fiscal-year rolls ("FFO FY2 (roll-adjusted)"):
+ *  the client serves it (lib/revisionSeries rollAdjustedSeries) so a research Plot shows the
+ *  same series a roll-adjusted revision signal read; its ROC is that signal. */
+export const ROLL_ADJUSTED_SUFFIX = " (roll-adjusted)";
+export function rollAdjustedName(base: string): string { return `${base}${ROLL_ADJUSTED_SUFFIX}`; }
+/** The estimate behind a "(roll-adjusted)" name; null for any other name. */
+export function rollAdjustedBase(name: string): string | null {
+  if (!name.endsWith(ROLL_ADJUSTED_SUFFIX)) return null;
+  const base = name.slice(0, -ROLL_ADJUSTED_SUFFIX.length);
+  return fyFamilyOf(base) ? base : null;
+}
+
 /** Chain-link factors on ascending `dates` (1 where no roll applies) from the FY1/FY2
  *  siblings; detection sees only data up to `asOf`. Recorded roll days win over detection. */
 export function rollFactorsFor(dates: string[], roll: RevisionRollInput, allDates: string[], asOf?: string | null): { factors: number[]; rolls: string[] } {

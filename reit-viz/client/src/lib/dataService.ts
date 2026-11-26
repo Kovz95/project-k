@@ -9,7 +9,7 @@
 import { isRetiredMetric } from "@shared/retiredMetrics";
 import { barKey, coarseAxis, coarseIdxMap, horizonBars, type BarMode, type CoarseAxis } from "@shared/barMode";
 import { engleGrangerStats, olsResidZAt } from "@/lib/pairsScreenerMath";
-import { computeRevisionMomentum, fyFamilyOf } from "@shared/revisionMomentum";
+import { computeRevisionMomentum, fyFamilyOf, rollAdjustedBase } from "@shared/revisionMomentum";
 import { periodStartDate, quarterBounds } from "@shared/periodStart";
 import { setClassTaxonomyFrom } from "./classTaxonomy";
 import type { ClassificationField } from "@/lib/reclassificationOverrides";
@@ -336,8 +336,10 @@ export const DIV_SPREAD_METRIC_NAMES: readonly string[] = ["Dividend Yield − 1
 // …and the seasonal-rank forecasts (lib/seasonalRankSeries, docs/seasonal-rank-plan.md S1).
 // …and the regime edge series (lib/regimeEdgeSeries, docs/macro-regimes-plan.md R5).
 const CLIENT_SERIES_METRICS = new Set<string>(["Earnings drift (decayed)", ...DIV_SPREAD_METRIC_NAMES, ...SEASONAL_METRIC_NAMES, ...REGIME_METRIC_NAMES]);
+// …and "<estimate> (roll-adjusted)" (lib/revisionSeries rollAdjustedSeries): an FY1/FY2 estimate
+// chain-linked across fiscal-year rolls, the series a roll-adjusted revision signal reads.
 export function isClientSeriesMetric(metric: string): boolean {
-  return CLIENT_SERIES_METRICS.has(metric);
+  return CLIENT_SERIES_METRICS.has(metric) || rollAdjustedBase(metric) !== null;
 }
 
 function isPercentStoredMetric(metric: string): boolean {
@@ -1001,6 +1003,11 @@ export async function getMetricSeries(symbol: string, metric: string, opts?: { s
   if (DIV_SPREAD_METRIC_NAMES.includes(metric)) {
     const { divSpreadSeries } = await import("@/lib/divSpreadSeries");
     return divSpreadSeries(symbol, metric);
+  }
+  // Roll-adjusted estimate (lib/revisionSeries, same dynamic-import rule).
+  if (rollAdjustedBase(metric) !== null) {
+    const { rollAdjustedSeries } = await import("@/lib/revisionSeries");
+    return rollAdjustedSeries(symbol, metric);
   }
   const rawData = opts?.slim ? await getTickerRawSlim(symbol, metricSeriesInputs(metric)) : await getTickerRaw(symbol);
   return metricSeriesFromRaw(rawData, metric, await getDates());

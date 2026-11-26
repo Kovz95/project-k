@@ -152,4 +152,7 @@ The user chose the recommendations (2026-11-26): Phase 1 first, then the path it
   - Evaluate's single run also read the sweep's Rev Metric instead of its own; it now uses its own.
 - **Coverage widened (Ranking too):** `fyFamilyOf` now covers every "<estimate> FY1/FY2" level (FFO, AFFO, EPS, Sales, EBITDA), not just FFO, AFFO and EPS. Ranking's picker offers Sales and EBITDA too. On 2026-03-31 those had the same distortion: Sales FY2's median 90-day change fell from 4.3% to 0.5%, and EBITDA FY1's from 4.6% to 0.2%.
 - **Left raw:** the "(consensus FYn)" lines. Roll detection on them isn't reliable: the Dividend per share and Net interest income "rolls" all fell between June and November, and Book value had about 40 off-season of 723.
-- **Not changed:** the Evaluate "Plot" hand-off still opens Charts with the raw estimate and an ROC, so that chart includes the roll step.
+- Shipped as c6c4c96c.
+- **Plot hand-off, fixed afterwards:** with Roll adjust on, Momentum's three Plot buttons open Charts on "<estimate> (roll-adjusted)" instead of the raw estimate: Evaluate, Screen rows, and the Optimize rows' revision pane. It's a client-built series (`lib/revisionSeries` `rollAdjustedSeries`, registered in `dataService` `isClientSeriesMetric` / `getMetricSeries`), so the ROC over the lookback equals the signal.
+  - Today's value is the real estimate. History before each roll is rescaled to chain onto it, so its old levels aren't real estimates.
+  - The series isn't offered in the metric pickers; only the hand-off uses it.

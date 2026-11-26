@@ -140,7 +140,7 @@ export const MOM_EXPLAINERS: ExplainerCatalog = {
       { label: "Revision", does: REV_DEF + " Signal when it crosses Threshold %.", reads: "Analysts moving numbers." },
       { label: "Percentile", does: "Trailing-year percentile (0–1) of the momentum; signal when it crosses Pctile Thresh.", reads: "Relative extreme — what the Optimize sweep classifies on." },
     ],
-    finding: "Only Momentum and Percentile can be plotted on Charts (they are price-derived); Revision series come from the workbook.",
+    finding: "Plot on Charts: Momentum and Percentile show price with the matching indicator; Revision shows the estimate with an ROC over the lookback (the ROC is the signal). With Roll adjust on, that estimate is its roll-adjusted version (\"FFO FY2 (roll-adjusted)\"), the series the signal read: today's value is the real estimate, but history before each roll is rescaled to chain onto it, so read its changes, not its old levels.",
   },
   "mom-pctile": {
     title: "The six momentum × revision classes",
