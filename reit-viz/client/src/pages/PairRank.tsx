@@ -2867,6 +2867,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
           <div className="flex-1 min-h-0 flex flex-col">
             {detailData && detailData.ratio.length > 5 ? (
               <PairDetailCharts
+                legs={{ a: detail.a, b: detail.b }}
                 stack={detailStack ?? undefined}
                 ratioSeries={detailData.ratio}
                 zScoreSeries={detailData.z}

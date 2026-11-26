@@ -11,6 +11,7 @@ import { getInstances, setInstances } from "@/lib/indicatorInstances";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import { TrendingUp } from "lucide-react";
 import { useFreshnessAxis, staleSince } from "@/lib/freshness";
+import { PairLegSentiment } from "@/components/pairs/PairLegSentiment";
 
 // ---------------------------------------------------------------------------
 // PairRatioChart component — the detail view's ratio + z charts are the SAME
@@ -39,6 +40,9 @@ interface PairRatioChartProps {
   /** Initial D/W/M of the single ratio + z charts (Pair Rank: the run's frequency, so a weekly
    *  run's detail opens on weekly bars). The per-chart chip still overrides it. */
   initialFreq?: PairChartFreq;
+  /** The pair's two tickers: shows each leg's short interest and Buy% as context in the
+   *  toolbar (PairLegSentiment). Omit for series that aren't a two-name pair. */
+  legs?: { a: string; b: string };
 }
 
 // Same set as the Charts toolbar (ChartArea), counted back from the last data date.
@@ -239,7 +243,7 @@ export function PairRangeButtons({ applyRange, dataFp, storageKey, className = "
 }
 
 // Exported for the Heatmap Pair Matrix detail overlay (same contract).
-export function PairDetailCharts({ ratioSeries, zScoreSeries, ratioTitle, zScoreTitle, indicatorsMap, onChangeIndicatorsMap, ratioRefLines, stack, rangeStorageKey, initialFreq }: PairRatioChartProps) {
+export function PairDetailCharts({ ratioSeries, zScoreSeries, ratioTitle, zScoreTitle, indicatorsMap, onChangeIndicatorsMap, ratioRefLines, stack, rangeStorageKey, initialFreq, legs }: PairRatioChartProps) {
   // A rung stack mixes bar counts (weekly display, daily, 2y of 60m closes) → sync by date range, not bar index.
   const { registerChart, unregisterChart, registerSeries, applyRange } = usePairChartSync(stack ? stack[0].id : "pr-ratio", "__pairRatioCharts", stack ? "time" : "logical");
   // Values too: an A/B swap keeps the same dates and length.
@@ -277,6 +281,7 @@ export function PairDetailCharts({ ratioSeries, zScoreSeries, ratioTitle, zScore
       <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
         <div className="flex flex-wrap items-center justify-end gap-1">
           <PairRangeButtons applyRange={applyRange} dataFp={dataFp} storageKey={rangeStorageKey} className="mr-auto" />
+          {legs && <PairLegSentiment a={legs.a} b={legs.b} />}
           <Button
             variant={showIndicators ? "default" : "outline"}
             size="sm"

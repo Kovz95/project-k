@@ -55,7 +55,6 @@ const SCREEN_LABEL: Record<string, string> = {
   "range-bands": "Range Optimizer",
   "harsi-deciles": "HARSI MTF Deciles",
   "auto-trendline": "Fractal Trendline BT",
-  "sentiment-pairs": "Sentiment Pairs",
   "ranking": "Ranking",
   "heatmap-conviction": "Heatmap conviction",
   "val-rerate": "Re-Rate + Residence",

@@ -1900,6 +1900,7 @@ function DislocationScanPanel({
           {dislocDetailData ? (
             dislocDetailData.ratio.length >= 30 ? (
               <PairDetailCharts
+                legs={{ a: dislocDetail.a, b: dislocDetail.b }}
                 ratioSeries={dislocDetailData.ratio}
                 zScoreSeries={dislocDetailData.z}
                 ratioTitle={`Ratio: ${dislocDetail.a} / ${dislocDetail.b} — Price (${dislocDetailData.ratio.length} ${detailWeekly ? "points, every 5th day" : "pts"}${dislocDetailData.adjusted.length ? `; ${dislocDetailData.adjusted.join(" and ")} dividend-adjusted, ${groupHistoryLabel}` : ""})`}

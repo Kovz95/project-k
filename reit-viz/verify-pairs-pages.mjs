@@ -1,5 +1,5 @@
 // Phase 3 (R-1..R-13) of docs/oscillators-pairs-verify-plan.md — the PAIRS pages:
-// /pairs, /pair-ratios, /pair-screener, /pair-optimizer, /pair-rank, Sentiment › Pair Gaps.
+// /pairs, /pair-ratios, /pair-screener, /pair-optimizer, /pair-rank, Sentiment (no Pair Gaps since 2026-11-26).
 // Read-only against the backend: prefs/kv/workspaces/custom-charts/classification-overrides
 // are blocked at the NETWORK level (no request interception — several pages spawn workers).
 //   QOL_BASE=http://localhost:5199 node verify-pairs-pages.mjs                 (default)
@@ -347,26 +347,12 @@ if (ONLY.includes('RANK')) {
   check(errsSince(m12).filter((e) => /PAGEERROR/.test(e)).length === 0, 'R-12 no page errors', errsSince(m12).slice(0, 2).join(' || '));
 }
 
-// ═══ Sentiment › Pair Gaps — R-13 ═══
+// ═══ Sentiment — R-13: Pair Gaps was removed 2026-11-26 (docs/pair-gaps-plan.md) ═══
 if (ONLY.includes('SENT')) {
   phase = 'R-13';
   await fresh('sentiment');
-  await tryWait(() => has('sentiment-family-pairs'), 30000, 'sentiment families');
-  if (await has('sentiment-family-pairs')) {
-    await click('sentiment-family-pairs');
-    // SentimentPairs is a lazy chunk — prod can take several seconds to fetch it.
-    await tryWait(() => has('sentpair-input'), 30000, 'sentpair-input');
-    check(await has('sentpair-input'), 'R-13 Pair Gaps family mounts (sentpair-input)');
-    if (await has('sentpair-input')) {
-      await setControl('sentpair-input', `${LEG_A}/${LEG_B}`); await settle(300);
-      await click('sentpair-add').catch(() => page.keyboard.press('Enter'));
-      const card = await tryWait(async () => (await count('sentpair-card-')) > 0, 60000, 'sentpair card');
-      check(card, 'R-13 adding A/B renders a gap card', `${await count('sentpair-card-')} cards`);
-      const open = await page.$$eval('[data-testid^="sentpair-open-"]', (els) => els.length ? els[0].getAttribute('data-testid') : null);
-      if (open) { await page.click(sel(open)); const det = await tryWait(() => has('sentpair-detail'), 30000, 'sentpair detail'); check(det, 'R-13 gap section opens the detail overlay'); await click('sentpair-detail-back').catch(() => {}); }
-      else note('R-13 no gap section button rendered for this pair (no SI/Buy% series?)');
-    }
-  } else check(false, 'R-13 sentiment-family-pairs present');
+  await tryWait(() => has('sentiment-family-ratings'), 30000, 'sentiment families');
+  check(await has('sentiment-family-si') && await has('sentiment-family-ratings') && !(await has('sentiment-family-pairs')), 'R-13 Sentiment shows Short Interest + Ratings only');
 }
 
 check(errs.filter((e) => /PAGEERROR/.test(e)).length === 0, 'no page errors overall', errs.filter((e) => /PAGEERROR/.test(e)).slice(0, 4).join(' ## '));

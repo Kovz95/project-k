@@ -1694,6 +1694,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
           {detailChartData ? (
             detailChartData.ratio.length >= 30 ? (
               <PairDetailCharts
+                legs={detail.meta.legA && detail.meta.legB ? { a: detail.meta.legA, b: detail.meta.legB } : undefined}
                 ratioSeries={detailChartData.ratio}
                 zScoreSeries={detailChartData.z}
                 ratioTitle={`${pairMode && pairBasis === "price" ? "Price" : detail.metric.label} ratio: ${detail.meta.legA} / ${detail.meta.legB} (${detailChartData.ratio.length} pts)`}

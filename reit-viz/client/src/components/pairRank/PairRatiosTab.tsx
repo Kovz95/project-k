@@ -863,6 +863,7 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
           </div>
           {detailChartData ? (
             <PairDetailCharts
+              legs={{ a: selectedPair.tickerA, b: selectedPair.tickerB }}
               ratioSeries={detailChartData.fullRatio}
               zScoreSeries={detailChartData.fullZ}
               indicatorsMap={detailIndicatorsMap}

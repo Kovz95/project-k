@@ -3,27 +3,25 @@
 // pages are mounted UNCHANGED — their state, storage keys, and behavior are
 // exactly what the standalone tabs had. Old routes alias here with the
 // matching family pinned.
+// (The Pair Gaps family was removed on 2026-11-26: its gaps had no record of
+// predicting a pair — docs/pair-gaps-plan.md. Both legs' short interest and
+// Buy% now show as context in the shared pair detail view.)
 import { lazy, Suspense, useCallback, useRef, useState } from "react";
 import { useWorkspaceTab, useWorkspaceContext } from "@/lib/workspaceContext";
-import { Target, Star, ArrowLeftRight } from "lucide-react";
-import { peekAlertApply } from "@/lib/alerts";
+import { Target, Star } from "lucide-react";
 
 const ShortInterest = lazy(() => import("@/pages/ShortInterest"));
 const Ratings = lazy(() => import("@/pages/Ratings"));
-const SentimentPairs = lazy(() => import("@/pages/SentimentPairs"));
 
-export type SentimentFamily = "si" | "ratings" | "pairs";
+export type SentimentFamily = "si" | "ratings";
 
 const FAMILY_TABS: Array<{ id: SentimentFamily; label: string; icon: typeof Target }> = [
   { id: "si", label: "Short Interest", icon: Target },
   { id: "ratings", label: "Ratings", icon: Star },
-  { id: "pairs", label: "Pair Gaps", icon: ArrowLeftRight },
 ];
 
 export default function Sentiment({ initialFamily }: { initialFamily?: SentimentFamily }) {
-  // Opened from a Sentiment Pairs alert → the Pair Gaps family.
-  const fromAlertRef = useRef(peekAlertApply("page:sentiment-pairs"));
-  const [family, setFamily] = useState<SentimentFamily>(initialFamily ?? (fromAlertRef.current ? "pairs" : "si"));
+  const [family, setFamily] = useState<SentimentFamily>(initialFamily ?? "si");
   const pinnedRef = useRef(initialFamily != null);
 
   // Alias-route navigation (/short-interest -> /ratings) re-renders this SAME
@@ -42,10 +40,11 @@ export default function Sentiment({ initialFamily }: { initialFamily?: Sentiment
   // While alias-pinned, don't overwrite the workspace-saved family.
   // Pinned: re-push the snapshot already cached for this key (a no-op after
   // dedupe) — pushing {} wiped the saved family on every alias-route visit.
+  // A saved "pairs" family (the removed Pair Gaps) falls back to Short Interest.
   const { getCachedState } = useWorkspaceContext();
   const serialize = useCallback(() => (pinnedRef.current ? (getCachedState("sentiment") ?? {}) : { family }), [family, getCachedState]);
   const restore = useCallback((s: any) => {
-    if (!pinnedRef.current && !fromAlertRef.current && s?.family && FAMILY_TABS.some((t) => t.id === s.family)) {
+    if (!pinnedRef.current && s?.family && FAMILY_TABS.some((t) => t.id === s.family)) {
       setFamily(s.family);
     }
   }, []);
@@ -71,7 +70,6 @@ export default function Sentiment({ initialFamily }: { initialFamily?: Sentiment
         <Suspense fallback={<div className="flex items-center justify-center h-full text-muted-foreground text-sm">Loading…</div>}>
           {family === "si" && <ShortInterest />}
           {family === "ratings" && <Ratings />}
-          {family === "pairs" && <SentimentPairs />}
         </Suspense>
       </div>
     </div>

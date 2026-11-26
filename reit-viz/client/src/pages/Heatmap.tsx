@@ -1407,6 +1407,7 @@ export default function Heatmap() {
           </div>
           {matrixDetail && matrixDetail.ratioSeries.length > 0 ? (
             <PairDetailCharts
+              legs={{ a: matrixPair.a, b: matrixPair.b }}
               ratioSeries={matrixDetail.ratioSeries}
               zScoreSeries={matrixDetail.zSeries}
               ratioTitle={`Ratio: ${matrixPair.a} / ${matrixPair.b} — Price (${matrixDetail.ratioSeries.length} pts)`}
