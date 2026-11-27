@@ -78,5 +78,15 @@ check("a plain open of the name (row click, chart icon) leaves its markers alone
 sendConfigToCharts({ ...base, ticker: "ADC" }, { keepSignals: true });
 check("keepSignals leaves them; a config Plot without dates still clears", getChartSignals("ADC")?.signals.length === 3 && (sendConfigToCharts({ ...base, ticker: "ADC" }), getChartSignals("ADC") === null));
 
+// Re-rate banner label: a fundamentals series already carries the name, so it isn't repeated.
+const { sendRerateToCharts } = await import("../client/src/lib/chartIndicatorHandoff");
+const rvLabel = () => JSON.parse(store.get("reit-viz:research-view") ?? "{}").label;
+sendRerateToCharts("adc", "ADC · Total revenues (Q)", 1260, "Data Explorer");
+check("re-rate banner: a fundamentals series names the stock once", rvLabel() === "ADC · Total revenues (Q) re-rate", rvLabel());
+sendRerateToCharts("ADC", "P/FFO FY2", 756, "Heatmap");
+check("re-rate banner: a plain metric still gets the name in front", rvLabel() === "ADC · P/FFO FY2 re-rate", rvLabel());
+sendRerateToCharts("O", "ADC · Total revenues (Q)", 756, "test");
+check("re-rate banner: another stock's series still gets this stock's name", rvLabel() === "O · ADC · Total revenues (Q) re-rate", rvLabel());
+
 console.log(fails ? `\n${fails} FAILED` : "\nall passed");
 process.exit(fails ? 1 : 0);

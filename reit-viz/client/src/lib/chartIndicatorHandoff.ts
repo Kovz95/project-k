@@ -251,10 +251,12 @@ export function sendConfigToCharts(
 export function sendRerateToCharts(ticker: string, metricKey: string, lookbackDays: number, source: string): void {
   const t = (ticker || "").trim();
   if (!t || !metricKey) return;
+  // Fundamentals series already carry the name ("ADC · Total revenues (Q)"): don't say it twice.
+  const named = metricKey.toUpperCase().startsWith(`${t.toUpperCase()} · `);
   sendConfigToCharts({
     ticker: t,
     series: { kind: "metric", metric: metricKey },
-    label: `${t.toUpperCase()} · ${metricKey} re-rate`,
+    label: `${named ? metricKey : `${t.toUpperCase()} · ${metricKey}`} re-rate`,
     source,
     indicators: [],
     rerate: { metricKey, lookbackDays: Number(lookbackDays) || 1260 },
