@@ -2764,11 +2764,17 @@ export async function getCloseIndexMap(symbol: string): Promise<Map<number, numb
 /** Event dates (YYYY-MM-DD) for one ticker and event type — the same lookup
  *  getEventReturns uses (macro types share the __macro__ calendar). */
 export async function getEventDatesFor(ticker: string, eventType: EventType): Promise<string[]> {
+  if (!isMacroEvent(eventType)) return companyDates(ticker, eventType);
   const allEvents = await getEvents();
-  if (isMacroEvent(eventType)) return ((allEvents["__macro__"] || {})[eventType] || []).map((d: string) => (d.includes("/") ? convertEventDate(d) : d));
-  const ev = allEvents[ticker] || allEvents[ticker.toUpperCase()] || {};
-  const jsonKey = eventType === "ex_div" ? "ex_dividend" : eventType;
-  return (ev[jsonKey] || ev[eventType] || []).map(convertEventDate);
+  return ((allEvents["__macro__"] || {})[eventType] || []).map((d: string) => (d.includes("/") ? convertEventDate(d) : d));
+}
+
+/** A company event's dates (earnings / ex-div) — the checked lists the Charts
+ *  markers draw (lib/companyEvents), never the raw workbook list (stale between
+ *  refreshes; pre-2026-11-30 parses carry spilled junk). */
+async function companyDates(ticker: string, eventType: EventType): Promise<string[]> {
+  const { companyEventDates } = await import("@/lib/companyEvents");
+  return companyEventDates(ticker, eventType === "ex_div" ? "ex_dividend" : "earnings");
 }
 
 // fillEventStats: lib/eventWindowStats (pure; metric runs pass a change rule).
@@ -2815,6 +2821,8 @@ export async function getPairEventReturns(
     ? ((allEvents["__macro__"] || {})[eventType] || []).map((d: string) => (d.includes("/") ? convertEventDate(d) : d))
     : [];
   const windowsToUse = eventHasPreWindows(eventType) ? EVENT_WINDOWS : EVENT_WINDOWS_POST;
+  const legDates = new Map<string, string[]>();
+  if (!isMacro) await Promise.all([...new Set(pairs.map((p) => p.legA))].map(async (l) => { legDates.set(l, await companyDates(l, eventType)); }));
   return pairs.map(({ key, legA, bars }) => {
     const row: EventReturnRow = {
       ticker: key, name: "Pair · ratio",
@@ -2827,12 +2835,7 @@ export async function getPairEventReturns(
       const i = dateToIdx.get(b.date);
       if (i !== undefined) closeMap.set(i, b.close);
     }
-    let eventDates = macroDates;
-    if (!isMacro) {
-      const ev = allEvents[legA] || allEvents[legA.toUpperCase()] || {};
-      const jsonKey = eventType === "ex_div" ? "ex_dividend" : eventType;
-      eventDates = (ev[jsonKey] || ev[eventType] || []).map(convertEventDate);
-    }
+    const eventDates = isMacro ? macroDates : (legDates.get(legA) ?? []);
     if (eventDates.length) fillEventStatsOn(bar, row, closeMap, eventDates, dates, dateToIdx, windowsToUse);
     return row;
   });
@@ -2912,16 +2915,8 @@ export async function getEventReturns(eventType: EventType, metricRun?: { metric
             closeMap = toIndexMap(rawData.close);
           }
 
-          // For macro events use the shared dates; for ticker events use per-ticker dates
-          let eventDates: string[];
-          if (isMacro) {
-            eventDates = sharedMacroDates;
-          } else {
-            const tickerEvents = allEvents[t.ticker] || allEvents[t.ticker.toUpperCase()] || {};
-            // Map EventType to actual JSON key (ex_div -> ex_dividend)
-            const jsonKey = eventType === "ex_div" ? "ex_dividend" : eventType;
-            eventDates = (tickerEvents[jsonKey] || tickerEvents[eventType] || []).map(convertEventDate);
-          }
+          // For macro events use the shared dates; for company events the checked per-ticker list
+          const eventDates: string[] = isMacro ? sharedMacroDates : await companyDates(t.ticker, eventType);
 
           if (eventDates.length === 0) return row;
 
@@ -3398,16 +3393,6 @@ export async function getCloseSeries(
     return await getMetricSeries(ticker, field || "close", { slim: true }); // one series, not the full record
   } catch {
     return [];
-  }
-}
-
-/** Get the per-ticker events object ({ earnings: string[], ex_dividend: … }).
- *  Call sites read `res?.earnings`, so this returns the full object. */
-export async function getEarningsDates(ticker: string): Promise<any> {
-  try {
-    return await getTickerEvents(ticker);
-  } catch {
-    return { earnings: [] };
   }
 }
 

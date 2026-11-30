@@ -14,6 +14,7 @@ import { filterPerformanceData } from "@/lib/filterPerformanceData";
 import { TableWindow, SpacerRow } from "@/components/TableWindow";
 import { fetchPerfData } from "@/lib/fetchPerfData";
 import { getMetricSeries, getTickers, getEvents, isMacroEvent } from "@/lib/dataService";
+import { companyEventDatesBy } from "@/lib/companyEvents";
 import { fetchMonthlySeasonality } from "@/lib/fetchMonthlySeasonality";
 import { fetchSeasonalPatterns } from "@/lib/fetchSeasonalPatterns";
 import { MONTHLY_LABELS } from "@/lib/monthlyLabels";
@@ -1596,21 +1597,24 @@ export default function PerfFamily() {
   const [pgcEventWin, setPgcEventWin] = useState<1 | 5 | 21>(5);
   /** The reaction window in bars: 0 when shorter than one bar (+1D on weekly, +1W on monthly) — no calls, like the table's blank cells. */
   const pgcW = horizonBars(pgcEventWin, barMode);
-  const { data: allEventsData } = useQuery({ queryKey: ["pgc-events"], queryFn: getEvents, enabled: viewMode === "events", staleTime: 30 * 60_000 });
+  const pgcMacro = isMacroEvent(eventType as EventType);
+  const { data: allEventsData } = useQuery({ queryKey: ["pgc-events"], queryFn: getEvents, enabled: viewMode === "events" && pgcMacro, staleTime: 30 * 60_000 });
+  // Company events (earnings / ex-div): the checked per-name lists the Charts markers draw.
+  const { data: pgcCompanyDates } = useQuery({
+    queryKey: ["pgc-company-events", eventType, sgcScope.join("|")],
+    queryFn: () => companyEventDatesBy(sgcScope, eventType === "ex_div" ? "ex_dividend" : "earnings"),
+    enabled: viewMode === "events" && !pgcMacro && sgcScope.length > 0,
+    staleTime: 30 * 60_000,
+  });
   const pgcEventsBy = useMemo(() => {
+    if (!pgcMacro) return pgcCompanyDates ? { by: pgcCompanyDates, macro: false } : null;
     if (!allEventsData) return null;
     const conv = (d: string) => { const q = d.split("/"); return q.length === 3 ? `${q[2]}-${q[0].padStart(2, "0")}-${q[1].padStart(2, "0")}` : d; };
-    const et = eventType as EventType;
-    const macro = isMacroEvent(et);
-    const shared = macro ? ((allEventsData["__macro__"]?.[et] ?? []) as string[]).map(conv).sort() : [];
-    const key = et === "ex_div" ? "ex_dividend" : et;
+    const shared = ((allEventsData["__macro__"]?.[eventType as EventType] ?? []) as string[]).map(conv).sort();
     const by: Record<string, string[]> = {};
-    for (const t of sgcScope) {
-      const own = allEventsData[t] ?? allEventsData[t.toUpperCase()] ?? {};
-      by[t] = macro ? shared : (((own[key] ?? own[et] ?? []) as string[]).map(conv).sort());
-    }
-    return { by, macro };
-  }, [allEventsData, eventType, sgcScope]);
+    for (const t of sgcScope) by[t] = shared;
+    return { by, macro: true };
+  }, [pgcMacro, pgcCompanyDates, allEventsData, eventType, sgcScope]);
   const eventGroupScores = useMemo(() => (viewMode === "events" && exBarsObj && pgcEventsBy ? eventScores(exBarsObj, pgcEventsBy.by, pgcW, undefined, undefined, mvChange, gcBar) : null), [viewMode, exBarsObj, pgcEventsBy, pgcW, mvChange, gcBar]);
   // Ranges per view (docs/perf-group-calls-plan.md: "Ranges"): the group's own past outcomes.
   const pgcRangeMonthly = useCallback((mem: string[]) => (exBarsObj ? monthlyGroupRange(exBarsObj, mem, pgcMonth, mvChange, gcBar) : null), [exBarsObj, pgcMonth, mvChange, gcBar]);

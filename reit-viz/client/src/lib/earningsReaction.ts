@@ -24,7 +24,7 @@ import { fetchMetricSeries, type MetricSeriesPoint } from "@/lib/fetchMetricSeri
 import { detectFyRolls, fyRollsFromDates, type RollInfo } from "@/lib/attribution";
 import { changeBy, carryForwardOntoDates, isPriceMetric, type ChangeMode, type ChangeSpec, type ChangeUnitLabel } from "@shared/metricChange";
 import { clientSeriesChangeSpec } from "@/lib/metricChangeClient";
-import { fetchEarningsHistory, type EarningsHistoryRow } from "@/lib/reportedEarnings";
+import { fetchEarningsHistory, reportedPrints, todayIso, type EarningsHistoryRow } from "@/lib/reportedEarnings";
 
 // ── Measure (docs/metric-expansion-partial-plan.md P1) ───────────────────────
 // What the forward stats and the post-print path measure: price (default, every
@@ -631,36 +631,27 @@ export async function loadPrintEvents(ticker: string, opts?: { asOf?: string; ho
   const adj = daily.adjCloses.length === daily.dates.length ? daily.adjCloses : daily.closes;
   const closes = adj.slice(0, n);
   const wb: string[] = ((ev as any)?.earnings ?? []).map((d: any) => normalizeEventDate(String(d))).filter((d: string | null): d is string => !!d).sort();
-  // Print list. FMP rows (when the feed answers) are authoritative for which
-  // dates are prints inside their range — a FactSet-mode workbook "earnings"
-  // row can carry other corporate events too; workbook dates only add prints
-  // BEFORE FMP's earliest row. Without FMP, workbook dates stand, de-duplicated
-  // so two dates within 21 calendar days count once (prints are ~90 days apart).
-  const fmpRows = fmp.filter((r) => /^\d{4}-\d{2}-\d{2}$/.test(r.date)).sort((a, b) => (a.date < b.date ? -1 : 1));
+  // Print list = the rule every earnings marker draws (lib/reportedEarnings
+  // reportedPrints): workbook dates checked against FMP, FMP filling where the
+  // workbook list is stale or silent; spilled workbook junk, FMP period-end
+  // stamps (CDP 2013–18) and past rows that never got actuals are not prints,
+  // and FMP gaps (CDP 2020–21) keep the workbook's print. A print an FMP REPORT
+  // row confirmed takes that row's date + timing (consistent with each other —
+  // the reaction-bar rule needs both); a weak row (filing date / period end)
+  // lends only its numbers. FMP's future rows stay, for nextPrintDate.
+  const today = todayIso();
   const prints: PrintInputs["prints"] = [];
   let timed = 0;
-  if (fmpRows.length >= 4) {
-    const earliest = fmpRows[0].date;
-    for (const d of wb) if (d < shift(earliest, -2)) prints.push({ date: d, time: null });
-    for (const r of fmpRows) {
-      prints.push({ date: r.date, time: r.time, epsActual: r.epsActual, epsEstimated: r.epsEstimated, revenueActual: r.revenueActual, revenueEstimated: r.revenueEstimated });
-      if (r.time === "bmo" || r.time === "amc") timed++;
-    }
-  } else {
-    let last = "";
-    for (const d of wb) {
-      if (last && d < shift(last, 21)) continue;
-      prints.push({ date: d, time: null });
-      last = d;
-    }
-    for (const r of fmpRows) {
-      const k = prints.find((p) => Math.abs(new Date(p.date).getTime() - new Date(r.date).getTime()) <= 2 * 86400000);
-      const row = k ?? { date: r.date, time: null };
-      if (!k) prints.push(row);
-      row.time = r.time; row.epsActual = r.epsActual; row.epsEstimated = r.epsEstimated; row.revenueActual = r.revenueActual; row.revenueEstimated = r.revenueEstimated;
-      if (r.time === "bmo" || r.time === "amc") timed++;
-    }
+  for (const p of reportedPrints((ev as any)?.earnings ?? [], fmp, today)) {
+    const r = p.fmp;
+    if (!r) { prints.push({ date: p.date, time: null }); continue; }
+    prints.push({ date: p.weak ? p.date : r.date, time: p.weak ? null : r.time, epsActual: r.epsActual, epsEstimated: r.epsEstimated, revenueActual: r.revenueActual, revenueEstimated: r.revenueEstimated });
+    if (!p.weak && (r.time === "bmo" || r.time === "amc")) timed++;
   }
+  for (const r of fmp) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(r.date) && r.date > today) prints.push({ date: r.date, time: r.time, epsActual: r.epsActual, epsEstimated: r.epsEstimated, revenueActual: r.revenueActual, revenueEstimated: r.revenueEstimated });
+  }
+  prints.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   const asOfCut = opts?.asOf ?? "9999-12-31";
   const printsInRange = prints.filter((p) => p.date <= asOfCut);
   const consensus = sc.basis === "revision" && consSeries.length ? { values: alignConsensus(dates, consSeries), bars: sc.bars } : null;
@@ -698,10 +689,4 @@ function ratioDaily(a: DailySeriesInput, b: DailySeriesInput): DailySeriesInput 
     out.lows.push(close);
   }
   return out;
-}
-
-function shift(iso: string, days: number): string {
-  const d = new Date(`${iso}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
 }

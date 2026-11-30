@@ -4,8 +4,9 @@
 //  - Technical sources (sigma / high52 / low52 / gap) are ported VERBATIM from
 //    pages/PriceAction.tsx's computeConditionMask, so studies built from them
 //    reproduce the old page's numbers exactly.
-//  - Calendar sources map event DATES (earnings, ex-div, macro prints from
-//    data/events.json via getTickerEvents/getMacroEventDates, plus
+//  - Calendar sources map event DATES (earnings / ex-div from lib/companyEvents
+//    — the checked lists the Charts markers draw — macro prints from
+//    data/events.json via getMacroEventDates, plus
 //    month-of-year and MM-DD window anchors) onto trading bars: each event
 //    date fires on the first bar at-or-after it.
 //  - Conditions combine with AND/OR. Each condition carries `withinBars`
@@ -16,7 +17,8 @@
 //    (trigger value = first condition's value under AND, first firing's under OR).
 
 import { mean, type EventBundle } from "./eventStudy";
-import { getTickerEvents, getMacroEventDates } from "./dataService";
+import { getMacroEventDates } from "./dataService";
+import { companyEventDates } from "./companyEvents";
 import { detectSigmaMoves, datesToBarIndices } from "./sigmaDetect";
 export { datesToBarIndices };
 import { printsOf, printsKey, conceptSignalMetric, fundMeasureUnit, FUND_MEASURE_LABELS, type FundMeasure } from "./fundamentalSignals";
@@ -248,19 +250,22 @@ const normDate = (d: string): string => {
   return d;
 };
 
-/** Per-symbol calendar dates: earnings/ex-div from the ticker's event feed,
- *  macro prints from the shared __macro__ block (empty arrays when absent —
- *  render a "no dates available" state, don't treat as an error). */
+/** Per-symbol calendar dates: earnings / ex-div = the checked lists the Charts
+ *  markers draw (lib/companyEvents — workbook dates checked against FMP, never
+ *  the raw workbook list), macro prints from the shared __macro__ block (empty
+ *  arrays when absent — render a "no dates available" state, don't treat as an
+ *  error). Used by Gap Analysis and the Event Lab Study family. */
 export async function fetchCalendarDates(symbol: string): Promise<CalendarDates> {
-  const [tickerEvents, macro] = await Promise.all([
-    getTickerEvents(symbol).catch(() => ({} as any)),
+  const [earnings, exDividend, macro] = await Promise.all([
+    companyEventDates(symbol, "earnings"),
+    companyEventDates(symbol, "ex_dividend"),
     getMacroEventDates().catch(() => ({} as any)),
   ]);
   const clean = (arr: unknown): string[] =>
     (Array.isArray(arr) ? arr : []).map((d) => normDate(String(d))).filter((d) => d.length === 10).sort();
   return {
-    earnings: clean((tickerEvents as any)?.earnings),
-    ex_dividend: clean((tickerEvents as any)?.ex_dividend),
+    earnings: clean(earnings),
+    ex_dividend: clean(exDividend),
     CPI: clean((macro as any)?.CPI),
     NFP: clean((macro as any)?.NFP),
     FOMC: clean((macro as any)?.FOMC),

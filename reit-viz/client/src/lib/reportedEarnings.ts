@@ -122,6 +122,17 @@ export function runIndices(dates: readonly string[], gapDays: number, minRun: nu
  *  `workbook` = events.earnings as stored; `fmp` = /api/earnings-history rows;
  *  `today` = YYYY-MM-DD (nothing after it is returned). Pure. */
 export function reportedPrintDates(workbook: readonly unknown[], fmp: readonly EarningsHistoryRow[], today: string): string[] {
+  return reportedPrints(workbook, fmp, today).map((p) => p.date);
+}
+
+/** One print the rule kept. `date` = the marker date (the workbook's when a
+ *  workbook date was confirmed). `fmp` = the FMP row behind it, if any;
+ *  `weak` = that row has no estimate (a filing date / period-end stamp — its
+ *  own date is not the release, so only its numbers are worth using). */
+export interface ReportedPrint { date: string; fmp: EarningsHistoryRow | null; weak: boolean }
+
+/** reportedPrintDates with the FMP row behind each print (ascending). Pure. */
+export function reportedPrints(workbook: readonly unknown[], fmp: readonly EarningsHistoryRow[], today: string): ReportedPrint[] {
   const todayN = dayNum(today);
   // −1: the leading ascending block of the list as stored.
   const wb = leadingWorkbookDates(workbook, today);
@@ -145,34 +156,34 @@ export function reportedPrintDates(workbook: readonly unknown[], fmp: readonly E
     }
     return best;
   };
-  const confirmed: string[] = [];
-  const fmpOnly: string[] = [];
+  const confirmed: ReportedPrint[] = [];
+  const fmpOnly: ReportedPrint[] = [];
   // 1 + 3: FMP reports (estimate present) first — they carry the release date.
   for (const r of reported) {
     if (isWeak(r)) continue;
     const i = nearest(dayNum(r.date), -MATCH_DAYS, MATCH_DAYS);
-    if (i >= 0) { used[i] = true; confirmed.push(wb[i]); } else fmpOnly.push(r.date);
+    if (i >= 0) { used[i] = true; confirmed.push({ date: wb[i], fmp: r, weak: false }); } else fmpOnly.push({ date: r.date, fmp: r, weak: false });
   }
   // 2 + 3: then weak rows (filing dates, period-end stamps).
   for (const r of reported) {
     if (!isWeak(r)) continue;
     const pe = isPeriodEnd(r);
     const i = pe ? nearest(dayNum(r.date), 1, PERIOD_END_LAG_DAYS) : nearest(dayNum(r.date), -WEAK_MATCH_DAYS, WEAK_MATCH_DAYS);
-    if (i >= 0) { used[i] = true; confirmed.push(wb[i]); } else if (!pe) fmpOnly.push(r.date);
+    if (i >= 0) { used[i] = true; confirmed.push({ date: wb[i], fmp: r, weak: true }); } else if (!pe) fmpOnly.push({ date: r.date, fmp: r, weak: true });
   }
   // 4: an unconfirmed workbook date stands only where FMP has no report near it.
   const fmpN = reported.filter((r) => !isPeriodEnd(r)).map((r) => dayNum(r.date));
-  const wbOnly = wb.filter((_, i) => !used[i] && !fmpN.some((n) => Math.abs(n - wbN[i]) <= FMP_GAP_DAYS));
+  const wbOnly: ReportedPrint[] = wb.filter((_, i) => !used[i] && !fmpN.some((n) => Math.abs(n - wbN[i]) <= FMP_GAP_DAYS)).map((date) => ({ date, fmp: null, weak: false }));
   // 6: one marker per print.
   const kept: number[] = [];
-  const out: string[] = [];
-  for (const d of [...confirmed, ...fmpOnly, ...wbOnly]) {
-    const n = dayNum(d);
+  const out: ReportedPrint[] = [];
+  for (const p of [...confirmed, ...fmpOnly, ...wbOnly]) {
+    const n = dayNum(p.date);
     if (kept.some((k) => Math.abs(k - n) < MIN_GAP_DAYS)) continue;
     kept.push(n);
-    out.push(d);
+    out.push(p);
   }
-  return out.sort();
+  return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }
 
 /** Local today as YYYY-MM-DD. */

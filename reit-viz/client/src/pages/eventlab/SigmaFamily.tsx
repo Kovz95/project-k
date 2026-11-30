@@ -5,7 +5,7 @@ import { PagePresets } from "@/components/PagePresets";
 import { useUniversePin } from "@/lib/universePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { useAppContext } from "@/lib/appContext";
-import { getTickerEvents } from "@/lib/dataService";
+import { companyEventDates } from "@/lib/companyEvents";
 import { createSweepPool, type SweepPool } from "@/lib/sweepPool";
 import { Hinted, HintExplainer } from "@/components/Hinted";
 import { SIGMA_TAB_HINTS } from "@/lib/hints/sigma"; // importing registers the sigma-* hint catalogs
@@ -33,7 +33,6 @@ import { normalizeMetricParam, parseChangeParam, type ChangeMode } from "@shared
 import { weeklyDownsamplePrices } from "@/lib/weeklyDownsample";
 import { apiRequest } from "@/lib/apiRequest";
 import { fetchMetricSeries } from "@/lib/fetchMetricSeries";
-import { fetchEarningsDates } from "@/lib/fetchEarningsDates";
 import {
   Calendar as CalendarIcon,
   Search as SearchIcon,
@@ -1635,9 +1634,10 @@ export default function SigmaFamily({ onOpenStudy }: {
             try {
               const [closeSeries, earningsDates] = await Promise.all([
                 metricAll ? Promise.resolve(metricAll[t.ticker]?.[seriesMetric] ?? []) : fetchMetricSeries(t.ticker, SIGMA_SERIES_METRIC),
-                fetchEarningsDates(t.ticker),
+                // The checked print list the Charts markers draw (never the raw workbook list).
+                companyEventDates(t.ticker, "earnings"),
               ]);
-              const filteredDates = ((earningsDates as any).earnings || [])
+              const filteredDates = earningsDates
                 .filter((d: any) => typeof d === "string" && d.length === 10)
                 .filter((d: string) => earningsYears >= 999 || d >= cutoffDate)
                 .sort() as string[];
@@ -2162,8 +2162,8 @@ export default function SigmaFamily({ onOpenStudy }: {
           if (t.query.excludeEarnings !== "none" && !t.ticker.includes("/")) {
             let e = analogEarningsRef.current.get(t.ticker);
             if (!e) {
-              try { const ev: any = await getTickerEvents(t.ticker); e = Array.isArray(ev?.earnings) ? ev.earnings.map((d: any) => String(d).slice(0, 10)) : []; }
-              catch { e = []; }
+              // The checked print list (lib/companyEvents), never the raw workbook list.
+              e = await companyEventDates(t.ticker, "earnings");
               analogEarningsRef.current.set(t.ticker, e!);
             }
             earnings = e;
