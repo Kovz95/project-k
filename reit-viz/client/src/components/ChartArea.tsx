@@ -36,7 +36,6 @@ import type { IChartApi } from "lightweight-charts";
 import ChartPane, { gridColorFor, withSubTransform, type SubTransformSetting } from "./ChartPane";
 import { useResolvedTheme } from "@/lib/theme";
 import IndicatorsPanel, { cloneIndicators } from "./IndicatorsPanel";
-import CorrelationPickerPanel from "./CorrelationPickerPanel";
 import AttributionPickerPanel from "./AttributionPickerPanel";
 import QuickAnalyzePanel from "./QuickAnalyzePanel";
 import { ResizableSidebar } from "@/components/ResizableSidebar";
@@ -554,7 +553,6 @@ export default function ChartArea({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [researchView?.activatedAt]);
   const [showIndicators, setShowIndicators] = useState(false);
-  const [showCorrelation, setShowCorrelation] = useState(false);
   const [showAttribution, setShowAttribution] = useState(false);
   // Per-pane indicator state: paneId → ActiveIndicators
   // Prefer prop from parent (persisted in workspace state), fall back to local.
@@ -2911,7 +2909,7 @@ export default function ChartArea({
           variant={showIndicators ? "default" : "ghost"}
           size="sm"
           className="h-6 px-2 text-[11px]"
-          onClick={() => { setShowIndicators(!showIndicators); setShowCorrelation(false); }}
+          onClick={() => setShowIndicators(!showIndicators)}
           data-testid="toggle-indicators"
         >
           Indicators
@@ -2922,7 +2920,7 @@ export default function ChartArea({
           variant={showQuickAnalyze ? "default" : "ghost"}
           size="sm"
           className="h-6 px-2 text-[11px]"
-          onClick={() => { setShowQuickAnalyze(!showQuickAnalyze); setShowIndicators(false); setShowCorrelation(false); setShowAttribution(false); }}
+          onClick={() => { setShowQuickAnalyze(!showQuickAnalyze); setShowIndicators(false); setShowAttribution(false); }}
           data-testid="toggle-quick-analyze"
         >
           Quick Analyze
@@ -2933,24 +2931,14 @@ export default function ChartArea({
           variant={showAttribution ? "default" : "ghost"}
           size="sm"
           className="h-6 px-2 text-[11px]"
-          onClick={() => { setShowAttribution(!showAttribution); setShowIndicators(false); setShowQuickAnalyze(false); setShowCorrelation(false); }}
+          onClick={() => { setShowAttribution(!showAttribution); setShowIndicators(false); setShowQuickAnalyze(false); }}
           data-testid="toggle-attribution"
         >
           Attribution
         </Button>
-
-        {/* Correlation picker (rolling ρ of any two ticker+metric series).
-            The panel existed but its opener was lost in the reconstruction —
-            showCorrelation was only ever set false. */}
-        <Button
-          variant={showCorrelation ? "default" : "ghost"}
-          size="sm"
-          className="h-6 px-2 text-[11px]"
-          onClick={() => { setShowCorrelation(!showCorrelation); setShowIndicators(false); setShowQuickAnalyze(false); setShowAttribution(false); }}
-          data-testid="toggle-correlation-picker"
-        >
-          Correlation
-        </Button>
+        {/* Rolling correlation of any two series lives in the left Sidebar:
+            Pairs & Formula › Pair Math › Output = Correlation (incl. the
+            computed "Attr: …" legs). The old Correlation panel duplicated it. */}
 
         {/* Draw tools */}
         <Select
@@ -3510,7 +3498,7 @@ export default function ChartArea({
                     requestOverlaySource(source);
                     setIndicatorPaneId(pane.id);
                     setShowIndicators(true);
-                    setShowCorrelation(false); setShowQuickAnalyze(false); setShowAttribution(false);
+                    setShowQuickAnalyze(false); setShowAttribution(false);
                   }}
                   onSubTransformChange={(type, s) =>
                     setIndicatorsMap((prev) => ({
@@ -3665,15 +3653,6 @@ export default function ChartArea({
             }
             onClose={() => setShowIndicators(false)}
             frequency={frequency}
-          />
-        )}
-
-        {showCorrelation && onAddFormulaSeries && (
-          <CorrelationPickerPanel
-            tickerList={tickerList}
-            panes={panes}
-            onPlot={onAddFormulaSeries}
-            onClose={() => setShowCorrelation(false)}
           />
         )}
 

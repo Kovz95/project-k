@@ -1,6 +1,6 @@
 /**
  * Shared pair / derived-series computations.
- * Used by CorrelationPickerPanel, PairsPickerPanel, and the dedicated Pairs tab.
+ * Used by the Charts Sidebar (Pairs & Formula), PairsPickerPanel, and the dedicated Pairs tab.
  */
 
 export type TV = { time: string; value: number };

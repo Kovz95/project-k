@@ -48,14 +48,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ── Charts states: right-side panels + width extremes ──
 const PANEL_KEYS = [
-  "charts-indicators-width", "charts-attribution-picker-width", "charts-correlation-picker-width",
+  "charts-indicators-width", "charts-attribution-picker-width",
   "charts-quick-analyze-width", "charts-signal-analyzer-width",
 ];
 const CHARTS_PANELS = [
   { name: "indicators", toggle: "toggle-indicators" },
   { name: "quick", toggle: "toggle-quick-analyze" },
   { name: "attribution", toggle: "toggle-attribution" },
-  { name: "corr", toggle: "toggle-correlation-picker" },
   { name: "signal", toggle: "toggle-signal-analyzer" },
 ];
 

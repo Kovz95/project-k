@@ -8,6 +8,7 @@
  */
 import type { TV, Aligned } from "./pairMath";
 import type { DataTransform } from "./transforms";
+import type { BasisMode, BasisPeriod } from "./attribution";
 
 export interface LagRow {
   k: number;
@@ -138,6 +139,10 @@ export interface PairsCorrPreset {
   lagBars: number;
   lagMax: number;
   corrWindow: number;
+  /** Computed "Attr: …" leg settings — saved only when a leg is an Attr metric. */
+  attrWin?: number;
+  attrBasis?: BasisMode;
+  attrPeriod?: BasisPeriod;
 }
 
 const PRESETS_KEY = "reit-viz:pairs-corr-presets:v1";

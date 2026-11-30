@@ -40,6 +40,9 @@ import {
   type PairsCorrPreset,
 } from "@/lib/leadLag";
 import LeadLagChart from "./LeadLagChart";
+import { ATTR_GROUPS, DEFAULT_ATTR_OPTS, isAttrMetric, loadAttrLeg } from "@/lib/attrLegs";
+import { BASIS_PERIODS, type BasisMode, type BasisPeriod } from "@/lib/attribution";
+import { useBasisFamilies } from "@/lib/useBasisFamilies";
 import { groupMetricsRecord } from "@/lib/metricCategories";
 import { metricUniverseFrom } from "@/lib/metricUniverse";
 import { useMetricFamilyScope, countFamilies, scopeGroups, visibleFamilyTabs, familyLabel } from "@/lib/useMetricFamilyScope";
@@ -2013,8 +2016,16 @@ function PairsFormulaSection({
   const [presetsTick, setPresetsTick] = useState(0);
   const [showSaveForm, setShowSaveForm] = useState(false);
   const [presetName, setPresetName] = useState("");
+  // Computed "Attr: …" legs (correlation only) — settings shared by both legs.
+  const basisFamilies = useBasisFamilies();
+  const [attrWin, setAttrWin] = useState(DEFAULT_ATTR_OPTS.win);
+  const [attrBasis, setAttrBasis] = useState<BasisMode>(DEFAULT_ATTR_OPTS.basis);
+  const [attrPeriod, setAttrPeriod] = useState<BasisPeriod>(DEFAULT_ATTR_OPTS.period);
+  const anyAttr = isAttrMetric(metricA) || isAttrMetric(metricB);
 
-  const corrKey = `${legA}|${metricA}|${legB}|${metricB}`;
+  // Attr settings join the key only when a leg uses them, so the cached legs
+  // reload after a window/basis/period change.
+  const corrKey = `${legA}|${metricA}|${legB}|${metricB}${anyAttr ? `|${attrWin}|${attrBasis}|${attrPeriod}` : ""}`;
   const corrLoaded = !!rawA && !!rawB && loadedKey === corrKey;
 
   const transformedA = useMemo(
@@ -2066,28 +2077,40 @@ function PairsFormulaSection({
     if (output === "correlation") {
       const tfMark = (tf: DataTransform, w: number) =>
         tf === "raw" ? "" : `[${tf === "zscore" ? "Z" : "%"}${w === 0 ? "exp" : w}]`;
-      const aL = `${a}${tfMark(tfA, tfWinA)}`;
-      const bL = `${b}${tfMark(tfB, tfWinB)}`;
+      // An Attr leg's own decomposition window is part of what it measures.
+      const attrMark = (m: string) => (isAttrMetric(m) ? ` ${attrWin}d` : "");
+      const aL = `${a}${attrMark(metricA)}${tfMark(tfA, tfWinA)}`;
+      const bL = `${b}${attrMark(metricB)}${tfMark(tfB, tfWinB)}`;
       const lagS = lagBars !== 0 ? ` lag${lagBars > 0 ? "+" : ""}${lagBars}` : "";
       return `Corr(${aL}, ${bL}) ${zwin}d${lagS}`;
     }
     const suffix = needsZWin ? ` — ${outputDef?.label} (${zwin}d)` : ` — ${outputDef?.label}`;
     return `${a} / ${b}${suffix}`;
-  }, [mode, operator, legA, legB, metricA, metricB, rightSide, constant, needsZWin, outputDef, zwin, output, tfA, tfB, tfWinA, tfWinB, lagBars]);
+  }, [mode, operator, legA, legB, metricA, metricB, rightSide, constant, needsZWin, outputDef, zwin, output, tfA, tfB, tfWinA, tfWinB, lagBars, attrWin]);
 
-  // Fetch a {time,value} series for a leg (close → fetchCloseSeries, else getMetricSeries)
+  // Fetch a {time,value} series for a leg (close → fetchCloseSeries, Attr →
+  // computed attribution path, else getMetricSeries)
   const fetchLeg = useCallback(async (ticker: string, metric: string): Promise<TV[]> => {
     if (metric === "close") {
       const cs = await fetchCloseSeries(ticker);
       return cs.map((p) => ({ time: p.time, value: p.close }));
     }
+    if (isAttrMetric(metric)) {
+      return loadAttrLeg(ticker, metric, { win: attrWin, basis: attrBasis, period: attrPeriod });
+    }
     const ms = await getMetricSeries(ticker, metric);
     return ms.map((p: any) => ({ time: p.time, value: p.value }));
-  }, []);
+  }, [attrWin, attrBasis, attrPeriod]);
 
   const handleAdd = useCallback(async () => {
     setError("");
     if (!legA) { setError("Pick Leg A"); return; }
+    // Attr legs are signed log-% deltas / shares — only correlation reads them
+    // meaningfully (ratios, logs and spreads of them are noise).
+    if (anyAttr && !(mode === "pair" && output === "correlation")) {
+      setError("Attr legs work only with Pair Math › Correlation");
+      return;
+    }
     if (mode === "arithmetic") {
       if (rightSide === "series" && !legB) { setError("Pick Leg B"); return; }
       if (rightSide === "number" && constant === "") { setError("Enter a number"); return; }
@@ -2209,7 +2232,7 @@ function PairsFormulaSection({
       setError(e?.message || "Failed to compute series");
     }
     setLoading(false);
-  }, [mode, legA, legB, metricA, metricB, operator, rightSide, constant, label, autoLabel, output, zwin, betaLookback, olsResidWin, spreadZwin, bandMode, paneTarget, plottedSeries.length, onAddFormulaSeries, fetchLeg, tfA, tfB, tfWinA, tfWinB, lagBars]);
+  }, [mode, legA, legB, metricA, metricB, operator, rightSide, constant, label, autoLabel, output, zwin, betaLookback, olsResidWin, spreadZwin, bandMode, paneTarget, plottedSeries.length, onAddFormulaSeries, fetchLeg, tfA, tfB, tfWinA, tfWinB, lagBars, anyAttr]);
 
   // Fetch both legs (cache by key), apply transforms, sweep lags, pin best |r|.
   const handleScan = useCallback(async () => {
@@ -2254,6 +2277,10 @@ function PairsFormulaSection({
     setLagBars(p.lagBars);
     setLagMax(p.lagMax);
     setZwin(p.corrWindow);
+    // Attr settings exist only on presets saved with an Attr leg.
+    if (p.attrWin !== undefined) setAttrWin(p.attrWin);
+    if (p.attrBasis !== undefined) setAttrBasis(p.attrBasis);
+    if (p.attrPeriod !== undefined) setAttrPeriod(p.attrPeriod);
     // Legs may have changed — force a reload before the next scan.
     setRawA(null);
     setRawB(null);
@@ -2276,11 +2303,12 @@ function PairsFormulaSection({
       lagBars,
       lagMax,
       corrWindow: zwin,
+      ...(anyAttr ? { attrWin, attrBasis, attrPeriod } : {}),
     });
     setShowSaveForm(false);
     setPresetName("");
     setPresetsTick((t) => t + 1);
-  }, [presetName, legA, legB, metricA, metricB, tfA, tfB, tfWinA, tfWinB, lagBars, lagMax, zwin]);
+  }, [presetName, legA, legB, metricA, metricB, tfA, tfB, tfWinA, tfWinB, lagBars, lagMax, zwin, anyAttr, attrWin, attrBasis, attrPeriod]);
 
   const handleDeletePreset = useCallback((id: string) => {
     deletePairsCorrPreset(id);
@@ -2333,7 +2361,8 @@ function PairsFormulaSection({
         <div className="flex items-stretch gap-1">
           <LegPicker value={legA} onChange={setLegA} testId="pf-leg-a" open={legAOpen} setOpen={setLegAOpen} tickers={tickers} />
         </div>
-        <MetricPicker value={metricA} onChange={setMetricA} testId="pf-metric-a" metrics={metricOptions} triggerClassName="h-6 text-[11px] w-full" />
+        {/* Correlation output pins the computed "Attr: …" legs on top. */}
+        <MetricPicker value={metricA} onChange={setMetricA} testId="pf-metric-a" metrics={metricOptions} frontGroups={isCorr ? ATTR_GROUPS : undefined} triggerClassName="h-6 text-[11px] w-full" />
       </div>
 
       {/* Arithmetic operator + right side */}
@@ -2381,7 +2410,7 @@ function PairsFormulaSection({
           <div className="flex items-stretch gap-1">
             <LegPicker value={legB} onChange={setLegB} testId="pf-leg-b" open={legBOpen} setOpen={setLegBOpen} tickers={tickers} />
           </div>
-          <MetricPicker value={metricB} onChange={setMetricB} testId="pf-metric-b" metrics={metricOptions} triggerClassName="h-6 text-[11px] w-full" />
+          <MetricPicker value={metricB} onChange={setMetricB} testId="pf-metric-b" metrics={metricOptions} frontGroups={isCorr ? ATTR_GROUPS : undefined} triggerClassName="h-6 text-[11px] w-full" />
         </div>
       )}
 
@@ -2451,6 +2480,54 @@ function PairsFormulaSection({
                 data-testid="pf-zwin"
               />
               <span className="text-[9px] text-muted-foreground">days</span>
+            </div>
+          )}
+
+          {/* Computed attribution-leg settings (shared by both legs) */}
+          {isCorr && anyAttr && (
+            <div className="space-y-1 rounded border border-border/60 bg-background/40 p-1.5" data-testid="pf-attr-settings">
+              <div className="text-[10px] uppercase font-semibold text-muted-foreground tracking-wider">
+                Attribution legs
+              </div>
+              <div className="flex gap-1 items-center flex-wrap">
+                <span className="text-[10px] text-muted-foreground">Window</span>
+                <Input
+                  type="number"
+                  min={5}
+                  max={756}
+                  step={1}
+                  value={attrWin}
+                  onChange={(e) => setAttrWin(Math.max(5, parseInt(e.target.value) || DEFAULT_ATTR_OPTS.win))}
+                  className="h-6 text-[10px] w-[60px] px-1.5 font-mono bg-background"
+                  data-testid="pf-attr-win"
+                />
+                <Select value={attrBasis} onValueChange={(v) => setAttrBasis(v as BasisMode)}>
+                  <SelectTrigger className="h-6 text-[10px] flex-1 min-w-[64px] px-2" data-testid="pf-attr-basis">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto" className="text-[10px]">Auto</SelectItem>
+                    {basisFamilies.map((f) => (
+                      <SelectItem key={f} value={f} className="text-[10px]">{f}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Select value={attrPeriod} onValueChange={(v) => setAttrPeriod(v as BasisPeriod)}>
+                  <SelectTrigger className="h-6 text-[10px] w-[68px] px-2" data-testid="pf-attr-period">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {BASIS_PERIODS.map((p) => (
+                      <SelectItem key={p} value={p} className="text-[10px]">{p}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="text-[9px] text-muted-foreground leading-tight">
+                "Attr" legs are computed: the trailing-window split of the price move into multiple Δ and
+                estimate Δ (signed log-%), or each one's share of the move. "Total Δ" is the price rate over
+                the same window.
+              </div>
             </div>
           )}
 
