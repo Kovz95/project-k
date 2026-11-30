@@ -3452,17 +3452,28 @@ export async function registerRoutes(server: Server, app: Express) {
         const evAoa: unknown[][] = XLSX.utils.sheet_to_json(
           wb.Sheets[foundName], { header: 1, raw: true, defval: null }
         );
+        // A ticker's list is the LEADING block of date cells (same rule as
+        // scripts/parse-workbook.py event_dates_from_cells): it ends after 10
+        // non-date cells in a row, and only whole serials / date strings in
+        // 1990..today+3y count. The 2026-11 FactSet workbook had spilled market
+        // data ~4,000 columns right of every list — prices, period ends, a
+        // daily date row — and reading the whole row made them "events".
+        const now = new Date();
+        const maxEvent = `${now.getFullYear() + 3}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
         for (let r = 1; r < evAoa.length; r++) {
           const row = evAoa[r] as unknown[];
           if (!row || !row[0]) continue;
           const ticker = String(row[0]).replace("-US^", "").replace("-US", "").trim();
-          const datesList: string[] = [];
+          const datesList = new Set<string>();
+          let miss = 0;
           for (let c = 1; c < row.length; c++) {
-            const d = serverParseDate(row[c]);
-            if (d) datesList.push(d);
+            const v = row[c];
+            const d = typeof v === "number" && !Number.isInteger(v) ? null : serverParseDate(v);
+            if (d && d >= "1990-01-01" && d <= maxEvent) { datesList.add(d); miss = 0; }
+            else if (++miss >= 10) break;
           }
           if (!events[ticker]) events[ticker] = {};
-          events[ticker][key] = datesList;
+          events[ticker][key] = [...datesList].sort();
         }
       }
     }

@@ -7,6 +7,7 @@ import { isComparedTicker } from "@/lib/comparedStocks";
 import { useRef, useEffect, useState, useMemo, useCallback } from "react";
 import { pairAnchor } from "@/lib/pairSymbol";
 import { getTickerEvents, getMacroEventDates, MACRO_EVENT_TYPES } from "@/lib/dataService";
+import { reportedEarningsDates } from "@/lib/reportedEarnings";
 import { getChartSignals, onChartSignals, clearChartSignals } from "@/lib/chartBridge";
 import { fetchIntradayBars, type IntradayBar } from "@/lib/fetchIntradayBars";
 import {
@@ -1020,13 +1021,16 @@ export default function ChartArea({
           const [m, day, y] = d.split("/");
           return `${y}-${m.padStart(2, "0")}-${day.padStart(2, "0")}`;
         }).filter(d => d && d.length === 10).sort();
-      setEarningsDates(normalize(events.earnings));
       setExDivDates(normalize(events.ex_dividend));
     }).catch(() => {
-      if (!cancelled) {
-        setEarningsDates([]);
-        setExDivDates([]);
-      }
+      if (!cancelled) setExDivDates([]);
+    });
+    // Earnings markers (+ FY boundary lines): only days the company reported —
+    // workbook dates checked against FMP (lib/reportedEarnings), never the raw list.
+    reportedEarningsDates(activeTicker).then(dates => {
+      if (!cancelled) setEarningsDates(dates);
+    }).catch(() => {
+      if (!cancelled) setEarningsDates([]);
     });
     return () => { cancelled = true; };
   }, [activeTicker]);

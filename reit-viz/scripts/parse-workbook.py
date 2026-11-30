@@ -269,6 +269,62 @@ def parse_date(val):
         return s
     return None
 
+# Event sheets ("Earnings report dates", "Ex dividend dates"): one row per
+# ticker, its dates going right from column B. A ticker's list is the LEADING
+# block of date cells; it ends once this many cells in a row aren't dates. The
+# 2026-11 FactSet workbook carried a block of spilled market data (prices,
+# share counts, fiscal period ends, a daily date row) ~4,000 columns to the
+# right of every list, and reading the whole row turned it into "events":
+# DLR got every trading day Jun–Nov 2026, prices became 1900-dated events.
+EVENT_LIST_END_GAP = 10
+EVENT_MIN_DATE = "1990-01-01"
+
+
+def _event_max_date():
+    """Latest believable event date: three years out (scheduled prints)."""
+    now = datetime.now()
+    return f"{now.year + 3}-{now.month:02d}-{now.day:02d}"
+
+
+def parse_event_date(val, max_date=None):
+    """A cell that is genuinely an event date → YYYY-MM-DD, else None. Stricter
+    than parse_date: a number counts only as a whole Excel serial (a price like
+    226.97 is not a date), and the result must fall in 1990..today+3y."""
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        if val != val or float(val) != int(val):
+            return None
+        d = serial_to_date(val)
+    else:
+        d = parse_date(val)
+    if not d or not re.match(r'^\d{4}-\d{2}-\d{2}$', d):
+        return None
+    if d < EVENT_MIN_DATE or d > (max_date or _event_max_date()):
+        return None
+    return d
+
+
+def event_dates_from_cells(values):
+    """One event-sheet row (the cells right of the ticker) → its sorted unique
+    dates: the leading block of date cells, ended by EVENT_LIST_END_GAP cells
+    in a row that aren't dates (blank or not) — counted from column B, so a
+    ticker with no list never reaches whatever sits far to the right."""
+    max_date = _event_max_date()
+    out = []
+    miss = 0
+    for v in values:
+        d = parse_event_date(v, max_date)
+        if d:
+            out.append(d)
+            miss = 0
+        else:
+            miss += 1
+            if miss >= EVENT_LIST_END_GAP:
+                break
+    return sorted(set(out))
+
+
 def clean_numeric(v):
     """Convert cell value to float or None."""
     if v is None or v == "" or v == " " or v is False:
@@ -469,12 +525,7 @@ def parse_events_calamine(rows):
         if not row or not row[0]:
             continue
         ticker = str(row[0]).replace("-US^", "").replace("-US", "").strip()
-        dates_list = []
-        for c in range(1, len(row)):
-            d = parse_date(row[c])
-            if d:
-                dates_list.append(d)
-        events[ticker] = dates_list
+        events[ticker] = event_dates_from_cells(row[1:])
     return events
 
 
@@ -672,7 +723,7 @@ def parse_bbg_sheet_calamine(rows, ticker, scales=None):
                 if keyword in t and "date" in t:
                     col, first = cc, dr + 1
                     break
-            ds = sorted({d for r in range(first, len(rows)) if (d := parse_date(_cell(rows, r, col)))})
+            ds = sorted({d for r in range(first, len(rows)) if (d := parse_event_date(_cell(rows, r, col)))})
             if ds:
                 events[key] = ds
             continue
@@ -806,13 +857,7 @@ def parse_events_xlsb(ws):
         if not row or not row[0] or not row[0].v:
             continue
         ticker = str(row[0].v).replace("-US^", "").replace("-US", "").strip()
-        dates_list = []
-        for c in range(1, len(row)):
-            v = row[c].v if row[c] else None
-            d = parse_date(v)
-            if d:
-                dates_list.append(d)
-        events[ticker] = dates_list
+        events[ticker] = event_dates_from_cells([(row[c].v if row[c] else None) for c in range(1, len(row))])
     return events
 
 

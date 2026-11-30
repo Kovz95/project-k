@@ -648,7 +648,7 @@ def parse_bql_event_sheet(rows, core):
     out = {}
     for c in cols:
         t = bql_ticker(rows[r0][c])
-        ds = sorted({d for r in range(r0 + 1, len(rows)) if c < len(rows[r]) and (d := core.parse_date(rows[r][c]))})
+        ds = sorted({d for r in range(r0 + 1, len(rows)) if c < len(rows[r]) and (d := core.parse_event_date(rows[r][c]))})
         if t and ds:
             out[t] = ds
     return out

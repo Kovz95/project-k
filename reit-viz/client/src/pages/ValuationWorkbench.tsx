@@ -16,7 +16,7 @@ import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
 import { getInstances, setInstances } from "@/lib/indicatorInstances";
 import { TrendingUp } from "lucide-react";
 import AttributionBacktestModal from "@/components/AttributionBacktestModal";
-import { getTickerEvents } from "@/lib/dataService";
+import { reportedEarningsDates } from "@/lib/reportedEarnings";
 import GridProminenceToggle from "@/components/GridProminenceToggle";
 import { cycleLabelsMode, labelsModeLabel, labelsModeTitle, normalizeLabelsMode, type LabelsMode } from "@/lib/gridPref";
 import ClassificationFilters, { emptyClassFilters, applyClassFilters, serializeClassFilters, deserializeClassFilters } from "@/components/ClassificationFilters";
@@ -306,20 +306,14 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
       return;
     }
     let cancelled = false;
-    // Dates may be YYYY-MM-DD or MM/DD/YYYY — normalize to YYYY-MM-DD
-    const normalize = (arr: string[] | undefined) =>
-      (arr || []).map(d => {
-        if (d.includes("-")) return d;
-        const [m, day, y] = d.split("/");
-        return `${y}-${m.padStart(2, "0")}-${day.padStart(2, "0")}`;
-      }).filter(d => d && d.length === 10).sort();
     const pair = parseAttributionPair(activeTicker);
     // Basket legs have no single earnings series — only plain-ticker legs mark.
+    // Only days the company reported (lib/reportedEarnings), never the raw list.
     const legs = (pair ? [pair.a, pair.b] : [activeTicker]).filter(l => !l.startsWith("BASKET:"));
-    Promise.all(legs.map(t => getTickerEvents(t).catch(() => null))).then(results => {
+    Promise.all(legs.map(t => reportedEarningsDates(t).catch(() => [] as string[]))).then(results => {
       if (cancelled) return;
       const merged = new Set<string>();
-      for (const events of results) for (const d of normalize((events as any)?.earnings)) merged.add(d);
+      for (const dates of results) for (const d of dates) merged.add(d);
       setEarningsDates(Array.from(merged).sort());
     });
     return () => { cancelled = true; };

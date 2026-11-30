@@ -27,7 +27,7 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useBaskets } from "@/lib/useBaskets";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { getTickers, fixedNoNegZero, metricDecimals } from "@/lib/dataService";
-import { getEarningsDates } from "@/lib/dataService";
+import { reportedEarningsDates } from "@/lib/reportedEarnings";
 import { filterTickersByDimension } from "@/lib/dataService";
 import { getCapWeightedBasketSeries } from "@/lib/basketAggregation";
 import { getGroupMedianSeries } from "@/lib/dataService";
@@ -580,19 +580,9 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
       return;
     }
     let alive = true;
-    getEarningsDates(target).then((res: any) => {
-      if (alive) {
-        setEarningsDates(
-          ((res?.earnings || []) as string[])
-            .map((r) => {
-              if (r.includes("-")) return r;
-              const [m, d, y] = r.split("/");
-              return `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
-            })
-            .filter((r) => r && r.length === 10)
-            .sort()
-        );
-      }
+    // Only days the company reported (lib/reportedEarnings), never the raw list.
+    reportedEarningsDates(target).then((dates) => {
+      if (alive) setEarningsDates(dates);
     }).catch(() => {
       if (alive) setEarningsDates([]);
     });

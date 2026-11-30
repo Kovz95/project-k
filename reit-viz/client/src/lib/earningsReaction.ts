@@ -24,6 +24,7 @@ import { fetchMetricSeries, type MetricSeriesPoint } from "@/lib/fetchMetricSeri
 import { detectFyRolls, fyRollsFromDates, type RollInfo } from "@/lib/attribution";
 import { changeBy, carryForwardOntoDates, isPriceMetric, type ChangeMode, type ChangeSpec, type ChangeUnitLabel } from "@shared/metricChange";
 import { clientSeriesChangeSpec } from "@/lib/metricChangeClient";
+import { fetchEarningsHistory, type EarningsHistoryRow } from "@/lib/reportedEarnings";
 
 // ── Measure (docs/metric-expansion-partial-plan.md P1) ───────────────────────
 // What the forward stats and the post-print path measure: price (default, every
@@ -112,14 +113,10 @@ export const RUNUP_WINDOWS = [5, 10, 20] as const;
 export type RunUpBars = (typeof RUNUP_WINDOWS)[number];
 export type ReportTiming = "bmo" | "amc" | "unknown";
 
-export interface EarningsHistoryRow {
-  date: string;
-  time: "bmo" | "amc" | "" | null;
-  epsActual: number | null;
-  epsEstimated: number | null;
-  revenueActual: number | null;
-  revenueEstimated: number | null;
-}
+// The FMP history row + its fetcher live in the light reportedEarnings module
+// (the Charts marker toggle uses them without pulling in this engine).
+export type { EarningsHistoryRow };
+export { fetchEarningsHistory };
 
 export interface PrintEvent {
   ticker: string;
@@ -508,26 +505,6 @@ export function reactionBand(reactionRet: number, band = 2): { lo: number; hi: n
 }
 
 // ── Loading ──────────────────────────────────────────────────────────────────
-
-const histCache = new Map<string, Promise<EarningsHistoryRow[]>>();
-
-/** FMP-backed history (dates + timing + surprise); [] without the key. */
-export function fetchEarningsHistory(ticker: string): Promise<EarningsHistoryRow[]> {
-  const key = ticker.toUpperCase();
-  let p = histCache.get(key);
-  if (!p) {
-    p = (async () => {
-      try {
-        const res = await fetch(`${API_BASE}/api/earnings-history/${encodeURIComponent(key)}`);
-        if (!res.ok || !(res.headers.get("content-type") || "").includes("application/json")) return [];
-        const j = await res.json();
-        return Array.isArray(j?.rows) ? (j.rows as EarningsHistoryRow[]) : [];
-      } catch { return []; }
-    })();
-    histCache.set(key, p);
-  }
-  return p;
-}
 
 /** Roll-adjusted FY1 consensus for a metric (chain-linked across the
  *  fiscal-year roll so the same fiscal year is compared on both sides of a
