@@ -13,7 +13,7 @@ import PeriodChip from "@/components/PeriodChip";
 
 // Pseudo-tickers whose series are derived (correlations, ratios, spreads,
 // attribution, macro…) — never in a workbook metric's own units.
-const SYNTHETIC_TICKERS = new Set(["CORR", "RATIO", "ZSCORE", "SPREAD", "PAIRS", "ATTR", "RELVAL", "MACRO", "ALL"]);
+const SYNTHETIC_TICKERS = new Set(["CORR", "RATIO", "ZSCORE", "SPREAD", "PAIRS", "FORMULA", "ATTR", "RELVAL", "MACRO", "ALL"]);
 
 /** The workbook metric a plotted series' values are expressed in (display
  *  units — getMetricSeries already applied the ×100 multiplier), or null for

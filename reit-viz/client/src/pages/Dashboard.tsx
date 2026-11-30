@@ -169,7 +169,7 @@ import type { ActiveIndicators } from "@/components/ChartPane";
 import { deleteIndicatorBadge, setBadgeChrome } from "@/lib/indicatorInstances";
 import { useToast } from "@/hooks/use-toast";
 import { rememberedSymbolName } from "@/lib/symbolNames";
-import { SYNTHETIC_TICKERS, isComparedTicker } from "@/lib/comparedStocks";
+import { SYNTHETIC_TICKERS, isComparedTicker, isClientDerivedSeries } from "@/lib/comparedStocks";
 
 const PAIRS_PRESETS: PairsPresetDef[] = [
   {
@@ -481,7 +481,7 @@ export async function getMetricSeriesResolved(
 // neither serialises ~6.5k-bar arrays per series.
 function stripRefetchableData(series: PlottedSeries[]): PlottedSeries[] {
   return series.map((s) => {
-    const isDerived = SYNTHETIC_TICKERS.has(s.ticker) || isBasketTicker(s.ticker);
+    const isDerived = isClientDerivedSeries(s) || isBasketTicker(s.ticker);
     return isDerived ? s : { ...s, data: [] };
   });
 }
@@ -690,6 +690,11 @@ export default function Dashboard() {
         }).catch(() => {});
         continue;
       }
+      // "A/B" pair targets: ratio candles are built from the two legs by the
+      // uniquePaneTickers effect. getOhlcData has no pair route — it returned []
+      // here, and that cached [] stopped the effect from ever building them
+      // (blank pair price pane after a restore / Ctrl+Z).
+      if (parsePairTicker(tk)) continue;
       getOhlcData(tk).then(data => {
         setOhlcCache(prev => ({ ...prev, [tk]: data }));
       }).catch(() => {});
@@ -700,8 +705,10 @@ export default function Dashboard() {
     // close/open/high/low are included: candlestick panes render from ohlcCache,
     // but line/L+Dot panes and the Data Table read the series' own data, so a
     // restored workspace in line mode stays blank until these are refilled.
+    // Client-derived series (Pairs & Formula, CORR, …) have no server source:
+    // a (ticker, metric) fetch for them only ever returns nothing.
     const seriesToFetch = stateSeries.filter(
-      (s: any) => !SYNTHETIC_TICKERS.has(s.ticker) && (!s.data || s.data.length === 0)
+      (s: any) => !isClientDerivedSeries(s) && (!s.data || s.data.length === 0)
     );
     for (const s of seriesToFetch) {
       if (s.id.startsWith("macro:")) {
@@ -1478,8 +1485,9 @@ export default function Dashboard() {
       setIsLoadingView(true);
       setActiveTicker(newTicker);
 
-      // Series that belong to the old company AND can be refetched by metric.
-      const belongsToOld = (s: PlottedSeries) => s.ticker === oldTicker;
+      // Series that belong to the old company AND can be refetched by metric
+      // (client-derived Pairs & Formula series can't — they stay as built).
+      const belongsToOld = (s: PlottedSeries) => s.ticker === oldTicker && !isClientDerivedSeries(s);
 
       const oldName = tickerDisplayName(oldTicker);
       const newName = tickerDisplayName(newTicker);

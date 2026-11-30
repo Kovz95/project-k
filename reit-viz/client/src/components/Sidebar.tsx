@@ -2160,7 +2160,9 @@ function PairsFormulaSection({
         const lbl = label || autoLabel;
         const series: PlottedSeries = {
           id: `formula:${lbl}:${Date.now()}`,
-          ticker: legA,
+          // Synthetic ticker: the data exists only here (no server source), so
+          // workspace restores / ticker switches must keep it, not refetch it.
+          ticker: "FORMULA",
           metric: `formula:${lbl}`,
           color: getSeriesColor(plottedSeries.length),
           paneIndex: 0,
@@ -2192,7 +2194,7 @@ function PairsFormulaSection({
           const lbl = label || autoLabel;
           const series: PlottedSeries = {
             id: `pairs:correlation:${legA}:${legB}:${Date.now()}`,
-            ticker: legA,
+            ticker: "PAIRS", // synthetic — see the arithmetic series above
             metric: `pairs:correlation`,
             color: getSeriesColor(plottedSeries.length),
             paneIndex: 0,
@@ -2216,7 +2218,7 @@ function PairsFormulaSection({
         const isZ = output === "zscore" || output === "spreadZ" || output === "olsResidZ";
         const series: PlottedSeries = {
           id: `pairs:${output}:${legA}:${legB}:${Date.now()}`,
-          ticker: legA,
+          ticker: "PAIRS", // synthetic — see the arithmetic series above
           metric: `pairs:${output}`,
           color: getSeriesColor(plottedSeries.length),
           paneIndex: 0,
