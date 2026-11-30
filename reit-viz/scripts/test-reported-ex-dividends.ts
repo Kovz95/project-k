@@ -51,6 +51,17 @@ console.log("4. special dividends");
   check(eq(alone, wb), "8 days apart is not a junk run (only < 7 days chained ×3)", alone);
 }
 
+console.log("4b. spin-offs and the stray tail date");
+{
+  const wb = ["2021-09-30", "2021-10-29", "2021-11-15", "2021-11-30", "2021-12-31"];
+  const spin = reportedExDates(wb, f("2021-09-30", "2021-10-29", "2021-11-30", "2021-12-31"), TODAY);
+  check(eq(spin, wb), "an unconfirmed date BETWEEN confirmed ones stays (O 2021-11-15 Orion spin-off; FMP lists no dividend)", spin);
+  const tail = reportedExDates(["2026-03-16", "2026-06-15", "2026-06-30"], f("2026-03-16", "2026-06-15", "2026-09-15"), TODAY);
+  check(eq(tail, ["2026-03-16", "2026-06-15", "2026-09-15"]), "an unconfirmed date AFTER the last confirmed one is the spill: dropped (FMP fills 09-15)", tail);
+  const irm = reportedExDates(["2014-06-23", "2014-09-23", "2014-09-26", "2014-11-25"], f("2014-06-23", "2014-09-26", "2014-11-25"), TODAY);
+  check(eq(irm, ["2014-06-23", "2014-09-23", "2014-09-26", "2014-11-25"]), "same-day pairs first: 09-26 keeps its exact match, 09-23 stays as an interior date", irm);
+}
+
 console.log("5. FMP can't vouch / workbook empty");
 {
   const gap = reportedExDates(["2008-03-14", "2008-06-13"], f("2010-03-23", "2010-06-23"), TODAY);
