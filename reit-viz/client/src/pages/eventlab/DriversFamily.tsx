@@ -6,6 +6,7 @@
 // headline surprise and what the latest print's reading alone implied. The
 // group view pools the covered names of a scope after a within-ticker z of the
 // KPI. Everything comes from lib/fundamentalDrivers (kernel + loader).
+import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { sendRerateToCharts } from "@/lib/chartIndicatorHandoff";
@@ -246,6 +247,7 @@ export default function DriversFamily({ initialTicker, onOpenEarnings }: { initi
               setYMetric(m); setYChange(v.changeMode);
               if (m !== "close" && horizon === "gap") setHorizon("react");
             }}
+            pickerProps={{ symbols: view === "ticker" ? metricCoverageSymbols(ticker) : undefined }}
             testIdPrefix="drivers-ymetric"
           />
         </span>

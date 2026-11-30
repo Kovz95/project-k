@@ -74,6 +74,7 @@ import { getMetricSeries } from "@/lib/dataService";
 import { FUND_MEASURES, FUND_MEASURE_LABELS, fundMeasureUnit, type FundMeasure } from "@/lib/fundamentalSignals";
 import MetricChangeControl from "@/components/MetricChangeControl";
 import MetricPicker from "@/components/MetricPicker";
+import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import { metricView, fmtChange, upVerb, PRICE_VIEW, type MetricView } from "@/lib/metricView";
 import { normalizeMetricParam, parseChangeParam, type ChangeMode } from "@shared/metricChange";
 import { FREQ_LABEL } from "@shared/metricDensity";
@@ -353,12 +354,14 @@ function MetricCondDensity({ cond, symbol }: { cond: StudyCondition; symbol?: st
   );
 }
 
-function ConditionEditor({ cond, onChange, onRemove, canRemove, outcomeIsMetric = false, sampleSymbol }: {
+function ConditionEditor({ cond, onChange, onRemove, canRemove, outcomeIsMetric = false, sampleSymbol, metricSymbols }: {
   cond: StudyCondition; onChange: (c: StudyCondition) => void; onRemove: () => void; canRemove: boolean;
   /** The outcome is a metric: the opening-gap trigger (price opens) is off. */
   outcomeIsMetric?: boolean;
   /** Name the metric-condition density chip samples. */
   sampleSymbol?: string;
+  /** Narrow the metric list to what these names have (single-ticker mode only). */
+  metricSymbols?: string[];
 }) {
   const set = (k: string, v: any) => onChange({ ...cond, [k]: v });
   return (
@@ -394,7 +397,7 @@ function ConditionEditor({ cond, onChange, onRemove, canRemove, outcomeIsMetric 
             <div className="flex flex-col gap-1">
               <Label className="text-xs text-muted-foreground">Metric</Label>
               <Hinted id="study-mc-metric" span>
-                <MetricPicker value={p.metric} onChange={(m) => m && set("mcMetric", m)} testId="study-mc-metric" triggerClassName="h-8 max-w-[220px]" />
+                <MetricPicker value={p.metric} onChange={(m) => m && set("mcMetric", m)} symbols={metricSymbols} testId="study-mc-metric" triggerClassName="h-8 max-w-[220px]" />
               </Hinted>
             </div>
             <div className="flex flex-col gap-1 w-[170px]">
@@ -1695,6 +1698,7 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
                 }}
                 testIdPrefix="study-outcome"
                 disabled={mode === "pairs"}
+                pickerProps={{ symbols: mode === "single" ? metricCoverageSymbols(ticker) : undefined }}
               />
             </div>
             {mode === "pairs" && outcomeMetric !== "close" && (
@@ -1807,7 +1811,8 @@ export default function StudyFamily({ preset }: { preset?: StudyPreset | null })
                       onRemove={() => setConditions(prev => prev.filter(x => x.id !== c.id))}
                       canRemove={conditions.length > 1}
                       outcomeIsMetric={!!builderOutcome}
-                      sampleSymbol={mode === "cross" ? crossTickers.find((t) => !t.priceOnly)?.ticker : ticker} />
+                      sampleSymbol={mode === "cross" ? crossTickers.find((t) => !t.priceOnly)?.ticker : ticker}
+                      metricSymbols={mode === "single" ? metricCoverageSymbols(ticker) : undefined} />
                   </div>
                 </div>
               ))}

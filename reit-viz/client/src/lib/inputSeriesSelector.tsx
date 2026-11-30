@@ -66,6 +66,9 @@ export interface InputSeriesSelectorProps {
    *  picked metric, outcomes stay on price. Only engines with the signal/outcome split
    *  (lib/signalSeries) pass it; everywhere else the picker is unchanged. */
   allowMetric?: boolean;
+  /** The ticker(s) the signal runs on: the metric list only offers what they have
+   *  (lib/useMetricCoverage → metricCoverageSymbols). Omit for universe runs. */
+  symbols?: string[];
 }
 
 /** Metric a fresh "Metric…" choice starts on (the picker beside it changes it). */
@@ -82,6 +85,7 @@ export function InputSeriesSelector({
   className,
   family,
   allowMetric = false,
+  symbols,
 }: InputSeriesSelectorProps): JSX.Element {
   const isMetric = allowMetric && value?.kind === "workbook" && typeof value.metric === "string" && !!value.metric && value.metric !== "close";
   const serialized = isMetric ? METRIC_SENTINEL : JSON.stringify(value);
@@ -139,6 +143,7 @@ export function InputSeriesSelector({
               onChange={(m) => onChange(!m || m === "close" ? { kind: "close", series: "close" } : { kind: "workbook", metric: m })}
               includePrice
               dense
+              symbols={symbols}
               testId={`shared-input-series-metric-${fam}`}
               triggerClassName="text-xs font-mono h-[26px] max-w-[220px]"
             />

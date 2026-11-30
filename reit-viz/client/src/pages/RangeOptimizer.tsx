@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/RangeOptimizer-zhHihrAX.js on 2026-06-12
+import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { G } from "@/lib/columns/glossary";
 import { optHeader, optFilterLabel } from "@/lib/optimizerColumns";
@@ -2321,7 +2322,7 @@ export default function RangeOptimizer() {
                 onChange={onInputSelection}
                 family="range"
                 label=""
-                allowMetric
+                symbols={metricCoverageSymbols(selectedTicker)} allowMetric
               />
             </div>
           </div>

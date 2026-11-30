@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/DualMAOptimizer-Cbga92QD.js on 2026-06-11
+import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
@@ -937,7 +938,7 @@ export default function DualMAOptimizer() {
                       onChange={onInputSelectionChange}
                       family="dual_ma"
                       label=""
-                      allowMetric
+                      symbols={metricCoverageSymbols(selectedTicker)} allowMetric
                     />
                   </div>
                 </div>
@@ -1243,16 +1244,18 @@ export default function DualMAOptimizer() {
               {/* Ticker */}
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Ticker</label>
-                <Hinted id="dualma-eval-ticker"><select data-testid="dualma-eval-ticker"
-                  className="text-xs font-mono bg-background border border-border rounded px-2 py-1 min-w-[80px]"
-                  value={evalTicker || selectedTicker}
-                  onChange={e => setEvalTicker(e.target.value)}
-                  disabled={evaluating}
-                >
-                  {filteredTickers.map(t => (
-                    <option key={t.ticker} value={t.ticker}>{t.ticker}</option>
-                  ))}
-                </select></Hinted>
+                {/* Shared picker (workbook list + Global switch + Yahoo symbols) in place
+                    of a workbook-only <select>: Evaluate loads prices via fetchTickerOHLCV. */}
+                <Hinted id="dualma-eval-ticker" span>
+                  <UnifiedTickerPicker
+                    tickers={filteredTickers}
+                    value={evalTicker || selectedTicker}
+                    onChange={setEvalTicker}
+                    disabled={evaluating}
+                    label=""
+                    testId="dualma-eval-ticker"
+                  />
+                </Hinted>
               </div>
 
               {/* Input Series */}
@@ -1264,7 +1267,7 @@ export default function DualMAOptimizer() {
                   family="dual_ma"
                   label=""
                   disabled={evaluating}
-                  allowMetric
+                  symbols={metricCoverageSymbols(evalTicker || selectedTicker)} allowMetric
                 />
               </div>
 

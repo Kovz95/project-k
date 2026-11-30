@@ -13,7 +13,7 @@ import { metricMultiplier, formatMetricValue } from "@/lib/dataService";
 import { categorizeMetric, groupMetricsByCategory, categoryFamily } from "@/lib/metricCategories";
 import { useMetricFamilyScope, countFamilies, visibleFamilyTabs, familyLabel } from "@/lib/useMetricFamilyScope";
 import MetricFamilyTabs from "@/components/MetricFamilyTabs";
-import MetricPicker from "@/components/MetricPicker";
+import MetricPicker, { METRIC_PANEL_WIDTH } from "@/components/MetricPicker";
 import { isFreshAt } from "@shared/derivedMetrics";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { GlobalPickerSwitch } from "@/components/GlobalTickerPicker";
@@ -1520,7 +1520,7 @@ export default function DataExplorer() {
               Columns ({visibleMetrics ? visibleMetrics.size : allMetrics.length}/{allMetrics.length})
             </Button>
           </PopoverTrigger>
-          <PopoverContent className="w-[400px] p-0" align="end">
+          <PopoverContent className={`${METRIC_PANEL_WIDTH} p-0`} align="end">
             {groupFilter && (
               <div className="px-2 py-1.5 border-b border-border/40 flex items-center gap-1.5 text-[10px]">
                 <LayersIcon className="w-3 h-3 text-primary flex-shrink-0" />
@@ -1566,6 +1566,7 @@ export default function DataExplorer() {
                   <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground bg-muted/30">
                     {group}
                   </div>
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))]">
                   {cols.map((m) => {
                     const isVisible = !visibleMetrics || visibleMetrics.has(m);
                     return (
@@ -1588,6 +1589,7 @@ export default function DataExplorer() {
                       </button>
                     );
                   })}
+                  </div>
                 </div>
               ))}
             </div>

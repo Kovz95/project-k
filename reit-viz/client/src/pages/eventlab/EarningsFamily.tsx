@@ -8,6 +8,7 @@
 //   Screen   — who reported in the last N trading days (or reports in the
 //              next N days), each with the conditional history at the primary
 //              horizon and a Follow / Fade / Noise verdict; nightly alert.
+import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import { EarningsMomentumPanel } from "@/components/EarningsMomentumPanel";
 import { PairEarningsPanel } from "@/components/PairEarningsPanel";
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
@@ -688,6 +689,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
               changeMeasure(m, v.changeMode);
             }}
             testIdPrefix="earnings-measure"
+            pickerProps={{ symbols: view === "playbook" ? metricCoverageSymbols(ticker) : undefined }}
           />
         </div>
         <div className="flex flex-col"><span className={lbl}>Years</span>

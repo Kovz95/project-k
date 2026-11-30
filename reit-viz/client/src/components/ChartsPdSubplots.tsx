@@ -37,6 +37,7 @@ import {
 } from "@/lib/premiumDiscount";
 import { getCapWeightedBasketSeries } from "@/lib/basketAggregation";
 import MetricPicker, { inCategories, VALUATION_CATEGORIES } from "@/components/MetricPicker";
+import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 
 // Peer / group fetcher: one series per name — slim, not the full record.
 const slimMetricSeries = (ticker: string, metric: string) => getMetricSeries(ticker, metric, { slim: true });
@@ -914,6 +915,7 @@ export default function ChartsPdSubplots({
             value={valMetric}
             onChange={(m) => patchState({ valMetric: m })}
             testId="pd-val-metric"
+            symbols={metricCoverageSymbols(symbol)}
             include={inCategories(...VALUATION_CATEGORIES)}
             frontGroups={PD_VAL_COMMON}
             labelOf={pdLabel}
@@ -926,6 +928,7 @@ export default function ChartsPdSubplots({
             value={growthMetric}
             onChange={(m) => patchState({ growthMetric: m })}
             testId="pd-growth-metric"
+            symbols={metricCoverageSymbols(symbol)}
             include={(m, c) => c === "Growth" || (c === "Default" && /growth/i.test(m))}
             frontGroups={PD_GROWTH_COMMON}
             labelOf={pdLabel}

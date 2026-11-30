@@ -1558,7 +1558,6 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
             metrics={revisionPickerMetrics}
             testId="rev-metric-select"
             triggerClassName="h-6 text-[11px] min-w-[110px]"
-            panelClassName="w-[320px]"
           />
         )}
 

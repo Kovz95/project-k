@@ -3142,7 +3142,6 @@ function SeriesPicker({
                 dense="transforms"
                 testId={`${testId}-metric`}
                 triggerClassName="w-full h-7 font-mono text-[11px]"
-                panelClassName="w-[440px]"
               />
             </>
           ) : sourceType === "basket" ? (
@@ -4680,7 +4679,6 @@ export default function Correlation() {
                 dense="transforms"
                 testId="uni-corr-metric"
                 triggerClassName="w-full h-6 font-mono text-[11px]"
-                panelClassName="w-[440px]"
               />
             </div>
             )}

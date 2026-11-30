@@ -23,7 +23,7 @@ import { getDates, getMetricSeries, formatMetricDisplay, type TimeValue } from "
 import { freshLast } from "@/lib/freshness";
 import { fundamentalInfo } from "@/lib/metricCatalog";
 import { loadFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
-import { MetricPickerPanel } from "@/components/MetricPicker";
+import { MetricPickerPanel, METRIC_PANEL_WIDTH } from "@/components/MetricPicker";
 import { useGridProminence, useChartChrome } from "@/lib/gridPref";
 import { useBaskets } from "@/lib/useBaskets";
 import { loadWallSeries, clearWallSeriesCache } from "@/lib/wallData";
@@ -1257,8 +1257,9 @@ export default function WallPage() {
         const eff = effectiveTileTemplate(wall, tk);
         return (
           <div
-            className="rounded border border-border bg-popover shadow-lg text-xs p-2 space-y-1.5 w-80"
-            style={{ position: "fixed", left: Math.min(metricPicker.x, window.innerWidth - 270), top: Math.min(metricPicker.y, window.innerHeight - 140), zIndex: 70 }}
+            className={`rounded border border-border bg-popover shadow-lg text-xs p-2 space-y-1.5 ${METRIC_PANEL_WIDTH}`}
+            // Same landscape width as every metric picker; keep the whole menu on screen.
+            style={{ position: "fixed", left: Math.max(8, Math.min(metricPicker.x, window.innerWidth - Math.min(780, window.innerWidth - 32) - 8)), top: Math.min(metricPicker.y, window.innerHeight - 140), zIndex: 70 }}
             onMouseDown={(e) => e.stopPropagation()}
             data-testid="wall-metric-picker"
           >
@@ -1272,6 +1273,7 @@ export default function WallPage() {
               <MetricPickerPanel
                 value={eff.metrics[0]}
                 onChange={(m) => setOverride(tk, { metrics: [m] })}
+                symbols={[tk]}
                 testId="wall-metric-picker-select"
                 autoFocus
               />

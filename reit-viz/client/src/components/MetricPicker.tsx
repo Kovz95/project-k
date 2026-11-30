@@ -207,6 +207,10 @@ function useMetricPickerModel(p: MetricPickerListProps & { keep?: string | null;
   return { scope: effectiveScope, setScope, tabs, counts, scoped, front, showTabs, empty, keepMissing, total: counts.all + front.reduce((n, g) => n + g.metrics.length, 0) };
 }
 
+/** Popover width for every metric picker: landscape (the list's height stays
+ *  ~380px), capped to the window. Inline hosts of MetricPickerPanel use it too. */
+export const METRIC_PANEL_WIDTH = "w-[min(780px,calc(100vw-2rem))]";
+
 /** The panel body (tabs + search + list) without a popover — for inline
  *  hosts (floating menus, side panels). */
 export function MetricPickerPanel(props0: MetricPickerProps & { onClose?: () => void; autoFocus?: boolean }) {
@@ -276,7 +280,13 @@ export function MetricPickerPanel(props0: MetricPickerProps & { onClose?: () => 
           <span className="ml-auto font-mono text-[9px] opacity-60">{g.metrics.length}</span>
         </button>
         </Hinted>
-        {!isCollapsed && g.metrics.map((m) => row(m))}
+        {/* Landscape layout: metrics flow into as many ~210px columns as the panel
+            fits (3 in the default popover, 1 in a narrow inline host). */}
+        {!isCollapsed && (
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-x-1">
+            {g.metrics.map((m) => row(m))}
+          </div>
+        )}
       </div>
     );
   };
@@ -311,7 +321,7 @@ export function MetricPickerPanel(props0: MetricPickerProps & { onClose?: () => 
         {model.keepMissing && keep && (
           <div data-testid={`${testId}-group`}>
             <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground px-2 py-1">Current</div>
-            {row(keep, "opacity-70")}
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-x-1">{row(keep, "opacity-70")}</div>
           </div>
         )}
         {model.front.map((g) => group(g, true))}
@@ -334,7 +344,7 @@ export default function MetricPicker(props0: MetricPickerProps) {
   const props = withPriceOption(props0);
   const {
     mode = "single", value, selected = [], labelOf, testId, placeholder = "Select metric…",
-    disabled, triggerClassName, triggerStyle, panelClassName = "w-[380px]", align = "start", side, triggerLabel, title, renderTrigger,
+    disabled, triggerClassName, triggerStyle, panelClassName = METRIC_PANEL_WIDTH, align = "start", side, triggerLabel, title, renderTrigger,
   } = props;
   const [open, setOpen] = useState(false);
   const label = (m: string) => (labelOf ? labelOf(m) : m);

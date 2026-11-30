@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/MomentumOptimizer-rZsUBkFq.js on 2026-06-11
+import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { RankMinSignals, useRankMinSignals, useRankWorkspace, rankPresetProps, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
@@ -1338,7 +1339,7 @@ export default function MomentumOptimizer() {
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Input Series</label>
-                    <InputSeriesPicker value={inputSelection} onChange={onInputSelectionChange} family="momentum" label="" allowMetric />
+                    <InputSeriesPicker value={inputSelection} onChange={onInputSelectionChange} family="momentum" label="" symbols={metricCoverageSymbols(selectedTicker)} allowMetric />
                   </div>
                 </div>
               )}
@@ -1400,7 +1401,6 @@ export default function MomentumOptimizer() {
                       metrics={availableRevMetrics}
                       testId="mom-eval-rev-metric"
                       triggerClassName="h-7 text-[11px] font-mono min-w-[100px]"
-                      panelClassName="w-[320px]"
                     />
                   </div>
                   <div className="flex flex-col gap-0.5">
@@ -1610,7 +1610,6 @@ export default function MomentumOptimizer() {
                   disabled={running}
                   testId="mom-rev-metric"
                   triggerClassName="h-7 text-xs font-mono min-w-[110px]"
-                  panelClassName="w-[320px]"
                 />
               </div>
               {frequencyUI}
@@ -1691,18 +1690,20 @@ export default function MomentumOptimizer() {
                 <div className="flex items-end gap-2">
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Ticker</label>
-                    <Hinted id="mom-ticker"><select data-testid="mom-ticker"
-                      className="text-xs font-mono bg-background border border-border rounded px-2 py-1 min-w-[80px]"
-                      value={selectedTicker}
-                      onChange={e => setSelectedTicker(e.target.value)}
-                      disabled={running}
-                    >
-                      {filteredByUniverse.map(t => <option key={t.ticker} value={t.ticker}>{t.ticker}</option>)}
-                    </select></Hinted>
+                    <Hinted id="mom-ticker" span>
+                      <UnifiedTickerPicker
+                        tickers={filteredByUniverse}
+                        value={selectedTicker}
+                        onChange={setSelectedTicker}
+                        disabled={running}
+                        label=""
+                        testId="mom-ticker"
+                      />
+                    </Hinted>
                   </div>
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Input Series</label>
-                    <InputSeriesPicker value={inputSelection} onChange={onInputSelectionChange} family="momentum" label="" allowMetric />
+                    <InputSeriesPicker value={inputSelection} onChange={onInputSelectionChange} family="momentum" label="" symbols={metricCoverageSymbols(selectedTicker)} allowMetric />
                   </div>
                 </div>
               )}

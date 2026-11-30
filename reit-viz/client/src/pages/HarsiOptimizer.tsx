@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/HarsiOptimizer-BXuhMFq0.js on 2026-06-11
+import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { RankMinSignals, useRankMinSignals, useRankWorkspace, rankPresetProps, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
@@ -1874,7 +1875,7 @@ export default function HarsiOptimizer() {
                       onChange={onInputSelection}
                       family="harsi"
                       label=""
-                      allowMetric
+                      symbols={metricCoverageSymbols(selectedTicker)} allowMetric
                     />
                   </div>
                 </div>
@@ -2372,7 +2373,7 @@ export default function HarsiOptimizer() {
                   onChange={onInputSelection}
                   family="harsi"
                   label=""
-                  allowMetric
+                  symbols={metricCoverageSymbols(selectedTicker)} allowMetric
                 />
               </div>
 

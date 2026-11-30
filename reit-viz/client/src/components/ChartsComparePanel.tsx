@@ -18,6 +18,7 @@ import {
   Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList,
 } from "@/components/ui/command";
 import { useTickerClassFilter, ClassFilterRow } from "@/components/ClassificationFilters";
+import { GlobalPickerSwitch } from "@/components/GlobalTickerPicker";
 import type { PlottedSeries } from "@/pages/Dashboard";
 import type { TickerMeta } from "@shared/schema";
 import { getMetricSeries } from "@/lib/dataService";
@@ -257,6 +258,8 @@ export default function ChartsComparePanel({
           </Button>
         </PopoverTrigger>
         <PopoverContent className="w-auto min-w-[440px] max-w-[560px] p-0" align="start">
+          {/* Global switch: any Global Universe name (prices via the Yahoo fallback). */}
+          <GlobalPickerSwitch workbook={tickers as any[]} onPick={(sym) => handleAddTicker(sym.toUpperCase())} testIdPrefix="compare-ticker" height={250}>
           <ClassFilterRow
             filters={classFilters}
             onChange={setClassFilters}
@@ -296,6 +299,7 @@ export default function ChartsComparePanel({
               </CommandGroup>
             </CommandList>
           </Command>
+          </GlobalPickerSwitch>
         </PopoverContent>
       </Popover>
 
@@ -334,7 +338,6 @@ export default function ChartsComparePanel({
         symbols={selectedTickers}
         coverageMode="any"
         triggerClassName="h-6 text-[11px] w-full"
-        panelClassName="w-[420px]"
       />
 
       <div className="space-y-1">

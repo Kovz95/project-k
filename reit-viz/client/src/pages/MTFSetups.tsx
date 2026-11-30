@@ -9,6 +9,7 @@
 // lib/mtfEngine, conditions in lib/mtfConditions, data + no-lookahead
 // alignment in lib/mtfData.
 
+import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { useState, useEffect, useRef, useMemo, useCallback, Fragment } from "react";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
@@ -719,6 +720,7 @@ export default function MTFSetups() {
                 setSettings((prev) => { const { condMetric: _c, ...rest } = prev; return isPriceMetric(m) ? rest : { ...rest, condMetric: m }; });
               }}
               testIdPrefix="mtf-metric" hideChange disabled={scanning || scope === "pair" || scope === "combos"}
+              pickerProps={{ symbols: scope === "single" ? metricCoverageSymbols(ticker) : undefined }}
             />
           </span>
           <div className="flex items-center rounded border border-border overflow-hidden">

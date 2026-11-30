@@ -2,6 +2,7 @@
 // the stock did after past dates that matched, for all of them together, each
 // alone, and on an ordinary day (docs/indicator-analogs-plan.md). Indicators come
 // from the existing compute functions; see lib/analogMeasures.ts.
+import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Play, Plus, Square, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -255,7 +256,7 @@ function ConditionRow({ c, reading, ticker, macro, freq, onChange, onRemove }: {
               </select>
             </Hinted>
           ) : p.dynamic === "metric" ? (
-            <MetricPicker value={String(c.params[p.key] ?? p.def)} onChange={(v: string) => onChange({ ...c, params: { ...c.params, [p.key]: v } })} symbols={[ticker]} testId="analogs-cond-metric" triggerClassName="h-6 min-w-[180px] font-mono text-[11px]" panelClassName="w-[440px]" />
+            <MetricPicker value={String(c.params[p.key] ?? p.def)} onChange={(v: string) => onChange({ ...c, params: { ...c.params, [p.key]: v } })} symbols={[ticker]} testId="analogs-cond-metric" triggerClassName="h-6 min-w-[180px] font-mono text-[11px]" />
           ) : p.options ? (
             <Hinted id="analogs-cond-param">
               <select value={String(c.params[p.key] ?? p.def)} onChange={(e) => onChange({ ...c, params: { ...c.params, [p.key]: e.target.value } })} className="h-6 bg-background border border-border rounded text-[11px] font-mono" data-testid={`analogs-cond-param-${p.key}`}>
@@ -552,6 +553,7 @@ export default function Analogs() {
                 patch(m === "close" ? { outcome: undefined, outcomeChange: undefined } : { outcome: m, outcomeChange: v.changeMode });
               }}
               density={outcomeGate}
+              pickerProps={{ symbols: metricCoverageSymbols(cfg.ticker) }}
               testIdPrefix="analogs-outcome"
             />
           </div>

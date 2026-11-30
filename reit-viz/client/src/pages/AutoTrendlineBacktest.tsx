@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/AutoTrendlineBacktest-BuiEwErn.js on 2026-06-11
+import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
@@ -940,7 +941,7 @@ export default function AutoTrendlineBacktest() {
                 onChange={onInputSelection}
                 family="auto_trendline"
                 label=""
-                allowMetric
+                symbols={metricCoverageSymbols(singleTicker)} allowMetric
               />
             </div>
           </div>
@@ -997,7 +998,7 @@ export default function AutoTrendlineBacktest() {
                 onChange={onInputSelection}
                 family="auto_trendline"
                 label=""
-                allowMetric
+                symbols={metricCoverageSymbols(pairTickerA, pairTickerB)} allowMetric
               />
             </div>
           </div>

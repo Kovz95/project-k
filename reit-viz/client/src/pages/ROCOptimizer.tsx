@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/ROCOptimizer-BRhXmIfg.js on 2026-06-12
 
+import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { RankMinSignals, useRankMinSignals, useRankWorkspace, rankPresetProps, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
@@ -1981,7 +1982,7 @@ export default function ROCOptimizer() {
               {(mode === "single" || mode === "universe" || (mode === "basket" && basketMode !== "combined")) && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Input Series</label>
-                  <InputSeriesPicker value={inputSelection} onChange={onInputSelectionChange} family="roc-eval" label="" allowMetric />
+                  <InputSeriesPicker value={inputSelection} onChange={onInputSelectionChange} family="roc-eval" label="" symbols={mode === "single" ? metricCoverageSymbols(selectedTicker) : undefined} allowMetric />
                 </div>
               )}
               {/* Side */}
@@ -2773,7 +2774,7 @@ export default function ROCOptimizer() {
               {(mode === "single" || mode === "universe" || (mode === "basket" && basketMode !== "combined")) && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Input</label>
-                  <InputSeriesPicker value={inputSelection} onChange={onInputSelectionChange} family="roc" label="" allowMetric />
+                  <InputSeriesPicker value={inputSelection} onChange={onInputSelectionChange} family="roc" label="" symbols={mode === "single" ? metricCoverageSymbols(selectedTicker) : undefined} allowMetric />
                 </div>
               )}
             </div>

@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useTickerClassFilter, ClassFilterRow } from "@/components/ClassificationFilters";
+import { GlobalPickerSwitch } from "@/components/GlobalTickerPicker";
 import { useFundamentalPeriods, latestPrint } from "@/lib/fundamentalPeriods";
 import { Hinted } from "@/components/Hinted";
 import { SHARED_PICKER_HINTS } from "@/lib/hints/sharedPickers";
@@ -180,7 +181,11 @@ function UnifiedTickerPicker({
           />
           </Hinted>
           {open && (
-            <div className="absolute z-50 mt-0.5 left-0 w-[440px] bg-popover border border-border rounded shadow-lg">
+            <div className="absolute z-50 mt-0.5 left-0 w-[440px] bg-popover border border-border rounded shadow-lg" data-testid={`${testId}-dropdown`}>
+              {/* Global switch (Yahoo-capable pickers only): the whole Global Universe,
+                  windowed, with its own filters + search; a pick lands here like any
+                  typed symbol. Universe-only pickers (allowYahoo=false) keep the list. */}
+              <GlobalPickerSwitch when={allowYahoo} workbook={tickers as any[]} onPick={(sym) => selectTicker(sym)} testIdPrefix={testId} height={280}>
               {/* Chip row sits outside the scroll container so its menus aren't clipped */}
               <ClassFilterRow
                 filters={classFilters}
@@ -260,6 +265,7 @@ function UnifiedTickerPicker({
                   </Hinted>
                 )}
               </div>
+              </GlobalPickerSwitch>
             </div>
           )}
         </div>

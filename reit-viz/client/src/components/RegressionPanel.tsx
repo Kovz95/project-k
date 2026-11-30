@@ -1,6 +1,7 @@
 // Correlation › Regression: "if X moves this much, how much does Y move?" for any two
 // metrics, on one name or pooled over a group (docs/metric-regression-plan.md).
 // Kernel: lib/metricRegression (worker); loader: lib/metricRegressionLoad.
+import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Download, Loader2, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -387,7 +388,7 @@ export function RegressionPanel({ cfg, onChange, tickers, macro }: {
           <>
             <div className="w-44"><UnifiedTickerPicker tickers={tickers} value={cfg.xTicker} onChange={(t: string) => patch({ xTicker: t })} label="Ticker" testId="corr-reg-xticker" /></div>
             <div className={lab}>Its metric
-              <MetricChangeControl metric={cfg.xTickerMetric} changeMode={cfg.xTickerChange ?? regDefaultChange(cfg.xTickerMetric)} onChange={(v) => patch(normalizeMetricParam(v.metric) === normalizeMetricParam(cfg.xTickerMetric) ? { xTickerChange: v.changeMode } : { xTickerMetric: v.metric, xTickerChange: undefined })} testIdPrefix="corr-reg-xt" />
+              <MetricChangeControl pickerProps={{ symbols: metricCoverageSymbols(cfg.xTicker) }} metric={cfg.xTickerMetric} changeMode={cfg.xTickerChange ?? regDefaultChange(cfg.xTickerMetric)} onChange={(v) => patch(normalizeMetricParam(v.metric) === normalizeMetricParam(cfg.xTickerMetric) ? { xTickerChange: v.changeMode } : { xTickerMetric: v.metric, xTickerChange: undefined })} testIdPrefix="corr-reg-xt" />
             </div>
           </>
         )}

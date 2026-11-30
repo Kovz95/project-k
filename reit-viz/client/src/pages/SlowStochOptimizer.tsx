@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/SlowStochOptimizer-BINIVNO0.js on 2026-06-11
+import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { RankMinSignals, useRankMinSignals, useRankWorkspace, rankPresetProps, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
@@ -719,7 +720,7 @@ export default function SlowStochOptimizer() {
     <>
       <div className="flex flex-col gap-0.5">
         <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Input Series</label>
-        <InputSeriesPicker value={inputSelection} onChange={onInputSelection} family="slow_stoch" label="" allowMetric />
+        <InputSeriesPicker value={inputSelection} onChange={onInputSelection} family="slow_stoch" label="" symbols={mode === "single" ? metricCoverageSymbols(selectedTicker) : mode === "pair" ? metricCoverageSymbols(pairTickerA, pairTickerB) : undefined} allowMetric />
       </div>
       <div className="flex flex-col gap-0.5">
         <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Stoch Range</label>

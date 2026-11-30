@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/MACrossoverOptimizer-BDlYyAhI.js
 
+import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { RankMinSignals, useRankMinSignals, useRankWorkspace, rankPresetProps, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
@@ -1880,7 +1881,7 @@ export default function MACrossoverOptimizer() {
               {(mode === "single" || mode === "universe" || (mode === "basket" && basketMode !== "combined")) && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Input Series</label>
-                  <InputSeriesPicker value={inputSelection} onChange={onInputSelectionChange} family="ma_cross" label="" allowMetric />
+                  <InputSeriesPicker value={inputSelection} onChange={onInputSelectionChange} family="ma_cross" label="" symbols={mode === "single" ? metricCoverageSymbols(selectedTicker) : undefined} allowMetric />
                 </div>
               )}
               <div className="flex flex-col gap-0.5">
@@ -2478,7 +2479,7 @@ export default function MACrossoverOptimizer() {
               {(mode === "single" || mode === "universe" || (mode === "basket" && basketMode !== "combined")) && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Input Series</label>
-                  <InputSeriesPicker value={inputSelection} onChange={onInputSelectionChange} family="ma_cross" label="" allowMetric />
+                  <InputSeriesPicker value={inputSelection} onChange={onInputSelectionChange} family="ma_cross" label="" symbols={mode === "single" ? metricCoverageSymbols(selectedTicker) : undefined} allowMetric />
                 </div>
               )}
               <div className="flex flex-col gap-0.5">

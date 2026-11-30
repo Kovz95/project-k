@@ -5,6 +5,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getTickers, getMetricSeries, formatMetricDisplay, getTradingDates } from "@/lib/dataService";
 import { isFreshTime } from "@/lib/freshness";
 import MetricPicker, { inCategories, VALUATION_CATEGORIES } from "@/components/MetricPicker";
+import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 
 // Relative Value panel: the classic choices stay pinned at the top of the
 // (now searchable, category-complete) valuation / growth pickers.
@@ -87,6 +88,7 @@ import {
   ChevronDown as ChevronDownIcon,
 } from "lucide-react";
 import ClassificationFilters from "@/components/ClassificationFilters";
+import { GlobalPickerSwitch } from "@/components/GlobalTickerPicker";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import {
   Popover,
@@ -367,7 +369,7 @@ function TickerSelect({
           className="h-7 text-[11px] border border-border bg-muted/20 rounded-md px-2 flex items-center justify-between gap-1 truncate font-mono hover:bg-muted/40 focus:outline-none focus:ring-0"
           style={{ width }}
           data-testid="select-ticker2"
-          title={selected ? `${selected.ticker} — ${selected.name}` : "Select ticker"}
+          title={selected ? `${selected.ticker} — ${selected.name}` : value ? `${value} (Global / Yahoo prices)` : "Select ticker"}
         >
           <span className="truncate">
             {selected ? (
@@ -375,6 +377,8 @@ function TickerSelect({
                 <span>{selected.ticker}</span>
                 <span className="ml-1 text-muted-foreground text-[10px]">{selected.name}</span>
               </>
+            ) : value ? (
+              <span>{value}</span>
             ) : (
               <span className="text-muted-foreground">Select…</span>
             )}
@@ -383,6 +387,9 @@ function TickerSelect({
         </button>
       </PopoverTrigger>
       <PopoverContent className="w-[420px] p-0" align="start">
+        {/* Global switch: a benchmark outside the workbook (SPY, TLT…) — its close
+            comes through the Yahoo fallback in getMetricSeries. */}
+        <GlobalPickerSwitch workbook={tickers as any[]} onPick={(sym) => { onChange(sym.toUpperCase()); setOpen(false); }} testIdPrefix="select-ticker2" height={260}>
         <Command
           filter={(val, search) => {
             const v = search.toLowerCase().trim();
@@ -420,6 +427,7 @@ function TickerSelect({
             </CommandGroup>
           </CommandList>
         </Command>
+        </GlobalPickerSwitch>
       </PopoverContent>
     </Popover>
   );
@@ -555,6 +563,7 @@ function ConditionRow({
             value={c.sourceMetric2 ?? "close"}
             onChange={(v) => patch({ sourceMetric2: v })}
             testId="select-metric-2"
+            symbols={metricCoverageSymbols(c.sourceTicker2 ?? tickers[0]?.ticker)}
             triggerClassName={COND_METRIC_TRIGGER}
             triggerStyle={{ width: 120 }}
           />

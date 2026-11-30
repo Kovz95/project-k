@@ -186,7 +186,7 @@ export function JudgeBuilder(props: Props) {
               <div className="font-semibold text-[11px] uppercase tracking-wide text-muted-foreground">1 · Source</div>
               <div className="flex items-center gap-1 flex-wrap">
                 <MetricPicker value={pipe.source.metric ?? ""} onChange={(m) => set({ source: { ...pipe.source, metric: m || null } })} allowEmpty={`run basis (${basisLabel})`}
-                  labelOf={(m) => (m ? metricLabel(m) : `run basis (${basisLabel})`)} testId="prk-jb-metric" placeholder={`run basis (${basisLabel})`} triggerClassName="h-6 text-[11px] max-w-[220px]" panelClassName="w-[320px]" />
+                  labelOf={(m) => (m ? metricLabel(m) : `run basis (${basisLabel})`)} testId="prk-jb-metric" placeholder={`run basis (${basisLabel})`} triggerClassName="h-6 text-[11px] max-w-[220px]" />
                 <Hinted id="prk-jb-mode"><select value={mode} onChange={(e) => setMode(e.target.value as PipeSourceMode)} className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="prk-jb-mode">
                   <option value="ratio">A/B ratio</option>
                   <option value="spread">A − B spread</option>

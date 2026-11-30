@@ -12,7 +12,6 @@ import { indicatorPeriods, PANE_OVERLAY_TYPES, overlayPaneLabel, type ActiveIndi
 import { ALL_REGISTRY_INDICATORS } from "@/lib/indicatorRegistry";
 import { type BadgeDel } from "@/lib/indicatorInstances";
 import { IndicatorChipsRow } from "@/components/IndicatorChips";
-import { useTickerClassFilter, ClassFilterRow } from "@/components/ClassificationFilters";
 import { StockSymbolPicker } from "@/components/charts/StockSymbolPicker";
 
 import { getMetricSeries, getSeriesCoverage, getDates } from "@/lib/dataService";
@@ -2364,7 +2363,7 @@ function PairsFormulaSection({
           <LegPicker value={legA} onChange={setLegA} testId="pf-leg-a" open={legAOpen} setOpen={setLegAOpen} tickers={tickers} />
         </div>
         {/* Correlation output pins the computed "Attr: …" legs on top. */}
-        <MetricPicker value={metricA} onChange={setMetricA} testId="pf-metric-a" metrics={metricOptions} frontGroups={isCorr ? ATTR_GROUPS : undefined} triggerClassName="h-6 text-[11px] w-full" />
+        <MetricPicker value={metricA} onChange={setMetricA} testId="pf-metric-a" metrics={metricOptions} symbols={legA ? [legA] : undefined} frontGroups={isCorr ? ATTR_GROUPS : undefined} triggerClassName="h-6 text-[11px] w-full" />
       </div>
 
       {/* Arithmetic operator + right side */}
@@ -2412,7 +2411,7 @@ function PairsFormulaSection({
           <div className="flex items-stretch gap-1">
             <LegPicker value={legB} onChange={setLegB} testId="pf-leg-b" open={legBOpen} setOpen={setLegBOpen} tickers={tickers} />
           </div>
-          <MetricPicker value={metricB} onChange={setMetricB} testId="pf-metric-b" metrics={metricOptions} frontGroups={isCorr ? ATTR_GROUPS : undefined} triggerClassName="h-6 text-[11px] w-full" />
+          <MetricPicker value={metricB} onChange={setMetricB} testId="pf-metric-b" metrics={metricOptions} symbols={legB ? [legB] : undefined} frontGroups={isCorr ? ATTR_GROUPS : undefined} triggerClassName="h-6 text-[11px] w-full" />
         </div>
       )}
 
@@ -2920,7 +2919,10 @@ function SectionHeader({
 }
 
 // Pairs & Formula leg picker — module-level (not inline in the section render)
-// so the classification-chip filter state survives parent re-renders.
+// so its state survives parent re-renders. The shared any-stock picker: the
+// workbook list with the classification chips, the Global Universe switch and
+// Yahoo search (fetchLeg's loaders fall back to Yahoo prices for non-workbook
+// names; the leg's metric picker then offers only what that name has).
 function LegPicker({
   value, onChange, testId, open, setOpen, tickers,
 }: {
@@ -2932,8 +2934,6 @@ function LegPicker({
     () => [...tickers].sort((a, b) => a.ticker.localeCompare(b.ticker)),
     [tickers],
   );
-  // Same six-level classification chips as the Charts-tab ticker carousel.
-  const { classFilters, setClassFilters, classOptions, filtered } = useTickerClassFilter(sorted);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -2950,34 +2950,13 @@ function LegPicker({
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-auto min-w-[420px] max-w-[560px] p-0" align="start">
-        <ClassFilterRow
-          filters={classFilters}
-          onChange={setClassFilters}
-          options={classOptions}
+        <StockSymbolPicker
+          tickers={sorted}
+          selected={value}
+          onPick={(sym) => { onChange(sym); setOpen(false); }}
           testIdPrefix={testId}
+          height={260}
         />
-        <Command>
-          <CommandInput placeholder="Search ticker..." className="h-7 text-[11px]" />
-          <CommandList className="max-h-[260px]">
-            <CommandEmpty>No ticker found.</CommandEmpty>
-            <CommandGroup>
-              {filtered.map((t) => (
-                <CommandItem
-                  key={t.ticker}
-                  value={`${t.ticker} ${t.name || ""}`}
-                  onSelect={() => { onChange(t.ticker); setOpen(false); }}
-                  className="text-[11px]"
-                >
-                  <Check className={`w-3 h-3 mr-1 flex-shrink-0 ${value === t.ticker ? "opacity-100" : "opacity-0"}`} />
-                  <span className="font-mono font-bold mr-1 whitespace-nowrap">{t.ticker}</span>
-                  <span className="text-muted-foreground text-[10px] flex-1 min-w-0 truncate" title={t.name}>
-                    {t.name}
-                  </span>
-                </CommandItem>
-              ))}
-            </CommandGroup>
-          </CommandList>
-        </Command>
       </PopoverContent>
     </Popover>
   );

@@ -1799,7 +1799,6 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
             labelOf={(m) => BASIS_LABELS[m] ?? m}
             testId="prk-basis"
             triggerClassName="h-7 text-xs"
-            panelClassName="w-[320px]"
             disabled={needHourly}
           />
         </label></Hinted>
@@ -1978,7 +1977,6 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                           labelOf={(m) => (m ? (BASIS_LABELS[m] ?? m) : "run basis")}
                           testId={`prk-judge-series-${k}`}
                           triggerClassName="h-6 text-[11px] max-w-[170px]"
-                          panelClassName="w-[320px]"
                         />
                         {sp.series && (
                           <>

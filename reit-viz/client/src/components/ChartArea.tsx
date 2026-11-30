@@ -4,6 +4,7 @@ import { GlobalPickerSwitch } from "@/components/GlobalTickerPicker";
 import { StockSymbolPicker } from "@/components/charts/StockSymbolPicker";
 import { ComparedPaneChip } from "@/components/charts/ComparedPaneChip";
 import { isComparedTicker } from "@/lib/comparedStocks";
+import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import { useRef, useEffect, useState, useMemo, useCallback } from "react";
 import { pairAnchor } from "@/lib/pairSymbol";
 import { getMacroEventDates, MACRO_EVENT_TYPES } from "@/lib/dataService";
@@ -3552,9 +3553,9 @@ export default function ChartArea({
                     value={paneSeriesView[0].metric}
                     onChange={(m) => onChangeSeriesMetric(paneSeriesView[0].id, m)}
                     extraMetrics={plottedMetricNames}
+                    symbols={metricCoverageSymbols(paneSeriesView[0].ticker)}
                     testId={`metric-swap-${pane.id}`}
                     align="end"
-                    panelClassName="w-[420px]"
                     renderTrigger={() => (
                       <button
                         className={`absolute top-1 z-10 p-0.5 rounded bg-background/80 hover:bg-accent transition-colors text-muted-foreground hover:text-foreground ${panes.length > 1 ? "right-14" : "right-8"}`}
@@ -3576,9 +3577,9 @@ export default function ChartArea({
                   })}
                   extraMetrics={plottedMetricNames}
                   allowEmpty={colorByMap[pane.id] ? "Clear color-by" : false}
+                  symbols={metricCoverageSymbols(paneTicker)}
                   testId={`colorby-pane-${pane.id}`}
                   align="end"
-                  panelClassName="w-[420px]"
                   renderTrigger={() => (
                     <button
                       className={`absolute top-1 z-10 p-0.5 rounded transition-colors ${
@@ -3796,7 +3797,7 @@ export default function ChartArea({
 
       {/* Pairs preset ticker picker dialog */}
       <Dialog open={pairsPickerOpen} onOpenChange={setPairsPickerOpen}>
-        <DialogContent className="sm:max-w-[380px]">
+        <DialogContent className="sm:max-w-[460px]">
           <DialogHeader>
             <DialogTitle className="text-sm">
               {(pendingRelValPreset ?? pendingPairsPreset)?.label} — Pick Ticker B
@@ -3805,7 +3806,11 @@ export default function ChartArea({
           <p className="text-xs text-muted-foreground">
             Active ticker ({activeTicker}) is Ticker A. Select the second ticker below.
           </p>
-          <Command className="border border-border rounded-md">
+          {/* Pairs presets take any Global name (the ratio legs load Yahoo prices);
+              Rel-Value presets need workbook multiples, so they keep the list. */}
+          <div className="border border-border rounded-md">
+          <GlobalPickerSwitch when={!pendingRelValPreset} workbook={(pairsTickerList.length > 0 ? pairsTickerList : tickerList) as any[]} onPick={(sym) => handlePairsTickerSelect(sym.toUpperCase())} testIdPrefix="pairs-ticker" height={240}>
+          <Command>
             <CommandInput
               placeholder="Search ticker..."
               value={pairsTickerSearch}
@@ -3833,6 +3838,8 @@ export default function ChartArea({
               </CommandGroup>
             </CommandList>
           </Command>
+          </GlobalPickerSwitch>
+          </div>
         </DialogContent>
       </Dialog>
     </div>

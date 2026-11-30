@@ -16,6 +16,7 @@ import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { Button } from "@/components/ui/button";
 import { getTickers, type TickerMeta } from "@/lib/dataService";
 import MetricPicker from "@/components/MetricPicker";
+import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import { useBaskets } from "@/lib/useBaskets";
 import { isAutoBasketId } from "@/lib/autoBaskets";
 import { parseGrid, type GridLayout } from "@/components/GridLayoutPicker";
@@ -204,7 +205,7 @@ function TileOverridesRow({ wall, tickers }: { wall: Wall; tickers: string[] }) 
         <option value="">ticker…</option>
         {tickers.map((t) => <option key={t} value={t}>{t}</option>)}
       </select>
-      <MetricPicker value={addMetric} onChange={setAddMetric} allowEmpty="metric…" placeholder="metric…" testId={`wall-override-metric-${wall.id}`} triggerClassName={WALL_METRIC_TRIGGER} />
+      <MetricPicker value={addMetric} onChange={setAddMetric} allowEmpty="metric…" placeholder="metric…" symbols={metricCoverageSymbols(addTk)} testId={`wall-override-metric-${wall.id}`} triggerClassName={WALL_METRIC_TRIGGER} />
       <Button size="sm" variant="ghost" className="h-6 text-[11px]" disabled={!addTk || !addMetric} onClick={add} data-testid={`wall-override-add-${wall.id}`}>Set</Button>
     </div>
   );

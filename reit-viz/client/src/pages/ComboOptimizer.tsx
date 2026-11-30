@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/ComboOptimizer-DeA6DroV.js on 2026-06-11
 
+import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { useRankWorkspace, rankPresetProps, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
@@ -1335,7 +1336,7 @@ export default function ComboOptimizer() {
               {runMode === "single" && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Input Series</label>
-                  <InputSeriesPicker value={inputSelection as any} onChange={onInputSelectionChange} family="combo" label="" allowMetric />
+                  <InputSeriesPicker value={inputSelection as any} onChange={onInputSelectionChange} family="combo" label="" symbols={metricCoverageSymbols(selectedTicker)} allowMetric />
                 </div>
               )}
 
@@ -1710,7 +1711,7 @@ export default function ComboOptimizer() {
               {runMode === "single" && (
                 <div className="flex flex-col gap-0.5">
                   <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Input Series</label>
-                  <InputSeriesPicker value={inputSelection as any} onChange={onInputSelectionChange} family="combo" label="" allowMetric />
+                  <InputSeriesPicker value={inputSelection as any} onChange={onInputSelectionChange} family="combo" label="" symbols={metricCoverageSymbols(selectedTicker)} allowMetric />
                 </div>
               )}
 

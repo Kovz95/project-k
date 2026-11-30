@@ -114,15 +114,20 @@ export function GlobalPickerSwitch({
   onPick,
   testIdPrefix,
   height = 260,
+  when = true,
   children,
 }: {
   workbook: ScopeRow[];
   onPick: (symbol: string, name?: string) => void;
   testIdPrefix: string;
   height?: number;
+  /** false: no switch, just the workbook list (pickers whose data needs workbook-only
+   *  series, e.g. estimates / valuation). */
+  when?: boolean;
   children: ReactNode;
 }) {
   const [global, setGlobal] = useState(false);
+  if (!when) return <>{children}</>;
   return (
     <>
       <div className="flex items-center justify-end px-1.5 pt-1">

@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/RSIRegimeOptimizer-DgnHrF3m.js on 2026-06-11
+import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { RankMinSignals, useRankMinSignals, useRankWorkspace, rankPresetProps, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { getHint } from "@/lib/hints/types";
@@ -1281,7 +1282,7 @@ export default function RSIRegimeOptimizer() {
                       onChange={onInputSelection}
                       family="rsi_regime"
                       label=""
-                      allowMetric
+                      symbols={metricCoverageSymbols(selectedTicker)} allowMetric
                     />
                   </div>
                 </div>
@@ -1688,7 +1689,7 @@ export default function RSIRegimeOptimizer() {
                       onChange={onInputSelection}
                       family="rsi_regime"
                       label=""
-                      allowMetric
+                      symbols={metricCoverageSymbols(selectedTicker)} allowMetric
                     />
                   </div>
                 </div>

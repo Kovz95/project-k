@@ -18,6 +18,8 @@ export interface MetricFeatureSlotsProps {
   disabled?: boolean;
   /** Why metric features don't apply to the current target (pairs, composites), if so. */
   unavailable?: string | null;
+  /** Single-name runs: offer only metrics this name has (metricCoverageSymbols). */
+  symbols?: string[];
 }
 
 const HINT = {
@@ -26,7 +28,7 @@ const HINT = {
   note: "Single names only (a pair ratio or a composite has no workbook metric). A quarterly / monthly metric, or a name without the metric, leaves the feature out for that name. Days before the metric has 252 bars of history can't be matched.",
 };
 
-export default function MetricFeatureSlots({ enabled, onChange, testIdPrefix: p, disabled, unavailable }: MetricFeatureSlotsProps) {
+export default function MetricFeatureSlots({ enabled, onChange, testIdPrefix: p, disabled, unavailable, symbols }: MetricFeatureSlotsProps) {
   const keys = metricFeatureKeys(enabled);
   const replace = (oldKey: string | null, newKey: string | null) => {
     const next = new Set(enabled);
@@ -49,6 +51,7 @@ export default function MetricFeatureSlots({ enabled, onChange, testIdPrefix: p,
               onChange={(m) => { if (m && m !== "close" && m !== f.metric) replace(key, metricFeatureKey(f.kind, m)); }}
               frontCategories={VALUATION_CATEGORIES}
               dense
+              symbols={symbols}
               disabled={off}
               testId={`${p}-${i}-metric`}
               triggerClassName="h-5 text-[10px] font-mono min-w-[120px]"

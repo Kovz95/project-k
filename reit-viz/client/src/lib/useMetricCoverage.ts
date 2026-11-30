@@ -9,6 +9,18 @@
 import { useEffect, useMemo, useState } from "react";
 import { getSeriesCoverage } from "@/lib/dataService";
 import { isFreshAt } from "@shared/derivedMetrics";
+import { SYNTHETIC_TICKERS } from "@/lib/comparedStocks";
+
+/** `symbols` for a MetricPicker tied to chosen ticker(s): real tickers, "A/B"
+ *  pairs and Yahoo / Global symbols narrow the list to what that name has (so
+ *  another company's uploaded fundamentals never show); synthetic series
+ *  (PAIRS, CORR, FORMULA…), MACRO, "__" pseudo-tickers, baskets and empty picks
+ *  are dropped. Returns undefined (no filter) when nothing usable is left. */
+export function metricCoverageSymbols(...tickers: (string | null | undefined)[]): string[] | undefined {
+  const out = tickers.filter((t): t is string =>
+    !!t && t !== "MACRO" && !t.startsWith("__") && !t.startsWith("BASKET:") && !SYNTHETIC_TICKERS.has(t));
+  return out.length ? out : undefined;
+}
 
 const ALWAYS = [/^Attr: /, /^__/];
 

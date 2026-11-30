@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/SimilarSetups-B0jnj8dI.js on 2026-06-11
+import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import React from "react";
 import { getClassTaxonomy, ALL_CLASS_KEYS } from "@/lib/classTaxonomy";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -2795,7 +2796,7 @@ export default function SimilarSetups() {
             </div>
           );
         })}
-        <MetricFeatureSlots enabled={enabledFeatures} onChange={setEnabledFeatures} testIdPrefix="ss-mfeat" unavailable={metricFeatureUnavailable} />
+        <MetricFeatureSlots enabled={enabledFeatures} onChange={setEnabledFeatures} testIdPrefix="ss-mfeat" unavailable={metricFeatureUnavailable} symbols={singleNameTarget ? metricCoverageSymbols(singleTicker) : undefined} />
         {singleNameTarget && mainMetricCols && Object.keys(mainMetricCols.skipped).length > 0 && (
           <div className="text-[10px] font-mono text-amber-300 dark:text-amber-300/80" data-testid="ss-mfeat-skipped">
             Left out: {Object.values(mainMetricCols.skipped).join("; ")}

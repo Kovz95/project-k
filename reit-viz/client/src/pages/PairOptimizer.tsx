@@ -49,6 +49,8 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { visibleClassKey, visibleLevelsOf } from "@/lib/classTaxonomy";
 import { Hinted, HintExplainer } from "@/components/Hinted";
+import { U as UnifiedTickerPicker } from "@/components/UnifiedTickerPicker";
+import { B as BasketTickerPill } from "@/components/BasketTickerPill";
 import { ColHead } from "@/components/ColHead";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { PAIROPT_HINTS } from "@/lib/hints/pairOptimizer"; // registers the control-hint catalog
@@ -629,45 +631,37 @@ export default function PairOptimizer() {
             <>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Ticker A</label>
-                <Hinted id="pairopt-ticker-a"><select
-                  data-testid="pairopt-ticker-a"
-                  className="text-xs font-mono bg-background border border-border rounded px-2 py-1 min-w-[80px]"
-                  value={tickerA}
-                  onChange={(e) => setTickerA(e.target.value)}
-                  disabled={showLoading}
-                >
-                  {(effectiveTickers as any[]).map((t: any) => (
-                    <option key={t.ticker} value={t.ticker}>{t.ticker}</option>
-                  ))}
-                  {(baskets as any[]).length > 0 && (
-                    <optgroup label="Baskets (weighted aggregate)">
-                      {(baskets as any[]).map((b: any) => (
-                        <option key={b.id} value={`BASKET:${b.id}`}>🧺 {b.name}</option>
-                      ))}
-                    </optgroup>
-                  )}
-                </select></Hinted>
+                {/* Ticker (workbook / Global / Yahoo) or a basket leg via the pill. */}
+                <div className="flex items-end gap-1">
+                  <Hinted id="pairopt-ticker-a" span>
+                    <UnifiedTickerPicker
+                      tickers={effectiveTickers as any[]}
+                      value={isBasketTicker(tickerA) ? "" : tickerA}
+                      onChange={setTickerA}
+                      disabled={showLoading}
+                      label=""
+                      testId="pairopt-ticker-a"
+                    />
+                  </Hinted>
+                  <BasketTickerPill activeTicker={tickerA} onSelectTicker={setTickerA} fallbackTicker={(effectiveTickers as any[])[0]?.ticker ?? null} />
+                </div>
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Ticker B</label>
-                <Hinted id="pairopt-ticker-b"><select
-                  data-testid="pairopt-ticker-b"
-                  className="text-xs font-mono bg-background border border-border rounded px-2 py-1 min-w-[80px]"
-                  value={tickerB}
-                  onChange={(e) => setTickerB(e.target.value)}
-                  disabled={showLoading}
-                >
-                  {(effectiveTickers as any[]).map((t: any) => (
-                    <option key={t.ticker} value={t.ticker}>{t.ticker}</option>
-                  ))}
-                  {(baskets as any[]).length > 0 && (
-                    <optgroup label="Baskets (weighted aggregate)">
-                      {(baskets as any[]).map((b: any) => (
-                        <option key={b.id} value={`BASKET:${b.id}`}>🧺 {b.name}</option>
-                      ))}
-                    </optgroup>
-                  )}
-                </select></Hinted>
+                {/* Ticker (workbook / Global / Yahoo) or a basket leg via the pill. */}
+                <div className="flex items-end gap-1">
+                  <Hinted id="pairopt-ticker-b" span>
+                    <UnifiedTickerPicker
+                      tickers={effectiveTickers as any[]}
+                      value={isBasketTicker(tickerB) ? "" : tickerB}
+                      onChange={setTickerB}
+                      disabled={showLoading}
+                      label=""
+                      testId="pairopt-ticker-b"
+                    />
+                  </Hinted>
+                  <BasketTickerPill activeTicker={tickerB} onSelectTicker={setTickerB} fallbackTicker={(effectiveTickers as any[])[0]?.ticker ?? null} />
+                </div>
               </div>
             </>
           ) : (

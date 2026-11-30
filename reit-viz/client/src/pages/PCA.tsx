@@ -1337,7 +1337,6 @@ export default function PCA() {
             testId="pca-metrics"
             placeholder="Pick metrics…"
             triggerClassName="h-6 text-[10px] font-mono"
-            panelClassName="w-[320px]"
           />
           {availableMetrics.map((m) => {
             const on = selectedMetrics.includes(m);

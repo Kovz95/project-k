@@ -15,6 +15,7 @@ import { ColHead } from "@/components/ColHead";
 import { useState, useEffect, useMemo, useCallback, useRef, useDeferredValue } from "react";
 import * as React from "react";
 import MetricPicker, { inCategories, VALUATION_CATEGORIES } from "@/components/MetricPicker";
+import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import UnifiedTickerPicker from "@/components/UnifiedTickerPicker";
 import { createLucideIcon } from "@/lib/createLucideIcon";
 import { createChart, ColorType, CrosshairMode, AreaSeries, LineSeries, HistogramSeries, BarSeries } from "lightweight-charts";
@@ -2407,6 +2408,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
               value={valMetric}
               onChange={(m) => { valMetricOverrideRef.current = true; setValMetric(m); }}
               testId="select-val-metric"
+              symbols={metricCoverageSymbols(target)}
               include={inCategories(...VALUATION_CATEGORIES)}
               frontGroups={valCommonGroups}
               labelOf={pdMetricLabel}
@@ -2421,6 +2423,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
               value={growthMetric}
               onChange={(m) => { growthMetricOverrideRef.current = true; setGrowthMetric(m); }}
               testId="select-growth-metric"
+              symbols={metricCoverageSymbols(target)}
               include={(m, c) => c === "Growth" || (c === "Default" && /growth/i.test(m))}
               frontGroups={growthCommonGroups}
               labelOf={pdMetricLabel}
