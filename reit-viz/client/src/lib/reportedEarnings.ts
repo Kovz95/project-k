@@ -81,7 +81,8 @@ const MIN_DATE = "1990-01-01";
 const QUARTER_ENDS = new Set(["03-31", "06-30", "09-30", "12-31"]);
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
-const dayNum = (iso: string): number => Math.round(Date.parse(`${iso}T00:00:00Z`) / 86400000);
+/** Days since the epoch for a YYYY-MM-DD (UTC). */
+export const dayNum = (iso: string): number => Math.round(Date.parse(`${iso}T00:00:00Z`) / 86400000);
 
 /** A workbook event date (YYYY-MM-DD or M/D/YYYY) → YYYY-MM-DD, else null. */
 function normalizeWorkbookDate(d: unknown): string | null {
@@ -91,12 +92,9 @@ function normalizeWorkbookDate(d: unknown): string | null {
   return m ? `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}` : null;
 }
 
-/** The dates a name reported earnings (see the rule above), ascending.
- *  `workbook` = events.earnings as stored; `fmp` = /api/earnings-history rows;
- *  `today` = YYYY-MM-DD (nothing after it is returned). Pure. */
-export function reportedPrintDates(workbook: readonly unknown[], fmp: readonly EarningsHistoryRow[], today: string): string[] {
-  const todayN = dayNum(today);
-  // −1: the leading ascending block of the list as stored.
+/** A workbook event list (events.earnings / events.ex_dividend) as stored →
+ *  its leading ascending block (rule −1 below), kept to 1990..today. */
+export function leadingWorkbookDates(workbook: readonly unknown[], today: string): string[] {
   const lead: string[] = [];
   for (const v of workbook) {
     const d = normalizeWorkbookDate(v);
@@ -104,7 +102,29 @@ export function reportedPrintDates(workbook: readonly unknown[], fmp: readonly E
     if (lead.length && d <= lead[lead.length - 1]) break;
     lead.push(d);
   }
-  const wb = lead.filter((d) => d >= MIN_DATE && d <= today);
+  return lead.filter((d) => d >= MIN_DATE && d <= today);
+}
+
+/** Indices of dates (sorted) in a run: ≥ minRun chained < gapDays apart. */
+export function runIndices(dates: readonly string[], gapDays: number, minRun: number): Set<number> {
+  const n = dates.map(dayNum);
+  const out = new Set<number>();
+  for (let s = 0; s < n.length;) {
+    let e = s;
+    while (e + 1 < n.length && n[e + 1] - n[e] < gapDays) e++;
+    if (e - s + 1 >= minRun) for (let k = s; k <= e; k++) out.add(k);
+    s = e + 1;
+  }
+  return out;
+}
+
+/** The dates a name reported earnings (see the rule above), ascending.
+ *  `workbook` = events.earnings as stored; `fmp` = /api/earnings-history rows;
+ *  `today` = YYYY-MM-DD (nothing after it is returned). Pure. */
+export function reportedPrintDates(workbook: readonly unknown[], fmp: readonly EarningsHistoryRow[], today: string): string[] {
+  const todayN = dayNum(today);
+  // −1: the leading ascending block of the list as stored.
+  const wb = leadingWorkbookDates(workbook, today);
   const wbN = wb.map(dayNum);
   const reported = fmp
     .filter((r) => r && typeof r.date === "string" && ISO.test(r.date) && r.date >= MIN_DATE && r.date <= today)
@@ -115,12 +135,7 @@ export function reportedPrintDates(workbook: readonly unknown[], fmp: readonly E
 
   // 0: runs of closely spaced workbook dates are junk — out of play from the start.
   const used: boolean[] = new Array(wb.length).fill(false);
-  for (let s = 0; s < wb.length;) {
-    let e = s;
-    while (e + 1 < wb.length && wbN[e + 1] - wbN[e] < MIN_GAP_DAYS) e++;
-    if (e - s + 1 >= RUN_MIN) for (let k = s; k <= e; k++) used[k] = true;
-    s = e + 1;
-  }
+  for (const k of runIndices(wb, MIN_GAP_DAYS, RUN_MIN)) used[k] = true;
   /** Nearest unused workbook date with lo ≤ (date − n) ≤ hi, or −1. */
   const nearest = (n: number, lo: number, hi: number): number => {
     let best = -1;
@@ -160,13 +175,14 @@ export function reportedPrintDates(workbook: readonly unknown[], fmp: readonly E
   return out.sort();
 }
 
-function todayIso(): string {
+/** Local today as YYYY-MM-DD. */
+export function todayIso(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 /** A plain symbol FMP could know (not a pair "A/B", basket id or formula). */
-const PLAIN_SYMBOL = /^[A-Z0-9][A-Z0-9.\-]{0,14}$/i;
+export const PLAIN_SYMBOL = /^[A-Z0-9][A-Z0-9.\-]{0,14}$/i;
 
 /** The dates `ticker` reported earnings, ascending (workbook ∪ FMP, see top). */
 export async function reportedEarningsDates(ticker: string): Promise<string[]> {

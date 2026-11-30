@@ -26,6 +26,7 @@ import { screenPairMaps } from "./pairsScreen";
 import { registerYieldCorrRoutes, yieldCorrStatus } from "./yieldCorr";
 import { earningsSymbolIndex, tagEarningsRows } from "./earningsSymbols";
 import { loadEarningsHistory } from "./earningsHistory";
+import { loadDividendHistory } from "./dividendHistory";
 import { computeBasketIndex, DenseSeries, type BasketSpec, type MemberSeries } from "./basketIndex";
 import { capSnapshotIndex, capWeightNote, yahooMemberSeries, yahooOwnCloses, type BasketCoverage } from "./basketYahoo";
 import { getMarketCaps, marketCapStatus } from "./marketCaps";
@@ -305,7 +306,7 @@ async function swapInParsedDataset(parsedDir: string, dataDir: string): Promise<
 // While an upload / ingest / wipe is writing, these wait for it to finish
 // (see dataWriteLock.ts); everything else — workspaces, prefs, presets, job
 // progress polling — keeps answering.
-const DATA_READ_ROUTE = /^\/api\/(ticker|tickers|dates|events|earnings-history|batch-[a-z-]+|performance|metric|ohlcv|pairs|pairs-screen|peer-relative|correlation|scatter|scatter-backtest|rv-verdict-batch|cohort-backtest|formula|basket|liquidity|workbook|metric-catalog|fundamentals)(\/|$)/;
+const DATA_READ_ROUTE = /^\/api\/(ticker|tickers|dates|events|earnings-history|dividend-history|batch-[a-z-]+|performance|metric|ohlcv|pairs|pairs-screen|peer-relative|correlation|scatter|scatter-backtest|rv-verdict-batch|cohort-backtest|formula|basket|liquidity|workbook|metric-catalog|fundamentals)(\/|$)/;
 
 // ── Fundamentals metric catalog (server/fundamentals/store.ts) ──
 // Units of parsed fundamentals come from the catalog, not from the metric
@@ -2685,6 +2686,18 @@ export async function registerRoutes(server: Server, app: Express) {
       res.json(await loadEarningsHistory(String(req.params.symbol || "")));
     } catch (e: any) {
       res.status(500).json({ error: e?.message || "earnings-history failed" });
+    }
+  });
+
+  // ── GET /api/dividend-history/:symbol — ex-dividend dates via FMP ─────
+  // { symbol, fmpSymbol, rows: [{ date (ex-date), dividend, frequency }],
+  //   fetchedAt, noKey?, stale? } — server/dividendHistory.ts (24h cache).
+  // Checked against the workbook list by client/src/lib/reportedExDividends.ts.
+  app.get("/api/dividend-history/:symbol", async (req, res) => {
+    try {
+      res.json(await loadDividendHistory(String(req.params.symbol || "")));
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message || "dividend-history failed" });
     }
   });
 

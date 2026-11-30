@@ -6,8 +6,9 @@ import { ComparedPaneChip } from "@/components/charts/ComparedPaneChip";
 import { isComparedTicker } from "@/lib/comparedStocks";
 import { useRef, useEffect, useState, useMemo, useCallback } from "react";
 import { pairAnchor } from "@/lib/pairSymbol";
-import { getTickerEvents, getMacroEventDates, MACRO_EVENT_TYPES } from "@/lib/dataService";
+import { getMacroEventDates, MACRO_EVENT_TYPES } from "@/lib/dataService";
 import { reportedEarningsDates } from "@/lib/reportedEarnings";
+import { reportedExDividendDates } from "@/lib/reportedExDividends";
 import { getChartSignals, onChartSignals, clearChartSignals } from "@/lib/chartBridge";
 import { fetchIntradayBars, type IntradayBar } from "@/lib/fetchIntradayBars";
 import {
@@ -1012,16 +1013,10 @@ export default function ChartArea({
       return;
     }
     let cancelled = false;
-    getTickerEvents(activeTicker).then(events => {
-      if (cancelled) return;
-      // Dates may be YYYY-MM-DD or MM/DD/YYYY — normalize to YYYY-MM-DD
-      const normalize = (arr: string[] | undefined) =>
-        (arr || []).map(d => {
-          if (d.includes("-")) return d; // already YYYY-MM-DD
-          const [m, day, y] = d.split("/");
-          return `${y}-${m.padStart(2, "0")}-${day.padStart(2, "0")}`;
-        }).filter(d => d && d.length === 10).sort();
-      setExDivDates(normalize(events.ex_dividend));
+    // Ex-dividend markers: workbook dates checked against FMP's dividend
+    // history (lib/reportedExDividends), never the raw list.
+    reportedExDividendDates(activeTicker).then(dates => {
+      if (!cancelled) setExDivDates(dates);
     }).catch(() => {
       if (!cancelled) setExDivDates([]);
     });
