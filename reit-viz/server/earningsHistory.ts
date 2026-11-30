@@ -129,6 +129,23 @@ function timingFromForwardCalendar(): Map<string, Map<string, "bmo" | "amc" | ""
   return out;
 }
 
+/** FMP report rows for report-date stamping (server/fundamentals/project.ts):
+ *  the cached history at any age, else one per-symbol fetch (rows only — no
+ *  timing calls) written to the same cache loadEarningsHistory reads. [] with
+ *  no key / FMP down. Cheap enough to call inside a projection run. */
+export async function earningsRowsForStamping(internal: string): Promise<EarningsHistoryRow[]> {
+  const symbol = internal.toUpperCase();
+  const file = path.join(histDir(), `${symbol.replace(/[^A-Z0-9.\-]/g, "_")}.json`);
+  const cached = readCache<{ fetchedAt: number; rows: EarningsHistoryRow[] }>(file);
+  if (cached?.rows) return cached.rows;
+  const key = process.env.FMP_API_KEY?.trim() ?? "";
+  if (!key || Date.now() - fetchFailedAt < 3600 * 1000) return [];
+  const rows = await fetchSymbolRows(fmpSymbolFor(symbol), key).catch(() => null);
+  if (!rows) { fetchFailedAt = Date.now(); return []; }
+  try { ensure(histDir()); fs.writeFileSync(file, JSON.stringify({ fetchedAt: Date.now(), rows })); } catch { /* serve anyway */ }
+  return rows;
+}
+
 export async function loadEarningsHistory(internal: string): Promise<EarningsHistoryResponse> {
   const symbol = internal.toUpperCase();
   const fmpSymbol = fmpSymbolFor(symbol);

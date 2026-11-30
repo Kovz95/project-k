@@ -461,6 +461,40 @@ LAG_RANGE = {"Q": (15, 75), "FY": (20, 105)}
 LAG_CENTRE = {"Q": 35, "FY": 60}
 
 
+def clean_earnings_dates(raw, today=None):
+    """events.json earnings (as stored) → the print dates worth reading, as
+    dates: the list's leading ascending block (data parsed before 2026-11-30
+    carries spilled market data AFTER the real list — prices read as 1900
+    dates, a daily date row), kept to 1990..today, minus runs of ≥ 3 dates
+    chained < 21 days apart (real prints sit ~90 days apart), one per 21 days.
+    The FMP-free core of shared/reportedPrints.ts."""
+    today = today or date.today()
+    lead = []
+    for v in raw or []:
+        s = str(v).strip()[:10]
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", s):
+            continue
+        if lead and s <= lead[-1]:
+            break
+        lead.append(s)
+    ds = [parse_iso(s) for s in lead if "1990-01-01" <= s <= today.isoformat()]
+    keep = [True] * len(ds)
+    i = 0
+    while i < len(ds):
+        j = i
+        while j + 1 < len(ds) and (ds[j + 1] - ds[j]).days < 21:
+            j += 1
+        if j - i + 1 >= 3:
+            for k in range(i, j + 1):
+                keep[k] = False
+        i = j + 1
+    out = []
+    for d, k in zip(ds, keep):
+        if k and (not out or (d - out[-1]).days >= 21):
+            out.append(d)
+    return out
+
+
 def infer_fye_from_lags(periods, reported_for):
     """Pick the fiscal-year-end month under which the periods' report dates
     fall a plausible lag after the calendar ends that month implies. A
@@ -592,7 +626,7 @@ def parse_sheet(sheet, events, warnings):
             elif got:
                 warnings.append(f"{ticker}: report dates don't fit any fiscal year end cleanly (best {calendar.month_abbr[got['month']]}, {got['score']:.0%} of periods)")
         if fye is None and fiscal_cols and events.get(ticker, {}).get("earnings"):
-            earn = sorted(parse_iso(d) for d in events[ticker]["earnings"] if re.match(r"^\d{4}-\d{2}-\d{2}$", d))
+            earn = clean_earnings_dates(events[ticker]["earnings"])
 
             def first_earn_after(p, end):
                 for d in earn:

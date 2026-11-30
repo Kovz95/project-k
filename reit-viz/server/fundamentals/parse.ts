@@ -4,8 +4,11 @@
  * files written into the output directory, {"error": …} on a refusal.
  */
 import { spawn } from "child_process";
+import fs from "fs";
+import os from "os";
 import path from "path";
 import type { DataMode } from "../dataMode";
+import { reportedEarningsByTicker } from "./project";
 
 export interface FundamentalsParseResult {
   ok: boolean;
@@ -26,7 +29,36 @@ export interface FundamentalsParseResult {
 
 const TIMEOUT_MS = 10 * 60 * 1000;
 
-export function runFundamentalsParser(filePath: string, outputDir: string, mode: DataMode, eventsJson: string): Promise<FundamentalsParseResult> {
+/** The parser reads earnings dates only to infer a fiscal year end (no FYE
+ *  cell, no report dates). Hand it the checked print list (shared/
+ *  reportedPrints via reportedEarningsByTicker), not the raw events.json list
+ *  (stale; pre-2026-11-30 parses hold spilled junk). Temp file outside the
+ *  output dir; the original path when anything fails. */
+async function checkedEventsFile(eventsJson: string): Promise<{ file: string; temp: boolean }> {
+  try {
+    const events = JSON.parse(fs.readFileSync(eventsJson, "utf8")) as Record<string, { earnings?: unknown[] }>;
+    const tickers = Object.keys(events).filter((t) => !t.startsWith("__") && Array.isArray(events[t]?.earnings) && events[t].earnings!.length);
+    const checked = await reportedEarningsByTicker(tickers, events);
+    const out: Record<string, { earnings: string[] }> = {};
+    for (const t of tickers) out[t] = { earnings: checked.get(t) ?? [] };
+    const file = path.join(os.tmpdir(), `reit-viz-events-checked-${process.pid}-${Date.now()}.json`);
+    fs.writeFileSync(file, JSON.stringify(out));
+    return { file, temp: true };
+  } catch {
+    return { file: eventsJson, temp: false };
+  }
+}
+
+export async function runFundamentalsParser(filePath: string, outputDir: string, mode: DataMode, eventsJson: string): Promise<FundamentalsParseResult> {
+  const events = await checkedEventsFile(eventsJson);
+  try {
+    return await spawnParser(filePath, outputDir, mode, events.file);
+  } finally {
+    if (events.temp) { try { fs.unlinkSync(events.file); } catch { /* gone */ } }
+  }
+}
+
+function spawnParser(filePath: string, outputDir: string, mode: DataMode, eventsJson: string): Promise<FundamentalsParseResult> {
   const script = path.join(process.cwd(), "scripts", "parse_fundamentals.py");
   return new Promise((resolve, reject) => {
     const proc = spawn("python3", [script, filePath, outputDir], {

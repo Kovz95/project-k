@@ -31,7 +31,7 @@ import { fundamentalsHealth } from "./health";
 import { exportFundamentalsWorkbook } from "./exportWorkbook";
 import { readConceptOverrides, writeConceptOverride } from "./concepts";
 import { CONCEPTS, isConceptId, CONCEPT_VOCABULARY_STAMP } from "@shared/fundamentalConcepts";
-import { projectFundamentals, readProjectionManifest, stampedPeriods, type ProjectionStats, type StampedPeriod } from "./project";
+import { projectFundamentals, readProjectionManifest, reportedEarningsByTicker, stampedPeriods, type ProjectionStats, type StampedPeriod } from "./project";
 
 export interface FundamentalsRouteDeps {
   /** multer single-file middleware factory (routes.ts safeUploadSingle) */
@@ -440,7 +440,7 @@ export function registerFundamentalsRoutes(app: Express, deps: FundamentalsRoute
   // ("2Q26") by the date it is stamped on, or as of a date. Memoized per
   // (mode, projection run); the client caches it for the session.
   let periodsMemo: { key: string; body: any } | null = null;
-  app.get("/api/fundamentals/periods", (_req, res) => {
+  app.get("/api/fundamentals/periods", async (_req, res) => {
     const mode = getActiveMode();
     const dir = modeDataDir(mode);
     const manifest = readProjectionManifest(dir);
@@ -451,11 +451,13 @@ export function registerFundamentalsRoutes(app: Express, deps: FundamentalsRoute
       let events: Record<string, { earnings?: string[] }> = {};
       try { dates = JSON.parse(fs.readFileSync(path.join(dir, "dates.json"), "utf8")); } catch { /* empty mode */ }
       try { events = JSON.parse(fs.readFileSync(path.join(dir, "events.json"), "utf8")); } catch { /* none */ }
+      // The checked print list — the same dates the projection stamped with.
+      const reportDates = await reportedEarningsByTicker(names, events).catch(() => new Map<string, string[]>());
       const tickers: Record<string, { fiscalYearEndMonth: number; Q: StampedPeriod[]; FY: StampedPeriod[] }> = {};
       for (const t of names) {
         const table = readTable(sharedDataDir(), t);
         if (!table) continue;
-        const stamped = stampedPeriods(table, dates, events[t]?.earnings ?? []);
+        const stamped = stampedPeriods(table, dates, reportDates.get(t) ?? []);
         tickers[t] = { fiscalYearEndMonth: table.fiscalYearEndMonth, Q: stamped.Q, FY: stamped.FY };
       }
       periodsMemo = { key, body: { dataMode: mode, shared: true, tickers } };

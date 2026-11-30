@@ -7,8 +7,12 @@
  * is two series) with one point per period, stamped on the first trading
  * day ON OR AFTER the date the market learned the number:
  *   1. the sheet's report-date row,
- *   2. else the first earnings date in events.json within 180 days after the
- *      period end,
+ *   2. else the first earnings date within 180 days after the period end —
+ *      the checked print list (shared/reportedPrints: events.json dates
+ *      confirmed against FMP's report history), never the raw workbook list,
+ *      which goes stale and, parsed before 2026-11-30, holds spilled junk
+ *      (a "print" every trading day from 2026-06-30 for DLR would have stamped
+ *      Q2 on its period end, weeks before the market knew it),
  *   3. else period end + 60 days (quarters) / 75 days (years) — "knew it
  *      later, never earlier".
  * One companion series per cadence, "__fiscal_period_end (Q|FY)", carries the
@@ -27,7 +31,22 @@ import path from "path";
 import { rleDecode, rleEncode, type RleArray } from "../realign";
 import { yieldToLoop } from "../dataWriteLock";
 import { companionSeriesName, type Cadence } from "@shared/fundamentalTransforms";
+import { reportedPrintDates } from "@shared/reportedPrints";
+import { earningsRowsForStamping } from "../earningsHistory";
 import { listTables, readTable, seriesName, type Period, type PeriodTable } from "./store";
+
+/** Checked earnings print dates per ticker (rule 2 above): the workbook list
+ *  from events.json confirmed against FMP's report history (the cached rows;
+ *  one fetch per name with none). The same rule as every client earnings marker. */
+export async function reportedEarningsByTicker(tickers: readonly string[], events: Record<string, { earnings?: unknown[] }>): Promise<Map<string, string[]>> {
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
+  const out = new Map<string, string[]>();
+  for (const t of tickers) {
+    const rows = await earningsRowsForStamping(t).catch(() => []);
+    out.set(t, reportedPrintDates(events[t]?.earnings ?? [], rows, today));
+  }
+  return out;
+}
 
 const MAX_REPORT_LAG_DAYS = 180;
 const FALLBACK_LAG_DAYS: Record<Cadence, number> = { Q: 60, FY: 75 };
@@ -130,6 +149,7 @@ export async function projectFundamentals(dataDir: string, sharedDir: string = d
   };
   const dates: string[] = readJSON(path.join(dataDir, "dates.json"), []);
   const events: Record<string, { earnings?: string[] }> = readJSON(path.join(dataDir, "events.json"), {});
+  const reportDates = dates.length ? await reportedEarningsByTicker(listTables(sharedDir), events) : new Map<string, string[]>();
   const tickersFile = path.join(dataDir, "tickers.json");
   const metas: any[] = readJSON(tickersFile, []);
   const tickerDir = path.join(dataDir, "tickers");
@@ -158,7 +178,7 @@ export async function projectFundamentals(dataDir: string, sharedDir: string = d
 
     const written: string[] = [];
     if (table && dates.length) {
-      const earnings = (events[ticker]?.earnings ?? []).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+      const earnings = reportDates.get(ticker) ?? [];
       for (const cad of ["Q", "FY"] as Cadence[]) {
         const periods = table.periods[cad];
         if (!periods.length) continue;
