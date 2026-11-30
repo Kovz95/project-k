@@ -5,7 +5,7 @@
 //   Fundamentals          scripts/parse_fundamentals.py / docs/fundamentals-workbook-spec.md
 // Keep this in step with those files when a layout rule changes.
 import { useState, type ReactNode } from "react";
-import { BookOpen, CheckCircle2, AlertTriangle } from "lucide-react";
+import { BookOpen, CheckCircle2, AlertTriangle, Download } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
@@ -86,6 +86,49 @@ function Pitfalls({ items }: { items: ReactNode[] }) {
 
 const C = ({ children }: { children: ReactNode }) => <code className="bg-muted px-1 rounded text-[11px]">{children}</code>;
 
+// Example workbooks: client/public/examples/, built by scripts/build-example-workbooks.py
+// (made-up companies DEMOA / DEMOB; each file is checked against its parser).
+const EXAMPLES = {
+  factset: {
+    file: "factset-market-data-example.xlsx",
+    label: "FactSet market data example",
+    what: "2 company sheets (DEMOA_mktdata, DEMOB_mktdata), Tickerlist, Earnings report dates, Ex dividend dates",
+    after: "To try an upload, use Merge into FactSet mode, then remove DEMOA / DEMOB with Delete a ticker.",
+  },
+  bloomberg: {
+    file: "bloomberg-bql-market-data-example.xlsx",
+    label: "Bloomberg (BQL) market data example",
+    what: "2 company sheets with the query text, Ticker and BICS cells and the #date block (values pasted), Earnings dates, Ex Div date",
+    after: "To try an upload, use Merge into Bloomberg mode, then remove DEMOA / DEMOB with Delete a ticker.",
+  },
+  fundamentals: {
+    file: "fundamentals-example.xlsx",
+    label: "Fundamentals example",
+    what: "1 company sheet (DEMOA) with categories, indented sub-categories, report dates and units, plus a Notes sheet",
+    after: "Use it as a template rather than uploading it: fundamentals can only be removed all at once.",
+  },
+} as const;
+
+function ExampleDownload({ kind, compact }: { kind: keyof typeof EXAMPLES; compact?: boolean }) {
+  const ex = EXAMPLES[kind];
+  return (
+    <div className={`rounded-md border border-border bg-muted/30 p-2.5 flex items-start gap-3 ${compact ? "" : "sm:items-center"}`} data-testid={`guide-example-${kind}`}>
+      <a
+        href={`examples/${ex.file}`}
+        download={ex.file}
+        className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-border bg-background text-xs font-medium hover:bg-accent whitespace-nowrap flex-shrink-0"
+        data-testid={`guide-download-${kind}`}
+      >
+        <Download className="w-3.5 h-3.5" /> {compact ? ex.label : "Download example workbook"}
+      </a>
+      <div className="text-[11px] leading-snug min-w-0">
+        <div>{ex.what}. Every number is made up.</div>
+        <div className="text-muted-foreground">{ex.after}</div>
+      </div>
+    </div>
+  );
+}
+
 // ── Tabs ─────────────────────────────────────────────────────────────────────
 
 function StartHere() {
@@ -123,9 +166,18 @@ function StartHere() {
         <p className="text-muted-foreground">Files: <C>.xlsx</C>, <C>.xlsm</C> or <C>.xlsb</C>. To remove one company later, use <strong>Delete a ticker</strong> in Data Management.</p>
       </Section>
 
+      <Section title="Example workbooks">
+        <p>Download one to see a finished layout, or start from it and replace the made-up numbers with your own.</p>
+        <div className="space-y-1.5">
+          <ExampleDownload kind="factset" compact />
+          <ExampleDownload kind="bloomberg" compact />
+          <ExampleDownload kind="fundamentals" compact />
+        </div>
+      </Section>
+
       <Section title="The steps">
         <ol className="list-decimal pl-4 space-y-1">
-          <li>Build the workbook following the tab for your source (FactSet, Bloomberg or Fundamentals).</li>
+          <li>Build the workbook following the tab for your source (FactSet, Bloomberg or Fundamentals) — or start from its example.</li>
           <li>Open Data Management, choose the data mode (market data only) and the upload type.</li>
           <li>Upload. Large workbooks parse in the background; you can close the panel and keep working.</li>
           <li>Run the checks in <strong>After uploading</strong>.</li>
@@ -138,6 +190,7 @@ function StartHere() {
 function FactSetTab() {
   return (
     <div className="space-y-4">
+      <ExampleDownload kind="factset" />
       <Section title="Sheets in the workbook">
         <ul className="list-disc pl-4 space-y-0.5">
           <li><strong>One sheet per company</strong>, named <C>TICKER_mktdata</C> — e.g. <C>WELL_mktdata</C>. A <C>-US</C> before it is fine (<C>WELL-US_mktdata</C> → WELL).</li>
@@ -232,6 +285,7 @@ function FactSetTab() {
 function BloombergTab() {
   return (
     <div className="space-y-4">
+      <ExampleDownload kind="bloomberg" />
       <Section title="Sheets in the workbook">
         <ul className="list-disc pl-4 space-y-0.5">
           <li><strong>One sheet per company</strong>, holding a BQL query's output. The sheet name doesn't matter — the ticker is read from the sheet.</li>
@@ -264,6 +318,7 @@ function BloombergTab() {
           <li><C>#close</C> is required — days without a close are skipped. Weekends and holiday rows that BQL's <C>fill=prev</C> repeated are dropped automatically.</li>
           <li>Keep the query text in B1: it tells the app which dollar items the query already divided by 1m. The repo has a ready query: <C>docs/bloomberg-bql-query-computed-ratios.txt</C>.</li>
           <li>52-week high/low, price changes and growth rates don't need their own items — the app rebuilds them from the daily series.</li>
+          <li>The sheets carry no company name: names are looked up online after the upload, falling back to the ticker.</li>
         </ul>
       </Section>
 
@@ -294,6 +349,7 @@ function BloombergTab() {
 function FundamentalsTab() {
   return (
     <div className="space-y-4">
+      <ExampleDownload kind="fundamentals" />
       <Section title="Sheets and columns">
         <ul className="list-disc pl-4 space-y-0.5">
           <li><strong>One sheet per company</strong>, named just the ticker (<C>WELL</C> or <C>WELL-US</C>). Extra sheets named <C>Cover</C>, <C>Notes</C>, <C>Index</C> or <C>Summary</C> are skipped.</li>
