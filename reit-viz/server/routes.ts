@@ -14,7 +14,7 @@ import { registerChatRoute } from "./chatRoute";
 // dist/, so macro dates must ride inside the bundle, not as a loose file.
 import macroEventsJson from "./macro-events.json";
 import { toRatioSource, compareRatiosWithLive, type RatioSource, type RatioReport } from "./ratioCompare";
-import { realignTickerData, realignTickerFiles, realignTickerFilesAsync, mergeTickerDataByDate, dropStrayDuplicates, rleDecode, rleEncode, type RleArray } from "./realign";
+import { realignTickerData, realignTickerFiles, realignTickerFilesAsync, mergeTickerDataByDate, dropStrayDuplicates, rleDecode, rleEncode, sameAxis, type RleArray } from "./realign";
 import { computeRvVerdictBatch } from "./rvVerdict";
 import { computeSeriesAudit } from "./seriesAudit";
 import { fetchYahooPrices, fetchYahooPricesPaced, clearCache, resolvePriceSymbol, yahooFetchStats, yahooSymbolCandidates, type YahooPriceData } from "./yahooPrices";
@@ -38,7 +38,7 @@ import { computeRevisionMomentum, fyFamilyOf, type RevisionMomentum } from "@sha
 import { parseConceptMetric, resolveConceptMetricName } from "@shared/fundamentalConcepts";
 import { isReportedDerivedName, scopedReportedName, reportedDerivedMapped } from "@shared/derivedMetrics";
 import { registerFundamentalsRoutes, ingestFundamentalsFromWorkbook, parseFundamentalsSheets, applyFundamentalsDirIfAny } from "./fundamentals/routes";
-import { projectFundamentals } from "./fundamentals/project";
+import { projectFundamentals, readProjectionManifest } from "./fundamentals/project";
 import { readCatalog, catalogFile as fundamentalsCatalogFile, type Catalog as FundamentalsCatalog } from "./fundamentals/store";
 import { SI_DELTA_REPORTS, siDeltaAt } from "@shared/siDelta";
 import {
@@ -5210,6 +5210,169 @@ export async function registerRoutes(server: Server, app: Express) {
       res.status(500).json({ error: e.message });
     } finally {
       releaseWrite?.();
+    }
+  });
+
+  // ── Delete ONE ticker from the active data mode, with a restorable backup ──
+  // Removes the ticker's file and its tickers.json / events.json / sources.json
+  // entries. The date axis stays as-is (as in wipe-workbook). Exactly what was
+  // removed is first written to <mode>/deleted-tickers/<TICKER>__<ms>.json; the
+  // restore route realigns it onto whatever the axis is by then. Runs under the
+  // data-write lock, so the price extension's appended Yahoo days are stripped
+  // first (the backup is pure workbook data) and re-applied on release.
+  // Projected fundamentals keys stay out of the backup — a restore re-projects.
+  const DELETE_TICKER_RE = /^[A-Za-z0-9._^=-]{1,24}$/;
+  const DELETED_ID_RE = /^([A-Za-z0-9._^=-]{1,24})__(\d{10,16})$/;
+  const deletedTickersDir = () => path.join(modeDataDir(), "deleted-tickers");
+  const readJSONOr = <T,>(file: string, fallback: T): T => {
+    try { return readJSON(file) as T; } catch { return fallback; }
+  };
+
+  app.post("/api/data/delete-ticker", async (req, res) => {
+    const requested = String(req.body?.ticker ?? "").trim();
+    if (!DELETE_TICKER_RE.test(requested)) return res.status(400).json({ error: "Missing or invalid ticker" });
+    let releaseWrite: (() => void) | null = null;
+    try {
+      releaseWrite = await beginDataWrite("delete-ticker");
+      const dir = modeDataDir();
+      const mode = getActiveMode();
+      const tickersFile = path.join(dir, "tickers.json");
+      const tickers: any[] = readJSONOr(tickersFile, []);
+      const meta = tickers.find((t: any) => String(t?.ticker).toUpperCase() === requested.toUpperCase());
+      const ticker: string = meta?.ticker ?? requested;
+      const tickerFile = path.join(dir, "tickers", `${ticker}.json`);
+      const hasFile = fs.existsSync(tickerFile);
+      if (!meta && !hasFile) return res.status(404).json({ error: `${requested} is not in the ${mode} data` });
+
+      const eventsFile = path.join(dir, "events.json");
+      const sourcesFile = path.join(dir, "sources.json");
+      const events: Record<string, any> = readJSONOr(eventsFile, {});
+      const sources: Record<string, any> = readJSONOr(sourcesFile, {});
+      let data: Record<string, RleArray> | null = hasFile ? readJSON(tickerFile) : null;
+      if (data) {
+        const projected = new Set(readProjectionManifest(dir).keys[ticker] ?? []);
+        if (projected.size) data = Object.fromEntries(Object.entries(data).filter(([k]) => !projected.has(k)));
+      }
+      const id = `${ticker}__${Date.now()}`;
+      const backup = {
+        id, ticker, mode, deletedAt: new Date().toISOString(),
+        dates: readJSONOr<string[]>(path.join(dir, "dates.json"), []),
+        meta: meta ?? null, events: events[ticker] ?? null, source: sources[ticker] ?? null, data,
+      };
+      fs.mkdirSync(deletedTickersDir(), { recursive: true });
+      fs.writeFileSync(path.join(deletedTickersDir(), `${id}.json`), JSON.stringify(backup));
+
+      // Backup is on disk — only now remove anything.
+      if (hasFile) fs.unlinkSync(tickerFile);
+      const remaining = meta ? tickers.filter((t) => t !== meta) : tickers;
+      if (meta) fs.writeFileSync(tickersFile, JSON.stringify(remaining, null, 2));
+      if (ticker in events) { delete events[ticker]; fs.writeFileSync(eventsFile, JSON.stringify(events, null, 2)); }
+      if (ticker in sources) { delete sources[ticker]; fs.writeFileSync(sourcesFile, JSON.stringify(sources, null, 2)); }
+
+      await projectFundamentals(dir, sharedDataDir());
+      datesCache = null; scanCache.clear(); catalogCache = null;
+      console.log(`[delete-ticker] ${mode}: deleted ${ticker} (backup ${id}); ${remaining.length} tickers remain`);
+      res.json({ ok: true, ticker, mode, backupId: id, remaining: remaining.length });
+    } catch (e: any) {
+      console.error("[delete-ticker] Error:", e);
+      res.status(500).json({ error: e.message });
+    } finally {
+      releaseWrite?.();
+    }
+  });
+
+  // Backups of deleted tickers in the active mode, newest first. Listed from the
+  // file names (no multi-MB parses); `present` = the ticker is back in the data
+  // (re-uploaded), so restoring it would collide.
+  app.get("/api/data/deleted-tickers", (_req, res) => {
+    try {
+      const dir = deletedTickersDir();
+      const present = new Set(readJSONOr<any[]>(path.join(modeDataDir(), "tickers.json"), []).map((t: any) => String(t?.ticker).toUpperCase()));
+      const items = (fs.existsSync(dir) ? fs.readdirSync(dir) : [])
+        .map((f) => {
+          const m = f.endsWith(".json") ? DELETED_ID_RE.exec(f.slice(0, -5)) : null;
+          if (!m) return null;
+          const ms = Number(m[2]);
+          return {
+            id: m[0], ticker: m[1], deletedAt: new Date(ms).toISOString(),
+            bytes: fs.statSync(path.join(dir, f)).size, present: present.has(m[1].toUpperCase()), ms,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => !!x)
+        .sort((a, b) => b.ms - a.ms)
+        .map(({ ms: _ms, ...rest }) => rest);
+      res.json({ mode: getActiveMode(), items });
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
+    }
+  });
+
+  app.post("/api/data/deleted-tickers/:id/restore", async (req, res) => {
+    const id = String(req.params.id);
+    if (!DELETED_ID_RE.test(id)) return res.status(400).json({ error: "Invalid backup id" });
+    let releaseWrite: (() => void) | null = null;
+    try {
+      releaseWrite = await beginDataWrite("restore-ticker");
+      const backupFile = path.join(deletedTickersDir(), `${id}.json`);
+      if (!fs.existsSync(backupFile)) return res.status(404).json({ error: "Backup not found" });
+      const b = readJSON(backupFile);
+      const dir = modeDataDir();
+      const tickersFile = path.join(dir, "tickers.json");
+      const tickers: any[] = readJSONOr(tickersFile, []);
+      const tickerFile = path.join(dir, "tickers", `${b.ticker}.json`);
+      if (tickers.some((t: any) => String(t?.ticker).toUpperCase() === String(b.ticker).toUpperCase()) || fs.existsSync(tickerFile)) {
+        return res.status(409).json({ error: `${b.ticker} is in the data again (re-uploaded?) — delete it first to restore this backup` });
+      }
+      const dates: string[] = readJSONOr(path.join(dir, "dates.json"), []);
+      if (b.data) {
+        const fromDates: string[] = Array.isArray(b.dates) ? b.dates : [];
+        const aligned = sameAxis(fromDates, dates)
+          ? b.data
+          : realignTickerData(b.data, fromDates, new Map(dates.map((d, i) => [d, i] as [string, number])), dates.length);
+        fs.mkdirSync(path.dirname(tickerFile), { recursive: true });
+        fs.writeFileSync(tickerFile, JSON.stringify(aligned));
+      }
+      if (b.meta) {
+        tickers.push(b.meta);
+        tickers.sort((x: any, y: any) => String(x.ticker).localeCompare(String(y.ticker)));
+        fs.writeFileSync(tickersFile, JSON.stringify(tickers, null, 2));
+      }
+      if (b.events) {
+        const eventsFile = path.join(dir, "events.json");
+        const events: Record<string, any> = readJSONOr(eventsFile, {});
+        events[b.ticker] = b.events;
+        fs.writeFileSync(eventsFile, JSON.stringify(events, null, 2));
+      }
+      if (b.source) {
+        const sourcesFile = path.join(dir, "sources.json");
+        const sources: Record<string, any> = readJSONOr(sourcesFile, {});
+        sources[b.ticker] = b.source;
+        fs.writeFileSync(sourcesFile, JSON.stringify(sources, null, 2));
+      }
+      await projectFundamentals(dir, sharedDataDir());
+      datesCache = null; scanCache.clear(); catalogCache = null;
+      fs.unlinkSync(backupFile);
+      console.log(`[delete-ticker] ${getActiveMode()}: restored ${b.ticker} from ${id}`);
+      res.json({ ok: true, ticker: b.ticker, mode: getActiveMode(), tickers: tickers.length });
+    } catch (e: any) {
+      console.error("[restore-ticker] Error:", e);
+      res.status(500).json({ error: e.message });
+    } finally {
+      releaseWrite?.();
+    }
+  });
+
+  // Permanently drop a deleted ticker's backup (no data change).
+  app.post("/api/data/deleted-tickers/:id/discard", (req, res) => {
+    const id = String(req.params.id);
+    if (!DELETED_ID_RE.test(id)) return res.status(400).json({ error: "Invalid backup id" });
+    try {
+      const f = path.join(deletedTickersDir(), `${id}.json`);
+      if (!fs.existsSync(f)) return res.status(404).json({ error: "Backup not found" });
+      fs.unlinkSync(f);
+      res.json({ ok: true, id });
+    } catch (e: any) {
+      res.status(500).json({ error: e.message });
     }
   });
 

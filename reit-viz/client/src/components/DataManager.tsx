@@ -17,6 +17,8 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import SeriesHealthPanel from "@/components/SeriesHealthPanel";
 import TickerRenamesPanel from "@/components/TickerRenamesPanel";
+import DeleteTickerPanel from "@/components/DeleteTickerPanel";
+import ExcelFormatGuide from "@/components/ExcelFormatGuide";
 import { RatioSourcePanel } from "@/components/RatioSourcePanel";
 import { DataModeUploadPicker } from "@/components/DataModeUploadPicker";
 import FundamentalsPanel from "@/components/FundamentalsPanel";
@@ -103,6 +105,8 @@ export default function DataManager() {
   // Per-workbook wipe state
   const [wipeWorkbookName, setWipeWorkbookName] = useState<string | null>(null);
   const [wipingWorkbook, setWipingWorkbook] = useState(false);
+  // Single-ticker delete: a workbook-table row icon opens DeleteTickerPanel pre-filled.
+  const [deleteTickerReq, setDeleteTickerReq] = useState<{ ticker: string; nonce: number } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const updateFileInputRef = useRef<HTMLInputElement>(null);
@@ -925,6 +929,12 @@ export default function DataManager() {
           <DialogTitle className="text-base">Data Management</DialogTitle>
         </DialogHeader>
 
+        {/* First-time users: what each upload expects, cell by cell */}
+        <div className="flex items-center gap-2 -mt-1">
+          <ExcelFormatGuide />
+          <span className="text-[11px] text-muted-foreground">New here? Start with the layout guide for FactSet, Bloomberg and fundamentals workbooks.</span>
+        </div>
+
         {/* ═══ MARKET DATA (prices, estimates, multiples — per vendor mode) ═══ */}
         <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground" data-testid="dm-section-market">
           <Database className="w-3 h-3" />
@@ -1544,6 +1554,7 @@ export default function DataManager() {
                                   isStale={isStale}
                                   daysAgo={daysAgo}
                                   formatBytes={formatBytes}
+                                  onRequestDelete={(t) => setDeleteTickerReq({ ticker: t, nonce: Date.now() })}
                                 />
                               </div>
                             )}
@@ -1615,6 +1626,18 @@ export default function DataManager() {
         {/* Ticker renames — carry a symbol change through every saved item */}
         <TickerRenamesPanel refreshKey={uploadResult} />
 
+        {/* Delete one ticker (restorable) — same refresh as a workbook removal */}
+        <DeleteTickerPanel
+          refreshKey={uploadResult}
+          request={deleteTickerReq}
+          onChanged={() => {
+            fetchStatus();
+            if (sourcesData) fetchSources();
+            clearAllCaches();
+            queryClient.invalidateQueries();
+          }}
+        />
+
         {/* ═══ FUNDAMENTALS (shared by both modes): upload box + uploaded-workbooks box ═══ */}
         <div className="pt-1 border-t border-border" />
         <FundamentalsPanel onApplied={() => setUploadResult((r: any) => ({ ...(r ?? {}), fundamentalsAt: Date.now() }))} />
@@ -1625,7 +1648,10 @@ export default function DataManager() {
           <ul className="list-disc pl-4 space-y-0.5">
             <li><strong>Merge</strong> adds new tickers from a second workbook alongside existing data.</li>
             <li><strong>Replace</strong> wipes everything and loads fresh from one workbook.</li>
-            <li>Market workbooks should have <code className="bg-muted px-0.5 rounded">_mktdata</code> sheets per ticker and a <code className="bg-muted px-0.5 rounded">Tickerlist</code> sheet.</li>
+            <li>
+              Market workbooks should have <code className="bg-muted px-0.5 rounded">_mktdata</code> sheets per ticker and a <code className="bg-muted px-0.5 rounded">Tickerlist</code> sheet (FactSet), or one BQL sheet per ticker (Bloomberg) —{" "}
+              <ExcelFormatGuide trigger={<button className="underline hover:text-foreground" data-testid="excel-guide-tips-link">see the layout guide</button>} />.
+            </li>
             <li>Fundamentals workbooks (one sheet per company) upload in the background — several at once — and show up in both modes.</li>
             <li>After upload, data is immediately available across all tabs.</li>
             <li>Your saved workspaces are not affected — they reference tickers by name.</li>
@@ -1647,7 +1673,7 @@ const WB_TICKER_COLUMNS: FilterColumn<{ ticker: string; info: SourceInfo }>[] = 
 ];
 
 function WorkbookTickerTable({
-  workbookName, tickers, sources, tickerSort, isStale, daysAgo, formatBytes,
+  workbookName, tickers, sources, tickerSort, isStale, daysAgo, formatBytes, onRequestDelete,
 }: {
   workbookName: string;
   tickers: string[];
@@ -1656,6 +1682,8 @@ function WorkbookTickerTable({
   isStale: (iso: string) => boolean;
   daysAgo: (iso: string) => number;
   formatBytes: (bytes: number) => string;
+  /** Row trash icon → the Delete-a-ticker panel, pre-filled. */
+  onRequestDelete?: (ticker: string) => void;
 }) {
   const slug = workbookName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "wb";
   const cf = useColumnFilters(WB_TICKER_COLUMNS, { persistKey: `datamanager-sources-${slug}` });
@@ -1685,11 +1713,12 @@ function WorkbookTickerTable({
             <th className="text-right py-1 px-2 font-medium"><SortHeader label="# dates" columnKey="dates" sort={tickerSort} align="right" hintId="datamanager-sources-col-dates" hint={{ does: "Dated rows stored for this ticker in this workbook." }} filter={btn("dates")} /></th>
             <th className="text-right py-1 px-2 font-medium"><SortHeader label="# metrics" columnKey="metrics" sort={tickerSort} align="right" hintId="datamanager-sources-col-metrics" hint={{ does: "Metric series stored for this ticker in this workbook." }} filter={btn("metrics")} /></th>
             <th className="text-right py-1 pl-2 font-medium"><SortHeader label="File size" columnKey="size" sort={tickerSort} align="right" hintId="datamanager-sources-col-size" hint={{ does: "Stored size of this ticker's data, shown as B / KB / MB.", read: "The column filter takes bytes." }} filter={btn("size")} /></th>
+            {onRequestDelete && <th className="w-5" aria-label="Delete" />}
           </tr>
         </thead>
         <tbody>
           {shown.length === 0 && baseRows.length > 0 && (
-            <tr><td colSpan={4} className="py-2 text-center text-muted-foreground" data-testid={`datamanager-sources-${slug}-cf-empty`}>No rows match the column filters.</td></tr>
+            <tr><td colSpan={onRequestDelete ? 5 : 4} className="py-2 text-center text-muted-foreground" data-testid={`datamanager-sources-${slug}-cf-empty`}>No rows match the column filters.</td></tr>
           )}
           {shown.map(({ ticker, info }) => {
             const tickerStale = isStale(info.uploadedAt);
@@ -1707,6 +1736,18 @@ function WorkbookTickerTable({
                 <td className={`py-1 px-2 text-right tabular-nums ${tickerStale ? "text-red-400 dark:text-red-400/85" : "text-muted-foreground"}`}>{info.dates.toLocaleString()}</td>
                 <td className={`py-1 px-2 text-right tabular-nums ${tickerStale ? "text-red-400 dark:text-red-400/85" : "text-muted-foreground"}`}>{info.metrics}</td>
                 <td className={`py-1 pl-2 text-right tabular-nums ${tickerStale ? "text-red-400 dark:text-red-400/85" : "text-muted-foreground"}`}>{formatBytes(info.fileSize)}</td>
+                {onRequestDelete && (
+                  <td className="py-1 pl-1 text-right">
+                    <button
+                      className="p-0.5 rounded text-muted-foreground hover:text-red-400 hover:bg-red-500/15 transition-colors"
+                      onClick={() => onRequestDelete(ticker)}
+                      title={`Delete ${ticker} from this data mode (restorable)`}
+                      data-testid={`delete-ticker-row-${ticker}`}
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </td>
+                )}
               </tr>
             );
           })}
