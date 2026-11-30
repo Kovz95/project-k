@@ -5,6 +5,7 @@
 
 import { MA_INPUT_SOURCES, MA_SOURCE_OVER_TYPES } from "@/lib/indicator-library";
 import { mtfPullbackExpression } from "./pullbackPreset";
+import type { SetupRule } from "./setupRules";
 
 export type ConditionCategory =
   | "price"
@@ -920,6 +921,8 @@ export type ConditionParams = {
   mtfHigherTimeframe?: "weekly" | "daily"; // suffix of the trend legs
   mtfDirection?: "long" | "short";
   mtfLevel?: number; // pullback threshold (RSI / %K level, % off the extreme)
+  mtfRule?: SetupRule; // a user-defined row (type "custom_rule", setupRules.ts)
+  mtfRole?: "trend" | "trigger"; // which list a custom row came from
 };
 
 export interface ConditionEntry {

@@ -8,8 +8,12 @@
  * higher timeframe), the pullback leg runs on the alert timeframe. The Go side
  * checks these exact strings in expr/mtf_pullback_preset_test.go, so change
  * both together.
+ *
+ * User-defined rows (docs/CUSTOM_TREND_SETUP_PLAN.md) are `custom_rule` legs:
+ * the rule model and its strings live in setupRules.ts.
  */
 
+import { ruleExpression, type SetupRule } from "./setupRules";
 import type { ConditionEntry, ConditionParams } from "./types";
 
 export type PullbackPair = "weekly_daily" | "daily_hourly";
@@ -129,7 +133,8 @@ export type MtfPullbackType =
   | "pullback_rsi"
   | "pullback_ema_touch"
   | "pullback_stoch"
-  | "pullback_off_extreme";
+  | "pullback_off_extreme"
+  | "custom_rule";
 
 const SUPERTREND = "supertrend(period=10, multiplier=3, use_hl2=True, use_builtin_atr=True)";
 
@@ -164,6 +169,8 @@ export function mtfPullbackExpression(type: string, params: ConditionParams): st
         ? `gap_pct(Close, highest(High, 20))[-1] <= -${pct}`
         : `gap_pct(Close, lowest(Low, 20))[-1] >= ${pct}`;
     }
+    case "custom_rule":
+      return params.mtfRule ? ruleExpression(params.mtfRule, higher) : "";
     default:
       return "";
   }
@@ -206,6 +213,33 @@ export function pullbackEntries(setup: PullbackSetup): ConditionEntry[] {
     type,
     params: { ...params },
   }));
+}
+
+/**
+ * Entries for a user-defined setup: one `custom_rule` leg per row, trend rows
+ * first. Each leg carries the pair's higher timeframe and the direction like
+ * the built-in legs, so AddAlertForm's replace-on-apply and its
+ * timeframe/AND warnings treat both the same.
+ */
+export function customSetupEntries(
+  pair: PullbackPair,
+  direction: PullbackDirection,
+  trend: SetupRule[],
+  trigger: SetupRule[]
+): ConditionEntry[] {
+  const higher = pullbackPair(pair).higher;
+  const leg = (rule: SetupRule, role: "trend" | "trigger"): ConditionEntry => ({
+    id: crypto.randomUUID(),
+    category: "mtf_pullback",
+    type: "custom_rule",
+    params: {
+      mtfHigherTimeframe: higher,
+      mtfDirection: direction,
+      mtfRule: structuredClone(rule),
+      mtfRole: role,
+    },
+  });
+  return [...trend.map((r) => leg(r, "trend")), ...trigger.map((r) => leg(r, "trigger"))];
 }
 
 /** The preset's expressions, in order (for previews and the Scanner). */
