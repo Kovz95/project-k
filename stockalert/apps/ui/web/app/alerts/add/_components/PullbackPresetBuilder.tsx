@@ -1,6 +1,17 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
+import { toast } from "sonner";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -41,6 +52,8 @@ import {
   type SetupRule,
 } from "./setupRules";
 import { SetupRuleList } from "./SetupRuleRow";
+import { useDeleteMtfSetup, useMtfSetups, useSaveMtfSetup } from "@/lib/hooks/useMtfSetups";
+import { loadSavedMtfSetup, toSavedMtfSetup } from "@/lib/mtf-setup-types";
 
 /**
  * "Pullback in trend" preset builder: pick the timeframe pair and direction,
@@ -52,7 +65,8 @@ import { SetupRuleList } from "./SetupRuleRow";
  * Either list can be "Custom rules", user-defined rows
  * (docs/CUSTOM_TREND_SETUP_PLAN.md). Choosing Custom starts from the built-in
  * that was selected, so the built-ins double as starting points; the
- * templates fill both lists at once.
+ * templates fill both lists at once. Setups with custom rows can be saved by
+ * name and loaded again here or in the other tab (lib/mtf-setup-types.ts).
  */
 export function PullbackPresetBuilder({
   onApply,
@@ -69,6 +83,41 @@ export function PullbackPresetBuilder({
   const long = setup.direction === "long";
   const builtinTrigger = setup.pullbackRule === "custom" ? null : pullbackRuleInfo(setup.pullbackRule);
   const error = validateSetup(setup);
+
+  // Saved setups (shared with the other tab). Loading keeps the pair: rows
+  // are relative, so a setup fits Weekly→Daily and Daily→Hourly alike.
+  const saved = useMtfSetups();
+  const saveSetup = useSaveMtfSetup();
+  const deleteSetup = useDeleteMtfSetup();
+  const [savedPick, setSavedPick] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const savedList = saved.data ?? [];
+  const trimmedName = setup.name.trim();
+  const nameIsSaved = savedList.some((x) => x.name === trimmedName);
+  const loadSaved = (name: string) => {
+    const found = savedList.find((x) => x.name === name);
+    if (found) {
+      setSetup((prev) =>
+        loadSavedMtfSetup(prev, found, (rule, direction) => pullbackRuleInfo(rule).defaultLevel[direction])
+      );
+    }
+    setSavedPick("");
+  };
+  const handleSave = () => {
+    const payload = toSavedMtfSetup(setup);
+    saveSetup.mutate(payload, {
+      onSuccess: () => toast.success(`${nameIsSaved ? "Updated" : "Saved"} setup "${payload.name}".`),
+      onError: (err) => toast.error(err instanceof Error ? err.message : "Failed to save the setup."),
+    });
+  };
+  const handleDelete = () => {
+    const name = trimmedName;
+    deleteSetup.mutate(name, {
+      onSuccess: () => toast.success(`Deleted saved setup "${name}".`),
+      onError: (err) => toast.error(err instanceof Error ? err.message : "Failed to delete the setup."),
+    });
+    setConfirmDelete(false);
+  };
 
   // A new direction or built-in pullback rule resets that rule's threshold to
   // its default for the direction (RSI 40 long / 60 short, etc.). A new pair
@@ -183,6 +232,25 @@ export function PullbackPresetBuilder({
             <span className="text-muted-foreground">({t.direction})</span>
           </Button>
         ))}
+        {savedList.length > 0 && (
+          <Select value={savedPick} onValueChange={loadSaved}>
+            <SelectTrigger className="h-7 w-48 text-xs" aria-label="Load a saved setup">
+              <SelectValue placeholder="Saved setups…" />
+            </SelectTrigger>
+            <SelectContent>
+              {savedList.map((x) => (
+                <SelectItem key={x.name} value={x.name}>
+                  {x.name} <span className="text-muted-foreground">({x.direction})</span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+        {saved.isError && (
+          <span className="text-xs text-muted-foreground" title={String(saved.error)}>
+            (saved setups couldn&apos;t load)
+          </span>
+        )}
       </div>
 
       <div className="space-y-1">
@@ -265,6 +333,35 @@ export function PullbackPresetBuilder({
             <Button
               type="button"
               size="sm"
+              variant="secondary"
+              className="h-8 text-xs"
+              disabled={!trimmedName || error !== null || saveSetup.isPending}
+              title={
+                !trimmedName
+                  ? "Name the setup to save it"
+                  : nameIsSaved
+                    ? `Overwrite the saved setup "${trimmedName}"`
+                    : "Save these rules to load them again here or in the other tab"
+              }
+              onClick={handleSave}
+            >
+              {saveSetup.isPending ? "Saving…" : nameIsSaved ? "Update saved setup" : "Save setup"}
+            </Button>
+            {nameIsSaved && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-8 text-xs text-destructive"
+                disabled={deleteSetup.isPending}
+                onClick={() => setConfirmDelete(true)}
+              >
+                Delete saved
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="sm"
               variant="outline"
               className="h-8 text-xs"
               title="Flip every rule to the other direction (RSI 30 → 70, below → above)"
@@ -307,6 +404,24 @@ export function PullbackPresetBuilder({
         {error && <p className="text-xs text-destructive">{error}</p>}
       </div>
       {footnote && <p className="text-xs text-muted-foreground">{footnote}</p>}
+
+      <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete saved setup?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This removes &ldquo;{trimmedName}&rdquo; from your saved setups. Alerts already created
+              from it keep their conditions.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={handleDelete}>
+              Delete setup
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

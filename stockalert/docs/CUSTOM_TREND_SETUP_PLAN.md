@@ -2,7 +2,7 @@
 
 _Drafted 2026-11-30 on `main` (03436c2). Builds on `docs/MTF_PULLBACK_PLAN.md` (P1–P6, all
 deployed). Branch `feat/custom-trend-setup`. Status: **decisions D1–D6 locked 2026-11-30 (user
-accepted the recommendations). P1 done 2026-11-30 (1bb1782). P2 done 2026-11-30 (uncommitted).**_
+accepted the recommendations). P1 done 2026-11-30 (1bb1782). P2 done 2026-11-30 (6033204). P3 done 2026-11-30 (uncommitted).**_
 
 ## 0. Ask (user's words)
 
@@ -185,7 +185,7 @@ Conditions (all must hold):  …live preview of the strings…
   `pullbackExpressions(setup)`, covered above. Full lint 0 errors (the 19 existing warnings),
   `pnpm build` green.
 
-### P3: Saved setups
+### P3: Saved setups. DONE 2026-11-30
 
 - `lib/mtf-setup-types.ts` (`SETUP_PREFIX = "setup::"`; `SavedSetup { kind: "mtf_setup", name,
   direction, trend: SetupRule[], trigger: SetupRule[] }`) and `actions/mtf-setup-actions.ts`
@@ -197,6 +197,36 @@ Conditions (all must hold):  …live preview of the strings…
   confirmation and delete. TanStack Query hook `useMtfSetups`.
 - Setups store rules, not strings, so they reopen editable. Alerts already created from a setup
   keep their own strings and don't change when the setup is edited.
+- Built as planned, with two UI changes: saved setups load from a **"Saved setups…" picker next
+  to the templates** (a setup fills both lists and the direction, so it doesn't belong in the
+  Trend select), and **overwriting is explicit in the button** ("Update saved setup" once the
+  name matches a saved one) rather than a dialog. Delete has a confirm dialog. Only setups with
+  custom rows and a typed name can be saved. `isSavedMtfSetup` (lib/mtf-setup-types.ts) guards
+  every stored payload, so a hand-edited or corrupt row is skipped, not crashing the builder;
+  the save action re-checks it server-side. Loading keeps the current pair.
+- Verified in the browser against a throwaway in-memory PriceService (preset RPCs + two fake
+  stocks, built from a temp dir inside price_service and deleted): 21 checks. Malformed stored
+  setups skipped; save → `setup::<name>` row with `kind: mtf_setup` and no pair; edit +
+  Update overwrites; load restores rows, name and direction; loading onto Daily→Hourly gives
+  `_daily` strings and applying sets the alert to 1h with no warnings; delete via the dialog
+  reaches the store and the picker disappears; on the **Scanner** (rendered this time, thanks to
+  the fake metadata) the setup saved on Add Alert loads and applies, and the scanner preset
+  picker lists only the real preset. Go tests and UI lint/build green.
+
+### Both pairs (checked 2026-11-30, at the user's request)
+
+Custom rules on Weekly→Daily **and** Daily→Hourly, at every layer:
+- Strings: `expr/custom_setup_rules_test.go` evaluates all 240 row strings on both pairs;
+  "N bars ago" counts weekly bars on a daily alert (checked on a Wednesday) and daily bars on an
+  hourly alert (checked at 16:30 UTC with today's daily bar already stored, which stays hidden).
+- Checker: `alert/custom_setup_checker_test.go` runs the template plus a
+  `change(ema(20), 1)_<tf>[-1] < 0` row through `checkSingleAlert` on realistic paths (weeks
+  built from completed Fridays, days from completed sessions): a new setup fires with finite live
+  values for all four conditions, a continuing one is suppressed by alert-once
+  (`conditions_still_met`) and fires with alert-once off. Both pairs.
+- Discord: `discord/conditions_test.go` — custom setups get plain Weekly/Daily and Daily/Hourly
+  headers, and `change(...)_weekly` / `_daily` rows count as multi-timeframe.
+- UI: the P2 run switched pairs; the P3 run loaded and applied on Daily→Hourly.
 
 ### P4: Verify and roll out
 

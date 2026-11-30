@@ -3,6 +3,7 @@
 import { priceClient } from "@/lib/grpc/channel";
 import type { SavedPreset } from "@/lib/store/scanner";
 import { SCANNER_TEMPLATE_PREFIX } from "@/lib/scanner-template-types";
+import { MTF_SETUP_PREFIX } from "@/lib/mtf-setup-types";
 
 /**
  * Scanner presets are stored server-side (PriceService.*ScannerPreset), keyed by
@@ -11,14 +12,15 @@ import { SCANNER_TEMPLATE_PREFIX } from "@/lib/scanner-template-types";
  * directly. A preset whose stored JSON can't be parsed is skipped rather than
  * failing the whole list.
  *
- * Scanner templates share this table (prefixed names); they are filtered out here
- * so they never leak into the preset dropdown — see scanner-template-actions.ts.
+ * Scanner templates and saved pullback setups share this table (prefixed
+ * names); they are filtered out here so they never leak into the preset
+ * dropdown — see scanner-template-actions.ts and mtf-setup-actions.ts.
  */
 export async function listScannerPresets(): Promise<SavedPreset[]> {
   const res = await priceClient.listScannerPresets({});
   const out: SavedPreset[] = [];
   for (const p of res.presets) {
-    if (p.name.startsWith(SCANNER_TEMPLATE_PREFIX)) continue;
+    if (p.name.startsWith(SCANNER_TEMPLATE_PREFIX) || p.name.startsWith(MTF_SETUP_PREFIX)) continue;
     try {
       out.push(JSON.parse(p.payloadJson) as SavedPreset);
     } catch {

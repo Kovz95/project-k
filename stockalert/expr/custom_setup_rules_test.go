@@ -148,6 +148,33 @@ func TestCustomSetupRuleBarsAgoReadsHigherBars(t *testing.T) {
 	}
 }
 
+// The same on Daily→Hourly: on an hourly alert mid-session, change(x, N)_daily
+// counts days back from yesterday's bar. Today's daily bar is stored here too
+// (as a mid-session manual run would), and stays invisible until 21:00 UTC.
+func TestCustomSetupRuleBarsAgoReadsDailyBarsOnHourly(t *testing.T) {
+	eval := NewEvaluator(indicator.NewDefaultRegistry())
+	days := weekdayStamps(60)
+	daily := swingSeries(days)                                 // includes today's (last) bar
+	hourly := swingSeries(usHours(days[len(days)-3:])[:7*2+3]) // ends today 16:30 UTC
+	ctx := map[string]interface{}{CrossTimeframeDataKey: map[string]*indicator.OHLCV{"hourly": hourly, "daily": daily}}
+
+	d := daily.Close[:len(daily.Close)-1] // yesterday and before: what 16:30 UTC can see
+	for bars := 1; bars <= 3; bars++ {
+		op, err := ParseOperand(fmt.Sprintf("change(Close, %d)_daily[-1]", bars))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := eval.resolveOperand(hourly, op, ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := d[len(d)-1] - d[len(d)-1-bars]
+		if math.Abs(got-want) > 1e-9 {
+			t.Errorf("change(Close, %d)_daily[-1] = %v, want %v (yesterday vs %d days before)", bars, got, want, bars)
+		}
+	}
+}
+
 // resampleWeekly builds completed Friday-stamped weeks from weekday daily bars,
 // like the price updater's resampleDailyToWeekly.
 func resampleWeekly(d *indicator.OHLCV) *indicator.OHLCV {
