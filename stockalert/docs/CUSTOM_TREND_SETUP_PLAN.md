@@ -2,7 +2,7 @@
 
 _Drafted 2026-11-30 on `main` (03436c2). Builds on `docs/MTF_PULLBACK_PLAN.md` (P1–P6, all
 deployed). Branch `feat/custom-trend-setup`. Status: **decisions D1–D6 locked 2026-11-30 (user
-accepted the recommendations). P1 done 2026-11-30 (uncommitted).**_
+accepted the recommendations). P1 done 2026-11-30 (1bb1782). P2 done 2026-11-30 (uncommitted).**_
 
 ## 0. Ask (user's words)
 
@@ -153,7 +153,7 @@ Conditions (all must hold):  …live preview of the strings…
   `mtfPullbackExpression`. Full `expr` suite green; UI lint 0 errors (the 19 existing
   warnings); `pnpm build` green.
 
-### P2: Builder UI (Add Alert and Scanner)
+### P2: Builder UI (Add Alert and Scanner). DONE 2026-11-30
 
 - `PullbackPresetBuilder.tsx`: the trend and trigger selects gain Custom, plus a rule-row editor
   (`SetupRuleRow.tsx`), setup name, templates, Mirror, preview and validation.
@@ -163,6 +163,27 @@ Conditions (all must hold):  …live preview of the strings…
   every leg still carries `mtfHigherTimeframe`.
 - Scanner `applyPullback`: unchanged apart from the setup shape.
 - Gate: `corepack pnpm lint` and `corepack pnpm build` in `apps/ui/web`.
+- Built: `PullbackSetup` gained `trendRows` / `triggerRows` / `name` and a `"custom"` choice for
+  each rule; `pullbackEntries` emits built-in legs and `custom_rule` legs side by side (P1's
+  `customSetupEntries` folded into it). Helpers: `validateSetup`, `mirrorSetup` (rows mirror,
+  built-in RSI/stoch threshold reflects, template name swaps via `SetupTemplate.mirrorId`),
+  `applySetupTemplate`, `renameForPair`, `readsHigherTimeframe`, `pairTimeframeLabels`.
+  Custom names: "<name or Long/Short setup> · Weekly→Daily"; `isPullbackAlertName` also
+  recognises the " · <pair>" suffix, so re-applying replaces it. The direction buttons read
+  plain "Long" / "Short" once anything is custom. Rows (`SetupRuleRow.tsx`) wrap as two
+  units (indicator side, compare side) with the remove button pinned right.
+- Verified: a scratch Node 24 run of the real `.ts` (every built-in rule × direction × pair
+  emits the pre-P2 strings; templates, mirror, mixed built-in + custom, renames, validation,
+  higher-TF hint). In the browser: `next dev` (backend pointed at a dead port) driven by
+  headless Chrome over CDP, 29 checks on /alerts/add: Custom pre-fills from the built-in,
+  templates, Mirror both ways, add row, "its earlier value" → `change(...)_weekly`, an empty
+  period disables Apply with the row error, built-in trigger next to custom trend, the
+  higher-TF hint, a pair switch renames the template, and Apply fills the form (3 conditions,
+  name, 1d, alert-once, no warnings). No browser errors. **The Scanner page was not driven**:
+  it renders nothing without the price service, and Docker wasn't running (starting it would
+  bring back the local stack that sends to real Discord). Its code is unchanged: it takes
+  `pullbackExpressions(setup)`, covered above. Full lint 0 errors (the 19 existing warnings),
+  `pnpm build` green.
 
 ### P3: Saved setups
 

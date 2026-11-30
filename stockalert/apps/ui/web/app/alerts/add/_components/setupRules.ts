@@ -316,6 +316,8 @@ export interface SetupTemplate {
   direction: "long" | "short";
   trend: SetupRule[];
   trigger: SetupRule[];
+  /** The template for the opposite direction (mirrorRule of every row). */
+  mirrorId: string;
 }
 
 const WEAK_TREND: SetupRule[] = [
@@ -335,6 +337,7 @@ export const SETUP_TEMPLATES: readonly SetupTemplate[] = [
     direction: "short",
     trend: WEAK_TREND,
     trigger: OVERSOLD_TRIGGER,
+    mirrorId: "strong_overbought",
   },
   {
     id: "strong_overbought",
@@ -342,5 +345,6 @@ export const SETUP_TEMPLATES: readonly SetupTemplate[] = [
     direction: "long",
     trend: WEAK_TREND.map(mirrorRule),
     trigger: OVERSOLD_TRIGGER.map(mirrorRule),
+    mirrorId: "weak_oversold",
   },
 ];

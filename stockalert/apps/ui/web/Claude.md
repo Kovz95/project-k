@@ -483,7 +483,7 @@ preset legs. In the Scanner it replaces the condition list. The Go test
 together. User-defined rows (docs/CUSTOM_TREND_SETUP_PLAN.md) live in
 `setupRules.ts`: a `SetupRule` is `[higher|lower timeframe] [operand] [op]
 [number | operand | itself N bars ago]`, emitted as `custom_rule` legs
-(`customSetupEntries`, params `mtfRule` + `mtfRole`). Its operand catalog is
+(`pullbackEntries`, params `mtfRule` + `mtfRole`). Its operand catalog is
 mirrored by `expr/custom_setup_rules_test.go`; change both together.
 
 **Conditions Struct format** (sent to backend):
