@@ -1,5 +1,6 @@
 // Event Lab port of SigmaMove.tsx (wholesale copy; only the component name differs).
 // Original: reconstructed from recovered-bundle/SigmaMove-BeLjHH1_.js on 2026-06-11
+import { GlobalPickButton } from "@/components/GlobalTickerPicker";
 import React from "react";
 import { PagePresets } from "@/components/PagePresets";
 import { useUniversePin } from "@/lib/universePin";
@@ -900,8 +901,9 @@ export default function SigmaFamily({ onOpenStudy }: {
   const needQuoteRefreshRef = React.useRef(false);
   const [customTickerInput, setCustomTickerInput] = React.useState("");
   const [customTickerError, setCustomTickerError] = React.useState<string | null>(null);
-  const addCustomTicker = React.useCallback(() => {
-    const tk = customTickerInput.trim().toUpperCase();
+  // `picked`: a symbol from the Global button (the Add button passes its click event).
+  const addCustomTicker = React.useCallback((picked?: unknown) => {
+    const tk = (typeof picked === "string" ? picked : customTickerInput).trim().toUpperCase();
     if (!tk) return;
     setCustomTickerError(null);
     setCustomTickers((prev) => (prev.includes(tk) ? prev : [...prev, tk]));
@@ -2755,6 +2757,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                 className="h-7 px-2 text-[11px] font-mono bg-background border border-border rounded w-[150px] focus:outline-none focus:border-amber-500/60"
                 data-testid="input-custom-ticker"
               /></Hinted>
+              <GlobalPickButton testId="input-custom-ticker-global" onPick={(sym) => addCustomTicker(sym)} />
               <Hinted id="btn-add-custom-ticker"><Button
                 variant="outline"
                 size="sm"

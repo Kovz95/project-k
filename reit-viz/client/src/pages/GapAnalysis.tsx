@@ -8,6 +8,7 @@
 // gapAnalysis.worker.ts). Bars: lib/gapBars. Views: components/gapAnalysis/GapViews.
 // The Open gaps tab is the Gap Fill screener (pages/GapFillScreener, embedded).
 
+import { GlobalPickButton } from "@/components/GlobalTickerPicker";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
@@ -380,6 +381,7 @@ export default function GapAnalysis({ initialTab }: { initialTab?: Tab } = {}) {
                   <input value={s.single} onChange={(e) => set("single", e.target.value.toUpperCase())} onKeyDown={(e) => { if (e.key === "Enter") run(); }}
                     placeholder="Ticker or A/B pair" className={`${inputCls} w-44`} data-testid="gapan-single" />
                 </Hinted>
+                <GlobalPickButton testId="gapan-single-global" onPick={(sym) => set("single", sym)} />
                 <span className="text-[10px] text-muted-foreground">Any symbol Yahoo has; type A/B for a pair ratio.</span>
               </div>
             )}
@@ -480,9 +482,12 @@ export default function GapAnalysis({ initialTab }: { initialTab?: Tab } = {}) {
             )}
             <div className="flex flex-col">
               <span className={label}>Benchmark</span>
-              <Hinted id="gapan-bench">
-                <input value={s.bench} onChange={(e) => set("bench", e.target.value.toUpperCase())} placeholder="none" className={`${inputCls} mt-0.5 w-16`} data-testid="gapan-bench" />
-              </Hinted>
+              <div className="flex items-center gap-1 mt-0.5">
+                <Hinted id="gapan-bench">
+                  <input value={s.bench} onChange={(e) => set("bench", e.target.value.toUpperCase())} placeholder="none" className={`${inputCls} w-16`} data-testid="gapan-bench" />
+                </Hinted>
+                <GlobalPickButton testId="gapan-bench-global" onPick={(sym) => set("bench", sym)} />
+              </div>
             </div>
             <div className="flex-1" />
             {running ? (

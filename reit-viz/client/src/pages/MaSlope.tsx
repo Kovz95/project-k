@@ -10,6 +10,7 @@
 //
 // Math in lib/maSlope, data in lib/maSlopeData, kernels in lib/maSlopeSweep.
 
+import { GlobalPickButton } from "@/components/GlobalTickerPicker";
 import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { useState, useEffect, useMemo, useRef, useCallback, Fragment } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -1230,6 +1231,7 @@ export default function MaSlope() {
                   <datalist id="ma-slope-tickers">
                     {workbook.map((t) => <option key={t.ticker} value={t.ticker.toUpperCase()} />)}
                   </datalist>
+                  <GlobalPickButton testId="dd-ticker-global" onPick={(sym) => setDdTicker(sym)} />
                 </div>
               </label>
               <div className="flex flex-col gap-1">

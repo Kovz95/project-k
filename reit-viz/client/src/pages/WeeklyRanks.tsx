@@ -4,6 +4,7 @@
 //
 // The ranking is YOUR judgment; the app keeps it internally consistent. See
 // docs/conviction-ranking-plan.md and lib/convictionGraph.ts (the pure engine).
+import { GlobalPickButton } from "@/components/GlobalTickerPicker";
 import { getClassTaxonomy, visibleLevelsOf } from "@/lib/classTaxonomy";
 import { createWallFromTickers } from "@/lib/walls";
 import { LayoutGrid as WallIcon } from "lucide-react";
@@ -76,7 +77,9 @@ const GROUP_LEVELS: Array<{ value: GroupLevel; label: string }> = [
 ];
 
 export default function WeeklyRanks() {
-  const { universeTickers } = useUniverse();
+  const { universeTickers, allTickers } = useUniverse();
+  // Every workbook symbol (unfiltered): the universe filter narrows these only.
+  const workbookSet = useMemo(() => new Set(allTickers.map((t) => t.ticker.toUpperCase())), [allTickers]);
   const { baskets, getBasket } = useBaskets();
 
   const { data: tickerMeta = [] } = useQuery({ queryKey: ["/api/tickers"], queryFn: () => getTickers() });
@@ -277,8 +280,11 @@ export default function WeeklyRanks() {
     for (const t of extras) set.add(t);
     for (const t of removed) set.delete(t);
     const arr = [...set];
-    return universeTickers ? arr.filter((t) => universeTickers.has(t)) : arr;
-  }, [members, extras, removed, universeTickers]);
+    // The universe filter hides filtered-out WORKBOOK names. A name added by hand
+    // from outside the workbook (Global / any Yahoo symbol) isn't subject to it.
+    const added = new Set(extras.map((t) => t.toUpperCase()));
+    return universeTickers ? arr.filter((t) => universeTickers.has(t) || (added.has(t.toUpperCase()) && !workbookSet.has(t.toUpperCase()))) : arr;
+  }, [members, extras, removed, universeTickers, workbookSet]);
 
   // Reconcile the order against the book: keep existing ranks, append newcomers
   // (a "to place" tail), drop names no longer in the book.
@@ -496,8 +502,9 @@ export default function WeeklyRanks() {
     });
   };
 
-  const addTicker = () => {
-    const sym = addText.trim().toUpperCase();
+  // `picked`: a symbol from the Global button (the Add button passes its click event).
+  const addTicker = (picked?: unknown) => {
+    const sym = (typeof picked === "string" ? picked : addText).trim().toUpperCase();
     if (!sym) return;
     setRemoved((r) => r.filter((x) => x !== sym));
     setExtras((e) => (e.includes(sym) ? e : [...e, sym]));
@@ -754,6 +761,7 @@ export default function WeeklyRanks() {
             onKeyDown={(e) => { if (e.key === "Enter") addTicker(); }}
             placeholder="Add ticker…" className="h-7 w-28 text-xs" data-testid="wr-add-input" /></Hinted>
           <Hinted id="wr-add-btn"><Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={addTicker} data-testid="wr-add-btn">Add</Button></Hinted>
+          <GlobalPickButton testId="wr-add-global" onPick={(sym) => addTicker(sym)} />
           <Popover open={seedOpen} onOpenChange={setSeedOpen}>
             <Hinted id="wr-seed-group">
               <PopoverTrigger asChild>

@@ -4,6 +4,7 @@
 // β is the factor's effect net of the equity market. Per-ticker regressions run
 // in workers/macroSensitivity.worker.ts (kernel: lib/macroSensitivity.ts).
 
+import { GlobalPickButton } from "@/components/GlobalTickerPicker";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
@@ -564,6 +565,7 @@ export default function MacroSensitivity() {
             placeholder="+ any symbols (AAPL, XLU, …)"
             title="Extra symbols outside the workbook universe (Yahoo prices), comma- or space-separated"
             className={`${inputCls} w-56`} data-testid="msens-extra-symbols" />
+          <GlobalPickButton testId="msens-extra-symbols-global" onPick={(sym) => setExtraSymbols((prev) => (prev.trim() ? `${prev.trim().replace(/[,\s]+$/, "")}, ${sym}` : sym))} />
         </div>
 
         {/* Factor + model config */}
@@ -595,8 +597,11 @@ export default function MacroSensitivity() {
                   ))}
                 </select>
               ) : (
-                <input value={factorTicker} onChange={(e) => setFactorTicker(e.target.value.toUpperCase())}
-                  className={`${inputCls} w-24`} placeholder="TLT" data-testid="msens-factor-ticker" />
+                <span className="flex items-center gap-1">
+                  <input value={factorTicker} onChange={(e) => setFactorTicker(e.target.value.toUpperCase())}
+                    className={`${inputCls} w-24`} placeholder="TLT" data-testid="msens-factor-ticker" />
+                  <GlobalPickButton testId="msens-factor-ticker-global" onPick={(sym) => setFactorTicker(sym)} />
+                </span>
               )}
             </div>
           </div>
@@ -634,8 +639,11 @@ export default function MacroSensitivity() {
                 ))}
               </div>
               {marketCtrl === "custom" && (
-                <input value={customMarket} onChange={(e) => setCustomMarket(e.target.value.toUpperCase())}
-                  className={`${inputCls} w-20`} data-testid="msens-mkt-custom" />
+                <span className="flex items-center gap-1">
+                  <input value={customMarket} onChange={(e) => setCustomMarket(e.target.value.toUpperCase())}
+                    className={`${inputCls} w-20`} data-testid="msens-mkt-custom" />
+                  <GlobalPickButton testId="msens-mkt-custom-global" onPick={(sym) => setCustomMarket(sym)} />
+                </span>
               )}
             </div>
           </div>

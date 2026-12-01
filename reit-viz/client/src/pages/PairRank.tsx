@@ -9,6 +9,7 @@
 // (workers/pairRank.worker.ts, kernel lib/pairRank.ts); aggregation and the
 // triangle census run on the main thread (µs at N=60).
 // See docs/pair-rank-plan.md.
+import { GlobalPickButton } from "@/components/GlobalTickerPicker";
 import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useState, useMemo, useEffect, useRef, useCallback, Fragment } from "react";
@@ -1690,8 +1691,9 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     patch({ presetId: "custom", customSpecs: [...activeSpecs, { id, weight: 1, sign: 1, ...(def?.defaultSeries ? { series: { ...def.defaultSeries } } : {}) }] });
   };
 
-  const addTicker = () => {
-    const t = addText.trim().toUpperCase(); if (!t) return;
+  // `picked`: a symbol from the Global button (the Add button passes its click event).
+  const addTicker = (picked?: unknown) => {
+    const t = (typeof picked === "string" ? picked : addText).trim().toUpperCase(); if (!t) return;
     setLegEdits((prev) => ({ extras: uniq([...prev.extras, t]), removed: prev.removed.filter((x) => x !== t) }));
     setAddText("");
   };
@@ -1708,6 +1710,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
           <Hinted id="prk-add-input"><Input value={addText} onChange={(e) => setAddText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addTicker(); }}
             placeholder="Add leg…" className="h-7 w-24 text-xs" data-testid="prk-add-input" /></Hinted>
           <Hinted id="prk-add-btn"><Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={addTicker} data-testid="prk-add-btn">Add</Button></Hinted>
+          <GlobalPickButton testId="prk-add-global" onPick={(sym) => addTicker(sym)} />
         </div>
         <Hinted id="prk-pairing"><label className="text-[11px] text-muted-foreground flex items-center gap-1">pairs
           <select

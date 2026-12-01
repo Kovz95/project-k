@@ -5,6 +5,7 @@
 // regime parameter is editable and a sensitivity grid shows how the result moves.
 // Workbook names come from the server (with vs-subindustry); baskets, pairs and
 // names outside the workbook run the same engine in a worker (absolute only).
+import { GlobalPickButton } from "@/components/GlobalTickerPicker";
 import { resampleBars, resampleSeries, barsFor } from "@shared/barMode";
 import { usePersistedSort } from "@/lib/useTableSort";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -853,6 +854,9 @@ function ParamBar({ spec, setSpec, catalog, testPrefix: tp, lead, trail, resolve
           onKeyDown={(e) => { if (e.key === "Enter" && tickerDraft.trim()) pickCustom({ kind: "ticker", id: tickerDraft.trim() }); }}
           onBlur={() => { if (tickerDraft.trim() && tickerDraft.trim() !== custom.id) pickCustom({ kind: "ticker", id: tickerDraft.trim() }); }}
           placeholder="e.g. TLT, ^VIX, VNQ" className="h-6 w-28 text-[11px] font-mono" data-testid={`${tp}-ticker`} title="Any workbook name or Yahoo symbol; press Enter" />
+      )}
+      {custom?.kind === "ticker" && (
+        <GlobalPickButton testId={`${tp}-ticker-global`} className="h-6" onPick={(sym) => { setTickerDraft(sym); pickCustom({ kind: "ticker", id: sym }); }} />
       )}
       {custom && resolvedLabel && <span className="text-[10px] text-muted-foreground" data-testid={`${tp}-resolved`}>{resolvedLabel}{drv.changeUnit === "%chg" ? " · changes in %" : ""}</span>}
       {drv.index && (

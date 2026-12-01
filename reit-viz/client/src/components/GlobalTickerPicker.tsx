@@ -9,6 +9,8 @@ import { Input } from "@/components/ui/input";
 import { basketSymbolOf } from "@/lib/basketMembers";
 import { levelOptions, type ScopeRow } from "@/lib/groupScope";
 import { useGroupScope } from "@/lib/useGroupScope";
+import { useUniverse } from "@/lib/universeContext";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import "@/lib/hints/sharedPickers";
 
 const ROW_H = 26;
@@ -144,5 +146,55 @@ export function GlobalPickerSwitch({
       </div>
       {global ? <GlobalTickerList workbook={workbook} onPick={onPick} testIdPrefix={testIdPrefix} height={height} /> : children}
     </>
+  );
+}
+
+/** A small "Global" button beside a FREE-TYPED symbol box (Gap Analysis, Levels,
+ *  Analogs benchmark, Pair Rank "Add leg"…): opens the whole Global Universe list and
+ *  hands the picked symbol to `onPick`. The box keeps its own free typing (A/B pairs,
+ *  comma lists, any Yahoo symbol), which is why these boxes get a button rather than
+ *  being swapped for a dropdown picker. */
+export function GlobalPickButton({
+  onPick,
+  testId,
+  disabled,
+  className,
+  title,
+}: {
+  onPick: (symbol: string, name?: string) => void;
+  testId: string;
+  disabled?: boolean;
+  /** Height / spacing to match the box beside it (default h-7). */
+  className?: string;
+  title?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const { allTickers } = useUniverse();
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <Hinted id="shared-global-pick-button">
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label={title ?? "Pick from the Global Universe"}
+            className={`inline-flex items-center gap-1 px-1.5 h-7 rounded border border-border/60 text-[10px] font-mono text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40 flex-shrink-0 ${className ?? ""}`}
+            data-testid={testId}
+          >
+            <Globe className="w-3 h-3" /> Global
+          </button>
+        </PopoverTrigger>
+      </Hinted>
+      <PopoverContent className="w-[460px] p-0" align="start">
+        {open && (
+          <GlobalTickerList
+            workbook={allTickers as unknown as ScopeRow[]}
+            onPick={(sym, name) => { onPick(sym.toUpperCase(), name); setOpen(false); }}
+            testIdPrefix={testId}
+            height={300}
+          />
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }

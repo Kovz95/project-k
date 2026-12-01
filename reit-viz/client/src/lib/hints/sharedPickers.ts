@@ -168,6 +168,10 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
     does: "Swap this list for the whole Global Universe, with classification filters and search. Names outside the workbook plot from Yahoo.",
     note: "Price-only names have close, open, high, low and volume. Their prices are in local currency.",
   },
+  "shared-global-pick-button": {
+    does: "Pick a name from the whole Global Universe, with classification filters and search. It goes into the box next to it; you can still type any symbol.",
+    note: "Names outside the workbook plot from Yahoo: close, open, high, low and volume, in local currency.",
+  },
   "shared-scope-go-global": {
     does: "Swap the workbook filters for the group control, so the page can run on any group in the Global Universe.",
     note: "Names outside the workbook get Yahoo price and volume only, in local currency. The Workbook button there brings the old filters back.",

@@ -7,6 +7,7 @@
 // per-ticker Detector (merged chart overlaying all four method types + combined
 // levels/trendlines detail tables) on top, and the Crossing Screener table below,
 // both filled by the same Run.
+import { GlobalPickButton } from "@/components/GlobalTickerPicker";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
 import { useState, useEffect, useMemo, useRef, useCallback, type ReactNode } from "react";
 import { useAppContext } from "@/lib/appContext";
@@ -1264,6 +1265,7 @@ export default function LevelsAndTrendlines() {
           {source === "single" && (
             <>
               <Hinted id="cs-single-ticker"><input type="text" value={singleTicker} onChange={(e) => setSingleTicker(isBasketTicker(e.target.value) ? e.target.value : e.target.value.toUpperCase())} placeholder="Ticker (e.g. O)" className="text-[11px] bg-background border border-border rounded px-1.5 py-0.5 font-mono w-32" data-testid="cs-single-ticker" /></Hinted>
+              <GlobalPickButton testId="cs-single-ticker-global" className="h-6" onPick={(sym) => setSingleTicker(sym)} />
               <Hinted id="cs-single-basket"><select
                 value={isBasketTicker(singleTicker) ? extractBasketId(singleTicker) ?? "" : ""}
                 onChange={(e) => { if (e.target.value) setSingleTicker(`BASKET:${e.target.value}`); }}
@@ -1278,8 +1280,10 @@ export default function LevelsAndTrendlines() {
           {source === "pair" && (
             <>
               <Hinted id="cs-pair-a"><input type="text" value={pairTickerA} onChange={(e) => setPairTickerA(e.target.value.toUpperCase())} placeholder="A" className="text-[11px] bg-background border border-border rounded px-1.5 py-0.5 font-mono w-24" data-testid="cs-pair-a" /></Hinted>
+              <GlobalPickButton testId="cs-pair-a-global" className="h-6" onPick={(sym) => setPairTickerA(sym)} />
               <span className="text-[11px] text-muted-foreground">/</span>
               <Hinted id="cs-pair-b"><input type="text" value={pairTickerB} onChange={(e) => setPairTickerB(e.target.value.toUpperCase())} placeholder="B" className="text-[11px] bg-background border border-border rounded px-1.5 py-0.5 font-mono w-24" data-testid="cs-pair-b" /></Hinted>
+              <GlobalPickButton testId="cs-pair-b-global" className="h-6" onPick={(sym) => setPairTickerB(sym)} />
             </>
           )}
           {source === "basket" && (

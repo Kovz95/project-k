@@ -2,6 +2,7 @@
 // the stock did after past dates that matched, for all of them together, each
 // alone, and on an ordinary day (docs/indicator-analogs-plan.md). Indicators come
 // from the existing compute functions; see lib/analogMeasures.ts.
+import { GlobalPickButton } from "@/components/GlobalTickerPicker";
 import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Play, Plus, Square, X } from "lucide-react";
@@ -518,9 +519,12 @@ export default function Analogs() {
         <div className="w-72 flex-shrink-0"><UnifiedTickerPicker tickers={tickers} value={cfg.ticker} onChange={(t: string) => patch({ ticker: t })} label="Stock" testId="analogs-ticker" /></div>
         <label className="flex flex-col gap-0.5 text-[10px] text-muted-foreground">
           Ratio to (pair)
+          <span className="flex items-center gap-1">
           <Hinted id="analogs-pair">
             <Input value={cfg.pairB ?? ""} onChange={(e) => patch({ pairB: e.target.value.toUpperCase().trim() })} placeholder="None, or O…" className="h-7 w-24 text-[11px] font-mono" data-testid="analogs-pair" />
           </Hinted>
+          <GlobalPickButton testId="analogs-pair-global" onPick={(sym) => patch({ pairB: sym })} />
+          </span>
         </label>
         <label className="flex flex-col gap-0.5 text-[10px] text-muted-foreground">
           Bars
@@ -536,10 +540,13 @@ export default function Analogs() {
         </label>
         <label className="flex flex-col gap-0.5 text-[10px] text-muted-foreground">
           Compare with
+          <span className="flex items-center gap-1">
           <Hinted id="analogs-bench">
             <Input value={cfg.bench} onChange={(e) => patch({ bench: e.target.value.toUpperCase().trim() })} placeholder="None, or SPY, VNQ…" className="h-7 w-32 text-[11px] font-mono" data-testid="analogs-bench"
               disabled={!!outcome} title={outcome ? "Off when the outcome is a metric: a metric's change minus a benchmark's price move isn't meaningful." : undefined} />
           </Hinted>
+          <GlobalPickButton testId="analogs-bench-global" disabled={!!outcome} onPick={(sym) => patch({ bench: sym })} />
+          </span>
         </label>
         {!pairB && (
           <div className="flex flex-col gap-0.5 text-[10px] text-muted-foreground" data-testid="analogs-outcome-wrap">
