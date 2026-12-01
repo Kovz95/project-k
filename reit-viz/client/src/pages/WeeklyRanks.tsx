@@ -42,10 +42,20 @@ import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { Hinted, HintExplainer } from "@/components/Hinted";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { WR_HINTS } from "@/lib/hints/weeklyRanks"; // also registers the page's control hints
+import DateInput from "@/components/DateInput";
+import {
+  pinKey, tieKey, localDate, appendLog, dropLastAdd, noteLastAdd, callDate, sortSnapshots,
+  type CallMeta, type CallEvent, type CallSrc, type HistSnapshot,
+} from "@/lib/rankHistory";
+import { HistoryView } from "@/pages/weeklyRanks/HistoryView";
+import { ScorecardView, SC_DEFAULTS, SC_HORIZONS, SC_BUCKETS, type ScSettings } from "@/pages/weeklyRanks/ScorecardView";
+import { StickyNote, History as HistoryIcon, Target } from "lucide-react";
 
-interface Snapshot { id: string; name: string; date: string; order: string[]; pins: Array<[string, string]>; ties?: Array<[string, string]>; }
+type Snapshot = HistSnapshot;
 const SNAP_KEY = "reit-viz:weekly-ranks:snapshots"; // legacy single-list snapshots (migrated into a default list)
 const LISTS_KEY = "reit-viz:weekly-ranks:lists";
+type View = "rank" | "duel" | "changes" | "history" | "scorecard";
+const VIEWS: readonly View[] = ["rank", "duel", "changes", "history", "scorecard"];
 
 // A named ranking list — its own book/scope, order, calls, ties, and snapshots.
 interface RankList {
@@ -61,7 +71,13 @@ interface RankList {
   snapshots: Snapshot[];
   /** Provenance note carried by a Pair Rank import (ladder + per-pin alignment). */
   note?: string;
+  /** When each live call was made + its note (docs/weekly-ranks-history-plan.md §0). */
+  pinMeta?: Record<string, CallMeta>;
+  tieMeta?: Record<string, CallMeta>;
+  /** Append-only record of every call made / retracted. */
+  log?: CallEvent[];
 }
+const nowIso = () => new Date().toISOString();
 const newListId = () => `wl-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
 
 // The six classification levels the app carries on every ticker, coarse→fine.
@@ -100,6 +116,7 @@ export default function WeeklyRanks() {
     level === "none" ? "" : (metaMap.get(t)?.[level] || "— unclassified —");
   // Narrowest level: under Bloomberg BICS subsector only repeats the industry group.
   const sectorLabel = (t: string) => metaMap.get(t)?.subindustry || metaMap.get(t)?.sector || "";
+  const nameOf = useCallback((t: string): string => metaMap.get(t)?.name ?? "", [metaMap]);
 
   // ── Working state (restored per tab via useWorkspaceTab) ──────────────────
   const [order, setOrder] = useState<string[]>([]);
@@ -111,7 +128,7 @@ export default function WeeklyRanks() {
   const [seedOpen, setSeedOpen] = useState(false);
   const [pinFrom, setPinFrom] = useState<string | null>(null); // "pin X over…" armed
   const [tieFrom, setTieFrom] = useState<string | null>(null); // "tie X with…" armed
-  const [view, setView] = useState<"rank" | "duel" | "changes">("rank");
+  const [view, setView] = useState<View>("rank");
   const [groupBy, setGroupBy] = useState<GroupLevel>("subindustry");
   const grpCollapse = useCollapsedGroups("reit-viz:weekly-ranks:collapsed-v1");
   const [skipped, setSkipped] = useState<Set<string>>(new Set()); // duel pairs passed on
@@ -119,7 +136,14 @@ export default function WeeklyRanks() {
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [compareId, setCompareId] = useState<string>("");
   const [snapName, setSnapName] = useState("");
+  const [snapDate, setSnapDate] = useState(() => localDate()); // "" / today = dated today
   const [basketId, setBasketId] = useState(""); // scope basket, owned per-list
+  const [pinMeta, setPinMeta] = useState<Record<string, CallMeta>>({});
+  const [tieMeta, setTieMeta] = useState<Record<string, CallMeta>>({});
+  const [callLog, setCallLog] = useState<CallEvent[]>([]);
+  const [noteEdit, setNoteEdit] = useState<string | null>(null); // "pin:A>B" / "tie:A≈B" being annotated
+  const [noteDraft, setNoteDraft] = useState("");
+  const [scSettings, setScSettings] = useState<ScSettings>(SC_DEFAULTS);
 
   // ── Multiple named lists (each with its own scope/order/calls/snapshots) ──
   const [lists, setLists] = useState<RankList[]>([]);
@@ -140,7 +164,10 @@ export default function WeeklyRanks() {
     setBasketId(l.basketId ?? "");
     setCompareId(l.compareId ?? "");
     setSnapshots(l.snapshots ?? []);
-    setPinFrom(null); setTieFrom(null); setSkipped(new Set()); setDuelUndo([]);
+    setPinMeta(l.pinMeta ?? {});
+    setTieMeta(l.tieMeta ?? {});
+    setCallLog(Array.isArray(l.log) ? l.log : []);
+    setPinFrom(null); setTieFrom(null); setSkipped(new Set()); setDuelUndo([]); setNoteEdit(null);
   }, []);
 
   // Load the lists collection once; migrate the legacy single-list snapshots
@@ -173,8 +200,8 @@ export default function WeeklyRanks() {
   // collection (debounced). Both no-op until hydration completes.
   useEffect(() => {
     if (!hydratedRef.current || !activeId) return;
-    setLists((prev) => prev.map((l) => l.id === activeId ? { ...l, order, pins, ties, extras, removed, basketId, compareId, snapshots } : l));
-  }, [order, pins, ties, extras, removed, basketId, compareId, snapshots, activeId]);
+    setLists((prev) => prev.map((l) => l.id === activeId ? { ...l, order, pins, ties, extras, removed, basketId, compareId, snapshots, pinMeta, tieMeta, log: callLog } : l));
+  }, [order, pins, ties, extras, removed, basketId, compareId, snapshots, pinMeta, tieMeta, callLog, activeId]);
   useEffect(() => {
     if (!hydratedRef.current) return;
     saveServerPref(LISTS_KEY, { activeId, lists });
@@ -184,9 +211,16 @@ export default function WeeklyRanks() {
   //    overwrites an existing book). Consumed once after hydration; the event
   //    covers the already-mounted case, the pending check the remount case.
   const importList = useCallback((imp: WeeklyRanksImport) => {
+    const at = nowIso();
+    const pinsIn = imp.pins.map(([a, b]) => [a, b] as [string, string]);
     const nl: RankList = {
-      id: newListId(), name: imp.name, order: imp.order.slice(), pins: imp.pins.map(([a, b]) => [a, b] as [string, string]),
+      id: newListId(), name: imp.name, order: imp.order.slice(), pins: pinsIn,
       ties: [], extras: imp.legs.slice(), removed: [], basketId: "", compareId: "", snapshots: [], note: imp.note,
+      // Imported calls are dated when they arrive and logged as imports (the
+      // list's own note already says where they came from).
+      pinMeta: Object.fromEntries(pinsIn.map(([a, b]) => [pinKey(a, b), { at }])),
+      tieMeta: {},
+      log: pinsIn.map(([a, b]) => ({ at, kind: "pin" as const, a, b, op: "add" as const, src: "import" as const })),
     };
     setLists((prev) => [...prev, nl]);
     setActiveId(nl.id);
@@ -234,7 +268,7 @@ export default function WeeklyRanks() {
       let name = `${l.name} (from ${otherModeLabel})`;
       for (let k = 2; taken.has(name); k++) name = `${l.name} (from ${otherModeLabel} ${k})`;
       taken.add(name);
-      return { ...l, id: newListId(), name, pins: l.pins ?? [], ties: l.ties ?? [], extras: l.extras ?? [], removed: l.removed ?? [], basketId: l.basketId ?? "", compareId: l.compareId ?? "", snapshots: l.snapshots ?? [] };
+      return { ...l, id: newListId(), name, pins: l.pins ?? [], ties: l.ties ?? [], extras: l.extras ?? [], removed: l.removed ?? [], basketId: l.basketId ?? "", compareId: l.compareId ?? "", snapshots: l.snapshots ?? [], pinMeta: l.pinMeta ?? {}, tieMeta: l.tieMeta ?? {}, log: l.log ?? [] };
     });
     const active = lists.find((l) => l.id === activeId);
     const dropActive = !!active && order.length === 0 && (active.snapshots?.length ?? 0) === 0 && snapshots.length === 0;
@@ -295,8 +329,15 @@ export default function WeeklyRanks() {
   // wipes a restored/custom hand-ranking and it comes back in raw basket order.
   // A genuinely empty book (deselected basket, no extras) leaves the list
   // untouched; use per-row remove to clear names.
+  // Latest calls + meta for effects/handlers that must not re-run on every edit.
+  const callsRef = useRef({ pins, ties, pinMeta, tieMeta });
+  callsRef.current = { pins, ties, pinMeta, tieMeta };
   useEffect(() => {
     if (book.length === 0) return;
+    // A list scoped to a basket that hasn't resolved yet (baskets load async)
+    // would reconcile against the manual adds alone and drop every basket name
+    // — and now also log their calls as dropped. Wait for the basket.
+    if (basketId && !activeBasket) return;
     const bookSet = new Set(book);
     setOrder((prev) => {
       const kept = prev.filter((t) => bookSet.has(t));
@@ -306,16 +347,13 @@ export default function WeeklyRanks() {
       if (next.length === prev.length && next.every((t, i) => t === prev[i])) return prev;
       return next;
     });
-    // Drop pins whose endpoints left the book (basket switch), so the calls
-    // list never shows a name that's no longer ranked.
-    setPins((prev) => {
-      const next = prev.filter(([a, b]) => bookSet.has(a) && bookSet.has(b));
-      return next.length === prev.length ? prev : next;
-    });
-    setTies((prev) => {
-      const next = prev.filter(([a, b]) => bookSet.has(a) && bookSet.has(b));
-      return next.length === prev.length ? prev : next;
-    });
+    // Drop calls whose names left the book (basket switch), so the calls list
+    // never shows a name that's no longer ranked — and record why they went.
+    const cur = callsRef.current;
+    const goneP = cur.pins.filter(([a, b]) => !(bookSet.has(a) && bookSet.has(b)));
+    const goneT = cur.ties.filter(([a, b]) => !(bookSet.has(a) && bookSet.has(b)));
+    if (goneP.length || goneT.length) dropCalls(goneP, goneT, "book");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [book]);
 
   // ── Engine analysis (recompute on every edit; trivial at book size) ───────
@@ -335,11 +373,13 @@ export default function WeeklyRanks() {
   }, [analysis.conflicts]);
   const cycleSet = useMemo(() => new Set(analysis.cycles.flat()), [analysis.cycles]);
 
-  // Last-week ranks from the chosen comparison snapshot (default: latest saved).
+  // Last-week ranks from the chosen comparison snapshot (default: latest by date;
+  // a backdated save lands in date order, so it never becomes "latest" by accident).
+  const snapsByDate = useMemo(() => sortSnapshots(snapshots), [snapshots]);
   const compareSnap = useMemo(() => {
     if (compareId) return snapshots.find((s) => s.id === compareId) ?? null;
-    return snapshots.length ? snapshots[snapshots.length - 1] : null;
-  }, [compareId, snapshots]);
+    return snapsByDate.length ? snapsByDate[snapsByDate.length - 1] : null;
+  }, [compareId, snapshots, snapsByDate]);
   const lastWeekRank = useMemo(() => {
     const m = new Map<string, number>();
     if (compareSnap) compareSnap.order.forEach((t, i) => m.set(t, i + 1));
@@ -413,7 +453,8 @@ export default function WeeklyRanks() {
     moverColFilters: cfMovers.filters,
     moversSortKey: moversSort.sortKey,
     moversSortDir: moversSort.sortDir,
-  }), [activeId, view, groupBy, grpCollapse.collapsed, cf.filters, cfMovers.filters, moversSort.sortKey, moversSort.sortDir]);
+    scorecard: scSettings,
+  }), [activeId, view, groupBy, grpCollapse.collapsed, cf.filters, cfMovers.filters, moversSort.sortKey, moversSort.sortDir, scSettings]);
   const { toggle: toggleGroupCollapse } = grpCollapse;
   const { setSort: setMoversSort } = moversSort;
   const restoreWeeklyRanks = useCallback((s: any) => {
@@ -429,7 +470,7 @@ export default function WeeklyRanks() {
         }
       }
     }
-    if (s.view === "rank" || s.view === "duel" || s.view === "changes") setView(s.view);
+    if (VIEWS.includes(s.view)) setView(s.view);
     if (GROUP_LEVELS.some((g) => g.value === s.groupBy)) setGroupBy(s.groupBy);
     if (Array.isArray(s.collapsedGroups)) {
       const want = new Set<string>(s.collapsedGroups.filter((k: any) => typeof k === "string"));
@@ -441,6 +482,14 @@ export default function WeeklyRanks() {
     if (s.moverColFilters !== undefined) cfMovers.setAll(s.moverColFilters);
     if (typeof s.moversSortKey === "string" && (s.moversSortDir === "asc" || s.moversSortDir === "desc")) {
       setMoversSort(s.moversSortKey, s.moversSortDir);
+    }
+    const sc = s.scorecard;
+    if (sc && typeof sc === "object") {
+      setScSettings({
+        horizon: SC_HORIZONS.some((x) => x.v === sc.horizon) ? sc.horizon : SC_DEFAULTS.horizon,
+        bucket: SC_BUCKETS.some((x) => x.v === sc.bucket) ? sc.bucket : SC_DEFAULTS.bucket,
+        scope: sc.scope === "live" ? "live" : "all",
+      });
     }
   }, [loadListIntoWorking, toggleGroupCollapse, cf.setAll, cfMovers.setAll, setMoversSort]);
   useWorkspaceTab("weekly-ranks", serializeWeeklyRanks, restoreWeeklyRanks);
@@ -517,11 +566,28 @@ export default function WeeklyRanks() {
     setExtras((e) => [...new Set([...e, ...add])]);
     setSeedOpen(false);
   };
+  /** Remove calls and log each removal (the note travels with it). `src` "row" =
+   *  retracted by hand; "book" = one of its names left the book. */
+  function dropCalls(gonePins: Array<[string, string]>, goneTies: Array<[string, string]>, src: CallSrc) {
+    if (!gonePins.length && !goneTies.length) return;
+    const { pinMeta: pm, tieMeta: tm } = callsRef.current;
+    const pk = new Set(gonePins.map(([a, b]) => pinKey(a, b)));
+    const tk = new Set(goneTies.map(([a, b]) => tieKey(a, b)));
+    const at = nowIso();
+    setPins((p) => { const n = p.filter(([a, b]) => !pk.has(pinKey(a, b))); return n.length === p.length ? p : n; });
+    setTies((t) => { const n = t.filter(([a, b]) => !tk.has(tieKey(a, b))); return n.length === t.length ? t : n; });
+    setPinMeta((m) => { if (![...pk].some((k) => k in m)) return m; const n = { ...m }; pk.forEach((k) => delete n[k]); return n; });
+    setTieMeta((m) => { if (![...tk].some((k) => k in m)) return m; const n = { ...m }; tk.forEach((k) => delete n[k]); return n; });
+    setCallLog((l) => appendLog(l,
+      ...gonePins.map(([a, b]) => ({ at, kind: "pin" as const, a, b, op: "remove" as const, src, note: pm[pinKey(a, b)]?.note })),
+      ...goneTies.map(([a, b]) => ({ at, kind: "tie" as const, a, b, op: "remove" as const, src, note: tm[tieKey(a, b)]?.note })),
+    ));
+  }
+
   const removeTicker = (ticker: string) => {
     setExtras((e) => e.filter((x) => x !== ticker));
     setRemoved((r) => (r.includes(ticker) ? r : [...r, ticker]));
-    setPins((p) => p.filter(([a, b]) => a !== ticker && b !== ticker));
-    setTies((t) => t.filter(([a, b]) => a !== ticker && b !== ticker));
+    dropCalls(pins.filter(([a, b]) => a === ticker || b === ticker), ties.filter(([a, b]) => a === ticker || b === ticker), "book");
     // Filter the order directly — don't rely on the reconcile effect, which
     // no-ops when removing the last name empties the book (the guard above).
     setOrder((o) => o.filter((t) => t !== ticker));
@@ -529,18 +595,48 @@ export default function WeeklyRanks() {
     if (tieFrom === ticker) setTieFrom(null);
   };
 
-  const addTie = (a: string, b: string) => {
-    if (a === b) return;
+  /** Make a call: stamp it with now and log it. Returns false when it already stood. */
+  const addTie = (a: string, b: string, src: CallSrc = "row"): boolean => {
+    if (a === b || ties.some(([x, y]) => pairKey(x, y) === pairKey(a, b))) return false;
+    const at = nowIso();
     setTies((t) => (t.some(([x, y]) => pairKey(x, y) === pairKey(a, b)) ? t : [...t, [a, b]]));
+    setTieMeta((m) => ({ ...m, [tieKey(a, b)]: { at } }));
+    setCallLog((l) => appendLog(l, { at, kind: "tie", a, b, op: "add", src }));
+    return true;
   };
-  const delTie = (a: string, b: string) => setTies((t) => t.filter(([x, y]) => pairKey(x, y) !== pairKey(a, b)));
+  const delTie = (a: string, b: string) => dropCalls([], ties.filter(([x, y]) => pairKey(x, y) === pairKey(a, b)), "row");
 
-  const addPin = (winner: string, loser: string) => {
-    if (winner === loser) return;
+  const addPin = (winner: string, loser: string, src: CallSrc = "row"): boolean => {
+    if (winner === loser || pins.some(([a, b]) => a === winner && b === loser)) return false;
+    const at = nowIso();
     setPins((p) => (p.some(([a, b]) => a === winner && b === loser) ? p : [...p, [winner, loser]]));
+    setPinMeta((m) => ({ ...m, [pinKey(winner, loser)]: { at } }));
+    setCallLog((l) => appendLog(l, { at, kind: "pin", a: winner, b: loser, op: "add", src }));
+    return true;
   };
-  const delPin = (winner: string, loser: string) =>
-    setPins((p) => p.filter(([a, b]) => !(a === winner && b === loser)));
+  const delPin = (winner: string, loser: string) => dropCalls([[winner, loser]], [], "row");
+
+  /** Set / clear a live call's note (also kept on its latest logged add). */
+  const setCallNote = (kind: "pin" | "tie", a: string, b: string, note: string) => {
+    const k = kind === "pin" ? pinKey(a, b) : tieKey(a, b);
+    const txt = note.trim();
+    const upd = (m: Record<string, CallMeta>) => {
+      const cur = m[k] ?? { at: "" }; // a legacy call has no stamp; the note alone is fine
+      return { ...m, [k]: { ...cur, note: txt || undefined } };
+    };
+    if (kind === "pin") setPinMeta(upd); else setTieMeta(upd);
+    setCallLog((l) => noteLastAdd(l, kind, a, b, txt));
+  };
+  /** "Nov 3" for a stamped call, "by Oct 27" for a legacy one first seen in a snapshot. */
+  const callDateLabel = (kind: "pin" | "tie", a: string, b: string): { text: string; title: string } => {
+    const meta = kind === "pin" ? pinMeta[pinKey(a, b)] : tieMeta[tieKey(a, b)];
+    const cd = callDate(kind, a, b, meta, snapshots);
+    if (!cd.date) return { text: "undated", title: "Made before calls were dated, and in no saved snapshot." };
+    const pretty = new Date(`${cd.date}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: cd.date.slice(0, 4) === localDate().slice(0, 4) ? undefined : "numeric" });
+    return cd.inferred
+      ? { text: `by ${pretty}`, title: `Made before calls were dated; first seen in the snapshot dated ${cd.date}.` }
+      : { text: pretty, title: `Made ${new Date(meta!.at).toLocaleString()}` };
+  };
 
   // Click a row while "pin from X" is armed → assert X ▸ (clicked). Else arm.
   const onRowPinClick = (ticker: string) => {
@@ -565,24 +661,28 @@ export default function WeeklyRanks() {
 
   // ── Duel flow ─────────────────────────────────────────────────────────────
   const answerDuel = (winner: string, loser: string) => {
-    addPin(winner, loser);
-    setDuelUndo((u) => [...u, { kind: "pin", a: winner, b: loser }]);
+    if (addPin(winner, loser, "duel")) setDuelUndo((u) => [...u, { kind: "pin", a: winner, b: loser }]);
   };
   const answerTie = (a: string, b: string) => {
-    addTie(a, b);
-    setDuelUndo((u) => [...u, { kind: "tie", a, b }]);
+    if (addTie(a, b, "duel")) setDuelUndo((u) => [...u, { kind: "tie", a, b }]);
   };
   const skipDuel = () => {
     if (analysis.nextDuel) setSkipped((s) => new Set(s).add(pairKey(analysis.nextDuel![0], analysis.nextDuel![1])));
   };
+  // Undo takes the answer back as if it was never given: the call, its stamp and
+  // its log entry all go (a retraction would leave a "retracted" record instead).
   const undoDuel = () => {
-    setDuelUndo((u) => {
-      if (!u.length) return u;
-      const last = u[u.length - 1];
-      if (last.kind === "pin") setPins((p) => p.filter(([x, y]) => !(x === last.a && y === last.b)));
-      else setTies((t) => t.filter(([x, y]) => pairKey(x, y) !== pairKey(last.a, last.b)));
-      return u.slice(0, -1);
-    });
+    const last = duelUndo[duelUndo.length - 1];
+    if (!last) return;
+    setDuelUndo((u) => u.slice(0, -1));
+    if (last.kind === "pin") {
+      setPins((p) => p.filter(([x, y]) => !(x === last.a && y === last.b)));
+      setPinMeta((m) => { const n = { ...m }; delete n[pinKey(last.a, last.b)]; return n; });
+    } else {
+      setTies((t) => t.filter(([x, y]) => pairKey(x, y) !== pairKey(last.a, last.b)));
+      setTieMeta((m) => { const n = { ...m }; delete n[tieKey(last.a, last.b)]; return n; });
+    }
+    setCallLog((l) => dropLastAdd(l, last.kind, last.a, last.b));
   };
   const resetSkips = () => setSkipped(new Set());
 
@@ -600,14 +700,15 @@ export default function WeeklyRanks() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, analysis.nextDuel]);
+  }, [view, analysis.nextDuel, duelUndo]);
 
   const saveSnapshot = () => {
-    const now = new Date();
-    const iso = now.toISOString().slice(0, 10);
+    const today = localDate(); // LOCAL date: an evening save in New York is not stamped tomorrow (UTC)
+    const iso = /^\d{4}-\d{2}-\d{2}$/.test(snapDate) && snapDate <= today ? snapDate : today;
     // Hash the full order AND pin content (not just pin count) so two distinct
     // rankings saved the same day don't collide onto one id and overwrite.
     const sig = order.join(",") + "|" + pins.map(([a, b]) => `${a}>${b}`).join(",");
+    const pickMeta = <T,>(m: Record<string, T>, keys: string[]) => Object.fromEntries(keys.filter((k) => k in m).map((k) => [k, m[k]]));
     const snap: Snapshot = {
       id: `${iso}-${Math.abs(hashStr(sig)).toString(36)}`,
       name: snapName.trim() || `Week of ${iso}`,
@@ -615,11 +716,32 @@ export default function WeeklyRanks() {
       order: order.slice(),
       pins: pins.map(([a, b]) => [a, b] as [string, string]),
       ties: ties.map(([a, b]) => [a, b] as [string, string]),
+      savedAt: nowIso(),
+      ...(iso < today ? { backdated: true } : {}),
+      // The calls' dates + notes as they stood, so History shows them later even
+      // after a call is retracted or its note edited.
+      pinMeta: pickMeta(pinMeta, pins.map(([a, b]) => pinKey(a, b))),
+      tieMeta: pickMeta(tieMeta, ties.map(([a, b]) => tieKey(a, b))),
     };
     const next = [...snapshots.filter((s) => s.id !== snap.id), snap];
     setSnapshots(next);
     saveServerPref(SNAP_KEY, next);
     setSnapName("");
+    setSnapDate(today);
+  };
+  const renameSnapshot = (id: string, name: string) => {
+    const nm = name.trim();
+    if (!nm) return;
+    setSnapshots((s) => s.map((x) => (x.id === id ? { ...x, name: nm } : x)));
+  };
+  /** History › Load this order: replace the working order with a snapshot's (calls untouched). */
+  const loadSnapshotOrder = (snap: Snapshot) => {
+    const inList = new Set(order);
+    // Names no longer in the list can't be ranked; names added since go to the tail.
+    const kept = snap.order.filter((t) => inList.has(t));
+    const keptSet = new Set(kept);
+    setOrder([...kept, ...order.filter((t) => !keptSet.has(t))]);
+    setView("rank");
   };
   const deleteSnapshot = (id: string) => {
     const next = snapshots.filter((s) => s.id !== id);
@@ -649,6 +771,39 @@ export default function WeeklyRanks() {
 
   const pct = (v: number) => `${Math.round(v * 100)}%`;
   const duel = analysis.nextDuel;
+
+  // ── A call's date + note (right rail "Your calls" and "Ties") ──────────────
+  const callEditKey = (kind: "pin" | "tie", a: string, b: string) => `${kind}:${kind === "pin" ? pinKey(a, b) : tieKey(a, b)}`;
+  const noteOf = (kind: "pin" | "tie", a: string, b: string) => (kind === "pin" ? pinMeta[pinKey(a, b)] : tieMeta[tieKey(a, b)])?.note ?? "";
+  const renderCallTail = (kind: "pin" | "tie", a: string, b: string) => {
+    const d = callDateLabel(kind, a, b);
+    const note = noteOf(kind, a, b);
+    const k = callEditKey(kind, a, b);
+    return (<>
+      <Hinted id={`wr-${kind}-date`} hint={{ does: d.title }} className="ml-auto">
+        <span className={`ml-auto text-[9.5px] font-sans whitespace-nowrap ${d.text === "undated" ? "text-muted-foreground dark:text-muted-foreground/85 italic" : "text-muted-foreground"}`} data-testid={`wr-${kind}-date-${a}-${b}`}>{d.text}</span>
+      </Hinted>
+      <Hinted id={`wr-${kind}-note-btn`} hint={note ? { does: "Edit the reason for this call.", read: note } : undefined}>
+        <button className={`${note ? "text-amber-400" : "text-muted-foreground hover:text-foreground"}`}
+          onClick={() => { if (noteEdit === k) { setNoteEdit(null); return; } setNoteDraft(note); setNoteEdit(k); }}
+          data-testid={`wr-${kind}-note-btn-${a}-${b}`}><StickyNote className="w-3 h-3" /></button>
+      </Hinted>
+    </>);
+  };
+  const renderCallNote = (kind: "pin" | "tie", a: string, b: string) => {
+    const k = callEditKey(kind, a, b);
+    const note = noteOf(kind, a, b);
+    if (noteEdit === k) {
+      const commit = () => { setCallNote(kind, a, b, noteDraft); setNoteEdit(null); };
+      return (
+        <Hinted id={`wr-${kind}-note`}><Input autoFocus value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") commit(); else if (e.key === "Escape") setNoteEdit(null); }}
+          onBlur={commit} placeholder="Why? (Enter to save)" maxLength={500}
+          className="h-6 mt-0.5 text-[10.5px]" data-testid={`wr-${kind}-note-${a}-${b}`} /></Hinted>
+      );
+    }
+    return note ? <div className="text-[10px] text-muted-foreground pl-1 leading-snug break-words" data-testid={`wr-${kind}-note-text-${a}-${b}`}>{note}</div> : null;
+  };
 
   // One ranked row — reused by the flat list and every classification group.
   const renderRow = (t: string) => {
@@ -747,7 +902,7 @@ export default function WeeklyRanks() {
         </div>
         {/* View toggle */}
         <div className="inline-flex rounded border border-border overflow-hidden h-7">
-          {([["rank", "Rank", ListOrdered], ["duel", "Duel", Swords], ["changes", "Changes", TrendingUp]] as const).map(([v, label, Icon]) => (
+          {([["rank", "Rank", ListOrdered], ["duel", "Duel", Swords], ["changes", "Changes", TrendingUp], ["history", "History", HistoryIcon], ["scorecard", "Scorecard", Target]] as const).map(([v, label, Icon]) => (
             <Hinted key={v} id={`wr-view-${v}`}><button onClick={() => setView(v)} data-testid={`wr-view-${v}`}
               className={`px-2 text-xs flex items-center gap-1 ${v !== "rank" ? "border-l border-border" : ""} ${view === v ? "bg-primary text-primary-foreground" : "bg-card hover:bg-muted text-muted-foreground"}`}>
               <Icon className="w-3 h-3" />{label}
@@ -814,13 +969,16 @@ export default function WeeklyRanks() {
           storageKey="reit-viz:weekly-ranks:presets"
           label="Presets"
           testIdPrefix="wr-presets"
-          capture={() => ({ order, pins, ties, extras, removed, compareId, colFilters: cf.filters, changesColFilters: cfMovers.filters })}
+          capture={() => ({ order, pins, ties, pinMeta, tieMeta, extras, removed, compareId, colFilters: cf.filters, changesColFilters: cfMovers.filters })}
           apply={(c: any) => {
             if (c?.colFilters !== undefined) cf.setAll(c.colFilters);
             if (c?.changesColFilters !== undefined) cfMovers.setAll(c.changesColFilters);
             if (Array.isArray(c?.order)) setOrder(c.order.filter((x: any) => typeof x === "string"));
             if (Array.isArray(c?.pins)) setPins(c.pins.filter((p: any) => Array.isArray(p) && p.length === 2));
             if (Array.isArray(c?.ties)) setTies(c.ties.filter((p: any) => Array.isArray(p) && p.length === 2));
+            // The preset's call dates/notes come with its calls (older presets have none → undated).
+            if (Array.isArray(c?.pins)) setPinMeta(c?.pinMeta && typeof c.pinMeta === "object" ? c.pinMeta : {});
+            if (Array.isArray(c?.ties)) setTieMeta(c?.tieMeta && typeof c.tieMeta === "object" ? c.tieMeta : {});
             if (Array.isArray(c?.extras)) setExtras(c.extras.filter((x: any) => typeof x === "string"));
             if (Array.isArray(c?.removed)) setRemoved(c.removed.filter((x: any) => typeof x === "string"));
             if (typeof c?.compareId === "string") setCompareId(c.compareId);
@@ -835,8 +993,8 @@ export default function WeeklyRanks() {
         <span className="text-muted-foreground">compare vs</span>
         <Hinted id="wr-snapshot-select"><select value={compareId} onChange={(e) => setCompareId(e.target.value)}
           className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="wr-snapshot-select">
-          <option value="">latest ({snapshots.length ? snapshots[snapshots.length - 1].name : "none"})</option>
-          {snapshots.slice().reverse().map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          <option value="">latest ({snapsByDate.length ? snapsByDate[snapsByDate.length - 1].name : "none"})</option>
+          {snapsByDate.slice().reverse().map((s) => <option key={s.id} value={s.id}>{s.name}{s.name.includes(s.date) ? "" : ` · ${s.date}`}</option>)}
         </select></Hinted>
         {compareSnap && (
           <Hinted id="wr-snapshot-delete"><button className="text-muted-foreground hover:text-destructive" onClick={() => deleteSnapshot(compareSnap.id)}
@@ -845,8 +1003,12 @@ export default function WeeklyRanks() {
         <div className="h-4 w-px bg-border mx-0.5" />
         <Hinted id="wr-snapshot-name"><Input value={snapName} onChange={(e) => setSnapName(e.target.value)} placeholder="Snapshot name…"
           className="h-6 w-40 text-[11px]" data-testid="wr-snapshot-name" /></Hinted>
-        <Hinted id="wr-snapshot-save"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={saveSnapshot} data-testid="wr-snapshot-save">
-          <Save className="w-3 h-3" /> Save this week
+        <Hinted id="wr-snapshot-date" span><span className="inline-flex items-center gap-1">
+          <span className="text-muted-foreground">dated</span>
+          <DateInput value={snapDate} onChange={setSnapDate} max={localDate()} data-testid="wr-snapshot-date" />
+        </span></Hinted>
+        <Hinted id="wr-snapshot-save"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={saveSnapshot} disabled={order.length === 0} data-testid="wr-snapshot-save">
+          <Save className="w-3 h-3" /> {snapDate && snapDate < localDate() ? "Save as of date" : "Save this week"}
         </Button></Hinted>
         <div className="h-4 w-px bg-border mx-0.5" />
         <span className="text-muted-foreground">group by</span>
@@ -946,12 +1108,16 @@ export default function WeeklyRanks() {
               {pins.map(([a, b]) => {
                 const onCycle = analysis.cyclePins.some(([x, y]) => x === a && y === b);
                 return (
-                  <div key={`${a}>${b}`} className={`flex items-center gap-1 text-[11px] font-mono ${onCycle ? "text-rose-400" : ""}`} data-testid={`wr-pin-${a}-${b}`}>
-                    <span className="font-semibold">{a}</span>
-                    <span className="text-muted-foreground">▸</span>
-                    <span>{b}</span>
-                    {onCycle && <span className="text-[9px]">⟳</span>}
-                    <Hinted id="wr-pin-del" className="ml-auto"><button className="ml-auto text-muted-foreground hover:text-destructive" onClick={() => delPin(a, b)} data-testid={`wr-pin-del-${a}-${b}`}><X className="w-3 h-3" /></button></Hinted>
+                  <div key={`${a}>${b}`} data-testid={`wr-pin-${a}-${b}`}>
+                    <div className={`flex items-center gap-1 text-[11px] font-mono ${onCycle ? "text-rose-400" : ""}`}>
+                      <span className="font-semibold">{a}</span>
+                      <span className="text-muted-foreground">▸</span>
+                      <span>{b}</span>
+                      {onCycle && <span className="text-[9px]">⟳</span>}
+                      {renderCallTail("pin", a, b)}
+                      <Hinted id="wr-pin-del"><button className="text-muted-foreground hover:text-destructive" onClick={() => delPin(a, b)} data-testid={`wr-pin-del-${a}-${b}`}><X className="w-3 h-3" /></button></Hinted>
+                    </div>
+                    {renderCallNote("pin", a, b)}
                   </div>
                 );
               })}
@@ -973,12 +1139,16 @@ export default function WeeklyRanks() {
                   {ties.map(([a, b]) => {
                     const bad = analysis.tieContradictions.some(([x, y]) => pairKey(x, y) === pairKey(a, b));
                     return (
-                      <div key={pairKey(a, b)} className={`flex items-center gap-1 text-[11px] font-mono ${bad ? "text-rose-400" : "text-violet-300"}`} data-testid={`wr-tie-${a}-${b}`}>
-                        <span className="font-semibold">{a}</span>
-                        <span>≈</span>
-                        <span>{b}</span>
-                        {bad && <span className="text-[9px]" title="You also pinned a strict preference between these — contradiction">⚠</span>}
-                        <Hinted id="wr-tie-del" className="ml-auto"><button className="ml-auto text-muted-foreground hover:text-destructive" onClick={() => delTie(a, b)} data-testid={`wr-tie-del-${a}-${b}`}><X className="w-3 h-3" /></button></Hinted>
+                      <div key={pairKey(a, b)} data-testid={`wr-tie-${a}-${b}`}>
+                        <div className={`flex items-center gap-1 text-[11px] font-mono ${bad ? "text-rose-400" : "text-violet-300"}`}>
+                          <span className="font-semibold">{a}</span>
+                          <span>≈</span>
+                          <span>{b}</span>
+                          {bad && <span className="text-[9px]" title="You also pinned a strict preference between these — contradiction">⚠</span>}
+                          {renderCallTail("tie", a, b)}
+                          <Hinted id="wr-tie-del"><button className="text-muted-foreground hover:text-destructive" onClick={() => delTie(a, b)} data-testid={`wr-tie-del-${a}-${b}`}><X className="w-3 h-3" /></button></Hinted>
+                        </div>
+                        {renderCallNote("tie", a, b)}
                       </div>
                     );
                   })}
@@ -1096,6 +1266,40 @@ export default function WeeklyRanks() {
             </div>
           )}
         </div>
+      )}
+
+      {/* ── History view (snapshots, calls in force, pair lookup, call log) ── */}
+      {view === "history" && (
+        <HistoryView
+          snapshots={snapshots}
+          order={order}
+          pins={pins}
+          ties={ties}
+          pinMeta={pinMeta}
+          log={callLog}
+          analysis={analysis}
+          nameOf={nameOf}
+          compareId={compareSnap?.id ?? ""}
+          onCompare={setCompareId}
+          onLoadOrder={loadSnapshotOrder}
+          onDelete={deleteSnapshot}
+          onRename={renameSnapshot}
+          listName={activeList?.name ?? ""}
+        />
+      )}
+
+      {/* ── Scorecard view (did the rankings and calls work?) ───────────────── */}
+      {view === "scorecard" && (
+        <ScorecardView
+          snapshots={snapshots}
+          order={order}
+          pins={pins}
+          pinMeta={pinMeta}
+          log={callLog}
+          nameOf={nameOf}
+          settings={scSettings}
+          setSettings={setScSettings}
+        />
       )}
     </div>
   );
