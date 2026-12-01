@@ -480,7 +480,14 @@ higher timeframe, the pullback leg on the alert timeframe. On Add Alert it also
 sets the timeframe, AND, alert-once and the name; re-applying replaces earlier
 preset legs. In the Scanner it replaces the condition list. The Go test
 `expr/mtf_pullback_preset_test.go` mirrors the emitted strings; change both
-together.
+together. User-defined rows (docs/CUSTOM_TREND_SETUP_PLAN.md) live in
+`setupRules.ts`: a `SetupRule` is `[higher|lower timeframe] [operand] [op]
+[number | operand | itself N bars ago]`, emitted as `custom_rule` legs
+(`pullbackEntries`, params `mtfRule` + `mtfRole`). Its operand catalog is
+mirrored by `expr/custom_setup_rules_test.go`; change both together. Setups with
+custom rows can be saved by name (`lib/mtf-setup-types.ts`, `actions/mtf-setup-actions.ts`,
+`lib/hooks/useMtfSetups.ts`): rows in `scanner_presets` under a `setup::` prefix, shared by
+both tabs, excluded from the scanner preset list.
 
 **Conditions Struct format** (sent to backend):
 ```json

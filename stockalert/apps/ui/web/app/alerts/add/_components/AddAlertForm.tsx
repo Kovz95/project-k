@@ -705,7 +705,7 @@ function RightConditionsPanel() {
     setTriggerOnChange(true);
     if (!name.trim() || isPullbackAlertName(name)) setName(pullbackAlertName(setup));
     toast.success(
-      `Pullback setup added: ${legs.length} conditions, timeframe ${tfLabel(pair.timeframe)}, alert once on.`
+      `Setup added: ${legs.length} condition${legs.length === 1 ? "" : "s"}, timeframe ${tfLabel(pair.timeframe)}, alert once on.`
     );
   };
 

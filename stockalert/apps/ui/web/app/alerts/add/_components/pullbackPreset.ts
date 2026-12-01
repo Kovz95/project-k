@@ -8,8 +8,21 @@
  * higher timeframe), the pullback leg runs on the alert timeframe. The Go side
  * checks these exact strings in expr/mtf_pullback_preset_test.go, so change
  * both together.
+ *
+ * User-defined rows (docs/CUSTOM_TREND_SETUP_PLAN.md) are `custom_rule` legs:
+ * the rule model and its strings live in setupRules.ts.
  */
 
+import {
+  SETUP_TEMPLATES,
+  mirrorRule,
+  ruleExpression,
+  validateRule,
+  PAIR_HISTORY_BARS,
+  ruleHistoryError,
+  type SetupRule,
+  type SetupTemplate,
+} from "./setupRules";
 import type { ConditionEntry, ConditionParams } from "./types";
 
 export type PullbackPair = "weekly_daily" | "daily_hourly";
@@ -20,10 +33,21 @@ export type PullbackRule = "rsi" | "ema_touch" | "stoch" | "off_extreme";
 export interface PullbackSetup {
   pair: PullbackPair;
   direction: PullbackDirection;
-  trendRule: PullbackTrendRule;
-  pullbackRule: PullbackRule;
-  /** Threshold for the pullback rule (RSI / stoch level, or % off the extreme). */
+  /** A built-in trend rule, or "custom" for `trendRows`. */
+  trendRule: PullbackTrendRule | "custom";
+  /** A built-in pullback rule, or "custom" for `triggerRows`. */
+  pullbackRule: PullbackRule | "custom";
+  /** Threshold for the built-in pullback rule (RSI / stoch level, or % off the extreme). */
   level: number;
+  /** User-defined trend rows, used when trendRule is "custom". */
+  trendRows: SetupRule[];
+  /** User-defined trigger rows, used when pullbackRule is "custom". */
+  triggerRows: SetupRule[];
+  /**
+   * Name of a setup with custom rows ("" = "Long setup" / "Short setup").
+   * All-built-in setups keep their generated name, which Discord recognises.
+   */
+  name: string;
 }
 
 export const PULLBACK_PAIRS: readonly {
@@ -99,6 +123,9 @@ export const DEFAULT_PULLBACK_SETUP: PullbackSetup = {
   trendRule: "ema",
   pullbackRule: "rsi",
   level: 40,
+  trendRows: [],
+  triggerRows: [],
+  name: "",
 };
 
 export function pullbackPair(pair: PullbackPair) {
@@ -109,15 +136,125 @@ export function pullbackRuleInfo(rule: PullbackRule) {
   return PULLBACK_RULES.find((r) => r.value === rule) ?? PULLBACK_RULES[0];
 }
 
-/** Alert name, e.g. "Pullback in uptrend · Weekly→Daily". */
+/** Display names of the pair's timeframes, e.g. { higher: "Weekly", lower: "Daily" }. */
+export function pairTimeframeLabels(pair: PullbackPair): { higher: string; lower: string } {
+  const p = pullbackPair(pair);
+  return {
+    higher: p.higher === "weekly" ? "Weekly" : "Daily",
+    lower: p.timeframe === "1d" ? "Daily" : "Hourly",
+  };
+}
+
+/** True when either list is user-defined rows rather than a built-in rule. */
+export function isCustomSetup(setup: PullbackSetup): boolean {
+  return setup.trendRule === "custom" || setup.pullbackRule === "custom";
+}
+
+/** The name a custom setup gets when the user leaves it blank. */
+export function defaultSetupName(direction: PullbackDirection): string {
+  return direction === "long" ? "Long setup" : "Short setup";
+}
+
+/**
+ * Alert name, e.g. "Pullback in uptrend · Weekly→Daily" for the built-ins, or
+ * "Weak weekly, oversold daily · Weekly→Daily" for a setup with custom rows.
+ */
 export function pullbackAlertName(setup: PullbackSetup): string {
+  const short = pullbackPair(setup.pair).short;
+  if (isCustomSetup(setup)) return `${setup.name.trim() || defaultSetupName(setup.direction)} · ${short}`;
   const what = setup.direction === "long" ? "Pullback in uptrend" : "Bounce in downtrend";
-  return `${what} · ${pullbackPair(setup.pair).short}`;
+  return `${what} · ${short}`;
 }
 
 /** True for a name pullbackAlertName produced, so re-applying may replace it. */
 export function isPullbackAlertName(name: string): boolean {
-  return /^(Pullback in uptrend|Bounce in downtrend) · /.test(name.trim());
+  const n = name.trim();
+  return /^(Pullback in uptrend|Bounce in downtrend) · /.test(n) || / · (Weekly→Daily|Daily→Hourly)$/.test(n);
+}
+
+/** The template whose name (for this pair) is `name`, if any. */
+export function templateByName(name: string, pair: PullbackPair): SetupTemplate | undefined {
+  const { higher, lower } = pairTimeframeLabels(pair);
+  return SETUP_TEMPLATES.find((t) => t.name(higher.toLowerCase(), lower.toLowerCase()) === name.trim());
+}
+
+/** The setup with a template's rows, direction and name (pair unchanged). */
+export function applySetupTemplate(setup: PullbackSetup, template: SetupTemplate): PullbackSetup {
+  const { higher, lower } = pairTimeframeLabels(setup.pair);
+  return {
+    ...setup,
+    direction: template.direction,
+    trendRule: "custom",
+    pullbackRule: "custom",
+    trendRows: structuredClone(template.trend),
+    triggerRows: structuredClone(template.trigger),
+    name: template.name(higher.toLowerCase(), lower.toLowerCase()),
+  };
+}
+
+/**
+ * A new pair keeps a template's name in step ("Weak weekly, oversold daily"
+ * becomes "Weak daily, oversold hourly"); any other name stays.
+ */
+export function renameForPair(name: string, from: PullbackPair, to: PullbackPair): string {
+  const t = templateByName(name, from);
+  if (!t) return name;
+  const { higher, lower } = pairTimeframeLabels(to);
+  return t.name(higher.toLowerCase(), lower.toLowerCase());
+}
+
+/**
+ * The setup for the opposite direction: custom rows go through mirrorRule,
+ * built-in rules take their other-direction variant (the built-in threshold
+ * reflects: RSI 35 ↔ 65), and a template's name becomes its mirror's.
+ */
+export function mirrorSetup(setup: PullbackSetup): PullbackSetup {
+  const direction: PullbackDirection = setup.direction === "long" ? "short" : "long";
+  const reflects = setup.pullbackRule === "rsi" || setup.pullbackRule === "stoch";
+  const t = templateByName(setup.name, setup.pair);
+  const mirror = t && SETUP_TEMPLATES.find((m) => m.id === t.mirrorId);
+  const { higher, lower } = pairTimeframeLabels(setup.pair);
+  return {
+    ...setup,
+    direction,
+    level: reflects && Number.isFinite(setup.level) ? 100 - setup.level : setup.level,
+    trendRows: setup.trendRows.map(mirrorRule),
+    triggerRows: setup.triggerRows.map(mirrorRule),
+    name: mirror ? mirror.name(higher.toLowerCase(), lower.toLowerCase()) : setup.name,
+  };
+}
+
+/** Why the setup can't be applied yet, or null when it can. */
+export function validateSetup(setup: PullbackSetup): string | null {
+  const lists: [string, boolean, SetupRule[]][] = [
+    ["Trend", setup.trendRule === "custom", setup.trendRows],
+    ["Trigger", setup.pullbackRule === "custom", setup.triggerRows],
+  ];
+  for (const [what, custom, rows] of lists) {
+    if (!custom) continue;
+    if (rows.length === 0) return `${what}: add at least one rule, or pick a built-in rule.`;
+    for (let i = 0; i < rows.length; i++) {
+      const err =
+        validateRule(rows[i]) ??
+        ruleHistoryError(rows[i], PAIR_HISTORY_BARS[pullbackPair(setup.pair).higher], pairTimeframeLabels(setup.pair));
+      if (err) return `${what} rule ${i + 1}: ${err}`;
+    }
+  }
+  if (setup.pullbackRule !== "custom" && pullbackRuleInfo(setup.pullbackRule).levelLabel !== null && !Number.isFinite(setup.level)) {
+    return "Enter the pullback threshold.";
+  }
+  return null;
+}
+
+/**
+ * Whether any condition reads the higher timeframe. Without one the alert is
+ * single-timeframe: no `_<tf>` operand, so no `multi_timeframe` channel.
+ */
+export function readsHigherTimeframe(setup: PullbackSetup): boolean {
+  if (setup.trendRule !== "custom") return true;
+  return [...setup.trendRows, ...(setup.pullbackRule === "custom" ? setup.triggerRows : [])].some(
+    (r) => r.left.tf === "higher" || (r.right.kind === "operand" && r.right.operand.tf === "higher")
+  );
 }
 
 /** Leg types of the `mtf_pullback` category, one expression each. */
@@ -129,7 +266,8 @@ export type MtfPullbackType =
   | "pullback_rsi"
   | "pullback_ema_touch"
   | "pullback_stoch"
-  | "pullback_off_extreme";
+  | "pullback_off_extreme"
+  | "custom_rule";
 
 const SUPERTREND = "supertrend(period=10, multiplier=3, use_hl2=True, use_builtin_atr=True)";
 
@@ -164,6 +302,8 @@ export function mtfPullbackExpression(type: string, params: ConditionParams): st
         ? `gap_pct(Close, highest(High, 20))[-1] <= -${pct}`
         : `gap_pct(Close, lowest(Low, 20))[-1] >= ${pct}`;
     }
+    case "custom_rule":
+      return params.mtfRule ? ruleExpression(params.mtfRule, higher) : "";
     default:
       return "";
   }
@@ -193,19 +333,39 @@ function pullbackType(rule: PullbackRule): MtfPullbackType {
   }
 }
 
-/** The preset's condition entries: trend legs first, then the pullback leg. */
+/**
+ * The preset's condition entries: trend legs first, then the trigger leg(s).
+ * A built-in rule gives its fixed leg types; custom rows give one
+ * `custom_rule` leg each (carrying the row and its role). Every leg carries
+ * the pair's higher timeframe and the direction, so AddAlertForm's
+ * replace-on-apply and its timeframe/AND warnings treat both kinds the same.
+ */
 export function pullbackEntries(setup: PullbackSetup): ConditionEntry[] {
-  const params: ConditionParams = {
+  const base: ConditionParams = {
     mtfHigherTimeframe: pullbackPair(setup.pair).higher,
     mtfDirection: setup.direction,
-    mtfLevel: setup.level,
   };
-  return [...trendTypes(setup.trendRule), pullbackType(setup.pullbackRule)].map((type) => ({
+  const builtin = (type: MtfPullbackType): ConditionEntry => ({
     id: crypto.randomUUID(),
-    category: "mtf_pullback" as const,
+    category: "mtf_pullback",
     type,
-    params: { ...params },
-  }));
+    params: { ...base, mtfLevel: setup.level },
+  });
+  const custom = (rule: SetupRule, role: "trend" | "trigger"): ConditionEntry => ({
+    id: crypto.randomUUID(),
+    category: "mtf_pullback",
+    type: "custom_rule",
+    params: { ...base, mtfRule: structuredClone(rule), mtfRole: role },
+  });
+  const trend =
+    setup.trendRule === "custom"
+      ? setup.trendRows.map((r) => custom(r, "trend"))
+      : trendTypes(setup.trendRule).map(builtin);
+  const trigger =
+    setup.pullbackRule === "custom"
+      ? setup.triggerRows.map((r) => custom(r, "trigger"))
+      : [builtin(pullbackType(setup.pullbackRule))];
+  return [...trend, ...trigger];
 }
 
 /** The preset's expressions, in order (for previews and the Scanner). */

@@ -350,6 +350,14 @@ that point:
 - Date-only primary, hourly other: the daily bar dated D sees every hourly bar
   that opened before D 21:00 UTC, i.e. its whole session.
 
+**An index on a suffixed operand counts the primary's bars, not the other
+timeframe's.** The other series is aligned onto the primary bars first, then
+indexed: on a daily alert `Close_weekly[-3]` is the weekly close as it looked 2
+days ago, and mid-week `ema(20)_weekly[-1]` and `ema(20)_weekly[-2]` are the same
+weekly bar. For "N weekly bars ago" compute it on the weekly bars instead:
+`change(ema(20), 2)_weekly[-1] < 0` (what the custom setup rows emit,
+`custom_setup_rules_test.go`).
+
 "Intraday" is decided per series (any stamp off midnight), not per stamp:
 Tokyo's first hourly bar opens at 00:00 UTC. Stamps may be `YYYY-MM-DD`,
 `YYYY-MM-DD HH:MM:SS` or RFC3339, all UTC. `VisibleCounts` exposes the same rule

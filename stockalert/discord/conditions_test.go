@@ -26,6 +26,8 @@ func TestIsMultiTimeframe(t *testing.T) {
 		{"supertrend suffix", []string{"supertrend(period=10, multiplier=3, use_hl2=True, use_builtin_atr=True)_weekly[-1] == 1"}, true},
 		{"upper case suffix", []string{"EMA(20)_WEEKLY[-1] < Close[-1]"}, true},
 		{"mixed-group tag", []string{TagTimeframe("1wk", "rsi(14)[-1] < 30")}, true},
+		{"custom setup N-bars-ago row (weekly)", []string{"change(ema(20), 1)_weekly[-1] < 0"}, true},
+		{"custom setup N-bars-ago row (daily, hourly alert)", []string{"change(ema(20), 1)_daily[-1] < 0"}, true},
 		{"single timeframe", []string{"rsi(14)[-1] < 30", "Close[-1] > sma(50)[-1]"}, false},
 		{"word inside a name is not a suffix", []string{"my_weekly_thing(5)[-1] > 1"}, false},
 		{"price keyword", []string{"price_above: 150"}, false},
@@ -102,6 +104,30 @@ func TestFormatConditions(t *testing.T) {
 			alertName: "My weekly filter",
 			want: "**Weekly**\n• Close[-1] > ema(20)_weekly[-1]\n• ema(10)_weekly[-1] > ema(20)_weekly[-1]" +
 				"\n\n**Daily**\n• rsi(14)[-1] < 40",
+		},
+		{
+			// A setup with custom rows (docs/CUSTOM_TREND_SETUP_PLAN.md D6): its
+			// own name, so plain headers; change(...)_weekly sits under Weekly.
+			name: "custom setup, weekly to daily",
+			conds: []string{
+				"rsi(14)_weekly[-1] < 50", "Close[-1] < sma(50)[-1]", "rsi(14)[-1] < 30",
+				"change(ema(20), 1)_weekly[-1] < 0",
+			},
+			primary:   "1d",
+			alertName: "Weak weekly, oversold daily · Weekly→Daily",
+			want: "**Weekly**\n• rsi(14)_weekly[-1] < 50\n• change(ema(20), 1)_weekly[-1] < 0" +
+				"\n\n**Daily**\n• Close[-1] < sma(50)[-1]\n• rsi(14)[-1] < 30",
+		},
+		{
+			name: "custom setup, daily to hourly",
+			conds: []string{
+				"rsi(14)_daily[-1] < 50", "Close[-1] < sma(50)[-1]", "rsi(14)[-1] < 30",
+				"change(ema(20), 1)_daily[-1] < 0",
+			},
+			primary:   "1h",
+			alertName: "NVDA - Weak daily, oversold hourly · Daily→Hourly",
+			want: "**Daily**\n• rsi(14)_daily[-1] < 50\n• change(ema(20), 1)_daily[-1] < 0" +
+				"\n\n**Hourly**\n• Close[-1] < sma(50)[-1]\n• rsi(14)[-1] < 30",
 		},
 		{
 			name: "mixed groups: tags become headers, highest timeframe first",
