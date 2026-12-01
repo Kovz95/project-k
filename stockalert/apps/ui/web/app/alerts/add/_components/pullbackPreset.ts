@@ -157,7 +157,7 @@ export function defaultSetupName(direction: PullbackDirection): string {
 
 /**
  * Alert name, e.g. "Pullback in uptrend · Weekly→Daily" for the built-ins, or
- * "Weak weekly, oversold daily · Weekly→Daily" for a setup with custom rows.
+ * "Strong weekly, oversold daily · Weekly→Daily" for a setup with custom rows.
  */
 export function pullbackAlertName(setup: PullbackSetup): string {
   const short = pullbackPair(setup.pair).short;
@@ -193,8 +193,8 @@ export function applySetupTemplate(setup: PullbackSetup, template: SetupTemplate
 }
 
 /**
- * A new pair keeps a template's name in step ("Weak weekly, oversold daily"
- * becomes "Weak daily, oversold hourly"); any other name stays.
+ * A new pair keeps a template's name in step ("Strong weekly, oversold daily"
+ * becomes "Strong daily, oversold hourly"); any other name stays.
  */
 export function renameForPair(name: string, from: PullbackPair, to: PullbackPair): string {
   const t = templateByName(name, from);

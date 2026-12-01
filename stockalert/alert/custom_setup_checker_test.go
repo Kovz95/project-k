@@ -5,9 +5,11 @@ package alert
 // evaluation → alert-once previous-bar view → readings), on both pairs:
 // Weekly→Daily on a daily alert and Daily→Hourly on an hourly alert.
 //
-// The conditions are what setupRules.ts emits for the "Weak weekly, oversold
-// daily" template plus a "higher-timeframe EMA falling" row (the change() form
-// for "N bars ago"). The higher-timeframe bars are built from the lower ones
+// The conditions are what setupRules.ts emits for a hand-built setup (weekly
+// RSI under 50, price under the 50-day SMA, daily RSI under 30) plus a
+// "higher-timeframe EMA falling" row (the change() form for "N bars ago"). It
+// was the first starter template; the templates are now pullbacks, but the
+// checker path is the same for any rows. The higher-timeframe bars are built from the lower ones
 // the way production stores them: completed Friday-stamped weeks only, and
 // completed days only (today's daily bar isn't written until after the close).
 

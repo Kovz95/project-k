@@ -2,7 +2,7 @@
 
 _Drafted 2026-11-30 on `main` (03436c2). Builds on `docs/MTF_PULLBACK_PLAN.md` (P1–P6, all
 deployed). Branch `feat/custom-trend-setup`. Status: **decisions D1–D6 locked 2026-11-30 (user
-accepted the recommendations). P1 done 2026-11-30 (1bb1782). P2 done 2026-11-30 (6033204). P3 done 2026-11-30 (a81b552). P4 checks done 2026-12-01; merge/deploy waiting on the user.**_
+accepted the recommendations). P1 done 2026-11-30 (1bb1782). P2 done 2026-11-30 (6033204). P3 done 2026-11-30 (a81b552). P4 done 2026-12-01 (cc2f161). Merged to main as 5b27938 and deployed 2026-12-01 (run 46543431937 green; live JS checked for the new builder). Starter templates changed to pullbacks 2026-12-01 at the user's request (branch `fix/pullback-templates`, see §6).**_
 
 ## 0. Ask (user's words)
 
@@ -93,6 +93,7 @@ Conditions (all must hold):  …live preview of the strings…
   built-ins double as starting points.
 - **Starter templates:** "Weak weekly, oversold daily" (short: the example above) and its mirror
   "Strong weekly, overbought daily" (long: weekly RSI > 50, Close > 50-day SMA, daily RSI > 70).
+  _Replaced after deploy by pullback templates; see §6._
 - **Direction** no longer rewrites custom rows. It picks the built-ins' variant and labels the
   setup. **Mirror** makes the opposite copy: operators flip and oscillator levels reflect (RSI
   30↔70, 50↔50; Stochastic 20↔80; Williams %R −80↔−20; CCI −100↔100; MACD / ROC 0↔0;
@@ -228,7 +229,7 @@ Custom rules on Weekly→Daily **and** Daily→Hourly, at every layer:
   headers, and `change(...)_weekly` / `_daily` rows count as multi-timeframe.
 - UI: the P2 run switched pairs; the P3 run loaded and applied on Daily→Hourly.
 
-### P4: Verify and roll out. CHECKS DONE 2026-12-01 (merge pending)
+### P4: Verify and roll out. DONE 2026-12-01 (deployed)
 
 What was done, and how it differs from the plan below:
 - **No real-data checker run.** Local prices live only in the Docker Postgres, and Docker
@@ -282,6 +283,32 @@ Planned steps:
   metadata could later let Edit reopen the builder.
 - Alert-once fires when the **whole** AND becomes true. With three rules, that can be the trend
   rule turning on during an oversold stretch that has already started. Same as today.
-- This builds the alert; it doesn't test the idea. Whether "weak weekly + oversold daily" really
-  keeps trending lower is a separate question. The quant-researcher agent can measure it on the
-  local price panel before you rely on it (data starts 2021-03 and has survivorship bias).
+- This builds the alert; it doesn't test the idea. Whether "strong weekly + oversold daily"
+  really bounces (or a weak weekly + overbought daily really rolls over) is a separate question.
+  The quant-researcher agent can measure it on the local price panel before you rely on it (data
+  starts 2021-03 and has survivorship bias).
+
+## 6. Starter templates are pullbacks (2026-12-01, after deploy)
+
+The user: "this was supposed to be a pullback in a trend. if the week is strong, then an oversold
+daily would make sense for a long and then a weekly but an overbought daily would mean a good
+short for the templates."
+
+The shipped templates were trend-continuation (the trigger went with the trend), built from the
+§0 example. They are now pullbacks, like the built-ins (the trigger goes against the trend):
+
+| Template | Direction | Rows (Weekly→Daily) |
+|---|---|---|
+| Strong weekly, oversold daily | long | `rsi(14)_weekly[-1] > 50`, `Close[-1] > ema(20)_weekly[-1]`, `rsi(14)[-1] < 30` |
+| Weak weekly, overbought daily | short | `rsi(14)_weekly[-1] < 50`, `Close[-1] < ema(20)_weekly[-1]`, `rsi(14)[-1] > 70` |
+
+- The price filter moved from the daily 50-day SMA to the weekly 20 EMA (the built-in "Price vs
+  weekly 20 EMA" leg). A daily RSI under 30 usually means price is already under its 50-day, so
+  "above the 50-day" and "oversold" would rarely hold together.
+- The two are each other's Mirror (`mirrorId`), and a pair switch renames them as before. Saved
+  setups built from the old templates keep their rows; the §0 continuation setup can still be
+  built by hand.
+- Verified: `TestCustomSetupPullbackTemplates` (an uptrend ending in a sharp dip fires every long
+  row and no short row; the reflected path does the opposite); a scratch Node 24 run of the real
+  `.ts` (both templates' strings on both pairs, names, Mirror both ways, mirror twice = no-op,
+  rename, validation on both pairs).

@@ -124,7 +124,7 @@ export function PullbackPresetBuilder({
 
   // A new direction or built-in pullback rule resets that rule's threshold to
   // its default for the direction (RSI 40 long / 60 short, etc.). A new pair
-  // renames a template's setup ("Weak weekly, …" → "Weak daily, …").
+  // renames a template's setup ("Strong weekly, …" → "Strong daily, …").
   const update = (patch: Partial<PullbackSetup>) =>
     setSetup((prev) => {
       const next = { ...prev, ...patch };

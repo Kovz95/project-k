@@ -200,53 +200,80 @@ func resampleWeekly(d *indicator.OHLCV) *indicator.OHLCV {
 	return w
 }
 
-// The plan's target example (setupRules.ts SETUP_TEMPLATES "weak_oversold"):
-// weekly RSI under 50, price under the 50-day SMA, daily RSI oversold. On a
-// downtrend that ends in a sharp drop all three hold, and none of the long
-// mirror ("strong_overbought") does.
-func TestCustomSetupWeakOversoldTemplate(t *testing.T) {
-	days := weekdayStamps(600)
-	n := len(days)
-	d := &indicator.OHLCV{
-		Open: make([]float64, n), High: make([]float64, n), Low: make([]float64, n),
-		Close: make([]float64, n), Volume: make([]float64, n), Dates: days,
-	}
-	c := 200.0
-	for i := range days {
-		switch {
-		case i >= n-8: // capitulation: eight straight 2% down days
-			c *= 0.98
-		default: // grinding downtrend with swings
-			c = 200 - 0.12*float64(i) + 4*math.Sin(float64(i)/9)
-		}
-		d.Open[i], d.Close[i] = c*1.002, c
-		d.High[i], d.Low[i] = c*1.01, c*0.99
-		d.Volume[i] = 1e6
-	}
-	weekly := resampleWeekly(d)
-	ctx := map[string]interface{}{CrossTimeframeDataKey: map[string]*indicator.OHLCV{"daily": d, "weekly": weekly}}
-	eval := NewEvaluator(indicator.NewDefaultRegistry())
-
-	short := []string{ // ruleExpression output for the template on Weekly→Daily
-		"rsi(14)_weekly[-1] < 50",
-		"Close[-1] < sma(50)[-1]",
+// The starter templates (setupRules.ts SETUP_TEMPLATES) are pullbacks in a
+// trend. "Strong weekly, oversold daily" (long): weekly RSI over 50, price over
+// the weekly 20 EMA, daily RSI under 30. Its mirror "Weak weekly, overbought
+// daily" (short) flips all three. On an uptrend that ends in a sharp dip every
+// long row holds and no short row does; on the mirrored path (a downtrend that
+// ends in a sharp rally) it's the other way round.
+func TestCustomSetupPullbackTemplates(t *testing.T) {
+	long := []string{ // ruleExpression output for the template on Weekly→Daily
+		"rsi(14)_weekly[-1] > 50",
+		"Close[-1] > ema(20)_weekly[-1]",
 		"rsi(14)[-1] < 30",
 	}
-	long := []string{ // its mirror ("Strong weekly, overbought daily")
-		"rsi(14)_weekly[-1] > 50",
-		"Close[-1] > sma(50)[-1]",
+	short := []string{ // its mirror
+		"rsi(14)_weekly[-1] < 50",
+		"Close[-1] < ema(20)_weekly[-1]",
 		"rsi(14)[-1] > 70",
 	}
-	for _, cond := range short {
-		ok, err := eval.EvalCondition(d, cond, ctx)
-		if err != nil || !ok {
-			t.Errorf("short %q = %v (err %v), want true", cond, ok, err)
+	days := weekdayStamps(600)
+	n := len(days)
+	// Uptrend of about 2% a week with swings, then six straight 2.5% down days.
+	up := make([]float64, n)
+	for i := range up {
+		up[i] = 100 * math.Exp(0.004*float64(i)) * (1 + 0.02*math.Sin(float64(i)/4))
+		if k := i - (n - 6); k >= 0 {
+			up[i] = up[n-7] * math.Pow(0.975, float64(k+1))
 		}
 	}
-	for _, cond := range long {
-		ok, err := eval.EvalCondition(d, cond, ctx)
-		if err != nil || ok {
-			t.Errorf("long %q = %v (err %v), want false", cond, ok, err)
+	build := func(closes []float64) *indicator.OHLCV {
+		d := &indicator.OHLCV{
+			Open: make([]float64, n), High: make([]float64, n), Low: make([]float64, n),
+			Close: make([]float64, n), Volume: make([]float64, n), Dates: days,
+		}
+		for i, c := range closes {
+			d.Open[i], d.Close[i] = c, c
+			if i > 0 {
+				d.Open[i] = closes[i-1]
+			}
+			d.High[i], d.Low[i] = math.Max(d.Open[i], c)*1.003, math.Min(d.Open[i], c)*0.997
+			d.Volume[i] = 1e6
+		}
+		return d
+	}
+	down := make([]float64, n) // the same path reflected: a downtrend ending in a rally
+	for i, c := range up {
+		down[i] = 1e4 / c
+	}
+	eval := NewEvaluator(indicator.NewDefaultRegistry())
+	for _, tc := range []struct {
+		name          string
+		closes        []float64
+		holds, misses []string
+	}{
+		{"uptrend then a dip", up, long, short},
+		{"downtrend then a rally", down, short, long},
+	} {
+		d := build(tc.closes)
+		ctx := map[string]interface{}{CrossTimeframeDataKey: map[string]*indicator.OHLCV{"daily": d, "weekly": resampleWeekly(d)}}
+		for _, ref := range []string{"rsi(14)_weekly[-1]", "Close[-1]", "ema(20)_weekly[-1]", "rsi(14)[-1]"} {
+			op, err := ParseOperand(ref)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v, err := eval.resolveOperand(d, op, ctx)
+			t.Logf("%s: %s = %.2f (err %v)", tc.name, ref, v, err)
+		}
+		for _, cond := range tc.holds {
+			if ok, err := eval.EvalCondition(d, cond, ctx); err != nil || !ok {
+				t.Errorf("%s: %q = %v (err %v), want true", tc.name, cond, ok, err)
+			}
+		}
+		for _, cond := range tc.misses {
+			if ok, err := eval.EvalCondition(d, cond, ctx); err != nil || ok {
+				t.Errorf("%s: %q = %v (err %v), want false", tc.name, cond, ok, err)
+			}
 		}
 	}
 }
