@@ -92,11 +92,10 @@ export async function fetchWorkbookData(
   return sparse;
 }
 
+/** Workbook metas WITH the user's reclassifications (dataService getTickers()). */
 export async function fetchWorkbookTickers(): Promise<any[]> {
-  const res = await fetch("/api/tickers");
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const data = await res.json();
-  return Array.isArray(data) ? data : (data.tickers ?? []);
+  const { getTickers } = await import("@/lib/dataService");
+  return getTickers();
 }
 
 export { fetchWorkbookSeriesForTicker } from "@/lib/fetchWorkbookSeriesForTicker";

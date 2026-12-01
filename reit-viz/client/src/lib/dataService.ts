@@ -12,7 +12,8 @@ import { engleGrangerStats, olsResidZAt } from "@/lib/pairsScreenerMath";
 import { computeRevisionMomentum, fyFamilyOf, rollAdjustedBase } from "@shared/revisionMomentum";
 import { periodStartDate, quarterBounds } from "@shared/periodStart";
 import { setClassTaxonomyFrom } from "./classTaxonomy";
-import type { ClassificationField } from "@/lib/reclassificationOverrides";
+import { loadOverrides, overridesSignature, whenOverridesHydrated, type ClassificationField } from "@/lib/reclassificationOverrides";
+import { applyClassOverrides } from "@/lib/classOverrideApply";
 import { parseMultipleMetric } from "@/lib/tickerData";
 import { boundedSetIdle, TICKER_CACHE_IDLE_MS } from "@/lib/boundedCache";
 import { makeSlimLoader } from "@/lib/slimBatch";
@@ -296,9 +297,29 @@ export function clearAllCaches() {
   void import("@/lib/priceCacheIDB").then(({ idbClearPriceCache }) => idbClearPriceCache()).catch(() => {});
   void import("@/lib/tickerData").then(({ clearRawTickerCache }) => clearRawTickerCache()).catch(() => {});
 }
-/** Returns the current in-memory ticker list (for immediate reads after injection) */
+/** Returns the current in-memory ticker list (for immediate reads after injection), with the
+ *  user's reclassifications applied — see getTickers(). */
 export function getTickersCacheSync(): TickerMeta[] | null {
+  return tickersCache ? effectiveTickers(tickersCache) : null;
+}
+/** The in-memory ticker list AS UPLOADED (no reclassifications) — see getTickersRaw(). */
+export function getTickersRawCacheSync(): TickerMeta[] | null {
   return tickersCache;
+}
+
+// ---- Reclassifications (lib/reclassificationOverrides) ----
+// tickersCache holds /api/tickers as uploaded. Everything that reads classifications goes
+// through getTickers() / getTickersCacheSync(), which return it with the user's overrides
+// applied, memoised on (raw list, stored override string) so the thousands of getTickers()
+// calls a page makes cost one localStorage read each, and an edit is picked up on the next
+// call (lib/classOverrideSync then refreshes the query data built from the old classes).
+let effectiveMemo: { src: TickerMeta[]; sig: string; list: TickerMeta[] } | null = null;
+function effectiveTickers(src: TickerMeta[]): TickerMeta[] {
+  const sig = overridesSignature();
+  if (effectiveMemo && effectiveMemo.src === src && effectiveMemo.sig === sig) return effectiveMemo.list;
+  const list = sig ? applyClassOverrides(src, loadOverrides()) : src;
+  effectiveMemo = { src, sig, list };
+  return list;
 }
 
 import {
@@ -557,7 +578,23 @@ async function fetchWithApiFallback<T>(apiPath: string, staticFile: string): Pro
 
 let tickersInFlight: Promise<TickerMeta[]> | null = null;
 
+/**
+ * The workbook's ticker metadata WITH the user's reclassifications applied (Universe ›
+ * Workbook / Global edits, lib/reclassificationOverrides) — what every page that groups,
+ * filters or labels names by classification must read. The first call waits (briefly) for
+ * the server copy of the overrides, so a fresh browser does not build a page on the
+ * workbook classes. Use getTickersRaw() only where the upload itself is the point (the
+ * Universe editor's "back to default" baseline, layers that apply overrides themselves,
+ * data management).
+ */
 export async function getTickers(): Promise<TickerMeta[]> {
+  const raw = await getTickersRaw();
+  await whenOverridesHydrated();
+  return effectiveTickers(raw);
+}
+
+/** /api/tickers exactly as uploaded — no reclassifications. See getTickers(). */
+export async function getTickersRaw(): Promise<TickerMeta[]> {
   if (tickersCache) return tickersCache;
   // In-flight dedup: getTickerRaw awaits this on every call, so a cold cache
   // with N concurrent ticker fetches must not stampede /api/tickers N times.

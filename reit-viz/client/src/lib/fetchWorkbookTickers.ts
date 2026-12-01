@@ -13,8 +13,6 @@ export interface TickerMeta {
   [key: string]: any;
 }
 
-let _cachedTickers: TickerMeta[] | null = null;
-
 // Server-side excluded ("workbook") tickers, fetched fresh each call so the
 // hidden set stays current. Screeners and other consumers that load tickers
 // through this helper inherit the exclusions (hidden from all tabs).
@@ -29,14 +27,13 @@ async function fetchExcludedWorkbook(): Promise<Set<string>> {
   }
 }
 
+/** The workbook names minus the hidden ones, WITH the user's reclassifications applied —
+ *  dataService getTickers() (cached there; it used to fetch /api/tickers itself, so ~20
+ *  screeners grouped reclassified names under their workbook class). Dynamic import:
+ *  queryClient re-exports this module, and dataService pulls in a large graph. */
 export async function fetchWorkbookTickers(): Promise<TickerMeta[]> {
-  if (!_cachedTickers) {
-    const res = await fetch("/api/tickers");
-    if (!res.ok) throw new Error(`fetchWorkbookTickers: HTTP ${res.status}`);
-    const data = await res.json();
-    _cachedTickers = Array.isArray(data) ? data : (data.tickers ?? []);
-  }
-  const base = _cachedTickers ?? [];
+  const { getTickers } = await import("@/lib/dataService");
+  const base = (await getTickers()) as TickerMeta[];
   const excluded = await fetchExcludedWorkbook();
   return excluded.size > 0
     ? base.filter((t) => !excluded.has(String(t.ticker).toUpperCase()))

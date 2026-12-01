@@ -17,10 +17,11 @@ function classOverrides(): Promise<Record<string, Record<string, string>>> {
   overridesP ??= fetch("/api/classification-overrides").then((r) => r.json()).then((j: any) => (j?.overrides && typeof j.overrides === "object" ? j.overrides : {})).catch(() => ({}));
   return overridesP;
 }
-/** Workbook metas with reclassifications applied (raw getTickers() ignores them). */
+/** Workbook metas with reclassifications applied — explicitly, from this run's server copy
+ *  (getTickers() applies the worker's hydrated localStorage copy too; same map, same result). */
 async function classifiedMetas(): Promise<any[]> {
   const [ds, { applyClassOverrides }] = await Promise.all([import("@/lib/dataService"), import("@/lib/classOverrideApply")]);
-  return applyClassOverrides((await ds.getTickers()) as any[], await classOverrides());
+  return applyClassOverrides((await ds.getTickersRaw()) as any[], await classOverrides());
 }
 
 /** The spec's frozen name list, or a basket's or group's live membership. */
@@ -344,7 +345,7 @@ async function globalUniverseMetas(): Promise<any[]> {
   // Reclassified as the Global tab shows them: workbook names take the workbook's effective
   // classification, global-only names their own override by row id.
   const [ds, { effectiveGlobalRows }] = await Promise.all([import("@/lib/dataService"), import("@/lib/classOverrideApply")]);
-  const eff = effectiveGlobalRows(recs, (await ds.getTickers().catch(() => [])) as any[], await classOverrides());
+  const eff = effectiveGlobalRows(recs, (await ds.getTickersRaw().catch(() => [])) as any[], await classOverrides());
   return hidden.size ? eff.filter((r: any) => !hidden.has(String(r?.ticker ?? "").toUpperCase())) : eff;
 }
 

@@ -6,7 +6,7 @@ import { useExcludedTickers } from "@/lib/excludedTickers";
 import { BOOT_DATA_MODE } from "@/lib/dataModeBoot";
 import { useReclassificationOverrides, loadOverrides } from "@/lib/reclassificationOverrides";
 import { effectiveGlobalRows } from "@/lib/classOverrideApply";
-import { getTickers, getTickersCacheSync } from "@/lib/dataService";
+import { getTickersRaw, getTickersRawCacheSync } from "@/lib/dataService";
 import { setTagGlobalIndex } from "@/lib/tickerTagsCore";
 
 export interface GlobalRecord {
@@ -99,17 +99,17 @@ export async function loadGlobalRecords(): Promise<GlobalRecord[]> {
  * / symbol lookups read the file as is.
  */
 export async function loadEffectiveGlobalRecords(): Promise<GlobalRecord[]> {
-  const [records, workbook] = await Promise.all([loadGlobalRecords(), getTickers().catch(() => [] as any[])]);
+  const [records, workbook] = await Promise.all([loadGlobalRecords(), getTickersRaw().catch(() => [] as any[])]);
   return effectiveGlobalRows(records, workbook as any[], loadOverrides());
 }
 
 /** Raw workbook rows for the override layer (cached by dataService; loaded once). */
 function useRawWorkbookRows(): { ticker: string; [k: string]: any }[] {
-  const [rows, setRows] = useState<any[]>(() => (getTickersCacheSync() as any[]) ?? []);
+  const [rows, setRows] = useState<any[]>(() => (getTickersRawCacheSync() as any[]) ?? []);
   useEffect(() => {
     if (rows.length) return;
     let cancelled = false;
-    getTickers().then((t) => { if (!cancelled && t?.length) setRows(t as any[]); }).catch(() => {});
+    getTickersRaw().then((t) => { if (!cancelled && t?.length) setRows(t as any[]); }).catch(() => {});
     return () => { cancelled = true; };
   }, [rows.length]);
   return rows;

@@ -40,7 +40,9 @@ const SCOPED_KEYS: RegExp[] = [
   /^reit-viz-(trendline|srlevel)-(seeds|persistent)-v1$/,
   // classification words differ (BICS vs FactSet)
   /class-filters/, /^reit-viz:scope-handoff$/, /^reit-viz:pca:color-level$/, /^reit-viz:vrr:groupBy$/,
-  /^reit-viz:classification-overrides:v1$/, /^reit-viz-default-metrics-config$/,
+  // (reit-viz:classification-overrides:v1 is NOT here: one override store for both modes
+  // since 2026-12-01, mirroring the shared server file — lib/reclassificationOverrides.)
+  /^reit-viz-default-metrics-config$/,
   // ranking snapshots built from the data (server prefs mirrors)
   /^reit-viz:(weekly-ranks|pair-rank):snapshots$/, /^reit-viz:pair-rank:overrides$/,
   // per-tab page state (sessionStorage; each mode keeps its own copy, so a

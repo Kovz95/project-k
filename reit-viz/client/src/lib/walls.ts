@@ -10,7 +10,7 @@ import { useEffect, useMemo, useState } from "react";
 import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
 import { parseGrid, type GridLayout } from "@/components/GridLayoutPicker";
 import { useBaskets, type Basket } from "@/lib/useBaskets";
-import { getTickers, type TickerMeta } from "@/lib/dataService";
+import { getTickersRaw, type TickerMeta } from "@/lib/dataService";
 import { useExcludedTickers } from "@/lib/excludedTickers";
 import { fetchLatestValues } from "@/lib/wallData";
 import { postWall, onWall } from "@/lib/wallChannel";
@@ -504,7 +504,9 @@ export function useWallTickers(wall: Wall | undefined): { tickers: string[]; pag
   const [rawMetas, setMetas] = useState<TickerMeta[]>(metasCache ?? []);
   useEffect(() => {
     if (metasCache) return;
-    getTickers().then((m) => { metasCache = m; setMetas(m); }).catch(() => {});
+    // RAW: the overrides are applied just below from the live map (a cached effective list
+    // would keep a reverted name in its old group).
+    getTickersRaw().then((m) => { metasCache = m; setMetas(m); }).catch(() => {});
   }, []);
   // Group walls follow reclassifications from Universe › Workbook / Global (one store).
   const overrides = useReclassificationOverrides();

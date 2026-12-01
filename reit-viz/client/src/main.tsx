@@ -8,6 +8,7 @@ import "./index.css";
 import "./lib/theme"; // keeps the <html> dark/light class in sync after the index.html boot script
 import { installFreezeRecorder } from "./lib/freezeRecorder";
 import { API_BASE } from "./lib/queryClient";
+import { installClassOverrideSync } from "./lib/classOverrideSync";
 
 // Auto-recover tabs left open across a deploy: each deploy replaces the
 // hashed asset chunks, so a stale tab's next lazy import 404s (and the SPA
@@ -70,5 +71,7 @@ installFreezeRecorder();
 checkBootDataMode(API_BASE || "");
 // …and keep following it while this tab stays open (switches made elsewhere).
 startDataModeWatch();
+// Reclassifications refresh pages already built (lib/classOverrideSync).
+installClassOverrideSync();
 
 createRoot(document.getElementById("root")!).render(<App />);

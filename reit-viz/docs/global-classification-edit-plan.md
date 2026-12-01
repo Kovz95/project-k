@@ -14,7 +14,7 @@ _Drafted 2026-11-16. Status: **COMPLETE.** P0–P3 built 2026-11-16 (4eca8183) w
 | Piece | Where | Behaviour |
 |---|---|---|
 | Workbook editor | `pages/Universe.tsx` `startEdit` / `commitEdit` | Click a class cell → type → saved as an override. Clearing it, or typing the workbook value, deletes the override. Edited cells are amber with a ● |
-| Override store | `lib/reclassificationOverrides.ts` → `/api/classification-overrides[/:ticker]` → `modeDataDir()/classification-overrides.json` | Per-ticker upserts in a serialized queue. localStorage is only a cache. Separate file per data mode (FactSet / Bloomberg). `.bak` written before replace/reset |
+| Override store | `lib/reclassificationOverrides.ts` → `/api/classification-overrides[/:ticker]` → `data/classification-overrides.json` (shared by both data modes since 2026-12-01; was `modeDataDir()/…`) | Per-ticker upserts in a serialized queue. localStorage is only a cache. `.bak` written before replace/reset |
 | Workbook choke point | `lib/universeContext.tsx` | `allTickers` = workbook rows + overrides; `rawTickers` = the baseline. All `useUniverse()` consumers see the edits |
 | Auto baskets | `lib/autoBaskets.ts` | Virtual baskets built from workbook rows + overrides. Rebuilt on the overrides-changed event, so **workbook edits already flow into auto baskets** |
 | Global universe | `lib/globalUniverse.ts` `loadGlobalRecords` / `useGlobalUniverse` | A static file per mode (`/data/global-universe[.factset].json`, ~9,400 rows). **No override layer.** About 20 consumers: the explorer, `useGroupScope`, `useOptimizerClassFilter`, `ClassificationFiltersWithSource`, `basketMembers`, screeners, `walls.ts`, `scopeResolve` |

@@ -10,7 +10,7 @@
  */
 import { createContext, useContext, useState, useMemo, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { getTickers, CLASSIFICATION_KEYS } from "@/lib/dataService";
+import { getTickersRaw, CLASSIFICATION_KEYS } from "@/lib/dataService";
 import type { ClassifiedBase } from "@/lib/dataService";
 import { useReclassificationOverrides } from "@/lib/reclassificationOverrides";
 import {
@@ -185,7 +185,9 @@ export function UniverseProvider({ children }: { children: React.ReactNode }) {
 
   const { data: tickersMeta = [] } = useQuery({
     queryKey: ["/universe-tickers"],
-    queryFn: getTickers,
+    // RAW workbook metas: the live override map is applied below (rawTickers must stay the
+    // upload — the Universe editor's "back to default" baseline).
+    queryFn: getTickersRaw,
   });
 
   // User reclassifications are applied here, at the universe choke point, so

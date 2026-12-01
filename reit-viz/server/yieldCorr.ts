@@ -21,6 +21,7 @@ import https from "https";
 import { execFileSync } from "child_process";
 import { fetchYahooPrices } from "./yahooPrices";
 import { DATA_MODES, modeDataDir, getActiveMode, onDataModeChanged, type DataMode } from "./dataMode";
+import { classOverrideFor, classOverridesMtime, loadClassOverrides } from "./classificationOverrides";
 import { barKey, barsFor, DAYS_PER_BAR, type BarMode } from "@shared/barMode";
 
 // One dataset per data mode (data/modes/<mode>/yield-corr/) — the universe is
@@ -74,7 +75,8 @@ interface Dataset { tickers: string[]; sectors?: Record<string, string>; timeSer
 // The tracked names follow the app: every workbook ticker except the ones the
 // user hid (excluded-tickers.json, "workbook"), plus VNQ as the REIT
 // benchmark/anchor. Groups are each name's classification sub-industry (BICS
-// L4 for Bloomberg uploads). YC_TICKERS / SECTOR_MAP above are only the
+// L4 for Bloomberg uploads), after the user's reclassifications
+// (server/classificationOverrides.ts). YC_TICKERS / SECTOR_MAP above are only the
 // fallback when the workbook list can't be read.
 function ycUniverse(mode?: DataMode): { tickers: string[]; sectors: Record<string, string> } {
   try {
@@ -87,18 +89,30 @@ function ycUniverse(mode?: DataMode): { tickers: string[]; sectors: Record<strin
     const ex = new Set(hidden.map((s) => String(s).toUpperCase()));
     const sectors: Record<string, string> = { VNQ: "Index" };
     const tickers: string[] = [];
+    const overrides = loadClassOverrides();
     for (const t of list) {
       const sym = String(t?.ticker ?? "").toUpperCase();
       if (!sym || sym === "VNQ" || ex.has(sym)) continue;
       tickers.push(sym);
-      const sub = String(t?.subindustry ?? "").trim();
+      const sub = String(classOverrideFor(sym, overrides)?.subindustry ?? t?.subindustry ?? "").trim();
       sectors[sym] = sub && sub !== "Other" ? sub : SECTOR_MAP[sym] ?? "Other";
     }
     if (tickers.length >= 10) return { tickers: [...tickers.sort(), "VNQ"], sectors };
   } catch { /* fall back */ }
   return { tickers: YC_TICKERS, sectors: SECTOR_MAP };
 }
-const sectorOf = (ds: Dataset, t: string) => ds.sectors?.[t] ?? SECTOR_MAP[t] ?? "Other";
+// A reclassification made after the nightly build applies at once (read time), not
+// only from the next rebuild.
+const sectorOf = (ds: Dataset, t: string) => classOverrideFor(t)?.subindustry || (ds.sectors?.[t] ?? SECTOR_MAP[t] ?? "Other");
+function currentSectors(ds: Dataset): Record<string, string> | null {
+  if (!ds.sectors) return null;
+  const out = { ...ds.sectors };
+  for (const t of ds.tickers) {
+    const sub = classOverrideFor(t)?.subindustry;
+    if (sub) out[t] = sub;
+  }
+  return out;
+}
 
 // ---------- Math helpers ----------
 function pearson(x: number[], y: number[]): Num {
@@ -211,10 +225,14 @@ let dsPath = "";
 const dashboardCache = new Map<string, any>(); // LRU, key `${ticker}|${win}` (~5 MB each)
 const DASHBOARD_CACHE_MAX = 12;
 let staticCaches: Record<string, any> = {};
+let overridesMtimeSeen = -1;
 
 function dataset(): Dataset | null {
   const file = dataPath();
   if (file !== dsPath) { DS = null; dsPath = file; dashboardCache.clear(); staticCaches = {}; } // data mode switched
+  // Built responses carry each name's group (sectorOf) — a reclassification drops them.
+  const ovM = classOverridesMtime();
+  if (ovM !== overridesMtimeSeen) { overridesMtimeSeen = ovM; dashboardCache.clear(); staticCaches = {}; }
   let mtime = 0;
   try { mtime = fs.statSync(file).mtimeMs; } catch { return DS; }
   if (!DS || mtime !== dsMtime) {
@@ -397,7 +415,7 @@ export function buildDashboard(ds: Dataset, ticker: string, win: number, freq: B
   return {
     metadata: { startDate: ds.startDate, endDate: ds.endDate, dataPoints: ds.dataPoints, lastUpdated: ds.lastUpdated, window: win, ticker, freq, windowBars: w, bars: a.dates.length },
     tickers: ds.tickers,
-    sectors: ds.sectors ?? null,
+    sectors: currentSectors(ds),
     timeSeries, correlationMatrix, autocorrelationAdjusted, rollingCorrelations, adjustedRollingCorrelations,
     rollingCurveCorr, rollingBeta, spreadSensitivity, realRateSensitivity, earningsYieldSpread, regimeCorrelations,
   };

@@ -96,14 +96,14 @@ function walk(v: any, from: string, to: string | null, path: string, hits: strin
 
 function parse(s: string): any { try { return JSON.parse(s); } catch { return undefined; } }
 
-// The rename log and baskets are shared by both data modes; exclusions and
-// classification overrides belong to the active mode (server/dataMode.ts).
+// The rename log, baskets and classification overrides are shared by both data
+// modes; exclusions belong to the active mode (server/dataMode.ts).
 export function registerTickerRenameRoutes(app: Express, opts: { sharedDir: string; modeDir: () => string; currentTickers: () => string[] }) {
   const dir = path.join(opts.sharedDir, "ticker-renames");
   const logFile = path.join(dir, "renames.json");
   const basketsFile = path.join(opts.sharedDir, "baskets.json");
   const excludedFile = () => path.join(opts.modeDir(), "excluded-tickers.json");
-  const overridesFile = () => path.join(opts.modeDir(), "classification-overrides.json");
+  const overridesFile = () => path.join(opts.sharedDir, "classification-overrides.json");
   const readLog = (): RenameRecord[] => { try { const j = JSON.parse(fs.readFileSync(logFile, "utf8")); return Array.isArray(j) ? j : []; } catch { return []; } };
   const writeLog = (l: RenameRecord[]) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(logFile, JSON.stringify(l, null, 2)); };
   const readFileJson = (f: string) => { try { return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : undefined; } catch { return undefined; } };

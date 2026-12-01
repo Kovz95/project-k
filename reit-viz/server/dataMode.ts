@@ -1,9 +1,10 @@
 // Data-source modes (docs/data-source-modes-plan.md). The app holds a Bloomberg
 // dataset and a FactSet dataset side by side and never mixes them: each mode has
 // its own folder under data/modes/<mode>/ (ticker files, dates/events/tickers.json,
-// classification overrides, exclusions, price-extension state, audit/, yield corr).
+// exclusions, price-extension state, audit/, yield corr).
 // External caches keyed by symbol (macro, Yahoo, ADV, market caps, earnings
-// calendar), baskets and data.db stay shared in data/.
+// calendar), baskets, data.db and the user's classification overrides
+// (server/classificationOverrides.ts, shared since 2026-12-01) stay in data/.
 //
 // One mode is active for the whole server (data/active-mode.json). Every read and
 // write goes to the active mode's folder; the other folder is never touched until
@@ -22,7 +23,9 @@ const ACTIVE_FILE = path.join(ROOT, "active-mode.json");
 // Everything else in data/ is shared.
 export const PER_MODE_ENTRIES = [
   "tickers", "tickers.json", "dates.json", "events.json", "sources.json", ".ingest-manifest.json",
-  "classification-overrides.json", "classification-overrides.json.bak", "excluded-tickers.json",
+  // classification-overrides.json is NOT per mode (shared in data/ since 2026-12-01): listing
+  // it here would move the shared file into a mode folder on the next boot.
+  "excluded-tickers.json",
   "price-extension.json", "audit", "yield-corr",
   // parsed fundamentals (server/fundamentals/): the tables / catalog / upload log are SHARED
   // (data/fundamentals/ …); only the projection manifest is per mode.

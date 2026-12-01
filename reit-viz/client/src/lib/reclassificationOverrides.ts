@@ -1,6 +1,15 @@
 // Hand-written from call-site inference (Universe.tsx)
 // localStorage-backed classification override store.
 // Overrides allow users to re-classify tickers without modifying the source data.
+//
+// ONE store for both data modes (2026-12-01): the server file is data/classification-overrides.json
+// and the localStorage key is NOT mode-scoped (lib/dataModeBoot SCOPED_KEYS).
+//
+// Where overrides take effect: lib/dataService getTickers() returns the workbook metas WITH
+// these applied, so every page that builds rows from it groups a reclassified name in its new
+// group; getTickersRaw() is the workbook baseline (Universe editor, the override layers in
+// universeContext / globalUniverse / walls). lib/classOverrideSync refreshes cached query data
+// when the map changes. The server applies the same file to its own computations.
 
 import { useState, useEffect } from "react";
 
@@ -30,6 +39,17 @@ export function loadOverrides(): OverridesMap {
     return JSON.parse(raw) as OverridesMap;
   } catch {
     return {};
+  }
+}
+
+/** The stored map as its raw string ("" = none) — a cheap change signature for memos that
+ *  apply the overrides (dataService getTickers runs on every ticker load). */
+export function overridesSignature(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return window.localStorage.getItem(STORAGE_KEY) ?? "";
+  } catch {
+    return "";
   }
 }
 
@@ -122,8 +142,19 @@ async function hydrateOverridesFromServer(): Promise<void> {
   }
 }
 
-if (typeof window !== "undefined") {
-  void hydrateOverridesFromServer();
+let hydrateSettled = typeof window === "undefined";
+const hydrated: Promise<void> = hydrateSettled
+  ? Promise.resolve()
+  : hydrateOverridesFromServer().finally(() => { hydrateSettled = true; });
+
+/**
+ * Resolves once the first server hydrate has landed (or failed), capped at `timeoutMs`.
+ * getTickers() waits on it so a fresh browser — empty localStorage cache — never computes
+ * a page with the workbook classes and caches that.
+ */
+export function whenOverridesHydrated(timeoutMs = 4000): Promise<void> {
+  if (hydrateSettled) return Promise.resolve();
+  return Promise.race([hydrated, new Promise<void>((r) => setTimeout(r, timeoutMs))]);
 }
 
 /** Hook returning the current overrides map. Re-renders on changes. */

@@ -47,7 +47,8 @@ function ownTable(symbol: string, days: number) {
 /** Excess tables for one subindustry (shared by every member), keyed by subindustry + horizon. */
 const peerCache = new Map<string, Promise<Map<string, { bars: SRBar[]; table: ReturnTable }>>>();
 function peerTables(subindustry: string, members: string[], days: number) {
-  const key = `${subindustry}|${days}`;
+  // Members in the key: a reclassification changes a group's membership under the same name.
+  const key = `${subindustry}|${days}|${[...members].sort().join(",")}`;
   let p = peerCache.get(key);
   if (!p) {
     p = (async () => {

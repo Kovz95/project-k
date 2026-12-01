@@ -27,7 +27,7 @@ must follow the loaded vendor: 4 BICS levels in Bloomberg mode, 6 RBICS levels i
 | Derived | page `derived` memo ~239–252 | `aggregate` → `orderByScore` → `nameStats` → `triangleCensus` / `orderConflicts` / `strongestCalls` — all on the full matrix |
 | Rank table grouping | `cfg.groupBy: GroupLevel` + `GROUP_LEVELS` filtered by `visibleLevelsOf(GROUP_LEVELS, "value")` ~811 | **Display-only** grouping of a global 1..N order (group header shows best # / avg #) |
 | Vendor-aware levels | `lib/classTaxonomy.ts` (`computeClassTaxonomy`, `visibleLevelsOf`, `visibleClassKey`, `isBics`) | BICS fills 6 fields from 4 levels; hidden twins economy→sector, subsector→industryGroup; labels per vendor ("Industry Group" vs "Ind. Group", "Sub-Industry" vs "Subindustry") |
-| Ticker meta | `getTickers()` → `/api/tickers` (per data mode; server applies `classification-overrides.json`) | Every row carries all six fields + `classSource` |
+| Ticker meta | `getTickers()` → `/api/tickers` (per data mode) with the user's overrides applied client-side (`/api/tickers` itself is raw; since 2026-12-01) | Every row carries all six fields + `classSource` |
 | Keys / hashes | `scopeHash(legs)`, `judgeHash(...)`; overrides + snapshots are server prefs keyed `${scopeHash}:${judgeHash}` | Stale banner when either hash moves |
 | Data-mode scoping | `lib/dataModeBoot.ts` SCOPED_KEYS: `results-v1`, `legs-v1`, `snapshots`, `overrides` are per-mode; **`config-v1` is NOT** | A level key saved in FactSet mode can be read in Bloomberg mode |
 | Validate | page `runValidation` ~374–442, kernel `walkForwardEval` / `pairWalkForwardEval` | Name-level IC across ALL active names; pair-level stats over decided pairs |
@@ -148,7 +148,7 @@ the stale check. In `all` mode the hash is unchanged (existing server prefs keep
 |---|---|---|
 | Level list | `visibleLevelsOf(GROUP_LEVELS)` — hidden twins removed, labels from the taxonomy | Bloomberg: 4 options with BICS names; FactSet: 6 with RBICS names |
 | Persisted level across modes | `visibleClassKey(cfg.pairing.level)` on read; `config-v1` is unscoped | Save "within subsector" in FactSet, switch to Bloomberg → "within Industry Group", no blank select |
-| Group values | `getTickers()` meta — server applies `classification-overrides.json` per mode | A per-ticker override moves the name's group on the next run |
+| Group values | `getTickers()` meta — overrides applied (one store for both modes since 2026-12-01) | A per-ticker override moves the name's group on the next run |
 | Empty-ticker-list flash | `computeClassTaxonomy([])` defaults to the active mode | No FactSet labels flashing in Bloomberg mode |
 | Hash isolation | `results-v1`, `snapshots`, `overrides`, `legs-v1` are already SCOPED_KEYS | A Bloomberg run never shows as a FactSet result |
 | Single-value levels | a level with one value (Sector under the 77-REIT workbook) is a legal choice — it degenerates to "all pairs" with one group | Readout says `1 group`; no option hiding (per the 2026-10-09 BICS audit) |

@@ -96,6 +96,14 @@ app.use((req, res, next) => {
   // into its vendor's folder before any route reads data (server/dataMode.ts).
   const { ensureModeLayout, modeDataDir, onDataModeChanged } = await import("./dataMode");
   const layout = ensureModeLayout();
+  // Classification overrides became ONE store for both modes (2026-12-01): fold the old
+  // per-mode files into data/classification-overrides.json before any route reads them.
+  try {
+    const { migrateClassOverridesToShared } = await import("./classificationOverrides");
+    migrateClassOverridesToShared();
+  } catch (e) {
+    console.error("[class-overrides] migration to the shared file failed:", e);
+  }
   const { scheduleDataMigrations, markMigrationsNotApplicable } = await import("./dataMigrations");
   for (const m of layout.created) markMigrationsNotApplicable(modeDataDir(m), `${m} folder created empty`);
 

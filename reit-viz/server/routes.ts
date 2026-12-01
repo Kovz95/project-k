@@ -59,6 +59,10 @@ import {
 } from "@shared/metricChange";
 import { yieldToLoop, acquireDataRead, releaseDataRead, isDataWriteActive, beginDataWrite, onDataWritten } from "./dataWriteLock";
 import { modeDataDir, sharedDataDir, getActiveMode, setActiveMode, isDataMode, dataModeStatus, onDataModeChanged, type DataMode } from "./dataMode";
+import {
+  applyClassOverrides, loadClassOverrides, saveClassOverrides, backupClassOverrides, sanitizeOverride, classOverridesMtime,
+  type ClassOverrideMap,
+} from "./classificationOverrides";
 import { isRetiredMetric } from "../shared/retiredMetrics";
 
 // Ticker data lives in the active mode's folder (data/modes/<mode>/, server/dataMode.ts); shared caches in data/.
@@ -84,10 +88,18 @@ function getDates(): string[] {
   return datesCache!;
 }
 
-/** The active mode's tickers.json — [] for a data mode with no upload yet. */
-function readTickersMeta(): any[] {
+/** The active mode's tickers.json AS UPLOADED — [] for a data mode with no upload yet.
+ *  Only for the workbook baseline (/api/tickers, /api/global-universe) and ticker lists. */
+function readTickersMetaRaw(): any[] {
   const file = path.join(modeDataDir(), "tickers.json");
   return fs.existsSync(file) ? readJSON(file) : [];
+}
+
+/** The active mode's tickers.json with the user's classification overrides applied
+ *  (server/classificationOverrides.ts). Every computation that groups or labels names by
+ *  classification reads this, so a reclassified name is in its new group app-wide. */
+function readTickersMeta(): any[] {
+  return applyClassOverrides(readTickersMetaRaw());
 }
 
 // ── Full-universe ticker scans ──────────────────────────────────────────────
@@ -100,10 +112,14 @@ function readTickersMeta(): any[] {
 
 const SCAN_SIG_FILES = [
   "dates.json", "tickers.json", "events.json", "sources.json", "data.json",
-  "classification-overrides.json", "excluded-tickers.json",
+  "excluded-tickers.json",
 ];
 
-function tickerDataSignature(tickerDir: string, files: string[]): string {
+/** `withClassOverrides`: the response carries classifications (cachedScanRoute handlers
+ *  stamp class fields / build peer groups), so a reclassification must invalidate it. The
+ *  value-only scans (batch-metrics/-trailing-multi/-series) leave it out — an edit on the
+ *  Universe tab must not throw away a ~10 s warm scan whose numbers did not change. */
+function tickerDataSignature(tickerDir: string, files: string[], withClassOverrides = false): string {
   let max = 0;
   for (const f of files) {
     try { const m = fs.statSync(path.join(tickerDir, f)).mtimeMs; if (m > max) max = m; } catch { /* vanished */ }
@@ -116,6 +132,7 @@ function tickerDataSignature(tickerDir: string, files: string[]): string {
   for (const name of SCAN_SIG_FILES) {
     try { const m = fs.statSync(path.join(modeDataDir(), name)).mtimeMs; if (m > top) top = m; } catch { /* absent */ }
   }
+  if (withClassOverrides) top = Math.max(top, classOverridesMtime());
   return `${getActiveMode()}:${files.length}:${max}:${top}`;
 }
 
@@ -149,7 +166,7 @@ function cachedScanRoute(name: string, handler: (req: Request, res: Response) =>
   return async (req: Request, res: Response) => {
     const tickerDir = path.join(modeDataDir(), "tickers");
     let sig = "none";
-    try { sig = tickerDataSignature(tickerDir, fs.readdirSync(tickerDir).filter((f) => f.endsWith(".json"))); } catch { /* no data */ }
+    try { sig = tickerDataSignature(tickerDir, fs.readdirSync(tickerDir).filter((f) => f.endsWith(".json")), true); } catch { /* no data */ }
     // Path params too (e.g. /api/metric/:metric/latest) — otherwise every metric shares one entry.
     const key = `${name}:${JSON.stringify(req.params ?? {})}:${JSON.stringify(req.method === "GET" ? req.query : req.body ?? null)}`;
     const flightKey = `${key}|${sig}`;
@@ -1091,8 +1108,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const dates: string[] = fs.existsSync(datesPath) ? readJSON(datesPath) : [];
       if (dates.length === 0) return res.json({ data: [] });
 
-      const tickersPath = path.join(modeDataDir(), "tickers.json");
-      const tickersMeta: any[] = fs.existsSync(tickersPath) ? readJSON(tickersPath) : [];
+      const tickersMeta: any[] = readTickersMeta();
 
       const lastIdx = dates.length - 1;
       const lastDate = dates[lastIdx];
@@ -5734,50 +5750,13 @@ export async function registerRoutes(server: Server, app: Express) {
   });
 
   // ── Classification overrides (per-ticker industry/sector reassignment) ───
-  // Persisted as a flat { TICKER: { sector?, subsector?, ... } } map on disk.
-  const CLASSIFICATION_FIELDS = [
-    "economy",
-    "sector",
-    "subsector",
-    "industryGroup",
-    "industry",
-    "subindustry",
-  ] as const;
-  const overridesFile = () => path.join(modeDataDir(), "classification-overrides.json");
-
-  function loadOverrides(): Record<string, Record<string, string>> {
-    try {
-      if (!fs.existsSync(overridesFile())) return {};
-      return readJSON(overridesFile());
-    } catch {
-      return {};
-    }
-  }
-  function saveOverrides(map: Record<string, Record<string, string>>): void {
-    fs.writeFileSync(overridesFile(), JSON.stringify(map, null, 2));
-  }
-  // Snapshot the current file before a destructive whole-map write so a bad
-  // replace/reset can be recovered from modeDataDir()/classification-overrides.json.bak.
-  function backupOverridesFile(): void {
-    try {
-      if (!fs.existsSync(overridesFile())) return;
-      const cur = fs.readFileSync(overridesFile(), "utf8").trim();
-      if (cur && cur !== "{}") fs.writeFileSync(overridesFile() + ".bak", cur);
-    } catch {
-      /* best effort */
-    }
-  }
-  // Keep only known fields with non-empty string values.
-  function sanitizeOverride(input: any): Record<string, string> {
-    const out: Record<string, string> = {};
-    if (input && typeof input === "object") {
-      for (const f of CLASSIFICATION_FIELDS) {
-        const v = input[f];
-        if (typeof v === "string" && v.trim() !== "") out[f] = v;
-      }
-    }
-    return out;
-  }
+  // ONE flat { KEY: { sector?, subsector?, ... } } map for BOTH data modes, in data/
+  // (server/classificationOverrides.ts). The server applies it to every classification it
+  // reads (readTickersMeta); the client applies its live copy on top of /api/tickers.
+  // loadClassOverrides() is a cached, read-only object — edits copy it first.
+  const loadOverrides = (): ClassOverrideMap => ({ ...loadClassOverrides() });
+  const saveOverrides = saveClassOverrides;
+  const backupOverridesFile = backupClassOverrides;
 
   app.get("/api/classification-overrides", (_req, res) => {
     res.json({ overrides: loadOverrides() });
@@ -6289,7 +6268,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const n = dates.length;
 
       const tickersMeta: any[] = (() => {
-        try { return readJSON(path.join(modeDataDir(), "tickers.json")); } catch { return []; }
+        try { return readTickersMeta(); } catch { return []; }
       })();
       const metaByTicker = new Map(tickersMeta.map((t: any) => [t.ticker, t]));
 
@@ -6345,7 +6324,9 @@ export async function registerRoutes(server: Server, app: Express) {
   // Returns the tickers.json metadata array (client also accepts {records}).
   app.get("/api/global-universe", (_req, res) => {
     try {
-      const tickersMeta: any[] = readTickersMeta();
+      // RAW on purpose: this is a fallback source for the raw global dataset, which the
+      // client layers overrides onto itself (lib/classOverrideApply effectiveGlobalRows).
+      const tickersMeta: any[] = readTickersMetaRaw();
       const records = tickersMeta.map((t: any) => ({
         ticker: t.ticker,
         name: t.name ?? "",
@@ -6563,14 +6544,14 @@ export async function registerRoutes(server: Server, app: Express) {
     const daily = getDates();
     // Weekly / monthly bars (shared/barMode): the same universe on period-end closes.
     const dates = bar === "daily" ? daily : perfAxis(daily, bar).dates;
-    const sig = `${modeDataDir()}|${daily.length}|${tickerDataSignature(tickerDir, files)}`;
+    const sig = `${modeDataDir()}|${daily.length}|${tickerDataSignature(tickerDir, files, true)}`; // rows carry subindustry excess
     const isPrice = metric === "close";
     const level = !isPrice && cs.mode === "level";
     // Price keeps its old cache key ("close"); bar modes add a suffix.
     const ukey = (isPrice ? metric : `${metric}|${cs.mode}|${cs.scale}`) + (bar === "daily" ? "" : `|${bar}`);
     const cached = regimeUniverses.get(ukey);
     if (cached?.sig === sig) return cached;
-    const tickersMeta: any[] = (() => { try { return readJSON(path.join(modeDataDir(), "tickers.json")); } catch { return []; } })();
+    const tickersMeta: any[] = (() => { try { return readTickersMeta(); } catch { return []; } })();
     const metaByTicker = new Map(tickersMeta.map((t: any) => [t.ticker, t]));
     const rows: any[] = [], ret: Float64Array[] = [], allCloses: Float64Array[] = [];
     for (const file of files) {
@@ -6732,7 +6713,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const daily = getDates();
       const dates = pm.barDates(daily);
       const tickersMeta: any[] = (() => {
-        try { return readJSON(path.join(modeDataDir(), "tickers.json")); } catch { return []; }
+        try { return readTickersMeta(); } catch { return []; }
       })();
       if (!fs.existsSync(tickerDir) || dates.length === 0) {
         // No series data: return metadata rows with null returns so the table
@@ -6801,7 +6782,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const daily = getDates();
       const dates = pm.barDates(daily);
       const tickersMeta: any[] = (() => {
-        try { return readJSON(path.join(modeDataDir(), "tickers.json")); } catch { return []; }
+        try { return readTickersMeta(); } catch { return []; }
       })();
       if (!fs.existsSync(tickerDir) || dates.length === 0) {
         return res.json(tickersMeta.map((m: any) => {
@@ -6879,7 +6860,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const tickerDir = path.join(modeDataDir(), "tickers");
       const dates = getDates();
       const tickersMeta: any[] = (() => {
-        try { return readJSON(path.join(modeDataDir(), "tickers.json")); } catch { return []; }
+        try { return readTickersMeta(); } catch { return []; }
       })();
       const metaByTicker = new Map(tickersMeta.map((t: any) => [t.ticker, t]));
 
@@ -6992,7 +6973,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const daily = getDates();
       const dates = pm.barDates(daily);
       const tickersMeta: any[] = (() => {
-        try { return readJSON(path.join(modeDataDir(), "tickers.json")); } catch { return []; }
+        try { return readTickersMeta(); } catch { return []; }
       })();
       const metaByTicker = new Map(tickersMeta.map((t: any) => [t.ticker, t]));
       if (!fs.existsSync(tickerDir) || dates.length === 0) {

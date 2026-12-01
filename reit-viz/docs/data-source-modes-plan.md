@@ -107,7 +107,7 @@ touched.
 | `tickers.json` | routes.ts, earningsSymbols.ts:36-46, marketCaps.ts:152 (list only), yieldCorr.ts:75 (`APP_DATA_DIR`), tickerRenames |
 | `dates.json` | routes.ts:48 `getDates` (+ `datesCache`), alerts/index.ts:183, priceExtension, fundamentals, seriesAudit, ratioCompare |
 | `events.json`, `sources.json`, `.ingest-manifest.json` | routes.ts upload/wipe/events paths, fundamentals |
-| `classification-overrides.json` (+ `.bak`) | routes.ts:5651 (FactSet and BICS use different words, so per mode) |
+| ~~`classification-overrides.json` (+ `.bak`)~~ | **Shared since 2026-12-01** (user decision): one `data/classification-overrides.json` for both modes — server/classificationOverrides.ts; the old per-mode files were merged on first boot and kept as `*.pre-shared` |
 | `excluded-tickers.json` | routes.ts:5741, yieldCorr.ts ycUniverse, tickerRenames (both namespaces "workbook" and "global" follow the mode's universe) |
 | `fundamentals-meta.json`, `caprate-meta.json` | routes.ts:5094-5280, fundamentals.ts, parse-cap-rates.py (server passes the dir) |
 | `price-extension.json` | routes.ts:37, priceExtension.ts |
@@ -372,8 +372,9 @@ Original plan text:
   gives 4 BICS levels in Bloomberg mode and 6 FactSet levels in FactSet mode.
   Check every page that lists its own levels (about 22 files, per the BICS
   audit).
-- Classification overrides and exclusions are per mode, because their files live
-  in the mode folder.
+- Exclusions are per mode, because their file lives in the mode folder.
+  Classification overrides were too until 2026-12-01; they are now ONE shared store
+  (data/classification-overrides.json, server/classificationOverrides.ts).
 - Global Universe: one file per mode. The static-first fetch changes from
   `/data/global-universe.json` to `/api/global-universe?mode=` (or
   `/data/modes/<mode>/global-universe.json`).
