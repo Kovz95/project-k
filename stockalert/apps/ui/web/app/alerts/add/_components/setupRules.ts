@@ -220,7 +220,70 @@ export function validateRule(rule: SetupRule): string | null {
   }
 }
 
-const FLIP: Record<RuleOperator, RuleOperator> = { ">": "<", "<": ">", ">=": "<=", "<=": ">=" };
+/**
+ * About how many bars of each timeframe are loaded when an alert is checked,
+ * less a margin for holidays: the alert's own timeframe per
+ * apps/scheduler/internal/handler/common.go sinceDateForTimeframe (daily 365
+ * days, hourly 90 days), the other per alert/checker.go secondaryLookback
+ * (weekly 5 years, daily 750 days). The scanner's lookbacks are kept aligned
+ * with these. A rule needing more bars never computes, so it would never fire.
+ * Keyed by the pair's higher timeframe.
+ */
+export const PAIR_HISTORY_BARS: Record<HigherTimeframe, Record<RuleTimeframe, number>> = {
+  weekly: { higher: 250, lower: 240 }, // Weekly→Daily
+  daily: { higher: 500, lower: 350 }, // Daily→Hourly
+};
+
+/** Bars an operand needs before its first value (approximate, conservative). */
+function barsNeeded(o: SetupOperand): number {
+  const p = periodOf(o);
+  switch (o.kind) {
+    case "close":
+    case "high":
+    case "low":
+      return 1;
+    case "macd_line":
+    case "macd_hist":
+      return 35;
+    case "supertrend":
+      return 11;
+    case "stoch_k":
+      return p + 5;
+    case "adx":
+      return 2 * p;
+    case "hma":
+      return p + Math.ceil(Math.sqrt(p));
+    case "from_high":
+    case "from_low":
+      return p;
+    default:
+      return p + 1;
+  }
+}
+
+/**
+ * Why a rule could never fire with the history alerts load on this pair, or
+ * null. `limits` is PAIR_HISTORY_BARS for the pair.
+ */
+export function ruleHistoryError(
+  rule: SetupRule,
+  limits: Record<RuleTimeframe, number>,
+  tfLabels: Record<RuleTimeframe, string>
+): string | null {
+  const sides: [SetupOperand, number][] = [[rule.left, rule.right.kind === "ago" ? rule.right.bars : 0]];
+  if (rule.right.kind === "operand") sides.push([rule.right.operand, 0]);
+  for (const [o, extra] of sides) {
+    const need = barsNeeded(o) + extra;
+    const have = limits[o.tf];
+    if (need > have) {
+      const tf = tfLabels[o.tf].toLowerCase();
+      return `${operandLabel(o, tfLabels)}${extra ? ` vs ${extra} bars ago` : ""} needs about ${need} ${tf} bars, but alerts load about ${have}, so it would never fire.`;
+    }
+  }
+  return null;
+}
+
+const FLIP: Record<RuleOperator, RuleOperator> ={ ">": "<", "<": ">", ">=": "<=", "<=": ">=" };
 
 function mirrorOperand(o: SetupOperand): SetupOperand {
   const m = operandInfo(o.kind).mirror;

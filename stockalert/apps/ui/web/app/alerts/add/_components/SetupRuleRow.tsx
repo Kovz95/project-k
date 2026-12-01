@@ -17,6 +17,7 @@ import {
   RULE_OPERATORS,
   operandInfo,
   validateRule,
+  ruleHistoryError,
   type OperandKind,
   type RuleCompare,
   type RuleOperator,
@@ -173,15 +174,18 @@ export function SetupRuleRow({
   onChange,
   onRemove,
   tfLabels,
+  historyLimits,
   index,
 }: {
   rule: SetupRule;
   onChange: (rule: SetupRule) => void;
   onRemove: () => void;
   tfLabels: TfLabels;
+  /** Bars alerts load per timeframe on this pair (PAIR_HISTORY_BARS). */
+  historyLimits: Record<RuleTimeframe, number>;
   index: number;
 }) {
-  const error = validateRule(rule);
+  const error = validateRule(rule) ?? ruleHistoryError(rule, historyLimits, tfLabels);
   const setLeft = (left: SetupOperand) => {
     // A new indicator starts from its own typical level ("RSI < 50", not "RSI < 100").
     const right =
@@ -306,12 +310,14 @@ export function SetupRuleList({
   onChange,
   newRule,
   tfLabels,
+  historyLimits,
 }: {
   rules: SetupRule[];
   onChange: (rules: SetupRule[]) => void;
   /** The row "Add rule" appends. */
   newRule: () => SetupRule;
   tfLabels: TfLabels;
+  historyLimits: Record<RuleTimeframe, number>;
 }) {
   return (
     <div className="space-y-2 rounded-md border bg-muted/30 p-2">
@@ -324,6 +330,7 @@ export function SetupRuleList({
               index={i}
               rule={rule}
               tfLabels={tfLabels}
+              historyLimits={historyLimits}
               onChange={(r) => onChange(rules.map((x, j) => (j === i ? r : x)))}
               onRemove={() => onChange(rules.filter((_, j) => j !== i))}
             />

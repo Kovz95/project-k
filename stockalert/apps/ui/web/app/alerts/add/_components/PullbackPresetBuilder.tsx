@@ -35,6 +35,7 @@ import {
   pairTimeframeLabels,
   pullbackAlertName,
   pullbackExpressions,
+  pullbackPair,
   pullbackRuleInfo,
   readsHigherTimeframe,
   renameForPair,
@@ -46,6 +47,7 @@ import {
   type PullbackTrendRule,
 } from "./pullbackPreset";
 import {
+  PAIR_HISTORY_BARS,
   SETUP_TEMPLATES,
   builtinTrendRules,
   builtinTriggerRules,
@@ -79,6 +81,7 @@ export function PullbackPresetBuilder({
 }) {
   const [setup, setSetup] = useState<PullbackSetup>(DEFAULT_PULLBACK_SETUP);
   const tfLabels = pairTimeframeLabels(setup.pair);
+  const historyLimits = PAIR_HISTORY_BARS[pullbackPair(setup.pair).higher];
   const custom = isCustomSetup(setup);
   const long = setup.direction === "long";
   const builtinTrigger = setup.pullbackRule === "custom" ? null : pullbackRuleInfo(setup.pullbackRule);
@@ -273,6 +276,7 @@ export function PullbackPresetBuilder({
             onChange={(trendRows) => setSetup((prev) => ({ ...prev, trendRows }))}
             newRule={newTrendRow}
             tfLabels={tfLabels}
+            historyLimits={historyLimits}
           />
         )}
       </div>
@@ -315,6 +319,7 @@ export function PullbackPresetBuilder({
             onChange={(triggerRows) => setSetup((prev) => ({ ...prev, triggerRows }))}
             newRule={newTriggerRow}
             tfLabels={tfLabels}
+            historyLimits={historyLimits}
           />
         )}
       </div>

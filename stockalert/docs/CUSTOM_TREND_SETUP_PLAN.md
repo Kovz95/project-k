@@ -2,7 +2,7 @@
 
 _Drafted 2026-11-30 on `main` (03436c2). Builds on `docs/MTF_PULLBACK_PLAN.md` (P1–P6, all
 deployed). Branch `feat/custom-trend-setup`. Status: **decisions D1–D6 locked 2026-11-30 (user
-accepted the recommendations). P1 done 2026-11-30 (1bb1782). P2 done 2026-11-30 (6033204). P3 done 2026-11-30 (uncommitted).**_
+accepted the recommendations). P1 done 2026-11-30 (1bb1782). P2 done 2026-11-30 (6033204). P3 done 2026-11-30 (a81b552). P4 checks done 2026-12-01; merge/deploy waiting on the user.**_
 
 ## 0. Ask (user's words)
 
@@ -228,7 +228,27 @@ Custom rules on Weekly→Daily **and** Daily→Hourly, at every layer:
   headers, and `change(...)_weekly` / `_daily` rows count as multi-timeframe.
 - UI: the P2 run switched pairs; the P3 run loaded and applied on Daily→Hourly.
 
-### P4: Verify and roll out
+### P4: Verify and roll out. CHECKS DONE 2026-12-01 (merge pending)
+
+What was done, and how it differs from the plan below:
+- **No real-data checker run.** Local prices live only in the Docker Postgres, and Docker
+  wasn't running; starting it risks reviving the old local stack (real webhooks, sending on).
+  Covered instead by the synthetic checker E2E on both pairs (P3, "Both pairs") plus the gap that
+  test skipped: `ReferencedTimeframes` (shared by the checker's PreWarmCache and the scanner)
+  detects `change(...)_weekly` / `change(gap_pct(...))_daily`, so the higher timeframe is loaded
+  (`alert/cross_timeframe_test.go`). The real-data check is the live scan after deploy.
+- **Found: rules could ask for more history than alerts load.** Periods were capped at 500, but
+  alerts load ~250 daily bars on a daily alert (365 days), ~260 weekly bars (5 years), ~400 hourly
+  bars on an hourly alert (90 days) and ~515 daily bars for an hourly alert's `_daily` operands
+  (750 days). A weekly SMA(300) would have saved fine and never fired. `PAIR_HISTORY_BARS` +
+  `ruleHistoryError` (setupRules.ts, with a margin) now flag it on the row and block Apply/Save,
+  per pair: the same row can be fine on Daily→Hourly. Node-checked; every built-in, template and
+  default-period operand passes on both pairs. Not re-driven in the browser (same row-error path
+  as the period error that was).
+- Static gate: all 12 `go.work` modules build + test; UI lint 0 errors (19 existing warnings);
+  `pnpm build` green.
+
+Planned steps:
 
 - Static gate, as `deploy.yml` runs it: every `go.work` module `go build ./... && go test ./...`,
   then UI lint and build.

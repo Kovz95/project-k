@@ -18,6 +18,8 @@ import {
   mirrorRule,
   ruleExpression,
   validateRule,
+  PAIR_HISTORY_BARS,
+  ruleHistoryError,
   type SetupRule,
   type SetupTemplate,
 } from "./setupRules";
@@ -232,7 +234,9 @@ export function validateSetup(setup: PullbackSetup): string | null {
     if (!custom) continue;
     if (rows.length === 0) return `${what}: add at least one rule, or pick a built-in rule.`;
     for (let i = 0; i < rows.length; i++) {
-      const err = validateRule(rows[i]);
+      const err =
+        validateRule(rows[i]) ??
+        ruleHistoryError(rows[i], PAIR_HISTORY_BARS[pullbackPair(setup.pair).higher], pairTimeframeLabels(setup.pair));
       if (err) return `${what} rule ${i + 1}: ${err}`;
     }
   }
