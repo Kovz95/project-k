@@ -115,6 +115,30 @@ const series = [fromReturns("A", rA), fromReturns("B", rB), fromReturns("C", rC)
   const r = computeBookCorr({ series, focus: ["A"], window: 50, freq: "weekly", topK: 2 });
   check("weekly: A's top neighbour is B", r.neighbors["A"][0]?.label === "B");
   check("weekly: obs = 49", r.observations === 49, String(r.observations));
+  check("weekly: full final week ends on its Friday", r.dateRange.to === dayToIso(bdays[299]), r.dateRange.to);
+}
+
+// ── Weekly date range shows real price dates, not Friday labels ──
+{
+  // Prices stop on a Tuesday (bar 296: week 59, Mon–Tue only). The week-59 bar is
+  // labelled Friday bdays[299]; the range must end on the Tuesday. The first week
+  // on the 50-week axis is week 10 (Friday = bar 54); drop that Friday (a holiday)
+  // from every name and the range must start on the Thursday, bar 53.
+  const holiday = bdays[54];
+  const trim = (s: BookSeries): BookSeries => {
+    const days: number[] = [], values: number[] = [];
+    for (let i = 0; i < 297; i++) if (s.days[i] !== holiday) { days.push(s.days[i]); values.push(s.values[i]); }
+    return { label: s.label, days, values };
+  };
+  const r = computeBookCorr({ series: series.map(trim), focus: ["A"], window: 50, freq: "weekly", topK: 2 });
+  check("weekly: to = last price date (Tuesday), not the week's Friday", r.dateRange.to === dayToIso(bdays[296]), r.dateRange.to);
+  check("weekly: from = last price in the first week (Thursday before a holiday Friday)", r.dateRange.from === dayToIso(bdays[53]), r.dateRange.from);
+  const d = computeBookCorr({ series: series.map(trim), focus: ["A"], window: 250, freq: "daily", topK: 2 });
+  check("daily: to = last price date", d.dateRange.to === dayToIso(bdays[296]), d.dateRange.to);
+  // A fresher name's later price doesn't move `to` past the median name's.
+  const fresh = fromReturns("FRESH", rB);
+  const m2 = computeBookCorr({ series: [...series.map(trim), fresh], focus: ["A"], window: 50, freq: "weekly", topK: 2 });
+  check("weekly: one fresher name doesn't move `to`", m2.dateRange.to === dayToIso(bdays[296]), m2.dateRange.to);
 }
 
 // ── Axis ends at the median name's last bar ──

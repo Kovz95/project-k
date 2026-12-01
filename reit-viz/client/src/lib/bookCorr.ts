@@ -134,8 +134,10 @@ export function computeBookCorr(task: BookCorrTask): BookCorrResult {
 
   // De-duplicate by label (first wins) and resample.
   const byLabel = new Map<string, BookSeries>();
+  const raw: BookSeries[] = [];
   for (const s of task.series) {
     if (!s || !s.label || byLabel.has(s.label)) continue;
+    raw.push(s);
     byLabel.set(s.label, freq === "weekly" ? toWeeklySeries(s) : s);
   }
   const series = [...byLabel.values()];
@@ -241,8 +243,37 @@ export function computeBookCorr(task: BookCorrTask): BookCorrResult {
     tooShort,
     observations: obs,
     minOverlap,
-    dateRange: { from: T ? dayToIso(axis[0]) : "", to: T ? dayToIso(axis[T - 1]) : "" },
+    dateRange: T ? priceDateRange(raw, axis, freq) : { from: "", to: "" },
     freq,
+  };
+}
+
+/**
+ * The axis ends as real price dates. Daily axis days already are; a weekly bar is
+ * dated by its Friday, which for the current week can be after the last price
+ * (and a holiday Friday has none). Then `from` = the latest price in the first
+ * week, `to` = the median name's last price (the bar the axis end came from).
+ */
+function priceDateRange(raw: BookSeries[], axis: number[], freq: "daily" | "weekly"): { from: string; to: string } {
+  const first = axis[0], last = axis[axis.length - 1];
+  if (freq !== "weekly") return { from: dayToIso(first), to: dayToIso(last) };
+  let from = -Infinity;
+  const lastDays: number[] = [];
+  for (const s of raw) {
+    let end = NaN;
+    for (let i = 0; i < s.days.length; i++) {
+      if (!(s.values[i] === s.values[i])) continue;
+      const d = s.days[i];
+      if (d > from && weekEndingDay(d) === first) from = d;
+      end = d;
+    }
+    if (end === end) lastDays.push(end);
+  }
+  lastDays.sort((a, b) => a - b);
+  const median = lastDays.length ? lastDays[(lastDays.length - 1) >> 1] : NaN;
+  return {
+    from: dayToIso(from > -Infinity ? from : first),
+    to: dayToIso(median === median && weekEndingDay(median) === last ? median : last),
   };
 }
 
