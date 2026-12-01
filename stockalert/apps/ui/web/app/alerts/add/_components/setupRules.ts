@@ -374,7 +374,7 @@ export function builtinTriggerRules(
 
 export interface SetupTemplate {
   id: string;
-  /** Name for the pair, e.g. ("weekly", "daily") → "Weak weekly, oversold daily". */
+  /** Name for the pair, e.g. ("weekly", "daily") → "Strong weekly, oversold daily". */
   name: (higherLabel: string, lowerLabel: string) => string;
   direction: "long" | "short";
   trend: SetupRule[];
@@ -383,31 +383,36 @@ export interface SetupTemplate {
   mirrorId: string;
 }
 
-const WEAK_TREND: SetupRule[] = [
-  { left: higher("rsi", 14), op: "<", right: vsNumber(50) },
-  { left: lower("close"), op: "<", right: vs(lower("sma", 50)) },
+// The price filter is on the higher timeframe's MA (like the built-in "Price
+// vs weekly 20 EMA"), not the 50-day: an oversold daily RSI usually means price
+// is already under its 50-day, so a lower-timeframe MA filter would rarely
+// hold together with the trigger.
+const STRONG_TREND: SetupRule[] = [
+  { left: higher("rsi", 14), op: ">", right: vsNumber(50) },
+  { left: lower("close"), op: ">", right: vs(higher("ema", 20)) },
 ];
 const OVERSOLD_TRIGGER: SetupRule[] = [{ left: lower("rsi", 14), op: "<", right: vsNumber(30) }];
 
 /**
- * Trend-continuation setups: the trigger goes with the trend (oversold in a
- * downtrend), unlike the built-in pullbacks, which go against it.
+ * Pullback-in-trend setups, like the built-ins: the trigger goes against the
+ * trend (an oversold dip while the higher timeframe is strong, an overbought
+ * bounce while it is weak).
  */
 export const SETUP_TEMPLATES: readonly SetupTemplate[] = [
   {
-    id: "weak_oversold",
-    name: (h, l) => `Weak ${h}, oversold ${l}`,
-    direction: "short",
-    trend: WEAK_TREND,
+    id: "strong_oversold",
+    name: (h, l) => `Strong ${h}, oversold ${l}`,
+    direction: "long",
+    trend: STRONG_TREND,
     trigger: OVERSOLD_TRIGGER,
-    mirrorId: "strong_overbought",
+    mirrorId: "weak_overbought",
   },
   {
-    id: "strong_overbought",
-    name: (h, l) => `Strong ${h}, overbought ${l}`,
-    direction: "long",
-    trend: WEAK_TREND.map(mirrorRule),
+    id: "weak_overbought",
+    name: (h, l) => `Weak ${h}, overbought ${l}`,
+    direction: "short",
+    trend: STRONG_TREND.map(mirrorRule),
     trigger: OVERSOLD_TRIGGER.map(mirrorRule),
-    mirrorId: "weak_oversold",
+    mirrorId: "strong_oversold",
   },
 ];
