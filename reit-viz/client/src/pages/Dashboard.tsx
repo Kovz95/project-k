@@ -8,6 +8,7 @@ import { getTickers, getOhlcData, getMetricSeries, getPairsData } from "@/lib/da
 import type { PairsData } from "@/lib/dataService";
 import { emptyClassFilters, applyClassFilters, type ClassFilters } from "@/components/ClassificationFilters";
 import { CLASSIFICATION_KEYS } from "@/lib/classificationKeys";
+import { useTagVersion } from "@/lib/tickerTags";
 import type { TickerMeta } from "@shared/schema";
 import Sidebar from "@/components/Sidebar";
 import ChartArea from "@/components/ChartArea";
@@ -1027,9 +1028,12 @@ export default function Dashboard() {
     [tickers, excludedWb, activeTicker]
   );
 
+  // Custom tag-column filters (docs/custom-tags-plan.md) read the live tag store.
+  const tagVersion = useTagVersion();
   const filteredTickerList = useMemo(
     () => applyClassFilters(browseTickerList as any, carouselClassFilters, "", new Set<string>()) as TickerMeta[],
-    [browseTickerList, carouselClassFilters]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [browseTickerList, carouselClassFilters, tagVersion]
   );
 
   // Unique values per classification level (full universe) — feeds the filter chips.

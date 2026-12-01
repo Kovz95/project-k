@@ -85,7 +85,7 @@ import {
   Repeat,
   Plus,
 } from "lucide-react";
-import { FilterDropdown, emptyClassFilters, type ClassFilters } from "./ClassificationFilters";
+import { FilterDropdown, TagFilterDropdowns, emptyClassFilters, type ClassFilters } from "./ClassificationFilters";
 import GridLayoutPicker, { gridContainerStyle, gridSlots, parseGrid } from "./GridLayoutPicker";
 import type { GridLayout } from "./GridLayoutPicker";
 import {
@@ -1767,7 +1767,7 @@ export default function ChartArea({
                 (f) => (carouselClassOptions[f.key]?.length ?? 0) > 0
                   && (classTax.isVisible(f.key) || (carouselClassFilters[f.key]?.size ?? 0) > 0)
               ).map((f) => ({ ...f, label: classTax.label(f.key) }));
-              if (shownFields.length === 0) return null;
+              if (shownFields.length === 0 && tickerList.length === 0) return null;
               return (
                 <div className="flex flex-wrap items-center gap-1 p-1.5 border-b border-border">
                   {shownFields.map((f) => (
@@ -1782,6 +1782,13 @@ export default function ChartArea({
                       testId={`carousel-filter-${f.key}`}
                     />
                   ))}
+                  {/* Custom tag columns (docs/custom-tags-plan.md) */}
+                  <TagFilterDropdowns
+                    pool={tickerList}
+                    filters={carouselClassFilters}
+                    onChange={(k, next) => onCarouselClassFiltersChange({ ...carouselClassFilters, [k]: next })}
+                    testIdPrefix="carousel"
+                  />
                   {anyCarouselFilterActive && (
                     <button
                       onClick={() => onCarouselClassFiltersChange(emptyClassFilters())}

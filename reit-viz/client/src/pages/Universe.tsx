@@ -46,6 +46,8 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { Hinted } from "@/components/Hinted";
 import type { Hint } from "@/lib/hints/types";
 import { UNIVERSE_COLS } from "@/lib/universeColumns";
+import { AddTagColumnButton, TagCell, TagColumnLabel, TagColumnMenu, TagValueDatalists } from "@/components/TagColumns";
+import { isTagKey, tagColumnIdOf, tagFilterKey, tagValueOf, useTagColumns, useTagVersion } from "@/lib/tickerTags";
 
 export default function Universe() {
   const {
@@ -252,6 +254,9 @@ export default function Universe() {
   const lastPrintOf = useCallback((t: string) => latestPrint(fundPeriods, t), [fundPeriods]);
   const lastRep = useLastReported();
   const reportedOf = useCallback((t: string) => reportedCell(lastReportedFor(lastRep, t), lastPrintOf(t)), [lastRep, lastPrintOf]);
+  // Custom tag columns (docs/custom-tags-plan.md): shared with Universe › Global.
+  const tagColumns = useTagColumns();
+  const tagVersion = useTagVersion();
   const universeFilterColumns = useMemo<FilterColumn<any>[]>(() => {
     const cls = (key: string, _label: string): FilterColumn<any> => ({ key, type: "cat", label: tax.label(key), get: (r: any) => r[key] || null });
     return [
@@ -263,8 +268,10 @@ export default function Universe() {
       { key: "advUsd30", type: "num", label: UNIVERSE_COLS.advUsd30.label, scale: 1e6, get: (r: any) => adv30Map.get(String(r.ticker).toUpperCase())?.advUsdMM ?? null },
       { key: "reported", type: "date", label: UNIVERSE_COLS.reported.label, get: (r: any) => reportedOf(r.ticker).date },
       ...ALL_CLASS_KEYS.filter((k) => tax.isVisible(k)).map((k) => cls(k, k)),
+      ...tagColumns.map((c): FilterColumn<any> => ({ key: tagFilterKey(c.id), type: "cat", label: c.name, get: (r: any) => tagValueOf(r, c.id) ?? null })),
     ];
-  }, [nationOf, exchangeOf, advMap, adv30Map, tax, reportedOf]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nationOf, exchangeOf, advMap, adv30Map, tax, reportedOf, tagColumns, tagVersion]);
   const cf = useColumnFilters(universeFilterColumns, { persistKey: "universe" });
 
   // ── Workspace save/restore: this page's OWN view state only. The master
@@ -302,6 +309,20 @@ export default function Universe() {
       });
       return rows;
     }
+    // Tag columns: untagged names sink to the bottom either way.
+    if (isTagKey(sortCol)) {
+      const id = tagColumnIdOf(sortCol);
+      rows.sort((a: any, b: any) => {
+        const av = tagValueOf(a, id);
+        const bv = tagValueOf(b, id);
+        if (!av && !bv) return 0;
+        if (!av) return 1;
+        if (!bv) return -1;
+        const cmp = av.localeCompare(bv);
+        return sortDir === "asc" ? cmp : -cmp;
+      });
+      return rows;
+    }
     // Nation / Exchange live in the geo map (not on the row), so read via accessor.
     const strOf =
       sortCol === "nation"
@@ -318,7 +339,8 @@ export default function Universe() {
       return sortDir === "asc" ? cmp : -cmp;
     });
     return rows;
-  }, [colFilteredRows, sortCol, sortDir, advMap, adv30Map, nationOf, exchangeOf, reportedOf]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [colFilteredRows, sortCol, sortDir, advMap, adv30Map, nationOf, exchangeOf, reportedOf, tagVersion]);
 
   const filteredSet = useMemo(
     () => new Set(filteredTickersList.map((t: any) => t.ticker)),
@@ -746,7 +768,8 @@ export default function Universe() {
           Click any classification cell to reclassify. Enter to save, Esc to
           cancel. Edits are shared with the Global tab (same names, same groups,
           auto baskets follow). Click the trash icon on a row to hide that ticker from every
-          tab (restorable).
+          tab (restorable). <span className="not-italic font-medium">+ Tag</span> at the end of the header adds your own
+          tag column: type a value in any cell, then filter by it on any ticker picker. Tags are shared with the Global tab.
         </div>
       </div>
       {CLASSIFICATION_KEYS.map((key) => (
@@ -756,6 +779,7 @@ export default function Universe() {
           ))}
         </datalist>
       ))}
+      <TagValueDatalists prefix="universe" />
       <datalist id="exclude-ticker-list">
         {allTickers.map((t: any) => (
           <option key={t.ticker} value={t.ticker}>{t.name}</option>
@@ -777,6 +801,28 @@ export default function Universe() {
               {classColumns.map(({ key, label }) => (
                 SortableHeader({ col: key, label })
               ))}
+              {tagColumns.map((c) => {
+                const key = tagFilterKey(c.id);
+                return (
+                  <th
+                    key={key}
+                    data-col={key}
+                    className="text-left py-1.5 px-2 font-medium cursor-pointer hover:text-foreground select-none"
+                    onClick={() => handleSort(key)}
+                    data-testid={`universe-tagcol-${c.id}`}
+                  >
+                    <span className="inline-flex items-center gap-1">
+                      <TagColumnLabel column={c} />
+                      {sortCol === key && (sortDir === "asc" ? <ChevronUp className="w-2.5 h-2.5" /> : <ChevronDown className="w-2.5 h-2.5" />)}
+                      <ColumnFilterButton cf={cf} columnKey={key} rows={baseRows} />
+                      <TagColumnMenu column={c} shownRows={sortedRows} testId={`universe-tagcol-${c.id}`} />
+                    </span>
+                  </th>
+                );
+              })}
+              <th className="py-1.5 px-1 w-12">
+                <AddTagColumnButton testId="universe-add-tag-column" />
+              </th>
               <th className="w-8 py-1.5 px-2" />
             </tr>
           </thead>
@@ -938,6 +984,16 @@ export default function Universe() {
                       testId={`universe-class-${ticker.ticker}-${key}`}
                     />
                   ))}
+                  {tagColumns.map((c) => (
+                    <TagCell
+                      key={c.id}
+                      row={ticker}
+                      column={c}
+                      listId={`universe-tag-values-${c.id}`}
+                      testId={`universe-tag-${ticker.ticker}-${c.id}`}
+                    />
+                  ))}
+                  <td />
                   <td className="py-1 px-2 text-center">
                     <div className="inline-flex items-center gap-1.5">
                       {hasOverrides && (
@@ -974,7 +1030,7 @@ export default function Universe() {
             {sortedRows.length === 0 && (
               <tr>
                 <td
-                  colSpan={8 + classColumns.length}
+                  colSpan={10 + classColumns.length + tagColumns.length}
                   className="py-8 text-center text-muted-foreground"
                 >
                   No tickers match the current filters

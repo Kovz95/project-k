@@ -16,6 +16,7 @@ import { useReclassificationOverrides } from "@/lib/reclassificationOverrides";
 import {
   emptyClassFilters,
   applyClassFilters,
+  hasClassFilters,
   type ClassFilters,
 } from "@/components/ClassificationFilters";
 import { useExcludedTickers } from "@/lib/excludedTickers";
@@ -25,6 +26,8 @@ import { useWorkbookAdv, type AdvEntry as RawAdvEntry } from "@/lib/workbookAdv"
 import { parseNumericFilter } from "@/lib/numericFilter";
 import { useFundamentalPeriods, latestPrint } from "@/lib/fundamentalPeriods";
 import { useLastReported } from "@/lib/lastReported";
+// Custom tag columns (docs/custom-tags-plan.md): importing here starts the server hydrate at boot.
+import { useTagVersion } from "@/lib/tickerTags";
 
 /** Effective per-ticker liquidity, with real trailing-90d ADV (Yahoo) preferred
  *  over the static global-universe estimate. */
@@ -317,6 +320,8 @@ export function UniverseProvider({ children }: { children: React.ReactNode }) {
     return new Set(activeBasket.tickers.map((t) => t.toUpperCase()));
   }, [activeBasket]);
 
+  // Tag filters read the live tag store: a tag edit re-runs the universe filter.
+  const tagVersion = useTagVersion();
   const filteredTickersList = useMemo(() => {
     const pool = basketSet
       ? allTickers.filter((t) => basketSet.has(t.ticker.toUpperCase()))
@@ -345,12 +350,13 @@ export function UniverseProvider({ children }: { children: React.ReactNode }) {
       filtered = filtered.filter((t) => coveredTickers.has(t.ticker.toUpperCase()));
     }
     return filtered;
-  }, [allTickers, basketSet, filters, search, manualTickers, excludedTickers, nationFilter, exchangeFilter, geoMap, advPredicate, advValueOf, fundamentalsOnly, coveredTickers]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allTickers, basketSet, filters, search, manualTickers, excludedTickers, nationFilter, exchangeFilter, geoMap, advPredicate, advValueOf, fundamentalsOnly, coveredTickers, tagVersion]);
 
   const isFiltered = useMemo(() => {
     return (
       basketSet != null ||
-      Object.values(filters).some((s) => s.size > 0) ||
+      hasClassFilters(filters) ||
       search !== "" ||
       manualTickers.size > 0 ||
       excludedTickers.size > 0 ||
@@ -359,7 +365,8 @@ export function UniverseProvider({ children }: { children: React.ReactNode }) {
       advPredicate !== null ||
       fundamentalsOnly
     );
-  }, [basketSet, filters, search, manualTickers, excludedTickers, nationFilter, exchangeFilter, advPredicate, fundamentalsOnly]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [basketSet, filters, search, manualTickers, excludedTickers, nationFilter, exchangeFilter, advPredicate, fundamentalsOnly, tagVersion]);
 
   const universeTickers = useMemo(() => {
     if (!isFiltered) return null;

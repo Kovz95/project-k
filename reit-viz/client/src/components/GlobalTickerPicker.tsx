@@ -2,7 +2,8 @@
 // loads only when opened, and the list is windowed: cmdk can't hold 9,414 rows.
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Globe, Search } from "lucide-react";
-import { FilterDropdown } from "@/components/ClassificationFilters";
+import { FilterDropdown, TagFilterDropdowns, TagPills } from "@/components/ClassificationFilters";
+import { tagSearchText } from "@/lib/tickerTags";
 import { Hinted } from "@/components/Hinted";
 import { VirtualRows } from "@/components/VirtualRows";
 import { Input } from "@/components/ui/input";
@@ -46,7 +47,8 @@ function GlobalTickerList({
       ? base.filter((r) =>
           String(r.ticker).toUpperCase().includes(q) ||
           String(r.fdsTicker ?? "").toUpperCase().includes(q) ||
-          String(r.name ?? "").toUpperCase().includes(q))
+          String(r.name ?? "").toUpperCase().includes(q) ||
+          tagSearchText(r).toUpperCase().includes(q))
       : base;
     return [...hits].sort((a, b) => (b.marketCapMM ?? -1) - (a.marketCapMM ?? -1));
   }, [base, query]);
@@ -65,6 +67,7 @@ function GlobalTickerList({
             testId={`${testIdPrefix}-filter-${l.key}`}
           />
         ))}
+        <TagFilterDropdowns pool={scope.pool} filters={scope.filters} onChange={(k, next) => scope.setLevel(k, next)} testIdPrefix={testIdPrefix} />
       </div>
       <div className="relative p-1.5 border-b border-border">
         <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-3 h-3 text-muted-foreground" />
@@ -100,6 +103,7 @@ function GlobalTickerList({
               >
                 <span className="font-mono font-semibold whitespace-nowrap">{sym ?? String(r.fdsTicker ?? r.ticker)}</span>
                 <span className="text-muted-foreground truncate flex-1 text-left">{r.name}</span>
+                <TagPills row={r} />
                 {!r.inWorkbook && <span className="text-[9px] text-sky-300 flex-shrink-0">price only</span>}
               </button>
             );

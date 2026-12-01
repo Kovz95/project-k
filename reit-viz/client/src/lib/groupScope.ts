@@ -1,6 +1,7 @@
 // Group scope: run an analysis on classification groups, workbook or global
 // (docs/group-scope-plan.md §2.2). Pure, so workers and tests can use it.
-import { ALL_CLASS_KEYS, type ClassKey } from "@/lib/classTaxonomy";
+import { type ClassKey } from "@/lib/classTaxonomy";
+import { activeFilterKeys, filterValueOf, matchesFilterKeys } from "@/lib/tickerTagsCore";
 import { displaySymbolOf, priceSymbolOf } from "@shared/priceSymbol";
 
 export type ScopeSource = "workbook" | "global";
@@ -17,7 +18,9 @@ export interface ScopeRow {
   [key: string]: any;
 }
 
-type Filters = Partial<Record<ClassKey, Set<string>>>;
+/** Classification levels, plus custom tag columns under `tag:<columnId>`
+ *  (docs/custom-tags-plan.md §2.3). */
+type Filters = Partial<Record<ClassKey, Set<string>>> & { [tagKey: string]: Set<string> | undefined };
 
 export interface ScopeSelection {
   filters: Filters;
@@ -82,15 +85,6 @@ export function mergeScopePool(source: ScopeSource, workbook: ScopeRow[], global
   return out;
 }
 
-function matchesLevels(row: ScopeRow, filters: Filters, skip?: ClassKey): boolean {
-  for (const k of ALL_CLASS_KEYS) {
-    if (k === skip) continue;
-    const sel = filters[k];
-    if (sel && sel.size > 0 && !sel.has(row[k])) return false;
-  }
-  return true;
-}
-
 function matchesGeo(row: ScopeRow, nations: Set<string>, exchanges: Set<string>): boolean {
   if (nations.size > 0 && !nations.has(row.nation ?? "")) return false;
   if (exchanges.size > 0 && !exchanges.has(row.exchange ?? "")) return false;
@@ -98,7 +92,7 @@ function matchesGeo(row: ScopeRow, nations: Set<string>, exchanges: Set<string>)
 }
 
 export function hasScopeFilters(sel: ScopeSelection): boolean {
-  return Object.values(sel.filters).some((s) => s && s.size > 0) || sel.nations.size > 0 || sel.exchanges.size > 0;
+  return activeFilterKeys(sel.filters).length > 0 || sel.nations.size > 0 || sel.exchanges.size > 0;
 }
 
 /** OR within a level, AND across levels and geography. Manual names always join.
@@ -109,11 +103,12 @@ export function applyScope(pool: ScopeRow[], sel: ScopeSelection): ScopeRow[] {
   const picked = new Set<string>();
   const typed: ScopeRow[] = [];
   let out: ScopeRow[] = [];
+  const keys = activeFilterKeys(sel.filters);
   for (const r of pool) {
     const id = String(r.ticker).toUpperCase();
     const listing = String(r.fdsTicker ?? "").toUpperCase();
     const named = manual.has(id) || (!!listing && manual.has(listing));
-    if (named || (!blankStart && matchesLevels(r, sel.filters) && matchesGeo(r, sel.nations, sel.exchanges))) {
+    if (named || (!blankStart && matchesFilterKeys(r, sel.filters, keys) && matchesGeo(r, sel.nations, sel.exchanges))) {
       (named ? typed : out).push(r);
       picked.add(id);
       if (named) { manual.delete(id); manual.delete(listing); }
@@ -169,12 +164,13 @@ export function basketOutsiderRows(
   return out;
 }
 
-/** Options for one level given the choices made at the others, with counts. */
-export function levelOptions(pool: ScopeRow[], sel: ScopeSelection, level: ClassKey): Record<string, number> {
+/** Options for one level (or `tag:<id>` column) given the choices made at the others, with counts. */
+export function levelOptions(pool: ScopeRow[], sel: ScopeSelection, level: ClassKey | string): Record<string, number> {
   const counts: Record<string, number> = {};
+  const keys = activeFilterKeys(sel.filters, level);
   for (const r of pool) {
-    const v = r[level];
-    if (!v || !matchesLevels(r, sel.filters, level) || !matchesGeo(r, sel.nations, sel.exchanges)) continue;
+    const v = filterValueOf(r, level);
+    if (!v || !matchesFilterKeys(r, sel.filters, keys) || !matchesGeo(r, sel.nations, sel.exchanges)) continue;
     counts[v] = (counts[v] ?? 0) + 1;
   }
   return counts;

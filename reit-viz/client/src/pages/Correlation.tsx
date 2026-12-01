@@ -30,7 +30,8 @@ import type { ActiveIndicators } from "@/components/ChartPane";
 import { deleteIndicatorBadge, getInstances, setInstances } from "@/lib/indicatorInstances";
 import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
 import type { PaneInfo, PlottedSeries } from "@/pages/Dashboard";
-import { FilterDropdown, emptyClassFilters, serializeClassFilters, deserializeClassFilters, type ClassFilters } from "@/components/ClassificationFilters";
+import { FilterDropdown, TagFilterDropdowns, TagPills, emptyClassFilters, serializeClassFilters, deserializeClassFilters, type ClassFilters } from "@/components/ClassificationFilters";
+import { activeFilterKeys, matchesFilterKeys, tagSearchText, useTagVersion } from "@/lib/tickerTags";
 import { useGridProminence, useChartChrome, cycleLabelsMode, labelsModeLabel, labelsModeTitle, priceLinesModeLabel, priceLinesModeTitle, chromeModeName } from "@/lib/gridPref";
 import { navigateToPairs } from "@/lib/navigateToPairs";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
@@ -2810,16 +2811,15 @@ function TickerClassSelect({
     return out;
   }, [tickers]);
 
+  // Classification levels AND custom tag columns (docs/custom-tags-plan.md).
+  const tagVersion = useTagVersion();
   const filteredTickers = useMemo(() => {
-    let out = tickers;
-    for (const f of CLASS_FIELDS) {
-      const sel = classFilters[f.key];
-      if (sel && sel.size > 0) out = out.filter((t) => sel.has((t as any)[f.key]));
-    }
-    return out;
-  }, [tickers, classFilters]);
+    const keys = activeFilterKeys(classFilters);
+    return keys.length ? tickers.filter((t) => matchesFilterKeys(t, classFilters, keys)) : tickers;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tickers, classFilters, tagVersion]);
 
-  const anyActive = Object.values(classFilters).some((s) => s.size > 0);
+  const anyActive = activeFilterKeys(classFilters).length > 0;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -2839,7 +2839,7 @@ function TickerClassSelect({
         {/* Classification chips — same carousel filters as the Charts-tab ticker selector */}
         {!onGlobal && (() => {
           const shownFields = visibleLevelsOf(CLASS_FIELDS).filter((f) => (classOptions[f.key]?.length ?? 0) > 0);
-          if (shownFields.length === 0) return null;
+          if (shownFields.length === 0 && tickers.length === 0) return null;
           return (
             <div className="flex flex-wrap items-center gap-1 p-1.5 border-b border-border">
               {shownFields.map((f) => (
@@ -2852,6 +2852,7 @@ function TickerClassSelect({
                   testId={`${testId}-filter-${f.key}`}
                 />
               ))}
+              <TagFilterDropdowns pool={tickers} filters={classFilters} onChange={(k, next) => setClassFilters({ ...classFilters, [k]: next })} testIdPrefix={testId} />
               {anyActive && (
                 <Hinted id={`${testId}-filter-clear`} hint={CORR_PARTS["leg-ticker-filter-clear"]}><button
                   onClick={() => setClassFilters(emptyClassFilters())}
@@ -2876,13 +2877,14 @@ function TickerClassSelect({
               {filteredTickers.map((t) => (
                 <CommandItem
                   key={t.ticker}
-                  value={`${t.ticker} ${t.name} ${t.subindustry ?? ""}`}
+                  value={`${t.ticker} ${t.name} ${t.subindustry ?? ""} ${tagSearchText(t)}`}
                   onSelect={() => { onChange(t.ticker); setOpen(false); }}
                   className="text-xs"
                 >
                   <Check className={`w-3 h-3 mr-1.5 flex-shrink-0 ${value === t.ticker ? "opacity-100" : "opacity-0"}`} />
                   <span className="font-mono font-semibold mr-2">{t.ticker}</span>
                   <span className="text-muted-foreground whitespace-nowrap">{t.name}</span>
+                  <TagPills row={t} className="ml-2" />
                   {t.subindustry && (
                     <span className="ml-auto pl-3 text-[10px] text-muted-foreground dark:text-muted-foreground/85 whitespace-nowrap">{t.subindustry}</span>
                   )}

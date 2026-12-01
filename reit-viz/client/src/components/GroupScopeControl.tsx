@@ -3,7 +3,8 @@
 // the FactSet file, four on BICS. It reports what will run and never trims.
 import { useMemo, useState } from "react";
 import { X } from "lucide-react";
-import { FilterDropdown } from "@/components/ClassificationFilters";
+import { FilterDropdown, TagFilterDropdowns } from "@/components/ClassificationFilters";
+import { tagKeyLabel } from "@/lib/tickerTags";
 import { Hinted, HintExplainer } from "@/components/Hinted";
 import { Input } from "@/components/ui/input";
 import { SaveGroupAsBasket } from "@/components/SaveGroupAsBasket";
@@ -51,7 +52,11 @@ export function GroupScopeControl({
   const regions = useMemo(() => regionsIn(scope.members), [scope.members]);
   const noMatch = active && n === 0;
   const groupName = useMemo(() => {
-    const picked = scope.taxonomy.keys.flatMap((k) => [...(scope.filters[k] ?? [])]);
+    const picked = [
+      ...scope.taxonomy.keys.flatMap((k) => [...(scope.filters[k] ?? [])]),
+      // Custom tag picks name the group too ("AI"), after any classification pick.
+      ...Object.keys(scope.filters).filter((k) => tagKeyLabel(k)).flatMap((k) => [...((scope.filters as any)[k] ?? [])] as string[]),
+    ];
     if (picked.length) return picked.length > 1 ? `${picked[0]} +${picked.length - 1}` : picked[0];
     return [...scope.nations, ...scope.exchanges][0] ?? "Group";
   }, [scope.taxonomy, scope.filters, scope.nations, scope.exchanges]);
@@ -137,6 +142,7 @@ export function GroupScopeControl({
             testId={`${p}-filter-${l.key}`}
           />
         ))}
+        <TagFilterDropdowns pool={scope.pool} filters={scope.filters} onChange={(k, next) => scope.setLevel(k, next)} testIdPrefix={p} />
         <FilterDropdown label="Country" options={nations} selected={scope.nations} onChange={scope.setNations} testId={`${p}-filter-nation`} hintId="shared-geo-nation" />
         <FilterDropdown label="Exchange" options={exchanges} selected={scope.exchanges} onChange={scope.setExchanges} testId={`${p}-filter-exchange`} hintId="shared-geo-exchange" />
       </div>

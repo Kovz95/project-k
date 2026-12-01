@@ -1,6 +1,8 @@
 // Filter a ticker-meta list by classification dimension sets + free-text
 // search + manually added tickers. Used by the classification filter bars on
 // SimilarSetups / Trendlines / SupportResistance / PairsScreener / L&T.
+// Custom tag columns (`tag:<id>` keys, docs/custom-tags-plan.md) filter too.
+import { activeFilterKeys, matchesFilterKeys, tagSearchText } from "@/lib/tickerTagsCore";
 
 const CLASS_DIMS = [
   "economy",
@@ -29,9 +31,7 @@ export function filterTickersByClassification(
     Array.from(manualTickers ?? []).map((t) => String(t).toUpperCase())
   );
 
-  const activeDims = CLASS_DIMS.filter(
-    (d) => classFilters?.[d] instanceof Set && (classFilters[d] as Set<string>).size > 0
-  );
+  const activeDims = activeFilterKeys(classFilters as Record<string, unknown> | undefined);
 
   if (activeDims.length === 0 && !search) {
     // No class chips and no search: nothing to union the manual names with —
@@ -43,12 +43,9 @@ export function filterTickersByClassification(
   const matched = list.filter((t) => {
     if (!t) return false;
     if (manual.has(String(t.ticker ?? "").toUpperCase())) return true;
-    for (const dim of activeDims) {
-      const allowed = classFilters![dim] as Set<string>;
-      if (!allowed.has(String(t[dim] ?? ""))) return false;
-    }
+    if (activeDims.length && !matchesFilterKeys(t, classFilters as Record<string, unknown>, activeDims)) return false;
     if (search) {
-      const hay = `${t.ticker ?? ""} ${t.name ?? ""} ${CLASS_DIMS.map((d) => t[d] ?? "").join(" ")}`.toLowerCase();
+      const hay = `${t.ticker ?? ""} ${t.name ?? ""} ${CLASS_DIMS.map((d) => t[d] ?? "").join(" ")} ${tagSearchText(t)}`.toLowerCase();
       if (!hay.includes(search)) return false;
     }
     return true;

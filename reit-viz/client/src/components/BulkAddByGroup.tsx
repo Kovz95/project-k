@@ -18,6 +18,7 @@ import {
   type ClassFilters,
 } from "./ClassificationFilters";
 import { useGeoFilter } from "@/lib/useGeoFilter";
+import { tagFilterKey, tagValueCounts, tagValueOf, useTagColumns, useTagVersion } from "@/lib/tickerTags";
 
 const CLASS_LEVELS = [
   { key: "economy", label: "Economy" },
@@ -99,9 +100,24 @@ export default function BulkAddByGroup({
     return counts;
   }, [tickers]);
 
+  // Custom tag columns (docs/custom-tags-plan.md): a picked tag value adds its names too.
+  const tagColumns = useTagColumns();
+  const tagVersion = useTagVersion();
+  const tagOptions = useMemo(
+    () => tagColumns
+      .map((c) => ({ c, key: tagFilterKey(c.id) as `tag:${string}`, counts: tagValueCounts(tickers, c.id) }))
+      .filter((x) => Object.keys(x.counts).length > 0 || ((classFilters as any)[x.key]?.size ?? 0) > 0),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [tagColumns, tickers, tagVersion, classFilters],
+  );
+  const pickedTags = useMemo(
+    () => tagColumns.map((c) => ({ id: c.id, sel: (classFilters as any)[tagFilterKey(c.id)] as Set<string> | undefined })).filter((x) => x.sel && x.sel.size > 0) as { id: string; sel: Set<string> }[],
+    [tagColumns, classFilters],
+  );
+
   const anyClassSelected = useMemo(
-    () => CLASS_LEVELS.some(({ key }) => classFilters[key].size > 0),
-    [classFilters],
+    () => CLASS_LEVELS.some(({ key }) => classFilters[key].size > 0) || pickedTags.length > 0,
+    [classFilters, pickedTags],
   );
 
   // UNION of every selected group across any level, minus already-selected
@@ -122,6 +138,12 @@ export default function BulkAddByGroup({
           }
         }
       }
+      if (!hit) {
+        for (const p of pickedTags) {
+          const v = tagValueOf(t, p.id);
+          if (v && p.sel.has(v)) { hit = true; break; }
+        }
+      }
       if (!hit) continue;
       // A price-ready symbol, so a global name prices once it's in the basket.
       const up = (basketSymbolOf(t) ?? "").toUpperCase();
@@ -131,7 +153,8 @@ export default function BulkAddByGroup({
       }
     }
     return out;
-  }, [anyClassSelected, tickers, classFilters, selectedSet, geo.filterByGeo, geo.hasActiveGeo]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [anyClassSelected, tickers, classFilters, pickedTags, selectedSet, geo.filterByGeo, geo.hasActiveGeo, tagVersion]);
 
   // Levels come from the pool: a global pool can differ from the workbook's.
   const taxonomy = useMemo(() => computeClassTaxonomy(tickers as any[]), [tickers]);
@@ -167,6 +190,18 @@ export default function BulkAddByGroup({
                 selected={classFilters[key]}
                 onChange={(next) => setClassFilters((f) => ({ ...f, [key]: next }))}
                 testId={`${testIdPrefix}-class-${key}`}
+              />
+            ))}
+            {tagOptions.map((x) => (
+              <FilterDropdown
+                key={x.key}
+                label={x.c.name}
+                options={[...new Set([...Object.keys(x.counts), ...(((classFilters as any)[x.key] ?? []) as string[])])].sort((a, b) => a.localeCompare(b))}
+                counts={x.counts}
+                selected={(classFilters as any)[x.key] ?? new Set()}
+                onChange={(next) => setClassFilters((f) => ({ ...f, [x.key]: next }))}
+                testId={`${testIdPrefix}-tag-${x.c.id}`}
+                hintId="shared-tag-filter"
               />
             ))}
             {geo.geoFilterUI}

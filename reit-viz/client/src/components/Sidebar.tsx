@@ -13,6 +13,8 @@ import { ALL_REGISTRY_INDICATORS } from "@/lib/indicatorRegistry";
 import { type BadgeDel } from "@/lib/indicatorInstances";
 import { IndicatorChipsRow } from "@/components/IndicatorChips";
 import { StockSymbolPicker } from "@/components/charts/StockSymbolPicker";
+import { TagFilterDropdowns } from "@/components/ClassificationFilters";
+import { activeFilterKeys, matchesFilterKeys, tagSearchText, useTagVersion } from "@/lib/tickerTags";
 
 import { getMetricSeries, getSeriesCoverage, getDates } from "@/lib/dataService";
 import { isFreshAt } from "@shared/derivedMetrics";
@@ -409,7 +411,15 @@ export default function Sidebar({
   const [macroCollapsed, setMacroCollapsed] = useState<Set<string>>(new Set());
   useExpandedSync("sidebar-macro-collapsed", macroCollapsed, setMacroCollapsed);
 
-  const groups = useMemo(() => groupByClassification(tickers, tickerGroupBy), [tickers, tickerGroupBy]);
+  // Custom tag-column filters (docs/custom-tags-plan.md) narrow the list before grouping.
+  const [tickerTagFilters, setTickerTagFilters] = useState<Record<string, Set<string>>>({});
+  const tagVersion = useTagVersion();
+  const tagFilteredTickers = useMemo(() => {
+    const keys = activeFilterKeys(tickerTagFilters);
+    return keys.length ? tickers.filter((t) => matchesFilterKeys(t, tickerTagFilters, keys)) : tickers;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tickers, tickerTagFilters, tagVersion]);
+  const groups = useMemo(() => groupByClassification(tagFilteredTickers, tickerGroupBy), [tagFilteredTickers, tickerGroupBy]);
 
   const filteredGroups = useMemo(() => {
     if (!tickerSearch) return groups;
@@ -422,7 +432,8 @@ export default function Sidebar({
             items.filter(
               (t) =>
                 t.ticker.toLowerCase().includes(q) ||
-                t.name.toLowerCase().includes(q)
+                t.name.toLowerCase().includes(q) ||
+                tagSearchText(t).includes(q)
             ),
           ] as [string, TickerMeta[]]
       )
@@ -831,6 +842,14 @@ export default function Sidebar({
                   onChange={(e) => setTickerSearch(e.target.value)}
                   className="h-7 text-xs pl-7 bg-background"
                   data-testid="ticker-search"
+                />
+              </div>
+              <div className="flex flex-wrap gap-1 empty:hidden">
+                <TagFilterDropdowns
+                  pool={tickers}
+                  filters={tickerTagFilters}
+                  onChange={(k, next) => setTickerTagFilters((f) => ({ ...f, [k]: next }))}
+                  testIdPrefix="sidebar-tickers"
                 />
               </div>
               {/* Group-by classification selector */}

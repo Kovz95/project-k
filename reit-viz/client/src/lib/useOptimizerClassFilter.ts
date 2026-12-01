@@ -10,6 +10,7 @@ import ClassificationFilters, {
   applyClassFilters,
   serializeClassFilters,
   deserializeClassFilters,
+  hasClassFilters,
 } from "@/components/ClassificationFilters";
 import type { ClassFilters } from "@/components/ClassificationFilters";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
@@ -23,6 +24,7 @@ import { RunSkipNote } from "@/components/RunSkipNote";
 import { ScopeStartToggle, ScopeBlankLine } from "@/components/ScopeStartToggle";
 import { defaultScopeStart, restoredScopeStart, type ScopeStart } from "@/lib/groupScope";
 import "@/lib/hints/sharedPickers"; // registers the shared picker hints wherever this mounts
+import { useTagVersion } from "@/lib/tickerTags";
 
 type UniverseSource = "workbook" | "global";
 
@@ -122,15 +124,18 @@ export function useOptimizerClassFilter(
   // Country/exchange geo filter, derived from the active universe pool.
   const geo = useGeoFilter(pool, `${testIdPrefix}-geo`);
 
+  // Custom tag-column filters read the live tag store (docs/custom-tags-plan.md).
+  const tagVersion = useTagVersion();
   const filteredTickers = useMemo(() => {
     if (!active) return tickers;
     const blank = source === "global" && start === "blank";
     const hit = geo.filterByGeo(applyClassFilters(pool, classFilters, search, manualTickers, { blank, geoActive: geo.hasActiveGeo }));
     return source === "global" ? topByMarketCap(hit, topN) : hit;
-  }, [pool, tickers, active, source, start, topN, classFilters, search, manualTickers, geo.filterByGeo, geo.hasActiveGeo]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pool, tickers, active, source, start, topN, classFilters, search, manualTickers, geo.filterByGeo, geo.hasActiveGeo, tagVersion]);
 
   const hasActiveFilters =
-    Object.values(classFilters).some((s: any) => s.size > 0) ||
+    hasClassFilters(classFilters) ||
     search !== "" ||
     manualTickers.size > 0 ||
     geo.hasActiveGeo;

@@ -34,6 +34,9 @@ import "@/lib/hints/sharedPickers"; // registers the shared picker hints whereve
 
 import { CLASSIFICATION_FIELDS, emptyClassFilters, serializeClassFilters, deserializeClassFilters, applyClassFilters, hasClassFilters, matchesClassFilters, type ClassKey, type ClassFilters } from "@/lib/classFilterCore";
 import { levelOptions } from "@/lib/groupScope";
+import { activeFilterKeys, getTagStore, matchesFilterKeys, tagFilterKey, tagValueCounts, useTagColumns, useTagVersion } from "@/lib/tickerTags";
+import { TagPills } from "@/components/TagPills";
+export { TagPills };
 export { emptyClassFilters, serializeClassFilters, deserializeClassFilters, applyClassFilters, hasClassFilters, matchesClassFilters, type ClassFilters };
 
 /** Append manually added symbols that aren't in `universe` (off-universe Yahoo
@@ -192,6 +195,57 @@ export function FilterDropdown({
   );
 }
 
+// ---- Custom tag columns (docs/custom-tags-plan.md) ----
+
+/** One dropdown per custom tag column, with value counts narrowed by the other picks.
+ *  A column nobody in `pool` has tagged is hidden (unless it has a pick), and nothing
+ *  renders when there are no tag columns. Drop it next to any classification row. */
+export function TagFilterDropdowns({
+  pool,
+  filters,
+  onChange,
+  testIdPrefix,
+}: {
+  pool: readonly any[] | null | undefined;
+  filters: Record<string, Set<string> | undefined> | ClassFilters;
+  onChange: (key: `tag:${string}`, next: Set<string>) => void;
+  testIdPrefix: string;
+}) {
+  const tagColumns = useTagColumns();
+  const tagVersion = useTagVersion();
+  const items = useMemo(() => {
+    if (!tagColumns.length || !pool?.length) return [];
+    const sel = { filters: filters as any, nations: new Set<string>(), exchanges: new Set<string>(), manual: new Set<string>(), limit: null };
+    return tagColumns
+      .map((c) => {
+        const key = tagFilterKey(c.id) as `tag:${string}`;
+        const counts = levelOptions(pool as any[], sel, key);
+        const selected: Set<string> = (filters as any)[key] ?? new Set<string>();
+        const options = [...new Set([...Object.keys(counts), ...selected])].sort((a, b) => a.localeCompare(b));
+        return { c, key, counts, options, selected };
+      })
+      .filter((x) => x.options.length > 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tagColumns, pool, filters, tagVersion]);
+  if (!items.length) return null;
+  return (
+    <>
+      {items.map((x) => (
+        <FilterDropdown
+          key={x.key}
+          label={x.c.name}
+          options={x.options}
+          counts={x.counts}
+          selected={x.selected}
+          onChange={(next) => onChange(x.key, next)}
+          testId={`${testIdPrefix}-filter-tag-${x.c.id}`}
+          hintId="shared-tag-filter"
+        />
+      ))}
+    </>
+  );
+}
+
 // ---- Reusable Charts-carousel-style classification filtering ----
 // One hook + one chip-row component so every ticker picker popover in the app
 // can offer the same six-level filter bar as the Charts ticker carousel.
@@ -199,6 +253,9 @@ export function FilterDropdown({
 /** Local classification filter state + options/filtering derived from any ticker list. */
 export function useTickerClassFilter<T extends { ticker: string }>(tickers: T[]) {
   const [classFilters, setClassFilters] = useState<ClassFilters>(() => emptyClassFilters());
+  // Custom tag columns (docs/custom-tags-plan.md) filter like a level, under `tag:<id>`.
+  const tagColumns = useTagColumns();
+  const tagVersion = useTagVersion();
 
   const classOptions = useMemo(() => {
     const opts: Record<string, Set<string>> = {};
@@ -211,19 +268,19 @@ export function useTickerClassFilter<T extends { ticker: string }>(tickers: T[])
     }
     const out: Record<string, string[]> = {};
     for (const { key } of CLASSIFICATION_FIELDS) out[key] = [...opts[key]].sort();
+    for (const c of tagColumns) out[tagFilterKey(c.id)] = Object.keys(tagValueCounts(tickers || [], c.id)).sort((a, b) => a.localeCompare(b));
     return out as Record<ClassKey, string[]>;
-  }, [tickers]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tickers, tagColumns, tagVersion]);
 
   const filtered = useMemo(() => {
-    let out = tickers || [];
-    for (const { key } of CLASSIFICATION_FIELDS) {
-      const sel = classFilters[key];
-      if (sel.size > 0) out = out.filter((t) => sel.has((t as any)[key]));
-    }
-    return out;
-  }, [tickers, classFilters]);
+    const keys = activeFilterKeys(classFilters);
+    const list = tickers || [];
+    return keys.length ? list.filter((t) => matchesFilterKeys(t, classFilters, keys)) : list;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tickers, classFilters, tagVersion]);
 
-  const anyActive = Object.values(classFilters).some((s) => s.size > 0);
+  const anyActive = activeFilterKeys(classFilters).length > 0;
 
   return { classFilters, setClassFilters, classOptions, filtered, anyActive };
 }
@@ -235,9 +292,12 @@ export function classFilterChoices(pool: { ticker: string }[], filters: ClassFil
   const sel = { filters, nations: new Set<string>(), exchanges: new Set<string>(), manual: new Set<string>(), limit: null };
   const options: Record<string, string[]> = {};
   const counts: Record<string, Record<string, number>> = {};
-  for (const { key } of CLASSIFICATION_FIELDS) {
+  const keys: string[] = CLASSIFICATION_FIELDS.map((f) => f.key);
+  // Custom tag columns too (`tag:<id>`), read live; callers memo on their pool + filters.
+  for (const c of getTagStore().columns) keys.push(tagFilterKey(c.id));
+  for (const key of keys) {
     counts[key] = levelOptions(pool, sel, key);
-    options[key] = [...new Set([...Object.keys(counts[key]), ...filters[key]])].sort((a, b) => a.localeCompare(b));
+    options[key] = [...new Set([...Object.keys(counts[key]), ...(((filters as any)[key] ?? []) as string[])])].sort((a, b) => a.localeCompare(b));
   }
   return { options, counts };
 }
@@ -265,11 +325,16 @@ export function ClassFilterRow({
   // four levels) are hidden unless a filter on them is active. A level with a
   // single value still shows, so every picker offers the same levels.
   const tax = useClassTaxonomy();
+  const tagColumns = useTagColumns();
   const shown = CLASSIFICATION_FIELDS
     .filter((f) => (options[f.key]?.length ?? 0) > 0 && (tax.isVisible(f.key) || (filters[f.key]?.size ?? 0) > 0))
     .map((f) => ({ ...f, label: tax.label(f.key) }));
-  if (shown.length === 0) return null;
-  const anyActive = Object.values(filters).some((s) => s.size > 0);
+  // Custom tag columns (docs/custom-tags-plan.md): shown when someone in the list carries a value.
+  const tagShown = tagColumns
+    .map((c) => ({ c, key: tagFilterKey(c.id) as `tag:${string}` }))
+    .filter(({ key }) => (options[key]?.length ?? 0) > 0 || ((filters as any)[key]?.size ?? 0) > 0);
+  if (shown.length === 0 && tagShown.length === 0) return null;
+  const anyActive = activeFilterKeys(filters).length > 0;
   return (
     <div className={`flex flex-wrap items-center gap-1 ${className}`}>
       {shown.map((f) => (
@@ -281,6 +346,18 @@ export function ClassFilterRow({
           selected={filters[f.key] || new Set()}
           onChange={(next) => onChange({ ...filters, [f.key]: next })}
           testId={`${testIdPrefix}-filter-${f.key}`}
+        />
+      ))}
+      {tagShown.map(({ c, key }) => (
+        <FilterDropdown
+          key={key}
+          label={c.name}
+          options={[...new Set([...(options[key] || []), ...(((filters as any)[key] ?? []) as string[])])]}
+          counts={counts?.[key]}
+          selected={(filters as any)[key] || new Set()}
+          onChange={(next) => onChange({ ...filters, [key]: next })}
+          testId={`${testIdPrefix}-filter-tag-${c.id}`}
+          hintId="shared-tag-filter"
         />
       ))}
       {anyActive && (
@@ -549,6 +626,14 @@ export default function ClassificationFilters({
           testId={`${testIdPrefix}-filter-${key}`}
         />
       ))}
+
+      {/* Custom tag columns (docs/custom-tags-plan.md) */}
+      <TagFilterDropdowns
+        pool={optionPool as any[]}
+        filters={filters}
+        onChange={(key, next) => onFiltersChange({ ...filters, [key]: next })}
+        testIdPrefix={testIdPrefix}
+      />
 
       {/* Extra filter controls (e.g. Country / Exchange) */}
       {extraFilters}

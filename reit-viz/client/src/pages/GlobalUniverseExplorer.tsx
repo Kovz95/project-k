@@ -33,6 +33,8 @@ import "@/lib/hints/sharedPickers";
 import { ClassOverrideCell } from "@/components/ClassOverrideCell";
 import { useReclassificationOverrides, revertClassificationOverride, type ClassificationField } from "@/lib/reclassificationOverrides";
 import { overrideKeyFor, overrideFor, overrideBaseFor, workbookKeyIndex, workbookRowsByKey, orphanOverrideKeys } from "@/lib/classOverrideApply";
+import { AddTagColumnButton, TagCell, TagColumnLabel, TagColumnMenu, TagValueDatalists } from "@/components/TagColumns";
+import { isTagKey, tagColumnIdOf, tagFilterKey, tagValueOf, useTagColumns, useTagVersion } from "@/lib/tickerTags";
 
 // Classification cell colours, broad → narrow (by position among the visible levels).
 const CLASS_CELL_CLASS = ["text-cyan-400 max-w-[140px]", "text-cyan-300 max-w-[160px]", "text-cyan-200 max-w-[180px]",
@@ -174,7 +176,17 @@ export default function GlobalUniverseExplorer() {
   // keep names whose latest report falls in the last N days (0 = any report on record).
   const [reportedOnly, setReportedOnly] = useState(false);
   const [reportedWithinDays, setReportedWithinDays] = useState(14);
-  const guFilterColumns = useMemo(() => guColumns(classTax.isBics ? classTax.label : undefined), [classTax]);
+  // Custom tag columns (docs/custom-tags-plan.md): shared with Universe › Workbook.
+  const tagColumns = useTagColumns();
+  const tagVersion = useTagVersion();
+  const guFilterColumns = useMemo(
+    () => [
+      ...guColumns(classTax.isBics ? classTax.label : undefined),
+      ...tagColumns.map((c): FilterColumn<GlobalRecord> => ({ key: tagFilterKey(c.id), type: "cat", label: c.name, get: (r) => tagValueOf(r, c.id) ?? null })),
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [classTax, tagColumns, tagVersion],
+  );
   const cf = useColumnFilters(guFilterColumns, { persistKey: "global-universe" });
 
   // ── Workspace save/restore. The page index is left out: it resets to 0 on
@@ -245,7 +257,8 @@ export default function GlobalUniverseExplorer() {
   const preReportedRows = useMemo(() => {
     if (loading || error) return [] as GlobalRecord[];
     return applyClassFilters(recordsWithEarnings, classFilters, search, pastedTickerSet) as GlobalRecord[];
-  }, [recordsWithEarnings, loading, error, classFilters, search, pastedTickerSet]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recordsWithEarnings, loading, error, classFilters, search, pastedTickerSet, tagVersion]);
   const reportedCutoff = useMemo(() => {
     if (!reportedWithinDays) return "";
     const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
@@ -269,16 +282,18 @@ export default function GlobalUniverseExplorer() {
     // descending sort floats every "—" row above the real values).
     // Reported sorts by the print date, not the "2Q26" label.
     const sk = sort.key === "reported" ? "reportedDate" : sort.key;
+    const tagId = isTagKey(sk) ? tagColumnIdOf(sk) : null;
     arr.sort((a: any, b: any) => {
-      const av = a[sk];
-      const bv = b[sk];
+      const av = tagId ? tagValueOf(a, tagId) ?? null : a[sk];
+      const bv = tagId ? tagValueOf(b, tagId) ?? null : b[sk];
       if (av == null && bv == null) return 0;
       if (av == null) return 1;
       if (bv == null) return -1;
       return compareValues(av, bv) * dir;
     });
     return arr;
-  }, [filteredRows, sort]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filteredRows, sort, tagVersion]);
 
   useEffect(() => {
     setPage(0);
@@ -369,9 +384,10 @@ export default function GlobalUniverseExplorer() {
       return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
     const csvCols = cols.filter((c) => !ALL_CLASS_KEYS.includes(c as any) || classTax.isVisible(c));
-    const lines = [csvCols.join(",")];
+    // Custom tag columns go last, headed by their names.
+    const lines = [[...csvCols, ...tagColumns.map((c) => escape(c.name))].join(",")];
     for (const row of sortedRows as GlobalRecord[]) {
-      lines.push(csvCols.map((c) => escape(row[c])).join(","));
+      lines.push([...csvCols.map((c) => escape(row[c])), ...tagColumns.map((c) => escape(tagValueOf(row, c.id) ?? ""))].join(","));
     }
     const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -610,6 +626,7 @@ export default function GlobalUniverseExplorer() {
       </div>
 
       {/* Table */}
+      <TagValueDatalists prefix="gu" />
       {classTax.keys.map((k) => (
         <datalist key={k} id={`gu-class-values-${k}`}>
           {(classValues[k] ?? []).map((v) => <option key={v} value={v} />)}
@@ -617,7 +634,7 @@ export default function GlobalUniverseExplorer() {
       ))}
       {!loading && !error && (
         <div className="flex-shrink-0 px-4 py-1 border-b border-border bg-card/40 text-[10px] text-muted-foreground flex items-center gap-3 flex-wrap" data-testid="gu-reclass-bar">
-          <span className="italic">Click any classification cell to reclassify (Enter saves, Esc cancels, clear the text to revert). Edits are shared with Universe › Workbook: a workbook name (<span className="text-primary">WB</span>) changes on both tabs, and groups, scopes and auto baskets follow.</span>
+          <span className="italic">Click any classification cell to reclassify (Enter saves, Esc cancels, clear the text to revert). Edits are shared with Universe › Workbook: a workbook name (<span className="text-primary">WB</span>) changes on both tabs, and groups, scopes and auto baskets follow. <span className="not-italic font-medium">+ Tag</span> at the end of the header adds your own tag column, shared with Workbook and filterable on every ticker picker.</span>
           {globalEditCount > 0 && <span className="text-amber-700 dark:text-amber-400" data-testid="gu-reclass-count">{globalEditCount} Global-only name{globalEditCount === 1 ? "" : "s"} reclassified</span>}
           {orphans.length > 0 && (
             <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400" data-testid="gu-reclass-orphans" title={orphans.join(", ")}>
@@ -662,6 +679,27 @@ ${orphans.join(", ")}
                 {ColHeader("nextEarnings", GLOBAL_COLS.nextEarnings.label, "left", GLOBAL_COLS.nextEarnings.hint)}
                 {ColHeader("earnDays", GLOBAL_COLS.earnDays.label, "right", GLOBAL_COLS.earnDays.hint)}
                 {ColHeader("reported", GLOBAL_COLS.reported.label, "left", GLOBAL_COLS.reported.hint)}
+                {tagColumns.map((c) => {
+                  const key = tagFilterKey(c.id);
+                  return (
+                    <th
+                      key={key}
+                      onClick={() => handleSort(key)}
+                      className="px-2 py-1.5 text-[10px] font-mono font-bold tracking-wider text-muted-foreground border-b border-border bg-card sticky top-0 cursor-pointer select-none hover:text-foreground align-bottom text-left"
+                      data-testid={`global-universe-tagcol-${c.id}`}
+                      data-col={key}
+                    >
+                      <span className="inline-flex items-end gap-1">
+                        <span><TagColumnLabel column={c} />{sortSuffix(key)}</span>
+                        <ColumnFilterButton cf={cf} columnKey={key} rows={baseRows} />
+                        <TagColumnMenu column={c} shownRows={sortedRows as GlobalRecord[]} testId={`global-universe-tagcol-${c.id}`} />
+                      </span>
+                    </th>
+                  );
+                })}
+                <th className="px-1 py-1.5 border-b border-border bg-card sticky top-0 align-bottom">
+                  <AddTagColumnButton testId="global-universe-add-tag-column" />
+                </th>
                 <th className="px-2 py-1.5 text-[10px] font-mono font-bold uppercase tracking-wider text-muted-foreground border-b border-border bg-card sticky top-0 w-10">
                   {" "}
                 </th>
@@ -774,6 +812,17 @@ ${orphans.join(", ")}
                       </span>
                     ) : <span className="opacity-50 italic">—</span>}
                   </td>
+                  {tagColumns.map((c) => (
+                    <TagCell
+                      key={c.id}
+                      row={row}
+                      column={c}
+                      listId={`gu-tag-values-${c.id}`}
+                      className="px-2 py-1"
+                      testId={`gu-tag-${row.ticker}-${c.id}`}
+                    />
+                  ))}
+                  <td />
                   <td className="px-2 py-1 text-center">
                     <button
                       type="button"

@@ -7,6 +7,7 @@ import { BOOT_DATA_MODE } from "@/lib/dataModeBoot";
 import { useReclassificationOverrides, loadOverrides } from "@/lib/reclassificationOverrides";
 import { effectiveGlobalRows } from "@/lib/classOverrideApply";
 import { getTickers, getTickersCacheSync } from "@/lib/dataService";
+import { setTagGlobalIndex } from "@/lib/tickerTagsCore";
 
 export interface GlobalRecord {
   ticker: string;
@@ -83,6 +84,8 @@ export async function loadGlobalRecords(): Promise<GlobalRecord[]> {
     // Don't cache an empty result: a transient fetch failure would otherwise
     // permanently blank geo/global data for the whole session.
     _cache = records.length > 0 ? records : null;
+    // Tag columns key a company by its Global row id (lib/tickerTagsCore).
+    if (records.length > 0) setTagGlobalIndex(records);
     _inFlight = null;
     return records;
   })();

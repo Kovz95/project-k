@@ -6,6 +6,8 @@
  */
 import { useBasisFamilies } from "@/lib/useBasisFamilies";
 import { useState, useCallback } from "react";
+import { ClassFilterRow, TagPills, useTickerClassFilter } from "@/components/ClassificationFilters";
+import { tagSearchText } from "@/lib/tickerTags";
 
 import { ResizableSidebar } from "@/components/ResizableSidebar";
 import { X, Layers, Loader2 } from "lucide-react";
@@ -54,6 +56,8 @@ export default function AttributionPickerPanel({
     activeTicker && tickerList.some((t) => t.ticker === activeTicker) ? activeTicker : ""
   );
   const [basisMode, setBasisMode] = useState<BasisMode>("auto");
+  // Classification + custom tag chips over the ticker list.
+  const clf = useTickerClassFilter(tickerList);
   const basisFamilies = useBasisFamilies();
   // FY2 = the /attribution page's default, so both views agree out of the box.
   const [period, setPeriod] = useState<BasisPeriod>("FY2");
@@ -210,21 +214,23 @@ export default function AttributionPickerPanel({
                 <span className="truncate">{ticker ? displayName(ticker) : "Select ticker"}</span>
               </Button>
             </PopoverTrigger>
-            <PopoverContent className="w-[320px] p-0" align="start">
+            <PopoverContent className="w-[360px] p-0" align="start">
+              <ClassFilterRow filters={clf.classFilters} onChange={clf.setClassFilters} options={clf.classOptions} testIdPrefix="attribution-ticker" />
               <Command>
                 <CommandInput placeholder="Search..." className="h-8 text-xs" />
                 <CommandList className="max-h-[420px]">
                   <CommandEmpty>No ticker found.</CommandEmpty>
                   <CommandGroup>
-                    {tickerList.map((t) => (
+                    {clf.filtered.map((t) => (
                       <CommandItem
                         key={t.ticker}
-                        value={`${t.ticker} ${t.name}`}
+                        value={`${t.ticker} ${t.name} ${tagSearchText(t)}`}
                         onSelect={() => { setTicker(t.ticker); setPop(false); }}
                         className="text-xs"
                       >
                         <span className="font-mono font-bold mr-1">{t.ticker}</span>
-                        <span className="truncate text-muted-foreground" title={t.name}>{t.name}</span>
+                        <span className="truncate text-muted-foreground flex-1" title={t.name}>{t.name}</span>
+                        <TagPills row={t} />
                       </CommandItem>
                     ))}
                   </CommandGroup>

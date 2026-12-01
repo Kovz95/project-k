@@ -87,7 +87,8 @@ import {
   Globe,
   ChevronDown as ChevronDownIcon,
 } from "lucide-react";
-import ClassificationFilters from "@/components/ClassificationFilters";
+import ClassificationFilters, { ClassFilterRow, TagPills, useTickerClassFilter } from "@/components/ClassificationFilters";
+import { tagSearchText } from "@/lib/tickerTags";
 import { GlobalPickerSwitch } from "@/components/GlobalTickerPicker";
 import { useGeoFilter } from "@/lib/useGeoFilter";
 import {
@@ -359,6 +360,8 @@ function TickerSelect({
 }) {
   const [open, setOpen] = useState(false);
   const selected = tickers.find((t) => t.ticker === value);
+  // Classification + custom tag chips, same as every other ticker picker.
+  const clf = useTickerClassFilter(tickers);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -390,6 +393,7 @@ function TickerSelect({
         {/* Global switch: a benchmark outside the workbook (SPY, TLT…) — its close
             comes through the Yahoo fallback in getMetricSeries. */}
         <GlobalPickerSwitch workbook={tickers as any[]} onPick={(sym) => { onChange(sym.toUpperCase()); setOpen(false); }} testIdPrefix="select-ticker2" height={260}>
+        <ClassFilterRow filters={clf.classFilters} onChange={clf.setClassFilters} options={clf.classOptions} testIdPrefix="select-ticker2" />
         <Command
           filter={(val, search) => {
             const v = search.toLowerCase().trim();
@@ -404,10 +408,10 @@ function TickerSelect({
           <CommandList className="max-h-[260px]">
             <CommandEmpty>No ticker found.</CommandEmpty>
             <CommandGroup>
-              {tickers.map((t) => (
+              {clf.filtered.map((t) => (
                 <CommandItem
                   key={t.ticker}
-                  value={`${t.ticker} ${t.name}`.toLowerCase()}
+                  value={`${t.ticker} ${t.name} ${tagSearchText(t)}`.toLowerCase()}
                   onSelect={() => {
                     onChange(t.ticker);
                     setOpen(false);
@@ -419,6 +423,7 @@ function TickerSelect({
                   <span className="ml-1 text-muted-foreground text-[10px] flex-1 min-w-0 truncate" title={t.name}>
                     {t.name}
                   </span>
+                  <TagPills row={t} />
                   {value === t.ticker && (
                     <Check size={10} className="ml-auto text-primary shrink-0" />
                   )}

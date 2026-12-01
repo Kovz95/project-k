@@ -7,6 +7,7 @@ import { emptyClassFilters, serializeClassFilters, deserializeClassFilters, type
 import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { applyScope, defaultScopeStart, hasScopeFilters, mergeScopePool, restoredScopeStart, type ScopeRow, type ScopeSelection, type ScopeSource, type ScopeStart } from "@/lib/groupScope";
 import { takeScopeHandoff } from "@/lib/scopeHandoff";
+import { useTagVersion } from "@/lib/tickerTags";
 
 export interface GroupScopeState {
   source: ScopeSource;
@@ -32,7 +33,8 @@ export interface GroupScope extends GroupScopeState {
   error: string | null;
   priceOnlyCount: number;
   setSource: (s: ScopeSource) => void;
-  setLevel: (level: ClassKey, next: Set<string>) => void;
+  /** A classification level, or a custom tag column (`tag:<id>`, docs/custom-tags-plan.md). */
+  setLevel: (level: ClassKey | `tag:${string}`, next: Set<string>) => void;
   setNations: (n: Set<string>) => void;
   setExchanges: (e: Set<string>) => void;
   addManual: (symbol: string) => void;
@@ -80,13 +82,17 @@ export function useGroupScope(workbook: ScopeRow[], testIdPrefix: string): Group
     () => ({ filters: filters as any, nations, exchanges, manual, limit, start }),
     [filters, nations, exchanges, manual, limit, start],
   );
-  const members = useMemo(() => applyScope(pool, selection), [pool, selection]);
+  // Tag filters read the live tag store, so a tag edit re-runs the match.
+  const tagVersion = useTagVersion();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const members = useMemo(() => applyScope(pool, selection), [pool, selection, tagVersion]);
   const priceOnlyCount = useMemo(() => members.filter((m) => !m.inWorkbook).length, [members]);
   const isBlank = start === "blank" && manual.size === 0 && !hasScopeFilters(selection);
   const blankNoGroup = start === "blank" && !hasScopeFilters(selection);
   const openMembers = useMemo(
     () => (blankNoGroup ? applyScope(pool, { ...selection, start: "all" }) : members),
-    [blankNoGroup, pool, selection, members],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [blankNoGroup, pool, selection, members, tagVersion],
   );
   const rowsWithBasket = useCallback((basketActive: boolean) => (basketActive ? openMembers : members), [openMembers, members]);
 
@@ -109,7 +115,7 @@ export function useGroupScope(workbook: ScopeRow[], testIdPrefix: string): Group
     setNations(new Set());
     setExchanges(new Set());
   }, []);
-  const setLevel = useCallback((level: ClassKey, next: Set<string>) => {
+  const setLevel = useCallback((level: ClassKey | `tag:${string}`, next: Set<string>) => {
     setFilters((f) => ({ ...f, [level]: next }));
   }, []);
   const addManual = useCallback((symbol: string) => {

@@ -69,7 +69,7 @@ function Checklist({ items }: { items: ReactNode[] }) {
   return (
     <ul className="space-y-1">
       {items.map((it, i) => (
-        <li key={i} className="flex gap-1.5"><CheckCircle2 className="w-3.5 h-3.5 mt-px flex-shrink-0 text-emerald-600 dark:text-emerald-400" /><span>{it}</span></li>
+        <li key={i} className="flex gap-1.5"><CheckCircle2 className="w-3.5 h-3.5 mt-px flex-shrink-0 text-emerald-700 dark:text-emerald-400" /><span>{it}</span></li>
       ))}
     </ul>
   );

@@ -1,7 +1,8 @@
 // Reconstructed from recovered-bundle/UnifiedTickerPicker-D927mSvl.js on 2025-01-31
 
 import { useState, useEffect, useRef, useMemo } from "react";
-import { useTickerClassFilter, ClassFilterRow } from "@/components/ClassificationFilters";
+import { useTickerClassFilter, ClassFilterRow, TagPills } from "@/components/ClassificationFilters";
+import { tagSearchText } from "@/lib/tickerTags";
 import { GlobalPickerSwitch } from "@/components/GlobalTickerPicker";
 import { useFundamentalPeriods, latestPrint } from "@/lib/fundamentalPeriods";
 import { Hinted } from "@/components/Hinted";
@@ -89,7 +90,8 @@ function UnifiedTickerPicker({
           .filter(
             (t) =>
               t.ticker.toLowerCase().includes(query) ||
-              (t.name && t.name.toLowerCase().includes(query))
+              (t.name && t.name.toLowerCase().includes(query)) ||
+              tagSearchText(t).includes(query)
           )
           .slice(0, 50)
       : safe.slice(0, 50);
@@ -227,6 +229,7 @@ function UnifiedTickerPicker({
                     >
                       {entry.name || ""}
                     </span>
+                    <TagPills row={entry} />
                     {(() => {
                       const lp = latestPrint(fundPeriods, entry.ticker);
                       return lp ? (

@@ -29,6 +29,7 @@ export const HINT_PAGE: HintPageSpec = {
     "client/src/components/GlobalTickerPicker.tsx",
     "client/src/pages/GlobalUniverseExplorer.tsx",
     "client/src/components/GlobalNamePicker.tsx",
+    "client/src/components/TagColumns.tsx",
     "client/src/components/CanvasMatrix.tsx",
     "client/src/lib/usePairComboPicker.tsx",
     "client/src/components/PairLegSetEditor.tsx",
@@ -171,6 +172,14 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
   "shared-global-pick-button": {
     does: "Pick a name from the whole Global Universe, with classification filters and search. It goes into the box next to it; you can still type any symbol.",
     note: "Names outside the workbook plot from Yahoo: close, open, high, low and volume, in local currency.",
+  },
+  "shared-tag-add-column": {
+    does: "Add your own tag column (e.g. Theme, Book). It appears on Universe › Workbook and Global; click a name's cell to type its value.",
+    read: "Every ticker picker in the app then offers a filter for that column. The ⋮ menu on the column renames it, tags every row shown, or deletes it.",
+  },
+  "shared-tag-filter": {
+    does: "Filter by one of your own tag columns (made on Universe › Workbook or Global). Tick one or more values: names with any of them stay.",
+    read: "Counts are names in this list with that value. A column nobody here has tagged doesn't show.",
   },
   "shared-scope-go-global": {
     does: "Swap the workbook filters for the group control, so the page can run on any group in the Global Universe.",

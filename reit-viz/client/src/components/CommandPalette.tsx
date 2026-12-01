@@ -1,5 +1,7 @@
 // Reconstructed from recovered-bundle/index-CsG73Aq_.js (fn jHe + FT helper) on 2026-06-17
 import { useState, useRef, useEffect, useMemo } from "react";
+import { tagSearchText } from "@/lib/tickerTags";
+import { TagPills } from "@/components/TagPills";
 import { useLocation } from "wouter";
 import { Search, FileText, CornerDownLeft, TrendingUp, Bookmark, Radar, Layers, Moon, Sun, Monitor } from "lucide-react";
 import { setThemePref, useThemePref, type ThemePref } from "@/lib/theme";
@@ -127,12 +129,12 @@ export default function CommandPalette({ open, onClose, pages }: CommandPaletteP
     for (const ticker of tickers) {
       const byTicker = FT(query, ticker.ticker);
       const byName = FT(query, ticker.name);
-      const score =
-        byTicker !== null && byName !== null
-          ? Math.min(byTicker, byName)
-          : byTicker !== null
-          ? byTicker
-          : byName;
+      // Custom tag values match too (docs/custom-tags-plan.md D5), ranked a little lower.
+      const tagText = tagSearchText(ticker);
+      const byTagRaw = tagText ? FT(query, tagText) : null;
+      const byTag = byTagRaw !== null ? byTagRaw + 5 : null;
+      const parts = [byTicker, byName, byTag].filter((x): x is number => x !== null);
+      const score = parts.length ? Math.min(...parts) : null;
       if (score !== null) {
         scored.push({
           item: {
@@ -328,6 +330,7 @@ export default function CommandPalette({ open, onClose, pages }: CommandPaletteP
                   <TrendingUp className="w-3.5 h-3.5 text-muted-foreground" />
                   <span className="font-mono font-semibold w-16">{tk.ticker}</span>
                   <span className="flex-1 truncate text-muted-foreground">{tk.name}</span>
+                  <TagPills row={tk.ticker} />
                   {tk.sector && (
                     <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/85 truncate max-w-[120px]">
                       {tk.sector}

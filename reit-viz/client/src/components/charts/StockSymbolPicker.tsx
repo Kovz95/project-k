@@ -6,7 +6,8 @@ import { useState } from "react";
 import { Check, Globe, Loader2, Plus } from "lucide-react";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { GlobalPickerSwitch } from "@/components/GlobalTickerPicker";
-import { useTickerClassFilter, ClassFilterRow } from "@/components/ClassificationFilters";
+import { useTickerClassFilter, ClassFilterRow, TagPills } from "@/components/ClassificationFilters";
+import { tagSearchText } from "@/lib/tickerTags";
 import { useYahooSearch } from "@/lib/useYahooSearch";
 import { rememberSymbolName } from "@/lib/symbolNames";
 
@@ -47,7 +48,7 @@ export function StockSymbolPicker({ tickers, onPick, selected, testIdPrefix, hei
             {clf.filtered.map((t) => (
               <CommandItem
                 key={t.ticker}
-                value={`${t.ticker} ${t.name ?? ""} ${t.subindustry ?? ""}`}
+                value={`${t.ticker} ${t.name ?? ""} ${t.subindustry ?? ""} ${tagSearchText(t)}`}
                 onSelect={() => pick(t.ticker)}
                 className="text-xs"
                 data-testid={`${testIdPrefix}-option-${t.ticker}`}
@@ -55,6 +56,7 @@ export function StockSymbolPicker({ tickers, onPick, selected, testIdPrefix, hei
                 <Check className={`w-3 h-3 mr-1.5 flex-shrink-0 ${selected === t.ticker ? "opacity-100" : "opacity-0"}`} />
                 <span className="font-mono font-semibold mr-2">{t.ticker}</span>
                 <span className="text-muted-foreground whitespace-nowrap">{String(t.name ?? "")}</span>
+                <TagPills row={t} className="ml-auto pl-2" />
               </CommandItem>
             ))}
           </CommandGroup>

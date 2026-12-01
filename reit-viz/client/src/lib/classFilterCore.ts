@@ -4,6 +4,7 @@
 // preamble) into every Web Worker importing dataService. The component and
 // dataService both re-export from here.
 import type { ClassifiedBase } from "@/lib/dataService";
+import { activeFilterKeys, isTagKey, matchesFilterKeys, tagSearchText } from "@/lib/tickerTagsCore";
 
 // ---- Constants ----
 export const CLASSIFICATION_FIELDS = [
@@ -17,7 +18,9 @@ export const CLASSIFICATION_FIELDS = [
 
 export type ClassKey = "economy" | "sector" | "subsector" | "industryGroup" | "industry" | "subindustry";
 
-export type ClassFilters = Record<ClassKey, Set<string>>;
+/** Classification levels, plus optional custom tag columns under `tag:<columnId>`
+ *  (docs/custom-tags-plan.md §2.3): OR within a key, AND across keys. */
+export type ClassFilters = Record<ClassKey, Set<string>> & { [tagKey: `tag:${string}`]: Set<string> };
 
 export function emptyClassFilters(): ClassFilters {
   return {
@@ -56,15 +59,20 @@ export function deserializeClassFilters(raw: any): ClassFilters {
     }
     // else: corrupted or empty {} from old JSON serialization — leave as empty Set
   }
+  // Tag-column filters ride along under their own keys.
+  for (const [key, v] of Object.entries(raw)) {
+    if (!isTagKey(key)) continue;
+    if (Array.isArray(v) && v.length) (base as any)[key] = new Set(v.map(String));
+    else if (v && typeof v === "object" && typeof (v as any).has === "function" && (v as any).size) (base as any)[key] = v;
+  }
   return base;
 }
 
-export const hasClassFilters = (filters: ClassFilters): boolean =>
-  CLASSIFICATION_FIELDS.some(({ key }) => filters[key].size > 0);
+export const hasClassFilters = (filters: ClassFilters): boolean => activeFilterKeys(filters).length > 0;
 
-/** OR within a level, AND across levels. */
-export function matchesClassFilters(row: Partial<Record<ClassKey, string>>, filters: ClassFilters): boolean {
-  return CLASSIFICATION_FIELDS.every(({ key }) => filters[key].size === 0 || filters[key].has(row[key] as string));
+/** OR within a level (or tag column), AND across them. */
+export function matchesClassFilters(row: Partial<Record<ClassKey, string>> & { ticker?: string }, filters: ClassFilters): boolean {
+  return matchesFilterKeys(row, filters, activeFilterKeys(filters));
 }
 
 /** Apply classification filters + search + manual tickers to any array with ClassifiedBase fields */
@@ -83,21 +91,18 @@ export function applyClassFilters<T extends ClassifiedBase>(
   }
   let result = rows;
 
-  // Apply classification filters
-  for (const { key } of CLASSIFICATION_FIELDS) {
-    const sel = filters[key];
-    if (sel.size > 0) {
-      result = result.filter((r) => sel.has((r as any)[key]));
-    }
-  }
+  // Apply classification + tag-column filters
+  const keys = activeFilterKeys(filters);
+  if (keys.length) result = result.filter((r) => matchesFilterKeys(r, filters, keys));
 
-  // Apply text search
+  // Apply text search (tag values count too: plan D5)
   if (search) {
     const q = search.toLowerCase();
     result = result.filter(
       (r) =>
         r.ticker.toLowerCase().includes(q) ||
-        r.name.toLowerCase().includes(q)
+        String(r.name ?? "").toLowerCase().includes(q) ||
+        tagSearchText(r).includes(q)
     );
   }
 

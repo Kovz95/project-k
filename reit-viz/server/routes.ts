@@ -5830,6 +5830,128 @@ export async function registerRoutes(server: Server, app: Express) {
     res.json({});
   });
 
+  // ── Custom tag columns (docs/custom-tags-plan.md) ───────────────────────
+  // User-made columns ("Theme", "Book"…) with one typed value per company, shown
+  // on Universe › Workbook AND Global and filterable on every ticker picker. One
+  // file for both data modes (tags are the user's labels, not vendor data).
+  // Keys: a company's Global row id, else its workbook ticker (the client picks).
+  // Route path avoids "tags"/"prefs" (ad-block filter lists ate /api/prefs).
+  // Every edit is a per-key upsert; nothing replaces the whole map.
+  type TagColumn = { id: string; name: string; createdAt: number };
+  type TagStore = { columns: TagColumn[]; values: Record<string, Record<string, string>> };
+  const tagsFile = () => path.join(sharedDataDir(), "ticker-tags.json");
+  const TAG_COL_ID = /^c_[a-z0-9]{3,24}$/;
+  const TAG_KEY = /^[A-Za-z0-9.*^=_/ &'-]{1,32}$/;
+  const TAG_MAX_COLUMNS = 50;
+  function loadTags(): TagStore {
+    try {
+      if (!fs.existsSync(tagsFile())) return { columns: [], values: {} };
+      const j = readJSON(tagsFile());
+      const columns = Array.isArray(j?.columns) ? j.columns.filter((c: any) => c && TAG_COL_ID.test(String(c.id))) : [];
+      const values = j?.values && typeof j.values === "object" && !Array.isArray(j.values) ? j.values : {};
+      return { columns, values };
+    } catch {
+      return { columns: [], values: {} };
+    }
+  }
+  function saveTags(store: TagStore): void {
+    const tmp = tagsFile() + ".tmp";
+    fs.writeFileSync(tmp, JSON.stringify(store, null, 1));
+    fs.renameSync(tmp, tagsFile());
+  }
+  function backupTags(): void {
+    try {
+      if (fs.existsSync(tagsFile())) fs.copyFileSync(tagsFile(), tagsFile() + ".bak");
+    } catch {
+      /* best effort */
+    }
+  }
+  const cleanTagText = (v: unknown, max: number): string =>
+    typeof v === "string" ? v.replace(/[\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "";
+  const cleanTagKey = (v: unknown): string | null => {
+    const k = String(v ?? "").trim().toUpperCase();
+    return TAG_KEY.test(k) ? k : null;
+  };
+
+  app.get("/api/ticker-labels", (_req, res) => {
+    res.json(loadTags());
+  });
+
+  // Add a column — body { id, name }. Idempotent on id (a retried POST is harmless).
+  app.post("/api/ticker-labels/columns", (req, res) => {
+    const id = String((req.body as any)?.id ?? "");
+    const name = cleanTagText((req.body as any)?.name, 40);
+    if (!TAG_COL_ID.test(id) || !name) return res.status(400).json({ error: "Need a column id and a name" });
+    const store = loadTags();
+    const hit = store.columns.find((c) => c.id === id);
+    if (hit) hit.name = name;
+    else {
+      if (store.columns.length >= TAG_MAX_COLUMNS) return res.status(400).json({ error: `At most ${TAG_MAX_COLUMNS} tag columns` });
+      store.columns.push({ id, name, createdAt: Date.now() });
+    }
+    saveTags(store);
+    res.json(store);
+  });
+
+  // Rename — body { name }.
+  app.post("/api/ticker-labels/columns/:id", (req, res) => {
+    const id = String(req.params.id);
+    const name = cleanTagText((req.body as any)?.name, 40);
+    const store = loadTags();
+    const col = store.columns.find((c) => c.id === id);
+    if (!col) return res.status(404).json({ error: "No such tag column" });
+    if (!name) return res.status(400).json({ error: "Need a name" });
+    col.name = name;
+    saveTags(store);
+    res.json(store);
+  });
+
+  // Remove a column and its values (the file is snapshotted to .bak first).
+  app.post("/api/ticker-labels/columns/:id/delete", (req, res) => {
+    const id = String(req.params.id);
+    const store = loadTags();
+    if (!store.columns.some((c) => c.id === id) && !store.values[id]) return res.json(store);
+    backupTags();
+    store.columns = store.columns.filter((c) => c.id !== id);
+    delete store.values[id];
+    saveTags(store);
+    res.json(store);
+  });
+
+  // Set one company's value — body { column, key, value }. Empty value clears it.
+  app.post("/api/ticker-labels/values", (req, res) => {
+    const b = (req.body ?? {}) as any;
+    const column = String(b.column ?? "");
+    const key = cleanTagKey(b.key);
+    const value = cleanTagText(b.value, 60);
+    if (!TAG_COL_ID.test(column) || !key) return res.status(400).json({ error: "Need a column and a ticker" });
+    const store = loadTags();
+    if (!store.columns.some((c) => c.id === column)) return res.status(404).json({ error: "No such tag column" });
+    const col = (store.values[column] ??= {});
+    if (value) col[key] = value;
+    else delete col[key];
+    saveTags(store);
+    res.json({ ok: true });
+  });
+
+  // Set (or clear) one value on many companies — body { column, keys[], value }. A merge.
+  app.post("/api/ticker-labels/values/_bulk", (req, res) => {
+    const b = (req.body ?? {}) as any;
+    const column = String(b.column ?? "");
+    const value = cleanTagText(b.value, 60);
+    const keys = (Array.isArray(b.keys) ? b.keys : []).map(cleanTagKey).filter((k: string | null): k is string => !!k).slice(0, 20000);
+    if (!TAG_COL_ID.test(column) || keys.length === 0) return res.status(400).json({ error: "Need a column and tickers" });
+    const store = loadTags();
+    if (!store.columns.some((c) => c.id === column)) return res.status(404).json({ error: "No such tag column" });
+    const col = (store.values[column] ??= {});
+    for (const k of keys) {
+      if (value) col[k] = value;
+      else delete col[k];
+    }
+    saveTags(store);
+    res.json({ ok: true, count: keys.length });
+  });
+
   // ── Excluded (hidden) tickers — persisted server-side so they're shared
   // across devices/browsers. Stored per namespace ("workbook", "global") in
   // modeDataDir()/excluded-tickers.json (the mounted volume → survives recreate).
