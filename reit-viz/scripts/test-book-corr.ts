@@ -1,0 +1,157 @@
+// Golden vectors for the Long/Short Book correlation kernel (lib/bookCorr.ts).
+// Run: npx tsx scripts/test-book-corr.ts
+import {
+  computeBookCorr, focusPairRho, positionReturn, isoToDay, dayToIso, weekEndingDay, toWeeklySeries,
+  type BookSeries,
+} from "../client/src/lib/bookCorr";
+
+let fails = 0;
+const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "ok  " : "FAIL"} ${name}${extra ? " — " + extra : ""}`); if (!ok) fails++; };
+const near = (a: number, b: number, eps = 1e-9) => Number.isFinite(a) && Math.abs(a - b) < eps;
+
+// Deterministic noise (LCG → roughly N(0,1) by summing uniforms).
+function rng(seed: number) {
+  let s = seed >>> 0;
+  const u = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+  return () => (u() + u() + u() + u() + u() + u() - 3) / Math.sqrt(0.5);
+}
+
+// Reference Pearson on plain arrays.
+function pearson(x: number[], y: number[]): number {
+  const n = x.length;
+  const mx = x.reduce((a, b) => a + b, 0) / n, my = y.reduce((a, b) => a + b, 0) / n;
+  let sxy = 0, sxx = 0, syy = 0;
+  for (let i = 0; i < n; i++) { sxy += (x[i] - mx) * (y[i] - my); sxx += (x[i] - mx) ** 2; syy += (y[i] - my) ** 2; }
+  return sxy / Math.sqrt(sxx * syy);
+}
+
+// Business days from 2025-01-06 (a Monday).
+const start = isoToDay("2025-01-06");
+const bdays: number[] = [];
+for (let d = start; bdays.length < 300; d++) { const dow = (((d + 4) % 7) + 7) % 7; if (dow !== 0 && dow !== 6) bdays.push(d); }
+
+// ── date helpers ──
+check("isoToDay/dayToIso round trip", dayToIso(isoToDay("2026-07-24")) === "2026-07-24");
+check("1970-01-01 is day 0", isoToDay("1970-01-01") === 0);
+check("weekEnding Wed → Fri", dayToIso(weekEndingDay(isoToDay("2026-07-22"))) === "2026-07-24");
+check("weekEnding Sat → Fri before", dayToIso(weekEndingDay(isoToDay("2026-07-25"))) === "2026-07-24");
+check("weekEnding Sun → Fri before", dayToIso(weekEndingDay(isoToDay("2026-07-26"))) === "2026-07-24");
+check("weekEnding Fri → itself", dayToIso(weekEndingDay(isoToDay("2026-07-24"))) === "2026-07-24");
+
+// ── Synthetic book: a market factor plus idiosyncratic noise ──
+// A: market; B = market + small noise (very high ρ with A); C = market + big noise;
+// D = −market (negative); E = pure noise; S = short candidate = B-like.
+const g = rng(42);
+const m: number[] = [], eB: number[] = [], eC: number[] = [], eE: number[] = [], eS: number[] = [];
+for (let i = 0; i < 300; i++) { m.push(0.01 * g()); eB.push(0.002 * g()); eC.push(0.012 * g()); eE.push(0.01 * g()); eS.push(0.003 * g()); }
+const fromReturns = (label: string, r: number[]): BookSeries => {
+  const values: number[] = [100];
+  for (let i = 1; i < r.length; i++) values.push(values[i - 1] * Math.exp(r[i]));
+  return { label, days: bdays.slice(0, r.length), values };
+};
+const rA = m, rB = m.map((v, i) => v + eB[i]), rC = m.map((v, i) => v + eC[i]), rD = m.map((v) => -v), rE = eE, rS = m.map((v, i) => v + eS[i]);
+const series = [fromReturns("A", rA), fromReturns("B", rB), fromReturns("C", rC), fromReturns("D", rD), fromReturns("E", rE), fromReturns("S", rS)];
+
+{
+  const r = computeBookCorr({ series, focus: ["A", "S"], window: 252, freq: "daily", topK: 3, pairsMaxNames: 100, pairsTop: 5 });
+  check("observations = window − 1", r.observations === 251, String(r.observations));
+  check("minOverlap = half the obs", r.minOverlap === 125, String(r.minOverlap));
+  check("candidateCount = 6", r.candidateCount === 6);
+  check("no tooShort", r.tooShort.length === 0, r.tooShort.join(","));
+  // Reference ρ(A,B) on the last 251 returns.
+  const ref = pearson(rA.slice(-251), rB.slice(-251));
+  const nA = r.neighbors["A"];
+  check("A's top neighbour is B", nA[0]?.label === "B", nA.map((x) => x.label).join(","));
+  check("ρ(A,B) matches reference Pearson", near(nA[0].rho, ref, 1e-9), `${nA[0].rho} vs ${ref}`);
+  check("A's neighbours exclude itself", !nA.some((x) => x.label === "A"));
+  check("A's neighbours sorted desc", nA.every((x, i) => i === 0 || nA[i - 1].rho >= x.rho));
+  check("topK honoured", nA.length === 3);
+  check("negative D never in A's top 3", !nA.some((x) => x.label === "D"));
+  check("n = 251 overlapping returns", nA[0].n === 251);
+  const ad = focusPairRho(r, "A", "S");
+  check("focus pair A×S high", ad.rho > 0.9, String(ad.rho));
+  check("focus diagonal = 1", r.focusRho[0] === 1 && r.focusRho[3] === 1);
+  check("focus matrix symmetric", r.focusRho[1] === r.focusRho[2]);
+  check("top pairs list present", Array.isArray(r.topPairs) && r.topPairs.length === 5);
+  check("top pair is A×B", r.topPairs![0].a === "A" && r.topPairs![0].b === "B", JSON.stringify(r.topPairs![0]));
+  check("top pairs sorted desc", r.topPairs!.every((p, i) => i === 0 || r.topPairs![i - 1].rho >= p.rho));
+  check("dateRange ends on the last bar", r.dateRange.to === dayToIso(bdays[299]));
+}
+
+// ── Candidates restrict the neighbour pool; pairs skipped past pairsMaxNames ──
+{
+  const r = computeBookCorr({ series, focus: ["A"], candidates: ["C", "E"], window: 252, freq: "daily", topK: 5, pairsMaxNames: 1 });
+  check("neighbours only from candidates", r.neighbors["A"].every((x) => x.label === "C" || x.label === "E"));
+  check("C ranks above E", r.neighbors["A"][0].label === "C");
+  check("pairs skipped past pairsMaxNames", r.topPairs === null);
+}
+
+// ── A short-history name is too short; a thin overlap never becomes a neighbour ──
+{
+  const thin: BookSeries = { label: "NEW", days: bdays.slice(280), values: series[1].values.slice(280) as number[] };
+  const r = computeBookCorr({ series: [...series, thin], focus: ["A", "NEW", "GHOST"], window: 252, freq: "daily", topK: 10 });
+  check("NEW (20 bars) is tooShort", r.tooShort.includes("NEW"));
+  check("missing focus GHOST reported", r.tooShort.includes("GHOST"));
+  check("NEW not a neighbour", !r.neighbors["A"].some((x) => x.label === "NEW"));
+  check("focusLabels skip NEW/GHOST", r.focusLabels.join(",") === "A");
+}
+
+// ── Holiday on one name: its next return runs from its own previous bar ──
+{
+  const days = bdays.slice(0, 60);
+  const base = fromReturns("X", m.slice(0, 60));
+  const hol: BookSeries = { label: "Y", days: days.filter((_, i) => i !== 30), values: (base.values as number[]).filter((_, i) => i !== 30) };
+  const r = computeBookCorr({ series: [base, hol], focus: ["X"], window: 60, freq: "daily", topK: 1 });
+  const nb = r.neighbors["X"][0];
+  check("holiday name still correlates ~1", nb && nb.rho > 0.97, String(nb?.rho));
+  check("holiday name: 58 overlapping returns (X has 59, Y skips one)", nb && nb.n === 58, String(nb?.n));
+}
+
+// ── Weekly resample ──
+{
+  const w = toWeeklySeries(series[0]);
+  check("weekly bars land on Fridays", Array.from(w.days).every((d) => (((d + 4) % 7) + 7) % 7 === 5));
+  check("weekly keeps the week's last close", w.values[0] === series[0].values[4]);
+  const r = computeBookCorr({ series, focus: ["A"], window: 50, freq: "weekly", topK: 2 });
+  check("weekly: A's top neighbour is B", r.neighbors["A"][0]?.label === "B");
+  check("weekly: obs = 49", r.observations === 49, String(r.observations));
+}
+
+// ── Axis ends at the median name's last bar ──
+{
+  // Most names end at bar 249; one is priced 50 bars further (fresher feed), one stops at bar 120 (stale).
+  const cut = (s: BookSeries, n: number, label = s.label): BookSeries => ({ label, days: Array.from(s.days).slice(0, n), values: Array.from(s.values).slice(0, n) });
+  const ext = fromReturns("FRESH", rB);
+  const base = series.map((s) => cut(s, 250));
+  const r = computeBookCorr({ series: [...base, ext, cut(series[1], 121, "STALE")], focus: ["A", "FRESH"], window: 100, freq: "daily", topK: 10 });
+  check("axis ends at the common last bar, not the fresh feed", r.dateRange.to === dayToIso(bdays[249]), r.dateRange.to);
+  const fresh = r.neighbors["FRESH"]?.find((x) => x.label === "B");
+  check("fresh name keeps its full overlap", fresh?.n === 99, String(fresh?.n));
+  check("stale name is tooShort, not a neighbour", r.tooShort.includes("STALE") && !r.neighbors["A"].some((x) => x.label === "STALE"));
+}
+
+// ── Duplicate labels: first wins ──
+{
+  const dup = { ...series[4], label: "B" };
+  const r = computeBookCorr({ series: [...series, dup], focus: ["A"], window: 252, freq: "daily", topK: 1 });
+  check("duplicate label ignored (first B kept)", r.neighbors["A"][0].label === "B" && r.neighbors["A"][0].rho > 0.9);
+}
+
+// ── Position returns ──
+{
+  const s = { days: [10, 11, 12, 15, 16], values: [100, 102, NaN, 110, 99] };
+  const p = positionReturn(s, 11)!;
+  check("entry on the added day", p.entryDay === 11 && p.entry === 102);
+  check("ret = last / entry − 1", near(p.ret, 99 / 102 - 1));
+  check("ret1d = last / previous − 1", near(p.ret1d, 99 / 110 - 1));
+  const w = positionReturn(s, 13)!;
+  check("added on a gap day → last bar before", w.entryDay === 11);
+  const early = positionReturn(s, 5)!;
+  check("added before history → ret NaN", Number.isNaN(early.ret) && early.last === 99);
+  const stale = positionReturn({ days: [10, 30], values: [100, 120] }, 25, 7)!;
+  check("entry more than 7 days stale → ret NaN", Number.isNaN(stale.ret));
+  check("empty series → null", positionReturn({ days: [], values: [] }, 10) === null);
+}
+
+console.log(fails ? `\n${fails} FAILED` : "\nall passed");
+process.exit(fails ? 1 : 0);

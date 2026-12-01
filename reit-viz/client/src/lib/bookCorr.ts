@@ -1,0 +1,294 @@
+// Long/Short Book correlation kernel (pages/Book.tsx). PURE: no DOM, no React,
+// no `@/` imports, so it runs inside a Web Worker and under `npx tsx`
+// (scripts/test-book-corr.ts).
+//
+// For each "focus" name (every long, every short, plus a quick-lookup name) it
+// ranks the most correlated names in the candidate set, and it builds the
+// focus × focus matrix the page reads hedges and overlaps from. It can also list
+// the most correlated pairs among the candidates.
+//
+// Method — the same rules as the Correlation page's group runs (lib/groupMatrix):
+//   - log returns of closes, on one axis = the union of every name's bar dates,
+//     cut to the last `window` bars;
+//   - a return runs from the name's OWN previous bar, so a local holiday doesn't
+//     drop the next day's move;
+//   - pairwise overlap: each pair uses the bars both names have.
+// Differences: dates are epoch days (Int32Array) so thousands of names clone
+// cheaply into a worker, and a neighbour needs real overlap (half the window,
+// at least MIN_OVERLAP bars): a thin overlap can print ρ 0.95 by luck and would
+// crowd a top-5 list.
+
+export interface BookSeries {
+  /** Unique key, the upper-case symbol. */
+  label: string;
+  /** Bar dates as days since 1970-01-01, ascending. */
+  days: ArrayLike<number>;
+  /** Closes aligned with `days` (NaN = no bar). */
+  values: ArrayLike<number>;
+}
+
+export interface BookCorrTask {
+  series: BookSeries[];
+  /** Names to rank neighbours for. Missing labels are skipped (reported in tooShort). */
+  focus: string[];
+  /** Names eligible as neighbours; default = every series. Focus names may be in it. */
+  candidates?: string[];
+  /** Bars in the lookback (of `freq`). */
+  window: number;
+  freq: "daily" | "weekly";
+  /** Neighbours kept per focus name. */
+  topK: number;
+  /** Also list the most correlated candidate pairs when there are at most this many candidates (0 = never). */
+  pairsMaxNames?: number;
+  /** Pairs to keep in that list. */
+  pairsTop?: number;
+}
+
+export interface Neighbor { label: string; rho: number; n: number }
+export interface BookPair { a: string; b: string; rho: number; n: number }
+
+export interface BookCorrResult {
+  /** Focus label → most correlated candidates, highest ρ first (never itself). */
+  neighbors: Record<string, Neighbor[]>;
+  /** Focus labels that had data, in task order. */
+  focusLabels: string[];
+  /** Row-major F×F ρ between focus names (NaN = too little overlap; diagonal 1). */
+  focusRho: number[];
+  /** Row-major F×F overlapping return counts. */
+  focusN: number[];
+  /** Most correlated candidate pairs, or null when skipped (too many names). */
+  topPairs: BookPair[] | null;
+  /** Candidates that had data. */
+  candidateCount: number;
+  /** Names with no or too little data in the window. */
+  tooShort: string[];
+  /** Return observations on the axis (window − 1 for a full window). */
+  observations: number;
+  /** Minimum overlap a correlation needed. */
+  minOverlap: number;
+  dateRange: { from: string; to: string };
+  freq: "daily" | "weekly";
+}
+
+export const MIN_OVERLAP = 10;
+
+const DAY_MS = 86_400_000;
+
+/** Days since 1970-01-01 of an ISO date (NaN when unparseable). */
+export function isoToDay(iso: string): number {
+  const t = Date.parse(`${iso.slice(0, 10)}T00:00:00Z`);
+  return Number.isFinite(t) ? Math.round(t / DAY_MS) : NaN;
+}
+
+export function dayToIso(day: number): string {
+  return new Date(day * DAY_MS).toISOString().slice(0, 10);
+}
+
+/** Friday of the day's week; a weekend bar folds back to the Friday before (lib/groupMatrix weekEnding). */
+export function weekEndingDay(day: number): number {
+  const dow = (((day + 4) % 7) + 7) % 7; // 1970-01-01 was a Thursday; 0 = Sunday
+  const shift = dow === 6 ? -1 : dow === 0 ? -2 : 5 - dow;
+  return day + shift;
+}
+
+/** Last bar of each week, dated that week's Friday. */
+export function toWeeklySeries(s: BookSeries): BookSeries {
+  const days: number[] = [];
+  const values: number[] = [];
+  for (let i = 0; i < s.days.length; i++) {
+    const v = s.values[i];
+    if (!(v === v)) continue;
+    const w = weekEndingDay(s.days[i]);
+    if (days[days.length - 1] === w) values[values.length - 1] = v;
+    else { days.push(w); values.push(v); }
+  }
+  return { label: s.label, days, values };
+}
+
+function corr(x: Float64Array, y: Float64Array): { rho: number; n: number } {
+  let n = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
+  for (let t = 0; t < x.length; t++) {
+    const a = x[t], b = y[t];
+    if (a !== a || b !== b) continue;
+    n++; sx += a; sy += b; sxx += a * a; syy += b * b; sxy += a * b;
+  }
+  if (n < 3) return { rho: NaN, n };
+  const vx = sxx - (sx * sx) / n, vy = syy - (sy * sy) / n;
+  const den = Math.sqrt(vx * vy);
+  return { rho: den > 0 ? (sxy - (sx * sy) / n) / den : NaN, n };
+}
+
+function keepTop<T extends { rho: number }>(list: T[], item: T, k: number): void {
+  if (k <= 0) return;
+  if (list.length === k && !(item.rho > list[k - 1].rho)) return;
+  let i = list.length;
+  while (i > 0 && item.rho > list[i - 1].rho) i--;
+  list.splice(i, 0, item);
+  if (list.length > k) list.pop();
+}
+
+export function computeBookCorr(task: BookCorrTask): BookCorrResult {
+  const { focus, window, freq, topK } = task;
+  const pairsMaxNames = task.pairsMaxNames ?? 0;
+  const pairsTop = task.pairsTop ?? 10;
+
+  // De-duplicate by label (first wins) and resample.
+  const byLabel = new Map<string, BookSeries>();
+  for (const s of task.series) {
+    if (!s || !s.label || byLabel.has(s.label)) continue;
+    byLabel.set(s.label, freq === "weekly" ? toWeeklySeries(s) : s);
+  }
+  const series = [...byLabel.values()];
+
+  // One axis: the union of every name's bar dates, cut to the window. It ends at
+  // the MEDIAN name's last bar, so a few names priced further (or a few stale ones)
+  // can't slide everyone else's window off their data.
+  const lastDays: number[] = [];
+  for (const s of series) {
+    for (let i = s.days.length - 1; i >= 0; i--) if (s.values[i] === s.values[i]) { lastDays.push(s.days[i]); break; }
+  }
+  lastDays.sort((a, b) => a - b);
+  const endDay = lastDays.length ? lastDays[(lastDays.length - 1) >> 1] : Infinity;
+  const seen = new Set<number>();
+  for (const s of series) for (let i = 0; i < s.days.length; i++) if (s.values[i] === s.values[i] && s.days[i] <= endDay) seen.add(s.days[i]);
+  const axis = [...seen].sort((a, b) => a - b).slice(-Math.max(2, Math.round(window)));
+  const T = axis.length;
+  const at = new Map(axis.map((d, i) => [d, i] as const));
+  const obs = Math.max(0, T - 1);
+  const minOverlap = Math.max(MIN_OVERLAP, Math.floor(obs / 2));
+
+  // Per name: log returns on the axis.
+  const rows = new Map<string, Float64Array>();
+  const tooShort: string[] = [];
+  for (const s of series) {
+    const row = new Float64Array(T).fill(NaN);
+    let prev = NaN, valid = 0;
+    for (let k = 0; k < s.days.length; k++) {
+      const v = s.values[k];
+      if (!(v === v)) continue;
+      const t = at.get(s.days[k]);
+      if (t !== undefined && t > 0 && prev === prev && v > 0 && prev > 0) {
+        row[t] = Math.log(v / prev);
+        valid++;
+      }
+      prev = v;
+    }
+    if (valid < minOverlap) tooShort.push(s.label);
+    else rows.set(s.label, row);
+  }
+  for (const f of focus) if (!byLabel.has(f) && !tooShort.includes(f)) tooShort.push(f);
+
+  const candLabels = (task.candidates ?? series.map((s) => s.label)).filter((l, i, a) => rows.has(l) && a.indexOf(l) === i);
+  const focusLabels = focus.filter((l, i, a) => rows.has(l) && a.indexOf(l) === i);
+
+  // Pairs are symmetric: compute each once.
+  const memo = new Map<string, { rho: number; n: number }>();
+  const pair = (a: string, b: string) => {
+    const key = a < b ? `${a}\u0001${b}` : `${b}\u0001${a}`;
+    let r = memo.get(key);
+    if (!r) {
+      r = corr(rows.get(a)!, rows.get(b)!);
+      if (r.n < minOverlap) r = { rho: NaN, n: r.n };
+      memo.set(key, r);
+    }
+    return r;
+  };
+
+  const neighbors: Record<string, Neighbor[]> = {};
+  for (const f of focusLabels) {
+    const list: Neighbor[] = [];
+    for (const c of candLabels) {
+      if (c === f) continue;
+      const { rho, n } = pair(f, c);
+      if (rho === rho) keepTop(list, { label: c, rho, n }, topK);
+    }
+    neighbors[f] = list;
+  }
+
+  const F = focusLabels.length;
+  const focusRho = new Array<number>(F * F).fill(NaN);
+  const focusN = new Array<number>(F * F).fill(0);
+  for (let i = 0; i < F; i++) {
+    focusRho[i * F + i] = 1;
+    focusN[i * F + i] = obs;
+    for (let j = i + 1; j < F; j++) {
+      const { rho, n } = pair(focusLabels[i], focusLabels[j]);
+      focusRho[i * F + j] = focusRho[j * F + i] = rho;
+      focusN[i * F + j] = focusN[j * F + i] = n;
+    }
+  }
+
+  let topPairs: BookPair[] | null = null;
+  if (pairsMaxNames > 0 && candLabels.length <= pairsMaxNames) {
+    topPairs = [];
+    for (let i = 0; i < candLabels.length; i++) {
+      const x = rows.get(candLabels[i])!;
+      for (let j = i + 1; j < candLabels.length; j++) {
+        const r = corr(x, rows.get(candLabels[j])!);
+        if (r.n < minOverlap || !(r.rho === r.rho)) continue;
+        keepTop(topPairs, { a: candLabels[i], b: candLabels[j], rho: r.rho, n: r.n }, pairsTop);
+      }
+    }
+  }
+
+  return {
+    neighbors,
+    focusLabels,
+    focusRho,
+    focusN,
+    topPairs,
+    candidateCount: candLabels.length,
+    tooShort,
+    observations: obs,
+    minOverlap,
+    dateRange: { from: T ? dayToIso(axis[0]) : "", to: T ? dayToIso(axis[T - 1]) : "" },
+    freq,
+  };
+}
+
+/** ρ between two focus names from a result (NaN when either is missing). */
+export function focusPairRho(r: BookCorrResult, a: string, b: string): { rho: number; n: number } {
+  const F = r.focusLabels.length;
+  const i = r.focusLabels.indexOf(a), j = r.focusLabels.indexOf(b);
+  if (i < 0 || j < 0) return { rho: NaN, n: 0 };
+  return { rho: r.focusRho[i * F + j], n: r.focusN[i * F + j] };
+}
+
+// ── Position returns ───────────────────────────────────────────────────────
+
+export interface PositionReturn {
+  /** Bar the position is measured from: the close on the added date, or the last bar before it. */
+  entryDay: number;
+  entry: number;
+  lastDay: number;
+  last: number;
+  /** Price return since added (last ÷ entry − 1), before the side is applied. */
+  ret: number;
+  /** Last bar's change (last ÷ previous − 1). */
+  ret1d: number;
+}
+
+/** Entry at the last bar on or before `addedDay` (no more than `maxStaleDays` calendar days back). */
+export function positionReturn(s: Pick<BookSeries, "days" | "values">, addedDay: number, maxStaleDays = 7): PositionReturn | null {
+  let entryIdx = -1, lastIdx = -1, prevIdx = -1;
+  for (let i = 0; i < s.days.length; i++) {
+    const v = s.values[i];
+    if (!(v === v) || !(v > 0)) continue;
+    if (s.days[i] <= addedDay) entryIdx = i;
+    prevIdx = lastIdx;
+    lastIdx = i;
+  }
+  if (lastIdx < 0) return null;
+  const ret1d = prevIdx >= 0 ? s.values[lastIdx] / s.values[prevIdx] - 1 : NaN;
+  if (entryIdx < 0 || addedDay - s.days[entryIdx] > maxStaleDays) {
+    return { entryDay: NaN, entry: NaN, lastDay: s.days[lastIdx], last: s.values[lastIdx], ret: NaN, ret1d };
+  }
+  return {
+    entryDay: s.days[entryIdx],
+    entry: s.values[entryIdx],
+    lastDay: s.days[lastIdx],
+    last: s.values[lastIdx],
+    ret: s.values[lastIdx] / s.values[entryIdx] - 1,
+    ret1d,
+  };
+}

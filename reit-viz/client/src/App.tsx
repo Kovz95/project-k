@@ -40,6 +40,7 @@ import {
   BarChart2,
   ChevronDown,
   Trophy,
+  Briefcase,
   Clock,
 } from "lucide-react";
 import DataManager from "@/components/DataManager";
@@ -68,6 +69,7 @@ const Dashboard = lazy(() => import("@/pages/Dashboard"));
 const UniverseHub = lazy(() => import("@/pages/UniverseHub"));
 const Ranking = lazy(() => import("@/pages/Ranking"));
 const WeeklyRanks = lazy(() => import("@/pages/WeeklyRanks"));
+const Book = lazy(() => import("@/pages/Book"));
 const MarketHours = lazy(() => import("@/pages/MarketHours"));
 const PairRank = lazy(() => import("@/pages/PairRank"));
 const Scatter = lazy(() => import("@/pages/Scatter"));
@@ -336,6 +338,7 @@ function NavBar() {
       group: [
         { path: "/ranking", label: "Ranking", icon: ListOrdered },
         { path: "/weekly-ranks", label: "Weekly Ranks", icon: Trophy },
+        { path: "/book", label: "Long/Short Book", icon: Briefcase },
         { path: "/rank-matrix", label: "Rank Matrix", icon: Grid3X3 },
         { path: "/scatter", label: "XY Scatter", icon: ScatterChart },
         { path: "/correlation", label: "Correlation", icon: Link2 },
@@ -686,6 +689,7 @@ const PAGES = [
   { path: "/universe", label: "Universe" },
   { path: "/ranking", label: "Ranking" },
   { path: "/weekly-ranks", label: "Weekly Ranks" },
+  { path: "/book", label: "Long/Short Book (my longs, shorts, correlated names)" },
   { path: "/rank-matrix", label: "Rank Matrix (every ranking side by side)" },
   { path: "/pair-rank", label: "Pair Rank" },
   { path: "/scatter", label: "XY Scatter" },
@@ -829,6 +833,7 @@ function AppShell() {
               <Route path="/relative-strength">{() => <Ranking initialTab="validate" />}</Route>
               <Route path="/ranker">{() => <Ranking initialTab="validate" />}</Route>
               <Route path="/weekly-ranks" component={WeeklyRanks} />
+              <Route path="/book" component={Book} />
               <Route path="/market-hours" component={MarketHours} />
               <Route path="/pair-rank">{() => <PairRank />}</Route>
               <Route path="/walls" component={Walls} />

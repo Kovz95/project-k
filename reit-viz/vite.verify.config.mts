@@ -119,6 +119,55 @@ export default defineConfig({
     // Cache-only recent-closes bulk read (newer than the baked container) —
     // powers the Liquidity Capacity pair-correlation column.
     {
+      // Bulk bars for group runs + the Long/Short Book (newer than the baked
+      // container). Simplified copy of the real route: cache first, else one
+      // live Yahoo fetch per name; no paced queue, no row-id translation.
+      name: "verify-yahoo-bars-route",
+      configureServer(server) {
+        server.middlewares.use((req, res, next) => {
+          if (!/^\/api\/yahoo-prices\/bars(\?|$)/.test(req.url ?? "") || req.method !== "POST") return next();
+          let body = "";
+          req.on("data", (c) => (body += c));
+          req.on("end", async () => {
+            try {
+              const { readCachedPrices, fetchYahooPrices } = await loadServer(server, "yahooPrices");
+              const parsed = JSON.parse(body || "{}");
+              const tickers: string[] = Array.isArray(parsed.tickers) ? parsed.tickers.map(String) : [];
+              const from = typeof parsed.since === "string" ? parsed.since : "";
+              const all = ["opens", "highs", "lows", "closes", "adjCloses", "volumes"];
+              const want = Array.isArray(parsed.fields) ? all.filter((f) => parsed.fields.includes(f)) : all;
+              const results: Record<string, Record<string, unknown>> = {};
+              const missing: string[] = [];
+              await Promise.all(tickers.slice(0, 100).map(async (raw) => {
+                const sym = raw.toUpperCase();
+                const data = readCachedPrices(sym) ?? (await fetchYahooPrices(sym).catch(() => null));
+                if (!data?.dates?.length) { missing.push(sym); return; }
+                let end = data.dates.length;
+                if (data.volumes?.length === end) {
+                  const floor = Math.max(0, end - 15);
+                  while (end > floor && !(data.volumes[end - 1] > 0)) end--;
+                }
+                let start = 0;
+                if (from) while (start < end && data.dates[start] < from) start++;
+                const row: Record<string, unknown> = { dates: data.dates.slice(start, end) };
+                for (const f of want) {
+                  const col = f === "adjCloses" && data.adjCloses?.length !== data.dates.length ? data.closes : data[f];
+                  if (Array.isArray(col)) row[f] = col.slice(start, end);
+                }
+                results[sym] = row;
+              }));
+              res.setHeader("Content-Type", "application/json");
+              res.end(JSON.stringify({ results, missing, stale: [], pending: [] }));
+            } catch (e: any) {
+              res.statusCode = 500;
+              res.setHeader("Content-Type", "application/json");
+              res.end(JSON.stringify({ error: e?.message ?? String(e) }));
+            }
+          });
+        });
+      },
+    },
+    {
       name: "verify-yahoo-closes-route",
       configureServer(server) {
         server.middlewares.use((req, res, next) => {
