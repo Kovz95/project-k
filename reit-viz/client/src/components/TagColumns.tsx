@@ -151,6 +151,139 @@ export function TagColumnMenu({ column, shownRows, testId }: { column: TagColumn
   );
 }
 
+const NEW_COLUMN = "__new__";
+
+/** "Tag all members" for a list of symbols (a basket's members): pick a tag column (or
+ *  make one) and a value; every member gets it, so the list becomes a filter on every
+ *  ticker picker. An empty value clears the column for these names. */
+export function TagMembersButton({ tickers, suggestedValue, testId }: { tickers: string[]; suggestedValue?: string; testId: string }) {
+  const store = useTickerTags();
+  const [open, setOpen] = useState(false);
+  const [columnId, setColumnId] = useState<string>("");
+  const [newName, setNewName] = useState("");
+  const [value, setValue] = useState("");
+  const [done, setDone] = useState<string | null>(null);
+  const reset = () => {
+    setColumnId(store.columns[0]?.id ?? NEW_COLUMN);
+    setNewName("");
+    setValue(suggestedValue ?? "");
+    setDone(null);
+  };
+  const isNew = columnId === NEW_COLUMN || store.columns.length === 0;
+  const colName = isNew ? newName.trim() : store.columns.find((c) => c.id === columnId)?.name ?? "";
+  const canApply = tickers.length > 0 && (!isNew || !!newName.trim()) && (isNew ? !!value.trim() : true);
+  const apply = () => {
+    if (!canApply) return;
+    const id = isNew ? createTagColumn(newName) : columnId;
+    if (!id) return;
+    setTagValueBulk(id, tickers, value);
+    setDone(value.trim() ? `Tagged ${tickers.length} name${tickers.length === 1 ? "" : "s"} as ${colName} = ${value.trim()}.` : `Cleared ${colName} on ${tickers.length} name${tickers.length === 1 ? "" : "s"}.`);
+    if (isNew) setColumnId(id);
+  };
+  return (
+    <Popover open={open} onOpenChange={(o) => { setOpen(o); if (o) reset(); }}>
+      <Hinted id="shared-tag-members">
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            disabled={tickers.length === 0}
+            className="text-muted-foreground hover:text-violet-700 dark:hover:text-violet-300 flex-shrink-0 disabled:opacity-40"
+            aria-label="Tag all members"
+            data-testid={testId}
+          >
+            <Tag className="w-3.5 h-3.5" />
+          </button>
+        </PopoverTrigger>
+      </Hinted>
+      <PopoverContent className="w-72 p-2 space-y-1.5" align="end" onCloseAutoFocus={(e) => e.preventDefault()}>
+        <div className="text-[11px] font-medium">Tag all {tickers.length} member{tickers.length === 1 ? "" : "s"}</div>
+        <select
+          value={isNew ? NEW_COLUMN : columnId}
+          onChange={(e) => { setColumnId(e.target.value); setDone(null); }}
+          className="w-full h-7 px-1.5 text-xs bg-background border border-border rounded"
+          data-testid={`${testId}-column`}
+        >
+          {store.columns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          <option value={NEW_COLUMN}>+ New tag column…</option>
+        </select>
+        {isNew && (
+          <input
+            value={newName}
+            maxLength={40}
+            onChange={(e) => { setNewName(e.target.value); setDone(null); }}
+            placeholder="New column name, e.g. Book"
+            className="w-full h-7 px-2 text-xs bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary"
+            data-testid={`${testId}-new-name`}
+          />
+        )}
+        <input
+          value={value}
+          maxLength={60}
+          list={!isNew ? `tag-members-values-${columnId}` : undefined}
+          onChange={(e) => { setValue(e.target.value); setDone(null); }}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); apply(); } }}
+          placeholder={isNew ? "Value, e.g. Long" : "Value (empty clears it for these names)"}
+          className="w-full h-7 px-2 text-xs bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary"
+          data-testid={`${testId}-value`}
+        />
+        {!isNew && (
+          <datalist id={`tag-members-values-${columnId}`}>
+            {tagColumnValues(columnId, store).map((v) => <option key={v} value={v} />)}
+          </datalist>
+        )}
+        <button
+          type="button"
+          disabled={!canApply}
+          onClick={apply}
+          className="w-full h-6 rounded bg-primary text-primary-foreground text-[11px] font-medium disabled:opacity-40"
+          data-testid={`${testId}-apply`}
+        >
+          {value.trim() || isNew ? `Tag ${tickers.length} name${tickers.length === 1 ? "" : "s"}` : `Clear for ${tickers.length} name${tickers.length === 1 ? "" : "s"}`}
+        </button>
+        {done && <div className="text-[10px] text-emerald-700 dark:text-emerald-400" data-testid={`${testId}-done`}>{done}</div>}
+        <div className="text-[10px] text-muted-foreground leading-snug">
+          Shows on Universe › Workbook and Global, and as a filter on every ticker picker. Names that already have a value in this column are overwritten.
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** A list's make-up by tag column: "Theme: AI 4 · Towers 2 · untagged 1". Nothing when
+ *  no member carries a tag. */
+export function TagMix({ tickers, testId }: { tickers: string[]; testId?: string }) {
+  const store = useTickerTags();
+  const lines = store.columns
+    .map((c) => {
+      const counts = new Map<string, number>();
+      let untagged = 0;
+      for (const t of tickers) {
+        const v = tagValueOf(t, c.id, store);
+        if (v) counts.set(v, (counts.get(v) ?? 0) + 1);
+        else untagged++;
+      }
+      return { c, parts: [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])), untagged };
+    })
+    .filter((x) => x.parts.length > 0);
+  if (!lines.length) return null;
+  return (
+    <div className="flex flex-col gap-0.5 text-[10px] text-muted-foreground" data-testid={testId}>
+      {lines.map(({ c, parts, untagged }) => (
+        <div key={c.id} className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+          <span className="inline-flex items-center gap-0.5 font-medium text-foreground">
+            <Tag className="w-2.5 h-2.5 text-violet-600 dark:text-violet-300" />
+            {c.name}:
+          </span>
+          {parts.map(([v, n]) => (
+            <span key={v} className="px-1 rounded bg-violet-500/10 text-violet-800 dark:text-violet-300 font-mono">{v} {n}</span>
+          ))}
+          {untagged > 0 && <span className="font-mono">untagged {untagged}</span>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** Header label for a tag column (icon + name). */
 export function TagColumnLabel({ column }: { column: TagColumn }) {
   return (

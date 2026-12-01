@@ -1,7 +1,8 @@
 // Auto baskets: virtual, always-live baskets derived from the current universe.
 // One basket per classification value on each of the six levels, top-level
-// Country and Exchange splits, and per-subindustry Country / Exchange
-// drill-downs. Never persisted: rebuilt from the workbook tickers (server-side
+// Country and Exchange splits, per-subindustry Country / Exchange drill-downs,
+// and one per value of each custom tag column ("Auto Tag: Theme › AI",
+// docs/custom-tags-plan.md; tagged Global-only names join as price-only members). Never persisted: rebuilt from the workbook tickers (server-side
 // exclusions applied) merged with this browser's reclassification overrides, so
 // workbook uploads, ticker deletions, and Universe-tab reclassifications are
 // reflected the next time the list is read — no manual maintenance.
@@ -21,6 +22,8 @@ import {
   OVERRIDES_STORAGE_KEY,
 } from "@/lib/reclassificationOverrides";
 import type { Basket } from "@/lib/useBaskets";
+import { getTagStore, tagValueOf, TAGS_CHANGE_EVENT } from "@/lib/tickerTagsCore";
+import { priceSymbolOf } from "@shared/priceSymbol";
 
 export const AUTO_BASKETS_CHANGED = "reit-viz:auto-baskets:changed";
 const AUTO_ID_PREFIX = "auto:";
@@ -34,6 +37,7 @@ export function isAutoBasketId(id: string): boolean {
 // per-subindustry country/exchange drill-downs fold into the Subindustry group.
 
 export const AUTO_BASKET_GROUP_ORDER = [
+  "Auto Tag",
   "Auto Econ",
   "Auto Sect",
   "Auto Subsect",
@@ -52,7 +56,7 @@ const AUTO_GROUP_LEVEL: Record<string, string> = {
   "Auto Ind": "industry",
   "Auto Sub": "subindustry",
 };
-const AUTO_GROUP_OTHER: Record<string, string> = { "Auto Ctry": "Country", "Auto Exch": "Exchange" };
+const AUTO_GROUP_OTHER: Record<string, string> = { "Auto Ctry": "Country", "Auto Exch": "Exchange", "Auto Tag": "Your tags" };
 
 /** Group heading per auto-basket kind, in the loaded data's level names
  *  (Bloomberg: "Sub-Industry"; FactSet: "Subindustry"). */
@@ -156,8 +160,10 @@ async function build(): Promise<Basket[]> {
   // Geo lookup (nation + exchange) from the global-universe dataset — the
   // workbook itself carries no geography. Missing geo just skips those splits.
   const geo = new Map<string, { nation?: string | null; exchange?: string | null }>();
+  let globalRecords: Awaited<ReturnType<typeof loadGlobalRecords>> = [];
   try {
     const records = await loadGlobalRecords();
+    globalRecords = records;
     for (const r of records) {
       const k = String(r.ticker).toUpperCase();
       if (!geo.has(k)) geo.set(k, { nation: r.nation ?? null, exchange: r.exchange ?? null });
@@ -227,12 +233,44 @@ async function build(): Promise<Basket[]> {
     }
   }
 
+  // One basket per value of each custom tag column. Workbook names join by their
+  // workbook ticker; tagged Global-only names by their price symbol (priced from Yahoo).
+  const tags = getTagStore();
+  if (tags.columns.length) {
+    const up = (s: unknown) => String(s ?? "").trim().toUpperCase();
+    const wbSet = new Set(merged.map((t) => up(t.ticker)));
+    for (const col of tags.columns) {
+      if (!Object.keys(tags.values[col.id] ?? {}).length) continue;
+      const groups = new Map<string, string[]>();
+      for (const t of merged) {
+        const v = tagValueOf(t as any, col.id);
+        if (v) push(groups, v, up(t.ticker));
+      }
+      for (const r of globalRecords) {
+        if (wbSet.has(up(r.ticker)) || (r.fdsTicker && wbSet.has(up(r.fdsTicker)))) continue;
+        const v = tagValueOf(r, col.id);
+        if (!v) continue;
+        const sym = priceSymbolOf(r);
+        if (sym) push(groups, v, sym.toUpperCase());
+      }
+      for (const [v, tickers] of groups) {
+        out.push(mkBasket(`auto:tag:${col.id}:${v}`, `Auto Tag: ${col.name} › ${v}`, tickers));
+      }
+    }
+  }
+
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Rebuild the auto-basket list and notify listeners. Coalesces concurrent calls. */
+let again = false;
+
+/** Rebuild the auto-basket list and notify listeners. Coalesces concurrent calls;
+ *  a request that arrives mid-build runs once more afterwards (it may carry a newer edit). */
 export function refreshAutoBaskets(): Promise<void> {
-  if (inflight) return inflight;
+  if (inflight) {
+    again = true;
+    return inflight;
+  }
   inflight = build()
     .then((b) => {
       cache = b;
@@ -245,6 +283,10 @@ export function refreshAutoBaskets(): Promise<void> {
     })
     .finally(() => {
       inflight = null;
+      if (again) {
+        again = false;
+        void refreshAutoBaskets();
+      }
     });
   return inflight;
 }
@@ -267,6 +309,12 @@ export function initAutoBaskets(): void {
     });
   void buildWithRetry();
   window.addEventListener(OVERRIDES_CHANGE_EVENT, () => void refreshAutoBaskets());
+  // Tag edits (lib/tickerTags) rebuild the "Auto Tag" baskets; bulk edits fire in bursts.
+  let tagTimer: ReturnType<typeof setTimeout> | null = null;
+  window.addEventListener(TAGS_CHANGE_EVENT, () => {
+    if (tagTimer) clearTimeout(tagTimer);
+    tagTimer = setTimeout(() => void refreshAutoBaskets(), 300);
+  });
   window.addEventListener("storage", (e) => {
     if (e.key === OVERRIDES_STORAGE_KEY) void refreshAutoBaskets();
   });

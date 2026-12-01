@@ -26,6 +26,8 @@ import { useBaskets, type Basket } from "@/lib/useBaskets";
 import { isAutoBasketId, groupAutoBaskets, AUTO_BASKET_GROUP_LABELS } from "@/lib/autoBaskets";
 import { foreignModeLabel } from "@/lib/dataMode";
 import BulkAddByGroup from "./BulkAddByGroup";
+import { TagMembersButton, TagMix } from "./TagColumns";
+import { TagPills } from "./TagPills";
 import { BasketCoverageNote } from "./BasketCoverageNote";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { listingLabels } from "@/lib/basketMembers";
@@ -329,6 +331,7 @@ function BasketCard({
         >
           <Copy className="w-3.5 h-3.5" />
         </button>
+        <TagMembersButton tickers={basket.tickers} suggestedValue={basket.name} testId={`basket-tag-${basket.id}`} />
         <button
           type="button"
           onClick={() => {
@@ -370,6 +373,7 @@ function BasketCard({
                     className="inline-flex items-center gap-1 text-[10px] font-mono bg-sky-500/15 border border-sky-500/40 text-sky-200 rounded px-1.5 py-0.5"
                   >
                     {labels.get(t) ?? t}
+                    <TagPills row={t} />
                     <OpenInChartsButton
                       ticker={t}
                       source={`Basket · ${basket.name}`}
@@ -392,6 +396,9 @@ function BasketCard({
             </div>
             <div className="mt-1">
               <BasketCoverageNote basket={basket} testId={`basket-${basket.id}-coverage`} />
+            </div>
+            <div className="mt-1">
+              <TagMix tickers={basket.tickers} testId={`basket-${basket.id}-tag-mix`} />
             </div>
             {/* Add-ticker search */}
             <div className="relative mt-1.5">
@@ -658,12 +665,19 @@ function AutoBasketCard({
         >
           <Copy className="w-3.5 h-3.5" />
         </button>
+        <TagMembersButton
+          tickers={basket.tickers}
+          suggestedValue={basket.name.replace(/^Auto [^:]+:\s*/, "")}
+          testId={`basket-tag-${basket.id}`}
+        />
       </div>
       {expanded && (
-        <div className="border-t border-border/60 px-2 py-1.5 flex flex-wrap gap-1" data-testid={`basket-tickers-${basket.id}`}>
+        <div className="border-t border-border/60 px-2 py-1.5 flex flex-col gap-1">
+        <div className="flex flex-wrap gap-1" data-testid={`basket-tickers-${basket.id}`}>
           {basket.tickers.map((t) => (
             <span key={t} className="inline-flex items-center gap-1 text-[10px] font-mono bg-sky-500/10 border border-sky-500/30 text-sky-200 rounded px-1.5 py-0.5">
               {t}
+              <TagPills row={t} />
               <OpenInChartsButton
                 ticker={t}
                 source={`Basket · ${basket.name}`}
@@ -673,6 +687,8 @@ function AutoBasketCard({
               />
             </span>
           ))}
+        </div>
+        <TagMix tickers={basket.tickers} testId={`basket-${basket.id}-tag-mix`} />
         </div>
       )}
     </div>
@@ -870,7 +886,7 @@ export function BasketManager({ tickers }: { tickers: TickerLike[] }) {
             data-testid="auto-baskets-toggle"
           >
             {autoOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-            Auto baskets ({autoFiltered.length}) — live from classifications
+            Auto baskets ({autoFiltered.length}) — live from classifications and your tags
           </button>
           {autoOpen && (
             <div className="mt-1.5 flex flex-col gap-2">

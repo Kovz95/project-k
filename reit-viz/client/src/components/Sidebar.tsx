@@ -14,7 +14,7 @@ import { type BadgeDel } from "@/lib/indicatorInstances";
 import { IndicatorChipsRow } from "@/components/IndicatorChips";
 import { StockSymbolPicker } from "@/components/charts/StockSymbolPicker";
 import { TagFilterDropdowns } from "@/components/ClassificationFilters";
-import { activeFilterKeys, matchesFilterKeys, tagSearchText, useTagVersion } from "@/lib/tickerTags";
+import { activeFilterKeys, isTagKey, matchesFilterKeys, tagColumnIdOf, tagFilterKey, tagSearchText, tagValueOf, useTagColumns, useTagVersion } from "@/lib/tickerTags";
 
 import { getMetricSeries, getSeriesCoverage, getDates } from "@/lib/dataService";
 import { isFreshAt } from "@shared/derivedMetrics";
@@ -89,6 +89,7 @@ import {
   Save,
   Loader2,
   MoreVertical,
+  Tag as TagIcon,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -182,14 +183,22 @@ const GROUPING_OPTIONS: { key: ClassificationKey; label: string }[] = [
   { key: "subindustry", label: "Subindustry" },
 ];
 
-function groupByClassification(tickers: TickerMeta[], field: ClassificationKey) {
+/** A classification level, or a custom tag column (`tag:<id>`, docs/custom-tags-plan.md). */
+type GroupByKey = ClassificationKey | `tag:${string}`;
+const UNTAGGED = "Untagged";
+
+function groupByClassification(tickers: TickerMeta[], field: GroupByKey) {
   const groups: Record<string, TickerMeta[]> = {};
+  const tagId = isTagKey(field) ? tagColumnIdOf(field) : null;
   for (const t of tickers) {
-    const key = (t as any)[field] || "Other";
+    const key = tagId ? tagValueOf(t, tagId) || UNTAGGED : (t as any)[field] || "Other";
     if (!groups[key]) groups[key] = [];
     groups[key].push(t);
   }
-  return Object.entries(groups).sort((a, b) => a[0].localeCompare(b[0]));
+  // Tag groups A→Z with the untagged names last.
+  return Object.entries(groups).sort((a, b) =>
+    tagId && (a[0] === UNTAGGED) !== (b[0] === UNTAGGED) ? (a[0] === UNTAGGED ? 1 : -1) : a[0].localeCompare(b[0]),
+  );
 }
 
 // Metric categories are derived dynamically from whatever metrics the loaded
@@ -270,7 +279,12 @@ export default function Sidebar({
   });
 
   const [tickerSearch, setTickerSearch] = useState("");
-  const [tickerGroupBy, setTickerGroupBy] = useState<ClassificationKey>("subindustry");
+  const [tickerGroupBy, setTickerGroupBy] = useState<GroupByKey>("subindustry");
+  // Custom tag columns are group-by options too; a removed column falls back to Subindustry.
+  const tagColumns = useTagColumns();
+  useEffect(() => {
+    if (isTagKey(tickerGroupBy) && !tagColumns.some((c) => tagFilterKey(c.id) === tickerGroupBy)) setTickerGroupBy("subindustry");
+  }, [tagColumns, tickerGroupBy]);
   // Group-by buttons for the levels the data distinguishes (4 for Bloomberg BICS).
   const classTax = useClassTaxonomy();
   const groupingOptions = useVisibleLevels(GROUPING_OPTIONS);
@@ -419,7 +433,8 @@ export default function Sidebar({
     return keys.length ? tickers.filter((t) => matchesFilterKeys(t, tickerTagFilters, keys)) : tickers;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tickers, tickerTagFilters, tagVersion]);
-  const groups = useMemo(() => groupByClassification(tagFilteredTickers, tickerGroupBy), [tagFilteredTickers, tickerGroupBy]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const groups = useMemo(() => groupByClassification(tagFilteredTickers, tickerGroupBy), [tagFilteredTickers, tickerGroupBy, tagVersion]);
 
   const filteredGroups = useMemo(() => {
     if (!tickerSearch) return groups;
@@ -871,6 +886,23 @@ export default function Sidebar({
                       {label}
                     </button>
                   ))}
+                  {tagColumns.map((c) => {
+                    const key = tagFilterKey(c.id) as GroupByKey;
+                    return (
+                      <button
+                        key={key}
+                        onClick={() => { setTickerGroupBy(key); setExpandedGroups(new Set()); }}
+                        className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] transition-colors ${
+                          tickerGroupBy === key ? "bg-primary/20 text-primary font-medium" : "hover:bg-accent text-muted-foreground"
+                        }`}
+                        title={`Group by your "${c.name}" tag column (untagged names last)`}
+                        data-testid={`group-by-tag-${c.id}`}
+                      >
+                        <TagIcon className="w-2.5 h-2.5" />
+                        {c.name}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
               {/* Yahoo free-form ticker search + add */}

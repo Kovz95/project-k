@@ -177,6 +177,10 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
     does: "Add your own tag column (e.g. Theme, Book). It appears on Universe › Workbook and Global; click a name's cell to type its value.",
     read: "Every ticker picker in the app then offers a filter for that column. The ⋮ menu on the column renames it, tags every row shown, or deletes it.",
   },
+  "shared-tag-members": {
+    does: "Give every name in this basket the same tag (pick a tag column or make a new one, then a value). The basket then works as a filter on every ticker picker.",
+    note: "An empty value clears that column for these names. A name that already has a value in the column is overwritten.",
+  },
   "shared-tag-filter": {
     does: "Filter by one of your own tag columns (made on Universe › Workbook or Global). Tick one or more values: names with any of them stay.",
     read: "Counts are names in this list with that value. A column nobody here has tagged doesn't show.",
