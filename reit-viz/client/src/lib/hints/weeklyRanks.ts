@@ -7,7 +7,10 @@ import { registerHints, type ExplainerCatalog, type HintCatalog, type HintPageSp
 export const HINT_PAGE: HintPageSpec = {
   routes: ["weekly-ranks"],
   name: "Weekly Ranks", prefix: "wr",
-  files: ["client/src/pages/WeeklyRanks.tsx", "client/src/pages/weeklyRanks/HistoryView.tsx", "client/src/pages/weeklyRanks/ScorecardView.tsx"],
+  files: [
+    "client/src/pages/WeeklyRanks.tsx", "client/src/pages/weeklyRanks/HistoryView.tsx", "client/src/pages/weeklyRanks/ScorecardView.tsx",
+    "client/src/pages/weeklyRanks/RankSourcePicker.tsx", "client/src/pages/weeklyRanks/OverTimeView.tsx", "client/src/pages/weeklyRanks/GroupsView.tsx",
+  ],
 };
 
 const RET = "Price return from daily closes (dividends excluded), entered at the close on the date (or the last trading day before it).";
@@ -15,33 +18,46 @@ const RET = "Price return from daily closes (dividends excluded), entered at the
 const PIN = "A pin is a call you stand behind: A ▸ B means A must rank above B. Pins are the only thing that can contradict each other; the drag order never can.";
 
 export const WR_HINTS: HintCatalog = {
-  // ── Lists ─────────────────────────────────────────────────────────────────
-  "wr-list-select": {
-    does: "Switch to another ranking list; each list is its own book (basket scope + manual adds / removes), order, pins, ties and snapshots.",
-    note: "Lists are stored in server prefs and shared across devices. A Pair Rank hand-off always arrives as a new list.",
+  // ── What is ranked ────────────────────────────────────────────────────────
+  "wr-source": {
+    does: "Pick what to rank: your Long/Short Book (all, longs or shorts), one of your saved baskets, or an auto basket. Its names are the names ranked here.",
+    note: "Each one keeps its own ranking (order, calls, notes, snapshots, history), shared by the Bloomberg and FactSet modes. Just looking at a basket doesn't create a ranking; ranking it does.",
   },
-  "wr-list-menu": { does: "Open the list manager: create, rename or delete lists." },
-  "wr-list-name": { does: "Name for a new list, or the new name for the active one." },
-  "wr-list-new": { does: "Create an empty list with this name (or 'List n') and switch to it." },
-  "wr-list-copy-mode": { does: "Copy every non-empty list saved in the other data mode (Bloomberg ↔ FactSet) into this mode as new lists — order, pins, ties, basket and snapshots — and switch to the first one.", note: "Each mode keeps its own lists. The other mode's lists are left untouched; if this mode's active list is empty it is replaced. Names not in this mode's universe drop out when the list reconciles with its basket." },
-  "wr-list-rename": { does: "Rename the active list to the typed name." },
-  "wr-list-delete": { does: "Delete the active list and switch to the first remaining one.", note: "The last list cannot be deleted." },
+  "wr-source-search": { does: "Filter the list by name; matching auto-basket groups open by themselves." },
+  "wr-source-opt": { does: "Rank this one. The purple tag says it has a ranking already (and how many calls, and the last snapshot); the number is how many names it holds." },
+  "wr-source-group": { does: "Open or close this group of auto baskets." },
+  "wr-source-new-name": { does: "Name for a new, empty saved basket to rank (Enter creates it)." },
+  "wr-source-new": { does: "Create an empty saved basket with this name and switch to it; then add tickers with the box on the toolbar.", note: "A name already taken gets “(ranked)” added." },
+  "wr-save-basket": {
+    does: "Copy this auto basket's names into a new saved basket of your own and move the ranking to it, so you can add and remove names.",
+    note: "An auto basket's names follow its group, so they can't be edited here.",
+  },
+  "wr-recreate-basket": { does: "This ranking's basket was deleted: make a new saved basket of the ranked names and attach the ranking to it." },
+  "wr-delete-ranking": { does: "Delete this ranking (order, calls, notes, snapshots and history). The basket or Book itself stays.", note: "Asks first; no undo." },
+  "wr-add-side-long": { does: "Ranking the whole Book: names you add join the long side." },
+  "wr-add-side-short": { does: "Ranking the whole Book: names you add join the short side." },
+  "wr-universe-hidden": { does: "Names in this ranking that the app-wide universe filter leaves out. They are hidden here but keep their ranks; clear the filter to see them." },
 
   // ── Views ─────────────────────────────────────────────────────────────────
   "wr-view-rank": { does: "The ranked table: drag or arrow rows into order, pin and tie from the row, with the quick duel and your calls on the right." },
   "wr-view-duel": { does: "Full-screen pairwise duels: the engine serves the least-determined pair each time; answer with ← → T S U on the keyboard." },
-  "wr-view-changes": { does: "Week-over-week diff of the current order against the comparison snapshot: total places moved, rank corr. vs snapshot, new and dropped names, and the movers table." },
+  "wr-view-changes": { does: "Week-over-week diff of the current order against the comparison point (by default the ranking a week ago): total places moved, rank correlation, new and dropped names, and the movers table." },
+  "wr-view-trend": { does: "Over time: every name's rank at every recorded point (each day the order changed, every snapshot, and today) as a chart, plus a table of best, worst and average rank." },
+  "wr-view-groups": { does: "Groups: is a sector, subindustry, country, tag or Book side ranked above or below the rest? Average percentile, tilt z, a head-to-head matrix and each group over time." },
   "wr-view-history": { does: "Recall what you thought and when: every saved snapshot in full, the calls in force then, a pair lookup (when did I prefer A over B?) and the log of every call made or retracted." },
   "wr-view-scorecard": { does: "Did it work? Each saved ranking scored on what its names did afterwards (top vs bottom, rank IC, pairs right), and every A-over-B call scored from the day you made it (hit rate)." },
 
   // ── Book ──────────────────────────────────────────────────────────────────
-  "wr-add-input": { does: "Type a ticker and press Enter (or Add) to put it in the book beyond the basket; it lands at the bottom, to be placed." },
-  "wr-add-btn": { does: "Add the typed ticker to the book (and undo an earlier removal of it)." },
+  "wr-add-input": {
+    does: "Type tickers (several at once: spaces or commas) and press Enter to add them to what you are ranking: the saved basket, or your Long/Short Book. They land at the bottom, to be placed.",
+    note: "This edits the basket or Book itself, so other pages see the change too.",
+  },
+  "wr-add-btn": { does: "Add the typed tickers to the basket or Book being ranked." },
   "wr-seed-group": {
-    does: "Pick a classification group and add its names to this list, for ranking by hand.",
+    does: "Pick a classification group and add its names to the basket or Book being ranked.",
     note: "It adds names once; it doesn't follow the group afterwards. Names outside the workbook still show their classification.",
   },
-  "wr-seed-apply": { does: "Add every name in the chosen group to the book, at the bottom, to be placed." },
+  "wr-seed-apply": { does: "Add every name in the chosen group to the basket or Book, at the bottom, to be placed." },
   "wr-committed-pct": {
     does: "Share of all C(N, 2) pairs you have explicitly pinned or tied.",
     read: "Rises only with direct calls; implied calls do not count here.",
@@ -59,8 +75,8 @@ export const WR_HINTS: HintCatalog = {
 
   // ── Snapshots ─────────────────────────────────────────────────────────────
   "wr-snapshot-select": {
-    does: "Which saved snapshot the Prior rank and Places moved columns and the Changes view compare against.",
-    read: "Default = the most recent snapshot.",
+    does: "What the Prior rank, Places moved and Trend columns, the Changes view and the Groups view's Δ compare against.",
+    read: "Default = the ranking a week ago (recorded automatically each day the order changes); before a week of history exists, the latest snapshot.",
   },
   "wr-snapshot-delete": { does: "Delete the snapshot currently being compared against (no undo)." },
   "wr-snapshot-name": { does: "Name for the snapshot about to be saved (blank = 'Week of <date>')." },
@@ -69,12 +85,12 @@ export const WR_HINTS: HintCatalog = {
     note: "An earlier date marks the snapshot 'backdated'. The Scorecard scores it from that date. Its calls still count only from the day you save it.",
   },
   "wr-snapshot-save": {
-    does: "Save the current order, pins and ties (with their dates and notes) as a dated snapshot of this list.",
+    does: "Save the current order, pins and ties (with their dates and notes) as a named, dated snapshot of this ranking.",
     note: "Two different rankings saved the same day get different ids; saving the identical ranking twice overwrites.",
   },
   "wr-groupby": {
-    does: "Cluster the table by a classification level, keeping each name's global rank; groups are ordered by their best-ranked member and show count, best and average rank.",
-    read: "Shows how you rank within sub-categories. Column filters hide rows but never change ranks.",
+    does: "Cluster the table by a classification level, country, exchange or tag column (incl. the Book's Long / Short), keeping each name's overall rank; groups are ordered by their best-ranked member.",
+    read: "Also sets the level the Groups view compares. Column filters hide rows but never change ranks.",
   },
   "wr-collapse-all": { does: "Collapse or expand every classification group at once." },
   "wr-pin-cancel": { does: "Disarm the pending pin without asserting anything." },
@@ -90,8 +106,9 @@ export const WR_HINTS: HintCatalog = {
     does: "Places moved since the comparison snapshot (+ = moved up), counted among names ranked both times: both orders are re-ranked over just those names, then diffed, so an add or drop does not shift everyone below it. New = not in the snapshot.",
     read: "Same number as the Changes view's movers table and its Total places moved. Can differ from Prior rank − Rank now when names were added or dropped.",
   },
+  "wr-col-trend": { does: "The name's rank over the last 12 recorded points (#1 at the top). Green = it has climbed, red = it has fallen." },
   "wr-col-move": { does: "Nudge the row one place up or down (drag-and-drop also works)." },
-  "wr-col-calls": { does: "Row actions: flag = pin this name over another, ≈ = tie it with another (same tier), × = remove it from the book." },
+  "wr-col-calls": { does: "Row actions: flag = pin this name over another, ≈ = tie it with another (same tier), × = remove it from the basket or Book." },
   "wr-up": { does: "Move this name one rank up." },
   "wr-down": { does: "Move this name one rank down." },
   "wr-pin-from": {
@@ -102,7 +119,10 @@ export const WR_HINTS: HintCatalog = {
     does: "First click arms this name; clicking another row's ≈ asserts the two are indifferent (same tier). Click again to disarm.",
     note: "A tie plus a strict pin between the same two names is a contradiction.",
   },
-  "wr-remove": { does: "Take this name out of the book and drop every pin and tie that involves it; add it back with the ticker box." },
+  "wr-remove": {
+    does: "Take this name out of the basket or Book being ranked and drop every pin and tie that involves it.",
+    note: "Removing from the Book asks first; the Book's own history log records it.",
+  },
 
   // ── Right rail ────────────────────────────────────────────────────────────
   "wr-duel-a": { does: "Assert the left name over the right one (left ▸ right) and move on to the next least-determined pair." },
@@ -128,7 +148,7 @@ export const WR_HINTS: HintCatalog = {
   // ── Changes view ──────────────────────────────────────────────────────────
   "wr-mv-ticker": { does: "Ticker of a name in the current order." },
   "wr-mv-name": { does: "Company name." },
-  "wr-mv-last": { does: "Rank in the comparison snapshot; blank (—) for names new since then." },
+  "wr-mv-last": { does: "Rank at the comparison point; blank (—) for names new since then." },
   "wr-mv-now": { does: "Rank in the current order; blank (—) for names dropped since the snapshot." },
   "wr-mv-delta": {
     does: "Places moved since the snapshot (+ = moved up), counted among names ranked both times: both orders are re-ranked over just those names, then diffed, so an add or drop does not shift everyone below it. New = not in the snapshot; Dropped = in the snapshot but not ranked now.",
@@ -144,6 +164,38 @@ export const WR_HINTS: HintCatalog = {
   },
   "wr-entered-count": { does: "Names in the current order that were not in the snapshot." },
   "wr-dropped-count": { does: "Names in the snapshot that are no longer in the current order (listed below the table)." },
+
+  // ── Over time view ────────────────────────────────────────────────────────
+  "wr-ot-mode-rank": { does: "Plot each name's rank (#1 at the top)." },
+  "wr-ot-mode-pct": { does: "Plot each name's percentile (100 = top, 0 = bottom): fair when the number of names changed over time." },
+  "wr-ot-color": { does: "Colour the drawn lines by a classification group instead of one colour per name." },
+  "wr-ot-chip": { does: "A drawn name; click to take it off the chart. Click a table row to add a name." },
+  "wr-ot-top10": { does: "Draw your current top 10." },
+  "wr-ot-clear": { does: "Draw no names (the faint field stays); then click rows to pick." },
+  "wr-ot-col-ticker": { does: "Ticker. Click the row to draw or hide its line." },
+  "wr-ot-col-name": { does: "Company name." },
+  "wr-ot-col-now": { does: "The name's rank in your current order." },
+  "wr-ot-col-best": { does: "Best (highest) rank at any recorded point." },
+  "wr-ot-col-worst": { does: "Worst (lowest) rank at any recorded point." },
+  "wr-ot-col-avg": { does: "Average rank across the recorded points it was ranked in." },
+  "wr-ot-col-top": { does: "How many recorded weeks it sat in your top 10." },
+
+  // ── Groups view ───────────────────────────────────────────────────────────
+  "wr-g-col-group": { does: "The group (pick the level with “group by”). Click a row to list its names and ranks." },
+  "wr-g-col-count": { does: "Names of this group in the ranking." },
+  "wr-g-col-avg": { does: "Average rank of the group's names." },
+  "wr-g-col-median": { does: "Median rank of the group's names." },
+  "wr-g-col-pct": { does: "Average percentile (100 = top of the ranking, 0 = bottom, 50 = middle of the pack)." },
+  "wr-g-col-topq": { does: "Share of the group's names in the top quarter of the ranking." },
+  "wr-g-col-botq": { does: "Share of the group's names in the bottom quarter." },
+  "wr-g-col-best": { does: "The group's best rank." },
+  "wr-g-col-worst": { does: "The group's worst rank." },
+  "wr-g-col-z": {
+    does: "Tilt z: how far the group's average rank sits from where randomly placed names would sit, in standard errors.",
+    read: "+2 or more = clearly ranked above the rest; −2 or less = clearly below; in between = could be chance. None for a one-name group or one holding every name.",
+  },
+  "wr-g-col-delta": { does: "Change in average percentile since the comparison point (+ = the group moved up). New = no names in it then." },
+  "wr-g-chip": { does: "Draw or hide this group's line on the over-time chart (average percentile at each recorded point)." },
 
   // ── History view ──────────────────────────────────────────────────────────
   "wr-hist-asof": { does: "Jump to the latest snapshot dated on or before this date: your ranking as it stood then." },
@@ -204,16 +256,18 @@ export const WR_HINTS: HintCatalog = {
 
 export const WR_EXPLAINERS: ExplainerCatalog = {
   "wr-view": {
-    title: "Rank · Duel · Changes · History · Scorecard",
+    title: "Rank · Duel · Changes · Over time · Groups · History · Scorecard",
     intro: "The order is what you present (always a valid total order); the pins are the calls you commit to. The engine checks that the order is a linear extension of your pins and that the pins contain no cycle. Every call is dated when you make it and logged when you retract it.",
     rows: [
       { label: "Rank", does: "Drag rows into order; flag to pin, ≈ to tie, × to remove; quick duel and your calls (with dates and notes) on the right.", reads: "Amber row = placed against a pin; red = in a contradiction cycle." },
       { label: "Duel", does: "Answer the least-determined pair repeatedly; implied pairs are never asked.", reads: "Progress = determined pairs ÷ all pairs." },
-      { label: "Changes", does: "Diff against a snapshot: total places moved, rank corr. vs snapshot, new / dropped names, movers.", reads: "Save a snapshot first." },
+      { label: "Changes", does: "Diff against a week ago (or a snapshot you pick): total places moved, rank correlation, new / dropped names, movers.", reads: "Needs a week of history or a saved snapshot." },
+      { label: "Over time", does: "Each name's rank at every recorded point: a chart plus best / worst / average.", reads: "Points: each day the order changed, every snapshot, and today." },
+      { label: "Groups", does: "Each group's average percentile and tilt z, head-to-head between groups, and each group over time.", reads: "Tilt z beyond ±2 = the group really is ranked above / below the rest." },
       { label: "History", does: "Any saved snapshot in full, the calls in force then, a pair lookup and the call log.", reads: "Answers 'on this date I liked A over B'." },
       { label: "Scorecard", does: "Each snapshot and each call scored on what happened afterwards (price returns).", reads: "Spread > 0, IC > 0, hit rate > 50% = your calls added value." },
     ],
-    more: "lib/convictionGraph.ts · lib/rankHistory.ts · lib/rankScorecard.ts · docs/weekly-ranks-history-plan.md",
+    more: "lib/convictionGraph.ts · lib/rankHistory.ts · lib/rankScorecard.ts · lib/rankTrends.ts · docs/weekly-ranks-rebuild-plan.md",
   },
 };
 

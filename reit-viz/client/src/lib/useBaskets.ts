@@ -178,6 +178,32 @@ function refresh(): Promise<Basket[]> {
   return p;
 }
 
+/** Non-hook: load the saved baskets (auto baskets excluded). Resolves with the cache
+ *  even when the server can't be read; check savedBasketsLoaded() for that. */
+export function loadSavedBaskets(): Promise<Basket[]> {
+  return refresh();
+}
+
+/** True once the saved baskets have been read from the server at least once. */
+export const savedBasketsLoaded = (): boolean => everLoaded;
+
+/** Non-hook: the saved baskets in the module cache (auto baskets excluded). */
+export const savedBasketsSync = (): Basket[] => cache;
+
+/**
+ * Non-hook create of a saved basket. Unlike addBasket it never upserts by name:
+ * the caller picks a free name. `id` / `dataMode` let a migration pin them.
+ */
+export function createSavedBasket(name: string, tickers: string[], opts?: { id?: string; dataMode?: "bloomberg" | "factset" }): Basket {
+  const b = createBasket(name, tickers);
+  if (opts?.id) b.id = opts.id;
+  if (opts?.dataMode) b.dataMode = opts.dataMode;
+  cache = sortByName([...cache.filter((x) => x.id !== b.id), b]);
+  emitChanged();
+  void persist(b);
+  return b;
+}
+
 export function useBaskets(): UseBasketsReturn {
   const [baskets, setBaskets] = useState<Basket[]>(() => combined());
 

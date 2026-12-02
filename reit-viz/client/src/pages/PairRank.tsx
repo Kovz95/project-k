@@ -30,6 +30,7 @@ import { usePersistedState } from "@/lib/persistedState";
 import { useRunResultsState } from "@/lib/runResultsState";
 import { createSweepPool } from "@/lib/sweepPool";
 import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
+import { hydrateRankings, rankingSummaries, resolveLegacyId, useRankingsBlob } from "@/lib/rankingsStore";
 import { PagePresets } from "@/components/PagePresets";
 import { useUniversePin } from "@/lib/universePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
@@ -123,7 +124,6 @@ const COMPOSITES_KEY = "reit-viz:pair-rank:composites";
 /** Custom builder judges library (docs/pair-rank-judge-builder-plan.md §3.5). Composites store copies. */
 const JUDGES_LIB_KEY = "reit-viz:pair-rank:judges";
 interface SavedComposite { id: string; name: string; specs: JudgeSpec[]; combine?: CombineCfg; savedAt: string; }
-const WR_LISTS_KEY = "reit-viz:weekly-ranks:lists";
 
 const BASIS_OPTIONS: { value: string; label: string }[] = [
   { value: "close", label: "Price" },
@@ -624,15 +624,17 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
     return m;
   }, [compareSnap]);
 
-  // Weekly Ranks lists (read-only, for the compare panel).
-  const [wrLists, setWrLists] = useState<Array<{ id: string; name: string; order: string[] }>>([]);
-  useEffect(() => {
-    let cancelled = false;
-    void loadServerPref<{ activeId: string; lists: Array<{ id: string; name: string; order: string[] }> }>(WR_LISTS_KEY).then((v) => {
-      if (!cancelled && v && Array.isArray(v.lists)) setWrLists(v.lists.map((l) => ({ id: l.id, name: l.name, order: l.order ?? [] })));
-    });
-    return () => { cancelled = true; };
-  }, []);
+  // Weekly Ranks rankings (read-only, for the compare panel; lib/rankingsStore). A pick
+  // saved before the rebuild is an old list id: it maps to that list's ranking.
+  const rankingsBlob = useRankingsBlob();
+  useEffect(() => { void hydrateRankings(); }, []);
+  const wrLists = useMemo(() => rankingSummaries(rankingsBlob).map((r) => ({ id: r.key, name: r.label, order: r.order })), [rankingsBlob]);
+  const compareWrKey = useMemo(
+    () => (!compareWr || compareWr.startsWith("basket:") || compareWr.startsWith("book:") ? compareWr : resolveLegacyId(compareWr) ?? compareWr),
+    // rankingsBlob: legacy ids resolve once the rankings load
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [compareWr, rankingsBlob],
+  );
 
   // ── Run ──────────────────────────────────────────────────────────────────
   // Judges with their own series: one closes map per distinct (metric, mode), cached across runs.
@@ -1511,9 +1513,9 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   };
   const wrCompare = useMemo(() => {
     if (!result || !derived || !compareWr) return null;
-    const l = wrLists.find((x) => x.id === compareWr); if (!l) return null;
+    const l = wrLists.find((x) => x.id === compareWrKey); if (!l) return null;
     return compareRankings(derived.order.map((i) => result.legs[i]), l.order);
-  }, [result, derived, compareWr, wrLists]);
+  }, [result, derived, compareWr, compareWrKey, wrLists]);
   const cfCalls = useColumnFilters(CALLS_COLUMNS, { persistKey: "pair-rank-calls" });
   const moverBase = useMemo(() => (wrCompare ? wrCompare.movers.filter((m) => m.from !== null) : []), [wrCompare]);
   const moverRows = useMemo(() => cfCalls.apply(moverBase), [cfCalls.apply, moverBase]);
@@ -2780,9 +2782,9 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
             </div>
             <div className="border border-border rounded flex flex-col min-h-0" data-testid="prk-wr-compare">
               <div className="px-2 py-1.5 border-b border-border text-[11px] flex items-center gap-2">
-                <GitCompareArrows className="w-3 h-3" /><b>Compare with a Weekly Ranks list</b>
-                <Hinted id="prk-wr-select"><select value={compareWr} onChange={(e) => setCompareWr(e.target.value)} className="h-6 bg-background border border-border rounded px-1 text-[11px] ml-auto max-w-[200px]" data-testid="prk-wr-select">
-                  <option value="">— pick a list —</option>
+                <GitCompareArrows className="w-3 h-3" /><b>Compare with a Weekly Ranks ranking</b>
+                <Hinted id="prk-wr-select"><select value={compareWrKey} onChange={(e) => setCompareWr(e.target.value)} className="h-6 bg-background border border-border rounded px-1 text-[11px] ml-auto max-w-[200px]" data-testid="prk-wr-select">
+                  <option value="">— pick a ranking —</option>
                   {wrLists.map((l) => <option key={l.id} value={l.id}>{l.name} ({l.order.length})</option>)}
                 </select></Hinted>
               </div>

@@ -113,6 +113,16 @@ export async function loadServerPrefInMode<T>(key: string, mode: BootDataMode): 
   return body?.value ?? null;
 }
 
+/**
+ * loadServerPrefInMode that tells "the server has nothing" (ok, null) apart from
+ * "the server couldn't be read" (not ok). One-time migrations must only mark
+ * themselves done after a successful read.
+ */
+export async function loadServerPrefInModeChecked<T>(key: string, mode: BootDataMode): Promise<{ ok: boolean; value: T | null }> {
+  const body = await prefRequest(`/${encodeURIComponent(isModeScopedKey(key) ? modeScopedKey(key, mode) : key)}`);
+  return body === undefined ? { ok: false, value: null } : { ok: true, value: (body.value ?? null) as T | null };
+}
+
 const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 /**

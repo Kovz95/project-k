@@ -495,7 +495,7 @@ export const PRK_HINTS: HintCatalog = {
   "prk-open-wall": { does: "Create a Chart Wall in this ranked order (one wall per group for within-level runs) and open Walls." },
   "prk-send-wr-pooled": { does: "ONE Weekly Ranks list in the pooled individual order (percentile within group), intra-group calls as pins." },
   "prk-wall-pooled": { does: "One Chart Wall in the pooled individual order." },
-  "prk-wr-select": { does: "Pick a Weekly Ranks list to compare with this ranking: shared names, rank correlation and the biggest disagreements." },
+  "prk-wr-select": { does: "Pick a Weekly Ranks ranking (your Book or a basket you have ranked) to compare with this one: shared names, rank correlation and the biggest disagreements." },
 
   // ── Pair detail ───────────────────────────────────────────────────────────
   "prk-detail-rungs": { does: "Each rung's own verdict for this pair (top rung first) and how many agree with the top." },

@@ -2,15 +2,19 @@
 // drag, assert pairwise "A over B" calls, and the engine flags transitivity
 // implications and contradictions live. Weekly snapshots with week-over-week Δ.
 //
+// What you rank is a BASKET (docs/weekly-ranks-rebuild-plan.md): the Long/Short Book,
+// one of your saved baskets, or an auto basket. Its members are the ranked names; the
+// ranking (order, calls, notes, log, snapshots, automatic history) is attached to it
+// in lib/rankingsStore, shared by both data modes.
+//
 // The ranking is YOUR judgment; the app keeps it internally consistent. See
 // docs/conviction-ranking-plan.md and lib/convictionGraph.ts (the pure engine).
-import { GlobalPickButton } from "@/components/GlobalTickerPicker";
 import { getClassTaxonomy, visibleLevelsOf } from "@/lib/classTaxonomy";
 import { createWallFromTickers } from "@/lib/walls";
 import { LayoutGrid as WallIcon } from "lucide-react";
 import { useState, useMemo, useEffect, useCallback, useRef, Fragment } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { GripVertical, ChevronUp, ChevronDown, X, Flag, AlertTriangle, Check, Trophy, Download, Save, Swords, ListOrdered, TrendingUp, SkipForward, Undo2, Plus, Pencil, Trash2, Copy } from "lucide-react";
+import { GripVertical, ChevronUp, ChevronDown, X, Flag, AlertTriangle, Check, Trophy, Download, Save, Swords, ListOrdered, TrendingUp, SkipForward, Undo2, LineChart, Layers, BookmarkPlus, Trash2 } from "lucide-react";
 import { getTickers } from "@/lib/dataService";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
@@ -21,10 +25,19 @@ import { basketSymbolsOf } from "@/lib/basketMembers";
 import { scopeSymbolOf } from "@/lib/scopeResolve";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useUniverse } from "@/lib/universeContext";
-import { BasketScopeSelect } from "@/components/BasketScopeSelect";
-import { useBaskets } from "@/lib/useBaskets";
-import { loadServerPref, saveServerPref, loadServerPrefInMode } from "@/lib/serverPrefs";
-import { BOOT_DATA_MODE, type BootDataMode } from "@/lib/dataModeBoot";
+import { useBaskets, createSavedBasket, savedBasketsLoaded, savedBasketsSync } from "@/lib/useBaskets";
+import { getAutoBaskets, isAutoBasketId, AUTO_BASKET_GROUP_LABELS } from "@/lib/autoBaskets";
+import { dedupeUpperTickers } from "@/lib/basketUtils";
+import { getBook, setBook, useBook, useBookHydrated, hydrateBook, bookToday } from "@/lib/bookStore";
+import { BOOK_TAG_COLUMN_ID, filterValueOf, isSystemTagColumn, isTagKey, tagFilterKey, useTagColumns, useTagVersion } from "@/lib/tickerTags";
+import { hydrateRankings, getRankingsBlob, setRankingsBlob, useRankingsBlob, useRankingsHydrated, resolveLegacyId } from "@/lib/rankingsStore";
+import { basketKey, basketIdOfKey, isBookKey, BOOK_KEY_LABEL, emptyRanking, uniqueName, rankingHasContent, type Ranking } from "@/lib/rankingsModel";
+import { recordPoint, thinHistory, mergeChartPoints, pointOnOrBefore, daysBefore, rankSeries } from "@/lib/rankTrends";
+import { RankSourcePicker } from "@/pages/weeklyRanks/RankSourcePicker";
+import { OverTimeView } from "@/pages/weeklyRanks/OverTimeView";
+import { GroupsView } from "@/pages/weeklyRanks/GroupsView";
+import { RankSpark } from "@/pages/weeklyRanks/rankCharts";
+import { GlobalPickButton } from "@/components/GlobalTickerPicker";
 import { PagePresets } from "@/components/PagePresets";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -52,37 +65,15 @@ import { ScorecardView, SC_DEFAULTS, SC_HORIZONS, SC_BUCKETS, type ScSettings } 
 import { StickyNote, History as HistoryIcon, Target } from "lucide-react";
 
 type Snapshot = HistSnapshot;
-const SNAP_KEY = "reit-viz:weekly-ranks:snapshots"; // legacy single-list snapshots (migrated into a default list)
-const LISTS_KEY = "reit-viz:weekly-ranks:lists";
-type View = "rank" | "duel" | "changes" | "history" | "scorecard";
-const VIEWS: readonly View[] = ["rank", "duel", "changes", "history", "scorecard"];
-
-// A named ranking list — its own book/scope, order, calls, ties, and snapshots.
-interface RankList {
-  id: string;
-  name: string;
-  order: string[];
-  pins: Array<[string, string]>;
-  ties: Array<[string, string]>;
-  extras: string[];
-  removed: string[];
-  basketId: string;
-  compareId: string;
-  snapshots: Snapshot[];
-  /** Provenance note carried by a Pair Rank import (ladder + per-pin alignment). */
-  note?: string;
-  /** When each live call was made + its note (docs/weekly-ranks-history-plan.md §0). */
-  pinMeta?: Record<string, CallMeta>;
-  tieMeta?: Record<string, CallMeta>;
-  /** Append-only record of every call made / retracted. */
-  log?: CallEvent[];
-}
+type View = "rank" | "duel" | "changes" | "trend" | "groups" | "history" | "scorecard";
+const VIEWS: readonly View[] = ["rank", "duel", "changes", "trend", "groups", "history", "scorecard"];
 const nowIso = () => new Date().toISOString();
-const newListId = () => `wl-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
+/** A symbol typed or pasted into the add box (workbook, Global or any Yahoo symbol). */
+const SYM_RE = /^[A-Z0-9^][A-Z0-9.\-=^:/]{0,24}$/;
 
-// The six classification levels the app carries on every ticker, coarse→fine.
-type GroupLevel = "none" | "economy" | "sector" | "subsector" | "industryGroup" | "industry" | "subindustry";
-const GROUP_LEVELS: Array<{ value: GroupLevel; label: string }> = [
+// The six classification levels the app carries on every ticker, coarse→fine. The
+// group-by list adds Country, Exchange and every tag column (incl. the Book) to these.
+const GROUP_LEVELS: Array<{ value: string; label: string }> = [
   { value: "none", label: "No grouping" },
   { value: "economy", label: "Economy" },
   { value: "sector", label: "Sector" },
@@ -91,12 +82,31 @@ const GROUP_LEVELS: Array<{ value: GroupLevel; label: string }> = [
   { value: "industry", label: "Industry" },
   { value: "subindustry", label: "Subindustry" },
 ];
+const isGroupKey = (k: unknown): k is string =>
+  typeof k === "string" && (GROUP_LEVELS.some((g) => g.value === k) || k === "country" || k === "exchange" || isTagKey(k));
+
+/** "Auto Sub: Office" → "Subindustry: Office". */
+const autoLabel = (name: string): string => {
+  const i = name.indexOf(":");
+  if (i < 0) return name;
+  const pre = name.slice(0, i);
+  return `${AUTO_BASKET_GROUP_LABELS[pre] ?? pre}: ${name.slice(i + 1).trim()}`;
+};
+
+/** A ranking key from a workspace / preset value (an old list id maps via the migration). */
+function resolveKey(k: unknown): string | null {
+  if (typeof k !== "string" || !k) return null;
+  if (k.startsWith("basket:") || isBookKey(k)) return k;
+  return resolveLegacyId(k);
+}
 
 export default function WeeklyRanks() {
   const { universeTickers, allTickers } = useUniverse();
   // Every workbook symbol (unfiltered): the universe filter narrows these only.
   const workbookSet = useMemo(() => new Set(allTickers.map((t) => t.ticker.toUpperCase())), [allTickers]);
-  const { baskets, getBasket } = useBaskets();
+  const { baskets, updateBasket } = useBaskets();
+  const tagColumns = useTagColumns();
+  const tagVersion = useTagVersion();
 
   const { data: tickerMeta = [] } = useQuery({ queryKey: ["/api/tickers"], queryFn: () => getTickers() });
   const group = useGroupScope(tickerMeta as ScopeRow[], "wr");
@@ -112,24 +122,51 @@ export default function WeeklyRanks() {
     for (const t of tickerMeta as any[]) m.set(t.ticker, t);
     return m;
   }, [tickerMeta, globalMetas]);
-  const classOf = (t: string, level: GroupLevel): string =>
-    level === "none" ? "" : (metaMap.get(t)?.[level] || "— unclassified —");
+  // Country / exchange come from the Global Universe records (the workbook has no geography).
+  const geoMap = useMemo(() => {
+    const m = new Map<string, { nation: string | null; exchange: string | null }>();
+    for (const g of globalMetas as any[]) {
+      const geo = { nation: g.nation ?? null, exchange: g.exchange ?? null };
+      for (const k of [g.ticker, g.fdsTicker, scopeSymbolOf(g as ScopeRow)]) {
+        const u = typeof k === "string" ? k.toUpperCase() : "";
+        if (u && !m.has(u)) m.set(u, geo);
+      }
+    }
+    return m;
+  }, [globalMetas]);
+  const groupOptions = useMemo(() => [
+    ...visibleLevelsOf(GROUP_LEVELS, "value"),
+    { value: "country", label: "Country" },
+    { value: "exchange", label: "Exchange" },
+    ...tagColumns.map((c) => ({ value: tagFilterKey(c.id), label: isSystemTagColumn(c.id) ? `${c.name} (Long / Short)` : `Tag: ${c.name}` })),
+  ], [tagColumns]);
+  const classOf = useCallback((t: string, level: string): string => {
+    if (level === "none") return "";
+    if (isTagKey(level)) {
+      const row = metaMap.get(t) ?? { ticker: t };
+      return filterValueOf(row, level) || (level === tagFilterKey(BOOK_TAG_COLUMN_ID) ? "Not in book" : "Untagged");
+    }
+    if (level === "country" || level === "exchange") {
+      const g = geoMap.get(t.toUpperCase());
+      return (level === "country" ? g?.nation : g?.exchange) || "— unknown —";
+    }
+    return metaMap.get(t)?.[level] || "— unclassified —";
+    // tagVersion: tag edits change filterValueOf's answers
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [metaMap, geoMap, tagVersion]);
   // Narrowest level: under Bloomberg BICS subsector only repeats the industry group.
   const sectorLabel = (t: string) => metaMap.get(t)?.subindustry || metaMap.get(t)?.sector || "";
   const nameOf = useCallback((t: string): string => metaMap.get(t)?.name ?? "", [metaMap]);
 
-  // ── Working state (restored per tab via useWorkspaceTab) ──────────────────
+  // ── Working state (the active ranking's fields) ───────────────────────────
   const [order, setOrder] = useState<string[]>([]);
   const [pins, setPins] = useState<Array<[string, string]>>([]);
   const [ties, setTies] = useState<Array<[string, string]>>([]); // A ≈ B indifference (tiers)
-  const [extras, setExtras] = useState<string[]>([]);   // manually-added names
-  const [removed, setRemoved] = useState<string[]>([]); // manually-excluded names
-  const [addText, setAddText] = useState("");
   const [seedOpen, setSeedOpen] = useState(false);
   const [pinFrom, setPinFrom] = useState<string | null>(null); // "pin X over…" armed
   const [tieFrom, setTieFrom] = useState<string | null>(null); // "tie X with…" armed
   const [view, setView] = useState<View>("rank");
-  const [groupBy, setGroupBy] = useState<GroupLevel>("subindustry");
+  const [groupBy, setGroupBy] = useState<string>("subindustry");
   const grpCollapse = useCollapsedGroups("reit-viz:weekly-ranks:collapsed-v1");
   const [skipped, setSkipped] = useState<Set<string>>(new Set()); // duel pairs passed on
   const [duelUndo, setDuelUndo] = useState<Array<{ kind: "pin" | "tie"; a: string; b: string }>>([]); // duel actions, for undo
@@ -137,98 +174,176 @@ export default function WeeklyRanks() {
   const [compareId, setCompareId] = useState<string>("");
   const [snapName, setSnapName] = useState("");
   const [snapDate, setSnapDate] = useState(() => localDate()); // "" / today = dated today
-  const [basketId, setBasketId] = useState(""); // scope basket, owned per-list
   const [pinMeta, setPinMeta] = useState<Record<string, CallMeta>>({});
   const [tieMeta, setTieMeta] = useState<Record<string, CallMeta>>({});
   const [callLog, setCallLog] = useState<CallEvent[]>([]);
+  const [note, setNote] = useState(""); // provenance note (a Pair Rank hand-off)
   const [noteEdit, setNoteEdit] = useState<string | null>(null); // "pin:A>B" / "tie:A≈B" being annotated
   const [noteDraft, setNoteDraft] = useState("");
   const [scSettings, setScSettings] = useState<ScSettings>(SC_DEFAULTS);
+  const [addSide, setAddSide] = useState<"long" | "short">("long"); // ranking the whole Book: which side an add joins
+  const [addMsg, setAddMsg] = useState("");
+  const [addText, setAddText] = useState("");
 
-  // ── Multiple named lists (each with its own scope/order/calls/snapshots) ──
-  const [lists, setLists] = useState<RankList[]>([]);
-  const [activeId, setActiveId] = useState("");
-  const [listName, setListName] = useState("");
-  const [listMenuOpen, setListMenuOpen] = useState(false);
+  // ── Rankings: one per source (lib/rankingsStore), shared by both data modes ──
+  const rblob = useRankingsBlob();
+  const rHydrated = useRankingsHydrated();
+  const [activeKey, setActiveKey] = useState("");
+  const activeKeyRef = useRef("");
+  activeKeyRef.current = activeKey;
   const hydratedRef = useRef(false);
-  // Workspace restore can land before the lists load from server prefs; the
-  // requested active list waits here and is applied at hydration.
-  const pendingActiveIdRef = useRef<string | null>(null);
+  // Workspace restore can land before the rankings hydrate; the requested source waits here.
+  const pendingKeyRef = useRef<string | null>(null);
+  /** Sources you acted on this session: their ranking is saved even if none existed. Just
+   *  looking at a basket never creates a ranking for it. */
+  const touchedRef = useRef<Set<string>>(new Set());
+  const touch = useCallback(() => { if (activeKeyRef.current) touchedRef.current.add(activeKeyRef.current); }, []);
 
-  const loadListIntoWorking = useCallback((l: RankList) => {
-    setOrder(l.order ?? []);
-    setPins(l.pins ?? []);
-    setTies(l.ties ?? []);
-    setExtras(l.extras ?? []);
-    setRemoved(l.removed ?? []);
-    setBasketId(l.basketId ?? "");
-    setCompareId(l.compareId ?? "");
-    setSnapshots(l.snapshots ?? []);
-    setPinMeta(l.pinMeta ?? {});
-    setTieMeta(l.tieMeta ?? {});
-    setCallLog(Array.isArray(l.log) ? l.log : []);
-    setPinFrom(null); setTieFrom(null); setSkipped(new Set()); setDuelUndo([]); setNoteEdit(null);
+  useEffect(() => { void hydrateRankings(); void hydrateBook(); }, []);
+
+  const [loadSeq, setLoadSeq] = useState(0);
+  const loadRankingIntoWorking = useCallback((r: Ranking | undefined) => {
+    const x = r ?? emptyRanking();
+    setLoadSeq((n) => n + 1);
+    setOrder(x.order);
+    setPins(x.pins);
+    setTies(x.ties);
+    setSnapshots(x.snapshots);
+    setCompareId(x.compareId);
+    setPinMeta(x.pinMeta);
+    setTieMeta(x.tieMeta);
+    setCallLog(x.log);
+    setNote(x.note ?? "");
+    setPinFrom(null); setTieFrom(null); setSkipped(new Set()); setDuelUndo([]); setNoteEdit(null); setAddMsg("");
   }, []);
 
-  // Load the lists collection once; migrate the legacy single-list snapshots
-  // into a default "My Book" on first upgrade.
-  useEffect(() => {
-    let cancelled = false;
-    void Promise.all([
-      loadServerPref<{ activeId: string; lists: RankList[] }>(LISTS_KEY),
-      loadServerPref<Snapshot[]>(SNAP_KEY),
-    ]).then(([blob, oldSnaps]) => {
-      if (cancelled) return;
-      let ls = (blob?.lists ?? []).filter((l) => l && typeof l.id === "string");
-      let aid = blob?.activeId ?? "";
-      if (!ls.length) {
-        ls = [{ id: newListId(), name: "My Book", order: [], pins: [], ties: [], extras: [], removed: [], basketId: "", compareId: "", snapshots: Array.isArray(oldSnaps) ? oldSnaps : [] }];
-      }
-      const pend = pendingActiveIdRef.current;
-      pendingActiveIdRef.current = null;
-      if (pend && ls.find((l) => l.id === pend)) aid = pend;
-      if (!ls.find((l) => l.id === aid)) aid = ls[0].id;
-      setLists(ls);
-      setActiveId(aid);
-      loadListIntoWorking(ls.find((l) => l.id === aid)!);
-      hydratedRef.current = true;
-    });
-    return () => { cancelled = true; };
-  }, [loadListIntoWorking]);
+  const switchSource = useCallback((key: string) => {
+    const b = getRankingsBlob();
+    setActiveKey(key);
+    loadRankingIntoWorking(b.rankings[key]);
+    if (b.activeKey !== key) setRankingsBlob({ ...b, activeKey: key });
+  }, [loadRankingIntoWorking]);
 
-  // Mirror the working state back into the active list, and persist the
-  // collection (debounced). Both no-op until hydration completes.
+  // First load: the workspace's pick, else the last one shown, else the first ranking, else the Book.
   useEffect(() => {
-    if (!hydratedRef.current || !activeId) return;
-    setLists((prev) => prev.map((l) => l.id === activeId ? { ...l, order, pins, ties, extras, removed, basketId, compareId, snapshots, pinMeta, tieMeta, log: callLog } : l));
-  }, [order, pins, ties, extras, removed, basketId, compareId, snapshots, pinMeta, tieMeta, callLog, activeId]);
+    if (!rHydrated || hydratedRef.current) return;
+    const b = getRankingsBlob();
+    const pend = resolveKey(pendingKeyRef.current);
+    pendingKeyRef.current = null;
+    const first = Object.keys(b.rankings).find((k) => rankingHasContent(b.rankings[k]));
+    const key = pend || b.activeKey || first || "book:all";
+    setActiveKey(key);
+    loadRankingIntoWorking(b.rankings[key]);
+    hydratedRef.current = true;
+  }, [rHydrated, loadRankingIntoWorking]);
+
+  // ── The source: what is ranked, and whether its names can be edited here ──
+  const lsBook = useBook();
+  const bookHydrated = useBookHydrated();
+  const basketId = basketIdOfKey(activeKey);
+  const basket = basketId ? baskets.find((b) => b.id === basketId) : undefined;
+  const autoReady = getAutoBaskets().length > 0;
+  const stored = rblob.rankings[activeKey];
+  type SourceKind = "book" | "saved" | "auto" | "detached" | "loading" | "none";
+  const source = useMemo((): { kind: SourceKind; label: string; members: string[] | null; editable: boolean } => {
+    if (isBookKey(activeKey)) {
+      const longs = lsBook.longs.map((p) => p.t), shorts = lsBook.shorts.map((p) => p.t);
+      const members = !bookHydrated ? null : activeKey === "book:long" ? longs : activeKey === "book:short" ? shorts : [...longs, ...shorts];
+      return { kind: "book", label: BOOK_KEY_LABEL[activeKey], members, editable: true };
+    }
+    if (basketId) {
+      if (basket) {
+        const auto = isAutoBasketId(basket.id);
+        return { kind: auto ? "auto" : "saved", label: auto ? autoLabel(basket.name) : basket.name, members: basket.tickers.map((t) => t.toUpperCase()), editable: !auto };
+      }
+      // Not there (yet): wait while baskets load; after that it's a ranking without a basket.
+      const loading = isAutoBasketId(basketId) ? !autoReady : !savedBasketsLoaded();
+      return { kind: loading ? "loading" : "detached", label: stored?.label || "Ranking", members: loading ? null : stored?.order ?? [], editable: false };
+    }
+    return { kind: "none", label: "", members: null, editable: false };
+  }, [activeKey, lsBook, bookHydrated, basket, basketId, autoReady, stored?.label, stored?.order]);
+  /** Rankings whose basket was deleted (listed apart in the picker). */
+  const detachedKeys = useMemo(() => Object.keys(rblob.rankings).filter((k) => {
+    const id = basketIdOfKey(k);
+    if (!id || baskets.some((b) => b.id === id)) return false;
+    return isAutoBasketId(id) ? autoReady : savedBasketsLoaded();
+  }), [rblob, baskets, autoReady]);
+
+  // Reconcile the order against the source's members: keep existing ranks, append
+  // newcomers (a "to place" tail), drop names that left. Filters (universe, columns)
+  // never change membership; they only hide rows. Nothing happens until the source has
+  // loaded (members null), so a not-yet-loaded basket or Book can't wipe a ranking.
+  // Latest calls + meta for effects/handlers that must not re-run on every edit.
+  const callsRef = useRef({ pins, ties, pinMeta, tieMeta });
+  callsRef.current = { pins, ties, pinMeta, tieMeta };
   useEffect(() => {
     if (!hydratedRef.current) return;
-    saveServerPref(LISTS_KEY, { activeId, lists });
-  }, [lists, activeId]);
+    const members = source.members;
+    if (members == null) return;
+    const uniq = [...new Set(members)];
+    const memberSet = new Set(uniq);
+    setOrder((prev) => {
+      const kept = prev.filter((t) => memberSet.has(t));
+      const keptSet = new Set(kept);
+      const next = [...kept, ...uniq.filter((t) => !keptSet.has(t))];
+      if (next.length === prev.length && next.every((t, i) => t === prev[i])) return prev;
+      return next;
+    });
+    // Drop calls whose names left the source, and record why they went.
+    const cur = callsRef.current;
+    const goneP = cur.pins.filter(([a, b]) => !(memberSet.has(a) && memberSet.has(b)));
+    const goneT = cur.ties.filter(([a, b]) => !(memberSet.has(a) && memberSet.has(b)));
+    if (goneP.length || goneT.length) dropCalls(goneP, goneT, "book");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source.members, loadSeq]);
 
-  // ── Pair Rank hand-off: a scanned order + calls arrives as a NEW list (never
-  //    overwrites an existing book). Consumed once after hydration; the event
-  //    covers the already-mounted case, the pending check the remount case.
+  // Mirror the working state into the store (localStorage now, server debounced) and
+  // record today's order in the automatic history. Only for a ranking that exists, one
+  // you acted on, or one holding calls / snapshots.
+  useEffect(() => {
+    if (!hydratedRef.current || !activeKey || source.kind === "loading" || source.kind === "none") return;
+    const b = getRankingsBlob();
+    const prev = b.rankings[activeKey];
+    if (!prev && !touchedRef.current.has(activeKey) && !pins.length && !ties.length && !snapshots.length && !callLog.length) return;
+    const base = prev ?? emptyRanking(source.label);
+    const today = localDate();
+    const history = thinHistory(recordPoint(base.history, today, order), today);
+    const next: Ranking = { ...base, label: source.label || base.label, order, pins, ties, pinMeta, tieMeta, log: callLog, snapshots, compareId, history };
+    if (note) next.note = note; else delete next.note;
+    const sig = (r: Ranking) => JSON.stringify({ ...r, updatedAt: undefined });
+    if (prev && sig(prev) === sig(next)) return;
+    setRankingsBlob({ ...b, rankings: { ...b.rankings, [activeKey]: { ...next, updatedAt: nowIso() } } });
+  }, [order, pins, ties, pinMeta, tieMeta, callLog, snapshots, compareId, note, activeKey, source.kind, source.label]);
+
+  // ── Pair Rank hand-off: a scanned order + calls arrives as a NEW saved basket with
+  //    its ranking (never overwrites an existing one). Consumed once after hydration;
+  //    the event covers the already-mounted case, the pending check the remount case.
   const importList = useCallback((imp: WeeklyRanksImport) => {
     const at = nowIso();
+    const name = uniqueName(imp.name, new Set(savedBasketsSync().map((b) => b.name)));
+    const nb = createSavedBasket(name, dedupeUpperTickers([...imp.legs, ...imp.order]));
+    const key = basketKey(nb.id);
     const pinsIn = imp.pins.map(([a, b]) => [a, b] as [string, string]);
-    const nl: RankList = {
-      id: newListId(), name: imp.name, order: imp.order.slice(), pins: pinsIn,
-      ties: [], extras: imp.legs.slice(), removed: [], basketId: "", compareId: "", snapshots: [], note: imp.note,
+    const r: Ranking = {
+      ...emptyRanking(name),
+      order: imp.order.slice(),
+      pins: pinsIn,
       // Imported calls are dated when they arrive and logged as imports (the
-      // list's own note already says where they came from).
+      // ranking's own note already says where they came from).
       pinMeta: Object.fromEntries(pinsIn.map(([a, b]) => [pinKey(a, b), { at }])),
-      tieMeta: {},
       log: pinsIn.map(([a, b]) => ({ at, kind: "pin" as const, a, b, op: "add" as const, src: "import" as const })),
+      ...(imp.note ? { note: imp.note } : {}),
+      updatedAt: at,
     };
-    setLists((prev) => [...prev, nl]);
-    setActiveId(nl.id);
-    loadListIntoWorking(nl);
+    const b = getRankingsBlob();
+    setRankingsBlob({ ...b, activeKey: key, rankings: { ...b.rankings, [key]: r } });
+    touchedRef.current.add(key);
+    setActiveKey(key);
+    loadRankingIntoWorking(r);
     setView("rank");
-  }, [loadListIntoWorking]);
+  }, [loadRankingIntoWorking]);
   useEffect(() => {
-    // One import per list; the last one imported becomes the active list.
+    // One ranking per import; the last one imported becomes the active one.
     const tryTake = () => { if (!hydratedRef.current) return; const imps = takeWeeklyRanksImport(); if (imps) for (const imp of imps) importList(imp); };
     const onEvt = () => tryTake();
     window.addEventListener(WEEKLY_RANKS_IMPORT_EVENT, onEvt);
@@ -237,124 +352,47 @@ export default function WeeklyRanks() {
     return () => { window.removeEventListener(WEEKLY_RANKS_IMPORT_EVENT, onEvt); window.clearInterval(iv); };
   }, [importList]);
 
-  const switchList = (id: string) => {
-    if (id === activeId) return;
-    const target = lists.find((l) => l.id === id);
-    if (!target) return;
-    setActiveId(id);
-    loadListIntoWorking(target);
-    setListMenuOpen(false);
+  // ── Source actions ─────────────────────────────────────────────────────────
+  const takenNames = () => new Set(savedBasketsSync().map((b) => b.name));
+  /** Auto basket / ranking without a basket → a saved basket of the ranked names; the
+   *  ranking moves with them. */
+  const saveAsBasket = () => {
+    if (!order.length) return;
+    const name = uniqueName(source.label.replace(/^[^:]+:\s*/, "") || "Ranked names", takenNames());
+    const nb = createSavedBasket(name, order.slice());
+    const key = basketKey(nb.id);
+    const b = getRankingsBlob();
+    const cur: Ranking = { ...(b.rankings[activeKey] ?? emptyRanking()), label: name, order, pins, ties, pinMeta, tieMeta, log: callLog, snapshots, compareId, updatedAt: nowIso() };
+    if (note) cur.note = note;
+    const rankings = { ...b.rankings, [key]: cur };
+    delete rankings[activeKey];
+    setRankingsBlob({ ...b, activeKey: key, rankings });
+    touchedRef.current.add(key);
+    setActiveKey(key);
   };
-  const addList = () => {
-    const nl: RankList = { id: newListId(), name: listName.trim() || `List ${lists.length + 1}`, order: [], pins: [], ties: [], extras: [], removed: [], basketId: "", compareId: "", snapshots: [] };
-    setLists((prev) => [...prev, nl]);
-    setActiveId(nl.id);
-    loadListIntoWorking(nl);
-    setListName("");
+  const deleteRanking = () => {
+    if (!window.confirm(`Delete the ranking “${source.label}”? Its order, calls and snapshots go with it.`)) return;
+    const b = getRankingsBlob();
+    const rankings = { ...b.rankings };
+    delete rankings[activeKey];
+    touchedRef.current.delete(activeKey);
+    const nextKey = Object.keys(rankings).find((k) => rankingHasContent(rankings[k])) || "book:all";
+    setRankingsBlob({ ...b, rankings, activeKey: nextKey });
+    setActiveKey(nextKey);
+    loadRankingIntoWorking(rankings[nextKey]);
   };
-  // Copy lists from the other data mode (each mode keeps its own `LISTS_KEY` copy).
-  const otherMode: BootDataMode = BOOT_DATA_MODE === "factset" ? "bloomberg" : "factset";
-  const otherModeLabel = otherMode === "factset" ? "FactSet" : "Bloomberg";
-  const [copyMsg, setCopyMsg] = useState("");
-  const copyFromOtherMode = async () => {
-    setCopyMsg("Loading…");
-    const blob = await loadServerPrefInMode<{ activeId: string; lists: RankList[] }>(LISTS_KEY, otherMode).catch(() => null);
-    const src = (blob?.lists ?? []).filter((l) => l && typeof l.id === "string" && Array.isArray(l.order) && l.order.length > 0);
-    if (!src.length) { setCopyMsg(`No non-empty lists saved in ${otherModeLabel} mode.`); return; }
-    // Active list first so the switch lands on the one you were working on there.
-    src.sort((a, b) => (a.id === blob!.activeId ? -1 : b.id === blob!.activeId ? 1 : 0));
-    const taken = new Set(lists.map((l) => l.name));
-    const copies: RankList[] = src.map((l) => {
-      let name = `${l.name} (from ${otherModeLabel})`;
-      for (let k = 2; taken.has(name); k++) name = `${l.name} (from ${otherModeLabel} ${k})`;
-      taken.add(name);
-      return { ...l, id: newListId(), name, pins: l.pins ?? [], ties: l.ties ?? [], extras: l.extras ?? [], removed: l.removed ?? [], basketId: l.basketId ?? "", compareId: l.compareId ?? "", snapshots: l.snapshots ?? [], pinMeta: l.pinMeta ?? {}, tieMeta: l.tieMeta ?? {}, log: l.log ?? [] };
-    });
-    const active = lists.find((l) => l.id === activeId);
-    const dropActive = !!active && order.length === 0 && (active.snapshots?.length ?? 0) === 0 && snapshots.length === 0;
-    setLists((prev) => [...prev.filter((l) => !(dropActive && l.id === activeId)), ...copies]);
-    setActiveId(copies[0].id);
-    loadListIntoWorking(copies[0]);
-    setCopyMsg(`Copied ${copies.length} list${copies.length > 1 ? "s" : ""} from ${otherModeLabel}.`);
+  const newBasket = (name: string) => {
+    const nb = createSavedBasket(uniqueName(name, takenNames()), []);
+    touchedRef.current.add(basketKey(nb.id));
+    switchSource(basketKey(nb.id));
   };
-  const renameActive = () => {
-    const nm = listName.trim();
-    if (!nm) return;
-    setLists((prev) => prev.map((l) => l.id === activeId ? { ...l, name: nm } : l));
-    setListName("");
-  };
-  const deleteActive = () => {
-    if (lists.length <= 1) return; // always keep one list
-    const remaining = lists.filter((l) => l.id !== activeId);
-    setLists(remaining);
-    setActiveId(remaining[0].id);
-    loadListIntoWorking(remaining[0]);
-    setListMenuOpen(false);
-  };
-  const activeList = lists.find((l) => l.id === activeId);
-
-  // ── Scope: resolve the active list's basket to a member set. ──────────────
-  const activeBasket = basketId ? (getBasket(basketId) as any) : undefined;
-  const members = useMemo(
-    () => (activeBasket ? new Set(activeBasket.tickers.map((t: string) => t.toUpperCase())) : null),
-    [activeBasket?.id, activeBasket?.updatedAt, baskets],
-  );
-  const scope = useMemo(() => ({
-    baskets, basketId, setBasketId,
-    basketName: activeBasket?.name ?? null,
-    members,
-    inScope: (t: string) => !members || members.has(t.toUpperCase()),
-  }), [baskets, basketId, activeBasket, members]);
-
-  // ── The book = basket members ∪ manual extras − manual removals, honoring
-  //    the app-wide universe filter. ────────────────────────────────────────
-  const book = useMemo(() => {
-    const set = new Set<string>();
-    if (members) for (const t of members as Set<string>) set.add(t);
-    for (const t of extras) set.add(t);
-    for (const t of removed) set.delete(t);
-    const arr = [...set];
-    // The universe filter hides filtered-out WORKBOOK names. A name added by hand
-    // from outside the workbook (Global / any Yahoo symbol) isn't subject to it.
-    const added = new Set(extras.map((t) => t.toUpperCase()));
-    return universeTickers ? arr.filter((t) => universeTickers.has(t) || (added.has(t.toUpperCase()) && !workbookSet.has(t.toUpperCase()))) : arr;
-  }, [members, extras, removed, universeTickers, workbookSet]);
-
-  // Reconcile the order against the book: keep existing ranks, append newcomers
-  // (a "to place" tail), drop names no longer in the book.
-  //
-  // GUARD: never reconcile against an EMPTY book. The basket's member set loads
-  // async (useBaskets), and `restore` re-sets `extras`, both of which flip the
-  // `book` memo to [] for a tick — without this guard that transient empty book
-  // wipes a restored/custom hand-ranking and it comes back in raw basket order.
-  // A genuinely empty book (deselected basket, no extras) leaves the list
-  // untouched; use per-row remove to clear names.
-  // Latest calls + meta for effects/handlers that must not re-run on every edit.
-  const callsRef = useRef({ pins, ties, pinMeta, tieMeta });
-  callsRef.current = { pins, ties, pinMeta, tieMeta };
-  useEffect(() => {
-    if (book.length === 0) return;
-    // A list scoped to a basket that hasn't resolved yet (baskets load async)
-    // would reconcile against the manual adds alone and drop every basket name
-    // — and now also log their calls as dropped. Wait for the basket.
-    if (basketId && !activeBasket) return;
-    const bookSet = new Set(book);
-    setOrder((prev) => {
-      const kept = prev.filter((t) => bookSet.has(t));
-      const keptSet = new Set(kept);
-      const newcomers = book.filter((t) => !keptSet.has(t));
-      const next = [...kept, ...newcomers];
-      if (next.length === prev.length && next.every((t, i) => t === prev[i])) return prev;
-      return next;
-    });
-    // Drop calls whose names left the book (basket switch), so the calls list
-    // never shows a name that's no longer ranked — and record why they went.
-    const cur = callsRef.current;
-    const goneP = cur.pins.filter(([a, b]) => !(bookSet.has(a) && bookSet.has(b)));
-    const goneT = cur.ties.filter(([a, b]) => !(bookSet.has(a) && bookSet.has(b)));
-    if (goneP.length || goneT.length) dropCalls(goneP, goneT, "book");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [book]);
+  const bookCounts = { all: lsBook.longs.length + lsBook.shorts.length, long: lsBook.longs.length, short: lsBook.shorts.length };
+  const bookSide = useMemo(() => {
+    const m = new Map<string, "L" | "S">();
+    for (const p of lsBook.longs) m.set(p.t, "L");
+    for (const p of lsBook.shorts) m.set(p.t, "S");
+    return m;
+  }, [lsBook]);
 
   // ── Engine analysis (recompute on every edit; trivial at book size) ───────
   const analysis = useMemo(() => analyzeConviction({ order, pins, ties } as ConvictionState, { skip: skipped }), [order, pins, ties, skipped]);
@@ -373,13 +411,30 @@ export default function WeeklyRanks() {
   }, [analysis.conflicts]);
   const cycleSet = useMemo(() => new Set(analysis.cycles.flat()), [analysis.cycles]);
 
-  // Last-week ranks from the chosen comparison snapshot (default: latest by date;
-  // a backdated save lands in date order, so it never becomes "latest" by accident).
+  // Every point the history charts draw: automatic points, saved snapshots, today's order.
+  const today = localDate();
+  const history = stored?.history;
+  const chartPoints = useMemo(() => mergeChartPoints(history ?? [], snapshots, order, today), [history, snapshots, order, today]);
+  /** The ranking as it stood a week ago (an automatic point or a snapshot), if recorded. */
+  const weekAgo = useMemo(() => pointOnOrBefore(chartPoints.filter((p) => p.kind !== "live"), daysBefore(today, 7)), [chartPoints, today]);
+
+  // Prior ranks from the chosen comparison snapshot; by default the ranking a week ago,
+  // else the latest snapshot by date (a backdated save lands in date order, so it never
+  // becomes "latest" by accident).
   const snapsByDate = useMemo(() => sortSnapshots(snapshots), [snapshots]);
-  const compareSnap = useMemo(() => {
-    if (compareId) return snapshots.find((s) => s.id === compareId) ?? null;
+  const compareSnap = useMemo((): Snapshot | null => {
+    if (compareId) { const s = snapshots.find((x) => x.id === compareId); if (s) return s; }
+    if (weekAgo) {
+      if (weekAgo.kind === "snapshot") { const s = snapshots.find((x) => x.id === weekAgo.id); if (s) return s; }
+      return { id: `auto:${weekAgo.date}`, name: weekAgo.date >= daysBefore(today, 13) ? `a week ago (${weekAgo.date})` : `your order on ${weekAgo.date}`, date: weekAgo.date, order: weekAgo.order, pins: [] };
+    }
     return snapsByDate.length ? snapsByDate[snapsByDate.length - 1] : null;
-  }, [compareId, snapshots, snapsByDate]);
+  }, [compareId, snapshots, snapsByDate, weekAgo, today]);
+  const compareIsSnapshot = !!compareSnap && snapshots.some((s) => s.id === compareSnap.id);
+  // Trend column: each name's rank over the last 12 points.
+  const trendPts = useMemo(() => chartPoints.slice(-12), [chartPoints]);
+  const trendSeries = useMemo(() => rankSeries(trendPts, order, "rank"), [trendPts, order]);
+  const trendN = useMemo(() => Math.max(1, ...trendPts.map((p) => p.order.length)), [trendPts]);
   const lastWeekRank = useMemo(() => {
     const m = new Map<string, number>();
     if (compareSnap) compareSnap.order.forEach((t, i) => m.set(t, i + 1));
@@ -420,7 +475,15 @@ export default function WeeklyRanks() {
     ];
   }, [order, metaMap, lastWeekRank, courseOf, movedBy]);
   const cf = useColumnFilters(rankFilterCols, { persistKey: "weekly-ranks" });
-  const filteredOrder = useMemo(() => cf.apply(order), [cf.apply, order]);
+  // The app-wide universe filter hides workbook names it leaves out (their ranks stay).
+  // A name from outside the workbook (Global / any Yahoo symbol) isn't subject to it.
+  const hiddenByUniverse = useMemo(() => (universeTickers ? order.filter((t) => workbookSet.has(t.toUpperCase()) && !universeTickers.has(t)) : []), [order, universeTickers, workbookSet]);
+  const visibleOrder = useMemo(() => {
+    if (!hiddenByUniverse.length) return order;
+    const h = new Set(hiddenByUniverse);
+    return order.filter((t) => !h.has(t));
+  }, [order, hiddenByUniverse]);
+  const filteredOrder = useMemo(() => cf.apply(visibleOrder), [cf.apply, visibleOrder]);
 
   const moverFilterCols = useMemo<FilterColumn<any>[]>(() => [
     { key: "ticker", type: "text", label: "Ticker", get: (m) => m.ticker },
@@ -437,15 +500,13 @@ export default function WeeklyRanks() {
   // Movers table sort — empty key keeps compareRankings' |Δ|-desc default.
   const moversSort = useTableSort<any>("", "desc", "desc", "wr-movers");
 
-  // ── Workspace save/restore. The lists themselves (order/calls/snapshots)
-  // live in server prefs — only WHICH list is active is captured here, plus
-  // the view settings. A pending Pair Rank import wins over the active list. ──
-  const listsRef = useRef(lists);
-  listsRef.current = lists;
+  // ── Workspace save/restore. The rankings themselves (order/calls/snapshots)
+  // live in server prefs — only WHICH source is shown is captured here, plus the
+  // view settings. A pending Pair Rank import wins over the saved source. ──
   const collapsedRef = useRef(grpCollapse.collapsed);
   collapsedRef.current = grpCollapse.collapsed;
   const serializeWeeklyRanks = useCallback(() => ({
-    activeId,
+    activeKey,
     view,
     groupBy,
     collapsedGroups: [...grpCollapse.collapsed],
@@ -454,24 +515,23 @@ export default function WeeklyRanks() {
     moversSortKey: moversSort.sortKey,
     moversSortDir: moversSort.sortDir,
     scorecard: scSettings,
-  }), [activeId, view, groupBy, grpCollapse.collapsed, cf.filters, cfMovers.filters, moversSort.sortKey, moversSort.sortDir, scSettings]);
+  }), [activeKey, view, groupBy, grpCollapse.collapsed, cf.filters, cfMovers.filters, moversSort.sortKey, moversSort.sortDir, scSettings]);
   const { toggle: toggleGroupCollapse } = grpCollapse;
   const { setSort: setMoversSort } = moversSort;
   const restoreWeeklyRanks = useCallback((s: any) => {
     if (!s) return;
-    if (typeof s.activeId === "string" && s.activeId && !weeklyRanksImportPending()) {
+    // `activeId` = a workspace saved before the rebuild (an old list id).
+    const want = s.activeKey ?? s.activeId;
+    if (typeof want === "string" && want && !weeklyRanksImportPending()) {
       if (!hydratedRef.current) {
-        pendingActiveIdRef.current = s.activeId;
+        pendingKeyRef.current = want;
       } else {
-        const target = listsRef.current.find((l) => l.id === s.activeId);
-        if (target) {
-          setActiveId(target.id);
-          loadListIntoWorking(target);
-        }
+        const key = resolveKey(want);
+        if (key && key !== activeKeyRef.current) switchSource(key);
       }
     }
     if (VIEWS.includes(s.view)) setView(s.view);
-    if (GROUP_LEVELS.some((g) => g.value === s.groupBy)) setGroupBy(s.groupBy);
+    if (isGroupKey(s.groupBy)) setGroupBy(s.groupBy);
     if (Array.isArray(s.collapsedGroups)) {
       const want = new Set<string>(s.collapsedGroups.filter((k: any) => typeof k === "string"));
       const cur = collapsedRef.current;
@@ -491,7 +551,7 @@ export default function WeeklyRanks() {
         scope: sc.scope === "live" ? "live" : "all",
       });
     }
-  }, [loadListIntoWorking, toggleGroupCollapse, cf.setAll, cfMovers.setAll, setMoversSort]);
+  }, [switchSource, toggleGroupCollapse, cf.setAll, cfMovers.setAll, setMoversSort]);
   useWorkspaceTab("weekly-ranks", serializeWeeklyRanks, restoreWeeklyRanks);
   const sortedMovers = useMemo(() => {
     const movers = filteredMovers;
@@ -524,11 +584,15 @@ export default function WeeklyRanks() {
         return { label, members, count: members.length, best, avg };
       })
       .sort((a, b) => a.best - b.best);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [groupBy, order, filteredOrder, metaMap]);
+  }, [groupBy, order, filteredOrder, classOf]);
+  // Groups view: the group-by level (No grouping → Subindustry).
+  const groupsLevel = groupBy === "none" ? "subindustry" : groupBy;
+  const groupsLevelLabel = groupOptions.find((g) => g.value === groupsLevel)?.label ?? groupsLevel;
+  const groupsOf = useCallback((t: string) => classOf(t, groupsLevel), [classOf, groupsLevel]);
 
   // ── Actions ───────────────────────────────────────────────────────────────
   const move = (ticker: string, dir: -1 | 1) => {
+    touch();
     setOrder((prev) => {
       const i = prev.indexOf(ticker);
       const j = i + dir;
@@ -543,6 +607,7 @@ export default function WeeklyRanks() {
     const from = dragIdx.current;
     dragIdx.current = null;
     if (from == null || from === targetIdx) return;
+    touch();
     setOrder((prev) => {
       const next = prev.slice();
       const [moved] = next.splice(from, 1);
@@ -551,19 +616,50 @@ export default function WeeklyRanks() {
     });
   };
 
+  /** Add names to the SOURCE: the saved basket, or the Long/Short Book (the side the
+   *  source shows, or the Long/Short toggle when ranking the whole Book). Returns the
+   *  names actually added. Auto baskets can't be edited ("Save as my basket" first). */
+  const addNames = (raw: string[]): string[] => {
+    const syms = [...new Set(raw.map((x) => x.trim().toUpperCase()).filter((x) => SYM_RE.test(x)))];
+    if (!syms.length || !source.editable) return [];
+    touch();
+    if (source.kind === "saved" && basket) {
+      const have = new Set(basket.tickers.map((t) => t.toUpperCase()));
+      const add = syms.filter((x) => !have.has(x));
+      if (add.length) updateBasket(basket.id, { tickers: [...basket.tickers, ...add] });
+      return add;
+    }
+    if (source.kind === "book") {
+      const cur = getBook();
+      const side: "long" | "short" = activeKey === "book:long" ? "long" : activeKey === "book:short" ? "short" : addSide;
+      const other = side === "long" ? cur.shorts : cur.longs;
+      const mine = side === "long" ? cur.longs : cur.shorts;
+      const inMine = new Set(mine.map((p) => p.t));
+      const add = syms.filter((x) => !inMine.has(x));
+      if (!add.length) return [];
+      const moved = other.filter((p) => add.includes(p.t)).map((p) => p.t);
+      if (moved.length && !window.confirm(`${moved.join(", ")} ${moved.length > 1 ? "are" : "is"} on the ${side === "long" ? "short" : "long"} side of your Book. Move ${moved.length > 1 ? "them" : "it"} to the ${side} side?`)) return [];
+      const at = bookToday();
+      const nextMine = [...mine, ...add.map((t) => ({ t, w: null, note: "", at }))];
+      const nextOther = other.filter((p) => !add.includes(p.t));
+      setBook(side === "long" ? { ...cur, longs: nextMine, shorts: nextOther } : { ...cur, longs: nextOther, shorts: nextMine });
+      return add;
+    }
+    return [];
+  };
   // `picked`: a symbol from the Global button (the Add button passes its click event).
   const addTicker = (picked?: unknown) => {
-    const sym = (typeof picked === "string" ? picked : addText).trim().toUpperCase();
-    if (!sym) return;
-    setRemoved((r) => r.filter((x) => x !== sym));
-    setExtras((e) => (e.includes(sym) ? e : [...e, sym]));
+    const raw = typeof picked === "string" ? picked : addText;
+    const parts = raw.split(/[\s,;]+/).filter(Boolean);
+    if (!parts.length) return;
+    const bad = parts.filter((x) => !SYM_RE.test(x.trim().toUpperCase()));
+    const added = addNames(parts);
+    setAddMsg(bad.length ? `Not a symbol: ${bad.join(", ")}` : added.length ? "" : "Already in the list.");
     setAddText("");
   };
   const seedFromGroup = () => {
     const { symbols } = basketSymbolsOf(group.members);
-    const add = symbols.map((s) => s.toUpperCase());
-    setRemoved((r) => r.filter((x) => !add.includes(x)));
-    setExtras((e) => [...new Set([...e, ...add])]);
+    addNames(symbols);
     setSeedOpen(false);
   };
   /** Remove calls and log each removal (the note travels with it). `src` "row" =
@@ -584,12 +680,20 @@ export default function WeeklyRanks() {
     ));
   }
 
+  /** Remove a name from the SOURCE (the saved basket, or its side of the Book). */
   const removeTicker = (ticker: string) => {
-    setExtras((e) => e.filter((x) => x !== ticker));
-    setRemoved((r) => (r.includes(ticker) ? r : [...r, ticker]));
+    if (!source.editable) return;
+    if (source.kind === "book") {
+      const cur = getBook();
+      const side = bookSide.get(ticker);
+      if (!side) return;
+      if (!window.confirm(`Remove ${ticker} from your Long/Short Book (${side === "L" ? "long" : "short"} side)? The Book's history log records it.`)) return;
+      setBook(side === "L" ? { ...cur, longs: cur.longs.filter((p) => p.t !== ticker) } : { ...cur, shorts: cur.shorts.filter((p) => p.t !== ticker) });
+    } else if (source.kind === "saved" && basket) {
+      updateBasket(basket.id, { tickers: basket.tickers.filter((t) => t.toUpperCase() !== ticker) });
+    } else return;
+    touch();
     dropCalls(pins.filter(([a, b]) => a === ticker || b === ticker), ties.filter(([a, b]) => a === ticker || b === ticker), "book");
-    // Filter the order directly — don't rely on the reconcile effect, which
-    // no-ops when removing the last name empties the book (the guard above).
     setOrder((o) => o.filter((t) => t !== ticker));
     if (pinFrom === ticker) setPinFrom(null);
     if (tieFrom === ticker) setTieFrom(null);
@@ -656,6 +760,7 @@ export default function WeeklyRanks() {
   };
 
   const snapToCalls = () => {
+    touch();
     if (analysis.suggestedOrder) setOrder(analysis.suggestedOrder);
   };
 
@@ -723,9 +828,8 @@ export default function WeeklyRanks() {
       pinMeta: pickMeta(pinMeta, pins.map(([a, b]) => pinKey(a, b))),
       tieMeta: pickMeta(tieMeta, ties.map(([a, b]) => tieKey(a, b))),
     };
-    const next = [...snapshots.filter((s) => s.id !== snap.id), snap];
-    setSnapshots(next);
-    saveServerPref(SNAP_KEY, next);
+    touch();
+    setSnapshots([...snapshots.filter((s) => s.id !== snap.id), snap]);
     setSnapName("");
     setSnapDate(today);
   };
@@ -740,13 +844,12 @@ export default function WeeklyRanks() {
     // Names no longer in the list can't be ranked; names added since go to the tail.
     const kept = snap.order.filter((t) => inList.has(t));
     const keptSet = new Set(kept);
+    touch();
     setOrder([...kept, ...order.filter((t) => !keptSet.has(t))]);
     setView("rank");
   };
   const deleteSnapshot = (id: string) => {
-    const next = snapshots.filter((s) => s.id !== id);
-    setSnapshots(next);
-    saveServerPref(SNAP_KEY, next);
+    setSnapshots(snapshots.filter((s) => s.id !== id));
     if (compareId === id) setCompareId("");
   };
 
@@ -830,6 +933,9 @@ export default function WeeklyRanks() {
         <td className="text-muted-foreground cursor-grab"><GripVertical className="w-3 h-3" /></td>
         <td className="font-mono font-semibold py-1 whitespace-nowrap">
           {t}
+          {activeKey === "book:all" && bookSide.get(t) && (
+            <span className={`ml-1 text-[9px] px-1 rounded ${bookSide.get(t) === "L" ? "text-emerald-800 dark:text-emerald-400 bg-emerald-500/10" : "text-rose-800 dark:text-rose-400 bg-rose-500/10"}`} data-testid={`wr-side-${t}`}>{bookSide.get(t) === "L" ? "Long" : "Short"}</span>
+          )}
           <OpenInChartsButton ticker={t} source="Weekly Ranks" className="ml-1.5" testId={`wr-open-charts-${t}`} />
           {tier != null && <span className={`ml-1 text-[9px] px-1 rounded ${tierGap ? "text-amber-400 border border-amber-500/40" : "text-violet-300 bg-violet-500/15"}`} data-testid={`wr-tier-${t}`} title={tierGap ? "Tier not grouped — snap to group it" : `Tier ${tier + 1} (indifferent)`}>≈{tier + 1}{tierGap ? " gap" : ""}</span>}
           {inCycle && <span className="ml-1 text-[9px] text-rose-400" data-testid={`wr-badge-cycle-${t}`} title="In a contradiction cycle">⟳ contradiction</span>}
@@ -841,6 +947,7 @@ export default function WeeklyRanks() {
         <td className={`text-right pr-2 font-mono ${delta == null ? "text-muted-foreground" : delta > 0 ? "text-emerald-400" : delta < 0 ? "text-rose-400" : "text-muted-foreground"}`} data-testid={`wr-delta-${t}`}>
           {delta == null ? (isNew ? <span className="text-cyan-300">New</span> : "—") : delta > 0 ? `+${delta}` : delta}
         </td>
+        <td className="text-right pr-2" data-testid={`wr-trend-${t}`}><RankSpark values={trendSeries[t] ?? []} n={trendN} /></td>
         {(() => {
           const lc = courseOf(t);
           return (<>
@@ -861,7 +968,7 @@ export default function WeeklyRanks() {
           <Hinted id="wr-tie-from" hint={tieFrom && tieFrom !== t ? { does: `Assert ${tieFrom} ≈ ${t}: same tier, no preference between them.` } : undefined}><button className={`ml-1.5 font-bold ${tieArmed ? "text-violet-300" : "text-muted-foreground hover:text-violet-300"}`}
             onClick={() => onRowTieClick(t)}
             data-testid={`wr-tie-from-${t}`}>≈</button></Hinted>
-          <Hinted id="wr-remove"><button className="text-muted-foreground hover:text-destructive ml-1.5" onClick={() => removeTicker(t)} data-testid={`wr-remove-${t}`}><X className="w-3.5 h-3.5 inline" /></button></Hinted>
+          {source.editable && <Hinted id="wr-remove"><button className="text-muted-foreground hover:text-destructive ml-1.5" onClick={() => removeTicker(t)} data-testid={`wr-remove-${t}`}><X className="w-3.5 h-3.5 inline" /></button></Hinted>}
         </td>
       </tr>
     );
@@ -872,37 +979,43 @@ export default function WeeklyRanks() {
       {/* Toolbar */}
       <div className="flex items-center gap-2 px-3 py-2 border-b border-border bg-card/50 flex-wrap flex-shrink-0">
         <span className="text-sm font-bold flex items-center gap-1.5"><Trophy className="w-4 h-4 text-primary" /> Weekly Ranks</span>
-        {/* List selector — each list is its own book/scope/ranking/snapshots */}
+        {/* What is ranked: the Long/Short Book, a saved basket or an auto basket */}
         <div className="flex items-center gap-1">
-          <Hinted id="wr-list-select"><select value={activeId} onChange={(e) => switchList(e.target.value)} data-testid="wr-list-select"
-            className="h-7 bg-background border border-border rounded px-1 text-xs max-w-[160px]">
-            {lists.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
-          </select></Hinted>
-          {activeList?.note && (
-            <span className="text-[10px] text-muted-foreground truncate max-w-[260px] cursor-help" title={activeList.note} data-testid="wr-list-note">{activeList.note.split("\n")[0]}</span>
+          <span className="text-[11px] text-muted-foreground">Ranking</span>
+          <RankSourcePicker
+            activeKey={activeKey}
+            activeLabel={source.label}
+            activeCount={order.length}
+            rankings={rblob.rankings}
+            baskets={baskets}
+            bookCounts={bookCounts}
+            detachedKeys={detachedKeys}
+            onPick={switchSource}
+            onNewBasket={newBasket}
+          />
+          {source.kind === "auto" && (
+            <Hinted id="wr-save-basket"><Button size="sm" variant="outline" className="h-7 px-2 text-[11px] gap-1" onClick={saveAsBasket} disabled={!order.length} data-testid="wr-save-basket">
+              <BookmarkPlus className="w-3 h-3" />Save as my basket
+            </Button></Hinted>
           )}
-          <div className="relative">
-            <Hinted id="wr-list-menu"><Button size="sm" variant="outline" className="h-7 px-1.5" onClick={() => setListMenuOpen((o) => !o)} data-testid="wr-list-menu"><Pencil className="w-3 h-3" /></Button></Hinted>
-            {listMenuOpen && (
-              <div className="absolute left-0 top-full mt-1 z-30 bg-card border border-border rounded shadow-lg p-2 w-56 space-y-1.5" data-testid="wr-list-menu-panel">
-                <div className="flex gap-1">
-                  <Hinted id="wr-list-name"><Input value={listName} onChange={(e) => setListName(e.target.value)} placeholder="List name…" className="h-7 text-[11px] flex-1" data-testid="wr-list-name" /></Hinted>
-                </div>
-                <div className="flex gap-1">
-                  <Hinted id="wr-list-new"><Button size="sm" variant="outline" className="h-7 px-2 text-[10px] gap-1 flex-1" onClick={addList} data-testid="wr-list-new"><Plus className="w-3 h-3" />New</Button></Hinted>
-                  <Hinted id="wr-list-rename"><Button size="sm" variant="outline" className="h-7 px-2 text-[10px] gap-1 flex-1" onClick={renameActive} data-testid="wr-list-rename"><Pencil className="w-3 h-3" />Rename</Button></Hinted>
-                  <Hinted id="wr-list-delete"><Button size="sm" variant="outline" className="h-7 px-2 text-[10px] gap-1 text-destructive" onClick={deleteActive} disabled={lists.length <= 1} data-testid="wr-list-delete"><Trash2 className="w-3 h-3" /></Button></Hinted>
-                </div>
-                <Hinted id="wr-list-copy-mode"><Button size="sm" variant="outline" className="h-7 px-2 text-[10px] gap-1 w-full" onClick={() => void copyFromOtherMode()} data-testid="wr-list-copy-mode"><Copy className="w-3 h-3" />Copy lists from {otherModeLabel}</Button></Hinted>
-                {copyMsg && <div className="text-[9.5px] text-foreground" data-testid="wr-list-copy-msg">{copyMsg}</div>}
-                <div className="text-[9.5px] text-muted-foreground">Each list keeps its own basket/scope, ranking, and snapshots. Bloomberg and FactSet modes keep separate lists.</div>
-              </div>
-            )}
-          </div>
+          {source.kind === "detached" && (<>
+            <span className="text-[10.5px] text-amber-800 dark:text-amber-400" data-testid="wr-detached">its basket was deleted</span>
+            <Hinted id="wr-recreate-basket"><Button size="sm" variant="outline" className="h-7 px-2 text-[11px] gap-1" onClick={saveAsBasket} disabled={!order.length} data-testid="wr-recreate-basket">
+              <BookmarkPlus className="w-3 h-3" />Recreate basket
+            </Button></Hinted>
+          </>)}
+          {stored && (
+            <Hinted id="wr-delete-ranking"><Button size="sm" variant="outline" className="h-7 px-1.5 text-muted-foreground hover:text-destructive" onClick={deleteRanking} data-testid="wr-delete-ranking">
+              <Trash2 className="w-3 h-3" />
+            </Button></Hinted>
+          )}
+          {note && (
+            <span className="text-[10px] text-muted-foreground truncate max-w-[220px] cursor-help" title={note} data-testid="wr-rank-note">{note.split("\n")[0]}</span>
+          )}
         </div>
         {/* View toggle */}
         <div className="inline-flex rounded border border-border overflow-hidden h-7">
-          {([["rank", "Rank", ListOrdered], ["duel", "Duel", Swords], ["changes", "Changes", TrendingUp], ["history", "History", HistoryIcon], ["scorecard", "Scorecard", Target]] as const).map(([v, label, Icon]) => (
+          {([["rank", "Rank", ListOrdered], ["duel", "Duel", Swords], ["changes", "Changes", TrendingUp], ["trend", "Over time", LineChart], ["groups", "Groups", Layers], ["history", "History", HistoryIcon], ["scorecard", "Scorecard", Target]] as const).map(([v, label, Icon]) => (
             <Hinted key={v} id={`wr-view-${v}`}><button onClick={() => setView(v)} data-testid={`wr-view-${v}`}
               className={`px-2 text-xs flex items-center gap-1 ${v !== "rank" ? "border-l border-border" : ""} ${view === v ? "bg-primary text-primary-foreground" : "bg-card hover:bg-muted text-muted-foreground"}`}>
               <Icon className="w-3 h-3" />{label}
@@ -910,35 +1023,49 @@ export default function WeeklyRanks() {
           ))}
         </div>
         <HintExplainer id="wr-view" />
-        <BasketScopeSelect scope={scope as any} />
-        <div className="flex items-center gap-1">
-          <Hinted id="wr-add-input"><Input value={addText} onChange={(e) => setAddText(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") addTicker(); }}
-            placeholder="Add ticker…" className="h-7 w-28 shrink-0 px-2 text-xs" data-testid="wr-add-input" /></Hinted>
-          <Hinted id="wr-add-btn"><Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={addTicker} data-testid="wr-add-btn">Add</Button></Hinted>
-          <GlobalPickButton testId="wr-add-global" onPick={(sym) => addTicker(sym)} />
-          <Popover open={seedOpen} onOpenChange={setSeedOpen}>
-            <Hinted id="wr-seed-group">
-              <PopoverTrigger asChild>
-                <Button size="sm" variant="outline" className="h-7 px-2 text-xs" data-testid="wr-seed-group">Seed from group</Button>
-              </PopoverTrigger>
-            </Hinted>
-            <PopoverContent className="w-[420px] p-2 space-y-2" align="start">
-              <GroupScopeControl scope={group} dailySessions={false} saveBasket={false} />
-              <Hinted id="wr-seed-apply">
-                <Button
-                  size="sm"
-                  className="h-7 w-full text-xs"
-                  disabled={!hasScopeFilters(group.selection) && group.manual.size === 0}
-                  onClick={seedFromGroup}
-                  data-testid="wr-seed-apply"
-                >
-                  Add {group.members.length.toLocaleString()} names to this list
-                </Button>
+        {source.editable ? (
+          <div className="flex items-center gap-1">
+            {activeKey === "book:all" && (
+              <div className="inline-flex rounded border border-border overflow-hidden h-7" data-testid="wr-add-side">
+                {(["long", "short"] as const).map((s) => (
+                  <Hinted key={s} id={`wr-add-side-${s}`}><button type="button" onClick={() => setAddSide(s)} data-testid={`wr-add-side-${s}`}
+                    className={`px-1.5 text-[11px] ${s === "short" ? "border-l border-border" : ""} ${addSide === s ? "bg-primary text-primary-foreground" : "bg-card text-muted-foreground hover:text-foreground"}`}>
+                    {s === "long" ? "Long" : "Short"}
+                  </button></Hinted>
+                ))}
+              </div>
+            )}
+            <Hinted id="wr-add-input"><Input value={addText} onChange={(e) => { setAddText(e.target.value); if (addMsg) setAddMsg(""); }}
+              onKeyDown={(e) => { if (e.key === "Enter") addTicker(); }}
+              placeholder="Add ticker…" className="h-7 w-28 shrink-0 px-2 text-xs" data-testid="wr-add-input" /></Hinted>
+            <Hinted id="wr-add-btn"><Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={addTicker} data-testid="wr-add-btn">Add</Button></Hinted>
+            <GlobalPickButton testId="wr-add-global" onPick={(sym) => addTicker(sym)} />
+            <Popover open={seedOpen} onOpenChange={setSeedOpen}>
+              <Hinted id="wr-seed-group">
+                <PopoverTrigger asChild>
+                  <Button size="sm" variant="outline" className="h-7 px-2 text-xs" data-testid="wr-seed-group">Seed from group</Button>
+                </PopoverTrigger>
               </Hinted>
-            </PopoverContent>
-          </Popover>
-        </div>
+              <PopoverContent className="w-[420px] p-2 space-y-2" align="start">
+                <GroupScopeControl scope={group} dailySessions={false} saveBasket={false} />
+                <Hinted id="wr-seed-apply">
+                  <Button
+                    size="sm"
+                    className="h-7 w-full text-xs"
+                    disabled={!hasScopeFilters(group.selection) && group.manual.size === 0}
+                    onClick={seedFromGroup}
+                    data-testid="wr-seed-apply"
+                  >
+                    Add {group.members.length.toLocaleString()} names to {source.kind === "book" ? "your Book" : "this basket"}
+                  </Button>
+                </Hinted>
+              </PopoverContent>
+            </Popover>
+            {addMsg && <span className="text-[10.5px] text-amber-800 dark:text-amber-400" data-testid="wr-add-msg">{addMsg}</span>}
+          </div>
+        ) : source.kind === "auto" ? (
+          <span className="text-[10.5px] text-muted-foreground" data-testid="wr-auto-note">Auto basket: its names follow the group. Save it as your basket to add or remove names.</span>
+        ) : null}
         <div className="h-5 w-px bg-border mx-0.5" />
         {/* Coverage meters */}
         <Hinted id="wr-committed-pct"><span className="text-[11px] text-muted-foreground">
@@ -960,28 +1087,46 @@ export default function WeeklyRanks() {
             <Check className="w-3 h-3" /> consistent
           </span>
         )}
+        {hiddenByUniverse.length > 0 && (
+          <Hinted id="wr-universe-hidden"><span className="text-[10.5px] text-muted-foreground" data-testid="wr-universe-hidden">{hiddenByUniverse.length} hidden by the universe filter</span></Hinted>
+        )}
         <Hinted id="wr-snap-btn" className="ml-auto"><Button size="sm" variant="outline" className="h-7 px-2 text-xs ml-auto"
           onClick={snapToCalls} disabled={!canSnap}
           data-testid="wr-snap-btn">Snap to my calls</Button></Hinted>
         <Hinted id="wr-export"><Button size="sm" variant="outline" className="h-7 px-2 text-xs gap-1" onClick={exportCsv} data-testid="wr-export"><Download className="w-3 h-3" />CSV</Button></Hinted>
-        <Hinted id="wr-open-wall"><Button size="sm" variant="outline" className="h-7 px-2 text-xs gap-1" disabled={order.length === 0} onClick={() => { createWallFromTickers(`Weekly Ranks · ${activeList?.name ?? "list"}`, order); window.location.hash = "#/walls"; }} data-testid="wr-open-wall"><WallIcon className="w-3 h-3" />Wall</Button></Hinted>
+        <Hinted id="wr-open-wall"><Button size="sm" variant="outline" className="h-7 px-2 text-xs gap-1" disabled={order.length === 0} onClick={() => { createWallFromTickers(`Weekly Ranks · ${source.label || "ranking"}`, order); window.location.hash = "#/walls"; }} data-testid="wr-open-wall"><WallIcon className="w-3 h-3" />Wall</Button></Hinted>
         <PagePresets
           storageKey="reit-viz:weekly-ranks:presets"
           label="Presets"
           testIdPrefix="wr-presets"
-          capture={() => ({ order, pins, ties, pinMeta, tieMeta, extras, removed, compareId, colFilters: cf.filters, changesColFilters: cfMovers.filters })}
+          capture={() => ({ source: activeKey, view, groupBy, colFilters: cf.filters, changesColFilters: cfMovers.filters, scorecard: scSettings })}
           apply={(c: any) => {
             if (c?.colFilters !== undefined) cf.setAll(c.colFilters);
             if (c?.changesColFilters !== undefined) cfMovers.setAll(c.changesColFilters);
-            if (Array.isArray(c?.order)) setOrder(c.order.filter((x: any) => typeof x === "string"));
-            if (Array.isArray(c?.pins)) setPins(c.pins.filter((p: any) => Array.isArray(p) && p.length === 2));
-            if (Array.isArray(c?.ties)) setTies(c.ties.filter((p: any) => Array.isArray(p) && p.length === 2));
-            // The preset's call dates/notes come with its calls (older presets have none → undated).
-            if (Array.isArray(c?.pins)) setPinMeta(c?.pinMeta && typeof c.pinMeta === "object" ? c.pinMeta : {});
-            if (Array.isArray(c?.ties)) setTieMeta(c?.tieMeta && typeof c.tieMeta === "object" ? c.tieMeta : {});
-            if (Array.isArray(c?.extras)) setExtras(c.extras.filter((x: any) => typeof x === "string"));
-            if (Array.isArray(c?.removed)) setRemoved(c.removed.filter((x: any) => typeof x === "string"));
-            if (typeof c?.compareId === "string") setCompareId(c.compareId);
+            const key = resolveKey(c?.source);
+            if (key && key !== activeKeyRef.current) switchSource(key);
+            if (VIEWS.includes(c?.view)) setView(c.view);
+            if (isGroupKey(c?.groupBy)) setGroupBy(c.groupBy);
+            const sc = c?.scorecard;
+            if (sc && typeof sc === "object") {
+              setScSettings({
+                horizon: SC_HORIZONS.some((x) => x.v === sc.horizon) ? sc.horizon : SC_DEFAULTS.horizon,
+                bucket: SC_BUCKETS.some((x) => x.v === sc.bucket) ? sc.bucket : SC_DEFAULTS.bucket,
+                scope: sc.scope === "live" ? "live" : "all",
+              });
+            }
+            // A preset saved before the rebuild carries an order + calls: apply them to
+            // the names in this ranking (membership comes from the basket, not the preset).
+            if (!key && Array.isArray(c?.order)) {
+              const have = new Set(order);
+              const kept = c.order.filter((x: any) => typeof x === "string" && have.has(x));
+              const keptSet = new Set(kept);
+              setOrder([...kept, ...order.filter((t) => !keptSet.has(t))]);
+              const ok = (p: any) => Array.isArray(p) && p.length === 2 && have.has(p[0]) && have.has(p[1]);
+              if (Array.isArray(c?.pins)) { setPins(c.pins.filter(ok)); setPinMeta(c?.pinMeta && typeof c.pinMeta === "object" ? c.pinMeta : {}); }
+              if (Array.isArray(c?.ties)) { setTies(c.ties.filter(ok)); setTieMeta(c?.tieMeta && typeof c.tieMeta === "object" ? c.tieMeta : {}); }
+              touch();
+            }
             setSkipped(new Set());
             setDuelUndo([]);
           }}
@@ -992,11 +1137,13 @@ export default function WeeklyRanks() {
       <div className="flex items-center gap-2 px-3 py-1.5 border-b border-border text-[11px] flex-wrap flex-shrink-0">
         <span className="text-muted-foreground">compare vs</span>
         <Hinted id="wr-snapshot-select"><select value={compareId} onChange={(e) => setCompareId(e.target.value)}
-          className="h-6 bg-background border border-border rounded px-1 text-[11px]" data-testid="wr-snapshot-select">
-          <option value="">latest ({snapsByDate.length ? snapsByDate[snapsByDate.length - 1].name : "none"})</option>
+          className="h-6 bg-background border border-border rounded px-1 text-[11px] max-w-[260px]" data-testid="wr-snapshot-select">
+          <option value="">{weekAgo
+            ? `${weekAgo.date >= daysBefore(today, 13) ? "a week ago" : "last recorded"} (${weekAgo.kind === "snapshot" ? weekAgo.label ?? weekAgo.date : weekAgo.date})`
+            : `latest snapshot (${snapsByDate.length ? snapsByDate[snapsByDate.length - 1].name : "none"})`}</option>
           {snapsByDate.slice().reverse().map((s) => <option key={s.id} value={s.id}>{s.name}{s.name.includes(s.date) ? "" : ` · ${s.date}`}</option>)}
         </select></Hinted>
-        {compareSnap && (
+        {compareSnap && compareIsSnapshot && (
           <Hinted id="wr-snapshot-delete"><button className="text-muted-foreground hover:text-destructive" onClick={() => deleteSnapshot(compareSnap.id)}
             data-testid="wr-snapshot-delete">✕ del</button></Hinted>
         )}
@@ -1012,9 +1159,9 @@ export default function WeeklyRanks() {
         </Button></Hinted>
         <div className="h-4 w-px bg-border mx-0.5" />
         <span className="text-muted-foreground">group by</span>
-        <Hinted id="wr-groupby"><select value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupLevel)} data-testid="wr-groupby"
-          className="h-6 bg-background border border-border rounded px-1 text-[11px]">
-          {visibleLevelsOf(GROUP_LEVELS, "value").map((g) => <option key={g.value} value={g.value}>{g.label}</option>)}
+        <Hinted id="wr-groupby"><select value={groupBy} onChange={(e) => setGroupBy(e.target.value)} data-testid="wr-groupby"
+          className="h-6 bg-background border border-border rounded px-1 text-[11px] max-w-[200px]">
+          {groupOptions.map((g) => <option key={g.value} value={g.value}>{view === "groups" && g.value === "none" ? `${g.label} (Groups uses ${getClassTaxonomy().label("subindustry")})` : g.label}</option>)}
         </select></Hinted>
         {view === "rank" && groups && groups.length > 0 && (
           <Hinted id="wr-collapse-all"><button onClick={() => grpCollapse.toggleAll(groups.map((g) => g.label))}
@@ -1036,8 +1183,14 @@ export default function WeeklyRanks() {
         {/* Ranked list */}
         <div className="flex-1 overflow-auto" data-testid="wr-list">
           {order.length === 0 ? (
-            <div className="flex items-center justify-center h-full text-sm text-muted-foreground px-6 text-center">
-              Pick a basket or add tickers to start ranking your book.
+            <div className="flex items-center justify-center h-full text-sm text-muted-foreground px-6 text-center" data-testid="wr-empty">
+              {source.kind === "loading" || (!rHydrated)
+                ? "Loading…"
+                : source.kind === "book"
+                  ? "Your Long/Short Book is empty. Add tickers above (they join the Book), or pick a basket to rank."
+                  : source.kind === "saved"
+                    ? "This basket is empty. Add tickers above, or pick another basket."
+                    : "Pick what to rank: your Long/Short Book or a basket."}
             </div>
           ) : (
             <>
@@ -1052,6 +1205,7 @@ export default function WeeklyRanks() {
                   <th className="text-left py-1 align-bottom" data-testid="wr-col-sector" data-col="sector"><span className="inline-flex items-center gap-1"><Hinted id="wr-col-sector" span><span>{getClassTaxonomy().label("subindustry")}</span></Hinted><ColumnFilterButton cf={cf} columnKey="sector" rows={order} /></span></th>
                   <th className="text-right py-1 pr-2 align-bottom" data-testid="wr-col-lw" data-col="lw"><span className="inline-flex items-center gap-1 flex-row-reverse"><Hinted id="wr-col-lw" span><span className="whitespace-normal">Prior rank</span></Hinted><ColumnFilterButton cf={cf} columnKey="lw" rows={order} /></span></th>
                   <th className="text-right py-1 pr-2 align-bottom" data-testid="wr-col-delta" data-col="delta"><span className="inline-flex items-center gap-1 flex-row-reverse"><Hinted id="wr-col-delta" span><span className="whitespace-normal">Places moved</span></Hinted><ColumnFilterButton cf={cf} columnKey="delta" rows={order} /></span></th>
+                  <th className="text-right py-1 pr-2 align-bottom" data-testid="wr-col-trend" data-col="trend"><Hinted id="wr-col-trend" span><span>Trend</span></Hinted></th>
                   <th className="text-right py-1 pr-2" data-testid="wr-col-course"><span className="inline-flex items-center gap-1 flex-row-reverse"><Hinted id="wr-colhead-course" hint={WR_COURSE_HINT} span><span className="whitespace-normal">{COURSE_HEADER}</span></Hinted><ColumnFilterButton cf={cf} columnKey="course" rows={order} /></span></th>
                   <th className="text-right py-1 pr-2" data-testid="wr-col-rest"><span className="inline-flex items-center gap-1 flex-row-reverse"><Hinted id="wr-colhead-rest" hint={restHint()} span><span className="whitespace-normal">{REST_HEADER}</span></Hinted><ColumnFilterButton cf={cf} columnKey="rest" rows={order} /></span></th>
                   <th className="text-right py-1 pr-2 align-bottom" data-testid="wr-col-move" data-col="move"><Hinted id="wr-col-move" span><span>Move</span></Hinted></th>
@@ -1064,7 +1218,7 @@ export default function WeeklyRanks() {
                     <Fragment key={grp.label}>
                       <tr className="bg-card/70 border-y border-border cursor-pointer select-none hover:bg-card"
                         onClick={() => grpCollapse.toggle(grp.label)} data-testid="wr-group-header">
-                        <td colSpan={11} className="px-2 py-1 text-[10px]">
+                        <td colSpan={12} className="px-2 py-1 text-[10px]">
                           <span className="inline-block w-3">{grpCollapse.isCollapsed(grp.label) ? "▸" : "▾"}</span>
                           <span className="font-semibold text-foreground uppercase tracking-wide">{grp.label}</span>
                           <span className="ml-2 text-muted-foreground">{grp.count} name{grp.count > 1 ? "s" : ""} · best #{grp.best} · avg #{grp.avg.toFixed(1)}</span>
@@ -1220,13 +1374,13 @@ export default function WeeklyRanks() {
       {view === "changes" && (
         <div className="flex flex-1 min-h-0 overflow-auto p-4" data-testid="wr-changes-view">
           {!compareSnap ? (
-            <div className="m-auto text-sm text-muted-foreground text-center">Save a snapshot, then pick one in the bar above to compare against.</div>
+            <div className="m-auto text-sm text-muted-foreground text-center max-w-md" data-testid="wr-changes-empty">Nothing to compare against yet. The page records your order each day it changes, so a week from now this compares against a week ago automatically. Saving a snapshot gives you a fixed point to compare with sooner.</div>
           ) : cmp && (
             <div className="w-full max-w-3xl mx-auto space-y-4">
               <div className="text-xs text-muted-foreground">Current order vs <b className="text-foreground">{compareSnap.name}</b> · {cmp.commonCount} names in common</div>
               <div className="grid grid-cols-4 gap-2 text-center">
                 <StatCard label="Total places moved" value={String(cmp.churn)} testId="wr-churn" />
-                <StatCard label="Rank corr. vs snapshot" value={cmp.spearman == null ? "—" : cmp.spearman.toFixed(2)} testId="wr-spearman" />
+                <StatCard label={compareIsSnapshot ? "Rank corr. vs snapshot" : "Rank corr. vs then"} value={cmp.spearman == null ? "—" : cmp.spearman.toFixed(2)} testId="wr-spearman" />
                 <StatCard label="New names" value={String(cmp.entered.length)} testId="wr-entered-count" />
                 <StatCard label="Dropped names" value={String(cmp.dropped.length)} testId="wr-dropped-count" />
               </div>
@@ -1268,6 +1422,23 @@ export default function WeeklyRanks() {
         </div>
       )}
 
+      {/* ── Over time: every name's rank at every recorded point ─────────────── */}
+      {view === "trend" && (
+        <OverTimeView points={chartPoints} order={order} nameOf={nameOf} groupOptions={groupOptions} groupOf={classOf} />
+      )}
+
+      {/* ── Groups: is a classification group ranked above or below the rest? ── */}
+      {view === "groups" && (
+        <GroupsView
+          order={order}
+          pins={pins}
+          points={chartPoints}
+          groupOf={groupsOf}
+          levelLabel={groupsLevelLabel}
+          compare={compareSnap ? { label: compareSnap.name, order: compareSnap.order } : null}
+        />
+      )}
+
       {/* ── History view (snapshots, calls in force, pair lookup, call log) ── */}
       {view === "history" && (
         <HistoryView
@@ -1284,7 +1455,7 @@ export default function WeeklyRanks() {
           onLoadOrder={loadSnapshotOrder}
           onDelete={deleteSnapshot}
           onRename={renameSnapshot}
-          listName={activeList?.name ?? ""}
+          listName={source.label}
         />
       )}
 
