@@ -13,10 +13,10 @@ import type { RMName } from "@/lib/rankMatrixRun";
 import type { CloseMap, PriceBook } from "@/lib/rankScorecard";
 import type { ChartPoint } from "@/lib/rankTrends";
 import {
-  CONSENSUS, agreementOverTime, agreementWith, disagreements, ranksByModel, runHas, summarizeVs,
+  CONSENSUS, agreementOverTime, agreementWith, disagreements, mergeRuns, ranksByModel, runHas, summarizeVs,
   type ModelKey, type ModelRun, type VsSummary,
 } from "@/lib/vsModels";
-import { cancelModelRun, loadModelRuns, startModelRun, useModelRuns, type StepKey } from "@/lib/vsModelsRun";
+import { cancelModelRun, loadModelRuns, refreshNightly, startModelRun, useModelRuns, type StepKey } from "@/lib/vsModelsRun";
 import { loadCloses, SC_BUCKETS, SC_HORIZONS, type ScBucket, type ScHorizon } from "@/pages/weeklyRanks/ScorecardView";
 import { RankLineChart, RANK_PALETTE, type ChartSeries } from "@/pages/weeklyRanks/rankCharts";
 import { WR_HINTS } from "@/lib/hints/weeklyRanks";
@@ -57,9 +57,13 @@ export interface VsModelsViewProps {
 }
 
 export function VsModelsView(p: VsModelsViewProps) {
-  const { blob, job, loaded } = useModelRuns();
-  useEffect(() => { void loadModelRuns(); }, []);
-  const runs = useMemo(() => [...(blob.runs[p.rankingKey] ?? [])].sort((a, b) => a.date.localeCompare(b.date)), [blob, p.rankingKey]);
+  const { blob, nightly, job, loaded } = useModelRuns();
+  // A nightly run may have landed since the page loaded: re-read that store on open.
+  useEffect(() => { void (loaded ? refreshNightly() : loadModelRuns()); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const runs = useMemo(() => mergeRuns(blob.runs[p.rankingKey] ?? [], nightly.runs[p.rankingKey] ?? []), [blob, nightly, p.rankingKey]);
+  const nightlyNote = nightly.status
+    ? `Runs automatically every trading night after the close · last nightly run ${fmtDate(nightly.status.date || nightly.status.at.slice(0, 10))} at ${new Date(nightly.status.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}${nightly.status.rankings[p.rankingKey] ? `: ${nightly.status.rankings[p.rankingKey]}` : " (this ranking wasn't in it yet)"}`
+    : "Runs automatically every trading night after the close (from tonight, for rankings with 5+ names).";
   const latest = useMemo(() => [...runs].reverse().find((r) => r.kind === "live") ?? null, [runs]);
   const mine = job && job.key === p.rankingKey ? job : null;
   const busyElsewhere = !!job?.running && job.key !== p.rankingKey;
@@ -82,11 +86,12 @@ export function VsModelsView(p: VsModelsViewProps) {
         )}
         <span className={MUTED} data-testid="wr-vm-last">
           {!loaded ? "Loading saved runs…"
-            : latest ? `Last run ${latest.date === p.today ? "today" : fmtDate(latest.date)} at ${new Date(latest.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} · ${runs.length} saved model reading${runs.length === 1 ? "" : "s"} for this ranking`
+            : latest ? `Latest reading ${latest.date === p.today ? "today" : fmtDate(latest.date)} at ${new Date(latest.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} (${latest.by === "nightly" ? "nightly run" : "your run"}) · ${runs.length} saved model reading${runs.length === 1 ? "" : "s"} for this ranking`
             : "No run yet for this ranking. A run takes about a minute; each model uses the settings its own page last used (as Rank Matrix)."}
         </span>
         {busyElsewhere && <span className={MUTED}>Another ranking's run is in progress.</span>}
       </div>
+      {loaded && <div className={`text-[10.5px] ${MUTED}`} data-testid="wr-vm-nightly">{nightlyNote}</div>}
       {mine && (mine.running || mine.error || Object.values(mine.steps).some((s) => s?.status === "error")) && (
         <div className="flex items-center gap-x-3 gap-y-1 flex-wrap text-[10.5px]" data-testid="wr-vm-progress">
           {mine.running && <Loader2 className="w-3 h-3 animate-spin" />}
@@ -254,7 +259,7 @@ function OverTimeSection({ points, runs }: { points: ChartPoint[]; runs: ModelRu
   const toggle = (k: ModelKey) => setHidden((h) => (h.includes(k) ? h.filter((x) => x !== k) : [...h, k]));
   const tip = (s: ChartSeries, i: number) => {
     const v = s.values[i];
-    return `${labelOf(s.key as ModelKey)}: ${v == null ? "no reading" : `${rhoTxt(v)} (${rhoWord(v)})`} on ${ser.dates[i]} — ${ser.kinds[i] === "live" ? "run that day" : "rebuilt from data up to that month-end"}`;
+    return `${labelOf(s.key as ModelKey)}: ${v == null ? "no reading" : `${rhoTxt(v)} (${rhoWord(v)})`} on ${ser.dates[i]} — ${ser.kinds[i] === "rebuilt" ? "rebuilt from data up to that month-end" : ser.by[i] === "nightly" ? "nightly run after the close" : "your run that day"}`;
   };
   const rebuilt = ser.kinds.filter((k) => k === "rebuilt").length;
   return (
@@ -410,7 +415,7 @@ function ScoreRows({ s, open, onToggle }: { s: VsSummary; open: boolean; onToggl
                 {[...s.rows].reverse().map((r) => (
                   <tr key={r.date} className="border-t border-border/30">
                     <td className="p-1 pl-6 font-mono">{r.date}</td>
-                    <td className="p-1 text-muted-foreground">{r.kind === "live" ? "run that day" : "rebuilt month-end"}</td>
+                    <td className="p-1 text-muted-foreground">{r.kind === "rebuilt" ? "rebuilt month-end" : r.by === "nightly" ? "nightly run" : "your run"}</td>
                     <td className="p-1 text-right font-mono">{r.n}</td>
                     <td className={`p-1 text-right font-mono ${signCls(r.you.spread)} ${r.you.spread! > r.model.spread! ? "font-semibold" : ""}`}>{pct(r.you.spread)}</td>
                     <td className={`p-1 text-right font-mono ${signCls(r.model.spread)} ${r.model.spread! > r.you.spread! ? "font-semibold" : ""}`}>{pct(r.model.spread)}</td>

@@ -1,7 +1,7 @@
 // Weekly Ranks › Vs models maths (client/src/lib/vsModels.ts).
 // Run from reit-viz/: npx tsx --tsconfig tsconfig.json scripts/test-vs-models.ts
 import {
-  CONSENSUS, addRuns, agreementOverTime, agreementWith, buildRun, disagreements, headToHead, modelOrder, monthEndsSince,
+  CONSENSUS, addRuns, agreementOverTime, mergeRuns, agreementWith, buildRun, disagreements, headToHead, modelOrder, monthEndsSince,
   normalizeRunsBlob, pctOf, ranksByModel, RUNS_KEEP, spearmanRho, summarizeVs, weeklyRuns, yourOrderOn, type ModelRun,
 } from "../client/src/lib/vsModels";
 import type { RMColKey, RMColumn } from "../client/src/lib/rankMatrix";
@@ -71,6 +71,22 @@ const nb = normalizeRunsBlob({ runs: { "book:all": [mk("2026-11-02", "live"), { 
 check("normalizeRunsBlob drops junk", nb.runs["book:all"].length === 1 && !("junk" in nb.runs));
 check("normalizeRunsBlob(null)", normalizeRunsBlob(null).v === 1 && Object.keys(normalizeRunsBlob(null).runs).length === 0);
 
+// mergeRuns: yours + the nightly job's.
+const mine = [mk("2026-11-30", "live", "bloomberg", "2026-11-30T15:00:00Z"), mk("2026-10-30", "rebuilt", "bloomberg", "2026-11-30T15:00:00Z")];
+const night = [
+  { ...mk("2026-11-30", "live", "bloomberg", "2026-11-30T23:16:00Z"), by: "nightly" as const },
+  { ...mk("2026-10-30", "rebuilt", "bloomberg", "2026-12-01T23:16:00Z"), by: "nightly" as const },
+  { ...mk("2026-12-01", "live", "bloomberg", "2026-12-01T23:16:00Z"), by: "nightly" as const },
+];
+const merged = mergeRuns(mine, night);
+check("mergeRuns: one per date, sorted", merged.map((r) => r.date).join() === "2026-10-30,2026-11-30,2026-12-01");
+check("mergeRuns: the later live run wins the day", merged[1].by === "nightly");
+check("mergeRuns: your run after the nightly one wins", mergeRuns(night, [mk("2026-12-01", "live", "bloomberg", "2026-12-02T09:00:00Z")]).find((r) => r.date === "2026-12-01")!.by !== "nightly");
+check("mergeRuns: live beats a newer rebuilt", mergeRuns([mk("2026-11-30", "live", "bloomberg", "a")], [{ ...mk("2026-11-30", "rebuilt", "bloomberg", "z"), by: "nightly" as const }])[0].kind === "live");
+check("mergeRuns: order of lists doesn't matter", JSON.stringify(mergeRuns(mine, night)) === JSON.stringify(mergeRuns(night, mine)));
+check("normalizeRunsBlob keeps by + settings + status", (() => { const b = normalizeRunsBlob({ runs: { k: night }, settings: { strength: { enabled: ["tt"] } }, status: { at: "x", date: "2026-12-01", summary: "1 run", rankings: { k: "ok" } } }); return b.runs.k[0].by === "nightly" && (b.settings as any).strength.enabled[0] === "tt" && b.status!.rankings.k === "ok"; })());
+check("normalizeRunsBlob: missing by = you", normalizeRunsBlob({ runs: { k: [mk("2026-11-30", "live")] } }).runs.k[0].by === "you");
+
 // ── Dates ───────────────────────────────────────────────────────────────────
 const tdates = ["2026-08-28", "2026-08-31", "2026-09-29", "2026-09-30", "2026-10-30", "2026-11-27", "2026-11-30", "2026-12-01"];
 check("monthEndsSince: from its month, complete months only", monthEndsSince(tdates, "2026-08-15", "2026-12-02").join() === "2026-08-31,2026-09-30,2026-10-30,2026-11-30");
@@ -87,6 +103,7 @@ const ot = agreementOverTime(points, [r0, r1, r2], [CONSENSUS, "strength", "pca"
 check("over time: skips runs before your first point", ot.dates.join() === "2026-09-30,2026-10-30");
 check("over time: strength +1 then −1 (you flipped)", near(ot.series.get("strength")![0], 1) && near(ot.series.get("strength")![1], -1));
 check("over time: a model the run lacks = null", ot.series.get("analogs")!.every((v) => v === null));
+check("over time: carries who ran each reading", ot.by.join() === "you,you");
 
 check("weeklyRuns: latest per week", weeklyRuns([mk("2026-11-30", "live"), mk("2026-12-02", "live"), mk("2026-12-04", "live"), mk("2026-12-08", "live")]).map((r) => r.date).join() === "2026-12-04,2026-12-08");
 

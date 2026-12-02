@@ -235,7 +235,7 @@ export const WR_HINTS: HintCatalog = {
   "wr-sc-col-ic": { does: "Rank IC: Spearman correlation between your order and the order of returns over the window.", read: "+1 = exactly right, 0 = random, −1 = reversed." },
   "wr-sc-col-pairs": { does: "Of every pair of names in the ranking, the share where the one you ranked higher did better.", read: "50% = coin flip. Equal returns count half." },
   // ── Vs models ─────────────────────────────────────────────────────────────
-  "wr-vm-run": { does: "Run every Rank Matrix model on this ranking's names (about a minute; each in its own worker) and save today's readings. The first run also rebuilds past month-ends from each model's own history.", note: "Each model uses the settings its own page last used, as Rank Matrix does. Running again the same day replaces today's readings." },
+  "wr-vm-run": { does: "Run every Rank Matrix model on this ranking's names (about a minute; each in its own worker) and save today's readings. The first run also rebuilds past month-ends from each model's own history.", note: "Each model uses the settings its own page last used, as Rank Matrix does. You don't have to press it: the server also runs every ranking with 5+ names each trading night after the close, with the settings of your last run. The latest reading for a day wins." },
   "wr-vm-cancel": { does: "Stop the run; nothing is saved." },
   "wr-vm-ot-chip": { does: "Show or hide this model's line on the chart. Level proximity starts hidden: it isn't a bullish or bearish view." },
   "wr-vm-horizon": { does: "How long after each reading to measure returns. A reading is scored only once the window has passed." },

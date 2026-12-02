@@ -21,22 +21,58 @@ export interface ModelRun {
   cols: RMColKey[];
   /** Per name: [consensus, then one percentile per column in `cols`], rounded; −1 = none. */
   rows: Record<string, number[]>;
+  /** Who ran it: you (the Run button) or the server's nightly job. Absent = you. */
+  by?: "you" | "nightly";
 }
-export interface ModelRunsBlob { v: 1; runs: Record<string, ModelRun[]> }
+/** The nightly job's last run, stored with its readings. */
+export interface NightlyStatus {
+  at: string;
+  /** NY trading date it ran for. */
+  date: string;
+  summary: string;
+  /** Per ranking key: "ok · 58 names · 2m 3s" or the error. */
+  rankings: Record<string, string>;
+}
+export interface ModelRunsBlob {
+  v: 1;
+  runs: Record<string, ModelRun[]>;
+  /** The settings (RMSettings) of your last run: the nightly job reuses them. */
+  settings?: unknown;
+  /** Only in the nightly store. */
+  status?: NightlyStatus;
+}
 export const RUNS_KEEP = 60;
 export const emptyRunsBlob = (): ModelRunsBlob => ({ v: 1, runs: {} });
 
 const ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
 export function normalizeRunsBlob(v: unknown): ModelRunsBlob {
   const out = emptyRunsBlob();
-  const runs = (v as { runs?: unknown } | null)?.runs;
+  const src = v as { runs?: unknown; settings?: unknown; status?: unknown } | null;
+  if (src?.settings && typeof src.settings === "object") out.settings = src.settings;
+  const st = src?.status as NightlyStatus | undefined;
+  if (st && typeof st === "object" && typeof st.at === "string" && typeof st.summary === "string") {
+    out.status = { at: st.at, date: typeof st.date === "string" ? st.date : "", summary: st.summary, rankings: st.rankings && typeof st.rankings === "object" ? st.rankings : {} };
+  }
+  const runs = src?.runs;
   if (!runs || typeof runs !== "object") return out;
   for (const [key, list] of Object.entries(runs as Record<string, unknown>)) {
     if (!Array.isArray(list)) continue;
     const ok = list.filter((r): r is ModelRun => !!r && typeof r === "object" && ISO_RE.test((r as ModelRun).date) && Array.isArray((r as ModelRun).cols) && !!(r as ModelRun).rows && typeof (r as ModelRun).rows === "object");
-    if (ok.length) out.runs[key] = ok.map((r) => ({ ...r, kind: r.kind === "rebuilt" ? "rebuilt" : "live", mode: typeof r.mode === "string" ? r.mode : "" }));
+    if (ok.length) out.runs[key] = ok.map((r) => ({ ...r, kind: r.kind === "rebuilt" ? "rebuilt" : "live", mode: typeof r.mode === "string" ? r.mode : "", by: r.by === "nightly" ? "nightly" : "you" }));
   }
   return out;
+}
+
+/** Your runs and the nightly job's, one per date + mode: a live run beats a rebuilt one;
+ *  between two of the same kind the later-computed wins (the nightly run after the close
+ *  has the day's final bar; a run of yours after it is newer still). Sorted by date. */
+export function mergeRuns(...lists: ModelRun[][]): ModelRun[] {
+  const best = new Map<string, ModelRun>();
+  for (const list of lists) for (const r of list) {
+    const k = `${r.date}|${r.mode}`, cur = best.get(k);
+    if (!cur || (cur.kind === "rebuilt" && r.kind === "live") || (cur.kind === r.kind && r.at > cur.at)) best.set(k, r);
+  }
+  return [...best.values()].sort((a, b) => a.date.localeCompare(b.date) || a.mode.localeCompare(b.mode)).slice(-RUNS_KEEP);
 }
 
 /** Add runs: same date + mode replaces (a live run beats a rebuilt one for the same date);
@@ -55,20 +91,20 @@ export function addRuns(list: ModelRun[], add: ModelRun[]): ModelRun[] {
 export const consensusCols = (cols: RMColKey[]): RMColKey[] => cols.filter((k) => k !== "level");
 
 /** Matrix rows → a compact run. */
-export function runFromRows(rows: RMRow[], cols: RMColKey[], date: string, mode: string, kind: ModelRun["kind"], at: string): ModelRun {
+export function runFromRows(rows: RMRow[], cols: RMColKey[], date: string, mode: string, kind: ModelRun["kind"], at: string, by: ModelRun["by"] = "you"): ModelRun {
   const out: Record<string, number[]> = {};
   for (const r of rows) {
     if (!Object.keys(r.cells).length) continue;
     out[r.name] = [r.agreement == null ? -1 : Math.round(r.agreement), ...cols.map((k) => (r.cells[k] ? Math.round(r.cells[k]!.pct) : -1))];
   }
-  return { date, mode, kind, at, cols, rows: out };
+  return { date, mode, kind, at, cols, rows: out, by };
 }
 
 /** Build a run from columns (live: today's cells; rebuilt: values at a month-end). */
-export function buildRun(names: string[], columns: RMColumn[], date: string, mode: string, kind: ModelRun["kind"], at: string, minHave = 3): ModelRun {
+export function buildRun(names: string[], columns: RMColumn[], date: string, mode: string, kind: ModelRun["kind"], at: string, minHave = 3, by: ModelRun["by"] = "you"): ModelRun {
   const cols = columns.map((c) => c.k);
   const rows = buildMatrix(names, columns, consensusCols(cols), minHave);
-  return runFromRows(rows, cols, date, mode, kind, at);
+  return runFromRows(rows, cols, date, mode, kind, at, by);
 }
 
 /** A model's percentile for a name in a run (null = none). */
@@ -165,19 +201,19 @@ export function yourOrderOn(points: readonly RankPoint[], date: string): string[
   return pointOnOrBefore(points, date)?.order ?? null;
 }
 
-export interface AgreementSeries { dates: string[]; kinds: Array<ModelRun["kind"]>; series: Map<ModelKey, Array<number | null>> }
+export interface AgreementSeries { dates: string[]; kinds: Array<ModelRun["kind"]>; by: Array<NonNullable<ModelRun["by"]>>; series: Map<ModelKey, Array<number | null>> }
 /** For each run (one per date, this mode), each model's agreement with your order as it
  *  stood that day. Runs before your first recorded point are skipped. */
 export function agreementOverTime(points: readonly RankPoint[], runs: readonly ModelRun[], keys: ModelKey[]): AgreementSeries {
-  const dates: string[] = [], kinds: Array<ModelRun["kind"]> = [];
+  const dates: string[] = [], kinds: Array<ModelRun["kind"]> = [], by: AgreementSeries["by"] = [];
   const series = new Map<ModelKey, Array<number | null>>(keys.map((k) => [k, []]));
   for (const run of runs) {
     const order = yourOrderOn(points, run.date);
     if (!order || order.length < 5) continue;
-    dates.push(run.date); kinds.push(run.kind);
+    dates.push(run.date); kinds.push(run.kind); by.push(run.by ?? "you");
     for (const k of keys) series.get(k)!.push(runHas(run, k) ? agreementWith(order, run, k).rho : null);
   }
-  return { dates, kinds, series };
+  return { dates, kinds, by, series };
 }
 
 /** One run per ISO week (the latest), so overlapping windows don't count many times. */
@@ -190,6 +226,7 @@ export function weeklyRuns(runs: readonly ModelRun[]): ModelRun[] {
 export interface HeadToHead {
   date: string;
   kind: ModelRun["kind"];
+  by: NonNullable<ModelRun["by"]>;
   /** Names both ranked and priced at both ends. */
   n: number;
   you: RankingScore;
@@ -204,7 +241,7 @@ export function headToHead(points: readonly RankPoint[], run: ModelRun, k: Model
   const you = scoreRanking(common, run.date, h, pb, bucket);
   if (!you.window) return null;
   const model = scoreRanking(modelOrder(common, run, k), run.date, h, pb, bucket);
-  return { date: run.date, kind: run.kind, n: you.n, you, model };
+  return { date: run.date, kind: run.kind, by: run.by ?? "you", n: you.n, you, model };
 }
 
 export interface VsSummary {

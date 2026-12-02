@@ -480,6 +480,9 @@ export async function registerRoutes(server: Server, app: Express) {
     // Pair Rank › Setups monthly log (server/setupsLog): month-end forward record.
     const { registerSetupsLogRoutes } = await import("./setupsLog");
     registerSetupsLogRoutes(app, process.env.NODE_ENV === "production" || process.env.SETUPS_LOG_NIGHTLY === "1");
+    // Weekly Ranks › Vs models (server/vsModels): nightly model readings for every ranking.
+    const { registerVsModelsRoutes } = await import("./vsModels");
+    registerVsModelsRoutes(app, process.env.NODE_ENV === "production" || process.env.VS_MODELS_NIGHTLY === "1");
     const { registerTickerRenameRoutes } = await import("./tickerRenames");
     registerTickerRenameRoutes(app, {
       sharedDir: sharedDataDir(),

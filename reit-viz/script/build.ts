@@ -95,6 +95,24 @@ async function buildAll() {
     minify: true,
     logLevel: "info",
   });
+
+  // Weekly Ranks › Vs models nightly worker thread (server/vsModels/worker.ts): the client's
+  // model code (lib/vsModelsCompute + the Rank Matrix models), bundled whole the same way.
+  console.log("building vs-models worker...");
+  await esbuild({
+    entryPoints: ["server/vsModels/worker.ts"],
+    platform: "node",
+    bundle: true,
+    format: "esm",
+    outfile: "dist/vsModelsWorker.mjs",
+    define: {
+      "process.env.NODE_ENV": '"production"',
+      "import.meta.env": '{"DEV":false,"PROD":true,"MODE":"production"}',
+    },
+    banner: { js: "import { createRequire as __cr } from 'module'; const require = __cr(import.meta.url);" },
+    minify: true,
+    logLevel: "info",
+  });
 }
 
 buildAll().catch((err) => {

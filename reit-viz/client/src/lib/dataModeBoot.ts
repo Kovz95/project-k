@@ -55,7 +55,7 @@ const SCOPED_KEYS: RegExp[] = [
   /^reit-viz:(dist|rerate|sentiment)-pairs$/, /^reit-viz:mtf-bookmarks$/,
   /^reit-viz:weekly-ranks:lists$/, /^reit-viz:disloc-last-config$/,
   // Weekly Ranks › Vs models: the models' readings come from this mode's data
-  /^reit-viz:weekly-ranks:model-runs$/,
+  /^reit-viz:weekly-ranks:model-runs(-nightly)?$/,
   /^reit-viz:vrr:metricKeys$/, /^pca\.metrics$/,
   // per-ticker bull / bear target multiples (names exist in one mode's universe)
   /^reit-viz:bullbear:targets$/,

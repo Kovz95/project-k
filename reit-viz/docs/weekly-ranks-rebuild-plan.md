@@ -318,3 +318,39 @@ elsewhere in the app". A new **Vs models** view; Rank Matrix stays as the user c
   failures; test-hints pass. Locally Macro regime fails (the baked 5001 image has no
   regimes route) and Seasonal gives no reading for a 14-name scope (it needs 3+ peers in
   a subindustry).
+
+## 9. Vs models nightly (2026-12-02)
+
+The models now run by themselves every trading night; Run stays for an on-demand reading.
+
+- **Compute, shared** — `lib/vsModelsCompute.ts` `computeModelRuns(args, onStep, cancelled)`
+  is the whole model run (moved out of `vsModelsRun`). The page's Run button and the nightly
+  worker both call it, so a nightly reading is exactly what the button would give.
+- **Server** — `server/vsModels/index.ts`: 23:15 UTC (`VS_MODELS_UTC`), after the 22:15
+  price extension; skips NYSE holidays/weekends. Reads `reit-viz:weekly-ranks:rankings`,
+  takes every ranking with 5+ names (most recently edited first, at most 10), one worker
+  thread each (`server/vsModels/worker.ts`, 2 GB heap, 20-min timeout; dev via
+  `workerDev.mjs`, build entry `dist/vsModelsWorker.mjs`). The worker installs the alerts'
+  browser stand-ins and runs the client code against the server's own API. No Web Workers
+  in Node: `colPca` gained an inline fallback (the sweep pool, Seasonal and Analogs already
+  had one). Scheduled in production or with `VS_MODELS_NIGHTLY=1`.
+  `GET /api/vs-models/state`, `POST /api/vs-models/run` (`{}` = all, `{key}` = one).
+- **Settings** — the ones from your last manual run: Run now saves `settings` into your
+  store (`model-runs`); the job lays them over each model's defaults section by section.
+  Until you run once, defaults.
+- **Two stores, one writer each** — the job writes only
+  `reit-viz:weekly-ranks:model-runs-nightly` (mode-scoped; `SCOPED_KEYS` regex covers both),
+  re-reading and merging after every ranking, plus a `status` (`at`, `date`, per-ranking
+  line). The page reads it straight from the server (`loadServerPrefInMode`, never mirrored
+  or written back) and re-reads it when the view opens. The view shows
+  `mergeRuns(yours, nightly)`: one reading per date+mode, a live run beats a rebuilt one,
+  otherwise the later computed wins. Each run carries `by: "you" | "nightly"`, shown in the
+  "Latest reading" line, the over-time tooltip and the who-was-right detail.
+  `wr-vm-nightly` = "Runs automatically every trading night after the close · last nightly
+  run …".
+- Verified locally against a copy of the 5001 data on a server running this code (5310)
+  + a verify client proxying it (5211), scratchpad `verify-vm-nightly.mjs` 21/21: the job
+  ran a 14-name ranking in 31 s with all 8 models; server = browser on every cell of the
+  live run and every rebuilt month-end; the saved settings were used; the page showed the
+  nightly reading without a click; your later run won the day and saved settings without
+  touching the nightly store. The esbuild-bundled worker gave identical results (29 s).

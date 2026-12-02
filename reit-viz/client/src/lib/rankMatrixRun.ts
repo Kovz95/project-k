@@ -8,7 +8,7 @@ import type { RMColKey, RMColumn, RMCell } from "@/lib/rankMatrix";
 import { computeStrength, scoreGroup, validateStrength, COMPONENTS, type StrTicker, type StrBars } from "@/lib/strengthRank";
 import { computeLevelTicker, type LRBars } from "@/lib/levelRankRun";
 import { LR_DEFAULTS, scoreOf as levelScore, validateLevels, type LRTicker } from "@/lib/levelRank";
-import { PR_DEFAULTS, validatePcaResid, type PRDate } from "@/lib/pcaResidRank";
+import { PR_DEFAULTS, validatePcaResid, buildPRInput, computePcaResid, type PRDate } from "@/lib/pcaResidRank";
 import { loadPrintEvents } from "@/lib/earningsReaction";
 import { fetchGuidanceIssuePts } from "@/lib/guidanceMetrics";
 import { EM_COMPONENTS, EM_DEFAULTS, computeEarningsMomentum, scoreEM, validateEM, type EMTicker } from "@/lib/earningsMomentum";
@@ -160,7 +160,12 @@ export async function colPca(px: Map<string, RMOhlc>, onProgress: RMProgress, ca
   const PRC = S.pca.cfg, fast = S.pca.onlyFast;
   const series = [...px].filter(([, o]) => o.dates.length > PRC.W + PRC.L).map(([ticker, o]) => ({ ticker, dates: o.dates, closes: o.adj }));
   const out = await new Promise<{ now: PRDate | null; months: PRDate[] }>((resolve, reject) => {
-    const w = new Worker(new URL("../workers/pcaResidRank.worker.ts", import.meta.url), { type: "module" });
+    let w: Worker;
+    // No Web Workers (the nightly job runs this in a Node worker thread): the same kernel inline.
+    try { w = new Worker(new URL("../workers/pcaResidRank.worker.ts", import.meta.url), { type: "module" }); } catch {
+      try { resolve(computePcaResid(buildPRInput(series, Math.round(PRC.years * 252) + PRC.W + PRC.h + 30), PRC, (d, t) => onProgress("pca", d, t))); } catch (e: any) { reject(e); }
+      return;
+    }
     const stop = setInterval(() => { if (cancelled()) { clearInterval(stop); w.terminate(); reject(new Error("cancelled")); } }, 500);
     w.onmessage = (e) => { const m = e.data; if (m.type === "progress") onProgress("pca", m.done, m.total); else { clearInterval(stop); w.terminate(); if (m.type === "result") resolve(m.result); else reject(new Error(m.error)); } };
     w.onerror = (e) => { clearInterval(stop); w.terminate(); reject(new Error(e.message || "worker failed")); };
