@@ -76,6 +76,7 @@ export const BASKET_PERF_EXPLAINERS: ExplainerCatalog = {
       { label: "vs bench / Up % / Spread", does: "Return vs the benchmark, share of members up, best minus worst.", reads: "Broad + outperforming = a real sector move; narrow = a few names carrying it." },
       { label: "Move z", does: "The move against the basket's own 5-year history.", reads: "±2 = unusual for this basket." },
       { label: "Top / Worst 5", does: "Who's leading and lagging inside the basket.", reads: "Click a basket for every member, its z inside the basket, and its valuation vs peers." },
+      { label: "Presets", does: "Save the current view (basket sets, ranking period, weighting, benchmark, custom start, metric, sort) under a name, or start from a ready-made one.", reads: "Saved presets follow you to any computer." },
     ],
     more: "Basket returns use each basket's own index (/api/basket/ohlc) or, with Equal, the average of member returns. Member prices: workbook closes, else Yahoo. lib/basketPerf.ts",
   },

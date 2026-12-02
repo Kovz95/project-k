@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import MetricPicker from "@/components/MetricPicker";
+import { PagePresets, type BuiltinPreset } from "@/components/PagePresets";
 import DateInput from "@/components/DateInput";
 import { Hinted, HintExplainer } from "@/components/Hinted";
 import "@/lib/hints/basketPerformance"; // registers the page's control hints
@@ -39,6 +40,16 @@ const SET_SHORT: Record<string, string> = {
   "Auto Ind": "Industry", "Auto Sub": "Subindustry", "Auto Ctry": "Country", "Auto Exch": "Exchange", "Auto Tag": "Tags", [MINE]: "My baskets",
 };
 const isSplit = (b: Basket) => /^auto:subindustry:.+:(country|exchange):/.test(b.id);
+
+/** Ready-made starting points (partial settings; anything left out keeps its current value). */
+const BUILTIN_PRESETS: BuiltinPreset[] = [
+  { name: "Sector leaders · 3M", title: "Sectors ranked by 3-month return, basket weights, vs the REIT universe", config: { sets: ["Auto Sect"], sortPeriod: "3M", sortCol: "ret", sortDir: "desc", weighting: "basket", bench: "universe" } },
+  { name: "Subindustry momentum · 1M", title: "Subindustries ranked by 1-month return", config: { sets: ["Auto Sub"], splits: false, sortPeriod: "1M", sortCol: "ret", sortDir: "desc", weighting: "basket" } },
+  { name: "Year to date", title: "Sectors and subindustries ranked by YTD return", config: { sets: ["Auto Sect", "Auto Sub"], splits: false, sortPeriod: "YTD", sortCol: "ret", sortDir: "desc" } },
+  { name: "Unusual moves · 1M", title: "Subindustries ranked by Move z: 1-month moves that are unusual for each basket", config: { sets: ["Auto Sub"], splits: false, sortPeriod: "1M", sortCol: "z", sortDir: "desc" } },
+  { name: "Equal-weight subindustries · 12M", title: "Every name counts the same; ranked by 12-month return", config: { sets: ["Auto Sub"], splits: false, sortPeriod: "12M", sortCol: "ret", sortDir: "desc", weighting: "equal", bench: "universe-eq" } },
+  { name: "My baskets vs VNQ", title: "Your saved baskets and tags against VNQ, ranked by 3-month return", config: { sets: ["mine", "Auto Tag"], sortPeriod: "3M", sortCol: "ret", sortDir: "desc", bench: "VNQ" } },
+];
 type Weighting = "basket" | "equal";
 type Bench = string; // "universe" | "universe-eq" | "VNQ" | "SPY" | a basket id
 
@@ -115,23 +126,27 @@ export default function BasketPerformance() {
   const [sortCol, setSortCol] = useState<string>("ret");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
 
+  /** Apply saved settings (a workspace, a preset, or a built-in's partial config). */
+  const applySettings = useCallback((s: any) => {
+    if (!s || typeof s !== "object") return;
+    if (Array.isArray(s.sets)) setSets(s.sets.filter((x: unknown) => typeof x === "string"));
+    if (typeof s.splits === "boolean") setSplits(s.splits);
+    if (typeof s.sortPeriod === "string" && ([...PERIODS, "custom"] as string[]).includes(s.sortPeriod)) setSortPeriod(s.sortPeriod as PeriodKey);
+    if (s.weighting === "basket" || s.weighting === "equal") setWeighting(s.weighting);
+    if (typeof s.bench === "string") setBench(s.bench);
+    if (typeof s.customStart === "string") setCustomStart(s.customStart);
+    if (typeof s.search === "string") setSearch(s.search);
+    if (typeof s.metric === "string") setMetric(s.metric);
+    if (typeof s.sortCol === "string") setSortCol(s.sortCol);
+    if (s.sortDir === "asc" || s.sortDir === "desc") setSortDir(s.sortDir);
+  }, []);
   useWorkspaceTab(
     "basket-performance",
     () => ({ sets, splits, sortPeriod, weighting, bench, customStart, search, metric, sortCol, sortDir }),
-    (s: any) => {
-      if (!s || typeof s !== "object") return;
-      if (Array.isArray(s.sets)) setSets(s.sets.filter((x: unknown) => typeof x === "string"));
-      if (typeof s.splits === "boolean") setSplits(s.splits);
-      if (typeof s.sortPeriod === "string") setSortPeriod(s.sortPeriod as PeriodKey);
-      if (s.weighting === "basket" || s.weighting === "equal") setWeighting(s.weighting);
-      if (typeof s.bench === "string") setBench(s.bench);
-      if (typeof s.customStart === "string") setCustomStart(s.customStart);
-      if (typeof s.search === "string") setSearch(s.search);
-      if (typeof s.metric === "string") setMetric(s.metric);
-      if (typeof s.sortCol === "string") setSortCol(s.sortCol);
-      if (s.sortDir === "asc" || s.sortDir === "desc") setSortDir(s.sortDir);
-    },
+    applySettings,
   );
+  /** A preset: every setting except the search box (a passing filter, not a view). */
+  const capturePreset = () => ({ sets, splits, sortPeriod, weighting, bench, customStart, metric, sortCol, sortDir });
 
   // ── Which baskets ──
   const grouped = useMemo(() => {
@@ -322,6 +337,14 @@ export default function BasketPerformance() {
           <h1 className="text-sm font-semibold">Basket Performance</h1>
           <span className="text-[11px] text-muted-foreground">What's working in each sector and basket, and who's leading and lagging inside it.</span>
           <HintExplainer id="bp-view" />
+          <PagePresets
+            storageKey="reit-viz:basket-performance:presets"
+            testIdPrefix="bp-presets"
+            capture={capturePreset}
+            apply={(c) => applySettings({ ...c, search: "" })}
+            builtins={BUILTIN_PRESETS}
+            className="ml-2"
+          />
           <span className="ml-auto text-[10px] text-muted-foreground" data-testid="bp-status">
             {loading ? (
               <span className="inline-flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" />{loading.phase} {loading.done}/{loading.total}</span>

@@ -134,7 +134,9 @@ export function PagePresets({
       </PopoverTrigger></Hinted>
       <PopoverContent className="w-72 p-2 space-y-2" align="end">
         <div className="flex gap-1">
-          <Hinted id="shared-pagepresets-name"><Input
+          {/* The popover focuses this box on open; its hint opens upward so it never
+              covers the first preset in the list (it used to eat that click). */}
+          <Hinted id="shared-pagepresets-name" side="top"><Input
             placeholder="Save current as…"
             className="h-7 text-[11px] flex-1"
             value={name}
