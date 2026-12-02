@@ -4,22 +4,25 @@
 //   workbook → Universe (the REIT workbook universe: filters, ADV, exclusions)
 //   global   → GlobalUniverseExplorer (the Bloomberg-wide list the workbook is cut from)
 //   baskets  → Baskets (named subsets: editor + saved-basket manager)
-// Old routes alias here with the matching family pinned (/universe, /global-universe, /baskets).
+//   performance → BasketPerformance (every basket's returns, leaders and laggards; docs/basket-performance-plan.md)
+// Old routes alias here with the matching family pinned (/universe, /global-universe, /baskets, /basket-performance).
 // docs/valuation-pairs-consolidation-plan.md §17 (X7).
 import { lazy, Suspense, useCallback, useRef, useState } from "react";
 import { useWorkspaceTab, useWorkspaceContext } from "@/lib/workspaceContext";
-import { Globe, Earth, FolderOpen } from "lucide-react";
+import { Globe, Earth, FolderOpen, TrendingUp } from "lucide-react";
 
 const Universe = lazy(() => import("@/pages/Universe"));
 const GlobalUniverseExplorer = lazy(() => import("@/pages/GlobalUniverseExplorer"));
 const Baskets = lazy(() => import("@/pages/Baskets"));
+const BasketPerformance = lazy(() => import("@/pages/BasketPerformance"));
 
-export type UniverseFamily = "workbook" | "global" | "baskets";
+export type UniverseFamily = "workbook" | "global" | "baskets" | "performance";
 
 const FAMILY_TABS: Array<{ id: UniverseFamily; label: string; icon: typeof Globe; blurb: string }> = [
   { id: "workbook", label: "Workbook", icon: Globe, blurb: "The REIT workbook universe: classification / country / exchange / ADV filters, exclusions and the global universe filter every page reads" },
   { id: "global", label: "Global", icon: Earth, blurb: "The Bloomberg-wide list (~9,400 names) the workbook is cut from" },
   { id: "baskets", label: "Baskets", icon: FolderOpen, blurb: "Named subsets of either universe: editor, weighting schemes, saved-basket manager" },
+  { id: "performance", label: "Basket Performance", icon: TrendingUp, blurb: "Every auto and saved basket's returns over 1D–12M, its leaders and laggards, and how unusual its move is" },
 ];
 
 export default function UniverseHub({ initialFamily }: { initialFamily?: UniverseFamily }) {
@@ -74,6 +77,7 @@ export default function UniverseHub({ initialFamily }: { initialFamily?: Univers
           {family === "workbook" && <Universe />}
           {family === "global" && <GlobalUniverseExplorer />}
           {family === "baskets" && <Baskets />}
+          {family === "performance" && <BasketPerformance />}
         </Suspense>
       </div>
     </div>

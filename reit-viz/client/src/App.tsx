@@ -328,7 +328,7 @@ function NavBar() {
   const links: NavLink[] = [
     { path: "/", label: "Charts", icon: BarChart3 },
     { path: "/walls", label: "Walls", icon: Grid3X3 },
-    // Universe hosts Workbook · Global · Baskets (/global-universe and /baskets alias to its tabs)
+    // Universe hosts Workbook · Global · Baskets · Basket Performance (/global-universe, /baskets, /basket-performance alias to its tabs)
     { path: "/universe", label: "Universe", icon: Globe },
     {
       path: "__cross_section_group",
@@ -653,7 +653,7 @@ function StatusBar({ onOpenPalette }: { onOpenPalette?: () => void }) {
 // Alias routes that should light up a nav entry (the consolidated tabs keep
 // their old routes as entrances): entry path → the routes that land on it.
 const NAV_ALIASES: Record<string, string[]> = {
-  "/universe": ["/global-universe", "/baskets"],
+  "/universe": ["/global-universe", "/baskets", "/basket-performance"],
   "/pair-rank": ["/pair-ratios"],
   "/valuation-workbench": ["/attribution", "/premium-discount"],
   "/val-rerate": ["/valuation", "/distributions", "/val-residence"],
@@ -755,6 +755,7 @@ const PAGES = [
   { path: "/yield-correlation", label: "Yield Corr (Sensitivity tab)" },
   { path: "/macro-sensitivity", label: "Macro Sensitivity" },
   { path: "/baskets", label: "Baskets (Universe tab)" },
+  { path: "/basket-performance", label: "Basket Performance (Universe tab)" },
   { path: "/global-universe", label: "Global Universe (Universe tab)" },
   { path: "/data", label: "Data" },
 ];
@@ -825,6 +826,7 @@ function AppShell() {
               <Route path="/universe">{() => <UniverseHub />}</Route>
               <Route path="/global-universe">{() => <UniverseHub initialFamily="global" />}</Route>
               <Route path="/baskets">{() => <UniverseHub initialFamily="baskets" />}</Route>
+              <Route path="/basket-performance">{() => <UniverseHub initialFamily="performance" />}</Route>
               <Route path="/ranking">{() => <Ranking />}</Route>
               {/* Factor Backtest, Relative Strength Engine and Ridge Ranker were folded
                   into Ranking › Validate (docs/ranking-validate-consolidation-plan.md);
