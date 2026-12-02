@@ -7,7 +7,7 @@ SELECT
     mixed_timeframe_params, raw_payload, created_at, updated_at,
     trigger_on_change
 FROM alerts
-ORDER BY updated_at DESC, name ASC;
+ORDER BY updated_at DESC, name ASC, alert_id ASC;
 
 -- name: ListAlertsPaginated :many
 SELECT
@@ -18,7 +18,8 @@ SELECT
     mixed_timeframe_params, raw_payload, created_at, updated_at,
     trigger_on_change
 FROM alerts
-ORDER BY updated_at DESC, name ASC
+-- alert_id last so equal updated_at + name never swap between pages.
+ORDER BY updated_at DESC, name ASC, alert_id ASC
 LIMIT $1 OFFSET $2;
 
 -- name: CountAlerts :one
@@ -158,7 +159,29 @@ WHERE
         AND (cardinality(COALESCE(sqlc.arg(filter_etf_focuses)::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_focus' = ANY(COALESCE(sqlc.arg(filter_etf_focuses)::text[], '{}'::text[])))
         AND (cardinality(COALESCE(sqlc.arg(filter_etf_niches)::text[], '{}'::text[])) = 0 OR m.raw_payload->>'etf_niche' = ANY(COALESCE(sqlc.arg(filter_etf_niches)::text[], '{}'::text[])))
     ))
-ORDER BY updated_at DESC, name ASC
+-- Sort (docs/ALERTS_TABLE_SORT_PLAN.md). sort_by is one of the keys below
+-- (the handler maps anything else to ''); each key has an ASC and a DESC
+-- entry, and only the pair matching sort_by / sort_desc is non-NULL, so the
+-- query stays static. Text ignores case and compares bytewise (COLLATE "C"),
+-- whatever the database locale, so the UI's browser-side sort can match it.
+-- Blanks and never-triggered alerts go last both ways. The tail is the
+-- default order plus alert_id, so equal keys always come back in one order and
+-- paging can't repeat or skip a row. alertSortKeys in
+-- apps/grpc/alert_service/sort.go lists the keys; a test keeps the two in step.
+ORDER BY
+  CASE WHEN sqlc.arg(sort_by)::text = 'name'           AND NOT sqlc.arg(sort_desc)::bool THEN lower(NULLIF(name, '')) COLLATE "C" END ASC NULLS LAST,
+  CASE WHEN sqlc.arg(sort_by)::text = 'name'           AND sqlc.arg(sort_desc)::bool     THEN lower(NULLIF(name, '')) COLLATE "C" END DESC NULLS LAST,
+  CASE WHEN sqlc.arg(sort_by)::text = 'ticker'         AND NOT sqlc.arg(sort_desc)::bool THEN lower(NULLIF(CASE WHEN is_ratio THEN concat(ticker1, '/', ticker2) ELSE ticker END, '')) COLLATE "C" END ASC NULLS LAST,
+  CASE WHEN sqlc.arg(sort_by)::text = 'ticker'         AND sqlc.arg(sort_desc)::bool     THEN lower(NULLIF(CASE WHEN is_ratio THEN concat(ticker1, '/', ticker2) ELSE ticker END, '')) COLLATE "C" END DESC NULLS LAST,
+  CASE WHEN sqlc.arg(sort_by)::text = 'timeframe'      AND NOT sqlc.arg(sort_desc)::bool THEN lower(NULLIF(timeframe, '')) COLLATE "C" END ASC NULLS LAST,
+  CASE WHEN sqlc.arg(sort_by)::text = 'timeframe'      AND sqlc.arg(sort_desc)::bool     THEN lower(NULLIF(timeframe, '')) COLLATE "C" END DESC NULLS LAST,
+  CASE WHEN sqlc.arg(sort_by)::text = 'exchange'       AND NOT sqlc.arg(sort_desc)::bool THEN lower(NULLIF(exchange, '')) COLLATE "C" END ASC NULLS LAST,
+  CASE WHEN sqlc.arg(sort_by)::text = 'exchange'       AND sqlc.arg(sort_desc)::bool     THEN lower(NULLIF(exchange, '')) COLLATE "C" END DESC NULLS LAST,
+  CASE WHEN sqlc.arg(sort_by)::text = 'last_triggered' AND NOT sqlc.arg(sort_desc)::bool THEN last_triggered END ASC NULLS LAST,
+  CASE WHEN sqlc.arg(sort_by)::text = 'last_triggered' AND sqlc.arg(sort_desc)::bool     THEN last_triggered END DESC NULLS LAST,
+  CASE WHEN sqlc.arg(sort_by)::text = 'updated_at'     AND NOT sqlc.arg(sort_desc)::bool THEN updated_at END ASC NULLS LAST,
+  CASE WHEN sqlc.arg(sort_by)::text = 'updated_at'     AND sqlc.arg(sort_desc)::bool     THEN updated_at END DESC NULLS LAST,
+  updated_at DESC, name ASC, alert_id ASC
 LIMIT sqlc.arg(lim) OFFSET sqlc.arg(off);
 
 -- name: CountSearchAlerts :one

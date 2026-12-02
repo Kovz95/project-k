@@ -119,6 +119,17 @@ export interface ListAlertsRequest {
    * filter by portfolio membership. Empty = no filter.
    */
   tickers: string[];
+  /**
+   * Sort column, applied across all matching alerts before paging: "name",
+   * "ticker" (a ratio alert sorts by "TICKER1/TICKER2"), "timeframe",
+   * "exchange", "last_triggered" or "updated_at". Empty or unknown = the
+   * default order, updated_at newest first. Text sorts ignore case; blanks and
+   * never-triggered alerts sort last in both directions. Ties break by
+   * updated_at newest first, then name, then alert_id, so paging is stable.
+   */
+  sortBy: string;
+  /** Descending when true (Z→A, newest first). Ignored when sort_by is empty. */
+  sortDesc: boolean;
 }
 
 export interface ListAlertsResponse {
@@ -1161,6 +1172,8 @@ function createBaseListAlertsRequest(): ListAlertsRequest {
     etfFocuses: [],
     etfNiches: [],
     tickers: [],
+    sortBy: "",
+    sortDesc: false,
   };
 }
 
@@ -1225,6 +1238,12 @@ export const ListAlertsRequest: MessageFns<ListAlertsRequest> = {
     }
     for (const v of message.tickers) {
       writer.uint32(162).string(v!);
+    }
+    if (message.sortBy !== "") {
+      writer.uint32(170).string(message.sortBy);
+    }
+    if (message.sortDesc !== false) {
+      writer.uint32(176).bool(message.sortDesc);
     }
     return writer;
   },
@@ -1396,6 +1415,22 @@ export const ListAlertsRequest: MessageFns<ListAlertsRequest> = {
           message.tickers.push(reader.string());
           continue;
         }
+        case 21: {
+          if (tag !== 170) {
+            break;
+          }
+
+          message.sortBy = reader.string();
+          continue;
+        }
+        case 22: {
+          if (tag !== 176) {
+            break;
+          }
+
+          message.sortDesc = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1479,6 +1514,16 @@ export const ListAlertsRequest: MessageFns<ListAlertsRequest> = {
         ? object.etf_niches.map((e: any) => globalThis.String(e))
         : [],
       tickers: globalThis.Array.isArray(object?.tickers) ? object.tickers.map((e: any) => globalThis.String(e)) : [],
+      sortBy: isSet(object.sortBy)
+        ? globalThis.String(object.sortBy)
+        : isSet(object.sort_by)
+        ? globalThis.String(object.sort_by)
+        : "",
+      sortDesc: isSet(object.sortDesc)
+        ? globalThis.Boolean(object.sortDesc)
+        : isSet(object.sort_desc)
+        ? globalThis.Boolean(object.sort_desc)
+        : false,
     };
   },
 
@@ -1544,6 +1589,12 @@ export const ListAlertsRequest: MessageFns<ListAlertsRequest> = {
     if (message.tickers?.length) {
       obj.tickers = message.tickers;
     }
+    if (message.sortBy !== "") {
+      obj.sortBy = message.sortBy;
+    }
+    if (message.sortDesc !== false) {
+      obj.sortDesc = message.sortDesc;
+    }
     return obj;
   },
 
@@ -1572,6 +1623,8 @@ export const ListAlertsRequest: MessageFns<ListAlertsRequest> = {
     message.etfFocuses = object.etfFocuses?.map((e) => e) || [];
     message.etfNiches = object.etfNiches?.map((e) => e) || [];
     message.tickers = object.tickers?.map((e) => e) || [];
+    message.sortBy = object.sortBy ?? "";
+    message.sortDesc = object.sortDesc ?? false;
     return message;
   },
 };

@@ -7,6 +7,7 @@ import {
   detectIndicator,
   type ConditionOption,
 } from "@/lib/alert-filters";
+import type { AlertSort } from "@/lib/alert-sort";
 import type {
   Alert as AlertProto,
   CreateAlertRequest,
@@ -191,11 +192,15 @@ function toFilterRequest(filters: SearchAlertsFilters) {
   };
 }
 
-/** Server-side filtered + paginated alert search. */
+/**
+ * Server-side filtered + paginated alert search. `sort` orders every match
+ * before paging; omitted or `by: ""` keeps the default (updated, newest first).
+ */
 export async function searchAlerts(
   filters: SearchAlertsFilters,
   page: number = 1,
-  pageSize: number = DEFAULT_PAGE_SIZE
+  pageSize: number = DEFAULT_PAGE_SIZE,
+  sort?: AlertSort
 ): Promise<ListAlertsResult> {
   const size = Math.min(Math.max(1, pageSize), MAX_PAGE_SIZE);
   const pageNum = Math.max(1, page);
@@ -204,6 +209,8 @@ export async function searchAlerts(
     pageSize: size,
     page: pageNum,
     ...toFilterRequest(filters),
+    sortBy: sort?.by ?? "",
+    sortDesc: sort?.by ? sort.desc : false,
   });
   return {
     alerts: response.alerts.map(toAlertData),

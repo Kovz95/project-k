@@ -5,6 +5,12 @@ import type { AlertData } from "@/actions/alert-actions";
 import { Checkbox } from "@/components/ui/checkbox";
 import { formatAlertDate } from "@/app/alerts/_components/formatDate";
 import { deleteAlertsSelectedAtom } from "@/lib/store/delete-alerts";
+import {
+  alertTickerLabel,
+  type AlertSort,
+  type AlertSortKey,
+} from "@/lib/alert-sort";
+import { SortableTh } from "@/components/sortable-th";
 
 function extractConditionText(conditions: unknown): string {
   if (!Array.isArray(conditions)) return "";
@@ -19,9 +25,12 @@ function extractConditionText(conditions: unknown): string {
 
 type DeleteAlertsTableProps = {
   alerts: AlertData[];
+  /** The sort to show; null = the default order, which no column stands for here. */
+  sort: AlertSort | null;
+  onSort: (key: AlertSortKey) => void;
 };
 
-export function DeleteAlertsTable({ alerts }: DeleteAlertsTableProps) {
+export function DeleteAlertsTable({ alerts, sort, onSort }: DeleteAlertsTableProps) {
   const selected = useAtomValue(deleteAlertsSelectedAtom);
   const setSelected = useSetAtom(deleteAlertsSelectedAtom);
 
@@ -60,12 +69,17 @@ export function DeleteAlertsTable({ alerts }: DeleteAlertsTableProps) {
                 aria-label="Select all on page"
               />
             </th>
-            <th className="text-left p-3 font-medium">Name</th>
-            <th className="text-left p-3 font-medium">Ticker</th>
-            <th className="text-left p-3 font-medium">Timeframe</th>
-            <th className="text-left p-3 font-medium">Exchange</th>
+            <SortableTh label="Name" sortKey="name" shown={sort} onSort={onSort} />
+            <SortableTh label="Ticker" sortKey="ticker" shown={sort} onSort={onSort} />
+            <SortableTh label="Timeframe" sortKey="timeframe" shown={sort} onSort={onSort} />
+            <SortableTh label="Exchange" sortKey="exchange" shown={sort} onSort={onSort} />
             <th className="text-left p-3 font-medium">Conditions</th>
-            <th className="text-left p-3 font-medium">Last Triggered</th>
+            <SortableTh
+              label="Last Triggered"
+              sortKey="last_triggered"
+              shown={sort}
+              onSort={onSort}
+            />
           </tr>
         </thead>
         <tbody>
@@ -92,7 +106,7 @@ export function DeleteAlertsTable({ alerts }: DeleteAlertsTableProps) {
                 </td>
                 <td className="p-3 font-medium">{alert.name}</td>
                 <td className="p-3 font-mono text-xs">
-                  {alert.isRatio ? alert.ratio : alert.ticker}
+                  {alertTickerLabel(alert)}
                 </td>
                 <td className="p-3">{alert.timeframe || "\u2014"}</td>
                 <td className="p-3">{alert.exchange || "\u2014"}</td>

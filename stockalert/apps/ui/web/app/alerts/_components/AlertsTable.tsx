@@ -1,31 +1,48 @@
 "use client";
 
 import type { AlertData } from "@/actions/alert-actions";
+import type { AlertSort, AlertSortKey } from "@/lib/alert-sort";
+import { SortableTh } from "@/components/sortable-th";
 import { AlertsTableRow } from "./AlertsTableRow";
 
+/**
+ * The alert list table. Pass `onSort` to make the column headers sort
+ * (`sort` is the sort to show); without it the headers are plain, as on the
+ * dashboard's top-triggered list.
+ */
 export function AlertsTable({
   alerts,
   triggerCountByAlertId,
+  sort = null,
+  onSort,
 }: {
   alerts: AlertData[];
   triggerCountByAlertId?: Record<string, number>;
+  sort?: AlertSort | null;
+  onSort?: (key: AlertSortKey) => void;
 }) {
   const showTriggerCount = triggerCountByAlertId != null;
+  const header = (label: string, key: AlertSortKey) =>
+    onSort ? (
+      <SortableTh label={label} sortKey={key} shown={sort} onSort={onSort} />
+    ) : (
+      <th className="text-left p-3 font-medium">{label}</th>
+    );
   return (
     <div className="border rounded-lg overflow-hidden">
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b bg-muted/50">
             <th className="w-9 p-3" aria-label="Expand row" />
-            <th className="text-left p-3 font-medium">Name</th>
-            <th className="text-left p-3 font-medium">Ticker</th>
-            <th className="text-left p-3 font-medium">Timeframe</th>
-            <th className="text-left p-3 font-medium">Exchange</th>
+            {header("Name", "name")}
+            {header("Ticker", "ticker")}
+            {header("Timeframe", "timeframe")}
+            {header("Exchange", "exchange")}
             {showTriggerCount && (
               <th className="text-left p-3 font-medium">Triggered</th>
             )}
-            <th className="text-left p-3 font-medium">Last Triggered</th>
-            <th className="text-left p-3 font-medium">Updated</th>
+            {header("Last Triggered", "last_triggered")}
+            {header("Updated", "updated_at")}
           </tr>
         </thead>
         <tbody>

@@ -14,6 +14,7 @@ import {
 } from "@/actions/alert-actions";
 import type { SearchAlertsFilters } from "@/actions/alert-actions";
 import { ALERTS_KEY } from "@/lib/store/alerts";
+import type { AlertSort } from "@/lib/alert-sort";
 
 export { ALERTS_KEY };
 
@@ -79,16 +80,17 @@ export function useUpdateAlert() {
 
 const SEARCH_ALERTS_KEY = [...ALERTS_KEY, "search"] as const;
 
-/** Server-side filtered + paginated alert search (e.g. delete page). */
+/** Server-side filtered, sorted + paginated alert search (/alerts and the delete page). */
 export function useSearchAlerts(
   filters: SearchAlertsFilters,
   page: number,
   pageSize: number,
+  sort: AlertSort,
   enabled = true
 ) {
   return useQuery({
-    queryKey: [...SEARCH_ALERTS_KEY, filters, page, pageSize],
-    queryFn: () => searchAlerts(filters, page, pageSize),
+    queryKey: [...SEARCH_ALERTS_KEY, filters, sort, page, pageSize],
+    queryFn: () => searchAlerts(filters, page, pageSize, sort),
     placeholderData: (prev) => prev,
     enabled,
   });
