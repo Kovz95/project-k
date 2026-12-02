@@ -7,6 +7,8 @@ import { useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Download, Loader2, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { DirectionBadge, DIRECTION_HEADER, directionHint, directionCsv } from "@/components/DirectionBadge";
+import { useAbsDirection } from "@/lib/useAbsDirection";
 import { HintTh, RankCorrTable } from "@/components/ValidateTable";
 import { GH } from "@/lib/columns/glossary";
 import type { Hint } from "@/lib/hints/types";
@@ -68,14 +70,16 @@ export function EarningsMomentumPanel({ tickers, surprise, surpriseLabel }: { ti
     return sc.map((s, i) => ({ ...s, ticker: current.rows[i].ticker })).sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
   }, [current, enabled]);
   const val = useMemo(() => (current ? validateEM(current.rows, enabled, h) : null), [current, enabled, h]);
+  // Chart says: each name's own-chart up/down (absolute; the score is a percentile in scope) — lib/useAbsDirection.
+  const { get: dirOf } = useAbsDirection(useMemo(() => current?.rows.map((r) => r.ticker) ?? [], [current]));
   const comp = val?.tests.find((x) => x.k === "score");
   const verdict = !comp || comp.t == null ? "Not enough month-ends with recent prints to judge."
     : comp.t >= 2 ? `Strong recent prints kept outperforming: composite IC t ${comp.t.toFixed(2)}, top-minus-bottom third ${pct(comp.tmb, 2)} over ${h} bars (t ${f2(comp.tmbT)}) — post-earnings drift.`
     : comp.t <= -2 ? `Strong recent prints went on to UNDERperform (composite IC t ${comp.t.toFixed(2)}): reactions reversed on this scope.`
     : `Earnings momentum didn't predict the next ${h} bars (composite IC t ${comp.t.toFixed(2)}).`;
   const csv = () => {
-    const head = ["rank", "ticker", "score", "print", "bars_since", "reaction_pct", "surprise_pct", "drift_pct", "guidance_vs_cons_pct", "guidance_date"];
-    const lines = ranked.map((r, i) => [r.score == null ? "" : i + 1, r.ticker, r.score?.toFixed(1) ?? "", r.p.printDate ?? "", r.p.barsSince ?? "", r.p.reaction?.toFixed(2) ?? "", r.p.surprise?.toFixed(2) ?? "", r.p.drift?.toFixed(2) ?? "", r.p.guidance?.toFixed(2) ?? "", r.p.guidanceDate ?? ""].join(","));
+    const head = ["rank", "ticker", "score", "print", "bars_since", "reaction_pct", "surprise_pct", "drift_pct", "guidance_vs_cons_pct", "guidance_date", "chart_says"];
+    const lines = ranked.map((r, i) => [r.score == null ? "" : i + 1, r.ticker, r.score?.toFixed(1) ?? "", r.p.printDate ?? "", r.p.barsSince ?? "", r.p.reaction?.toFixed(2) ?? "", r.p.surprise?.toFixed(2) ?? "", r.p.drift?.toFixed(2) ?? "", r.p.guidance?.toFixed(2) ?? "", r.p.guidanceDate ?? "", `"${directionCsv(dirOf(r.ticker))}"`].join(","));
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" })); a.download = "earnings_momentum_rank.csv"; a.click();
   };
 
@@ -123,6 +127,7 @@ export function EarningsMomentumPanel({ tickers, surprise, surpriseLabel }: { ti
                   <thead className="sticky top-0 z-20 bg-card text-muted-foreground text-[10px] [&_th]:bg-card"><tr>
                     {th("rank", "Rank", { does: "Position by momentum score.", read: "— = not scored." })}{th("ticker", "Ticker", "The stock.", "left")}
                     {th("score", "Momentum score (0–100)", { does: "Mean percentile (within this scope) of the enabled parts: reaction, surprise, drift since and guidance.", read: "Higher = a better latest print." })}
+                    {th("chart-says", DIRECTION_HEADER, directionHint(), "left")}
                     {th("print", "Last report", "Report date of the latest print.")}
                     {th("days", "Trading days since", "Trading days since the reaction bar.")}
                     {th("reaction", "Reaction day %", "Prior close → reaction-bar close on the latest print (BMO: report day; AMC: the next bar).")}
@@ -136,6 +141,7 @@ export function EarningsMomentumPanel({ tickers, surprise, surpriseLabel }: { ti
                         <td className="px-1.5 text-right text-muted-foreground">{r.score == null ? "—" : i + 1}</td>
                         <td className="px-1.5 font-bold">{r.ticker}</td>
                         <td className={`px-1.5 text-right font-semibold ${r.score == null ? "" : r.score >= 70 ? "text-emerald-400" : r.score <= 30 ? "text-rose-400" : ""}`}>{r.score == null ? "—" : r.score.toFixed(0)}</td>
+                        <td className="px-1.5"><DirectionBadge cell={dirOf(r.ticker)} testId={`em-chart-says-${r.ticker}`} /></td>
                         <td className="px-1.5 text-right text-muted-foreground">{r.p.printDate ?? "—"}</td>
                         <td className="px-1.5 text-right text-muted-foreground">{r.p.barsSince ?? "—"}</td>
                         <td className={`px-1.5 text-right ${tone(r.p.reaction)}`}>{pct(r.p.reaction)}</td>

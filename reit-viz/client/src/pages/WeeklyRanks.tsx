@@ -48,6 +48,8 @@ import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { useLiveCourses, liveCourseFor, type LiveCourse } from "@/lib/liveCourse";
 import { CourseBadge, CourseRest, courseShare, COURSE_HEADER, REST_HEADER, COURSE_FILTER_LABEL, REST_FILTER_LABEL, courseHint, restHint } from "@/components/CourseBadge";
+import { DirectionBadge, DIRECTION_HEADER, directionFilterColumn, directionCsv } from "@/components/DirectionBadge";
+import { useAbsDirection } from "@/lib/useAbsDirection";
 
 /** Course column hover (text from components/CourseBadge, P1.8). */
 const WR_COURSE_HINT = courseHint("The name's strongest live Seasonal Patterns window on the side your order implies (top half of the list → long → bullish window, bottom half → short → bearish)");
@@ -475,19 +477,40 @@ export default function WeeklyRanks() {
     const i = order.indexOf(t);
     return i < 0 ? null : liveCourseFor(courseIdx, t, i + 1 <= order.length / 2);
   }, [order, courseIdx]);
+  // Chart says: each name's own-chart up/down (absolute; your order is relative) — lib/useAbsDirection.
+  // "Against the chart" (docs/absolute-direction-plan.md §6): in your top fifth (or held long in the
+  // Book) while its chart says Down, or in your bottom fifth (or short) while it says Up.
+  const { get: dirOf } = useAbsDirection(order);
+  const againstOf = useCallback((t: string): "long" | "short" | null => {
+    const c = dirOf(t);
+    const i = order.indexOf(t);
+    if (!c || i < 0 || order.length < 5) return null;
+    const side = activeKey === "book:all" ? bookSide.get(t) : undefined;
+    const fifth = Math.ceil(order.length / 5);
+    const high = side ? side === "L" : i < fifth;
+    const low = side ? side === "S" : i >= order.length - fifth;
+    return high && c.v === "down" ? "long" : low && c.v === "up" ? "short" : null;
+  }, [dirOf, order, activeKey, bookSide]);
+  const against = useMemo(() => {
+    const longs: string[] = [], shorts: string[] = [];
+    for (const t of order) { const a = againstOf(t); if (a === "long") longs.push(t); else if (a === "short") shorts.push(t); }
+    return { longs, shorts };
+  }, [order, againstOf]);
   const rankFilterCols = useMemo<FilterColumn<string>[]>(() => {
     const pos = new Map<string, number>();
     order.forEach((t, i) => pos.set(t, i + 1));
     return [
       { key: "course", type: "num", label: COURSE_FILTER_LABEL, get: (t) => courseShare(courseOf(t)?.c) },
       { key: "rest", type: "num", label: REST_FILTER_LABEL, get: (t) => courseOf(t)?.c.restMean ?? null },
+      directionFilterColumn<string>((t) => dirOf(t)),
+      { key: "against", type: "cat", label: "Against the chart", get: (t) => { const a = againstOf(t); return a === "long" ? "Ranked high, chart says Down" : a === "short" ? "Ranked low, chart says Up" : null; } },
       { key: "ticker", type: "text", label: "Ticker", get: (t) => t },
       { key: "name", type: "text", label: "Name", get: (t) => metaMap.get(t)?.name ?? "" },
       { key: "sector", type: "cat", label: getClassTaxonomy().label("subindustry"), get: (t) => sectorLabel(t) },
       { key: "lw", type: "num", label: "Prior rank", get: (t) => lastWeekRank.get(t) ?? null },
       { key: "delta", type: "num", label: "Places moved", get: (t) => movedBy.get(t) ?? null },
     ];
-  }, [order, metaMap, lastWeekRank, courseOf, movedBy]);
+  }, [order, metaMap, lastWeekRank, courseOf, movedBy, dirOf, againstOf]);
   const cf = useColumnFilters(rankFilterCols, { persistKey: "weekly-ranks" });
   // The app-wide universe filter hides workbook names it leaves out (their ranks stay).
   // A name from outside the workbook (Global / any Yahoo symbol) isn't subject to it.
@@ -870,14 +893,14 @@ export default function WeeklyRanks() {
   };
 
   const exportCsv = () => {
-    const lines = ["rank,ticker,name,last_week_rank,delta,course_window,course_side,course_against,course_finished,course_of,course_rest_pct"];
+    const lines = ["rank,ticker,name,last_week_rank,delta,course_window,course_side,course_against,course_finished,course_of,course_rest_pct,chart_says,against_chart"];
     filteredOrder.forEach((t) => {
       const i = order.indexOf(t);
       const lw = lastWeekRank.get(t);
       const delta = movedBy.get(t) ?? "";
       const lc = courseOf(t);
       const courseCsv = lc ? [`"${lc.label}"`, lc.bull ? "bull" : "bear", lc.c.against ? 1 : 0, lc.c.against ? lc.c.recovered : lc.c.held, lc.c.against ? lc.c.nAgainst : lc.c.nOnTrack, lc.c.restMean == null ? "" : lc.c.restMean.toFixed(4)] : ["", "", "", "", "", ""];
-      lines.push([i + 1, t, `"${(metaMap.get(t)?.name ?? t).replace(/"/g, '""')}"`, lw ?? "", delta, ...courseCsv].join(","));
+      lines.push([i + 1, t, `"${(metaMap.get(t)?.name ?? t).replace(/"/g, '""')}"`, lw ?? "", delta, ...courseCsv, `"${directionCsv(dirOf(t))}"`, againstOf(t) ?? ""].join(","));
     });
     const blob = new Blob([lines.join("\n")], { type: "text/csv" });
     const url = URL.createObjectURL(blob);
@@ -972,6 +995,15 @@ export default function WeeklyRanks() {
             </td>
             <td className="text-right pr-2" data-testid={`wr-rest-${t}`}>{lc ? <CourseRest course={lc.c} bull={lc.bull} /> : <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>}</td>
           </>);
+        })()}
+        {(() => {
+          const ag = againstOf(t);
+          return (
+            <td className="text-left pr-2 whitespace-nowrap" data-testid={`wr-chart-cell-${t}`}>
+              <DirectionBadge cell={dirOf(t)} testId={`wr-chart-says-${t}`} />
+              {ag && <span className="ml-1 text-[9px] px-1 rounded border border-amber-500/50 text-amber-800 dark:text-amber-400" data-testid={`wr-against-${t}`} title={ag === "long" ? `You rank ${t} near the top${activeKey === "book:all" && bookSide.get(t) === "L" ? " (held long)" : ""}, but its own chart says Down.` : `You rank ${t} near the bottom${activeKey === "book:all" && bookSide.get(t) === "S" ? " (held short)" : ""}, but its own chart says Up.`}>vs chart</span>}
+            </td>
+          );
         })()}
         <td className="text-right pr-2 whitespace-nowrap">
           <Hinted id="wr-up"><button className="text-muted-foreground hover:text-foreground disabled:opacity-30" onClick={() => move(t, -1)} disabled={i === 0} data-testid={`wr-up-${t}`}><ChevronUp className="w-3.5 h-3.5 inline" /></button></Hinted>
@@ -1211,6 +1243,18 @@ export default function WeeklyRanks() {
             </div>
           ) : (
             <>
+            {against.longs.length + against.shorts.length > 0 && (() => {
+              const on = cf.isFiltered("against");
+              const list = (xs: string[]) => `${xs.slice(0, 6).join(", ")}${xs.length > 6 ? ` +${xs.length - 6}` : ""}`;
+              return (
+                <div className="px-2 py-1 border-b border-border bg-amber-500/[0.06] text-[11px] flex items-center gap-x-3 gap-y-1 flex-wrap" data-testid="wr-against-bar">
+                  <span className="font-semibold text-amber-800 dark:text-amber-400">{against.longs.length + against.shorts.length} against the chart</span>
+                  {against.longs.length > 0 && <span data-testid="wr-against-longs">ranked high, chart says Down: <span className="font-mono">{list(against.longs)}</span></span>}
+                  {against.shorts.length > 0 && <span data-testid="wr-against-shorts">ranked low, chart says Up: <span className="font-mono">{list(against.shorts)}</span></span>}
+                  <Hinted id="wr-against-toggle"><button className="ml-auto underline text-muted-foreground hover:text-foreground" onClick={() => cf.setFilter("against", on ? undefined : ["Ranked high, chart says Down", "Ranked low, chart says Up"])} data-testid="wr-against-toggle">{on ? "Show all names" : "Show only these"}</button></Hinted>
+                </div>
+              );
+            })()}
             <ColumnFilterBar cf={cf} shown={filteredOrder.length} total={order.length} className="px-2 py-1 border-b border-border bg-card/30" />
             <table className="w-full text-xs border-collapse">
               <thead className="sticky top-0 bg-card z-20 text-[10px] text-muted-foreground [&_th]:bg-card">
@@ -1225,6 +1269,7 @@ export default function WeeklyRanks() {
                   <th className="text-right py-1 pr-2 align-bottom" data-testid="wr-col-trend" data-col="trend"><Hinted id="wr-col-trend" span><span>Trend</span></Hinted></th>
                   <th className="text-right py-1 pr-2" data-testid="wr-col-course"><span className="inline-flex items-center gap-1 flex-row-reverse"><Hinted id="wr-colhead-course" hint={WR_COURSE_HINT} span><span className="whitespace-normal">{COURSE_HEADER}</span></Hinted><ColumnFilterButton cf={cf} columnKey="course" rows={order} /></span></th>
                   <th className="text-right py-1 pr-2" data-testid="wr-col-rest"><span className="inline-flex items-center gap-1 flex-row-reverse"><Hinted id="wr-colhead-rest" hint={restHint()} span><span className="whitespace-normal">{REST_HEADER}</span></Hinted><ColumnFilterButton cf={cf} columnKey="rest" rows={order} /></span></th>
+                  <th className="text-left py-1 pr-2 align-bottom" data-testid="wr-col-chart" data-col="chart"><span className="inline-flex items-center gap-1"><Hinted id="wr-col-chart" span><span className="whitespace-normal">{DIRECTION_HEADER}</span></Hinted><ColumnFilterButton cf={cf} columnKey="chartSays" rows={order} /></span></th>
                   <th className="text-right py-1 pr-2 align-bottom" data-testid="wr-col-move" data-col="move"><Hinted id="wr-col-move" span><span>Move</span></Hinted></th>
                   <th className="text-right py-1 pr-2 align-bottom" data-testid="wr-col-calls" data-col="calls"><Hinted id="wr-col-calls" span><span>Actions</span></Hinted></th>
                 </tr>
@@ -1235,7 +1280,7 @@ export default function WeeklyRanks() {
                     <Fragment key={grp.label}>
                       <tr className="bg-card/70 border-y border-border cursor-pointer select-none hover:bg-card"
                         onClick={() => grpCollapse.toggle(grp.label)} data-testid="wr-group-header">
-                        <td colSpan={12} className="px-2 py-1 text-[10px]">
+                        <td colSpan={13} className="px-2 py-1 text-[10px]">
                           <span className="inline-block w-3">{grpCollapse.isCollapsed(grp.label) ? "▸" : "▾"}</span>
                           <span className="font-semibold text-foreground uppercase tracking-wide">{grp.label}</span>
                           <span className="ml-2 text-muted-foreground">{grp.count} name{grp.count > 1 ? "s" : ""} · best #{grp.best} · avg #{grp.avg.toFixed(1)}</span>

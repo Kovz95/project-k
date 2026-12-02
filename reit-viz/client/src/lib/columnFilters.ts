@@ -40,6 +40,8 @@ export interface FilterColumn<T> {
   /** num only: size of one raw unit in absolute terms, for K/M/B/T suffixes
    *  (e.g. 1e6 when values are $ millions). Default 1. */
   scale?: number;
+  /** cat only: facet order in the filter menu (values not listed sort after, alphabetically). */
+  facetOrder?: readonly string[];
 }
 export type ColumnFilterValue = string | string[];
 export type ColumnFilterState = Record<string, ColumnFilterValue>;
@@ -328,9 +330,11 @@ export function useColumnFilters<T>(
       const k = isBlank(v) ? BLANK : String(v);
       counts.set(k, (counts.get(k) ?? 0) + 1);
     }
+    const ord = col.facetOrder ? new Map(col.facetOrder.map((v, i) => [v, i])) : null;
+    const rank = (v: string) => ord?.get(v) ?? Infinity;
     return [...counts.entries()]
       .map(([value, count]) => ({ value, count }))
-      .sort((a, b) => (a.value === BLANK ? 1 : b.value === BLANK ? -1 : a.value.localeCompare(b.value, undefined, { numeric: true })));
+      .sort((a, b) => (a.value === BLANK ? 1 : b.value === BLANK ? -1 : rank(a.value) - rank(b.value) || a.value.localeCompare(b.value, undefined, { numeric: true })));
   }, [byKey, apply]);
 
   const range = useCallback((key: string, rows: T[]) => {

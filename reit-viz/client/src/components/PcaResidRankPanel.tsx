@@ -6,6 +6,8 @@ import { Fragment, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Download, Loader2, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { DirectionBadge, DIRECTION_HEADER, directionHint, directionCsv } from "@/components/DirectionBadge";
+import { useAbsDirection } from "@/lib/useAbsDirection";
 import { HintTh, ValidateTable } from "@/components/ValidateTable";
 import { G } from "@/lib/columns/glossary";
 import type { Hint } from "@/lib/hints/types";
@@ -102,14 +104,16 @@ export function PcaResidRankPanel({ tickers, outside = [] }: {
       .sort((a, b) => Math.abs(b.s!) - Math.abs(a.s!));
   }, [current, onlyFast, cfg.maxHalfLife]);
   const val = useMemo(() => (current ? validatePcaResid(current.months, cfg) : null), [current, cfg]);
+  // Chart says: each name's own-chart up/down (absolute; the s-score is vs its factors) — lib/useAbsDirection.
+  const { get: dirOf } = useAbsDirection(useMemo(() => current?.now?.rows.map((r) => r.ticker) ?? [], [current]));
   const verdict = !val || val.icRes.t == null ? "Not enough month-ends to judge."
     : (val.icRes.t ?? 0) >= 2 ? `Stretched residuals reverted: residual IC t ${val.icRes.t.toFixed(2)}; trading |s| ≥ ${cfg.sEntry} earned ${pct(val.signals.mean, 2)} per ${cfg.h} days factor-hedged (t ${f2(val.signals.t)}).${(val.icRev.t ?? 0) >= (val.icRes.t ?? 0) ? " Plain short-term reversal did at least as well." : ""}`
     : (val.icRes.t ?? 0) <= -2 ? `Stretched residuals kept GOING (residual IC t ${val.icRes.t.toFixed(2)}) — idiosyncratic momentum, not reversion.`
     : `The s-score didn't predict the next ${cfg.h} days' residual return (IC t ${val.icRes.t.toFixed(2)}).`;
   const csv = () => {
     if (!current?.now) return;
-    const head = ["ticker", "s_score", "signal", "half_life_d", "idio_ret_pct", "raw_ret_pct", "factor_r2", ...Array.from({ length: cfg.k }, (_, i) => `beta${i + 1}`)];
-    const lines = ranked.map((r) => [r.ticker, r.s!.toFixed(3), Math.abs(r.s!) >= cfg.sEntry ? (r.s! > 0 ? "short" : "long") : "", r.halfLife?.toFixed(1) ?? "", r.resid.toFixed(2), r.ret.toFixed(2), r.r2.toFixed(3), ...r.betas.map((b) => b.toFixed(4))].join(","));
+    const head = ["ticker", "s_score", "signal", "half_life_d", "idio_ret_pct", "raw_ret_pct", "factor_r2", ...Array.from({ length: cfg.k }, (_, i) => `beta${i + 1}`), "chart_says"];
+    const lines = ranked.map((r) => [r.ticker, r.s!.toFixed(3), Math.abs(r.s!) >= cfg.sEntry ? (r.s! > 0 ? "short" : "long") : "", r.halfLife?.toFixed(1) ?? "", r.resid.toFixed(2), r.ret.toFixed(2), r.r2.toFixed(3), ...r.betas.map((b) => b.toFixed(4)), `"${directionCsv(dirOf(r.ticker))}"`].join(","));
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" })); a.download = "pca_residual_sscore.csv"; a.click();
   };
   const sel = (k: keyof PRCfg, opts: number[], label: string, title: string, suffix = "") => (
@@ -158,6 +162,7 @@ export function PcaResidRankPanel({ tickers, outside = [] }: {
                     {th("rank", "Rank", "Position in the list.")}{th("ticker", "Ticker", "The stock.", "left")}
                     {th("s", "Residual z (s)", { does: "(Residual level − its mean) ÷ equilibrium σ: how far the name has drifted from its factor-predicted path.", read: "Above 0 = rich vs the factors, below 0 = cheap." })}
                     {th("signal", "Trade signal", `Long if s ≤ −${cfg.sEntry}, Short if s ≥ +${cfg.sEntry}; blank otherwise.`, "left")}
+                    {th("chart-says", DIRECTION_HEADER, directionHint(), "left")}
                     {th("half-life", G.halfLifeDays, { does: "OU half-life of the residual level, in days.", read: "Short-window estimate — read it as fast / slow, not a precise date." })}
                     {th("idio", `Unexplained ${cfg.L}d %`, `Return the factors don't explain over the last ${cfg.L} days (actual − β·factors, drift included).`)}
                     {th("raw", `Price chg ${cfg.L}d %`, `Raw return over the last ${cfg.L} days.`)}
@@ -166,7 +171,7 @@ export function PcaResidRankPanel({ tickers, outside = [] }: {
                     <th />
                   </tr></thead>
                   <tbody>
-                    {ranked.length === 0 && <tr><td colSpan={12} className="px-2 py-2 text-muted-foreground">No names qualify.</td></tr>}
+                    {ranked.length === 0 && <tr><td colSpan={13} className="px-2 py-2 text-muted-foreground">No names qualify.</td></tr>}
                     {ranked.map((r, i) => {
                       const sig = Math.abs(r.s!) >= cfg.sEntry ? (r.s! > 0 ? "Short" : "Long") : "";
                       return (
@@ -175,6 +180,7 @@ export function PcaResidRankPanel({ tickers, outside = [] }: {
                           <td className="px-1.5 font-bold">{r.ticker}</td>
                           <td className={`px-1.5 text-right font-semibold ${r.s! > 0 ? "text-rose-400" : "text-emerald-400"}`}>{r.s!.toFixed(2)}</td>
                           <td className={`px-1.5 ${sig === "Long" ? "text-emerald-400" : sig === "Short" ? "text-rose-400" : "text-muted-foreground"}`}>{sig || "—"}</td>
+                          <td className="px-1.5"><DirectionBadge cell={dirOf(r.ticker)} testId={`prr-chart-says-${r.ticker}`} /></td>
                           <td className="px-1.5 text-right">{r.halfLife == null ? "—" : `${r.halfLife.toFixed(1)}d`}</td>
                           <td className="px-1.5 text-right">{pct(r.resid)}</td>
                           <td className="px-1.5 text-right text-muted-foreground">{pct(r.ret)}</td>

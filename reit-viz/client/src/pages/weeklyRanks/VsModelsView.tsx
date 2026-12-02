@@ -7,6 +7,8 @@ import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { DirectionBadge, DIRECTION_HEADER, directionFilterColumn, directionSort } from "@/components/DirectionBadge";
+import { useAbsDirection } from "@/lib/useAbsDirection";
 import { getDates } from "@/lib/dataService";
 import { RM_COLUMNS, type RMColKey } from "@/lib/rankMatrix";
 import type { RMName } from "@/lib/rankMatrixRun";
@@ -138,14 +140,17 @@ function TodaySection(p: VsModelsViewProps & { run: ModelRun }) {
   const moreBull = useMemo(() => dis.filter((d) => d.gap >= big).sort((a, b) => b.gap - a.gap).slice(0, 6), [dis, big]);
   const moreBear = useMemo(() => dis.filter((d) => d.gap <= -big).sort((a, b) => a.gap - b.gap).slice(0, 6), [dis, big]);
 
+  // Chart says: each name's own-chart up/down (absolute) next to the relative ranks.
+  const { get: dirOf } = useAbsDirection(order);
   const cols = useMemo<FilterColumn<TodayRow>[]>(() => [
     { key: "ticker", type: "text", label: "Ticker", get: (r) => r.t },
     { key: "name", type: "text", label: "Name", get: (r) => p.nameOf(r.t) },
     { key: "you", type: "num", label: "You", get: (r) => r.you },
     { key: "consensus", type: "num", label: "Consensus", get: (r) => r.cons },
     { key: "gap", type: "num", label: "You vs models", get: (r) => r.gap },
+    directionFilterColumn<TodayRow>((r) => dirOf(r.t), "chart"),
     ...run.cols.map((k): FilterColumn<TodayRow> => ({ key: k, type: "num", label: headOf(k), get: (r) => r.ranks[k] ?? null })),
-  ], [run.cols, p.nameOf]);
+  ], [run.cols, p.nameOf, dirOf]);
   const cf = useColumnFilters(cols, { persistKey: "weekly-ranks-vm-today" });
   const sort = useTableSort<TodayRow>("", "asc", "asc", "wr-vm-today");
   const shown = useMemo(() => sort.apply(cf.apply(rows), (r, k) => {
@@ -155,9 +160,10 @@ function TodaySection(p: VsModelsViewProps & { run: ModelRun }) {
       case "you": return r.you;
       case "consensus": return r.cons;
       case "gap": return r.gap;
+      case "chart": return directionSort(dirOf(r.t));
       default: return r.ranks[k as RMColKey] ?? null;
     }
-  }), [rows, cf.apply, sort.apply, p.nameOf]); // eslint-disable-line react-hooks/exhaustive-deps
+  }), [rows, cf.apply, sort.apply, p.nameOf, dirOf]); // eslint-disable-line react-hooks/exhaustive-deps
   const tier = (rank: number | undefined | null, n: number) => (rank == null || n < 5 ? "" : rank <= Math.ceil(n / 5) ? POS : rank > n - Math.ceil(n / 5) ? NEG : "");
 
   return (
@@ -208,7 +214,7 @@ function TodaySection(p: VsModelsViewProps & { run: ModelRun }) {
         <table className="w-full text-xs" data-testid="wr-vm-table">
           <thead className={th}>
             <tr>
-              {([["ticker", "Ticker", "left"], ["name", "Name", "left"], ["you", "You", "right"], ["consensus", "Consensus", "right"], ["gap", "You vs models", "right"]] as const).map(([k, label, al]) => (
+              {([["ticker", "Ticker", "left"], ["name", "Name", "left"], ["you", "You", "right"], ["consensus", "Consensus", "right"], ["gap", "You vs models", "right"], ["chart", DIRECTION_HEADER, "left"]] as const).map(([k, label, al]) => (
                 <th key={k} className={`p-1.5 align-bottom ${al === "right" ? "text-right" : "text-left"}`}>
                   <SortHeader label={label} columnKey={k} sort={sort} align={al} hint={WR_HINTS[`wr-vm-col-${k}`]} hintId={`wr-vm-col-${k}`} filter={<ColumnFilterButton cf={cf} columnKey={k} rows={rows} />} />
                 </th>
@@ -232,6 +238,7 @@ function TodaySection(p: VsModelsViewProps & { run: ModelRun }) {
                 <td className={`p-1.5 text-right font-mono ${r.gap != null && Math.abs(r.gap) >= big ? "font-semibold" : ""}`} data-testid={`wr-vm-gap-${r.t}`}>
                   {r.gap == null ? <span className={MUTED}>—</span> : r.gap === 0 ? "0" : `${r.gap > 0 ? "+" : ""}${r.gap}`}
                 </td>
+                <td className="p-1.5 text-left"><DirectionBadge cell={dirOf(r.t)} testId={`wr-vm-chart-says-${r.t}`} /></td>
                 {run.cols.map((k) => (
                   <td key={k} className={`p-1.5 text-right font-mono ${tier(r.ranks[k], counts.get(k) ?? 0)}`} data-testid={`wr-vm-cell-${r.t}-${k}`}>
                     {r.ranks[k] ?? <span className={MUTED}>—</span>}

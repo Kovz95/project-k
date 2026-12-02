@@ -12,6 +12,8 @@ import { HintTh, ValidateTable } from "@/components/ValidateTable";
 import { GH } from "@/lib/columns/glossary";
 import type { Hint } from "@/lib/hints/types";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { DirectionBadge, DIRECTION_HEADER, directionHint, directionCsv } from "@/components/DirectionBadge";
+import { useAbsDirection } from "@/lib/useAbsDirection";
 import { createSweepPool } from "@/lib/sweepPool";
 import { buildSingleBundle, resampleBundle } from "@/lib/universalSweep";
 import { holidayCalendarFor } from "@shared/usMarketCalendar";
@@ -84,13 +86,15 @@ export function SignalRankPanel({ tickers, minYears, enabledSignalIds, sweepBarM
   }, [current, by, minRec]);
   const val = useMemo(() => (current ? validateSignalRank(current.rows, { by, minRec, years, h: cfg.h }) : null), [current, by, minRec, years, cfg.h]);
   const scoredN = ranked.filter((x) => x.s != null).length;
+  // Chart says: each stock's own-chart up/down (absolute; the list is ranked by the signal record) — lib/useAbsDirection.
+  const { get: dirOf } = useAbsDirection(useMemo(() => ranked.map((x) => x.r.ticker), [ranked]));
 
   const verdict = !val ? "" : val.ic.t == null ? "Too few stocks with live picks per month-end to judge."
     : val.ic.t >= 2 ? `The walk-forward record ranks the live signals: IC t ${val.ic.t.toFixed(2)}, top-minus-bottom ${pct(val.tmb.mean)} per pick (t ${f2(val.tmb.t)}).`
     : `The walk-forward record doesn't rank which live signals pay (IC t ${val.ic.t.toFixed(2)}).${(val.all.t ?? 0) >= 2 ? ` Acting on every pick did pay (${pct(val.all.mean)}, t ${f2(val.all.t)}).` : (val.all.t ?? 0) <= -2 ? ` Acting on every pick LOST money (${pct(val.all.mean)}, t ${f2(val.all.t)}).` : ` Acting on every pick was about flat (${pct(val.all.mean)}, t ${f2(val.all.t)}).`}`;
   const csv = () => {
-    const head = ["rank", "ticker", "signal", "dir", "last_fired", "train_trades", "train_mean_pct", "train_t", "wf_picks", "wf_mean_pct", "wf_expected_pct", "wf_hit_pct", "wf_t", "score"];
-    const lines = ranked.map((x, i) => { const p = x.r.now.pick!, w = x.r.now.rec; return [x.s == null ? "" : i + 1, x.r.ticker, `"${p.label}"`, p.dir > 0 ? "long" : "short", x.r.now.lastSignalDate, p.n, p.mean.toFixed(3), p.t.toFixed(2), w.n, w.mean?.toFixed(3) ?? "", w.mean != null ? ((w.mean * w.n) / (w.n + 3)).toFixed(3) : "", w.hit?.toFixed(1) ?? "", w.t?.toFixed(2) ?? "", x.s?.toFixed(4) ?? ""].join(","); });
+    const head = ["rank", "ticker", "signal", "dir", "last_fired", "train_trades", "train_mean_pct", "train_t", "wf_picks", "wf_mean_pct", "wf_expected_pct", "wf_hit_pct", "wf_t", "score", "chart_says"];
+    const lines = ranked.map((x, i) => { const p = x.r.now.pick!, w = x.r.now.rec; return [x.s == null ? "" : i + 1, x.r.ticker, `"${p.label}"`, p.dir > 0 ? "long" : "short", x.r.now.lastSignalDate, p.n, p.mean.toFixed(3), p.t.toFixed(2), w.n, w.mean?.toFixed(3) ?? "", w.mean != null ? ((w.mean * w.n) / (w.n + 3)).toFixed(3) : "", w.hit?.toFixed(1) ?? "", w.t?.toFixed(2) ?? "", x.s?.toFixed(4) ?? "", `"${directionCsv(dirOf(x.r.ticker))}"`].join(","); });
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" })); a.download = `live_signal_rank${cfg.bars === "weekly" ? "_weekly" : ""}.csv`; a.click();
   };
   const num = (k: keyof SRCfg, step: number, min: number, max: number) => (
@@ -163,10 +167,11 @@ export function SignalRankPanel({ tickers, minYears, enabledSignalIds, sweepBarM
                 {th("wf-exp", "Expected (shrunk) %", { does: "Past-picks avg × n ÷ (n + 3).", read: "Shrunk toward 0 when there are few past picks." })}
                 {th("wf-hit", "Past picks % up", "Share of past picks that made money over the horizon (in the pick's direction).")}
                 {th("wf-t", "Past picks t", GH.tStat("past picks' returns"))}
+                {th("chart-says", DIRECTION_HEADER, directionHint(), "left")}
                 <th />
               </tr></thead>
               <tbody>
-                {ranked.length === 0 && <tr><td colSpan={14} className="px-2 py-2 text-muted-foreground">No stock has a qualifying live signal today.</td></tr>}
+                {ranked.length === 0 && <tr><td colSpan={15} className="px-2 py-2 text-muted-foreground">No stock has a qualifying live signal today.</td></tr>}
                 {ranked.map((x, i) => {
                   const p = x.r.now.pick!, w = x.r.now.rec, isOpen = open === x.r.ticker;
                   return (
@@ -185,10 +190,11 @@ export function SignalRankPanel({ tickers, minYears, enabledSignalIds, sweepBarM
                         <td className={`px-1.5 text-right font-semibold ${tone(w.mean)}`}>{w.mean == null ? "—" : pct((w.mean * w.n) / (w.n + 3))}</td>
                         <td className="px-1.5 text-right">{w.hit == null ? "—" : `${w.hit.toFixed(0)}%`}</td>
                         <td className={`px-1.5 text-right ${w.t != null && Math.abs(w.t) >= 2 ? "font-bold" : ""}`}>{f2(w.t)}</td>
+                        <td className="px-1.5" onClick={(e) => e.stopPropagation()}><DirectionBadge cell={dirOf(x.r.ticker)} testId={`sr-chart-says-${x.r.ticker}`} /></td>
                         <td className="px-1" onClick={(e) => e.stopPropagation()}><OpenInChartsButton ticker={x.r.ticker} source="Universal · Live Signal Rank" testId={`sr-chart-${i}`} /></td>
                       </tr>
                       {isOpen && (
-                        <tr className="bg-card/40"><td colSpan={14} className="px-6 py-1.5" data-testid={`sr-detail-${x.r.ticker}`}>
+                        <tr className="bg-card/40"><td colSpan={15} className="px-6 py-1.5" data-testid={`sr-detail-${x.r.ticker}`}>
                           <div className="text-[10px] text-muted-foreground mb-1">Last {x.r.now.recent.length} month-end picks for {x.r.ticker} and what followed over {cfg.h} bars ({x.r.cands} signal settings with ≥ {cfg.minOcc} events):</div>
                           <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-[10px]">
                             {x.r.now.recent.map((q) => <span key={q.date}><span className="text-muted-foreground">{q.date}</span> {q.dir > 0 ? "L" : "S"} {q.label} <span className={tone(q.fwd)}>{q.fwd == null ? "open" : pct(q.fwd)}</span></span>)}

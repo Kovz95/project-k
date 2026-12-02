@@ -164,3 +164,98 @@ checks, and a prod check.
 5. **If Validate shows no edge:** ship it labelled "trend state" with its record (recommended), or hold the rollout.
 6. **Pair-row tables:** leg badges in P3c (recommended), or skip.
 7. **Name:** "Chart says" (recommended), "Own trend", or "Direction".
+
+## 9. As built (2026-12-02, all defaults)
+
+The user said "go with defaults": the 5-part signal, 1-month record (3 months alongside), five
+levels, workbook + Global nightly with on-demand for the rest, trend state if no edge, leg
+badges on pair tables, the name "Chart says".
+
+- **P0 engine** — `client/src/lib/absDirection.ts` (pure; the server imports it).
+  `directionSeries(bars)` computes every part for every bar in one pass, causally. The
+  weekly bar at day i is the current week as it stands at i; the 50-day slope is the
+  lib/maSlope Schmitt state; structure = the trendline + MACD S/R break streams.
+  `readingAt` / `directionNow` → `{ s, p, d, a }`; `monthEndObs` + `buildRecord` → the
+  record. The record winsorizes returns at the pooled 1st/99th percentile, because one bad
+  Yahoo print gave a 170,000% mean before. About 17 ms per name on 10+ years of bars.
+  Tests: `scripts/test-abs-direction.ts`, 18 checks, including **no lookahead** (every part at
+  bar i is the same with the future cut off).
+- **P1 Validate** — `scripts/validate-abs-direction.ts <dataDir> [mode] --yahoo=all`.
+  Month-ends from 2016-07, price returns:
+  - **Workbook REITs (98):** Down names did slightly BETTER the next month (rose 54.4% vs
+    50.7% for Up; Up − Down −0.9%/month, NW t −2.1; 3 months −1.2%, t −1.2). That is
+    short-term mean reversion.
+  - **Global (8,689):** Up − Down +0.4%/month (t 2.0), +1.7% over 3 months (t 3.4), mostly
+    in falling months (+3.3% vs +1.1%). The share that rose barely moves (54.1% vs 53.0%).
+  - → **Shipped as a trend state** (decision 5 default). The hover always shows the record
+    of the name's own universe next to the base rate; the hint says "a description, not a
+    forecast".
+- **P2 nightly + API** — `server/absDirection/{index,worker}.ts` + `workerDev.mjs`; build
+  entry `dist/absDirectionWorker.mjs`.
+  - **Schedule:** 22:40 UTC on trading days (after the 22:15 price extension) and 09:30 UTC
+    daily (after the 07:20 ADV refresh of the Yahoo cache that Global names read), plus a
+    catch-up 3 min after boot / 20 s after a mode switch when the file is over 20 h old.
+    Production gate, or `ABS_DIRECTION_NIGHTLY=1`.
+  - **The worker reads disk directly:** workbook ticker files of the active mode, and the
+    Yahoo cache for every Global Universe record, keyed like rs-ratings (row id, FactSet
+    listing, display symbol, Yahoo symbol).
+  - **Output:** `<modeDataDir>/abs-direction.json` =
+    `{computedAt, mode, asOf, counts, record:{workbook, global}, rows:{KEY:[s, p, d, a, w]}}`.
+    Locally: 17,270 keys, 675 KB, 98 + 8,632 names in about 165 s.
+  - **Staleness:** judged per source; per key the later-dated reading wins. A workbook name
+    whose price extension froze is read from its fresher Yahoo copy, and a Global row more
+    than 10 days behind the newest Global date is dropped.
+  - **Routes:** `GET /api/abs-direction` (the file), `GET /api/abs-direction/state`,
+    `GET /api/abs-direction/symbols?s=A,B` (off-universe names from Yahoo bars, at most 40,
+    cached 6 h), `POST /api/abs-direction/run`.
+- **Shared client pieces:**
+  - `lib/useAbsDirection.ts`: one react-query fetch per mode; `get(sym)`; on-demand for
+    the table's missing symbols.
+  - `components/DirectionBadge.tsx`: ▲▲ Up · ▲ Lean up · – Flat · ▼ Lean down · ▼▼ Down
+    plus days held; light-mode-safe tones; hover = the five checks + the record.
+  - `lib/directionColumns.ts`: header, hint, sort, a "cat" `FilterColumn`, CSV.
+  - Glossary `G.chartSays` / `GH.chartSays`.
+- **P3 rollout:**
+  - **Rank Matrix › Stocks:** an "Own chart" section, sortable, CSV `chart_says`.
+  - **Weekly Ranks:** the Rank view column with a filter + CSV, and the Vs models Today
+    table (sortable, filterable).
+  - **Pair Rank:**
+    - Ranking: catalog key `chart` in lib/pairRankColumns, section "Own chart"; the MTF
+      ladder rungs sit in the same table.
+    - Setups › Ranking.
+  - **Ranking:** catalog key `chartSays`, Columns menu toggle `rank-colvis-chart`.
+  - **Heatmap:** "Own chart" section, CSV.
+  - **Trend Template:** screen table plus the Technical Strength Rank panel.
+  - **Per-model panels:** Level Proximity, PCA residual, Live Signal and Earnings
+    Momentum. These have a fixed order, so they get the column + CSV only.
+  - **Analogs › Rank the group.**
+  - **Seasonal Rank:** the forecast and windows tables.
+  - **Regimes › Rank for today.**
+  - **Pair rows show both legs ("A ▲▲ / B ▼"):** Pair Book, Rank Matrix › Pairs (long =
+    the consensus long leg), and the pairs modes of Analogs, Seasonal Rank and Regimes.
+    They use the shared `DirectionPairBadge`, `directionPairSort` (long − short, halved to
+    the single-name ±5 scale so mixed tables sort on one scale) and `directionPairHint`.
+  - **Basket rows:** "—".
+  - **Filter menu order:** Up → Down (FilterColumn `facetOrder`, new in lib/columnFilters).
+  - **Old readings** (a name's prices stop more than 7 days before the newest) show "old",
+    italic, with an "OLD READING" first line in the hover.
+  - **Not done:** Pair Book's "Strongest calls" list (a list, not a table), and the
+    optional P3c extras (Universal screener results, MA Slope scan, Sigma).
+- **Verified locally** (5211 verify client → a 5310 server copy holding the nightly file):
+  - Every surface checked in a headless browser: cells = the nightly file, sort both ways
+    with no-reading rows last, filters, pair legs. Driver scripts are in the session
+    scratchpad.
+  - Rank Matrix "Against the chart" after a full run: 3 + 3 names = exactly the expected
+    sets.
+  - Weekly Ranks: flags = the expected names, the bar and the toggle work.
+  - Checks: tsc clean; test-hints all pass; contrast shows no new failures; fit scan clean
+    on all 12 routes × 3 viewports.
+  - Gotcha: a fresh browser profile reloads once at boot (data-mode switch to FactSet), so
+    drivers must load the page twice or wait.
+- **P4 extras:**
+  - **Weekly Ranks "against the chart":** names in your top fifth (or held Long in the
+    Book) whose chart says Down, and names in your bottom fifth (or Short) whose chart says
+    Up. They get a "vs chart" tag, an amber bar with the count and names, and a
+    "Show only these" toggle, which is the column filter "Against the chart".
+  - **Rank Matrix "Against the chart" select:** top fifth by Agreement whose chart says
+    Down / bottom fifth whose chart says Up, with counts.

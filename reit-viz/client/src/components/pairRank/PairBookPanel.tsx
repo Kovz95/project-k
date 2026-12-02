@@ -17,10 +17,14 @@ import { decomposeVerdicts, JUDGES, type JudgeSpec, type VerdictMatrix } from "@
 import { BOOK_MODES, BOOK_SNAP_K, basisRanks, buildBook, diffBook, pairKeyOf, rankBook, pairTrade, scoreOfRow, snapListFor, type BookMode, type BookSnap, type PairTrade } from "@/lib/pairBook";
 import { loadDislocSeries } from "@/lib/dislocRankLoad";
 import { loadWorkbookAdv } from "@/lib/workbookAdv";
+import { DirectionBadge, DIRECTION_HEADER, directionPairHint, directionSort, directionCsv } from "@/components/DirectionBadge";
+import { useAbsDirection } from "@/lib/useAbsDirection";
 
 const f2 = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
 const sgn = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}`;
-type SortKey = "delta" | "score" | "s" | "conf" | "implied" | "excess" | "rankLong" | "rankShort" | "corr" | "ratioVol" | "halfLife" | "minAdv";
+type SortKey = "delta" | "score" | "s" | "conf" | "implied" | "excess" | "rankLong" | "rankShort" | "chart" | "corr" | "ratioVol" | "halfLife" | "minAdv";
+/** Chart says on a pair row (docs/absolute-direction-plan.md §4, P3c): both legs' own-chart readings. */
+const PAIR_DIR_HINT = directionPairHint("Long leg / short leg");
 
 /** Reversion / value judges carry most of the weight (or trend judges are flipped to fade). */
 export function isReversionRun(specs: JudgeSpec[]): boolean {
@@ -62,6 +66,13 @@ export function PairBookPanel({ legs, matrix, order, tau, confMin, specs, onDeta
   const [sort, setSort] = usePersistedSort<{ key: SortKey; dir: 1 | -1 }>("pair-book", { key: "score", dir: -1 });
 
   const dec = useMemo(() => decomposeVerdicts(matrix, confMin), [matrix, confMin]);
+  // Chart says: each leg's own-chart up / down (absolute) — lib/useAbsDirection.
+  const { get: dirOf } = useAbsDirection(legs);
+  /** The pair's chart spread: long-leg score minus short-leg score (null when a leg has no reading). */
+  const chartSpread = (r: { long: number; short: number }): number | null => {
+    const a = directionSort(dirOf(legs[r.long])), b = directionSort(dirOf(legs[r.short]));
+    return a == null || b == null ? null : a - b;
+  };
 
   // Tradability: prices + ADV for the legs that appear in decided pairs (loaded once per leg set).
   const [trade, setTrade] = useState<Map<number, PairTrade | null> | null>(null);
@@ -118,11 +129,12 @@ export function PairBookPanel({ legs, matrix, order, tau, confMin, specs, onDeta
         case "corr": return r.trade?.corr ?? null; case "ratioVol": return r.trade?.ratioVol ?? null; case "halfLife": return r.trade?.halfLife ?? null;
         case "minAdv": return r.minAdv; case "score": return scoreOfRow(r, mode);
         case "delta": { const d = deltaOf(r); return d === "new" ? 1e9 : d ?? null; }
+        case "chart": return chartSpread(r);
         default: return r[sort.key];
       }
     };
     return [...ranked].sort((a, b) => { const x = val(a), y = val(b); if (x == null) return 1; if (y == null) return -1; return (x - y) * sort.dir; });
-  }, [ranked, sort, diff]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ranked, sort, diff, dirOf]); // eslint-disable-line react-hooks/exhaustive-deps
   const excessShare = dec.excessShare;
   const disagreeCount = rows.filter((r) => !r.orderAgrees).length;
   const transitive = excessShare != null && excessShare < 0.05;
@@ -137,8 +149,8 @@ export function PairBookPanel({ legs, matrix, order, tau, confMin, specs, onDeta
   );
   const modeLabel = BOOK_MODES.find((m) => m.v === mode)!.label;
   const csv = () => {
-    const head = ["rank", "long", "short", "delta_vs_snapshot", "score", "s", "conf", "implied", "excess", "rank_long", "rank_short", "order_agrees", "corr", "ratio_vol_pct", "half_life_d", "min_adv_mm"];
-    const lines = display.map((r, i) => [i + 1, legs[r.long], legs[r.short], deltaOf(r) ?? "", scoreOfRow(r, mode).toFixed(4), r.s.toFixed(4), r.conf.toFixed(3), r.implied.toFixed(4), r.excess.toFixed(4), r.rankLong, r.rankShort, r.orderAgrees, r.trade?.corr?.toFixed(3) ?? "", r.trade?.ratioVol?.toFixed(2) ?? "", r.trade?.halfLife?.toFixed(1) ?? "", r.minAdv?.toFixed(2) ?? ""].join(","));
+    const head = ["rank", "long", "short", "delta_vs_snapshot", "score", "s", "conf", "implied", "excess", "rank_long", "rank_short", "order_agrees", "chart_says_long", "chart_says_short", "corr", "ratio_vol_pct", "half_life_d", "min_adv_mm"];
+    const lines = display.map((r, i) => [i + 1, legs[r.long], legs[r.short], deltaOf(r) ?? "", scoreOfRow(r, mode).toFixed(4), r.s.toFixed(4), r.conf.toFixed(3), r.implied.toFixed(4), r.excess.toFixed(4), r.rankLong, r.rankShort, r.orderAgrees, JSON.stringify(directionCsv(dirOf(legs[r.long]))), JSON.stringify(directionCsv(dirOf(legs[r.short]))), r.trade?.corr?.toFixed(3) ?? "", r.trade?.ratioVol?.toFixed(2) ?? "", r.trade?.halfLife?.toFixed(1) ?? "", r.minAdv?.toFixed(2) ?? ""].join(","));
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" })); a.download = `pair_book_${mode}.csv`; a.click();
   };
   const numIn = (id: string, label: string, v: number | null, set: (x: number | null) => void, step: number, w = "w-14", placeholder = "any") => (
@@ -211,6 +223,7 @@ export function PairBookPanel({ legs, matrix, order, tau, confMin, specs, onDeta
             {th("excess", "Pair-only edge", { does: "Verdict minus name-rank implied: the pair-specific part the name ranking can't express.", read: "Coloured when |edge| ≥ 0.15." })}
             {th("rankLong", "Long leg's rank", { does: "Name rank of the long leg (1 = top)." })}
             {th("rankShort", "Short leg's rank", { does: "Name rank of the short leg (1 = top)." })}
+            {th("chart", DIRECTION_HEADER, PAIR_DIR_HINT, true)}
             {th("corr", PS.corr("1Y"), PSH.corr("252 trading days"))}
             {th("ratioVol", "Ratio vol % (ann.)", { does: "Annualised volatility of the daily log-ratio change, in %.", read: "Higher = a wider-swinging pair: bigger moves per unit of position." })}
             {th("halfLife", PS.halfLife("days"), PSH.halfLife("days", "AR(1) on the log ratio over the last 504 trading days. Shown only when the Dickey–Fuller t ≤ −2.57; otherwise \"no MR\" (no mean reversion)."))}
@@ -218,7 +231,7 @@ export function PairBookPanel({ legs, matrix, order, tau, confMin, specs, onDeta
             <th />
           </tr></thead>
           <tbody>
-            {display.length === 0 && <tr><td colSpan={15} className="px-2 py-2 text-muted-foreground">No pairs pass these filters{mode === "excess" ? " (Excess mode needs pairs whose excess points the same way as the verdict)" : ""}.</td></tr>}
+            {display.length === 0 && <tr><td colSpan={16} className="px-2 py-2 text-muted-foreground">No pairs pass these filters{mode === "excess" ? " (Excess mode needs pairs whose excess points the same way as the verdict)" : ""}.</td></tr>}
             {display.map((r, i) => (
               <tr key={r.k} className="border-t border-border/30 hover:bg-accent/20" data-testid={`prk-book-row-${i}`}>
                 <td className="px-1.5 text-right text-muted-foreground">{i + 1}</td>
@@ -232,6 +245,10 @@ export function PairBookPanel({ legs, matrix, order, tau, confMin, specs, onDeta
                 <td className={`px-1.5 text-right ${Math.abs(r.excess) >= 0.15 ? (r.excess > 0 ? "text-emerald-400" : "text-rose-400") : "text-muted-foreground"}`}>{sgn(r.excess)}</td>
                 <td className="px-1.5 text-right text-muted-foreground">{r.rankLong}</td>
                 <td className="px-1.5 text-right text-muted-foreground">{r.rankShort}</td>
+                <td className="px-1.5 whitespace-nowrap" data-testid={`prk-book-chart-says-${i}`} data-spread={chartSpread(r) ?? ""}>
+                  <span className="text-muted-foreground">{legs[r.long]}</span> <DirectionBadge cell={dirOf(legs[r.long])} compact days={false} testId={`prk-book-chart-says-long-${i}`} />
+                  <span className="text-muted-foreground"> / {legs[r.short]}</span> <DirectionBadge cell={dirOf(legs[r.short])} compact days={false} testId={`prk-book-chart-says-short-${i}`} />
+                </td>
                 <td className="px-1.5 text-right">{f2(r.trade?.corr)}</td>
                 <td className="px-1.5 text-right">{f2(r.trade?.ratioVol, 1)}</td>
                 <td className="px-1.5 text-right">{r.trade ? (r.trade.halfLife == null ? <span className="text-muted-foreground">no MR</span> : `${r.trade.halfLife.toFixed(0)}d`) : "—"}</td>

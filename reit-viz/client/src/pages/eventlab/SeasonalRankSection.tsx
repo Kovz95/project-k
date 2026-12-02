@@ -18,6 +18,9 @@ import { Hinted } from "@/components/Hinted";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { LiveTally, tallyLive, trackOfCourse } from "@/components/LiveTally";
 import { CourseBadge, CourseRest, courseShare, COURSE_HEADER, REST_HEADER, COURSE_FILTER_LABEL, REST_FILTER_LABEL, courseHint, restHint } from "@/components/CourseBadge";
+import { DirectionBadge, DirectionPairBadge, DIRECTION_HEADER, DIRECTION_FILTER_LABEL, directionHint, directionSort, directionValue, directionCsv, directionPairSort, directionPairValue, directionPairCsv } from "@/components/DirectionBadge";
+import { useAbsDirection, type DirCell } from "@/lib/useAbsDirection";
+import { splitPairSymbol } from "@/lib/pairSymbol";
 import { swHeader as swHeaderBase, swHint as swHintBase, swFilterLabel as swFilterLabelBase, type SwConcept, type SwCtx } from "@/lib/seasonalWindowColumns";
 import { PRICE_VIEW, fmtChange, swCtxOf, type MetricView } from "@/lib/metricView";
 import type { Hint } from "@/lib/hints/types";
@@ -128,7 +131,34 @@ function runWorker<T>(type: "rank" | "validate", payload: unknown, onStage: (s: 
   });
 }
 
-type SortKey = "rank" | "ticker" | "name" | "group" | "score" | "exp" | "raw" | "median" | "win" | "t" | "n" | "live" | "next" | "course" | "rest";
+// Chart says (docs/absolute-direction-plan.md): a stock row reads its own chart; a pair row (A/B, pairs
+// mode) shows each leg's reading ("A ▲▲ / B ▼") and sorts by long-leg score − short-leg score; a basket "—".
+type DirGet = (sym: string | null | undefined) => DirCell | null;
+const dirLegs = (get: DirGet, t: string, pair: boolean): [string, DirCell | null, string, DirCell | null] | null => {
+  const pr = pair ? splitPairSymbol(t) : null;
+  return pr ? [pr[0], get(pr[0]), pr[1], get(pr[1])] : null;
+};
+const dirSortOf = (get: DirGet, t: string, pair: boolean): number | null => {
+  const l = dirLegs(get, t, pair);
+  return l ? directionPairSort(l[1], l[3]) : directionSort(get(t));
+};
+const dirFilterOf = (get: DirGet, t: string, pair: boolean): string | null => {
+  const l = dirLegs(get, t, pair);
+  return l ? directionPairValue(l[1], l[3]) : directionValue(get(t));
+};
+const dirCsvOf = (get: DirGet, t: string, pair: boolean): string => {
+  const l = dirLegs(get, t, pair);
+  return l ? directionPairCsv(l[1], l[3]) : directionCsv(get(t));
+};
+const dirSymsOf = (tickers: readonly string[], pair: boolean): string[] => tickers.flatMap((t) => (pair ? splitPairSymbol(t) ?? [t] : [t]));
+const pairDirectionHint = (): Hint => { const h = directionHint(); return { ...h, read: `${h.read ?? ""} Pair rows: each leg's own chart, A (long) / B (short), sorted by A's score minus B's, halved to the same −5..+5 scale as single names; hover a leg for its checks.` }; };
+function ChartSaysCell({ get, t, pair, testId }: { get: DirGet; t: string; pair: boolean; testId: string }) {
+  const l = dirLegs(get, t, pair);
+  if (!l) return <DirectionBadge cell={get(t)} testId={testId} />;
+  return <DirectionPairBadge a={l[0]} b={l[2]} ca={l[1]} cb={l[3]} testId={testId} />;
+}
+
+type SortKey = "rank" | "ticker" | "name" | "group" | "score" | "exp" | "raw" | "median" | "win" | "t" | "n" | "live" | "next" | "course" | "rest" | "chart";
 
 interface SectionProps {
   rows: any[];
@@ -201,12 +231,13 @@ interface WinPick { row: SeasonalPatternRow; w: SeasonalWindow; strength: number
 
 const RANK_BY_LABEL: Record<SeasonalRankBy, string> = { t: "t-stat", avg: "Avg %", med: "Median %", win: "% yrs right way" };
 
-type WSortKey = "rank" | "ticker" | "window" | "days" | "when" | "avg" | "med" | "win" | "t" | "n" | "now" | "course" | "rest" | "count";
+type WSortKey = "rank" | "ticker" | "window" | "days" | "when" | "avg" | "med" | "win" | "t" | "n" | "now" | "course" | "rest" | "chart" | "count";
 type RankedPick = WinPick & { rank: number };
 /** Days until the window starts (0 = live now); null when neither. */
 const whenDays = (p: WinPick): number | null => (p.status?.live ? 0 : p.status && p.status.startsIn >= 0 ? p.status.startsIn : null);
 const finite = (x: number | null | undefined) => (x != null && Number.isFinite(x) ? x : null);
-const W_SORT_VAL: Record<Exclude<WSortKey, "rank">, (p: WinPick) => number | string | null> = {
+/** "chart" (Chart says) reads the nightly file, so the component adds it. */
+const W_SORT_VAL: Record<Exclude<WSortKey, "rank" | "chart">, (p: WinPick) => number | string | null> = {
   ticker: (p) => String(p.row.ticker),
   window: (p) => p.w.startMMDD ?? null,
   days: (p) => p.w.calendarDays ?? null,
@@ -252,7 +283,11 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, pairsBusy, loadPa
   const mv = pairsMode ? PRICE_VIEW : mvIn ?? PRICE_VIEW;
   const { swHeader, swHint } = swOf(mv);
   const pct = pctOf(mv), tone = toneOf(mv);
-  const W_FILTER_COLS = useMemo(() => wFilterCols(mv), [mv]);
+  // Chart says: each stock's (or each pair leg's) own-chart up/down — absolute; the windows are seasonal. Baskets "—".
+  const basketNames = useMemo(() => new Set((rows ?? []).filter((r: any) => r.isBasket).map((r: any) => String(r.ticker))), [rows]);
+  const { get: dirGet } = useAbsDirection(useMemo(() => dirSymsOf((windowRows ?? []).map((r) => r.ticker).filter((t) => !basketNames.has(t)), pairsMode), [windowRows, basketNames, pairsMode]));
+  const dirOf = useCallback<DirGet>((s) => (s && basketNames.has(s) ? null : dirGet(s)), [dirGet, basketNames]);
+  const W_FILTER_COLS = useMemo(() => [...wFilterCols(mv), { key: "chart", type: "cat", label: DIRECTION_FILTER_LABEL, get: (p) => dirFilterOf(dirOf, p.row.ticker, pairsMode) } as FilterColumn<RankedPick>], [mv, dirOf, pairsMode]);
   const upWord = mv.words.up.toLowerCase(), downWord = mv.words.down.toLowerCase();
   const studyTickers = useMemo(() => (rows ?? []).filter((r: any) => !r.isBasket && !r.isPair && !r.priceOnly).map((r: any) => String(r.ticker)), [rows]);
   const rankBy: SeasonalRankBy = cfg.wRankBy === "page" ? pageRankBy : cfg.wRankBy;
@@ -289,7 +324,7 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, pairsBusy, loadPa
     const view = (list: RankedPick[]) => {
       const f = cf.apply(list);
       if (wSortKey === "rank") return wSortAsc ? f : [...f].reverse();
-      const get = W_SORT_VAL[wSortKey];
+      const get = wSortKey === "chart" ? (p: WinPick) => dirSortOf(dirOf, p.row.ticker, pairsMode) : W_SORT_VAL[wSortKey];
       return [...f].sort((a, b) => {
         const x = get(a), y = get(b);
         if (x === null && y === null) return a.rank - b.rank; if (x === null) return 1; if (y === null) return -1; // nulls sink either way
@@ -298,7 +333,7 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, pairsBusy, loadPa
       });
     };
     return { bull: view(ranked.bull), bear: view(ranked.bear) };
-  }, [ranked, cf, wSortKey, wSortAsc]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ranked, cf, wSortKey, wSortAsc, dirOf, pairsMode]); // eslint-disable-line react-hooks/exhaustive-deps
   // Hand-offs take the filtered names in rank order.
   const handoff = useMemo(() => ({ bull: cf.apply(ranked.bull), bear: cf.apply(ranked.bear) }), [ranked, cf]); // eslint-disable-line react-hooks/exhaustive-deps
   const allRanked = useMemo(() => [...ranked.bull, ...ranked.bear], [ranked]);
@@ -327,17 +362,17 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, pairsBusy, loadPa
     stashWeeklyRanksImport({ name: `Seasonal windows · ${RANK_BY_LABEL[rankBy]}${timingLabel}`, legs: order, order, pins: [], note: "Event Lab › Seasonal Rank (windows): best bullish first, best bearish last" });
   };
   const csv = () => {
-    const head = ["side", "rank", "ticker", "name", "window", "when", "avg_pct", "median_pct", "win_pct", "t", "years", "now_pct", "qualifying_windows"];
+    const head = ["side", "rank", "ticker", "name", "window", "when", "avg_pct", "median_pct", "win_pct", "t", "years", "now_pct", "qualifying_windows", "chart_says"];
     const lines = (["bull", "bear"] as SeasonalSide[]).flatMap((side) => shownBy[side].map((p) => [
       side, p.rank, p.row.ticker, JSON.stringify(p.row.name ?? ""), JSON.stringify(`${p.w.startLabel} → ${p.w.endLabel}`),
       p.status?.live ? `live ${p.status.endsIn}d left` : p.status && p.status.startsIn >= 0 ? `in ${p.status.startsIn}d` : "",
-      p.w.avgReturn.toFixed(3), p.w.medianReturn === undefined ? "" : p.w.medianReturn.toFixed(3), p.w.winRate.toFixed(1), p.w.tStat.toFixed(3), p.w.years, p.w.current?.ret ?? "", p.count,
+      p.w.avgReturn.toFixed(3), p.w.medianReturn === undefined ? "" : p.w.medianReturn.toFixed(3), p.w.winRate.toFixed(1), p.w.tStat.toFixed(3), p.w.years, p.w.current?.ret ?? "", p.count, JSON.stringify(dirCsvOf(dirOf, p.row.ticker, pairsMode)),
     ].join(",")));
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" })); a.download = "seasonal_windows_rank.csv"; a.click();
   };
 
   // Header text + hover from lib/seasonalWindowColumns (pass the concept); plain `title` text otherwise.
-  const wth = (k: WSortKey, text: string, cls = "text-right", title?: string, concept?: SwConcept) => (
+  const wth = (k: WSortKey, text: string, cls = "text-right", title?: string | Hint, concept?: SwConcept) => (
     <th className={`px-1.5 font-medium whitespace-nowrap ${cls}`}>
       <span className="inline-flex items-center gap-0.5">
         <Hinted id={`srk-w-sort-${k}`} hint={concept ? swHint(concept) : title ?? "Click to sort by this column."}><button className="hover:text-foreground" onClick={() => { if (wSortKey === k) setWSortAsc(!wSortAsc); else { setWSortKey(k); setWSortAsc(k === "rank" || k === "ticker" || k === "window" || k === "when"); } }} data-testid={`srk-w-sort-${k}`}>
@@ -381,10 +416,10 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, pairsBusy, loadPa
           <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card text-muted-foreground border-b border-border"><tr>
             {wth("rank", swHeader("rank"), "text-right", undefined, "rank")}{wth("ticker", pairsMode ? "Pair" : "Ticker", "text-left")}{wth("window", "Best window", "text-left", "The name's strongest qualifying window on this side (picked by the rank-by stat), start → end. Sorts by calendar start date; the filter matches the label text.")}{showPaths && <th className="px-1 text-left"><Hinted id="srk-w-col-path" span hint={{ does: "Average path through the window across finished years.", read: "Ends on the Avg window % value." }}><span>Path</span></Hinted></th>}{wth("when", swHeader("starts"), "text-left", undefined, "starts")}
             {wth("avg", swHeader("avg"), "text-right", undefined, "avg")}{wth("med", swHeader("med"), "text-right", undefined, "med")}{wth("win", swHeader("win"), "text-right", undefined, "win")}{wth("t", swHeader("t"), "text-right", undefined, "t")}{wth("n", swHeader("n"), "text-right", undefined, "n")}
-            {wth("now", swHeader("now"), "text-right", undefined, "now")}{wth("course", swHeader("course"), "text-right", undefined, "course")}{wth("rest", swHeader("rest"), "text-right", undefined, "rest")}{wth("count", swHeader("count"), "text-right", undefined, "count")}<th />
+            {wth("now", swHeader("now"), "text-right", undefined, "now")}{wth("course", swHeader("course"), "text-right", undefined, "course")}{wth("rest", swHeader("rest"), "text-right", undefined, "rest")}{wth("chart", DIRECTION_HEADER, "text-left", pairsMode ? pairDirectionHint() : directionHint())}{wth("count", swHeader("count"), "text-right", undefined, "count")}<th />
           </tr></thead>
           <tbody>
-            <SpacerRow height={win.padTop} colSpan={15} />
+            <SpacerRow height={win.padTop} colSpan={16} />
             {list.slice(win.start, win.end).map((p) => {
               const key = `${side}:${p.row.ticker}`;
               const isOpen = open === key;
@@ -422,11 +457,12 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, pairsBusy, loadPa
                     <td className={`px-1.5 text-right font-mono whitespace-nowrap ${tone(p.w.current?.ret ?? null)}`}>{p.w.current ? pct(p.w.current.ret, 1) : "—"}{track === "against" && <span className="ml-1 px-1 rounded bg-yellow-400/25 text-yellow-900 dark:text-yellow-300 text-[9px] font-semibold font-sans" data-testid={`srk-w-against-${side}-${p.row.ticker}`}>against</span>}{track === "with" && <span className="ml-0.5 text-[9px] text-emerald-400">✓</span>}</td>
                     <td className="px-1.5 text-right whitespace-nowrap" data-testid={`srk-w-course-${side}-${p.row.ticker}`}>{p.w.course ? <CourseBadge course={p.w.course} bull={bull} compact unit={mv.unit} /> : <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>}</td>
                     <td className="px-1.5 text-right">{p.w.course ? <CourseRest course={p.w.course} bull={bull} unit={mv.unit} /> : <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>}</td>
+                    <td className="px-1.5" onClick={(e) => e.stopPropagation()}><ChartSaysCell get={dirOf} t={p.row.ticker} pair={pairsMode} testId={`srk-w-chart-says-${side}-${p.row.ticker}`} /></td>
                     <td className="px-1.5 text-right font-mono text-muted-foreground">{p.count}</td>
                     <td className="px-1 whitespace-nowrap" onClick={(e) => e.stopPropagation()}><OpenInChartsButton ticker={p.row.ticker} source="Event Lab · Seasonal Rank" testId={`srk-w-chart-${side}-${p.row.ticker}`} />{loadPaths && <PeriodChartsButton symbol={p.row.ticker} label={`${p.row.ticker} · ${p.w.startLabel} → ${p.w.endLabel} (${bull ? "bullish" : "bearish"})`} source="Event Lab · Seasonal Rank" bullish={bull} load={() => loadPaths(p.row, p.w)} className="ml-1" testId={`srk-w-period-${side}-${p.row.ticker}`} />}</td>
                   </tr>
                   {isOpen && loadPaths && (
-                    <tr className="border-b border-border" data-spanel=""><td colSpan={15} className="px-2 py-2 bg-card/30">
+                    <tr className="border-b border-border" data-spanel=""><td colSpan={16} className="px-2 py-2 bg-card/30">
                       <SeasonalPathPanel ticker={p.row.ticker} name={p.row.name} window={p.w} direction={bull ? "bullish" : "bearish"} load={() => loadPaths(p.row, p.w)} chartSymbol={p.row.ticker} onClose={() => setOpen(null)} unit={mv.unit} bar={mv.bar} metricKey={mv.isPrice ? "" : `${mv.metric}|${mv.mode}`}
                         onExpand={() => { setOpen(null); setDlg({ side, ticker: p.row.ticker }); }} />
                     </td></tr>
@@ -434,7 +470,7 @@ function WindowsRank({ rows, windowRows, pageRankBy, scanBusy, pairsBusy, loadPa
                 </Fragment>
               );
             })}
-            <SpacerRow height={win.padBottom} colSpan={15} />
+            <SpacerRow height={win.padBottom} colSpan={16} />
           </tbody>
         </table>
         {!list.length && total > 0 && <div className="px-3 py-3 text-muted-foreground text-[11px]">No {bull ? upWord : downWord} rows match the column filters.</div>}
@@ -611,6 +647,9 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars, mv = P
     return lc ? { ...lc, bull } : null;
   };
 
+  // Chart says: each stock's (pairs: each leg's) own-chart up/down — absolute; the score is seasonal. lib/useAbsDirection.
+  const { get: dirOf } = useAbsDirection(useMemo(() => dirSymsOf(tickers, pairs), [tickers, pairs]));
+
   interface View { r: SRRow; ticker: string; name: string; group: string; chosen: SRRow["raw"]; exp: number; rank: number }
   const view = useMemo<View[]>(() => {
     if (!res) return [];
@@ -640,7 +679,8 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars, mv = P
     { key: "next", type: "num", label: swFilterLabel("next", { soonDays: cfg.soonDays }), get: (v) => liveBy.get(v.ticker)?.next ?? null },
     { key: "course", type: "num", label: COURSE_FILTER_LABEL, get: (v) => courseShare(courseFor(v)?.c) },
     { key: "rest", type: "num", label: mv.isPrice ? REST_FILTER_LABEL : swFilterLabel("rest"), get: (v) => courseFor(v)?.c.restMean ?? null },
-  ], [liveBy, courseBy, atLatest, expHeader, cfg.soonDays, mv]); // eslint-disable-line react-hooks/exhaustive-deps
+    { key: "chart", type: "cat", label: DIRECTION_FILTER_LABEL, get: (v) => dirFilterOf(dirOf, v.ticker, pairs) },
+  ], [liveBy, courseBy, atLatest, expHeader, cfg.soonDays, mv, dirOf, pairs]); // eslint-disable-line react-hooks/exhaustive-deps
   const cf = useColumnFilters(filterCols, { persistKey: "perf-seasonal-rank" });
 
   const [sortKey, setSortKey] = usePersistedSort<SortKey>("seasonal-rank:key", "rank");
@@ -654,6 +694,7 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars, mv = P
       case "t": return Number.isFinite(v.chosen.t) ? v.chosen.t : null; case "n": return v.chosen.n;
       case "live": return liveBy.get(v.ticker)?.live ?? null; case "next": return liveBy.get(v.ticker)?.next ?? null;
       case "course": return courseShare(courseFor(v)?.c); case "rest": return courseFor(v)?.c.restMean ?? null;
+      case "chart": return dirSortOf(dirOf, v.ticker, pairs);
     }
   };
   const shown = useMemo(() => {
@@ -665,7 +706,7 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars, mv = P
       return sortAsc ? c : -c;
     });
     return cfg.showN > 0 ? s.slice(0, cfg.showN) : s;
-  }, [view, cf, sortKey, sortAsc, cfg.showN, liveBy, courseBy, atLatest]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [view, cf, sortKey, sortAsc, cfg.showN, liveBy, courseBy, atLatest, dirOf, pairs]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [open, setOpen] = useState<string | null>(null);
   useExpandedSync("seasonal-rank-open", open, setOpen);
@@ -695,12 +736,12 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars, mv = P
   const toWeeklyRanks = () => { const order = ranked.map((v) => v.ticker); stashWeeklyRanksImport({ name: `${label} · ${res?.asOf ?? ""}`, legs: order, order, pins: [], note: "Event Lab › Seasonal Rank" }); };
   const toWall = () => { createWallFromTickers(`${label} · top`, ranked.slice(0, Math.min(12, ranked.length)).map((v) => v.ticker)); window.location.hash = "#/walls"; };
   const csv = () => {
-    const head = ["rank", "ticker", "name", "group", "score", "exp_pct", "raw_avg_pct", "median_pct", "win_pct", "t", "years", "live_windows", "next_windows", "course_window", "course_against", "course_finished", "course_of", "course_rest_pct"];
+    const head = ["rank", "ticker", "name", "group", "score", "exp_pct", "raw_avg_pct", "median_pct", "win_pct", "t", "years", "live_windows", "next_windows", "course_window", "course_against", "course_finished", "course_of", "course_rest_pct", "chart_says"];
     const lines = shown.map((v) => {
       const lc = courseFor(v);
       const k = lc ? (lc.c.against ? lc.c.recovered : lc.c.held) : "", n = lc ? (lc.c.against ? lc.c.nAgainst : lc.c.nOnTrack) : "";
       return [v.rank || "", v.ticker, JSON.stringify(v.name), JSON.stringify(v.group), fmt(v.r.score, 4), fmt(v.exp, 4), fmt(v.r.raw.mean, 4), fmt(v.chosen.median, 4), fmt(v.chosen.win, 2), fmt(v.chosen.t, 4), v.chosen.n, liveBy.get(v.ticker)?.live ?? "", liveBy.get(v.ticker)?.next ?? "",
-        lc ? JSON.stringify(lc.label) : "", lc ? (lc.c.against ? 1 : 0) : "", k, n, lc?.c.restMean != null ? lc.c.restMean.toFixed(4) : ""].join(",");
+        lc ? JSON.stringify(lc.label) : "", lc ? (lc.c.against ? 1 : 0) : "", k, n, lc?.c.restMean != null ? lc.c.restMean.toFixed(4) : "", JSON.stringify(dirCsvOf(dirOf, v.ticker, pairs))].join(",");
     });
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" })); a.download = `seasonal_rank_${h.key}_${res?.asOf ?? ""}.csv`; a.click();
   };
@@ -797,6 +838,7 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars, mv = P
             {th("next", swHeader("next", { soonDays: cfg.soonDays }), "text-right", undefined, swHint("next", { soonDays: cfg.soonDays }))}
             {th("course", COURSE_HEADER, "text-right", undefined, FORECAST_COURSE_HINT)}
             {th("rest", mv.isPrice ? REST_HEADER : swHeader("rest"), "text-right", undefined, mv.isPrice ? restHint() : swHint("rest"))}
+            {th("chart", DIRECTION_HEADER, "text-left", undefined, pairs ? pairDirectionHint() : directionHint())}
             <th />
           </tr>
         </thead>
@@ -832,10 +874,11 @@ function ForecastRank({ rows, scanRows, cfg, setCfg, filterBar, pairBars, mv = P
                       </>
                     );
                   })()}
+                  <td className="px-1.5" onClick={(e) => e.stopPropagation()}><ChartSaysCell get={dirOf} t={v.ticker} pair={pairs} testId={`srk-chart-says-${v.ticker}`} /></td>
                   <td className="px-1" onClick={(e) => e.stopPropagation()}><OpenInChartsButton ticker={v.ticker} source="Event Lab · Seasonal Rank" testId={`srk-chart-${v.ticker}`} /></td>
                 </tr>
                 {isOpen && res && (
-                  <tr className="border-b border-border"><td colSpan={16} className="px-3 py-2 bg-card/30">
+                  <tr className="border-b border-border"><td colSpan={17} className="px-3 py-2 bg-card/30">
                     <RowDetail v={v} asOf={res.asOf} days={res.horizonDays} adjusted={res.peers || res.calendarOnly} bars={bars.get(v.ticker) ?? []} onClose={() => setOpen(null)} mv={mv} />
                   </td></tr>
                 )}

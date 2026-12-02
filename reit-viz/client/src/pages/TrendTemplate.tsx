@@ -38,6 +38,8 @@ import MetricChangeControl from "@/components/MetricChangeControl";
 import { normalizeMetricParam, isPriceMetric } from "@shared/metricChange";
 import { primeSignalMetric } from "@/lib/signalSeries";
 import { Hinted } from "@/components/Hinted";
+import { DirectionBadge, DIRECTION_HEADER, directionHint, directionSort, directionCsv, directionFilterColumn } from "@/components/DirectionBadge";
+import { useAbsDirection, type DirCell } from "@/lib/useAbsDirection";
 
 const CIDS: CriterionId[] = ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"];
 const SHORT: Record<CriterionId, string> = { c1: "C1", c2: "C2", c3: "C3", c4: "C4", c5: "C5", c6: "C6", c7: "C7", c8: "C8" };
@@ -61,6 +63,9 @@ const TT_HEAD: Record<string, (c: TTCtx) => { label: string; hint: Hint }> = {
   pass: (c) => (c.metric
     ? { label: "Criteria met (of 7)", hint: { does: `How many of C1–C7 pass on the latest bar of ${c.metric}.`, read: "C8 (relative strength) is a price-relative concept, so it isn't graded on a metric." } }
     : { label: "Criteria met (of 8)", hint: { does: "How many of the 8 criteria pass on the latest bar.", read: "Sorts 8/8 first, then by RS. n/7 = only 7 could be graded (e.g. no RS or too little history)." } }),
+  // Absolute own-chart up/down (lib/directionColumns): today's nightly reading of the
+  // name's PRICE chart, whatever frame or metric the screen graded.
+  chart: () => ({ label: DIRECTION_HEADER, hint: directionHint() }),
   c1: (c) => ({ label: criterionHeader("c1", c.frame, c.params), hint: { does: `C1: ${criterionLabel("c1", c.frame)} (simple MAs).` } }),
   c2: (c) => ({ label: criterionHeader("c2", c.frame, c.params), hint: { does: `C2: ${criterionLabel("c2", c.frame)}.` } }),
   c3: (c) => ({ label: criterionHeader("c3", c.frame, c.params), hint: { does: `C3: the slow MA is higher than it was ${c.params.slopeMonths} month${c.params.slopeMonths === 1 ? "" : "s"} ago.`, read: "Minervini prefers at least 4–5 months of rise; see Months MA rising." } }),
@@ -80,12 +85,13 @@ const TT_HEAD: Record<string, (c: TTCtx) => { label: string; hint: Hint }> = {
   since: () => ({ label: "Passing since", hint: { does: "First bar of the current unbroken run in which C1–C7 all pass.", read: "≤ = the run reaches back to the first gradeable bar, so it began at or before this date. Blank when C1–C7 don't all pass today." } }),
 };
 
-function ttColumns(ctx: TTCtx): FilterColumn<TrendRow>[] {
+function ttColumns(ctx: TTCtx, dirOf: (t: string) => DirCell | null): FilterColumn<TrendRow>[] {
   const L = (k: string) => TT_HEAD[k](ctx).label;
   return [
     { key: "ticker", type: "text", label: L("ticker"), get: (r) => r.ticker },
     { key: "name", type: "text", label: L("name"), get: (r) => r.name },
     { key: "pass", type: "num", label: L("pass"), get: (r) => r.grade.passCount },
+    directionFilterColumn<TrendRow>((r) => dirOf(r.ticker), "chart"),
     ...CIDS.map((id): FilterColumn<TrendRow> => ({ key: id, type: "cat", label: L(id), get: (r) => passTxt(crit(r, id)?.pass) })),
     { key: "rs", type: "num", label: L("rs"), get: (r) => r.grade.values.rs },
     { key: "rsScope", type: "num", label: L("rsScope"), get: (r) => r.rsScope ?? null },
@@ -160,7 +166,10 @@ export default function TrendTemplate() {
   useExpandedSync("trend-template", openKey, setOpenKey);
 
   const ttCtx = useMemo<TTCtx>(() => ({ frame: ranFrame, params, metric: ranMetric }), [ranFrame, params, ranMetric]);
-  const ttCols = useMemo(() => ttColumns(ttCtx), [ttCtx]);
+  // Chart says: each graded name's own-chart up / down (absolute) — lib/useAbsDirection.
+  const dirSymbols = useMemo(() => rows.map((r) => r.ticker), [rows]);
+  const { get: dirOf } = useAbsDirection(dirSymbols);
+  const ttCols = useMemo(() => ttColumns(ttCtx, dirOf), [ttCtx, dirOf]);
   const cf = useColumnFilters(ttCols, { persistKey: "trend-template" });
   const sort = useTableSort<TrendRow>("pass", "desc", "desc", "trend-template");
 
@@ -246,6 +255,7 @@ export default function TrendTemplate() {
     if (key === "ticker") return r.ticker;
     if (key === "name") return r.name;
     if (key === "pass") return r.grade.passCount + (r.grade.allPass ? 0.5 : 0) + (r.grade.values.rs ?? 0) / 1000;
+    if (key === "chart") return directionSort(dirOf(r.ticker));
     if ((CIDS as string[]).includes(key)) { const p = crit(r, key as CriterionId)?.pass; return p === true ? 1 : p === false ? 0 : null; }
     if (key === "rs") return r.grade.values.rs;
     if (key === "rsScope") return r.rsScope ?? null;
@@ -255,7 +265,7 @@ export default function TrendTemplate() {
     if (key === "months") return r.grade.values.monthsRising;
     if (key === "since") return r.grade.since;
     return null;
-  }), [filtered, sort]);
+  }), [filtered, sort, dirOf]);
 
   const summary = useMemo(() => {
     const all = rows.filter((r) => r.grade.allPass).length;
@@ -269,11 +279,11 @@ export default function TrendTemplate() {
   }, [rows, total]);
 
   const exportCsv = useCallback(() => {
-    const head = ["Ticker", "Name", "Pass", "Graded", ...CIDS.map((c) => SHORT[c]), "RS (C8)", "RS source", "RS vs scope", "% above 52w low", "% from 52w high", "Slow MA slope %", "Months rising", "Passing since"];
+    const head = ["Ticker", "Name", "Pass", "Graded", "chart_says", ...CIDS.map((c) => SHORT[c]), "RS (C8)", "RS source", "RS vs scope", "% above 52w low", "% from 52w high", "Slow MA slope %", "Months rising", "Passing since"];
     const lines = [head.join(",")];
     for (const r of sorted) {
       const v = r.grade.values;
-      lines.push([r.ticker, `"${(r.name || "").replace(/"/g, "'")}"`, r.grade.passCount, r.grade.graded, ...CIDS.map((c) => passTxt(crit(r, c)?.pass)),
+      lines.push([r.ticker, `"${(r.name || "").replace(/"/g, "'")}"`, r.grade.passCount, r.grade.graded, `"${directionCsv(dirOf(r.ticker))}"`, ...CIDS.map((c) => passTxt(crit(r, c)?.pass)),
         v.rs ?? "", r.rsSource ?? "", r.rsScope ?? "", v.pctAboveLow?.toFixed(2) ?? "", v.pctBelowHigh?.toFixed(2) ?? "", v.slowSlopePct?.toFixed(3) ?? "", v.monthsRising ?? "", r.grade.since ?? ""].join(","));
     }
     const a = document.createElement("a");
@@ -281,7 +291,7 @@ export default function TrendTemplate() {
     a.download = `trend_template_${ranFrame}_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(a.href);
-  }, [sorted, ranFrame]);
+  }, [sorted, ranFrame, dirOf]);
 
   const spec = TREND_FRAMES[frame];
   const stale = rows.length > 0 && ranFrame !== frame;
@@ -409,6 +419,7 @@ export default function TrendTemplate() {
                   {th("ticker")}
                   {th("name")}
                   {th("pass", "center")}
+                  {th("chart")}
                   {CIDS.map((id) => th(id, "center"))}
                   {th("rs", "right")}
                   {th("rsScope", "right")}
@@ -433,6 +444,7 @@ export default function TrendTemplate() {
                         </td>
                         <td className="px-1.5 py-1 text-muted-foreground truncate max-w-[200px]" title={r.name}>{r.name}</td>
                         <td className="px-1.5 py-1 text-center"><PassBadge n={r.grade.passCount} graded={r.grade.graded} total={total} /></td>
+                        <td className="px-1.5 py-1 text-left text-[11px]"><DirectionBadge cell={dirOf(r.ticker)} testId={`tt-chart-says-${r.ticker}`} /></td>
                         {CIDS.map((id) => { const c = crit(r, id); return <td key={id} className="px-1 py-1 text-center"><Mark p={c?.pass} title={c ? `${c.label}: ${c.detail}` : ""} /></td>; })}
                         <td className="px-1.5 py-1 text-right font-mono" title={r.rsSource === "scope" ? "Not in the global RS table: ranked within this scope" : r.rsSource === "global" ? "Global universe RS" : undefined}>
                           {r.grade.values.rs ?? "—"}{r.rsSource === "scope" && rsInfo?.global ? <sup className="text-amber-400">ˢ</sup> : null}
@@ -447,12 +459,12 @@ export default function TrendTemplate() {
                         </td>
                       </tr>
                       {open && (
-                        <tr><td colSpan={17} className="p-0 border-b border-border/50"><TrendDetail row={r} frame={ranFrame} params={params} metric={ranMetric} onClose={() => setOpenKey(null)} /></td></tr>
+                        <tr><td colSpan={18} className="p-0 border-b border-border/50"><TrendDetail row={r} frame={ranFrame} params={params} metric={ranMetric} onClose={() => setOpenKey(null)} /></td></tr>
                       )}
                     </Fragment>
                   );
                 })}
-                {sorted.length === 0 && <tr><td colSpan={17} className="py-6 text-center text-muted-foreground">No names match these filters.</td></tr>}
+                {sorted.length === 0 && <tr><td colSpan={18} className="py-6 text-center text-muted-foreground">No names match these filters.</td></tr>}
               </tbody>
             </table>
           </div>

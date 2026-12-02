@@ -94,6 +94,8 @@ import { HintTh } from "@/components/ValidateTable";
 import { filterLabelOf, headerOf, helpOf } from "@/lib/columns/types";
 import { COHORT_COLUMNS, RANK_COL, RANK_GROUP_HELP, RANK_SECTIONS, type RankColCtx } from "@/lib/rankingColumns";
 import "@/lib/hints/ranking"; // registers the page's control hints (Table + Validate)
+import { DirectionBadge, directionSort, directionCsv, directionFilterColumn } from "@/components/DirectionBadge";
+import { useAbsDirection, type DirCell } from "@/lib/useAbsDirection";
 
 // ── Ranking Templates ──
 interface RankingTemplate {
@@ -277,6 +279,9 @@ interface ColumnVisibility {
   groupPctile: Record<ClassLevelKey, boolean>;
   // per-level group z-scores
   groupZScore: Record<ClassLevelKey, boolean>;
+  /** Per-NAME (not per-metric) "Chart says" column: the name's own-chart up / down
+   *  (lib/useAbsDirection). Not counted by countVisibleCols. */
+  chartSays: boolean;
 }
 
 const DEFAULT_COL_VIS: ColumnVisibility = {
@@ -285,6 +290,7 @@ const DEFAULT_COL_VIS: ColumnVisibility = {
   histPctile: true,
   histZScore: false,
   sparkline: true,
+  chartSays: true,
   groupPctile: {
     economy: false,
     sector: false,
@@ -735,7 +741,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
   // filters line up with the dynamic per-metric columns (filters on hidden columns are
   // kept but ignored). Revision/attribution data is fetched further down, so their
   // getters read it through a ref refreshed every render (filteredRows depends on both).
-  const cfLateDataRef = useRef<{ rev: Map<string, RevisionData>; attr: Record<string, AttributionRow> }>({ rev: new Map(), attr: {} });
+  const cfLateDataRef = useRef<{ rev: Map<string, RevisionData>; attr: Record<string, AttributionRow>; dir: (t: string) => DirCell | null }>({ rev: new Map(), attr: {}, dir: () => null });
   // Header / filter-label context for lib/rankingColumns.ts (computed here, not from
   // effectiveAvgDays below, because this memo runs first).
   const colAvgDays = avgDays === "custom" ? (parseInt(customDays) || 0) : (parseInt(avgDays) || 0);
@@ -760,6 +766,8 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
       if (colVis.histZScore) cols.push({ key: `sub:hz::${m}`, type: "num", label: fl("hz", m), get: (r) => r.histZScore[m] });
     }
     if (ms.length > 1) cols.push({ key: "compositeZ", type: "num", label: fl("compositeZ"), get: (r) => r.compositeZ });
+    // Chart says ("cat": Up / Lean up / Flat / Lean down / Down) — read through the ref like rev/attr.
+    if (colVis.chartSays) cols.push(directionFilterColumn<CompositeRow>((r) => cfLateDataRef.current.dir(r.ticker)));
     if (showRevisions) {
       cols.push(
         { key: "rev30d", type: "num", label: fl("rev30d"), get: (r) => cfLateDataRef.current.rev.get(r.ticker)?.rev30d },
@@ -1041,12 +1049,16 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [compositeRows, search, classFilters, manualTickers, activeMetrics, universeTickers, basketScope.members, geo.filterByGeo, tagVersion]);
 
-  cfLateDataRef.current = { rev: revisionMap, attr: attributionMap };
+  // Chart says: each name's own-chart up / down (absolute; the composite is relative) —
+  // lib/useAbsDirection, shared nightly file; names missing from it are fetched on demand.
+  const dirSymbols = useMemo(() => baseRows.map((r) => r.ticker), [baseRows]);
+  const { get: dirOf } = useAbsDirection(dirSymbols);
+  cfLateDataRef.current = { rev: revisionMap, attr: attributionMap, dir: dirOf };
   const filteredRows = useMemo(
     () => cf.apply(baseRows),
-    // revisionMap / attributionMap feed the rev*/attr* getters via cfLateDataRef.
+    // revisionMap / attributionMap / dirOf feed the rev*/attr*/chartSays getters via cfLateDataRef.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [cf.apply, baseRows, revisionMap, attributionMap],
+    [cf.apply, baseRows, revisionMap, attributionMap, dirOf],
   );
 
   const sorted = useMemo(() => {
@@ -1056,6 +1068,9 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
       if (sortCol === "compositeZ") {
         av = a.compositeZ ?? inf;
         bv = b.compositeZ ?? inf;
+      } else if (sortCol === "chartSays") {
+        av = directionSort(dirOf(a.ticker)) ?? inf;
+        bv = directionSort(dirOf(b.ticker)) ?? inf;
       } else if (sortCol === "rev30d" || sortCol === "rev60d" || sortCol === "rev90d") {
         const ra = revisionMap.get(a.ticker);
         const rb = revisionMap.get(b.ticker);
@@ -1098,7 +1113,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
       }
       return sortDir === "asc" ? av - bv : bv - av;
     });
-  }, [filteredRows, sortCol, sortDir, revisionMap, showRevisions, attributionMap]);
+  }, [filteredRows, sortCol, sortDir, revisionMap, showRevisions, attributionMap, dirOf]);
 
   // Validate tab inputs: the Table's scope (universe ∩ basket ∩ class filters ∩
   // geo, before per-column filters) and the classification of each name.
@@ -1215,7 +1230,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
     const attrHeaders = showAttribution
       ? ["Attr Total%", "Attr Multiple%", "Attr Estimate%", "Attr Multiple Share%"]
       : [];
-    const headers = [...baseHeaders, ...metricHeaders, ...(activeMetrics.length > 1 ? ["Composite Z"] : []), ...attrHeaders];
+    const headers = [...baseHeaders, ...metricHeaders, ...(activeMetrics.length > 1 ? ["Composite Z"] : []), ...(colVis.chartSays ? ["chart_says"] : []), ...attrHeaders];
     const lines = sorted.map((r, i) => {
       const base = [i + 1, r.ticker, `"${r.name}"`, `"${r.subindustry}"`];
       const metricVals: (string | number)[] = [];
@@ -1231,6 +1246,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
         if (colVis.histZScore) metricVals.push(r.histZScore[m]?.toFixed(2) ?? "");
       }
       if (activeMetrics.length > 1) metricVals.push(r.compositeZ?.toFixed(2) ?? "");
+      if (colVis.chartSays) metricVals.push(`"${directionCsv(dirOf(r.ticker))}"`);
       if (showAttribution) {
         const ar = attributionMap[r.ticker];
         metricVals.push(ar?.totalPct?.toFixed(2) ?? "");
@@ -1276,7 +1292,8 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
       setSortDir(sortDir === "asc" ? "desc" : "asc");
     } else {
       setSortCol(col);
-      setSortDir("asc");
+      // Chart says opens Up-first (highest score); every other column low-first.
+      setSortDir(col === "chartSays" ? "desc" : "asc");
     }
   };
 
@@ -1798,6 +1815,14 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                 {label}
               </DropdownMenuItem>
             ))}
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel className="text-[10px]">Per-Name Columns</DropdownMenuLabel>
+            <DropdownMenuItem className="text-[11px] cursor-pointer gap-2" onClick={(e) => { e.preventDefault(); toggleColVis("chartSays"); }} data-testid="rank-colvis-chart">
+              <span className={`w-3.5 h-3.5 rounded border flex items-center justify-center ${colVis.chartSays ? "bg-primary border-primary" : "border-muted-foreground/40"}`}>
+                {colVis.chartSays && <Check className="w-2.5 h-2.5 text-primary-foreground" />}
+              </span>
+              {headerOf(RANK_COL.chartSays, rcx())} (own chart: up / down)
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
         <HintExplainer id="rank-columns-btn" />
@@ -1927,6 +1952,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                 <tr className="border-b border-border/30 text-[9px] uppercase tracking-wider text-muted-foreground dark:text-muted-foreground/85" data-testid="rank-section-row">
                   <th colSpan={4} />
                   <th colSpan={activeMetrics.length * countVisibleCols(colVis) + (activeMetrics.length > 1 ? 1 : 0)} className="text-center px-1 py-0.5 font-semibold border-l border-border/30">{RANK_SECTIONS.metric}</th>
+                  {colVis.chartSays && <th />}
                   {showRevisions && <th colSpan={5} className="text-center px-1 py-0.5 font-semibold border-l border-border/30">{RANK_SECTIONS.revisions}</th>}
                   {showAttribution && <th colSpan={5} className="text-center px-1 py-0.5 font-semibold border-l border-border/30">{RANK_SECTIONS.split}</th>}
                 </tr>
@@ -1959,6 +1985,19 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                       <ArrowUpDown className="w-2.5 h-2.5" />
                     </button></Hinted>
                     <ColumnFilterButton cf={cf} columnKey="compositeZ" rows={baseRows} className="ml-0.5" />
+                  </th>
+                )}
+                {colVis.chartSays && (
+                  <th className="text-left px-2 py-1.5 border-l border-border/30 whitespace-nowrap">
+                    <Hinted id="rank-sort-chart"><button
+                      className="inline-flex items-center gap-0.5 hover:text-foreground text-muted-foreground font-medium text-[10px]"
+                      onClick={() => handleSort("chartSays")}
+                      data-testid="rank-sort-chart"
+                    >
+                      {headerOf(RANK_COL.chartSays, rcx())}
+                      <ArrowUpDown className="w-2.5 h-2.5" />
+                    </button></Hinted>
+                    <ColumnFilterButton cf={cf} columnKey="chartSays" rows={baseRows} className="ml-0.5" />
                   </th>
                 )}
                 {showRevisions && (
@@ -2019,6 +2058,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                   </React.Fragment>
                 ))}
                 {activeMetrics.length > 1 && <th />}
+                {colVis.chartSays && <th />}
                 {showRevisions && (
                   <React.Fragment>
                     <th className="px-1 py-0.5 text-right border-l border-border/20">
@@ -2057,7 +2097,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
             </thead>
             <tbody>
               {(() => {
-                const totalCols = 4 + activeMetrics.length * countVisibleCols(colVis) + (activeMetrics.length > 1 ? 1 : 0) + (showRevisions ? 5 : 0) + (showAttribution ? 5 : 0);
+                const totalCols = 4 + activeMetrics.length * countVisibleCols(colVis) + (activeMetrics.length > 1 ? 1 : 0) + (colVis.chartSays ? 1 : 0) + (showRevisions ? 5 : 0) + (showAttribution ? 5 : 0);
                 const renderRow = (row: CompositeRow, rank: number) => {
                 const openRow = () => navigateToChart(row.ticker);
                 return (
@@ -2157,6 +2197,11 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                   {activeMetrics.length > 1 && (
                     <td className={`px-2 py-1 text-center font-mono font-semibold tabular-nums border-l border-border/30 ${zColor(row.compositeZ)}`}>
                       {row.compositeZ !== null ? row.compositeZ.toFixed(2) : "—"}
+                    </td>
+                  )}
+                  {colVis.chartSays && (
+                    <td className="px-2 py-1 text-left text-[10px] border-l border-border/30">
+                      <DirectionBadge cell={dirOf(row.ticker)} testId={`rank-chart-says-${row.ticker}`} />
                     </td>
                   )}
                   {showRevisions && (() => {

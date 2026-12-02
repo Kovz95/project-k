@@ -1,7 +1,7 @@
 // Rank Matrix › Pairs: the four pair rankings side by side, one directional call per
 // pair (lib/pairMatrix). Agreement = mean position (50 = no consensus), Split = how far
 // apart the calls are, Conflict = rankings favouring different legs.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, Loader2, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Hinted } from "@/components/Hinted";
@@ -17,13 +17,20 @@ import { validatePairMatrix, pairFwdByMonth, type PMHist, type PMValidate } from
 import { loadOhlc, monthEndDates, type RMName, type RMOhlc } from "@/lib/rankMatrixRun";
 import { scopePairs } from "@/lib/pairEarnings";
 import { pairKey, legsOf } from "@/lib/pairMatrix";
+import { DirectionBadge, DIRECTION_HEADER, directionPairHint, directionSort, directionCsv } from "@/components/DirectionBadge";
+import { useAbsDirection } from "@/lib/useAbsDirection";
+import type { Hint } from "@/lib/hints/types";
 
 type Peers = "subindustry" | "any";
-type SortKey = PMColKey | "consensus" | "split" | "pair";
+type SortKey = PMColKey | "consensus" | "split" | "pair" | "chart";
 type St = { status: "running" | "done" | "error"; done: number; total: number; error?: string };
 const f1 = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(0));
 /** Diverging: leg A side blue, leg B side amber, intensity = distance from 50. */
 const tint = (pos: number) => `hsla(${pos >= 50 ? 205 : 35}, 75%, 45%, ${Math.min(0.75, (Math.abs(pos - 50) / 50) * 0.75 + 0.05)})`;
+/** Chart says on a pair row (docs/absolute-direction-plan.md §4, P3c): both legs' own-chart readings. */
+const PAIR_DIR_HINT = directionPairHint("The consensus long leg / the other leg");
+/** The consensus long leg first (A when there's no consensus). */
+const legPair = (r: PMRow): [string, string] => { const l = r.consensus?.long ?? r.a; return [l, l === r.a ? r.b : r.a]; };
 
 export function PairMatrixTab({ names }: { names: RMName[] }) {
   const [peers, setPeers] = usePersistedState<Peers>("reit-viz:rank-matrix:pair-peers", "subindustry");
@@ -78,20 +85,27 @@ export function PairMatrixTab({ names }: { names: RMName[] }) {
 
   const colList = useMemo(() => PM_COLUMNS.map((c) => cols[c.k]).filter((c): c is PMColumn => !!c), [cols]);
   const rows = useMemo(() => buildPairMatrix(colList, 1), [colList]);
+  // Chart says: each leg's own-chart up / down (absolute) — lib/useAbsDirection.
+  const { get: dirOf } = useAbsDirection(useMemo(() => names.map((n) => n.ticker), [names]));
+  /** The pair's chart spread: consensus-long score minus the other leg's (null when a leg has no reading). */
+  const chartSpread = useCallback((r: PMRow): number | null => {
+    const [l, s] = legPair(r); const a = directionSort(dirOf(l)), b = directionSort(dirOf(s));
+    return a == null || b == null ? null : a - b;
+  }, [dirOf]);
   const shown = useMemo(() => {
     const v = rows.filter((r) => r.have >= minHave && (!onlyConflict || r.conflict));
-    const key = (r: PMRow): number | string | null => sort.k === "pair" ? r.key : sort.k === "consensus" ? r.consensus?.strength ?? null : sort.k === "split" ? r.split : r.cells[sort.k] ? Math.abs(r.cells[sort.k]!.pos - 50) : null;
+    const key = (r: PMRow): number | string | null => sort.k === "pair" ? r.key : sort.k === "consensus" ? r.consensus?.strength ?? null : sort.k === "split" ? r.split : sort.k === "chart" ? chartSpread(r) : r.cells[sort.k] ? Math.abs(r.cells[sort.k]!.pos - 50) : null;
     return v.sort((a, b) => { const x = key(a), y = key(b); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : 0) * sort.dir; });
-  }, [rows, minHave, onlyConflict, sort]);
-  const th = (k: SortKey, label: string, title: string, sub?: React.ReactNode) => (
+  }, [rows, minHave, onlyConflict, sort, chartSpread]);
+  const th = (k: SortKey, label: string, title: string | Hint, sub?: React.ReactNode) => (
     <th key={k} className="px-1.5 text-right align-bottom font-normal whitespace-normal cursor-pointer select-none hover:text-foreground" onClick={() => setSort((s) => ({ k, dir: s.k === k ? (-s.dir as 1 | -1) : k === "pair" ? 1 : -1 }))} data-testid={`rmxp-sort-${k}`} data-col={k}>
       <div><ColHead col={k} align="right" hintId={`rmxp-col-${k}`} hint={title} label={<>{label}{sort.k === k ? (sort.dir < 0 ? " ▼" : " ▲") : ""}</>} /></div>{sub}
     </th>
   );
   const csv = () => {
-    const head = ["pair", "consensus_long", "consensus_strength", "split", "conflict", ...PM_COLUMNS.flatMap((c) => [`${c.k}_long`, `${c.k}_strength_pct`, `${c.k}_reading`])];
+    const head = ["pair", "consensus_long", "consensus_strength", "split", "conflict", "chart_says_long", "chart_says_short", ...PM_COLUMNS.flatMap((c) => [`${c.k}_long`, `${c.k}_strength_pct`, `${c.k}_reading`])];
     const q = (s: string) => `"${s.replace(/"/g, '""')}"`;
-    const lines = shown.map((r) => [`${r.a}/${r.b}`, r.consensus?.long ?? "", f1(r.consensus?.strength), f1(r.split), r.conflict ? "yes" : "", ...PM_COLUMNS.flatMap((c) => { const x = r.cells[c.k]; return x ? [x.long, x.strengthPct.toFixed(0), q(x.text)] : ["", "", ""]; })].join(","));
+    const lines = shown.map((r) => [`${r.a}/${r.b}`, r.consensus?.long ?? "", f1(r.consensus?.strength), f1(r.split), r.conflict ? "yes" : "", ...legPair(r).map((t) => q(directionCsv(dirOf(t)))), ...PM_COLUMNS.flatMap((c) => { const x = r.cells[c.k]; return x ? [x.long, x.strengthPct.toFixed(0), q(x.text)] : ["", "", ""]; })].join(","));
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" })); a.download = "rank_matrix_pairs.csv"; a.click();
   };
 
@@ -154,6 +168,7 @@ export function PairMatrixTab({ names }: { names: RMName[] }) {
               <th className="px-1.5 text-left align-bottom font-normal cursor-pointer select-none hover:text-foreground" onClick={() => setSort((s) => ({ k: "pair", dir: s.k === "pair" ? (-s.dir as 1 | -1) : 1 }))} data-testid="rmxp-sort-pair" data-col="pair"><ColHead col="pair" hintId="rmxp-col-pair" hint={RMX_HINTS["rmxp-col-pair"]} label={<>Pair{sort.k === "pair" ? (sort.dir < 0 ? " ▼" : " ▲") : ""}</>} /></th>
               {th("consensus", "Consensus long (strength 0–100)", "The leg the average call favours, and how strongly (0–100). The small number = rankings calling.")}
               {th("split", "Disagreement", "Max − min call position: high = the rankings point at different legs. (Not the same as Split on the Stocks tab.)")}
+              {th("chart", DIRECTION_HEADER, PAIR_DIR_HINT)}
               {PM_COLUMNS.map((c) => {
                 const col = cols[c.k];
                 return th(c.k, c.head, `${c.label}: ${c.reads}.\nBacktest t (small line below): ${col?.t == null ? col?.tNote ?? "—" : `t ${col.t.toFixed(2)} (${col.tNote})`} — that ranking's own walk-forward Validate t.`,
@@ -167,6 +182,11 @@ export function PairMatrixTab({ names }: { names: RMName[] }) {
                   <td className="px-1.5 font-bold whitespace-nowrap">{r.a} / {r.b}{r.conflict ? <span className="ml-1 text-[9px] text-amber-400" title="Rankings favour different legs">⇄</span> : null}</td>
                   <td className="px-1.5 text-right whitespace-nowrap" style={r.agreement != null ? { background: tint(r.agreement) } : undefined}>{r.consensus ? <>long <b>{r.consensus.long}</b> {r.consensus.strength.toFixed(0)}<span className="text-[9px] text-muted-foreground"> · {r.have}</span></> : "—"}</td>
                   <td className="px-1.5 text-right">{f1(r.split)}</td>
+                  {(() => { const [l, s] = legPair(r); const key = `${r.a}-${r.b}`; return (
+                    <td className="px-1.5 text-right whitespace-nowrap" data-testid={`rmxp-chart-says-${key}`} data-spread={chartSpread(r) ?? ""}>
+                      <span className="text-muted-foreground">{l}</span> <DirectionBadge cell={dirOf(l)} compact days={false} testId={`rmxp-chart-says-long-${key}`} />
+                      <span className="text-muted-foreground"> / {s}</span> <DirectionBadge cell={dirOf(s)} compact days={false} testId={`rmxp-chart-says-short-${key}`} />
+                    </td>); })()}
                   {PM_COLUMNS.map((c) => {
                     const x = r.cells[c.k];
                     return <td key={c.k} className="px-1.5 text-right whitespace-nowrap" style={x ? { background: tint(x.pos) } : undefined} title={x ? x.text : "no call"} data-testid={`rmxp-cell-${r.a}-${r.b}-${c.k}`}>{x ? <>{x.long} <span className="text-[9px] opacity-80">{x.strengthPct.toFixed(0)}</span></> : <span className="opacity-30">—</span>}</td>;

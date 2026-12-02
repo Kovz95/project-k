@@ -101,7 +101,7 @@ export const RANKING_HINTS: HintCatalog = {
   },
   "rank-history-custom": { does: "History lookback in trading days (5–5000); Enter or blur applies." },
   "rank-columns-btn": {
-    does: "Choose which sub-columns every metric shows: the value Now (or its N-day average), cross-sectional z (Z vs all names), a percentile and / or z within each classification level, own-history percentile and z, and the History sparkline.",
+    does: "Choose which sub-columns every metric shows: the value Now (or its N-day average), cross-sectional z (Z vs all names), a percentile and / or z within each classification level, own-history percentile and z, and the History sparkline. Also shows or hides the Chart says column (each name's own-chart up / down).",
     read: "Group columns compare a name only with names sharing its value at that level (Subindustry %ile is on by default); history columns compare a name with its own past.",
     note: "Hidden columns keep their filters but those filters are ignored; the CSV export follows the visible set.",
   },
@@ -130,6 +130,7 @@ export const RANKING_HINTS: HintCatalog = {
   // The page passes live context (metric, level, estimate, window); these registry
   // copies use generic wording. Click a header to sort.
   "rank-sort-composite": colHint("compositeZ"),
+  "rank-sort-chart": colHint("chartSays"),
   "rank-sort-val": colHint("val"),
   "rank-sort-z": colHint("z"),
   "rank-sort-gp": colHint("gp"),
@@ -203,6 +204,7 @@ export const RANKING_EXPLAINERS: ExplainerCatalog = {
       { label: "%ile vs own history", does: "Share of the name's own past values (History window) strictly below today's.", reads: "Low = cheap versus its own history." },
       { label: "Z vs own history", does: "(today − own mean) ÷ own σ over the History window.", reads: "Off by default." },
       { label: "History", does: "Sparkline of the metric over the History window with today marked.", reads: "Visual only." },
+      { label: "Chart says", does: "One column per name (not per metric): its own chart's up / down reading, absolute rather than vs the other names.", reads: "On by default; the last item in this menu." },
     ],
   },
   "rk-val-scope": {

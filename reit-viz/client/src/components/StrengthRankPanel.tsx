@@ -13,6 +13,8 @@ import { createSweepPool } from "@/lib/sweepPool";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { usePublishRankSettings } from "@/lib/rankSettings";
 import { COMPONENTS, computeStrength, scoreGroup, validateStrength, type CompKey, type StrBars, type StrTicker } from "@/lib/strengthRank";
+import { DirectionBadge, DIRECTION_HEADER, directionHint, directionCsv } from "@/components/DirectionBadge";
+import { useAbsDirection } from "@/lib/useAbsDirection";
 
 const pct = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 const f2 = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
@@ -74,6 +76,8 @@ export function StrengthRankPanel({ tickers }: { tickers: string[] }) {
     const sc = scoreGroup(current.rows.map((r) => r.now), enabled);
     return sc.map((s, i) => ({ ...s, ticker: current.rows[i].ticker })).sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
   }, [current, enabled]);
+  // Chart says: each ranked name's own-chart up / down (absolute; the score is relative) — lib/useAbsDirection.
+  const { get: dirOf } = useAbsDirection(useMemo(() => ranked.map((r) => r.ticker), [ranked]));
   const val = useMemo(() => (current ? validateStrength(current.rows, enabled, h) : null), [current, enabled, h]);
   const comp = val?.tests.find((x) => x.k === "score");
   const rsT = val?.tests.find((x) => x.k === "rs");
@@ -82,8 +86,8 @@ export function StrengthRankPanel({ tickers }: { tickers: string[] }) {
     : comp.t <= -2 ? `Higher-scored stocks did WORSE (composite IC t ${comp.t.toFixed(2)}): strength mean-reverted over ${h} bars on this scope.`
     : `The strength score didn't predict the next ${h} bars (composite IC t ${comp.t.toFixed(2)}).`;
   const csv = () => {
-    const head = ["rank", "ticker", "score", "tt_daily", "tt_weekly", "rs_pct", "slope_d", "slope_w", "timeframes_up"];
-    const lines = ranked.map((r, i) => [r.score == null ? "" : i + 1, r.ticker, r.score?.toFixed(1) ?? "", r.p.ttD ?? "", r.p.ttW ?? "", r.rsPct?.toFixed(0) ?? "", r.p.slopeD, r.p.slopeW, r.p.mtf ?? ""].join(","));
+    const head = ["rank", "ticker", "score", "chart_says", "tt_daily", "tt_weekly", "rs_pct", "slope_d", "slope_w", "timeframes_up"];
+    const lines = ranked.map((r, i) => [r.score == null ? "" : i + 1, r.ticker, r.score?.toFixed(1) ?? "", `"${directionCsv(dirOf(r.ticker))}"`, r.p.ttD ?? "", r.p.ttW ?? "", r.rsPct?.toFixed(0) ?? "", r.p.slopeD, r.p.slopeW, r.p.mtf ?? ""].join(","));
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" })); a.download = "technical_strength_rank.csv"; a.click();
   };
   const slope = (v: 1 | -1 | 0) => (v > 0 ? <span className="text-emerald-400">▲</span> : v < 0 ? <span className="text-rose-400">▼</span> : <span className="text-muted-foreground">—</span>);
@@ -132,6 +136,7 @@ export function StrengthRankPanel({ tickers }: { tickers: string[] }) {
                   <thead className="sticky top-0 z-20 bg-card text-muted-foreground text-[10px] [&_th]:bg-card"><tr>
                     {th("rank", "Rank", "Position by strength score.")}{th("ticker", "Ticker", "The stock.", "left")}
                     {th("score", "Strength score (0–100)", "Weighted composite of the enabled components, 0–100. Higher = technically stronger.")}
+                    {th("chart", DIRECTION_HEADER, directionHint(), "left")}
                     {th("tt-d", "Trend Template daily (of 7)", "Minervini Trend Template criteria C1–C7 met on daily bars.")}
                     {th("tt-w", "Trend Template weekly (of 7)", "Minervini Trend Template criteria C1–C7 met on weekly bars.")}
                     {th("rs", "RS %ile", "Relative-strength percentile within this scope (weighted 3/6/9/12-month return). 100 = strongest.")}
@@ -145,6 +150,7 @@ export function StrengthRankPanel({ tickers }: { tickers: string[] }) {
                         <td className="px-1.5 text-right text-muted-foreground">{r.score == null ? "—" : i + 1}</td>
                         <td className="px-1.5 font-bold">{r.ticker}</td>
                         <td className={`px-1.5 text-right font-semibold ${tone(r.score)}`}>{r.score == null ? "—" : r.score.toFixed(0)}</td>
+                        <td className="px-1.5 text-left font-sans"><DirectionBadge cell={dirOf(r.ticker)} testId={`str-chart-says-${r.ticker}`} /></td>
                         <td className="px-1.5 text-right">{r.p.ttD ?? "—"}/7</td>
                         <td className="px-1.5 text-right">{r.p.ttW ?? "—"}/7</td>
                         <td className="px-1.5 text-right">{r.rsPct == null ? "—" : r.rsPct.toFixed(0)}</td>

@@ -6,7 +6,7 @@
 // from JSX markers, so they are named here:
 //   <Hinted id="prk-setups-col-rank"> <Hinted id="prk-setups-col-name"> <Hinted id="prk-setups-col-score">
 //   <Hinted id="prk-setups-col-long"> <Hinted id="prk-setups-col-short"> <Hinted id="prk-setups-col-neutral">
-//   <Hinted id="prk-setups-col-agree"> <Hinted id="prk-setups-col-edge">
+//   <Hinted id="prk-setups-col-agree"> <Hinted id="prk-setups-col-edge"> <Hinted id="prk-setups-col-chart">
 //   <Hinted id="prk-setups-model-col-label"> <Hinted id="prk-setups-model-col-w"> <Hinted id="prk-setups-model-col-t">
 //   <Hinted id="prk-setups-model-col-pre"> <Hinted id="prk-setups-model-col-post"> <Hinted id="prk-setups-model-col-status">
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
@@ -24,6 +24,8 @@ import { MA_TYPES, type MaType } from "@/lib/maEngine";
 import { SETUPS_DEFAULTS, SETUPS_HORIZON_LABEL, type SetupsCfg } from "@/lib/pairSetups";
 import { SETUPS_SPLIT_DATE, type SetupsRunResult, type HorizonResult, type PairCall, type ValStat, type PeriodVal } from "@/lib/pairSetupsRun";
 import type { Aggregation } from "@/lib/pairRank";
+import { DirectionBadge, DIRECTION_HEADER, directionSort } from "@/components/DirectionBadge";
+import { useAbsDirection } from "@/lib/useAbsDirection";
 
 const SETTINGS_KEY = "reit-viz:pair-rank:setups-v1";
 export type SetupsView = "rank" | "pairs" | "model" | "validate" | "log";
@@ -194,7 +196,7 @@ export function PairSetupsTab({ legs, settings, onSettings }: { legs: string[]; 
 
 // ── Ranking ────────────────────────────────────────────────────────────────
 
-type RankKey = "rank" | "ticker" | "score" | "edge" | "long" | "short" | "neutral" | "agree";
+type RankKey = "rank" | "ticker" | "score" | "edge" | "long" | "short" | "neutral" | "agree" | "chart";
 function RankView({ result, H }: { result: SetupsRunResult; H: HorizonResult }) {
   const sort = useSort<RankKey>("rank", true);
   const best = useMemo(() => {
@@ -208,10 +210,13 @@ function RankView({ result, H }: { result: SetupsRunResult; H: HorizonResult }) 
     }
     return { forN, against };
   }, [H]);
+  // Chart says: each name's own-chart up / down (absolute; this ranking is relative) — lib/useAbsDirection.
+  const { get: dirOf } = useAbsDirection(result.legs);
   const rows = useMemo(() => H.order.map((idx, r) => {
     const st = H.stats.find((s) => s.idx === idx);
-    return { idx, rank: r + 1, ticker: result.legs[idx], score: H.score[idx], edge: H.avgEdgeBp[idx], long: st?.wins ?? 0, short: st?.losses ?? 0, neutral: st?.neutral ?? 0, agree: st ? st.agreement * 100 : null };
-  }), [H, result.legs]);
+    const dir = dirOf(result.legs[idx]);
+    return { idx, rank: r + 1, ticker: result.legs[idx], score: H.score[idx], edge: H.avgEdgeBp[idx], long: st?.wins ?? 0, short: st?.losses ?? 0, neutral: st?.neutral ?? 0, agree: st ? st.agreement * 100 : null, dir, chart: directionSort(dir) };
+  }), [H, result.legs, dirOf]);
   const sorted = useMemo(() => [...rows].sort((a, b) => (sort.key === "rank" ? (sort.asc ? a.rank - b.rank : b.rank - a.rank) : sort.cmp(a[sort.key] as any, b[sort.key] as any))), [rows, sort.key, sort.asc]);
   const th = (k: RankKey, label: string, hint: string, right = true) => (
     <th className={`${HEAD_CELL} px-2 py-1 ${right ? "text-right" : "text-left"}`}><Hinted id={hint} span><button className="inline-flex items-center gap-0.5 text-muted-foreground hover:text-foreground" onClick={() => sort.click(k)} data-testid={`prk-setups-rank-sort-${k}`}>{label} {sort.icon(k)}</button></Hinted></th>
@@ -222,7 +227,7 @@ function RankView({ result, H }: { result: SetupsRunResult; H: HorizonResult }) 
         <thead className={STICKY_HEAD}><tr className="border-b border-border">
           {th("rank", "#", "prk-setups-col-rank")}{th("ticker", "Name", "prk-setups-col-name", false)}{th("score", "Score", "prk-setups-col-score")}
           {th("edge", `Avg edge ${SETUPS_HORIZON_LABEL[H.h]} (bp)`, "prk-setups-col-edge")}{th("long", "Long calls", "prk-setups-col-long")}{th("short", "Short calls", "prk-setups-col-short")}
-          {th("neutral", "No call", "prk-setups-col-neutral")}{th("agree", "Agree %", "prk-setups-col-agree")}
+          {th("neutral", "No call", "prk-setups-col-neutral")}{th("agree", "Agree %", "prk-setups-col-agree")}{th("chart", DIRECTION_HEADER, "prk-setups-col-chart", false)}
           <th className={`${HEAD_CELL} px-2 py-1 text-left`}><Hinted id="prk-setups-col-best" span><span className="text-muted-foreground">Strongest long vs</span></Hinted></th>
           <th className={`${HEAD_CELL} px-2 py-1 text-left`}><Hinted id="prk-setups-col-worst" span><span className="text-muted-foreground">Strongest short vs</span></Hinted></th>
         </tr></thead>
@@ -239,6 +244,7 @@ function RankView({ result, H }: { result: SetupsRunResult; H: HorizonResult }) 
                 <td className="px-2 py-1 text-right font-mono">{r.short}</td>
                 <td className="px-2 py-1 text-right font-mono text-muted-foreground">{r.neutral}</td>
                 <td className="px-2 py-1 text-right font-mono">{r.agree == null ? "—" : r.agree.toFixed(0)}</td>
+                <td className="px-2 py-1"><DirectionBadge cell={r.dir} testId={`prk-setups-chart-says-${r.ticker}`} /></td>
                 <td className="px-2 py-1 font-mono">{b ? <button className="hover:underline" onClick={() => navigateToPairs(r.ticker, result.legs[b.o])} title="Open in Pairs">{result.legs[b.o]} <span className="text-emerald-400">{fmtBp(b.e)} bp</span></button> : "—"}</td>
                 <td className="px-2 py-1 font-mono">{w ? <button className="hover:underline" onClick={() => navigateToPairs(r.ticker, result.legs[w.o])} title="Open in Pairs">{result.legs[w.o]} <span className="text-red-400">{fmtBp(w.e)} bp</span></button> : "—"}</td>
               </tr>

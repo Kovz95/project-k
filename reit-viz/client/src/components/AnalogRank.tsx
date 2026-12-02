@@ -12,6 +12,8 @@ import { HintTh, RankCorrTable } from "@/components/ValidateTable";
 import { G, GH } from "@/lib/columns/glossary";
 import type { Hint } from "@/lib/hints/types";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { DirectionBadge, DirectionPairBadge, DIRECTION_HEADER, directionHint, directionCsv } from "@/components/DirectionBadge";
+import { useAbsDirection, type DirCell } from "@/lib/useAbsDirection";
 import { useGroupScope } from "@/lib/useGroupScope";
 import { scopeLabel, type ScopeRow } from "@/lib/groupScope";
 import { createSweepPool, untilAborted } from "@/lib/sweepPool";
@@ -30,6 +32,9 @@ const pct = (v: number | null | undefined, d = 1) => (v == null || !Number.isFin
 const fmt = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
 const tone = (v: number | null | undefined) => (v == null ? "" : v > 0 ? "text-emerald-400" : v < 0 ? "text-rose-400" : "");
 const th = (col: string, label: string, hint: Hint | string, align: "left" | "right" = "right") => <HintTh col={col} label={label} hint={hint} align={align} hintId={`analogs-rank-col-${col}`} />;
+
+
+const pairDirectionHint = (): Hint => { const h = directionHint(); return { ...h, read: `${h.read ?? ""} Pair rows: each leg's own chart, first (long) leg / second (short) leg; hover a leg for its checks.` }; };
 
 function runTask<T>(task: object, onProgress: (p: { done: number; total: number }) => void, signal: AbortSignal): Promise<T> {
   const pool = createSweepPool(() => new Worker(new URL("../workers/analogs.worker.ts", import.meta.url), { type: "module" }), 1);
@@ -132,14 +137,18 @@ export function AnalogRank({
     return withScore.sort((a, b) => (b.s ?? -Infinity) - (a.s ?? -Infinity) || (b.r.horizons[hPick]?.n ?? 0) - (a.r.horizons[hPick]?.n ?? 0));
   }, [current, hPick, by, minN]);
   const scored = ranked.filter((x) => x.s !== null);
+  // Chart says: each name's (or each pair leg's) own-chart up/down — absolute, the rank is relative. lib/useAbsDirection.
+  const dirSyms = useMemo(() => (current ? current.rows.flatMap((r) => { const pr = pairLeg ? splitPair(r.label) : null; return pr ?? [r.label, r.id]; }) : []), [current, pairLeg]);
+  const { get: dirOf } = useAbsDirection(dirSyms);
+  const dirName = (r: AnalogRankRow) => dirOf(r.label) ?? dirOf(r.id);
   const condNames = conds.map((c) => { const m = MEASURE_BY_ID.get(c.measure); return m ? measureName(m, c.params) : c.measure; });
   const label = `Analogs · ${condNames.join(" + ")} · ${hLabel}`;
 
   const toWeekly = () => { const order = scored.map((x) => x.r.label); stashWeeklyRanksImport({ name: label, legs: order, order, pins: [], note: `Analogs › Rank the group (${RANK_BY.find((b) => b.v === by)?.label}, ≥ ${minN} matches)` }); };
   const toWall = () => { createWallFromTickers(`${label} · top`, scored.slice(0, 12).map((x) => x.r.label)); window.location.hash = "#/walls"; };
   const csv = () => {
-    const head = ["rank", pairLeg ? "pair" : "ticker", ...condNames.map((n) => `today_${n}`), "matches", "n", "median_pct", "mean_pct", "normal_pct", "edge_vs_normal_pct", "hit_pct", "t"];
-    const lines = ranked.map((x, i) => { const h = x.r.horizons[hPick]; return [x.s === null ? "" : i + 1, x.r.label, ...x.r.readings.map((v) => (v == null ? "" : v)), x.r.episodes, h?.n ?? "", h?.median ?? "", h?.mean ?? "", h?.normal ?? "", h?.vsNormal ?? "", h?.hit ?? "", h?.t ?? ""].join(","); });
+    const head = ["rank", pairLeg ? "pair" : "ticker", ...condNames.map((n) => `today_${n}`), "matches", "n", "median_pct", "mean_pct", "normal_pct", "edge_vs_normal_pct", "hit_pct", "t", "chart_says"];
+    const lines = ranked.map((x, i) => { const h = x.r.horizons[hPick]; return [x.s === null ? "" : i + 1, x.r.label, ...x.r.readings.map((v) => (v == null ? "" : v)), x.r.episodes, h?.n ?? "", h?.median ?? "", h?.mean ?? "", h?.normal ?? "", h?.vsNormal ?? "", h?.hit ?? "", h?.t ?? "", `"${(() => { const pr = pairLeg ? splitPair(x.r.label) : null; return pr ? `${directionCsv(dirOf(pr[0]))} / ${directionCsv(dirOf(pr[1]))}` : directionCsv(dirName(x.r)); })()}"`].join(","); });
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" })); a.download = `analogs_rank_${hLabel}.csv`; a.click();
   };
 
@@ -212,7 +221,8 @@ export function AnalogRank({
                 {th("normal", `Avg any day ${hLabel} %`, `The name's every-day mean ${hLabel} return over the same history: the baseline.`)}
                 {th("edge", "After match − normal (pp)", GH.vsNormal("any day", hLabel))}
                 {th("hit", `% up after match ${hLabel}`, GH.pctUp(hLabel))}
-                {th("t", G.tStat, GH.tStat("post-match returns"))}<th />
+                {th("t", G.tStat, GH.tStat("post-match returns"))}
+                {th("chart-says", DIRECTION_HEADER, pairLeg ? pairDirectionHint() : directionHint(), "left")}<th />
               </tr></thead>
               <tbody>
                 {ranked.map((x, i) => {
@@ -233,6 +243,11 @@ export function AnalogRank({
                         <td className={`text-right px-1.5 font-mono font-semibold ${tone(h?.vsNormal)}`}>{pct(h?.vsNormal)}</td>
                         <td className="text-right px-1.5 font-mono">{h?.hit == null ? "—" : `${h.hit.toFixed(0)}%`}</td>
                         <td className={`text-right px-1.5 font-mono ${h?.t != null && Math.abs(h.t) >= 2 ? "font-semibold" : ""}`}>{fmt(h?.t)}</td>
+                        <td className="px-1.5">{(() => {
+                          const pr = pairLeg ? splitPair(x.r.label) : null;
+                          return pr ? <DirectionPairBadge a={pr[0]} b={pr[1]} ca={dirOf(pr[0])} cb={dirOf(pr[1])} testId={`analogs-rank-chart-says-${x.r.label}`} />
+                            : <DirectionBadge cell={dirName(x.r)} testId={`analogs-rank-chart-says-${x.r.label}`} />;
+                        })()}</td>
                         <td className="px-1">{(() => { const pr = pairLeg ? splitPair(x.r.label) : null; return <OpenInChartsButton ticker={pr ? pr[0] : x.r.label} pairB={pr?.[1]} source="Analogs · Rank" testId={`analogs-rank-chart-${x.r.label}`} />; })()}</td>
                       </tr>
                     </Fragment>

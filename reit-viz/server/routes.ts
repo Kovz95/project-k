@@ -483,6 +483,9 @@ export async function registerRoutes(server: Server, app: Express) {
     // Weekly Ranks › Vs models (server/vsModels): nightly model readings for every ranking.
     const { registerVsModelsRoutes } = await import("./vsModels");
     registerVsModelsRoutes(app, process.env.NODE_ENV === "production" || process.env.VS_MODELS_NIGHTLY === "1");
+    // "Chart says" absolute up/down per name (server/absDirection), for every ranking table.
+    const { registerAbsDirectionRoutes } = await import("./absDirection");
+    registerAbsDirectionRoutes(app, process.env.NODE_ENV === "production" || process.env.ABS_DIRECTION_NIGHTLY === "1");
     const { registerTickerRenameRoutes } = await import("./tickerRenames");
     registerTickerRenameRoutes(app, {
       sharedDir: sharedDataDir(),

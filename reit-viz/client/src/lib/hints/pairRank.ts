@@ -6,6 +6,7 @@ import {
   LADDER_RULES, COMBINE_RULES, JUDGE_PRESETS, ALIGN_BUCKETS, getJudge,
 } from "@/lib/pairRank";
 import { registerHints, type ExplainerCatalog, type HintCatalog, type HintPageSpec } from "./types";
+import { GH } from "@/lib/columns/glossary";
 
 export const HINT_PAGE: HintPageSpec = {
   routes: ["pair-rank"],
@@ -357,6 +358,8 @@ export const PRK_HINTS: HintCatalog = {
   "prk-setups-col-short": { does: "Pairs where this name is the SHORT leg with |z| at or above the call threshold." },
   "prk-setups-col-neutral": { does: "Pairs below the call threshold (no call)." },
   "prk-setups-col-agree": { does: "Share of this name's calls that agree with the final order (a name ranked above another is the long leg)." },
+  // Chart says (docs/absolute-direction-plan.md §4): same text as every Chart says column.
+  "prk-setups-col-chart": GH.chartSays(),
   "prk-setups-col-best": { does: "The pair where this name is the strongest long, and its expected spread. Click to open it in Pairs." },
   "prk-setups-col-worst": { does: "The pair where this name is the strongest short, and its expected spread. Click to open it in Pairs." },
   "prk-setups-pairs-search": { does: "Show only pairs containing this ticker." },

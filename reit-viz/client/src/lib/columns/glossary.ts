@@ -24,6 +24,8 @@ export const G = {
   liveNow: "Live now",
   restOfWindow: "Rest of window",
   seasonalOnTrack: "Seasonal: on track?",
+  // Absolute up/down from the name's own chart (lib/directionColumns, docs/absolute-direction-plan.md).
+  chartSays: "Chart says",
   // Forward-stats tables (lib/forwardStatsColumns.ts): name the baseline, e.g. "vs any day", "vs all prints".
   vsBaseline: (baseline: string, h?: string) => `vs ${baseline}${h ? ` ${h}` : ""}`,
   pctKeptGoing: (h?: string) => `% kept going${h ? ` ${h}` : ""}`,
@@ -94,6 +96,11 @@ export const GH = {
   }),
   // Course / Rest (components/CourseBadge.tsx). `which` names the window, e.g.
   // "The name's strongest live Seasonal Patterns window on the side the matrix favours (…)".
+  chartSays: (): ColHelp => ({
+    does: "Whether this stock's OWN chart is pointing up or down — absolute, not relative to the other names in the table. Five checks each vote up, down or neither: price vs a rising/falling 200-day average, the 50-day average's slope, the weekly trend (30-week average), the 12-month move excluding the last month, and any breakout or breakdown in the last 20 days.",
+    read: "▲▲ Up = 3+ checks up more than down · ▲ Lean up · – Flat · ▼ Lean down · ▼▼ Down; the number = days it has read that way. Sorts by the score (−5 to +5). Hover a cell for the five checks and the record. Updated every night after the close.",
+    note: "A description of the trend, not a forecast. Tested 2026-12-02 over 10 years of month-ends: for workbook REITs, names reading Down did slightly BETTER the next month than names reading Up (short-term mean reversion); across ~8,700 global names Up beat Down by about 0.4% a month (1.7% over 3 months) — real but small. Use it to see when your ranking fights the chart, not as a call.",
+  }),
   seasonalOnTrack: (which?: string): ColHelp => ({
     does: `${which ? `${which}: of` : "Live windows: of"} the past years that stood on the same side as this year by the same day, the share that finished the pattern's way.`,
     read: "↺ k/n = this year is AGAINST the pattern and k of n such years still recovered; ✓ k/n = on track and k of n held. Green ≥ 60%, amber 40–60%, red below 40%; grey when fewer than 3 years. Hover a cell for the detail.",

@@ -11,6 +11,8 @@ import { Hinted } from "@/components/Hinted";
 import { HintTh, RankCorrTable } from "@/components/ValidateTable";
 import type { Hint } from "@/lib/hints/types";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { DirectionBadge, DIRECTION_HEADER, directionHint, directionCsv } from "@/components/DirectionBadge";
+import { useAbsDirection } from "@/lib/useAbsDirection";
 import { createSweepPool } from "@/lib/sweepPool";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { usePublishRankSettings } from "@/lib/rankSettings";
@@ -84,11 +86,13 @@ export function LevelRankPanel({ tickers }: { tickers: string[] }) {
   const weekly = cfg.bars === "weekly";
   const hLabel = HORIZON_LABEL[cfg.h] ?? `${cfg.h}d`;
   const val = useMemo(() => (current ? validateLevels(current.rows, lrBars(cfg.h, cfg), cfg.confluenceAtr) : null), [current, cfg.h, cfg.bars, cfg.confluenceAtr]);
+  // Chart says: each stock's own-chart up/down (absolute; the list is relative) — lib/useAbsDirection.
+  const { get: dirOf } = useAbsDirection(useMemo(() => current?.rows.map((r) => r.ticker) ?? [], [current]));
 
   const csv = () => {
-    const head = ["rank", "ticker", "close", "atr", "support", "support_dist_pct", "support_dist_atr", "support_kinds", "resistance", "resistance_dist_pct", "resistance_dist_atr", "resistance_kinds", "range_pos", "from_1y_low_atr"];
+    const head = ["rank", "ticker", "close", "atr", "support", "support_dist_pct", "support_dist_atr", "support_kinds", "resistance", "resistance_dist_pct", "resistance_dist_atr", "resistance_kinds", "range_pos", "from_1y_low_atr", "chart_says"];
     const s = (x: Side | null) => (x ? [x.price.toFixed(2), x.distPct.toFixed(2), x.distAtr.toFixed(2), kindsOf(x)] : ["", "", "", ""]);
-    const lines = ranked.map((r, i) => [i + 1, r.ticker, r.now.close.toFixed(2), r.now.atr.toFixed(3), ...s(r.now.sup), ...s(r.now.res), r.now.pos?.toFixed(3) ?? "", r.now.lowAtr?.toFixed(2) ?? ""].join(","));
+    const lines = ranked.map((r, i) => [i + 1, r.ticker, r.now.close.toFixed(2), r.now.atr.toFixed(3), ...s(r.now.sup), ...s(r.now.res), r.now.pos?.toFixed(3) ?? "", r.now.lowAtr?.toFixed(2) ?? "", `"${directionCsv(dirOf(r.ticker))}"`].join(","));
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" })); a.download = `level_proximity_${list}${weekly ? "_weekly" : ""}.csv`; a.click();
   };
   const sideCells = (x: Side | null, tone: string) => x ? (
@@ -158,10 +162,11 @@ export function LevelRankPanel({ tickers }: { tickers: string[] }) {
                 {th("res-pct", "% to resistance", "Distance from price up to the nearest resistance, as % of price.")}
                 {th("res-atr", "ATRs to resistance", "Distance up to the nearest resistance in ATR(14) units.")}
                 {th("res-kinds", "Resistance source", "Level types in the resistance's confluence band (S/R, TL = trendline, Fib, Gap); ×n = levels stacked there.", "left")}
-                {th("pos", "Position in range (0–1)", "Where price sits between support and resistance: 0 = on support, 1 = on resistance.")}<th />
+                {th("pos", "Position in range (0–1)", "Where price sits between support and resistance: 0 = on support, 1 = on resistance.")}
+                {th("chart-says", DIRECTION_HEADER, directionHint(), "left")}<th />
               </tr></thead>
               <tbody>
-                {ranked.length === 0 && <tr><td colSpan={13} className="px-2 py-2 text-muted-foreground">No stocks match.</td></tr>}
+                {ranked.length === 0 && <tr><td colSpan={14} className="px-2 py-2 text-muted-foreground">No stocks match.</td></tr>}
                 {ranked.map((r, i) => {
                   const isOpen = open === r.ticker;
                   return (
@@ -173,10 +178,11 @@ export function LevelRankPanel({ tickers }: { tickers: string[] }) {
                         {sideCells(r.now.sup, "text-emerald-400")}
                         {sideCells(r.now.res, "text-rose-400")}
                         <td className="px-1.5 text-right">{f2(r.now.pos)}</td>
+                        <td className="px-1.5" onClick={(e) => e.stopPropagation()}><DirectionBadge cell={dirOf(r.ticker)} testId={`lr-chart-says-${r.ticker}`} /></td>
                         <td className="px-1" onClick={(e) => e.stopPropagation()}><OpenInChartsButton ticker={r.ticker} source="Levels · Level Proximity Rank" testId={`lr-chart-${i}`} /></td>
                       </tr>
                       {isOpen && (
-                        <tr className="bg-card/40"><td colSpan={13} className="px-6 py-1.5 text-[10px]" data-testid={`lr-detail-${r.ticker}`}>
+                        <tr className="bg-card/40"><td colSpan={14} className="px-6 py-1.5 text-[10px]" data-testid={`lr-detail-${r.ticker}`}>
                           <div className="text-muted-foreground mb-0.5">Every level within {Math.round(cfg.maxDistPct * 100)}% of {r.now.close.toFixed(2)} as of {r.now.date} (ATR {r.now.atr.toFixed(2)}):</div>
                           <div className="flex flex-wrap gap-x-4 gap-y-0.5">
                             {[...r.now.levels].sort((a, b) => b.price - a.price).map((l, k) => (

@@ -3,6 +3,7 @@
 // their base. Semantics: lib/convictionGraph (pins, ties, closure, snap, duel),
 // docs/conviction-ranking-plan.md.
 import { registerHints, type ExplainerCatalog, type HintCatalog, type HintPageSpec } from "./types";
+import { directionHint } from "@/lib/directionColumns";
 
 export const HINT_PAGE: HintPageSpec = {
   routes: ["weekly-ranks"],
@@ -108,6 +109,8 @@ export const WR_HINTS: HintCatalog = {
     does: "Places moved since the comparison snapshot (+ = moved up), counted among names ranked both times: both orders are re-ranked over just those names, then diffed, so an add or drop does not shift everyone below it. New = not in the snapshot.",
     read: "Same number as the Changes view's movers table and its Total places moved. Can differ from Prior rank − Rank now when names were added or dropped.",
   },
+  "wr-col-chart": directionHint(),
+  "wr-against-toggle": { does: "Shows only the names your ranking puts on the opposite side from their own chart — in your top fifth (or held long in the Book) while the chart says Down, or in your bottom fifth (or short) while it says Up.", read: "Click again to show every name. The same filter is in the Chart says column's filter menu as \"Against the chart\".", note: "The chart reading is a trend state, not a forecast (see the Chart says column hover for its record) — a flag to look again, not a verdict on your call." },
   "wr-col-trend": { does: "The name's rank over the last 12 recorded points (#1 at the top). Green = it has climbed, red = it has fallen." },
   "wr-col-move": { does: "Nudge the row one place up or down (drag-and-drop also works)." },
   "wr-col-calls": { does: "Row actions: flag = pin this name over another, ≈ = tie it with another (same tier), × = remove it from the basket or Book." },
@@ -244,6 +247,7 @@ export const WR_HINTS: HintCatalog = {
   "wr-vm-col-name": { does: "Company name." },
   "wr-vm-col-you": { does: "Your rank now (1 = top), as on the Rank view." },
   "wr-vm-col-consensus": { does: "The models' consensus rank of your names: the average percentile of the directional models (Level proximity isn't counted), ranked.", read: "Green = the consensus's top fifth, red = its bottom fifth." },
+  "wr-vm-col-chart": directionHint(),
   "wr-vm-col-gap": { does: "Consensus rank minus your rank, over the names both rank.", read: "+ = you rank it higher than the models do; − = lower. Bold = a big gap (a quarter of the names or more)." },
   "wr-vm-col-strength": { does: "Technical strength (Trend Template, relative strength, MA slope, timeframes up): that model's rank of your names, 1 = the one it likes most, among the names it scores.", read: "Green = its top fifth, red = its bottom fifth." },
   "wr-vm-col-earnings": { does: "Earnings momentum (latest print's reaction, surprise, drift, guidance; workbook names only): that model's rank of your names, 1 = the one it likes most, among the names it scores.", read: "Green = its top fifth, red = its bottom fifth." },

@@ -14,6 +14,9 @@ import { CalendarRange, Download, ExternalLink, Loader2, Play, Plus, SlidersHori
 import { openPeriodInCharts } from "@/lib/periodCharts";
 import { LiveTally, tallyLive, trackOfCourse } from "@/components/LiveTally";
 import { CourseBadge, CourseRest, courseShare, regimeCourseHeader, regimeRestHeader, regimeCourseFilterLabel, regimeCourseHint, regimeRestHint } from "@/components/CourseBadge";
+import { DirectionBadge, DirectionPairBadge, DIRECTION_HEADER, DIRECTION_FILTER_LABEL, directionHint, directionSort, directionValue, directionCsv, directionPairSort, directionPairValue, directionPairCsv } from "@/components/DirectionBadge";
+import { useAbsDirection, type DirCell } from "@/lib/useAbsDirection";
+import { splitPairSymbol } from "@/lib/pairSymbol";
 import { Hinted } from "@/components/Hinted";
 
 /** Course / Rest header labels with hover (text from components/CourseBadge, P1.8); `h` = AFTER_LABEL[H]. */
@@ -123,6 +126,40 @@ const AFT = ["Avg", "Med", "Win", "N", "Edge"] as const;
 // The after-mode stats get their own hover (they used to reuse the 21-day-block text).
 /** Count-type stats show plain numbers and never take the Rel suffix. */
 const isCount = (s: string) => s === "Ep" || s === "N";
+
+// Chart says on Rank for today (docs/absolute-direction-plan.md): a stock row reads its own chart; a pair
+// row (A/B) shows each leg ("A ▲▲ / B ▼") and sorts by long-leg score − short-leg score; a basket row "—".
+type DirGet = (sym: string | null | undefined) => DirCell | null;
+type DirRow = { ticker: string; isBasket?: boolean; isPair?: boolean };
+const dirLegs = (get: DirGet, r: DirRow): [string, DirCell | null, string, DirCell | null] | null => {
+  const pr = r.isPair ? splitPairSymbol(r.ticker) : null;
+  return pr ? [pr[0], get(pr[0]), pr[1], get(pr[1])] : null;
+};
+const dirSortOf = (get: DirGet, r: DirRow): number | null => {
+  if (r.isBasket) return null;
+  const l = dirLegs(get, r);
+  return l ? directionPairSort(l[1], l[3]) : directionSort(get(r.ticker));
+};
+const dirFilterOf = (get: DirGet, r: DirRow): string | null => {
+  if (r.isBasket) return null;
+  const l = dirLegs(get, r);
+  return l ? directionPairValue(l[1], l[3]) : directionValue(get(r.ticker));
+};
+const dirCsvOf = (get: DirGet, r: DirRow): string => {
+  if (r.isBasket) return "";
+  const l = dirLegs(get, r);
+  return l ? directionPairCsv(l[1], l[3]) : directionCsv(get(r.ticker));
+};
+const dirHint = (pairs: boolean): Hint => {
+  const h = directionHint();
+  return { ...h, read: `${h.read ?? ""}${pairs ? " Pair rows: each leg's own chart, A (long) / B (short), sorted by A's score minus B's, halved to the same −5..+5 scale as single names; hover a leg for its checks." : ""} Basket rows: —.` };
+};
+function ChartSaysCell({ get, r, testId }: { get: DirGet; r: DirRow; testId: string }) {
+  if (r.isBasket) return <DirectionBadge cell={null} testId={testId} />;
+  const l = dirLegs(get, r);
+  if (!l) return <DirectionBadge cell={get(r.ticker)} testId={testId} />;
+  return <DirectionPairBadge a={l[0]} b={l[2]} ca={l[1]} cb={l[3]} testId={testId} />;
+}
 
 function useDebounced<T>(v: T, ms: number): T {
   const [d, setD] = useState(v);
@@ -294,6 +331,10 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
     const comp = composites.filter((c) => w[c.key]).map((c) => ({ ticker: c.key, name: c.isPair ? "Pair · ratio" : "Basket", isBasket: c.isBasket, isPair: c.isPair, ...w[c.key] }));
     return [...wb, ...po, ...comp];
   }, [rows, serverQ.data, workerQ.data, composites, onMetric]);
+  // Chart says (Rank for today): each stock's / pair leg's own-chart up/down — lib/useAbsDirection.
+  const dirSyms = useMemo(() => (rank ? allRows.flatMap((r: any) => (r.isBasket ? [] : r.isPair ? splitPairSymbol(r.ticker) ?? [] : [String(r.ticker)])) : []), [allRows, rank]);
+  const { get: dirOf } = useAbsDirection(dirSyms);
+  const anyPairRow = allRows.some((r: any) => r.isPair);
 
   // Visible states: those that can occur and have days; the flat / middle ones optionally hidden.
   const visible = useMemo(() => {
@@ -331,6 +372,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
       cols.push({ key: "rankScore", type: "num", label: `${RANK_SCORE.header}${bl}`, get: (r) => r[`rankScore${sf}`] ?? null });
       cols.push({ key: "rankAvg", type: "num", label: `${rankAvgDef.header}${bl}`, get: (r) => r[`rankAvg${sf}`] ?? null });
       cols.push({ key: "rankBlocks", type: "num", label: RANK_BLOCKS.header, get: (r) => r[`rankBlocks${sf}`] ?? null });
+      cols.push({ key: "chart", type: "cat", label: DIRECTION_FILTER_LABEL, get: (r) => dirFilterOf(dirOf, r) });
       return cols;
     }
     for (const k of visible) for (const s of statsList) {
@@ -343,7 +385,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
       if (!after) cols.push({ key: "luck", type: "num", label: LUCK_FILTER_LABEL, get: (r) => r[luckField] ?? null });
     }
     return cols;
-  }, [visible, statsList, cross, crossStat, names, rel, after, rank, H, basisLbl, spreadField, luckField, mKey, mv.unit]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [visible, statsList, cross, crossStat, names, rel, after, rank, H, basisLbl, spreadField, luckField, mKey, mv.unit, dirOf]); // eslint-disable-line react-hooks/exhaustive-deps
   const cf = useColumnFilters(filterCols, { persistKey: "perf-regimes" });
   const [sortKey, setSortKey] = usePersistedSort("regimes:key", "spread");
   const [sortAsc, setSortAsc] = usePersistedSort("regimes:asc", false);
@@ -354,6 +396,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
     if (k === "luck") return r[luckField] ?? null;
     if (k === "course") return courseShare(courseOf(r));
     if (k === "rest") return courseOf(r)?.restMean ?? null;
+    if (k === "chart") return dirSortOf(dirOf, r);
     if (k === "rankScore" || k === "rankAvg" || k === "rankBlocks") return r[`${k}${rel ? "Rel" : ""}`] ?? null;
     const m = /^c(\d)([A-Za-z]+)$/.exec(k);
     return m ? r[field(+m[1], m[2])] ?? null : null;
@@ -366,7 +409,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
       const c = typeof x === "string" ? x.localeCompare(String(y)) : (x as number) - (y as number);
       return sortAsc ? c : -c;
     });
-  }, [allRows, cf, effSortKey, sortAsc, rel, after, rank, H, crossStat]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [allRows, cf, effSortKey, sortAsc, rel, after, rank, H, crossStat, dirOf]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // `hint` = hover definition from lib/regimeColumns (rendered through Hinted; no native title).
   const th = (k: string, text: React.ReactNode, cls = "text-right", hint?: Hint) => (
@@ -423,9 +466,9 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
   const csv = () => {
     if (rank) {
       const cols = ["ticker", "name", "rankScore", "rankAvg", "rankBlocks", "rankScoreRel", "rankAvgRel", "rankBlocksRel"];
-      const lines = shown.map((r) => cols.map((c) => { const v = r[c]; return v == null ? "" : typeof v === "number" ? v.toFixed(4) : JSON.stringify(String(v)); }).join(","));
+      const lines = shown.map((r) => [...cols.map((c) => { const v = r[c]; return v == null ? "" : typeof v === "number" ? v.toFixed(4) : JSON.stringify(String(v)); }), JSON.stringify(dirCsvOf(dirOf, r))].join(","));
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob([[cols.join(","), ...lines].join("\n")], { type: "text/csv" }));
+      a.href = URL.createObjectURL(new Blob([[[...cols, "chart_says"].join(","), ...lines].join("\n")], { type: "text/csv" }));
       a.download = `regime_rank${barTag}_${end}.csv`;
       a.click();
       return;
@@ -618,6 +661,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
                     {th("rankBlocks", RANK_BLOCKS.header, "text-right", RANK_BLOCKS.hint)}
                     {th("course", courseHead(AFTER_LABEL[H]), "text-right border-l border-border")}
                     {th("rest", restHead(AFTER_LABEL[H]), "text-right")}
+                    {th("chart", DIRECTION_HEADER, "text-left", dirHint(anyPairRow))}
                   </tr>
                 </thead>
                 <tbody>
@@ -634,6 +678,7 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
                         <td className={`px-1.5 text-right font-mono tabular-nums ${tv(r[`rankAvg${f}`])}`}>{fv(r[`rankAvg${f}`], 2)}</td>
                         <td className="px-1.5 text-right font-mono tabular-nums text-muted-foreground">{fmt(r[`rankBlocks${f}`])}</td>
                         {courseCells(r)}
+                        <td className="px-1.5"><ChartSaysCell get={dirOf} r={r} testId={`rg-chart-says-${r.ticker}`} /></td>
                       </tr>
                     );
                   })}

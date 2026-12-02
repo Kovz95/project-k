@@ -12,6 +12,8 @@ import type { Hint } from "@/lib/hints/types";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { useLiveCourses, liveCourseFor, type LiveCourse } from "@/lib/liveCourse";
 import { CourseBadge, CourseRest, courseShare, COURSE_HEADER, REST_HEADER, courseHint, restHint } from "@/components/CourseBadge";
+import { DirectionBadge, DIRECTION_HEADER, directionHint, directionSort, directionCsv } from "@/components/DirectionBadge";
+import { useAbsDirection, type DirCell } from "@/lib/useAbsDirection";
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
 import { useUniverse } from "@/lib/universeContext";
 import { useGroupScope } from "@/lib/useGroupScope";
@@ -32,7 +34,7 @@ import "@/lib/hints/rankMatrix";
 
 const heat = (p: number) => `hsla(${(p / 100) * 130}, 70%, 42%, ${0.18 + Math.abs(p - 50) / 50 * 0.5})`;
 const f2 = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
-type SortKey = RMColKey | "agreement" | "split" | "name" | "delta" | "course" | "rest";
+type SortKey = RMColKey | "agreement" | "split" | "name" | "delta" | "course" | "rest" | "chart";
 const SNAPS_KEY = "reit-viz:rank-matrix:snapshots";
 const LEVEL_KEYS = ["subindustry", "industry", "industryGroup", "subsector", "sector"];
 const VAL_YEARS = 5, VAL_H = 21;
@@ -94,6 +96,8 @@ function StockMatrix({ names }: { names: RMName[] }) {
   const [running, setRunning] = useState(false);
   const [sort, setSort] = usePersistedState<{ k: SortKey; dir: 1 | -1 }>("reit-viz:rank-matrix:sort", { k: "agreement", dir: -1 });
   const [onlySplits, setOnlySplits] = usePersistedState("reit-viz:rank-matrix:only-splits", false);
+  // "" | the models rank it in the top fifth by Agreement while its chart says Down | bottom fifth while it says Up.
+  const [vsChart, setVsChart] = usePersistedState<"" | "high-down" | "low-up">("reit-viz:rank-matrix:vs-chart", "");
   const [minHave, setMinHave] = usePersistedState("reit-viz:rank-matrix:min-have", 3);
   const [levelCounts, setLevelCounts] = usePersistedState("reit-viz:rank-matrix:level-counts", true);
   const [openRow, setOpenRow] = useState<string | null>(null);
@@ -194,12 +198,22 @@ function StockMatrix({ names }: { names: RMName[] }) {
   // (Agreement ≥ 50 → bullish window, < 50 → bearish) — lib/liveCourse, shared scan with Seasonal Patterns.
   const { index: courseIdx } = useLiveCourses(rows.length > 0);
   const courseOfRow = useCallback((r: RMRow): LiveCourse | null => (r.agreement == null ? null : liveCourseFor(courseIdx, r.name, r.agreement >= 50)), [courseIdx]);
+  // Chart says: each name's own-chart up/down (absolute; the rankings are relative) — lib/useAbsDirection.
+  const { get: dirOf } = useAbsDirection(useMemo(() => rows.map((r) => r.name), [rows]));
+  // Against the chart: top / bottom fifth by Agreement whose own chart says the opposite.
+  const vsChartSets = useMemo(() => {
+    const ranked = rows.filter((r) => r.agreement != null).sort((a, b) => b.agreement! - a.agreement!);
+    const fifth = Math.ceil(ranked.length / 5);
+    const highDown = new Set(ranked.slice(0, fifth).filter((r) => dirOf(r.name)?.v === "down").map((r) => r.name));
+    const lowUp = new Set(ranked.slice(ranked.length - fifth).filter((r) => dirOf(r.name)?.v === "up").map((r) => r.name));
+    return { highDown, lowUp };
+  }, [rows, dirOf]);
   const shown = useMemo(() => {
-    const v = rows.filter((r) => Object.keys(r.cells).length > 0 && (!onlySplits || isSplit(r)));
+    const v = rows.filter((r) => Object.keys(r.cells).length > 0 && (!onlySplits || isSplit(r)) && (!vsChart || (vsChart === "high-down" ? vsChartSets.highDown : vsChartSets.lowUp).has(r.name)));
     const key = (r: RMRow): number | string | null => sort.k === "name" ? r.name : sort.k === "agreement" ? r.agreement : sort.k === "split" ? r.split?.gap ?? null : sort.k === "delta" ? delta?.get(r.name)?.dAgree ?? null
-      : sort.k === "course" ? courseShare(courseOfRow(r)?.c) : sort.k === "rest" ? courseOfRow(r)?.c.restMean ?? null : r.cells[sort.k]?.pct ?? null;
+      : sort.k === "course" ? courseShare(courseOfRow(r)?.c) : sort.k === "rest" ? courseOfRow(r)?.c.restMean ?? null : sort.k === "chart" ? directionSort(dirOf(r.name)) : r.cells[sort.k]?.pct ?? null;
     return v.sort((a, b) => { const x = key(a), y = key(b); if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1; return (x < y ? -1 : x > y ? 1 : 0) * sort.dir; });
-  }, [rows, onlySplits, sort, delta, courseOfRow]);
+  }, [rows, onlySplits, sort, delta, courseOfRow, dirOf, vsChart, vsChartSets]);
   const stale = ranKey && ranKey !== scopeKey && !running;
   // ⚠ `short` stays the CSV cell value (split_best / split_worst); the screen shows `head`.
   const short = (k: RMColKey) => RM_COLUMNS.find((c) => c.k === k)!.short;
@@ -210,10 +224,10 @@ function StockMatrix({ names }: { names: RMName[] }) {
     </th>
   );
   const csv = () => {
-    const head = ["ticker", "agreement", "columns", "split_gap", "split_best", "split_worst", ...(vs ? ["agreement_change"] : []), ...visible.flatMap((c) => [`${c.k}_rank`, `${c.k}_pct`, `${c.k}_reading`]), "course_window", "course_side", "course_against", "course_finished", "course_of", "course_rest_pct"];
+    const head = ["ticker", "agreement", "columns", "split_gap", "split_best", "split_worst", ...(vs ? ["agreement_change"] : []), ...visible.flatMap((c) => [`${c.k}_rank`, `${c.k}_pct`, `${c.k}_reading`]), "course_window", "course_side", "course_against", "course_finished", "course_of", "course_rest_pct", "chart_says"];
     const q = (s: string) => `"${s.replace(/"/g, '""')}"`;
     const lines = shown.map((r) => [r.name, f2(r.agreement, 1), r.have, f2(r.split?.gap, 1), r.split ? short(r.split.best) : "", r.split ? short(r.split.worst) : "", ...(vs ? [delta?.get(r.name)?.dAgree ?? (delta?.get(r.name)?.isNew ? "new" : "")] : []), ...visible.flatMap((c) => { const x = r.cells[c.k]; return x ? [x.rank, x.pct.toFixed(1), q(x.text)] : ["", "", ""]; }),
-      ...(() => { const lc = courseOfRow(r); return lc ? [q(lc.label), lc.bull ? "bull" : "bear", lc.c.against ? 1 : 0, lc.c.against ? lc.c.recovered : lc.c.held, lc.c.against ? lc.c.nAgainst : lc.c.nOnTrack, lc.c.restMean == null ? "" : lc.c.restMean.toFixed(4)] : ["", "", "", "", "", ""]; })()].join(","));
+      ...(() => { const lc = courseOfRow(r); return lc ? [q(lc.label), lc.bull ? "bull" : "bear", lc.c.against ? 1 : 0, lc.c.against ? lc.c.recovered : lc.c.held, lc.c.against ? lc.c.nAgainst : lc.c.nOnTrack, lc.c.restMean == null ? "" : lc.c.restMean.toFixed(4)] : ["", "", "", "", "", ""]; })(), q(directionCsv(dirOf(r.name)))].join(","));
     const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" })); a.download = "rank_matrix.csv"; a.click();
   };
 
@@ -252,6 +266,17 @@ function StockMatrix({ names }: { names: RMName[] }) {
           <select value={minHave} onChange={(e) => setMinHave(+e.target.value)} className="h-6 bg-background border border-border rounded text-[11px]" data-testid="rmx-min-have">{[1, 2, 3, 4, 5].map((x) => <option key={x} value={x}>{x}</option>)}</select> rankings</label></Hinted>
         <Hinted id="rmx-level-counts"><label className="flex items-center gap-1 cursor-pointer"><input type="checkbox" checked={levelCounts} onChange={(e) => setLevelCounts(e.target.checked)} data-testid="rmx-level-counts" />Level proximity counts</label></Hinted>
         <Hinted id="rmx-only-splits"><label className="flex items-center gap-1 cursor-pointer"><input type="checkbox" checked={onlySplits} onChange={(e) => setOnlySplits(e.target.checked)} data-testid="rmx-only-splits" />Splits only (top 20% on one, bottom 20% on another)</label></Hinted>
+        {rows.length > 0 && (
+          <Hinted id="rmx-vs-chart" hint={{ does: "Shows only names where the rankings and the name's own chart disagree: the top fifth by Agreement whose chart says Down, or the bottom fifth whose chart says Up.", read: "The rankings are relative (vs the other names); Chart says is absolute (the stock's own trend). The count is how many names qualify.", note: "Chart says is a trend state, not a forecast — see its column hover for the record." }}>
+            <label className="flex items-center gap-1">Against the chart
+              <select className="h-6 rounded border border-border bg-background px-1 text-[11px]" value={vsChart} onChange={(e) => setVsChart(e.target.value as "" | "high-down" | "low-up")} data-testid="rmx-vs-chart">
+                <option value="">all names</option>
+                <option value="high-down">ranked high, chart says Down ({vsChartSets.highDown.size})</option>
+                <option value="low-up">ranked low, chart says Up ({vsChartSets.lowUp.size})</option>
+              </select>
+            </label>
+          </Hinted>
+        )}
         {mySnaps.length > 0 && (
           <Hinted id="rmx-vs"><label className="flex items-center gap-1">Δ vs
             <select value={vsId} onChange={(e) => setVsId(e.target.value)} className="h-6 bg-background border border-border rounded text-[11px]" data-testid="rmx-vs">
@@ -292,6 +317,7 @@ function StockMatrix({ names }: { names: RMName[] }) {
                 <th />
                 <th colSpan={vs ? 3 : 2} className="pt-1 text-center font-semibold uppercase tracking-wide text-[9px] border-b border-border/60" data-testid="rmx-section-across">Across rankings</th>
                 <th colSpan={2} className="pt-1 text-center font-semibold uppercase tracking-wide text-[9px] border-b border-border/60" data-testid="rmx-section-seasonal">Seasonal window</th>
+                <th className="pt-1 text-center font-semibold uppercase tracking-wide text-[9px] border-b border-border/60" data-testid="rmx-section-own">Own chart</th>
                 {visible.length > 0 && <th colSpan={visible.length} className="pt-1 text-center font-semibold uppercase tracking-wide text-[9px] border-b border-border/60" data-testid="rmx-section-rankings"><Hinted id="rmx-section-rankings-hint" hint={{ does: "Each column = one ranking, shown as #rank · percentile within the scope (0–100).", read: "Higher = more bullish (green top, red bottom). The small Backtest t under each header is that ranking's own walk-forward Validate t." }} span><span>Each ranking: #rank · percentile (higher = more bullish)</span></Hinted></th>}
                 <th />
               </tr>
@@ -307,6 +333,10 @@ function StockMatrix({ names }: { names: RMName[] }) {
               <th className="px-1.5 text-right cursor-pointer select-none hover:text-foreground" onClick={() => setSort((s) => ({ k: "rest", dir: s.k === "rest" ? (-s.dir as 1 | -1) : -1 }))} data-testid="rmx-sort-rest">
                 <Hinted id="rmx-col-rest" hint={restHint()} span><span className="whitespace-normal">{REST_HEADER}</span></Hinted>{sort.k === "rest" ? (sort.dir < 0 ? " ▼" : " ▲") : ""}
               </th>
+              {/* Chart says: text + hover from lib/directionColumns. */}
+              <th className="px-1.5 text-left cursor-pointer select-none hover:text-foreground" onClick={() => setSort((s) => ({ k: "chart", dir: s.k === "chart" ? (-s.dir as 1 | -1) : -1 }))} data-testid="rmx-sort-chart">
+                <Hinted id="rmx-col-chart" hint={directionHint()} span><span className="whitespace-normal">{DIRECTION_HEADER}</span></Hinted>{sort.k === "chart" ? (sort.dir < 0 ? " ▼" : " ▲") : ""}
+              </th>
               {visible.map((c) => {
                 const col = cols[c.k]; const t = col?.t;
                 return th(c.k, `${c.head}${!c.directional ? "*" : ""}`, {
@@ -319,7 +349,7 @@ function StockMatrix({ names }: { names: RMName[] }) {
             </tr></thead>
             <tbody>
               {shown.map((r) => (
-                <MatrixRow key={r.name} r={r} visible={visible} delta={delta?.get(r.name) ?? null} vsDate={vs?.date ?? ""} open={openRow === r.name} onToggle={() => setOpenRow((o) => (o === r.name ? null : r.name))} short={head} course={courseOfRow(r)} />
+                <MatrixRow key={r.name} r={r} visible={visible} delta={delta?.get(r.name) ?? null} vsDate={vs?.date ?? ""} open={openRow === r.name} onToggle={() => setOpenRow((o) => (o === r.name ? null : r.name))} short={head} course={courseOfRow(r)} dir={dirOf(r.name)} />
               ))}
             </tbody>
           </table>
@@ -330,7 +360,7 @@ function StockMatrix({ names }: { names: RMName[] }) {
   );
 }
 
-function MatrixRow({ r, visible, delta, vsDate, open, onToggle, short, course }: { r: RMRow; visible: RMColDef[]; delta: RMDelta | null; vsDate: string; open: boolean; onToggle: () => void; short: (k: RMColKey) => string; course: LiveCourse | null }) {
+function MatrixRow({ r, visible, delta, vsDate, open, onToggle, short, course, dir }: { r: RMRow; visible: RMColDef[]; delta: RMDelta | null; vsDate: string; open: boolean; onToggle: () => void; short: (k: RMColKey) => string; course: LiveCourse | null; dir: DirCell | null }) {
   const arrow = (d: number | undefined) => (d == null || Math.abs(d) < 15 ? null : <span className={`ml-0.5 text-[9px] ${d > 0 ? "text-emerald-300" : "text-rose-300"}`}>{d > 0 ? "▲" : "▼"}{Math.abs(d)}</span>);
   return (
     <>
@@ -345,6 +375,7 @@ function MatrixRow({ r, visible, delta, vsDate, open, onToggle, short, course }:
           {course ? <CourseBadge course={course.c} bull={course.bull} compact /> : <span className="opacity-30">—</span>}
         </td>
         <td className="px-1.5 text-right" data-testid={`rmx-rest-${r.name}`}>{course ? <CourseRest course={course.c} bull={course.bull} /> : <span className="opacity-30">—</span>}</td>
+        <td className="px-1.5 text-left font-sans" onClick={(e) => e.stopPropagation()}><DirectionBadge cell={dir} testId={`rmx-chart-says-${r.name}`} /></td>
         {visible.map((c) => {
           const x = r.cells[c.k];
           return <td key={c.k} className="px-1.5 text-right whitespace-nowrap" style={x ? { background: heat(x.pct) } : undefined} title={x ? `${x.text}${delta?.was[c.k] != null ? `\nwas ${delta.was[c.k]} on ${vsDate}` : ""}` : "no reading"} data-testid={`rmx-cell-${r.name}-${c.k}`}>{x ? <>#{x.rank} <span className="text-[9px] opacity-80">· {x.pct.toFixed(0)}</span>{arrow(delta?.dPct[c.k])}</> : <span className="opacity-30">—</span>}</td>;
@@ -352,7 +383,7 @@ function MatrixRow({ r, visible, delta, vsDate, open, onToggle, short, course }:
         <td className="px-1" onClick={(e) => e.stopPropagation()}><OpenInChartsButton ticker={r.name} source="Rank Matrix" testId={`rmx-chart-${r.name}`} /></td>
       </tr>
       {open && (
-        <tr className="bg-muted/20" data-testid={`rmx-card-${r.name}`}><td colSpan={visible.length + (vsDate ? 7 : 6)} className="px-3 py-2">
+        <tr className="bg-muted/20" data-testid={`rmx-card-${r.name}`}><td colSpan={visible.length + (vsDate ? 8 : 7)} className="px-3 py-2">
           <div className="space-y-1">
             {visible.map((c) => {
               const x = r.cells[c.k];

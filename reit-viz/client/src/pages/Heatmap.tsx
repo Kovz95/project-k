@@ -1,5 +1,5 @@
 import { visibleLevelsOf } from "@/lib/classTaxonomy";
-import React, { useState, useMemo, useCallback, useDeferredValue } from "react";
+import React, { useState, useMemo, useCallback, useDeferredValue, useRef } from "react";
 import { sendRerateToCharts } from "@/lib/chartIndicatorHandoff";
 import { isMetricUnavailable } from "@/lib/metricCategories";
 import MetricPicker from "@/components/MetricPicker";
@@ -25,6 +25,8 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { useLiveCourses, liveCourseFor, type LiveCourse } from "@/lib/liveCourse";
 import { CourseBadge, CourseRest, courseShare, COURSE_HEADER, REST_HEADER, COURSE_FILTER_LABEL, REST_FILTER_LABEL, courseHint, restHint } from "@/components/CourseBadge";
 import { Hinted } from "@/components/Hinted";
+import { DirectionBadge, DIRECTION_HEADER, directionHint, directionSort, directionCsv, directionFilterColumn } from "@/components/DirectionBadge";
+import { useAbsDirection, type DirCell } from "@/lib/useAbsDirection";
 
 /** Course column hover (text from components/CourseBadge, P1.8). Built-in column only:
  *  user-added heatmap columns keep their own saved label/short. */
@@ -198,6 +200,10 @@ export default function Heatmap() {
   const { index: courseIdx } = useLiveCourses(true);
   const courseOf = useCallback((r: HeatmapRow): LiveCourse | null =>
     (asOfOffset > 0 || r.conviction == null ? null : liveCourseFor(courseIdx, r.ticker, r.conviction >= 0)), [courseIdx, asOfOffset]);
+  // Chart says (lib/useAbsDirection) is read below, once the table's rows exist; the
+  // filter getter reads it through this ref (filtered re-applies when it changes).
+  // Today's reading on an as-of replay too (its hover says "as of <date>").
+  const dirRef = useRef<(t: string) => DirCell | null>(() => null);
   // Metric headers + filters say what the cells show in z / percentile mode (§4a:
   // they used to read "P/FFO" whatever the mode; only the CSV said so).
   const modeRef = reference === "peers" ? "peers" : `${trailingDays}d history`;
@@ -215,6 +221,7 @@ export default function Heatmap() {
     { key: "conviction", type: "num", label: CONV_HEADER, get: r => r.conviction },
     { key: "course", type: "num", label: COURSE_FILTER_LABEL, get: r => courseShare(courseOf(r)?.c) },
     { key: "rest", type: "num", label: REST_FILTER_LABEL, get: r => courseOf(r)?.c.restMean ?? null },
+    directionFilterColumn<HeatmapRow>(r => dirRef.current(r.ticker), "chart"),
     ...COLUMNS.map((col): FilterColumn<HeatmapRow> => ({
       key: col.key, type: "num", label: colHeader(col) + modeSuffix,
       get: r => displayMode === "zscore" ? r.zScores[col.key]
@@ -323,7 +330,13 @@ export default function Heatmap() {
     // Dislocation filter: keep only names with a strong enough single-metric signal.
     return minZ > 0 ? scopeRows.filter(r => r.maxAbsZ >= minZ) : scopeRows;
   }, [scopeRows, minZ]);
-  const filtered = useMemo(() => cf.apply(baseRows), [cf.apply, baseRows]);
+  // Chart says: each name's own-chart up / down (absolute; the heatmap is relative).
+  const dirSymbols = useMemo(() => baseRows.map(r => r.ticker), [baseRows]);
+  const { get: dirOf } = useAbsDirection(dirSymbols);
+  dirRef.current = dirOf;
+  // dirOf feeds the "chart" filter getter via dirRef.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const filtered = useMemo(() => cf.apply(baseRows), [cf.apply, baseRows, dirOf]);
 
   // Sort
   const sorted = useMemo(() => {
@@ -335,9 +348,9 @@ export default function Heatmap() {
       return [...filtered].sort((a, b) =>
         sortDir === "asc" ? str(a).localeCompare(str(b)) : str(b).localeCompare(str(a)));
     }
-    if (sortCol === "conviction" || sortCol === "course" || sortCol === "rest") {
+    if (sortCol === "conviction" || sortCol === "course" || sortCol === "rest" || sortCol === "chart") {
       const miss = sortDir === "asc" ? Infinity : -Infinity;
-      const val = (r: HeatmapRow) => sortCol === "conviction" ? r.conviction : sortCol === "course" ? courseShare(courseOf(r)?.c) : courseOf(r)?.c.restMean ?? null;
+      const val = (r: HeatmapRow) => sortCol === "conviction" ? r.conviction : sortCol === "course" ? courseShare(courseOf(r)?.c) : sortCol === "chart" ? directionSort(dirOf(r.ticker)) : courseOf(r)?.c.restMean ?? null;
       return [...filtered].sort((a, b) => {
         const va = val(a) ?? miss, vb = val(b) ?? miss;
         return sortDir === "asc" ? va - vb : vb - va;
@@ -360,7 +373,7 @@ export default function Heatmap() {
       }
       return sortDir === "asc" ? va - vb : vb - va;
     });
-  }, [filtered, sortCol, sortDir, displayMode, asOfOffset, courseOf]);
+  }, [filtered, sortCol, sortDir, displayMode, asOfOffset, courseOf, dirOf]);
 
   // Grouped
   const grouped = useMemo(() => {
@@ -705,7 +718,8 @@ export default function Heatmap() {
       setSortDir(d => d === "asc" ? "desc" : "asc");
     } else {
       setSortCol(key);
-      setSortDir("asc");
+      // Chart says opens Up-first (highest score); every other column low-first.
+      setSortDir(key === "chart" ? "desc" : "asc");
     }
   }, [sortCol]);
 
@@ -751,7 +765,7 @@ export default function Heatmap() {
     const groupLabel = groupBy !== "none" ? visibleLevelsOf(GROUP_LEVELS, "value", () => true).find(g => g.value === groupBy)?.label || "Group" : "Subindustry";
     const refLabel = reference === "peers" ? "Peers" : `${trailingDays}d Hist`;
     const modeLabel = displayMode === "zscore" ? ` (Z vs ${refLabel})` : displayMode === "percentile" ? ` (Pctile vs ${refLabel})` : "";
-    const header = ["Ticker", "Name", groupLabel, "Conviction", "Course window", "Course side", "Course against", "Course finished", "Course of", "Course rest %", ...COLUMNS.map(c => c.label + modeLabel)].join(",");
+    const header = ["Ticker", "Name", groupLabel, "Conviction", "Course window", "Course side", "Course against", "Course finished", "Course of", "Course rest %", "chart_says", ...COLUMNS.map(c => c.label + modeLabel)].join(",");
     const lines = sorted.map(r => {
       const groupVal = groupBy !== "none" ? ((r as any)[groupBy] || "Other") : r.subindustry;
       const vals = COLUMNS.map(c => {
@@ -766,10 +780,10 @@ export default function Heatmap() {
         // Plain fixed-decimals (no separators / "%") so the CSV stays numeric.
         return v !== null && v !== undefined ? v.toFixed(metricDecimals(c.metric)) : "";
       });
-      return [r.ticker, `"${r.name}"`, `"${groupVal}"`, r.conviction != null ? r.conviction.toFixed(2) : "", ...(() => { const lc = courseOf(r); return lc ? [`"${lc.label}"`, lc.bull ? "bull" : "bear", lc.c.against ? 1 : 0, lc.c.against ? lc.c.recovered : lc.c.held, lc.c.against ? lc.c.nAgainst : lc.c.nOnTrack, lc.c.restMean == null ? "" : lc.c.restMean.toFixed(4)] : ["", "", "", "", "", ""]; })(), ...vals].join(",");
+      return [r.ticker, `"${r.name}"`, `"${groupVal}"`, r.conviction != null ? r.conviction.toFixed(2) : "", ...(() => { const lc = courseOf(r); return lc ? [`"${lc.label}"`, lc.bull ? "bull" : "bear", lc.c.against ? 1 : 0, lc.c.against ? lc.c.recovered : lc.c.held, lc.c.against ? lc.c.nAgainst : lc.c.nOnTrack, lc.c.restMean == null ? "" : lc.c.restMean.toFixed(4)] : ["", "", "", "", "", ""]; })(), `"${directionCsv(dirOf(r.ticker))}"`, ...vals].join(",");
     });
     dl([header, ...lines].join("\n"), `relval_${displayMode}_${reference}${asOfOffset > 0 ? `_asof-${asOfOffset}d` : ""}_${today}.csv`);
-  }, [sorted, displayMode, reference, groupBy, trailingDays, viewMode, matrixData, matrixGroupData, matrixGroupRun, asOfOffset]);
+  }, [sorted, displayMode, reference, groupBy, trailingDays, viewMode, matrixData, matrixGroupData, matrixGroupRun, asOfOffset, dirOf]);
 
   // ── Render helpers ──
   const SortIcon = ({ colKey }: { colKey: string }) => {
@@ -821,6 +835,9 @@ export default function Heatmap() {
           </td>
         </>);
       })()}
+      <td className="px-2 py-1 text-left text-[11px] whitespace-nowrap border-r border-border/40">
+        <DirectionBadge cell={dirOf(r.ticker)} testId={`heatmap-chart-says-${r.ticker}`} />
+      </td>
       {COLUMNS.map(col => {
         const v = asOfOffset > 0 ? r.effValues[col.key] : r.values[col.metric];
         const bg = getCellBg(r, col);
@@ -874,6 +891,7 @@ export default function Heatmap() {
       </td>
       <td className="sticky left-[300px] bg-card z-10 border-r border-border/40" />
       <td colSpan={2} className="border-r border-border/40" />
+      <td className="border-r border-border/40" />
       {COLUMNS.map(col => {
         const b = columnBreadth[col.key];
         const cheapPct = b && b.n ? (b.cheap / b.n) * 100 : 0;
@@ -894,7 +912,7 @@ export default function Heatmap() {
   const renderGroupHeader = (label: string, count: number) => (
     <tr key={`header-${label}`} className="bg-card/50 cursor-pointer select-none hover:bg-card/80"
       onClick={() => grpCollapse.toggle(label)} data-testid={`heatmap-grouprow-${label}`}>
-      <td colSpan={6 + COLUMNS.length} className="px-2 py-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+      <td colSpan={7 + COLUMNS.length} className="px-2 py-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
         <span className="inline-block w-3">{grpCollapse.isCollapsed(label) ? "▸" : "▾"}</span>
         {label} <span className="font-normal ml-1 opacity-60">({count})</span>
       </td>
@@ -1458,6 +1476,7 @@ export default function Heatmap() {
               <tr className="border-b border-border/40" data-testid="heatmap-section-row">
                 <th colSpan={4} className="sticky left-0 bg-card z-30 border-r border-border/40" />
                 <th colSpan={2} className="px-2 pt-1 text-center text-[9px] font-medium uppercase tracking-wider text-muted-foreground dark:text-muted-foreground/85 border-r border-border/40">Seasonal</th>
+                <th className="px-2 pt-1 text-center text-[9px] font-medium uppercase tracking-wider text-muted-foreground dark:text-muted-foreground/85 border-r border-border/40 whitespace-nowrap" data-testid="heatmap-section-own">Own chart</th>
                 {sectionSpans.map((s, i) => (
                   <th key={`${s.title}-${i}`} colSpan={s.span} className="px-2 pt-1 text-center text-[9px] font-medium uppercase tracking-wider text-muted-foreground dark:text-muted-foreground/85 border-l border-border/40 whitespace-nowrap" data-testid={`heatmap-section-${i}`}>{s.title}</th>
                 ))}
@@ -1495,6 +1514,13 @@ export default function Heatmap() {
                   data-testid="heatmap-sort-rest"
                 >
                   <div className="flex items-center justify-end gap-1"><Hinted id="heatmap-col-rest" hint={restHint()} span><span className="whitespace-normal">{REST_HEADER}</span></Hinted><SortIcon colKey="rest" /><ColumnFilterButton cf={cf} columnKey="rest" rows={baseRows} /></div>
+                </th>
+                <th
+                  className="px-2 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wider text-muted-foreground cursor-pointer hover:text-foreground select-none whitespace-nowrap border-r border-border/40"
+                  onClick={() => toggleSort("chart")}
+                  data-testid="heatmap-sort-chart"
+                >
+                  <div className="flex items-center gap-1"><Hinted id="heatmap-col-chart" hint={directionHint()} span><span className="whitespace-normal">{DIRECTION_HEADER}</span></Hinted><SortIcon colKey="chart" /><ColumnFilterButton cf={cf} columnKey="chart" rows={baseRows} /></div>
                 </th>
                 {COLUMNS.map(col => (
                   <th

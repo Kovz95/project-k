@@ -74,6 +74,9 @@ export const RANK_TABLE_COLUMNS: ColumnDef<RankColCtx>[] = [
     help: { does: "Sparkline of the metric over the History window with today marked, so the current value can be read against its own recent path." },
   },
   { key: "compositeZ", header: "Composite z", help: { does: COMPOSITE_HELP } },
+  // Absolute own-chart up/down (lib/directionColumns, docs/absolute-direction-plan.md):
+  // default-visible, toggled from the Columns menu (colVis.chartSays). Sort/filter key "chartSays".
+  { key: "chartSays", header: G.chartSays, help: () => GH.chartSays() },
   // ── Est. revisions section ──
   ...([30, 60, 90] as const).map((d): ColumnDef<RankColCtx> => ({
     key: `rev${d}d`, section: "revisions", header: `Est. chg ${d}d %`,

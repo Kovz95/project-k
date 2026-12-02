@@ -10,6 +10,7 @@
 import type { ColumnDef } from "@/lib/columns/types";
 import { catalogIndex, headerOf, filterLabelOf, helpOf } from "@/lib/columns/types";
 import { G, GH } from "@/lib/columns/glossary";
+import { DIRECTION_HEADER, DIRECTION_FILTER_LABEL, directionHint } from "@/lib/directionColumns";
 import type { Hint } from "@/lib/hints/types";
 
 // ─── Rank tab ────────────────────────────────────────────────────────────────
@@ -30,6 +31,7 @@ export const PRK_RANK_SECTIONS = {
   group: "Group",
   tournament: "Tournament",
   seasonal: "Seasonal window",
+  ownChart: "Own chart",
   rungs: "Ladder rungs",
   judges: "Judges",
   pairs: "Pairs",
@@ -87,6 +89,9 @@ export const PRK_RANK_CATALOG: ColumnDef<PrkRankCtx>[] = [
     read: "Green ≥ 90%, amber ≥ 75%. Low = a contested rank: many of its own pairs say otherwise.",
     note: "— = the name has no decided pairs, so there is nothing to agree with.",
   } },
+  // Chart says (docs/absolute-direction-plan.md §4): the name's own-chart up / down — absolute,
+  // where every other column here is relative. Text from lib/directionColumns (glossary).
+  { key: "chart", header: DIRECTION_HEADER, filterLabel: DIRECTION_FILTER_LABEL, section: "ownChart", help: directionHint },
   { key: "align", header: "Rungs agreeing", section: "rungs", help: {
     does: "Mean count of rungs (of R) that are decided and share the top rung's sign, over this name's top-decided pairs.",
     read: "Near R = every timeframe moving the trade's way; near R−1 = typically one dissenter (a pullback when it is the lowest rung); lower = counter-trend below the top rung.",
