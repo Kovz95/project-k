@@ -178,12 +178,15 @@ function UnifiedTickerPicker({
             onFocus={() => setOpen(true)}
             onKeyDown={handleKeyDown}
             disabled={disabled}
+            role="combobox"
+            aria-haspopup="dialog"
+            aria-expanded={open}
             data-testid={testId}
             className="text-xs font-mono bg-background border border-border rounded px-2 py-1 w-[260px] focus:outline-none focus:ring-1 focus:ring-primary"
           />
           </Hinted>
           {open && (
-            <div className="absolute z-50 mt-0.5 left-0 w-[440px] bg-popover border border-border rounded shadow-lg" data-testid={`${testId}-dropdown`}>
+            <div role="dialog" aria-label="Pick a ticker" className="absolute z-50 mt-0.5 left-0 w-[440px] bg-popover border border-border rounded shadow-lg" data-testid={`${testId}-dropdown`}>
               {/* Global switch (Yahoo-capable pickers only): the whole Global Universe,
                   windowed, with its own filters + search; a pick lands here like any
                   typed symbol. Universe-only pickers (allowYahoo=false) keep the list. */}

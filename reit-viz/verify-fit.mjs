@@ -314,7 +314,7 @@ async function probePopups(page, route, vp, tag = "") {
   const findTriggers = (sel, max, tagIdx) => {
     const vis = (e) => { const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); return r.width > 0 && r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none"; };
     const els = [...document.querySelectorAll('[aria-haspopup]:not([aria-haspopup="false"]), [role=combobox], [data-nav-dropdown] > button')]
-      .filter((e) => !e.matches("input, [disabled], [aria-disabled=true]") && !e.closest(sel) && vis(e))
+      .filter((e) => !e.matches("input:not([role=combobox]), [disabled], [aria-disabled=true]") && !e.closest(sel) && vis(e))
       // Repeated triggers (one per list row, e.g. metric-transform-<name>) are
       // sampled 3 per kind so they don't use up the cap.
       .filter(((n) => (e) => { const id = e.getAttribute("data-testid") || ""; const kind = id.split("-").slice(0, 2).join("-") || id; n[kind] = (n[kind] || 0) + 1; return !id || n[kind] <= 3; })({}))

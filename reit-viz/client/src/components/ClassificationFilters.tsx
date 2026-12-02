@@ -95,8 +95,16 @@ export function FilterDropdown({
         setDdSearch("");
       }
     }
+    // Escape closes it too, like the app's other pop-ups.
+    function handleKey(e: KeyboardEvent) {
+      if (e.key === "Escape") { setOpen(false); setDdSearch(""); }
+    }
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKey);
+    };
   }, []);
 
   const toggle = (val: string) => {
@@ -132,6 +140,8 @@ export function FilterDropdown({
       <Hinted id={hintId} hint={hint}>
       <button
         onClick={() => { setOpen(!open); setDdSearch(""); }}
+        aria-haspopup="dialog"
+        aria-expanded={open}
         className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] border transition-colors whitespace-nowrap ${
           selected.size > 0
             ? "border-primary/50 bg-primary/10 text-primary"
@@ -146,7 +156,7 @@ export function FilterDropdown({
       </button>
       </Hinted>
       {open && (
-        <div className="absolute z-50 mt-1 w-60 max-h-72 rounded-md border border-border bg-popover shadow-lg flex flex-col">
+        <div role="dialog" aria-label={`Filter by ${label}`} className="absolute z-50 mt-1 w-60 max-h-72 rounded-md border border-border bg-popover shadow-lg flex flex-col">
           {/* Search inside dropdown */}
           <div className="p-1.5 border-b border-border">
             <div className="relative">

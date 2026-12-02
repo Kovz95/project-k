@@ -54,8 +54,15 @@ export function TagsFilterMenu({
     function onDown(e: MouseEvent) {
       if (ref.current && !ref.current.contains(e.target as Node)) { setOpen(false); setQ(""); }
     }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") { setOpen(false); setQ(""); }
+    }
     document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
   }, []);
 
   // Clear all without onChangeMany: callers that spread a captured filter object
@@ -103,6 +110,8 @@ export function TagsFilterMenu({
         <button
           type="button"
           onClick={() => { setOpen(!open); setQ(""); }}
+          aria-haspopup="dialog"
+          aria-expanded={open}
           className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] border transition-colors whitespace-nowrap ${
             picks.length > 0
               ? "border-primary/50 bg-primary/10 text-primary"
@@ -118,7 +127,7 @@ export function TagsFilterMenu({
         </button>
       </Hinted>
       {open && (
-        <div className="absolute z-50 mt-1 w-64 max-h-80 rounded-md border border-border bg-popover shadow-lg flex flex-col" data-testid={`${p}-panel`}>
+        <div role="dialog" aria-label="Filter by tags" className="absolute z-50 mt-1 w-64 max-h-80 rounded-md border border-border bg-popover shadow-lg flex flex-col" data-testid={`${p}-panel`}>
           <div className="p-1.5 border-b border-border">
             <div className="relative">
               <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3 h-3 text-muted-foreground" />
