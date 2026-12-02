@@ -36,6 +36,8 @@ import { recordPoint, thinHistory, mergeChartPoints, pointOnOrBefore, daysBefore
 import { RankSourcePicker } from "@/pages/weeklyRanks/RankSourcePicker";
 import { OverTimeView } from "@/pages/weeklyRanks/OverTimeView";
 import { GroupsView } from "@/pages/weeklyRanks/GroupsView";
+import { VsModelsView, VM_DEFAULTS, type VmSettings } from "@/pages/weeklyRanks/VsModelsView";
+import type { RMName } from "@/lib/rankMatrixRun";
 import { RankSpark } from "@/pages/weeklyRanks/rankCharts";
 import { GlobalPickButton } from "@/components/GlobalTickerPicker";
 import { PagePresets } from "@/components/PagePresets";
@@ -62,11 +64,16 @@ import {
 } from "@/lib/rankHistory";
 import { HistoryView } from "@/pages/weeklyRanks/HistoryView";
 import { ScorecardView, SC_DEFAULTS, SC_HORIZONS, SC_BUCKETS, type ScSettings } from "@/pages/weeklyRanks/ScorecardView";
-import { StickyNote, History as HistoryIcon, Target } from "lucide-react";
+import { StickyNote, History as HistoryIcon, Target, Bot } from "lucide-react";
 
 type Snapshot = HistSnapshot;
-type View = "rank" | "duel" | "changes" | "trend" | "groups" | "history" | "scorecard";
-const VIEWS: readonly View[] = ["rank", "duel", "changes", "trend", "groups", "history", "scorecard"];
+type View = "rank" | "duel" | "changes" | "trend" | "groups" | "history" | "scorecard" | "models";
+const VIEWS: readonly View[] = ["rank", "duel", "changes", "trend", "groups", "history", "scorecard", "models"];
+const RM_LEVEL_KEYS = ["subindustry", "industry", "industryGroup", "subsector", "sector"];
+const normalizeVm = (v: any): VmSettings => ({
+  horizon: SC_HORIZONS.some((x) => x.v === v?.horizon) ? v.horizon : VM_DEFAULTS.horizon,
+  bucket: SC_BUCKETS.some((x) => x.v === v?.bucket) ? v.bucket : VM_DEFAULTS.bucket,
+});
 const nowIso = () => new Date().toISOString();
 /** A symbol typed or pasted into the add box (workbook, Global or any Yahoo symbol). */
 const SYM_RE = /^[A-Z0-9^][A-Z0-9.\-=^:/]{0,24}$/;
@@ -157,6 +164,12 @@ export default function WeeklyRanks() {
   // Narrowest level: under Bloomberg BICS subsector only repeats the industry group.
   const sectorLabel = (t: string) => metaMap.get(t)?.subindustry || metaMap.get(t)?.sector || "";
   const nameOf = useCallback((t: string): string => metaMap.get(t)?.name ?? "", [metaMap]);
+  // Vs models: a name as the Rank Matrix runner wants it (workbook flag + class levels).
+  const rmNameOf = useCallback((t: string): RMName => {
+    const m = metaMap.get(t);
+    const levels = Object.fromEntries(RM_LEVEL_KEYS.map((k) => [k, String(m?.[k] ?? "")]));
+    return { ticker: t, inWorkbook: workbookSet.has(t.toUpperCase()), group: levels.subindustry || levels.industry, levels };
+  }, [metaMap, workbookSet]);
 
   // ── Working state (the active ranking's fields) ───────────────────────────
   const [order, setOrder] = useState<string[]>([]);
@@ -181,6 +194,7 @@ export default function WeeklyRanks() {
   const [noteEdit, setNoteEdit] = useState<string | null>(null); // "pin:A>B" / "tie:A≈B" being annotated
   const [noteDraft, setNoteDraft] = useState("");
   const [scSettings, setScSettings] = useState<ScSettings>(SC_DEFAULTS);
+  const [vmSettings, setVmSettings] = useState<VmSettings>(VM_DEFAULTS);
   const [addSide, setAddSide] = useState<"long" | "short">("long"); // ranking the whole Book: which side an add joins
   const [addMsg, setAddMsg] = useState("");
   const [addText, setAddText] = useState("");
@@ -515,7 +529,8 @@ export default function WeeklyRanks() {
     moversSortKey: moversSort.sortKey,
     moversSortDir: moversSort.sortDir,
     scorecard: scSettings,
-  }), [activeKey, view, groupBy, grpCollapse.collapsed, cf.filters, cfMovers.filters, moversSort.sortKey, moversSort.sortDir, scSettings]);
+    vsModels: vmSettings,
+  }), [activeKey, view, groupBy, grpCollapse.collapsed, cf.filters, cfMovers.filters, moversSort.sortKey, moversSort.sortDir, scSettings, vmSettings]);
   const { toggle: toggleGroupCollapse } = grpCollapse;
   const { setSort: setMoversSort } = moversSort;
   const restoreWeeklyRanks = useCallback((s: any) => {
@@ -551,6 +566,7 @@ export default function WeeklyRanks() {
         scope: sc.scope === "live" ? "live" : "all",
       });
     }
+    if (s.vsModels && typeof s.vsModels === "object") setVmSettings(normalizeVm(s.vsModels));
   }, [switchSource, toggleGroupCollapse, cf.setAll, cfMovers.setAll, setMoversSort]);
   useWorkspaceTab("weekly-ranks", serializeWeeklyRanks, restoreWeeklyRanks);
   const sortedMovers = useMemo(() => {
@@ -1015,7 +1031,7 @@ export default function WeeklyRanks() {
         </div>
         {/* View toggle */}
         <div className="inline-flex rounded border border-border overflow-hidden h-7">
-          {([["rank", "Rank", ListOrdered], ["duel", "Duel", Swords], ["changes", "Changes", TrendingUp], ["trend", "Over time", LineChart], ["groups", "Groups", Layers], ["history", "History", HistoryIcon], ["scorecard", "Scorecard", Target]] as const).map(([v, label, Icon]) => (
+          {([["rank", "Rank", ListOrdered], ["duel", "Duel", Swords], ["changes", "Changes", TrendingUp], ["trend", "Over time", LineChart], ["groups", "Groups", Layers], ["history", "History", HistoryIcon], ["scorecard", "Scorecard", Target], ["models", "Vs models", Bot]] as const).map(([v, label, Icon]) => (
             <Hinted key={v} id={`wr-view-${v}`}><button onClick={() => setView(v)} data-testid={`wr-view-${v}`}
               className={`px-2 text-xs flex items-center gap-1 ${v !== "rank" ? "border-l border-border" : ""} ${view === v ? "bg-primary text-primary-foreground" : "bg-card hover:bg-muted text-muted-foreground"}`}>
               <Icon className="w-3 h-3" />{label}
@@ -1099,7 +1115,7 @@ export default function WeeklyRanks() {
           storageKey="reit-viz:weekly-ranks:presets"
           label="Presets"
           testIdPrefix="wr-presets"
-          capture={() => ({ source: activeKey, view, groupBy, colFilters: cf.filters, changesColFilters: cfMovers.filters, scorecard: scSettings })}
+          capture={() => ({ source: activeKey, view, groupBy, colFilters: cf.filters, changesColFilters: cfMovers.filters, scorecard: scSettings, vsModels: vmSettings })}
           apply={(c: any) => {
             if (c?.colFilters !== undefined) cf.setAll(c.colFilters);
             if (c?.changesColFilters !== undefined) cfMovers.setAll(c.changesColFilters);
@@ -1115,6 +1131,7 @@ export default function WeeklyRanks() {
                 scope: sc.scope === "live" ? "live" : "all",
               });
             }
+            if (c?.vsModels && typeof c.vsModels === "object") setVmSettings(normalizeVm(c.vsModels));
             // A preset saved before the rebuild carries an order + calls: apply them to
             // the names in this ranking (membership comes from the basket, not the preset).
             if (!key && Array.isArray(c?.order)) {
@@ -1456,6 +1473,20 @@ export default function WeeklyRanks() {
           onDelete={deleteSnapshot}
           onRename={renameSnapshot}
           listName={source.label}
+        />
+      )}
+
+      {/* ── Vs models: your order next to the app's automated rankings ─────── */}
+      {view === "models" && (
+        <VsModelsView
+          rankingKey={activeKey}
+          order={order}
+          points={chartPoints}
+          today={today}
+          nameOf={nameOf}
+          rmNameOf={rmNameOf}
+          settings={vmSettings}
+          setSettings={setVmSettings}
         />
       )}
 

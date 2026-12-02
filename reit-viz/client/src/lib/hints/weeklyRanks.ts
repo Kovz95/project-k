@@ -10,6 +10,7 @@ export const HINT_PAGE: HintPageSpec = {
   files: [
     "client/src/pages/WeeklyRanks.tsx", "client/src/pages/weeklyRanks/HistoryView.tsx", "client/src/pages/weeklyRanks/ScorecardView.tsx",
     "client/src/pages/weeklyRanks/RankSourcePicker.tsx", "client/src/pages/weeklyRanks/OverTimeView.tsx", "client/src/pages/weeklyRanks/GroupsView.tsx",
+    "client/src/pages/weeklyRanks/VsModelsView.tsx",
   ],
 };
 
@@ -45,6 +46,7 @@ export const WR_HINTS: HintCatalog = {
   "wr-view-trend": { does: "Over time: every name's rank at every recorded point (each day the order changed, every snapshot, and today) as a chart, plus a table of best, worst and average rank." },
   "wr-view-groups": { does: "Groups: is a sector, subindustry, country, tag or Book side ranked above or below the rest? Average percentile, tilt z, a head-to-head matrix and each group over time." },
   "wr-view-history": { does: "Recall what you thought and when: every saved snapshot in full, the calls in force then, a pair lookup (when did I prefer A over B?) and the log of every call made or retracted." },
+  "wr-view-models": { does: "Your order next to the app's automated rankings (the Rank Matrix models): how closely each one agrees with you today and over time, where you differ most, and which ranked your names better afterwards." },
   "wr-view-scorecard": { does: "Did it work? Each saved ranking scored on what its names did afterwards (top vs bottom, rank IC, pairs right), and every A-over-B call scored from the day you made it (hit rate)." },
 
   // ── Book ──────────────────────────────────────────────────────────────────
@@ -232,6 +234,32 @@ export const WR_HINTS: HintCatalog = {
   "wr-sc-col-spread": { does: "Top return minus bottom return: what a long-top / short-bottom book would have made.", read: "Positive = the ranking worked." },
   "wr-sc-col-ic": { does: "Rank IC: Spearman correlation between your order and the order of returns over the window.", read: "+1 = exactly right, 0 = random, −1 = reversed." },
   "wr-sc-col-pairs": { does: "Of every pair of names in the ranking, the share where the one you ranked higher did better.", read: "50% = coin flip. Equal returns count half." },
+  // ── Vs models ─────────────────────────────────────────────────────────────
+  "wr-vm-run": { does: "Run every Rank Matrix model on this ranking's names (about a minute; each in its own worker) and save today's readings. The first run also rebuilds past month-ends from each model's own history.", note: "Each model uses the settings its own page last used, as Rank Matrix does. Running again the same day replaces today's readings." },
+  "wr-vm-cancel": { does: "Stop the run; nothing is saved." },
+  "wr-vm-ot-chip": { does: "Show or hide this model's line on the chart. Level proximity starts hidden: it isn't a bullish or bearish view." },
+  "wr-vm-horizon": { does: "How long after each reading to measure returns. A reading is scored only once the window has passed." },
+  "wr-vm-bucket": { does: "How many names count as the top and the bottom when working out the spread (a fixed count, or a share of the names priced)." },
+  "wr-vm-col-ticker": { does: "Ticker of a name in this ranking." },
+  "wr-vm-col-name": { does: "Company name." },
+  "wr-vm-col-you": { does: "Your rank now (1 = top), as on the Rank view." },
+  "wr-vm-col-consensus": { does: "The models' consensus rank of your names: the average percentile of the directional models (Level proximity isn't counted), ranked.", read: "Green = the consensus's top fifth, red = its bottom fifth." },
+  "wr-vm-col-gap": { does: "Consensus rank minus your rank, over the names both rank.", read: "+ = you rank it higher than the models do; − = lower. Bold = a big gap (a quarter of the names or more)." },
+  "wr-vm-col-strength": { does: "Technical strength (Trend Template, relative strength, MA slope, timeframes up): that model's rank of your names, 1 = the one it likes most, among the names it scores.", read: "Green = its top fifth, red = its bottom fifth." },
+  "wr-vm-col-earnings": { does: "Earnings momentum (latest print's reaction, surprise, drift, guidance; workbook names only): that model's rank of your names, 1 = the one it likes most, among the names it scores.", read: "Green = its top fifth, red = its bottom fifth." },
+  "wr-vm-col-pca": { does: "PCA cheapness: how cheap the name is against its PCA factors (residual s-score, cheapest first): that model's rank of your names, 1 = the one it likes most, among the names it scores.", read: "Green = its top fifth, red = its bottom fifth." },
+  "wr-vm-col-seasonal": { does: "Seasonal: the better seasonal month ahead versus peers: that model's rank of your names, 1 = the one it likes most, among the names it scores.", read: "Green = its top fifth, red = its bottom fifth." },
+  "wr-vm-col-analogs": { does: "Analogs: returns after the name's own past look-alike setups, versus normal: that model's rank of your names, 1 = the one it likes most, among the names it scores.", read: "Green = its top fifth, red = its bottom fifth." },
+  "wr-vm-col-signal": { does: "Live signal: a live long signal with a strong walk-forward record (short signals rank low): that model's rank of your names, 1 = the one it likes most, among the names it scores.", read: "Green = its top fifth, red = its bottom fifth." },
+  "wr-vm-col-regime": { does: "Macro regime: how the name did versus its subindustry in today's macro regime before: that model's rank of your names, 1 = the one it likes most, among the names it scores.", read: "Green = its top fifth, red = its bottom fifth." },
+  "wr-vm-col-level": { does: "Level proximity: how close the name is to its nearest support (in ATR): that model's rank of your names, 1 = the one it likes most, among the names it scores.", read: "Green = its top fifth, red = its bottom fifth. Not a bullish or bearish view, so it isn't in the consensus." },
+  "wr-vm-sc-col-model": { does: "The model your ranking is scored against (Consensus = the models' average)." },
+  "wr-vm-sc-col-dates": { does: "Readings old enough for the window, at most one a week, with at least 4 names both you and the model ranked and priced." },
+  "wr-vm-sc-col-yspread": { does: "Your order's top-bucket return minus bottom-bucket return, averaged over the dates, on the names the model also scored.", read: RET },
+  "wr-vm-sc-col-mspread": { does: "The same for the model's order of the same names over the same windows.", read: "Higher than yours = the model ranked these names better." },
+  "wr-vm-sc-col-yic": { does: "Rank correlation between your order and the returns that followed, averaged over the dates.", read: "+1 = exactly right, 0 = no skill, −1 = reversed." },
+  "wr-vm-sc-col-mic": { does: "The same rank correlation for the model's order." },
+  "wr-vm-sc-col-won": { does: "On how many of the dates your spread beat the model's (same names, same window)." },
   "wr-sc-quintiles": { does: "Average return of each fifth of the ranking: Q1 = your top fifth … Q5 = your bottom fifth.", read: "A ranking that works slopes down from Q1 to Q5." },
   "wr-sc-ncol-rank": { does: "The name's rank in the selected snapshot." },
   "wr-sc-ncol-ticker": { does: "Ticker of a priced name in the selected snapshot." },
@@ -256,7 +284,7 @@ export const WR_HINTS: HintCatalog = {
 
 export const WR_EXPLAINERS: ExplainerCatalog = {
   "wr-view": {
-    title: "Rank · Duel · Changes · Over time · Groups · History · Scorecard",
+    title: "Rank · Duel · Changes · Over time · Groups · History · Scorecard · Vs models",
     intro: "The order is what you present (always a valid total order); the pins are the calls you commit to. The engine checks that the order is a linear extension of your pins and that the pins contain no cycle. Every call is dated when you make it and logged when you retract it.",
     rows: [
       { label: "Rank", does: "Drag rows into order; flag to pin, ≈ to tie, × to remove; quick duel and your calls (with dates and notes) on the right.", reads: "Amber row = placed against a pin; red = in a contradiction cycle." },
@@ -266,8 +294,9 @@ export const WR_EXPLAINERS: ExplainerCatalog = {
       { label: "Groups", does: "Each group's average percentile and tilt z, head-to-head between groups, and each group over time.", reads: "Tilt z beyond ±2 = the group really is ranked above / below the rest." },
       { label: "History", does: "Any saved snapshot in full, the calls in force then, a pair lookup and the call log.", reads: "Answers 'on this date I liked A over B'." },
       { label: "Scorecard", does: "Each snapshot and each call scored on what happened afterwards (price returns).", reads: "Spread > 0, IC > 0, hit rate > 50% = your calls added value." },
+      { label: "Vs models", does: "Your order next to each Rank Matrix model: agreement today and over time, the biggest disagreements, and which ranked the same names better afterwards.", reads: "Agreement +1 = same order, 0 = unrelated. Your spread above the model's = you ranked them better." },
     ],
-    more: "lib/convictionGraph.ts · lib/rankHistory.ts · lib/rankScorecard.ts · lib/rankTrends.ts · docs/weekly-ranks-rebuild-plan.md",
+    more: "lib/convictionGraph.ts · lib/rankHistory.ts · lib/rankScorecard.ts · lib/rankTrends.ts · lib/vsModels.ts · docs/weekly-ranks-rebuild-plan.md",
   },
 };
 

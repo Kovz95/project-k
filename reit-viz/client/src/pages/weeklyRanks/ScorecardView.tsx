@@ -46,7 +46,7 @@ export interface ScorecardViewProps {
 // Closes are cached for the session (the data layer caches too; this skips the
 // re-map). Keyed by symbol; a data-mode switch reloads the page anyway.
 const closeCache = new Map<string, Promise<CloseMap>>();
-const loadCloses = (t: string) => {
+export const loadCloses = (t: string) => {
   let p = closeCache.get(t);
   if (!p) { p = getCloseIndexMap(t).catch(() => new Map<number, number>()); closeCache.set(t, p); }
   return p;

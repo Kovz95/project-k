@@ -274,3 +274,47 @@ ship separately.
   persistence, Pair Rank compare + import, no writes to the old keys. Fit scan clean at
   1920 / 1440 / 1024; text contrast clean in both themes; test-hints and
   test-rank-trends (57) pass.
+
+## 8. Vs models (2026-12-02, built after the rebuild)
+
+The ask: "how does this page compare each day to the automated ranking algorithms
+elsewhere in the app". A new **Vs models** view; Rank Matrix stays as the user chose it
+(no Weekly Ranks column there).
+
+- **Engine, pure** — `lib/vsModels.ts`. A *model run* = every Rank Matrix model's
+  percentile for the ranking's names at one date, stored compactly like an RMSnap
+  (`rows[name] = [consensus, …one pct per col]`, −1 = none). **Consensus** = equal-weight
+  mean of the *directional* models (Level proximity is shown but not counted), ≥3 needed.
+  Agreement = Spearman between your order and a model's percentiles over the names both
+  rank (≥5). `disagreements` = consensus rank − your rank over common names (+ = you rank
+  it higher). `agreementOverTime` compares each run with your order as it stood that day
+  (`pointOnOrBefore` over history + snapshots + today). `summarizeVs` scores your order and
+  the model's order of the SAME names over the same window with `scoreRanking`, one run a
+  week at most (`weeklyRuns`), and counts the dates your spread beat the model's.
+- **Runner + store** — `lib/vsModelsRun.ts`. Runs the Rank Matrix column adapters
+  (`lib/rankMatrixRun`, each model in its existing worker, page settings as Rank Matrix's
+  default) on every name the ranking ever held since its first point. The live run is
+  restricted to today's names. **Rebuilt month-ends**: since your first recorded point,
+  from the point-in-time histories the runs return for free (strength, earnings, pca,
+  level, signal) plus `histSeasonal` at those month-ends; Analogs and Macro regime have no
+  history here, so rebuilt runs leave them out (the UI says so). Only complete months are
+  rebuilt (a month-end that is the data's last bar has no history entry). Store pref
+  `reit-viz:weekly-ranks:model-runs` — **mode-scoped** (added to `SCOPED_KEYS`): `{v:1,
+  runs: {rankingKey: ModelRun[]}}`, same date+mode replaces, a live run beats a rebuilt
+  one, keep the latest 60 per ranking. The run is a module-level job
+  (`useSyncExternalStore`), so it keeps going and saves if you leave the view.
+- **View** — `pages/weeklyRanks/VsModelsView.tsx` (`wr-vm-*`): Run / Cancel bar with
+  per-model progress; **Today** (agreement card per model, "No reading from …" line, the
+  biggest disagreements both ways, a sortable/filterable table of your rank vs each
+  model's rank of your names); **Over time** (one agreement line per model, chips to hide;
+  Level hidden by default); **Who was right** (window + bucket selects; per-model your vs
+  model spread and IC, "you did better N of M", click for each date). Window/bucket ride
+  the workspace and presets (`vsModels`).
+- Verified locally (5210): `scripts/test-vs-models.ts` (pure maths, all pass) + scratchpad
+  `verify-vm.mjs` 25/25 (run ≈ 10 s on 14 names, survives leaving the view, rebuilt
+  Jan–Jun month-ends on the local data, shown agreement = recomputed from the saved run,
+  a month-end compares against the snapshot then in force, chart chips, scoring at 1 month,
+  1 year empty, sort, reload). Fit scan clean at 1920 / 1440 / 1024; contrast: no new
+  failures; test-hints pass. Locally Macro regime fails (the baked 5001 image has no
+  regimes route) and Seasonal gives no reading for a 14-name scope (it needs 3+ peers in
+  a subindustry).

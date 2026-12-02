@@ -1,0 +1,428 @@
+// Weekly Ranks › Vs models: your ranking next to the app's automated rankings (the Rank
+// Matrix models), today and over time, and which ranked your names better afterwards.
+import { useEffect, useMemo, useState } from "react";
+import { Loader2, Play, Square } from "lucide-react";
+import { Hinted } from "@/components/Hinted";
+import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { useTableSort, SortHeader } from "@/lib/useTableSort";
+import { getDates } from "@/lib/dataService";
+import { RM_COLUMNS, type RMColKey } from "@/lib/rankMatrix";
+import type { RMName } from "@/lib/rankMatrixRun";
+import type { CloseMap, PriceBook } from "@/lib/rankScorecard";
+import type { ChartPoint } from "@/lib/rankTrends";
+import {
+  CONSENSUS, agreementOverTime, agreementWith, disagreements, ranksByModel, runHas, summarizeVs,
+  type ModelKey, type ModelRun, type VsSummary,
+} from "@/lib/vsModels";
+import { cancelModelRun, loadModelRuns, startModelRun, useModelRuns, type StepKey } from "@/lib/vsModelsRun";
+import { loadCloses, SC_BUCKETS, SC_HORIZONS, type ScBucket, type ScHorizon } from "@/pages/weeklyRanks/ScorecardView";
+import { RankLineChart, RANK_PALETTE, type ChartSeries } from "@/pages/weeklyRanks/rankCharts";
+import { WR_HINTS } from "@/lib/hints/weeklyRanks";
+
+export interface VmSettings { horizon: ScHorizon; bucket: ScBucket }
+export const VM_DEFAULTS: VmSettings = { horizon: "1m", bucket: "q" };
+
+const MODEL_KEYS: ModelKey[] = [CONSENSUS, ...RM_COLUMNS.map((c) => c.k)];
+const def = (k: RMColKey) => RM_COLUMNS.find((c) => c.k === k)!;
+const labelOf = (k: ModelKey) => (k === CONSENSUS ? "Models' consensus" : def(k).label);
+const headOf = (k: ModelKey) => (k === CONSENSUS ? "Consensus" : def(k).head);
+const colorOf = (k: ModelKey) => RANK_PALETTE[MODEL_KEYS.indexOf(k) % RANK_PALETTE.length];
+
+const pct = (v: number | null | undefined, digits = 1) => (v == null || !Number.isFinite(v) ? "—" : `${v > 0 ? "+" : ""}${(v * 100).toFixed(digits)}%`);
+const rhoTxt = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(2)}`);
+const POS = "text-emerald-800 dark:text-emerald-400", NEG = "text-rose-800 dark:text-rose-400", MUTED = "text-muted-foreground";
+const signCls = (v: number | null | undefined) => (v == null ? MUTED : v > 0 ? POS : v < 0 ? NEG : MUTED);
+const rhoCls = (v: number | null) => (v == null ? MUTED : v >= 0.3 ? POS : v <= -0.3 ? NEG : "");
+const rhoWord = (v: number | null) => (v == null ? "too few names" : v >= 0.5 ? "agrees closely" : v >= 0.2 ? "agrees loosely" : v > -0.2 ? "unrelated" : v > -0.5 ? "leans against you" : "opposite to you");
+const fmtDate = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+const STEP_LABEL = (k: StepKey) => (k === "prices" ? "Prices" : k === "history" ? "Past month-ends" : def(k).label);
+const MISSING_WHY: Partial<Record<RMColKey, string>> = {
+  seasonal: "it ranks a name against 3+ peers in the same subindustry",
+  regime: "it needs the server's macro regimes data",
+  earnings: "workbook names with reported prints only",
+};
+const th = "sticky top-0 z-20 bg-card [&_th]:bg-card text-[10px] text-muted-foreground";
+
+export interface VsModelsViewProps {
+  rankingKey: string;
+  order: string[];
+  points: ChartPoint[];
+  today: string;
+  nameOf: (t: string) => string;
+  rmNameOf: (t: string) => RMName;
+  settings: VmSettings;
+  setSettings: (s: VmSettings) => void;
+}
+
+export function VsModelsView(p: VsModelsViewProps) {
+  const { blob, job, loaded } = useModelRuns();
+  useEffect(() => { void loadModelRuns(); }, []);
+  const runs = useMemo(() => [...(blob.runs[p.rankingKey] ?? [])].sort((a, b) => a.date.localeCompare(b.date)), [blob, p.rankingKey]);
+  const latest = useMemo(() => [...runs].reverse().find((r) => r.kind === "live") ?? null, [runs]);
+  const mine = job && job.key === p.rankingKey ? job : null;
+  const busyElsewhere = !!job?.running && job.key !== p.rankingKey;
+  const tooFew = p.order.length < 5;
+
+  const run = () => { void startModelRun({ key: p.rankingKey, order: p.order, points: p.points, today: p.today, nameOf: p.rmNameOf }); };
+
+  return (
+    <div className="flex-1 min-h-0 overflow-auto p-3 space-y-4" data-testid="wr-vm-view">
+      {/* ── Run bar ─────────────────────────────────────────────────────────── */}
+      <div className="flex items-center gap-2 flex-wrap text-[11px]">
+        {mine?.running ? (
+          <Hinted id="wr-vm-cancel"><button type="button" onClick={cancelModelRun} data-testid="wr-vm-cancel"
+            className="h-7 px-2 rounded border border-border flex items-center gap-1 hover:bg-muted"><Square className="w-3 h-3" /> Cancel</button></Hinted>
+        ) : (
+          <Hinted id="wr-vm-run"><button type="button" onClick={run} disabled={tooFew || busyElsewhere || !loaded} data-testid="wr-vm-run"
+            className="h-7 px-2 rounded border border-primary bg-primary text-primary-foreground flex items-center gap-1 disabled:opacity-50">
+            <Play className="w-3 h-3" /> {latest?.date === p.today ? "Run the models again" : "Run the models for today"}
+          </button></Hinted>
+        )}
+        <span className={MUTED} data-testid="wr-vm-last">
+          {!loaded ? "Loading saved runs…"
+            : latest ? `Last run ${latest.date === p.today ? "today" : fmtDate(latest.date)} at ${new Date(latest.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} · ${runs.length} saved model reading${runs.length === 1 ? "" : "s"} for this ranking`
+            : "No run yet for this ranking. A run takes about a minute; each model uses the settings its own page last used (as Rank Matrix)."}
+        </span>
+        {busyElsewhere && <span className={MUTED}>Another ranking's run is in progress.</span>}
+      </div>
+      {mine && (mine.running || mine.error || Object.values(mine.steps).some((s) => s?.status === "error")) && (
+        <div className="flex items-center gap-x-3 gap-y-1 flex-wrap text-[10.5px]" data-testid="wr-vm-progress">
+          {mine.running && <Loader2 className="w-3 h-3 animate-spin" />}
+          {(Object.entries(mine.steps) as Array<[StepKey, NonNullable<(typeof mine.steps)[StepKey]>]>).map(([k, s]) => (
+            <span key={k} className={s.status === "error" ? NEG : s.status === "done" ? MUTED : ""} title={s.error ?? ""} data-testid={`wr-vm-step-${k}`}>
+              {STEP_LABEL(k)} {s.status === "done" ? "✓" : s.status === "error" ? "— failed" : s.total ? `${s.done}/${s.total}` : "…"}
+            </span>
+          ))}
+          {mine.error && <span className={NEG} data-testid="wr-vm-error">{mine.error}</span>}
+        </div>
+      )}
+      {tooFew && <div className={`text-[11px] ${MUTED}`} data-testid="wr-vm-too-few">Rank at least 5 names to compare them with the models.</div>}
+
+      {latest ? <TodaySection {...p} run={latest} /> : loaded && !mine?.running && (
+        <div className="rounded border border-border bg-card/40 px-3 py-2 text-[11px] text-muted-foreground" data-testid="wr-vm-empty">
+          Run the models to see how your order compares with each automated ranking in the app (the Rank Matrix models), scored on the names in this ranking. The first run also rebuilds month-ends back to your first saved snapshot or recorded day, so the over-time chart and the scoring below start with some history.
+        </div>
+      )}
+      {runs.length > 0 && <OverTimeSection points={p.points} runs={runs} />}
+      {runs.length > 0 && <WhoWasRight {...p} runs={runs} />}
+    </div>
+  );
+}
+
+// ── Today ──────────────────────────────────────────────────────────────────
+
+interface TodayRow { t: string; you: number; cons: number | null; gap: number | null; ranks: Partial<Record<RMColKey, number>> }
+
+function TodaySection(p: VsModelsViewProps & { run: ModelRun }) {
+  const { run, order } = p;
+  const keys = useMemo(() => MODEL_KEYS.filter((k) => runHas(run, k)), [run]);
+  const missing = useMemo(() => RM_COLUMNS.map((c) => c.k).filter((k) => !run.cols.includes(k)), [run]);
+  const agree = useMemo(() => keys.map((k) => ({ k, ...agreementWith(order, run, k) })), [keys, order, run]);
+  const ranks = useMemo(() => ranksByModel(order, run), [order, run]);
+  const dis = useMemo(() => disagreements(order, run), [order, run]);
+  const disMap = useMemo(() => new Map(dis.map((d) => [d.ticker, d])), [dis]);
+  const rows = useMemo<TodayRow[]>(() => order.map((t, i) => {
+    const r: TodayRow["ranks"] = {};
+    for (const k of run.cols) { const v = ranks.get(k)?.get(t); if (v != null) r[k] = v; }
+    return { t, you: i + 1, cons: ranks.get(CONSENSUS)?.get(t) ?? null, gap: disMap.get(t)?.gap ?? null, ranks: r };
+  }), [order, run, ranks, disMap]);
+  const counts = useMemo(() => new Map(keys.map((k) => [k, ranks.get(k)?.size ?? 0])), [keys, ranks]);
+  const big = Math.max(3, Math.round(dis.length / 4));
+  const moreBull = useMemo(() => dis.filter((d) => d.gap >= big).sort((a, b) => b.gap - a.gap).slice(0, 6), [dis, big]);
+  const moreBear = useMemo(() => dis.filter((d) => d.gap <= -big).sort((a, b) => a.gap - b.gap).slice(0, 6), [dis, big]);
+
+  const cols = useMemo<FilterColumn<TodayRow>[]>(() => [
+    { key: "ticker", type: "text", label: "Ticker", get: (r) => r.t },
+    { key: "name", type: "text", label: "Name", get: (r) => p.nameOf(r.t) },
+    { key: "you", type: "num", label: "You", get: (r) => r.you },
+    { key: "consensus", type: "num", label: "Consensus", get: (r) => r.cons },
+    { key: "gap", type: "num", label: "You vs models", get: (r) => r.gap },
+    ...run.cols.map((k): FilterColumn<TodayRow> => ({ key: k, type: "num", label: headOf(k), get: (r) => r.ranks[k] ?? null })),
+  ], [run.cols, p.nameOf]);
+  const cf = useColumnFilters(cols, { persistKey: "weekly-ranks-vm-today" });
+  const sort = useTableSort<TodayRow>("", "asc", "asc", "wr-vm-today");
+  const shown = useMemo(() => sort.apply(cf.apply(rows), (r, k) => {
+    switch (k) {
+      case "ticker": return r.t;
+      case "name": return p.nameOf(r.t);
+      case "you": return r.you;
+      case "consensus": return r.cons;
+      case "gap": return r.gap;
+      default: return r.ranks[k as RMColKey] ?? null;
+    }
+  }), [rows, cf.apply, sort.apply, p.nameOf]); // eslint-disable-line react-hooks/exhaustive-deps
+  const tier = (rank: number | undefined | null, n: number) => (rank == null || n < 5 ? "" : rank <= Math.ceil(n / 5) ? POS : rank > n - Math.ceil(n / 5) ? NEG : "");
+
+  return (
+    <section className="space-y-2" data-testid="wr-vm-today">
+      <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+        Today · your order vs the models {run.date !== p.today && <span className="normal-case font-normal text-amber-800 dark:text-amber-400" data-testid="wr-vm-stale">(model readings from {fmtDate(run.date)}; run the models for today's)</span>}
+      </div>
+      <div className="flex gap-2 flex-wrap" data-testid="wr-vm-agree">
+        {agree.map((a) => (
+          <div key={a.k} className={`rounded border px-2 py-1 min-w-[118px] ${a.k === CONSENSUS ? "border-primary/60 bg-primary/[0.05]" : "border-border bg-card/40"}`} data-testid={`wr-vm-agree-${a.k}`}
+            title={`${labelOf(a.k)}: rank correlation with your order over the ${a.n} names it scores (+1 = same order, 0 = unrelated, −1 = reversed).${a.k === "level" ? " Level proximity says how close a name is to support — not a bullish or bearish view." : ""}${a.k === CONSENSUS ? " Consensus = the average percentile of the directional models (Level proximity isn't counted)." : ""}`}>
+            <div className="text-[10px] text-muted-foreground truncate">{headOf(a.k)}{a.k === "level" ? " (not a view)" : ""}</div>
+            <div className="flex items-baseline gap-1.5">
+              <span className={`font-mono text-sm font-semibold ${rhoCls(a.rho)}`} data-testid={`wr-vm-rho-${a.k}`}>{rhoTxt(a.rho)}</span>
+              <span className="text-[10px] text-muted-foreground">{rhoWord(a.rho)} · {a.n}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {missing.length > 0 && (
+        <div className={`text-[10.5px] ${MUTED}`} data-testid="wr-vm-missing">
+          No reading for these names from: {missing.map((k) => `${def(k).label}${MISSING_WHY[k] ? ` (${MISSING_WHY[k]})` : ""}`).join(", ")}.
+        </div>
+      )}
+
+      {(moreBull.length > 0 || moreBear.length > 0) && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px]">
+          {([["wr-vm-more", "You rank higher than the models", moreBull], ["wr-vm-less", "You rank lower than the models", moreBear]] as const).map(([id, title, list]) => (
+            <div key={id} className="rounded border border-border bg-card/30 px-2 py-1.5" data-testid={id}>
+              <div className="text-[10px] text-muted-foreground mb-1">{title} (by {big}+ places)</div>
+              {list.length === 0 ? <div className={MUTED}>None by that much.</div> : (
+                <div className="flex flex-wrap gap-x-3 gap-y-0.5">
+                  {list.map((d) => (
+                    <span key={d.ticker} className="font-mono" data-testid={`wr-vm-dis-${d.ticker}`} title={`${d.ticker} ${p.nameOf(d.ticker)}: you #${d.yourRank}, models' consensus #${d.modelRank}`}>
+                      <span className="font-semibold">{d.ticker}</span> <span className={MUTED}>#{d.yourRank} vs #{d.modelRank}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="border border-border rounded overflow-auto max-h-[60vh]" data-scroll-table="">
+        <ColumnFilterBar cf={cf} shown={shown.length} total={rows.length} className="px-2 py-1 border-b border-border bg-card/30" />
+        <table className="w-full text-xs" data-testid="wr-vm-table">
+          <thead className={th}>
+            <tr>
+              {([["ticker", "Ticker", "left"], ["name", "Name", "left"], ["you", "You", "right"], ["consensus", "Consensus", "right"], ["gap", "You vs models", "right"]] as const).map(([k, label, al]) => (
+                <th key={k} className={`p-1.5 align-bottom ${al === "right" ? "text-right" : "text-left"}`}>
+                  <SortHeader label={label} columnKey={k} sort={sort} align={al} hint={WR_HINTS[`wr-vm-col-${k}`]} hintId={`wr-vm-col-${k}`} filter={<ColumnFilterButton cf={cf} columnKey={k} rows={rows} />} />
+                </th>
+              ))}
+              {run.cols.map((k) => (
+                <th key={k} className="p-1.5 align-bottom text-right">
+                  <SortHeader label={headOf(k)} columnKey={k} sort={sort} align="right" hint={WR_HINTS[`wr-vm-col-${k}`]} hintId={`wr-vm-col-${k}`} filter={<ColumnFilterButton cf={cf} columnKey={k} rows={rows} />} />
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((r) => (
+              <tr key={r.t} className="border-t border-border/40 hover:bg-card/60" data-testid={`wr-vm-row-${r.t}`}>
+                <td className="p-1.5 font-mono font-semibold whitespace-nowrap">
+                  {r.t}<OpenInChartsButton ticker={r.t} source="Weekly Ranks" className="ml-1.5" testId={`wr-vm-open-charts-${r.t}`} />
+                </td>
+                <td className="p-1.5 text-muted-foreground truncate max-w-[200px]">{p.nameOf(r.t)}</td>
+                <td className="p-1.5 text-right font-mono" data-testid={`wr-vm-you-${r.t}`}>{r.you}</td>
+                <td className={`p-1.5 text-right font-mono ${tier(r.cons, counts.get(CONSENSUS) ?? 0)}`} data-testid={`wr-vm-cons-${r.t}`}>{r.cons ?? <span className={MUTED}>—</span>}</td>
+                <td className={`p-1.5 text-right font-mono ${r.gap != null && Math.abs(r.gap) >= big ? "font-semibold" : ""}`} data-testid={`wr-vm-gap-${r.t}`}>
+                  {r.gap == null ? <span className={MUTED}>—</span> : r.gap === 0 ? "0" : `${r.gap > 0 ? "+" : ""}${r.gap}`}
+                </td>
+                {run.cols.map((k) => (
+                  <td key={k} className={`p-1.5 text-right font-mono ${tier(r.ranks[k], counts.get(k) ?? 0)}`} data-testid={`wr-vm-cell-${r.t}-${k}`}>
+                    {r.ranks[k] ?? <span className={MUTED}>—</span>}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="text-[10px] text-muted-foreground">
+        Each model column is that model's rank of your names (1 = it likes it most), among the names it scores; green = its top fifth, red = its bottom fifth. You vs models: + means you rank the name higher than the consensus does.
+      </div>
+    </section>
+  );
+}
+
+// ── Over time ──────────────────────────────────────────────────────────────
+
+function OverTimeSection({ points, runs }: { points: ChartPoint[]; runs: ModelRun[] }) {
+  const [hidden, setHidden] = useState<ModelKey[]>(["level"]);
+  const ser = useMemo(() => agreementOverTime(points, runs, MODEL_KEYS), [points, runs]);
+  const series: ChartSeries[] = useMemo(() => MODEL_KEYS.filter((k) => !hidden.includes(k) && ser.series.get(k)!.some((v) => v != null))
+    .map((k) => ({ key: k, label: headOf(k), values: ser.series.get(k)!, color: colorOf(k), strong: true })), [ser, hidden]);
+  const toggle = (k: ModelKey) => setHidden((h) => (h.includes(k) ? h.filter((x) => x !== k) : [...h, k]));
+  const tip = (s: ChartSeries, i: number) => {
+    const v = s.values[i];
+    return `${labelOf(s.key as ModelKey)}: ${v == null ? "no reading" : `${rhoTxt(v)} (${rhoWord(v)})`} on ${ser.dates[i]} — ${ser.kinds[i] === "live" ? "run that day" : "rebuilt from data up to that month-end"}`;
+  };
+  const rebuilt = ser.kinds.filter((k) => k === "rebuilt").length;
+  return (
+    <section className="space-y-2" data-testid="wr-vm-ot">
+      <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Over time · how closely each model agreed with your order</div>
+      <div className="flex items-center gap-1 flex-wrap text-[10.5px]">
+        {MODEL_KEYS.map((k) => {
+          const off = hidden.includes(k);
+          return (
+            <Hinted key={k} id="wr-vm-ot-chip"><button type="button" onClick={() => toggle(k)} data-testid={`wr-vm-ot-chip-${k}`} data-on={off ? "false" : "true"}
+              className={`px-1.5 h-6 rounded border flex items-center gap-1 ${off ? "border-border text-muted-foreground" : "border-border bg-card"}`}>
+              <span className="inline-block w-2 h-2 rounded-full" style={{ background: off ? "transparent" : colorOf(k), border: `1px solid ${colorOf(k)}` }} />{headOf(k)}
+            </button></Hinted>
+          );
+        })}
+      </div>
+      {ser.dates.length < 2 ? (
+        <div className="rounded border border-border bg-card/40 px-3 py-2 text-[11px] text-muted-foreground" data-testid="wr-vm-ot-empty">
+          One reading so far. Each day you run the models adds a point, and month-ends since your first saved snapshot or recorded day are rebuilt from each model's own history, so the lines fill in as your ranking's history grows.
+        </div>
+      ) : (
+        <div className="rounded border border-border bg-card/30 p-2">
+          <RankLineChart dates={ser.dates} series={series} yMin={-1} yMax={1} invert={false} yTicks={[-1, -0.5, 0, 0.5, 1]} fmtY={(v) => (v === 0 ? "0" : v.toFixed(1))} height={280} tooltip={tip} testId="wr-vm-ot-chart" />
+          <div className="text-[10px] text-muted-foreground px-1" data-testid="wr-vm-ot-note">
+            Rank correlation with your order as it stood that day: +1 = same order, 0 = unrelated, −1 = reversed. {rebuilt > 0 && `${rebuilt} month-end point${rebuilt === 1 ? " is" : "s are"} rebuilt from each model's own point-in-time history (Analogs and Macro regime can't be rebuilt, so they start with your first run).`}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ── Who was right ──────────────────────────────────────────────────────────
+
+function WhoWasRight(p: VsModelsViewProps & { runs: ModelRun[] }) {
+  const { runs } = p;
+  const h = SC_HORIZONS.find((x) => x.v === p.settings.horizon)?.h ?? 21;
+  const b = SC_BUCKETS.find((x) => x.v === p.settings.bucket)?.b ?? SC_BUCKETS[2].b;
+  const names = useMemo(() => { const s = new Set<string>(); for (const r of runs) for (const t of Object.keys(r.rows)) s.add(t); return [...s].sort(); }, [runs]);
+  const [pb, setPb] = useState<PriceBook | null>(null);
+  const [progress, setProgress] = useState({ done: 0, total: 0 });
+  const namesKey = names.join(",");
+  useEffect(() => {
+    let alive = true;
+    if (!names.length) { setPb(null); return; }
+    setProgress({ done: 0, total: names.length });
+    void (async () => {
+      const dates = await getDates();
+      const closes = new Map<string, CloseMap>();
+      let next = 0, done = 0;
+      await Promise.all(Array.from({ length: Math.min(6, names.length) }, async () => {
+        while (alive && next < names.length) { const t = names[next++]; closes.set(t, await loadCloses(t)); done++; if (alive) setProgress({ done, total: names.length }); }
+      }));
+      if (alive) setPb({ dates, closes });
+    })();
+    return () => { alive = false; };
+  }, [namesKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const sums = useMemo<VsSummary[]>(() => (pb ? MODEL_KEYS.map((k) => summarizeVs(p.points, runs, k, h, pb, b)) : []), [pb, p.points, runs, h, b]);
+  const sort = useTableSort<VsSummary>("", "desc", "desc", "wr-vm-score");
+  const shown = useMemo(() => sort.apply(sums, (s, k) => {
+    switch (k) {
+      case "model": return headOf(s.k);
+      case "dates": return s.dates;
+      case "yspread": return s.youSpread;
+      case "mspread": return s.modelSpread;
+      case "yic": return s.youIc;
+      case "mic": return s.modelIc;
+      case "won": return s.dates ? s.youWon / s.dates : null;
+      default: return null;
+    }
+  }), [sums, sort.apply]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [open, setOpen] = useState<ModelKey | null>(null);
+  const scored = sums.some((s) => s.dates > 0);
+  const horizonLabel = SC_HORIZONS.find((x) => x.v === p.settings.horizon)?.label ?? "";
+
+  return (
+    <section className="space-y-2" data-testid="wr-vm-score">
+      <div className="flex items-center gap-2 flex-wrap text-[11px]">
+        <span className="font-semibold uppercase tracking-wider text-muted-foreground">Who was right · same names, same window</span>
+        <span className={MUTED}>window</span>
+        <Hinted id="wr-vm-horizon"><select value={p.settings.horizon} onChange={(e) => p.setSettings({ ...p.settings, horizon: e.target.value as ScHorizon })} data-testid="wr-vm-horizon"
+          className="h-6 bg-background border border-border rounded px-1 text-[11px]">
+          {SC_HORIZONS.map((x) => <option key={x.v} value={x.v}>{x.label}</option>)}
+        </select></Hinted>
+        <span className={MUTED}>buckets</span>
+        <Hinted id="wr-vm-bucket"><select value={p.settings.bucket} onChange={(e) => p.setSettings({ ...p.settings, bucket: e.target.value as ScBucket })} data-testid="wr-vm-bucket"
+          className="h-6 bg-background border border-border rounded px-1 text-[11px]">
+          {SC_BUCKETS.map((x) => <option key={x.v} value={x.v}>{x.label}</option>)}
+        </select></Hinted>
+        {!pb && <span className={`${MUTED} flex items-center gap-1`}><Loader2 className="w-3 h-3 animate-spin" /> prices {progress.done}/{progress.total}</span>}
+      </div>
+      {pb && !scored && (
+        <div className="rounded border border-border bg-card/40 px-3 py-2 text-[11px] text-muted-foreground" data-testid="wr-vm-score-empty">
+          Nothing to score at “{horizonLabel}” yet: a reading is scored once that window has passed after it. Pick a shorter window, or come back as runs age.
+        </div>
+      )}
+      {pb && scored && (
+        <>
+          <div className="border border-border rounded overflow-auto max-h-[50vh]" data-scroll-table="">
+            <table className="w-full text-xs" data-testid="wr-vm-score-table">
+              <thead className={th}>
+                <tr>
+                  {([["model", "Model", "left"], ["dates", "Dates scored", "right"], ["yspread", "Your spread", "right"], ["mspread", "Model spread", "right"], ["yic", "Your IC", "right"], ["mic", "Model IC", "right"], ["won", "You did better", "right"]] as const).map(([k, label, al]) => (
+                    <th key={k} className={`p-1.5 align-bottom ${al === "right" ? "text-right" : "text-left"}`}>
+                      <SortHeader label={label} columnKey={k} sort={sort} align={al} hint={WR_HINTS[`wr-vm-sc-col-${k}`]} hintId={`wr-vm-sc-col-${k}`} />
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {shown.map((s) => (
+                  <ScoreRows key={s.k} s={s} open={open === s.k} onToggle={() => setOpen(open === s.k ? null : s.k)} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="text-[10px] text-muted-foreground">
+            For each reading (one a week at most, so overlapping windows don't count many times), your order then and the model's order are scored on the same names over the {horizonLabel.toLowerCase()} after it. Spread = average return of the top bucket minus the bottom bucket; IC = rank correlation with the returns. Click a row for each date.
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+function ScoreRows({ s, open, onToggle }: { s: VsSummary; open: boolean; onToggle: () => void }) {
+  return (
+    <>
+      <tr className={`border-t border-border/40 ${s.dates ? "cursor-pointer hover:bg-card/60" : ""} ${open ? "bg-primary/[0.06]" : ""}`} onClick={s.dates ? onToggle : undefined} data-testid="wr-vm-score-row" data-key={s.k}>
+        <td className="p-1.5 whitespace-nowrap">
+          <span className="inline-block w-2 h-2 rounded-full mr-1.5 align-middle" style={{ background: colorOf(s.k) }} />{labelOf(s.k)}{s.k === "level" ? <span className={MUTED}> (not a view)</span> : null}
+        </td>
+        <td className="p-1.5 text-right font-mono">{s.dates}</td>
+        <td className={`p-1.5 text-right font-mono ${signCls(s.youSpread)}`} data-testid={`wr-vm-sc-you-${s.k}`}>{pct(s.youSpread)}</td>
+        <td className={`p-1.5 text-right font-mono ${signCls(s.modelSpread)}`} data-testid={`wr-vm-sc-model-${s.k}`}>{pct(s.modelSpread)}</td>
+        <td className={`p-1.5 text-right font-mono ${signCls(s.youIc)}`}>{rhoTxt(s.youIc)}</td>
+        <td className={`p-1.5 text-right font-mono ${signCls(s.modelIc)}`}>{rhoTxt(s.modelIc)}</td>
+        <td className="p-1.5 text-right font-mono" data-testid={`wr-vm-sc-won-${s.k}`}>{s.dates ? `${s.youWon} of ${s.dates}` : "—"}</td>
+      </tr>
+      {open && (
+        <tr data-testid="wr-vm-score-detail">
+          <td colSpan={7} className="p-0">
+            <table className="w-full text-[11px] bg-card/30">
+              <thead className="text-[10px] text-muted-foreground">
+                <tr>
+                  <th className="text-left p-1 pl-6 font-normal">Date</th><th className="text-left p-1 font-normal">Reading</th><th className="text-right p-1 font-normal">Names</th>
+                  <th className="text-right p-1 font-normal">Your spread</th><th className="text-right p-1 font-normal">Model spread</th>
+                  <th className="text-right p-1 font-normal">Your IC</th><th className="text-right p-1 font-normal">Model IC</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...s.rows].reverse().map((r) => (
+                  <tr key={r.date} className="border-t border-border/30">
+                    <td className="p-1 pl-6 font-mono">{r.date}</td>
+                    <td className="p-1 text-muted-foreground">{r.kind === "live" ? "run that day" : "rebuilt month-end"}</td>
+                    <td className="p-1 text-right font-mono">{r.n}</td>
+                    <td className={`p-1 text-right font-mono ${signCls(r.you.spread)} ${r.you.spread! > r.model.spread! ? "font-semibold" : ""}`}>{pct(r.you.spread)}</td>
+                    <td className={`p-1 text-right font-mono ${signCls(r.model.spread)} ${r.model.spread! > r.you.spread! ? "font-semibold" : ""}`}>{pct(r.model.spread)}</td>
+                    <td className={`p-1 text-right font-mono ${signCls(r.you.ic)}`}>{rhoTxt(r.you.ic)}</td>
+                    <td className={`p-1 text-right font-mono ${signCls(r.model.ic)}`}>{rhoTxt(r.model.ic)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
