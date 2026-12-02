@@ -106,3 +106,41 @@ func (q *Queries) ListStockMetadataForAlerts(ctx context.Context) ([]ListStockMe
 	}
 	return items, nil
 }
+
+const resolveStockListing = `-- name: ResolveStockListing :one
+
+SELECT symbol,
+       exchange::text AS exchange,
+       COALESCE(country, '')::text AS country
+FROM stock_metadata
+WHERE upper(symbol) IN (
+        upper($1::text),
+        upper(split_part($1::text, '-', 1)) || '-US',
+        upper(split_part($1::text, '-', 1)))
+  AND COALESCE(exchange, '') <> ''
+ORDER BY CASE upper(symbol)
+           WHEN upper($1::text) THEN 0
+           WHEN upper(split_part($1::text, '-', 1)) || '-US' THEN 1
+           ELSE 2
+         END,
+         symbol
+LIMIT 1
+`
+
+type ResolveStockListingRow struct {
+	Symbol   string
+	Exchange string
+	Country  string
+}
+
+// Alert service: the listing an alert's ticker resolves to, so CreateAlert
+// stores the exchange whose scheduled job actually prices and evaluates it
+// (not the Add Alert form's filter value). Matching mirrors the alert filters:
+// exact symbol first, then base + '-US', then base (suffix stripped). Rows with
+// no exchange are skipped. Served by idx_stock_metadata_symbol_upper.
+func (q *Queries) ResolveStockListing(ctx context.Context, ticker string) (ResolveStockListingRow, error) {
+	row := q.db.QueryRow(ctx, resolveStockListing, ticker)
+	var i ResolveStockListingRow
+	err := row.Scan(&i.Symbol, &i.Exchange, &i.Country)
+	return i, err
+}
