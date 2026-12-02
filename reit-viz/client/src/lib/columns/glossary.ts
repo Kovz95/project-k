@@ -99,7 +99,7 @@ export const GH = {
   chartSays: (): ColHelp => ({
     does: "Whether this stock's OWN chart is pointing up or down — absolute, not relative to the other names in the table. Five checks each vote up, down or neither: price vs a rising/falling 200-day average, the 50-day average's slope, the weekly trend (30-week average), the 12-month move excluding the last month, and any breakout or breakdown in the last 20 days.",
     read: "▲▲ Up = 3+ checks up more than down · ▲ Lean up · – Flat · ▼ Lean down · ▼▼ Down; the number = days it has read that way. Sorts by the score (−5 to +5). Hover a cell for the five checks and the record. Updated every night after the close.",
-    note: "A description of the trend, not a forecast. Tested 2026-12-02 over 10 years of month-ends: for workbook REITs, names reading Down did slightly BETTER the next month than names reading Up (short-term mean reversion); across ~8,700 global names Up beat Down by about 0.4% a month (1.7% over 3 months) — real but small. Use it to see when your ranking fights the chart, not as a call.",
+    note: "A description of the trend, not a forecast. Tested 2026-12-02 over 10 years of month-ends: for workbook REITs there was no meaningful difference between names reading Up and names reading Down the next month; across ~8,700 global names Up beat Down by about 0.5% a month (2% over 3 months) — real but small. Each hover shows the live record. Use it to see when your ranking fights the chart, not as a call.",
   }),
   seasonalOnTrack: (which?: string): ColHelp => ({
     does: `${which ? `${which}: of` : "Live windows: of"} the past years that stood on the same side as this year by the same day, the share that finished the pattern's way.`,

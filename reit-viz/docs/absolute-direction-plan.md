@@ -252,6 +252,17 @@ badges on pair tables, the name "Chart says".
     on all 12 routes × 3 viewports.
   - Gotcha: a fresh browser profile reloads once at boot (data-mode switch to FactSet), so
     drivers must load the page twice or wait.
+- **Prod (1f796c58, 2026-12-02):**
+  - First file built 18:45 UTC: 72 workbook + 8,652 global names, 624 s.
+  - Record on prod's data (FactSet mode, 10y to 2026-12-02):
+
+    | Universe | 1M Up − Down | 3M Up − Down |
+    |---|---|---|
+    | Workbook REITs | +0.09% (t 0.2), no difference | +0.47% (t 0.4) |
+    | Global | +0.51% (t 2.3) | +1.95% (t 4.0) |
+
+  - The local mean-reversion result (98 names, data to July) did not hold, so the glossary
+    note now says "no meaningful difference" for workbook REITs.
 - **P4 extras:**
   - **Weekly Ranks "against the chart":** names in your top fifth (or held Long in the
     Book) whose chart says Down, and names in your bottom fifth (or Short) whose chart says
