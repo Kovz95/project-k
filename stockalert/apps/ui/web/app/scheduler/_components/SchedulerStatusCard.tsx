@@ -9,6 +9,7 @@ import {
   useQueueTasks,
   useStartScheduler,
   useStopScheduler,
+  useExchangeSchedule,
 } from "@/lib/hooks/useScheduler";
 import type { Timeframe } from "@/lib/hooks/useScheduler";
 import type { SchedulerStatusData } from "@/actions/scheduler-actions";
@@ -57,6 +58,16 @@ export function SchedulerStatusCard({ timeframe }: { timeframe: Timeframe }) {
   const { data: queueTasks, isLoading: queueLoading } = useQueueTasks();
   const startMutation = useStartScheduler();
   const stopMutation = useStopScheduler();
+  // Hourly tab only (same query the schedule table uses, so it's shared):
+  // how many exchanges have an alert that reads hourly bars. Used to warn when
+  // the hourly queue is stopped while hourly alerts exist.
+  const { data: hourlySchedule } = useExchangeSchedule("hourly", {
+    enabled: timeframe === "hourly",
+  });
+  const hourlyExchangesNeeded = useMemo(
+    () => hourlySchedule?.rows.filter((r) => r.hourlyNeeded).length ?? 0,
+    [hourlySchedule]
+  );
 
   const enqueuedForTimeframe = useMemo(() => {
     if (!queueTasks) return [];
@@ -174,6 +185,17 @@ export function SchedulerStatusCard({ timeframe }: { timeframe: Timeframe }) {
             <p className="mt-1 font-mono break-words">{status.lastError.message}</p>
           </div>
         )}
+        {timeframe === "hourly" && cadencePaused && hourlyExchangesNeeded > 0 && (
+          <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs">
+            <p className="font-medium text-destructive">Hourly queue is stopped</p>
+            <p className="text-muted-foreground mt-1">
+              {hourlyExchangesNeeded} exchange{hourlyExchangesNeeded === 1 ? "" : "s"}{" "}
+              {hourlyExchangesNeeded === 1 ? "has" : "have"} alerts that read hourly bars,
+              but no hourly job runs until you press Start Hourly. Creating an alert does
+              not restart the queue.
+            </p>
+          </div>
+        )}
         <div className="grid gap-3 text-sm">
           <div className="flex justify-between items-center">
             <span className="text-muted-foreground">Queue ({timeframeLabel})</span>
@@ -242,7 +264,7 @@ export function SchedulerStatusCard({ timeframe }: { timeframe: Timeframe }) {
           ) : enqueuedForTimeframe.length === 0 ? (
             <p className="text-muted-foreground">
               {timeframe === "hourly"
-                ? "No hourly jobs in the queue. Hourly tasks are enqueued only when an exchange is open (weekday + market hours in its timezone) and are scheduled for ~30 min from each cycle."
+                ? "No hourly jobs in the queue. An exchange gets hourly jobs only while it is open and has an alert that reads hourly bars (1h timeframe or an _hourly condition). The worker re-checks every 15 minutes."
                 : `No ${timeframe} jobs in the queue.`}
             </p>
           ) : (

@@ -174,6 +174,14 @@ The recurring engine, separate from the gRPC services:
   checker's `PreWarmCache` and the scanner's loaders widen their price query
   with `expr.RequiredHistoryBars` + `alert.SinceForHistoryBars` instead of the
   usual ~1 year (alerts) / 400 days (scanner) daily lookback.
+- **Hourly is gated on alerts.** An open exchange gets an hourly task only when
+  some alert on it reads hourly bars (1h timeframe, a `_hourly` operand, or an
+  hourly mixed-timeframe group), and the run fetches only those alerts'
+  tickers. The rule is `alert.NeedsHourly` / `alert.ReadTickers`, used by the
+  worker (`apps/scheduler/internal/hourlyneed`) and by the scheduler gRPC
+  service for the status page and Start button. Creating an alert triggers
+  nothing directly; the next 15-minute schedule cycle picks it up.
+  `SCHEDULER_HOURLY_ALL_TICKERS=true` turns the gate off.
 - **Scheduling rule (by design):** daily/weekly runs fire at the exchange's
   **real session close + 40 minutes** (e.g. NYSE 4:40 PM ET) to allow data to
   settle. See `calendar.GetNextDailyRunTime`.

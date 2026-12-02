@@ -7,6 +7,11 @@ WORKDIR /build
 COPY gen/go ./gen/go
 COPY database ./database
 COPY calendar ./calendar
+# alert (+ expr, indicator) supplies alert.NeedsHourly, the hourly-gate rule
+# the worker uses, so the status page and Start button apply the same rule.
+COPY alert ./alert
+COPY expr ./expr
+COPY indicator ./indicator
 COPY apps/grpc/scheduler_service ./apps/grpc/scheduler_service
 
 WORKDIR /build/apps/grpc/scheduler_service
@@ -16,6 +21,9 @@ WORKDIR /build
 COPY database/ database/
 COPY gen/go/ gen/go/
 COPY calendar/ calendar/
+COPY alert/ alert/
+COPY expr/ expr/
+COPY indicator/ indicator/
 COPY apps/grpc/scheduler_service/ apps/grpc/scheduler_service/
 
 WORKDIR /build/apps/grpc/scheduler_service

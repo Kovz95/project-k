@@ -12,6 +12,7 @@ import {
   listExchangeHours,
   type SchedulerStatusData,
   type ExchangeScheduleRow,
+  type ExchangeScheduleData,
   type QueueTaskData,
   type ExchangeHoursData,
 } from "@/actions/scheduler-actions";
@@ -31,11 +32,15 @@ export function useSchedulerStatus() {
   });
 }
 
-export function useExchangeSchedule(timeframe: Timeframe = "daily") {
-  return useQuery<ExchangeScheduleRow[]>({
+export function useExchangeSchedule(
+  timeframe: Timeframe = "daily",
+  { enabled = true }: { enabled?: boolean } = {}
+) {
+  return useQuery<ExchangeScheduleData>({
     queryKey: [...SCHEDULER_SCHEDULE_KEY, timeframe],
     queryFn: () => getExchangeSchedule(timeframe),
     refetchInterval: timeframe === "hourly" ? 30_000 : 60_000,
+    enabled,
   });
 }
 
@@ -105,4 +110,10 @@ export function useEvaluateExchange() {
   });
 }
 
-export type { SchedulerStatusData, ExchangeScheduleRow, QueueTaskData, ExchangeHoursData };
+export type {
+  SchedulerStatusData,
+  ExchangeScheduleRow,
+  ExchangeScheduleData,
+  QueueTaskData,
+  ExchangeHoursData,
+};

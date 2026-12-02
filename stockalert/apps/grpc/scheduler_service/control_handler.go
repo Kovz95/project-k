@@ -112,7 +112,7 @@ func (s *Server) StartScheduler(ctx context.Context, req *schedulerv1.StartSched
 	// Enqueue this cadence's scheduled tasks so the queue is populated
 	// immediately (worker also runs the schedule every 15 min).
 	if s.client != nil {
-		n := enqueueScheduleAll(ctx, s.client, s.logger, cadence)
+		n := enqueueScheduleAll(ctx, s.client, s.logger, cadence, s.hourlyGate(ctx, cadence))
 		s.logger.Info("StartScheduler: enqueued tasks on start", "cadence", cadenceLabel(cadence), "count", n)
 	}
 
@@ -228,12 +228,32 @@ func isUniqueConflict(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "task already exists")
 }
 
+// hourlyGate returns the worker's per-exchange hourly gate for a Start request
+// that includes hourly: true when some alert on the exchange reads hourly bars.
+// Returns nil (no gate: queue every open exchange) when hourly isn't requested,
+// when SCHEDULER_HOURLY_ALL_TICKERS turns the gate off, or when the alert
+// lookup fails, matching the worker, which also schedules anyway on a failed
+// lookup.
+func (s *Server) hourlyGate(ctx context.Context, cadence string) func(exchange string) bool {
+	if (cadence != "" && cadence != "hourly") || hourlyAllTickers() || s.pool == nil {
+		return nil
+	}
+	need, err := loadHourlyNeed(ctx, s.pool)
+	if err != nil {
+		s.logger.Warn("StartScheduler: hourly alert lookup failed, queueing every open exchange", "error", err)
+		return nil
+	}
+	return need.needed
+}
+
 // enqueueScheduleAll enqueues daily, weekly (if Friday), and hourly (if exchange
 // open) tasks for all exchanges, restricted to the requested cadence. An empty
 // cadence enqueues all three. Each task goes to its per-cadence queue. Matches
 // the worker's schedule logic so Start immediately repopulates the queue.
+// hourlyGate, when non-nil, must also approve an exchange before it gets an
+// hourly task (the worker's "some alert needs hourly bars" check).
 // Returns number enqueued.
-func enqueueScheduleAll(ctx context.Context, client *asynq.Client, logger *slog.Logger, cadence string) int {
+func enqueueScheduleAll(ctx context.Context, client *asynq.Client, logger *slog.Logger, cadence string, hourlyGate func(exchange string) bool) int {
 	wantDaily := cadence == "" || cadence == "daily"
 	wantWeekly := cadence == "" || cadence == "weekly"
 	wantMonthly := cadence == "" || cadence == "monthly"
@@ -294,6 +314,10 @@ func enqueueScheduleAll(ctx context.Context, client *asynq.Client, logger *slog.
 		}
 
 		if wantHourly && calendar.IsExchangeOpen(exchange, now) {
+			if hourlyGate != nil && !hourlyGate(exchange) {
+				logger.Debug("enqueueScheduleAll: hourly skipped (no alert needs hourly bars)", "exchange", exchange)
+				continue
+			}
 			payloadHourly, _ := json.Marshal(taskPayload{Exchange: exchange, Timeframe: "hourly"})
 			taskHourly := asynq.NewTask(taskName("hourly"), payloadHourly)
 			nextHourly := now.Add(enqueueHourlyUnique)
