@@ -6,14 +6,14 @@
 // timeframe that reference hourly data (a `_1h` operand in their conditions or
 // an hourly group in their mixed-timeframe params). With no such alerts on an
 // exchange, the hourly job is not scheduled at all.
+//
+// The per-alert rule lives in the shared alert package (alert.NeedsHourly,
+// alert.ReadTickers) so the scheduler gRPC service applies the same rule.
 package hourlyneed
 
 import (
 	"context"
 	"sort"
-	"strings"
-
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"stockalert/alert"
 	"stockalert/calendar"
@@ -40,11 +40,11 @@ func Tickers(ctx context.Context, q *db.Queries, exchange string) ([]string, err
 	seen := map[string]bool{}
 	var out []string
 	for _, a := range alerts {
-		if !NeedsHourly(a.Timeframe.String, a.Conditions, a.MixedTimeframeParams, a.MultiTimeframeParams) {
+		if !alert.NeedsHourly(a.Timeframe.String, a.Conditions, a.MixedTimeframeParams, a.MultiTimeframeParams) {
 			continue
 		}
-		for _, t := range alertTickers(a.IsRatio, a.Ticker, a.Ticker1, a.Ticker2) {
-			if t != "" && !seen[t] {
+		for _, t := range alert.ReadTickers(a.IsRatio.Valid && a.IsRatio.Bool, a.Ticker.String, a.Ticker1.String, a.Ticker2.String) {
+			if !seen[t] {
 				seen[t] = true
 				out = append(out, t)
 			}
@@ -52,50 +52,4 @@ func Tickers(ctx context.Context, q *db.Queries, exchange string) ([]string, err
 	}
 	sort.Strings(out)
 	return out, nil
-}
-
-// NeedsHourly reports whether an alert reads hourly bars.
-func NeedsHourly(timeframe string, conditions, mixedParams, multiParams []byte) bool {
-	primary := alert.NormalizeTimeframe(timeframe)
-	if primary == "hourly" {
-		return true
-	}
-	for _, tf := range alert.ReferencedTimeframes(conditions, primary) {
-		if tf == "hourly" {
-			return true
-		}
-	}
-	if alert.HasMixedTimeframeGroups(mixedParams) {
-		params, err := alert.ParseMixedTimeframeParams(mixedParams)
-		if err != nil || params == nil {
-			return true // unparseable: stay on the safe side and keep fetching
-		}
-		for _, g := range params.TimeframeGroups {
-			gtf := alert.NormalizeTimeframe(g.Timeframe)
-			if gtf == "hourly" {
-				return true
-			}
-			for _, tf := range alert.ReferencedTimeframesFromStrings(g.Conditions, gtf) {
-				if tf == "hourly" {
-					return true
-				}
-			}
-		}
-	}
-	// Legacy multi-timeframe params aren't evaluated by the Go checker, but if
-	// one ever names an hourly frame keep its data warm rather than guess.
-	if len(multiParams) > 0 {
-		s := strings.ToLower(string(multiParams))
-		if strings.Contains(s, `"1h"`) || strings.Contains(s, `"1hr"`) || strings.Contains(s, "hourly") {
-			return true
-		}
-	}
-	return false
-}
-
-func alertTickers(isRatio pgtype.Bool, ticker, ticker1, ticker2 pgtype.Text) []string {
-	if isRatio.Valid && isRatio.Bool {
-		return []string{ticker1.String, ticker2.String}
-	}
-	return []string{ticker.String}
 }

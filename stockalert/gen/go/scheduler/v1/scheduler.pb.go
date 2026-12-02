@@ -544,19 +544,31 @@ type ExchangeScheduleRow struct {
 	// next candle close + the 10-minute run offset, formatted "3:04 PM" ET.
 	// Empty when the exchange is closed and for daily/weekly rows.
 	NextRunEt string `protobuf:"bytes,13,opt,name=next_run_et,json=nextRunEt,proto3" json:"next_run_et,omitempty"`
-	// stocks_expected: number of stocks on this exchange that a run price-updates
-	// (live count from stock_metadata). Same across timeframes.
+	// stocks_expected: number of stocks on this exchange that a run price-updates.
+	// Daily/weekly/monthly: the exchange's stock_metadata count. Hourly: the
+	// tickers alerts read at hourly resolution (= hourly_tickers_needed), since an
+	// hourly run fetches only those — unless SCHEDULER_HOURLY_ALL_TICKERS is on.
 	StocksExpected int64 `protobuf:"varint,14,opt,name=stocks_expected,json=stocksExpected,proto3" json:"stocks_expected,omitempty"`
 	// alerts_tied: number of alerts configured for this exchange+timeframe (live).
+	// Hourly: alerts that read hourly bars (hourly timeframe, a `_hourly` operand,
+	// or an hourly mixed-timeframe group) — the alerts that switch hourly on.
 	AlertsTied int64 `protobuf:"varint,15,opt,name=alerts_tied,json=alertsTied,proto3" json:"alerts_tied,omitempty"`
 	// stocks_priced: number of stocks that got price updates in the LAST run of
 	// this exchange+timeframe. -1 means "no run recorded yet" (UI shows "—").
 	StocksPriced int64 `protobuf:"varint,16,opt,name=stocks_priced,json=stocksPriced,proto3" json:"stocks_priced,omitempty"`
 	// is_open: whether the exchange's market is currently open
 	// (calendar.IsExchangeOpen). Drives the Status column on all timeframes.
-	IsOpen        bool `protobuf:"varint,17,opt,name=is_open,json=isOpen,proto3" json:"is_open,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	IsOpen bool `protobuf:"varint,17,opt,name=is_open,json=isOpen,proto3" json:"is_open,omitempty"`
+	// hourly_needed: hourly rows only — whether the worker queues hourly jobs for
+	// this exchange while it is open: some alert on it reads hourly bars, or
+	// SCHEDULER_HOURLY_ALL_TICKERS is on. When false the exchange gets no hourly
+	// job, and next_run_et / time_remaining_seconds are left empty.
+	HourlyNeeded bool `protobuf:"varint,18,opt,name=hourly_needed,json=hourlyNeeded,proto3" json:"hourly_needed,omitempty"`
+	// hourly_tickers_needed: hourly rows only — distinct tickers on this exchange
+	// that alerts read at hourly resolution (ratio alerts count both legs).
+	HourlyTickersNeeded int64 `protobuf:"varint,19,opt,name=hourly_tickers_needed,json=hourlyTickersNeeded,proto3" json:"hourly_tickers_needed,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *ExchangeScheduleRow) Reset() {
@@ -708,11 +720,29 @@ func (x *ExchangeScheduleRow) GetIsOpen() bool {
 	return false
 }
 
+func (x *ExchangeScheduleRow) GetHourlyNeeded() bool {
+	if x != nil {
+		return x.HourlyNeeded
+	}
+	return false
+}
+
+func (x *ExchangeScheduleRow) GetHourlyTickersNeeded() int64 {
+	if x != nil {
+		return x.HourlyTickersNeeded
+	}
+	return 0
+}
+
 type GetExchangeScheduleResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Rows          []*ExchangeScheduleRow `protobuf:"bytes,1,rep,name=rows,proto3" json:"rows,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Rows  []*ExchangeScheduleRow `protobuf:"bytes,1,rep,name=rows,proto3" json:"rows,omitempty"`
+	// unscheduled_alerts: alerts for this timeframe (hourly: alerts that read
+	// hourly bars) whose exchange is blank or matches no known exchange. No
+	// scheduled job ever evaluates them.
+	UnscheduledAlerts int64 `protobuf:"varint,2,opt,name=unscheduled_alerts,json=unscheduledAlerts,proto3" json:"unscheduled_alerts,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *GetExchangeScheduleResponse) Reset() {
@@ -750,6 +780,13 @@ func (x *GetExchangeScheduleResponse) GetRows() []*ExchangeScheduleRow {
 		return x.Rows
 	}
 	return nil
+}
+
+func (x *GetExchangeScheduleResponse) GetUnscheduledAlerts() int64 {
+	if x != nil {
+		return x.UnscheduledAlerts
+	}
+	return 0
 }
 
 type StartSchedulerRequest struct {
@@ -1524,7 +1561,7 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\rweekly_paused\x18\r \x01(\bR\fweeklyPaused\x12%\n" +
 	"\x0emonthly_paused\x18\x0e \x01(\bR\rmonthlyPaused\":\n" +
 	"\x1aGetExchangeScheduleRequest\x12\x1c\n" +
-	"\ttimeframe\x18\x01 \x01(\tR\ttimeframe\"\xcc\x04\n" +
+	"\ttimeframe\x18\x01 \x01(\tR\ttimeframe\"\xa5\x05\n" +
 	"\x13ExchangeScheduleRow\x12\x1a\n" +
 	"\bexchange\x18\x01 \x01(\tR\bexchange\x12\x16\n" +
 	"\x06symbol\x18\x02 \x01(\tR\x06symbol\x12\x16\n" +
@@ -1547,9 +1584,12 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\valerts_tied\x18\x0f \x01(\x03R\n" +
 	"alertsTied\x12#\n" +
 	"\rstocks_priced\x18\x10 \x01(\x03R\fstocksPriced\x12\x17\n" +
-	"\ais_open\x18\x11 \x01(\bR\x06isOpen\"_\n" +
+	"\ais_open\x18\x11 \x01(\bR\x06isOpen\x12#\n" +
+	"\rhourly_needed\x18\x12 \x01(\bR\fhourlyNeeded\x122\n" +
+	"\x15hourly_tickers_needed\x18\x13 \x01(\x03R\x13hourlyTickersNeeded\"\x8e\x01\n" +
 	"\x1bGetExchangeScheduleResponse\x12@\n" +
-	"\x04rows\x18\x01 \x03(\v2,.stockalert.scheduler.v1.ExchangeScheduleRowR\x04rows\"1\n" +
+	"\x04rows\x18\x01 \x03(\v2,.stockalert.scheduler.v1.ExchangeScheduleRowR\x04rows\x12-\n" +
+	"\x12unscheduled_alerts\x18\x02 \x01(\x03R\x11unscheduledAlerts\"1\n" +
 	"\x15StartSchedulerRequest\x12\x18\n" +
 	"\acadence\x18\x01 \x01(\tR\acadence\"L\n" +
 	"\x16StartSchedulerResponse\x12\x18\n" +

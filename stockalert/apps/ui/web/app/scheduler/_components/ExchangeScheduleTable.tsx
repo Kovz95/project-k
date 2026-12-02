@@ -52,6 +52,10 @@ const ASYNC_RUN_EXCHANGES = new Set<string>([
   "HONG KONG",
 ]);
 
+function plural(n: number, noun: string): string {
+  return `${n.toLocaleString()} ${noun}${n === 1 ? "" : "s"}`;
+}
+
 function formatCountdown(totalSeconds: number): string {
   if (totalSeconds <= 0) return "done";
   const h = Math.floor(totalSeconds / 3600);
@@ -111,7 +115,8 @@ const SORT_ACCESSORS: Record<string, (r: ExchangeScheduleRow) => number | string
   exchange: (r) => r.exchange.toLowerCase(),
   symbol: (r) => r.symbol.toLowerCase(),
   region: (r) => r.region.toLowerCase(),
-  status: (r) => (r.isOpen ? 1 : 0),
+  // Hourly ranks open+scheduled above open+idle; other tabs never set hourlyNeeded.
+  status: (r) => (r.isOpen ? (r.hourlyNeeded ? 2 : 1) : 0),
   nextRunEt: (r) => clockToMinutes(r.nextRunEt),
   runTimeEt: (r) => clockToMinutes(r.runTimeEt),
   runTimeUtc: (r) => clockToMinutes(r.runTimeUtc),
@@ -169,7 +174,9 @@ function SortableHead({
 const REGIONS = ["All", "Asia-Pacific", "Europe", "Americas"] as const;
 
 export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
-  const { data: schedule, isLoading, error } = useExchangeSchedule(timeframe);
+  const { data, isLoading, error } = useExchangeSchedule(timeframe);
+  const schedule = data?.rows;
+  const unscheduledAlerts = data?.unscheduledAlerts ?? 0;
   const evaluate = useEvaluateExchange();
   const runJob = useRunExchangeJob();
   const [regionFilter, setRegionFilter] = useState<string>("All");
@@ -236,13 +243,16 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
         return String(av).localeCompare(String(bv)) * dir;
       });
     } else if (timeframe === "hourly") {
-      // Default — hourly: open exchanges first (soonest candle), then closed (alphabetical).
+      // Default — hourly: exchanges with a queued hourly job first (soonest
+      // candle), then open but idle (no alert reads hourly bars), then closed;
+      // alphabetical within the last two.
+      const rank = (r: ExchangeScheduleRow) =>
+        r.timeRemainingSeconds > 0 ? 0 : r.isOpen ? 1 : 2;
       rows.sort((a, b) => {
-        const aOpen = a.timeRemainingSeconds > 0;
-        const bOpen = b.timeRemainingSeconds > 0;
-        if (aOpen && !bOpen) return -1;
-        if (!aOpen && bOpen) return 1;
-        if (aOpen && bOpen) return a.timeRemainingSeconds - b.timeRemainingSeconds;
+        const ra = rank(a);
+        const rb = rank(b);
+        if (ra !== rb) return ra - rb;
+        if (ra === 0) return a.timeRemainingSeconds - b.timeRemainingSeconds;
         return a.exchange.localeCompare(b.exchange);
       });
     } else {
@@ -256,6 +266,21 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
     }
     return rows;
   }, [schedule, regionFilter, search, sortKey, sortDir, timeframe]);
+
+  // Hourly: which exchanges the worker's hourly gate lets through. A row marked
+  // needed with zero tickers means the gate is off (SCHEDULER_HOURLY_ALL_TICKERS,
+  // or the server's alert lookup failed and it fell back to "run everywhere").
+  const hourlySummary = useMemo(() => {
+    if (timeframe !== "hourly" || !schedule) return null;
+    const needed = schedule.filter((r) => r.hourlyNeeded);
+    return {
+      gateOff: needed.some((r) => r.hourlyTickersNeeded === 0),
+      exchanges: needed.length,
+      tickers: needed.reduce((n, r) => n + r.hourlyTickersNeeded, 0),
+      openScheduled: needed.filter((r) => r.isOpen).length,
+      open: schedule.filter((r) => r.isOpen).length,
+    };
+  }, [schedule, timeframe]);
 
   async function handleRunNow(row: ExchangeScheduleRow) {
     const exchange = row.symbol; // identifier passed to the backend (unchanged)
@@ -359,6 +384,44 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
         <CardTitle>Exchange Schedule — {timeframeLabel}</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
+        {hourlySummary && (
+          <p className="text-sm text-muted-foreground">
+            {hourlySummary.gateOff ? (
+              <>Hourly jobs run on every open exchange: the per-alert gate is off.</>
+            ) : hourlySummary.exchanges === 0 ? (
+              <>
+                No alert reads hourly bars, so no hourly jobs run. Create an alert on
+                the 1h timeframe, or with an <code>_hourly</code> condition, and the
+                worker picks it up within 15 minutes.
+              </>
+            ) : (
+              <>
+                Hourly jobs run only on exchanges where an alert reads hourly bars:{" "}
+                <span className="font-medium text-foreground">
+                  {plural(hourlySummary.exchanges, "exchange")},{" "}
+                  {plural(hourlySummary.tickers, "ticker")}
+                </span>
+                . {hourlySummary.openScheduled} of {hourlySummary.open} open
+                exchanges are getting hourly jobs right now.
+              </>
+            )}
+          </p>
+        )}
+        {unscheduledAlerts > 0 && (
+          <div className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm">
+            <span className="font-medium text-destructive">
+              {plural(unscheduledAlerts, "alert")}
+            </span>{" "}
+            {timeframe === "hourly"
+              ? unscheduledAlerts === 1
+                ? "that reads hourly bars has"
+                : "that read hourly bars have"
+              : `on the ${timeframe} timeframe ${unscheduledAlerts === 1 ? "has" : "have"}`}{" "}
+            a blank or unrecognized exchange, so no scheduled job ever evaluates{" "}
+            {unscheduledAlerts === 1 ? "it" : "them"}. Edit{" "}
+            {unscheduledAlerts === 1 ? "it" : "them"} and set the exchange.
+          </div>
+        )}
         <div className="flex flex-col gap-2 sm:flex-row">
           <Input
             placeholder="Search exchanges..."
@@ -409,8 +472,26 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
                       <SortableHead label="Local TZ" sortId="localTz" {...sp} />
                       <SortableHead label="Time Remaining" sortId="timeRemaining" {...sp} />
                       <SortableHead label="Last Run" sortId="lastRun" {...sp} />
-                      <SortableHead label="Stocks" sortId="stocks" title="Stocks on this exchange that a run price-updates" {...sp} />
-                      <SortableHead label="Alerts" sortId="alerts" title="Alerts configured for this exchange + timeframe" {...sp} />
+                      <SortableHead
+                        label="Stocks"
+                        sortId="stocks"
+                        title={
+                          timeframe === "hourly"
+                            ? "Tickers an hourly run fetches: only the ones an alert reads at hourly resolution"
+                            : "Stocks on this exchange that a run price-updates"
+                        }
+                        {...sp}
+                      />
+                      <SortableHead
+                        label="Alerts"
+                        sortId="alerts"
+                        title={
+                          timeframe === "hourly"
+                            ? "Alerts that read hourly bars (1h timeframe, an _hourly condition, or an hourly group). Any one of these turns hourly on for the exchange."
+                            : "Alerts configured for this exchange + timeframe"
+                        }
+                        {...sp}
+                      />
                       <SortableHead label="Priced" sortId="priced" title="Stocks that got price updates in the last run" {...sp} />
                       <TableHead className="text-right">Actions</TableHead>
                     </>
@@ -432,15 +513,38 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
                     <TableCell>{row.symbol}</TableCell>
                     <TableCell>{row.region}</TableCell>
                     <TableCell>
-                      {row.isOpen ? (
-                        <Badge variant="default" className="text-xs">Open</Badge>
-                      ) : (
+                      {!row.isOpen ? (
                         <Badge variant="secondary" className="text-xs">Closed</Badge>
+                      ) : timeframe !== "hourly" ? (
+                        <Badge variant="default" className="text-xs">Open</Badge>
+                      ) : row.hourlyNeeded ? (
+                        <Badge
+                          variant="default"
+                          className="text-xs"
+                          title="An alert on this exchange reads hourly bars, so the worker queues an hourly job each candle."
+                        >
+                          Open · scheduled
+                        </Badge>
+                      ) : (
+                        <Badge
+                          variant="outline"
+                          className="text-xs"
+                          title="No alert on this exchange reads hourly bars, so no hourly job is queued."
+                        >
+                          Open · idle
+                        </Badge>
                       )}
                     </TableCell>
                     {timeframe === "hourly" ? (
                       <>
-                        <TableCell className="tabular-nums">{row.nextRunEt || "—"}</TableCell>
+                        <TableCell className="tabular-nums">
+                          {row.nextRunEt ||
+                            (row.isOpen && !row.hourlyNeeded ? (
+                              <span className="text-muted-foreground">No hourly alerts</span>
+                            ) : (
+                              "—"
+                            ))}
+                        </TableCell>
                         <TableCell className="tabular-nums">{row.runTimeEt || "—"}</TableCell>
                         <TableCell className="tabular-nums">{row.runTimeUtc || "—"}</TableCell>
                         <TableCell className="tabular-nums">{row.candleClose || "—"}</TableCell>

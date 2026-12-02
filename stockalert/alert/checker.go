@@ -867,20 +867,7 @@ func alertPrimaryTicker(a *db.Alert) string {
 
 // alertTickers returns all tickers referenced by an alert.
 func alertTickers(a db.Alert) []string {
-	if a.IsRatio.Bool && a.IsRatio.Valid {
-		var out []string
-		if t := textStr(a.Ticker1); t != "" {
-			out = append(out, t)
-		}
-		if t := textStr(a.Ticker2); t != "" {
-			out = append(out, t)
-		}
-		return out
-	}
-	if t := textStr(a.Ticker); t != "" {
-		return []string{t}
-	}
-	return nil
+	return ReadTickers(a.IsRatio.Bool && a.IsRatio.Valid, textStr(a.Ticker), textStr(a.Ticker1), textStr(a.Ticker2))
 }
 
 // seriesForAlert returns the OHLCV series to evaluate an alert against at the

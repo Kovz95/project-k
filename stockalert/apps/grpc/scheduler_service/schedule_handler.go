@@ -102,7 +102,62 @@ func (s *Server) GetExchangeSchedule(ctx context.Context, req *schedulerv1.GetEx
 		}
 	}
 
-	return &schedulerv1.GetExchangeScheduleResponse{Rows: rows}, nil
+	unscheduled := countUnscheduledAlerts(alertCounts)
+	if timeframe == "hourly" {
+		// Hourly runs are gated per exchange on alerts that read hourly bars
+		// (see hourly_need.go); show what the worker's gate sees.
+		need, err := loadHourlyNeed(ctx, s.pool)
+		if err != nil {
+			s.logger.Error("GetExchangeSchedule: hourly alert lookup failed", "error", err)
+			need = nil
+		}
+		applyHourlyNeed(rows, need, hourlyAllTickers())
+		if need != nil {
+			unscheduled = need.unscheduled
+		}
+	}
+
+	return &schedulerv1.GetExchangeScheduleResponse{Rows: rows, UnscheduledAlerts: unscheduled}, nil
+}
+
+// applyHourlyNeed fills the hourly-gate fields on hourly schedule rows:
+// whether the worker queues hourly jobs for the exchange, how many tickers a
+// run fetches, and how many alerts read hourly bars (which replaces the
+// timeframe-only Alerts count). An exchange with no hourly need gets no job, so
+// its next-run time and countdown are cleared. A nil need means the alert
+// lookup failed: rows are marked needed, as the worker schedules anyway when
+// its own lookup fails, and the counts are left as they were.
+func applyHourlyNeed(rows []*schedulerv1.ExchangeScheduleRow, need *hourlyNeedSummary, allTickers bool) {
+	for _, row := range rows {
+		if need == nil {
+			row.HourlyNeeded = true
+			continue
+		}
+		row.HourlyTickersNeeded = int64(need.tickersFor(row.Symbol))
+		row.AlertsTied = need.alertsFor(row.Symbol)
+		if !allTickers {
+			row.StocksExpected = row.HourlyTickersNeeded
+		}
+		row.HourlyNeeded = allTickers || need.needed(row.Symbol)
+		if !row.HourlyNeeded {
+			row.NextRunEt = ""
+			row.TimeRemainingSeconds = 0
+		}
+	}
+}
+
+// countUnscheduledAlerts sums the alert counts whose exchange spelling matches
+// no calendar exchange (blank included). Scheduled jobs load alerts by exact
+// exchange symbol or display name, so these alerts are never evaluated.
+func countUnscheduledAlerts(alertCounts map[string]int64) int64 {
+	idx := exchangeSymbolIndex()
+	var n int64
+	for ex, c := range alertCounts {
+		if _, ok := idx[ex]; !ok {
+			n += c
+		}
+	}
+	return n
 }
 
 // lastRunFromPriceRun reports whether the price_run completed_at time should
@@ -169,7 +224,9 @@ func fetchStockCounts(ctx context.Context, pool *pgxpool.Pool) map[string]int64 
 func fetchAlertCounts(ctx context.Context, pool *pgxpool.Pool, timeframe string) map[string]int64 {
 	res := make(map[string]int64)
 	rows, err := pool.Query(ctx,
-		`SELECT exchange, COUNT(*) FROM alerts WHERE exchange IS NOT NULL AND timeframe = ANY($1) GROUP BY exchange`,
+		// Blank/NULL exchanges are kept (as '') so countUnscheduledAlerts can
+		// report them; no schedule row looks up the '' key.
+		`SELECT COALESCE(exchange, ''), COUNT(*) FROM alerts WHERE timeframe = ANY($1) GROUP BY 1`,
 		timeframeQueryVariants(timeframe))
 	if err != nil {
 		slog.Default().Error("fetchAlertCounts: query failed", "timeframe", timeframe, "error", err)
@@ -194,19 +251,19 @@ func fetchAlertCounts(ctx context.Context, pool *pgxpool.Pool, timeframe string)
 // row.Exchange = display name), so resolve by trying both, mirroring how
 // fetchLastRuns queries both spellings. Without this, any exchange whose rows
 // use the display name shows 0 stocks / 0 alerts.
+// An empty name is never looked up: the alert-count map keys blank exchanges
+// as the empty string (see fetchAlertCounts), and those alerts belong to no row.
 func lookupCount(m map[string]int64, symbol, name string) int64 {
-	if v, ok := m[symbol]; ok {
-		return v
-	}
-	if v, ok := m[name]; ok {
-		return v
-	}
-	return 0
+	v, _ := lookupCountOK(m, symbol, name)
+	return v
 }
 
 func lookupCountOK(m map[string]int64, symbol, name string) (int64, bool) {
 	if v, ok := m[symbol]; ok {
 		return v, true
+	}
+	if name == "" {
+		return 0, false
 	}
 	if v, ok := m[name]; ok {
 		return v, true

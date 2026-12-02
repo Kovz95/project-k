@@ -109,11 +109,17 @@ export interface ExchangeScheduleRow {
    */
   nextRunEt: string;
   /**
-   * stocks_expected: number of stocks on this exchange that a run price-updates
-   * (live count from stock_metadata). Same across timeframes.
+   * stocks_expected: number of stocks on this exchange that a run price-updates.
+   * Daily/weekly/monthly: the exchange's stock_metadata count. Hourly: the
+   * tickers alerts read at hourly resolution (= hourly_tickers_needed), since an
+   * hourly run fetches only those — unless SCHEDULER_HOURLY_ALL_TICKERS is on.
    */
   stocksExpected: number;
-  /** alerts_tied: number of alerts configured for this exchange+timeframe (live). */
+  /**
+   * alerts_tied: number of alerts configured for this exchange+timeframe (live).
+   * Hourly: alerts that read hourly bars (hourly timeframe, a `_hourly` operand,
+   * or an hourly mixed-timeframe group) — the alerts that switch hourly on.
+   */
   alertsTied: number;
   /**
    * stocks_priced: number of stocks that got price updates in the LAST run of
@@ -125,10 +131,28 @@ export interface ExchangeScheduleRow {
    * (calendar.IsExchangeOpen). Drives the Status column on all timeframes.
    */
   isOpen: boolean;
+  /**
+   * hourly_needed: hourly rows only — whether the worker queues hourly jobs for
+   * this exchange while it is open: some alert on it reads hourly bars, or
+   * SCHEDULER_HOURLY_ALL_TICKERS is on. When false the exchange gets no hourly
+   * job, and next_run_et / time_remaining_seconds are left empty.
+   */
+  hourlyNeeded: boolean;
+  /**
+   * hourly_tickers_needed: hourly rows only — distinct tickers on this exchange
+   * that alerts read at hourly resolution (ratio alerts count both legs).
+   */
+  hourlyTickersNeeded: number;
 }
 
 export interface GetExchangeScheduleResponse {
   rows: ExchangeScheduleRow[];
+  /**
+   * unscheduled_alerts: alerts for this timeframe (hourly: alerts that read
+   * hourly bars) whose exchange is blank or matches no known exchange. No
+   * scheduled job ever evaluates them.
+   */
+  unscheduledAlerts: number;
 }
 
 export interface StartSchedulerRequest {
@@ -1117,6 +1141,8 @@ function createBaseExchangeScheduleRow(): ExchangeScheduleRow {
     alertsTied: 0,
     stocksPriced: 0,
     isOpen: false,
+    hourlyNeeded: false,
+    hourlyTickersNeeded: 0,
   };
 }
 
@@ -1172,6 +1198,12 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
     }
     if (message.isOpen !== false) {
       writer.uint32(136).bool(message.isOpen);
+    }
+    if (message.hourlyNeeded !== false) {
+      writer.uint32(144).bool(message.hourlyNeeded);
+    }
+    if (message.hourlyTickersNeeded !== 0) {
+      writer.uint32(152).int64(message.hourlyTickersNeeded);
     }
     return writer;
   },
@@ -1319,6 +1351,22 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
           message.isOpen = reader.bool();
           continue;
         }
+        case 18: {
+          if (tag !== 144) {
+            break;
+          }
+
+          message.hourlyNeeded = reader.bool();
+          continue;
+        }
+        case 19: {
+          if (tag !== 152) {
+            break;
+          }
+
+          message.hourlyTickersNeeded = longToNumber(reader.int64());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1403,6 +1451,16 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
         : isSet(object.is_open)
         ? globalThis.Boolean(object.is_open)
         : false,
+      hourlyNeeded: isSet(object.hourlyNeeded)
+        ? globalThis.Boolean(object.hourlyNeeded)
+        : isSet(object.hourly_needed)
+        ? globalThis.Boolean(object.hourly_needed)
+        : false,
+      hourlyTickersNeeded: isSet(object.hourlyTickersNeeded)
+        ? globalThis.Number(object.hourlyTickersNeeded)
+        : isSet(object.hourly_tickers_needed)
+        ? globalThis.Number(object.hourly_tickers_needed)
+        : 0,
     };
   },
 
@@ -1459,6 +1517,12 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
     if (message.isOpen !== false) {
       obj.isOpen = message.isOpen;
     }
+    if (message.hourlyNeeded !== false) {
+      obj.hourlyNeeded = message.hourlyNeeded;
+    }
+    if (message.hourlyTickersNeeded !== 0) {
+      obj.hourlyTickersNeeded = Math.round(message.hourlyTickersNeeded);
+    }
     return obj;
   },
 
@@ -1484,18 +1548,23 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
     message.alertsTied = object.alertsTied ?? 0;
     message.stocksPriced = object.stocksPriced ?? 0;
     message.isOpen = object.isOpen ?? false;
+    message.hourlyNeeded = object.hourlyNeeded ?? false;
+    message.hourlyTickersNeeded = object.hourlyTickersNeeded ?? 0;
     return message;
   },
 };
 
 function createBaseGetExchangeScheduleResponse(): GetExchangeScheduleResponse {
-  return { rows: [] };
+  return { rows: [], unscheduledAlerts: 0 };
 }
 
 export const GetExchangeScheduleResponse: MessageFns<GetExchangeScheduleResponse> = {
   encode(message: GetExchangeScheduleResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     for (const v of message.rows) {
       ExchangeScheduleRow.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message.unscheduledAlerts !== 0) {
+      writer.uint32(16).int64(message.unscheduledAlerts);
     }
     return writer;
   },
@@ -1515,6 +1584,14 @@ export const GetExchangeScheduleResponse: MessageFns<GetExchangeScheduleResponse
           message.rows.push(ExchangeScheduleRow.decode(reader, reader.uint32()));
           continue;
         }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.unscheduledAlerts = longToNumber(reader.int64());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1527,6 +1604,11 @@ export const GetExchangeScheduleResponse: MessageFns<GetExchangeScheduleResponse
   fromJSON(object: any): GetExchangeScheduleResponse {
     return {
       rows: globalThis.Array.isArray(object?.rows) ? object.rows.map((e: any) => ExchangeScheduleRow.fromJSON(e)) : [],
+      unscheduledAlerts: isSet(object.unscheduledAlerts)
+        ? globalThis.Number(object.unscheduledAlerts)
+        : isSet(object.unscheduled_alerts)
+        ? globalThis.Number(object.unscheduled_alerts)
+        : 0,
     };
   },
 
@@ -1534,6 +1616,9 @@ export const GetExchangeScheduleResponse: MessageFns<GetExchangeScheduleResponse
     const obj: any = {};
     if (message.rows?.length) {
       obj.rows = message.rows.map((e) => ExchangeScheduleRow.toJSON(e));
+    }
+    if (message.unscheduledAlerts !== 0) {
+      obj.unscheduledAlerts = Math.round(message.unscheduledAlerts);
     }
     return obj;
   },
@@ -1544,6 +1629,7 @@ export const GetExchangeScheduleResponse: MessageFns<GetExchangeScheduleResponse
   fromPartial<I extends Exact<DeepPartial<GetExchangeScheduleResponse>, I>>(object: I): GetExchangeScheduleResponse {
     const message = createBaseGetExchangeScheduleResponse();
     message.rows = object.rows?.map((e) => ExchangeScheduleRow.fromPartial(e)) || [];
+    message.unscheduledAlerts = object.unscheduledAlerts ?? 0;
     return message;
   },
 };

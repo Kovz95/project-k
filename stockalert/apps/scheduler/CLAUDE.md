@@ -124,7 +124,7 @@ Runs every 15 minutes. For each cycle:
 
 - **Daily:** Enqueues with `ProcessAt(market close + 40min)`, `Unique(12h)`. Only on trading days.
 - **Weekly:** Same as daily, but only on Fridays.
-- **Hourly:** Enqueues with `ProcessAt(now + 20-30min)`, `Unique(1h)`. Only when exchange is open **and** some alert on that exchange needs hourly bars (`internal/hourlyneed`); otherwise no task and no FMP candle probe (logged as `hourly_skipped_no_alerts`).
+- **Hourly:** Enqueues with `ProcessAt(candle close + 10min)`, `Unique(1h)`. Only when exchange is open **and** some alert on that exchange needs hourly bars (`internal/hourlyneed`, built on the shared `alert.NeedsHourly` / `alert.ReadTickers`); otherwise no task and no FMP candle probe (logged as `hourly_skipped_no_alerts`). Nothing happens at alert-creation time: a new hourly alert is picked up by the next 15-min cycle. A stopped (paused) hourly queue stays stopped. The scheduler gRPC service applies the same rule for the Scheduler Status page's hourly rows and its Start button (`apps/grpc/scheduler_service/hourly_need.go`).
 
 Uses FMP API to fetch real market hours (with fallback to calendar). `nextHourlyRunTime()` probes FMP to detect actual candle duration (handles lunch breaks, 30min/15min candles for non-US exchanges).
 
@@ -368,7 +368,7 @@ asynq dash --redis-addr=localhost:6379
 
 ### Troubleshooting
 
-1. **No hourly jobs running:** Check if exchanges are open (`calendar.IsExchangeOpen`). Hourly tasks only enqueue when market is open.
+1. **No hourly jobs running:** First check that an alert actually reads hourly bars (1h timeframe, a `_hourly` operand, or an hourly mixed-timeframe group) on that exchange, since an exchange without one never gets an hourly task. The Scheduler Status page's Hourly tab shows this per exchange ("Open · scheduled" vs "Open · idle"). Then check the exchange is open (`calendar.IsExchangeOpen`) and the hourly queue isn't stopped.
 2. **Tasks stuck in "scheduled":** They haven't reached their `ProcessAt` time yet. Daily/weekly tasks schedule for market close + 40 min.
 3. **429 errors from FMP:** Increase `FMP_MIN_INTERVAL_MS` (e.g. 300 or 500) or decrease `SCHEDULER_FMP_*_CONCURRENCY`.
 4. **Worker won't start (DB connection):** Retries 30 times with 2s backoff. Check `DATABASE_URL` is correct and PostgreSQL is reachable.

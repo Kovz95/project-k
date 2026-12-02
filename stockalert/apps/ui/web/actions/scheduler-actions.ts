@@ -57,10 +57,22 @@ export type ExchangeScheduleRow = {
   lastRunEnd: string;
   candleClose: string;
   nextRunEt: string;
+  /** Hourly: tickers an hourly run fetches (alert tickers only). Others: exchange universe. */
   stocksExpected: number;
+  /** Hourly: alerts that read hourly bars (incl. `_hourly` operands). Others: alerts on this timeframe. */
   alertsTied: number;
   stocksPriced: number; // -1 = no run recorded yet
   isOpen: boolean;
+  /** Hourly only: the worker queues hourly jobs here while it's open (some alert reads hourly bars). */
+  hourlyNeeded: boolean;
+  /** Hourly only: distinct tickers alerts on this exchange read at hourly resolution. */
+  hourlyTickersNeeded: number;
+};
+
+export type ExchangeScheduleData = {
+  rows: ExchangeScheduleRow[];
+  /** Alerts for this timeframe with a blank or unknown exchange: no scheduled job evaluates them. */
+  unscheduledAlerts: number;
 };
 
 export type ControlResult = {
@@ -193,9 +205,9 @@ export async function getSchedulerStatus(): Promise<SchedulerStatusData> {
   };
 }
 
-export async function getExchangeSchedule(timeframe: string = "daily"): Promise<ExchangeScheduleRow[]> {
+export async function getExchangeSchedule(timeframe: string = "daily"): Promise<ExchangeScheduleData> {
   const res = await schedulerClient.getExchangeSchedule({ timeframe });
-  return (res.rows ?? []).map((row) => ({
+  const rows = (res.rows ?? []).map((row) => ({
     exchange: row.exchange,
     symbol: row.symbol,
     region: row.region,
@@ -213,7 +225,10 @@ export async function getExchangeSchedule(timeframe: string = "daily"): Promise<
     alertsTied: Number(row.alertsTied ?? 0),
     stocksPriced: Number(row.stocksPriced ?? -1),
     isOpen: Boolean(row.isOpen),
+    hourlyNeeded: Boolean(row.hourlyNeeded),
+    hourlyTickersNeeded: Number(row.hourlyTickersNeeded ?? 0),
   }));
+  return { rows, unscheduledAlerts: Number(res.unscheduledAlerts ?? 0) };
 }
 
 /**
