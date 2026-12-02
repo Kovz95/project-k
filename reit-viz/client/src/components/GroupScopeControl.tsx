@@ -212,7 +212,7 @@ export function GroupScopeControl({
               scope.setLimit(Number.isFinite(v) && v > 0 ? v : null);
             }}
             placeholder="Top N"
-            className="h-6 w-16 text-[11px] font-mono px-1.5"
+            className="h-6 w-20 shrink-0 text-[11px] font-mono px-1.5"
             data-testid={`${p}-top-n`}
           />
         </Hinted>

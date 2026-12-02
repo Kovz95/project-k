@@ -42,7 +42,7 @@ function UnifiedTickerPicker({
   onChange,
   disabled,
   label = "Ticker",
-  placeholder = "Search ticker / name or type any Yahoo symbol…",
+  placeholder = "Ticker, name or Yahoo symbol…",
   clearOnSelect = false,
   testId = "input-ticker-unified",
   allowYahoo = true,

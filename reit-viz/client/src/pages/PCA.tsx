@@ -1250,7 +1250,7 @@ export default function PCA() {
                 type="number"
                 value={minObs}
                 onChange={(e) => setMinObs(Math.max(20, parseInt(e.target.value) || 20))}
-                className="h-6 w-16 text-[10px] font-mono"
+                className="h-6 w-16 shrink-0 px-1.5 text-[10px] font-mono"
               />
             </label>
           )}
@@ -1260,7 +1260,7 @@ export default function PCA() {
               type="number"
               value={numComponents}
               onChange={(e) => setNumComponents(Math.max(1, Math.min(10, parseInt(e.target.value) || 1)))}
-              className="h-6 w-14 text-[10px] font-mono"
+              className="h-6 w-14 shrink-0 px-1.5 text-[10px] font-mono"
             />
           </label>
           {mode !== "clustering" && (
@@ -1279,7 +1279,7 @@ export default function PCA() {
                 type="number"
                 value={kClusters}
                 onChange={(e) => setKClusters(Math.max(2, Math.min(12, parseInt(e.target.value) || 2)))}
-                className="h-6 w-14 text-[10px] font-mono"
+                className="h-6 w-14 shrink-0 px-1.5 text-[10px] font-mono"
               />
             </label>
           )}

@@ -2722,14 +2722,14 @@ export default function SigmaFamily({ onOpenStudy }: {
           </div>
 
           {/* Search */}
-          <div className="relative flex items-center">
+          <div className="relative flex items-center shrink-0">
             <SearchIcon className="absolute left-2 w-3 h-3 text-muted-foreground pointer-events-none" />
             <Hinted id="input-ticker-search"><input
               type="text"
               value={tickerSearch}
               onChange={(e) => setTickerSearch(e.target.value)}
               placeholder="Search ticker…"
-              className="h-7 pl-6 pr-7 text-[11px] font-mono bg-background border border-border rounded w-[160px] focus:outline-none focus:border-amber-500/60"
+              className="h-7 pl-6 pr-7 text-[11px] font-mono bg-background border border-border rounded w-[160px] shrink-0 focus:outline-none focus:border-amber-500/60"
               data-testid="input-ticker-search"
             /></Hinted>
             {tickerSearch && (
@@ -2753,8 +2753,8 @@ export default function SigmaFamily({ onOpenStudy }: {
                 value={customTickerInput}
                 onChange={(e) => { setCustomTickerInput(e.target.value); setCustomTickerError(null); }}
                 onKeyDown={(e) => { if (e.key === "Enter") addCustomTicker(); }}
-                placeholder="Add any ticker (e.g. AAPL)"
-                className="h-7 px-2 text-[11px] font-mono bg-background border border-border rounded w-[150px] focus:outline-none focus:border-amber-500/60"
+                placeholder="Any ticker, e.g. AAPL"
+                className="h-7 px-2 text-[11px] font-mono bg-background border border-border rounded w-[200px] shrink-0 focus:outline-none focus:border-amber-500/60"
                 data-testid="input-custom-ticker"
               /></Hinted>
               <GlobalPickButton testId="input-custom-ticker-global" onPick={(sym) => addCustomTicker(sym)} />

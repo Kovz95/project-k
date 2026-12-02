@@ -215,7 +215,7 @@ export default function DriversFamily({ initialTicker, onOpenEarnings }: { initi
           ))}
         </div>
         {view === "ticker" ? (
-          <div className="w-64"><UnifiedTickerPicker tickers={coveredList} value={ticker} onChange={(t) => { setTicker(t.toUpperCase()); }} label="" placeholder="Company with uploaded fundamentals…" testId="drivers-ticker" allowYahoo={false} /></div>
+          <div className="w-64"><UnifiedTickerPicker tickers={coveredList} value={ticker} onChange={(t) => { setTicker(t.toUpperCase()); }} label="" placeholder="Company with fundamentals…" testId="drivers-ticker" allowYahoo={false} /></div>
         ) : (
           <>
             <ClassificationFilters filters={classFilters} onFiltersChange={setClassFilters} search={search} onSearchChange={setSearch} manualTickers={manualTickers} onManualTickersChange={setManualTickers} filteredCount={scopedAll.length} totalCount={universeNarrowed.length} />

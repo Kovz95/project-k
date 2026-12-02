@@ -2279,7 +2279,7 @@ function SigmaTable({ mu, sigma, basis, window, totalDays, customSigma, setCusto
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <div className="text-[10px] text-muted-foreground uppercase tracking-wide font-medium">Custom std dev → %</div>
-        <Input value={customSigma} onChange={e => setCustomSigma(e.target.value)} placeholder="e.g. 2.5 or -1.8" className="h-7 text-xs w-32" data-testid="input-custom-sigma" />
+        <Input value={customSigma} onChange={e => setCustomSigma(e.target.value)} placeholder="e.g. 2.5 or -1.8" className="h-7 text-xs w-36 shrink-0 px-2" data-testid="input-custom-sigma" />
         {hasCustom ? (
           <div className="flex items-center gap-3 text-[11px] tabular-nums">
             <span>

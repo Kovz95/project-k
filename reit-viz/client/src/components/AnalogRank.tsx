@@ -173,7 +173,7 @@ export function AnalogRank({
             {RANK_BY.map((b) => <option key={b.v} value={b.v} title={b.hint}>{b.label}</option>)}
           </select> at {hLabel}</label></Hinted>
         <Hinted id="analogs-rank-min"><label className="flex items-center gap-1 text-[10px] text-muted-foreground">min matches
-          <Input type="number" min={1} value={minN} onChange={(e) => setMinN(Math.max(1, Math.round(+e.target.value || THIN_N)))} className="h-6 w-14 text-[11px]" data-testid="analogs-rank-min" /></label></Hinted>
+          <Input type="number" min={1} value={minN} onChange={(e) => setMinN(Math.max(1, Math.round(+e.target.value || THIN_N)))} className="h-6 w-14 shrink-0 px-1.5 text-[11px]" data-testid="analogs-rank-min" /></label></Hinted>
         {running ? (
           <Hinted id="analogs-rank-cancel"><Button variant="outline" size="sm" className="h-6 text-[10px] gap-1" onClick={() => abortRef.current?.abort()} data-testid="analogs-rank-cancel"><Square className="w-3 h-3" /> Cancel</Button></Hinted>
         ) : (

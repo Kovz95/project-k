@@ -18,7 +18,8 @@ import {
   type ClassFilters,
 } from "./ClassificationFilters";
 import { useGeoFilter } from "@/lib/useGeoFilter";
-import { tagFilterKey, tagValueCounts, tagValueOf, useTagColumns, useTagVersion } from "@/lib/tickerTags";
+import { BOOK_TAG_COLUMN_ID, isSystemTagColumn, tagFilterKey, tagValueCounts, tagValueOf, useTagColumns, useTagVersion } from "@/lib/tickerTags";
+import { TagsFilterMenu } from "@/components/TagsFilterMenu";
 
 const CLASS_LEVELS = [
   { key: "economy", label: "Economy" },
@@ -192,7 +193,19 @@ export default function BulkAddByGroup({
                 testId={`${testIdPrefix}-class-${key}`}
               />
             ))}
-            {tagOptions.map((x) => (
+            {/* One "Tags" dropdown for the user's tag columns (docs/tags-filter-merge-plan.md); Book keeps its own box. */}
+            <TagsFilterMenu
+              sections={tagOptions.filter((x) => !isSystemTagColumn(x.c.id)).map((x) => {
+                const selected: Set<string> = (classFilters as any)[x.key] ?? new Set();
+                return { id: x.c.id, name: x.c.name, key: x.key, options: [...new Set([...Object.keys(x.counts), ...selected])].sort((a, b) => a.localeCompare(b)), counts: x.counts, selected };
+              })}
+              onChange={(key, next) => setClassFilters((f) => ({ ...f, [key]: next }))}
+              onChangeMany={(next) => setClassFilters((f) => ({ ...f, ...next }))}
+              testIdPrefix={testIdPrefix}
+              footnote="Each ticked value adds its names."
+              hintId="shared-tags-add"
+            />
+            {tagOptions.filter((x) => x.c.id === BOOK_TAG_COLUMN_ID).map((x) => (
               <FilterDropdown
                 key={x.key}
                 label={x.c.name}
@@ -201,7 +214,7 @@ export default function BulkAddByGroup({
                 selected={(classFilters as any)[x.key] ?? new Set()}
                 onChange={(next) => setClassFilters((f) => ({ ...f, [x.key]: next }))}
                 testId={`${testIdPrefix}-tag-${x.c.id}`}
-                hintId="shared-tag-filter"
+                hintId="shared-book-filter"
               />
             ))}
             {geo.geoFilterUI}

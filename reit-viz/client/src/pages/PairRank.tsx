@@ -1708,7 +1708,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
         <BasketScopeSelect scope={basketScope} />
         <div className="flex items-center gap-1">
           <Hinted id="prk-add-input"><Input value={addText} onChange={(e) => setAddText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") addTicker(); }}
-            placeholder="Add leg…" className="h-7 w-24 text-xs" data-testid="prk-add-input" /></Hinted>
+            placeholder="Add leg…" className="h-7 w-28 shrink-0 px-2 text-xs" data-testid="prk-add-input" /></Hinted>
           <Hinted id="prk-add-btn"><Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={addTicker} data-testid="prk-add-btn">Add</Button></Hinted>
           <GlobalPickButton testId="prk-add-global" onPick={(sym) => addTicker(sym)} />
         </div>
@@ -1829,13 +1829,13 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
         </label></Hinted>
         <HintExplainer id="prk-aggregation" />
         <Hinted id="prk-tau"><label className="text-[11px] text-muted-foreground flex items-center gap-1">τ
-          <Input type="number" step="0.05" min={0} max={1} value={cfg.tau} onChange={(e) => patch({ tau: Math.max(0, Math.min(1, +e.target.value || 0)) })} className="h-7 w-16 text-xs" data-testid="prk-tau" />
+          <Input type="number" step="0.05" min={0} max={1} value={cfg.tau} onChange={(e) => patch({ tau: Math.max(0, Math.min(1, +e.target.value || 0)) })} className="h-7 w-16 shrink-0 px-1.5 text-xs" data-testid="prk-tau" />
         </label></Hinted>
         <Hinted id="prk-confmin"><label className="text-[11px] text-muted-foreground flex items-center gap-1">conf≥
-          <Input type="number" step="0.05" min={0} max={1} value={cfg.confMin} onChange={(e) => patch({ confMin: Math.max(0, Math.min(1, +e.target.value || 0)) })} className="h-7 w-16 text-xs" data-testid="prk-confmin" />
+          <Input type="number" step="0.05" min={0} max={1} value={cfg.confMin} onChange={(e) => patch({ confMin: Math.max(0, Math.min(1, +e.target.value || 0)) })} className="h-7 w-16 shrink-0 px-1.5 text-xs" data-testid="prk-confmin" />
         </label></Hinted>
         <Hinted id="prk-minbars"><label className="text-[11px] text-muted-foreground flex items-center gap-1">min bars
-          <Input type="number" step="21" min={30} value={cfg.minBars} onChange={(e) => patch({ minBars: Math.max(30, +e.target.value || 126) })} className="h-7 w-16 text-xs" data-testid="prk-minbars" />
+          <Input type="number" step="21" min={30} value={cfg.minBars} onChange={(e) => patch({ minBars: Math.max(30, +e.target.value || 126) })} className="h-7 w-16 shrink-0 px-1.5 text-xs" data-testid="prk-minbars" />
         </label></Hinted>
         {busy ? (
           <Hinted id="prk-cancel"><Button size="sm" variant="destructive" className="h-7 px-2 text-xs gap-1" onClick={cancel} data-testid="prk-cancel"><Square className="w-3 h-3" /> Cancel {progress ? `(${progress.phase === "load" ? "loading" : "scoring"} ${progress.done}/${progress.total})` : ""}</Button></Hinted>

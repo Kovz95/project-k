@@ -19,6 +19,8 @@ export const HINT_PAGE: HintPageSpec = {
     "client/src/components/MetricChangeControl.tsx",
     "client/src/lib/inputSeriesSelector.tsx",
     "client/src/components/ClassificationFilters.tsx",
+    "client/src/components/TagsFilterMenu.tsx",
+    "client/src/components/BulkAddByGroup.tsx",
     "client/src/components/ClassificationFiltersWithSource.tsx",
     "client/src/components/GroupScopeControl.tsx",
     "client/src/components/valuation/PremiumDiscountLens.tsx",
@@ -181,9 +183,20 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
     does: "Give every name in this basket the same tag (pick a tag column or make a new one, then a value). The basket then works as a filter on every ticker picker.",
     note: "An empty value clears that column for these names. A name that already has a value in the column is overwritten.",
   },
-  "shared-tag-filter": {
-    does: "Filter by one of your own tag columns (made on Universe › Workbook or Global). Tick one or more values: names with any of them stay.",
-    read: "Counts are names in this list with that value. A column nobody here has tagged doesn't show.",
+  "shared-tags-filter": {
+    does: "Filter by your own tag columns (made on Universe › Workbook or Global), all in one list: each tag is a heading with its values under it.",
+    read: "Same tag: names with any ticked value stay. Different tags: a name must match all of them. Counts are names in this list with that value; a tag nobody here has doesn't show.",
+  },
+  "shared-tags-add": {
+    does: "Add names by your own tag columns: tick values under any tag and every name carrying one of them is added.",
+    read: "Here each tick adds its names (a union), the same as the level dropdowns beside it.",
+  },
+  "shared-tags-search": { does: "Find a tag or a value: typing a tag's name shows all its values; typing a value shows the tags that have it." },
+  "shared-tags-clear-col": { does: "Untick every value of this tag." },
+  "shared-tags-clear-all": { does: "Untick every value of every tag." },
+  "shared-book-filter": {
+    does: "Filter by your Long/Short Book: tick Long, Short or both.",
+    read: "Follows the Long/Short Book page; edit the book there. Counts are book names in this list.",
   },
   "shared-tag-book-empty": {
     does: "Your Long/Short Book as a filter. It has nothing to filter here yet: the book is empty, or none of its names are in this list.",

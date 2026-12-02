@@ -331,7 +331,7 @@ export function PremiumDiscountScreenerTab({ scope }: { scope: ScreenerScope }) 
           <Input
             type="number" step="0.05" value={sigmaFactor}
             onChange={e => setSigmaFactor(Math.max(0.05, parseFloat(e.target.value) || 0.2))}
-            className="h-7 w-16 text-[11px]"
+            className="h-7 w-16 shrink-0 px-1.5 text-[11px]"
           />
           <div className="flex-1" />
           {running ? (

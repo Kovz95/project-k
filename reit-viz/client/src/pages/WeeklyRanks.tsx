@@ -914,7 +914,7 @@ export default function WeeklyRanks() {
         <div className="flex items-center gap-1">
           <Hinted id="wr-add-input"><Input value={addText} onChange={(e) => setAddText(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") addTicker(); }}
-            placeholder="Add ticker…" className="h-7 w-28 text-xs" data-testid="wr-add-input" /></Hinted>
+            placeholder="Add ticker…" className="h-7 w-28 shrink-0 px-2 text-xs" data-testid="wr-add-input" /></Hinted>
           <Hinted id="wr-add-btn"><Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={addTicker} data-testid="wr-add-btn">Add</Button></Hinted>
           <GlobalPickButton testId="wr-add-global" onPick={(sym) => addTicker(sym)} />
           <Popover open={seedOpen} onOpenChange={setSeedOpen}>
@@ -1002,7 +1002,7 @@ export default function WeeklyRanks() {
         )}
         <div className="h-4 w-px bg-border mx-0.5" />
         <Hinted id="wr-snapshot-name"><Input value={snapName} onChange={(e) => setSnapName(e.target.value)} placeholder="Snapshot name…"
-          className="h-6 w-40 text-[11px]" data-testid="wr-snapshot-name" /></Hinted>
+          className="h-6 w-40 shrink-0 px-2 text-[11px]" data-testid="wr-snapshot-name" /></Hinted>
         <Hinted id="wr-snapshot-date" span><span className="inline-flex items-center gap-1">
           <span className="text-muted-foreground">dated</span>
           <DateInput value={snapDate} onChange={setSnapDate} max={localDate()} data-testid="wr-snapshot-date" />

@@ -70,7 +70,7 @@ export function AlertMeButton({
         ) : (
           <>
             {preview?.summary && <div className="text-muted-foreground" data-testid={`${testIdPrefix}-summary`}>{preview.summary}</div>}
-            <Hinted id="shared-alertme-name"><Input className="h-7 text-[11px]" value={name} onChange={(e) => setName(e.target.value)} placeholder="Alert name" data-testid={`${testIdPrefix}-name`} /></Hinted>
+            <Hinted id="shared-alertme-name"><textarea rows={2} className="w-full resize-none rounded-md border border-input bg-background px-2 py-1 text-[11px] leading-snug focus:outline-none focus:ring-1 focus:ring-ring" value={name} onChange={(e) => setName(e.target.value.replace(/[\r\n]+/g, " "))} placeholder="Alert name" data-testid={`${testIdPrefix}-name`} /></Hinted>
             <div className="flex gap-3 text-muted-foreground">
               <Hinted id="shared-alertme-mode-new"><label className="flex items-center gap-1"><input type="radio" checked={mode === "new"} onChange={() => setMode("new")} /> only new hits</label></Hinted>
               <Hinted id="shared-alertme-mode-every"><label className="flex items-center gap-1"><input type="radio" checked={mode === "every"} onChange={() => setMode("every")} /> every hit</label></Hinted>

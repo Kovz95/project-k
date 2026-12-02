@@ -521,7 +521,7 @@ export default function Analogs() {
           Ratio to (pair)
           <span className="flex items-center gap-1">
           <Hinted id="analogs-pair">
-            <Input value={cfg.pairB ?? ""} onChange={(e) => patch({ pairB: e.target.value.toUpperCase().trim() })} placeholder="None, or O…" className="h-7 w-24 text-[11px] font-mono" data-testid="analogs-pair" />
+            <Input value={cfg.pairB ?? ""} onChange={(e) => patch({ pairB: e.target.value.toUpperCase().trim() })} placeholder="None, or O…" className="h-7 w-28 shrink-0 px-2 text-[11px] font-mono" data-testid="analogs-pair" />
           </Hinted>
           <GlobalPickButton testId="analogs-pair-global" onPick={(sym) => patch({ pairB: sym })} />
           </span>
@@ -542,7 +542,7 @@ export default function Analogs() {
           Compare with
           <span className="flex items-center gap-1">
           <Hinted id="analogs-bench">
-            <Input value={cfg.bench} onChange={(e) => patch({ bench: e.target.value.toUpperCase().trim() })} placeholder="None, or SPY, VNQ…" className="h-7 w-32 text-[11px] font-mono" data-testid="analogs-bench"
+            <Input value={cfg.bench} onChange={(e) => patch({ bench: e.target.value.toUpperCase().trim() })} placeholder="None, or SPY, VNQ…" className="h-7 w-44 shrink-0 px-2 text-[11px] font-mono" data-testid="analogs-bench"
               disabled={!!outcome} title={outcome ? "Off when the outcome is a metric: a metric's change minus a benchmark's price move isn't meaningful." : undefined} />
           </Hinted>
           <GlobalPickButton testId="analogs-bench-global" disabled={!!outcome} onPick={(sym) => patch({ bench: sym })} />

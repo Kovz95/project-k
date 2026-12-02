@@ -564,7 +564,7 @@ export default function MacroSensitivity() {
           <input value={extraSymbols} onChange={(e) => setExtraSymbols(e.target.value)}
             placeholder="+ any symbols (AAPL, XLU, …)"
             title="Extra symbols outside the workbook universe (Yahoo prices), comma- or space-separated"
-            className={`${inputCls} w-56`} data-testid="msens-extra-symbols" />
+            className={`${inputCls} w-60 shrink-0`} data-testid="msens-extra-symbols" />
           <GlobalPickButton testId="msens-extra-symbols-global" onPick={(sym) => setExtraSymbols((prev) => (prev.trim() ? `${prev.trim().replace(/[,\s]+$/, "")}, ${sym}` : sym))} />
         </div>
 

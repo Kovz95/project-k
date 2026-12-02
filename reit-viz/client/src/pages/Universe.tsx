@@ -529,7 +529,7 @@ export default function Universe() {
               value={advFilter}
               onChange={(e) => setAdvFilter(e.target.value)}
               placeholder=">5, 5-50, <100"
-              className="h-6 px-2 w-32 text-[11px] font-mono bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary placeholder:text-muted-foreground dark:placeholder:text-muted-foreground/80"
+              className="h-6 px-2 w-36 shrink-0 text-[11px] font-mono bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary placeholder:text-muted-foreground dark:placeholder:text-muted-foreground/80"
               data-testid="universe-adv-filter"
             />
             {advFilter && (

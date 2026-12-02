@@ -7,6 +7,8 @@
 //   yclip    — an overflow-hidden box whose content is taller than it
 //   popup    — an open dialog / popover / menu that does not fit the window
 //   trunc    — a tab / button / menu-item label cut to "…"
+//   textfit  — a text box too narrow for its placeholder or its current text
+//              (measured with the box's own font; date / number pickers exempt)
 // Exempt by design: wide <table>s scrolling inside their own box, chart
 // canvases, deliberate "…" truncation, anything under [data-fit-ignore].
 //
@@ -20,6 +22,7 @@
 //
 // usage: node verify-fit.mjs [outDir] [--base=http://localhost:5210]
 //          [--only=/,/data] [--vp=1920x1080,1024x640] [--no-states] [--quick]
+//          [--textfit-only]   (count only text-box findings)
 import { createRequire } from "module";
 import fs from "fs";
 import path from "path";
@@ -37,6 +40,7 @@ const STATES = !args.includes("--no-states");
 const POPUPS = args.includes("--popups");
 const POPUP_MAX = Number(opt("popup-max", "150"));
 const SETTLE_MAX_MS = args.includes("--quick") ? 20_000 : 45_000;
+const TEXTFIT_ONLY = args.includes("--textfit-only");
 
 const READ_POST = "/api/(batch-[a-z-]+|basket/(ohlc|series)|cohort-backtest|formula|liquidity/adv$|pairs-screen|quotes/live|rv-verdict-batch|yahoo-prices/closes)(\\?|$)";
 
@@ -86,7 +90,7 @@ function installGuard(readPost) {
 // ── The sweep, runs in the page ──
 const POPUP_SEL = "[data-radix-popper-content-wrapper] > *, [role=dialog], [role=alertdialog], [role=menu], [role=listbox], [data-nav-dropdown-portal]";
 function fitSweep(popupsOnly = false, popupSel = "") {
-  const out = { hscroll: null, xover: [], cut: [], yclip: [], popup: [], trunc: [] };
+  const out = { hscroll: null, xover: [], cut: [], yclip: [], popup: [], trunc: [], textfit: [] };
   const roots = popupsOnly ? [...document.querySelectorAll(popupSel)] : [document.body];
   const within = (sel) => { const set = new Set(); for (const r of roots) { if (r.matches?.(sel)) set.add(r); for (const e of r.querySelectorAll(sel)) set.add(e); } return [...set]; };
   const MAX = 25;
@@ -197,6 +201,31 @@ function fitSweep(popupsOnly = false, popupSel = "") {
     out.trunc.push({ at: where(ctl), text: (el.textContent || "").trim().slice(0, 50), client: el.clientWidth, scroll: el.scrollWidth });
   }
 
+  // Text boxes must be wide enough for their placeholder and their current text.
+  const ctx = document.createElement("canvas").getContext("2d");
+  const SKIP_TYPES = /^(checkbox|radio|range|color|file|hidden|date|month|week|time|datetime-local|submit|button|reset|image)$/;
+  for (const el of within("input, textarea")) {
+    if (out.textfit.length >= MAX * 2) break;
+    if (ignored(el) || !visible(el) || el.readOnly && !el.placeholder) continue;
+    if (el.tagName === "INPUT" && SKIP_TYPES.test(el.type)) continue;
+    const cs = getComputedStyle(el);
+    ctx.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    const ls = cs.letterSpacing === "normal" ? 0 : parseFloat(cs.letterSpacing) || 0;
+    // From layout, not clientWidth: Chrome reports an <input>'s clientWidth WITHOUT its
+    // padding (a div's includes it), so subtracting padding from it counts it twice.
+    const px = (v) => parseFloat(v) || 0;
+    const avail = el.getBoundingClientRect().width - px(cs.borderLeftWidth) - px(cs.borderRightWidth) - px(cs.paddingLeft) - px(cs.paddingRight);
+    const texts = [["placeholder", el.placeholder || ""]];
+    if (el.tagName === "INPUT") texts.push(["value", el.value || ""]);
+    for (const [kind, t] of texts) {
+      if (!t) continue;
+      // A textarea wraps: only its longest single word must fit.
+      const probe = el.tagName === "TEXTAREA" ? t.split(/\s+/).sort((a, b) => b.length - a.length)[0] : t;
+      const need = ctx.measureText(probe).width + ls * probe.length;
+      if (need > avail + 1) out.textfit.push({ at: where(el), kind, text: t.slice(0, 80), need: Math.ceil(need), avail: Math.floor(avail) });
+    }
+  }
+
   // Open pop-ups must sit inside the window and not overflow sideways.
   for (const p of document.querySelectorAll(popupSel || "[role=dialog]")) {
     if (!visible(p)) continue;
@@ -259,14 +288,15 @@ async function record(page, route, vp, state, popupsOnly = false) {
   let d;
   try { d = await page.evaluate(fitSweep, popupsOnly, POPUP_SEL); } catch (e) { d = { error: e.message }; }
   const blocked = await page.evaluate(() => window.__fitBlocked || []).catch(() => []);
-  const n = (d.hscroll ? 1 : 0) + (d.xover?.length || 0) + (d.cut?.length || 0) + (d.yclip?.length || 0) + (d.popup?.length || 0) + (d.trunc?.length || 0);
+  const n = TEXTFIT_ONLY ? (d.textfit?.length || 0)
+    : (d.hscroll ? 1 : 0) + (d.xover?.length || 0) + (d.cut?.length || 0) + (d.yclip?.length || 0) + (d.popup?.length || 0) + (d.trunc?.length || 0) + (d.textfit?.length || 0);
   // Pop-up states: keep only the ones with findings (there are hundreds).
   if (popupsOnly && n === 0) { popupsClean++; return; }
   const shot = `shots/${slug(route)}_${vp.join("x")}_${slug(state).slice(0, 80)}.png`;
   try { await page.screenshot({ path: path.join(OUT, shot) }); } catch {}
   const rec = { route, vp: vp.join("x"), state, findings: n, ...d, blocked, errors: page.__errors.slice(0, 5), shot };
   results.push(rec);
-  console.log(`${route.padEnd(24)} ${rec.vp.padEnd(9)} ${state.padEnd(22)} total=${n} hscroll=${d.hscroll ? 1 : 0} xover=${d.xover?.length ?? "?"} cut=${d.cut?.length ?? "?"} yclip=${d.yclip?.length ?? "?"} popup=${d.popup?.length ?? "?"} trunc=${d.trunc?.length ?? "?"}${blocked.length ? ` blockedWrites=${blocked.length}` : ""}`);
+  console.log(`${route.padEnd(24)} ${rec.vp.padEnd(9)} ${state.padEnd(22)} total=${n} hscroll=${d.hscroll ? 1 : 0} xover=${d.xover?.length ?? "?"} cut=${d.cut?.length ?? "?"} yclip=${d.yclip?.length ?? "?"} popup=${d.popup?.length ?? "?"} trunc=${d.trunc?.length ?? "?"} textfit=${d.textfit?.length ?? "?"}${blocked.length ? ` blockedWrites=${blocked.length}` : ""}`);
   fs.writeFileSync(path.join(OUT, "fit.json"), JSON.stringify(results, null, 1));
 }
 

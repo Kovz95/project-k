@@ -594,7 +594,7 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
               max={5000}
               placeholder="custom d"
               defaultValue={WINDOW_OPTIONS.some(o => o.days === windowDays) ? "" : windowDays}
-              className={`w-[64px] bg-transparent border rounded px-1 py-0.5 text-[10px] ${WINDOW_OPTIONS.some(o => o.days === windowDays) ? "border-border" : "border-primary text-primary"}`}
+              className={`w-[76px] bg-transparent border rounded px-1 py-0.5 text-[10px] ${WINDOW_OPTIONS.some(o => o.days === windowDays) ? "border-border" : "border-primary text-primary"}`}
               title="Custom look-back window in trading days"
               onBlur={e => {
                 const v = parseInt(e.target.value);
@@ -639,7 +639,7 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
                 max={1000}
                 placeholder={attrFreq === "weekly" ? "custom w" : attrFreq === "monthly" ? "custom mo" : "custom d"}
                 defaultValue={ROLLING_OPTIONS.some(o => o.days === rollingDays) ? "" : rollingDays}
-                className={`w-[64px] bg-transparent border rounded px-1 py-0.5 text-[10px] ${ROLLING_OPTIONS.some(o => o.days === rollingDays) ? "border-border" : "border-primary text-primary"}`}
+                className={`w-[76px] bg-transparent border rounded px-1 py-0.5 text-[10px] ${ROLLING_OPTIONS.some(o => o.days === rollingDays) ? "border-border" : "border-primary text-primary"}`}
                 title={`Custom rolling window in ${attrFreq === "weekly" ? "weeks" : attrFreq === "monthly" ? "months" : "trading days"}`}
                 data-testid="attr-rolling-custom"
                 onBlur={e => {

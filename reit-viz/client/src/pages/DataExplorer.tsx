@@ -1488,10 +1488,10 @@ export default function DataExplorer() {
         </Popover>
 
         {/* Metric filter */}
-        <div className="relative">
+        <div className="relative shrink-0">
           <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3 h-3 text-muted-foreground" />
           <Input
-            className="h-7 text-xs pl-7 w-[160px]"
+            className="h-7 text-xs pl-7 pr-2 w-[160px]"
             placeholder="Filter metrics..."
             value={metricFilter}
             onChange={(e) => setMetricFilter(e.target.value)}

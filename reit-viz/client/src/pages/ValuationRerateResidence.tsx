@@ -1029,7 +1029,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
           <div>
             <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-0.5">Pairs</div>
             <div className="flex items-center gap-1 flex-wrap min-h-7">
-              <Input placeholder="Pair A/B" data-testid="rerate-pair-input" className="h-7 w-24 text-xs"
+              <Input placeholder="Pair A/B" data-testid="rerate-pair-input" className="h-7 w-24 shrink-0 px-2 text-xs"
                 title="Pin a relative-value pair row (e.g. WELL/VTR): each selected metric's A÷B multiple ratio runs through the same rerate/residence stats, with forward returns on the A/B price ratio."
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {

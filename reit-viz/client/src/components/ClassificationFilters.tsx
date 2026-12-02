@@ -36,7 +36,8 @@ import "@/lib/hints/sharedPickers"; // registers the shared picker hints whereve
 
 import { CLASSIFICATION_FIELDS, emptyClassFilters, serializeClassFilters, deserializeClassFilters, applyClassFilters, hasClassFilters, matchesClassFilters, type ClassKey, type ClassFilters } from "@/lib/classFilterCore";
 import { levelOptions } from "@/lib/groupScope";
-import { activeFilterKeys, BOOK_TAG_COLUMN_ID, getTagStore, matchesFilterKeys, tagFilterKey, tagValueCounts, useTagColumns, useTagVersion } from "@/lib/tickerTags";
+import { activeFilterKeys, BOOK_TAG_COLUMN_ID, getTagStore, isSystemTagColumn, matchesFilterKeys, tagFilterKey, tagValueCounts, useTagColumns, useTagVersion } from "@/lib/tickerTags";
+import { TagsFilterMenu, type TagsFilterSection } from "@/components/TagsFilterMenu";
 import { useBook } from "@/lib/bookStore";
 import { TagPills } from "@/components/TagPills";
 export { TagPills };
@@ -207,12 +208,15 @@ export function TagFilterDropdowns({
   pool,
   filters,
   onChange,
+  onChangeMany,
   testIdPrefix,
   showBookPlaceholder = true,
 }: {
   pool: readonly any[] | null | undefined;
   filters: Record<string, Set<string> | undefined> | ClassFilters;
   onChange: (key: `tag:${string}`, next: Set<string>) => void;
+  /** Several tag keys in one update ("Clear all tags"); optional. */
+  onChangeMany?: (next: Record<`tag:${string}`, Set<string>>) => void;
   testIdPrefix: string;
   /** Show "Book: empty / none here" when the Book filter can't apply (off on the Book page itself). */
   showBookPlaceholder?: boolean;
@@ -233,27 +237,33 @@ export function TagFilterDropdowns({
       .filter((x) => x.options.length > 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tagColumns, pool, filters, tagVersion]);
+  // The user's tag columns share ONE "Tags" dropdown (docs/tags-filter-merge-plan.md);
+  // the built-in Book column keeps its own box, after it.
+  const sections: TagsFilterSection[] = items
+    .filter((x) => !isSystemTagColumn(x.c.id))
+    .map((x) => ({ id: x.c.id, name: x.c.name, key: x.key, options: x.options, counts: x.counts, selected: x.selected }));
+  const bookItem = items.find((x) => x.c.id === BOOK_TAG_COLUMN_ID);
   // The Book filter stays findable when it has nothing to offer here (an empty book,
   // or none of the book's names in this list): a placeholder says how to fill it.
   const book = useBook();
   const bookSize = book.longs.length + book.shorts.length;
-  const bookPlaceholder = showBookPlaceholder && !!pool?.length && !items.some((x) => x.c.id === BOOK_TAG_COLUMN_ID);
-  if (!items.length && !bookPlaceholder) return null;
+  const bookPlaceholder = showBookPlaceholder && !!pool?.length && !bookItem;
+  if (!sections.length && !bookItem && !bookPlaceholder) return null;
   return (
     <>
-      {bookPlaceholder && <BookFilterPlaceholder bookSize={bookSize} testId={`${testIdPrefix}-filter-book-empty`} />}
-      {items.map((x) => (
+      <TagsFilterMenu sections={sections} onChange={onChange} onChangeMany={onChangeMany} testIdPrefix={testIdPrefix} />
+      {bookItem && (
         <FilterDropdown
-          key={x.key}
-          label={x.c.name}
-          options={x.options}
-          counts={x.counts}
-          selected={x.selected}
-          onChange={(next) => onChange(x.key, next)}
-          testId={`${testIdPrefix}-filter-tag-${x.c.id}`}
-          hintId="shared-tag-filter"
+          label={bookItem.c.name}
+          options={bookItem.options}
+          counts={bookItem.counts}
+          selected={bookItem.selected}
+          onChange={(next) => onChange(bookItem.key, next)}
+          testId={`${testIdPrefix}-filter-tag-${bookItem.c.id}`}
+          hintId="shared-book-filter"
         />
-      ))}
+      )}
+      {bookPlaceholder && <BookFilterPlaceholder bookSize={bookSize} testId={`${testIdPrefix}-filter-book-empty`} />}
     </>
   );
 }
@@ -388,6 +398,14 @@ export function ClassFilterRow({
   const tagShown = tagColumns
     .map((c) => ({ c, key: tagFilterKey(c.id) as `tag:${string}` }))
     .filter(({ key }) => (options[key]?.length ?? 0) > 0 || ((filters as any)[key]?.size ?? 0) > 0);
+  // One "Tags" dropdown for the user's columns (docs/tags-filter-merge-plan.md); Book keeps its own box.
+  const tagSections: TagsFilterSection[] = tagShown
+    .filter(({ c }) => !isSystemTagColumn(c.id))
+    .map(({ c, key }) => {
+      const selected: Set<string> = (filters as any)[key] || new Set();
+      return { id: c.id, name: c.name, key, options: [...new Set([...(options[key] || []), ...selected])], counts: counts?.[key], selected };
+    });
+  const bookShown = tagShown.find(({ c }) => c.id === BOOK_TAG_COLUMN_ID);
   if (shown.length === 0 && tagShown.length === 0) return null;
   const anyActive = activeFilterKeys(filters).length > 0;
   return (
@@ -403,18 +421,23 @@ export function ClassFilterRow({
           testId={`${testIdPrefix}-filter-${f.key}`}
         />
       ))}
-      {tagShown.map(({ c, key }) => (
+      <TagsFilterMenu
+        sections={tagSections}
+        onChange={(key, next) => onChange({ ...filters, [key]: next })}
+        onChangeMany={(next) => onChange({ ...filters, ...next })}
+        testIdPrefix={testIdPrefix}
+      />
+      {bookShown && (
         <FilterDropdown
-          key={key}
-          label={c.name}
-          options={[...new Set([...(options[key] || []), ...(((filters as any)[key] ?? []) as string[])])]}
-          counts={counts?.[key]}
-          selected={(filters as any)[key] || new Set()}
-          onChange={(next) => onChange({ ...filters, [key]: next })}
-          testId={`${testIdPrefix}-filter-tag-${c.id}`}
-          hintId="shared-tag-filter"
+          label={bookShown.c.name}
+          options={[...new Set([...(options[bookShown.key] || []), ...(((filters as any)[bookShown.key] ?? []) as string[])])]}
+          counts={counts?.[bookShown.key]}
+          selected={(filters as any)[bookShown.key] || new Set()}
+          onChange={(next) => onChange({ ...filters, [bookShown.key]: next })}
+          testId={`${testIdPrefix}-filter-tag-${bookShown.c.id}`}
+          hintId="shared-book-filter"
         />
-      ))}
+      )}
       {anyActive && (
         <Hinted id="shared-clf-row-clear">
         <button
@@ -506,12 +529,12 @@ function ManualTickerAdd({
   };
 
   return (
-    <div ref={ref} className="flex items-center gap-1">
-      <div className="relative">
+    <div ref={ref} className="flex items-center gap-1 shrink-0">
+      <div className="relative shrink-0">
         <Plus className="absolute left-1.5 top-1/2 -translate-y-1/2 w-3 h-3 text-muted-foreground" />
         <Hinted id="shared-clf-manual-add">
         <input
-          className="h-6 pl-6 pr-2 w-40 text-[11px] bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary"
+          className="h-6 pl-6 pr-2 w-40 font-sans text-[11px] bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary"
           placeholder="Add ticker or name"
           value={input}
           onChange={(e) => { setInput(e.target.value); setShowSuggestions(true); }}
@@ -687,6 +710,7 @@ export default function ClassificationFilters({
         pool={optionPool as any[]}
         filters={filters}
         onChange={(key, next) => onFiltersChange({ ...filters, [key]: next })}
+        onChangeMany={(next) => onFiltersChange({ ...filters, ...next })}
         testIdPrefix={testIdPrefix}
       />
 
@@ -695,12 +719,12 @@ export default function ClassificationFilters({
 
       <div className="h-4 w-px bg-border mx-0.5" />
 
-      {/* Text search */}
-      <div className="relative">
+      {/* Text search (never narrower than its placeholder: the row wraps instead) */}
+      <div className="relative shrink-0">
         <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3 h-3 text-muted-foreground" />
         <Hinted id="shared-clf-search">
         <input
-          className="h-6 pl-7 pr-2 w-44 text-[11px] bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary"
+          className="h-6 pl-7 pr-2 w-48 font-sans text-[11px] bg-background border border-border rounded focus:outline-none focus:ring-1 focus:ring-primary"
           placeholder="Search ticker or name..."
           value={search}
           onChange={(e) => onSearchChange(e.target.value)}
