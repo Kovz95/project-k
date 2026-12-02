@@ -64,6 +64,15 @@ message ListAlertsRequest {
   // Restrict to alerts whose ticker is in this set (case-insensitive). Used to
   // filter by portfolio membership. Empty = no filter.
   repeated string tickers = 20;
+  // Sort column, applied across all matching alerts before paging: "name",
+  // "ticker" (a ratio alert sorts by "TICKER1/TICKER2"), "timeframe",
+  // "exchange", "last_triggered" or "updated_at". Empty or unknown = the
+  // default order, updated_at newest first. Text sorts ignore case; blanks and
+  // never-triggered alerts sort last in both directions. Ties break by
+  // updated_at newest first, then name, then alert_id, so paging is stable.
+  string sort_by = 21;
+  // Descending when true (Z→A, newest first). Ignored when sort_by is empty.
+  bool sort_desc = 22;
 }
 
 message ListAlertsResponse {

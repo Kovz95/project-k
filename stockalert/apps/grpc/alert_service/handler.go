@@ -71,8 +71,10 @@ func (f alertSearchFilters) any() bool {
 	return false
 }
 
-func (f alertSearchFilters) searchParams(lim, off int32) db.SearchAlertsPaginatedParams {
+func (f alertSearchFilters) searchParams(lim, off int32, sort alertSort) db.SearchAlertsPaginatedParams {
 	return db.SearchAlertsPaginatedParams{
+		SortBy:               sort.by,
+		SortDesc:             sort.desc,
 		Search:               f.search,
 		FilterExchanges:      f.exchanges,
 		FilterTimeframes:     f.timeframes,
@@ -188,12 +190,15 @@ func (s *Server) ListAlerts(ctx context.Context, req *alertv1.ListAlertsRequest)
 	q := db.New(conn)
 
 	filters := filtersFromListRequest(req)
+	sort := sortFromListRequest(req.GetSortBy(), req.GetSortDesc())
 
 	var alerts []db.Alert
 	var totalCount int64
 
-	if filters.any() {
-		alerts, err = q.SearchAlertsPaginated(ctx, filters.searchParams(pageSize, offset))
+	// A sort needs SearchAlertsPaginated even with no filters: with empty
+	// filters it matches every alert, like ListAlertsPaginated.
+	if filters.any() || !sort.isDefault() {
+		alerts, err = q.SearchAlertsPaginated(ctx, filters.searchParams(pageSize, offset, sort))
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "failed to search alerts: %v", err)
 		}
@@ -244,8 +249,10 @@ func (s *Server) SearchAlertsStream(req *alertv1.SearchAlertsStreamRequest, stre
 	q := db.New(conn)
 	offset := int32(0)
 	for {
+		// Default order (stable, with the alert_id tie-breaker), so the
+		// OFFSET chunks can't repeat or skip an alert.
 		alerts, err := q.SearchAlertsPaginated(ctx,
-			filters.searchParams(searchAlertsStreamChunkSize, offset))
+			filters.searchParams(searchAlertsStreamChunkSize, offset, alertSort{}))
 		if err != nil {
 			return status.Errorf(codes.Internal, "failed to search alerts: %v", err)
 		}

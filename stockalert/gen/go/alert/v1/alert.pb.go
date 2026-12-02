@@ -308,7 +308,16 @@ type ListAlertsRequest struct {
 	EtfNiches      []string `protobuf:"bytes,19,rep,name=etf_niches,json=etfNiches,proto3" json:"etf_niches,omitempty"`
 	// Restrict to alerts whose ticker is in this set (case-insensitive). Used to
 	// filter by portfolio membership. Empty = no filter.
-	Tickers       []string `protobuf:"bytes,20,rep,name=tickers,proto3" json:"tickers,omitempty"`
+	Tickers []string `protobuf:"bytes,20,rep,name=tickers,proto3" json:"tickers,omitempty"`
+	// Sort column, applied across all matching alerts before paging: "name",
+	// "ticker" (a ratio alert sorts by "TICKER1/TICKER2"), "timeframe",
+	// "exchange", "last_triggered" or "updated_at". Empty or unknown = the
+	// default order, updated_at newest first. Text sorts ignore case; blanks and
+	// never-triggered alerts sort last in both directions. Ties break by
+	// updated_at newest first, then name, then alert_id, so paging is stable.
+	SortBy string `protobuf:"bytes,21,opt,name=sort_by,json=sortBy,proto3" json:"sort_by,omitempty"`
+	// Descending when true (Z→A, newest first). Ignored when sort_by is empty.
+	SortDesc      bool `protobuf:"varint,22,opt,name=sort_desc,json=sortDesc,proto3" json:"sort_desc,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -481,6 +490,20 @@ func (x *ListAlertsRequest) GetTickers() []string {
 		return x.Tickers
 	}
 	return nil
+}
+
+func (x *ListAlertsRequest) GetSortBy() string {
+	if x != nil {
+		return x.SortBy
+	}
+	return ""
+}
+
+func (x *ListAlertsRequest) GetSortDesc() bool {
+	if x != nil {
+		return x.SortDesc
+	}
+	return false
 }
 
 type ListAlertsResponse struct {
@@ -5477,7 +5500,7 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"created_at\x18\x15 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
 	"updated_at\x18\x16 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12*\n" +
-	"\x11trigger_on_change\x18\x17 \x01(\bR\x0ftriggerOnChangeJ\x04\b\x10\x10\x11J\x04\b\x11\x10\x12\"\x96\x05\n" +
+	"\x11trigger_on_change\x18\x17 \x01(\bR\x0ftriggerOnChangeJ\x04\b\x10\x10\x11J\x04\b\x11\x10\x12\"\xcc\x05\n" +
 	"\x11ListAlertsRequest\x12\x1b\n" +
 	"\tpage_size\x18\x01 \x01(\x05R\bpageSize\x12\x12\n" +
 	"\x04page\x18\x02 \x01(\x05R\x04page\x12\x16\n" +
@@ -5509,7 +5532,9 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"etfFocuses\x12\x1d\n" +
 	"\n" +
 	"etf_niches\x18\x13 \x03(\tR\tetfNiches\x12\x18\n" +
-	"\atickers\x18\x14 \x03(\tR\atickers\"\x8d\x01\n" +
+	"\atickers\x18\x14 \x03(\tR\atickers\x12\x17\n" +
+	"\asort_by\x18\x15 \x01(\tR\x06sortBy\x12\x1b\n" +
+	"\tsort_desc\x18\x16 \x01(\bR\bsortDesc\"\x8d\x01\n" +
 	"\x12ListAlertsResponse\x122\n" +
 	"\x06alerts\x18\x01 \x03(\v2\x1a.stockalert.alert.v1.AlertR\x06alerts\x12\"\n" +
 	"\rhas_next_page\x18\x02 \x01(\bR\vhasNextPage\x12\x1f\n" +
