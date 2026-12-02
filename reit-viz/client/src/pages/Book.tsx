@@ -432,7 +432,7 @@ export default function Book() {
         {/* Scope */}
         <div className="border border-border/40 rounded p-2 space-y-1">
           <div className="text-[11px] font-semibold">Find correlated names among: <span className="font-normal text-muted-foreground">{scopeLabel} plus your book</span></div>
-          <GroupScopeControl scope={scope} dailySessions={freq === "daily"} />
+          <GroupScopeControl scope={scope} dailySessions={freq === "daily"} showBookPlaceholder={false} />
         </div>
 
         {/* Summary */}

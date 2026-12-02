@@ -185,6 +185,10 @@ export const SHARED_PICKER_HINTS: HintCatalog = {
     does: "Filter by one of your own tag columns (made on Universe › Workbook or Global). Tick one or more values: names with any of them stay.",
     read: "Counts are names in this list with that value. A column nobody here has tagged doesn't show.",
   },
+  "shared-tag-book-empty": {
+    does: "Your Long/Short Book as a filter. It has nothing to filter here yet: the book is empty, or none of its names are in this list.",
+    read: "Click for a link to the Long/Short Book page. Once you add longs and shorts, this becomes a Book dropdown with Long and Short.",
+  },
   "shared-scope-go-global": {
     does: "Swap the workbook filters for the group control, so the page can run on any group in the Global Universe.",
     note: "Names outside the workbook get Yahoo price and volume only, in local currency. The Workbook button there brings the old filters back.",

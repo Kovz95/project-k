@@ -25,7 +25,9 @@ import {
   ChevronDown,
   Check,
   Plus,
+  Briefcase,
 } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 import { computeClassTaxonomy, useClassTaxonomy } from "@/lib/classLevels";
 import { Hinted } from "@/components/Hinted";
@@ -34,7 +36,8 @@ import "@/lib/hints/sharedPickers"; // registers the shared picker hints whereve
 
 import { CLASSIFICATION_FIELDS, emptyClassFilters, serializeClassFilters, deserializeClassFilters, applyClassFilters, hasClassFilters, matchesClassFilters, type ClassKey, type ClassFilters } from "@/lib/classFilterCore";
 import { levelOptions } from "@/lib/groupScope";
-import { activeFilterKeys, getTagStore, matchesFilterKeys, tagFilterKey, tagValueCounts, useTagColumns, useTagVersion } from "@/lib/tickerTags";
+import { activeFilterKeys, BOOK_TAG_COLUMN_ID, getTagStore, matchesFilterKeys, tagFilterKey, tagValueCounts, useTagColumns, useTagVersion } from "@/lib/tickerTags";
+import { useBook } from "@/lib/bookStore";
 import { TagPills } from "@/components/TagPills";
 export { TagPills };
 export { emptyClassFilters, serializeClassFilters, deserializeClassFilters, applyClassFilters, hasClassFilters, matchesClassFilters, type ClassFilters };
@@ -205,11 +208,14 @@ export function TagFilterDropdowns({
   filters,
   onChange,
   testIdPrefix,
+  showBookPlaceholder = true,
 }: {
   pool: readonly any[] | null | undefined;
   filters: Record<string, Set<string> | undefined> | ClassFilters;
   onChange: (key: `tag:${string}`, next: Set<string>) => void;
   testIdPrefix: string;
+  /** Show "Book: empty / none here" when the Book filter can't apply (off on the Book page itself). */
+  showBookPlaceholder?: boolean;
 }) {
   const tagColumns = useTagColumns();
   const tagVersion = useTagVersion();
@@ -227,9 +233,15 @@ export function TagFilterDropdowns({
       .filter((x) => x.options.length > 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tagColumns, pool, filters, tagVersion]);
-  if (!items.length) return null;
+  // The Book filter stays findable when it has nothing to offer here (an empty book,
+  // or none of the book's names in this list): a placeholder says how to fill it.
+  const book = useBook();
+  const bookSize = book.longs.length + book.shorts.length;
+  const bookPlaceholder = showBookPlaceholder && !!pool?.length && !items.some((x) => x.c.id === BOOK_TAG_COLUMN_ID);
+  if (!items.length && !bookPlaceholder) return null;
   return (
     <>
+      {bookPlaceholder && <BookFilterPlaceholder bookSize={bookSize} testId={`${testIdPrefix}-filter-book-empty`} />}
       {items.map((x) => (
         <FilterDropdown
           key={x.key}
@@ -243,6 +255,49 @@ export function TagFilterDropdowns({
         />
       ))}
     </>
+  );
+}
+
+/** The Book filter while it can't filter this list: the book is empty, or none of its
+ *  names are here. Opens a note with a link to the Long/Short Book page. */
+function BookFilterPlaceholder({ bookSize, testId }: { bookSize: number; testId: string }) {
+  const [open, setOpen] = useState(false);
+  const empty = bookSize === 0;
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <Hinted id="shared-tag-book-empty">
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] border border-dashed border-border bg-card text-muted-foreground hover:text-foreground hover:border-foreground/30 whitespace-nowrap"
+            data-testid={testId}
+          >
+            <Briefcase className="w-2.5 h-2.5 flex-shrink-0" />
+            <span className="font-medium">Book:</span>
+            <span>{empty ? "empty" : "none here"}</span>
+            <ChevronDown className="w-2.5 h-2.5 flex-shrink-0" />
+          </button>
+        </PopoverTrigger>
+      </Hinted>
+      <PopoverContent align="start" className="w-64 p-2 space-y-1.5 text-[11px]" onCloseAutoFocus={(e) => e.preventDefault()}>
+        <div className="font-medium" data-testid={`${testId}-text`}>
+          {empty ? "Your Long/Short Book is empty." : `None of your book's ${bookSize} name${bookSize === 1 ? " is" : "s are"} in this list.`}
+        </div>
+        <div className="text-muted-foreground leading-snug">
+          {empty
+            ? "Add longs and shorts on the Long/Short Book page. This then becomes a Book filter: pick Long, Short or both to show only those names."
+            : "The Book filter lists Long / Short once a book name is in this list."}
+        </div>
+        <a
+          href="#/book"
+          onClick={() => setOpen(false)}
+          className="inline-flex items-center gap-1 h-6 px-2 rounded bg-primary text-primary-foreground text-[11px] font-medium"
+          data-testid={`${testId}-open`}
+        >
+          <Briefcase className="w-3 h-3" /> Open Long/Short Book
+        </a>
+      </PopoverContent>
+    </Popover>
   );
 }
 

@@ -27,6 +27,7 @@ export function GroupScopeControl({
   dailySessions = true,
   saveBasket = true,
   showStart = true,
+  showBookPlaceholder = true,
 }: {
   scope: GroupScope;
   /** The analysis works on every pair, so size grows with the square. */
@@ -37,6 +38,8 @@ export function GroupScopeControl({
   saveBasket?: boolean;
   /** Show "Start from Blank | All names" (walls hide it: a wall is always built up from blank). */
   showStart?: boolean;
+  /** Show the "Book: empty" placeholder when the Book filter can't apply (off on the Book page). */
+  showBookPlaceholder?: boolean;
 }) {
   const p = scope.testIdPrefix;
   const [typed, setTyped] = useState("");
@@ -142,7 +145,7 @@ export function GroupScopeControl({
             testId={`${p}-filter-${l.key}`}
           />
         ))}
-        <TagFilterDropdowns pool={scope.pool} filters={scope.filters} onChange={(k, next) => scope.setLevel(k, next)} testIdPrefix={p} />
+        <TagFilterDropdowns pool={scope.pool} filters={scope.filters} onChange={(k, next) => scope.setLevel(k, next)} testIdPrefix={p} showBookPlaceholder={showBookPlaceholder} />
         <FilterDropdown label="Country" options={nations} selected={scope.nations} onChange={scope.setNations} testId={`${p}-filter-nation`} hintId="shared-geo-nation" />
         <FilterDropdown label="Exchange" options={exchanges} selected={scope.exchanges} onChange={scope.setExchanges} testId={`${p}-filter-exchange`} hintId="shared-geo-exchange" />
       </div>
