@@ -3,7 +3,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   getAlert,
-  createAlert,
+  createAlertWithResult,
   createAlertsBulk,
   updateAlert,
   deleteAlert,
@@ -12,7 +12,7 @@ import {
   searchAlertsStream,
   getDistinctAlertConditions,
 } from "@/actions/alert-actions";
-import type { SearchAlertsFilters } from "@/actions/alert-actions";
+import type { SearchAlertsFilters, CreateAlertInput } from "@/actions/alert-actions";
 import { ALERTS_KEY } from "@/lib/store/alerts";
 import type { AlertSort } from "@/lib/alert-sort";
 
@@ -42,7 +42,13 @@ export function useAlert(alertId: string) {
 export function useCreateAlert() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: createAlert,
+    // The action returns a rejection as `error` (a thrown Server Action error
+    // loses its message in production); rethrow here so callers' toasts show it.
+    mutationFn: async (data: CreateAlertInput) => {
+      const { alert, error } = await createAlertWithResult(data);
+      if (error) throw new Error(error);
+      return alert;
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ALERTS_KEY });
     },

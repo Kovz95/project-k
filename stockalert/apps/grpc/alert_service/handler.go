@@ -312,6 +312,16 @@ func (s *Server) CreateAlert(ctx context.Context, req *alertv1.CreateAlertReques
 	}
 	defer conn.Release()
 
+	// Store the exchange whose scheduled job prices this ticker (see listing.go).
+	listingTicker := alertListingTicker(req.GetIsRatio(), req.GetTicker(), req.GetTicker1())
+	exchange, country, _, err := resolveAlertListing(ctx, db.New(conn), listingTicker, req.GetExchange(), req.GetCountry())
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to resolve exchange: %v", err)
+	}
+	if exchange == "" {
+		return nil, status.Error(codes.InvalidArgument, unschedulableAlertMessage(listingTicker))
+	}
+
 	err = conn.QueryRow(ctx, "SELECT uuid_generate_v4()").Scan(&alertID)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to generate UUID: %v", err)
@@ -331,8 +341,8 @@ func (s *Server) CreateAlert(ctx context.Context, req *alertv1.CreateAlertReques
 		// not trade directions. Any client-supplied action is dropped here.
 		Action:               textFromString(""),
 		Timeframe:            textFromString(req.GetTimeframe()),
-		Exchange:             textFromString(req.GetExchange()),
-		Country:              textFromString(req.GetCountry()),
+		Exchange:             textFromString(exchange),
+		Country:              textFromString(country),
 		Ratio:                textFromString(req.GetRatio()),
 		IsRatio:              pgtype.Bool{Bool: req.GetIsRatio(), Valid: true},
 		MultiTimeframeParams: structToJSON(req.GetMultiTimeframeParams()),
@@ -365,6 +375,16 @@ func (s *Server) UpdateAlert(ctx context.Context, req *alertv1.UpdateAlertReques
 	}
 	defer conn.Release()
 
+	// Re-resolve the exchange from the ticker's listing (see listing.go), so an
+	// edit fixes a blank or stale exchange and follows a changed ticker. Unlike
+	// CreateAlert, an unresolvable ticker doesn't block the edit.
+	exchange, country, _, err := resolveAlertListing(ctx, db.New(conn),
+		alertListingTicker(req.GetIsRatio(), req.GetTicker(), req.GetTicker1()),
+		req.GetExchange(), req.GetCountry())
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to resolve exchange: %v", err)
+	}
+
 	params := db.UpdateAlertParams{
 		AlertID:              alertID,
 		Name:                 req.GetName(),
@@ -377,8 +397,8 @@ func (s *Server) UpdateAlert(ctx context.Context, req *alertv1.UpdateAlertReques
 		// Buy/Sell labels are intentionally never persisted — see CreateAlert.
 		Action:               textFromString(""),
 		Timeframe:            textFromString(req.GetTimeframe()),
-		Exchange:             textFromString(req.GetExchange()),
-		Country:              textFromString(req.GetCountry()),
+		Exchange:             textFromString(exchange),
+		Country:              textFromString(country),
 		Ratio:                textFromString(req.GetRatio()),
 		IsRatio:              pgtype.Bool{Bool: req.GetIsRatio(), Valid: true},
 		MultiTimeframeParams: structToJSON(req.GetMultiTimeframeParams()),

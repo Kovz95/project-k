@@ -301,6 +301,28 @@ export async function createAlert(data: CreateAlertInput): Promise<AlertData | n
   return response.alert ? toAlertData(response.alert) : null;
 }
 
+/** The server's own message for a rejected create (e.g. "XYZ is not in the stock database…"). */
+function createErrorMessage(e: unknown): string {
+  if (e instanceof ClientError) return e.details;
+  return e instanceof Error ? e.message : String(e);
+}
+
+export type CreateAlertResult = { alert: AlertData | null; error: string | null };
+
+/**
+ * createAlert for client callers. Next.js strips the message from errors a
+ * Server Action throws in production builds, so a rejection (such as a ticker
+ * that isn't in the stock database) is returned as `error` instead. The
+ * useCreateAlert hook rethrows it client-side, where the message survives.
+ */
+export async function createAlertWithResult(data: CreateAlertInput): Promise<CreateAlertResult> {
+  try {
+    return { alert: await createAlert(data), error: null };
+  } catch (e) {
+    return { alert: null, error: createErrorMessage(e) };
+  }
+}
+
 export type BulkCreateResult = {
   created: number;
   failed: number;
@@ -340,9 +362,7 @@ export async function createAlertsBulk(
       else result.failed++;
     } catch (e) {
       result.failed++;
-      result.errors.push(
-        `${item.ticker}: ${e instanceof Error ? e.message : String(e)}`
-      );
+      result.errors.push(`${item.ticker}: ${createErrorMessage(e)}`);
     }
   }
   return result;
