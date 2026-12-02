@@ -5,7 +5,7 @@
 // The host page supplies capture() (a JSON-serializable snapshot of its
 // current configuration) and apply(config) (restore it). Pages that already
 // serialize state for workspace autosave can pass those functions directly.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Bookmark, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -75,6 +75,11 @@ export function PagePresets({
   const [open, setOpen] = useState(false);
   /** Template whose "live vs exact" choice is showing. */
   const [choosing, setChoosing] = useState<string | null>(null);
+  /** The last thing done inside the popover was a mouse press (not a key). Closing after a
+   *  mouse pick must not send focus back to the trigger: focus opens the trigger's hint,
+   *  which sits over the controls below it and swallows the next click (Equal on Basket
+   *  Performance). Keyboard closes (Enter on a preset, Escape) still return focus. */
+  const pointerInside = useRef(false);
   const modeFilter = useModeItemFilter();
   const shown = presets.filter((p) => modeFilter.keep(p.dataMode));
 
@@ -132,7 +137,13 @@ export function PagePresets({
           {label}{shown.length > 0 ? ` (${shown.length})` : ""}
         </Button>
       </PopoverTrigger></Hinted>
-      <PopoverContent className="w-72 p-2 space-y-2" align="end">
+      <PopoverContent
+        className="w-72 p-2 space-y-2"
+        align="end"
+        onPointerDownCapture={() => { pointerInside.current = true; }}
+        onKeyDownCapture={() => { pointerInside.current = false; }}
+        onCloseAutoFocus={(e) => { if (pointerInside.current) e.preventDefault(); pointerInside.current = false; }}
+      >
         <div className="flex gap-1">
           {/* The popover focuses this box on open; its hint opens upward so it never
               covers the first preset in the list (it used to eat that click). */}
