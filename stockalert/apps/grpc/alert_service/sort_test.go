@@ -91,3 +91,24 @@ func TestAlertSortKeysMatchSQL(t *testing.T) {
 		}
 	}
 }
+
+// The UI sends sort_by from ALERT_SORT_KEYS in apps/ui/web/lib/alert-sort.ts.
+// A key the handler doesn't know would silently fall back to the default
+// order, so the two lists must be the same.
+func TestAlertSortKeysMatchUI(t *testing.T) {
+	raw, err := os.ReadFile("../../ui/web/lib/alert-sort.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?s)export const ALERT_SORT_KEYS = \[(.*?)\] as const;`).FindStringSubmatch(string(raw))
+	if m == nil {
+		t.Fatal("ALERT_SORT_KEYS not found in alert-sort.ts")
+	}
+	var ui []string
+	for _, q := range regexp.MustCompile(`"([^"]*)"`).FindAllStringSubmatch(m[1], -1) {
+		ui = append(ui, q[1])
+	}
+	if strings.Join(ui, ",") != strings.Join(alertSortKeys, ",") {
+		t.Errorf("UI ALERT_SORT_KEYS = %v, handler alertSortKeys = %v", ui, alertSortKeys)
+	}
+}

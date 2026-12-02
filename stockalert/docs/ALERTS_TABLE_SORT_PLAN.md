@@ -3,7 +3,7 @@
 _Drafted 2026-12-02 on `main` (d69165b). Status: **decisions locked 2026-12-02 (user accepted
 D1 and D2 as recommended, and chose to include the Delete Alerts page for D3). P0 done
 2026-12-02: paging is correct on the live data (see P0). P1 done and committed 2026-12-02
-(server sort). P2 (UI) in progress.**_
+(server sort). P2 (UI) done 2026-12-02, not committed; nothing deployed yet (P3).**_
 
 ## 0. Ask (user's words)
 
@@ -163,6 +163,29 @@ change with every build. The P3 re-run adds the sort arguments.
   every hard case: identical `updated_at` + name, never-triggered, mixed-case names, ratio
   alerts. Headless Chrome over CDP runs the checklist below (§5) except the live-only items. This
   checks the UI wiring; the fake's sorting isn't the real SQL, which P3 covers.
+
+**Done 2026-12-02** (branch `feat/alerts-table-sort`, not committed yet):
+- `lib/alert-sort.ts` (its own file rather than `lib/alert-filters.ts`): `ALERT_SORT_KEYS`,
+  `AlertSort` (`by: ""` = default), `nextAlertSort` (header clicks), `alertTickerLabel`, and
+  `compareAlerts` / `sortAlerts` with the SQL's rules (lower-case code-point order, blanks and
+  never-triggered last both ways, ties by updated ↓, name, id). `sortAlerts` leaves the default
+  order alone (the stream already arrives in it).
+- `components/sortable-th.tsx`: header button with ↑/↓ (faint ↕ when inactive) and `aria-sort`.
+- `alertsSortAtom` / `deleteAlertsSortAtom`; `searchAlerts(filters, page, size, sort)` sends
+  `sortBy`/`sortDesc`; `useSearchAlerts` keys on the sort. A header click sets the sort and goes
+  to page 1. The Alerts page shows Updated ↓ for the default; Delete Alerts shows no arrow until
+  a click. Both browser-filter paths sort the full set before paging. The dashboard's top
+  triggered list reuses `AlertsTable` without `onSort`, so its headers stay plain.
+- Ratio alerts now show `TICKER1/TICKER2` on both pages.
+- Go test `TestAlertSortKeysMatchUI` reads `ALERT_SORT_KEYS` and checks it equals `alertSortKeys`
+  (a renamed key was caught on purpose, then restored).
+- Gate: `corepack pnpm lint` 0 errors (19 existing warnings), `corepack pnpm build` green; the
+  sort rules pass 23 checks under Node (scratchpad `p2/sortcheck.mts`).
+- Local browser run (scratchpad `p2/drive.mjs`; fake with 250 alerts incl. 4 groups of 5 with the
+  same updated time and name, 13 ratio alerts, 125 never triggered, mixed-case names and tickers,
+  blank exchanges/timeframes): **148/148 checks passed**, every item in §5 except the live-only
+  ones. Each column × direction walked page by page on both pages and both data paths: every
+  alert once, in order, request carries the right `sort_by`/`sort_desc`, no console errors.
 
 ### P3: Deploy and check on live data
 

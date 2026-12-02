@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ChevronDownIcon } from "lucide-react";
 import type { AlertData } from "@/actions/alert-actions";
 import { getConditionStrings } from "@/lib/alert-filters";
+import { alertTickerLabel } from "@/lib/alert-sort";
 import { formatAlertDate } from "./formatDate";
 
 function formatConditions(conditions: unknown): string {
@@ -52,7 +53,7 @@ export function AlertsTableRow({
         </td>
         <td className="p-3 font-medium">{alert.name}</td>
         <td className="p-3 font-mono text-xs">
-          {alert.isRatio ? alert.ratio : alert.ticker}
+          {alertTickerLabel(alert)}
         </td>
         <td className="p-3">{alert.timeframe || "—"}</td>
         <td className="p-3">{alert.exchange || "—"}</td>

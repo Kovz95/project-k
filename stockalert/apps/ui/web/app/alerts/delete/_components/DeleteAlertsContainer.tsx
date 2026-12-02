@@ -17,6 +17,7 @@ import {
   needsClientFiltering,
   toServerFilters,
 } from "@/lib/alert-filters";
+import { type AlertSortKey, nextAlertSort, sortAlerts } from "@/lib/alert-sort";
 import { DeleteAlertsTable } from "./DeleteAlertsTable";
 import { DeleteAlertsActionBar } from "./DeleteAlertsActionBar";
 import { DeleteConfirmDialog } from "./DeleteConfirmDialog";
@@ -26,6 +27,7 @@ import {
   deleteAlertsFiltersAtom,
   deleteAlertsSelectedAtom,
   deleteAlertsPageAtom,
+  deleteAlertsSortAtom,
   deleteAlertsConfirmOpenAtom,
   deleteAlertsIsDeletingAtom,
   deleteAlertsIsSelectingAllAtom,
@@ -41,12 +43,22 @@ export function DeleteAlertsContainer() {
   const [filters, setFilters] = useAtom(deleteAlertsFiltersAtom);
   const page = useAtomValue(deleteAlertsPageAtom);
   const setPage = useSetAtom(deleteAlertsPageAtom);
+  const [sort, setSort] = useAtom(deleteAlertsSortAtom);
   const setSelected = useSetAtom(deleteAlertsSelectedAtom);
   const setConfirmOpen = useSetAtom(deleteAlertsConfirmOpenAtom);
   const setIsDeleting = useSetAtom(deleteAlertsIsDeletingAtom);
   const setIsSelectingAll = useSetAtom(deleteAlertsIsSelectingAllAtom);
   const setProgress = useSetAtom(deleteAlertsProgressAtom);
   const { data: portfolios = [] } = usePortfoliosList();
+
+  // No column here stands for the default order (updated, newest first), so no
+  // header shows an arrow until one is clicked. Selection is by id, so sorting
+  // never changes what's selected.
+  const shownSort = sort.by ? sort : null;
+  const onSort = (key: AlertSortKey) => {
+    setSort(nextAlertSort(shownSort, key));
+    setPage(1);
+  };
 
   // Debounce server filters to avoid spamming on every keystroke
   const [debouncedFilters, setDebouncedFilters] =
@@ -82,6 +94,7 @@ export function DeleteAlertsContainer() {
     serverFilters,
     page,
     PAGE_SIZE,
+    sort,
     !hasClientFilters
   );
   const streamed = useSearchAlertsStream(serverFilters, hasClientFilters);
@@ -92,10 +105,13 @@ export function DeleteAlertsContainer() {
   const alertsError = hasClientFilters ? streamed.error : paginated.error;
   const isFetching = hasClientFilters ? streamed.isFetching : paginated.isFetching;
 
+  // The server sorts its pages; the browser-filter path sorts its full set here,
+  // before paging, with the same rules.
   const filteredAlerts = React.useMemo(() => {
     if (!sourceAlerts) return [];
-    return applyClientFilters(sourceAlerts, debouncedFilters);
-  }, [sourceAlerts, debouncedFilters]);
+    const filtered = applyClientFilters(sourceAlerts, debouncedFilters);
+    return hasClientFilters ? sortAlerts(filtered, sort) : filtered;
+  }, [sourceAlerts, debouncedFilters, hasClientFilters, sort]);
 
   // Pagination. With client-side filtering the full set is already in memory,
   // so the true match count is the filtered length, not the server's count.
@@ -202,7 +218,7 @@ export function DeleteAlertsContainer() {
           onSelectAllFiltered={selectAllFiltered}
         />
 
-        <DeleteAlertsTable alerts={displayAlerts} />
+        <DeleteAlertsTable alerts={displayAlerts} sort={shownSort} onSort={onSort} />
 
         {/* Pagination */}
         {totalPages > 1 && (

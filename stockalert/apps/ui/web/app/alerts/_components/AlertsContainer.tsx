@@ -18,9 +18,16 @@ import {
   toServerFilters,
 } from "@/lib/alert-filters";
 import {
+  type AlertSortKey,
+  UPDATED_NEWEST_FIRST,
+  nextAlertSort,
+  sortAlerts,
+} from "@/lib/alert-sort";
+import {
   alertsFiltersAtom,
   alertsPageAtom,
   alertsPageSizeAtom,
+  alertsSortAtom,
 } from "@/lib/store/alerts";
 import { AlertsTable } from "./AlertsTable";
 import { AlertsPagination } from "./AlertsPagination";
@@ -33,7 +40,15 @@ export function AlertsContainer() {
   const page = useAtomValue(alertsPageAtom);
   const setPage = useSetAtom(alertsPageAtom);
   const pageSize = useAtomValue(alertsPageSizeAtom);
+  const [sort, setSort] = useAtom(alertsSortAtom);
   const { data: portfolios = [] } = usePortfoliosList();
+
+  // The default order is updated, newest first, so that's what the headers show.
+  const shownSort = sort.by ? sort : UPDATED_NEWEST_FIRST;
+  const onSort = (key: AlertSortKey) => {
+    setSort(nextAlertSort(shownSort, key));
+    setPage(1);
+  };
 
   // Debounce filter changes so typing doesn't spam the server.
   const [debounced, setDebounced] = React.useState(filters);
@@ -59,7 +74,7 @@ export function AlertsContainer() {
   );
 
   const hasClientFilters = needsClientFiltering(debounced);
-  const paginated = useSearchAlerts(serverFilters, page, pageSize, !hasClientFilters);
+  const paginated = useSearchAlerts(serverFilters, page, pageSize, sort, !hasClientFilters);
   const streamed = useSearchAlertsStream(serverFilters, hasClientFilters);
 
   const sourceAlerts = hasClientFilters ? streamed.data : paginated.data?.alerts;
@@ -67,10 +82,13 @@ export function AlertsContainer() {
   const error = hasClientFilters ? streamed.error : paginated.error;
   const isFetching = hasClientFilters ? streamed.isFetching : paginated.isFetching;
 
+  // The server sorts its pages; the browser-filter path sorts its full set here,
+  // before paging, with the same rules.
   const filteredAlerts = React.useMemo(() => {
     if (!sourceAlerts) return [];
-    return applyClientFilters(sourceAlerts, debounced);
-  }, [sourceAlerts, debounced]);
+    const filtered = applyClientFilters(sourceAlerts, debounced);
+    return hasClientFilters ? sortAlerts(filtered, sort) : filtered;
+  }, [sourceAlerts, debounced, hasClientFilters, sort]);
 
   const serverTotalCount = paginated.data?.totalCount ?? 0;
   const displayAlerts = hasClientFilters
@@ -114,7 +132,7 @@ export function AlertsContainer() {
         )}
         {!isLoading && !error && totalCount > 0 && (
           <>
-            <AlertsTable alerts={displayAlerts} />
+            <AlertsTable alerts={displayAlerts} sort={shownSort} onSort={onSort} />
             <AlertsPagination totalCount={totalCount} hasNextPage={hasNextPage} />
           </>
         )}
