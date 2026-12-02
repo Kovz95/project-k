@@ -278,6 +278,21 @@ function priceDateRange(raw: BookSeries[], axis: number[], freq: "daily" | "week
 }
 
 /** ρ between two focus names from a result (NaN when either is missing). */
+/**
+ * The series up to and including `endDay` (an "as of" date, docs/book-redesign-plan.md
+ * §4.4). Run the kernel on cut series and the window ends there; positionReturn on a cut
+ * series gives the return up to that day. NaN / undefined endDay = the whole series.
+ */
+export function cutSeries<T extends Pick<BookSeries, "days" | "values">>(s: T, endDay?: number): T {
+  if (endDay === undefined || !(endDay === endDay)) return s;
+  let n = s.days.length;
+  while (n > 0 && s.days[n - 1] > endDay) n--;
+  if (n === s.days.length) return s;
+  const head = (a: ArrayLike<number>): ArrayLike<number> =>
+    typeof (a as Float64Array).subarray === "function" ? (a as Float64Array).subarray(0, n) : Array.prototype.slice.call(a, 0, n);
+  return { ...s, days: head(s.days), values: head(s.values) };
+}
+
 export function focusPairRho(r: BookCorrResult, a: string, b: string): { rho: number; n: number } {
   const F = r.focusLabels.length;
   const i = r.focusLabels.indexOf(a), j = r.focusLabels.indexOf(b);

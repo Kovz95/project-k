@@ -20,25 +20,51 @@ export const BOOK_HINTS: HintCatalog = {
   },
   "book-topk": { does: "How many correlated names each position lists." },
   "book-hide-book": { does: "Leave names you already hold out of each position's list, so it shows only new candidates (hedges for a long, offsets for a short)." },
-  "book-filter-note": {
-    does: "Your book is a filter everywhere: Ranking and every page's filter row, ticker picker and Universe table get a “Book” choice with Long and Short.",
-    read: "It always matches this page: add, flip or remove a name here and every Book filter follows. Ranking can also group by Book and marks book names with L / S.",
-    note: "Read-only outside this page. Only names the other page lists can match (an off-universe symbol like SPY is in the book but on no REIT table).",
+  "book-settings": { does: "Lookback, daily or weekly bars, how many correlated names to list, hiding book names, the Compare against pool, and refreshing prices." },
+  "book-compare-toggle": {
+    does: "Where each position's top correlated names come from: the REIT workbook unless you change it. Click to change it.",
+    read: "Your book is always included. Point it at a Global group (say, US Software) to see which of those names each position moves with.",
   },
+  "book-compare-open": { does: "Open the Compare against pool under the header." },
+  "book-compare-done": { does: "Close the Compare against panel (the pool stays as set)." },
+  "book-viewing": {
+    does: "What's on screen: your live book (editable), a saved snapshot, or the book on any date.",
+    read: "A snapshot or a past date is read-only: correlations end on that date, P&L shows up to then and since.",
+    note: "“Pick a date…” rebuilds the book from snapshots and the automatic change log, which starts when this feature shipped.",
+  },
+  "book-viewing-date": { does: "The date to show the book for." },
+  "book-snapshot-save": { does: "Save the book as it stands now as a dated snapshot, with an optional note. Pull it up later from Viewing." },
+  "book-snapshot-date": { does: "The date the snapshot stands for (today, or an earlier day to backfill)." },
+  "book-snapshot-note": { does: "An optional note shown next to the snapshot (e.g. pre-earnings)." },
+  "book-snapshot-confirm": { does: "Save the snapshot." },
+  "book-snapshot-replace": { does: "Overwrite the snapshot already saved for this date." },
+  "book-snapshot-keep": { does: "Keep the existing snapshot and add this one beside it." },
+  "book-snapshot-delete": { does: "Delete this snapshot (the live book is not touched)." },
+  "book-back-live": { does: "Return to your live, editable book." },
+  "book-restore": {
+    does: "Make this past book your live book again.",
+    note: "Your current book is saved as a snapshot first (“Before restoring …”), so you can undo it from Viewing.",
+  },
+  "book-tile-hedge": { does: "Average correlation between your longs and your shorts.", read: "High = the shorts offset the longs' moves; low = the book is mostly unhedged." },
+  "book-tile-same": { does: "Average correlation between names on the same side (long with long, short with short).", read: "High = the same bet held several times: the risk adds up instead of diversifying." },
+  "book-tile-pnl": {
+    does: "The book's P&L: with sizes set, the sum of size × signed return (on capital); without sizes, the average position's signed return.",
+    read: "Live: since each name's added date. On a snapshot or past date: since that date.",
+  },
+  "book-row-menu": { does: "Move the name to the other side, edit its note, or remove it." },
+  "book-tab-lookup": { does: "List the names any ticker moves with most." },
+  "book-tab-pairs": { does: "Every pair of your positions and how closely they move." },
+  "book-tab-top": { does: "The most correlated pairs among every name in the Compare against pool." },
   "book-refresh": { does: "Reload every price series (the page keeps loaded prices while it stays open) and recompute." },
-  "book-run": { does: "Correlate the book against this large scope now.", note: "Past 600 names the page waits for Run instead of recomputing on every edit." },
+  "book-run": { does: "Correlate the book against this large pool now.", note: "Past 600 names the page waits for Run instead of recomputing on every edit." },
 
   // ── Positions ─────────────────────────────────────────────────────────────
-  "book-add-input": {
-    does: "Type one or more tickers (comma or space separated) and press Enter to add them to this side.",
-    note: "Any symbol works: workbook names, Global names, or any Yahoo ticker. A name on the other side moves over with its date, size and note.",
-  },
-  "book-add-btn": { does: "Add the typed tickers to this side, dated today." },
   "book-weight": { does: "Position size in % of capital (optional).", read: "Fills the long / short / net / gross totals above the tables." },
   "book-flip": { does: "Move the name to the other side, keeping its date, size and note." },
   "book-remove": { does: "Take the name out of the book." },
   "book-note": { does: "Write the thesis or plan for this position (why, catalyst, exit)." },
-  "book-note-text": { does: "The note text; saved when you press Save or close the box." },
+  "book-note-icon": { does: "This position has a note: hover to read it, click to edit it." },
+  "book-note-text": { does: "The note text." },
   "book-note-save": { does: "Save the note." },
 
   // ── Position columns ──────────────────────────────────────────────────────
@@ -50,6 +76,8 @@ export const BOOK_HINTS: HintCatalog = {
     note: "From daily closes, dividends excluded. Blank when there is no close within a week before the added date.",
   },
   "book-col-pnl1d": { does: "The last bar's price change, signed for the side." },
+  "book-col-pnl-asof": { does: "Price return from the added date to the as-of date, signed for the side: what the position had made by then." },
+  "book-col-since": { does: "Price return from the as-of date to the latest close, signed for the side: how the position has done since." },
   "book-col-top": {
     does: "The names this position moves with most, highest correlation first. Click one to chart the ratio, add it to the book, or list its own neighbours.",
     read: `${RHO} L / S marks a name already in your book.`,
@@ -74,8 +102,6 @@ export const BOOK_HINTS: HintCatalog = {
   "book-pcol-n": { does: "Returns both names have in the window (the sample behind ρ)." },
 
   // ── Lookup ────────────────────────────────────────────────────────────────
-  "book-lookup-input": { does: "Type any ticker and press Enter to list the names it moves with most in this scope.", note: "Nothing is saved; it doesn't touch the book." },
-  "book-lookup-btn": { does: "List the typed ticker's most correlated names." },
   "book-lookup-clear": { does: "Clear the lookup." },
   "book-lookup-add-long": { does: "Add the looked-up name to your longs." },
   "book-lookup-add-short": { does: "Add the looked-up name to your shorts." },
@@ -86,15 +112,16 @@ export const BOOK_HINTS: HintCatalog = {
 export const BOOK_EXPLAINERS: ExplainerCatalog = {
   "book-view": {
     title: "Long/Short Book",
-    intro: "List what you're long and short. For each name the page finds what it trades with, inside the book and in the scope you pick (the workbook, or any Global group).",
+    intro: "List what you're long and short. For each name the page finds what it trades with, inside the book and in the Compare against pool (the REIT workbook unless you change it). Your book is also a Book filter (Long / Short) on every page.",
     rows: [
-      { label: "Top correlated", does: "Each position's most correlated names in the scope plus your book.", reads: "A long's top names are short candidates that would hedge it; for a short, long candidates." },
-      { label: "Best hedge in book", does: "The other-side position each name moves with most.", reads: "Low = unhedged inside the book." },
-      { label: "Pairs inside your book", does: "Every pair of positions with its correlation.", reads: "Long vs short with high ρ = a working hedge. Two longs (or shorts) with high ρ = the same bet twice." },
+      { label: "+ Add long / + Add short", does: "The same ticker search as Charts: sector chips, a Global switch, any Yahoo symbol; paste a list to add several.", reads: "A name on the other side moves over with its date, size and note." },
+      { label: "Top correlated", does: "Each position's most correlated names in the pool plus your book.", reads: "A long's top names are short candidates that would hedge it; for a short, long candidates." },
+      { label: "Best hedge", does: "The other-side position each name moves with most.", reads: "Low = unhedged inside the book." },
+      { label: "Hedged / Doubled up", does: "Average ρ long vs short, and same side.", reads: "High hedged = a working hedge. High doubled up = the same bet held twice." },
+      { label: "Save snapshot / Viewing", does: "Save the book with a date; pull up any snapshot, or the book on any date (from the change log).", reads: "Past books are read-only, with correlations as of that date and P&L to then and since." },
       { label: "Most correlated with", does: "A lookup for any ticker, saved nowhere.", reads: "Answers “what moves with X?”" },
-      { label: "Pairs in the scope", does: "The most correlated pairs among every name in the scope.", reads: "Correlation › Matrix has the full grid." },
     ],
-    more: "Correlation = Pearson on log returns (daily or weekly), pairwise overlap, same sources as Correlation's group runs. lib/bookCorr.ts",
+    more: "Correlation = Pearson on log returns (daily or weekly), pairwise overlap, same sources as Correlation's group runs. lib/bookCorr.ts; history lib/bookHistory.ts",
   },
 };
 

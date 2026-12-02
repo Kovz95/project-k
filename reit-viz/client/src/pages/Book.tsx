@@ -1,18 +1,21 @@
 // Long/Short Book — your longs and shorts in one place, and what each name trades
-// with: its most correlated names (in the workbook, or any Global group), the
-// best hedge already in the book, pairs that double a bet, a quick lookup for any
-// symbol, and the most correlated pairs in the scope.
+// with: its most correlated names, the best hedge already in the book, pairs that
+// double a bet, a lookup for any symbol, and the most correlated pairs in the pool.
+// Saved snapshots and an automatic change log let you pull the book up on any date.
 //
-// Persistence: lib/bookStore.ts (ONE server pref blob `reit-viz:book`, shared by both
-// data modes, loaded app-wide). The store also publishes the built-in "Book" tag column
-// (Long / Short), so every page can filter by the book. Kernel: lib/bookCorr.ts
-// (worker: workers/bookCorr.worker.ts); loading: lib/bookCorrLoad.ts.
+// Layout and history: docs/book-redesign-plan.md. Persistence: lib/bookStore.ts
+// (ONE server pref blob `reit-viz:book` with the change log, plus
+// `reit-viz:book:snapshots`; both shared by the two data modes). The store also
+// publishes the built-in "Book" tag column, so every page can filter by the live book.
+// History: lib/bookHistory.ts. Kernel: lib/bookCorr.ts (worker:
+// workers/bookCorr.worker.ts); loading: lib/bookCorrLoad.ts.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeftRight, Briefcase, Loader2, Play, Plus, RefreshCw, Search, StickyNote, X } from "lucide-react";
+import { Briefcase, Camera, History, Loader2, MoreHorizontal, Play, RefreshCw, Search, Settings2, StickyNote, Undo2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { GlobalPickButton } from "@/components/GlobalTickerPicker";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import UnifiedTickerPicker from "@/components/UnifiedTickerPicker";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import DateInput from "@/components/DateInput";
@@ -20,18 +23,19 @@ import { Hinted, HintExplainer } from "@/components/Hinted";
 import "@/lib/hints/book"; // registers the page's control hints
 import { useUniverse } from "@/lib/universeContext";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
-import { useGroupScope, type SerializedGroupScope } from "@/lib/useGroupScope";
+import { useGroupScope } from "@/lib/useGroupScope";
 import { scopeSymbolOf } from "@/lib/scopeResolve";
 import type { ScopeRow } from "@/lib/groupScope";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
-import { localDate } from "@/lib/rankHistory";
 import { sinceForWindow } from "@/lib/yahooBars";
 import { getDates } from "@/lib/dataService";
 import {
-  BOOK_TOPKS as TOPKS, BOOK_WINDOWS as WINDOWS, getBook, getBookServerRev, setBook, useBookServerRev, whenBookHydrated,
+  BOOK_TOPKS as TOPKS, BOOK_WINDOWS as WINDOWS, bookToday, deleteBookSnapshot, getBook, getBookServerRev, saveBookSnapshot,
+  setBook, useBook, useBookServerRev, useBookSnapshots, whenBookHydrated,
   type BookBlob, type BookFreq as Freq, type BookPosition as Position, type BookSide as Side,
 } from "@/lib/bookStore";
-import { focusPairRho, isoToDay, dayToIso, positionReturn, type BookCorrResult, type Neighbor } from "@/lib/bookCorr";
+import { bookAsOf, bookChanges, type BookSnapshot } from "@/lib/bookHistory";
+import { cutSeries, focusPairRho, isoToDay, dayToIso, positionReturn, type BookCorrResult, type Neighbor } from "@/lib/bookCorr";
 import { ensureSeries, runBookCorr, seriesFor, type LoadReport, type SeriesCache } from "@/lib/bookCorrLoad";
 
 // ── Settings ────────────────────────────────────────────────────────────────
@@ -41,6 +45,8 @@ const AUTO_MAX = 600;
 /** The "most correlated pairs in scope" list is skipped past this many names (pairs grow with the square). */
 const PAIRS_MAX = 800;
 const SYM_RE = /^[A-Z0-9.^=*-]{1,20}$/;
+
+type Viewing = { kind: "live" } | { kind: "snap"; id: string } | { kind: "date"; date: string };
 
 // ── Formatting ──────────────────────────────────────────────────────────────
 
@@ -55,9 +61,22 @@ const rhoClass = (r: number) =>
 const pnlClass = (x: number) => (!Number.isFinite(x) ? "text-muted-foreground" : x > 0 ? "text-emerald-400" : x < 0 ? "text-rose-400" : "");
 const SIDE_LABEL: Record<Side, string> = { long: "Long", short: "Short" };
 const sideBadge = (s: Side) => (s === "long" ? "text-emerald-400 border-emerald-400/50" : "text-rose-400 border-rose-400/50");
+const windowLabel = (w: number) => (w === 252 ? "1y" : w === 504 ? "2y" : `${w}d`);
+const shortDate = (iso: string) => (iso ? iso.slice(5) : "");
 
 function SideTag({ side }: { side: Side }) {
   return <span className={`ml-1 px-1 rounded border text-[9px] font-semibold leading-none py-[1px] ${sideBadge(side)}`}>{side === "long" ? "L" : "S"}</span>;
+}
+
+interface Perf {
+  /** Live: added → last close. As of: added → the as-of close. */
+  ret: number;
+  /** Live: the last bar's move. As of: the as-of close → the latest close. */
+  ret2: number;
+  entryDay: number;
+  lastDay: number;
+  sinceFrom: number;
+  sinceTo: number;
 }
 
 // ── Page ────────────────────────────────────────────────────────────────────
@@ -76,7 +95,7 @@ export default function Book() {
     return m;
   }, [globalMetas, allTickers]);
 
-  // ── Book state (lib/bookStore: localStorage boot copy, then the server wins) ──
+  // ── Live book (lib/bookStore: localStorage boot copy, then the server wins) ──
   const boot = useMemo(getBook, []);
   const [longs, setLongs] = useState<Position[]>(boot.longs);
   const [shorts, setShorts] = useState<Position[]>(boot.shorts);
@@ -132,17 +151,8 @@ export default function Book() {
     setBook(JSON.parse(blobJson));
   }, [hydrated, blobJson]);
 
-  // ── Book edits ──
-  const sideOf = useMemo(() => {
-    const m = new Map<string, Side>();
-    for (const p of longs) m.set(p.t, "long");
-    for (const p of shorts) m.set(p.t, "short");
-    return m;
-  }, [longs, shorts]);
+  // ── Live edits ──
   const setSide = (side: Side) => (side === "long" ? setLongs : setShorts);
-  const listOf = (side: Side) => (side === "long" ? longs : shorts);
-
-  const [addText, setAddText] = useState<Record<Side, string>>({ long: "", short: "" });
   const [addNote, setAddNote] = useState<Record<Side, string>>({ long: "", short: "" });
 
   /** Add symbols to a side; a name on the other side moves over (keeping its date, size and note). */
@@ -164,7 +174,7 @@ export default function Book() {
       for (const s of good) {
         if (have.has(s)) continue;
         have.add(s);
-        add.push(moved.find((p) => p.t === s) ?? { t: s, w: null, note: "", at: localDate() });
+        add.push(moved.find((p) => p.t === s) ?? { t: s, w: null, note: "", at: bookToday() });
       }
       return [...list, ...add];
     });
@@ -176,14 +186,9 @@ export default function Book() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [longs, shorts]);
 
-  const addFromBox = (side: Side, picked?: unknown) => {
-    const text = typeof picked === "string" ? picked : addText[side];
-    addTo(side, text);
-    if (typeof picked !== "string") setAddText((a) => ({ ...a, [side]: "" }));
-  };
   const removeFrom = (side: Side, t: string) => setSide(side)((list) => list.filter((p) => p.t !== t));
   const flip = (side: Side, t: string) => {
-    const p = listOf(side).find((x) => x.t === t);
+    const p = (side === "long" ? longs : shorts).find((x) => x.t === t);
     if (!p) return;
     removeFrom(side, t);
     setSide(side === "long" ? "short" : "long")((list) => [...list.filter((x) => x.t !== t), p]);
@@ -191,9 +196,47 @@ export default function Book() {
   const patch = (side: Side, t: string, change: Partial<Position>) =>
     setSide(side)((list) => list.map((p) => (p.t === t ? { ...p, ...change } : p)));
 
+  // ── What's on screen: the live book, a snapshot, or the book on a date ──
+  const snapshots = useBookSnapshots();
+  const storeBook = useBook(); // re-derives a date view when the log changes
+  const [viewing, setViewing] = useState<Viewing>({ kind: "live" });
+  const view = useMemo(() => {
+    if (viewing.kind === "snap") {
+      const s = snapshots.find((x) => x.id === viewing.id);
+      if (s) return { longs: s.longs, shorts: s.shorts, asOf: s.date, snap: s as BookSnapshot | null, basis: "snapshot" as const, changes: 0, earliest: "" };
+    }
+    if (viewing.kind === "date") {
+      const log = storeBook.log?.length ? storeBook.log : [];
+      const live = { longs: storeBook.longs, shorts: storeBook.shorts };
+      // With no log yet, the current book stands in (each name from its added date).
+      const seeded = log.length ? log : live.longs.concat(live.shorts).map((p) => ({
+        d: p.at && p.at <= bookToday() ? p.at : bookToday(), ts: 0, op: "set" as const, t: p.t,
+        side: (live.longs.includes(p) ? "long" : "short") as Side, w: p.w, note: p.note, at: p.at,
+      }));
+      const b = bookAsOf(viewing.date, snapshots, seeded);
+      return { longs: b.longs, shorts: b.shorts, asOf: viewing.date, snap: b.snapshot, basis: b.basis, changes: b.changes, earliest: b.earliest };
+    }
+    return { longs, shorts, asOf: "", snap: null, basis: "live" as const, changes: 0, earliest: "" };
+  }, [viewing, snapshots, storeBook, longs, shorts]);
+  const readOnly = viewing.kind !== "live";
+  const vLongs = view.longs as Position[];
+  const vShorts = view.shorts as Position[];
+  const asOf = view.asOf;
+  const asOfDay = asOf ? isoToDay(asOf) : NaN;
+  // A snapshot that's been deleted falls back to the live book.
+  useEffect(() => {
+    if (viewing.kind === "snap" && !snapshots.some((s) => s.id === viewing.id)) setViewing({ kind: "live" });
+  }, [viewing, snapshots]);
+
+  const sideOf = useMemo(() => {
+    const m = new Map<string, Side>();
+    for (const p of vLongs) m.set(p.t, "long");
+    for (const p of vShorts) m.set(p.t, "short");
+    return m;
+  }, [vLongs, vShorts]);
+
   // ── What to correlate ──
-  const bookSyms = useMemo(() => [...longs.map((p) => p.t), ...shorts.map((p) => p.t)], [longs, shorts]);
-  const [lookupText, setLookupText] = useState("");
+  const bookSyms = useMemo(() => [...vLongs.map((p) => p.t), ...vShorts.map((p) => p.t)], [vLongs, vShorts]);
   const [lookup, setLookup] = useState("");
   const candidates = useMemo(() => {
     const out: string[] = [];
@@ -213,10 +256,10 @@ export default function Book() {
   }, [bookSyms, lookup]);
   const windowBars = freq === "weekly" ? Math.max(8, Math.round(windowDays / 5)) : windowDays;
   const kernelK = Math.min(60, Math.max(10, topK) + bookSyms.length);
-  const earliestAt = useMemo(() => [...longs, ...shorts].reduce((m, p) => (p.at < m ? p.at : m), "9999-12-31"), [longs, shorts]);
+  const earliestAt = useMemo(() => [...vLongs, ...vShorts].reduce((m, p) => (p.at && p.at < m ? p.at : m), "9999-12-31"), [vLongs, vShorts]);
   const runKey = useMemo(
-    () => JSON.stringify([focus, candidates, windowBars, freq, kernelK, earliestAt]),
-    [focus, candidates, windowBars, freq, kernelK, earliestAt],
+    () => JSON.stringify([focus, candidates, windowBars, freq, kernelK, earliestAt, asOf]),
+    [focus, candidates, windowBars, freq, kernelK, earliestAt, asOf],
   );
 
   const cacheRef = useRef<SeriesCache>(new Map());
@@ -237,14 +280,16 @@ export default function Book() {
     setRunning(true);
     setError(null);
     try {
-      const [focusL, candL, bars, fq, k, earliest] = JSON.parse(key) as [string[], string[], number, Freq, number, string];
+      const [focusL, candL, bars, fq, k, earliest, asOfKey] = JSON.parse(key) as [string[], string[], number, Freq, number, string, string];
       if (!focusL.length) { setResult(null); setResultKey(key); return; }
       const days = fq === "weekly" ? bars * 5 : bars;
-      // The window ends where most names' data ends (lib/bookCorr): when the workbook
-      // lags today, start the loads early enough to cover a window ending there.
+      // The window ends where most names' data ends (lib/bookCorr), or on the as-of date:
+      // start the loads early enough to cover a window ending there.
       const axis = await getDates().catch(() => [] as string[]);
       const wbEnd = axis.length ? Date.parse(`${axis[axis.length - 1]}T00:00:00Z`) : NaN;
-      const candSince = sinceForWindow(days, 0, Number.isFinite(wbEnd) ? Math.min(Date.now(), wbEnd) : Date.now());
+      const liveEnd = Number.isFinite(wbEnd) ? Math.min(Date.now(), wbEnd) : Date.now();
+      const end = asOfKey ? Math.min(Date.parse(`${asOfKey}T00:00:00Z`), Date.now()) : liveEnd;
+      const candSince = sinceForWindow(days, 0, end);
       const addedSince = earliest < "9999" ? dayToIso(isoToDay(earliest) - 14) : candSince;
       const focusSince = addedSince < candSince ? addedSince : candSince;
       const focusSet = new Set(focusL);
@@ -260,7 +305,7 @@ export default function Book() {
       if (id !== runId.current || ctrl.signal.aborted) return;
       setProgress({ done: 0, total: 0, phase: "Correlating" });
       const r = await runBookCorr({
-        series: seriesFor([...focusL, ...candL], cacheRef.current),
+        series: seriesFor([...focusL, ...candL], cacheRef.current, asOfKey ? isoToDay(asOfKey) : undefined),
         focus: focusL,
         candidates: candL,
         window: bars,
@@ -296,17 +341,28 @@ export default function Book() {
 
   // ── Derived views ──
   const perf = useMemo(() => {
-    const m = new Map<string, { ret: number; ret1d: number; entryDay: number; lastDay: number }>();
-    for (const p of [...longs, ...shorts]) {
+    const m = new Map<string, Perf>();
+    for (const p of [...vLongs, ...vShorts]) {
       const c = cacheRef.current.get(p.t);
       if (!c) continue;
-      const r = positionReturn({ days: c.days, values: c.closes }, isoToDay(p.at));
-      if (r) m.set(p.t, r);
+      const full = { days: c.days, values: c.closes };
+      if (!asOf) {
+        const r = positionReturn(full, isoToDay(p.at));
+        if (r) m.set(p.t, { ret: r.ret, ret2: r.ret1d, entryDay: r.entryDay, lastDay: r.lastDay, sinceFrom: NaN, sinceTo: NaN });
+      } else {
+        const toAsOf = positionReturn(cutSeries(full, asOfDay), isoToDay(p.at));
+        const since = positionReturn(full, asOfDay);
+        m.set(p.t, {
+          ret: toAsOf?.ret ?? NaN, ret2: since?.ret ?? NaN,
+          entryDay: toAsOf?.entryDay ?? NaN, lastDay: toAsOf?.lastDay ?? NaN,
+          sinceFrom: since?.entryDay ?? NaN, sinceTo: since?.lastDay ?? NaN,
+        });
+      }
     }
     return m;
     // result: the cache fills during a run, which ends by setting a result.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [longs, shorts, result]);
+  }, [vLongs, vShorts, result, asOf, asOfDay]);
 
   const neighborsOf = useCallback((sym: string, k: number): Neighbor[] => {
     const list = result?.neighbors[sym] ?? [];
@@ -317,100 +373,209 @@ export default function Book() {
   const bestOtherSide = useCallback((side: Side, sym: string): { label: string; rho: number; n: number } | null => {
     if (!result) return null;
     let best: { label: string; rho: number; n: number } | null = null;
-    for (const p of side === "long" ? shorts : longs) {
+    for (const p of side === "long" ? vShorts : vLongs) {
       const { rho, n } = focusPairRho(result, sym, p.t);
       if (Number.isFinite(rho) && (!best || rho > best.rho)) best = { label: p.t, rho, n };
     }
     return best;
-  }, [result, longs, shorts]);
+  }, [result, vLongs, vShorts]);
 
-  type PairKind = "hedge" | "long2" | "short2";
   const bookPairs = useMemo(() => {
     if (!result) return [];
-    const all = [...longs.map((p) => ({ t: p.t, s: "long" as Side })), ...shorts.map((p) => ({ t: p.t, s: "short" as Side }))];
-    const out: { key: string; a: string; b: string; sa: Side; sb: Side; kind: PairKind; rho: number; n: number }[] = [];
+    const all = [...vLongs.map((p) => ({ t: p.t, s: "long" as Side })), ...vShorts.map((p) => ({ t: p.t, s: "short" as Side }))];
+    const out: PairRow[] = [];
     for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
       // Long first in a hedge pair.
       const [x, y] = all[i].s === "short" && all[j].s === "long" ? [all[j], all[i]] : [all[i], all[j]];
       const { rho, n } = focusPairRho(result, x.t, y.t);
       if (!Number.isFinite(rho)) continue;
-      const kind: PairKind = x.s !== y.s ? "hedge" : x.s === "long" ? "long2" : "short2";
+      const kind: PairRow["kind"] = x.s !== y.s ? "hedge" : x.s === "long" ? "long2" : "short2";
       out.push({ key: `${x.t}-${y.t}`, a: x.t, b: y.t, sa: x.s, sb: y.s, kind, rho, n });
     }
     return out;
-  }, [result, longs, shorts]);
+  }, [result, vLongs, vShorts]);
 
   const avgRho = useMemo(() => {
-    const acc: Record<PairKind, { s: number; c: number }> = { hedge: { s: 0, c: 0 }, long2: { s: 0, c: 0 }, short2: { s: 0, c: 0 } };
-    for (const p of bookPairs) { acc[p.kind].s += p.rho; acc[p.kind].c++; }
-    const f = (k: PairKind) => (acc[k].c ? acc[k].s / acc[k].c : NaN);
-    return { hedge: f("hedge"), long2: f("long2"), short2: f("short2") };
+    let hs = 0, hc = 0, ss = 0, sc = 0;
+    for (const p of bookPairs) {
+      if (p.kind === "hedge") { hs += p.rho; hc++; } else { ss += p.rho; sc++; }
+    }
+    return { hedge: hc ? hs / hc : NaN, same: sc ? ss / sc : NaN };
   }, [bookPairs]);
 
   const gross = (list: Position[]) => list.reduce((s, p) => s + (p.w ?? 0), 0);
-  const anyWeights = [...longs, ...shorts].some((p) => p.w != null);
-  const gL = gross(longs), gS = gross(shorts);
+  const anyWeights = [...vLongs, ...vShorts].some((p) => p.w != null);
+  const gL = gross(vLongs), gS = gross(vShorts);
+  /** Book P&L: on capital when sizes are set (Σ size × signed return), else the average signed return.
+   *  As of a date: since that date. */
+  const bookPnl = useMemo(() => {
+    const rows = [...vLongs.map((p) => ({ p, sign: 1 })), ...vShorts.map((p) => ({ p, sign: -1 }))];
+    let s = 0, c = 0;
+    for (const { p, sign } of rows) {
+      const pf = perf.get(p.t);
+      const r = pf ? (asOf ? pf.ret2 : pf.ret) : NaN;
+      if (!Number.isFinite(r)) continue;
+      if (anyWeights) { if (p.w != null) { s += (p.w / 100) * sign * r; c++; } } else { s += sign * r; c++; }
+    }
+    return c ? (anyWeights ? s : s / c) : NaN;
+  }, [vLongs, vShorts, perf, asOf, anyWeights]);
 
   const scopeLabel = scope.source === "global"
-    ? (scope.isBlank ? "Global (pick a group)" : `Global group (${scopeCount.toLocaleString()} names)`)
-    : `Workbook (${scopeCount.toLocaleString()} names)`;
+    ? (scope.isBlank ? "a Global group (none picked)" : `a Global group (${scopeCount.toLocaleString()} names)`)
+    : `REIT workbook (${scopeCount.toLocaleString()} names)`;
 
   const actions = {
-    add: (side: Side, sym: string) => addTo(side, sym),
-    lookup: (sym: string) => { setLookup(sym); setLookupText(sym); },
+    add: (side: Side, sym: string) => { if (!readOnly) addTo(side, sym); },
+    lookup: (sym: string) => { setLookup(sym); setTab("lookup"); },
   };
+
+  // ── Snapshots ──
+  const changesVsLive = useMemo(() => (readOnly ? bookChanges({ longs: vLongs, shorts: vShorts }, { longs, shorts }) : null), [readOnly, vLongs, vShorts, longs, shorts]);
+  const restore = () => {
+    if (!readOnly) return;
+    const label = viewing.kind === "snap" ? `the ${asOf} snapshot` : `the book as of ${asOf}`;
+    if (!window.confirm(`Replace your current book with ${label}?\n\nYour current book is saved as a snapshot first, so you can undo this.`)) return;
+    saveBookSnapshot({ date: bookToday(), note: `Before restoring ${asOf}`, from: getBook() });
+    setLongs(vLongs.map((p) => ({ ...p })));
+    setShorts(vShorts.map((p) => ({ ...p })));
+    setViewing({ kind: "live" });
+  };
+
+  // ── Note editor (one dialog for every row) ──
+  const [noteFor, setNoteFor] = useState<{ side: Side; t: string } | null>(null);
+  const [noteText, setNoteText] = useState("");
+  const openNote = (side: Side, t: string) => {
+    const p = (side === "long" ? longs : shorts).find((x) => x.t === t);
+    setNoteText(p?.note ?? "");
+    setNoteFor({ side, t });
+  };
+
+  const [tab, setTab] = useState<"lookup" | "pairs" | "top">("lookup");
+  const [compareOpen, setCompareOpen] = useState(false);
 
   return (
     <div className="h-full overflow-y-auto" data-testid="book-page">
       <div className="p-3 space-y-3 max-w-[1900px]">
-        {/* Header */}
+        {/* Header: title, what's on screen, snapshots, settings */}
         <div className="flex items-center gap-2 flex-wrap">
           <Briefcase className="w-4 h-4 text-primary" />
           <h1 className="text-sm font-semibold">Long/Short Book</h1>
-          <span className="text-[11px] text-muted-foreground">Your longs and shorts, and the names each one moves with.</span>
           <HintExplainer id="book-view" />
+          <div className="flex items-center gap-1.5 ml-2 text-[11px]">
+            <span className="text-muted-foreground">Viewing</span>
+            <ViewingSelect viewing={viewing} setViewing={setViewing} snapshots={snapshots} />
+            {viewing.kind === "date" && (
+              <Hinted id="book-viewing-date"><span><DateInput
+                value={viewing.date}
+                onChange={(v) => { if (/^\d{4}-\d{2}-\d{2}$/.test(v)) setViewing({ kind: "date", date: v }); }}
+                max={bookToday()}
+                data-testid="book-viewing-date"
+              /></span></Hinted>
+            )}
+            <SaveSnapshotButton disabled={readOnly || (!longs.length && !shorts.length)} snapshots={snapshots} />
+          </div>
+          <div className="ml-auto flex items-center gap-2 text-[11px]">
+            <Hinted id="book-compare-toggle"><button
+              type="button"
+              onClick={() => setCompareOpen((o) => !o)}
+              className={`px-1.5 py-0.5 rounded border ${compareOpen ? "border-primary/60 text-primary" : "border-border/60 text-muted-foreground hover:text-foreground"}`}
+              data-testid="book-compare-toggle"
+            >
+              Compare against: <span className="text-foreground">{scopeLabel}</span>
+            </button></Hinted>
+            <span className="text-muted-foreground" data-testid="book-settings-summary">
+              {windowLabel(windowDays)} · {freq} · top {topK}{hideBook ? " · book names hidden" : ""}
+            </span>
+            <SettingsPopover
+              windowDays={windowDays} setWindowDays={setWindowDays}
+              freq={freq} setFreq={setFreq}
+              topK={topK} setTopK={setTopK}
+              hideBook={hideBook} setHideBook={setHideBook}
+              onRefresh={refresh} running={running}
+              onCompare={() => setCompareOpen(true)}
+            />
+          </div>
         </div>
 
-        {/* Controls */}
-        <div className="flex items-center gap-3 flex-wrap text-[11px] border border-border/40 rounded p-2 bg-card/40">
-          <label className="flex items-center gap-1">
-            <span className="text-muted-foreground">Lookback</span>
-            <Hinted id="book-window"><select value={windowDays} onChange={(e) => setWindowDays(Number(e.target.value))} data-testid="book-window"
-              className="h-6 bg-background border border-border rounded px-1 text-[11px]">
-              {WINDOWS.map((w) => <option key={w} value={w}>{w === 252 ? "1 year (252 days)" : w === 504 ? "2 years (504 days)" : `${w} days`}</option>)}
-            </select></Hinted>
-          </label>
-          <label className="flex items-center gap-1">
-            <span className="text-muted-foreground">Bars</span>
-            <Hinted id="book-freq"><select value={freq} onChange={(e) => setFreq(e.target.value === "weekly" ? "weekly" : "daily")} data-testid="book-freq"
-              className="h-6 bg-background border border-border rounded px-1 text-[11px]">
-              <option value="daily">Daily</option>
-              <option value="weekly">Weekly</option>
-            </select></Hinted>
-          </label>
-          <label className="flex items-center gap-1">
-            <span className="text-muted-foreground">Show top</span>
-            <Hinted id="book-topk"><select value={topK} onChange={(e) => setTopK(Number(e.target.value))} data-testid="book-topk"
-              className="h-6 bg-background border border-border rounded px-1 text-[11px]">
-              {TOPKS.map((k) => <option key={k} value={k}>{k}</option>)}
-            </select></Hinted>
-          </label>
-          <Hinted id="book-hide-book"><label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={hideBook} onChange={(e) => setHideBook(e.target.checked)} data-testid="book-hide-book" />
-            <span>Hide names already in my book</span>
-          </label></Hinted>
-          <Hinted id="book-filter-note"><span className="text-muted-foreground" data-testid="book-filter-note">
-            Filter any page by <span className="text-foreground">Book</span> (Long / Short)
-          </span></Hinted>
-          <Hinted id="book-refresh"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={refresh} disabled={running} data-testid="book-refresh">
-            <RefreshCw className="w-3 h-3" /> Refresh prices
-          </Button></Hinted>
-          {bigScope && (
-            <Hinted id="book-run"><Button size="sm" className="h-6 px-2 text-[11px] gap-1" onClick={() => void run(runKey)} disabled={running || !stale} data-testid="book-run">
-              <Play className="w-3 h-3" /> Run on {candidates.length.toLocaleString()} names
-            </Button></Hinted>
-          )}
-          <span className="ml-auto text-muted-foreground" data-testid="book-status">
+        {/* Compare against: the pool each position's top correlated names come from */}
+        {compareOpen && (
+          <div className="border border-border/40 rounded p-2 space-y-1" data-testid="book-compare-panel">
+            <div className="flex items-start gap-2 text-[11px]">
+              <div>
+                <span className="font-semibold">Compare against</span>
+                <span className="text-muted-foreground"> — where each position's top correlated names come from. Your book is always included. Leave it on the REIT workbook unless you want neighbours from another group (say, US Software).</span>
+              </div>
+              <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] ml-auto" onClick={() => setCompareOpen(false)} data-testid="book-compare-done">Done</Button>
+            </div>
+            <GroupScopeControl scope={scope} dailySessions={freq === "daily"} showBookPlaceholder={false} />
+          </div>
+        )}
+
+        {/* As-of banner */}
+        {readOnly && (
+          <div className="border border-amber-400/40 bg-amber-400/5 rounded p-2 text-[11px] space-y-1" data-testid="book-asof-banner">
+            <div className="flex items-center gap-2 flex-wrap">
+              <History className="w-3.5 h-3.5 text-amber-400" />
+              <span className="font-semibold">Book as of {asOf}</span>
+              <span className="text-muted-foreground">· read-only</span>
+              {view.snap?.note && viewing.kind === "snap" && <span className="italic text-muted-foreground">“{view.snap.note}”</span>}
+              {viewing.kind === "date" && (
+                <span className="text-muted-foreground" data-testid="book-asof-basis">
+                  {view.basis === "none"
+                    ? (view.earliest ? `No record this early: history starts ${view.earliest}.` : "No record for this date yet.")
+                    : view.basis === "snapshot" ? `From your snapshot of ${view.snap?.date}.`
+                      : view.basis === "snapshot+log" ? `From your snapshot of ${view.snap?.date} plus ${view.changes} logged change${view.changes === 1 ? "" : "s"}.`
+                        : `From the change log (${view.changes} change${view.changes === 1 ? "" : "s"}).`}
+                </span>
+              )}
+              <div className="ml-auto flex items-center gap-1">
+                <Hinted id="book-back-live"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => setViewing({ kind: "live" })} data-testid="book-back-live">Back to live</Button></Hinted>
+                <Hinted id="book-restore"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" disabled={!vLongs.length && !vShorts.length} onClick={restore} data-testid="book-restore">
+                  <Undo2 className="w-3 h-3" /> Restore as my book
+                </Button></Hinted>
+                {viewing.kind === "snap" && (
+                  <Hinted id="book-snapshot-delete"><Button size="sm" variant="ghost" className="h-6 px-2 text-[11px] text-rose-400" data-testid="book-snapshot-delete"
+                    onClick={() => { if (window.confirm(`Delete the ${asOf} snapshot?`)) { deleteBookSnapshot(viewing.id); setViewing({ kind: "live" }); } }}>
+                    Delete snapshot
+                  </Button></Hinted>
+                )}
+              </div>
+            </div>
+            {changesVsLive && (
+              <div className="text-muted-foreground" data-testid="book-changes">
+                {changesVsLive.added.length + changesVsLive.removed.length + changesVsLive.flipped.length === 0
+                  ? "Same names as your live book."
+                  : `Since ${shortDate(asOf)}: ${[
+                    ...changesVsLive.added.map((c) => `+${c.t} ${c.side}`),
+                    ...changesVsLive.removed.map((c) => `−${c.t}`),
+                    ...changesVsLive.flipped.map((c) => `${c.t} ${c.from} → ${c.to}`),
+                  ].join(", ")}`}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Summary tiles */}
+        <div className="flex items-stretch gap-2 flex-wrap" data-testid="book-summary">
+          <Tile label="Longs" value={`${vLongs.length}`} sub={anyWeights ? `${gL.toFixed(1)}%` : ""} tone="text-emerald-400" testId="book-tile-longs" />
+          <Tile label="Shorts" value={`${vShorts.length}`} sub={anyWeights ? `${gS.toFixed(1)}%` : ""} tone="text-rose-400" testId="book-tile-shorts" />
+          {anyWeights && <Tile label="Net" value={`${gL - gS >= 0 ? "+" : ""}${(gL - gS).toFixed(1)}%`} testId="book-net" />}
+          {anyWeights && <Tile label="Gross" value={`${(gL + gS).toFixed(1)}%`} testId="book-gross" />}
+          <Tile label="Hedged" value={fmtRho(avgRho.hedge)} sub="avg ρ long vs short" valueClass={rhoClass(avgRho.hedge)} hint="book-tile-hedge" testId="book-tile-hedge" />
+          <Tile label="Doubled up" value={fmtRho(avgRho.same)} sub="avg ρ same side" valueClass={rhoClass(avgRho.same)} hint="book-tile-same" testId="book-tile-same" />
+          <Tile
+            label={asOf ? `P&L since ${shortDate(asOf)}` : "P&L"}
+            value={fmtPct(bookPnl)}
+            sub={anyWeights ? "on capital" : "avg position"}
+            valueClass={pnlClass(bookPnl)}
+            hint="book-tile-pnl"
+            testId="book-tile-pnl"
+          />
+        </div>
+
+        {/* Status */}
+        <div className="flex items-center gap-2 text-[10px] text-muted-foreground -mt-1">
+          <span data-testid="book-status">
             {running ? (
               <span className="inline-flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" />{progress?.phase ?? "Working"}{progress && progress.total ? ` ${progress.done}/${progress.total}` : "…"}</span>
             ) : error ? (
@@ -425,27 +590,12 @@ export default function Book() {
                   </span>
                 )}
               </>
-            ) : bigScope ? "Press Run to correlate this scope" : ""}
+            ) : bigScope ? "Press Run to correlate this pool" : ""}
           </span>
-        </div>
-
-        {/* Scope */}
-        <div className="border border-border/40 rounded p-2 space-y-1">
-          <div className="text-[11px] font-semibold">Find correlated names among: <span className="font-normal text-muted-foreground">{scopeLabel} plus your book</span></div>
-          <GroupScopeControl scope={scope} dailySessions={freq === "daily"} showBookPlaceholder={false} />
-        </div>
-
-        {/* Summary */}
-        <div className="flex items-center gap-4 flex-wrap text-[11px]" data-testid="book-summary">
-          <span><span className="text-emerald-400 font-semibold">{longs.length} long{longs.length === 1 ? "" : "s"}</span>{anyWeights ? ` · ${gL.toFixed(1)}%` : ""}</span>
-          <span><span className="text-rose-400 font-semibold">{shorts.length} short{shorts.length === 1 ? "" : "s"}</span>{anyWeights ? ` · ${gS.toFixed(1)}%` : ""}</span>
-          {anyWeights && <span data-testid="book-net">Net {(gL - gS) >= 0 ? "+" : ""}{(gL - gS).toFixed(1)}% · Gross {(gL + gS).toFixed(1)}%</span>}
-          {result && (
-            <span className="text-muted-foreground" data-testid="book-avg-rho">
-              Avg ρ: longs vs shorts <span className={rhoClass(avgRho.hedge)}>{fmtRho(avgRho.hedge)}</span>
-              {" · "}between longs <span className={rhoClass(avgRho.long2)}>{fmtRho(avgRho.long2)}</span>
-              {" · "}between shorts <span className={rhoClass(avgRho.short2)}>{fmtRho(avgRho.short2)}</span>
-            </span>
+          {bigScope && (
+            <Hinted id="book-run"><Button size="sm" className="h-5 px-2 text-[10px] gap-1" onClick={() => void run(runKey)} disabled={running || !stale} data-testid="book-run">
+              <Play className="w-3 h-3" /> Run on {candidates.length.toLocaleString()} names
+            </Button></Hinted>
           )}
         </div>
 
@@ -455,7 +605,10 @@ export default function Book() {
             <SideCard
               key={side}
               side={side}
-              positions={listOf(side)}
+              positions={side === "long" ? vLongs : vShorts}
+              readOnly={readOnly}
+              asOf={asOf}
+              pickerTickers={allTickers as any[]}
               nameOf={nameOf}
               perf={perf}
               topK={topK}
@@ -464,50 +617,236 @@ export default function Book() {
               sideOf={sideOf}
               hasResult={!!result}
               computed={result?.focusLabels ?? []}
-              otherCount={side === "long" ? shorts.length : longs.length}
+              otherCount={side === "long" ? vShorts.length : vLongs.length}
               waitingRun={bigScope && stale && !running}
               tooShort={result?.tooShort ?? []}
               freq={result?.freq ?? freq}
-              addText={addText[side]}
-              setAddText={(v) => setAddText((a) => ({ ...a, [side]: v }))}
               addNote={addNote[side]}
-              onAdd={(picked) => addFromBox(side, picked)}
+              onAdd={(sym) => addTo(side, sym)}
               onRemove={(t) => removeFrom(side, t)}
               onFlip={(t) => flip(side, t)}
               onPatch={(t, c) => patch(side, t, c)}
+              onNote={(t) => openNote(side, t)}
               actions={actions}
             />
           ))}
         </div>
 
-        <div className="grid grid-cols-1 xl:grid-cols-3 gap-3">
-          <BookPairsCard pairs={bookPairs} hasResult={!!result} freq={result?.freq ?? freq} />
-          <LookupCard
-            lookup={lookup}
-            lookupText={lookupText}
-            setLookupText={setLookupText}
-            onLookup={(sym) => { const s = sym.trim().toUpperCase(); setLookup(SYM_RE.test(s) ? s : ""); }}
-            onClear={() => { setLookup(""); setLookupText(""); }}
-            neighbors={lookup ? neighborsOf(lookup, Math.max(10, topK)) : []}
-            running={running}
-            waitingRun={bigScope && stale && !running}
-            resultReady={!!result && !!lookup && (result.focusLabels.includes(lookup) || result.tooShort.includes(lookup))}
-            noData={!!result && !!lookup && result.tooShort.includes(lookup)}
-            nameOf={nameOf}
-            sideOf={sideOf}
-            freq={result?.freq ?? freq}
-            actions={actions}
-          />
-          <TopPairsCard result={result} nameOf={nameOf} sideOf={sideOf} />
+        {/* Lookup | pairs in the book | top pairs in the pool */}
+        <div className="border border-border/40 rounded">
+          <div className="flex items-center gap-1 px-2 pt-1.5 border-b border-border/40">
+            {([["lookup", "Most correlated with"], ["pairs", "Pairs in my book"], ["top", "Top pairs in the pool"]] as const).map(([k, label]) => (
+              <Hinted key={k} id={`book-tab-${k}`}><button
+                type="button"
+                onClick={() => setTab(k)}
+                className={`px-2.5 py-1 text-[11px] rounded-t border-b-2 -mb-px ${tab === k ? "border-primary text-foreground font-semibold" : "border-transparent text-muted-foreground hover:text-foreground"}`}
+                data-testid={`book-tab-${k}`}
+              >
+                {label}
+              </button></Hinted>
+            ))}
+          </div>
+          {tab === "lookup" && (
+            <LookupPanel
+              lookup={lookup}
+              onLookup={(sym) => { const s = sym.trim().toUpperCase(); setLookup(SYM_RE.test(s) ? s : ""); }}
+              onClear={() => setLookup("")}
+              pickerTickers={allTickers as any[]}
+              neighbors={lookup ? neighborsOf(lookup, Math.max(10, topK)) : []}
+              waitingRun={bigScope && stale && !running}
+              resultReady={!!result && !!lookup && (result.focusLabels.includes(lookup) || result.tooShort.includes(lookup))}
+              noData={!!result && !!lookup && result.tooShort.includes(lookup)}
+              nameOf={nameOf}
+              sideOf={sideOf}
+              freq={result?.freq ?? freq}
+              readOnly={readOnly}
+              actions={actions}
+            />
+          )}
+          {tab === "pairs" && <BookPairsPanel pairs={bookPairs} hasResult={!!result} freq={result?.freq ?? freq} />}
+          {tab === "top" && <TopPairsPanel result={result} nameOf={nameOf} sideOf={sideOf} />}
         </div>
       </div>
+
+      {/* Note editor */}
+      <Dialog open={!!noteFor} onOpenChange={(o) => { if (!o) setNoteFor(null); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader><DialogTitle className="text-sm">{noteFor?.t} · thesis / plan</DialogTitle></DialogHeader>
+          {noteFor && (
+            <div className="space-y-2">
+              <textarea
+                value={noteText}
+                onChange={(e) => setNoteText(e.target.value.slice(0, 2000))}
+                rows={6}
+                autoFocus
+                className="w-full bg-background border border-border rounded p-2 text-xs"
+                placeholder="Why you hold it, the catalyst, where you'd exit…"
+                data-testid={`book-note-text-${noteFor.side}-${noteFor.t}`}
+              />
+              <div className="flex justify-end gap-2">
+                <Button size="sm" variant="outline" className="h-7 px-3 text-xs" onClick={() => setNoteFor(null)}>Cancel</Button>
+                <Button size="sm" className="h-7 px-3 text-xs" data-testid={`book-note-save-${noteFor.side}-${noteFor.t}`}
+                  onClick={() => { patch(noteFor.side, noteFor.t, { note: noteText }); setNoteFor(null); }}>Save note</Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
 
+// ── Header pieces ───────────────────────────────────────────────────────────
+
+function ViewingSelect({ viewing, setViewing, snapshots }: { viewing: Viewing; setViewing: (v: Viewing) => void; snapshots: BookSnapshot[] }) {
+  const value = viewing.kind === "live" ? "live" : viewing.kind === "snap" ? `snap:${viewing.id}` : "date";
+  return (
+    <Hinted id="book-viewing"><select
+      value={value}
+      onChange={(e) => {
+        const v = e.target.value;
+        if (v === "live") setViewing({ kind: "live" });
+        else if (v === "date") setViewing({ kind: "date", date: viewing.kind === "snap" ? (snapshots.find((s) => s.id === viewing.id)?.date ?? bookToday()) : bookToday() });
+        else setViewing({ kind: "snap", id: v.slice(5) });
+      }}
+      className="h-6 bg-background border border-border rounded px-1 text-[11px] max-w-[260px]"
+      data-testid="book-viewing"
+    >
+      <option value="live">Live book</option>
+      {snapshots.length > 0 && (
+        <optgroup label="Saved snapshots">
+          {snapshots.map((s) => <option key={s.id} value={`snap:${s.id}`}>{s.date}{s.note ? ` · ${s.note.slice(0, 40)}` : ""}</option>)}
+        </optgroup>
+      )}
+      <option value="date">Pick a date…</option>
+    </select></Hinted>
+  );
+}
+
+function SaveSnapshotButton({ disabled, snapshots }: { disabled: boolean; snapshots: BookSnapshot[] }) {
+  const [open, setOpen] = useState(false);
+  const [date, setDate] = useState(bookToday());
+  const [note, setNote] = useState("");
+  const [saved, setSaved] = useState<string | null>(null);
+  const sameDay = snapshots.find((s) => s.date === date);
+  const save = (replaceId: string | null) => {
+    saveBookSnapshot({ date, note, replaceId });
+    setSaved(`Saved the ${date} snapshot.`);
+    setNote("");
+    setTimeout(() => setOpen(false), 700);
+  };
+  return (
+    <Popover open={open} onOpenChange={(o) => { setOpen(o); if (o) { setDate(bookToday()); setSaved(null); } }}>
+      <Hinted id="book-snapshot-save"><PopoverTrigger asChild>
+        <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" disabled={disabled} data-testid="book-snapshot-save">
+          <Camera className="w-3 h-3" /> Save snapshot
+        </Button>
+      </PopoverTrigger></Hinted>
+      {/* Focus the note, not the date: a focused date box opens its hint over the Save button. */}
+      <PopoverContent className="w-72 p-2 space-y-2 text-[11px]" align="start" onOpenAutoFocus={(e) => e.preventDefault()} onCloseAutoFocus={(e) => e.preventDefault()}>
+        <div className="font-semibold">Save a snapshot of the book</div>
+        <label className="flex items-center gap-2">
+          <span className="text-muted-foreground w-10">Date</span>
+          <DateInput value={date} onChange={(v) => { if (/^\d{4}-\d{2}-\d{2}$/.test(v)) setDate(v); }} max={bookToday()} data-testid="book-snapshot-date" />
+        </label>
+        <label className="flex items-center gap-2">
+          <span className="text-muted-foreground w-10">Note</span>
+          <input
+            value={note}
+            onChange={(e) => setNote(e.target.value.slice(0, 200))}
+            placeholder="Optional, e.g. pre-earnings"
+            autoFocus
+            className="flex-1 min-w-0 h-7 px-2 bg-background border border-border rounded text-[11px]"
+            data-testid="book-snapshot-note"
+          />
+        </label>
+        {sameDay ? (
+          <div className="space-y-1.5">
+            <div className="text-amber-400">There's already a snapshot for {date}{sameDay.note ? ` (“${sameDay.note}”)` : ""}.</div>
+            <div className="flex gap-1.5">
+              <Button size="sm" className="h-6 px-2 text-[11px]" onClick={() => save(sameDay.id)} data-testid="book-snapshot-replace">Replace it</Button>
+              <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => save(null)} data-testid="book-snapshot-keep">Keep both</Button>
+            </div>
+          </div>
+        ) : (
+          <Button size="sm" className="h-6 px-3 text-[11px]" onClick={() => save(null)} data-testid="book-snapshot-confirm">Save</Button>
+        )}
+        {saved && <div className="text-emerald-400" data-testid="book-snapshot-saved">{saved}</div>}
+        <div className="text-[10px] text-muted-foreground leading-snug">Pull it up later from Viewing. Every edit is also logged, so “Pick a date…” shows the book on any day from now on.</div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function SettingsPopover(props: {
+  windowDays: number; setWindowDays: (n: number) => void;
+  freq: Freq; setFreq: (f: Freq) => void;
+  topK: number; setTopK: (n: number) => void;
+  hideBook: boolean; setHideBook: (b: boolean) => void;
+  onRefresh: () => void; running: boolean;
+  onCompare: () => void;
+}) {
+  return (
+    <Popover>
+      <Hinted id="book-settings"><PopoverTrigger asChild>
+        <Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" data-testid="book-settings">
+          <Settings2 className="w-3 h-3" /> Settings
+        </Button>
+      </PopoverTrigger></Hinted>
+      <PopoverContent className="w-72 p-2 space-y-2 text-[11px]" align="end" onOpenAutoFocus={(e) => e.preventDefault()} onCloseAutoFocus={(e) => e.preventDefault()}>
+        <label className="flex items-center justify-between gap-2">
+          <span className="text-muted-foreground">Lookback</span>
+          <Hinted id="book-window"><select value={props.windowDays} onChange={(e) => props.setWindowDays(Number(e.target.value))} data-testid="book-window"
+            className="h-6 bg-background border border-border rounded px-1 text-[11px]">
+            {WINDOWS.map((w) => <option key={w} value={w}>{w === 252 ? "1 year (252 days)" : w === 504 ? "2 years (504 days)" : `${w} days`}</option>)}
+          </select></Hinted>
+        </label>
+        <label className="flex items-center justify-between gap-2">
+          <span className="text-muted-foreground">Bars</span>
+          <Hinted id="book-freq"><select value={props.freq} onChange={(e) => props.setFreq(e.target.value === "weekly" ? "weekly" : "daily")} data-testid="book-freq"
+            className="h-6 bg-background border border-border rounded px-1 text-[11px]">
+            <option value="daily">Daily</option>
+            <option value="weekly">Weekly</option>
+          </select></Hinted>
+        </label>
+        <label className="flex items-center justify-between gap-2">
+          <span className="text-muted-foreground">Show top</span>
+          <Hinted id="book-topk"><select value={props.topK} onChange={(e) => props.setTopK(Number(e.target.value))} data-testid="book-topk"
+            className="h-6 bg-background border border-border rounded px-1 text-[11px]">
+            {TOPKS.map((k) => <option key={k} value={k}>{k}</option>)}
+          </select></Hinted>
+        </label>
+        <Hinted id="book-hide-book"><label className="flex items-center gap-1.5 cursor-pointer">
+          <input type="checkbox" checked={props.hideBook} onChange={(e) => props.setHideBook(e.target.checked)} data-testid="book-hide-book" />
+          <span>Hide names already in my book</span>
+        </label></Hinted>
+        <div className="flex items-center gap-2 pt-1 border-t border-border/40">
+          <Hinted id="book-compare-open"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={props.onCompare} data-testid="book-compare-open">
+            Compare against…
+          </Button></Hinted>
+          <Hinted id="book-refresh"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1 ml-auto" onClick={props.onRefresh} disabled={props.running} data-testid="book-refresh">
+            <RefreshCw className="w-3 h-3" /> Refresh prices
+          </Button></Hinted>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function Tile({ label, value, sub, tone, valueClass, hint, testId }: { label: string; value: string; sub?: string; tone?: string; valueClass?: string; hint?: string; testId: string }) {
+  const body = (
+    <div className="min-w-[96px] px-2.5 py-1.5 rounded border border-border/40 bg-card/40" data-testid={testId}>
+      <div className={`text-[10px] uppercase tracking-wide ${tone ?? "text-muted-foreground"}`}>{label}</div>
+      <div className={`text-sm font-mono font-semibold ${valueClass ?? ""}`}>{value}</div>
+      {sub && <div className="text-[10px] text-muted-foreground">{sub}</div>}
+    </div>
+  );
+  return hint ? <Hinted id={hint}>{body}</Hinted> : body;
+}
+
 // ── Neighbour chip (click for actions) ──────────────────────────────────────
 
-function NeighborChip({ focus, nb, side, sideOf, nameOf, freq, testId, actions }: {
+function NeighborChip({ focus, nb, side, sideOf, nameOf, freq, testId, readOnly, actions }: {
   focus: string;
   nb: Neighbor;
   /** The focus name's side (null for the lookup). */
@@ -516,6 +855,7 @@ function NeighborChip({ focus, nb, side, sideOf, nameOf, freq, testId, actions }
   nameOf: Map<string, string>;
   freq: Freq;
   testId: string;
+  readOnly: boolean;
   actions: { add: (side: Side, sym: string) => void; lookup: (sym: string) => void };
 }) {
   const [open, setOpen] = useState(false);
@@ -553,10 +893,14 @@ function NeighborChip({ focus, nb, side, sideOf, nameOf, freq, testId, actions }
           <span>{nb.label}</span>
         </div>
         <div className="flex items-center gap-1 pt-1">
-          <Hinted id="book-nb-add-long"><Button size="sm" variant="outline" className="h-6 px-1.5 text-[10px]" disabled={inBook === "long"} data-testid={`book-nb-add-long-${nb.label}`}
-            onClick={() => { actions.add("long", nb.label); setOpen(false); }}>+ Long</Button></Hinted>
-          <Hinted id="book-nb-add-short"><Button size="sm" variant="outline" className="h-6 px-1.5 text-[10px]" disabled={inBook === "short"} data-testid={`book-nb-add-short-${nb.label}`}
-            onClick={() => { actions.add("short", nb.label); setOpen(false); }}>+ Short</Button></Hinted>
+          {!readOnly && (
+            <>
+              <Hinted id="book-nb-add-long"><Button size="sm" variant="outline" className="h-6 px-1.5 text-[10px]" disabled={inBook === "long"} data-testid={`book-nb-add-long-${nb.label}`}
+                onClick={() => { actions.add("long", nb.label); setOpen(false); }}>+ Long</Button></Hinted>
+              <Hinted id="book-nb-add-short"><Button size="sm" variant="outline" className="h-6 px-1.5 text-[10px]" disabled={inBook === "short"} data-testid={`book-nb-add-short-${nb.label}`}
+                onClick={() => { actions.add("short", nb.label); setOpen(false); }}>+ Short</Button></Hinted>
+            </>
+          )}
           <Hinted id="book-nb-lookup"><Button size="sm" variant="ghost" className="h-6 px-1.5 text-[10px] gap-1 ml-auto" data-testid={`book-nb-lookup-${nb.label}`}
             onClick={() => { actions.lookup(nb.label); setOpen(false); }}><Search className="w-3 h-3" /> Its neighbours</Button></Hinted>
         </div>
@@ -570,8 +914,12 @@ function NeighborChip({ focus, nb, side, sideOf, nameOf, freq, testId, actions }
 function SideCard(props: {
   side: Side;
   positions: Position[];
+  readOnly: boolean;
+  /** "" = the live book; else the as-of date. */
+  asOf: string;
+  pickerTickers: { ticker: string; name?: string }[];
   nameOf: Map<string, string>;
-  perf: Map<string, { ret: number; ret1d: number; entryDay: number; lastDay: number }>;
+  perf: Map<string, Perf>;
   topK: number;
   neighborsOf: (sym: string, k: number) => Neighbor[];
   bestOtherSide: (side: Side, sym: string) => { label: string; rho: number; n: number } | null;
@@ -580,20 +928,19 @@ function SideCard(props: {
   /** Names the current result covers (a name added since shows as pending). */
   computed: string[];
   otherCount: number;
-  /** Big scope with changes not yet run. */
+  /** Big pool with changes not yet run. */
   waitingRun: boolean;
   tooShort: string[];
   freq: Freq;
-  addText: string;
-  setAddText: (v: string) => void;
   addNote: string;
-  onAdd: (picked?: unknown) => void;
+  onAdd: (sym: string) => void;
   onRemove: (t: string) => void;
   onFlip: (t: string) => void;
   onPatch: (t: string, change: Partial<Position>) => void;
+  onNote: (t: string) => void;
   actions: { add: (side: Side, sym: string) => void; lookup: (sym: string) => void };
 }) {
-  const { side, positions, nameOf, perf, topK, neighborsOf, bestOtherSide, sideOf, hasResult, tooShort, freq } = props;
+  const { side, positions, nameOf, perf, topK, neighborsOf, bestOtherSide, sideOf, hasResult, tooShort, freq, readOnly, asOf } = props;
   const sign = side === "long" ? 1 : -1;
   const other: Side = side === "long" ? "short" : "long";
   const sort = useTableSort<Position>("", "desc", "desc", `book-${side}`);
@@ -604,7 +951,7 @@ function SideCard(props: {
       case "w": return p.w;
       case "at": return p.at;
       case "ret": return pf && Number.isFinite(pf.ret) ? sign * pf.ret : null;
-      case "d1": return pf && Number.isFinite(pf.ret1d) ? sign * pf.ret1d : null;
+      case "d1": return pf && Number.isFinite(pf.ret2) ? sign * pf.ret2 : null;
       case "top": return neighborsOf(p.t, 1)[0]?.rho ?? null;
       case "hedge": return bestOtherSide(side, p.t)?.rho ?? null;
       default: return null;
@@ -617,25 +964,28 @@ function SideCard(props: {
       <div className="flex items-center gap-2 px-2 py-1.5 border-b border-border/40 flex-wrap">
         <span className={`text-xs font-semibold ${accent}`}>{side === "long" ? "Longs" : "Shorts"}</span>
         <span className="text-[10px] text-muted-foreground">{positions.length}</span>
-        <div className="flex items-center gap-1 ml-auto">
-          <Hinted id="book-add-input"><Input
-            value={props.addText}
-            onChange={(e) => props.setAddText(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") props.onAdd(); }}
-            placeholder={side === "long" ? "Add long: O, PLD…" : "Add short: VNO…"}
-            className="h-7 w-44 text-xs font-mono"
-            data-testid={`book-add-input-${side}`}
-          /></Hinted>
-          <Hinted id="book-add-btn"><Button size="sm" variant="outline" className="h-7 px-2 text-xs gap-1" onClick={() => props.onAdd()} data-testid={`book-add-btn-${side}`}>
-            <Plus className="w-3 h-3" /> Add
-          </Button></Hinted>
-          <GlobalPickButton testId={`book-add-global-${side}`} onPick={(sym) => props.onAdd(sym)} />
-        </div>
+        {!readOnly && (
+          <div className="ml-auto">
+            <UnifiedTickerPicker
+              tickers={props.pickerTickers}
+              value=""
+              onChange={(sym) => props.onAdd(sym)}
+              label=""
+              placeholder={side === "long" ? "Add long: ticker or name…" : "Add short: ticker or name…"}
+              clearOnSelect
+              testId={`book-add-input-${side}`}
+              hint={{
+                does: `Search the workbook (or switch to Global) and pick a name to add it as a ${side}. The list stays open so you can add several.`,
+                note: "Any Yahoo symbol works too: type it and press Enter. Paste a list (O, PLD, AVB) and press Enter to add them all. A name on the other side moves over with its date, size and note.",
+              }}
+            />
+          </div>
+        )}
       </div>
-      {props.addNote && <div className="px-2 py-1 text-[10px] text-amber-400" data-testid={`book-add-note-${side}`}>{props.addNote}</div>}
+      {props.addNote && !readOnly && <div className="px-2 py-1 text-[10px] text-amber-400" data-testid={`book-add-note-${side}`}>{props.addNote}</div>}
       {positions.length === 0 ? (
         <div className="px-3 py-6 text-[11px] text-muted-foreground text-center" data-testid={`${p}-empty`}>
-          No {side}s yet. Type tickers above (comma-separated is fine) or pick from Global.
+          {readOnly ? `No ${side}s on ${asOf}.` : `No ${side}s yet. Search above to add one.`}
         </div>
       ) : (
         <div className="overflow-auto max-h-[70vh]" data-scroll-table="">
@@ -645,11 +995,19 @@ function SideCard(props: {
                 <th className="text-left px-1.5 py-1 font-normal"><SortHeader label="Ticker" columnKey="t" sort={sort} hintId="book-col-ticker" /></th>
                 <th className="text-right px-1 py-1 font-normal"><SortHeader label="Size %" columnKey="w" sort={sort} align="right" hintId="book-col-size" /></th>
                 <th className="text-left px-1 py-1 font-normal"><SortHeader label="Added" columnKey="at" sort={sort} hintId="book-col-added" /></th>
-                <th className="text-right px-1 py-1 font-normal"><SortHeader label="P&L since added" columnKey="ret" sort={sort} align="right" hintId="book-col-pnl" /></th>
-                <th className="text-right px-1 py-1 font-normal"><SortHeader label="P&L last day" columnKey="d1" sort={sort} align="right" hintId="book-col-pnl1d" /></th>
+                <th className="text-right px-1 py-1 font-normal">
+                  {asOf
+                    ? <SortHeader label={`P&L to ${shortDate(asOf)}`} columnKey="ret" sort={sort} align="right" hintId="book-col-pnl-asof" />
+                    : <SortHeader label="P&L" columnKey="ret" sort={sort} align="right" hintId="book-col-pnl" />}
+                </th>
+                <th className="text-right px-1 py-1 font-normal">
+                  {asOf
+                    ? <SortHeader label={`Since ${shortDate(asOf)}`} columnKey="d1" sort={sort} align="right" hintId="book-col-since" />
+                    : <SortHeader label="1D" columnKey="d1" sort={sort} align="right" hintId="book-col-pnl1d" />}
+                </th>
                 <th className="text-left px-1.5 py-1 font-normal"><SortHeader label={`Top ${topK} correlated`} columnKey="top" sort={sort} hintId="book-col-top" /></th>
-                <th className="text-left px-1 py-1 font-normal"><SortHeader label={side === "long" ? "Best hedge in book" : "Best offset in book"} columnKey="hedge" sort={sort} hintId="book-col-hedge" /></th>
-                <th className="px-1 py-1" />
+                <th className="text-left px-1 py-1 font-normal"><SortHeader label={side === "long" ? "Best hedge" : "Best offset"} columnKey="hedge" sort={sort} hintId="book-col-hedge" /></th>
+                {!readOnly && <th className="px-1 py-1" />}
               </tr>
             </thead>
             <tbody>
@@ -664,33 +1022,43 @@ function SideCard(props: {
                       <div className="flex items-center gap-1">
                         <span className={`font-mono font-semibold ${accent}`}>{pos.t}</span>
                         <OpenInChartsButton ticker={pos.t} source="Long/Short Book" testId={`book-open-charts-${pos.t}`} />
-                        {pos.note && <span title={pos.note}><StickyNote className="w-3 h-3 text-amber-400" /></span>}
+                        {pos.note && (
+                          <button type="button" title={pos.note} onClick={() => !readOnly && props.onNote(pos.t)} className="text-amber-400" data-testid={`book-note-icon-${side}-${pos.t}`} aria-label={`Note for ${pos.t}`}>
+                            <StickyNote className="w-3 h-3" />
+                          </button>
+                        )}
                       </div>
-                      <div className="text-[10px] text-muted-foreground truncate max-w-[150px]" title={nameOf.get(pos.t)}>{nameOf.get(pos.t) ?? ""}</div>
+                      <div className="text-[10px] text-muted-foreground truncate max-w-[160px]" title={nameOf.get(pos.t)}>{nameOf.get(pos.t) ?? ""}</div>
                     </td>
                     <td className="px-1 py-1 text-right">
-                      <input
-                        type="number"
-                        step="0.5"
-                        min="0"
-                        value={pos.w ?? ""}
-                        placeholder="—"
-                        onChange={(e) => props.onPatch(pos.t, { w: e.target.value === "" ? null : Math.max(0, Number(e.target.value)) })}
-                        className="w-14 h-6 bg-background border border-border/60 rounded px-1 text-right text-[11px] font-mono"
-                        aria-label={`Size of ${pos.t} in % of capital`}
-                        data-testid={`book-weight-${side}-${pos.t}`}
-                      />
+                      {readOnly ? <span className="font-mono">{pos.w ?? "—"}</span> : (
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="0"
+                          value={pos.w ?? ""}
+                          placeholder="—"
+                          onChange={(e) => props.onPatch(pos.t, { w: e.target.value === "" ? null : Math.max(0, Number(e.target.value)) })}
+                          className="w-14 h-6 bg-background border border-border/60 rounded px-1 text-right text-[11px] font-mono"
+                          aria-label={`Size of ${pos.t} in % of capital`}
+                          data-testid={`book-weight-${side}-${pos.t}`}
+                        />
+                      )}
                     </td>
                     <td className="px-1 py-1">
-                      <DateInput value={pos.at} onChange={(v) => { if (/^\d{4}-\d{2}-\d{2}$/.test(v)) props.onPatch(pos.t, { at: v }); }} max={localDate()} data-testid={`book-added-${side}-${pos.t}`} />
+                      {readOnly ? <span className="font-mono">{pos.at}</span> : (
+                        <DateInput value={pos.at} onChange={(v) => { if (/^\d{4}-\d{2}-\d{2}$/.test(v)) props.onPatch(pos.t, { at: v }); }} max={bookToday()} data-testid={`book-added-${side}-${pos.t}`} />
+                      )}
                     </td>
                     <td className={`px-1 py-1 text-right font-mono ${pnlClass(pf ? sign * pf.ret : NaN)}`}
                       title={pf && Number.isFinite(pf.entryDay) ? `From the ${dayToIso(pf.entryDay)} close to the ${dayToIso(pf.lastDay)} close${side === "short" ? " (price fell = gain)" : ""}` : "No close on or just before the added date"}
                       data-testid={`book-pnl-${side}-${pos.t}`}>
                       {pf ? fmtPct(sign * pf.ret) : "—"}
                     </td>
-                    <td className={`px-1 py-1 text-right font-mono ${pnlClass(pf ? sign * pf.ret1d : NaN)}`} title={pf ? `Last bar ${dayToIso(pf.lastDay)}` : ""}>
-                      {pf ? fmtPct(sign * pf.ret1d, 2) : "—"}
+                    <td className={`px-1 py-1 text-right font-mono ${pnlClass(pf ? sign * pf.ret2 : NaN)}`}
+                      title={pf ? (asOf ? (Number.isFinite(pf.sinceFrom) ? `From the ${dayToIso(pf.sinceFrom)} close to the ${dayToIso(pf.sinceTo)} close` : "") : `Last bar ${dayToIso(pf.lastDay)}`) : ""}
+                      data-testid={`book-pnl2-${side}-${pos.t}`}>
+                      {pf ? fmtPct(sign * pf.ret2, asOf ? 1 : 2) : "—"}
                     </td>
                     <td className="px-1.5 py-1">
                       <div className="flex flex-wrap gap-1" data-testid={`book-top-${side}-${pos.t}`}>
@@ -699,7 +1067,7 @@ function SideCard(props: {
                             : nbs.length === 0 ? <span className="text-muted-foreground">—</span>
                               : nbs.map((nb, i) => (
                                 <NeighborChip key={nb.label} focus={pos.t} nb={nb} side={side} sideOf={sideOf} nameOf={nameOf} freq={freq}
-                                  testId={`book-nb-${side}-${pos.t}-${i}`} actions={props.actions} />
+                                  testId={`book-nb-${side}-${pos.t}-${i}`} readOnly={readOnly} actions={props.actions} />
                               ))}
                       </div>
                     </td>
@@ -710,17 +1078,11 @@ function SideCard(props: {
                         </span>
                       ) : <span className="text-muted-foreground">{!hasResult || !props.computed.includes(pos.t) ? "" : props.otherCount === 0 ? `no ${other}s` : "—"}</span>}
                     </td>
-                    <td className="px-1 py-1 whitespace-nowrap">
-                      <div className="flex items-center gap-0.5">
-                        <NoteButton side={side} pos={pos} onSave={(note) => props.onPatch(pos.t, { note })} />
-                        <Hinted id="book-flip"><button type="button" onClick={() => props.onFlip(pos.t)} className="p-0.5 text-muted-foreground hover:text-foreground" aria-label={`Move ${pos.t} to ${other}s`} data-testid={`book-flip-${side}-${pos.t}`}>
-                          <ArrowLeftRight className="w-3 h-3" />
-                        </button></Hinted>
-                        <Hinted id="book-remove"><button type="button" onClick={() => props.onRemove(pos.t)} className="p-0.5 text-muted-foreground hover:text-rose-400" aria-label={`Remove ${pos.t}`} data-testid={`book-remove-${side}-${pos.t}`}>
-                          <X className="w-3 h-3" />
-                        </button></Hinted>
-                      </div>
-                    </td>
+                    {!readOnly && (
+                      <td className="px-1 py-1 whitespace-nowrap">
+                        <RowMenu side={side} t={pos.t} onFlip={() => props.onFlip(pos.t)} onNote={() => props.onNote(pos.t)} onRemove={() => props.onRemove(pos.t)} />
+                      </td>
+                    )}
                   </tr>
                 );
               })}
@@ -732,32 +1094,22 @@ function SideCard(props: {
   );
 }
 
-function NoteButton({ side, pos, onSave }: { side: Side; pos: Position; onSave: (note: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const [text, setText] = useState(pos.note);
-  useEffect(() => { if (open) setText(pos.note); }, [open, pos.note]);
+function RowMenu({ side, t, onFlip, onNote, onRemove }: { side: Side; t: string; onFlip: () => void; onNote: () => void; onRemove: () => void }) {
+  const other: Side = side === "long" ? "short" : "long";
   return (
-    <Popover open={open} onOpenChange={(o) => { if (!o && text !== pos.note) onSave(text); setOpen(o); }}>
-      <Hinted id="book-note"><PopoverTrigger asChild>
-        <button type="button" className={`p-0.5 hover:text-foreground ${pos.note ? "text-amber-400" : "text-muted-foreground"}`} aria-label={`Note for ${pos.t}`} data-testid={`book-note-${side}-${pos.t}`}>
-          <StickyNote className="w-3 h-3" />
+    <DropdownMenu>
+      <Hinted id="book-row-menu"><DropdownMenuTrigger asChild>
+        <button type="button" className="p-0.5 text-muted-foreground hover:text-foreground" aria-label={`Actions for ${t}`} data-testid={`book-row-menu-${side}-${t}`}>
+          <MoreHorizontal className="w-3.5 h-3.5" />
         </button>
-      </PopoverTrigger></Hinted>
-      <PopoverContent className="w-72 p-2 space-y-1" align="end" onCloseAutoFocus={(e) => e.preventDefault()}>
-        <div className="text-[11px] font-semibold">{pos.t} · thesis / plan</div>
-        <textarea
-          value={text}
-          onChange={(e) => setText(e.target.value.slice(0, 2000))}
-          rows={5}
-          className="w-full bg-background border border-border rounded p-1 text-[11px]"
-          placeholder="Why you hold it, the catalyst, where you'd exit…"
-          data-testid={`book-note-text-${side}-${pos.t}`}
-        />
-        <div className="flex justify-end">
-          <Button size="sm" className="h-6 px-2 text-[11px]" onClick={() => { onSave(text); setOpen(false); }} data-testid={`book-note-save-${side}-${pos.t}`}>Save</Button>
-        </div>
-      </PopoverContent>
-    </Popover>
+      </DropdownMenuTrigger></Hinted>
+      <DropdownMenuContent align="end" className="text-xs">
+        <DropdownMenuItem onSelect={onFlip} data-testid={`book-flip-${side}-${t}`}>Move to {other}s</DropdownMenuItem>
+        <DropdownMenuItem onSelect={onNote} data-testid={`book-note-${side}-${t}`}>Note…</DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={onRemove} className="text-rose-400 focus:text-rose-400" data-testid={`book-remove-${side}-${t}`}>Remove</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -766,7 +1118,7 @@ function NoteButton({ side, pos, onSave }: { side: Side; pos: Position; onSave: 
 type PairRow = { key: string; a: string; b: string; sa: Side; sb: Side; kind: "hedge" | "long2" | "short2"; rho: number; n: number };
 const KIND_LABEL: Record<PairRow["kind"], string> = { hedge: "Long vs short (hedge)", long2: "Two longs (same bet)", short2: "Two shorts (same bet)" };
 
-function BookPairsCard({ pairs, hasResult, freq }: { pairs: PairRow[]; hasResult: boolean; freq: Freq }) {
+function BookPairsPanel({ pairs, hasResult, freq }: { pairs: PairRow[]; hasResult: boolean; freq: Freq }) {
   const [kind, setKind] = useState<"all" | "hedge" | "same">("all");
   const sort = useTableSort<PairRow>("rho", "desc", "desc", "book-pairs");
   const shown = sort.apply(
@@ -774,9 +1126,9 @@ function BookPairsCard({ pairs, hasResult, freq }: { pairs: PairRow[]; hasResult
     (p, k) => (k === "pair" ? `${p.a}/${p.b}` : k === "kind" ? KIND_LABEL[p.kind] : k === "n" ? p.n : p.rho),
   );
   return (
-    <div className="border border-border/40 rounded" data-testid="book-pairs-card">
-      <div className="flex items-center gap-2 px-2 py-1.5 border-b border-border/40 flex-wrap">
-        <span className="text-xs font-semibold">Pairs inside your book</span>
+    <div data-testid="book-pairs-card">
+      <div className="flex items-center gap-1 px-2 py-1.5">
+        <span className="text-[11px] text-muted-foreground">Every pair of your positions and how closely they move.</span>
         <div className="flex items-center gap-1 ml-auto">
           {([["all", "All"], ["hedge", "Hedges"], ["same", "Same bet"]] as const).map(([k, label]) => (
             <Hinted key={k} id={`book-pairs-${k}`}><button type="button" onClick={() => setKind(k)} data-testid={`book-pairs-${k}`}
@@ -820,66 +1172,67 @@ function BookPairsCard({ pairs, hasResult, freq }: { pairs: PairRow[]; hasResult
   );
 }
 
-// ── Quick lookup ────────────────────────────────────────────────────────────
+// ── Lookup ──────────────────────────────────────────────────────────────────
 
-function LookupCard(props: {
+function LookupPanel(props: {
   lookup: string;
-  lookupText: string;
-  setLookupText: (v: string) => void;
   onLookup: (sym: string) => void;
   onClear: () => void;
+  pickerTickers: { ticker: string; name?: string }[];
   neighbors: Neighbor[];
-  running: boolean;
   waitingRun: boolean;
   resultReady: boolean;
   noData: boolean;
   nameOf: Map<string, string>;
   sideOf: Map<string, Side>;
   freq: Freq;
+  readOnly: boolean;
   actions: { add: (side: Side, sym: string) => void; lookup: (sym: string) => void };
 }) {
-  const { lookup, neighbors, nameOf, sideOf } = props;
+  const { lookup, neighbors, nameOf, sideOf, readOnly } = props;
   const inBook = lookup ? sideOf.get(lookup) : undefined;
   return (
-    <div className="border border-border/40 rounded" data-testid="book-lookup-card">
-      <div className="flex items-center gap-1 px-2 py-1.5 border-b border-border/40 flex-wrap">
-        <span className="text-xs font-semibold mr-1">Most correlated with</span>
-        <Hinted id="book-lookup-input"><Input
-          value={props.lookupText}
-          onChange={(e) => props.setLookupText(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter") props.onLookup(props.lookupText); }}
-          placeholder="any ticker"
-          className="h-7 w-28 text-xs font-mono"
-          data-testid="book-lookup-input"
-        /></Hinted>
-        <Hinted id="book-lookup-btn"><Button size="sm" variant="outline" className="h-7 px-2 text-xs gap-1" onClick={() => props.onLookup(props.lookupText)} data-testid="book-lookup-btn">
-          <Search className="w-3 h-3" /> Look up
-        </Button></Hinted>
-        <GlobalPickButton testId="book-lookup-global" onPick={(sym) => { props.setLookupText(sym); props.onLookup(sym); }} />
+    <div data-testid="book-lookup-card">
+      <div className="flex items-center gap-2 px-2 py-1.5 flex-wrap">
+        <span className="text-[11px] font-semibold">Most correlated with</span>
+        <UnifiedTickerPicker
+          tickers={props.pickerTickers}
+          value={lookup}
+          onChange={(sym) => props.onLookup(sym)}
+          label=""
+          placeholder="Search any ticker or name…"
+          testId="book-lookup-input"
+          hint={{
+            does: "Pick any ticker (workbook, Global, or a Yahoo symbol) to list the names it moves with most in the pool.",
+            note: "Nothing is saved; it doesn't touch the book.",
+          }}
+        />
         {lookup && (
           <Hinted id="book-lookup-clear"><button type="button" onClick={props.onClear} className="p-0.5 text-muted-foreground hover:text-foreground" aria-label="Clear lookup" data-testid="book-lookup-clear">
             <X className="w-3 h-3" />
           </button></Hinted>
         )}
+        {lookup && !readOnly && (
+          <div className="ml-auto flex items-center gap-1">
+            <Hinted id="book-lookup-add-long"><Button size="sm" variant="outline" className="h-6 px-1.5 text-[10px]" disabled={inBook === "long"} onClick={() => props.actions.add("long", lookup)} data-testid="book-lookup-add-long">+ Long</Button></Hinted>
+            <Hinted id="book-lookup-add-short"><Button size="sm" variant="outline" className="h-6 px-1.5 text-[10px]" disabled={inBook === "short"} onClick={() => props.actions.add("short", lookup)} data-testid="book-lookup-add-short">+ Short</Button></Hinted>
+          </div>
+        )}
       </div>
       {!lookup ? (
-        <div className="px-3 py-6 text-[11px] text-muted-foreground text-center">Type any ticker to list the names it moves with most in this scope.</div>
+        <div className="px-3 py-6 text-[11px] text-muted-foreground text-center">Search any ticker to list the names it moves with most.</div>
       ) : !props.resultReady && props.waitingRun ? (
-        <div className="px-3 py-6 text-[11px] text-muted-foreground text-center">Press Run to correlate {lookup} with this scope.</div>
+        <div className="px-3 py-6 text-[11px] text-muted-foreground text-center">Press Run to correlate {lookup} with this pool.</div>
       ) : !props.resultReady ? (
         <div className="px-3 py-6 text-[11px] text-muted-foreground text-center flex items-center justify-center gap-1"><Loader2 className="w-3 h-3 animate-spin" /> Correlating {lookup}…</div>
       ) : props.noData ? (
         <div className="px-3 py-6 text-[11px] text-amber-400 text-center">No price history for {lookup} in this window.</div>
       ) : (
-        <div className="p-2 space-y-1">
+        <div className="px-2 pb-2 space-y-1">
           <div className="flex items-center gap-1 text-[11px]">
             <span className="font-mono font-semibold">{lookup}</span>
             {inBook && <SideTag side={inBook} />}
             <span className="text-muted-foreground truncate">{nameOf.get(lookup) ?? ""}</span>
-            <div className="ml-auto flex items-center gap-1">
-              <Hinted id="book-lookup-add-long"><Button size="sm" variant="outline" className="h-6 px-1.5 text-[10px]" disabled={inBook === "long"} onClick={() => props.actions.add("long", lookup)} data-testid="book-lookup-add-long">+ Long</Button></Hinted>
-              <Hinted id="book-lookup-add-short"><Button size="sm" variant="outline" className="h-6 px-1.5 text-[10px]" disabled={inBook === "short"} onClick={() => props.actions.add("short", lookup)} data-testid="book-lookup-add-short">+ Short</Button></Hinted>
-            </div>
           </div>
           <div className="overflow-auto max-h-[50vh]" data-scroll-table="">
             <table className="w-full text-[11px]">
@@ -904,8 +1257,12 @@ function LookupCard(props: {
                       <td className={`px-1 py-1 text-right font-mono ${rhoClass(nb.rho)}`} title={`${nb.n} ${props.freq} returns`}>{fmtRho(nb.rho)}</td>
                       <td className="px-1 py-1 whitespace-nowrap text-right">
                         <OpenInChartsButton ticker={lookup} pairB={nb.label} source="Long/Short Book" testId={`book-lookup-chart-${nb.label}`} className="mr-1" />
-                        <Hinted id="book-lookup-row-long"><button type="button" disabled={s === "long"} onClick={() => props.actions.add("long", nb.label)} className="px-1 text-[10px] text-emerald-400 disabled:opacity-30" data-testid={`book-lookup-row-long-${nb.label}`}>+L</button></Hinted>
-                        <Hinted id="book-lookup-row-short"><button type="button" disabled={s === "short"} onClick={() => props.actions.add("short", nb.label)} className="px-1 text-[10px] text-rose-400 disabled:opacity-30" data-testid={`book-lookup-row-short-${nb.label}`}>+S</button></Hinted>
+                        {!readOnly && (
+                          <>
+                            <Hinted id="book-lookup-row-long"><button type="button" disabled={s === "long"} onClick={() => props.actions.add("long", nb.label)} className="px-1 text-[10px] text-emerald-400 disabled:opacity-30" data-testid={`book-lookup-row-long-${nb.label}`}>+L</button></Hinted>
+                            <Hinted id="book-lookup-row-short"><button type="button" disabled={s === "short"} onClick={() => props.actions.add("short", nb.label)} className="px-1 text-[10px] text-rose-400 disabled:opacity-30" data-testid={`book-lookup-row-short-${nb.label}`}>+S</button></Hinted>
+                          </>
+                        )}
                       </td>
                     </tr>
                   );
@@ -919,17 +1276,16 @@ function LookupCard(props: {
   );
 }
 
-// ── Most correlated pairs in the scope ──────────────────────────────────────
+// ── Most correlated pairs in the pool ───────────────────────────────────────
 
-function TopPairsCard({ result, nameOf, sideOf }: { result: BookCorrResult | null; nameOf: Map<string, string>; sideOf: Map<string, Side> }) {
+function TopPairsPanel({ result, nameOf, sideOf }: { result: BookCorrResult | null; nameOf: Map<string, string>; sideOf: Map<string, Side> }) {
   return (
-    <div className="border border-border/40 rounded" data-testid="book-top-pairs-card">
-      <div className="px-2 py-1.5 border-b border-border/40 text-xs font-semibold">Most correlated pairs in the scope</div>
+    <div data-testid="book-top-pairs-card">
       {!result ? (
         <div className="px-3 py-6 text-[11px] text-muted-foreground text-center">…</div>
       ) : result.topPairs === null ? (
         <div className="px-3 py-6 text-[11px] text-muted-foreground text-center">
-          {result.candidateCount.toLocaleString()} names is too many to rank every pair here. Narrow the scope, or use Correlation › Matrix.
+          {result.candidateCount.toLocaleString()} names is too many to rank every pair here. Narrow the pool (Compare against), or use Correlation › Matrix.
         </div>
       ) : result.topPairs.length === 0 ? (
         <div className="px-3 py-6 text-[11px] text-muted-foreground text-center">Not enough names with data.</div>
@@ -955,4 +1311,3 @@ function TopPairsCard({ result, nameOf, sideOf }: { result: BookCorrResult | nul
     </div>
   );
 }
-

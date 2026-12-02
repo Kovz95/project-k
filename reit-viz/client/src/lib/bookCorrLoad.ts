@@ -10,7 +10,7 @@
 import { loadBars } from "@/lib/yahooBars";
 import { resolveSeriesDataStatic } from "@/lib/macroStatic";
 import { createSweepPool } from "@/lib/sweepPool";
-import { computeBookCorr, isoToDay, type BookCorrResult, type BookCorrTask, type BookSeries } from "@/lib/bookCorr";
+import { computeBookCorr, cutSeries, isoToDay, type BookCorrResult, type BookCorrTask, type BookSeries } from "@/lib/bookCorr";
 
 export interface CachedSeries {
   label: string;
@@ -135,15 +135,16 @@ export async function ensureSeries(
   return report;
 }
 
-/** Series for the kernel, in request order (names with no data are left out). */
-export function seriesFor(syms: string[], cache: SeriesCache): BookSeries[] {
+/** Series for the kernel, in request order (names with no data are left out). With
+ *  `endDay`, each is cut there so the window ends on that day (an "as of" view). */
+export function seriesFor(syms: string[], cache: SeriesCache, endDay?: number): BookSeries[] {
   const out: BookSeries[] = [];
   const seen = new Set<string>();
   for (const s of syms) {
     if (seen.has(s)) continue;
     seen.add(s);
     const c = cache.get(s);
-    if (c) out.push({ label: c.label, days: c.days, values: c.values });
+    if (c) out.push(cutSeries({ label: c.label, days: c.days, values: c.values }, endDay));
   }
   return out;
 }

@@ -10,8 +10,14 @@ import { useSyncExternalStore } from "react";
 import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
 import { BOOK_TAG_COLUMN_ID, setVirtualTagColumn } from "@/lib/tickerTagsCore";
 import type { SerializedGroupScope } from "@/lib/useGroupScope";
+import {
+  appendLog, diffBook, normalizeLog, normalizeSnapshots, seedLog, sortSnapshots,
+  type BookLogEntry, type BookSnapshot,
+} from "@/lib/bookHistory";
 
 export const BOOK_KEY = "reit-viz:book";
+/** Saved snapshots (docs/book-redesign-plan.md §4), shared by both data modes like the book. */
+export const BOOK_SNAPSHOTS_KEY = "reit-viz:book:snapshots";
 export const BOOK_TAG_COLUMN_NAME = "Book";
 export type BookSide = "long" | "short";
 export type BookFreq = "daily" | "weekly";
@@ -36,6 +42,8 @@ export interface BookBlob {
   topK: number;
   hideBook: boolean;
   scope: SerializedGroupScope | null;
+  /** Automatic change log (lib/bookHistory): the book on any past date. Kept by the store. */
+  log?: BookLogEntry[];
 }
 
 export const BOOK_WINDOWS = [60, 120, 252, 504] as const;
@@ -81,6 +89,7 @@ export function normalizeBook(v: any): BookBlob {
     topK: (BOOK_TOPKS as readonly number[]).includes(v.topK) ? v.topK : BOOK_DEFAULTS.topK,
     hideBook: !!v.hideBook,
     scope: v.scope && typeof v.scope === "object" ? v.scope : null,
+    log: normalizeLog(v.log),
   };
 }
 
@@ -178,12 +187,91 @@ export const getBookServerRev = (): number => serverRev;
 /**
  * Replace the book (Book.tsx's edits). Saved locally at once and to the server
  * (debounced). Callers wait for whenBookHydrated() first, so a stale boot copy never
- * overwrites a newer server value.
+ * overwrites a newer server value. The change log is the store's: the caller's `log`
+ * is ignored, and the positions that changed are appended to it (a book with no log
+ * yet is first recorded as it stands, each name on its added date).
  */
 export function setBook(next: BookBlob): void {
   const n = normalizeBook(next);
-  lastLocalEdit = Date.now();
+  const now = Date.now();
+  const today = bookToday();
+  const prevLog = book.log ?? [];
+  const base = prevLog.length ? prevLog : seedLog(book, today, now - 1);
+  n.log = appendLog(base, diffBook(book, n, today, now));
+  lastLocalEdit = now;
   if (apply(n, false) && hydrated) saveServerPref(BOOK_KEY, n);
+}
+
+/** The change log (seeded from the current book when it has none yet). */
+export function getBookLog(): BookLogEntry[] {
+  return book.log?.length ? book.log : seedLog(book, bookToday(), 0);
+}
+
+// ── Snapshots ───────────────────────────────────────────────────────────────
+
+function readLocalSnapshots(): BookSnapshot[] {
+  try {
+    if (typeof localStorage === "undefined") return [];
+    const raw = localStorage.getItem(BOOK_SNAPSHOTS_KEY);
+    return normalizeSnapshots(raw ? JSON.parse(raw) : []);
+  } catch {
+    return [];
+  }
+}
+
+let snapshots: BookSnapshot[] = readLocalSnapshots();
+let snapshotsHydrated = false;
+const snapListeners = new Set<() => void>();
+const emitSnaps = () => { for (const l of snapListeners) l(); };
+
+function hydrateSnapshots(): void {
+  if (typeof window === "undefined") return;
+  loadServerPref<BookSnapshot[]>(BOOK_SNAPSHOTS_KEY)
+    .then((v) => { if (v) snapshots = normalizeSnapshots(v); })
+    .catch(() => { /* offline: keep the local copy */ })
+    .finally(() => { snapshotsHydrated = true; emitSnaps(); });
+}
+
+function saveSnapshots(next: BookSnapshot[]): void {
+  snapshots = sortSnapshots(next);
+  if (snapshotsHydrated) saveServerPref(BOOK_SNAPSHOTS_KEY, snapshots);
+  else try { localStorage.setItem(BOOK_SNAPSHOTS_KEY, JSON.stringify(snapshots)); } catch { /* quota */ }
+  emitSnaps();
+}
+
+export const getBookSnapshots = (): BookSnapshot[] => snapshots;
+export const areBookSnapshotsHydrated = (): boolean => snapshotsHydrated;
+
+/**
+ * Save the current book as a snapshot for `date`. `replaceId` overwrites that snapshot
+ * (the "replace the one on this date" choice); otherwise a new one is added.
+ */
+export function saveBookSnapshot(opts: { date: string; note: string; replaceId?: string | null; from?: BookBlob }): BookSnapshot {
+  const b = opts.from ?? book;
+  const snap: BookSnapshot = {
+    id: `s_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+    date: opts.date,
+    savedAt: Date.now(),
+    note: opts.note.trim().slice(0, 500),
+    longs: b.longs.map((p) => ({ ...p })),
+    shorts: b.shorts.map((p) => ({ ...p })),
+    window: b.window,
+    freq: b.freq,
+    topK: b.topK,
+  };
+  saveSnapshots([...snapshots.filter((s) => s.id !== opts.replaceId), snap]);
+  return snap;
+}
+
+export function deleteBookSnapshot(id: string): void {
+  saveSnapshots(snapshots.filter((s) => s.id !== id));
+}
+
+export function useBookSnapshots(): BookSnapshot[] {
+  return useSyncExternalStore(
+    (cb) => { snapListeners.add(cb); return () => { snapListeners.delete(cb); }; },
+    getBookSnapshots, getBookSnapshots,
+  );
 }
 
 // ── Hooks ───────────────────────────────────────────────────────────────────
@@ -210,5 +298,6 @@ export function useBookServerRev(): number {
 if (typeof window !== "undefined") {
   publishColumn();
   void hydrateBook(true);
+  hydrateSnapshots();
   window.addEventListener("focus", () => void hydrateBook());
 }
