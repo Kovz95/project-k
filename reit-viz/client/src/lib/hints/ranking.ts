@@ -108,8 +108,12 @@ export const RANKING_HINTS: HintCatalog = {
 
   // ── Scope row ─────────────────────────────────────────────────────────────
   "rank-group-by": {
-    does: "Group the rows by a classification level, each group headed by its member count and average composite Z; groups sort by that average.",
-    read: "Ranks keep running across groups. Click a header to collapse the group.",
+    does: "Group the rows by a classification level or a tag column, each group headed by its member count and average composite Z; groups sort by that average.",
+    read: "Ranks keep running across groups. Click a header to collapse the group. “Book (Long / Short)” splits your longs, your shorts and names not in the book (listed last).",
+  },
+  "rank-book": {
+    does: "This name is in your Long/Short Book: L = long, S = short.",
+    note: "Filter to the book with the “Book” dropdown in the filter row; edit the book on the Long/Short Book page.",
   },
   "rank-export-csv": { does: "Download the ranked table as shown (visible columns, current filters and sort, plus attribution when on) as CSV with plain numbers." },
   "ranking-open-wall": { does: "Create a Chart Wall whose tiles follow this ranked order, then open Walls." },

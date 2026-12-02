@@ -3,9 +3,10 @@
 // best hedge already in the book, pairs that double a bet, a quick lookup for any
 // symbol, and the most correlated pairs in the scope.
 //
-// Persistence: ONE server pref blob (`reit-viz:book`, shared by both data modes —
-// positions are real-world, not vendor data). Kernel: lib/bookCorr.ts (worker:
-// workers/bookCorr.worker.ts); loading: lib/bookCorrLoad.ts.
+// Persistence: lib/bookStore.ts (ONE server pref blob `reit-viz:book`, shared by both
+// data modes, loaded app-wide). The store also publishes the built-in "Book" tag column
+// (Long / Short), so every page can filter by the book. Kernel: lib/bookCorr.ts
+// (worker: workers/bookCorr.worker.ts); loading: lib/bookCorrLoad.ts.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeftRight, Briefcase, Loader2, Play, Plus, RefreshCw, Search, StickyNote, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -22,99 +23,24 @@ import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { useGroupScope, type SerializedGroupScope } from "@/lib/useGroupScope";
 import { scopeSymbolOf } from "@/lib/scopeResolve";
 import type { ScopeRow } from "@/lib/groupScope";
-import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { localDate } from "@/lib/rankHistory";
 import { sinceForWindow } from "@/lib/yahooBars";
 import { getDates } from "@/lib/dataService";
-import { createTagColumn, getTagStore, setTagValueBulk, tagKeyOf, useTagVersion } from "@/lib/tickerTags";
+import {
+  BOOK_TOPKS as TOPKS, BOOK_WINDOWS as WINDOWS, getBook, getBookServerRev, setBook, useBookServerRev, whenBookHydrated,
+  type BookBlob, type BookFreq as Freq, type BookPosition as Position, type BookSide as Side,
+} from "@/lib/bookStore";
 import { focusPairRho, isoToDay, dayToIso, positionReturn, type BookCorrResult, type Neighbor } from "@/lib/bookCorr";
 import { ensureSeries, runBookCorr, seriesFor, type LoadReport, type SeriesCache } from "@/lib/bookCorrLoad";
 
-// ── Persisted state ─────────────────────────────────────────────────────────
+// ── Settings ────────────────────────────────────────────────────────────────
 
-export const BOOK_KEY = "reit-viz:book";
-type Side = "long" | "short";
-type Freq = "daily" | "weekly";
-
-interface Position {
-  /** Upper-case symbol (workbook ticker, Global price symbol or any Yahoo symbol). */
-  t: string;
-  /** Size in % of capital; null = not set. */
-  w: number | null;
-  note: string;
-  /** Date added (local YYYY-MM-DD) — the since-added return starts at that day's close. */
-  at: string;
-}
-
-interface BookBlob {
-  v: 1;
-  longs: Position[];
-  shorts: Position[];
-  /** Lookback in TRADING DAYS (weekly bars use days ÷ 5). */
-  window: number;
-  freq: Freq;
-  topK: number;
-  hideBook: boolean;
-  mirrorTags: boolean;
-  tagCol: string | null;
-  scope: SerializedGroupScope | null;
-}
-
-const WINDOWS = [60, 120, 252, 504] as const;
-const TOPKS = [3, 5, 10] as const;
-const DEFAULTS: BookBlob = { v: 1, longs: [], shorts: [], window: 252, freq: "daily", topK: 5, hideBook: false, mirrorTags: false, tagCol: null, scope: null };
 /** Past this many names the page waits for Run instead of recomputing on every change. */
 const AUTO_MAX = 600;
 /** The "most correlated pairs in scope" list is skipped past this many names (pairs grow with the square). */
 const PAIRS_MAX = 800;
 const SYM_RE = /^[A-Z0-9.^=*-]{1,20}$/;
-
-function normPositions(v: unknown): Position[] {
-  if (!Array.isArray(v)) return [];
-  const out: Position[] = [];
-  const seen = new Set<string>();
-  for (const p of v as any[]) {
-    const t = String(p?.t ?? "").trim().toUpperCase();
-    if (!t || seen.has(t)) continue;
-    seen.add(t);
-    const w = Number(p?.w);
-    out.push({
-      t,
-      w: p?.w === null || p?.w === undefined || p?.w === "" || !Number.isFinite(w) ? null : w,
-      note: typeof p?.note === "string" ? p.note : "",
-      at: typeof p?.at === "string" && /^\d{4}-\d{2}-\d{2}$/.test(p.at) ? p.at : localDate(),
-    });
-  }
-  return out;
-}
-
-function normalize(v: any): BookBlob {
-  if (!v || typeof v !== "object") return { ...DEFAULTS };
-  const longs = normPositions(v.longs);
-  const longSet = new Set(longs.map((p) => p.t));
-  return {
-    v: 1,
-    longs,
-    shorts: normPositions(v.shorts).filter((p) => !longSet.has(p.t)), // a name sits on one side only
-    window: WINDOWS.includes(v.window) ? v.window : DEFAULTS.window,
-    freq: v.freq === "weekly" ? "weekly" : "daily",
-    topK: TOPKS.includes(v.topK) ? v.topK : DEFAULTS.topK,
-    hideBook: !!v.hideBook,
-    mirrorTags: !!v.mirrorTags,
-    tagCol: typeof v.tagCol === "string" ? v.tagCol : null,
-    scope: v.scope && typeof v.scope === "object" ? v.scope : null,
-  };
-}
-
-function readLocal(): BookBlob {
-  try {
-    const raw = localStorage.getItem(BOOK_KEY);
-    return normalize(raw ? JSON.parse(raw) : null);
-  } catch {
-    return { ...DEFAULTS };
-  }
-}
 
 // ── Formatting ──────────────────────────────────────────────────────────────
 
@@ -139,7 +65,7 @@ function SideTag({ side }: { side: Side }) {
 export default function Book() {
   const { allTickers, universeTickers, isFiltered, filteredTickersList } = useUniverse();
   const workbookSet = useMemo(() => new Set(allTickers.map((t) => t.ticker.toUpperCase())), [allTickers]);
-  const { metas: globalMetas, loading: globalLoading } = useGlobalUniverse();
+  const { metas: globalMetas } = useGlobalUniverse();
   const nameOf = useMemo(() => {
     const m = new Map<string, string>();
     for (const g of globalMetas as ScopeRow[]) {
@@ -150,16 +76,14 @@ export default function Book() {
     return m;
   }, [globalMetas, allTickers]);
 
-  // ── Book state (boot from localStorage, then the server wins) ──
-  const boot = useMemo(readLocal, []);
+  // ── Book state (lib/bookStore: localStorage boot copy, then the server wins) ──
+  const boot = useMemo(getBook, []);
   const [longs, setLongs] = useState<Position[]>(boot.longs);
   const [shorts, setShorts] = useState<Position[]>(boot.shorts);
   const [windowDays, setWindowDays] = useState<number>(boot.window);
   const [freq, setFreq] = useState<Freq>(boot.freq);
   const [topK, setTopK] = useState<number>(boot.topK);
   const [hideBook, setHideBook] = useState<boolean>(boot.hideBook);
-  const [mirrorTags, setMirrorTags] = useState<boolean>(boot.mirrorTags);
-  const [tagCol, setTagCol] = useState<string | null>(boot.tagCol);
   const [hydrated, setHydrated] = useState(false);
 
   const wbRows = useMemo(
@@ -176,29 +100,36 @@ export default function Book() {
     setFreq(b.freq);
     setTopK(b.topK);
     setHideBook(b.hideBook);
-    setMirrorTags(b.mirrorTags);
-    setTagCol(b.tagCol);
     if (b.scope) scopeHydrate(b.scope);
   }, [scopeHydrate]);
 
+  const seenRev = useRef(-1);
   useEffect(() => {
     if (boot.scope) scopeHydrate(boot.scope);
     let cancelled = false;
-    loadServerPref<BookBlob>(BOOK_KEY).then((v) => {
+    void whenBookHydrated().then(() => {
       if (cancelled) return;
-      if (v) applyBlob(normalize(v));
+      seenRev.current = getBookServerRev();
+      applyBlob(getBook());
       setHydrated(true);
-    }).catch(() => { if (!cancelled) setHydrated(true); });
+    });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // The book changed on the server (another computer, read when this window regains focus).
+  const serverRev = useBookServerRev();
+  useEffect(() => {
+    if (!hydrated || serverRev === seenRev.current) return;
+    seenRev.current = serverRev;
+    applyBlob(getBook());
+  }, [hydrated, serverRev, applyBlob]);
 
   const scopeSer = scope.serialize();
-  const blobJson = JSON.stringify({ v: 1, longs, shorts, window: windowDays, freq, topK, hideBook, mirrorTags, tagCol, scope: scopeSer } satisfies BookBlob);
+  const blobJson = JSON.stringify({ v: 1, longs, shorts, window: windowDays, freq, topK, hideBook, scope: scopeSer } satisfies BookBlob);
   useEffect(() => {
     // Gate on hydration: a stale boot copy must never overwrite a newer server value.
     if (!hydrated) return;
-    saveServerPref(BOOK_KEY, JSON.parse(blobJson));
+    setBook(JSON.parse(blobJson));
   }, [hydrated, blobJson]);
 
   // ── Book edits ──
@@ -259,31 +190,6 @@ export default function Book() {
   };
   const patch = (side: Side, t: string, change: Partial<Position>) =>
     setSide(side)((list) => list.map((p) => (p.t === t ? { ...p, ...change } : p)));
-
-  // ── Mirror into the custom tag column "Book" (Long / Short) ──
-  const tagVersion = useTagVersion();
-  const bookSig = useMemo(() => JSON.stringify([longs.map((p) => p.t), shorts.map((p) => p.t)]), [longs, shorts]);
-  useEffect(() => {
-    // Wait for the Global file: tag keys are Global row ids once it has loaded.
-    if (!hydrated || !mirrorTags || globalLoading) return;
-    const timer = setTimeout(() => {
-      const store = getTagStore();
-      let col = tagCol && store.columns.some((c) => c.id === tagCol) ? tagCol : store.columns.find((c) => c.name.trim().toLowerCase() === "book")?.id ?? null;
-      if (!col) col = createTagColumn("Book");
-      if (!col) return;
-      if (col !== tagCol) setTagCol(col);
-      const [L, S] = JSON.parse(bookSig) as [string[], string[]];
-      setTagValueBulk(col, L, "Long");
-      setTagValueBulk(col, S, "Short");
-      // Names that left the book lose the Long / Short this page wrote; other values stay.
-      const inBook = new Set([...L, ...S].map((s) => tagKeyOf(s)));
-      const values = getTagStore().values[col] ?? {};
-      const gone = Object.entries(values).filter(([k, v]) => (v === "Long" || v === "Short") && !inBook.has(k)).map(([k]) => k);
-      if (gone.length) setTagValueBulk(col, gone, "");
-    }, 600);
-    return () => clearTimeout(timer);
-    // tagVersion: re-check when the column is deleted or edited elsewhere.
-  }, [hydrated, mirrorTags, globalLoading, bookSig, tagCol, tagVersion]);
 
   // ── What to correlate ──
   const bookSyms = useMemo(() => [...longs.map((p) => p.t), ...shorts.map((p) => p.t)], [longs, shorts]);
@@ -493,10 +399,9 @@ export default function Book() {
             <input type="checkbox" checked={hideBook} onChange={(e) => setHideBook(e.target.checked)} data-testid="book-hide-book" />
             <span>Hide names already in my book</span>
           </label></Hinted>
-          <Hinted id="book-mirror-tags"><label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={mirrorTags} onChange={(e) => setMirrorTags(e.target.checked)} data-testid="book-mirror-tags" />
-            <span>Copy to tag column “Book”</span>
-          </label></Hinted>
+          <Hinted id="book-filter-note"><span className="text-muted-foreground" data-testid="book-filter-note">
+            Filter any page by <span className="text-foreground">Book</span> (Long / Short)
+          </span></Hinted>
           <Hinted id="book-refresh"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px] gap-1" onClick={refresh} disabled={running} data-testid="book-refresh">
             <RefreshCw className="w-3 h-3" /> Refresh prices
           </Button></Hinted>

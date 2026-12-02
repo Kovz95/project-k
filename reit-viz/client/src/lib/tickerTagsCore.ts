@@ -10,6 +10,10 @@
 //   - otherwise its workbook ticker.
 // A lookup also tries the row's ticker and FactSet listing, so a value saved under
 // either spelling is found.
+//
+// Built-in columns (id "sys-…", e.g. the Long/Short Book, docs/book-filter-plan.md) sit
+// beside the user's store: computed in the client, read-only, never saved or sent.
+// getTagStore() returns both; getUserTagStore() only the user's (edits start from it).
 
 export interface TagColumn {
   id: string;
@@ -32,6 +36,11 @@ export const TAG_NAME_MAX = 40;
 export const TAG_VALUE_MAX = 60;
 
 export const isTagKey = (k: unknown): k is string => typeof k === "string" && k.startsWith(TAG_PREFIX);
+export const SYSTEM_TAG_PREFIX = "sys-";
+/** The built-in column fed by the Long/Short Book (lib/bookStore.ts). */
+export const BOOK_TAG_COLUMN_ID = "sys-book";
+/** True for a built-in column: read-only, not in the user's store or on the server. */
+export const isSystemTagColumn = (id: unknown): boolean => typeof id === "string" && id.startsWith(SYSTEM_TAG_PREFIX);
 export const tagFilterKey = (columnId: string): string => TAG_PREFIX + columnId;
 export const tagColumnIdOf = (key: string): string => key.slice(TAG_PREFIX.length);
 
@@ -42,13 +51,13 @@ function sanitize(raw: any): TagStore {
   if (!raw || typeof raw !== "object") return EMPTY;
   const columns: TagColumn[] = Array.isArray(raw.columns)
     ? raw.columns
-        .filter((c: any) => c && typeof c.id === "string" && typeof c.name === "string")
+        .filter((c: any) => c && typeof c.id === "string" && typeof c.name === "string" && !isSystemTagColumn(c.id))
         .map((c: any) => ({ id: c.id, name: c.name, createdAt: Number(c.createdAt) || 0 }))
     : [];
   const values: TagStore["values"] = {};
   if (raw.values && typeof raw.values === "object" && !Array.isArray(raw.values)) {
     for (const [col, m] of Object.entries(raw.values)) {
-      if (!m || typeof m !== "object") continue;
+      if (!m || typeof m !== "object" || isSystemTagColumn(col)) continue;
       const out: Record<string, string> = {};
       for (const [k, v] of Object.entries(m as Record<string, unknown>)) if (typeof v === "string" && v) out[up(k)] = v;
       values[col] = out;
@@ -67,11 +76,46 @@ function readCache(): TagStore {
   }
 }
 
-let store: TagStore = readCache();
+/** Upper-case ticker or FactSet listing → Global row id. Fed by loadGlobalRecords. */
+let globalIndex: Map<string, string> | null = null;
+
+/** The user's columns (cached copy of the server file). */
+let userStore: TagStore = readCache();
+/** Built-in columns: id → name + raw symbol → value. Keyed per company in rebuild(). */
+const virtualCols = new Map<string, { name: string; values: Record<string, string> }>();
+/** What every reader sees: built-in columns first, then the user's. */
+let store: TagStore = userStore;
 let version = 0;
 let liveColumns = new Set(store.columns.map((c) => c.id));
 
+function rebuild(): void {
+  if (virtualCols.size === 0) store = userStore;
+  else {
+    const columns: TagColumn[] = [];
+    const values: TagStore["values"] = { ...userStore.values };
+    for (const [id, v] of virtualCols) {
+      columns.push({ id, name: v.name, createdAt: 0 });
+      // Each symbol under its own spelling and under its company key (a Global row id
+      // once the Global file has loaded), so workbook and Global rows both match.
+      const keyed: Record<string, string> = {};
+      for (const [sym, val] of Object.entries(v.values)) {
+        const s = up(sym);
+        if (!s) continue;
+        keyed[s] = val;
+        const k = tagKeyOf(s);
+        if (k && k !== s && keyed[k] === undefined) keyed[k] = val;
+      }
+      values[id] = keyed;
+    }
+    store = { columns: [...columns, ...userStore.columns], values };
+  }
+  liveColumns = new Set(store.columns.map((c) => c.id));
+}
+
+/** User and built-in columns together: what filters, pickers and tables read. */
 export const getTagStore = (): TagStore => store;
+/** Only the user's columns: the base for edits and server comparisons. */
+export const getUserTagStore = (): TagStore => userStore;
 /** Bumps on every store or key-index change: put it in memo deps that filter by tag. */
 export const getTagVersion = (): number => version;
 
@@ -82,11 +126,11 @@ function notify(): void {
 
 /** Replace the cached store (server hydrate or a local edit). */
 export function setTagStore(next: TagStore, opts: { persist?: boolean } = {}): void {
-  store = sanitize(next);
-  liveColumns = new Set(store.columns.map((c) => c.id));
+  userStore = sanitize(next); // drops any built-in column: those are never saved
+  rebuild();
   if (opts.persist !== false) {
     try {
-      if (typeof localStorage !== "undefined") localStorage.setItem(TAGS_STORAGE_KEY, JSON.stringify(store));
+      if (typeof localStorage !== "undefined") localStorage.setItem(TAGS_STORAGE_KEY, JSON.stringify(userStore));
     } catch {
       /* quota: memory only */
     }
@@ -96,17 +140,33 @@ export function setTagStore(next: TagStore, opts: { persist?: boolean } = {}): v
 
 /** Re-read the localStorage copy (another tab changed it). */
 export function reloadTagStoreFromCache(): void {
-  store = readCache();
-  liveColumns = new Set(store.columns.map((c) => c.id));
+  userStore = readCache();
+  rebuild();
+  notify();
+}
+
+/**
+ * Publish (or, with null / no values, remove) a built-in read-only column. `values`
+ * maps any symbol spelling (workbook ticker, Global price symbol, Yahoo symbol) to its
+ * value. Ids must start with "sys-".
+ */
+export function setVirtualTagColumn(id: string, name: string, values: Record<string, string> | null): void {
+  if (!isSystemTagColumn(id)) return;
+  const prev = virtualCols.get(id);
+  if (!values || Object.keys(values).length === 0) {
+    if (!prev) return;
+    virtualCols.delete(id);
+  } else {
+    if (prev && prev.name === name && JSON.stringify(prev.values) === JSON.stringify(values)) return;
+    virtualCols.set(id, { name, values: { ...values } });
+  }
+  rebuild();
   notify();
 }
 
 export const isLiveTagColumn = (columnId: string): boolean => liveColumns.has(columnId);
 
 // ── Company keys ───────────────────────────────────────────────────────────
-
-/** Upper-case ticker or FactSet listing → Global row id. Fed by loadGlobalRecords. */
-let globalIndex: Map<string, string> | null = null;
 
 export function setTagGlobalIndex(rows: { ticker?: unknown; fdsTicker?: unknown }[]): void {
   if (!rows?.length) return;
@@ -121,6 +181,7 @@ export function setTagGlobalIndex(rows: { ticker?: unknown; fdsTicker?: unknown 
     if (f && !m.has(f)) m.set(f, up(r.ticker));
   }
   globalIndex = m;
+  rebuild(); // built-in columns re-key their symbols to Global row ids
   notify();
 }
 

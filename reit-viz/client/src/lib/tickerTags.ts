@@ -10,6 +10,8 @@ import { useSyncExternalStore } from "react";
 import {
   getTagStore,
   getTagVersion,
+  getUserTagStore,
+  isSystemTagColumn,
   isTagKey,
   reloadTagStoreFromCache,
   setTagStore,
@@ -26,6 +28,9 @@ import {
 } from "@/lib/tickerTagsCore";
 
 export * from "@/lib/tickerTagsCore";
+// The Long/Short Book loads with the tags and publishes the built-in "Book" column
+// (docs/book-filter-plan.md), so any page that filters by tag can filter by the book.
+import "@/lib/bookStore";
 
 const API = "/api/ticker-labels";
 
@@ -80,7 +85,7 @@ export function hydrateTags(force = false): Promise<void> {
       const server = JSON.parse(text);
       if (pending > 0) return;
       lastHydrate = Date.now();
-      const cur = getTagStore();
+      const cur = getUserTagStore();
       if (JSON.stringify(cur) !== JSON.stringify({ columns: server.columns ?? [], values: server.values ?? {} })) setTagStore(server);
     } catch {
       /* offline: keep the cache */
@@ -128,8 +133,9 @@ export function useTagVersion(): number {
 
 const clean = (v: string, max: number) => v.replace(/[\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 
+/** A copy of the USER's store (never the built-in columns) to edit and save. */
 function cloneStore(): TagStore {
-  const s = getTagStore();
+  const s = getUserTagStore();
   const values: TagStore["values"] = {};
   for (const [c, m] of Object.entries(s.values)) values[c] = { ...m };
   return { columns: s.columns.map((c) => ({ ...c })), values };
@@ -148,6 +154,7 @@ export function createTagColumn(name: string): string | null {
 }
 
 export function renameTagColumn(id: string, name: string): void {
+  if (isSystemTagColumn(id)) return;
   const n = clean(name, TAG_NAME_MAX);
   const s = cloneStore();
   const col = s.columns.find((c) => c.id === id);
@@ -158,6 +165,7 @@ export function renameTagColumn(id: string, name: string): void {
 }
 
 export function deleteTagColumn(id: string): void {
+  if (isSystemTagColumn(id)) return; // built-in: removed only by its source (the book)
   const s = cloneStore();
   s.columns = s.columns.filter((c) => c.id !== id);
   delete s.values[id];
@@ -184,6 +192,7 @@ export function setTagValue(columnId: string, row: RowLike, value: string): void
 /** Set (or clear, with "") one value on many companies in one request. */
 export function setTagValueBulk(columnId: string, rows: RowLike[], value: string): number {
   const v = clean(value, TAG_VALUE_MAX);
+  if (isSystemTagColumn(columnId)) return 0;
   const s = cloneStore();
   if (!s.columns.some((c) => c.id === columnId)) return 0;
   const col = (s.values[columnId] ??= {});

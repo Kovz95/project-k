@@ -1,14 +1,17 @@
 // Custom tag columns on Universe › Workbook and Universe › Global (docs/custom-tags-plan.md §2.4).
 // Both pages render these same pieces, so a column or value made on one shows on the other:
 // there is one store (lib/tickerTags) and one key per company.
+// Built-in columns (sys-…, the Long/Short Book) render read-only: no edit, rename or
+// delete, and they're never offered as a target for tagging.
 import { useEffect, useRef, useState } from "react";
-import { MoreVertical, Plus, Tag } from "lucide-react";
+import { Briefcase, MoreVertical, Plus, Tag } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Hinted } from "@/components/Hinted";
 import {
   createTagColumn,
   deleteTagColumn,
+  isSystemTagColumn,
   renameTagColumn,
   setTagValue,
   setTagValueBulk,
@@ -27,7 +30,7 @@ export function TagValueDatalists({ prefix }: { prefix: string }) {
   const store = useTickerTags();
   return (
     <>
-      {store.columns.map((c) => (
+      {store.columns.filter((c) => !isSystemTagColumn(c.id)).map((c) => (
         <datalist key={c.id} id={`${prefix}-tag-values-${c.id}`}>
           {tagColumnValues(c.id, store).map((v) => <option key={v} value={v} />)}
         </datalist>
@@ -97,6 +100,29 @@ export function AddTagColumnButton({ testId }: { testId: string }) {
 /** The ⋮ menu in a tag column header: rename, tag every shown row, delete. */
 export function TagColumnMenu({ column, shownRows, testId }: { column: TagColumn; shownRows: RowLike[]; testId: string }) {
   const n = shownRows.length;
+  if (isSystemTagColumn(column.id)) {
+    return (
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            onClick={(e) => e.stopPropagation()}
+            className="text-muted-foreground hover:text-foreground"
+            aria-label={`${column.name} column menu`}
+            data-testid={`${testId}-menu`}
+          >
+            <MoreVertical className="w-3 h-3" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="text-xs max-w-[240px]" onClick={(e) => e.stopPropagation()}>
+          <div className="px-2 py-1 text-[10px] text-muted-foreground leading-snug">Built in and read-only: Long / Short from your Long/Short Book.</div>
+          <DropdownMenuItem data-testid={`${testId}-open-book`} onSelect={() => { window.location.hash = "#/book"; }}>
+            Edit on Long/Short Book
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+  }
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -157,7 +183,9 @@ const NEW_COLUMN = "__new__";
  *  make one) and a value; every member gets it, so the list becomes a filter on every
  *  ticker picker. An empty value clears the column for these names. */
 export function TagMembersButton({ tickers, suggestedValue, testId }: { tickers: string[]; suggestedValue?: string; testId: string }) {
-  const store = useTickerTags();
+  const tagStore = useTickerTags();
+  // Built-in columns can't be written to.
+  const store = { ...tagStore, columns: tagStore.columns.filter((c) => !isSystemTagColumn(c.id)) };
   const [open, setOpen] = useState(false);
   const [columnId, setColumnId] = useState<string>("");
   const [newName, setNewName] = useState("");
@@ -286,6 +314,14 @@ export function TagMix({ tickers, testId }: { tickers: string[]; testId?: string
 
 /** Header label for a tag column (icon + name). */
 export function TagColumnLabel({ column }: { column: TagColumn }) {
+  if (isSystemTagColumn(column.id)) {
+    return (
+      <span className="inline-flex items-center gap-0.5 normal-case" title={`"${column.name}": Long / Short from your Long/Short Book. Read-only here; edit the book on its page.`}>
+        <Briefcase className="w-2.5 h-2.5 text-sky-600 dark:text-sky-300" />
+        {column.name}
+      </span>
+    );
+  }
   return (
     <span className="inline-flex items-center gap-0.5 normal-case" title={`Your tag column "${column.name}": click a cell to type a value. Shared with the other Universe tab.`}>
       <Tag className="w-2.5 h-2.5 text-violet-600 dark:text-violet-300" />
@@ -296,7 +332,40 @@ export function TagColumnLabel({ column }: { column: TagColumn }) {
 
 /** One editable tag cell: click → type (the column's values suggested) → Enter / blur saves,
  *  Escape cancels, clear the text to remove the value. */
-export function TagCell({ row, column, listId, testId, className = "py-1 px-2" }: { row: RowLike; column: TagColumn; listId: string; testId?: string; className?: string }) {
+export function TagCell(props: { row: RowLike; column: TagColumn; listId: string; testId?: string; className?: string }) {
+  return isSystemTagColumn(props.column.id) ? <SystemTagCell {...props} /> : <EditableTagCell {...props} />;
+}
+
+/** A built-in column's cell: the value as a badge (Long green, Short red), no editing. */
+function SystemTagCell({ row, column, testId, className = "py-1 px-2" }: { row: RowLike; column: TagColumn; testId?: string; className?: string }) {
+  useTickerTags(); // re-render on store changes
+  const value = tagValueOf(row as any, column.id) ?? "";
+  const tone = value === "Long" ? "text-emerald-700 dark:text-emerald-400 border-emerald-500/50"
+    : value === "Short" ? "text-rose-700 dark:text-rose-400 border-rose-500/50"
+      : "text-foreground border-border";
+  return (
+    <td
+      className={className}
+      title={value ? `${value} in your Long/Short Book. Read-only here: edit the book on its page.` : `Not in your Long/Short Book.`}
+      data-testid={testId}
+      data-value={value}
+    >
+      {value ? (
+        <a
+          href="#/book"
+          onClick={(e) => e.stopPropagation()}
+          className={`inline-block px-1 rounded border text-[10px] font-semibold leading-tight ${tone}`}
+        >
+          {value}
+        </a>
+      ) : (
+        <span className="opacity-30">·</span>
+      )}
+    </td>
+  );
+}
+
+function EditableTagCell({ row, column, listId, testId, className = "py-1 px-2" }: { row: RowLike; column: TagColumn; listId: string; testId?: string; className?: string }) {
   useTickerTags(); // re-render on store changes
   const value = tagValueOf(row as any, column.id) ?? "";
   const [editing, setEditing] = useState(false);

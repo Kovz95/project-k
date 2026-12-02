@@ -31,6 +31,7 @@ import ClassificationFilters, {
   type ClassFilters,
 } from "@/components/ClassificationFilters";
 import { useGeoFilter } from "@/lib/useGeoFilter";
+import { BOOK_TAG_COLUMN_ID, filterValueOf, isLiveTagColumn, isSystemTagColumn, isTagKey, tagColumnIdOf, tagFilterKey, tagValueOf, useTagColumns, useTagVersion } from "@/lib/tickerTags";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { useUniverse } from "@/lib/universeContext";
@@ -1021,6 +1022,10 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
   }, [effectiveRawRows, activeMetrics, sparklineMap, metricWeights, metricDirections]);
 
   const geo = useGeoFilter(compositeRows, "rank-geo");
+  // Tag filters (the built-in Book column included) re-run when tags or the book load
+  // or change (docs/book-filter-plan.md R1).
+  const tagVersion = useTagVersion();
+  const tagColumns = useTagColumns();
 
   // Page-level filters (scope/class/search/geo) → baseRows; per-column filters on top
   // → filteredRows; then sort. Grouping, counts, CSV and backtest all read `sorted`.
@@ -1033,7 +1038,8 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
     filtered = applyClassFilters(filtered, classFilters, search, manualTickers);
     filtered = geo.filterByGeo(filtered);
     return filtered;
-  }, [compositeRows, search, classFilters, manualTickers, activeMetrics, universeTickers, basketScope.members, geo.filterByGeo]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [compositeRows, search, classFilters, manualTickers, activeMetrics, universeTickers, basketScope.members, geo.filterByGeo, tagVersion]);
 
   cfLateDataRef.current = { rev: revisionMap, attr: attributionMap };
   const filteredRows = useMemo(
@@ -1101,12 +1107,16 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
   const groupOf = useCallback((t: string, lv: string) => (rowByTicker.get(t) as any)?.[lv] as string | undefined, [rowByTicker]);
   const applyFitted = useCallback((w: Record<string, number>, d: Record<string, number>) => { setMetricWeights(w); setMetricDirections(d); }, []);
 
+  // Group By a classification level or a tag column (Book: Long / Short / Not in book).
+  // A tag column that's gone (or an empty book) falls back to no grouping.
+  const tagGroupBy = isTagKey(groupBy) && isLiveTagColumn(tagColumnIdOf(groupBy)) ? groupBy : null;
   const grouped = useMemo(() => {
-    if (groupBy === "none") return null;
+    if (groupBy === "none" || (isTagKey(groupBy) && !tagGroupBy)) return null;
+    const restName = tagGroupBy === tagFilterKey(BOOK_TAG_COLUMN_ID) ? "Not in book" : tagGroupBy ? "Untagged" : "Unclassified";
     const out: { name: string; rows: CompositeRow[]; avgCompositeZ: number | null }[] = [];
     const map = new Map<string, CompositeRow[]>();
     for (const r of sorted) {
-      const name = ((r as any)[groupBy] as string) || "Unclassified";
+      const name = (tagGroupBy ? filterValueOf(r, tagGroupBy) : ((r as any)[groupBy] as string)) || restName;
       if (!map.has(name)) map.set(name, []);
       map.get(name)!.push(r);
     }
@@ -1116,13 +1126,16 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
       out.push({ name, rows, avgCompositeZ: avg });
     }
     out.sort((a, b) =>
-      a.avgCompositeZ === null && b.avgCompositeZ === null ? 0
+      // Untagged / not-in-book names go last when grouping by a tag column.
+      tagGroupBy && (a.name === restName) !== (b.name === restName) ? (a.name === restName ? 1 : -1)
+        : a.avgCompositeZ === null && b.avgCompositeZ === null ? 0
         : a.avgCompositeZ === null ? 1
         : b.avgCompositeZ === null ? -1
         : a.avgCompositeZ - b.avgCompositeZ
     );
     return out;
-  }, [sorted, groupBy]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sorted, groupBy, tagGroupBy, tagVersion]);
 
   useEffect(() => {
     setCollapsedGroups(new Set());
@@ -1816,6 +1829,11 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
               {visibleLevelsOf(CLASS_LEVELS).map((lv) => (
                 <SelectItem key={lv.key} value={lv.key} className="text-[11px]">{lv.fullLabel}</SelectItem>
               ))}
+              {tagColumns.map((c) => (
+                <SelectItem key={c.id} value={tagFilterKey(c.id)} className="text-[11px]" data-testid={`rank-group-by-${c.id}`}>
+                  {isSystemTagColumn(c.id) ? `${c.name} (Long / Short)` : `Tag: ${c.name}`}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
           <Hinted id="rank-export-csv"><Button variant="outline" size="sm" className="h-6 gap-1 text-[11px]" onClick={exportCSV} data-testid="rank-export-csv">
@@ -2060,6 +2078,16 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                       {row.ticker}
                       <ExternalLink className="w-2.5 h-2.5 opacity-0 group-hover:opacity-60" />
                     </button></Hinted>
+                    {(() => {
+                      const side = tagValueOf(row, BOOK_TAG_COLUMN_ID);
+                      if (side !== "Long" && side !== "Short") return null;
+                      return (
+                        <Hinted id="rank-book"><span
+                          className={`ml-1 px-1 rounded border text-[9px] font-semibold leading-none py-[1px] align-middle ${side === "Long" ? "text-emerald-600 dark:text-emerald-400 border-emerald-500/50" : "text-rose-600 dark:text-rose-400 border-rose-500/50"}`}
+                          data-testid={`rank-book-${row.ticker}`}
+                        >{side === "Long" ? "L" : "S"}</span></Hinted>
+                      );
+                    })()}
                     <OpenInChartsButton ticker={row.ticker} source="Ranking" className="ml-1.5" testId={`rank-open-charts-${row.ticker}`} />
                   </td>
                   <td className="px-2 py-1 text-foreground truncate max-w-[140px]">{row.name}</td>
@@ -2197,6 +2225,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                       key={`group-${g.name}`}
                       className="bg-accent/60 border-b border-border/40 cursor-pointer hover:bg-accent/80 transition-colors"
                       onClick={() => toggleGroup(g.name)}
+                      data-testid={`rank-group-${g.name}`}
                     >
                       <td colSpan={totalCols} className="px-2 py-1.5">
                         <div className="flex items-center gap-2">

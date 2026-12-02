@@ -20,10 +20,10 @@ export const BOOK_HINTS: HintCatalog = {
   },
   "book-topk": { does: "How many correlated names each position lists." },
   "book-hide-book": { does: "Leave names you already hold out of each position's list, so it shows only new candidates (hedges for a long, offsets for a short)." },
-  "book-mirror-tags": {
-    does: "Keep a custom tag column named “Book” in step with this page: Long for your longs, Short for your shorts.",
-    read: "Then every ticker picker can filter by it, Universe shows it as a column, and “Auto Tag: Book › Long / Short” baskets appear on Charts and the basket pickers.",
-    note: "Only the Long / Short values this page wrote are cleared when a name leaves the book. Turning this off leaves the column as it is (delete it from Universe if you don't want it).",
+  "book-filter-note": {
+    does: "Your book is a filter everywhere: Ranking and every page's filter row, ticker picker and Universe table get a “Book” choice with Long and Short.",
+    read: "It always matches this page: add, flip or remove a name here and every Book filter follows. Ranking can also group by Book and marks book names with L / S.",
+    note: "Read-only outside this page. Only names the other page lists can match (an off-universe symbol like SPY is in the book but on no REIT table).",
   },
   "book-refresh": { does: "Reload every price series (the page keeps loaded prices while it stays open) and recompute." },
   "book-run": { does: "Correlate the book against this large scope now.", note: "Past 600 names the page waits for Run instead of recomputing on every edit." },
