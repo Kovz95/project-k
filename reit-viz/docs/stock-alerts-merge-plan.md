@@ -1,6 +1,6 @@
 # Stock alert app → viz: full merger plan
 
-**Date:** 2026-12-03 · **Status:** P0 deployed (`e6bde339`); P1 built on branch `feat/stock-alerts-p1`, not pushed
+**Date:** 2026-12-03 · **Status:** P0 deployed (`e6bde339`); P1 deployed (`43f41afb`); P2 built on branch `feat/stock-alerts-p2`, not pushed
 
 ## The ask
 
@@ -201,9 +201,12 @@ After P8, viz runs in the compose stack and dials `envoy:8081`.
   `req.on("close")`. Viz's global `compression()` would buffer the stream, so
   the route skips it, and it sends `X-Accel-Buffering: no` for nginx. Test with
   `curl -N` through nginx.
-- **Long calls:** `updatePrices` can run for minutes, and nginx defaults to
-  60 s. Raise the timeout for `/api/sa/`, or move the update to SSE progress
-  (P2).
+- **Long calls:** `updatePrices` can run for minutes, and nginx drops an
+  upstream that sends nothing for 60 s. Once a call has run for 20 s, the
+  bridge starts the response (200) and sends a space every 15 s until the JSON
+  follows; leading whitespace is valid JSON, and `compression()` is flushed
+  each time. An error after that point is `{ error }` with status 200, which
+  the client already checks. No nginx change is needed (P2).
 
 ### 4.2 Client
 
@@ -331,7 +334,7 @@ stars and alerts are stored server-side, so either UI can be used at any time.
 | Local data orphaned by a new compose project name | `COMPOSE_PROJECT_NAME` in the local `.env` |
 | Condition strings drift during the port | byte-for-byte copies, the parity script, the round trip |
 | SSE buffered by `compression()` or nginx | skip compression on that route + header, then `curl -N` |
-| Price update cut off at 60 s | nginx timeout or SSE progress |
+| Price update cut off at 60 s | the bridge's whitespace heartbeat (P2) |
 | Wouter keeps a stale `?query` | the shim always sets or clears it |
 | viz's prod move into Docker (P8) | backup first, pm2 kept restorable, a nightly cycle checked before removing it |
 | No login until P8 | P8 adds it before the domain switch; viz's sslip.io address is just as open today |
@@ -397,7 +400,7 @@ About 11–13 focused sessions:
     run only by hand or on PRs until the repo is archived in P8.
   - Claude's notes from the alert project were copied into viz's memory.
 
-### P1 (2026-12-03, branch `feat/stock-alerts-p1`, not pushed yet)
+### P1 (2026-12-03, merged `43f41afb`, deployed)
 
 - **Server** (`reit-viz/server/stockAlerts/`):
   - `gen/`: the second buf TS output (same plugin and options as `gen/ts`;
@@ -457,3 +460,75 @@ About 11–13 focused sessions:
 - **On the push:** `stockalert/buf.gen.yaml` and `stockalert/Claude.md`
   changed, so `stockalert-deploy` runs too (same code, containers restart
   briefly).
+- **Pushed and deployed** 2026-12-03: viz `deploy-full` run 47204819405 and
+  `stockalert-deploy` run 47204819665 both OK; the alert containers came back
+  healthy. The checker passed 18/18 on https://45-63-20-126.sslip.io against
+  stockalertappkovich.com, with viz's stores unchanged (36 kv entries, 1
+  workspace).
+
+### P2 (2026-12-03, branch `feat/stock-alerts-p2`, not pushed yet)
+
+- **Pages:** Scheduler Status, Exchange Hours, Stock, Indicator Library and
+  Price Database, at `#/stock-alerts/<path>` (the alert app's paths). The
+  manifest gains their five entries; the script follows them into 80 files
+  and 8 action modules (new: scheduler, price-database, portfolio). The
+  section's routes come from `shell/pages.ts` (`ported: true`) plus a
+  path → lazy page map in `StockAlertsSection.tsx`, so each page is its own
+  chunk.
+- **UI primitives:** table, input, label, tooltip, tabs, popover, textarea,
+  dropdown-menu and alert-dialog re-export viz's (same API). The button
+  adapter adds the newer sizes (`xs`, `icon-xs`, `icon-sm`, `icon-lg`). The
+  Base UI combobox, `grouped-multi-select` and `input-group` have no viz
+  equivalent, so the manifest's new `uiCopy` list ports them like any other
+  file.
+- **React 19 → 18 refs:** those copies are React 19 components that take
+  `ref` as a plain prop; React 18 drops it, so Base UI's `render` lost its
+  element (React warned, and the combobox popup had no anchor: 27 px wide,
+  off the input). The port script now renames each exported
+  `function X({ ...props })` in a `components/ui/` copy to `X__impl` and adds
+  `const X = forwardRef19(X__impl)` (`lib/react18.ts`), which puts the ref
+  back into the props the component spreads. After it, the popup sits on the
+  input at the old site's width (245 vs 244 px) and picking a ticker works.
+- **Scheduler tie-break (original):** the daily/weekly default sort had no
+  tie-break, and the scheduler service returns exchanges in a different order
+  on every call (Go map order), so exchanges that close together swapped
+  places on every 60 s refresh, on the old site too. Ties now sort by name in
+  `stockalert/apps/ui/web/.../ExchangeScheduleTable.tsx`; the port carries it.
+  This touches `stockalert/**`, so the push also runs `stockalert-deploy`
+  (the Next UI rebuilds with it).
+- **Port script, Tailwind v4 → v3:** variants are now mapped one by one before
+  the stack is reversed: boolean `data-open` / `aria-x` → `data-[open]` /
+  `aria-[x=true]` (also `group-`/`peer-` and `/name`), `has-data-…` →
+  `has-[[data-…]]` (also `group-has-…/name`), `in-data-[…]` → `[[data-…]_&]`,
+  `not-data-[…]` → `[&:not([data-…])]`, `**` → `[&_*]`, and v4's
+  `--spacing(n)` inside arbitrary values → `n × 0.25rem`. A sample compiled
+  with viz's config gives the intended selectors. The Dashboard's one
+  regenerated class is equivalent to the P1 form.
+- **Bridge:** the whitespace heartbeat for long calls (§4.1), tested by
+  `scripts/stock-alerts-bridge.test.ts` (fake actions through express +
+  `compression()`: wire codec, 500 and late errors, heartbeats arriving before
+  the result through gzip, unknown and prototype names → 404). Not yet seen
+  through prod nginx: only a real price update runs that long, and that's a
+  write.
+- **Dependencies:** `jotai` 2.18.0 (plain atoms + one `atomWithStorage`; no
+  `jotai-tanstack-query` in these pages), `@base-ui/react` 1.2.0 (pinned, as in
+  the alert app's lockfile), `@tanstack/react-table` ^8.21.3. Installed the
+  P1 way (lockfile only, packages copied in).
+- **Checker:** the old and new pages open side by side, and their text is
+  compared at the same moment, before and after each page's steps (retried;
+  texts that differ only in clock times at most 90 s apart count as equal,
+  for the scheduler's ticking clock and its "pending" times; steps run in one
+  tab at a time with that tab in front, since a background tab renders no
+  frames and Puppeteer's clicks wait for one): the scheduler's Hourly/Weekly toggles and
+  exchange search, the Stock and Indicator searches, and on Price Database
+  AAPL picked in the ticker combobox, Load Data, and the Analysis tab. Also
+  the combobox popup's paint and anchoring, sidebar links (6 in viz, 12 to
+  the old site), a sidebar jump to a P2 page, and the palette. New read
+  actions on its allow-list: scheduler status/schedule/hours/queue, price
+  metadata/stats/load, full stock metadata, list portfolios.
+- **Checked:** tsc clean; `npm run build` OK (each P2 page its own chunk,
+  10–150 kB); the built server's bridge answered the 8 modules against the
+  local stack; bridge test 6/6; `--check` 0 stale; the changed Next file
+  lints clean. The checker passed 39/39 locally against the 8501 Next UI,
+  rebuilt from this branch for the tie-break (`docker compose build web`,
+  `up -d --no-deps web`: no other container restarted).

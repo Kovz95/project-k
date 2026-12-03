@@ -8,9 +8,13 @@
 //
 // Read-only: in viz every non-GET /api call is refused except the listed read
 // actions of /api/sa, and /api/kv + /api/workspaces are compared before and
-// after. For each ported page it checks: no console errors, no failed /api/sa
-// calls, the page's data matches the old site's page, and the section chrome
-// (top nav entry, sidebar, links to unported pages, query handling, palette).
+// after. The old site is only read too (its steps search, toggle and load).
+// For each ported page it opens the page in viz and on the old site side by
+// side, and checks that the two show the same text, before and after each of
+// the page's steps (snapshots are taken at the same moment and retried, since
+// some pages show clocks). Then: no console errors, no failed /api/sa calls,
+// and the section chrome (top nav entry, sidebar, links to unported pages,
+// query handling, palette).
 import { createRequire } from "module";
 import fs from "fs";
 import os from "os";
@@ -24,17 +28,146 @@ const OUT = process.env.VERIFY_OUT || path.join(os.tmpdir(), "verify-stock-alert
 fs.mkdirSync(OUT, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Actions a page may call on load. Anything else through /api/sa is refused.
+// Actions a page may call while it is checked. Anything else through /api/sa is refused.
 const READ_ACTIONS = new Set([
   "dashboard-actions.getDashboardStats",
   "dashboard-actions.getTriggerCountByDay",
   "dashboard-actions.getDashboardAlerts",
   "signal-performance-actions.getSignalPerformance",
   "audit-actions.getAuditLog",
+  "scheduler-actions.getSchedulerStatus",
+  "scheduler-actions.getExchangeSchedule",
+  "scheduler-actions.listExchangeHours",
+  "scheduler-actions.listQueueTasks",
+  "price-database-actions.getStockMetadataMap",
+  "price-database-actions.getDatabaseStats",
+  "price-database-actions.loadPriceData",
+  "stock-database-actions.getFullStockMetadata",
+  "portfolio-actions.listPortfolios",
 ]);
 
-// Ported pages: path in the section, and the container whose text must match the old site's.
-const PAGES = [{ path: "/", name: "Dashboard", root: '[class*="@container/main"]', ready: (t) => /Active Alerts/.test(t) && /Recent triggers/.test(t) && /Most triggered/.test(t) }];
+// ── page steps (run in each tab in turn, with that tab in front: a background
+// tab renders no frames, and Puppeteer's clicks wait for one) ──
+const typeInto = (selector, text) => async (pg) => {
+  const ok = await waitFor(
+    pg,
+    () =>
+      pg.evaluate((s) => {
+        const el = [...document.querySelectorAll(s)].find((e) => e.getBoundingClientRect().height > 0 && !e.disabled);
+        if (!el) return false;
+        el.scrollIntoView({ block: "center" });
+        el.focus();
+        el.select?.();
+        return document.activeElement === el;
+      }, selector),
+    30000,
+    selector,
+  );
+  if (!ok) throw new Error(`no enabled ${selector}`);
+  await pg.keyboard.type(text, { delay: 30 });
+};
+/** Clicks the first visible element matching `selector` whose text is `text` (or starts with it). */
+const clickText = (selector, text, { prefix = false } = {}) => async (pg) => {
+  const ok = await waitFor(
+    pg,
+    () =>
+      pg.evaluate(
+        (s, t, p) => {
+          const el = [...document.querySelectorAll(s)].find((e) => {
+            const x = e.textContent.replace(/\s+/g, " ").trim();
+            return (p ? x.startsWith(t) : x === t) && e.getBoundingClientRect().height > 0;
+          });
+          if (!el) return false;
+          el.scrollIntoView({ block: "center" });
+          el.click();
+          return true;
+        },
+        selector,
+        text,
+        prefix,
+      ),
+    30000,
+    `"${text}" in ${selector}`,
+  );
+  if (!ok) throw new Error(`no ${selector} with text "${text}"`);
+};
+const seq = (...fns) => async (pg) => {
+  for (const f of fns) {
+    await f(pg);
+    await sleep(400);
+  }
+};
+// Radix Tabs switch on mousedown, not click.
+const tab = (label) => async (pg) => {
+  const handle = await pg.evaluateHandle((t) => [...document.querySelectorAll('[role="tab"]')].find((e) => e.textContent.trim() === t), label);
+  const el = handle.asElement();
+  if (!el) throw new Error(`no tab "${label}"`);
+  await el.click();
+};
+
+// Ported pages: path in the section, the element whose text must match the old
+// site's (a selector, or { h1 } for the element two levels above that heading:
+// the page's own top element), when it has loaded, and steps to run in both tabs.
+const PAGES = [
+  {
+    path: "/",
+    name: "Dashboard",
+    root: '[class*="@container/main"]',
+    ready: (t) => /Active Alerts/.test(t) && /Recent triggers/.test(t) && /Most triggered/.test(t),
+    settle: 2500, // the slower panels (signal performance)
+  },
+  {
+    path: "/scheduler",
+    name: "Scheduler",
+    root: { h1: "Scheduler Status" },
+    ready: (t) => /Scheduler Status/.test(t) && /NYSE/.test(t) && !/Loading/.test(t),
+    steps: [
+      { name: "Hourly", run: clickText('button[role="radio"], [data-slot="toggle-group-item"]', "Hourly") },
+      { name: "Weekly", run: clickText('button[role="radio"], [data-slot="toggle-group-item"]', "Weekly") },
+      { name: "search NAS", run: typeInto('input[placeholder="Search exchanges..."]', "NAS") },
+    ],
+  },
+  {
+    path: "/exchange-hours",
+    name: "ExchangeHours",
+    root: { h1: "Exchange Hours" },
+    ready: (t) => /NYSE/.test(t) && /Toronto|TSX/.test(t),
+  },
+  {
+    path: "/database/stock",
+    name: "Stock",
+    root: { h1: "Stock Database" },
+    ready: (t) => /Symbol list \([\d,]+ symbols\)/.test(t) && /Top exchanges by symbol count/.test(t),
+    steps: [{ name: "search AAPL", run: typeInto('input[placeholder="Search symbols…"]', "AAPL"), ready: (t) => /AAPL/.test(t) }],
+  },
+  {
+    path: "/indicators",
+    name: "Indicators",
+    root: { h1: "Indicator Library" },
+    ready: (t) => /Indicator Library/.test(t) && /RSI/.test(t),
+    steps: [
+      {
+        name: "search macd",
+        run: typeInto('input[placeholder="Search indicators, signals, or expressions…"]', "macd"),
+        // filtered: MACD shown, and well short of the full library (1,769 words locally)
+        ready: (t) => /MACD/.test(t) && t.split(" ").length < 1400,
+      },
+    ],
+  },
+  {
+    path: "/price-database",
+    name: "PriceDatabase",
+    root: { h1: "Price Database" },
+    ready: (t) => /Total records|records/i.test(t) && /Load Data/.test(t) && !/Loading tickers/.test(t),
+    steps: [
+      {
+        name: "AAPL in the ticker combobox",
+        run: seq(typeInto('input[placeholder="Type a ticker or company name"]', "AAPL"), clickText('[role="option"]', "AAPL - ", { prefix: true })),      },
+      { name: "Load Data", run: clickText("button", "Load Data"), ready: (t) => /Data table/.test(t) && /Analysis/.test(t) && !/Loading…/.test(t) },
+      { name: "Analysis tab", run: tab("Analysis") },
+    ],
+  },
+];
 
 const results = [];
 const check = (name, ok, detail = "") => {
@@ -72,9 +205,12 @@ async function guard(page, refused) {
 
 // The text of a page's root, without chart axes and legends (their tick labels
 // depend on the chart's width, which differs between the two layouts).
-const textOf = (page, sel) =>
-  page.evaluate((s) => {
-    const el = document.querySelector(s);
+const textOf = (page, root) =>
+  page.evaluate((r) => {
+    const el =
+      typeof r === "string"
+        ? document.querySelector(r)
+        : [...document.querySelectorAll("h1")].find((h) => h.textContent.trim() === r.h1)?.parentElement?.parentElement;
     if (!el) return "";
     const clone = el.cloneNode(true);
     clone.querySelectorAll("svg, .recharts-legend-wrapper, .recharts-tooltip-wrapper").forEach((n) => n.remove());
@@ -84,23 +220,67 @@ const textOf = (page, sel) =>
     const t = clone.innerText;
     clone.remove();
     return t.replace(/\s+/g, " ").trim();
-  }, sel);
+  }, root);
 
 async function waitFor(page, fn, ms = 60000, label = "") {
   const t0 = Date.now();
   while (Date.now() - t0 < ms) {
-    if (await fn()) return true;
+    // A page that reloads itself (viz does after a deploy) destroys the
+    // execution context mid-call: keep polling.
+    if (await fn().catch(() => false)) return true;
     await sleep(500);
   }
   console.log(`  (timed out waiting for ${label})`);
   return false;
 }
 
+// Live values: the scheduler's clock ticks per second in each tab on its own
+// phase, and its "pending" rows show times that move with the minute. Two
+// texts that differ only in clock times at most 90 s apart count as equal.
+const CLOCK = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/;
+function clockOnlyDiffs(a, b) {
+  const x = a.split(" "), y = b.split(" ");
+  if (x.length !== y.length) return -1;
+  let n = 0;
+  for (let i = 0; i < x.length; i++) {
+    if (x[i] === y[i]) continue;
+    const m1 = x[i].match(CLOCK), m2 = y[i].match(CLOCK);
+    if (!m1 || !m2) return -1;
+    const s = (m) => (Number(m[1]) % 12) * 3600 + Number(m[2]) * 60 + Number(m[3] ?? 0);
+    const d = Math.abs(s(m1) - s(m2));
+    if (Math.min(d, 43200 - d) > 90) return -1;
+    n++;
+  }
+  return n;
+}
+
+/** Same text in both tabs, sampled at the same moment; retried for clocks and refetches. */
+async function compare(p, label, nu, old) {
+  let a = "", b = "", live = -1;
+  for (let i = 0; i < 8; i++) {
+    [a, b] = await Promise.all([textOf(nu, p.root), textOf(old, p.root)]);
+    if (a && a === b) break;
+    await sleep(900 + 130 * i); // a different phase against each tab's clock every try
+  }
+  if (a && a !== b) live = clockOnlyDiffs(a, b);
+  let detail = `${a.split(" ").length} words${live > 0 ? `, ${live} live clock value(s) within 90 s` : ""}`;
+  if (!a || (a !== b && live < 0)) {
+    const x = a.split(" "), y = b.split(" ");
+    let i = 0;
+    while (i < x.length && x[i] === y[i]) i++;
+    detail = !a ? "new page has no text" : `first difference at word ${i}: new "${x.slice(Math.max(0, i - 3), i + 12).join(" ")}" vs old "${y.slice(Math.max(0, i - 3), i + 12).join(" ")}"`;
+  }
+  check(`${label}: same as the old site`, !!a && (a === b || live > 0), detail);
+  const file = label.replace(/[^\w]+/g, "-");
+  await Promise.all([nu.screenshot({ path: path.join(OUT, `new-${file}.png`) }), old.screenshot({ path: path.join(OUT, `old-${file}.png`) })]);
+}
+
 const browser = await puppeteer.launch({
   executablePath: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
   headless: true,
   acceptInsecureCerts: true,
-  args: ["--ignore-certificate-errors", "--window-size=1440,900"],
+  // Both tabs keep running their timers while the other one is in front.
+  args: ["--ignore-certificate-errors", "--window-size=1440,900", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows"],
   defaultViewport: { width: 1440, height: 900 },
   protocolTimeout: 180000,
 });
@@ -119,40 +299,51 @@ try {
     if (r.status() >= 400) badResponses.push(`${r.status()} ${r.url().replace(BASE, "")}`);
   });
   await guard(page, refused);
+  const old = await browser.newPage();
+  await old.setViewport({ width: 1440, height: 900 });
 
   for (const p of PAGES) {
     const url = `${BASE}/#/stock-alerts${p.path === "/" ? "" : p.path}`;
-    await page.goto(url, { waitUntil: "domcontentloaded" });
-    const ready = await waitFor(page, async () => p.ready(await textOf(page, p.root)), 90000, `${p.name} data`);
-    await sleep(2500); // the slower panels (signal performance)
+    await Promise.all([page.goto(url, { waitUntil: "domcontentloaded" }), old.goto(OLD + p.path, { waitUntil: "domcontentloaded" })]);
+    const [ready, oldReady] = await Promise.all([
+      waitFor(page, async () => p.ready(await textOf(page, p.root)), 90000, `${p.name} data`),
+      waitFor(old, async () => p.ready(await textOf(old, p.root)), 90000, `old ${p.name}`),
+    ]);
     check(`${p.name}: renders its data`, ready);
-    await page.screenshot({ path: path.join(OUT, `new-${p.name}.png`), fullPage: false });
-    const newText = await textOf(page, p.root);
+    if (!oldReady) {
+      check(`${p.name}: old site page loaded`, false);
+      continue;
+    }
+    await sleep(p.settle ?? 1500);
+    await compare(p, p.name, page, old);
 
-    // Same page on the old site, same backend: the text must match.
-    const old = await browser.newPage();
-    await old.setViewport({ width: 1440, height: 900 });
-    await old.goto(OLD + p.path, { waitUntil: "domcontentloaded" });
-    const oldReady = await waitFor(old, async () => p.ready(await textOf(old, p.root)), 90000, `old ${p.name}`);
-    await sleep(2500);
-    const oldText = await textOf(old, p.root);
-    await old.screenshot({ path: path.join(OUT, `old-${p.name}.png`) });
-    await old.close();
-    if (!oldReady) check(`${p.name}: old site page loaded`, false);
-    else {
-      const same = newText === oldText;
-      let detail = "";
-      if (!same) {
-        const a = newText.split(" "), b = oldText.split(" ");
-        let i = 0;
-        while (i < a.length && a[i] === b[i]) i++;
-        detail = `first difference at word ${i}: new "${a.slice(i, i + 12).join(" ")}" vs old "${b.slice(i, i + 12).join(" ")}"`;
+    for (const s of p.steps ?? []) {
+      const label = `${p.name} › ${s.name}`;
+      try {
+        for (const pg of [page, old]) {
+          await pg.bringToFront();
+          await s.run(pg);
+        }
+      } catch (e) {
+        check(`${label}: step runs`, false, e.message);
+        break;
       }
-      check(`${p.name}: same data as the old site`, same, detail);
+      const isReady = s.ready ?? p.ready;
+      const [r1, r2] = await Promise.all([
+        waitFor(page, async () => isReady(await textOf(page, p.root)), 60000, label),
+        waitFor(old, async () => isReady(await textOf(old, p.root)), 60000, `old ${label}`),
+      ]);
+      if (!r1 || !r2) check(`${label}: renders`, false, `${r1 ? "" : "new "}${r2 ? "" : "old"} not ready`);
+      await sleep(1500);
+      await compare(p, label, page, old);
     }
   }
+  await old.close();
+  await page.bringToFront();
 
   // ── section chrome ──
+  await page.goto(`${BASE}/#/stock-alerts`, { waitUntil: "domcontentloaded" });
+  await waitFor(page, async () => /Active Alerts/.test(await textOf(page, '[class*="@container/main"]')), 60000, "dashboard");
   const nav = await page.evaluate(() => {
     const el = document.querySelector('[data-testid="nav-stock-alerts"]');
     return el ? { text: el.textContent.trim(), cls: el.className } : null;
@@ -164,8 +355,15 @@ try {
   check("sidebar lists 18 pages", side.length === 18, `${side.length}`);
   const dash = side.find((s) => s.text === "Dashboard");
   check("sidebar: Dashboard is in viz and current", !!dash && !dash.external && dash.current === "page" && /#\/stock-alerts$/.test(dash.href), JSON.stringify(dash));
+  const inViz = side.filter((s) => !s.external);
+  const want = PAGES.map((p) => `#/stock-alerts${p.path === "/" ? "" : p.path}`);
+  check(
+    `sidebar: the ${PAGES.length} ported pages open in viz`,
+    inViz.length === PAGES.length && want.every((w) => inViz.some((s) => s.href.endsWith(w))),
+    inViz.map((s) => s.href).join(" "),
+  );
   const ext = side.filter((s) => s.external);
-  check("sidebar: unported pages open the old site", ext.length === 17 && ext.every((s) => s.href.startsWith("https://stockalertappkovich.com/")), `${ext.length} external`);
+  check(`sidebar: the other ${18 - PAGES.length} open the old site`, ext.length === 18 - PAGES.length && ext.every((s) => s.href.startsWith("https://stockalertappkovich.com/")), `${ext.length} external`);
 
   // An unported path inside the section, then back via the sidebar: the query
   // string must be cleared (wouter's own navigate keeps it).
@@ -178,6 +376,11 @@ try {
   check("sidebar link navigates and clears the query", after.search === "" && after.hash === "#/stock-alerts", JSON.stringify(after));
   const back = await waitFor(page, async () => /Active Alerts/.test(await textOf(page, '[class*="@container/main"]')), 20000, "dashboard after nav");
   check("dashboard renders after in-app navigation", back);
+  await page.click('[data-testid="sa-nav-scheduler-status"]');
+  const sched = await waitFor(page, async () => /NYSE/.test(await textOf(page, { h1: "Scheduler Status" })), 30000, "scheduler after nav");
+  check("sidebar link to a P2 page renders it", sched);
+  await page.click('[data-testid="sa-nav-dashboard"]');
+  await waitFor(page, async () => /Active Alerts/.test(await textOf(page, '[class*="@container/main"]')), 20000, "dashboard again");
 
   // Styling that depends on Tailwind v3 rewrites + the container-queries plugin.
   const style = await page.evaluate(() => {
@@ -192,21 +395,49 @@ try {
   check("KPI cards use the gradient style", style.gradient.includes("gradient"), style.gradient.slice(0, 60));
   check("KPI grid is 4 columns at 1440px (container queries)", style.cols === 4, `${style.cols} columns`);
 
-  // Command palette lists the section.
+  // The Base UI combobox popup (Price Database): positioned and painted.
+  await page.goto(`${BASE}/#/stock-alerts/price-database`, { waitUntil: "domcontentloaded" });
+  await waitFor(page, async () => !(await textOf(page, { h1: "Price Database" })).includes("Loading tickers") && !!(await page.$('input[placeholder="Type a ticker or company name"]')), 60000, "ticker input");
+  await typeInto('input[placeholder="Type a ticker or company name"]', "MSFT")(page);
+  await waitFor(page, async () => !!(await page.$('[role="option"]')), 20000, "combobox options");
+  const popup = await page.evaluate(() => {
+    const opt = document.querySelector('[role="option"]');
+    const list = opt?.closest('[data-slot="combobox-content"]') ?? opt?.parentElement?.parentElement;
+    const input = document.querySelector('input[placeholder="Type a ticker or company name"]');
+    if (!opt || !list || !input) return null;
+    const lr = list.getBoundingClientRect(), ir = input.closest('[data-slot="input-group"]')?.getBoundingClientRect() ?? input.getBoundingClientRect();
+    // Base UI flips the popup above the input when there's no room below (as on the old site).
+    const gap = lr.top >= ir.bottom - 2 ? lr.top - ir.bottom : ir.top - lr.bottom;
+    return { bg: getComputedStyle(list).backgroundColor, leftAligned: Math.abs(lr.left - ir.left) <= 2, gap: Math.round(gap), width: Math.round(lr.width), inputWidth: Math.round(ir.width), options: document.querySelectorAll('[role="option"]').length };
+  });
+  check(
+    "combobox popup is painted and anchored to the input (left-aligned, adjacent, input-wide)",
+    !!popup && popup.bg !== "rgba(0, 0, 0, 0)" && popup.leftAligned && popup.gap >= -2 && popup.gap <= 12 && popup.width >= popup.inputWidth - 2,
+    JSON.stringify(popup),
+  );
+  await page.screenshot({ path: path.join(OUT, "new-combobox.png") });
+  await page.keyboard.press("Escape");
+
+  // Command palette lists the section's pages.
   await page.keyboard.down("Control");
   await page.keyboard.press("k");
   await page.keyboard.up("Control");
   await sleep(500);
   await page.keyboard.type("stock alerts");
   await sleep(600);
-  const palette = await page.evaluate(() => document.body.innerText.includes("Stock Alerts › Dashboard"));
-  check("command palette has Stock Alerts › Dashboard", palette);
+  const palette = await page.evaluate(() => ["Dashboard", "Scheduler Status", "Price Database"].filter((l) => !document.body.innerText.includes(`Stock Alerts › ${l}`)));
+  check("command palette has the Stock Alerts pages", palette.length === 0, palette.length ? `missing ${palette.join(", ")}` : "");
   await page.keyboard.press("Escape");
 
-  // Dark theme screenshot.
+  // Dark theme screenshots.
   await page.evaluate(() => document.documentElement.classList.add("dark"));
   await sleep(400);
-  await page.screenshot({ path: path.join(OUT, "new-Dashboard-dark.png") });
+  await page.screenshot({ path: path.join(OUT, "new-PriceDatabase-dark.png") });
+  await page.goto(`${BASE}/#/stock-alerts/scheduler`, { waitUntil: "domcontentloaded" });
+  await waitFor(page, async () => /NYSE/.test(await textOf(page, { h1: "Scheduler Status" })), 30000, "scheduler");
+  await page.evaluate(() => document.documentElement.classList.add("dark"));
+  await sleep(400);
+  await page.screenshot({ path: path.join(OUT, "new-Scheduler-dark.png") });
   await page.evaluate(() => document.documentElement.classList.remove("dark"));
 
   // "Failed to load resource" lines are reported through badResponses instead.
@@ -221,7 +452,12 @@ try {
   if (refused.length) console.log(`  refused (viz's own non-GET calls, expected in a guarded run): ${[...new Set(refused)].slice(0, 8).join(", ")}`);
 
   const afterStores = await snapshotStores();
-  for (const k of Object.keys(before)) check(`no writes to ${k}`, before[k] === afterStores[k], before[k] === afterStores[k] ? "" : "CHANGED — check for a leak");
+  for (const k of Object.keys(before)) {
+    // An unreadable store would compare equal and prove nothing.
+    const readable = !before[k].startsWith("unreadable") && !afterStores[k].startsWith("unreadable");
+    const same = before[k] === afterStores[k];
+    check(`no writes to ${k}`, readable && same, !readable ? `${before[k]} / ${afterStores[k]}` : same ? `${before[k].split("\n").length} entries unchanged` : "CHANGED — check for a leak");
+  }
 } finally {
   await browser.close();
 }

@@ -17,7 +17,8 @@
 //   Tailwind v4 classes rewritten for viz's Tailwind v3.
 //
 // Not ported, because viz provides its own: components/ui/* (adapters in
-// client/src/stock-alerts/components/ui/, written by hand), lib/utils (viz's
+// client/src/stock-alerts/components/ui/, written by hand, except the ones in
+// the manifest's "uiCopy", which viz has no equivalent of), lib/utils (viz's
 // cn), hooks/use-mobile (viz's), lib/grpc/channel (server/stockAlerts/channel),
 // and gen/ts (the buf output in server/stockAlerts/gen).
 //
@@ -38,6 +39,7 @@ const CLIENT = path.join(VIZ, "client/src/stock-alerts");
 const CHECK = process.argv.includes("--check");
 
 const manifest = JSON.parse(fs.readFileSync(path.join(VIZ, "scripts/stock-alerts-port.json"), "utf8"));
+const UI_COPY = new Set(manifest.uiCopy ?? []);
 
 // ── import closure ──────────────────────────────────────────────────────────
 const EXTS = ["", ".ts", ".tsx", "/index.ts", "/index.tsx"];
@@ -61,7 +63,7 @@ const isGen = (f) => !path.relative(GEN_TS, f).startsWith("..");
 function kindOf(f) {
   if (isGen(f)) return "gen";
   const r = rel(f);
-  if (r.startsWith("components/ui/")) return "ui";
+  if (r.startsWith("components/ui/")) return UI_COPY.has(path.basename(r).replace(/\.tsx?$/, "")) ? "client" : "ui";
   if (r === "lib/utils.ts" || r === "hooks/use-mobile.ts" || r === "lib/grpc/channel.ts") return "viz";
   if (/^actions\/[^/]+\.ts$/.test(r)) return "action";
   return "client";
@@ -115,22 +117,19 @@ function splitVariants(t) {
 /** Tailwind v4 → v3 inside one class-name token. */
 function twToken(tok) {
   let t = tok;
-  // `**:data-[slot=x]:util` (all descendants) → `[&_[data-slot=x]]:util`
-  t = t.replace(/^\*\*:data-\[([^\]]+)\]:/, "[&_[data-$1]]:");
-  // `has-data-[slot=x]:` → `has-[[data-slot=x]]:`
-  t = t.replace(/has-data-\[([^\]]+)\]:/g, "has-[[data-$1]]:");
-  // `[.border-b]:util` (v4 bare selector variant) → `[&.border-b]:util`
-  t = t.replace(/(^|:)\[(\.[\w-]+)\]:/g, "$1[&$2]:");
   // CSS-variable shorthand `bg-(--x)` → `bg-[var(--x)]`
   t = t.replace(/-\((--[\w-]+)\)/g, "-[var($1)]");
+  // v4's `--spacing(n)` function (n × 0.25rem) inside arbitrary values
+  t = t.replace(/--spacing\((\d+(?:\.\d+)?)\)/g, (_, n) => `${Number(n) * 0.25}rem`);
   const parts = splitVariants(t);
   let u = parts.pop();
   // important suffix `util!` → v3 prefix `!util`
   if (/[^!]!$/.test(u)) u = "!" + u.slice(0, -1);
+  const vs = parts.map((v) => twVariant(v, tok));
   // v4 applies stacked variants left to right, v3 right to left: reverse them
   // (`*:data-[slot=card]:x` → `data-[slot=card]:*:x`), as the v4 upgrade guide
   // says for order-sensitive stacks; for the others the order doesn't matter.
-  parts.reverse();
+  vs.reverse();
   // renamed utilities
   const neg = u.startsWith("!") ? "!" : "";
   u = u.slice(neg.length);
@@ -143,10 +142,35 @@ function twToken(tok) {
   };
   if (RENAMES[u]) u = RENAMES[u];
   u = u.replace(/^bg-linear-to-/, "bg-gradient-to-");
-  parts.push(neg + u);
-  t = parts.join(":");
-  if (/(^|:)(not-|in-|\*\*:)|starting:|field-sizing|inset-shadow|text-shadow/.test(t)) warnings.push(`unsupported Tailwind v4 class "${tok}"`);
-  return t;
+  if (/^(field-sizing|inset-shadow|text-shadow)/.test(u)) warnings.push(`unsupported Tailwind v4 utility "${tok}"`);
+  return [...vs, neg + u].join(":");
+}
+
+// aria-* variants Tailwind v3 has built in (as aria-[x="true"]).
+const V3_ARIA = new Set(["busy", "checked", "disabled", "expanded", "hidden", "pressed", "readonly", "required", "selected"]);
+
+/** One Tailwind v4 variant → its v3 spelling (arbitrary variants where v3 has no name). */
+function twVariant(v, tok) {
+  let m;
+  // boolean data / aria shorthands: `data-open` → `data-[open]`, `group-data-open/x` → `group-data-[open]/x`
+  if ((m = v.match(/^((?:group|peer)-)?data-([a-z][\w-]*)(\/[\w-]+)?$/))) return `${m[1] ?? ""}data-[${m[2]}]${m[3] ?? ""}`;
+  if ((m = v.match(/^((?:group|peer)-)?aria-([a-z][\w-]*)(\/[\w-]+)?$/)) && !V3_ARIA.has(m[2])) return `${m[1] ?? ""}aria-[${m[2]}=true]${m[3] ?? ""}`;
+  // `has-data-[slot=x]` → `has-[[data-slot=x]]`, `has-data-open` → `has-[[data-open]]`,
+  // also as `group-has-…/name` / `peer-has-…`
+  if ((m = v.match(/^((?:group|peer)-)?has-data-\[([^\]]+)\](\/[\w-]+)?$/))) return `${m[1] ?? ""}has-[[data-${m[2]}]]${m[3] ?? ""}`;
+  if ((m = v.match(/^((?:group|peer)-)?has-data-([a-z][\w-]*)(\/[\w-]+)?$/))) return `${m[1] ?? ""}has-[[data-${m[2]}]]${m[3] ?? ""}`;
+  // `in-data-[slot=x]` (inside such an element) → `[[data-slot=x]_&]`
+  if ((m = v.match(/^in-data-\[([^\]]+)\]$/))) return `[[data-${m[1]}]_&]`;
+  if ((m = v.match(/^in-data-([a-z][\w-]*)$/))) return `[[data-${m[1]}]_&]`;
+  // `not-data-[variant=x]` → `[&:not([data-variant=x])]`
+  if ((m = v.match(/^not-data-\[([^\]]+)\]$/))) return `[&:not([data-${m[1]}])]`;
+  if ((m = v.match(/^not-data-([a-z][\w-]*)$/))) return `[&:not([data-${m[1]}])]`;
+  // `**` (every descendant) → `[&_*]`
+  if (v === "**") return "[&_*]";
+  // `[.border-b]` (bare selector) → `[&.border-b]`
+  if ((m = v.match(/^\[(\.[\w-]+)\]$/))) return `[&${m[1]}]`;
+  if (/^(not-|in-|starting$|inert$|nth-|@max-|@min-)/.test(v)) warnings.push(`unsupported Tailwind v4 variant "${v}" in "${tok}"`);
+  return v;
 }
 
 /** Rewrites class tokens inside string literals that look like class lists. */
@@ -231,8 +255,40 @@ for (const f of [...seen].sort()) {
     src = rewriteImports(src, f, dest, false);
     src = rewriteClasses(src);
     src = src.replace(HSL_RE, "hsl(var($1))");
+    if (r.startsWith("components/ui/")) src = forwardRefs(src);
     outputs.set(dest, header(r) + src);
   }
+}
+
+/**
+ * React 19 → 18 for the copied primitives (manifest "uiCopy"): React 19 hands
+ * `ref` to a function component as a prop, React 18 drops it without
+ * forwardRef, so Base UI's `render` and Radix `asChild` lost their element
+ * (the combobox popup had no anchor). Every exported `function X({ …, ...props })`
+ * becomes `X__impl`, and `const X = forwardRef19(X__impl)` (lib/react18.ts)
+ * puts the ref back into its props before the export list.
+ */
+function forwardRefs(src) {
+  const block = src.match(/^export \{([^}]*)\}/m);
+  // Files that export inline (grouped-multi-select) take no ref.
+  if (!block) return src;
+  const exported = new Set(block[1].split(",").map((x) => x.trim().split(/\s+as\s+/)[0]).filter(Boolean));
+  const names = [];
+  src = src.replace(/^function ([A-Z]\w*)\(\{([\s\S]*?)\}\s*:/gm, (whole, name, params) => {
+    if (!exported.has(name) || !/\.\.\.props\b/.test(params)) return whole;
+    names.push(name);
+    return whole.replace(`function ${name}(`, `function ${name}__impl(`);
+  });
+  if (!names.length) return src;
+  const consts =
+    "// React 18: these take a ref (lib/react18.ts, added by the port script).\n" +
+    names.map((n) => `const ${n} = forwardRef19(${n}__impl)\n`).join("") +
+    "\n";
+  src = src.replace(/^export \{/m, consts + "export {");
+  const imports = [...src.matchAll(/^import [\s\S]*?from ["'][^"']+["'];?\n/gm)];
+  const last = imports[imports.length - 1];
+  const at = last ? last.index + last[0].length : 0;
+  return src.slice(0, at) + 'import { forwardRef19 } from "@/stock-alerts/lib/react18"\n' + src.slice(at);
 }
 
 outputs.set(

@@ -65,12 +65,12 @@ export const SECTION_GROUPS: { label: string; pages: SectionPage[] }[] = [
   {
     label: "Data",
     pages: [
-      { path: "/indicators", label: "Indicator Library", icon: BookOpen, ported: false },
+      { path: "/indicators", label: "Indicator Library", icon: BookOpen, ported: true },
       { path: "/scanner", label: "Scanner", icon: ScanSearch, ported: false },
-      { path: "/price-database", label: "Price Database", icon: Database, ported: false },
-      { path: "/database/stock", label: "Stock", icon: FileChartColumn, ported: false },
-      { path: "/scheduler", label: "Scheduler Status", icon: Clock, ported: false },
-      { path: "/exchange-hours", label: "Exchange Hours", icon: Globe, ported: false },
+      { path: "/price-database", label: "Price Database", icon: Database, ported: true },
+      { path: "/database/stock", label: "Stock", icon: FileChartColumn, ported: true },
+      { path: "/scheduler", label: "Scheduler Status", icon: Clock, ported: true },
+      { path: "/exchange-hours", label: "Exchange Hours", icon: Globe, ported: true },
     ],
   },
 ];

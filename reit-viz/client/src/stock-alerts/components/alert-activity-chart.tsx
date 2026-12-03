@@ -98,7 +98,7 @@ export function AlertActivityChart() {
             onValueChange={(v) => setTimeRange(v as "7d" | "30d" | "90d")}
           >
             <SelectTrigger
-              className="flex w-40 [&_[data-slot=select-value]]:block [&_[data-slot=select-value]]:truncate @[767px]/card:hidden"
+              className="flex w-40 data-[slot=select-value]:[&_*]:block data-[slot=select-value]:[&_*]:truncate @[767px]/card:hidden"
               size="sm"
               aria-label="Select time range"
             >
