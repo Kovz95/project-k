@@ -63,6 +63,10 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+      # The service applies pending DB migrations before it serves; failed
+      # probes in the first 5 minutes don't count, so a slow migration doesn't
+      # mark it unhealthy and abort `docker-compose up` (2026-12-03 outage).
+      start_period: 300s
 
   price_service:
     build:
@@ -82,6 +86,10 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+      # The service applies pending DB migrations before it serves; failed
+      # probes in the first 5 minutes don't count, so a slow migration doesn't
+      # mark it unhealthy and abort `docker-compose up` (2026-12-03 outage).
+      start_period: 300s
 
   discord_service:
     build:
@@ -101,6 +109,10 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+      # The service applies pending DB migrations before it serves; failed
+      # probes in the first 5 minutes don't count, so a slow migration doesn't
+      # mark it unhealthy and abort `docker-compose up` (2026-12-03 outage).
+      start_period: 300s
 
   # Single worker: schedules and runs daily/weekly/hourly exchange jobs
   worker:
@@ -145,6 +157,10 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+      # The service applies pending DB migrations before it serves; failed
+      # probes in the first 5 minutes don't count, so a slow migration doesn't
+      # mark it unhealthy and abort `docker-compose up` (2026-12-03 outage).
+      start_period: 300s
 
   envoy:
     image: envoyproxy/envoy:v1.31-latest
