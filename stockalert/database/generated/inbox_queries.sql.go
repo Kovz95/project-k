@@ -146,6 +146,18 @@ func (q *Queries) DeleteOldInboxNotifications(ctx context.Context, arg DeleteOld
 	return result.RowsAffected(), nil
 }
 
+const getInboxLastReadID = `-- name: GetInboxLastReadID :one
+SELECT COALESCE((SELECT last_read_id FROM inbox_read_state WHERE scope = $1::text), 0)::bigint
+`
+
+// A view's read position ('all' or a channel id); 0 when never read.
+func (q *Queries) GetInboxLastReadID(ctx context.Context, scope string) (int64, error) {
+	row := q.db.QueryRow(ctx, getInboxLastReadID, scope)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const inboxAllUnreadCount = `-- name: InboxAllUnreadCount :one
 SELECT count(*)::int
 FROM inbox_notifications

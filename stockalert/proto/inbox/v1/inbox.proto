@@ -193,6 +193,9 @@ message ListNotificationsRequest {
 message ListNotificationsResponse {
   repeated InboxNotification notifications = 1;
   int64 next_before_id = 2;                   // pass as before_id for the next page; 0 = no more
+  // The view's read position when the page was read: notifications with a
+  // larger id are unread. Lets the UI draw a "new since you last looked" line.
+  int64 last_read_id = 3;
 }
 
 message GetUnreadCountsRequest {}

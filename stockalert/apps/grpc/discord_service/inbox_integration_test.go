@@ -241,6 +241,9 @@ func TestInboxServiceIntegration(t *testing.T) {
 	if len(page1.GetNotifications()) != 2 || page1.GetNextBeforeId() == 0 {
 		t.Fatalf("page 1 = %d rows, next %d", len(page1.GetNotifications()), page1.GetNextBeforeId())
 	}
+	if page1.GetLastReadId() != 0 {
+		t.Fatalf("page 1 last_read_id = %d before anything was read", page1.GetLastReadId())
+	}
 	first := page1.GetNotifications()[0]
 	if first.GetTimeframe() != "hourly" || first.GetConditions()[0].GetValuesText() != "**2.00** vs **1**" || first.GetChannelIds()[0] != a.GetId() {
 		t.Fatalf("newest = %+v", first)
@@ -273,6 +276,9 @@ func TestInboxServiceIntegration(t *testing.T) {
 	must("mark read backwards", err)
 	if got, _ := getChannel(ctx, s.queries(), a.GetId()); got.GetUnreadCount() != 1 {
 		t.Fatalf("A unread = %d, want 1", got.GetUnreadCount())
+	}
+	if p, err := s.ListNotifications(ctx, &inboxv1.ListNotificationsRequest{ChannelId: a.GetId(), Limit: 1}); err != nil || p.GetLastReadId() != secondNewest {
+		t.Fatalf("channel feed last_read_id = %d (err %v), want %d", p.GetLastReadId(), err, secondNewest)
 	}
 	_, err = s.MarkRead(ctx, &inboxv1.MarkReadRequest{Scope: a.GetId()})
 	must("mark all read", err)

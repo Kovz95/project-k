@@ -2,9 +2,10 @@
 
 **Status:** decisions settled (§13). P1 (recording) merged and deployed
 2026-12-03 (`e9776d4`). P2 (API) merged and deployed 2026-12-03 (`950c93a`);
-see "As built (P2)" in §7. P3 (management UI) built on branch
-`feat/inbox-p3-manage-ui`, not yet merged; see "As built (P3)" in §9. Next: P4
-(the `/inbox` feed).
+see "As built (P2)" in §7. P3 (management UI) merged and deployed 2026-12-03
+(`1f8d39e`); see "As built (P3)" in §9. P4 (the `/inbox` feed) built on branch
+`feat/inbox-p4-feed`, not yet merged; see "As built (P4)" in §9. Next: P5
+(live delivery).
 **Goal:** receive triggered alerts **live inside the app**, in channels you
 create, rename and route yourself, with the same control the Discord pages
 give you. **Discord keeps running unchanged**: in-app delivery is a second
@@ -333,6 +334,9 @@ first):
 - Retention: `inbox.RunRetention` in discord_service deletes notifications
   older than `INBOX_RETENTION_DAYS` (default 90; `0` turns it off) a minute
   after start, then daily, in batches of 5,000.
+- P4 added `last_read_id` to `ListNotificationsResponse`: the view's read
+  position, so the client can draw "new since you last looked" whatever
+  filters are on (query `GetInboxLastReadID`).
 - Tests: unit tests in `inbox_server_test.go`. `inbox_integration_test.go`
   drives every RPC against Postgres when `INBOX_TEST_DATABASE_URL` is set. It
   refuses to run where inbox routes already exist and removes what it creates.
@@ -476,6 +480,47 @@ use them.
   create/edit/delete path, routing set/clear/copy, rule add/remove, preview
   reasons, test send, import dry run, and drag order surviving a reload; no
   console errors.
+
+### As built (P4)
+
+- `app/inbox/` (page in a Suspense boundary, since it reads `?channel=`):
+  `InboxChannelList` (All alerts, channels by category with unread badges,
+  muted bell, disabled struck through, "Manage channels"), `InboxContainer`
+  (header with unread count and "Mark all read", timeframe chips, debounced
+  ticker search), `InboxFeed` (one per view, keyed by channel).
+- Feed: `useInboxFeed` is a TanStack infinite query (50 per page, keyset on
+  `before_id`) polled every 20 s (`INBOX_POLL_MS`; paused in a hidden tab).
+  A poll refetches the loaded pages from the newest, so new alerts appear on
+  top without gaps. The channel list polls at the same rate.
+- Read state: the divider uses the `last_read_id` from the first page fetched
+  after the view opens and stays put while it's open, so alerts arriving
+  meanwhile also land above it. An unfiltered view that's on screen marks
+  itself read up to the newest alert shown, including ones that arrive later;
+  a filtered view doesn't mark anything (it's a search). "Mark all read"
+  calls `MarkRead` with `up_to_id` 0.
+- Card (`components/inbox/alert-card.tsx`): title "Company — TICKER" (a
+  ratio alert shows the pair, e.g. "XLK/SPY", where Discord shows the first
+  leg's company), the alert name only when `displayAlertName` keeps it,
+  conditions grouped by timeframe with the values in bold, unmet ones dimmed,
+  then timeframe/exchange/economy/ISIN chips and, in All alerts, the channels
+  it went to. Time in ET (date added before today), relative time and full
+  timestamp on hover. Actions: edit the alert (`/alerts/<id>/edit`), trigger
+  history (`/alerts/history?ticker=`), copy as text. `/database/stock` takes
+  no ticker parameter, so there's no "open stock" link.
+  `lib/inbox-format.ts` ports `parseTimeframe`, `groupByTimeframe`,
+  `formatConditions` labels and `displayAlertName` from `discord/`; change
+  them together.
+- Sidebar: "Inbox" with a badge counting unread in unmuted channels (All
+  alerts' count until any channel exists); `NavMain` items take an optional
+  `badge`. Channel colours and grouping moved to `components/inbox/`.
+- The container renders a placeholder until hydration ends: the Suspense
+  boundary hydrates after the sidebar, whose badge may already have filled
+  the shared channel query, which otherwise caused a hydration mismatch.
+- Verified against the local stack with 54 seeded alerts written through
+  `inbox.Store` (real routing) and the Discord import: paging, divider
+  position, mark-read on open, badge count, grouping/titles, filters,
+  bookmarkable and unknown `?channel=`, copy, and a test alert arriving by
+  poll; no console errors.
 
 ### Sidebar
 

@@ -186,6 +186,10 @@ SELECT c.id::text AS channel_id,
 FROM inbox_channels c
 LEFT JOIN inbox_read_state rs ON rs.scope = c.id::text;
 
+-- name: GetInboxLastReadID :one
+-- A view's read position ('all' or a channel id); 0 when never read.
+SELECT COALESCE((SELECT last_read_id FROM inbox_read_state WHERE scope = @scope::text), 0)::bigint;
+
 -- name: MarkInboxRead :exec
 -- Moves a view's read position forward (never back).
 INSERT INTO inbox_read_state (scope, last_read_id, updated_at)

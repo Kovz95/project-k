@@ -20,6 +20,8 @@ export function NavMain({
     title: string
     url: string
     icon?: React.ReactNode
+    /** Rendered at the end of the row, e.g. an unread count. */
+    badge?: React.ReactNode
   }[],
   title: string
 }) {
@@ -35,6 +37,7 @@ export function NavMain({
                   <span>{item.title}</span>
                 </Link>
               </SidebarMenuButton>
+              {item.badge}
             </SidebarMenuItem>
           ))}
         </SidebarMenu>

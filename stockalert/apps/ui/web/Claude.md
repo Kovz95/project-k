@@ -1051,5 +1051,6 @@ The `GRPC_ENDPOINT` variable is read at **server runtime** in `lib/grpc/channel.
 | `/scanner` | Stock scanner with condition builder | `RunScan`, `GetFullStockMetadata` |
 | `/price-database` | Browse/filter/export OHLCV price data | `LoadPriceData`, `GetDatabaseStats`, `GetStockMetadataMap`, `UpdatePrices` |
 | `/database/stock` | Full stock metadata browser with RBICS breakdown | `GetFullStockMetadata` |
+| `/inbox` | In-app alerts feed: channel list with unread counts, alert cards, filters, Load older, mark read (polls every 20 s) | `inboxClient`: `ListInboxChannels`, `ListNotifications`, `MarkRead` |
 | `/inbox/channels` | In-app alert channels: channels, routing matrix, condition/ticker/pair/portfolio rules, preview + test, Discord import (`actions/inbox-actions.ts`, `lib/hooks/useInbox.ts`) | `inboxClient`: all InboxService management RPCs, plus `ListPortfolios` |
 | `/scheduler` | Scheduler status, exchange schedule, queue control | `GetSchedulerStatus`, `GetExchangeSchedule`, `StartScheduler`, `StopScheduler`, `RunExchangeJob`, `ListQueueTasks` |

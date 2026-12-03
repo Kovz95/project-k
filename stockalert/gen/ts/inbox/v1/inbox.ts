@@ -290,6 +290,11 @@ export interface ListNotificationsResponse {
   notifications: InboxNotification[];
   /** pass as before_id for the next page; 0 = no more */
   nextBeforeId: number;
+  /**
+   * The view's read position when the page was read: notifications with a
+   * larger id are unread. Lets the UI draw a "new since you last looked" line.
+   */
+  lastReadId: number;
 }
 
 export interface GetUnreadCountsRequest {
@@ -3135,7 +3140,7 @@ export const ListNotificationsRequest: MessageFns<ListNotificationsRequest> = {
 };
 
 function createBaseListNotificationsResponse(): ListNotificationsResponse {
-  return { notifications: [], nextBeforeId: 0 };
+  return { notifications: [], nextBeforeId: 0, lastReadId: 0 };
 }
 
 export const ListNotificationsResponse: MessageFns<ListNotificationsResponse> = {
@@ -3145,6 +3150,9 @@ export const ListNotificationsResponse: MessageFns<ListNotificationsResponse> = 
     }
     if (message.nextBeforeId !== 0) {
       writer.uint32(16).int64(message.nextBeforeId);
+    }
+    if (message.lastReadId !== 0) {
+      writer.uint32(24).int64(message.lastReadId);
     }
     return writer;
   },
@@ -3172,6 +3180,14 @@ export const ListNotificationsResponse: MessageFns<ListNotificationsResponse> = 
           message.nextBeforeId = longToNumber(reader.int64());
           continue;
         }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.lastReadId = longToNumber(reader.int64());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -3191,6 +3207,11 @@ export const ListNotificationsResponse: MessageFns<ListNotificationsResponse> = 
         : isSet(object.next_before_id)
         ? globalThis.Number(object.next_before_id)
         : 0,
+      lastReadId: isSet(object.lastReadId)
+        ? globalThis.Number(object.lastReadId)
+        : isSet(object.last_read_id)
+        ? globalThis.Number(object.last_read_id)
+        : 0,
     };
   },
 
@@ -3202,6 +3223,9 @@ export const ListNotificationsResponse: MessageFns<ListNotificationsResponse> = 
     if (message.nextBeforeId !== 0) {
       obj.nextBeforeId = Math.round(message.nextBeforeId);
     }
+    if (message.lastReadId !== 0) {
+      obj.lastReadId = Math.round(message.lastReadId);
+    }
     return obj;
   },
 
@@ -3212,6 +3236,7 @@ export const ListNotificationsResponse: MessageFns<ListNotificationsResponse> = 
     const message = createBaseListNotificationsResponse();
     message.notifications = object.notifications?.map((e) => InboxNotification.fromPartial(e)) || [];
     message.nextBeforeId = object.nextBeforeId ?? 0;
+    message.lastReadId = object.lastReadId ?? 0;
     return message;
   },
 };
