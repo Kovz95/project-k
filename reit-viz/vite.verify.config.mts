@@ -14,6 +14,29 @@ const loadServer = (server: ViteDevServer, file: string): Promise<any> =>
 export default defineConfig({
   plugins: [
     react(),
+    // Stock Alerts bridge (server/stockAlerts/routes.ts) from source, so the
+    // section talks to the local alert stack's Envoy (STOCKALERT_GRPC_ENDPOINT,
+    // default 127.0.0.1:8081) whatever the 5001 container was built from.
+    {
+      name: "verify-stock-alerts-route",
+      configureServer(server) {
+        server.middlewares.use((req, res, next) => {
+          if (!req.url?.startsWith("/api/sa/")) return next();
+          (async () => {
+            const express = (await import("express")).default;
+            const app = express();
+            app.use(express.json({ limit: "50mb" }));
+            const { registerStockAlertsRoutes } = await loadServer(server, "stockAlerts/routes");
+            registerStockAlertsRoutes(app);
+            app(req as any, res as any, next);
+          })().catch((e) => {
+            res.statusCode = 500;
+            res.setHeader("Content-Type", "application/json");
+            res.end(JSON.stringify({ error: e?.message ?? String(e) }));
+          });
+        });
+      },
+    },
     // The baked 5001 container lacks freshly-added server routes; answer
     // /api/intraday/* here via the same code path the real server uses.
     {

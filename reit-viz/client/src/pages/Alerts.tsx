@@ -154,7 +154,7 @@ export default function Alerts() {
   return (
     <div className="h-full overflow-y-auto p-4 space-y-4" data-testid="alerts-root">
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-sm font-semibold flex items-center gap-1.5"><Bell className="w-4 h-4 text-primary" /> Alerts</h1>
+        <h1 className="text-sm font-semibold flex items-center gap-1.5"><Bell className="w-4 h-4 text-primary" /> Screen Alerts</h1>
         <span className="text-[11px] text-muted-foreground">
           Saved screens run every night after the close; new hits land here. Add one with <b>Alert me</b> on a screen.
         </span>

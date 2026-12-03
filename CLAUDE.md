@@ -22,6 +22,28 @@ A push to `main` deploys production:
 Don't merge or push to `main` unless you mean to deploy. PRs touching
 `stockalert/` get `stockalert-ci.yml` checks.
 
+## The Stock Alerts section in viz
+
+The alert app's UI is being rebuilt inside viz as `#/stock-alerts/...`, page by
+page (plan phases P1–P7). How it fits together:
+
+- `reit-viz/server/stockAlerts/`: the gRPC client (`channel.ts`, endpoint
+  `STOCKALERT_GRPC_ENDPOINT`, default `127.0.0.1:8081` = the published Envoy),
+  the buf output `gen/` (a second TS target in `stockalert/buf.gen.yaml`, so
+  `buf generate` updates it), and `POST /api/sa/:module/:fn` (`routes.ts`),
+  which calls the ported Server Actions in `actions/`.
+- `reit-viz/client/src/stock-alerts/`: the pages, mirroring
+  `stockalert/apps/ui/web`. `shell/` (section layout, sidebar, page list,
+  query client), `lib/nav.tsx` (next/link + next/navigation on wouter),
+  `lib/remote.ts`, and `components/ui/` (adapters onto viz's primitives) are
+  written by hand.
+- Everything else there, and `server/stockAlerts/actions/`, is **generated** by
+  `node reit-viz/scripts/stock-alerts-port.mjs` from the entry pages in
+  `reit-viz/scripts/stock-alerts-port.json`. Never edit those copies: change
+  the Next original, then re-run the script (`--check` lists stale copies).
+- Check with `node reit-viz/scripts/verify-stock-alerts.mjs [vizBase] [oldSite]`
+  (read-only; compares each ported page with the old site's).
+
 ## Local
 
 - `stockalert/.env` (gitignored) sets `COMPOSE_PROJECT_NAME=stock-market-alert-app`,
@@ -29,3 +51,7 @@ Don't merge or push to `main` unless you mean to deploy. PRs touching
   and volumes.
 - The local alert worker posts to **real Discord**. Don't trigger evaluations,
   scheduler starts or Discord test sends locally.
+- Viz's verify server (`npx vite --config vite.verify.config.mts` in
+  `reit-viz/`, port 5210) serves the client from source and answers `/api/sa/`
+  from source against the local alert stack's Envoy; the rest of `/api` goes
+  to the local viz container on 5001.

@@ -1,0 +1,6 @@
+{
+  "//": "Entry files of the stock alert UI ported into viz (paths under stockalert/apps/ui/web). Each phase of reit-viz/docs/stock-alerts-merge-plan.md adds its pages. Run: node scripts/stock-alerts-port.mjs",
+  "entries": [
+    "app/page.tsx"
+  ]
+}

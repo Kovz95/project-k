@@ -397,6 +397,15 @@ export async function registerRoutes(server: Server, app: Express) {
     onDataWritten((label) => schedulePrewarm(`after ${label}`, 30_000, prewarmOpts));
   }
 
+  // ── Stock Alerts: the alert app's actions over gRPC (server/stockAlerts/) ──
+  // A failure here must not take the rest of viz down.
+  try {
+    const { registerStockAlertsRoutes } = await import("./stockAlerts/routes");
+    registerStockAlertsRoutes(app);
+  } catch (e: any) {
+    console.error("[stock-alerts] bridge not registered:", e?.message ?? e);
+  }
+
   // ── Data-source mode (Bloomberg / FactSet — server/dataMode.ts) ──
   // Switching drops every cache built from the old mode's files and points the
   // prewarm list at the new mode's; the write-lock release then re-runs the

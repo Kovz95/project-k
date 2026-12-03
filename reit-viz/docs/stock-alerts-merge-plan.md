@@ -1,6 +1,6 @@
 # Stock alert app → viz: full merger plan
 
-**Date:** 2026-12-03 · **Status:** P0 built on branch `feat/merge-stockalert`, not pushed
+**Date:** 2026-12-03 · **Status:** P0 deployed (`e6bde339`); P1 built on branch `feat/stock-alerts-p1`, not pushed
 
 ## The ask
 
@@ -354,7 +354,7 @@ About 11–13 focused sessions:
 
 ## 9. As built
 
-### P0 (2026-12-03, branch `feat/merge-stockalert`, not pushed yet)
+### P0 (2026-12-03, merged `e6bde339`, deployed)
 
 - **History.** Merge commit `ef867e31` brings the alert app's 348 commits
   (main at `fb1a582`), rewritten so every path is under `stockalert/`. The
@@ -387,9 +387,73 @@ About 11–13 focused sessions:
   - All 13 `go.work` modules build and pass `go test` from `stockalert/`.
   - The workflows parse as YAML. actionlint wasn't allowed to run here, so
     GitHub's run is the first full check.
-- **Still to do on the push** (needs your OK; a push to main deploys):
-  1. Push `main`. `stockalert-deploy` redeploys the same code, and viz
-     redeploys too (backup first).
-  2. Check the containers are healthy and both sites answer 200.
-  3. Disable `deploy.yml` in `Kovz95/Stock-market-alert-app`.
-  4. Copy Claude's notes from the alert project into viz's.
+- **Pushed and deployed** 2026-12-03:
+  - `stockalert-deploy` run 47197918443: tests 3 min, deploy 7 min. It used
+    viz's `VULTR_SSH_PASSWORD`; no new secret was needed. The alert services
+    are healthy, Postgres and Redis were not restarted, stockalertappkovich.com
+    answers 200, and the scheduler responds.
+  - viz `deploy-full` run 47197918471: OK.
+  - The old repo's "Deploy to Vultr" workflow is disabled; its other workflows
+    run only by hand or on PRs until the repo is archived in P8.
+  - Claude's notes from the alert project were copied into viz's memory.
+
+### P1 (2026-12-03, branch `feat/stock-alerts-p1`, not pushed yet)
+
+- **Server** (`reit-viz/server/stockAlerts/`):
+  - `gen/`: the second buf TS output (same plugin and options as `gen/ts`;
+    generated, then diffed: identical).
+  - `channel.ts`: the five clients; `STOCKALERT_GRPC_ENDPOINT`, default
+    `127.0.0.1:8081`.
+  - `routes.ts`: `POST /api/sa/:module/:fn` over the modules in
+    `actions/index.ts` (own exported functions only; anything else 404) and
+    `GET /api/sa/health`. Registered from `server/routes.ts` inside a
+    try/catch, so a broken bridge can't stop viz starting.
+  - `shared/stockAlertsWire.ts`: the codec (Date, undefined, NaN/Infinity,
+    bigint).
+- **Port script** `reit-viz/scripts/stock-alerts-port.mjs` + `stock-alerts-port.json`
+  (entries: `app/page.tsx`). It follows the imports and writes the Server
+  Actions to `server/stockAlerts/actions/` (with client stubs and the module
+  registry) and everything else to `client/src/stock-alerts/`. Rewrites:
+  - imports: next/link + next/navigation → `lib/nav`, `@/…` → `@/stock-alerts/…`,
+    `@/components/ui/*` → the adapters, `lib/utils` and `hooks/use-mobile` →
+    viz's, gen → `server/stockAlerts/gen`;
+  - Tailwind v4 → v3: **stacked variants reversed** (v4 applies them left to
+    right, v3 right to left: `*:data-[slot=card]:x` → `data-[slot=card]:*:x`;
+    without it the KPI cards lost their gradient), important suffix → prefix,
+    `**:data-[…]` → `[&_[data-…]]`, `has-data-[…]` → `has-[[data-…]]`,
+    `bg-(--x)` → `bg-[var(--x)]`, renamed utilities (`shadow-xs`,
+    `outline-hidden`, `ring-3`…);
+  - viz theme tokens are bare HSL triplets, so a colour `var(--primary)` →
+    `hsl(var(--primary))`;
+  - warnings for React 19-only hooks, zod, unsupported v4 variants, and
+    missing adapters. `--check` lists stale copies.
+- **Client** (`reit-viz/client/src/stock-alerts/`): `lib/remote.ts`,
+  `lib/nav.tsx` (Link with real hrefs, useRouter, usePathname,
+  useSearchParams, useParams; always sets or clears the query string),
+  `components/ui/` (button, badge, chart, skeleton re-export viz's; select
+  adds `size` and data-slot; toggle-group adds data-slot; card is the alert
+  card in Tailwind v3 with viz's border), `shell/` (section with sidebar,
+  `NotMovedYet` for unported paths, sonner `Toaster`, scroll-to-top; the
+  page list; the section QueryClient).
+- **viz:** top-nav **Stock Alerts** (after Setups); palette gets "Screen
+  Alerts" + "Stock Alerts › Dashboard"; the bell, the Alerts page heading and
+  the AlertMe link say Screen Alerts; the global key handler skips events a
+  page already handled (`defaultPrevented`); `@tailwindcss/container-queries`.
+- **Dependencies:** `nice-grpc`, `nice-grpc-common`, `@bufbuild/protobuf`,
+  `sonner` (dependencies: prod runs `npm ci --omit=dev`, and the server bundle
+  keeps them external), `@tailwindcss/container-queries` (dev). jotai,
+  dnd-kit and react-table come with the phases that need them. Locally,
+  `npm install` can't run (it rebuilds better-sqlite3 to the lockfile's
+  11.10.0 with no compiler), so the lockfile was updated with
+  `--package-lock-only` and the packages copied in.
+- **Verify:** `vite.verify.config.mts` answers `/api/sa/` from source;
+  `scripts/verify-stock-alerts.mjs` (18 checks: data equal to the old site's
+  page minus chart axes, nav, sidebar links, query clearing, the gradient and
+  4-column container-query grid, palette, console/requests, no store writes;
+  every non-GET in viz refused except the listed read actions).
+- **Checked:** tsc clean; `npm run build` OK (section chunk 39 kB, Dashboard
+  page 28 kB); the built `dist/index.cjs` served `/api/sa` against the local
+  stack; 18/18 locally against the 8501 Next UI.
+- **On the push:** `stockalert/buf.gen.yaml` and `stockalert/Claude.md`
+  changed, so `stockalert-deploy` runs too (same code, containers restart
+  briefly).

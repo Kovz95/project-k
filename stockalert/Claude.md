@@ -252,6 +252,13 @@ CLI helpers: `go run ./apps/scheduler/cmd/listqueue` (inspect), `.../resetqueue`
 Next.js 16 App Router. Pages live in `app/<route>/page.tsx` with route-local
 `_components/`. Shared UI in `components/` (shadcn/ui in `components/ui/`).
 
+> **Being moved into viz** (`reit-viz/docs/stock-alerts-merge-plan.md`). Pages
+> listed in `reit-viz/scripts/stock-alerts-port.json` (and everything they
+> import) are copied into viz's Stock Alerts section by
+> `node reit-viz/scripts/stock-alerts-port.mjs`. After editing one of those
+> files here, re-run that script so viz gets the change; see the repo-root
+> `CLAUDE.md`.
+
 **Data flow (one direction, server-side gRPC):**
 ```
 Client component ("use client")
