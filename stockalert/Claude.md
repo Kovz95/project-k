@@ -277,6 +277,11 @@ Routes include: `/` (dashboard), `/alerts` (+ `/add`, `/audit`, `/history`,
   transaction, and is called by all four gRPC services and the worker. A Postgres
   advisory lock serialises the concurrent starts; a failure is fatal, on the
   grounds that serving against an unexpected schema is worse than not starting.
+  A service answers its healthcheck only after its migrations finish, so the
+  gRPC healthchecks in `docker-compose.yml` have a 5-minute `start_period`;
+  Envoy waits for all four to be healthy. Keep a data migration well inside
+  that on the prod VPS, which runs several times slower than a dev machine
+  (migration 014 took 13 s locally and over 55 s on prod).
   When adding DDL: add it to **both** `schema.sql` (for fresh databases) and a
   new numbered migration, and **write it idempotently** (`CREATE ... IF NOT
   EXISTS`, `ADD COLUMN IF NOT EXISTS`, guarded `DO $$` blocks) — migrations
