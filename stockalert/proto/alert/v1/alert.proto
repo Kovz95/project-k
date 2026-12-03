@@ -1,0 +1,665 @@
+syntax = "proto3";
+
+package stockalert.alert.v1;
+
+option go_package = "stockalert/gen/go/alert/v1;alertv1";
+
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+
+// Alert represents a stock alert configuration.
+message Alert {
+  string alert_id = 1;
+  string name = 2;
+  string stock_name = 3;
+  string ticker = 4;
+  string ticker1 = 5;
+  string ticker2 = 6;
+  google.protobuf.Struct conditions = 7;
+  string combination_logic = 8;
+  google.protobuf.Timestamp last_triggered = 9;
+  string action = 10;
+  string timeframe = 11;
+  string exchange = 12;
+  string country = 13;
+  string ratio = 14;
+  bool is_ratio = 15;
+  reserved 16, 17; // was adjustment_method, dtp_params (removed — unused/dead)
+  google.protobuf.Struct multi_timeframe_params = 18;
+  google.protobuf.Struct mixed_timeframe_params = 19;
+  google.protobuf.Struct raw_payload = 20;
+  google.protobuf.Timestamp created_at = 21;
+  google.protobuf.Timestamp updated_at = 22;
+  // Alert-once mode: fire only on the bar the conditions become true (they
+  // were false as of the previous bar of the run timeframe), not on every run
+  // they hold. Default false = level-triggered (the original behaviour).
+  bool trigger_on_change = 23;
+}
+
+// ListAlerts (paginated)
+message ListAlertsRequest {
+  int32 page_size = 1;  // default 20, max 100
+  int32 page = 2;       // 1-based page number
+  // Optional filters (empty = no filter)
+  string search = 3;          // ticker/name/stock_name ILIKE search
+  repeated string exchanges = 4;
+  repeated string timeframes = 5;
+  repeated string countries = 6;
+  string triggered_filter = 7; // "never", "today", "this_week", "this_month", "this_year"
+  string condition_search = 8; // text search in conditions JSON
+  // Market-data filters, resolved against stock_metadata by ticker.
+  // Empty = no filter. RBICS levels are columns; the ETF fields live in
+  // stock_metadata.raw_payload.
+  repeated string asset_types = 9;
+  repeated string economies = 10;
+  repeated string sectors = 11;
+  repeated string subsectors = 12;
+  repeated string industry_groups = 13;
+  repeated string industries = 14;
+  repeated string subindustries = 15;
+  repeated string etf_issuers = 16;
+  repeated string asset_classes = 17;
+  repeated string etf_focuses = 18;
+  repeated string etf_niches = 19;
+  // Restrict to alerts whose ticker is in this set (case-insensitive). Used to
+  // filter by portfolio membership. Empty = no filter.
+  repeated string tickers = 20;
+  // Sort column, applied across all matching alerts before paging: "name",
+  // "ticker" (a ratio alert sorts by "TICKER1/TICKER2"), "timeframe",
+  // "exchange", "last_triggered" or "updated_at". Empty or unknown = the
+  // default order, updated_at newest first. Text sorts ignore case; blanks and
+  // never-triggered alerts sort last in both directions. Ties break by
+  // updated_at newest first, then name, then alert_id, so paging is stable.
+  string sort_by = 21;
+  // Descending when true (Z→A, newest first). Ignored when sort_by is empty.
+  bool sort_desc = 22;
+}
+
+message ListAlertsResponse {
+  repeated Alert alerts = 1;
+  bool has_next_page = 2;
+  int32 total_count = 3;
+}
+
+// SearchAlertsStream: server-streaming search (same filters as ListAlerts, no pagination).
+message SearchAlertsStreamRequest {
+  string search = 1;
+  repeated string exchanges = 2;
+  repeated string timeframes = 3;
+  repeated string countries = 4;
+  string triggered_filter = 5;
+  string condition_search = 6;
+  // Same market-data filters as ListAlertsRequest.
+  repeated string asset_types = 7;
+  repeated string economies = 8;
+  repeated string sectors = 9;
+  repeated string subsectors = 10;
+  repeated string industry_groups = 11;
+  repeated string industries = 12;
+  repeated string subindustries = 13;
+  repeated string etf_issuers = 14;
+  repeated string asset_classes = 15;
+  repeated string etf_focuses = 16;
+  repeated string etf_niches = 17;
+  // Restrict to alerts whose ticker is in this set (case-insensitive). Used to
+  // filter by portfolio membership. Empty = no filter.
+  repeated string tickers = 18;
+}
+
+message SearchAlertsStreamChunk {
+  repeated Alert alerts = 1;
+  bool done = 2;
+}
+
+// GetAlert
+message GetAlertRequest {
+  string alert_id = 1;
+}
+
+message GetAlertResponse {
+  Alert alert = 1;
+}
+
+// GetTopTriggeredAlerts: top N alerts by count of alert_triggered = true in alert_audits (only existing alerts).
+message GetTopTriggeredAlertsRequest {
+  int32 days = 1;   // how many days back (default 30, max 90)
+  int32 limit = 2;   // max alerts to return (default 10, max 50)
+}
+
+message TopTriggeredAlert {
+  Alert alert = 1;
+  int64 trigger_count = 2;
+}
+
+message GetTopTriggeredAlertsResponse {
+  repeated TopTriggeredAlert alerts = 1;
+  int32 total_count = 2;
+}
+
+// CreateAlert
+message CreateAlertRequest {
+  string name = 1;
+  string stock_name = 2;
+  string ticker = 3;
+  string ticker1 = 4;
+  string ticker2 = 5;
+  google.protobuf.Struct conditions = 6;
+  string combination_logic = 7;
+  string action = 8;
+  string timeframe = 9;
+  string exchange = 10;
+  string country = 11;
+  string ratio = 12;
+  bool is_ratio = 13;
+  reserved 14, 15; // was adjustment_method, dtp_params (removed — unused/dead)
+  google.protobuf.Struct multi_timeframe_params = 16;
+  google.protobuf.Struct mixed_timeframe_params = 17;
+  google.protobuf.Struct raw_payload = 18;
+  bool trigger_on_change = 19; // see Alert.trigger_on_change
+}
+
+message CreateAlertResponse {
+  Alert alert = 1;
+}
+
+// UpdateAlert
+message UpdateAlertRequest {
+  string alert_id = 1;
+  string name = 2;
+  string stock_name = 3;
+  string ticker = 4;
+  string ticker1 = 5;
+  string ticker2 = 6;
+  google.protobuf.Struct conditions = 7;
+  string combination_logic = 8;
+  string action = 9;
+  string timeframe = 10;
+  string exchange = 11;
+  string country = 12;
+  string ratio = 13;
+  bool is_ratio = 14;
+  reserved 15, 16; // was adjustment_method, dtp_params (removed — unused/dead)
+  google.protobuf.Struct multi_timeframe_params = 17;
+  google.protobuf.Struct mixed_timeframe_params = 18;
+  google.protobuf.Struct raw_payload = 19;
+  // See Alert.trigger_on_change. Optional (has presence) because UpdateAlert
+  // replaces the whole row: an absent field keeps the stored value instead of
+  // resetting it to false.
+  optional bool trigger_on_change = 20;
+}
+
+message UpdateAlertResponse {
+  Alert alert = 1;
+}
+
+// DeleteAlert
+message DeleteAlertRequest {
+  string alert_id = 1;
+}
+
+message DeleteAlertResponse {}
+
+// BulkDeleteAlerts
+message BulkDeleteAlertsRequest {
+  repeated string alert_ids = 1;
+}
+
+message BulkDeleteAlertsResponse {
+  int32 deleted_count = 1;
+}
+
+// BulkUpdateLastTriggered
+message BulkUpdateLastTriggeredRequest {
+  message AlertTrigger {
+    string alert_id = 1;
+    google.protobuf.Timestamp last_triggered = 2;
+  }
+  repeated AlertTrigger triggers = 1;
+}
+
+message BulkUpdateLastTriggeredResponse {
+  int32 updated_count = 1;
+}
+
+// ---------------------------------------------------------------------------
+// Alert Audit Logs (audit summary, metrics, history, failed price data)
+// ---------------------------------------------------------------------------
+
+// GetDashboardStats: lightweight aggregates for dashboard KPI cards (no large payloads).
+message GetDashboardStatsRequest {}
+
+// Counts split by timeframe (hourly, daily, weekly) for dashboard breakdown.
+message DashboardTimeframeBreakdown {
+  int32 hourly = 1;
+  int32 daily = 2;
+  int32 weekly = 3;
+  int32 monthly = 4;
+}
+
+message GetDashboardStatsResponse {
+  int32 active_alerts = 1;      // COUNT(*) FROM alerts
+  int32 triggered_today = 2;     // COUNT(*) FROM alert_audits WHERE alert_triggered AND timestamp today
+  int32 watched_symbols = 3;     // COUNT(DISTINCT ticker/ratio) FROM alerts
+  int32 triggers_last_7d = 4;    // COUNT(*) FROM alert_audits WHERE alert_triggered AND timestamp last 7d
+  DashboardTimeframeBreakdown active_alerts_by_timeframe = 5;
+  DashboardTimeframeBreakdown triggered_today_by_timeframe = 6;
+  DashboardTimeframeBreakdown triggers_last_7d_by_timeframe = 7;
+}
+
+// GetTriggerCountByDay: trigger counts per day from alert_audits (same source as dashboard stats).
+message GetTriggerCountByDayRequest {
+  int32 days = 1;  // 7-90, default 30
+}
+
+message TriggerCountRow {
+  string date = 1;   // YYYY-MM-DD
+  int64 count = 2;
+}
+
+message GetTriggerCountByDayResponse {
+  repeated TriggerCountRow rows = 1;
+}
+
+message GetAuditSummaryRequest {
+  int32 days = 1;   // default 7, how many days back
+  int32 limit = 2;  // optional; when > 0, return only top N rows ordered by total_triggers DESC
+}
+
+message AuditSummaryRow {
+  string alert_id = 1;
+  string ticker = 2;
+  string stock_name = 3;
+  string exchange = 4;
+  string timeframe = 5;
+  string action = 6;
+  string evaluation_type = 7;
+  int64 total_checks = 8;
+  int64 successful_price_pulls = 9;
+  int64 successful_evaluations = 10;
+  int64 total_triggers = 11;
+  double avg_execution_time_ms = 12;
+  google.protobuf.Timestamp last_check = 13;
+  google.protobuf.Timestamp first_check = 14;
+}
+
+message GetAuditSummaryResponse {
+  repeated AuditSummaryRow rows = 1;
+}
+
+message GetPerformanceMetricsRequest {
+  int32 days = 1;
+}
+
+message GetPerformanceMetricsResponse {
+  int64 total_checks = 1;
+  int64 successful_price_pulls = 2;
+  double success_rate = 3;
+  double cache_hit_rate = 4;
+  double avg_execution_time_ms = 5;
+  int64 total_errors = 6;
+  double error_rate = 7;
+  int32 analysis_period_days = 8;
+}
+
+message GetAlertHistoryRequest {
+  string alert_id = 1;
+  int32 limit = 2;  // default 100
+}
+
+message AuditHistoryRow {
+  int64 id = 1;
+  google.protobuf.Timestamp timestamp = 2;
+  string alert_id = 3;
+  string ticker = 4;
+  string stock_name = 5;
+  string exchange = 6;
+  string timeframe = 7;
+  string action = 8;
+  string evaluation_type = 9;
+  bool price_data_pulled = 10;
+  string price_data_source = 11;
+  bool conditions_evaluated = 12;
+  bool alert_triggered = 13;
+  string trigger_reason = 14;
+  int32 execution_time_ms = 15;
+  bool cache_hit = 16;
+  string error_message = 17;
+  string alert_name = 18;  // optional; populated by GetTriggerHistoryByTicker
+}
+
+message GetAlertHistoryResponse {
+  repeated AuditHistoryRow rows = 1;
+}
+
+message GetFailedPriceDataRequest {
+  int32 days = 1;
+}
+
+message FailedAlertRow {
+  string alert_id = 1;
+  string ticker = 2;
+  string stock_name = 3;
+  string exchange = 4;
+  string timeframe = 5;
+  string asset_type = 6;  // Stock, ETF, Unknown
+  int64 failure_count = 7;
+  google.protobuf.Timestamp last_failure = 8;
+  google.protobuf.Timestamp first_failure = 9;
+  double avg_execution_time = 10;
+}
+
+message AssetTypeBreakdownRow {
+  string asset_type = 1;
+  int64 failed_alerts = 2;
+  int64 failure_count = 3;
+}
+
+message ExchangeBreakdownRow {
+  string exchange = 1;
+  int64 failed_alerts = 2;
+  int64 failure_count = 3;
+}
+
+message GetFailedPriceDataResponse {
+  repeated FailedAlertRow rows = 1;
+  int64 total_failed_alerts = 2;
+  int64 total_failures = 3;
+  double failure_rate = 4;
+  repeated AssetTypeBreakdownRow asset_type_breakdown = 5;
+  repeated ExchangeBreakdownRow exchange_breakdown = 6;
+}
+
+// GetAuditLog: paginated, filtered, sorted access to individual audit rows.
+message GetAuditLogRequest {
+  int32 days = 1;              // how many days back (default 7, max 90)
+  int32 page = 2;              // 1-based page number
+  int32 page_size = 3;         // default 50, max 200
+  string sort_field = 4;       // timestamp, ticker, execution_time_ms, etc.
+  string sort_direction = 5;   // "asc" or "desc"
+  string alert_id = 6;         // substring filter
+  string ticker = 7;           // case-insensitive contains
+  string evaluation_type = 8;  // exact match filter
+  string status_filter = 9;    // "success", "error", "triggered", "not_triggered"
+}
+
+message GetAuditLogResponse {
+  repeated AuditHistoryRow rows = 1;
+  int64 total_count = 2;
+  int32 page = 3;
+  int32 page_size = 4;
+}
+
+message ClearAuditDataRequest {}
+
+message ClearAuditDataResponse {
+  int64 deleted_count = 1;
+}
+
+// ---------------------------------------------------------------------------
+// Alert History Lookup (trigger history by ticker, stock search, portfolios)
+// ---------------------------------------------------------------------------
+
+message GetTriggerHistoryByTickerRequest {
+  string ticker = 1;
+  bool include_all_evaluations = 2;  // if false, only rows where alert_triggered = true
+  int32 limit = 3;                   // default 50, max 500
+  int32 days_back = 4;               // optional; filter to last N days (0 = no filter)
+}
+
+message GetTriggerHistoryByTickerResponse {
+  repeated AuditHistoryRow rows = 1;
+}
+
+message SearchStocksRequest {
+  string query = 1;
+  int32 limit = 2;  // default 20, max 50
+}
+
+message StockSearchResult {
+  string ticker = 1;
+  string name = 2;
+  string exchange = 3;
+  string type = 4;           // asset_type from stock_metadata
+  string rbics_economy = 5;   // optional
+}
+
+message SearchStocksResponse {
+  repeated StockSearchResult results = 1;
+}
+
+message ListPortfoliosRequest {}
+
+message PortfolioPair {
+  string ticker1 = 1;
+  string ticker2 = 2;
+  string created_date = 3;
+}
+
+message Portfolio {
+  string portfolio_id = 1;
+  string name = 2;
+  repeated string tickers = 3;
+  string discord_webhook = 4;
+  bool enabled = 5;
+  string created_date = 6;
+  string last_updated = 7;
+  repeated PortfolioPair pairs = 8;
+}
+
+message ListPortfoliosResponse {
+  repeated Portfolio portfolios = 1;
+}
+
+// GetPortfolio
+message GetPortfolioRequest {
+  string portfolio_id = 1;
+}
+
+message GetPortfolioResponse {
+  Portfolio portfolio = 1;
+}
+
+// CreatePortfolio
+message CreatePortfolioRequest {
+  string name = 1;
+  string discord_webhook = 2;
+}
+
+message CreatePortfolioResponse {
+  Portfolio portfolio = 1;
+}
+
+// UpdatePortfolio
+message UpdatePortfolioRequest {
+  string portfolio_id = 1;
+  string name = 2;
+  string discord_webhook = 3;
+  bool enabled = 4;
+}
+
+message UpdatePortfolioResponse {
+  Portfolio portfolio = 1;
+}
+
+// DeletePortfolio
+message DeletePortfolioRequest {
+  string portfolio_id = 1;
+}
+
+message DeletePortfolioResponse {}
+
+// AddStocksToPortfolio
+message AddStocksToPortfolioRequest {
+  string portfolio_id = 1;
+  repeated string tickers = 2;
+}
+
+message AddStocksToPortfolioResponse {
+  Portfolio portfolio = 1;
+}
+
+// RemoveStocksFromPortfolio
+message RemoveStocksFromPortfolioRequest {
+  string portfolio_id = 1;
+  repeated string tickers = 2;
+}
+
+message RemoveStocksFromPortfolioResponse {
+  Portfolio portfolio = 1;
+}
+
+// AddPairToPortfolio
+message AddPairToPortfolioRequest {
+  string portfolio_id = 1;
+  string ticker1 = 2;
+  string ticker2 = 3;
+}
+
+message AddPairToPortfolioResponse {
+  Portfolio portfolio = 1;
+}
+
+enum PortfolioImportMode {
+  PORTFOLIO_IMPORT_MODE_UNSPECIFIED = 0;
+  PORTFOLIO_IMPORT_MODE_HOLDINGS = 1;
+  PORTFOLIO_IMPORT_MODE_PAIRS = 2;
+}
+
+message PortfolioImportRow {
+  int32 row_number = 1;
+  string symbol = 2;
+  string ticker1 = 3;
+  string ticker2 = 4;
+}
+
+message PortfolioImportRowError {
+  int32 row_number = 1;
+  string code = 2;
+  string message = 3;
+  string raw_value = 4;
+}
+
+message ImportPortfolioCsvRequest {
+  string portfolio_id = 1;
+  PortfolioImportMode mode = 2;
+  repeated PortfolioImportRow rows = 3;
+}
+
+message ImportPortfolioCsvSummary {
+  int32 rows_received = 1;
+  int32 holdings_added = 2;
+  int32 pairs_added = 3;
+  int32 duplicate_holdings_skipped = 4;
+  int32 duplicate_pairs_skipped = 5;
+  int32 invalid_rows = 6;
+  int32 auto_added_holdings = 7;
+}
+
+message ImportPortfolioCsvResponse {
+  Portfolio portfolio = 1;
+  ImportPortfolioCsvSummary summary = 2;
+  repeated PortfolioImportRowError errors = 3;
+}
+
+// RemovePairFromPortfolio
+message RemovePairFromPortfolioRequest {
+  string portfolio_id = 1;
+  string ticker1 = 2;
+  string ticker2 = 3;
+}
+
+message RemovePairFromPortfolioResponse {
+  Portfolio portfolio = 1;
+}
+
+// ---------------------------------------------------------------------------
+// EvaluateExchange — synchronous alert evaluation with price update + Discord
+// ---------------------------------------------------------------------------
+
+message EvaluateExchangeRequest {
+  // Exchange symbol, e.g. "NASDAQ", "NYSE", "LSE"
+  string exchange = 1;
+  // "daily", "weekly", or "hourly" — defaults to "daily" if empty
+  string timeframe = 2;
+}
+
+message EvaluateExchangeResponse {
+  bool success = 1;
+  string message = 2;
+  int32 alerts_total = 3;
+  int32 alerts_triggered = 4;
+  int32 prices_updated = 5;
+  double duration_seconds = 6;
+}
+
+// ─── Signal performance (forward-return outcomes) ───────────────────────────
+message GetSignalPerformanceRequest {
+  int32 horizon_days = 1;   // trading days after the trigger (e.g. 5)
+  int32 lookback_days = 2;  // window of triggers to aggregate (e.g. 90)
+  int32 top_alerts = 3;     // number of per-alert rows to return
+}
+
+message SignalPerformanceAlert {
+  string alert_id = 1;
+  string alert_name = 2;
+  string ticker = 3;
+  int32 count = 4;
+  double avg_return_pct = 5;
+  double win_rate_pct = 6;
+}
+
+message GetSignalPerformanceResponse {
+  int32 horizon_days = 1;
+  int32 lookback_days = 2;
+  int32 matured_count = 3;     // triggers with a realized return in the window
+  double avg_return_pct = 4;
+  double median_return_pct = 5;
+  double win_rate_pct = 6;
+  repeated SignalPerformanceAlert per_alert = 7;
+  int32 computed_now = 8;      // outcomes computed/backfilled during this call
+}
+
+// AlertService provides CRUD operations for stock alerts and audit logs.
+service AlertService {
+  rpc ListAlerts(ListAlertsRequest) returns (ListAlertsResponse);
+  rpc SearchAlertsStream(SearchAlertsStreamRequest) returns (stream SearchAlertsStreamChunk);
+  rpc GetAlert(GetAlertRequest) returns (GetAlertResponse);
+  rpc GetTopTriggeredAlerts(GetTopTriggeredAlertsRequest) returns (GetTopTriggeredAlertsResponse);
+  rpc CreateAlert(CreateAlertRequest) returns (CreateAlertResponse);
+  rpc UpdateAlert(UpdateAlertRequest) returns (UpdateAlertResponse);
+  rpc DeleteAlert(DeleteAlertRequest) returns (DeleteAlertResponse);
+  rpc BulkDeleteAlerts(BulkDeleteAlertsRequest) returns (BulkDeleteAlertsResponse);
+  rpc BulkUpdateLastTriggered(BulkUpdateLastTriggeredRequest) returns (BulkUpdateLastTriggeredResponse);
+
+  // Audit logs
+  rpc GetDashboardStats(GetDashboardStatsRequest) returns (GetDashboardStatsResponse);
+  rpc GetTriggerCountByDay(GetTriggerCountByDayRequest) returns (GetTriggerCountByDayResponse);
+  rpc GetAuditSummary(GetAuditSummaryRequest) returns (GetAuditSummaryResponse);
+  rpc GetPerformanceMetrics(GetPerformanceMetricsRequest) returns (GetPerformanceMetricsResponse);
+  rpc GetAlertHistory(GetAlertHistoryRequest) returns (GetAlertHistoryResponse);
+  rpc GetFailedPriceData(GetFailedPriceDataRequest) returns (GetFailedPriceDataResponse);
+  rpc GetAuditLog(GetAuditLogRequest) returns (GetAuditLogResponse);
+  rpc ClearAuditData(ClearAuditDataRequest) returns (ClearAuditDataResponse);
+
+  // Alert History Lookup
+  rpc GetTriggerHistoryByTicker(GetTriggerHistoryByTickerRequest) returns (GetTriggerHistoryByTickerResponse);
+  rpc SearchStocks(SearchStocksRequest) returns (SearchStocksResponse);
+  rpc ListPortfolios(ListPortfoliosRequest) returns (ListPortfoliosResponse);
+
+  // Portfolio CRUD
+  rpc GetPortfolio(GetPortfolioRequest) returns (GetPortfolioResponse);
+  rpc CreatePortfolio(CreatePortfolioRequest) returns (CreatePortfolioResponse);
+  rpc UpdatePortfolio(UpdatePortfolioRequest) returns (UpdatePortfolioResponse);
+  rpc DeletePortfolio(DeletePortfolioRequest) returns (DeletePortfolioResponse);
+  rpc AddStocksToPortfolio(AddStocksToPortfolioRequest) returns (AddStocksToPortfolioResponse);
+  rpc RemoveStocksFromPortfolio(RemoveStocksFromPortfolioRequest) returns (RemoveStocksFromPortfolioResponse);
+  rpc AddPairToPortfolio(AddPairToPortfolioRequest) returns (AddPairToPortfolioResponse);
+  rpc ImportPortfolioCsv(ImportPortfolioCsvRequest) returns (ImportPortfolioCsvResponse);
+  rpc RemovePairFromPortfolio(RemovePairFromPortfolioRequest) returns (RemovePairFromPortfolioResponse);
+
+  // Synchronous evaluation: update prices, evaluate alerts, send Discord notifications
+  rpc EvaluateExchange(EvaluateExchangeRequest) returns (EvaluateExchangeResponse);
+
+  // Signal performance: realized forward-return outcomes for triggered alerts.
+  rpc GetSignalPerformance(GetSignalPerformanceRequest) returns (GetSignalPerformanceResponse);
+}

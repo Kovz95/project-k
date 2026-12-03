@@ -1,0 +1,58 @@
+name: Sync DB + env to Vultr
+
+# One-off, manual. Restores the local DB snapshot (db_snapshot/stockalert_full.dump,
+# stored in Git LFS) onto the Vultr server's Postgres (full overwrite, after backing
+# up the server DB first) and sets DISCORD_SEND_ENABLED=true in the server .env.
+on:
+  workflow_dispatch: {}
+
+jobs:
+  sync:
+    name: Restore snapshot + enable Discord on server
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code (with LFS to fetch the dump)
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Install sshpass
+        run: sudo apt-get update && sudo apt-get install -y sshpass
+
+      - name: Set up SSH known hosts
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -H ${{ secrets.SERVER_HOST }} >> ~/.ssh/known_hosts
+
+      - name: Set up SSH environment
+        run: echo "SSHPASS=${{ secrets.SSH_PASSWORD }}" >> $GITHUB_ENV
+
+      - name: Verify dump materialized from LFS
+        run: |
+          ls -lh db_snapshot/stockalert_full.dump
+          # Fail early if the LFS smudge produced a pointer instead of the real file
+          if [ "$(stat -c%s db_snapshot/stockalert_full.dump)" -lt 1000000 ]; then
+            echo "ERROR: dump is a tiny LFS pointer, not the real file."; exit 1
+          fi
+
+      - name: Copy dump + sync script to server
+        run: |
+          sshpass -e scp -o StrictHostKeyChecking=no \
+            db_snapshot/stockalert_full.dump \
+            ${{ secrets.SSH_USER }}@${{ secrets.SERVER_HOST }}:/tmp/stockalert_full.dump
+          sshpass -e scp -o StrictHostKeyChecking=no \
+            scripts/maintenance/sync_to_vultr_server.sh \
+            ${{ secrets.SSH_USER }}@${{ secrets.SERVER_HOST }}:/tmp/sync_to_vultr_server.sh
+
+      - name: Run sync on server
+        run: |
+          sshpass -e ssh -o StrictHostKeyChecking=no \
+            ${{ secrets.SSH_USER }}@${{ secrets.SERVER_HOST }} \
+            "bash /tmp/sync_to_vultr_server.sh '${{ secrets.DEPLOY_PATH }}' '${{ github.run_id }}'"
+
+      - name: Cleanup transferred dump on server
+        if: always()
+        run: |
+          sshpass -e ssh -o StrictHostKeyChecking=no \
+            ${{ secrets.SSH_USER }}@${{ secrets.SERVER_HOST }} \
+            "rm -f /tmp/stockalert_full.dump /tmp/sync_to_vultr_server.sh || true"

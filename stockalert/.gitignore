@@ -1,0 +1,58 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+.idea
+.claude
+nul
+NUL
+# Data and notebooks
+data/
+alerts.json
+test.py
+update_stocks.log
+work.ipynb
+
+# System and tool caches
+.DS_Store
+.ruff_cache/
+.env
+.env.production
+deployment/.env.production
+discord_channels_config.json
+
+# Logs and runtime outputs
+*.log
+*.out
+*.err
+
+# Databases and lock files
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+hourly_scheduler.lock
+scheduler_v2.lock
+scheduler_v2_daily.lock
+scheduler_v2_weekly.lock
+scheduler_v2_hourly.lock
+
+# Generated state files
+hourly_scheduler_status.json
+missing_tickers_report.json
+
+# Go
+go.work.sum
+*.exe
+
+# Node
+node_modules/
+.next/
+
+# Database dumps / backups (large; never commit)
+db_backup.dump
+db_backup.sql
+*.dump
+
+# Claude Code local (personal) settings
+.claude/settings.local.json

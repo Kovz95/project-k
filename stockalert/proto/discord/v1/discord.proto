@@ -1,0 +1,279 @@
+syntax = "proto3";
+
+package stockalert.discord.v1;
+
+option go_package = "stockalert/gen/go/discord/v1;discordv1";
+
+import "google/protobuf/timestamp.proto";
+
+// Hourly Discord config and channel management.
+
+message GetHourlyDiscordConfigRequest {}
+
+message HourlyChannelInfo {
+  string name = 1;           // economy or special channel key (e.g. Technology, ETFs)
+  string channel_name = 2;   // display name (e.g. tech-hourly-alerts)
+  string description = 3;
+  bool configured = 4;       // has non-placeholder webhook
+  string webhook_url = 5;    // currently-configured webhook URL (empty if unset); shown in the UI
+}
+
+message GetHourlyDiscordConfigResponse {
+  bool enable_industry_routing = 1;
+  bool log_routing_decisions = 2;
+  repeated HourlyChannelInfo channels = 3;
+  int32 configured_count = 4;
+  int32 total_count = 5;
+}
+
+message CopyDailyToHourlyRequest {}
+
+message CopyDailyToHourlyResponse {
+  bool success = 1;
+  string error_message = 2;  // set if success is false
+}
+
+message UpdateHourlyChannelWebhookRequest {
+  string channel_name = 1;    // economy/special key (e.g. Technology, ETFs)
+  string webhook_url = 2;
+}
+
+message UpdateHourlyChannelWebhookResponse {
+  bool success = 1;
+  string error_message = 2;
+}
+
+message ResolveHourlyChannelForTickerRequest {
+  string ticker = 1;
+}
+
+message ResolveHourlyChannelForTickerResponse {
+  string economy = 1;              // e.g. Technology (empty if not found)
+  string hourly_channel_name = 2;   // display name for the channel
+  bool webhook_configured = 3;      // true if that channel has a webhook set
+}
+
+message SendHourlyTestMessageRequest {
+  string channel_name = 1;   // economy/special key (e.g. Technology); server resolves webhook
+}
+
+message SendHourlyTestMessageResponse {
+  bool success = 1;
+  string error_message = 2;
+}
+
+// ---------------------------------------------------------------------------
+// Daily Discord config (same shape as hourly; reuses response types)
+// ---------------------------------------------------------------------------
+
+message GetDailyDiscordConfigRequest {}
+message CopyBaseToDailyRequest {}
+message UpdateDailyChannelWebhookRequest {
+  string channel_name = 1;
+  string webhook_url = 2;
+}
+message ResolveDailyChannelForTickerRequest { string ticker = 1; }
+message SendDailyTestMessageRequest { string channel_name = 1; }
+
+// ---------------------------------------------------------------------------
+// Weekly Discord config (same shape as hourly; reuses response types)
+// ---------------------------------------------------------------------------
+
+message GetWeeklyDiscordConfigRequest {}
+message CopyBaseToWeeklyRequest {}
+message UpdateWeeklyChannelWebhookRequest {
+  string channel_name = 1;
+  string webhook_url = 2;
+}
+message ResolveWeeklyChannelForTickerRequest { string ticker = 1; }
+message SendWeeklyTestMessageRequest { string channel_name = 1; }
+
+// ---------------------------------------------------------------------------
+// Monthly Discord config (same shape as hourly; reuses response types)
+// ---------------------------------------------------------------------------
+
+message GetMonthlyDiscordConfigRequest {}
+message CopyBaseToMonthlyRequest {}
+message UpdateMonthlyChannelWebhookRequest {
+  string channel_name = 1;
+  string webhook_url = 2;
+}
+message ResolveMonthlyChannelForTickerRequest { string ticker = 1; }
+message SendMonthlyTestMessageRequest { string channel_name = 1; }
+
+// ---------------------------------------------------------------------------
+// Custom Discord Channels (condition-keyed)
+// ---------------------------------------------------------------------------
+
+message CustomDiscordChannel {
+  string name = 1;
+  string channel_name = 2;
+  string description = 3;
+  string webhook_url = 4;
+  string condition = 5;
+  bool enabled = 6;
+  google.protobuf.Timestamp created_at = 7;
+}
+
+message ListCustomDiscordChannelsRequest {}
+message ListCustomDiscordChannelsResponse {
+  repeated CustomDiscordChannel channels = 1;
+}
+
+message CreateCustomDiscordChannelRequest {
+  string name = 1;
+  string webhook_url = 2;
+  string description = 3;
+  string condition = 4;
+  bool enabled = 5;
+}
+message CreateCustomDiscordChannelResponse {
+  bool success = 1;
+  string error_message = 2;
+  CustomDiscordChannel channel = 3;
+}
+
+message UpdateCustomDiscordChannelRequest {
+  string name = 1;
+  optional string webhook_url = 2;
+  optional string description = 3;
+  optional string condition = 4;
+  optional bool enabled = 5;
+}
+message UpdateCustomDiscordChannelResponse {
+  bool success = 1;
+  string error_message = 2;
+  CustomDiscordChannel channel = 3;
+}
+
+message DeleteCustomDiscordChannelRequest { string name = 1; }
+message DeleteCustomDiscordChannelResponse {
+  bool success = 1;
+  string error_message = 2;
+}
+
+message SendCustomDiscordChannelTestMessageRequest { string name = 1; }
+message SendCustomDiscordChannelTestMessageResponse {
+  bool success = 1;
+  string error_message = 2;
+}
+
+// ---------------------------------------------------------------------------
+// Ticker Discord Channels (ticker-keyed)
+//
+// A channel holds a list of tickers; any alert whose ticker is in the list is
+// additionally routed to the channel's webhook (on top of industry/portfolio/
+// condition routing). One channel may hold one ticker or many.
+// ---------------------------------------------------------------------------
+
+message TickerDiscordChannel {
+  string name = 1;
+  string channel_name = 2;
+  string description = 3;
+  string webhook_url = 4;
+  repeated string tickers = 5;   // uppercase ticker symbols routed to this channel
+  bool enabled = 6;
+  google.protobuf.Timestamp created_at = 7;
+  // Timeframes (hourly/daily/weekly/monthly) whose alerts route to this channel.
+  // Empty means all timeframes (legacy channels created before this field).
+  repeated string timeframes = 8;
+  // Ratio pairs routed to this channel, each formatted "TICKER1/TICKER2".
+  // A ratio alert matches order-insensitively (AAPL/MSFT == MSFT/AAPL).
+  repeated string pairs = 9;
+}
+
+message ListTickerDiscordChannelsRequest {}
+message ListTickerDiscordChannelsResponse {
+  repeated TickerDiscordChannel channels = 1;
+}
+
+message CreateTickerDiscordChannelRequest {
+  string name = 1;
+  string webhook_url = 2;
+  string description = 3;
+  repeated string tickers = 4;
+  bool enabled = 5;
+  repeated string timeframes = 6;   // empty defaults to all timeframes
+  repeated string pairs = 7;        // "TICKER1/TICKER2" ratio pairs
+}
+message CreateTickerDiscordChannelResponse {
+  bool success = 1;
+  string error_message = 2;
+  TickerDiscordChannel channel = 3;
+}
+
+message UpdateTickerDiscordChannelRequest {
+  string name = 1;
+  optional string webhook_url = 2;
+  optional string description = 3;
+  // When present, replaces the channel's ticker list wholesale.
+  repeated string tickers = 4;
+  bool tickers_set = 5;   // true if the tickers field should be applied (distinguishes "clear" from "unchanged")
+  optional bool enabled = 6;
+  // When timeframes_set is true, replaces the channel's timeframe list wholesale.
+  repeated string timeframes = 7;
+  bool timeframes_set = 8;
+  // When pairs_set is true, replaces the channel's pair list wholesale.
+  repeated string pairs = 9;
+  bool pairs_set = 10;
+}
+message UpdateTickerDiscordChannelResponse {
+  bool success = 1;
+  string error_message = 2;
+  TickerDiscordChannel channel = 3;
+}
+
+message DeleteTickerDiscordChannelRequest { string name = 1; }
+message DeleteTickerDiscordChannelResponse {
+  bool success = 1;
+  string error_message = 2;
+}
+
+message SendTickerDiscordChannelTestMessageRequest { string name = 1; }
+message SendTickerDiscordChannelTestMessageResponse {
+  bool success = 1;
+  string error_message = 2;
+}
+
+service DiscordConfigService {
+  // Hourly
+  rpc GetHourlyDiscordConfig(GetHourlyDiscordConfigRequest) returns (GetHourlyDiscordConfigResponse);
+  rpc CopyDailyToHourly(CopyDailyToHourlyRequest) returns (CopyDailyToHourlyResponse);
+  rpc UpdateHourlyChannelWebhook(UpdateHourlyChannelWebhookRequest) returns (UpdateHourlyChannelWebhookResponse);
+  rpc ResolveHourlyChannelForTicker(ResolveHourlyChannelForTickerRequest) returns (ResolveHourlyChannelForTickerResponse);
+  rpc SendHourlyTestMessage(SendHourlyTestMessageRequest) returns (SendHourlyTestMessageResponse);
+
+  // Daily
+  rpc GetDailyDiscordConfig(GetDailyDiscordConfigRequest) returns (GetHourlyDiscordConfigResponse);
+  rpc CopyBaseToDaily(CopyBaseToDailyRequest) returns (CopyDailyToHourlyResponse);
+  rpc UpdateDailyChannelWebhook(UpdateDailyChannelWebhookRequest) returns (UpdateHourlyChannelWebhookResponse);
+  rpc ResolveDailyChannelForTicker(ResolveDailyChannelForTickerRequest) returns (ResolveHourlyChannelForTickerResponse);
+  rpc SendDailyTestMessage(SendDailyTestMessageRequest) returns (SendHourlyTestMessageResponse);
+
+  // Weekly
+  rpc GetWeeklyDiscordConfig(GetWeeklyDiscordConfigRequest) returns (GetHourlyDiscordConfigResponse);
+  rpc CopyBaseToWeekly(CopyBaseToWeeklyRequest) returns (CopyDailyToHourlyResponse);
+  rpc UpdateWeeklyChannelWebhook(UpdateWeeklyChannelWebhookRequest) returns (UpdateHourlyChannelWebhookResponse);
+  rpc ResolveWeeklyChannelForTicker(ResolveWeeklyChannelForTickerRequest) returns (ResolveHourlyChannelForTickerResponse);
+  rpc SendWeeklyTestMessage(SendWeeklyTestMessageRequest) returns (SendHourlyTestMessageResponse);
+  // Monthly
+  rpc GetMonthlyDiscordConfig(GetMonthlyDiscordConfigRequest) returns (GetHourlyDiscordConfigResponse);
+  rpc CopyBaseToMonthly(CopyBaseToMonthlyRequest) returns (CopyDailyToHourlyResponse);
+  rpc UpdateMonthlyChannelWebhook(UpdateMonthlyChannelWebhookRequest) returns (UpdateHourlyChannelWebhookResponse);
+  rpc ResolveMonthlyChannelForTicker(ResolveMonthlyChannelForTickerRequest) returns (ResolveHourlyChannelForTickerResponse);
+  rpc SendMonthlyTestMessage(SendMonthlyTestMessageRequest) returns (SendHourlyTestMessageResponse);
+
+  // Custom condition channels
+  rpc ListCustomDiscordChannels(ListCustomDiscordChannelsRequest) returns (ListCustomDiscordChannelsResponse);
+  rpc CreateCustomDiscordChannel(CreateCustomDiscordChannelRequest) returns (CreateCustomDiscordChannelResponse);
+  rpc UpdateCustomDiscordChannel(UpdateCustomDiscordChannelRequest) returns (UpdateCustomDiscordChannelResponse);
+  rpc DeleteCustomDiscordChannel(DeleteCustomDiscordChannelRequest) returns (DeleteCustomDiscordChannelResponse);
+  rpc SendCustomDiscordChannelTestMessage(SendCustomDiscordChannelTestMessageRequest) returns (SendCustomDiscordChannelTestMessageResponse);
+
+  // Ticker channels
+  rpc ListTickerDiscordChannels(ListTickerDiscordChannelsRequest) returns (ListTickerDiscordChannelsResponse);
+  rpc CreateTickerDiscordChannel(CreateTickerDiscordChannelRequest) returns (CreateTickerDiscordChannelResponse);
+  rpc UpdateTickerDiscordChannel(UpdateTickerDiscordChannelRequest) returns (UpdateTickerDiscordChannelResponse);
+  rpc DeleteTickerDiscordChannel(DeleteTickerDiscordChannelRequest) returns (DeleteTickerDiscordChannelResponse);
+  rpc SendTickerDiscordChannelTestMessage(SendTickerDiscordChannelTestMessageRequest) returns (SendTickerDiscordChannelTestMessageResponse);
+}

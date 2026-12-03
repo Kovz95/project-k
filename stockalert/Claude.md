@@ -1,0 +1,574 @@
+# Claude.md — AI Assistant Instructions for the Stock Market Alert App
+
+## Project Overview
+
+A stock-market alerting platform that ingests OHLCV price data for 50 global
+exchanges, evaluates user-defined alert conditions (expression language + 60+
+technical indicators), and routes triggered alerts to Discord. It runs on a
+recurring schedule (hourly / daily / weekly) driven by an Asynq worker, and is
+operated through a Next.js web UI.
+
+The system is a set of **Go microservices** exposed over **gRPC**, a **Next.js**
+front-end that talks to them through an **Envoy** gRPC-Web proxy, with
+**PostgreSQL** for persistence and **Redis** (Asynq) for the job queue. The whole
+stack is orchestrated with `docker compose`.
+
+> History: this repo previously contained a Python/Streamlit application
+> (`Home.py`, `pages/`, `src/`, `scripts/`, `tests/`, `pyproject.toml`). That
+> stack was **removed** in favour of the Go/Next.js stack documented here. If you
+> see references to Streamlit, `st.*`, or `src.services.*` anywhere, they are
+> stale — do not reintroduce them.
+
+---
+
+## Architecture at a Glance
+
+```
+Browser
+  │  HTTP (Next.js pages, server-rendered)
+  ▼
+Next.js UI  (apps/ui/web)              ← container :3000, host :8501
+  │  Server Actions ("use server") call nice-grpc clients
+  ▼
+Envoy proxy (envoy.yaml)               ← :8081  (gRPC-Web → gRPC, CORS)
+  │  routes by path prefix /stockalert.<svc>.v1.<Service>/
+  ├──────────────┬──────────────┬─────────────────┐
+  ▼              ▼              ▼                 ▼
+AlertService  PriceService  DiscordConfigSvc  SchedulerService   ← each gRPC :50051
+(apps/grpc/*)                                                      (separate containers)
+  │              │              │                 │
+  └──────────────┴──────────────┴─────────────────┘
+                 │  pgx/v5 pool                 │  Asynq (Redis)
+                 ▼                              ▼
+           PostgreSQL  (host :5433)        Redis (host :6378)
+                 ▲                              ▲
+                 │                              │
+            Asynq worker (apps/scheduler) ──────┘
+            enqueues task:daily/weekly/hourly, fetches FMP prices,
+            upserts to DB, evaluates alerts, sends to Discord
+```
+
+Key fact: the UI is published on **host port 8501** (the container listens on
+3000). When someone says "the app on 8501", they mean this Next.js UI.
+
+---
+
+## Technology Stack
+
+### Backend (Go)
+- **Go** 1.24 workspace (`go.work`), multiple local modules under `stockalert/*`
+- **gRPC** services; protobuf API in `proto/`, generated with **buf**
+- **pgx/v5** (`pgxpool`) for PostgreSQL; **sqlc** generates the query layer
+- **Asynq** (`hibiken/asynq`) over Redis for the recurring job queue
+- **go-talib** + custom code for technical indicators
+- **FMP API** (Financial Modeling Prep) as the price data source
+
+### Frontend (TypeScript)
+- **Next.js 16** (App Router, Turbopack, `standalone` output) + **React 19**
+- **TypeScript 5**, **Tailwind CSS v4**, **shadcn/ui** (Radix primitives)
+- **TanStack Query v5** + **Jotai** (via `jotai-tanstack-query`) for data/state
+- **nice-grpc** client (server-side only) talking to Envoy
+- **pnpm 10** workspaces (`apps/ui/*`, `gen/ts/*`)
+
+### Infra
+- **Envoy** v1.31 (gRPC-Web proxy, CORS)
+- **PostgreSQL 16**, **Redis 7**
+- **Docker Compose** for local + production; **GitHub Actions** for deploy
+
+---
+
+## Repository Structure
+
+```
+.
+├── proto/                     # Protobuf API definitions (source of truth)
+│   ├── alert/v1/alert.proto
+│   ├── price/v1/price.proto
+│   ├── discord/v1/discord.proto
+│   ├── inbox/v1/inbox.proto     # in-app alert channels (InboxService)
+│   └── scheduler/v1/scheduler.proto
+├── gen/
+│   ├── go/                    # buf-generated Go stubs (do not edit) — a go.work module
+│   └── ts/                    # buf-generated TS stubs (do not edit) — a pnpm workspace
+├── apps/
+│   ├── grpc/
+│   │   ├── alert_service/     # AlertService gRPC server (CRUD, audit, portfolios, evaluate)
+│   │   ├── price_service/     # PriceService gRPC server (metadata, scanner, price updates)
+│   │   ├── discord_service/   # DiscordConfigService + InboxService gRPC server (webhook config, in-app channels)
+│   │   └── scheduler_service/ # SchedulerService gRPC server (status, control, queue)
+│   ├── scheduler/             # Asynq worker + schedule loop (cmd/worker, cmd/listqueue, …)
+│   └── ui/web/                # Next.js front-end (App Router)
+├── alert/                     # lib: alert evaluation orchestrator (Checker, PriceCache)
+├── expr/                      # lib: condition expression parser + evaluator
+├── indicator/                 # lib: 60+ technical indicators registry
+├── calendar/                  # lib: exchange schedules, market hours, DST, next-run
+├── discord/                   # lib: webhook routing, accumulator, notifier, formatter
+├── inbox/                     # lib: in-app alert channels (routing + storage of triggered alerts)
+├── database/                  # sqlc config, SQL schema/queries/migrations, generated/ Go
+├── db/                        # postgres_schema.sql (Docker init bootstrap)
+├── db_snapshot/               # full pg_dump (Git LFS) + restore instructions
+├── deploy/                    # deploy-docker.sh / .ps1 (manual deploy to Vultr)
+├── docs/                      # project documentation
+├── .github/workflows/         # deploy.yml, sync-db-to-vultr.yml, verify-discord-vultr.yml
+├── go.work                    # Go workspace (lists all modules)
+├── buf.yaml / buf.gen.yaml    # protobuf lint + codegen config
+├── docker-compose.yml         # full-stack orchestration
+├── envoy.yaml                 # gRPC-Web proxy config
+├── package.json / pnpm-workspace.yaml
+└── Claude.md                  # this file
+```
+
+---
+
+## Go Workspace & Modules
+
+`go.work` (Go 1.24) wires together local modules — there are no remote imports of
+our own code; everything is referenced as `stockalert/<module>`.
+
+| Module | Purpose | Key exports |
+|--------|---------|-------------|
+| `apps/grpc/alert_service` | AlertService gRPC server | `main` |
+| `apps/grpc/price_service` | PriceService gRPC server | `main` |
+| `apps/grpc/discord_service` | DiscordConfigService gRPC server | `main` |
+| `apps/grpc/scheduler_service` | SchedulerService gRPC server | `main` |
+| `apps/scheduler` | Asynq worker + schedule loop | `cmd/worker`, `cmd/listqueue`, `cmd/resetqueue`, `cmd/migrate-alerts` |
+| `alert` | Evaluation orchestrator | `Checker`, `CheckAlerts()`, `PreWarmCache()`, `PriceCache` |
+| `expr` | Alert condition language | `ParseCondition()`, `ParseConditionList()`, `Evaluator`, `EvalConditionList()` |
+| `indicator` | Indicator registry | `Registry`, `NewDefaultRegistry()`, `OHLCV`, `Series`, `IndicatorFunc` |
+| `calendar` | Market hours / scheduling | `IsExchangeOpen()`, `ExchangeSchedules`, `GetNextDailyRunTime()`, `IsDSTActive()` |
+| `discord` | Discord delivery | `Router`, `Notifier`, `Accumulator`, `NewRouter()` |
+| `inbox` | In-app alert channels (stores triggered alerts next to Discord, and worker status events for System channels) | `Sink`, `Accumulator`, `Store`, `FromAlertInfo()`, `Routing`, `SystemEvent`, `SystemRecorder` |
+| `database` | sqlc query layer | `Queries` (+ generated query methods) |
+| `gen/go` | Generated protobuf/gRPC | (generated — do not edit) |
+
+---
+
+## gRPC Services
+
+Each service is its own binary, listens on gRPC **:50051** inside its container
+(override with the `PORT` env var), and connects to Postgres via a `pgxpool`.
+Envoy fronts all four on **:8081** and routes by proto path prefix.
+
+| Service | Proto package | Envoy route prefix | Notes |
+|---------|---------------|--------------------|-------|
+| **AlertService** | `stockalert.alert.v1` | `/stockalert.alert.v1.AlertService/` | Alert CRUD, search (streaming), bulk ops, dashboard/audit analytics, portfolios, `EvaluateExchange` (sync eval + Discord). Depends on `alert.Checker`, `discord.Router/Accumulator`, FMP. `CreateAlert`/`UpdateAlert` set exchange + country from the ticker's `stock_metadata` listing (ratio: first leg), overriding the client; Create rejects a ticker with no listing and no exchange, since no job would ever evaluate it (`listing.go`). |
+| **PriceService** | `stockalert.price.v1` | `/stockalert.price.v1.PriceService/` | Metadata, DB stats, stale scans, `UpdatePrices` (streaming progress), `RunScan`, ticker delete. Envoy timeout **600s** (long streams). |
+| **DiscordConfigService** | `stockalert.discord.v1` | `/stockalert.discord.v1.DiscordConfigService/` | Per-timeframe webhook config (hourly/daily/weekly), custom channels, routing resolution + test messages. |
+| **InboxService** | `stockalert.inbox.v1` | `/stockalert.inbox.v1.InboxService/` | In-app alert channels: channel CRUD/reorder, economy route matrix, additive rules, feed (keyset paging), unread counts + read state, starring (`StarNotification`, the Starred view), routing preview, test message, import from Discord, and the live `StreamNotifications` stream (Envoy routes it with no timeout). **Hosted by the discord_service binary** (no container of its own); it also runs the retention cleanup (`INBOX_RETENTION_DAYS`). See "In-app alert channels" below. |
+| **SchedulerService** | `stockalert.scheduler.v1` | `/stockalert.scheduler.v1.SchedulerService/` | `GetSchedulerStatus`, `GetExchangeSchedule`, `Start/StopScheduler`, `RunExchangeJob`, `ListQueueTasks`. Talks to Asynq (Redis) + Postgres. |
+
+**Verifying gRPC directly** (Envoy has no server reflection — pass the proto):
+```bash
+grpcurl -import-path proto -proto scheduler/v1/scheduler.proto \
+  -plaintext localhost:8081 \
+  stockalert.scheduler.v1.SchedulerService/GetSchedulerStatus
+```
+
+---
+
+## The Asynq Worker (`apps/scheduler`)
+
+The recurring engine, separate from the gRPC services:
+- A **schedule loop** enqueues `task:daily`, `task:weekly`, `task:hourly` with
+  DST-correct `ProcessAt` times (dedup window ~12h daily/weekly, ~1h hourly).
+- Handlers fetch prices from **FMP**, upsert to Postgres, run `alert.Checker`,
+  and route triggered alerts to Discord via the accumulator.
+- **History-aware operands** (`ind_response_*` / `ind_leg_*`, see
+  `expr/CLAUDE.md`) ask for up to `history` bars of their own series. The
+  checker's `PreWarmCache` and the scanner's loaders widen their price query
+  with `expr.RequiredHistoryBars` + `alert.SinceForHistoryBars` instead of the
+  usual ~1 year (alerts) / 400 days (scanner) daily lookback.
+- **Hourly is gated on alerts.** An open exchange gets an hourly task only when
+  some alert on it reads hourly bars (1h timeframe, a `_hourly` operand, or an
+  hourly mixed-timeframe group), and the run fetches only those alerts'
+  tickers. The rule is `alert.NeedsHourly` / `alert.ReadTickers`, used by the
+  worker (`apps/scheduler/internal/hourlyneed`) and by the scheduler gRPC
+  service for the status page and Start button. Creating an alert triggers
+  nothing directly; the next 15-minute schedule cycle picks it up.
+  `SCHEDULER_HOURLY_ALL_TICKERS=true` turns the gate off.
+- **Hourly runs evaluate closed candles only.** A run fires 10 minutes after
+  each candle close (NYSE 10:40 … 15:40, then 16:10 for the 15:30–16:00
+  candle, which closes at the session close and runs inside a 30-minute
+  after-close grace). FMP's hourly endpoint includes the candle still forming;
+  every hourly writer (the worker, the Price Database's manual update in
+  price_service, alert_service's updater) drops it before storing via
+  `calendar.HourlyCandleClosed`, so `[-1]` is the hour that just ended. Shared
+  timing lives in `calendar/hourly.go`.
+- **Scheduling rule (by design):** daily/weekly/monthly runs fire at the
+  exchange's **real session close + 40 minutes** (e.g. NYSE 4:40 PM ET) to allow
+  data to settle. See `calendar.GetNextDailyRunTime`. **Half-days run at the
+  regular close + 40 too**, not the early close: on 2026-11-27 (NYSE closed
+  13:00) FMP's bar at 13:40 wasn't final and 23 of 25 weekly closes were
+  intraday prices.
+- **Daily/weekly/monthly bars are stored only when final.** A daily bar counts
+  as final from that regular close + 40 (`calendar.DailyBarFinal`, in
+  `calendar/daily_final.go`); every daily writer (the worker, the Price
+  Database's manual update, alert_service's updater) drops what isn't final,
+  and weekly/monthly writers skip periods that haven't finished
+  (`calendar.BarPeriodClosed`). The worker also checks each job's alert tickers
+  for the session's bar (`apps/scheduler/internal/handler/freshness.go`): when
+  most are one session behind (FMP late) it returns `ErrSessionBarMissing` and
+  asynq re-runs it 15 minutes later (up to 4 times), and alerts whose tickers
+  still lack the bar are recorded as "no price data" rather than evaluated on
+  yesterday's bar, which would re-fire yesterday's triggers.
+- **No weekend-dated duplicate bars.** FMP's daily history for exchanges that
+  never trade at weekends (ASX above all, around daylight-saving changes) holds
+  a Sunday copy of Monday's bar, or a Saturday copy of Friday's. Every daily
+  writer drops a weekend bar whose weekday neighbour is in the same fetch, and
+  deletes any stored copy (`calendar.WeekendDuplicates`, `calendar/weekend.go`),
+  except on NSE/BSE India, whose weekend sessions are real (Muhurat, special
+  Saturday and Budget-day sessions). Weekly bars group Monday-to-Sunday weeks
+  stamped Friday (`calendar.WeekEndingFriday`), so a real weekend session joins
+  the week it ends. Migration 013 cleaned up what was stored before.
+- **One bar per week and per month.** `UpsertWeeklyPrice` / `UpsertMonthlyPrice`
+  (and alert_service's bulk equivalents) replace the period's bar: they delete
+  any other row of the ticker in the same Monday-to-Sunday week or calendar
+  month. A legacy builder had stamped holiday and partial weeks Monday to
+  Thursday next to the Friday rows, and partial months stored mid-month stayed
+  next to the full month (prod: 2026-08-04 beside 2026-08-31). Migration 014
+  rebuilt every such period from the stored dailies.
+- The Go `calendar` package's session hours, holidays, and early closes are
+  **generated offline from `exchange_calendars`** (`scripts/codegen/gen_calendar.py`
+  → `calendar/sessions_generated.go`, `holidays_generated.go`); there is no runtime
+  Python dependency. It handles DST, weekend skips, holidays, and half-day closes.
+  Holiday data runs through `HolidayDataThrough` (about a year out) and must be
+  regenerated before then (`scripts/codegen/README.md`). India and Singapore end
+  sooner (`HolidayDataShortThrough`), and six small venues have none.
+
+CLI helpers: `go run ./apps/scheduler/cmd/listqueue` (inspect), `.../resetqueue`
+(purge).
+
+---
+
+## Front-End (`apps/ui/web`)
+
+Next.js 16 App Router. Pages live in `app/<route>/page.tsx` with route-local
+`_components/`. Shared UI in `components/` (shadcn/ui in `components/ui/`).
+
+**Data flow (one direction, server-side gRPC):**
+```
+Client component ("use client")
+  → TanStack Query hook (lib/hooks/use*.ts)
+    → Server Action ("use server", actions/*.ts)
+      → nice-grpc client (lib/grpc/channel.ts)
+        → Envoy (GRPC_ENDPOINT, default 127.0.0.1:8081)
+          → Go gRPC service
+```
+
+- **gRPC clients are server-only** (`lib/grpc/channel.ts`): `alertClient`,
+  `priceClient`, `discordClient`, `inboxClient`, `schedulerClient`. The browser never speaks
+  gRPC directly — Server Actions are the boundary. Endpoint comes from
+  `process.env.GRPC_ENDPOINT` (default `127.0.0.1:8081`). The one other
+  server-side caller is the route handler `app/api/inbox/stream/route.ts`,
+  which re-sends the live inbox stream to the browser as Server-Sent Events.
+- **Proto types** are imported from `gen/ts` (alias `@gen`, configured in
+  `next.config.ts` `turbopack.resolveAlias`).
+- **Serialization rule:** convert protobuf types before returning from a Server
+  Action — `Timestamp` → `.toISOString()`, `int64` → `Number(...)`, messages →
+  plain `*Data` objects. Keep proto types out of client components.
+- State: Jotai atoms (`lib/store/`) + TanStack Query hooks (`lib/hooks/`).
+
+Routes include: `/` (dashboard), `/alerts` (+ `/add`, `/audit`, `/history`,
+`/delete`), `/portfolios`, `/discord/{hourly,daily,weekly,custom}`,
+`/inbox`, `/inbox/channels`, `/scanner`, `/price-database`, `/database/stock`,
+`/scheduler`.
+
+---
+
+## Data Layer
+
+### PostgreSQL (sqlc + pgx)
+- Connection string via `DATABASE_URL`; pool created with `pgxpool.New`.
+- **Schema source of truth:** `database/sql/schema.sql`. Queries in
+  `database/sql/queries/*.sql`. Numbered DDL in `database/sql/migrations/`.
+- **Migrations run automatically at service startup.** `database.RunMigrations`
+  (`database/migrate.go`) embeds `database/sql/migrations/*.sql`, applies any not
+  recorded in the `schema_migrations` table in filename order, each in its own
+  transaction, and is called by all four gRPC services and the worker. A Postgres
+  advisory lock serialises the concurrent starts; a failure is fatal, on the
+  grounds that serving against an unexpected schema is worse than not starting.
+  A service answers its healthcheck only after its migrations finish, so the
+  gRPC healthchecks in `docker-compose.yml` have a 5-minute `start_period`;
+  Envoy waits for all four to be healthy. Keep a data migration well inside
+  that on the prod VPS, which runs several times slower than a dev machine
+  (migration 014 took 13 s locally and over 55 s on prod).
+  When adding DDL: add it to **both** `schema.sql` (for fresh databases) and a
+  new numbered migration, and **write it idempotently** (`CREATE ... IF NOT
+  EXISTS`, `ADD COLUMN IF NOT EXISTS`, guarded `DO $$` blocks) — migrations
+  predating the runner were applied by hand, so the first run against an existing
+  database replays every file.
+- `database/generated/` is **sqlc output — do not edit by hand**. Regenerate:
+  ```bash
+  cd database && sqlc generate
+  ```
+- `db/postgres_schema.sql` is the bootstrap schema Docker loads on first
+  Postgres start.
+- Notable tables: `alerts`, `alert_audits`, `daily_prices`, `weekly_prices`,
+  `hourly_prices`, `continuous_prices`, `stock_metadata`, `futures_metadata`,
+  `portfolios`, `portfolio_stocks`, `portfolio_pairs`, `app_documents`
+  (JSON blobs for Discord routing config + scheduler status), and the
+  `inbox_*` tables for in-app alert channels (see below).
+- Local Postgres is `user=stockalertapp`, `db=stockalertapp`, host port **5433**.
+- A full data snapshot lives in `db_snapshot/stockalert_full.dump` (Git LFS) with
+  restore instructions in `db_snapshot/README.md`.
+
+### Redis (Asynq)
+- Job queue only. Address via `REDIS_ADDR` (`redis:6379` in compose; host **6378**).
+
+### Discord routing
+- `discord.Router` loads `discord_channels_config` from `app_documents` at
+  startup and caches `stock_metadata`, mapping ticker/timeframe/economy →
+  webhook URL. Embeds are batched (≤10/message) and rate-limited (~2s/webhook).
+- A triggered alert also fans out to portfolio, ticker and **custom condition**
+  channels (`apps/scheduler/internal/handler/common.go` `dispatchTriggered`).
+  Custom channels match a condition string exactly (after normalization), or one
+  of two category keywords: `price_level` (any price-vs-number condition) and
+  `multi_timeframe` (any `_<tf>` operand or mixed-timeframe groups, e.g. the
+  "Pullback in trend" preset). Matching lives in `discord/custom.go`; the
+  keywords are also accepted by `apps/grpc/discord_service` validation.
+- The embed (`discord/formatter.go`) shows the alert's name when it says more
+  than the title, and groups conditions by timeframe once they span more than
+  one (`discord/conditions.go`). Each condition is followed by its live values on
+  the triggering bar (`→ **38.57**`, `→ **75.10** vs **73.19** (+2.6%)`): the
+  checker fills `CheckResult.Readings` for triggered alerts via
+  `expr.Evaluator.ExplainCondition`, and `discord/values.go` renders them.
+
+### In-app alert channels (`inbox`)
+- Plan: `docs/IN_APP_ALERT_CHANNELS_PLAN.md`. **P1 (recording), P2 (the
+  InboxService API, in discord_service), P3 (the `/inbox/channels`
+  management page), P4 (the `/inbox` feed), P5 (live delivery) and P6
+  (System channels, starring, keyboard shortcuts) are built**.
+- System channels (P6, `inbox/system.go`): the worker records the same status
+  events the Discord status webhooks get (job started, complete with its
+  price/alert counts, skipped, failed; one "Worker online"/"Worker stopped"
+  per change) through `Common.System` (`inbox.SystemRecorder`, nil when
+  `INBOX_ENABLED=false`, never fails a job; it works without any Discord
+  status webhook). They're stored only for channels with a `system` rule
+  (value = lowest level: info | warning | error, plus timeframes; an event
+  without a timeframe matches every rule), as `source = 'system'` rows with a
+  `system` JSON payload, and are left out of "All alerts" and its unread
+  count. Managed on the System tab of `/inbox/channels`.
+- Starring (P6): `StarNotification` sets `starred_at`; `ListNotifications`
+  with `starred` lists them from every channel (`/inbox?view=starred`, not
+  read-tracked), and retention keeps them. `/inbox` keyboard shortcuts are
+  listed in `lib/inbox-keys.ts` (j/k, s, c, e, h, `[` `]`, `/`, r, ?).
+- Live delivery: `inbox.Broker` (`inbox/broker.go`) holds a `LISTEN
+  inbox_new` connection in discord_service (plus a 30 s safety poll) and fans
+  new rows out to `StreamNotifications` streams, which backfill from
+  `after_id` (at most 200, else a `resync` heartbeat) and send a heartbeat
+  every 20 s. The browser holds one `EventSource` per tab on
+  `/api/inbox/stream`; `components/inbox/inbox-live-provider.tsx` (mounted in
+  `lib/providers.tsx`) adds alerts to the cached feeds, refreshes unread
+  counts, shows a toast (plus desktop notification and sound when turned on
+  in the Inbox's Notifications menu, saved per browser), puts the unread count
+  in the tab title, and refetches every 30 s while the stream is down.
+- `/inbox` (`apps/ui/web/app/inbox/`) lists channels with unread counts
+  ("All alerts" first; `?channel=<id>` bookmarks a view) and the feed: alert
+  cards (`components/inbox/alert-card.tsx`, the Discord embed's content;
+  `lib/inbox-format.ts` mirrors `discord/conditions.go` grouping and
+  `displayAlertName`), timeframe chips, ticker search, "Load older" keyset
+  pages, and a "new since you last looked" line from the feed's
+  `last_read_id`. Opening an unfiltered view marks it read up to the newest
+  alert shown. The sidebar's Inbox badge counts unread in unmuted channels.
+- `/inbox/channels` (`apps/ui/web/app/inbox/channels/`) has tabs for channels
+  (drag to reorder), the economy routing matrix, condition, ticker/pair and
+  portfolio rules, a routing preview and test send, and the Discord import.
+  Server actions are `actions/inbox-actions.ts` (mutations return
+  `{ok, data | error}`, since Next hides thrown messages in production);
+  hooks are `lib/hooks/useInbox.ts`, and every mutation invalidates the whole
+  `["inbox"]` key. The rule inputs it shares with the Discord custom and ticker
+  pages live in `apps/ui/web/components/channel-rules/`.
+- Every triggered alert is also stored for the app, next to the Discord send.
+  The worker's `dispatchTriggered` and alert_service's `EvaluateExchange`
+  build `inbox.FromAlertInfo(...)` from the same `discord.AlertInfo` as the
+  embed, queue it on an `inbox.Sink`, and flush it **before** the Discord
+  accumulator. Its errors are only logged; it never blocks Discord or fails a job.
+- Tables: `inbox_notifications` (one row per trigger, always stored),
+  `inbox_deliveries` (notification × channel), `inbox_channels` (stable UUID,
+  so channels can be renamed), `inbox_routes` (exclusive economy routing, one
+  channel per key × timeframe), `inbox_channel_rules` (additive
+  condition/ticker/pair/portfolio/all rules, plus `system` rules),
+  `inbox_read_state`. `inbox_notifications.starred_at` and `.system`
+  (migration 016) hold stars and system-event payloads.
+- Routing mirrors Discord: `discord.ChooseRoute` (pinned to
+  `Router.ResolveWebhookURL` by `TestChooseRouteMatchesRouter`) plus the
+  shared `discord.CustomConditionMatcher` and `discord.PairKey`.
+- `inbox.Store.Write` runs one transaction under an advisory lock (ids commit
+  in order) and ends with `pg_notify('inbox_new', {"max_id","count"})`.
+- `INBOX_ENABLED=false` turns it off. It is independent of `DISCORD_SEND_ENABLED`.
+- The API (`apps/grpc/discord_service/inbox_*.go`) manages channels, routes
+  and rules and serves the feed. `ImportFromDiscord` builds channels from the
+  Discord config; its routes come from `discord.RouteTargets`, pinned to
+  `ResolveWebhookURL` by `TestRouteTargetsMatchRouter`. discord_service also
+  deletes notifications older than `INBOX_RETENTION_DAYS` (default 90) daily,
+  except starred ones.
+
+---
+
+## Code Generation (proto-first)
+
+The protobuf files in `proto/` are the API contract. After editing any `.proto`:
+
+```bash
+buf generate
+```
+
+This writes Go stubs to `gen/go/` and TypeScript stubs to `gen/ts/` per
+`buf.gen.yaml` (plugins: `protoc-gen-go`, remote `grpc/go`, local
+`protoc-gen-ts_proto` → nice-grpc-compatible).
+
+**Windows quirk:** `protoc-gen-ts_proto` is provided by the UI's node_modules.
+Ensure it's installed (`pnpm install`) and on `PATH` before generating:
+```powershell
+$env:PATH = "$(Resolve-Path apps\ui\web\node_modules\.bin);$env:PATH"
+buf generate
+```
+After regenerating, rebuild the affected Go service / restart the UI. Never edit
+files under `gen/` by hand.
+
+---
+
+## Local Development
+
+**Canonical full stack** (closest to production):
+```bash
+cp .env.example .env          # set POSTGRES_PASSWORD, FMP_API_KEY, Discord webhooks
+docker compose up --build -d
+# UI:    http://localhost:8501
+# Envoy: localhost:8081
+docker compose logs -f worker
+```
+
+**Infra-only + run a service from source:**
+```bash
+docker compose up postgres redis envoy -d
+# Run a single gRPC service against local infra (override PORT to avoid clashes
+# if running more than one on the host — each defaults to 50051):
+cd apps/grpc/alert_service
+DATABASE_URL=postgresql://stockalertapp:<pw>@localhost:5433/stockalertapp \
+  PORT=50051 go run .
+```
+
+**Front-end dev server (hot reload):**
+```bash
+cd apps/ui/web
+pnpm install
+GRPC_ENDPOINT=127.0.0.1:8081 pnpm dev   # http://localhost:3000
+```
+
+---
+
+## Ports Reference
+
+| Service | Container port | Host port | In-cluster address |
+|---------|----------------|-----------|--------------------|
+| Next.js UI | 3000 | **8501** | `web:3000` |
+| Envoy (gRPC-Web) | 8081 | **8081** | `envoy:8081` |
+| PostgreSQL | 5432 | **5433** | `postgres:5432` |
+| Redis | 6379 | **6378** | `redis:6379` |
+| Each gRPC service | 50051 | (not published) | `<service>:50051` |
+
+---
+
+## Key Environment Variables
+
+| Variable | Used by | Notes |
+|----------|---------|-------|
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | postgres, services | default user/db `stockalertapp` |
+| `DATABASE_URL` | all services + worker | full Postgres DSN |
+| `REDIS_ADDR` | scheduler_service, worker | `redis:6379` (compose) |
+| `GRPC_ENDPOINT` | UI (server) | default `127.0.0.1:8081` (Envoy) |
+| `FMP_API_KEY` | price/alert services, worker | required for any price fetch |
+| `PORT` | gRPC services | gRPC listen port (default 50051) |
+| `SCHEDULER_CONCURRENCY`, `SCHEDULER_JOB_TIMEOUT`, `SCHEDULER_FMP_*_CONCURRENCY` | worker | tuning |
+| `DISCORD_SEND_ENABLED`, `DISCORD_ENVIRONMENT`, `DISCORD_WEBHOOK_{DAILY,WEEKLY,HOURLY}` | worker | sending + status pings |
+| `INBOX_ENABLED` | worker, alert_service | store triggered alerts for in-app channels (default `true`) |
+| `INBOX_RETENTION_DAYS` | discord_service | days to keep in-app notifications (default 90; `0` keeps them forever; starred ones are always kept) |
+
+Secrets belong in `.env` (gitignored) — never hard-code them.
+
+---
+
+## Deployment
+
+Deployment targets a **Vultr** server (`/opt/stockalert`) via Docker Compose.
+
+- **Auto-deploy on push to `main`.** `.github/workflows/deploy.yml` triggers on
+  **`push` to `main`** *and* `workflow_dispatch`. **Merging or pushing to `main`
+  redeploys production** — don't merge unless you mean to deploy. A
+  `concurrency: {group, cancel-in-progress: false}` guard serializes runs so
+  overlapping deploys queue instead of colliding.
+- **Flow:** a `test` job (Go build + test across every `go.work` module, then
+  pnpm lint/build for the UI; skip with the `skip_tests` input) gates a `deploy`
+  job that tars the repo, `scp`s it
+  to the server, then **builds images first and only recreates changed containers**
+  (`docker-compose build` → `docker-compose up -d --remove-orphans`, **no `down`**).
+  A failing build therefore leaves the running containers serving — no outage.
+- **Manual scripts:** `deploy/deploy-docker.sh` (Linux) / `deploy/deploy-docker.ps1`
+  (Windows) do an equivalent package → scp → rebuild flow.
+- Other workflows: `sync-db-to-vultr.yml` (restore DB snapshot via Git LFS),
+  `verify-discord-vultr.yml`.
+
+> ℹ️ The `test` job used to run `uv sync --frozen` + `uv run pytest tests/unit`,
+> which would have failed once the Python stack was removed. That migration is
+> **done** — the job now iterates the modules from `go work edit -json` running
+> `go build ./... && go test ./...`, then sets up pnpm/Node and lints + builds the
+> UI. No Python remains on `main`. Older feature branches may still carry the
+> manual `workflow_dispatch`-only + `down && up --build` version of this workflow.
+
+---
+
+## Coding Conventions
+
+### Go
+- Standard `gofmt`/`goimports`; package-per-directory; small focused packages.
+- Services own a `pgxpool` and the generated `database.Queries`; pass `context`
+  through. Don't open ad-hoc DB connections.
+- Business logic lives in the shared libs (`alert`, `expr`, `indicator`,
+  `calendar`, `discord`); gRPC handlers stay thin (decode → call lib → encode).
+- Never edit `gen/go` or `database/generated` — regenerate instead.
+
+### TypeScript / Next.js
+- App Router only. Pages server-render; data goes through Server Actions, not
+  direct client fetches to gRPC.
+- All gRPC access funnels through `lib/grpc/channel.ts`. Convert proto types to
+  plain serializable objects at the Server Action boundary.
+- Use the existing shadcn/ui primitives in `components/ui` before adding new UI
+  libs. State via Jotai + TanStack Query as already established.
+- pnpm (workspace-aware); run scripts from `apps/ui/web` or root `pnpm -r`.
+
+### Protobuf
+- `proto/` is the contract. Change proto → `buf generate` → update both Go and TS
+  callers in the same change. Keep `buf lint` clean.
+
+---
+
+## Common Commands
+
+| Command | Purpose |
+|---------|---------|
+| `docker compose up --build -d` | Start the whole stack (UI on :8501) |
+| `docker compose up postgres redis envoy -d` | Infra only for local service dev |
+| `docker compose logs -f worker` | Tail the scheduler worker |
+| `buf generate` | Regenerate Go + TS from `proto/` |
+| `cd database && sqlc generate` | Regenerate the Go DB query layer |
+| `go test ./...` | Run Go tests across the workspace |
+| `go run ./apps/scheduler/cmd/listqueue` | Inspect the Asynq queue |
+| `go run ./apps/scheduler/cmd/resetqueue` | Purge the Asynq queue |
+| `cd apps/ui/web && pnpm dev` | Front-end dev server (:3000) |
+| `pnpm -r build` / `pnpm -r lint` | Build / lint all JS workspaces |
+| `grpcurl -import-path proto -proto <svc>.proto -plaintext localhost:8081 …` | Call a gRPC method through Envoy |
+
+---
+
+## Version History
+
+| Version | Date | Changes |
+|---------|------|---------|
+| 2.0.0 | 2026-06-17 | Rewritten for the Go microservices + Next.js stack (Streamlit/Python stack removed) |
+| 1.1.0 | 2026-01-31 | (legacy) Scripts directory organization |
+| 1.0.0 | Initial | (legacy) Initial Streamlit Claude.md |
+
+---
+
+*Keep this in sync with the codebase as it evolves.*
