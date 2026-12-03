@@ -260,7 +260,20 @@ ON CONFLICT (ticker, datetime) DO UPDATE SET
     volume = EXCLUDED.volume,
     updated_at = NOW();
 
+-- Weekly and monthly upserts replace the period's bar: any other row of the
+-- ticker in the same Monday-to-Sunday week, or calendar month, is deleted, so
+-- a period never holds two bars (a legacy builder stamped holiday and partial
+-- weeks Monday to Thursday, and a month's stamp is its last daily date, which
+-- moves when a partial month is completed).
+
 -- name: UpsertWeeklyPrice :exec
+WITH superseded AS (
+    DELETE FROM weekly_prices
+    WHERE weekly_prices.ticker = $1
+      AND weekly_prices.week_ending >= $2::date - (EXTRACT(ISODOW FROM $2::date)::int - 1)
+      AND weekly_prices.week_ending <= $2::date - (EXTRACT(ISODOW FROM $2::date)::int - 1) + 6
+      AND weekly_prices.week_ending <> $2::date
+)
 INSERT INTO weekly_prices (ticker, week_ending, open, high, low, close, volume, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
 ON CONFLICT (ticker, week_ending) DO UPDATE SET
@@ -272,6 +285,13 @@ ON CONFLICT (ticker, week_ending) DO UPDATE SET
     updated_at = NOW();
 
 -- name: UpsertMonthlyPrice :exec
+WITH superseded AS (
+    DELETE FROM monthly_prices
+    WHERE monthly_prices.ticker = $1
+      AND monthly_prices.month_ending >= date_trunc('month', $2::date)::date
+      AND monthly_prices.month_ending < (date_trunc('month', $2::date) + INTERVAL '1 month')::date
+      AND monthly_prices.month_ending <> $2::date
+)
 INSERT INTO monthly_prices (ticker, month_ending, open, high, low, close, volume, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
 ON CONFLICT (ticker, month_ending) DO UPDATE SET

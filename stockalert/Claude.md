@@ -216,6 +216,13 @@ The recurring engine, separate from the gRPC services:
   Saturday and Budget-day sessions). Weekly bars group Monday-to-Sunday weeks
   stamped Friday (`calendar.WeekEndingFriday`), so a real weekend session joins
   the week it ends. Migration 013 cleaned up what was stored before.
+- **One bar per week and per month.** `UpsertWeeklyPrice` / `UpsertMonthlyPrice`
+  (and alert_service's bulk equivalents) replace the period's bar: they delete
+  any other row of the ticker in the same Monday-to-Sunday week or calendar
+  month. A legacy builder had stamped holiday and partial weeks Monday to
+  Thursday next to the Friday rows, and partial months stored mid-month stayed
+  next to the full month (prod: 2026-08-04 beside 2026-08-31). Migration 014
+  rebuilt every such period from the stored dailies.
 - The Go `calendar` package's session hours, holidays, and early closes are
   **generated offline from `exchange_calendars`** (`scripts/codegen/gen_calendar.py`
   → `calendar/sessions_generated.go`, `holidays_generated.go`); there is no runtime

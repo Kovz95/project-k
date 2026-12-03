@@ -21,9 +21,22 @@ SELECT unnest($1::text[]), unnest($2::date[]), unnest($3::float8[]), unnest($4::
 ON CONFLICT (ticker, date) DO UPDATE SET
     open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low,
     close = EXCLUDED.close, volume = EXCLUDED.volume, updated_at = NOW()`
-	upsertWeeklySQL = `INSERT INTO weekly_prices (ticker, week_ending, open, high, low, close, volume)
-SELECT unnest($1::text[]), unnest($2::date[]), unnest($3::float8[]), unnest($4::float8[]),
-       unnest($5::float8[]), unnest($6::float8[]), unnest($7::bigint[])
+	// The weekly and monthly upserts replace the period's bar: other rows of the
+	// ticker in the same Monday-to-Sunday week or calendar month are deleted
+	// (as UpsertWeeklyPrice / UpsertMonthlyPrice do in price_queries.sql).
+	upsertWeeklySQL = `WITH v AS (
+    SELECT unnest($1::text[]) AS ticker, unnest($2::date[]) AS week_ending,
+           unnest($3::float8[]) AS open, unnest($4::float8[]) AS high, unnest($5::float8[]) AS low,
+           unnest($6::float8[]) AS close, unnest($7::bigint[]) AS volume
+), superseded AS (
+    DELETE FROM weekly_prices p USING v
+    WHERE p.ticker = v.ticker
+      AND p.week_ending >= v.week_ending - (EXTRACT(ISODOW FROM v.week_ending)::int - 1)
+      AND p.week_ending <= v.week_ending - (EXTRACT(ISODOW FROM v.week_ending)::int - 1) + 6
+      AND p.week_ending <> v.week_ending
+)
+INSERT INTO weekly_prices (ticker, week_ending, open, high, low, close, volume)
+SELECT ticker, week_ending, open, high, low, close, volume FROM v
 ON CONFLICT (ticker, week_ending) DO UPDATE SET
     open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low,
     close = EXCLUDED.close, volume = EXCLUDED.volume, updated_at = NOW()`
@@ -33,9 +46,19 @@ SELECT unnest($1::text[]), unnest($2::timestamptz[]), unnest($3::float8[]), unne
 ON CONFLICT (ticker, datetime) DO UPDATE SET
     open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low,
     close = EXCLUDED.close, volume = EXCLUDED.volume, updated_at = NOW()`
-	upsertMonthlySQL = `INSERT INTO monthly_prices (ticker, month_ending, open, high, low, close, volume)
-SELECT unnest($1::text[]), unnest($2::date[]), unnest($3::float8[]), unnest($4::float8[]),
-       unnest($5::float8[]), unnest($6::float8[]), unnest($7::bigint[])
+	upsertMonthlySQL = `WITH v AS (
+    SELECT unnest($1::text[]) AS ticker, unnest($2::date[]) AS month_ending,
+           unnest($3::float8[]) AS open, unnest($4::float8[]) AS high, unnest($5::float8[]) AS low,
+           unnest($6::float8[]) AS close, unnest($7::bigint[]) AS volume
+), superseded AS (
+    DELETE FROM monthly_prices p USING v
+    WHERE p.ticker = v.ticker
+      AND p.month_ending >= date_trunc('month', v.month_ending)::date
+      AND p.month_ending < (date_trunc('month', v.month_ending) + INTERVAL '1 month')::date
+      AND p.month_ending <> v.month_ending
+)
+INSERT INTO monthly_prices (ticker, month_ending, open, high, low, close, volume)
+SELECT ticker, month_ending, open, high, low, close, volume FROM v
 ON CONFLICT (ticker, month_ending) DO UPDATE SET
     open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low,
     close = EXCLUDED.close, volume = EXCLUDED.volume, updated_at = NOW()`
