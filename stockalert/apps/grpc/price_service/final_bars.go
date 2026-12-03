@@ -3,6 +3,8 @@ package main
 import (
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"stockalert/calendar"
 )
 
@@ -11,16 +13,46 @@ import (
 // session's regular close + 40 minutes, and no weekly or monthly bar for a
 // period that hasn't finished.
 
-// finalDailyRows drops the FMP rows whose daily bar isn't final yet on the
-// exchange (calendar.DailyBarFinal). Rows with an unparseable date are kept
-// (the upserts skip them anyway).
-func finalDailyRows(exchange string, rows []dailyRow, now time.Time) []dailyRow {
+// storableDailyRows drops the FMP rows the scheduler worker drops too: a daily
+// bar that isn't final yet on the exchange (calendar.DailyBarFinal), and a
+// weekend-dated duplicate of the adjacent weekday bar
+// (calendar.WeekendDuplicates), which FMP's ASX history and others carry on
+// exchanges that never trade at weekends. Rows with an unparseable date are
+// kept (the upserts skip them anyway).
+func storableDailyRows(exchange string, rows []dailyRow, now time.Time) []dailyRow {
+	dates := make([]time.Time, len(rows))
+	parsed := make([]bool, len(rows))
+	for i, r := range rows {
+		if d, err := time.Parse("2006-01-02", r.Date); err == nil {
+			dates[i], parsed[i] = d, true
+		}
+	}
+	dup := calendar.WeekendDuplicates(exchange, dates)
 	out := make([]dailyRow, 0, len(rows))
-	for _, r := range rows {
-		if d, err := time.Parse("2006-01-02", r.Date); err == nil && !calendar.DailyBarFinal(exchange, d, now) {
+	for i, r := range rows {
+		if parsed[i] && (dup[i] || !calendar.DailyBarFinal(exchange, dates[i], now)) {
 			continue
 		}
 		out = append(out, r)
+	}
+	return out
+}
+
+// weekendDuplicateDates returns, as pgtype dates for DeleteDailyPricesOnDates,
+// the dates of the rows that are weekend-dated duplicates of a weekday bar in
+// the same fetch (calendar.WeekendDuplicates).
+func weekendDuplicateDates(exchange string, rows []dailyRow) []pgtype.Date {
+	dates := make([]time.Time, 0, len(rows))
+	for _, r := range rows {
+		if d, err := time.Parse("2006-01-02", r.Date); err == nil {
+			dates = append(dates, d)
+		}
+	}
+	var out []pgtype.Date
+	for i, dup := range calendar.WeekendDuplicates(exchange, dates) {
+		if dup {
+			out = append(out, pgtype.Date{Time: dates[i], Valid: true})
+		}
 	}
 	return out
 }

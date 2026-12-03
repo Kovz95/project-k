@@ -56,3 +56,15 @@ func TestStorableMonths(t *testing.T) {
 		t.Errorf("got %v, want only December", got)
 	}
 }
+
+func TestStorableDailyRowsDropsWeekendDuplicates(t *testing.T) {
+	rows := []dailyRow{{Date: "2026-11-02", Close: 50.78}, {Date: "2026-11-01", Close: 50.78}, {Date: "2026-10-30", Close: 51}}
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	got := storableDailyRows(calendar.ExchangeASX, rows, now)
+	if len(got) != 2 || got[0].Date != "2026-11-02" || got[1].Date != "2026-10-30" {
+		t.Errorf("kept %+v, want the Sunday duplicate dropped", got)
+	}
+	if dups := weekendDuplicateDates(calendar.ExchangeASX, rows); len(dups) != 1 || dups[0].Time.Format("2006-01-02") != "2026-11-01" {
+		t.Errorf("weekendDuplicateDates = %v, want [2026-11-01]", dups)
+	}
+}

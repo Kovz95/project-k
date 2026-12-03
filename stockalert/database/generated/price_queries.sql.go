@@ -88,6 +88,30 @@ type CopyWeeklyPricesParams struct {
 	Volume     pgtype.Int8
 }
 
+const deleteDailyPricesOnDates = `-- name: DeleteDailyPricesOnDates :execrows
+
+DELETE FROM daily_prices
+WHERE ticker = $1::text
+  AND date = ANY($2::date[])
+`
+
+type DeleteDailyPricesOnDatesParams struct {
+	Ticker string
+	Dates  []pgtype.Date
+}
+
+// Removes a ticker's stored daily bars on the given dates. The price writers
+// use it for weekend-dated duplicates of a weekday bar
+// (calendar.WeekendDuplicates): one stored before FMP published its weekday
+// twin goes once a fetch shows both.
+func (q *Queries) DeleteDailyPricesOnDates(ctx context.Context, arg DeleteDailyPricesOnDatesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteDailyPricesOnDates, arg.Ticker, arg.Dates)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getDailyPricesBatch = `-- name: GetDailyPricesBatch :many
 
 SELECT ticker, date, open, high, low, close, volume

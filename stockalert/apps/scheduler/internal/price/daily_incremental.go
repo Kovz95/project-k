@@ -182,19 +182,22 @@ func (u *Updater) upsertDailyRows(ctx context.Context, ticker string, rows []Dai
 
 // refreshDaily fetches (incrementally) and stores daily bars. It returns the
 // fetches that succeeded and stored cleanly, plus updated/failed counts. Bars
-// that aren't final yet on the exchange (finalDailyRows) are neither stored nor
-// returned for resampling.
+// that aren't final yet on the exchange, and weekend copies of a weekday bar
+// (storableDailyRows), are neither stored nor returned for resampling.
 func (u *Updater) refreshDaily(ctx context.Context, exchange string, tickers []string, conc int, label string) (ok []dailyFetch, updated, failed int) {
 	now := time.Now()
-	dropped := 0
+	dropped, removed := 0, int64(0)
 	for _, r := range u.fetchDailyIncremental(ctx, tickers, conc) {
 		if r.err != nil {
 			u.logger.Warn("FMP daily fetch error", "job", label, "ticker", r.ticker, "error", r.err)
 			failed++
 			continue
 		}
+		if dups := weekendDuplicateDates(exchange, r.rows); len(dups) > 0 {
+			removed += u.deleteDailyDates(ctx, label, r.ticker, dups)
+		}
 		n := len(r.rows)
-		r.rows = finalDailyRows(exchange, r.rows, now)
+		r.rows = storableDailyRows(exchange, r.rows, now)
 		dropped += n - len(r.rows)
 		if err := u.upsertDailyRows(ctx, r.ticker, r.rows); err != nil {
 			failed++
@@ -204,21 +207,73 @@ func (u *Updater) refreshDaily(ctx context.Context, exchange string, tickers []s
 		updated++
 	}
 	if dropped > 0 {
-		u.logger.Info("dropped daily bars that aren't final yet", "job", label, "exchange", exchange, "bars", dropped)
+		u.logger.Info("dropped daily bars that aren't final yet or duplicate a weekday bar", "job", label, "exchange", exchange, "bars", dropped)
+	}
+	if removed > 0 {
+		u.logger.Info("deleted stored weekend-dated duplicate daily bars", "job", label, "exchange", exchange, "bars", removed)
 	}
 	return ok, updated, failed
 }
 
-// finalDailyRows drops the rows whose daily bar isn't final yet on the
-// exchange (calendar.DailyBarFinal): today's bar during the session, and until
-// the regular close + 40 minutes, half-days included. FMP's bar for a session
-// that hasn't settled is an intraday snapshot; storing it would let a daily
-// alert, or a weekly or monthly bar built from it, read a partial candle.
-// Rows with an unparseable date are kept (the upsert skips them anyway).
-func finalDailyRows(exchange string, rows []DailyRow, now time.Time) []DailyRow {
-	out := make([]DailyRow, 0, len(rows))
+// weekendDuplicateDates returns the dates of the rows that are weekend-dated
+// duplicates of a weekday bar in the same fetch (calendar.WeekendDuplicates).
+func weekendDuplicateDates(exchange string, rows []DailyRow) []time.Time {
+	dates := make([]time.Time, 0, len(rows))
 	for _, r := range rows {
-		if d, err := time.Parse("2006-01-02", r.Date); err == nil && !calendar.DailyBarFinal(exchange, d, now) {
+		if d, err := time.Parse("2006-01-02", r.Date); err == nil {
+			dates = append(dates, d)
+		}
+	}
+	var out []time.Time
+	for i, dup := range calendar.WeekendDuplicates(exchange, dates) {
+		if dup {
+			out = append(out, dates[i])
+		}
+	}
+	return out
+}
+
+// deleteDailyDates removes a ticker's stored daily bars on dates: a weekend
+// duplicate stored before FMP published its weekday twin. A failure is logged
+// and otherwise ignored; the next fetch that shows both tries again.
+func (u *Updater) deleteDailyDates(ctx context.Context, label, ticker string, dates []time.Time) int64 {
+	arg := db.DeleteDailyPricesOnDatesParams{Ticker: ticker, Dates: make([]pgtype.Date, len(dates))}
+	for i, d := range dates {
+		arg.Dates[i] = pgtype.Date{Time: d, Valid: true}
+	}
+	n, err := u.queries.DeleteDailyPricesOnDates(ctx, arg)
+	if err != nil {
+		u.logger.Warn("delete weekend-dated duplicate daily bars failed", "job", label, "ticker", ticker, "error", err)
+		return 0
+	}
+	return n
+}
+
+// storableDailyRows drops two kinds of FMP row:
+//
+//   - a bar that isn't final yet on the exchange (calendar.DailyBarFinal):
+//     today's bar during the session, and until the regular close + 40
+//     minutes, half-days included. It is an intraday snapshot; storing it
+//     would let a daily alert, or a weekly or monthly bar built from it, read a
+//     partial candle;
+//   - a weekend-dated duplicate of the adjacent weekday bar
+//     (calendar.WeekendDuplicates), which FMP's ASX history and others carry
+//     on exchanges that never trade at weekends. Stored, it is a second copy
+//     of one session.
+//
+// Rows with an unparseable date are kept (the upsert skips them anyway).
+func storableDailyRows(exchange string, rows []DailyRow, now time.Time) []DailyRow {
+	dates := make([]time.Time, len(rows))
+	parsed := make([]bool, len(rows))
+	for i, r := range rows {
+		if d, err := time.Parse("2006-01-02", r.Date); err == nil {
+			dates[i], parsed[i] = d, true
+		}
+	}
+	dup := calendar.WeekendDuplicates(exchange, dates)
+	out := make([]DailyRow, 0, len(rows))
+	for i, r := range rows {
+		if parsed[i] && (dup[i] || !calendar.DailyBarFinal(exchange, dates[i], now)) {
 			continue
 		}
 		out = append(out, r)

@@ -103,13 +103,9 @@ func (u *priceUpdater) updateDaily(ctx context.Context, exchange string, tickers
 			failed++
 			continue
 		}
-		for _, r := range rows {
+		for _, r := range storableDailyRows(exchange, rows, now) {
 			date, err := time.Parse("2006-01-02", r.Date)
 			if err != nil {
-				continue
-			}
-			// Today's bar isn't final until the regular close + 40 minutes.
-			if !calendar.DailyBarFinal(exchange, date, now) {
 				continue
 			}
 			allRows = append(allRows, db.CopyDailyPricesParams{
@@ -166,7 +162,7 @@ func (u *priceUpdater) updateWeekly(ctx context.Context, exchange string, ticker
 			failed++
 			continue
 		}
-		for _, w := range resampleDailyToWeekly(finalDailyRows(exchange, rows, now)) {
+		for _, w := range resampleDailyToWeekly(storableDailyRows(exchange, rows, now)) {
 			if !calendar.BarPeriodClosed(exchange, w.weekEnding, now) {
 				continue
 			}
@@ -224,7 +220,7 @@ func (u *priceUpdater) updateMonthly(ctx context.Context, exchange string, ticke
 			failed++
 			continue
 		}
-		for _, m := range resampleDailyToMonthly(finalDailyRows(exchange, rows, now)) {
+		for _, m := range resampleDailyToMonthly(storableDailyRows(exchange, rows, now)) {
 			if !calendar.BarPeriodClosed(exchange, calendar.MonthEnd(m.monthEnding), now) {
 				continue
 			}
@@ -380,14 +376,8 @@ func resampleDailyToWeekly(rows []dailyRow) []weeklyBar {
 	byWeek := make(map[string]*weeklyBar)
 	for _, d := range list {
 		date, r := d.date, d.r
-		weekday := int(date.Weekday())
-		if weekday == 0 {
-			weekday = 7
-		}
-		friday := date.AddDate(0, 0, 5-weekday)
-		if friday.Before(date) {
-			friday = date.AddDate(0, 0, 7)
-		}
+		// A weekend session joins the Monday-to-Sunday week it ends.
+		friday := calendar.WeekEndingFriday(date)
 		key := friday.Format("2006-01-02")
 		if b, ok := byWeek[key]; ok {
 			if r.High > b.high {
@@ -480,13 +470,22 @@ func resampleDailyToMonthly(rows []dailyRow) []monthlyBar {
 	return out
 }
 
-// finalDailyRows drops the FMP rows whose daily bar isn't final yet on the
+// storableDailyRows drops the FMP rows whose daily bar isn't final yet on the
 // exchange (calendar.DailyBarFinal), so a weekly or monthly bar is never built
-// from today's intraday snapshot. Rows with an unparseable date are kept.
-func finalDailyRows(exchange string, rows []dailyRow, now time.Time) []dailyRow {
+// from today's intraday snapshot, and weekend-dated duplicates of a weekday
+// bar (calendar.WeekendDuplicates). Rows with an unparseable date are kept.
+func storableDailyRows(exchange string, rows []dailyRow, now time.Time) []dailyRow {
+	dates := make([]time.Time, len(rows))
+	parsed := make([]bool, len(rows))
+	for i, r := range rows {
+		if d, err := time.Parse("2006-01-02", r.Date); err == nil {
+			dates[i], parsed[i] = d, true
+		}
+	}
+	dup := calendar.WeekendDuplicates(exchange, dates)
 	out := make([]dailyRow, 0, len(rows))
-	for _, r := range rows {
-		if d, err := time.Parse("2006-01-02", r.Date); err == nil && !calendar.DailyBarFinal(exchange, d, now) {
+	for i, r := range rows {
+		if parsed[i] && (dup[i] || !calendar.DailyBarFinal(exchange, dates[i], now)) {
 			continue
 		}
 		out = append(out, r)

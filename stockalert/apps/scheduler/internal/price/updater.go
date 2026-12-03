@@ -232,14 +232,8 @@ func resampleDailyToWeekly(rows []DailyRow) []weeklyBar {
 	byWeek := make(map[string]*weeklyBar)
 	for _, d := range list {
 		date, r := d.date, d.r
-		weekday := int(date.Weekday())
-		if weekday == 0 {
-			weekday = 7
-		}
-		friday := date.AddDate(0, 0, 5-weekday)
-		if friday.Before(date) {
-			friday = date.AddDate(0, 0, 7)
-		}
+		// A weekend session joins the Monday-to-Sunday week it ends.
+		friday := calendar.WeekEndingFriday(date)
 		key := friday.Format("2006-01-02")
 		if b, ok := byWeek[key]; ok {
 			if r.High > b.High {
