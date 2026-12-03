@@ -182,6 +182,12 @@ The recurring engine, separate from the gRPC services:
   service for the status page and Start button. Creating an alert triggers
   nothing directly; the next 15-minute schedule cycle picks it up.
   `SCHEDULER_HOURLY_ALL_TICKERS=true` turns the gate off.
+- **Hourly runs evaluate closed candles only.** A run fires 10 minutes after
+  each candle close (NYSE 10:40 … 15:40, then 16:10 for the 15:30–16:00
+  candle, which closes at the session close and runs inside a 30-minute
+  after-close grace). FMP's hourly endpoint includes the candle still forming,
+  and the worker drops it before storing, so `[-1]` is the hour that just
+  ended. Shared timing lives in `calendar/hourly.go`.
 - **Scheduling rule (by design):** daily/weekly runs fire at the exchange's
   **real session close + 40 minutes** (e.g. NYSE 4:40 PM ET) to allow data to
   settle. See `calendar.GetNextDailyRunTime`.

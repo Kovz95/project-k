@@ -23,6 +23,11 @@ import (
 	"stockalert/apps/scheduler/internal/status"
 )
 
+// hourlyCloseGrace is how long after an exchange's close an hourly task still
+// runs. The day's last candle closes at the close and its run fires 10 minutes
+// later (NYSE 16:10), so this needs to cover that plus some queue delay.
+const hourlyCloseGrace = 30 * time.Minute
+
 // ShadowRecord is one triggered alert written for shadow comparison.
 type ShadowRecord struct {
 	AlertID string `json:"alert_id"`
@@ -142,14 +147,15 @@ func (c *Common) Execute(ctx context.Context, exchange, timeframe string, status
 		}
 	}
 
-	// Hourly: skip if exchange is closed.
-	// This is an expected, routine outcome — an hourly task is enqueued while the
-	// market is open but can run (candle close + offset) just after the session
-	// ends, or the exchange may close between enqueue and run. We log it for
-	// diagnostics but intentionally do NOT post a Discord "skipped" status message,
-	// which the operator treated as noise (e.g. recurring "ATHENS is closed").
+	// Hourly: skip if exchange is closed, except just after today's close.
+	// The session's last candle (NYSE 15:30–16:00) closes at the close, so its
+	// run (close + 10 min) always lands after it; hourlyCloseGrace lets that run
+	// through. A skip is otherwise a routine outcome (the exchange can close
+	// between enqueue and run), logged for diagnostics but intentionally NOT
+	// posted to Discord as "skipped", which the operator treated as noise (e.g.
+	// recurring "ATHENS is closed").
 	if timeframe == "hourly" {
-		if !calendar.IsExchangeOpen(exchange, runTime) {
+		if !calendar.IsExchangeOpen(exchange, runTime) && !calendar.ClosedWithin(exchange, runTime, hourlyCloseGrace) {
 			logger.Info("exchange closed, skipping hourly job (no Discord notification)")
 			return nil, nil, fmt.Errorf("%s is closed: %w", exchange, asynq.SkipRetry)
 		}

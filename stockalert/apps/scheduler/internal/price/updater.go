@@ -426,10 +426,13 @@ func (u *Updater) updateHourly(ctx context.Context, exchange string, tickers []s
 			failed++
 			continue
 		}
-		if len(r.rows) == 0 {
+		// FMP includes the candle still forming; keep only closed candles so
+		// alerts evaluate the hour that just ended (see ClosedHourlyRows).
+		rows := ClosedHourlyRows(r.rows, exchange, loc, time.Now())
+		if len(rows) == 0 {
 			continue
 		}
-		for _, row := range r.rows {
+		for _, row := range rows {
 			t, perr := time.ParseInLocation("2006-01-02 15:04:05", row.Date, loc)
 			if perr != nil {
 				t, _ = time.Parse(time.RFC3339, row.Date)

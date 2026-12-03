@@ -478,23 +478,15 @@ func buildHourlyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[
 		tz := calendar.GetCalendarTimezone(sym)
 		region := regionFromTZ(tz)
 
-		// Resolve the exchange's own timezone so candle boundaries are computed
-		// in local time (not Eastern). Fall back to Eastern only if unavailable.
-		loc := eastern
-		if tz != "" {
-			if l, err := time.LoadLocation(tz); err == nil {
-				loc = l
-			}
-		}
-
 		isOpen := calendar.IsExchangeOpen(sym, now)
 		var nextCandleClose time.Time
 		var remaining int64
-		alignment := calendar.GetHourlyAlignment(sym)
 
 		if isOpen {
-			openMinute := calendar.GetHourlyOpenMinute(sym)
-			nextCandleClose = nextHourlyCandle(now, loc, alignment, openMinute)
+			// Same calendar rule as the worker's fallback timing: candle
+			// boundaries in the exchange's local time, last candle capped at
+			// the session close (NYSE: 15:30 candle → 16:00, run 16:10).
+			nextCandleClose = calendar.NextHourlyCandleClose(sym, now)
 			remaining = int64(nextCandleClose.Sub(now).Seconds())
 			if remaining < 0 {
 				remaining = 0
@@ -552,43 +544,6 @@ func candleCloseLabel(sym string) string {
 		return ":00 / :30"
 	default: // "hour" — one candle per hour, closing at the open minute
 		return fmt.Sprintf(":%02d", calendar.GetHourlyOpenMinute(sym))
-	}
-}
-
-// nextHourlyCandle returns the next candle close time after now.
-//
-// For "half" (30-min) and "quarter" (15-min) exchanges the boundaries always
-// fall on UTC-aligned multiples (:00/:30 or :00/:15/:30/:45), so we use
-// time.Truncate which is timezone-independent for those durations.
-//
-// For "hour" exchanges we must respect the exchange's local timezone (loc) and
-// open-minute offset (openMinute). NYSE opens at 9:30 ET so its candles close
-// at 10:30, 11:30, etc. — not on the clock hour. The candidate is the :MM of
-// the current local hour; if that's already past we advance by one hour.
-func nextHourlyCandle(now time.Time, loc *time.Location, alignment string, openMinute int) time.Time {
-	switch alignment {
-	case "quarter":
-		const d = 15 * time.Minute
-		t := now.Truncate(d).Add(d)
-		if !t.After(now) {
-			t = t.Add(d)
-		}
-		return t
-	case "half":
-		const d = 30 * time.Minute
-		t := now.Truncate(d).Add(d)
-		if !t.After(now) {
-			t = t.Add(d)
-		}
-		return t
-	default: // "hour"
-		local := now.In(loc)
-		y, mo, d, h := local.Year(), local.Month(), local.Day(), local.Hour()
-		candidate := time.Date(y, mo, d, h, openMinute, 0, 0, loc)
-		if !candidate.After(now) {
-			candidate = candidate.Add(time.Hour)
-		}
-		return candidate
 	}
 }
 
