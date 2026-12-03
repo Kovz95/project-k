@@ -207,6 +207,15 @@ The recurring engine, separate from the gRPC services:
   asynq re-runs it 15 minutes later (up to 4 times), and alerts whose tickers
   still lack the bar are recorded as "no price data" rather than evaluated on
   yesterday's bar, which would re-fire yesterday's triggers.
+- **No weekend-dated duplicate bars.** FMP's daily history for exchanges that
+  never trade at weekends (ASX above all, around daylight-saving changes) holds
+  a Sunday copy of Monday's bar, or a Saturday copy of Friday's. Every daily
+  writer drops a weekend bar whose weekday neighbour is in the same fetch, and
+  deletes any stored copy (`calendar.WeekendDuplicates`, `calendar/weekend.go`),
+  except on NSE/BSE India, whose weekend sessions are real (Muhurat, special
+  Saturday and Budget-day sessions). Weekly bars group Monday-to-Sunday weeks
+  stamped Friday (`calendar.WeekEndingFriday`), so a real weekend session joins
+  the week it ends. Migration 013 cleaned up what was stored before.
 - The Go `calendar` package's session hours, holidays, and early closes are
   **generated offline from `exchange_calendars`** (`scripts/codegen/gen_calendar.py`
   → `calendar/sessions_generated.go`, `holidays_generated.go`); there is no runtime

@@ -226,6 +226,16 @@ WHERE ticker = ANY(sqlc.arg(tickers)::text[])
   AND month_ending >= sqlc.arg(since_date)::date
 ORDER BY ticker, month_ending ASC;
 
+-- Removes a ticker's stored daily bars on the given dates. The price writers
+-- use it for weekend-dated duplicates of a weekday bar
+-- (calendar.WeekendDuplicates): one stored before FMP published its weekday
+-- twin goes once a fetch shows both.
+
+-- name: DeleteDailyPricesOnDates :execrows
+DELETE FROM daily_prices
+WHERE ticker = sqlc.arg(ticker)::text
+  AND date = ANY(sqlc.arg(dates)::date[]);
+
 -- Scheduler price upserts: insert or update a single price row.
 
 -- name: UpsertDailyPrice :exec
