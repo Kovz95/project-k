@@ -25,9 +25,9 @@ import {
   useUpdateTickerDiscordChannel,
 } from "@/lib/hooks/useDiscordTickers";
 import type { TickerDiscordChannel } from "@/actions/discord-ticker-actions";
-import { TickerMultiSelect } from "./TickerMultiSelect";
-import { PairMultiSelect } from "./PairMultiSelect";
-import { TimeframeCheckboxes } from "./TimeframeCheckboxes";
+import { TickerMultiSelect } from "@/components/channel-rules/TickerMultiSelect";
+import { PairMultiSelect } from "@/components/channel-rules/PairMultiSelect";
+import { TimeframeCheckboxes } from "@/components/channel-rules/TimeframeCheckboxes";
 
 interface Props {
   channel: TickerDiscordChannel;
