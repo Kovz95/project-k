@@ -69,8 +69,11 @@ func TestIsLastTradingDayOfWeek(t *testing.T) {
 	}
 }
 
-// TestHolidayDataCurrent warns (fails) when the generated holiday window no longer
-// covers the current date — a prompt to regenerate via scripts/codegen.
+// TestHolidayDataCurrent fails when the generated holiday window no longer
+// covers the current date — a prompt to regenerate via scripts/codegen. The
+// exchanges in HolidayDataShortThrough are bounded by the holiday list their
+// exchange has published (India, Singapore), which the library can't extend;
+// their running out is logged, not failed, so it doesn't block every deploy.
 func TestHolidayDataCurrent(t *testing.T) {
 	through, err := time.Parse(dateLayout, HolidayDataThrough)
 	if err != nil {
@@ -78,5 +81,53 @@ func TestHolidayDataCurrent(t *testing.T) {
 	}
 	if time.Now().After(through) {
 		t.Errorf("holiday data is stale (covers through %s); regenerate via scripts/codegen", HolidayDataThrough)
+	}
+	for ex, d := range HolidayDataShortThrough {
+		short, err := time.Parse(dateLayout, d)
+		if err != nil {
+			t.Fatalf("bad HolidayDataShortThrough[%q] %q: %v", ex, d, err)
+		}
+		if _, ok := ExchangeSchedules[ex]; !ok {
+			t.Errorf("HolidayDataShortThrough names unknown exchange %q", ex)
+		}
+		if time.Now().After(short) {
+			t.Logf("%s has no holiday data after %s (weekday-only until exchange_calendars publishes more; then regenerate)", ex, d)
+		}
+	}
+}
+
+// São Paulo and Santiago keep NYSE-anchored session hours (OVERRIDES in the
+// generator) but take their holidays from exchange_calendars (BVMF, XSGO); SIX
+// takes SIX SWISS's. Christmas 2026: B3 is closed Thu 12-24 and Fri 12-25, so
+// its week ends Wednesday; Santiago is closed Friday only; SIX is closed both.
+func TestOverrideExchangesHaveHolidays(t *testing.T) {
+	cases := []struct {
+		exchange string
+		lastDay  string // last trading day of the week of 2026-12-21
+	}{
+		{ExchangeSaoPaulo, "2026-12-23"},
+		{ExchangeSantiago, "2026-12-24"},
+		{ExchangeSIX, "2026-12-23"},
+	}
+	for _, c := range cases {
+		run := GetNextWeeklyRunTime(c.exchange, time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC))
+		loc, _, _, _ := closeLocation(c.exchange)
+		if got := run.In(loc).Format(dateLayout); got != c.lastDay {
+			t.Errorf("%s: weekly run on %s, want %s", c.exchange, got, c.lastDay)
+		}
+		day, _ := time.ParseInLocation(dateLayout, c.lastDay, loc)
+		if !IsLastTradingDayOfWeek(c.exchange, day.Add(12*time.Hour)) {
+			t.Errorf("%s: %s should be the last trading day of the week", c.exchange, c.lastDay)
+		}
+		if !isHoliday(c.exchange, "2026-12-25") {
+			t.Errorf("%s: Christmas 2026-12-25 should be a holiday", c.exchange)
+		}
+	}
+	// The NYSE-anchored overrides read early closes in New York time, so they
+	// take none from their local-time calendars.
+	for _, ex := range []string{ExchangeSaoPaulo, ExchangeSantiago} {
+		if _, ok := ExchangeEarlyCloses[ex]; ok {
+			t.Errorf("%s should have no generated early closes", ex)
+		}
 	}
 }
