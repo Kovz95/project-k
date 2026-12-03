@@ -888,6 +888,14 @@ export async function streamMyData(): Promise<MyItem[]> {
 
 For progress streaming (like `UpdatePrices`), use a different approach with `ReadableStream` or handle chunks client-side via polling/SSE. See `price-database-actions.ts` for the existing pattern.
 
+For a stream that stays open (live updates), use a route handler that returns
+Server-Sent Events, as `app/api/inbox/stream/route.ts` does: `runtime =
+"nodejs"`, `dynamic = "force-dynamic"`, `Cache-Control: no-cache,
+no-transform` (keeps compression from buffering it), an `id:` on every event
+so `EventSource` resumes with `Last-Event-ID`, comment pings every 15 s, and
+the gRPC call aborted when the request's signal fires. Its Envoy route needs
+`timeout: 0s`.
+
 ---
 
 ## 13. Component Patterns
@@ -1051,6 +1059,6 @@ The `GRPC_ENDPOINT` variable is read at **server runtime** in `lib/grpc/channel.
 | `/scanner` | Stock scanner with condition builder | `RunScan`, `GetFullStockMetadata` |
 | `/price-database` | Browse/filter/export OHLCV price data | `LoadPriceData`, `GetDatabaseStats`, `GetStockMetadataMap`, `UpdatePrices` |
 | `/database/stock` | Full stock metadata browser with RBICS breakdown | `GetFullStockMetadata` |
-| `/inbox` | In-app alerts feed: channel list with unread counts, alert cards, filters, Load older, mark read (polls every 20 s) | `inboxClient`: `ListInboxChannels`, `ListNotifications`, `MarkRead` |
+| `/inbox` | In-app alerts feed: channel list with unread counts, alert cards, filters, Load older, mark read, live status and Notifications menu. New alerts arrive live (`components/inbox/inbox-live-provider.tsx`, on every page) | `inboxClient`: `ListInboxChannels`, `ListNotifications`, `MarkRead`; `StreamNotifications` via the SSE route `app/api/inbox/stream/route.ts` |
 | `/inbox/channels` | In-app alert channels: channels, routing matrix, condition/ticker/pair/portfolio rules, preview + test, Discord import (`actions/inbox-actions.ts`, `lib/hooks/useInbox.ts`) | `inboxClient`: all InboxService management RPCs, plus `ListPortfolios` |
 | `/scheduler` | Scheduler status, exchange schedule, queue control | `GetSchedulerStatus`, `GetExchangeSchedule`, `StartScheduler`, `StopScheduler`, `RunExchangeJob`, `ListQueueTasks` |

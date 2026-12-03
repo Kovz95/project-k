@@ -37,14 +37,24 @@ type InboxServer struct {
 	pool    *pgxpool.Pool
 	store   *inbox.Store
 	discord *Server // reads the Discord config for ImportFromDiscord
+
+	// Live delivery: StreamNotifications subscribes to broker (started by
+	// RunLive) and backfills through loadAfter.
+	broker    *liveBroker
+	loadAfter inbox.LoadAfterFunc[*inboxv1.InboxNotification]
 }
 
 // NewInboxServer creates the InboxService server.
 func NewInboxServer(pool *pgxpool.Pool, discord *Server) *InboxServer {
+	q := db.New(pool)
 	return &InboxServer{
 		pool:    pool,
 		store:   inbox.NewStore(pool, slog.Default()),
 		discord: discord,
+		broker:  newLiveBroker(pool),
+		loadAfter: func(ctx context.Context, after int64, limit int32) ([]*inboxv1.InboxNotification, error) {
+			return loadNotificationsAfter(ctx, q, after, limit)
+		},
 	}
 }
 

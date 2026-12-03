@@ -211,6 +211,33 @@ message MarkReadRequest {
 message MarkReadResponse {}
 
 // ---------------------------------------------------------------------------
+// Live
+// ---------------------------------------------------------------------------
+
+message StreamNotificationsRequest {
+  // Notifications with a larger id are sent first (the reconnect backfill, at
+  // most 200), then live ones as they're stored. 0 = live only, from now.
+  int64 after_id = 1;
+}
+
+// The stream's position: every notification up to latest_id has been sent, or
+// came before after_id. Sent once the backfill is done, then every 20 s, which
+// also keeps proxies from closing a quiet stream.
+message InboxHeartbeat {
+  int64 latest_id = 1;
+  // More than the backfill limit was missed: refetch the feed rather than
+  // relying on the stream for what came before latest_id.
+  bool resync = 2;
+}
+
+message StreamNotificationsResponse {
+  oneof event {
+    InboxNotification notification = 1;
+    InboxHeartbeat heartbeat = 2;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Tools
 // ---------------------------------------------------------------------------
 
@@ -283,6 +310,9 @@ service InboxService {
   rpc ListNotifications(ListNotificationsRequest) returns (ListNotificationsResponse);
   rpc GetUnreadCounts(GetUnreadCountsRequest) returns (GetUnreadCountsResponse);
   rpc MarkRead(MarkReadRequest) returns (MarkReadResponse);
+
+  // Live: stays open, so Envoy routes it without the 30 s timeout.
+  rpc StreamNotifications(StreamNotificationsRequest) returns (stream StreamNotificationsResponse);
 
   // Tools
   rpc PreviewRouting(PreviewRoutingRequest) returns (PreviewRoutingResponse);

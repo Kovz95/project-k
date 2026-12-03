@@ -32,6 +32,7 @@ const (
 	InboxService_ListNotifications_FullMethodName    = "/stockalert.inbox.v1.InboxService/ListNotifications"
 	InboxService_GetUnreadCounts_FullMethodName      = "/stockalert.inbox.v1.InboxService/GetUnreadCounts"
 	InboxService_MarkRead_FullMethodName             = "/stockalert.inbox.v1.InboxService/MarkRead"
+	InboxService_StreamNotifications_FullMethodName  = "/stockalert.inbox.v1.InboxService/StreamNotifications"
 	InboxService_PreviewRouting_FullMethodName       = "/stockalert.inbox.v1.InboxService/PreviewRouting"
 	InboxService_SendTestNotification_FullMethodName = "/stockalert.inbox.v1.InboxService/SendTestNotification"
 	InboxService_ImportFromDiscord_FullMethodName    = "/stockalert.inbox.v1.InboxService/ImportFromDiscord"
@@ -58,6 +59,8 @@ type InboxServiceClient interface {
 	ListNotifications(ctx context.Context, in *ListNotificationsRequest, opts ...grpc.CallOption) (*ListNotificationsResponse, error)
 	GetUnreadCounts(ctx context.Context, in *GetUnreadCountsRequest, opts ...grpc.CallOption) (*GetUnreadCountsResponse, error)
 	MarkRead(ctx context.Context, in *MarkReadRequest, opts ...grpc.CallOption) (*MarkReadResponse, error)
+	// Live: stays open, so Envoy routes it without the 30 s timeout.
+	StreamNotifications(ctx context.Context, in *StreamNotificationsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamNotificationsResponse], error)
 	// Tools
 	PreviewRouting(ctx context.Context, in *PreviewRoutingRequest, opts ...grpc.CallOption) (*PreviewRoutingResponse, error)
 	SendTestNotification(ctx context.Context, in *SendTestNotificationRequest, opts ...grpc.CallOption) (*SendTestNotificationResponse, error)
@@ -202,6 +205,25 @@ func (c *inboxServiceClient) MarkRead(ctx context.Context, in *MarkReadRequest, 
 	return out, nil
 }
 
+func (c *inboxServiceClient) StreamNotifications(ctx context.Context, in *StreamNotificationsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamNotificationsResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &InboxService_ServiceDesc.Streams[0], InboxService_StreamNotifications_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[StreamNotificationsRequest, StreamNotificationsResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type InboxService_StreamNotificationsClient = grpc.ServerStreamingClient[StreamNotificationsResponse]
+
 func (c *inboxServiceClient) PreviewRouting(ctx context.Context, in *PreviewRoutingRequest, opts ...grpc.CallOption) (*PreviewRoutingResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(PreviewRoutingResponse)
@@ -253,6 +275,8 @@ type InboxServiceServer interface {
 	ListNotifications(context.Context, *ListNotificationsRequest) (*ListNotificationsResponse, error)
 	GetUnreadCounts(context.Context, *GetUnreadCountsRequest) (*GetUnreadCountsResponse, error)
 	MarkRead(context.Context, *MarkReadRequest) (*MarkReadResponse, error)
+	// Live: stays open, so Envoy routes it without the 30 s timeout.
+	StreamNotifications(*StreamNotificationsRequest, grpc.ServerStreamingServer[StreamNotificationsResponse]) error
 	// Tools
 	PreviewRouting(context.Context, *PreviewRoutingRequest) (*PreviewRoutingResponse, error)
 	SendTestNotification(context.Context, *SendTestNotificationRequest) (*SendTestNotificationResponse, error)
@@ -305,6 +329,9 @@ func (UnimplementedInboxServiceServer) GetUnreadCounts(context.Context, *GetUnre
 }
 func (UnimplementedInboxServiceServer) MarkRead(context.Context, *MarkReadRequest) (*MarkReadResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method MarkRead not implemented")
+}
+func (UnimplementedInboxServiceServer) StreamNotifications(*StreamNotificationsRequest, grpc.ServerStreamingServer[StreamNotificationsResponse]) error {
+	return status.Error(codes.Unimplemented, "method StreamNotifications not implemented")
 }
 func (UnimplementedInboxServiceServer) PreviewRouting(context.Context, *PreviewRoutingRequest) (*PreviewRoutingResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PreviewRouting not implemented")
@@ -570,6 +597,17 @@ func _InboxService_MarkRead_Handler(srv interface{}, ctx context.Context, dec fu
 	return interceptor(ctx, in, info, handler)
 }
 
+func _InboxService_StreamNotifications_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(StreamNotificationsRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(InboxServiceServer).StreamNotifications(m, &grpc.GenericServerStream[StreamNotificationsRequest, StreamNotificationsResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type InboxService_StreamNotificationsServer = grpc.ServerStreamingServer[StreamNotificationsResponse]
+
 func _InboxService_PreviewRouting_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(PreviewRoutingRequest)
 	if err := dec(in); err != nil {
@@ -696,6 +734,12 @@ var InboxService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _InboxService_ImportFromDiscord_Handler,
 		},
 	},
-	Streams:  []grpc.StreamDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "StreamNotifications",
+			Handler:       _InboxService_StreamNotifications_Handler,
+			ServerStreams: true,
+		},
+	},
 	Metadata: "inbox/v1/inbox.proto",
 }

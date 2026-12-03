@@ -29,6 +29,14 @@ static_resources:
                           route:
                             cluster: discord_service
                             timeout: 30s
+                        # The live stream stays open: no route timeout. The
+                        # server's 20 s heartbeats keep it under
+                        # stream_idle_timeout. Must come before the prefix.
+                        - match:
+                            path: "/stockalert.inbox.v1.InboxService/StreamNotifications"
+                          route:
+                            cluster: discord_service
+                            timeout: 0s
                         - match:
                             prefix: "/stockalert.inbox.v1.InboxService/"
                           route:

@@ -141,7 +141,13 @@ func main() {
 	discordServer := NewServer(pool)
 	discordv1.RegisterDiscordConfigServiceServer(grpcServer, discordServer)
 	// In-app alert channels (docs/IN_APP_ALERT_CHANNELS_PLAN.md).
-	inboxv1.RegisterInboxServiceServer(grpcServer, NewInboxServer(pool, discordServer))
+	inboxServer := NewInboxServer(pool, discordServer)
+	inboxv1.RegisterInboxServiceServer(grpcServer, inboxServer)
+	// Live delivery for StreamNotifications. Stopped before GracefulStop,
+	// which would otherwise wait forever on the open streams.
+	liveCtx, stopLive := context.WithCancel(ctx)
+	defer stopLive()
+	go inboxServer.RunLive(liveCtx)
 
 	serviceNames := []string{
 		discordv1.DiscordConfigService_ServiceDesc.ServiceName,
@@ -177,6 +183,7 @@ func main() {
 		sig := <-sigCh
 		log.Printf("received signal %v, shutting down", sig)
 		healthCancel()
+		stopLive() // ends the live streams so GracefulStop can finish
 		healthServer.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
 		for _, svc := range serviceNames {
 			healthServer.SetServingStatus(svc, healthpb.HealthCheckResponse_NOT_SERVING)

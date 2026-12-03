@@ -158,6 +158,18 @@ func (q *Queries) GetInboxLastReadID(ctx context.Context, scope string) (int64, 
 	return column_1, err
 }
 
+const getInboxMaxNotificationID = `-- name: GetInboxMaxNotificationID :one
+SELECT COALESCE(MAX(id), 0)::bigint FROM inbox_notifications
+`
+
+// The newest notification id (0 when there are none): where the live stream starts.
+func (q *Queries) GetInboxMaxNotificationID(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, getInboxMaxNotificationID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const inboxAllUnreadCount = `-- name: InboxAllUnreadCount :one
 SELECT count(*)::int
 FROM inbox_notifications
@@ -502,6 +514,76 @@ func (q *Queries) ListInboxNotifications(ctx context.Context, arg ListInboxNotif
 	var items []ListInboxNotificationsRow
 	for rows.Next() {
 		var i ListInboxNotificationsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CreatedAt,
+			&i.Source,
+			&i.AlertID,
+			&i.AlertName,
+			&i.Ticker,
+			&i.Pair,
+			&i.StockName,
+			&i.Timeframe,
+			&i.Exchange,
+			&i.Economy,
+			&i.Isin,
+			&i.Conditions,
+			&i.ChannelIds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listInboxNotificationsAfter = `-- name: ListInboxNotificationsAfter :many
+SELECT n.id, n.created_at, n.source, n.alert_id, n.alert_name, n.ticker, n.pair,
+       n.stock_name, n.timeframe, n.exchange, n.economy, n.isin, n.conditions,
+       COALESCE((SELECT array_agg(d.channel_id::text ORDER BY d.channel_id)
+                 FROM inbox_deliveries d WHERE d.notification_id = n.id), '{}')::text[] AS channel_ids
+FROM inbox_notifications n
+WHERE n.id > $1::bigint
+ORDER BY n.id
+LIMIT $2::int
+`
+
+type ListInboxNotificationsAfterParams struct {
+	AfterID  int64
+	RowLimit int32
+}
+
+type ListInboxNotificationsAfterRow struct {
+	ID         int64
+	CreatedAt  pgtype.Timestamptz
+	Source     string
+	AlertID    pgtype.Text
+	AlertName  string
+	Ticker     string
+	Pair       pgtype.Text
+	StockName  string
+	Timeframe  string
+	Exchange   string
+	Economy    string
+	Isin       string
+	Conditions []byte
+	ChannelIds []string
+}
+
+// Notifications newer than @after_id, oldest first: what the live stream sends
+// after a NOTIFY, and a reconnecting client's backfill.
+func (q *Queries) ListInboxNotificationsAfter(ctx context.Context, arg ListInboxNotificationsAfterParams) ([]ListInboxNotificationsAfterRow, error) {
+	rows, err := q.db.Query(ctx, listInboxNotificationsAfter, arg.AfterID, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListInboxNotificationsAfterRow
+	for rows.Next() {
+		var i ListInboxNotificationsAfterRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.CreatedAt,

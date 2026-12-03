@@ -7,11 +7,11 @@
 
 import { ClientError } from "nice-grpc-common";
 import { inboxClient } from "@/lib/grpc/channel";
+import { toInboxNotificationData as toNotification } from "@/lib/inbox-convert";
 import {
   RuleKind,
   type ChannelRule,
   type InboxChannel,
-  type InboxNotification,
   type ImportedChannel,
 } from "../../../../gen/ts/inbox/v1/inbox";
 
@@ -201,36 +201,6 @@ async function attempt<T>(fn: () => Promise<T>): Promise<InboxResult<T>> {
   }
 }
 
-function toNotification(n: InboxNotification): InboxNotificationData {
-  return {
-    id: Number(n.id),
-    createdAt: n.createdAt ? n.createdAt.toISOString() : null,
-    source: n.source,
-    alertId: n.alertId,
-    alertName: n.alertName,
-    ticker: n.ticker,
-    pair: n.pair,
-    stockName: n.stockName,
-    timeframe: n.timeframe,
-    exchange: n.exchange,
-    economy: n.economy,
-    isin: n.isin,
-    conditions: (n.conditions ?? []).map((c) => ({
-      text: c.text,
-      timeframe: c.timeframe,
-      met: c.met,
-      valuesText: c.valuesText,
-      readings: (c.readings ?? []).map((r) => ({
-        op: r.op,
-        left: r.left ?? null,
-        right: r.right ?? null,
-        leftLiteral: r.leftLiteral,
-        rightLiteral: r.rightLiteral,
-      })),
-    })),
-    channelIds: n.channelIds ?? [],
-  };
-}
 
 // ---------------------------------------------------------------------------
 // Queries (they throw; TanStack Query shows the error)

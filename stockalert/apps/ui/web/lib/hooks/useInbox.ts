@@ -30,16 +30,13 @@ export const INBOX_ROUTES_KEY = [...INBOX_KEY, "routes"] as const;
 export const INBOX_RULES_KEY = [...INBOX_KEY, "rules"] as const;
 export const INBOX_FEED_KEY = [...INBOX_KEY, "feed"] as const;
 
-/** How often the inbox and the sidebar badge look for new alerts until live
- *  delivery (P5) replaces polling. Paused while the tab is hidden. */
-export const INBOX_POLL_MS = 20_000;
+/** New alerts arrive over the live stream (components/inbox/inbox-live-provider.tsx),
+ *  which updates these queries. While the stream is down the provider
+ *  refetches them this often instead. */
+export const INBOX_FALLBACK_POLL_MS = 30_000;
 
-export function useInboxChannels({ poll = false }: { poll?: boolean } = {}) {
-  return useQuery({
-    queryKey: INBOX_CHANNELS_KEY,
-    queryFn: listInboxChannels,
-    refetchInterval: poll ? INBOX_POLL_MS : false,
-  });
+export function useInboxChannels() {
+  return useQuery({ queryKey: INBOX_CHANNELS_KEY, queryFn: listInboxChannels });
 }
 
 export type InboxFeedFilter = {
@@ -48,18 +45,22 @@ export type InboxFeedFilter = {
   ticker: string;
 };
 
+/** A feed query's key: [..INBOX_FEED_KEY, channelId, timeframes joined by ",", ticker]. */
+export function inboxFeedKey(filter: InboxFeedFilter) {
+  return [...INBOX_FEED_KEY, filter.channelId, filter.timeframes.join(","), filter.ticker] as const;
+}
+
 /**
- * A feed, newest first, with "Load older" pages. Polling refetches the loaded
- * pages from the newest, so new alerts appear at the top without gaps.
+ * A feed, newest first, with "Load older" pages. The live provider adds new
+ * alerts to the first page; a refetch reloads the loaded pages from the newest.
  */
 export function useInboxFeed(filter: InboxFeedFilter) {
   return useInfiniteQuery({
-    queryKey: [...INBOX_FEED_KEY, filter.channelId, filter.timeframes.join(","), filter.ticker],
+    queryKey: inboxFeedKey(filter),
     queryFn: ({ pageParam }) =>
       listInboxNotifications({ ...filter, beforeId: pageParam, limit: 50 }),
     initialPageParam: 0,
     getNextPageParam: (last) => (last.nextBeforeId > 0 ? last.nextBeforeId : undefined),
-    refetchInterval: INBOX_POLL_MS,
   });
 }
 
