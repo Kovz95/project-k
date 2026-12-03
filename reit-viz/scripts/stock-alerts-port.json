@@ -6,12 +6,17 @@
     "app/exchange-hours/page.tsx",
     "app/database/stock/page.tsx",
     "app/indicators/page.tsx",
-    "app/price-database/page.tsx"
+    "app/price-database/page.tsx",
+    "app/inbox/page.tsx",
+    "app/inbox/channels/page.tsx",
+    "components/inbox/inbox-live-provider.tsx",
+    "components/inbox/inbox-nav-badge.tsx"
   ],
   "//uiCopy": "components/ui files that viz has no equivalent of: ported (generated) into client/src/stock-alerts/components/ui/ instead of hand-written adapters.",
   "uiCopy": [
     "combobox",
     "grouped-multi-select",
-    "input-group"
+    "input-group",
+    "field"
   ]
 }

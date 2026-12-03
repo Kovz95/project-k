@@ -1,14 +1,14 @@
 // The Stock Alerts section (#/stock-alerts/...): the alert app's pages inside
-// viz, with their own sidebar, query client and toasts. Mounted by App.tsx with
+// viz, with their own sidebar and query client (toasts and the inbox live
+// provider are app-wide: ./StockAlertsLive). Mounted by App.tsx with
 // <Route path="/stock-alerts" nest>, so paths below are the alert app's own.
 // Plan: reit-viz/docs/stock-alerts-merge-plan.md §3.
 import { lazy, Suspense, useEffect, useRef, type ComponentType } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Route, Switch, useLocation } from "wouter";
-import { Toaster } from "sonner";
 import { ExternalLink, Loader2 } from "lucide-react";
 import Link from "@/stock-alerts/lib/nav";
-import { useResolvedTheme } from "@/lib/theme";
+import { InboxNavBadge } from "@/stock-alerts/components/inbox/inbox-nav-badge";
 import { cn } from "@/lib/utils";
 import { OLD_SITE, SECTION_GROUPS } from "./pages";
 import { stockAlertsQueryClient } from "./queryClient";
@@ -21,6 +21,8 @@ const PAGE_COMPONENTS: Record<string, ComponentType> = {
   "/database/stock": lazy(() => import("@/stock-alerts/app/database/stock/page")),
   "/indicators": lazy(() => import("@/stock-alerts/app/indicators/page")),
   "/price-database": lazy(() => import("@/stock-alerts/app/price-database/page")),
+  "/inbox": lazy(() => import("@/stock-alerts/app/inbox/page")),
+  "/inbox/channels": lazy(() => import("@/stock-alerts/app/inbox/channels/page")),
 };
 
 const PORTED_ROUTES = SECTION_GROUPS.flatMap((g) => g.pages)
@@ -34,7 +36,7 @@ function Sidebar() {
       {SECTION_GROUPS.map((g) => (
         <div key={g.label} className="mb-2">
           <div className="px-3 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">{g.label}</div>
-          {g.pages.map(({ path, label, icon: Icon, ported }) => {
+          {g.pages.map(({ path, label, icon: Icon, ported, badge }) => {
             const testid = `sa-nav-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
             const cls = "mx-1 flex items-center gap-2 rounded px-2 py-1.5";
             if (!ported) {
@@ -65,6 +67,7 @@ function Sidebar() {
               >
                 <Icon className="h-3.5 w-3.5 flex-shrink-0" />
                 <span className="flex-1 truncate">{label}</span>
+                {badge && <InboxNavBadge />}
               </Link>
             );
           })}
@@ -89,7 +92,6 @@ function NotMovedYet() {
 }
 
 export default function StockAlertsSection() {
-  const theme = useResolvedTheme();
   const [location] = useLocation();
   const mainRef = useRef<HTMLElement>(null);
   // Next scrolled to the top on navigation; the page scroller here is <main>.
@@ -119,7 +121,6 @@ export default function StockAlertsSection() {
           </Suspense>
         </main>
       </div>
-      <Toaster theme={theme} position="bottom-right" closeButton />
     </QueryClientProvider>
   );
 }

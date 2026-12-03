@@ -32,6 +32,8 @@ export type SectionPage = {
   label: string;
   icon: LucideIcon;
   ported: boolean;
+  /** Shows the inbox unread count (unmuted channels). */
+  badge?: boolean;
 };
 
 export const SECTION_GROUPS: { label: string; pages: SectionPage[] }[] = [
@@ -50,8 +52,8 @@ export const SECTION_GROUPS: { label: string; pages: SectionPage[] }[] = [
   {
     label: "Inbox",
     pages: [
-      { path: "/inbox", label: "Inbox", icon: Inbox, ported: false },
-      { path: "/inbox/channels", label: "In-App Channels", icon: Settings2, ported: false },
+      { path: "/inbox", label: "Inbox", icon: Inbox, ported: true, badge: true },
+      { path: "/inbox/channels", label: "In-App Channels", icon: Settings2, ported: true },
     ],
   },
   {

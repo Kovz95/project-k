@@ -40,6 +40,9 @@ const CHECK = process.argv.includes("--check");
 
 const manifest = JSON.parse(fs.readFileSync(path.join(VIZ, "scripts/stock-alerts-port.json"), "utf8"));
 const UI_COPY = new Set(manifest.uiCopy ?? []);
+// The Next app's own route handlers, served by viz under /api/sa/ instead
+// (server/stockAlerts/inboxStream.ts for the inbox's live stream).
+const URL_REWRITES = [['"/api/inbox/stream"', '"/api/sa/inbox/stream"']];
 
 // ── import closure ──────────────────────────────────────────────────────────
 const EXTS = ["", ".ts", ".tsx", "/index.ts", "/index.tsx"];
@@ -169,6 +172,8 @@ function twVariant(v, tok) {
   if (v === "**") return "[&_*]";
   // `[.border-b]` (bare selector) → `[&.border-b]`
   if ((m = v.match(/^\[(\.[\w-]+)\]$/))) return `[&${m[1]}]`;
+  // `nth-3` / `nth-last-2` (v4 only) → `[&:nth-child(3)]` / `[&:nth-last-child(2)]`
+  if ((m = v.match(/^nth-(last-)?(\d+)$/))) return `[&:nth-${m[1] ? "last-" : ""}child(${m[2]})]`;
   if (/^(not-|in-|starting$|inert$|nth-|@max-|@min-)/.test(v)) warnings.push(`unsupported Tailwind v4 variant "${v}" in "${tok}"`);
   return v;
 }
@@ -255,6 +260,7 @@ for (const f of [...seen].sort()) {
     src = rewriteImports(src, f, dest, false);
     src = rewriteClasses(src);
     src = src.replace(HSL_RE, "hsl(var($1))");
+    for (const [from, to] of URL_REWRITES) src = src.replaceAll(from, to);
     if (r.startsWith("components/ui/")) src = forwardRefs(src);
     outputs.set(dest, header(r) + src);
   }

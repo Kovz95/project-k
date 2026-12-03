@@ -30,11 +30,15 @@ page (plan phases P1–P7). How it fits together:
 - `reit-viz/server/stockAlerts/`: the gRPC client (`channel.ts`, endpoint
   `STOCKALERT_GRPC_ENDPOINT`, default `127.0.0.1:8081` = the published Envoy),
   the buf output `gen/` (a second TS target in `stockalert/buf.gen.yaml`, so
-  `buf generate` updates it), and `POST /api/sa/:module/:fn` (`routes.ts`),
-  which calls the ported Server Actions in `actions/`.
+  `buf generate` updates it), `POST /api/sa/:module/:fn` (`routes.ts`),
+  which calls the ported Server Actions in `actions/`, and the inbox's live
+  stream `GET /api/sa/inbox/stream` (`inboxStream.ts`, Server-Sent Events).
 - `reit-viz/client/src/stock-alerts/`: the pages, mirroring
   `stockalert/apps/ui/web`. `shell/` (section layout, sidebar, page list,
-  query client), `lib/nav.tsx` (next/link + next/navigation on wouter),
+  query client; `StockAlertsLive` and `StockAlertsNavBadge`, which App.tsx
+  mounts app-wide: the inbox live provider with its toasts, and the unread
+  badge on the top-nav entry, on every viz page; the live provider stays off in
+  kiosk mode), `lib/nav.tsx` (next/link + next/navigation on wouter),
   `lib/remote.ts`, and `components/ui/` (adapters onto viz's primitives) are
   written by hand, except the `components/ui/` files listed under `uiCopy` in
   the port manifest (Base UI combobox and friends, which viz lacks).
@@ -50,7 +54,8 @@ page (plan phases P1–P7). How it fits together:
   (read-only; compares each ported page with the old site's, before and after
   its steps) and `npx tsx reit-viz/scripts/stock-alerts-bridge.test.ts` (the
   `/api/sa` bridge, including the heartbeat that keeps long calls alive
-  through nginx).
+  through nginx, and the inbox stream). The checker opens the Inbox only on
+  its Starred view: any other view marks alerts read.
 
 ## Local
 

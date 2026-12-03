@@ -127,6 +127,9 @@ const Walls = lazy(() => import("@/pages/Walls"));
 const Alerts = lazy(() => import("@/pages/Alerts"));
 // The stock alert app's pages (docs/stock-alerts-merge-plan.md).
 const StockAlertsSection = lazy(() => import("@/stock-alerts/shell/StockAlertsSection"));
+// App-wide: the inbox live provider + toasts, and the unread badge on the nav entry.
+const StockAlertsLive = lazy(() => import("@/stock-alerts/shell/StockAlertsLive"));
+const StockAlertsNavBadge = lazy(() => import("@/stock-alerts/shell/StockAlertsNavBadge"));
 const WallPage = lazy(() => import("@/pages/WallPage"));
 const WallOverview = lazy(() => import("@/pages/WallOverview"));
 const NotFound = lazy(() => import("@/pages/not-found"));
@@ -493,6 +496,11 @@ function NavBar() {
                 >
                   <Icon className="w-3 h-3" />
                   {label}
+                  {path === "/stock-alerts" && (
+                    <Suspense fallback={null}>
+                      <StockAlertsNavBadge />
+                    </Suspense>
+                  )}
                   {universeControlled && (
                     <span className="w-1 h-1 rounded-full bg-red-500 -mt-1.5 -ml-0.5" />
                   )}
@@ -979,6 +987,12 @@ function App() {
       </UniverseProvider>
       </UploadProvider>
       <Toaster />
+      {/* Not on kiosk walls: no alert toasts, sounds or unread count in the title there. */}
+      {!isKiosk && (
+        <Suspense fallback={null}>
+          <StockAlertsLive />
+        </Suspense>
+      )}
     </QueryClientProvider>
   );
 }
