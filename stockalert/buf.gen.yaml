@@ -20,3 +20,14 @@ plugins:
       - useOptionals=messages
       - outputServices=nice-grpc,outputServices=generic-definitions
       - addGrpcMetadata=true
+  # The same TypeScript client for viz's server, which calls these services
+  # (reit-viz/server/stockAlerts; reit-viz/docs/stock-alerts-merge-plan.md P1).
+  # Keep its opts identical to gen/ts above; gen/ts goes away with the Next UI.
+  - local: protoc-gen-ts_proto
+    out: ../reit-viz/server/stockAlerts/gen
+    strategy: all
+    opt:
+      - useExactTypes=true
+      - useOptionals=messages
+      - outputServices=nice-grpc,outputServices=generic-definitions
+      - addGrpcMetadata=true

@@ -158,5 +158,6 @@ export default {
       },
     },
   },
-  plugins: [require("tailwindcss-animate"), require("@tailwindcss/typography"), themedPalette],
+  // container-queries: the Stock Alerts pages use @container (docs/stock-alerts-merge-plan.md §4.2).
+  plugins: [require("tailwindcss-animate"), require("@tailwindcss/typography"), require("@tailwindcss/container-queries"), themedPalette],
 } satisfies Config;

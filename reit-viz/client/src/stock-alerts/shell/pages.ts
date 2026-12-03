@@ -1,0 +1,81 @@
+// The Stock Alerts section's pages: its sidebar, routes and command-palette
+// entries. `ported: false` pages still live on the old site and their sidebar
+// entry opens them there (reit-viz/docs/stock-alerts-merge-plan.md §3, §5).
+import type { LucideIcon } from "lucide-react";
+import {
+  Activity,
+  BookOpen,
+  Briefcase,
+  CirclePlus,
+  Clock,
+  Database,
+  FileChartColumn,
+  Filter,
+  Globe,
+  Inbox,
+  LayoutDashboard,
+  List,
+  MessageSquare,
+  ScanSearch,
+  Settings2,
+  Tag,
+  Trash2,
+  TrendingUp,
+} from "lucide-react";
+
+/** The alert app's current site, which serves every page not yet ported. */
+export const OLD_SITE = "https://stockalertappkovich.com";
+
+export type SectionPage = {
+  /** The alert app's own path; in viz it is #/stock-alerts<path>. */
+  path: string;
+  label: string;
+  icon: LucideIcon;
+  ported: boolean;
+};
+
+export const SECTION_GROUPS: { label: string; pages: SectionPage[] }[] = [
+  {
+    label: "Alerts",
+    pages: [
+      { path: "/", label: "Dashboard", icon: LayoutDashboard, ported: true },
+      { path: "/alerts", label: "Alerts", icon: List, ported: false },
+      { path: "/alerts/add", label: "Add Alert", icon: CirclePlus, ported: false },
+      { path: "/alerts/audit", label: "Alert Monitoring", icon: Activity, ported: false },
+      { path: "/alerts/performance", label: "Signal Performance", icon: TrendingUp, ported: false },
+      { path: "/alerts/delete", label: "Delete Alerts", icon: Trash2, ported: false },
+      { path: "/portfolios", label: "Portfolios", icon: Briefcase, ported: false },
+    ],
+  },
+  {
+    label: "Inbox",
+    pages: [
+      { path: "/inbox", label: "Inbox", icon: Inbox, ported: false },
+      { path: "/inbox/channels", label: "In-App Channels", icon: Settings2, ported: false },
+    ],
+  },
+  {
+    label: "Discord",
+    pages: [
+      { path: "/discord", label: "Discord Channels", icon: MessageSquare, ported: false },
+      { path: "/discord/custom", label: "Custom Channels", icon: Filter, ported: false },
+      { path: "/discord/tickers", label: "Ticker Channels", icon: Tag, ported: false },
+    ],
+  },
+  {
+    label: "Data",
+    pages: [
+      { path: "/indicators", label: "Indicator Library", icon: BookOpen, ported: false },
+      { path: "/scanner", label: "Scanner", icon: ScanSearch, ported: false },
+      { path: "/price-database", label: "Price Database", icon: Database, ported: false },
+      { path: "/database/stock", label: "Stock", icon: FileChartColumn, ported: false },
+      { path: "/scheduler", label: "Scheduler Status", icon: Clock, ported: false },
+      { path: "/exchange-hours", label: "Exchange Hours", icon: Globe, ported: false },
+    ],
+  },
+];
+
+/** Ported pages for viz's command palette (paths in viz's router). */
+export const SECTION_PALETTE_PAGES = SECTION_GROUPS.flatMap((g) =>
+  g.pages.filter((p) => p.ported).map((p) => ({ path: "/stock-alerts" + (p.path === "/" ? "" : p.path), label: `Stock Alerts › ${p.label}` })),
+);

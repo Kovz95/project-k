@@ -42,9 +42,11 @@ import {
   Trophy,
   Briefcase,
   Clock,
+  BellRing,
 } from "lucide-react";
 import DataManager from "@/components/DataManager";
 import AlertsNavButton from "@/components/AlertsNavButton";
+import { SECTION_PALETTE_PAGES } from "@/stock-alerts/shell/pages";
 import ThemeToggle from "@/components/ThemeToggle";
 import { useResolvedTheme } from "@/lib/theme";
 import StaleDataBanner from "@/components/StaleDataBanner";
@@ -123,6 +125,8 @@ const DataExplorer = lazy(() => import("@/pages/DataExplorer"));
 const PCA = lazy(() => import("@/pages/PCA"));
 const Walls = lazy(() => import("@/pages/Walls"));
 const Alerts = lazy(() => import("@/pages/Alerts"));
+// The stock alert app's pages (docs/stock-alerts-merge-plan.md).
+const StockAlertsSection = lazy(() => import("@/stock-alerts/shell/StockAlertsSection"));
 const WallPage = lazy(() => import("@/pages/WallPage"));
 const WallOverview = lazy(() => import("@/pages/WallOverview"));
 const NotFound = lazy(() => import("@/pages/not-found"));
@@ -389,6 +393,7 @@ function NavBar() {
     // Screeners + Optimizers merged into one hub (aliases /screeners, /optimizers, /pd-screener stay routable).
     { path: "/research", label: "Research", icon: FlaskConical, universeControlled: true },
     { path: "/setups", label: "Setups", icon: Layers },
+    { path: "/stock-alerts", label: "Stock Alerts", icon: BellRing },
     { path: "/data", label: "Data", icon: Table2 },
   ];
 
@@ -685,7 +690,8 @@ const NUM_NAV = [
 const PAGES = [
   { path: "/", label: "Charts" },
   { path: "/walls", label: "Walls" },
-  { path: "/alerts", label: "Alerts" },
+  { path: "/alerts", label: "Screen Alerts" },
+  ...SECTION_PALETTE_PAGES,
   { path: "/universe", label: "Universe" },
   { path: "/ranking", label: "Ranking" },
   { path: "/weekly-ranks", label: "Weekly Ranks" },
@@ -792,7 +798,9 @@ function AppShell() {
         if (helpOpen) setHelpOpen(false);
         return;
       }
-      if (!isEditable(event.target)) {
+      // A page that handles its own key (the Stock Alerts inbox's "?") calls
+      // preventDefault, so it doesn't open both dialogs.
+      if (!isEditable(event.target) && !event.defaultPrevented) {
         if (event.key === "?") {
           event.preventDefault();
           setHelpOpen((o) => !o);
@@ -928,6 +936,7 @@ function AppShell() {
               <Route path="/analogs">{() => <Setups initialFamily="analogs" />}</Route>
               <Route path="/data" component={DataExplorer} />
               <Route path="/pca" component={PCA} />
+              <Route path="/stock-alerts" nest component={StockAlertsSection} />
               <Route component={NotFound} />
             </Switch>
             </Suspense>
