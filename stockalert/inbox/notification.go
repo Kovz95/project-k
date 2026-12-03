@@ -18,6 +18,7 @@ const (
 	SourceScheduler  = "scheduler"   // the Asynq worker's scheduled runs
 	SourceManualEval = "manual_eval" // AlertService.EvaluateExchange
 	SourceTest       = "test"        // a test message sent from the UI
+	SourceSystem     = "system"      // a worker status event (system.go); not in "All alerts"
 )
 
 // Reading is one comparison's values on the triggering bar. A value that
@@ -57,6 +58,8 @@ type Notification struct {
 	Economy    string
 	ISIN       string
 	Conditions []Condition
+	// System is the payload of a SourceSystem row; nil for an alert.
+	System *SystemEvent
 
 	// Routing inputs; not stored.
 	IsRatio bool

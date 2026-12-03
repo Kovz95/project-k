@@ -2,7 +2,18 @@
 
 import Link from "next/link";
 import { toast } from "sonner";
-import { CopyIcon, HistoryIcon, PencilIcon } from "lucide-react";
+import {
+  CircleCheckIcon,
+  CircleXIcon,
+  CopyIcon,
+  HistoryIcon,
+  PencilIcon,
+  PlayIcon,
+  PowerIcon,
+  PowerOffIcon,
+  StarIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -27,25 +38,161 @@ const SOURCE_LABELS: Record<string, string> = {
   manual_eval: "Manual run",
 };
 
-/**
- * One triggered alert, with the content of its Discord embed: title, the
- * alert's name when it adds something, conditions grouped by timeframe with
- * their values on the triggering bar, and the timeframe/exchange/economy/ISIN.
- */
-export function AlertCard({
-  notification: n,
-  channels,
-  accentChannelId,
-  showChannels,
-}: {
+/** A system event's icon, by kind. */
+const SYSTEM_ICONS: Record<string, { Icon: typeof PlayIcon; className: string }> = {
+  job_started: { Icon: PlayIcon, className: "text-muted-foreground" },
+  job_complete: { Icon: CircleCheckIcon, className: "text-emerald-600 dark:text-emerald-400" },
+  job_skipped: { Icon: TriangleAlertIcon, className: "text-amber-600 dark:text-amber-400" },
+  job_error: { Icon: CircleXIcon, className: "text-destructive" },
+  worker_online: { Icon: PowerIcon, className: "text-muted-foreground" },
+  worker_stopped: { Icon: PowerOffIcon, className: "text-muted-foreground" },
+};
+
+/** The accent bar of a warning or error, whatever channel it's in. */
+const LEVEL_FILL: Record<string, string> = {
+  warning: "bg-amber-500",
+  error: "bg-destructive",
+};
+
+type CardProps = {
   notification: InboxNotificationData;
   /** Channel id -> name/color, for the accent bar and channel chips. */
   channels: Map<string, CardChannel>;
   /** The channel whose color the accent bar takes (the one being viewed). */
   accentChannelId?: string;
-  /** List the channels it was delivered to (the All alerts view). */
+  /** List the channels it was delivered to (the All alerts and Starred views). */
   showChannels?: boolean;
-}) {
+  /** Stars or unstars it; no star button without this. */
+  onToggleStar?: () => void;
+  /** Picked with the keyboard (j/k). */
+  selected?: boolean;
+};
+
+function CardTime({ createdAt }: { createdAt: string | null }) {
+  if (!createdAt) return null;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <time dateTime={createdAt} className="shrink-0 text-xs text-muted-foreground tabular-nums">
+          {formatEtTime(createdAt)}
+        </time>
+      </TooltipTrigger>
+      <TooltipContent>
+        {formatRelative(createdAt)} · {formatEtFull(createdAt)}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+function StarButton({ starred, onToggle }: { starred: boolean; onToggle: () => void }) {
+  const label = starred ? "Unstar" : "Star";
+  return (
+    <Button
+      size="icon-sm"
+      variant="ghost"
+      onClick={onToggle}
+      aria-label={label}
+      aria-pressed={starred}
+      title={`${label} (s)`}
+      className={cn(starred && "text-amber-500 hover:text-amber-600")}
+    >
+      <StarIcon className={cn(starred && "fill-current")} />
+    </Button>
+  );
+}
+
+function DeliveredChips({ channels }: { channels: CardChannel[] }) {
+  return channels.map((ch) => (
+    <span key={ch.id} className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+      <ChannelDot color={ch.color} />
+      {ch.name}
+    </span>
+  ));
+}
+
+async function copyText(n: InboxNotificationData) {
+  try {
+    await navigator.clipboard.writeText(alertPlainText(n));
+    toast.success(n.system ? "Status message copied." : "Alert copied.");
+  } catch {
+    toast.error("Couldn't copy to the clipboard.");
+  }
+}
+
+/** Copies a card's text, as its Copy button does (the c shortcut). */
+export const copyNotification = copyText;
+
+const cardClass = (selected?: boolean) =>
+  cn(
+    "relative scroll-mt-24 overflow-hidden rounded-lg border border-border bg-card py-3 pr-4 pl-5 outline-none",
+    selected && "ring-2 ring-ring ring-offset-2 ring-offset-background"
+  );
+
+/** A worker status event: its title, details, timeframe and exchange. */
+function SystemCard({ notification: n, channels, accentChannelId, showChannels, onToggleStar, selected }: CardProps) {
+  const ev = n.system!;
+  const accent = channels.get(accentChannelId ?? "") ?? n.channelIds.map((id) => channels.get(id)).find(Boolean);
+  const accentFill = accent ? channelColorFill(accent.color) : { className: "bg-border", style: undefined };
+  const levelFill = LEVEL_FILL[ev.level];
+  const { Icon, className: iconClass } = SYSTEM_ICONS[ev.kind] ?? SYSTEM_ICONS.job_started;
+  const delivered = n.channelIds.map((id) => channels.get(id)).filter(Boolean) as CardChannel[];
+
+  return (
+    <article className={cardClass(selected)} data-inbox-card={n.id} tabIndex={-1} aria-current={selected || undefined}>
+      <span
+        aria-hidden
+        className={cn("absolute inset-y-0 left-0 w-1", levelFill ?? accentFill.className)}
+        style={levelFill ? undefined : accentFill.style}
+      />
+      <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <Icon className={cn("size-4 shrink-0", iconClass)} aria-hidden />
+          <h3 className="font-semibold">{ev.title}</h3>
+          <Badge variant="outline">System</Badge>
+          {ev.level !== "info" && (
+            <Badge variant={ev.level === "error" ? "destructive" : "secondary"} className="capitalize">
+              {ev.level}
+            </Badge>
+          )}
+        </div>
+        <CardTime createdAt={n.createdAt} />
+      </header>
+      {ev.lines.length > 0 && (
+        <ul className="mt-2 space-y-0.5 text-sm">
+          {ev.lines.map((line, i) => (
+            <li key={i} className={cn("break-words", i > 0 || ev.level === "info" ? "text-muted-foreground" : "")}>
+              {line}
+            </li>
+          ))}
+        </ul>
+      )}
+      <footer className="mt-3 flex flex-wrap items-center gap-1.5">
+        {n.timeframe && <Badge variant="secondary" className="capitalize">{n.timeframe}</Badge>}
+        {n.exchange && <Badge variant="outline">{n.exchange}</Badge>}
+        {showChannels && <DeliveredChips channels={delivered} />}
+        <div className="ml-auto flex items-center gap-0.5">
+          {onToggleStar && <StarButton starred={n.starred} onToggle={onToggleStar} />}
+          <Button size="icon-sm" variant="ghost" onClick={() => copyText(n)} aria-label="Copy" title="Copy (c)">
+            <CopyIcon />
+          </Button>
+        </div>
+      </footer>
+    </article>
+  );
+}
+
+/**
+ * One triggered alert, with the content of its Discord embed: title, the
+ * alert's name when it adds something, conditions grouped by timeframe with
+ * their values on the triggering bar, and the timeframe/exchange/economy/ISIN.
+ * A worker status event (source "system") gets a card of its own.
+ */
+export function AlertCard(props: CardProps) {
+  if (props.notification.system) return <SystemCard {...props} />;
+  return <TriggerCard {...props} />;
+}
+
+function TriggerCard({ notification: n, channels, accentChannelId, showChannels, onToggleStar, selected }: CardProps) {
   const accent = channels.get(accentChannelId ?? "") ?? n.channelIds.map((id) => channels.get(id)).find(Boolean);
   const fill = accent ? channelColorFill(accent.color) : { className: "bg-border", style: undefined };
   const name = displayAlertName(n.alertName, n.ticker, n.stockName);
@@ -53,17 +200,8 @@ export function AlertCard({
   const symbol = n.pair || n.ticker;
   const delivered = n.channelIds.map((id) => channels.get(id)).filter(Boolean) as CardChannel[];
 
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(alertPlainText(n));
-      toast.success("Alert copied.");
-    } catch {
-      toast.error("Couldn't copy to the clipboard.");
-    }
-  }
-
   return (
-    <article className="relative overflow-hidden rounded-lg border border-border bg-card py-3 pr-4 pl-5">
+    <article className={cardClass(selected)} data-inbox-card={n.id} tabIndex={-1} aria-current={selected || undefined}>
       <span aria-hidden className={cn("absolute inset-y-0 left-0 w-1", fill.className)} style={fill.style} />
 
       <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
@@ -71,18 +209,7 @@ export function AlertCard({
           <h3 className="font-semibold">{alertTitle(n)}</h3>
           {SOURCE_LABELS[n.source] && <Badge variant="outline">{SOURCE_LABELS[n.source]}</Badge>}
         </div>
-        {n.createdAt && (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <time dateTime={n.createdAt} className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                {formatEtTime(n.createdAt)}
-              </time>
-            </TooltipTrigger>
-            <TooltipContent>
-              {formatRelative(n.createdAt)} · {formatEtFull(n.createdAt)}
-            </TooltipContent>
-          </Tooltip>
-        )}
+        <CardTime createdAt={n.createdAt} />
       </header>
 
       {name && <p className="mt-0.5 text-sm font-medium">{name}</p>}
@@ -128,17 +255,12 @@ export function AlertCard({
             {n.isin}
           </Badge>
         )}
-        {showChannels &&
-          delivered.map((ch) => (
-            <span key={ch.id} className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-              <ChannelDot color={ch.color} />
-              {ch.name}
-            </span>
-          ))}
+        {showChannels && <DeliveredChips channels={delivered} />}
         <div className="ml-auto flex items-center gap-0.5">
+          {onToggleStar && <StarButton starred={n.starred} onToggle={onToggleStar} />}
           {n.alertId && (
             <Button size="icon-sm" variant="ghost" asChild>
-              <Link href={`/alerts/${n.alertId}/edit`} aria-label="Edit alert" title="Edit alert">
+              <Link href={`/alerts/${n.alertId}/edit`} aria-label="Edit alert" title="Edit alert (e)">
                 <PencilIcon />
               </Link>
             </Button>
@@ -148,13 +270,13 @@ export function AlertCard({
               <Link
                 href={`/alerts/history?ticker=${encodeURIComponent(n.ticker)}`}
                 aria-label={`Trigger history for ${n.ticker}`}
-                title={`Trigger history for ${n.ticker}`}
+                title={`Trigger history for ${n.ticker} (h)`}
               >
                 <HistoryIcon />
               </Link>
             </Button>
           )}
-          <Button size="icon-sm" variant="ghost" onClick={copy} aria-label="Copy alert" title="Copy alert">
+          <Button size="icon-sm" variant="ghost" onClick={() => copyText(n)} aria-label="Copy alert" title="Copy alert (c)">
             <CopyIcon />
           </Button>
         </div>

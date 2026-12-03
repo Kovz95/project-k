@@ -3,7 +3,9 @@
 // (app/api/inbox/stream/route.ts). Server-side only.
 
 import type { InboxNotification } from "../../../../gen/ts/inbox/v1/inbox";
-import type { InboxNotificationData } from "@/actions/inbox-actions";
+import type { InboxNotificationData, InboxSystemLevel } from "@/actions/inbox-actions";
+
+const LEVELS: readonly string[] = ["info", "warning", "error"];
 
 export function toInboxNotificationData(n: InboxNotification): InboxNotificationData {
   return {
@@ -33,5 +35,14 @@ export function toInboxNotificationData(n: InboxNotification): InboxNotification
       })),
     })),
     channelIds: n.channelIds ?? [],
+    starred: n.starred,
+    system: n.system
+      ? {
+          kind: n.system.kind,
+          level: (LEVELS.includes(n.system.level) ? n.system.level : "info") as InboxSystemLevel,
+          title: n.system.title,
+          lines: n.system.lines ?? [],
+        }
+      : null,
   };
 }

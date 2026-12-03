@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
-import { CheckCheckIcon, SearchIcon } from "lucide-react";
+import { CheckCheckIcon, SearchIcon, StarIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -13,9 +13,12 @@ import { useInboxChannels, useMarkInboxRead } from "@/lib/hooks/useInbox";
 import { ChannelDot } from "@/components/inbox/channel-color";
 import { InboxLiveStatus } from "@/components/inbox/inbox-live-status";
 import { InboxNotifySettings } from "@/components/inbox/inbox-notify-settings";
+import { groupChannels } from "@/components/inbox/channel-groups";
 import type { CardChannel } from "@/components/inbox/alert-card";
-import { InboxChannelList } from "./InboxChannelList";
+import { shortcutAllowed } from "@/lib/inbox-keys";
+import { InboxChannelList, STARRED_VIEW } from "./InboxChannelList";
 import { InboxFeed } from "./InboxFeed";
+import { InboxShortcutsDialog } from "./InboxShortcutsDialog";
 
 const TIMEFRAME_CHIPS = [
   { value: "hourly", label: "1h" },
@@ -54,6 +57,8 @@ export function InboxContainer() {
 
   const [timeframes, setTimeframes] = React.useState<string[]>([]);
   const [tickerInput, setTickerInput] = React.useState("");
+  const [helpOpen, setHelpOpen] = React.useState(false);
+  const searchRef = React.useRef<HTMLInputElement>(null);
   const ticker = useDebounced(tickerInput.trim(), 300);
 
   const channels = React.useMemo(() => channelsQ.data?.channels ?? [], [channelsQ.data]);
@@ -62,22 +67,27 @@ export function InboxContainer() {
     [channels]
   );
   const requested = searchParams.get("channel") ?? "";
+  const starred = requested === "" && searchParams.get("view") === STARRED_VIEW;
   const current = channels.find((c) => c.id === requested);
   // Until the channel list arrives a ?channel= view can't be checked, and
   // showing (and marking read) All alerts meanwhile would be wrong.
   const waitingForChannels = requested !== "" && !channelsQ.data;
   const unknownChannel = requested !== "" && !!channelsQ.data && !current;
   const channelId = current?.id ?? "";
+  const view = starred ? STARRED_VIEW : channelId; // as InboxChannelList names it
 
-  function select(id: string) {
+  /** Opens a view: "" (All alerts), STARRED_VIEW, or a channel id. */
+  function select(next: string) {
     const params = new URLSearchParams(searchParams.toString());
-    if (id) params.set("channel", id);
-    else params.delete("channel");
+    params.delete("channel");
+    params.delete("view");
+    if (next === STARRED_VIEW) params.set("view", STARRED_VIEW);
+    else if (next) params.set("channel", next);
     const qs = params.toString();
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
   }
 
-  const unread = current ? current.unreadCount : (channelsQ.data?.allUnreadCount ?? 0);
+  const unread = starred ? 0 : current ? current.unreadCount : (channelsQ.data?.allUnreadCount ?? 0);
 
   function markAllRead() {
     markRead(
@@ -86,7 +96,49 @@ export function InboxContainer() {
     );
   }
 
-  const emptyHint = current ? (
+  // Page shortcuts (lib/inbox-keys.ts); InboxFeed handles the alert ones.
+  const views = React.useMemo(
+    () => ["", STARRED_VIEW, ...groupChannels(channels).flatMap((g) => g.channels.map((c) => c.id))],
+    [channels]
+  );
+  const pageKeys = React.useRef({ views, view, unread, marking, select, markAllRead });
+  React.useEffect(() => {
+    pageKeys.current = { views, view, unread, marking, select, markAllRead };
+  });
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!shortcutAllowed(e)) return;
+      const { views, view, unread, marking, select, markAllRead } = pageKeys.current;
+      switch (e.key) {
+        case "[":
+        case "]": {
+          e.preventDefault();
+          const at = Math.max(views.indexOf(view), 0);
+          const step = e.key === "]" ? 1 : -1;
+          select(views[(at + step + views.length) % views.length]);
+          break;
+        }
+        case "/":
+          e.preventDefault();
+          searchRef.current?.focus();
+          break;
+        case "r":
+          if (unread > 0 && !marking) {
+            e.preventDefault();
+            markAllRead();
+          }
+          break;
+        case "?":
+          e.preventDefault();
+          setHelpOpen(true);
+          break;
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+
+  const emptyHint = starred ? undefined : current ? (
     current.routeCount + current.ruleCount === 0 ? (
       <p>
         This channel has no routes or rules, so nothing is sent to it.{" "}
@@ -117,7 +169,7 @@ export function InboxContainer() {
           <InboxChannelList
             data={channelsQ.data}
             isLoading={channelsQ.isPending}
-            selected={channelId}
+            selected={view}
             onSelect={select}
           />
         </aside>
@@ -128,11 +180,16 @@ export function InboxContainer() {
               <div className="min-w-0 space-y-0.5">
                 <h1 className="flex items-center gap-2 text-2xl font-semibold">
                   {current && <ChannelDot color={current.color} className="size-3" />}
-                  <span className="truncate">{current ? current.name : "All alerts"}</span>
+                  {starred && <StarIcon className="size-5 fill-current text-amber-500" aria-hidden />}
+                  <span className="truncate">{current ? current.name : starred ? "Starred" : "All alerts"}</span>
                 </h1>
                 <p className="text-sm text-muted-foreground">
                   {current?.description ||
-                    (current ? "" : "Every triggered alert, whichever channels it went to.")}
+                    (current
+                      ? ""
+                      : starred
+                        ? "Alerts you starred, from every channel. They're kept until you unstar them."
+                        : "Every triggered alert, whichever channels it went to.")}
                   {unread > 0 && (
                     <span className="ml-1 font-medium text-foreground">
                       {current?.description || !current ? "· " : ""}
@@ -143,11 +200,20 @@ export function InboxContainer() {
               </div>
               <div className="flex flex-wrap items-center gap-3">
                 <InboxLiveStatus />
+                <InboxShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />
                 <InboxNotifySettings />
-                <Button size="sm" variant="outline" onClick={markAllRead} disabled={unread === 0 || marking}>
-                  <CheckCheckIcon />
-                  Mark all read
-                </Button>
+                {!starred && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={markAllRead}
+                    disabled={unread === 0 || marking}
+                    title="Mark all read (r)"
+                  >
+                    <CheckCheckIcon />
+                    Mark all read
+                  </Button>
+                )}
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-3">
@@ -168,9 +234,14 @@ export function InboxContainer() {
               <div className="relative w-full max-w-56">
                 <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
                 <Input
+                  ref={searchRef}
                   value={tickerInput}
                   onChange={(e) => setTickerInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") e.currentTarget.blur(); // back to the shortcuts
+                  }}
                   placeholder="Ticker"
+                  title="Filter by ticker (/)"
                   className="h-8 pl-8"
                   aria-label="Filter by ticker"
                 />
@@ -200,8 +271,9 @@ export function InboxContainer() {
             <Skeleton className="h-64 w-full" />
           ) : (
             <InboxFeed
-              key={channelId || "all"}
+              key={starred ? STARRED_VIEW : channelId || "all"}
               channelId={channelId}
+              starred={starred}
               timeframes={timeframes}
               ticker={ticker}
               channels={cardChannels}

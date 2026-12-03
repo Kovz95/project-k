@@ -186,6 +186,12 @@ func (s *Store) write(ctx context.Context, ns []Notification, resolve func(Notif
 		if err != nil {
 			return nil, fmt.Errorf("encode conditions for %s: %w", n.Ticker, err)
 		}
+		var sysJSON []byte // NULL for an alert
+		if n.System != nil {
+			if sysJSON, err = json.Marshal(n.System); err != nil {
+				return nil, fmt.Errorf("encode system event: %w", err)
+			}
+		}
 		id, err := q.InsertInboxNotification(ctx, db.InsertInboxNotificationParams{
 			Source:     n.Source,
 			AlertID:    optText(n.AlertID),
@@ -198,6 +204,7 @@ func (s *Store) write(ctx context.Context, ns []Notification, resolve func(Notif
 			Economy:    n.Economy,
 			Isin:       n.ISIN,
 			Conditions: condJSON,
+			System:     sysJSON,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("insert notification for %s: %w", n.Ticker, err)

@@ -15,7 +15,11 @@ import {
   type ImportedChannel,
 } from "../../../../gen/ts/inbox/v1/inbox";
 
-export type InboxRuleKind = "condition" | "ticker" | "pair" | "portfolio" | "all";
+/** "system" routes worker status events; its value is the lowest level shown. */
+export type InboxRuleKind = "condition" | "ticker" | "pair" | "portfolio" | "all" | "system";
+
+/** Worker status levels, lowest first: a system rule shows its level and above. */
+export type InboxSystemLevel = "info" | "warning" | "error";
 
 export type InboxChannelData = {
   id: string;
@@ -36,6 +40,7 @@ export type InboxChannelData = {
 export type InboxChannelsData = {
   channels: InboxChannelData[];
   allUnreadCount: number;
+  starredCount: number;
 };
 
 export type RouteCellData = { routeKey: string; timeframe: string; channelId: string };
@@ -97,10 +102,18 @@ export type InboxConditionData = {
   readings: InboxReadingData[];
 };
 
+/** A worker status event (job started/complete/skipped/failed, worker online/stopped). */
+export type InboxSystemEventData = {
+  kind: string; // job_started | job_complete | job_skipped | job_error | worker_online | worker_stopped
+  level: InboxSystemLevel;
+  title: string; // e.g. "NYSE daily check complete"
+  lines: string[];
+};
+
 export type InboxNotificationData = {
   id: number;
   createdAt: string | null;
-  source: string; // scheduler | manual_eval | test
+  source: string; // scheduler | manual_eval | test | system
   alertId: string;
   alertName: string;
   ticker: string;
@@ -112,6 +125,9 @@ export type InboxNotificationData = {
   isin: string;
   conditions: InboxConditionData[];
   channelIds: string[];
+  starred: boolean;
+  /** Set for a worker status event (source "system"); null for an alert. */
+  system: InboxSystemEventData | null;
 };
 
 export type InboxFeedPage = {
@@ -129,6 +145,7 @@ const KIND_TO_PROTO: Record<InboxRuleKind, RuleKind> = {
   pair: RuleKind.RULE_KIND_PAIR,
   portfolio: RuleKind.RULE_KIND_PORTFOLIO,
   all: RuleKind.RULE_KIND_ALL,
+  system: RuleKind.RULE_KIND_SYSTEM,
 };
 
 function kindFromProto(k: RuleKind): InboxRuleKind {
@@ -141,6 +158,8 @@ function kindFromProto(k: RuleKind): InboxRuleKind {
       return "pair";
     case RuleKind.RULE_KIND_PORTFOLIO:
       return "portfolio";
+    case RuleKind.RULE_KIND_SYSTEM:
+      return "system";
     default:
       return "all";
   }
@@ -214,6 +233,8 @@ export async function listInboxNotifications(input: {
   limit?: number;
   timeframes: string[];
   ticker: string;
+  /** Only starred notifications, from every channel (channelId must be ""). */
+  starred?: boolean;
 }): Promise<InboxFeedPage> {
   const res = await inboxClient.listNotifications({
     channelId: input.channelId,
@@ -221,6 +242,7 @@ export async function listInboxNotifications(input: {
     limit: input.limit ?? 0,
     timeframes: input.timeframes,
     ticker: input.ticker,
+    starred: input.starred ?? false,
   });
   return {
     notifications: (res.notifications ?? []).map(toNotification),
@@ -234,6 +256,7 @@ export async function listInboxChannels(): Promise<InboxChannelsData> {
   return {
     channels: (res.channels ?? []).map(toChannel),
     allUnreadCount: res.allUnreadCount,
+    starredCount: res.starredCount,
   };
 }
 
@@ -254,6 +277,14 @@ export async function listChannelRules(channelId = ""): Promise<ChannelRuleData[
 
 /** Moves a view's read position ("all" or a channel id) forward to upToId
  *  (0 = everything so far). The server never moves it back. */
+/** Stars or unstars a notification; starred ones are kept past retention. */
+export async function starInboxNotification(id: number, starred: boolean): Promise<InboxResult> {
+  return attempt(async () => {
+    await inboxClient.starNotification({ id, starred });
+    return undefined;
+  });
+}
+
 export async function markInboxRead(scope: string, upToId: number): Promise<InboxResult> {
   return attempt(async () => {
     await inboxClient.markRead({ scope, upToId });

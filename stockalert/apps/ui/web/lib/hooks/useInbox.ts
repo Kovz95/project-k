@@ -1,6 +1,13 @@
 "use client";
 
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type InfiniteData,
+  type QueryClient,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import {
   copyInboxRoutes,
   createInboxChannel,
@@ -16,7 +23,9 @@ import {
   sendInboxTestNotification,
   setChannelRules,
   setInboxRoute,
+  starInboxNotification,
   updateInboxChannel,
+  type InboxFeedPage,
   type InboxResult,
   type InboxRuleKind,
 } from "@/actions/inbox-actions";
@@ -40,14 +49,28 @@ export function useInboxChannels() {
 }
 
 export type InboxFeedFilter = {
-  channelId: string; // "" = All alerts
+  channelId: string; // "" = All alerts (or Starred, with starred set)
   timeframes: string[];
   ticker: string;
+  /** The Starred view: starred notifications from every channel. */
+  starred?: boolean;
 };
 
-/** A feed query's key: [..INBOX_FEED_KEY, channelId, timeframes joined by ",", ticker]. */
+/** A feed query's key: [..INBOX_FEED_KEY, channelId, timeframes joined by ",",
+ *  ticker, "starred" | ""]. The live provider reads these positions. */
 export function inboxFeedKey(filter: InboxFeedFilter) {
-  return [...INBOX_FEED_KEY, filter.channelId, filter.timeframes.join(","), filter.ticker] as const;
+  return [
+    ...INBOX_FEED_KEY,
+    filter.channelId,
+    filter.timeframes.join(","),
+    filter.ticker,
+    filter.starred ? "starred" : "",
+  ] as const;
+}
+
+/** Is this feed query the Starred view? */
+export function isStarredFeedKey(key: readonly unknown[]): boolean {
+  return key[5] === "starred";
 }
 
 /**
@@ -61,6 +84,45 @@ export function useInboxFeed(filter: InboxFeedFilter) {
       listInboxNotifications({ ...filter, beforeId: pageParam, limit: 50 }),
     initialPageParam: 0,
     getNextPageParam: (last) => (last.nextBeforeId > 0 ? last.nextBeforeId : undefined),
+  });
+}
+
+/** Sets one notification's star in every cached feed. */
+function setStarredInFeeds(queryClient: QueryClient, id: number, starred: boolean) {
+  queryClient.setQueriesData<InfiniteData<InboxFeedPage, number>>({ queryKey: INBOX_FEED_KEY }, (old) => {
+    if (!old) return old;
+    let changed = false;
+    const pages = old.pages.map((p) => {
+      if (!p.notifications.some((n) => n.id === id && n.starred !== starred)) return p;
+      changed = true;
+      return { ...p, notifications: p.notifications.map((n) => (n.id === id ? { ...n, starred } : n)) };
+    });
+    return changed ? { ...old, pages } : old;
+  });
+}
+
+/**
+ * Stars or unstars a notification, showing it at once in every cached feed.
+ * The Starred view is refetched the next time it opens rather than now, so a
+ * card unstarred there stays put and can be starred again.
+ */
+export function useStarInboxNotification() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, starred }: { id: number; starred: boolean }) => starInboxNotification(id, starred),
+    onMutate: ({ id, starred }) => setStarredInFeeds(queryClient, id, starred),
+    onSuccess: (res, { id, starred }) => {
+      if (!res.ok) setStarredInFeeds(queryClient, id, !starred);
+    },
+    onError: (_err, { id, starred }) => setStarredInFeeds(queryClient, id, !starred),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: INBOX_CHANNELS_KEY }); // the Starred count
+      queryClient.invalidateQueries({
+        queryKey: INBOX_FEED_KEY,
+        predicate: (q) => isStarredFeedKey(q.queryKey),
+        refetchType: "none",
+      });
+    },
   });
 }
 

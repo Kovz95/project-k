@@ -35,9 +35,15 @@ const COUNTS_DEBOUNCE_MS = 400;
 /** Errors in a row before the status says "Reconnecting" and polling starts. */
 const ERRORS_BEFORE_FALLBACK = 2;
 
-/** Does the feed query with this key show n? Mirrors ListNotifications' filters. */
+/** Does the feed query with this key (inboxFeedKey) show n? Mirrors
+ *  ListNotifications' filters. */
 function feedShows(key: readonly unknown[], n: InboxNotificationData): boolean {
-  const [, , channelId = "", timeframes = "", ticker = ""] = key as string[];
+  const [, , channelId = "", timeframes = "", ticker = "", view = ""] = key as string[];
+  if (view === "starred") {
+    if (!n.starred) return false; // a new alert isn't starred yet
+  } else if (!channelId && n.system) {
+    return false; // All alerts leaves out worker status events
+  }
   if (channelId && !n.channelIds.includes(channelId)) return false;
   if (timeframes && !timeframes.split(",").includes(n.timeframe)) return false;
   if (ticker) {
@@ -62,10 +68,19 @@ function addToFeeds(queryClient: QueryClient, n: InboxNotificationData) {
   );
 }
 
-/** The inbox view on screen ("" = All alerts), or null if none is. */
+/** The inbox view on screen ("" = All alerts, "starred", or a channel id),
+ *  or null if none is. */
 function viewOnScreen(): string | null {
   if (window.location.pathname !== "/inbox" || document.visibilityState !== "visible") return null;
-  return new URLSearchParams(window.location.search).get("channel") ?? "";
+  const params = new URLSearchParams(window.location.search);
+  return params.get("channel") ?? (params.get("view") === "starred" ? "starred" : "");
+}
+
+/** Is n already in front of the user, in the view on screen? */
+function onScreen(n: InboxNotificationData, view: string | null): boolean {
+  if (view === null || view === "starred") return false;
+  if (view === "") return !n.system;
+  return n.channelIds.includes(view);
 }
 
 /** Only in muted channels: stored and counted, but no ping. */
@@ -76,6 +91,7 @@ function onlyMuted(n: InboxNotificationData, channels: InboxChannelsData | undef
 }
 
 function summary(n: InboxNotificationData): string {
+  if (n.system) return n.system.lines[0] ?? "";
   return displayAlertName(n.alertName, n.ticker, n.stockName) || n.conditions.find((c) => c.text.trim())?.text || "";
 }
 
@@ -127,8 +143,10 @@ export function InboxLiveProvider() {
       pending = [];
       const chans = queryClient.getQueryData<InboxChannelsData>(INBOX_CHANNELS_KEY);
       const view = viewOnScreen();
+      // Routine worker status (started, complete, online) is stored and
+      // counted but never pings; skipped and failed jobs do.
       const loud = batch.filter(
-        (n) => !onlyMuted(n, chans) && !(view !== null && (view === "" || n.channelIds.includes(view)))
+        (n) => n.system?.level !== "info" && !onlyMuted(n, chans) && !onScreen(n, view)
       );
       if (loud.length === 0) return;
       const one = loud.length === 1 ? loud[0] : null;
@@ -138,7 +156,10 @@ export function InboxLiveProvider() {
       const href = one ? linkFor(one) : "/inbox";
 
       if (store.get(inboxToastsAtom)) {
-        toast(title, {
+        // A failed or skipped job looks like one.
+        const level = one?.system?.level;
+        const show = level === "error" ? toast.error : level === "warning" ? toast.warning : toast;
+        show(title, {
           description: body || undefined,
           action: { label: "View", onClick: () => routerRef.current.push(href) },
         });

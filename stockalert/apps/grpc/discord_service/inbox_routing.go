@@ -218,6 +218,14 @@ func (n *ruleNormalizer) normalize(r *inboxv1.ChannelRule) (normalizedRule, erro
 	switch kind {
 	case inbox.RuleAll:
 		value = ""
+	case inbox.RuleSystem:
+		value = strings.ToLower(value)
+		if value == "" {
+			value = inbox.LevelInfo
+		}
+		if !inbox.ValidLevel(value) {
+			return normalizedRule{}, status.Errorf(codes.InvalidArgument, "a system rule's value must be info, warning or error, not %q", r.GetValue())
+		}
 	case inbox.RuleCondition:
 		if value == "" {
 			return normalizedRule{}, status.Error(codes.InvalidArgument, "a condition rule needs a condition")

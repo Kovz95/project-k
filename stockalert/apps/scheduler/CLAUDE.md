@@ -66,7 +66,7 @@ The main binary that starts everything:
 3. Starts Asynq server with configurable concurrency
 4. Registers three handlers: `task:daily`, `task:weekly`, `task:hourly`
 5. Starts schedule loop in a background goroutine
-6. Sends Discord "worker online/offline" notifications on lifecycle events
+6. Sends Discord "worker online/offline" notifications on lifecycle events (one per cadence webhook), and records one "Worker online" / "Worker stopped" event for in-app System channels
 7. Uses structured JSON logging (slog)
 
 ### `cmd/listqueue/main.go` — Queue Inspection
@@ -103,7 +103,7 @@ type Payload struct {
 The `Common` struct holds all dependencies. The `Execute()` method is the main job lifecycle, called by all three handlers:
 
 1. Check if hourly job should run (`calendar.IsExchangeOpen`)
-2. Notify Discord job start
+2. Notify Discord job start, and record it for in-app System channels (`Common.System`)
 3. Update prices via `Updater.UpdateForExchange()`
 4. Load alerts from DB (with timeframe variant matching: `"daily"/"1d"`, `"weekly"/"1wk"`, `"hourly"/"1h"`)
    - Daily/weekly/monthly: check the alert tickers have the session's daily bar (`freshness.go`; session = `calendar.LastFinalSession`). If most are one session behind (FMP late), return `ErrSessionBarMissing`: the worker's `RetryDelayFunc` re-runs the job in 15 min, up to 4 times. Otherwise alerts with a stale ticker get a "no price data" result through `alert.WithPrecheck` instead of evaluating yesterday's bar again.
@@ -111,7 +111,9 @@ The `Common` struct holds all dependencies. The `Execute()` method is the main j
 6. Evaluate alerts via `Checker.CheckAlerts()` with trigger callback
 7. Trigger callback accumulates Discord embeds and queues the same alert for the in-app inbox (`Common.Inbox`, nil when `INBOX_ENABLED=false`)
 8. Flush the inbox first (`flushInbox`: one DB transaction on its own 30 s timeout, errors only logged), then the accumulated embeds
-9. Report success/error to status manager and Discord
+9. Report success/error to status manager, Discord and `Common.System`
+
+**In-app System channels** (`Common.System`, an `inbox.SystemRecorder`; nil when `INBOX_ENABLED=false`): every status message the Discord status webhooks get (job started, complete with price/alert counts, skipped by the session-bar recheck, failed) is also recorded, whether or not a status webhook is configured. `inbox.Store.WriteSystem` stores an event only for channels with a `system` rule that takes its level and timeframe, so nothing is written until such a channel exists. `Record` runs on its own 10 s timeout, detached from the job's context, and only logs errors: it never fails or delays a job beyond that. Hourly runs skipped because the exchange is closed send nothing, as on Discord.
 
 **Shadow mode:** When `SCHEDULER_SHADOW_MODE=true`, writes triggered alert IDs to JSON files for Go-vs-Python comparison.
 

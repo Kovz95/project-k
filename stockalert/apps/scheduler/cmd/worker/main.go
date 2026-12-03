@@ -197,6 +197,9 @@ func main() {
 	// INBOX_ENABLED=false, independent of DISCORD_SEND_ENABLED.
 	if inbox.Enabled() {
 		common.Inbox = inbox.NewPoolSink(pool, logger)
+		// Status events for "System" channels: stored only where a channel
+		// has a system rule.
+		common.System = inbox.NewSystemRecorder(inbox.NewStore(pool, logger), logger)
 	} else {
 		logger.Info("in-app inbox disabled (INBOX_ENABLED=false)")
 	}
@@ -275,6 +278,8 @@ func main() {
 		logger.Info("worker starting", "job_type", jt)
 		common.NotifyWorkerLifecycle(jt, "start")
 	}
+	// In-app System channels get one event for every cadence.
+	common.System.Record(ctx, inbox.WorkerLifecycle(true))
 
 	// A missing per-cadence status webhook fails silently: statusNotifierFor returns
 	// nil, so no start/complete/skipped messages are ever sent for that cadence.
@@ -324,5 +329,6 @@ func main() {
 	for _, jt := range jobTypes {
 		common.NotifyWorkerLifecycle(jt, "stop")
 	}
+	common.System.Record(ctx, inbox.WorkerLifecycle(false))
 	srv.Shutdown()
 }

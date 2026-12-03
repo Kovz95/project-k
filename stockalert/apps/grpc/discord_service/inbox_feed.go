@@ -36,6 +36,8 @@ type notificationRow struct {
 	Economy    string
 	Isin       string
 	Conditions []byte
+	Starred    bool
+	System     []byte
 	ChannelIds []string
 }
 
@@ -72,6 +74,15 @@ func toProtoNotification(r notificationRow) *inboxv1.InboxNotification {
 			Readings:   readings,
 		}
 	}
+	var sys *inboxv1.InboxSystemEvent
+	if len(r.System) > 0 {
+		var ev inbox.SystemEvent
+		if err := json.Unmarshal(r.System, &ev); err != nil {
+			log.Printf("inbox: notification %d: bad system JSON: %v", r.ID, err)
+		} else {
+			sys = &inboxv1.InboxSystemEvent{Kind: ev.Kind, Level: ev.Level, Title: ev.Title, Lines: ev.Lines}
+		}
+	}
 	return &inboxv1.InboxNotification{
 		Id:         r.ID,
 		CreatedAt:  pbTime(r.CreatedAt),
@@ -87,6 +98,8 @@ func toProtoNotification(r notificationRow) *inboxv1.InboxNotification {
 		Isin:       r.Isin,
 		Conditions: pc,
 		ChannelIds: append([]string{}, r.ChannelIds...),
+		System:     sys,
+		Starred:    r.Starred,
 	}
 }
 
@@ -115,7 +128,25 @@ func (s *InboxServer) ListNotifications(ctx context.Context, req *inboxv1.ListNo
 	q := s.queries()
 	var rows []notificationRow
 	scope := readScopeAll
-	if strings.TrimSpace(req.GetChannelId()) == "" {
+	if req.GetStarred() {
+		if strings.TrimSpace(req.GetChannelId()) != "" {
+			return nil, status.Error(codes.InvalidArgument, "starred lists every channel's starred notifications; leave channel_id empty")
+		}
+		got, err := q.ListInboxStarredNotifications(ctx, db.ListInboxStarredNotificationsParams{
+			BeforeID:      req.GetBeforeId(),
+			Timeframes:    tfs,
+			TickerPattern: pattern,
+			RowLimit:      fetch,
+		})
+		if err != nil {
+			return nil, inboxInternal("list starred notifications", err)
+		}
+		rows = make([]notificationRow, len(got))
+		for i, g := range got {
+			rows[i] = notificationRow(g)
+		}
+		scope = "" // no read position: the Starred view isn't read-tracked
+	} else if strings.TrimSpace(req.GetChannelId()) == "" {
 		got, err := q.ListInboxNotifications(ctx, db.ListInboxNotificationsParams{
 			BeforeID:      req.GetBeforeId(),
 			Timeframes:    tfs,
@@ -160,9 +191,11 @@ func (s *InboxServer) ListNotifications(ctx context.Context, req *inboxv1.ListNo
 
 	// The view's read position, for the client's "new since you last looked"
 	// line. A MarkRead racing with this page only shifts that line.
-	lastRead, err := q.GetInboxLastReadID(ctx, scope)
-	if err != nil {
-		return nil, inboxInternal("read position", err)
+	var lastRead int64
+	if scope != "" {
+		if lastRead, err = q.GetInboxLastReadID(ctx, scope); err != nil {
+			return nil, inboxInternal("read position", err)
+		}
 	}
 	resp := &inboxv1.ListNotificationsResponse{LastReadId: lastRead}
 	if len(rows) > limit {
@@ -174,6 +207,25 @@ func (s *InboxServer) ListNotifications(ctx context.Context, req *inboxv1.ListNo
 		resp.Notifications[i] = toProtoNotification(r)
 	}
 	return resp, nil
+}
+
+// StarNotification stars or unstars a notification. Starred ones are listed
+// in the Starred view and kept past retention.
+func (s *InboxServer) StarNotification(ctx context.Context, req *inboxv1.StarNotificationRequest) (*inboxv1.StarNotificationResponse, error) {
+	if req.GetId() <= 0 {
+		return nil, status.Error(codes.InvalidArgument, "id is required")
+	}
+	n, err := s.queries().SetInboxNotificationStarred(ctx, db.SetInboxNotificationStarredParams{
+		Starred: req.GetStarred(),
+		ID:      req.GetId(),
+	})
+	if err != nil {
+		return nil, inboxInternal("star notification", err)
+	}
+	if n == 0 {
+		return nil, status.Errorf(codes.NotFound, "notification %d not found", req.GetId())
+	}
+	return &inboxv1.StarNotificationResponse{}, nil
 }
 
 // GetUnreadCounts returns every channel's unread count and the "All alerts"

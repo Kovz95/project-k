@@ -89,6 +89,8 @@ func TestRuleNormalize(t *testing.T) {
 		{inboxv1.RuleKind_RULE_KIND_CONDITION, "PRICE_LEVEL", nil, "price_level", []string{}},
 		{inboxv1.RuleKind_RULE_KIND_CONDITION, "rsi(14)[-1] < 30", nil, "rsi(14)[-1] < 30", []string{}},
 		{inboxv1.RuleKind_RULE_KIND_ALL, "ignored", []string{"hourly", "daily", "weekly", "monthly"}, "", []string{}},
+		{inboxv1.RuleKind_RULE_KIND_SYSTEM, "", nil, "info", []string{}},
+		{inboxv1.RuleKind_RULE_KIND_SYSTEM, " Warning ", []string{"daily"}, "warning", []string{"daily"}},
 	}
 	for _, c := range cases {
 		got, err := n.normalize(&inboxv1.ChannelRule{Kind: c.kind, Value: c.value, Timeframes: c.tfs})
@@ -108,6 +110,7 @@ func TestRuleNormalize(t *testing.T) {
 		{Kind: inboxv1.RuleKind_RULE_KIND_CONDITION, Value: ""},
 		{Kind: inboxv1.RuleKind_RULE_KIND_CONDITION, Value: "close >"},
 		{Kind: inboxv1.RuleKind_RULE_KIND_TICKER, Value: "AAPL", Timeframes: []string{"1d"}},
+		{Kind: inboxv1.RuleKind_RULE_KIND_SYSTEM, Value: "verbose"},
 	}
 	for _, r := range bad {
 		if _, err := n.normalize(r); status.Code(err) != codes.InvalidArgument {

@@ -23,6 +23,11 @@ export enum RuleKind {
   RULE_KIND_PORTFOLIO = 4,
   /** RULE_KIND_ALL - every alert; value empty */
   RULE_KIND_ALL = 5,
+  /**
+   * RULE_KIND_SYSTEM - Worker status events (job started/complete/skipped/failed, worker
+   * online/stopped); value: the lowest level shown, info | warning | error.
+   */
+  RULE_KIND_SYSTEM = 6,
   UNRECOGNIZED = -1,
 }
 
@@ -46,6 +51,9 @@ export function ruleKindFromJSON(object: any): RuleKind {
     case 5:
     case "RULE_KIND_ALL":
       return RuleKind.RULE_KIND_ALL;
+    case 6:
+    case "RULE_KIND_SYSTEM":
+      return RuleKind.RULE_KIND_SYSTEM;
     case -1:
     case "UNRECOGNIZED":
     default:
@@ -67,6 +75,8 @@ export function ruleKindToJSON(object: RuleKind): string {
       return "RULE_KIND_PORTFOLIO";
     case RuleKind.RULE_KIND_ALL:
       return "RULE_KIND_ALL";
+    case RuleKind.RULE_KIND_SYSTEM:
+      return "RULE_KIND_SYSTEM";
     case RuleKind.UNRECOGNIZED:
     default:
       return "UNRECOGNIZED";
@@ -108,6 +118,8 @@ export interface ListInboxChannelsResponse {
   channels: InboxChannel[];
   /** "All alerts" view */
   allUnreadCount: number;
+  /** the "Starred" view */
+  starredCount: number;
 }
 
 export interface CreateInboxChannelRequest {
@@ -250,6 +262,18 @@ export interface InboxCondition {
   readings: InboxReading[];
 }
 
+/** A worker status event (source "system"), shown in channels with a system rule. */
+export interface InboxSystemEvent {
+  /** job_started | job_complete | job_skipped | job_error | worker_online | worker_stopped */
+  kind: string;
+  /** info | warning | error */
+  level: string;
+  /** e.g. "NYSE daily check complete" */
+  title: string;
+  /** details, one per line */
+  lines: string[];
+}
+
 export interface InboxNotification {
   id: number;
   createdAt?:
@@ -271,6 +295,9 @@ export interface InboxNotification {
   conditions: InboxCondition[];
   /** channels it landed in */
   channelIds: string[];
+  /** set when source is "system" */
+  system?: InboxSystemEvent | undefined;
+  starred: boolean;
 }
 
 export interface ListNotificationsRequest {
@@ -284,6 +311,8 @@ export interface ListNotificationsRequest {
   timeframes: string[];
   /** case-insensitive substring of the ticker or pair */
   ticker: string;
+  /** Only starred notifications, from every channel; channel_id must be empty. */
+  starred: boolean;
 }
 
 export interface ListNotificationsResponse {
@@ -319,6 +348,16 @@ export interface MarkReadRequest {
 }
 
 export interface MarkReadResponse {
+}
+
+/** Starred notifications are listed in the Starred view and kept past retention. */
+export interface StarNotificationRequest {
+  id: number;
+  /** false unstars */
+  starred: boolean;
+}
+
+export interface StarNotificationResponse {
 }
 
 export interface StreamNotificationsRequest {
@@ -742,7 +781,7 @@ export const ListInboxChannelsRequest: MessageFns<ListInboxChannelsRequest> = {
 };
 
 function createBaseListInboxChannelsResponse(): ListInboxChannelsResponse {
-  return { channels: [], allUnreadCount: 0 };
+  return { channels: [], allUnreadCount: 0, starredCount: 0 };
 }
 
 export const ListInboxChannelsResponse: MessageFns<ListInboxChannelsResponse> = {
@@ -752,6 +791,9 @@ export const ListInboxChannelsResponse: MessageFns<ListInboxChannelsResponse> = 
     }
     if (message.allUnreadCount !== 0) {
       writer.uint32(16).int32(message.allUnreadCount);
+    }
+    if (message.starredCount !== 0) {
+      writer.uint32(24).int32(message.starredCount);
     }
     return writer;
   },
@@ -779,6 +821,14 @@ export const ListInboxChannelsResponse: MessageFns<ListInboxChannelsResponse> = 
           message.allUnreadCount = reader.int32();
           continue;
         }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.starredCount = reader.int32();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -798,6 +848,11 @@ export const ListInboxChannelsResponse: MessageFns<ListInboxChannelsResponse> = 
         : isSet(object.all_unread_count)
         ? globalThis.Number(object.all_unread_count)
         : 0,
+      starredCount: isSet(object.starredCount)
+        ? globalThis.Number(object.starredCount)
+        : isSet(object.starred_count)
+        ? globalThis.Number(object.starred_count)
+        : 0,
     };
   },
 
@@ -809,6 +864,9 @@ export const ListInboxChannelsResponse: MessageFns<ListInboxChannelsResponse> = 
     if (message.allUnreadCount !== 0) {
       obj.allUnreadCount = Math.round(message.allUnreadCount);
     }
+    if (message.starredCount !== 0) {
+      obj.starredCount = Math.round(message.starredCount);
+    }
     return obj;
   },
 
@@ -819,6 +877,7 @@ export const ListInboxChannelsResponse: MessageFns<ListInboxChannelsResponse> = 
     const message = createBaseListInboxChannelsResponse();
     message.channels = object.channels?.map((e) => InboxChannel.fromPartial(e)) || [];
     message.allUnreadCount = object.allUnreadCount ?? 0;
+    message.starredCount = object.starredCount ?? 0;
     return message;
   },
 };
@@ -2727,6 +2786,114 @@ export const InboxCondition: MessageFns<InboxCondition> = {
   },
 };
 
+function createBaseInboxSystemEvent(): InboxSystemEvent {
+  return { kind: "", level: "", title: "", lines: [] };
+}
+
+export const InboxSystemEvent: MessageFns<InboxSystemEvent> = {
+  encode(message: InboxSystemEvent, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.kind !== "") {
+      writer.uint32(10).string(message.kind);
+    }
+    if (message.level !== "") {
+      writer.uint32(18).string(message.level);
+    }
+    if (message.title !== "") {
+      writer.uint32(26).string(message.title);
+    }
+    for (const v of message.lines) {
+      writer.uint32(34).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): InboxSystemEvent {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseInboxSystemEvent();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.kind = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.level = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.title = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.lines.push(reader.string());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): InboxSystemEvent {
+    return {
+      kind: isSet(object.kind) ? globalThis.String(object.kind) : "",
+      level: isSet(object.level) ? globalThis.String(object.level) : "",
+      title: isSet(object.title) ? globalThis.String(object.title) : "",
+      lines: globalThis.Array.isArray(object?.lines) ? object.lines.map((e: any) => globalThis.String(e)) : [],
+    };
+  },
+
+  toJSON(message: InboxSystemEvent): unknown {
+    const obj: any = {};
+    if (message.kind !== "") {
+      obj.kind = message.kind;
+    }
+    if (message.level !== "") {
+      obj.level = message.level;
+    }
+    if (message.title !== "") {
+      obj.title = message.title;
+    }
+    if (message.lines?.length) {
+      obj.lines = message.lines;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<InboxSystemEvent>, I>>(base?: I): InboxSystemEvent {
+    return InboxSystemEvent.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<InboxSystemEvent>, I>>(object: I): InboxSystemEvent {
+    const message = createBaseInboxSystemEvent();
+    message.kind = object.kind ?? "";
+    message.level = object.level ?? "";
+    message.title = object.title ?? "";
+    message.lines = object.lines?.map((e) => e) || [];
+    return message;
+  },
+};
+
 function createBaseInboxNotification(): InboxNotification {
   return {
     id: 0,
@@ -2743,6 +2910,8 @@ function createBaseInboxNotification(): InboxNotification {
     isin: "",
     conditions: [],
     channelIds: [],
+    system: undefined,
+    starred: false,
   };
 }
 
@@ -2789,6 +2958,12 @@ export const InboxNotification: MessageFns<InboxNotification> = {
     }
     for (const v of message.channelIds) {
       writer.uint32(114).string(v!);
+    }
+    if (message.system !== undefined) {
+      InboxSystemEvent.encode(message.system, writer.uint32(122).fork()).join();
+    }
+    if (message.starred !== false) {
+      writer.uint32(128).bool(message.starred);
     }
     return writer;
   },
@@ -2912,6 +3087,22 @@ export const InboxNotification: MessageFns<InboxNotification> = {
           message.channelIds.push(reader.string());
           continue;
         }
+        case 15: {
+          if (tag !== 122) {
+            break;
+          }
+
+          message.system = InboxSystemEvent.decode(reader, reader.uint32());
+          continue;
+        }
+        case 16: {
+          if (tag !== 128) {
+            break;
+          }
+
+          message.starred = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -2959,6 +3150,8 @@ export const InboxNotification: MessageFns<InboxNotification> = {
         : globalThis.Array.isArray(object?.channel_ids)
         ? object.channel_ids.map((e: any) => globalThis.String(e))
         : [],
+      system: isSet(object.system) ? InboxSystemEvent.fromJSON(object.system) : undefined,
+      starred: isSet(object.starred) ? globalThis.Boolean(object.starred) : false,
     };
   },
 
@@ -3006,6 +3199,12 @@ export const InboxNotification: MessageFns<InboxNotification> = {
     if (message.channelIds?.length) {
       obj.channelIds = message.channelIds;
     }
+    if (message.system !== undefined) {
+      obj.system = InboxSystemEvent.toJSON(message.system);
+    }
+    if (message.starred !== false) {
+      obj.starred = message.starred;
+    }
     return obj;
   },
 
@@ -3028,12 +3227,16 @@ export const InboxNotification: MessageFns<InboxNotification> = {
     message.isin = object.isin ?? "";
     message.conditions = object.conditions?.map((e) => InboxCondition.fromPartial(e)) || [];
     message.channelIds = object.channelIds?.map((e) => e) || [];
+    message.system = (object.system !== undefined && object.system !== null)
+      ? InboxSystemEvent.fromPartial(object.system)
+      : undefined;
+    message.starred = object.starred ?? false;
     return message;
   },
 };
 
 function createBaseListNotificationsRequest(): ListNotificationsRequest {
-  return { channelId: "", beforeId: 0, limit: 0, timeframes: [], ticker: "" };
+  return { channelId: "", beforeId: 0, limit: 0, timeframes: [], ticker: "", starred: false };
 }
 
 export const ListNotificationsRequest: MessageFns<ListNotificationsRequest> = {
@@ -3052,6 +3255,9 @@ export const ListNotificationsRequest: MessageFns<ListNotificationsRequest> = {
     }
     if (message.ticker !== "") {
       writer.uint32(42).string(message.ticker);
+    }
+    if (message.starred !== false) {
+      writer.uint32(48).bool(message.starred);
     }
     return writer;
   },
@@ -3103,6 +3309,14 @@ export const ListNotificationsRequest: MessageFns<ListNotificationsRequest> = {
           message.ticker = reader.string();
           continue;
         }
+        case 6: {
+          if (tag !== 48) {
+            break;
+          }
+
+          message.starred = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -3129,6 +3343,7 @@ export const ListNotificationsRequest: MessageFns<ListNotificationsRequest> = {
         ? object.timeframes.map((e: any) => globalThis.String(e))
         : [],
       ticker: isSet(object.ticker) ? globalThis.String(object.ticker) : "",
+      starred: isSet(object.starred) ? globalThis.Boolean(object.starred) : false,
     };
   },
 
@@ -3149,6 +3364,9 @@ export const ListNotificationsRequest: MessageFns<ListNotificationsRequest> = {
     if (message.ticker !== "") {
       obj.ticker = message.ticker;
     }
+    if (message.starred !== false) {
+      obj.starred = message.starred;
+    }
     return obj;
   },
 
@@ -3162,6 +3380,7 @@ export const ListNotificationsRequest: MessageFns<ListNotificationsRequest> = {
     message.limit = object.limit ?? 0;
     message.timeframes = object.timeframes?.map((e) => e) || [];
     message.ticker = object.ticker ?? "";
+    message.starred = object.starred ?? false;
     return message;
   },
 };
@@ -3623,6 +3842,125 @@ export const MarkReadResponse: MessageFns<MarkReadResponse> = {
   },
   fromPartial<I extends Exact<DeepPartial<MarkReadResponse>, I>>(_: I): MarkReadResponse {
     const message = createBaseMarkReadResponse();
+    return message;
+  },
+};
+
+function createBaseStarNotificationRequest(): StarNotificationRequest {
+  return { id: 0, starred: false };
+}
+
+export const StarNotificationRequest: MessageFns<StarNotificationRequest> = {
+  encode(message: StarNotificationRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.id !== 0) {
+      writer.uint32(8).int64(message.id);
+    }
+    if (message.starred !== false) {
+      writer.uint32(16).bool(message.starred);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): StarNotificationRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseStarNotificationRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.id = longToNumber(reader.int64());
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.starred = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): StarNotificationRequest {
+    return {
+      id: isSet(object.id) ? globalThis.Number(object.id) : 0,
+      starred: isSet(object.starred) ? globalThis.Boolean(object.starred) : false,
+    };
+  },
+
+  toJSON(message: StarNotificationRequest): unknown {
+    const obj: any = {};
+    if (message.id !== 0) {
+      obj.id = Math.round(message.id);
+    }
+    if (message.starred !== false) {
+      obj.starred = message.starred;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<StarNotificationRequest>, I>>(base?: I): StarNotificationRequest {
+    return StarNotificationRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<StarNotificationRequest>, I>>(object: I): StarNotificationRequest {
+    const message = createBaseStarNotificationRequest();
+    message.id = object.id ?? 0;
+    message.starred = object.starred ?? false;
+    return message;
+  },
+};
+
+function createBaseStarNotificationResponse(): StarNotificationResponse {
+  return {};
+}
+
+export const StarNotificationResponse: MessageFns<StarNotificationResponse> = {
+  encode(_: StarNotificationResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): StarNotificationResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseStarNotificationResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): StarNotificationResponse {
+    return {};
+  },
+
+  toJSON(_: StarNotificationResponse): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<StarNotificationResponse>, I>>(base?: I): StarNotificationResponse {
+    return StarNotificationResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<StarNotificationResponse>, I>>(_: I): StarNotificationResponse {
+    const message = createBaseStarNotificationResponse();
     return message;
   },
 };
@@ -4824,6 +5162,14 @@ export const InboxServiceDefinition = {
       responseStream: false,
       options: {},
     },
+    starNotification: {
+      name: "StarNotification",
+      requestType: StarNotificationRequest,
+      requestStream: false,
+      responseType: StarNotificationResponse,
+      responseStream: false,
+      options: {},
+    },
     /** Live: stays open, so Envoy routes it without the 30 s timeout. */
     streamNotifications: {
       name: "StreamNotifications",
@@ -4912,6 +5258,10 @@ export interface InboxServiceImplementation<CallContextExt = {}> {
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<GetUnreadCountsResponse>>;
   markRead(request: MarkReadRequest, context: CallContext & CallContextExt): Promise<DeepPartial<MarkReadResponse>>;
+  starNotification(
+    request: StarNotificationRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<StarNotificationResponse>>;
   /** Live: stays open, so Envoy routes it without the 30 s timeout. */
   streamNotifications(
     request: StreamNotificationsRequest,
@@ -4983,6 +5333,10 @@ export interface InboxServiceClient<CallOptionsExt = {}> {
     options?: CallOptions & CallOptionsExt,
   ): Promise<GetUnreadCountsResponse>;
   markRead(request: DeepPartial<MarkReadRequest>, options?: CallOptions & CallOptionsExt): Promise<MarkReadResponse>;
+  starNotification(
+    request: DeepPartial<StarNotificationRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<StarNotificationResponse>;
   /** Live: stays open, so Envoy routes it without the 30 s timeout. */
   streamNotifications(
     request: DeepPartial<StreamNotificationsRequest>,

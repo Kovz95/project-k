@@ -5,8 +5,9 @@
 see "As built (P2)" in §7. P3 (management UI) merged and deployed 2026-12-03
 (`1f8d39e`); see "As built (P3)" in §9. P4 (the `/inbox` feed) merged and
 deployed 2026-12-03 (`8b04495`); see "As built (P4)" in §9. P5 (live
-delivery) built on branch `feat/inbox-p5-live`, not yet merged; see "As built
-(P5)" in §8. Next: P6 (a "System" channel for worker status pings).
+delivery) merged and deployed 2026-12-03 (`7ba93e8`); see "As built (P5)" in
+§8. P6 (System channels, starring, keyboard shortcuts) built on branch
+`feat/inbox-p6-system`, not yet merged; see "As built (P6)" in §10.
 **Goal:** receive triggered alerts **live inside the app**, in channels you
 create, rename and route yourself, with the same control the Discord pages
 give you. **Discord keeps running unchanged**: in-app delivery is a second
@@ -626,6 +627,58 @@ documented in `CLAUDE.md`.
 P1 and P2 change nothing you can see and don't touch Discord, so they're safe
 to deploy any time. P4 could be merged into P5 if you'd rather wait and get
 real time straight away.
+
+### As built (P6)
+
+- Migration 016: `inbox_notifications.starred_at` (partial index on starred
+  rows) and `.system` (JSONB), and `system` added to the
+  `inbox_channel_rules.kind` check. Idempotent; new nullable columns, so it's
+  instant.
+- **System channels.** `inbox/system.go`: `SystemEvent` (`kind`, `level`,
+  `title`, `lines`; timeframe and exchange go in the row's columns) with
+  builders for each status message (`JobStarted`, `JobComplete`,
+  `JobSkipped`, `JobFailed`, `WorkerLifecycle`), `SystemChannels` (a rule
+  takes events at or above its level, on its timeframes; an event without a
+  timeframe, the worker's lifecycle, matches any timeframes), and
+  `Store.WriteSystem`, which stores nothing when no channel takes the event.
+  The worker records next to each `StatusNotifier` call in
+  `handler/common.go`, independent of the Discord status webhooks, through
+  `inbox.SystemRecorder` (10 s timeout detached from the job, errors only
+  logged). Worker online/stopped is one event per change, where Discord gets
+  one per cadence webhook, so a deploy adds two cards, not eight.
+- System rows are `source = 'system'`, `ticker = ''`, and are excluded from
+  `ListInboxNotifications` and `InboxAllUnreadCount` (All alerts). Channel
+  feeds, unread counts and live delivery treat them like any row. Routing
+  for alerts ignores `system` rules (unknown kinds are skipped).
+- Proto: `RULE_KIND_SYSTEM`, `InboxSystemEvent` on `InboxNotification.system`,
+  `InboxNotification.starred`, `ListNotificationsRequest.starred`,
+  `ListInboxChannelsResponse.starred_count`, `StarNotification`.
+- **Starring.** `StarNotification` sets or clears `starred_at` (NOT_FOUND
+  for an unknown id). `starred` lists starred rows from every channel, system
+  ones included, with no read position. Retention skips starred rows.
+- UI: a System tab on `/inbox/channels` (channel, level, timeframes, and a
+  quick start that creates a "System" channel taking everything); a system
+  card (icon by kind, level badge, amber/red accent for warning/error); a star
+  button on every card with optimistic updates across cached feeds (the
+  Starred view refetches the next time it opens, so a card unstarred there
+  stays and can be starred again); a Starred row with its count;
+  `/inbox?view=starred`. Failed and skipped jobs arriving live use
+  error/warning toasts.
+- Keyboard (`lib/inbox-keys.ts`, `?` dialog): j/k select (j at the bottom
+  loads older), s star, c copy, e edit, h history, Esc clear, `[` `]` previous
+  and next view (All, Starred, channels in list order), `/` ticker search
+  (Esc leaves it), r mark the view read. Ignored while typing, with
+  Ctrl/Cmd/Alt, or while a dialog, menu or list box is open.
+- Verified: Go unit tests (routing by level/timeframe, event text, levels),
+  a Postgres integration test (system routing, exclusion from All and its
+  count, starring, retention keeping starred rows, unstar), and a headless
+  Chrome run against the local stack (System tab quick start; four events in
+  the System channel only; a failed job arriving live as an error toast with
+  All unchanged; j/k/s; `]` to Starred and unstar there; `/` and Esc; `?`
+  dialog pausing shortcuts; r on a filtered view; j loading older), no
+  console errors. The worker itself wasn't restarted locally (local `.env`
+  sends to real Discord), so its wiring is covered by the build and the
+  recorder's own tests.
 
 ---
 
