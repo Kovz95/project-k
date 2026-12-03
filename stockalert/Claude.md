@@ -267,8 +267,9 @@ Client component ("use client")
 - State: Jotai atoms (`lib/store/`) + TanStack Query hooks (`lib/hooks/`).
 
 Routes include: `/` (dashboard), `/alerts` (+ `/add`, `/audit`, `/history`,
-`/delete`), `/portfolios`, `/discord/{hourly,daily,weekly,custom}`, `/scanner`,
-`/price-database`, `/database/stock`, `/scheduler`.
+`/delete`), `/portfolios`, `/discord/{hourly,daily,weekly,custom}`,
+`/inbox/channels`, `/scanner`, `/price-database`, `/database/stock`,
+`/scheduler`.
 
 ---
 
@@ -331,9 +332,18 @@ Routes include: `/` (dashboard), `/alerts` (+ `/add`, `/audit`, `/history`,
   `expr.Evaluator.ExplainCondition`, and `discord/values.go` renders them.
 
 ### In-app alert channels (`inbox`)
-- Plan: `docs/IN_APP_ALERT_CHANNELS_PLAN.md`. **P1 (recording) and P2 (the
-  InboxService API, in discord_service) are built**; the `/inbox` pages and
-  live streaming come in later phases.
+- Plan: `docs/IN_APP_ALERT_CHANNELS_PLAN.md`. **P1 (recording), P2 (the
+  InboxService API, in discord_service) and P3 (the `/inbox/channels`
+  management page) are built**; the `/inbox` feed and live streaming come in
+  later phases.
+- `/inbox/channels` (`apps/ui/web/app/inbox/channels/`) has tabs for channels
+  (drag to reorder), the economy routing matrix, condition, ticker/pair and
+  portfolio rules, a routing preview and test send, and the Discord import.
+  Server actions are `actions/inbox-actions.ts` (mutations return
+  `{ok, data | error}`, since Next hides thrown messages in production);
+  hooks are `lib/hooks/useInbox.ts`, and every mutation invalidates the whole
+  `["inbox"]` key. The rule inputs it shares with the Discord custom and ticker
+  pages live in `apps/ui/web/components/channel-rules/`.
 - Every triggered alert is also stored for the app, next to the Discord send.
   The worker's `dispatchTriggered` and alert_service's `EvaluateExchange`
   build `inbox.FromAlertInfo(...)` from the same `discord.AlertInfo` as the

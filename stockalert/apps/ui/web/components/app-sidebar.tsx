@@ -12,7 +12,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar"
-import { ListIcon, ChartBarIcon, UsersIcon, Settings2Icon, CircleHelpIcon, SearchIcon, DatabaseIcon, FileChartColumnIcon, FileIcon, CommandIcon, BellIcon, CurrencyIcon, StarIcon, ScanSearch, ClockIcon, BriefcaseIcon, Trash2Icon, FilterIcon, GlobeIcon, BookOpenIcon, TrendingUpIcon, TagIcon } from "lucide-react"
+import { ListIcon, ChartBarIcon, UsersIcon, Settings2Icon, CircleHelpIcon, SearchIcon, DatabaseIcon, FileChartColumnIcon, FileIcon, CommandIcon, BellIcon, CurrencyIcon, StarIcon, ScanSearch, ClockIcon, BriefcaseIcon, Trash2Icon, FilterIcon, GlobeIcon, BookOpenIcon, TrendingUpIcon, TagIcon, InboxIcon } from "lucide-react"
 import Link from "next/link"
 
 const data = {
@@ -123,6 +123,16 @@ const data = {
       ),
     },
   ],
+  inbox: [
+    {
+      title: "In-App Channels",
+      url: "/inbox/channels",
+      icon: (
+        <InboxIcon
+        />
+      ),
+    },
+  ],
   discord: [
     {
       title: "Discord Channels",
@@ -221,6 +231,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       </SidebarHeader>
       <SidebarContent>
         <NavMain items={data.alerts} title="Alerts" />
+        <NavMain items={data.inbox} title="Inbox" />
         <NavMain items={data.discord} title="Discord" />
         <NavMain items={data.database} title="Data" />
       </SidebarContent>

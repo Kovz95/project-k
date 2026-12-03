@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Label } from "@/components/ui/label";
 import { ConditionBuilder } from "@/app/alerts/add/_components/ConditionBuilder";
 import { conditionEntryToExpression } from "@/app/alerts/add/_components/types";
@@ -13,7 +13,8 @@ interface Props {
 
 /**
  * Category keywords stored as the channel condition instead of an expression.
- * discord/custom.go matches them; apps/grpc/discord_service validates them.
+ * discord/custom.go matches them; apps/grpc/discord_service validates them
+ * (Discord custom channels and in-app condition rules alike).
  */
 const KEYWORDS = ["price_level", "multi_timeframe"] as const;
 type Keyword = (typeof KEYWORDS)[number];
@@ -23,7 +24,9 @@ function isKeyword(v: string): v is Keyword {
   return (KEYWORDS as readonly string[]).includes(v);
 }
 
-export function CustomChannelConditionInput({ value, onChange }: Props) {
+export function ConditionRuleInput({ value, onChange }: Props) {
+  // One radio group per instance, so two inputs on a page don't share it.
+  const group = useId();
   const [mode, setMode] = useState<Mode>(isKeyword(value) ? value : "specific");
 
   function handleModeChange(next: Mode) {
@@ -42,7 +45,7 @@ export function CustomChannelConditionInput({ value, onChange }: Props) {
         <label className="flex items-center gap-2 cursor-pointer">
           <input
             type="radio"
-            name="condition-mode"
+            name={group}
             value="specific"
             checked={mode === "specific"}
             onChange={() => handleModeChange("specific")}
@@ -53,7 +56,7 @@ export function CustomChannelConditionInput({ value, onChange }: Props) {
         <label className="flex items-center gap-2 cursor-pointer">
           <input
             type="radio"
-            name="condition-mode"
+            name={group}
             value="price_level"
             checked={mode === "price_level"}
             onChange={() => handleModeChange("price_level")}
@@ -64,7 +67,7 @@ export function CustomChannelConditionInput({ value, onChange }: Props) {
         <label className="flex items-center gap-2 cursor-pointer">
           <input
             type="radio"
-            name="condition-mode"
+            name={group}
             value="multi_timeframe"
             checked={mode === "multi_timeframe"}
             onChange={() => handleModeChange("multi_timeframe")}

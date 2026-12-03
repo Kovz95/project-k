@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { useCreateCustomDiscordChannel } from "@/lib/hooks/useDiscordCustom";
-import { CustomChannelConditionInput } from "./CustomChannelConditionInput";
+import { ConditionRuleInput } from "@/components/channel-rules/ConditionRuleInput";
 
 export function CustomChannelCreateForm() {
   const [name, setName] = useState("");
@@ -106,7 +106,7 @@ export function CustomChannelCreateForm() {
 
           <div className="space-y-2">
             <Label>Condition</Label>
-            <CustomChannelConditionInput
+            <ConditionRuleInput
               value={condition}
               onChange={setCondition}
             />

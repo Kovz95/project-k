@@ -1,8 +1,10 @@
 # In-App Alert Channels — Plan
 
 **Status:** decisions settled (§13). P1 (recording) merged and deployed
-2026-12-03 (`e9776d4`). P2 (API) built on branch `feat/inbox-p2-api`, not yet
-merged; see "As built (P2)" in §7. Next: P3 (management UI).
+2026-12-03 (`e9776d4`). P2 (API) merged and deployed 2026-12-03 (`950c93a`);
+see "As built (P2)" in §7. P3 (management UI) built on branch
+`feat/inbox-p3-manage-ui`, not yet merged; see "As built (P3)" in §9. Next: P4
+(the `/inbox` feed).
 **Goal:** receive triggered alerts **live inside the app**, in channels you
 create, rename and route yourself, with the same control the Discord pages
 give you. **Discord keeps running unchanged**: in-app delivery is a second
@@ -443,6 +445,37 @@ Tabs:
 The shared rule inputs move from `app/discord/{custom,tickers}/_components/`
 to `components/channel-rules/` so both the Discord pages and the in-app pages
 use them.
+
+### As built (P3)
+
+- One page, `app/inbox/channels/`, with the seven tabs above; sidebar group
+  "Inbox" → "In-App Channels". Data goes through `actions/inbox-actions.ts`
+  and `lib/hooks/useInbox.ts` (plain TanStack Query hooks; nothing here needs
+  Jotai state). Mutations return `{ok, data}` or `{ok: false, error}` with the
+  gRPC status message, because Next.js hides a thrown Server Action's message
+  in production. Every mutation invalidates the whole `["inbox"]` key, since a
+  rule change moves the counts on the Channels tab.
+- **Channels:** create (name, category with suggestions, color, description),
+  an edit dialog for rename/category/color/description, enabled checkbox, mute
+  bell, delete with confirm. Drag-to-reorder works within a category and saves
+  the whole category's order with `ReorderInboxChannels`; the new order shows
+  at once and drops out when the refetch lands. A channel with no route and no
+  rule says "receives nothing yet".
+- **Routing:** the matrix from `GetRouteMatrix`, a channel select per cell
+  ("—" clears it), saved per cell; keys only a leftover route still uses are
+  flagged "unused". "Copy column" takes any from/to pair.
+- **Rules tabs:** `SetChannelRules` replaces a channel's rules of the given
+  kinds, so adding or removing one sends that channel's full list for the tab's
+  kinds (Conditions: condition + all; Tickers & Pairs: ticker + pair;
+  Portfolios: portfolio). The catch-all ("every alert") rule lives on the
+  Conditions tab. Portfolios lists every portfolio with its channels and an
+  "Add channel…" select, and flags rules whose portfolio was deleted.
+- `ConditionRuleInput` (was `CustomChannelConditionInput`) now takes its radio
+  group name from `useId`, so two on a page don't share one group.
+- Verified with a headless Chrome run against the local stack: every tab's
+  create/edit/delete path, routing set/clear/copy, rule add/remove, preview
+  reasons, test send, import dry run, and drag order surviving a reload; no
+  console errors.
 
 ### Sidebar
 

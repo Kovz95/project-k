@@ -16,9 +16,9 @@ import {
 } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { useCreateTickerDiscordChannel } from "@/lib/hooks/useDiscordTickers";
-import { TickerMultiSelect } from "./TickerMultiSelect";
-import { PairMultiSelect } from "./PairMultiSelect";
-import { TimeframeCheckboxes, TIMEFRAME_OPTIONS } from "./TimeframeCheckboxes";
+import { TickerMultiSelect } from "@/components/channel-rules/TickerMultiSelect";
+import { PairMultiSelect } from "@/components/channel-rules/PairMultiSelect";
+import { TimeframeCheckboxes, TIMEFRAME_OPTIONS } from "@/components/channel-rules/TimeframeCheckboxes";
 
 export function TickerChannelCreateForm() {
   const [name, setName] = useState("");
