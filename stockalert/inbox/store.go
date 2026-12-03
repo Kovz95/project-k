@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -142,21 +143,38 @@ func (s *Store) Write(ctx context.Context, ns []Notification) (int, error) {
 		s.logger.Warn("inbox: routing config unavailable; storing without channel deliveries", "error", err)
 		routing = NewRouting(nil, nil, nil)
 	}
+	ids, err := s.write(ctx, ns, routing.Resolve)
+	return len(ids), err
+}
 
+// WriteTo stores one notification delivered to exactly channelIDs, bypassing
+// routing (a test message for a channel). Returns the notification's id.
+func (s *Store) WriteTo(ctx context.Context, n Notification, channelIDs []string) (int64, error) {
+	ids, err := s.write(ctx, []Notification{n}, func(Notification) []string { return channelIDs })
+	if err != nil {
+		return 0, err
+	}
+	return ids[0], nil
+}
+
+// write stores ns in one transaction, delivering each to resolve(n), and
+// returns the new ids in order.
+func (s *Store) write(ctx context.Context, ns []Notification, resolve func(Notification) []string) ([]int64, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("begin: %w", err)
+		return nil, fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx) // no-op once committed
 
 	q := db.New(tx)
 	if err := q.LockInboxWrites(ctx); err != nil {
-		return 0, fmt.Errorf("lock: %w", err)
+		return nil, fmt.Errorf("lock: %w", err)
 	}
 
 	var (
 		channelIDs []string
 		notifIDs   []int64
+		ids        = make([]int64, 0, len(ns))
 		maxID      int64
 	)
 	for _, n := range ns {
@@ -166,7 +184,7 @@ func (s *Store) Write(ctx context.Context, ns []Notification) (int, error) {
 		}
 		condJSON, err := json.Marshal(conds)
 		if err != nil {
-			return 0, fmt.Errorf("encode conditions for %s: %w", n.Ticker, err)
+			return nil, fmt.Errorf("encode conditions for %s: %w", n.Ticker, err)
 		}
 		id, err := q.InsertInboxNotification(ctx, db.InsertInboxNotificationParams{
 			Source:     n.Source,
@@ -182,10 +200,11 @@ func (s *Store) Write(ctx context.Context, ns []Notification) (int, error) {
 			Conditions: condJSON,
 		})
 		if err != nil {
-			return 0, fmt.Errorf("insert notification for %s: %w", n.Ticker, err)
+			return nil, fmt.Errorf("insert notification for %s: %w", n.Ticker, err)
 		}
 		maxID = id
-		for _, ch := range routing.Resolve(n) {
+		ids = append(ids, id)
+		for _, ch := range resolve(n) {
 			channelIDs = append(channelIDs, ch)
 			notifIDs = append(notifIDs, id)
 		}
@@ -195,7 +214,7 @@ func (s *Store) Write(ctx context.Context, ns []Notification) (int, error) {
 			ChannelIds:      channelIDs,
 			NotificationIds: notifIDs,
 		}); err != nil {
-			return 0, fmt.Errorf("insert deliveries: %w", err)
+			return nil, fmt.Errorf("insert deliveries: %w", err)
 		}
 	}
 	payload, _ := json.Marshal(struct {
@@ -203,13 +222,36 @@ func (s *Store) Write(ctx context.Context, ns []Notification) (int, error) {
 		Count int   `json:"count"`
 	}{maxID, len(ns)})
 	if err := q.NotifyInboxNew(ctx, string(payload)); err != nil {
-		return 0, fmt.Errorf("notify: %w", err)
+		return nil, fmt.Errorf("notify: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return 0, fmt.Errorf("commit: %w", err)
+		return nil, fmt.Errorf("commit: %w", err)
 	}
 	s.logger.Debug("inbox: stored notifications", "count", len(ns), "deliveries", len(channelIDs), "max_id", maxID)
-	return len(ns), nil
+	return ids, nil
+}
+
+// pruneBatch caps one retention DELETE, so a large backlog is removed in
+// short transactions instead of one long one.
+const pruneBatch = 5000
+
+// Prune deletes notifications created before cutoff (their deliveries go
+// with them) and returns how many it removed.
+func Prune(ctx context.Context, q *db.Queries, cutoff time.Time) (int64, error) {
+	var total int64
+	for {
+		n, err := q.DeleteOldInboxNotifications(ctx, db.DeleteOldInboxNotificationsParams{
+			Before:   pgtype.Timestamptz{Time: cutoff, Valid: true},
+			RowLimit: pruneBatch,
+		})
+		if err != nil {
+			return total, fmt.Errorf("prune inbox notifications: %w", err)
+		}
+		total += n
+		if n < pruneBatch {
+			return total, nil
+		}
+	}
 }
 
 func optText(s string) pgtype.Text {

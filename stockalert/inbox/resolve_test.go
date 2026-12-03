@@ -43,6 +43,8 @@ func testRouting() *Routing {
 	return NewRouting(routes, rules, map[string][]string{"p1": {"aapl", "JPM"}})
 }
 
+// TestResolve: the routed channel comes first, then rule matches by kind
+// (tickers, pairs, portfolios, conditions, all), then value, then channel id.
 func TestResolve(t *testing.T) {
 	r := testRouting()
 	cases := []struct {
@@ -73,7 +75,7 @@ func TestResolve(t *testing.T) {
 		{
 			name: "ratio alert goes to Pairs; pair rule matches either order",
 			n:    Notification{Ticker: "AAPL", Pair: "AAPL/MSFT", IsRatio: true, Timeframe: "daily", Economy: "Technology"},
-			want: []string{chPairs, chWatch, chPair, chPort, chAll, chTech},
+			want: []string{chPairs, chTech, chWatch, chPair, chPort, chAll},
 		},
 		{
 			name: "ETF goes to ETFs",
@@ -85,12 +87,12 @@ func TestResolve(t *testing.T) {
 			n: Notification{Ticker: "JPM", Timeframe: "daily", Economy: "Finance", RawConditions: []string{
 				"RSI(14)[-1]<30", "Close[-1] > 150", "[1wk] close > sma(20)",
 			}},
-			want: []string{chGeneral, chRSI, chPrice, chMTF, chPort, chAll},
+			want: []string{chGeneral, chPort, chMTF, chPrice, chRSI, chAll},
 		},
 		{
 			name: "hourly: ticker rule filtered out, hourly-only rule in",
 			n:    Notification{Ticker: "AAPL", Timeframe: "hourly", Economy: "Technology"},
-			want: []string{chPort, chAll, chHourly, chTech},
+			want: []string{chTech, chPort, chAll, chHourly},
 		},
 	}
 	for _, tc := range cases {
@@ -127,5 +129,55 @@ func TestHasPortfolioRules(t *testing.T) {
 	}
 	if !HasPortfolioRules([]Rule{{Kind: RuleTicker}, {Kind: RulePortfolio}}) {
 		t.Error("portfolio rule not reported")
+	}
+}
+
+// TestExplainOrderIndependent: Explain lists every reason a channel matched,
+// and neither its output nor Resolve's depends on the order rules arrive in
+// (the routing query has no ORDER BY).
+func TestExplainOrderIndependent(t *testing.T) {
+	routes := []Route{{Key: "Technology", Timeframe: "weekly", ChannelID: "routed"}}
+	rules := []Rule{
+		{ChannelID: "watch", Kind: RuleCondition, Value: "price_level", Timeframes: []string{"weekly"}},
+		{ChannelID: "watch", Kind: RulePair, Value: "bbb/aaa"},
+		{ChannelID: "watch", Kind: RuleTicker, Value: "AAA", Timeframes: []string{"weekly"}},
+		{ChannelID: "watch", Kind: RuleTicker, Value: "aaa", Timeframes: []string{"daily", "weekly"}}, // same reason twice
+		{ChannelID: "everything", Kind: RuleAll},
+		{ChannelID: "routed", Kind: RuleTicker, Value: "AAA"},
+	}
+	// A ratio alert with no Pairs or General route falls through to its
+	// economy, as in Discord (ResolveWebhookURL moves on when Pairs has no
+	// webhook and neither does the default channel).
+	n := Notification{
+		Ticker: "AAA", Pair: "AAA/BBB", IsRatio: true, Timeframe: "1wk", Economy: "Technology",
+		RawConditions: []string{"close[-1] > 100"},
+	}
+	want := []Match{
+		{ChannelID: "routed", Reasons: []string{"route: Technology (weekly)", "ticker: AAA"}},
+		{ChannelID: "watch", Reasons: []string{"ticker: AAA", "pair: BBB/AAA", "condition: price_level"}},
+		{ChannelID: "everything", Reasons: []string{"all alerts"}},
+	}
+	for i := 0; i < len(rules); i++ {
+		rotated := append(append([]Rule{}, rules[i:]...), rules[:i]...)
+		reversed := make([]Rule, len(rotated))
+		for j := range rotated {
+			reversed[len(rotated)-1-j] = rotated[j]
+		}
+		for _, in := range [][]Rule{rotated, reversed} {
+			if got := NewRouting(routes, in, nil).Explain(n); !reflect.DeepEqual(got, want) {
+				t.Fatalf("order %d: Explain = %+v\nwant %+v", i, got, want)
+			}
+		}
+	}
+
+	// Daily: no route, and the weekly-only rules drop out.
+	n.Timeframe = "daily"
+	want = []Match{
+		{ChannelID: "routed", Reasons: []string{"ticker: AAA"}},
+		{ChannelID: "watch", Reasons: []string{"ticker: AAA", "pair: BBB/AAA"}},
+		{ChannelID: "everything", Reasons: []string{"all alerts"}},
+	}
+	if got := NewRouting(routes, rules, nil).Explain(n); !reflect.DeepEqual(got, want) {
+		t.Fatalf("daily: Explain = %+v\nwant %+v", got, want)
 	}
 }

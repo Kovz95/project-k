@@ -85,6 +85,7 @@ Key fact: the UI is published on **host port 8501** (the container listens on
 │   ├── alert/v1/alert.proto
 │   ├── price/v1/price.proto
 │   ├── discord/v1/discord.proto
+│   ├── inbox/v1/inbox.proto     # in-app alert channels (InboxService)
 │   └── scheduler/v1/scheduler.proto
 ├── gen/
 │   ├── go/                    # buf-generated Go stubs (do not edit) — a go.work module
@@ -93,7 +94,7 @@ Key fact: the UI is published on **host port 8501** (the container listens on
 │   ├── grpc/
 │   │   ├── alert_service/     # AlertService gRPC server (CRUD, audit, portfolios, evaluate)
 │   │   ├── price_service/     # PriceService gRPC server (metadata, scanner, price updates)
-│   │   ├── discord_service/   # DiscordConfigService gRPC server (webhook config)
+│   │   ├── discord_service/   # DiscordConfigService + InboxService gRPC server (webhook config, in-app channels)
 │   │   └── scheduler_service/ # SchedulerService gRPC server (status, control, queue)
 │   ├── scheduler/             # Asynq worker + schedule loop (cmd/worker, cmd/listqueue, …)
 │   └── ui/web/                # Next.js front-end (App Router)
@@ -153,6 +154,7 @@ Envoy fronts all four on **:8081** and routes by proto path prefix.
 | **AlertService** | `stockalert.alert.v1` | `/stockalert.alert.v1.AlertService/` | Alert CRUD, search (streaming), bulk ops, dashboard/audit analytics, portfolios, `EvaluateExchange` (sync eval + Discord). Depends on `alert.Checker`, `discord.Router/Accumulator`, FMP. `CreateAlert`/`UpdateAlert` set exchange + country from the ticker's `stock_metadata` listing (ratio: first leg), overriding the client; Create rejects a ticker with no listing and no exchange, since no job would ever evaluate it (`listing.go`). |
 | **PriceService** | `stockalert.price.v1` | `/stockalert.price.v1.PriceService/` | Metadata, DB stats, stale scans, `UpdatePrices` (streaming progress), `RunScan`, ticker delete. Envoy timeout **600s** (long streams). |
 | **DiscordConfigService** | `stockalert.discord.v1` | `/stockalert.discord.v1.DiscordConfigService/` | Per-timeframe webhook config (hourly/daily/weekly), custom channels, routing resolution + test messages. |
+| **InboxService** | `stockalert.inbox.v1` | `/stockalert.inbox.v1.InboxService/` | In-app alert channels: channel CRUD/reorder, economy route matrix, additive rules, feed (keyset paging), unread counts + read state, routing preview, test message, import from Discord. **Hosted by the discord_service binary** (no container of its own); it also runs the retention cleanup (`INBOX_RETENTION_DAYS`). See "In-app alert channels" below. |
 | **SchedulerService** | `stockalert.scheduler.v1` | `/stockalert.scheduler.v1.SchedulerService/` | `GetSchedulerStatus`, `GetExchangeSchedule`, `Start/StopScheduler`, `RunExchangeJob`, `ListQueueTasks`. Talks to Asynq (Redis) + Postgres. |
 
 **Verifying gRPC directly** (Envoy has no server reflection — pass the proto):
@@ -254,7 +256,7 @@ Client component ("use client")
 ```
 
 - **gRPC clients are server-only** (`lib/grpc/channel.ts`): `alertClient`,
-  `priceClient`, `discordClient`, `schedulerClient`. The browser never speaks
+  `priceClient`, `discordClient`, `inboxClient`, `schedulerClient`. The browser never speaks
   gRPC directly — Server Actions are the boundary. Endpoint comes from
   `process.env.GRPC_ENDPOINT` (default `127.0.0.1:8081`).
 - **Proto types** are imported from `gen/ts` (alias `@gen`, configured in
@@ -329,8 +331,9 @@ Routes include: `/` (dashboard), `/alerts` (+ `/add`, `/audit`, `/history`,
   `expr.Evaluator.ExplainCondition`, and `discord/values.go` renders them.
 
 ### In-app alert channels (`inbox`)
-- Plan: `docs/IN_APP_ALERT_CHANNELS_PLAN.md`. **P1 (recording) is built**;
-  the API, the `/inbox` pages and live streaming come in later phases.
+- Plan: `docs/IN_APP_ALERT_CHANNELS_PLAN.md`. **P1 (recording) and P2 (the
+  InboxService API, in discord_service) are built**; the `/inbox` pages and
+  live streaming come in later phases.
 - Every triggered alert is also stored for the app, next to the Discord send.
   The worker's `dispatchTriggered` and alert_service's `EvaluateExchange`
   build `inbox.FromAlertInfo(...)` from the same `discord.AlertInfo` as the
@@ -347,6 +350,11 @@ Routes include: `/` (dashboard), `/alerts` (+ `/add`, `/audit`, `/history`,
 - `inbox.Store.Write` runs one transaction under an advisory lock (ids commit
   in order) and ends with `pg_notify('inbox_new', {"max_id","count"})`.
 - `INBOX_ENABLED=false` turns it off. It is independent of `DISCORD_SEND_ENABLED`.
+- The API (`apps/grpc/discord_service/inbox_*.go`) manages channels, routes
+  and rules and serves the feed. `ImportFromDiscord` builds channels from the
+  Discord config; its routes come from `discord.RouteTargets`, pinned to
+  `ResolveWebhookURL` by `TestRouteTargetsMatchRouter`. discord_service also
+  deletes notifications older than `INBOX_RETENTION_DAYS` (default 90) daily.
 
 ---
 
@@ -428,6 +436,7 @@ GRPC_ENDPOINT=127.0.0.1:8081 pnpm dev   # http://localhost:3000
 | `SCHEDULER_CONCURRENCY`, `SCHEDULER_JOB_TIMEOUT`, `SCHEDULER_FMP_*_CONCURRENCY` | worker | tuning |
 | `DISCORD_SEND_ENABLED`, `DISCORD_ENVIRONMENT`, `DISCORD_WEBHOOK_{DAILY,WEEKLY,HOURLY}` | worker | sending + status pings |
 | `INBOX_ENABLED` | worker, alert_service | store triggered alerts for in-app channels (default `true`) |
+| `INBOX_RETENTION_DAYS` | discord_service | days to keep in-app notifications (default 90; `0` keeps them forever) |
 
 Secrets belong in `.env` (gitignored) — never hard-code them.
 

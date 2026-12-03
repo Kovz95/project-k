@@ -1,6 +1,7 @@
 package inbox
 
 import (
+	"sort"
 	"strings"
 
 	"stockalert/discord"
@@ -38,7 +39,18 @@ type compiledRule struct {
 	timeframes map[string]bool // nil = every timeframe
 	cond       discord.CustomConditionMatcher
 	value      string // uppercase ticker, pair key, or portfolio id
+	display    string // the rule's value for Explain (tickers and pairs upper-cased)
 }
+
+// Match is one channel a notification lands in, and every reason why.
+type Match struct {
+	ChannelID string
+	Reasons   []string // e.g. "route: Technology (daily)", "ticker: AAPL"
+}
+
+// ruleRank orders rule kinds for evaluation, so Resolve and Explain don't
+// depend on the order the database returns rules in.
+var ruleRank = map[string]int{RuleTicker: 0, RulePair: 1, RulePortfolio: 2, RuleCondition: 3, RuleAll: 4}
 
 // Routing decides which channels a notification lands in. It mirrors Discord
 // delivery: at most one economy-routed channel (discord.ChooseRoute), plus
@@ -66,7 +78,7 @@ func NewRouting(routes []Route, rules []Rule, portfolioTickers map[string][]stri
 		r.routes[tf][rt.Key] = rt.ChannelID
 	}
 	for _, ru := range rules {
-		cr := compiledRule{channelID: ru.ChannelID, kind: ru.Kind}
+		cr := compiledRule{channelID: ru.ChannelID, kind: ru.Kind, display: strings.TrimSpace(ru.Value)}
 		if len(ru.Timeframes) > 0 {
 			cr.timeframes = make(map[string]bool, len(ru.Timeframes))
 			for _, tf := range ru.Timeframes {
@@ -81,8 +93,10 @@ func NewRouting(routes []Route, rules []Rule, portfolioTickers map[string][]stri
 			cr.cond = discord.NewCustomConditionMatcher(ru.Value)
 		case RuleTicker:
 			cr.value = strings.ToUpper(strings.TrimSpace(ru.Value))
+			cr.display = cr.value
 		case RulePair:
 			cr.value = discord.PairKey(ru.Value)
+			cr.display = strings.ToUpper(cr.display)
 		case RulePortfolio:
 			cr.value = strings.TrimSpace(ru.Value)
 		case RuleAll:
@@ -94,6 +108,16 @@ func NewRouting(routes []Route, rules []Rule, portfolioTickers map[string][]stri
 		}
 		r.rules = append(r.rules, cr)
 	}
+	sort.SliceStable(r.rules, func(i, j int) bool {
+		a, b := r.rules[i], r.rules[j]
+		if ruleRank[a.kind] != ruleRank[b.kind] {
+			return ruleRank[a.kind] < ruleRank[b.kind]
+		}
+		if la, lb := strings.ToLower(a.display), strings.ToLower(b.display); la != lb {
+			return la < lb
+		}
+		return a.channelID < b.channelID
+	})
 	for id, tickers := range portfolioTickers {
 		set := make(map[string]bool, len(tickers))
 		for _, t := range tickers {
@@ -115,25 +139,54 @@ func HasPortfolioRules(rules []Rule) bool {
 	return false
 }
 
-// Resolve returns the channel ids n lands in: the economy-routed channel
-// first (if any), then rule matches in rule order, each channel once.
-func (r *Routing) Resolve(n Notification) []string {
-	tf := discord.NormalizeTimeframe(n.Timeframe)
-	var out []string
-	seen := make(map[string]bool)
-	add := func(id string) {
-		if id != "" && !seen[id] {
-			seen[id] = true
-			out = append(out, id)
-		}
-	}
-
-	byKey := r.routes[tf]
-	if key := discord.ChooseRoute(n.IsRatio, n.IsETF, n.Economy, func(k string) bool {
+// RouteKey is the economy-routing key n resolves to on its timeframe (Pairs,
+// ETFs, its economy, or General), or "" when no route applies.
+func (r *Routing) RouteKey(n Notification) string {
+	byKey := r.routes[discord.NormalizeTimeframe(n.Timeframe)]
+	return discord.ChooseRoute(n.IsRatio, n.IsETF, n.Economy, func(k string) bool {
 		_, ok := byKey[k]
 		return ok
-	}); key != "" {
-		add(byKey[key])
+	})
+}
+
+// Resolve returns the channel ids n lands in: the economy-routed channel
+// first (if any), then rule matches (tickers, pairs, portfolios, conditions,
+// all), each channel once.
+func (r *Routing) Resolve(n Notification) []string {
+	matches := r.Explain(n)
+	out := make([]string, len(matches))
+	for i, m := range matches {
+		out[i] = m.ChannelID
+	}
+	return out
+}
+
+// Explain is Resolve with every reason each channel matched, in the same
+// order.
+func (r *Routing) Explain(n Notification) []Match {
+	tf := discord.NormalizeTimeframe(n.Timeframe)
+	var out []Match
+	index := make(map[string]int)
+	add := func(id, reason string) {
+		if id == "" {
+			return
+		}
+		i, ok := index[id]
+		if !ok {
+			index[id] = len(out)
+			out = append(out, Match{ChannelID: id, Reasons: []string{reason}})
+			return
+		}
+		for _, have := range out[i].Reasons {
+			if have == reason {
+				return // e.g. the same ticker on two timeframe-limited rules
+			}
+		}
+		out[i].Reasons = append(out[i].Reasons, reason)
+	}
+
+	if key := r.RouteKey(n); key != "" {
+		add(r.routes[tf][key], "route: "+key+" ("+tf+")")
 	}
 
 	ticker := strings.ToUpper(strings.TrimSpace(n.Ticker))
@@ -156,7 +209,11 @@ func (r *Routing) Resolve(n Notification) []string {
 			match = ticker != "" && r.portfolios[ru.value][ticker]
 		}
 		if match {
-			add(ru.channelID)
+			reason := ru.kind + ": " + ru.display
+			if ru.kind == RuleAll {
+				reason = "all alerts"
+			}
+			add(ru.channelID, reason)
 		}
 	}
 	return out

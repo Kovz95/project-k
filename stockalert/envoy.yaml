@@ -30,6 +30,11 @@ static_resources:
                             cluster: discord_service
                             timeout: 30s
                         - match:
+                            prefix: "/stockalert.inbox.v1.InboxService/"
+                          route:
+                            cluster: discord_service
+                            timeout: 30s
+                        - match:
                             prefix: "/stockalert.price.v1.PriceService/"
                           route:
                             cluster: price_service

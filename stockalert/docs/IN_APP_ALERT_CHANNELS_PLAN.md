@@ -1,7 +1,8 @@
 # In-App Alert Channels — Plan
 
-**Status:** decisions settled (§13). P1 (recording) merged to `main`
-2026-12-03 (branch `feat/inbox-p1-record`). Next: P2 (API).
+**Status:** decisions settled (§13). P1 (recording) merged and deployed
+2026-12-03 (`e9776d4`). P2 (API) built on branch `feat/inbox-p2-api`, not yet
+merged; see "As built (P2)" in §7. Next: P3 (management UI).
 **Goal:** receive triggered alerts **live inside the app**, in channels you
 create, rename and route yourself, with the same control the Discord pages
 give you. **Discord keeps running unchanged**: in-app delivery is a second
@@ -255,7 +256,7 @@ added to the `WebhookRouter` interface rather than loading metadata twice.
   copy only the modules each one needs and build with `replace` directives
   (no `go.work`). Each needs `COPY inbox ./inbox` and a `replace stockalert/inbox
   => ../../inbox` line, or the build fails on deploy. P1 did the worker and
-  alert_service; discord_service gets it in P2.
+  alert_service; P2 did discord_service.
 
 ---
 
@@ -269,8 +270,8 @@ Envoy cluster.
 | Group | RPCs |
 |---|---|
 | Channels | `ListInboxChannels` (with unread counts), `CreateInboxChannel`, `UpdateInboxChannel` (name, description, category, color, enabled, muted), `DeleteInboxChannel`, `ReorderInboxChannels` (category + position list) |
-| Routing | `GetRouteMatrix` (route keys × timeframes → channel; keys = economies in `stock_metadata` + ETFs/Pairs/General), `SetRoute` / `ClearRoute` |
-| Rules | `ListChannelRules`, `SetChannelRules` (replaces one channel's rules wholesale, like `tickers_set` on the ticker channels) |
+| Routing | `GetRouteMatrix` (route keys × timeframes → channel; keys = economies in `stock_metadata` + ETFs/Pairs/General), `SetRoute` (an empty `channel_id` clears the cell), `CopyRoutes(from, to)` (like Discord's "Copy Base → Hourly") |
+| Rules | `ListChannelRules`, `SetChannelRules` (replaces one channel's rules wholesale, like `tickers_set` on the ticker channels; `replace_kinds` limits it to some kinds so one tab can save alone) |
 | Feed | `ListNotifications` (scope = channel or all; keyset `before_id`, `limit`; filters: timeframe, ticker search), `GetUnreadCounts`, `MarkRead(scope, up_to_id)` |
 | Tools | `PreviewRouting(ticker, timeframe, conditions?)` → which channels it would reach and why (the in-app version of "Resolve channel for ticker"); `SendTestNotification(channel_id)`; `ImportFromDiscord(split_by_timeframe, dry_run)` |
 | Live | `StreamNotifications(after_id)` → `stream InboxEvent { oneof { Notification notification; Heartbeat heartbeat } }` |
@@ -295,6 +296,44 @@ first):
 - It skips any channel whose name already exists, so re-running is safe.
 - Categories are set to `Routed`, `Conditions`, `Tickers` and `Portfolios`;
   you can rename them afterwards.
+
+### As built (P2)
+
+- Code: `apps/grpc/discord_service/inbox_*.go`, registered next to
+  DiscordConfigService in `main.go` (both report on the health service). New
+  queries in `database/sql/queries/inbox_queries.sql`. Envoy routes
+  `/stockalert.inbox.v1.InboxService/` to `discord_service` (30 s); the
+  `StreamNotifications` route with `timeout: 0s` comes with P5. The UI's
+  server-side `inboxClient` is in `lib/grpc/channel.ts`, so far unused.
+- Errors: `INVALID_ARGUMENT` for bad input, `NOT_FOUND` for an unknown
+  channel, `ALREADY_EXISTS` for a duplicate name (names are unique ignoring
+  case). Rule values are validated like the Discord pages: conditions with
+  `expr.ParseCondition` (or the `price_level` / `multi_timeframe` keywords),
+  pairs normalised to `T1/T2`, portfolios must exist.
+- `MarkRead` never moves a read position backwards or past the newest
+  notification, so "read up to what I saw" can't swallow one arriving meanwhile.
+- `PreviewRouting` reads the live config (enabled channels only) and lists
+  every reason per channel (`route: Technology (daily)`, `ticker: AAPL`,
+  `portfolio: <name>`, …). Rules are evaluated in a fixed order (tickers,
+  pairs, portfolios, conditions, all), independent of database row order. It
+  looks tickers up like the worker's Router: the economy of the symbol, else of
+  `symbol-US`, and ETF status from the exact symbol. A ratio alert's ticker is
+  its first leg.
+- Import: the route keys come from `discord.RouteTargets`, a pure reading of
+  `discord_channels_config` that `TestRouteTargetsMatchRouter` pins to
+  `ResolveWebhookURL` across ~1.2M configurations. Status-only keys (`Futures`,
+  `Failed_Price_Updates`) aren't routes. A split import names channels
+  `<key> (<timeframe>)`. A channel is imported enabled when Discord would send
+  to it (enabled and a real webhook). Route cells that are already assigned are
+  never overwritten, and a routed channel whose cells are all taken is skipped.
+  The whole import is one transaction. Against the local dev config it plans
+  22 channels and 60 cells (67 channels when split).
+- Retention: `inbox.RunRetention` in discord_service deletes notifications
+  older than `INBOX_RETENTION_DAYS` (default 90; `0` turns it off) a minute
+  after start, then daily, in batches of 5,000.
+- Tests: unit tests in `inbox_server_test.go`. `inbox_integration_test.go`
+  drives every RPC against Postgres when `INBOX_TEST_DATABASE_URL` is set. It
+  refuses to run where inbox routes already exist and removes what it creates.
 
 ---
 

@@ -8,6 +8,10 @@ import {
   type DiscordConfigServiceClient,
 } from "../../../../../gen/ts/discord/v1/discord";
 import {
+  InboxServiceDefinition,
+  type InboxServiceClient,
+} from "../../../../../gen/ts/inbox/v1/inbox";
+import {
   PriceServiceDefinition,
   type PriceServiceClient,
 } from "../../../../../gen/ts/price/v1/price";
@@ -32,6 +36,12 @@ export const alertClient: AlertServiceClient = clientFactory.create(
 
 export const discordClient: DiscordConfigServiceClient = clientFactory.create(
   DiscordConfigServiceDefinition,
+  channel
+);
+
+// In-app alert channels (InboxService, hosted by discord_service).
+export const inboxClient: InboxServiceClient = clientFactory.create(
+  InboxServiceDefinition,
   channel
 );
 
