@@ -198,6 +198,8 @@ function checkReact19(src, r) {
 }
 
 // ── generate ────────────────────────────────────────────────────────────────
+// Line endings do not count: git may check files out with CRLF on Windows.
+const read = (f) => fs.readFileSync(f, "utf8").replace(/\r\n/g, "\n");
 const outputs = new Map(); // abs path → content
 const actionModules = [];
 
@@ -207,7 +209,7 @@ for (const f of [...seen].sort()) {
   if (k === "action") {
     const name = path.basename(f, ".ts");
     const dest = path.join(SERVER_ACTIONS, name + ".ts");
-    let src = fs.readFileSync(f, "utf8").replace(/^\s*["']use server["'];?\s*\n/, "");
+    let src = read(f).replace(/^\s*["']use server["'];?\s*\n/, "");
     src = rewriteImports(src, f, dest, true);
     outputs.set(dest, header(r) + src);
     const fns = [...src.matchAll(/^export\s+async\s+function\s*\*?\s*(\w+)/gm)].map((m) => m[1]);
@@ -224,7 +226,7 @@ for (const f of [...seen].sort()) {
     );
   } else if (k === "client") {
     const dest = path.join(CLIENT, r);
-    let src = fs.readFileSync(f, "utf8").replace(/^\s*["']use client["'];?\s*\n/, "");
+    let src = read(f).replace(/^\s*["']use client["'];?\s*\n/, "");
     checkReact19(src, r);
     src = rewriteImports(src, f, dest, false);
     src = rewriteClasses(src);
@@ -249,7 +251,7 @@ const uiMissing = uiNeeded.filter((n) => !fs.existsSync(path.join(CLIENT, "compo
 
 let stale = 0;
 for (const [dest, content] of outputs) {
-  const cur = fs.existsSync(dest) ? fs.readFileSync(dest, "utf8") : null;
+  const cur = fs.existsSync(dest) ? read(dest) : null;
   if (cur === content) continue;
   stale++;
   if (CHECK) console.log(`stale: ${toPosix(path.relative(VIZ, dest))}`);
