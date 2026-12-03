@@ -256,6 +256,34 @@ func (c *Common) Execute(ctx context.Context, exchange, timeframe string, status
 		return priceStats, alertStats, nil
 	}
 
+	// Daily, weekly and monthly read the session's daily bar: wait for FMP when
+	// it's late for the exchange, and never evaluate a ticker whose newest bar
+	// is an older session's (freshness.go). Hourly has its own closed-candle rule.
+	var checkOpts []alert.CheckOption
+	if timeframe != "hourly" {
+		if session, ok := calendar.LastFinalSession(exchange, runTime); ok {
+			fr, ferr := c.loadBarFreshness(ctx, exchange, alerts, session)
+			if ferr != nil {
+				logger.Warn("session bar check failed; evaluating without it", "error", ferr)
+			} else {
+				logger.Info("session bar check",
+					"session", session.Format("2006-01-02"),
+					"tickers", fr.tickers, "fresh", fr.fresh, "one_session_behind", fr.late)
+				if attempt, can := nextRecheck(ctx); can && fr.mostlyLate() {
+					msg := fmt.Sprintf("FMP hasn't published the %s daily bar for %d of %d alert tickers yet; re-checking in %s (attempt %d of %d)",
+						session.Format("2006-01-02"), fr.late, fr.tickers, SessionBarRecheckDelay, attempt, sessionBarRechecks)
+					logger.Warn(msg)
+					if statusNotifier != nil {
+						statusNotifier.NotifySkipped(runTime, msg)
+					}
+					_ = c.Status.UpdatePriceRun(ctx, exchange, timeframe, priceStats)
+					return priceStats, nil, fmt.Errorf("%s %s: %w", exchange, timeframe, ErrSessionBarMissing)
+				}
+				checkOpts = append(checkOpts, alert.WithPrecheck(fr.precheck))
+			}
+		}
+	}
+
 	// Pre-warm cache and evaluate
 	since := sinceDateForTimeframe(timeframe)
 	logger.Debug("pre-warming price cache", "since", since.Format("2006-01-02"))
@@ -273,7 +301,7 @@ func (c *Common) Execute(ctx context.Context, exchange, timeframe string, status
 		}
 		c.dispatchTriggered(ctx, a, result, exchange, timeframe)
 	}
-	stats, err := c.Checker.CheckAlerts(ctx, alerts, timeframe, onTriggered)
+	stats, err := c.Checker.CheckAlerts(ctx, alerts, timeframe, onTriggered, checkOpts...)
 	if err != nil {
 		logger.Error("check alerts failed", "error", err)
 		// Flush any embeds already accumulated for alerts that triggered before

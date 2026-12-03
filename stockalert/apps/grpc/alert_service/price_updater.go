@@ -67,11 +67,11 @@ func (u *priceUpdater) UpdateForExchange(ctx context.Context, exchange, timefram
 
 	switch timeframe {
 	case "daily":
-		stats.Updated, stats.Failed = u.updateDaily(ctx, tickers)
+		stats.Updated, stats.Failed = u.updateDaily(ctx, exchange, tickers)
 	case "weekly":
-		stats.Updated, stats.Failed = u.updateWeekly(ctx, tickers)
+		stats.Updated, stats.Failed = u.updateWeekly(ctx, exchange, tickers)
 	case "monthly":
-		stats.Updated, stats.Failed = u.updateMonthly(ctx, tickers)
+		stats.Updated, stats.Failed = u.updateMonthly(ctx, exchange, tickers)
 	case "hourly":
 		_ = calendar.GetHourlyAlignment(exchange)
 		stats.Updated, stats.Failed = u.updateHourly(ctx, exchange, tickers)
@@ -93,8 +93,9 @@ func (u *priceUpdater) tickersForExchange(ctx context.Context, exchange string) 
 	return tickers, nil
 }
 
-func (u *priceUpdater) updateDaily(ctx context.Context, tickers []string) (updated, failed int) {
+func (u *priceUpdater) updateDaily(ctx context.Context, exchange string, tickers []string) (updated, failed int) {
 	var allRows []db.CopyDailyPricesParams
+	now := time.Now()
 	for _, ticker := range tickers {
 		rows, err := u.fmp.FetchDaily(ctx, ticker, dailyFetchLimit)
 		if err != nil {
@@ -105,6 +106,10 @@ func (u *priceUpdater) updateDaily(ctx context.Context, tickers []string) (updat
 		for _, r := range rows {
 			date, err := time.Parse("2006-01-02", r.Date)
 			if err != nil {
+				continue
+			}
+			// Today's bar isn't final until the regular close + 40 minutes.
+			if !calendar.DailyBarFinal(exchange, date, now) {
 				continue
 			}
 			allRows = append(allRows, db.CopyDailyPricesParams{
@@ -151,8 +156,9 @@ func (u *priceUpdater) bulkUpsertDaily(ctx context.Context, rows []db.CopyDailyP
 	return err
 }
 
-func (u *priceUpdater) updateWeekly(ctx context.Context, tickers []string) (updated, failed int) {
+func (u *priceUpdater) updateWeekly(ctx context.Context, exchange string, tickers []string) (updated, failed int) {
 	var allRows []db.CopyWeeklyPricesParams
+	now := time.Now()
 	for _, ticker := range tickers {
 		rows, err := u.fmp.FetchDaily(ctx, ticker, dailyFetchLimit)
 		if err != nil {
@@ -160,7 +166,10 @@ func (u *priceUpdater) updateWeekly(ctx context.Context, tickers []string) (upda
 			failed++
 			continue
 		}
-		for _, w := range resampleDailyToWeekly(rows) {
+		for _, w := range resampleDailyToWeekly(finalDailyRows(exchange, rows, now)) {
+			if !calendar.BarPeriodClosed(exchange, w.weekEnding, now) {
+				continue
+			}
 			allRows = append(allRows, db.CopyWeeklyPricesParams{
 				Ticker:     ticker,
 				WeekEnding: pgtype.Date{Time: w.weekEnding, Valid: true},
@@ -205,8 +214,9 @@ func (u *priceUpdater) bulkUpsertWeekly(ctx context.Context, rows []db.CopyWeekl
 	return err
 }
 
-func (u *priceUpdater) updateMonthly(ctx context.Context, tickers []string) (updated, failed int) {
+func (u *priceUpdater) updateMonthly(ctx context.Context, exchange string, tickers []string) (updated, failed int) {
 	var allRows []db.CopyMonthlyPricesParams
+	now := time.Now()
 	for _, ticker := range tickers {
 		rows, err := u.fmp.FetchDaily(ctx, ticker, dailyFetchLimit)
 		if err != nil {
@@ -214,7 +224,10 @@ func (u *priceUpdater) updateMonthly(ctx context.Context, tickers []string) (upd
 			failed++
 			continue
 		}
-		for _, m := range resampleDailyToMonthly(rows) {
+		for _, m := range resampleDailyToMonthly(finalDailyRows(exchange, rows, now)) {
+			if !calendar.BarPeriodClosed(exchange, calendar.MonthEnd(m.monthEnding), now) {
+				continue
+			}
 			allRows = append(allRows, db.CopyMonthlyPricesParams{
 				Ticker:      ticker,
 				MonthEnding: pgtype.Date{Time: m.monthEnding, Valid: true},
@@ -463,6 +476,20 @@ func resampleDailyToMonthly(rows []dailyRow) []monthlyBar {
 	var out []monthlyBar
 	for _, b := range byMonth {
 		out = append(out, *b)
+	}
+	return out
+}
+
+// finalDailyRows drops the FMP rows whose daily bar isn't final yet on the
+// exchange (calendar.DailyBarFinal), so a weekly or monthly bar is never built
+// from today's intraday snapshot. Rows with an unparseable date are kept.
+func finalDailyRows(exchange string, rows []dailyRow, now time.Time) []dailyRow {
+	out := make([]dailyRow, 0, len(rows))
+	for _, r := range rows {
+		if d, err := time.Parse("2006-01-02", r.Date); err == nil && !calendar.DailyBarFinal(exchange, d, now) {
+			continue
+		}
+		out = append(out, r)
 	}
 	return out
 }

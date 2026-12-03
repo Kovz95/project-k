@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"stockalert/calendar"
 	db "stockalert/database/generated"
 )
 
@@ -180,14 +181,21 @@ func (u *Updater) upsertDailyRows(ctx context.Context, ticker string, rows []Dai
 }
 
 // refreshDaily fetches (incrementally) and stores daily bars. It returns the
-// fetches that succeeded and stored cleanly, plus updated/failed counts.
-func (u *Updater) refreshDaily(ctx context.Context, tickers []string, conc int, label string) (ok []dailyFetch, updated, failed int) {
+// fetches that succeeded and stored cleanly, plus updated/failed counts. Bars
+// that aren't final yet on the exchange (finalDailyRows) are neither stored nor
+// returned for resampling.
+func (u *Updater) refreshDaily(ctx context.Context, exchange string, tickers []string, conc int, label string) (ok []dailyFetch, updated, failed int) {
+	now := time.Now()
+	dropped := 0
 	for _, r := range u.fetchDailyIncremental(ctx, tickers, conc) {
 		if r.err != nil {
 			u.logger.Warn("FMP daily fetch error", "job", label, "ticker", r.ticker, "error", r.err)
 			failed++
 			continue
 		}
+		n := len(r.rows)
+		r.rows = finalDailyRows(exchange, r.rows, now)
+		dropped += n - len(r.rows)
 		if err := u.upsertDailyRows(ctx, r.ticker, r.rows); err != nil {
 			failed++
 			continue
@@ -195,7 +203,27 @@ func (u *Updater) refreshDaily(ctx context.Context, tickers []string, conc int, 
 		ok = append(ok, r)
 		updated++
 	}
+	if dropped > 0 {
+		u.logger.Info("dropped daily bars that aren't final yet", "job", label, "exchange", exchange, "bars", dropped)
+	}
 	return ok, updated, failed
+}
+
+// finalDailyRows drops the rows whose daily bar isn't final yet on the
+// exchange (calendar.DailyBarFinal): today's bar during the session, and until
+// the regular close + 40 minutes, half-days included. FMP's bar for a session
+// that hasn't settled is an intraday snapshot; storing it would let a daily
+// alert, or a weekly or monthly bar built from it, read a partial candle.
+// Rows with an unparseable date are kept (the upsert skips them anyway).
+func finalDailyRows(exchange string, rows []DailyRow, now time.Time) []DailyRow {
+	out := make([]DailyRow, 0, len(rows))
+	for _, r := range rows {
+		if d, err := time.Parse("2006-01-02", r.Date); err == nil && !calendar.DailyBarFinal(exchange, d, now) {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 // dailyRowsForResample returns the daily rows to resample for each fetched

@@ -106,6 +106,7 @@ The `Common` struct holds all dependencies. The `Execute()` method is the main j
 2. Notify Discord job start
 3. Update prices via `Updater.UpdateForExchange()`
 4. Load alerts from DB (with timeframe variant matching: `"daily"/"1d"`, `"weekly"/"1wk"`, `"hourly"/"1h"`)
+   - Daily/weekly/monthly: check the alert tickers have the session's daily bar (`freshness.go`; session = `calendar.LastFinalSession`). If most are one session behind (FMP late), return `ErrSessionBarMissing`: the worker's `RetryDelayFunc` re-runs the job in 15 min, up to 4 times. Otherwise alerts with a stale ticker get a "no price data" result through `alert.WithPrecheck` instead of evaluating yesterday's bar again.
 5. Pre-warm price cache via `Checker.PreWarmCache()`
 6. Evaluate alerts via `Checker.CheckAlerts()` with trigger callback
 7. Trigger callback accumulates Discord embeds
@@ -122,7 +123,7 @@ Thin wrappers that implement `asynq.Handler`. Each unmarshals the `Payload` and 
 
 Runs every 15 minutes. For each cycle:
 
-- **Daily:** Enqueues with `ProcessAt(market close + 40min)`, `Unique(12h)`. Only on trading days.
+- **Daily:** Enqueues with `ProcessAt(market close + 40min)`, `Unique(12h)`. Only on trading days. Half-days use the REGULAR close + 40 (FMP's bar isn't final at the early close + 40; see `calendar/daily_final.go`).
 - **Weekly:** Same as daily, but only on Fridays.
 - **Hourly:** Enqueues with `ProcessAt(candle close + 10min)`, `Unique(1h)`. Only when exchange is open **and** some alert on that exchange needs hourly bars (`internal/hourlyneed`, built on the shared `alert.NeedsHourly` / `alert.ReadTickers`); otherwise no task and no FMP candle probe (logged as `hourly_skipped_no_alerts`). Nothing happens at alert-creation time: a new hourly alert is picked up by the next 15-min cycle. A stopped (paused) hourly queue stays stopped. The scheduler gRPC service applies the same rule for the Scheduler Status page's hourly rows and its Start button (`apps/grpc/scheduler_service/hourly_need.go`).
 
@@ -135,7 +136,7 @@ Uses FMP API to fetch real market hours (with fallback to calendar). `nextHourly
 Orchestrates FMP API calls and bulk price upserts:
 
 - **Daily:** INCREMENTAL (`daily_incremental.go`): tickers with stored bars in the last 30 days fetch only the last 15 bars (`timeseries=15`); if the overlapping closes disagree (split/back-adjustment, rel tol 2e-4, newest stored bar skipped) or fewer than 2 overlap, the ticker falls back to the full 750-bar download. New/gapped tickers get the full download. FMP bills bandwidth — never go back to full-history-every-run. Logs `daily FMP fetch tail=… full=… failed=…`.
-- **Weekly:** same incremental daily refresh, then weekly bars rebuilt from stored dailies for the last 5 weeks (all fetched weeks for a full download), `UpsertWeeklyPrice`. Monthly: same, last 3 months.
+- **Weekly:** same incremental daily refresh, then weekly bars rebuilt from stored dailies for the last 5 weeks (all fetched weeks for a full download), `UpsertWeeklyPrice`. Monthly: same, last 3 months. Daily bars that aren't final yet (`calendar.DailyBarFinal`: before the regular close + 40) are dropped before the upsert (`finalDailyRows`), and a week or month that hasn't finished (a manual run mid-period) is skipped rather than stored partial (`calendar.BarPeriodClosed`).
 - **Hourly:** Parallel fetch (configurable concurrency), bulk upsert in 10k-row chunks via `BulkUpsertHourlyPrices`. Only the tickers an alert reads at hourly resolution (hourly timeframe, a `_hourly` operand, or an hourly mixed-timeframe group; ratio alerts → both legs) — not the whole exchange. `SCHEDULER_HOURLY_ALL_TICKERS=true` restores fetching every ticker (needed only if the hourly scanner/charts must stay fresh for all names). FMP's `/historical-chart/1hour` includes the candle still forming; `ClosedHourlyRows` (`candle_timing.go`) drops it before the upsert, so an hourly alert's `[-1]` is the hour that just closed, not 10 minutes of the next one.
 
 Returns `PriceStats{Total, Updated, Failed, Skipped}`.

@@ -142,6 +142,10 @@ type Checker struct {
 	// must stay separate to avoid self-deadlock while runMu is held.
 	runMu sync.Mutex
 
+	// precheck is the current run's WithPrecheck hook (nil when none). Per-run
+	// state like the deferred collections, so it is only touched under runMu.
+	precheck func(*db.Alert) error
+
 	// Deferred collections — flushed after all alerts complete.
 	mu              sync.Mutex
 	deferredAudits  []DeferredAudit
@@ -167,6 +171,23 @@ func (ch *Checker) SetExchangeLocationFunc(f func(string) *time.Location) {
 	ch.locFor = f
 }
 
+// CheckOption adjusts one CheckAlerts run.
+type CheckOption func(*checkOptions)
+
+type checkOptions struct {
+	precheck func(*db.Alert) error
+}
+
+// WithPrecheck runs f on each alert that is neither disabled nor already
+// triggered today, before it is evaluated. A non-nil error becomes the alert's
+// result and audit error instead of an evaluation; one that mentions "no price
+// data" counts as NoData, like a missing series. The worker uses it to hold
+// back alerts whose tickers lack the session's daily bar, so a stale [-1]
+// (yesterday's bar) is never evaluated as if it were today's.
+func WithPrecheck(f func(*db.Alert) error) CheckOption {
+	return func(o *checkOptions) { o.precheck = f }
+}
+
 // CheckAlerts evaluates a slice of alerts and returns aggregate stats.
 // It pre-warms the price cache, then checks each alert sequentially
 // (or concurrently if maxWorkers > 1), then flushes deferred DB writes.
@@ -179,6 +200,7 @@ func (ch *Checker) CheckAlerts(
 	alerts []db.Alert,
 	timeframe string,
 	onTriggered func(alert db.Alert, result CheckResult),
+	opts ...CheckOption,
 ) (CheckStats, error) {
 	if len(alerts) == 0 {
 		return CheckStats{}, nil
@@ -188,6 +210,13 @@ func (ch *Checker) CheckAlerts(
 	// Checker shared across concurrent worker handlers (see runMu).
 	ch.runMu.Lock()
 	defer ch.runMu.Unlock()
+
+	var o checkOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+	ch.precheck = o.precheck
+	defer func() { ch.precheck = nil }()
 
 	// Reset deferred collections
 	ch.mu.Lock()
@@ -481,6 +510,14 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 		result.Skipped = true
 		result.SkipReason = "already_triggered_today"
 		return result
+	}
+
+	if ch.precheck != nil {
+		if err := ch.precheck(alert); err != nil {
+			audit.ErrorMessage = err.Error()
+			result.Error = err
+			return result
+		}
 	}
 
 	var (
