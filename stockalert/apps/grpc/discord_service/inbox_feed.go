@@ -114,6 +114,7 @@ func (s *InboxServer) ListNotifications(ctx context.Context, req *inboxv1.ListNo
 
 	q := s.queries()
 	var rows []notificationRow
+	scope := readScopeAll
 	if strings.TrimSpace(req.GetChannelId()) == "" {
 		got, err := q.ListInboxNotifications(ctx, db.ListInboxNotificationsParams{
 			BeforeID:      req.GetBeforeId(),
@@ -133,6 +134,7 @@ func (s *InboxServer) ListNotifications(ctx context.Context, req *inboxv1.ListNo
 		if err != nil {
 			return nil, err
 		}
+		scope = id
 		got, err := q.ListInboxChannelNotifications(ctx, db.ListInboxChannelNotificationsParams{
 			ChannelID:     pgUUID(id),
 			BeforeID:      req.GetBeforeId(),
@@ -156,7 +158,13 @@ func (s *InboxServer) ListNotifications(ctx context.Context, req *inboxv1.ListNo
 		}
 	}
 
-	resp := &inboxv1.ListNotificationsResponse{}
+	// The view's read position, for the client's "new since you last looked"
+	// line. A MarkRead racing with this page only shifts that line.
+	lastRead, err := q.GetInboxLastReadID(ctx, scope)
+	if err != nil {
+		return nil, inboxInternal("read position", err)
+	}
+	resp := &inboxv1.ListNotificationsResponse{LastReadId: lastRead}
 	if len(rows) > limit {
 		rows = rows[:limit]
 		resp.NextBeforeId = rows[len(rows)-1].ID

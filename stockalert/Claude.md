@@ -268,7 +268,7 @@ Client component ("use client")
 
 Routes include: `/` (dashboard), `/alerts` (+ `/add`, `/audit`, `/history`,
 `/delete`), `/portfolios`, `/discord/{hourly,daily,weekly,custom}`,
-`/inbox/channels`, `/scanner`, `/price-database`, `/database/stock`,
+`/inbox`, `/inbox/channels`, `/scanner`, `/price-database`, `/database/stock`,
 `/scheduler`.
 
 ---
@@ -333,9 +333,17 @@ Routes include: `/` (dashboard), `/alerts` (+ `/add`, `/audit`, `/history`,
 
 ### In-app alert channels (`inbox`)
 - Plan: `docs/IN_APP_ALERT_CHANNELS_PLAN.md`. **P1 (recording), P2 (the
-  InboxService API, in discord_service) and P3 (the `/inbox/channels`
-  management page) are built**; the `/inbox` feed and live streaming come in
-  later phases.
+  InboxService API, in discord_service), P3 (the `/inbox/channels`
+  management page) and P4 (the `/inbox` feed) are built**; live streaming
+  (P5) replaces P4's 20-second polling later.
+- `/inbox` (`apps/ui/web/app/inbox/`) lists channels with unread counts
+  ("All alerts" first; `?channel=<id>` bookmarks a view) and the feed: alert
+  cards (`components/inbox/alert-card.tsx`, the Discord embed's content;
+  `lib/inbox-format.ts` mirrors `discord/conditions.go` grouping and
+  `displayAlertName`), timeframe chips, ticker search, "Load older" keyset
+  pages, and a "new since you last looked" line from the feed's
+  `last_read_id`. Opening an unfiltered view marks it read up to the newest
+  alert shown. The sidebar's Inbox badge counts unread in unmuted channels.
 - `/inbox/channels` (`apps/ui/web/app/inbox/channels/`) has tabs for channels
   (drag to reorder), the economy routing matrix, condition, ticker/pair and
   portfolio rules, a routing preview and test send, and the Discord import.

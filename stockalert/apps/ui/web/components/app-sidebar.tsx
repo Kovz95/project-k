@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/sidebar"
 import { ListIcon, ChartBarIcon, UsersIcon, Settings2Icon, CircleHelpIcon, SearchIcon, DatabaseIcon, FileChartColumnIcon, FileIcon, CommandIcon, BellIcon, CurrencyIcon, StarIcon, ScanSearch, ClockIcon, BriefcaseIcon, Trash2Icon, FilterIcon, GlobeIcon, BookOpenIcon, TrendingUpIcon, TagIcon, InboxIcon } from "lucide-react"
 import Link from "next/link"
+import { InboxNavBadge } from "@/components/inbox/inbox-nav-badge"
 
 const data = {
   user: {
@@ -125,10 +126,19 @@ const data = {
   ],
   inbox: [
     {
+      title: "Inbox",
+      url: "/inbox",
+      icon: (
+        <InboxIcon
+        />
+      ),
+      badge: <InboxNavBadge />,
+    },
+    {
       title: "In-App Channels",
       url: "/inbox/channels",
       icon: (
-        <InboxIcon
+        <Settings2Icon
         />
       ),
     },

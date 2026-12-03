@@ -11,6 +11,7 @@ import {
   RuleKind,
   type ChannelRule,
   type InboxChannel,
+  type InboxNotification,
   type ImportedChannel,
 } from "../../../../gen/ts/inbox/v1/inbox";
 
@@ -78,6 +79,45 @@ export type ImportResultData = {
   created: number;
   skipped: number;
   routesSet: number;
+};
+
+export type InboxReadingData = {
+  op: string;
+  left: number | null; // null when not finite
+  right: number | null;
+  leftLiteral: boolean;
+  rightLiteral: boolean;
+};
+
+export type InboxConditionData = {
+  text: string;
+  timeframe: string; // a mixed-timeframe group's own timeframe, else ""
+  met: boolean;
+  valuesText: string; // e.g. "**75.10** vs **73.19** (+2.6%)", as in the Discord embed
+  readings: InboxReadingData[];
+};
+
+export type InboxNotificationData = {
+  id: number;
+  createdAt: string | null;
+  source: string; // scheduler | manual_eval | test
+  alertId: string;
+  alertName: string;
+  ticker: string;
+  pair: string; // "T1/T2" for a ratio alert
+  stockName: string;
+  timeframe: string;
+  exchange: string;
+  economy: string;
+  isin: string;
+  conditions: InboxConditionData[];
+  channelIds: string[];
+};
+
+export type InboxFeedPage = {
+  notifications: InboxNotificationData[];
+  nextBeforeId: number; // 0 = no older page
+  lastReadId: number; // the view's read position; larger ids are unread
 };
 
 /** A mutation's outcome: the data, or the server's error message. */
@@ -161,9 +201,63 @@ async function attempt<T>(fn: () => Promise<T>): Promise<InboxResult<T>> {
   }
 }
 
+function toNotification(n: InboxNotification): InboxNotificationData {
+  return {
+    id: Number(n.id),
+    createdAt: n.createdAt ? n.createdAt.toISOString() : null,
+    source: n.source,
+    alertId: n.alertId,
+    alertName: n.alertName,
+    ticker: n.ticker,
+    pair: n.pair,
+    stockName: n.stockName,
+    timeframe: n.timeframe,
+    exchange: n.exchange,
+    economy: n.economy,
+    isin: n.isin,
+    conditions: (n.conditions ?? []).map((c) => ({
+      text: c.text,
+      timeframe: c.timeframe,
+      met: c.met,
+      valuesText: c.valuesText,
+      readings: (c.readings ?? []).map((r) => ({
+        op: r.op,
+        left: r.left ?? null,
+        right: r.right ?? null,
+        leftLiteral: r.leftLiteral,
+        rightLiteral: r.rightLiteral,
+      })),
+    })),
+    channelIds: n.channelIds ?? [],
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Queries (they throw; TanStack Query shows the error)
 // ---------------------------------------------------------------------------
+
+/** One page of a feed: "All alerts" (channelId empty) or one channel's,
+ *  newest first. beforeId 0 starts at the newest. */
+export async function listInboxNotifications(input: {
+  channelId: string;
+  beforeId: number;
+  limit?: number;
+  timeframes: string[];
+  ticker: string;
+}): Promise<InboxFeedPage> {
+  const res = await inboxClient.listNotifications({
+    channelId: input.channelId,
+    beforeId: input.beforeId,
+    limit: input.limit ?? 0,
+    timeframes: input.timeframes,
+    ticker: input.ticker,
+  });
+  return {
+    notifications: (res.notifications ?? []).map(toNotification),
+    nextBeforeId: Number(res.nextBeforeId),
+    lastReadId: Number(res.lastReadId),
+  };
+}
 
 export async function listInboxChannels(): Promise<InboxChannelsData> {
   const res = await inboxClient.listInboxChannels({});
@@ -186,6 +280,15 @@ export async function getRouteMatrix(): Promise<RouteMatrixData> {
 export async function listChannelRules(channelId = ""): Promise<ChannelRuleData[]> {
   const res = await inboxClient.listChannelRules({ channelId });
   return (res.rules ?? []).map(toRule);
+}
+
+/** Moves a view's read position ("all" or a channel id) forward to upToId
+ *  (0 = everything so far). The server never moves it back. */
+export async function markInboxRead(scope: string, upToId: number): Promise<InboxResult> {
+  return attempt(async () => {
+    await inboxClient.markRead({ scope, upToId });
+    return undefined;
+  });
 }
 
 // ---------------------------------------------------------------------------

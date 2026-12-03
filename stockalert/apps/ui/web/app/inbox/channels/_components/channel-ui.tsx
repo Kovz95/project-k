@@ -10,91 +10,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { ChannelDot } from "@/components/inbox/channel-color";
+import { groupChannels } from "@/components/inbox/channel-groups";
 import type { InboxChannelData } from "@/actions/inbox-actions";
 
-/**
- * Channel accent colors. The server accepts any palette name or hex color;
- * the UI offers these. Class names are spelled out in full so Tailwind
- * generates them.
- */
-export const CHANNEL_COLORS: { value: string; label: string; dot: string }[] = [
-  { value: "", label: "None", dot: "bg-muted-foreground/40" },
-  { value: "slate", label: "Slate", dot: "bg-slate-500" },
-  { value: "red", label: "Red", dot: "bg-red-500" },
-  { value: "orange", label: "Orange", dot: "bg-orange-500" },
-  { value: "amber", label: "Amber", dot: "bg-amber-500" },
-  { value: "green", label: "Green", dot: "bg-green-500" },
-  { value: "emerald", label: "Emerald", dot: "bg-emerald-500" },
-  { value: "teal", label: "Teal", dot: "bg-teal-500" },
-  { value: "sky", label: "Sky", dot: "bg-sky-500" },
-  { value: "blue", label: "Blue", dot: "bg-blue-500" },
-  { value: "violet", label: "Violet", dot: "bg-violet-500" },
-  { value: "pink", label: "Pink", dot: "bg-pink-500" },
-];
+// The color helpers are shared with the /inbox page.
+export { CHANNEL_COLORS, ChannelDot, ColorPicker } from "@/components/inbox/channel-color";
 
-export function ChannelDot({ color, className }: { color: string; className?: string }) {
-  const known = CHANNEL_COLORS.find((c) => c.value === color);
-  const hex = !known && /^#[0-9a-fA-F]{3,6}$/.test(color) ? color : undefined;
-  return (
-    <span
-      aria-hidden
-      className={cn("inline-block size-2.5 shrink-0 rounded-full", known?.dot ?? (hex ? "" : CHANNEL_COLORS[0].dot), className)}
-      style={hex ? { backgroundColor: hex } : undefined}
-    />
-  );
-}
-
-export function ColorPicker({
-  value,
-  onChange,
-  disabled,
-}: {
-  value: string;
-  onChange: (color: string) => void;
-  disabled?: boolean;
-}) {
-  return (
-    <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Channel color">
-      {CHANNEL_COLORS.map((c) => (
-        <button
-          key={c.value || "none"}
-          type="button"
-          role="radio"
-          aria-checked={value === c.value}
-          title={c.label}
-          disabled={disabled}
-          onClick={() => onChange(c.value)}
-          className={cn(
-            "flex size-6 items-center justify-center rounded-md border border-border",
-            value === c.value ? "ring-2 ring-ring ring-offset-1 ring-offset-background" : "hover:bg-muted"
-          )}
-        >
-          <ChannelDot color={c.value} className="size-3" />
-        </button>
-      ))}
-    </div>
-  );
-}
-
-export const UNCATEGORIZED = "Uncategorized";
-
-/** Channels grouped by category (alphabetical, uncategorized last), each
- *  group in position order. */
-export function groupChannels(channels: InboxChannelData[]) {
-  const groups = new Map<string, InboxChannelData[]>();
-  for (const ch of channels) {
-    const key = ch.category || "";
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key)!.push(ch);
-  }
-  return [...groups.entries()]
-    .sort(([a], [b]) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)))
-    .map(([category, chs]) => ({
-      category,
-      label: category || UNCATEGORIZED,
-      channels: [...chs].sort((x, y) => x.position - y.position || x.name.localeCompare(y.name)),
-    }));
-}
+export { UNCATEGORIZED, groupChannels } from "@/components/inbox/channel-groups";
 
 /** Radix Select can't hold an empty value, so "no channel" uses a sentinel. */
 export const NO_CHANNEL = "__none__";

@@ -1774,6 +1774,9 @@ type ListNotificationsResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Notifications []*InboxNotification   `protobuf:"bytes,1,rep,name=notifications,proto3" json:"notifications,omitempty"`
 	NextBeforeId  int64                  `protobuf:"varint,2,opt,name=next_before_id,json=nextBeforeId,proto3" json:"next_before_id,omitempty"` // pass as before_id for the next page; 0 = no more
+	// The view's read position when the page was read: notifications with a
+	// larger id are unread. Lets the UI draw a "new since you last looked" line.
+	LastReadId    int64 `protobuf:"varint,3,opt,name=last_read_id,json=lastReadId,proto3" json:"last_read_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1818,6 +1821,13 @@ func (x *ListNotificationsResponse) GetNotifications() []*InboxNotification {
 func (x *ListNotificationsResponse) GetNextBeforeId() int64 {
 	if x != nil {
 		return x.NextBeforeId
+	}
+	return 0
+}
+
+func (x *ListNotificationsResponse) GetLastReadId() int64 {
+	if x != nil {
+		return x.LastReadId
 	}
 	return 0
 }
@@ -2667,10 +2677,12 @@ const file_inbox_v1_inbox_proto_rawDesc = "" +
 	"\n" +
 	"timeframes\x18\x04 \x03(\tR\n" +
 	"timeframes\x12\x16\n" +
-	"\x06ticker\x18\x05 \x01(\tR\x06ticker\"\x8f\x01\n" +
+	"\x06ticker\x18\x05 \x01(\tR\x06ticker\"\xb1\x01\n" +
 	"\x19ListNotificationsResponse\x12L\n" +
 	"\rnotifications\x18\x01 \x03(\v2&.stockalert.inbox.v1.InboxNotificationR\rnotifications\x12$\n" +
-	"\x0enext_before_id\x18\x02 \x01(\x03R\fnextBeforeId\"\x18\n" +
+	"\x0enext_before_id\x18\x02 \x01(\x03R\fnextBeforeId\x12 \n" +
+	"\flast_read_id\x18\x03 \x01(\x03R\n" +
+	"lastReadId\"\x18\n" +
 	"\x16GetUnreadCountsRequest\"\xe2\x01\n" +
 	"\x17GetUnreadCountsResponse\x12f\n" +
 	"\x0echannel_unread\x18\x01 \x03(\v2?.stockalert.inbox.v1.GetUnreadCountsResponse.ChannelUnreadEntryR\rchannelUnread\x12\x1d\n" +
