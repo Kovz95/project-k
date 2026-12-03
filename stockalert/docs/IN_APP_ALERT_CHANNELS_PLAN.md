@@ -6,8 +6,8 @@ see "As built (P2)" in §7. P3 (management UI) merged and deployed 2026-12-03
 (`1f8d39e`); see "As built (P3)" in §9. P4 (the `/inbox` feed) merged and
 deployed 2026-12-03 (`8b04495`); see "As built (P4)" in §9. P5 (live
 delivery) merged and deployed 2026-12-03 (`7ba93e8`); see "As built (P5)" in
-§8. P6 (System channels, starring, keyboard shortcuts) built on branch
-`feat/inbox-p6-system`, not yet merged; see "As built (P6)" in §10.
+§8. P6 (System channels, starring, keyboard shortcuts) merged and deployed
+2026-12-03 (`fb1a582` in the original repo); see "As built (P6)" in §10.
 **Goal:** receive triggered alerts **live inside the app**, in channels you
 create, rename and route yourself, with the same control the Discord pages
 give you. **Discord keeps running unchanged**: in-app delivery is a second

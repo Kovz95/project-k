@@ -1,5 +1,12 @@
 # Claude.md — AI Assistant Instructions for the Stock Market Alert App
 
+> **Where this lives (2026-12-03).** The alert app is now `stockalert/` inside
+> the merged repo `Stock-market-viz-app` (GitHub `Kovz95/reit-viz-backup`), next
+> to viz in `reit-viz/`. Paths in this file are relative to `stockalert/`. The
+> web UI is moving into viz as its Stock Alerts section; the Go backend stays as
+> it is (`reit-viz/docs/stock-alerts-merge-plan.md`). The original repo,
+> `Kovz95/Stock-market-alert-app`, is being retired: deploys come from here.
+
 ## Project Overview
 
 A stock-market alerting platform that ingests OHLCV price data for 50 global
@@ -106,10 +113,10 @@ Key fact: the UI is published on **host port 8501** (the container listens on
 ├── inbox/                     # lib: in-app alert channels (routing + storage of triggered alerts)
 ├── database/                  # sqlc config, SQL schema/queries/migrations, generated/ Go
 ├── db/                        # postgres_schema.sql (Docker init bootstrap)
-├── db_snapshot/               # full pg_dump (Git LFS) + restore instructions
+├── db_snapshot/               # restore instructions (the dump itself stays in the original repo)
 ├── deploy/                    # deploy-docker.sh / .ps1 (manual deploy to Vultr)
 ├── docs/                      # project documentation
-├── .github/workflows/         # deploy.yml, sync-db-to-vultr.yml, verify-discord-vultr.yml
+├── ../.github/workflows/      # stockalert-deploy.yml, stockalert-ci.yml (in the repo root)
 ├── go.work                    # Go workspace (lists all modules)
 ├── buf.yaml / buf.gen.yaml    # protobuf lint + codegen config
 ├── docker-compose.yml         # full-stack orchestration
@@ -309,8 +316,8 @@ Routes include: `/` (dashboard), `/alerts` (+ `/add`, `/audit`, `/history`,
   (JSON blobs for Discord routing config + scheduler status), and the
   `inbox_*` tables for in-app alert channels (see below).
 - Local Postgres is `user=stockalertapp`, `db=stockalertapp`, host port **5433**.
-- A full data snapshot lives in `db_snapshot/stockalert_full.dump` (Git LFS) with
-  restore instructions in `db_snapshot/README.md`.
+- A full data snapshot (`stockalert_full.dump`) is kept outside this repo;
+  `db_snapshot/README.md` says where to get it and how to restore it.
 
 ### Redis (Asynq)
 - Job queue only. Address via `REDIS_ADDR` (`redis:6379` in compose; host **6378**).
@@ -493,21 +500,29 @@ Secrets belong in `.env` (gitignored) — never hard-code them.
 
 Deployment targets a **Vultr** server (`/opt/stockalert`) via Docker Compose.
 
-- **Auto-deploy on push to `main`.** `.github/workflows/deploy.yml` triggers on
-  **`push` to `main`** *and* `workflow_dispatch`. **Merging or pushing to `main`
-  redeploys production** — don't merge unless you mean to deploy. A
+- **Auto-deploy on push to `main`.** The repo root's
+  `.github/workflows/stockalert-deploy.yml` triggers on **`push` to `main`**
+  that touches `stockalert/**` (or the workflow) *and* on `workflow_dispatch`.
+  **Merging or pushing to `main` redeploys production** — don't merge unless you
+  mean to deploy. viz's `deploy-full.yml` deploys `reit-viz/` from the same
+  push and ignores `stockalert/**`. A
   `concurrency: {group, cancel-in-progress: false}` guard serializes runs so
   overlapping deploys queue instead of colliding.
 - **Flow:** a `test` job (Go build + test across every `go.work` module, then
   pnpm lint/build for the UI; skip with the `skip_tests` input) gates a `deploy`
-  job that tars the repo, `scp`s it
+  job that tars `stockalert/`, `scp`s it
   to the server, then **builds images first and only recreates changed containers**
   (`docker-compose build` → `docker-compose up -d --remove-orphans`, **no `down`**).
   A failing build therefore leaves the running containers serving — no outage.
+- **SSH:** root with the `SSH_PASSWORD` secret, else viz's `VULTR_SSH_PASSWORD`
+  (same box); host, user and directory from the repo variables `VULTR_HOST`,
+  `VULTR_USER`, `STOCKALERT_DIR` (defaults 45.63.20.126, root, /opt/stockalert).
+  The failure ping needs a `DISCORD_WEBHOOK_URL` secret and is skipped without one.
 - **Manual scripts:** `deploy/deploy-docker.sh` (Linux) / `deploy/deploy-docker.ps1`
-  (Windows) do an equivalent package → scp → rebuild flow.
-- Other workflows: `sync-db-to-vultr.yml` (restore DB snapshot via Git LFS),
-  `verify-discord-vultr.yml`.
+  (Windows), run from `stockalert/`, do an equivalent package → scp → rebuild flow.
+- PR checks: `stockalert-ci.yml`. The one-off `sync-db-to-vultr`,
+  `sync-tickers-to-vultr` and `diag-fmp-usage` workflows, and the stale
+  `verify-discord-vultr`, stayed in the original repo.
 
 > ℹ️ The `test` job used to run `uv sync --frozen` + `uv run pytest tests/unit`,
 > which would have failed once the Python stack was removed. That migration is
@@ -565,6 +580,7 @@ Deployment targets a **Vultr** server (`/opt/stockalert`) via Docker Compose.
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 2.1.0 | 2026-12-03 | Moved into the merged viz repo as `stockalert/` (workflows in the repo root) |
 | 2.0.0 | 2026-06-17 | Rewritten for the Go microservices + Next.js stack (Streamlit/Python stack removed) |
 | 1.1.0 | 2026-01-31 | (legacy) Scripts directory organization |
 | 1.0.0 | Initial | (legacy) Initial Streamlit Claude.md |
