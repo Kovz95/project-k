@@ -16,23 +16,36 @@ repo root:
 
 ```bash
 MSYS_NO_PATHCONV=1 docker run --rm -v "$PWD:/work" -w /work python:3.13-slim \
-  bash -c "pip install --quiet --no-input exchange_calendars && python scripts/codegen/gen_calendar.py"
+  bash -c "pip install --quiet --no-input exchange_calendars==4.13.4 && python scripts/codegen/gen_calendar.py"
 gofmt -w calendar/sessions_generated.go calendar/holidays_generated.go
 cd calendar && go test ./...   # completeness + HolidayDataThrough staleness guards
 ```
 
-Pin the library version to match `pyproject.toml` (`exchange-calendars>=4.12`) when
-regenerating so generated data tracks the deployed Python dependency.
+The command pins the library version used for the committed data (4.13.4,
+2026-12-03); bump it deliberately and review the diff.
 
 **Regenerate at least yearly:** `exchange_calendars` only publishes ~1 year of future
-sessions, so the holiday window is clamped to each calendar's bound (currently through
-`HolidayDataThrough`). `TestHolidayDataCurrent` fails once today passes that date.
+sessions (today + 1 year when generated), so the holiday window is clamped to each
+calendar's bound: `HolidayDataThrough` (2027-12-03 for the 2026-12-03 run).
+`TestHolidayDataCurrent` fails once today passes that date, which also fails the
+deploy workflow's test job.
+
+A few calendars end sooner because they are built from the holiday list the
+exchange has published: India (XBOM, for NSE and BSE) and Singapore (XSES) end at
+2026-12-31. They're listed in `HolidayDataShortThrough` instead of pulling
+`HolidayDataThrough` down, fall back to weekday-only scheduling after that date, and
+the test only logs them. Regenerate once a library release carries their next year.
 
 ## Notes
 
-- **Overrides** (in `gen_calendar.py`): São Paulo, Santiago and Colombia shadow the
-  NYSE close and shift their local wall-clock seasonally, so they are anchored to
-  `America/New_York` 16:00 instead of a fixed local time. Bucharest and Colombia are
-  not in `exchange_calendars`, so they use researched close times and get **no holiday
-  data** (they fall back to weekday-only scheduling).
+- **Overrides** (in `gen_calendar.py`) replace only the session hours. São Paulo,
+  Santiago and Colombia shadow the NYSE close and shift their local wall-clock
+  seasonally, so they are anchored to `America/New_York` 16:00 instead of a fixed
+  local time. São Paulo and Santiago still take their **holidays** from
+  `exchange_calendars` (BVMF, XSGO), but not its early closes, which are local
+  wall-clock times and would be read in New York time. SIX is an alias of SIX SWISS
+  and takes XSWX's holidays and early closes.
+- Bucharest, Bulgaria, Colombia, Ljubljana, Spotlight and Zagreb are not in
+  `exchange_calendars`: they use researched session hours and get **no holiday data**
+  (weekday-only scheduling).
 - **Do not hand-edit** the generated files. Change the generator and regenerate.

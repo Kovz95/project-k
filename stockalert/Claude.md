@@ -227,6 +227,9 @@ The recurring engine, separate from the gRPC services:
   **generated offline from `exchange_calendars`** (`scripts/codegen/gen_calendar.py`
   → `calendar/sessions_generated.go`, `holidays_generated.go`); there is no runtime
   Python dependency. It handles DST, weekend skips, holidays, and half-day closes.
+  Holiday data runs through `HolidayDataThrough` (about a year out) and must be
+  regenerated before then (`scripts/codegen/README.md`). India and Singapore end
+  sooner (`HolidayDataShortThrough`), and six small venues have none.
 
 CLI helpers: `go run ./apps/scheduler/cmd/listqueue` (inspect), `.../resetqueue`
 (purge).

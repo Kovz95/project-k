@@ -15,7 +15,7 @@ Run it in an environment with exchange_calendars installed (the local Windows bo
 does not — use Docker; see scripts/codegen/README.md):
 
     MSYS_NO_PATHCONV=1 docker run --rm -v "$PWD:/work" -w /work python:3.13-slim \
-      bash -c "pip install --quiet --no-input exchange_calendars && python scripts/codegen/gen_calendar.py"
+      bash -c "pip install --quiet --no-input exchange_calendars==4.13.4 && python scripts/codegen/gen_calendar.py"
     gofmt -w calendar/sessions_generated.go calendar/holidays_generated.go
 """
 
@@ -49,8 +49,11 @@ INTERNAL_TO_MIC: dict[str, str] = {
 }
 
 # Manual session overrides (NYSE-trackers + exchanges not in exchange_calendars).
-# Value: (tz, open_hour, open_min, close_hour, close_min, reason). These get NO
-# generated holiday/early-close data.
+# Value: (tz, open_hour, open_min, close_hour, close_min, reason). An override
+# replaces only the session hours: one with a calendar in HOLIDAY_MIC still gets
+# that calendar's holidays, and its early closes too when the override keeps
+# the calendar's timezone (an early close is a local wall-clock time, which
+# would be read in the wrong zone for the NYSE-anchored São Paulo/Santiago).
 OVERRIDES: dict[str, tuple[str, int, int, int, int, str]] = {
     "SAO PAULO": ("America/New_York", 9, 30, 16, 0, "tracks NYSE session (seasonal local shift)"),
     "SANTIAGO": ("America/New_York", 9, 30, 16, 0, "tracks NYSE session (seasonal local shift)"),
@@ -68,6 +71,17 @@ OVERRIDES: dict[str, tuple[str, int, int, int, int, str]] = {
 ALL_EXCHANGES = list(INTERNAL_TO_MIC.keys()) + [
     "BUCHAREST SPOT", "COLOMBIA", "SIX", "BULGARIA", "LJUBLJANA", "SPOTLIGHT", "ZAGREB",
 ]
+
+# Holiday source per exchange: every mapped calendar, plus SIX (an alias of
+# SIX SWISS). The rest (Bucharest, Bulgaria, Colombia, Ljubljana, Spotlight,
+# Zagreb) are not in exchange_calendars and get no holiday data.
+HOLIDAY_MIC: dict[str, str] = {**INTERNAL_TO_MIC, "SIX": "XSWX"}
+
+# A calendar whose data ends this long before the library's usual horizon
+# (today + 1 year) is bounded by a precomputed holiday list (India, Singapore:
+# through the year the exchange has published). It is listed in
+# HolidayDataShortThrough instead of pulling HolidayDataThrough down with it.
+SHORT_COVERAGE_DAYS = 60
 
 
 def go_header(extra: str) -> list[str]:
@@ -135,20 +149,21 @@ def gen_holidays(get_calendar, ts) -> str:
     holidays: dict[str, list[str]] = {}
     earlies: dict[str, list[tuple[str, int, int]]] = {}
     errors: list[str] = []
-    min_through = None  # weakest coverage across exchanges (library bounds vary)
+    through_by_ex: dict[str, object] = {}  # library bounds vary per calendar
 
-    for ex, mic in INTERNAL_TO_MIC.items():
-        if ex in OVERRIDES:
-            continue
+    for ex, mic in HOLIDAY_MIC.items():
         try:
             cal = get_calendar(mic)
             # exchange_calendars only extends ~1yr out, and some calendars end sooner.
             eff_end = min(req_end, ts(cal.last_session))
-            min_through = eff_end if min_through is None else min(min_through, eff_end)
+            through_by_ex[ex] = eff_end
 
             weekdays = {d.strftime("%Y-%m-%d") for d in pd.bdate_range(start, eff_end)}
             sessions = {d.strftime("%Y-%m-%d") for d in cal.sessions_in_range(start, eff_end)}
             holidays[ex] = sorted(weekdays - sessions)
+
+            if ex in OVERRIDES and OVERRIDES[ex][0] != str(cal.tz):
+                continue  # early closes are local times in the calendar's zone
 
             sched = cal.schedule.loc[start.strftime("%Y-%m-%d"):eff_end.strftime("%Y-%m-%d")]
             closes_local = sched["close"].dt.tz_convert(cal.tz)
@@ -165,16 +180,30 @@ def gen_holidays(get_calendar, ts) -> str:
     if errors:
         raise RuntimeError("; ".join(errors))
 
-    through = min_through.strftime("%Y-%m-%d")
+    horizon = max(through_by_ex.values())
+    short = {ex: d for ex, d in through_by_ex.items() if (horizon - d).days > SHORT_COVERAGE_DAYS}
+    through = min(d for ex, d in through_by_ex.items() if ex not in short).strftime("%Y-%m-%d")
+    no_data = [ex for ex in ALL_EXCHANGES if ex not in HOLIDAY_MIC]
 
     lines = go_header(f"Holidays + early closes, {year0}-01-01 through {through}.")
     lines += [
-        "// HolidayDataThrough is the last date covered by the generated holiday data.",
+        "// HolidayDataThrough is the last date covered by the generated holiday data",
+        "// (except the exchanges in HolidayDataShortThrough).",
         f'const HolidayDataThrough = "{through}"',
         "",
+        "// HolidayDataShortThrough lists exchanges whose exchange_calendars data ends",
+        "// sooner, at the end of the holiday list the exchange has published; after",
+        "// that date they fall back to weekday-only scheduling until regenerated.",
+        "var HolidayDataShortThrough = map[string]string{",
+    ]
+    for ex in sorted(short):
+        lines.append(f'\t"{ex}": "{short[ex].strftime("%Y-%m-%d")}",')
+    lines += [
+        "}",
+        "",
         "// ExchangeHolidays[exchange] is the set of LOCAL dates (YYYY-MM-DD) the exchange",
-        "// is fully closed (weekday non-sessions). Exchanges absent here (Bucharest,",
-        "// Colombia) are not in exchange_calendars and have no holiday data.",
+        "// is fully closed (weekday non-sessions). Exchanges absent here are not in",
+        f"// exchange_calendars and have no holiday data: {', '.join(no_data)}.",
         "var ExchangeHolidays = map[string]map[string]bool{",
     ]
     for ex in sorted(holidays):

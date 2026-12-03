@@ -49,8 +49,9 @@ const dateLayout = "2006-01-02"
 
 // isHoliday reports whether the exchange is fully closed on the given LOCAL date
 // (YYYY-MM-DD). Returns false where there is no generated holiday data — beyond
-// HolidayDataThrough, or for exchanges not in exchange_calendars (Bucharest,
-// Colombia) — so callers gracefully fall back to weekday-only logic.
+// HolidayDataThrough (HolidayDataShortThrough for India and Singapore), or for
+// exchanges not in exchange_calendars (listed in holidays_generated.go) — so
+// callers gracefully fall back to weekday-only logic.
 func isHoliday(exchange, localDate string) bool {
 	if days, ok := ExchangeHolidays[exchange]; ok {
 		return days[localDate]
