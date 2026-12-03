@@ -163,6 +163,22 @@ WHERE (@before_id::bigint = 0 OR n.id < @before_id::bigint)
 ORDER BY n.id DESC
 LIMIT @row_limit::int;
 
+-- name: ListInboxNotificationsAfter :many
+-- Notifications newer than @after_id, oldest first: what the live stream sends
+-- after a NOTIFY, and a reconnecting client's backfill.
+SELECT n.id, n.created_at, n.source, n.alert_id, n.alert_name, n.ticker, n.pair,
+       n.stock_name, n.timeframe, n.exchange, n.economy, n.isin, n.conditions,
+       COALESCE((SELECT array_agg(d.channel_id::text ORDER BY d.channel_id)
+                 FROM inbox_deliveries d WHERE d.notification_id = n.id), '{}')::text[] AS channel_ids
+FROM inbox_notifications n
+WHERE n.id > @after_id::bigint
+ORDER BY n.id
+LIMIT @row_limit::int;
+
+-- name: GetInboxMaxNotificationID :one
+-- The newest notification id (0 when there are none): where the live stream starts.
+SELECT COALESCE(MAX(id), 0)::bigint FROM inbox_notifications;
+
 -- name: ListInboxChannelNotifications :many
 -- One channel's feed, driven by the deliveries PK (channel_id, notification_id).
 SELECT n.id, n.created_at, n.source, n.alert_id, n.alert_name, n.ticker, n.pair,

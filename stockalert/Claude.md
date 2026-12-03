@@ -154,7 +154,7 @@ Envoy fronts all four on **:8081** and routes by proto path prefix.
 | **AlertService** | `stockalert.alert.v1` | `/stockalert.alert.v1.AlertService/` | Alert CRUD, search (streaming), bulk ops, dashboard/audit analytics, portfolios, `EvaluateExchange` (sync eval + Discord). Depends on `alert.Checker`, `discord.Router/Accumulator`, FMP. `CreateAlert`/`UpdateAlert` set exchange + country from the ticker's `stock_metadata` listing (ratio: first leg), overriding the client; Create rejects a ticker with no listing and no exchange, since no job would ever evaluate it (`listing.go`). |
 | **PriceService** | `stockalert.price.v1` | `/stockalert.price.v1.PriceService/` | Metadata, DB stats, stale scans, `UpdatePrices` (streaming progress), `RunScan`, ticker delete. Envoy timeout **600s** (long streams). |
 | **DiscordConfigService** | `stockalert.discord.v1` | `/stockalert.discord.v1.DiscordConfigService/` | Per-timeframe webhook config (hourly/daily/weekly), custom channels, routing resolution + test messages. |
-| **InboxService** | `stockalert.inbox.v1` | `/stockalert.inbox.v1.InboxService/` | In-app alert channels: channel CRUD/reorder, economy route matrix, additive rules, feed (keyset paging), unread counts + read state, routing preview, test message, import from Discord. **Hosted by the discord_service binary** (no container of its own); it also runs the retention cleanup (`INBOX_RETENTION_DAYS`). See "In-app alert channels" below. |
+| **InboxService** | `stockalert.inbox.v1` | `/stockalert.inbox.v1.InboxService/` | In-app alert channels: channel CRUD/reorder, economy route matrix, additive rules, feed (keyset paging), unread counts + read state, routing preview, test message, import from Discord, and the live `StreamNotifications` stream (Envoy routes it with no timeout). **Hosted by the discord_service binary** (no container of its own); it also runs the retention cleanup (`INBOX_RETENTION_DAYS`). See "In-app alert channels" below. |
 | **SchedulerService** | `stockalert.scheduler.v1` | `/stockalert.scheduler.v1.SchedulerService/` | `GetSchedulerStatus`, `GetExchangeSchedule`, `Start/StopScheduler`, `RunExchangeJob`, `ListQueueTasks`. Talks to Asynq (Redis) + Postgres. |
 
 **Verifying gRPC directly** (Envoy has no server reflection — pass the proto):
@@ -258,7 +258,9 @@ Client component ("use client")
 - **gRPC clients are server-only** (`lib/grpc/channel.ts`): `alertClient`,
   `priceClient`, `discordClient`, `inboxClient`, `schedulerClient`. The browser never speaks
   gRPC directly — Server Actions are the boundary. Endpoint comes from
-  `process.env.GRPC_ENDPOINT` (default `127.0.0.1:8081`).
+  `process.env.GRPC_ENDPOINT` (default `127.0.0.1:8081`). The one other
+  server-side caller is the route handler `app/api/inbox/stream/route.ts`,
+  which re-sends the live inbox stream to the browser as Server-Sent Events.
 - **Proto types** are imported from `gen/ts` (alias `@gen`, configured in
   `next.config.ts` `turbopack.resolveAlias`).
 - **Serialization rule:** convert protobuf types before returning from a Server
@@ -334,8 +336,18 @@ Routes include: `/` (dashboard), `/alerts` (+ `/add`, `/audit`, `/history`,
 ### In-app alert channels (`inbox`)
 - Plan: `docs/IN_APP_ALERT_CHANNELS_PLAN.md`. **P1 (recording), P2 (the
   InboxService API, in discord_service), P3 (the `/inbox/channels`
-  management page) and P4 (the `/inbox` feed) are built**; live streaming
-  (P5) replaces P4's 20-second polling later.
+  management page), P4 (the `/inbox` feed) and P5 (live delivery) are
+  built**. A "System" channel for worker status pings (P6) comes later.
+- Live delivery: `inbox.Broker` (`inbox/broker.go`) holds a `LISTEN
+  inbox_new` connection in discord_service (plus a 30 s safety poll) and fans
+  new rows out to `StreamNotifications` streams, which backfill from
+  `after_id` (at most 200, else a `resync` heartbeat) and send a heartbeat
+  every 20 s. The browser holds one `EventSource` per tab on
+  `/api/inbox/stream`; `components/inbox/inbox-live-provider.tsx` (mounted in
+  `lib/providers.tsx`) adds alerts to the cached feeds, refreshes unread
+  counts, shows a toast (plus desktop notification and sound when turned on
+  in the Inbox's Notifications menu, saved per browser), puts the unread count
+  in the tab title, and refetches every 30 s while the stream is down.
 - `/inbox` (`apps/ui/web/app/inbox/`) lists channels with unread counts
   ("All alerts" first; `?channel=<id>` bookmarks a view) and the feed: alert
   cards (`components/inbox/alert-card.tsx`, the Discord embed's content;

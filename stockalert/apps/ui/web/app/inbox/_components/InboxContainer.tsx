@@ -9,8 +9,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { INBOX_POLL_MS, useInboxChannels, useMarkInboxRead } from "@/lib/hooks/useInbox";
+import { useInboxChannels, useMarkInboxRead } from "@/lib/hooks/useInbox";
 import { ChannelDot } from "@/components/inbox/channel-color";
+import { InboxLiveStatus } from "@/components/inbox/inbox-live-status";
+import { InboxNotifySettings } from "@/components/inbox/inbox-notify-settings";
 import type { CardChannel } from "@/components/inbox/alert-card";
 import { InboxChannelList } from "./InboxChannelList";
 import { InboxFeed } from "./InboxFeed";
@@ -47,7 +49,7 @@ export function InboxContainer() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const channelsQ = useInboxChannels({ poll: true });
+  const channelsQ = useInboxChannels();
   const { mutate: markRead, isPending: marking } = useMarkInboxRead();
 
   const [timeframes, setTimeframes] = React.useState<string[]>([]);
@@ -139,10 +141,9 @@ export function InboxContainer() {
                   )}
                 </p>
               </div>
-              <div className="flex items-center gap-3">
-                <span className="text-xs text-muted-foreground" title="Live updates arrive in a later release">
-                  Checks every {INBOX_POLL_MS / 1000} s
-                </span>
+              <div className="flex flex-wrap items-center gap-3">
+                <InboxLiveStatus />
+                <InboxNotifySettings />
                 <Button size="sm" variant="outline" onClick={markAllRead} disabled={unread === 0 || marking}>
                   <CheckCheckIcon />
                   Mark all read

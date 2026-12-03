@@ -2008,6 +2008,191 @@ func (*MarkReadResponse) Descriptor() ([]byte, []int) {
 	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{32}
 }
 
+type StreamNotificationsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Notifications with a larger id are sent first (the reconnect backfill, at
+	// most 200), then live ones as they're stored. 0 = live only, from now.
+	AfterId       int64 `protobuf:"varint,1,opt,name=after_id,json=afterId,proto3" json:"after_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StreamNotificationsRequest) Reset() {
+	*x = StreamNotificationsRequest{}
+	mi := &file_inbox_v1_inbox_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StreamNotificationsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StreamNotificationsRequest) ProtoMessage() {}
+
+func (x *StreamNotificationsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_inbox_v1_inbox_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StreamNotificationsRequest.ProtoReflect.Descriptor instead.
+func (*StreamNotificationsRequest) Descriptor() ([]byte, []int) {
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *StreamNotificationsRequest) GetAfterId() int64 {
+	if x != nil {
+		return x.AfterId
+	}
+	return 0
+}
+
+// The stream's position: every notification up to latest_id has been sent, or
+// came before after_id. Sent once the backfill is done, then every 20 s, which
+// also keeps proxies from closing a quiet stream.
+type InboxHeartbeat struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	LatestId int64                  `protobuf:"varint,1,opt,name=latest_id,json=latestId,proto3" json:"latest_id,omitempty"`
+	// More than the backfill limit was missed: refetch the feed rather than
+	// relying on the stream for what came before latest_id.
+	Resync        bool `protobuf:"varint,2,opt,name=resync,proto3" json:"resync,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InboxHeartbeat) Reset() {
+	*x = InboxHeartbeat{}
+	mi := &file_inbox_v1_inbox_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InboxHeartbeat) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InboxHeartbeat) ProtoMessage() {}
+
+func (x *InboxHeartbeat) ProtoReflect() protoreflect.Message {
+	mi := &file_inbox_v1_inbox_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InboxHeartbeat.ProtoReflect.Descriptor instead.
+func (*InboxHeartbeat) Descriptor() ([]byte, []int) {
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *InboxHeartbeat) GetLatestId() int64 {
+	if x != nil {
+		return x.LatestId
+	}
+	return 0
+}
+
+func (x *InboxHeartbeat) GetResync() bool {
+	if x != nil {
+		return x.Resync
+	}
+	return false
+}
+
+type StreamNotificationsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Event:
+	//
+	//	*StreamNotificationsResponse_Notification
+	//	*StreamNotificationsResponse_Heartbeat
+	Event         isStreamNotificationsResponse_Event `protobuf_oneof:"event"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StreamNotificationsResponse) Reset() {
+	*x = StreamNotificationsResponse{}
+	mi := &file_inbox_v1_inbox_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StreamNotificationsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StreamNotificationsResponse) ProtoMessage() {}
+
+func (x *StreamNotificationsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_inbox_v1_inbox_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StreamNotificationsResponse.ProtoReflect.Descriptor instead.
+func (*StreamNotificationsResponse) Descriptor() ([]byte, []int) {
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *StreamNotificationsResponse) GetEvent() isStreamNotificationsResponse_Event {
+	if x != nil {
+		return x.Event
+	}
+	return nil
+}
+
+func (x *StreamNotificationsResponse) GetNotification() *InboxNotification {
+	if x != nil {
+		if x, ok := x.Event.(*StreamNotificationsResponse_Notification); ok {
+			return x.Notification
+		}
+	}
+	return nil
+}
+
+func (x *StreamNotificationsResponse) GetHeartbeat() *InboxHeartbeat {
+	if x != nil {
+		if x, ok := x.Event.(*StreamNotificationsResponse_Heartbeat); ok {
+			return x.Heartbeat
+		}
+	}
+	return nil
+}
+
+type isStreamNotificationsResponse_Event interface {
+	isStreamNotificationsResponse_Event()
+}
+
+type StreamNotificationsResponse_Notification struct {
+	Notification *InboxNotification `protobuf:"bytes,1,opt,name=notification,proto3,oneof"`
+}
+
+type StreamNotificationsResponse_Heartbeat struct {
+	Heartbeat *InboxHeartbeat `protobuf:"bytes,2,opt,name=heartbeat,proto3,oneof"`
+}
+
+func (*StreamNotificationsResponse_Notification) isStreamNotificationsResponse_Event() {}
+
+func (*StreamNotificationsResponse_Heartbeat) isStreamNotificationsResponse_Event() {}
+
 type PreviewRoutingRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Ticker        string                 `protobuf:"bytes,1,opt,name=ticker,proto3" json:"ticker,omitempty"`
@@ -2020,7 +2205,7 @@ type PreviewRoutingRequest struct {
 
 func (x *PreviewRoutingRequest) Reset() {
 	*x = PreviewRoutingRequest{}
-	mi := &file_inbox_v1_inbox_proto_msgTypes[33]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2032,7 +2217,7 @@ func (x *PreviewRoutingRequest) String() string {
 func (*PreviewRoutingRequest) ProtoMessage() {}
 
 func (x *PreviewRoutingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_inbox_v1_inbox_proto_msgTypes[33]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2045,7 +2230,7 @@ func (x *PreviewRoutingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewRoutingRequest.ProtoReflect.Descriptor instead.
 func (*PreviewRoutingRequest) Descriptor() ([]byte, []int) {
-	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{33}
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *PreviewRoutingRequest) GetTicker() string {
@@ -2087,7 +2272,7 @@ type RoutingMatch struct {
 
 func (x *RoutingMatch) Reset() {
 	*x = RoutingMatch{}
-	mi := &file_inbox_v1_inbox_proto_msgTypes[34]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2099,7 +2284,7 @@ func (x *RoutingMatch) String() string {
 func (*RoutingMatch) ProtoMessage() {}
 
 func (x *RoutingMatch) ProtoReflect() protoreflect.Message {
-	mi := &file_inbox_v1_inbox_proto_msgTypes[34]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2112,7 +2297,7 @@ func (x *RoutingMatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RoutingMatch.ProtoReflect.Descriptor instead.
 func (*RoutingMatch) Descriptor() ([]byte, []int) {
-	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{34}
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *RoutingMatch) GetChannelId() string {
@@ -2148,7 +2333,7 @@ type PreviewRoutingResponse struct {
 
 func (x *PreviewRoutingResponse) Reset() {
 	*x = PreviewRoutingResponse{}
-	mi := &file_inbox_v1_inbox_proto_msgTypes[35]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2160,7 +2345,7 @@ func (x *PreviewRoutingResponse) String() string {
 func (*PreviewRoutingResponse) ProtoMessage() {}
 
 func (x *PreviewRoutingResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_inbox_v1_inbox_proto_msgTypes[35]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2173,7 +2358,7 @@ func (x *PreviewRoutingResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PreviewRoutingResponse.ProtoReflect.Descriptor instead.
 func (*PreviewRoutingResponse) Descriptor() ([]byte, []int) {
-	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{35}
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *PreviewRoutingResponse) GetEconomy() string {
@@ -2213,7 +2398,7 @@ type SendTestNotificationRequest struct {
 
 func (x *SendTestNotificationRequest) Reset() {
 	*x = SendTestNotificationRequest{}
-	mi := &file_inbox_v1_inbox_proto_msgTypes[36]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2225,7 +2410,7 @@ func (x *SendTestNotificationRequest) String() string {
 func (*SendTestNotificationRequest) ProtoMessage() {}
 
 func (x *SendTestNotificationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_inbox_v1_inbox_proto_msgTypes[36]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2238,7 +2423,7 @@ func (x *SendTestNotificationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendTestNotificationRequest.ProtoReflect.Descriptor instead.
 func (*SendTestNotificationRequest) Descriptor() ([]byte, []int) {
-	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{36}
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *SendTestNotificationRequest) GetChannelId() string {
@@ -2257,7 +2442,7 @@ type SendTestNotificationResponse struct {
 
 func (x *SendTestNotificationResponse) Reset() {
 	*x = SendTestNotificationResponse{}
-	mi := &file_inbox_v1_inbox_proto_msgTypes[37]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2269,7 +2454,7 @@ func (x *SendTestNotificationResponse) String() string {
 func (*SendTestNotificationResponse) ProtoMessage() {}
 
 func (x *SendTestNotificationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_inbox_v1_inbox_proto_msgTypes[37]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2282,7 +2467,7 @@ func (x *SendTestNotificationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SendTestNotificationResponse.ProtoReflect.Descriptor instead.
 func (*SendTestNotificationResponse) Descriptor() ([]byte, []int) {
-	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{37}
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *SendTestNotificationResponse) GetNotificationId() int64 {
@@ -2302,7 +2487,7 @@ type ImportFromDiscordRequest struct {
 
 func (x *ImportFromDiscordRequest) Reset() {
 	*x = ImportFromDiscordRequest{}
-	mi := &file_inbox_v1_inbox_proto_msgTypes[38]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2314,7 +2499,7 @@ func (x *ImportFromDiscordRequest) String() string {
 func (*ImportFromDiscordRequest) ProtoMessage() {}
 
 func (x *ImportFromDiscordRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_inbox_v1_inbox_proto_msgTypes[38]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2327,7 +2512,7 @@ func (x *ImportFromDiscordRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportFromDiscordRequest.ProtoReflect.Descriptor instead.
 func (*ImportFromDiscordRequest) Descriptor() ([]byte, []int) {
-	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{38}
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *ImportFromDiscordRequest) GetDryRun() bool {
@@ -2361,7 +2546,7 @@ type ImportedChannel struct {
 
 func (x *ImportedChannel) Reset() {
 	*x = ImportedChannel{}
-	mi := &file_inbox_v1_inbox_proto_msgTypes[39]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2373,7 +2558,7 @@ func (x *ImportedChannel) String() string {
 func (*ImportedChannel) ProtoMessage() {}
 
 func (x *ImportedChannel) ProtoReflect() protoreflect.Message {
-	mi := &file_inbox_v1_inbox_proto_msgTypes[39]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2386,7 +2571,7 @@ func (x *ImportedChannel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportedChannel.ProtoReflect.Descriptor instead.
 func (*ImportedChannel) Descriptor() ([]byte, []int) {
-	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{39}
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *ImportedChannel) GetName() string {
@@ -2465,7 +2650,7 @@ type ImportFromDiscordResponse struct {
 
 func (x *ImportFromDiscordResponse) Reset() {
 	*x = ImportFromDiscordResponse{}
-	mi := &file_inbox_v1_inbox_proto_msgTypes[40]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2477,7 +2662,7 @@ func (x *ImportFromDiscordResponse) String() string {
 func (*ImportFromDiscordResponse) ProtoMessage() {}
 
 func (x *ImportFromDiscordResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_inbox_v1_inbox_proto_msgTypes[40]
+	mi := &file_inbox_v1_inbox_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2490,7 +2675,7 @@ func (x *ImportFromDiscordResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportFromDiscordResponse.ProtoReflect.Descriptor instead.
 func (*ImportFromDiscordResponse) Descriptor() ([]byte, []int) {
-	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{40}
+	return file_inbox_v1_inbox_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *ImportFromDiscordResponse) GetChannels() []*ImportedChannel {
@@ -2694,7 +2879,16 @@ const file_inbox_v1_inbox_proto_rawDesc = "" +
 	"\x0fMarkReadRequest\x12\x14\n" +
 	"\x05scope\x18\x01 \x01(\tR\x05scope\x12\x18\n" +
 	"\bup_to_id\x18\x02 \x01(\x03R\x06upToId\"\x12\n" +
-	"\x10MarkReadResponse\"\x81\x01\n" +
+	"\x10MarkReadResponse\"7\n" +
+	"\x1aStreamNotificationsRequest\x12\x19\n" +
+	"\bafter_id\x18\x01 \x01(\x03R\aafterId\"E\n" +
+	"\x0eInboxHeartbeat\x12\x1b\n" +
+	"\tlatest_id\x18\x01 \x01(\x03R\blatestId\x12\x16\n" +
+	"\x06resync\x18\x02 \x01(\bR\x06resync\"\xb9\x01\n" +
+	"\x1bStreamNotificationsResponse\x12L\n" +
+	"\fnotification\x18\x01 \x01(\v2&.stockalert.inbox.v1.InboxNotificationH\x00R\fnotification\x12C\n" +
+	"\theartbeat\x18\x02 \x01(\v2#.stockalert.inbox.v1.InboxHeartbeatH\x00R\theartbeatB\a\n" +
+	"\x05event\"\x81\x01\n" +
 	"\x15PreviewRoutingRequest\x12\x16\n" +
 	"\x06ticker\x18\x01 \x01(\tR\x06ticker\x12\x1c\n" +
 	"\ttimeframe\x18\x02 \x01(\tR\ttimeframe\x12\x1e\n" +
@@ -2744,7 +2938,7 @@ const file_inbox_v1_inbox_proto_rawDesc = "" +
 	"\x10RULE_KIND_TICKER\x10\x02\x12\x12\n" +
 	"\x0eRULE_KIND_PAIR\x10\x03\x12\x17\n" +
 	"\x13RULE_KIND_PORTFOLIO\x10\x04\x12\x11\n" +
-	"\rRULE_KIND_ALL\x10\x052\xfd\r\n" +
+	"\rRULE_KIND_ALL\x10\x052\xf9\x0e\n" +
 	"\fInboxService\x12r\n" +
 	"\x11ListInboxChannels\x12-.stockalert.inbox.v1.ListInboxChannelsRequest\x1a..stockalert.inbox.v1.ListInboxChannelsResponse\x12u\n" +
 	"\x12CreateInboxChannel\x12..stockalert.inbox.v1.CreateInboxChannelRequest\x1a/.stockalert.inbox.v1.CreateInboxChannelResponse\x12u\n" +
@@ -2759,7 +2953,8 @@ const file_inbox_v1_inbox_proto_rawDesc = "" +
 	"\x0fSetChannelRules\x12+.stockalert.inbox.v1.SetChannelRulesRequest\x1a,.stockalert.inbox.v1.SetChannelRulesResponse\x12r\n" +
 	"\x11ListNotifications\x12-.stockalert.inbox.v1.ListNotificationsRequest\x1a..stockalert.inbox.v1.ListNotificationsResponse\x12l\n" +
 	"\x0fGetUnreadCounts\x12+.stockalert.inbox.v1.GetUnreadCountsRequest\x1a,.stockalert.inbox.v1.GetUnreadCountsResponse\x12W\n" +
-	"\bMarkRead\x12$.stockalert.inbox.v1.MarkReadRequest\x1a%.stockalert.inbox.v1.MarkReadResponse\x12i\n" +
+	"\bMarkRead\x12$.stockalert.inbox.v1.MarkReadRequest\x1a%.stockalert.inbox.v1.MarkReadResponse\x12z\n" +
+	"\x13StreamNotifications\x12/.stockalert.inbox.v1.StreamNotificationsRequest\x1a0.stockalert.inbox.v1.StreamNotificationsResponse0\x01\x12i\n" +
 	"\x0ePreviewRouting\x12*.stockalert.inbox.v1.PreviewRoutingRequest\x1a+.stockalert.inbox.v1.PreviewRoutingResponse\x12{\n" +
 	"\x14SendTestNotification\x120.stockalert.inbox.v1.SendTestNotificationRequest\x1a1.stockalert.inbox.v1.SendTestNotificationResponse\x12r\n" +
 	"\x11ImportFromDiscord\x12-.stockalert.inbox.v1.ImportFromDiscordRequest\x1a..stockalert.inbox.v1.ImportFromDiscordResponseB\xb7\x01\n" +
@@ -2779,7 +2974,7 @@ func file_inbox_v1_inbox_proto_rawDescGZIP() []byte {
 }
 
 var file_inbox_v1_inbox_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_inbox_v1_inbox_proto_msgTypes = make([]protoimpl.MessageInfo, 42)
+var file_inbox_v1_inbox_proto_msgTypes = make([]protoimpl.MessageInfo, 45)
 var file_inbox_v1_inbox_proto_goTypes = []any{
 	(RuleKind)(0),                        // 0: stockalert.inbox.v1.RuleKind
 	(*InboxChannel)(nil),                 // 1: stockalert.inbox.v1.InboxChannel
@@ -2815,20 +3010,23 @@ var file_inbox_v1_inbox_proto_goTypes = []any{
 	(*GetUnreadCountsResponse)(nil),      // 31: stockalert.inbox.v1.GetUnreadCountsResponse
 	(*MarkReadRequest)(nil),              // 32: stockalert.inbox.v1.MarkReadRequest
 	(*MarkReadResponse)(nil),             // 33: stockalert.inbox.v1.MarkReadResponse
-	(*PreviewRoutingRequest)(nil),        // 34: stockalert.inbox.v1.PreviewRoutingRequest
-	(*RoutingMatch)(nil),                 // 35: stockalert.inbox.v1.RoutingMatch
-	(*PreviewRoutingResponse)(nil),       // 36: stockalert.inbox.v1.PreviewRoutingResponse
-	(*SendTestNotificationRequest)(nil),  // 37: stockalert.inbox.v1.SendTestNotificationRequest
-	(*SendTestNotificationResponse)(nil), // 38: stockalert.inbox.v1.SendTestNotificationResponse
-	(*ImportFromDiscordRequest)(nil),     // 39: stockalert.inbox.v1.ImportFromDiscordRequest
-	(*ImportedChannel)(nil),              // 40: stockalert.inbox.v1.ImportedChannel
-	(*ImportFromDiscordResponse)(nil),    // 41: stockalert.inbox.v1.ImportFromDiscordResponse
-	nil,                                  // 42: stockalert.inbox.v1.GetUnreadCountsResponse.ChannelUnreadEntry
-	(*timestamppb.Timestamp)(nil),        // 43: google.protobuf.Timestamp
+	(*StreamNotificationsRequest)(nil),   // 34: stockalert.inbox.v1.StreamNotificationsRequest
+	(*InboxHeartbeat)(nil),               // 35: stockalert.inbox.v1.InboxHeartbeat
+	(*StreamNotificationsResponse)(nil),  // 36: stockalert.inbox.v1.StreamNotificationsResponse
+	(*PreviewRoutingRequest)(nil),        // 37: stockalert.inbox.v1.PreviewRoutingRequest
+	(*RoutingMatch)(nil),                 // 38: stockalert.inbox.v1.RoutingMatch
+	(*PreviewRoutingResponse)(nil),       // 39: stockalert.inbox.v1.PreviewRoutingResponse
+	(*SendTestNotificationRequest)(nil),  // 40: stockalert.inbox.v1.SendTestNotificationRequest
+	(*SendTestNotificationResponse)(nil), // 41: stockalert.inbox.v1.SendTestNotificationResponse
+	(*ImportFromDiscordRequest)(nil),     // 42: stockalert.inbox.v1.ImportFromDiscordRequest
+	(*ImportedChannel)(nil),              // 43: stockalert.inbox.v1.ImportedChannel
+	(*ImportFromDiscordResponse)(nil),    // 44: stockalert.inbox.v1.ImportFromDiscordResponse
+	nil,                                  // 45: stockalert.inbox.v1.GetUnreadCountsResponse.ChannelUnreadEntry
+	(*timestamppb.Timestamp)(nil),        // 46: google.protobuf.Timestamp
 }
 var file_inbox_v1_inbox_proto_depIdxs = []int32{
-	43, // 0: stockalert.inbox.v1.InboxChannel.created_at:type_name -> google.protobuf.Timestamp
-	43, // 1: stockalert.inbox.v1.InboxChannel.updated_at:type_name -> google.protobuf.Timestamp
+	46, // 0: stockalert.inbox.v1.InboxChannel.created_at:type_name -> google.protobuf.Timestamp
+	46, // 1: stockalert.inbox.v1.InboxChannel.updated_at:type_name -> google.protobuf.Timestamp
 	1,  // 2: stockalert.inbox.v1.ListInboxChannelsResponse.channels:type_name -> stockalert.inbox.v1.InboxChannel
 	1,  // 3: stockalert.inbox.v1.CreateInboxChannelResponse.channel:type_name -> stockalert.inbox.v1.InboxChannel
 	1,  // 4: stockalert.inbox.v1.UpdateInboxChannelResponse.channel:type_name -> stockalert.inbox.v1.InboxChannel
@@ -2840,51 +3038,55 @@ var file_inbox_v1_inbox_proto_depIdxs = []int32{
 	0,  // 10: stockalert.inbox.v1.SetChannelRulesRequest.replace_kinds:type_name -> stockalert.inbox.v1.RuleKind
 	20, // 11: stockalert.inbox.v1.SetChannelRulesResponse.rules:type_name -> stockalert.inbox.v1.ChannelRule
 	25, // 12: stockalert.inbox.v1.InboxCondition.readings:type_name -> stockalert.inbox.v1.InboxReading
-	43, // 13: stockalert.inbox.v1.InboxNotification.created_at:type_name -> google.protobuf.Timestamp
+	46, // 13: stockalert.inbox.v1.InboxNotification.created_at:type_name -> google.protobuf.Timestamp
 	26, // 14: stockalert.inbox.v1.InboxNotification.conditions:type_name -> stockalert.inbox.v1.InboxCondition
 	27, // 15: stockalert.inbox.v1.ListNotificationsResponse.notifications:type_name -> stockalert.inbox.v1.InboxNotification
-	42, // 16: stockalert.inbox.v1.GetUnreadCountsResponse.channel_unread:type_name -> stockalert.inbox.v1.GetUnreadCountsResponse.ChannelUnreadEntry
-	35, // 17: stockalert.inbox.v1.PreviewRoutingResponse.matches:type_name -> stockalert.inbox.v1.RoutingMatch
-	13, // 18: stockalert.inbox.v1.ImportedChannel.routes:type_name -> stockalert.inbox.v1.RouteCell
-	20, // 19: stockalert.inbox.v1.ImportedChannel.rules:type_name -> stockalert.inbox.v1.ChannelRule
-	40, // 20: stockalert.inbox.v1.ImportFromDiscordResponse.channels:type_name -> stockalert.inbox.v1.ImportedChannel
-	2,  // 21: stockalert.inbox.v1.InboxService.ListInboxChannels:input_type -> stockalert.inbox.v1.ListInboxChannelsRequest
-	4,  // 22: stockalert.inbox.v1.InboxService.CreateInboxChannel:input_type -> stockalert.inbox.v1.CreateInboxChannelRequest
-	6,  // 23: stockalert.inbox.v1.InboxService.UpdateInboxChannel:input_type -> stockalert.inbox.v1.UpdateInboxChannelRequest
-	8,  // 24: stockalert.inbox.v1.InboxService.DeleteInboxChannel:input_type -> stockalert.inbox.v1.DeleteInboxChannelRequest
-	11, // 25: stockalert.inbox.v1.InboxService.ReorderInboxChannels:input_type -> stockalert.inbox.v1.ReorderInboxChannelsRequest
-	14, // 26: stockalert.inbox.v1.InboxService.GetRouteMatrix:input_type -> stockalert.inbox.v1.GetRouteMatrixRequest
-	16, // 27: stockalert.inbox.v1.InboxService.SetRoute:input_type -> stockalert.inbox.v1.SetRouteRequest
-	18, // 28: stockalert.inbox.v1.InboxService.CopyRoutes:input_type -> stockalert.inbox.v1.CopyRoutesRequest
-	21, // 29: stockalert.inbox.v1.InboxService.ListChannelRules:input_type -> stockalert.inbox.v1.ListChannelRulesRequest
-	23, // 30: stockalert.inbox.v1.InboxService.SetChannelRules:input_type -> stockalert.inbox.v1.SetChannelRulesRequest
-	28, // 31: stockalert.inbox.v1.InboxService.ListNotifications:input_type -> stockalert.inbox.v1.ListNotificationsRequest
-	30, // 32: stockalert.inbox.v1.InboxService.GetUnreadCounts:input_type -> stockalert.inbox.v1.GetUnreadCountsRequest
-	32, // 33: stockalert.inbox.v1.InboxService.MarkRead:input_type -> stockalert.inbox.v1.MarkReadRequest
-	34, // 34: stockalert.inbox.v1.InboxService.PreviewRouting:input_type -> stockalert.inbox.v1.PreviewRoutingRequest
-	37, // 35: stockalert.inbox.v1.InboxService.SendTestNotification:input_type -> stockalert.inbox.v1.SendTestNotificationRequest
-	39, // 36: stockalert.inbox.v1.InboxService.ImportFromDiscord:input_type -> stockalert.inbox.v1.ImportFromDiscordRequest
-	3,  // 37: stockalert.inbox.v1.InboxService.ListInboxChannels:output_type -> stockalert.inbox.v1.ListInboxChannelsResponse
-	5,  // 38: stockalert.inbox.v1.InboxService.CreateInboxChannel:output_type -> stockalert.inbox.v1.CreateInboxChannelResponse
-	7,  // 39: stockalert.inbox.v1.InboxService.UpdateInboxChannel:output_type -> stockalert.inbox.v1.UpdateInboxChannelResponse
-	9,  // 40: stockalert.inbox.v1.InboxService.DeleteInboxChannel:output_type -> stockalert.inbox.v1.DeleteInboxChannelResponse
-	12, // 41: stockalert.inbox.v1.InboxService.ReorderInboxChannels:output_type -> stockalert.inbox.v1.ReorderInboxChannelsResponse
-	15, // 42: stockalert.inbox.v1.InboxService.GetRouteMatrix:output_type -> stockalert.inbox.v1.GetRouteMatrixResponse
-	17, // 43: stockalert.inbox.v1.InboxService.SetRoute:output_type -> stockalert.inbox.v1.SetRouteResponse
-	19, // 44: stockalert.inbox.v1.InboxService.CopyRoutes:output_type -> stockalert.inbox.v1.CopyRoutesResponse
-	22, // 45: stockalert.inbox.v1.InboxService.ListChannelRules:output_type -> stockalert.inbox.v1.ListChannelRulesResponse
-	24, // 46: stockalert.inbox.v1.InboxService.SetChannelRules:output_type -> stockalert.inbox.v1.SetChannelRulesResponse
-	29, // 47: stockalert.inbox.v1.InboxService.ListNotifications:output_type -> stockalert.inbox.v1.ListNotificationsResponse
-	31, // 48: stockalert.inbox.v1.InboxService.GetUnreadCounts:output_type -> stockalert.inbox.v1.GetUnreadCountsResponse
-	33, // 49: stockalert.inbox.v1.InboxService.MarkRead:output_type -> stockalert.inbox.v1.MarkReadResponse
-	36, // 50: stockalert.inbox.v1.InboxService.PreviewRouting:output_type -> stockalert.inbox.v1.PreviewRoutingResponse
-	38, // 51: stockalert.inbox.v1.InboxService.SendTestNotification:output_type -> stockalert.inbox.v1.SendTestNotificationResponse
-	41, // 52: stockalert.inbox.v1.InboxService.ImportFromDiscord:output_type -> stockalert.inbox.v1.ImportFromDiscordResponse
-	37, // [37:53] is the sub-list for method output_type
-	21, // [21:37] is the sub-list for method input_type
-	21, // [21:21] is the sub-list for extension type_name
-	21, // [21:21] is the sub-list for extension extendee
-	0,  // [0:21] is the sub-list for field type_name
+	45, // 16: stockalert.inbox.v1.GetUnreadCountsResponse.channel_unread:type_name -> stockalert.inbox.v1.GetUnreadCountsResponse.ChannelUnreadEntry
+	27, // 17: stockalert.inbox.v1.StreamNotificationsResponse.notification:type_name -> stockalert.inbox.v1.InboxNotification
+	35, // 18: stockalert.inbox.v1.StreamNotificationsResponse.heartbeat:type_name -> stockalert.inbox.v1.InboxHeartbeat
+	38, // 19: stockalert.inbox.v1.PreviewRoutingResponse.matches:type_name -> stockalert.inbox.v1.RoutingMatch
+	13, // 20: stockalert.inbox.v1.ImportedChannel.routes:type_name -> stockalert.inbox.v1.RouteCell
+	20, // 21: stockalert.inbox.v1.ImportedChannel.rules:type_name -> stockalert.inbox.v1.ChannelRule
+	43, // 22: stockalert.inbox.v1.ImportFromDiscordResponse.channels:type_name -> stockalert.inbox.v1.ImportedChannel
+	2,  // 23: stockalert.inbox.v1.InboxService.ListInboxChannels:input_type -> stockalert.inbox.v1.ListInboxChannelsRequest
+	4,  // 24: stockalert.inbox.v1.InboxService.CreateInboxChannel:input_type -> stockalert.inbox.v1.CreateInboxChannelRequest
+	6,  // 25: stockalert.inbox.v1.InboxService.UpdateInboxChannel:input_type -> stockalert.inbox.v1.UpdateInboxChannelRequest
+	8,  // 26: stockalert.inbox.v1.InboxService.DeleteInboxChannel:input_type -> stockalert.inbox.v1.DeleteInboxChannelRequest
+	11, // 27: stockalert.inbox.v1.InboxService.ReorderInboxChannels:input_type -> stockalert.inbox.v1.ReorderInboxChannelsRequest
+	14, // 28: stockalert.inbox.v1.InboxService.GetRouteMatrix:input_type -> stockalert.inbox.v1.GetRouteMatrixRequest
+	16, // 29: stockalert.inbox.v1.InboxService.SetRoute:input_type -> stockalert.inbox.v1.SetRouteRequest
+	18, // 30: stockalert.inbox.v1.InboxService.CopyRoutes:input_type -> stockalert.inbox.v1.CopyRoutesRequest
+	21, // 31: stockalert.inbox.v1.InboxService.ListChannelRules:input_type -> stockalert.inbox.v1.ListChannelRulesRequest
+	23, // 32: stockalert.inbox.v1.InboxService.SetChannelRules:input_type -> stockalert.inbox.v1.SetChannelRulesRequest
+	28, // 33: stockalert.inbox.v1.InboxService.ListNotifications:input_type -> stockalert.inbox.v1.ListNotificationsRequest
+	30, // 34: stockalert.inbox.v1.InboxService.GetUnreadCounts:input_type -> stockalert.inbox.v1.GetUnreadCountsRequest
+	32, // 35: stockalert.inbox.v1.InboxService.MarkRead:input_type -> stockalert.inbox.v1.MarkReadRequest
+	34, // 36: stockalert.inbox.v1.InboxService.StreamNotifications:input_type -> stockalert.inbox.v1.StreamNotificationsRequest
+	37, // 37: stockalert.inbox.v1.InboxService.PreviewRouting:input_type -> stockalert.inbox.v1.PreviewRoutingRequest
+	40, // 38: stockalert.inbox.v1.InboxService.SendTestNotification:input_type -> stockalert.inbox.v1.SendTestNotificationRequest
+	42, // 39: stockalert.inbox.v1.InboxService.ImportFromDiscord:input_type -> stockalert.inbox.v1.ImportFromDiscordRequest
+	3,  // 40: stockalert.inbox.v1.InboxService.ListInboxChannels:output_type -> stockalert.inbox.v1.ListInboxChannelsResponse
+	5,  // 41: stockalert.inbox.v1.InboxService.CreateInboxChannel:output_type -> stockalert.inbox.v1.CreateInboxChannelResponse
+	7,  // 42: stockalert.inbox.v1.InboxService.UpdateInboxChannel:output_type -> stockalert.inbox.v1.UpdateInboxChannelResponse
+	9,  // 43: stockalert.inbox.v1.InboxService.DeleteInboxChannel:output_type -> stockalert.inbox.v1.DeleteInboxChannelResponse
+	12, // 44: stockalert.inbox.v1.InboxService.ReorderInboxChannels:output_type -> stockalert.inbox.v1.ReorderInboxChannelsResponse
+	15, // 45: stockalert.inbox.v1.InboxService.GetRouteMatrix:output_type -> stockalert.inbox.v1.GetRouteMatrixResponse
+	17, // 46: stockalert.inbox.v1.InboxService.SetRoute:output_type -> stockalert.inbox.v1.SetRouteResponse
+	19, // 47: stockalert.inbox.v1.InboxService.CopyRoutes:output_type -> stockalert.inbox.v1.CopyRoutesResponse
+	22, // 48: stockalert.inbox.v1.InboxService.ListChannelRules:output_type -> stockalert.inbox.v1.ListChannelRulesResponse
+	24, // 49: stockalert.inbox.v1.InboxService.SetChannelRules:output_type -> stockalert.inbox.v1.SetChannelRulesResponse
+	29, // 50: stockalert.inbox.v1.InboxService.ListNotifications:output_type -> stockalert.inbox.v1.ListNotificationsResponse
+	31, // 51: stockalert.inbox.v1.InboxService.GetUnreadCounts:output_type -> stockalert.inbox.v1.GetUnreadCountsResponse
+	33, // 52: stockalert.inbox.v1.InboxService.MarkRead:output_type -> stockalert.inbox.v1.MarkReadResponse
+	36, // 53: stockalert.inbox.v1.InboxService.StreamNotifications:output_type -> stockalert.inbox.v1.StreamNotificationsResponse
+	39, // 54: stockalert.inbox.v1.InboxService.PreviewRouting:output_type -> stockalert.inbox.v1.PreviewRoutingResponse
+	41, // 55: stockalert.inbox.v1.InboxService.SendTestNotification:output_type -> stockalert.inbox.v1.SendTestNotificationResponse
+	44, // 56: stockalert.inbox.v1.InboxService.ImportFromDiscord:output_type -> stockalert.inbox.v1.ImportFromDiscordResponse
+	40, // [40:57] is the sub-list for method output_type
+	23, // [23:40] is the sub-list for method input_type
+	23, // [23:23] is the sub-list for extension type_name
+	23, // [23:23] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_inbox_v1_inbox_proto_init() }
@@ -2895,13 +3097,17 @@ func file_inbox_v1_inbox_proto_init() {
 	file_inbox_v1_inbox_proto_msgTypes[3].OneofWrappers = []any{}
 	file_inbox_v1_inbox_proto_msgTypes[5].OneofWrappers = []any{}
 	file_inbox_v1_inbox_proto_msgTypes[24].OneofWrappers = []any{}
+	file_inbox_v1_inbox_proto_msgTypes[35].OneofWrappers = []any{
+		(*StreamNotificationsResponse_Notification)(nil),
+		(*StreamNotificationsResponse_Heartbeat)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_inbox_v1_inbox_proto_rawDesc), len(file_inbox_v1_inbox_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   42,
+			NumMessages:   45,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

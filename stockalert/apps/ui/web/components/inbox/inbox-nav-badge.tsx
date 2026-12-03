@@ -16,7 +16,7 @@ export function inboxBadgeCount(data: InboxChannelsData | undefined): number {
 }
 
 export function InboxNavBadge() {
-  const { data } = useInboxChannels({ poll: true });
+  const { data } = useInboxChannels();
   const count = inboxBadgeCount(data);
   if (count <= 0) return null;
   return (

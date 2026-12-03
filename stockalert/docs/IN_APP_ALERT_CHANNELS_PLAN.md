@@ -3,9 +3,10 @@
 **Status:** decisions settled (§13). P1 (recording) merged and deployed
 2026-12-03 (`e9776d4`). P2 (API) merged and deployed 2026-12-03 (`950c93a`);
 see "As built (P2)" in §7. P3 (management UI) merged and deployed 2026-12-03
-(`1f8d39e`); see "As built (P3)" in §9. P4 (the `/inbox` feed) built on branch
-`feat/inbox-p4-feed`, not yet merged; see "As built (P4)" in §9. Next: P5
-(live delivery).
+(`1f8d39e`); see "As built (P3)" in §9. P4 (the `/inbox` feed) merged and
+deployed 2026-12-03 (`8b04495`); see "As built (P4)" in §9. P5 (live
+delivery) built on branch `feat/inbox-p5-live`, not yet merged; see "As built
+(P5)" in §8. Next: P6 (a "System" channel for worker status pings).
 **Goal:** receive triggered alerts **live inside the app**, in channels you
 create, rename and route yourself, with the same control the Discord pages
 give you. **Discord keeps running unchanged**: in-app delivery is a second
@@ -386,6 +387,79 @@ the app):**
   `atomWithStorage`.
 - **Fallback:** after repeated EventSource errors, unread counts poll every
   30 s through TanStack Query until the stream recovers.
+
+### As built (P5)
+
+- **Proto:** `StreamNotifications(StreamNotificationsRequest{after_id})`
+  returns `stream StreamNotificationsResponse { oneof event { InboxNotification
+  notification; InboxHeartbeat heartbeat } }` (named for buf's STANDARD lint,
+  not `InboxEvent`). `InboxHeartbeat{latest_id, resync}`: the first one marks
+  the end of the backfill, then one every 20 s. A client more than 200
+  behind gets no backfill, only `resync = true`, and refetches.
+- **Broker** (`inbox/broker.go`): generic over the row type, so the `inbox`
+  library has no proto dependency. It starts after `GetInboxMaxNotificationID`
+  and reads with `ListInboxNotificationsAfter` (oldest first, 200 at a time)
+  on each NOTIFY and every 30 s. The LISTEN connection is taken out of the
+  pool for good (`Hijack`) and reconnects with backoff from 1 s to 30 s. A
+  subscriber more than 256 rows behind is dropped, which closes its stream;
+  the client reconnects and backfills. discord_service stops the broker before
+  `GracefulStop`, which would otherwise wait on the open streams, and logs
+  each stream's close (`inbox stream: closed after 31s (0 open)`).
+- **Stream handler** (`apps/grpc/discord_service/inbox_stream.go`): it
+  subscribes first, sends the backfill, then live rows, skipping any id it
+  has already sent.
+- **Envoy:** a `path` match for `StreamNotifications` with `timeout: 0s`,
+  placed before the InboxService prefix route.
+- **SSE route** (`app/api/inbox/stream/route.ts`): `retry: 3000`, a `: ping`
+  every 15 s, and an `id:` on every event, heartbeats included, so
+  `Last-Event-ID` is always the stream's position. `?after=` is for a new
+  `EventSource` opened after the browser gave up. A client disconnect aborts
+  the gRPC call. The standalone production server doesn't gzip it, even when
+  the browser asks (`no-transform`).
+- **Provider** (`components/inbox/inbox-live-provider.tsx`, in
+  `lib/providers.tsx`):
+  - Puts each alert at the top of every cached feed whose filters would show
+    it. The filters mirror `ListNotifications`.
+  - Refreshes the channel list (unread counts) 400 ms after the last event.
+  - A fresh connection refetches feeds and counts at its first heartbeat,
+    which covers anything stored since the page loaded. A resumed connection
+    relies on its backfill, unless the heartbeat says `resync`.
+  - Pings are batched over 1.2 s, so a scheduler run gives one "6 new alerts"
+    toast. There's no ping when all of an alert's channels are muted, or when
+    the inbox view showing it is on screen.
+  - Desktop notifications only fire while the tab is hidden and only with
+    permission granted. The chime is synthesized with Web Audio (no asset),
+    and audio is unlocked on the first click or key press.
+  - The tab title gets the sidebar badge's count, e.g. "(3) Kovich Stock
+    Alerts", re-applied when Next rewrites `<head>`. (The root layout's
+    title was still "Create Next App".)
+  - Status is Connecting → Live at the first heartbeat, and Reconnecting
+    after 2 errors in a row. While Reconnecting, it refetches counts and
+    feeds every 30 s. The P4 hooks no longer poll at all.
+- **Notifications menu** in the Inbox header
+  (`components/inbox/inbox-notify-settings.tsx`): pop-up in the app (on by
+  default), desktop notifications (asks permission), and sound (plays a
+  sample), saved with `atomWithStorage` (`lib/store/inbox-live.ts`).
+- **Limit:** over plain HTTP/1.1, each tab's stream uses one of the
+  browser's ~6 connections to the host, so many open tabs can stall page
+  loads. A TLS proxy in front of prod normally speaks HTTP/2, where this
+  doesn't apply; check it after deploy.
+- **Verified locally:**
+  - Unit tests for the broker and handler: ordering, batches, a slow
+    subscriber, the safety poll, listener retry, a write landing mid-backfill,
+    resync, heartbeats and shutdown.
+  - An integration test on Postgres: NOTIFY reaches the stream in about
+    25 ms, and a reconnect backfills.
+  - Headless Chrome:
+    - A test alert reached the open inbox in 161 ms, with no toast.
+    - On another page: a toast, the title count, and its View link.
+    - Desktop notification and chime while hidden; not marked read until
+      visible.
+    - A batch gave one toast; a muted channel stayed quiet.
+    - Stopping discord_service showed Reconnecting; on restart the alerts
+      written meanwhile were backfilled.
+  - curl: the stream held for 70 s through Envoy (4 heartbeats, 4 pings); a
+    disconnect closed the server stream within a second.
 
 ---
 

@@ -321,6 +321,33 @@ export interface MarkReadRequest {
 export interface MarkReadResponse {
 }
 
+export interface StreamNotificationsRequest {
+  /**
+   * Notifications with a larger id are sent first (the reconnect backfill, at
+   * most 200), then live ones as they're stored. 0 = live only, from now.
+   */
+  afterId: number;
+}
+
+/**
+ * The stream's position: every notification up to latest_id has been sent, or
+ * came before after_id. Sent once the backfill is done, then every 20 s, which
+ * also keeps proxies from closing a quiet stream.
+ */
+export interface InboxHeartbeat {
+  latestId: number;
+  /**
+   * More than the backfill limit was missed: refetch the feed rather than
+   * relying on the stream for what came before latest_id.
+   */
+  resync: boolean;
+}
+
+export interface StreamNotificationsResponse {
+  notification?: InboxNotification | undefined;
+  heartbeat?: InboxHeartbeat | undefined;
+}
+
 export interface PreviewRoutingRequest {
   ticker: string;
   timeframe: string;
@@ -3600,6 +3627,230 @@ export const MarkReadResponse: MessageFns<MarkReadResponse> = {
   },
 };
 
+function createBaseStreamNotificationsRequest(): StreamNotificationsRequest {
+  return { afterId: 0 };
+}
+
+export const StreamNotificationsRequest: MessageFns<StreamNotificationsRequest> = {
+  encode(message: StreamNotificationsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.afterId !== 0) {
+      writer.uint32(8).int64(message.afterId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): StreamNotificationsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseStreamNotificationsRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.afterId = longToNumber(reader.int64());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): StreamNotificationsRequest {
+    return {
+      afterId: isSet(object.afterId)
+        ? globalThis.Number(object.afterId)
+        : isSet(object.after_id)
+        ? globalThis.Number(object.after_id)
+        : 0,
+    };
+  },
+
+  toJSON(message: StreamNotificationsRequest): unknown {
+    const obj: any = {};
+    if (message.afterId !== 0) {
+      obj.afterId = Math.round(message.afterId);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<StreamNotificationsRequest>, I>>(base?: I): StreamNotificationsRequest {
+    return StreamNotificationsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<StreamNotificationsRequest>, I>>(object: I): StreamNotificationsRequest {
+    const message = createBaseStreamNotificationsRequest();
+    message.afterId = object.afterId ?? 0;
+    return message;
+  },
+};
+
+function createBaseInboxHeartbeat(): InboxHeartbeat {
+  return { latestId: 0, resync: false };
+}
+
+export const InboxHeartbeat: MessageFns<InboxHeartbeat> = {
+  encode(message: InboxHeartbeat, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.latestId !== 0) {
+      writer.uint32(8).int64(message.latestId);
+    }
+    if (message.resync !== false) {
+      writer.uint32(16).bool(message.resync);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): InboxHeartbeat {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseInboxHeartbeat();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.latestId = longToNumber(reader.int64());
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.resync = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): InboxHeartbeat {
+    return {
+      latestId: isSet(object.latestId)
+        ? globalThis.Number(object.latestId)
+        : isSet(object.latest_id)
+        ? globalThis.Number(object.latest_id)
+        : 0,
+      resync: isSet(object.resync) ? globalThis.Boolean(object.resync) : false,
+    };
+  },
+
+  toJSON(message: InboxHeartbeat): unknown {
+    const obj: any = {};
+    if (message.latestId !== 0) {
+      obj.latestId = Math.round(message.latestId);
+    }
+    if (message.resync !== false) {
+      obj.resync = message.resync;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<InboxHeartbeat>, I>>(base?: I): InboxHeartbeat {
+    return InboxHeartbeat.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<InboxHeartbeat>, I>>(object: I): InboxHeartbeat {
+    const message = createBaseInboxHeartbeat();
+    message.latestId = object.latestId ?? 0;
+    message.resync = object.resync ?? false;
+    return message;
+  },
+};
+
+function createBaseStreamNotificationsResponse(): StreamNotificationsResponse {
+  return { notification: undefined, heartbeat: undefined };
+}
+
+export const StreamNotificationsResponse: MessageFns<StreamNotificationsResponse> = {
+  encode(message: StreamNotificationsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.notification !== undefined) {
+      InboxNotification.encode(message.notification, writer.uint32(10).fork()).join();
+    }
+    if (message.heartbeat !== undefined) {
+      InboxHeartbeat.encode(message.heartbeat, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): StreamNotificationsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseStreamNotificationsResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.notification = InboxNotification.decode(reader, reader.uint32());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.heartbeat = InboxHeartbeat.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): StreamNotificationsResponse {
+    return {
+      notification: isSet(object.notification) ? InboxNotification.fromJSON(object.notification) : undefined,
+      heartbeat: isSet(object.heartbeat) ? InboxHeartbeat.fromJSON(object.heartbeat) : undefined,
+    };
+  },
+
+  toJSON(message: StreamNotificationsResponse): unknown {
+    const obj: any = {};
+    if (message.notification !== undefined) {
+      obj.notification = InboxNotification.toJSON(message.notification);
+    }
+    if (message.heartbeat !== undefined) {
+      obj.heartbeat = InboxHeartbeat.toJSON(message.heartbeat);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<StreamNotificationsResponse>, I>>(base?: I): StreamNotificationsResponse {
+    return StreamNotificationsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<StreamNotificationsResponse>, I>>(object: I): StreamNotificationsResponse {
+    const message = createBaseStreamNotificationsResponse();
+    message.notification = (object.notification !== undefined && object.notification !== null)
+      ? InboxNotification.fromPartial(object.notification)
+      : undefined;
+    message.heartbeat = (object.heartbeat !== undefined && object.heartbeat !== null)
+      ? InboxHeartbeat.fromPartial(object.heartbeat)
+      : undefined;
+    return message;
+  },
+};
+
 function createBasePreviewRoutingRequest(): PreviewRoutingRequest {
   return { ticker: "", timeframe: "", conditions: [], pair: "" };
 }
@@ -4573,6 +4824,15 @@ export const InboxServiceDefinition = {
       responseStream: false,
       options: {},
     },
+    /** Live: stays open, so Envoy routes it without the 30 s timeout. */
+    streamNotifications: {
+      name: "StreamNotifications",
+      requestType: StreamNotificationsRequest,
+      requestStream: false,
+      responseType: StreamNotificationsResponse,
+      responseStream: true,
+      options: {},
+    },
     /** Tools */
     previewRouting: {
       name: "PreviewRouting",
@@ -4652,6 +4912,11 @@ export interface InboxServiceImplementation<CallContextExt = {}> {
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<GetUnreadCountsResponse>>;
   markRead(request: MarkReadRequest, context: CallContext & CallContextExt): Promise<DeepPartial<MarkReadResponse>>;
+  /** Live: stays open, so Envoy routes it without the 30 s timeout. */
+  streamNotifications(
+    request: StreamNotificationsRequest,
+    context: CallContext & CallContextExt,
+  ): ServerStreamingMethodResult<DeepPartial<StreamNotificationsResponse>>;
   /** Tools */
   previewRouting(
     request: PreviewRoutingRequest,
@@ -4718,6 +4983,11 @@ export interface InboxServiceClient<CallOptionsExt = {}> {
     options?: CallOptions & CallOptionsExt,
   ): Promise<GetUnreadCountsResponse>;
   markRead(request: DeepPartial<MarkReadRequest>, options?: CallOptions & CallOptionsExt): Promise<MarkReadResponse>;
+  /** Live: stays open, so Envoy routes it without the 30 s timeout. */
+  streamNotifications(
+    request: DeepPartial<StreamNotificationsRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): AsyncIterable<StreamNotificationsResponse>;
   /** Tools */
   previewRouting(
     request: DeepPartial<PreviewRoutingRequest>,
@@ -4785,6 +5055,8 @@ function isObject(value: any): boolean {
 function isSet(value: any): boolean {
   return value !== null && value !== undefined;
 }
+
+export type ServerStreamingMethodResult<Response> = { [Symbol.asyncIterator](): AsyncIterator<Response, void> };
 
 export interface MessageFns<T> {
   encode(message: T, writer?: BinaryWriter): BinaryWriter;
