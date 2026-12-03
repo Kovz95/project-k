@@ -125,6 +125,60 @@ type HourlyPrice struct {
 	UpdatedAt pgtype.Timestamptz
 }
 
+type InboxChannel struct {
+	ID          pgtype.UUID
+	Name        string
+	Description string
+	Category    string
+	Color       string
+	Position    int32
+	Enabled     bool
+	Muted       bool
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
+type InboxChannelRule struct {
+	ID         int64
+	ChannelID  pgtype.UUID
+	Kind       string
+	Value      string
+	Timeframes []string
+}
+
+type InboxDelivery struct {
+	ChannelID      pgtype.UUID
+	NotificationID int64
+}
+
+type InboxNotification struct {
+	ID         int64
+	CreatedAt  pgtype.Timestamptz
+	Source     string
+	AlertID    pgtype.Text
+	AlertName  string
+	Ticker     string
+	Pair       pgtype.Text
+	StockName  string
+	Timeframe  string
+	Exchange   string
+	Economy    string
+	Isin       string
+	Conditions []byte
+}
+
+type InboxReadState struct {
+	Scope      string
+	LastReadID int64
+	UpdatedAt  pgtype.Timestamptz
+}
+
+type InboxRoute struct {
+	RouteKey  string
+	Timeframe string
+	ChannelID pgtype.UUID
+}
+
 type MonthlyPrice struct {
 	Ticker      string
 	MonthEnding pgtype.Date

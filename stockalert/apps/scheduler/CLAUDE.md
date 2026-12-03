@@ -109,8 +109,8 @@ The `Common` struct holds all dependencies. The `Execute()` method is the main j
    - Daily/weekly/monthly: check the alert tickers have the session's daily bar (`freshness.go`; session = `calendar.LastFinalSession`). If most are one session behind (FMP late), return `ErrSessionBarMissing`: the worker's `RetryDelayFunc` re-runs the job in 15 min, up to 4 times. Otherwise alerts with a stale ticker get a "no price data" result through `alert.WithPrecheck` instead of evaluating yesterday's bar again.
 5. Pre-warm price cache via `Checker.PreWarmCache()`
 6. Evaluate alerts via `Checker.CheckAlerts()` with trigger callback
-7. Trigger callback accumulates Discord embeds
-8. Flush accumulated embeds
+7. Trigger callback accumulates Discord embeds and queues the same alert for the in-app inbox (`Common.Inbox`, nil when `INBOX_ENABLED=false`)
+8. Flush the inbox first (`flushInbox`: one DB transaction on its own 30 s timeout, errors only logged), then the accumulated embeds
 9. Report success/error to status manager and Discord
 
 **Shadow mode:** When `SCHEDULER_SHADOW_MODE=true`, writes triggered alert IDs to JSON files for Go-vs-Python comparison.

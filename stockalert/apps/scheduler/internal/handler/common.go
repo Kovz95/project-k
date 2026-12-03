@@ -17,6 +17,7 @@ import (
 	"stockalert/calendar"
 	db "stockalert/database/generated"
 	"stockalert/discord"
+	"stockalert/inbox"
 
 	"stockalert/apps/scheduler/internal/hourlyneed"
 	"stockalert/apps/scheduler/internal/price"
@@ -61,6 +62,12 @@ type Common struct {
 	Portfolios     *discord.PortfolioResolver
 	CustomChannels *discord.CustomChannelResolver
 	TickerChannels *discord.TickerChannelResolver
+
+	// Inbox stores triggered alerts for the app's in-app channels, alongside
+	// Discord (docs/IN_APP_ALERT_CHANNELS_PLAN.md). Nil when INBOX_ENABLED=false.
+	// It is flushed before the Discord accumulator, and its errors are only
+	// logged: in-app delivery never blocks or fails Discord, or the job.
+	Inbox inbox.Sink
 
 	// Discord webhooks for status (start/complete/error). Empty = no status notifications.
 	WebhookDaily   string
@@ -307,6 +314,8 @@ func (c *Common) Execute(ctx context.Context, exchange, timeframe string, status
 		// Flush any embeds already accumulated for alerts that triggered before
 		// the failure, so they are actually sent by THIS job rather than left in
 		// the shared accumulator to be flushed (misattributed) by a later job.
+		// The inbox goes first, the same as on success.
+		c.flushInbox(ctx, logger)
 		c.Accum.FlushAll()
 		c.reportError(ctx, runTime, exchange, timeframe, err, statusNotifier)
 		return nil, nil, err
@@ -332,6 +341,9 @@ func (c *Common) Execute(ctx context.Context, exchange, timeframe string, status
 		writeShadowOutput(c.Logger, c.ShadowDir, exchange, timeframe, runTime, shadowTriggered, stats)
 	}
 
+	// In-app first: it's a quick DB write, while Discord sends are throttled to
+	// one per webhook every couple of seconds.
+	c.flushInbox(ctx, logger)
 	logger.Debug("flushing accumulated Discord embeds")
 	c.Accum.FlushAll()
 	c.reportSuccess(ctx, runTime, start, exchange, timeframe, priceStats, alertStats, statusNotifier)
@@ -402,7 +414,7 @@ func (c *Common) dispatchTriggered(ctx context.Context, a db.Alert, result alert
 	if stockName == "" {
 		stockName = textStr(a.StockName)
 	}
-	embed := discord.FormatAlertEmbed(discord.AlertInfo{
+	info := discord.AlertInfo{
 		Name:       a.Name,
 		Ticker:     ticker,
 		StockName:  stockName,
@@ -413,7 +425,26 @@ func (c *Common) dispatchTriggered(ctx context.Context, a db.Alert, result alert
 		ISIN:       c.Router.GetISIN(ticker),
 		Conditions: conditions,
 		Values:     values,
-	})
+	}
+	embed := discord.FormatAlertEmbed(info)
+
+	isRatio := a.IsRatio.Bool && a.IsRatio.Valid
+	pair := ""
+	if isRatio && a.Ticker1.Valid && a.Ticker2.Valid {
+		pair = a.Ticker1.String + "/" + a.Ticker2.String
+	}
+
+	// The in-app inbox gets the same alert (routed to its own channels when
+	// the job flushes).
+	if c.Inbox != nil {
+		c.Inbox.Add(inbox.FromAlertInfo(info, inbox.Meta{
+			Source:  inbox.SourceScheduler,
+			AlertID: result.AlertID,
+			IsRatio: isRatio,
+			Pair:    pair,
+			IsETF:   c.Router.IsETF(ticker),
+		}))
+	}
 
 	// Fan-out with per-call URL dedup.
 	seen := make(map[string]bool)
@@ -453,10 +484,6 @@ func (c *Common) dispatchTriggered(ctx context.Context, a db.Alert, result alert
 	// 4. Ticker channel webhooks (filtered by the alert's timeframe). For a ratio
 	// alert, also pass the pair so pair-keyed channels can match.
 	if c.TickerChannels != nil {
-		pair := ""
-		if a.IsRatio.Bool && a.IsRatio.Valid && a.Ticker1.Valid && a.Ticker2.Valid {
-			pair = a.Ticker1.String + "/" + a.Ticker2.String
-		}
 		tickerURLs, err := c.TickerChannels.ResolveWebhooks(ctx, ticker, pair, timeframe)
 		if err != nil {
 			logger.Warn("ticker channel resolver error", "error", err, "ticker", ticker)
@@ -471,6 +498,28 @@ func (c *Common) dispatchTriggered(ctx context.Context, a db.Alert, result alert
 		"ticker", ticker,
 		"destinations", len(seen),
 	)
+}
+
+// inboxFlushTimeout bounds the in-app write at the end of a job.
+const inboxFlushTimeout = 30 * time.Second
+
+// flushInbox stores the queued in-app notifications. It gets its own timeout,
+// detached from the job's deadline (which may be nearly spent after a long
+// price update), and only logs failures: Discord and the job go on regardless.
+func (c *Common) flushInbox(ctx context.Context, logger *slog.Logger) {
+	if c.Inbox == nil {
+		return
+	}
+	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), inboxFlushTimeout)
+	defer cancel()
+	n, err := c.Inbox.Flush(fctx)
+	if err != nil {
+		logger.Warn("in-app inbox flush failed; Discord unaffected", "error", err)
+		return
+	}
+	if n > 0 {
+		logger.Info("in-app inbox stored triggered alerts", "count", n)
+	}
 }
 
 func (c *Common) reportSuccess(ctx context.Context, runTime, start time.Time, exchange, timeframe string, priceStats *discord.PriceStats, alertStats *discord.AlertStats, statusNotifier *discord.StatusNotifier) {

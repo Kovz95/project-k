@@ -40,6 +40,9 @@ type tickerChannelEntry struct {
 	Pairs []string `json:"pairs"`
 }
 
+// PairKey is pairKey for other packages (the in-app inbox's pair rules).
+func PairKey(pair string) string { return pairKey(pair) }
+
 // pairKey normalizes a "T1/T2" pair to an order-insensitive uppercase key so
 // AAPL/MSFT and MSFT/AAPL collide. Returns "" if the input is not two non-empty
 // tickers separated by a single "/".

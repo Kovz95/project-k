@@ -15,6 +15,7 @@ import (
 	db "stockalert/database/generated"
 	"stockalert/discord"
 	alertv1 "stockalert/gen/go/alert/v1"
+	"stockalert/inbox"
 )
 
 func (s *Server) EvaluateExchange(ctx context.Context, req *alertv1.EvaluateExchangeRequest) (*alertv1.EvaluateExchangeResponse, error) {
@@ -72,6 +73,9 @@ func (s *Server) EvaluateExchange(ctx context.Context, req *alertv1.EvaluateExch
 	s.evalMu.Lock()
 	defer s.evalMu.Unlock()
 	defer s.accum.FlushAll()
+	// Deferred after FlushAll so it runs before it: in-app first, as in the
+	// worker. Errors are only logged.
+	defer s.flushInbox(ctx)
 
 	// 3. Pre-warm alert checker cache
 	since := sinceDate(timeframe)
@@ -96,7 +100,7 @@ func (s *Server) EvaluateExchange(ctx context.Context, req *alertv1.EvaluateExch
 		} else if parsed, err := alert.ExtractConditions(a.Conditions); err == nil && len(parsed) > 0 {
 			conditions = parsed
 		}
-		embed := discord.FormatAlertEmbed(discord.AlertInfo{
+		info := discord.AlertInfo{
 			Name:       a.Name,
 			Ticker:     ticker,
 			StockName:  pgText(a.StockName),
@@ -107,8 +111,26 @@ func (s *Server) EvaluateExchange(ctx context.Context, req *alertv1.EvaluateExch
 			ISIN:       s.router.GetISIN(ticker),
 			Conditions: conditions,
 			Values:     values,
-		})
-		s.accum.Add(webhookURL, embed)
+		}
+		s.accum.Add(webhookURL, discord.FormatAlertEmbed(info))
+
+		// In-app channels get the alert with their full routing (economy plus
+		// condition/ticker/portfolio rules), even though this path's Discord
+		// send is economy-only.
+		if s.inbox != nil {
+			isRatio := a.IsRatio.Bool && a.IsRatio.Valid
+			pair := ""
+			if isRatio && a.Ticker1.Valid && a.Ticker2.Valid {
+				pair = a.Ticker1.String + "/" + a.Ticker2.String
+			}
+			s.inbox.Add(inbox.FromAlertInfo(info, inbox.Meta{
+				Source:  inbox.SourceManualEval,
+				AlertID: result.AlertID,
+				IsRatio: isRatio,
+				Pair:    pair,
+				IsETF:   s.router.IsETF(ticker),
+			}))
+		}
 	}
 
 	stats, err := s.checker.CheckAlerts(ctx, alerts, timeframe, onTriggered)
@@ -135,6 +157,24 @@ func (s *Server) EvaluateExchange(ctx context.Context, req *alertv1.EvaluateExch
 		PricesUpdated:   int32(0),
 		DurationSeconds: dur,
 	}, nil
+}
+
+// flushInbox stores the evaluation's in-app notifications on a context of its
+// own (the RPC's may be cancelled by now), logging rather than failing.
+func (s *Server) flushInbox(ctx context.Context) {
+	if s.inbox == nil {
+		return
+	}
+	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	n, err := s.inbox.Flush(fctx)
+	if err != nil {
+		slog.Warn("in-app inbox flush failed; Discord unaffected", "error", err)
+		return
+	}
+	if n > 0 {
+		slog.Info("in-app inbox stored triggered alerts", "count", n, "source", inbox.SourceManualEval)
+	}
 }
 
 func sinceDate(timeframe string) time.Time {

@@ -8,6 +8,7 @@ import (
 	"stockalert/alert"
 	"stockalert/discord"
 	alertv1 "stockalert/gen/go/alert/v1"
+	"stockalert/inbox"
 )
 
 // Server implements the AlertService gRPC server.
@@ -17,6 +18,9 @@ type Server struct {
 	checker *alert.Checker
 	router  *discord.Router
 	accum   *discord.Accumulator
+	// inbox stores EvaluateExchange's triggered alerts for the in-app channels
+	// (docs/IN_APP_ALERT_CHANNELS_PLAN.md). Nil when INBOX_ENABLED=false.
+	inbox   inbox.Sink
 	updater *priceUpdater
 	// evalMu serializes EvaluateExchange. The Checker's deferred audit/trigger
 	// buffers and the shared Discord Accumulator are process-global mutable
@@ -32,6 +36,7 @@ func NewServer(
 	checker *alert.Checker,
 	router *discord.Router,
 	accum *discord.Accumulator,
+	inboxSink inbox.Sink,
 	updater *priceUpdater,
 ) *Server {
 	return &Server{
@@ -39,6 +44,7 @@ func NewServer(
 		checker: checker,
 		router:  router,
 		accum:   accum,
+		inbox:   inboxSink,
 		updater: updater,
 	}
 }

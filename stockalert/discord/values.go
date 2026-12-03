@@ -27,6 +27,10 @@ type ConditionValues struct {
 	Readings []Reading
 }
 
+// Text is the values as the embed shows them after the condition (see text).
+// The in-app inbox stores it so both destinations show the same values.
+func (v ConditionValues) Text() string { return v.text() }
+
 // text renders the values: "**38.21**" against a literal, "**182.40** vs
 // **178.65** (+2.1%)" between two computed sides, several readings joined by
 // "; ", and "(not met)" appended for a condition that didn't hold (an alert with

@@ -12,6 +12,7 @@ COPY calendar ./calendar
 COPY database ./database
 COPY discord ./discord
 COPY expr ./expr
+COPY inbox ./inbox
 COPY indicator ./indicator
 COPY apps/scheduler ./apps/scheduler
 
@@ -26,6 +27,7 @@ COPY calendar/ calendar/
 COPY database/ database/
 COPY discord/ discord/
 COPY expr/ expr/
+COPY inbox/ inbox/
 COPY indicator/ indicator/
 COPY apps/scheduler/ apps/scheduler/
 

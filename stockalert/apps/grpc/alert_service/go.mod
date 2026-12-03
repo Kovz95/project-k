@@ -11,6 +11,7 @@ require (
 	stockalert/database v0.0.0
 	stockalert/discord v0.0.0
 	stockalert/gen/go v0.0.0
+	stockalert/inbox v0.0.0
 	stockalert/indicator v0.0.0
 )
 
@@ -34,5 +35,6 @@ replace (
 	stockalert/discord => ../../../discord
 	stockalert/expr => ../../../expr
 	stockalert/gen/go => ../../../gen/go
+	stockalert/inbox => ../../../inbox
 	stockalert/indicator => ../../../indicator
 )

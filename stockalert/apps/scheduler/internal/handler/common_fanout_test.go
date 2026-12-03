@@ -56,6 +56,7 @@ func (f *fixedRouter) ResolveWebhookURL(_, _, _ string, _ bool) string { return 
 func (f *fixedRouter) GetEconomy(_ string) string                      { return "" }
 func (f *fixedRouter) GetISIN(_ string) string                         { return "" }
 func (f *fixedRouter) GetName(_ string) string                         { return "" }
+func (f *fixedRouter) IsETF(_ string) bool                             { return false }
 
 // ---- Fake portfolio queries ----
 

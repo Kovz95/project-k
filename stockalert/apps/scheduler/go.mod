@@ -9,6 +9,7 @@ require (
 	stockalert/calendar v0.0.0
 	stockalert/database v0.0.0
 	stockalert/discord v0.0.0
+	stockalert/inbox v0.0.0
 	stockalert/indicator v0.0.0
 )
 
@@ -38,5 +39,6 @@ replace (
 	stockalert/database => ../../database
 	stockalert/discord => ../../discord
 	stockalert/expr => ../../expr
+	stockalert/inbox => ../../inbox
 	stockalert/indicator => ../../indicator
 )

@@ -12,6 +12,7 @@ COPY alert ./alert
 COPY calendar ./calendar
 COPY discord ./discord
 COPY expr ./expr
+COPY inbox ./inbox
 COPY indicator ./indicator
 
 # Download dependencies
