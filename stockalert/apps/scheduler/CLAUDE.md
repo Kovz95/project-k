@@ -116,7 +116,7 @@ The `Common` struct holds all dependencies. The `Execute()` method is the main j
 
 ### `internal/handler/daily.go`, `weekly.go`, `hourly.go` — Task Handlers
 
-Thin wrappers that implement `asynq.Handler`. Each unmarshals the `Payload` and delegates to `Common.Execute()`. Hourly handler checks `calendar.IsExchangeOpen()` and returns `SkipRetry` if market is closed.
+Thin wrappers that implement `asynq.Handler`. Each unmarshals the `Payload` and delegates to `Common.Execute()`. Hourly handler checks `calendar.IsExchangeOpen()` and returns `SkipRetry` if market is closed, except within `hourlyCloseGrace` (30 min) after today's close (`calendar.ClosedWithin`), so the session's last candle (NYSE 15:30–16:00, run 16:10) is evaluated.
 
 ### `internal/schedule/scheduler.go` — Schedule Loop
 
@@ -126,7 +126,7 @@ Runs every 15 minutes. For each cycle:
 - **Weekly:** Same as daily, but only on Fridays.
 - **Hourly:** Enqueues with `ProcessAt(candle close + 10min)`, `Unique(1h)`. Only when exchange is open **and** some alert on that exchange needs hourly bars (`internal/hourlyneed`, built on the shared `alert.NeedsHourly` / `alert.ReadTickers`); otherwise no task and no FMP candle probe (logged as `hourly_skipped_no_alerts`). Nothing happens at alert-creation time: a new hourly alert is picked up by the next 15-min cycle. A stopped (paused) hourly queue stays stopped. The scheduler gRPC service applies the same rule for the Scheduler Status page's hourly rows and its Start button (`apps/grpc/scheduler_service/hourly_need.go`).
 
-Uses FMP API to fetch real market hours (with fallback to calendar). `nextHourlyRunTime()` probes FMP to detect actual candle duration (handles lunch breaks, 30min/15min candles for non-US exchanges).
+Uses FMP API to fetch real market hours (with fallback to calendar). `nextHourlyRunTime()` probes FMP to detect actual candle duration (handles lunch breaks, 30min/15min candles for non-US exchanges). The session's last candle is capped at the session close (`calendar.CapAtSessionClose`, half-days included), so NYSE runs at 10:40, 11:40, …, 15:40 and 16:10. When FMP's newest candle is too old to time from (e.g. just after the open, before today's first candle is published) it falls back to `calendar.NextHourlyCandleClose` rather than enqueueing a past time that would run at once on yesterday's bars. The scheduler gRPC service uses `calendar.NextHourlyCandleClose` for the status page's Next Run and the Start button.
 
 "Task already exists" errors are expected (due to Unique dedup) and logged at Debug level.
 
@@ -136,7 +136,7 @@ Orchestrates FMP API calls and bulk price upserts:
 
 - **Daily:** INCREMENTAL (`daily_incremental.go`): tickers with stored bars in the last 30 days fetch only the last 15 bars (`timeseries=15`); if the overlapping closes disagree (split/back-adjustment, rel tol 2e-4, newest stored bar skipped) or fewer than 2 overlap, the ticker falls back to the full 750-bar download. New/gapped tickers get the full download. FMP bills bandwidth — never go back to full-history-every-run. Logs `daily FMP fetch tail=… full=… failed=…`.
 - **Weekly:** same incremental daily refresh, then weekly bars rebuilt from stored dailies for the last 5 weeks (all fetched weeks for a full download), `UpsertWeeklyPrice`. Monthly: same, last 3 months.
-- **Hourly:** Parallel fetch (configurable concurrency), bulk upsert in 10k-row chunks via `BulkUpsertHourlyPrices`. Only the tickers an alert reads at hourly resolution (hourly timeframe, a `_hourly` operand, or an hourly mixed-timeframe group; ratio alerts → both legs) — not the whole exchange. `SCHEDULER_HOURLY_ALL_TICKERS=true` restores fetching every ticker (needed only if the hourly scanner/charts must stay fresh for all names).
+- **Hourly:** Parallel fetch (configurable concurrency), bulk upsert in 10k-row chunks via `BulkUpsertHourlyPrices`. Only the tickers an alert reads at hourly resolution (hourly timeframe, a `_hourly` operand, or an hourly mixed-timeframe group; ratio alerts → both legs) — not the whole exchange. `SCHEDULER_HOURLY_ALL_TICKERS=true` restores fetching every ticker (needed only if the hourly scanner/charts must stay fresh for all names). FMP's `/historical-chart/1hour` includes the candle still forming; `ClosedHourlyRows` (`candle_timing.go`) drops it before the upsert, so an hourly alert's `[-1]` is the hour that just closed, not 10 minutes of the next one.
 
 Returns `PriceStats{Total, Updated, Failed, Skipped}`.
 

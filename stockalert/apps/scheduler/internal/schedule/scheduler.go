@@ -273,12 +273,10 @@ func (s *Scheduler) scheduleAll(ctx context.Context) {
 // When an FMP fetcher is available it calls price.NextHourlyCandleEnd to get
 // the actual candle end time from live data — this handles exchanges with lunch
 // breaks and candles that drift between :00 and :30 alignment. On any FMP
-// error it logs a warning and falls back to arithmetic.
-//
-// Arithmetic fallback uses the HourlyAlignment map to determine candle
-// duration ("half"=30m, "quarter"=15m, default=60m) then truncates now to
-// that duration and adds hourlyOffset, advancing by one candle if the window
-// has already passed.
+// error (including FMP's newest candle being too old, as just after the open)
+// it logs a warning and falls back to the calendar (arithmeticHourlyRunTime).
+// Both cap the session's last candle at the close, so NYSE's last run of the
+// day fires at 16:10 for the 15:30–16:00 candle.
 func (s *Scheduler) nextHourlyRunTime(ctx context.Context, now time.Time, exchange string) time.Time {
 	if s.fmp != nil {
 		candleEnd, err := price.NextHourlyCandleEnd(ctx, exchange, now, s.fmp)
@@ -294,43 +292,12 @@ func (s *Scheduler) nextHourlyRunTime(ctx context.Context, now time.Time, exchan
 	return arithmeticHourlyRunTime(now, exchange)
 }
 
-// arithmeticHourlyRunTime is the fallback when FMP candle data is unavailable.
-// It mirrors the logic in the gRPC schedule_handler: for "half"/"quarter"
-// exchanges it uses UTC-aligned truncation; for "hour" exchanges it accounts
-// for the exchange's local timezone and open-minute offset so that, e.g.,
-// NYSE (opens 9:30 ET) targets 10:30, 11:30, … rather than 10:00, 11:00, …
+// arithmeticHourlyRunTime is the fallback when FMP candle data is unavailable
+// or stale: hourlyOffset after the next candle close from the exchange
+// calendar (calendar.NextHourlyCandleClose: the candle alignment and open
+// minute, so NYSE targets 10:30, 11:30, …, and the last candle is capped at the
+// 16:00 close). The scheduler gRPC service uses the same calendar function for
+// the status page and the Start button.
 func arithmeticHourlyRunTime(now time.Time, exchange string) time.Time {
-	alignment := calendar.HourlyAlignment[exchange]
-
-	switch alignment {
-	case "half":
-		const d = 30 * time.Minute
-		t := now.Truncate(d).Add(d)
-		if !t.After(now) {
-			t = t.Add(d)
-		}
-		return t.Add(hourlyOffset)
-	case "quarter":
-		const d = 15 * time.Minute
-		t := now.Truncate(d).Add(d)
-		if !t.After(now) {
-			t = t.Add(d)
-		}
-		return t.Add(hourlyOffset)
-	default: // "hour"
-		loc := time.UTC
-		if tz := calendar.GetCalendarTimezone(exchange); tz != "" {
-			if l, err := time.LoadLocation(tz); err == nil {
-				loc = l
-			}
-		}
-		openMinute := calendar.GetHourlyOpenMinute(exchange)
-		local := now.In(loc)
-		y, mo, d, h := local.Year(), local.Month(), local.Day(), local.Hour()
-		candidate := time.Date(y, mo, d, h, openMinute, 0, 0, loc)
-		if !candidate.After(now) {
-			candidate = candidate.Add(time.Hour)
-		}
-		return candidate.UTC().Add(hourlyOffset)
-	}
+	return calendar.NextHourlyCandleClose(exchange, now).Add(hourlyOffset)
 }

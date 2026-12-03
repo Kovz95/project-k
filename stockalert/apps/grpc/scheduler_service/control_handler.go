@@ -220,8 +220,10 @@ func purgeQueue(inspector *asynq.Inspector, queue string, logger *slog.Logger) (
 }
 
 const (
-	enqueueDailyUnique  = 12 * time.Hour
-	enqueueHourlyUnique = 30 * time.Minute
+	enqueueDailyUnique = 12 * time.Hour
+	// enqueueHourlyUnique matches the worker's hourly Unique window; the task
+	// type, queue and payload are the same, so the two share one dedup key.
+	enqueueHourlyUnique = 1 * time.Hour
 )
 
 func isUniqueConflict(err error) bool {
@@ -320,7 +322,9 @@ func enqueueScheduleAll(ctx context.Context, client *asynq.Client, logger *slog.
 			}
 			payloadHourly, _ := json.Marshal(taskPayload{Exchange: exchange, Timeframe: "hourly"})
 			taskHourly := asynq.NewTask(taskName("hourly"), payloadHourly)
-			nextHourly := now.Add(enqueueHourlyUnique)
+			// Same timing as the worker: the next candle close (the session's
+			// last candle capped at the close) plus the run offset.
+			nextHourly := calendar.NextHourlyCandleClose(exchange, now).Add(hourlyRunOffset)
 			_, err := client.EnqueueContext(ctx, taskHourly, asynq.ProcessAt(nextHourly), asynq.Unique(enqueueHourlyUnique), asynq.Queue(queueHourly))
 			if err != nil {
 				if isUniqueConflict(err) {
