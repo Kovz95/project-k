@@ -466,10 +466,27 @@ func (u *priceUpdater) updateHourly(ctx context.Context, q *db.Queries, exchange
 			cutoff = lastDT.AddDate(0, 0, -bufferDays)
 		}
 
-		for _, r := range rows {
+		opens := make([]time.Time, len(rows))
+		var parsed []time.Time
+		for i, r := range rows {
 			t, err := time.ParseInLocation("2006-01-02 15:04:05", r.Date, loc)
 			if err != nil {
 				t, _ = time.Parse(time.RFC3339, r.Date)
+			}
+			opens[i] = t
+			if !t.IsZero() {
+				parsed = append(parsed, t)
+			}
+		}
+		// FMP includes the candle still forming; store only closed candles, as
+		// the scheduled hourly job does, so an hourly alert's [-1] is never a
+		// partial hour (calendar.HourlyCandleClosed).
+		closed := calendar.HourlyCandleClosed(exchange, parsed, time.Now())
+
+		for i, r := range rows {
+			t := opens[i]
+			if !t.IsZero() && !closed(t) {
+				continue
 			}
 			if !cutoff.IsZero() && t.Before(cutoff) {
 				continue
