@@ -11,6 +11,154 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const copyInboxRoutes = `-- name: CopyInboxRoutes :execrows
+INSERT INTO inbox_routes (route_key, timeframe, channel_id)
+SELECT route_key, $1::text, channel_id
+FROM inbox_routes
+WHERE timeframe = $2::text
+`
+
+type CopyInboxRoutesParams struct {
+	ToTimeframe   string
+	FromTimeframe string
+}
+
+func (q *Queries) CopyInboxRoutes(ctx context.Context, arg CopyInboxRoutesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, copyInboxRoutes, arg.ToTimeframe, arg.FromTimeframe)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const createInboxChannel = `-- name: CreateInboxChannel :one
+INSERT INTO inbox_channels (name, description, category, color, enabled, position)
+VALUES (
+    $1, $2, $3, $4, $5,
+    COALESCE((SELECT max(position) + 1 FROM inbox_channels WHERE category = $3), 0)
+)
+RETURNING id::text
+`
+
+type CreateInboxChannelParams struct {
+	Name        string
+	Description string
+	Category    string
+	Color       string
+	Enabled     bool
+}
+
+func (q *Queries) CreateInboxChannel(ctx context.Context, arg CreateInboxChannelParams) (string, error) {
+	row := q.db.QueryRow(ctx, createInboxChannel,
+		arg.Name,
+		arg.Description,
+		arg.Category,
+		arg.Color,
+		arg.Enabled,
+	)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const deleteInboxChannel = `-- name: DeleteInboxChannel :execrows
+DELETE FROM inbox_channels WHERE id = $1::uuid
+`
+
+func (q *Queries) DeleteInboxChannel(ctx context.Context, id pgtype.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteInboxChannel, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteInboxReadState = `-- name: DeleteInboxReadState :exec
+DELETE FROM inbox_read_state WHERE scope = $1
+`
+
+func (q *Queries) DeleteInboxReadState(ctx context.Context, scope string) error {
+	_, err := q.db.Exec(ctx, deleteInboxReadState, scope)
+	return err
+}
+
+const deleteInboxRoute = `-- name: DeleteInboxRoute :exec
+DELETE FROM inbox_routes WHERE route_key = $1 AND timeframe = $2
+`
+
+type DeleteInboxRouteParams struct {
+	RouteKey  string
+	Timeframe string
+}
+
+func (q *Queries) DeleteInboxRoute(ctx context.Context, arg DeleteInboxRouteParams) error {
+	_, err := q.db.Exec(ctx, deleteInboxRoute, arg.RouteKey, arg.Timeframe)
+	return err
+}
+
+const deleteInboxRoutesForTimeframe = `-- name: DeleteInboxRoutesForTimeframe :exec
+DELETE FROM inbox_routes WHERE timeframe = $1
+`
+
+func (q *Queries) DeleteInboxRoutesForTimeframe(ctx context.Context, timeframe string) error {
+	_, err := q.db.Exec(ctx, deleteInboxRoutesForTimeframe, timeframe)
+	return err
+}
+
+const deleteInboxRules = `-- name: DeleteInboxRules :exec
+DELETE FROM inbox_channel_rules
+WHERE channel_id = $1::uuid
+  AND (cardinality($2::text[]) = 0 OR kind = ANY($2::text[]))
+`
+
+type DeleteInboxRulesParams struct {
+	ChannelID pgtype.UUID
+	Kinds     []string
+}
+
+// A channel's rules of the given kinds (all kinds when @kinds is empty).
+func (q *Queries) DeleteInboxRules(ctx context.Context, arg DeleteInboxRulesParams) error {
+	_, err := q.db.Exec(ctx, deleteInboxRules, arg.ChannelID, arg.Kinds)
+	return err
+}
+
+const deleteOldInboxNotifications = `-- name: DeleteOldInboxNotifications :execrows
+DELETE FROM inbox_notifications
+WHERE id IN (
+    SELECT id FROM inbox_notifications
+    WHERE created_at < $1::timestamptz
+    ORDER BY id
+    LIMIT $2::int
+)
+`
+
+type DeleteOldInboxNotificationsParams struct {
+	Before   pgtype.Timestamptz
+	RowLimit int32
+}
+
+// Retention: one batch of notifications older than @before (deliveries cascade).
+func (q *Queries) DeleteOldInboxNotifications(ctx context.Context, arg DeleteOldInboxNotificationsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOldInboxNotifications, arg.Before, arg.RowLimit)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const inboxAllUnreadCount = `-- name: InboxAllUnreadCount :one
+SELECT count(*)::int
+FROM inbox_notifications
+WHERE id > COALESCE((SELECT last_read_id FROM inbox_read_state WHERE scope = 'all'), 0)
+`
+
+func (q *Queries) InboxAllUnreadCount(ctx context.Context) (int32, error) {
+	row := q.db.QueryRow(ctx, inboxAllUnreadCount)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const insertInboxDeliveries = `-- name: InsertInboxDeliveries :exec
 INSERT INTO inbox_deliveries (channel_id, notification_id)
 SELECT unnest($1::text[])::uuid, unnest($2::bigint[])
@@ -70,6 +218,336 @@ func (q *Queries) InsertInboxNotification(ctx context.Context, arg InsertInboxNo
 	return id, err
 }
 
+const insertInboxRouteIfAbsent = `-- name: InsertInboxRouteIfAbsent :execrows
+INSERT INTO inbox_routes (route_key, timeframe, channel_id)
+VALUES ($1, $2, $3::uuid)
+ON CONFLICT (route_key, timeframe) DO NOTHING
+`
+
+type InsertInboxRouteIfAbsentParams struct {
+	RouteKey  string
+	Timeframe string
+	ChannelID pgtype.UUID
+}
+
+func (q *Queries) InsertInboxRouteIfAbsent(ctx context.Context, arg InsertInboxRouteIfAbsentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertInboxRouteIfAbsent, arg.RouteKey, arg.Timeframe, arg.ChannelID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertInboxRule = `-- name: InsertInboxRule :exec
+INSERT INTO inbox_channel_rules (channel_id, kind, value, timeframes)
+VALUES ($1::uuid, $2, $3, $4::text[])
+`
+
+type InsertInboxRuleParams struct {
+	ChannelID  pgtype.UUID
+	Kind       string
+	Value      string
+	Timeframes []string
+}
+
+func (q *Queries) InsertInboxRule(ctx context.Context, arg InsertInboxRuleParams) error {
+	_, err := q.db.Exec(ctx, insertInboxRule,
+		arg.ChannelID,
+		arg.Kind,
+		arg.Value,
+		arg.Timeframes,
+	)
+	return err
+}
+
+const listDistinctEconomies = `-- name: ListDistinctEconomies :many
+SELECT DISTINCT rbics_economy::text AS economy
+FROM stock_metadata
+WHERE rbics_economy IS NOT NULL AND rbics_economy <> ''
+ORDER BY 1
+`
+
+func (q *Queries) ListDistinctEconomies(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, listDistinctEconomies)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var economy string
+		if err := rows.Scan(&economy); err != nil {
+			return nil, err
+		}
+		items = append(items, economy)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listInboxChannelNotifications = `-- name: ListInboxChannelNotifications :many
+SELECT n.id, n.created_at, n.source, n.alert_id, n.alert_name, n.ticker, n.pair,
+       n.stock_name, n.timeframe, n.exchange, n.economy, n.isin, n.conditions,
+       COALESCE((SELECT array_agg(d.channel_id::text ORDER BY d.channel_id)
+                 FROM inbox_deliveries d WHERE d.notification_id = n.id), '{}')::text[] AS channel_ids
+FROM inbox_deliveries dd
+JOIN inbox_notifications n ON n.id = dd.notification_id
+WHERE dd.channel_id = $1::uuid
+  AND ($2::bigint = 0 OR dd.notification_id < $2::bigint)
+  AND (cardinality($3::text[]) = 0 OR n.timeframe = ANY($3::text[]))
+  AND ($4::text = '' OR n.ticker ILIKE $4::text
+       OR COALESCE(n.pair, '') ILIKE $4::text)
+ORDER BY dd.notification_id DESC
+LIMIT $5::int
+`
+
+type ListInboxChannelNotificationsParams struct {
+	ChannelID     pgtype.UUID
+	BeforeID      int64
+	Timeframes    []string
+	TickerPattern string
+	RowLimit      int32
+}
+
+type ListInboxChannelNotificationsRow struct {
+	ID         int64
+	CreatedAt  pgtype.Timestamptz
+	Source     string
+	AlertID    pgtype.Text
+	AlertName  string
+	Ticker     string
+	Pair       pgtype.Text
+	StockName  string
+	Timeframe  string
+	Exchange   string
+	Economy    string
+	Isin       string
+	Conditions []byte
+	ChannelIds []string
+}
+
+// One channel's feed, driven by the deliveries PK (channel_id, notification_id).
+func (q *Queries) ListInboxChannelNotifications(ctx context.Context, arg ListInboxChannelNotificationsParams) ([]ListInboxChannelNotificationsRow, error) {
+	rows, err := q.db.Query(ctx, listInboxChannelNotifications,
+		arg.ChannelID,
+		arg.BeforeID,
+		arg.Timeframes,
+		arg.TickerPattern,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListInboxChannelNotificationsRow
+	for rows.Next() {
+		var i ListInboxChannelNotificationsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CreatedAt,
+			&i.Source,
+			&i.AlertID,
+			&i.AlertName,
+			&i.Ticker,
+			&i.Pair,
+			&i.StockName,
+			&i.Timeframe,
+			&i.Exchange,
+			&i.Economy,
+			&i.Isin,
+			&i.Conditions,
+			&i.ChannelIds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listInboxChannels = `-- name: ListInboxChannels :many
+
+SELECT c.id::text AS id, c.name, c.description, c.category, c.color, c.position,
+       c.enabled, c.muted, c.created_at, c.updated_at,
+       (SELECT count(*) FROM inbox_deliveries d
+         WHERE d.channel_id = c.id AND d.notification_id > COALESCE(rs.last_read_id, 0))::int AS unread_count,
+       (SELECT count(*) FROM inbox_channel_rules r WHERE r.channel_id = c.id)::int AS rule_count,
+       (SELECT count(*) FROM inbox_routes rt WHERE rt.channel_id = c.id)::int AS route_count
+FROM inbox_channels c
+LEFT JOIN inbox_read_state rs ON rs.scope = c.id::text
+ORDER BY c.category, c.position, lower(c.name)
+`
+
+type ListInboxChannelsRow struct {
+	ID          string
+	Name        string
+	Description string
+	Category    string
+	Color       string
+	Position    int32
+	Enabled     bool
+	Muted       bool
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+	UnreadCount int32
+	RuleCount   int32
+	RouteCount  int32
+}
+
+// ---------------------------------------------------------------------------
+// InboxService (apps/grpc/discord_service/inbox_*.go)
+// ---------------------------------------------------------------------------
+func (q *Queries) ListInboxChannels(ctx context.Context) ([]ListInboxChannelsRow, error) {
+	rows, err := q.db.Query(ctx, listInboxChannels)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListInboxChannelsRow
+	for rows.Next() {
+		var i ListInboxChannelsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Description,
+			&i.Category,
+			&i.Color,
+			&i.Position,
+			&i.Enabled,
+			&i.Muted,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.UnreadCount,
+			&i.RuleCount,
+			&i.RouteCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listInboxNotifications = `-- name: ListInboxNotifications :many
+SELECT n.id, n.created_at, n.source, n.alert_id, n.alert_name, n.ticker, n.pair,
+       n.stock_name, n.timeframe, n.exchange, n.economy, n.isin, n.conditions,
+       COALESCE((SELECT array_agg(d.channel_id::text ORDER BY d.channel_id)
+                 FROM inbox_deliveries d WHERE d.notification_id = n.id), '{}')::text[] AS channel_ids
+FROM inbox_notifications n
+WHERE ($1::bigint = 0 OR n.id < $1::bigint)
+  AND (cardinality($2::text[]) = 0 OR n.timeframe = ANY($2::text[]))
+  AND ($3::text = '' OR n.ticker ILIKE $3::text
+       OR COALESCE(n.pair, '') ILIKE $3::text)
+ORDER BY n.id DESC
+LIMIT $4::int
+`
+
+type ListInboxNotificationsParams struct {
+	BeforeID      int64
+	Timeframes    []string
+	TickerPattern string
+	RowLimit      int32
+}
+
+type ListInboxNotificationsRow struct {
+	ID         int64
+	CreatedAt  pgtype.Timestamptz
+	Source     string
+	AlertID    pgtype.Text
+	AlertName  string
+	Ticker     string
+	Pair       pgtype.Text
+	StockName  string
+	Timeframe  string
+	Exchange   string
+	Economy    string
+	Isin       string
+	Conditions []byte
+	ChannelIds []string
+}
+
+// The "All alerts" feed, newest first. @before_id = 0 starts at the newest;
+// @ticker_pattern is an ILIKE pattern (” = no filter).
+func (q *Queries) ListInboxNotifications(ctx context.Context, arg ListInboxNotificationsParams) ([]ListInboxNotificationsRow, error) {
+	rows, err := q.db.Query(ctx, listInboxNotifications,
+		arg.BeforeID,
+		arg.Timeframes,
+		arg.TickerPattern,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListInboxNotificationsRow
+	for rows.Next() {
+		var i ListInboxNotificationsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CreatedAt,
+			&i.Source,
+			&i.AlertID,
+			&i.AlertName,
+			&i.Ticker,
+			&i.Pair,
+			&i.StockName,
+			&i.Timeframe,
+			&i.Exchange,
+			&i.Economy,
+			&i.Isin,
+			&i.Conditions,
+			&i.ChannelIds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listInboxRoutes = `-- name: ListInboxRoutes :many
+SELECT route_key, timeframe, channel_id::text AS channel_id
+FROM inbox_routes
+ORDER BY route_key, timeframe
+`
+
+type ListInboxRoutesRow struct {
+	RouteKey  string
+	Timeframe string
+	ChannelID string
+}
+
+func (q *Queries) ListInboxRoutes(ctx context.Context) ([]ListInboxRoutesRow, error) {
+	rows, err := q.db.Query(ctx, listInboxRoutes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListInboxRoutesRow
+	for rows.Next() {
+		var i ListInboxRoutesRow
+		if err := rows.Scan(&i.RouteKey, &i.Timeframe, &i.ChannelID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listInboxRoutesForRouting = `-- name: ListInboxRoutesForRouting :many
 
 SELECT r.route_key, r.timeframe, r.channel_id::text AS channel_id
@@ -97,6 +575,46 @@ func (q *Queries) ListInboxRoutesForRouting(ctx context.Context) ([]ListInboxRou
 	for rows.Next() {
 		var i ListInboxRoutesForRoutingRow
 		if err := rows.Scan(&i.RouteKey, &i.Timeframe, &i.ChannelID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listInboxRules = `-- name: ListInboxRules :many
+SELECT channel_id::text AS channel_id, kind, value, timeframes
+FROM inbox_channel_rules
+WHERE $1::text = '' OR channel_id::text = $1::text
+ORDER BY channel_id, id
+`
+
+type ListInboxRulesRow struct {
+	ChannelID  string
+	Kind       string
+	Value      string
+	Timeframes []string
+}
+
+// Every channel's rules when @channel_id is ”, else one channel's.
+func (q *Queries) ListInboxRules(ctx context.Context, channelID string) ([]ListInboxRulesRow, error) {
+	rows, err := q.db.Query(ctx, listInboxRules, channelID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListInboxRulesRow
+	for rows.Next() {
+		var i ListInboxRulesRow
+		if err := rows.Scan(
+			&i.ChannelID,
+			&i.Kind,
+			&i.Value,
+			&i.Timeframes,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -147,6 +665,68 @@ func (q *Queries) ListInboxRulesForRouting(ctx context.Context) ([]ListInboxRule
 	return items, nil
 }
 
+const listInboxUnreadCounts = `-- name: ListInboxUnreadCounts :many
+SELECT c.id::text AS channel_id,
+       (SELECT count(*) FROM inbox_deliveries d
+         WHERE d.channel_id = c.id AND d.notification_id > COALESCE(rs.last_read_id, 0))::int AS unread
+FROM inbox_channels c
+LEFT JOIN inbox_read_state rs ON rs.scope = c.id::text
+`
+
+type ListInboxUnreadCountsRow struct {
+	ChannelID string
+	Unread    int32
+}
+
+func (q *Queries) ListInboxUnreadCounts(ctx context.Context) ([]ListInboxUnreadCountsRow, error) {
+	rows, err := q.db.Query(ctx, listInboxUnreadCounts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListInboxUnreadCountsRow
+	for rows.Next() {
+		var i ListInboxUnreadCountsRow
+		if err := rows.Scan(&i.ChannelID, &i.Unread); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPortfolioIDNames = `-- name: ListPortfolioIDNames :many
+SELECT id, name FROM portfolios ORDER BY name
+`
+
+type ListPortfolioIDNamesRow struct {
+	ID   string
+	Name string
+}
+
+func (q *Queries) ListPortfolioIDNames(ctx context.Context) ([]ListPortfolioIDNamesRow, error) {
+	rows, err := q.db.Query(ctx, listPortfolioIDNames)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPortfolioIDNamesRow
+	for rows.Next() {
+		var i ListPortfolioIDNamesRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockInboxWrites = `-- name: LockInboxWrites :exec
 SELECT pg_advisory_xact_lock(7321015)
 `
@@ -158,6 +738,49 @@ func (q *Queries) LockInboxWrites(ctx context.Context) error {
 	return err
 }
 
+const markInboxRead = `-- name: MarkInboxRead :exec
+INSERT INTO inbox_read_state (scope, last_read_id, updated_at)
+VALUES ($1, $2, NOW())
+ON CONFLICT (scope) DO UPDATE SET
+    last_read_id = GREATEST(inbox_read_state.last_read_id, EXCLUDED.last_read_id),
+    updated_at   = NOW()
+`
+
+type MarkInboxReadParams struct {
+	Scope      string
+	LastReadID int64
+}
+
+// Moves a view's read position forward (never back).
+func (q *Queries) MarkInboxRead(ctx context.Context, arg MarkInboxReadParams) error {
+	_, err := q.db.Exec(ctx, markInboxRead, arg.Scope, arg.LastReadID)
+	return err
+}
+
+const maxInboxChannelNotificationID = `-- name: MaxInboxChannelNotificationID :one
+SELECT COALESCE(max(notification_id), 0)::bigint
+FROM inbox_deliveries
+WHERE channel_id = $1::uuid
+`
+
+func (q *Queries) MaxInboxChannelNotificationID(ctx context.Context, channelID pgtype.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, maxInboxChannelNotificationID, channelID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const maxInboxNotificationID = `-- name: MaxInboxNotificationID :one
+SELECT COALESCE(max(id), 0)::bigint FROM inbox_notifications
+`
+
+func (q *Queries) MaxInboxNotificationID(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, maxInboxNotificationID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const notifyInboxNew = `-- name: NotifyInboxNew :exec
 SELECT pg_notify('inbox_new', $1::text)
 `
@@ -165,5 +788,80 @@ SELECT pg_notify('inbox_new', $1::text)
 // Fires on commit; listeners read the new rows from the table.
 func (q *Queries) NotifyInboxNew(ctx context.Context, payload string) error {
 	_, err := q.db.Exec(ctx, notifyInboxNew, payload)
+	return err
+}
+
+const setInboxChannelPlacement = `-- name: SetInboxChannelPlacement :execrows
+UPDATE inbox_channels
+SET category = $1, position = $2, updated_at = NOW()
+WHERE id = $3::uuid
+`
+
+type SetInboxChannelPlacementParams struct {
+	Category string
+	Position int32
+	ID       pgtype.UUID
+}
+
+func (q *Queries) SetInboxChannelPlacement(ctx context.Context, arg SetInboxChannelPlacementParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setInboxChannelPlacement, arg.Category, arg.Position, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateInboxChannel = `-- name: UpdateInboxChannel :execrows
+UPDATE inbox_channels SET
+    name        = COALESCE($1, name),
+    description = COALESCE($2, description),
+    category    = COALESCE($3, category),
+    color       = COALESCE($4, color),
+    enabled     = COALESCE($5, enabled),
+    muted       = COALESCE($6, muted),
+    updated_at  = NOW()
+WHERE id = $7::uuid
+`
+
+type UpdateInboxChannelParams struct {
+	Name        pgtype.Text
+	Description pgtype.Text
+	Category    pgtype.Text
+	Color       pgtype.Text
+	Enabled     pgtype.Bool
+	Muted       pgtype.Bool
+	ID          pgtype.UUID
+}
+
+func (q *Queries) UpdateInboxChannel(ctx context.Context, arg UpdateInboxChannelParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateInboxChannel,
+		arg.Name,
+		arg.Description,
+		arg.Category,
+		arg.Color,
+		arg.Enabled,
+		arg.Muted,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const upsertInboxRoute = `-- name: UpsertInboxRoute :exec
+INSERT INTO inbox_routes (route_key, timeframe, channel_id)
+VALUES ($1, $2, $3::uuid)
+ON CONFLICT (route_key, timeframe) DO UPDATE SET channel_id = EXCLUDED.channel_id
+`
+
+type UpsertInboxRouteParams struct {
+	RouteKey  string
+	Timeframe string
+	ChannelID pgtype.UUID
+}
+
+func (q *Queries) UpsertInboxRoute(ctx context.Context, arg UpsertInboxRouteParams) error {
+	_, err := q.db.Exec(ctx, upsertInboxRoute, arg.RouteKey, arg.Timeframe, arg.ChannelID)
 	return err
 }

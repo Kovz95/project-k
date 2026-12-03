@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"log/slog"
 	"net"
 	"os"
 	"os/signal"
@@ -19,7 +20,10 @@ import (
 	"google.golang.org/grpc/reflection"
 
 	"stockalert/database"
+	db "stockalert/database/generated"
 	discordv1 "stockalert/gen/go/discord/v1"
+	inboxv1 "stockalert/gen/go/inbox/v1"
+	"stockalert/inbox"
 )
 
 const (
@@ -27,6 +31,10 @@ const (
 	dbConnectBackoff  = 2 * time.Second
 	healthCheckEvery  = 10 * time.Second
 	healthPingTimeout = 5 * time.Second
+
+	// Inbox retention: first prune a minute after start, then daily.
+	inboxRetentionFirstRun = time.Minute
+	inboxRetentionEvery    = 24 * time.Hour
 )
 
 // envInt32 reads an int32 from env, returning def on empty/invalid input.
@@ -77,7 +85,7 @@ func connectPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 // monitorDBHealth flips the gRPC health status to SERVING/NOT_SERVING based on a
 // periodic pool.Ping so readiness reflects real DB reachability. Stops when ctx
 // is cancelled (shutdown).
-func monitorDBHealth(ctx context.Context, pool *pgxpool.Pool, hs *health.Server, service string) {
+func monitorDBHealth(ctx context.Context, pool *pgxpool.Pool, hs *health.Server, services ...string) {
 	ticker := time.NewTicker(healthCheckEvery)
 	defer ticker.Stop()
 	for {
@@ -94,7 +102,9 @@ func monitorDBHealth(ctx context.Context, pool *pgxpool.Pool, hs *health.Server,
 				log.Printf("health: database ping failed, marking NOT_SERVING: %v", err)
 			}
 			hs.SetServingStatus("", st)
-			hs.SetServingStatus(service, st)
+			for _, svc := range services {
+				hs.SetServingStatus(svc, st)
+			}
 		}
 	}
 }
@@ -128,18 +138,30 @@ func main() {
 	}
 
 	grpcServer := grpc.NewServer()
-	discordv1.RegisterDiscordConfigServiceServer(grpcServer, NewServer(pool))
+	discordServer := NewServer(pool)
+	discordv1.RegisterDiscordConfigServiceServer(grpcServer, discordServer)
+	// In-app alert channels (docs/IN_APP_ALERT_CHANNELS_PLAN.md).
+	inboxv1.RegisterInboxServiceServer(grpcServer, NewInboxServer(pool, discordServer))
 
-	serviceName := discordv1.DiscordConfigService_ServiceDesc.ServiceName
+	serviceNames := []string{
+		discordv1.DiscordConfigService_ServiceDesc.ServiceName,
+		inboxv1.InboxService_ServiceDesc.ServiceName,
+	}
 	healthServer := health.NewServer()
 	healthpb.RegisterHealthServer(grpcServer, healthServer)
 	healthServer.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
-	healthServer.SetServingStatus(serviceName, healthpb.HealthCheckResponse_SERVING)
+	for _, svc := range serviceNames {
+		healthServer.SetServingStatus(svc, healthpb.HealthCheckResponse_SERVING)
+	}
 
 	// Readiness: reflect real DB reachability in the health status.
 	healthCtx, healthCancel := context.WithCancel(ctx)
 	defer healthCancel()
-	go monitorDBHealth(healthCtx, pool, healthServer, serviceName)
+	go monitorDBHealth(healthCtx, pool, healthServer, serviceNames...)
+
+	// Delete in-app notifications past INBOX_RETENTION_DAYS (default 90).
+	go inbox.RunRetention(healthCtx, db.New(pool), inbox.RetentionFromEnv(slog.Default()),
+		inboxRetentionFirstRun, inboxRetentionEvery, slog.Default())
 
 	reflection.Register(grpcServer)
 
@@ -156,7 +178,9 @@ func main() {
 		log.Printf("received signal %v, shutting down", sig)
 		healthCancel()
 		healthServer.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
-		healthServer.SetServingStatus(serviceName, healthpb.HealthCheckResponse_NOT_SERVING)
+		for _, svc := range serviceNames {
+			healthServer.SetServingStatus(svc, healthpb.HealthCheckResponse_NOT_SERVING)
+		}
 		grpcServer.GracefulStop()
 	}()
 

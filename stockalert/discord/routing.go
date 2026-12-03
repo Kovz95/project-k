@@ -320,9 +320,14 @@ func (r *Router) fetchConfig(ctx context.Context) (routerConfig, error) {
 	if err != nil {
 		return routerConfig{}, err
 	}
+	return parseRouterConfig(doc.Payload)
+}
 
+// parseRouterConfig decodes a discord_channels_config document and fills the
+// defaults the Router relies on.
+func parseRouterConfig(payload []byte) (routerConfig, error) {
 	var cfg routerConfig
-	if err := json.Unmarshal(doc.Payload, &cfg); err != nil {
+	if err := json.Unmarshal(payload, &cfg); err != nil {
 		return routerConfig{}, err
 	}
 
@@ -414,6 +419,83 @@ func (r *Router) getChannelInfo(channelName, normalizedTF string) (string, strin
 	}
 
 	return "#general-alerts", ""
+}
+
+// RouteTarget is the Discord channel a route key's alerts go to on one
+// timeframe.
+type RouteTarget struct {
+	ConfigKey   string // the key in the config's channel mappings (the default channel's own key for RouteKeyDefault)
+	ChannelName string
+	Description string
+	WebhookURL  string
+}
+
+// routeKeysNotRouted are mapping keys ResolveWebhookURL never chooses as an
+// economy: the special channels, and channels used only for status pings.
+var routeKeysNotRouted = map[string]bool{
+	RouteKeyPairs: true, RouteKeyETFs: true, RouteKeyDefault: true,
+	"Futures": true, "Failed_Price_Updates": true,
+}
+
+// RouteTargets reads a discord_channels_config document and returns, per
+// timeframe (hourly, daily, weekly, monthly), every route key Discord sends
+// to a webhook of its own: economies the timeframe's mapping lists, ETFs,
+// Pairs, and RouteKeyDefault for the configured default channel. With these
+// keys as the configured set, ChooseRoute picks the same channel
+// ResolveWebhookURL does (TestRouteTargetsMatchRouter), which is how in-app
+// channels are imported from Discord.
+func RouteTargets(payload []byte) (map[string]map[string]RouteTarget, error) {
+	cfg, err := parseRouterConfig(payload)
+	if err != nil {
+		return nil, err
+	}
+	r := &Router{config: cfg}
+	valid := func(url string) bool { return url != "" && !strings.Contains(url, "YOUR_") }
+	// own mirrors getChannelInfo without its fall-through to the default
+	// channel: the key's webhook on tf, else its base-mapping webhook.
+	own := func(key, tf string) (RouteTarget, bool) {
+		if info, ok := r.getMappingForTimeframe(tf)[key]; ok && valid(info.WebhookURL) {
+			return RouteTarget{key, info.ChannelName, info.Description, info.WebhookURL}, true
+		}
+		if info, ok := cfg.ChannelMappings[key]; ok && valid(info.WebhookURL) {
+			return RouteTarget{key, info.ChannelName, info.Description, info.WebhookURL}, true
+		}
+		return RouteTarget{}, false
+	}
+
+	out := make(map[string]map[string]RouteTarget, 4)
+	for _, tf := range []string{"hourly", "daily", "weekly", "monthly"} {
+		keys := make(map[string]RouteTarget)
+		out[tf] = keys
+		if !cfg.EnableIndustryRouting {
+			// Everything goes to the default channel, resolved on the base
+			// mapping whatever the timeframe.
+			if t, ok := own(cfg.DefaultChannel, ""); ok {
+				keys[RouteKeyDefault] = t
+			}
+			continue
+		}
+		if t, ok := own(cfg.DefaultChannel, tf); ok {
+			keys[RouteKeyDefault] = t
+		}
+		for _, k := range []string{RouteKeyPairs, RouteKeyETFs} {
+			if k == cfg.DefaultChannel {
+				continue
+			}
+			if t, ok := own(k, tf); ok {
+				keys[k] = t
+			}
+		}
+		for k := range r.getMappingForTimeframe(tf) {
+			if routeKeysNotRouted[k] || k == cfg.DefaultChannel {
+				continue
+			}
+			if t, ok := own(k, tf); ok {
+				keys[k] = t
+			}
+		}
+	}
+	return out, nil
 }
 
 func defaultConfig() routerConfig {
