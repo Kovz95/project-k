@@ -1,0 +1,1239 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	alertpkg "stockalert/alert"
+	db "stockalert/database/generated"
+	"stockalert/expr"
+	pricev1 "stockalert/gen/go/price/v1"
+	"stockalert/indicator"
+
+	"github.com/jackc/pgx/v5/pgtype"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+const (
+	scanLookbackDaysDaily   = 400   // ~280 trading days; supports SMA(200) + buffer
+	scanLookbackDaysWeekly  = 2000  // ~285 weekly bars; supports SMA(200) weekly + buffer
+	scanLookbackDaysMonthly = 11000 // ~30 years of months; whatever monthly history exists
+	scanLookbackDaysHourly  = 90    // ~60 trading days x 6.5h ~= 390 hourly bars
+	scanMinBars             = 50
+	scanMaxConcurrency      = 20
+	scanMaxTickersCap       = 20000
+	scanMaxLookback         = 250
+	scanMaxTotalMatches     = 50000
+	// defaultIndicatorBars is the trailing window returned by GetIndicatorSeries
+	// when the request leaves max_bars unset (~3 trading years of daily bars).
+	defaultIndicatorBars = 750
+	maxIndicatorBars     = 5000
+)
+
+// metaRow is a convenience view of ListFullStockMetadataRow for filtering and building ScanMatch.
+type metaRow struct {
+	symbol             string
+	name               string
+	exchange           string
+	country            string
+	assetType          string
+	rbicsEconomy       string
+	rbicsSector        string
+	rbicsSubsector     string
+	rbicsIndustryGroup string
+	rbicsIndustry      string
+	rbicsSubindustry   string
+}
+
+type scanSeries struct {
+	data  *indicator.OHLCV
+	times []time.Time
+}
+
+func (s *Server) RunScan(ctx context.Context, req *pricev1.RunScanRequest) (resp *pricev1.RunScanResponse, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			resp = nil
+			err = status.Errorf(codes.Internal, "RunScan panic: %v", r)
+		}
+	}()
+
+	if len(req.GetConditions()) == 0 && !hasMixedTimeframeScan(req) {
+		return &pricev1.RunScanResponse{}, nil
+	}
+
+	// Use a dedicated connection for metadata only; workers acquire their own
+	// connections because pgx connections are not concurrent-safe.
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to acquire connection: %v", err)
+	}
+	metaRows, err := db.New(conn).ListFullStockMetadata(ctx)
+	conn.Release()
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "list full stock metadata: %v", err)
+	}
+
+	metaBySymbol := make(map[string]metaRow, len(metaRows))
+	for _, r := range metaRows {
+		metaBySymbol[r.Symbol] = metaRow{
+			symbol:             r.Symbol,
+			name:               pgTextString(r.Name),
+			exchange:           pgTextString(r.Exchange),
+			country:            pgTextString(r.Country),
+			assetType:          pgTextString(r.AssetType),
+			rbicsEconomy:       pgTextString(r.RbicsEconomy),
+			rbicsSector:        pgTextString(r.RbicsSector),
+			rbicsSubsector:     pgTextString(r.RbicsSubsector),
+			rbicsIndustryGroup: pgTextString(r.RbicsIndustryGroup),
+			rbicsIndustry:      pgTextString(r.RbicsIndustry),
+			rbicsSubindustry:   pgTextString(r.RbicsSubindustry),
+		}
+	}
+
+	var tickers []string
+	if len(req.Tickers) > 0 {
+		tickers = req.Tickers
+	} else {
+		tickers = resolveTickersFromFilter(metaRows, req.GetSymbolFilter())
+	}
+
+	maxTickers := int(req.GetMaxTickers())
+	if maxTickers <= 0 {
+		maxTickers = scanMaxTickersCap
+	}
+	if len(tickers) > maxTickers {
+		tickers = tickers[:maxTickers]
+	}
+
+	registry := indicator.NewDefaultRegistry()
+	legacyEval := expr.NewEvaluator(registry)
+	mixedEval := alertpkg.NewEvaluator(registry)
+	combinationLogic := req.GetCombinationLogic()
+	if combinationLogic == "" {
+		combinationLogic = "AND"
+	}
+
+	lookbackDays := int(req.GetLookbackDays())
+	if lookbackDays < 0 {
+		lookbackDays = 0
+	}
+	if lookbackDays > scanMaxLookback {
+		lookbackDays = scanMaxLookback
+	}
+
+	mixedParams := scanParamsToAlertParams(req.GetMixedTimeframeParams())
+
+	// History-aware operands (ind_response_* / ind_leg_*) need more bars than
+	// the per-timeframe defaults; carry the deepest request to the loaders.
+	if bars := scanRequiredHistoryBars(req, mixedParams); bars > 0 {
+		ctx = context.WithValue(ctx, scanHistoryBarsKey{}, bars)
+	}
+
+	// Pair mode: scan ratio (ticker1/ticker2) series instead of single symbols.
+	if len(req.GetPairs()) > 0 {
+		return s.runPairScan(ctx, req, metaBySymbol, legacyEval, mixedEval, combinationLogic, lookbackDays, mixedParams), nil
+	}
+
+	var mu sync.Mutex
+	var matches []*pricev1.ScanMatch
+	truncated := false
+	sem := make(chan struct{}, scanMaxConcurrency)
+	var wg sync.WaitGroup
+
+	for _, ticker := range tickers {
+		// Stop scheduling more work once the client has gone away (this can be a
+		// scan of up to scanMaxTickersCap tickers; without this the loop keeps
+		// spawning workers long after the caller cancelled).
+		if ctx.Err() != nil {
+			break
+		}
+		ticker := ticker
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer func() {
+				<-sem
+				wg.Done()
+			}()
+
+			if ctx.Err() != nil {
+				return
+			}
+
+			mu.Lock()
+			if len(matches) >= scanMaxTotalMatches {
+				truncated = true
+				mu.Unlock()
+				return
+			}
+			mu.Unlock()
+
+			workerConn, err := s.pool.Acquire(ctx)
+			if err != nil {
+				return
+			}
+			defer workerConn.Release()
+			q := db.New(workerConn)
+
+			var tickerMatches []*pricev1.ScanMatch
+			if mixedParams != nil && len(mixedParams.TimeframeGroups) > 0 {
+				tickerMatches = s.scanOneTickerMixed(
+					ctx,
+					q,
+					mixedEval,
+					ticker,
+					metaBySymbol[ticker],
+					req.GetTimeframe(),
+					mixedParams,
+					lookbackDays,
+				)
+			} else {
+				tickerMatches = s.scanOneTicker(
+					ctx,
+					q,
+					legacyEval,
+					ticker,
+					metaBySymbol[ticker],
+					req.GetTimeframe(),
+					req.GetConditions(),
+					combinationLogic,
+					lookbackDays,
+				)
+			}
+
+			if len(tickerMatches) == 0 {
+				return
+			}
+
+			mu.Lock()
+			matches = append(matches, tickerMatches...)
+			if len(matches) >= scanMaxTotalMatches {
+				truncated = true
+			}
+			mu.Unlock()
+		}()
+	}
+
+	wg.Wait()
+
+	resp = &pricev1.RunScanResponse{Matches: matches}
+	if truncated {
+		resp.ErrorMessage = "Results truncated: exceeded 50,000 match limit."
+	}
+	return resp, nil
+}
+
+// runPairScan scans ratio (ticker1/ticker2) series for the request's pairs,
+// mirroring RunScan's single-symbol concurrency but over synthesized ratio OHLCV.
+func (s *Server) runPairScan(
+	ctx context.Context,
+	req *pricev1.RunScanRequest,
+	metaBySymbol map[string]metaRow,
+	legacyEval *expr.Evaluator,
+	mixedEval *alertpkg.Evaluator,
+	combinationLogic string,
+	lookbackDays int,
+	mixedParams *alertpkg.MixedTimeframeParams,
+) *pricev1.RunScanResponse {
+	pairs := req.GetPairs()
+	maxPairs := int(req.GetMaxTickers())
+	if maxPairs <= 0 {
+		maxPairs = scanMaxTickersCap
+	}
+	if len(pairs) > maxPairs {
+		pairs = pairs[:maxPairs]
+	}
+
+	var mu sync.Mutex
+	var matches []*pricev1.ScanMatch
+	truncated := false
+	sem := make(chan struct{}, scanMaxConcurrency)
+	var wg sync.WaitGroup
+
+	for _, pair := range pairs {
+		if ctx.Err() != nil {
+			break
+		}
+		t1 := strings.TrimSpace(pair.GetTicker1())
+		t2 := strings.TrimSpace(pair.GetTicker2())
+		if t1 == "" || t2 == "" || t1 == t2 {
+			continue
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(t1, t2 string) {
+			defer func() {
+				<-sem
+				wg.Done()
+			}()
+			if ctx.Err() != nil {
+				return
+			}
+
+			mu.Lock()
+			if len(matches) >= scanMaxTotalMatches {
+				truncated = true
+				mu.Unlock()
+				return
+			}
+			mu.Unlock()
+
+			workerConn, err := s.pool.Acquire(ctx)
+			if err != nil {
+				return
+			}
+			defer workerConn.Release()
+			q := db.New(workerConn)
+
+			var pairMatches []*pricev1.ScanMatch
+			if mixedParams != nil && len(mixedParams.TimeframeGroups) > 0 {
+				pairMatches = s.scanOnePairMixed(ctx, q, mixedEval, t1, t2, metaBySymbol[t1], req.GetTimeframe(), mixedParams, lookbackDays)
+			} else {
+				pairMatches = s.scanOnePair(ctx, q, legacyEval, t1, t2, metaBySymbol[t1], req.GetTimeframe(), req.GetConditions(), combinationLogic, lookbackDays)
+			}
+
+			if len(pairMatches) == 0 {
+				return
+			}
+
+			mu.Lock()
+			matches = append(matches, pairMatches...)
+			if len(matches) >= scanMaxTotalMatches {
+				truncated = true
+			}
+			mu.Unlock()
+		}(t1, t2)
+	}
+
+	wg.Wait()
+
+	resp := &pricev1.RunScanResponse{Matches: matches}
+	if truncated {
+		resp.ErrorMessage = "Results truncated: exceeded 50,000 match limit."
+	}
+	return resp
+}
+
+// loadRatioOHLCVForKey loads both legs and synthesizes the ratio OHLCV for a timeframe.
+func (s *Server) loadRatioOHLCVForKey(ctx context.Context, q *db.Queries, t1, t2, timeframeKey string) *indicator.OHLCV {
+	num := s.loadOHLCVForKey(ctx, q, t1, timeframeKey)
+	den := s.loadOHLCVForKey(ctx, q, t2, timeframeKey)
+	if num == nil || den == nil {
+		return nil
+	}
+	return indicator.RatioOHLCV(num, den)
+}
+
+// loadRatioSeriesForKey is loadSeriesForKey over a synthesized ratio series.
+func (s *Server) loadRatioSeriesForKey(ctx context.Context, q *db.Queries, t1, t2, timeframeKey string) *scanSeries {
+	data := s.loadRatioOHLCVForKey(ctx, q, t1, t2, timeframeKey)
+	if data == nil || data.Len() == 0 {
+		return nil
+	}
+	times, ok := parseSeriesTimes(data.Dates, timeframeKey)
+	if !ok || len(times) != data.Len() {
+		return nil
+	}
+	return &scanSeries{data: data, times: times}
+}
+
+// scanOnePair evaluates single-timeframe conditions over one pair's ratio series.
+func (s *Server) scanOnePair(
+	ctx context.Context,
+	q *db.Queries,
+	eval *expr.Evaluator,
+	t1, t2 string,
+	meta metaRow,
+	timeframe pricev1.Timeframe,
+	conditions []string,
+	combinationLogic string,
+	lookbackDays int,
+) []*pricev1.ScanMatch {
+	primaryKey := timeframeEnumToKey(timeframe)
+	ohlcv := s.loadRatioOHLCVForKey(ctx, q, t1, t2, primaryKey)
+	if ohlcv == nil || ohlcv.Len() < scanMinBars {
+		return nil
+	}
+
+	totalBars := ohlcv.Len()
+	startBar := totalBars - 1
+	if lookbackDays > 0 {
+		startBar = totalBars - lookbackDays
+		if startBar < scanMinBars {
+			startBar = scanMinBars
+		}
+	}
+
+	var matches []*pricev1.ScanMatch
+	ctxMap := map[string]interface{}{"ticker": t1}
+	operands, _ := expr.ExtractIndicatorOperands(conditions)
+
+	if refTFs := alertpkg.ReferencedTimeframesFromStrings(conditions, primaryKey); len(refTFs) > 0 {
+		tfData := map[string]*indicator.OHLCV{primaryKey: ohlcv}
+		for _, tf := range refTFs {
+			if d := s.loadRatioOHLCVForKey(ctx, q, t1, t2, tf); d != nil && d.Len() > 0 {
+				tfData[tf] = d
+			}
+		}
+		ctxMap[expr.CrossTimeframeDataKey] = tfData
+	}
+
+	for barIdx := startBar; barIdx < totalBars; barIdx++ {
+		evalOHLCV := ohlcv
+		if barIdx != totalBars-1 {
+			evalOHLCV = ohlcv.Slice(barIdx + 1)
+		}
+
+		ok, err := eval.EvalConditionList(evalOHLCV, conditions, combinationLogic, ctxMap)
+		if err != nil || !ok {
+			continue
+		}
+
+		match := buildPairScanMatch(t1, t2, meta, evalOHLCV, ohlcv.Dates, barIdx)
+		match.ConditionValues = formatOperandValues(eval, evalOHLCV, operands, ctxMap)
+		matches = append(matches, match)
+	}
+
+	return matches
+}
+
+// scanOnePairMixed evaluates mixed-timeframe groups over a pair's ratio series.
+// Unlike the alert engine (which rejects mixed-timeframe ratio), the scanner
+// synthesizes a ratio series per timeframe and evaluates the groups against them.
+func (s *Server) scanOnePairMixed(
+	ctx context.Context,
+	q *db.Queries,
+	eval *alertpkg.Evaluator,
+	t1, t2 string,
+	meta metaRow,
+	anchorTimeframe pricev1.Timeframe,
+	params *alertpkg.MixedTimeframeParams,
+	lookbackDays int,
+) []*pricev1.ScanMatch {
+	if params == nil || len(params.TimeframeGroups) == 0 {
+		return nil
+	}
+
+	anchorKey := timeframeEnumToKey(anchorTimeframe)
+	anchorSeries := s.loadRatioSeriesForKey(ctx, q, t1, t2, anchorKey)
+	if anchorSeries == nil || anchorSeries.data == nil || anchorSeries.data.Len() < scanMinBars {
+		return nil
+	}
+
+	seriesByTF := map[string]*scanSeries{anchorKey: anchorSeries}
+	for _, group := range params.TimeframeGroups {
+		tfKey := alertpkg.NormalizeTimeframe(group.Timeframe)
+		if _, exists := seriesByTF[tfKey]; !exists {
+			series := s.loadRatioSeriesForKey(ctx, q, t1, t2, tfKey)
+			if series == nil || series.data == nil || series.data.Len() == 0 {
+				return nil
+			}
+			seriesByTF[tfKey] = series
+		}
+		// Load referenced timeframes for cross-timeframe operands inside this
+		// group (synthesized as ratio series). Missing data is non-fatal.
+		for _, rtf := range alertpkg.ReferencedTimeframesFromStrings(group.Conditions, tfKey) {
+			if _, exists := seriesByTF[rtf]; exists {
+				continue
+			}
+			if series := s.loadRatioSeriesForKey(ctx, q, t1, t2, rtf); series != nil && series.data != nil && series.data.Len() > 0 {
+				seriesByTF[rtf] = series
+			}
+		}
+	}
+
+	totalBars := anchorSeries.data.Len()
+	startBar := totalBars - 1
+	if lookbackDays > 0 {
+		startBar = totalBars - lookbackDays
+		if startBar < scanMinBars {
+			startBar = scanMinBars
+		}
+	}
+
+	visible := secondaryVisibleCounts(anchorKey, anchorSeries, seriesByTF)
+	var matches []*pricev1.ScanMatch
+	for barIdx := startBar; barIdx < totalBars; barIdx++ {
+		anchorSlice := anchorSeries.data
+		if barIdx != totalBars-1 {
+			anchorSlice = anchorSeries.data.Slice(barIdx + 1)
+		}
+
+		dataMap := map[string]*indicator.OHLCV{anchorKey: anchorSlice}
+
+		skipBar := false
+		for tfKey, series := range seriesByTF {
+			if tfKey == anchorKey {
+				continue
+			}
+			secondarySlice, ok := sliceVisible(series, visible[tfKey], barIdx)
+			if !ok {
+				skipBar = true
+				break
+			}
+			dataMap[tfKey] = secondarySlice
+		}
+		if skipBar {
+			continue
+		}
+
+		ok, err := eval.EvaluateAlertMixed(dataMap, params, t1)
+		if err != nil || !ok {
+			continue
+		}
+
+		matches = append(matches, buildPairScanMatch(t1, t2, meta, anchorSlice, anchorSeries.data.Dates, barIdx))
+	}
+
+	return matches
+}
+
+// buildPairScanMatch builds a ScanMatch for a ratio result: ticker holds the
+// numerator, ticker2 the denominator, price is the ratio's latest close.
+func buildPairScanMatch(t1, t2 string, meta metaRow, evalOHLCV *indicator.OHLCV, dates []string, barIdx int) *pricev1.ScanMatch {
+	m := buildScanMatch(t1, meta, evalOHLCV, dates, barIdx)
+	m.Ticker2 = t2
+	m.IsRatio = true
+	m.Name = t1 + " / " + t2
+	return m
+}
+
+func resolveTickersFromFilter(rows []db.ListFullStockMetadataRow, filter *pricev1.SymbolFilter) []string {
+	if filter == nil {
+		out := make([]string, 0, len(rows))
+		for _, r := range rows {
+			out = append(out, r.Symbol)
+		}
+		return out
+	}
+
+	assetTypes := stringSet(filter.AssetTypes)
+	countries := stringSet(filter.Countries)
+	exchanges := stringSet(filter.Exchanges)
+	rbicsEconomy := stringSet(filter.RbicsEconomy)
+	rbicsSector := stringSet(filter.RbicsSector)
+	rbicsSubsector := stringSet(filter.RbicsSubsector)
+	rbicsIndustryGroup := stringSet(filter.RbicsIndustryGroup)
+	rbicsIndustry := stringSet(filter.RbicsIndustry)
+	rbicsSubindustry := stringSet(filter.RbicsSubindustry)
+
+	out := make([]string, 0)
+	for _, r := range rows {
+		if len(assetTypes) > 0 && !assetTypes[pgTextString(r.AssetType)] {
+			continue
+		}
+		if len(countries) > 0 && !countries[pgTextString(r.Country)] {
+			continue
+		}
+		if len(exchanges) > 0 && !exchanges[pgTextString(r.Exchange)] {
+			continue
+		}
+		if len(rbicsEconomy) > 0 && !rbicsEconomy[pgTextString(r.RbicsEconomy)] {
+			continue
+		}
+		if len(rbicsSector) > 0 && !rbicsSector[pgTextString(r.RbicsSector)] {
+			continue
+		}
+		if len(rbicsSubsector) > 0 && !rbicsSubsector[pgTextString(r.RbicsSubsector)] {
+			continue
+		}
+		if len(rbicsIndustryGroup) > 0 && !rbicsIndustryGroup[pgTextString(r.RbicsIndustryGroup)] {
+			continue
+		}
+		if len(rbicsIndustry) > 0 && !rbicsIndustry[pgTextString(r.RbicsIndustry)] {
+			continue
+		}
+		if len(rbicsSubindustry) > 0 && !rbicsSubindustry[pgTextString(r.RbicsSubindustry)] {
+			continue
+		}
+		out = append(out, r.Symbol)
+	}
+	return out
+}
+
+func stringSet(values []string) map[string]bool {
+	m := make(map[string]bool, len(values))
+	for _, value := range values {
+		m[value] = true
+	}
+	return m
+}
+
+func hasMixedTimeframeScan(req *pricev1.RunScanRequest) bool {
+	params := req.GetMixedTimeframeParams()
+	return params != nil && len(params.GetTimeframeGroups()) > 0
+}
+
+func scanParamsToAlertParams(params *pricev1.MixedTimeframeScanParams) *alertpkg.MixedTimeframeParams {
+	if params == nil || len(params.GetTimeframeGroups()) == 0 {
+		return nil
+	}
+
+	groups := make([]alertpkg.TimeframeGroup, 0, len(params.GetTimeframeGroups()))
+	for _, group := range params.GetTimeframeGroups() {
+		if group == nil {
+			continue
+		}
+		groups = append(groups, alertpkg.TimeframeGroup{
+			Timeframe:        group.GetTimeframe(),
+			CombinationLogic: group.GetCombinationLogic(),
+			Conditions:       append([]string(nil), group.GetConditions()...),
+		})
+	}
+
+	if len(groups) == 0 {
+		return nil
+	}
+
+	return &alertpkg.MixedTimeframeParams{
+		TimeframeGroups: groups,
+		InterGroupLogic: params.GetInterGroupLogic(),
+	}
+}
+
+func timeframeEnumToKey(timeframe pricev1.Timeframe) string {
+	switch timeframe {
+	case pricev1.Timeframe_TIMEFRAME_HOURLY:
+		return "hourly"
+	case pricev1.Timeframe_TIMEFRAME_WEEKLY:
+		return "weekly"
+	case pricev1.Timeframe_TIMEFRAME_MONTHLY:
+		return "monthly"
+	default:
+		return "daily"
+	}
+}
+
+func (s *Server) scanOneTicker(
+	ctx context.Context,
+	q *db.Queries,
+	eval *expr.Evaluator,
+	ticker string,
+	meta metaRow,
+	timeframe pricev1.Timeframe,
+	conditions []string,
+	combinationLogic string,
+	lookbackDays int,
+) []*pricev1.ScanMatch {
+	primaryKey := timeframeEnumToKey(timeframe)
+	ohlcv := s.loadOHLCVForKey(ctx, q, ticker, primaryKey)
+	if ohlcv == nil || ohlcv.Len() < scanMinBars {
+		return nil
+	}
+
+	totalBars := ohlcv.Len()
+	startBar := totalBars - 1
+	if lookbackDays > 0 {
+		startBar = totalBars - lookbackDays
+		if startBar < scanMinBars {
+			startBar = scanMinBars
+		}
+	}
+
+	var matches []*pricev1.ScanMatch
+	ctxMap := map[string]interface{}{"ticker": ticker}
+
+	// Distinct indicator operands referenced by the conditions, computed once so
+	// each match can report the values that made it fire (e.g. "rsi(14)=27.4").
+	operands, _ := expr.ExtractIndicatorOperands(conditions)
+
+	// Cross-timeframe conditions (e.g. `Close[-1] > sma(50)_weekly[-1]`): load the
+	// referenced timeframes so `_<tf>` operands resolve. Per-bar slicing of the
+	// primary keeps alignment as-of (a historical scan bar never sees a future
+	// higher-timeframe bar), so the full referenced series can be shared.
+	if refTFs := alertpkg.ReferencedTimeframesFromStrings(conditions, primaryKey); len(refTFs) > 0 {
+		tfData := map[string]*indicator.OHLCV{primaryKey: ohlcv}
+		for _, tf := range refTFs {
+			if d := s.loadOHLCVForKey(ctx, q, ticker, tf); d != nil && d.Len() > 0 {
+				tfData[tf] = d
+			}
+		}
+		ctxMap[expr.CrossTimeframeDataKey] = tfData
+	}
+
+	for barIdx := startBar; barIdx < totalBars; barIdx++ {
+		evalOHLCV := ohlcv
+		if barIdx != totalBars-1 {
+			evalOHLCV = ohlcv.Slice(barIdx + 1)
+		}
+
+		ok, err := eval.EvalConditionList(evalOHLCV, conditions, combinationLogic, ctxMap)
+		if err != nil || !ok {
+			continue
+		}
+
+		match := buildScanMatch(ticker, meta, evalOHLCV, ohlcv.Dates, barIdx)
+		match.ConditionValues = formatOperandValues(eval, evalOHLCV, operands, ctxMap)
+		matches = append(matches, match)
+	}
+
+	return matches
+}
+
+// formatOperandValues computes the latest value of each indicator operand the
+// scan referenced and joins them into a compact display string, e.g.
+// "rsi(14)=27.4, sma(50)=101.20". Operands whose series can't be computed (too
+// little data, cross-timeframe references over the primary series) or resolve to
+// NaN are skipped. This is display-only and never affects whether a bar matched.
+func formatOperandValues(
+	eval *expr.Evaluator,
+	ohlcv *indicator.OHLCV,
+	operands []*expr.Operand,
+	ctxMap map[string]interface{},
+) string {
+	if len(operands) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(operands))
+	for _, op := range operands {
+		vals, err := eval.ComputeOperandSeries(ohlcv, op, ctxMap)
+		if err != nil || len(vals) == 0 {
+			continue
+		}
+		v := vals[len(vals)-1]
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s=%s", expr.OperandLabel(op), formatScanValue(v)))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// formatScanValue renders an indicator value compactly: two decimals for typical
+// magnitudes, trailing zeros trimmed, falling back to %g for very large or very
+// small values so the string stays short.
+func formatScanValue(v float64) string {
+	abs := math.Abs(v)
+	if abs != 0 && (abs < 0.01 || abs >= 1e7) {
+		return strconv.FormatFloat(v, 'g', 4, 64)
+	}
+	s := strconv.FormatFloat(v, 'f', 2, 64)
+	// Trim trailing zeros / dot so "27.40" -> "27.4", "101.00" -> "101".
+	if strings.Contains(s, ".") {
+		s = strings.TrimRight(s, "0")
+		s = strings.TrimRight(s, ".")
+	}
+	return s
+}
+
+func (s *Server) scanOneTickerMixed(
+	ctx context.Context,
+	q *db.Queries,
+	eval *alertpkg.Evaluator,
+	ticker string,
+	meta metaRow,
+	anchorTimeframe pricev1.Timeframe,
+	params *alertpkg.MixedTimeframeParams,
+	lookbackDays int,
+) []*pricev1.ScanMatch {
+	if params == nil || len(params.TimeframeGroups) == 0 {
+		return nil
+	}
+
+	anchorKey := timeframeEnumToKey(anchorTimeframe)
+	anchorSeries := s.loadSeriesForKey(ctx, q, ticker, anchorKey)
+	if anchorSeries == nil || anchorSeries.data == nil || anchorSeries.data.Len() < scanMinBars {
+		return nil
+	}
+
+	seriesByTF := map[string]*scanSeries{
+		anchorKey: anchorSeries,
+	}
+
+	for _, group := range params.TimeframeGroups {
+		tfKey := alertpkg.NormalizeTimeframe(group.Timeframe)
+		if _, exists := seriesByTF[tfKey]; !exists {
+			series := s.loadSeriesForKey(ctx, q, ticker, tfKey)
+			if series == nil || series.data == nil || series.data.Len() == 0 {
+				return nil
+			}
+			seriesByTF[tfKey] = series
+		}
+		// Also load any timeframe a cross-timeframe operand inside this group
+		// references (e.g. a daily group with a `_weekly` operand). Missing
+		// referenced data is non-fatal — the operand resolves to NaN.
+		for _, rtf := range alertpkg.ReferencedTimeframesFromStrings(group.Conditions, tfKey) {
+			if _, exists := seriesByTF[rtf]; exists {
+				continue
+			}
+			if series := s.loadSeriesForKey(ctx, q, ticker, rtf); series != nil && series.data != nil && series.data.Len() > 0 {
+				seriesByTF[rtf] = series
+			}
+		}
+	}
+
+	return scanOneTickerMixedSeries(eval, ticker, meta, anchorKey, anchorSeries, seriesByTF, params, lookbackDays)
+}
+
+func scanOneTickerMixedSeries(
+	eval *alertpkg.Evaluator,
+	ticker string,
+	meta metaRow,
+	anchorKey string,
+	anchorSeries *scanSeries,
+	seriesByTF map[string]*scanSeries,
+	params *alertpkg.MixedTimeframeParams,
+	lookbackDays int,
+) []*pricev1.ScanMatch {
+	totalBars := anchorSeries.data.Len()
+	startBar := totalBars - 1
+	if lookbackDays > 0 {
+		startBar = totalBars - lookbackDays
+		if startBar < scanMinBars {
+			startBar = scanMinBars
+		}
+	}
+
+	visible := secondaryVisibleCounts(anchorKey, anchorSeries, seriesByTF)
+	var matches []*pricev1.ScanMatch
+	for barIdx := startBar; barIdx < totalBars; barIdx++ {
+		anchorSlice := anchorSeries.data
+		if barIdx != totalBars-1 {
+			anchorSlice = anchorSeries.data.Slice(barIdx + 1)
+		}
+
+		dataMap := map[string]*indicator.OHLCV{
+			anchorKey: anchorSlice,
+		}
+
+		skipBar := false
+		for tfKey, series := range seriesByTF {
+			if tfKey == anchorKey {
+				continue
+			}
+			secondarySlice, ok := sliceVisible(series, visible[tfKey], barIdx)
+			if !ok {
+				skipBar = true
+				break
+			}
+			dataMap[tfKey] = secondarySlice
+		}
+		if skipBar {
+			continue
+		}
+
+		ok, err := eval.EvaluateAlertMixed(dataMap, params, ticker)
+		if err != nil || !ok {
+			continue
+		}
+
+		matches = append(matches, buildScanMatch(ticker, meta, anchorSlice, anchorSeries.data.Dates, barIdx))
+	}
+
+	return matches
+}
+
+func buildScanMatch(
+	ticker string,
+	meta metaRow,
+	evalOHLCV *indicator.OHLCV,
+	dates []string,
+	barIdx int,
+) *pricev1.ScanMatch {
+	// Always report the date of the bar whose close is used in the calc
+	// (dates[barIdx]). With lookbackDays == 0 this is simply the latest bar,
+	// so the scanner UI can show a "latest bar" date for every match.
+	matchDate := ""
+	if barIdx >= 0 && len(dates) > barIdx {
+		matchDate = dates[barIdx]
+	}
+
+	return &pricev1.ScanMatch{
+		Ticker:             ticker,
+		Name:               meta.name,
+		Exchange:           meta.exchange,
+		Country:            meta.country,
+		AssetType:          meta.assetType,
+		Price:              evalOHLCV.Close[evalOHLCV.Len()-1],
+		RbicsEconomy:       meta.rbicsEconomy,
+		RbicsSector:        meta.rbicsSector,
+		RbicsSubsector:     meta.rbicsSubsector,
+		RbicsIndustryGroup: meta.rbicsIndustryGroup,
+		RbicsIndustry:      meta.rbicsIndustry,
+		RbicsSubindustry:   meta.rbicsSubindustry,
+		MatchDate:          matchDate,
+	}
+}
+
+// secondaryVisibleCounts precomputes, for each anchor bar, how many bars of
+// every other loaded timeframe had completed as of it (expr.VisibleCounts, the
+// rule cross-timeframe operands align by). A historical hourly anchor bar
+// therefore never sees the daily bar of its own unfinished session, and a daily
+// anchor bar sees that day's whole hourly session.
+func secondaryVisibleCounts(anchorKey string, anchor *scanSeries, seriesByTF map[string]*scanSeries) map[string][]int {
+	out := make(map[string][]int, len(seriesByTF))
+	for tfKey, series := range seriesByTF {
+		if tfKey == anchorKey || series == nil || series.data == nil {
+			continue
+		}
+		out[tfKey] = expr.VisibleCounts(series.data.Dates, anchor.data.Dates)
+	}
+	return out
+}
+
+// sliceVisible returns the first counts[barIdx] bars of series, or false when
+// none had completed yet (the bar is skipped).
+func sliceVisible(series *scanSeries, counts []int, barIdx int) (*indicator.OHLCV, bool) {
+	if series == nil || series.data == nil || barIdx < 0 || barIdx >= len(counts) {
+		return nil, false
+	}
+	end := counts[barIdx]
+	if end == 0 {
+		return nil, false
+	}
+	if end > series.data.Len() {
+		end = series.data.Len()
+	}
+	return series.data.Slice(end), true
+}
+
+func (s *Server) loadOHLCVForKey(ctx context.Context, q *db.Queries, ticker, timeframeKey string) *indicator.OHLCV {
+	switch timeframeKey {
+	case "hourly":
+		return s.loadHourlyOHLCV(ctx, q, ticker)
+	case "weekly":
+		return s.loadWeeklyOHLCV(ctx, q, ticker)
+	case "monthly":
+		return s.loadMonthlyOHLCV(ctx, q, ticker)
+	default:
+		return s.loadDailyOHLCV(ctx, q, ticker)
+	}
+}
+
+func (s *Server) loadSeriesForKey(ctx context.Context, q *db.Queries, ticker, timeframeKey string) *scanSeries {
+	data := s.loadOHLCVForKey(ctx, q, ticker, timeframeKey)
+	if data == nil || data.Len() == 0 {
+		return nil
+	}
+
+	times, ok := parseSeriesTimes(data.Dates, timeframeKey)
+	if !ok || len(times) != data.Len() {
+		return nil
+	}
+
+	return &scanSeries{
+		data:  data,
+		times: times,
+	}
+}
+
+func parseSeriesTimes(dates []string, timeframeKey string) ([]time.Time, bool) {
+	times := make([]time.Time, 0, len(dates))
+	for _, raw := range dates {
+		var (
+			parsed time.Time
+			err    error
+		)
+		switch timeframeKey {
+		case "hourly":
+			parsed, err = time.Parse(time.RFC3339, raw)
+		default:
+			parsed, err = time.Parse("2006-01-02", raw)
+		}
+		if err != nil {
+			return nil, false
+		}
+		times = append(times, parsed.UTC())
+	}
+	return times, true
+}
+
+// scanHistoryBarsKey carries the deepest `history` (bars) any condition in
+// the request asks for, so the per-timeframe loaders can widen their lookback.
+type scanHistoryBarsKey struct{}
+
+// scanRequiredHistoryBars is the largest history any plain or mixed-group
+// condition in the request references; 0 when none do.
+func scanRequiredHistoryBars(req *pricev1.RunScanRequest, mixed *alertpkg.MixedTimeframeParams) int {
+	bars := expr.RequiredHistoryBars(req.GetConditions())
+	if mixed != nil {
+		for _, g := range mixed.TimeframeGroups {
+			if b := expr.RequiredHistoryBars(g.Conditions); b > bars {
+				bars = b
+			}
+		}
+	}
+	return bars
+}
+
+// scanSince is the query start date for a timeframe: its default lookback,
+// widened when the request's conditions need deeper history.
+func scanSince(ctx context.Context, tf string, defaultDays int) time.Time {
+	now := time.Now()
+	since := now.AddDate(0, 0, -defaultDays)
+	if bars, ok := ctx.Value(scanHistoryBarsKey{}).(int); ok && bars > 0 {
+		since = alertpkg.EarliestSince(since, alertpkg.SinceForHistoryBars(now, tf, bars))
+	}
+	return since
+}
+
+func (s *Server) loadDailyOHLCV(ctx context.Context, q *db.Queries, ticker string) *indicator.OHLCV {
+	since := scanSince(ctx, "daily", scanLookbackDaysDaily)
+	rows, err := q.GetDailyPricesBatch(ctx, db.GetDailyPricesBatchParams{
+		Tickers:   []string{ticker},
+		SinceDate: pgtype.Date{Time: since, Valid: true},
+	})
+	if err != nil || len(rows) == 0 {
+		return nil
+	}
+	return rowsToOHLCVDaily(rows)
+}
+
+func (s *Server) loadHourlyOHLCV(ctx context.Context, q *db.Queries, ticker string) *indicator.OHLCV {
+	since := scanSince(ctx, "hourly", scanLookbackDaysHourly)
+	rows, err := q.GetHourlyPricesBatch(ctx, db.GetHourlyPricesBatchParams{
+		Tickers: []string{ticker},
+		SinceTs: pgtype.Timestamptz{Time: since, Valid: true},
+	})
+	if err != nil || len(rows) == 0 {
+		return nil
+	}
+	return rowsToOHLCVHourly(rows)
+}
+
+func (s *Server) loadWeeklyOHLCV(ctx context.Context, q *db.Queries, ticker string) *indicator.OHLCV {
+	since := scanSince(ctx, "weekly", scanLookbackDaysWeekly)
+	rows, err := q.GetWeeklyPricesBatch(ctx, db.GetWeeklyPricesBatchParams{
+		Tickers:   []string{ticker},
+		SinceDate: pgtype.Date{Time: since, Valid: true},
+	})
+	if err != nil || len(rows) == 0 {
+		return nil
+	}
+
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	filtered := rows[:0]
+	for _, row := range rows {
+		if row.WeekEnding.Valid && row.WeekEnding.Time.After(today) {
+			continue
+		}
+		filtered = append(filtered, row)
+	}
+	if len(filtered) == 0 {
+		return nil
+	}
+	return rowsToOHLCVWeekly(filtered)
+}
+
+func (s *Server) loadMonthlyOHLCV(ctx context.Context, q *db.Queries, ticker string) *indicator.OHLCV {
+	since := scanSince(ctx, "monthly", scanLookbackDaysMonthly)
+	rows, err := q.GetMonthlyPricesBatch(ctx, db.GetMonthlyPricesBatchParams{
+		Tickers:   []string{ticker},
+		SinceDate: pgtype.Date{Time: since, Valid: true},
+	})
+	if err != nil || len(rows) == 0 {
+		return nil
+	}
+
+	today := time.Now().UTC().Truncate(24 * time.Hour)
+	filtered := rows[:0]
+	for _, row := range rows {
+		if row.MonthEnding.Valid && row.MonthEnding.Time.After(today) {
+			continue
+		}
+		filtered = append(filtered, row)
+	}
+	if len(filtered) == 0 {
+		return nil
+	}
+	return rowsToOHLCVMonthly(filtered)
+}
+
+func rowsToOHLCVDaily(rows []db.GetDailyPricesBatchRow) *indicator.OHLCV {
+	n := len(rows)
+	ohlcv := &indicator.OHLCV{
+		Open:   make([]float64, n),
+		High:   make([]float64, n),
+		Low:    make([]float64, n),
+		Close:  make([]float64, n),
+		Volume: make([]float64, n),
+		Dates:  make([]string, n),
+	}
+	for i, row := range rows {
+		ohlcv.Open[i] = row.Open.Float64
+		ohlcv.High[i] = row.High.Float64
+		ohlcv.Low[i] = row.Low.Float64
+		ohlcv.Close[i] = row.Close
+		ohlcv.Volume[i] = float64(row.Volume.Int64)
+		if row.Date.Valid {
+			ohlcv.Dates[i] = row.Date.Time.Format("2006-01-02")
+		}
+	}
+	return ohlcv
+}
+
+func rowsToOHLCVHourly(rows []db.GetHourlyPricesBatchRow) *indicator.OHLCV {
+	n := len(rows)
+	ohlcv := &indicator.OHLCV{
+		Open:   make([]float64, n),
+		High:   make([]float64, n),
+		Low:    make([]float64, n),
+		Close:  make([]float64, n),
+		Volume: make([]float64, n),
+		Dates:  make([]string, n),
+	}
+	for i, row := range rows {
+		ohlcv.Open[i] = row.Open.Float64
+		ohlcv.High[i] = row.High.Float64
+		ohlcv.Low[i] = row.Low.Float64
+		ohlcv.Close[i] = row.Close
+		ohlcv.Volume[i] = float64(row.Volume.Int64)
+		if row.Datetime.Valid {
+			// UTC so cross-timeframe alignment compares like with like
+			// (pgx returns timestamptz in the process's local zone).
+			ohlcv.Dates[i] = row.Datetime.Time.UTC().Format(time.RFC3339)
+		}
+	}
+	return ohlcv
+}
+
+func rowsToOHLCVWeekly(rows []db.GetWeeklyPricesBatchRow) *indicator.OHLCV {
+	n := len(rows)
+	ohlcv := &indicator.OHLCV{
+		Open:   make([]float64, n),
+		High:   make([]float64, n),
+		Low:    make([]float64, n),
+		Close:  make([]float64, n),
+		Volume: make([]float64, n),
+		Dates:  make([]string, n),
+	}
+	for i, row := range rows {
+		ohlcv.Open[i] = row.Open.Float64
+		ohlcv.High[i] = row.High.Float64
+		ohlcv.Low[i] = row.Low.Float64
+		ohlcv.Close[i] = row.Close
+		ohlcv.Volume[i] = float64(row.Volume.Int64)
+		if row.WeekEnding.Valid {
+			ohlcv.Dates[i] = row.WeekEnding.Time.Format("2006-01-02")
+		}
+	}
+	return ohlcv
+}
+
+func rowsToOHLCVMonthly(rows []db.GetMonthlyPricesBatchRow) *indicator.OHLCV {
+	n := len(rows)
+	ohlcv := &indicator.OHLCV{
+		Open:   make([]float64, n),
+		High:   make([]float64, n),
+		Low:    make([]float64, n),
+		Close:  make([]float64, n),
+		Volume: make([]float64, n),
+		Dates:  make([]string, n),
+	}
+	for i, row := range rows {
+		ohlcv.Open[i] = row.Open.Float64
+		ohlcv.High[i] = row.High.Float64
+		ohlcv.Low[i] = row.Low.Float64
+		ohlcv.Close[i] = row.Close
+		ohlcv.Volume[i] = float64(row.Volume.Int64)
+		if row.MonthEnding.Valid {
+			ohlcv.Dates[i] = row.MonthEnding.Time.Format("2006-01-02")
+		}
+	}
+	return ohlcv
+}
+
+// GetIndicatorSeries returns a single ticker's OHLCV bars plus the bar-aligned
+// time series of every indicator referenced by the given scan conditions, so a
+// scan result can be charted. It reuses the same OHLCV loader and evaluator the
+// scanner runs, guaranteeing the plotted series match what the scan evaluated.
+func (s *Server) GetIndicatorSeries(ctx context.Context, req *pricev1.GetIndicatorSeriesRequest) (resp *pricev1.GetIndicatorSeriesResponse, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			resp = &pricev1.GetIndicatorSeriesResponse{ErrorMessage: "internal error computing indicator series"}
+			err = nil
+		}
+	}()
+
+	ticker := req.GetTicker()
+	if ticker == "" {
+		return &pricev1.GetIndicatorSeriesResponse{ErrorMessage: "ticker is required"}, nil
+	}
+	key := timeframeEnumToKey(req.GetTimeframe())
+
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to acquire connection: %v", err)
+	}
+	defer conn.Release()
+	q := db.New(conn)
+
+	// Load full history so indicators warm up correctly; we trim to the
+	// requested trailing window only at the end. History-aware operands
+	// (ind_response_* / ind_leg_*) widen the load the same way RunScan does, so
+	// the plotted line is computed on the same bars the scan evaluated.
+	if bars := expr.RequiredHistoryBars(req.GetConditions()); bars > 0 {
+		ctx = context.WithValue(ctx, scanHistoryBarsKey{}, bars)
+	}
+	data := s.loadOHLCVForKey(ctx, q, ticker, key)
+	if data == nil || data.Len() == 0 {
+		return &pricev1.GetIndicatorSeriesResponse{ErrorMessage: "no price data for " + ticker}, nil
+	}
+	times, ok := parseSeriesTimes(data.Dates, key)
+	if !ok || len(times) != data.Len() {
+		return &pricev1.GetIndicatorSeriesResponse{ErrorMessage: "could not parse bar times for " + ticker}, nil
+	}
+
+	// Discover which indicator series the conditions reference and compute each.
+	ops, _ := expr.ExtractIndicatorOperands(req.GetConditions())
+	eval := expr.NewEvaluator(indicator.NewDefaultRegistry())
+	ctxMap := map[string]interface{}{"ticker": ticker}
+
+	series := make([]*pricev1.IndicatorSeries, 0, len(ops))
+	for _, op := range ops {
+		vals, cerr := eval.ComputeOperandSeries(data, op, ctxMap)
+		if cerr != nil || len(vals) != data.Len() {
+			continue // skip an indicator that fails rather than failing the whole chart
+		}
+		// go-talib fills the warm-up period with zeros; NaN them so a chart
+		// starts the line at the first real value instead of a flat line at 0.
+		for i := 0; i < len(vals) && vals[i] == 0; i++ {
+			vals[i] = math.NaN()
+		}
+		pane, _ := expr.PaneFor(op.Indicator)
+		series = append(series, &pricev1.IndicatorSeries{
+			Label:  expr.OperandLabel(op),
+			Values: vals,
+			Pane:   pane,
+		})
+	}
+
+	// Trailing window shared by bars and every series (aligned by construction).
+	maxBars := int(req.GetMaxBars())
+	if maxBars <= 0 {
+		maxBars = defaultIndicatorBars
+	}
+	if maxBars > maxIndicatorBars {
+		maxBars = maxIndicatorBars
+	}
+	start := 0
+	if n := data.Len(); n > maxBars {
+		start = n - maxBars
+	}
+
+	bars := make([]*pricev1.PriceRow, 0, data.Len()-start)
+	for i := start; i < data.Len(); i++ {
+		bars = append(bars, &pricev1.PriceRow{
+			Ticker: ticker,
+			Time:   timestamppb.New(times[i]),
+			Open:   data.Open[i],
+			High:   data.High[i],
+			Low:    data.Low[i],
+			Close:  data.Close[i],
+			Volume: int64(data.Volume[i]),
+		})
+	}
+	for _, ser := range series {
+		ser.Values = ser.Values[start:]
+	}
+
+	return &pricev1.GetIndicatorSeriesResponse{Bars: bars, Series: series}, nil
+}

@@ -1,0 +1,218 @@
+name: Deploy stockalert (alert backend + its UI) to Vultr
+
+# The stock alert app (stockalert/): Go gRPC services, Asynq worker, Envoy,
+# Postgres, Redis and, until the merge into viz finishes, its Next.js UI. Moved
+# here from Kovz95/Stock-market-alert-app's deploy.yml on 2026-12-03
+# (reit-viz/docs/stock-alerts-merge-plan.md, P0); same steps, run in stockalert/.
+#
+# TRIGGERS: push to main that touches stockalert/ (or this file), and manual runs.
+# A push to main IS a production deploy.
+#
+# SECRETS: SSH_PASSWORD, else VULTR_SSH_PASSWORD (both SSH as root to the same
+# box). Optional: DISCORD_WEBHOOK_URL (failure ping).
+# VARIABLES (optional): VULTR_HOST (45.63.20.126), VULTR_USER (root),
+# STOCKALERT_DIR (/opt/stockalert).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'stockalert/**'
+      - '.github/workflows/stockalert-deploy.yml'
+  workflow_dispatch:
+    inputs:
+      skip_tests:
+        description: "Skip tests before deployment"
+        required: false
+        default: false
+        type: boolean
+      ssh_password:
+        description: "SSH Password (leave blank to use stored secret)"
+        required: false
+        type: string
+
+# Serialize deploys: a new run waits for an in-progress one to finish rather than
+# colliding on the server (the deploy builds images first, then `up -d` to recreate).
+concurrency:
+  group: deploy-stockalert
+  cancel-in-progress: false
+
+env:
+  SERVER_HOST: ${{ vars.VULTR_HOST || '45.63.20.126' }}
+  SSH_USER: ${{ vars.VULTR_USER || 'root' }}
+  DEPLOY_PATH: ${{ vars.STOCKALERT_DIR || '/opt/stockalert' }}
+
+defaults:
+  run:
+    working-directory: stockalert
+
+jobs:
+  test:
+    name: Run Tests
+    runs-on: ubuntu-latest
+    if: ${{ github.event.inputs.skip_tests != 'true' }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # --- Go: build + test every module in the workspace ---
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: stockalert/go.work
+          cache-dependency-path: "stockalert/**/go.sum"
+
+      - name: Go build & test (all workspace modules)
+        run: |
+          set -euo pipefail
+          # Iterate the modules listed in go.work so this stays in sync with the
+          # workspace without hard-coding paths.
+          for dir in $(go work edit -json | jq -r '.Use[].DiskPath'); do
+            echo "::group::go build/test $dir"
+            ( cd "$dir" && go build ./... && go test ./... )
+            echo "::endgroup::"
+          done
+
+      # --- Front-end: install, lint, build (Next.js build also type-checks) ---
+      - name: Set up pnpm
+        # Version is read from stockalert/package.json "packageManager"; do not
+        # also pass a "version" input here or action-setup errors on the duplicate.
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: stockalert/package.json
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: stockalert/pnpm-lock.yaml
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build front-end
+        run: pnpm build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+
+  deploy:
+    name: Deploy to Server
+    runs-on: ubuntu-latest
+    needs: [test]
+    if: always() && (needs.test.result == 'success' || needs.test.result == 'skipped')
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install sshpass
+        run: sudo apt-get update && sudo apt-get install -y sshpass
+
+      - name: Set up SSH known hosts
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -H "$SERVER_HOST" >> ~/.ssh/known_hosts
+
+      - name: Set up SSH environment
+        env:
+          INPUT_PASSWORD: ${{ github.event.inputs.ssh_password }}
+          STORED_PASSWORD: ${{ secrets.SSH_PASSWORD || secrets.VULTR_SSH_PASSWORD }}
+        run: |
+          PW="${INPUT_PASSWORD:-$STORED_PASSWORD}"
+          if [ -z "$PW" ]; then
+            echo "::error::No SSH password: set the SSH_PASSWORD (or VULTR_SSH_PASSWORD) secret. Nothing was deployed."
+            exit 1
+          fi
+          echo "::add-mask::$PW"
+          echo "SSHPASS=$PW" >> $GITHUB_ENV
+
+      - name: Package application
+        run: |
+          set +e
+          tar --exclude='.venv' \
+              --exclude='__pycache__' \
+              --exclude='*.pyc' \
+              --exclude='.git' \
+              --exclude='.github' \
+              --exclude='.env' \
+              --exclude='node_modules' \
+              --exclude='*.log' \
+              --exclude='logs/' \
+              --exclude='.pytest_cache' \
+              --exclude='.mypy_cache' \
+              --exclude='*.egg-info' \
+              --exclude='tests/' \
+              --exclude='stocks.db' \
+              --exclude='stockalert-deploy.tar.gz' \
+              -czf stockalert-deploy.tar.gz .
+          EXIT_CODE=$?
+          set -e
+          if [ $EXIT_CODE -eq 2 ]; then
+            echo "Fatal error creating archive"
+            exit 2
+          fi
+          echo "Archive created successfully (exit code: $EXIT_CODE)"
+
+      - name: Copy archive to server
+        run: |
+          sshpass -e scp -o StrictHostKeyChecking=no \
+            stockalert-deploy.tar.gz \
+            "$SSH_USER@$SERVER_HOST:$DEPLOY_PATH/"
+
+      - name: Extract on server
+        run: |
+          # `tar -xzf` overlays the archive onto the existing directory but never
+          # removes files that were DELETED in this commit — stale orphans then
+          # linger and can break a clean image build (e.g. a removed component
+          # still importing a now-deleted export). `apps/` and `gen/` are pure,
+          # fully-shipped build context (no bind mounts, no data — see
+          # docker-compose volumes), so wipe them before extracting to make
+          # deletions propagate. Root-level bind mounts (db/, envoy.yaml, .env)
+          # are untouched.
+          sshpass -e ssh -o StrictHostKeyChecking=no "$SSH_USER@$SERVER_HOST" \
+            "cd $DEPLOY_PATH && rm -rf apps gen && tar -xzf stockalert-deploy.tar.gz && rm stockalert-deploy.tar.gz"
+
+      - name: Clean up Docker resources on server
+        run: |
+          sshpass -e ssh -o StrictHostKeyChecking=no "$SSH_USER@$SERVER_HOST" \
+            "docker system prune -af 2>/dev/null || true"
+
+      - name: Build Docker images
+        run: |
+          # Build FIRST. If any image fails to build, this step fails and the
+          # recreate step below never runs, so the currently-running containers
+          # are left serving traffic (no down-then-broken-build outage).
+          sshpass -e ssh -o StrictHostKeyChecking=no "$SSH_USER@$SERVER_HOST" \
+            "cd $DEPLOY_PATH && docker-compose build"
+
+      - name: Recreate containers with new images
+        run: |
+          # Only reached when the build succeeded. `up -d` recreates just the
+          # services whose image/config changed, in place — no full-stack `down`.
+          sshpass -e ssh -o StrictHostKeyChecking=no "$SSH_USER@$SERVER_HOST" \
+            "cd $DEPLOY_PATH && docker-compose up -d --remove-orphans"
+
+      - name: Check container status
+        run: |
+          sleep 5
+          sshpass -e ssh -o StrictHostKeyChecking=no "$SSH_USER@$SERVER_HOST" \
+            "cd $DEPLOY_PATH && docker-compose ps"
+
+  notify:
+    name: Notify on Failure
+    runs-on: ubuntu-latest
+    needs: [deploy]
+    if: failure()
+
+    steps:
+      - name: Send failure notification
+        working-directory: .
+        env:
+          HOOK: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          if [ -z "$HOOK" ]; then echo "No DISCORD_WEBHOOK_URL secret; skipping the ping."; exit 0; fi
+          curl -H "Content-Type: application/json" \
+            -d "{\"content\": \"Deployment failed for ${{ github.repository }} (stockalert) on branch ${{ github.ref_name }}. Check: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}\"}" \
+            "$HOOK" || true

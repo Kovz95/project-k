@@ -1,0 +1,75 @@
+name: stockalert CI
+
+# Pre-merge gate for stockalert/: the same Go + front-end checks as the deploy
+# workflow's `test` job, on pull requests, so PRs get visible checks before
+# anything reaches `main` (where a push auto-deploys). Moved here from
+# Kovz95/Stock-market-alert-app's ci.yml on 2026-12-03.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'stockalert/**'
+      - '.github/workflows/stockalert-ci.yml'
+
+# Cancel superseded runs for the same PR to save CI minutes.
+concurrency:
+  group: stockalert-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: stockalert
+
+jobs:
+  go:
+    name: Go build & test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: stockalert/go.work
+          cache-dependency-path: "stockalert/**/go.sum"
+
+      - name: Build & test all workspace modules
+        run: |
+          set -euo pipefail
+          # Iterate the modules listed in go.work so this stays in sync with the
+          # workspace without hard-coding paths.
+          for dir in $(go work edit -json | jq -r '.Use[].DiskPath'); do
+            echo "::group::go build/test $dir"
+            ( cd "$dir" && go build ./... && go test ./... )
+            echo "::endgroup::"
+          done
+
+  web:
+    name: Front-end build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        # Version is read from stockalert/package.json "packageManager"; do not
+        # also pass a "version" input here or action-setup errors on the duplicate.
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: stockalert/package.json
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: stockalert/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"

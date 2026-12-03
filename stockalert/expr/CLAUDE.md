@@ -1,0 +1,620 @@
+# `expr/` — Expression Language for Stock Alert Conditions
+
+## What This Package Is
+
+`expr` is a **standalone Go module** (`stockalert/expr`) that implements a mini expression language for evaluating stock market alert conditions.
+
+It takes a human-readable string like `"RSI(14)[-1] < 30"` and determines whether that condition is true or false for a given stock's price history. It is the **brain of the alert and scanner systems** — whenever the app needs to decide "did this alert trigger?", `expr` is doing the work.
+
+---
+
+## How It Fits Into The App
+
+```
+User creates an alert in the UI
+  → Conditions are stored as strings in the database
+  → alert/evaluator.go reads those strings from the database
+      → Calls expr.Evaluator to evaluate each condition
+          → expr fetches the computed indicator value from indicator/
+          → expr compares the value and returns true or false
+  → Alert fires (or doesn't)
+```
+
+There are two places in the codebase that use `expr` directly:
+
+| File | What It Does |
+|---|---|
+| `alert/evaluator.go` | Wraps `expr.Evaluator` for the alert-triggering pipeline |
+| `apps/grpc/price_service/scan.go` | Uses `expr` for the real-time market scanner feature |
+
+The `expr` package **never touches the database** and **never fetches prices**. It receives already-loaded OHLCV price data and indicator functions from `indicator/`, then evaluates expressions. This makes it easy to test in isolation.
+
+---
+
+## File-by-File Breakdown
+
+### `ast.go` — Data Structures
+
+Defines the three core data types that represent a parsed expression:
+
+```
+Operand         → one side of a comparison
+                  e.g. "RSI(14)[-1]" or the number "30"
+
+Comparison      → a full binary comparison
+                  e.g. "RSI(14)[-1] < 30"
+
+CombinedCondition → a list of Comparisons with AND/OR logic
+                  e.g. ["RSI(14)[-1] < 30", "close[-1] > 100"] combined with "AND"
+```
+
+**`Operand` fields:**
+
+| Field | Type | Meaning |
+|---|---|---|
+| `IsNum` | bool | True if this is a plain number (like `30`) |
+| `Number` | float64 | The number value when `IsNum` is true |
+| `Indicator` | string | The indicator/column name, always lowercase (e.g. `"rsi"`, `"close"`) |
+| `Params` | map[string]interface{} | Keyword arguments parsed from the expression |
+| `Specifier` | int | The bracket index (e.g. `-1` from `[-1]`). Default is `-1` (last bar) |
+
+---
+
+### `tokenizer.go` — Lexer
+
+Converts a raw expression string into a list of tokens. This is the first step in parsing.
+
+**Token types:**
+- `TokenIdent` — identifier like `Close`, `RSI`, `sma`
+- `TokenNumber` — a number like `30`, `-2`, `14.5`
+- `TokenLParen` / `TokenRParen` — `(` and `)`
+- `TokenLBracket` / `TokenRBracket` — `[` and `]`
+- `TokenComma` — `,`
+- `TokenEquals` — `=` (used for keyword arguments)
+- `TokenOp` — comparison operators: `>`, `<`, `>=`, `<=`, `==`, `!=`
+- `TokenString` — quoted string: `'upper'`, `"Close"`
+- `TokenEOF` — end of input
+
+You typically never call the tokenizer directly. The parser calls it internally.
+
+---
+
+### `parser.go` — Parser
+
+Converts tokens into `Operand` and `Comparison` structs.
+
+**Public functions you call:**
+
+```go
+// Parse a single operand (one side of a comparison)
+op, err := expr.ParseOperand("RSI(14)[-1]")
+
+// Parse a full condition like "RSI(14)[-1] < 30"
+comp, err := expr.ParseCondition("RSI(14)[-1] < 30")
+
+// Parse a list of conditions with combination logic
+combined, err := expr.ParseConditionList(
+    []string{"RSI(14)[-1] < 30", "close[-1] > 100"},
+    "AND",
+)
+```
+
+**Positional parameter remapping:** The parser automatically converts positional arguments to named arguments for each indicator. For example:
+- `rsi(14)` → `{timeperiod: 14}` (the `14` maps to `timeperiod`)
+- `macd(12, 26, 9)` → `{fast_period: 12, slow_period: 26, signal_period: 9}`
+- `macd_sr_support(12, 26, 9, 6)` → `{fast: 12, slow: 26, signal: 9, lookback: 6}` (whole `macd_sr_*` family)
+- `bbands(20, 2.0)` → `{timeperiod: 20, std_dev: 2.0}`
+
+This remapping table lives in `remapPositionalParams()` inside `parser.go`.
+
+---
+
+### `catalog.go` — Catalog Condition Expander
+
+The UI lets users pick "catalog" conditions from a dropdown instead of writing raw expressions. These are simple named shortcuts with optional values.
+
+`ExpandCatalogCondition()` converts these into real expression strings:
+
+| Catalog input | Expands to |
+|---|---|
+| `price_above: 150` | `close[-1] > 150` |
+| `price_below: 100` | `close[-1] < 100` |
+| `price_equals: 50` | `close[-1] == 50` |
+| `price_above_ma: 20` | `close[-1] > sma(20)[-1]` |
+| `price_above_ma: 20 (EMA)` | `close[-1] > ema(20)[-1]` |
+| `price_below_ma: 50 (HMA)` | `close[-1] < hma(50)[-1]` |
+| `ma_crossover: 10 > 20` | `sma(10)[-1] > sma(20)[-1]` |
+| `ma_crossover: 10 > 20 (EMA)` | `ema(10)[-1] > ema(20)[-1]` |
+| `ma_crossunder: 10 > 20` | `sma(10)[-1] < sma(20)[-1]` |
+| `rsi_oversold: 30` | `rsi(14)[-1] < 30` |
+| `rsi_oversold: 25 (21)` | `rsi(21)[-1] < 25` (custom level + period) |
+| `rsi_overbought: 70` | `rsi(14)[-1] > 70` |
+| `macd_bullish_crossover` | `macd(12, 26, 9, type=line)[-1] > macd(12, 26, 9, type=signal)[-1]` |
+| `macd_bearish_crossover` | `macd(12, 26, 9, type=line)[-1] < macd(12, 26, 9, type=signal)[-1]` |
+| `macd_histogram_positive` | `macd(12, 26, 9, type=histogram)[-1] > 0` |
+| `price_above_upper_band` | `close[-1] > bbands(20, 2.0, type='upper')[-1]` |
+| `price_below_lower_band` | `close[-1] < bbands(20, 2.0, type='lower')[-1]` |
+| `volume_above_average: 1.5x` | `volume_ratio(20)[-1] > 1.5` |
+| `volume_spike: 2x` | `volume_ratio(20)[-1] > 2` |
+| `volume_below_average: 0.5x` | `volume_ratio(20)[-1] < 0.5` |
+
+If the input string is NOT a catalog condition, `ExpandCatalogCondition` returns `""` and the evaluator treats it as a raw expression.
+
+---
+
+### `evaluator.go` — Evaluator
+
+This is the entry point for actually running an expression against real price data.
+
+**Creating an evaluator:**
+```go
+registry := indicator.NewDefaultRegistry()
+eval := expr.NewEvaluator(registry)
+```
+
+**Evaluating a single condition:**
+```go
+triggered, err := eval.EvalCondition(data, "RSI(14)[-1] < 30", ctx)
+```
+
+**Evaluating multiple conditions with combination logic:**
+```go
+triggered, err := eval.EvalConditionList(
+    data,
+    []string{"RSI(14)[-1] < 30", "close[-1] > 100"},
+    "AND",     // or "OR" or "1 AND (2 OR 3)"
+    ctx,
+)
+```
+
+**Reading the values a condition resolved to** (display only, for the Discord
+embed's live values; `explain.go`):
+```go
+met, vals, err := eval.ExplainCondition(data, "Close[-1] > ema(20)_weekly[-1]", ctx)
+// vals[0] = {Op: ">", Left: 75.10, Right: 73.19}; literal sides are flagged
+```
+Compound "(A) and (B)" conditions give one entry per leaf and don't short-circuit.
+`met` always agrees with `EvalCondition`.
+
+The `ctx` parameter is a `map[string]interface{}` that carries runtime context. Currently only `ctx["ticker"]` is forwarded to indicators (used by a small number of indicators that need the ticker symbol).
+
+**What happens inside `EvalCondition`:**
+1. If the condition is a catalog shortcut, expand it first
+2. Parse the condition string into a `Comparison`
+3. Resolve each operand:
+   - If it's a number, use the number directly
+   - If it's a price column (`close`, `open`, `high`, `low`, `volume`), get that column from the OHLCV data
+   - If it's an indicator, call the registered indicator function
+4. Apply the `[-n]` bracket specifier to get a single scalar value from the series (default `-1` = last bar, `-2` = second to last, etc.)
+5. Compare the two scalars with the operator
+
+**NaN safety:** If either side of a comparison resolves to NaN (e.g., not enough data to compute the indicator), the comparison returns `false` rather than panicking.
+
+**Panic safety:** If a go-talib indicator panics (e.g., period larger than data length), the panic is caught and returned as an error.
+
+---
+
+## Expression Syntax Reference
+
+### Price columns (no parameters needed)
+
+```
+Close[-1]       last closing price
+Open[-1]        last opening price
+High[-1]        last high
+Low[-1]         last low
+Volume[-1]      last volume
+```
+
+Column names are case-insensitive. `Close`, `close`, `CLOSE` all work.
+
+### Indicator with positional parameter
+
+```
+rsi(14)[-1]               RSI with period 14, last bar
+sma(20)[-1]               SMA with period 20, last bar
+ema(50)[-2]               EMA with period 50, second-to-last bar
+atr(14)[-1]               ATR with period 14
+```
+
+### Indicator with keyword parameters
+
+```
+EWO(sma1_length=5, sma2_length=35)[-1]
+bbands(20, 2.0, type='upper')[-1]
+macd(12, 26, 9, type=line)[-1]
+macd(12, 26, 9, type=signal)[-1]
+macd(12, 26, 9, type=histogram)[-1]
+supertrend(10, multiplier=3.0)[-1]
+```
+
+### Nested indicators (indicator-as-input)
+
+```
+zscore(rsi(14), lookback=20)[-1]          z-score of RSI
+sma(period=20, input=rsi(14))[-1]         SMA applied to RSI values
+```
+
+### Arithmetic between operands
+
+Either side of a comparison may be an infix arithmetic expression over operands
+(`+`, `-`, `*`, `/`, with `*`/`/` binding tighter and `(...)` grouping). Each
+operand carries its own `[-k]` specifier; arithmetic is evaluated at the scalar
+level after both sides resolve. Division by zero and NaN operands yield NaN (the
+comparison then fails safe to false).
+
+```
+close[-1] - sma(20)[-1] > 0               price above its MA (spread)
+(close[-1] - vwap(20)[-1]) / atr(14)[-1] > 2   distance from VWAP in ATRs
+high[-1] - low[-1] > 3                     bar range
+```
+
+Arithmetic is only valid at the top level of a comparison operand — not inside a
+function's parentheses (use nested indicators there instead).
+
+### Transforms (operate on any indicator/column)
+
+`crossover`/`crossunder`/`cross` (true cross detection, 1.0 on the crossing bar),
+`rising`/`falling` (strictly monotonic over N bars), `change` (diff over N),
+`highest`/`lowest` (rolling extreme), `slope` (regression slope), `bars_since`
+(bars since input was last > 0), `streak` (consecutive bars input > 0). They take
+a nested indicator, a column, or a constant:
+
+```
+crossover(rsi(14), 30)[-1] == 1           RSI just crossed above 30
+highest(rsi(14), 50)[-1]                  50-bar high of RSI
+bars_since(crossover(ema(10), ema(50)))[-1] < 5
+streak(rising(Close, 1))[-1] >= 10
+```
+
+### Convergence family (`gap`, `gap_pct`, `converging`, `bars_to_cross`, `relative_gap`)
+
+Two-operand transforms (`indicator/converge.go`) that answer "is A approaching B, and
+how soon?" for any pair: price vs an MA, MACD line vs signal, %K vs %D, an oscillator
+vs a level, price vs a support/resistance series. With `gap_t = A_t − B_t` and window
+`n` (default 3):
+
+| Series | Value | NaN when |
+|---|---|---|
+| `gap(a, b)` | `A_t − B_t` | either side NaN |
+| `gap_pct(a, b)` | `(A_t − B_t) / |B_t| × 100` (negative = A below B) | `B_t == 0` |
+| `converging(a, b, n)` | 1 when the last n+1 gaps are finite, same sign, and `|gap_t| < |gap_{t−n}|`; else 0 | warmup |
+| `bars_to_cross(a, b, n)` | `|gap_t| / rate`, `rate = (|gap_{t−n}| − |gap_t|) / n` | not converging, sign flipped inside the window, warmup |
+| `relative_gap(a, b, n, typical)` | `|gap_t|` / EMA of past `|gap|` over `typical` bars (default 100) | sign flipped in the last n bars, warmup (20 samples) |
+
+```
+bars_to_cross(Close, sma(200), 3)[-1] <= 5 and gap_pct(Close, sma(200))[-1] < 0
+bars_to_cross(macd_line(12, 26, 9), macd_signal(12, 26, 9), 3)[-1] <= 3
+  and gap(macd_line(12, 26, 9), macd_signal(12, 26, 9))[-1] < 0      # MACD S/R flip to blue
+bars_to_cross(rsi(14), 30, 3)[-1] <= 4 and gap(rsi(14), 30)[-1] > 0   # RSI closing in on 30
+converging(Close, macd_sr_support(fast=12, slow=26, signal=9, lookback=6), 3)[-1] == 1
+```
+
+Read `bars_to_cross` as "at least this many bars" (it extrapolates the recent closure
+rate linearly; backtest in `docs/CONVERGING_SIGNALS_PLAN.md` §8). It fires
+well above the random-bar rate, but `relative_gap` beats it on held-out data on every
+price-vs-line pair and Fisher (plan §8e); it stays better only on standard MACD and
+Tenkan/Kijun. `relative_gap(Close, sma(200), 3)[-1] <= 0.2` reads "within a fifth of the
+usual distance, no cross in the last 3 bars". Positional form: `bars_to_cross(a, b, n)` →
+`{a, b, length}`; `gap(a, b)` shares the crossover remap.
+
+### Indicator response vs the stock's own history (`ind_response_*` / `ind_leg_*`)
+
+"Is price responding to this indicator move the way it did the last times this
+stock's indicator made a comparable move in the same direction?" No
+overbought/oversold levels, no fixed window: a causal zigzag on the input
+defines *legs* (pivot to pivot); the leg in progress is compared against
+same-direction completed legs within `history` bars, with each analog's price
+move sampled where it had covered the same indicator distance the current leg
+has now. Price moves are % and signed in the leg's direction.
+
+```
+ind_response_pctile(harsi_rsi(14), 500)[-1] < 20   # price under-responding vs 80% of past comparable legs
+ind_response_ratio(harsi_rsi(14), 1250)[-1] < 0.5  # price moved < half the median past response
+ind_leg_move(harsi_rsi(14), 500)[-1] > 10          # only when the leg is meaningful (indicator units)
+ind_leg_analogs(harsi_rsi(14), 500)[-1] >= 5       # enough analogs to trust the percentile
+ind_leg_dir(harsi_rsi(14), 500)[-1] == 1           # up-legs only
+ind_leg_price_pct / ind_leg_bars                   # the raw price move and leg length
+```
+
+Positional args: `(input, history, reversal)`. Keyword-only: `reversal_mult`
+(auto reversal = this × the input's std dev over the trailing `history` bars — causal, no repainting; default 1.0), `tol` (an analog
+must have reached (1-tol) × the current leg size, default 0.2), `min_analogs`
+(pctile/ratio are NaN below this, default 3). The alert checker and scanner
+read `history` via `expr.RequiredHistoryBars` and widen their price query so
+the bars are actually loaded (`alert.SinceForHistoryBars`).
+
+### Cross-timeframe operands (`_<tf>` suffix)
+
+A `_hourly` / `_daily` / `_weekly` / `_monthly` suffix computes the operand on
+that timeframe's bars and lines it up with the primary bars (`align.go`). The
+caller passes the series in `ctx[CrossTimeframeDataKey]` (a
+`map[timeframe]*indicator.OHLCV` with `Dates`); with no data the operand is
+all-NaN and never fires.
+
+```
+Close[-1] > ema(20)_weekly[-1]            # daily alert: today's price vs the 20-week EMA
+ema(10)_daily[-1] > ema(20)_daily[-1]     # hourly alert: daily trend up
+```
+
+Each primary bar sees the latest other-timeframe bar that was **complete** at
+that point:
+- Same kind on both sides (daily↔weekly↔monthly, or hourly↔hourly): stamp at or
+  before the primary's. A Friday daily bar sees the week ending that Friday.
+- Hourly primary, date-only other: the bar dated D is complete at **D 21:00
+  UTC** (`rolloverClock`), so the hourly bars of D's own session never see it,
+  even when it's already stored (history, scanner charts). 21:00 UTC works for
+  every exchange because no session straddles it (`calendar`'s
+  `TestSessionsFitRolloverWindow`). ASX bars stamped the evening before in UTC
+  correctly see the previous local day.
+- Date-only primary, hourly other: the daily bar dated D sees every hourly bar
+  that opened before D 21:00 UTC, i.e. its whole session.
+
+**An index on a suffixed operand counts the primary's bars, not the other
+timeframe's.** The other series is aligned onto the primary bars first, then
+indexed: on a daily alert `Close_weekly[-3]` is the weekly close as it looked 2
+days ago, and mid-week `ema(20)_weekly[-1]` and `ema(20)_weekly[-2]` are the same
+weekly bar. For "N weekly bars ago" compute it on the weekly bars instead:
+`change(ema(20), 2)_weekly[-1] < 0` (what the custom setup rows emit,
+`custom_setup_rules_test.go`).
+
+"Intraday" is decided per series (any stamp off midnight), not per stamp:
+Tokyo's first hourly bar opens at 00:00 UTC. Stamps may be `YYYY-MM-DD`,
+`YYYY-MM-DD HH:MM:SS` or RFC3339, all UTC. `VisibleCounts` exposes the same rule
+for callers that slice series as of an earlier bar (the alert checker's
+alert-once previous-bar view, the mixed-timeframe scanner).
+
+### Comparison operators
+
+```
+>    greater than
+<    less than
+>=   greater than or equal
+<=   less than or equal
+==   equal
+!=   not equal
+```
+
+### Full condition examples
+
+```
+RSI(14)[-1] < 30
+close[-1] > sma(20)[-1]
+ema(10)[-1] > ema(50)[-1]
+macd(12, 26, 9, type=line)[-1] > macd(12, 26, 9, type=signal)[-1]
+close[-1] > bbands(20, 2.0, type='upper')[-1]
+volume_ratio(20)[-1] > 1.5
+zscore(rsi(14), lookback=20)[-1] > 2
+```
+
+### Combination logic
+
+```
+""              default, same as AND
+"AND"           all conditions must be true
+"OR"            any condition must be true
+"1 AND 2"       conditions 1 and 2 must be true
+"1 AND (2 OR 3)"  condition 1 AND (condition 2 OR condition 3)
+"NOT 1 AND 2"   NOT condition 1, AND condition 2
+```
+
+Conditions are referenced by their 1-based index in the list.
+
+---
+
+## Indicator Aliases
+
+These names in an expression are automatically mapped to their canonical registry name:
+
+| Alias | Canonical |
+|---|---|
+| `bb` | `bbands` |
+| `psar` | `sar` |
+| `harsi` | `harsi_flip` |
+
+---
+
+## All Available Indicators
+
+These are registered in `indicator/registry.go`. Use any of these names in an expression:
+
+**Price / Volume:**
+`close`, `open`, `high`, `low`, `volume`
+
+**Moving Averages:**
+`sma`, `ema`, `hma`, `frama`, `kama`
+
+**Oscillators:**
+`rsi`, `stoch_k`, `stoch_d`, `stoch_rsi_k`, `stoch_rsi_d`, `cci`, `willr`, `roc`, `mom`, `cmo`, `mfi`, `adx`
+
+**Trend / Volatility:**
+`atr`, `natr`, `atr`, `bbands` (alias: `bb`), `sar` (alias: `psar`), `supertrend`, `supertrend_upper`, `supertrend_lower`, `supertrend_line` (the active band: support in an uptrend, resistance in a downtrend)
+
+**MACD family:**
+`macd`, `macd_line`, `macd_signal`, `macd_histogram`
+
+**Statistical:**
+`stddev`, `linear_reg`, `linear_reg_slope`, `aroon_osc`, `zscore`, `ma_spread_zscore`,
+`percent_rank`, `percentile`, `rolling_median` (alias `median`), `mad`, `robust_zscore`,
+`skew`, `kurtosis`, `winsor_zscore`, `entropy`
+
+**Volume:**
+`volume_ratio`, `obv`, `obv_macd`, `obv_macd_signal`
+
+**Advanced / Custom:**
+`ewo`, `harsi_flip` (alias: `harsi`), `slope_sma`, `slope_ema`, `slope_hma`
+
+**MA Slope + Curvature:**
+`ma_slope_curve_ma`, `ma_slope_curve_slope`, `ma_slope_curve_curve`, `ma_slope_curve_turn_up`, `ma_slope_curve_turn_dn`, `ma_slope_curve_bend_up`, `ma_slope_curve_bend_dn`, `ma_slope_curve_early_up`, `ma_slope_curve_early_dn`
+
+**Ichimoku:**
+`ichimoku_conversion`, `ichimoku_base`, `ichimoku_span_a`, `ichimoku_span_b`, `ichimoku_lagging`, `ichimoku_cloud_top`, `ichimoku_cloud_bottom`, `ichimoku_cloud_signal`
+
+**Donchian:**
+`donchian_upper`, `donchian_lower`, `donchian_basis`, `donchian_width`, `donchian_position`
+
+**Pivot Support/Resistance:**
+`pivot_sr`, `pivot_sr_crossover`, `pivot_sr_proximity`
+
+**MACD Support/Resistance** (`indicator/macd_sr.go`; params `fast, slow, signal,
+lookback` positional or keyword, plus `max_levels`, `ma_type`, `signal_ma_type`):
+`macd_sr_line`, `macd_sr_signal` (the engine's own MACD/signal lines, ma types honoured),
+`macd_sr_support`, `macd_sr_resistance` (nearest live level price),
+`macd_sr_support_dist`, `macd_sr_resistance_dist` (% from close),
+`macd_sr_break_down`, `macd_sr_break_up`, `macd_sr_new_support`,
+`macd_sr_new_resistance`, `macd_sr_new_level` (0/1 pulses; `new_level` is
+either cross), `macd_sr_support_count`,
+`macd_sr_resistance_count`
+
+**Trend Magic:**
+`trend_magic`, `trend_magic_signal`
+
+**Kalman:**
+`kalman_roc_stoch`, `kalman_roc_stoch_signal`, `kalman_roc_stoch_crossover`
+
+**Custom:**
+`my_smoothed_rsi`
+
+**Transforms (compose over any operand):**
+`crossover`, `crossunder`, `cross`, `rising`, `falling`, `change`, `highest`,
+`lowest`, `slope`, `bars_since`, `streak`, `gap`, `gap_pct`, `converging`, `bars_to_cross`, `relative_gap`
+
+**Indicator response vs history (compose over any operand; see section above):**
+`ind_response_pctile`, `ind_response_ratio`, `ind_leg_price_pct`, `ind_leg_move`,
+`ind_leg_bars`, `ind_leg_dir`, `ind_leg_analogs`
+
+**Tier-3 base indicators:**
+`coppock`, `elder_bull`, `elder_bear`, `klinger`, `klinger_signal`, `hist_vol`,
+`squeeze_on`, `squeeze_off`, `squeeze_momentum`
+
+---
+
+## Running Tests
+
+From within the `expr/` directory:
+
+```bash
+go test ./...
+```
+
+Or from the project root:
+
+```bash
+cd expr && go test ./...
+```
+
+The test files are:
+- `expr_test.go` — tokenizer, parser, evaluator, and catalog tests
+- `nested_indicator_test.go` — tests for nested indicator expressions (zscore, MA-of-indicator, FRAMA/KAMA, MACD components)
+
+---
+
+## How To Extend
+
+### Add a new catalog shortcut
+
+Edit `catalog.go` and add a new `case` inside the `switch key` block in `ExpandCatalogCondition()`:
+
+```go
+case "my_new_shortcut":
+    // valueStr is everything after the colon in "my_new_shortcut: <value>"
+    if v, err := strconv.ParseFloat(strings.TrimSpace(valueStr), 64); err == nil {
+        return fmt.Sprintf("my_indicator(14)[-1] > %g", v)
+    }
+    return ""
+```
+
+Then add a test in `expr_test.go` in the `TestExpandCatalogCondition` function.
+
+### Add a new indicator
+
+1. **Implement the function** in `indicator/` (add it to an appropriate file like `indicator/basic.go`, `indicator/advanced.go`, or create a new file):
+
+```go
+// MyIndicator computes my custom indicator.
+func MyIndicator(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+    period := paramInt(params, "timeperiod", 14)
+    // ... compute the series ...
+    // IMPORTANT: return a slice with the same length as data.Close
+    // Fill leading values (where calculation is impossible) with math.NaN()
+    result := make([]float64, len(data.Close))
+    for i := range result {
+        result[i] = math.NaN()
+    }
+    // ... fill in real values starting at index `period-1` ...
+    return result, nil
+}
+```
+
+2. **Register it** in `indicator/registry.go` inside `NewDefaultRegistry()`:
+
+```go
+r.Register("my_indicator", MyIndicator)
+```
+
+3. **Add positional parameter remapping** (optional) in `parser.go` inside `remapPositionalParams()`, if your indicator should accept a shorthand positional argument:
+
+```go
+case "my_indicator":
+    // Map the first positional arg to "timeperiod"
+    // (Most indicators already get this via the default sma/ema/rsi case above)
+```
+
+4. **Add an alias** (optional) in `evaluator.go` in the `indicatorAliases` map:
+
+```go
+var indicatorAliases = map[string]string{
+    "bb":           "bbands",
+    "psar":         "sar",
+    "harsi":        "harsi_flip",
+    "myind":        "my_indicator",  // new alias
+}
+```
+
+5. **Write tests** in `expr/expr_test.go` or `expr/nested_indicator_test.go`.
+
+### Add a new operator
+
+Edit `ast.go` and add the operator to `ComparisonOps`. Then handle it in `compareValues()` in `evaluator.go`.
+
+---
+
+## Common Mistakes and Edge Cases
+
+**"Unknown indicator" error:**
+The indicator name in the expression does not match any registered name. Check spelling and case — all indicator names are compared lowercase. Make sure the indicator is registered in `indicator/registry.go`.
+
+**NaN result (condition always false):**
+This usually means there isn't enough price history to compute the indicator. For example, RSI(14) needs at least 14 bars. The evaluator silently returns `false` for NaN comparisons — it does NOT return an error.
+
+**Panic caught as error:**
+Some go-talib functions panic when the data is shorter than the period. The evaluator wraps the call in a recover, so you get an error like `indicator "rsi" panicked (data may be too short)` instead of a crash.
+
+**Positional param going to wrong key:**
+If you add a new indicator with positional args and it's not in `remapPositionalParams()`, the first positional arg lands in `"period"` and the rest in `"_pos_1"`, `"_pos_2"`, etc. These `_pos_N` keys are deleted before the indicator function is called, so those params are silently lost. Always add a remapping entry for multi-param indicators.
+
+**`[-1]` is the default:**
+You don't need to write `Close[-1]` — `Close` alone defaults to specifier `-1`. But being explicit is clearer and always valid.
+
+**Nested operands resolve at evaluation time:**
+When you write `zscore(rsi(14), lookback=20)`, the inner `rsi(14)` is stored as a nested `*Operand` during parsing. At evaluation time, `computeSeries` recursively computes the inner series first, then passes it to the outer indicator under the key `_computed_input`. The outer indicator function must look for its input under `params["_computed_input"]` (not `params["input"]`).
+
+---
+
+## Module Structure
+
+```
+expr/
+├── ast.go           Data types: Operand, Comparison, CombinedCondition
+├── tokenizer.go     Lexer: string → []Token
+├── parser.go        Parser: []Token → Operand / Comparison / CombinedCondition
+├── catalog.go       Catalog expander: "rsi_oversold: 30" → "rsi(14)[-1] < 30"
+├── evaluator.go     Evaluator: runs comparisons against real OHLCV data
+├── align.go         Cross-timeframe alignment (which other-TF bar a primary bar sees)
+├── expr_test.go     Tests for all of the above
+├── nested_indicator_test.go  Tests for nested indicator expressions
+├── go.mod           Module: stockalert/expr, depends on stockalert/indicator
+└── go.sum           Dependency checksums
+```
+
+The `expr` module has one dependency outside the standard library: `stockalert/indicator` (the sibling `indicator/` directory, referenced via `replace` in `go.mod`).

@@ -22,6 +22,7 @@ on:
     paths-ignore:
       - '.github/**'   # ops/workflow changes alone should not redeploy the app
       - 'ops/**'       # server-side ops scripts ship via their own workflows
+      - 'stockalert/**'  # the alert backend deploys via stockalert-deploy.yml
   workflow_dispatch:
     inputs:
       confirm:

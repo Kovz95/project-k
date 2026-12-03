@@ -1,0 +1,395 @@
+# Stock alert app → viz: full merger plan
+
+**Date:** 2026-12-03 · **Status:** P0 built on branch `feat/merge-stockalert`, not pushed
+
+## The ask
+
+> "do you think it's possible to combine this app into (roll it into) the stock
+> viz app? as it's own set of tabs" → "write the plan for merging into viz" →
+> "go with the recommendations, start P0" → "I want a full merger of the two apps"
+
+Follow-up answers (2026-12-03):
+
+- **One repo, one deploy.** viz's repository is the home.
+- **The backend moves into viz unchanged.** The Go code, the migrations and the
+  Docker setup come over as they are; nothing is rewritten in TypeScript.
+- **Defaults accepted:**
+  - name "Stock Alerts", with viz's own page relabelled "Screen Alerts"
+  - inbox pings on every viz page
+  - a single-password login before the domain switch
+  - stockalertappkovich.com → viz
+  - price data stays separate for now
+
+"The alert app" is `C:\Users\NickK\Projects\Stock-market-alert-app` (GitHub
+`Kovz95/Stock-market-alert-app`, live at https://stockalertappkovich.com).
+"viz" is `C:\Users\NickK\Projects\Stock-market-viz-app` (GitHub
+`Kovz95/reit-viz-backup`, live at https://45-63-20-126.sslip.io).
+
+## End state
+
+One repository, `Stock-market-viz-app`:
+
+```
+Stock-market-viz-app/
+├── reit-viz/          viz (Vite/React client + Express server), now with a
+│                      Stock Alerts section (all 18 alert pages + Dashboard)
+├── stockalert/        the alert app's backend, moved in with its git history:
+│                      Go services, worker, libs (alert, expr, indicator,
+│                      calendar, discord, inbox), database/, proto/, gen/,
+│                      docker-compose.yml, envoy.yaml
+└── .github/workflows/ one deploy for everything
+```
+
+- One site and one login: the Stock Alerts section lives inside viz.
+- stockalertappkovich.com serves viz, and old links redirect into the section.
+- One Docker stack on the Vultr box: viz runs as a service next to the alert
+  services and reaches Envoy in-cluster. Envoy, Postgres and Redis are no
+  longer published to the internet.
+- The old Next.js UI (`stockalert/apps/ui/web`) is deleted.
+- `Kovz95/Stock-market-alert-app` is archived (read-only). It keeps the full
+  history and the 478 MB database dump.
+
+The engine is not rewritten. The calendars generated from `exchange_calendars`,
+the bar-finality and half-day rules, the closed-candle hourly runs, and the
+inbox routing that tests hold identical to Discord routing all keep running as
+they are.
+
+## What exists (inventory, 2026-12-03)
+
+| | Alert app | viz |
+|---|---|---|
+| UI | Next.js 16 App Router, React 19, Tailwind v4 shadcn, sonner; 25 routes, ~45k lines (Add Alert 14.3k, Scanner 3.0k, Inbox 2.4k + 0.9k, Audit 2.3k, Price DB 1.9k, Portfolios 1.9k, Discord 1.3k, Scheduler 1.1k) | Vite 7, React 18, Tailwind v3 shadcn, `use-toast`; wouter 3.9 with **hash routing** (`/#/page`); 70 pages, ~300k lines |
+| Server boundary | 17 `actions/*.ts` files (114 Server Actions) + one SSE route | Express 5: `server/routes.ts` + feature modules |
+| Backend | Go 1.24 workspace: 4 gRPC services, Asynq worker, Postgres 16, Redis 7, Envoy | Express + better-sqlite3 + per-ticker data files |
+| Hosting | Docker Compose in `/opt/stockalert` | pm2 in `/opt/reit-viz` (:8090) |
+| Deploy | `deploy.yml` on push to main; secrets SERVER_HOST, SSH_USER, SSH_PASSWORD, DEPLOY_PATH, DISCORD_WEBHOOK_URL | `deploy-full.yml` on push to main (backup, pm2 restart, rollback); secret VULTR_SSH_PASSWORD, host/user/dir default to 45.63.20.126 / root / /opt/reit-viz |
+| Git | 348 commits; reachable history is small (largest file 1.7 MB) apart from `db_snapshot/stockalert_full.dump` (478 MB in Git LFS) | 1,570 commits, 39 MiB |
+| Login | none | none |
+
+Notes:
+
+- **All three apps run on one box** (45.63.20.126): the alert stack in Docker,
+  viz under pm2, and a third app ("Recomposition tracker") that owns the bare
+  IP and its sign-in page.
+- Envoy (:8081), Postgres (:5433) and Redis (:6378) are published on
+  `0.0.0.0`.
+- Every streaming Server Action (`SearchAlertsStream` ×2, `UpdatePrices`) reads
+  its stream to the end and returns one value. Only the inbox SSE route stays
+  open.
+- Five returned fields are real `Date` objects (in `audit-actions`,
+  `discord-custom-actions` and `discord-ticker-actions`).
+- Viz's own `/alerts` page is *screen alerts* (`docs/screen-alerts-plan.md`), a
+  different feature. Viz also already uses `/scanner`.
+- Viz's query client uses `staleTime: Infinity` and a URL-based default
+  `queryFn`. The alert pages expect a 30-second `staleTime`.
+
+## 1. The repo merge (P0)
+
+- The alert repo's `main` is rewritten in a scratch clone so every path sits
+  under `stockalert/` (`git filter-branch --index-filter`, with
+  `--prune-empty`).
+- `db_snapshot/stockalert_full.dump` is dropped on the way. It would take most
+  of the 1 GB of free GitHub LFS storage, and the only thing that reads it is
+  the one-off `sync-db-to-vultr` workflow. It stays in the archived repo.
+- That history is merged into viz on a branch with
+  `--allow-unrelated-histories`. `git log` and `git blame` under `stockalert/`
+  keep working; the commit hashes differ, but the archived repo still has the
+  originals.
+- Nothing inside `stockalert/` changes paths, because `go.work`, compose,
+  `buf.gen.yaml` and the pnpm workspace are all relative.
+- **Workflows.** GitHub only reads the root `.github/`, so the alert workflows
+  move up and are adapted:
+  - `stockalert-deploy.yml` is the old `deploy.yml`:
+    - It triggers on push to main for `stockalert/**`, plus a manual run.
+    - It works in `stockalert/`.
+    - The host, user and directory come from viz's variables with the same
+      defaults (45.63.20.126, root, `/opt/stockalert`).
+    - The password is `SSH_PASSWORD`, falling back to viz's
+      `VULTR_SSH_PASSWORD`, since both workflows SSH as root to the same box.
+      If the passwords differed, the copy step fails before the server is
+      touched.
+    - The Discord failure ping stays optional.
+  - `stockalert-ci.yml` is the old PR check, limited to `stockalert/**`.
+  - `stockalert-verify-discord.yml` is the manual diagnostic.
+  - The one-off `sync-db-to-vultr`, `sync-tickers-to-vultr` and `diag-fmp-usage`
+    workflows are not carried over; they stay in the archived repo.
+  - Viz's `deploy-full.yml` ignores `stockalert/**`, so a backend change doesn't
+    restart viz.
+- A root `CLAUDE.md` maps the repo (`reit-viz/` and `stockalert/`), and
+  `stockalert/Claude.md` explains where it lives now.
+- **Cut-over order (on the push):**
+  1. Push viz `main`. `stockalert-deploy` redeploys `/opt/stockalert` with the
+     same code.
+  2. Confirm it went through: containers healthy, site 200.
+  3. Only then disable the alert repo's deploy workflow (`gh workflow disable`),
+     so nothing deploys from two places.
+  4. Archive the alert repo at the end (P8).
+- **Local:**
+  - Compose names volumes after its folder. To keep the local database, the
+    local `stockalert/.env` sets
+    `COMPOSE_PROJECT_NAME=stock-market-alert-app`. The prod folder stays
+    `/opt/stockalert`, so prod's project name doesn't change.
+  - Your uncommitted files in the old folder (the xlsx/csv backups,
+    `research/`, `new indicator.txt`, `indicator/td_verify_test.go`, and the
+    edit to `docs/ALERTS_TABLE_SORT_PLAN.md`) stay in the old folder. Move any
+    you want to keep.
+- **Claude's memory** is stored per folder. Future sessions should open the
+  viz repo, so the alert project's notes are copied into viz's memory at the
+  cut-over.
+
+## 2. Target architecture (P1–P7, before the one-stack step)
+
+```
+Browser ─► nginx ─► viz Express (:8090)
+                      ├─ existing viz routes
+                      ├─ POST /api/sa/:module/:fn   → reit-viz/server/stockAlerts/actions/*
+                      └─ GET  /api/sa/inbox/stream  (SSE)
+                               │ nice-grpc
+                               ▼
+                         Envoy 127.0.0.1:8081 ─► Go services · worker · Postgres · Redis
+```
+
+After P8, viz runs in the compose stack and dials `envoy:8081`.
+
+## 3. Layout and navigation
+
+- **Top nav:** a new **Stock Alerts** entry, with a badge showing the inbox
+  unread count (unmuted channels). Viz's bell stays for screen alerts, and its
+  page is relabelled **Screen Alerts** in the nav and the command palette.
+- **Inside the section:** the alert app's left sidebar (Alerts / Inbox /
+  Discord / Data, 18 entries), with the Dashboard as the home page.
+  - Until a page is ported, its entry links to the same page on the current
+    site, marked as such.
+  - Viz's top nav stays visible.
+- Section pages are **lazy-loaded**, one chunk per page.
+- The **inbox live provider is mounted app-wide** (pings, badge, unread count
+  in the tab title).
+- The section's pages are listed in viz's command palette.
+- The section has **its own TanStack `QueryClient`** with the alert app's
+  defaults (30 s `staleTime`, no refetch on focus). It wraps the section and
+  the app-wide live provider. That keeps the alert query keys out of viz's
+  cache and away from its `staleTime: Infinity`.
+
+## 4. How the UI port works
+
+### 4.1 Server
+
+- **Generated code.** `stockalert/buf.gen.yaml` gets a second TypeScript output
+  into `reit-viz/server/stockAlerts/gen/`, so one `buf generate` updates both
+  copies and viz builds on its own.
+  - Those files import `@bufbuild/protobuf/wire` and `nice-grpc-common`, which
+    resolve from viz's `node_modules`.
+  - `stockalert/gen/ts` goes away with the Next UI in P8.
+- **`server/stockAlerts/channel.ts`**: the same as the Next app's
+  `lib/grpc/channel.ts` (16 MiB message limits). The endpoint is
+  `STOCKALERT_GRPC_ENDPOINT`, default `127.0.0.1:8081`, which reaches the
+  published Envoy from the host today.
+- **`server/stockAlerts/actions/*.ts`**: the Next action files with
+  `"use server"` removed and their imports rewritten by
+  `scripts/stock-alerts-port.mjs`, which every phase reuses. The converters
+  don't change.
+- **`server/stockAlerts/routes.ts`**: `POST /api/sa/:module/:fn`.
+  - Only exported functions of the listed modules are callable; anything else
+    gets 404. That's the same surface Server Actions expose today.
+  - The arguments travel as a JSON array through a small codec
+    (`shared/stockAlertsWire.ts`) that keeps `Date` values and `undefined`
+    arguments, so the action code needs no edits.
+  - A thrown error comes back as `{ error }` with status 500, and the client
+    throws it with the real message (Next hid it in production).
+- **SSE** (`GET /api/sa/inbox/stream`, P3) is a port of `route.ts`: the same
+  headers, `id:` on every event, pings every 15 s, and the gRPC call aborted on
+  `req.on("close")`. Viz's global `compression()` would buffer the stream, so
+  the route skips it, and it sends `X-Accel-Buffering: no` for nginx. Test with
+  `curl -N` through nginx.
+- **Long calls:** `updatePrices` can run for minutes, and nginx defaults to
+  60 s. Raise the timeout for `/api/sa/`, or move the update to SSE progress
+  (P2).
+
+### 4.2 Client
+
+- Everything lives in **`reit-viz/client/src/stock-alerts/`** and mirrors
+  `apps/ui/web` (`app/`, `components/`, `lib/`, `hooks/`).
+- **Action stubs** are generated:
+  ```ts
+  import type * as M from "../../../../server/stockAlerts/actions/inbox-actions";
+  export type * from "../../../../server/stockAlerts/actions/inbox-actions";
+  export const { listInboxNotifications /* … */ } = remote<typeof M>("inbox-actions");
+  ```
+  The import is type-only, so the `*Data` types keep one source and the hooks
+  don't change.
+- **Navigation.** `next/link` and `next/navigation` (`useRouter`, `usePathname`,
+  `useSearchParams`, `useParams`, `redirect`) are replaced by
+  `stock-alerts/lib/nav.tsx` on wouter.
+  - The section mounts with `<Route path="/stock-alerts" nest>`, so ported code
+    keeps its own paths.
+  - Wouter's hash `navigate` puts `?query` in the real query string and
+    **doesn't clear an old one**, so the shim always sets or clears it.
+- **Imports.** `@/components/ui/*` resolves to viz's primitives when viz has
+  them; otherwise the alert copy goes into `stock-alerts/components/ui/`.
+  `@/lib/utils` is viz's `cn`. Every other `@/…` maps to `@/stock-alerts/…`.
+- **Libraries:**
+  - Add `jotai`, `sonner`, `@dnd-kit/*`, `@tanstack/react-table`, and on the
+    server `nice-grpc` and `@bufbuild/protobuf`.
+  - `jotai-tanstack-query` goes: its 3 files become plain `useQuery`.
+  - zod is v3 in viz and v4 in the alert app; check each use.
+  - React 19 → 18: none of the 19-only hooks are used.
+- **Tailwind v4 → v3:**
+  - `outline-hidden` → `outline-none`, `shadow-xs` → `shadow-sm`
+  - `@container` needs `@tailwindcss/container-queries`
+  - rewrite the `not-data-*` / `in-data-*` variants
+  - The token names match, so the pages take viz's dark/light theme.
+- **Toasts:** sonner, mounted once, used by the section.
+- **Keyboard:** viz's global handler (`?` for help, `1`–`9` to jump pages)
+  returns early on `event.defaultPrevented`, so the inbox's `?` doesn't open
+  both dialogs.
+- Per-browser settings (inbox desktop notifications and sound) are switched on
+  again once after the move.
+
+## 5. Phases
+
+Each phase is one viz branch → merge → push. **A push to viz `main` deploys:**
+viz for `reit-viz/**`, the backend for `stockalert/**`, and after P8 the one
+stack.
+
+The old site keeps working against the same backend until P8. Read state,
+stars and alerts are stored server-side, so either UI can be used at any time.
+
+| Phase | Scope | Notes |
+|---|---|---|
+| **P0 Repo merge** | alert history under `stockalert/` (without the dump), adapted root workflows, viz deploy ignores `stockalert/**`, root `CLAUDE.md`, local `.env` with `COMPOSE_PROJECT_NAME` | push → `stockalert-deploy` redeploys the same code; then disable the alert repo's deploy |
+| **P1 Foundation + Dashboard** | deps, buf output into viz, `channel.ts`, `/api/sa` dispatcher + wire codec, `remote()`, nav shim, port script, section shell (sidebar, nav entry, own QueryClient, sonner), viz `defaultPrevented` fix, **Dashboard** | the Dashboard exercises 5 action files (alert, audit, dashboard, signal-performance, stock-database) |
+| **P2 Data tabs** | Scheduler Status, Exchange Hours, Stock, Indicator Library, Price Database (the long update call) | the timeout question |
+| **P3 Inbox** | Inbox, In-App Channels, SSE route, app-wide live provider, nav badge | the compression/nginx check |
+| **P4 Alerts** | Alerts list, Edit, Delete, Alert Monitoring, History, Health, Signal Performance, Portfolios | |
+| **P5 Add Alert + Scanner** | the condition builder (14.3k lines) and the Scanner | riskiest: the conditions must match byte for byte |
+| **P6 Discord** | Discord Channels (4 timeframes), Custom, Ticker | their test buttons post to real Discord |
+| **P7 Cross-links** | "Create alert" from viz Charts and screener hits; "Open in Charts" from alerts, inbox cards and scanner results; FMP ↔ viz symbol map | |
+| **P8 One stack + cut-over** | viz becomes a compose service (prod data mounted from `/opt/reit-viz`), one deploy workflow for the stack, login, nginx: stockalertappkovich.com → viz with redirects, Envoy/Postgres/Redis no longer published, Next UI and `gen/ts` deleted, docs, alert repo archived | backup first; viz under pm2 stays restorable until it's proven |
+
+**P5: keeping conditions identical.**
+
+- The builder's logic files (`types.ts`, `conditionCatalog.ts`,
+  `pullbackPreset.ts`, `setupRules.ts`, `lib/indicator-library.ts`…) are copied
+  byte for byte.
+- A parity script diffs them against `stockalert/apps/ui/web` until P8.
+- A round trip on the local stack, with no evaluation runs:
+  1. Enter the same inputs in the old and the new Add Alert.
+  2. Read both alerts back with `GetAlert`.
+  3. Compare, then delete both.
+- The Go tests that pin the preset strings keep guarding the copies.
+
+**P7: cross-links.**
+
+- Add Alert takes `?ticker=` (plus a condition where a viz signal has a
+  matching alert condition).
+- "Open in Charts" uses `lib/chartIndicatorHandoff.ts`.
+- FMP symbols (`MOL.BD`, `GOLD.AX`) map to viz symbols by ticker, then ISIN. A
+  name viz doesn't hold shows "not in viz".
+- Indicators with the same name can differ (HARSI), so hand-offs say which
+  definition they carry.
+
+**P8: one stack.**
+
+- viz's Dockerfile already builds it (the local `reit-viz` container).
+- Prod mounts `/opt/reit-viz/{data,uploads,.env,data.db}` into the container.
+  The nginx upstream for the sslip.io site moves from pm2 :8090 to the
+  container, and pm2 is stopped but kept installed until the container has run
+  through a nightly cycle (screen alerts, setups log, VS models, abs direction).
+- The two deploy workflows become one:
+  1. tests: Go modules, viz type-check and build
+  2. package
+  3. `docker-compose build`
+  4. `up -d`
+  5. health check
+- Login (single password, signed cookie) goes live in the same deploy as the
+  domain switch.
+- The server never sees the part after `#`, so `/inbox?channel=x` redirects to
+  `/?channel=x#/stock-alerts/inbox`.
+
+## 6. Verification (every phase)
+
+- `go build ./... && go test ./...` for every `stockalert/go.work` module when
+  the backend changes; `npx tsc --noEmit -p tsconfig.json` and `npm run build`
+  in `reit-viz`.
+- **Locally:** viz's dev server against the local Docker stack (Envoy on
+  `127.0.0.1:8081`).
+  - The local worker posts to **real Discord**.
+  - So locally there's no Run/Evaluate, no scheduler Start, no Discord test
+    messages, and no restarting the local worker.
+- **`verify-stock-alerts-<phase>.mjs`**: a CDP crawl of every ported page (no
+  console errors, main interactions), plus a side-by-side check that old and
+  new pages show the same data.
+- **After each deploy:** the crawl runs against https://45-63-20-126.sslip.io
+  (viz's standing rule), read-only unless you OK a write.
+
+## 7. Risks
+
+| Risk | Mitigation |
+|---|---|
+| The repo merge redeploys prod | it's the same code; the deploy builds first, so a failed build leaves the old containers serving; the alert repo's deploy stays live until the new one has succeeded |
+| The new deploy's password differs | it fails at the copy step, before the server is touched; then add `SSH_PASSWORD` to viz's secrets |
+| Local data orphaned by a new compose project name | `COMPOSE_PROJECT_NAME` in the local `.env` |
+| Condition strings drift during the port | byte-for-byte copies, the parity script, the round trip |
+| SSE buffered by `compression()` or nginx | skip compression on that route + header, then `curl -N` |
+| Price update cut off at 60 s | nginx timeout or SSE progress |
+| Wouter keeps a stale `?query` | the shim always sets or clears it |
+| viz's prod move into Docker (P8) | backup first, pm2 kept restorable, a nightly cycle checked before removing it |
+| No login until P8 | P8 adds it before the domain switch; viz's sslip.io address is just as open today |
+
+## 8. Size
+
+About 11–13 focused sessions:
+
+| Phase | Sessions |
+|---|---|
+| P0 | 1 |
+| P1 | 1–2 |
+| P2 | 1 |
+| P3 | 1 |
+| P4 | 1–2 |
+| P5 | 2 |
+| P6 | 1 |
+| P7 | 1–2 |
+| P8 | 2 |
+
+## 9. As built
+
+### P0 (2026-12-03, branch `feat/merge-stockalert`, not pushed yet)
+
+- **History.** Merge commit `ef867e31` brings the alert app's 348 commits
+  (main at `fb1a582`), rewritten so every path is under `stockalert/`. The
+  branch has 1,919 commits.
+  - The rewrite ran `git filter-branch` with `core.protectNTFS=false`, because
+    the first commit holds a file named `nul`, a name Windows reserves; the
+    file is gone from the current tree.
+  - `db_snapshot/stockalert_full.dump` is absent from every commit.
+  - The `stockalert/` tree matches `fb1a582` file for file, except the dump.
+  - `git log -- stockalert/…` works, for example the P6 commit for
+    `stockalert/inbox/system.go`.
+- **Workflows:**
+  - `.github/workflows/stockalert-deploy.yml` (the old `deploy.yml`, run in
+    `stockalert/`) and `stockalert-ci.yml`.
+  - `deploy-full.yml` ignores `stockalert/**`.
+  - `stockalert/.github/` is removed. `verify-discord-vultr` wasn't carried
+    over because its script (`scripts/maintenance/verify_discord_vultr.sh`) no
+    longer exists.
+  - The deploy needs no new secret if the alert box's root password is viz's
+    `VULTR_SSH_PASSWORD`. Otherwise its copy step fails before touching the
+    server.
+- **Other files:** a root `CLAUDE.md` (repo map); `stockalert/Claude.md`
+  (location, deploy section, version 2.1.0); the snapshot README (where the
+  dump is now); the LFS rule dropped from `stockalert/.gitattributes`; the
+  inbox plan's P6 status line.
+- **Local:** `stockalert/.env` is copied from the old folder (gitignored) and
+  adds `COMPOSE_PROJECT_NAME=stock-market-alert-app`. `docker compose config`
+  in `stockalert/` resolves to that project and the same volumes.
+- **Checked:**
+  - All 13 `go.work` modules build and pass `go test` from `stockalert/`.
+  - The workflows parse as YAML. actionlint wasn't allowed to run here, so
+    GitHub's run is the first full check.
+- **Still to do on the push** (needs your OK; a push to main deploys):
+  1. Push `main`. `stockalert-deploy` redeploys the same code, and viz
+     redeploys too (backup first).
+  2. Check the containers are healthy and both sites answer 200.
+  3. Disable `deploy.yml` in `Kovz95/Stock-market-alert-app`.
+  4. Copy Claude's notes from the alert project into viz's.
