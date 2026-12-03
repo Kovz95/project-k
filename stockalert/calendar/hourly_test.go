@@ -93,6 +93,47 @@ func TestNextHourlyCandleClose(t *testing.T) {
 	}
 }
 
+func TestCandleDuration(t *testing.T) {
+	opens := []time.Time{ // newest first, across the overnight gap
+		et(t, "2026-12-03 10:30"), et(t, "2026-12-03 09:30"),
+		et(t, "2026-12-02 15:30"), et(t, "2026-12-02 14:30"),
+	}
+	if got := CandleDuration(opens); got != time.Hour {
+		t.Errorf("CandleDuration = %v, want 1h (the overnight gap never wins)", got)
+	}
+	if got := CandleDuration(opens[:1]); got != 0 {
+		t.Errorf("one candle: %v, want 0", got)
+	}
+}
+
+func TestHourlyCandleClosed(t *testing.T) {
+	// FMP's NYSE candles for a full day, given out of order.
+	var opens []time.Time
+	for _, hm := range []string{"12:30", "09:30", "15:30", "10:30", "13:30", "11:30", "14:30"} {
+		opens = append(opens, et(t, "2026-12-03 "+hm))
+	}
+	cases := []struct {
+		open, now string
+		want      bool
+	}{
+		{"2026-12-03 10:30", "2026-12-03 10:40", false}, // 10 minutes in: forming
+		{"2026-12-03 09:30", "2026-12-03 10:40", true},
+		{"2026-12-03 15:30", "2026-12-03 15:59", false},
+		{"2026-12-03 15:30", "2026-12-03 16:00", true}, // closes at the session close
+	}
+	for _, c := range cases {
+		closed := HourlyCandleClosed(ExchangeNYSE, opens, et(t, c.now))
+		if got := closed(et(t, c.open)); got != c.want {
+			t.Errorf("candle %s at %s: closed = %v, want %v", c.open, c.now, got, c.want)
+		}
+	}
+	// No candles to measure from: the 1-hour alignment is used.
+	closed := HourlyCandleClosed(ExchangeNYSE, nil, et(t, "2026-12-03 11:00"))
+	if closed(et(t, "2026-12-03 10:30")) {
+		t.Error("no-history fallback: the 10:30 candle should still be forming at 11:00")
+	}
+}
+
 func TestCapAtSessionClose(t *testing.T) {
 	ref := et(t, "2026-12-03 15:35")
 	if got := CapAtSessionClose(ExchangeNYSE, ref, et(t, "2026-12-03 16:30")); !got.Equal(et(t, "2026-12-03 16:00")) {

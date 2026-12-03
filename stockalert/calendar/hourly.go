@@ -1,6 +1,9 @@
 package calendar
 
-import "time"
+import (
+	"sort"
+	"time"
+)
 
 // SessionClose returns when the exchange's regular session closes on the local
 // trading day containing t: the early close on a half-day, otherwise the
@@ -67,6 +70,67 @@ func CapAtSessionClose(exchange string, ref, candleEnd time.Time) time.Time {
 		return c
 	}
 	return candleEnd
+}
+
+// MinCandleGap is the shortest gap between candle opens counted as a candle
+// duration; anything shorter is noise.
+const MinCandleGap = 15 * time.Minute
+
+// candleLookback is how many of the newest candles CandleDuration is measured
+// over: enough to see a regular gap, few enough to stay in the current regime.
+const candleLookback = 6
+
+// CandleDuration returns the candle length shown by candle open times in
+// newest-first order: the smallest gap between consecutive opens that is at
+// least MinCandleGap. Lunch-break and overnight gaps are always longer than a
+// candle, so they never win. Returns 0 when no gap qualifies.
+func CandleDuration(newestFirst []time.Time) time.Duration {
+	dur := time.Duration(0)
+	for i := 0; i < len(newestFirst)-1; i++ {
+		gap := newestFirst[i].Sub(newestFirst[i+1])
+		if gap >= MinCandleGap && (dur == 0 || gap < dur) {
+			dur = gap
+		}
+	}
+	return dur
+}
+
+// HourlyCandleClosed returns a test for whether an FMP hourly candle has
+// closed by now, given the open times of the candles fetched with it (any
+// order).
+//
+// FMP's /historical-chart/1hour includes the candle still forming. Storing it
+// would make an hourly alert evaluate [-1] on the first minutes of an hour
+// rather than on the hour that just closed. A candle closes one candle
+// duration after it opens (measured from the newest candles, or taken from the
+// exchange's alignment when they don't show one), or at the session close if
+// that comes first, so NYSE's 15:30 candle counts as closed from 16:00.
+func HourlyCandleClosed(exchange string, opens []time.Time, now time.Time) func(open time.Time) bool {
+	newest := append([]time.Time(nil), opens...)
+	sort.Slice(newest, func(i, j int) bool { return newest[i].After(newest[j]) })
+	if len(newest) > candleLookback {
+		newest = newest[:candleLookback]
+	}
+	dur := CandleDuration(newest)
+	if dur == 0 {
+		dur = alignmentCandleDuration(exchange)
+	}
+	return func(open time.Time) bool {
+		return !CapAtSessionClose(exchange, open, open.Add(dur)).After(now)
+	}
+}
+
+// alignmentCandleDuration is the candle length implied by the exchange's
+// hourly alignment.
+func alignmentCandleDuration(exchange string) time.Duration {
+	switch GetHourlyAlignment(exchange) {
+	case "quarter":
+		return 15 * time.Minute
+	case "half":
+		return 30 * time.Minute
+	default:
+		return time.Hour
+	}
 }
 
 // nextMultiple returns the first UTC-aligned multiple of d strictly after t.

@@ -3,7 +3,6 @@ package price
 import (
 	"context"
 	"fmt"
-	"sort"
 	"time"
 
 	"stockalert/calendar"
@@ -183,9 +182,9 @@ func NextHourlyCandleEnd(ctx context.Context, exchange string, now time.Time, fe
 		times[i] = t
 	}
 
-	candleDur := candleDuration(times)
+	candleDur := calendar.CandleDuration(times)
 	if candleDur == 0 {
-		return time.Time{}, fmt.Errorf("could not determine candle duration for %s: no gap ≥ %s found", exchange, minCandleGap)
+		return time.Time{}, fmt.Errorf("could not determine candle duration for %s: no gap ≥ %s found", exchange, calendar.MinCandleGap)
 	}
 
 	// times[0] is the open of the most recently started candle (FMP includes
@@ -209,77 +208,31 @@ func NextHourlyCandleEnd(ctx context.Context, exchange string, now time.Time, fe
 		exchange, ticker, times[0].UTC().Format(time.RFC3339))
 }
 
-// minCandleGap is the shortest gap between candle opens counted as a candle
-// duration; anything shorter is noise.
-const minCandleGap = 15 * time.Minute
-
-// candleDuration returns the standard candle duration from candle open times
-// in newest-first order: the smallest gap between consecutive opens that is at
-// least minCandleGap. Lunch-break and overnight gaps are always longer than a
-// candle, so they never win. Returns 0 when no gap qualifies.
-func candleDuration(times []time.Time) time.Duration {
-	dur := time.Duration(0)
-	for i := 0; i < len(times)-1; i++ {
-		gap := times[i].Sub(times[i+1]) // positive because newest-first
-		if gap >= minCandleGap && (dur == 0 || gap < dur) {
-			dur = gap
-		}
-	}
-	return dur
-}
-
-// defaultCandleDuration is the candle length implied by the exchange's hourly
-// alignment, for when the candles themselves don't show it.
-func defaultCandleDuration(exchange string) time.Duration {
-	switch calendar.GetHourlyAlignment(exchange) {
-	case "quarter":
-		return 15 * time.Minute
-	case "half":
-		return 30 * time.Minute
-	default:
-		return time.Hour
-	}
-}
-
-// ClosedHourlyRows drops the candles that are still forming at now.
-//
-// FMP's /historical-chart/1hour includes the candle in progress. Storing it
-// would make an hourly alert evaluate [-1] on the first few minutes of trading
-// in that hour, not on the hour that just closed. A candle closes one candle
-// duration after it opens, or at the session close if that comes first, so
-// the session's last candle (NYSE 15:30–16:00) counts as closed from 16:00.
-// Rows whose date doesn't parse are kept, as before. Order is preserved.
+// ClosedHourlyRows drops the candles that are still forming at now, by the
+// shared rule in calendar.HourlyCandleClosed: FMP includes the candle in
+// progress, and a candle closes one duration after its open, or at the session
+// close if sooner (NYSE's 15:30 candle closes at 16:00). Rows whose date
+// doesn't parse are kept, as before. Order is preserved.
 func ClosedHourlyRows(rows []HourlyRow, exchange string, loc *time.Location, now time.Time) []HourlyRow {
 	if len(rows) == 0 {
 		return rows
 	}
 	opens := make([]time.Time, len(rows))
 	parsed := make([]bool, len(rows))
-	var sorted []time.Time
+	var all []time.Time
 	for i, r := range rows {
 		t, err := parseHourlyCandleDate(r.Date, loc)
 		if err != nil {
 			continue
 		}
 		opens[i], parsed[i] = t, true
-		sorted = append(sorted, t)
+		all = append(all, t)
 	}
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i].After(sorted[j]) })
-	if len(sorted) > candleLookback+1 {
-		sorted = sorted[:candleLookback+1]
-	}
-	dur := candleDuration(sorted)
-	if dur == 0 {
-		dur = defaultCandleDuration(exchange)
-	}
-
+	closed := calendar.HourlyCandleClosed(exchange, all, now)
 	out := rows[:0:0]
 	for i, r := range rows {
-		if parsed[i] {
-			end := calendar.CapAtSessionClose(exchange, opens[i], opens[i].Add(dur))
-			if end.After(now) {
-				continue
-			}
+		if parsed[i] && !closed(opens[i]) {
+			continue
 		}
 		out = append(out, r)
 	}
