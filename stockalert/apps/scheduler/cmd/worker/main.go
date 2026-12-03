@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -209,6 +210,15 @@ func main() {
 		asynq.Config{
 			Concurrency: concurrency,
 			LogLevel:    asynq.InfoLevel,
+			// A job waiting for FMP to publish the session's daily bar
+			// (handler.ErrSessionBarMissing) re-runs on a fixed delay; any other
+			// failure keeps asynq's exponential backoff.
+			RetryDelayFunc: func(n int, err error, t *asynq.Task) time.Duration {
+				if errors.Is(err, handler.ErrSessionBarMissing) {
+					return handler.SessionBarRecheckDelay
+				}
+				return asynq.DefaultRetryDelayFunc(n, err, t)
+			},
 			// One queue per cadence so each can be paused/resumed independently
 			// (per-cadence Start/Stop). Weighted (non-strict) priority: all three
 			// drain concurrently, hourly gets proportionally more worker slots

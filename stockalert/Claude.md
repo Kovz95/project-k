@@ -190,9 +190,23 @@ The recurring engine, separate from the gRPC services:
   price_service, alert_service's updater) drops it before storing via
   `calendar.HourlyCandleClosed`, so `[-1]` is the hour that just ended. Shared
   timing lives in `calendar/hourly.go`.
-- **Scheduling rule (by design):** daily/weekly runs fire at the exchange's
-  **real session close + 40 minutes** (e.g. NYSE 4:40 PM ET) to allow data to
-  settle. See `calendar.GetNextDailyRunTime`.
+- **Scheduling rule (by design):** daily/weekly/monthly runs fire at the
+  exchange's **real session close + 40 minutes** (e.g. NYSE 4:40 PM ET) to allow
+  data to settle. See `calendar.GetNextDailyRunTime`. **Half-days run at the
+  regular close + 40 too**, not the early close: on 2026-11-27 (NYSE closed
+  13:00) FMP's bar at 13:40 wasn't final and 23 of 25 weekly closes were
+  intraday prices.
+- **Daily/weekly/monthly bars are stored only when final.** A daily bar counts
+  as final from that regular close + 40 (`calendar.DailyBarFinal`, in
+  `calendar/daily_final.go`); every daily writer (the worker, the Price
+  Database's manual update, alert_service's updater) drops what isn't final,
+  and weekly/monthly writers skip periods that haven't finished
+  (`calendar.BarPeriodClosed`). The worker also checks each job's alert tickers
+  for the session's bar (`apps/scheduler/internal/handler/freshness.go`): when
+  most are one session behind (FMP late) it returns `ErrSessionBarMissing` and
+  asynq re-runs it 15 minutes later (up to 4 times), and alerts whose tickers
+  still lack the bar are recorded as "no price data" rather than evaluated on
+  yesterday's bar, which would re-fire yesterday's triggers.
 - The Go `calendar` package's session hours, holidays, and early closes are
   **generated offline from `exchange_calendars`** (`scripts/codegen/gen_calendar.py`
   → `calendar/sessions_generated.go`, `holidays_generated.go`); there is no runtime

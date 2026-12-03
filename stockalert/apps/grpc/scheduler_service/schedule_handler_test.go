@@ -3,6 +3,8 @@ package main
 import (
 	"testing"
 	"time"
+
+	"stockalert/calendar"
 )
 
 func TestLastRunFromPriceRun(t *testing.T) {
@@ -84,21 +86,35 @@ func TestLookupCountDualSpelling(t *testing.T) {
 	}
 }
 
+func TestCloseLocalHalfDay(t *testing.T) {
+	// 2026-11-27 is a NYSE half-day: the run is at the regular close + 40 (4:40
+	// PM ET = 21:40 UTC), but the session closed at 1:00 PM.
+	run := time.Date(2026, 11, 27, 21, 40, 0, 0, time.UTC)
+	if got := closeLocal(calendar.ExchangeNYSE, run, "America/New_York"); got != "1:00 PM" {
+		t.Errorf("half-day closeLocal = %q, want 1:00 PM (the early close)", got)
+	}
+	// A normal day: the regular close.
+	run = time.Date(2026, 12, 3, 21, 40, 0, 0, time.UTC)
+	if got := closeLocal(calendar.ExchangeNYSE, run, "America/New_York"); got != "4:00 PM" {
+		t.Errorf("normal-day closeLocal = %q, want 4:00 PM", got)
+	}
+}
+
 func TestCloseLocalUsesExchangeTz(t *testing.T) {
-	// A run instant is close + 40 min. closeLocal must render (run − 40m) in the
+	// Without session data (sym ""), closeLocal renders run − 40m in the
 	// exchange's own tz, not Eastern.
 	// NYSE: 4:00 PM EDT close → run 4:40 PM EDT = 20:40 UTC on 2026-08-05.
 	nyseRun := time.Date(2026, 8, 5, 20, 40, 0, 0, time.UTC)
-	if got := closeLocal(nyseRun, "America/New_York"); got != "4:00 PM" {
+	if got := closeLocal("", nyseRun, "America/New_York"); got != "4:00 PM" {
 		t.Errorf("NYSE closeLocal = %q, want 4:00 PM", got)
 	}
 	// Tokyo: 3:00 PM JST close → run 3:40 PM JST = 06:40 UTC (JST = UTC+9).
 	tokyoRun := time.Date(2026, 8, 5, 6, 40, 0, 0, time.UTC)
-	if got := closeLocal(tokyoRun, "Asia/Tokyo"); got != "3:00 PM" {
+	if got := closeLocal("", tokyoRun, "Asia/Tokyo"); got != "3:00 PM" {
 		t.Errorf("Tokyo closeLocal = %q, want 3:00 PM (local, not ET)", got)
 	}
 	// Unknown tz falls back to UTC (no panic): run − 40m of 06:40 UTC = 06:00.
-	if got := closeLocal(tokyoRun, "Not/AZone"); got != "6:00 AM" {
+	if got := closeLocal("", tokyoRun, "Not/AZone"); got != "6:00 AM" {
 		t.Errorf("fallback closeLocal = %q, want 6:00 AM", got)
 	}
 }

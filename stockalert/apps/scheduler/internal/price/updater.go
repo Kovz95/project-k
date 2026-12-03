@@ -95,15 +95,15 @@ func (u *Updater) UpdateTickers(ctx context.Context, exchange, timeframe string,
 
 	switch timeframe {
 	case "daily":
-		updated, failed := u.updateDaily(ctx, tickers)
+		updated, failed := u.updateDaily(ctx, exchange, tickers)
 		stats.Updated = updated
 		stats.Failed = failed
 	case "weekly":
-		updated, failed := u.updateWeekly(ctx, tickers)
+		updated, failed := u.updateWeekly(ctx, exchange, tickers)
 		stats.Updated = updated
 		stats.Failed = failed
 	case "monthly":
-		updated, failed := u.updateMonthly(ctx, tickers)
+		updated, failed := u.updateMonthly(ctx, exchange, tickers)
 		stats.Updated = updated
 		stats.Failed = failed
 	case "hourly":
@@ -143,29 +143,35 @@ func (u *Updater) tickersForExchange(ctx context.Context, exchange string) ([]st
 	return tickers, nil
 }
 
-func (u *Updater) updateDaily(ctx context.Context, tickers []string) (updated, failed int) {
+func (u *Updater) updateDaily(ctx context.Context, exchange string, tickers []string) (updated, failed int) {
 	conc := u.dailyConcurrency
 	if conc <= 0 {
 		conc = defaultDailyConc
 	}
-	_, updated, failed = u.refreshDaily(ctx, tickers, conc, "daily")
+	_, updated, failed = u.refreshDaily(ctx, exchange, tickers, conc, "daily")
 	return updated, failed
 }
 
 // updateWeekly refreshes daily bars (incrementally) and rebuilds weekly bars
 // from them: every week of a fully re-downloaded ticker, otherwise the last
 // five weeks from stored dailies. It refreshes dailies itself so it never
-// depends on the same-day daily job having run first.
-func (u *Updater) updateWeekly(ctx context.Context, tickers []string) (updated, failed int) {
+// depends on the same-day daily job having run first. A week that hasn't
+// finished (a manual run mid-week) is skipped rather than stored as a partial
+// bar (calendar.BarPeriodClosed).
+func (u *Updater) updateWeekly(ctx context.Context, exchange string, tickers []string) (updated, failed int) {
 	conc := u.weeklyConcurrency
 	if conc <= 0 {
 		conc = defaultWeeklyConc
 	}
-	fetched, _, failed := u.refreshDaily(ctx, tickers, conc, "weekly")
-	rowsByTicker := u.dailyRowsForResample(ctx, fetched, weekResampleStart(time.Now().UTC()))
+	fetched, _, failed := u.refreshDaily(ctx, exchange, tickers, conc, "weekly")
+	now := time.Now()
+	rowsByTicker := u.dailyRowsForResample(ctx, fetched, weekResampleStart(now.UTC()))
 	for _, f := range fetched {
 		ok := true
 		for _, w := range resampleDailyToWeekly(rowsByTicker[f.ticker]) {
+			if !calendar.BarPeriodClosed(exchange, w.WeekEnding, now) {
+				continue
+			}
 			arg := db.UpsertWeeklyPriceParams{
 				Ticker:     f.ticker,
 				WeekEnding: pgtype.Date{Time: w.WeekEnding, Valid: true},
@@ -265,16 +271,21 @@ func resampleDailyToWeekly(rows []DailyRow) []weeklyBar {
 // updateMonthly mirrors updateWeekly: incremental daily refresh, then monthly
 // bars rebuilt from all fetched rows (full download) or the last three months
 // of stored dailies.
-func (u *Updater) updateMonthly(ctx context.Context, tickers []string) (updated, failed int) {
+func (u *Updater) updateMonthly(ctx context.Context, exchange string, tickers []string) (updated, failed int) {
 	conc := u.monthlyConcurrency
 	if conc <= 0 {
 		conc = defaultMonthlyConc
 	}
-	fetched, _, failed := u.refreshDaily(ctx, tickers, conc, "monthly")
-	rowsByTicker := u.dailyRowsForResample(ctx, fetched, monthResampleStart(time.Now().UTC()))
+	fetched, _, failed := u.refreshDaily(ctx, exchange, tickers, conc, "monthly")
+	now := time.Now()
+	rowsByTicker := u.dailyRowsForResample(ctx, fetched, monthResampleStart(now.UTC()))
 	for _, f := range fetched {
 		ok := true
 		for _, mo := range resampleDailyToMonthly(rowsByTicker[f.ticker]) {
+			// A month that hasn't finished is skipped, not stored partial.
+			if !calendar.BarPeriodClosed(exchange, calendar.MonthEnd(mo.MonthEnding), now) {
+				continue
+			}
 			arg := db.UpsertMonthlyPriceParams{
 				Ticker:      f.ticker,
 				MonthEnding: pgtype.Date{Time: mo.MonthEnding, Valid: true},

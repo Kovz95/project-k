@@ -35,12 +35,13 @@ func TestIsExchangeOpenEarlyClose(t *testing.T) {
 }
 
 func TestGetNextDailyRunTimeSkipsHoliday(t *testing.T) {
-	// On Thanksgiving (holiday), the next daily run skips to Friday 2026-11-27,
-	// which is a half day closing 1:00 PM -> run at 1:40 PM ET.
+	// On Thanksgiving (holiday), the next daily run skips to Friday 2026-11-27.
+	// That is a half day closing 1:00 PM, but the run stays at the regular close
+	// + 40 (4:40 PM ET): FMP's bar wasn't final at 1:40 PM (daily_final.go).
 	ref := time.Date(2026, 11, 26, 12, 0, 0, 0, eastern)
 	run := GetNextDailyRunTime(ExchangeNYSE, ref).In(eastern)
-	if run.Month() != time.November || run.Day() != 27 || run.Hour() != 13 || run.Minute() != 40 {
-		t.Errorf("next run = %s, want 2026-11-27 1:40 PM ET (Fri half-day close 13:00 + 40)",
+	if run.Month() != time.November || run.Day() != 27 || run.Hour() != 16 || run.Minute() != 40 {
+		t.Errorf("next run = %s, want 2026-11-27 4:40 PM ET (regular close 16:00 + 40, half-day included)",
 			run.Format("2006-01-02 3:04 PM"))
 	}
 }

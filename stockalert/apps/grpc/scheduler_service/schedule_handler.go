@@ -362,7 +362,7 @@ func buildDailyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[s
 			Region:               region,
 			RunTimeEt:            nextRunET.Format("3:04 PM"),
 			RunTimeUtc:           nextRun.UTC().Format("3:04 PM"),
-			LocalClose:           closeLocal(nextRun, tz),
+			LocalClose:           closeLocal(sym, nextRun, tz),
 			LocalTz:              tz,
 			TimeRemainingSeconds: remaining,
 			IsOpen:               calendar.IsExchangeOpen(sym, now),
@@ -377,14 +377,20 @@ func buildDailyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[s
 	return rows
 }
 
-// closeLocal renders an exchange's session close (the run instant − 40 min) in
-// the exchange's OWN timezone, so the value matches the LocalTz column. It was
+// closeLocal renders the close of the session a run belongs to in the
+// exchange's OWN timezone, so the value matches the LocalTz column. It was
 // previously formatted in Eastern, which showed an ET wall-clock time under a
-// foreign-tz label for non-US exchanges.
-func closeLocal(run time.Time, tz string) string {
+// foreign-tz label for non-US exchanges. The close comes from the calendar
+// (the early close on a half-day), not run − 40 min: a half-day runs at the
+// regular close + 40 (calendar/daily_final.go). Exchanges without session data
+// fall back to run − 40 min.
+func closeLocal(sym string, run time.Time, tz string) string {
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
 		loc = time.UTC
+	}
+	if c, ok := calendar.SessionClose(sym, run); ok {
+		return c.In(loc).Format("3:04 PM")
 	}
 	return run.Add(-40 * time.Minute).In(loc).Format("3:04 PM")
 }
@@ -413,7 +419,7 @@ func buildWeeklyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[
 			Region:               region,
 			RunTimeEt:            runET.Format("3:04 PM"),
 			RunTimeUtc:           runUTC.Format("3:04 PM"),
-			LocalClose:           closeLocal(nextFriday, tz),
+			LocalClose:           closeLocal(sym, nextFriday, tz),
 			LocalTz:              tz,
 			TimeRemainingSeconds: remaining,
 			IsOpen:               calendar.IsExchangeOpen(sym, now),
@@ -452,7 +458,7 @@ func buildMonthlyRows(nowET, now time.Time, eastern *time.Location, lastRuns map
 			Region:               region,
 			RunTimeEt:            runET.Format("3:04 PM"),
 			RunTimeUtc:           runUTC.Format("3:04 PM"),
-			LocalClose:           closeLocal(nextRun, tz),
+			LocalClose:           closeLocal(sym, nextRun, tz),
 			LocalTz:              tz,
 			TimeRemainingSeconds: remaining,
 			IsOpen:               calendar.IsExchangeOpen(sym, now),
@@ -503,12 +509,12 @@ func buildHourlyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[
 			nextRunEt = nextCandleClose.Add(hourlyRunOffset).In(eastern).Format("3:04 PM")
 		}
 
-		// Close (local): the exchange's session close for the next daily run day,
-		// in the exchange's own tz. Derived from GetNextDailyRunTime (close + 40m)
-		// so it honors half-day early closes and DST and matches the daily/weekly/
-		// monthly views. (Was GetExchangeCloseTime formatted in Eastern, which
-		// ignored half-days and showed an ET time under a foreign-tz label.)
-		closeEt := closeLocal(calendar.GetNextDailyRunTime(sym, now), tz)
+		// Close (local): the exchange's session close on the next daily run day
+		// (GetNextDailyRunTime), in the exchange's own tz: the early close on a
+		// half-day, DST-correct, and the same as the daily/weekly/monthly views.
+		// (Was GetExchangeCloseTime formatted in Eastern, which ignored half-days
+		// and showed an ET time under a foreign-tz label.)
+		closeEt := closeLocal(sym, calendar.GetNextDailyRunTime(sym, now), tz)
 
 		row := &schedulerv1.ExchangeScheduleRow{
 			Exchange:             sched.Name,

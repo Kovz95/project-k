@@ -118,13 +118,13 @@ func (u *priceUpdater) updateForTickers(ctx context.Context, q *db.Queries, exch
 	}()
 	switch timeframe {
 	case "daily":
-		updated, failed = u.updateDaily(ctx, q, tickers)
+		updated, failed = u.updateDaily(ctx, q, exchange, tickers)
 		return updated, failed, nil
 	case "weekly":
-		updated, failed = u.updateWeekly(ctx, q, tickers)
+		updated, failed = u.updateWeekly(ctx, q, exchange, tickers)
 		return updated, failed, nil
 	case "monthly":
-		updated, failed = u.updateMonthly(ctx, q, tickers)
+		updated, failed = u.updateMonthly(ctx, q, exchange, tickers)
 		return updated, failed, nil
 	case "hourly":
 		updated, failed = u.updateHourly(ctx, q, exchange, tickers)
@@ -136,7 +136,7 @@ func (u *priceUpdater) updateForTickers(ctx context.Context, q *db.Queries, exch
 
 const progressLogInterval = 50 // log progress every N tickers
 
-func (u *priceUpdater) updateDaily(ctx context.Context, q *db.Queries, tickers []string) (updated, failed int) {
+func (u *priceUpdater) updateDaily(ctx context.Context, q *db.Queries, exchange string, tickers []string) (updated, failed int) {
 	// Pre-fetch latest daily dates for all tickers to compute smart limits.
 	lastDates := make(map[string]time.Time)
 	if rows, err := q.LastDailyPerTicker(ctx); err == nil {
@@ -174,6 +174,10 @@ func (u *priceUpdater) updateDaily(ctx context.Context, q *db.Queries, tickers [
 			if err != nil {
 				continue
 			}
+			// Today's bar isn't final until the regular close + 40 minutes.
+			if !calendar.DailyBarFinal(exchange, date, now) {
+				continue
+			}
 			arg := db.UpsertDailyPriceParams{
 				Ticker: ticker,
 				Date:   pgtype.Date{Time: date, Valid: true},
@@ -192,7 +196,7 @@ func (u *priceUpdater) updateDaily(ctx context.Context, q *db.Queries, tickers [
 	})
 }
 
-func (u *priceUpdater) updateWeekly(ctx context.Context, q *db.Queries, tickers []string) (updated, failed int) {
+func (u *priceUpdater) updateWeekly(ctx context.Context, q *db.Queries, exchange string, tickers []string) (updated, failed int) {
 	// Pre-fetch latest weekly dates for all tickers to compute smart limits.
 	lastDates := make(map[string]time.Time)
 	if rows, err := q.LastWeeklyPerTicker(ctx); err == nil {
@@ -225,7 +229,8 @@ func (u *priceUpdater) updateWeekly(ctx context.Context, q *db.Queries, tickers 
 			u.logger.Warn("FMP daily (weekly) fetch error", "ticker", ticker, "error", err)
 			return false
 		}
-		weekly := resampleDailyToWeekly(rows)
+		_, incremental := lastDates[ticker]
+		weekly := storableWeeks(exchange, resampleDailyToWeekly(finalDailyRows(exchange, rows, now)), incremental, now)
 		for _, w := range weekly {
 			arg := db.UpsertWeeklyPriceParams{
 				Ticker:     ticker,
@@ -245,7 +250,7 @@ func (u *priceUpdater) updateWeekly(ctx context.Context, q *db.Queries, tickers 
 	})
 }
 
-func (u *priceUpdater) updateMonthly(ctx context.Context, q *db.Queries, tickers []string) (updated, failed int) {
+func (u *priceUpdater) updateMonthly(ctx context.Context, q *db.Queries, exchange string, tickers []string) (updated, failed int) {
 	// Pre-fetch latest monthly dates for all tickers to compute smart limits.
 	lastDates := make(map[string]time.Time)
 	if rows, err := q.LastMonthlyPerTicker(ctx); err == nil {
@@ -278,7 +283,8 @@ func (u *priceUpdater) updateMonthly(ctx context.Context, q *db.Queries, tickers
 			u.logger.Warn("FMP daily (monthly) fetch error", "ticker", ticker, "error", err)
 			return false
 		}
-		monthly := resampleDailyToMonthly(rows)
+		_, incremental := lastDates[ticker]
+		monthly := storableMonths(exchange, resampleDailyToMonthly(finalDailyRows(exchange, rows, now)), incremental, now)
 		for _, mo := range monthly {
 			arg := db.UpsertMonthlyPriceParams{
 				Ticker:      ticker,

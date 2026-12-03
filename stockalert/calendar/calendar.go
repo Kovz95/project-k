@@ -347,8 +347,9 @@ func fmtHHMM(h, m int) string {
 	return fmt.Sprintf("%02d:%02d", h, m)
 }
 
-// dailyRunOffset is the delay after an exchange's REAL session close at which the
-// daily and weekly jobs run (gives FMP time to publish the just-closed candle).
+// dailyRunOffset is the delay after an exchange's regular session close at which
+// the daily, weekly and monthly jobs run (gives FMP time to publish the
+// just-closed candle). Half-days use the regular close too: see daily_final.go.
 const dailyRunOffset = 40 * time.Minute
 
 // localClose is an exchange's real regular-session close in its own local time.
@@ -386,9 +387,10 @@ func dailyRunForLocalDay(loc *time.Location, dayLocal time.Time, h, m int) time.
 	return closeLocal.Add(dailyRunOffset).UTC()
 }
 
-// GetNextDailyRunTime returns the next daily run time (REAL session close + 40 min)
-// for the exchange, computed in the exchange's own timezone (DST-correct). ref is
-// the reference instant; the returned time is in UTC.
+// GetNextDailyRunTime returns the next daily run time (regular session close + 40
+// min, half-days included) for the exchange, computed in the exchange's own
+// timezone (DST-correct). ref is the reference instant; the returned time is in
+// UTC.
 func GetNextDailyRunTime(exchange string, ref time.Time) time.Time {
 	loc, h, m, ok := closeLocation(exchange)
 	if !ok {
@@ -402,23 +404,22 @@ func GetNextDailyRunTime(exchange string, ref time.Time) time.Time {
 	}
 
 	// Work in the exchange's local time. Start on the next trading day (skipping
-	// weekends AND holidays), and use the early close on half-day sessions.
+	// weekends AND holidays). A half-day runs at the regular close + 40 too, not
+	// the early close: FMP's bar isn't final by then (daily_final.go).
 	candidate := nextTradingDayOnOrAfter(exchange, ref.In(loc))
-	ch, cm := closeHMForDate(exchange, candidate, h, m)
-	run := dailyRunForLocalDay(loc, candidate, ch, cm)
+	run := dailyRunForLocalDay(loc, candidate, h, m)
 
 	// Advance to the next trading day only after this run time has passed.
 	if !ref.Before(run) {
 		candidate = nextTradingDayOnOrAfter(exchange, candidate.AddDate(0, 0, 1))
-		ch, cm = closeHMForDate(exchange, candidate, h, m)
-		run = dailyRunForLocalDay(loc, candidate, ch, cm)
+		run = dailyRunForLocalDay(loc, candidate, h, m)
 	}
 
 	return run
 }
 
 // GetNextWeeklyRunTime returns the next weekly run time for the exchange: the
-// REAL session close + 40 min on the week's last trading day (Friday normally, or
+// regular session close + 40 min on the week's last trading day (Friday normally, or
 // the preceding trading day when Friday is a holiday), in the exchange's timezone.
 func GetNextWeeklyRunTime(exchange string, ref time.Time) time.Time {
 	loc, h, m, ok := closeLocation(exchange)
@@ -433,18 +434,16 @@ func GetNextWeeklyRunTime(exchange string, ref time.Time) time.Time {
 	daysUntilFriday := (int(time.Friday) - int(local.Weekday()) + 7) % 7
 	friday := local.AddDate(0, 0, daysUntilFriday)
 	lastDay := lastTradingDayOfWeekFor(exchange, friday)
-	ch, cm := closeHMForDate(exchange, lastDay, h, m)
-	run := dailyRunForLocalDay(loc, lastDay, ch, cm)
+	run := dailyRunForLocalDay(loc, lastDay, h, m)
 	if !ref.Before(run) {
 		lastDay = lastTradingDayOfWeekFor(exchange, friday.AddDate(0, 0, 7))
-		ch, cm = closeHMForDate(exchange, lastDay, h, m)
-		run = dailyRunForLocalDay(loc, lastDay, ch, cm)
+		run = dailyRunForLocalDay(loc, lastDay, h, m)
 	}
 	return run
 }
 
 // GetNextMonthlyRunTime returns the next monthly run time for the exchange: the
-// REAL session close + 40 min on the month's last trading day, in the exchange's
+// regular session close + 40 min on the month's last trading day, in the exchange's
 // timezone.
 func GetNextMonthlyRunTime(exchange string, ref time.Time) time.Time {
 	loc, h, m, ok := closeLocation(exchange)
@@ -457,13 +456,11 @@ func GetNextMonthlyRunTime(exchange string, ref time.Time) time.Time {
 	}
 	local := ref.In(loc)
 	lastDay := lastTradingDayOfMonthFor(exchange, local)
-	ch, cm := closeHMForDate(exchange, lastDay, h, m)
-	run := dailyRunForLocalDay(loc, lastDay, ch, cm)
+	run := dailyRunForLocalDay(loc, lastDay, h, m)
 	if !ref.Before(run) {
 		firstNext := time.Date(local.Year(), local.Month(), 1, 0, 0, 0, 0, loc).AddDate(0, 1, 0)
 		lastDay = lastTradingDayOfMonthFor(exchange, firstNext)
-		ch, cm = closeHMForDate(exchange, lastDay, h, m)
-		run = dailyRunForLocalDay(loc, lastDay, ch, cm)
+		run = dailyRunForLocalDay(loc, lastDay, h, m)
 	}
 	return run
 }
