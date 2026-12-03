@@ -48,12 +48,55 @@ type CustomChannelQueriesDB interface {
 	GetAppDocument(ctx context.Context, documentKey string) (db.AppDocument, error)
 }
 
+// CustomConditionMatcher is a custom channel's condition prepared for matching
+// against an alert's conditions. The in-app inbox's condition rules use it too,
+// so both destinations match the same way.
+type CustomConditionMatcher struct {
+	normalized       string
+	isPriceLevel     bool
+	isMultiTimeframe bool
+}
+
+// NewCustomConditionMatcher prepares a channel condition: a condition string,
+// or one of the keywords "price_level" and "multi_timeframe".
+func NewCustomConditionMatcher(condition string) CustomConditionMatcher {
+	norm := normalizeConditionString(condition)
+	return CustomConditionMatcher{
+		normalized:       norm,
+		isPriceLevel:     norm == "price_level",
+		isMultiTimeframe: norm == "multi_timeframe",
+	}
+}
+
+// Match reports whether an alert with these conditions belongs in the channel:
+//   - "multi_timeframe": the alert reads another timeframe (IsMultiTimeframe);
+//   - "price_level": any condition matches the price-level pattern;
+//   - otherwise: any condition equals the channel's after normalization.
+func (m CustomConditionMatcher) Match(conditions []string) bool {
+	switch {
+	case m.isMultiTimeframe:
+		return IsMultiTimeframe(conditions)
+	case m.isPriceLevel:
+		for _, raw := range conditions {
+			if priceLevelRE.MatchString(raw) {
+				return true
+			}
+		}
+		return false
+	default:
+		for _, c := range conditions {
+			if normalizeConditionString(c) == m.normalized {
+				return true
+			}
+		}
+		return false
+	}
+}
+
 // cachedCustomChannel holds a pre-processed custom channel entry ready for matching.
 type cachedCustomChannel struct {
-	webhook             string
-	normalizedCondition string
-	isPriceLevel        bool
-	isMultiTimeframe    bool
+	webhook string
+	matcher CustomConditionMatcher
 }
 
 // customChannelEntry is the JSON shape of a single entry in the custom_discord_channels doc.
@@ -114,34 +157,10 @@ func (r *CustomChannelResolver) ResolveWebhooks(ctx context.Context, conditions 
 		return nil, loadErr
 	}
 
-	// Normalize alert conditions once.
-	normalized := make([]string, len(conditions))
-	for i, c := range conditions {
-		normalized[i] = normalizeConditionString(c)
-	}
-
 	var out []string
 	for _, ch := range r.channels {
-		if ch.isMultiTimeframe {
-			if IsMultiTimeframe(conditions) {
-				out = append(out, ch.webhook)
-			}
-		} else if ch.isPriceLevel {
-			// Match if any alert condition matches the price-level pattern.
-			for _, raw := range conditions {
-				if priceLevelRE.MatchString(raw) {
-					out = append(out, ch.webhook)
-					break
-				}
-			}
-		} else {
-			// Exact byte-equal match on normalized strings.
-			for _, n := range normalized {
-				if n == ch.normalizedCondition {
-					out = append(out, ch.webhook)
-					break
-				}
-			}
+		if ch.matcher.Match(conditions) {
+			out = append(out, ch.webhook)
 		}
 	}
 	return out, loadErr
@@ -198,12 +217,9 @@ func (r *CustomChannelResolver) loadLocked(ctx context.Context) error {
 			continue
 		}
 
-		norm := normalizeConditionString(entry.Condition)
 		channels = append(channels, cachedCustomChannel{
-			webhook:             entry.WebhookURL,
-			normalizedCondition: norm,
-			isPriceLevel:        norm == "price_level",
-			isMultiTimeframe:    norm == "multi_timeframe",
+			webhook: entry.WebhookURL,
+			matcher: NewCustomConditionMatcher(entry.Condition),
 		})
 	}
 

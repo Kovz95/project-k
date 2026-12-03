@@ -102,6 +102,7 @@ Key fact: the UI is published on **host port 8501** (the container listens on
 ├── indicator/                 # lib: 60+ technical indicators registry
 ├── calendar/                  # lib: exchange schedules, market hours, DST, next-run
 ├── discord/                   # lib: webhook routing, accumulator, notifier, formatter
+├── inbox/                     # lib: in-app alert channels (routing + storage of triggered alerts)
 ├── database/                  # sqlc config, SQL schema/queries/migrations, generated/ Go
 ├── db/                        # postgres_schema.sql (Docker init bootstrap)
 ├── db_snapshot/               # full pg_dump (Git LFS) + restore instructions
@@ -135,6 +136,7 @@ our own code; everything is referenced as `stockalert/<module>`.
 | `indicator` | Indicator registry | `Registry`, `NewDefaultRegistry()`, `OHLCV`, `Series`, `IndicatorFunc` |
 | `calendar` | Market hours / scheduling | `IsExchangeOpen()`, `ExchangeSchedules`, `GetNextDailyRunTime()`, `IsDSTActive()` |
 | `discord` | Discord delivery | `Router`, `Notifier`, `Accumulator`, `NewRouter()` |
+| `inbox` | In-app alert channels (stores triggered alerts next to Discord) | `Sink`, `Accumulator`, `Store`, `FromAlertInfo()`, `Routing` |
 | `database` | sqlc query layer | `Queries` (+ generated query methods) |
 | `gen/go` | Generated protobuf/gRPC | (generated — do not edit) |
 
@@ -298,8 +300,9 @@ Routes include: `/` (dashboard), `/alerts` (+ `/add`, `/audit`, `/history`,
   Postgres start.
 - Notable tables: `alerts`, `alert_audits`, `daily_prices`, `weekly_prices`,
   `hourly_prices`, `continuous_prices`, `stock_metadata`, `futures_metadata`,
-  `portfolios`, `portfolio_stocks`, `portfolio_pairs`, and `app_documents`
-  (JSON blobs for Discord routing config + scheduler status).
+  `portfolios`, `portfolio_stocks`, `portfolio_pairs`, `app_documents`
+  (JSON blobs for Discord routing config + scheduler status), and the
+  `inbox_*` tables for in-app alert channels (see below).
 - Local Postgres is `user=stockalertapp`, `db=stockalertapp`, host port **5433**.
 - A full data snapshot lives in `db_snapshot/stockalert_full.dump` (Git LFS) with
   restore instructions in `db_snapshot/README.md`.
@@ -324,6 +327,26 @@ Routes include: `/` (dashboard), `/alerts` (+ `/add`, `/audit`, `/history`,
   the triggering bar (`→ **38.57**`, `→ **75.10** vs **73.19** (+2.6%)`): the
   checker fills `CheckResult.Readings` for triggered alerts via
   `expr.Evaluator.ExplainCondition`, and `discord/values.go` renders them.
+
+### In-app alert channels (`inbox`)
+- Plan: `docs/IN_APP_ALERT_CHANNELS_PLAN.md`. **P1 (recording) is built**;
+  the API, the `/inbox` pages and live streaming come in later phases.
+- Every triggered alert is also stored for the app, next to the Discord send.
+  The worker's `dispatchTriggered` and alert_service's `EvaluateExchange`
+  build `inbox.FromAlertInfo(...)` from the same `discord.AlertInfo` as the
+  embed, queue it on an `inbox.Sink`, and flush it **before** the Discord
+  accumulator. Its errors are only logged; it never blocks Discord or fails a job.
+- Tables: `inbox_notifications` (one row per trigger, always stored),
+  `inbox_deliveries` (notification × channel), `inbox_channels` (stable UUID,
+  so channels can be renamed), `inbox_routes` (exclusive economy routing, one
+  channel per key × timeframe), `inbox_channel_rules` (additive
+  condition/ticker/pair/portfolio/all rules), `inbox_read_state`.
+- Routing mirrors Discord: `discord.ChooseRoute` (pinned to
+  `Router.ResolveWebhookURL` by `TestChooseRouteMatchesRouter`) plus the
+  shared `discord.CustomConditionMatcher` and `discord.PairKey`.
+- `inbox.Store.Write` runs one transaction under an advisory lock (ids commit
+  in order) and ends with `pg_notify('inbox_new', {"max_id","count"})`.
+- `INBOX_ENABLED=false` turns it off. It is independent of `DISCORD_SEND_ENABLED`.
 
 ---
 
@@ -404,6 +427,7 @@ GRPC_ENDPOINT=127.0.0.1:8081 pnpm dev   # http://localhost:3000
 | `PORT` | gRPC services | gRPC listen port (default 50051) |
 | `SCHEDULER_CONCURRENCY`, `SCHEDULER_JOB_TIMEOUT`, `SCHEDULER_FMP_*_CONCURRENCY` | worker | tuning |
 | `DISCORD_SEND_ENABLED`, `DISCORD_ENVIRONMENT`, `DISCORD_WEBHOOK_{DAILY,WEEKLY,HOURLY}` | worker | sending + status pings |
+| `INBOX_ENABLED` | worker, alert_service | store triggered alerts for in-app channels (default `true`) |
 
 Secrets belong in `.env` (gitignored) — never hard-code them.
 

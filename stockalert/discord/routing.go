@@ -25,6 +25,46 @@ type WebhookRouter interface {
 	GetEconomy(ticker string) string
 	GetISIN(ticker string) string
 	GetName(ticker string) string
+	IsETF(ticker string) bool
+}
+
+// Economy-routing keys that aren't economies.
+const (
+	RouteKeyPairs   = "Pairs"   // ratio alerts
+	RouteKeyETFs    = "ETFs"    // tickers whose asset type is ETF
+	RouteKeyDefault = "General" // fallback when nothing else is configured
+)
+
+// ChooseRoute picks the economy-routing key for an alert from the keys that
+// are configured (has), in the order ResolveWebhookURL uses: Pairs for a ratio
+// alert, ETFs for an ETF, then the ticker's economy. A preferred key that
+// isn't configured falls back to the default key before the next one is
+// tried, as ResolveWebhookURL's per-key fallback does. Returns "" when nothing
+// applies. The in-app inbox routes with this; TestChooseRouteMatchesRouter
+// keeps it in step with ResolveWebhookURL.
+func ChooseRoute(isRatio, isETF bool, economy string, has func(key string) bool) string {
+	var preferred []string
+	if isRatio {
+		preferred = append(preferred, RouteKeyPairs)
+	}
+	if isETF {
+		preferred = append(preferred, RouteKeyETFs)
+	}
+	if economy != "" {
+		preferred = append(preferred, economy)
+	}
+	for _, k := range preferred {
+		if has(k) {
+			return k
+		}
+		if has(RouteKeyDefault) {
+			return RouteKeyDefault
+		}
+	}
+	if has(RouteKeyDefault) {
+		return RouteKeyDefault
+	}
+	return ""
 }
 
 // Router determines which Discord webhook URL to use for a given alert
@@ -150,7 +190,7 @@ func (r *Router) ResolveWebhookURL(ticker, timeframe, exchange string, isRatio b
 
 	// Ratio alerts go to Pairs channel
 	if isRatio {
-		_, url := r.getChannelInfo("Pairs", normalizedTF)
+		_, url := r.getChannelInfo(RouteKeyPairs, normalizedTF)
 		if url != "" {
 			return url
 		}
@@ -159,7 +199,7 @@ func (r *Router) ResolveWebhookURL(ticker, timeframe, exchange string, isRatio b
 	// Check if ETF
 	if meta, ok := r.metadata[ticker]; ok {
 		if strings.EqualFold(meta.AssetType, "ETF") {
-			_, url := r.getChannelInfo("ETFs", normalizedTF)
+			_, url := r.getChannelInfo(RouteKeyETFs, normalizedTF)
 			if url != "" {
 				return url
 			}
@@ -212,6 +252,15 @@ func (r *Router) getEconomy(ticker string) string {
 		}
 	}
 	return ""
+}
+
+// IsETF reports whether the ticker's asset type is ETF, the test
+// ResolveWebhookURL uses to send it to the ETFs channel.
+func (r *Router) IsETF(ticker string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	meta, ok := r.metadata[ticker]
+	return ok && strings.EqualFold(meta.AssetType, "ETF")
 }
 
 // GetISIN returns the ISIN for a ticker from cached metadata.
@@ -394,6 +443,10 @@ func inheritMappings(base map[string]channelMapping, suffix string) map[string]c
 	}
 	return out
 }
+
+// NormalizeTimeframe maps a timeframe spelling ("1d", "1wk", "hourly", …) to
+// hourly, daily, weekly or monthly. Anything unrecognised counts as daily.
+func NormalizeTimeframe(tf string) string { return normalizeTimeframe(tf) }
 
 func normalizeTimeframe(tf string) string {
 	switch strings.ToLower(strings.TrimSpace(tf)) {

@@ -12,5 +12,6 @@ use (
 	./discord
 	./expr
 	./gen/go
+	./inbox
 	./indicator
 )

@@ -24,6 +24,7 @@ import (
 	db "stockalert/database/generated"
 	"stockalert/discord"
 	alertv1 "stockalert/gen/go/alert/v1"
+	"stockalert/inbox"
 	"stockalert/indicator"
 )
 
@@ -167,8 +168,17 @@ func main() {
 		updater = newPriceUpdater(pool, queries, fmp)
 	}
 
+	// In-app channels (docs/IN_APP_ALERT_CHANNELS_PLAN.md): on unless
+	// INBOX_ENABLED=false. Left as a nil interface when off.
+	var inboxSink inbox.Sink
+	if inbox.Enabled() {
+		inboxSink = inbox.NewPoolSink(pool, slog.Default())
+	} else {
+		slog.Info("in-app inbox disabled (INBOX_ENABLED=false)")
+	}
+
 	grpcServer := grpc.NewServer()
-	alertv1.RegisterAlertServiceServer(grpcServer, NewServer(pool, checker, router, accum, updater))
+	alertv1.RegisterAlertServiceServer(grpcServer, NewServer(pool, checker, router, accum, inboxSink, updater))
 
 	serviceName := alertv1.AlertService_ServiceDesc.ServiceName
 	healthServer := health.NewServer()

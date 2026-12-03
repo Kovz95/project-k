@@ -22,6 +22,7 @@ import (
 	"stockalert/database"
 	db "stockalert/database/generated"
 	"stockalert/discord"
+	"stockalert/inbox"
 	"stockalert/indicator"
 
 	"stockalert/apps/scheduler/internal/config"
@@ -191,6 +192,13 @@ func main() {
 		WebhookHourly:    cfg.DiscordWebhookHourly,
 		ShadowDir:        "",
 		HourlyAllTickers: cfg.HourlyAllTickers,
+	}
+	// In-app channels (docs/IN_APP_ALERT_CHANNELS_PLAN.md): on unless
+	// INBOX_ENABLED=false, independent of DISCORD_SEND_ENABLED.
+	if inbox.Enabled() {
+		common.Inbox = inbox.NewPoolSink(pool, logger)
+	} else {
+		logger.Info("in-app inbox disabled (INBOX_ENABLED=false)")
 	}
 	if cfg.ShadowMode {
 		common.ShadowDir = cfg.ShadowOutputDir

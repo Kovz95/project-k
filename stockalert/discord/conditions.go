@@ -37,6 +37,13 @@ func TagTimeframe(timeframe, condition string) string {
 	return "[" + tf + "] " + condition
 }
 
+// SplitTimeframeTag undoes TagTimeframe: "[1wk] rsi(14)[-1] < 30" gives
+// ("1wk", "rsi(14)[-1] < 30", true). An untagged condition comes back whole
+// with ok false.
+func SplitTimeframeTag(condition string) (tf, rest string, ok bool) {
+	return splitTimeframeTag(condition)
+}
+
 // splitTimeframeTag undoes TagTimeframe.
 func splitTimeframeTag(condition string) (tf, rest string, ok bool) {
 	m := timeframeTagRE.FindStringSubmatchIndex(condition)
