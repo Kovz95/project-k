@@ -1,6 +1,17 @@
 {
   "//": "Entry files of the stock alert UI ported into viz (paths under stockalert/apps/ui/web). Each phase of reit-viz/docs/stock-alerts-merge-plan.md adds its pages. Run: node scripts/stock-alerts-port.mjs",
   "entries": [
-    "app/page.tsx"
+    "app/page.tsx",
+    "app/scheduler/page.tsx",
+    "app/exchange-hours/page.tsx",
+    "app/database/stock/page.tsx",
+    "app/indicators/page.tsx",
+    "app/price-database/page.tsx"
+  ],
+  "//uiCopy": "components/ui files that viz has no equivalent of: ported (generated) into client/src/stock-alerts/components/ui/ instead of hand-written adapters.",
+  "uiCopy": [
+    "combobox",
+    "grouped-multi-select",
+    "input-group"
   ]
 }

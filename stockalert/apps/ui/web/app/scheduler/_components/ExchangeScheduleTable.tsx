@@ -256,12 +256,13 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
         return a.exchange.localeCompare(b.exchange);
       });
     } else {
-      // Default — daily/weekly: soonest run first, with 0 (done) at the end.
+      // Default — daily/weekly: soonest run first, with 0 (done) at the end;
+      // ties (exchanges that close together) by name, since the server's
+      // order changes from one fetch to the next.
       rows.sort((a, b) => {
-        if (a.timeRemainingSeconds === 0 && b.timeRemainingSeconds === 0) return 0;
-        if (a.timeRemainingSeconds === 0) return 1;
-        if (b.timeRemainingSeconds === 0) return -1;
-        return a.timeRemainingSeconds - b.timeRemainingSeconds;
+        const done = Number(a.timeRemainingSeconds === 0) - Number(b.timeRemainingSeconds === 0);
+        if (done !== 0) return done;
+        return a.timeRemainingSeconds - b.timeRemainingSeconds || a.exchange.localeCompare(b.exchange);
       });
     }
     return rows;

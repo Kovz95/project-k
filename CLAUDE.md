@@ -36,13 +36,21 @@ page (plan phases P1–P7). How it fits together:
   `stockalert/apps/ui/web`. `shell/` (section layout, sidebar, page list,
   query client), `lib/nav.tsx` (next/link + next/navigation on wouter),
   `lib/remote.ts`, and `components/ui/` (adapters onto viz's primitives) are
-  written by hand.
+  written by hand, except the `components/ui/` files listed under `uiCopy` in
+  the port manifest (Base UI combobox and friends, which viz lacks).
 - Everything else there, and `server/stockAlerts/actions/`, is **generated** by
   `node reit-viz/scripts/stock-alerts-port.mjs` from the entry pages in
   `reit-viz/scripts/stock-alerts-port.json`. Never edit those copies: change
   the Next original, then re-run the script (`--check` lists stale copies).
+- A new page: add its entry to the manifest, run the script, add it to
+  `shell/pages.ts` (`ported: true`) and `PAGE_COMPONENTS` in
+  `shell/StockAlertsSection.tsx`, and to `PAGES` (+ any new read actions) in
+  the checker.
 - Check with `node reit-viz/scripts/verify-stock-alerts.mjs [vizBase] [oldSite]`
-  (read-only; compares each ported page with the old site's).
+  (read-only; compares each ported page with the old site's, before and after
+  its steps) and `npx tsx reit-viz/scripts/stock-alerts-bridge.test.ts` (the
+  `/api/sa` bridge, including the heartbeat that keeps long calls alive
+  through nginx).
 
 ## Local
 
@@ -55,3 +63,7 @@ page (plan phases P1–P7). How it fits together:
   `reit-viz/`, port 5210) serves the client from source and answers `/api/sa/`
   from source against the local alert stack's Envoy; the rest of `/api` goes
   to the local viz container on 5001.
+- Don't start the built viz server (`node dist/index.cjs`) with `reit-viz/` as
+  its working directory: on boot it moves the tracked `data/*.json` into
+  `data/modes/<vendor>/` (`server/dataMode.ts`, data under `process.cwd()`).
+  To smoke-test a build, run it from a scratch folder.

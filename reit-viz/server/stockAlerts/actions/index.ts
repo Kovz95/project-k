@@ -3,6 +3,9 @@
 import * as alertActions from "./alert-actions";
 import * as auditActions from "./audit-actions";
 import * as dashboardActions from "./dashboard-actions";
+import * as portfolioActions from "./portfolio-actions";
+import * as priceDatabaseActions from "./price-database-actions";
+import * as schedulerActions from "./scheduler-actions";
 import * as signalPerformanceActions from "./signal-performance-actions";
 import * as stockDatabaseActions from "./stock-database-actions";
 
@@ -10,6 +13,9 @@ export const ACTION_MODULES = {
   "alert-actions": alertActions,
   "audit-actions": auditActions,
   "dashboard-actions": dashboardActions,
+  "portfolio-actions": portfolioActions,
+  "price-database-actions": priceDatabaseActions,
+  "scheduler-actions": schedulerActions,
   "signal-performance-actions": signalPerformanceActions,
   "stock-database-actions": stockDatabaseActions,
 } as const;

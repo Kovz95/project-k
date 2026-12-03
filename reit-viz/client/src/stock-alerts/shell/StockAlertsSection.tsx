@@ -2,7 +2,7 @@
 // viz, with their own sidebar, query client and toasts. Mounted by App.tsx with
 // <Route path="/stock-alerts" nest>, so paths below are the alert app's own.
 // Plan: reit-viz/docs/stock-alerts-merge-plan.md §3.
-import { lazy, Suspense, useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef, type ComponentType } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Route, Switch, useLocation } from "wouter";
 import { Toaster } from "sonner";
@@ -13,7 +13,19 @@ import { cn } from "@/lib/utils";
 import { OLD_SITE, SECTION_GROUPS } from "./pages";
 import { stockAlertsQueryClient } from "./queryClient";
 
-const Dashboard = lazy(() => import("@/stock-alerts/app/page"));
+// One entry per `ported: true` page in ./pages (the alert app's path → its page).
+const PAGE_COMPONENTS: Record<string, ComponentType> = {
+  "/": lazy(() => import("@/stock-alerts/app/page")),
+  "/scheduler": lazy(() => import("@/stock-alerts/app/scheduler/page")),
+  "/exchange-hours": lazy(() => import("@/stock-alerts/app/exchange-hours/page")),
+  "/database/stock": lazy(() => import("@/stock-alerts/app/database/stock/page")),
+  "/indicators": lazy(() => import("@/stock-alerts/app/indicators/page")),
+  "/price-database": lazy(() => import("@/stock-alerts/app/price-database/page")),
+};
+
+const PORTED_ROUTES = SECTION_GROUPS.flatMap((g) => g.pages)
+  .filter((p) => p.ported && PAGE_COMPONENTS[p.path])
+  .map((p) => ({ path: p.path, component: PAGE_COMPONENTS[p.path] }));
 
 function Sidebar() {
   const [location] = useLocation();
@@ -99,7 +111,9 @@ export default function StockAlertsSection() {
             }
           >
             <Switch>
-              <Route path="/" component={Dashboard} />
+              {PORTED_ROUTES.map((r) => (
+                <Route key={r.path} path={r.path} component={r.component} />
+              ))}
               <Route component={NotMovedYet} />
             </Switch>
           </Suspense>
