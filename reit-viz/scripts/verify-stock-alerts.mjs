@@ -44,6 +44,10 @@ const READ_ACTIONS = new Set([
   "price-database-actions.loadPriceData",
   "stock-database-actions.getFullStockMetadata",
   "portfolio-actions.listPortfolios",
+  "inbox-actions.listInboxChannels",
+  "inbox-actions.listInboxNotifications",
+  "inbox-actions.getRouteMatrix",
+  "inbox-actions.listChannelRules",
 ]);
 
 // ── page steps (run in each tab in turn, with that tab in front: a background
@@ -158,6 +162,8 @@ const PAGES = [
     path: "/price-database",
     name: "PriceDatabase",
     root: { h1: "Price Database" },
+    // Its database stats take ~2 min on prod (counts over every price table).
+    loadMs: 300000,
     ready: (t) => /Total records|records/i.test(t) && /Load Data/.test(t) && !/Loading tickers/.test(t),
     steps: [
       {
@@ -167,7 +173,44 @@ const PAGES = [
       { name: "Analysis tab", run: tab("Analysis") },
     ],
   },
+  {
+    // The Starred view only: opening an unfiltered view marks it read (a write,
+    // on both sites), and only ?view= and ?channel= live in the URL.
+    path: "/inbox?view=starred",
+    name: "Inbox",
+    root: '[class*="grid-cols-[15rem_minmax(0,1fr)]"]',
+    ready: (t) => /All alerts/.test(t) && /Starred/.test(t) && !/Loading/.test(t),
+    settle: 2000,
+    steps: [{ name: "ticker filter", run: typeInto('input[placeholder="Ticker"]', "AAPL") }],
+  },
+  {
+    path: "/inbox/channels",
+    name: "InAppChannels",
+    root: { h1: "In-App Channels" },
+    ready: (t) => /In-App Channels/.test(t) && /Import/.test(t) && !/Loading/.test(t),
+    // Each tab only reads until one of its buttons is pressed.
+    steps: ["Routing", "Conditions", "Tickers & Pairs", "Portfolios", "System", "Test & Preview", "Import"].map((t) => ({ name: `${t} tab`, run: tab(t) })),
+  },
 ];
+
+// A section path in viz: the query string goes in the real URL, before the
+// hash (client/src/stock-alerts/lib/nav.tsx).
+function vizUrl(sectionPath) {
+  const [p, q] = sectionPath.split("?");
+  return `${BASE}/${q ? `?${q}` : ""}#/stock-alerts${p === "/" ? "" : p}`;
+}
+
+/** The inbox badge's text from the API (components/inbox/inbox-nav-badge.tsx's count). */
+async function expectedBadge() {
+  const r = await fetch(`${BASE}/api/sa/inbox-actions/listInboxChannels`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ args: [] }),
+  });
+  const { result: d } = JSON.parse(await r.text());
+  const n = d.channels.length === 0 ? d.allUnreadCount : d.channels.reduce((s, c) => s + (c.muted ? 0 : c.unreadCount), 0);
+  return n <= 0 ? "" : n > 99 ? "99+" : String(n);
+}
 
 const results = [];
 const check = (name, ok, detail = "") => {
@@ -272,7 +315,11 @@ async function compare(p, label, nu, old) {
   }
   check(`${label}: same as the old site`, !!a && (a === b || live > 0), detail);
   const file = label.replace(/[^\w]+/g, "-");
-  await Promise.all([nu.screenshot({ path: path.join(OUT, `new-${file}.png`) }), old.screenshot({ path: path.join(OUT, `old-${file}.png`) })]);
+  // One at a time, in front: a background tab's screenshot can wait forever for a frame.
+  for (const [pg, side] of [[nu, "new"], [old, "old"]]) {
+    await pg.bringToFront();
+    await pg.screenshot({ path: path.join(OUT, `${side}-${file}.png`) });
+  }
 }
 
 const browser = await puppeteer.launch({
@@ -294,7 +341,9 @@ try {
   page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(m.text()); });
   page.on("pageerror", (e) => consoleErrors.push(`pageerror: ${e.message}`));
   const badResponses = [];
+  const streams = [];
   page.on("response", (r) => {
+    if (r.url().includes("/api/sa/inbox/stream")) streams.push(`${r.status()} ${r.headers()["content-type"] ?? ""}`);
     if (r.url().includes("/api/sa/") && r.status() !== 200) saFailures.push(`${r.status()} ${r.url().replace(BASE, "")}`);
     if (r.status() >= 400) badResponses.push(`${r.status()} ${r.url().replace(BASE, "")}`);
   });
@@ -302,12 +351,14 @@ try {
   const old = await browser.newPage();
   await old.setViewport({ width: 1440, height: 900 });
 
-  for (const p of PAGES) {
-    const url = `${BASE}/#/stock-alerts${p.path === "/" ? "" : p.path}`;
+  // VERIFY_PAGES=Name,Name checks only those pages (the chrome checks always run).
+  const only = process.env.VERIFY_PAGES?.split(",");
+  for (const p of PAGES.filter((x) => !only || only.includes(x.name))) {
+    const url = vizUrl(p.path);
     await Promise.all([page.goto(url, { waitUntil: "domcontentloaded" }), old.goto(OLD + p.path, { waitUntil: "domcontentloaded" })]);
     const [ready, oldReady] = await Promise.all([
-      waitFor(page, async () => p.ready(await textOf(page, p.root)), 90000, `${p.name} data`),
-      waitFor(old, async () => p.ready(await textOf(old, p.root)), 90000, `old ${p.name}`),
+      waitFor(page, async () => p.ready(await textOf(page, p.root)), p.loadMs ?? 90000, `${p.name} data`),
+      waitFor(old, async () => p.ready(await textOf(old, p.root)), p.loadMs ?? 90000, `old ${p.name}`),
     ]);
     check(`${p.name}: renders its data`, ready);
     if (!oldReady) {
@@ -338,6 +389,11 @@ try {
       await compare(p, label, page, old);
     }
   }
+  // The old site's sidebar Inbox badge, to compare with viz's below.
+  await old.goto(OLD + "/exchange-hours", { waitUntil: "domcontentloaded" });
+  await waitFor(old, async () => /NYSE/.test(await textOf(old, { h1: "Exchange Hours" })), 60000, "old exchange hours");
+  await sleep(3000); // the badge follows the channels query
+  const oldBadge = await old.evaluate(() => document.querySelector('[data-sidebar="menu-badge"]')?.textContent.trim() ?? "");
   await old.close();
   await page.bringToFront();
 
@@ -356,7 +412,7 @@ try {
   const dash = side.find((s) => s.text === "Dashboard");
   check("sidebar: Dashboard is in viz and current", !!dash && !dash.external && dash.current === "page" && /#\/stock-alerts$/.test(dash.href), JSON.stringify(dash));
   const inViz = side.filter((s) => !s.external);
-  const want = PAGES.map((p) => `#/stock-alerts${p.path === "/" ? "" : p.path}`);
+  const want = PAGES.map((p) => vizUrl(p.path.split("?")[0]).replace(`${BASE}/`, ""));
   check(
     `sidebar: the ${PAGES.length} ported pages open in viz`,
     inViz.length === PAGES.length && want.every((w) => inViz.some((s) => s.href.endsWith(w))),
@@ -381,6 +437,73 @@ try {
   check("sidebar link to a P2 page renders it", sched);
   await page.click('[data-testid="sa-nav-dashboard"]');
   await waitFor(page, async () => /Active Alerts/.test(await textOf(page, '[class*="@container/main"]')), 20000, "dashboard again");
+
+  // ── inbox, app-wide (P3) ──
+  // The unread badge (unmuted channels) on the top-nav entry and the sidebar's
+  // Inbox entry, as the old site's sidebar shows it; the same count in the tab
+  // title; and the live stream open.
+  const wantBadge = await expectedBadge();
+  let badges = null;
+  await waitFor(
+    page,
+    async () => {
+      badges = await page.evaluate(() => ({
+        top: document.querySelector('[data-testid="nav-stock-alerts"] [data-slot="sidebar-menu-badge"]')?.textContent.trim() ?? "",
+        side: document.querySelector('[data-testid="sa-nav-inbox"] [data-slot="sidebar-menu-badge"]')?.textContent.trim() ?? "",
+        title: document.title,
+      }));
+      return badges.top === wantBadge && badges.side === wantBadge;
+    },
+    15000,
+    "inbox badges",
+  );
+  check(
+    "inbox badge on the top nav and the sidebar matches the old site",
+    badges.top === wantBadge && badges.side === wantBadge && oldBadge === wantBadge,
+    `viz top "${badges.top}", sidebar "${badges.side}", old site "${oldBadge}", from the API "${wantBadge}"`,
+  );
+  check(
+    "tab title carries the unread count",
+    wantBadge ? badges.title.startsWith(`(${wantBadge}) `) : !/^\(\d+\+?\) /.test(badges.title),
+    badges.title,
+  );
+  check("live stream open (text/event-stream)", streams.some((s) => s.startsWith("200 text/event-stream")), streams.slice(0, 3).join(" | ") || "no request");
+
+  // "?" on the inbox opens its own shortcuts and not viz's (it calls
+  // preventDefault); elsewhere it still opens viz's.
+  await page.goto(vizUrl("/inbox?view=starred"), { waitUntil: "domcontentloaded" });
+  await waitFor(page, async () => /Starred/.test(await textOf(page, '[class*="grid-cols-[15rem_minmax(0,1fr)]"]')), 30000, "inbox");
+  const pressHelp = async () => {
+    await page.evaluate(() => document.activeElement?.blur?.());
+    await page.keyboard.press("?");
+    await sleep(600);
+    const r = await page.evaluate(() => ({
+      inbox: [...document.querySelectorAll('[role="dialog"]')].some((d) => d.textContent.includes("Keyboard shortcuts")),
+      viz: !!document.querySelector('[data-testid="shortcuts-help"]'),
+    }));
+    await page.keyboard.press("Escape");
+    await sleep(400);
+    return r;
+  };
+  const onInbox = await pressHelp();
+  check('"?" on the inbox opens only its shortcuts', onInbox.inbox && !onInbox.viz, JSON.stringify(onInbox));
+  await page.goto(vizUrl("/exchange-hours"), { waitUntil: "domcontentloaded" });
+  await waitFor(page, async () => /NYSE/.test(await textOf(page, { h1: "Exchange Hours" })), 30000, "exchange hours");
+  const elsewhere = await pressHelp();
+  check('"?" elsewhere still opens viz\'s shortcuts', elsewhere.viz, JSON.stringify(elsewhere));
+
+  // Kiosk walls get no live provider (no toasts, sounds or title count).
+  const kiosk = await browser.newPage();
+  const kioskStreams = [];
+  await guard(kiosk, refused);
+  kiosk.on("request", (r) => { if (r.url().includes("/api/sa/inbox")) kioskStreams.push(r.url()); });
+  await kiosk.goto(`${BASE}/?kiosk=1#/`, { waitUntil: "domcontentloaded" });
+  await sleep(6000);
+  await kiosk.close();
+  check("kiosk mode opens no inbox stream", kioskStreams.length === 0, kioskStreams.slice(0, 2).join(" "));
+  await page.bringToFront();
+  await page.goto(`${BASE}/#/stock-alerts`, { waitUntil: "domcontentloaded" });
+  await waitFor(page, async () => /Active Alerts/.test(await textOf(page, '[class*="@container/main"]')), 60000, "dashboard");
 
   // Styling that depends on Tailwind v3 rewrites + the container-queries plugin.
   const style = await page.evaluate(() => {

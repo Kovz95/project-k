@@ -1,6 +1,6 @@
 # Stock alert app → viz: full merger plan
 
-**Date:** 2026-12-03 · **Status:** P0 deployed (`e6bde339`); P1 deployed (`43f41afb`); P2 built on branch `feat/stock-alerts-p2`, not pushed
+**Date:** 2026-12-03 · **Status:** P0 deployed (`e6bde339`); P1 deployed (`43f41afb`); P2 deployed (`f5496e51`); P3 built
 
 ## The ask
 
@@ -197,10 +197,10 @@ After P8, viz runs in the compose stack and dials `envoy:8081`.
   - A thrown error comes back as `{ error }` with status 500, and the client
     throws it with the real message (Next hid it in production).
 - **SSE** (`GET /api/sa/inbox/stream`, P3) is a port of `route.ts`: the same
-  headers, `id:` on every event, pings every 15 s, and the gRPC call aborted on
-  `req.on("close")`. Viz's global `compression()` would buffer the stream, so
-  the route skips it, and it sends `X-Accel-Buffering: no` for nginx. Test with
-  `curl -N` through nginx.
+  headers, `id:` on every event, pings every 15 s, and the gRPC call aborted
+  when the response closes. Viz's global `compression()` would buffer the
+  stream, so the route sends `Cache-Control: no-transform` (compression skips
+  it) and `X-Accel-Buffering: no` for nginx. Test with `curl -N` through nginx.
 - **Long calls:** `updatePrices` can run for minutes, and nginx drops an
   upstream that sends nothing for 60 s. Once a call has run for 20 s, the
   bridge starts the response (200) and sends a space every 15 s until the JSON
@@ -466,7 +466,7 @@ About 11–13 focused sessions:
   stockalertappkovich.com, with viz's stores unchanged (36 kv entries, 1
   workspace).
 
-### P2 (2026-12-03, branch `feat/stock-alerts-p2`, not pushed yet)
+### P2 (2026-12-03, merged `f5496e51`, deployed)
 
 - **Pages:** Scheduler Status, Exchange Hours, Stock, Indicator Library and
   Price Database, at `#/stock-alerts/<path>` (the alert app's paths). The
@@ -532,3 +532,68 @@ About 11–13 focused sessions:
   lints clean. The checker passed 39/39 locally against the 8501 Next UI,
   rebuilt from this branch for the tie-break (`docker compose build web`,
   `up -d --no-deps web`: no other container restarted).
+- **Pushed and deployed** 2026-12-03: viz `deploy-full` run 47215028918 and
+  `stockalert-deploy` run 47215028932 both OK; the alert services came back
+  healthy (Postgres and Redis untouched). On prod the checker passed every
+  check against stockalertappkovich.com, with viz's stores unchanged (36 kv
+  entries, 1 workspace). Price Database needed a longer wait: its stats call
+  (`GetDatabaseStats`, four sequential full scans with `COUNT(DISTINCT
+  ticker)` over ~27 M rows) takes ~112 s on prod, on the old site too, so the
+  checker gives that page 5 minutes (`loadMs`) and can rerun single pages
+  (`VERIFY_PAGES=PriceDatabase`). That same call proved the heartbeat: 112 s
+  through prod nginx, 200, seven spaces and then the full JSON.
+
+### P3 (2026-12-03)
+
+- **Pages:** Inbox and In-App Channels (`#/stock-alerts/inbox`,
+  `/inbox/channels`). The manifest gains four entries (the two pages, the live
+  provider and the nav badge); the script follows them into 122 files and 10
+  action modules (new: inbox, alert-history). 8 of the 18 sidebar pages are
+  now in viz.
+- **Live stream:** `GET /api/sa/inbox/stream` (`server/stockAlerts/inboxStream.ts`),
+  a port of the Next route: one `StreamNotifications` call per tab, `id:` on
+  every event (resumes from `Last-Event-ID` or `?after=`), `retry: 3000`, a
+  `: ping` every 15 s, and the gRPC call cancelled when the response closes
+  (not the request: a GET's request can close as soon as it's read).
+  `Cache-Control: no-cache, no-transform` makes `compression()` skip it and
+  `X-Accel-Buffering: no` does the same for nginx. The port script rewrites
+  the provider's `"/api/inbox/stream"` to it (`URL_REWRITES`).
+- **App-wide:** App.tsx lazily mounts `shell/StockAlertsLive` (the inbox live
+  provider and the sonner Toaster, moved up from the section, 40 px clear of
+  the status bar) and `shell/StockAlertsNavBadge` on the top-nav "Stock
+  Alerts" entry; the sidebar's Inbox entry has the same badge. Both share the
+  section's query client. The live provider stays off in kiosk mode (no
+  toasts, sounds or title count on a wall). Viz had no `<title>`, so the count
+  showed as a bare "(3)"; `client/index.html` now sets "REIT Viz", giving
+  "(3) REIT Viz".
+- **Keys:** the inbox listens on `document` and calls `preventDefault`, and
+  viz's handler is on `window` and skips prevented events, so the inbox's `?`
+  opens only its own shortcuts.
+- **UI primitives:** checkbox, dialog and separator re-export viz's; `field`
+  joins `uiCopy`; the tabs adapter adds the alert app's `w-fit` to TabsList
+  (In-App Channels adds `flex`, which stretched viz's to full width); the
+  sidebar adapter is only `SidebarMenuBadge`, as an inline pill. The port maps
+  v4's `nth-3` / `nth-last-2` variants to `[&:nth-child(3)]` /
+  `[&:nth-last-child(2)]`.
+- **Dependencies:** `@dnd-kit/core` 6.3.1, `modifiers` 9.0.0, `sortable`
+  10.0.0, `utilities` 3.2.2 (the alert app's lockfile versions; channel
+  reordering), installed the P1 way.
+- **Checker:** the Inbox on its Starred view only (any other view marks alerts
+  read, on both sites; only `?view=` and `?channel=` live in the URL), with a
+  ticker filter step; In-App Channels and each of its eight tabs (tabs only
+  read until a button is pressed). Chrome checks: the badge on the top nav and
+  sidebar equals the old site's and the API's count, the tab title carries
+  it, the stream answers `text/event-stream`, `?` on the inbox opens only its
+  shortcuts and elsewhere still viz's, and a kiosk window opens no stream.
+  Screenshots are now taken one tab at a time with the tab in front (a
+  background tab's screenshot hung). New read actions: list channels,
+  notifications, route matrix, channel rules.
+- **Checked:** tsc clean; build OK (main bundle +1.2 kB, the live provider and
+  badge lazy); `--check` 0 stale; bridge test 12/12 (six new for the stream:
+  not compressed, immediate retry + heartbeat with ids, an event delivered
+  when it happens, pings, resume id, disconnect cancels the call); the local
+  stream answered through `curl -N`. The checker passed 57/57 locally. Live
+  path, locally: one test row inserted with its `pg_notify` (as
+  `inbox.Store` does) reached a viz tab on the Charts page in 1.3 s as a
+  toast, the badge went 3 → 4 and the title "(4) REIT Viz"; the row was
+  deleted afterwards.

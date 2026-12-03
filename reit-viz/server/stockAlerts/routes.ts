@@ -17,6 +17,7 @@ import type { Express, Request, Response } from "express";
 import { fromWire, toWire } from "@shared/stockAlertsWire";
 import { ACTION_MODULES } from "./actions";
 import { GRPC_ENDPOINT } from "./channel";
+import { registerInboxStream } from "./inboxStream";
 
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
 
@@ -67,6 +68,9 @@ export function registerStockAlertsRoutes(
       send(500, { error: message });
     }
   });
+
+  // Live inbox (Server-Sent Events), for the app-wide live provider.
+  registerInboxStream(app);
 
   app.get("/api/sa/health", (_req, res) => res.json({ endpoint: GRPC_ENDPOINT, modules: Object.keys(ACTION_MODULES) }));
 }
