@@ -358,7 +358,9 @@ CREATE TABLE IF NOT EXISTS inbox_routes (
 CREATE TABLE IF NOT EXISTS inbox_channel_rules (
     id         BIGSERIAL PRIMARY KEY,
     channel_id UUID NOT NULL REFERENCES inbox_channels(id) ON DELETE CASCADE,
-    kind       TEXT NOT NULL CHECK (kind IN ('condition', 'ticker', 'pair', 'portfolio', 'all')),
+    -- 'system' routes worker status events; its value is the lowest level
+    -- shown: info | warning | error (migration 016).
+    kind       TEXT NOT NULL CHECK (kind IN ('condition', 'ticker', 'pair', 'portfolio', 'all', 'system')),
     value      TEXT NOT NULL DEFAULT '',
     timeframes TEXT[] NOT NULL DEFAULT '{}'
 );
@@ -378,10 +380,15 @@ CREATE TABLE IF NOT EXISTS inbox_notifications (
     exchange   TEXT NOT NULL DEFAULT '',
     economy    TEXT NOT NULL DEFAULT '',
     isin       TEXT NOT NULL DEFAULT '',
-    conditions JSONB NOT NULL DEFAULT '[]'::jsonb
+    conditions JSONB NOT NULL DEFAULT '[]'::jsonb,
+    -- P6 (migration 016): starred rows are kept past retention; source
+    -- 'system' rows (worker status events) carry their payload in system.
+    starred_at TIMESTAMPTZ,
+    system     JSONB
 );
 CREATE INDEX IF NOT EXISTS idx_inbox_notifications_created ON inbox_notifications (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_inbox_notifications_ticker ON inbox_notifications (ticker, id DESC);
+CREATE INDEX IF NOT EXISTS idx_inbox_notifications_starred ON inbox_notifications (id DESC) WHERE starred_at IS NOT NULL;
 
 -- Which channels each notification landed in.
 CREATE TABLE IF NOT EXISTS inbox_deliveries (

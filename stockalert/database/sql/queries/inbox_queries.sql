@@ -23,9 +23,9 @@ SELECT pg_advisory_xact_lock(7321015);
 -- name: InsertInboxNotification :one
 INSERT INTO inbox_notifications (
     source, alert_id, alert_name, ticker, pair, stock_name,
-    timeframe, exchange, economy, isin, conditions
+    timeframe, exchange, economy, isin, conditions, system
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
 )
 RETURNING id;
 
@@ -39,11 +39,12 @@ ON CONFLICT DO NOTHING;
 SELECT pg_notify('inbox_new', @payload::text);
 
 -- name: DeleteOldInboxNotifications :execrows
--- Retention: one batch of notifications older than @before (deliveries cascade).
+-- Retention: one batch of notifications older than @before (deliveries
+-- cascade). Starred ones are kept.
 DELETE FROM inbox_notifications
 WHERE id IN (
     SELECT id FROM inbox_notifications
-    WHERE created_at < @before::timestamptz
+    WHERE created_at < @before::timestamptz AND starred_at IS NULL
     ORDER BY id
     LIMIT @row_limit::int
 );
@@ -64,9 +65,14 @@ LEFT JOIN inbox_read_state rs ON rs.scope = c.id::text
 ORDER BY c.category, c.position, lower(c.name);
 
 -- name: InboxAllUnreadCount :one
+-- "All alerts" leaves out worker status events (source 'system').
 SELECT count(*)::int
 FROM inbox_notifications
-WHERE id > COALESCE((SELECT last_read_id FROM inbox_read_state WHERE scope = 'all'), 0);
+WHERE source <> 'system'
+  AND id > COALESCE((SELECT last_read_id FROM inbox_read_state WHERE scope = 'all'), 0);
+
+-- name: InboxStarredCount :one
+SELECT count(*)::int FROM inbox_notifications WHERE starred_at IS NOT NULL;
 
 -- name: CreateInboxChannel :one
 INSERT INTO inbox_channels (name, description, category, color, enabled, position)
@@ -149,25 +155,51 @@ INSERT INTO inbox_channel_rules (channel_id, kind, value, timeframes)
 VALUES (@channel_id::uuid, @kind, @value, @timeframes::text[]);
 
 -- name: ListInboxNotifications :many
--- The "All alerts" feed, newest first. @before_id = 0 starts at the newest;
--- @ticker_pattern is an ILIKE pattern ('' = no filter).
+-- The "All alerts" feed, newest first, without worker status events.
+-- @before_id = 0 starts at the newest; @ticker_pattern is an ILIKE pattern
+-- ('' = no filter).
 SELECT n.id, n.created_at, n.source, n.alert_id, n.alert_name, n.ticker, n.pair,
        n.stock_name, n.timeframe, n.exchange, n.economy, n.isin, n.conditions,
+       (n.starred_at IS NOT NULL)::boolean AS starred, n.system,
        COALESCE((SELECT array_agg(d.channel_id::text ORDER BY d.channel_id)
                  FROM inbox_deliveries d WHERE d.notification_id = n.id), '{}')::text[] AS channel_ids
 FROM inbox_notifications n
-WHERE (@before_id::bigint = 0 OR n.id < @before_id::bigint)
+WHERE n.source <> 'system'
+  AND (@before_id::bigint = 0 OR n.id < @before_id::bigint)
   AND (cardinality(@timeframes::text[]) = 0 OR n.timeframe = ANY(@timeframes::text[]))
   AND (@ticker_pattern::text = '' OR n.ticker ILIKE @ticker_pattern::text
        OR COALESCE(n.pair, '') ILIKE @ticker_pattern::text)
 ORDER BY n.id DESC
 LIMIT @row_limit::int;
 
+-- name: ListInboxStarredNotifications :many
+-- Starred notifications from every channel (system ones too), newest first.
+SELECT n.id, n.created_at, n.source, n.alert_id, n.alert_name, n.ticker, n.pair,
+       n.stock_name, n.timeframe, n.exchange, n.economy, n.isin, n.conditions,
+       (n.starred_at IS NOT NULL)::boolean AS starred, n.system,
+       COALESCE((SELECT array_agg(d.channel_id::text ORDER BY d.channel_id)
+                 FROM inbox_deliveries d WHERE d.notification_id = n.id), '{}')::text[] AS channel_ids
+FROM inbox_notifications n
+WHERE n.starred_at IS NOT NULL
+  AND (@before_id::bigint = 0 OR n.id < @before_id::bigint)
+  AND (cardinality(@timeframes::text[]) = 0 OR n.timeframe = ANY(@timeframes::text[]))
+  AND (@ticker_pattern::text = '' OR n.ticker ILIKE @ticker_pattern::text
+       OR COALESCE(n.pair, '') ILIKE @ticker_pattern::text)
+ORDER BY n.id DESC
+LIMIT @row_limit::int;
+
+-- name: SetInboxNotificationStarred :execrows
+-- Stars (keeping the first star time) or unstars one notification.
+UPDATE inbox_notifications
+SET starred_at = CASE WHEN @starred::boolean THEN COALESCE(starred_at, NOW()) ELSE NULL END
+WHERE id = @id::bigint;
+
 -- name: ListInboxNotificationsAfter :many
 -- Notifications newer than @after_id, oldest first: what the live stream sends
 -- after a NOTIFY, and a reconnecting client's backfill.
 SELECT n.id, n.created_at, n.source, n.alert_id, n.alert_name, n.ticker, n.pair,
        n.stock_name, n.timeframe, n.exchange, n.economy, n.isin, n.conditions,
+       (n.starred_at IS NOT NULL)::boolean AS starred, n.system,
        COALESCE((SELECT array_agg(d.channel_id::text ORDER BY d.channel_id)
                  FROM inbox_deliveries d WHERE d.notification_id = n.id), '{}')::text[] AS channel_ids
 FROM inbox_notifications n
@@ -183,6 +215,7 @@ SELECT COALESCE(MAX(id), 0)::bigint FROM inbox_notifications;
 -- One channel's feed, driven by the deliveries PK (channel_id, notification_id).
 SELECT n.id, n.created_at, n.source, n.alert_id, n.alert_name, n.ticker, n.pair,
        n.stock_name, n.timeframe, n.exchange, n.economy, n.isin, n.conditions,
+       (n.starred_at IS NOT NULL)::boolean AS starred, n.system,
        COALESCE((SELECT array_agg(d.channel_id::text ORDER BY d.channel_id)
                  FROM inbox_deliveries d WHERE d.notification_id = n.id), '{}')::text[] AS channel_ids
 FROM inbox_deliveries dd
@@ -201,6 +234,14 @@ SELECT c.id::text AS channel_id,
          WHERE d.channel_id = c.id AND d.notification_id > COALESCE(rs.last_read_id, 0))::int AS unread
 FROM inbox_channels c
 LEFT JOIN inbox_read_state rs ON rs.scope = c.id::text;
+
+-- name: ListInboxSystemRules :many
+-- 'system' rules of enabled channels: where worker status events go.
+SELECT r.channel_id::text AS channel_id, r.value, r.timeframes
+FROM inbox_channel_rules r
+JOIN inbox_channels c ON c.id = r.channel_id
+WHERE r.kind = 'system' AND c.enabled
+ORDER BY c.category, c.position, lower(c.name);
 
 -- name: GetInboxLastReadID :one
 -- A view's read position ('all' or a channel id); 0 when never read.

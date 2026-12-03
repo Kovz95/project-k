@@ -114,6 +114,7 @@ export function displayAlertName(name: string, ticker: string, stockName: string
 
 /** "Company — TICKER", or the ticker (the pair for a ratio alert) alone. */
 export function alertTitle(n: InboxNotificationData): string {
+  if (n.system) return n.system.title;
   const symbol = n.pair || n.ticker;
   const name = n.stockName.trim();
   return name && name.toLowerCase() !== symbol.toLowerCase() && !n.pair ? `${name} — ${symbol}` : symbol;
@@ -165,6 +166,11 @@ export function formatRelative(iso: string, now = new Date()): string {
 
 /** Plain-text copy of an alert, close to what Discord shows. */
 export function alertPlainText(n: InboxNotificationData): string {
+  if (n.system) {
+    const lines = [n.system.title, ...n.system.lines];
+    if (n.createdAt) lines.push(`Logged ${formatEtFull(n.createdAt)}`);
+    return lines.join("\n");
+  }
   const lines = [alertTitle(n)];
   const name = displayAlertName(n.alertName, n.ticker, n.stockName);
   if (name) lines.push(name);

@@ -126,7 +126,7 @@ const deleteOldInboxNotifications = `-- name: DeleteOldInboxNotifications :execr
 DELETE FROM inbox_notifications
 WHERE id IN (
     SELECT id FROM inbox_notifications
-    WHERE created_at < $1::timestamptz
+    WHERE created_at < $1::timestamptz AND starred_at IS NULL
     ORDER BY id
     LIMIT $2::int
 )
@@ -137,7 +137,8 @@ type DeleteOldInboxNotificationsParams struct {
 	RowLimit int32
 }
 
-// Retention: one batch of notifications older than @before (deliveries cascade).
+// Retention: one batch of notifications older than @before (deliveries
+// cascade). Starred ones are kept.
 func (q *Queries) DeleteOldInboxNotifications(ctx context.Context, arg DeleteOldInboxNotificationsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteOldInboxNotifications, arg.Before, arg.RowLimit)
 	if err != nil {
@@ -173,11 +174,24 @@ func (q *Queries) GetInboxMaxNotificationID(ctx context.Context) (int64, error) 
 const inboxAllUnreadCount = `-- name: InboxAllUnreadCount :one
 SELECT count(*)::int
 FROM inbox_notifications
-WHERE id > COALESCE((SELECT last_read_id FROM inbox_read_state WHERE scope = 'all'), 0)
+WHERE source <> 'system'
+  AND id > COALESCE((SELECT last_read_id FROM inbox_read_state WHERE scope = 'all'), 0)
 `
 
+// "All alerts" leaves out worker status events (source 'system').
 func (q *Queries) InboxAllUnreadCount(ctx context.Context) (int32, error) {
 	row := q.db.QueryRow(ctx, inboxAllUnreadCount)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const inboxStarredCount = `-- name: InboxStarredCount :one
+SELECT count(*)::int FROM inbox_notifications WHERE starred_at IS NOT NULL
+`
+
+func (q *Queries) InboxStarredCount(ctx context.Context) (int32, error) {
+	row := q.db.QueryRow(ctx, inboxStarredCount)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -202,9 +216,9 @@ func (q *Queries) InsertInboxDeliveries(ctx context.Context, arg InsertInboxDeli
 const insertInboxNotification = `-- name: InsertInboxNotification :one
 INSERT INTO inbox_notifications (
     source, alert_id, alert_name, ticker, pair, stock_name,
-    timeframe, exchange, economy, isin, conditions
+    timeframe, exchange, economy, isin, conditions, system
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
 )
 RETURNING id
 `
@@ -221,6 +235,7 @@ type InsertInboxNotificationParams struct {
 	Economy    string
 	Isin       string
 	Conditions []byte
+	System     []byte
 }
 
 func (q *Queries) InsertInboxNotification(ctx context.Context, arg InsertInboxNotificationParams) (int64, error) {
@@ -236,6 +251,7 @@ func (q *Queries) InsertInboxNotification(ctx context.Context, arg InsertInboxNo
 		arg.Economy,
 		arg.Isin,
 		arg.Conditions,
+		arg.System,
 	)
 	var id int64
 	err := row.Scan(&id)
@@ -314,6 +330,7 @@ func (q *Queries) ListDistinctEconomies(ctx context.Context) ([]string, error) {
 const listInboxChannelNotifications = `-- name: ListInboxChannelNotifications :many
 SELECT n.id, n.created_at, n.source, n.alert_id, n.alert_name, n.ticker, n.pair,
        n.stock_name, n.timeframe, n.exchange, n.economy, n.isin, n.conditions,
+       (n.starred_at IS NOT NULL)::boolean AS starred, n.system,
        COALESCE((SELECT array_agg(d.channel_id::text ORDER BY d.channel_id)
                  FROM inbox_deliveries d WHERE d.notification_id = n.id), '{}')::text[] AS channel_ids
 FROM inbox_deliveries dd
@@ -349,6 +366,8 @@ type ListInboxChannelNotificationsRow struct {
 	Economy    string
 	Isin       string
 	Conditions []byte
+	Starred    bool
+	System     []byte
 	ChannelIds []string
 }
 
@@ -382,6 +401,8 @@ func (q *Queries) ListInboxChannelNotifications(ctx context.Context, arg ListInb
 			&i.Economy,
 			&i.Isin,
 			&i.Conditions,
+			&i.Starred,
+			&i.System,
 			&i.ChannelIds,
 		); err != nil {
 			return nil, err
@@ -463,10 +484,12 @@ func (q *Queries) ListInboxChannels(ctx context.Context) ([]ListInboxChannelsRow
 const listInboxNotifications = `-- name: ListInboxNotifications :many
 SELECT n.id, n.created_at, n.source, n.alert_id, n.alert_name, n.ticker, n.pair,
        n.stock_name, n.timeframe, n.exchange, n.economy, n.isin, n.conditions,
+       (n.starred_at IS NOT NULL)::boolean AS starred, n.system,
        COALESCE((SELECT array_agg(d.channel_id::text ORDER BY d.channel_id)
                  FROM inbox_deliveries d WHERE d.notification_id = n.id), '{}')::text[] AS channel_ids
 FROM inbox_notifications n
-WHERE ($1::bigint = 0 OR n.id < $1::bigint)
+WHERE n.source <> 'system'
+  AND ($1::bigint = 0 OR n.id < $1::bigint)
   AND (cardinality($2::text[]) = 0 OR n.timeframe = ANY($2::text[]))
   AND ($3::text = '' OR n.ticker ILIKE $3::text
        OR COALESCE(n.pair, '') ILIKE $3::text)
@@ -495,11 +518,14 @@ type ListInboxNotificationsRow struct {
 	Economy    string
 	Isin       string
 	Conditions []byte
+	Starred    bool
+	System     []byte
 	ChannelIds []string
 }
 
-// The "All alerts" feed, newest first. @before_id = 0 starts at the newest;
-// @ticker_pattern is an ILIKE pattern (” = no filter).
+// The "All alerts" feed, newest first, without worker status events.
+// @before_id = 0 starts at the newest; @ticker_pattern is an ILIKE pattern
+// (” = no filter).
 func (q *Queries) ListInboxNotifications(ctx context.Context, arg ListInboxNotificationsParams) ([]ListInboxNotificationsRow, error) {
 	rows, err := q.db.Query(ctx, listInboxNotifications,
 		arg.BeforeID,
@@ -528,6 +554,8 @@ func (q *Queries) ListInboxNotifications(ctx context.Context, arg ListInboxNotif
 			&i.Economy,
 			&i.Isin,
 			&i.Conditions,
+			&i.Starred,
+			&i.System,
 			&i.ChannelIds,
 		); err != nil {
 			return nil, err
@@ -543,6 +571,7 @@ func (q *Queries) ListInboxNotifications(ctx context.Context, arg ListInboxNotif
 const listInboxNotificationsAfter = `-- name: ListInboxNotificationsAfter :many
 SELECT n.id, n.created_at, n.source, n.alert_id, n.alert_name, n.ticker, n.pair,
        n.stock_name, n.timeframe, n.exchange, n.economy, n.isin, n.conditions,
+       (n.starred_at IS NOT NULL)::boolean AS starred, n.system,
        COALESCE((SELECT array_agg(d.channel_id::text ORDER BY d.channel_id)
                  FROM inbox_deliveries d WHERE d.notification_id = n.id), '{}')::text[] AS channel_ids
 FROM inbox_notifications n
@@ -570,6 +599,8 @@ type ListInboxNotificationsAfterRow struct {
 	Economy    string
 	Isin       string
 	Conditions []byte
+	Starred    bool
+	System     []byte
 	ChannelIds []string
 }
 
@@ -598,6 +629,8 @@ func (q *Queries) ListInboxNotificationsAfter(ctx context.Context, arg ListInbox
 			&i.Economy,
 			&i.Isin,
 			&i.Conditions,
+			&i.Starred,
+			&i.System,
 			&i.ChannelIds,
 		); err != nil {
 			return nil, err
@@ -759,6 +792,126 @@ func (q *Queries) ListInboxRulesForRouting(ctx context.Context) ([]ListInboxRule
 	return items, nil
 }
 
+const listInboxStarredNotifications = `-- name: ListInboxStarredNotifications :many
+SELECT n.id, n.created_at, n.source, n.alert_id, n.alert_name, n.ticker, n.pair,
+       n.stock_name, n.timeframe, n.exchange, n.economy, n.isin, n.conditions,
+       (n.starred_at IS NOT NULL)::boolean AS starred, n.system,
+       COALESCE((SELECT array_agg(d.channel_id::text ORDER BY d.channel_id)
+                 FROM inbox_deliveries d WHERE d.notification_id = n.id), '{}')::text[] AS channel_ids
+FROM inbox_notifications n
+WHERE n.starred_at IS NOT NULL
+  AND ($1::bigint = 0 OR n.id < $1::bigint)
+  AND (cardinality($2::text[]) = 0 OR n.timeframe = ANY($2::text[]))
+  AND ($3::text = '' OR n.ticker ILIKE $3::text
+       OR COALESCE(n.pair, '') ILIKE $3::text)
+ORDER BY n.id DESC
+LIMIT $4::int
+`
+
+type ListInboxStarredNotificationsParams struct {
+	BeforeID      int64
+	Timeframes    []string
+	TickerPattern string
+	RowLimit      int32
+}
+
+type ListInboxStarredNotificationsRow struct {
+	ID         int64
+	CreatedAt  pgtype.Timestamptz
+	Source     string
+	AlertID    pgtype.Text
+	AlertName  string
+	Ticker     string
+	Pair       pgtype.Text
+	StockName  string
+	Timeframe  string
+	Exchange   string
+	Economy    string
+	Isin       string
+	Conditions []byte
+	Starred    bool
+	System     []byte
+	ChannelIds []string
+}
+
+// Starred notifications from every channel (system ones too), newest first.
+func (q *Queries) ListInboxStarredNotifications(ctx context.Context, arg ListInboxStarredNotificationsParams) ([]ListInboxStarredNotificationsRow, error) {
+	rows, err := q.db.Query(ctx, listInboxStarredNotifications,
+		arg.BeforeID,
+		arg.Timeframes,
+		arg.TickerPattern,
+		arg.RowLimit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListInboxStarredNotificationsRow
+	for rows.Next() {
+		var i ListInboxStarredNotificationsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CreatedAt,
+			&i.Source,
+			&i.AlertID,
+			&i.AlertName,
+			&i.Ticker,
+			&i.Pair,
+			&i.StockName,
+			&i.Timeframe,
+			&i.Exchange,
+			&i.Economy,
+			&i.Isin,
+			&i.Conditions,
+			&i.Starred,
+			&i.System,
+			&i.ChannelIds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listInboxSystemRules = `-- name: ListInboxSystemRules :many
+SELECT r.channel_id::text AS channel_id, r.value, r.timeframes
+FROM inbox_channel_rules r
+JOIN inbox_channels c ON c.id = r.channel_id
+WHERE r.kind = 'system' AND c.enabled
+ORDER BY c.category, c.position, lower(c.name)
+`
+
+type ListInboxSystemRulesRow struct {
+	ChannelID  string
+	Value      string
+	Timeframes []string
+}
+
+// 'system' rules of enabled channels: where worker status events go.
+func (q *Queries) ListInboxSystemRules(ctx context.Context) ([]ListInboxSystemRulesRow, error) {
+	rows, err := q.db.Query(ctx, listInboxSystemRules)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListInboxSystemRulesRow
+	for rows.Next() {
+		var i ListInboxSystemRulesRow
+		if err := rows.Scan(&i.ChannelID, &i.Value, &i.Timeframes); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listInboxUnreadCounts = `-- name: ListInboxUnreadCounts :many
 SELECT c.id::text AS channel_id,
        (SELECT count(*) FROM inbox_deliveries d
@@ -899,6 +1052,26 @@ type SetInboxChannelPlacementParams struct {
 
 func (q *Queries) SetInboxChannelPlacement(ctx context.Context, arg SetInboxChannelPlacementParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setInboxChannelPlacement, arg.Category, arg.Position, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setInboxNotificationStarred = `-- name: SetInboxNotificationStarred :execrows
+UPDATE inbox_notifications
+SET starred_at = CASE WHEN $1::boolean THEN COALESCE(starred_at, NOW()) ELSE NULL END
+WHERE id = $2::bigint
+`
+
+type SetInboxNotificationStarredParams struct {
+	Starred bool
+	ID      int64
+}
+
+// Stars (keeping the first star time) or unstars one notification.
+func (q *Queries) SetInboxNotificationStarred(ctx context.Context, arg SetInboxNotificationStarredParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setInboxNotificationStarred, arg.Starred, arg.ID)
 	if err != nil {
 		return 0, err
 	}

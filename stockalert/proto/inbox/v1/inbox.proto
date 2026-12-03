@@ -35,6 +35,7 @@ message ListInboxChannelsRequest {}
 message ListInboxChannelsResponse {
   repeated InboxChannel channels = 1;         // by category, then position
   int32 all_unread_count = 2;                 // "All alerts" view
+  int32 starred_count = 3;                    // the "Starred" view
 }
 
 message CreateInboxChannelRequest {
@@ -119,6 +120,9 @@ enum RuleKind {
   RULE_KIND_PAIR = 3;                         // value: "T1/T2", order-insensitive
   RULE_KIND_PORTFOLIO = 4;                    // value: a portfolio id
   RULE_KIND_ALL = 5;                          // every alert; value empty
+  // Worker status events (job started/complete/skipped/failed, worker
+  // online/stopped); value: the lowest level shown, info | warning | error.
+  RULE_KIND_SYSTEM = 6;
 }
 
 message ChannelRule {
@@ -166,6 +170,14 @@ message InboxCondition {
   repeated InboxReading readings = 5;
 }
 
+// A worker status event (source "system"), shown in channels with a system rule.
+message InboxSystemEvent {
+  string kind = 1;                            // job_started | job_complete | job_skipped | job_error | worker_online | worker_stopped
+  string level = 2;                           // info | warning | error
+  string title = 3;                           // e.g. "NYSE daily check complete"
+  repeated string lines = 4;                  // details, one per line
+}
+
 message InboxNotification {
   int64 id = 1;
   google.protobuf.Timestamp created_at = 2;
@@ -181,6 +193,8 @@ message InboxNotification {
   string isin = 12;
   repeated InboxCondition conditions = 13;
   repeated string channel_ids = 14;           // channels it landed in
+  InboxSystemEvent system = 15;               // set when source is "system"
+  bool starred = 16;
 }
 
 message ListNotificationsRequest {
@@ -189,6 +203,8 @@ message ListNotificationsRequest {
   int32 limit = 3;                            // default 50, max 200
   repeated string timeframes = 4;             // empty = every timeframe
   string ticker = 5;                          // case-insensitive substring of the ticker or pair
+  // Only starred notifications, from every channel; channel_id must be empty.
+  bool starred = 6;
 }
 message ListNotificationsResponse {
   repeated InboxNotification notifications = 1;
@@ -209,6 +225,13 @@ message MarkReadRequest {
   int64 up_to_id = 2;                         // 0 = everything so far; never moves backwards
 }
 message MarkReadResponse {}
+
+// Starred notifications are listed in the Starred view and kept past retention.
+message StarNotificationRequest {
+  int64 id = 1;
+  bool starred = 2;                           // false unstars
+}
+message StarNotificationResponse {}
 
 // ---------------------------------------------------------------------------
 // Live
@@ -310,6 +333,7 @@ service InboxService {
   rpc ListNotifications(ListNotificationsRequest) returns (ListNotificationsResponse);
   rpc GetUnreadCounts(GetUnreadCountsRequest) returns (GetUnreadCountsResponse);
   rpc MarkRead(MarkReadRequest) returns (MarkReadResponse);
+  rpc StarNotification(StarNotificationRequest) returns (StarNotificationResponse);
 
   // Live: stays open, so Envoy routes it without the 30 s timeout.
   rpc StreamNotifications(StreamNotificationsRequest) returns (stream StreamNotificationsResponse);

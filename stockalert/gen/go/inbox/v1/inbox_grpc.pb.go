@@ -32,6 +32,7 @@ const (
 	InboxService_ListNotifications_FullMethodName    = "/stockalert.inbox.v1.InboxService/ListNotifications"
 	InboxService_GetUnreadCounts_FullMethodName      = "/stockalert.inbox.v1.InboxService/GetUnreadCounts"
 	InboxService_MarkRead_FullMethodName             = "/stockalert.inbox.v1.InboxService/MarkRead"
+	InboxService_StarNotification_FullMethodName     = "/stockalert.inbox.v1.InboxService/StarNotification"
 	InboxService_StreamNotifications_FullMethodName  = "/stockalert.inbox.v1.InboxService/StreamNotifications"
 	InboxService_PreviewRouting_FullMethodName       = "/stockalert.inbox.v1.InboxService/PreviewRouting"
 	InboxService_SendTestNotification_FullMethodName = "/stockalert.inbox.v1.InboxService/SendTestNotification"
@@ -59,6 +60,7 @@ type InboxServiceClient interface {
 	ListNotifications(ctx context.Context, in *ListNotificationsRequest, opts ...grpc.CallOption) (*ListNotificationsResponse, error)
 	GetUnreadCounts(ctx context.Context, in *GetUnreadCountsRequest, opts ...grpc.CallOption) (*GetUnreadCountsResponse, error)
 	MarkRead(ctx context.Context, in *MarkReadRequest, opts ...grpc.CallOption) (*MarkReadResponse, error)
+	StarNotification(ctx context.Context, in *StarNotificationRequest, opts ...grpc.CallOption) (*StarNotificationResponse, error)
 	// Live: stays open, so Envoy routes it without the 30 s timeout.
 	StreamNotifications(ctx context.Context, in *StreamNotificationsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamNotificationsResponse], error)
 	// Tools
@@ -205,6 +207,16 @@ func (c *inboxServiceClient) MarkRead(ctx context.Context, in *MarkReadRequest, 
 	return out, nil
 }
 
+func (c *inboxServiceClient) StarNotification(ctx context.Context, in *StarNotificationRequest, opts ...grpc.CallOption) (*StarNotificationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StarNotificationResponse)
+	err := c.cc.Invoke(ctx, InboxService_StarNotification_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *inboxServiceClient) StreamNotifications(ctx context.Context, in *StreamNotificationsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamNotificationsResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &InboxService_ServiceDesc.Streams[0], InboxService_StreamNotifications_FullMethodName, cOpts...)
@@ -275,6 +287,7 @@ type InboxServiceServer interface {
 	ListNotifications(context.Context, *ListNotificationsRequest) (*ListNotificationsResponse, error)
 	GetUnreadCounts(context.Context, *GetUnreadCountsRequest) (*GetUnreadCountsResponse, error)
 	MarkRead(context.Context, *MarkReadRequest) (*MarkReadResponse, error)
+	StarNotification(context.Context, *StarNotificationRequest) (*StarNotificationResponse, error)
 	// Live: stays open, so Envoy routes it without the 30 s timeout.
 	StreamNotifications(*StreamNotificationsRequest, grpc.ServerStreamingServer[StreamNotificationsResponse]) error
 	// Tools
@@ -329,6 +342,9 @@ func (UnimplementedInboxServiceServer) GetUnreadCounts(context.Context, *GetUnre
 }
 func (UnimplementedInboxServiceServer) MarkRead(context.Context, *MarkReadRequest) (*MarkReadResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method MarkRead not implemented")
+}
+func (UnimplementedInboxServiceServer) StarNotification(context.Context, *StarNotificationRequest) (*StarNotificationResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StarNotification not implemented")
 }
 func (UnimplementedInboxServiceServer) StreamNotifications(*StreamNotificationsRequest, grpc.ServerStreamingServer[StreamNotificationsResponse]) error {
 	return status.Error(codes.Unimplemented, "method StreamNotifications not implemented")
@@ -597,6 +613,24 @@ func _InboxService_MarkRead_Handler(srv interface{}, ctx context.Context, dec fu
 	return interceptor(ctx, in, info, handler)
 }
 
+func _InboxService_StarNotification_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StarNotificationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InboxServiceServer).StarNotification(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InboxService_StarNotification_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InboxServiceServer).StarNotification(ctx, req.(*StarNotificationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _InboxService_StreamNotifications_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(StreamNotificationsRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -720,6 +754,10 @@ var InboxService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "MarkRead",
 			Handler:    _InboxService_MarkRead_Handler,
+		},
+		{
+			MethodName: "StarNotification",
+			Handler:    _InboxService_StarNotification_Handler,
 		},
 		{
 			MethodName: "PreviewRouting",

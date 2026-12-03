@@ -165,6 +165,8 @@ type InboxNotification struct {
 	Economy    string
 	Isin       string
 	Conditions []byte
+	StarredAt  pgtype.Timestamptz
+	System     []byte
 }
 
 type InboxReadState struct {

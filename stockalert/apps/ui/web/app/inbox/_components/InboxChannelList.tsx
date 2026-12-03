@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { BellOffIcon, InboxIcon, Settings2Icon } from "lucide-react";
+import { BellOffIcon, InboxIcon, Settings2Icon, StarIcon } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { ChannelDot } from "@/components/inbox/channel-color";
@@ -28,6 +28,9 @@ const rowClass = (active: boolean) =>
     active && "bg-muted font-medium"
   );
 
+/** The Starred view's key in the channel list (channels are UUIDs). */
+export const STARRED_VIEW = "starred";
+
 export function InboxChannelList({
   data,
   isLoading,
@@ -36,17 +39,36 @@ export function InboxChannelList({
 }: {
   data: InboxChannelsData | undefined;
   isLoading: boolean;
-  selected: string; // "" = All alerts
-  onSelect: (channelId: string) => void;
+  selected: string; // "" = All alerts, STARRED_VIEW, or a channel id
+  onSelect: (view: string) => void;
 }) {
   const channels = data?.channels ?? [];
   return (
     <nav aria-label="Inbox channels" className="space-y-4">
-      <button type="button" className={rowClass(selected === "")} onClick={() => onSelect("")} aria-current={selected === "" ? "page" : undefined}>
-        <InboxIcon className="size-4 text-muted-foreground" />
-        <span>All alerts</span>
-        <UnreadBadge count={data?.allUnreadCount ?? 0} />
-      </button>
+      <div className="space-y-0.5">
+        <button
+          type="button"
+          className={rowClass(selected === "")}
+          onClick={() => onSelect("")}
+          aria-current={selected === "" ? "page" : undefined}
+        >
+          <InboxIcon className="size-4 text-muted-foreground" />
+          <span>All alerts</span>
+          <UnreadBadge count={data?.allUnreadCount ?? 0} />
+        </button>
+        <button
+          type="button"
+          className={rowClass(selected === STARRED_VIEW)}
+          onClick={() => onSelect(STARRED_VIEW)}
+          aria-current={selected === STARRED_VIEW ? "page" : undefined}
+        >
+          <StarIcon className="size-4 text-muted-foreground" />
+          <span>Starred</span>
+          {(data?.starredCount ?? 0) > 0 && (
+            <span className="ml-auto text-xs text-muted-foreground tabular-nums">{data?.starredCount}</span>
+          )}
+        </button>
+      </div>
 
       {isLoading && (
         <div className="space-y-2">

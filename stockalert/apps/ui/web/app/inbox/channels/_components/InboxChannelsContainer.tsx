@@ -6,6 +6,7 @@ import { RoutingTab } from "./RoutingTab";
 import { ConditionsTab } from "./ConditionsTab";
 import { TickersTab } from "./TickersTab";
 import { PortfoliosTab } from "./PortfoliosTab";
+import { SystemTab } from "./SystemTab";
 import { TestPreviewTab } from "./TestPreviewTab";
 import { ImportTab } from "./ImportTab";
 
@@ -15,6 +16,7 @@ const TABS = [
   { value: "conditions", label: "Conditions", Component: ConditionsTab },
   { value: "tickers", label: "Tickers & Pairs", Component: TickersTab },
   { value: "portfolios", label: "Portfolios", Component: PortfoliosTab },
+  { value: "system", label: "System", Component: SystemTab },
   { value: "test", label: "Test & Preview", Component: TestPreviewTab },
   { value: "import", label: "Import", Component: ImportTab },
 ] as const;
@@ -27,7 +29,8 @@ export function InboxChannelsContainer() {
         <p className="text-sm text-muted-foreground">
           Every triggered alert is stored in the app as well as sent to Discord. Channels sort those alerts the
           way Discord channels do: one economy route per alert, plus any condition, ticker, pair or portfolio
-          rules that match. Discord is unaffected by anything here.
+          rules that match. The System tab adds the scheduler&apos;s status messages. Discord is unaffected by
+          anything here.
         </p>
       </div>
       <Tabs defaultValue="channels" className="space-y-4">

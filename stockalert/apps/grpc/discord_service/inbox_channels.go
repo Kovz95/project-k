@@ -23,11 +23,15 @@ func (s *InboxServer) ListInboxChannels(ctx context.Context, _ *inboxv1.ListInbo
 	if err != nil {
 		return nil, inboxInternal("count unread", err)
 	}
+	starred, err := q.InboxStarredCount(ctx)
+	if err != nil {
+		return nil, inboxInternal("count starred", err)
+	}
 	out := make([]*inboxv1.InboxChannel, len(rows))
 	for i, r := range rows {
 		out[i] = toProtoInboxChannel(r)
 	}
-	return &inboxv1.ListInboxChannelsResponse{Channels: out, AllUnreadCount: all}, nil
+	return &inboxv1.ListInboxChannelsResponse{Channels: out, AllUnreadCount: all, StarredCount: starred}, nil
 }
 
 // channelFields are the validated editable fields shared by create and update.

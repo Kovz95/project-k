@@ -69,6 +69,12 @@ type Common struct {
 	// logged: in-app delivery never blocks or fails Discord, or the job.
 	Inbox inbox.Sink
 
+	// System records the same status events as the Discord status webhooks
+	// (job start, complete, skipped, error) for in-app "System" channels; the
+	// worker's main records worker online/stopped once per change. Nil when
+	// INBOX_ENABLED=false; never fails a job.
+	System *inbox.SystemRecorder
+
 	// Discord webhooks for status (start/complete/error). Empty = no status notifications.
 	WebhookDaily   string
 	WebhookWeekly  string
@@ -173,6 +179,7 @@ func (c *Common) Execute(ctx context.Context, exchange, timeframe string, status
 	if statusNotifier != nil {
 		statusNotifier.NotifyStart(runTime, exchange)
 	}
+	c.System.Record(ctx, inbox.JobStarted(timeframe, exchange, runTime))
 
 	if err := c.Status.UpdateRunning(ctx, exchange, timeframe); err != nil {
 		logger.Warn("failed to update status to running", "error", err)
@@ -283,6 +290,7 @@ func (c *Common) Execute(ctx context.Context, exchange, timeframe string, status
 					if statusNotifier != nil {
 						statusNotifier.NotifySkipped(runTime, msg)
 					}
+					c.System.Record(ctx, inbox.JobSkipped(timeframe, exchange, runTime, msg))
 					_ = c.Status.UpdatePriceRun(ctx, exchange, timeframe, priceStats)
 					return priceStats, nil, fmt.Errorf("%s %s: %w", exchange, timeframe, ErrSessionBarMissing)
 				}
@@ -531,6 +539,7 @@ func (c *Common) reportSuccess(ctx context.Context, runTime, start time.Time, ex
 	if statusNotifier != nil {
 		statusNotifier.NotifyComplete(runTime, durationSec, exchange, priceStats, alertStats)
 	}
+	c.System.Record(ctx, inbox.JobComplete(timeframe, exchange, runTime, time.Since(start), priceStats, alertStats))
 }
 
 func (c *Common) reportError(ctx context.Context, runTime time.Time, exchange, timeframe string, err error, statusNotifier *discord.StatusNotifier) {
@@ -538,6 +547,7 @@ func (c *Common) reportError(ctx context.Context, runTime time.Time, exchange, t
 	if statusNotifier != nil {
 		statusNotifier.NotifyError(runTime, err.Error())
 	}
+	c.System.Record(ctx, inbox.JobFailed(timeframe, exchange, runTime, err.Error()))
 }
 
 func sinceDateForTimeframe(timeframe string) time.Time {

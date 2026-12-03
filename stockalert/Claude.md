@@ -137,7 +137,7 @@ our own code; everything is referenced as `stockalert/<module>`.
 | `indicator` | Indicator registry | `Registry`, `NewDefaultRegistry()`, `OHLCV`, `Series`, `IndicatorFunc` |
 | `calendar` | Market hours / scheduling | `IsExchangeOpen()`, `ExchangeSchedules`, `GetNextDailyRunTime()`, `IsDSTActive()` |
 | `discord` | Discord delivery | `Router`, `Notifier`, `Accumulator`, `NewRouter()` |
-| `inbox` | In-app alert channels (stores triggered alerts next to Discord) | `Sink`, `Accumulator`, `Store`, `FromAlertInfo()`, `Routing` |
+| `inbox` | In-app alert channels (stores triggered alerts next to Discord, and worker status events for System channels) | `Sink`, `Accumulator`, `Store`, `FromAlertInfo()`, `Routing`, `SystemEvent`, `SystemRecorder` |
 | `database` | sqlc query layer | `Queries` (+ generated query methods) |
 | `gen/go` | Generated protobuf/gRPC | (generated — do not edit) |
 
@@ -154,7 +154,7 @@ Envoy fronts all four on **:8081** and routes by proto path prefix.
 | **AlertService** | `stockalert.alert.v1` | `/stockalert.alert.v1.AlertService/` | Alert CRUD, search (streaming), bulk ops, dashboard/audit analytics, portfolios, `EvaluateExchange` (sync eval + Discord). Depends on `alert.Checker`, `discord.Router/Accumulator`, FMP. `CreateAlert`/`UpdateAlert` set exchange + country from the ticker's `stock_metadata` listing (ratio: first leg), overriding the client; Create rejects a ticker with no listing and no exchange, since no job would ever evaluate it (`listing.go`). |
 | **PriceService** | `stockalert.price.v1` | `/stockalert.price.v1.PriceService/` | Metadata, DB stats, stale scans, `UpdatePrices` (streaming progress), `RunScan`, ticker delete. Envoy timeout **600s** (long streams). |
 | **DiscordConfigService** | `stockalert.discord.v1` | `/stockalert.discord.v1.DiscordConfigService/` | Per-timeframe webhook config (hourly/daily/weekly), custom channels, routing resolution + test messages. |
-| **InboxService** | `stockalert.inbox.v1` | `/stockalert.inbox.v1.InboxService/` | In-app alert channels: channel CRUD/reorder, economy route matrix, additive rules, feed (keyset paging), unread counts + read state, routing preview, test message, import from Discord, and the live `StreamNotifications` stream (Envoy routes it with no timeout). **Hosted by the discord_service binary** (no container of its own); it also runs the retention cleanup (`INBOX_RETENTION_DAYS`). See "In-app alert channels" below. |
+| **InboxService** | `stockalert.inbox.v1` | `/stockalert.inbox.v1.InboxService/` | In-app alert channels: channel CRUD/reorder, economy route matrix, additive rules, feed (keyset paging), unread counts + read state, starring (`StarNotification`, the Starred view), routing preview, test message, import from Discord, and the live `StreamNotifications` stream (Envoy routes it with no timeout). **Hosted by the discord_service binary** (no container of its own); it also runs the retention cleanup (`INBOX_RETENTION_DAYS`). See "In-app alert channels" below. |
 | **SchedulerService** | `stockalert.scheduler.v1` | `/stockalert.scheduler.v1.SchedulerService/` | `GetSchedulerStatus`, `GetExchangeSchedule`, `Start/StopScheduler`, `RunExchangeJob`, `ListQueueTasks`. Talks to Asynq (Redis) + Postgres. |
 
 **Verifying gRPC directly** (Envoy has no server reflection — pass the proto):
@@ -336,8 +336,22 @@ Routes include: `/` (dashboard), `/alerts` (+ `/add`, `/audit`, `/history`,
 ### In-app alert channels (`inbox`)
 - Plan: `docs/IN_APP_ALERT_CHANNELS_PLAN.md`. **P1 (recording), P2 (the
   InboxService API, in discord_service), P3 (the `/inbox/channels`
-  management page), P4 (the `/inbox` feed) and P5 (live delivery) are
-  built**. A "System" channel for worker status pings (P6) comes later.
+  management page), P4 (the `/inbox` feed), P5 (live delivery) and P6
+  (System channels, starring, keyboard shortcuts) are built**.
+- System channels (P6, `inbox/system.go`): the worker records the same status
+  events the Discord status webhooks get (job started, complete with its
+  price/alert counts, skipped, failed; one "Worker online"/"Worker stopped"
+  per change) through `Common.System` (`inbox.SystemRecorder`, nil when
+  `INBOX_ENABLED=false`, never fails a job; it works without any Discord
+  status webhook). They're stored only for channels with a `system` rule
+  (value = lowest level: info | warning | error, plus timeframes; an event
+  without a timeframe matches every rule), as `source = 'system'` rows with a
+  `system` JSON payload, and are left out of "All alerts" and its unread
+  count. Managed on the System tab of `/inbox/channels`.
+- Starring (P6): `StarNotification` sets `starred_at`; `ListNotifications`
+  with `starred` lists them from every channel (`/inbox?view=starred`, not
+  read-tracked), and retention keeps them. `/inbox` keyboard shortcuts are
+  listed in `lib/inbox-keys.ts` (j/k, s, c, e, h, `[` `]`, `/`, r, ?).
 - Live delivery: `inbox.Broker` (`inbox/broker.go`) holds a `LISTEN
   inbox_new` connection in discord_service (plus a 30 s safety poll) and fans
   new rows out to `StreamNotifications` streams, which backfill from
@@ -373,7 +387,9 @@ Routes include: `/` (dashboard), `/alerts` (+ `/add`, `/audit`, `/history`,
   `inbox_deliveries` (notification × channel), `inbox_channels` (stable UUID,
   so channels can be renamed), `inbox_routes` (exclusive economy routing, one
   channel per key × timeframe), `inbox_channel_rules` (additive
-  condition/ticker/pair/portfolio/all rules), `inbox_read_state`.
+  condition/ticker/pair/portfolio/all rules, plus `system` rules),
+  `inbox_read_state`. `inbox_notifications.starred_at` and `.system`
+  (migration 016) hold stars and system-event payloads.
 - Routing mirrors Discord: `discord.ChooseRoute` (pinned to
   `Router.ResolveWebhookURL` by `TestChooseRouteMatchesRouter`) plus the
   shared `discord.CustomConditionMatcher` and `discord.PairKey`.
@@ -384,7 +400,8 @@ Routes include: `/` (dashboard), `/alerts` (+ `/add`, `/audit`, `/history`,
   and rules and serves the feed. `ImportFromDiscord` builds channels from the
   Discord config; its routes come from `discord.RouteTargets`, pinned to
   `ResolveWebhookURL` by `TestRouteTargetsMatchRouter`. discord_service also
-  deletes notifications older than `INBOX_RETENTION_DAYS` (default 90) daily.
+  deletes notifications older than `INBOX_RETENTION_DAYS` (default 90) daily,
+  except starred ones.
 
 ---
 
@@ -466,7 +483,7 @@ GRPC_ENDPOINT=127.0.0.1:8081 pnpm dev   # http://localhost:3000
 | `SCHEDULER_CONCURRENCY`, `SCHEDULER_JOB_TIMEOUT`, `SCHEDULER_FMP_*_CONCURRENCY` | worker | tuning |
 | `DISCORD_SEND_ENABLED`, `DISCORD_ENVIRONMENT`, `DISCORD_WEBHOOK_{DAILY,WEEKLY,HOURLY}` | worker | sending + status pings |
 | `INBOX_ENABLED` | worker, alert_service | store triggered alerts for in-app channels (default `true`) |
-| `INBOX_RETENTION_DAYS` | discord_service | days to keep in-app notifications (default 90; `0` keeps them forever) |
+| `INBOX_RETENTION_DAYS` | discord_service | days to keep in-app notifications (default 90; `0` keeps them forever; starred ones are always kept) |
 
 Secrets belong in `.env` (gitignored) — never hard-code them.
 
