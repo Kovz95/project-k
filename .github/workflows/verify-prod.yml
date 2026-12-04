@@ -87,7 +87,8 @@ jobs:
             [ "$(curl -s -o /dev/null -m 30 -w '%{http_code}' -c "$djar" -X POST -H 'content-type: application/json' -H 'accept: application/json' --data-binary @- "$DOMAIN/login" <<< "$body")" = 200 ] && ok "signs in on $DOMAIN" || bad "sign-in on $DOMAIN"
             [ "$(curl -s -o /dev/null -m 30 -w '%{redirect_url}' -b "$djar" "$DOMAIN/inbox?channel=x")" = "$DOMAIN/?channel=x#/stock-alerts/inbox" ] && ok "old link /inbox?channel=x opens the section's Inbox" || bad "old link not redirected into the section"
             [ "$(curl -s -o /dev/null -m 30 -w '%{redirect_url}' -b "$djar" "$DOMAIN/alerts/12/edit")" = "$DOMAIN/#/stock-alerts/alerts/12/edit" ] && ok "old link /alerts/<id>/edit too" || bad "old edit link not redirected"
-            page="$(curl -s -m 30 -b "$djar" -H 'accept: text/html' "$DOMAIN/")"
+            # --compressed: nginx passes viz's gzip through even when not asked for it
+            page="$(curl -s --compressed -m 30 -b "$djar" -H 'accept: text/html' "$DOMAIN/")"
             echo "$page" | grep -q '<div id="root"' && ok "$DOMAIN/ loads viz signed in" || bad "$DOMAIN/ signed in"
             echo "$page" | grep -q 'Kovich Stock Alerts' && bad "the old Next UI still answers" || ok "the old Next UI no longer answers"
             rm -f "$djar"
