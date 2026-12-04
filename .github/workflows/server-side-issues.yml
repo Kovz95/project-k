@@ -38,7 +38,8 @@ jobs:
             set -uo pipefail
             h() { echo; echo "════ $* ════"; }
             mask() { sed -E 's#(://[^:/@ ]+:)[^@ ]+@#\1***@#g; s#((key|token|secret|pass|password|pwd)[A-Za-z_]*[=:][ ]*)[^ "]+#\1***#Ig'; }
-            psqlq() { sudo -u postgres psql -X -At -F ' | ' -c "$1" 2>&1 | head -60; }
+            psqlq() { (cd /tmp && sudo -u postgres psql -X -At -F ' | ' -c "$1" 2>&1 | head -60); }
+            psqldb() { (cd /tmp && sudo -u postgres psql -X -At -F ' | ' -d "$1" -c "$2" 2>&1 | head -40); }
 
             h "native PostgreSQL: packages, service, listen"
             dpkg -l 2>/dev/null | awk '/^ii +postgresql/ {print $2, $3}'
@@ -96,4 +97,34 @@ jobs:
             h "cron (masked)"
             crontab -l 2>/dev/null | grep -vE '^\s*(#|$)' | mask
             ls /etc/cron.d 2>/dev/null
+
+            h "who listens on the public ports"
+            ss -ltnp 2>/dev/null | awk 'NR==1 || $4 !~ /^(127\.|\[::1\])/'
+            echo "-- nginx listen lines:"
+            grep -HnE '^\s*listen\b' /etc/nginx/sites-enabled/* 2>/dev/null
+            echo "-- pm2:"; pm2 jlist 2>/dev/null | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const l=s.split(/\r?\n/).map(x=>x.trim()).filter(x=>x.startsWith('[{')||x==='[]').pop();try{for(const p of JSON.parse(l))console.log(p.name, p.pm2_env.status, 'cwd='+p.pm2_env.pm_cwd, 'PORT='+(p.pm2_env.env&&p.pm2_env.env.PORT||p.pm2_env.PORT||'-'))}catch{console.log('(no pm2 list)')}})"
+
+            h "native PostgreSQL: is anything using it?"
+            psqlq "select oid, datname from pg_database where not datistemplate"
+            for db in stockalertapp market; do
+              echo "-- $db: tables | rows written since stats start | last vacuum/analyze"
+              psqldb "$db" "select count(*), coalesce(sum(n_tup_ins+n_tup_upd+n_tup_del),0), max(greatest(last_vacuum,last_autovacuum,last_analyze,last_autoanalyze)) from pg_stat_user_tables"
+              echo "-- $db: largest tables"
+              psqldb "$db" "select relname, pg_size_pretty(pg_total_relation_size(relid)) from pg_statio_user_tables order by pg_total_relation_size(relid) desc limit 6"
+            done
+            echo "-- stockalertapp: newest stored price dates (if those tables exist)"
+            psqldb stockalertapp "select 'daily_prices', max(date) from daily_prices union all select 'weekly_prices', max(date) from weekly_prices"
+            echo "-- data files changed in the last 30 days, per database directory"
+            PGDATA=$(cd /tmp && sudo -u postgres psql -X -At -c 'show data_directory' 2>/dev/null)
+            for d in "$PGDATA"/base/*/; do echo "$(basename "$d"): $(find "$d" -type f -newermt '30 days ago' 2>/dev/null | wc -l) of $(find "$d" -type f 2>/dev/null | wc -l) files, newest $(find "$d" -type f -printf '%TY-%Tm-%Td\n' 2>/dev/null | sort | tail -1)"; done
+            echo "-- postmaster started: $(psqlq 'select pg_postmaster_start_time()')"
+            echo "-- the transcript app's database settings (key names only):"
+            for f in /opt/earnings-transcript-app/.env /opt/earnings-transcript-app/backend/.env; do
+              [ -f "$f" ] && { echo "$f:"; grep -oE '^[A-Za-z_]*(DB|DATABASE|PG|POSTGRES|SQL)[A-Za-z_]*' "$f"; }
+            done
+            grep -rlsE 'postgres|psycopg|sqlite' /opt/earnings-transcript-app/backend --include=*.py 2>/dev/null | head -5
+
+            h "disk"
+            df -h / | tail -1
+            du -sh /opt/reit-viz/backups /var/lib/postgresql /var/lib/docker 2>/dev/null
           REMOTE
