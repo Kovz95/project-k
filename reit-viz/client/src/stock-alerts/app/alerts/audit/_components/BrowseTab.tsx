@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/alerts/audit/_components/BrowseTab.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/alerts/audit/_components/BrowseTab.tsx (the Next UI, deleted in P8 Step 5).
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { usePortfolios } from "@/stock-alerts/lib/hooks/useAlertHistory";

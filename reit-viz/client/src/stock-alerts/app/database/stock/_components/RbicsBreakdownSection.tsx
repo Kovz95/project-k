@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/database/stock/_components/RbicsBreakdownSection.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/database/stock/_components/RbicsBreakdownSection.tsx (the Next UI, deleted in P8 Step 5).
 import * as React from "react";
 import type { FullStockMetadataRow } from "@/stock-alerts/actions/stock-database-actions";
 import { Card, CardContent, CardHeader, CardTitle } from "@/stock-alerts/components/ui/card";

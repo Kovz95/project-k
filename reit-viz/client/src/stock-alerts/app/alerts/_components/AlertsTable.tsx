@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/alerts/_components/AlertsTable.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/alerts/_components/AlertsTable.tsx (the Next UI, deleted in P8 Step 5).
 import type { AlertData } from "@/stock-alerts/actions/alert-actions";
 import type { AlertSort, AlertSortKey } from "@/stock-alerts/lib/alert-sort";
 import { SortableTh } from "@/stock-alerts/components/sortable-th";

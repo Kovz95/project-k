@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/price-database/_components/DatabaseStatsCards.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/price-database/_components/DatabaseStatsCards.tsx (the Next UI, deleted in P8 Step 5).
 import { Card, CardContent, CardHeader, CardTitle } from "@/stock-alerts/components/ui/card";
 import { Button } from "@/stock-alerts/components/ui/button";
 import type { DatabaseStatsData } from "@/stock-alerts/actions/price-database-actions";

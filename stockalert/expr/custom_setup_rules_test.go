@@ -2,7 +2,7 @@ package expr
 
 // User-defined rows for the "Pullback in trend" preset
 // (docs/CUSTOM_TREND_SETUP_PLAN.md P1) are built by
-// apps/ui/web/app/alerts/add/_components/setupRules.ts. This test mirrors its
+// reit-viz/client/src/stock-alerts/app/alerts/add/_components/setupRules.ts. This test mirrors its
 // operand catalog and checks that every operand, on both timeframes of both
 // pairs, compared to a number, to another operand and to itself N bars ago,
 // parses, evaluates and resolves to a number. Change the two together.

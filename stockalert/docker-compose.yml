@@ -2,7 +2,7 @@ version: "3.8"
 
 # Host ports are published on 127.0.0.1 only. Docker-published ports skip the
 # host firewall, so publishing them on every interface put Postgres, Redis,
-# Envoy and the old UI on the internet (found 2026-12-04; see
+# Envoy and the old Next UI (deleted in P8 Step 5) on the internet (found 2026-12-04; see
 # reit-viz/docs/p8-one-stack-plan.md, Step 1). viz (the `viz` service, prod
 # only) dials Envoy as envoy:8081, nginx proxies to 127.0.0.1, and local tools
 # use localhost.
@@ -187,23 +187,6 @@ services:
         condition: service_healthy
       scheduler_service:
         condition: service_healthy
-
-  web:
-    build:
-      context: .
-      dockerfile: apps/ui/web/Dockerfile
-    container_name: stockalert-web
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:8501:3000"
-    env_file:
-      - .env
-    environment:
-      - NODE_ENV=production
-      - GRPC_ENDPOINT=envoy:8081
-    depends_on:
-      envoy:
-        condition: service_started
 
   # viz (reit-viz/), the site itself, since P8 Step 3
   # (reit-viz/docs/p8-one-stack-plan.md). Prod only: deploy-stack.yml ships the

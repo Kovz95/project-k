@@ -14,9 +14,14 @@ The first checker run failed one check: a workspace's saved time moved,
 from a save outside the run. Its browser's writes were all blocked. The
 re-run passed.
 
-The old Next UI still runs on 127.0.0.1:8501 with no public route; removing
-it is Step 5. Step 7 (archive the old repo) done 2026-12-04. Step 3 built
-2026-12-04 (branch `feat/p8-step3-docker`; see "Step 3 as built").
+Step 7 (archive the old repo) done 2026-12-04. Step 3 (viz in Docker) live
+2026-12-04: merge 818ce5a6, deploy-stack.yml run 47398952447. It cut over at
+18:40 UTC (pm2 stopped, the container answered within seconds, the pm2 entry
+deleted), with the alert services and worker left running. Then
+verify-prod.yml `login` 22/22 and `checker` 108/108 against the container,
+and `server-p8-viz.yml` inspect: healthy, no restarts, 95 MB. Step 5 (delete
+the old UI) built 2026-12-04 on branch `feat/p8-step5-delete-ui`; see "Step 5
+as built". Step 6 waits for the container's first nightly cycle.
 
 Parent plan: [stock-alerts-merge-plan.md](stock-alerts-merge-plan.md) (P0–P7
 are built and deployed). This file replaces that plan's short P8 section and
@@ -368,6 +373,38 @@ The original plan:
 
 ### Step 5: delete the old UI
 
+#### Step 5 as built
+
+- **Removed:** the `web` service, `stockalert/apps/ui/web` (303 files),
+  `stockalert/gen/ts`, `stockalert/package.json`, `pnpm-lock.yaml`,
+  `pnpm-workspace.yaml`, and `buf.gen.yaml`'s `gen/ts` target. On the next
+  deploy, `up -d --remove-orphans` removes the `stockalert-web` container, and
+  deploy-stack.yml then removes its image.
+- **Codegen:** `protoc-gen-ts_proto` now comes from viz: ts-proto 2.11.2 (the
+  version gen/ts used) is a pinned devDependency in `reit-viz/package.json`.
+  `buf generate` with it reproduces `reit-viz/server/stockAlerts/gen`
+  byte for byte.
+- **The port pipeline is retired.** `scripts/stock-alerts-port.mjs` and its
+  manifest are deleted. The 246 files it had generated are viz's own source:
+  - 225 ported files keep a one-line "Ported from stockalert/apps/ui/web/…
+    (the Next UI, deleted in P8 Step 5)" header;
+  - the 17 client stubs, `actions/index.ts`, `routes.ts` and the two
+    `vizActions` modules lost their "generated, don't edit" lines;
+  - the comments about the script's rewrites (`VIZ_OWN`, `uiCopy`, the React 18
+    wrapper, `sectionPathname`) now describe the code as it stands.
+- **The checker** defaults to old site `none`. The redirect test's "every Next
+  page has a redirect" check is gone with the pages; the old-path list is fixed.
+- **CI:** deploy-stack.yml's `test-ui` job and stockalert-ci.yml's `web` job
+  are removed.
+- **Docs:** root `CLAUDE.md` (the section is edited directly now),
+  `stockalert/Claude.md` (architecture, stack, tree, front-end, codegen,
+  local dev, ports, conventions, commands), `stockalert/README.md` (a banner,
+  plus its UI, codegen, setup and ports parts). Four Go comments that pointed
+  at Next files now point at viz's copies.
+- `apps/scheduler/CLAUDE.md`: its one UI mention (a stale "Streamlit UI") now names the Scheduler page.
+
+#### The original plan
+
 - Remove the `web` service. `up -d --remove-orphans` removes its container, and
   8501 goes away.
 - Delete `stockalert/apps/ui/web`, `stockalert/gen/ts`, `stockalert/package.json`,
@@ -385,6 +422,10 @@ The original plan:
   screen alerts, setups log, Vs models, abs direction, market caps).
 - Then a workflow runs `pm2 delete reit-viz && pm2 save`, and
   `deploy-full.yml` and `deploy.yml` are deleted.
+- As built in Step 3: the cut-over already deleted the pm2 entry, and
+  `deploy.yml` is gone. What's left is deleting `deploy-full.yml` (and the
+  `rollback-pm2` mode of `server-p8-viz.yml`) once the nightly outputs are
+  fresh.
 
 ### Step 7: archive the old repo
 

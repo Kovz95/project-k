@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/components/inbox/inbox-nav-badge.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/components/inbox/inbox-nav-badge.tsx (the Next UI, deleted in P8 Step 5).
 import { SidebarMenuBadge } from "@/stock-alerts/components/ui/sidebar";
 import { useInboxChannels } from "@/stock-alerts/lib/hooks/useInbox";
 import type { InboxChannelsData } from "@/stock-alerts/actions/inbox-actions";

@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/portfolios/_components/PortfolioImportSection.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/portfolios/_components/PortfolioImportSection.tsx (the Next UI, deleted in P8 Step 5).
 import * as React from "react";
 import type { Portfolio } from "../../../../../../server/stockAlerts/gen/alert/v1/alert";
 import type {

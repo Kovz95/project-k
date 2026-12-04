@@ -3,8 +3,7 @@
 // the same switches before each send, stockalert/discord/delivery.go). The
 // in-app inbox stores every alert either way.
 //
-// viz-owned: written here, not ported from the Next UI (which P8 deletes), so
-// scripts/stock-alerts-port.mjs leaves this folder alone. Callable through the
+// Written in viz, not ported from the Next UI. Callable through the
 // bridge as POST /api/sa/discord-delivery-actions/<fn> (./index.ts).
 import { discordClient } from "../channel";
 import type { DiscordDelivery } from "../gen/discord/v1/discord";

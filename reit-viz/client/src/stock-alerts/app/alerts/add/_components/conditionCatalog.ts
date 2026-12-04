@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/alerts/add/_components/conditionCatalog.ts by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/alerts/add/_components/conditionCatalog.ts (the Next UI, deleted in P8 Step 5).
 /**
  * Authoritative catalog of alert conditions — the single source shared by the
  * Add-Alert / Scanner condition builder AND the /indicators reference page.

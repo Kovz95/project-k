@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/scanner/_components/ResponseAnalogPanel.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/scanner/_components/ResponseAnalogPanel.tsx (the Next UI, deleted in P8 Step 5).
 import * as React from "react";
 import type { ResponseAnalogsData, AnalogLegData } from "@/stock-alerts/actions/scanner-actions";
 import { Skeleton } from "@/stock-alerts/components/ui/skeleton";

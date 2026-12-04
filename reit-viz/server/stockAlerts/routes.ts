@@ -1,6 +1,6 @@
 // The Stock Alerts bridge: POST /api/sa/:module/:fn calls an exported function
-// of one of the ported action modules (./actions, generated from the Next UI's
-// Server Actions by scripts/stock-alerts-port.mjs) and returns its result.
+// of one of the ported action modules (./actions, ported from the Next UI's
+// Server Actions, which P8 Step 5 deleted) and returns its result.
 //
 // Only the modules listed in ./actions/index.ts (ported) and
 // ./vizActions/index.ts (written in viz) are callable, and only their exported

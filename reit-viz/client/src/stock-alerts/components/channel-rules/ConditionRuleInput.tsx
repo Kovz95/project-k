@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/components/channel-rules/ConditionRuleInput.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/components/channel-rules/ConditionRuleInput.tsx (the Next UI, deleted in P8 Step 5).
 import { useId, useState } from "react";
 import { Label } from "@/stock-alerts/components/ui/label";
 import { ConditionBuilder } from "@/stock-alerts/app/alerts/add/_components/ConditionBuilder";

@@ -1,5 +1,5 @@
 // Live in-app alerts as Server-Sent Events: GET /api/sa/inbox/stream, a port
-// of the Next UI's app/api/inbox/stream/route.ts (stockalert/apps/ui/web).
+// of the Next UI's app/api/inbox/stream/route.ts (deleted in P8 Step 5).
 // Each browser tab holds one EventSource here (the Stock Alerts live
 // provider); this handler holds one InboxService StreamNotifications call and
 // re-sends its events:

@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/alerts/add/_components/GroupedConditionsBuilder.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/alerts/add/_components/GroupedConditionsBuilder.tsx (the Next UI, deleted in P8 Step 5).
 import * as React from "react";
 import { PlusIcon, Trash2Icon } from "lucide-react";
 import { Button } from "@/stock-alerts/components/ui/button";

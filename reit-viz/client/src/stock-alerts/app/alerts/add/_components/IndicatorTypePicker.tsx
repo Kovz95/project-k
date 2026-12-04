@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/alerts/add/_components/IndicatorTypePicker.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/alerts/add/_components/IndicatorTypePicker.tsx (the Next UI, deleted in P8 Step 5).
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CheckIcon, ChevronRightIcon, ChevronsUpDownIcon } from "lucide-react";
 import { cn } from "@/lib/utils";

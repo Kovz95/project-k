@@ -1,6 +1,6 @@
 // gRPC clients for the stock alert services (stockalert/apps/grpc/*), reached
-// through their Envoy proxy. The same as the Next UI's lib/grpc/channel.ts,
-// with the endpoint from STOCKALERT_GRPC_ENDPOINT.
+// through their Envoy proxy. Ported from the Next UI's lib/grpc/channel.ts
+// (deleted in P8 Step 5), with the endpoint from STOCKALERT_GRPC_ENDPOINT.
 // (reit-viz/docs/stock-alerts-merge-plan.md §4.1)
 import { createChannel, createClientFactory } from "nice-grpc";
 import { AlertServiceDefinition, type AlertServiceClient } from "./gen/alert/v1/alert";

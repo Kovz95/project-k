@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/components/channel-rules/TimeframeCheckboxes.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/components/channel-rules/TimeframeCheckboxes.tsx (the Next UI, deleted in P8 Step 5).
 import { Checkbox } from "@/stock-alerts/components/ui/checkbox";
 import { Label } from "@/stock-alerts/components/ui/label";
 

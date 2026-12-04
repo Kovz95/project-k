@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/price-database/_components/PriceChartsSection.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/price-database/_components/PriceChartsSection.tsx (the Next UI, deleted in P8 Step 5).
 import * as React from "react";
 import {
   createChart,

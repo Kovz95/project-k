@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/actions/discord-hourly-actions.ts by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/actions/discord-hourly-actions.ts (the Next UI, deleted in P8 Step 5).
 import { discordClient } from "../channel";
 import type { GetHourlyDiscordConfigResponse } from "../gen/discord/v1/discord";
 

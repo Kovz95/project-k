@@ -1,4 +1,4 @@
-// Client side of the Stock Alerts bridge. The generated stubs in ../actions/
+// Client side of the Stock Alerts bridge. The client stubs in ../actions/
 // call `remote<typeof Module>("module-name")`, so every ported hook keeps
 // calling e.g. getDashboardStats() as it did with Next's Server Actions; each
 // call becomes POST /api/sa/<module>/<fn> (server/stockAlerts/routes.ts).

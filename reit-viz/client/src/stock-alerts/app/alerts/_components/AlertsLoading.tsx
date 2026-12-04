@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/alerts/_components/AlertsLoading.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/alerts/_components/AlertsLoading.tsx (the Next UI, deleted in P8 Step 5).
 export function AlertsLoading() {
   return (
     <div className="flex items-center justify-center min-h-[400px]">

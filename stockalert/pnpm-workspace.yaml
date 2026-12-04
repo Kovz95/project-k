@@ -1,8 +1,0 @@
-packages:
-  - "apps/ui/*"
-  - "gen/ts/*"
-allowBuilds:
-  msw: false
-  protobufjs: false
-  sharp: true
-  unrs-resolver: true

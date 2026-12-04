@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/alerts/add/_components/AddAlertPrefill.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/alerts/add/_components/AddAlertPrefill.tsx (the Next UI, deleted in P8 Step 5).
 // Pre-fills Add Alert from its URL, for links from other pages (viz's Charts
 // and screeners, reit-viz/client/src/stock-alerts/viz/create-alert.tsx):
 //   ?ticker=AAPL                 the asset (?ticker=A&ticker2=B: a ratio)

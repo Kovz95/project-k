@@ -4,7 +4,7 @@
 // Equity REITs are above their 60-day", "55% of Equity REITs are above their
 // 50-day and 200-day".
 //
-// viz-owned (the Next UI never had it and P8 deletes that UI). The numbers come
+// Written in viz (the alert app's Next UI never had it). The numbers come
 // from PriceService.GetBreadth over the alert app's daily prices.
 
 import * as React from "react";

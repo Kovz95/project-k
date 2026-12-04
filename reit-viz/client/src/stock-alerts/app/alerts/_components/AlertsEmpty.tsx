@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/alerts/_components/AlertsEmpty.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/alerts/_components/AlertsEmpty.tsx (the Next UI, deleted in P8 Step 5).
 type AlertsEmptyProps = {
   /** When set, show "no results for search" copy instead of "no alerts configured". */
   searchQuery?: string;

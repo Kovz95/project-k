@@ -4,7 +4,6 @@ name: Deploy stack (viz + alert backend) to Vultr
 # It replaced deploy-full.yml (viz under pm2) and stockalert-deploy.yml.
 #
 #   test-go    every Go module in stockalert/go.work: build + test
-#   test-ui    the old Next UI's build (until Step 5 deletes it)
 #   build-viz  type-check, the hermetic viz tests, `npm run build`, then the
 #              release (dist/, scripts/*.py + *.c, package*.json,
 #              Dockerfile.runtime) as an artifact
@@ -37,7 +36,7 @@ on:
   workflow_dispatch:
     inputs:
       skip_tests:
-        description: "Skip the Go and old-UI tests (viz is still type-checked and built)"
+        description: "Skip the Go tests (viz is still type-checked, tested and built)"
         required: false
         default: false
         type: boolean
@@ -75,29 +74,6 @@ jobs:
             ( cd "$dir" && go build ./... && go test ./... )
             echo "::endgroup::"
           done
-
-  test-ui:
-    name: Old Next UI build (until P8 Step 5)
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    if: ${{ github.event.inputs.skip_tests != 'true' }}
-    defaults:
-      run:
-        working-directory: stockalert
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          package_json_file: stockalert/package.json
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: stockalert/pnpm-lock.yaml
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm build
-        env:
-          NEXT_TELEMETRY_DISABLED: "1"
 
   build-viz:
     name: viz type-check, tests, build
@@ -145,11 +121,10 @@ jobs:
     name: Deploy to the server
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    needs: [test-go, test-ui, build-viz]
+    needs: [test-go, build-viz]
     if: >-
       always() && needs.build-viz.result == 'success' &&
-      (needs.test-go.result == 'success' || needs.test-go.result == 'skipped') &&
-      (needs.test-ui.result == 'success' || needs.test-ui.result == 'skipped')
+      (needs.test-go.result == 'success' || needs.test-go.result == 'skipped')
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -282,6 +257,11 @@ jobs:
             echo "viz answers on 127.0.0.1:3000 from the container"
             if [ "$CUTOVER" = 1 ]; then
               pm2 delete reit-viz > /dev/null && pm2 save > /dev/null && echo "pm2 entry reit-viz deleted and saved (pm2 itself stays: cut-plan-app)"
+            fi
+            # The old Next UI (P8 Step 5): `up --remove-orphans` above removed its
+            # container (stockalert-web); its image is tagged, so prune keeps it.
+            if docker image inspect stockalert-web > /dev/null 2>&1 && ! docker ps -a --format '{{.Names}}' | grep -qx stockalert-web; then
+              docker image rm stockalert-web > /dev/null && echo "old Next UI image stockalert-web removed" || true
             fi
 
             step "6. checks"

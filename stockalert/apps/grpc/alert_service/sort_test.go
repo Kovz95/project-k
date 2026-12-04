@@ -92,7 +92,7 @@ func TestAlertSortKeysMatchSQL(t *testing.T) {
 	}
 }
 
-// The UI sends sort_by from ALERT_SORT_KEYS in apps/ui/web/lib/alert-sort.ts.
+// The UI sends sort_by from ALERT_SORT_KEYS in reit-viz/client/src/stock-alerts/lib/alert-sort.ts.
 // A key the handler doesn't know would silently fall back to the default
 // order, so the two lists must be the same.
 func TestAlertSortKeysMatchUI(t *testing.T) {

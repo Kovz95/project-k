@@ -1,6 +1,6 @@
-// "Open in Charts" for the alert pages (merge plan P7). The alert app's
-// lib/chart-link.tsx renders nothing; the port script points every import of
-// it here instead. A click opens the alert's ticker (or ratio) on viz's Charts
+// "Open in Charts" for the alert pages (merge plan P7). (The alert app's Next
+// UI had a lib/chart-link.tsx that rendered nothing; the ported pages import
+// this instead.) A click opens the alert's ticker (or ratio) on viz's Charts
 // page as a research view (lib/chartIndicatorHandoff): the user's own layout is
 // parked, Charts shows "← Back", the indicators viz draws the same way as the
 // alert app (viz/condition-indicators.ts) are added, and the trigger gets a

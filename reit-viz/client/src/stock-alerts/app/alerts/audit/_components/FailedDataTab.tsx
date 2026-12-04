@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/alerts/audit/_components/FailedDataTab.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/alerts/audit/_components/FailedDataTab.tsx (the Next UI, deleted in P8 Step 5).
 import { useAtomValue } from "jotai";
 import { useFailedPriceData } from "@/stock-alerts/lib/hooks/useAudit";
 import { auditDaysAtom } from "@/stock-alerts/lib/store/audit";

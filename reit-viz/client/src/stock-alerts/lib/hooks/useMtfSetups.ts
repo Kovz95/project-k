@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/lib/hooks/useMtfSetups.ts by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/lib/hooks/useMtfSetups.ts (the Next UI, deleted in P8 Step 5).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { deleteMtfSetup, listMtfSetups, saveMtfSetup } from "@/stock-alerts/actions/mtf-setup-actions";
 import type { SavedMtfSetup } from "@/stock-alerts/lib/mtf-setup-types";

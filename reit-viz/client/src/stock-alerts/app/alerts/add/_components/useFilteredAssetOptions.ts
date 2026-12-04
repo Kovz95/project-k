@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/alerts/add/_components/useFilteredAssetOptions.ts by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/alerts/add/_components/useFilteredAssetOptions.ts (the Next UI, deleted in P8 Step 5).
 import { useAtomValue } from "jotai";
 import { useMemo } from "react";
 import type { FullStockMetadataRow } from "@/stock-alerts/actions/stock-database-actions";

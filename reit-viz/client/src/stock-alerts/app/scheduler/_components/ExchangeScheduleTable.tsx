@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/scheduler/_components/ExchangeScheduleTable.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/scheduler/_components/ExchangeScheduleTable.tsx (the Next UI, deleted in P8 Step 5).
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Table,
@@ -31,7 +30,7 @@ import type { Timeframe } from "@/stock-alerts/lib/hooks/useScheduler";
 import { updatePrices } from "@/stock-alerts/actions/price-database-actions";
 import { ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
 
-// PriceService Timeframe enum values (gen/ts/price/v1/price.ts):
+// PriceService Timeframe enum values (server/stockAlerts/gen/price/v1/price.ts):
 // TIMEFRAME_HOURLY=1, TIMEFRAME_DAILY=2, TIMEFRAME_WEEKLY=3, TIMEFRAME_MONTHLY=4
 const PRICE_TIMEFRAME: Record<Timeframe, number> = {
   hourly: 1,

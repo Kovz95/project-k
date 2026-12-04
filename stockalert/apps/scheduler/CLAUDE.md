@@ -169,7 +169,7 @@ Writes scheduler status to `app_documents` table (key: `"scheduler_status"`):
 - `UpdateSuccess()` — clears current_job, sets last_run + last_result
 - `UpdateError()` — sets status=error, records last_error
 
-Used by the Streamlit UI for "worker status" display.
+Read by SchedulerService.GetSchedulerStatus for the Scheduler page's "worker status" (viz's Stock Alerts section).
 
 ### `internal/price/cache.go` — Run Cache
 

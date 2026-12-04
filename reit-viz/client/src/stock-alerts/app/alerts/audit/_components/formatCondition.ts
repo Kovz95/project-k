@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/alerts/audit/_components/formatCondition.ts by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/alerts/audit/_components/formatCondition.ts (the Next UI, deleted in P8 Step 5).
 /**
  * Format trigger reason / condition details for display (JSON or string to
  * readable lines). Shared by the By-Ticker and Evaluation-Log views.

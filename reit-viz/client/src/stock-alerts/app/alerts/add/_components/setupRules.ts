@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/alerts/add/_components/setupRules.ts by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/alerts/add/_components/setupRules.ts (the Next UI, deleted in P8 Step 5).
 /**
  * User-defined rules for the "Pullback in trend" preset
  * (docs/CUSTOM_TREND_SETUP_PLAN.md). A setup is a list of trend rules plus a

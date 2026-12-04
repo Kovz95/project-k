@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/scheduler/page.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/scheduler/page.tsx (the Next UI, deleted in P8 Step 5).
 import { useState } from "react";
 import { SchedulerStatusCard } from "@/stock-alerts/app/scheduler/_components/SchedulerStatusCard";
 import { TimeInfoBar } from "@/stock-alerts/app/scheduler/_components/TimeInfoBar";
