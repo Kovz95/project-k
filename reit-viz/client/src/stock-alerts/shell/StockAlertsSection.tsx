@@ -5,6 +5,8 @@
 // Plan: reit-viz/docs/stock-alerts-merge-plan.md §3.
 import { lazy, Suspense, useEffect, useRef, type ComponentType } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { getDefaultStore } from "jotai";
+import { queryClientAtom } from "jotai-tanstack-query";
 import { Route, Switch, useLocation } from "wouter";
 import { ExternalLink, Loader2 } from "lucide-react";
 import Link from "@/stock-alerts/lib/nav";
@@ -12,7 +14,16 @@ import { InboxNavBadge } from "@/stock-alerts/components/inbox/inbox-nav-badge";
 import { cn } from "@/lib/utils";
 import { OLD_SITE, SECTION_GROUPS } from "./pages";
 import { stockAlertsQueryClient } from "./queryClient";
-import { AlertHealthRedirect, AlertHistoryRedirect } from "./redirects";
+import { AlertHealthRedirect, AlertHistoryRedirect, DISCORD_TIMEFRAME_REDIRECTS } from "./redirects";
+
+// The Discord custom and ticker stores read through jotai-tanstack-query's
+// atomWithQuery, whose client comes from `queryClientAtom` (its own
+// QueryClient by default, which the pages' mutations would never invalidate).
+// The alert app binds it with <QueryClientAtomProvider>; that makes a new jotai
+// store per mount, which here would reset the pages' state each time the
+// section is left. So the section's client goes into the default store, which
+// the alert atoms already use, before any page renders.
+getDefaultStore().set(queryClientAtom, stockAlertsQueryClient);
 
 // One entry per `ported: true` page in ./pages (the alert app's path → its page).
 const PAGE_COMPONENTS: Record<string, ComponentType> = {
@@ -31,14 +42,19 @@ const PAGE_COMPONENTS: Record<string, ComponentType> = {
   "/portfolios": lazy(() => import("@/stock-alerts/app/portfolios/page")),
   "/alerts/add": lazy(() => import("@/stock-alerts/app/alerts/add/page")),
   "/scanner": lazy(() => import("@/stock-alerts/app/scanner/page")),
+  "/discord": lazy(() => import("@/stock-alerts/app/discord/page")),
+  "/discord/custom": lazy(() => import("@/stock-alerts/app/discord/custom/page")),
+  "/discord/tickers": lazy(() => import("@/stock-alerts/app/discord/tickers/page")),
 };
 
-// Routes that aren't sidebar entries: Edit (linked from the alerts table) and
-// the two old paths that now redirect into Alert Monitoring.
+// Routes that aren't sidebar entries: Edit (linked from the alerts table), the
+// two old paths that now redirect into Alert Monitoring, and the old
+// /discord/<timeframe> paths, now tabs of Discord Channels.
 const OTHER_ROUTES: { path: string; component: ComponentType }[] = [
   { path: "/alerts/:id/edit", component: lazy(() => import("@/stock-alerts/app/alerts/[id]/edit/page")) },
   { path: "/alerts/history", component: AlertHistoryRedirect },
   { path: "/alerts/health", component: AlertHealthRedirect },
+  ...DISCORD_TIMEFRAME_REDIRECTS,
 ];
 
 const PORTED_ROUTES = SECTION_GROUPS.flatMap((g) => g.pages)

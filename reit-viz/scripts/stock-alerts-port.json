@@ -18,7 +18,10 @@
     "app/alerts/performance/page.tsx",
     "app/portfolios/page.tsx",
     "app/alerts/add/page.tsx",
-    "app/scanner/page.tsx"
+    "app/scanner/page.tsx",
+    "app/discord/page.tsx",
+    "app/discord/custom/page.tsx",
+    "app/discord/tickers/page.tsx"
   ],
   "//uiCopy": "components/ui files that viz has no equivalent of: ported (generated) into client/src/stock-alerts/components/ui/ instead of hand-written adapters.",
   "uiCopy": [

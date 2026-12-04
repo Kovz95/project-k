@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,10 +53,14 @@ func (s *Server) setMapping(cfg *DiscordChannelsConfig, timeframe string, m map[
 	}
 }
 
+// buildConfigResponse lists a timeframe's channels sorted by key. Ranging over
+// the map gave a new order on every request, so the Discord page's channel
+// cards reshuffled on each load.
 func buildConfigResponse(cfg *DiscordChannelsConfig, mapping map[string]ChannelEntry) *discordv1.GetHourlyDiscordConfigResponse {
 	var channels []*discordv1.HourlyChannelInfo
 	configured := 0
-	for name, entry := range mapping {
+	for _, name := range slices.Sorted(maps.Keys(mapping)) {
+		entry := mapping[name]
 		ok := entry.WebhookURL != "" && !isPlaceholderWebhook(entry.WebhookURL)
 		if ok {
 			configured++

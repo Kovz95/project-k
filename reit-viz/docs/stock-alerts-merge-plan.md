@@ -1,6 +1,6 @@
 # Stock alert app → viz: full merger plan
 
-**Date:** 2026-12-03 · **Status:** P0 deployed (`e6bde339`); P1 deployed (`43f41afb`); P2 deployed (`f5496e51`); P3 deployed (`ae8c2c17`); P4 deployed (`7b242564`); P5 built
+**Date:** 2026-12-03 · **Status:** P0 deployed (`e6bde339`); P1 deployed (`43f41afb`); P2 deployed (`f5496e51`); P3 deployed (`ae8c2c17`); P4 deployed (`7b242564`); P5 deployed (`a8c29132`)
 
 ## The ask
 
@@ -654,7 +654,7 @@ About 11–13 focused sessions:
   days). The checker passed 82/82 against stockalertappkovich.com, the kiosk
   check included, with viz's stores unchanged (36 kv entries, 1 workspace).
 
-### P5 (2026-12-04)
+### P5 (2026-12-04, merged `a8c29132`, deployed)
 
 - **Pages:** Add Alert and the Scanner. The manifest gains two entries; the
   script follows them into 218 files and 14 action modules (scanner,
@@ -704,3 +704,68 @@ About 11–13 focused sessions:
 - **Checked:** tsc clean; build OK (no CSS warning); `--check` 0 stale;
   bridge test passes; the result chart opens in both with the same panes and
   the same canvas size after the dialog fix. The checker passed 97/97 locally (one check fixed on the way: viz scales its root font with the window, so the dialog's `28rem` is 437 px at 1440 wide).
+- **Pushed and deployed** 2026-12-04, during a GitHub Actions incident: the
+  push didn't start a run for 13 minutes, so `deploy-full` was started by hand
+  (run 47242077636, OK; live at 01:18 UTC). The delayed push run
+  (47242177922) then redeployed the same commit, also OK. The checker passed
+  97/97 against stockalertappkovich.com once that finished: the same alert
+  from both Add Alert pages (save blocked in both), the same scan results,
+  177 alerts before and after, viz's stores unchanged (36 kv entries, 1
+  workspace).
+
+### P6 (2026-12-04, Discord)
+
+- **Pages:** Discord Channels (one page, a tab per timeframe), Custom Channels
+  and Ticker Channels. The manifest gains three entries; the script follows
+  them into 242 files and 17 action modules. All 18 sidebar pages are now in
+  viz, and none links out to the old site. The old `/discord/<timeframe>`
+  paths redirect to `/discord?tf=<timeframe>`.
+- **New dependency:** `jotai-tanstack-query` (0.11.0, the alert app's
+  version). The Discord pages keep their state in `atomWithQuery` stores,
+  which read `queryClientAtom`; the section sets it on jotai's default store
+  once, at module load. The alert app's `<QueryClientAtomProvider>` would make
+  a new store on every mount. The main bundle is unchanged (it's in the
+  section's chunk).
+- **Go fix (discord_service):** the channel lists (each timeframe's, and the
+  custom and ticker channels) followed Go's map order, which changes on
+  every request, so the cards reshuffled on each load (on the old site too).
+  They're now sorted by name: `buildConfigResponse` (which the hourly handler
+  now uses instead of its own copy of the loop), `customChannelList` and
+  `tickerChannelList`. Unit tests (`config_order_test.go`) check the order
+  over repeated calls, and the counts. This changes `stockalert/**`, so the push also runs
+  `stockalert-deploy`.
+- **Inbox fix found on the way:** the live provider's "is this alert already on
+  screen" test read `window.location.pathname`, which is always `/` in viz
+  (pages live in the hash). Every alert therefore raised a toast and the chime
+  even with its Inbox view open; the old site skips those. The port script
+  now rewrites `window.location.pathname` in ported code to `sectionPathname()`
+  (`lib/nav.tsx`: the section path from the hash, `""` outside the section).
+- **Inbox stream fix (both apps):** a page Chrome keeps for Back (the
+  back/forward cache) held its inbox stream open. Over HTTP/1.1, which the
+  local servers speak, each held stream takes one of the six connections Chrome
+  allows per host, so after six full page loads the seventh hung: the checker's
+  run now does that many with the `/discord/weekly` check, and stalled. Prod is
+  HTTP/2, which has no such limit, but each cached page still kept a stream
+  and a server-side listener open. The live provider (Next original, re-ported)
+  now closes the stream on `pagehide` and resumes it from the last id on
+  `pageshow` when a page is restored. Tested: nine loads in a row with the
+  cache on (the seventh hung before), and Back restores the page with its
+  stream resumed (`?after=<id>`).
+- **Checker:** the three pages and Discord Channels' tabs (Daily, Weekly,
+  Monthly, Special Channels, Economy Channels) are compared with the old site,
+  plus "Test Channel" for AAPL (it only resolves the route). Save, copy and
+  "Send Test Message" are never pressed: viz's guard refuses them, and in the
+  old tab a CDP rule lets out only the checker's own reads (no arguments,
+  `["AAPL"]`, or a React Query context) and fails the run if anything else is
+  attempted. It also checks the `/discord/weekly` redirect opens the Weekly
+  tab, and that the sidebar has no external links. The unknown-path probe
+  moved to `/no-such-page`.
+- **Same on both sites:** the same reads; Resolve AAPL gives "Economy:
+  Technology", `#tech-daily-alerts`, not configured, on both. Both pages show
+  webhook URLs in their inputs, as the old site does; viz has no login yet,
+  like the old site (planned for P8).
+- **Checked:** tsc clean; build OK (main bundle unchanged at 1,372 kB);
+  `--check` 0 stale; bridge test passes; the Next original's edited file
+  passes its eslint config; `go vet` and `go test` pass in discord_service.
+  The checker passed 112/112 locally: no alerts created or deleted, viz's
+  stores unchanged, and nothing but reads left the old tab's Discord pages.

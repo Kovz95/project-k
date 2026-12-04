@@ -73,6 +73,16 @@ const READ_ACTIONS = new Set([
   "scanner-preset-actions.listScannerPresets",
   "scanner-template-actions.listScannerTemplates",
   "mtf-setup-actions.listMtfSetups",
+  "discord-hourly-actions.getHourlyDiscordConfig",
+  "discord-hourly-actions.getDailyDiscordConfig",
+  "discord-hourly-actions.getWeeklyDiscordConfig",
+  "discord-hourly-actions.getMonthlyDiscordConfig",
+  "discord-hourly-actions.resolveHourlyChannelForTicker",
+  "discord-hourly-actions.resolveDailyChannelForTicker",
+  "discord-hourly-actions.resolveWeeklyChannelForTicker",
+  "discord-hourly-actions.resolveMonthlyChannelForTicker",
+  "discord-custom-actions.listCustomDiscordChannels",
+  "discord-ticker-actions.listTickerDiscordChannels",
 ]);
 
 // Add Alert's save, which the checker presses in both tabs to compare what
@@ -347,6 +357,37 @@ const PAGES = [
       },
     ],
   },
+  {
+    // Its timeframe and channel tabs, and "Test Channel" (it only resolves
+    // which channel AAPL routes to). Save, copy and "Send Test Message" post to
+    // real Discord or change the config: never pressed, refused in viz, and
+    // blocked in the old tab (blockOldSaves).
+    path: "/discord",
+    name: "DiscordChannels",
+    root: { h1: "Discord Channel Management", up: 1 },
+    ready: (t) => /Configured Channels/.test(t) && /Webhook URL|No economy channels/.test(t),
+    steps: [
+      ...["Daily", "Weekly", "Monthly", "Special Channels", "Economy Channels"].map((t) => ({ name: `${t} tab`, run: tab(t) })),
+      {
+        name: "Test Channel AAPL",
+        run: seq(typeInto('input[placeholder="e.g. AAPL, MSFT, XOM"]', "AAPL"), clickText("button", "Test Channel")),
+        ready: (t) => /Economy:\s*\S/.test(t) || /Could not determine/.test(t),
+      },
+    ],
+  },
+  {
+    // The create form isn't submitted; no card's save, delete or test is pressed.
+    path: "/discord/custom",
+    name: "CustomChannels",
+    root: { h1: "Custom Discord Channels", up: 2 },
+    ready: (t) => /Existing channels/.test(t) && (/No custom channels yet/.test(t) || /Delete/.test(t.split("Existing channels")[1] ?? "")),
+  },
+  {
+    path: "/discord/tickers",
+    name: "TickerChannels",
+    root: { h1: "Ticker Discord Channels", up: 2 },
+    ready: (t) => /Existing channels/.test(t) && (/No ticker channels yet/.test(t) || /Delete/.test(t.split("Existing channels")[1] ?? "")),
+  },
 ];
 
 // A section path in viz: the query string goes in the real URL, before the
@@ -423,7 +464,13 @@ async function postBody(cdp, { requestId, request }) {
 // The old site's tab: Next server actions POST to the page's own URL, so they
 // can't be told apart by path. Any POST that carries alert conditions, except
 // a scan (it has maxTickers), is blocked and its body kept.
-async function blockOldSaves(page, saves) {
+//
+// On the Discord pages every save, copy and test send would reach real Discord
+// or its config, so there only the checker's own reads may leave: no
+// arguments, the ticker it resolves ("AAPL"), or a lone React Query context
+// (a page passing an action straight to useQuery; a mutation's context has a
+// mutationKey instead). Anything else is blocked and kept in \`discordBlocked\`.
+async function blockOldSaves(page, saves, discordBlocked) {
   const cdp = await page.createCDPSession();
   await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] });
   cdp.on("Fetch.requestPaused", async (ev) => {
@@ -433,6 +480,16 @@ async function blockOldSaves(page, saves) {
       if (body.includes('"conditions"') && !body.includes('"maxTickers"')) {
         saves.push(body);
         return cdp.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }).catch(() => {});
+      }
+      if (new URL(request.url).pathname.startsWith("/discord")) {
+        let args = null;
+        try { args = JSON.parse(body); } catch {}
+        const plain = JSON.stringify(args);
+        const queryCtx = Array.isArray(args) && args.length === 1 && !!args[0] && typeof args[0] === "object" && "queryKey" in args[0];
+        if (!(plain === "[]" || plain === '["AAPL"]' || queryCtx)) {
+          discordBlocked.push(`${new URL(request.url).pathname} ${body.slice(0, 120)}`);
+          return cdp.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }).catch(() => {});
+        }
       }
     }
     return cdp.send("Fetch.continueRequest", { requestId }).catch(() => {});
@@ -569,10 +626,11 @@ try {
   });
   const vizSaves = [];
   const oldSaves = [];
+  const oldDiscordBlocked = [];
   await guard(page, refused, vizSaves);
   const old = await browser.newPage();
   await old.setViewport({ width: 1440, height: 900 });
-  await blockOldSaves(old, oldSaves);
+  await blockOldSaves(old, oldSaves, oldDiscordBlocked);
   const alertsBefore = (await callRead("alert-actions", "listAlertsPaginated", [1, 1])).totalCount;
 
   // VERIFY_PAGES=Name,Name checks only those pages (the chrome checks always run).
@@ -626,6 +684,8 @@ try {
     if (!same) for (const [k, v] of [["old", oldSaves], ["viz", vizSaves]]) console.log(`  ${k} save bodies: ${v.map((x) => x.slice(0, 600)).join(" || ")}`);
   }
 
+  check("old site: no Discord save, copy or test send attempted (blocked if it were)", oldDiscordBlocked.length === 0, oldDiscordBlocked.slice(0, 3).join(" | "));
+
   // The old site's sidebar Inbox badge, to compare with viz's below.
   await old.goto(OLD + "/exchange-hours", { waitUntil: "domcontentloaded" });
   await waitFor(old, async () => /NYSE/.test(await textOf(old, { h1: "Exchange Hours" })), 60000, "old exchange hours");
@@ -657,13 +717,15 @@ try {
     inViz.map((s) => s.href).join(" "),
   );
   const ext = side.filter((s) => s.external);
-  check(`sidebar: the other ${18 - sidebarPages.length} open the old site`, ext.length === 18 - sidebarPages.length && ext.every((s) => s.href.startsWith("https://stockalertappkovich.com/")), `${ext.length} external`);
+  const rest = 18 - sidebarPages.length;
+  check(rest ? `sidebar: the other ${rest} open the old site` : "sidebar: no page links out to the old site", ext.length === rest && ext.every((s) => s.href.startsWith("https://stockalertappkovich.com/")), `${ext.length} external`);
 
-  // An unported path inside the section, then back via the sidebar: the query
-  // string must be cleared (wouter's own navigate keeps it).
-  await page.goto(`${BASE}/?probe=1#/stock-alerts/discord/custom`, { waitUntil: "domcontentloaded" });
+  // An unknown path inside the section (every page is ported since P6), then
+  // back via the sidebar: the query string must be cleared (wouter's own
+  // navigate keeps it).
+  await page.goto(`${BASE}/?probe=1#/stock-alerts/no-such-page`, { waitUntil: "domcontentloaded" });
   const notMoved = await waitFor(page, async () => !!(await page.$('[data-testid="sa-not-moved"]')), 20000, "not-moved page");
-  check("unported path shows the old-site link", notMoved);
+  check("unknown path shows the old-site link", notMoved);
   await page.click('[data-testid="sa-nav-dashboard"]');
   await sleep(800);
   const after = await page.evaluate(() => ({ search: location.search, hash: location.hash }));
@@ -675,15 +737,20 @@ try {
   check("sidebar link to a P2 page renders it", sched);
 
   // The alert app's old paths redirect into Alert Monitoring's tabs (P4).
-  for (const [from, to] of [
-    ["/alerts/history?ticker=AAPL", "?tab=by-ticker&ticker=AAPL"],
-    ["/alerts/health", "?tab=errors"],
+  // The old /discord/<timeframe> paths open that tab of Discord Channels (P6).
+  for (const [from, to, at, label] of [
+    ["/alerts/history?ticker=AAPL", "?tab=by-ticker&ticker=AAPL", "/alerts/audit", "Alert Monitoring"],
+    ["/alerts/health", "?tab=errors", "/alerts/audit", "Alert Monitoring"],
+    ["/discord/weekly", "?tf=weekly", "/discord", "Discord Channels"],
   ]) {
     await page.goto(vizUrl(from), { waitUntil: "domcontentloaded" });
-    const landed = await waitFor(page, () => page.evaluate((q) => location.hash === "#/stock-alerts/alerts/audit" && location.search === q, to), 20000, `redirect ${from}`);
+    const landed = await waitFor(page, () => page.evaluate((q, h) => location.hash === h && location.search === q, to, `#/stock-alerts${at}`), 20000, `redirect ${from}`);
     const where = await page.evaluate(() => location.search + location.hash);
-    check(`${from} redirects to Alert Monitoring ${to}`, landed, where);
+    check(`${from} redirects to ${label} ${to}`, landed, where);
   }
+  // …and that tab is the one shown.
+  const weeklyShown = await waitFor(page, async () => /Configure Weekly Channels/.test(await textOf(page, { h1: "Discord Channel Management", up: 1 })), 30000, "weekly tab");
+  check("Discord Channels opens on the timeframe from ?tf=", weeklyShown);
   await page.click('[data-testid="sa-nav-dashboard"]');
   await waitFor(page, async () => /Active Alerts/.test(await textOf(page, '[class*="@container/main"]')), 20000, "dashboard again");
 

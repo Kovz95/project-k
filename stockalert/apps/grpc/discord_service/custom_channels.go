@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -162,12 +164,18 @@ func (s *Server) ListCustomDiscordChannels(ctx context.Context, _ *discordv1.Lis
 	if err != nil {
 		return nil, err
 	}
+	return &discordv1.ListCustomDiscordChannelsResponse{Channels: customChannelList(raw)}, nil
+}
+
+// customChannelList lists the stored channels sorted by name. Ranging over the
+// map gave a new order on every request, so the page's cards reshuffled.
+func customChannelList(raw map[string]json.RawMessage) []*discordv1.CustomDiscordChannel {
 	channels := make([]*discordv1.CustomDiscordChannel, 0, len(raw))
-	for name := range raw {
+	for _, name := range slices.Sorted(maps.Keys(raw)) {
 		e, _ := getEntry(raw, name)
 		channels = append(channels, toProtoChannel(name, e))
 	}
-	return &discordv1.ListCustomDiscordChannelsResponse{Channels: channels}, nil
+	return channels
 }
 
 func (s *Server) CreateCustomDiscordChannel(ctx context.Context, req *discordv1.CreateCustomDiscordChannelRequest) (*discordv1.CreateCustomDiscordChannelResponse, error) {

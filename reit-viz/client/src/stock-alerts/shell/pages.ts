@@ -59,9 +59,9 @@ export const SECTION_GROUPS: { label: string; pages: SectionPage[] }[] = [
   {
     label: "Discord",
     pages: [
-      { path: "/discord", label: "Discord Channels", icon: MessageSquare, ported: false },
-      { path: "/discord/custom", label: "Custom Channels", icon: Filter, ported: false },
-      { path: "/discord/tickers", label: "Ticker Channels", icon: Tag, ported: false },
+      { path: "/discord", label: "Discord Channels", icon: MessageSquare, ported: true },
+      { path: "/discord/custom", label: "Custom Channels", icon: Filter, ported: true },
+      { path: "/discord/tickers", label: "Ticker Channels", icon: Tag, ported: true },
     ],
   },
   {

@@ -1,5 +1,6 @@
 // Ported from stockalert/apps/ui/web/components/inbox/inbox-live-provider.tsx by scripts/stock-alerts-port.mjs.
 // Generated: edit the original (or the script), not this copy.
+import { sectionPathname } from "@/stock-alerts/lib/nav";
 // Live in-app alerts (docs/IN_APP_ALERT_CHANNELS_PLAN.md §8). Mounted once in
 // lib/providers.tsx: holds one EventSource on /api/inbox/stream per tab, adds
 // each new alert to the cached feeds, refreshes the unread counts, and pings
@@ -71,7 +72,7 @@ function addToFeeds(queryClient: QueryClient, n: InboxNotificationData) {
 /** The inbox view on screen ("" = All alerts, "starred", or a channel id),
  *  or null if none is. */
 function viewOnScreen(): string | null {
-  if (window.location.pathname !== "/inbox" || document.visibilityState !== "visible") return null;
+  if (sectionPathname() !== "/inbox" || document.visibilityState !== "visible") return null;
   const params = new URLSearchParams(window.location.search);
   return params.get("channel") ?? (params.get("view") === "starred" ? "starred" : "");
 }
@@ -237,9 +238,26 @@ export function InboxLiveProvider() {
       };
     };
 
+    // A page the browser keeps for Back (the back/forward cache) would hold
+    // its stream open, and over HTTP/1.1 each one takes one of the six
+    // connections a browser allows per host: after six full page loads the
+    // next one hung. Close it on the way out; resume if the page comes back.
+    const onPageHide = () => {
+      es?.close();
+      es = null;
+      clearTimeout(retryTimer);
+    };
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted && !stopped && !es) connect();
+    };
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
+
     connect();
     return () => {
       stopped = true;
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
       es?.close();
       clearTimeout(retryTimer);
       clearTimeout(countsTimer);
