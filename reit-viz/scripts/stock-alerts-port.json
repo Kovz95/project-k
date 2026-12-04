@@ -16,13 +16,17 @@
     "app/alerts/delete/page.tsx",
     "app/alerts/audit/page.tsx",
     "app/alerts/performance/page.tsx",
-    "app/portfolios/page.tsx"
+    "app/portfolios/page.tsx",
+    "app/alerts/add/page.tsx",
+    "app/scanner/page.tsx"
   ],
   "//uiCopy": "components/ui files that viz has no equivalent of: ported (generated) into client/src/stock-alerts/components/ui/ instead of hand-written adapters.",
   "uiCopy": [
     "combobox",
     "grouped-multi-select",
     "input-group",
-    "field"
+    "field",
+    "data-table",
+    "table"
   ]
 }

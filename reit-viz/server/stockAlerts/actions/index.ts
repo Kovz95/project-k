@@ -5,8 +5,12 @@ import * as alertHistoryActions from "./alert-history-actions";
 import * as auditActions from "./audit-actions";
 import * as dashboardActions from "./dashboard-actions";
 import * as inboxActions from "./inbox-actions";
+import * as mtfSetupActions from "./mtf-setup-actions";
 import * as portfolioActions from "./portfolio-actions";
 import * as priceDatabaseActions from "./price-database-actions";
+import * as scannerActions from "./scanner-actions";
+import * as scannerPresetActions from "./scanner-preset-actions";
+import * as scannerTemplateActions from "./scanner-template-actions";
 import * as schedulerActions from "./scheduler-actions";
 import * as signalPerformanceActions from "./signal-performance-actions";
 import * as stockDatabaseActions from "./stock-database-actions";
@@ -17,8 +21,12 @@ export const ACTION_MODULES = {
   "audit-actions": auditActions,
   "dashboard-actions": dashboardActions,
   "inbox-actions": inboxActions,
+  "mtf-setup-actions": mtfSetupActions,
   "portfolio-actions": portfolioActions,
   "price-database-actions": priceDatabaseActions,
+  "scanner-actions": scannerActions,
+  "scanner-preset-actions": scannerPresetActions,
+  "scanner-template-actions": scannerTemplateActions,
   "scheduler-actions": schedulerActions,
   "signal-performance-actions": signalPerformanceActions,
   "stock-database-actions": stockDatabaseActions,

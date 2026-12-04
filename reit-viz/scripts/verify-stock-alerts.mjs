@@ -67,7 +67,18 @@ const READ_ACTIONS = new Set([
   "stock-database-actions.getEtfFilterOptions",
   "alert-history-actions.searchStocks",
   "alert-history-actions.getTriggerHistoryByTicker",
+  "scanner-actions.runScan",
+  "scanner-actions.getIndicatorSeries",
+  "scanner-actions.getResponseAnalogs",
+  "scanner-preset-actions.listScannerPresets",
+  "scanner-template-actions.listScannerTemplates",
+  "mtf-setup-actions.listMtfSetups",
 ]);
+
+// Add Alert's save, which the checker presses in both tabs to compare what
+// each would send: refused in viz like any write, and blocked in the old tab
+// (blockOldSaves). Its body is kept for the comparison.
+const SAVE_ACTION = "alert-actions.createAlertWithResult";
 
 // ── page steps (run in each tab in turn, with that tab in front: a background
 // tab renders no frames, and Puppeteer's clicks wait for one) ──
@@ -258,6 +269,84 @@ const PAGES = [
     settle: 2000,
     steps: ["Pairs", "Import", "Routing & settings", "Overview"].map((t) => ({ name: `${t} tab`, run: tab(t) })),
   },
+  {
+    // Builds one alert in both tabs (a ticker, two conditions from the builder,
+    // the Pullback in trend preset) and presses "Add alert": the save is blocked
+    // in both, and what each would have sent is compared after the pages.
+    path: "/alerts/add",
+    name: "AddAlert",
+    root: { h1: "Add Alert", up: 1 },
+    ready: (t) => /Symbols:\s*[\d,]+/.test(t) && /Select a signal/.test(t),
+    steps: [
+      {
+        name: "pick AAPL",
+        run: seq(typeInto('input[placeholder="Search by ticker or company name"]', "AAPL"), clickText('[role="option"]', "AAPL - ", { prefix: true })),
+        ready: (t) => /Selected: AAPL - Apple/.test(t),
+      },
+      {
+        name: "Price Above 150",
+        run: seq(
+          clickText('button[role="combobox"]', "Select a signal", { prefix: true }),
+          clickText('[role="option"]', "Price Above"),
+          typeInto('input[placeholder="e.g. 150"]', "150"),
+          clickText("button", "Add condition"),
+        ),
+        ready: (t) => /price_above: 150/.test(t),
+      },
+      {
+        name: "RSI Oversold",
+        run: seq(
+          clickText('button[role="combobox"]', "Price", { prefix: true }),
+          typeInto('input[placeholder="Click a group below, or type to search all"]', "RSI"),
+          clickText("[data-radix-popper-content-wrapper] button", "RSI"),
+          clickText('button[role="combobox"]', "Select a signal", { prefix: true }),
+          clickText('[role="option"]', "RSI Oversold"),
+          clickText("button", "Add condition"),
+        ),
+        ready: (t) => /rsi\(14\)\[-1\] < 30/.test(t),
+      },
+      {
+        name: "Pullback in trend preset",
+        run: seq(clickText("button", "Pullback in trend"), clickText("button", "Use this setup")),
+        ready: (t) => /Conditions \(5\)/.test(t),
+      },
+      { name: "Add alert (save blocked)", run: clickText("button", "Add alert"), ready: (t) => /Conditions \(5\)/.test(t) },
+    ],
+  },
+  {
+    // A small scan (8 named symbols, one condition): read-only. The save,
+    // template and "create alerts" buttons aren't pressed.
+    path: "/scanner",
+    name: "Scanner",
+    root: { h1: "Market Scanner", up: 2 },
+    ready: (t) => /Run Scan/.test(t) && /Select a signal/.test(t),
+    steps: [
+      {
+        name: "specific symbols",
+        run: seq(
+          clickText('button[role="combobox"]', "Filters & portfolio"),
+          clickText('[role="option"]', "Specific symbols"),
+          typeInto('textarea[placeholder^="…or paste symbols"]', "AAPL, MSFT, NVDA, AMZN, META, GOOGL, TSLA, JPM"),
+        ),
+        ready: (t) => /8 symbols to scan/.test(t),
+      },
+      {
+        name: "Price Above 200",
+        run: seq(
+          clickText('button[role="combobox"]', "Select a signal", { prefix: true }),
+          clickText('[role="option"]', "Price Above"),
+          typeInto('input[placeholder="e.g. 150"]', "200"),
+          clickText("button", "Add condition"),
+        ),
+        ready: (t) => /price_above: 200/.test(t),
+      },
+      {
+        name: "run the scan",
+        run: clickText("button", "Run Scan"),
+        ready: (t) => /Scan results \(\d+ match/.test(t) && !/Scanning/.test(t),
+      },
+    ],
+  },
 ];
 
 // A section path in viz: the query string goes in the real URL, before the
@@ -308,7 +397,7 @@ async function snapshotStores() {
   return out;
 }
 
-async function guard(page, refused) {
+async function guard(page, refused, saves = null) {
   const cdp = await page.createCDPSession();
   await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/*", requestStage: "Request" }] });
   cdp.on("Fetch.requestPaused", async (ev) => {
@@ -316,9 +405,61 @@ async function guard(page, refused) {
     const m = request.url.match(/\/api\/sa\/([^/?]+)\/([^/?]+)/);
     const ok = request.method === "GET" || request.method === "HEAD" || (request.method === "POST" && m && READ_ACTIONS.has(`${m[1]}.${m[2]}`));
     if (ok) return cdp.send("Fetch.continueRequest", { requestId }).catch(() => {});
+    if (saves && m && `${m[1]}.${m[2]}` === SAVE_ACTION) {
+      saves.push(await postBody(cdp, ev));
+      return cdp.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }).catch(() => {});
+    }
     refused.push(`${request.method} ${request.url.replace(BASE, "")}`);
     return cdp.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }).catch(() => {});
   });
+}
+
+async function postBody(cdp, { requestId, request }) {
+  if (request.postData) return request.postData;
+  if (!request.hasPostData) return "";
+  return cdp.send("Fetch.getRequestPostData", { requestId }).then((r) => r.postData, () => "");
+}
+
+// The old site's tab: Next server actions POST to the page's own URL, so they
+// can't be told apart by path. Any POST that carries alert conditions, except
+// a scan (it has maxTickers), is blocked and its body kept.
+async function blockOldSaves(page, saves) {
+  const cdp = await page.createCDPSession();
+  await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*", requestStage: "Request" }] });
+  cdp.on("Fetch.requestPaused", async (ev) => {
+    const { requestId, request } = ev;
+    if (request.method === "POST") {
+      const body = await postBody(cdp, ev);
+      if (body.includes('"conditions"') && !body.includes('"maxTickers"')) {
+        saves.push(body);
+        return cdp.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }).catch(() => {});
+      }
+    }
+    return cdp.send("Fetch.continueRequest", { requestId }).catch(() => {});
+  });
+}
+
+// The first argument of a captured save, from viz's bridge ({ args }, wire
+// codec) or a Next server action (an array; undefined spelled "$undefined").
+function saveArg(body, viz) {
+  const plain = (v) => {
+    if (v === "$undefined") return undefined;
+    if (v === null || typeof v !== "object") return v;
+    if (Array.isArray(v)) return v.map(plain);
+    if (typeof v["__sa$"] === "string") return v["__sa$"] === "u" ? undefined : v.v;
+    const o = {};
+    for (const k of Object.keys(v).sort()) {
+      const x = plain(v[k]);
+      if (x !== undefined) o[k] = x;
+    }
+    return o;
+  };
+  try {
+    const j = JSON.parse(body);
+    return plain(viz ? j.args : j)[0];
+  } catch {
+    return null;
+  }
 }
 
 // The text of a page's root, without chart axes and legends (their tick labels
@@ -426,9 +567,13 @@ try {
     if (r.url().includes("/api/sa/") && r.status() !== 200) saFailures.push(`${r.status()} ${r.url().replace(BASE, "")}`);
     if (r.status() >= 400) badResponses.push(`${r.status()} ${r.url().replace(BASE, "")}`);
   });
-  await guard(page, refused);
+  const vizSaves = [];
+  const oldSaves = [];
+  await guard(page, refused, vizSaves);
   const old = await browser.newPage();
   await old.setViewport({ width: 1440, height: 900 });
+  await blockOldSaves(old, oldSaves);
+  const alertsBefore = (await callRead("alert-actions", "listAlertsPaginated", [1, 1])).totalCount;
 
   // VERIFY_PAGES=Name,Name checks only those pages (the chrome checks always run).
   const only = process.env.VERIFY_PAGES?.split(",");
@@ -468,6 +613,19 @@ try {
       await compare(p, label, page, old);
     }
   }
+  // Add Alert's blocked save: the same alert from both sites.
+  if (!only || only.includes("AddAlert")) {
+    const a = oldSaves.length === 1 ? saveArg(oldSaves[0], false) : null;
+    const b = vizSaves.length === 1 ? saveArg(vizSaves[0], true) : null;
+    const same = !!a && JSON.stringify(a) === JSON.stringify(b);
+    check(
+      "Add Alert: the save sends the same alert as the old site (blocked in both)",
+      same,
+      same ? `${a.ticker}: ${a.conditions?.condition_1?.conditions?.length} conditions, "${a.name}"` : `old ${oldSaves.length} save(s) ${JSON.stringify(a)} / viz ${vizSaves.length} ${JSON.stringify(b)}`,
+    );
+    if (!same) for (const [k, v] of [["old", oldSaves], ["viz", vizSaves]]) console.log(`  ${k} save bodies: ${v.map((x) => x.slice(0, 600)).join(" || ")}`);
+  }
+
   // The old site's sidebar Inbox badge, to compare with viz's below.
   await old.goto(OLD + "/exchange-hours", { waitUntil: "domcontentloaded" });
   await waitFor(old, async () => /NYSE/.test(await textOf(old, { h1: "Exchange Hours" })), 60000, "old exchange hours");
@@ -503,7 +661,7 @@ try {
 
   // An unported path inside the section, then back via the sidebar: the query
   // string must be cleared (wouter's own navigate keeps it).
-  await page.goto(`${BASE}/?probe=1#/stock-alerts/alerts/add`, { waitUntil: "domcontentloaded" });
+  await page.goto(`${BASE}/?probe=1#/stock-alerts/discord/custom`, { waitUntil: "domcontentloaded" });
   const notMoved = await waitFor(page, async () => !!(await page.$('[data-testid="sa-not-moved"]')), 20000, "not-moved page");
   check("unported path shows the old-site link", notMoved);
   await page.click('[data-testid="sa-nav-dashboard"]');
@@ -570,6 +728,11 @@ try {
     await sleep(600);
     const r = await page.evaluate(() => ({
       inbox: [...document.querySelectorAll('[role="dialog"]')].some((d) => d.textContent.includes("Keyboard shortcuts")),
+      // its own width (sm:max-w-md: 28rem, in viz's root font size, which
+      // scales with the window), not viz's fit-to-window cap. offsetWidth:
+      // the open animation scales the box.
+      width: [...document.querySelectorAll('[role="dialog"]')].find((d) => d.textContent.includes("Keyboard shortcuts"))?.offsetWidth ?? 0,
+      want: Math.round(28 * parseFloat(getComputedStyle(document.documentElement).fontSize)),
       viz: !!document.querySelector('[data-testid="shortcuts-help"]'),
     }));
     await page.keyboard.press("Escape");
@@ -578,6 +741,7 @@ try {
   };
   const onInbox = await pressHelp();
   check('"?" on the inbox opens only its shortcuts', onInbox.inbox && !onInbox.viz, JSON.stringify(onInbox));
+  check("an alert dialog keeps its own width (shortcuts: 28rem)", Math.abs(onInbox.width - onInbox.want) <= 1, `${onInbox.width}px, 28rem = ${onInbox.want}px`);
   await page.goto(vizUrl("/exchange-hours"), { waitUntil: "domcontentloaded" });
   await waitFor(page, async () => /NYSE/.test(await textOf(page, { h1: "Exchange Hours" })), 30000, "exchange hours");
   const elsewhere = await pressHelp();
@@ -672,6 +836,9 @@ try {
   const saRefused = refused.filter((r) => r.includes("/api/sa/"));
   check("no unexpected /api/sa calls", saRefused.length === 0, saRefused.join(" | "));
   if (refused.length) console.log(`  refused (viz's own non-GET calls, expected in a guarded run): ${[...new Set(refused)].slice(0, 8).join(", ")}`);
+
+  const alertsAfter = (await callRead("alert-actions", "listAlertsPaginated", [1, 1])).totalCount;
+  check("no alerts created or deleted", alertsBefore === alertsAfter, `${alertsBefore} before, ${alertsAfter} after`);
 
   const afterStores = await snapshotStores();
   for (const k of Object.keys(before)) {
