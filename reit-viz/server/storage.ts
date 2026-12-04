@@ -13,6 +13,18 @@ import { eq, desc, asc } from "drizzle-orm";
 // data.db for dev, keeping existing behavior unchanged.
 export const sqlite = new Database(process.env.DB_PATH || "data.db");
 sqlite.pragma("journal_mode = WAL");
+// SQLite keeps the write-ahead log at its largest size unless told otherwise; on
+// prod it had reached 1.7 GB next to a 266 MB database, and every backup copied
+// it. Cap it at 64 MB (applied when a checkpoint resets the log), and on start
+// fold what it holds into data.db and truncate it. If another connection holds
+// the database, the start-up checkpoint just doesn't finish, which is harmless.
+sqlite.pragma("journal_size_limit = 67108864");
+try {
+  const [r] = sqlite.pragma("wal_checkpoint(TRUNCATE)") as { busy: number; log: number; checkpointed: number }[];
+  console.log(`[storage] WAL checkpoint at start: ${r?.checkpointed ?? 0} of ${r?.log ?? 0} pages${r?.busy ? " (busy, not truncated)" : ""}`);
+} catch (e) {
+  console.warn(`[storage] WAL checkpoint at start skipped: ${(e as Error).message}`);
+}
 
 export const db = drizzle(sqlite);
 
