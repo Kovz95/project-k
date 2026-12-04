@@ -1,0 +1,56 @@
+name: Server P8 domain (stockalertappkovich.com -> viz)
+
+# Step 4 of reit-viz/docs/p8-one-stack-plan.md: stockalertappkovich.com serves
+# viz (behind its login) instead of the old Next UI. Manual dispatch only.
+#   inspect — read-only: the nginx sites involved, certificates, DNS, and what
+#             each address answers now
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "inspect"
+        required: true
+        default: inspect
+
+permissions:
+  contents: read
+
+jobs:
+  domain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Domain over SSH
+        env:
+          SSHPASS: ${{ secrets.VULTR_SSH_PASSWORD }}
+          VHOST: ${{ vars.VULTR_HOST || '45.63.20.126' }}
+          VUSER: ${{ vars.VULTR_USER || 'root' }}
+          MODE: ${{ github.event.inputs.mode }}
+        run: |
+          if [ -z "$SSHPASS" ]; then echo "::error::VULTR_SSH_PASSWORD not set"; exit 1; fi
+          case "$MODE" in inspect) ;; *) echo "::error::bad mode $MODE"; exit 1;; esac
+          timeout 300 sudo apt-get update -qq && timeout 300 sudo apt-get install -y -qq sshpass
+          SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30"
+          timeout 600 sshpass -e ssh $SSHOPTS "$VUSER@$VHOST" "MODE=$MODE bash -s" <<'REMOTE'
+            set -uo pipefail
+            D=stockalertappkovich.com
+            echo "── sites-enabled / sites-available ──"; ls -la /etc/nginx/sites-enabled/ /etc/nginx/sites-available/
+            for f in streamlit stock-alert-app reit-viz-https; do
+              echo "── /etc/nginx/sites-enabled/$f ──"; cat -n "/etc/nginx/sites-enabled/$f" 2>/dev/null || echo "(missing)"
+            done
+            echo "── default_server / server_name lines, all sites ──"; grep -Hn "default_server\|server_name\|listen" /etc/nginx/sites-enabled/* 2>/dev/null
+            echo "── conf.d ──"; ls -la /etc/nginx/conf.d/ 2>/dev/null; grep -Hn "server_name\|listen" /etc/nginx/conf.d/*.conf 2>/dev/null || true
+            echo "── certificates ──"; certbot certificates 2>/dev/null | grep -E "Certificate Name|Domains|Expiry|Certificate Path" || echo "(certbot not available)"
+            echo "── certbot renewal timer ──"; systemctl list-timers 2>/dev/null | grep -i certbot || echo "(no certbot timer)"
+            echo "── DNS ──"; getent hosts "$D" "www.$D" || true
+            echo "── what each address answers now (through nginx) ──"
+            for u in "https://$D/" "https://www.$D/" "http://$D/" "https://$D/inbox?channel=x"; do
+              h="${u#*://}"; h="${h%%/*}"; port=443; case "$u" in http://*) port=80;; esac
+              curl -sk -m 15 -o /tmp/body -w "$u -> %{http_code} %{redirect_url}\n" --resolve "$h:$port:127.0.0.1" "$u"
+              grep -o "<title>[^<]*</title>" /tmp/body | head -1 || true
+            done
+            curl -s -m 15 -o /tmp/body -w "http://45.63.20.126/ -> %{http_code} %{redirect_url}\n" http://127.0.0.1/ -H "Host: 45.63.20.126"; grep -o "<title>[^<]*</title>" /tmp/body | head -1 || true
+            curl -sk -m 15 -o /tmp/body -w "https://45.63.20.126/ -> %{http_code} %{redirect_url}\n" https://127.0.0.1/; grep -o "<title>[^<]*</title>" /tmp/body | head -1 || true
+            echo "── listening ──"; ss -ltn | grep -E ":(80|443|3000|8501|8192)\b" || true
+            echo "── nginx -t ──"; nginx -t 2>&1 | tail -2
+          REMOTE
