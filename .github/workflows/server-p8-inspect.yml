@@ -1,0 +1,100 @@
+name: Server P8 inspect (read-only)
+
+# Step 0 of reit-viz/docs/p8-one-stack-plan.md. Read-only: prints what the
+# one-stack move depends on and changes nothing on the box. Manual dispatch only.
+#   - nginx: server_name / listen / location / proxy_pass lines of every enabled site
+#   - listening sockets, ufw, docker containers/networks/versions, pm2 list
+#   - OS, timezone, CPU, memory, disk
+#   - /opt/reit-viz: sizes, non-Python files in scripts/, host Python packages,
+#     data files changed in the last 2 days (the nightly-cycle checklist)
+#   - host crontab and systemd timers
+#   - .env KEY NAMES ONLY for both apps (values are never printed)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Inspect over SSH
+        env:
+          SSHPASS: ${{ secrets.VULTR_SSH_PASSWORD }}
+          VHOST: ${{ vars.VULTR_HOST || '45.63.20.126' }}
+          VUSER: ${{ vars.VULTR_USER || 'root' }}
+        run: |
+          if [ -z "$SSHPASS" ]; then echo "::error::VULTR_SSH_PASSWORD not set"; exit 1; fi
+          timeout 300 sudo apt-get update -qq && timeout 300 sudo apt-get install -y -qq sshpass
+          SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30"
+          timeout 400 sshpass -e ssh $SSHOPTS "$VUSER@$VHOST" 'bash -s' <<'REMOTE'
+            set -uo pipefail
+            h() { echo; echo "════ $* ════"; }
+            h "host"
+            grep PRETTY_NAME /etc/os-release; uname -r; nproc; free -m; df -h / | tail -1
+            timedatectl 2>/dev/null | grep -E "Time zone|NTP" || cat /etc/timezone 2>/dev/null || true
+            date -u
+
+            h "nginx sites (directive lines only)"
+            nginx -v 2>&1
+            for f in /etc/nginx/sites-enabled/*; do
+              echo "── $f"
+              grep -nE "^\s*(server_name|listen|location|proxy_pass|return|root|client_max_body_size|proxy_buffering|proxy_read_timeout|ssl_certificate |include)" "$f" 2>/dev/null || true
+            done
+            echo "── conf.d"; ls /etc/nginx/conf.d 2>/dev/null || true
+
+            h "listening sockets"
+            ss -ltnp 2>/dev/null | awk 'NR==1 || /LISTEN/' || true
+            h "ufw"
+            ufw status verbose 2>/dev/null || echo "ufw not installed"
+            h "iptables DOCKER-USER"
+            iptables -S DOCKER-USER 2>/dev/null || true
+
+            h "docker"
+            docker version --format 'docker {{.Server.Version}}' 2>/dev/null || true
+            docker-compose version 2>/dev/null | head -1 || true
+            docker compose version 2>/dev/null || echo "no docker compose v2 plugin"
+            docker ps --format '{{.Names}}\t{{.Image}}\t{{.Ports}}\t{{.Status}}' 2>/dev/null || true
+            docker network ls 2>/dev/null || true
+            docker system df 2>/dev/null || true
+
+            h "pm2"
+            pm2 list 2>/dev/null || echo "no pm2"
+            pm2 describe reit-viz 2>/dev/null | grep -E "status|restarts|uptime|script path|exec cwd|node.js version|exec mode" || true
+
+            h "/opt/reit-viz"
+            cd /opt/reit-viz 2>/dev/null && {
+              ls -la
+              du -sh data uploads backups dist scripts 2>/dev/null || true
+              ls -la data.db* 2>/dev/null || true
+              echo "── scripts/ (non-.py)"; ls -la scripts | grep -v '\.py$' || true
+              file scripts/*.so 2>/dev/null || true
+              echo "── data files changed in the last 2 days (newest 80)"
+              find data -type f -mtime -2 -not -path 'data/yahoo-cache/*' -not -path 'data/intraday-store/*' -printf '%TY-%Tm-%Td %TH:%TM  %s  %p\n' 2>/dev/null | sort -r | head -80
+              echo "── .env key names"; sed -nE 's/^\s*(export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=.*/\2/p' .env 2>/dev/null || true
+            }
+            h "host python"
+            python3 --version 2>&1
+            python3 - <<'PY' 2>&1 || true
+          import importlib
+          for m in ("numpy", "python_calamine", "pyxlsb", "openpyxl"):
+              try:
+                  mod = importlib.import_module(m)
+                  print(m, getattr(mod, "__version__", "?"))
+              except Exception as e:
+                  print(m, "MISSING", type(e).__name__)
+          PY
+
+            h "/opt/stockalert"
+            cd /opt/stockalert 2>/dev/null && {
+              ls -la
+              echo "── .env key names"; sed -nE 's/^\s*(export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=.*/\2/p' .env 2>/dev/null || true
+              docker-compose ps 2>/dev/null || true
+            }
+
+            h "cron and timers"
+            crontab -l 2>/dev/null || echo "no root crontab"
+            ls -la /etc/cron.d 2>/dev/null || true
+            systemctl list-timers --no-pager 2>/dev/null | head -20 || true
+            echo; echo "inspect done (read-only)"
+          REMOTE
