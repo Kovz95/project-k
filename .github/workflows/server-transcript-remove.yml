@@ -1,0 +1,150 @@
+name: Server earnings-transcript app removal
+
+# Removes the earnings-transcript app from the box (asked for by the user on
+# 2026-12-04). It is not part of the alert stack or viz: a Python app in
+# /opt/earnings-transcript-app run only by root's crontab (auto_ingest*.py,
+# daily 11:00 and Sundays 07:00 UTC), which had been failing on every symbol.
+#   inspect  read-only: the folder, its databases, its git remote, and everything
+#            on the box that runs or points at it (cron, systemd, pm2, nginx,
+#            docker, logrotate)
+#   apply    stops if a process is running from the folder or nginx serves it;
+#            saves the folder (without virtualenvs, node_modules and caches), its
+#            cron lines and its log to /root/transcript-app-backup-<time>, then
+#            removes the cron lines, any systemd unit that runs it, the folder
+#            and its log. Nothing else on the box is touched. Python packages it
+#            installed system-wide stay (other things may use them).
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "inspect | apply"
+        required: true
+        default: inspect
+        type: choice
+        options: [inspect, apply]
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Over SSH
+        env:
+          SSHPASS: ${{ secrets.VULTR_SSH_PASSWORD }}
+          VHOST: ${{ vars.VULTR_HOST || '45.63.20.126' }}
+          VUSER: ${{ vars.VULTR_USER || 'root' }}
+          MODE: ${{ github.event.inputs.mode }}
+        run: |
+          if [ -z "$SSHPASS" ]; then echo "::error::VULTR_SSH_PASSWORD not set"; exit 1; fi
+          case "$MODE" in inspect|apply) ;; *) echo "::error::bad mode $MODE"; exit 1;; esac
+          timeout 300 sudo apt-get update -qq && timeout 300 sudo apt-get install -y -qq sshpass
+          SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30 -o ServerAliveInterval=30"
+          timeout 900 sshpass -e ssh $SSHOPTS "$VUSER@$VHOST" "MODE=$MODE bash -s" <<'REMOTE'
+            set -uo pipefail
+            h() { echo; echo "════ $* ════"; }
+            mask() { sed -E 's#(://[^:/@ ]+:)[^@ ]+@#\1***@#g; s#((key|token|secret|pass|password|pwd)[A-Za-z_]*[=:][ ]*)[^ "]+#\1***#Ig'; }
+            APP=/opt/earnings-transcript-app
+            LOG=/var/log/transcript_ingestion.log
+
+            h "the folder"
+            if [ ! -d "$APP" ]; then echo "$APP does not exist"; fi
+            if [ -d "$APP" ]; then
+              du -sh "$APP"
+              du -sh "$APP"/* "$APP"/.[!.]* 2>/dev/null | sort -rh | head -15
+              echo "-- databases and data files:"
+              find "$APP" \( -name node_modules -o -name venv -o -name .venv -o -name .git \) -prune -o -type f \( -name '*.db' -o -name '*.sqlite*' -o -name '*.json' -o -name '*.csv' -o -name '*.parquet' \) -size +20k -printf '%10s  %TY-%Tm-%Td  %p\n' 2>/dev/null | sort -rn | head -15
+              echo "-- git:"
+              if [ -d "$APP/.git" ]; then
+                git -C "$APP" remote -v 2>/dev/null | sed -E "s#://[^/@ ]+@#://***@#" | head -2
+                git -C "$APP" log -1 --format='last commit %h %ci %s' 2>/dev/null
+                echo "uncommitted changes: $(git -C "$APP" status --porcelain 2>/dev/null | wc -l) files"
+              else
+                echo "(not a git checkout)"
+              fi
+              echo "-- .env keys (names only):"
+              for f in "$APP/.env" "$APP/backend/.env"; do [ -f "$f" ] && echo "$f: $(grep -oE '^[A-Za-z_][A-Za-z0-9_]*' "$f" | tr '\n' ' ')"; done
+            fi
+
+            h "what runs it or points at it"
+            echo "-- processes running from it:"
+            RUNNING=$(ps -eo pid,etime,args | grep -F "$APP" | grep -v grep | grep -vF "bash -s")
+            [ -n "$RUNNING" ] && echo "$RUNNING" | cut -c1-200 || echo "(none)"
+            for p in $(pgrep -f . 2>/dev/null); do
+              [ "$(readlink "/proc/$p/cwd" 2>/dev/null)" = "$APP" ] && echo "cwd in it: $(ps -o pid=,args= -p "$p" | cut -c1-160)"
+            done
+            echo "-- root's crontab lines:"
+            crontab -l 2>/dev/null | grep -nF "$APP" || echo "(none)"
+            echo "-- other cron files:"
+            grep -rlsF -e "$APP" -e transcript_ingest /etc/cron* /var/spool/cron 2>/dev/null | grep -v "/var/spool/cron/crontabs/root$" || echo "(none)"
+            echo "-- systemd units:"
+            UNITS=$(grep -rlsF "$APP" /etc/systemd/system /lib/systemd/system 2>/dev/null | grep -E '\.(service|timer)$' | grep -v '\.wants/')
+            if [ -n "$UNITS" ]; then for u in $UNITS; do echo "$u ($(systemctl is-active "$(basename "$u")" 2>/dev/null))"; done; else echo "(none)"; fi
+            echo "-- pm2:"
+            pm2 jlist 2>/dev/null | grep -qF "$APP" && echo "pm2 runs something from it" || echo "(none)"
+            echo "-- nginx:"
+            NGINX=$(grep -rlsF -e "$APP" -e earnings-transcript -e transcript /etc/nginx 2>/dev/null)
+            [ -n "$NGINX" ] && echo "$NGINX" || echo "(none)"
+            echo "-- docker:"
+            docker ps -a --format '{{.Names}} {{.Image}} {{.Status}}' 2>/dev/null | grep -i transcript || echo "(none)"
+            echo "-- logrotate:"
+            grep -rlsF -e "$LOG" -e transcript /etc/logrotate.d 2>/dev/null || echo "(none)"
+            echo "-- other files under /etc and /root that mention it:"
+            grep -rlsF "$APP" /etc /root 2>/dev/null --exclude-dir="native-pg-backup-*" --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=.cache \
+              | grep -vE "^/root/(native-pg-backup|side-fixes-backup|transcript-app-backup)" | grep -vxF "$NGINX" | head -10 || true
+
+            h "its log"
+            ls -la "$LOG"* 2>/dev/null || echo "(no log)"
+            echo "-- last run:"
+            tail -8 "$LOG" 2>/dev/null | mask | cut -c1-200
+
+            [ "$MODE" = apply ] || exit 0
+            [ -d "$APP" ] || { echo "nothing to remove"; exit 0; }
+
+            h "apply: checks"
+            [ -z "$RUNNING" ] || { echo "::error::something is running from $APP; nothing changed"; exit 1; }
+            [ -z "$NGINX" ] || { echo "::error::nginx config mentions the app ($NGINX); nothing changed"; exit 1; }
+            echo "nothing running from it, nginx doesn't serve it"
+
+            h "apply: backup"
+            B="/root/transcript-app-backup-$(date -u +%Y%m%dT%H%M%SZ)"
+            mkdir -m 700 -p "$B" || { echo "::error::could not create $B; nothing changed"; exit 1; }
+            tar -C /opt -czf "$B/earnings-transcript-app.tar.gz" \
+              --exclude=node_modules --exclude=venv --exclude=.venv --exclude=__pycache__ --exclude=.cache --exclude='*.pyc' \
+              earnings-transcript-app \
+              || { echo "::error::tar failed; nothing changed"; exit 1; }
+            n=$(tar -tzf "$B/earnings-transcript-app.tar.gz" | wc -l)
+            [ "$n" -gt 1 ] || { echo "::error::backup lists $n entries; nothing changed"; exit 1; }
+            crontab -l > "$B/crontab-before.txt" 2>/dev/null || { echo "::error::could not save the crontab; nothing changed"; exit 1; }
+            [ -f "$LOG" ] && gzip -c "$LOG" > "$B/transcript_ingestion.log.gz"
+            for u in $UNITS; do cp -a "$u" "$B/"; done
+            chmod 600 "$B"/*
+            echo "folder backup: $(du -h "$B/earnings-transcript-app.tar.gz" | cut -f1), $n entries"
+            ls -la "$B"
+
+            h "apply: removing"
+            before=$(wc -l < "$B/crontab-before.txt")
+            { grep -vF "$APP" "$B/crontab-before.txt" || true; } | crontab - || { echo "::error::crontab update failed; nothing else changed (crontab saved in $B)"; exit 1; }
+            echo "crontab: $before lines before, $(crontab -l 2>/dev/null | wc -l) now"
+            for u in $UNITS; do
+              systemctl disable --now "$(basename "$u")" 2>&1 | sed 's/^/  /'
+              rm -f "$u" && echo "removed $u"
+            done
+            [ -n "$UNITS" ] && systemctl daemon-reload
+            rm -rf /opt/earnings-transcript-app
+            rm -f /var/log/transcript_ingestion.log /var/log/transcript_ingestion.log.*
+
+            h "after"
+            [ -e "$APP" ] && echo "::error::$APP still exists" || echo "$APP removed"
+            ls "$LOG"* 2>/dev/null || echo "log removed"
+            echo "-- root's crontab now (masked):"
+            crontab -l 2>/dev/null | grep -vE '^\s*(#|$)' | mask
+            df -h / | tail -1
+            echo "-- the stacks (untouched):"
+            docker ps --format '{{.Names}}  {{.Status}}' | grep -E "stockalert"
+            pm2 jlist 2>/dev/null | grep -oE '"name":"[^"]+"' | sort -u
+            echo "backup: $B"
+          REMOTE
