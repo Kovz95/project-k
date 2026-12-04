@@ -235,6 +235,35 @@ message SendTickerDiscordChannelTestMessageResponse {
   string error_message = 2;
 }
 
+// ---------------------------------------------------------------------------
+// Delivery switches: whether anything goes to Discord at all. Stored in
+// app_documents "discord_delivery" (discord/delivery.go); the worker and
+// alert_service check them before each send, so a change applies within
+// seconds, runs in progress included. The in-app inbox stores alerts either
+// way. Test messages from the channel pages still send.
+// ---------------------------------------------------------------------------
+
+message DiscordDelivery {
+  // Triggered alerts (the embeds) go to Discord.
+  bool alerts_enabled = 1;
+  // Job status messages (run started, complete, skipped, failed, worker
+  // online/stopped) go to the status webhooks.
+  bool status_enabled = 2;
+  // DISCORD_SEND_ENABLED on the server. When false nothing reaches Discord,
+  // whatever the two switches say.
+  bool server_send_enabled = 3;
+  // Unset until the switches are first saved.
+  google.protobuf.Timestamp updated_at = 4;
+}
+
+message GetDiscordDeliveryRequest {}
+
+// Fields left unset keep their current value.
+message SetDiscordDeliveryRequest {
+  optional bool alerts_enabled = 1;
+  optional bool status_enabled = 2;
+}
+
 service DiscordConfigService {
   // Hourly
   rpc GetHourlyDiscordConfig(GetHourlyDiscordConfigRequest) returns (GetHourlyDiscordConfigResponse);
@@ -276,4 +305,8 @@ service DiscordConfigService {
   rpc UpdateTickerDiscordChannel(UpdateTickerDiscordChannelRequest) returns (UpdateTickerDiscordChannelResponse);
   rpc DeleteTickerDiscordChannel(DeleteTickerDiscordChannelRequest) returns (DeleteTickerDiscordChannelResponse);
   rpc SendTickerDiscordChannelTestMessage(SendTickerDiscordChannelTestMessageRequest) returns (SendTickerDiscordChannelTestMessageResponse);
+
+  // Delivery switches
+  rpc GetDiscordDelivery(GetDiscordDeliveryRequest) returns (DiscordDelivery);
+  rpc SetDiscordDelivery(SetDiscordDeliveryRequest) returns (DiscordDelivery);
 }

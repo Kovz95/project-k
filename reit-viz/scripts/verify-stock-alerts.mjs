@@ -61,6 +61,7 @@ async function signInContext(ctx) {
 // Actions a page may call while it is checked. Anything else through /api/sa is refused.
 const READ_ACTIONS = new Set([
   "breadth-actions.getBreadth",
+  "discord-delivery-actions.getDiscordDelivery",
   "dashboard-actions.getDashboardStats",
   "dashboard-actions.getTriggerCountByDay",
   "dashboard-actions.getDashboardAlerts",
@@ -945,6 +946,36 @@ try {
   await page.screenshot({ path: path.join(OUT, "new-breadth.png") });
   await page.keyboard.press("Escape");
   await page.evaluate(() => localStorage.removeItem("stock-alerts:breadth:v1"));
+
+  // ── Discord on/off (viz-only; read here, never pressed) ──
+  // The two switches sit above each Discord page and show GetDiscordDelivery,
+  // the sidebar's "alerts off" note follows them, and other pages have neither switch.
+  const delivery = await callRead("discord-delivery-actions", "getDiscordDelivery", []).catch((e) => ({ error: e.message }));
+  const ddSeen = [];
+  for (const p of ["/discord", "/discord/custom", "/discord/tickers"]) {
+    await page.goto(vizUrl(p), { waitUntil: "domcontentloaded" });
+    await waitFor(page, () => page.evaluate(() => !!document.querySelector('[data-testid="discord-delivery"][data-alerts]')), 60000, `Discord switches on ${p}`);
+    ddSeen.push(
+      await page.evaluate((p) => {
+        const box = document.querySelector('[data-testid="discord-delivery"]');
+        const sw = (id) => document.querySelector(`[data-testid="${id}"]`)?.getAttribute("aria-checked") ?? null;
+        return { p, alerts: box?.getAttribute("data-alerts") ?? null, status: box?.getAttribute("data-status") ?? null, alertsSwitch: sw("discord-delivery-alerts"), statusSwitch: sw("discord-delivery-status"), note: !!document.querySelector('[data-testid="discord-off-note"]') };
+      }, p),
+    );
+  }
+  const ddWant = { alerts: String(delivery.alertsEnabled), status: String(delivery.statusEnabled) };
+  check(
+    "Discord on/off: both switches on each Discord page, matching GetDiscordDelivery",
+    !delivery.error && ddSeen.every((d) => d.alerts === ddWant.alerts && d.status === ddWant.status && d.alertsSwitch === ddWant.alerts && d.statusSwitch === ddWant.status),
+    delivery.error ?? `service ${JSON.stringify(ddWant)}, pages ${JSON.stringify(ddSeen.map(({ p, alertsSwitch, statusSwitch }) => [p, alertsSwitch, statusSwitch]))}`,
+  );
+  const ddNote = !(delivery.alertsEnabled && delivery.serverSendEnabled);
+  check(`Discord on/off: the sidebar's "alerts off" note is ${ddNote ? "shown" : "hidden"}`, !delivery.error && ddSeen.every((d) => d.note === ddNote), JSON.stringify(ddSeen.map((d) => d.note)));
+  await page.screenshot({ path: path.join(OUT, "new-discord-delivery.png") });
+  await page.goto(vizUrl("/scheduler"), { waitUntil: "domcontentloaded" });
+  await waitFor(page, async () => (await page.$('[data-testid="sa-sidebar"]')) !== null, 60000, "scheduler page");
+  await sleep(1000);
+  check("Discord on/off: no switches on other pages", (await page.$('[data-testid="discord-delivery"]')) === null);
 
   await page.goto(vizUrl("/"), { waitUntil: "domcontentloaded" });
   await waitFor(page, async () => /Active Alerts/.test(await textOf(page, '[class*="@container/main"]')), 60000, "dashboard again");

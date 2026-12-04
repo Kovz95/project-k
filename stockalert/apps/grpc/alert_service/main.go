@@ -159,6 +159,9 @@ func main() {
 		slog.Warn("discord router init failed, using defaults", "error", err)
 	}
 	notifier := discord.NewNotifier()
+	// The app's Discord switches (Stock Alerts › Discord) apply to
+	// EvaluateExchange's sends too.
+	notifier.Delivery = discord.NewDeliveryGate(queries, discord.DefaultDeliveryTTL, slog.Default())
 	accum := discord.NewAccumulator(notifier)
 
 	// Price updater (nil-safe: EvaluateExchange returns an error if apiKey is missing)

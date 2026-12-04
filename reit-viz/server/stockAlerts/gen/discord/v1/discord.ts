@@ -290,6 +290,32 @@ export interface SendTickerDiscordChannelTestMessageResponse {
   errorMessage: string;
 }
 
+export interface DiscordDelivery {
+  /** Triggered alerts (the embeds) go to Discord. */
+  alertsEnabled: boolean;
+  /**
+   * Job status messages (run started, complete, skipped, failed, worker
+   * online/stopped) go to the status webhooks.
+   */
+  statusEnabled: boolean;
+  /**
+   * DISCORD_SEND_ENABLED on the server. When false nothing reaches Discord,
+   * whatever the two switches say.
+   */
+  serverSendEnabled: boolean;
+  /** Unset until the switches are first saved. */
+  updatedAt?: Date | undefined;
+}
+
+export interface GetDiscordDeliveryRequest {
+}
+
+/** Fields left unset keep their current value. */
+export interface SetDiscordDeliveryRequest {
+  alertsEnabled?: boolean | undefined;
+  statusEnabled?: boolean | undefined;
+}
+
 function createBaseGetHourlyDiscordConfigRequest(): GetHourlyDiscordConfigRequest {
   return {};
 }
@@ -4399,6 +4425,257 @@ export const SendTickerDiscordChannelTestMessageResponse: MessageFns<SendTickerD
   },
 };
 
+function createBaseDiscordDelivery(): DiscordDelivery {
+  return { alertsEnabled: false, statusEnabled: false, serverSendEnabled: false, updatedAt: undefined };
+}
+
+export const DiscordDelivery: MessageFns<DiscordDelivery> = {
+  encode(message: DiscordDelivery, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.alertsEnabled !== false) {
+      writer.uint32(8).bool(message.alertsEnabled);
+    }
+    if (message.statusEnabled !== false) {
+      writer.uint32(16).bool(message.statusEnabled);
+    }
+    if (message.serverSendEnabled !== false) {
+      writer.uint32(24).bool(message.serverSendEnabled);
+    }
+    if (message.updatedAt !== undefined) {
+      Timestamp.encode(toTimestamp(message.updatedAt), writer.uint32(34).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): DiscordDelivery {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseDiscordDelivery();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.alertsEnabled = reader.bool();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.statusEnabled = reader.bool();
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.serverSendEnabled = reader.bool();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.updatedAt = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): DiscordDelivery {
+    return {
+      alertsEnabled: isSet(object.alertsEnabled)
+        ? globalThis.Boolean(object.alertsEnabled)
+        : isSet(object.alerts_enabled)
+        ? globalThis.Boolean(object.alerts_enabled)
+        : false,
+      statusEnabled: isSet(object.statusEnabled)
+        ? globalThis.Boolean(object.statusEnabled)
+        : isSet(object.status_enabled)
+        ? globalThis.Boolean(object.status_enabled)
+        : false,
+      serverSendEnabled: isSet(object.serverSendEnabled)
+        ? globalThis.Boolean(object.serverSendEnabled)
+        : isSet(object.server_send_enabled)
+        ? globalThis.Boolean(object.server_send_enabled)
+        : false,
+      updatedAt: isSet(object.updatedAt)
+        ? fromJsonTimestamp(object.updatedAt)
+        : isSet(object.updated_at)
+        ? fromJsonTimestamp(object.updated_at)
+        : undefined,
+    };
+  },
+
+  toJSON(message: DiscordDelivery): unknown {
+    const obj: any = {};
+    if (message.alertsEnabled !== false) {
+      obj.alertsEnabled = message.alertsEnabled;
+    }
+    if (message.statusEnabled !== false) {
+      obj.statusEnabled = message.statusEnabled;
+    }
+    if (message.serverSendEnabled !== false) {
+      obj.serverSendEnabled = message.serverSendEnabled;
+    }
+    if (message.updatedAt !== undefined) {
+      obj.updatedAt = message.updatedAt.toISOString();
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<DiscordDelivery>, I>>(base?: I): DiscordDelivery {
+    return DiscordDelivery.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<DiscordDelivery>, I>>(object: I): DiscordDelivery {
+    const message = createBaseDiscordDelivery();
+    message.alertsEnabled = object.alertsEnabled ?? false;
+    message.statusEnabled = object.statusEnabled ?? false;
+    message.serverSendEnabled = object.serverSendEnabled ?? false;
+    message.updatedAt = object.updatedAt ?? undefined;
+    return message;
+  },
+};
+
+function createBaseGetDiscordDeliveryRequest(): GetDiscordDeliveryRequest {
+  return {};
+}
+
+export const GetDiscordDeliveryRequest: MessageFns<GetDiscordDeliveryRequest> = {
+  encode(_: GetDiscordDeliveryRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetDiscordDeliveryRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetDiscordDeliveryRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(_: any): GetDiscordDeliveryRequest {
+    return {};
+  },
+
+  toJSON(_: GetDiscordDeliveryRequest): unknown {
+    const obj: any = {};
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetDiscordDeliveryRequest>, I>>(base?: I): GetDiscordDeliveryRequest {
+    return GetDiscordDeliveryRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetDiscordDeliveryRequest>, I>>(_: I): GetDiscordDeliveryRequest {
+    const message = createBaseGetDiscordDeliveryRequest();
+    return message;
+  },
+};
+
+function createBaseSetDiscordDeliveryRequest(): SetDiscordDeliveryRequest {
+  return { alertsEnabled: undefined, statusEnabled: undefined };
+}
+
+export const SetDiscordDeliveryRequest: MessageFns<SetDiscordDeliveryRequest> = {
+  encode(message: SetDiscordDeliveryRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.alertsEnabled !== undefined) {
+      writer.uint32(8).bool(message.alertsEnabled);
+    }
+    if (message.statusEnabled !== undefined) {
+      writer.uint32(16).bool(message.statusEnabled);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SetDiscordDeliveryRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSetDiscordDeliveryRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.alertsEnabled = reader.bool();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.statusEnabled = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SetDiscordDeliveryRequest {
+    return {
+      alertsEnabled: isSet(object.alertsEnabled)
+        ? globalThis.Boolean(object.alertsEnabled)
+        : isSet(object.alerts_enabled)
+        ? globalThis.Boolean(object.alerts_enabled)
+        : undefined,
+      statusEnabled: isSet(object.statusEnabled)
+        ? globalThis.Boolean(object.statusEnabled)
+        : isSet(object.status_enabled)
+        ? globalThis.Boolean(object.status_enabled)
+        : undefined,
+    };
+  },
+
+  toJSON(message: SetDiscordDeliveryRequest): unknown {
+    const obj: any = {};
+    if (message.alertsEnabled !== undefined) {
+      obj.alertsEnabled = message.alertsEnabled;
+    }
+    if (message.statusEnabled !== undefined) {
+      obj.statusEnabled = message.statusEnabled;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SetDiscordDeliveryRequest>, I>>(base?: I): SetDiscordDeliveryRequest {
+    return SetDiscordDeliveryRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SetDiscordDeliveryRequest>, I>>(object: I): SetDiscordDeliveryRequest {
+    const message = createBaseSetDiscordDeliveryRequest();
+    message.alertsEnabled = object.alertsEnabled ?? undefined;
+    message.statusEnabled = object.statusEnabled ?? undefined;
+    return message;
+  },
+};
+
 export type DiscordConfigServiceDefinition = typeof DiscordConfigServiceDefinition;
 export const DiscordConfigServiceDefinition = {
   name: "DiscordConfigService",
@@ -4650,6 +4927,23 @@ export const DiscordConfigServiceDefinition = {
       responseStream: false,
       options: {},
     },
+    /** Delivery switches */
+    getDiscordDelivery: {
+      name: "GetDiscordDelivery",
+      requestType: GetDiscordDeliveryRequest,
+      requestStream: false,
+      responseType: DiscordDelivery,
+      responseStream: false,
+      options: {},
+    },
+    setDiscordDelivery: {
+      name: "SetDiscordDelivery",
+      requestType: SetDiscordDeliveryRequest,
+      requestStream: false,
+      responseType: DiscordDelivery,
+      responseStream: false,
+      options: {},
+    },
   },
 } as const;
 
@@ -4780,6 +5074,15 @@ export interface DiscordConfigServiceImplementation<CallContextExt = {}> {
     request: SendTickerDiscordChannelTestMessageRequest,
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<SendTickerDiscordChannelTestMessageResponse>>;
+  /** Delivery switches */
+  getDiscordDelivery(
+    request: GetDiscordDeliveryRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<DiscordDelivery>>;
+  setDiscordDelivery(
+    request: SetDiscordDeliveryRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<DiscordDelivery>>;
 }
 
 export interface DiscordConfigServiceClient<CallOptionsExt = {}> {
@@ -4909,6 +5212,15 @@ export interface DiscordConfigServiceClient<CallOptionsExt = {}> {
     request: DeepPartial<SendTickerDiscordChannelTestMessageRequest>,
     options?: CallOptions & CallOptionsExt,
   ): Promise<SendTickerDiscordChannelTestMessageResponse>;
+  /** Delivery switches */
+  getDiscordDelivery(
+    request: DeepPartial<GetDiscordDeliveryRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<DiscordDelivery>;
+  setDiscordDelivery(
+    request: DeepPartial<SetDiscordDeliveryRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<DiscordDelivery>;
 }
 
 type Builtin = Date | Function | Uint8Array | string | number | boolean | undefined;

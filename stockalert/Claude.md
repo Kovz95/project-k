@@ -333,6 +333,14 @@ Routes include: `/` (dashboard), `/alerts` (+ `/add`, `/audit`, `/history`,
 - Job queue only. Address via `REDIS_ADDR` (`redis:6379` in compose; host **6378**).
 
 ### Discord routing
+- **On/off switches** (`discord/delivery.go`): `app_documents`
+  `discord_delivery` = `{"alerts": bool, "status": bool}` (missing = on), set
+  from viz's Discord pages through `DiscordConfigService.Get/SetDiscordDelivery`.
+  The worker's and alert_service's `Notifier.Delivery` (a `DeliveryGate`,
+  re-read every 15 s) checks `alerts` in `SendEmbeds`/`Accumulator.FlushAll`
+  (an off batch is dropped, not kept for later) and `status` in `SendMessage`.
+  `DISCORD_SEND_ENABLED` still overrides both. The inbox stores alerts either
+  way, and the channel pages' test sends ignore the switches.
 - `discord.Router` loads `discord_channels_config` from `app_documents` at
   startup and caches `stock_metadata`, mapping ticker/timeframe/economy →
   webhook URL. Embeds are batched (≤10/message) and rate-limited (~2s/webhook).

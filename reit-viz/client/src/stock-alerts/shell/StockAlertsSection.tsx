@@ -11,6 +11,7 @@ import { Route, Switch, useLocation } from "wouter";
 import { ExternalLink, Loader2 } from "lucide-react";
 import Link from "@/stock-alerts/lib/nav";
 import { InboxNavBadge } from "@/stock-alerts/components/inbox/inbox-nav-badge";
+import { DiscordDeliveryBar, DiscordOffNote } from "@/stock-alerts/viz/discord-delivery/DiscordDelivery";
 import { cn } from "@/lib/utils";
 import { OLD_SITE, SECTION_GROUPS } from "./pages";
 import { stockAlertsQueryClient } from "./queryClient";
@@ -68,7 +69,10 @@ function Sidebar() {
     <aside className="w-48 flex-shrink-0 overflow-y-auto border-r border-border bg-card py-2 text-xs" data-testid="sa-sidebar">
       {SECTION_GROUPS.map((g) => (
         <div key={g.label} className="mb-2">
-          <div className="px-3 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">{g.label}</div>
+          <div className="px-3 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+            {g.label}
+            {g.label === "Discord" && <DiscordOffNote />}
+          </div>
           {g.pages.map(({ path, label, icon: Icon, ported, badge }) => {
             const testid = `sa-nav-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
             const cls = "mx-1 flex items-center gap-2 rounded px-2 py-1.5";
@@ -137,6 +141,8 @@ export default function StockAlertsSection() {
       <div className="flex h-full min-h-0" data-testid="stock-alerts-section">
         <Sidebar />
         <main ref={mainRef} className="h-full min-w-0 flex-1 overflow-y-auto">
+          {/* viz-owned: the Discord on/off switches, above every Discord page. */}
+          {location.startsWith("/discord") && <DiscordDeliveryBar />}
           <Suspense
             fallback={
               <div className="flex h-full items-center justify-center gap-2 text-xs text-muted-foreground">

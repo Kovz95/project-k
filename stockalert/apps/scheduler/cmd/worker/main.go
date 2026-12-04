@@ -164,6 +164,9 @@ func main() {
 	// Decide "already triggered today" on the exchange's local calendar day.
 	checker.SetExchangeLocationFunc(calendar.LocationFor)
 	notifier := discord.NewNotifier()
+	// The app's Discord switches (Stock Alerts › Discord): checked before each
+	// alert batch and status message.
+	notifier.Delivery = discord.NewDeliveryGate(queries, discord.DefaultDeliveryTTL, logger)
 	accum := discord.NewAccumulator(notifier)
 	fmpClient := price.NewFMPClient(cfg.FMPAPIKey)
 	updater := price.NewUpdater(queries, fmpClient, logger, cfg.FMPDailyConcurrency, cfg.FMPWeeklyConcurrency, cfg.FMPMonthlyConcurrency, cfg.FMPHourlyConcurrency)

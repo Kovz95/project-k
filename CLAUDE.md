@@ -94,7 +94,11 @@ page (plan phases P1–P7). How it fits together:
   block. The first is **Breadth** (`viz/breadth/`, Data group;
   `reit-viz/docs/breadth-plan.md`): the share of each RBICS level / country /
   exchange / portfolio above one or two moving averages, from
-  `PriceService.GetBreadth`.
+  `PriceService.GetBreadth`. Not a page but the same pattern: **Discord on/off**
+  (`viz/discord-delivery/`, `vizActions/discord-delivery-actions.ts`), two
+  switches (alerts, job status) that the shell shows above every `/discord*`
+  page, plus an "alerts off" note on the sidebar's Discord heading; the worker
+  reads them before each send (`stockalert/discord/delivery.go`).
 - Check with `node reit-viz/scripts/verify-stock-alerts.mjs [vizBase] [oldSite]`
   (read-only; compares each ported page with the old site's, before and after
   its steps; it presses Add Alert's save in both tabs, blocked in the browser,
