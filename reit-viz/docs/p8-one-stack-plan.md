@@ -4,8 +4,18 @@ Status: **in progress**. Step 0 done (inspection run 2026-12-04, see "What
 Step 0 found"). Step 1 deployed 2026-12-04 (merge 27c683bf) and verified from
 outside. Step 2 (viz login) live 2026-12-04: merge 0b41a484 deployed, then
 `server-p8-login.yml` apply at 16:39 UTC; verify-prod.yml `login` 14/14 and
-`checker` 126/126. Step 4 (the domain) built 2026-12-04 and moved ahead of
-Step 3, which it doesn't need: viz stays on 127.0.0.1:3000 either way.
+`checker` 126/126. Step 4 (the domain) is live, moved ahead of Step 3, which
+it doesn't need (viz stays on 127.0.0.1:3000 either way):
+- merge facd8bd4 deployed 2026-12-04;
+- `server-p8-domain.yml` apply at 17:58 UTC;
+- verify-prod.yml `login` 22/22, `checker` (old site `none`) 108/108.
+
+The first checker run failed one check: a workspace's saved time moved,
+from a save outside the run. Its browser's writes were all blocked. The
+re-run passed.
+
+The old Next UI still runs on 127.0.0.1:8501 with no public route; removing
+it is Step 5.
 Parent plan: [stock-alerts-merge-plan.md](stock-alerts-merge-plan.md) (P0–P7
 are built and deployed). This file replaces that plan's short P8 section and
 reorders it after an inventory of the prod box.
