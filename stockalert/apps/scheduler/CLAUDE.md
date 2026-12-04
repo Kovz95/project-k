@@ -125,7 +125,7 @@ Thin wrappers that implement `asynq.Handler`. Each unmarshals the `Payload` and 
 
 Runs every 15 minutes. For each cycle:
 
-- **Daily:** Enqueues with `ProcessAt(market close + 40min)`, `Unique(12h)` (Buenos Aires +150, Budapest and Mexico +90: `calendar.DailyRunOffset`). Only on trading days. Half-days use the REGULAR close + 40 (FMP's bar isn't final at the early close + 40; see `calendar/daily_final.go`).
+- **Daily:** Enqueues with `ProcessAt(market close + 40min)`, `Unique(12h)` (Buenos Aires +150, Budapest and Mexico +90: `calendar.DailyRunOffset`). Only on trading days. A scheduled (not "Run now", `Payload.Manual`) daily/weekly/monthly task that fires after the close but before the bar is final was queued before its run time moved; it finishes as a no-op so its uniqueness lock is released and the next cycle re-queues it (`internal/handler/early.go`). Half-days use the REGULAR close + 40 (FMP's bar isn't final at the early close + 40; see `calendar/daily_final.go`).
 - **Weekly:** Same as daily, but only on Fridays.
 - **Hourly:** Enqueues with `ProcessAt(candle close + 10min)`, `Unique(1h)`. Only when exchange is open **and** some alert on that exchange needs hourly bars (`internal/hourlyneed`, built on the shared `alert.NeedsHourly` / `alert.ReadTickers`); otherwise no task and no FMP candle probe (logged as `hourly_skipped_no_alerts`). Nothing happens at alert-creation time: a new hourly alert is picked up by the next 15-min cycle. A stopped (paused) hourly queue stays stopped. The scheduler gRPC service applies the same rule for the Scheduler Status page's hourly rows and its Start button (`apps/grpc/scheduler_service/hourly_need.go`).
 
