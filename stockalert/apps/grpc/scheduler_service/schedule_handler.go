@@ -383,7 +383,7 @@ func buildDailyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[s
 // foreign-tz label for non-US exchanges. The close comes from the calendar
 // (the early close on a half-day), not run − 40 min: a half-day runs at the
 // regular close + 40 (calendar/daily_final.go). Exchanges without session data
-// fall back to run − 40 min.
+// fall back to the run less its offset (calendar.DailyRunOffset).
 func closeLocal(sym string, run time.Time, tz string) string {
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
@@ -392,7 +392,7 @@ func closeLocal(sym string, run time.Time, tz string) string {
 	if c, ok := calendar.SessionClose(sym, run); ok {
 		return c.In(loc).Format("3:04 PM")
 	}
-	return run.Add(-40 * time.Minute).In(loc).Format("3:04 PM")
+	return run.Add(-calendar.DailyRunOffset(sym)).In(loc).Format("3:04 PM")
 }
 
 // buildWeeklyRows: same close times as daily but time-remaining is to next Friday's run.

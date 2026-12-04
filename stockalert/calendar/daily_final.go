@@ -25,14 +25,14 @@ func civilDate(t time.Time) time.Time {
 
 // DailyBarFinalAt returns when the exchange's daily bar for the civil date day
 // (its year, month and day; the clock and zone are ignored) is final: that
-// date's regular session close in the exchange's zone plus dailyRunOffset, the
+// date's regular session close in the exchange's zone plus DailyRunOffset, the
 // time the daily job runs. ok is false for an exchange without session data.
 func DailyBarFinalAt(exchange string, day time.Time) (time.Time, bool) {
 	loc, h, m, ok := closeLocation(exchange)
 	if !ok {
 		return time.Time{}, false
 	}
-	return dailyRunForLocalDay(loc, day, h, m), true
+	return dailyRunForLocalDay(exchange, loc, day, h, m), true
 }
 
 // DailyBarFinal reports whether the exchange's daily bar dated date (a civil
