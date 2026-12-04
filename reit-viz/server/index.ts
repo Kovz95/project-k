@@ -151,10 +151,10 @@ installOldSiteRedirects(app);
   }
 
   // Serve the API and the client on PORT (default 5000) and LISTEN_HOST
-  // (default 0.0.0.0). Prod's pm2 install sets LISTEN_HOST=127.0.0.1
-  // (deploy-full.yml), so the port is reachable only through nginx; a container
-  // keeps 0.0.0.0 and compose publishes it on 127.0.0.1
-  // (docs/p8-one-stack-plan.md, Step 1).
+  // (default 0.0.0.0). On prod viz runs in a container (P8 Step 3,
+  // Dockerfile.runtime: PORT 3000, 0.0.0.0 inside) that compose publishes on
+  // 127.0.0.1 only, so the port is reachable only through nginx. pm2 used to
+  // set LISTEN_HOST=127.0.0.1 for the same reason (docs/p8-one-stack-plan.md).
   const port = parseInt(process.env.PORT || "5000", 10);
   const host = process.env.LISTEN_HOST || "0.0.0.0";
   httpServer.listen(

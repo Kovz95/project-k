@@ -3,8 +3,8 @@ version: "3.8"
 # Host ports are published on 127.0.0.1 only. Docker-published ports skip the
 # host firewall, so publishing them on every interface put Postgres, Redis,
 # Envoy and the old UI on the internet (found 2026-12-04; see
-# reit-viz/docs/p8-one-stack-plan.md, Step 1). viz under pm2 on the same box
-# dials Envoy on 127.0.0.1:8081, nginx proxies to 127.0.0.1, and local tools
+# reit-viz/docs/p8-one-stack-plan.md, Step 1). viz (the `viz` service, prod
+# only) dials Envoy as envoy:8081, nginx proxies to 127.0.0.1, and local tools
 # use localhost.
 
 services:
@@ -173,7 +173,7 @@ services:
     image: envoyproxy/envoy:v1.31-latest
     container_name: stockalert-envoy
     restart: unless-stopped
-    # Containers reach it as envoy:8081; viz under pm2 as 127.0.0.1:8081.
+    # Containers (viz included) reach it as envoy:8081; host tools as 127.0.0.1:8081.
     ports:
       - "127.0.0.1:8081:8081"
     volumes:
@@ -204,6 +204,46 @@ services:
     depends_on:
       envoy:
         condition: service_started
+
+  # viz (reit-viz/), the site itself, since P8 Step 3
+  # (reit-viz/docs/p8-one-stack-plan.md). Prod only: deploy-stack.yml ships the
+  # CI-built release into ./viz (its build context, gitignored) and runs compose
+  # with this profile; prod's .env also sets COMPOSE_PROFILES=viz, so manual
+  # docker-compose commands there include it. Locally it stays off.
+  # Its state is the host's /opt/reit-viz (data/, uploads/, backups/, .env,
+  # data.db), where pm2 kept it. nginx proxies stockalertappkovich.com and
+  # the sslip.io address to 127.0.0.1:3000.
+  viz:
+    profiles: ["viz"]
+    build:
+      context: ./viz
+      dockerfile: Dockerfile.runtime
+    image: stockalert-viz:latest
+    container_name: stockalert-viz
+    restart: unless-stopped
+    # tini as PID 1: SIGTERM stops node at once (it has no handler of its own).
+    init: true
+    stop_grace_period: 30s
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ${VIZ_STATE_DIR:-/opt/reit-viz}:/state
+    environment:
+      - TZ=UTC
+    depends_on:
+      envoy:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3000/healthz"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
 
   autoheal:
     image: willfarrell/autoheal:latest

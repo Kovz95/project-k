@@ -56,3 +56,6 @@ db_backup.sql
 
 # Claude Code local (personal) settings
 .claude/settings.local.json
+
+# viz release staged by deploy-stack.yml (P8 Step 3): build context of the viz service
+/viz/
