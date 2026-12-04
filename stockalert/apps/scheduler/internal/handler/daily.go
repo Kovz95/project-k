@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/hibiken/asynq"
 
@@ -28,6 +29,9 @@ func (h *DailyHandler) ProcessTask(ctx context.Context, t *asynq.Task) error {
 		p.Timeframe = "daily"
 	}
 	h.Logger.Info("daily task received", "exchange", p.Exchange, "timeframe", p.Timeframe)
+	if h.skipEarlyScheduledRun(p, "daily", time.Now()) {
+		return nil
+	}
 	statusNotifier := h.statusNotifierFor("daily", "1d")
 	_, _, err := h.Execute(ctx, p.Exchange, "daily", statusNotifier)
 	return err

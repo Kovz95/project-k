@@ -20,6 +20,10 @@ import (
 type taskPayload struct {
 	Exchange  string `json:"exchange"`
 	Timeframe string `json:"timeframe"`
+	// Manual marks a "Run now" task: the worker runs it whenever it comes, where
+	// a scheduled one that fires before its session's bar is final is skipped
+	// (apps/scheduler/internal/handler/early.go).
+	Manual bool `json:"manual,omitempty"`
 }
 
 func taskName(timeframe string) string {
@@ -367,6 +371,7 @@ func (s *Server) RunExchangeJob(ctx context.Context, req *schedulerv1.RunExchang
 	payload, err := json.Marshal(taskPayload{
 		Exchange:  req.Exchange,
 		Timeframe: timeframe,
+		Manual:    true,
 	})
 	if err != nil {
 		s.logger.Error("RunExchangeJob: failed to marshal task payload",

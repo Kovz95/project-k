@@ -23,6 +23,10 @@ const (
 type Payload struct {
 	Exchange  string `json:"exchange"`
 	Timeframe string `json:"timeframe"` // "daily", "weekly", "monthly", "hourly"
+	// Manual marks a "Run now" task (scheduler_service RunExchangeJob), which
+	// runs whenever it's asked to. Scheduled tasks leave it unset; one that
+	// fires before its session's bar is final is skipped (handler/early.go).
+	Manual bool `json:"manual,omitempty"`
 }
 
 // TaskName returns the Asynq task type for the given timeframe.
