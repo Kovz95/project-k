@@ -2,7 +2,10 @@
 
 Status: **in progress**. Step 0 done (inspection run 2026-12-04, see "What
 Step 0 found"). Step 1 deployed 2026-12-04 (merge 27c683bf) and verified from
-outside. Step 2 built, waiting for the password secret and "go".
+outside. Step 2 (viz login) live 2026-12-04: merge 0b41a484 deployed, then
+`server-p8-login.yml` apply at 16:39 UTC; verify-prod.yml `login` 14/14 and
+`checker` 126/126. Step 4 (the domain) built 2026-12-04 and moved ahead of
+Step 3, which it doesn't need: viz stays on 127.0.0.1:3000 either way.
 Parent plan: [stock-alerts-merge-plan.md](stock-alerts-merge-plan.md) (P0–P7
 are built and deployed). This file replaces that plan's short P8 section and
 reorders it after an inventory of the prod box.
@@ -151,7 +154,11 @@ nothing.
 
 ### Step 2: login for viz
 
-Built (branch `feat/p8-step2-login`).
+Live since 2026-12-04 16:39 UTC (merge 0b41a484, then `server-p8-login.yml`
+apply). The apply run found X-Real-IP already set on the HTTPS site, removed
+the :8090 site and deleted its exact ufw rule; ufw still allows 8091–8094 as
+separate rules, a cleanup for later. Signed in from CI: `login` 14/14,
+`checker` 126/126.
 
 - **The login** (`server/auth.ts`): one password, kept in `/opt/reit-viz/.env`
   as a scrypt hash (`VIZ_LOGIN_HASH`), plus a random `VIZ_SESSION_SECRET`.
@@ -237,6 +244,35 @@ Built (branch `feat/p8-step2-login`).
   in the container log.
 
 ### Step 4: stockalertappkovich.com serves viz
+
+Built (branch `feat/p8-step4-domain`), ahead of Step 3. As built:
+
+- `server-p8-domain.yml` (`inspect | apply | rollback`). Its inspection
+  (2026-12-04) found:
+  - `streamlit` sends stockalertappkovich.com and www to the old UI, with
+    the domain's own certificate (certbot, renews on the timer);
+  - `stock-alert-app` (`listen 80; server_name _`) never matched anything,
+    because the IP's default server on 80 and 443 is the cut-plan site.
+
+  `apply` writes `stockalertappkovich`:
+  - port 80 redirects to https;
+  - 443 proxies to viz with the sslip.io site's settings;
+  - it removes both old sites (backups in `/root/p8-domain-backup`).
+- `server/oldSiteRedirects.ts`, after the login, on every host: the 24 Next
+  page paths (`shared/stockAlertsOldSite.ts`) answer with a 302 into the
+  section. `client/src/stock-alerts/shell/alertSiteHome.ts` sends a bare `/`
+  on the domain to `#/stock-alerts`; only a bare `/`, with no query or hash.
+- The checker takes `none` as its old site and then checks viz alone.
+  verify-prod.yml passes `none`, and its `login` mode also checks the domain:
+  login, old links, http→https, and that the old UI no longer answers.
+- Tests: `npx tsx scripts/old-site-redirects.test.ts` (4: the mapping, every
+  Next page covered, every target a section route, the 302 behind the login).
+  The production build, run locally with the domain mapped onto it, passed 6
+  of 7 browser checks. The seventh was a wrong expectation in the test: a
+  `?popout=inbox` window sets its own `#/stock-alerts/inbox` on any host.
+  Signed out, an old link goes to the login and comes back to it.
+
+The original plan:
 
 - A workflow in the same `inspect | apply | rollback` pattern:
   - back up both nginx files outside `sites-enabled`;

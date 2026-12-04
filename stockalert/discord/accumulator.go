@@ -71,6 +71,20 @@ func (a *Accumulator) FlushAll() (sent int, errors int) {
 	a.embeds = make(map[string][]Embed)
 	a.mu.Unlock()
 
+	// Alerts switched off in the app (delivery.go): drop the batch, so nothing
+	// piles up to be posted when they come back on. The inbox already has them.
+	// (SendEmbeds checks the switch too, for a change during the flush.)
+	if a.notifier.Delivery != nil && SendEnabled() && !a.notifier.Delivery.AlertsEnabled() {
+		dropped := 0
+		for _, embeds := range toSend {
+			dropped += len(embeds)
+		}
+		if dropped > 0 {
+			log.Printf("discord/accumulator: alerts are off in the app, not sending %d embeds", dropped)
+		}
+		return 0, 0
+	}
+
 	for webhookURL, embeds := range toSend {
 		// Send in chunks of 10
 		for i := 0; i < len(embeds); i += 10 {

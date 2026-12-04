@@ -36,7 +36,10 @@ jobs:
     timeout-minutes: 30
     env:
       VIZ: https://45-63-20-126.sslip.io
-      OLD: https://stockalertappkovich.com
+      DOMAIN: https://stockalertappkovich.com
+      # The checker's old site to compare with: none since P8 Step 4, when the
+      # domain started serving viz (the checker then checks viz alone).
+      OLD: none
       VIZ_PASSWORD: ${{ secrets.VIZ_LOGIN_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
@@ -73,7 +76,24 @@ jobs:
           [ "$(code -b "$jar" -X POST -H 'content-type: application/json' -d '{"args":[]}' "$VIZ/api/sa/scheduler-actions/getSchedulerStatus")" = 200 ] && ok "bridge works signed in" || bad "bridge signed in"
           rm -f "$jar"
           if timeout 8 bash -c 'exec 3<>/dev/tcp/45.63.20.126/8090' 2>/dev/null; then bad ":8090 (plain HTTP) still open"; else ok ":8090 closed"; fi
-          [ "$(code "$OLD/")" = 200 ] && ok "old site 200" || bad "old site"
+          # stockalertappkovich.com: viz behind the same login since P8 Step 4
+          # (server-p8-domain.yml); before that, the old Next UI.
+          if curl -s -m 30 "$DOMAIN/api/auth/status" | grep -q '"enabled":true'; then
+            ok "$DOMAIN serves viz with the login on"
+            [ "$(curl -s -o /dev/null -m 30 -w '%{redirect_url}' -H 'accept: text/html' "$DOMAIN/")" = "$DOMAIN/login?next=%2F" ] && ok "$DOMAIN/ asks for the login" || bad "$DOMAIN/ not sent to the login"
+            [ "$(code "$DOMAIN/api/workspaces")" = 401 ] && ok "$DOMAIN API locked" || bad "$DOMAIN API not locked"
+            [ "$(curl -s -o /dev/null -m 30 -w '%{redirect_url}' "http://${DOMAIN#https://}/alerts")" = "$DOMAIN/alerts" ] && ok "http:// goes to https://" || bad "http:// not redirected to https://"
+            djar="$(mktemp)"
+            [ "$(curl -s -o /dev/null -m 30 -w '%{http_code}' -c "$djar" -X POST -H 'content-type: application/json' -H 'accept: application/json' --data-binary @- "$DOMAIN/login" <<< "$body")" = 200 ] && ok "signs in on $DOMAIN" || bad "sign-in on $DOMAIN"
+            [ "$(curl -s -o /dev/null -m 30 -w '%{redirect_url}' -b "$djar" "$DOMAIN/inbox?channel=x")" = "$DOMAIN/?channel=x#/stock-alerts/inbox" ] && ok "old link /inbox?channel=x opens the section's Inbox" || bad "old link not redirected into the section"
+            [ "$(curl -s -o /dev/null -m 30 -w '%{redirect_url}' -b "$djar" "$DOMAIN/alerts/12/edit")" = "$DOMAIN/#/stock-alerts/alerts/12/edit" ] && ok "old link /alerts/<id>/edit too" || bad "old edit link not redirected"
+            page="$(curl -s -m 30 -b "$djar" -H 'accept: text/html' "$DOMAIN/")"
+            echo "$page" | grep -q '<div id="root"' && ok "$DOMAIN/ loads viz signed in" || bad "$DOMAIN/ signed in"
+            echo "$page" | grep -q 'Kovich Stock Alerts' && bad "the old Next UI still answers" || ok "the old Next UI no longer answers"
+            rm -f "$djar"
+          else
+            [ "$(code "$DOMAIN/")" = 200 ] && ok "old site 200 (not switched to viz yet)" || bad "old site"
+          fi
           exit $fail
 
       - name: Read

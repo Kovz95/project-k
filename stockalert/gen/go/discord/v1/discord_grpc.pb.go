@@ -49,6 +49,8 @@ const (
 	DiscordConfigService_UpdateTickerDiscordChannel_FullMethodName          = "/stockalert.discord.v1.DiscordConfigService/UpdateTickerDiscordChannel"
 	DiscordConfigService_DeleteTickerDiscordChannel_FullMethodName          = "/stockalert.discord.v1.DiscordConfigService/DeleteTickerDiscordChannel"
 	DiscordConfigService_SendTickerDiscordChannelTestMessage_FullMethodName = "/stockalert.discord.v1.DiscordConfigService/SendTickerDiscordChannelTestMessage"
+	DiscordConfigService_GetDiscordDelivery_FullMethodName                  = "/stockalert.discord.v1.DiscordConfigService/GetDiscordDelivery"
+	DiscordConfigService_SetDiscordDelivery_FullMethodName                  = "/stockalert.discord.v1.DiscordConfigService/SetDiscordDelivery"
 )
 
 // DiscordConfigServiceClient is the client API for DiscordConfigService service.
@@ -91,6 +93,9 @@ type DiscordConfigServiceClient interface {
 	UpdateTickerDiscordChannel(ctx context.Context, in *UpdateTickerDiscordChannelRequest, opts ...grpc.CallOption) (*UpdateTickerDiscordChannelResponse, error)
 	DeleteTickerDiscordChannel(ctx context.Context, in *DeleteTickerDiscordChannelRequest, opts ...grpc.CallOption) (*DeleteTickerDiscordChannelResponse, error)
 	SendTickerDiscordChannelTestMessage(ctx context.Context, in *SendTickerDiscordChannelTestMessageRequest, opts ...grpc.CallOption) (*SendTickerDiscordChannelTestMessageResponse, error)
+	// Delivery switches
+	GetDiscordDelivery(ctx context.Context, in *GetDiscordDeliveryRequest, opts ...grpc.CallOption) (*DiscordDelivery, error)
+	SetDiscordDelivery(ctx context.Context, in *SetDiscordDeliveryRequest, opts ...grpc.CallOption) (*DiscordDelivery, error)
 }
 
 type discordConfigServiceClient struct {
@@ -401,6 +406,26 @@ func (c *discordConfigServiceClient) SendTickerDiscordChannelTestMessage(ctx con
 	return out, nil
 }
 
+func (c *discordConfigServiceClient) GetDiscordDelivery(ctx context.Context, in *GetDiscordDeliveryRequest, opts ...grpc.CallOption) (*DiscordDelivery, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DiscordDelivery)
+	err := c.cc.Invoke(ctx, DiscordConfigService_GetDiscordDelivery_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *discordConfigServiceClient) SetDiscordDelivery(ctx context.Context, in *SetDiscordDeliveryRequest, opts ...grpc.CallOption) (*DiscordDelivery, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DiscordDelivery)
+	err := c.cc.Invoke(ctx, DiscordConfigService_SetDiscordDelivery_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DiscordConfigServiceServer is the server API for DiscordConfigService service.
 // All implementations must embed UnimplementedDiscordConfigServiceServer
 // for forward compatibility.
@@ -441,6 +466,9 @@ type DiscordConfigServiceServer interface {
 	UpdateTickerDiscordChannel(context.Context, *UpdateTickerDiscordChannelRequest) (*UpdateTickerDiscordChannelResponse, error)
 	DeleteTickerDiscordChannel(context.Context, *DeleteTickerDiscordChannelRequest) (*DeleteTickerDiscordChannelResponse, error)
 	SendTickerDiscordChannelTestMessage(context.Context, *SendTickerDiscordChannelTestMessageRequest) (*SendTickerDiscordChannelTestMessageResponse, error)
+	// Delivery switches
+	GetDiscordDelivery(context.Context, *GetDiscordDeliveryRequest) (*DiscordDelivery, error)
+	SetDiscordDelivery(context.Context, *SetDiscordDeliveryRequest) (*DiscordDelivery, error)
 	mustEmbedUnimplementedDiscordConfigServiceServer()
 }
 
@@ -540,6 +568,12 @@ func (UnimplementedDiscordConfigServiceServer) DeleteTickerDiscordChannel(contex
 }
 func (UnimplementedDiscordConfigServiceServer) SendTickerDiscordChannelTestMessage(context.Context, *SendTickerDiscordChannelTestMessageRequest) (*SendTickerDiscordChannelTestMessageResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SendTickerDiscordChannelTestMessage not implemented")
+}
+func (UnimplementedDiscordConfigServiceServer) GetDiscordDelivery(context.Context, *GetDiscordDeliveryRequest) (*DiscordDelivery, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetDiscordDelivery not implemented")
+}
+func (UnimplementedDiscordConfigServiceServer) SetDiscordDelivery(context.Context, *SetDiscordDeliveryRequest) (*DiscordDelivery, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetDiscordDelivery not implemented")
 }
 func (UnimplementedDiscordConfigServiceServer) mustEmbedUnimplementedDiscordConfigServiceServer() {}
 func (UnimplementedDiscordConfigServiceServer) testEmbeddedByValue()                              {}
@@ -1102,6 +1136,42 @@ func _DiscordConfigService_SendTickerDiscordChannelTestMessage_Handler(srv inter
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DiscordConfigService_GetDiscordDelivery_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetDiscordDeliveryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DiscordConfigServiceServer).GetDiscordDelivery(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DiscordConfigService_GetDiscordDelivery_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DiscordConfigServiceServer).GetDiscordDelivery(ctx, req.(*GetDiscordDeliveryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DiscordConfigService_SetDiscordDelivery_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetDiscordDeliveryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DiscordConfigServiceServer).SetDiscordDelivery(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DiscordConfigService_SetDiscordDelivery_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DiscordConfigServiceServer).SetDiscordDelivery(ctx, req.(*SetDiscordDeliveryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DiscordConfigService_ServiceDesc is the grpc.ServiceDesc for DiscordConfigService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1228,6 +1298,14 @@ var DiscordConfigService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SendTickerDiscordChannelTestMessage",
 			Handler:    _DiscordConfigService_SendTickerDiscordChannelTestMessage_Handler,
+		},
+		{
+			MethodName: "GetDiscordDelivery",
+			Handler:    _DiscordConfigService_GetDiscordDelivery_Handler,
+		},
+		{
+			MethodName: "SetDiscordDelivery",
+			Handler:    _DiscordConfigService_SetDiscordDelivery_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

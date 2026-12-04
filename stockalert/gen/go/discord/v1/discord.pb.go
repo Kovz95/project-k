@@ -2589,6 +2589,169 @@ func (x *SendTickerDiscordChannelTestMessageResponse) GetErrorMessage() string {
 	return ""
 }
 
+type DiscordDelivery struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Triggered alerts (the embeds) go to Discord.
+	AlertsEnabled bool `protobuf:"varint,1,opt,name=alerts_enabled,json=alertsEnabled,proto3" json:"alerts_enabled,omitempty"`
+	// Job status messages (run started, complete, skipped, failed, worker
+	// online/stopped) go to the status webhooks.
+	StatusEnabled bool `protobuf:"varint,2,opt,name=status_enabled,json=statusEnabled,proto3" json:"status_enabled,omitempty"`
+	// DISCORD_SEND_ENABLED on the server. When false nothing reaches Discord,
+	// whatever the two switches say.
+	ServerSendEnabled bool `protobuf:"varint,3,opt,name=server_send_enabled,json=serverSendEnabled,proto3" json:"server_send_enabled,omitempty"`
+	// Unset until the switches are first saved.
+	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DiscordDelivery) Reset() {
+	*x = DiscordDelivery{}
+	mi := &file_discord_v1_discord_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DiscordDelivery) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DiscordDelivery) ProtoMessage() {}
+
+func (x *DiscordDelivery) ProtoReflect() protoreflect.Message {
+	mi := &file_discord_v1_discord_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DiscordDelivery.ProtoReflect.Descriptor instead.
+func (*DiscordDelivery) Descriptor() ([]byte, []int) {
+	return file_discord_v1_discord_proto_rawDescGZIP(), []int{48}
+}
+
+func (x *DiscordDelivery) GetAlertsEnabled() bool {
+	if x != nil {
+		return x.AlertsEnabled
+	}
+	return false
+}
+
+func (x *DiscordDelivery) GetStatusEnabled() bool {
+	if x != nil {
+		return x.StatusEnabled
+	}
+	return false
+}
+
+func (x *DiscordDelivery) GetServerSendEnabled() bool {
+	if x != nil {
+		return x.ServerSendEnabled
+	}
+	return false
+}
+
+func (x *DiscordDelivery) GetUpdatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return nil
+}
+
+type GetDiscordDeliveryRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetDiscordDeliveryRequest) Reset() {
+	*x = GetDiscordDeliveryRequest{}
+	mi := &file_discord_v1_discord_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetDiscordDeliveryRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetDiscordDeliveryRequest) ProtoMessage() {}
+
+func (x *GetDiscordDeliveryRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_discord_v1_discord_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetDiscordDeliveryRequest.ProtoReflect.Descriptor instead.
+func (*GetDiscordDeliveryRequest) Descriptor() ([]byte, []int) {
+	return file_discord_v1_discord_proto_rawDescGZIP(), []int{49}
+}
+
+// Fields left unset keep their current value.
+type SetDiscordDeliveryRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AlertsEnabled *bool                  `protobuf:"varint,1,opt,name=alerts_enabled,json=alertsEnabled,proto3,oneof" json:"alerts_enabled,omitempty"`
+	StatusEnabled *bool                  `protobuf:"varint,2,opt,name=status_enabled,json=statusEnabled,proto3,oneof" json:"status_enabled,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetDiscordDeliveryRequest) Reset() {
+	*x = SetDiscordDeliveryRequest{}
+	mi := &file_discord_v1_discord_proto_msgTypes[50]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetDiscordDeliveryRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetDiscordDeliveryRequest) ProtoMessage() {}
+
+func (x *SetDiscordDeliveryRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_discord_v1_discord_proto_msgTypes[50]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetDiscordDeliveryRequest.ProtoReflect.Descriptor instead.
+func (*SetDiscordDeliveryRequest) Descriptor() ([]byte, []int) {
+	return file_discord_v1_discord_proto_rawDescGZIP(), []int{50}
+}
+
+func (x *SetDiscordDeliveryRequest) GetAlertsEnabled() bool {
+	if x != nil && x.AlertsEnabled != nil {
+		return *x.AlertsEnabled
+	}
+	return false
+}
+
+func (x *SetDiscordDeliveryRequest) GetStatusEnabled() bool {
+	if x != nil && x.StatusEnabled != nil {
+		return *x.StatusEnabled
+	}
+	return false
+}
+
 var File_discord_v1_discord_proto protoreflect.FileDescriptor
 
 const file_discord_v1_discord_proto_rawDesc = "" +
@@ -2779,7 +2942,19 @@ const file_discord_v1_discord_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"l\n" +
 	"+SendTickerDiscordChannelTestMessageResponse\x12\x18\n" +
 	"\asuccess\x18\x01 \x01(\bR\asuccess\x12#\n" +
-	"\rerror_message\x18\x02 \x01(\tR\ferrorMessage2\xe0!\n" +
+	"\rerror_message\x18\x02 \x01(\tR\ferrorMessage\"\xca\x01\n" +
+	"\x0fDiscordDelivery\x12%\n" +
+	"\x0ealerts_enabled\x18\x01 \x01(\bR\ralertsEnabled\x12%\n" +
+	"\x0estatus_enabled\x18\x02 \x01(\bR\rstatusEnabled\x12.\n" +
+	"\x13server_send_enabled\x18\x03 \x01(\bR\x11serverSendEnabled\x129\n" +
+	"\n" +
+	"updated_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\x1b\n" +
+	"\x19GetDiscordDeliveryRequest\"\x99\x01\n" +
+	"\x19SetDiscordDeliveryRequest\x12*\n" +
+	"\x0ealerts_enabled\x18\x01 \x01(\bH\x00R\ralertsEnabled\x88\x01\x01\x12*\n" +
+	"\x0estatus_enabled\x18\x02 \x01(\bH\x01R\rstatusEnabled\x88\x01\x01B\x11\n" +
+	"\x0f_alerts_enabledB\x11\n" +
+	"\x0f_status_enabled2\xc0#\n" +
 	"\x14DiscordConfigService\x12\x85\x01\n" +
 	"\x16GetHourlyDiscordConfig\x124.stockalert.discord.v1.GetHourlyDiscordConfigRequest\x1a5.stockalert.discord.v1.GetHourlyDiscordConfigResponse\x12v\n" +
 	"\x11CopyDailyToHourly\x12/.stockalert.discord.v1.CopyDailyToHourlyRequest\x1a0.stockalert.discord.v1.CopyDailyToHourlyResponse\x12\x91\x01\n" +
@@ -2810,7 +2985,9 @@ const file_discord_v1_discord_proto_rawDesc = "" +
 	"\x1aCreateTickerDiscordChannel\x128.stockalert.discord.v1.CreateTickerDiscordChannelRequest\x1a9.stockalert.discord.v1.CreateTickerDiscordChannelResponse\x12\x91\x01\n" +
 	"\x1aUpdateTickerDiscordChannel\x128.stockalert.discord.v1.UpdateTickerDiscordChannelRequest\x1a9.stockalert.discord.v1.UpdateTickerDiscordChannelResponse\x12\x91\x01\n" +
 	"\x1aDeleteTickerDiscordChannel\x128.stockalert.discord.v1.DeleteTickerDiscordChannelRequest\x1a9.stockalert.discord.v1.DeleteTickerDiscordChannelResponse\x12\xac\x01\n" +
-	"#SendTickerDiscordChannelTestMessage\x12A.stockalert.discord.v1.SendTickerDiscordChannelTestMessageRequest\x1aB.stockalert.discord.v1.SendTickerDiscordChannelTestMessageResponseB\xc7\x01\n" +
+	"#SendTickerDiscordChannelTestMessage\x12A.stockalert.discord.v1.SendTickerDiscordChannelTestMessageRequest\x1aB.stockalert.discord.v1.SendTickerDiscordChannelTestMessageResponse\x12n\n" +
+	"\x12GetDiscordDelivery\x120.stockalert.discord.v1.GetDiscordDeliveryRequest\x1a&.stockalert.discord.v1.DiscordDelivery\x12n\n" +
+	"\x12SetDiscordDelivery\x120.stockalert.discord.v1.SetDiscordDeliveryRequest\x1a&.stockalert.discord.v1.DiscordDeliveryB\xc7\x01\n" +
 	"\x19com.stockalert.discord.v1B\fDiscordProtoP\x01Z&stockalert/gen/go/discord/v1;discordv1\xa2\x02\x03SDX\xaa\x02\x15Stockalert.Discord.V1\xca\x02\x15Stockalert\\Discord\\V1\xe2\x02!Stockalert\\Discord\\V1\\GPBMetadata\xea\x02\x17Stockalert::Discord::V1b\x06proto3"
 
 var (
@@ -2825,7 +3002,7 @@ func file_discord_v1_discord_proto_rawDescGZIP() []byte {
 	return file_discord_v1_discord_proto_rawDescData
 }
 
-var file_discord_v1_discord_proto_msgTypes = make([]protoimpl.MessageInfo, 48)
+var file_discord_v1_discord_proto_msgTypes = make([]protoimpl.MessageInfo, 51)
 var file_discord_v1_discord_proto_goTypes = []any{
 	(*GetHourlyDiscordConfigRequest)(nil),               // 0: stockalert.discord.v1.GetHourlyDiscordConfigRequest
 	(*HourlyChannelInfo)(nil),                           // 1: stockalert.discord.v1.HourlyChannelInfo
@@ -2875,83 +3052,91 @@ var file_discord_v1_discord_proto_goTypes = []any{
 	(*DeleteTickerDiscordChannelResponse)(nil),          // 45: stockalert.discord.v1.DeleteTickerDiscordChannelResponse
 	(*SendTickerDiscordChannelTestMessageRequest)(nil),  // 46: stockalert.discord.v1.SendTickerDiscordChannelTestMessageRequest
 	(*SendTickerDiscordChannelTestMessageResponse)(nil), // 47: stockalert.discord.v1.SendTickerDiscordChannelTestMessageResponse
-	(*timestamppb.Timestamp)(nil),                       // 48: google.protobuf.Timestamp
+	(*DiscordDelivery)(nil),                             // 48: stockalert.discord.v1.DiscordDelivery
+	(*GetDiscordDeliveryRequest)(nil),                   // 49: stockalert.discord.v1.GetDiscordDeliveryRequest
+	(*SetDiscordDeliveryRequest)(nil),                   // 50: stockalert.discord.v1.SetDiscordDeliveryRequest
+	(*timestamppb.Timestamp)(nil),                       // 51: google.protobuf.Timestamp
 }
 var file_discord_v1_discord_proto_depIdxs = []int32{
 	1,  // 0: stockalert.discord.v1.GetHourlyDiscordConfigResponse.channels:type_name -> stockalert.discord.v1.HourlyChannelInfo
-	48, // 1: stockalert.discord.v1.CustomDiscordChannel.created_at:type_name -> google.protobuf.Timestamp
+	51, // 1: stockalert.discord.v1.CustomDiscordChannel.created_at:type_name -> google.protobuf.Timestamp
 	26, // 2: stockalert.discord.v1.ListCustomDiscordChannelsResponse.channels:type_name -> stockalert.discord.v1.CustomDiscordChannel
 	26, // 3: stockalert.discord.v1.CreateCustomDiscordChannelResponse.channel:type_name -> stockalert.discord.v1.CustomDiscordChannel
 	26, // 4: stockalert.discord.v1.UpdateCustomDiscordChannelResponse.channel:type_name -> stockalert.discord.v1.CustomDiscordChannel
-	48, // 5: stockalert.discord.v1.TickerDiscordChannel.created_at:type_name -> google.protobuf.Timestamp
+	51, // 5: stockalert.discord.v1.TickerDiscordChannel.created_at:type_name -> google.protobuf.Timestamp
 	37, // 6: stockalert.discord.v1.ListTickerDiscordChannelsResponse.channels:type_name -> stockalert.discord.v1.TickerDiscordChannel
 	37, // 7: stockalert.discord.v1.CreateTickerDiscordChannelResponse.channel:type_name -> stockalert.discord.v1.TickerDiscordChannel
 	37, // 8: stockalert.discord.v1.UpdateTickerDiscordChannelResponse.channel:type_name -> stockalert.discord.v1.TickerDiscordChannel
-	0,  // 9: stockalert.discord.v1.DiscordConfigService.GetHourlyDiscordConfig:input_type -> stockalert.discord.v1.GetHourlyDiscordConfigRequest
-	3,  // 10: stockalert.discord.v1.DiscordConfigService.CopyDailyToHourly:input_type -> stockalert.discord.v1.CopyDailyToHourlyRequest
-	5,  // 11: stockalert.discord.v1.DiscordConfigService.UpdateHourlyChannelWebhook:input_type -> stockalert.discord.v1.UpdateHourlyChannelWebhookRequest
-	7,  // 12: stockalert.discord.v1.DiscordConfigService.ResolveHourlyChannelForTicker:input_type -> stockalert.discord.v1.ResolveHourlyChannelForTickerRequest
-	9,  // 13: stockalert.discord.v1.DiscordConfigService.SendHourlyTestMessage:input_type -> stockalert.discord.v1.SendHourlyTestMessageRequest
-	11, // 14: stockalert.discord.v1.DiscordConfigService.GetDailyDiscordConfig:input_type -> stockalert.discord.v1.GetDailyDiscordConfigRequest
-	12, // 15: stockalert.discord.v1.DiscordConfigService.CopyBaseToDaily:input_type -> stockalert.discord.v1.CopyBaseToDailyRequest
-	13, // 16: stockalert.discord.v1.DiscordConfigService.UpdateDailyChannelWebhook:input_type -> stockalert.discord.v1.UpdateDailyChannelWebhookRequest
-	14, // 17: stockalert.discord.v1.DiscordConfigService.ResolveDailyChannelForTicker:input_type -> stockalert.discord.v1.ResolveDailyChannelForTickerRequest
-	15, // 18: stockalert.discord.v1.DiscordConfigService.SendDailyTestMessage:input_type -> stockalert.discord.v1.SendDailyTestMessageRequest
-	16, // 19: stockalert.discord.v1.DiscordConfigService.GetWeeklyDiscordConfig:input_type -> stockalert.discord.v1.GetWeeklyDiscordConfigRequest
-	17, // 20: stockalert.discord.v1.DiscordConfigService.CopyBaseToWeekly:input_type -> stockalert.discord.v1.CopyBaseToWeeklyRequest
-	18, // 21: stockalert.discord.v1.DiscordConfigService.UpdateWeeklyChannelWebhook:input_type -> stockalert.discord.v1.UpdateWeeklyChannelWebhookRequest
-	19, // 22: stockalert.discord.v1.DiscordConfigService.ResolveWeeklyChannelForTicker:input_type -> stockalert.discord.v1.ResolveWeeklyChannelForTickerRequest
-	20, // 23: stockalert.discord.v1.DiscordConfigService.SendWeeklyTestMessage:input_type -> stockalert.discord.v1.SendWeeklyTestMessageRequest
-	21, // 24: stockalert.discord.v1.DiscordConfigService.GetMonthlyDiscordConfig:input_type -> stockalert.discord.v1.GetMonthlyDiscordConfigRequest
-	22, // 25: stockalert.discord.v1.DiscordConfigService.CopyBaseToMonthly:input_type -> stockalert.discord.v1.CopyBaseToMonthlyRequest
-	23, // 26: stockalert.discord.v1.DiscordConfigService.UpdateMonthlyChannelWebhook:input_type -> stockalert.discord.v1.UpdateMonthlyChannelWebhookRequest
-	24, // 27: stockalert.discord.v1.DiscordConfigService.ResolveMonthlyChannelForTicker:input_type -> stockalert.discord.v1.ResolveMonthlyChannelForTickerRequest
-	25, // 28: stockalert.discord.v1.DiscordConfigService.SendMonthlyTestMessage:input_type -> stockalert.discord.v1.SendMonthlyTestMessageRequest
-	27, // 29: stockalert.discord.v1.DiscordConfigService.ListCustomDiscordChannels:input_type -> stockalert.discord.v1.ListCustomDiscordChannelsRequest
-	29, // 30: stockalert.discord.v1.DiscordConfigService.CreateCustomDiscordChannel:input_type -> stockalert.discord.v1.CreateCustomDiscordChannelRequest
-	31, // 31: stockalert.discord.v1.DiscordConfigService.UpdateCustomDiscordChannel:input_type -> stockalert.discord.v1.UpdateCustomDiscordChannelRequest
-	33, // 32: stockalert.discord.v1.DiscordConfigService.DeleteCustomDiscordChannel:input_type -> stockalert.discord.v1.DeleteCustomDiscordChannelRequest
-	35, // 33: stockalert.discord.v1.DiscordConfigService.SendCustomDiscordChannelTestMessage:input_type -> stockalert.discord.v1.SendCustomDiscordChannelTestMessageRequest
-	38, // 34: stockalert.discord.v1.DiscordConfigService.ListTickerDiscordChannels:input_type -> stockalert.discord.v1.ListTickerDiscordChannelsRequest
-	40, // 35: stockalert.discord.v1.DiscordConfigService.CreateTickerDiscordChannel:input_type -> stockalert.discord.v1.CreateTickerDiscordChannelRequest
-	42, // 36: stockalert.discord.v1.DiscordConfigService.UpdateTickerDiscordChannel:input_type -> stockalert.discord.v1.UpdateTickerDiscordChannelRequest
-	44, // 37: stockalert.discord.v1.DiscordConfigService.DeleteTickerDiscordChannel:input_type -> stockalert.discord.v1.DeleteTickerDiscordChannelRequest
-	46, // 38: stockalert.discord.v1.DiscordConfigService.SendTickerDiscordChannelTestMessage:input_type -> stockalert.discord.v1.SendTickerDiscordChannelTestMessageRequest
-	2,  // 39: stockalert.discord.v1.DiscordConfigService.GetHourlyDiscordConfig:output_type -> stockalert.discord.v1.GetHourlyDiscordConfigResponse
-	4,  // 40: stockalert.discord.v1.DiscordConfigService.CopyDailyToHourly:output_type -> stockalert.discord.v1.CopyDailyToHourlyResponse
-	6,  // 41: stockalert.discord.v1.DiscordConfigService.UpdateHourlyChannelWebhook:output_type -> stockalert.discord.v1.UpdateHourlyChannelWebhookResponse
-	8,  // 42: stockalert.discord.v1.DiscordConfigService.ResolveHourlyChannelForTicker:output_type -> stockalert.discord.v1.ResolveHourlyChannelForTickerResponse
-	10, // 43: stockalert.discord.v1.DiscordConfigService.SendHourlyTestMessage:output_type -> stockalert.discord.v1.SendHourlyTestMessageResponse
-	2,  // 44: stockalert.discord.v1.DiscordConfigService.GetDailyDiscordConfig:output_type -> stockalert.discord.v1.GetHourlyDiscordConfigResponse
-	4,  // 45: stockalert.discord.v1.DiscordConfigService.CopyBaseToDaily:output_type -> stockalert.discord.v1.CopyDailyToHourlyResponse
-	6,  // 46: stockalert.discord.v1.DiscordConfigService.UpdateDailyChannelWebhook:output_type -> stockalert.discord.v1.UpdateHourlyChannelWebhookResponse
-	8,  // 47: stockalert.discord.v1.DiscordConfigService.ResolveDailyChannelForTicker:output_type -> stockalert.discord.v1.ResolveHourlyChannelForTickerResponse
-	10, // 48: stockalert.discord.v1.DiscordConfigService.SendDailyTestMessage:output_type -> stockalert.discord.v1.SendHourlyTestMessageResponse
-	2,  // 49: stockalert.discord.v1.DiscordConfigService.GetWeeklyDiscordConfig:output_type -> stockalert.discord.v1.GetHourlyDiscordConfigResponse
-	4,  // 50: stockalert.discord.v1.DiscordConfigService.CopyBaseToWeekly:output_type -> stockalert.discord.v1.CopyDailyToHourlyResponse
-	6,  // 51: stockalert.discord.v1.DiscordConfigService.UpdateWeeklyChannelWebhook:output_type -> stockalert.discord.v1.UpdateHourlyChannelWebhookResponse
-	8,  // 52: stockalert.discord.v1.DiscordConfigService.ResolveWeeklyChannelForTicker:output_type -> stockalert.discord.v1.ResolveHourlyChannelForTickerResponse
-	10, // 53: stockalert.discord.v1.DiscordConfigService.SendWeeklyTestMessage:output_type -> stockalert.discord.v1.SendHourlyTestMessageResponse
-	2,  // 54: stockalert.discord.v1.DiscordConfigService.GetMonthlyDiscordConfig:output_type -> stockalert.discord.v1.GetHourlyDiscordConfigResponse
-	4,  // 55: stockalert.discord.v1.DiscordConfigService.CopyBaseToMonthly:output_type -> stockalert.discord.v1.CopyDailyToHourlyResponse
-	6,  // 56: stockalert.discord.v1.DiscordConfigService.UpdateMonthlyChannelWebhook:output_type -> stockalert.discord.v1.UpdateHourlyChannelWebhookResponse
-	8,  // 57: stockalert.discord.v1.DiscordConfigService.ResolveMonthlyChannelForTicker:output_type -> stockalert.discord.v1.ResolveHourlyChannelForTickerResponse
-	10, // 58: stockalert.discord.v1.DiscordConfigService.SendMonthlyTestMessage:output_type -> stockalert.discord.v1.SendHourlyTestMessageResponse
-	28, // 59: stockalert.discord.v1.DiscordConfigService.ListCustomDiscordChannels:output_type -> stockalert.discord.v1.ListCustomDiscordChannelsResponse
-	30, // 60: stockalert.discord.v1.DiscordConfigService.CreateCustomDiscordChannel:output_type -> stockalert.discord.v1.CreateCustomDiscordChannelResponse
-	32, // 61: stockalert.discord.v1.DiscordConfigService.UpdateCustomDiscordChannel:output_type -> stockalert.discord.v1.UpdateCustomDiscordChannelResponse
-	34, // 62: stockalert.discord.v1.DiscordConfigService.DeleteCustomDiscordChannel:output_type -> stockalert.discord.v1.DeleteCustomDiscordChannelResponse
-	36, // 63: stockalert.discord.v1.DiscordConfigService.SendCustomDiscordChannelTestMessage:output_type -> stockalert.discord.v1.SendCustomDiscordChannelTestMessageResponse
-	39, // 64: stockalert.discord.v1.DiscordConfigService.ListTickerDiscordChannels:output_type -> stockalert.discord.v1.ListTickerDiscordChannelsResponse
-	41, // 65: stockalert.discord.v1.DiscordConfigService.CreateTickerDiscordChannel:output_type -> stockalert.discord.v1.CreateTickerDiscordChannelResponse
-	43, // 66: stockalert.discord.v1.DiscordConfigService.UpdateTickerDiscordChannel:output_type -> stockalert.discord.v1.UpdateTickerDiscordChannelResponse
-	45, // 67: stockalert.discord.v1.DiscordConfigService.DeleteTickerDiscordChannel:output_type -> stockalert.discord.v1.DeleteTickerDiscordChannelResponse
-	47, // 68: stockalert.discord.v1.DiscordConfigService.SendTickerDiscordChannelTestMessage:output_type -> stockalert.discord.v1.SendTickerDiscordChannelTestMessageResponse
-	39, // [39:69] is the sub-list for method output_type
-	9,  // [9:39] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	51, // 9: stockalert.discord.v1.DiscordDelivery.updated_at:type_name -> google.protobuf.Timestamp
+	0,  // 10: stockalert.discord.v1.DiscordConfigService.GetHourlyDiscordConfig:input_type -> stockalert.discord.v1.GetHourlyDiscordConfigRequest
+	3,  // 11: stockalert.discord.v1.DiscordConfigService.CopyDailyToHourly:input_type -> stockalert.discord.v1.CopyDailyToHourlyRequest
+	5,  // 12: stockalert.discord.v1.DiscordConfigService.UpdateHourlyChannelWebhook:input_type -> stockalert.discord.v1.UpdateHourlyChannelWebhookRequest
+	7,  // 13: stockalert.discord.v1.DiscordConfigService.ResolveHourlyChannelForTicker:input_type -> stockalert.discord.v1.ResolveHourlyChannelForTickerRequest
+	9,  // 14: stockalert.discord.v1.DiscordConfigService.SendHourlyTestMessage:input_type -> stockalert.discord.v1.SendHourlyTestMessageRequest
+	11, // 15: stockalert.discord.v1.DiscordConfigService.GetDailyDiscordConfig:input_type -> stockalert.discord.v1.GetDailyDiscordConfigRequest
+	12, // 16: stockalert.discord.v1.DiscordConfigService.CopyBaseToDaily:input_type -> stockalert.discord.v1.CopyBaseToDailyRequest
+	13, // 17: stockalert.discord.v1.DiscordConfigService.UpdateDailyChannelWebhook:input_type -> stockalert.discord.v1.UpdateDailyChannelWebhookRequest
+	14, // 18: stockalert.discord.v1.DiscordConfigService.ResolveDailyChannelForTicker:input_type -> stockalert.discord.v1.ResolveDailyChannelForTickerRequest
+	15, // 19: stockalert.discord.v1.DiscordConfigService.SendDailyTestMessage:input_type -> stockalert.discord.v1.SendDailyTestMessageRequest
+	16, // 20: stockalert.discord.v1.DiscordConfigService.GetWeeklyDiscordConfig:input_type -> stockalert.discord.v1.GetWeeklyDiscordConfigRequest
+	17, // 21: stockalert.discord.v1.DiscordConfigService.CopyBaseToWeekly:input_type -> stockalert.discord.v1.CopyBaseToWeeklyRequest
+	18, // 22: stockalert.discord.v1.DiscordConfigService.UpdateWeeklyChannelWebhook:input_type -> stockalert.discord.v1.UpdateWeeklyChannelWebhookRequest
+	19, // 23: stockalert.discord.v1.DiscordConfigService.ResolveWeeklyChannelForTicker:input_type -> stockalert.discord.v1.ResolveWeeklyChannelForTickerRequest
+	20, // 24: stockalert.discord.v1.DiscordConfigService.SendWeeklyTestMessage:input_type -> stockalert.discord.v1.SendWeeklyTestMessageRequest
+	21, // 25: stockalert.discord.v1.DiscordConfigService.GetMonthlyDiscordConfig:input_type -> stockalert.discord.v1.GetMonthlyDiscordConfigRequest
+	22, // 26: stockalert.discord.v1.DiscordConfigService.CopyBaseToMonthly:input_type -> stockalert.discord.v1.CopyBaseToMonthlyRequest
+	23, // 27: stockalert.discord.v1.DiscordConfigService.UpdateMonthlyChannelWebhook:input_type -> stockalert.discord.v1.UpdateMonthlyChannelWebhookRequest
+	24, // 28: stockalert.discord.v1.DiscordConfigService.ResolveMonthlyChannelForTicker:input_type -> stockalert.discord.v1.ResolveMonthlyChannelForTickerRequest
+	25, // 29: stockalert.discord.v1.DiscordConfigService.SendMonthlyTestMessage:input_type -> stockalert.discord.v1.SendMonthlyTestMessageRequest
+	27, // 30: stockalert.discord.v1.DiscordConfigService.ListCustomDiscordChannels:input_type -> stockalert.discord.v1.ListCustomDiscordChannelsRequest
+	29, // 31: stockalert.discord.v1.DiscordConfigService.CreateCustomDiscordChannel:input_type -> stockalert.discord.v1.CreateCustomDiscordChannelRequest
+	31, // 32: stockalert.discord.v1.DiscordConfigService.UpdateCustomDiscordChannel:input_type -> stockalert.discord.v1.UpdateCustomDiscordChannelRequest
+	33, // 33: stockalert.discord.v1.DiscordConfigService.DeleteCustomDiscordChannel:input_type -> stockalert.discord.v1.DeleteCustomDiscordChannelRequest
+	35, // 34: stockalert.discord.v1.DiscordConfigService.SendCustomDiscordChannelTestMessage:input_type -> stockalert.discord.v1.SendCustomDiscordChannelTestMessageRequest
+	38, // 35: stockalert.discord.v1.DiscordConfigService.ListTickerDiscordChannels:input_type -> stockalert.discord.v1.ListTickerDiscordChannelsRequest
+	40, // 36: stockalert.discord.v1.DiscordConfigService.CreateTickerDiscordChannel:input_type -> stockalert.discord.v1.CreateTickerDiscordChannelRequest
+	42, // 37: stockalert.discord.v1.DiscordConfigService.UpdateTickerDiscordChannel:input_type -> stockalert.discord.v1.UpdateTickerDiscordChannelRequest
+	44, // 38: stockalert.discord.v1.DiscordConfigService.DeleteTickerDiscordChannel:input_type -> stockalert.discord.v1.DeleteTickerDiscordChannelRequest
+	46, // 39: stockalert.discord.v1.DiscordConfigService.SendTickerDiscordChannelTestMessage:input_type -> stockalert.discord.v1.SendTickerDiscordChannelTestMessageRequest
+	49, // 40: stockalert.discord.v1.DiscordConfigService.GetDiscordDelivery:input_type -> stockalert.discord.v1.GetDiscordDeliveryRequest
+	50, // 41: stockalert.discord.v1.DiscordConfigService.SetDiscordDelivery:input_type -> stockalert.discord.v1.SetDiscordDeliveryRequest
+	2,  // 42: stockalert.discord.v1.DiscordConfigService.GetHourlyDiscordConfig:output_type -> stockalert.discord.v1.GetHourlyDiscordConfigResponse
+	4,  // 43: stockalert.discord.v1.DiscordConfigService.CopyDailyToHourly:output_type -> stockalert.discord.v1.CopyDailyToHourlyResponse
+	6,  // 44: stockalert.discord.v1.DiscordConfigService.UpdateHourlyChannelWebhook:output_type -> stockalert.discord.v1.UpdateHourlyChannelWebhookResponse
+	8,  // 45: stockalert.discord.v1.DiscordConfigService.ResolveHourlyChannelForTicker:output_type -> stockalert.discord.v1.ResolveHourlyChannelForTickerResponse
+	10, // 46: stockalert.discord.v1.DiscordConfigService.SendHourlyTestMessage:output_type -> stockalert.discord.v1.SendHourlyTestMessageResponse
+	2,  // 47: stockalert.discord.v1.DiscordConfigService.GetDailyDiscordConfig:output_type -> stockalert.discord.v1.GetHourlyDiscordConfigResponse
+	4,  // 48: stockalert.discord.v1.DiscordConfigService.CopyBaseToDaily:output_type -> stockalert.discord.v1.CopyDailyToHourlyResponse
+	6,  // 49: stockalert.discord.v1.DiscordConfigService.UpdateDailyChannelWebhook:output_type -> stockalert.discord.v1.UpdateHourlyChannelWebhookResponse
+	8,  // 50: stockalert.discord.v1.DiscordConfigService.ResolveDailyChannelForTicker:output_type -> stockalert.discord.v1.ResolveHourlyChannelForTickerResponse
+	10, // 51: stockalert.discord.v1.DiscordConfigService.SendDailyTestMessage:output_type -> stockalert.discord.v1.SendHourlyTestMessageResponse
+	2,  // 52: stockalert.discord.v1.DiscordConfigService.GetWeeklyDiscordConfig:output_type -> stockalert.discord.v1.GetHourlyDiscordConfigResponse
+	4,  // 53: stockalert.discord.v1.DiscordConfigService.CopyBaseToWeekly:output_type -> stockalert.discord.v1.CopyDailyToHourlyResponse
+	6,  // 54: stockalert.discord.v1.DiscordConfigService.UpdateWeeklyChannelWebhook:output_type -> stockalert.discord.v1.UpdateHourlyChannelWebhookResponse
+	8,  // 55: stockalert.discord.v1.DiscordConfigService.ResolveWeeklyChannelForTicker:output_type -> stockalert.discord.v1.ResolveHourlyChannelForTickerResponse
+	10, // 56: stockalert.discord.v1.DiscordConfigService.SendWeeklyTestMessage:output_type -> stockalert.discord.v1.SendHourlyTestMessageResponse
+	2,  // 57: stockalert.discord.v1.DiscordConfigService.GetMonthlyDiscordConfig:output_type -> stockalert.discord.v1.GetHourlyDiscordConfigResponse
+	4,  // 58: stockalert.discord.v1.DiscordConfigService.CopyBaseToMonthly:output_type -> stockalert.discord.v1.CopyDailyToHourlyResponse
+	6,  // 59: stockalert.discord.v1.DiscordConfigService.UpdateMonthlyChannelWebhook:output_type -> stockalert.discord.v1.UpdateHourlyChannelWebhookResponse
+	8,  // 60: stockalert.discord.v1.DiscordConfigService.ResolveMonthlyChannelForTicker:output_type -> stockalert.discord.v1.ResolveHourlyChannelForTickerResponse
+	10, // 61: stockalert.discord.v1.DiscordConfigService.SendMonthlyTestMessage:output_type -> stockalert.discord.v1.SendHourlyTestMessageResponse
+	28, // 62: stockalert.discord.v1.DiscordConfigService.ListCustomDiscordChannels:output_type -> stockalert.discord.v1.ListCustomDiscordChannelsResponse
+	30, // 63: stockalert.discord.v1.DiscordConfigService.CreateCustomDiscordChannel:output_type -> stockalert.discord.v1.CreateCustomDiscordChannelResponse
+	32, // 64: stockalert.discord.v1.DiscordConfigService.UpdateCustomDiscordChannel:output_type -> stockalert.discord.v1.UpdateCustomDiscordChannelResponse
+	34, // 65: stockalert.discord.v1.DiscordConfigService.DeleteCustomDiscordChannel:output_type -> stockalert.discord.v1.DeleteCustomDiscordChannelResponse
+	36, // 66: stockalert.discord.v1.DiscordConfigService.SendCustomDiscordChannelTestMessage:output_type -> stockalert.discord.v1.SendCustomDiscordChannelTestMessageResponse
+	39, // 67: stockalert.discord.v1.DiscordConfigService.ListTickerDiscordChannels:output_type -> stockalert.discord.v1.ListTickerDiscordChannelsResponse
+	41, // 68: stockalert.discord.v1.DiscordConfigService.CreateTickerDiscordChannel:output_type -> stockalert.discord.v1.CreateTickerDiscordChannelResponse
+	43, // 69: stockalert.discord.v1.DiscordConfigService.UpdateTickerDiscordChannel:output_type -> stockalert.discord.v1.UpdateTickerDiscordChannelResponse
+	45, // 70: stockalert.discord.v1.DiscordConfigService.DeleteTickerDiscordChannel:output_type -> stockalert.discord.v1.DeleteTickerDiscordChannelResponse
+	47, // 71: stockalert.discord.v1.DiscordConfigService.SendTickerDiscordChannelTestMessage:output_type -> stockalert.discord.v1.SendTickerDiscordChannelTestMessageResponse
+	48, // 72: stockalert.discord.v1.DiscordConfigService.GetDiscordDelivery:output_type -> stockalert.discord.v1.DiscordDelivery
+	48, // 73: stockalert.discord.v1.DiscordConfigService.SetDiscordDelivery:output_type -> stockalert.discord.v1.DiscordDelivery
+	42, // [42:74] is the sub-list for method output_type
+	10, // [10:42] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_discord_v1_discord_proto_init() }
@@ -2961,13 +3146,14 @@ func file_discord_v1_discord_proto_init() {
 	}
 	file_discord_v1_discord_proto_msgTypes[31].OneofWrappers = []any{}
 	file_discord_v1_discord_proto_msgTypes[42].OneofWrappers = []any{}
+	file_discord_v1_discord_proto_msgTypes[50].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_discord_v1_discord_proto_rawDesc), len(file_discord_v1_discord_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   48,
+			NumMessages:   51,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

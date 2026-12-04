@@ -219,7 +219,7 @@ See `expr/CLAUDE.md` for detailed documentation of the expression language.
 
 | Variable | Default | Description |
 |---|---|---|
-| `DISCORD_SEND_ENABLED` | `false` | Enable Discord sending (`true`/`false`, `1`/`0`) |
+| `DISCORD_SEND_ENABLED` | `false` | Enable Discord sending (`true`/`false`, `1`/`0`). The app's switches on viz's Discord pages (`discord_delivery`, `discord/delivery.go`) can turn alerts and status messages off separately at runtime |
 | `DISCORD_ENVIRONMENT` | — | `PROD` or `DEV` (prefixed to messages) |
 | `DISCORD_WEBHOOK_INTERVAL_SEC` | `2` | Min seconds between sends to same webhook |
 | `DISCORD_WEBHOOK_DAILY` | — | Webhook URL for daily job status |

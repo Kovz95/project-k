@@ -3,8 +3,11 @@
 //   node scripts/verify-stock-alerts.mjs [vizBase] [oldSiteBase]
 //   vizBase     default http://localhost:5210 (the verify server: client source,
 //               /api/sa from source against the local alert stack)
-//   oldSiteBase default http://localhost:8501 (the Next UI on the same backend)
-//   Prod:  node scripts/verify-stock-alerts.mjs https://45-63-20-126.sslip.io https://stockalertappkovich.com
+//   oldSiteBase default http://localhost:8501 (the Next UI on the same backend);
+//               "none" checks viz alone: each page renders its data, before and
+//               after its steps, with no old-site comparison. Prod uses "none"
+//               since P8 Step 4, when stockalertappkovich.com became viz itself.
+//   Prod:  node scripts/verify-stock-alerts.mjs https://45-63-20-126.sslip.io none
 //   With the site login on (server/auth.ts), set VIZ_PASSWORD: the checker signs in
 //   once and every tab and API read carries the session. CI runs it this way
 //   (.github/workflows/verify-prod.yml); CHROME_PATH and PUPPETEER_DIR point it
@@ -28,6 +31,8 @@ const puppeteer = require("puppeteer-core");
 
 const BASE = (process.argv[2] || "http://localhost:5210").replace(/\/$/, "");
 const OLD = (process.argv[3] || "http://localhost:8501").replace(/\/$/, "");
+/** No old site to compare with (prod since P8 Step 4). */
+const NO_OLD = OLD === "none";
 const OUT = process.env.VERIFY_OUT || path.join(os.tmpdir(), "verify-stock-alerts");
 fs.mkdirSync(OUT, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -61,6 +66,7 @@ async function signInContext(ctx) {
 // Actions a page may call while it is checked. Anything else through /api/sa is refused.
 const READ_ACTIONS = new Set([
   "breadth-actions.getBreadth",
+  "discord-delivery-actions.getDiscordDelivery",
   "dashboard-actions.getDashboardStats",
   "dashboard-actions.getTriggerCountByDay",
   "dashboard-actions.getDashboardAlerts",
@@ -682,15 +688,39 @@ try {
   const oldSaves = [];
   const oldDiscordBlocked = [];
   await guard(page, refused, vizSaves);
-  const old = await browser.newPage();
-  await old.setViewport({ width: 1440, height: 900 });
-  await blockOldSaves(old, oldSaves, oldDiscordBlocked);
+  const old = NO_OLD ? null : await browser.newPage();
+  if (old) {
+    await old.setViewport({ width: 1440, height: 900 });
+    await blockOldSaves(old, oldSaves, oldDiscordBlocked);
+  }
   const alertsBefore = (await callRead("alert-actions", "listAlertsPaginated", [1, 1])).totalCount;
 
   // VERIFY_PAGES=Name,Name checks only those pages (the chrome checks always run).
   const only = process.env.VERIFY_PAGES?.split(",");
   for (const p of PAGES.filter((x) => !only || only.includes(x.name))) {
     const at = typeof p.path === "function" ? await p.path() : p.path;
+    if (NO_OLD) {
+      // viz alone: the page and each of its steps render their data.
+      await page.goto(vizUrl(at), { waitUntil: "domcontentloaded" });
+      const ready = await waitFor(page, async () => p.ready(await textOf(page, p.root)), p.loadMs ?? 90000, `${p.name} data`);
+      check(`${p.name}: renders its data`, ready);
+      if (!ready) continue;
+      await sleep(p.settle ?? 1500);
+      await page.screenshot({ path: path.join(OUT, `new-${p.name.replace(/[^\w]+/g, "-")}.png`) });
+      for (const s of p.steps ?? []) {
+        const label = `${p.name} › ${s.name}`;
+        try {
+          await s.run(page);
+        } catch (e) {
+          check(`${label}: step runs`, false, e.message);
+          break;
+        }
+        const r1 = await waitFor(page, async () => (s.ready ?? p.ready)(await textOf(page, p.root)), 60000, label);
+        check(`${label}: renders`, r1);
+        await sleep(1500);
+      }
+      continue;
+    }
     await Promise.all([page.goto(vizUrl(at), { waitUntil: "domcontentloaded" }), old.goto(OLD + at, { waitUntil: "domcontentloaded" })]);
     const [ready, oldReady] = await Promise.all([
       waitFor(page, async () => p.ready(await textOf(page, p.root)), p.loadMs ?? 90000, `${p.name} data`),
@@ -728,6 +758,12 @@ try {
   // The blocked saves (Add Alert, then the pre-filled Add Alert): the same alert from both sites.
   const savePages = PAGES.filter((x) => (!only || only.includes(x.name)) && x.steps?.some((st) => /save blocked/.test(st.name))).map((x) => x.name);
   savePages.forEach((name, i) => {
+    if (NO_OLD) {
+      // viz alone: the save was pressed, refused, and carried an alert.
+      const b = vizSaves.length === savePages.length ? saveArg(vizSaves[i], true) : null;
+      check(`${name}: the save sends an alert (blocked)`, !!b?.ticker, b ? `${b.ticker} ${b.timeframe}: "${b.name}"` : `${vizSaves.length} save(s)`);
+      return;
+    }
     const a = oldSaves.length === savePages.length ? saveArg(oldSaves[i], false) : null;
     const b = vizSaves.length === savePages.length ? saveArg(vizSaves[i], true) : null;
     const same = !!a && JSON.stringify(a) === JSON.stringify(b);
@@ -741,14 +777,17 @@ try {
     if (!same) for (const [k, v] of [["old", oldSaves], ["viz", vizSaves]]) console.log(`  ${k} save bodies: ${v.map((x) => x.slice(0, 600)).join(" || ")}`);
   });
 
-  check("old site: no Discord save, copy or test send attempted (blocked if it were)", oldDiscordBlocked.length === 0, oldDiscordBlocked.slice(0, 3).join(" | "));
+  let oldBadge = null;
+  if (old) {
+    check("old site: no Discord save, copy or test send attempted (blocked if it were)", oldDiscordBlocked.length === 0, oldDiscordBlocked.slice(0, 3).join(" | "));
 
-  // The old site's sidebar Inbox badge, to compare with viz's below.
-  await old.goto(OLD + "/exchange-hours", { waitUntil: "domcontentloaded" });
-  await waitFor(old, async () => /NYSE/.test(await textOf(old, { h1: "Exchange Hours" })), 60000, "old exchange hours");
-  await sleep(3000); // the badge follows the channels query
-  const oldBadge = await old.evaluate(() => document.querySelector('[data-sidebar="menu-badge"]')?.textContent.trim() ?? "");
-  await old.close();
+    // The old site's sidebar Inbox badge, to compare with viz's below.
+    await old.goto(OLD + "/exchange-hours", { waitUntil: "domcontentloaded" });
+    await waitFor(old, async () => /NYSE/.test(await textOf(old, { h1: "Exchange Hours" })), 60000, "old exchange hours");
+    await sleep(3000); // the badge follows the channels query
+    oldBadge = await old.evaluate(() => document.querySelector('[data-sidebar="menu-badge"]')?.textContent.trim() ?? "");
+    await old.close();
+  }
   await page.bringToFront();
 
   // ── section chrome ──
@@ -946,6 +985,36 @@ try {
   await page.keyboard.press("Escape");
   await page.evaluate(() => localStorage.removeItem("stock-alerts:breadth:v1"));
 
+  // ── Discord on/off (viz-only; read here, never pressed) ──
+  // The two switches sit above each Discord page and show GetDiscordDelivery,
+  // the sidebar's "alerts off" note follows them, and other pages have neither switch.
+  const delivery = await callRead("discord-delivery-actions", "getDiscordDelivery", []).catch((e) => ({ error: e.message }));
+  const ddSeen = [];
+  for (const p of ["/discord", "/discord/custom", "/discord/tickers"]) {
+    await page.goto(vizUrl(p), { waitUntil: "domcontentloaded" });
+    await waitFor(page, () => page.evaluate(() => !!document.querySelector('[data-testid="discord-delivery"][data-alerts]')), 60000, `Discord switches on ${p}`);
+    ddSeen.push(
+      await page.evaluate((p) => {
+        const box = document.querySelector('[data-testid="discord-delivery"]');
+        const sw = (id) => document.querySelector(`[data-testid="${id}"]`)?.getAttribute("aria-checked") ?? null;
+        return { p, alerts: box?.getAttribute("data-alerts") ?? null, status: box?.getAttribute("data-status") ?? null, alertsSwitch: sw("discord-delivery-alerts"), statusSwitch: sw("discord-delivery-status"), note: !!document.querySelector('[data-testid="discord-off-note"]') };
+      }, p),
+    );
+  }
+  const ddWant = { alerts: String(delivery.alertsEnabled), status: String(delivery.statusEnabled) };
+  check(
+    "Discord on/off: both switches on each Discord page, matching GetDiscordDelivery",
+    !delivery.error && ddSeen.every((d) => d.alerts === ddWant.alerts && d.status === ddWant.status && d.alertsSwitch === ddWant.alerts && d.statusSwitch === ddWant.status),
+    delivery.error ?? `service ${JSON.stringify(ddWant)}, pages ${JSON.stringify(ddSeen.map(({ p, alertsSwitch, statusSwitch }) => [p, alertsSwitch, statusSwitch]))}`,
+  );
+  const ddNote = !(delivery.alertsEnabled && delivery.serverSendEnabled);
+  check(`Discord on/off: the sidebar's "alerts off" note is ${ddNote ? "shown" : "hidden"}`, !delivery.error && ddSeen.every((d) => d.note === ddNote), JSON.stringify(ddSeen.map((d) => d.note)));
+  await page.screenshot({ path: path.join(OUT, "new-discord-delivery.png") });
+  await page.goto(vizUrl("/scheduler"), { waitUntil: "domcontentloaded" });
+  await waitFor(page, async () => (await page.$('[data-testid="sa-sidebar"]')) !== null, 60000, "scheduler page");
+  await sleep(1000);
+  check("Discord on/off: no switches on other pages", (await page.$('[data-testid="discord-delivery"]')) === null);
+
   await page.goto(vizUrl("/"), { waitUntil: "domcontentloaded" });
   await waitFor(page, async () => /Active Alerts/.test(await textOf(page, '[class*="@container/main"]')), 60000, "dashboard again");
 
@@ -970,8 +1039,8 @@ try {
   );
   check(
     "inbox badge on the top nav and the sidebar matches the old site",
-    badges.top === wantBadge && badges.side === wantBadge && oldBadge === wantBadge,
-    `viz top "${badges.top}", sidebar "${badges.side}", old site "${oldBadge}", from the API "${wantBadge}"`,
+    badges.top === wantBadge && badges.side === wantBadge && (oldBadge === null || oldBadge === wantBadge),
+    `viz top "${badges.top}", sidebar "${badges.side}", ${oldBadge === null ? "" : `old site "${oldBadge}", `}from the API "${wantBadge}"`,
   );
   check(
     "tab title carries the unread count",

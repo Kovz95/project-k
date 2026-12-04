@@ -25,6 +25,11 @@ type Notifier struct {
 	// MinInterval between sends to the same webhook URL (per webhook).
 	// Default 2s keeps under Discord's ~30 requests/min per webhook.
 	MinInterval time.Duration
+
+	// Delivery, when set, is the app's on/off switches (delivery.go):
+	// SendEmbeds carries alerts and checks Alerts; SendMessage carries status
+	// messages and checks Status. Nil sends whenever DISCORD_SEND_ENABLED does.
+	Delivery *DeliveryGate
 }
 
 // NewNotifier creates a Notifier with sensible defaults.
@@ -61,10 +66,15 @@ func EnvironmentTag() string {
 	return fmt.Sprintf("[%s] ", strings.ToUpper(env))
 }
 
-// SendMessage sends a plain text message to a Discord webhook.
+// SendMessage sends a plain text message to a Discord webhook. Only status
+// messages use it, so the app's status switch applies.
 func (n *Notifier) SendMessage(webhookURL, message string) error {
 	if !SendEnabled() {
 		log.Println("discord: send disabled, skipping message")
+		return nil
+	}
+	if n.Delivery != nil && !n.Delivery.StatusEnabled() {
+		log.Println("discord: status messages are off in the app, skipping message")
 		return nil
 	}
 	if webhookURL == "" || strings.Contains(webhookURL, "YOUR_") {
@@ -95,11 +105,16 @@ func (n *Notifier) SendMessage(webhookURL, message string) error {
 	return nil
 }
 
-// SendEmbeds sends a batch of embeds (max 10) to a Discord webhook.
+// SendEmbeds sends a batch of embeds (max 10) to a Discord webhook. Only
+// alerts use it, so the app's alerts switch applies.
 // On 429 (rate limit), it waits for Retry-After then retries up to maxRetries.
 func (n *Notifier) SendEmbeds(webhookURL string, embeds []Embed) error {
 	if !SendEnabled() {
 		log.Printf("discord: send disabled, skipping %d embeds", len(embeds))
+		return nil
+	}
+	if n.Delivery != nil && !n.Delivery.AlertsEnabled() {
+		log.Printf("discord: alerts are off in the app, skipping %d embeds", len(embeds))
 		return nil
 	}
 	if webhookURL == "" || strings.Contains(webhookURL, "YOUR_") {
