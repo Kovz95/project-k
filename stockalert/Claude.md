@@ -523,7 +523,7 @@ Deployment targets a **Vultr** server (`/opt/stockalert`) via Docker Compose.
   P8 Step 3 (`reit-viz/docs/p8-one-stack-plan.md`): the repo root's
   `.github/workflows/deploy-stack.yml`. It runs on every push to `main` except
   docs and workflow-only changes, and on `workflow_dispatch`. It replaced
-  `stockalert-deploy.yml` and viz's pm2 `deploy-full.yml`.
+  `stockalert-deploy.yml` and viz's pm2 `deploy-full.yml` (both deleted).
   **Merging or pushing to `main` redeploys production** — don't merge unless you
   mean to deploy. A `concurrency` guard queues overlapping deploys.
 - **Flow:**
@@ -542,8 +542,8 @@ Deployment targets a **Vultr** server (`/opt/stockalert`) via Docker Compose.
   prod, run compose commands with `COMPOSE_PROFILES=viz` so they include it.
   Without the profile, compose leaves the viz container alone; it doesn't
   remove it as an orphan.
-  - Manual control: `server-p8-viz.yml` (inspect, restart, or roll back to
-    pm2).
+  - Manual control: `server-p8-viz.yml` (inspect or restart). A bad release
+    that passed its health check: revert it on `main`.
   - A failed viz health check puts the previous image back
     (`stockalert-viz:prev`).
 - **SSH:** root with the `SSH_PASSWORD` secret, else viz's `VULTR_SSH_PASSWORD`

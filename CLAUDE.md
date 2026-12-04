@@ -21,10 +21,12 @@ both apps: `.github/workflows/deploy-stack.yml`. Docs-only (`*.md`,
 - It ships `stockalert/` and the viz release, backs up viz's data, then runs
   `docker-compose build` and `up -d` with the `viz` profile.
 - A viz that fails its health check is replaced by the previous image.
-- `server-p8-viz.yml` inspects or restarts the viz container, or rolls back
-  to pm2.
-- `deploy-full.yml` (pm2) is retired: manual only, and it refuses to run while
-  the container serves.
+- `server-p8-viz.yml` inspects or restarts the viz container. To undo a bad
+  release that passed its health check, revert it on `main`.
+- viz no longer uses pm2 (P8 Step 6): the pm2 deploy (`deploy-full.yml`) and
+  `ecosystem.config.cjs` are deleted, and deploy-stack.yml refuses to start
+  the container if pm2 ever lists `reit-viz` again. pm2 still runs another
+  app on the box (`cut-plan-app`).
 
 Don't merge or push to `main` unless you mean to deploy. PRs touching
 `stockalert/` get `stockalert-ci.yml` checks.

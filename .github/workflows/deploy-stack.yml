@@ -1,7 +1,7 @@
 name: Deploy stack (viz + alert backend) to Vultr
 
 # One deploy for the whole box since P8 Step 3 (reit-viz/docs/p8-one-stack-plan.md).
-# It replaced deploy-full.yml (viz under pm2) and stockalert-deploy.yml.
+# It replaced deploy-full.yml (viz under pm2) and stockalert-deploy.yml, both deleted.
 #
 #   test-go    every Go module in stockalert/go.work: build + test
 #   build-viz  type-check, the hermetic viz tests, `npm run build`, then the
@@ -9,16 +9,15 @@ name: Deploy stack (viz + alert backend) to Vultr
 #              Dockerfile.runtime) as an artifact
 #   deploy     ships stockalert/ to /opt/stockalert and the release to
 #              /opt/stockalert/viz, backs up viz's data (/opt/reit-viz) as
-#              deploy-full.yml did, builds every image (a failed build changes
+#              the old pm2 deploy did, builds every image (a failed build changes
 #              nothing), then `docker-compose up -d --remove-orphans` with the viz
 #              profile: only services whose image or config changed are recreated.
 #              viz must answer /healthz on 127.0.0.1:3000 within 3 minutes, else
 #              the previous viz image goes back (stockalert-viz:prev).
 #
-# Cut-over (once): while pm2 still has `reit-viz`, the deploy stops it before
-# starting the container; once the container is healthy it deletes the pm2 entry
-# (a reboot would otherwise start both on the same data); if the container
-# fails, pm2 starts again. server-p8-viz.yml rolls back to pm2 later if needed.
+# The pm2 → container cut-over ran once (2026-12-04) and is gone with pm2 (P8
+# Step 6). If pm2 ever lists `reit-viz` again, the deploy stops before starting
+# the container: two copies would run the nightly jobs on the same data.
 #
 # A push to main IS a production deploy (docs and workflow-only changes aside).
 # SECRETS: SSH_PASSWORD, else VULTR_SSH_PASSWORD. Optional: DISCORD_WEBHOOK_URL
@@ -171,7 +170,7 @@ jobs:
             ls viz
 
             step "2. back up viz's data ($VIZ_DIR)"
-            # As deploy-full.yml did: code + data, not data/yahoo-cache (a 1h scratch
+            # As the old pm2 deploy did: code + data, not data/yahoo-cache (a 1h scratch
             # cache with ~9k files that made backups take minutes).
             TS="$(date +%Y%m%d-%H%M%S)"
             mkdir -p "$VIZ_DIR/backups"
@@ -220,20 +219,13 @@ jobs:
               done
               return 1
             }
-            pm2_has() { # is $1 in pm2's list? (jlist may print warnings before the JSON)
-              pm2 jlist 2>/dev/null | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{const l=JSON.parse(s.slice(s.indexOf('[')));process.exit(l.some(p=>p.name===process.argv[1])?0:1)}catch{process.exit(1)}})" "$1"
+            pm2_has() { # is $1 in pm2's list? jlist's JSON is the line starting "[{" or "[]"; warnings like "[PM2][WARN] ..." are skipped
+              pm2 jlist 2>/dev/null | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const j=s.split(/\r?\n/).map(l=>l.trim()).filter(l=>l.startsWith('[{')||l==='[]').pop();try{process.exit(JSON.parse(j).some(p=>p.name===process.argv[1])?0:1)}catch{process.exit(1)}})" "$1"
             }
-            CUTOVER=0
             if pm2_has reit-viz; then
-              CUTOVER=1
-              echo "cut-over: pm2 still has reit-viz; stopping it so the container can take 127.0.0.1:3000"
-              pm2 stop reit-viz > /dev/null && echo "pm2 reit-viz stopped"
+              echo "::error::pm2 lists reit-viz again; remove it (pm2 delete reit-viz && pm2 save) before deploying. Nothing was started."
+              exit 1
             fi
-            back_to_pm2() {
-              docker-compose rm -sf viz || true
-              pm2 start reit-viz > /dev/null && echo "pm2 reit-viz started again"
-              viz_up && echo "viz answers again under pm2" || echo "::error::viz doesn't answer under pm2 either"
-            }
             back_to_prev() {
               if docker image inspect stockalert-viz:prev > /dev/null 2>&1; then
                 docker tag stockalert-viz:prev stockalert-viz:latest
@@ -245,24 +237,16 @@ jobs:
               echo "::error::docker-compose up failed"
               docker-compose ps
               docker logs --tail 40 stockalert-viz 2>&1 || true
-              if [ "$CUTOVER" = 1 ]; then back_to_pm2; else back_to_prev; fi
+              back_to_prev
               exit 1
             fi
             if ! viz_up; then
               echo "::error::viz didn't answer /healthz within 3 minutes"
               docker logs --tail 60 stockalert-viz 2>&1 || true
-              if [ "$CUTOVER" = 1 ]; then back_to_pm2; else back_to_prev; fi
+              back_to_prev
               exit 1
             fi
             echo "viz answers on 127.0.0.1:3000 from the container"
-            if [ "$CUTOVER" = 1 ]; then
-              pm2 delete reit-viz > /dev/null && pm2 save > /dev/null && echo "pm2 entry reit-viz deleted and saved (pm2 itself stays: cut-plan-app)"
-            fi
-            # The old Next UI (P8 Step 5): `up --remove-orphans` above removed its
-            # container (stockalert-web); its image is tagged, so prune keeps it.
-            if docker image inspect stockalert-web > /dev/null 2>&1 && ! docker ps -a --format '{{.Names}}' | grep -qx stockalert-web; then
-              docker image rm stockalert-web > /dev/null && echo "old Next UI image stockalert-web removed" || true
-            fi
 
             step "6. checks"
             docker-compose ps

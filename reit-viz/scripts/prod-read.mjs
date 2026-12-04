@@ -5,13 +5,16 @@
 //         node scripts/prod-read.mjs scheduler-actions.listQueueTasks '[""]'
 //
 // Reads only: the function must start with get, list or search (writes are named
-// create/update/delete/run/start/stop/test/evaluate…). VIZ_BASE picks the site
+// create/update/delete/run/start/stop/test/evaluate…), or be one of the reads
+// named otherwise in OTHER_READS (stored price bars). VIZ_BASE picks the site
 // (default prod); MAX caps the printed characters (default 20000). CI runs it from
 // .github/workflows/verify-prod.yml, which holds the password as a secret.
 
 const BASE = (process.env.VIZ_BASE || "https://45-63-20-126.sslip.io").replace(/\/$/, "");
 const [action = "", rawArgs = "[]"] = process.argv.slice(2);
-const m = /^([a-z0-9-]+)\.((?:get|list|search)[A-Za-z0-9]*)$/.exec(action);
+const OTHER_READS = new Set(["price-database-actions.loadPriceData"]);
+const m = /^([a-z0-9-]+)\.((?:get|list|search)[A-Za-z0-9]*)$/.exec(action)
+  ?? (OTHER_READS.has(action) ? /^([a-z0-9-]+)\.([A-Za-z0-9]+)$/.exec(action) : null);
 if (!m) {
   console.error(`not a read action: "${action}" (want <module>.<get|list|search…>)`);
   process.exit(2);
