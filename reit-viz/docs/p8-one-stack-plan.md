@@ -32,8 +32,18 @@ Step 5 (delete the old UI) is live, 2026-12-04; see "Step 5 as built".
 
 Step 6 (viz off pm2) done 2026-12-04, at the user's go, ahead of the first
 nightly cycle; see "Step 6 as built". Merge 68e10e4b; its deploy (run
-47413333857) recreated nothing, and verify-prod.yml `login` passed 22/22. The
-nightly outputs are checked after tonight's run.
+47413333857) recreated nothing, and verify-prod.yml `login` passed 22/22.
+
+**First nightly cycle in the container: all jobs ran** (checked 23:46 UTC
+2026-12-04 with `server-p8-viz.yml` inspect; no error lines):
+- setups log, 22:35: nothing due (next month-end 2026-12-31), as expected;
+- abs direction, 22:40: 72 workbook + 8,651 global names in 604 s, file 22:50;
+- screen alerts, 22:45: ran, with no saved alerts to evaluate;
+- Vs models, 23:15: both baskets OK (57 and 72 names, 8 models), 21 min;
+- yield correlations, 23:30: both modes rebuilt through 2026-12-04;
+- macro refresh: 25 series, 0 failed;
+- ADV ran as a boot catch-up (8,979 of 9,400). The morning jobs, ADV 07:20
+  and RS 09:00, run in the container for the first time on 2026-12-05.
 
 Parent plan: [stock-alerts-merge-plan.md](stock-alerts-merge-plan.md) (P0–P7
 are built and deployed). This file replaces that plan's short P8 section and
