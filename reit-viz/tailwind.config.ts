@@ -47,6 +47,9 @@ const themedPalette = plugin(({ addBase }) => {
 export default {
   darkMode: ["class"],
   content: ["./client/index.html", "./client/src/**/*.{js,jsx,ts,tsx}"],
+  // Text the scanner reads as a class: a regex in its CSV download (`/[-:T]/g`)
+  // would become an arbitrary property `-: T` (an invalid rule).
+  blocklist: ["[-:T]"],
   theme: {
     extend: {
       borderRadius: {

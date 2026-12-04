@@ -1,6 +1,6 @@
 # Stock alert app → viz: full merger plan
 
-**Date:** 2026-12-03 · **Status:** P0 deployed (`e6bde339`); P1 deployed (`43f41afb`); P2 deployed (`f5496e51`); P3 deployed (`ae8c2c17`); P4 built
+**Date:** 2026-12-03 · **Status:** P0 deployed (`e6bde339`); P1 deployed (`43f41afb`); P2 deployed (`f5496e51`); P3 deployed (`ae8c2c17`); P4 deployed (`7b242564`); P5 built
 
 ## The ask
 
@@ -606,7 +606,7 @@ About 11–13 focused sessions:
   stream open, `?` and kiosk checks), with viz's stores unchanged (36 kv
   entries, 1 workspace).
 
-### P4 (2026-12-04)
+### P4 (2026-12-04, merged `7b242564`, deployed)
 
 - **Pages:** Alerts, Alert Monitoring, Signal Performance, Delete Alerts and
   Portfolios in the sidebar, plus Edit (`/alerts/:id/edit`, opened from the
@@ -648,3 +648,59 @@ About 11–13 focused sessions:
   Postgres, `go vet` clean, the package's tests pass; the local alert_service
   rebuilt alone (`--no-deps`; the worker untouched) and the call answers.
   The checker passed 82/82 locally.
+- **Pushed and deployed** 2026-12-04: viz `deploy-full` run 47234138150 and
+  `stockalert-deploy` run 47234138199 (tests, then the alert services) both
+  OK. The fixed `GetPerformanceMetrics` answers on prod (583 checks over 7
+  days). The checker passed 82/82 against stockalertappkovich.com, the kiosk
+  check included, with viz's stores unchanged (36 kv entries, 1 workspace).
+
+### P5 (2026-12-04)
+
+- **Pages:** Add Alert and the Scanner. The manifest gains two entries; the
+  script follows them into 218 files and 14 action modules (scanner,
+  scanner presets, scanner templates, MTF setups). 15 of the 18 sidebar pages
+  are now in viz; the three Discord pages remain (P6). `lightweight-charts`
+  (the scanner's result chart) is the same version in both apps (5.1.0).
+- **Conditions identical:** the builder's logic files (`types.ts`,
+  `conditionCatalog.ts`, `conditionGroups.ts`, `pullbackPreset.ts`,
+  `setupRules.ts`, `constants.ts`, `lib/indicator-library.ts`,
+  `lib/mtf-setup-types.ts`, `lib/scanner-template-types.ts`) match the
+  originals line for line, apart from import paths made absolute (and
+  `useFilteredAssetOptions.ts`'s dropped `"use client"`). The parity script is
+  the port script's `--check`: it regenerates every copy from
+  `stockalert/apps/ui/web` and lists any that differ (run before each push; not
+  wired into CI).
+- **Round trip (local, as planned):** the same alert built in both Add Alert
+  pages (AAPL; Price Above 150; RSI Oversold; the Pullback in trend preset),
+  saved, read back with `GetAlert` and from the stored row (`raw_payload`
+  included), compared, then both deleted. Both reads matched (ids and times aside; the server set NASDAQ / UNITED STATES on both) and the stored rows matched; both were deleted within a minute and the count was back to where it started. AAPL's next local evaluation was 20 hours away, so neither alert could reach Discord.
+- **Checker:** Add Alert builds that alert in both tabs and presses "Add
+  alert": the save is blocked in both (refused by viz's guard; in the old tab,
+  a CDP rule fails any POST carrying conditions that isn't a scan) and what
+  each would have sent is compared, field for field. The Scanner runs a small
+  scan (8 named symbols, Price Above 200) and compares the results table. The
+  run also checks the alert count is unchanged, and that an alert dialog keeps
+  its own width. New read actions: `runScan`, `getIndicatorSeries`,
+  `getResponseAnalogs`, and the preset, template and setup lists (the Go scan
+  and analog handlers write nothing). The "unported path" check moved to
+  `/discord/custom`.
+- **Fixes found on the way (all ported pages):**
+  - Dialogs: viz's `DialogContent` sets `data-fit-dialog`, which viz's global
+    CSS caps at `calc(100vw - 2rem) !important`, overriding every call site's
+    width: the inbox channel editor, the inbox shortcuts, Create Portfolio and
+    the scanner's chart opened nearly full-width (the chart at 1409 px instead
+    of 1100). The dialog adapter now drops the attribute; the base classes
+    still keep a dialog inside the window.
+  - Tables: the adapter re-exported viz's table (`text-sm`, `p-4` cells that
+    wrap); the alert app's is `text-xs`, `p-2`, `whitespace-nowrap`. `table`
+    joins `uiCopy` (with the new `data-table`), so every ported table (Price
+    Database, Alerts, Alert Monitoring…) now has the old site's density.
+  - Tailwind v3 read the scanner's CSV-name regex (`/[-:T]/g`) as an
+    arbitrary property and emitted an invalid rule (`-: T`, a build warning);
+    `blocklist` in `tailwind.config.ts` drops it.
+  - Left as on the old site: the scanner page overflows sideways at 1440 px
+    once results show (its `lg:grid-cols-[280px_1fr]` column grows with the
+    table).
+- **Checked:** tsc clean; build OK (no CSS warning); `--check` 0 stale;
+  bridge test passes; the result chart opens in both with the same panes and
+  the same canvas size after the dialog fix. The checker passed 97/97 locally (one check fixed on the way: viz scales its root font with the window, so the dialog's `28rem` is 437 px at 1440 wide).

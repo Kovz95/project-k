@@ -42,7 +42,7 @@ export const SECTION_GROUPS: { label: string; pages: SectionPage[] }[] = [
     pages: [
       { path: "/", label: "Dashboard", icon: LayoutDashboard, ported: true },
       { path: "/alerts", label: "Alerts", icon: List, ported: true },
-      { path: "/alerts/add", label: "Add Alert", icon: CirclePlus, ported: false },
+      { path: "/alerts/add", label: "Add Alert", icon: CirclePlus, ported: true },
       { path: "/alerts/audit", label: "Alert Monitoring", icon: Activity, ported: true },
       { path: "/alerts/performance", label: "Signal Performance", icon: TrendingUp, ported: true },
       { path: "/alerts/delete", label: "Delete Alerts", icon: Trash2, ported: true },
@@ -68,7 +68,7 @@ export const SECTION_GROUPS: { label: string; pages: SectionPage[] }[] = [
     label: "Data",
     pages: [
       { path: "/indicators", label: "Indicator Library", icon: BookOpen, ported: true },
-      { path: "/scanner", label: "Scanner", icon: ScanSearch, ported: false },
+      { path: "/scanner", label: "Scanner", icon: ScanSearch, ported: true },
       { path: "/price-database", label: "Price Database", icon: Database, ported: true },
       { path: "/database/stock", label: "Stock", icon: FileChartColumn, ported: true },
       { path: "/scheduler", label: "Scheduler Status", icon: Clock, ported: true },

@@ -29,6 +29,8 @@ const PAGE_COMPONENTS: Record<string, ComponentType> = {
   "/alerts/performance": lazy(() => import("@/stock-alerts/app/alerts/performance/page")),
   "/alerts/delete": lazy(() => import("@/stock-alerts/app/alerts/delete/page")),
   "/portfolios": lazy(() => import("@/stock-alerts/app/portfolios/page")),
+  "/alerts/add": lazy(() => import("@/stock-alerts/app/alerts/add/page")),
+  "/scanner": lazy(() => import("@/stock-alerts/app/scanner/page")),
 };
 
 // Routes that aren't sidebar entries: Edit (linked from the alerts table) and

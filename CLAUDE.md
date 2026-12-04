@@ -41,7 +41,10 @@ page (plan phases P1–P7). How it fits together:
   kiosk mode), `lib/nav.tsx` (next/link + next/navigation on wouter),
   `lib/remote.ts`, and `components/ui/` (adapters onto viz's primitives) are
   written by hand, except the `components/ui/` files listed under `uiCopy` in
-  the port manifest (Base UI combobox and friends, which viz lacks).
+  the port manifest (Base UI combobox and friends, which viz lacks, and
+  `table`, whose spacing differs from viz's). The dialog adapter drops viz's
+  `data-fit-dialog`: viz's global CSS caps it with `!important`, which
+  overrode every alert dialog's own width.
 - Everything else there, and `server/stockAlerts/actions/`, is **generated** by
   `node reit-viz/scripts/stock-alerts-port.mjs` from the entry pages in
   `reit-viz/scripts/stock-alerts-port.json`. Never edit those copies: change
@@ -54,7 +57,8 @@ page (plan phases P1–P7). How it fits together:
   goes in `OTHER_ROUTES` instead.
 - Check with `node reit-viz/scripts/verify-stock-alerts.mjs [vizBase] [oldSite]`
   (read-only; compares each ported page with the old site's, before and after
-  its steps) and `npx tsx reit-viz/scripts/stock-alerts-bridge.test.ts` (the
+  its steps; it presses Add Alert's save in both tabs, blocked in the browser,
+  to compare what each would send) and `npx tsx reit-viz/scripts/stock-alerts-bridge.test.ts` (the
   `/api/sa` bridge, including the heartbeat that keeps long calls alive
   through nginx, and the inbox stream). The checker opens the Inbox only on
   its Starred view: any other view marks alerts read.
