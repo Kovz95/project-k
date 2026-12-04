@@ -2,7 +2,8 @@
 
 Two apps in one repo since 2026-12-03 (plan:
 `reit-viz/docs/stock-alerts-merge-plan.md`, which tracks the merger phase by
-phase).
+phase; its last phase, P8 (one stack, login, domain switch), is planned step by
+step in `reit-viz/docs/p8-one-stack-plan.md`).
 
 | Folder | What | Runs as | Live |
 |---|---|---|---|
