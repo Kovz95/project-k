@@ -43,6 +43,11 @@ const UI_COPY = new Set(manifest.uiCopy ?? []);
 // The Next app's own route handlers, served by viz under /api/sa/ instead
 // (server/stockAlerts/inboxStream.ts for the inbox's live stream).
 const URL_REWRITES = [['"/api/inbox/stream"', '"/api/sa/inbox/stream"']];
+// In viz the real pathname is always "/" (pages live in the hash), so code that
+// reads it directly gets the section path from lib/nav.tsx instead (the inbox
+// live provider's "is this alert already on screen" test).
+const PATHNAME_USE = "window.location.pathname";
+const PATHNAME_IMPORT = 'import { sectionPathname } from "@/stock-alerts/lib/nav";\n';
 
 // ── import closure ──────────────────────────────────────────────────────────
 const EXTS = ["", ".ts", ".tsx", "/index.ts", "/index.tsx"];
@@ -261,6 +266,7 @@ for (const f of [...seen].sort()) {
     src = rewriteClasses(src);
     src = src.replace(HSL_RE, "hsl(var($1))");
     for (const [from, to] of URL_REWRITES) src = src.replaceAll(from, to);
+    if (src.includes(PATHNAME_USE)) src = PATHNAME_IMPORT + src.replaceAll(PATHNAME_USE, "sectionPathname()");
     if (r.startsWith("components/ui/")) src = forwardRefs(src);
     outputs.set(dest, header(r) + src);
   }

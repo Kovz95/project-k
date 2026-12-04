@@ -44,7 +44,10 @@ page (plan phases P1–P7). How it fits together:
   the port manifest (Base UI combobox and friends, which viz lacks, and
   `table`, whose spacing differs from viz's). The dialog adapter drops viz's
   `data-fit-dialog`: viz's global CSS caps it with `!important`, which
-  overrode every alert dialog's own width.
+  overrode every alert dialog's own width. The section puts its QueryClient
+  into jotai's default store (`queryClientAtom`), which the Discord pages'
+  `atomWithQuery` stores read; the alert app's `<QueryClientAtomProvider>`
+  would make a new store, and reset the pages' state, on every mount.
 - Everything else there, and `server/stockAlerts/actions/`, is **generated** by
   `node reit-viz/scripts/stock-alerts-port.mjs` from the entry pages in
   `reit-viz/scripts/stock-alerts-port.json`. Never edit those copies: change
@@ -58,7 +61,8 @@ page (plan phases P1–P7). How it fits together:
 - Check with `node reit-viz/scripts/verify-stock-alerts.mjs [vizBase] [oldSite]`
   (read-only; compares each ported page with the old site's, before and after
   its steps; it presses Add Alert's save in both tabs, blocked in the browser,
-  to compare what each would send) and `npx tsx reit-viz/scripts/stock-alerts-bridge.test.ts` (the
+  to compare what each would send; on the Discord pages the old tab lets only
+  the checker's own reads out, so no save or test send can reach Discord) and `npx tsx reit-viz/scripts/stock-alerts-bridge.test.ts` (the
   `/api/sa` bridge, including the heartbeat that keeps long calls alive
   through nginx, and the inbox stream). The checker opens the Inbox only on
   its Starred view: any other view marks alerts read.

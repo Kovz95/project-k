@@ -23,38 +23,7 @@ func (s *Server) GetHourlyDiscordConfig(ctx context.Context, req *discordv1.GetH
 	if err != nil {
 		return nil, err
 	}
-	hourly := cfg.ChannelMappingsHourly
-	if hourly == nil {
-		hourly = make(map[string]ChannelEntry)
-	}
-
-	var channels []*discordv1.HourlyChannelInfo
-	configured := 0
-	for name, entry := range hourly {
-		webhook := entry.WebhookURL
-		ok := webhook != "" && !isPlaceholderWebhook(webhook)
-		if ok {
-			configured++
-		}
-		chName := entry.ChannelName
-		if chName == "" {
-			chName = name
-		}
-		channels = append(channels, &discordv1.HourlyChannelInfo{
-			Name:        name,
-			ChannelName: chName,
-			Description: entry.Description,
-			Configured:  ok,
-			WebhookUrl:  webhook,
-		})
-	}
-	return &discordv1.GetHourlyDiscordConfigResponse{
-		EnableIndustryRouting: cfg.EnableIndustryRouting,
-		LogRoutingDecisions:   cfg.LogRoutingDecisions,
-		Channels:              channels,
-		ConfiguredCount:       int32(configured),
-		TotalCount:            int32(len(channels)),
-	}, nil
+	return buildConfigResponse(cfg, cfg.ChannelMappingsHourly), nil
 }
 
 func (s *Server) CopyDailyToHourly(ctx context.Context, req *discordv1.CopyDailyToHourlyRequest) (*discordv1.CopyDailyToHourlyResponse, error) {

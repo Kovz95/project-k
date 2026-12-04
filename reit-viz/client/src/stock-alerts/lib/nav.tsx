@@ -109,6 +109,18 @@ export function usePathname(): string {
   return useLocation()[0];
 }
 
+/**
+ * `window.location.pathname` for code outside React's render (the port script
+ * rewrites it to this): the section-relative path from the hash ("/inbox" for
+ * "#/stock-alerts/inbox"), or "" on a viz page outside the section. In viz the
+ * real pathname is always "/".
+ */
+export function sectionPathname(): string {
+  const hash = window.location.hash.replace(/^#/, "").split("?")[0];
+  if (hash !== SECTION_BASE && !hash.startsWith(`${SECTION_BASE}/`)) return "";
+  return hash.slice(SECTION_BASE.length) || "/";
+}
+
 export function useSearchParams(): URLSearchParams {
   const search = useSearch();
   return React.useMemo(() => new URLSearchParams(search), [search]);

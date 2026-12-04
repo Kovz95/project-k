@@ -237,9 +237,26 @@ export function InboxLiveProvider() {
       };
     };
 
+    // A page the browser keeps for Back (the back/forward cache) would hold
+    // its stream open, and over HTTP/1.1 each one takes one of the six
+    // connections a browser allows per host: after six full page loads the
+    // next one hung. Close it on the way out; resume if the page comes back.
+    const onPageHide = () => {
+      es?.close();
+      es = null;
+      clearTimeout(retryTimer);
+    };
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted && !stopped && !es) connect();
+    };
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
+
     connect();
     return () => {
       stopped = true;
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
       es?.close();
       clearTimeout(retryTimer);
       clearTimeout(countsTimer);

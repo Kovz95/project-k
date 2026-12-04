@@ -4,6 +4,9 @@ import * as alertActions from "./alert-actions";
 import * as alertHistoryActions from "./alert-history-actions";
 import * as auditActions from "./audit-actions";
 import * as dashboardActions from "./dashboard-actions";
+import * as discordCustomActions from "./discord-custom-actions";
+import * as discordHourlyActions from "./discord-hourly-actions";
+import * as discordTickerActions from "./discord-ticker-actions";
 import * as inboxActions from "./inbox-actions";
 import * as mtfSetupActions from "./mtf-setup-actions";
 import * as portfolioActions from "./portfolio-actions";
@@ -20,6 +23,9 @@ export const ACTION_MODULES = {
   "alert-history-actions": alertHistoryActions,
   "audit-actions": auditActions,
   "dashboard-actions": dashboardActions,
+  "discord-custom-actions": discordCustomActions,
+  "discord-hourly-actions": discordHourlyActions,
+  "discord-ticker-actions": discordTickerActions,
   "inbox-actions": inboxActions,
   "mtf-setup-actions": mtfSetupActions,
   "portfolio-actions": portfolioActions,

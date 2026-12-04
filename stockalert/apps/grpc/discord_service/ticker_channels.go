@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -212,12 +214,18 @@ func (s *Server) ListTickerDiscordChannels(ctx context.Context, _ *discordv1.Lis
 	if err != nil {
 		return nil, err
 	}
+	return &discordv1.ListTickerDiscordChannelsResponse{Channels: tickerChannelList(raw)}, nil
+}
+
+// tickerChannelList lists the stored channels sorted by name (see
+// customChannelList).
+func tickerChannelList(raw map[string]json.RawMessage) []*discordv1.TickerDiscordChannel {
 	channels := make([]*discordv1.TickerDiscordChannel, 0, len(raw))
-	for name := range raw {
+	for _, name := range slices.Sorted(maps.Keys(raw)) {
 		e, _ := getTickerEntry(raw, name)
 		channels = append(channels, toProtoTickerChannel(name, e))
 	}
-	return &discordv1.ListTickerDiscordChannelsResponse{Channels: channels}, nil
+	return channels
 }
 
 func (s *Server) CreateTickerDiscordChannel(ctx context.Context, req *discordv1.CreateTickerDiscordChannelRequest) (*discordv1.CreateTickerDiscordChannelResponse, error) {
