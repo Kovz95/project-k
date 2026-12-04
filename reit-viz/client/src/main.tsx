@@ -2,6 +2,8 @@ import "./lib/noNegativeZero"; // first: no "-0.00" anywhere (see file)
 // second, before any module can make a request: an expired login sends the page
 // to /login (server/auth.ts). Imports run in order; a call here would run last.
 import "./lib/loginRedirect";
+// a bare "/" on the alert app's old domain opens the Stock Alerts dashboard (see file)
+import "./stock-alerts/shell/alertSiteHome";
 // next: the data mode, before anything reads browser storage (see file)
 import { checkBootDataMode } from "./lib/dataModeBoot";
 import { startDataModeWatch } from "./lib/dataMode";

@@ -3,6 +3,7 @@ import compression from "compression";
 import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
 import { installAuth } from "./auth";
+import { installOldSiteRedirects } from "./oldSiteRedirects";
 import { createServer } from "http";
 import fs from "fs";
 import path from "path";
@@ -95,6 +96,8 @@ app.use((req, res, next) => {
 // Single-password login (server/auth.ts; on when the .env loaded above has
 // VIZ_LOGIN_HASH). After the body parsers, before every route and the client.
 installAuth(app, { log: (m) => log(m, "auth") });
+// The alert app's old page addresses → the Stock Alerts section (P8 Step 4).
+installOldSiteRedirects(app);
 
 (async () => {
   // Data-source modes: create data/modes/<mode>/ and move a pre-modes dataset

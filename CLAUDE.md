@@ -116,6 +116,13 @@ page (plan phases P1–P7). How it fits together:
   `.github/workflows/verify-prod.yml` does it with the `VIZ_LOGIN_PASSWORD`
   secret: `login`, `read` (get/list/search only) or `checker`. Tests:
   `npx tsx reit-viz/scripts/auth.test.ts`.
+- **The old domain** (P8 Step 4, `server-p8-domain.yml`): stockalertappkovich.com
+  serves viz too. The old Next page paths (`/inbox?channel=x`) get a 302 into
+  the section (`server/oldSiteRedirects.ts`, list in
+  `shared/stockAlertsOldSite.ts`), and a bare `/` on that host opens
+  `#/stock-alerts` (`shell/alertSiteHome.ts`). With no old site left to compare
+  against, the checker runs with `none` as its second argument (viz alone).
+  Tests: `npx tsx reit-viz/scripts/old-site-redirects.test.ts`.
 
 ## Local
 
