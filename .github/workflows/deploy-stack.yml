@@ -8,8 +8,8 @@ name: Deploy stack (viz + alert backend) to Vultr
 #              release (dist/, scripts/*.py + *.c, package*.json,
 #              Dockerfile.runtime) as an artifact
 #   deploy     ships stockalert/ to /opt/stockalert and the release to
-#              /opt/stockalert/viz, backs up viz's data (/opt/reit-viz) as
-#              the old pm2 deploy did, builds every image (a failed build changes
+#              /opt/stockalert/viz, backs up viz's data (/opt/reit-viz: data/ and
+#              data.db), builds every image (a failed build changes
 #              nothing), then `docker-compose up -d --remove-orphans` with the viz
 #              profile: only services whose image or config changed are recreated.
 #              viz must answer /healthz on 127.0.0.1:3000 within 3 minutes, else
@@ -170,13 +170,15 @@ jobs:
             ls viz
 
             step "2. back up viz's data ($VIZ_DIR)"
-            # As the old pm2 deploy did: code + data, not data/yahoo-cache (a 1h scratch
-            # cache with ~9k files that made backups take minutes).
+            # Data only: the code is in the image (stockalert-viz:prev is its rollback),
+            # and the pm2-era code that used to sit next to the data was removed
+            # 2026-12-04 (server-viz-oldcode-remove.yml). Not data/yahoo-cache (a 1h
+            # scratch cache with ~9k files that made backups take minutes).
             TS="$(date +%Y%m%d-%H%M%S)"
             mkdir -p "$VIZ_DIR/backups"
             ( cd "$VIZ_DIR"
               if tar -czf "backups/reit-viz-$TS.tar.gz" --exclude='./backups' --exclude='data/yahoo-cache' \
-                   dist scripts package.json package-lock.json data.db* data 2>/dev/null; then
+                   data.db* data 2>/dev/null; then
                 echo "backed up to $VIZ_DIR/backups/reit-viz-$TS.tar.gz ($(du -h "backups/reit-viz-$TS.tar.gz" | cut -f1))"
                 echo "  fundamentals in backup: $(ls data/fundamentals/*.json 2>/dev/null | wc -l) company table(s), $(ls data/fundamentals-history/*.jsonl 2>/dev/null | wc -l) revision log(s)"
               else
