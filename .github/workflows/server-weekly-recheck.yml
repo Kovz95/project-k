@@ -91,6 +91,26 @@ jobs:
                select ex, coalesce(wp.n, 0), coalesce(dd.n, 0), coalesce(dd.nf, 0), dd.maxd, coalesce(ww.n, 0), ww.we, ww.wmin, ww.wmax
                from dd full join ww using (ex) full join wp using (ex) order by 2 desc, 3 desc"
 
+            h "gaps"
+            echo "-- dailies this week but none on $FRIDAY (ticker | exchange | newest daily | weekly stamp | weekly written UTC):"
+            q "select d.ticker, coalesce(m.exchange, '?'), max(d.date),
+                      (select w.week_ending from weekly_prices w where w.ticker = d.ticker and w.week_ending between '$mon' and '$sun'),
+                      (select to_char(w.updated_at at time zone 'UTC', 'MM-DD HH24:MI') from weekly_prices w where w.ticker = d.ticker and w.week_ending between '$mon' and '$sun')
+               from daily_prices d left join stock_metadata m on m.symbol = d.ticker
+               where d.date between '$mon' and '$sun' group by d.ticker, m.exchange having max(d.date) < '$FRIDAY' order by 2, 1"
+            echo "-- a weekly bar last week but no dailies this week (ticker | exchange | newest daily ever):"
+            q "select w.ticker, coalesce(m.exchange, '?'), (select max(x.date) from daily_prices x where x.ticker = w.ticker)
+               from weekly_prices w left join stock_metadata m on m.symbol = w.ticker
+               where w.week_ending between '$(day -11)' and '$(day -5)'
+                 and not exists (select 1 from daily_prices d where d.ticker = w.ticker and d.date between '$mon' and '$sun') order by 2, 1"
+            echo "-- the two weeks before: rows not rewritten this week (ticker | exchange | week | written UTC):"
+            q "select w.ticker, coalesce(m.exchange, '?'), w.week_ending, to_char(w.updated_at at time zone 'UTC', 'MM-DD HH24:MI')
+               from weekly_prices w left join stock_metadata m on m.symbol = w.ticker
+               where w.week_ending between '$(day -18)' and '$(day -5)' and w.updated_at < '$mon' order by 3, 2, 1"
+            echo "-- last week's remaining mismatches: their dailies since then (ticker | date | close | written UTC):"
+            q "$(J $(day -11) $(day -5)) select x.ticker, x.date, x.close, to_char(x.updated_at at time zone 'UTC', 'MM-DD HH24:MI')
+               from daily_prices x where x.ticker in (select ticker from j where rel > 1e-6) and x.date >= '$(day -11)' order by 1, 2"
+
             h "finality: stored $FRIDAY closes vs FMP's now"
             KEY=$(val FMP_API_KEY)
             [ -n "$KEY" ] || { echo "::warning::no FMP_API_KEY in $ENVF; skipped"; exit 0; }
@@ -103,9 +123,11 @@ jobs:
                 left join weekly_prices w on w.ticker = d.ticker and w.week_ending between '$mon' and '$sun'
                 left join (select distinct ticker from alerts) a on a.ticker = d.ticker
                 where d.date = '$FRIDAY'
-                  and m.exchange ~* '(PAULO|MEXIC|INDONES|JAKARTA|ASX|AUSTRAL|BUENOS|BUDAPEST|SANTIAGO|^NYSE\$|^NASDAQ\$|NYSE ARCA|TORONTO|LONDON|TOKYO)'
-              ) s where rn <= 6 order by ex, ticker" 2>&1)
+              ) s where rn <= case when ex ~* 'INDONES' then 1000 else 3 end order by ex, ticker" 2>&1)
+            echo "every exchange: 3 tickers (alert tickers first); Indonesia: every ticker. Only closes that differ from FMP are listed."
             echo "exchange | ticker | stored daily | stored weekly | FMP now | daily vs FMP % | weekly vs FMP % | daily written | weekly written (UTC)"
+            pct() { [ -n "$1" ] && [ -n "$2" ] && python3 -I -c "import sys; a,b=float(sys.argv[1]),float(sys.argv[2]); print(f'{(a-b)/b*100:+.3f}' if b else '-')" "$1" "$2" || echo "-"; }
+            declare -A N M X
             while IFS='|' read -r ex t dc wc du wu; do
               [ -n "$t" ] || continue
               fc=$(curl -s --max-time 20 "https://financialmodelingprep.com/api/v3/historical-price-full/${t}?from=${FRIDAY}&to=${FRIDAY}&apikey=${KEY}" 2>/dev/null \
@@ -114,7 +136,16 @@ jobs:
               d=json.load(sys.stdin); h=(d.get("historical") or []) if isinstance(d,dict) else []
               print(h[0]["close"] if h else "")
           except Exception: print("")' 2>/dev/null)
-              pct() { [ -n "$1" ] && [ -n "$2" ] && python3 -I -c "import sys; a,b=float(sys.argv[1]),float(sys.argv[2]); print(f'{(a-b)/b*100:+.3f}' if b else '-')" "$1" "$2" || echo "-"; }
-              echo "$ex | $t | $dc | ${wc:--} | ${fc:-none} | $(pct "$dc" "$fc") | $(pct "$wc" "$fc") | $du | ${wu:--}"
+              N["$ex"]=$(( ${N["$ex"]:-0} + 1 ))
+              if [ -z "$fc" ]; then X["$ex"]="${X["$ex"]:-} $t"; continue; fi
+              same=$(python3 -I -c "import sys
+          a,b,c=sys.argv[1:4]
+          ok=lambda x: x=='' or abs(float(x)-float(c))<=1e-6*max(1,abs(float(c)))
+          print('y' if ok(a) and ok(b) else 'n')" "$dc" "$wc" "$fc")
+              if [ "$same" = y ]; then M["$ex"]=$(( ${M["$ex"]:-0} + 1 ))
+              else echo "$ex | $t | $dc | ${wc:--} | $fc | $(pct "$dc" "$fc") | $(pct "$wc" "$fc") | $du | ${wu:--}"; fi
+              sleep 0.2
             done <<< "$S"
+            echo "-- per exchange (exchange | checked | match FMP | no FMP bar for $FRIDAY):"
+            for ex in "${!N[@]}"; do echo "$ex | ${N["$ex"]} | ${M["$ex"]:-0} |${X["$ex"]:-}"; done | sort
           REMOTE
