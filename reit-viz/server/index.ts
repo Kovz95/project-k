@@ -142,20 +142,22 @@ app.use((req, res, next) => {
     await setupVite(httpServer, app);
   }
 
-  // ALWAYS serve the app on the port specified in the environment variable PORT
-  // Other ports are firewalled. Default to 5000 if not specified.
-  // this serves both the API and the client.
-  // It is the only port that is not firewalled.
+  // Serve the API and the client on PORT (default 5000) and LISTEN_HOST
+  // (default 0.0.0.0). Prod's pm2 install sets LISTEN_HOST=127.0.0.1
+  // (deploy-full.yml), so the port is reachable only through nginx; a container
+  // keeps 0.0.0.0 and compose publishes it on 127.0.0.1
+  // (docs/p8-one-stack-plan.md, Step 1).
   const port = parseInt(process.env.PORT || "5000", 10);
+  const host = process.env.LISTEN_HOST || "0.0.0.0";
   httpServer.listen(
     {
       port,
-      host: "0.0.0.0",
+      host,
       // SO_REUSEPORT doesn't exist on Windows (listen → ENOTSUP).
       reusePort: process.platform !== "win32",
     },
     () => {
-      log(`serving on port ${port}`);
+      log(`serving on ${host}:${port}`);
     },
   );
 

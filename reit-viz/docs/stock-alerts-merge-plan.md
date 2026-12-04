@@ -293,6 +293,10 @@ stars and alerts are stored server-side, so either UI can be used at any time.
 
 **P8: one stack.**
 
+> Superseded by the detailed plan in [p8-one-stack-plan.md](p8-one-stack-plan.md)
+> (2026-12-04): it closes the exposed ports first and adds the login before
+> the Docker move.
+
 - viz's Dockerfile already builds it (the local `reit-viz` container).
 - Prod mounts `/opt/reit-viz/{data,uploads,.env,data.db}` into the container.
   The nginx upstream for the sslip.io site moves from pm2 :8090 to the

@@ -1,5 +1,12 @@
 version: "3.8"
 
+# Host ports are published on 127.0.0.1 only. Docker-published ports skip the
+# host firewall, so publishing them on every interface put Postgres, Redis,
+# Envoy and the old UI on the internet (found 2026-12-04; see
+# reit-viz/docs/p8-one-stack-plan.md, Step 1). viz under pm2 on the same box
+# dials Envoy on 127.0.0.1:8081, nginx proxies to 127.0.0.1, and local tools
+# use localhost.
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -11,7 +18,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-stockalertapp}
       PGDATA: /var/lib/postgresql/data/pgdata
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./db/postgres_schema.sql:/docker-entrypoint-initdb.d/postgres_schema.sql
@@ -31,7 +38,7 @@ services:
     container_name: stockalert-redis
     restart: unless-stopped
     ports:
-      - "6378:6379"
+      - "127.0.0.1:6378:6379"
     volumes:
       - redis_data:/data
     command: redis-server --appendonly yes
@@ -166,10 +173,9 @@ services:
     image: envoyproxy/envoy:v1.31-latest
     container_name: stockalert-envoy
     restart: unless-stopped
-    # No host port binding - only used by web service on Docker network (envoy:8081)
-    ports: [
-      "8081:8081",
-    ]
+    # Containers reach it as envoy:8081; viz under pm2 as 127.0.0.1:8081.
+    ports:
+      - "127.0.0.1:8081:8081"
     volumes:
       - ./envoy.yaml:/etc/envoy/envoy.yaml
     depends_on:
@@ -189,7 +195,7 @@ services:
     container_name: stockalert-web
     restart: unless-stopped
     ports:
-      - "8501:3000"
+      - "127.0.0.1:8501:3000"
     env_file:
       - .env
     environment:

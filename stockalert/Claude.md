@@ -485,6 +485,12 @@ GRPC_ENDPOINT=127.0.0.1:8081 pnpm dev   # http://localhost:3000
 | Redis | 6379 | **6378** | `redis:6379` |
 | Each gRPC service | 50051 | (not published) | `<service>:50051` |
 
+Host ports are published on **127.0.0.1 only** (`127.0.0.1:5433:5432` etc.):
+Docker-published ports skip the host firewall, and until 2026-12-04 they put
+Postgres, Redis (no password), Envoy and the old UI on the internet. On prod,
+nginx and viz reach them on the box; nothing else should. Don't publish a new
+port without the `127.0.0.1:` prefix.
+
 ---
 
 ## Key Environment Variables
