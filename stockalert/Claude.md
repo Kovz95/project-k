@@ -203,12 +203,15 @@ The recurring engine, separate from the gRPC services:
   timing lives in `calendar/hourly.go`.
 - **Scheduling rule (by design):** daily/weekly/monthly runs fire at the
   exchange's **real session close + 40 minutes** (e.g. NYSE 4:40 PM ET) to allow
-  data to settle. See `calendar.GetNextDailyRunTime`. **Half-days run at the
+  data to settle, **except Buenos Aires (+150), Budapest and Mexico (+90)**,
+  whose FMP bars kept changing past +40 (measured 2026-12-03:
+  `calendar.lateDailyRunOffsets`, `calendar.DailyRunOffset`). See
+  `calendar.GetNextDailyRunTime`. **Half-days run at the
   regular close + 40 too**, not the early close: on 2026-11-27 (NYSE closed
   13:00) FMP's bar at 13:40 wasn't final and 23 of 25 weekly closes were
   intraday prices.
 - **Daily/weekly/monthly bars are stored only when final.** A daily bar counts
-  as final from that regular close + 40 (`calendar.DailyBarFinal`, in
+  as final from that regular close + its run offset (`calendar.DailyBarFinal`, in
   `calendar/daily_final.go`); every daily writer (the worker, the Price
   Database's manual update, alert_service's updater) drops what isn't final,
   and weekly/monthly writers skip periods that haven't finished

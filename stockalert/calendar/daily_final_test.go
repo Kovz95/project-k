@@ -126,3 +126,57 @@ func TestMonthEnd(t *testing.T) {
 		}
 	}
 }
+
+func TestLateDailyRunOffsets(t *testing.T) {
+	// Thursday 2026-12-03, a trading day on all four.
+	cases := []struct {
+		exchange, tz string
+		run          string // local
+	}{
+		{ExchangeBuenosAires, "America/Argentina/Buenos_Aires", "2026-12-03 19:30"}, // 17:00 + 150
+		{ExchangeBudapest, "Europe/Budapest", "2026-12-03 18:30"},                   // 17:00 + 90
+		{ExchangeMexico, "America/Mexico_City", "2026-12-03 16:30"},                 // 15:00 + 90
+		{ExchangeNYSE, "America/New_York", "2026-12-03 16:40"},                      // 16:00 + 40
+	}
+	for _, c := range cases {
+		loc, err := time.LoadLocation(c.tz)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := time.ParseInLocation("2006-01-02 15:04", c.run, loc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		morning := time.Date(2026, 12, 3, 9, 0, 0, 0, loc)
+		if got := GetNextDailyRunTime(c.exchange, morning); !got.Equal(want) {
+			t.Errorf("%s: daily run %s, want %s local", c.exchange, got.In(loc).Format("2006-01-02 15:04"), c.run)
+		}
+		if DailyBarFinal(c.exchange, civil(t, "2026-12-03"), want.Add(-time.Minute)) {
+			t.Errorf("%s: bar final a minute before the run", c.exchange)
+		}
+		if !DailyBarFinal(c.exchange, civil(t, "2026-12-03"), want) {
+			t.Errorf("%s: bar not final at the run", c.exchange)
+		}
+	}
+}
+
+func TestLateDailyRunOffsetsStayOnTheLocalDay(t *testing.T) {
+	// The weekly and monthly jobs ask IsLastTradingDayOf{Week,Month} about the
+	// run instant in the exchange's zone: a run past local midnight would ask
+	// about the wrong day.
+	for exchange := range lateDailyRunOffsets {
+		loc, _, _, ok := closeLocation(exchange)
+		if !ok {
+			t.Fatalf("%s: no session data", exchange)
+		}
+		for d := civil(t, "2026-01-01"); d.Year() < 2028; d = d.AddDate(0, 0, 1) {
+			if !isTradingDay(exchange, time.Date(d.Year(), d.Month(), d.Day(), 12, 0, 0, 0, loc)) {
+				continue
+			}
+			run, _ := DailyBarFinalAt(exchange, d)
+			if got := run.In(loc).Format("2006-01-02"); got != d.Format("2006-01-02") {
+				t.Fatalf("%s: the run for %s falls on %s local", exchange, d.Format("2006-01-02"), got)
+			}
+		}
+	}
+}
