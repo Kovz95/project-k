@@ -1,5 +1,6 @@
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { Shield as CointIcon } from "lucide-react";
+import { CreateAlertButton } from "@/stock-alerts/viz/create-alert";
 import { PairsCointegrationScreener } from "@/components/screener/PairsCointegrationScreener";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getTickers, getMetricSeries, formatMetricDisplay, getTradingDates } from "@/lib/dataService";
@@ -2255,6 +2256,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
                               >
                                 {row.ticker}
                               </span>
+                              <CreateAlertButton prefill={{ symbol: row.ticker, from: "Stock Screener" }} className="ml-1.5" testId={`screener-create-alert-${row.ticker}`} />
                             </td>
 
                             {/* Name */}

@@ -9,6 +9,8 @@
 // lib/universalSweep; signal definitions live in lib/universalSignalCatalog.
 
 import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
+import { CreateAlertButton } from "@/stock-alerts/viz/create-alert";
+import { universalSetupPrefill } from "@/stock-alerts/viz/universal-prefill";
 import { SignalRankPanel } from "@/components/SignalRankPanel";
 import { useState, useEffect, useRef, useMemo, useCallback, Fragment } from "react";
 import { splitPairSymbol } from "@/lib/pairSymbol";
@@ -1519,6 +1521,9 @@ export default function UniversalScreener() {
                             className="text-muted-foreground hover:text-primary p-0.5" data-testid={`uhs-chart-${r.key}`}>
                             <LineChart className="w-3.5 h-3.5" />
                           </button></Hinted>
+                        )}
+                        {(r.mode === "single" || (r.mode === "pair" && splitPairSymbol(r.subject))) && (
+                          <CreateAlertButton prefill={universalSetupPrefill(r, rowsSettings().barMode ?? "daily")} className="p-0.5" testId={`uhs-create-alert-${r.key}`} />
                         )}
                         {OPTIMIZER_ROUTE_BY_SIGNAL.has(r.signalId) && (
                           <Hinted id="uhs-refine" side="left" hint={{ ...UHS_HINTS["uhs-refine"], read: `Opens ${OPTIMIZER_ROUTE_BY_SIGNAL.get(r.signalId)}.` }}><button

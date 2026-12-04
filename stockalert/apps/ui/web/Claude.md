@@ -471,6 +471,16 @@ once per setup" checkbox on Add Alert (Settings, `addAlertTriggerOnChangeAtom`),
 on Edit, and in the Scanner's create-alerts dialog (defaults on when the scan's
 conditions have a `_<tf>` operand).
 
+**Pre-filled Add Alert** (`alerts/add/_components/AddAlertPrefill.tsx`). Add
+Alert reads `?ticker=`, `?ticker2=` (a ratio), `?timeframe=`, `?conditions=`
+(a JSON list of `ConditionEntry` without ids), `?once=1` (alert once per setup)
+and `?from=` (named in a toast), fills the form's atoms once the symbol list
+has loaded, then drops the query string. A symbol not in the database is left
+blank with an error toast. Viz's Charts and screeners open it this way
+("Create alert", merge plan P7). `lib/chart-link.tsx` ("Open in Charts" on
+alert rows, inbox cards and scan results) renders nothing here; viz swaps in
+its own.
+
 **"Pullback in trend" preset** (`alerts/add/_components/pullbackPreset.ts` +
 `PullbackPresetBuilder.tsx`, docs/MTF_PULLBACK_PLAN.md P3). Offered next to the
 condition builder on Add Alert (non-grouped mode) and in the Scanner. Picks a

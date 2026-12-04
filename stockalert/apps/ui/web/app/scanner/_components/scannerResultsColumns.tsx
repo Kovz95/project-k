@@ -1,6 +1,7 @@
 import type { ColumnDef, FilterFn } from "@tanstack/react-table";
 import type { ScanMatch } from "../../../../../../gen/ts/price/v1/price";
 import { matchConditionValues, shortValueLabel, valueColumnId } from "./conditionValues";
+import { ChartLink } from "@/lib/chart-link";
 
 const facetedFilterFn: FilterFn<ScanMatch> = (row, columnId, filterValue: string[]) => {
   if (!filterValue || filterValue.length === 0) return true;
@@ -51,6 +52,19 @@ export function getScannerColumns(
       header: hasTicker2 ? "Ticker 1" : "Ticker",
       enableSorting: true,
       enableColumnFilter: true,
+      cell: ({ row }) => (
+        <span className="inline-flex items-center gap-1">
+          {row.original.ticker}
+          <ChartLink
+            ticker={row.original.ticker}
+            ticker2={row.original.isRatio ? row.original.ticker2 : undefined}
+            exchange={row.original.exchange}
+            triggeredAt={row.original.matchDate || null}
+            source="Scanner"
+            className="h-5 w-5"
+          />
+        </span>
+      ),
     },
   ];
 

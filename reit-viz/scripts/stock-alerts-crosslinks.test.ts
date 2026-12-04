@@ -1,0 +1,90 @@
+// Cross-links between viz and the Stock Alerts pages (merge plan P7): the
+// symbol rules, alert conditions → Charts indicators, and Universal Screener
+// signals → Add Alert conditions (checked through the alert app's own
+// serializer, so the strings are what Add Alert would save).
+// Run: npx tsx --test scripts/stock-alerts-crosslinks.test.ts
+import test from "node:test";
+import assert from "node:assert/strict";
+import { toChartSymbol, toAlertTicker } from "@/stock-alerts/viz/symbols";
+import { conditionIndicators } from "@/stock-alerts/viz/condition-indicators";
+import { universalSetupCondition, universalSetupPrefill } from "@/stock-alerts/viz/universal-prefill";
+import { addAlertHref } from "@/stock-alerts/viz/create-alert";
+import { conditionEntryToExpression } from "@/stock-alerts/app/alerts/add/_components/types";
+
+test("alert-app symbols → Charts (Yahoo) symbols", () => {
+  const sym = (s: string, ex = "", isin = "") => toChartSymbol(s, ex, isin);
+  assert.deepEqual(sym("AAPL", "NASDAQ"), { kind: "symbol", symbol: "AAPL" });
+  assert.deepEqual(sym("gold.ax", "ASX"), { kind: "symbol", symbol: "GOLD.AX" });
+  assert.deepEqual(sym("MOL.BD", "BUDAPEST"), { kind: "symbol", symbol: "MOL.BD" });
+  assert.deepEqual(sym("SNN.BU", "BUCHAREST SPOT"), { kind: "symbol", symbol: "SNN.RO" });
+  assert.deepEqual(sym("FESTI.IS", "OMX NORDIC ICELAND"), { kind: "symbol", symbol: "FESTI.IC" });
+  assert.deepEqual(sym("A1CAP.IS", "ISTANBUL"), { kind: "symbol", symbol: "A1CAP.IS" });
+  assert.deepEqual(sym("AD-UT.TO", "TORONTO"), { kind: "symbol", symbol: "AD-UN.TO" });
+  assert.deepEqual(sym("AGUAS.A.SN", "SANTIAGO"), { kind: "symbol", symbol: "AGUAS-A.SN" });
+  assert.deepEqual(sym("500002.NS", "BSE INDIA", "INE117A01022"), { kind: "isin", isin: "INE117A01022" });
+  assert.equal(sym("500002.NS", "BSE INDIA").kind, "none");
+  assert.deepEqual(sym("BSE.NS", "NSE INDIA"), { kind: "symbol", symbol: "BSE.NS" });
+  assert.equal(sym("KOEI.HR", "ZAGREB").kind, "none");
+});
+
+test("Charts symbols → alert-app symbols undo the spelling rules", () => {
+  for (const [fmp, ex] of [["SNN.BU", "BUCHAREST SPOT"], ["FESTI.IS", "OMX NORDIC ICELAND"], ["AD-UT.TO", "TORONTO"], ["AGUAS.A.SN", "SANTIAGO"], ["AAPL", "NASDAQ"], ["0700.HK", "HONG KONG"]]) {
+    const cs = toChartSymbol(fmp, ex);
+    assert.equal(cs.kind, "symbol");
+    if (cs.kind === "symbol") assert.equal(toAlertTicker(cs.symbol), fmp);
+  }
+  assert.equal(toAlertTicker("o"), "O");
+});
+
+test("alert conditions → Charts indicators (what prod's alerts use, and the shorthand forms)", () => {
+  assert.deepEqual(conditionIndicators(["rsi(14)[-1] < 30"]), { indicators: [{ kind: "builtin", key: "rsi", params: { period: 14 } }], omitted: [] });
+  // Both RSI conditions of an alert draw one pane.
+  assert.equal(conditionIndicators(["rsi(14)[-1] < 30", "rsi(14)[-1] > 70"]).indicators.length, 1);
+  assert.deepEqual(conditionIndicators(["harsi_flip(period=14, smoothing=1)[-1] > 0"]), { indicators: [], omitted: ["HARSI"] });
+  assert.deepEqual(conditionIndicators(["rsi(14)[-1] < 30"], "1wk").indicators, [{ kind: "builtin", key: "rsi", params: { period: 14 }, freq: "weekly" }]);
+  assert.deepEqual(conditionIndicators(["macd_bullish_crossover"]).indicators, [{ kind: "builtin", key: "macd", params: { fast: 12, slow: 26, signal: 9 } }]);
+  assert.deepEqual(conditionIndicators(["macd(8, 21, 5, type=line)[-1] > macd(8, 21, 5, type=signal)[-1]"]).indicators, [{ kind: "builtin", key: "macd", params: { fast: 8, slow: 21, signal: 5 } }]);
+  assert.deepEqual(conditionIndicators(["close[-1] < bbands(20, 2.5, type='lower')[-1]"]).indicators, [{ kind: "builtin", key: "bollinger", params: { period: 20, mult: 2.5 } }]);
+  assert.deepEqual(conditionIndicators(["price_above_upper_band"]).indicators, [{ kind: "builtin", key: "bollinger", params: { period: 20, mult: 2 } }]);
+  assert.deepEqual(conditionIndicators(["price_cross_above_ma: 50 (EMA)"]).indicators, [{ kind: "ma", maType: "ema", period: 50 }]);
+  assert.deepEqual(conditionIndicators(["ma_crossover: 50 > 200"]).indicators, [{ kind: "ma", maType: "sma", period: 50 }, { kind: "ma", maType: "sma", period: 200 }]);
+  assert.deepEqual(conditionIndicators(["close[-1] > sma(200)[-1]"]).indicators, [{ kind: "ma", maType: "sma", period: 200 }]);
+  assert.deepEqual(conditionIndicators(["rsi(14, input=obv())[-1] < 30"]), { indicators: [], omitted: ["RSI of another series"] });
+  assert.deepEqual(conditionIndicators(["auto_trendline_cross_any(length=10)[-1] == 1"]).omitted, ["AUTO_TRENDLINE_CROSS_ANY"]);
+});
+
+test("Universal Screener signals → the alert condition Add Alert would save", () => {
+  const expr = (id: string, preset: string, dir: "long" | "short", bars?: "daily" | "weekly") => {
+    const c = universalSetupCondition(id, preset, dir, bars);
+    return c ? conditionEntryToExpression({ id: "x", ...c }) : null;
+  };
+  assert.equal(expr("tech.rsi_extreme", "r14_30", "long"), "rsi(14)[-1] < 30");
+  assert.equal(expr("tech.rsi_extreme", "r14_30", "short"), "rsi(14)[-1] > 70");
+  assert.equal(expr("tech.macd_cross", "m12_26_9", "long"), "macd_bullish_crossover");
+  assert.equal(expr("tech.macd_cross", "m12_26_9", "short"), "macd_bearish_crossover");
+  assert.equal(expr("tech.bollinger_touch", "b20_2", "long"), "close[-1] < bbands(20, 2, type='lower')[-1]");
+  assert.equal(expr("tech.ma_cross", "s50_200", "long"), "ma_crossover: 50 > 200");
+  // No exact equivalent: EMA crossovers, a falling SMA cross, an unmapped signal.
+  assert.equal(expr("tech.ma_cross", "e10_30", "long"), null);
+  assert.equal(expr("tech.ma_cross", "s50_200", "short"), null);
+  assert.equal(expr("tech.williams_r", "wr14", "long"), null);
+});
+
+test("a Universal Screener row's pre-fill and its Add Alert URL", () => {
+  const row = { subject: "AAPL", signalId: "tech.rsi_extreme", presetId: "r14_30", direction: "long" as const, signalLabel: "RSI extreme", paramsLabel: "14 · 30/70" };
+  const p = universalSetupPrefill(row, "weekly");
+  assert.equal(p.timeframe, "1wk");
+  assert.equal(p.once, true);
+  const url = new URL(addAlertHref(p), "http://x");
+  assert.equal(url.pathname, "/alerts/add");
+  assert.equal(url.searchParams.get("ticker"), "AAPL");
+  assert.equal(url.searchParams.get("once"), "1");
+  assert.deepEqual(JSON.parse(url.searchParams.get("conditions")!), [{ category: "rsi", type: "rsi_oversold", params: { rsiPeriod: 14, oversoldLevel: 30 } }]);
+  // A signal on a valuation metric: ticker only.
+  const metric = universalSetupPrefill({ ...row, source: "pe" });
+  assert.equal(metric.conditions, undefined);
+  // A ratio, with the Yahoo spellings undone.
+  const pair = new URL(addAlertHref({ symbol: "SNN.RO/TLV.RO", from: "Charts" }), "http://x");
+  assert.equal(pair.searchParams.get("ticker"), "SNN.BU");
+  assert.equal(pair.searchParams.get("ticker2"), "TLV.BU");
+});

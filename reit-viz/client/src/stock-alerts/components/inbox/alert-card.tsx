@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/stock-alerts/components/ui/badge";
 import { Button } from "@/stock-alerts/components/ui/button";
+import { ChartLink } from "@/stock-alerts/viz/chart-link";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/stock-alerts/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import {
@@ -264,6 +265,18 @@ function TriggerCard({ notification: n, channels, accentChannelId, showChannels,
                 <PencilIcon />
               </Link>
             </Button>
+          )}
+          {symbol && n.source !== "test" && (
+            <ChartLink
+              ticker={n.pair ? n.pair.split("/")[0] : n.ticker}
+              ticker2={n.pair ? n.pair.split("/")[1] : undefined}
+              exchange={n.exchange}
+              isin={n.isin}
+              timeframe={n.timeframe}
+              conditions={n.conditions.map((c) => c.text)}
+              triggeredAt={n.createdAt}
+              source="Inbox"
+            />
           )}
           {symbol && n.source !== "test" && (
             <Button size="icon-sm" variant="ghost" asChild>

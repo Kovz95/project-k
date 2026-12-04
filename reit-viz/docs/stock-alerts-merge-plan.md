@@ -1,6 +1,6 @@
 # Stock alert app → viz: full merger plan
 
-**Date:** 2026-12-03 · **Status:** P0 deployed (`e6bde339`); P1 deployed (`43f41afb`); P2 deployed (`f5496e51`); P3 deployed (`ae8c2c17`); P4 deployed (`7b242564`); P5 deployed (`a8c29132`)
+**Date:** 2026-12-03 · **Status:** P0 deployed (`e6bde339`); P1 deployed (`43f41afb`); P2 deployed (`f5496e51`); P3 deployed (`ae8c2c17`); P4 deployed (`7b242564`); P5 deployed (`a8c29132`); P6 deployed (`af0ff8dc`)
 
 ## The ask
 
@@ -713,7 +713,7 @@ About 11–13 focused sessions:
   177 alerts before and after, viz's stores unchanged (36 kv entries, 1
   workspace).
 
-### P6 (2026-12-04, Discord)
+### P6 (2026-12-04, merged `af0ff8dc`, deployed)
 
 - **Pages:** Discord Channels (one page, a tab per timeframe), Custom Channels
   and Ticker Channels. The manifest gains three entries; the script follows
@@ -769,3 +769,74 @@ About 11–13 focused sessions:
   passes its eslint config; `go vet` and `go test` pass in discord_service.
   The checker passed 112/112 locally: no alerts created or deleted, viz's
   stores unchanged, and nothing but reads left the old tab's Discord pages.
+- **Pushed and deployed** 2026-12-04: viz `deploy-full` run 47253101510 OK
+  (02:42 UTC) and `stockalert-deploy` run 47253101442 OK (tests, then
+  discord_service and the Next UI rebuilt; 02:47 UTC). Prod lists the custom
+  channels sorted, the same on repeated calls. The checker passed 112/112
+  against stockalertappkovich.com: the three Discord pages and every tab the
+  same as the old site, nothing but reads left the old tab's Discord pages,
+  177 alerts before and after, viz's stores unchanged (36 kv entries, 1
+  workspace).
+
+### P7 (2026-12-04, branch `feat/stock-alerts-p7`)
+
+- **"Open in Charts"** (a chart icon) on each alert row (`/alerts`), inbox
+  card and scan result. Charts opens the symbol as a research view labelled
+  "<ticker> · Stock Alerts <page>", with the alert's indicators drawn on its
+  timeframe's bars (RSI, MACD, Bollinger Bands and moving averages, read from
+  the condition strings) and a marker on the bar it last triggered (inbox: when
+  it was stored; scanner: the match date). A ratio opens as viz's ratio
+  series. "← Back" returns to the user's own layout, as for every research
+  view.
+- **Which definition:** an indicator viz would draw from its own, different
+  formula (HARSI above all: 61 of prod's 177 alerts are `harsi_flip`), and
+  anything it can't draw (trendline crosses, RSI of another series), isn't
+  drawn; the label lists it ("not drawn: HARSI"), so the chart never shows
+  viz's version as if it were the alert's.
+- **Symbols:** the alert app's FMP symbols are Yahoo's for 79 of the 85
+  exchanges sampled. `viz/symbols.ts` rewrites the rest: Bucharest `.BU` →
+  `.RO`, Iceland `.IS` → `.IC` (Istanbul keeps `.IS`), Toronto `-UT.TO` →
+  `-UN.TO`, Santiago `X.A.SN` → `X-A.SN`, and BSE India's numeric codes by
+  ISIN (viz's `/api/yahoo-search`). Zagreb, Ljubljana and Bulgaria have no
+  Yahoo data: the icon then shows "Can't open X on Charts" with the reason.
+  The reverse rules turn a Charts symbol back into the alert app's.
+- **"Create alert"** (a bell icon) on viz's Charts top bar (the symbol, or a
+  research view's ratio; not for baskets), Universal Screener rows, and the
+  Stock, Setups and Pattern Screeners' and Screen Alerts' rows. It opens Add
+  Alert pre-filled; nothing is saved until "Add alert" is pressed there. Add
+  Alert (the Next original, so the old site takes the same URL) reads
+  `?ticker=`, `?ticker2=`, `?timeframe=`, `?conditions=`, `?once=` and
+  `?from=`, fills the form once the symbol list has loaded, toasts "Pre-filled
+  from …", and drops the query string. A symbol the alert database lacks is
+  left blank with an error toast.
+- **Universal Screener rows carry their signal** where the alert app has the
+  same condition: RSI extreme and ratio RSI → RSI oversold / overbought (period
+  and level), MACD cross 12/26/9 → MACD bullish / bearish crossover, Bollinger
+  touch → price below the lower / above the upper band, a rising SMA cross →
+  MA crossover. The timeframe follows the library's bars (daily, weekly,
+  monthly). Screener signals fire on a cross while alert conditions test a
+  state, so these switch on "Alert once per setup", which fires on the first
+  bar the state holds: the cross's bar. Other signals (EMA crosses, Williams
+  %R, whose long side is leaving oversold, and signals on a valuation metric)
+  open with the symbol only, as do the other screeners.
+- **How it's wired:** `lib/chart-link.tsx` in the Next app renders nothing;
+  the port script's new `VIZ_OWN` map points its imports at viz's
+  `stock-alerts/viz/chart-link.tsx`. The rest is in `stock-alerts/viz/`
+  (`create-alert.tsx`, `universal-prefill.ts`, `symbols.ts`,
+  `condition-indicators.ts`), written by hand. `navigateToSection`
+  (`lib/nav.tsx`) opens a section page from outside the section.
+- **Tests:** `scripts/stock-alerts-crosslinks.test.ts`: the symbol rules both
+  ways, conditions → indicators (prod's RSI and HARSI alerts, the shorthand
+  forms), and screener signals → the strings Add Alert would save (through
+  its own `conditionEntryToExpression`).
+- **Checker:** a pre-filled Add Alert (AAPL, weekly, RSI(14) below 30, once
+  per setup) is compared with the old site, its blocked save too. Viz only:
+  an alert row's chart icon lands on Charts with that ticker's research view,
+  Charts' bell opens Add Alert with that symbol selected and the URL cleared,
+  and a starred inbox card's chart icon lands on Charts (checked locally with a
+  temporary starred row, deleted after).
+- **Checked:** tsc clean; build OK (main bundle unchanged at 1,372 kB);
+  `--check` 0 stale; the cross-link and bridge tests pass; the Next originals
+  pass their eslint config, and the old site's `next build` (which
+  type-checks) succeeds. The checker passed 118/118 locally: no alerts
+  created or deleted, viz's stores unchanged.

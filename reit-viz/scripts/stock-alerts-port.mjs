@@ -67,12 +67,17 @@ function resolveSpec(from, spec) {
 const rel = (f) => path.relative(WEB, f).replaceAll("\\", "/");
 const isGen = (f) => !path.relative(GEN_TS, f).startsWith("..");
 
+// Modules the alert app keeps as no-ops that viz implements itself, hand-written
+// under client/src/stock-alerts/viz/ (P7 cross-links): the "Open in Charts"
+// button renders nothing in the alert app, which has no charts.
+const VIZ_OWN = { "lib/chart-link.tsx": "@/stock-alerts/viz/chart-link" };
+
 /** Where a file of the Next app goes, or null when viz supplies its own. */
 function kindOf(f) {
   if (isGen(f)) return "gen";
   const r = rel(f);
   if (r.startsWith("components/ui/")) return UI_COPY.has(path.basename(r).replace(/\.tsx?$/, "")) ? "client" : "ui";
-  if (r === "lib/utils.ts" || r === "hooks/use-mobile.ts" || r === "lib/grpc/channel.ts") return "viz";
+  if (r === "lib/utils.ts" || r === "hooks/use-mobile.ts" || r === "lib/grpc/channel.ts" || r in VIZ_OWN) return "viz";
   if (/^actions\/[^/]+\.ts$/.test(r)) return "action";
   return "client";
 }
@@ -211,6 +216,7 @@ function rewriteImports(src, fromFile, destFile, isServer) {
       else if (k === "viz") {
         const r = rel(target);
         if (r === "lib/grpc/channel.ts") next = isServer ? "../channel" : null;
+        else if (r in VIZ_OWN) next = VIZ_OWN[r];
         else next = r === "lib/utils.ts" ? "@/lib/utils" : "@/hooks/use-mobile";
         if (!next) throw new Error(`${rel(fromFile)}: the gRPC channel is server-only`);
       } else if (k === "action") {
