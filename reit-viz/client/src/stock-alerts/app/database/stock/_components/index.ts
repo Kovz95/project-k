@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/database/stock/_components/index.ts by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/database/stock/_components/index.ts (the Next UI, deleted in P8 Step 5).
 export { StockDatabaseFilters } from "@/stock-alerts/app/database/stock/_components/StockDatabaseFilters";
 export { StockDatabaseStatsCards } from "@/stock-alerts/app/database/stock/_components/StockDatabaseStatsCards";
 export { StockDatabaseTable } from "@/stock-alerts/app/database/stock/_components/StockDatabaseTable";

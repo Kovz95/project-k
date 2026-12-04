@@ -9,7 +9,7 @@
 /** Hosts that used to serve the alert app: a bare "/" there opens the Stock Alerts dashboard. */
 export const ALERT_SITE_HOSTS = ["stockalertappkovich.com", "www.stockalertappkovich.com"];
 
-/** Every page of the Next app (stockalert/apps/ui/web/app/**\/page.tsx) but "/". */
+/** Every page the alert app's Next UI had (deleted in P8 Step 5) but "/". */
 const OLD_PATHS = new Set([
   "/alerts",
   "/alerts/add",

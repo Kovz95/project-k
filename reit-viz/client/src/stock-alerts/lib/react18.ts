@@ -1,7 +1,7 @@
-// React 19 → 18 for the copied alert-app primitives (components/ui/ files in
-// the port manifest's "uiCopy"). React 19 passes `ref` to a function component
-// as an ordinary prop; React 18 drops it unless the component uses forwardRef.
-// The port script wraps each copied `function X({ ...props })` with this, so a
+// React 19 → 18 for the alert-app primitives copied into components/ui/
+// (combobox, field, input-group, table). React 19 passes `ref` to a function
+// component as an ordinary prop; React 18 drops it unless the component uses
+// forwardRef. Each copied `function X({ ...props })` is wrapped with this, so a
 // ref from Base UI's `render` or Radix's `asChild` comes back in as
 // `props.ref` and lands on the element the component spreads its props onto.
 import * as React from "react";

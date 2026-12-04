@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/components/ui/table.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/components/ui/table.tsx (the Next UI, deleted in P8 Step 5).
 import * as React from "react"
 
 import { cn } from "@/lib/utils"
@@ -90,7 +89,7 @@ function TableCaption__impl({
   )
 }
 
-// React 18: these take a ref (lib/react18.ts, added by the port script).
+// React 18: these take a ref (lib/react18.ts).
 const Table = forwardRef19(Table__impl)
 const TableHeader = forwardRef19(TableHeader__impl)
 const TableBody = forwardRef19(TableBody__impl)

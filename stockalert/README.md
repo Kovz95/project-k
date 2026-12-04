@@ -2,6 +2,8 @@
 
 A production-grade stock market alert system built as a microservices monorepo. Users define technical-indicator conditions on stocks/ETFs/futures across global exchanges, and the system automatically evaluates those alerts on a market-aware schedule, routing triggered notifications to Discord channels segmented by industry/economy.
 
+> **The UI is viz's Stock Alerts section** (`../reit-viz`, `#/stock-alerts`). This app's own Next.js UI (`apps/ui/web`, port 8501) was deleted on 2026-12-04 in P8 Step 5 (`reit-viz/docs/p8-one-stack-plan.md`). Parts of this README predate that, and the Python sections predate the Go rewrite. `Claude.md` in this folder is kept current; prefer it where they differ.
+
 ---
 
 ## Table of Contents
@@ -9,7 +11,7 @@ A production-grade stock market alert system built as a microservices monorepo. 
 1. [System Architecture](#system-architecture)
 2. [Repository Structure](#repository-structure)
 3. [Services Overview](#services-overview)
-   - [Next.js Web App](#nextjs-web-app)
+   - [Web UI (viz)](#web-ui-viz)
    - [Alert Service (gRPC)](#alert-service-grpc)
    - [Price Service (gRPC)](#price-service-grpc)
    - [Discord Service (gRPC)](#discord-service-grpc)
@@ -38,11 +40,10 @@ A production-grade stock market alert system built as a microservices monorepo. 
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────┐
-│  Browser                                                                │
-│  Next.js 16 (React 19) — port 8501                                     │
-│  Server Actions → nice-grpc → Envoy (HTTP/1.1 gRPC-Web) → port 8081  │
+│  Browser → nginx → viz (reit-viz, the `viz` service) — port 3000       │
+│  /api/sa actions → nice-grpc → Envoy → port 8081                       │
 └─────────────────────────┬───────────────────────────────────────────────┘
-                          │ gRPC-Web (HTTP/1.1)
+                          │ gRPC
                 ┌─────────▼──────────┐
                 │   Envoy Proxy      │  port 8081
                 │  (path-based       │  Routes /stockalert.*.Service/*
@@ -89,7 +90,7 @@ A production-grade stock market alert system built as a microservices monorepo. 
 
 ### Key Design Decisions
 
-- **gRPC-Web via Envoy**: Browsers can't speak HTTP/2 gRPC natively. Next.js Server Actions call `nice-grpc` (Node.js gRPC client), which hits the Envoy proxy. Envoy translates the gRPC-Web requests into native gRPC/HTTP2 and routes to the correct backend by URL prefix.
+- **Server-side gRPC via Envoy**: Browsers never speak gRPC. viz's server calls `nice-grpc` (Node.js gRPC client), which hits the Envoy proxy; Envoy routes to the correct backend by URL prefix.
 - **Single Worker Binary**: The `apps/scheduler` binary contains both the Asynq worker (task consumer) and the background scheduler goroutine (task producer). They share the same process, database pool, and dependencies.
 - **No gRPC between Worker and Alert Service**: The worker calls the alert evaluation code directly as Go library calls (not over the network), since it shares the same Go module workspace.
 - **sqlc for DB layer**: All SQL queries are defined in `database/sql/queries/` and the Go structs/methods are code-generated into `database/generated/`. Do not hand-edit generated files.
@@ -119,31 +120,14 @@ Stock-market-alert-app/
 │   │       ├── schedule/       # Background scheduler (scheduleAll loop)
 │   │       ├── status/         # Status manager (writes to DB)
 │   │       └── tasks/          # Task type constants & payload struct
-│   └── ui/
-│       └── web/                # Next.js 16 (React 19) frontend
-│           ├── app/            # Next.js App Router pages
-│           │   ├── alerts/     # List, add, delete, history, audit pages
-│           │   ├── database/   # Stock database page
-│           │   ├── discord/    # Discord config (daily/hourly/weekly)
-│           │   ├── portfolios/ # Portfolio management
-│           │   ├── price-database/ # Price data viewer
-│           │   ├── scanner/    # Stock scanner
-│           │   └── scheduler/  # Scheduler status & control
-│           ├── actions/        # Next.js Server Actions (gRPC calls)
-│           ├── components/     # Shared UI components (shadcn/ui)
-│           ├── lib/
-│           │   ├── grpc/       # gRPC channel & client setup
-│           │   ├── hooks/      # TanStack Query hooks
-│           │   └── store/      # Jotai atoms
-│           └── Dockerfile
+│   (the UI is ../reit-viz; apps/ui/web was deleted in P8 Step 5)
 ├── proto/                      # Protobuf definitions (source of truth)
 │   ├── alert/v1/alert.proto
 │   ├── price/v1/price.proto
 │   ├── discord/v1/discord.proto
 │   └── scheduler/v1/scheduler.proto
 ├── gen/
-│   ├── go/                     # Generated Go proto stubs
-│   └── ts/                     # Generated TypeScript proto stubs
+│   └── go/                     # Generated Go proto stubs (TS: ../reit-viz/server/stockAlerts/gen)
 ├── alert/                      # Go lib: alert checker & evaluator
 ├── calendar/                   # Go lib: exchange schedule & market hours
 ├── database/                   # sqlc schema, queries, and generated code
@@ -170,30 +154,12 @@ Stock-market-alert-app/
 
 ## Services Overview
 
-### Next.js Web App
+### Web UI (viz)
 
-**Location**: `apps/ui/web`  
-**Port**: 3000 (internal) / 8501 (host)  
-**Stack**: Next.js 16, React 19, TypeScript, TailwindCSS 4, shadcn/ui, Jotai, TanStack Query, nice-grpc, Recharts, lightweight-charts
+**Location**: `../reit-viz` (the Stock Alerts section: `client/src/stock-alerts`, `server/stockAlerts`)  
+**Port**: 3000 (the `viz` compose service, profile `viz`, published on 127.0.0.1)
 
-The frontend is a Next.js App Router application. All data fetching happens in **Server Actions** (`actions/`) using `nice-grpc`, which communicates directly with the Envoy proxy. No REST API layer exists — the frontend talks gRPC via Envoy.
-
-**State management**:
-- **Jotai atoms** (`lib/store/`) hold client-side UI state (filters, selections, form state)
-- **`jotai-tanstack-query`** atoms bridge Jotai with TanStack Query for server state
-- **TanStack Query hooks** (`lib/hooks/`) wrap Server Actions with caching and loading state
-
-**gRPC client setup** (`lib/grpc/channel.ts`):
-```ts
-const channel = createChannel(process.env.GRPC_ENDPOINT || "127.0.0.1:8081");
-export const alertClient = clientFactory.create(AlertServiceDefinition, channel);
-export const priceClient  = clientFactory.create(PriceServiceDefinition, channel);
-// ... discord, scheduler clients
-```
-
-The `GRPC_ENDPOINT` env var points to the Envoy proxy. In Docker, this is `envoy:8081`. Locally, it's `127.0.0.1:8081`.
-
----
+The alert pages were ported from this app's Next.js UI, which was deleted in P8 Step 5. The browser calls `POST /api/sa/<module>/<fn>`; viz's server runs the matching action, which calls the gRPC services through Envoy with `nice-grpc` (`reit-viz/server/stockAlerts/channel.ts`, endpoint `STOCKALERT_GRPC_ENDPOINT`: `envoy:8081` in the container, `127.0.0.1:8081` locally). See the repo root's `CLAUDE.md`.
 
 ### Alert Service (gRPC)
 
@@ -370,9 +336,9 @@ SCHEDULER_SHADOW_MODE=false         # write trigger results to file for comparis
 ### Envoy Proxy
 
 **Location**: `envoy.yaml`  
-**Port**: 8081 (only port exposed to the web service and host)
+**Port**: 8081 (the only port viz needs; published on the host's 127.0.0.1)
 
-Routes gRPC-Web requests from the Next.js frontend to the appropriate backend gRPC service based on URL path prefix:
+Routes gRPC requests from viz's server to the appropriate backend gRPC service based on URL path prefix:
 
 | Path prefix | Backend service | Timeout |
 |-------------|-----------------|---------|
@@ -561,7 +527,7 @@ The `indicatorList.ts` in the UI must be kept in sync with `indicator/registry.g
 **Tool**: [Buf](https://buf.build/)  
 **Config**: `buf.gen.yaml`, `buf.yaml`
 
-Proto source files are in `proto/`. Generated code goes to `gen/go/` (Go) and `gen/ts/` (TypeScript). Never edit generated files.
+Proto source files are in `proto/`. Generated code goes to `gen/go/` (Go) and `../reit-viz/server/stockAlerts/gen/` (TypeScript, for viz's server). Never edit generated files.
 
 **To regenerate after proto changes**:
 ```bash
@@ -574,12 +540,13 @@ buf generate
 - `protoc-gen-ts_proto` — TypeScript with `nice-grpc` output
 
 **Proto packages**:
-| Proto file | Go package | TypeScript |
+| Proto file | Go package | TypeScript (under `reit-viz/server/stockAlerts/gen/`) |
 |-----------|-----------|-----------|
-| `proto/alert/v1/alert.proto` | `stockalert/gen/go/alert/v1` | `gen/ts/alert/v1/alert.ts` |
-| `proto/price/v1/price.proto` | `stockalert/gen/go/price/v1` | `gen/ts/price/v1/price.ts` |
-| `proto/discord/v1/discord.proto` | `stockalert/gen/go/discord/v1` | `gen/ts/discord/v1/discord.ts` |
-| `proto/scheduler/v1/scheduler.proto` | `stockalert/gen/go/scheduler/v1` | `gen/ts/scheduler/v1/scheduler.ts` |
+| `proto/alert/v1/alert.proto` | `stockalert/gen/go/alert/v1` | `alert/v1/alert.ts` |
+| `proto/price/v1/price.proto` | `stockalert/gen/go/price/v1` | `price/v1/price.ts` |
+| `proto/discord/v1/discord.proto` | `stockalert/gen/go/discord/v1` | `discord/v1/discord.ts` |
+| `proto/inbox/v1/inbox.proto` | `stockalert/gen/go/inbox/v1` | `inbox/v1/inbox.ts` |
+| `proto/scheduler/v1/scheduler.proto` | `stockalert/gen/go/scheduler/v1` | `scheduler/v1/scheduler.ts` |
 
 ---
 
@@ -595,7 +562,7 @@ Copy `.env.example` to `.env` and fill in values. The `.env` file is loaded by D
 | `DATABASE_URL` | All Go services | Full PostgreSQL connection string |
 | `REDIS_ADDR` | Worker, scheduler_service | Redis address (default: `localhost:6379`) |
 | `FMP_API_KEY` | alert_service, price_service, worker | Financial Modeling Prep API key |
-| `GRPC_ENDPOINT` | Next.js web | Envoy proxy address (default: `127.0.0.1:8081`) |
+| `STOCKALERT_GRPC_ENDPOINT` | viz's server | Envoy proxy address (default: `127.0.0.1:8081`; `envoy:8081` in the container) |
 | `DISCORD_WEBHOOK_DAILY` | Worker | Discord webhook for daily job status |
 | `DISCORD_WEBHOOK_WEEKLY` | Worker | Discord webhook for weekly job status |
 | `DISCORD_WEBHOOK_HOURLY` | Worker | Discord webhook for hourly job status |
@@ -643,27 +610,6 @@ $env:PATH += ";$env:USERPROFILE\go\bin"
    node --version
    # v20.x.x or higher
    ```
-
----
-
-#### pnpm
-
-The frontend workspace uses pnpm (not npm or yarn).
-
-```powershell
-corepack enable
-corepack prepare pnpm@latest --activate
-```
-
-Or via npm:
-```powershell
-npm install -g pnpm
-```
-
-Verify:
-```powershell
-pnpm --version
-```
 
 ---
 
@@ -746,17 +692,17 @@ protoc-gen-go --version
 
 #### protoc-gen-ts_proto (TypeScript protobuf plugin)
 
-Required by `buf generate` to produce TypeScript stubs. It is installed as a local dev dependency of the frontend and must be available on `PATH` for `buf` to find it.
+Required by `buf generate` to produce TypeScript stubs. It is ts-proto, a pinned dev dependency of viz, and must be available on `PATH` for `buf` to find it.
 
 ```powershell
-cd apps\ui\web
-pnpm install
+cd ..\reit-viz
+npm ci
 # Add the local bin directory to PATH for this session:
 $env:PATH = "$(Resolve-Path node_modules\.bin);$env:PATH"
-cd ..\..\..
+cd ..\stockalert
 ```
 
-To make this permanent, add the absolute path to `apps/ui/web/node_modules/.bin` to your system `PATH`, or run the `$env:PATH` line before any `buf generate` invocation.
+To make this permanent, add the absolute path to `reit-viz/node_modules/.bin` to your system `PATH`, or run the `$env:PATH` line before any `buf generate` invocation.
 
 ---
 
@@ -788,7 +734,6 @@ Run this to confirm all required tools are on your PATH:
 ```powershell
 go version          # go1.24+
 node --version      # v20+
-pnpm --version      # 9+
 docker --version
 buf --version
 sqlc version
@@ -849,15 +794,9 @@ DATABASE_URL=... REDIS_ADDR=localhost:6378 FMP_API_KEY=... go run ./cmd/worker
 docker compose up envoy -d
 ```
 
-### 5. Start the Next.js frontend
+### 5. Start the UI
 
-```bash
-cd apps/ui/web
-pnpm install
-pnpm dev
-```
-
-Open http://localhost:3000
+The UI is viz (`../reit-viz`): see the repo root's `CLAUDE.md`. Its server reaches the local Envoy on 127.0.0.1:8081 by default.
 
 ---
 
@@ -870,7 +809,8 @@ The `docker-compose.yml` defines the full production stack.
 cp .env.example .env
 # Edit .env (set POSTGRES_PASSWORD, FMP_API_KEY, Discord webhooks)
 
-# Build and start everything
+# Build and start the alert backend (add --profile viz for viz; prod deploys
+# both through the repo root's .github/workflows/deploy-stack.yml)
 docker compose up --build -d
 
 # View logs
@@ -884,14 +824,14 @@ docker compose down
 **Service ports exposed to host**:
 | Service | Host port | Container port |
 |---------|-----------|----------------|
-| `web` (Next.js) | 8501 | 3000 |
+| `viz` (profile `viz`) | 3000 | 3000 |
 | `envoy` | 8081 | 8081 |
 | `postgres` | 5433 | 5432 |
 | `redis` | 6378 | 6379 |
 
 **Health checks**: All gRPC services use `grpc_health_probe`. The `autoheal` sidecar automatically restarts unhealthy containers.
 
-**Startup order**: `postgres` → `alert_service`, `price_service`, `discord_service` → `envoy` → `web`; `redis` → `worker`, `scheduler_service`
+**Startup order**: `postgres` → `alert_service`, `price_service`, `discord_service` → `envoy` → `viz`; `redis` → `worker`, `scheduler_service`
 
 ---
 
@@ -920,6 +860,8 @@ When adding a new Go dependency to any module, run `go get <package>` from withi
 ---
 
 ## UI Pages Reference
+
+Routes are under viz's `#/stock-alerts` (the list predates the Inbox, Breadth and the merged Discord pages).
 
 | Route | Page | gRPC calls |
 |-------|------|-----------|
@@ -970,15 +912,8 @@ Each timeframe (daily/hourly/weekly) has its own independent channel config. The
    r.Register("my_indicator", MyIndicator)
    ```
 
-3. **Add it to the UI list** in `apps/ui/web/app/alerts/add/_components/indicatorList.ts`:
-   ```ts
-   export const INDICATOR_NAMES: string[] = [
-     // ... existing entries (keep alphabetical)
-     "my_indicator",
-   ]
-   ```
-
-4. Optionally add documentation to `apps/ui/web/app/alerts/add/_components/IndicatorGuide.tsx`
+3. **Add it to the Add Alert catalog** in viz:
+   `reit-viz/client/src/stock-alerts/app/alerts/add/_components/conditionCatalog.ts`.
 
 ---
 
@@ -1002,16 +937,16 @@ Each timeframe (daily/hourly/weekly) has its own independent channel config. The
 
 3. **Implement the handler** in the Go service (e.g. `apps/grpc/alert_service/`). The generated interface will require your new method.
 
-4. **Add a Server Action** in `apps/ui/web/actions/`:
+4. **Add an action** in viz's `reit-viz/server/stockAlerts/actions/` (or
+   `vizActions/`), plus its client stub in `reit-viz/client/src/stock-alerts/actions/`:
    ```ts
-   "use server";
    export async function myNewAction(param: string): Promise<string> {
      const response = await alertClient.myNew({ param });
      return response.result;
    }
    ```
 
-5. **Use in UI** via a hook (`lib/hooks/`) or direct call from a Server Component/Action.
+5. **Use in UI** via a hook (`client/src/stock-alerts/lib/hooks/`) that calls the client stub.
 
 ---
 

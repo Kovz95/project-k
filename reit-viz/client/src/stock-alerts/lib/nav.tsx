@@ -136,8 +136,8 @@ export function usePathname(): string {
 }
 
 /**
- * `window.location.pathname` for code outside React's render (the port script
- * rewrites it to this): the section-relative path from the hash ("/inbox" for
+ * `window.location.pathname` for code outside React's render (the ported pages
+ * call this instead): the section-relative path from the hash ("/inbox" for
  * "#/stock-alerts/inbox"), or "" on a viz page outside the section. In viz the
  * real pathname is always "/".
  */

@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/inbox/_components/InboxFeed.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/inbox/_components/InboxFeed.tsx (the Next UI, deleted in P8 Step 5).
 import * as React from "react";
 import { useRouter } from "@/stock-alerts/lib/nav";
 import { toast } from "sonner";

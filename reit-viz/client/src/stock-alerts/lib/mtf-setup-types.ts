@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/lib/mtf-setup-types.ts by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/lib/mtf-setup-types.ts (the Next UI, deleted in P8 Step 5).
 /**
  * Saved "Pullback in trend" setups (docs/CUSTOM_TREND_SETUP_PLAN.md P3).
  *

@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/alerts/delete/_components/DeleteAlertsActionBar.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/alerts/delete/_components/DeleteAlertsActionBar.tsx (the Next UI, deleted in P8 Step 5).
 import { useAtomValue, useSetAtom } from "jotai";
 import { Button } from "@/stock-alerts/components/ui/button";
 import { Trash2Icon } from "lucide-react";

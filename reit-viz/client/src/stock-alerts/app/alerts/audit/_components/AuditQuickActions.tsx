@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/alerts/audit/_components/AuditQuickActions.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/alerts/audit/_components/AuditQuickActions.tsx (the Next UI, deleted in P8 Step 5).
 import { useAtom, useSetAtom, useAtomValue } from "jotai";
 import { Button } from "@/stock-alerts/components/ui/button";
 import {

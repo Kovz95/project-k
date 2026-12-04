@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/lib/hooks/useResponseAnalogs.ts by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/lib/hooks/useResponseAnalogs.ts (the Next UI, deleted in P8 Step 5).
 import { useQuery } from "@tanstack/react-query";
 import { getResponseAnalogs } from "@/stock-alerts/actions/scanner-actions";
 import type { Timeframe } from "../../../../../server/stockAlerts/gen/price/v1/price";

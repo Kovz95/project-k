@@ -2,6 +2,8 @@
 // viz (docs/p8-one-stack-plan.md Step 4): the path → section mapping
 // (shared/stockAlertsOldSite.ts), that it covers every page the section has,
 // and the server's 302 behind the site login (server/oldSiteRedirects.ts).
+// The list of old paths is fixed: it was checked against every page of the
+// Next app until P8 Step 5 deleted that app.
 // Run: npx tsx scripts/old-site-redirects.test.ts
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -25,25 +27,6 @@ test("old paths map into the section, query in front of the #", () => {
     assert.equal(oldSiteTarget(p, ""), null, p);
   }
   assert.ok(ALERT_SITE_HOSTS.includes("stockalertappkovich.com"));
-});
-
-test("every Next page of the alert app has a redirect", () => {
-  const app = path.resolve(import.meta.dirname, "../../stockalert/apps/ui/web/app");
-  if (!fs.existsSync(app)) return; // the Next UI is deleted in Step 5
-  const pages: string[] = [];
-  const walk = (dir: string, rel: string) => {
-    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (e.isDirectory()) walk(path.join(dir, e.name), `${rel}/${e.name}`);
-      else if (e.name === "page.tsx" && rel) pages.push(rel);
-    }
-  };
-  walk(app, "");
-  assert.ok(pages.length > 20, `${pages.length} pages`);
-  for (const p of pages) {
-    const sample = p.replace(/\[[^\]]+\]/g, "42");
-    assert.ok(oldSiteTarget(sample, ""), `${p} (as ${sample}) has no redirect`);
-  }
-  assert.equal(OLD_SITE_PATHS.length + 1, pages.length, "the list holds exactly the Next pages (+ /alerts/[id]/edit as a pattern)");
 });
 
 test("every route of viz's section is a redirect target that it serves", () => {

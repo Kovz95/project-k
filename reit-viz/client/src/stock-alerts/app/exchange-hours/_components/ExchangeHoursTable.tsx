@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/exchange-hours/_components/ExchangeHoursTable.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/exchange-hours/_components/ExchangeHoursTable.tsx (the Next UI, deleted in P8 Step 5).
 import { useEffect, useMemo, useState } from "react";
 import {
   Table,

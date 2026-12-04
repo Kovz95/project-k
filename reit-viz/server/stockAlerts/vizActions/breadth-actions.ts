@@ -1,8 +1,7 @@
 // Breadth: the share of each group's names above their moving averages
 // (reit-viz/docs/breadth-plan.md), from PriceService.GetBreadth.
 //
-// viz-owned: written here, not ported from the Next UI (which P8 deletes), so
-// scripts/stock-alerts-port.mjs leaves this folder alone. Callable through the
+// Written in viz, not ported from the Next UI. Callable through the
 // bridge as POST /api/sa/breadth-actions/<fn> (./index.ts).
 import { ClientError } from "nice-grpc-common";
 import { priceClient } from "../channel";

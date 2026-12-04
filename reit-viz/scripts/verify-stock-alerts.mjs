@@ -3,11 +3,11 @@
 //   node scripts/verify-stock-alerts.mjs [vizBase] [oldSiteBase]
 //   vizBase     default http://localhost:5210 (the verify server: client source,
 //               /api/sa from source against the local alert stack)
-//   oldSiteBase default http://localhost:8501 (the Next UI on the same backend);
-//               "none" checks viz alone: each page renders its data, before and
-//               after its steps, with no old-site comparison. Prod uses "none"
-//               since P8 Step 4, when stockalertappkovich.com became viz itself.
-//   Prod:  node scripts/verify-stock-alerts.mjs https://45-63-20-126.sslip.io none
+//   oldSiteBase default "none": viz alone, each page renders its data before and
+//               after its steps. The Next UI it used to compare against was
+//               deleted in P8 Step 5; a URL of a site still running it (an old
+//               local container) turns the side-by-side comparison back on.
+//   Prod:  node scripts/verify-stock-alerts.mjs https://45-63-20-126.sslip.io
 //   With the site login on (server/auth.ts), set VIZ_PASSWORD: the checker signs in
 //   once and every tab and API read carries the session. CI runs it this way
 //   (.github/workflows/verify-prod.yml); CHROME_PATH and PUPPETEER_DIR point it
@@ -15,11 +15,10 @@
 //
 // Read-only: in viz every non-GET /api call is refused except the listed read
 // actions of /api/sa, and /api/kv + /api/workspaces are compared before and
-// after. The old site is only read too (its steps search, toggle and load).
-// For each ported page it opens the page in viz and on the old site side by
-// side, and checks that the two show the same text, before and after each of
-// the page's steps (snapshots are taken at the same moment and retried, since
-// some pages show clocks). Then: no console errors, no failed /api/sa calls,
+// after. With an old site given, it is only read too, and each ported page is
+// opened in viz and on the old site side by side to check that the two show the
+// same text, before and after each of the page's steps (snapshots taken at the
+// same moment and retried, since some pages show clocks). Then: no console errors, no failed /api/sa calls,
 // and the section chrome (top nav entry, sidebar, links to unported pages,
 // query handling, palette).
 import { createRequire } from "module";
@@ -30,8 +29,8 @@ const require = createRequire(process.env.PUPPETEER_DIR || "C:/Users/NickK/AppDa
 const puppeteer = require("puppeteer-core");
 
 const BASE = (process.argv[2] || "http://localhost:5210").replace(/\/$/, "");
-const OLD = (process.argv[3] || "http://localhost:8501").replace(/\/$/, "");
-/** No old site to compare with (prod since P8 Step 4). */
+const OLD = (process.argv[3] || "none").replace(/\/$/, "");
+/** No old site to compare with (prod since P8 Step 4; the default since Step 5). */
 const NO_OLD = OLD === "none";
 const OUT = process.env.VERIFY_OUT || path.join(os.tmpdir(), "verify-stock-alerts");
 fs.mkdirSync(OUT, { recursive: true });

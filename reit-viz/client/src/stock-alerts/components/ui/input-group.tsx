@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/components/ui/input-group.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/components/ui/input-group.tsx (the Next UI, deleted in P8 Step 5).
 import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 
@@ -138,7 +137,7 @@ function InputGroupTextarea__impl({
   )
 }
 
-// React 18: these take a ref (lib/react18.ts, added by the port script).
+// React 18: these take a ref (lib/react18.ts).
 const InputGroup = forwardRef19(InputGroup__impl)
 const InputGroupAddon = forwardRef19(InputGroupAddon__impl)
 const InputGroupButton = forwardRef19(InputGroupButton__impl)

@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/lib/inbox-format.ts by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/lib/inbox-format.ts (the Next UI, deleted in P8 Step 5).
 // Display helpers for in-app alert cards. They mirror the Discord embed
 // (discord/formatter.go, discord/conditions.go) so an alert reads the same in
 // both places; change them together.

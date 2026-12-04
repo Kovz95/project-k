@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/price-database/_components/PriceDatabaseFilters.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/price-database/_components/PriceDatabaseFilters.tsx (the Next UI, deleted in P8 Step 5).
 import * as React from "react";
 import { Button } from "@/stock-alerts/components/ui/button";
 import { Input } from "@/stock-alerts/components/ui/input";

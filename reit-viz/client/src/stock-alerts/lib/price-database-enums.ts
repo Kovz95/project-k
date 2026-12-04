@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/lib/price-database-enums.ts by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/lib/price-database-enums.ts (the Next UI, deleted in P8 Step 5).
 /**
  * Client-safe enum values for the Price Database UI.
  * Matches proto/price/v1/price.proto (Timeframe and DayFilter).

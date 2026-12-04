@@ -12,17 +12,9 @@ plugins:
     out: gen/go
     opt:
       - paths=source_relative
-  - local: protoc-gen-ts_proto
-    out: gen/ts
-    strategy: all
-    opt:
-      - useExactTypes=true
-      - useOptionals=messages
-      - outputServices=nice-grpc,outputServices=generic-definitions
-      - addGrpcMetadata=true
-  # The same TypeScript client for viz's server, which calls these services
-  # (reit-viz/server/stockAlerts; reit-viz/docs/stock-alerts-merge-plan.md P1).
-  # Keep its opts identical to gen/ts above; gen/ts goes away with the Next UI.
+  # The TypeScript client for viz's server, which calls these services
+  # (reit-viz/server/stockAlerts). The Next UI's gen/ts went with it in P8 Step 5.
+  # protoc-gen-ts_proto: reit-viz/node_modules/.bin (ts-proto, a viz devDependency).
   - local: protoc-gen-ts_proto
     out: ../reit-viz/server/stockAlerts/gen
     strategy: all

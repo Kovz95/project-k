@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/price-database/_components/index.ts by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/price-database/_components/index.ts (the Next UI, deleted in P8 Step 5).
 export {
   PriceDatabaseFilters,
   defaultFilters,

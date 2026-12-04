@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/inbox/page.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/inbox/page.tsx (the Next UI, deleted in P8 Step 5).
 import { Suspense } from "react";
 import { Skeleton } from "@/stock-alerts/components/ui/skeleton";
 import { InboxContainer } from "@/stock-alerts/app/inbox/_components/InboxContainer";

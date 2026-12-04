@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/alerts/delete/_components/DeleteAlertsTable.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/alerts/delete/_components/DeleteAlertsTable.tsx (the Next UI, deleted in P8 Step 5).
 import { useAtomValue, useSetAtom } from "jotai";
 import type { AlertData } from "@/stock-alerts/actions/alert-actions";
 import { Checkbox } from "@/stock-alerts/components/ui/checkbox";

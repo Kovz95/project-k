@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/alerts/audit/_components/FailedDataKpiCards.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/alerts/audit/_components/FailedDataKpiCards.tsx (the Next UI, deleted in P8 Step 5).
 import { Card, CardContent } from "@/stock-alerts/components/ui/card";
 import type { FailedPriceData } from "@/stock-alerts/actions/audit-actions";
 

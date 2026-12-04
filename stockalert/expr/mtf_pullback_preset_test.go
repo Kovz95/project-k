@@ -1,7 +1,7 @@
 package expr
 
 // The "Pullback in trend" preset (docs/MTF_PULLBACK_PLAN.md P3) emits these
-// exact strings from apps/ui/web/app/alerts/add/_components/pullbackPreset.ts.
+// exact strings from reit-viz/client/src/stock-alerts/app/alerts/add/_components/pullbackPreset.ts.
 // Keep the two in sync: this test is the TS serializer → Go evaluator round
 // trip for every trend rule × pullback rule × direction.
 

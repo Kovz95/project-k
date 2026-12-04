@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/actions/mtf-setup-actions.ts by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/actions/mtf-setup-actions.ts (the Next UI, deleted in P8 Step 5).
 import { priceClient } from "../channel";
 import { MTF_SETUP_PREFIX, isSavedMtfSetup, type SavedMtfSetup } from "@/stock-alerts/lib/mtf-setup-types";
 

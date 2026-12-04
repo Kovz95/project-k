@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/components/ui/field.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/components/ui/field.tsx (the Next UI, deleted in P8 Step 5).
 import { useMemo } from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 
@@ -214,7 +213,7 @@ function FieldError__impl({
   )
 }
 
-// React 18: these take a ref (lib/react18.ts, added by the port script).
+// React 18: these take a ref (lib/react18.ts).
 const FieldSet = forwardRef19(FieldSet__impl)
 const FieldLegend = forwardRef19(FieldLegend__impl)
 const FieldGroup = forwardRef19(FieldGroup__impl)

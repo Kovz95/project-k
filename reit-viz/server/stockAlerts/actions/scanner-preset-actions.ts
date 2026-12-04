@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/actions/scanner-preset-actions.ts by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/actions/scanner-preset-actions.ts (the Next UI, deleted in P8 Step 5).
 import { priceClient } from "../channel";
 import type { SavedPreset } from "@/stock-alerts/lib/store/scanner";
 import { SCANNER_TEMPLATE_PREFIX } from "@/stock-alerts/lib/scanner-template-types";

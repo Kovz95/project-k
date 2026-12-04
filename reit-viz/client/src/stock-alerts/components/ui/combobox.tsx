@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/components/ui/combobox.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/components/ui/combobox.tsx (the Next UI, deleted in P8 Step 5).
 import * as React from "react"
 import { Combobox as ComboboxPrimitive } from "@base-ui/react"
 
@@ -275,7 +274,7 @@ function useComboboxAnchor() {
   return React.useRef<HTMLDivElement | null>(null)
 }
 
-// React 18: these take a ref (lib/react18.ts, added by the port script).
+// React 18: these take a ref (lib/react18.ts).
 const ComboboxValue = forwardRef19(ComboboxValue__impl)
 const ComboboxTrigger = forwardRef19(ComboboxTrigger__impl)
 const ComboboxInput = forwardRef19(ComboboxInput__impl)

@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/portfolios/page.tsx by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/portfolios/page.tsx (the Next UI, deleted in P8 Step 5).
 import * as React from "react";
 import { usePortfoliosList } from "@/stock-alerts/lib/hooks/usePortfolios";
 import { Skeleton } from "@/stock-alerts/components/ui/skeleton";

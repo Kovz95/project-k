@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/database/stock/_components/types.ts by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/database/stock/_components/types.ts (the Next UI, deleted in P8 Step 5).
 import type { FullStockMetadataRow } from "@/stock-alerts/actions/stock-database-actions";
 
 export type AssetTypeFilter = "All" | "Stocks" | "ETFs";

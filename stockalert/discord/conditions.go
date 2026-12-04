@@ -21,7 +21,7 @@ var (
 	crossTFOperandRE = regexp.MustCompile(`(?i)_(hourly|daily|weekly|monthly)\b`)
 	timeframeTagRE   = regexp.MustCompile(`^\[([^\]\s]+)\]\s+`)
 	// pullbackNameRE spots names the UI's "Pullback in trend" preset produces
-	// (apps/ui/web/app/alerts/add/_components/pullbackPreset.ts pullbackAlertName),
+	// (reit-viz/client/src/stock-alerts/app/alerts/add/_components/pullbackPreset.ts pullbackAlertName),
 	// including the bulk form "<TICKER> - Pullback in uptrend · Weekly→Daily".
 	pullbackNameRE = regexp.MustCompile(`(?i)\b(pullback in uptrend|bounce in downtrend)\b`)
 )

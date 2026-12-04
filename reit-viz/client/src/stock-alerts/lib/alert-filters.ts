@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/lib/alert-filters.ts by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/lib/alert-filters.ts (the Next UI, deleted in P8 Step 5).
 /**
  * Shared alert-filter model used by both /alerts and /alerts/delete.
  *

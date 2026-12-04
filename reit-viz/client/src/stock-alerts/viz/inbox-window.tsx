@@ -1,6 +1,6 @@
-// Viz's side of the Inbox pop-out (docs/inbox-popout-plan.md). The alert
-// app's lib/inbox-window.ts holds plain defaults; the port script points its
-// imports here (VIZ_OWN), so the generated Inbox code gets:
+// Viz's side of the Inbox pop-out (docs/inbox-popout-plan.md). The ported
+// Inbox code imports this (the Next UI had a lib/inbox-window.ts of plain
+// defaults in its place), so it gets:
 //
 // - "in view" (marks alerts read, and silences their ping): in a pop-out only
 //   while it has focus. A pop-out is meant to stay on screen while you work in

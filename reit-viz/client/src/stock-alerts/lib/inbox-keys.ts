@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/lib/inbox-keys.ts by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/lib/inbox-keys.ts (the Next UI, deleted in P8 Step 5).
 // Keyboard shortcuts on /inbox (docs/IN_APP_ALERT_CHANNELS_PLAN.md, P6).
 // InboxFeed handles the ones about alerts (j/k, s, c, e, h, Esc) and
 // InboxContainer the ones about the page ([ ], /, r, ?).

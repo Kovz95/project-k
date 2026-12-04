@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/lib/store/discord-tickers.ts by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/lib/store/discord-tickers.ts (the Next UI, deleted in P8 Step 5).
 import { atomWithQuery } from "jotai-tanstack-query";
 import { listTickerDiscordChannels } from "@/stock-alerts/actions/discord-ticker-actions";
 

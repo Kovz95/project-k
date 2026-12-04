@@ -1,9 +1,7 @@
-// The alert app's redirect-only routes (server components in Next, so the
-// port script doesn't copy them), with the same targets:
-// - /alerts/history and /alerts/health, merged into Alert Monitoring
-//   (stockalert/apps/ui/web/app/alerts/{history,health}/page.tsx);
-// - /discord/{hourly,daily,weekly,monthly}, now tabs of Discord Channels
-//   (stockalert/apps/ui/web/app/discord/<tf>/page.tsx).
+// The alert app's redirect-only routes (server components in its Next UI,
+// deleted in P8 Step 5), with the same targets:
+// - /alerts/history and /alerts/health, merged into Alert Monitoring;
+// - /discord/{hourly,daily,weekly,monthly}, now tabs of Discord Channels.
 import { useEffect } from "react";
 import { useRouter, useSearchParams } from "@/stock-alerts/lib/nav";
 

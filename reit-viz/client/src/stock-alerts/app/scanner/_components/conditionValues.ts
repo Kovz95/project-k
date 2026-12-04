@@ -1,5 +1,4 @@
-// Ported from stockalert/apps/ui/web/app/scanner/_components/conditionValues.ts by scripts/stock-alerts-port.mjs.
-// Generated: edit the original (or the script), not this copy.
+// Ported from stockalert/apps/ui/web/app/scanner/_components/conditionValues.ts (the Next UI, deleted in P8 Step 5).
 import type { ScanMatch } from "../../../../../../server/stockAlerts/gen/price/v1/price";
 
 /**
