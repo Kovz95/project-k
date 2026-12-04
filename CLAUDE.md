@@ -7,18 +7,24 @@ step in `reit-viz/docs/p8-one-stack-plan.md`).
 
 | Folder | What | Runs as | Live |
 |---|---|---|---|
-| `reit-viz/` | viz: Vite/React client + Express server (better-sqlite3, per-ticker data files). Plans in `reit-viz/docs/*-plan.md`. | pm2 in `/opt/reit-viz` (:8090) | https://45-63-20-126.sslip.io |
-| `stockalert/` | the stock alert app: Go gRPC services, Asynq worker, Postgres, Redis, Envoy, and (until the merger moves it into viz) its Next.js UI in `stockalert/apps/ui/web`. Read `stockalert/Claude.md` first; deeper ones in `stockalert/apps/scheduler/`, `stockalert/expr/`, `stockalert/apps/ui/web/`. | Docker Compose in `/opt/stockalert` | https://stockalertappkovich.com |
+| `reit-viz/` | viz: Vite/React client + Express server (better-sqlite3, per-ticker data files). Plans in `reit-viz/docs/*-plan.md`. | the `viz` container (`stockalert-viz`, image `reit-viz/Dockerfile.runtime`) in the alert stack's compose, state in `/opt/reit-viz` (pm2 until P8 Step 3) | https://stockalertappkovich.com and https://45-63-20-126.sslip.io (one login) |
+| `stockalert/` | the stock alert app: Go gRPC services, Asynq worker, Postgres, Redis, Envoy, and (until P8 Step 5 deletes it) its old Next.js UI in `stockalert/apps/ui/web`, no longer public. Read `stockalert/Claude.md` first; deeper ones in `stockalert/apps/scheduler/`, `stockalert/expr/`, `stockalert/apps/ui/web/`. | Docker Compose in `/opt/stockalert` | served through viz's Stock Alerts section |
 
 Both run on the same Vultr box (45.63.20.126).
 
 ## Deploys
 
-A push to `main` deploys production:
-
-- `.github/workflows/deploy-full.yml`: viz (ignores `stockalert/**`).
-- `.github/workflows/stockalert-deploy.yml`: the alert stack (only for
-  `stockalert/**`).
+A push to `main` deploys production. Since P8 Step 3 one workflow deploys
+both apps: `.github/workflows/deploy-stack.yml`. Docs-only (`*.md`,
+`reit-viz/docs/`) and workflow-only pushes don't deploy.
+- It runs Go tests, the old UI's build, and viz's type-check, tests and build.
+- It ships `stockalert/` and the viz release, backs up viz's data, then runs
+  `docker-compose build` and `up -d` with the `viz` profile.
+- A viz that fails its health check is replaced by the previous image.
+- `server-p8-viz.yml` inspects or restarts the viz container, or rolls back
+  to pm2.
+- `deploy-full.yml` (pm2) is retired: manual only, and it refuses to run while
+  the container serves.
 
 Don't merge or push to `main` unless you mean to deploy. PRs touching
 `stockalert/` get `stockalert-ci.yml` checks.

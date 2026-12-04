@@ -15,7 +15,9 @@ from a save outside the run. Its browser's writes were all blocked. The
 re-run passed.
 
 The old Next UI still runs on 127.0.0.1:8501 with no public route; removing
-it is Step 5.
+it is Step 5. Step 7 (archive the old repo) done 2026-12-04. Step 3 built
+2026-12-04 (branch `feat/p8-step3-docker`; see "Step 3 as built").
+
 Parent plan: [stock-alerts-merge-plan.md](stock-alerts-merge-plan.md) (P0–P7
 are built and deployed). This file replaces that plan's short P8 section and
 reorders it after an inventory of the prod box.
@@ -217,6 +219,71 @@ separate rules, a cleanup for later. Signed in from CI: `login` 14/14,
   wait long after this.
 
 ### Step 3: viz into Docker, one deploy workflow
+
+#### Step 3 as built
+
+- **`reit-viz/Dockerfile.runtime`:**
+  - `node:22-bookworm`;
+  - the host's Python package versions (numpy 1.26.4, pyxlsb 1.0.10,
+    openpyxl 3.1.5, plus python-calamine);
+  - `npm ci --omit=dev`;
+  - both `biff12_*.so` compiled with gcc;
+  - CI's `dist/`.
+
+  `data`, `uploads`, `backups` and `.env` are links into `/state`, with
+  `DB_PATH=/state/data.db`. The start command creates the three folders, so
+  the links never dangle.
+- **The `viz` service** (`stockalert/docker-compose.yml`, profile `viz`):
+  - image `stockalert-viz:latest`, built from `./viz` (the shipped release,
+    gitignored);
+  - `/opt/reit-viz` mounted at `/state` (`VIZ_STATE_DIR` overrides it);
+  - published on `127.0.0.1:3000`;
+  - `init: true`, so SIGTERM stops it in a second;
+  - a `/healthz` healthcheck and log rotation (50 MB × 5).
+
+  Prod's `.env` is not touched. Every alert service reads it as `env_file`,
+  so adding `COMPOSE_PROFILES` there would recreate them all. Without the
+  profile, compose leaves the viz container alone (tested: not removed as an
+  orphan).
+- **`deploy-stack.yml`** replaced `stockalert-deploy.yml` (deleted) and
+  `deploy-full.yml` (now manual only, and it refuses to run while the
+  container serves). `deploy.yml`, the pm2 client-only deploy, is deleted.
+  - Gates, in parallel: Go, the old UI's build, and viz (type-check,
+    `auth` / `old-site-redirects` / cross-links tests, build).
+  - Deploy: unpack both, back up viz's data as `deploy-full.yml` did, prune
+    without dropping the build cache, tag the running image
+    `stockalert-viz:prev`, build, `up -d --remove-orphans` with the profile.
+  - viz must answer `/healthz` within 3 minutes.
+  - Checks: the auth status, viz → `envoy:8081`, and the workbook parsers'
+    imports, `.so` files included.
+- **Cut-over:** on the first deploy, pm2 still lists `reit-viz`. The deploy
+  stops it, starts the container, and once the container is healthy runs
+  `pm2 delete reit-viz && pm2 save`. Deleting the entry, rather than only
+  stopping it, is a change from this plan: with a saved stopped entry, a reboot
+  could start pm2's copy next to the container on the same data. If the
+  container fails, pm2 starts again. On later deploys, a failed health check
+  puts `stockalert-viz:prev` back. All three paths were run in a simulation
+  with stand-in docker/pm2/curl.
+- **`server-p8-viz.yml`:**
+  - `inspect` (state, the log, and the Step 6 file dates);
+  - `restart`;
+  - `rollback-pm2`, which re-creates the pm2 entry with the old settings.
+
+  `server-p8-login.yml` restarts the container when it serves.
+- **Tested locally:**
+  - the image built through compose, and the service started on its own on
+    scratch state, attached to the local stack's network;
+  - `/healthz` answered in 2 s, the login was on, Envoy reachable, the
+    Python libraries and both `.so` files loaded;
+  - the catch-up jobs reached the internet;
+  - the checker (`none`) passed 106 of 108. Both failures were Charts
+    opening AWC.BK, and the scratch state has no ticker files.
+- **Timing:** viz's own jobs start at 22:35 (setups log), 22:40 (abs
+  direction), 22:45 (screen alerts), 23:15 (Vs models) and 23:30 (yield corr)
+  UTC, plus catch-ups 2 to 8 minutes after every start. The alert services'
+  images come from the build cache, so they aren't recreated.
+
+#### The original plan
 
 - A runtime image, `reit-viz/Dockerfile.runtime`:
   - `node:22-bookworm` with `pip` (numpy, python-calamine, pyxlsb, openpyxl);

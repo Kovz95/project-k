@@ -1,4 +1,10 @@
-name: Deploy reit-viz FULL (server + client) to Vultr
+name: Deploy reit-viz FULL (server + client) to Vultr — pm2 (retired)
+
+# RETIRED by P8 Step 3 (reit-viz/docs/p8-one-stack-plan.md): viz runs as the
+# stockalert-viz container and .github/workflows/deploy-stack.yml deploys it.
+# Kept, manual only, for the pm2 rollback (server-p8-viz.yml rollback-pm2): it
+# refuses to run while the container serves, since it would start pm2 next to
+# it. Step 6 deletes it.
 
 # FULL-STACK deploy: ships BOTH the Node server (dist/index.cjs) and the client
 # (dist/public), refreshes prod deps, and restarts pm2. This REPLACES the live
@@ -17,12 +23,6 @@ name: Deploy reit-viz FULL (server + client) to Vultr
 #                          VULTR_DIR (/opt/reit-viz), PM2_APP (reit-viz)
 
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - '.github/**'   # ops/workflow changes alone should not redeploy the app
-      - 'ops/**'       # server-side ops scripts ship via their own workflows
-      - 'stockalert/**'  # the alert backend deploys via stockalert-deploy.yml
   workflow_dispatch:
     inputs:
       confirm:
@@ -95,6 +95,10 @@ jobs:
           sshpass -e scp $SSHOPTS /tmp/reit-viz-full.tar.gz "$VUSER@$VHOST:/tmp/"
           sshpass -e ssh $SSHOPTS "$VUSER@$VHOST" "VDIR='$VDIR' APP='$PM2_APP' bash -s" <<'REMOTE'
             set -euo pipefail
+            if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx stockalert-viz; then
+              echo "::error::viz runs as the stockalert-viz container (P8 Step 3): deploy with deploy-stack.yml. This pm2 deploy would start a second copy on the same data."
+              exit 1
+            fi
             TS="$(date +%Y%m%d-%H%M%S)"
             cd "$VDIR"
             # 1) Backup current dist + data + DBs (data/DBs live outside dist and are preserved as-is).

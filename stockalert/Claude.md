@@ -5,7 +5,7 @@
 > to viz in `reit-viz/`. Paths in this file are relative to `stockalert/`. The
 > web UI is moving into viz as its Stock Alerts section; the Go backend stays as
 > it is (`reit-viz/docs/stock-alerts-merge-plan.md`). The original repo,
-> `Kovz95/Stock-market-alert-app`, is being retired: deploys come from here.
+> `Kovz95/Stock-market-alert-app`, was archived on 2026-12-04: deploys come from here.
 
 ## Project Overview
 
@@ -116,7 +116,7 @@ Key fact: the UI is published on **host port 8501** (the container listens on
 ├── db_snapshot/               # restore instructions (the dump itself stays in the original repo)
 ├── deploy/                    # deploy-docker.sh / .ps1 (manual deploy to Vultr)
 ├── docs/                      # project documentation
-├── ../.github/workflows/      # stockalert-deploy.yml, stockalert-ci.yml (in the repo root)
+├── ../.github/workflows/      # deploy-stack.yml, stockalert-ci.yml (in the repo root)
 ├── go.work                    # Go workspace (lists all modules)
 ├── buf.yaml / buf.gen.yaml    # protobuf lint + codegen config
 ├── docker-compose.yml         # full-stack orchestration
@@ -524,26 +524,40 @@ Secrets belong in `.env` (gitignored) — never hard-code them.
 
 Deployment targets a **Vultr** server (`/opt/stockalert`) via Docker Compose.
 
-- **Auto-deploy on push to `main`.** The repo root's
-  `.github/workflows/stockalert-deploy.yml` triggers on **`push` to `main`**
-  that touches `stockalert/**` (or the workflow) *and* on `workflow_dispatch`.
+- **Auto-deploy on push to `main`.** One workflow deploys the whole box since
+  P8 Step 3 (`reit-viz/docs/p8-one-stack-plan.md`): the repo root's
+  `.github/workflows/deploy-stack.yml`. It runs on every push to `main` except
+  docs and workflow-only changes, and on `workflow_dispatch`. It replaced
+  `stockalert-deploy.yml` and viz's pm2 `deploy-full.yml`.
   **Merging or pushing to `main` redeploys production** — don't merge unless you
-  mean to deploy. viz's `deploy-full.yml` deploys `reit-viz/` from the same
-  push and ignores `stockalert/**`. A
-  `concurrency: {group, cancel-in-progress: false}` guard serializes runs so
-  overlapping deploys queue instead of colliding.
-- **Flow:** a `test` job (Go build + test across every `go.work` module, then
-  pnpm lint/build for the UI; skip with the `skip_tests` input) gates a `deploy`
-  job that tars `stockalert/`, `scp`s it
-  to the server, then **builds images first and only recreates changed containers**
-  (`docker-compose build` → `docker-compose up -d --remove-orphans`, **no `down`**).
-  A failing build therefore leaves the running containers serving — no outage.
+  mean to deploy. A `concurrency` guard queues overlapping deploys.
+- **Flow:**
+  - Gates, run in parallel: Go build + test across every `go.work` module, the
+    old UI's pnpm build (until Step 5), and viz's type-check, tests and build.
+    The Go and UI gates can be skipped with the `skip_tests` input.
+  - The `deploy` job tars `stockalert/` to `/opt/stockalert`, and viz's
+    CI-built release to `/opt/stockalert/viz`.
+  - It backs up viz's data, then **builds images first and only recreates
+    changed containers** (`docker-compose build` → `docker-compose up -d
+    --remove-orphans`, **no `down`**). A failing build leaves the running
+    containers serving: no outage.
+  - The prune keeps the build cache, so unchanged images rebuild in seconds.
+- **viz is a compose service here** (`viz`, profile `viz`, prod only). It runs
+  the image `reit-viz/Dockerfile.runtime` with state in `/opt/reit-viz`. On
+  prod, run compose commands with `COMPOSE_PROFILES=viz` so they include it.
+  Without the profile, compose leaves the viz container alone; it doesn't
+  remove it as an orphan.
+  - Manual control: `server-p8-viz.yml` (inspect, restart, or roll back to
+    pm2).
+  - A failed viz health check puts the previous image back
+    (`stockalert-viz:prev`).
 - **SSH:** root with the `SSH_PASSWORD` secret, else viz's `VULTR_SSH_PASSWORD`
   (same box); host, user and directory from the repo variables `VULTR_HOST`,
   `VULTR_USER`, `STOCKALERT_DIR` (defaults 45.63.20.126, root, /opt/stockalert).
   The failure ping needs a `DISCORD_WEBHOOK_URL` secret and is skipped without one.
 - **Manual scripts:** `deploy/deploy-docker.sh` (Linux) / `deploy/deploy-docker.ps1`
-  (Windows), run from `stockalert/`, do an equivalent package → scp → rebuild flow.
+  (Windows), run from `stockalert/`, do an equivalent package → scp → rebuild flow
+  for the alert services only (not viz).
 - PR checks: `stockalert-ci.yml`. The one-off `sync-db-to-vultr`,
   `sync-tickers-to-vultr` and `diag-fmp-usage` workflows, and the stale
   `verify-discord-vultr`, stayed in the original repo.

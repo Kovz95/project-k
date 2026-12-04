@@ -1,0 +1,311 @@
+name: Deploy stack (viz + alert backend) to Vultr
+
+# One deploy for the whole box since P8 Step 3 (reit-viz/docs/p8-one-stack-plan.md).
+# It replaced deploy-full.yml (viz under pm2) and stockalert-deploy.yml.
+#
+#   test-go    every Go module in stockalert/go.work: build + test
+#   test-ui    the old Next UI's build (until Step 5 deletes it)
+#   build-viz  type-check, the hermetic viz tests, `npm run build`, then the
+#              release (dist/, scripts/*.py + *.c, package*.json,
+#              Dockerfile.runtime) as an artifact
+#   deploy     ships stockalert/ to /opt/stockalert and the release to
+#              /opt/stockalert/viz, backs up viz's data (/opt/reit-viz) as
+#              deploy-full.yml did, builds every image (a failed build changes
+#              nothing), then `docker-compose up -d --remove-orphans` with the viz
+#              profile: only services whose image or config changed are recreated.
+#              viz must answer /healthz on 127.0.0.1:3000 within 3 minutes, else
+#              the previous viz image goes back (stockalert-viz:prev).
+#
+# Cut-over (once): while pm2 still has `reit-viz`, the deploy stops it before
+# starting the container; once the container is healthy it deletes the pm2 entry
+# (a reboot would otherwise start both on the same data); if the container
+# fails, pm2 starts again. server-p8-viz.yml rolls back to pm2 later if needed.
+#
+# A push to main IS a production deploy (docs and workflow-only changes aside).
+# SECRETS: SSH_PASSWORD, else VULTR_SSH_PASSWORD. Optional: DISCORD_WEBHOOK_URL
+# (failure ping). VARIABLES (optional): VULTR_HOST, VULTR_USER, STOCKALERT_DIR,
+# VULTR_DIR.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '.github/**'
+      - 'ops/**'
+      - '**/*.md'
+      - 'reit-viz/docs/**'
+  workflow_dispatch:
+    inputs:
+      skip_tests:
+        description: "Skip the Go and old-UI tests (viz is still type-checked and built)"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: deploy-stack
+  cancel-in-progress: false
+
+env:
+  VHOST: ${{ vars.VULTR_HOST || '45.63.20.126' }}
+  VUSER: ${{ vars.VULTR_USER || 'root' }}
+  STACK_DIR: ${{ vars.STOCKALERT_DIR || '/opt/stockalert' }}
+  VIZ_DIR: ${{ vars.VULTR_DIR || '/opt/reit-viz' }}
+
+jobs:
+  test-go:
+    name: Go build + test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    if: ${{ github.event.inputs.skip_tests != 'true' }}
+    defaults:
+      run:
+        working-directory: stockalert
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: stockalert/go.work
+          cache-dependency-path: "stockalert/**/go.sum"
+      - name: Build + test every workspace module
+        run: |
+          set -euo pipefail
+          for dir in $(go work edit -json | jq -r '.Use[].DiskPath'); do
+            echo "::group::go build/test $dir"
+            ( cd "$dir" && go build ./... && go test ./... )
+            echo "::endgroup::"
+          done
+
+  test-ui:
+    name: Old Next UI build (until P8 Step 5)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: ${{ github.event.inputs.skip_tests != 'true' }}
+    defaults:
+      run:
+        working-directory: stockalert
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: stockalert/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: stockalert/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+
+  build-viz:
+    name: viz type-check, tests, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: reit-viz
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: reit-viz/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Type-check
+        run: npx tsc --noEmit -p tsconfig.json
+      - name: Tests (login, old-site redirects, cross-links)
+        run: |
+          set -e
+          npx tsx scripts/auth.test.ts
+          npx tsx scripts/old-site-redirects.test.ts
+          npx tsx --test scripts/stock-alerts-crosslinks.test.ts
+      - name: Build
+        run: npm run build
+      - name: Package the release
+        run: |
+          set -euo pipefail
+          R="$RUNNER_TEMP/viz-release"
+          rm -rf "$R" && mkdir -p "$R/scripts"
+          cp -r dist "$R/"
+          cp scripts/*.py scripts/*.c "$R/scripts/"
+          cp package.json package-lock.json Dockerfile.runtime "$R/"
+          tar -czf "$RUNNER_TEMP/viz-release.tar.gz" -C "$R" .
+          ls -lh "$RUNNER_TEMP/viz-release.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: viz-release
+          path: ${{ runner.temp }}/viz-release.tar.gz
+          retention-days: 3
+          if-no-files-found: error
+
+  deploy:
+    name: Deploy to the server
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: [test-go, test-ui, build-viz]
+    if: >-
+      always() && needs.build-viz.result == 'success' &&
+      (needs.test-go.result == 'success' || needs.test-go.result == 'skipped') &&
+      (needs.test-ui.result == 'success' || needs.test-ui.result == 'skipped')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: viz-release
+          path: ${{ runner.temp }}
+      - name: Package stockalert/
+        working-directory: stockalert
+        run: |
+          set +e
+          tar --exclude='.git' --exclude='.github' --exclude='.env' \
+              --exclude='node_modules' --exclude='*.log' --exclude='logs/' \
+              --exclude='tests/' --exclude='stocks.db' --exclude='./viz' \
+              --exclude='__pycache__' --exclude='*.pyc' --exclude='.venv' \
+              --exclude='stockalert-deploy.tar.gz' \
+              -czf "$RUNNER_TEMP/stockalert-deploy.tar.gz" .
+          code=$?
+          set -e
+          [ $code -ne 2 ] || { echo "::error::tar failed"; exit 2; }
+          ls -lh "$RUNNER_TEMP/stockalert-deploy.tar.gz" "$RUNNER_TEMP/viz-release.tar.gz"
+      - name: Deploy over SSH
+        env:
+          SSHPASS: ${{ secrets.SSH_PASSWORD || secrets.VULTR_SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SSHPASS" ]; then echo "::error::No SSH password secret. Nothing was deployed."; exit 1; fi
+          timeout 300 bash -c 'sudo apt-get update -qq && sudo apt-get install -y -qq sshpass' \
+            || { echo "::error::sshpass install timed out/failed: re-run the deploy."; exit 1; }
+          SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=8"
+          sshpass -e scp $SSHOPTS "$RUNNER_TEMP/stockalert-deploy.tar.gz" "$RUNNER_TEMP/viz-release.tar.gz" "$VUSER@$VHOST:/tmp/"
+          sshpass -e ssh $SSHOPTS "$VUSER@$VHOST" "STACK_DIR='$STACK_DIR' VIZ_DIR='$VIZ_DIR' bash -s" <<'REMOTE'
+            set -euo pipefail
+            step() { echo; echo "════ $* ════"; }
+            cd "$STACK_DIR"
+            # Every compose command here includes viz (the service has the `viz` profile).
+            export COMPOSE_PROFILES=viz
+
+            step "1. unpack"
+            # apps/, gen/ and viz/ are pure build context: wiped so deletions propagate.
+            # Bind-mounted files at the top level (db/, envoy.yaml, .env) are kept.
+            rm -rf apps gen viz
+            tar -xzf /tmp/stockalert-deploy.tar.gz && rm -f /tmp/stockalert-deploy.tar.gz
+            mkdir viz && tar -xzf /tmp/viz-release.tar.gz -C viz && rm -f /tmp/viz-release.tar.gz
+            ls viz
+
+            step "2. back up viz's data ($VIZ_DIR)"
+            # As deploy-full.yml did: code + data, not data/yahoo-cache (a 1h scratch
+            # cache with ~9k files that made backups take minutes).
+            TS="$(date +%Y%m%d-%H%M%S)"
+            mkdir -p "$VIZ_DIR/backups"
+            ( cd "$VIZ_DIR"
+              if tar -czf "backups/reit-viz-$TS.tar.gz" --exclude='./backups' --exclude='data/yahoo-cache' \
+                   dist scripts package.json package-lock.json data.db* data 2>/dev/null; then
+                echo "backed up to $VIZ_DIR/backups/reit-viz-$TS.tar.gz ($(du -h "backups/reit-viz-$TS.tar.gz" | cut -f1))"
+                echo "  fundamentals in backup: $(ls data/fundamentals/*.json 2>/dev/null | wc -l) company table(s), $(ls data/fundamentals-history/*.jsonl 2>/dev/null | wc -l) revision log(s)"
+              else
+                rm -f "backups/reit-viz-$TS.tar.gz"
+                echo "::warning::the viz data backup FAILED: this deploy has no fresh restore point"
+              fi )
+            # Retention: newest 5 + newest of each of the last 7 days (disk filled to
+            # 100% on 2026-07-21 without it); code-only fallbacks: newest 2.
+            ( cd "$VIZ_DIR/backups"
+              set +e
+              KEEP="$( { ls -t reit-viz-*.tar.gz 2>/dev/null | grep -v -- '-codeonly' | head -n 5
+                for d in 0 1 2 3 4 5 6; do day=$(date -d "-$d day" +%Y%m%d)
+                  ls -t reit-viz-$day-*.tar.gz 2>/dev/null | grep -v -- '-codeonly' | head -n 1; done; } | sort -u )"
+              for f in $(ls reit-viz-*.tar.gz 2>/dev/null | grep -v -- '-codeonly'); do
+                echo "$KEEP" | grep -qxF "$f" || rm -f "$f"
+              done
+              ls -t reit-viz-*-codeonly.tar.gz 2>/dev/null | tail -n +3 | xargs -r rm -f
+              echo "backups kept: $(ls reit-viz-*.tar.gz 2>/dev/null | wc -l)" )
+
+            step "3. prune (keeping the build cache)"
+            # Not `docker system prune -af`: that dropped the build cache, so every
+            # deploy rebuilt every image from scratch.
+            docker container prune -f > /dev/null 2>&1 || true
+            docker image prune -f 2>/dev/null | tail -1 || true
+            docker builder prune -f --filter until=336h 2>/dev/null | tail -1 || true
+            df -h / | tail -1
+
+            step "4. build"
+            if docker image inspect stockalert-viz:latest > /dev/null 2>&1; then
+              docker tag stockalert-viz:latest stockalert-viz:prev && echo "the running viz image is kept as stockalert-viz:prev"
+            fi
+            # A failed build stops here, with everything still running as it was.
+            docker-compose build
+
+            step "5. start"
+            viz_up() { # /healthz on the published port, up to 3 minutes
+              for i in $(seq 1 60); do
+                [ "$(curl -s -o /dev/null -m 5 -w '%{http_code}' http://127.0.0.1:3000/healthz || true)" = 200 ] && return 0
+                sleep 3
+              done
+              return 1
+            }
+            pm2_has() { # is $1 in pm2's list? (jlist may print warnings before the JSON)
+              pm2 jlist 2>/dev/null | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{const l=JSON.parse(s.slice(s.indexOf('[')));process.exit(l.some(p=>p.name===process.argv[1])?0:1)}catch{process.exit(1)}})" "$1"
+            }
+            CUTOVER=0
+            if pm2_has reit-viz; then
+              CUTOVER=1
+              echo "cut-over: pm2 still has reit-viz; stopping it so the container can take 127.0.0.1:3000"
+              pm2 stop reit-viz > /dev/null && echo "pm2 reit-viz stopped"
+            fi
+            back_to_pm2() {
+              docker-compose rm -sf viz || true
+              pm2 start reit-viz > /dev/null && echo "pm2 reit-viz started again"
+              viz_up && echo "viz answers again under pm2" || echo "::error::viz doesn't answer under pm2 either"
+            }
+            back_to_prev() {
+              if docker image inspect stockalert-viz:prev > /dev/null 2>&1; then
+                docker tag stockalert-viz:prev stockalert-viz:latest
+                docker-compose up -d --no-build viz && viz_up && echo "back on the previous viz image" \
+                  || echo "::error::the previous viz image doesn't answer either"
+              fi
+            }
+            if ! docker-compose up -d --remove-orphans; then
+              echo "::error::docker-compose up failed"
+              docker-compose ps
+              docker logs --tail 40 stockalert-viz 2>&1 || true
+              if [ "$CUTOVER" = 1 ]; then back_to_pm2; else back_to_prev; fi
+              exit 1
+            fi
+            if ! viz_up; then
+              echo "::error::viz didn't answer /healthz within 3 minutes"
+              docker logs --tail 60 stockalert-viz 2>&1 || true
+              if [ "$CUTOVER" = 1 ]; then back_to_pm2; else back_to_prev; fi
+              exit 1
+            fi
+            echo "viz answers on 127.0.0.1:3000 from the container"
+            if [ "$CUTOVER" = 1 ]; then
+              pm2 delete reit-viz > /dev/null && pm2 save > /dev/null && echo "pm2 entry reit-viz deleted and saved (pm2 itself stays: cut-plan-app)"
+            fi
+
+            step "6. checks"
+            docker-compose ps
+            echo "viz health: $(docker inspect -f '{{.State.Health.Status}}' stockalert-viz 2>/dev/null || echo n/a)"
+            echo "auth status: $(curl -s -m 10 http://127.0.0.1:3000/api/auth/status)"
+            docker exec stockalert-viz node -e "require('net').connect(8081,'envoy').on('connect',()=>{console.log('viz -> envoy:8081 reachable');process.exit(0)}).on('error',e=>{console.log('viz -> envoy:8081 FAILED: '+e.message);process.exit(1)})"
+            docker exec stockalert-viz python3 -c "import sys; sys.path.insert(0, '/app/scripts'); import numpy, pyxlsb, openpyxl, python_calamine, fast_xlsb, fast_xlsb_c; print('workbook parsers load (numpy', numpy.__version__ + ', biff12 .so files)')"
+            echo "pm2: $(pm2 jlist 2>/dev/null | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{console.log(JSON.parse(s.slice(s.indexOf('['))).map(p=>p.name+'='+p.pm2_env.status).join(' ')||'(none)')}catch{console.log('?')}})")"
+            echo "── viz log (last 25 lines)"; docker logs --tail 25 stockalert-viz 2>&1
+          REMOTE
+          echo "Deploy complete."
+
+  notify:
+    name: Notify on failure
+    runs-on: ubuntu-latest
+    needs: [deploy]
+    if: failure()
+    steps:
+      - name: Discord ping
+        env:
+          HOOK: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          if [ -z "$HOOK" ]; then echo "No DISCORD_WEBHOOK_URL secret; skipping the ping."; exit 0; fi
+          curl -H "Content-Type: application/json" \
+            -d "{\"content\": \"Stack deploy failed for ${{ github.repository }} on ${{ github.ref_name }}: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}\"}" \
+            "$HOOK" || true
