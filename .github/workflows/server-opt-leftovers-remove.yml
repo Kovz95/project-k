@@ -88,10 +88,11 @@ jobs:
                 echo "unit $f: active=$(systemctl is-active "$un" 2>/dev/null) enabled=$(systemctl is-enabled "$un" 2>/dev/null)"
                 systemctl cat "$un" --no-pager 2>/dev/null | grep -vE '^\s*(#|$)' | mask | sed 's/^/    /'
                 echo "    last log lines:"; journalctl -u "$un" -n 4 --no-pager 2>/dev/null | mask | cut -c1-180 | sed 's/^/    /'
-                # The old app's own unit goes with it, when it isn't running.
-                if [ "$f" = /etc/systemd/system/stock-alert-app.service ] && [ "$(systemctl is-active "$un" 2>/dev/null)" != active ] \
-                   && [ "$(systemctl is-active "$un" 2>/dev/null)" != activating ]; then
-                  OLDUNIT="$f"; echo "    -> removed with the folder (not running)"
+                # The old app's own unit (Streamlit on 8501) goes with it when it can't
+                # run: on 2026-12-04 it was failing every 10 s (Restart=always) because
+                # venv/bin/streamlit is gone. A running process would block below.
+                if [ "$f" = /etc/systemd/system/stock-alert-app.service ] && [ ! -e /opt/stock-alert-app/venv/bin/streamlit ]; then
+                  OLDUNIT="$f"; echo "    -> removed with the folder (it can't start: no venv/bin/streamlit)"
                 else
                   echo "cron/systemd: $f"; found="$found units"
                 fi
