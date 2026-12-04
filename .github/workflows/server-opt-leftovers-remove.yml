@@ -51,6 +51,7 @@ jobs:
             TARGETS="/opt/reit-viz-test /opt/stock-alert-app"
             EXCL="--exclude=node_modules --exclude=venv --exclude=.venv --exclude=__pycache__ --exclude=.cache --exclude=*.pyc"
             BLOCK=""
+            OLDUNIT=""
 
             for T in $TARGETS; do
               h "$T"
@@ -81,8 +82,20 @@ jobs:
               [ -n "$p" ] && { echo "compose project from it: $p"; found="$found compose"; }
               n=$(grep -rlsF "$T" /etc/nginx 2>/dev/null)
               [ -n "$n" ] && { echo "nginx: $n"; found="$found nginx"; }
-              u=$(grep -rlsF "$T" /etc/systemd/system /lib/systemd/system /etc/cron* /var/spool/cron 2>/dev/null)
-              [ -n "$u" ] && { echo "cron/systemd: $u"; found="$found units"; }
+              u=$(grep -rlsF "$T" /etc/systemd/system /lib/systemd/system /etc/cron* /var/spool/cron 2>/dev/null | grep -v '\.wants/')
+              for f in $u; do
+                un=$(basename "$f")
+                echo "unit $f: active=$(systemctl is-active "$un" 2>/dev/null) enabled=$(systemctl is-enabled "$un" 2>/dev/null)"
+                systemctl cat "$un" --no-pager 2>/dev/null | grep -vE '^\s*(#|$)' | mask | sed 's/^/    /'
+                echo "    last log lines:"; journalctl -u "$un" -n 4 --no-pager 2>/dev/null | mask | cut -c1-180 | sed 's/^/    /'
+                # The old app's own unit goes with it, when it isn't running.
+                if [ "$f" = /etc/systemd/system/stock-alert-app.service ] && [ "$(systemctl is-active "$un" 2>/dev/null)" != active ] \
+                   && [ "$(systemctl is-active "$un" 2>/dev/null)" != activating ]; then
+                  OLDUNIT="$f"; echo "    -> removed with the folder (not running)"
+                else
+                  echo "cron/systemd: $f"; found="$found units"
+                fi
+              done
               pm2 jlist 2>/dev/null | grep -qF "$T" && { echo "pm2 runs something from it"; found="$found pm2"; }
               l=$(find /etc /root /opt /var/www -maxdepth 4 -type l -lname "$T*" 2>/dev/null | grep -vF "$T/")
               [ -n "$l" ] && { echo "symlinks into it: $l"; found="$found links"; }
@@ -122,10 +135,16 @@ jobs:
               [ "$n" -gt 1 ] || { echo "::error::$name backup lists $n entries; nothing removed"; exit 1; }
               echo "$name: $(du -h "$B/$name.tar.gz" | cut -f1), $n entries, $(( $(date +%s) - t0 ))s"
             done
+            [ -n "$OLDUNIT" ] && cp -a "$OLDUNIT" "$B/"
             chmod 600 "$B"/*
             ls -la "$B"
 
             h "apply: removing"
+            if [ -n "$OLDUNIT" ]; then
+              systemctl disable --now stock-alert-app.service 2>&1 | sed 's/^/  /'
+              rm -f /etc/systemd/system/stock-alert-app.service && echo "removed /etc/systemd/system/stock-alert-app.service"
+              systemctl daemon-reload; systemctl reset-failed stock-alert-app.service 2>/dev/null || true
+            fi
             # Literal paths. rm -r removes symlinks themselves, never what they point at.
             [ -d /opt/reit-viz-test ] && rm -rf /opt/reit-viz-test && echo "removed /opt/reit-viz-test"
             [ -d /opt/stock-alert-app ] && rm -rf /opt/stock-alert-app && echo "removed /opt/stock-alert-app"
