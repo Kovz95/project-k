@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/SetupsScreener-BjAZdHTT.js on 2026-06-11
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { CreateAlertButton } from "@/stock-alerts/viz/create-alert";
 import { listedBaskets } from "@/lib/autoBaskets";
 import { useLocation } from "wouter";
 import { useWorkspaceState } from "@/lib/workspaceState";
@@ -789,7 +790,7 @@ export default function SetupsScreener() {
                 return (
                   <tr key={row.ticker} onClick={() => row.status === "ok" && handleOpenTicker(row.ticker)} data-testid={`setups-row-${row.ticker}`} data-status={row.status}
                     className={`border-t border-border/40 ${row.status === "ok" ? "hover:bg-accent/30 cursor-pointer" : "opacity-60"}`}>
-                    <td className="text-foreground py-0.5 px-2 font-semibold whitespace-nowrap">{row.ticker}<OpenInChartsButton ticker={row.ticker} source="Setups Screener" testId={`setups-open-charts-${row.ticker}`} className="ml-1.5" />{priceOnly.has(row.ticker) && <> <PriceOnlyBadge /></>}</td>
+                    <td className="text-foreground py-0.5 px-2 font-semibold whitespace-nowrap">{row.ticker}<OpenInChartsButton ticker={row.ticker} source="Setups Screener" testId={`setups-open-charts-${row.ticker}`} className="ml-1.5" /><CreateAlertButton prefill={{ symbol: row.ticker, from: "Setups Screener" }} className="ml-1.5" testId={`setups-create-alert-${row.ticker}`} />{priceOnly.has(row.ticker) && <> <PriceOnlyBadge /></>}</td>
                     <td className={`text-right py-0.5 px-2 ${retColor(row.composite)}`}>{fmtNum(row.composite)}</td>
                     <td className={`text-right py-0.5 px-2 ${retColor(h.med)}`}>{fmtRet(h.med)}</td>
                     {!consensusMode && <td className={`text-right py-0.5 px-2 ${retColor(h.mean)}`}>{fmtRet(h.mean)}</td>}

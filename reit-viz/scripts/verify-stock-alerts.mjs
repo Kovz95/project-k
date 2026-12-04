@@ -149,6 +149,15 @@ const tab = (label) => async (pg) => {
   await el.click();
 };
 
+// The pre-fill viz's "Create alert" sends for a Universal Screener RSI row (weekly bars).
+const PREFILL_QUERY = new URLSearchParams({
+  ticker: "AAPL",
+  timeframe: "1wk",
+  conditions: JSON.stringify([{ category: "rsi", type: "rsi_oversold", params: { rsiPeriod: 14, oversoldLevel: 30 } }]),
+  once: "1",
+  from: "the checker",
+}).toString();
+
 // Ported pages: path in the section (or an async function giving it), the
 // element whose text must match the old site's (a selector, or { h1, up } for
 // the element `up` levels above that heading, default 2: the page's own top
@@ -322,6 +331,17 @@ const PAGES = [
       },
       { name: "Add alert (save blocked)", run: clickText("button", "Add alert"), ready: (t) => /Conditions \(5\)/.test(t) },
     ],
+  },
+  {
+    // Add Alert pre-filled from its URL, as viz's Charts and screeners open it
+    // (P7): AAPL, weekly, RSI(14) below 30, alert once per setup. Its save is
+    // blocked in both tabs and compared, like Add Alert's.
+    path: `/alerts/add?${PREFILL_QUERY}`,
+    name: "AddAlertPrefill",
+    sidebar: false,
+    root: { h1: "Add Alert", up: 1 },
+    ready: (t) => /Selected: AAPL - Apple/.test(t) && /rsi\(14\)\[-1\] < 30/.test(t),
+    steps: [{ name: "Add alert (save blocked)", run: clickText("button", "Add alert") }],
   },
   {
     // A small scan (8 named symbols, one condition): read-only. The save,
@@ -671,18 +691,21 @@ try {
       await compare(p, label, page, old);
     }
   }
-  // Add Alert's blocked save: the same alert from both sites.
-  if (!only || only.includes("AddAlert")) {
-    const a = oldSaves.length === 1 ? saveArg(oldSaves[0], false) : null;
-    const b = vizSaves.length === 1 ? saveArg(vizSaves[0], true) : null;
+  // The blocked saves (Add Alert, then the pre-filled Add Alert): the same alert from both sites.
+  const savePages = PAGES.filter((x) => (!only || only.includes(x.name)) && x.steps?.some((st) => /save blocked/.test(st.name))).map((x) => x.name);
+  savePages.forEach((name, i) => {
+    const a = oldSaves.length === savePages.length ? saveArg(oldSaves[i], false) : null;
+    const b = vizSaves.length === savePages.length ? saveArg(vizSaves[i], true) : null;
     const same = !!a && JSON.stringify(a) === JSON.stringify(b);
     check(
-      "Add Alert: the save sends the same alert as the old site (blocked in both)",
+      `${name}: the save sends the same alert as the old site (blocked in both)`,
       same,
-      same ? `${a.ticker}: ${a.conditions?.condition_1?.conditions?.length} conditions, "${a.name}"` : `old ${oldSaves.length} save(s) ${JSON.stringify(a)} / viz ${vizSaves.length} ${JSON.stringify(b)}`,
+      same
+        ? `${a.ticker} ${a.timeframe}${a.triggerOnChange ? ", once per setup" : ""}: ${a.conditions?.condition_1?.conditions?.length} conditions, "${a.name}"`
+        : `old ${oldSaves.length} save(s) ${JSON.stringify(a)} / viz ${vizSaves.length} ${JSON.stringify(b)}`,
     );
     if (!same) for (const [k, v] of [["old", oldSaves], ["viz", vizSaves]]) console.log(`  ${k} save bodies: ${v.map((x) => x.slice(0, 600)).join(" || ")}`);
-  }
+  });
 
   check("old site: no Discord save, copy or test send attempted (blocked if it were)", oldDiscordBlocked.length === 0, oldDiscordBlocked.slice(0, 3).join(" | "));
 
@@ -751,6 +774,45 @@ try {
   // …and that tab is the one shown.
   const weeklyShown = await waitFor(page, async () => /Configure Weekly Channels/.test(await textOf(page, { h1: "Discord Channel Management", up: 1 })), 30000, "weekly tab");
   check("Discord Channels opens on the timeframe from ?tf=", weeklyShown);
+
+  // ── cross-links (P7) ──
+  // "Open in Charts" on an alert row: Charts opens its ticker as a research view.
+  const openFrom = async (selector, source) => {
+    const el = await page.$(selector);
+    if (!el) return { ok: false, ticker: "", banner: "no link" };
+    const ticker = await el.evaluate((b) => (b.getAttribute("aria-label") ?? "").replace(/^Open | on Charts$/g, ""));
+    await el.click();
+    const ok = await waitFor(
+      page,
+      () => page.evaluate((t) => location.hash === "#/" && (document.querySelector('[data-testid="research-view-label"]')?.textContent ?? "").includes(t), ticker),
+      60000,
+      `charts from ${source}`,
+    );
+    const banner = await page.evaluate(() => document.querySelector('[data-testid="research-view-label"]')?.textContent ?? "");
+    return { ok: ok && banner.includes(`Stock Alerts ${source}`), ticker, banner };
+  };
+  await page.goto(vizUrl("/alerts"), { waitUntil: "domcontentloaded" });
+  await waitFor(page, async () => !!(await page.$('tbody [data-testid="sa-open-in-charts"]')), 60000, "alert row chart link");
+  const fromRow = await openFrom('tbody [data-testid="sa-open-in-charts"]', "Alerts");
+  check(`Alerts row "Open in Charts" opens ${fromRow.ticker || "its ticker"} on Charts`, fromRow.ok, fromRow.banner);
+
+  // "Create alert" on Charts: Add Alert opens with that symbol, and the pre-fill clears the URL.
+  const createBtn = await page.$('[data-testid="charts-create-alert"]');
+  if (createBtn) await createBtn.click();
+  const prefilled =
+    !!createBtn &&
+    (await waitFor(page, () => page.evaluate(() => location.hash === "#/stock-alerts/alerts/add" && location.search === "" && /Selected: \S+ - /.test(document.body.innerText)), 60000, "add alert pre-filled"));
+  const selected = await page.evaluate(() => /Selected: ([^\n]+)/.exec(document.body.innerText)?.[1] ?? "");
+  check(`Charts "Create alert" opens Add Alert with ${fromRow.ticker || "the symbol"}`, prefilled && selected.toUpperCase().startsWith(`${fromRow.ticker.split("/")[0]} - `), selected || "nothing selected");
+
+  // "Open in Charts" on an inbox card, when the Starred view has one (no other view is opened: it would mark alerts read).
+  await page.goto(vizUrl("/inbox?view=starred"), { waitUntil: "domcontentloaded" });
+  await waitFor(page, async () => /Starred/.test(await textOf(page, '[class*="grid-cols-[15rem_minmax(0,1fr)]"]')), 30000, "starred view");
+  await sleep(2000);
+  if (await page.$('[data-inbox-card] [data-testid="sa-open-in-charts"]')) {
+    const fromCard = await openFrom('[data-inbox-card] [data-testid="sa-open-in-charts"]', "Inbox");
+    check(`Inbox card "Open in Charts" opens ${fromCard.ticker} on Charts`, fromCard.ok, fromCard.banner);
+  } else console.log("  (no starred alert: the inbox card's chart link isn't checked)");
   await page.click('[data-testid="sa-nav-dashboard"]');
   await waitFor(page, async () => /Active Alerts/.test(await textOf(page, '[class*="@container/main"]')), 20000, "dashboard again");
 

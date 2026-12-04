@@ -6,6 +6,7 @@ import { ChevronDownIcon } from "lucide-react";
 import type { AlertData } from "@/stock-alerts/actions/alert-actions";
 import { getConditionStrings } from "@/stock-alerts/lib/alert-filters";
 import { alertTickerLabel } from "@/stock-alerts/lib/alert-sort";
+import { ChartLink } from "@/stock-alerts/viz/chart-link";
 import { formatAlertDate } from "@/stock-alerts/app/alerts/_components/formatDate";
 
 function formatConditions(conditions: unknown): string {
@@ -53,7 +54,19 @@ export function AlertsTableRow({
         </td>
         <td className="p-3 font-medium">{alert.name}</td>
         <td className="p-3 font-mono text-xs">
-          {alertTickerLabel(alert)}
+          <span className="inline-flex items-center gap-1">
+            {alertTickerLabel(alert)}
+            <ChartLink
+              ticker={alert.isRatio ? alert.ticker1 : alert.ticker}
+              ticker2={alert.isRatio ? alert.ticker2 : undefined}
+              exchange={alert.exchange}
+              timeframe={alert.timeframe}
+              conditions={getConditionStrings(alert.conditions)}
+              triggeredAt={alert.lastTriggered}
+              source="Alerts"
+              className="h-5 w-5"
+            />
+          </span>
         </td>
         <td className="p-3">{alert.timeframe || "—"}</td>
         <td className="p-3">{alert.exchange || "—"}</td>

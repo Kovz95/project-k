@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/PatternScreener-BVupFpw-.js on 2026-06-11
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
+import { CreateAlertButton } from "@/stock-alerts/viz/create-alert";
 import { yieldMain } from "@/lib/yieldMain";
 import { splitPairSymbol } from "@/lib/pairSymbol";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
@@ -1038,6 +1039,7 @@ export default function PatternScreener() {
                       <td className="px-2 py-1.5 font-mono text-amber-300 whitespace-nowrap">
                         {hit.scope}
                         <OpenInChartsButton ticker={chartSymbolOf(hit.ticker)} source="Pattern Screener" testId={`pattern-open-charts-${hit.ticker}`} className="ml-1.5" />
+                        <CreateAlertButton prefill={{ symbol: chartSymbolOf(hit.ticker), from: "Pattern Screener" }} className="ml-1.5" testId={`pattern-create-alert-${hit.ticker}`} />
                       </td>
                       <td className="px-2 py-1.5">
                         <Badge variant="outline" className="text-[9px] px-1 py-0">

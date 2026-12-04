@@ -1,5 +1,6 @@
 import { useGridSplits } from "@/lib/useGridSplits";
 import { useClassTaxonomy } from "@/lib/classLevels";
+import { CreateAlertButton } from "@/stock-alerts/viz/create-alert";
 import { GlobalPickerSwitch } from "@/components/GlobalTickerPicker";
 import { StockSymbolPicker } from "@/components/charts/StockSymbolPicker";
 import { ComparedPaneChip } from "@/components/charts/ComparedPaneChip";
@@ -1972,6 +1973,16 @@ export default function ChartArea({
         >
           <ChevronRight className="w-4 h-4" />
         </Button>
+        {/* Stock Alerts: Add Alert for this symbol (hidden for baskets). */}
+        <CreateAlertButton
+          prefill={(() => {
+            const sym = researchView?.ticker?.includes("/") ? researchView.ticker : activeTicker;
+            return sym ? { symbol: sym, from: "Charts" } : null;
+          })()}
+          className="h-7 w-7 justify-center rounded-md hover:bg-accent"
+          iconClassName="w-4 h-4"
+          testId="charts-create-alert"
+        />
         </div>
 
         {onAddStock && (

@@ -58,6 +58,20 @@ page (plan phases P1–P7). How it fits together:
   the checker. A route that isn't a sidebar entry (`/alerts/:id/edit`, or one
   of the Next app's server-side redirects, rewritten in `shell/redirects.tsx`)
   goes in `OTHER_ROUTES` instead.
+- Cross-links (P7) live in `client/src/stock-alerts/viz/`, written by hand.
+  "Open in Charts" on the alert pages is `<ChartLink>`: the Next original
+  `lib/chart-link.tsx` renders nothing (the old site has no Charts), and the
+  port script's `VIZ_OWN` map points its imports at `viz/chart-link.tsx`.
+  "Create alert" on viz's Charts and screeners is `CreateAlertButton`
+  (`viz/create-alert.tsx`): it opens Add Alert with `?ticker=`, `?ticker2=`,
+  `?timeframe=`, `?conditions=` (JSON `ConditionEntry`s without ids), `?once=1`
+  and `?from=`, which the Next original's `AddAlertPrefill` reads and clears;
+  that works on the old site too. Symbol spellings (`.BU` ↔ `.RO`, Iceland
+  `.IS` ↔ `.IC`, `-UT.TO` ↔ `-UN.TO`, Santiago `X.A.SN` ↔ `X-A.SN`, BSE codes
+  by ISIN) are in `viz/symbols.ts`; alert conditions → Charts indicators in
+  `viz/condition-indicators.ts`; Universal Screener signals → alert conditions
+  in `viz/universal-prefill.ts`. Tests: `npx tsx --test
+  reit-viz/scripts/stock-alerts-crosslinks.test.ts`.
 - Check with `node reit-viz/scripts/verify-stock-alerts.mjs [vizBase] [oldSite]`
   (read-only; compares each ported page with the old site's, before and after
   its steps; it presses Add Alert's save in both tabs, blocked in the browser,

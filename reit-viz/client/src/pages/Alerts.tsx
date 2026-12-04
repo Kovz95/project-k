@@ -2,6 +2,7 @@
 // day, plus every alert's settings (on/off, mode, cooldown), last-run status
 // and Run now. Clicking a hit opens its screen with the alert's settings.
 import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
+import { CreateAlertButton } from "@/stock-alerts/viz/create-alert";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import { Bell, BarChart3, CheckCheck, History, Loader2, Pencil, Play, Trash2 } from "lucide-react";
@@ -295,6 +296,7 @@ export default function Alerts() {
                     {h.date && <span className="text-muted-foreground font-mono">{h.date}</span>}
                     <span className="text-muted-foreground truncate flex-1">{h.detail}</span>
                     <button className="text-muted-foreground hover:text-foreground" onClick={(e) => { e.stopPropagation(); openChart(h.subject); }} title="Open the chart"><BarChart3 className="w-3 h-3" /></button>
+                    <CreateAlertButton prefill={{ symbol: h.subject, from: `Screen Alerts: ${ag.name}` }} iconClassName="w-3 h-3" className="hover:text-foreground" testId={`alert-hit-create-alert-${h.id}`} />
                   </div>
                 ))}
                 {ag.hits.length > GROUP_CAP && !expanded.has(`${g.day}|${ag.alertId}`) && (

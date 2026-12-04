@@ -1,6 +1,8 @@
 "use client";
 
+import { Suspense } from "react";
 import { AddAlertForm } from "./_components/AddAlertForm";
+import { AddAlertPrefill } from "./_components/AddAlertPrefill";
 
 export default function AddAlertPage() {
   return (
@@ -10,6 +12,10 @@ export default function AddAlertPage() {
         Create a new stock alert. Set name (optional), ticker or ratio pair,
         conditions, and optionally create the same alert for multiple tickers.
       </p>
+      {/* useSearchParams needs a Suspense boundary in a prerendered page. */}
+      <Suspense fallback={null}>
+        <AddAlertPrefill />
+      </Suspense>
       <AddAlertForm />
     </div>
   );

@@ -48,6 +48,16 @@ function go(url: URL, replace: boolean) {
   dispatchEvent(new HashChangeEvent("hashchange", { oldURL, newURL: url.href }));
 }
 
+/**
+ * Opens a section page from anywhere in viz, outside the section's own
+ * router (viz's Charts and screeners link into Add Alert this way): the same
+ * navigation as a section Link, so a query string doesn't reload the page.
+ * `href` is section-relative, e.g. "/alerts/add?ticker=AAPL".
+ */
+export function navigateToSection(href: string): void {
+  go(resolveUrl(SECTION_BASE, href, "/"), false);
+}
+
 function useNavContext() {
   const base = useWouterRouter().base || SECTION_BASE;
   const [current] = useLocation();
