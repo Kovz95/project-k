@@ -14,8 +14,8 @@ name: Server P8 login (reit-viz prod)
 #                   limiter counts per address) and the plain-HTTP :8090 site removed;
 #                   `nginx -t`, else the files are restored
 #                3. ufw: an exact 8090/tcp rule deleted (a range is left alone)
-#                4. restart viz (it reads .env at start: the stockalert-viz
-#                   container since P8 Step 3, pm2 before) and wait for
+#                4. restart viz (the stockalert-viz container; it reads .env
+#                   at start) and wait for
 #                   login ON; if it doesn't come up, the hash is removed again
 #              Run it again with a new secret to change the password: everyone is
 #              signed out. Then check with verify-prod.yml (what: login).
@@ -93,13 +93,9 @@ jobs:
               for i in $(seq 1 40); do login_state | grep -q "$1" && return 0; sleep 3; done
               return 1
             }
-            # viz runs in Docker since P8 Step 3 (stockalert-viz); pm2 before that.
-            in_docker() { docker ps --format '{{.Names}}' 2>/dev/null | grep -qx stockalert-viz; }
-            restart_app() {
-              if in_docker; then docker restart stockalert-viz > /dev/null && echo "restarted the stockalert-viz container"
-              else pm2 restart "$APP" > /dev/null && echo "pm2 restarted $APP"; fi
-            }
-            app_logs() { if in_docker; then docker logs --tail 40 stockalert-viz 2>&1; else pm2 logs "$APP" --lines 40 --nostream 2>/dev/null; fi; }
+            # viz runs in Docker since P8 Step 3 (stockalert-viz); pm2 is gone (Step 6).
+            restart_app() { docker restart stockalert-viz > /dev/null && echo "restarted the stockalert-viz container"; }
+            app_logs() { docker logs --tail 40 stockalert-viz 2>&1; }
             nginx_restore() {
               [ -e "$BK/reit-viz-https" ] && cp -p "$BK/reit-viz-https" "$SITE"
               if [ -e "$BK/reit-viz.plain" ] || [ -L "$BK/reit-viz.plain" ]; then cp -P "$BK/reit-viz.plain" "$PLAIN"; fi

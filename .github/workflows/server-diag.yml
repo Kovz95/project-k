@@ -1,7 +1,8 @@
 name: Server diagnostics (reit-viz prod)
 
-# Read-only diagnostics for the Vultr box — pm2 state, memory, OOM traces,
-# nginx errors. Manual dispatch only; changes nothing on the server.
+# Read-only diagnostics for the Vultr box — the viz container (stockalert-viz,
+# since P8 Step 3), memory, OOM traces, nginx errors. Manual dispatch only;
+# changes nothing on the server.
 # Used to chase the intermittent truncated-response / blank-page windows.
 
 on:
@@ -26,13 +27,14 @@ jobs:
             echo; echo "════ memory ════"; free -m
             echo; echo "════ disk ════"; df -h / | tail -1
             echo; echo "════ top RSS processes ════"; ps aux --sort=-rss | head -12
-            echo; echo "════ pm2 list ════"; pm2 list
-            echo; echo "════ pm2 describe reit-viz (restarts/uptime) ════"
-            pm2 describe reit-viz | grep -E "status|restarts|uptime|memory|created|script" || true
-            echo; echo "════ pm2 reit-viz error log (last 60) ════"
-            tail -n 60 /root/.pm2/logs/reit-viz-error.log 2>/dev/null || true
-            echo; echo "════ pm2 reit-viz out log (last 30) ════"
-            tail -n 30 /root/.pm2/logs/reit-viz-out.log 2>/dev/null || true
+            echo; echo "════ viz container (restarts/uptime/health) ════"
+            docker inspect -f 'started {{.State.StartedAt}}  restarts {{.RestartCount}}  health {{.State.Health.Status}}  oom-killed {{.State.OOMKilled}}' stockalert-viz 2>/dev/null || echo "(no stockalert-viz container)"
+            docker stats --no-stream --format '{{.Name}}  cpu {{.CPUPerc}}  mem {{.MemUsage}}' stockalert-viz 2>/dev/null || true
+            echo; echo "════ viz errors since the last deploy (last 60) ════"
+            docker logs stockalert-viz 2>&1 | grep -v "\] GET /\|\] POST /" | grep -iE "error|failed|exception|unhandled" | tail -60 || true
+            echo; echo "════ viz log, request lines left out (last 30) ════"
+            docker logs --tail 400 stockalert-viz 2>&1 | grep -v "\] GET /\|\] POST /" | tail -30 || true
+            echo; echo "════ pm2 list (other apps; viz left pm2 in P8) ════"; pm2 list
             echo; echo "════ kernel OOM / kills (last 12h) ════"
             journalctl -k --since "12 hours ago" 2>/dev/null | grep -iE "oom|out of memory|killed process" | tail -20 || echo "(none)"
             echo; echo "════ nginx error log (last 40) ════"
@@ -46,14 +48,14 @@ jobs:
             echo; echo "════ yield-corr (integrated in reit-viz: /api/yc/*, data/modes/<mode>/yield-corr/data.json) ════"
             cat /opt/reit-viz/data/active-mode.json 2>/dev/null; ls -la /opt/reit-viz/data/modes/*/yield-corr/ 2>/dev/null || echo "(no yield-corr data dir)"
             curl -s --max-time 8 http://127.0.0.1:3000/api/yc/health || echo "(health endpoint unreachable)"; echo
-            grep -i "\[yc\]" /root/.pm2/logs/reit-viz-out.log /root/.pm2/logs/reit-viz-error.log 2>/dev/null | tail -8 || true
+            docker logs stockalert-viz 2>&1 | grep -i "\[yc\]" | tail -8 || true
 
             echo; echo "════ scan prewarm (last 25) ════"
-            grep -h "\[prewarm\]" /root/.pm2/logs/reit-viz-out.log /root/.pm2/logs/reit-viz-error.log 2>/dev/null | tail -25 || true
+            docker logs stockalert-viz 2>&1 | grep "\[prewarm\]" | tail -25 || true
             echo; echo "════ data writes (last 15) ════"
-            grep -h -i "data written\|\[data-write\]\|\[price-extension\]\|\[upload\]" /root/.pm2/logs/reit-viz-out.log 2>/dev/null | tail -15 || true
+            docker logs stockalert-viz 2>&1 | grep -i "data written\|\[data-write\]\|\[price-extension\]\|\[upload\]" | tail -15 || true
             echo; echo "════ screen alerts (last 40) ════"
-            grep -h "\[alerts\]" /root/.pm2/logs/reit-viz-out.log /root/.pm2/logs/reit-viz-error.log 2>/dev/null | tail -40 || true
+            docker logs stockalert-viz 2>&1 | grep "\[alerts\]" | tail -40 || true
 
             echo; echo "════ FMP key fingerprint (sha256[0:10], never the key) ════"
             KEY=$(grep -E '^FMP_API_KEY=' /opt/reit-viz/.env 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"'"'"' \r')
@@ -87,7 +89,7 @@ jobs:
               node -e 'const fs=require("fs");const c={};for(const f of fs.readdirSync(".")){try{const d=JSON.parse(fs.readFileSync(f));const k=d.provider+"/"+(d.backfilled?"bf":"nobf");c[k]=(c[k]||0)+1}catch{}}console.log(c)'
             } || echo "(no intraday-store dir)"
             echo; echo "-- alerts schedule / runs mentioning hourly:"
-            grep -h "\[alerts\]" /root/.pm2/logs/reit-viz-out.log 2>/dev/null | grep -i -E "mtf|slope|schedul|next" | tail -10 || true
+            docker logs stockalert-viz 2>&1 | grep "\[alerts\]" | grep -i -E "mtf|slope|schedul|next" | tail -10 || true
 
             echo; echo "════ bundle self-test from the box (10x direct :3000) ════"
             ASSET=$(ls /opt/reit-viz/dist/public/assets/index-*.js | head -1 | xargs -n1 basename)

@@ -1,20 +1,20 @@
-name: Server P8 viz container (inspect / restart / rollback)
+name: Server P8 viz container (inspect / restart)
 
 # viz runs as the stockalert-viz container since P8 Step 3
 # (reit-viz/docs/p8-one-stack-plan.md); deploy-stack.yml deploys it. Manual only.
-#   inspect      — read-only: container state and health, image tags, the last log
-#                  lines, pm2's list, who listens on 127.0.0.1:3000, and the
-#                  nightly outputs' dates (Step 6's checklist)
-#   restart      — restart the container (it reads /opt/reit-viz/.env at start)
-#   rollback-pm2 — back to pm2 on the host: remove the container, re-create the
-#                  pm2 entry if the cut-over deleted it (same settings as before:
-#                  /opt/reit-viz, dist/index.cjs, PORT 3000, 127.0.0.1), save.
-#                  The next stack deploy cuts over to the container again.
+#   inspect — read-only: container state and health, image tags, the log (the
+#             nightly jobs' lines and any errors since the last deploy), pm2's
+#             list (cut-plan-app only), who listens on 127.0.0.1:3000, and the
+#             nightly outputs' dates
+#   restart — restart the container (it reads /opt/reit-viz/.env at start)
+# The pm2 rollback went with pm2 in P8 Step 6. A bad viz release: revert it on
+# main (deploy-stack.yml redeploys); a release that fails its health check is
+# replaced by the previous image (stockalert-viz:prev) automatically.
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "inspect | restart | rollback-pm2"
+        description: "inspect | restart"
         required: true
         default: inspect
 
@@ -34,7 +34,7 @@ jobs:
           MODE: ${{ github.event.inputs.mode }}
         run: |
           if [ -z "$SSHPASS" ]; then echo "::error::VULTR_SSH_PASSWORD not set"; exit 1; fi
-          case "$MODE" in inspect|restart|rollback-pm2) ;; *) echo "::error::bad mode $MODE"; exit 1;; esac
+          case "$MODE" in inspect|restart) ;; *) echo "::error::bad mode $MODE"; exit 1;; esac
           timeout 300 sudo apt-get update -qq && timeout 300 sudo apt-get install -y -qq sshpass
           SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30"
           timeout 600 sshpass -e ssh $SSHOPTS "$VUSER@$VHOST" "MODE=$MODE bash -s" <<'REMOTE'
@@ -80,17 +80,8 @@ jobs:
                 up && echo "viz answers" || { echo "::error::viz doesn't answer after the restart"; docker logs --tail 40 stockalert-viz 2>&1; exit 1; }
                 state
                 ;;
-              rollback-pm2)
-                cd "$STACK" && docker-compose rm -sf viz && echo "container removed"
-                if pm2 jlist 2>/dev/null | grep -q '"name":"reit-viz"'; then
-                  pm2 start reit-viz > /dev/null
-                else
-                  cd "$VIZ" && PORT=3000 LISTEN_HOST=127.0.0.1 NODE_ENV=production \
-                    pm2 start dist/index.cjs --name reit-viz --cwd "$VIZ" > /dev/null
-                fi
-                pm2 save > /dev/null && echo "pm2 reit-viz started and saved"
-                up && echo "viz answers under pm2" || { echo "::error::viz doesn't answer under pm2"; pm2 logs reit-viz --lines 40 --nostream 2>&1 | tail -40; exit 1; }
-                state
+              *)
+                echo "::error::unknown mode '$MODE' (inspect | restart)"; exit 1
                 ;;
             esac
           REMOTE
