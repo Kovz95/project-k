@@ -53,6 +53,7 @@ import StaleDataBanner from "@/components/StaleDataBanner";
 import { DataModeSwitch, EmptyDataModeBanner } from "@/components/DataModeSwitch";
 import AutoSaveManager from "@/components/AutoSaveManager";
 import { isKiosk } from "@/lib/kiosk";
+import { isInboxPopout } from "@/lib/popout";
 import WorkspaceManager from "@/components/WorkspaceManager";
 import WorkspaceWallsPrompt from "@/components/WorkspaceWallsPrompt";
 import AddToWallDialog from "@/components/AddToWallDialog";
@@ -129,6 +130,7 @@ const Alerts = lazy(() => import("@/pages/Alerts"));
 const StockAlertsSection = lazy(() => import("@/stock-alerts/shell/StockAlertsSection"));
 // App-wide: the inbox live provider + toasts, and the unread badge on the nav entry.
 const StockAlertsLive = lazy(() => import("@/stock-alerts/shell/StockAlertsLive"));
+const InboxPopout = lazy(() => import("@/stock-alerts/shell/InboxPopout"));
 const StockAlertsNavBadge = lazy(() => import("@/stock-alerts/shell/StockAlertsNavBadge"));
 const WallPage = lazy(() => import("@/pages/WallPage"));
 const WallOverview = lazy(() => import("@/pages/WallOverview"));
@@ -965,6 +967,20 @@ function App() {
   // at render (guardText, chartTheme(), canvas draws keyed on renders) update
   // without a reload. Rare user action, so one full re-render is fine.
   useResolvedTheme();
+  // The Stock Alerts Inbox pop-out (docs/inbox-popout-plan.md): only the
+  // Inbox. Like a kiosk window it never mounts AutoSaveManager, whose autosave
+  // would write this window's state over the shared workspace.
+  if (isInboxPopout) {
+    return (
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider delayDuration={300} skipDelayDuration={500} disableHoverableContent>
+          <Suspense fallback={null}>
+            <InboxPopout />
+          </Suspense>
+        </TooltipProvider>
+      </QueryClientProvider>
+    );
+  }
   return (
     <QueryClientProvider client={queryClient}>
       <UploadProvider>

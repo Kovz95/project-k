@@ -1,6 +1,6 @@
 # Inbox pop-out window — plan
 
-**Date:** 2026-12-04 · **Status:** proposed · **Depends on:** the Inbox in viz
+**Date:** 2026-12-04 · **Status:** built (decisions in §9, as built in §10) · **Depends on:** the Inbox in viz
 (merge plan P3, deployed)
 
 ## 1. Goal
@@ -151,13 +151,86 @@ Q2 and Q3 can ship together (one deploy); Q4 follows.
   shortcut it is too (it's a user gesture).
 - **Kiosk walls** keep no live provider; a pop-out is not a kiosk.
 
-## 9. Decisions for you
+## 9. Decisions (2026-12-04: "use your recommendations")
 
-1. **Which browser do you use?** Keep on top (B) only works in Chrome or Edge.
-   In Firefox or Safari you get A only.
-2. **Marking read while popped out:** keep today's rule (open and visible =
-   read), or only while the pop-out window has focus?
-3. **Toasts in the main window while popped out:** off by default (proposed),
-   or keep both?
-4. **Timing:** build it next, after P6 (the three generated-code changes go
-   through the Next originals), or after P8 (viz owns the Inbox code)?
+1. **Browser:** both. The pop-out window works everywhere; Keep on top shows
+   only where `documentPictureInPicture` exists (Chrome / Edge desktop).
+2. **Marking read:** in a pop-out, an alert counts as seen (marked read, and
+   no ping) only while the pop-out has focus. An always-visible pop-out
+   would otherwise read everything as it lands and the unread badge would
+   mean nothing. The main Inbox keeps today's rule (visible = seen).
+3. **Main-window toasts:** off while a pop-out is open, with sound and
+   desktop notifications, which the pop-out does instead. A setting in the
+   Notifications menu, "Quiet here while popped out", on by default.
+4. **Timing:** built now, through the Next originals.
+
+## 10. As built (2026-12-04, branch `feat/inbox-popout`)
+
+- **Hooks:** the alert app's `lib/inbox-window.ts` holds the defaults
+  (`isInboxPopout = false`, in view = page visible, never quiet, no
+  controls); the port script's `VIZ_OWN` points its imports at viz's
+  `client/src/stock-alerts/viz/inbox-window.tsx`. The generated Inbox code
+  calls it in four places: `InboxFeed` (marks read while in view), the live
+  provider (on-screen test; returns before pinging while another window shows
+  the alerts; no toasts in a pop-out), the Inbox header (`InboxWindowControls`)
+  and the Notifications menu (`InboxWindowSettings`). The old site renders
+  and behaves as before.
+- **Pop-out mode:** `lib/popout.ts` reads `?popout=inbox` or the window name
+  (`stock-alerts-inbox`, or `-pip` for the floating window's iframe), so a
+  reload stays a pop-out. App.tsx then renders only
+  `stock-alerts/shell/InboxPopout.tsx`: the Inbox page under the section's
+  `/stock-alerts` base, its live provider and sonner's toaster. No NavBar,
+  StatusBar, AutoSaveManager, wall dialogs or viz shortcuts. The title is
+  "(n) Inbox · Stock Alerts".
+- **No separate header:** the Inbox's own header row carries the controls.
+  In a main window: "Pop out" and, where supported, "Keep on top". In a
+  pop-out: "Viz", which brings the viz window forward.
+- **Compact layout:** under 720 px of inbox width the channel column becomes a
+  dropdown (unread counts, muted marked, grouped by category). It's measured
+  with a ResizeObserver, not a container query: the checker reads a detached
+  copy of the page, where container queries don't apply. It applies to the
+  main Inbox and the old site too (a phone gets the dropdown instead of the
+  stacked list).
+- **Opening it:** `window.open("", "stock-alerts-inbox", "popup,…")` finds an
+  open pop-out without reloading it, else loads the pop-out URL on the view
+  the Inbox shows (channel or Starred). The pop-out saves its size and
+  position (checked every 2 s, and on close; moving a window fires no
+  event), and the next one opens there. Also in the command palette: "Stock
+  Alerts: Pop out the inbox".
+- **Between windows** (`BroadcastChannel("stock-alerts-inbox")`): a pop-out
+  says hello, then "alive" every 4 s, and "bye" on close; a main window asks
+  "who" when it starts. One silent for 10 s counts as gone. Any successful
+  Stock Alerts mutation in one window (read, star, mute) sends "changed", and
+  the others refetch `["inbox"]`.
+- **Links** from a pop-out (Edit, trigger history, the empty view's "Set them
+  up", Open in Charts) go to the viz window it came from: `lib/nav.tsx`'s
+  `go()` forwards any section page but the Inbox, and the chart link sends
+  its Charts request, through `window.opener.postMessage` (the floating
+  window's iframe posts to its parent, whose listener belongs to the viz
+  window). If that window is gone, a new viz tab opens (Charts through
+  `sendConfigToCharts(…, { newWindow: true })`, which copies the request into
+  it as Chart Wall windows do).
+- **Keep on top:** `documentPictureInPicture.requestWindow` from the main
+  Inbox, filled by an iframe of the pop-out URL; its size is remembered. It
+  closes with the viz tab that opened it.
+- **Q1 spike (headless Chrome, local):** `documentPictureInPicture` exists
+  there, the iframe loads and renders the Inbox, and its links reach the
+  main window. Headless ignores `window.open`'s size (the pop-out came up
+  784×526) and gave the floating window 640×446 for a 420×640 request, so
+  sizes need a look in real Chrome.
+- **Checked in the spike** (temporary local rows, deleted after): the Pop out
+  button opens the named window with only the Inbox; the main window's menu
+  says "It's open now" and notices the close; at 460 px the dropdown
+  replaces the column with no sideways scroll; trigger history and Open in
+  Charts from the pop-out open in the main window while the pop-out stays on
+  the Inbox; a new alert raises no toast in either window while popped out,
+  and a toast in the main window once the pop-out is closed; the floating
+  window's iframe renders the Inbox and its history link opens in the main
+  window.
+- **Checker:** viz's own controls carry `data-viz-only`, which the text
+  comparison leaves out. Viz only: the Inbox has Pop out (and Keep on top
+  exactly where supported); the pop-out URL, in a guarded 460 px page, shows
+  only the Inbox with the dropdown and its title; the main window sees it
+  open, then closed; the palette has the command. Fixed on the way: after a
+  starred card's chart link the checker clicked the section sidebar, which
+  Charts doesn't have (prod had no starred alert, so it never ran there).

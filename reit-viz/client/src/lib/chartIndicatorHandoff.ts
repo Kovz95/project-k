@@ -215,8 +215,10 @@ export function peekIndicatorHandoff(ticker: string): ChartIndicatorHandoff | nu
 export function sendConfigToCharts(
   payload: Omit<ChartIndicatorHandoff, "createdAt">,
   /** keepSignals: a plain "open this name" (navigateToTicker, the tables' chart icon) leaves the
-   *  name's stored markers alone — emitChartSignals stores its dates and then opens through here. */
-  opts?: { keepSignals?: boolean },
+   *  name's stored markers alone — emitChartSignals stores its dates and then opens through here.
+   *  newWindow: from a window that never shows Charts (the Stock Alerts inbox pop-out, when the
+   *  viz window it came from is gone): open Charts in a new tab and leave this window alone. */
+  opts?: { keepSignals?: boolean; newWindow?: boolean },
 ): void {
   const raw = (payload.ticker || "").trim();
   if (!raw) return;
@@ -237,6 +239,12 @@ export function sendConfigToCharts(
   try { sessionStorage.setItem(RESEARCH_VIEW_KEY, JSON.stringify(req)); } catch {}
   // Charts shows "← Back to Research" and returns to the page (or hub) the Plot came from.
   markResearchOrigin();
+  if (typeof window !== "undefined" && opts?.newWindow) {
+    // window.open gives the new tab a copy of this sessionStorage, request included.
+    window.open(`${window.location.origin}${window.location.pathname}#/`, "_blank");
+    clearResearchView();
+    return;
+  }
   if (typeof window !== "undefined") {
     const url = new URL(window.location.href);
     url.searchParams.delete("ticker");

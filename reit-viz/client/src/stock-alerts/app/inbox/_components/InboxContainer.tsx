@@ -8,6 +8,7 @@ import { CheckCheckIcon, SearchIcon, StarIcon } from "lucide-react";
 import { Button } from "@/stock-alerts/components/ui/button";
 import { Input } from "@/stock-alerts/components/ui/input";
 import { Skeleton } from "@/stock-alerts/components/ui/skeleton";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/stock-alerts/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/stock-alerts/components/ui/toggle-group";
 import { useInboxChannels, useMarkInboxRead } from "@/stock-alerts/lib/hooks/useInbox";
 import { ChannelDot } from "@/stock-alerts/components/inbox/channel-color";
@@ -16,6 +17,9 @@ import { InboxNotifySettings } from "@/stock-alerts/components/inbox/inbox-notif
 import { groupChannels } from "@/stock-alerts/components/inbox/channel-groups";
 import type { CardChannel } from "@/stock-alerts/components/inbox/alert-card";
 import { shortcutAllowed } from "@/stock-alerts/lib/inbox-keys";
+import { InboxWindowControls, isInboxPopout } from "@/stock-alerts/viz/inbox-window";
+import { cn } from "@/lib/utils";
+import type { InboxChannelsData } from "@/stock-alerts/actions/inbox-actions";
 import { InboxChannelList, STARRED_VIEW } from "@/stock-alerts/app/inbox/_components/InboxChannelList";
 import { InboxFeed } from "@/stock-alerts/app/inbox/_components/InboxFeed";
 import { InboxShortcutsDialog } from "@/stock-alerts/app/inbox/_components/InboxShortcutsDialog";
@@ -26,6 +30,64 @@ const TIMEFRAME_CHIPS = [
   { value: "weekly", label: "1wk" },
   { value: "monthly", label: "1mo" },
 ];
+
+/** Select values can't be "": All alerts goes by this one. */
+const ALL_VIEW = "all";
+
+/** Narrower than this, the channel column becomes a dropdown. */
+const NARROW_PX = 720;
+
+/**
+ * Is the inbox narrow (a phone, or viz's pop-out window)? Measured on the
+ * element, so it follows the inbox's own width, not the window's. Starts wide
+ * (as the server renders it) except in a pop-out, which is narrow from the start.
+ */
+function useNarrow(el: HTMLElement | null): boolean {
+  const [narrow, setNarrow] = React.useState(isInboxPopout);
+  React.useEffect(() => {
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => setNarrow(entry.contentRect.width < NARROW_PX));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [el]);
+  return narrow;
+}
+
+/** The channel list as a dropdown, for a narrow inbox, where the list would
+ *  push the alerts down. */
+function InboxChannelPicker({
+  data,
+  selected,
+  onSelect,
+}: {
+  data: InboxChannelsData | undefined;
+  selected: string;
+  onSelect: (view: string) => void;
+}) {
+  const count = (n: number) => (n > 0 ? ` (${n > 99 ? "99+" : n})` : "");
+  return (
+    <Select value={selected || ALL_VIEW} onValueChange={(v) => onSelect(v === ALL_VIEW ? "" : v)}>
+      <SelectTrigger size="sm" className="w-full" aria-label="Channel">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value={ALL_VIEW}>All alerts{count(data?.allUnreadCount ?? 0)}</SelectItem>
+        <SelectItem value={STARRED_VIEW}>Starred</SelectItem>
+        {groupChannels(data?.channels ?? []).map((g) => (
+          <SelectGroup key={g.category || "-"}>
+            <SelectLabel>{g.label}</SelectLabel>
+            {g.channels.map((c) => (
+              <SelectItem key={c.id} value={c.id}>
+                {c.name}
+                {c.muted ? " (muted)" : count(c.unreadCount)}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
 
 function useDebounced<T>(value: T, ms: number): T {
   const [debounced, setDebounced] = React.useState(value);
@@ -58,6 +120,8 @@ export function InboxContainer() {
   const [timeframes, setTimeframes] = React.useState<string[]>([]);
   const [tickerInput, setTickerInput] = React.useState("");
   const [helpOpen, setHelpOpen] = React.useState(false);
+  const [rootEl, setRootEl] = React.useState<HTMLDivElement | null>(null);
+  const narrow = useNarrow(rootEl);
   const searchRef = React.useRef<HTMLInputElement>(null);
   const ticker = useDebounced(tickerInput.trim(), 300);
 
@@ -163,16 +227,20 @@ export function InboxContainer() {
   }
 
   return (
-    <div className="px-4 py-6 lg:px-6">
-      <div className="grid gap-6 lg:grid-cols-[15rem_minmax(0,1fr)]">
-        <aside className="lg:sticky lg:top-4 lg:self-start">
-          <InboxChannelList
-            data={channelsQ.data}
-            isLoading={channelsQ.isPending}
-            selected={view}
-            onSelect={select}
-          />
-        </aside>
+    <div ref={setRootEl} className="px-4 py-6 lg:px-6">
+      <div className={cn("grid gap-6", !narrow && "grid-cols-[15rem_minmax(0,1fr)]")}>
+        {narrow ? (
+          <InboxChannelPicker data={channelsQ.data} selected={view} onSelect={select} />
+        ) : (
+          <aside className="sticky top-4 self-start">
+            <InboxChannelList
+              data={channelsQ.data}
+              isLoading={channelsQ.isPending}
+              selected={view}
+              onSelect={select}
+            />
+          </aside>
+        )}
 
         <section className="min-w-0 space-y-4">
           <header className="space-y-3">
@@ -200,6 +268,7 @@ export function InboxContainer() {
               </div>
               <div className="flex flex-wrap items-center gap-3">
                 <InboxLiveStatus />
+                <InboxWindowControls />
                 <InboxShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />
                 <InboxNotifySettings />
                 {!starred && (

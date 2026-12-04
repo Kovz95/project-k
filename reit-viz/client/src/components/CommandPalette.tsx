@@ -3,7 +3,7 @@ import { useState, useRef, useEffect, useMemo } from "react";
 import { tagSearchText } from "@/lib/tickerTags";
 import { TagPills } from "@/components/TagPills";
 import { useLocation } from "wouter";
-import { Search, FileText, CornerDownLeft, TrendingUp, Bookmark, Radar, Layers, Moon, Sun, Monitor } from "lucide-react";
+import { Search, FileText, CornerDownLeft, TrendingUp, Bookmark, Radar, Layers, Moon, Sun, Monitor, SquareArrowOutUpRight } from "lucide-react";
 import { setThemePref, useThemePref, type ThemePref } from "@/lib/theme";
 import { getTickers, type TickerMeta } from "@/lib/dataService";
 import { loadServerPref } from "@/lib/serverPrefs";
@@ -33,7 +33,14 @@ type PageResult = { kind: "page"; path: string; label: string };
 type TickerResult = { kind: "ticker"; ticker: string; name: string; sector: string };
 type SavedResult = { kind: "screen" | "dislocPreset" | "pairTemplate"; name: string };
 type ThemeResult = { kind: "theme"; pref: ThemePref; label: string };
-type ResultItem = PageResult | TickerResult | SavedResult | ThemeResult;
+// One-off commands. The Stock Alerts inbox pop-out (docs/inbox-popout-plan.md)
+// loads its module on use, so the palette doesn't carry it.
+type ActionResult = { kind: "action"; id: "inbox-popout"; label: string; keywords: string };
+type ResultItem = PageResult | TickerResult | SavedResult | ThemeResult | ActionResult;
+
+const ACTION_COMMANDS: ActionResult[] = [
+  { kind: "action", id: "inbox-popout", label: "Stock Alerts: Pop out the inbox", keywords: "inbox pop out window alerts" },
+];
 
 // Theme commands (docs/light-mode-plan.md) — offered once something is typed.
 const THEME_COMMANDS: ThemeResult[] = [
@@ -153,6 +160,10 @@ export default function CommandPalette({ open, onClose, pages }: CommandPaletteP
       if (score !== null) scored.push({ item, score: score - 25 });
     }
     if (query.trim().length >= 2) {
+      for (const cmd of ACTION_COMMANDS) {
+        const score = FT(query, cmd.label) ?? FT(query, cmd.keywords);
+        if (score !== null) scored.push({ item: cmd, score: score - 40 });
+      }
       for (const cmd of THEME_COMMANDS) {
         const score = FT(query, cmd.label) ?? FT(query, `${cmd.pref} mode`);
         if (score !== null) scored.push({ item: cmd, score: score - 40 });
@@ -178,6 +189,9 @@ export default function CommandPalette({ open, onClose, pages }: CommandPaletteP
   function activate(item: ResultItem) {
     if (item.kind === "theme") {
       setThemePref(item.pref);
+    } else if (item.kind === "action") {
+      // Still inside the click or Enter, which the browser needs to allow a window.
+      void import("@/stock-alerts/viz/inbox-window").then((m) => m.openInboxPopout());
     } else if (item.kind === "page") {
       setLocation(item.path);
     } else if (item.kind === "ticker") {
@@ -272,6 +286,24 @@ export default function CommandPalette({ open, onClose, pages }: CommandPaletteP
                     <Icon className="w-3.5 h-3.5 text-muted-foreground" />
                     <span className="flex-1 truncate">{item.name}</span>
                     <span className="text-[10px] text-muted-foreground font-mono">{SAVED_META[item.kind].prefix}</span>
+                    {isSel && <CornerDownLeft className="w-3.5 h-3.5 text-amber-400" />}
+                  </button>
+                );
+              }
+              if (item.kind === "action") {
+                return (
+                  <button
+                    key={`act-${item.id}`}
+                    data-idx={idx}
+                    onMouseEnter={() => setSelected(idx)}
+                    onClick={() => activate(item)}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2 text-sm text-left transition-colors ${
+                      isSel ? "bg-amber-500/15 text-amber-200" : "text-foreground hover:bg-accent"
+                    }`}
+                    data-testid={`cmd-action-${item.id}`}
+                  >
+                    <SquareArrowOutUpRight className="w-3.5 h-3.5 text-muted-foreground" />
+                    <span className="flex-1">{item.label}</span>
                     {isSel && <CornerDownLeft className="w-3.5 h-3.5 text-amber-400" />}
                   </button>
                 );

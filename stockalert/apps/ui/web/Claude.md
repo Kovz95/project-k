@@ -481,6 +481,14 @@ blank with an error toast. Viz's Charts and screeners open it this way
 alert rows, inbox cards and scan results) renders nothing here; viz swaps in
 its own.
 
+**Inbox pop-out hooks** (`lib/inbox-window.ts`). The Inbox asks this file
+whether it's in view (marks read, silences pings), whether to stay quiet,
+and for its header/menu pop-out controls. Here they're defaults (visible =
+in view, never quiet, no controls); viz swaps in its own for its pop-out
+window (reit-viz/docs/inbox-popout-plan.md). Below 720 px of width the
+Inbox's channel column is a dropdown (`useNarrow`, measured, not a
+container query).
+
 **"Pullback in trend" preset** (`alerts/add/_components/pullbackPreset.ts` +
 `PullbackPresetBuilder.tsx`, docs/MTF_PULLBACK_PLAN.md P3). Offered next to the
 condition builder on Add Alert (non-grouped mode) and in the Scanner. Picks a

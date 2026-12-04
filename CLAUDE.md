@@ -72,6 +72,16 @@ page (plan phases P1–P7). How it fits together:
   `viz/condition-indicators.ts`; Universal Screener signals → alert conditions
   in `viz/universal-prefill.ts`. Tests: `npx tsx --test
   reit-viz/scripts/stock-alerts-crosslinks.test.ts`.
+- The Inbox pop-out (`reit-viz/docs/inbox-popout-plan.md`): `?popout=inbox`
+  or a window named `stock-alerts-inbox*` (`lib/popout.ts`) makes App.tsx
+  render only `shell/InboxPopout.tsx`, with no AutoSaveManager (like kiosk).
+  The generated Inbox code reaches viz through the alert app's
+  `lib/inbox-window.ts` (no-op hooks; `VIZ_OWN` → `viz/inbox-window.tsx`):
+  read only while a pop-out has focus, main windows quiet while one is open
+  (BroadcastChannel `stock-alerts-inbox`), the Pop out / Keep on top buttons.
+  In a pop-out, `lib/nav.tsx` sends any page but the Inbox to the viz window
+  that opened it (`viz/main-window.ts`). Viz-only controls carry
+  `data-viz-only`, which the checker leaves out of its text comparison.
 - Check with `node reit-viz/scripts/verify-stock-alerts.mjs [vizBase] [oldSite]`
   (read-only; compares each ported page with the old site's, before and after
   its steps; it presses Add Alert's save in both tabs, blocked in the browser,

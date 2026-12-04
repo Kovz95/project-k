@@ -9,6 +9,8 @@
 // it. (reit-viz/docs/stock-alerts-merge-plan.md §4.2)
 import * as React from "react";
 import { useLocation, useParams as useWouterParams, useRouter as useWouterRouter, useSearch } from "wouter";
+import { isInboxPopout } from "@/lib/popout";
+import { sendToMainWindow } from "@/stock-alerts/viz/main-window";
 
 export const SECTION_BASE = "/stock-alerts";
 
@@ -40,6 +42,20 @@ function resolveUrl(base: string, href: string, current: string): URL {
 }
 
 function go(url: URL, replace: boolean) {
+  if (isInboxPopout) {
+    // The Inbox pop-out (docs/inbox-popout-plan.md) shows only the Inbox:
+    // any other page opens in the viz window it came from.
+    const path = url.hash.replace(/^#/, "");
+    if (path !== `${SECTION_BASE}/inbox`) {
+      const q = new URLSearchParams(url.search);
+      q.delete("popout");
+      const qs = q.toString();
+      const section = path.startsWith(SECTION_BASE) ? path.slice(SECTION_BASE.length) || "/" : "/";
+      sendToMainWindow({ type: "stock-alerts:navigate", href: section + (qs ? `?${qs}` : "") });
+      return;
+    }
+    url.searchParams.set("popout", "inbox"); // a reload stays a pop-out
+  }
   const oldURL = window.location.href;
   if (url.href === oldURL) return;
   if (replace) history.replaceState(null, "", url.href);
