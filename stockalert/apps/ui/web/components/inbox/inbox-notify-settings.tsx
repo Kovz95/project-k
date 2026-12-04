@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { inboxDesktopAtom, inboxSoundAtom, inboxToastsAtom } from "@/lib/store/inbox-live";
 import { playInboxChime, unlockInboxSound } from "@/lib/inbox-sound";
+import { InboxWindowSettings } from "@/lib/inbox-window";
 
 type Permission = NotificationPermission | "unsupported";
 
@@ -120,6 +121,7 @@ export function InboxNotifySettings() {
           label="Sound"
           hint="A short chime. Plays a sample when you turn it on."
         />
+        <InboxWindowSettings />
       </PopoverContent>
     </Popover>
   );

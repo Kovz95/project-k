@@ -28,6 +28,7 @@ import {
 import { alertTitle, displayAlertName } from "@/stock-alerts/lib/inbox-format";
 import { playInboxChime, unlockInboxSound } from "@/stock-alerts/lib/inbox-sound";
 import { inboxBadgeCount } from "@/stock-alerts/components/inbox/inbox-nav-badge";
+import { inboxInView, inboxPingsElsewhere, isInboxPopout } from "@/stock-alerts/viz/inbox-window";
 
 const STREAM_URL = "/api/sa/inbox/stream";
 /** A scheduler run stores its alerts together: wait this long and ping once. */
@@ -72,7 +73,7 @@ function addToFeeds(queryClient: QueryClient, n: InboxNotificationData) {
 /** The inbox view on screen ("" = All alerts, "starred", or a channel id),
  *  or null if none is. */
 function viewOnScreen(): string | null {
-  if (sectionPathname() !== "/inbox" || document.visibilityState !== "visible") return null;
+  if (sectionPathname() !== "/inbox" || !inboxInView()) return null;
   const params = new URLSearchParams(window.location.search);
   return params.get("channel") ?? (params.get("view") === "starred" ? "starred" : "");
 }
@@ -142,6 +143,8 @@ export function InboxLiveProvider() {
       pingTimer = undefined;
       const batch = pending;
       pending = [];
+      // An Inbox pop-out in another window shows them (lib/inbox-window.ts).
+      if (inboxPingsElsewhere()) return;
       const chans = queryClient.getQueryData<InboxChannelsData>(INBOX_CHANNELS_KEY);
       const view = viewOnScreen();
       // Routine worker status (started, complete, online) is stored and
@@ -156,7 +159,8 @@ export function InboxLiveProvider() {
       const body = one ? summary(one) : loud.slice(0, 3).map(alertTitle).join(", ") + more;
       const href = one ? linkFor(one) : "/inbox";
 
-      if (store.get(inboxToastsAtom)) {
+      // A pop-out's feed shows each alert as it lands: no toast there.
+      if (store.get(inboxToastsAtom) && !isInboxPopout) {
         // A failed or skipped job looks like one.
         const level = one?.system?.level;
         const show = level === "error" ? toast.error : level === "warning" ? toast.warning : toast;

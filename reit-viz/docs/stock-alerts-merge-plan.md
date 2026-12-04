@@ -1,6 +1,6 @@
 # Stock alert app → viz: full merger plan
 
-**Date:** 2026-12-03 · **Status:** P0 deployed (`e6bde339`); P1 deployed (`43f41afb`); P2 deployed (`f5496e51`); P3 deployed (`ae8c2c17`); P4 deployed (`7b242564`); P5 deployed (`a8c29132`); P6 deployed (`af0ff8dc`)
+**Date:** 2026-12-03 · **Status:** P0 deployed (`e6bde339`); P1 deployed (`43f41afb`); P2 deployed (`f5496e51`); P3 deployed (`ae8c2c17`); P4 deployed (`7b242564`); P5 deployed (`a8c29132`); P6 deployed (`af0ff8dc`); P7 deployed (`e4a4bf16`)
 
 ## The ask
 
@@ -778,7 +778,7 @@ About 11–13 focused sessions:
   177 alerts before and after, viz's stores unchanged (36 kv entries, 1
   workspace).
 
-### P7 (2026-12-04, branch `feat/stock-alerts-p7`)
+### P7 (2026-12-04, merged `e4a4bf16`, deployed)
 
 - **"Open in Charts"** (a chart icon) on each alert row (`/alerts`), inbox
   card and scan result. Charts opens the symbol as a research view labelled
@@ -840,3 +840,14 @@ About 11–13 focused sessions:
   pass their eslint config, and the old site's `next build` (which
   type-checks) succeeds. The checker passed 118/118 locally: no alerts
   created or deleted, viz's stores unchanged.
+- **Pushed and deployed** 2026-12-04: viz `deploy-full` run 47259005888 OK
+  (03:29 UTC) and `stockalert-deploy` run 47259005879 OK (the Next UI rebuilt
+  with the Add Alert pre-fill; 03:34 UTC). The checker passed 117/118 against
+  stockalertappkovich.com, every P7 check included: the pre-filled Add Alert
+  and its blocked save the same on both sites, an alert row (HR) opening on
+  Charts, and Charts' bell opening Add Alert with HR. Prod has no starred
+  inbox alert, so the card's link wasn't clicked there. 177 alerts before and
+  after, 36 kv entries unchanged. The one failure: viz's `__autosave__`
+  workspace was updated at 03:40:31 UTC, during the run, by a real browser.
+  The checker's pages never autosave (automated browsers are skipped) and its
+  guard refused no workspace write.

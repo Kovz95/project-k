@@ -16,6 +16,8 @@ import { getFullStockMetadata, type FullStockMetadataRow } from "@/stock-alerts/
 import { STOCK_DATABASE_METADATA_KEY } from "@/stock-alerts/lib/hooks/useStockDatabase";
 import { toChartSymbol } from "./symbols";
 import { conditionIndicators } from "./condition-indicators";
+import { sendToMainWindow } from "./main-window";
+import { isInboxPopout } from "@/lib/popout";
 
 export type ChartLinkProps = {
   ticker: string;
@@ -101,14 +103,17 @@ export function ChartLink({ ticker, ticker2, exchange, isin, timeframe, conditio
       const day = triggeredAt ? triggeredAt.slice(0, 10) : "";
       const signals: ChartSignal[] = day ? [{ date: day, label: "Alert triggered", type: "stock-alert" }] : [];
       const label = `${name} · Stock Alerts ${source}${omitted.length ? ` (not drawn: ${omitted.join(", ")})` : ""}`;
-      sendConfigToCharts({
+      const payload = {
         ticker: b ? `${a}/${b}` : a,
         ...(b ? { series: { kind: "ratio" as const, a, b, metric: "close" } } : {}),
         label,
         source: `Stock Alerts · ${source}`,
         indicators,
         signals,
-      });
+      };
+      // The Inbox pop-out has no Charts: the viz window it came from opens it.
+      if (isInboxPopout) sendToMainWindow({ type: "stock-alerts:charts", payload });
+      else sendConfigToCharts(payload);
     } finally {
       setBusy(false);
     }

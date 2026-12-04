@@ -70,7 +70,11 @@ const isGen = (f) => !path.relative(GEN_TS, f).startsWith("..");
 // Modules the alert app keeps as no-ops that viz implements itself, hand-written
 // under client/src/stock-alerts/viz/ (P7 cross-links): the "Open in Charts"
 // button renders nothing in the alert app, which has no charts.
-const VIZ_OWN = { "lib/chart-link.tsx": "@/stock-alerts/viz/chart-link" };
+const VIZ_OWN = {
+  "lib/chart-link.tsx": "@/stock-alerts/viz/chart-link",
+  // The Inbox pop-out's hooks (docs/inbox-popout-plan.md).
+  "lib/inbox-window.ts": "@/stock-alerts/viz/inbox-window",
+};
 
 /** Where a file of the Next app goes, or null when viz supplies its own. */
 function kindOf(f) {

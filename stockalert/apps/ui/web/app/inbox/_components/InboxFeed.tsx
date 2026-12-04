@@ -8,18 +8,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { AlertCard, copyNotification, type CardChannel } from "@/components/inbox/alert-card";
 import { useInboxFeed, useMarkInboxRead, useStarInboxNotification } from "@/lib/hooks/useInbox";
 import { shortcutAllowed } from "@/lib/inbox-keys";
+import { useInboxInView } from "@/lib/inbox-window";
 import type { InboxNotificationData } from "@/actions/inbox-actions";
-
-function useDocumentVisible() {
-  return React.useSyncExternalStore(
-    (onChange) => {
-      document.addEventListener("visibilitychange", onChange);
-      return () => document.removeEventListener("visibilitychange", onChange);
-    },
-    () => document.visibilityState === "visible",
-    () => true
-  );
-}
 
 function scrollToCard(id: number) {
   const el = document.querySelector<HTMLElement>(`[data-inbox-card="${id}"]`);
@@ -32,7 +22,8 @@ function scrollToCard(id: number) {
  * One view's feed. Mount it with a key per view (channel, All alerts or
  * Starred): the "new since you last looked" line is the read position seen
  * when the view opened, and opening an unfiltered view marks it read up to
- * the newest alert shown, as do alerts that arrive while it's on screen. The
+ * the newest alert shown, as do alerts that arrive while it's on screen (in
+ * view: the page is visible, see lib/inbox-window.ts). The
  * Starred view isn't read-tracked. Handles the alert shortcuts (lib/inbox-keys.ts).
  */
 export function InboxFeed({
@@ -67,7 +58,7 @@ export function InboxFeed({
   }
 
   const { mutate: markRead } = useMarkInboxRead();
-  const visible = useDocumentVisible();
+  const visible = useInboxInView();
   const marked = React.useRef(0);
   const newestId = items[0]?.id ?? 0;
   React.useEffect(() => {

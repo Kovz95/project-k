@@ -553,7 +553,8 @@ const textOf = (page, root) =>
           })();
     if (!el) return "";
     const clone = el.cloneNode(true);
-    clone.querySelectorAll("svg, .recharts-legend-wrapper, .recharts-tooltip-wrapper").forEach((n) => n.remove());
+    // [data-viz-only]: viz's own controls (the Inbox's Pop out buttons), which the old site lacks.
+    clone.querySelectorAll("svg, .recharts-legend-wrapper, .recharts-tooltip-wrapper, [data-viz-only]").forEach((n) => n.remove());
     clone.style.position = "absolute";
     clone.style.left = "-99999px";
     document.body.appendChild(clone);
@@ -813,8 +814,54 @@ try {
     const fromCard = await openFrom('[data-inbox-card] [data-testid="sa-open-in-charts"]', "Inbox");
     check(`Inbox card "Open in Charts" opens ${fromCard.ticker} on Charts`, fromCard.ok, fromCard.banner);
   } else console.log("  (no starred alert: the inbox card's chart link isn't checked)");
-  await page.click('[data-testid="sa-nav-dashboard"]');
-  await waitFor(page, async () => /Active Alerts/.test(await textOf(page, '[class*="@container/main"]')), 20000, "dashboard again");
+
+  // ── Inbox pop-out (docs/inbox-popout-plan.md) ──
+  // The Starred view only, as everywhere here: an unfiltered view marks alerts read.
+  await page.goto(vizUrl("/inbox?view=starred"), { waitUntil: "domcontentloaded" });
+  await waitFor(page, async () => !!(await page.$('[data-testid="inbox-popout"]')), 60000, "pop out button");
+  const keepOnTopShown = await page.evaluate(() => ({ supported: "documentPictureInPicture" in window, shown: !!document.querySelector('[data-testid="inbox-keep-on-top"]') }));
+  check("Inbox has Pop out, and Keep on top where the browser supports it", keepOnTopShown.supported === keepOnTopShown.shown, JSON.stringify(keepOnTopShown));
+  // The pop-out's own URL in a guarded page of pop-out size (the button opens
+  // the same URL in a named window; a window it opened couldn't be guarded
+  // before its first request).
+  const pop = await browser.newPage();
+  await guard(pop, refused);
+  pop.on("console", (m) => { if (m.type() === "error") consoleErrors.push(`pop-out: ${m.text()}`); });
+  await pop.setViewport({ width: 460, height: 800 });
+  await pop.goto(`${BASE}/?popout=inbox&view=starred#/stock-alerts/inbox`, { waitUntil: "domcontentloaded" });
+  const popReady = await waitFor(pop, () => pop.evaluate(() => !!document.querySelector('[data-testid="inbox-popout-return"]') && document.querySelector("h1")?.textContent.includes("Starred")), 60000, "pop-out");
+  const popInfo = await pop.evaluate(() => ({
+    title: document.title,
+    vizChrome: !!document.querySelector('[data-testid="nav-tabs"], [data-testid="stock-alerts-section"], [data-testid="sa-sidebar"]'),
+    picker: !!document.querySelector('[aria-label="Channel"]'),
+    channelColumn: !!document.querySelector("aside"),
+    popOutButton: !!document.querySelector('[data-testid="inbox-popout"], [data-testid="inbox-keep-on-top"]'),
+  }));
+  check(
+    "pop-out window shows only the Inbox, compact (channel dropdown), titled with the inbox",
+    popReady && !popInfo.vizChrome && popInfo.picker && !popInfo.channelColumn && !popInfo.popOutButton && /Inbox · Stock Alerts$/.test(popInfo.title),
+    JSON.stringify(popInfo),
+  );
+  await pop.screenshot({ path: path.join(OUT, "new-inbox-popout.png") });
+  // The main window hears it (and goes quiet while it's open).
+  await page.bringToFront();
+  await sleep(1500);
+  const menuText = async () => {
+    await page.evaluate(() => [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Notifications")?.click());
+    await waitFor(page, async () => !!(await page.$('[data-testid="inbox-quiet-while-popped-out"]')), 10000, "notifications menu");
+    const t = await page.evaluate(() => document.querySelector('[data-testid="inbox-quiet-while-popped-out"]')?.parentElement?.textContent ?? "");
+    await page.keyboard.press("Escape");
+    await sleep(300);
+    return t;
+  };
+  const whileOpen = await menuText();
+  await pop.close();
+  await sleep(1500);
+  const afterClose = await menuText();
+  check("main window knows the pop-out is open, and when it closes", /open now/.test(whileOpen) && !/open now/.test(afterClose), `open: ${/open now/.test(whileOpen)}, after close: ${/open now/.test(afterClose)}`);
+
+  await page.goto(vizUrl("/"), { waitUntil: "domcontentloaded" });
+  await waitFor(page, async () => /Active Alerts/.test(await textOf(page, '[class*="@container/main"]')), 60000, "dashboard again");
 
   // ── inbox, app-wide (P3) ──
   // The unread badge (unmuted channels) on the top-nav entry and the sidebar's
@@ -942,6 +989,14 @@ try {
   await sleep(600);
   const palette = await page.evaluate(() => ["Dashboard", "Scheduler Status", "Price Database"].filter((l) => !document.body.innerText.includes(`Stock Alerts › ${l}`)));
   check("command palette has the Stock Alerts pages", palette.length === 0, palette.length ? `missing ${palette.join(", ")}` : "");
+  await page.keyboard.press("Escape");
+  await page.keyboard.down("Control");
+  await page.keyboard.press("k");
+  await page.keyboard.up("Control");
+  await sleep(500);
+  await page.keyboard.type("pop out");
+  await sleep(600);
+  check("command palette has \"Pop out the inbox\"", !!(await page.$('[data-testid="cmd-action-inbox-popout"]')));
   await page.keyboard.press("Escape");
 
   // Dark theme screenshots.
