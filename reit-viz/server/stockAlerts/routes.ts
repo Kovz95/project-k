@@ -2,8 +2,9 @@
 // of one of the ported action modules (./actions, generated from the Next UI's
 // Server Actions by scripts/stock-alerts-port.mjs) and returns its result.
 //
-// Only the modules listed in ./actions/index.ts are callable, and only their
-// exported functions: the same surface the Server Actions exposed. Arguments
+// Only the modules listed in ./actions/index.ts (ported) and
+// ./vizActions/index.ts (written in viz) are callable, and only their exported
+// functions: the same surface the Server Actions exposed. Arguments
 // and results go through shared/stockAlertsWire.ts. A thrown error comes back
 // as { error } with status 500, and the client rethrows it with its message.
 //
@@ -16,6 +17,7 @@
 import type { Express, Request, Response } from "express";
 import { fromWire, toWire } from "@shared/stockAlertsWire";
 import { ACTION_MODULES } from "./actions";
+import { VIZ_ACTION_MODULES } from "./vizActions";
 import { GRPC_ENDPOINT } from "./channel";
 import { registerInboxStream } from "./inboxStream";
 
@@ -23,9 +25,11 @@ const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
 
 type Modules = Record<string, Record<string, unknown>>;
 
+const ALL_MODULES: Modules = { ...ACTION_MODULES, ...VIZ_ACTION_MODULES };
+
 export function registerStockAlertsRoutes(
   app: Express,
-  { modules = ACTION_MODULES as Modules, heartbeatAfterMs = 20_000, heartbeatEveryMs = 15_000 } = {},
+  { modules = ALL_MODULES, heartbeatAfterMs = 20_000, heartbeatEveryMs = 15_000 } = {},
 ) {
   app.post("/api/sa/:module/:fn", async (req: Request, res: Response) => {
     const { module, fn } = req.params as { module: string; fn: string };
@@ -72,5 +76,5 @@ export function registerStockAlertsRoutes(
   // Live inbox (Server-Sent Events), for the app-wide live provider.
   registerInboxStream(app);
 
-  app.get("/api/sa/health", (_req, res) => res.json({ endpoint: GRPC_ENDPOINT, modules: Object.keys(ACTION_MODULES) }));
+  app.get("/api/sa/health", (_req, res) => res.json({ endpoint: GRPC_ENDPOINT, modules: Object.keys(modules) }));
 }

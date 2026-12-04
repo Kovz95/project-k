@@ -42,6 +42,7 @@ const PAGE_COMPONENTS: Record<string, ComponentType> = {
   "/portfolios": lazy(() => import("@/stock-alerts/app/portfolios/page")),
   "/alerts/add": lazy(() => import("@/stock-alerts/app/alerts/add/page")),
   "/scanner": lazy(() => import("@/stock-alerts/app/scanner/page")),
+  "/breadth": lazy(() => import("@/stock-alerts/viz/breadth/BreadthPage")),
   "/discord": lazy(() => import("@/stock-alerts/app/discord/page")),
   "/discord/custom": lazy(() => import("@/stock-alerts/app/discord/custom/page")),
   "/discord/tickers": lazy(() => import("@/stock-alerts/app/discord/tickers/page")),

@@ -606,6 +606,117 @@ export interface DeleteScannerPresetResponse {
   deleted: boolean;
 }
 
+/** BreadthFilter narrows the members. Each non-empty list must match. */
+export interface BreadthFilter {
+  countries: string[];
+  exchanges: string[];
+  economies: string[];
+  sectors: string[];
+  subsectors: string[];
+  industryGroups: string[];
+  industries: string[];
+  subindustries: string[];
+  /** "Stocks" (default), "ETFs" or "All", as the Scanner's asset-type menu. */
+  assetType: string;
+  etfIssuers: string[];
+  etfAssetClasses: string[];
+  etfFocuses: string[];
+  etfNiches: string[];
+}
+
+export interface GetBreadthRequest {
+  /**
+   * rbics_economy | rbics_sector | rbics_subsector | rbics_industry_group |
+   * rbics_industry | rbics_subindustry | country | exchange | portfolio
+   */
+  groupBy: string;
+  filter?:
+    | BreadthFilter
+    | undefined;
+  /** sma (default) | ema | wma | hma */
+  maType: string;
+  /** One or two periods, each 2 to 250 bars. */
+  periods: number[];
+  /** With two periods: "all" (default: above every MA) or "any". */
+  combine: string;
+  /** When set, the response also carries this group's full history and members. */
+  detailGroup: string;
+}
+
+/**
+ * BreadthRow is one group today. Percentages are of with_data; NaN when
+ * unknown (no member with data, or not enough history for a change).
+ */
+export interface BreadthRow {
+  group: string;
+  /** Members after the filter. */
+  names: number;
+  /** Members with every MA available and a bar within a week of the group's last. */
+  withData: number;
+  /** Above by the combine rule; below = below every MA. */
+  above: number;
+  below: number;
+  aboveEach: number[];
+  pctAbove: number;
+  pctBelow: number;
+  pctAboveEach: number[];
+  /** pct_above now minus 5 and 21 of the group's sessions earlier, in points. */
+  change1w: number;
+  change1m: number;
+  /** Today's pct_above against the group's readings since history_from (0-100). */
+  percentile: number;
+  /** pct_above over the last 126 sessions, oldest first. */
+  sparkline: number[];
+}
+
+export interface BreadthPoint {
+  date: string;
+  withData: number;
+  pctAbove: number;
+  pctAboveEach: number[];
+}
+
+export interface BreadthMember {
+  symbol: string;
+  name: string;
+  country: string;
+  exchange: string;
+  /** The member's newest bar. */
+  lastDate: string;
+  close: number;
+  /** One per period; NaN without enough bars. */
+  ma: number[];
+  /** (close / ma - 1) x 100, one per period. */
+  distancePct: number[];
+  /** above | below | mixed | no_data */
+  state: string;
+  /** Why no_data. */
+  note: string;
+}
+
+export interface BreadthDetail {
+  group: string;
+  /** Every session since the members' first bars. */
+  history: BreadthPoint[];
+  members: BreadthMember[];
+  /** Today's pct_above against the whole history (0-100). */
+  percentile: number;
+}
+
+export interface GetBreadthResponse {
+  /** The newest bar among the rows' members. */
+  asOf: string;
+  /** Where the table's window (percentile, sparkline) starts. */
+  historyFrom: string;
+  rows: BreadthRow[];
+  /** Only with detail_group. */
+  detail?:
+    | BreadthDetail
+    | undefined;
+  /** When the closes behind the table were read (RFC 3339). */
+  dataLoadedAt: string;
+}
+
 function createBaseStockMetadata(): StockMetadata {
   return { symbol: "", name: "", exchange: "", isin: "" };
 }
@@ -6797,6 +6908,1435 @@ export const DeleteScannerPresetResponse: MessageFns<DeleteScannerPresetResponse
   },
 };
 
+function createBaseBreadthFilter(): BreadthFilter {
+  return {
+    countries: [],
+    exchanges: [],
+    economies: [],
+    sectors: [],
+    subsectors: [],
+    industryGroups: [],
+    industries: [],
+    subindustries: [],
+    assetType: "",
+    etfIssuers: [],
+    etfAssetClasses: [],
+    etfFocuses: [],
+    etfNiches: [],
+  };
+}
+
+export const BreadthFilter: MessageFns<BreadthFilter> = {
+  encode(message: BreadthFilter, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.countries) {
+      writer.uint32(10).string(v!);
+    }
+    for (const v of message.exchanges) {
+      writer.uint32(18).string(v!);
+    }
+    for (const v of message.economies) {
+      writer.uint32(26).string(v!);
+    }
+    for (const v of message.sectors) {
+      writer.uint32(34).string(v!);
+    }
+    for (const v of message.subsectors) {
+      writer.uint32(42).string(v!);
+    }
+    for (const v of message.industryGroups) {
+      writer.uint32(50).string(v!);
+    }
+    for (const v of message.industries) {
+      writer.uint32(58).string(v!);
+    }
+    for (const v of message.subindustries) {
+      writer.uint32(66).string(v!);
+    }
+    if (message.assetType !== "") {
+      writer.uint32(74).string(message.assetType);
+    }
+    for (const v of message.etfIssuers) {
+      writer.uint32(82).string(v!);
+    }
+    for (const v of message.etfAssetClasses) {
+      writer.uint32(90).string(v!);
+    }
+    for (const v of message.etfFocuses) {
+      writer.uint32(98).string(v!);
+    }
+    for (const v of message.etfNiches) {
+      writer.uint32(106).string(v!);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): BreadthFilter {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseBreadthFilter();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.countries.push(reader.string());
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.exchanges.push(reader.string());
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.economies.push(reader.string());
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.sectors.push(reader.string());
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.subsectors.push(reader.string());
+          continue;
+        }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.industryGroups.push(reader.string());
+          continue;
+        }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.industries.push(reader.string());
+          continue;
+        }
+        case 8: {
+          if (tag !== 66) {
+            break;
+          }
+
+          message.subindustries.push(reader.string());
+          continue;
+        }
+        case 9: {
+          if (tag !== 74) {
+            break;
+          }
+
+          message.assetType = reader.string();
+          continue;
+        }
+        case 10: {
+          if (tag !== 82) {
+            break;
+          }
+
+          message.etfIssuers.push(reader.string());
+          continue;
+        }
+        case 11: {
+          if (tag !== 90) {
+            break;
+          }
+
+          message.etfAssetClasses.push(reader.string());
+          continue;
+        }
+        case 12: {
+          if (tag !== 98) {
+            break;
+          }
+
+          message.etfFocuses.push(reader.string());
+          continue;
+        }
+        case 13: {
+          if (tag !== 106) {
+            break;
+          }
+
+          message.etfNiches.push(reader.string());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): BreadthFilter {
+    return {
+      countries: globalThis.Array.isArray(object?.countries)
+        ? object.countries.map((e: any) => globalThis.String(e))
+        : [],
+      exchanges: globalThis.Array.isArray(object?.exchanges)
+        ? object.exchanges.map((e: any) => globalThis.String(e))
+        : [],
+      economies: globalThis.Array.isArray(object?.economies)
+        ? object.economies.map((e: any) => globalThis.String(e))
+        : [],
+      sectors: globalThis.Array.isArray(object?.sectors) ? object.sectors.map((e: any) => globalThis.String(e)) : [],
+      subsectors: globalThis.Array.isArray(object?.subsectors)
+        ? object.subsectors.map((e: any) => globalThis.String(e))
+        : [],
+      industryGroups: globalThis.Array.isArray(object?.industryGroups)
+        ? object.industryGroups.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.industry_groups)
+        ? object.industry_groups.map((e: any) => globalThis.String(e))
+        : [],
+      industries: globalThis.Array.isArray(object?.industries)
+        ? object.industries.map((e: any) => globalThis.String(e))
+        : [],
+      subindustries: globalThis.Array.isArray(object?.subindustries)
+        ? object.subindustries.map((e: any) => globalThis.String(e))
+        : [],
+      assetType: isSet(object.assetType)
+        ? globalThis.String(object.assetType)
+        : isSet(object.asset_type)
+        ? globalThis.String(object.asset_type)
+        : "",
+      etfIssuers: globalThis.Array.isArray(object?.etfIssuers)
+        ? object.etfIssuers.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.etf_issuers)
+        ? object.etf_issuers.map((e: any) => globalThis.String(e))
+        : [],
+      etfAssetClasses: globalThis.Array.isArray(object?.etfAssetClasses)
+        ? object.etfAssetClasses.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.etf_asset_classes)
+        ? object.etf_asset_classes.map((e: any) => globalThis.String(e))
+        : [],
+      etfFocuses: globalThis.Array.isArray(object?.etfFocuses)
+        ? object.etfFocuses.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.etf_focuses)
+        ? object.etf_focuses.map((e: any) => globalThis.String(e))
+        : [],
+      etfNiches: globalThis.Array.isArray(object?.etfNiches)
+        ? object.etfNiches.map((e: any) => globalThis.String(e))
+        : globalThis.Array.isArray(object?.etf_niches)
+        ? object.etf_niches.map((e: any) => globalThis.String(e))
+        : [],
+    };
+  },
+
+  toJSON(message: BreadthFilter): unknown {
+    const obj: any = {};
+    if (message.countries?.length) {
+      obj.countries = message.countries;
+    }
+    if (message.exchanges?.length) {
+      obj.exchanges = message.exchanges;
+    }
+    if (message.economies?.length) {
+      obj.economies = message.economies;
+    }
+    if (message.sectors?.length) {
+      obj.sectors = message.sectors;
+    }
+    if (message.subsectors?.length) {
+      obj.subsectors = message.subsectors;
+    }
+    if (message.industryGroups?.length) {
+      obj.industryGroups = message.industryGroups;
+    }
+    if (message.industries?.length) {
+      obj.industries = message.industries;
+    }
+    if (message.subindustries?.length) {
+      obj.subindustries = message.subindustries;
+    }
+    if (message.assetType !== "") {
+      obj.assetType = message.assetType;
+    }
+    if (message.etfIssuers?.length) {
+      obj.etfIssuers = message.etfIssuers;
+    }
+    if (message.etfAssetClasses?.length) {
+      obj.etfAssetClasses = message.etfAssetClasses;
+    }
+    if (message.etfFocuses?.length) {
+      obj.etfFocuses = message.etfFocuses;
+    }
+    if (message.etfNiches?.length) {
+      obj.etfNiches = message.etfNiches;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<BreadthFilter>, I>>(base?: I): BreadthFilter {
+    return BreadthFilter.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<BreadthFilter>, I>>(object: I): BreadthFilter {
+    const message = createBaseBreadthFilter();
+    message.countries = object.countries?.map((e) => e) || [];
+    message.exchanges = object.exchanges?.map((e) => e) || [];
+    message.economies = object.economies?.map((e) => e) || [];
+    message.sectors = object.sectors?.map((e) => e) || [];
+    message.subsectors = object.subsectors?.map((e) => e) || [];
+    message.industryGroups = object.industryGroups?.map((e) => e) || [];
+    message.industries = object.industries?.map((e) => e) || [];
+    message.subindustries = object.subindustries?.map((e) => e) || [];
+    message.assetType = object.assetType ?? "";
+    message.etfIssuers = object.etfIssuers?.map((e) => e) || [];
+    message.etfAssetClasses = object.etfAssetClasses?.map((e) => e) || [];
+    message.etfFocuses = object.etfFocuses?.map((e) => e) || [];
+    message.etfNiches = object.etfNiches?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseGetBreadthRequest(): GetBreadthRequest {
+  return { groupBy: "", filter: undefined, maType: "", periods: [], combine: "", detailGroup: "" };
+}
+
+export const GetBreadthRequest: MessageFns<GetBreadthRequest> = {
+  encode(message: GetBreadthRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.groupBy !== "") {
+      writer.uint32(10).string(message.groupBy);
+    }
+    if (message.filter !== undefined) {
+      BreadthFilter.encode(message.filter, writer.uint32(18).fork()).join();
+    }
+    if (message.maType !== "") {
+      writer.uint32(26).string(message.maType);
+    }
+    writer.uint32(34).fork();
+    for (const v of message.periods) {
+      writer.int32(v);
+    }
+    writer.join();
+    if (message.combine !== "") {
+      writer.uint32(42).string(message.combine);
+    }
+    if (message.detailGroup !== "") {
+      writer.uint32(50).string(message.detailGroup);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetBreadthRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetBreadthRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.groupBy = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.filter = BreadthFilter.decode(reader, reader.uint32());
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.maType = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag === 32) {
+            message.periods.push(reader.int32());
+
+            continue;
+          }
+
+          if (tag === 34) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.periods.push(reader.int32());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.combine = reader.string();
+          continue;
+        }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.detailGroup = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetBreadthRequest {
+    return {
+      groupBy: isSet(object.groupBy)
+        ? globalThis.String(object.groupBy)
+        : isSet(object.group_by)
+        ? globalThis.String(object.group_by)
+        : "",
+      filter: isSet(object.filter) ? BreadthFilter.fromJSON(object.filter) : undefined,
+      maType: isSet(object.maType)
+        ? globalThis.String(object.maType)
+        : isSet(object.ma_type)
+        ? globalThis.String(object.ma_type)
+        : "",
+      periods: globalThis.Array.isArray(object?.periods) ? object.periods.map((e: any) => globalThis.Number(e)) : [],
+      combine: isSet(object.combine) ? globalThis.String(object.combine) : "",
+      detailGroup: isSet(object.detailGroup)
+        ? globalThis.String(object.detailGroup)
+        : isSet(object.detail_group)
+        ? globalThis.String(object.detail_group)
+        : "",
+    };
+  },
+
+  toJSON(message: GetBreadthRequest): unknown {
+    const obj: any = {};
+    if (message.groupBy !== "") {
+      obj.groupBy = message.groupBy;
+    }
+    if (message.filter !== undefined) {
+      obj.filter = BreadthFilter.toJSON(message.filter);
+    }
+    if (message.maType !== "") {
+      obj.maType = message.maType;
+    }
+    if (message.periods?.length) {
+      obj.periods = message.periods.map((e) => Math.round(e));
+    }
+    if (message.combine !== "") {
+      obj.combine = message.combine;
+    }
+    if (message.detailGroup !== "") {
+      obj.detailGroup = message.detailGroup;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetBreadthRequest>, I>>(base?: I): GetBreadthRequest {
+    return GetBreadthRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetBreadthRequest>, I>>(object: I): GetBreadthRequest {
+    const message = createBaseGetBreadthRequest();
+    message.groupBy = object.groupBy ?? "";
+    message.filter = (object.filter !== undefined && object.filter !== null)
+      ? BreadthFilter.fromPartial(object.filter)
+      : undefined;
+    message.maType = object.maType ?? "";
+    message.periods = object.periods?.map((e) => e) || [];
+    message.combine = object.combine ?? "";
+    message.detailGroup = object.detailGroup ?? "";
+    return message;
+  },
+};
+
+function createBaseBreadthRow(): BreadthRow {
+  return {
+    group: "",
+    names: 0,
+    withData: 0,
+    above: 0,
+    below: 0,
+    aboveEach: [],
+    pctAbove: 0,
+    pctBelow: 0,
+    pctAboveEach: [],
+    change1w: 0,
+    change1m: 0,
+    percentile: 0,
+    sparkline: [],
+  };
+}
+
+export const BreadthRow: MessageFns<BreadthRow> = {
+  encode(message: BreadthRow, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.group !== "") {
+      writer.uint32(10).string(message.group);
+    }
+    if (message.names !== 0) {
+      writer.uint32(16).int32(message.names);
+    }
+    if (message.withData !== 0) {
+      writer.uint32(24).int32(message.withData);
+    }
+    if (message.above !== 0) {
+      writer.uint32(32).int32(message.above);
+    }
+    if (message.below !== 0) {
+      writer.uint32(40).int32(message.below);
+    }
+    writer.uint32(50).fork();
+    for (const v of message.aboveEach) {
+      writer.int32(v);
+    }
+    writer.join();
+    if (message.pctAbove !== 0) {
+      writer.uint32(57).double(message.pctAbove);
+    }
+    if (message.pctBelow !== 0) {
+      writer.uint32(65).double(message.pctBelow);
+    }
+    writer.uint32(74).fork();
+    for (const v of message.pctAboveEach) {
+      writer.double(v);
+    }
+    writer.join();
+    if (message.change1w !== 0) {
+      writer.uint32(81).double(message.change1w);
+    }
+    if (message.change1m !== 0) {
+      writer.uint32(89).double(message.change1m);
+    }
+    if (message.percentile !== 0) {
+      writer.uint32(97).double(message.percentile);
+    }
+    writer.uint32(106).fork();
+    for (const v of message.sparkline) {
+      writer.double(v);
+    }
+    writer.join();
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): BreadthRow {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseBreadthRow();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.group = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.names = reader.int32();
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.withData = reader.int32();
+          continue;
+        }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.above = reader.int32();
+          continue;
+        }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.below = reader.int32();
+          continue;
+        }
+        case 6: {
+          if (tag === 48) {
+            message.aboveEach.push(reader.int32());
+
+            continue;
+          }
+
+          if (tag === 50) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.aboveEach.push(reader.int32());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 7: {
+          if (tag !== 57) {
+            break;
+          }
+
+          message.pctAbove = reader.double();
+          continue;
+        }
+        case 8: {
+          if (tag !== 65) {
+            break;
+          }
+
+          message.pctBelow = reader.double();
+          continue;
+        }
+        case 9: {
+          if (tag === 73) {
+            message.pctAboveEach.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 74) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.pctAboveEach.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 10: {
+          if (tag !== 81) {
+            break;
+          }
+
+          message.change1w = reader.double();
+          continue;
+        }
+        case 11: {
+          if (tag !== 89) {
+            break;
+          }
+
+          message.change1m = reader.double();
+          continue;
+        }
+        case 12: {
+          if (tag !== 97) {
+            break;
+          }
+
+          message.percentile = reader.double();
+          continue;
+        }
+        case 13: {
+          if (tag === 105) {
+            message.sparkline.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 106) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.sparkline.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): BreadthRow {
+    return {
+      group: isSet(object.group) ? globalThis.String(object.group) : "",
+      names: isSet(object.names) ? globalThis.Number(object.names) : 0,
+      withData: isSet(object.withData)
+        ? globalThis.Number(object.withData)
+        : isSet(object.with_data)
+        ? globalThis.Number(object.with_data)
+        : 0,
+      above: isSet(object.above) ? globalThis.Number(object.above) : 0,
+      below: isSet(object.below) ? globalThis.Number(object.below) : 0,
+      aboveEach: globalThis.Array.isArray(object?.aboveEach)
+        ? object.aboveEach.map((e: any) => globalThis.Number(e))
+        : globalThis.Array.isArray(object?.above_each)
+        ? object.above_each.map((e: any) => globalThis.Number(e))
+        : [],
+      pctAbove: isSet(object.pctAbove)
+        ? globalThis.Number(object.pctAbove)
+        : isSet(object.pct_above)
+        ? globalThis.Number(object.pct_above)
+        : 0,
+      pctBelow: isSet(object.pctBelow)
+        ? globalThis.Number(object.pctBelow)
+        : isSet(object.pct_below)
+        ? globalThis.Number(object.pct_below)
+        : 0,
+      pctAboveEach: globalThis.Array.isArray(object?.pctAboveEach)
+        ? object.pctAboveEach.map((e: any) => globalThis.Number(e))
+        : globalThis.Array.isArray(object?.pct_above_each)
+        ? object.pct_above_each.map((e: any) => globalThis.Number(e))
+        : [],
+      change1w: isSet(object.change1w)
+        ? globalThis.Number(object.change1w)
+        : isSet(object.change_1w)
+        ? globalThis.Number(object.change_1w)
+        : 0,
+      change1m: isSet(object.change1m)
+        ? globalThis.Number(object.change1m)
+        : isSet(object.change_1m)
+        ? globalThis.Number(object.change_1m)
+        : 0,
+      percentile: isSet(object.percentile) ? globalThis.Number(object.percentile) : 0,
+      sparkline: globalThis.Array.isArray(object?.sparkline)
+        ? object.sparkline.map((e: any) => globalThis.Number(e))
+        : [],
+    };
+  },
+
+  toJSON(message: BreadthRow): unknown {
+    const obj: any = {};
+    if (message.group !== "") {
+      obj.group = message.group;
+    }
+    if (message.names !== 0) {
+      obj.names = Math.round(message.names);
+    }
+    if (message.withData !== 0) {
+      obj.withData = Math.round(message.withData);
+    }
+    if (message.above !== 0) {
+      obj.above = Math.round(message.above);
+    }
+    if (message.below !== 0) {
+      obj.below = Math.round(message.below);
+    }
+    if (message.aboveEach?.length) {
+      obj.aboveEach = message.aboveEach.map((e) => Math.round(e));
+    }
+    if (message.pctAbove !== 0) {
+      obj.pctAbove = message.pctAbove;
+    }
+    if (message.pctBelow !== 0) {
+      obj.pctBelow = message.pctBelow;
+    }
+    if (message.pctAboveEach?.length) {
+      obj.pctAboveEach = message.pctAboveEach;
+    }
+    if (message.change1w !== 0) {
+      obj.change1w = message.change1w;
+    }
+    if (message.change1m !== 0) {
+      obj.change1m = message.change1m;
+    }
+    if (message.percentile !== 0) {
+      obj.percentile = message.percentile;
+    }
+    if (message.sparkline?.length) {
+      obj.sparkline = message.sparkline;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<BreadthRow>, I>>(base?: I): BreadthRow {
+    return BreadthRow.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<BreadthRow>, I>>(object: I): BreadthRow {
+    const message = createBaseBreadthRow();
+    message.group = object.group ?? "";
+    message.names = object.names ?? 0;
+    message.withData = object.withData ?? 0;
+    message.above = object.above ?? 0;
+    message.below = object.below ?? 0;
+    message.aboveEach = object.aboveEach?.map((e) => e) || [];
+    message.pctAbove = object.pctAbove ?? 0;
+    message.pctBelow = object.pctBelow ?? 0;
+    message.pctAboveEach = object.pctAboveEach?.map((e) => e) || [];
+    message.change1w = object.change1w ?? 0;
+    message.change1m = object.change1m ?? 0;
+    message.percentile = object.percentile ?? 0;
+    message.sparkline = object.sparkline?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseBreadthPoint(): BreadthPoint {
+  return { date: "", withData: 0, pctAbove: 0, pctAboveEach: [] };
+}
+
+export const BreadthPoint: MessageFns<BreadthPoint> = {
+  encode(message: BreadthPoint, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.date !== "") {
+      writer.uint32(10).string(message.date);
+    }
+    if (message.withData !== 0) {
+      writer.uint32(16).int32(message.withData);
+    }
+    if (message.pctAbove !== 0) {
+      writer.uint32(25).double(message.pctAbove);
+    }
+    writer.uint32(34).fork();
+    for (const v of message.pctAboveEach) {
+      writer.double(v);
+    }
+    writer.join();
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): BreadthPoint {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseBreadthPoint();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.date = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.withData = reader.int32();
+          continue;
+        }
+        case 3: {
+          if (tag !== 25) {
+            break;
+          }
+
+          message.pctAbove = reader.double();
+          continue;
+        }
+        case 4: {
+          if (tag === 33) {
+            message.pctAboveEach.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 34) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.pctAboveEach.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): BreadthPoint {
+    return {
+      date: isSet(object.date) ? globalThis.String(object.date) : "",
+      withData: isSet(object.withData)
+        ? globalThis.Number(object.withData)
+        : isSet(object.with_data)
+        ? globalThis.Number(object.with_data)
+        : 0,
+      pctAbove: isSet(object.pctAbove)
+        ? globalThis.Number(object.pctAbove)
+        : isSet(object.pct_above)
+        ? globalThis.Number(object.pct_above)
+        : 0,
+      pctAboveEach: globalThis.Array.isArray(object?.pctAboveEach)
+        ? object.pctAboveEach.map((e: any) => globalThis.Number(e))
+        : globalThis.Array.isArray(object?.pct_above_each)
+        ? object.pct_above_each.map((e: any) => globalThis.Number(e))
+        : [],
+    };
+  },
+
+  toJSON(message: BreadthPoint): unknown {
+    const obj: any = {};
+    if (message.date !== "") {
+      obj.date = message.date;
+    }
+    if (message.withData !== 0) {
+      obj.withData = Math.round(message.withData);
+    }
+    if (message.pctAbove !== 0) {
+      obj.pctAbove = message.pctAbove;
+    }
+    if (message.pctAboveEach?.length) {
+      obj.pctAboveEach = message.pctAboveEach;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<BreadthPoint>, I>>(base?: I): BreadthPoint {
+    return BreadthPoint.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<BreadthPoint>, I>>(object: I): BreadthPoint {
+    const message = createBaseBreadthPoint();
+    message.date = object.date ?? "";
+    message.withData = object.withData ?? 0;
+    message.pctAbove = object.pctAbove ?? 0;
+    message.pctAboveEach = object.pctAboveEach?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseBreadthMember(): BreadthMember {
+  return {
+    symbol: "",
+    name: "",
+    country: "",
+    exchange: "",
+    lastDate: "",
+    close: 0,
+    ma: [],
+    distancePct: [],
+    state: "",
+    note: "",
+  };
+}
+
+export const BreadthMember: MessageFns<BreadthMember> = {
+  encode(message: BreadthMember, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.symbol !== "") {
+      writer.uint32(10).string(message.symbol);
+    }
+    if (message.name !== "") {
+      writer.uint32(18).string(message.name);
+    }
+    if (message.country !== "") {
+      writer.uint32(26).string(message.country);
+    }
+    if (message.exchange !== "") {
+      writer.uint32(34).string(message.exchange);
+    }
+    if (message.lastDate !== "") {
+      writer.uint32(42).string(message.lastDate);
+    }
+    if (message.close !== 0) {
+      writer.uint32(49).double(message.close);
+    }
+    writer.uint32(58).fork();
+    for (const v of message.ma) {
+      writer.double(v);
+    }
+    writer.join();
+    writer.uint32(66).fork();
+    for (const v of message.distancePct) {
+      writer.double(v);
+    }
+    writer.join();
+    if (message.state !== "") {
+      writer.uint32(74).string(message.state);
+    }
+    if (message.note !== "") {
+      writer.uint32(82).string(message.note);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): BreadthMember {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseBreadthMember();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.symbol = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.name = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.country = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.exchange = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.lastDate = reader.string();
+          continue;
+        }
+        case 6: {
+          if (tag !== 49) {
+            break;
+          }
+
+          message.close = reader.double();
+          continue;
+        }
+        case 7: {
+          if (tag === 57) {
+            message.ma.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 58) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.ma.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 8: {
+          if (tag === 65) {
+            message.distancePct.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 66) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.distancePct.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 9: {
+          if (tag !== 74) {
+            break;
+          }
+
+          message.state = reader.string();
+          continue;
+        }
+        case 10: {
+          if (tag !== 82) {
+            break;
+          }
+
+          message.note = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): BreadthMember {
+    return {
+      symbol: isSet(object.symbol) ? globalThis.String(object.symbol) : "",
+      name: isSet(object.name) ? globalThis.String(object.name) : "",
+      country: isSet(object.country) ? globalThis.String(object.country) : "",
+      exchange: isSet(object.exchange) ? globalThis.String(object.exchange) : "",
+      lastDate: isSet(object.lastDate)
+        ? globalThis.String(object.lastDate)
+        : isSet(object.last_date)
+        ? globalThis.String(object.last_date)
+        : "",
+      close: isSet(object.close) ? globalThis.Number(object.close) : 0,
+      ma: globalThis.Array.isArray(object?.ma) ? object.ma.map((e: any) => globalThis.Number(e)) : [],
+      distancePct: globalThis.Array.isArray(object?.distancePct)
+        ? object.distancePct.map((e: any) => globalThis.Number(e))
+        : globalThis.Array.isArray(object?.distance_pct)
+        ? object.distance_pct.map((e: any) => globalThis.Number(e))
+        : [],
+      state: isSet(object.state) ? globalThis.String(object.state) : "",
+      note: isSet(object.note) ? globalThis.String(object.note) : "",
+    };
+  },
+
+  toJSON(message: BreadthMember): unknown {
+    const obj: any = {};
+    if (message.symbol !== "") {
+      obj.symbol = message.symbol;
+    }
+    if (message.name !== "") {
+      obj.name = message.name;
+    }
+    if (message.country !== "") {
+      obj.country = message.country;
+    }
+    if (message.exchange !== "") {
+      obj.exchange = message.exchange;
+    }
+    if (message.lastDate !== "") {
+      obj.lastDate = message.lastDate;
+    }
+    if (message.close !== 0) {
+      obj.close = message.close;
+    }
+    if (message.ma?.length) {
+      obj.ma = message.ma;
+    }
+    if (message.distancePct?.length) {
+      obj.distancePct = message.distancePct;
+    }
+    if (message.state !== "") {
+      obj.state = message.state;
+    }
+    if (message.note !== "") {
+      obj.note = message.note;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<BreadthMember>, I>>(base?: I): BreadthMember {
+    return BreadthMember.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<BreadthMember>, I>>(object: I): BreadthMember {
+    const message = createBaseBreadthMember();
+    message.symbol = object.symbol ?? "";
+    message.name = object.name ?? "";
+    message.country = object.country ?? "";
+    message.exchange = object.exchange ?? "";
+    message.lastDate = object.lastDate ?? "";
+    message.close = object.close ?? 0;
+    message.ma = object.ma?.map((e) => e) || [];
+    message.distancePct = object.distancePct?.map((e) => e) || [];
+    message.state = object.state ?? "";
+    message.note = object.note ?? "";
+    return message;
+  },
+};
+
+function createBaseBreadthDetail(): BreadthDetail {
+  return { group: "", history: [], members: [], percentile: 0 };
+}
+
+export const BreadthDetail: MessageFns<BreadthDetail> = {
+  encode(message: BreadthDetail, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.group !== "") {
+      writer.uint32(10).string(message.group);
+    }
+    for (const v of message.history) {
+      BreadthPoint.encode(v!, writer.uint32(18).fork()).join();
+    }
+    for (const v of message.members) {
+      BreadthMember.encode(v!, writer.uint32(26).fork()).join();
+    }
+    if (message.percentile !== 0) {
+      writer.uint32(33).double(message.percentile);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): BreadthDetail {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseBreadthDetail();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.group = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.history.push(BreadthPoint.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.members.push(BreadthMember.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 4: {
+          if (tag !== 33) {
+            break;
+          }
+
+          message.percentile = reader.double();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): BreadthDetail {
+    return {
+      group: isSet(object.group) ? globalThis.String(object.group) : "",
+      history: globalThis.Array.isArray(object?.history)
+        ? object.history.map((e: any) => BreadthPoint.fromJSON(e))
+        : [],
+      members: globalThis.Array.isArray(object?.members)
+        ? object.members.map((e: any) => BreadthMember.fromJSON(e))
+        : [],
+      percentile: isSet(object.percentile) ? globalThis.Number(object.percentile) : 0,
+    };
+  },
+
+  toJSON(message: BreadthDetail): unknown {
+    const obj: any = {};
+    if (message.group !== "") {
+      obj.group = message.group;
+    }
+    if (message.history?.length) {
+      obj.history = message.history.map((e) => BreadthPoint.toJSON(e));
+    }
+    if (message.members?.length) {
+      obj.members = message.members.map((e) => BreadthMember.toJSON(e));
+    }
+    if (message.percentile !== 0) {
+      obj.percentile = message.percentile;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<BreadthDetail>, I>>(base?: I): BreadthDetail {
+    return BreadthDetail.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<BreadthDetail>, I>>(object: I): BreadthDetail {
+    const message = createBaseBreadthDetail();
+    message.group = object.group ?? "";
+    message.history = object.history?.map((e) => BreadthPoint.fromPartial(e)) || [];
+    message.members = object.members?.map((e) => BreadthMember.fromPartial(e)) || [];
+    message.percentile = object.percentile ?? 0;
+    return message;
+  },
+};
+
+function createBaseGetBreadthResponse(): GetBreadthResponse {
+  return { asOf: "", historyFrom: "", rows: [], detail: undefined, dataLoadedAt: "" };
+}
+
+export const GetBreadthResponse: MessageFns<GetBreadthResponse> = {
+  encode(message: GetBreadthResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.asOf !== "") {
+      writer.uint32(10).string(message.asOf);
+    }
+    if (message.historyFrom !== "") {
+      writer.uint32(18).string(message.historyFrom);
+    }
+    for (const v of message.rows) {
+      BreadthRow.encode(v!, writer.uint32(26).fork()).join();
+    }
+    if (message.detail !== undefined) {
+      BreadthDetail.encode(message.detail, writer.uint32(34).fork()).join();
+    }
+    if (message.dataLoadedAt !== "") {
+      writer.uint32(42).string(message.dataLoadedAt);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetBreadthResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetBreadthResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.asOf = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.historyFrom = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.rows.push(BreadthRow.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.detail = BreadthDetail.decode(reader, reader.uint32());
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.dataLoadedAt = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetBreadthResponse {
+    return {
+      asOf: isSet(object.asOf)
+        ? globalThis.String(object.asOf)
+        : isSet(object.as_of)
+        ? globalThis.String(object.as_of)
+        : "",
+      historyFrom: isSet(object.historyFrom)
+        ? globalThis.String(object.historyFrom)
+        : isSet(object.history_from)
+        ? globalThis.String(object.history_from)
+        : "",
+      rows: globalThis.Array.isArray(object?.rows) ? object.rows.map((e: any) => BreadthRow.fromJSON(e)) : [],
+      detail: isSet(object.detail) ? BreadthDetail.fromJSON(object.detail) : undefined,
+      dataLoadedAt: isSet(object.dataLoadedAt)
+        ? globalThis.String(object.dataLoadedAt)
+        : isSet(object.data_loaded_at)
+        ? globalThis.String(object.data_loaded_at)
+        : "",
+    };
+  },
+
+  toJSON(message: GetBreadthResponse): unknown {
+    const obj: any = {};
+    if (message.asOf !== "") {
+      obj.asOf = message.asOf;
+    }
+    if (message.historyFrom !== "") {
+      obj.historyFrom = message.historyFrom;
+    }
+    if (message.rows?.length) {
+      obj.rows = message.rows.map((e) => BreadthRow.toJSON(e));
+    }
+    if (message.detail !== undefined) {
+      obj.detail = BreadthDetail.toJSON(message.detail);
+    }
+    if (message.dataLoadedAt !== "") {
+      obj.dataLoadedAt = message.dataLoadedAt;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetBreadthResponse>, I>>(base?: I): GetBreadthResponse {
+    return GetBreadthResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetBreadthResponse>, I>>(object: I): GetBreadthResponse {
+    const message = createBaseGetBreadthResponse();
+    message.asOf = object.asOf ?? "";
+    message.historyFrom = object.historyFrom ?? "";
+    message.rows = object.rows?.map((e) => BreadthRow.fromPartial(e)) || [];
+    message.detail = (object.detail !== undefined && object.detail !== null)
+      ? BreadthDetail.fromPartial(object.detail)
+      : undefined;
+    message.dataLoadedAt = object.dataLoadedAt ?? "";
+    return message;
+  },
+};
+
 /** PriceService provides read-only access to the price database and on-demand updates. */
 export type PriceServiceDefinition = typeof PriceServiceDefinition;
 export const PriceServiceDefinition = {
@@ -6947,6 +8487,14 @@ export const PriceServiceDefinition = {
       responseStream: false,
       options: {},
     },
+    getBreadth: {
+      name: "GetBreadth",
+      requestType: GetBreadthRequest,
+      requestStream: false,
+      responseType: GetBreadthResponse,
+      responseStream: false,
+      options: {},
+    },
   },
 } as const;
 
@@ -7020,6 +8568,10 @@ export interface PriceServiceImplementation<CallContextExt = {}> {
     request: DeleteScannerPresetRequest,
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<DeleteScannerPresetResponse>>;
+  getBreadth(
+    request: GetBreadthRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<GetBreadthResponse>>;
 }
 
 export interface PriceServiceClient<CallOptionsExt = {}> {
@@ -7092,6 +8644,10 @@ export interface PriceServiceClient<CallOptionsExt = {}> {
     request: DeepPartial<DeleteScannerPresetRequest>,
     options?: CallOptions & CallOptionsExt,
   ): Promise<DeleteScannerPresetResponse>;
+  getBreadth(
+    request: DeepPartial<GetBreadthRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<GetBreadthResponse>;
 }
 
 type Builtin = Date | Function | Uint8Array | string | number | boolean | undefined;

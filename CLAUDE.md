@@ -82,6 +82,18 @@ page (plan phases P1–P7). How it fits together:
   In a pop-out, `lib/nav.tsx` sends any page but the Inbox to the viz window
   that opened it (`viz/main-window.ts`). Viz-only controls carry
   `data-viz-only`, which the checker leaves out of its text comparison.
+- **Viz-only pages** (no Next original; P8 deletes the Next UI, so new UI is
+  written in viz only): the page lives in `client/src/stock-alerts/viz/<name>/`,
+  its server module in `server/stockAlerts/vizActions/` (listed in
+  `vizActions/index.ts`, which `routes.ts` merges with the generated
+  `ACTION_MODULES`; the port script never touches either folder), with a
+  hand-written client stub beside the page. Register it in `shell/pages.ts`
+  and `PAGE_COMPONENTS` like a ported page, and in the checker's
+  `VIZ_ONLY_PAGES` (it has no old-site page to compare with) plus its own
+  block. The first is **Breadth** (`viz/breadth/`, Data group;
+  `reit-viz/docs/breadth-plan.md`): the share of each RBICS level / country /
+  exchange / portfolio above one or two moving averages, from
+  `PriceService.GetBreadth`.
 - Check with `node reit-viz/scripts/verify-stock-alerts.mjs [vizBase] [oldSite]`
   (read-only; compares each ported page with the old site's, before and after
   its steps; it presses Add Alert's save in both tabs, blocked in the browser,

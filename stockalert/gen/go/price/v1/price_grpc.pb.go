@@ -37,6 +37,7 @@ const (
 	PriceService_ListScannerPresets_FullMethodName   = "/stockalert.price.v1.PriceService/ListScannerPresets"
 	PriceService_SaveScannerPreset_FullMethodName    = "/stockalert.price.v1.PriceService/SaveScannerPreset"
 	PriceService_DeleteScannerPreset_FullMethodName  = "/stockalert.price.v1.PriceService/DeleteScannerPreset"
+	PriceService_GetBreadth_FullMethodName           = "/stockalert.price.v1.PriceService/GetBreadth"
 )
 
 // PriceServiceClient is the client API for PriceService service.
@@ -63,6 +64,7 @@ type PriceServiceClient interface {
 	ListScannerPresets(ctx context.Context, in *ListScannerPresetsRequest, opts ...grpc.CallOption) (*ListScannerPresetsResponse, error)
 	SaveScannerPreset(ctx context.Context, in *SaveScannerPresetRequest, opts ...grpc.CallOption) (*SaveScannerPresetResponse, error)
 	DeleteScannerPreset(ctx context.Context, in *DeleteScannerPresetRequest, opts ...grpc.CallOption) (*DeleteScannerPresetResponse, error)
+	GetBreadth(ctx context.Context, in *GetBreadthRequest, opts ...grpc.CallOption) (*GetBreadthResponse, error)
 }
 
 type priceServiceClient struct {
@@ -262,6 +264,16 @@ func (c *priceServiceClient) DeleteScannerPreset(ctx context.Context, in *Delete
 	return out, nil
 }
 
+func (c *priceServiceClient) GetBreadth(ctx context.Context, in *GetBreadthRequest, opts ...grpc.CallOption) (*GetBreadthResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetBreadthResponse)
+	err := c.cc.Invoke(ctx, PriceService_GetBreadth_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // PriceServiceServer is the server API for PriceService service.
 // All implementations must embed UnimplementedPriceServiceServer
 // for forward compatibility.
@@ -286,6 +298,7 @@ type PriceServiceServer interface {
 	ListScannerPresets(context.Context, *ListScannerPresetsRequest) (*ListScannerPresetsResponse, error)
 	SaveScannerPreset(context.Context, *SaveScannerPresetRequest) (*SaveScannerPresetResponse, error)
 	DeleteScannerPreset(context.Context, *DeleteScannerPresetRequest) (*DeleteScannerPresetResponse, error)
+	GetBreadth(context.Context, *GetBreadthRequest) (*GetBreadthResponse, error)
 	mustEmbedUnimplementedPriceServiceServer()
 }
 
@@ -349,6 +362,9 @@ func (UnimplementedPriceServiceServer) SaveScannerPreset(context.Context, *SaveS
 }
 func (UnimplementedPriceServiceServer) DeleteScannerPreset(context.Context, *DeleteScannerPresetRequest) (*DeleteScannerPresetResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DeleteScannerPreset not implemented")
+}
+func (UnimplementedPriceServiceServer) GetBreadth(context.Context, *GetBreadthRequest) (*GetBreadthResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetBreadth not implemented")
 }
 func (UnimplementedPriceServiceServer) mustEmbedUnimplementedPriceServiceServer() {}
 func (UnimplementedPriceServiceServer) testEmbeddedByValue()                      {}
@@ -688,6 +704,24 @@ func _PriceService_DeleteScannerPreset_Handler(srv interface{}, ctx context.Cont
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PriceService_GetBreadth_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetBreadthRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PriceServiceServer).GetBreadth(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PriceService_GetBreadth_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PriceServiceServer).GetBreadth(ctx, req.(*GetBreadthRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // PriceService_ServiceDesc is the grpc.ServiceDesc for PriceService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -762,6 +796,10 @@ var PriceService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeleteScannerPreset",
 			Handler:    _PriceService_DeleteScannerPreset_Handler,
+		},
+		{
+			MethodName: "GetBreadth",
+			Handler:    _PriceService_GetBreadth_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{
