@@ -51,7 +51,7 @@ jobs:
             # nor documents left next to it (REIT-implied-cap-rate.xlsx, not code).
             is_keep() { case "$1" in data|uploads|backups|data.db|data.db-wal|data.db-shm|.env|.env.*|*.xlsx|*.xlsb|*.xls|*.csv) return 0;; *) return 1;; esac; }
             # Set from the inspect run of 2026-12-04; apply removes only these.
-            REMOVE="__SET_AFTER_INSPECT__"
+            REMOVE="check-db.js client components.json dist dist.prev drizzle.config.ts ecosystem.config.cjs index.cjs logs node_modules package-lock.json package.json postcss.config.js public script scripts server shared tailwind.config.ts tsconfig.json vite.config.ts"
 
             h "the container"
             docker inspect -f 'state {{.State.Status}}  health {{.State.Health.Status}}  started {{.State.StartedAt}}' stockalert-viz 2>&1
@@ -112,7 +112,11 @@ jobs:
             [ "$(docker inspect -f '{{.State.Health.Status}}' stockalert-viz 2>/dev/null)" = healthy ] || { echo "::error::stockalert-viz isn't healthy; nothing changed"; exit 1; }
             echo "$MOUNTS" | grep -qx "$V -> /state" || { echo "::error::stockalert-viz doesn't mount $V at /state; nothing changed"; exit 1; }
             [ "$PM2VIZ" = 0 ] || { echo "::error::pm2 lists reit-viz; nothing changed"; exit 1; }
-            [ -z "$NGINX$UNITS$LINKS$PROCS" ] || { echo "::error::something still points at $V (above); nothing changed"; exit 1; }
+            # /opt/reit-viz-test, a June test copy that nothing runs or serves (inspect,
+            # 2026-12-04), links its data, node_modules and dist/public/data here; its
+            # links to removed entries just dangle.
+            OTHERLINKS=$(echo "$LINKS" | grep -v '^/opt/reit-viz-test/' | grep -v '^$')
+            [ -z "$NGINX$UNITS$OTHERLINKS$PROCS" ] || { echo "::error::something still points at $V (above); nothing changed"; exit 1; }
             for e in $REMOVE; do
               is_keep "$e" && { echo "::error::$e is container state; nothing changed"; exit 1; }
               case "$e" in ""|.|..|*/*) echo "::error::bad entry '$e'; nothing changed"; exit 1;; esac
