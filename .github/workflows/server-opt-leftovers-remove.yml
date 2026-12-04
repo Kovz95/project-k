@@ -1,0 +1,144 @@
+name: Server /opt leftovers removal
+
+# Removes two leftover folders from the box (asked for by the user on
+# 2026-12-04, with a backup):
+#   /opt/reit-viz-test   a June 2026 test copy of viz that nothing runs; its data,
+#                        data.db, uploads, node_modules and dist/public/data are
+#                        symlinks into /opt/reit-viz (the live viz state), which
+#                        stays untouched: tar and rm don't follow symlinks
+#   /opt/stock-alert-app the alert app's old install; the live stack is
+#                        /opt/stockalert (docker compose), never touched here
+#   inspect  read-only: sizes, what's inside, git remotes, and everything that
+#            could still use them (container mounts, compose projects, nginx,
+#            cron, systemd, pm2, symlinks, host processes)
+#   apply    stops if anything uses them; backs each up to
+#            /root/opt-leftovers-backup-<time>/<name>.tar.gz (without virtualenvs,
+#            node_modules and caches), checks each archive, then deletes the folders.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "inspect | apply"
+        required: true
+        default: inspect
+        type: choice
+        options: [inspect, apply]
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Over SSH
+        env:
+          SSHPASS: ${{ secrets.VULTR_SSH_PASSWORD }}
+          VHOST: ${{ vars.VULTR_HOST || '45.63.20.126' }}
+          VUSER: ${{ vars.VULTR_USER || 'root' }}
+          MODE: ${{ github.event.inputs.mode }}
+        run: |
+          if [ -z "$SSHPASS" ]; then echo "::error::VULTR_SSH_PASSWORD not set"; exit 1; fi
+          case "$MODE" in inspect|apply) ;; *) echo "::error::bad mode $MODE"; exit 1;; esac
+          timeout 300 sudo apt-get update -qq && timeout 300 sudo apt-get install -y -qq sshpass
+          SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30 -o ServerAliveInterval=30"
+          timeout 4800 sshpass -e ssh $SSHOPTS "$VUSER@$VHOST" "MODE=$MODE bash -s" <<'REMOTE'
+            set -uo pipefail
+            h() { echo; echo "════ $* ════"; }
+            mask() { sed -E 's#://[^/@ ]+@#://***@#g; s#((key|token|secret|pass|password|pwd)[A-Za-z_]*[=:][ ]*)[^ "]+#\1***#Ig'; }
+            TARGETS="/opt/reit-viz-test /opt/stock-alert-app"
+            EXCL="--exclude=node_modules --exclude=venv --exclude=.venv --exclude=__pycache__ --exclude=.cache --exclude=*.pyc"
+            BLOCK=""
+
+            for T in $TARGETS; do
+              h "$T"
+              [ -d "$T" ] || { echo "does not exist"; continue; }
+              echo "size $(du -sh "$T" | cut -f1) (links not followed); newest file $(find "$T" -type f -printf '%TY-%Tm-%Td %p\n' 2>/dev/null | sort | tail -1 | cut -c1-140)"
+              echo "-- top level:"
+              for e in "$T"/* "$T"/.[!.]*; do
+                [ -e "$e" ] || [ -L "$e" ] || continue
+                printf '%8s  %s\n' "$(du -sh "$e" 2>/dev/null | cut -f1)" "$(basename "$e")$([ -L "$e" ] && echo " -> $(readlink "$e")")"
+              done
+              echo "-- largest folders:"
+              du -h -d 3 "$T" 2>/dev/null | sort -rh | sed -n '2,14p'
+              echo "-- symlinks inside it (kept as links in the backup, never followed):"
+              find "$T" -type l -printf '%p -> %l\n' 2>/dev/null | grep -v '/node_modules/' | head -12
+              echo "-- git:"
+              for g in $(find "$T" -maxdepth 3 -name .git -type d 2>/dev/null | grep -v node_modules); do
+                r=$(dirname "$g"); echo "$r: $(git -C "$r" remote -v 2>/dev/null | head -1 | mask | awk '{print $2}')  last commit $(git -C "$r" log -1 --format='%h %ci %s' 2>/dev/null | cut -c1-90)"
+              done
+              echo "-- databases and dumps:"
+              find "$T" \( -name node_modules -o -name venv -o -name .venv -o -name .git \) -prune -o -type f \( -name '*.db' -o -name '*.sqlite*' -o -name '*.dump' -o -name '*.sql' -o -name '*.sql.gz' -o -name 'PG_VERSION' \) -size +100k -printf '%10s  %TY-%Tm-%Td  %p\n' 2>/dev/null | sort -rn | head -10
+              echo "-- what a backup would hold (without virtualenvs, node_modules, caches): $(du -shc $EXCL "$T" 2>/dev/null | tail -1 | cut -f1)"
+
+              echo "-- what uses it:"
+              found=""
+              m=$(for c in $(docker ps -aq 2>/dev/null); do docker inspect -f '{{.Name}} {{.State.Status}}: {{range .Mounts}}{{.Source}} {{end}}' "$c"; done | grep -F "$T")
+              [ -n "$m" ] && { echo "container mounts: $m"; found="$found mounts"; }
+              p=$(docker ps -a --format '{{.Names}} {{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null | grep -F "$T")
+              [ -n "$p" ] && { echo "compose project from it: $p"; found="$found compose"; }
+              n=$(grep -rlsF "$T" /etc/nginx 2>/dev/null)
+              [ -n "$n" ] && { echo "nginx: $n"; found="$found nginx"; }
+              u=$(grep -rlsF "$T" /etc/systemd/system /lib/systemd/system /etc/cron* /var/spool/cron 2>/dev/null)
+              [ -n "$u" ] && { echo "cron/systemd: $u"; found="$found units"; }
+              pm2 jlist 2>/dev/null | grep -qF "$T" && { echo "pm2 runs something from it"; found="$found pm2"; }
+              l=$(find /etc /root /opt /var/www -maxdepth 4 -type l -lname "$T*" 2>/dev/null | grep -vF "$T/")
+              [ -n "$l" ] && { echo "symlinks into it: $l"; found="$found links"; }
+              pr=""
+              for q in $(ls /proc | grep -E '^[0-9]+$'); do
+                [ "$q" = "$$" ] && continue
+                c=$(readlink "/proc/$q/cwd" 2>/dev/null); a=$( { tr '\0' ' ' < "/proc/$q/cmdline"; } 2>/dev/null)
+                case "$c $a" in *"$T"*) case "$a" in *"bash -s"*|*grep*|*find*|*" du "*) ;; *) pr="$pr$q cwd=$c $a"$'\n';; esac;; esac
+              done
+              [ -n "$pr" ] && { echo "processes:"; echo "$pr" | cut -c1-200; found="$found processes"; }
+              [ -z "$found" ] && echo "nothing" || BLOCK="$BLOCK $T:$found"
+              echo "-- docker volumes named like it (not in the folder, so not removed): $(docker volume ls --format '{{.Name}}' 2>/dev/null | grep -iF "$(basename "$T" | tr -d -)" | tr '\n' ' ')$(docker volume ls --format '{{.Name}}' 2>/dev/null | grep -iF "$(basename "$T")" | tr '\n' ' ')"
+            done
+
+            h "disk"
+            df -h / | tail -1
+            echo "gzip: $(command -v pigz || command -v gzip)"
+
+            [ "$MODE" = apply ] || exit 0
+
+            h "apply: checks"
+            [ -z "$BLOCK" ] || { echo "::error::still in use:$BLOCK; nothing changed"; exit 1; }
+            echo "nothing uses either folder"
+
+            h "apply: backup"
+            B="/root/opt-leftovers-backup-$(date -u +%Y%m%dT%H%M%SZ)"
+            mkdir -m 700 -p "$B" || { echo "::error::could not create $B; nothing changed"; exit 1; }
+            Z=gzip; command -v pigz > /dev/null && Z="pigz -p 2"
+            for T in $TARGETS; do
+              [ -d "$T" ] || continue
+              name=$(basename "$T"); t0=$(date +%s)
+              nice -n 19 ionice -c3 tar -C /opt $EXCL -cf - "$name" | nice -n 19 $Z > "$B/$name.tar.gz"
+              rc=("${PIPESTATUS[@]}")
+              # tar exit 1 = a file changed while being read (not fatal); 2+ = failure
+              [ "${rc[0]}" -le 1 ] && [ "${rc[1]}" -eq 0 ] || { echo "::error::backup of $T failed (tar ${rc[0]}, gzip ${rc[1]}); nothing removed"; exit 1; }
+              n=$(gzip -dc "$B/$name.tar.gz" | tar -tf - | wc -l)
+              [ "$n" -gt 1 ] || { echo "::error::$name backup lists $n entries; nothing removed"; exit 1; }
+              echo "$name: $(du -h "$B/$name.tar.gz" | cut -f1), $n entries, $(( $(date +%s) - t0 ))s"
+            done
+            chmod 600 "$B"/*
+            ls -la "$B"
+
+            h "apply: removing"
+            # Literal paths. rm -r removes symlinks themselves, never what they point at.
+            [ -d /opt/reit-viz-test ] && rm -rf /opt/reit-viz-test && echo "removed /opt/reit-viz-test"
+            [ -d /opt/stock-alert-app ] && rm -rf /opt/stock-alert-app && echo "removed /opt/stock-alert-app"
+
+            h "after"
+            for T in $TARGETS; do [ -e "$T" ] && echo "::error::$T still exists" || echo "$T gone"; done
+            echo "-- the live viz state is still there:"
+            ls -la /opt/reit-viz | tail -n +2
+            du -sh /opt/reit-viz/data
+            docker inspect -f 'stockalert-viz health {{.State.Health.Status}}' stockalert-viz
+            curl -fsS -o /dev/null -w 'viz healthz HTTP %{http_code}\n' http://127.0.0.1:3000/healthz || echo "::error::viz /healthz doesn't answer"
+            docker ps --format '{{.Names}}  {{.Status}}' | grep stockalert
+            du -sh /opt/* 2>/dev/null | sort -rh
+            df -h / | tail -1
+            echo "backup: $B"
+          REMOTE
