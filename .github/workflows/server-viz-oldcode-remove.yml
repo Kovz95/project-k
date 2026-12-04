@@ -47,8 +47,9 @@ jobs:
             set -uo pipefail
             h() { echo; echo "════ $* ════"; }
             V=/opt/reit-viz
-            # The container's state: never removed (.env* covers old .env copies too).
-            is_keep() { case "$1" in data|uploads|backups|data.db|data.db-wal|data.db-shm|.env|.env.*) return 0;; *) return 1;; esac; }
+            # The container's state: never removed (.env* covers old .env copies too),
+            # nor documents left next to it (REIT-implied-cap-rate.xlsx, not code).
+            is_keep() { case "$1" in data|uploads|backups|data.db|data.db-wal|data.db-shm|.env|.env.*|*.xlsx|*.xlsb|*.xls|*.csv) return 0;; *) return 1;; esac; }
             # Set from the inspect run of 2026-12-04; apply removes only these.
             REMOVE="__SET_AFTER_INSPECT__"
 
@@ -76,10 +77,21 @@ jobs:
             PROCS=""
             for p in $(ls /proc | grep -E '^[0-9]+$'); do
               [ "$p" = "$$" ] && continue
-              c=$(readlink "/proc/$p/cwd" 2>/dev/null); a=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null)
+              c=$(readlink "/proc/$p/cwd" 2>/dev/null); a=$( { tr '\0' ' ' < "/proc/$p/cmdline"; } 2>/dev/null)
               case "$c $a" in *"$V"*) case "$a" in *"bash -s"*|*grep*) ;; *) PROCS="$PROCS$p cwd=$c $a"$'\n';; esac;; esac
             done
             [ -n "$PROCS" ] && echo "$PROCS" | cut -c1-200 || echo "(none)"
+
+            h "other viz copies under /opt"
+            for d in /opt/reit-viz-*; do
+              [ -d "$d" ] || continue
+              echo "-- $d: $(du -sh "$d" | cut -f1) of its own (links not followed), newest file $(find "$d" -type f -printf '%TY-%Tm-%Td\n' 2>/dev/null | sort | tail -1)"
+              ls -la --time-style=+%Y-%m-%d "$d" | tail -n +2 | awk '{ $1=$2=$3=$4=""; print }' | sed 's/^ *//' | cut -c1-160
+              echo "-- its dist/public:"; ls -la "$d/dist/public" 2>/dev/null | tail -n +2 | awk '{ $1=$2=$3=$4=""; print }' | sed 's/^ *//' | cut -c1-160
+              echo "nginx mentions it: $(grep -rlsF "$d" /etc/nginx 2>/dev/null | tr '\n' ' ')"
+              [ -f "$d/.env" ] && echo ".env keys: $(grep -oE '^[A-Za-z_][A-Za-z0-9_]*' "$d/.env" | tr '\n' ' ')"
+            done
+            echo "-- /opt:"; du -sh /opt/* 2>/dev/null | sort -rh | head -15
 
             h "$V, top level"
             cd "$V" || { echo "$V does not exist"; exit 0; }
