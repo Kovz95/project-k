@@ -103,6 +103,15 @@ page (plan phases P1–P7). How it fits together:
   `/api/sa` bridge, including the heartbeat that keeps long calls alive
   through nginx, and the inbox stream). The checker opens the Inbox only on
   its Starred view: any other view marks alerts read.
+- **Site login** (`reit-viz/server/auth.ts`, P8 Step 2): with `VIZ_LOGIN_HASH`
+  in viz's `.env`, every request needs the session cookie except `/login`,
+  `/logout`, `/healthz` and `/api/auth/status`. viz's own calls to itself
+  (worker threads, scan prewarm) must send `internalHeaders()`. A new
+  server-to-self fetch that skips them gets 401. The checker and
+  `reit-viz/scripts/prod-read.mjs` sign in with `VIZ_PASSWORD`. In CI,
+  `.github/workflows/verify-prod.yml` does it with the `VIZ_LOGIN_PASSWORD`
+  secret: `login`, `read` (get/list/search only) or `checker`. Tests:
+  `npx tsx reit-viz/scripts/auth.test.ts`.
 
 ## Local
 

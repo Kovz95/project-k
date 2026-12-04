@@ -48,6 +48,7 @@ import DataManager from "@/components/DataManager";
 import AlertsNavButton from "@/components/AlertsNavButton";
 import { SECTION_PALETTE_PAGES } from "@/stock-alerts/shell/pages";
 import ThemeToggle from "@/components/ThemeToggle";
+import LogoutButton from "@/components/LogoutButton";
 import { useResolvedTheme } from "@/lib/theme";
 import StaleDataBanner from "@/components/StaleDataBanner";
 import { DataModeSwitch, EmptyDataModeBanner } from "@/components/DataModeSwitch";
@@ -522,6 +523,8 @@ function NavBar() {
         <WorkspaceManager compact />
         <UploadStatus />
         <DataManager />
+        {/* Sign out, when the site login is on (server/auth.ts) */}
+        <LogoutButton />
       </div>
     </nav>
   );
