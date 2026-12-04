@@ -12,6 +12,7 @@ import { InboxNavBadge } from "@/stock-alerts/components/inbox/inbox-nav-badge";
 import { cn } from "@/lib/utils";
 import { OLD_SITE, SECTION_GROUPS } from "./pages";
 import { stockAlertsQueryClient } from "./queryClient";
+import { AlertHealthRedirect, AlertHistoryRedirect } from "./redirects";
 
 // One entry per `ported: true` page in ./pages (the alert app's path → its page).
 const PAGE_COMPONENTS: Record<string, ComponentType> = {
@@ -23,7 +24,20 @@ const PAGE_COMPONENTS: Record<string, ComponentType> = {
   "/price-database": lazy(() => import("@/stock-alerts/app/price-database/page")),
   "/inbox": lazy(() => import("@/stock-alerts/app/inbox/page")),
   "/inbox/channels": lazy(() => import("@/stock-alerts/app/inbox/channels/page")),
+  "/alerts": lazy(() => import("@/stock-alerts/app/alerts/page")),
+  "/alerts/audit": lazy(() => import("@/stock-alerts/app/alerts/audit/page")),
+  "/alerts/performance": lazy(() => import("@/stock-alerts/app/alerts/performance/page")),
+  "/alerts/delete": lazy(() => import("@/stock-alerts/app/alerts/delete/page")),
+  "/portfolios": lazy(() => import("@/stock-alerts/app/portfolios/page")),
 };
+
+// Routes that aren't sidebar entries: Edit (linked from the alerts table) and
+// the two old paths that now redirect into Alert Monitoring.
+const OTHER_ROUTES: { path: string; component: ComponentType }[] = [
+  { path: "/alerts/:id/edit", component: lazy(() => import("@/stock-alerts/app/alerts/[id]/edit/page")) },
+  { path: "/alerts/history", component: AlertHistoryRedirect },
+  { path: "/alerts/health", component: AlertHealthRedirect },
+];
 
 const PORTED_ROUTES = SECTION_GROUPS.flatMap((g) => g.pages)
   .filter((p) => p.ported && PAGE_COMPONENTS[p.path])
@@ -113,7 +127,7 @@ export default function StockAlertsSection() {
             }
           >
             <Switch>
-              {PORTED_ROUTES.map((r) => (
+              {[...PORTED_ROUTES, ...OTHER_ROUTES].map((r) => (
                 <Route key={r.path} path={r.path} component={r.component} />
               ))}
               <Route component={NotMovedYet} />

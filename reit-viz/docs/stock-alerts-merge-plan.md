@@ -1,6 +1,6 @@
 # Stock alert app → viz: full merger plan
 
-**Date:** 2026-12-03 · **Status:** P0 deployed (`e6bde339`); P1 deployed (`43f41afb`); P2 deployed (`f5496e51`); P3 built
+**Date:** 2026-12-03 · **Status:** P0 deployed (`e6bde339`); P1 deployed (`43f41afb`); P2 deployed (`f5496e51`); P3 deployed (`ae8c2c17`); P4 built
 
 ## The ask
 
@@ -543,7 +543,7 @@ About 11–13 focused sessions:
   (`VERIFY_PAGES=PriceDatabase`). That same call proved the heartbeat: 112 s
   through prod nginx, 200, seven spaces and then the full JSON.
 
-### P3 (2026-12-03)
+### P3 (2026-12-03, merged `ae8c2c17`, deployed)
 
 - **Pages:** Inbox and In-App Channels (`#/stock-alerts/inbox`,
   `/inbox/channels`). The manifest gains four entries (the two pages, the live
@@ -597,3 +597,54 @@ About 11–13 focused sessions:
   `inbox.Store` does) reached a viz tab on the Charts page in 1.3 s as a
   toast, the badge went 3 → 4 and the title "(4) REIT Viz"; the row was
   deleted afterwards.
+- **Pushed and deployed** 2026-12-03: viz `deploy-full` run 47228105954 OK
+  (nothing under `stockalert/` changed, so no alert deploy). Through prod
+  nginx the stream stayed open 75 s, past nginx's 60 s read timeout, with
+  pings every 15 s and heartbeats every 20 s arriving as sent, and no
+  compression although the request asked for gzip. The checker passed 57/57
+  against stockalertappkovich.com (badge 3 on both sites and in the title,
+  stream open, `?` and kiosk checks), with viz's stores unchanged (36 kv
+  entries, 1 workspace).
+
+### P4 (2026-12-04)
+
+- **Pages:** Alerts, Alert Monitoring, Signal Performance, Delete Alerts and
+  Portfolios in the sidebar, plus Edit (`/alerts/:id/edit`, opened from the
+  alerts table). The manifest gains six entries; the script follows them into
+  173 files, with no new action module. 13 of the 18 sidebar pages are now in
+  viz; Add Alert, Scanner and the three Discord pages remain (P5, P6).
+- **Redirects:** `/alerts/history` and `/alerts/health` are server-side
+  redirects in Next (into Alert Monitoring's By Ticker / Browse and Errors
+  tabs), so the script can't copy them. `shell/redirects.tsx` rewrites them
+  with the same targets, and the section routes them, with Edit, through an
+  `OTHER_ROUTES` list (routes that aren't sidebar entries).
+- **UI primitives:** sheet re-exports viz's; the alert-dialog adapter adds the
+  alert app's `variant` / `size` on AlertDialogAction and AlertDialogCancel
+  (the delete and clear-audit confirms are destructive).
+- **Backend fix (original):** Alert Monitoring's overview failed with
+  "cache stats: cannot scan NULL into *int64" whenever its window had no price
+  pulls (`SUM` over no rows), on the old site too; locally, where the audit
+  data is old, it always did. `GetPerformanceMetrics` now `COALESCE`s it
+  (`stockalert/apps/grpc/alert_service/audit_handler.go`), with an integration
+  test that fails without the fix (`audit_handler_test.go`, runs with
+  `DATABASE_URL`). This touches `stockalert/**`, so the push also runs
+  `stockalert-deploy`.
+- **Checker:** each page against the old site: the alerts list and a ticker
+  search, the first alert's Edit form (its id from the API; never saved),
+  Alert Monitoring and its five tabs, Signal Performance, Delete Alerts and a
+  search (nothing selected or deleted), and Portfolios with four of its tabs
+  (no save, import or webhook test). Also both redirects, and the sidebar
+  count (Edit isn't an entry: `sidebar: false`). A root can now sit `up` any
+  number of levels above its h1, and `callRead` calls a read action from the
+  allow-list. The "unported path" check moved to `/alerts/add`. The kiosk
+  check runs in its own browser context with a 60 s load timeout: against the
+  local dev server its load sometimes never reached DOMContentLoaded after the
+  redirect checks (no history loop: each redirect makes one `replaceState`,
+  as on the old site), and a timeout is now a failure, not a crash. New read
+  actions: the alert list/get/search calls, audit summary/metrics/history/
+  failed data, the symbol filter lookups, stock search and trigger history.
+- **Checked:** tsc clean; build OK (main bundle +0.3 kB); `--check` 0 stale;
+  bridge test 12/12; the Go fix tested before and after against local
+  Postgres, `go vet` clean, the package's tests pass; the local alert_service
+  rebuilt alone (`--no-deps`; the worker untouched) and the call answers.
+  The checker passed 82/82 locally.

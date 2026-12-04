@@ -48,6 +48,25 @@ const READ_ACTIONS = new Set([
   "inbox-actions.listInboxNotifications",
   "inbox-actions.getRouteMatrix",
   "inbox-actions.listChannelRules",
+  "alert-actions.listAlertsPaginated",
+  "alert-actions.getTopTriggeredAlerts",
+  "alert-actions.listAllAlertsForHistory",
+  "alert-actions.searchAlerts",
+  "alert-actions.searchAlertsStream",
+  "alert-actions.getAlert",
+  "alert-actions.getDistinctAlertConditions",
+  "audit-actions.getAuditSummary",
+  "audit-actions.getPerformanceMetrics",
+  "audit-actions.getAlertHistory",
+  "audit-actions.getFailedPriceData",
+  "audit-actions.getDashboardStatsFromServer",
+  "audit-actions.getTriggerCountByDayFromServer",
+  "stock-database-actions.countSymbolsByFilters",
+  "stock-database-actions.getSymbolsByFilters",
+  "stock-database-actions.getIndustryFilterOptions",
+  "stock-database-actions.getEtfFilterOptions",
+  "alert-history-actions.searchStocks",
+  "alert-history-actions.getTriggerHistoryByTicker",
 ]);
 
 // ── page steps (run in each tab in turn, with that tab in front: a background
@@ -109,9 +128,10 @@ const tab = (label) => async (pg) => {
   await el.click();
 };
 
-// Ported pages: path in the section, the element whose text must match the old
-// site's (a selector, or { h1 } for the element two levels above that heading:
-// the page's own top element), when it has loaded, and steps to run in both tabs.
+// Ported pages: path in the section (or an async function giving it), the
+// element whose text must match the old site's (a selector, or { h1, up } for
+// the element `up` levels above that heading, default 2: the page's own top
+// element), when it has loaded, and steps to run in both tabs.
 const PAGES = [
   {
     path: "/",
@@ -191,6 +211,53 @@ const PAGES = [
     // Each tab only reads until one of its buttons is pressed.
     steps: ["Routing", "Conditions", "Tickers & Pairs", "Portfolios", "System", "Test & Preview", "Import"].map((t) => ({ name: `${t} tab`, run: tab(t) })),
   },
+  {
+    path: "/alerts",
+    name: "Alerts",
+    root: { h1: "Alerts", up: 1 },
+    ready: (t) => /[\d,]+ alerts?\b/.test(t) && !/Loading|updating/.test(t),
+    steps: [{ name: "ticker search", run: typeInto('input[placeholder="e.g. AAPL or Apple"]', "A"), ready: (t) => /filters? active/.test(t) && !/Loading|updating/.test(t) }],
+  },
+  {
+    // The first alert's edit form (opened, never saved).
+    path: async () => `/alerts/${(await callRead("alert-actions", "listAlertsPaginated", [1, 1])).alerts[0].alertId}/edit`,
+    name: "EditAlert",
+    sidebar: false,
+    root: { h1: "Edit alert" },
+    ready: (t) => /Details/.test(t) && !/Loading/.test(t),
+    settle: 2500,
+  },
+  {
+    path: "/alerts/audit",
+    name: "AlertMonitoring",
+    root: { h1: "Alert Monitoring" },
+    ready: (t) => /Overview/.test(t) && /Failed Data/.test(t) && !/Loading/.test(t),
+    steps: ["By Ticker", "Browse", "Evaluation Log", "Errors", "Failed Data"].map((t) => ({ name: `${t} tab`, run: tab(t) })),
+  },
+  {
+    path: "/alerts/performance",
+    name: "SignalPerformance",
+    root: { h1: "Signal Performance", up: 3 },
+    ready: (t) => /Forward return by horizon/.test(t) && /Alert leaderboard/.test(t) && !/Loading/.test(t),
+    settle: 2500,
+  },
+  {
+    // Searched and sorted only: nothing is selected or deleted.
+    path: "/alerts/delete",
+    name: "DeleteAlerts",
+    root: { h1: "Delete Alerts", up: 1 },
+    ready: (t) => /[\d,]+ alerts? found/.test(t) && !/Loading/.test(t),
+    steps: [{ name: "ticker search", run: typeInto('input[placeholder="e.g. AAPL or Apple"]', "A"), ready: (t) => /[\d,]+ alerts? found/.test(t) && !/Loading/.test(t) }],
+  },
+  {
+    // Tabs only: their buttons (save, import, webhook test) aren't pressed.
+    path: "/portfolios",
+    name: "Portfolios",
+    root: '[class*="xl:grid-cols-[320px_minmax(0,1fr)]"]',
+    ready: (t) => /Portfolios/.test(t) && /Holdings/.test(t) && !/Loading/.test(t),
+    settle: 2000,
+    steps: ["Pairs", "Import", "Routing & settings", "Overview"].map((t) => ({ name: `${t} tab`, run: tab(t) })),
+  },
 ];
 
 // A section path in viz: the query string goes in the real URL, before the
@@ -200,14 +267,22 @@ function vizUrl(sectionPath) {
   return `${BASE}/${q ? `?${q}` : ""}#/stock-alerts${p === "/" ? "" : p}`;
 }
 
-/** The inbox badge's text from the API (components/inbox/inbox-nav-badge.tsx's count). */
-async function expectedBadge() {
-  const r = await fetch(`${BASE}/api/sa/inbox-actions/listInboxChannels`, {
+/** Calls one of the READ_ACTIONS through viz's bridge (plain JSON results only). */
+async function callRead(module, fn, args) {
+  if (!READ_ACTIONS.has(`${module}.${fn}`)) throw new Error(`${module}.${fn} is not a read action`);
+  const r = await fetch(`${BASE}/api/sa/${module}/${fn}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ args: [] }),
+    body: JSON.stringify({ args }),
   });
-  const { result: d } = JSON.parse(await r.text());
+  const body = JSON.parse(await r.text()); // a long call starts with heartbeat spaces
+  if (body.error) throw new Error(`${module}.${fn}: ${body.error}`);
+  return body.result;
+}
+
+/** The inbox badge's text from the API (components/inbox/inbox-nav-badge.tsx's count). */
+async function expectedBadge() {
+  const d = await callRead("inbox-actions", "listInboxChannels", []);
   const n = d.channels.length === 0 ? d.allUnreadCount : d.channels.reduce((s, c) => s + (c.muted ? 0 : c.unreadCount), 0);
   return n <= 0 ? "" : n > 99 ? "99+" : String(n);
 }
@@ -253,7 +328,11 @@ const textOf = (page, root) =>
     const el =
       typeof r === "string"
         ? document.querySelector(r)
-        : [...document.querySelectorAll("h1")].find((h) => h.textContent.trim() === r.h1)?.parentElement?.parentElement;
+        : (() => {
+            let el = [...document.querySelectorAll("h1")].find((h) => h.textContent.trim() === r.h1);
+            for (let i = 0; el && i < (r.up ?? 2); i++) el = el.parentElement;
+            return el;
+          })();
     if (!el) return "";
     const clone = el.cloneNode(true);
     clone.querySelectorAll("svg, .recharts-legend-wrapper, .recharts-tooltip-wrapper").forEach((n) => n.remove());
@@ -354,8 +433,8 @@ try {
   // VERIFY_PAGES=Name,Name checks only those pages (the chrome checks always run).
   const only = process.env.VERIFY_PAGES?.split(",");
   for (const p of PAGES.filter((x) => !only || only.includes(x.name))) {
-    const url = vizUrl(p.path);
-    await Promise.all([page.goto(url, { waitUntil: "domcontentloaded" }), old.goto(OLD + p.path, { waitUntil: "domcontentloaded" })]);
+    const at = typeof p.path === "function" ? await p.path() : p.path;
+    await Promise.all([page.goto(vizUrl(at), { waitUntil: "domcontentloaded" }), old.goto(OLD + at, { waitUntil: "domcontentloaded" })]);
     const [ready, oldReady] = await Promise.all([
       waitFor(page, async () => p.ready(await textOf(page, p.root)), p.loadMs ?? 90000, `${p.name} data`),
       waitFor(old, async () => p.ready(await textOf(old, p.root)), p.loadMs ?? 90000, `old ${p.name}`),
@@ -412,18 +491,19 @@ try {
   const dash = side.find((s) => s.text === "Dashboard");
   check("sidebar: Dashboard is in viz and current", !!dash && !dash.external && dash.current === "page" && /#\/stock-alerts$/.test(dash.href), JSON.stringify(dash));
   const inViz = side.filter((s) => !s.external);
-  const want = PAGES.map((p) => vizUrl(p.path.split("?")[0]).replace(`${BASE}/`, ""));
+  const sidebarPages = PAGES.filter((p) => p.sidebar !== false);
+  const want = sidebarPages.map((p) => vizUrl(p.path.split("?")[0]).replace(`${BASE}/`, ""));
   check(
-    `sidebar: the ${PAGES.length} ported pages open in viz`,
-    inViz.length === PAGES.length && want.every((w) => inViz.some((s) => s.href.endsWith(w))),
+    `sidebar: the ${sidebarPages.length} ported pages open in viz`,
+    inViz.length === sidebarPages.length && want.every((w) => inViz.some((s) => s.href.endsWith(w))),
     inViz.map((s) => s.href).join(" "),
   );
   const ext = side.filter((s) => s.external);
-  check(`sidebar: the other ${18 - PAGES.length} open the old site`, ext.length === 18 - PAGES.length && ext.every((s) => s.href.startsWith("https://stockalertappkovich.com/")), `${ext.length} external`);
+  check(`sidebar: the other ${18 - sidebarPages.length} open the old site`, ext.length === 18 - sidebarPages.length && ext.every((s) => s.href.startsWith("https://stockalertappkovich.com/")), `${ext.length} external`);
 
   // An unported path inside the section, then back via the sidebar: the query
   // string must be cleared (wouter's own navigate keeps it).
-  await page.goto(`${BASE}/?probe=1#/stock-alerts/alerts`, { waitUntil: "domcontentloaded" });
+  await page.goto(`${BASE}/?probe=1#/stock-alerts/alerts/add`, { waitUntil: "domcontentloaded" });
   const notMoved = await waitFor(page, async () => !!(await page.$('[data-testid="sa-not-moved"]')), 20000, "not-moved page");
   check("unported path shows the old-site link", notMoved);
   await page.click('[data-testid="sa-nav-dashboard"]');
@@ -435,6 +515,17 @@ try {
   await page.click('[data-testid="sa-nav-scheduler-status"]');
   const sched = await waitFor(page, async () => /NYSE/.test(await textOf(page, { h1: "Scheduler Status" })), 30000, "scheduler after nav");
   check("sidebar link to a P2 page renders it", sched);
+
+  // The alert app's old paths redirect into Alert Monitoring's tabs (P4).
+  for (const [from, to] of [
+    ["/alerts/history?ticker=AAPL", "?tab=by-ticker&ticker=AAPL"],
+    ["/alerts/health", "?tab=errors"],
+  ]) {
+    await page.goto(vizUrl(from), { waitUntil: "domcontentloaded" });
+    const landed = await waitFor(page, () => page.evaluate((q) => location.hash === "#/stock-alerts/alerts/audit" && location.search === q, to), 20000, `redirect ${from}`);
+    const where = await page.evaluate(() => location.search + location.hash);
+    check(`${from} redirects to Alert Monitoring ${to}`, landed, where);
+  }
   await page.click('[data-testid="sa-nav-dashboard"]');
   await waitFor(page, async () => /Active Alerts/.test(await textOf(page, '[class*="@container/main"]')), 20000, "dashboard again");
 
@@ -493,14 +584,22 @@ try {
   check('"?" elsewhere still opens viz\'s shortcuts', elsewhere.viz, JSON.stringify(elsewhere));
 
   // Kiosk walls get no live provider (no toasts, sounds or title count).
-  const kiosk = await browser.newPage();
+  // In its own browser context (own connection pool and cache): against the
+  // local dev server this load sometimes never reached DOMContentLoaded after
+  // the redirect checks above, in the same context.
+  const kioskContext = await browser.createBrowserContext();
+  const kiosk = await kioskContext.newPage();
   const kioskStreams = [];
   await guard(kiosk, refused);
   kiosk.on("request", (r) => { if (r.url().includes("/api/sa/inbox")) kioskStreams.push(r.url()); });
-  await kiosk.goto(`${BASE}/?kiosk=1#/`, { waitUntil: "domcontentloaded" });
+  const kioskLoaded = await kiosk.goto(`${BASE}/?kiosk=1#/`, { waitUntil: "domcontentloaded", timeout: 60000 }).then(() => true, (e) => e.message);
   await sleep(6000);
-  await kiosk.close();
-  check("kiosk mode opens no inbox stream", kioskStreams.length === 0, kioskStreams.slice(0, 2).join(" "));
+  await kioskContext.close();
+  check(
+    "kiosk mode opens no inbox stream",
+    kioskLoaded === true && kioskStreams.length === 0,
+    kioskLoaded === true ? kioskStreams.slice(0, 2).join(" ") : `kiosk page didn't load: ${kioskLoaded}`,
+  );
   await page.bringToFront();
   await page.goto(`${BASE}/#/stock-alerts`, { waitUntil: "domcontentloaded" });
   await waitFor(page, async () => /Active Alerts/.test(await textOf(page, '[class*="@container/main"]')), 60000, "dashboard");

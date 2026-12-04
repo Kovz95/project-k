@@ -410,9 +410,10 @@ func (s *Server) GetPerformanceMetrics(ctx context.Context, req *alertv1.GetPerf
 	}
 
 	var cacheHits, totalPulls int64
+	// SUM over no rows is NULL (no price pulls in the window), so COALESCE.
 	err = conn.QueryRow(ctx, `
 		SELECT
-			SUM(CASE WHEN cache_hit THEN 1 ELSE 0 END),
+			COALESCE(SUM(CASE WHEN cache_hit THEN 1 ELSE 0 END), 0),
 			COUNT(*)
 		FROM alert_audits
 		WHERE timestamp >= $1 AND price_data_pulled = true

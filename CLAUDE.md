@@ -49,7 +49,9 @@ page (plan phases P1–P7). How it fits together:
 - A new page: add its entry to the manifest, run the script, add it to
   `shell/pages.ts` (`ported: true`) and `PAGE_COMPONENTS` in
   `shell/StockAlertsSection.tsx`, and to `PAGES` (+ any new read actions) in
-  the checker.
+  the checker. A route that isn't a sidebar entry (`/alerts/:id/edit`, or one
+  of the Next app's server-side redirects, rewritten in `shell/redirects.tsx`)
+  goes in `OTHER_ROUTES` instead.
 - Check with `node reit-viz/scripts/verify-stock-alerts.mjs [vizBase] [oldSite]`
   (read-only; compares each ported page with the old site's, before and after
   its steps) and `npx tsx reit-viz/scripts/stock-alerts-bridge.test.ts` (the
