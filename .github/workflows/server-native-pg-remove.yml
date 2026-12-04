@@ -1,0 +1,131 @@
+name: Server native PostgreSQL removal
+
+# Removes the box's leftover native PostgreSQL 15 (asked for by the user on
+# 2026-12-04). It held a pre-Docker copy of the alert database that nothing had
+# written to for 30+ days; the live alert database is the Docker one
+# (stockalert-postgres, 127.0.0.1:5433), which this never touches.
+#   inspect  read-only: what still points at it, writes per database, the old
+#            copy's date ranges, and what apt would remove
+#   apply    stops unless nothing else is connected; dumps every database
+#            (pg_dump -Fc) and the roles to /root/native-pg-backup-<time>, checks
+#            each dump lists all its tables, then drops the cluster and purges
+#            the server packages. The client tools (psql, pg_dump) stay.
+# Restoring later: install PostgreSQL, then pg_restore the dumps (roles from
+# globals.sql, which holds password hashes: mode 600, never printed).
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "inspect | apply"
+        required: true
+        default: inspect
+        type: choice
+        options: [inspect, apply]
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - name: Over SSH
+        env:
+          SSHPASS: ${{ secrets.VULTR_SSH_PASSWORD }}
+          VHOST: ${{ vars.VULTR_HOST || '45.63.20.126' }}
+          VUSER: ${{ vars.VULTR_USER || 'root' }}
+          MODE: ${{ github.event.inputs.mode }}
+        run: |
+          if [ -z "$SSHPASS" ]; then echo "::error::VULTR_SSH_PASSWORD not set"; exit 1; fi
+          case "$MODE" in inspect|apply) ;; *) echo "::error::bad mode $MODE"; exit 1;; esac
+          timeout 300 sudo apt-get update -qq && timeout 300 sudo apt-get install -y -qq sshpass
+          SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30 -o ServerAliveInterval=30"
+          timeout 3600 sshpass -e ssh $SSHOPTS "$VUSER@$VHOST" "MODE=$MODE bash -s" <<'REMOTE'
+            set -uo pipefail
+            h() { echo; echo "════ $* ════"; }
+            mask() { sed -E 's#(://[^:/@ ]+:)[^@ ]+@#\1***@#g; s#((key|token|secret|pass|password|pwd)[A-Za-z_]*[=:][ ]*)[^ "]+#\1***#Ig'; }
+            pq() { (cd /tmp && sudo -u postgres PGOPTIONS='-c statement_timeout=120000' psql -X -At -F ' | ' "$@" 2>&1); }
+            PKGS="postgresql postgresql-15 postgresql-contrib postgresql-common"
+
+            h "native PostgreSQL now"
+            dpkg -l 2>/dev/null | awk '/^ii +postgresql/ {print $2, $3}'
+            if ! command -v pg_lsclusters > /dev/null || [ -z "$(pg_lsclusters -h 2>/dev/null)" ]; then
+              echo "no native PostgreSQL cluster here; nothing to do"; exit 0
+            fi
+            pg_lsclusters
+            du -sh /var/lib/postgresql 2>/dev/null; df -h / | tail -1
+            DBS=$(pq -c "select datname from pg_database where not datistemplate order by 1")
+            echo "databases: $(echo $DBS)"
+
+            h "connections now (other than this check)"
+            OTHERS=$(pq -c "select count(*) from pg_stat_activity where backend_type = 'client backend' and pid <> pg_backend_pid()")
+            pq -c "select datname, usename, coalesce(host(client_addr),'local'), application_name from pg_stat_activity where backend_type = 'client backend' and pid <> pg_backend_pid()"
+            echo "other connections: $OTHERS"
+
+            h "writes per database since stats start ($(pq -c 'select pg_postmaster_start_time()'))"
+            for db in $DBS; do echo "$db: $(pq -d "$db" -c "select count(*) || ' tables, ' || coalesce(sum(n_tup_ins+n_tup_upd+n_tup_del),0) || ' rows written, about ' || coalesce(sum(n_live_tup),0) || ' rows' from pg_stat_user_tables")"; done
+
+            h "what still points at it"
+            echo "-- the earnings-transcript app's database code (masked):"
+            grep -nE "sqlite|postgres|psycopg|create_engine|DATABASE_URL|DB_(HOST|NAME|PORT|USER)|connect\(" /opt/earnings-transcript-app/backend/database.py 2>/dev/null | mask | cut -c1-180 | head -15
+            ls -la /opt/earnings-transcript-app/*.db /opt/earnings-transcript-app/backend/*.db /opt/earnings-transcript-app/data/*.db 2>/dev/null
+            echo "-- its ingestion log, last lines (masked):"
+            tail -6 /var/log/transcript_ingestion.log 2>/dev/null | mask | cut -c1-200
+            echo "-- containers whose env points at the host's 5432 (masked):"
+            for c in $(docker ps --format '{{.Names}}' 2>/dev/null); do
+              docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$c" 2>/dev/null \
+                | grep -E "@(localhost|127\.0\.0\.1|host\.docker\.internal|172\.17\.0\.1|45\.63\.20\.126)(:5432)?/" | mask | sed "s|^|$c: |"
+            done
+            echo "-- systemd units that need postgresql.service:"
+            grep -rlsE "postgresql(@[^ ]*)?\.service" /etc/systemd/system 2>/dev/null | grep -v "postgresql" || echo "(none)"
+            echo "-- netdata postgres collector config:"
+            ls /etc/netdata/go.d/postgres.conf /opt/netdata/etc/netdata/go.d/postgres.conf 2>/dev/null || echo "(none)"
+
+            h "the old stockalertapp copy: date ranges (live: daily from 2021-03-01, weekly from 2021-02-05, hourly from 2025-12-07, 176 alerts)"
+            if echo "$DBS" | grep -qx stockalertapp; then
+              Q="select format('select %L, min(%I), max(%I) from %I', table_name, column_name, column_name, table_name) from (select distinct on (table_name) table_name, column_name from information_schema.columns where table_schema = 'public' and table_name in ('daily_prices','hourly_prices','weekly_prices','alert_audits') and data_type in ('date','timestamp without time zone','timestamp with time zone') order by table_name, ordinal_position) s"
+              printf '%s \\gexec\nselect %s, count(*) from alerts;\n' "$Q" "'alerts'" \
+                | (cd /tmp && sudo -u postgres PGOPTIONS='-c statement_timeout=120000' nice -n 19 psql -X -At -F ' | ' -d stockalertapp) 2>&1 | head -12
+            fi
+
+            h "apt would remove (simulation)"
+            DEBIAN_FRONTEND=noninteractive apt-get purge -s $PKGS 2>/dev/null | grep -E "^(Purg|Remv)" || echo "(nothing)"
+
+            [ "$MODE" = apply ] || exit 0
+
+            h "apply: backup"
+            [ "$OTHERS" = "0" ] || { echo "::error::$OTHERS other connection(s) to the native PostgreSQL; nothing changed"; exit 1; }
+            B="/root/native-pg-backup-$(date -u +%Y%m%dT%H%M%SZ)"
+            mkdir -m 700 -p "$B" || { echo "::error::could not create $B; nothing changed"; exit 1; }
+            (cd /tmp && sudo -u postgres pg_dumpall --globals-only) > "$B/globals.sql" \
+              || { echo "::error::roles dump failed; nothing changed"; exit 1; }
+            for db in $DBS; do
+              t0=$(date +%s)
+              (cd /tmp && sudo -u postgres nice -n 19 ionice -c3 pg_dump -Fc -Z 3 -d "$db") > "$B/$db.dump" \
+                || { echo "::error::pg_dump $db failed; nothing removed (partial backup in $B)"; exit 1; }
+              want=$(pq -d "$db" -c "select count(*) from pg_stat_user_tables")
+              got=$(pg_restore -l "$B/$db.dump" 2>/dev/null | grep -c " TABLE DATA ")
+              echo "$db: $(du -h "$B/$db.dump" | cut -f1) in $(( $(date +%s) - t0 ))s, table data entries $got of $want tables"
+              [ "$got" -ge "$want" ] || { echo "::error::$db dump lists $got of $want tables; nothing removed"; exit 1; }
+            done
+            chmod 600 "$B"/*
+            ls -la "$B"
+
+            h "apply: removing the cluster and server packages"
+            pg_dropcluster --stop 15 main || { echo "::error::pg_dropcluster failed; packages left in place (backup in $B)"; exit 1; }
+            DEBIAN_FRONTEND=noninteractive apt-get purge -y -q $PKGS 2>&1 | grep -E "^(Removing|Purging)|rror" || true
+            [ -d /var/lib/postgresql/15 ] && rm -rf /var/lib/postgresql/15
+            [ -d /var/log/postgresql ] && rm -rf /var/log/postgresql
+            systemctl daemon-reload
+
+            h "after"
+            ss -ltn 2>/dev/null | grep -E ':5432\b' || echo "nothing listens on 5432"
+            echo "postgresql packages left: $(dpkg -l 2>/dev/null | awk '/^ii +postgresql/ {printf "%s ", $2}')"
+            systemctl status postgresql --no-pager 2>&1 | head -2
+            du -sh /var/lib/postgresql 2>/dev/null; df -h / | tail -1
+            echo "-- the alert stack (untouched):"
+            docker ps --format '{{.Names}}  {{.Status}}' | grep stockalert
+            echo "backup: $B"
+          REMOTE
