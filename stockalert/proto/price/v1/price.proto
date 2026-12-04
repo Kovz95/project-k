@@ -423,6 +423,114 @@ message DeleteScannerPresetResponse {
   bool deleted = 1;
 }
 
+// GetBreadth: the share of a group's members above their moving averages
+// (reit-viz/docs/breadth-plan.md). Members come from stock_metadata (or a
+// portfolio), closes from daily_prices; the moving averages are the alerts'
+// own (indicator.SMA / EMA / WMA / HMA).
+
+// BreadthFilter narrows the members. Each non-empty list must match.
+message BreadthFilter {
+  repeated string countries = 1;
+  repeated string exchanges = 2;
+  repeated string economies = 3;
+  repeated string sectors = 4;
+  repeated string subsectors = 5;
+  repeated string industry_groups = 6;
+  repeated string industries = 7;
+  repeated string subindustries = 8;
+  // "Stocks" (default), "ETFs" or "All", as the Scanner's asset-type menu.
+  string asset_type = 9;
+  repeated string etf_issuers = 10;
+  repeated string etf_asset_classes = 11;
+  repeated string etf_focuses = 12;
+  repeated string etf_niches = 13;
+}
+
+message GetBreadthRequest {
+  // rbics_economy | rbics_sector | rbics_subsector | rbics_industry_group |
+  // rbics_industry | rbics_subindustry | country | exchange | portfolio
+  string group_by = 1;
+  BreadthFilter filter = 2;
+  // sma (default) | ema | wma | hma
+  string ma_type = 3;
+  // One or two periods, each 2 to 250 bars.
+  repeated int32 periods = 4;
+  // With two periods: "all" (default: above every MA) or "any".
+  string combine = 5;
+  // When set, the response also carries this group's full history and members.
+  string detail_group = 6;
+}
+
+// BreadthRow is one group today. Percentages are of with_data; NaN when
+// unknown (no member with data, or not enough history for a change).
+message BreadthRow {
+  string group = 1;
+  // Members after the filter.
+  int32 names = 2;
+  // Members with every MA available and a bar within a week of the group's last.
+  int32 with_data = 3;
+  // Above by the combine rule; below = below every MA.
+  int32 above = 4;
+  int32 below = 5;
+  repeated int32 above_each = 6;
+  double pct_above = 7;
+  double pct_below = 8;
+  repeated double pct_above_each = 9;
+  // pct_above now minus 5 and 21 of the group's sessions earlier, in points.
+  double change_1w = 10;
+  double change_1m = 11;
+  // Today's pct_above against the group's readings since history_from (0-100).
+  double percentile = 12;
+  // pct_above over the last 126 sessions, oldest first.
+  repeated double sparkline = 13;
+}
+
+message BreadthPoint {
+  string date = 1;
+  int32 with_data = 2;
+  double pct_above = 3;
+  repeated double pct_above_each = 4;
+}
+
+message BreadthMember {
+  string symbol = 1;
+  string name = 2;
+  string country = 3;
+  string exchange = 4;
+  // The member's newest bar.
+  string last_date = 5;
+  double close = 6;
+  // One per period; NaN without enough bars.
+  repeated double ma = 7;
+  // (close / ma - 1) x 100, one per period.
+  repeated double distance_pct = 8;
+  // above | below | mixed | no_data
+  string state = 9;
+  // Why no_data.
+  string note = 10;
+}
+
+message BreadthDetail {
+  string group = 1;
+  // Every session since the members' first bars.
+  repeated BreadthPoint history = 2;
+  repeated BreadthMember members = 3;
+  // Today's pct_above against the whole history (0-100).
+  double percentile = 4;
+}
+
+message GetBreadthResponse {
+  // The newest bar among the rows' members.
+  string as_of = 1;
+  // Where the table's window (percentile, sparkline) starts.
+  string history_from = 2;
+  repeated BreadthRow rows = 3;
+  // Only with detail_group.
+  BreadthDetail detail = 4;
+  // When the closes behind the table were read (RFC 3339).
+  string data_loaded_at = 5;
+}
+
 // PriceService provides read-only access to the price database and on-demand updates.
 service PriceService {
   rpc GetStockMetadataMap(GetStockMetadataMapRequest) returns (GetStockMetadataMapResponse);
@@ -443,4 +551,5 @@ service PriceService {
   rpc ListScannerPresets(ListScannerPresetsRequest) returns (ListScannerPresetsResponse);
   rpc SaveScannerPreset(SaveScannerPresetRequest) returns (SaveScannerPresetResponse);
   rpc DeleteScannerPreset(DeleteScannerPresetRequest) returns (DeleteScannerPresetResponse);
+  rpc GetBreadth(GetBreadthRequest) returns (GetBreadthResponse);
 }

@@ -14,6 +14,8 @@ type Server struct {
 	pool    *pgxpool.Pool
 	updater *priceUpdater
 	logger  *slog.Logger
+	// breadth holds GetBreadth's panel of closes (breadth.go).
+	breadth *breadthCache
 }
 
 // NewServer creates a new PriceService server.
@@ -21,5 +23,5 @@ func NewServer(pool *pgxpool.Pool, updater *priceUpdater, logger *slog.Logger) *
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Server{pool: pool, updater: updater, logger: logger}
+	return &Server{pool: pool, updater: updater, logger: logger, breadth: &breadthCache{}}
 }

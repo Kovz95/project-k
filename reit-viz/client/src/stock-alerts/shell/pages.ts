@@ -5,6 +5,7 @@ import type { LucideIcon } from "lucide-react";
 import {
   Activity,
   BookOpen,
+  ChartNoAxesColumnIncreasing,
   Briefcase,
   CirclePlus,
   Clock,
@@ -69,6 +70,8 @@ export const SECTION_GROUPS: { label: string; pages: SectionPage[] }[] = [
     pages: [
       { path: "/indicators", label: "Indicator Library", icon: BookOpen, ported: true },
       { path: "/scanner", label: "Scanner", icon: ScanSearch, ported: true },
+      // viz-owned (viz/breadth): no old-site page.
+      { path: "/breadth", label: "Breadth", icon: ChartNoAxesColumnIncreasing, ported: true },
       { path: "/price-database", label: "Price Database", icon: Database, ported: true },
       { path: "/database/stock", label: "Stock", icon: FileChartColumn, ported: true },
       { path: "/scheduler", label: "Scheduler Status", icon: Clock, ported: true },

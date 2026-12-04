@@ -142,7 +142,10 @@ func main() {
 		grpc.MaxSendMsgSize(16*1024*1024),
 	)
 
-	pricev1.RegisterPriceServiceServer(grpcServer, NewServer(pool, updater, logger))
+	server := NewServer(pool, updater, logger)
+	pricev1.RegisterPriceServiceServer(grpcServer, server)
+	// GetBreadth's closes load in the background, ready for the first request.
+	server.WarmBreadth()
 
 	serviceName := pricev1.PriceService_ServiceDesc.ServiceName
 	healthServer := health.NewServer()

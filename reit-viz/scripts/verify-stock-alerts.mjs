@@ -30,6 +30,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Actions a page may call while it is checked. Anything else through /api/sa is refused.
 const READ_ACTIONS = new Set([
+  "breadth-actions.getBreadth",
   "dashboard-actions.getDashboardStats",
   "dashboard-actions.getTriggerCountByDay",
   "dashboard-actions.getDashboardAlerts",
@@ -729,19 +730,21 @@ try {
   const side = await page.evaluate(() =>
     [...document.querySelectorAll('[data-testid="sa-sidebar"] a')].map((a) => ({ text: a.textContent.trim(), href: a.getAttribute("href"), external: a.target === "_blank", current: a.getAttribute("aria-current") })),
   );
-  check("sidebar lists 18 pages", side.length === 18, `${side.length}`);
+  // The ported pages, plus the viz-only ones (no old-site page to compare with).
+  const VIZ_ONLY_PAGES = ["/breadth"];
+  check("sidebar lists 19 pages", side.length === 19, `${side.length}`);
   const dash = side.find((s) => s.text === "Dashboard");
   check("sidebar: Dashboard is in viz and current", !!dash && !dash.external && dash.current === "page" && /#\/stock-alerts$/.test(dash.href), JSON.stringify(dash));
   const inViz = side.filter((s) => !s.external);
   const sidebarPages = PAGES.filter((p) => p.sidebar !== false);
-  const want = sidebarPages.map((p) => vizUrl(p.path.split("?")[0]).replace(`${BASE}/`, ""));
+  const want = [...sidebarPages.map((p) => p.path.split("?")[0]), ...VIZ_ONLY_PAGES].map((p) => vizUrl(p).replace(`${BASE}/`, ""));
   check(
-    `sidebar: the ${sidebarPages.length} ported pages open in viz`,
-    inViz.length === sidebarPages.length && want.every((w) => inViz.some((s) => s.href.endsWith(w))),
+    `sidebar: the ${sidebarPages.length} ported pages and ${VIZ_ONLY_PAGES.length} viz-only page open in viz`,
+    inViz.length === want.length && want.every((w) => inViz.some((s) => s.href.endsWith(w))),
     inViz.map((s) => s.href).join(" "),
   );
   const ext = side.filter((s) => s.external);
-  const rest = 18 - sidebarPages.length;
+  const rest = 19 - want.length;
   check(rest ? `sidebar: the other ${rest} open the old site` : "sidebar: no page links out to the old site", ext.length === rest && ext.every((s) => s.href.startsWith("https://stockalertappkovich.com/")), `${ext.length} external`);
 
   // An unknown path inside the section (every page is ported since P6), then
@@ -859,6 +862,57 @@ try {
   await sleep(1500);
   const afterClose = await menuText();
   check("main window knows the pop-out is open, and when it closes", /open now/.test(whileOpen) && !/open now/.test(afterClose), `open: ${/open now/.test(whileOpen)}, after close: ${/open now/.test(afterClose)}`);
+
+  // ── Breadth (docs/breadth-plan.md: viz-only, read-only) ──
+  // Default settings: by sector, the 200-day SMA, stocks only.
+  await page.evaluate(() => localStorage.removeItem("stock-alerts:breadth:v1"));
+  await page.goto(vizUrl("/breadth"), { waitUntil: "domcontentloaded" });
+  const breadthReady = await waitFor(page, async () => (await page.$$('[data-testid="breadth-row"]')).length > 0, 120000, "breadth rows");
+  const breadthRows = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('[data-testid="breadth-row"]')].map((tr) => {
+        const of = (sel) => /^(\d+) of (\d+)$/.exec(tr.querySelector(sel)?.getAttribute("title") ?? "");
+        const a = of('[data-testid="breadth-pct-above"]');
+        const b = of('[data-testid="breadth-pct-below"]');
+        return { group: tr.querySelector("button")?.textContent ?? "", names: Number(tr.querySelector("[data-names]")?.getAttribute("data-names")), above: a ? +a[1] : NaN, below: b ? +b[1] : NaN, withData: a ? +a[2] : NaN };
+      }),
+    );
+  const bRows = await breadthRows();
+  const notSum = bRows.filter((r) => r.withData > 0 && r.above + r.below !== r.withData);
+  check(`Breadth: ${bRows.length} sectors, above + below = names with data (one average)`, breadthReady && bRows.length > 5 && notSum.length === 0, notSum.slice(0, 3).map((r) => JSON.stringify(r)).join(" ") || `${bRows.length} rows`);
+  // The same numbers as the service.
+  const svc = await callRead("breadth-actions", "getBreadth", [{ groupBy: "rbics_sector", maType: "sma", periods: [200], combine: "all", filter: { assetType: "Stocks" } }]).catch((e) => ({ error: e.message }));
+  const svcRows = new Map((svc.rows ?? []).map((r) => [r.group, r]));
+  const differ = bRows.filter((r) => {
+    const x = svcRows.get(r.group);
+    return !x || x.names !== r.names || x.above !== r.above || x.withData !== r.withData;
+  });
+  check("Breadth: the table matches GetBreadth", !svc.error && svcRows.size === bRows.length && differ.length === 0, svc.error ?? (differ.slice(0, 3).map((r) => r.group).join(", ") || `${svcRows.size} groups`));
+  // Two averages: names above both plus names below both is at most the names with data.
+  await page.click('[data-testid="breadth-period-50"]');
+  const twoReady = await waitFor(page, () => page.evaluate(() => document.querySelectorAll('[data-testid="breadth-table"] thead th').length === 10), 60000, "two averages");
+  await sleep(500);
+  const bTwo = await breadthRows();
+  const badTwo = bTwo.filter((r) => r.above + r.below > r.withData);
+  check("Breadth: two averages add a column each; above both + below both <= names with data", twoReady && bTwo.length > 5 && badTwo.length === 0, badTwo.slice(0, 3).map((r) => r.group).join(", ") || `${bTwo.length} rows`);
+  // Drill-down: the history chart and every member.
+  const top = bTwo[0];
+  await page.click('[data-testid="breadth-row"] button');
+  const detailReady = await waitFor(page, () => page.evaluate(() => !!document.querySelector('[data-testid="breadth-history-chart"] .recharts-line') && document.querySelectorAll('[data-testid="breadth-member"]').length > 0), 120000, "breadth detail");
+  const bDetail = await page.evaluate(() => ({
+    title: document.querySelector('[data-testid="breadth-detail"] h2')?.textContent ?? "",
+    lines: document.querySelectorAll('[data-testid="breadth-history-chart"] .recharts-line').length,
+    members: document.querySelectorAll('[data-testid="breadth-member"]').length,
+    chartLinks: document.querySelectorAll('[data-testid="breadth-member"] [data-testid="sa-open-in-charts"]').length,
+  }));
+  check(
+    `Breadth: ${top?.group} opens its history (3 lines) and its ${top?.names} members, each with Open in Charts`,
+    detailReady && bDetail.title === top?.group && bDetail.lines === 3 && bDetail.members === top?.names && bDetail.chartLinks === bDetail.members,
+    JSON.stringify(bDetail),
+  );
+  await page.screenshot({ path: path.join(OUT, "new-breadth.png") });
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => localStorage.removeItem("stock-alerts:breadth:v1"));
 
   await page.goto(vizUrl("/"), { waitUntil: "domcontentloaded" });
   await waitFor(page, async () => /Active Alerts/.test(await textOf(page, '[class*="@container/main"]')), 60000, "dashboard again");
