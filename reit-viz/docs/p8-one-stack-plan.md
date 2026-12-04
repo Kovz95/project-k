@@ -2,7 +2,9 @@
 
 Status: **in progress**. Step 0 done (inspection run 2026-12-04, see "What
 Step 0 found"). Step 1 deployed 2026-12-04 (merge 27c683bf) and verified from
-outside. Step 2 built, waiting for the password secret and "go".
+outside. Step 2 (viz login) live 2026-12-04: merge 0b41a484 deployed, then
+`server-p8-login.yml` apply at 16:39 UTC; verify-prod.yml `login` 14/14 and
+`checker` 126/126.
 Parent plan: [stock-alerts-merge-plan.md](stock-alerts-merge-plan.md) (P0–P7
 are built and deployed). This file replaces that plan's short P8 section and
 reorders it after an inventory of the prod box.
@@ -151,7 +153,11 @@ nothing.
 
 ### Step 2: login for viz
 
-Built (branch `feat/p8-step2-login`).
+Live since 2026-12-04 16:39 UTC (merge 0b41a484, then `server-p8-login.yml`
+apply). The apply run found X-Real-IP already set on the HTTPS site, removed
+the :8090 site and deleted its exact ufw rule; ufw still allows 8091–8094 as
+separate rules, a cleanup for later. Signed in from CI: `login` 14/14,
+`checker` 126/126.
 
 - **The login** (`server/auth.ts`): one password, kept in `/opt/reit-viz/.env`
   as a scrypt hash (`VIZ_LOGIN_HASH`), plus a random `VIZ_SESSION_SECRET`.
