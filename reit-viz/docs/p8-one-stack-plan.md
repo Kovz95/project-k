@@ -19,9 +19,18 @@ Step 7 (archive the old repo) done 2026-12-04. Step 3 (viz in Docker) live
 18:40 UTC (pm2 stopped, the container answered within seconds, the pm2 entry
 deleted), with the alert services and worker left running. Then
 verify-prod.yml `login` 22/22 and `checker` 108/108 against the container,
-and `server-p8-viz.yml` inspect: healthy, no restarts, 95 MB. Step 5 (delete
-the old UI) built 2026-12-04 on branch `feat/p8-step5-delete-ui`; see "Step 5
-as built". Step 6 waits for the container's first nightly cycle.
+and `server-p8-viz.yml` inspect: healthy, no restarts, 95 MB.
+
+Step 5 (delete the old UI) is live, 2026-12-04; see "Step 5 as built".
+- The first push (merge 58003872) failed its Go gate, so nothing deployed.
+  `TestAlertSortKeysMatchUI` read the sort keys from the deleted Next file.
+- The fix (merge d38c3097) deployed in run 47402701440, at 19:04 UTC. The
+  `stockalert-web` container and image were removed, and 8501 is gone.
+- The Go services and the worker weren't recreated: comment-only changes
+  build the same images. Only viz restarted.
+- Checked afterwards with verify-prod.yml: `login` 22/22, `checker` 108/108.
+
+Step 6 waits for the container's first nightly cycle.
 
 Parent plan: [stock-alerts-merge-plan.md](stock-alerts-merge-plan.md) (P0–P7
 are built and deployed). This file replaces that plan's short P8 section and
@@ -396,6 +405,10 @@ The original plan:
   page has a redirect" check is gone with the pages; the old-path list is fixed.
 - **CI:** deploy-stack.yml's `test-ui` job and stockalert-ci.yml's `web` job
   are removed.
+- **A Go test reads viz:** `TestAlertSortKeysMatchUI` (alert_service) checks
+  the handler's sort keys against `ALERT_SORT_KEYS` in
+  `reit-viz/client/src/stock-alerts/lib/alert-sort.ts`. It needs the whole
+  repo checked out, which both CI workflows do.
 - **Docs:** root `CLAUDE.md` (the section is edited directly now),
   `stockalert/Claude.md` (architecture, stack, tree, front-end, codegen,
   local dev, ports, conventions, commands), `stockalert/README.md` (a banner,
