@@ -5,6 +5,10 @@
 //               /api/sa from source against the local alert stack)
 //   oldSiteBase default http://localhost:8501 (the Next UI on the same backend)
 //   Prod:  node scripts/verify-stock-alerts.mjs https://45-63-20-126.sslip.io https://stockalertappkovich.com
+//   With the site login on (server/auth.ts), set VIZ_PASSWORD: the checker signs in
+//   once and every tab and API read carries the session. CI runs it this way
+//   (.github/workflows/verify-prod.yml); CHROME_PATH and PUPPETEER_DIR point it
+//   at a browser and a puppeteer-core install other than this machine's.
 //
 // Read-only: in viz every non-GET /api call is refused except the listed read
 // actions of /api/sa, and /api/kv + /api/workspaces are compared before and
@@ -19,7 +23,7 @@ import { createRequire } from "module";
 import fs from "fs";
 import os from "os";
 import path from "path";
-const require = createRequire("C:/Users/NickK/AppData/Roaming/npm/node_modules/");
+const require = createRequire(process.env.PUPPETEER_DIR || "C:/Users/NickK/AppData/Roaming/npm/node_modules/");
 const puppeteer = require("puppeteer-core");
 
 const BASE = (process.argv[2] || "http://localhost:5210").replace(/\/$/, "");
@@ -27,6 +31,32 @@ const OLD = (process.argv[3] || "http://localhost:8501").replace(/\/$/, "");
 const OUT = process.env.VERIFY_OUT || path.join(os.tmpdir(), "verify-stock-alerts");
 fs.mkdirSync(OUT, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// The site login: sign in once when it is on (a POST to /login, not /api, so the
+// read-only guard below never sees it), then send the session everywhere.
+const SESSION = await (async () => {
+  const st = await fetch(`${BASE}/api/auth/status`).then((r) => (r.ok ? r.json() : null), () => null);
+  if (!st?.enabled) return "";
+  if (!process.env.VIZ_PASSWORD) {
+    console.error(`${BASE} has the login on: set VIZ_PASSWORD to run the checker against it.`);
+    process.exit(2);
+  }
+  const r = await fetch(`${BASE}/login`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ password: process.env.VIZ_PASSWORD }) });
+  const c = (r.headers.getSetCookie?.() ?? []).map((x) => x.split(";")[0]).find((x) => x.startsWith("viz_session="));
+  if (!r.ok || !c) {
+    console.error(`sign-in to ${BASE} failed: HTTP ${r.status}`);
+    process.exit(2);
+  }
+  console.log(`signed in to ${BASE}`);
+  return c.slice("viz_session=".length);
+})();
+const authHeaders = () => (SESSION ? { cookie: `viz_session=${SESSION}` } : {});
+/** Gives a browser context the session cookie (no-op with the login off). */
+async function signInContext(ctx) {
+  if (!SESSION) return;
+  const u = new URL(BASE);
+  await ctx.setCookie({ name: "viz_session", value: SESSION, domain: u.hostname, path: "/", httpOnly: true, secure: u.protocol === "https:", sameSite: "Lax" });
+}
 
 // Actions a page may call while it is checked. Anything else through /api/sa is refused.
 const READ_ACTIONS = new Set([
@@ -423,7 +453,7 @@ async function callRead(module, fn, args) {
   if (!READ_ACTIONS.has(`${module}.${fn}`)) throw new Error(`${module}.${fn} is not a read action`);
   const r = await fetch(`${BASE}/api/sa/${module}/${fn}`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...authHeaders() },
     body: JSON.stringify({ args }),
   });
   const body = JSON.parse(await r.text()); // a long call starts with heartbeat spaces
@@ -448,7 +478,7 @@ async function snapshotStores() {
   const out = {};
   for (const p of ["/api/kv", "/api/workspaces"]) {
     try {
-      const r = await fetch(BASE + p);
+      const r = await fetch(BASE + p, { headers: authHeaders() });
       const j = await r.json();
       const rows = Array.isArray(j) ? j : Array.isArray(j?.items) ? j.items : Object.entries(j ?? {}).map(([key, v]) => ({ key, ...(typeof v === "object" && v ? v : {}) }));
       out[p] = rows.map((x) => `${x.key ?? x.id ?? x.name}@${x.updatedAt ?? x.updated_at ?? ""}`).sort().join("\n");
@@ -622,14 +652,16 @@ async function compare(p, label, nu, old) {
 }
 
 const browser = await puppeteer.launch({
-  executablePath: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+  executablePath: process.env.CHROME_PATH || "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
   headless: true,
   acceptInsecureCerts: true,
   // Both tabs keep running their timers while the other one is in front.
-  args: ["--ignore-certificate-errors", "--window-size=1440,900", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows"],
+  args: ["--ignore-certificate-errors", "--window-size=1440,900", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", ...(process.env.CI ? ["--no-sandbox"] : [])],
   defaultViewport: { width: 1440, height: 900 },
   protocolTimeout: 180000,
 });
+
+await signInContext(browser.defaultBrowserContext());
 
 try {
   const before = await snapshotStores();
@@ -982,6 +1014,7 @@ try {
   // local dev server this load sometimes never reached DOMContentLoaded after
   // the redirect checks above, in the same context.
   const kioskContext = await browser.createBrowserContext();
+  await signInContext(kioskContext);
   const kiosk = await kioskContext.newPage();
   const kioskStreams = [];
   await guard(kiosk, refused);

@@ -1,4 +1,7 @@
 import "./lib/noNegativeZero"; // first: no "-0.00" anywhere (see file)
+// second, before any module can make a request: an expired login sends the page
+// to /login (server/auth.ts). Imports run in order; a call here would run last.
+import "./lib/loginRedirect";
 // next: the data mode, before anything reads browser storage (see file)
 import { checkBootDataMode } from "./lib/dataModeBoot";
 import { startDataModeWatch } from "./lib/dataMode";

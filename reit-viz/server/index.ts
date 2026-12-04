@@ -2,6 +2,7 @@ import express, { type Request, Response, NextFunction } from "express";
 import compression from "compression";
 import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
+import { installAuth } from "./auth";
 import { createServer } from "http";
 import fs from "fs";
 import path from "path";
@@ -90,6 +91,10 @@ app.use((req, res, next) => {
 
   next();
 });
+
+// Single-password login (server/auth.ts; on when the .env loaded above has
+// VIZ_LOGIN_HASH). After the body parsers, before every route and the client.
+installAuth(app, { log: (m) => log(m, "auth") });
 
 (async () => {
   // Data-source modes: create data/modes/<mode>/ and move a pre-modes dataset

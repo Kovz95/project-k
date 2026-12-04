@@ -12,6 +12,7 @@
 // read lock and fill the same cache as a user request.
 import fs from "fs";
 import path from "path";
+import { internalHeaders } from "./auth";
 
 interface Entry {
   method: "GET" | "POST";
@@ -134,7 +135,7 @@ async function runPrewarm(reason: string, opts: { port: number; signature: () =>
         const t = Date.now();
         const resp = await fetch(`http://127.0.0.1:${opts.port}${e.path}${e.query ?? ""}`, {
           method: e.method,
-          headers: { "content-type": "application/json", [PREWARM_HEADER]: "1" },
+          headers: { "content-type": "application/json", [PREWARM_HEADER]: "1", ...internalHeaders() },
           body: e.method === "POST" ? JSON.stringify(body ?? {}) : undefined,
         });
         await resp.arrayBuffer();

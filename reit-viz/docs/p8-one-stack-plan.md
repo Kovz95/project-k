@@ -1,7 +1,8 @@
 # P8: one stack and cut-over — detailed plan
 
-Status: **planned 2026-12-04**. Step 0 done (inspection run 2026-12-04, see
-"What Step 0 found"); Step 1 built, waiting for "go".
+Status: **in progress**. Step 0 done (inspection run 2026-12-04, see "What
+Step 0 found"). Step 1 deployed 2026-12-04 (merge 27c683bf) and verified from
+outside. Step 2 built, waiting for the password secret and "go".
 Parent plan: [stock-alerts-merge-plan.md](stock-alerts-merge-plan.md) (P0–P7
 are built and deployed). This file replaces that plan's short P8 section and
 reorders it after an inventory of the prod box.
@@ -95,7 +96,7 @@ prod. The site stays up through every step, and every step can be rolled back.
 |---|---|---|---|
 | 0 | Read-only server inspection workflow | nothing (a workflow-only push) | n/a |
 | 1 | Close the exposed ports | stockalert + viz | revert the commit |
-| 2 | Login for viz | viz | unset the password |
+| 2 | Login for viz | viz, then `server-p8-login.yml` apply | `server-p8-login.yml` rollback (login off, nginx restored) |
 | 3 | viz into Docker, one deploy workflow | both, as one | stop the container, `pm2 start` |
 | 4 | stockalertappkovich.com serves viz, with redirects | nginx via workflow | restore the nginx backup |
 | 5 | Delete the Next UI, `gen/ts`, pnpm; update docs | stack | revert the commit |
@@ -150,25 +151,53 @@ nothing.
 
 ### Step 2: login for viz
 
-- One password, kept in `/opt/reit-viz/.env` as a scrypt hash
-  (`VIZ_LOGIN_HASH`), plus a random `VIZ_SESSION_SECRET`.
-- `POST /login` sets an HMAC-signed cookie: HttpOnly, Secure, SameSite=Lax,
-  valid 30 days. Login attempts are rate-limited per IP, and `/logout` clears
-  the cookie.
-- Every request needs the cookie (pages, assets, `/api/*`, the inbox stream)
-  except `/login` and `/healthz`. Pages redirect to `/login`, the API answers
-  401, and the client reloads to the login page on a 401.
-- No hash configured means no login, so local development is unchanged.
-  Production logs a warning.
-- Go-live: you set the password with `gh secret set VIZ_LOGIN_PASSWORD` (typed
-  by you, never seen by me). The deploy hashes it into the server's `.env`.
-- The checker scripts read the password from a local environment variable and
-  log in first.
-- nginx's plain-HTTP viz site on port 8090 would send the password unencrypted.
-  It goes in the same step: remove that site and its ufw rule, with an
-  nginx-workflow backup. https on the sslip.io address stays.
-- The old Next UI has no login either until Step 4 replaces it, so Step 4
-  shouldn't wait long after this.
+Built (branch `feat/p8-step2-login`).
+
+- **The login** (`server/auth.ts`): one password, kept in `/opt/reit-viz/.env`
+  as a scrypt hash (`VIZ_LOGIN_HASH`), plus a random `VIZ_SESSION_SECRET`.
+  `POST /login` sets an HMAC-signed cookie (HttpOnly, SameSite=Lax, Secure in
+  production, 30 days). The signing key also depends on the hash, so changing
+  the password signs everyone out. Failed logins are limited to 20 per 15
+  minutes per address (X-Real-IP from nginx). `/logout` clears the cookie, and
+  the nav bar has a sign-out button while the login is on.
+- **What it covers:** every request (pages, assets, `/api/*`, the bridge, the
+  inbox stream) except `/login`, `/logout`, `/healthz` and `/api/auth/status`.
+  Pages redirect to `/login?next=…`, and the login page keeps the `#/route`, so a
+  bookmark comes back to the same view. The API answers 401 with
+  `X-Login-Required: 1`, and the client sends the page to the login on that
+  (`client/src/lib/loginRedirect.ts`, one wrapper around `fetch`).
+- **viz's calls to itself** (the screen-alert, setups-log and Vs-model worker
+  threads, scan prewarm) carry a per-process random token (`X-Viz-Internal`)
+  instead of a cookie. It never leaves the process.
+- **Off without a hash:** no `VIZ_LOGIN_HASH` means no login, so local development
+  is unchanged and the code deploys inert. Production logs a warning while it's off.
+- **Turning it on in prod** takes two moves. First the code deploys (login still
+  off, site unchanged). Then `.github/workflows/server-p8-login.yml` runs
+  `apply`:
+  - the runner hashes the `VIZ_LOGIN_PASSWORD` secret; only the hash reaches
+    the box;
+  - it writes `.env`, adds X-Real-IP to the HTTPS nginx site, and removes the
+    plain-HTTP :8090 site, which would send the password unencrypted. An exact
+    `8090/tcp` ufw rule goes too; a range rule is left alone;
+  - it restarts viz and waits for the login to be on.
+
+  Backups go to `/root/p8-login-backup`. `rollback` turns the login off and
+  restores nginx. Running `apply` again with a new secret changes the password.
+- **Checking prod with the login on:** `.github/workflows/verify-prod.yml`
+  holds the password as a secret. It has three modes:
+  - `login`: an end-to-end test of the login;
+  - `read`: one get/list/search bridge read, through `scripts/prod-read.mjs`;
+  - `checker`: the full `verify-stock-alerts.mjs` in headless Chrome.
+
+  Locally, both scripts take `VIZ_PASSWORD`.
+- **Tests:** `npx tsx scripts/auth.test.ts` (12). A production build was run
+  from an empty scratch folder with the login on, and checked in Chrome: a
+  bookmark redirects and comes back, a wrong password shows an error, the cookie
+  flags are right, the sign-out button works, and an expired session sends the
+  page to the login and back. The checker signed in and passed 124/126; the two
+  failures were Charts with no price data in the scratch folder.
+- The old Next UI has no login until Step 4 replaces it, so Step 4 shouldn't
+  wait long after this.
 
 ### Step 3: viz into Docker, one deploy workflow
 
@@ -255,7 +284,7 @@ nothing.
 |---|---|
 | Step 0 | "go" to push the inspection workflow and run it (read-only) |
 | Step 1 | "go" to deploy, after we look at the inspection output |
-| Step 2 | the password, set by you as a GitHub secret (`gh secret set VIZ_LOGIN_PASSWORD`) |
+| Step 2 | the password, set by you as a GitHub secret (`gh secret set VIZ_LOGIN_PASSWORD`), then "go" to deploy the code and run `server-p8-login.yml` apply |
 | Step 3 | "go" for the cut-over deploy (best on a weekday morning UTC, between scheduled runs) |
 | Step 4 | "go" for the nginx change |
 | Step 7 | "go" to archive the old repo |

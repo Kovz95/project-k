@@ -2,6 +2,8 @@
 // worker thread (server/alerts/worker.ts, server/setupsLog/worker.ts): window.location
 // (API base), an in-memory localStorage, and a fetch that resolves relative "/api/…"
 // URLs against this server. IndexedDB is simply absent (loaders treat that as a miss).
+import { internalHeaders } from "../auth";
+
 export function installBrowserStandIns(base: string): void {
   const mem = new Map<string, string>();
   const storage = {
@@ -24,6 +26,13 @@ export function installBrowserStandIns(base: string): void {
   g.self = g.window;
   const realFetch = globalThis.fetch;
   // Resolve like a browser on the site root: "/api/x" AND bare "data/macro/x.json"
-  // (lib/macroStatic fetches without a leading slash).
-  g.fetch = (u: any, init?: any) => realFetch(typeof u === "string" && !/^[a-z][a-z0-9+.-]*:/i.test(u) ? new URL(u, `${base}/`).href : u, init);
+  // (lib/macroStatic fetches without a leading slash). Requests to this server
+  // carry the internal token past the login (server/auth.ts); nothing else does.
+  g.fetch = (u: any, init?: any) => {
+    const url = typeof u === "string" && !/^[a-z][a-z0-9+.-]*:/i.test(u) ? new URL(u, `${base}/`).href : u;
+    if (typeof url !== "string" || !url.startsWith(`${base}/`)) return realFetch(url, init);
+    const headers = new Headers(init?.headers);
+    for (const [k, v] of Object.entries(internalHeaders())) headers.set(k, v);
+    return realFetch(url, { ...init, headers });
+  };
 }

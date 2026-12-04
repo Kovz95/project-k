@@ -181,7 +181,8 @@ jobs:
               done
               echo "listening on: ${LISTEN:-not yet}"
               APP_PORT="${LISTEN##*:}"
-              [ -n "$LISTEN" ] && curl -s -o /dev/null -m 20 -w "127.0.0.1:$APP_PORT -> %{http_code}\n" "http://127.0.0.1:$APP_PORT/" || true
+              # /healthz answers without the site login (server/auth.ts).
+              [ -n "$LISTEN" ] && curl -s -o /dev/null -m 20 -w "127.0.0.1:$APP_PORT/healthz -> %{http_code}\n" "http://127.0.0.1:$APP_PORT/healthz" || true
             else
               echo "::error::pm2 restart failed — rolling back dist"
               rm -rf "$VDIR/dist" && mv "$VDIR/dist.prev" "$VDIR/dist"

@@ -1,0 +1,103 @@
+name: Verify prod (signed in)
+
+# Checks prod with the site login on (reit-viz/server/auth.ts,
+# reit-viz/docs/p8-one-stack-plan.md Step 2). The password stays in the
+# VIZ_LOGIN_PASSWORD secret. Read-only; manual dispatch only.
+#   checker — reit-viz/scripts/verify-stock-alerts.mjs against prod viz and the
+#             old site (headless Chrome); screenshots uploaded as an artifact
+#   read    — one bridge read: reit-viz/scripts/prod-read.mjs <action> <args>
+#             (get*/list*/search* functions only)
+#   login   — the login itself: wrong password refused, right one signs in,
+#             pages and API locked without it, the bridge works with it,
+#             /healthz open, plain-HTTP :8090 closed
+
+on:
+  workflow_dispatch:
+    inputs:
+      what:
+        description: "checker | read | login"
+        required: true
+        default: login
+      action:
+        description: "read: <module>.<fn>, e.g. scheduler-actions.getSchedulerStatus"
+        required: false
+        default: scheduler-actions.getSchedulerStatus
+      args:
+        description: "read: JSON array of arguments"
+        required: false
+        default: "[]"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VIZ: https://45-63-20-126.sslip.io
+      OLD: https://stockalertappkovich.com
+      VIZ_PASSWORD: ${{ secrets.VIZ_LOGIN_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: reit-viz/scripts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Login
+        if: github.event.inputs.what == 'login'
+        run: |
+          set -u
+          fail=0
+          ok() { echo "PASS  $*"; }
+          bad() { echo "FAIL  $*"; fail=1; }
+          code() { curl -s -o /dev/null -m 30 -w "%{http_code}" "$@"; }
+          st="$(curl -s -m 30 "$VIZ/api/auth/status")"
+          echo "auth status: $st"
+          echo "$st" | grep -q '"enabled":true' && ok "login is on" || bad "login is not on"
+          [ "$(code "$VIZ/healthz")" = 200 ] && ok "/healthz open" || bad "/healthz"
+          [ "$(code -H 'accept: text/html' "$VIZ/")" = 302 ] && ok "page redirects to /login" || bad "page not redirected"
+          [ "$(code "$VIZ/api/workspaces")" = 401 ] && ok "API locked" || bad "API not locked"
+          [ "$(code -X POST -H 'content-type: application/json' -d '{"args":[]}' "$VIZ/api/sa/scheduler-actions/getSchedulerStatus")" = 401 ] && ok "bridge locked" || bad "bridge not locked"
+          [ "$(code -X POST -H 'content-type: application/json' -H 'accept: application/json' -d '{"password":"definitely-not-it"}' "$VIZ/login")" = 401 ] && ok "wrong password refused" || bad "wrong password not refused"
+          if [ -z "$VIZ_PASSWORD" ]; then bad "VIZ_LOGIN_PASSWORD secret not set"; exit 1; fi
+          jar="$(mktemp)"
+          body="$(node -e 'process.stdout.write(JSON.stringify({password: process.env.VIZ_PASSWORD}))')"
+          [ "$(curl -s -o /dev/null -m 30 -w '%{http_code}' -c "$jar" -X POST -H 'content-type: application/json' -H 'accept: application/json' --data-binary @- "$VIZ/login" <<< "$body")" = 200 ] && ok "right password signs in" || bad "sign-in failed"
+          grep -q viz_session "$jar" && ok "session cookie set" || bad "no session cookie"
+          curl -s -m 30 -b "$jar" "$VIZ/api/auth/status" | grep -q '"loggedIn":true' && ok "session accepted" || bad "session not accepted"
+          [ "$(code -b "$jar" -H 'accept: text/html' "$VIZ/")" = 200 ] && ok "page loads signed in" || bad "page signed in"
+          [ "$(code -b "$jar" "$VIZ/api/workspaces")" = 200 ] && ok "API works signed in" || bad "API signed in"
+          [ "$(code -b "$jar" -X POST -H 'content-type: application/json' -d '{"args":[]}' "$VIZ/api/sa/scheduler-actions/getSchedulerStatus")" = 200 ] && ok "bridge works signed in" || bad "bridge signed in"
+          rm -f "$jar"
+          if timeout 8 bash -c 'exec 3<>/dev/tcp/45.63.20.126/8090' 2>/dev/null; then bad ":8090 (plain HTTP) still open"; else ok ":8090 closed"; fi
+          [ "$(code "$OLD/")" = 200 ] && ok "old site 200" || bad "old site"
+          exit $fail
+
+      - name: Read
+        if: github.event.inputs.what == 'read'
+        env:
+          ACTION: ${{ github.event.inputs.action }}
+          ARGS: ${{ github.event.inputs.args }}
+        run: VIZ_BASE="$VIZ" node reit-viz/scripts/prod-read.mjs "$ACTION" "$ARGS"
+
+      - name: Checker
+        if: github.event.inputs.what == 'checker'
+        run: |
+          mkdir -p "$RUNNER_TEMP/pp" && cd "$RUNNER_TEMP/pp" && npm init -y > /dev/null && npm i --silent puppeteer-core@25.1.0
+          cd "$GITHUB_WORKSPACE/reit-viz"
+          CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable)" \
+          PUPPETEER_DIR="$RUNNER_TEMP/pp/node_modules/" \
+          VERIFY_OUT="$RUNNER_TEMP/shots" \
+            node scripts/verify-stock-alerts.mjs "$VIZ" "$OLD"
+
+      - name: Screenshots
+        if: always() && github.event.inputs.what == 'checker'
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-stock-alerts-shots
+          path: ${{ runner.temp }}/shots
+          retention-days: 7
+          if-no-files-found: ignore
