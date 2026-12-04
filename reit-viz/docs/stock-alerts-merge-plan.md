@@ -1,6 +1,6 @@
 # Stock alert app → viz: full merger plan
 
-**Date:** 2026-12-03 · **Status:** P0 deployed (`e6bde339`); P1 deployed (`43f41afb`); P2 deployed (`f5496e51`); P3 deployed (`ae8c2c17`); P4 deployed (`7b242564`); P5 deployed (`a8c29132`); P6 deployed (`af0ff8dc`); P7 deployed (`e4a4bf16`)
+**Date:** 2026-12-03 · **Status:** P0 deployed (`e6bde339`); P1 deployed (`43f41afb`); P2 deployed (`f5496e51`); P3 deployed (`ae8c2c17`); P4 deployed (`7b242564`); P5 deployed (`a8c29132`); P6 deployed (`af0ff8dc`); P7 deployed (`e4a4bf16`); P8 done 2026-12-04, step by step in [p8-one-stack-plan.md](p8-one-stack-plan.md): viz in Docker, one deploy, login, stockalertappkovich.com → viz, Next UI deleted, pm2 gone, old repo archived. **The merger is complete.**
 
 ## The ask
 

@@ -1,6 +1,6 @@
 # P8: one stack and cut-over — detailed plan
 
-Status: **in progress**. Step 0 done (inspection run 2026-12-04, see "What
+Status: **built** (all steps done 2026-12-04; the first nightly cycle in the container is checked below). Step 0 done (inspection run 2026-12-04, see "What
 Step 0 found"). Step 1 deployed 2026-12-04 (merge 27c683bf) and verified from
 outside. Step 2 (viz login) live 2026-12-04: merge 0b41a484 deployed, then
 `server-p8-login.yml` apply at 16:39 UTC; verify-prod.yml `login` 14/14 and
@@ -30,7 +30,10 @@ Step 5 (delete the old UI) is live, 2026-12-04; see "Step 5 as built".
   build the same images. Only viz restarted.
 - Checked afterwards with verify-prod.yml: `login` 22/22, `checker` 108/108.
 
-Step 6 waits for the container's first nightly cycle.
+Step 6 (viz off pm2) done 2026-12-04, at the user's go, ahead of the first
+nightly cycle; see "Step 6 as built". Merge 68e10e4b; its deploy (run
+47413333857) recreated nothing, and verify-prod.yml `login` passed 22/22. The
+nightly outputs are checked after tonight's run.
 
 Parent plan: [stock-alerts-merge-plan.md](stock-alerts-merge-plan.md) (P0–P7
 are built and deployed). This file replaces that plan's short P8 section and
@@ -429,6 +432,33 @@ The original plan:
   UI, and this plan's as-built notes.
 
 ### Step 6: remove pm2
+
+#### Step 6 as built
+
+- Done at the user's go before the first nightly cycle, on this evidence: the
+  container's boot catch-ups had written to `/state` (the ADV refresh, 8,979
+  of 9,400 symbols, at 19:10; earnings at 19:06), and its log showed no
+  errors. Removing pm2 only deletes files, which a revert brings back.
+- **Deleted:** `deploy-full.yml`, `reit-viz/ecosystem.config.cjs`, and
+  `server-p8-viz.yml`'s `rollback-pm2` mode (`inspect | restart` remain).
+- **deploy-stack.yml:** the one-time cut-over code is gone. In its place a
+  guard: if pm2 ever lists `reit-viz` again, the deploy stops before starting
+  the container, because two copies would run the nightly jobs on the same
+  data. It reads only `pm2 jlist`'s JSON line, so a `[PM2][WARN] …` line
+  can't hide the entry; tested against five `jlist` outputs.
+- **Other workflows:** `server-p8-login.yml` restarts the container only, and
+  `server-diag.yml` reads the container's log instead of pm2's log files.
+  `server-p8-inspect.yml` (Step 0) and `server-yc-remove.yml` stay as they
+  were.
+- **`server-p8-viz.yml` inspect** also prints the container's log lines from
+  the nightly jobs, any error lines, and the yield-correlation file's date.
+- **`prod-read.mjs`** also allows `price-database-actions.loadPriceData`, by
+  exact name, so stored bars can be read on prod.
+- **Undoing a bad viz release** that passed its health check: revert it on
+  `main`. A release that fails the health check is replaced by
+  `stockalert-viz:prev` automatically.
+
+#### The original plan
 
 - After the container has run through a nightly cycle, check that the files
   Step 0 listed have fresh dates (ADV cache, RS ratings, yield correlations,
