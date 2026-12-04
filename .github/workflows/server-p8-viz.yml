@@ -60,9 +60,18 @@ jobs:
                 docker inspect -f 'started {{.State.StartedAt}}  restarts {{.RestartCount}}  health {{.State.Health.Status}}' stockalert-viz 2>/dev/null || true
                 docker stats --no-stream --format '{{.Name}}  cpu {{.CPUPerc}}  mem {{.MemUsage}}' stockalert-viz 2>/dev/null || true
                 h "viz log (last 60 lines, request lines left out)"
-                docker logs --tail 400 stockalert-viz 2>&1 | grep -v "\] GET /\|\] POST /" | tail -60
+                docker logs --tail 400 stockalert-viz 2>&1 | grep -v "\] GET /\|\] POST /" | tail -60 || true
+                # The container is re-created by each deploy, so its log covers
+                # only the time since then.
+                h "nightly jobs in this container's log (since $(docker inspect -f '{{.State.StartedAt}}' stockalert-viz 2>/dev/null | cut -c1-16))"
+                docker logs stockalert-viz 2>&1 \
+                  | grep -E '^\[(alerts|setups-log|vs-models|yc|abs-direction|adv-nightly|rs-nightly|macro-refresh)\]' \
+                  | grep -v '^\[alerts\] #' | tail -50 || true
+                echo "per-alert lines ([alerts] #id): $(docker logs stockalert-viz 2>&1 | grep -c '^\[alerts\] #' || true)"
+                h "errors in this container's log"
+                docker logs stockalert-viz 2>&1 | grep -v "\] GET /\|\] POST /" | grep -iE "error|failed|exception" | tail -20 || true
                 h "nightly outputs (Step 6 checklist)"
-                cd "$VIZ" && ls -la --time-style=+'%Y-%m-%d %H:%M' data/adv-cache.json data/earnings-last.json data/modes/*/rs-ratings.json data/modes/*/abs-direction.json 2>/dev/null | awk '{print $6, $7, $8}'
+                cd "$VIZ" && ls -la --time-style=+'%Y-%m-%d %H:%M' data/adv-cache.json data/earnings-last.json data/modes/*/rs-ratings.json data/modes/*/abs-direction.json data/modes/*/yield-corr/data.json 2>/dev/null | awk '{print $6, $7, $8}'
                 echo "newest data/macro file: $(ls -t data/macro/ 2>/dev/null | head -1) $(stat -c '%y' "data/macro/$(ls -t data/macro/ | head -1)" 2>/dev/null | cut -c1-16)"
                 free -m | head -2; df -h / | tail -1
                 ;;
