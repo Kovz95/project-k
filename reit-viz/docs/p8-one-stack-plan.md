@@ -1,6 +1,7 @@
 # P8: one stack and cut-over — detailed plan
 
-Status: **planned 2026-12-04**. Step 0 and Step 1 are being prepared.
+Status: **planned 2026-12-04**. Step 0 done (inspection run 2026-12-04, see
+"What Step 0 found"); Step 1 built, waiting for "go".
 Parent plan: [stock-alerts-merge-plan.md](stock-alerts-merge-plan.md) (P0–P7
 are built and deployed). This file replaces that plan's short P8 section and
 reorders it after an inventory of the prod box.
@@ -19,12 +20,12 @@ reorders it after an inventory of the prod box.
 
 ## What the inventory found (2026-12-04)
 
-1. **Five internal ports are open to the internet.** A plain TCP connect from
+1. **Internal ports are open to the internet.** A plain TCP connect from
    outside succeeds on 8081 (Envoy: the whole alert API, no auth), 5433
-   (Postgres), 6378 (Redis, which the compose file starts with no password),
-   8501 (the old Next UI, bypassing nginx) and 8090 (viz under pm2, bypassing
-   nginx). Docker-published ports skip the host firewall, and viz listens on
-   `0.0.0.0`. An unauthenticated Redis on the internet is the most urgent item:
+   (Postgres), 6378 (Redis, which the compose file starts with no password) and
+   8501 (the old Next UI, bypassing nginx). viz under pm2 listens on
+   `0.0.0.0:3000`, and ufw allows 3000. Docker-published ports skip the host
+   firewall. An unauthenticated Redis on the internet is the most urgent item:
    anyone can read or flush the job queue, and it is a common way into a box.
 2. **Neither site has a login,** and viz's `/api/sa` bridge exposes every
    alert action, deletes included, to anyone who finds the sslip.io address.
@@ -51,10 +52,39 @@ reorders it after an inventory of the prod box.
    existing pattern is `inspect | apply | rollback`
    (`server-nginx-http2.yml`).
 
-Still unknown, so Step 0 inspects them: what nginx proxies each site to
-(127.0.0.1, `localhost`, or the public IP), the host's timezone, Python and
-docker-compose versions, what is in `/opt/reit-viz/scripts`, the `.env` key
-names, host cron jobs, and which data files the nightly jobs touch.
+### What Step 0 found (inspection run 2026-12-04)
+
+- **Host:** Debian 12 (bookworm), 4 CPUs, 8 GB RAM, 62 GB free disk, UTC.
+  Docker 20.10, `docker-compose` v2.20 (profiles work). Python 3.11 with
+  numpy, pyxlsb and openpyxl. That's the same OS and Python as viz's
+  `node:22-bookworm` base, so the hand-compiled `.so` files are compatible.
+  viz runs on Node 20 under pm2.
+- **nginx sites:**
+
+  | Site file | Serves | Proxies to |
+  |---|---|---|
+  | `reit-viz-https` | 45-63-20-126.sslip.io (443) | `127.0.0.1:3000` |
+  | `reit-viz` | any host on plain-HTTP port 8090 (ufw allows it) | `127.0.0.1:3000` |
+  | `streamlit` | stockalertappkovich.com (80, 443) | upstream `127.0.0.1:8501` |
+  | `stock-alert-app` | the bare IP on port 80 | `localhost:8501` |
+  | `cut-plan`, `cut-plan-https` | another app: `tracker.…sslip.io`, port 8092 | `127.0.0.1:8192` |
+
+- **pm2:** `reit-viz` (PORT 3000, no `STOCKALERT_GRPC_ENDPOINT`, so the
+  default `127.0.0.1:8081`) and `cut-plan-app`. `ecosystem.config.cjs`'s 8090
+  is stale.
+- **viz data:** `data/` 3.4 GB, `backups/` 5.2 GB, `data.db` 266 MB with a
+  1.7 GB WAL. `.env` holds `FMP_API_KEY` and `ANTHROPIC_API_KEY`.
+  Nightly outputs to check in Step 6: `data/adv-cache.json`,
+  `data/modes/<mode>/rs-ratings.json` and `abs-direction.json`,
+  `data/earnings-last.json`, and `data/macro/*`.
+- **Not ours, but on the same box:**
+  - a native PostgreSQL listening publicly on 5432 (ufw allows it);
+  - an earnings-transcript cron job;
+  - netdata, bound to localhost;
+  - `stockviz-sync.timer`, a OneDrive sync that fails every 5 minutes because
+    its folder (`/root/Stock visualizer app`) is gone.
+  ufw also allows 8000, 8080, 8091 and 8093–8094, with nothing listening on
+  them.
 
 ## The steps
 
@@ -98,16 +128,22 @@ nothing.
   UI on `127.0.0.1` only (`127.0.0.1:5433:5432` and so on). Local development
   is unaffected because local tools already use `localhost`.
 - viz listens on `LISTEN_HOST` (default `0.0.0.0`, as now). `deploy-full.yml`
-  exports `LISTEN_HOST=127.0.0.1` before `pm2 restart`, so 8090 stays
-  reachable from nginx but not from outside.
-- Before merging, Step 0 must confirm that both nginx sites proxy to
-  `127.0.0.1` or `localhost`, and that viz's `.env` doesn't point
-  `STOCKALERT_GRPC_ENDPOINT` at the public IP.
+  exports `LISTEN_HOST=127.0.0.1` before `pm2 restart`, so 3000 stays
+  reachable from nginx but not from outside. The deploy log prints the address
+  it listens on.
+- Step 0 confirmed it's safe:
+  - stockalertappkovich.com's upstream is `127.0.0.1:8501`;
+  - both viz sites proxy to `127.0.0.1:3000`;
+  - viz uses the default `127.0.0.1:8081`.
+  The bare-IP site (`stock-alert-app`) proxies to `localhost:8501`. nginx tries
+  `::1` first, is refused, and falls back to 127.0.0.1, so it keeps working
+  with an error-log line now and then. Step 4 rewrites that site.
 - Check `GetSchedulerStatus` is idle first. Postgres and Redis containers are
   recreated, which takes seconds; the queue lives in Redis's append-only
   volume.
-- Verify: from outside, 8081, 5433, 6378, 8501 and 8090 refuse connections
+- Verify: from outside, 8081, 5433, 6378, 8501 and 3000 refuse connections
   while 22, 80 and 443 answer; both sites return 200; the checker passes.
+- Still open afterwards, handled in Step 2: nginx's plain-HTTP viz site on 8090.
 - Side effect: grpcurl reads of prod from outside stop working. Prod reads go
   through viz's bridge instead (`POST /api/sa/<module>/<fn>` on the sslip.io
   site; after Step 2, with a login cookie).
@@ -128,6 +164,9 @@ nothing.
   by you, never seen by me). The deploy hashes it into the server's `.env`.
 - The checker scripts read the password from a local environment variable and
   log in first.
+- nginx's plain-HTTP viz site on port 8090 would send the password unencrypted.
+  It goes in the same step: remove that site and its ufw rule, with an
+  nginx-workflow backup. https on the sslip.io address stays.
 - The old Next UI has no login either until Step 4 replaces it, so Step 4
   shouldn't wait long after this.
 
@@ -145,8 +184,10 @@ nothing.
     into `/state`, and sets `DB_PATH=/state/data.db`;
   - so the data stays exactly where pm2 has it: no file moves, and rollback is
     `pm2 start`.
-  - It listens on `0.0.0.0:8090` inside the container, published as
-    `127.0.0.1:8090`, so nginx's upstream doesn't change.
+  - It listens on `0.0.0.0:3000` inside the container, published as
+    `127.0.0.1:3000`, so nginx's upstream doesn't change. The old UI's
+    container also uses 3000 internally, but it's published on 8501, so the two
+    don't clash.
   - It sets `STOCKALERT_GRPC_ENDPOINT=envoy:8081` and the host's timezone.
 - Locally, the service sits behind a compose profile, so `docker compose up`
   doesn't start it unless asked.
@@ -169,8 +210,9 @@ nothing.
 ### Step 4: stockalertappkovich.com serves viz
 
 - A workflow in the same `inspect | apply | rollback` pattern:
-  - back up that site's nginx file outside `sites-enabled`;
-  - point it at `127.0.0.1:8090` with the sslip.io site's settings (inbox
+  - back up both nginx files outside `sites-enabled`;
+  - point `streamlit` (stockalertappkovich.com) and `stock-alert-app` (the
+    bare IP) at `127.0.0.1:3000`, with the sslip.io site's settings (inbox
     stream unbuffered, upload size, timeouts);
   - `nginx -t`, reload, self-test. On failure it restores the backup.
 - Old links: viz's server answers the old Next paths on that host with a 302

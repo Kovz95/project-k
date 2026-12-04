@@ -162,18 +162,26 @@ jobs:
             touch "$VDIR/.env" && chmod 600 "$VDIR/.env"
             FMP_API_KEY="$(grep -o '^FMP_API_KEY=[^[:space:]]*' "$VDIR/.env" | head -1 | cut -d= -f2- || true)"
             if [ -n "$FMP_API_KEY" ]; then export FMP_API_KEY; echo "FMP key found in $VDIR/.env — exporting to $APP env"; else echo "no FMP key in $VDIR/.env — Yahoo fallback"; fi
-            # 3c) Listen on 127.0.0.1 only. nginx proxies to it; on 0.0.0.0 the
-            # app's port was reachable from the internet, past nginx
-            # (reit-viz/docs/p8-one-stack-plan.md, Step 1).
+            # 3c) Listen on 127.0.0.1 only. nginx proxies to it (127.0.0.1:3000,
+            # pm2's stored PORT); on 0.0.0.0 the app's port was reachable from
+            # the internet, past nginx (reit-viz/docs/p8-one-stack-plan.md, Step 1).
             export LISTEN_HOST=127.0.0.1
             # 4) Restart. If it fails to come up, roll back dist and restart.
             if pm2 restart "$APP" --update-env; then
               sleep 3
               echo "pm2 restarted $APP"
-              # Where it listens now (expect 127.0.0.1:8090), and that nginx's
-              # upstream answers.
-              ss -ltn 2>/dev/null | grep ':8090 ' || true
-              curl -s -o /dev/null -m 20 -w "127.0.0.1:8090 -> %{http_code}\n" http://127.0.0.1:8090/ || true
+              # Where the app listens once it is up (expect 127.0.0.1:<PORT>),
+              # and that it answers there, where nginx proxies.
+              PID="$(pm2 pid "$APP" 2>/dev/null || true)"
+              LISTEN=""
+              for i in $(seq 1 30); do
+                LISTEN="$(ss -ltnp 2>/dev/null | grep "pid=$PID," | awk '{print $4}' | head -1 || true)"
+                [ -n "$LISTEN" ] && break
+                sleep 2
+              done
+              echo "listening on: ${LISTEN:-not yet}"
+              APP_PORT="${LISTEN##*:}"
+              [ -n "$LISTEN" ] && curl -s -o /dev/null -m 20 -w "127.0.0.1:$APP_PORT -> %{http_code}\n" "http://127.0.0.1:$APP_PORT/" || true
             else
               echo "::error::pm2 restart failed — rolling back dist"
               rm -rf "$VDIR/dist" && mv "$VDIR/dist.prev" "$VDIR/dist"
