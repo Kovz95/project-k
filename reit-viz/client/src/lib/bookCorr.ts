@@ -68,6 +68,11 @@ export interface BookCorrResult {
   minOverlap: number;
   dateRange: { from: string; to: string };
   freq: "daily" | "weekly";
+  /** The return axis as epoch days (a return at t ends on axisDays[t]; t = 0 has none). */
+  axisDays: number[];
+  /** Per focus label, in focusLabels order: log returns on the axis (NaN = no return
+   *  that bar). The long leg vs short leg figures are built from these (legReturns). */
+  focusReturns: Float64Array[];
 }
 
 export const MIN_OVERLAP = 10;
@@ -245,6 +250,8 @@ export function computeBookCorr(task: BookCorrTask): BookCorrResult {
     minOverlap,
     dateRange: T ? priceDateRange(raw, axis, freq) : { from: "", to: "" },
     freq,
+    axisDays: axis,
+    focusReturns: focusLabels.map((l) => rows.get(l)!),
   };
 }
 
@@ -338,3 +345,76 @@ export function positionReturn(s: Pick<BookSeries, "days" | "values">, addedDay:
     ret1d,
   };
 }
+
+// ── Long leg vs short leg (docs/book-corr-matrix-plan.md §4) ──────────────────
+
+export interface LegMember { label: string; weight: number }
+
+/**
+ * One side of the book as a single return series on the result's axis: each bar the
+ * weighted average of its names' SIMPLE returns (e^r − 1). A bar where names holding
+ * less than `minCover` of the side's weight have a return (a local holiday, a late
+ * listing) is NaN rather than a thin average. Names with no data in the window are left
+ * out of the side (they're in result.tooShort), and so are zero or negative weights.
+ */
+export function legReturns(
+  r: Pick<BookCorrResult, "focusLabels" | "focusReturns">,
+  members: LegMember[],
+  minCover = 0.5,
+): Float64Array {
+  const rows: { ret: Float64Array; w: number }[] = [];
+  for (const m of members) {
+    const i = r.focusLabels.indexOf(m.label);
+    if (i < 0 || !(m.weight > 0)) continue;
+    rows.push({ ret: r.focusReturns[i], w: m.weight });
+  }
+  const T = r.focusReturns[0]?.length ?? 0;
+  const out = new Float64Array(T).fill(NaN);
+  if (!rows.length) return out;
+  const total = rows.reduce((a, x) => a + x.w, 0);
+  for (let t = 0; t < T; t++) {
+    let sw = 0, sr = 0;
+    for (const x of rows) {
+      const v = x.ret[t];
+      if (v !== v) continue;
+      sw += x.w;
+      sr += x.w * Math.expm1(v);
+    }
+    if (sw > 0 && sw >= minCover * total) out[t] = sr / sw;
+  }
+  return out;
+}
+
+export interface LegStats {
+  /** ρ between the long leg's and the short leg's returns over the window. */
+  rho: number;
+  /** β of the long leg on the short leg: cov(L, S) ÷ var(S). */
+  beta: number;
+  /** Bars both legs have. */
+  n: number;
+  /** Rolling ρ over `rollWindow` bars, one point per bar from the first full window
+   *  (rho NaN where the window has fewer than half its bars on both legs). */
+  rolling: { day: number; rho: number }[];
+  rollWindow: number;
+}
+
+export function legStats(axisDays: ArrayLike<number>, longLeg: Float64Array, shortLeg: Float64Array, rollWindow: number): LegStats {
+  const { rho, n } = corr(longLeg, shortLeg);
+  let sx = 0, sy = 0, sxx = 0, sxy = 0, k = 0;
+  for (let t = 0; t < longLeg.length; t++) {
+    const a = longLeg[t], b = shortLeg[t];
+    if (a !== a || b !== b) continue;
+    k++; sx += b; sy += a; sxx += b * b; sxy += a * b;
+  }
+  const varS = k >= 3 ? sxx - (sx * sx) / k : NaN;
+  const beta = varS > 0 ? (sxy - (sx * sy) / k) / varS : NaN;
+  const W = Math.max(3, Math.round(rollWindow));
+  const need = Math.max(3, Math.ceil(W / 2));
+  const rolling: { day: number; rho: number }[] = [];
+  for (let end = W; end < longLeg.length; end++) {
+    const c = corr(longLeg.subarray(end - W + 1, end + 1), shortLeg.subarray(end - W + 1, end + 1));
+    rolling.push({ day: axisDays[end], rho: c.n >= need ? c.rho : NaN });
+  }
+  return { rho: n >= 3 ? rho : NaN, beta, n, rolling, rollWindow: W };
+}
+

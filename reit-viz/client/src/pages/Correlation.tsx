@@ -7,6 +7,7 @@ import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useResolvedTheme } from "@/lib/theme";
 import { chartTheme, guardText } from "@/lib/chartTheme";
+import { corrColor, heatCellStyle } from "@/lib/corrHeat";
 import { useWorkspaceTab, useWorkspaceSync } from "@/lib/workspaceContext";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
@@ -403,33 +404,11 @@ const TW_GREEN_300 = "rgb(var(--c-green-300))"; // #86efac on dark
 const TW_RED_300 = "rgb(var(--c-red-300))"; // #fca5a5 on dark
 const TW_FUCHSIA_400 = "rgb(var(--c-fuchsia-400))"; // #e879f9 on dark
 
-function corrColor(val: number): string {
-  if (val >= 0.7) return "#22c55e";
-  if (val >= 0.3) return TW_GREEN_300;
-  if (val >= -0.3) return TW_SLATE_400;
-  if (val >= -0.7) return TW_RED_300;
-  return "#ef4444";
-}
-
 function corrBgColor(val: number): string {
   const absVal = Math.abs(val);
   if (val > 0) return `rgba(34, 197, 94, ${absVal * 0.4})`;
   if (val < 0) return `rgba(239, 68, 68, ${absVal * 0.4})`;
   return "transparent";
-}
-
-/** Heatmap cell style: a real diverging gradient — saturation ramps hard with
- *  |ρ| (power curve so mid correlations already read), text flips to white on
- *  strong cells so nothing washes out. */
-function heatCellStyle(val: number): { backgroundColor: string; color: string; fontWeight?: number } {
-  const a = Math.min(1, 0.06 + Math.pow(Math.abs(val), 1.35) * 0.92);
-  const backgroundColor = val >= 0
-    ? `rgba(22, 163, 74, ${a})`
-    : `rgba(220, 38, 38, ${a})`;
-  // --ink: exactly white on dark; slate-900 on light, where a tinted cell over white
-  // stays light enough that white text would wash out.
-  if (a > 0.45) return { backgroundColor, color: "rgb(var(--ink))", fontWeight: 700 };
-  return { backgroundColor, color: corrColor(val) };
 }
 
 // ── Driver scan helpers ──

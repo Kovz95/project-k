@@ -38,6 +38,7 @@ import {
 import { bookAsOf, bookChanges, type BookSnapshot } from "@/lib/bookHistory";
 import { cutSeries, focusPairRho, isoToDay, dayToIso, positionReturn, type BookCorrResult, type Neighbor } from "@/lib/bookCorr";
 import { ensureSeries, runBookCorr, seriesFor, type LoadReport, type SeriesCache } from "@/lib/bookCorrLoad";
+import { BookMatrixPanel } from "@/components/book/BookMatrix";
 
 // ── Settings ────────────────────────────────────────────────────────────────
 
@@ -451,7 +452,7 @@ export default function Book() {
     setNoteFor({ side, t });
   };
 
-  const [tab, setTab] = useState<"lookup" | "pairs" | "top">("lookup");
+  const [tab, setTab] = useState<"lookup" | "pairs" | "matrix" | "top">("lookup");
   const [compareOpen, setCompareOpen] = useState(false);
 
   return (
@@ -637,7 +638,7 @@ export default function Book() {
         {/* Lookup | pairs in the book | top pairs in the pool */}
         <div className="border border-border/40 rounded">
           <div className="flex items-center gap-1 px-2 pt-1.5 border-b border-border/40">
-            {([["lookup", "Most correlated with"], ["pairs", "Pairs in my book"], ["top", "Top pairs in the pool"]] as const).map(([k, label]) => (
+            {([["lookup", "Most correlated with"], ["pairs", "Pairs in my book"], ["matrix", "Long × short matrix"], ["top", "Top pairs in the pool"]] as const).map(([k, label]) => (
               <Hinted key={k} id={`book-tab-${k}`}><button
                 type="button"
                 onClick={() => setTab(k)}
@@ -666,6 +667,7 @@ export default function Book() {
             />
           )}
           {tab === "pairs" && <BookPairsPanel pairs={bookPairs} hasResult={!!result} freq={result?.freq ?? freq} />}
+          {tab === "matrix" && <BookMatrixPanel result={result} longs={vLongs} shorts={vShorts} nameOf={nameOf} freq={freq} hasResult={!!result} />}
           {tab === "top" && <TopPairsPanel result={result} nameOf={nameOf} sideOf={sideOf} />}
         </div>
       </div>

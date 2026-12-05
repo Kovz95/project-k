@@ -6,7 +6,7 @@ import { registerHints, type ExplainerCatalog, type HintCatalog, type HintPageSp
 export const HINT_PAGE: HintPageSpec = {
   routes: ["book"],
   name: "Long/Short Book", prefix: "book",
-  files: ["client/src/pages/Book.tsx"],
+  files: ["client/src/pages/Book.tsx", "client/src/components/book/BookMatrix.tsx"],
 };
 
 const RHO = "Pearson correlation of log returns over the lookback (1 = move together, 0 = unrelated, −1 = opposite). Each pair uses the bars both names have and needs at least half the window.";
@@ -55,6 +55,28 @@ export const BOOK_HINTS: HintCatalog = {
   "book-tab-lookup": { does: "List the names any ticker moves with most." },
   "book-tab-pairs": { does: "Every pair of your positions and how closely they move." },
   "book-tab-top": { does: "The most correlated pairs among every name in the Compare against pool." },
+  "book-tab-matrix": { does: "Your longs against your shorts as a grid of correlations, with how hedged each long is, how much each short covers, and how the long side tracks the short side." },
+  "book-matrix-shape": {
+    does: "Longs × shorts: longs down the side, shorts across the top. Whole book: every position against every other, in four blocks.",
+    read: "In a long × short cell a high ρ is good (the short moves with the long, so it hedges it). In the long × long and short × short blocks a high ρ means the same bet held twice.",
+  },
+  "book-matrix-order": { does: "Book order, or most hedged first: rows by their average ρ to the other side, highest first, so the least hedged longs (and the shorts that cover least) sit last." },
+  "book-matrix-weights": {
+    does: "How the averages and the long-vs-short-leg figures weigh positions: equally, or by size (needs a size on every position).",
+    note: "By size, a pair counts by the two sizes multiplied, and each leg is the size-weighted average of its names' returns.",
+  },
+  "book-matrix-cell": { does: "ρ between the row's and the column's names over the lookback. Click to open the pair in Pairs." },
+  "book-matrix-to-whole": { does: "Show every position against every other, even with names on only one side." },
+  "book-matrix-leg-rho": {
+    does: "Correlation between the long side's return and the short side's return, each side the average of its names (by size when weighting by size).",
+    read: "Near 1: the shorts move with the longs, so the book mostly nets out market and sector moves. Low: the two sides move on different things.",
+    note: "A bar where names holding under half a side's weight have no return (a holiday in their market) is left out.",
+  },
+  "book-matrix-leg-beta": {
+    does: "β of the long side on the short side: how many percent the longs move for each 1% the shorts move.",
+    read: "1.3 means the longs move 1.3× the shorts, so shorts sized 1.3× the longs would cancel that common move.",
+  },
+  "book-matrix-roll": { does: "The long-vs-short-leg ρ over a rolling window (63 days, or 13 weeks on weekly bars), across the lookback: whether the hedge has held steady or only works some of the time." },
   "book-refresh": { does: "Reload every price series (the page keeps loaded prices while it stays open) and recompute." },
   "book-run": { does: "Correlate the book against this large pool now.", note: "Past 600 names the page waits for Run instead of recomputing on every edit." },
 

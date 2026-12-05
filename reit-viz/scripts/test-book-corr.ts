@@ -2,6 +2,7 @@
 // Run: npx tsx scripts/test-book-corr.ts
 import {
   computeBookCorr, focusPairRho, positionReturn, isoToDay, dayToIso, weekEndingDay, toWeeklySeries,
+  legReturns, legStats,
   type BookSeries,
 } from "../client/src/lib/bookCorr";
 
@@ -175,6 +176,62 @@ const series = [fromReturns("A", rA), fromReturns("B", rB), fromReturns("C", rC)
   const stale = positionReturn({ days: [10, 30], values: [100, 120] }, 25, 7)!;
   check("entry more than 7 days stale → ret NaN", Number.isNaN(stale.ret));
   check("empty series → null", positionReturn({ days: [], values: [] }, 10) === null);
+}
+
+// ── Long leg vs short leg (docs/book-corr-matrix-plan.md §4) ──
+{
+  const N = 160;
+  const mk = (label: string, beta: number, seed: number, gapAt: number[] = []): BookSeries => {
+    const own = rng(seed);
+    const values: number[] = [];
+    let px = 100;
+    const m = rng(7); // common factor, the same draw for every name
+    for (let i = 0; i < N; i++) { px *= Math.exp(0.01 * (beta * m() + own())); values.push(px); }
+    return { label, days: bdays.slice(0, N), values: values.map((v, i) => (gapAt.includes(i) ? NaN : v)) };
+  };
+  const A = mk("A", 1.0, 11, [50]), B = mk("B", 0.8, 12), C = mk("C", 0.9, 13), D = mk("D", 0.2, 14);
+  const r = computeBookCorr({ series: [A, B, C, D], focus: ["A", "B", "C", "D"], window: 120, freq: "daily", topK: 3 });
+  const T = r.axisDays.length;
+  check("axisDays = the window", T === 120 && r.axisDays[T - 1] === bdays[N - 1]);
+  check("focusReturns: one row per focus name, axis-long", r.focusReturns.length === 4 && r.focusReturns.every((x) => x.length === T));
+  const iB = r.focusLabels.indexOf("B");
+  const off = N - T; // axis index t = series index t + off
+  check("focusReturns are log returns of closes", near(r.focusReturns[iB][T - 1], Math.log((B.values[N - 1] as number) / (B.values[N - 2] as number))));
+  check("first bar has no return", Number.isNaN(r.focusReturns[iB][0]));
+
+  const sr = (lab: string, t: number) => Math.expm1(r.focusReturns[r.focusLabels.indexOf(lab)][t]);
+  const eq = legReturns(r, [{ label: "A", weight: 1 }, { label: "B", weight: 1 }]);
+  const t0 = 80;
+  check("equal-weight leg = mean of simple returns", near(eq[t0], (sr("A", t0) + sr("B", t0)) / 2));
+  const wt = legReturns(r, [{ label: "A", weight: 3 }, { label: "B", weight: 1 }]);
+  check("size-weighted leg = 3:1 average", near(wt[t0], (3 * sr("A", t0) + sr("B", t0)) / 4));
+  // A has no bar at series index 50: its return at the next bar spans the gap, so the bar
+  // at 50 itself is missing for A.
+  const gapT = 50 - off;
+  check("gap bar: A has no return there", Number.isNaN(r.focusReturns[r.focusLabels.indexOf("A")][gapT]));
+  check("gap, equal weights: B alone covers half → B's return", near(eq[gapT], sr("B", gapT)));
+  check("gap, 3:1 weights: B covers a quarter → NaN", Number.isNaN(wt[gapT]));
+  const skip = legReturns(r, [{ label: "A", weight: 1 }, { label: "B", weight: 1 }, { label: "ZZZ", weight: 5 }, { label: "C", weight: 0 }]);
+  check("names without data and zero weights are left out", near(skip[t0], eq[t0]));
+  check("an empty side is all NaN", legReturns(r, []).every((x) => Number.isNaN(x)));
+
+  const sh = legReturns(r, [{ label: "C", weight: 1 }, { label: "D", weight: 1 }]);
+  const st = legStats(r.axisDays, eq, sh, 40);
+  const xs: number[] = [], ys: number[] = [];
+  for (let t = 0; t < T; t++) if (Number.isFinite(eq[t]) && Number.isFinite(sh[t])) { xs.push(eq[t]); ys.push(sh[t]); }
+  check("leg ρ = Pearson of the two legs", near(st.rho, pearson(xs, ys), 1e-12), st.rho.toFixed(4));
+  check("leg n = bars both legs have", st.n === xs.length);
+  const mx = xs.reduce((a, b) => a + b, 0) / xs.length, my = ys.reduce((a, b) => a + b, 0) / ys.length;
+  let cov = 0, vy = 0;
+  for (let i = 0; i < xs.length; i++) { cov += (xs[i] - mx) * (ys[i] - my); vy += (ys[i] - my) ** 2; }
+  check("β = cov(L, S) ÷ var(S)", near(st.beta, cov / vy, 1e-12), st.beta.toFixed(4));
+  check("rolling: one point per bar after the first window", st.rolling.length === T - 40 && st.rolling[st.rolling.length - 1].day === r.axisDays[T - 1]);
+  const lx: number[] = [], ly: number[] = [];
+  for (let t = T - 40; t < T; t++) if (Number.isFinite(eq[t]) && Number.isFinite(sh[t])) { lx.push(eq[t]); ly.push(sh[t]); }
+  check("rolling: last point = Pearson of the last 40 bars", near(st.rolling[st.rolling.length - 1].rho, pearson(lx, ly), 1e-12));
+  check("a common factor shows: legs positively correlated", st.rho > 0.3, st.rho.toFixed(3));
+  const thin = legStats([0, 1, 2], new Float64Array([NaN, 0.01, NaN]), new Float64Array([NaN, 0.02, 0.01]), 2);
+  check("too few shared bars → ρ and β NaN", Number.isNaN(thin.rho) && Number.isNaN(thin.beta));
 }
 
 console.log(fails ? `\n${fails} FAILED` : "\nall passed");

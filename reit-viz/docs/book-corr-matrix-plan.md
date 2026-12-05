@@ -1,6 +1,9 @@
 # Long/Short Book: longs × shorts correlation matrix (plan)
 
-_Drafted 2026-12-05. Status: **plan**, waiting on the decisions in §6._
+_Drafted 2026-12-05. Status: **built 2026-12-05**, D1–D4 as recommended (a Book tab only, Whole-book switch,
+leg tiles plus the rolling line, size weights with a switch). The tab is "Long × short matrix"
+(`components/book/BookMatrix.tsx`); the colours are Correlation's, moved to `lib/corrHeat.ts`; the engine is
+`legReturns` / `legStats` in `lib/bookCorr.ts` (tested in `scripts/test-book-corr.ts`, which the deploy runs)._
 
 ## 0. Ask (user's words)
 
@@ -91,8 +94,9 @@ A pairwise grid doesn't answer "does my short book as a whole track my long book
 - **A rolling line** under the grid: that same ρ over a rolling 63-day window (13 weeks on weekly), across the
   Book's window. It shows whether the hedge has been steady or only works some of the time.
 
-**Engine:** two small pure functions in `lib/bookCorr.ts`, `legReturns` (the weighted average of returns on the
-shared axis; days where a name has no bar re-weight over the names that have one) and `rollingCorr`. They run on the
+**Engine:** two small pure functions in `lib/bookCorr.ts`, `legReturns` (the weighted average of simple returns on
+the shared axis; days where a name has no bar re-weight over the names that have one, and a bar where under half
+the side's weight has a return is left out) and `legStats` (ρ, β and the rolling ρ). They run on the
 series the worker already loads, so nothing extra is fetched. Tests go in `scripts/test-book-corr.ts` (golden
 values, plus a check against an independent Pearson).
 
