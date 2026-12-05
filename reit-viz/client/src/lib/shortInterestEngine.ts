@@ -2,25 +2,17 @@
 // percentile / z, peer-relative vs sub-industry), moved verbatim out of
 // pages/ShortInterest.tsx so the page and its nightly alert
 // (server/alerts/adapters.ts) build the same rows.
-import { getDates, getMetricSeriesForTickers, getLatestMetricForAllTickers } from "@/lib/dataService";
+import { getDates, getMetricSeriesForTickers, getLatestMetricsForAllTickers, batchGetMetricSeries } from "@/lib/dataService";
 import { isFreshTime } from "@/lib/freshness";
 import type { FilterColumn } from "@/lib/columnFilters";
 import { siHead } from "@/lib/ratingsSiColumns";
 
 export const SI_METRIC = "Short Interest%";
 
-/** Where the table's numbers come from (docs/finra-short-interest-plan.md).
- *  "workbook" = the uploaded workbook's Short Interest% (the default, unchanged);
- *  "finra" = FINRA consolidated short interest (server/finraShortInterest.ts). */
-export type SiSource = "workbook" | "finra";
-export const SI_SOURCES: Record<SiSource, { label: string; level: string; d1W: string; d1M: string; d3M: string; d6M: string; dtc?: string; shares?: string }> = {
-  workbook: { label: "Workbook", level: "Short Interest%", d1W: "SI Δ Last Report", d1M: "SI Δ 1M", d3M: "SI Δ 3M", d6M: "SI Δ 6M" },
-  finra: {
-    label: "FINRA", level: "Short Interest% (FINRA)", d1W: "SI Δ Last Report (FINRA)", d1M: "SI Δ 1M (FINRA)", d3M: "SI Δ 3M (FINRA)", d6M: "SI Δ 6M (FINRA)",
-    dtc: "Days to Cover (FINRA)", shares: "Shares Short (FINRA)",
-  },
-};
-export const isSiSource = (v: unknown): v is SiSource => v === "workbook" || v === "finra";
+/** Where the table's numbers come from: shared/shortInterestSources.ts
+ *  (the server keeps the tab's scans warm from the same list). */
+import { SI_SOURCES, SI_LATEST_METRICS, isSiSource, type SiSource } from "@shared/shortInterestSources";
+export { SI_SOURCES, isSiSource, type SiSource };
 /** The level series a source reads ("Short Interest%" for the workbook). */
 export const siLevelMetric = (source: SiSource = "workbook"): string => SI_SOURCES[source].level;
 
@@ -65,31 +57,44 @@ export const SI_COLUMNS: FilterColumn<SIRow>[] = [
 export interface SiMetrics { siPct: Record<string, number>; d1W: Record<string, number>; d1M: Record<string, number>; d3M: Record<string, number>; d6M: Record<string, number>; dtc?: Record<string, number>; shares?: Record<string, number> }
 export type SiHistory = Record<string, { spark: number[]; pctile3Y: number | null; z3Y: number | null }>;
 
+/** Every latest value the tab shows, both sources: { metric: { ticker: value } }, finite values only. */
+export type SiLatest = Record<string, Record<string, number>>;
+
+/** Both sources' latest values in ONE scan (SI_LATEST_METRICS): switching source needs no new request. */
+export function fetchSiLatest(): Promise<SiLatest> {
+  return getLatestMetricsForAllTickers(SI_LATEST_METRICS);
+}
+
+/** One source's columns out of fetchSiLatest's answer. */
+export function siMetricsFor(latest: SiLatest, source: SiSource = "workbook"): SiMetrics {
+  const src = SI_SOURCES[source];
+  const of = (m: string) => latest[m] ?? {};
+  return {
+    siPct: of(src.level),
+    d1W: of(src.d1W),
+    d1M: of(src.d1M),
+    d3M: of(src.d3M),
+    d6M: of(src.d6M),
+    ...(src.dtc ? { dtc: of(src.dtc) } : {}),
+    ...(src.shares ? { shares: of(src.shares) } : {}),
+  };
+}
+
 /** Latest SI% and SI deltas for every ticker (+ days to cover / shares short for FINRA). */
 export async function fetchSiMetrics(source: SiSource = "workbook"): Promise<SiMetrics> {
-  const src = SI_SOURCES[source];
-  const [siPctData, d1WData, d1MData, d3MData, d6MData, dtcData, sharesData] = await Promise.all([
-    getLatestMetricForAllTickers(src.level),
-    getLatestMetricForAllTickers(src.d1W),
-    getLatestMetricForAllTickers(src.d1M),
-    getLatestMetricForAllTickers(src.d3M),
-    getLatestMetricForAllTickers(src.d6M),
-    src.dtc ? getLatestMetricForAllTickers(src.dtc) : Promise.resolve(null),
-    src.shares ? getLatestMetricForAllTickers(src.shares) : Promise.resolve(null),
-  ]);
-  const toMap = (arr: any[]) => {
-    const map: Record<string, number> = {};
-    for (const item of arr) map[item.ticker] = item.value;
-    return map;
-  };
+  return siMetricsFor(await fetchSiLatest(), source);
+}
+
+/** What the FINRA source covers, for the page's coverage line: names with a
+ *  report, and those whose % is missing (no cached market cap to divide by). */
+export function finraCoverage(m: SiMetrics, tickers: string[]): { names: number; withShares: number; withPct: number; noPct: string[] } {
+  const shares = m.shares ?? {};
+  const withShares = tickers.filter((t) => shares[t] != null);
   return {
-    siPct: toMap(siPctData),
-    d1W: toMap(d1WData),
-    d1M: toMap(d1MData),
-    d3M: toMap(d3MData),
-    d6M: toMap(d6MData),
-    ...(dtcData ? { dtc: toMap(dtcData) } : {}),
-    ...(sharesData ? { shares: toMap(sharesData) } : {}),
+    names: tickers.length,
+    withShares: withShares.length,
+    withPct: tickers.filter((t) => m.siPct[t] != null).length,
+    noPct: withShares.filter((t) => m.siPct[t] == null),
   };
 }
 
@@ -100,7 +105,12 @@ export async function fetchSiHistory(siTickers: any[], signal?: AbortSignal, sou
   const axis = await getDates();
   // One batch request for every ticker's SI history (was a full-record
   // download per ticker — the history columns took minutes to fill).
-  const siAll = await getMetricSeriesForTickers((siTickers as any[]).map((t: any) => t.ticker), [level]);
+  // A name the batch left out has no stored series of this metric: asking for it
+  // one by one would download its whole ticker file for nothing (23 names × ~5 MB
+  // under FINRA locally, ~9 s), so only the names the batch returned are asked for.
+  const batch = await batchGetMetricSeries([level]);
+  const names = (siTickers as any[]).map((t: any) => t.ticker).filter((t: string) => !batch || !!batch[t]);
+  const siAll = await getMetricSeriesForTickers(names, [level]);
   if (signal?.aborted) return result;
   {
     const chunk = siTickers as any[];

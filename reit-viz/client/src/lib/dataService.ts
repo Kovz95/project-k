@@ -1256,6 +1256,30 @@ export async function getMetricForAllTickers(
 
 /** Get scatter data for all tickers (x, y, optional z) at a specific date */
 // ── Server-side batch metric fetching (avoids loading all ticker files client-side) ──
+/** The latest value of several metrics for every ticker in ONE request (one
+ *  server scan of the ticker files, where a call per metric costs a scan each):
+ *  { metric: { ticker: value } }, display units, finite values only. Falls back
+ *  to getMetricForAllTickers per metric when the batch endpoint fails. */
+export async function getLatestMetricsForAllTickers(metrics: readonly string[]): Promise<Record<string, Record<string, number>>> {
+  const out: Record<string, Record<string, number>> = Object.fromEntries(metrics.map((m) => [m, {}]));
+  const dates = await getDates();
+  const batch = await batchGetMetricValues([...metrics], dates.length - 1);
+  if (batch) {
+    const mult = Object.fromEntries(metrics.map((m) => [m, metricMultiplier(m)]));
+    for (const [ticker, vals] of Object.entries(batch)) {
+      for (const m of metrics) {
+        const v = vals?.[m];
+        if (typeof v === "number" && Number.isFinite(v)) out[m][ticker] = v * mult[m];
+      }
+    }
+    return out;
+  }
+  for (const m of metrics) {
+    for (const r of await getMetricForAllTickers(m)) if (r.value != null && Number.isFinite(r.value)) out[m][r.ticker] = r.value;
+  }
+  return out;
+}
+
 async function batchGetMetricValues(
   metrics: string[],
   dateIdx: number,

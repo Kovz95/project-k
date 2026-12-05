@@ -30,6 +30,8 @@ const PREWARM_HEADER = "x-prewarm";
 
 let file = "";
 let entries = new Map<string, Entry>();
+/** Scans replayed on every warm-up whether or not they were used lately (pinScans). */
+let pinned: Entry[] = [];
 let persistTimer: NodeJS.Timeout | null = null;
 let warmTimer: NodeJS.Timeout | null = null;
 let running = false;
@@ -40,8 +42,20 @@ let lastRun: { reason: string; at: string; ms: number; ok: number; total: number
 export function getPrewarmStatus() {
   return {
     remembered: [...entries.values()].map((e) => ({ method: e.method, path: e.path, usedAt: new Date(e.usedAt).toISOString() })),
+    pinned: pinned.map((e) => ({ method: e.method, path: e.path })),
     pending: !!warmTimer, running, lastRun,
   };
+}
+
+/** Scans to warm every time, before the remembered ones: a page whose first
+ *  visit after a data write must not wait for cold scans even when it isn't
+ *  among the 20 most recent (Short Interest, docs/finra-si-check-plan.md).
+ *  A body dateIdx of -1 means the latest date. */
+export function pinScans(list: { method: "GET" | "POST"; path: string; body?: unknown; query?: string }[]): void {
+  for (const x of list) {
+    const e: Entry = { method: x.method, path: x.path, body: x.body, query: x.query, lastIdx: -1, usedAt: Date.now() };
+    if (!pinned.some((p) => keyOf(p) === keyOf(e))) pinned.push(e);
+  }
 }
 
 /** Also called on a data-mode switch: each mode remembers its own scans. */
@@ -119,8 +133,17 @@ async function runPrewarm(reason: string, opts: { port: number; signature: () =>
   running = true;
   const t0 = Date.now();
   const now = Date.now();
-  const list = [...entries.values()].filter((e) => now - e.usedAt <= MAX_AGE_MS).sort((a, b) => b.usedAt - a.usedAt);
   const latest = opts.lastIdx();
+  // Pinned first, then the remembered ones, each request once (a remembered copy
+  // of a pinned scan is the same request once its dateIdx means "latest").
+  const seen = new Set<string>();
+  const list = [...pinned, ...[...entries.values()].filter((e) => now - e.usedAt <= MAX_AGE_MS).sort((a, b) => b.usedAt - a.usedAt)].filter((e) => {
+    const b = e.body && typeof e.body === "object" && e.lastIdx != null && (e.body as any).dateIdx === e.lastIdx ? { ...(e.body as object), dateIdx: "latest" } : e.body;
+    const k = keyOf({ ...e, body: b });
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
   let ok = 0;
   const items: { path: string; status: number; ms: number }[] = [];
   try {
