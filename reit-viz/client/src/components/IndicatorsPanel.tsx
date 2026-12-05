@@ -61,7 +61,7 @@ import {
   REG_OVERLAY_PREFIX, regOverlayDef, regOverlayTargets, regOverlayTag, regOverlayParams,
   sourceBaseId, overlayDepth, withoutOverlay, MAX_OVERLAY_DEPTH,
 } from "@/lib/indicatorLines";
-import { IndicatorChipsRow } from "@/components/IndicatorChips";
+import { IndicatorChipsRow, indicatorBadges } from "@/components/IndicatorChips";
 import { useIndicatorColors, type IndicatorColorKey } from "@/lib/indicatorColorsContext";
 import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
 import PatternsPanel from "./PatternsPanel";
@@ -1422,11 +1422,31 @@ export default function IndicatorsPanel<Id extends number | string>({
                 <SelectValue />
               </SelectTrigger></Hinted>
               <SelectContent>
-                {panes.map((p) => (
-                  <SelectItem key={p.id} value={String(p.id)}>
-                    {p.label || `Pane ${p.id}`}
-                  </SelectItem>
-                ))}
+                {panes.map((p) => {
+                  // Count of active indicators per pane, so the list shows which
+                  // panes carry any without selecting each one. Hover lists them.
+                  const names = indicatorBadges(indicatorsMap[p.id], chipsOpts).map((b) => b.label);
+                  return (
+                    <SelectItem
+                      key={p.id}
+                      value={String(p.id)}
+                      title={names.length ? `${names.length} active: ${names.join(", ")}` : "No indicators"}
+                      data-testid={`indicator-pane-option-${p.id}`}
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <span>{p.label || `Pane ${p.id}`}</span>
+                        {names.length > 0 && (
+                          <span
+                            className="rounded bg-primary/15 px-1 text-[9px] font-medium leading-4 text-primary"
+                            data-testid={`indicator-pane-count-${p.id}`}
+                          >
+                            {names.length}
+                          </span>
+                        )}
+                      </span>
+                    </SelectItem>
+                  );
+                })}
               </SelectContent>
             </Select>
             {panes.length > 1 && (
