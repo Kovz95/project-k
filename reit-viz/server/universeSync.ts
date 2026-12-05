@@ -331,15 +331,22 @@ export async function universeSyncReport(mode: DataMode): Promise<UniverseSyncRe
   if (u.basis !== "live" || !listingsCache) return { ...base, neverPriced: empty, stale: { count: 0, byExchange: {}, samples: [] } };
   const { priceClient } = await import("./stockAlerts/channel");
   const { Timeframe, DayFilter } = await import("./stockAlerts/gen/price/v1/price");
-  // Every ticker with a daily bar in the last 10 days (about 7 sessions × 11k names),
-  // then the stale scan for the ones behind: what's left has no bar at all.
+  // The stale scan names the tickers whose newest bar is behind; every other
+  // listing either has a bar in the last 10 days or has none at all. LoadPriceData
+  // answers at most 50,000 rows (price_service), so ask 3,000 tickers at a time
+  // (≤ 10 bars each) and refuse an answer that reached the cap.
   const since = new Date(Date.now() - 10 * 86400_000);
-  const [recent, staleScan] = await Promise.all([
-    priceClient.loadPriceData({ timeframe: Timeframe.TIMEFRAME_DAILY, tickers: [], startDate: since, maxRows: 400_000, dayFilter: DayFilter.DAY_FILTER_ALL }),
-    priceClient.scanStaleDaily({ limit: 0 }),
-  ]);
-  const fresh = new Set((recent.rows ?? []).map((r: any) => String(r.ticker).toUpperCase()));
+  const staleScan = await priceClient.scanStaleDaily({ limit: 0 });
   const staleBy = new Map((staleScan.rows ?? []).map((r: any) => [String(r.ticker).toUpperCase(), r] as const));
+  const ask = listingsCache.rows.filter((l) => l.assetType !== "ETF" && !staleBy.has(l.symbol.toUpperCase())).map((l) => l.symbol);
+  const fresh = new Set<string>();
+  const ROW_CAP = 50_000;
+  for (let i = 0; i < ask.length; i += 3000) {
+    const res = await priceClient.loadPriceData({ timeframe: Timeframe.TIMEFRAME_DAILY, tickers: ask.slice(i, i + 3000), startDate: since, maxRows: ROW_CAP, dayFilter: DayFilter.DAY_FILTER_ALL });
+    const rows = res.rows ?? [];
+    if (rows.length >= ROW_CAP) throw new Error(`price read hit its ${ROW_CAP}-row cap: the never-priced count would be wrong`);
+    for (const r of rows as any[]) fresh.add(String(r.ticker).toUpperCase());
+  }
   const never: UniverseSyncReport["neverPriced"]["symbols"] = [];
   const neverBy: Record<string, number> = {};
   const staleRows: UniverseSyncReport["stale"]["samples"] = [];
