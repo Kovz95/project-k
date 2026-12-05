@@ -90,6 +90,7 @@ jobs:
             # --compressed: nginx passes viz's gzip through even when not asked for it
             page="$(curl -s --compressed -m 30 -b "$djar" -H 'accept: text/html' "$DOMAIN/")"
             echo "$page" | grep -q '<div id="root"' && ok "$DOMAIN/ loads viz signed in" || bad "$DOMAIN/ signed in"
+            echo "page title: $(echo "$page" | grep -o '<title>[^<]*</title>' | head -1)"
             echo "$page" | grep -q 'Kovich Stock Alerts' && bad "the old Next UI still answers" || ok "the old Next UI no longer answers"
             rm -f "$djar"
           else

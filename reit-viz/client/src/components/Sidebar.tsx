@@ -695,7 +695,7 @@ export default function Sidebar({
       <div className="flex items-center justify-between px-3 py-2 border-b border-border">
         <div className="flex items-center gap-2">
           <BarChart3 className="w-4 h-4 text-primary" />
-          <span className="text-sm font-semibold tracking-tight">REIT Viz</span>
+          <span className="text-sm font-semibold tracking-tight">Project K</span>
         </div>
         <div className="flex items-center gap-1">
           <Button

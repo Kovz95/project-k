@@ -217,7 +217,7 @@ def build(tickers, out_path):
     ws = wb.active
     ws.title = "README"
     lines = [
-        ("Bloomberg workbook for the REIT Viz app", FH),
+        ("Bloomberg workbook for the Project K app", FH),
         (f"Generated {date.today().isoformat()} by scripts/build-bloomberg-template.py — {len(tickers)} tickers.", F),
         ("", F),
         ("How to use", FB),

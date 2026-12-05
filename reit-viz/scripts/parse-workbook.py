@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Server-side Excel workbook parser for REIT Viz.
+Server-side Excel workbook parser for Project K.
 Uses python-calamine (Rust) for xlsx/xlsm (30x faster than openpyxl).
 Falls back to pyxlsb for .xlsb binary format.
 Writes per-ticker JSON files directly to disk — no massive stdout JSON blob.
