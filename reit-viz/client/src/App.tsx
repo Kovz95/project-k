@@ -407,7 +407,7 @@ function NavBar() {
     <nav className="flex items-center bg-card border-b border-border flex-shrink-0 min-h-[2.25rem]">
       <div className="flex items-center gap-1.5 px-2 flex-shrink-0">
         <BarChart3 className="w-4 h-4 text-primary" />
-        <span className="text-xs font-bold tracking-tight text-foreground">REIT<br/>Viz</span>
+        <span className="text-xs font-bold tracking-tight text-foreground whitespace-nowrap">Project K</span>
       </div>
       {/* Tabs wrap onto a second row when the window is narrow, instead of
           scrolling sideways and hiding the last tabs (docs/fit-to-window-plan.md). */}

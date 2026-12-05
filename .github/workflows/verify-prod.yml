@@ -91,6 +91,12 @@ jobs:
             page="$(curl -s --compressed -m 30 -b "$djar" -H 'accept: text/html' "$DOMAIN/")"
             echo "$page" | grep -q '<div id="root"' && ok "$DOMAIN/ loads viz signed in" || bad "$DOMAIN/ signed in"
             echo "page title: $(echo "$page" | grep -o '<title>[^<]*</title>' | head -1)"
+            # The top-bar brand is compiled into the main bundle (App.tsx): report which text it holds.
+            js="$(echo "$page" | grep -o -E 'src="\.?/assets/index-[^"]*\.js"' | head -1 | sed -E 's/^src="\.?//; s/"$//')"
+            if [ -n "$js" ]; then
+              bundle="$(curl -s --compressed -m 60 -b "$djar" "$DOMAIN$js")"
+              echo "top-bar brand in $js: Project K $(grep -c 'children:"Project K"' <<<"$bundle"), old REIT/Viz $(grep -c -E 'children:\["REIT",' <<<"$bundle")"
+            fi
             echo "$page" | grep -q 'Kovich Stock Alerts' && bad "the old Next UI still answers" || ok "the old Next UI no longer answers"
             rm -f "$djar"
           else
