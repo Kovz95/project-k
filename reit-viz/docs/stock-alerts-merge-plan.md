@@ -22,15 +22,15 @@ Follow-up answers (2026-12-03):
 
 "The alert app" is `C:\Users\NickK\Projects\Stock-market-alert-app` (GitHub
 `Kovz95/Stock-market-alert-app`, live at https://stockalertappkovich.com).
-"viz" is `C:\Users\NickK\Projects\Stock-market-viz-app` (GitHub
+"viz" is `C:\Users\NickK\Projects\project-k`, named Stock-market-viz-app until 2026-12-05 (GitHub
 `Kovz95/project-k`, named reit-viz-backup until 2026-12-05, live at https://45-63-20-126.sslip.io).
 
 ## End state
 
-One repository, `Stock-market-viz-app`:
+One repository, `project-k`:
 
 ```
-Stock-market-viz-app/
+project-k/
 ├── reit-viz/          viz (Vite/React client + Express server), now with a
 │                      Stock Alerts section (all 18 alert pages + Dashboard)
 ├── stockalert/        the alert app's backend, moved in with its git history:

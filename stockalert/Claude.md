@@ -1,7 +1,7 @@
 # Claude.md — AI Assistant Instructions for the Stock Market Alert App
 
 > **Where this lives (2026-12-03).** The alert app is now `stockalert/` inside
-> the merged repo `Stock-market-viz-app` (GitHub `Kovz95/project-k`, named `reit-viz-backup` until 2026-12-05), next
+> the merged repo `project-k` (local folder and GitHub repo; the folder was `Stock-market-viz-app` until 2026-12-05) (GitHub `Kovz95/project-k`, named `reit-viz-backup` until 2026-12-05), next
 > to viz in `reit-viz/`. Paths in this file are relative to `stockalert/`. The
 > web UI is moving into viz as its Stock Alerts section; the Go backend stays as
 > it is (`reit-viz/docs/stock-alerts-merge-plan.md`). The original repo,

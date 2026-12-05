@@ -1,4 +1,4 @@
-# Stock-market-viz-app — repo map
+# project-k — repo map
 
 Two apps in one repo since 2026-12-03 (plan:
 `reit-viz/docs/stock-alerts-merge-plan.md`, which tracks the merger phase by
