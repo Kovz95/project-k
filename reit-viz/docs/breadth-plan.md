@@ -3,6 +3,9 @@
 **Date:** 2026-12-04 · **Status:** P1–P3 built (§10); P4–P5 not started · **Depends on:** the
 Stock Alerts section in viz (merge plan P0–P7)
 
+**Next round:** `docs/breadth-universe-plan.md` (viz universes, every MA type, one
+percentile window, forward-return study); it takes over P4.
+
 ## 0. Ask (user's words)
 
 > "build a plan to maybe add somewhere (i think maybe in the stock alerts paid tab or

@@ -3,9 +3,10 @@
 // of Apartment Equity REITs are above their 60-day", "55% of Equity REITs are
 // above both their 50-day and 200-day".
 //
-// The moving averages are the alerts' own (indicator.SMA, EMA, WMAIndicator,
-// HMA), so a 200-day here is the 200-day an alert reads. A close equal to its
-// average counts as above.
+// The moving averages are the alerts' own registry functions, called with the
+// parameters Add Alert's "price above MA" condition gives them (maKinds), so a
+// 200-day here is the 200-day an alert reads. A close equal to its average
+// counts as above.
 //
 // Groups span exchanges with different calendars. A member's bar stands for
 // the days after it until its next bar, for at most StaleDays calendar days,
@@ -13,10 +14,12 @@
 package breadth
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"sort"
 	"strings"
+	"sync"
 
 	"stockalert/indicator"
 )
@@ -28,19 +31,79 @@ const MaxPeriod = 250
 // bar follows (a halted or delisted name drops out after a week).
 const StaleDays = 7
 
-// MATypes are the accepted moving-average kinds.
-var MATypes = []string{"sma", "ema", "wma", "hma"}
+// MATypes are the accepted moving-average kinds, in Add Alert's order (its
+// Moving Average menu) plus SLSMA, which Charts offers.
+var MATypes = []string{
+	"sma", "ema", "wma", "rma", "hma", "dema", "tema", "trima", "kama",
+	"frama", "lsma", "slsma", "t3", "vwma", "alma", "zlema", "vidya", "mcginley",
+}
 
-// Series is one ticker's daily closes, oldest first. Days are civil dates as
-// days since 1970-01-01.
+// maKind is how one moving-average type is computed: its registry function and
+// the parameters an alert's condition hands it. Add Alert writes
+// `price_above_ma: 50 (T3)`, which expands to `t3(50)`, and the expression
+// parser maps that period to the function's own key (timeperiod, or length for
+// T3 / LSMA / SLSMA). KAMA and FRAMA are written out with their defaults
+// (`KAMA(df, length=50, fast_end=0.666, slow_end=0.0645)`, `FRAMA(df,
+// length=50, FC=1, SC=198)`). TestMAsMatchTheEvaluator in price_service pins
+// each against the evaluator.
+type maKind struct {
+	reg    string
+	params func(p int) map[string]interface{}
+	// hl: reads highs and lows (FRAMA's HL2 source, T3's HLCC4); volume: VWMA.
+	hl, volume bool
+}
+
+func timeperiod(p int) map[string]interface{} { return map[string]interface{}{"timeperiod": p} }
+func length(p int) map[string]interface{}     { return map[string]interface{}{"length": p} }
+
+var maKinds = map[string]maKind{
+	"sma": {reg: "sma", params: timeperiod}, "ema": {reg: "ema", params: timeperiod},
+	"wma": {reg: "wma", params: timeperiod}, "rma": {reg: "rma", params: timeperiod},
+	"hma": {reg: "hma", params: timeperiod}, "dema": {reg: "dema", params: timeperiod},
+	"tema": {reg: "tema", params: timeperiod}, "trima": {reg: "trima", params: timeperiod},
+	"kama": {reg: "kama", params: func(p int) map[string]interface{} {
+		return map[string]interface{}{"length": p, "fast_end": 0.666, "slow_end": 0.0645}
+	}},
+	"frama": {reg: "frama", hl: true, params: func(p int) map[string]interface{} {
+		return map[string]interface{}{"length": p, "FC": 1.0, "SC": 198.0}
+	}},
+	"lsma": {reg: "lsma", params: length}, "slsma": {reg: "slsma", params: length},
+	"t3":   {reg: "t3", params: length, hl: true},
+	"vwma": {reg: "vwma", params: timeperiod, volume: true},
+	"alma": {reg: "alma", params: timeperiod}, "zlema": {reg: "zlema", params: timeperiod},
+	"vidya": {reg: "vidya", params: timeperiod}, "mcginley": {reg: "mcginley", params: timeperiod},
+}
+
+// NeedsHighLowVolume: does this type read anything but closes?
+func NeedsHighLowVolume(maType string) bool {
+	k := maKinds[strings.ToLower(maType)]
+	return k.hl || k.volume
+}
+
+var (
+	registryOnce sync.Once
+	registry     *indicator.Registry
+)
+
+func maFunc(name string) indicator.IndicatorFunc {
+	registryOnce.Do(func() { registry = indicator.NewDefaultRegistry() })
+	return registry.MustGet(name)
+}
+
+// Series is one ticker's daily bars, oldest first. Days are civil dates as
+// days since 1970-01-01. High, Low and Volume are optional (nil): only the
+// types that read them (NeedsHighLowVolume) need them.
 type Series struct {
-	Days  []int32
-	Close []float64
+	Days   []int32
+	Close  []float64
+	High   []float64
+	Low    []float64
+	Volume []float64
 }
 
 // Spec says which moving averages a member is tested against.
 type Spec struct {
-	MAType  string // sma | ema | wma | hma
+	MAType  string // one of MATypes
 	Periods []int  // one or two, each 2..MaxPeriod
 	// Any: with two periods, above either counts as above. Default: above every one.
 	Any bool
@@ -76,37 +139,76 @@ func (s *Spec) Validate() error {
 // MAs returns one moving average per period, aligned with s.Close; NaN until a
 // period has enough bars.
 func MAs(s Series, spec Spec) ([][]float64, error) {
+	kind, ok := maKinds[spec.MAType]
+	if !ok {
+		kind = maKinds["sma"]
+	}
+	n := len(s.Close)
+	if (kind.hl && (len(s.High) != n || len(s.Low) != n)) || (kind.volume && len(s.Volume) != n) {
+		return nil, fmt.Errorf("%s needs highs, lows and volume, which weren't loaded", strings.ToUpper(spec.MAType))
+	}
+	data := &indicator.OHLCV{Open: s.Close, Close: s.Close, High: s.High, Low: s.Low, Volume: s.Volume}
+	if data.High == nil {
+		data.High, data.Low = s.Close, s.Close
+	}
+	if data.Volume == nil {
+		data.Volume = make([]float64, n)
+	}
 	out := make([][]float64, len(spec.Periods))
 	for k, p := range spec.Periods {
-		if len(s.Close) < p {
-			out[k] = nanSlice(len(s.Close))
+		if n < p {
+			out[k] = nanSlice(n)
 			continue
 		}
-		data := &indicator.OHLCV{Close: s.Close}
-		params := map[string]interface{}{"timeperiod": p}
-		var v []float64
-		var err error
-		switch spec.MAType {
-		case "ema":
-			v, err = indicator.EMA(data, params)
-		case "wma":
-			v, err = indicator.WMAIndicator(data, params)
-		case "hma":
-			v, err = indicator.HMA(data, params)
-		default:
-			v, err = indicator.SMA(data, params)
+		v, err := callMA(kind, data, p)
+		if errors.Is(err, errTooShort) {
+			out[k] = nanSlice(n) // fewer bars than the type's lookback (T3 needs six periods)
+			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%s(%d): %w", strings.ToUpper(spec.MAType), p, err)
 		}
-		// talib leaves the first p-1 values at zero; the warmup fill only
-		// catches the leading run, so blank the whole warmup explicitly.
-		for i := 0; i < p-1 && i < len(v); i++ {
-			v[i] = math.NaN()
+		if len(v) != n {
+			return nil, fmt.Errorf("%s(%d): %d values for %d bars", strings.ToUpper(spec.MAType), p, len(v), n)
 		}
+		blankWarmup(v, p)
 		out[k] = v
 	}
 	return out, nil
+}
+
+// errTooShort: a registry function panicked, which talib does when a series
+// is shorter than its lookback (T3's is six periods). The alert evaluator turns
+// the same panic into "no value"; so does MAs.
+var errTooShort = errors.New("too few bars for this average")
+
+// callMA runs one registry function, turning a panic into errTooShort.
+func callMA(kind maKind, data *indicator.OHLCV, p int) (v []float64, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			v, err = nil, errTooShort
+		}
+	}()
+	return maFunc(kind.reg)(data, kind.params(p))
+}
+
+// blankWarmup sets the warmup to NaN: the first p-1 values, then any leading
+// run of zeros or non-finite values (talib fills a lookback with zeros, and
+// DEMA, TEMA and T3 look back two, three and six periods). An infinite value
+// anywhere is NaN too: it would otherwise count as a close below its average.
+func blankWarmup(v []float64, p int) {
+	lead := min(p-1, len(v))
+	for lead < len(v) && (v[lead] == 0 || math.IsNaN(v[lead]) || math.IsInf(v[lead], 0)) {
+		lead++
+	}
+	for i := 0; i < lead; i++ {
+		v[i] = math.NaN()
+	}
+	for i := lead; i < len(v); i++ {
+		if math.IsInf(v[i], 0) {
+			v[i] = math.NaN()
+		}
+	}
 }
 
 // State is a member on one bar: Valid once every moving average exists, and
@@ -265,7 +367,9 @@ type Summary struct {
 	Change1W   float64 // points vs 5 of the group's sessions earlier
 	Change1M   float64 // vs 21 sessions earlier
 	Percentile float64 // the latest PctAbove among every point's (0-100)
-	Sparkline  []float64
+	// Percentile1Y: the same against the last 365 days' points only.
+	Percentile1Y float64
+	Sparkline    []float64
 }
 
 // SparklineLen is how many sessions the summary's sparkline covers (~6 months).
@@ -273,7 +377,7 @@ const SparklineLen = 126
 
 // Summarize reads a group's history; NaN where a value is unknown.
 func Summarize(points []Point, nPeriods int) Summary {
-	s := Summary{PctAbove: math.NaN(), PctBelow: math.NaN(), Change1W: math.NaN(), Change1M: math.NaN(), Percentile: math.NaN()}
+	s := Summary{PctAbove: math.NaN(), PctBelow: math.NaN(), Change1W: math.NaN(), Change1M: math.NaN(), Percentile: math.NaN(), Percentile1Y: math.NaN()}
 	s.PctEach = nanSlice(nPeriods)
 	if len(points) == 0 {
 		return s
@@ -299,6 +403,8 @@ func Summarize(points []Point, nPeriods int) Summary {
 		series[i] = Pct(p.Above, p.WithData)
 	}
 	s.Percentile = Percentile(series, s.PctAbove)
+	yearFrom := sort.Search(len(points), func(i int) bool { return points[i].Day > last.Day-365 })
+	s.Percentile1Y = Percentile(series[yearFrom:], s.PctAbove)
 	from := max(0, len(series)-SparklineLen)
 	s.Sparkline = append([]float64(nil), series[from:]...)
 	return s
@@ -335,16 +441,28 @@ func SortSeries(s *Series) {
 	}
 	sort.SliceStable(idx, func(a, b int) bool { return s.Days[idx[a]] < s.Days[idx[b]] })
 	days := make([]int32, 0, len(idx))
-	closes := make([]float64, 0, len(idx))
+	pick := make([]int, 0, len(idx))
 	for _, i := range idx {
 		if n := len(days); n > 0 && days[n-1] == s.Days[i] {
-			closes[n-1] = s.Close[i]
+			pick[n-1] = i
 			continue
 		}
 		days = append(days, s.Days[i])
-		closes = append(closes, s.Close[i])
+		pick = append(pick, i)
 	}
-	s.Days, s.Close = days, closes
+	reorder := func(v []float64) []float64 {
+		if len(v) != len(s.Close) {
+			return v
+		}
+		out := make([]float64, len(pick))
+		for j, i := range pick {
+			out[j] = v[i]
+		}
+		return out
+	}
+	s.High, s.Low, s.Volume = reorder(s.High), reorder(s.Low), reorder(s.Volume)
+	s.Close = reorder(s.Close)
+	s.Days = days
 }
 
 func nanSlice(n int) []float64 {

@@ -85,6 +85,10 @@ services:
       - .env
     environment:
       - DATABASE_URL=postgresql://${POSTGRES_USER:-stockalertapp}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-stockalertapp}
+      # GetBreadth keeps every ticker's daily bars in memory (about 500 MB with
+      # its cached states); a soft limit makes the GC collect harder near 1 GiB
+      # instead of letting the heap double.
+      - GOMEMLIMIT=1GiB
     depends_on:
       postgres:
         condition: service_healthy

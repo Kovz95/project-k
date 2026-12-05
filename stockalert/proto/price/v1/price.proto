@@ -446,12 +446,21 @@ message BreadthFilter {
   repeated string etf_niches = 13;
 }
 
+// BreadthGroup is a group named by its caller: a viz basket, tag value or
+// book side, as alert-database symbols.
+message BreadthGroup {
+  string name = 1;
+  repeated string symbols = 2;
+}
+
 message GetBreadthRequest {
   // rbics_economy | rbics_sector | rbics_subsector | rbics_industry_group |
-  // rbics_industry | rbics_subindustry | country | exchange | portfolio
+  // rbics_industry | rbics_subindustry | country | exchange | portfolio |
+  // all (one group of every name) | custom (the groups below)
   string group_by = 1;
   BreadthFilter filter = 2;
-  // sma (default) | ema | wma | hma
+  // sma (default) | ema | wma | rma | hma | dema | tema | trima | kama | frama |
+  // lsma | slsma | t3 | vwma | alma | zlema | vidya | mcginley
   string ma_type = 3;
   // One or two periods, each 2 to 250 bars.
   repeated int32 periods = 4;
@@ -459,6 +468,16 @@ message GetBreadthRequest {
   string combine = 5;
   // When set, the response also carries this group's full history and members.
   string detail_group = 6;
+  // When set, only these names count (a viz universe), whatever the grouping.
+  repeated string symbols = 7;
+  // The groups for group_by = custom.
+  repeated BreadthGroup groups = 8;
+  // With detail_group: the forward-return study of its members.
+  bool study = 9;
+  // Which of the two periods the study measures distance from (0 or 1).
+  int32 study_period_index = 10;
+  // With study: one member whose full tables to return as well.
+  string study_member = 11;
 }
 
 // BreadthRow is one group today. Percentages are of with_data; NaN when
@@ -479,10 +498,12 @@ message BreadthRow {
   // pct_above now minus 5 and 21 of the group's sessions earlier, in points.
   double change_1w = 10;
   double change_1m = 11;
-  // Today's pct_above against the group's readings since history_from (0-100).
+  // Today's pct_above against all the group's readings since history_from (0-100).
   double percentile = 12;
   // pct_above over the last 126 sessions, oldest first.
   repeated double sparkline = 13;
+  // Today's pct_above against the last 365 days' readings only.
+  double percentile_1y = 14;
 }
 
 message BreadthPoint {
@@ -508,6 +529,74 @@ message BreadthMember {
   string state = 9;
   // Why no_data.
   string note = 10;
+  // With study: today's distance as a percentile of the member's own earlier
+  // distances (NaN without a year of them), its decile (0-9, -1) and band (0-7, -1).
+  double distance_pctile = 11;
+  int32 decile = 12;
+  int32 band = 13;
+  // With study: the member's forward returns after its earlier readings in
+  // today's decile, one per horizon.
+  repeated BreadthStudyCell past = 14;
+}
+
+// BreadthStudyCell: one bucket's forward returns over one horizon. Returns are
+// in %; excess is against the group's equal-weight index over the same window.
+message BreadthStudyCell {
+  // Sessions ahead (5, 21, 63).
+  int32 horizon = 1;
+  // Readings with a forward return, and the distinct days among them.
+  int32 n = 2;
+  int32 days = 3;
+  double mean_raw = 4;
+  double mean_excess = 5;
+  // % of readings whose excess was above 0.
+  double hit = 6;
+  // t of the excess: one average per day, days divided by the horizon (NaN with too few).
+  double t_stat = 7;
+}
+
+// BreadthStudyBucket: a distance decile or band (or a breadth quintile).
+message BreadthStudyBucket {
+  string label = 1;
+  // Distance range (%): observed for deciles, the edges for bands (±Inf open).
+  double lo = 2;
+  double hi = 3;
+  int32 readings = 4;
+  repeated BreadthStudyCell cells = 5;
+  // Members in this bucket on the last day (for a breadth quintile: 1 = today's).
+  int32 members_today = 6;
+}
+
+message BreadthDistancePoint {
+  string date = 1;
+  double distance_pct = 2;
+  double pctile = 3;
+}
+
+// BreadthGroupStudy: every member pooled, and the group's own breadth.
+message BreadthGroupStudy {
+  // The average distance is measured from.
+  int32 period = 1;
+  repeated int32 horizons = 2;
+  repeated BreadthStudyBucket deciles = 3;
+  repeated BreadthStudyBucket bands = 4;
+  repeated BreadthStudyCell all_days = 5;
+  // By the group's % above, as a percentile of its earlier readings: the
+  // group index's forward return (excess = raw).
+  repeated BreadthStudyBucket breadth_quintiles = 6;
+  repeated BreadthStudyCell breadth_all_days = 7;
+  double breadth_pctile_today = 8;
+  // The first day with a reading.
+  string from = 9;
+}
+
+// BreadthMemberStudy: one member's own tables and distance history.
+message BreadthMemberStudy {
+  string symbol = 1;
+  repeated BreadthStudyBucket deciles = 2;
+  repeated BreadthStudyBucket bands = 3;
+  repeated BreadthStudyCell all_days = 4;
+  repeated BreadthDistancePoint history = 5;
 }
 
 message BreadthDetail {
@@ -517,6 +606,11 @@ message BreadthDetail {
   repeated BreadthMember members = 3;
   // Today's pct_above against the whole history (0-100).
   double percentile = 4;
+  // The same against the last 365 days.
+  double percentile_1y = 5;
+  // With study.
+  BreadthGroupStudy study = 6;
+  BreadthMemberStudy member_study = 7;
 }
 
 message GetBreadthResponse {
@@ -529,6 +623,10 @@ message GetBreadthResponse {
   BreadthDetail detail = 4;
   // When the closes behind the table were read (RFC 3339).
   string data_loaded_at = 5;
+  // Requested symbols (symbols, groups) the price database doesn't hold.
+  repeated string unmatched = 6;
+  // Every name in the rows together (each counted once).
+  BreadthRow total = 7;
 }
 
 // PriceService provides read-only access to the price database and on-demand updates.

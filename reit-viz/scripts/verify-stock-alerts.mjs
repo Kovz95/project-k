@@ -981,7 +981,56 @@ try {
     JSON.stringify(bDetail),
   );
   await page.screenshot({ path: path.join(OUT, "new-breadth.png") });
+  // One percentile (breadth-universe-plan.md §5): the table's and the drill-down's are the same reading.
+  const pctiles = await page.evaluate((g) => {
+    const row = [...document.querySelectorAll('[data-testid="breadth-row"]')].find((tr) => tr.querySelector("button")?.textContent === g);
+    return {
+      table: row?.querySelector('[data-testid="breadth-percentile"]')?.textContent ?? "",
+      detail: document.querySelector('[data-testid="breadth-detail-pctile"]')?.textContent ?? "",
+      oneYear: document.querySelector('[data-testid="breadth-detail-pctile-1y"]')?.textContent ?? "",
+    };
+  }, top?.group);
+  check("Breadth: the table's percentile is the drill-down's, which adds the last year's", !!pctiles.table && pctiles.table === pctiles.detail && /over the last year/.test(pctiles.oneYear), JSON.stringify(pctiles));
+  // The study (§6): its tables appear, and its counts add up.
+  const studyReady = await waitFor(page, async () => (await page.$$('[data-testid="breadth-study-deciles-row"]')).length === 10, 180000, "breadth study");
+  const sq = { groupBy: "rbics_sector", maType: "sma", periods: [50, 200], combine: "all", filter: { assetType: "Stocks" }, detailGroup: top?.group, study: true };
+  const st = await callRead("breadth-actions", "getBreadth", [sq]).catch((e) => ({ error: e.message }));
+  const study = st.detail?.study;
+  const sum = (xs) => xs.reduce((a, b) => a + b, 0);
+  const decN = sum((study?.deciles ?? []).map((b) => b.readings));
+  const bandN = sum((study?.bands ?? []).map((b) => b.readings));
+  const withDecile = (st.detail?.members ?? []).filter((m) => m.decile != null).length;
+  const todayN = sum((study?.deciles ?? []).map((b) => b.membersToday));
+  check(
+    "Breadth: the study's deciles and bands add up (readings, members today)",
+    studyReady && !st.error && study?.deciles.length === 10 && study?.bands.length === 8 && decN > 0 && decN <= bandN && todayN === withDecile && study.breadthQuintiles.length === 5,
+    st.error ?? JSON.stringify({ decN, bandN, todayN, withDecile }),
+  );
   await page.keyboard.press("Escape");
+  // The averages with their own extra parameters or inputs (KAMA, FRAMA's highs and lows, T3, VWMA's volume, McGinley).
+  const typeRows = [];
+  for (const maType of ["kama", "frama", "t3", "vwma", "mcginley"]) {
+    const r = await callRead("breadth-actions", "getBreadth", [{ groupBy: "all", maType, periods: [50], combine: "all", filter: { assetType: "Stocks" } }]).catch((e) => ({ error: e.message }));
+    typeRows.push({ maType, withData: r.rows?.[0]?.withData ?? 0, pct: r.rows?.[0]?.pctAbove ?? null, error: r.error });
+  }
+  check("Breadth: KAMA, FRAMA, T3, VWMA and McGinley each count names", typeRows.every((t) => !t.error && t.withData > 1000 && t.pct != null), typeRows.map((t) => `${t.maType} ${t.error ?? `${t.withData} (${t.pct?.toFixed(0)}%)`}`).join(", "));
+  // A viz universe: the names it holds, and exactly the ones the alert database doesn't.
+  const uni = await callRead("breadth-actions", "getBreadth", [{ groupBy: "all", maType: "sma", periods: [200], combine: "all", filter: { assetType: "All" }, universe: ["O", "SPG", "O", "ZZZQ-NOT-LISTED"] }]).catch((e) => ({ error: e.message }));
+  check(
+    "Breadth: a universe counts its names once and lists the one it can't find",
+    !uni.error && uni.requested === 3 && uni.rows?.[0]?.names === 2 && JSON.stringify(uni.unmatched?.map((u) => u.ticker)) === '["ZZZQ-NOT-LISTED"]',
+    uni.error ?? JSON.stringify({ requested: uni.requested, names: uni.rows?.[0]?.names, unmatched: uni.unmatched }),
+  );
+  // The book, as the Book page's "Breadth" link opens it.
+  await page.goto(vizUrl("/breadth?universe=book"), { waitUntil: "domcontentloaded" });
+  const bookReady = await waitFor(page, () => page.evaluate(() => !!document.querySelector('[data-testid="breadth-universe-label"]') || /has no names/.test(document.querySelector('[data-testid="breadth-page"]')?.textContent ?? "")), 120000, "breadth on the book");
+  const bookView = await page.evaluate(() => ({
+    label: document.querySelector('[data-testid="breadth-universe-label"]')?.textContent ?? "",
+    picker: document.querySelector('[data-testid="breadth-universe"]')?.getAttribute("data-key") ?? "",
+    note: document.querySelector('[data-testid="breadth-unmatched"]')?.textContent ?? "",
+    query: location.search,
+  }));
+  check("Breadth: ?universe=book opens the book and drops the query", bookReady && bookView.picker === "book:all" && bookView.query === "", JSON.stringify(bookView));
   await page.evaluate(() => localStorage.removeItem("stock-alerts:breadth:v1"));
 
   // ── Discord on/off (viz-only; read here, never pressed) ──

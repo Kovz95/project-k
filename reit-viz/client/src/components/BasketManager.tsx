@@ -25,6 +25,7 @@ import {
 import { useBaskets, type Basket } from "@/lib/useBaskets";
 import { isAutoBasketId, groupAutoBaskets, AUTO_BASKET_GROUP_LABELS } from "@/lib/autoBaskets";
 import { foreignModeLabel } from "@/lib/dataMode";
+import { BreadthLinkButton } from "@/stock-alerts/viz/breadth-link";
 import BulkAddByGroup from "./BulkAddByGroup";
 import { TagMembersButton, TagMix } from "./TagColumns";
 import { TagPills } from "./TagPills";
@@ -313,6 +314,7 @@ function BasketCard({
           iconClassName="w-3.5 h-3.5"
           testId={`basket-open-charts-${basket.id}`}
         />
+        <BreadthLinkButton universe={`basket:${basket.id}`} label={basket.name.replace(/^Auto [^:]+:\s*/, "")} className="flex-shrink-0" testId={`basket-breadth-${basket.id}`} />
         <button
           type="button"
           onClick={() => { createWallFromTickers(`${basket.name} · P/FFO FY2`, basket.tickers, { source: { kind: "basket", id: basket.id } }); window.location.hash = "#/walls"; }}
@@ -656,6 +658,7 @@ function AutoBasketCard({
           iconClassName="w-3.5 h-3.5"
           testId={`basket-open-charts-${basket.id}`}
         />
+        <BreadthLinkButton universe={`basket:${basket.id}`} label={basket.name.replace(/^Auto [^:]+:\s*/, "")} className="flex-shrink-0" testId={`basket-breadth-${basket.id}`} />
         <button
           type="button"
           onClick={duplicate}

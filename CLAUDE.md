@@ -77,7 +77,8 @@ first line still names the Next file they came from. How it fits together:
   `?timeframe=`, `?conditions=` (JSON `ConditionEntry`s without ids), `?once=1`
   and `?from=`, which `AddAlertPrefill` reads and clears. Symbol spellings (`.BU` ↔ `.RO`, Iceland
   `.IS` ↔ `.IC`, `-UT.TO` ↔ `-UN.TO`, Santiago `X.A.SN` ↔ `X-A.SN`, BSE codes
-  by ISIN) are in `viz/symbols.ts`; alert conditions → Charts indicators in
+  by ISIN) are in `shared/alertSymbols.ts` (re-exported by `viz/symbols.ts`; the
+  server's Breadth action reads them too); alert conditions → Charts indicators in
   `viz/condition-indicators.ts`; Universal Screener signals → alert conditions
   in `viz/universal-prefill.ts`. Tests: `npx tsx --test
   reit-viz/scripts/stock-alerts-crosslinks.test.ts`.
@@ -98,9 +99,17 @@ first line still names the Next file they came from. How it fits together:
   and `PAGE_COMPONENTS` like a ported page, and in the checker's
   `VIZ_ONLY_PAGES` (it has no old-site page to compare with) plus its own
   block. The first is **Breadth** (`viz/breadth/`, Data group;
-  `reit-viz/docs/breadth-plan.md`): the share of each RBICS level / country /
-  exchange / portfolio above one or two moving averages, from
-  `PriceService.GetBreadth`. Not a page but the same pattern: **Discord on/off**
+  `reit-viz/docs/breadth-plan.md`, `breadth-universe-plan.md`): the share of each
+  RBICS level / country / exchange / portfolio / book side / tag value / basket
+  above one or two moving averages (any of Add Alert's 18 types), within any viz
+  universe (Universe picker = `components/UniversePicker.tsx`, shared with Weekly
+  Ranks), from `PriceService.GetBreadth`; the drill-down adds how members did
+  after being this far from their average. The action turns viz tickers into
+  alert symbols (`vizActions/breadth-symbols.ts`) and lists the ones it can't
+  find. Links in (basket cards, Basket Performance, the Book) use
+  `navigateToSection("/breadth?universe=…")`: the section's query lives in the
+  real URL, not the hash. Tests: `npx tsx --test
+  reit-viz/scripts/breadth-universe.test.ts`. Not a page but the same pattern: **Discord on/off**
   (`viz/discord-delivery/`, `vizActions/discord-delivery-actions.ts`), two
   switches (alerts, job status) that the shell shows above every `/discord*`
   page, plus an "alerts off" note on the sidebar's Discord heading; the worker

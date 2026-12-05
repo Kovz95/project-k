@@ -18,6 +18,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import UnifiedTickerPicker from "@/components/UnifiedTickerPicker";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { BreadthLinkButton } from "@/stock-alerts/viz/breadth-link";
 import DateInput from "@/components/DateInput";
 import { Hinted, HintExplainer } from "@/components/Hinted";
 import "@/lib/hints/book"; // registers the page's control hints
@@ -461,6 +462,7 @@ export default function Book() {
           <Briefcase className="w-4 h-4 text-primary" />
           <h1 className="text-sm font-semibold">Long/Short Book</h1>
           <HintExplainer id="book-view" />
+          <BreadthLinkButton universe="book" label="the book" text="Breadth" className="ml-1" testId="book-breadth-link" />
           <div className="flex items-center gap-1.5 ml-2 text-[11px]">
             <span className="text-muted-foreground">Viewing</span>
             <ViewingSelect viewing={viewing} setViewing={setViewing} snapshots={snapshots} />

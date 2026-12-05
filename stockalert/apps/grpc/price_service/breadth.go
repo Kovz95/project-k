@@ -1,19 +1,24 @@
 package main
 
-// GetBreadth (reit-viz/docs/breadth-plan.md): for every group of names (an
-// RBICS level, country, exchange or portfolio), the share above their moving
-// averages, today and over time. The maths is stockalert/indicator/breadth;
-// this file finds the members and their closes.
+// GetBreadth (reit-viz/docs/breadth-plan.md, breadth-universe-plan.md): for
+// every group of names (an RBICS level, country, exchange, portfolio, or groups
+// the caller names: a viz basket, tag value or book side), the share above
+// their moving averages, today and over time, and for one group how its members
+// did after being this far from their average. The maths is
+// stockalert/indicator/breadth; this file finds the members and their bars.
 //
-// The table reads a panel of the last ~2 years of closes for every ticker,
-// held in memory and refreshed in the background every 30 minutes (a request
-// never waits for a refresh, only for the first load). A group's full history
-// (the drill-down) reads its members' closes from the database.
+// Every request reads a panel of every ticker's whole daily history (closes,
+// plus highs, lows and volume for the averages that read them), held in memory
+// and refreshed in the background every 30 minutes (a request never waits for a
+// refresh, only for the first load). The table and the drill-down read the same
+// panel, so a group's percentile is the same number in both.
 
 import (
 	"context"
 	"fmt"
 	"math"
+	"runtime"
+	"runtime/debug"
 	"sort"
 	"sync"
 	"time"
@@ -28,24 +33,28 @@ import (
 )
 
 const (
-	// breadthPanelDays of closes are kept: a 250-day average plus a year of readings.
-	breadthPanelDays = 760
+	// breadthPanelSince: the panel holds every bar from here on (the database
+	// starts 2021-03-01).
+	breadthPanelSinceYear = 2000
 	// breadthPanelMaxAge: an older panel is reloaded in the background.
 	breadthPanelMaxAge = 30 * time.Minute
 	// breadthLoadTimeout bounds one panel load.
 	breadthLoadTimeout = 5 * time.Minute
 	// breadthSpecCache: how many moving-average specs keep their per-ticker states.
 	breadthSpecCache = 4
-	// breadthDetailMaxDB: a drill-down into a bigger group (a whole country)
-	// reads the panel's ~2 years instead of every member's full history.
-	breadthDetailMaxDB = 1500
+	// breadthWorkers: the most cores one spec's states are computed on.
+	breadthWorkers = 4
+	// breadthAllGroup names the group of every name (group_by = all), and
+	// breadthTotalGroup the total row, which detail_group can also ask for.
+	breadthAllGroup   = "All names"
+	breadthTotalGroup = "__all__"
 )
 
 // The group-by levels GetBreadth accepts.
 var breadthLevels = map[string]bool{
 	"rbics_economy": true, "rbics_sector": true, "rbics_subsector": true,
 	"rbics_industry_group": true, "rbics_industry": true, "rbics_subindustry": true,
-	"country": true, "exchange": true, "portfolio": true,
+	"country": true, "exchange": true, "portfolio": true, "all": true, "custom": true,
 }
 
 type breadthMeta struct {
@@ -60,10 +69,37 @@ func (m breadthMeta) isStock() bool {
 	return m.assetType == "Stock" || (m.rbics[0] != "" && m.etf[0] == "")
 }
 
+// panelSeries is one ticker's bars as the panel keeps them, oldest first.
+// Highs, lows and volume are float32: only FRAMA, T3 and VWMA read them, and
+// they are three of the four price columns (about 14M bars on prod).
+type panelSeries struct {
+	days              []int32
+	close             []float64
+	high, low, volume []float32
+}
+
+// series is the ticker as the engine reads it; highs, lows and volume only
+// when hlv.
+func (ps *panelSeries) series(hlv bool) breadth.Series {
+	s := breadth.Series{Days: ps.days, Close: ps.close}
+	if hlv {
+		s.High, s.Low, s.Volume = f64s(ps.high), f64s(ps.low), f64s(ps.volume)
+	}
+	return s
+}
+
+func f64s(v []float32) []float64 {
+	out := make([]float64, len(v))
+	for i, x := range v {
+		out[i] = float64(x)
+	}
+	return out
+}
+
 type breadthPanel struct {
 	loadedAt time.Time
 	meta     map[string]breadthMeta
-	series   map[string]*breadth.Series
+	series   map[string]*panelSeries
 }
 
 type breadthSpecStates struct {
@@ -109,13 +145,16 @@ func (s *Server) startBreadthLoad() {
 		c.loading = nil
 		c.mu.Unlock()
 		close(done)
+		// A load's spare append capacity and the replaced panel are garbage
+		// now: return them to the OS rather than keep twice the panel resident.
+		debug.FreeOSMemory()
 		if err != nil {
 			s.logger.Error("breadth: panel load failed", "error", err, "duration_ms", time.Since(start).Milliseconds())
 			return
 		}
 		bars := 0
 		for _, ser := range p.series {
-			bars += len(ser.Days)
+			bars += len(ser.days)
 		}
 		s.logger.Info("breadth: panel loaded", "tickers", len(p.series), "bars", bars, "names", len(p.meta), "duration_ms", time.Since(start).Milliseconds())
 	}()
@@ -176,66 +215,85 @@ func (s *Server) loadBreadthPanel(ctx context.Context) (*breadthPanel, error) {
 			etf: [4]string{interfaceToString(r.EtfIssuer), interfaceToString(r.EtfAssetClass), interfaceToString(r.EtfFocus), interfaceToString(r.EtfNiche)},
 		}
 	}
-	series, err := s.loadCloses(ctx, nil, time.Now().UTC().AddDate(0, 0, -breadthPanelDays))
+	series, err := s.loadBars(ctx, time.Date(breadthPanelSinceYear, 1, 1, 0, 0, 0, 0, time.UTC))
 	if err != nil {
 		return nil, err
 	}
 	return &breadthPanel{loadedAt: time.Now(), meta: meta, series: series}, nil
 }
 
-// loadCloses reads ticker, date, close since `since`, for every ticker when
-// tickers is nil. Written by hand rather than as a sqlc query: the panel is
-// ~4M rows, which sqlc's :many would hold as 4M structs. Here each row goes
-// straight into its ticker's arrays (the ticker's bytes are only copied for a
-// new ticker), and without ORDER BY: sorting each ticker in Go is cheaper
-// than Postgres sorting them all.
-func (s *Server) loadCloses(ctx context.Context, tickers []string, since time.Time) (map[string]*breadth.Series, error) {
-	q := `SELECT ticker, date, close FROM daily_prices WHERE date >= $1`
-	args := []any{pgtype.Date{Time: since, Valid: true}}
-	if tickers != nil {
-		q += ` AND ticker = ANY($2)`
-		args = append(args, tickers)
-	}
-	rows, err := s.pool.Query(ctx, q, args...)
+// loadBars reads every ticker's daily bars since `since`. Written by hand
+// rather than as a sqlc query: the panel is ~14M rows, which sqlc's :many would
+// hold as 14M structs. Here each row goes straight into its ticker's arrays
+// (the ticker's bytes are only copied for a new ticker), and without ORDER BY:
+// sorting each ticker in Go is cheaper than Postgres sorting them all. A
+// missing high or low reads as the close, a missing volume as 0.
+func (s *Server) loadBars(ctx context.Context, since time.Time) (map[string]*panelSeries, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT ticker, date, close, COALESCE(high, close), COALESCE(low, close), COALESCE(volume, 0)::float8
+		   FROM daily_prices WHERE date >= $1`,
+		pgtype.Date{Time: since, Valid: true})
 	if err != nil {
-		return nil, fmt.Errorf("daily closes: %w", err)
+		return nil, fmt.Errorf("daily bars: %w", err)
 	}
 	defer rows.Close()
-	size := 12000 // every ticker
-	if tickers != nil {
-		size = len(tickers)
-	}
-	out := make(map[string]*breadth.Series, size)
+	out := make(map[string]*panelSeries, 12000)
 	var (
-		ticker pgtype.DriverBytes
-		date   pgtype.Date
-		px     float64
+		ticker          pgtype.DriverBytes
+		date            pgtype.Date
+		px, hi, lo, vol float64
 	)
 	for rows.Next() {
-		if err := rows.Scan(&ticker, &date, &px); err != nil {
-			return nil, fmt.Errorf("daily closes: %w", err)
+		if err := rows.Scan(&ticker, &date, &px, &hi, &lo, &vol); err != nil {
+			return nil, fmt.Errorf("daily bars: %w", err)
 		}
 		ser := out[string(ticker)]
 		if ser == nil {
-			ser = &breadth.Series{}
+			ser = &panelSeries{}
 			out[string(ticker)] = ser
 		}
-		ser.Days = append(ser.Days, civilDay(date.Time))
-		ser.Close = append(ser.Close, px)
+		ser.days = append(ser.days, civilDay(date.Time))
+		ser.close = append(ser.close, px)
+		ser.high = append(ser.high, float32(hi))
+		ser.low = append(ser.low, float32(lo))
+		ser.volume = append(ser.volume, float32(vol))
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("daily closes: %w", err)
+		return nil, fmt.Errorf("daily bars: %w", err)
 	}
 	for _, ser := range out {
-		breadth.SortSeries(ser)
-		// append leaves up to half of each array unused; the panel lives for
-		// the life of the process, so give it back.
-		if cap(ser.Days) > len(ser.Days)+len(ser.Days)/8 {
-			ser.Days = append([]int32(nil), ser.Days...)
-			ser.Close = append([]float64(nil), ser.Close...)
-		}
+		sortPanelSeries(ser)
 	}
 	return out, nil
+}
+
+// sortPanelSeries puts a ticker's bars in date order, keeps the last of a
+// repeated day, and gives back the spare capacity append left (the panel
+// lives for the life of the process).
+func sortPanelSeries(ser *panelSeries) {
+	n := len(ser.days)
+	idx := make([]int, n)
+	for i := range idx {
+		idx[i] = i
+	}
+	if !sort.SliceIsSorted(ser.days, func(i, j int) bool { return ser.days[i] < ser.days[j] }) {
+		sort.SliceStable(idx, func(a, b int) bool { return ser.days[idx[a]] < ser.days[idx[b]] })
+	}
+	keep := make([]int, 0, n)
+	for _, i := range idx {
+		if k := len(keep); k > 0 && ser.days[keep[k-1]] == ser.days[i] {
+			keep[k-1] = i
+			continue
+		}
+		keep = append(keep, i)
+	}
+	days := make([]int32, len(keep))
+	closes := make([]float64, len(keep))
+	hi, lo, vol := make([]float32, len(keep)), make([]float32, len(keep)), make([]float32, len(keep))
+	for j, i := range keep {
+		days[j], closes[j], hi[j], lo[j], vol[j] = ser.days[i], ser.close[i], ser.high[i], ser.low[i], ser.volume[i]
+	}
+	ser.days, ser.close, ser.high, ser.low, ser.volume = days, closes, hi, lo, vol
 }
 
 func civilDay(t time.Time) int32 {
@@ -274,14 +332,45 @@ func (s *Server) specStates(p *breadthPanel, spec breadth.Spec) (map[string]brea
 	return members, nil
 }
 
-func memberStates(series map[string]*breadth.Series, spec breadth.Spec) (map[string]breadth.Member, error) {
-	out := make(map[string]breadth.Member, len(series))
-	for t, ser := range series {
-		mas, err := breadth.MAs(*ser, spec)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", t, err)
+// memberStates computes every ticker's states, on up to breadthWorkers cores
+// (a 50-day FRAMA over every ticker takes seconds on one).
+func memberStates(series map[string]*panelSeries, spec breadth.Spec) (map[string]breadth.Member, error) {
+	hlv := breadth.NeedsHighLowVolume(spec.MAType)
+	tickers := make([]string, 0, len(series))
+	for t := range series {
+		tickers = append(tickers, t)
+	}
+	members := make([]breadth.Member, len(tickers))
+	errs := make([]error, len(tickers))
+	var wg sync.WaitGroup
+	jobs := make(chan int)
+	for w := 0; w < min(runtime.NumCPU(), breadthWorkers); w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range jobs {
+				ps := series[tickers[i]]
+				ser := ps.series(hlv)
+				mas, err := breadth.MAs(ser, spec)
+				if err != nil {
+					errs[i] = fmt.Errorf("%s: %w", tickers[i], err)
+					continue
+				}
+				members[i] = breadth.Member{Days: ps.days, States: breadth.States(ser, mas)}
+			}
+		}()
+	}
+	for i := range tickers {
+		jobs <- i
+	}
+	close(jobs)
+	wg.Wait()
+	out := make(map[string]breadth.Member, len(tickers))
+	for i, t := range tickers {
+		if errs[i] != nil {
+			return nil, errs[i]
 		}
-		out[t] = breadth.Member{Days: ser.Days, States: breadth.States(*ser, mas)}
+		out[t] = members[i]
 	}
 	return out, nil
 }
@@ -334,10 +423,42 @@ func contains(list []string, v string) bool {
 	return false
 }
 
+// breadthScope is what a request groups: the level, the filter, the universe
+// (nil = every name) and the caller's own groups.
+type breadthScope struct {
+	level    string
+	filter   *pricev1.BreadthFilter
+	universe map[string]bool
+	custom   []*pricev1.BreadthGroup
+}
+
+func (sc breadthScope) inUniverse(sym string) bool { return sc.universe == nil || sc.universe[sym] }
+
 // breadthGroups maps each group name to its members' symbols.
-func (s *Server) breadthGroups(ctx context.Context, p *breadthPanel, level string, f *pricev1.BreadthFilter) (map[string][]string, error) {
+func (s *Server) breadthGroups(ctx context.Context, p *breadthPanel, sc breadthScope) (map[string][]string, error) {
 	groups := map[string][]string{}
-	if level == "portfolio" {
+	switch sc.level {
+	case "custom":
+		for _, g := range sc.custom {
+			name := g.GetName()
+			for k := 2; groups[name] != nil; k++ { // two baskets with one name keep both
+				name = fmt.Sprintf("%s (%d)", g.GetName(), k)
+			}
+			seen := map[string]bool{}
+			members := []string{}
+			for _, sym := range g.GetSymbols() {
+				m, known := p.meta[sym]
+				_, priced := p.series[sym]
+				if seen[sym] || !sc.inUniverse(sym) || !(known || priced) || !breadthFilterPasses(sc.filter, m, known) {
+					continue
+				}
+				seen[sym] = true
+				members = append(members, sym)
+			}
+			groups[name] = members
+		}
+		return groups, nil
+	case "portfolio":
 		conn, err := s.pool.Acquire(ctx)
 		if err != nil {
 			return nil, err
@@ -359,23 +480,25 @@ func (s *Server) breadthGroups(ctx context.Context, p *breadthPanel, level strin
 		seen := map[string]bool{}
 		for _, st := range stocks {
 			name := byID[st.PortfolioID]
-			if name == "" || seen[name+"\x00"+st.Ticker] {
+			if name == "" || seen[name+"\x00"+st.Ticker] || !sc.inUniverse(st.Ticker) {
 				continue
 			}
 			seen[name+"\x00"+st.Ticker] = true
 			m, known := p.meta[st.Ticker]
-			if breadthFilterPasses(f, m, known) {
+			if breadthFilterPasses(sc.filter, m, known) {
 				groups[name] = append(groups[name], st.Ticker)
 			}
 		}
 		return groups, nil
 	}
 	for sym, m := range p.meta {
-		if !breadthFilterPasses(f, m, true) {
+		if !sc.inUniverse(sym) || !breadthFilterPasses(sc.filter, m, true) {
 			continue
 		}
 		var g string
-		switch level {
+		switch sc.level {
+		case "all":
+			g = breadthAllGroup
 		case "country":
 			g = m.country
 		case "exchange":
@@ -401,6 +524,67 @@ func (s *Server) breadthGroups(ctx context.Context, p *breadthPanel, level strin
 	return groups, nil
 }
 
+// unmatchedSymbols: the requested names the database holds neither metadata
+// nor bars for, sorted.
+func unmatchedSymbols(p *breadthPanel, req *pricev1.GetBreadthRequest) []string {
+	seen := map[string]bool{}
+	var out []string
+	check := func(sym string) {
+		if seen[sym] {
+			return
+		}
+		seen[sym] = true
+		_, known := p.meta[sym]
+		_, priced := p.series[sym]
+		if !known && !priced {
+			out = append(out, sym)
+		}
+	}
+	for _, sym := range req.GetSymbols() {
+		check(sym)
+	}
+	for _, g := range req.GetGroups() {
+		for _, sym := range g.GetSymbols() {
+			check(sym)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func membersOf(states map[string]breadth.Member, syms []string) []breadth.Member {
+	out := make([]breadth.Member, 0, len(syms))
+	for _, sym := range syms {
+		if m, ok := states[sym]; ok {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func breadthRow(name string, names int, sum breadth.Summary, n int) *pricev1.BreadthRow {
+	row := &pricev1.BreadthRow{
+		Group:         name,
+		Names:         int32(names),
+		WithData:      int32(sum.Point.WithData),
+		Above:         int32(sum.Point.Above),
+		Below:         int32(sum.Point.Below),
+		PctAbove:      sum.PctAbove,
+		PctBelow:      sum.PctBelow,
+		PctAboveEach:  sum.PctEach,
+		Change_1W:     sum.Change1W,
+		Change_1M:     sum.Change1M,
+		Percentile:    sum.Percentile,
+		Percentile_1Y: sum.Percentile1Y,
+		Sparkline:     sum.Sparkline,
+	}
+	row.AboveEach = make([]int32, n)
+	for k := 0; k < n && k < len(sum.Point.AboveEach); k++ {
+		row.AboveEach[k] = int32(sum.Point.AboveEach[k])
+	}
+	return row
+}
+
 // GetBreadth implements PriceService.GetBreadth.
 func (s *Server) GetBreadth(ctx context.Context, req *pricev1.GetBreadthRequest) (*pricev1.GetBreadthResponse, error) {
 	level := req.GetGroupBy()
@@ -422,12 +606,22 @@ func (s *Server) GetBreadth(ctx context.Context, req *pricev1.GetBreadthRequest)
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	n := len(spec.Periods)
+	if spi := req.GetStudyPeriodIndex(); spi < 0 || int(spi) >= n {
+		return nil, status.Errorf(codes.InvalidArgument, "study_period_index %d: there are %d periods", spi, n)
+	}
 
 	panel, err := s.breadthPanelNow(ctx)
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "breadth: %v", err)
 	}
-	groups, err := s.breadthGroups(ctx, panel, level, req.GetFilter())
+	sc := breadthScope{level: level, filter: req.GetFilter(), custom: req.GetGroups()}
+	if syms := req.GetSymbols(); len(syms) > 0 {
+		sc.universe = make(map[string]bool, len(syms))
+		for _, sym := range syms {
+			sc.universe[sym] = true
+		}
+	}
+	groups, err := s.breadthGroups(ctx, panel, sc)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "breadth: %v", err)
 	}
@@ -436,36 +630,18 @@ func (s *Server) GetBreadth(ctx context.Context, req *pricev1.GetBreadthRequest)
 		return nil, status.Errorf(codes.Internal, "breadth: %v", err)
 	}
 
-	resp := &pricev1.GetBreadthResponse{DataLoadedAt: panel.loadedAt.UTC().Format(time.RFC3339)}
+	resp := &pricev1.GetBreadthResponse{
+		DataLoadedAt: panel.loadedAt.UTC().Format(time.RFC3339),
+		Unmatched:    unmatchedSymbols(panel, req),
+	}
 	var asOf, from int32
+	union := map[string]bool{}
 	for name, syms := range groups {
-		members := make([]breadth.Member, 0, len(syms))
 		for _, sym := range syms {
-			if m, ok := states[sym]; ok {
-				members = append(members, m)
-			}
+			union[sym] = true
 		}
-		pts := breadth.History(members, n, spec.Any, 0)
-		sum := breadth.Summarize(pts, n)
-		row := &pricev1.BreadthRow{
-			Group:        name,
-			Names:        int32(len(syms)),
-			WithData:     int32(sum.Point.WithData),
-			Above:        int32(sum.Point.Above),
-			Below:        int32(sum.Point.Below),
-			PctAbove:     sum.PctAbove,
-			PctBelow:     sum.PctBelow,
-			PctAboveEach: sum.PctEach,
-			Change_1W:    sum.Change1W,
-			Change_1M:    sum.Change1M,
-			Percentile:   sum.Percentile,
-			Sparkline:    sum.Sparkline,
-		}
-		row.AboveEach = make([]int32, n)
-		for k := 0; k < n && k < len(sum.Point.AboveEach); k++ {
-			row.AboveEach[k] = int32(sum.Point.AboveEach[k])
-		}
-		resp.Rows = append(resp.Rows, row)
+		pts := breadth.History(membersOf(states, syms), n, spec.Any, 0)
+		resp.Rows = append(resp.Rows, breadthRow(name, len(syms), breadth.Summarize(pts, n), n))
 		if len(pts) > 0 {
 			asOf = max(asOf, pts[len(pts)-1].Day)
 			for _, p := range pts {
@@ -479,6 +655,15 @@ func (s *Server) GetBreadth(ctx context.Context, req *pricev1.GetBreadthRequest)
 		}
 	}
 	sort.Slice(resp.Rows, func(i, j int) bool { return resp.Rows[i].Group < resp.Rows[j].Group })
+	all := make([]string, 0, len(union))
+	for sym := range union {
+		all = append(all, sym)
+	}
+	sort.Strings(all)
+	if len(groups) > 0 {
+		pts := breadth.History(membersOf(states, all), n, spec.Any, 0)
+		resp.Total = breadthRow(breadthTotalGroup, len(all), breadth.Summarize(pts, n), n)
+	}
 	if asOf > 0 {
 		resp.AsOf = dayString(asOf)
 	}
@@ -487,8 +672,12 @@ func (s *Server) GetBreadth(ctx context.Context, req *pricev1.GetBreadthRequest)
 	}
 
 	if dg := req.GetDetailGroup(); dg != "" {
-		if syms, ok := groups[dg]; ok {
-			detail, err := s.breadthDetail(ctx, panel, dg, syms, spec)
+		syms, ok := groups[dg]
+		if dg == breadthTotalGroup {
+			syms, ok = all, len(groups) > 0
+		}
+		if ok {
+			detail, err := s.breadthDetail(panel, dg, syms, spec, req)
 			if err != nil {
 				return nil, status.Errorf(codes.Internal, "breadth: %v", err)
 			}
@@ -498,42 +687,38 @@ func (s *Server) GetBreadth(ctx context.Context, req *pricev1.GetBreadthRequest)
 	return resp, nil
 }
 
-// breadthDetail is one group's full history and its members today.
-func (s *Server) breadthDetail(ctx context.Context, p *breadthPanel, group string, syms []string, spec breadth.Spec) (*pricev1.BreadthDetail, error) {
+// breadthDetail is one group's full history, its members today and, when
+// asked, the forward-return study.
+func (s *Server) breadthDetail(p *breadthPanel, group string, syms []string, spec breadth.Spec, req *pricev1.GetBreadthRequest) (*pricev1.BreadthDetail, error) {
 	n := len(spec.Periods)
-	full := p.series
-	if len(syms) <= breadthDetailMaxDB {
-		var err error
-		if full, err = s.loadCloses(ctx, syms, time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)); err != nil {
-			return nil, err
-		}
-	}
+	hlv := breadth.NeedsHighLowVolume(spec.MAType)
 	members := make([]breadth.Member, 0, len(syms))
 	type latest struct {
 		sym  string
-		ser  *breadth.Series
+		ser  breadth.Series
 		mas  [][]float64
 		st   []breadth.State
 		have bool
 	}
 	rows := make([]latest, 0, len(syms))
 	for _, sym := range syms {
-		ser, ok := full[sym]
-		if !ok || len(ser.Days) == 0 {
+		ps, ok := p.series[sym]
+		if !ok || len(ps.days) == 0 {
 			rows = append(rows, latest{sym: sym})
 			continue
 		}
-		mas, err := breadth.MAs(*ser, spec)
+		ser := ps.series(hlv)
+		mas, err := breadth.MAs(ser, spec)
 		if err != nil {
 			return nil, err
 		}
-		st := breadth.States(*ser, mas)
+		st := breadth.States(ser, mas)
 		members = append(members, breadth.Member{Days: ser.Days, States: st})
 		rows = append(rows, latest{sym: sym, ser: ser, mas: mas, st: st, have: true})
 	}
 	pts := breadth.History(members, n, spec.Any, 0)
 	sum := breadth.Summarize(pts, n)
-	d := &pricev1.BreadthDetail{Group: group, Percentile: sum.Percentile}
+	d := &pricev1.BreadthDetail{Group: group, Percentile: sum.Percentile, Percentile_1Y: sum.Percentile1Y}
 	for _, pt := range pts {
 		bp := &pricev1.BreadthPoint{Date: dayString(pt.Day), WithData: int32(pt.WithData), PctAbove: breadth.Pct(pt.Above, pt.WithData)}
 		for k := 0; k < n; k++ {
@@ -545,10 +730,29 @@ func (s *Server) breadthDetail(ctx context.Context, p *breadthPanel, group strin
 	if len(pts) > 0 {
 		lastDay = pts[len(pts)-1].Day
 	}
+
+	var study breadth.GroupStudy
+	if req.GetStudy() {
+		k := int(req.GetStudyPeriodIndex())
+		sm := make([]breadth.StudyMember, 0, len(rows))
+		for _, r := range rows {
+			if r.have {
+				sm = append(sm, breadth.StudyMember{Symbol: r.sym, Days: r.ser.Days, Close: r.ser.Close, MA: r.mas[k]})
+			}
+		}
+		var ms *breadth.MemberStudy
+		study, ms = breadth.Study(sm, pts, lastDay, req.GetStudyMember())
+		d.Study = groupStudyProto(study, spec.Periods[k])
+		if ms != nil {
+			d.MemberStudy = memberStudyProto(req.GetStudyMember(), ms)
+		}
+	}
+
 	full8 := uint8(1<<n) - 1
 	for _, r := range rows {
 		m := p.meta[r.sym]
-		bm := &pricev1.BreadthMember{Symbol: r.sym, Name: m.name, Country: m.country, Exchange: m.exchange, State: "no_data"}
+		bm := &pricev1.BreadthMember{Symbol: r.sym, Name: m.name, Country: m.country, Exchange: m.exchange, State: "no_data",
+			DistancePctile: math.NaN(), Decile: -1, Band: -1}
 		bm.Ma = make([]float64, n)
 		bm.DistancePct = make([]float64, n)
 		for k := range bm.Ma {
@@ -580,10 +784,59 @@ func (s *Server) breadthDetail(ctx context.Context, p *breadthPanel, group strin
 		default:
 			bm.State = "mixed"
 		}
+		if rd, ok := study.Members[r.sym]; ok {
+			bm.DistancePctile, bm.Decile, bm.Band = rd.Pctile, int32(rd.Decile), int32(rd.Band)
+			bm.Past = cellsProto(rd.Past)
+		}
 		d.Members = append(d.Members, bm)
 	}
 	sort.Slice(d.Members, func(i, j int) bool { return d.Members[i].Symbol < d.Members[j].Symbol })
 	return d, nil
+}
+
+func cellsProto(cs []breadth.Cell) []*pricev1.BreadthStudyCell {
+	out := make([]*pricev1.BreadthStudyCell, len(cs))
+	for i, c := range cs {
+		out[i] = &pricev1.BreadthStudyCell{Horizon: int32(c.Horizon), N: int32(c.N), Days: int32(c.Days),
+			MeanRaw: c.MeanRaw, MeanExcess: c.MeanExcess, Hit: c.Hit, TStat: c.T}
+	}
+	return out
+}
+
+func bucketsProto(bs []breadth.Bucket) []*pricev1.BreadthStudyBucket {
+	out := make([]*pricev1.BreadthStudyBucket, len(bs))
+	for i, b := range bs {
+		out[i] = &pricev1.BreadthStudyBucket{Label: b.Label, Lo: b.Lo, Hi: b.Hi, Readings: int32(b.Readings),
+			Cells: cellsProto(b.Cells), MembersToday: int32(b.MembersToday)}
+	}
+	return out
+}
+
+func groupStudyProto(g breadth.GroupStudy, period int) *pricev1.BreadthGroupStudy {
+	out := &pricev1.BreadthGroupStudy{
+		Period:             int32(period),
+		Deciles:            bucketsProto(g.Deciles),
+		Bands:              bucketsProto(g.Bands),
+		AllDays:            cellsProto(g.AllDays),
+		BreadthQuintiles:   bucketsProto(g.BreadthQuintiles),
+		BreadthAllDays:     cellsProto(g.BreadthAllDays),
+		BreadthPctileToday: g.BreadthPctileToday,
+	}
+	for _, h := range breadth.Horizons {
+		out.Horizons = append(out.Horizons, int32(h))
+	}
+	if g.From > 0 {
+		out.From = dayString(g.From)
+	}
+	return out
+}
+
+func memberStudyProto(sym string, m *breadth.MemberStudy) *pricev1.BreadthMemberStudy {
+	out := &pricev1.BreadthMemberStudy{Symbol: sym, Deciles: bucketsProto(m.Deciles), Bands: bucketsProto(m.Bands), AllDays: cellsProto(m.AllDays)}
+	for _, h := range m.History {
+		out.History = append(out.History, &pricev1.BreadthDistancePoint{Date: dayString(h.Day), DistancePct: h.DistancePct, Pctile: h.Pctile})
+	}
+	return out
 }
 
 func maxInt(v []int) int {
