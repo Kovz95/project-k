@@ -23,7 +23,7 @@ Follow-up answers (2026-12-03):
 "The alert app" is `C:\Users\NickK\Projects\Stock-market-alert-app` (GitHub
 `Kovz95/Stock-market-alert-app`, live at https://stockalertappkovich.com).
 "viz" is `C:\Users\NickK\Projects\Stock-market-viz-app` (GitHub
-`Kovz95/reit-viz-backup`, live at https://45-63-20-126.sslip.io).
+`Kovz95/project-k`, named reit-viz-backup until 2026-12-05, live at https://45-63-20-126.sslip.io).
 
 ## End state
 
