@@ -1,0 +1,136 @@
+name: Server hourly bars remove
+
+# Deletes one ticker's hourly bars before a given day, in the live alert
+# database (stockalert-postgres). For an hourly history that belongs to another
+# company (first use: SUPN, whose hourly bars before the Indivior-Supernus
+# merger are the old Supernus stock at ~42, while its daily, weekly and monthly
+# bars are Indivior's history at ~36, as FMP now serves them).
+#   inspect: read-only; compares each day's hourly bars (rolled up in the given
+#            time zone) with the stored daily bar, to show where the hourly
+#            history stops disagreeing; the rows before `before`, and around it
+#   apply:   saves those rows to /root/hourly-backup-<ticker>-<ts>.csv, checks
+#            the file holds them all, then deletes them in one transaction;
+#            refuses if the count isn't expect_count (inspect shows it)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ticker:
+        description: "ticker (as stored)"
+        required: true
+        default: "SUPN"
+      before:
+        description: "delete hourly bars before this local day (YYYY-MM-DD)"
+        required: true
+        default: "2026-11-03"
+      tz:
+        description: "the exchange's time zone (days are counted in it)"
+        required: true
+        default: "America/New_York"
+      mode:
+        description: "inspect (read-only) or apply"
+        required: true
+        default: "inspect"
+        type: choice
+        options: [inspect, apply]
+      expect_count:
+        description: "apply only: the number of rows inspect showed before that day"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Over SSH
+        env:
+          SSHPASS: ${{ secrets.VULTR_SSH_PASSWORD }}
+          VHOST: ${{ vars.VULTR_HOST || '45.63.20.126' }}
+          VUSER: ${{ vars.VULTR_USER || 'root' }}
+          TICKER: ${{ github.event.inputs.ticker }}
+          BEFORE: ${{ github.event.inputs.before }}
+          TZNAME: ${{ github.event.inputs.tz }}
+          MODE: ${{ github.event.inputs.mode }}
+          EXPECT: ${{ github.event.inputs.expect_count }}
+        run: |
+          if [ -z "$SSHPASS" ]; then echo "::error::VULTR_SSH_PASSWORD not set"; exit 1; fi
+          echo "$TICKER" | grep -qE '^[A-Za-z0-9.^=_-]{1,20}$' || { echo "::error::bad ticker"; exit 1; }
+          echo "$BEFORE" | grep -qE '^20[0-9]{2}-[01][0-9]-[0-3][0-9]$' && date -u -d "$BEFORE" >/dev/null 2>&1 || { echo "::error::bad date"; exit 1; }
+          echo "$TZNAME" | grep -qE '^[A-Za-z]+(/[A-Za-z_]+)+$' || { echo "::error::bad time zone"; exit 1; }
+          case "$MODE" in inspect|apply) ;; *) echo "::error::bad mode"; exit 1;; esac
+          if [ "$MODE" = apply ]; then
+            echo "$EXPECT" | grep -qE '^[0-9]+$' || { echo "::error::apply needs expect_count (the count inspect showed)"; exit 1; }
+          fi
+          timeout 300 sudo apt-get update -qq && timeout 300 sudo apt-get install -y -qq sshpass
+          SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30 -o ServerAliveInterval=30"
+          timeout 500 sshpass -e ssh $SSHOPTS "$VUSER@$VHOST" \
+            "TICKER='$TICKER' BEFORE=$BEFORE TZNAME='$TZNAME' MODE=$MODE EXPECT='$EXPECT' bash -s" <<'REMOTE'
+            set -uo pipefail
+            h() { echo; echo "════ $* ════"; }
+            ENVF=/opt/stockalert/.env
+            val() { grep -E "^$1=" "$ENVF" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d "\"' \r"; }
+            PGU=$(val POSTGRES_USER); PGU=${PGU:-stockalertapp}
+            PGD=$(val POSTGRES_DB); PGD=${PGD:-stockalertapp}
+            # psql variables (:'t' etc.) only expand in SQL read from stdin, so SQL goes in by here-string.
+            VARS=(-v t="$TICKER" -v before="$BEFORE" -v tz="$TZNAME" -v expect="$EXPECT")
+            ro() { docker exec -i -e PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=120000" stockalert-postgres \
+                     psql -X -At -F ' | ' -v ON_ERROR_STOP=1 "${VARS[@]}" -U "$PGU" -d "$PGD" <<<"$1" 2>&1; }
+            rw() { docker exec -i -e PGOPTIONS="-c statement_timeout=120000" stockalert-postgres \
+                     psql -X -At -F ' | ' -v ON_ERROR_STOP=1 "${VARS[@]}" -U "$PGU" -d "$PGD" <<<"$1" 2>&1; }
+            CUT="((:'before'::date)::timestamp at time zone :'tz')"
+            # Each local day of hourly bars rolled up, next to the stored daily bar.
+            DAYS="with hd as (
+                    select (datetime at time zone :'tz')::date as dy, count(*) n,
+                           (array_agg(open order by datetime))[1] o, max(high) hi, min(low) lo,
+                           (array_agg(close order by datetime desc))[1] c, sum(volume) v
+                    from hourly_prices where ticker = :'t' group by 1),
+                  j as (select hd.*, d.open dopen, d.high dhigh, d.low dlow, d.close dclose,
+                               case when d.close is null then null else abs(hd.c - d.close) / nullif(abs(d.close), 0) <= 0.005 end ok
+                        from hd left join daily_prices d on d.ticker = :'t' and d.date = hd.dy)"
+
+            h "$MODE $TICKER: hourly bars before $BEFORE ($TZNAME)"
+            ro "select 'metadata: ' || coalesce((select exchange || ', ' || coalesce(name, '') from stock_metadata where symbol = :'t'), 'none')
+                || '; alerts on it: ' || (select count(*) from alerts where :'t' in (ticker, ticker1, ticker2));"
+            ro "select 'hourly rows: ' || count(*) || ' (' || coalesce(min(datetime)::text, '-') || ' to ' || coalesce(max(datetime)::text, '-') || ')'
+                || '; before ' || :'before' || ': ' || count(*) filter (where datetime < $CUT)
+                || ' (' || coalesce(min(datetime) filter (where datetime < $CUT)::text, '-') || ' to ' || coalesce(max(datetime) filter (where datetime < $CUT)::text, '-') || ')'
+                || '; from then on: ' || count(*) filter (where datetime >= $CUT)
+                from hourly_prices where ticker = :'t';"
+            h "hourly days against the stored daily close (last hourly close within 0.5%)"
+            ro "$DAYS select 'days with hourly bars: ' || count(*) || '; agree: ' || count(*) filter (where ok) || '; disagree: ' || count(*) filter (where not ok)
+                || '; no daily bar: ' || count(*) filter (where ok is null)
+                || '; last disagreeing day: ' || coalesce(max(dy) filter (where not ok)::text, '-')
+                || '; first agreeing day after it: ' || coalesce((select min(dy)::text from j j2 where j2.ok and j2.dy > (select max(dy) from j j3 where not j3.ok)), '-')
+                || '; disagreeing days on or after ' || :'before' || ': ' || count(*) filter (where not ok and dy >= :'before'::date)
+                || '; agreeing days before it: ' || count(*) filter (where ok and dy < :'before'::date) from j;"
+            echo "-- around $BEFORE (day | hourly n | hourly o h l c | daily o h l c | agree):"
+            ro "$DAYS select dy, n, o, hi, lo, c, dopen, dhigh, dlow, dclose, ok from j
+                where dy between :'before'::date - 14 and :'before'::date + 7 order by dy;"
+
+            if [ "$MODE" = apply ]; then
+              h "apply"
+              n=$(ro "select count(*) from hourly_prices where ticker = :'t' and datetime < $CUT;")
+              [ "$n" = "$EXPECT" ] || { echo "::error::$n rows before $BEFORE, not $EXPECT; nothing changed"; exit 1; }
+              B="/root/hourly-backup-${TICKER//[^A-Za-z0-9._-]/_}-$(date -u +%Y%m%dT%H%M%SZ).csv"
+              ro "copy (select * from hourly_prices where ticker = :'t' and datetime < $CUT order by datetime) to stdout with csv header;" > "$B"
+              lines=$(( $(wc -l < "$B") - 1 ))
+              [ "$lines" = "$EXPECT" ] || { echo "::error::backup $B holds $lines rows, not $EXPECT; nothing changed"; exit 1; }
+              chmod 600 "$B"; echo "backup: $B ($lines rows, $(du -h "$B" | cut -f1))"
+              out=$(rw "begin;
+                create function pg_temp.refuse(msg text) returns int language plpgsql as \$f\$ begin raise exception 'refused: %', msg; end \$f\$;
+                select pg_temp.refuse('the count changed since the backup')
+                  where (select count(*) from hourly_prices where ticker = :'t' and datetime < $CUT) <> :'expect'::bigint;
+                delete from hourly_prices where ticker = :'t' and datetime < $CUT;
+                commit;")
+              rc=$?
+              echo "$out" | grep -vE '^$'
+              [ $rc -eq 0 ] || { echo "::error::nothing changed (the transaction rolled back); backup left at $B"; exit 1; }
+              h "after"
+              ro "select 'hourly rows: ' || count(*) || ' (' || coalesce(min(datetime)::text, '-') || ' to ' || coalesce(max(datetime)::text, '-') || ')'
+                  || '; before ' || :'before' || ': ' || count(*) filter (where datetime < $CUT) from hourly_prices where ticker = :'t';"
+            fi
+          REMOTE
