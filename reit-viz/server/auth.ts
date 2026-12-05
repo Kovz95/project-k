@@ -168,12 +168,13 @@ export function loginPage(next: string, error: "" | "wrong" | "limited"): string
   const msg = error === "wrong" ? "Wrong password. Try again." : error === "limited" ? "Too many tries. Wait 15 minutes and try again." : "";
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex"><title>Sign in</title>
+<meta name="robots" content="noindex"><title>Sign in · Project K</title>
 <style>
 :root{color-scheme:light dark;--bg:#f6f7f9;--card:#fff;--fg:#14171c;--muted:#5d6673;--line:#d6dbe1;--accent:#2563eb;--err:#b42318}
 @media (prefers-color-scheme:dark){:root{--bg:#0d1014;--card:#161a20;--fg:#e8ebef;--muted:#9aa4b1;--line:#2a313a;--accent:#5b8def;--err:#f97066}}
 *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
 form{width:min(340px,92vw);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:28px}
+p.brand{font-size:13px;font-weight:600;letter-spacing:.02em;color:var(--accent);margin:0 0 4px}
 h1{font-size:18px;margin:0 0 18px}label{display:block;font-size:13px;color:var(--muted);margin-bottom:6px}
 input{width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:6px;background:transparent;color:inherit;font:inherit}
 input:focus{outline:2px solid var(--accent);outline-offset:1px}
@@ -181,6 +182,7 @@ button{margin-top:16px;width:100%;padding:9px;border:0;border-radius:6px;backgro
 p.err{color:var(--err);font-size:13px;margin:12px 0 0}
 </style></head><body>
 <form method="post" action="/login">
+<p class="brand">Project K</p>
 <h1>Sign in</h1>
 <label for="password">Password</label>
 <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
