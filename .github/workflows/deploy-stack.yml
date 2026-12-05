@@ -91,13 +91,14 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Type-check
         run: npx tsc --noEmit -p tsconfig.json
-      - name: Tests (login, old-site redirects, cross-links, macro overlay)
+      - name: Tests (login, old-site redirects, cross-links, macro overlay, breadth universes)
         run: |
           set -e
           npx tsx scripts/auth.test.ts
           npx tsx scripts/old-site-redirects.test.ts
           npx tsx --test scripts/stock-alerts-crosslinks.test.ts
           npx tsx --test scripts/macro-overlay.test.ts
+          npx tsx --test scripts/breadth-universe.test.ts
       - name: Build
         run: npm run build
       - name: Package the release

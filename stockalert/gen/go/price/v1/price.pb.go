@@ -3810,27 +3810,93 @@ func (x *BreadthFilter) GetEtfNiches() []string {
 	return nil
 }
 
+// BreadthGroup is a group named by its caller: a viz basket, tag value or
+// book side, as alert-database symbols.
+type BreadthGroup struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Symbols       []string               `protobuf:"bytes,2,rep,name=symbols,proto3" json:"symbols,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BreadthGroup) Reset() {
+	*x = BreadthGroup{}
+	mi := &file_price_v1_price_proto_msgTypes[52]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BreadthGroup) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BreadthGroup) ProtoMessage() {}
+
+func (x *BreadthGroup) ProtoReflect() protoreflect.Message {
+	mi := &file_price_v1_price_proto_msgTypes[52]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BreadthGroup.ProtoReflect.Descriptor instead.
+func (*BreadthGroup) Descriptor() ([]byte, []int) {
+	return file_price_v1_price_proto_rawDescGZIP(), []int{52}
+}
+
+func (x *BreadthGroup) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *BreadthGroup) GetSymbols() []string {
+	if x != nil {
+		return x.Symbols
+	}
+	return nil
+}
+
 type GetBreadthRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// rbics_economy | rbics_sector | rbics_subsector | rbics_industry_group |
-	// rbics_industry | rbics_subindustry | country | exchange | portfolio
+	// rbics_industry | rbics_subindustry | country | exchange | portfolio |
+	// all (one group of every name) | custom (the groups below)
 	GroupBy string         `protobuf:"bytes,1,opt,name=group_by,json=groupBy,proto3" json:"group_by,omitempty"`
 	Filter  *BreadthFilter `protobuf:"bytes,2,opt,name=filter,proto3" json:"filter,omitempty"`
-	// sma (default) | ema | wma | hma
+	// sma (default) | ema | wma | rma | hma | dema | tema | trima | kama | frama |
+	// lsma | slsma | t3 | vwma | alma | zlema | vidya | mcginley
 	MaType string `protobuf:"bytes,3,opt,name=ma_type,json=maType,proto3" json:"ma_type,omitempty"`
 	// One or two periods, each 2 to 250 bars.
 	Periods []int32 `protobuf:"varint,4,rep,packed,name=periods,proto3" json:"periods,omitempty"`
 	// With two periods: "all" (default: above every MA) or "any".
 	Combine string `protobuf:"bytes,5,opt,name=combine,proto3" json:"combine,omitempty"`
 	// When set, the response also carries this group's full history and members.
-	DetailGroup   string `protobuf:"bytes,6,opt,name=detail_group,json=detailGroup,proto3" json:"detail_group,omitempty"`
+	DetailGroup string `protobuf:"bytes,6,opt,name=detail_group,json=detailGroup,proto3" json:"detail_group,omitempty"`
+	// When set, only these names count (a viz universe), whatever the grouping.
+	Symbols []string `protobuf:"bytes,7,rep,name=symbols,proto3" json:"symbols,omitempty"`
+	// The groups for group_by = custom.
+	Groups []*BreadthGroup `protobuf:"bytes,8,rep,name=groups,proto3" json:"groups,omitempty"`
+	// With detail_group: the forward-return study of its members.
+	Study bool `protobuf:"varint,9,opt,name=study,proto3" json:"study,omitempty"`
+	// Which of the two periods the study measures distance from (0 or 1).
+	StudyPeriodIndex int32 `protobuf:"varint,10,opt,name=study_period_index,json=studyPeriodIndex,proto3" json:"study_period_index,omitempty"`
+	// With study: one member whose full tables to return as well.
+	StudyMember   string `protobuf:"bytes,11,opt,name=study_member,json=studyMember,proto3" json:"study_member,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetBreadthRequest) Reset() {
 	*x = GetBreadthRequest{}
-	mi := &file_price_v1_price_proto_msgTypes[52]
+	mi := &file_price_v1_price_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3842,7 +3908,7 @@ func (x *GetBreadthRequest) String() string {
 func (*GetBreadthRequest) ProtoMessage() {}
 
 func (x *GetBreadthRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[52]
+	mi := &file_price_v1_price_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3855,7 +3921,7 @@ func (x *GetBreadthRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetBreadthRequest.ProtoReflect.Descriptor instead.
 func (*GetBreadthRequest) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{52}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *GetBreadthRequest) GetGroupBy() string {
@@ -3900,6 +3966,41 @@ func (x *GetBreadthRequest) GetDetailGroup() string {
 	return ""
 }
 
+func (x *GetBreadthRequest) GetSymbols() []string {
+	if x != nil {
+		return x.Symbols
+	}
+	return nil
+}
+
+func (x *GetBreadthRequest) GetGroups() []*BreadthGroup {
+	if x != nil {
+		return x.Groups
+	}
+	return nil
+}
+
+func (x *GetBreadthRequest) GetStudy() bool {
+	if x != nil {
+		return x.Study
+	}
+	return false
+}
+
+func (x *GetBreadthRequest) GetStudyPeriodIndex() int32 {
+	if x != nil {
+		return x.StudyPeriodIndex
+	}
+	return 0
+}
+
+func (x *GetBreadthRequest) GetStudyMember() string {
+	if x != nil {
+		return x.StudyMember
+	}
+	return ""
+}
+
 // BreadthRow is one group today. Percentages are of with_data; NaN when
 // unknown (no member with data, or not enough history for a change).
 type BreadthRow struct {
@@ -3919,17 +4020,19 @@ type BreadthRow struct {
 	// pct_above now minus 5 and 21 of the group's sessions earlier, in points.
 	Change_1W float64 `protobuf:"fixed64,10,opt,name=change_1w,json=change1w,proto3" json:"change_1w,omitempty"`
 	Change_1M float64 `protobuf:"fixed64,11,opt,name=change_1m,json=change1m,proto3" json:"change_1m,omitempty"`
-	// Today's pct_above against the group's readings since history_from (0-100).
+	// Today's pct_above against all the group's readings since history_from (0-100).
 	Percentile float64 `protobuf:"fixed64,12,opt,name=percentile,proto3" json:"percentile,omitempty"`
 	// pct_above over the last 126 sessions, oldest first.
-	Sparkline     []float64 `protobuf:"fixed64,13,rep,packed,name=sparkline,proto3" json:"sparkline,omitempty"`
+	Sparkline []float64 `protobuf:"fixed64,13,rep,packed,name=sparkline,proto3" json:"sparkline,omitempty"`
+	// Today's pct_above against the last 365 days' readings only.
+	Percentile_1Y float64 `protobuf:"fixed64,14,opt,name=percentile_1y,json=percentile1y,proto3" json:"percentile_1y,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BreadthRow) Reset() {
 	*x = BreadthRow{}
-	mi := &file_price_v1_price_proto_msgTypes[53]
+	mi := &file_price_v1_price_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3941,7 +4044,7 @@ func (x *BreadthRow) String() string {
 func (*BreadthRow) ProtoMessage() {}
 
 func (x *BreadthRow) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[53]
+	mi := &file_price_v1_price_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3954,7 +4057,7 @@ func (x *BreadthRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BreadthRow.ProtoReflect.Descriptor instead.
 func (*BreadthRow) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{53}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *BreadthRow) GetGroup() string {
@@ -4048,6 +4151,13 @@ func (x *BreadthRow) GetSparkline() []float64 {
 	return nil
 }
 
+func (x *BreadthRow) GetPercentile_1Y() float64 {
+	if x != nil {
+		return x.Percentile_1Y
+	}
+	return 0
+}
+
 type BreadthPoint struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Date          string                 `protobuf:"bytes,1,opt,name=date,proto3" json:"date,omitempty"`
@@ -4060,7 +4170,7 @@ type BreadthPoint struct {
 
 func (x *BreadthPoint) Reset() {
 	*x = BreadthPoint{}
-	mi := &file_price_v1_price_proto_msgTypes[54]
+	mi := &file_price_v1_price_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4072,7 +4182,7 @@ func (x *BreadthPoint) String() string {
 func (*BreadthPoint) ProtoMessage() {}
 
 func (x *BreadthPoint) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[54]
+	mi := &file_price_v1_price_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4085,7 +4195,7 @@ func (x *BreadthPoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BreadthPoint.ProtoReflect.Descriptor instead.
 func (*BreadthPoint) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{54}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *BreadthPoint) GetDate() string {
@@ -4132,14 +4242,22 @@ type BreadthMember struct {
 	// above | below | mixed | no_data
 	State string `protobuf:"bytes,9,opt,name=state,proto3" json:"state,omitempty"`
 	// Why no_data.
-	Note          string `protobuf:"bytes,10,opt,name=note,proto3" json:"note,omitempty"`
+	Note string `protobuf:"bytes,10,opt,name=note,proto3" json:"note,omitempty"`
+	// With study: today's distance as a percentile of the member's own earlier
+	// distances (NaN without a year of them), its decile (0-9, -1) and band (0-7, -1).
+	DistancePctile float64 `protobuf:"fixed64,11,opt,name=distance_pctile,json=distancePctile,proto3" json:"distance_pctile,omitempty"`
+	Decile         int32   `protobuf:"varint,12,opt,name=decile,proto3" json:"decile,omitempty"`
+	Band           int32   `protobuf:"varint,13,opt,name=band,proto3" json:"band,omitempty"`
+	// With study: the member's forward returns after its earlier readings in
+	// today's decile, one per horizon.
+	Past          []*BreadthStudyCell `protobuf:"bytes,14,rep,name=past,proto3" json:"past,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BreadthMember) Reset() {
 	*x = BreadthMember{}
-	mi := &file_price_v1_price_proto_msgTypes[55]
+	mi := &file_price_v1_price_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4151,7 +4269,7 @@ func (x *BreadthMember) String() string {
 func (*BreadthMember) ProtoMessage() {}
 
 func (x *BreadthMember) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[55]
+	mi := &file_price_v1_price_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4164,7 +4282,7 @@ func (x *BreadthMember) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BreadthMember.ProtoReflect.Descriptor instead.
 func (*BreadthMember) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{55}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *BreadthMember) GetSymbol() string {
@@ -4237,6 +4355,469 @@ func (x *BreadthMember) GetNote() string {
 	return ""
 }
 
+func (x *BreadthMember) GetDistancePctile() float64 {
+	if x != nil {
+		return x.DistancePctile
+	}
+	return 0
+}
+
+func (x *BreadthMember) GetDecile() int32 {
+	if x != nil {
+		return x.Decile
+	}
+	return 0
+}
+
+func (x *BreadthMember) GetBand() int32 {
+	if x != nil {
+		return x.Band
+	}
+	return 0
+}
+
+func (x *BreadthMember) GetPast() []*BreadthStudyCell {
+	if x != nil {
+		return x.Past
+	}
+	return nil
+}
+
+// BreadthStudyCell: one bucket's forward returns over one horizon. Returns are
+// in %; excess is against the group's equal-weight index over the same window.
+type BreadthStudyCell struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Sessions ahead (5, 21, 63).
+	Horizon int32 `protobuf:"varint,1,opt,name=horizon,proto3" json:"horizon,omitempty"`
+	// Readings with a forward return, and the distinct days among them.
+	N          int32   `protobuf:"varint,2,opt,name=n,proto3" json:"n,omitempty"`
+	Days       int32   `protobuf:"varint,3,opt,name=days,proto3" json:"days,omitempty"`
+	MeanRaw    float64 `protobuf:"fixed64,4,opt,name=mean_raw,json=meanRaw,proto3" json:"mean_raw,omitempty"`
+	MeanExcess float64 `protobuf:"fixed64,5,opt,name=mean_excess,json=meanExcess,proto3" json:"mean_excess,omitempty"`
+	// % of readings whose excess was above 0.
+	Hit float64 `protobuf:"fixed64,6,opt,name=hit,proto3" json:"hit,omitempty"`
+	// t of the excess: one average per day, days divided by the horizon (NaN with too few).
+	TStat         float64 `protobuf:"fixed64,7,opt,name=t_stat,json=tStat,proto3" json:"t_stat,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BreadthStudyCell) Reset() {
+	*x = BreadthStudyCell{}
+	mi := &file_price_v1_price_proto_msgTypes[57]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BreadthStudyCell) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BreadthStudyCell) ProtoMessage() {}
+
+func (x *BreadthStudyCell) ProtoReflect() protoreflect.Message {
+	mi := &file_price_v1_price_proto_msgTypes[57]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BreadthStudyCell.ProtoReflect.Descriptor instead.
+func (*BreadthStudyCell) Descriptor() ([]byte, []int) {
+	return file_price_v1_price_proto_rawDescGZIP(), []int{57}
+}
+
+func (x *BreadthStudyCell) GetHorizon() int32 {
+	if x != nil {
+		return x.Horizon
+	}
+	return 0
+}
+
+func (x *BreadthStudyCell) GetN() int32 {
+	if x != nil {
+		return x.N
+	}
+	return 0
+}
+
+func (x *BreadthStudyCell) GetDays() int32 {
+	if x != nil {
+		return x.Days
+	}
+	return 0
+}
+
+func (x *BreadthStudyCell) GetMeanRaw() float64 {
+	if x != nil {
+		return x.MeanRaw
+	}
+	return 0
+}
+
+func (x *BreadthStudyCell) GetMeanExcess() float64 {
+	if x != nil {
+		return x.MeanExcess
+	}
+	return 0
+}
+
+func (x *BreadthStudyCell) GetHit() float64 {
+	if x != nil {
+		return x.Hit
+	}
+	return 0
+}
+
+func (x *BreadthStudyCell) GetTStat() float64 {
+	if x != nil {
+		return x.TStat
+	}
+	return 0
+}
+
+// BreadthStudyBucket: a distance decile or band (or a breadth quintile).
+type BreadthStudyBucket struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Label string                 `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
+	// Distance range (%): observed for deciles, the edges for bands (±Inf open).
+	Lo       float64             `protobuf:"fixed64,2,opt,name=lo,proto3" json:"lo,omitempty"`
+	Hi       float64             `protobuf:"fixed64,3,opt,name=hi,proto3" json:"hi,omitempty"`
+	Readings int32               `protobuf:"varint,4,opt,name=readings,proto3" json:"readings,omitempty"`
+	Cells    []*BreadthStudyCell `protobuf:"bytes,5,rep,name=cells,proto3" json:"cells,omitempty"`
+	// Members in this bucket on the last day (for a breadth quintile: 1 = today's).
+	MembersToday  int32 `protobuf:"varint,6,opt,name=members_today,json=membersToday,proto3" json:"members_today,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BreadthStudyBucket) Reset() {
+	*x = BreadthStudyBucket{}
+	mi := &file_price_v1_price_proto_msgTypes[58]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BreadthStudyBucket) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BreadthStudyBucket) ProtoMessage() {}
+
+func (x *BreadthStudyBucket) ProtoReflect() protoreflect.Message {
+	mi := &file_price_v1_price_proto_msgTypes[58]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BreadthStudyBucket.ProtoReflect.Descriptor instead.
+func (*BreadthStudyBucket) Descriptor() ([]byte, []int) {
+	return file_price_v1_price_proto_rawDescGZIP(), []int{58}
+}
+
+func (x *BreadthStudyBucket) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *BreadthStudyBucket) GetLo() float64 {
+	if x != nil {
+		return x.Lo
+	}
+	return 0
+}
+
+func (x *BreadthStudyBucket) GetHi() float64 {
+	if x != nil {
+		return x.Hi
+	}
+	return 0
+}
+
+func (x *BreadthStudyBucket) GetReadings() int32 {
+	if x != nil {
+		return x.Readings
+	}
+	return 0
+}
+
+func (x *BreadthStudyBucket) GetCells() []*BreadthStudyCell {
+	if x != nil {
+		return x.Cells
+	}
+	return nil
+}
+
+func (x *BreadthStudyBucket) GetMembersToday() int32 {
+	if x != nil {
+		return x.MembersToday
+	}
+	return 0
+}
+
+type BreadthDistancePoint struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Date          string                 `protobuf:"bytes,1,opt,name=date,proto3" json:"date,omitempty"`
+	DistancePct   float64                `protobuf:"fixed64,2,opt,name=distance_pct,json=distancePct,proto3" json:"distance_pct,omitempty"`
+	Pctile        float64                `protobuf:"fixed64,3,opt,name=pctile,proto3" json:"pctile,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BreadthDistancePoint) Reset() {
+	*x = BreadthDistancePoint{}
+	mi := &file_price_v1_price_proto_msgTypes[59]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BreadthDistancePoint) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BreadthDistancePoint) ProtoMessage() {}
+
+func (x *BreadthDistancePoint) ProtoReflect() protoreflect.Message {
+	mi := &file_price_v1_price_proto_msgTypes[59]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BreadthDistancePoint.ProtoReflect.Descriptor instead.
+func (*BreadthDistancePoint) Descriptor() ([]byte, []int) {
+	return file_price_v1_price_proto_rawDescGZIP(), []int{59}
+}
+
+func (x *BreadthDistancePoint) GetDate() string {
+	if x != nil {
+		return x.Date
+	}
+	return ""
+}
+
+func (x *BreadthDistancePoint) GetDistancePct() float64 {
+	if x != nil {
+		return x.DistancePct
+	}
+	return 0
+}
+
+func (x *BreadthDistancePoint) GetPctile() float64 {
+	if x != nil {
+		return x.Pctile
+	}
+	return 0
+}
+
+// BreadthGroupStudy: every member pooled, and the group's own breadth.
+type BreadthGroupStudy struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The average distance is measured from.
+	Period   int32                 `protobuf:"varint,1,opt,name=period,proto3" json:"period,omitempty"`
+	Horizons []int32               `protobuf:"varint,2,rep,packed,name=horizons,proto3" json:"horizons,omitempty"`
+	Deciles  []*BreadthStudyBucket `protobuf:"bytes,3,rep,name=deciles,proto3" json:"deciles,omitempty"`
+	Bands    []*BreadthStudyBucket `protobuf:"bytes,4,rep,name=bands,proto3" json:"bands,omitempty"`
+	AllDays  []*BreadthStudyCell   `protobuf:"bytes,5,rep,name=all_days,json=allDays,proto3" json:"all_days,omitempty"`
+	// By the group's % above, as a percentile of its earlier readings: the
+	// group index's forward return (excess = raw).
+	BreadthQuintiles   []*BreadthStudyBucket `protobuf:"bytes,6,rep,name=breadth_quintiles,json=breadthQuintiles,proto3" json:"breadth_quintiles,omitempty"`
+	BreadthAllDays     []*BreadthStudyCell   `protobuf:"bytes,7,rep,name=breadth_all_days,json=breadthAllDays,proto3" json:"breadth_all_days,omitempty"`
+	BreadthPctileToday float64               `protobuf:"fixed64,8,opt,name=breadth_pctile_today,json=breadthPctileToday,proto3" json:"breadth_pctile_today,omitempty"`
+	// The first day with a reading.
+	From          string `protobuf:"bytes,9,opt,name=from,proto3" json:"from,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BreadthGroupStudy) Reset() {
+	*x = BreadthGroupStudy{}
+	mi := &file_price_v1_price_proto_msgTypes[60]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BreadthGroupStudy) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BreadthGroupStudy) ProtoMessage() {}
+
+func (x *BreadthGroupStudy) ProtoReflect() protoreflect.Message {
+	mi := &file_price_v1_price_proto_msgTypes[60]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BreadthGroupStudy.ProtoReflect.Descriptor instead.
+func (*BreadthGroupStudy) Descriptor() ([]byte, []int) {
+	return file_price_v1_price_proto_rawDescGZIP(), []int{60}
+}
+
+func (x *BreadthGroupStudy) GetPeriod() int32 {
+	if x != nil {
+		return x.Period
+	}
+	return 0
+}
+
+func (x *BreadthGroupStudy) GetHorizons() []int32 {
+	if x != nil {
+		return x.Horizons
+	}
+	return nil
+}
+
+func (x *BreadthGroupStudy) GetDeciles() []*BreadthStudyBucket {
+	if x != nil {
+		return x.Deciles
+	}
+	return nil
+}
+
+func (x *BreadthGroupStudy) GetBands() []*BreadthStudyBucket {
+	if x != nil {
+		return x.Bands
+	}
+	return nil
+}
+
+func (x *BreadthGroupStudy) GetAllDays() []*BreadthStudyCell {
+	if x != nil {
+		return x.AllDays
+	}
+	return nil
+}
+
+func (x *BreadthGroupStudy) GetBreadthQuintiles() []*BreadthStudyBucket {
+	if x != nil {
+		return x.BreadthQuintiles
+	}
+	return nil
+}
+
+func (x *BreadthGroupStudy) GetBreadthAllDays() []*BreadthStudyCell {
+	if x != nil {
+		return x.BreadthAllDays
+	}
+	return nil
+}
+
+func (x *BreadthGroupStudy) GetBreadthPctileToday() float64 {
+	if x != nil {
+		return x.BreadthPctileToday
+	}
+	return 0
+}
+
+func (x *BreadthGroupStudy) GetFrom() string {
+	if x != nil {
+		return x.From
+	}
+	return ""
+}
+
+// BreadthMemberStudy: one member's own tables and distance history.
+type BreadthMemberStudy struct {
+	state         protoimpl.MessageState  `protogen:"open.v1"`
+	Symbol        string                  `protobuf:"bytes,1,opt,name=symbol,proto3" json:"symbol,omitempty"`
+	Deciles       []*BreadthStudyBucket   `protobuf:"bytes,2,rep,name=deciles,proto3" json:"deciles,omitempty"`
+	Bands         []*BreadthStudyBucket   `protobuf:"bytes,3,rep,name=bands,proto3" json:"bands,omitempty"`
+	AllDays       []*BreadthStudyCell     `protobuf:"bytes,4,rep,name=all_days,json=allDays,proto3" json:"all_days,omitempty"`
+	History       []*BreadthDistancePoint `protobuf:"bytes,5,rep,name=history,proto3" json:"history,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BreadthMemberStudy) Reset() {
+	*x = BreadthMemberStudy{}
+	mi := &file_price_v1_price_proto_msgTypes[61]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BreadthMemberStudy) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BreadthMemberStudy) ProtoMessage() {}
+
+func (x *BreadthMemberStudy) ProtoReflect() protoreflect.Message {
+	mi := &file_price_v1_price_proto_msgTypes[61]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BreadthMemberStudy.ProtoReflect.Descriptor instead.
+func (*BreadthMemberStudy) Descriptor() ([]byte, []int) {
+	return file_price_v1_price_proto_rawDescGZIP(), []int{61}
+}
+
+func (x *BreadthMemberStudy) GetSymbol() string {
+	if x != nil {
+		return x.Symbol
+	}
+	return ""
+}
+
+func (x *BreadthMemberStudy) GetDeciles() []*BreadthStudyBucket {
+	if x != nil {
+		return x.Deciles
+	}
+	return nil
+}
+
+func (x *BreadthMemberStudy) GetBands() []*BreadthStudyBucket {
+	if x != nil {
+		return x.Bands
+	}
+	return nil
+}
+
+func (x *BreadthMemberStudy) GetAllDays() []*BreadthStudyCell {
+	if x != nil {
+		return x.AllDays
+	}
+	return nil
+}
+
+func (x *BreadthMemberStudy) GetHistory() []*BreadthDistancePoint {
+	if x != nil {
+		return x.History
+	}
+	return nil
+}
+
 type BreadthDetail struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Group string                 `protobuf:"bytes,1,opt,name=group,proto3" json:"group,omitempty"`
@@ -4244,14 +4825,19 @@ type BreadthDetail struct {
 	History []*BreadthPoint  `protobuf:"bytes,2,rep,name=history,proto3" json:"history,omitempty"`
 	Members []*BreadthMember `protobuf:"bytes,3,rep,name=members,proto3" json:"members,omitempty"`
 	// Today's pct_above against the whole history (0-100).
-	Percentile    float64 `protobuf:"fixed64,4,opt,name=percentile,proto3" json:"percentile,omitempty"`
+	Percentile float64 `protobuf:"fixed64,4,opt,name=percentile,proto3" json:"percentile,omitempty"`
+	// The same against the last 365 days.
+	Percentile_1Y float64 `protobuf:"fixed64,5,opt,name=percentile_1y,json=percentile1y,proto3" json:"percentile_1y,omitempty"`
+	// With study.
+	Study         *BreadthGroupStudy  `protobuf:"bytes,6,opt,name=study,proto3" json:"study,omitempty"`
+	MemberStudy   *BreadthMemberStudy `protobuf:"bytes,7,opt,name=member_study,json=memberStudy,proto3" json:"member_study,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BreadthDetail) Reset() {
 	*x = BreadthDetail{}
-	mi := &file_price_v1_price_proto_msgTypes[56]
+	mi := &file_price_v1_price_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4263,7 +4849,7 @@ func (x *BreadthDetail) String() string {
 func (*BreadthDetail) ProtoMessage() {}
 
 func (x *BreadthDetail) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[56]
+	mi := &file_price_v1_price_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4276,7 +4862,7 @@ func (x *BreadthDetail) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BreadthDetail.ProtoReflect.Descriptor instead.
 func (*BreadthDetail) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{56}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *BreadthDetail) GetGroup() string {
@@ -4307,6 +4893,27 @@ func (x *BreadthDetail) GetPercentile() float64 {
 	return 0
 }
 
+func (x *BreadthDetail) GetPercentile_1Y() float64 {
+	if x != nil {
+		return x.Percentile_1Y
+	}
+	return 0
+}
+
+func (x *BreadthDetail) GetStudy() *BreadthGroupStudy {
+	if x != nil {
+		return x.Study
+	}
+	return nil
+}
+
+func (x *BreadthDetail) GetMemberStudy() *BreadthMemberStudy {
+	if x != nil {
+		return x.MemberStudy
+	}
+	return nil
+}
+
 type GetBreadthResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The newest bar among the rows' members.
@@ -4317,14 +4924,18 @@ type GetBreadthResponse struct {
 	// Only with detail_group.
 	Detail *BreadthDetail `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`
 	// When the closes behind the table were read (RFC 3339).
-	DataLoadedAt  string `protobuf:"bytes,5,opt,name=data_loaded_at,json=dataLoadedAt,proto3" json:"data_loaded_at,omitempty"`
+	DataLoadedAt string `protobuf:"bytes,5,opt,name=data_loaded_at,json=dataLoadedAt,proto3" json:"data_loaded_at,omitempty"`
+	// Requested symbols (symbols, groups) the price database doesn't hold.
+	Unmatched []string `protobuf:"bytes,6,rep,name=unmatched,proto3" json:"unmatched,omitempty"`
+	// Every name in the rows together (each counted once).
+	Total         *BreadthRow `protobuf:"bytes,7,opt,name=total,proto3" json:"total,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetBreadthResponse) Reset() {
 	*x = GetBreadthResponse{}
-	mi := &file_price_v1_price_proto_msgTypes[57]
+	mi := &file_price_v1_price_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4336,7 +4947,7 @@ func (x *GetBreadthResponse) String() string {
 func (*GetBreadthResponse) ProtoMessage() {}
 
 func (x *GetBreadthResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_price_v1_price_proto_msgTypes[57]
+	mi := &file_price_v1_price_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4349,7 +4960,7 @@ func (x *GetBreadthResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetBreadthResponse.ProtoReflect.Descriptor instead.
 func (*GetBreadthResponse) Descriptor() ([]byte, []int) {
-	return file_price_v1_price_proto_rawDescGZIP(), []int{57}
+	return file_price_v1_price_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *GetBreadthResponse) GetAsOf() string {
@@ -4385,6 +4996,20 @@ func (x *GetBreadthResponse) GetDataLoadedAt() string {
 		return x.DataLoadedAt
 	}
 	return ""
+}
+
+func (x *GetBreadthResponse) GetUnmatched() []string {
+	if x != nil {
+		return x.Unmatched
+	}
+	return nil
+}
+
+func (x *GetBreadthResponse) GetTotal() *BreadthRow {
+	if x != nil {
+		return x.Total
+	}
+	return nil
 }
 
 var File_price_v1_price_proto protoreflect.FileDescriptor
@@ -4715,14 +5340,23 @@ const file_price_v1_price_proto_rawDesc = "" +
 	"\vetf_focuses\x18\f \x03(\tR\n" +
 	"etfFocuses\x12\x1d\n" +
 	"\n" +
-	"etf_niches\x18\r \x03(\tR\tetfNiches\"\xda\x01\n" +
+	"etf_niches\x18\r \x03(\tR\tetfNiches\"<\n" +
+	"\fBreadthGroup\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
+	"\asymbols\x18\x02 \x03(\tR\asymbols\"\x96\x03\n" +
 	"\x11GetBreadthRequest\x12\x19\n" +
 	"\bgroup_by\x18\x01 \x01(\tR\agroupBy\x12:\n" +
 	"\x06filter\x18\x02 \x01(\v2\".stockalert.price.v1.BreadthFilterR\x06filter\x12\x17\n" +
 	"\ama_type\x18\x03 \x01(\tR\x06maType\x12\x18\n" +
 	"\aperiods\x18\x04 \x03(\x05R\aperiods\x12\x18\n" +
 	"\acombine\x18\x05 \x01(\tR\acombine\x12!\n" +
-	"\fdetail_group\x18\x06 \x01(\tR\vdetailGroup\"\xf8\x02\n" +
+	"\fdetail_group\x18\x06 \x01(\tR\vdetailGroup\x12\x18\n" +
+	"\asymbols\x18\a \x03(\tR\asymbols\x129\n" +
+	"\x06groups\x18\b \x03(\v2!.stockalert.price.v1.BreadthGroupR\x06groups\x12\x14\n" +
+	"\x05study\x18\t \x01(\bR\x05study\x12,\n" +
+	"\x12study_period_index\x18\n" +
+	" \x01(\x05R\x10studyPeriodIndex\x12!\n" +
+	"\fstudy_member\x18\v \x01(\tR\vstudyMember\"\x9d\x03\n" +
 	"\n" +
 	"BreadthRow\x12\x14\n" +
 	"\x05group\x18\x01 \x01(\tR\x05group\x12\x14\n" +
@@ -4741,12 +5375,13 @@ const file_price_v1_price_proto_rawDesc = "" +
 	"\n" +
 	"percentile\x18\f \x01(\x01R\n" +
 	"percentile\x12\x1c\n" +
-	"\tsparkline\x18\r \x03(\x01R\tsparkline\"\x82\x01\n" +
+	"\tsparkline\x18\r \x03(\x01R\tsparkline\x12#\n" +
+	"\rpercentile_1y\x18\x0e \x01(\x01R\fpercentile1y\"\x82\x01\n" +
 	"\fBreadthPoint\x12\x12\n" +
 	"\x04date\x18\x01 \x01(\tR\x04date\x12\x1b\n" +
 	"\twith_data\x18\x02 \x01(\x05R\bwithData\x12\x1b\n" +
 	"\tpct_above\x18\x03 \x01(\x01R\bpctAbove\x12$\n" +
-	"\x0epct_above_each\x18\x04 \x03(\x01R\fpctAboveEach\"\x81\x02\n" +
+	"\x0epct_above_each\x18\x04 \x03(\x01R\fpctAboveEach\"\x91\x03\n" +
 	"\rBreadthMember\x12\x16\n" +
 	"\x06symbol\x18\x01 \x01(\tR\x06symbol\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
@@ -4758,20 +5393,65 @@ const file_price_v1_price_proto_rawDesc = "" +
 	"\fdistance_pct\x18\b \x03(\x01R\vdistancePct\x12\x14\n" +
 	"\x05state\x18\t \x01(\tR\x05state\x12\x12\n" +
 	"\x04note\x18\n" +
-	" \x01(\tR\x04note\"\xc0\x01\n" +
+	" \x01(\tR\x04note\x12'\n" +
+	"\x0fdistance_pctile\x18\v \x01(\x01R\x0edistancePctile\x12\x16\n" +
+	"\x06decile\x18\f \x01(\x05R\x06decile\x12\x12\n" +
+	"\x04band\x18\r \x01(\x05R\x04band\x129\n" +
+	"\x04past\x18\x0e \x03(\v2%.stockalert.price.v1.BreadthStudyCellR\x04past\"\xb3\x01\n" +
+	"\x10BreadthStudyCell\x12\x18\n" +
+	"\ahorizon\x18\x01 \x01(\x05R\ahorizon\x12\f\n" +
+	"\x01n\x18\x02 \x01(\x05R\x01n\x12\x12\n" +
+	"\x04days\x18\x03 \x01(\x05R\x04days\x12\x19\n" +
+	"\bmean_raw\x18\x04 \x01(\x01R\ameanRaw\x12\x1f\n" +
+	"\vmean_excess\x18\x05 \x01(\x01R\n" +
+	"meanExcess\x12\x10\n" +
+	"\x03hit\x18\x06 \x01(\x01R\x03hit\x12\x15\n" +
+	"\x06t_stat\x18\a \x01(\x01R\x05tStat\"\xc8\x01\n" +
+	"\x12BreadthStudyBucket\x12\x14\n" +
+	"\x05label\x18\x01 \x01(\tR\x05label\x12\x0e\n" +
+	"\x02lo\x18\x02 \x01(\x01R\x02lo\x12\x0e\n" +
+	"\x02hi\x18\x03 \x01(\x01R\x02hi\x12\x1a\n" +
+	"\breadings\x18\x04 \x01(\x05R\breadings\x12;\n" +
+	"\x05cells\x18\x05 \x03(\v2%.stockalert.price.v1.BreadthStudyCellR\x05cells\x12#\n" +
+	"\rmembers_today\x18\x06 \x01(\x05R\fmembersToday\"e\n" +
+	"\x14BreadthDistancePoint\x12\x12\n" +
+	"\x04date\x18\x01 \x01(\tR\x04date\x12!\n" +
+	"\fdistance_pct\x18\x02 \x01(\x01R\vdistancePct\x12\x16\n" +
+	"\x06pctile\x18\x03 \x01(\x01R\x06pctile\"\xf8\x03\n" +
+	"\x11BreadthGroupStudy\x12\x16\n" +
+	"\x06period\x18\x01 \x01(\x05R\x06period\x12\x1a\n" +
+	"\bhorizons\x18\x02 \x03(\x05R\bhorizons\x12A\n" +
+	"\adeciles\x18\x03 \x03(\v2'.stockalert.price.v1.BreadthStudyBucketR\adeciles\x12=\n" +
+	"\x05bands\x18\x04 \x03(\v2'.stockalert.price.v1.BreadthStudyBucketR\x05bands\x12@\n" +
+	"\ball_days\x18\x05 \x03(\v2%.stockalert.price.v1.BreadthStudyCellR\aallDays\x12T\n" +
+	"\x11breadth_quintiles\x18\x06 \x03(\v2'.stockalert.price.v1.BreadthStudyBucketR\x10breadthQuintiles\x12O\n" +
+	"\x10breadth_all_days\x18\a \x03(\v2%.stockalert.price.v1.BreadthStudyCellR\x0ebreadthAllDays\x120\n" +
+	"\x14breadth_pctile_today\x18\b \x01(\x01R\x12breadthPctileToday\x12\x12\n" +
+	"\x04from\x18\t \x01(\tR\x04from\"\xb5\x02\n" +
+	"\x12BreadthMemberStudy\x12\x16\n" +
+	"\x06symbol\x18\x01 \x01(\tR\x06symbol\x12A\n" +
+	"\adeciles\x18\x02 \x03(\v2'.stockalert.price.v1.BreadthStudyBucketR\adeciles\x12=\n" +
+	"\x05bands\x18\x03 \x03(\v2'.stockalert.price.v1.BreadthStudyBucketR\x05bands\x12@\n" +
+	"\ball_days\x18\x04 \x03(\v2%.stockalert.price.v1.BreadthStudyCellR\aallDays\x12C\n" +
+	"\ahistory\x18\x05 \x03(\v2).stockalert.price.v1.BreadthDistancePointR\ahistory\"\xef\x02\n" +
 	"\rBreadthDetail\x12\x14\n" +
 	"\x05group\x18\x01 \x01(\tR\x05group\x12;\n" +
 	"\ahistory\x18\x02 \x03(\v2!.stockalert.price.v1.BreadthPointR\ahistory\x12<\n" +
 	"\amembers\x18\x03 \x03(\v2\".stockalert.price.v1.BreadthMemberR\amembers\x12\x1e\n" +
 	"\n" +
 	"percentile\x18\x04 \x01(\x01R\n" +
-	"percentile\"\xe3\x01\n" +
+	"percentile\x12#\n" +
+	"\rpercentile_1y\x18\x05 \x01(\x01R\fpercentile1y\x12<\n" +
+	"\x05study\x18\x06 \x01(\v2&.stockalert.price.v1.BreadthGroupStudyR\x05study\x12J\n" +
+	"\fmember_study\x18\a \x01(\v2'.stockalert.price.v1.BreadthMemberStudyR\vmemberStudy\"\xb8\x02\n" +
 	"\x12GetBreadthResponse\x12\x13\n" +
 	"\x05as_of\x18\x01 \x01(\tR\x04asOf\x12!\n" +
 	"\fhistory_from\x18\x02 \x01(\tR\vhistoryFrom\x123\n" +
 	"\x04rows\x18\x03 \x03(\v2\x1f.stockalert.price.v1.BreadthRowR\x04rows\x12:\n" +
 	"\x06detail\x18\x04 \x01(\v2\".stockalert.price.v1.BreadthDetailR\x06detail\x12$\n" +
-	"\x0edata_loaded_at\x18\x05 \x01(\tR\fdataLoadedAt*~\n" +
+	"\x0edata_loaded_at\x18\x05 \x01(\tR\fdataLoadedAt\x12\x1c\n" +
+	"\tunmatched\x18\x06 \x03(\tR\tunmatched\x125\n" +
+	"\x05total\x18\a \x01(\v2\x1f.stockalert.price.v1.BreadthRowR\x05total*~\n" +
 	"\tTimeframe\x12\x19\n" +
 	"\x15TIMEFRAME_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10TIMEFRAME_HOURLY\x10\x01\x12\x13\n" +
@@ -4820,7 +5500,7 @@ func file_price_v1_price_proto_rawDescGZIP() []byte {
 }
 
 var file_price_v1_price_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_price_v1_price_proto_msgTypes = make([]protoimpl.MessageInfo, 58)
+var file_price_v1_price_proto_msgTypes = make([]protoimpl.MessageInfo, 64)
 var file_price_v1_price_proto_goTypes = []any{
 	(Timeframe)(0),                       // 0: stockalert.price.v1.Timeframe
 	(DayFilter)(0),                       // 1: stockalert.price.v1.DayFilter
@@ -4876,41 +5556,47 @@ var file_price_v1_price_proto_goTypes = []any{
 	(*DeleteScannerPresetRequest)(nil),   // 51: stockalert.price.v1.DeleteScannerPresetRequest
 	(*DeleteScannerPresetResponse)(nil),  // 52: stockalert.price.v1.DeleteScannerPresetResponse
 	(*BreadthFilter)(nil),                // 53: stockalert.price.v1.BreadthFilter
-	(*GetBreadthRequest)(nil),            // 54: stockalert.price.v1.GetBreadthRequest
-	(*BreadthRow)(nil),                   // 55: stockalert.price.v1.BreadthRow
-	(*BreadthPoint)(nil),                 // 56: stockalert.price.v1.BreadthPoint
-	(*BreadthMember)(nil),                // 57: stockalert.price.v1.BreadthMember
-	(*BreadthDetail)(nil),                // 58: stockalert.price.v1.BreadthDetail
-	(*GetBreadthResponse)(nil),           // 59: stockalert.price.v1.GetBreadthResponse
-	(*timestamppb.Timestamp)(nil),        // 60: google.protobuf.Timestamp
+	(*BreadthGroup)(nil),                 // 54: stockalert.price.v1.BreadthGroup
+	(*GetBreadthRequest)(nil),            // 55: stockalert.price.v1.GetBreadthRequest
+	(*BreadthRow)(nil),                   // 56: stockalert.price.v1.BreadthRow
+	(*BreadthPoint)(nil),                 // 57: stockalert.price.v1.BreadthPoint
+	(*BreadthMember)(nil),                // 58: stockalert.price.v1.BreadthMember
+	(*BreadthStudyCell)(nil),             // 59: stockalert.price.v1.BreadthStudyCell
+	(*BreadthStudyBucket)(nil),           // 60: stockalert.price.v1.BreadthStudyBucket
+	(*BreadthDistancePoint)(nil),         // 61: stockalert.price.v1.BreadthDistancePoint
+	(*BreadthGroupStudy)(nil),            // 62: stockalert.price.v1.BreadthGroupStudy
+	(*BreadthMemberStudy)(nil),           // 63: stockalert.price.v1.BreadthMemberStudy
+	(*BreadthDetail)(nil),                // 64: stockalert.price.v1.BreadthDetail
+	(*GetBreadthResponse)(nil),           // 65: stockalert.price.v1.GetBreadthResponse
+	(*timestamppb.Timestamp)(nil),        // 66: google.protobuf.Timestamp
 }
 var file_price_v1_price_proto_depIdxs = []int32{
 	2,  // 0: stockalert.price.v1.GetStockMetadataMapResponse.items:type_name -> stockalert.price.v1.StockMetadata
-	60, // 1: stockalert.price.v1.FullStockMetadata.last_updated:type_name -> google.protobuf.Timestamp
+	66, // 1: stockalert.price.v1.FullStockMetadata.last_updated:type_name -> google.protobuf.Timestamp
 	5,  // 2: stockalert.price.v1.GetFullStockMetadataResponse.items:type_name -> stockalert.price.v1.FullStockMetadata
-	60, // 3: stockalert.price.v1.DatabaseStats.hourly_min:type_name -> google.protobuf.Timestamp
-	60, // 4: stockalert.price.v1.DatabaseStats.hourly_max:type_name -> google.protobuf.Timestamp
-	60, // 5: stockalert.price.v1.DatabaseStats.daily_min:type_name -> google.protobuf.Timestamp
-	60, // 6: stockalert.price.v1.DatabaseStats.daily_max:type_name -> google.protobuf.Timestamp
-	60, // 7: stockalert.price.v1.DatabaseStats.weekly_min:type_name -> google.protobuf.Timestamp
-	60, // 8: stockalert.price.v1.DatabaseStats.weekly_max:type_name -> google.protobuf.Timestamp
-	60, // 9: stockalert.price.v1.DatabaseStats.monthly_min:type_name -> google.protobuf.Timestamp
-	60, // 10: stockalert.price.v1.DatabaseStats.monthly_max:type_name -> google.protobuf.Timestamp
+	66, // 3: stockalert.price.v1.DatabaseStats.hourly_min:type_name -> google.protobuf.Timestamp
+	66, // 4: stockalert.price.v1.DatabaseStats.hourly_max:type_name -> google.protobuf.Timestamp
+	66, // 5: stockalert.price.v1.DatabaseStats.daily_min:type_name -> google.protobuf.Timestamp
+	66, // 6: stockalert.price.v1.DatabaseStats.daily_max:type_name -> google.protobuf.Timestamp
+	66, // 7: stockalert.price.v1.DatabaseStats.weekly_min:type_name -> google.protobuf.Timestamp
+	66, // 8: stockalert.price.v1.DatabaseStats.weekly_max:type_name -> google.protobuf.Timestamp
+	66, // 9: stockalert.price.v1.DatabaseStats.monthly_min:type_name -> google.protobuf.Timestamp
+	66, // 10: stockalert.price.v1.DatabaseStats.monthly_max:type_name -> google.protobuf.Timestamp
 	8,  // 11: stockalert.price.v1.GetDatabaseStatsResponse.stats:type_name -> stockalert.price.v1.DatabaseStats
-	60, // 12: stockalert.price.v1.PriceRow.time:type_name -> google.protobuf.Timestamp
+	66, // 12: stockalert.price.v1.PriceRow.time:type_name -> google.protobuf.Timestamp
 	0,  // 13: stockalert.price.v1.LoadPriceDataRequest.timeframe:type_name -> stockalert.price.v1.Timeframe
-	60, // 14: stockalert.price.v1.LoadPriceDataRequest.start_date:type_name -> google.protobuf.Timestamp
-	60, // 15: stockalert.price.v1.LoadPriceDataRequest.end_date:type_name -> google.protobuf.Timestamp
+	66, // 14: stockalert.price.v1.LoadPriceDataRequest.start_date:type_name -> google.protobuf.Timestamp
+	66, // 15: stockalert.price.v1.LoadPriceDataRequest.end_date:type_name -> google.protobuf.Timestamp
 	1,  // 16: stockalert.price.v1.LoadPriceDataRequest.day_filter:type_name -> stockalert.price.v1.DayFilter
 	11, // 17: stockalert.price.v1.LoadPriceDataResponse.rows:type_name -> stockalert.price.v1.PriceRow
-	60, // 18: stockalert.price.v1.StaleTickerRow.last_update:type_name -> google.protobuf.Timestamp
+	66, // 18: stockalert.price.v1.StaleTickerRow.last_update:type_name -> google.protobuf.Timestamp
 	14, // 19: stockalert.price.v1.ScanStaleDailyResponse.rows:type_name -> stockalert.price.v1.StaleTickerRow
 	14, // 20: stockalert.price.v1.ScanStaleWeeklyResponse.rows:type_name -> stockalert.price.v1.StaleTickerRow
 	14, // 21: stockalert.price.v1.ScanStaleMonthlyResponse.rows:type_name -> stockalert.price.v1.StaleTickerRow
-	60, // 22: stockalert.price.v1.StaleHourlyRow.last_hour:type_name -> google.protobuf.Timestamp
+	66, // 22: stockalert.price.v1.StaleHourlyRow.last_hour:type_name -> google.protobuf.Timestamp
 	21, // 23: stockalert.price.v1.ScanStaleHourlyResponse.rows:type_name -> stockalert.price.v1.StaleHourlyRow
-	60, // 24: stockalert.price.v1.ScanStaleHourlyResponse.latest_hour:type_name -> google.protobuf.Timestamp
-	60, // 25: stockalert.price.v1.GetHourlyDataQualityResponse.oldest_stale:type_name -> google.protobuf.Timestamp
+	66, // 24: stockalert.price.v1.ScanStaleHourlyResponse.latest_hour:type_name -> google.protobuf.Timestamp
+	66, // 25: stockalert.price.v1.GetHourlyDataQualityResponse.oldest_stale:type_name -> google.protobuf.Timestamp
 	27, // 26: stockalert.price.v1.MixedTimeframeScanParams.timeframe_groups:type_name -> stockalert.price.v1.ScanTimeframeGroup
 	0,  // 27: stockalert.price.v1.RunScanRequest.timeframe:type_name -> stockalert.price.v1.Timeframe
 	26, // 28: stockalert.price.v1.RunScanRequest.symbol_filter:type_name -> stockalert.price.v1.SymbolFilter
@@ -4921,11 +5607,11 @@ var file_price_v1_price_proto_depIdxs = []int32{
 	11, // 33: stockalert.price.v1.GetIndicatorSeriesResponse.bars:type_name -> stockalert.price.v1.PriceRow
 	34, // 34: stockalert.price.v1.GetIndicatorSeriesResponse.series:type_name -> stockalert.price.v1.IndicatorSeries
 	0,  // 35: stockalert.price.v1.GetResponseAnalogsRequest.timeframe:type_name -> stockalert.price.v1.Timeframe
-	60, // 36: stockalert.price.v1.AnalogLeg.start_time:type_name -> google.protobuf.Timestamp
-	60, // 37: stockalert.price.v1.AnalogLeg.end_time:type_name -> google.protobuf.Timestamp
-	60, // 38: stockalert.price.v1.AnalogLeg.sample_time:type_name -> google.protobuf.Timestamp
-	60, // 39: stockalert.price.v1.GetResponseAnalogsResponse.leg_start_time:type_name -> google.protobuf.Timestamp
-	60, // 40: stockalert.price.v1.GetResponseAnalogsResponse.bar_time:type_name -> google.protobuf.Timestamp
+	66, // 36: stockalert.price.v1.AnalogLeg.start_time:type_name -> google.protobuf.Timestamp
+	66, // 37: stockalert.price.v1.AnalogLeg.end_time:type_name -> google.protobuf.Timestamp
+	66, // 38: stockalert.price.v1.AnalogLeg.sample_time:type_name -> google.protobuf.Timestamp
+	66, // 39: stockalert.price.v1.GetResponseAnalogsResponse.leg_start_time:type_name -> google.protobuf.Timestamp
+	66, // 40: stockalert.price.v1.GetResponseAnalogsResponse.bar_time:type_name -> google.protobuf.Timestamp
 	37, // 41: stockalert.price.v1.GetResponseAnalogsResponse.analogs:type_name -> stockalert.price.v1.AnalogLeg
 	0,  // 42: stockalert.price.v1.UpdatePricesRequest.timeframe:type_name -> stockalert.price.v1.Timeframe
 	41, // 43: stockalert.price.v1.PreviewDeleteTickerResponse.counts:type_name -> stockalert.price.v1.TickerDeletionCounts
@@ -4933,53 +5619,68 @@ var file_price_v1_price_proto_depIdxs = []int32{
 	46, // 45: stockalert.price.v1.ListScannerPresetsResponse.presets:type_name -> stockalert.price.v1.ScannerPreset
 	46, // 46: stockalert.price.v1.SaveScannerPresetResponse.preset:type_name -> stockalert.price.v1.ScannerPreset
 	53, // 47: stockalert.price.v1.GetBreadthRequest.filter:type_name -> stockalert.price.v1.BreadthFilter
-	56, // 48: stockalert.price.v1.BreadthDetail.history:type_name -> stockalert.price.v1.BreadthPoint
-	57, // 49: stockalert.price.v1.BreadthDetail.members:type_name -> stockalert.price.v1.BreadthMember
-	55, // 50: stockalert.price.v1.GetBreadthResponse.rows:type_name -> stockalert.price.v1.BreadthRow
-	58, // 51: stockalert.price.v1.GetBreadthResponse.detail:type_name -> stockalert.price.v1.BreadthDetail
-	3,  // 52: stockalert.price.v1.PriceService.GetStockMetadataMap:input_type -> stockalert.price.v1.GetStockMetadataMapRequest
-	6,  // 53: stockalert.price.v1.PriceService.GetFullStockMetadata:input_type -> stockalert.price.v1.GetFullStockMetadataRequest
-	9,  // 54: stockalert.price.v1.PriceService.GetDatabaseStats:input_type -> stockalert.price.v1.GetDatabaseStatsRequest
-	12, // 55: stockalert.price.v1.PriceService.LoadPriceData:input_type -> stockalert.price.v1.LoadPriceDataRequest
-	15, // 56: stockalert.price.v1.PriceService.ScanStaleDaily:input_type -> stockalert.price.v1.ScanStaleDailyRequest
-	17, // 57: stockalert.price.v1.PriceService.ScanStaleWeekly:input_type -> stockalert.price.v1.ScanStaleWeeklyRequest
-	19, // 58: stockalert.price.v1.PriceService.ScanStaleMonthly:input_type -> stockalert.price.v1.ScanStaleMonthlyRequest
-	22, // 59: stockalert.price.v1.PriceService.ScanStaleHourly:input_type -> stockalert.price.v1.ScanStaleHourlyRequest
-	24, // 60: stockalert.price.v1.PriceService.GetHourlyDataQuality:input_type -> stockalert.price.v1.GetHourlyDataQualityRequest
-	30, // 61: stockalert.price.v1.PriceService.RunScan:input_type -> stockalert.price.v1.RunScanRequest
-	33, // 62: stockalert.price.v1.PriceService.GetIndicatorSeries:input_type -> stockalert.price.v1.GetIndicatorSeriesRequest
-	36, // 63: stockalert.price.v1.PriceService.GetResponseAnalogs:input_type -> stockalert.price.v1.GetResponseAnalogsRequest
-	39, // 64: stockalert.price.v1.PriceService.UpdatePrices:input_type -> stockalert.price.v1.UpdatePricesRequest
-	42, // 65: stockalert.price.v1.PriceService.PreviewDeleteTicker:input_type -> stockalert.price.v1.PreviewDeleteTickerRequest
-	44, // 66: stockalert.price.v1.PriceService.DeleteTicker:input_type -> stockalert.price.v1.DeleteTickerRequest
-	47, // 67: stockalert.price.v1.PriceService.ListScannerPresets:input_type -> stockalert.price.v1.ListScannerPresetsRequest
-	49, // 68: stockalert.price.v1.PriceService.SaveScannerPreset:input_type -> stockalert.price.v1.SaveScannerPresetRequest
-	51, // 69: stockalert.price.v1.PriceService.DeleteScannerPreset:input_type -> stockalert.price.v1.DeleteScannerPresetRequest
-	54, // 70: stockalert.price.v1.PriceService.GetBreadth:input_type -> stockalert.price.v1.GetBreadthRequest
-	4,  // 71: stockalert.price.v1.PriceService.GetStockMetadataMap:output_type -> stockalert.price.v1.GetStockMetadataMapResponse
-	7,  // 72: stockalert.price.v1.PriceService.GetFullStockMetadata:output_type -> stockalert.price.v1.GetFullStockMetadataResponse
-	10, // 73: stockalert.price.v1.PriceService.GetDatabaseStats:output_type -> stockalert.price.v1.GetDatabaseStatsResponse
-	13, // 74: stockalert.price.v1.PriceService.LoadPriceData:output_type -> stockalert.price.v1.LoadPriceDataResponse
-	16, // 75: stockalert.price.v1.PriceService.ScanStaleDaily:output_type -> stockalert.price.v1.ScanStaleDailyResponse
-	18, // 76: stockalert.price.v1.PriceService.ScanStaleWeekly:output_type -> stockalert.price.v1.ScanStaleWeeklyResponse
-	20, // 77: stockalert.price.v1.PriceService.ScanStaleMonthly:output_type -> stockalert.price.v1.ScanStaleMonthlyResponse
-	23, // 78: stockalert.price.v1.PriceService.ScanStaleHourly:output_type -> stockalert.price.v1.ScanStaleHourlyResponse
-	25, // 79: stockalert.price.v1.PriceService.GetHourlyDataQuality:output_type -> stockalert.price.v1.GetHourlyDataQualityResponse
-	32, // 80: stockalert.price.v1.PriceService.RunScan:output_type -> stockalert.price.v1.RunScanResponse
-	35, // 81: stockalert.price.v1.PriceService.GetIndicatorSeries:output_type -> stockalert.price.v1.GetIndicatorSeriesResponse
-	38, // 82: stockalert.price.v1.PriceService.GetResponseAnalogs:output_type -> stockalert.price.v1.GetResponseAnalogsResponse
-	40, // 83: stockalert.price.v1.PriceService.UpdatePrices:output_type -> stockalert.price.v1.UpdatePricesProgress
-	43, // 84: stockalert.price.v1.PriceService.PreviewDeleteTicker:output_type -> stockalert.price.v1.PreviewDeleteTickerResponse
-	45, // 85: stockalert.price.v1.PriceService.DeleteTicker:output_type -> stockalert.price.v1.DeleteTickerResponse
-	48, // 86: stockalert.price.v1.PriceService.ListScannerPresets:output_type -> stockalert.price.v1.ListScannerPresetsResponse
-	50, // 87: stockalert.price.v1.PriceService.SaveScannerPreset:output_type -> stockalert.price.v1.SaveScannerPresetResponse
-	52, // 88: stockalert.price.v1.PriceService.DeleteScannerPreset:output_type -> stockalert.price.v1.DeleteScannerPresetResponse
-	59, // 89: stockalert.price.v1.PriceService.GetBreadth:output_type -> stockalert.price.v1.GetBreadthResponse
-	71, // [71:90] is the sub-list for method output_type
-	52, // [52:71] is the sub-list for method input_type
-	52, // [52:52] is the sub-list for extension type_name
-	52, // [52:52] is the sub-list for extension extendee
-	0,  // [0:52] is the sub-list for field type_name
+	54, // 48: stockalert.price.v1.GetBreadthRequest.groups:type_name -> stockalert.price.v1.BreadthGroup
+	59, // 49: stockalert.price.v1.BreadthMember.past:type_name -> stockalert.price.v1.BreadthStudyCell
+	59, // 50: stockalert.price.v1.BreadthStudyBucket.cells:type_name -> stockalert.price.v1.BreadthStudyCell
+	60, // 51: stockalert.price.v1.BreadthGroupStudy.deciles:type_name -> stockalert.price.v1.BreadthStudyBucket
+	60, // 52: stockalert.price.v1.BreadthGroupStudy.bands:type_name -> stockalert.price.v1.BreadthStudyBucket
+	59, // 53: stockalert.price.v1.BreadthGroupStudy.all_days:type_name -> stockalert.price.v1.BreadthStudyCell
+	60, // 54: stockalert.price.v1.BreadthGroupStudy.breadth_quintiles:type_name -> stockalert.price.v1.BreadthStudyBucket
+	59, // 55: stockalert.price.v1.BreadthGroupStudy.breadth_all_days:type_name -> stockalert.price.v1.BreadthStudyCell
+	60, // 56: stockalert.price.v1.BreadthMemberStudy.deciles:type_name -> stockalert.price.v1.BreadthStudyBucket
+	60, // 57: stockalert.price.v1.BreadthMemberStudy.bands:type_name -> stockalert.price.v1.BreadthStudyBucket
+	59, // 58: stockalert.price.v1.BreadthMemberStudy.all_days:type_name -> stockalert.price.v1.BreadthStudyCell
+	61, // 59: stockalert.price.v1.BreadthMemberStudy.history:type_name -> stockalert.price.v1.BreadthDistancePoint
+	57, // 60: stockalert.price.v1.BreadthDetail.history:type_name -> stockalert.price.v1.BreadthPoint
+	58, // 61: stockalert.price.v1.BreadthDetail.members:type_name -> stockalert.price.v1.BreadthMember
+	62, // 62: stockalert.price.v1.BreadthDetail.study:type_name -> stockalert.price.v1.BreadthGroupStudy
+	63, // 63: stockalert.price.v1.BreadthDetail.member_study:type_name -> stockalert.price.v1.BreadthMemberStudy
+	56, // 64: stockalert.price.v1.GetBreadthResponse.rows:type_name -> stockalert.price.v1.BreadthRow
+	64, // 65: stockalert.price.v1.GetBreadthResponse.detail:type_name -> stockalert.price.v1.BreadthDetail
+	56, // 66: stockalert.price.v1.GetBreadthResponse.total:type_name -> stockalert.price.v1.BreadthRow
+	3,  // 67: stockalert.price.v1.PriceService.GetStockMetadataMap:input_type -> stockalert.price.v1.GetStockMetadataMapRequest
+	6,  // 68: stockalert.price.v1.PriceService.GetFullStockMetadata:input_type -> stockalert.price.v1.GetFullStockMetadataRequest
+	9,  // 69: stockalert.price.v1.PriceService.GetDatabaseStats:input_type -> stockalert.price.v1.GetDatabaseStatsRequest
+	12, // 70: stockalert.price.v1.PriceService.LoadPriceData:input_type -> stockalert.price.v1.LoadPriceDataRequest
+	15, // 71: stockalert.price.v1.PriceService.ScanStaleDaily:input_type -> stockalert.price.v1.ScanStaleDailyRequest
+	17, // 72: stockalert.price.v1.PriceService.ScanStaleWeekly:input_type -> stockalert.price.v1.ScanStaleWeeklyRequest
+	19, // 73: stockalert.price.v1.PriceService.ScanStaleMonthly:input_type -> stockalert.price.v1.ScanStaleMonthlyRequest
+	22, // 74: stockalert.price.v1.PriceService.ScanStaleHourly:input_type -> stockalert.price.v1.ScanStaleHourlyRequest
+	24, // 75: stockalert.price.v1.PriceService.GetHourlyDataQuality:input_type -> stockalert.price.v1.GetHourlyDataQualityRequest
+	30, // 76: stockalert.price.v1.PriceService.RunScan:input_type -> stockalert.price.v1.RunScanRequest
+	33, // 77: stockalert.price.v1.PriceService.GetIndicatorSeries:input_type -> stockalert.price.v1.GetIndicatorSeriesRequest
+	36, // 78: stockalert.price.v1.PriceService.GetResponseAnalogs:input_type -> stockalert.price.v1.GetResponseAnalogsRequest
+	39, // 79: stockalert.price.v1.PriceService.UpdatePrices:input_type -> stockalert.price.v1.UpdatePricesRequest
+	42, // 80: stockalert.price.v1.PriceService.PreviewDeleteTicker:input_type -> stockalert.price.v1.PreviewDeleteTickerRequest
+	44, // 81: stockalert.price.v1.PriceService.DeleteTicker:input_type -> stockalert.price.v1.DeleteTickerRequest
+	47, // 82: stockalert.price.v1.PriceService.ListScannerPresets:input_type -> stockalert.price.v1.ListScannerPresetsRequest
+	49, // 83: stockalert.price.v1.PriceService.SaveScannerPreset:input_type -> stockalert.price.v1.SaveScannerPresetRequest
+	51, // 84: stockalert.price.v1.PriceService.DeleteScannerPreset:input_type -> stockalert.price.v1.DeleteScannerPresetRequest
+	55, // 85: stockalert.price.v1.PriceService.GetBreadth:input_type -> stockalert.price.v1.GetBreadthRequest
+	4,  // 86: stockalert.price.v1.PriceService.GetStockMetadataMap:output_type -> stockalert.price.v1.GetStockMetadataMapResponse
+	7,  // 87: stockalert.price.v1.PriceService.GetFullStockMetadata:output_type -> stockalert.price.v1.GetFullStockMetadataResponse
+	10, // 88: stockalert.price.v1.PriceService.GetDatabaseStats:output_type -> stockalert.price.v1.GetDatabaseStatsResponse
+	13, // 89: stockalert.price.v1.PriceService.LoadPriceData:output_type -> stockalert.price.v1.LoadPriceDataResponse
+	16, // 90: stockalert.price.v1.PriceService.ScanStaleDaily:output_type -> stockalert.price.v1.ScanStaleDailyResponse
+	18, // 91: stockalert.price.v1.PriceService.ScanStaleWeekly:output_type -> stockalert.price.v1.ScanStaleWeeklyResponse
+	20, // 92: stockalert.price.v1.PriceService.ScanStaleMonthly:output_type -> stockalert.price.v1.ScanStaleMonthlyResponse
+	23, // 93: stockalert.price.v1.PriceService.ScanStaleHourly:output_type -> stockalert.price.v1.ScanStaleHourlyResponse
+	25, // 94: stockalert.price.v1.PriceService.GetHourlyDataQuality:output_type -> stockalert.price.v1.GetHourlyDataQualityResponse
+	32, // 95: stockalert.price.v1.PriceService.RunScan:output_type -> stockalert.price.v1.RunScanResponse
+	35, // 96: stockalert.price.v1.PriceService.GetIndicatorSeries:output_type -> stockalert.price.v1.GetIndicatorSeriesResponse
+	38, // 97: stockalert.price.v1.PriceService.GetResponseAnalogs:output_type -> stockalert.price.v1.GetResponseAnalogsResponse
+	40, // 98: stockalert.price.v1.PriceService.UpdatePrices:output_type -> stockalert.price.v1.UpdatePricesProgress
+	43, // 99: stockalert.price.v1.PriceService.PreviewDeleteTicker:output_type -> stockalert.price.v1.PreviewDeleteTickerResponse
+	45, // 100: stockalert.price.v1.PriceService.DeleteTicker:output_type -> stockalert.price.v1.DeleteTickerResponse
+	48, // 101: stockalert.price.v1.PriceService.ListScannerPresets:output_type -> stockalert.price.v1.ListScannerPresetsResponse
+	50, // 102: stockalert.price.v1.PriceService.SaveScannerPreset:output_type -> stockalert.price.v1.SaveScannerPresetResponse
+	52, // 103: stockalert.price.v1.PriceService.DeleteScannerPreset:output_type -> stockalert.price.v1.DeleteScannerPresetResponse
+	65, // 104: stockalert.price.v1.PriceService.GetBreadth:output_type -> stockalert.price.v1.GetBreadthResponse
+	86, // [86:105] is the sub-list for method output_type
+	67, // [67:86] is the sub-list for method input_type
+	67, // [67:67] is the sub-list for extension type_name
+	67, // [67:67] is the sub-list for extension extendee
+	0,  // [0:67] is the sub-list for field type_name
 }
 
 func init() { file_price_v1_price_proto_init() }
@@ -4994,7 +5695,7 @@ func file_price_v1_price_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_price_v1_price_proto_rawDesc), len(file_price_v1_price_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   58,
+			NumMessages:   64,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -13,6 +13,7 @@ import { ChevronDown, ChevronRight, Loader2, TrendingUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
+import { BreadthLinkButton } from "@/stock-alerts/viz/breadth-link";
 import MetricPicker from "@/components/MetricPicker";
 import { PagePresets, type BuiltinPreset } from "@/components/PagePresets";
 import DateInput from "@/components/DateInput";
@@ -525,7 +526,7 @@ function BasketRow({ r, periods, activeSort, scale, nameOf, expanded, onToggle }
       <td className={`px-1.5 py-1 text-right font-mono ${zTone(r.moveZ)}`} data-testid={`bp-movez-${r.b.id}`}>{fmtZ(r.moveZ)}</td>
       <td className="px-1.5 py-1"><Chips list={s.top} nameOf={nameOf} testId={`bp-top-${r.b.id}`} basketRet={r.rets[activeSort]} /></td>
       <td className="px-1.5 py-1"><Chips list={s.worst} nameOf={nameOf} testId={`bp-worst-${r.b.id}`} basketRet={r.rets[activeSort]} /></td>
-      <td className="px-1 py-1"><OpenInChartsButton ticker={`BASKET:${r.b.id}`} source="Basket Performance" testId={`bp-chart-${r.b.id}`} /></td>
+      <td className="px-1 py-1 whitespace-nowrap"><OpenInChartsButton ticker={`BASKET:${r.b.id}`} source="Basket Performance" testId={`bp-chart-${r.b.id}`} /><BreadthLinkButton universe={`basket:${r.b.id}`} label={r.b.name.replace(/^Auto [^:]+:\s*/, "")} className="ml-1 align-middle" testId={`bp-breadth-link-${r.b.id}`} /></td>
     </tr>
   );
 }
