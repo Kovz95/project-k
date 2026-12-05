@@ -1,6 +1,6 @@
 # Stock Alerts price database ↔ Global Universe: sync plan
 
-**Date:** 2026-12-05 · **Status:** built (Steps A–D, F; §9), Step E after the deploy. Decisions in §8, all as recommended.
+**Date:** 2026-12-05 · **Status:** built and deployed (4276153c; never-priced count fix b1e17f74), Step E passed on prod. Decisions in §8, all as recommended; as built in §9.
 **Spans:** viz (`reit-viz/`, Universe › Global, Universal Screener, Breadth's
 universes, Liquidity Capacity) and the alert app (`stockalert/`,
 `stock_metadata`, `daily_prices`; the Price Database and Stock Database pages).
@@ -287,3 +287,16 @@ successor VMRK comes in as its own row), 10 kept as not on FMP, 815 added (812
 Korean, 900290.KS, 950160.KQ, VMRK). The 257 respelled listings without bars get
 their history on their exchange's next daily run; until then the report lists
 them as never priced.
+
+### 9.4 Step E on prod (2026-12-05, after the deploy)
+- `verify-prod.yml what=universe`: 16/16. 11,042 listings; 9,224 of 9,414 file
+  rows listed, 180 hidden, 10 kept as not on FMP, 815 added (812 Korean); both
+  modes list the same 10,049 companies; GOLD listed; the respelled listings
+  matched; the page shows the joined list; stores unchanged.
+- 711 stock listings without a bar: 228 respelled by 021, waiting for their
+  exchange's first daily run, and 483 FMP doesn't carry (Korea 241, Istanbul 168,
+  Malaysia 18, Taiwan 11, …), left listed (user's decision, 2026-12-05).
+- The first run counted 3,926 never priced: LoadPriceData answers at most 50,000
+  rows, and the report read every ticker in one call. Fixed (b1e17f74) to read
+  3,000 tickers at a time and refuse an answer at the cap.
+- Stock Alerts checker: 113/113.
