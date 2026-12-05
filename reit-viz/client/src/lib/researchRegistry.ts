@@ -25,8 +25,7 @@ export type ResearchFamilyKey =
   | "statistical"
   | "pairs"
   | "geometry"
-  | "fundamental"
-  | "analogs";
+  | "fundamental";
 
 export interface ResearchFamily {
   key: ResearchFamilyKey;
@@ -65,9 +64,9 @@ export const RESEARCH_FAMILIES: ResearchFamily[] = [
   { key: "pairs", label: "Pairs", blurb: "Cointegration screens and metric-spread optimization" },
   { key: "geometry", label: "Geometry", blurb: "Patterns, levels, trendlines, fibs, gaps" },
   { key: "fundamental", label: "Fundamental & Valuation", blurb: "Condition builder, peer premium/discount, cross-family hit rates" },
-  { key: "analogs", label: "Analogs", blurb: "Nearest-neighbour setups" },
-  // Liquidity Capacity was a one-page "Liquidity" family here too; since 2026-12-05 it is
-  // listed only under Cross-Section (the same page at /liquidity-capacity).
+  // Two one-page families were removed because the same page has a menu of its own:
+  // "Liquidity" (Liquidity Capacity, listed under Cross-Section, 2026-12-05) and "Analogs"
+  // (Setups Screener, a tab of the Setups hub; /setups-screener opens it there, 2026-12-05).
 ];
 
 // Order within a family = display order. Families are ordered by RESEARCH_FAMILIES.
@@ -185,11 +184,6 @@ export const RESEARCH_REGISTRY: ResearchEntry[] = [
     verbs: { screen: "full", evaluate: "full" },
     blurb: "Attribution tab: screen by re-rating vs estimate revisions (own-history + peer-relative) and event-study what happened after any setup; Premium ÷ Discount tab: peer-relative premium/discount adjusted for growth",
     Component: lazy(() => import("@/pages/ValuationScreener")) },
-  // ── Analogs ──
-  { key: "setups", label: "Setups Screener", route: "/setups-screener", family: "analogs", legacy: "scr",
-    verbs: { screen: "full", optimize: "partial", evaluate: "full" },
-    blurb: "Nearest-neighbour analogs per name with forward-return distributions; consensus ensemble",
-    Component: lazy(() => import("@/pages/SetupsScreener")) },
 ];
 
 /** The bar sizes each tool runs on (frequency plan F3 low; docs/frequency-coverage-plan.md §1):
@@ -201,7 +195,6 @@ export const RESEARCH_BARS: Record<string, string> = {
   pairopt: "D W M",
   pattern: "D W M", levels: "D W M", autotl: "D W M", fib: "D W M", gapfill: "H D W M",
   universal: "D W M", stock: "D W M", valscreen: "—",
-  setups: "D",
 };
 export const researchBarsOf = (key: string): string | null => RESEARCH_BARS[key] ?? null;
 
