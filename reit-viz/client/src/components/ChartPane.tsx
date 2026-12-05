@@ -2669,6 +2669,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   // for series without one. Both are coarser-than-chart only.
   const seriesFreqEff = useCallback(
     (s: any): "weekly" | "monthly" | null => {
+      // "daily" = the chart's own bars even under a coarser pane chip.
+      if (s?.freq === "daily") return null;
       const sf = s?.freq === "weekly" || s?.freq === "monthly" ? s.freq : null;
       const f = sf ?? paneFreqEff;
       return f && chartBarsPerIndicatorBar((chartConfig as { frequency?: string })?.frequency, f) > 1 ? f : null;
@@ -4599,31 +4601,30 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       seriesPriceFormat(dataTransform === "raw" ? seriesUnitMetric(s) : null, scaleRelative);
 
     // Determine if this pane has the active ticker's close/ohlc
-    const hasClose = transformedPaneSeries.some(s => s.metric === "close" && s.ticker === activeTicker);
+    const closePs = transformedPaneSeries.find(s => s.metric === "close" && s.ticker === activeTicker);
+    const hasClose = !!closePs;
+    // Chart type is per series (PlottedSeries.chartStyle, set in Current Layout),
+    // else the chart's. Candles: the main ticker's price only (its OHLC), raw values.
+    const styleOf = (ps: { chartStyle?: string }) => ps.chartStyle ?? chartConfig.chartType;
+    const candleOn = !!(paneOhlcData && activeTicker && closePs && styleOf(closePs) === "candlestick" && dataTransform === "raw");
+    const dotsOn = (ps: { chartStyle?: string }) => styleOf(ps) === "line-scatter";
 
     // When color-by is active it writes per-point colors into the line data,
     // which suppresses lightweight-charts' built-in point markers (verified in
     // isolation: a per-point-colored line never draws pointMarkers). For L+Dot
     // we then draw the dots via a separate marker-only overlay series keyed
     // `${id}:markers` (plain data, no per-point color, no line).
-    const needMarkers =
-      chartConfig.chartType === "line-scatter" && !!colorByData && colorByData.size > 0;
+    const colorByOn = !!colorByData && colorByData.size > 0;
+    const needMarkersFor = (ps: { chartStyle?: string }) => colorByOn && dotsOn(ps);
 
     // Remove stale series
     const currentIds = new Set(paneSeries.map((s) => s.id));
-    if (needMarkers) {
-      for (const s of transformedPaneSeries) {
-        if (s.visible && s.data.length > 0) currentIds.add(`${s.id}:markers`);
-      }
+    for (const s of transformedPaneSeries) {
+      if (needMarkersFor(s) && s.visible && s.data.length > 0) currentIds.add(`${s.id}:markers`);
     }
-    // Only keep ohlc if candlestick mode AND raw transform
-    if (paneOhlcData && activeTicker && chartConfig.chartType === "candlestick" && hasClose && dataTransform === "raw") {
-      currentIds.add(`${activeTicker}:ohlc`);
-    }
-    // Remove ohlc key if not candlestick or if transformed
-    if (chartConfig.chartType !== "candlestick" || dataTransform !== "raw") {
-      currentIds.delete(`${activeTicker}:ohlc`);
-    }
+    // Only keep ohlc while the price draws as candles (raw values)
+    if (candleOn) currentIds.add(`${activeTicker}:ohlc`);
+    else currentIds.delete(`${activeTicker}:ohlc`);
 
     for (const [id, series] of seriesMapRef.current) {
       if (!currentIds.has(id)) {
@@ -4641,7 +4642,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
 
     // Add OHLC candlestick if this pane has the close series AND chart type is candlestick
     // (only in raw mode — candlestick doesn't make sense for z-score/percentile)
-    if (paneOhlcData && activeTicker && chartConfig.chartType === "candlestick" && hasClose && dataTransform === "raw") {
+    if (candleOn && paneOhlcData && activeTicker) {
       const key = `${activeTicker}:ohlc`;
       if (!seriesMapRef.current.has(key)) {
         const closeKey = `${activeTicker}:close`;
@@ -4676,9 +4677,6 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     const firstSeriesId = visibleSeries[0]?.id;
     const useLeftScale = visibleSeries.length >= 2;
 
-    // Chart type rendering options
-    const isLineScatter = chartConfig.chartType === "line-scatter";
-    const isLineLike = chartConfig.chartType === "line" || isLineScatter;
 
     // Helper: apply per-point gradient colors when colorByData is active
     const applyColorByToData = (data: { time: string; value: number }[]) => {
@@ -4701,13 +4699,9 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         }
         continue;
       }
-      if (
-        ps.metric === "close" &&
-        chartConfig.chartType === "candlestick" &&
-        paneOhlcData &&
-        ps.ticker === activeTicker &&
-        dataTransform === "raw"
-      ) {
+      // This series' own chart type: L+Dot draws persistent point markers.
+      const isLineScatter = dotsOn(ps);
+      if (candleOn && ps === closePs) {
         // Rendered as candlestick instead — and remove any line series left
         // over from a previous non-candle render, or it lingers with stale
         // data (invisible under daily candles, visibly divergent in hourly).
@@ -4849,7 +4843,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       // overlay carries plain data (no per-point color) so its markers render,
       // and rides the same price scale so the dots sit exactly on the line.
       const markerKey = `${ps.id}:markers`;
-      if (needMarkers) {
+      if (needMarkersFor(ps)) {
         const isOverlay = useLeftScale && ps.id !== firstSeriesId;
         if (!seriesMapRef.current.has(markerKey)) {
           const mk = chart.addSeries(LineSeries, {
