@@ -204,8 +204,10 @@ The recurring engine, separate from the gRPC services:
 - **Scheduling rule (by design):** daily/weekly/monthly runs fire at the
   exchange's **real session close + 40 minutes** (e.g. NYSE 4:40 PM ET) to allow
   data to settle, **except Buenos Aires (+150), Budapest and Mexico (+90)**,
-  whose FMP bars kept changing past +40 (measured 2026-12-03:
-  `calendar.lateDailyRunOffsets`, `calendar.DailyRunOffset`). See
+  whose FMP bars kept changing past +40 (measured 2026-12-03), and
+  **Indonesia (+360, provisional** until its settle time is measured: 37 of 70
+  closes were off at +40 on 2026-12-04) (`calendar.lateDailyRunOffsets`,
+  `calendar.DailyRunOffset`). See
   `calendar.GetNextDailyRunTime`. **Half-days run at the
   regular close + 40 too**, not the early close: on 2026-11-27 (NYSE closed
   13:00) FMP's bar at 13:40 wasn't final and 23 of 25 weekly closes were

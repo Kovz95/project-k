@@ -128,13 +128,14 @@ func TestMonthEnd(t *testing.T) {
 }
 
 func TestLateDailyRunOffsets(t *testing.T) {
-	// Thursday 2026-12-03, a trading day on all four.
+	// Thursday 2026-12-03, a trading day on all five.
 	cases := []struct {
 		exchange, tz string
 		run          string // local
 	}{
 		{ExchangeBuenosAires, "America/Argentina/Buenos_Aires", "2026-12-03 19:30"}, // 17:00 + 150
 		{ExchangeBudapest, "Europe/Budapest", "2026-12-03 18:30"},                   // 17:00 + 90
+		{ExchangeIndonesia, "Asia/Jakarta", "2026-12-03 21:50"},                     // 15:50 + 360
 		{ExchangeMexico, "America/Mexico_City", "2026-12-03 16:30"},                 // 15:00 + 90
 		{ExchangeNYSE, "America/New_York", "2026-12-03 16:40"},                      // 16:00 + 40
 	}
