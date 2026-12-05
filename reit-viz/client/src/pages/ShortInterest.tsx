@@ -18,7 +18,7 @@ import { getTickers, getDates, getMetricSeries, getMetricSeriesForTickers } from
 import { isFreshTime } from "@/lib/freshness";
 import { getLatestMetricForAllTickers, formatMetricDisplay, metricDecimals } from "@/lib/dataService";
 import { useBasketScope, BasketScopeSelect, BasketLeftOutNote } from "@/components/BasketScopeSelect";
-import { SI_METRIC, SI_COLUMNS, siNum, fetchSiMetrics, fetchSiHistory, buildSiRows, SI_SOURCES, isSiSource, siLevelMetric, type SIRow, type SiSource } from "@/lib/shortInterestEngine";
+import { SI_METRIC, SI_COLUMNS, siNum, fetchSiLatest, siMetricsFor, finraCoverage, fetchSiHistory, buildSiRows, SI_SOURCES, isSiSource, siLevelMetric, type SIRow, type SiSource } from "@/lib/shortInterestEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useAlertApply } from "@/lib/alerts";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -192,22 +192,41 @@ export default function ShortInterest() {
     queryFn: getTickers,
   });
 
-  const { data: siMetrics } = useQuery({
-    queryKey: ["/si-all-metrics", source],
-    queryFn: () => fetchSiMetrics(source),
+  // Both sources' latest values in one request (one server scan), so the
+  // Workbook / FINRA switch needs no new one (docs/finra-si-check-plan.md).
+  const { data: siLatest, isError: siLatestFailed } = useQuery({
+    queryKey: ["/si-latest"],
+    queryFn: fetchSiLatest,
   });
+  const siMetrics = useMemo(() => (siLatest ? siMetricsFor(siLatest, source) : undefined), [siLatest, source]);
 
   // One fetch per ticker feeds BOTH the 1Y sparkline and the own-history
   // context stats (trailing-3Y percentile + z-score of the latest reading).
-  const { data: siHistory } = useQuery({
+  const { data: siHistory, isFetching: siHistoryLoading } = useQuery({
     queryKey: ["/si-sparklines", source],
     queryFn: ({ signal }) => (siTickers ? fetchSiHistory(siTickers as any[], signal, source) : Promise.resolve({})),
     enabled: !!siTickers,
   });
 
+  // The FINRA feed's own status, for the coverage line (latest settlement, last run).
+  const { data: finraStatus } = useQuery({
+    queryKey: ["/api/finra-si"],
+    queryFn: async () => {
+      const { apiRequest } = await import("@/lib/queryClient");
+      const r = await apiRequest("GET", "/api/finra-si");
+      return r.ok ? ((await r.json()) as { latestSettlement?: string; lastRun?: { ok: boolean; message: string } | null }) : null;
+    },
+    enabled: isFinra,
+    staleTime: 10 * 60_000,
+  });
+
   // Hidden (excluded) names aren't peers in the "vs Sub" medians.
   const excludedWorkbook = useExcludedTickers("workbook");
   const allRows: SIRow[] = useMemo(() => (siTickers && siMetrics ? buildSiRows(siTickers as any[], siMetrics, siHistory, excludedWorkbook) : []), [siTickers, siMetrics, siHistory, excludedWorkbook]);
+
+  // FINRA coverage over the page's roster (not the filters): names reported, and any whose % is missing.
+  const finraCov = useMemo(() => (isFinra && siMetrics && siTickers ? finraCoverage(siMetrics, (siTickers as any[]).map((t) => t.ticker)) : null), [isFinra, siMetrics, siTickers]);
+  const finraStale = !!finraStatus?.latestSettlement && Date.now() - Date.parse(finraStatus.latestSettlement) > 35 * 86400_000;
 
   const geo = useGeoFilter(allRows, "si-geo");
 
@@ -471,9 +490,30 @@ export default function ShortInterest() {
           />
         </div>
       )}
-      {isFinra && siMetrics && Object.keys(siMetrics.siPct).length === 0 && (
+      {!siMetrics && (
+        <div className="flex-shrink-0 px-3 py-1.5 text-[11px] text-muted-foreground border-b border-border" data-testid="si-loading">
+          {siLatestFailed
+            ? "Short interest didn't load: the server didn't answer. Reload the page to try again."
+            : "Loading short interest… The first load after a data update reads every name's file on the server, which can take up to half a minute."}
+        </div>
+      )}
+      {siMetrics && siHistoryLoading && !siHistory && (
+        <div className="flex-shrink-0 px-3 py-1 text-[11px] text-muted-foreground border-b border-border" data-testid="si-history-loading">
+          Loading each name's history for the 3Y %ile, z and trend columns…
+        </div>
+      )}
+      {isFinra && siMetrics && Object.keys(siMetrics.siPct).length === 0 && Object.keys(siMetrics.shares ?? {}).length === 0 && (
         <div className="flex-shrink-0 px-3 py-1.5 text-[11px] text-amber-400 border-b border-border" data-testid="si-finra-empty">
           No FINRA short interest in this data set yet. The server pulls FINRA's reports a few minutes after it starts and every 12 hours; Data → Series Health shows the feed's status.
+        </div>
+      )}
+      {isFinra && finraCov && finraCov.withShares > 0 && (
+        <div className={`flex-shrink-0 px-3 py-1 text-[11px] border-b border-border ${finraCov.noPct.length || finraStale ? "text-amber-400" : "text-muted-foreground"}`} data-testid="si-coverage">
+          FINRA consolidated short interest: {finraCov.withShares} of {finraCov.names} names
+          {finraStatus?.latestSettlement ? ` · latest settlement ${finraStatus.latestSettlement}` : ""}
+          {" "}· reported twice a month, shown from about 9 business days after settlement
+          {finraStale ? " · no new report for over 35 days: Data → Series Health shows the feed" : ""}
+          {finraCov.noPct.length > 0 && ` · % missing for ${finraCov.noPct.length} (no market cap to divide by): ${finraCov.noPct.slice(0, 12).join(", ")}${finraCov.noPct.length > 12 ? " …" : ""}`}
         </div>
       )}
       {viewMode === "table" ? (

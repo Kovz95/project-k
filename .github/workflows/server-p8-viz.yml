@@ -65,7 +65,7 @@ jobs:
                 # only the time since then.
                 h "nightly jobs in this container's log (since $(docker inspect -f '{{.State.StartedAt}}' stockalert-viz 2>/dev/null | cut -c1-16))"
                 docker logs stockalert-viz 2>&1 \
-                  | grep -E '^\[(alerts|setups-log|vs-models|yc|abs-direction|adv-nightly|rs-nightly|macro-refresh)\]' \
+                  | grep -E '^\[(alerts|setups-log|vs-models|yc|abs-direction|adv-nightly|rs-nightly|macro-refresh|finra-si|market-caps)\]' \
                   | grep -v '^\[alerts\] #' | tail -50 || true
                 echo "per-alert lines ([alerts] #id): $(docker logs stockalert-viz 2>&1 | grep -c '^\[alerts\] #' || true)"
                 h "errors in this container's log"

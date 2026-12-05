@@ -1,5 +1,6 @@
 import { startEarningsLastSchedule, refreshEarningsLast, earningsLastResponse } from "./earningsLast";
-import { initScanPrewarm, recordScanRequests, schedulePrewarm, getPrewarmStatus } from "./scanPrewarm";
+import { initScanPrewarm, recordScanRequests, schedulePrewarm, getPrewarmStatus, pinScans } from "./scanPrewarm";
+import { SI_PREWARM_SCANS } from "@shared/shortInterestSources";
 import type { Express, Request, Response } from "express";
 import type { Server } from "http";
 import express from "express";
@@ -375,6 +376,8 @@ export async function registerRoutes(server: Server, app: Express) {
   // Remember the full-universe scan requests the app makes and replay them in
   // the background after a restart / data write (server/scanPrewarm.ts).
   initScanPrewarm(modeDataDir());
+  // Short Interest (both sources) is warm after every restart and data write (docs/finra-si-check-plan.md).
+  pinScans(SI_PREWARM_SCANS);
   const lastDateIdx = () => { try { const n = getDates().length; return n ? n - 1 : null; } catch { return null; } };
   app.use(recordScanRequests([
     "/api/batch-metrics", "/api/batch-trailing", "/api/batch-trailing-multi", "/api/batch-series",

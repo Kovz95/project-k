@@ -7,6 +7,9 @@ name: Verify prod (signed in)
 #             old site (headless Chrome); screenshots uploaded as an artifact
 #   read    — one bridge read: reit-viz/scripts/prod-read.mjs <action> <args>
 #             (get*/list*/search* functions only)
+#   si      — Short Interest's FINRA source end to end: reit-viz/scripts/
+#             verify-finra-si.mjs (feed, projection, market caps, the table's
+#             reads, a spot check vs FINRA, the page under both sources)
 #   login   — the login itself: wrong password refused, right one signs in,
 #             pages and API locked without it, the bridge works with it,
 #             /healthz open, plain-HTTP :8090 closed
@@ -15,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       what:
-        description: "checker | read | login"
+        description: "checker | read | si | login"
         required: true
         default: login
       action:
@@ -121,11 +124,21 @@ jobs:
           VERIFY_OUT="$RUNNER_TEMP/shots" \
             node scripts/verify-stock-alerts.mjs "$VIZ" "$OLD"
 
+      - name: Short Interest (FINRA)
+        if: github.event.inputs.what == 'si'
+        env:
+          # action "page": the page alone (cold scans); "server": no browser
+          SI_ONLY: ${{ (github.event.inputs.action == 'page' || github.event.inputs.action == 'server') && github.event.inputs.action || '' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/pp" && cd "$RUNNER_TEMP/pp" && npm init -y > /dev/null && npm i --silent puppeteer-core@25.1.0
+          cd "$GITHUB_WORKSPACE/reit-viz"
+          CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable)"           PUPPETEER_DIR="$RUNNER_TEMP/pp/node_modules/"           VERIFY_OUT="$RUNNER_TEMP/shots"             node scripts/verify-finra-si.mjs "$VIZ"
+
       - name: Screenshots
-        if: always() && github.event.inputs.what == 'checker'
+        if: always() && (github.event.inputs.what == 'checker' || github.event.inputs.what == 'si')
         uses: actions/upload-artifact@v4
         with:
-          name: verify-stock-alerts-shots
+          name: verify-${{ github.event.inputs.what }}-shots
           path: ${{ runner.temp }}/shots
           retention-days: 7
           if-no-files-found: ignore
