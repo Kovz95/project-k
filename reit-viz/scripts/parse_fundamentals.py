@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Fundamentals workbook parser for REIT Viz (docs/fundamentals-parser-plan.md).
+Fundamentals workbook parser for Project K (docs/fundamentals-parser-plan.md).
 
 Reads a reported-actuals workbook — one sheet per company — and writes, into
 <output_dir>:

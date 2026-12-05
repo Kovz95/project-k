@@ -1,5 +1,5 @@
 """
-Bloomberg BQL workbook parser for REIT Viz.
+Bloomberg BQL workbook parser for Project K.
 
 Separate from the FactSet parser (parse-workbook.py, `<TICKER>_mktdata` sheets).
 parse-workbook.py detects this layout and hands the sheets here; the output
