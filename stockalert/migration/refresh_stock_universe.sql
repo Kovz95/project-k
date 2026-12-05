@@ -1,10 +1,16 @@
 -- Load a FactSet screen staging CSV into stock_metadata (ADD + UPDATE only).
 --
--- Companion to refresh_stock_universe.py. Expects /tmp/stage.csv inside the
--- Postgres container (docker cp it first). Inserts new symbols and refreshes
--- fundamentals/RBICS on existing ones. It never deletes rows, and on UPDATE it
--- intentionally PRESERVES each existing row's exchange, country, asset_type and
--- raw_payload (so ETFs are never reclassified and operational fields are safe).
+-- The staging CSV comes from reit-viz/scripts/universe-refresh.ts (the FactSet →
+-- FMP rule viz's Global Universe joins with; it replaced refresh_stock_universe.py
+-- on 2026-12-05, reit-viz/docs/universe-sync-plan.md). On prod, run
+-- .github/workflows/server-universe-refresh.yml: dry run (this file ending in
+-- ROLLBACK), then apply.
+--
+-- Expects /tmp/stage.csv inside the Postgres container (docker cp it first).
+-- Inserts new symbols and refreshes fundamentals/RBICS on existing ones. It never
+-- deletes rows, and on UPDATE it intentionally PRESERVES each existing row's
+-- exchange, country, asset_type and raw_payload (so ETFs are never reclassified
+-- and operational fields are safe).
 --
 --   docker cp stage.csv stockalert-postgres:/tmp/stage.csv
 --   docker exec -i stockalert-postgres sh -c \

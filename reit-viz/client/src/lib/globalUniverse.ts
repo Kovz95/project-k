@@ -27,6 +27,14 @@ export interface GlobalRecord {
   adv?: number | null;
   dollarVolMM?: number | null;
   peFy2?: number | null;
+  /** The alert listing this row joins (server/universeSync.ts), when it has one. */
+  alertSymbol?: string | null;
+  /** false: the alert database no longer lists it (delisted). */
+  listed?: boolean;
+  /** false: FMP has no prices for it (viz prices it from Yahoo). */
+  fmp?: boolean;
+  /** "alert": a listing no file row covers, added from the alert database. */
+  source?: "alert";
   [key: string]: any;
 }
 
@@ -37,6 +45,9 @@ interface GlobalUniverseState {
   error: string | null;
   /** Rows the user excluded, kept so a basket holding one can leave it out. */
   hidden?: GlobalRecord[];
+  /** Rows the alert database no longer lists (delisted; docs/universe-sync-plan.md):
+   *  out of every list, kept so a basket or tag holding one still names it. */
+  delisted?: GlobalRecord[];
   /** The file as loaded, WITHOUT reclassification overrides (the "clear to revert" baseline). */
   rawRecords?: GlobalRecord[];
   /** The raw workbook rows used to tell workbook names apart (override keys, baselines). */
@@ -46,6 +57,31 @@ interface GlobalUniverseState {
 let _cache: GlobalRecord[] | null = null;
 let _inFlight: Promise<GlobalRecord[]> | null = null;
 
+/** How the loaded universe was built: joined with the alert app's listings
+ *  ("live", server/universeSync.ts) or the static file alone. */
+export interface GlobalUniverseSyncInfo {
+  basis: "live" | "file";
+  builtAt?: string;
+  error?: string;
+  stats?: {
+    fileRows: number;
+    matched: number;
+    hidden: number;
+    notOnFmp: number;
+    added: number;
+    addedByCountry: Record<string, number>;
+    alertListings: number;
+    alertEtfs: number;
+  } | null;
+}
+let _syncInfo: GlobalUniverseSyncInfo = { basis: "file" };
+export function getGlobalUniverseSyncInfo(): GlobalUniverseSyncInfo {
+  return _syncInfo;
+}
+
+/** A row the alert database no longer lists: kept for lookups, left out of lists. */
+export const isDelistedGlobal = (r: GlobalRecord): boolean => r?.listed === false;
+
 export async function loadGlobalRecords(): Promise<GlobalRecord[]> {
   if (_cache) return _cache;
   if (_inFlight) return _inFlight;
@@ -54,7 +90,7 @@ export async function loadGlobalRecords(): Promise<GlobalRecord[]> {
   // the reconstructed dev server exposes /api/global-universe. Try the static file first,
   // fall back to the API. Guard against the SPA index.html being returned for a missing
   // route (which would otherwise blow up as "Unexpected token '<'" in JSON.parse).
-  const tryFetch = async (url: string): Promise<GlobalRecord[] | null> => {
+  const tryFetch = async (url: string, live = false): Promise<GlobalRecord[] | null> => {
     try {
       const res = await fetch(url);
       if (!res.ok) return null;
@@ -62,6 +98,10 @@ export async function loadGlobalRecords(): Promise<GlobalRecord[]> {
       if (!text || text.trimStart().startsWith("<")) return null; // HTML, not JSON
       const data = JSON.parse(text);
       const recs: GlobalRecord[] = Array.isArray(data) ? data : (data.records ?? data.tickers ?? []);
+      if (live) {
+        if (!recs.length) return null;
+        _syncInfo = { basis: data.basis === "live" ? "live" : "file", builtAt: data.builtAt, error: data.error, stats: data.stats ?? null };
+      }
       // A Bloomberg build carries BICS levels: tag rows so classification
       // controls use Bloomberg's level names (classTaxonomy isBics).
       if (!Array.isArray(data) && data.source === "bloomberg") {
@@ -77,7 +117,11 @@ export async function loadGlobalRecords(): Promise<GlobalRecord[]> {
     // One file per data mode (lib/dataModeBoot.ts): the Bloomberg BICS build
     // or the FactSet one — never the other mode's classifications.
     const file = BOOT_DATA_MODE === "factset" ? "global-universe.factset.json" : "global-universe.json";
+    // Joined with the alert app's listings first (server/universeSync.ts): the
+    // file's rows plus the alert database's stock listings, and `listed: false`
+    // on rows it dropped. The static file is the fallback (an older server).
     const records =
+      (await tryFetch(`/api/global-universe/live?mode=${BOOT_DATA_MODE}`, true)) ??
       (await tryFetch(`/data/${file}`)) ??
       (await tryFetch("/api/global-universe")) ??
       [];
@@ -95,12 +139,12 @@ export async function loadGlobalRecords(): Promise<GlobalRecord[]> {
 
 /**
  * The global universe WITH reclassification overrides (docs/global-classification-edit-plan.md
- * §2.2), for callers outside React (walls, saved scopes). loadGlobalRecords stays raw: geo / ADV
- * / symbol lookups read the file as is.
+ * §2.2), for callers outside React (walls, saved scopes), less the rows the alert database no
+ * longer lists. loadGlobalRecords stays raw: geo / ADV / symbol lookups read every row.
  */
 export async function loadEffectiveGlobalRecords(): Promise<GlobalRecord[]> {
   const [records, workbook] = await Promise.all([loadGlobalRecords(), getTickersRaw().catch(() => [] as any[])]);
-  return effectiveGlobalRows(records, workbook as any[], loadOverrides());
+  return effectiveGlobalRows(records.filter((r) => !isDelistedGlobal(r)), workbook as any[], loadOverrides());
 }
 
 /** Raw workbook rows for the override layer (cached by dataService; loaded once). */
@@ -127,9 +171,11 @@ export function useGlobalUniverse(): GlobalUniverseState {
     let cancelled = false;
 
     loadGlobalRecords()
-      .then((records) => {
+      .then((all) => {
         if (!cancelled) {
-          setState({ records, metas: records, loading: false, error: null });
+          const records = all.filter((r) => !isDelistedGlobal(r));
+          const delisted = all.filter(isDelistedGlobal);
+          setState({ records, metas: records, loading: false, error: null, delisted });
         }
       })
       .catch((err) => {
@@ -160,7 +206,9 @@ export function useGlobalUniverse(): GlobalUniverseState {
     [state.records, rawWorkbook, overrides],
   );
   return useMemo(() => {
-    const base = { ...state, rawRecords: state.records, rawWorkbook };
+    // rawRecords keeps delisted rows: an override on one is still a row's, not an orphan.
+    const rawRecords = state.delisted?.length ? [...state.records, ...state.delisted] : state.records;
+    const base = { ...state, rawRecords, rawWorkbook };
     if (excluded.size === 0) return { ...base, records: effective, metas: effective };
     const records = effective.filter((r) => !excluded.has(String(r.ticker).toUpperCase()));
     const hidden = effective.filter((r) => excluded.has(String(r.ticker).toUpperCase()));

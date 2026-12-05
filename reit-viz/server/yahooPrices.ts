@@ -119,6 +119,9 @@ const YAHOO_EXCHANGE_SUFFIXES: Record<string, string[]> = {
   IN: ["NS", "BO"], SG: ["SI"], TH: ["BK"], MY: ["KL"], ID: ["JK"], PH: ["PS"],
   BR: ["SA"], MX: ["MX"], CL: ["SN"], AR: ["BA"], CO: ["CL"], PE: ["LM"],
   ZA: ["JO"], EG: ["CA"],
+  // Iceland and Bucharest: FMP doesn't price these Global Universe names (the alert
+  // app retired its Bucharest listings, docs/universe-sync-plan.md), Yahoo does.
+  IS: ["IC"], RO: ["RO"],
 };
 
 /** All candidate Yahoo symbols for an internal symbol, best guess first. */
@@ -143,6 +146,8 @@ export function yahooSymbolCandidates(input: string): string[] {
   // Borsa Istanbul: FactSet appends an ".E" equity-class marker (ASELS.E-TR)
   // that Yahoo's ASELS.IS form doesn't carry.
   if (cc === "TR") base = base.replace(/\.E$/, "");
+  // Toronto unit trusts: FactSet's AP.UT-CA is AP-UN.TO on Yahoo (and on FMP).
+  if (cc === "CA") base = base.replace(/\.UT$/, ".UN");
   const suffixes = YAHOO_EXCHANGE_SUFFIXES[cc];
   if (!suffixes) return [sym];
   // Share classes use a dot in FactSet symbols (INVE.B-SE, NOVO.B-DK, BAM.A-CA)

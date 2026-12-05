@@ -6372,6 +6372,32 @@ export async function registerRoutes(server: Server, app: Express) {
     }
   });
 
+  // ── GET /api/global-universe/live — the Global Universe joined with the alert
+  // app's listings (server/universeSync.ts, docs/universe-sync-plan.md): file rows
+  // with `alertSymbol`, `listed: false` for the ones the alert database dropped,
+  // plus its stock listings no file row covers. ?mode= picks the data mode's file.
+  app.get("/api/global-universe/live", async (req, res) => {
+    try {
+      const mode = isDataMode(req.query.mode) ? req.query.mode : getActiveMode();
+      const { liveGlobalUniverseJson } = await import("./universeSync");
+      res.type("application/json").set("Cache-Control", "no-store").send(await liveGlobalUniverseJson(mode));
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message || "global-universe/live failed" });
+    }
+  });
+
+  // ── GET /api/universe-sync — the sync report the check reads: the join's
+  // counts and lists, and every alert listing with no daily bar. Reads only.
+  app.get("/api/universe-sync", async (req, res) => {
+    try {
+      const mode = isDataMode(req.query.mode) ? req.query.mode : getActiveMode();
+      const { universeSyncReport } = await import("./universeSync");
+      res.set("Cache-Control", "no-store").json(await universeSyncReport(mode));
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message || "universe-sync failed" });
+    }
+  });
+
   // ── GET /api/global-universe — ticker universe list ──
   // Returns the tickers.json metadata array (client also accepts {records}).
   app.get("/api/global-universe", (_req, res) => {
@@ -7111,8 +7137,8 @@ export async function registerRoutes(server: Server, app: Express) {
     const mode = getActiveMode();
     let m = capSnapshots.get(mode);
     if (!m) {
-      const { loadGlobalUniverseRecords } = await import("./advNightly");
-      capSnapshots.set(mode, (m = capSnapshotIndex(loadGlobalUniverseRecords())));
+      const { loadGlobalUniverseAll } = await import("./advNightly");
+      capSnapshots.set(mode, (m = capSnapshotIndex(loadGlobalUniverseAll())));
     }
     return m;
   }

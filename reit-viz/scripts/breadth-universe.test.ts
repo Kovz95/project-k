@@ -80,7 +80,7 @@ test("customGroups: book side, a tag column, the saved baskets", () => {
 });
 
 test("alertSymbolFor: viz tickers → the alert database's symbols", () => {
-  const known = new Set(["O", "VMRK", "EQR", "BRK-B", "INVE-B.ST", "0700.HK", "RY.TO", "HSBA.L", "AGUAS.A.SN", "BRD.BU", "CAR-UT.TO"]);
+  const known = new Set(["O", "VMRK", "EQR", "BRK-B", "INVE-B.ST", "0700.HK", "RY.TO", "HSBA.L", "AGUAS-A.SN", "BRD.BU", "CAR-UN.TO", "RELIANCE.BO", "ISB.IC", "005930.KS"]);
   setYahooSymbolAlias((s) => ({ "054052": "HSBA-GB", "*RY": "RY-CA" } as Record<string, string>)[s] ?? s);
   const look = (t: string) => alertSymbolFor(t, known);
   assert.deepEqual(look("O"), { symbol: "O", tried: "O" });
@@ -93,10 +93,18 @@ test("alertSymbolFor: viz tickers → the alert database's symbols", () => {
   // Global Universe ids go through the alias first.
   assert.equal(look("054052").symbol, "HSBA.L");
   assert.equal(look("*RY").symbol, "RY.TO");
-  // The alert app's spellings of Yahoo symbols.
-  assert.equal(look("AGUAS-A.SN").symbol, "AGUAS.A.SN");
+  // FactSet listings through the Global Universe's join (shared/alertSymbols
+  // fdsToAlertSymbols), in the spellings migration 021 gave the alert database.
+  assert.equal(look("AGUAS.A-CL").symbol, "AGUAS-A.SN");
+  assert.equal(look("CAR.UT-CA").symbol, "CAR-UN.TO");
+  assert.equal(look("500325-IN").symbol, "RELIANCE.BO");
+  assert.equal(look("ISB-IS").symbol, "ISB.IC");
+  // Yahoo symbols, and an added Korean row (its id is the alert listing).
+  assert.equal(look("AGUAS-A.SN").symbol, "AGUAS-A.SN");
+  assert.equal(look("CAR-UN.TO").symbol, "CAR-UN.TO");
+  assert.equal(look("500325.BO").symbol, "RELIANCE.BO");
   assert.equal(look("BRD.RO").symbol, "BRD.BU");
-  assert.equal(look("CAR-UN.TO").symbol, "CAR-UT.TO");
+  assert.equal(look("005930.KS").symbol, "005930.KS");
   // Not held: null, with the spelling it was looked up as.
   assert.deepEqual(look("AVB"), { symbol: null, tried: "AVB" });
   assert.deepEqual(look("LABS-GB"), { symbol: null, tried: "LABS.L" });
