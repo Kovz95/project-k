@@ -362,9 +362,16 @@ const dailyRunOffset = 40 * time.Minute
 // by +35. Each gets its max plus a margin. The run must stay on the session's
 // local day: IsLastTradingDayOfWeek/Month read the run instant's local date
 // (TestLateDailyRunOffsetsStayOnTheLocalDay).
+//
+// Indonesia is provisional (2026-12-05), not yet measured: at its +40 run
+// (16:30 WIB) on 2026-12-04, 37 of 70 stored closes differed from FMP's
+// final ones, by up to 2.8% (the 15:50-16:00 closing auction missing), and
+// FMP had them final by 06:25 WIB the next day. +360 (21:50 WIB) stays well
+// inside the local day until a poll of FMP's settle time narrows it.
 var lateDailyRunOffsets = map[string]time.Duration{
 	ExchangeBuenosAires: 150 * time.Minute,
 	ExchangeBudapest:    90 * time.Minute,
+	ExchangeIndonesia:   360 * time.Minute,
 	ExchangeMexico:      90 * time.Minute,
 }
 
