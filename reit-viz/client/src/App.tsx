@@ -119,7 +119,6 @@ const AutoTrendlineBacktest = lazy(() => import("@/pages/AutoTrendlineBacktest")
 // Attribution + Premium / Discount are lenses of the Valuation Workbench (docs/valuation-pairs-consolidation-plan.md X3)
 const ValuationWorkbench = lazy(() => import("@/pages/ValuationWorkbench"));
 const Setups = lazy(() => import("@/pages/Setups"));
-const SetupsScreener = lazy(() => import("@/pages/SetupsScreener"));
 const PatternScreener = lazy(() => import("@/pages/PatternScreener"));
 const UniversalScreener = lazy(() => import("@/pages/UniversalScreener"));
 const MaSlope = lazy(() => import("@/pages/MaSlope"));
@@ -916,7 +915,7 @@ function AppShell() {
               <Route path="/liquidity-capacity" component={LiquidityCapacity} />
               <Route path="/screener">{() => <Screener />}</Route>
               <Route path="/ratings">{() => <Sentiment initialFamily="ratings" />}</Route>
-              <Route path="/setups-screener" component={SetupsScreener} />
+              <Route path="/setups-screener">{() => <Setups initialFamily="screener" />}</Route>
               <Route path="/pattern-screener" component={PatternScreener} />
               <Route path="/optimizers">{() => <Research initialVerb="optimize" pageTestId="all-optimizers-page" />}</Route>
               <Route path="/z-optimizer" component={ZScoreOptimizer} />

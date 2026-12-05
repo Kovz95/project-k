@@ -12,6 +12,7 @@ import { indicatorPeriods, PANE_OVERLAY_TYPES, overlayPaneLabel, type ActiveIndi
 import { ALL_REGISTRY_INDICATORS } from "@/lib/indicatorRegistry";
 import { type BadgeDel } from "@/lib/indicatorInstances";
 import { IndicatorChipsRow } from "@/components/IndicatorChips";
+import { SeriesDisplayControls } from "@/components/SeriesDisplayControls";
 import { StockSymbolPicker } from "@/components/charts/StockSymbolPicker";
 import { TagFilterDropdowns } from "@/components/ClassificationFilters";
 import { activeFilterKeys, isTagKey, matchesFilterKeys, tagColumnIdOf, tagFilterKey, tagSearchText, tagValueOf, useTagColumns, useTagVersion } from "@/lib/tickerTags";
@@ -166,7 +167,7 @@ interface SidebarProps {
   onReorderPanes: (fromId: number, toId: number) => void;
   onClearAll: () => void;
   onToggleVisibility: (id: string) => void;
-  onUpdateSeries: (id: string, updates: Partial<Pick<PlottedSeries, "color" | "lineWidth" | "lineStyle" | "freq">>) => void;
+  onUpdateSeries: (id: string, updates: Partial<Pick<PlottedSeries, "color" | "lineWidth" | "lineStyle" | "freq" | "chartStyle">>) => void;
   onClose: () => void;
   chartConfig: ChartConfig;
   onChartConfigChange: (c: ChartConfig) => void;
@@ -240,6 +241,13 @@ export default function Sidebar({
   forceOpenSection,
   onForceOpenHandled,
 }: SidebarProps) {
+  // Chart Type buttons set every series: they clear the per-series choices made
+  // under each series in Current Layout (SeriesDisplayControls).
+  const setChartTypeAll = (t: ChartConfig["chartType"]) => {
+    onChartConfigChange({ ...chartConfig, chartType: t });
+    for (const ps of plottedSeries) if (ps.chartStyle) onUpdateSeries(ps.id, { chartStyle: undefined });
+  };
+
   // Current Layout: drag-drop pane reordering (native HTML5 DnD).
   const [dragPaneId, setDragPaneId] = useState<number | null>(null);
   const [dragOverPaneId, setDragOverPaneId] = useState<number | null>(null);
@@ -763,12 +771,8 @@ export default function Sidebar({
                   }
                   size="sm"
                   className="flex-1 h-7 text-xs"
-                  onClick={() =>
-                    onChartConfigChange({
-                      ...chartConfig,
-                      chartType: "candlestick",
-                    })
-                  }
+                  onClick={() => setChartTypeAll("candlestick")}
+                  title="Candles for the main price, every series (set one series under it in Current Layout)"
                   data-testid="btn-candlestick"
                 >
                   <CandlestickChart className="w-3 h-3 mr-1" />
@@ -780,9 +784,8 @@ export default function Sidebar({
                   }
                   size="sm"
                   className="flex-1 h-7 text-xs"
-                  onClick={() =>
-                    onChartConfigChange({ ...chartConfig, chartType: "line" })
-                  }
+                  onClick={() => setChartTypeAll("line")}
+                  title="Lines, every series (set one series under it in Current Layout)"
                   data-testid="btn-line"
                 >
                   <LineChart className="w-3 h-3 mr-1" />
@@ -794,9 +797,8 @@ export default function Sidebar({
                   }
                   size="sm"
                   className="flex-1 h-7 text-xs"
-                  onClick={() =>
-                    onChartConfigChange({ ...chartConfig, chartType: "line-scatter" })
-                  }
+                  onClick={() => setChartTypeAll("line-scatter")}
+                  title="Lines with a dot on every point, every series (set one series under it in Current Layout)"
                   data-testid="btn-line-scatter"
                 >
                   <Activity className="w-3 h-3 mr-1" />
@@ -1485,171 +1487,153 @@ export default function Sidebar({
                         onClearIndicators={onClearIndicators ? () => onClearIndicators(pane.id) : undefined}
                       />
                       {(seriesByPane[pane.id] || []).map((s) => (
-                        <div
-                          key={s.id}
-                          className="flex items-center gap-1 px-1 py-0.5 rounded text-xs hover:bg-accent group"
-                        >
-                          {/* Color swatch — click to open style popover */}
-                          <Popover>
-                            <PopoverTrigger asChild>
-                              <button
-                                className="w-2.5 h-2.5 rounded-sm flex-shrink-0 ring-1 ring-ink/10 hover:ring-ink/30 transition-all cursor-pointer"
-                                style={{ backgroundColor: s.color }}
-                                title="Change color & style"
-                                data-testid={`series-style-${s.id}`}
-                              />
-                            </PopoverTrigger>
-                            <PopoverContent side="right" align="start" className="w-52 p-2 space-y-2" sideOffset={8}>
-                              <div className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-1">
-                                Series Style
-                              </div>
-                              {/* Color */}
-                              <div className="space-y-1">
-                                <label className="text-[10px] text-muted-foreground">Color</label>
-                                <div className="flex items-center gap-1.5">
-                                  <input
-                                    type="color"
-                                    value={s.color}
-                                    onChange={(e) => onUpdateSeries(s.id, { color: e.target.value })}
-                                    className="w-6 h-6 rounded cursor-pointer border-0 p-0 bg-transparent"
-                                    data-testid={`color-picker-${s.id}`}
-                                  />
-                                  {/* Quick color swatches */}
-                                  {["#0ea5e9","#22c55e","#f59e0b","#a855f7","#ef4444","#06b6d4","#f97316","#ec4899","#ffffff","#6366f1"].map(c => (
-                                    <button
-                                      key={c}
-                                      className={`w-4 h-4 rounded-sm ring-1 transition-all ${
-                                        s.color === c ? "ring-ink scale-110" : "ring-ink/20 hover:ring-ink/50"
-                                      }`}
-                                      style={{ backgroundColor: c }}
-                                      onClick={() => onUpdateSeries(s.id, { color: c })}
+                        <div key={s.id} className="rounded hover:bg-accent group" data-testid={`layout-series-${s.id}`}>
+                          <div className="flex items-center gap-1 px-1 py-0.5 text-xs">
+                            {/* Color swatch — click to open style popover */}
+                            <Popover>
+                              <PopoverTrigger asChild>
+                                <button
+                                  className="w-2.5 h-2.5 rounded-sm flex-shrink-0 ring-1 ring-ink/10 hover:ring-ink/30 transition-all cursor-pointer"
+                                  style={{ backgroundColor: s.color }}
+                                  title="Change color & style"
+                                  data-testid={`series-style-${s.id}`}
+                                />
+                              </PopoverTrigger>
+                              <PopoverContent side="right" align="start" className="w-52 p-2 space-y-2" sideOffset={8}>
+                                <div className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-1">
+                                  Series Style
+                                </div>
+                                {/* Color */}
+                                <div className="space-y-1">
+                                  <label className="text-[10px] text-muted-foreground">Color</label>
+                                  <div className="flex items-center gap-1.5">
+                                    <input
+                                      type="color"
+                                      value={s.color}
+                                      onChange={(e) => onUpdateSeries(s.id, { color: e.target.value })}
+                                      className="w-6 h-6 rounded cursor-pointer border-0 p-0 bg-transparent"
+                                      data-testid={`color-picker-${s.id}`}
                                     />
-                                  ))}
+                                    {/* Quick color swatches */}
+                                    {["#0ea5e9","#22c55e","#f59e0b","#a855f7","#ef4444","#06b6d4","#f97316","#ec4899","#ffffff","#6366f1"].map(c => (
+                                      <button
+                                        key={c}
+                                        className={`w-4 h-4 rounded-sm ring-1 transition-all ${
+                                          s.color === c ? "ring-ink scale-110" : "ring-ink/20 hover:ring-ink/50"
+                                        }`}
+                                        style={{ backgroundColor: c }}
+                                        onClick={() => onUpdateSeries(s.id, { color: c })}
+                                      />
+                                    ))}
+                                  </div>
                                 </div>
-                              </div>
-                              {/* Line Width */}
-                              <div className="space-y-1">
-                                <label className="text-[10px] text-muted-foreground">Line Width</label>
-                                <div className="flex items-center gap-1">
-                                  {[1, 2, 3, 4].map(w => (
-                                    <button
-                                      key={w}
-                                      className={`flex-1 h-7 rounded text-[10px] font-mono transition-all ${
-                                        (s.lineWidth ?? 2) === w
-                                          ? "bg-primary text-primary-foreground"
-                                          : "bg-accent hover:bg-accent/80 text-muted-foreground"
-                                      }`}
-                                      onClick={() => onUpdateSeries(s.id, { lineWidth: w })}
-                                      data-testid={`linewidth-${w}-${s.id}`}
-                                    >
-                                      {w}px
-                                    </button>
-                                  ))}
+                                {/* Line Width */}
+                                <div className="space-y-1">
+                                  <label className="text-[10px] text-muted-foreground">Line Width</label>
+                                  <div className="flex items-center gap-1">
+                                    {[1, 2, 3, 4].map(w => (
+                                      <button
+                                        key={w}
+                                        className={`flex-1 h-7 rounded text-[10px] font-mono transition-all ${
+                                          (s.lineWidth ?? 2) === w
+                                            ? "bg-primary text-primary-foreground"
+                                            : "bg-accent hover:bg-accent/80 text-muted-foreground"
+                                        }`}
+                                        onClick={() => onUpdateSeries(s.id, { lineWidth: w })}
+                                        data-testid={`linewidth-${w}-${s.id}`}
+                                      >
+                                        {w}px
+                                      </button>
+                                    ))}
+                                  </div>
                                 </div>
-                              </div>
-                              {/* Line Style */}
-                              <div className="space-y-1">
-                                <label className="text-[10px] text-muted-foreground">Line Style</label>
-                                <div className="flex items-center gap-1">
-                                  {[
-                                    { value: 0, label: "Solid", preview: "─── " },
-                                    { value: 1, label: "Dotted", preview: "····" },
-                                    { value: 2, label: "Dashed", preview: "- - -" },
-                                    { value: 3, label: "LgDash", preview: "— —" },
-                                  ].map(st => (
-                                    <button
-                                      key={st.value}
-                                      className={`flex-1 h-7 rounded text-[10px] font-mono transition-all ${
-                                        (s.lineStyle ?? 0) === st.value
-                                          ? "bg-primary text-primary-foreground"
-                                          : "bg-accent hover:bg-accent/80 text-muted-foreground"
-                                      }`}
-                                      onClick={() => onUpdateSeries(s.id, { lineStyle: st.value })}
-                                      title={st.label}
-                                      data-testid={`linestyle-${st.value}-${s.id}`}
-                                    >
-                                      {st.preview}
-                                    </button>
-                                  ))}
+                                {/* Line Style */}
+                                <div className="space-y-1">
+                                  <label className="text-[10px] text-muted-foreground">Line Style</label>
+                                  <div className="flex items-center gap-1">
+                                    {[
+                                      { value: 0, label: "Solid", preview: "─── " },
+                                      { value: 1, label: "Dotted", preview: "····" },
+                                      { value: 2, label: "Dashed", preview: "- - -" },
+                                      { value: 3, label: "LgDash", preview: "— —" },
+                                    ].map(st => (
+                                      <button
+                                        key={st.value}
+                                        className={`flex-1 h-7 rounded text-[10px] font-mono transition-all ${
+                                          (s.lineStyle ?? 0) === st.value
+                                            ? "bg-primary text-primary-foreground"
+                                            : "bg-accent hover:bg-accent/80 text-muted-foreground"
+                                        }`}
+                                        onClick={() => onUpdateSeries(s.id, { lineStyle: st.value })}
+                                        title={st.label}
+                                        data-testid={`linestyle-${st.value}-${s.id}`}
+                                      >
+                                        {st.preview}
+                                      </button>
+                                    ))}
+                                  </div>
                                 </div>
-                              </div>
-                              {/* Per-series display frequency */}
-                              <div className="space-y-1">
-                                <label className="text-[10px] text-muted-foreground" title="Downsample this series to weekly/monthly period-end points (overrides the pane's C/W/M chip; needs a finer chart frequency)">Frequency</label>
-                                <div className="flex items-center gap-1">
-                                  {([
-                                    { value: undefined, label: "Chart" },
-                                    { value: "weekly", label: "Weekly" },
-                                    { value: "monthly", label: "Monthly" },
-                                  ] as const).map((f) => (
-                                    <button
-                                      key={f.label}
-                                      className={`flex-1 h-7 rounded text-[10px] font-mono transition-all ${
-                                        (s.freq ?? undefined) === f.value
-                                          ? "bg-primary text-primary-foreground"
-                                          : "bg-accent hover:bg-accent/80 text-muted-foreground"
-                                      }`}
-                                      onClick={() => onUpdateSeries(s.id, { freq: f.value })}
-                                      data-testid={`series-freq-${f.value ?? "chart"}-${s.id}`}
-                                    >
-                                      {f.label}
-                                    </button>
-                                  ))}
-                                </div>
-                              </div>
-                            </PopoverContent>
-                          </Popover>
-                          <span className="truncate flex-1 font-mono text-[11px]">
-                            {s.label}
-                          </span>
-                          {/* Move this series to the pane above / below */}
-                          <button
-                            className="p-0.5 text-muted-foreground dark:text-muted-foreground/85 hover:text-foreground disabled:opacity-20 disabled:hover:text-muted-foreground dark:disabled:hover:text-muted-foreground/85"
-                            disabled={paneIdx === 0}
-                            onClick={() => onMoveSeriesToPane(s.id, panes[paneIdx - 1].id)}
-                            title="Move to pane above"
-                            data-testid={`move-series-up-${s.id}`}
-                          >
-                            <ChevronUp className="w-3 h-3" />
-                          </button>
-                          <button
-                            className="p-0.5 text-muted-foreground dark:text-muted-foreground/85 hover:text-foreground disabled:opacity-20 disabled:hover:text-muted-foreground dark:disabled:hover:text-muted-foreground/85"
-                            disabled={paneIdx === panes.length - 1}
-                            onClick={() => onMoveSeriesToPane(s.id, panes[paneIdx + 1].id)}
-                            title="Move to pane below"
-                            data-testid={`move-series-down-${s.id}`}
-                          >
-                            <ChevronDown className="w-3 h-3" />
-                          </button>
-                          {/* Duplicate this series into a brand-new pane (copy, not move) */}
-                          <button
-                            className="opacity-0 group-hover:opacity-100 p-0.5 text-muted-foreground dark:text-muted-foreground/85 hover:text-foreground"
-                            onClick={() => onDuplicateSeries(s.id)}
-                            title="Duplicate to new pane"
-                            data-testid={`duplicate-series-${s.id}`}
-                          >
-                            <Copy className="w-3 h-3" />
-                          </button>
-                          <button
-                            className="opacity-0 group-hover:opacity-100 p-0.5"
-                            onClick={() => onToggleVisibility(s.id)}
-                            title={s.visible ? "Hide series" : "Show series"}
-                            aria-label={s.visible ? "Hide series" : "Show series"}
-                          >
-                            {s.visible ? (
-                              <Eye className="w-3 h-3" />
-                            ) : (
-                              <EyeOff className="w-3 h-3 text-muted-foreground" />
-                            )}
-                          </button>
-                          <button
-                            className="opacity-0 group-hover:opacity-100 p-0.5 text-destructive"
-                            onClick={() => onRemoveSeries(s.id)}
-                            title="Remove series"
-                            aria-label="Remove series"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
+                              </PopoverContent>
+                            </Popover>
+                            <span className="truncate flex-1 font-mono text-[11px]">
+                              {s.label}
+                            </span>
+                            {/* Move this series to the pane above / below */}
+                            <button
+                              className="p-0.5 text-muted-foreground dark:text-muted-foreground/85 hover:text-foreground disabled:opacity-20 disabled:hover:text-muted-foreground dark:disabled:hover:text-muted-foreground/85"
+                              disabled={paneIdx === 0}
+                              onClick={() => onMoveSeriesToPane(s.id, panes[paneIdx - 1].id)}
+                              title="Move to pane above"
+                              data-testid={`move-series-up-${s.id}`}
+                            >
+                              <ChevronUp className="w-3 h-3" />
+                            </button>
+                            <button
+                              className="p-0.5 text-muted-foreground dark:text-muted-foreground/85 hover:text-foreground disabled:opacity-20 disabled:hover:text-muted-foreground dark:disabled:hover:text-muted-foreground/85"
+                              disabled={paneIdx === panes.length - 1}
+                              onClick={() => onMoveSeriesToPane(s.id, panes[paneIdx + 1].id)}
+                              title="Move to pane below"
+                              data-testid={`move-series-down-${s.id}`}
+                            >
+                              <ChevronDown className="w-3 h-3" />
+                            </button>
+                            {/* Duplicate this series into a brand-new pane (copy, not move) */}
+                            <button
+                              className="opacity-0 group-hover:opacity-100 p-0.5 text-muted-foreground dark:text-muted-foreground/85 hover:text-foreground"
+                              onClick={() => onDuplicateSeries(s.id)}
+                              title="Duplicate to new pane"
+                              data-testid={`duplicate-series-${s.id}`}
+                            >
+                              <Copy className="w-3 h-3" />
+                            </button>
+                            <button
+                              className="opacity-0 group-hover:opacity-100 p-0.5"
+                              onClick={() => onToggleVisibility(s.id)}
+                              title={s.visible ? "Hide series" : "Show series"}
+                              aria-label={s.visible ? "Hide series" : "Show series"}
+                            >
+                              {s.visible ? (
+                                <Eye className="w-3 h-3" />
+                              ) : (
+                                <EyeOff className="w-3 h-3 text-muted-foreground" />
+                              )}
+                            </button>
+                            <button
+                              className="opacity-0 group-hover:opacity-100 p-0.5 text-destructive"
+                              onClick={() => onRemoveSeries(s.id)}
+                              title="Remove series"
+                              aria-label="Remove series"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                          <SeriesDisplayControls
+                            series={s}
+                            chartConfig={chartConfig}
+                            activeTicker={activeTicker}
+                            paneFreq={pane.freq}
+                            onUpdate={(patch) => onUpdateSeries(s.id, patch)}
+                          />
                         </div>
                       ))}
                       {(seriesByPane[pane.id] || []).length === 0 && (

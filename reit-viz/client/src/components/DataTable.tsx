@@ -71,7 +71,8 @@ export default function DataTable({ plottedSeries, crosshairTime, frequency, pan
   // series; a coarser per-series or per-pane freq collapses that column.
   const chartF = frequency === "weekly" || frequency === "monthly" ? frequency : "daily";
   const effDataFor = (s: PlottedSeries): { time: string; value: number }[] => {
-    const paneF = panes?.find((p) => p.id === s.paneIndex)?.freq;
+    // "daily" on the series = the chart's bars even under a coarser pane chip.
+    const paneF = s.freq === "daily" ? undefined : panes?.find((p) => p.id === s.paneIndex)?.freq;
     const cand = [s.freq, paneF, chartF === "daily" ? undefined : chartF].filter(
       (f): f is "weekly" | "monthly" => f === "weekly" || f === "monthly"
     );

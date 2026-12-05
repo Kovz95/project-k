@@ -56,10 +56,17 @@ export interface PlottedSeries {
    *  normally move overlays to the left axis — for series whose magnitudes
    *  must stay directly comparable (e.g. attribution components). */
   sharedScale?: boolean;
-  /** Per-series display frequency: downsample THIS series to weekly/monthly
-   *  period-end points on the shared axis (overrides the pane's C/W/M chip;
-   *  coarser-than-chart only). Absent = the pane/chart frequency. */
-  freq?: "weekly" | "monthly";
+  /** Per-series display frequency (Current Layout D/W/M): downsample THIS
+   *  series to weekly/monthly period-end points on the shared axis (overrides
+   *  the pane's C/W/M chip; coarser-than-chart only). "daily" = the chart's own
+   *  bars even when the pane chip is coarser. Absent = the pane/chart frequency. */
+  freq?: "daily" | "weekly" | "monthly";
+  /** Per-series chart type (Current Layout Candle / Line / L+Dot); overrides
+   *  ChartConfig.chartType for this series. Candles draw only for the main
+   *  ticker's price (its OHLC); any other series asked for candles draws as a
+   *  line. The Chart Type buttons set every series and clear these. Absent =
+   *  the chart's type. */
+  chartStyle?: ChartConfig["chartType"];
   paneIndex: number;
   data: { time: string; value: number }[];
   visible: boolean;
@@ -334,8 +341,9 @@ let nextSeriesSeq = 1; // unique series ID counter
 // Generation counter to invalidate stale pane-cleanup timeouts
 let paneGeneration = 0;
 // Module-level map to persist custom series styling across component re-mounts
-// Keys are series IDs, values are { color, lineWidth, lineStyle }
-const seriesStyleOverrides = new Map<string, { color?: string; lineWidth?: number; lineStyle?: number }>();
+// Keys are series IDs, values are { color, lineWidth, lineStyle, freq, chartStyle }
+type SeriesStyle = Partial<Pick<PlottedSeries, "color" | "lineWidth" | "lineStyle" | "freq" | "chartStyle">>;
+const seriesStyleOverrides = new Map<string, SeriesStyle>();
 
 // ── Basket series resolution ──────────────────────────────────────────────
 // Resolve a BASKET:<id> ticker's OHLCV via the basket infrastructure
@@ -1396,6 +1404,10 @@ export default function Dashboard() {
           const baseKey = `${ticker}:${r.metric}`;
           const existing = prevSeriesMap.get(baseKey) || Array.from(prevSeriesMap.values()).find(s => s.ticker === ticker && s.metric === r.metric);
           const styleOverride = seriesStyleOverrides.get(seriesId) || seriesStyleOverrides.get(baseKey);
+          // Chart type and frequency belong to the view's slot, not the company: a
+          // price set to Line stays a line on the next ticker (same metric, the
+          // previous main ticker's series).
+          const slot = existing ?? (comparedMain ? Array.from(prevSeriesMap.values()).find((s) => s.ticker === comparedMain && s.metric === r.metric) : undefined);
           newSeries.push({
             id: seriesId,
             ticker,
@@ -1403,6 +1415,8 @@ export default function Dashboard() {
             color: styleOverride?.color ?? existing?.color ?? getSeriesColor(r.idx),
             lineWidth: styleOverride?.lineWidth ?? existing?.lineWidth,
             lineStyle: styleOverride?.lineStyle ?? existing?.lineStyle,
+            ...(slot?.chartStyle ? { chartStyle: slot.chartStyle } : {}),
+            ...(slot?.freq ? { freq: slot.freq } : {}),
             paneIndex: paneId,
             data: r.data,
             visible: true,
@@ -2645,7 +2659,7 @@ export default function Dashboard() {
     );
   }, []);
 
-  const updateSeries = useCallback((id: string, updates: Partial<Pick<PlottedSeries, "color" | "lineWidth" | "lineStyle" | "freq">>) => {
+  const updateSeries = useCallback((id: string, updates: SeriesStyle) => {
     // Persist to module-level map so style survives component re-mounts
     const existing = seriesStyleOverrides.get(id) || {};
     seriesStyleOverrides.set(id, { ...existing, ...updates });
