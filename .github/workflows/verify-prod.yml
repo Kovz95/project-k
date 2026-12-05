@@ -10,6 +10,10 @@ name: Verify prod (signed in)
 #   si      — Short Interest's FINRA source end to end: reit-viz/scripts/
 #             verify-finra-si.mjs (feed, projection, market caps, the table's
 #             reads, a spot check vs FINRA, the page under both sources)
+#   universe — the Global Universe ↔ alert price database sync: reit-viz/
+#             scripts/universe-sync-check.mjs (the join, both data modes, the
+#             listings FMP never priced, the Global Universe page); action
+#             "server" skips the browser
 #   login   — the login itself: wrong password refused, right one signs in,
 #             pages and API locked without it, the bridge works with it,
 #             /healthz open, plain-HTTP :8090 closed
@@ -18,7 +22,7 @@ on:
   workflow_dispatch:
     inputs:
       what:
-        description: "checker | read | si | login"
+        description: "checker | read | si | universe | login"
         required: true
         default: login
       action:
@@ -47,7 +51,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: reit-viz/scripts
+          sparse-checkout: |
+            reit-viz/scripts
+            reit-viz/shared
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -134,8 +140,17 @@ jobs:
           cd "$GITHUB_WORKSPACE/reit-viz"
           CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable)"           PUPPETEER_DIR="$RUNNER_TEMP/pp/node_modules/"           VERIFY_OUT="$RUNNER_TEMP/shots"             node scripts/verify-finra-si.mjs "$VIZ"
 
+      - name: Universe sync
+        if: github.event.inputs.what == 'universe'
+        env:
+          UNIVERSE_ONLY: ${{ github.event.inputs.action == 'server' && 'server' || '' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/pp" && cd "$RUNNER_TEMP/pp" && npm init -y > /dev/null && npm i --silent puppeteer-core@25.1.0
+          cd "$GITHUB_WORKSPACE/reit-viz"
+          CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable)"           PUPPETEER_DIR="$RUNNER_TEMP/pp/node_modules/"           VERIFY_OUT="$RUNNER_TEMP/shots"             node scripts/universe-sync-check.mjs "$VIZ"
+
       - name: Screenshots
-        if: always() && (github.event.inputs.what == 'checker' || github.event.inputs.what == 'si')
+        if: always() && (github.event.inputs.what == 'checker' || github.event.inputs.what == 'si' || github.event.inputs.what == 'universe')
         uses: actions/upload-artifact@v4
         with:
           name: verify-${{ github.event.inputs.what }}-shots

@@ -340,7 +340,12 @@ async function globalUniverseMetas(): Promise<any[]> {
       return Array.isArray(data) ? data : (data.records ?? data.tickers ?? []);
     } catch { return null; }
   };
-  const recs = (await tryFetch(`/data/${mode === "factset" ? "global-universe.factset.json" : "global-universe.json"}`)) ?? (await tryFetch("/api/global-universe")) ?? [];
+  // Joined with the alert app's listings first (server/universeSync.ts), less the rows it dropped.
+  const live = await tryFetch(`/api/global-universe/live${mode ? `?mode=${mode}` : ""}`);
+  const recs = (live ? live.filter((r: any) => r?.listed !== false) : null)
+    ?? (await tryFetch(`/data/${mode === "factset" ? "global-universe.factset.json" : "global-universe.json"}`))
+    ?? (await tryFetch("/api/global-universe"))
+    ?? [];
   const hidden = await hiddenTickers("global");
   // Reclassified as the Global tab shows them: workbook names take the workbook's effective
   // classification, global-only names their own override by row id.

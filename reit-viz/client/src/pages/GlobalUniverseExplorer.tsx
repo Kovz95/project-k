@@ -5,7 +5,7 @@ import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useExcludedTickers } from "@/lib/excludedTickers";
 import { emptyClassFilters, ClassFilters, serializeClassFilters, deserializeClassFilters } from "@/lib/dataService";
 import { applyClassFilters } from "@/lib/classificationFilters";
-import { useGlobalUniverse } from "@/lib/globalUniverse";
+import { useGlobalUniverse, getGlobalUniverseSyncInfo, type GlobalUniverseSyncInfo, type GlobalRecord as GURecord } from "@/lib/globalUniverse";
 import { ClassificationFilters } from "@/lib/classificationFilters";
 import {
   restoreAllExcluded,
@@ -21,6 +21,7 @@ import { useFundamentalPeriods, latestPrint } from "@/lib/fundamentalPeriods";
 import { useLastReported, lastReportedFor, reportedCell, shortDay } from "@/lib/lastReported";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { basketSymbolOf } from "@/lib/basketMembers";
+import { displaySymbolOf } from "@shared/priceSymbol";
 import { computeClassTaxonomy, ALL_CLASS_KEYS } from "@/lib/classTaxonomy";
 import { useQuery } from "@tanstack/react-query";
 import { getTickers } from "@/lib/dataService";
@@ -110,8 +111,67 @@ function compareValues(a: any, b: any): number {
   return String(a).localeCompare(String(b));
 }
 
+/** Where the list comes from: the FactSet file joined with the alert app's listings. */
+function UniverseSyncLine({ sync, delisted }: { sync: GlobalUniverseSyncInfo; delisted: GURecord[] }) {
+  const st = sync.stats;
+  if (sync.basis !== "live" || !st) {
+    return (
+      <div className="mt-1 text-[10px] text-amber-700 dark:text-amber-400" data-testid="gu-sync-line" data-basis="file">
+        The alert price database didn't answer, so this is the FactSet file as it stands (no delisted names left out, no Korea)
+        {sync.error ? `: ${sync.error}` : ""}.
+      </div>
+    );
+  }
+  const n = (v: number) => v.toLocaleString();
+  const byCountry = Object.entries(st.addedByCountry).sort((a, b) => b[1] - a[1]).map(([c, k]) => `${titleCaseWords(c)} ${n(k)}`);
+  const added = byCountry.join(", ");
+  const addedShort = byCountry.length > 4 ? `${byCountry.slice(0, 4).join(", ")}, ${byCountry.length - 4} more` : added;
+  return (
+    <div className="mt-1 text-[10px] text-muted-foreground flex flex-wrap items-baseline gap-x-1.5" data-testid="gu-sync-line" data-basis="live">
+      <span>Same companies as the alert price database:</span>
+      <span data-testid="gu-sync-matched"><span className="text-foreground font-semibold">{n(st.matched)}</span> of the file's {n(st.fileRows)} names listed there</span>
+      {st.added > 0 && (
+        <>
+          <span>·</span>
+          <span data-testid="gu-sync-added" title={added}>{n(st.added)} added from it ({addedShort})</span>
+        </>
+      )}
+      {st.notOnFmp > 0 && (
+        <>
+          <span>·</span>
+          <span data-testid="gu-sync-notfmp" title="FMP, the alert app's price source, has no prices for these: viz prices them from Yahoo where it can">
+            {n(st.notOnFmp)} FMP doesn't price, kept
+          </span>
+        </>
+      )}
+      {delisted.length > 0 && (
+        <>
+          <span>·</span>
+          <details className="inline-block" data-testid="gu-sync-delisted">
+            <summary className="cursor-pointer select-none hover:text-foreground">
+              {n(delisted.length)} no longer listed there, left out
+            </summary>
+            <div className="mt-1 max-h-40 overflow-y-auto rounded border border-border bg-card/60 p-1.5 font-mono leading-relaxed">
+              {delisted
+                .slice()
+                .sort((a, b) => String(a.name ?? "").localeCompare(String(b.name ?? "")))
+                .map((r) => `${displaySymbolOf(r)} ${r.name ?? ""}`.trim())
+                .join(" · ")}
+            </div>
+          </details>
+        </>
+      )}
+    </div>
+  );
+}
+
+function titleCaseWords(s: string): string {
+  return s.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
 export default function GlobalUniverseExplorer() {
-  const { records, loading, error, rawRecords, rawWorkbook } = useGlobalUniverse();
+  const { records, loading, error, rawRecords, rawWorkbook, delisted } = useGlobalUniverse();
+  const sync = loading ? null : getGlobalUniverseSyncInfo();
   // Reclassification (docs/global-classification-edit-plan.md §2.3): one override store shared
   // with Universe › Workbook. Workbook names key on their workbook ticker; the rest on row id.
   const overrides = useReclassificationOverrides();
@@ -449,6 +509,8 @@ export default function GlobalUniverseExplorer() {
             </span>
           )}
         </div>
+        {/* Kept in step with the alert app's price database (docs/universe-sync-plan.md) */}
+        {sync && !error && <UniverseSyncLine sync={sync} delisted={delisted ?? []} />}
         {/* Exclusions management panel (global namespace) */}
         <div className="mt-1 rounded border border-border bg-card/50 text-[10px] font-mono">
           <button

@@ -1,0 +1,103 @@
+name: Server universe refresh (FactSet screen → stock_metadata)
+
+# Loads a new FactSet Universal Screen export into the alert database's listings
+# (reit-viz/docs/universe-sync-plan.md §5.4). Manual only.
+#   1. Commit the new export as reit-viz/scripts/GLOBAL-UNIVERSE.xlsx (the file
+#      viz's FactSet Global Universe is built from).
+#   2. Run this with mode=dry-run: it reads prod's listings, builds the staging
+#      CSV with reit-viz/scripts/universe-refresh.ts (the FactSet → FMP rule viz's
+#      Global Universe joins with), lists what it would add and update, and runs
+#      stockalert/migration/refresh_stock_universe.sql inside a transaction it
+#      rolls back (counts before and after).
+#   3. Read the report, then run it again with mode=apply.
+# It only adds and updates listings. A listing the screen no longer has is left
+# as it is (reported); retiring one is a reviewed migration, as 017-021 were.
+# A symbol with stored bars and no listing was retired by one of those: it stays
+# out unless named in readd. New listings get their full history on their next
+# daily run. viz's Global Universe follows within 30 minutes (server/universeSync.ts).
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "dry-run | apply"
+        required: true
+        default: dry-run
+      readd:
+        description: "retired symbols to list again, comma-separated (normally empty)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SSHPASS: ${{ secrets.VULTR_SSH_PASSWORD }}
+      VHOST: ${{ vars.VULTR_HOST || '45.63.20.126' }}
+      VUSER: ${{ vars.VULTR_USER || 'root' }}
+      MODE: ${{ github.event.inputs.mode }}
+      READD: ${{ github.event.inputs.readd }}
+    steps:
+      - name: Check inputs
+        run: |
+          if [ -z "$SSHPASS" ]; then echo "::error::VULTR_SSH_PASSWORD not set"; exit 1; fi
+          case "$MODE" in dry-run|apply) ;; *) echo "::error::bad mode $MODE"; exit 1;; esac
+          case "$READD" in *[!A-Za-z0-9.,\ -]*) echo "::error::readd: symbols and commas only"; exit 1;; esac
+          timeout 300 sudo apt-get update -qq && timeout 300 sudo apt-get install -y -qq sshpass
+
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: reit-viz/package-lock.json
+      - name: Install viz's dependencies
+        working-directory: reit-viz
+        run: npm ci --no-audit --no-fund
+
+      - name: Prod's listings, and the symbols migrations retired
+        run: |
+          SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30"
+          PSQL='psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1'
+          timeout 300 sshpass -e ssh $SSHOPTS "$VUSER@$VHOST" \
+            "docker exec stockalert-postgres sh -c '$PSQL -c \"\\copy (SELECT symbol, asset_type FROM stock_metadata ORDER BY symbol) TO STDOUT WITH CSV HEADER\"'" \
+            > "$RUNNER_TEMP/listings.csv"
+          timeout 600 sshpass -e ssh $SSHOPTS "$VUSER@$VHOST" \
+            "docker exec stockalert-postgres sh -c '$PSQL -c \"\\copy (SELECT DISTINCT d.ticker FROM daily_prices d WHERE NOT EXISTS (SELECT 1 FROM stock_metadata m WHERE m.symbol = d.ticker) ORDER BY 1) TO STDOUT WITH CSV HEADER\"'" \
+            > "$RUNNER_TEMP/retired.csv"
+          echo "listings: $(($(wc -l < "$RUNNER_TEMP/listings.csv") - 1)) · retired (bars, no listing): $(($(wc -l < "$RUNNER_TEMP/retired.csv") - 1))"
+          [ "$(wc -l < "$RUNNER_TEMP/listings.csv")" -gt 5000 ] || { echo "::error::too few listings read"; exit 1; }
+
+      - name: Build the staging CSV
+        working-directory: reit-viz
+        run: |
+          npx tsx scripts/universe-refresh.ts scripts/GLOBAL-UNIVERSE.xlsx \
+            --listings "$RUNNER_TEMP/listings.csv" --retired "$RUNNER_TEMP/retired.csv" \
+            ${READD:+--readd "$READD"} \
+            --out "$RUNNER_TEMP/stage.csv" --report "$RUNNER_TEMP/report.json"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: universe-refresh-${{ github.event.inputs.mode }}
+          path: |
+            ${{ runner.temp }}/stage.csv
+            ${{ runner.temp }}/report.json
+          retention-days: 14
+
+      - name: Load into stock_metadata (${{ github.event.inputs.mode }})
+        run: |
+          SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30"
+          timeout 300 sshpass -e scp $SSHOPTS "$RUNNER_TEMP/stage.csv" "$VUSER@$VHOST:/tmp/universe-stage.csv"
+          # dry-run: the same SQL, ending in ROLLBACK instead of COMMIT.
+          if [ "$MODE" = apply ]; then cp stockalert/migration/refresh_stock_universe.sql "$RUNNER_TEMP/load.sql"
+          else sed 's/^COMMIT;$/ROLLBACK;/' stockalert/migration/refresh_stock_universe.sql > "$RUNNER_TEMP/load.sql"; fi
+          grep -q '^ROLLBACK;$\|^COMMIT;$' "$RUNNER_TEMP/load.sql" || { echo "::error::no COMMIT line in the SQL"; exit 1; }
+          timeout 600 sshpass -e ssh $SSHOPTS "$VUSER@$VHOST" "set -e
+            docker cp /tmp/universe-stage.csv stockalert-postgres:/tmp/stage.csv
+            docker exec -i stockalert-postgres sh -c 'psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\"'
+            docker exec stockalert-postgres rm -f /tmp/stage.csv
+            rm -f /tmp/universe-stage.csv" < "$RUNNER_TEMP/load.sql"
+          echo "mode: $MODE"

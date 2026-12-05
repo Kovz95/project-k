@@ -64,6 +64,27 @@ export default defineConfig({
         });
       },
     },
+    // The Global Universe joined with the local alert stack's listings
+    // (server/universeSync.ts), and its sync report.
+    {
+      name: "verify-universe-sync-routes",
+      configureServer(server) {
+        server.middlewares.use(async (req, res, next) => {
+          const m = /^\/api\/(global-universe\/live|universe-sync)(?:\?(.*))?$/.exec(req.url ?? "");
+          if (!m) return next();
+          try {
+            const sync = await loadServer(server, "universeSync");
+            const mode = new URLSearchParams(m[2] ?? "").get("mode") === "bloomberg" ? "bloomberg" : "factset";
+            res.setHeader("Content-Type", "application/json");
+            res.end(m[1] === "universe-sync" ? JSON.stringify(await sync.universeSyncReport(mode)) : await sync.liveGlobalUniverseJson(mode));
+          } catch (e: any) {
+            res.statusCode = 500;
+            res.setHeader("Content-Type", "application/json");
+            res.end(JSON.stringify({ error: e?.message ?? String(e) }));
+          }
+        });
+      },
+    },
     // Market holidays route, also newer than the baked container.
     {
       name: "verify-market-holidays-route",

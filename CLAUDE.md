@@ -75,10 +75,14 @@ first line still names the Next file they came from. How it fits together:
   "Create alert" on viz's Charts and screeners is `CreateAlertButton`
   (`viz/create-alert.tsx`): it opens Add Alert with `?ticker=`, `?ticker2=`,
   `?timeframe=`, `?conditions=` (JSON `ConditionEntry`s without ids), `?once=1`
-  and `?from=`, which `AddAlertPrefill` reads and clears. Symbol spellings (`.BU` ↔ `.RO`, Iceland
-  `.IS` ↔ `.IC`, `-UT.TO` ↔ `-UN.TO`, Santiago `X.A.SN` ↔ `X-A.SN`, BSE codes
-  by ISIN) are in `shared/alertSymbols.ts` (re-exported by `viz/symbols.ts`; the
-  server's Breadth action reads them too); alert conditions → Charts indicators in
+  and `?from=`, which `AddAlertPrefill` reads and clears. Symbol spellings are in
+  `shared/alertSymbols.ts` (re-exported by `viz/symbols.ts`; the server's Breadth
+  action reads them too). Since migration 021 (2026-12-05) the alert database
+  spells listings as FMP does: Iceland `.IC`, Toronto units `-UN.TO`, Santiago
+  `X-A.SN`, BSE India `NAME.BO`, `BT-A.L`. `toChartSymbol` still reads the old
+  spellings, `toAlertTicker` turns an old one into the new listing (the list is
+  `shared/alertSymbolRespellings.json`), and Bucharest stays `.BU` ↔ `.RO`
+  (retired from the alert DB, FMP has no prices). Alert conditions → Charts indicators in
   `viz/condition-indicators.ts`; Universal Screener signals → alert conditions
   in `viz/universal-prefill.ts`. Tests: `npx tsx --test
   reit-viz/scripts/stock-alerts-crosslinks.test.ts`.
@@ -132,6 +136,21 @@ first line still names the Next file they came from. How it fits together:
   `.github/workflows/verify-prod.yml` does it with the `VIZ_LOGIN_PASSWORD`
   secret: `login`, `read` (get/list/search only) or `checker`. Tests:
   `npx tsx reit-viz/scripts/auth.test.ts`.
+- **Global Universe ↔ the alert price database** (`reit-viz/docs/universe-sync-plan.md`):
+  the alert DB's `stock_metadata` decides which companies the Global Universe
+  lists. `server/universeSync.ts` joins the mode's static file with the listings
+  (30-min cache) and serves `GET /api/global-universe/live?mode=`, which
+  `useGlobalUniverse`, the server's nightly loaders, walls and screen alerts read
+  first: file rows carry `alertSymbol`; `listed: false` = dropped there (out of
+  every list, kept for lookups, so tags and baskets still resolve); `fmp: false` =
+  FMP can't price it (kept); `source: "alert"` = a listing with no file row
+  (Korea), unclassified in Bloomberg mode. A down alert stack leaves the file in
+  charge. FactSet code → alert symbol is `fdsToAlertSymbols` in
+  `shared/alertSymbols.ts`, the one rule for both apps. A new FactSet screen
+  export loads through `server-universe-refresh.yml` (`scripts/universe-refresh.ts`;
+  dry run first; add and update only, retired symbols stay out). Check:
+  `verify-prod.yml what=universe` (`scripts/universe-sync-check.mjs`). Tests:
+  `npx tsx --test reit-viz/scripts/universe-sync.test.ts`.
 - **The old domain** (P8 Step 4, `server-p8-domain.yml`): stockalertappkovich.com
   serves viz too. The old Next page paths (`/inbox?channel=x`) get a 302 into
   the section (`server/oldSiteRedirects.ts`, list in

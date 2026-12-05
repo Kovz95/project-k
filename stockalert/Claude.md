@@ -320,6 +320,14 @@ Routes (under `#/stock-alerts`) include: the dashboard, `/alerts` (+ `/add`,
   `portfolios`, `portfolio_stocks`, `portfolio_pairs`, `app_documents`
   (JSON blobs for Discord routing config + scheduler status), and the
   `inbox_*` tables for in-app alert channels (see below).
+- `stock_metadata` symbols are FMP's spellings (migration 021 respelled 260 the
+  June screen loader got wrong: BSE `NAME.BO`, `-UN.TO`, Iceland `.IC`, …).
+  viz's Global Universe follows this table (`reit-viz/server/universeSync.ts`):
+  retiring a listing here hides it there within 30 minutes, and a stock listed
+  here with no Global Universe row is added there. A new FactSet screen export
+  loads through the repo root's `server-universe-refresh.yml`
+  (`reit-viz/scripts/universe-refresh.ts` + `migration/refresh_stock_universe.sql`,
+  add and update only); removals stay reviewed migrations (017–021).
 - Local Postgres is `user=stockalertapp`, `db=stockalertapp`, host port **5433**.
 - A full data snapshot (`stockalert_full.dump`) is kept outside this repo;
   `db_snapshot/README.md` says where to get it and how to restore it.

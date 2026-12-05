@@ -8,12 +8,11 @@
 // which yahooPrices translates to Yahoo's exchange-suffix form with candidate
 // fallbacks for ambiguous markets. Anything unmappable / unknown to Yahoo just
 // keeps its snapshot fallback client-side.
-import fs from "fs";
-import path from "path";
 import { getAdvBatch, type AdvEntry, getCachedAdvEntries } from "./adv";
 import { isYahooMappable, setYahooSymbolAlias } from "./yahooPrices";
 import { priceSymbolOf, needsPriceAlias } from "@shared/priceSymbol";
 import { getActiveMode, type DataMode } from "./dataMode";
+import { loadUniverseFile, liveGlobalUniverse, liveGlobalUniverseSync, globalUniverseFileName as fileNameOf } from "./universeSync";
 
 export const GLOBAL_ADV_WINDOW = 63; // trading days ≈ 3 months
 const CHUNK = 150; // getAdvBatch saves its cache per call — checkpoint every chunk
@@ -27,39 +26,30 @@ interface GlobalRecordLite {
   marketCapMM?: number | null;
 }
 
-const _records = new Map<string, GlobalRecordLite[]>();
-
 /** The global universe file of a data mode (docs/data-source-modes-plan.md):
  *  Bloomberg BICS build or the FactSet one. Both list the same names, so the
  *  shared ADV cache serves either. */
-export const globalUniverseFileName = (mode: DataMode = getActiveMode()): string =>
-  mode === "factset" ? "global-universe.factset.json" : "global-universe.json";
+export const globalUniverseFileName = (mode: DataMode = getActiveMode()): string => fileNameOf(mode);
 
-/** Load the active mode's baked global-universe file from wherever this build keeps it. */
+/** The active mode's baked global-universe file, every row (row-id lookups). */
+export function loadGlobalUniverseFile(): GlobalRecordLite[] {
+  return loadUniverseFile(getActiveMode()).records;
+}
+
+/** The active mode's Global Universe as the client lists it: joined with the
+ *  alert app's listings once a join has run (server/universeSync.ts), without
+ *  the rows the alert database dropped; the file itself until then. */
 export function loadGlobalUniverseRecords(): GlobalRecordLite[] {
-  const name = globalUniverseFileName();
-  const hit = _records.get(name);
-  if (hit) return hit;
-  const candidates = [
-    path.join(process.cwd(), "dist", "public", "data", name),
-    path.join(process.cwd(), "public", "data", name),
-    path.join(process.cwd(), "client", "public", "data", name),
-    path.join(process.cwd(), "client", "dist", "data", name),
-  ];
-  for (const fp of candidates) {
-    try {
-      const raw = JSON.parse(fs.readFileSync(fp, "utf-8"));
-      const records = Array.isArray(raw) ? raw : raw.records;
-      if (Array.isArray(records) && records.length > 0) {
-        _records.set(name, records);
-        return records;
-      }
-    } catch {
-      /* try next location */
-    }
-  }
-  _records.set(name, []);
-  return [];
+  const live = liveGlobalUniverseSync(getActiveMode());
+  if (live?.basis === "live") return live.records.filter((r) => r.listed !== false);
+  return loadGlobalUniverseFile();
+}
+
+/** Every row, for lookups by ticker: the joined list with the rows the alert
+ *  database dropped (a basket can still hold one) and the ones it added. */
+export function loadGlobalUniverseAll(): GlobalRecordLite[] {
+  const live = liveGlobalUniverseSync(getActiveMode());
+  return live?.basis === "live" ? live.records : loadGlobalUniverseFile();
 }
 
 /**
@@ -82,7 +72,8 @@ function priceAliases(): Map<string, string> {
   let m = _aliases.get(name);
   if (m) return m;
   m = new Map();
-  const records = loadGlobalUniverseRecords();
+  // The whole file: a row the alert database dropped still prices by its id.
+  const records = loadGlobalUniverseFile();
   for (const rec of records) {
     if (!needsPriceAlias(rec)) continue;
     const sym = fetchSymbolFor(rec);
@@ -134,6 +125,7 @@ export function nightlyStatus(): NightlyStatus {
  */
 export async function runGlobalAdvRefresh(limit?: number): Promise<NightlyStatus> {
   if (status.running) return nightlyStatus();
+  await liveGlobalUniverse(getActiveMode()).catch(() => null); // fresh join first: added names get ADV too
   const records = loadGlobalUniverseRecords();
   // Liquid names first so the most-screened rows go live earliest in the run.
   const ordered = records.slice().sort((a, b) => (b.dollarVolMM ?? 0) - (a.dollarVolMM ?? 0));

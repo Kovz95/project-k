@@ -27,12 +27,20 @@ test("alert-app symbols → Charts (Yahoo) symbols", () => {
   assert.equal(sym("KOEI.HR", "ZAGREB").kind, "none");
 });
 
-test("Charts symbols → alert-app symbols undo the spelling rules", () => {
-  for (const [fmp, ex] of [["SNN.BU", "BUCHAREST SPOT"], ["FESTI.IS", "OMX NORDIC ICELAND"], ["AD-UT.TO", "TORONTO"], ["AGUAS.A.SN", "SANTIAGO"], ["AAPL", "NASDAQ"], ["0700.HK", "HONG KONG"]]) {
+test("Charts symbols → alert-app symbols: the listing migration 021 gave each name", () => {
+  // Since migration 021 the alert database spells these as FMP and Yahoo do, so a
+  // listing goes to Charts and comes back as itself.
+  for (const [fmp, ex] of [["FESTI.IC", "OMX NORDIC ICELAND"], ["AD-UN.TO", "TORONTO"], ["AGUAS-A.SN", "SANTIAGO"], ["RELIANCE.BO", "BSE INDIA"], ["BT-A.L", "LONDON"], ["AAPL", "NASDAQ"], ["0700.HK", "HONG KONG"]]) {
     const cs = toChartSymbol(fmp, ex);
-    assert.equal(cs.kind, "symbol");
-    if (cs.kind === "symbol") assert.equal(toAlertTicker(cs.symbol), fmp);
+    assert.deepEqual(cs, { kind: "symbol", symbol: fmp });
+    assert.equal(toAlertTicker(fmp), fmp);
   }
+  // The old spellings (an alert link from before the migration) still reach the new listing.
+  for (const [yahoo, listing] of [["FESTI.IS", "FESTI.IC"], ["AD-UT.TO", "AD-UN.TO"], ["AGUAS.A.SN", "AGUAS-A.SN"], ["BT.A.L", "BT-A.L"], ["500325.BO", "RELIANCE.BO"], ["500325.NS", "RELIANCE.BO"]]) {
+    assert.equal(toAlertTicker(yahoo), listing, yahoo);
+  }
+  // Bucharest isn't on FMP; a Yahoo .RO symbol still turns into the alert app's old spelling.
+  assert.equal(toAlertTicker("SNN.RO"), "SNN.BU");
   assert.equal(toAlertTicker("o"), "O");
 });
 

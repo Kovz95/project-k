@@ -174,6 +174,14 @@ installOldSiteRedirects(app);
   const { scheduleNightlyAdv, installYahooSymbolAliases } = await import("./advNightly");
   installYahooSymbolAliases();
   scheduleNightlyAdv();
+  // The Global Universe joined with the alert app's listings (server/universeSync.ts),
+  // built once shortly after boot so the server's own loaders list it too; pages
+  // ask for it themselves. A down alert stack leaves the file in charge.
+  setTimeout(() => {
+    void import("./universeSync")
+      .then(async ({ liveGlobalUniverse }) => liveGlobalUniverse((await import("./dataMode")).getActiveMode()))
+      .catch(() => {});
+  }, 15_000);
   // Global RS ratings for the Trend Template (reads the cache the ADV job fills).
   const { scheduleNightlyRs } = await import("./rsNightly");
   scheduleNightlyRs();

@@ -99,6 +99,7 @@ jobs:
           npx tsx --test scripts/stock-alerts-crosslinks.test.ts
           npx tsx --test scripts/macro-overlay.test.ts
           npx tsx --test scripts/breadth-universe.test.ts
+          npx tsx --test scripts/universe-sync.test.ts
           npx tsx --test scripts/short-interest-sources.test.ts
           npx tsx scripts/test-finra-si.ts
       - name: Build

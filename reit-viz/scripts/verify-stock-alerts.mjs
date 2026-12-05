@@ -214,7 +214,9 @@ const PAGES = [
     steps: [
       { name: "Hourly", run: clickText('button[role="radio"], [data-slot="toggle-group-item"]', "Hourly") },
       { name: "Weekly", run: clickText('button[role="radio"], [data-slot="toggle-group-item"]', "Weekly") },
-      { name: "search NAS", run: typeInto('input[placeholder="Search exchanges..."]', "NAS") },
+      // Its own ready: the search hides NYSE from the table, and the page's
+      // other NYSE (the queue list) is empty on the Weekly tab after Friday's run.
+      { name: "search NAS", run: typeInto('input[placeholder="Search exchanges..."]', "NAS"), ready: (t) => /Scheduler Status/.test(t) && /NASDAQ/.test(t) && !/Loading/.test(t) },
     ],
   },
   {

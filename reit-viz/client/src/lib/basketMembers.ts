@@ -26,10 +26,12 @@ export function useBasketOutsiders(
   workbook: { ticker: string }[],
   pool: ScopeRow[],
 ): ScopeRow[] {
-  const { metas, hidden } = useGlobalUniverse();
+  const { metas, hidden, delisted } = useGlobalUniverse();
+  // A delisted member stays in the basket (priced up to its last bar), under its own name.
+  const named = useMemo(() => (delisted?.length ? [...metas, ...delisted] : metas), [metas, delisted]);
   return useMemo(
-    () => basketOutsiderRows(members, workbook, pool, metas as ScopeRow[], hidden as ScopeRow[] | undefined),
-    [members, workbook, pool, metas, hidden],
+    () => basketOutsiderRows(members, workbook, pool, named as ScopeRow[], hidden as ScopeRow[] | undefined),
+    [members, workbook, pool, named, hidden],
   );
 }
 

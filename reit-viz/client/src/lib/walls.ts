@@ -522,7 +522,8 @@ export function useWallTickers(wall: Wall | undefined): { tickers: string[]; pag
     if (!needsGlobal) return;
     let alive = true;
     import("@/lib/globalUniverse")
-      .then((g) => g.loadGlobalRecords())
+      // A wall lists companies: not the rows the alert database no longer lists.
+      .then(async (g) => (await g.loadGlobalRecords()).filter((r) => !g.isDelistedGlobal(r)))
       .then((recs) => { if (alive) setGlobalRows(recs as ScopeRow[]); })
       .catch(() => {});
     return () => { alive = false; };
