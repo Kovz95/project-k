@@ -22,6 +22,8 @@ export interface MacroSeriesMeta {
   freq?: string;
   cached?: boolean;
   lastUpdate?: string | null;
+  /** Date of the series' latest reading (/api/macro/catalog; absent in the static catalog.json). */
+  lastObs?: string | null;
   computed?: boolean;
 }
 
