@@ -14,11 +14,11 @@ const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const BASE = process.env.QOL_BASE || 'http://localhost:5199';
 const SHOT = process.env.QOL_SHOT || '';
 
-const SCR = ['universal', 'scanner', 'stock', 'valscreen', 'macrosens', 'setups', 'pattern', 'gapfill', 'fib', 'liqcap', 'maslope', 'trendtemplate'];
+const SCR = ['universal', 'scanner', 'stock', 'valscreen', 'macrosens', 'setups', 'pattern', 'gapfill', 'fib', 'maslope', 'trendtemplate'];
 const OPT = ['z', 'pairopt', 'momentum', 'rsi', 'combo', 'roc', 'macross', 'oscillators', 'range', 'harsi', 'slowstoch', 'dualma', 'tva', 'pca', 'levels', 'autotl'];
-const FAMILIES = ['ma', 'oscillators', 'statistical', 'pairs', 'geometry', 'fundamental', 'analogs', 'liquidity'];
+const FAMILIES = ['ma', 'oscillators', 'statistical', 'pairs', 'geometry', 'fundamental', 'analogs'];
 // From lib/researchRegistry: entries providing each verb.
-const SCREEN_N = 23, OPTIMIZE_N = 17, EVALUATE_N = 19; // counted from lib/researchRegistry (Pair + P/D screeners folded into Stock / Valuation Screener, X4/X10)
+const SCREEN_N = 22, OPTIMIZE_N = 17, EVALUATE_N = 19; // counted from lib/researchRegistry (Pair + P/D screeners folded into Stock / Valuation Screener, X4/X10)
 
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: 'new', args: ['--no-sandbox', '--ignore-certificate-errors'], acceptInsecureCerts: true });
 const page = await browser.newPage();
