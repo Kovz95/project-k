@@ -2263,6 +2263,13 @@ export async function registerRoutes(server: Server, app: Express) {
     COMPUTSA: "COMPU1USA",               // Housing completions, single-family (SAAR)
   };
 
+  // How old a cached macro series may get. The add path (/api/macro/series)
+  // re-curls FRED past MACRO_MAX_AGE_HOURS; the 3-hourly scheduled refresh
+  // re-fetches everything past MACRO_REFRESH_AGE_HOURS, a little under its own
+  // period so each run catches the series the last run wrote.
+  const MACRO_MAX_AGE_HOURS = 3;
+  const MACRO_REFRESH_AGE_HOURS = 2.5;
+
   /** Fetch a single FRED series CSV and return parsed data */
   function fetchFredCSV(seriesId: string): Promise<{ time: string; value: number }[]> {
     return new Promise((resolve, reject) => {
@@ -2348,7 +2355,7 @@ export async function registerRoutes(server: Server, app: Express) {
    *  have (even if stale) rather than blowing up the request, since FRED can
    *  be blocked on the deployment host. */
   async function getMacroSeries(seriesId: string, forceRefresh = false): Promise<{ time: string; value: number }[]> {
-    if (!forceRefresh && !isCacheStale(seriesId, 12)) {
+    if (!forceRefresh && !isCacheStale(seriesId, MACRO_MAX_AGE_HOURS)) {
       const cached = readMacroCache(seriesId);
       if (cached) return cached;
     }
@@ -2384,17 +2391,44 @@ export async function registerRoutes(server: Server, app: Express) {
     return result;
   }
 
+  /** Date of a series' latest reading in the cache (the fresher of the server
+   *  and dist copies, as readMacroCache picks), memoised on the file's mtime. */
+  const lastObsMemo = new Map<string, { fp: string; mtimeMs: number; last: string | null }>();
+  function macroLastObs(seriesId: string): string | null {
+    let fp: string | null = null;
+    let mtimeMs = -1;
+    for (const dir of [MACRO_DIR, DIST_MACRO_DIR]) {
+      try {
+        const f = path.join(dir, `${seriesId}.json`);
+        const m = fs.statSync(f).mtimeMs;
+        if (m > mtimeMs) { fp = f; mtimeMs = m; }
+      } catch { /* not in this dir */ }
+    }
+    if (!fp) return null;
+    const hit = lastObsMemo.get(seriesId);
+    if (hit && hit.fp === fp && hit.mtimeMs === mtimeMs) return hit.last;
+    const rows = readMacroCache(seriesId);
+    const last = rows && rows.length ? rows[rows.length - 1].time : null;
+    lastObsMemo.set(seriesId, { fp, mtimeMs, last });
+    return last;
+  }
+
   // ── Macro API: catalog of available series ──
+  // `lastObs` is the date of each series' latest reading (the Charts Macro
+  // Overlay list shows it); a computed spread's is the earlier of its two legs'.
   app.get("/api/macro/catalog", (_req, res) => {
     const catalog: any[] = [];
     for (const [id, meta] of Object.entries(FRED_SERIES)) {
       const fp = path.join(MACRO_DIR, `${id}.json`);
       const cached = fs.existsSync(fp);
       const lastUpdate = cached ? fs.statSync(fp).mtime.toISOString() : null;
-      catalog.push({ ...meta, id, cached, lastUpdate });
+      catalog.push({ ...meta, id, cached, lastUpdate, lastObs: macroLastObs(id) });
     }
     for (const [id, meta] of Object.entries(COMPUTED_SERIES)) {
-      catalog.push({ ...meta, id, computed: true, cached: true, lastUpdate: null });
+      const a = macroLastObs(meta.seriesA);
+      const b = macroLastObs(meta.seriesB);
+      const lastObs = a && b ? (a < b ? a : b) : null;
+      catalog.push({ ...meta, id, computed: true, cached: true, lastUpdate: null, lastObs });
     }
     res.json(catalog);
   });
@@ -2464,10 +2498,12 @@ export async function registerRoutes(server: Server, app: Express) {
 
   // ── Scheduled macro refresh ──
   // The served /data/macro files only got fresher as a side effect of someone
-  // hitting /api/macro/series (12h gate) — the external cron writes into the
-  // dist dir, which every deploy wipes. Refresh in-process instead: every 3h,
-  // re-fetch daily/weekly series older than 6h and monthly/quarterly ones
-  // older than 24h, one at a time (async curl, never blocks requests).
+  // hitting /api/macro/series — the external cron writes into the dist dir,
+  // which every deploy wipes. Refresh in-process instead: every 3h, re-fetch
+  // every series older than 2.5h, one at a time (async curl, never blocks
+  // requests). Monthly and quarterly releases (jobs, CPI, housing) had a 24h
+  // gate, which could hold a morning release back for most of a day
+  // (docs/macro-overlay-check-plan.md S2: PAYEMS sat a month behind FRED).
   // Production-gated like the ADV / Yield Corr jobs; MACRO_REFRESH=1 opts in.
   let macroRefreshRunning = false;
   async function refreshStaleMacro(): Promise<void> {
@@ -2475,9 +2511,8 @@ export async function registerRoutes(server: Server, app: Express) {
     macroRefreshRunning = true;
     let refreshed = 0, failed = 0;
     try {
-      for (const [id, meta] of Object.entries(FRED_SERIES)) {
-        const maxAge = meta.freq === "D" || meta.freq === "W" ? 6 : 24;
-        if (!isCacheStale(id, maxAge)) continue;
+      for (const id of Object.keys(FRED_SERIES)) {
+        if (!isCacheStale(id, MACRO_REFRESH_AGE_HOURS)) continue;
         try {
           const data = await fetchFredCSV(id);
           if (data.length > 0) { writeMacroCache(id, data); refreshed++; } else failed++;
@@ -5088,8 +5123,7 @@ export async function registerRoutes(server: Server, app: Express) {
       const macroOverdue: { id: string; label: string; lastObs: string | null; ageDays: number | null; freq: string }[] = [];
       let macroOk = 0;
       for (const [id, meta] of Object.entries(FRED_SERIES) as [string, any][]) {
-        const data = readMacroCache(id) ?? [];
-        const lastObs = data.length ? data[data.length - 1].time : null;
+        const lastObs = macroLastObs(id);
         const age = ageDays(lastObs);
         if (age == null || age > (maxAgeById[id] ?? maxAge[meta.freq] ?? 125)) macroOverdue.push({ id, label: meta.label, lastObs, ageDays: age, freq: meta.freq });
         else macroOk++;

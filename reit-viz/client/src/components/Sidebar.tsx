@@ -115,6 +115,8 @@ import {
   CommandList,
 } from "@/components/ui/command";
 
+import { macroListDate } from "@/lib/macroOverlay";
+
 type AddMode = "overlay" | "new-all" | "new-each";
 
 interface MacroSeriesMeta {
@@ -123,6 +125,8 @@ interface MacroSeriesMeta {
   category: string;
   unit: string;
   freq: string;
+  /** Date of the latest reading (/api/macro/catalog). */
+  lastObs?: string | null;
 }
 
 interface SidebarProps {
@@ -1847,6 +1851,7 @@ export default function Sidebar({
 }
 
 // ── Macro Overlay Section ──
+const MACRO_FREQ_WORD: Record<string, string> = { D: "daily", W: "weekly", M: "monthly", Q: "quarterly" };
 const MACRO_OVERLAY_COLORS = [
   "#f59e0b", "#ef4444", "#8b5cf6", "#06b6d4", "#ec4899",
   "#14b8a6", "#f97316", "#84cc16", "#e879f9", "#22c55e",
@@ -2021,6 +2026,15 @@ function MacroOverlaySection({
                       <Plus className="w-3 h-3 mr-2 flex-shrink-0 opacity-30" />
                     )}
                     <span className="truncate flex-1">{s.label}</span>
+                    {s.lastObs && (
+                      <span
+                        className="text-[9px] text-muted-foreground dark:text-muted-foreground/85 font-mono ml-1 whitespace-nowrap"
+                        title={`Latest reading: ${s.lastObs}${s.freq ? ` (${MACRO_FREQ_WORD[s.freq] ?? s.freq})` : ""}`}
+                        data-testid={`macro-overlay-lastobs-${s.id}`}
+                      >
+                        {macroListDate(s.lastObs, s.freq ?? "")}
+                      </span>
+                    )}
                     <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/85 font-mono ml-1">{s.freq}</span>
                   </button>
                 );

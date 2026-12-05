@@ -8,7 +8,8 @@ import { isComparedTicker } from "@/lib/comparedStocks";
 import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import { useRef, useEffect, useState, useMemo, useCallback } from "react";
 import { pairAnchor } from "@/lib/pairSymbol";
-import { getMacroEventDates, MACRO_EVENT_TYPES } from "@/lib/dataService";
+import { getMacroEventDates, MACRO_EVENT_TYPES, getDates } from "@/lib/dataService";
+import { isMacroSeries, snapMacroOntoAxis } from "@/lib/macroOverlay";
 import { reportedEarningsDates } from "@/lib/reportedEarnings";
 import { reportedExDividendDates } from "@/lib/reportedExDividends";
 import { getChartSignals, onChartSignals, clearChartSignals } from "@/lib/chartBridge";
@@ -1219,6 +1220,31 @@ export default function ChartArea({
     return map;
   }, [plottedSeries, panes]);
 
+  // Daily view: macro overlays onto the shared trading-day axis (the same axis
+  // ChartPane's spacer draws). FRED dates (1st-of-month weekends, history back
+  // to 2010) would otherwise add bars to the macro pane alone, and the
+  // index-based pane sync then shows it weeks or months out of step with the
+  // others. Panes without a macro series keep their array, so they don't re-set.
+  const [dailyAxis, setDailyAxis] = useState<string[]>([]);
+  useEffect(() => {
+    let alive = true;
+    getDates().then((d) => { if (alive && Array.isArray(d)) setDailyAxis(d); }).catch(() => {});
+    return () => { alive = false; };
+  }, []);
+  const dailySeriesByPane = useMemo(() => {
+    if (!dailyAxis.length) return seriesByPane;
+    let changed = false;
+    const out: Record<number, PlottedSeries[]> = {};
+    for (const [pid, list] of Object.entries(seriesByPane)) {
+      if (!(list as PlottedSeries[]).some(isMacroSeries)) { out[Number(pid)] = list as PlottedSeries[]; continue; }
+      changed = true;
+      out[Number(pid)] = (list as PlottedSeries[]).map((s) =>
+        isMacroSeries(s) ? { ...s, data: snapMacroOntoAxis(s.data as any, dailyAxis) as any } : s,
+      );
+    }
+    return changed ? out : seriesByPane;
+  }, [seriesByPane, dailyAxis]);
+
   // ── Price-bar frequency (chartConfig.frequency): hourly / daily / weekly / monthly ──
   const frequency: ChartFrequency = (chartConfig.frequency as ChartFrequency) ?? "daily";
   const [intradayCache, setIntradayCache] = useState<Record<string, IntradayBar[]>>({});
@@ -1229,7 +1255,8 @@ export default function ChartArea({
     if (activeTicker && !activeTicker.includes("/")) wanted.add(activeTicker);
     for (const p of panes) {
       const pt = p.ticker || (seriesByPane[p.id] || []).find((s) => s.metric === "close")?.ticker;
-      if (pt && !pt.startsWith("BASKET:") && !pt.startsWith("__") && !pt.includes("/")) wanted.add(pt);
+      // A macro pane's ticker is "MACRO": there are no intraday bars to fetch for it.
+      if (pt && pt !== "MACRO" && !pt.startsWith("BASKET:") && !pt.startsWith("__") && !pt.includes("/")) wanted.add(pt);
     }
     for (const t of wanted) {
       if (intradayCache[t]) continue;
@@ -3413,7 +3440,7 @@ export default function ChartArea({
             const paneTicker = pane.ticker || (seriesByPane[pane.id] || []).find(s => s.metric === "close")?.ticker || activeTicker;
             const paneOhlcDaily = paneTicker ? ohlcCache[paneTicker] : ohlcData;
             // Frequency view: transformed series/OHLC when not in daily mode
-            const paneSeriesView = freqView ? (freqView.seriesByPane[pane.id] || []) : (seriesByPane[pane.id] || []);
+            const paneSeriesView = freqView ? (freqView.seriesByPane[pane.id] || []) : (dailySeriesByPane[pane.id] || []);
             const paneOhlc = getPaneOhlc(paneOhlcDaily, paneTicker);
             const isIntraday = !!freqView?.intraday;
             const isPaneMaximized = maximizedPaneId === pane.id;

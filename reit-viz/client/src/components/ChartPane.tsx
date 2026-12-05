@@ -78,6 +78,7 @@ import {
 } from "@/lib/indicatorLines";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { downsampleSeries, downsampleOhlc } from "@/lib/chartFrequency";
+import { inferMacroFreq, isMacroSeries, macroPeriodLabel, type MacroFreq } from "@/lib/macroOverlay";
 import { useIndicatorColors } from "@/lib/indicatorColorsContext";
 import { GradientLinePrimitive } from "@/lib/gradientLinePrimitive";
 import { attachQuarterShading } from "@/lib/quarterShading";
@@ -273,6 +274,29 @@ export function stepCarryDatum(s: any, idx: number): { value: number; time: stri
     if (d && "value" in d && typeof d.value === "number" && Number.isFinite(d.value)) {
       return { value: d.value, time: String(d.time) };
     }
+  } catch {}
+  return null;
+}
+
+// ── Macro overlays in the hover readout (docs/macro-overlay-check-plan.md S4) ──
+// Macro series carry their last reading forward like step series (the line
+// still draws as a line), and the readout names the reading's period: monthly
+// "Nov 2026", quarterly "Q3 2026", or "as of <date>" for a daily / weekly
+// value from an earlier day. The reading's own date is `customValues.obs`
+// (lib/macroOverlay snapMacroOntoAxis), else the bar it sits on.
+export function markMacroSeries(s: any, data: { time: unknown }[] | null | undefined, isMacro: boolean): void {
+  try { if (isMacro) s.__macroFreq = inferMacroFreq(data); else delete s.__macroFreq; } catch {}
+}
+export function macroReadoutNote(s: any, idx: number, hoveredTime: string): string | null {
+  const freq: MacroFreq | undefined = s?.__macroFreq;
+  if (!freq) return null;
+  try {
+    const d = s.dataByIndex(idx, NEAREST_LEFT);
+    if (!d || typeof d.value !== "number" || !Number.isFinite(d.value)) return null;
+    const obs = typeof d.customValues?.obs === "string" ? d.customValues.obs : typeof d.time === "string" ? d.time : null;
+    if (!obs) return null;
+    if (freq === "M" || freq === "Q") return macroPeriodLabel(obs, freq);
+    return obs !== hoveredTime ? `as of ${macroPeriodLabel(obs, freq)}` : null;
   } catch {}
   return null;
 }
@@ -2425,9 +2449,10 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   // names + values at the crosshair time, rendered in this pane's legend.
   // `asOf` is set when the value was carried forward from an earlier print
   // (step series between report dates) — the period label looks it up there.
+  // `note` is a macro series' period ("Nov 2026", "as of 2026-12-03").
   const [hoverReadout, setHoverReadout] = useState<{
     time: string;
-    items: { label: string; value: number; color: string; asOf?: string }[];
+    items: { label: string; value: number; color: string; asOf?: string; note?: string }[];
   } | null>(null);
 
   // Pointer over this pane — drives the "hover" labels mode (ref for the
@@ -2451,8 +2476,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   // that callback can chain into React's nested-update cap ("Maximum update
   // depth exceeded") — one readout update per frame is all the UI needs anyway.
   const readoutRafRef = useRef(0);
-  const pendingReadoutRef = useRef<{ time: string; items: { label: string; value: number; color: string; asOf?: string }[] } | null>(null);
-  const scheduleReadout = useCallback((next: { time: string; items: { label: string; value: number; color: string; asOf?: string }[] } | null) => {
+  const pendingReadoutRef = useRef<{ time: string; items: { label: string; value: number; color: string; asOf?: string; note?: string }[] } | null>(null);
+  const scheduleReadout = useCallback((next: { time: string; items: { label: string; value: number; color: string; asOf?: string; note?: string }[] } | null) => {
     pendingReadoutRef.current = next;
     if (readoutRafRef.current) return;
     readoutRafRef.current = requestAnimationFrame(() => {
@@ -2460,7 +2485,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       setHoverReadout(pendingReadoutRef.current);
     });
   }, []);
-  const applyLocalReadout = useCallback((time: string | null, values: Record<string, number> | null, asOf?: Record<string, string>) => {
+  const applyLocalReadout = useCallback((time: string | null, values: Record<string, number> | null, asOf?: Record<string, string>, notes?: Record<string, string>) => {
     if (!time || !values || Object.keys(values).length === 0) {
       scheduleReadout(null);
       return;
@@ -2488,6 +2513,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       value,
       color: colorByTitle[label] || "#94a3b8",
       ...(asOf?.[label] ? { asOf: asOf[label] } : {}),
+      ...(notes?.[label] ? { note: notes[label] } : {}),
     }));
     scheduleReadout({ time, items });
   }, [scheduleReadout]);
@@ -3367,15 +3393,23 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         });
         // Step series with no print on this bar: carry the last print forward.
         const asOf: Record<string, string> = {};
+        const notes: Record<string, string> = {};
         if (typeof param.logical === "number") {
           const idx = Math.round(param.logical);
           for (const s of seriesMapRef.current.values()) {
             const title = readSeriesTitle(s);
-            if (!title || values[title] != null) continue;
-            const carried = stepCarryDatum(s, idx);
-            if (!carried) continue;
-            values[title] = carried.value;
-            if (carried.time !== String(param.time)) asOf[title] = carried.time;
+            if (!title) continue;
+            if (values[title] == null) {
+              const carried = stepCarryDatum(s, idx);
+              if (carried) {
+                values[title] = carried.value;
+                if (carried.time !== String(param.time)) asOf[title] = carried.time;
+              }
+            }
+            if (values[title] != null) {
+              const note = macroReadoutNote(s, idx, String(param.time));
+              if (note) notes[title] = note;
+            }
           }
         }
         // Merge sub-chart indicator values (RSI, MACD, etc.)
@@ -3384,7 +3418,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           if (v != null) values[k] = v;
         }
         onCrosshairMoveRef.current?.({ time: String(param.time), values });
-        applyLocalReadout(String(param.time), values, asOf);
+        applyLocalReadout(String(param.time), values, asOf, notes);
       });
 
       ro = new ResizeObserver((entries) => {
@@ -3492,6 +3526,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       for (const s of indicatorSeriesRef.current) yield s;
     })();
     const asOf: Record<string, string> = {};
+    const notes: Record<string, string> = {};
     for (const series of allSeries) {
       try {
         const d = (series as any).dataByIndex(idx);
@@ -3510,6 +3545,11 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
             if (carried.time !== String(time)) asOf[title] = carried.time;
           }
         }
+        const title = readSeriesTitle(series);
+        if (title && values[title] != null) {
+          const note = macroReadoutNote(series, idx, String(time));
+          if (note) notes[title] = note;
+        }
       } catch {}
     }
     // Merge sub-chart indicator values stored via custom events
@@ -3519,7 +3559,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     }
     if (Object.keys(values).length > 0) {
       onCrosshairMoveRef.current?.({ time: String(time), values });
-      applyLocalReadout(String(time), values, asOf);
+      applyLocalReadout(String(time), values, asOf, notes);
     }
   }, [applyLocalReadout]);
 
@@ -4748,7 +4788,10 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           ...(isOverlay ? { priceScaleId: "left" } : {}),
         });
         ls.setData(applyColorByToData(ps.data));
-        markStepSeries(ls, isStep);
+        // Macro overlays (monthly / quarterly readings) also carry their last
+        // reading forward in the hover readout; they still draw as a line.
+        markStepSeries(ls, isStep || isMacroSeries(ps));
+        markMacroSeries(ls, ps.data, isMacroSeries(ps));
         seriesMapRef.current.set(ps.id, ls);
 
         if (isOverlay) {
@@ -4789,7 +4832,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
             priceFormat: fmtFor(ps),
           });
           existing.setData(applyColorByToData(ps.data));
-          markStepSeries(existing, isStepUpd);
+          markStepSeries(existing, isStepUpd || isMacroSeries(ps));
+          markMacroSeries(existing, ps.data, isMacroSeries(ps));
           // A metric swap in place (pane menu Transform… / Change transform)
           // keeps the LWC series but renames it: follow the new label so the
           // price-axis tag and the hover readout stop naming the old metric.
@@ -6682,7 +6726,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
               <span key={i} className="whitespace-nowrap" title={pct !== null ? `${it.label} ${raw}` : undefined} data-readout-pct={pct !== null ? pct.toFixed(4) : undefined}>
                 <span style={{ color: guardText(it.color) }}>{it.label}</span>{" "}
                 <span className="text-foreground font-semibold">{pct !== null ? `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%` : raw}</span>
-                {period && <span className="text-muted-foreground dark:text-muted-foreground/85" data-testid="readout-period"> · {period}</span>}
+                {(period || it.note) && <span className="text-muted-foreground dark:text-muted-foreground/85" data-testid="readout-period"> · {period || it.note}</span>}
               </span>
             );
           }); })()}
