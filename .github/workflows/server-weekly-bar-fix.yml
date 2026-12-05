@@ -1,0 +1,131 @@
+name: Server weekly bar fix
+
+# Rebuilds one ticker's weekly bar from its stored dailies, in the live alert
+# database (stockalert-postgres), the way migration 014 and UpsertWeeklyPrice do:
+# a Monday-to-Sunday week stamped Friday; open = first daily open, high/low =
+# max/min, close = last daily close, volume = sum; any other row of the ticker
+# in the same week is deleted.
+# For a bar FMP can no longer refresh (first use: INDV's week ending 2026-11-27,
+# left at Monday-Tuesday only because FMP stopped returning INDV after 11-30).
+#   inspect: read-only; shows the week's weekly rows, its dailies (with when each
+#            was written), the rebuilt bar, and alerts on the ticker
+#   apply:   one transaction; refuses if the week isn't over, has no dailies, or
+#            the stored row changed since inspect (expect_close)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ticker:
+        description: "ticker (as stored)"
+        required: true
+        default: "INDV"
+      friday:
+        description: "the week's Friday (YYYY-MM-DD)"
+        required: true
+        default: "2026-11-27"
+      mode:
+        description: "inspect (read-only) or apply"
+        required: true
+        default: "inspect"
+        type: choice
+        options: [inspect, apply]
+      expect_close:
+        description: "apply only: the stored weekly close inspect showed ('none' if no row)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Over SSH
+        env:
+          SSHPASS: ${{ secrets.VULTR_SSH_PASSWORD }}
+          VHOST: ${{ vars.VULTR_HOST || '45.63.20.126' }}
+          VUSER: ${{ vars.VULTR_USER || 'root' }}
+          TICKER: ${{ github.event.inputs.ticker }}
+          FRIDAY: ${{ github.event.inputs.friday }}
+          MODE: ${{ github.event.inputs.mode }}
+          EXPECT: ${{ github.event.inputs.expect_close }}
+        run: |
+          if [ -z "$SSHPASS" ]; then echo "::error::VULTR_SSH_PASSWORD not set"; exit 1; fi
+          echo "$TICKER" | grep -qE '^[A-Za-z0-9.^=_-]{1,20}$' || { echo "::error::bad ticker"; exit 1; }
+          echo "$FRIDAY" | grep -qE '^20[0-9]{2}-[01][0-9]-[0-3][0-9]$' || { echo "::error::bad date"; exit 1; }
+          [ "$(date -u -d "$FRIDAY" +%u 2>/dev/null)" = 5 ] || { echo "::error::$FRIDAY is not a Friday"; exit 1; }
+          case "$MODE" in inspect|apply) ;; *) echo "::error::bad mode"; exit 1;; esac
+          if [ "$MODE" = apply ]; then
+            echo "$EXPECT" | grep -qE '^(none|-?[0-9]+(\.[0-9]+)?)$' || { echo "::error::apply needs expect_close (the stored close inspect showed, or none)"; exit 1; }
+          fi
+          timeout 300 sudo apt-get update -qq && timeout 300 sudo apt-get install -y -qq sshpass
+          SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30 -o ServerAliveInterval=30"
+          timeout 500 sshpass -e ssh $SSHOPTS "$VUSER@$VHOST" \
+            "TICKER='$TICKER' FRIDAY=$FRIDAY MODE=$MODE EXPECT='$EXPECT' bash -s" <<'REMOTE'
+            set -uo pipefail
+            h() { echo; echo "════ $* ════"; }
+            ENVF=/opt/stockalert/.env
+            val() { grep -E "^$1=" "$ENVF" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d "\"' \r"; }
+            PGU=$(val POSTGRES_USER); PGU=${PGU:-stockalertapp}
+            PGD=$(val POSTGRES_DB); PGD=${PGD:-stockalertapp}
+            MON=$(date -u -d "$FRIDAY -4 days" +%F); SUN=$(date -u -d "$FRIDAY +2 days" +%F)
+            # psql variables (:'t' etc.) only expand in SQL read from stdin, so SQL goes in by here-string.
+            ro() { docker exec -i -e PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=60000" stockalert-postgres \
+                     psql -X -At -F ' | ' -v ON_ERROR_STOP=1 -v t="$TICKER" -v mon="$MON" -v fri="$FRIDAY" -v sun="$SUN" -v expect="$EXPECT" \
+                     -U "$PGU" -d "$PGD" <<<"$1" 2>&1; }
+            rw() { docker exec -i -e PGOPTIONS="-c statement_timeout=60000" stockalert-postgres \
+                     psql -X -At -F ' | ' -v ON_ERROR_STOP=1 -v t="$TICKER" -v mon="$MON" -v fri="$FRIDAY" -v sun="$SUN" -v expect="$EXPECT" \
+                     -U "$PGU" -d "$PGD" <<<"$1" 2>&1; }
+            BAR="select (array_agg(open order by date))[1] open, max(high) high, min(low) low,
+                        (array_agg(close order by date desc))[1] close, sum(volume)::bigint volume, count(*) days
+                 from daily_prices where ticker = :'t' and date between :'mon'::date and :'sun'::date"
+
+            show() {
+              h "$1: weekly rows of $TICKER, $MON to $SUN (week_ending | open | high | low | close | volume | written UTC)"
+              ro "select week_ending, open, high, low, close, volume, to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD HH24:MI')
+                  from weekly_prices where ticker = :'t' and week_ending between :'mon'::date and :'sun'::date order by 1;"
+            }
+
+            h "$MODE $TICKER week ending $FRIDAY"
+            ro "select 'metadata: ' || coalesce((select exchange || ', ' || coalesce(name, '') from stock_metadata where symbol = :'t'), 'none')
+                || '; dailies ' || coalesce((select min(date) || ' to ' || max(date) from daily_prices where ticker = :'t'), 'none')
+                || '; newest weekly ' || coalesce((select max(week_ending)::text from weekly_prices where ticker = :'t'), 'none');"
+            ro "select 'alerts on it: ' || count(*) from alerts where :'t' in (ticker, ticker1, ticker2);"
+            show before
+            h "dailies (date | open | high | low | close | volume | written UTC)"
+            ro "select date, open, high, low, close, volume, to_char(updated_at at time zone 'UTC', 'YYYY-MM-DD HH24:MI')
+                from daily_prices where ticker = :'t' and date between :'mon'::date and :'sun'::date order by 1;"
+            h "rebuilt from them (open | high | low | close | volume | days)"
+            ro "$BAR;"
+
+            if [ "$MODE" = apply ]; then
+              h "apply"
+              # Guards raise through a session-temporary function (a constant 1/0 can be
+              # folded at plan time even in a branch that never runs).
+              out=$(rw "begin;
+                create function pg_temp.refuse(msg text) returns int language plpgsql as \$f\$ begin raise exception 'refused: %', msg; end \$f\$;
+                select pg_temp.refuse('the week is not over yet') where :'sun'::date >= current_date;
+                select pg_temp.refuse('no dailies that week') where not exists
+                  (select 1 from daily_prices where ticker = :'t' and date between :'mon'::date and :'sun'::date);
+                select pg_temp.refuse('the stored row is not what inspect showed (expect_close ' || :'expect' || ')') where not (
+                  (:'expect' = 'none' and not exists (select 1 from weekly_prices where ticker = :'t' and week_ending = :'fri'::date))
+                  or exists (select 1 from weekly_prices where ticker = :'t' and week_ending = :'fri'::date
+                             and abs(close - nullif(:'expect', 'none')::double precision) < 1e-9));
+                delete from weekly_prices where ticker = :'t' and week_ending between :'mon'::date and :'sun'::date
+                  and week_ending <> :'fri'::date;
+                insert into weekly_prices (ticker, week_ending, open, high, low, close, volume, updated_at)
+                  select :'t', :'fri'::date, open, high, low, close, volume, now() from ($BAR) b
+                  on conflict (ticker, week_ending) do update set open = excluded.open, high = excluded.high, low = excluded.low,
+                    close = excluded.close, volume = excluded.volume, updated_at = now();
+                commit;")
+              rc=$?
+              echo "$out" | grep -vE '^$'
+              if [ $rc -ne 0 ]; then
+                echo "::error::nothing changed (the transaction rolled back)"
+                exit 1
+              fi
+              show after
+            fi
+          REMOTE
