@@ -42,6 +42,11 @@ export type InboxChannelsData = {
   starredCount: number;
 };
 
+export type InboxTimeframeCountsData = {
+  counts: Record<string, number>; // timeframe ("hourly", "daily", ...) -> count; absent = 0
+  newestId: number; // the newest notification counted; afterId when none
+};
+
 export type RouteCellData = { routeKey: string; timeframe: string; channelId: string };
 
 export type RouteMatrixData = {
@@ -257,6 +262,13 @@ export async function listInboxChannels(): Promise<InboxChannelsData> {
     allUnreadCount: res.allUnreadCount,
     starredCount: res.starredCount,
   };
+}
+
+/** One view's notifications newer than afterId, by timeframe: the numbers on
+ *  the Inbox's timeframe filter. channelId "" = All alerts. */
+export async function getInboxTimeframeCounts(channelId: string, afterId: number): Promise<InboxTimeframeCountsData> {
+  const res = await inboxClient.countByTimeframe({ channelId, afterId });
+  return { counts: { ...res.counts }, newestId: Number(res.newestId) };
 }
 
 export async function getRouteMatrix(): Promise<RouteMatrixData> {

@@ -8,6 +8,7 @@ export type * from "../../../../server/stockAlerts/actions/inbox-actions";
 export const {
   listInboxNotifications,
   listInboxChannels,
+  getInboxTimeframeCounts,
   getRouteMatrix,
   listChannelRules,
   starInboxNotification,

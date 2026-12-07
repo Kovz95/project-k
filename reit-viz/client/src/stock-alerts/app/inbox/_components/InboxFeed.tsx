@@ -32,6 +32,7 @@ export function InboxFeed({
   ticker,
   channels,
   emptyHint,
+  onOpened,
 }: {
   channelId: string; // "" = All alerts (or Starred)
   starred?: boolean;
@@ -40,6 +41,9 @@ export function InboxFeed({
   channels: Map<string, CardChannel>;
   /** Shown under "Nothing here yet" for an unfiltered empty view. */
   emptyHint?: React.ReactNode;
+  /** Told the view's read position from when it opened, once known (the
+   *  timeframe filter counts alerts after it). */
+  onOpened?: (readId: number) => void;
 }) {
   const router = useRouter();
   const scope = channelId || "all";
@@ -55,6 +59,9 @@ export function InboxFeed({
   if (dividerAfter === null && feed.isFetchedAfterMount && feed.data) {
     setDividerAfter(lastRead);
   }
+  React.useEffect(() => {
+    if (dividerAfter !== null) onOpened?.(dividerAfter);
+  }, [dividerAfter, onOpened]);
 
   const { mutate: markRead } = useMarkInboxRead();
   const visible = useInboxInView();

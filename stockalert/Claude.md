@@ -396,7 +396,9 @@ Routes (under `#/stock-alerts`) include: the dashboard, `/alerts` (+ `/add`,
   ("All alerts" first; `?channel=<id>` bookmarks a view) and the feed: alert
   cards (`components/inbox/alert-card.tsx`, the Discord embed's content;
   `lib/inbox-format.ts` mirrors `discord/conditions.go` grouping and
-  `displayAlertName`), timeframe chips, ticker search, "Load older" keyset
+  `displayAlertName`), timeframe chips (each shows how many of the view's
+  alerts were unread when it opened, plus any arriving since: `CountByTimeframe`
+  from the feed's `last_read_id`), ticker search, "Load older" keyset
   pages, and a "new since you last looked" line from the feed's
   `last_read_id`. Opening an unfiltered view marks it read up to the newest
   alert shown. The sidebar's Inbox badge counts unread in unmuted channels.

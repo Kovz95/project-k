@@ -247,6 +247,59 @@ func (s *InboxServer) GetUnreadCounts(ctx context.Context, _ *inboxv1.GetUnreadC
 	return &inboxv1.GetUnreadCountsResponse{ChannelUnread: m, AllUnread: all}, nil
 }
 
+// CountByTimeframe counts one view's notifications newer than after_id by
+// timeframe: "All alerts" (without worker status events) or one channel's.
+// The Inbox shows the counts on its timeframe filter, from the read position
+// the view had when it opened.
+func (s *InboxServer) CountByTimeframe(ctx context.Context, req *inboxv1.CountByTimeframeRequest) (*inboxv1.CountByTimeframeResponse, error) {
+	if req.GetAfterId() < 0 {
+		return nil, status.Error(codes.InvalidArgument, "after_id is negative")
+	}
+	q := s.queries()
+	type group struct {
+		timeframe string
+		total     int32
+		newest    int64
+	}
+	var groups []group
+	if strings.TrimSpace(req.GetChannelId()) == "" {
+		rows, err := q.CountInboxNotificationsByTimeframe(ctx, req.GetAfterId())
+		if err != nil {
+			return nil, inboxInternal("count by timeframe", err)
+		}
+		for _, r := range rows {
+			groups = append(groups, group{r.Timeframe, r.Total, r.Newest})
+		}
+	} else {
+		id, err := parseChannelID(req.GetChannelId())
+		if err != nil {
+			return nil, err
+		}
+		rows, err := q.CountInboxChannelNotificationsByTimeframe(ctx, db.CountInboxChannelNotificationsByTimeframeParams{
+			ChannelID: pgUUID(id),
+			AfterID:   req.GetAfterId(),
+		})
+		if err != nil {
+			return nil, inboxInternal("count channel by timeframe", err)
+		}
+		if len(rows) == 0 {
+			// Nothing could mean an unknown channel: say so, as the feed does.
+			if _, err := getChannel(ctx, q, id); err != nil {
+				return nil, err
+			}
+		}
+		for _, r := range rows {
+			groups = append(groups, group{r.Timeframe, r.Total, r.Newest})
+		}
+	}
+	resp := &inboxv1.CountByTimeframeResponse{Counts: make(map[string]int32, len(groups)), NewestId: req.GetAfterId()}
+	for _, g := range groups {
+		resp.Counts[g.timeframe] += g.total
+		resp.NewestId = max(resp.NewestId, g.newest)
+	}
+	return resp, nil
+}
+
 // MarkRead moves a view's read position forward to up_to_id (0 = everything
 // so far). It never moves back and never past what exists, so marking "up to
 // the newest I saw" can't swallow a notification that arrives meanwhile.

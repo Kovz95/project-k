@@ -31,6 +31,7 @@ const (
 	InboxService_SetChannelRules_FullMethodName      = "/stockalert.inbox.v1.InboxService/SetChannelRules"
 	InboxService_ListNotifications_FullMethodName    = "/stockalert.inbox.v1.InboxService/ListNotifications"
 	InboxService_GetUnreadCounts_FullMethodName      = "/stockalert.inbox.v1.InboxService/GetUnreadCounts"
+	InboxService_CountByTimeframe_FullMethodName     = "/stockalert.inbox.v1.InboxService/CountByTimeframe"
 	InboxService_MarkRead_FullMethodName             = "/stockalert.inbox.v1.InboxService/MarkRead"
 	InboxService_StarNotification_FullMethodName     = "/stockalert.inbox.v1.InboxService/StarNotification"
 	InboxService_StreamNotifications_FullMethodName  = "/stockalert.inbox.v1.InboxService/StreamNotifications"
@@ -59,6 +60,7 @@ type InboxServiceClient interface {
 	// Feed
 	ListNotifications(ctx context.Context, in *ListNotificationsRequest, opts ...grpc.CallOption) (*ListNotificationsResponse, error)
 	GetUnreadCounts(ctx context.Context, in *GetUnreadCountsRequest, opts ...grpc.CallOption) (*GetUnreadCountsResponse, error)
+	CountByTimeframe(ctx context.Context, in *CountByTimeframeRequest, opts ...grpc.CallOption) (*CountByTimeframeResponse, error)
 	MarkRead(ctx context.Context, in *MarkReadRequest, opts ...grpc.CallOption) (*MarkReadResponse, error)
 	StarNotification(ctx context.Context, in *StarNotificationRequest, opts ...grpc.CallOption) (*StarNotificationResponse, error)
 	// Live: stays open, so Envoy routes it without the 30 s timeout.
@@ -197,6 +199,16 @@ func (c *inboxServiceClient) GetUnreadCounts(ctx context.Context, in *GetUnreadC
 	return out, nil
 }
 
+func (c *inboxServiceClient) CountByTimeframe(ctx context.Context, in *CountByTimeframeRequest, opts ...grpc.CallOption) (*CountByTimeframeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CountByTimeframeResponse)
+	err := c.cc.Invoke(ctx, InboxService_CountByTimeframe_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *inboxServiceClient) MarkRead(ctx context.Context, in *MarkReadRequest, opts ...grpc.CallOption) (*MarkReadResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(MarkReadResponse)
@@ -286,6 +298,7 @@ type InboxServiceServer interface {
 	// Feed
 	ListNotifications(context.Context, *ListNotificationsRequest) (*ListNotificationsResponse, error)
 	GetUnreadCounts(context.Context, *GetUnreadCountsRequest) (*GetUnreadCountsResponse, error)
+	CountByTimeframe(context.Context, *CountByTimeframeRequest) (*CountByTimeframeResponse, error)
 	MarkRead(context.Context, *MarkReadRequest) (*MarkReadResponse, error)
 	StarNotification(context.Context, *StarNotificationRequest) (*StarNotificationResponse, error)
 	// Live: stays open, so Envoy routes it without the 30 s timeout.
@@ -339,6 +352,9 @@ func (UnimplementedInboxServiceServer) ListNotifications(context.Context, *ListN
 }
 func (UnimplementedInboxServiceServer) GetUnreadCounts(context.Context, *GetUnreadCountsRequest) (*GetUnreadCountsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetUnreadCounts not implemented")
+}
+func (UnimplementedInboxServiceServer) CountByTimeframe(context.Context, *CountByTimeframeRequest) (*CountByTimeframeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CountByTimeframe not implemented")
 }
 func (UnimplementedInboxServiceServer) MarkRead(context.Context, *MarkReadRequest) (*MarkReadResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method MarkRead not implemented")
@@ -595,6 +611,24 @@ func _InboxService_GetUnreadCounts_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _InboxService_CountByTimeframe_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CountByTimeframeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InboxServiceServer).CountByTimeframe(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InboxService_CountByTimeframe_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InboxServiceServer).CountByTimeframe(ctx, req.(*CountByTimeframeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _InboxService_MarkRead_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(MarkReadRequest)
 	if err := dec(in); err != nil {
@@ -750,6 +784,10 @@ var InboxService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetUnreadCounts",
 			Handler:    _InboxService_GetUnreadCounts_Handler,
+		},
+		{
+			MethodName: "CountByTimeframe",
+			Handler:    _InboxService_CountByTimeframe_Handler,
 		},
 		{
 			MethodName: "MarkRead",

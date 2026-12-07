@@ -9,7 +9,7 @@ import { Input } from "@/stock-alerts/components/ui/input";
 import { Skeleton } from "@/stock-alerts/components/ui/skeleton";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/stock-alerts/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/stock-alerts/components/ui/toggle-group";
-import { useInboxChannels, useMarkInboxRead } from "@/stock-alerts/lib/hooks/useInbox";
+import { useInboxChannels, useInboxTimeframeCounts, useMarkInboxRead } from "@/stock-alerts/lib/hooks/useInbox";
 import { ChannelDot } from "@/stock-alerts/components/inbox/channel-color";
 import { InboxLiveStatus } from "@/stock-alerts/components/inbox/inbox-live-status";
 import { InboxNotifySettings } from "@/stock-alerts/components/inbox/inbox-notify-settings";
@@ -168,6 +168,17 @@ export function InboxContainer() {
   const unknownChannel = requested !== "" && !!channelsQ.data && !current;
   const channelId = current?.id ?? "";
   const view = starred ? STARRED_VIEW : channelId; // as InboxChannelList names it
+  const feedKey = starred ? STARRED_VIEW : channelId || "all"; // InboxFeed remounts per view
+
+  // The timeframe filter's numbers: alerts newer than the view's read position
+  // when it opened. Opening a view marks it read, so counting from the live
+  // position would show nothing; this way the numbers are what was unread on
+  // opening (the alerts above the "new" line), plus any that arrive meanwhile.
+  const [opened, setOpened] = React.useState<{ view: string; readId: number } | null>(null);
+  const onOpened = React.useCallback((readId: number) => setOpened({ view: feedKey, readId }), [feedKey]);
+  const countsFrom = !starred && opened?.view === feedKey ? opened.readId : null;
+  const timeframeCounts = useInboxTimeframeCounts(channelId, countsFrom);
+  const tfCount = (tf: string) => (countsFrom === null ? 0 : (timeframeCounts.data?.counts[tf] ?? 0));
 
   /** Opens a view: "" (All alerts), STARRED_VIEW, or a channel id. */
   function select(next: string) {
@@ -183,9 +194,22 @@ export function InboxContainer() {
   const unread = starred ? 0 : current ? current.unreadCount : (channelsQ.data?.allUnreadCount ?? 0);
 
   function markAllRead() {
+    const newest = timeframeCounts.data?.newestId;
     markRead(
       { scope: channelId || "all", upToId: 0 },
-      { onSuccess: (res) => (res.ok ? undefined : toast.error(res.error)) }
+      {
+        onSuccess: (res) => {
+          if (!res.ok) {
+            toast.error(res.error);
+            return;
+          }
+          // The timeframe numbers count from the opening position: move it
+          // past what was just marked read.
+          if (newest !== undefined) {
+            setOpened((o) => (o && o.view === feedKey ? { ...o, readId: Math.max(o.readId, newest) } : o));
+          }
+        },
+      }
     );
   }
 
@@ -326,11 +350,29 @@ export function InboxContainer() {
                 onValueChange={setTimeframes}
                 aria-label="Timeframes"
               >
-                {TIMEFRAME_CHIPS.map((t) => (
-                  <ToggleGroupItem key={t.value} value={t.value} aria-label={t.value} className="px-2.5 text-xs">
-                    {t.label}
-                  </ToggleGroupItem>
-                ))}
+                {TIMEFRAME_CHIPS.map((t) => {
+                  const n = tfCount(t.value);
+                  return (
+                    <ToggleGroupItem
+                      key={t.value}
+                      value={t.value}
+                      aria-label={n > 0 ? `${t.value}, ${n} unread` : t.value}
+                      title={n > 0 ? `${n} unread ${t.value} alert${n === 1 ? "" : "s"}` : undefined}
+                      className="gap-1.5 px-2.5 text-xs"
+                      data-testid={`inbox-tf-${t.value}`}
+                    >
+                      {t.label}
+                      {n > 0 && (
+                        <span
+                          className="min-w-4 rounded-full bg-primary px-1 text-center text-[10px] leading-4 font-medium text-primary-foreground tabular-nums"
+                          data-testid={`inbox-tf-count-${t.value}`}
+                        >
+                          {n > 99 ? "99+" : n}
+                        </span>
+                      )}
+                    </ToggleGroupItem>
+                  );
+                })}
               </ToggleGroup>
               <div className="relative w-full max-w-56">
                 <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -372,13 +414,14 @@ export function InboxContainer() {
             <Skeleton className="h-64 w-full" />
           ) : (
             <InboxFeed
-              key={starred ? STARRED_VIEW : channelId || "all"}
+              key={feedKey}
               channelId={channelId}
               starred={starred}
               timeframes={timeframes}
               ticker={ticker}
               channels={cardChannels}
               emptyHint={emptyHint}
+              onOpened={onOpened}
             />
           )}
         </section>

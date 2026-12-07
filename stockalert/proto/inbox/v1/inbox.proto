@@ -214,6 +214,19 @@ message ListNotificationsResponse {
   int64 last_read_id = 3;
 }
 
+// One view's notifications newer than a read position, counted by timeframe:
+// the numbers on the Inbox's timeframe filter. The Inbox passes the view's read
+// position from when it opened (it marks the view read on opening), so alerts
+// that were unread then keep counting while it stays open.
+message CountByTimeframeRequest {
+  string channel_id = 1;                      // empty = all alerts (no worker status events)
+  int64 after_id = 2;                         // count notifications with a larger id
+}
+message CountByTimeframeResponse {
+  map<string, int32> counts = 1;              // timeframe ("hourly", "daily", ...) -> count; absent = 0
+  int64 newest_id = 2;                        // the newest notification counted; after_id when none
+}
+
 message GetUnreadCountsRequest {}
 message GetUnreadCountsResponse {
   map<string, int32> channel_unread = 1;      // channel id -> unread
@@ -332,6 +345,7 @@ service InboxService {
   // Feed
   rpc ListNotifications(ListNotificationsRequest) returns (ListNotificationsResponse);
   rpc GetUnreadCounts(GetUnreadCountsRequest) returns (GetUnreadCountsResponse);
+  rpc CountByTimeframe(CountByTimeframeRequest) returns (CountByTimeframeResponse);
   rpc MarkRead(MarkReadRequest) returns (MarkReadResponse);
   rpc StarNotification(StarNotificationRequest) returns (StarNotificationResponse);
 

@@ -11,6 +11,7 @@ import {
   copyInboxRoutes,
   createInboxChannel,
   deleteInboxChannel,
+  getInboxTimeframeCounts,
   getRouteMatrix,
   importInboxFromDiscord,
   listChannelRules,
@@ -45,6 +46,20 @@ export const INBOX_FALLBACK_POLL_MS = 30_000;
 
 export function useInboxChannels() {
   return useQuery({ queryKey: INBOX_CHANNELS_KEY, queryFn: listInboxChannels });
+}
+
+/**
+ * One view's alerts newer than afterId, by timeframe: the numbers on the
+ * Inbox's timeframe filter (channelId "" = All alerts; null afterId = not
+ * known yet). Kept under the channel list's key, so whatever refreshes the
+ * unread counts (a live alert, marking read, any inbox change) refreshes these.
+ */
+export function useInboxTimeframeCounts(channelId: string, afterId: number | null) {
+  return useQuery({
+    queryKey: [...INBOX_CHANNELS_KEY, "timeframes", channelId, afterId],
+    queryFn: () => getInboxTimeframeCounts(channelId, afterId ?? 0),
+    enabled: afterId !== null,
+  });
 }
 
 export type InboxFeedFilter = {

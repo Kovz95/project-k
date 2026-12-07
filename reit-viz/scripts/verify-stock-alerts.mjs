@@ -82,6 +82,7 @@ const READ_ACTIONS = new Set([
   "portfolio-actions.listPortfolios",
   "inbox-actions.listInboxChannels",
   "inbox-actions.listInboxNotifications",
+  "inbox-actions.getInboxTimeframeCounts",
   "inbox-actions.getRouteMatrix",
   "inbox-actions.listChannelRules",
   "alert-actions.listAlertsPaginated",

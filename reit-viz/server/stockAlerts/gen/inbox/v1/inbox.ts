@@ -326,6 +326,31 @@ export interface ListNotificationsResponse {
   lastReadId: number;
 }
 
+/**
+ * One view's notifications newer than a read position, counted by timeframe:
+ * the numbers on the Inbox's timeframe filter. The Inbox passes the view's read
+ * position from when it opened (it marks the view read on opening), so alerts
+ * that were unread then keep counting while it stays open.
+ */
+export interface CountByTimeframeRequest {
+  /** empty = all alerts (no worker status events) */
+  channelId: string;
+  /** count notifications with a larger id */
+  afterId: number;
+}
+
+export interface CountByTimeframeResponse {
+  /** timeframe ("hourly", "daily", ...) -> count; absent = 0 */
+  counts: { [key: string]: number };
+  /** the newest notification counted; after_id when none */
+  newestId: number;
+}
+
+export interface CountByTimeframeResponse_CountsEntry {
+  key: string;
+  value: number;
+}
+
 export interface GetUnreadCountsRequest {
 }
 
@@ -3487,6 +3512,275 @@ export const ListNotificationsResponse: MessageFns<ListNotificationsResponse> = 
   },
 };
 
+function createBaseCountByTimeframeRequest(): CountByTimeframeRequest {
+  return { channelId: "", afterId: 0 };
+}
+
+export const CountByTimeframeRequest: MessageFns<CountByTimeframeRequest> = {
+  encode(message: CountByTimeframeRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.channelId !== "") {
+      writer.uint32(10).string(message.channelId);
+    }
+    if (message.afterId !== 0) {
+      writer.uint32(16).int64(message.afterId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CountByTimeframeRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseCountByTimeframeRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.channelId = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.afterId = longToNumber(reader.int64());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): CountByTimeframeRequest {
+    return {
+      channelId: isSet(object.channelId)
+        ? globalThis.String(object.channelId)
+        : isSet(object.channel_id)
+        ? globalThis.String(object.channel_id)
+        : "",
+      afterId: isSet(object.afterId)
+        ? globalThis.Number(object.afterId)
+        : isSet(object.after_id)
+        ? globalThis.Number(object.after_id)
+        : 0,
+    };
+  },
+
+  toJSON(message: CountByTimeframeRequest): unknown {
+    const obj: any = {};
+    if (message.channelId !== "") {
+      obj.channelId = message.channelId;
+    }
+    if (message.afterId !== 0) {
+      obj.afterId = Math.round(message.afterId);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<CountByTimeframeRequest>, I>>(base?: I): CountByTimeframeRequest {
+    return CountByTimeframeRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CountByTimeframeRequest>, I>>(object: I): CountByTimeframeRequest {
+    const message = createBaseCountByTimeframeRequest();
+    message.channelId = object.channelId ?? "";
+    message.afterId = object.afterId ?? 0;
+    return message;
+  },
+};
+
+function createBaseCountByTimeframeResponse(): CountByTimeframeResponse {
+  return { counts: {}, newestId: 0 };
+}
+
+export const CountByTimeframeResponse: MessageFns<CountByTimeframeResponse> = {
+  encode(message: CountByTimeframeResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    globalThis.Object.entries(message.counts).forEach(([key, value]: [string, number]) => {
+      CountByTimeframeResponse_CountsEntry.encode({ key: key as any, value }, writer.uint32(10).fork()).join();
+    });
+    if (message.newestId !== 0) {
+      writer.uint32(16).int64(message.newestId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CountByTimeframeResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseCountByTimeframeResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          const entry1 = CountByTimeframeResponse_CountsEntry.decode(reader, reader.uint32());
+          if (entry1.value !== undefined) {
+            message.counts[entry1.key] = entry1.value;
+          }
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.newestId = longToNumber(reader.int64());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): CountByTimeframeResponse {
+    return {
+      counts: isObject(object.counts)
+        ? (globalThis.Object.entries(object.counts) as [string, any][]).reduce(
+          (acc: { [key: string]: number }, [key, value]: [string, any]) => {
+            acc[key] = globalThis.Number(value);
+            return acc;
+          },
+          {},
+        )
+        : {},
+      newestId: isSet(object.newestId)
+        ? globalThis.Number(object.newestId)
+        : isSet(object.newest_id)
+        ? globalThis.Number(object.newest_id)
+        : 0,
+    };
+  },
+
+  toJSON(message: CountByTimeframeResponse): unknown {
+    const obj: any = {};
+    if (message.counts) {
+      const entries = globalThis.Object.entries(message.counts) as [string, number][];
+      if (entries.length > 0) {
+        obj.counts = {};
+        entries.forEach(([k, v]) => {
+          obj.counts[k] = Math.round(v);
+        });
+      }
+    }
+    if (message.newestId !== 0) {
+      obj.newestId = Math.round(message.newestId);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<CountByTimeframeResponse>, I>>(base?: I): CountByTimeframeResponse {
+    return CountByTimeframeResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CountByTimeframeResponse>, I>>(object: I): CountByTimeframeResponse {
+    const message = createBaseCountByTimeframeResponse();
+    message.counts = (globalThis.Object.entries(object.counts ?? {}) as [string, number][]).reduce(
+      (acc: { [key: string]: number }, [key, value]: [string, number]) => {
+        if (value !== undefined) {
+          acc[key] = globalThis.Number(value);
+        }
+        return acc;
+      },
+      {},
+    );
+    message.newestId = object.newestId ?? 0;
+    return message;
+  },
+};
+
+function createBaseCountByTimeframeResponse_CountsEntry(): CountByTimeframeResponse_CountsEntry {
+  return { key: "", value: 0 };
+}
+
+export const CountByTimeframeResponse_CountsEntry: MessageFns<CountByTimeframeResponse_CountsEntry> = {
+  encode(message: CountByTimeframeResponse_CountsEntry, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.key !== "") {
+      writer.uint32(10).string(message.key);
+    }
+    if (message.value !== 0) {
+      writer.uint32(16).int32(message.value);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): CountByTimeframeResponse_CountsEntry {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseCountByTimeframeResponse_CountsEntry();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.key = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.value = reader.int32();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): CountByTimeframeResponse_CountsEntry {
+    return {
+      key: isSet(object.key) ? globalThis.String(object.key) : "",
+      value: isSet(object.value) ? globalThis.Number(object.value) : 0,
+    };
+  },
+
+  toJSON(message: CountByTimeframeResponse_CountsEntry): unknown {
+    const obj: any = {};
+    if (message.key !== "") {
+      obj.key = message.key;
+    }
+    if (message.value !== 0) {
+      obj.value = Math.round(message.value);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<CountByTimeframeResponse_CountsEntry>, I>>(
+    base?: I,
+  ): CountByTimeframeResponse_CountsEntry {
+    return CountByTimeframeResponse_CountsEntry.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<CountByTimeframeResponse_CountsEntry>, I>>(
+    object: I,
+  ): CountByTimeframeResponse_CountsEntry {
+    const message = createBaseCountByTimeframeResponse_CountsEntry();
+    message.key = object.key ?? "";
+    message.value = object.value ?? 0;
+    return message;
+  },
+};
+
 function createBaseGetUnreadCountsRequest(): GetUnreadCountsRequest {
   return {};
 }
@@ -5154,6 +5448,14 @@ export const InboxServiceDefinition = {
       responseStream: false,
       options: {},
     },
+    countByTimeframe: {
+      name: "CountByTimeframe",
+      requestType: CountByTimeframeRequest,
+      requestStream: false,
+      responseType: CountByTimeframeResponse,
+      responseStream: false,
+      options: {},
+    },
     markRead: {
       name: "MarkRead",
       requestType: MarkReadRequest,
@@ -5257,6 +5559,10 @@ export interface InboxServiceImplementation<CallContextExt = {}> {
     request: GetUnreadCountsRequest,
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<GetUnreadCountsResponse>>;
+  countByTimeframe(
+    request: CountByTimeframeRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<CountByTimeframeResponse>>;
   markRead(request: MarkReadRequest, context: CallContext & CallContextExt): Promise<DeepPartial<MarkReadResponse>>;
   starNotification(
     request: StarNotificationRequest,
@@ -5332,6 +5638,10 @@ export interface InboxServiceClient<CallOptionsExt = {}> {
     request: DeepPartial<GetUnreadCountsRequest>,
     options?: CallOptions & CallOptionsExt,
   ): Promise<GetUnreadCountsResponse>;
+  countByTimeframe(
+    request: DeepPartial<CountByTimeframeRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<CountByTimeframeResponse>;
   markRead(request: DeepPartial<MarkReadRequest>, options?: CallOptions & CallOptionsExt): Promise<MarkReadResponse>;
   starNotification(
     request: DeepPartial<StarNotificationRequest>,

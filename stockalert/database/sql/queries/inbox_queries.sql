@@ -228,6 +228,21 @@ WHERE dd.channel_id = @channel_id::uuid
 ORDER BY dd.notification_id DESC
 LIMIT @row_limit::int;
 
+-- name: CountInboxNotificationsByTimeframe :many
+-- "All alerts" (no worker status events) newer than @after_id, by timeframe.
+SELECT timeframe, count(*)::int AS total, max(id)::bigint AS newest
+FROM inbox_notifications
+WHERE source <> 'system' AND id > @after_id::bigint
+GROUP BY timeframe;
+
+-- name: CountInboxChannelNotificationsByTimeframe :many
+-- One channel's notifications newer than @after_id, by timeframe.
+SELECT n.timeframe, count(*)::int AS total, max(n.id)::bigint AS newest
+FROM inbox_deliveries d
+JOIN inbox_notifications n ON n.id = d.notification_id
+WHERE d.channel_id = @channel_id::uuid AND d.notification_id > @after_id::bigint
+GROUP BY n.timeframe;
+
 -- name: ListInboxUnreadCounts :many
 SELECT c.id::text AS channel_id,
        (SELECT count(*) FROM inbox_deliveries d

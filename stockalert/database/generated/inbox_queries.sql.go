@@ -31,6 +31,80 @@ func (q *Queries) CopyInboxRoutes(ctx context.Context, arg CopyInboxRoutesParams
 	return result.RowsAffected(), nil
 }
 
+const countInboxChannelNotificationsByTimeframe = `-- name: CountInboxChannelNotificationsByTimeframe :many
+SELECT n.timeframe, count(*)::int AS total, max(n.id)::bigint AS newest
+FROM inbox_deliveries d
+JOIN inbox_notifications n ON n.id = d.notification_id
+WHERE d.channel_id = $1::uuid AND d.notification_id > $2::bigint
+GROUP BY n.timeframe
+`
+
+type CountInboxChannelNotificationsByTimeframeParams struct {
+	ChannelID pgtype.UUID
+	AfterID   int64
+}
+
+type CountInboxChannelNotificationsByTimeframeRow struct {
+	Timeframe string
+	Total     int32
+	Newest    int64
+}
+
+// One channel's notifications newer than @after_id, by timeframe.
+func (q *Queries) CountInboxChannelNotificationsByTimeframe(ctx context.Context, arg CountInboxChannelNotificationsByTimeframeParams) ([]CountInboxChannelNotificationsByTimeframeRow, error) {
+	rows, err := q.db.Query(ctx, countInboxChannelNotificationsByTimeframe, arg.ChannelID, arg.AfterID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountInboxChannelNotificationsByTimeframeRow
+	for rows.Next() {
+		var i CountInboxChannelNotificationsByTimeframeRow
+		if err := rows.Scan(&i.Timeframe, &i.Total, &i.Newest); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const countInboxNotificationsByTimeframe = `-- name: CountInboxNotificationsByTimeframe :many
+SELECT timeframe, count(*)::int AS total, max(id)::bigint AS newest
+FROM inbox_notifications
+WHERE source <> 'system' AND id > $1::bigint
+GROUP BY timeframe
+`
+
+type CountInboxNotificationsByTimeframeRow struct {
+	Timeframe string
+	Total     int32
+	Newest    int64
+}
+
+// "All alerts" (no worker status events) newer than @after_id, by timeframe.
+func (q *Queries) CountInboxNotificationsByTimeframe(ctx context.Context, afterID int64) ([]CountInboxNotificationsByTimeframeRow, error) {
+	rows, err := q.db.Query(ctx, countInboxNotificationsByTimeframe, afterID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountInboxNotificationsByTimeframeRow
+	for rows.Next() {
+		var i CountInboxNotificationsByTimeframeRow
+		if err := rows.Scan(&i.Timeframe, &i.Total, &i.Newest); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createInboxChannel = `-- name: CreateInboxChannel :one
 INSERT INTO inbox_channels (name, description, category, color, enabled, position)
 VALUES (
