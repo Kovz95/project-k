@@ -52,6 +52,35 @@ function useNarrow(el: HTMLElement | null): boolean {
   return narrow;
 }
 
+/**
+ * The visible height of the element's nearest scrolling ancestor (the
+ * section's <main>, or the pop-out window), kept current. The channel column
+ * is capped at it and scrolls on its own: it is sticky, so a column taller
+ * than the screen would keep its last groups (Uncategorized sorts last) below
+ * the fold however far the feed is scrolled.
+ */
+function useScrollerHeight(el: HTMLElement | null): number | null {
+  const [height, setHeight] = React.useState<number | null>(null);
+  React.useEffect(() => {
+    if (!el) return;
+    let scroller = el.parentElement;
+    while (scroller && !/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
+    const update = () => setHeight(scroller ? scroller.clientHeight : window.innerHeight);
+    update();
+    if (!scroller || typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", update);
+      return () => window.removeEventListener("resize", update);
+    }
+    const observer = new ResizeObserver(update);
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, [el]);
+  return height;
+}
+
+/** The sticky column's top offset (top-4) plus a margin below it, in px. */
+const COLUMN_INSET_PX = 32;
+
 /** The channel list as a dropdown, for a narrow inbox, where the list would
  *  push the alerts down. */
 function InboxChannelPicker({
@@ -121,6 +150,7 @@ export function InboxContainer() {
   const [helpOpen, setHelpOpen] = React.useState(false);
   const [rootEl, setRootEl] = React.useState<HTMLDivElement | null>(null);
   const narrow = useNarrow(rootEl);
+  const scrollerHeight = useScrollerHeight(rootEl);
   const searchRef = React.useRef<HTMLInputElement>(null);
   const ticker = useDebounced(tickerInput.trim(), 300);
 
@@ -231,7 +261,10 @@ export function InboxContainer() {
         {narrow ? (
           <InboxChannelPicker data={channelsQ.data} selected={view} onSelect={select} />
         ) : (
-          <aside className="sticky top-4 self-start">
+          <aside
+            className="sticky top-4 self-start overflow-y-auto overscroll-contain"
+            style={scrollerHeight ? { maxHeight: Math.max(240, scrollerHeight - COLUMN_INSET_PX) } : undefined}
+          >
             <InboxChannelList
               data={channelsQ.data}
               isLoading={channelsQ.isPending}
