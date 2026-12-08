@@ -57,9 +57,9 @@ function TabBar() {
   return (
     <nav
       className="grid shrink-0 grid-cols-4 border-t border-border bg-card"
-      // At least 12 px under the tabs even when iOS reports no home-bar inset:
-      // the bottom edge is where iOS takes its home swipe.
-      style={{ paddingBottom: "max(env(safe-area-inset-bottom), 12px)" }}
+      // Space under the tabs for the home bar: iOS reports no inset without
+      // viewport-fit=cover, and the bottom edge is where it takes its home swipe.
+      style={{ paddingBottom: "max(env(safe-area-inset-bottom), 14px)" }}
       aria-label="Stock Alerts"
       data-testid="phone-tabs"
     >
@@ -200,11 +200,13 @@ export default function PhoneApp() {
   return (
     <QueryClientProvider client={stockAlertsQueryClient}>
       <Router hook={useHashLocation}>
-        {/* Pinned to the screen's edges, not sized in viewport units: in a
-            home-screen app iOS can make 100dvh / 100vh taller than the screen
-            (WebKit bugs 281063, 316008), which pushed the tab bar off the bottom. */}
-        <div className="fixed inset-0 flex flex-col bg-background" data-testid="phone-app">
-          {/* Under the status bar (the app draws there: black-translucent). */}
+        {/* In the page's flow, filling #root (html, body and #root are 100% high),
+            neither fixed nor sized in viewport units. On an iPhone (iOS 27.2) 100dvh
+            came out taller than the screen (WebKit bugs 281063, 316008), cutting the
+            tab bar off, and a fixed container was hit-tested 62 pt below where it was
+            drawn (WebKit 301994's status-bar band), so the tabs couldn't be tapped. */}
+        <div className="flex h-full flex-col bg-background" data-testid="phone-app">
+          {/* Room for the status bar if iOS reports an inset (0 without viewport-fit=cover). */}
           <div className="shrink-0 bg-card" style={{ height: "env(safe-area-inset-top)" }} aria-hidden />
           <InstallHint />
           <Switch>

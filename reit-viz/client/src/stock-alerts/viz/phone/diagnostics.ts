@@ -20,6 +20,16 @@ const rect = (sel: string) => {
   return r ? { top: Math.round(r.top), bottom: Math.round(r.bottom), h: Math.round(r.height) } : null;
 };
 
+/** Where a fixed element at top 0 is reported (62 in the iOS 27.2 state that broke taps). */
+function fixedTop(): number {
+  const d = document.createElement("div");
+  d.style.cssText = "position:fixed;left:0;top:0;width:0;height:0;pointer-events:none";
+  document.body.appendChild(d);
+  const v = Math.round(d.getBoundingClientRect().top);
+  d.remove();
+  return v;
+}
+
 function insets(): { top: number; bottom: number } {
   const probe = (side: string) => {
     const d = document.createElement("div");
@@ -43,6 +53,8 @@ function metrics(): Entry {
     vvh: vv ? Math.round(vv.height) : null,
     vvTop: vv ? Math.round(vv.offsetTop) : null,
     env: insets(),
+    fixedTop: fixedTop(),
+    viewport: document.querySelector('meta[name="viewport"]')?.getAttribute("content") ?? null,
     app: rect('[data-testid="phone-app"]'),
     tabs: rect('[data-testid="phone-tabs"]'),
     more: rect('[data-testid="phone-tab-more"]'),

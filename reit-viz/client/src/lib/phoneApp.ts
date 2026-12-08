@@ -105,10 +105,16 @@ export function installPhoneAppHead(): void {
   document.title = "Stock Alerts";
   link("manifest", "/manifest.webmanifest");
   link("apple-touch-icon", "/apple-touch-icon.png");
-  meta("viewport", "width=device-width, initial-scale=1.0, maximum-scale=1, viewport-fit=cover");
+  // No viewport-fit=cover and no translucent status bar: iOS 27 keeps its own
+  // 62 pt status-bar band in home-screen apps anyway (WebKit bug 301994), and
+  // asking to draw under it left the page in a state where fixed elements were
+  // hit-tested 62 pt below where they were drawn (measured on an iPhone with
+  // iOS 27.2, 2026-12-08: the tab bar couldn't be tapped). The app sits below an
+  // opaque status bar instead, the usual layout.
+  meta("viewport", "width=device-width, initial-scale=1.0, maximum-scale=1");
   meta("apple-mobile-web-app-capable", "yes");
   meta("mobile-web-app-capable", "yes");
-  meta("apple-mobile-web-app-status-bar-style", "black-translucent");
+  meta("apple-mobile-web-app-status-bar-style", "black");
   meta("apple-mobile-web-app-title", "Stock Alerts");
   meta("theme-color", document.documentElement.classList.contains("light") ? LIGHT_BG : DARK_BG);
 }

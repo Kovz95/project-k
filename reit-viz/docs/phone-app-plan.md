@@ -61,9 +61,16 @@ NavBar, StatusBar, banners, viz shortcuts, `AutoSaveManager` (a phone's
 autosave would overwrite the shared workspace, the kiosk hazard),
 `WorkspaceWallsPrompt` or `AddToWallDialog`.
 
-- A full-height column: the page, then a bottom tab bar. Both pad for the
-  notch and home indicator (`env(safe-area-inset-*)`, `viewport-fit=cover`,
-  set at boot in phone mode only).
+- A full-height column in the page's flow (`h-full` of `#root`): the page, then
+  a bottom tab bar with room for the home bar. Below an opaque status bar
+  (`apple-mobile-web-app-status-bar-style: black`, no `viewport-fit=cover`).
+  The first build drew under a translucent status bar and sized the column with
+  `100dvh`; on an iPhone with iOS 27.2 that cut the tab bar off, and a fixed
+  column was hit-tested 62 pt below where it was drawn (iOS keeps a 62 pt
+  status-bar band in home-screen apps, WebKit bug 301994), so the tabs couldn't
+  be tapped. Measured 2026-12-08 with a temporary tap reporter
+  (`viz/phone/diagnostics.ts`). Don't use `position: fixed` or `vh`/`dvh` for
+  the shell.
 - Tabs: **Inbox** (unread badge) · **Alerts** (the list) · **Add** (Add
   Alert) · **More** (the rest of the section's pages, notification settings,
   "Open the full site", sign out).
