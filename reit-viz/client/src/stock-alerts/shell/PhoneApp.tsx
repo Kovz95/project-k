@@ -196,7 +196,10 @@ export default function PhoneApp() {
   return (
     <QueryClientProvider client={stockAlertsQueryClient}>
       <Router hook={useHashLocation}>
-        <div className="flex h-[100dvh] flex-col bg-background" data-testid="phone-app">
+        {/* Pinned to the screen's edges, not sized in viewport units: in a
+            home-screen app iOS can make 100dvh / 100vh taller than the screen
+            (WebKit bugs 281063, 316008), which pushed the tab bar off the bottom. */}
+        <div className="fixed inset-0 flex flex-col bg-background" data-testid="phone-app">
           {/* Under the status bar (the app draws there: black-translucent). */}
           <div className="shrink-0 bg-card" style={{ height: "env(safe-area-inset-top)" }} aria-hidden />
           <InstallHint />
