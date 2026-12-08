@@ -113,7 +113,9 @@ function PickerCount({ count, muted }: { count: number; muted?: boolean }) {
 const PICKER_ROW = "[&>span:last-child]:min-w-0 [&>span:last-child]:flex-1";
 
 /** The channel list as a dropdown, for a narrow inbox, where the list would
- *  push the alerts down. The closed dropdown shows the picked row, count and all. */
+ *  push the alerts down. The closed dropdown shows the picked row, count and all.
+ *  Channels with unread alerts come first, under "Unread" (in their usual order;
+ *  a muted one stays in its group), and go back to their group once read. */
 function InboxChannelPicker({
   data,
   selected,
@@ -123,6 +125,19 @@ function InboxChannelPicker({
   selected: string;
   onSelect: (view: string) => void;
 }) {
+  const channels = data?.channels ?? [];
+  const unread = groupChannels(channels.filter((c) => !c.muted && c.unreadCount > 0)).flatMap((g) => g.channels);
+  const rest = channels.filter((c) => !unread.includes(c));
+  const row = (c: InboxChannelsData["channels"][number]) => (
+    <SelectItem key={c.id} value={c.id} className={PICKER_ROW}>
+      <span className="flex min-w-0 items-center gap-2">
+        <ChannelDot color={c.color} />
+        <span className="truncate">{c.name}</span>
+        {c.muted && <BellOffIcon className="size-3.5 shrink-0 text-muted-foreground" aria-label="muted" />}
+        <PickerCount count={c.unreadCount} muted={c.muted} />
+      </span>
+    </SelectItem>
+  );
   return (
     <Select value={selected || ALL_VIEW} onValueChange={(v) => onSelect(v === ALL_VIEW ? "" : v)}>
       <SelectTrigger size="sm" className="w-full" aria-label="Channel">
@@ -136,19 +151,16 @@ function InboxChannelPicker({
           </span>
         </SelectItem>
         <SelectItem value={STARRED_VIEW}>Starred</SelectItem>
-        {groupChannels(data?.channels ?? []).map((g) => (
+        {unread.length > 0 && (
+          <SelectGroup data-testid="inbox-picker-unread">
+            <SelectLabel>Unread</SelectLabel>
+            {unread.map(row)}
+          </SelectGroup>
+        )}
+        {groupChannels(rest).map((g) => (
           <SelectGroup key={g.category || "-"}>
             <SelectLabel>{g.label}</SelectLabel>
-            {g.channels.map((c) => (
-              <SelectItem key={c.id} value={c.id} className={PICKER_ROW}>
-                <span className="flex min-w-0 items-center gap-2">
-                  <ChannelDot color={c.color} />
-                  <span className="truncate">{c.name}</span>
-                  {c.muted && <BellOffIcon className="size-3.5 shrink-0 text-muted-foreground" aria-label="muted" />}
-                  <PickerCount count={c.unreadCount} muted={c.muted} />
-                </span>
-              </SelectItem>
-            ))}
+            {g.channels.map(row)}
           </SelectGroup>
         ))}
       </SelectContent>
