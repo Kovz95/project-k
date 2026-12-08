@@ -10,6 +10,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/stock-alerts/componen
 import { inboxDesktopAtom, inboxSoundAtom, inboxToastsAtom } from "@/stock-alerts/lib/store/inbox-live";
 import { playInboxChime, unlockInboxSound } from "@/stock-alerts/lib/inbox-sound";
 import { InboxWindowSettings } from "@/stock-alerts/viz/inbox-window";
+import { isPhoneApp } from "@/lib/phoneApp";
+import Link from "@/stock-alerts/lib/nav";
 
 type Permission = NotificationPermission | "unsupported";
 
@@ -99,6 +101,18 @@ export function InboxNotifySettings() {
           label="Pop-up in the app"
           hint="A toast on whichever page you're on, with a link to the alert."
         />
+        {isPhoneApp ? (
+          // The phone app's notifications are push (docs/phone-app-plan.md), set on More.
+          <div className="space-y-0.5" data-viz-only>
+            <p className="text-sm font-medium">Lock-screen notifications</p>
+            <p className="text-xs text-muted-foreground">
+              Even with the app closed.{" "}
+              <Link href="/more" className="text-primary underline underline-offset-2" data-testid="inbox-push-settings-link">
+                Set them up on More
+              </Link>
+            </p>
+          </div>
+        ) : (
         <Row
           id={`${ids}-desktop`}
           checked={desktop && permission === "granted"}
@@ -113,6 +127,7 @@ export function InboxNotifySettings() {
                 : "While this tab is in the background. The browser asks for permission first."
           }
         />
+        )}
         <Row
           id={`${ids}-sound`}
           checked={sound}

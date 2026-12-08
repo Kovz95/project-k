@@ -4,6 +4,7 @@ import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
 import { installAuth } from "./auth";
 import { installOldSiteRedirects } from "./oldSiteRedirects";
+import { installPhoneAppRoutes } from "./phoneApp";
 import { createServer } from "http";
 import fs from "fs";
 import path from "path";
@@ -98,6 +99,8 @@ app.use((req, res, next) => {
 installAuth(app, { log: (m) => log(m, "auth") });
 // The alert app's old page addresses → the Stock Alerts section (P8 Step 4).
 installOldSiteRedirects(app);
+// The Stock Alerts phone app's short address, /app (docs/phone-app-plan.md).
+installPhoneAppRoutes(app);
 
 (async () => {
   // Data-source modes: create data/modes/<mode>/ and move a pre-modes dataset
@@ -168,6 +171,12 @@ installOldSiteRedirects(app);
       log(`serving on ${host}:${port}`);
     },
   );
+
+  // Push notifications for the Stock Alerts phone app (docs/phone-app-plan.md §5):
+  // one stream of new alerts while any device is signed up (server/stockAlerts/push).
+  void import("./stockAlerts/push")
+    .then(({ startPushWatcher }) => startPushWatcher())
+    .catch((e) => console.error("[push] could not start:", e?.message ?? e));
 
   // Nightly global-universe $ ADV refresh (production-gated; ADV_NIGHTLY=1 to
   // opt in elsewhere). Catch-up pass shortly after boot, then daily pre-open.

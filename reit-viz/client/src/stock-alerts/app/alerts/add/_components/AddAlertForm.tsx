@@ -59,6 +59,7 @@ import { GroupedMultiSelect } from "@/stock-alerts/components/ui/grouped-multi-s
 import { groupByRegion, regionOfCountry, regionOfExchange } from "@/stock-alerts/lib/geo-groups";
 import { useFullStockMetadata } from "@/stock-alerts/lib/hooks/useStockDatabase";
 import { cn } from "@/lib/utils";
+import { isPhoneApp } from "@/lib/phoneApp";
 import {
   addAlertNameAtom,
   addAlertIsRatioAtom,
@@ -1230,6 +1231,56 @@ export function AddAlertForm() {
     }
   };
 
+  // Always-visible submit area (below the settings on desktop; at the end on the phone).
+  const submitArea = (
+    <div className="shrink-0 border-t pt-2 space-y-2">
+      <BulkProgressDisplay />
+      {mixedTimeframeInvalid && (
+        <p className="text-xs text-destructive">
+          {tfGroups.length === 0
+            ? "Add at least one timeframe group."
+            : "Each timeframe group needs at least one condition."}
+        </p>
+      )}
+      <Button
+        type="submit"
+        disabled={isPending || mixedTimeframeInvalid}
+        className="w-full"
+      >
+        {isPending
+          ? "Creating..."
+          : bulkMode && bulkTickersText.trim()
+            ? "Create alerts"
+            : "Add alert"}
+      </Button>
+      <Button
+        type="button"
+        variant="outline"
+        className="w-full"
+        onClick={() => router.push("/alerts")}
+      >
+        Cancel
+      </Button>
+    </div>
+  );
+
+  // The phone app (docs/phone-app-plan.md): one column, settings, then the
+  // conditions, then the submit buttons.
+  if (isPhoneApp) {
+    return (
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="space-y-2">
+          <CompactSettings />
+          <TickerControls />
+          <FiltersSection />
+          <AdvancedTimeframeSection />
+        </div>
+        <RightConditionsPanel />
+        {submitArea}
+      </form>
+    );
+  }
+
   return (
     <form onSubmit={handleSubmit}>
       <div className="flex gap-6 items-start">
@@ -1244,35 +1295,7 @@ export function AddAlertForm() {
           </div>
 
           {/* Always-visible submit area */}
-          <div className="shrink-0 border-t pt-2 space-y-2">
-            <BulkProgressDisplay />
-            {mixedTimeframeInvalid && (
-              <p className="text-xs text-destructive">
-                {tfGroups.length === 0
-                  ? "Add at least one timeframe group."
-                  : "Each timeframe group needs at least one condition."}
-              </p>
-            )}
-            <Button
-              type="submit"
-              disabled={isPending || mixedTimeframeInvalid}
-              className="w-full"
-            >
-              {isPending
-                ? "Creating..."
-                : bulkMode && bulkTickersText.trim()
-                  ? "Create alerts"
-                  : "Add alert"}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              className="w-full"
-              onClick={() => router.push("/alerts")}
-            >
-              Cancel
-            </Button>
-          </div>
+          {submitArea}
         </div>
 
         {/* ── Right: conditions panel ── */}

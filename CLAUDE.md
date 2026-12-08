@@ -158,6 +158,27 @@ first line still names the Next file they came from. How it fits together:
   `#/stock-alerts` (`shell/alertSiteHome.ts`). With no old site left to compare
   against, the checker runs with `none` as its second argument (viz alone).
   Tests: `npx tsx reit-viz/scripts/old-site-redirects.test.ts`.
+- **The phone app** (`reit-viz/docs/phone-app-plan.md`): the section as an
+  installable iPhone app with lock-screen notifications. `/app` (302, behind the
+  login) → `/?app=alerts#/stock-alerts/inbox`; `?app=alerts` or a window named
+  `stock-alerts-app` (`client/src/lib/phoneApp.ts`, `isPhoneApp`) makes App.tsx
+  render only `shell/PhoneApp.tsx` (bottom tabs Inbox · Alerts · Add · More, no
+  AutoSaveManager), and `lib/nav.tsx` keeps `app=alerts` in the query. Phone-only
+  bits live in `viz/phone/` (More page, push settings, push client); components
+  that differ on the phone check `isPhoneApp` (Pop out, shortcuts, Open in
+  Charts hidden; Alerts' filters folded; Add Alert one column). Install files in
+  `client/public/` (`manifest.webmanifest`, `sw.js` = push and notification
+  taps only, no caching, icons from `icons/icon.svg` via
+  `scripts/make-app-icons.mjs`) are open paths in `server/auth.ts`, which also
+  renews a session older than 7 days. Web Push: `server/stockAlerts/push/`
+  (`web-push` builds the encrypted request, `send.ts` allows only the known push
+  services; `watcher.ts` follows the inbox stream from the last id it pushed and
+  sends each device what the in-app toasts would show, same rules as
+  `lib/inbox-ping.ts`, skipping alerts older than 15 min), devices and VAPID keys
+  in `data/push-devices.json` / `data/push-vapid.json` (gitignored; `/state/data`
+  in the container, so they survive deploys: losing the keys breaks every
+  phone's sign-up). Actions in `vizActions/push-actions.ts`. Tests:
+  `npx tsx --test reit-viz/scripts/push.test.ts` and `phone-app.test.ts`.
 
 ## Local
 

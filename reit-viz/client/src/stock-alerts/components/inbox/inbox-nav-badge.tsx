@@ -1,18 +1,11 @@
 // Ported from stockalert/apps/ui/web/components/inbox/inbox-nav-badge.tsx (the Next UI, deleted in P8 Step 5).
 import { SidebarMenuBadge } from "@/stock-alerts/components/ui/sidebar";
 import { useInboxChannels } from "@/stock-alerts/lib/hooks/useInbox";
-import type { InboxChannelsData } from "@/stock-alerts/actions/inbox-actions";
+import { inboxBadgeCount } from "@/stock-alerts/lib/inbox-badge";
 
-/**
- * The sidebar's unread count: unread alerts across channels that aren't
- * muted. Before any channel exists it counts All alerts instead, so new
- * alerts still show up.
- */
-export function inboxBadgeCount(data: InboxChannelsData | undefined): number {
-  if (!data) return 0;
-  if (data.channels.length === 0) return data.allUnreadCount;
-  return data.channels.reduce((sum, c) => sum + (c.muted ? 0 : c.unreadCount), 0);
-}
+// The sidebar's unread count (lib/inbox-badge.ts, shared with the phone app's
+// icon badge and push notifications).
+export { inboxBadgeCount };
 
 export function InboxNavBadge() {
   const { data } = useInboxChannels();

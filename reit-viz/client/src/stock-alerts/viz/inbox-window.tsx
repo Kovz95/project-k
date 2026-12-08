@@ -22,6 +22,7 @@ import { Label } from "@/stock-alerts/components/ui/label";
 import { navigateToSection } from "@/stock-alerts/lib/nav";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { INBOX_POPOUT_NAME, isInboxKeptOnTop, isInboxPopout } from "@/lib/popout";
+import { isPhoneApp } from "@/lib/phoneApp";
 import { isMainWindowMessage, sendToMainWindow } from "./main-window";
 
 export { isInboxPopout };
@@ -340,6 +341,8 @@ export async function openInboxKeepOnTop(): Promise<void> {
 // when it compares the Inbox with the old site, which has no pop-out.
 
 export function InboxWindowControls(): React.ReactNode {
+  // The phone app (docs/phone-app-plan.md) has no windows to pop out into.
+  if (isPhoneApp) return null;
   if (isInboxPopout) {
     return (
       <Button
@@ -387,6 +390,7 @@ export function InboxWindowSettings(): React.ReactNode {
   const quiet = useQuietWhilePoppedOut();
   const open = usePopoutOpen();
   const id = React.useId();
+  if (isPhoneApp) return null;
   if (isInboxPopout) {
     return (
       <p className="border-t border-border pt-3 text-xs text-muted-foreground" data-testid="inbox-popout-note">

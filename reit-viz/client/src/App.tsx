@@ -55,6 +55,7 @@ import { DataModeSwitch, EmptyDataModeBanner } from "@/components/DataModeSwitch
 import AutoSaveManager from "@/components/AutoSaveManager";
 import { isKiosk } from "@/lib/kiosk";
 import { isInboxPopout } from "@/lib/popout";
+import { isPhoneApp } from "@/lib/phoneApp";
 import WorkspaceManager from "@/components/WorkspaceManager";
 import WorkspaceWallsPrompt from "@/components/WorkspaceWallsPrompt";
 import AddToWallDialog from "@/components/AddToWallDialog";
@@ -131,6 +132,8 @@ const StockAlertsSection = lazy(() => import("@/stock-alerts/shell/StockAlertsSe
 // App-wide: the inbox live provider + toasts, and the unread badge on the nav entry.
 const StockAlertsLive = lazy(() => import("@/stock-alerts/shell/StockAlertsLive"));
 const InboxPopout = lazy(() => import("@/stock-alerts/shell/InboxPopout"));
+// The Stock Alerts phone app (docs/phone-app-plan.md).
+const PhoneApp = lazy(() => import("@/stock-alerts/shell/PhoneApp"));
 const StockAlertsNavBadge = lazy(() => import("@/stock-alerts/shell/StockAlertsNavBadge"));
 const WallPage = lazy(() => import("@/pages/WallPage"));
 const WallOverview = lazy(() => import("@/pages/WallOverview"));
@@ -972,6 +975,19 @@ function App() {
   // The Stock Alerts Inbox pop-out (docs/inbox-popout-plan.md): only the
   // Inbox. Like a kiosk window it never mounts AutoSaveManager, whose autosave
   // would write this window's state over the shared workspace.
+  // The Stock Alerts phone app (docs/phone-app-plan.md): only its own shell,
+  // and no AutoSaveManager either, for the same reason.
+  if (isPhoneApp) {
+    return (
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider delayDuration={300} skipDelayDuration={500} disableHoverableContent>
+          <Suspense fallback={null}>
+            <PhoneApp />
+          </Suspense>
+        </TooltipProvider>
+      </QueryClientProvider>
+    );
+  }
   if (isInboxPopout) {
     return (
       <QueryClientProvider client={queryClient}>
