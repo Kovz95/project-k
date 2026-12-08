@@ -16,7 +16,6 @@ import { inboxBadgeCount } from "@/stock-alerts/lib/inbox-badge";
 import { DiscordDeliveryBar } from "@/stock-alerts/viz/discord-delivery/DiscordDelivery";
 import { closeShownNotifications, ensureServiceWorker, setAppBadge } from "@/stock-alerts/viz/phone/push-client";
 import { PHONE_DASHBOARD_PATH } from "@/stock-alerts/viz/phone/PhoneMore";
-import { startPhoneDiagnostics } from "@/stock-alerts/viz/phone/diagnostics"; // TEMPORARY (2026-12-08)
 import { installPhoneAppHead, isIos, isStandalone, sectionHrefFromAppUrl } from "@/lib/phoneApp";
 import { useResolvedTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
@@ -180,7 +179,6 @@ export default function PhoneApp() {
   useEffect(() => {
     void ensureServiceWorker();
     void closeShownNotifications();
-    startPhoneDiagnostics();
     // A tapped notification, with the app already open (/sw.js posts it).
     const onMessage = (e: MessageEvent) => {
       if (e.data?.type === "stock-alerts:open" && typeof e.data.url === "string") navigateToSection(sectionHrefFromAppUrl(e.data.url, window.location.origin));

@@ -1,6 +1,6 @@
 # Stock Alerts on the iPhone — plan
 
-**Date:** 2026-12-08 · **Status:** live 2026-12-08 (deploy 8d6fc8d5, prod check passed) · **Depends on:** the Inbox in viz (in-app
+**Date:** 2026-12-08 · **Status:** live 2026-12-08 (deploy 8d6fc8d5, prod check passed; tab bar fixed for iOS 27 in 1a1a12ae; checked on an iPhone: tabs, sign-up, test notification) · **Depends on:** the Inbox in viz (in-app
 channels P1–P6, live stream), the site login (P8 Step 2)
 
 ## 1. Goal
@@ -68,9 +68,9 @@ autosave would overwrite the shared workspace, the kiosk hazard),
   `100dvh`; on an iPhone with iOS 27.2 that cut the tab bar off, and a fixed
   column was hit-tested 62 pt below where it was drawn (iOS keeps a 62 pt
   status-bar band in home-screen apps, WebKit bug 301994), so the tabs couldn't
-  be tapped. Measured 2026-12-08 with a temporary tap reporter
-  (`viz/phone/diagnostics.ts`). Don't use `position: fixed` or `vh`/`dvh` for
-  the shell.
+  be tapped. Measured 2026-12-08 with a temporary tap reporter (removed once
+  the tabs worked; it's in commit f01ccc9b if it's needed again). Don't use
+  `position: fixed` or `vh`/`dvh` for the shell.
 - Tabs: **Inbox** (unread badge) · **Alerts** (the list) · **Add** (Add
   Alert) · **More** (the rest of the section's pages, notification settings,
   "Open the full site", sign out).
