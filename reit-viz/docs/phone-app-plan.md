@@ -1,6 +1,6 @@
 # Stock Alerts on the iPhone — plan
 
-**Date:** 2026-12-08 · **Status:** built 2026-12-08 on `feat/phone-app` (not yet deployed) · **Depends on:** the Inbox in viz (in-app
+**Date:** 2026-12-08 · **Status:** live 2026-12-08 (deploy 8d6fc8d5, prod check passed) · **Depends on:** the Inbox in viz (in-app
 channels P1–P6, live stream), the site login (P8 Step 2)
 
 ## 1. Goal
