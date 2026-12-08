@@ -16,6 +16,7 @@ import { inboxBadgeCount } from "@/stock-alerts/lib/inbox-badge";
 import { DiscordDeliveryBar } from "@/stock-alerts/viz/discord-delivery/DiscordDelivery";
 import { closeShownNotifications, ensureServiceWorker, setAppBadge } from "@/stock-alerts/viz/phone/push-client";
 import { PHONE_DASHBOARD_PATH } from "@/stock-alerts/viz/phone/PhoneMore";
+import { startPhoneDiagnostics } from "@/stock-alerts/viz/phone/diagnostics"; // TEMPORARY (2026-12-08)
 import { installPhoneAppHead, isIos, isStandalone, sectionHrefFromAppUrl } from "@/lib/phoneApp";
 import { useResolvedTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
@@ -56,7 +57,9 @@ function TabBar() {
   return (
     <nav
       className="grid shrink-0 grid-cols-4 border-t border-border bg-card"
-      style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+      // At least 12 px under the tabs even when iOS reports no home-bar inset:
+      // the bottom edge is where iOS takes its home swipe.
+      style={{ paddingBottom: "max(env(safe-area-inset-bottom), 12px)" }}
       aria-label="Stock Alerts"
       data-testid="phone-tabs"
     >
@@ -177,6 +180,7 @@ export default function PhoneApp() {
   useEffect(() => {
     void ensureServiceWorker();
     void closeShownNotifications();
+    startPhoneDiagnostics();
     // A tapped notification, with the app already open (/sw.js posts it).
     const onMessage = (e: MessageEvent) => {
       if (e.data?.type === "stock-alerts:open" && typeof e.data.url === "string") navigateToSection(sectionHrefFromAppUrl(e.data.url, window.location.origin));
