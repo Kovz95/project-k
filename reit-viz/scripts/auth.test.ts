@@ -10,7 +10,10 @@ import express from "express";
 import {
   hashPassword, verifyPassword, isPasswordHash, sessionKey, signSession, verifySession,
   readCookie, safeNext, LoginLimiter, installAuth, internalHeaders, SESSION_COOKIE, SESSION_MS,
+  PHONE_APP_FILES, RENEW_AFTER_MS, sessionIssuedAt,
 } from "../server/auth";
+import { installPhoneAppRoutes } from "../server/phoneApp";
+import { PHONE_APP_START } from "../shared/phoneApp";
 
 const PASSWORD = "correct horse battery staple";
 const HASH = hashPassword(PASSWORD);
@@ -276,4 +279,43 @@ test("worker threads inherit the internal token (alerts, setups log and Vs model
     w.once("error", reject);
   });
   assert.equal(got, token);
+});
+
+test("phone app: install files open, /app behind the gate, a week-old session renewed", async () => {
+  const env = { VIZ_LOGIN_HASH: HASH, VIZ_SESSION_SECRET: "p".repeat(64), NODE_ENV: "production" };
+  const app = express();
+  app.use(express.urlencoded({ extended: false }));
+  installAuth(app, { env, failDelayMs: 0, log: () => {} });
+  installPhoneAppRoutes(app);
+  app.get("/api/thing", (_req, res) => res.json({ ok: true }));
+  app.get("/{*path}", (_req, res) => res.type("text/plain").send("file"));
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((r) => server.once("listening", r));
+  const port = (server.address() as any).port as number;
+  try {
+    // iOS fetches these without the cookie.
+    for (const f of PHONE_APP_FILES) assert.equal((await request(port, "GET", f)).status, 200, f);
+    assert.equal((await request(port, "GET", "/icons/other.png")).status, 401, "only the listed files");
+    // /app: the login first, then the app's home.
+    const locked = await request(port, "GET", "/app", { headers: { accept: "text/html" } });
+    assert.equal(locked.headers.location, "/login?next=%2Fapp");
+    const key = sessionKey("p".repeat(64), HASH);
+    const fresh = `${SESSION_COOKIE}=${signSession(key)}`;
+    const home = await request(port, "GET", "/app", { headers: { cookie: fresh } });
+    assert.equal(home.status, 302);
+    assert.equal(home.headers.location, PHONE_APP_START);
+    assert.equal(cookieFrom(home), "", "a fresh session isn't re-issued");
+    // A session older than a week gets a new 30-day cookie on its next request.
+    const old = signSession(key, Date.now() - RENEW_AFTER_MS - 60_000);
+    const r = await request(port, "GET", "/api/thing", { headers: { cookie: `${SESSION_COOKIE}=${old}` } });
+    assert.equal(r.status, 200);
+    const renewed = cookieFrom(r);
+    assert.ok(renewed, "renewed");
+    assert.match(String(r.headers["set-cookie"]), /Max-Age=2592000/);
+    const iat = sessionIssuedAt(renewed.split("=")[1]);
+    assert.ok(iat !== null && Date.now() - iat < 60_000, "issued now");
+    assert.equal(sessionIssuedAt("junk"), null);
+  } finally {
+    await new Promise<void>((r) => server.close(() => r()));
+  }
 });

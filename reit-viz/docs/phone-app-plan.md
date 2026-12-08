@@ -1,6 +1,6 @@
 # Stock Alerts on the iPhone — plan
 
-**Date:** 2026-12-08 · **Status:** planned · **Depends on:** the Inbox in viz (in-app
+**Date:** 2026-12-08 · **Status:** built 2026-12-08 on `feat/phone-app` (not yet deployed) · **Depends on:** the Inbox in viz (in-app
 channels P1–P6, live stream), the site login (P8 Step 2)
 
 ## 1. Goal
@@ -68,8 +68,12 @@ autosave would overwrite the shared workspace, the kiosk hazard),
   Alert) · **More** (the rest of the section's pages, notification settings,
   "Open the full site", sign out).
 - Every section route works (the same page components as the section, exported
-  from `StockAlertsSection.tsx`); pages other than the Inbox keep their desktop
-  layout, so wide tables scroll sideways. `#/stock-alerts` alone → the Inbox.
+  from `StockAlertsSection.tsx`). The Inbox already has a narrow layout; on the
+  phone the Alerts list folds its filter column behind a **Filters** button, and
+  Add Alert stacks into one column (settings, conditions, then Add alert /
+  Cancel). Other pages keep their desktop layout, so wide tables scroll
+  sideways. `#/stock-alerts` alone → the Inbox; the Dashboard is
+  `#/stock-alerts/dashboard` (the More page links it there).
 - The live provider runs, with toasts at the top of the screen, so an alert
   that lands while you're on another tab still shows.
 - Hidden in phone mode: Pop out / Keep on top, the keyboard shortcuts button,
@@ -163,6 +167,8 @@ New:
 Changed: `App.tsx`, `lib/nav.tsx`, `inbox-live-provider.tsx`,
 `inbox-notify-settings.tsx`, `inbox-window.tsx`, `InboxContainer.tsx`,
 `chart-link.tsx`, `StockAlertsSection.tsx` (exports its routes),
+`AlertsContainer.tsx` and `AddAlertForm.tsx` (the phone layouts),
+`.github/workflows/deploy-stack.yml` (runs the two new tests),
 `server/auth.ts`, `server/index.ts`, `package.json` (`web-push`), root
 `.gitignore` (`reit-viz/data/push-*.json`), `CLAUDE.md`.
 
@@ -180,6 +186,12 @@ Changed: `App.tsx`, `lib/nav.tsx`, `inbox-live-provider.tsx`,
   hidden, desktop viz is unchanged. Push sign-up with `subscribe` stubbed in the
   page to a local receiver: subscribe → stored → "Send a test" → the receiver
   decrypts the notification.
+  Done 2026-12-08: 44 checks pass (also a live alert's toast at the top and
+  the tab badge, a tapped notification opening its channel, a reload without
+  `?app` staying in the app, Turn off forgetting the device). The built server,
+  run from a scratch folder, answers `/app` with the 302, serves the install
+  files, writes `push-vapid.json` on first use and refuses a push endpoint on
+  an unknown host.
 - Prod after deploy (verify-prod on a throwaway branch): manifest, `sw.js` and
   icons load without the login, `/app` redirects, the phone app renders,
   `getPushStatus` answers with a key. The real check is on the iPhone (§9).

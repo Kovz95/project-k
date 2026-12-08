@@ -6,9 +6,12 @@
 //   (HttpOnly, SameSite=Lax, Secure in production, 30 days). The signing key is
 //   derived from VIZ_SESSION_SECRET and the hash, so changing the password signs
 //   everyone out.
-// - Every other request needs the cookie, except /login, /logout, /healthz and
-//   /api/auth/status. Pages redirect to /login; the API answers 401 with
-//   `X-Login-Required: 1`, which the client turns into a redirect.
+// - Every other request needs the cookie, except /login, /logout, /healthz,
+//   /api/auth/status and the phone app's install files (PHONE_APP_FILES). Pages
+//   redirect to /login; the API answers 401 with `X-Login-Required: 1`, which
+//   the client turns into a redirect.
+// - A session older than RENEW_AFTER_MS gets a fresh 30-day cookie on its next
+//   request, so a device in use (the phone app) stays signed in.
 // - The server's own calls to itself (screen alerts, setups log, Vs models
 //   worker threads, scan prewarm) carry a per-process random token in
 //   `X-Viz-Internal` instead (internalHeaders()); it never leaves the process.
@@ -21,8 +24,23 @@ export const SESSION_COOKIE = "viz_session";
 export const INTERNAL_HEADER = "x-viz-internal";
 export const LOGIN_REQUIRED_HEADER = "x-login-required";
 export const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
+/** A session this old is re-issued for another SESSION_MS on its next request. */
+export const RENEW_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 
-const OPEN_PATHS = new Set(["/login", "/logout", "/healthz", "/api/auth/status"]);
+/**
+ * The phone app's install files (docs/phone-app-plan.md §6): static, no data,
+ * and iOS fetches the manifest and icon without the session cookie.
+ */
+export const PHONE_APP_FILES = [
+  "/manifest.webmanifest",
+  "/sw.js",
+  "/apple-touch-icon.png",
+  "/icons/icon.svg",
+  "/icons/icon-192.png",
+  "/icons/icon-512.png",
+];
+
+const OPEN_PATHS = new Set(["/login", "/logout", "/healthz", "/api/auth/status", ...PHONE_APP_FILES]);
 
 // ─── Password hashing: scrypt$N$r$p$<salt b64url>$<hash b64url> ─────────────
 
@@ -79,6 +97,16 @@ export function verifySession(key: Buffer, token: string | undefined, now = Date
     return p?.v === 1 && typeof p.exp === "number" && typeof p.iat === "number" && p.exp > now && p.iat <= now + 60_000;
   } catch {
     return false;
+  }
+}
+
+/** When a valid session token was issued (ms), or null. Call after verifySession. */
+export function sessionIssuedAt(token: string | undefined): number | null {
+  try {
+    const p = JSON.parse(Buffer.from(String(token ?? "").split(".")[0], "base64url").toString("utf8"));
+    return typeof p?.iat === "number" ? p.iat : null;
+  } catch {
+    return null;
   }
 }
 
@@ -283,7 +311,16 @@ export function installAuth(app: Express, opts: AuthOptions = {}): { enabled: bo
   });
 
   app.use((req: Request, res: Response, next: NextFunction) => {
-    if (OPEN_PATHS.has(req.path) || isInternal(req) || loggedIn(req)) return next();
+    if (OPEN_PATHS.has(req.path) || isInternal(req)) return next();
+    const token = readCookie(req.headers.cookie, SESSION_COOKIE);
+    if (verifySession(key, token)) {
+      // In use: keep it signed in (the phone app stays signed in while used).
+      const iat = sessionIssuedAt(token);
+      if (iat !== null && Date.now() - iat > RENEW_AFTER_MS) {
+        res.cookie(SESSION_COOKIE, signSession(key), { ...cookieOpts(req), maxAge: SESSION_MS });
+      }
+      return next();
+    }
     res.setHeader(LOGIN_REQUIRED_HEADER, "1");
     res.setHeader("Cache-Control", "no-store");
     if (req.path.startsWith("/api/")) return res.status(401).json({ error: "Login required" });

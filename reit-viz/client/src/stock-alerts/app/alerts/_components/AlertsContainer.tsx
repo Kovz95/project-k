@@ -2,7 +2,9 @@
 import * as React from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { Button } from "@/stock-alerts/components/ui/button";
-import { PlusIcon } from "lucide-react";
+import { FilterIcon, PlusIcon } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { isPhoneApp } from "@/lib/phoneApp";
 import Link from "@/stock-alerts/lib/nav";
 import { AlertFilterSidebar } from "@/stock-alerts/components/alert-filters/AlertFilterSidebar";
 import {
@@ -36,6 +38,7 @@ import { AlertsEmpty } from "@/stock-alerts/app/alerts/_components/AlertsEmpty";
 
 export function AlertsContainer() {
   const [filters, setFilters] = useAtom(alertsFiltersAtom);
+  const [filtersOpen, setFiltersOpen] = React.useState(false);
   const page = useAtomValue(alertsPageAtom);
   const setPage = useSetAtom(alertsPageAtom);
   const pageSize = useAtomValue(alertsPageSizeAtom);
@@ -101,10 +104,21 @@ export function AlertsContainer() {
   const activeCount = countActiveFilters(debounced);
 
   return (
-    <div className="flex gap-6">
-      <div className="w-64 shrink-0">
-        <AlertFilterSidebar filters={filters} onChange={setFilters} />
-      </div>
+    <div className={cn("flex gap-6", isPhoneApp && "flex-col gap-3")}>
+      {isPhoneApp ? (
+        // The phone app (docs/phone-app-plan.md): the filters fold away above the list.
+        <div className="space-y-3">
+          <Button size="sm" variant="outline" onClick={() => setFiltersOpen((o) => !o)} aria-expanded={filtersOpen} data-testid="phone-alert-filters">
+            <FilterIcon className="size-4" />
+            Filters{activeCount > 0 ? ` (${activeCount})` : ""}
+          </Button>
+          {filtersOpen && <AlertFilterSidebar filters={filters} onChange={setFilters} />}
+        </div>
+      ) : (
+        <div className="w-64 shrink-0">
+          <AlertFilterSidebar filters={filters} onChange={setFilters} />
+        </div>
+      )}
 
       <div className="flex-1 min-w-0 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">

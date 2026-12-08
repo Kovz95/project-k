@@ -18,6 +18,7 @@ import { toChartSymbol } from "./symbols";
 import { conditionIndicators } from "./condition-indicators";
 import { sendToMainWindow } from "./main-window";
 import { isInboxPopout } from "@/lib/popout";
+import { isPhoneApp } from "@/lib/phoneApp";
 
 export type ChartLinkProps = {
   ticker: string;
@@ -50,7 +51,8 @@ export function ChartLink({ ticker, ticker2, exchange, isin, timeframe, conditio
   const [busy, setBusy] = React.useState(false);
   const legs = ticker2 ? [ticker, ticker2] : [ticker];
   const name = legs.map((t) => t.toUpperCase()).join("/");
-  if (!ticker.trim()) return null;
+  // Charts is a desktop page: the phone app (docs/phone-app-plan.md) leaves it out.
+  if (!ticker.trim() || isPhoneApp) return null;
 
   /** One leg's Yahoo symbol. The ISIN, when only it can name the listing, comes from the
    *  card or from the alert app's symbol list (the cache Add Alert and the Scanner fill). */

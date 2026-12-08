@@ -101,6 +101,8 @@ jobs:
           npx tsx --test scripts/breadth-universe.test.ts
           npx tsx --test scripts/universe-sync.test.ts
           npx tsx --test scripts/short-interest-sources.test.ts
+          npx tsx --test scripts/push.test.ts
+          npx tsx --test scripts/phone-app.test.ts
           npx tsx scripts/test-finra-si.ts
           npx tsx scripts/test-book-corr.ts
       - name: Build

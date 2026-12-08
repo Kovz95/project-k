@@ -17,6 +17,7 @@ import { groupChannels } from "@/stock-alerts/components/inbox/channel-groups";
 import type { CardChannel } from "@/stock-alerts/components/inbox/alert-card";
 import { shortcutAllowed } from "@/stock-alerts/lib/inbox-keys";
 import { InboxWindowControls, isInboxPopout } from "@/stock-alerts/viz/inbox-window";
+import { isPhoneApp } from "@/lib/phoneApp";
 import { cn } from "@/lib/utils";
 import type { InboxChannelsData } from "@/stock-alerts/actions/inbox-actions";
 import { InboxChannelList, STARRED_VIEW } from "@/stock-alerts/app/inbox/_components/InboxChannelList";
@@ -325,7 +326,8 @@ export function InboxContainer() {
               <div className="flex flex-wrap items-center gap-3">
                 <InboxLiveStatus />
                 <InboxWindowControls />
-                <InboxShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />
+                {/* Keyboard shortcuts: not on the phone app (docs/phone-app-plan.md). */}
+                {!isPhoneApp && <InboxShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />}
                 <InboxNotifySettings />
                 {!starred && (
                   <Button

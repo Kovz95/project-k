@@ -10,6 +10,7 @@
 import * as React from "react";
 import { useLocation, useParams as useWouterParams, useRouter as useWouterRouter, useSearch } from "wouter";
 import { isInboxPopout } from "@/lib/popout";
+import { isPhoneApp, PHONE_APP_QUERY } from "@/lib/phoneApp";
 import { sendToMainWindow } from "@/stock-alerts/viz/main-window";
 
 export const SECTION_BASE = "/stock-alerts";
@@ -56,6 +57,9 @@ function go(url: URL, replace: boolean) {
     }
     url.searchParams.set("popout", "inbox"); // a reload stays a pop-out
   }
+  // The phone app (docs/phone-app-plan.md): a reload stays the phone app, and
+  // /sw.js finds this window by the flag when a notification is tapped.
+  if (isPhoneApp) url.searchParams.set(PHONE_APP_QUERY.key, PHONE_APP_QUERY.value);
   const oldURL = window.location.href;
   if (url.href === oldURL) return;
   if (replace) history.replaceState(null, "", url.href);

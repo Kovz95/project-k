@@ -24,7 +24,7 @@ import {
   inboxSoundAtom,
   inboxToastsAtom,
 } from "@/stock-alerts/lib/store/inbox-live";
-import { alertTitle, displayAlertName } from "@/stock-alerts/lib/inbox-format";
+import { batchPing, pingWorthy } from "@/stock-alerts/lib/inbox-ping";
 import { playInboxChime, unlockInboxSound } from "@/stock-alerts/lib/inbox-sound";
 import { inboxBadgeCount } from "@/stock-alerts/components/inbox/inbox-nav-badge";
 import { inboxInView, inboxPingsElsewhere, isInboxPopout } from "@/stock-alerts/viz/inbox-window";
@@ -35,6 +35,8 @@ const PING_BATCH_MS = 1_200;
 const COUNTS_DEBOUNCE_MS = 400;
 /** Errors in a row before the status says "Reconnecting" and polling starts. */
 const ERRORS_BEFORE_FALLBACK = 2;
+/** No event for this long (heartbeats come every 20 s): the stream is dead. */
+const STALE_STREAM_MS = 45_000;
 
 /** Does the feed query with this key (inboxFeedKey) show n? Mirrors
  *  ListNotifications' filters. */
@@ -84,22 +86,6 @@ function onScreen(n: InboxNotificationData, view: string | null): boolean {
   return n.channelIds.includes(view);
 }
 
-/** Only in muted channels: stored and counted, but no ping. */
-function onlyMuted(n: InboxNotificationData, channels: InboxChannelsData | undefined): boolean {
-  if (!channels || n.channelIds.length === 0) return false;
-  const muted = new Map(channels.channels.map((c) => [c.id, c.muted]));
-  return n.channelIds.every((id) => muted.get(id) === true);
-}
-
-function summary(n: InboxNotificationData): string {
-  if (n.system) return n.system.lines[0] ?? "";
-  return displayAlertName(n.alertName, n.ticker, n.stockName) || n.conditions.find((c) => c.text.trim())?.text || "";
-}
-
-function linkFor(n: InboxNotificationData): string {
-  return n.channelIds.length === 1 ? `/inbox?channel=${n.channelIds[0]}` : "/inbox";
-}
-
 export function InboxLiveProvider() {
   const queryClient = useQueryClient();
   const router = useRouter();
@@ -121,6 +107,7 @@ export function InboxLiveProvider() {
     let resumed = false; // this connection resumed from lastId
     let caughtUp = false; // this connection has sent its first heartbeat
     let stopped = false;
+    let lastHeardAt = Date.now(); // the last event of any kind
     let pending: InboxNotificationData[] = [];
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     let countsTimer: ReturnType<typeof setTimeout> | undefined;
@@ -146,17 +133,11 @@ export function InboxLiveProvider() {
       if (inboxPingsElsewhere()) return;
       const chans = queryClient.getQueryData<InboxChannelsData>(INBOX_CHANNELS_KEY);
       const view = viewOnScreen();
-      // Routine worker status (started, complete, online) is stored and
-      // counted but never pings; skipped and failed jobs do.
-      const loud = batch.filter(
-        (n) => n.system?.level !== "info" && !onlyMuted(n, chans) && !onScreen(n, view)
-      );
+      // The rules phone pushes follow too (lib/inbox-ping.ts).
+      const loud = batch.filter((n) => pingWorthy(n, chans) && !onScreen(n, view));
       if (loud.length === 0) return;
       const one = loud.length === 1 ? loud[0] : null;
-      const title = one ? alertTitle(one) : `${loud.length} new alerts`;
-      const more = loud.length > 3 ? `, +${loud.length - 3} more` : "";
-      const body = one ? summary(one) : loud.slice(0, 3).map(alertTitle).join(", ") + more;
-      const href = one ? linkFor(one) : "/inbox";
+      const { title, body, href } = batchPing(loud);
 
       // A pop-out's feed shows each alert as it lands: no toast there.
       if (store.get(inboxToastsAtom) && !isInboxPopout) {
@@ -200,6 +181,7 @@ export function InboxLiveProvider() {
         } catch {
           return;
         }
+        lastHeardAt = Date.now();
         lastId = Math.max(lastId, n.id);
         addToFeeds(queryClient, n);
         refreshCounts();
@@ -214,6 +196,7 @@ export function InboxLiveProvider() {
         } catch {
           return;
         }
+        lastHeardAt = Date.now();
         lastId = Math.max(lastId, hb.latestId);
         errors = 0;
         setStatus("live");
@@ -256,11 +239,26 @@ export function InboxLiveProvider() {
     window.addEventListener("pagehide", onPageHide);
     window.addEventListener("pageshow", onPageShow);
 
+    // Back in front after a while away. iOS suspends a backgrounded app (the
+    // phone app, docs/phone-app-plan.md) and its stream can be dead without an
+    // error: the server sends a heartbeat every 20 s, so silence past
+    // STALE_STREAM_MS means reconnect (resuming from lastId, which backfills).
+    const onVisible = () => {
+      if (document.visibilityState !== "visible" || stopped) return;
+      if (Date.now() - lastHeardAt < STALE_STREAM_MS) return;
+      es?.close();
+      clearTimeout(retryTimer);
+      lastHeardAt = Date.now();
+      connect();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+
     connect();
     return () => {
       stopped = true;
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("pageshow", onPageShow);
+      document.removeEventListener("visibilitychange", onVisible);
       es?.close();
       clearTimeout(retryTimer);
       clearTimeout(countsTimer);

@@ -27,7 +27,8 @@ import { AlertHealthRedirect, AlertHistoryRedirect, DISCORD_TIMEFRAME_REDIRECTS 
 getDefaultStore().set(queryClientAtom, stockAlertsQueryClient);
 
 // One entry per `ported: true` page in ./pages (the alert app's path → its page).
-const PAGE_COMPONENTS: Record<string, ComponentType> = {
+// The phone app (./PhoneApp.tsx) serves the same pages.
+export const PAGE_COMPONENTS: Record<string, ComponentType> = {
   "/": lazy(() => import("@/stock-alerts/app/page")),
   "/scheduler": lazy(() => import("@/stock-alerts/app/scheduler/page")),
   "/exchange-hours": lazy(() => import("@/stock-alerts/app/exchange-hours/page")),
@@ -52,14 +53,14 @@ const PAGE_COMPONENTS: Record<string, ComponentType> = {
 // Routes that aren't sidebar entries: Edit (linked from the alerts table), the
 // two old paths that now redirect into Alert Monitoring, and the old
 // /discord/<timeframe> paths, now tabs of Discord Channels.
-const OTHER_ROUTES: { path: string; component: ComponentType }[] = [
+export const OTHER_ROUTES: { path: string; component: ComponentType }[] = [
   { path: "/alerts/:id/edit", component: lazy(() => import("@/stock-alerts/app/alerts/[id]/edit/page")) },
   { path: "/alerts/history", component: AlertHistoryRedirect },
   { path: "/alerts/health", component: AlertHealthRedirect },
   ...DISCORD_TIMEFRAME_REDIRECTS,
 ];
 
-const PORTED_ROUTES = SECTION_GROUPS.flatMap((g) => g.pages)
+export const PORTED_ROUTES = SECTION_GROUPS.flatMap((g) => g.pages)
   .filter((p) => p.ported && PAGE_COMPONENTS[p.path])
   .map((p) => ({ path: p.path, component: PAGE_COMPONENTS[p.path] }));
 

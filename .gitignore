@@ -28,6 +28,8 @@ __pycache__/
 reit-viz/client/dist/
 reit-viz/data/*.bak
 reit-viz/data/*.bak-*
+# Push notification devices and keys (reit-viz/docs/phone-app-plan.md): server state, never committed.
+reit-viz/data/push-*.json
 
 # Yield-correlation dataset — rebuilt daily in-process by server/yieldCorr.ts
 reit-viz/data/yield-corr/
