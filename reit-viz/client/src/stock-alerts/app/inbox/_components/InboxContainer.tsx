@@ -3,7 +3,7 @@ import * as React from "react";
 import Link from "@/stock-alerts/lib/nav";
 import { usePathname, useRouter, useSearchParams } from "@/stock-alerts/lib/nav";
 import { toast } from "sonner";
-import { CheckCheckIcon, SearchIcon, StarIcon } from "lucide-react";
+import { BellOffIcon, CheckCheckIcon, SearchIcon, StarIcon } from "lucide-react";
 import { Button } from "@/stock-alerts/components/ui/button";
 import { Input } from "@/stock-alerts/components/ui/input";
 import { Skeleton } from "@/stock-alerts/components/ui/skeleton";
@@ -82,8 +82,38 @@ function useScrollerHeight(el: HTMLElement | null): number | null {
 /** The sticky column's top offset (top-4) plus a margin below it, in px. */
 const COLUMN_INSET_PX = 32;
 
+/**
+ * A dropdown row's unread number, on every row: a pill when there are some (as
+ * the wide inbox's channel list shows them; grey for a muted channel), a quiet
+ * 0 when there are none. The phone app asked for a number beside each channel.
+ */
+function PickerCount({ count, muted }: { count: number; muted?: boolean }) {
+  if (count <= 0) {
+    return (
+      <span className="ml-auto pl-2 text-xs tabular-nums text-muted-foreground" data-testid="inbox-picker-count">
+        0
+      </span>
+    );
+  }
+  return (
+    <span
+      className={cn(
+        "ml-auto min-w-5 shrink-0 rounded-full px-1.5 text-center text-xs font-medium tabular-nums",
+        muted ? "bg-muted-foreground/15 text-muted-foreground" : "bg-primary text-primary-foreground"
+      )}
+      data-testid="inbox-picker-count"
+    >
+      {count > 999 ? "999+" : count}
+    </span>
+  );
+}
+
+/** The row's text fills the item, so its count sits at the right edge. The
+ *  item's last child is Radix's ItemText (the first is the check mark). */
+const PICKER_ROW = "[&>span:last-child]:min-w-0 [&>span:last-child]:flex-1";
+
 /** The channel list as a dropdown, for a narrow inbox, where the list would
- *  push the alerts down. */
+ *  push the alerts down. The closed dropdown shows the picked row, count and all. */
 function InboxChannelPicker({
   data,
   selected,
@@ -93,22 +123,30 @@ function InboxChannelPicker({
   selected: string;
   onSelect: (view: string) => void;
 }) {
-  const count = (n: number) => (n > 0 ? ` (${n > 99 ? "99+" : n})` : "");
   return (
     <Select value={selected || ALL_VIEW} onValueChange={(v) => onSelect(v === ALL_VIEW ? "" : v)}>
       <SelectTrigger size="sm" className="w-full" aria-label="Channel">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
-        <SelectItem value={ALL_VIEW}>All alerts{count(data?.allUnreadCount ?? 0)}</SelectItem>
+        <SelectItem value={ALL_VIEW} className={PICKER_ROW}>
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="truncate">All alerts</span>
+            <PickerCount count={data?.allUnreadCount ?? 0} />
+          </span>
+        </SelectItem>
         <SelectItem value={STARRED_VIEW}>Starred</SelectItem>
         {groupChannels(data?.channels ?? []).map((g) => (
           <SelectGroup key={g.category || "-"}>
             <SelectLabel>{g.label}</SelectLabel>
             {g.channels.map((c) => (
-              <SelectItem key={c.id} value={c.id}>
-                {c.name}
-                {c.muted ? " (muted)" : count(c.unreadCount)}
+              <SelectItem key={c.id} value={c.id} className={PICKER_ROW}>
+                <span className="flex min-w-0 items-center gap-2">
+                  <ChannelDot color={c.color} />
+                  <span className="truncate">{c.name}</span>
+                  {c.muted && <BellOffIcon className="size-3.5 shrink-0 text-muted-foreground" aria-label="muted" />}
+                  <PickerCount count={c.unreadCount} muted={c.muted} />
+                </span>
               </SelectItem>
             ))}
           </SelectGroup>
