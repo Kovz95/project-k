@@ -902,5 +902,7 @@ deploy (run 48389241798): 30 of 30; 889 of 903 series on the 12-08 close, the ot
 inside the workbook.
 
 **Tests:** `test-fy-roll.ts` (new, in `deploy-stack.yml`) and `test-price-extension-run.ts` (a name
-that reports after its workbook: rolled, rebuilt once, put back exactly). On the made-up dataset
-the check passed with three rolled names and caught five faults planted in the data.
+that reports after its workbook: rolled, rebuilt once, put back exactly). On the made-up dataset,
+with three rolled names, the check's data part passed 8 of 8 and caught five faults planted in the
+data. With the browser it passed 30 of 31: "no failed /api reads" can't pass there, since the test
+server has no outside connections and holds only 38 names (on prod that check passed).
