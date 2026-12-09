@@ -193,6 +193,13 @@ carries its dates: `<ValuationAsOfChip metrics tickers>`, `<EvHeldMark>`,
 `asOfCsvCols` for its CSV. `MetricPicker`, `MetricChangeControl` and the
 input-series picker include what they need already.
 
+Open tabs follow the update (`client/src/lib/dataRefresh.ts`, on `dataStamp` in
+`/api/data/status`). A module that keeps price- or valuation-derived data for the
+session registers how to drop it with `onDataCleared` (`lib/dataCaches.ts`); an
+effect that loads series itself puts `useDataRev()` in its dependencies
+(react-query pages need neither). A metric carried forward onto other dates stops
+at `maxStaleLag(metric)` (`shared/derivedMetrics.ts`).
+
 ## Local
 
 - `stockalert/.env` (gitignored) sets `COMPOSE_PROJECT_NAME=stock-market-alert-app`,

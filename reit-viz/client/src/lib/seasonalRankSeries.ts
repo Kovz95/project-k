@@ -13,6 +13,7 @@
 // Every value on date t uses years before year(t) only (shared/seasonalRank),
 // so the series is safe for Ranking › Validate and the Pair Rank walk-forward.
 import { getMetricSeries, getTickers, type TimeValue } from "@/lib/dataService";
+import { onDataCleared } from "@/lib/dataCaches";
 import {
   buildReturnTable, excessTables, forecastSeries, parseSeasonalMetric, yearAxis, calendarOnly, SR_DEFAULTS, toSeasonalBars,
   type ReturnTable, type SRBar, type SRField,
@@ -67,6 +68,7 @@ function peerTables(subindustry: string, members: string[], days: number) {
 const FIELD: Record<string, SRField> = { edge: "score", edgePeers: "score", avg: "mean", win: "win" };
 
 const seriesCache = new Map<string, Promise<TimeValue[]>>();
+onDataCleared(() => { for (const c of [barsCache, tableCache, peerCache, seriesCache]) c.clear(); });
 export function seasonalMetricSeries(symbol: string, metric: string): Promise<TimeValue[]> {
   const parsed = parseSeasonalMetric(metric);
   if (!parsed) return Promise.resolve([]);

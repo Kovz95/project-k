@@ -49,6 +49,7 @@ import {
 import { ratioOhlcv } from "@/lib/analogPair";
 import type { PairSetMode } from "@/lib/analogPairSet";
 import { ValuationAsOfChip } from "@/components/ValuationAsOf";
+import { maxStaleBars } from "@shared/derivedMetrics";
 import "@/lib/hints/analogs";
 
 type Freq = "daily" | "weekly" | "monthly";
@@ -430,7 +431,7 @@ export default function Analogs() {
         if (!pts.length) throw new Error(`No ${outcome.metric} history for ${cfg.ticker}.`);
         const gate = outcomeGate ?? densityGate("seasonal", pts);
         if (gate.verdict === "block") throw new Error(`${outcome.metric}: ${gate.reason}`);
-        outcomePrices = carryForwardOntoDates(pts, barTimes).map((v) => (v == null ? NaN : v));
+        outcomePrices = carryForwardOntoDates(pts, barTimes, maxStaleBars(outcome.metric, cfg.freq)).map((v) => (v == null ? NaN : v));
       } else if (cfg.bench) {
         const b = await fetchTickerOHLCV(cfg.bench);
         if (!b.dates.length) throw new Error(`No prices for benchmark ${cfg.bench}.`);

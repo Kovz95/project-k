@@ -33,6 +33,7 @@ import { useRollAdjust } from "@/lib/useRollAdjust";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 import { type TickerOption, TickerSearchSelect } from "@/components/TickerSearchSelect";
+import { useDataRev } from "@/lib/dataRefresh";
 
 interface CumPoint { date: string; total: number; mult: number; est: number }
 
@@ -1133,6 +1134,7 @@ export const RUN_TABLE_COLUMNS: FilterColumn<RunTableRow>[] = [
 
 function useRun(cfg: AttrRunConfig, resolveBasket: (id: string) => any): RunResult {
   const [rollAdj] = useRollAdjust();
+  const dataRev = useDataRev();
   const [aligned, setAligned] = useState<AlignedData | null>(null);
   const [resolvedBasis, setResolvedBasis] = useState<BasisFamily>("FFO");
   const [loading, setLoading] = useState(false);
@@ -1147,7 +1149,7 @@ function useRun(cfg: AttrRunConfig, resolveBasket: (id: string) => any): RunResu
       .catch(() => { if (alive) setAligned(null); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
-  }, [cfg.ticker, cfg.basisMode, cfg.basisPeriod, rollAdj]);
+  }, [cfg.ticker, cfg.basisMode, cfg.basisPeriod, rollAdj, dataRev]);
   const view = useMemo(() => deriveAttributionView(aligned, cfg.freq, cfg.windowDays, cfg.rollingDays), [aligned, cfg.freq, cfg.windowDays, cfg.rollingDays]);
   return { loading, resolvedBasis, view };
 }

@@ -14,7 +14,6 @@ import { periodStartDate, quarterBounds } from "@shared/periodStart";
 import { setClassTaxonomyFrom } from "./classTaxonomy";
 import { loadOverrides, overridesSignature, whenOverridesHydrated, type ClassificationField } from "@/lib/reclassificationOverrides";
 import { applyClassOverrides } from "@/lib/classOverrideApply";
-import { parseMultipleMetric } from "@/lib/tickerData";
 import { boundedSetIdle, TICKER_CACHE_IDLE_MS } from "@/lib/boundedCache";
 import { makeSlimLoader } from "@/lib/slimBatch";
 import { derivedPairs, derivedSeriesSources, isDerivedSeriesMetric, isHVMetric, DERIVED_SERIES_NAMES, isFreshAt, maxStaleLag, isPrintSeriesMetric, RENAMED_METRICS } from "@shared/derivedMetrics";
@@ -25,6 +24,8 @@ import { SI_DELTA_NAMES, SI_DELTA_REPORTS, siDeltaAt, siDeltaSeries } from "@sha
 import { SEASONAL_METRIC_NAMES, isSeasonalMetric, parseSeasonalMetric } from "@shared/seasonalRank";
 import { REGIME_METRIC_NAMES, isRegimeMetric } from "@shared/macroRegimes";
 import { fillEventStats } from "@/lib/eventWindowStats";
+import { indexSeriesToDates } from "@/lib/premiumDiscount";
+import { clearRegisteredCaches } from "@/lib/dataCaches";
 
 // ---- Types ----
 export interface TickerMeta {
@@ -294,9 +295,13 @@ export function clearAllCaches() {
   slimCache.clear();
   coverageCache.clear();
   pinnedTickerData.clear();
+  batchSeriesMemo.clear();
+  clearRegisteredCaches(); // every other module that keeps price-derived data (lib/dataCaches)
   void import("@/lib/priceCacheIDB").then(({ idbClearPriceCache }) => idbClearPriceCache()).catch(() => {});
   void import("@/lib/tickerData").then(({ clearRawTickerCache }) => clearRawTickerCache()).catch(() => {});
 }
+/** True when this page holds a record the server doesn't have (a file read in the browser). */
+export const hasInjectedData = (): boolean => pinnedTickerData.size > 0;
 /** Returns the current in-memory ticker list (for immediate reads after injection), with the
  *  user's reclassifications applied — see getTickers(). */
 export function getTickersCacheSync(): TickerMeta[] | null {
@@ -911,8 +916,7 @@ export async function prefetchMetricSeries(symbol: string, metrics: string[]): P
   await getTickerRawSlim(symbol, inputs).catch(() => {});
 }
 
-/** Stored series getMetricSeries reads for `metric` (the metric, its derived
- *  sources, and close + estimate for the stale-multiple extension). */
+/** Stored series getMetricSeries reads for `metric`: itself and its derived sources. */
 function metricSeriesInputs(metric: string): string[] {
   const out = new Set<string>([metric, "close"]);
   for (const s of derivedSources(metric) ?? []) {
@@ -922,8 +926,6 @@ function metricSeriesInputs(metric: string): string[] {
   // A fundamental transform needs the base's period-end companion too.
   const t = parseTransformName(metric);
   if (t) out.add(companionSeriesName(t.cadence));
-  const pm = parseMultipleMetric(metric);
-  if (pm) out.add(pm.estimateMetric);
   return [...out];
 }
 
@@ -1095,7 +1097,7 @@ function metricSeriesFromRaw(rawData: RawTickerData, metric: string, dates: stri
       data.push({ time: dates[idx], value: val * mult });
     }
   }
-  return extendStaleMultiplePairs(rawData, metric, dates, data, mult);
+  return data;
 }
 
 /** getMetricSeries for MANY tickers × a few stored metrics in one request
@@ -1112,65 +1114,25 @@ export async function getMetricSeriesForTickers(
   const derived = (m: string) => isDefaultMetricName(m) || !!SI_DELTA_DEFS[m] || !!GUIDANCE_ISSUE_DEFS[m] || isClientSeriesMetric(m);
   const out: Record<string, Record<string, TimeValue[]>> = {};
   const stored = canon.filter((m) => !derived(m));
-  const [batch, dates] = await Promise.all([stored.length ? batchGetMetricSeries(stored) : Promise.resolve(null), getDates()]);
+  // A multiple some names don't store is price ÷ estimate for them: read its two legs too.
+  const legs = stored.flatMap((m) => (COMPUTED_RATIO_METRICS[m] ? [COMPUTED_RATIO_METRICS[m].num, COMPUTED_RATIO_METRICS[m].den] : []));
+  const wanted = [...new Set([...stored, ...legs])];
+  const [batch, dates] = await Promise.all([stored.length ? batchGetMetricSeries(wanted.length <= 12 ? wanted : stored) : Promise.resolve(null), getDates()]); // 12 = the route's limit
   for (const t of tickers) {
     out[t] = {};
     for (const m of canon) {
       // batch[t] absent = not a workbook ticker (off-universe / Yahoo symbol) —
       // per-ticker getMetricSeries handles those.
       if (batch && !derived(m) && batch[t]) {
-        const mult = metricMultiplier(m);
-        const pairs = batch[t][m] ?? [];
-        out[t][m] = pairs.filter(([idx]) => idx < dates.length).map(([idx, v]) => ({ time: dates[idx], value: v * mult }));
+        const ratio = computedRatioFor(batch[t], m), mult = metricMultiplier(m);
+        const pairs = ratio ? computeRatioSeries(batch[t], ratio, mult) : (batch[t][m] ?? []).map(([idx, v]) => [idx, v * mult] as [number, number]);
+        out[t][m] = pairs.filter(([idx]) => idx < dates.length).map(([idx, value]) => ({ time: dates[idx], value }));
       } else {
         out[t][m] = await getMetricSeries(t, m).catch(() => [] as TimeValue[]);
       }
     }
   }
   return out;
-}
-
-/** Sparse-pairs twin of tickerData's extendStaleMultiple: stored price
- *  multiples (P/FFO FY2, …) sometimes freeze days before close/estimates do
- *  (vendor lag). The stored columns equal close ÷ estimate exactly, so append
- *  the missing tail with that formula (estimate forward-filled). Stored
- *  values are never rewritten. */
-function extendStaleMultiplePairs(
-  rawData: RawTickerData,
-  metric: string,
-  dates: string[],
-  data: TimeValue[],
-  mult: number,
-): TimeValue[] {
-  if (!data.length || !dates.length) return data;
-  const lastTime = data[data.length - 1].time;
-  if (dates[dates.length - 1] <= lastTime) return data; // already fresh
-  const pm = parseMultipleMetric(metric);
-  if (!pm) return data;
-  const estPairs = rawData[pm.estimateMetric];
-  const closePairs = rawData["close"];
-  if (!estPairs?.length || !closePairs?.length) return data;
-  let lastIdx = dates.length - 1;
-  while (lastIdx > 0 && dates[lastIdx] > lastTime) lastIdx--;
-  let lastEst: number | null = null;
-  let lastEstIdx = -1;
-  for (const [i, v] of estPairs) {
-    if (i <= lastIdx && i > lastEstIdx && Number.isFinite(v) && v !== 0) { lastEstIdx = i; lastEst = v; }
-  }
-  // Multiples are only defined for a POSITIVE estimate (vendors stop P/E once
-  // earnings turn negative) — a non-positive one ends the extension.
-  if (lastEst != null && lastEst <= 0) lastEst = null;
-  const estByIdx = new Map<number, number>(estPairs.filter(([i]) => i > lastIdx) as [number, number][]);
-  const closeByIdx = new Map<number, number>(closePairs.filter(([i]) => i > lastIdx) as [number, number][]);
-  for (let i = lastIdx + 1; i < dates.length; i++) {
-    const e = estByIdx.get(i);
-    if (e != null && Number.isFinite(e) && e !== 0) lastEst = e > 0 ? e : null;
-    const c = closeByIdx.get(i);
-    if (lastEst != null && c != null && Number.isFinite(c) && c > 0) {
-      data.push({ time: dates[i], value: (c / lastEst) * mult });
-    }
-  }
-  return data;
 }
 
 /** Get a metric value for ALL tickers at a specific date, with optional averaging */
@@ -2192,61 +2154,49 @@ function computeRatioSeries(
   return out;
 }
 
+export interface MetricTrail { values: number[]; dates: string[] }
+const NO_TRAIL: MetricTrail = { values: [], dates: [] };
 export async function getMetricTrailing(
   symbol: string,
   metric: string,
-  trailingDays: number = 250
-): Promise<number[]> {
+  trailingDays: number = 250,
+  end?: string,
+): Promise<MetricTrail> {
   metric = canonicalMetric(metric);
   if (isDefaultMetricName(metric)) {
     const metas = await getTickers();
     const resolved = resolveDefaultMetricFor(metric, metas.find((t) => t.ticker === symbol));
-    if (resolved === metric || isDefaultMetricName(resolved)) return []; // unresolvable virtual metric: never recurse
-    return getMetricTrailing(symbol, resolved, trailingDays);
+    if (resolved === metric || isDefaultMetricName(resolved)) return NO_TRAIL; // unresolvable virtual metric: never recurse
+    return getMetricTrailing(symbol, resolved, trailingDays, end);
   }
   if (isClientSeriesMetric(metric)) {
-    const series = await getMetricSeries(symbol, metric);
-    return series.filter((p) => Number.isFinite(p.value)).slice(-trailingDays).map((p) => p.value);
+    const series = (await getMetricSeries(symbol, metric)).filter((p) => Number.isFinite(p.value) && (!end || p.time <= end)).slice(-trailingDays);
+    return { values: series.map((p) => p.value), dates: series.map((p) => p.time) };
   }
   const rawData = await getTickerRaw(symbol);
   const dates = await getDates();
+  const trail = (pairs: [number, number][], mult = 1): MetricTrail => {
+    const last = pairs.filter(([idx]) => idx < dates.length && (!end || dates[idx] <= end)).sort((a, b) => a[0] - b[0]).slice(-trailingDays);
+    return { values: last.map(([, val]) => val * mult), dates: last.map(([idx]) => dates[idx]) };
+  };
 
   // FY1 multiple not stored for this ticker → price ÷ fundamental.
   const ratio = computedRatioFor(rawData, metric);
   if (ratio) {
-    const pairs = computeRatioSeries(rawData, ratio, metricMultiplier(metric))
-      .filter(([idx]) => idx < dates.length);
-    return pairs.slice(-trailingDays).map(([, val]) => val);
+    return trail(computeRatioSeries(rawData, ratio, metricMultiplier(metric)));
   }
 
   // Handle computed SI delta metrics
   if (SI_DELTA_DEFS[metric]) {
     const siPairs = rawData["Short Interest%"];
-    if (!siPairs) return [];
-    const deltaPairs = computeSIDeltaSeries(siPairs, SI_DELTA_DEFS[metric].lookback);
-    const sorted = deltaPairs.filter(([idx]) => idx < dates.length)
-      .sort((a, b) => a[0] - b[0]);
-    const lastN = sorted.slice(-trailingDays);
-    return lastN.map(([, val]) => val);
+    return siPairs ? trail(computeSIDeltaSeries(siPairs, SI_DELTA_DEFS[metric].lookback)) : NO_TRAIL;
   }
 
   // Handle computed guidance-at-issuance metrics
   if (GUIDANCE_ISSUE_DEFS[metric]) {
-    return computeGuidanceIssueSeries(rawData, GUIDANCE_ISSUE_DEFS[metric])
-      .filter(([idx]) => idx < dates.length)
-      .slice(-trailingDays)
-      .map(([, val]) => val);
+    return trail(computeGuidanceIssueSeries(rawData, GUIDANCE_ISSUE_DEFS[metric]));
   }
-
-  if (!rawData[metric]) return [];
-
-  const mult = metricMultiplier(metric);
-  const pairs = rawData[metric];
-  // Get last trailingDays values
-  const sorted = pairs.filter(([idx]: [number, number]) => idx < dates.length)
-    .sort((a: [number, number], b: [number, number]) => a[0] - b[0]);
-  const lastN = sorted.slice(-trailingDays);
-  return lastN.map(([, val]: [number, number]) => val * mult);
+  return rawData[metric] ? trail(rawData[metric], metricMultiplier(metric)) : NO_TRAIL;
 }
 
 /** Trailing values of one metric for many tickers (e.g. table sparklines) —
@@ -2255,30 +2205,32 @@ export async function getMetricTrailing(
  *  for its sparklines). Derived metrics the batch can't build (SI Δ,
  *  guidance @issue, (Default) pseudo-metrics, price ÷ estimate for tickers
  *  without the stored multiple) fall back to per-ticker getMetricTrailing.
- *  The batch leaves out stale series (shared freshness rule) → no sparkline. */
+ *  The batch leaves out stale series (shared freshness rule) → no sparkline.
+ *  `end` = the last date read (a page showing a past day). */
 export async function getMetricTrailingForTickers(
   tickers: string[],
   metric: string,
   trailingDays: number = 250,
-): Promise<Record<string, number[]>> {
+  end?: string,
+): Promise<Record<string, MetricTrail>> {
   metric = canonicalMetric(metric);
-  const out: Record<string, number[]> = {};
+  const out: Record<string, MetricTrail> = {};
   const perTicker = async (list: string[]) => {
     for (let b = 0; b < list.length; b += 15) {
-      const res = await Promise.all(list.slice(b, b + 15).map(async (t) => [t, await getMetricTrailing(t, metric, trailingDays).catch(() => [] as number[])] as const));
+      const res = await Promise.all(list.slice(b, b + 15).map(async (t) => [t, await getMetricTrailing(t, metric, trailingDays, end).catch(() => NO_TRAIL)] as const));
       for (const [t, v] of res) out[t] = v;
     }
   };
   // (concept metrics go to the batch route: the server resolves them per ticker)
   if ((isDefaultMetricName(metric) && !isReportedMetric(metric)) || SI_DELTA_DEFS[metric] || GUIDANCE_ISSUE_DEFS[metric] || isClientSeriesMetric(metric)) { await perTicker(tickers); return out; }
-  const rows = await getMetricTrailingAllTickers(metric, trailingDays);
-  const byTicker = new Map(rows.map((r) => [r.ticker, r.values]));
+  const rows = await getMetricTrailingAllTickers(metric, trailingDays, end);
+  const byTicker = new Map(rows.map((r) => [r.ticker, r]));
   const missing: string[] = [];
   for (const t of tickers) {
     const v = byTicker.get(t);
-    if (v && v.length) out[t] = v;
+    if (v?.values.length) out[t] = { values: v.values, dates: v.dates };
     else if (COMPUTED_RATIO_METRICS[metric]) missing.push(t); // price ÷ estimate where the multiple isn't stored
-    else out[t] = [];
+    else out[t] = NO_TRAIL;
   }
   if (missing.length) await perTicker(missing);
   return out;
@@ -2287,7 +2239,8 @@ export async function getMetricTrailingForTickers(
 /** Get full trailing time series for a metric for ALL tickers (for valuation overview stats) */
 export async function getMetricTrailingAllTickers(
   metric: string,
-  trailingDays: number = 1260
+  trailingDays: number = 1260,
+  end?: string,
 ): Promise<(ClassifiedBase & { current: number | null; values: number[]; dates: string[] })[]> {
   const tickersMeta = await getTickers();
 
@@ -2296,7 +2249,7 @@ export async function getMetricTrailingAllTickers(
   // ("Reported · …" concept metrics skip this: the batch route resolves them.)
   if (isDefaultMetricName(metric) && !isReportedMetric(metric)) {
     const referenced = referencedMetricsFor(metric);
-    const perMetric = await Promise.all(referenced.map((m) => getMetricTrailingAllTickers(m, trailingDays)));
+    const perMetric = await Promise.all(referenced.map((m) => getMetricTrailingAllTickers(m, trailingDays, end)));
     const byMetric = new Map(referenced.map((m, i) => [m, new Map(perMetric[i].map((r) => [r.ticker, r]))]));
     return tickersMeta.map((t) => {
       const resolved = resolveDefaultMetricFor(metric, t);
@@ -2314,7 +2267,7 @@ export async function getMetricTrailingAllTickers(
   // Try server-side batch endpoint first
   try {
     const { apiRequest } = await import("@/lib/queryClient");
-    const resp = await apiRequest("POST", "/api/batch-trailing", { metric, trailingDays });
+    const resp = await apiRequest("POST", "/api/batch-trailing", { metric, trailingDays, ...(end ? { end } : {}) });
     if (resp.ok) {
       const json = await resp.json();
       const batchData = json.data as Record<string, { current: number | null; values: number[]; dates: string[] }>;
@@ -2355,7 +2308,7 @@ export async function getMetricTrailingAllTickers(
           const rawData = await getTickerRaw(t.ticker);
           if (!rawData[metric]) return base;
           const pairs = rawData[metric]
-            .filter(([idx]: [number, number]) => idx < allDates.length)
+            .filter(([idx]: [number, number]) => idx < allDates.length && (!end || allDates[idx] <= end))
             .sort((a: [number, number], b: [number, number]) => a[0] - b[0]);
           const lastN = pairs.slice(-trailingDays);
           base.values = lastN.map(([, val]: [number, number]) => val * mult);
@@ -3336,7 +3289,7 @@ export function filterTickersByDimension(
 // ── Group-median aggregation helpers ──────────────────────────────────────
 // Recovered to match recovered-bundle/index-CsG73Aq_.js peer-relative logic
 // (same approach as client/src/lib/premiumDiscount.ts: index each peer's metric
-// series onto the global trading-date axis with forward-fill, then take the
+// series onto the global trading-date axis (indexSeriesToDates), then take the
 // per-date median/mean across peers).
 
 /** Median of a numeric array (returns NaN for empty). */
@@ -3351,27 +3304,6 @@ function _median(arr: number[]): number {
 function _mean(arr: number[]): number {
   if (arr.length === 0) return NaN;
   return arr.reduce((a, b) => a + b, 0) / arr.length;
-}
-
-/**
- * Index a { time, value }[] series onto the global dates array, forward-filling
- * the last known value across gaps. Returns a Float64Array aligned to `dates`
- * (NaN until the first observation). Mirrors `indexSeriesToDates` in
- * premiumDiscount.ts / the bundle's `t5` helper.
- */
-function _indexSeriesToDates(rawSeries: TimeValue[], dates: string[]): Float64Array {
-  const map = new Map<string, number>();
-  for (const pt of rawSeries) {
-    if (Number.isFinite(pt.value)) map.set(pt.time, pt.value);
-  }
-  const out = new Float64Array(dates.length);
-  let carry = NaN;
-  for (let i = 0; i < dates.length; i++) {
-    const v = map.get(dates[i]);
-    if (v !== undefined) { carry = v; out[i] = v; }
-    else out[i] = carry; // forward-fill
-  }
-  return out;
 }
 
 /**
@@ -3393,7 +3325,7 @@ async function _aggregateGroupIndexed(
         try {
           const raw = await getMetricSeriesFn(tk, metric);
           if (!raw || raw.length === 0) return null;
-          return { ticker: tk, indexed: _indexSeriesToDates(raw, dates) };
+          return { ticker: tk, indexed: indexSeriesToDates(raw, dates, metric) };
         } catch {
           return null;
         }

@@ -39,6 +39,7 @@ import { bookAsOf, bookChanges, type BookSnapshot } from "@/lib/bookHistory";
 import { cutSeries, focusPairRho, isoToDay, dayToIso, positionReturn, type BookCorrResult, type Neighbor } from "@/lib/bookCorr";
 import { ensureSeries, runBookCorr, seriesFor, type LoadReport, type SeriesCache } from "@/lib/bookCorrLoad";
 import { BookMatrixPanel } from "@/components/book/BookMatrix";
+import { onDataCleared } from "@/lib/dataCaches";
 
 // ── Settings ────────────────────────────────────────────────────────────────
 
@@ -265,6 +266,7 @@ export default function Book() {
   );
 
   const cacheRef = useRef<SeriesCache>(new Map());
+  useEffect(() => onDataCleared(() => cacheRef.current.clear()), []);
   const [result, setResult] = useState<BookCorrResult | null>(null);
   const [resultKey, setResultKey] = useState("");
   const [running, setRunning] = useState(false);

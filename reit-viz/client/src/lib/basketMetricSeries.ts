@@ -14,6 +14,7 @@ import { buildBasketOhlc, getBasketOhlc, type BasketOhlcResult } from "@/lib/bas
 import { computeBasketWeights, fetchBasketWeights } from "@/lib/basketWeights";
 import type { Basket } from "@/lib/useBaskets";
 import { isPrintSeriesMetric } from "@shared/derivedMetrics";
+import { onDataCleared } from "@/lib/dataCaches";
 
 /** Reported (print) series are sparse — one point per print, on each company's
  *  own report dates — so a date-matched average of members would almost never
@@ -39,6 +40,7 @@ export function carryLegsForward(legs: TimeValue[][], maxCarryDays = PRINT_CARRY
 
 export interface BasketMetricCoverage { covered: string[]; missing: string[] }
 const coverageMemo = new Map<string, BasketMetricCoverage>();
+onDataCleared(() => coverageMemo.clear());
 /** Which members of a basket backed `metric` in its last weighted-average build (null before one ran). */
 export const basketMetricCoverage = (basketId: string, metric: string): BasketMetricCoverage | null => coverageMemo.get(`${basketId}|${metric}`) ?? null;
 

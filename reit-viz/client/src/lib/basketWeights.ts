@@ -9,6 +9,7 @@
 // fetchBasketWeights() (server/basketIndex.ts). (Bundle helpers Od/dd/bY/wY/ug.)
 
 import { fetchMetricSeries, type MetricSeriesPoint } from "@/lib/fetchMetricSeries";
+import { onDataCleared } from "@/lib/dataCaches";
 
 export type MetricFetcher = (ticker: string, metric: string) => Promise<MetricSeriesPoint[]>;
 
@@ -51,6 +52,7 @@ export interface BasketWeightSchedule {
 }
 
 const scheduleCache = new Map<string, Promise<BasketWeightSchedule | null>>();
+onDataCleared(() => scheduleCache.clear());
 
 /** The basket index's weight schedule from the server (cached per config for
  *  5 minutes). null when the server can't compute it. */

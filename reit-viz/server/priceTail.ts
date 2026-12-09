@@ -2,7 +2,7 @@
 // §4.1, P1): pure, so scripts/test-valuation-rules.ts can check them. The kinds
 // come from shared/valuationRules.ts; server/priceExtension.ts calls tailFor()
 // for every series of every extended name.
-import { classifyPriceSeries, movesWithPrice, PRICE_CHG_RE } from "@shared/valuationRules";
+import { classifyPriceSeries, movesWithPrice, PRICE_CHG_RE, priceEarningsEstimate } from "@shared/valuationRules";
 
 type Dense = (number | null)[];
 
@@ -115,6 +115,43 @@ export function makePriceStat(allDates: string[], closeAll: Dense, highAll: Dens
 
 /** One filled value inside the workbook range (an overlay cell, put back by the strip). */
 export interface FillCell { m: string; d: string; orig: null; now: number }
+
+/** A multiple that stops at most this many trading days before the closes is filled (the shared
+ *  freshness window); one stopped longer ago is the vendor's choice, not a lag. */
+export const LAG_FILL_MAX = 63;
+/** An estimate missing on a day is carried at most this many trading days. */
+const EST_CARRY = 5;
+
+/**
+ * P/E, P/FFO and P/AFFO series the vendor stopped printing while the name's closes and the
+ * matching estimate went on (AHR's P/FFO froze 4 days before its closes in July 2026): fill the
+ * days up to the last close with close ÷ estimate, which is what the workbook's own values are.
+ * A non-positive or missing estimate ends the fill: vendors stop a multiple when earnings turn
+ * negative. `metrics` are dense on `wbDates` and filled in place. Returns the cells written.
+ */
+export function fillStoppedMultiples(metrics: Record<string, Dense>, wbDates: string[], lastIdx: number): FillCell[] {
+  const close = metrics.close, cells: FillCell[] = [];
+  if (!close) return cells;
+  for (const [m, a] of Object.entries(metrics)) {
+    const e = priceEarningsEstimate(m), est = e && metrics[e.estimateMetric];
+    if (!est) continue;
+    const from = lastSet(a, wbDates.length);
+    if (from < 0 || from >= lastIdx || from < lastIdx - LAG_FILL_MAX) continue;
+    // The formula must hold on the last day the vendor printed.
+    const v0 = a[from]!, c0 = close[from], e0 = est[from];
+    if (c0 == null || e0 == null || !(e0 > 0) || !(Math.abs(c0 / e0 / v0 - 1) <= 0.005)) continue;
+    let ev = e0, at = from;
+    for (let i = from + 1; i <= lastIdx; i++) {
+      if (est[i] != null) { ev = est[i]!; at = i; }
+      if (!(ev > 0) || i - at > EST_CARRY) break;
+      const c = close[i], v = c != null && c > 0 ? roundTail(c / ev) : null;
+      if (v == null) continue;
+      a[i] = v;
+      cells.push({ m, d: wbDates[i], orig: null, now: v });
+    }
+  }
+  return cells;
+}
 
 /**
  * A name whose workbook closes stop before the axis ends (a failed sheet refresh)

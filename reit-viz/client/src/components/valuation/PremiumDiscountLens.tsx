@@ -70,6 +70,7 @@ import { useUniverse } from "@/lib/universeContext";
 import { useUniverseSignature } from "@/lib/universeSignature";
 import { valuationHighIsCheap, premiumScore, growthScore, pdVerdict } from "@/lib/rvVerdict";
 import { ValuationAsOfChip } from "@/components/ValuationAsOf";
+import { useDataRev } from "@/lib/dataRefresh";
 
 // Peer / group fetcher: one series per name — slim, not the full record.
 const slimMetricSeries = (ticker: string, metric: string) => getMetricSeries(ticker, metric, { slim: true });
@@ -639,6 +640,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
   const basketGroupA = useMemo(() => getBasket(groupABasketId), [getBasket, groupABasketId]);
   const basketGroupB = useMemo(() => getBasket(groupBBasketId), [getBasket, groupBBasketId]);
 
+  const dataRev = useDataRev(); // the nightly price update, under an open page
   // ── Basket aggregation helper ─────────────────────────────────────────────
   const fetchBasketMetric = useCallback(async (basket: any, metric: string) => {
     if (basketAggregation === "capWeighted") {
@@ -745,7 +747,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
     return () => { alive = false; };
   }, [target, dimension, peerLabel, peerOpts, peerFilterEmpty, valMetric, growthMetric, compareMode, peerTicker,
     groupADim, groupAValue, groupBDim, groupBValue, groupAKind, groupBKind,
-    basketGroupA, basketGroupB, basketSelected, basketId, basketAggregation, fetchBasketMetric]);
+    basketGroupA, basketGroupB, basketSelected, basketId, basketAggregation, fetchBasketMetric, dataRev]);
 
   // ── Compute close-price series (for rel return / rel ratio / raw ratio) ───
   useEffect(() => {
@@ -861,7 +863,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
       }
     })();
     return () => { alive = false; };
-  }, [target, compareMode, peerTicker, peerLabel, peerTickers, peerFilterEmpty, tickers,
+  }, [dataRev, target, compareMode, peerTicker, peerLabel, peerTickers, peerFilterEmpty, tickers,
     groupADim, groupAValue, groupBDim, groupBValue, groupAKind, groupBKind,
     basketGroupA, basketGroupB, basketSelected, basketId, basketAggregation]);
 

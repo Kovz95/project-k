@@ -28,7 +28,7 @@ const dir = path.join(root, "mode");
 fs.mkdirSync(path.join(dir, "tickers"), { recursive: true });
 fs.mkdirSync(path.join(root, "data", "yahoo-cache"), { recursive: true });
 
-interface Name { seed: number; last?: number; yahoo?: (i: number) => boolean; alert?: number; alertHas?: (i: number) => boolean; drift?: boolean }
+interface Name { seed: number; last?: number; yahoo?: (i: number) => boolean; alert?: number; alertHas?: (i: number) => boolean; drift?: boolean; multLag?: number }
 const names: Record<string, Name> = {
   ZZOKA: { seed: 1, yahoo: () => true, alert: 1 },
   ZZOKB: { seed: 2, yahoo: () => true },
@@ -38,6 +38,7 @@ const names: Record<string, Name> = {
   ZZSTOP: { seed: 6, yahoo: () => true, last: n - 31 },              // closes stopped 30 workbook days early
   ZZDRIFT: { seed: 7, yahoo: () => true, drift: true },
   ZZMOVED: { seed: 10, alert: 2, last: n - 31 },                     // stopped, unknown to Yahoo, still traded
+  ZZLAG: { seed: 11, yahoo: () => true, multLag: 5 },                // the vendor stopped its P/FFO 5 days before its closes
   ZZNONE: { seed: 8 },                                               // no source at all
   ZZOLD: { seed: 9, last: n - 101 },                                 // long delisted
 };
@@ -53,7 +54,7 @@ async function main() {
     const raw = {
       close: rleEncode(close),
       open: rleEncode(close.map((v) => v && v * 0.99)), high: rleEncode(close.map((v) => v && v * 1.01)), low: rleEncode(close.map((v) => v && v * 0.98)),
-      "P/FFO FY2": rleEncode(close.map((v) => v && v / EST)), "FFO FY2": rleEncode(close.map((v) => v && EST)),
+      "P/FFO FY2": rleEncode(close.map((v, i) => (i > last - (x.multLag ?? 0) ? null : v && v / EST))), "FFO FY2": rleEncode(close.map((v) => v && EST)),
       "Dividend Yield": rleEncode(close.map((v) => v && 400 / v)), "Enterprise Value": rleEncode(close.map((v) => v && v * 50)),
     };
     original[t] = JSON.parse(JSON.stringify(raw));
@@ -100,10 +101,19 @@ async function main() {
   check("the multiple is the new close ÷ the held estimate", ["ZZOKA", "ZZGAP", "ZZDEAD", "ZZSTOP", "ZZMOVED"].every((t) => tail.every((i) => near(val(t, "P/FFO FY2")[i], px(names[t].seed)[i] / EST) && val(t, "FFO FY2")[i] === EST)));
   check("the yield moves the other way; EV stays empty", tail.every((i) => near(val("ZZDEAD", "Dividend Yield")[i], 400 / px(5)[i]) && val("ZZDEAD", "Enterprise Value")[i] == null));
   check("stopped closes are filled inside the workbook range", st.filled?.ZZSTOP?.days === 30 && st.filled.ZZSTOP.from === wb[n - 30] && st.filled.ZZSTOP.to === wb[n - 1] && wb.slice(n - 30).every((_, j) => near(val("ZZSTOP", "close")[n - 30 + j], px(6)[n - 30 + j])), st.filled);
+  check("a multiple stopped before the closes is filled as close ÷ estimate, then carried on", JSON.stringify(st.lagFilled) === JSON.stringify({ ZZLAG: ["P/FFO FY2"] }) && [...Array(8).keys()].every((j) => near(val("ZZLAG", "P/FFO FY2")[n - 5 + j], px(11)[n - 5 + j] / EST)), [st.lagFilled, val("ZZLAG", "P/FFO FY2").slice(n - 6)]);
   check("the drifting name is updated and says so", JSON.stringify(st.drift) === JSON.stringify(["ZZDRIFT"]) && val("ZZDRIFT", "close")[N - 1] != null, st.drift);
   check("the rest are skipped, with the reason and their last date", JSON.stringify(Object.keys(st.skipped ?? {}).sort()) === JSON.stringify(["ZZNONE", "ZZOLD"]) && st.skippedAsOf?.ZZNONE === wb[n - 1] && st.skippedAsOf?.ZZOLD === wb[n - 101], [st.skipped, st.skippedAsOf]);
   check("a name delisted long ago is still hidden automatically", Object.keys(st.autoExcluded ?? {}).join() === "ZZOLD", st.autoExcluded);
   check("the alert database was asked and counted", asked.includes("ZZDEAD") && st.alertDb?.names === 4 && !st.alertDb.error, st.alertDb);
+
+  // "Compare only": a new workbook against the last one's own values, not the app's additions.
+  const { compareRatiosWithLive } = await import("../server/ratioCompare");
+  const parsed = path.join(root, "parsed");
+  fs.mkdirSync(path.join(parsed, "tickers"), { recursive: true });
+  for (const t of ["ZZOKA", "ZZSTOP", "ZZLAG"]) fs.writeFileSync(path.join(parsed, "tickers", `${t}.json`), JSON.stringify({ "P/FFO FY2": rleEncode(px(names[t].seed).map((v, i) => (i < n ? v / EST : v / EST * 1.1))) }));
+  const cmp = (await compareRatiosWithLive(parsed, D, dir))["P/FFO FY2"];
+  check("the compare report counts the last workbook's own days only", cmp?.ZZOKA?.n === n && cmp.ZZSTOP?.n === n - 30 && cmp.ZZLAG?.n === n - 5 && Object.values(cmp).every((a) => a.within === 1), cmp);
 
   const msg = await pe.runPriceExtension();
   check("a second run finds nothing new and rewrites nothing", /no new bars/.test(msg) && pe.readExtensionState(dir).appliedAt === st.appliedAt, msg);

@@ -15,6 +15,7 @@
 import { EARNINGS_DRIFT_METRIC, decayedEventSeries } from "@/lib/pairRank";
 import { loadPrintEvents } from "@/lib/earningsReaction";
 import type { TimeValue } from "@/lib/dataService";
+import { onDataCleared } from "@/lib/dataCaches";
 
 export const EVENT_SERIES_METRICS: readonly string[] = [EARNINGS_DRIFT_METRIC];
 export const EARNINGS_DRIFT_TAU = 21;
@@ -24,6 +25,7 @@ export function isEventSeriesMetric(metric: string): boolean {
 }
 
 const cache = new Map<string, Promise<TimeValue[]>>();
+onDataCleared(() => cache.clear());
 
 export function eventSeries(symbol: string, metric: string): Promise<TimeValue[]> {
   const key = `${symbol.toUpperCase()}|${metric}`;

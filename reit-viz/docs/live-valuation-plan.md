@@ -1,7 +1,7 @@
 
 # Price ÷ earnings multiples on the latest close — plan
 
-**Date:** 2026-12-08 · **Status:** decisions D1–D6 taken as recommended (user, 2026-12-08); P0 done 2026-12-09 (§9); P1 deployed and verified on prod 2026-12-09 (§10); P2 deployed and verified on prod 2026-12-09 (§11); P3 built and checked on made-up data 2026-12-09 (§12), not deployed yet; next P4 · **Depends on:** the price
+**Date:** 2026-12-08 · **Status:** decisions D1–D6 taken as recommended (user, 2026-12-08); P0 done 2026-12-09 (§9); P1 deployed and verified on prod 2026-12-09 (§10); P2 deployed and verified on prod 2026-12-09 (§11); P3 deployed and verified on prod 2026-12-09 (§12); P4 built and checked on made-up data 2026-12-09 (§13), not deployed yet; next P5 · **Depends on:** the price
 extension (`server/priceExtension.ts`, `server/priceOverlay.ts`), the alert price
 database (`PriceService` over `server/stockAlerts/channel.ts`)
 
@@ -714,7 +714,8 @@ replaced it.
 
 ## 12. Phase 3 results
 
-Built 2026-12-09. Not deployed yet.
+Built 2026-12-09. Deployed the same day (18:20 UTC, run 48371409675) and checked on prod:
+72 of 72 checks passed (end of this section).
 
 - `GET /api/valuation-asof` (`server/valuationAsOf.ts`, cached on the data signature):
   each name's price day and source, the workbook day its estimates are held from, its EV
@@ -773,4 +774,65 @@ also showed multiples the workbook stopped for every name that has them: P/TBV f
 in 2009, P / NAV for 2 in 2020. Their chip now reads "last value 2009-12-31" instead of
 today's price date, and names without a multiple no longer count towards its chip.
 
-**Left for later phases:** hourly valuation panes' label (P4).
+**Checked on prod after the deploy** (run 48372703217, read-only, stores unchanged): rebuilt
+to the last finished session (12-08; the 12-09 session was still trading, so its bar was not
+stored); 72 names priced to 12-08 with estimates and EV from 11-27; about 60 pages opened
+with the right chip and no errors; EV shown as held; the Global Universe named its export.
+
+## 13. Phase 4 results
+
+Built 2026-12-09. Not deployed yet.
+
+1. **One calendar day for every name.** The server sends each trailing series with the days
+   its values are from (`shared/dateRuns.ts`).
+   - Heatmap's "N trading days ago" used to count back each name's own values, so a name
+     whose data stopped was read on an earlier day than the rest. It now reads one date, and
+     the banner names it. The ratio matrix does the same.
+   - Ranking's sparklines place points by date, on one span per column.
+   - **Fixed on the way:** with a past Date set, Ranking's "%ile vs own history" and its
+     z-score used values from after that Date. They now stop at it, so past-date readings
+     change.
+2. Basket Performance's valuation panel follows the page's as-of day.
+3. **Stopped multiples leave comparisons** 63 trading days after their last value (378 for a
+   quarterly print): peer groups and medians, signals, Scanner, MA Slope, Sigma, HARSI
+   deciles, and, beyond the plan's list, Event Study, Earnings Reaction and Analogs. Before,
+   an old value was carried forward for good.
+4. Hourly bars: Charts says "daily · as of close 12-08" beside a valuation; Hit Conditions
+   says its valuations are daily and used from the next session.
+5. **The vendor-lag fill moved to the server** (`fillStoppedMultiples`, `server/priceTail.ts`):
+   a P/E, P/FFO or P/AFFO the vendor stopped up to 63 trading days before the closes is
+   filled as close ÷ estimate. It is kept with the overlay's cells, so an upload puts the
+   workbook back. Every page now reads it; the two client copies, which covered only some
+   read paths, are gone. A multiple whose estimate turned negative, or that isn't close ÷
+   estimate on its last day, is left alone. Batch reads also compute a multiple a name doesn't
+   store, as single reads did.
+6. **Open tabs pick up new prices** (`client/src/lib/dataRefresh.ts`). `/api/data/status`
+   carries `dataStamp`, which changes when the stored data does. A visible tab reads it every
+   5 minutes and when it is shown or focused. When it changed:
+   - every cached copy is dropped. Modules register theirs with `onDataCleared`
+     (`lib/dataCaches.ts`), which uploads use too;
+   - the page on screen refetches: the react-query pages, Charts (panes, zoom and drawings
+     stay), Walls, the Workbench, Basket Performance;
+   - a message says "Prices updated to the 12-09 close", with a Reload button. Kiosk windows
+     refresh without one.
+
+   Nothing reloads by itself. Results of a finished run keep the earlier prices until it is
+   run again, though the page's chip already names the new day. The browser's saved copies
+   (IndexedDB) carry the stamp, so a page opened after the update no longer reads prices up to
+   4 hours old. It also covers the two minutes after an upload, when a tab used to keep the
+   workbook without the added days.
+7. The compare-only ratio report uses the last workbook's own values: no added days, and the
+   workbook's values back on rows the update had changed.
+
+The price update's rules changed (item 5), so the first run after the deploy rebuilds the
+added days once.
+
+**Tests:** `test-valuation-pages.ts` (new, in `deploy-stack.yml`); `test-valuation-rules.ts`
+and `test-price-extension-run.ts` cover the fill and the compare report. Ten checks in
+`test-metric-m5a.ts` and `test-metric-m5a-dualma-momentum.ts` (not in CI) fail with and
+without this phase.
+
+**Checked in a browser** on the made-up dataset: a price update landing under open Ranking,
+Basket Performance, Heatmap, Workbench, Charts and wall windows reached each of them; tabs
+with nothing new refetched no prices; hourly Charts with made-up bars; 36 pages opened without
+errors.

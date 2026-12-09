@@ -2,7 +2,7 @@
 
 import { isBasketTicker } from "@/lib/basketUtils";
 import type { OHLCVResult } from "@/lib/fetchTickerOHLCV";
-import { fetchTickerRawSlim, toDenseOHLCV, getDenseSeries, OHLCV_INPUTS, denseSeriesInputs } from "@/lib/tickerData";
+import { fetchTickerRawSlim, toDenseOHLCV, getDenseSeries, OHLCV_INPUTS } from "@/lib/tickerData";
 import { applyPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { weeklyDownsample, weeklyDownsamplePrices, expandWeeklyToDaily } from "@/lib/weeklyDownsample";
 
@@ -186,7 +186,7 @@ export async function getWorkbookSeries(
   // The live backend has no /api/workbook/series route; derive from
   // /api/ticker/<sym> — slim: the selected metric + OHLCV, not the full record.
   const metric = selection.metric;
-  const raw = await fetchTickerRawSlim(ticker, [...OHLCV_INPUTS, ...(selection.kind === "workbook" && metric && metric !== "close" ? denseSeriesInputs(metric) : [])]);
+  const raw = await fetchTickerRawSlim(ticker, [...OHLCV_INPUTS, ...(selection.kind === "workbook" && metric && metric !== "close" ? [metric] : [])]);
   if (!raw) return null;
 
   // A fundamental-metric selection: that metric's values are the series.

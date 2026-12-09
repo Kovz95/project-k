@@ -4,10 +4,12 @@
 // tickerData.fetchTickerRawBase) keep permanent in-memory caches, but those die
 // with the tab — every session re-downloads every ticker it touches. This layer
 // makes the first touch of a session instant when the payload was fetched
-// recently (TTL below), while the nightly data refresh naturally invalidates
-// via expiry. Payloads are stored post-parse, namespaced by loader, and empty
+// recently (TTL below). Each row carries the version of the data it was read
+// from (lib/dataCaches), so a page opened after the nightly price update or an
+// upload elsewhere reads the new values, not the saved ones. Payloads are stored post-parse, namespaced by loader, and empty
 // results are never persisted (a transient outage must not poison the cache).
 
+import { pageDataVersion } from "@/lib/dataCaches";
 import { modeScopedKey } from "@/lib/dataModeBoot";
 
 // Per data mode (lib/dataModeBoot.ts): Bloomberg keeps the original name.
@@ -19,6 +21,8 @@ const TTL_MS = 4 * 60 * 60 * 1000; // 4h — same trading day reuse, overnight r
 interface CacheRow {
   key: string;
   savedAt: number;
+  /** The data's version (DataVersion.stamp) when it was saved. */
+  stamp?: string;
   /** Payload format: 2 = columnar-encoded (below). Older rows are treated as misses. */
   v?: number;
   payload: unknown;
@@ -143,15 +147,16 @@ function openDb(): Promise<IDBDatabase | null> {
 
 /** Get a cached payload if present and within TTL; null otherwise. */
 export async function idbGetFresh(key: string): Promise<unknown | null> {
-  const db = await openDb();
-  if (!db) return null;
+  const [db, version] = await Promise.all([openDb(), pageDataVersion()]);
+  const stamp = version?.stamp;
+  if (!db || stamp == null) return null; // a version we can't name: read it from the server
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(STORE, "readonly");
       const req = tx.objectStore(STORE).get(key);
       req.onsuccess = () => {
         const row = req.result as CacheRow | undefined;
-        if (row && row.v === FORMAT && Date.now() - row.savedAt < TTL_MS) {
+        if (row && row.v === FORMAT && row.stamp === stamp && Date.now() - row.savedAt < TTL_MS) {
           try { resolve(decode(row.payload)); } catch { resolve(null); }
         } else resolve(null);
       };
@@ -171,12 +176,13 @@ const whenIdle: (fn: () => void) => void =
 
 /** Fire-and-forget write. Never throws; never blocks the caller. */
 export function idbPut(key: string, payload: unknown): void {
-  void openDb().then((db) => {
-    if (!db) return;
+  void Promise.all([openDb(), pageDataVersion()]).then(([db, version]) => {
+    const stamp = version?.stamp;
+    if (!db || stamp == null) return;
     whenIdle(() => {
       try {
         const tx = db.transaction(STORE, "readwrite");
-        tx.objectStore(STORE).put({ key, savedAt: Date.now(), v: FORMAT, payload: encode(payload) } as CacheRow);
+        tx.objectStore(STORE).put({ key, savedAt: Date.now(), stamp, v: FORMAT, payload: encode(payload) } as CacheRow);
       } catch {
         /* quota / serialization failures are non-fatal */
       }

@@ -1415,7 +1415,9 @@ export default function ChartArea({
               : fillDailyOntoHourlyAxis(s.data as any, axis);
           return { ...s, data: data as any };
         }
-        return { ...s, data: fillDailyOntoHourlyAxis(s.data as any, axis) as any };
+        // The bars are timestamps: keep the last day the series itself has a value for.
+        const lastDay = s.data.length ? String(s.data[s.data.length - 1].time).slice(0, 10) : undefined;
+        return { ...s, data: fillDailyOntoHourlyAxis(s.data as any, axis) as any, lastDay };
       });
     }
     return {

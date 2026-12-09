@@ -10,6 +10,7 @@
 //     Point-in-time, so it is safe for Ranking › Validate and walk-forwards.
 import { getMetricSeries, type TimeValue } from "@/lib/dataService";
 import { regimeMetricSpec, regimeTimeline, labelDates, regimeEdgeSeries, type KnownPoint, type RegimeSpec } from "@shared/macroRegimes";
+import { onDataCleared } from "@/lib/dataCaches";
 
 const knownCache = new Map<string, Promise<KnownPoint[]>>();
 function knownFor(spec: RegimeSpec): Promise<KnownPoint[]> {
@@ -27,6 +28,7 @@ function knownFor(spec: RegimeSpec): Promise<KnownPoint[]> {
 }
 
 const seriesCache = new Map<string, Promise<TimeValue[]>>();
+onDataCleared(() => { seriesCache.clear(); knownCache.clear(); });
 export function regimeMetricSeries(symbol: string, metric: string): Promise<TimeValue[]> {
   const spec = regimeMetricSpec(metric);
   if (!spec) return Promise.resolve([]);

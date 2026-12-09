@@ -19,6 +19,7 @@ import { carryForwardOntoDates } from "@shared/metricChange";
 import { rankName, validateAnalogRank, analogScorePanels, type AnalogRankRow, type RankName } from "@/lib/analogRank";
 import { buildPairName, type RawPx } from "@/lib/analogRankBuild";
 import type { PairLeg } from "@/lib/analogPairSet";
+import { maxStaleBars } from "@shared/derivedMetrics";
 
 /** Each pair's ratio bars in turn (built, used, dropped); pairs that can't be built go to `short`. */
 function eachPair(msg: any, short: string[], use: (n: RankName, i: number, total: number) => void) {
@@ -62,7 +63,7 @@ async function runPool(msg: any) {
         if (outcome) {
           const pts = outcome.series?.[sym.toUpperCase()];
           if (!pts?.length) { short.push(label); continue; }
-          const metric = carryForwardOntoDates(pts, bars.map((b) => String(b.time))).map((v) => (v == null ? NaN : v));
+          const metric = carryForwardOntoDates(pts, bars.map((b) => String(b.time)), outcome.metric ? maxStaleBars(outcome.metric, freq) : Infinity).map((v) => (v == null ? NaN : v));
           out = analyzeName({ label, bars, prices: metric, change: outcome.change }, bands, horizons, gap, shifts, split);
         } else {
           const prices = (freq === "daily" ? adj : downsampleSeries(adj, freq)).map((p) => p.value);

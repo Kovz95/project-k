@@ -67,6 +67,8 @@ export interface PlottedSeries {
    *  line. The Chart Type buttons set every series and clear these. Absent =
    *  the chart's type. */
   chartStyle?: ChartConfig["chartType"];
+  /** On hourly bars (ChartArea's view, never saved): the series' own last day. */
+  lastDay?: string;
   paneIndex: number;
   data: { time: string; value: number }[];
   visible: boolean;
@@ -178,6 +180,7 @@ import { deleteIndicatorBadge, setBadgeChrome } from "@/lib/indicatorInstances";
 import { useToast } from "@/hooks/use-toast";
 import { rememberedSymbolName } from "@/lib/symbolNames";
 import { SYNTHETIC_TICKERS, isComparedTicker, isClientDerivedSeries } from "@/lib/comparedStocks";
+import { useDataRev } from "@/lib/dataRefresh";
 
 const PAIRS_PRESETS: PairsPresetDef[] = [
   {
@@ -739,13 +742,25 @@ export default function Dashboard() {
       }
       getMetricSeriesResolved(s.ticker, s.metric, resolveBasket, basketCache)
         .then(data => {
+          // Nothing came back: keep what is plotted (a refresh under an open page).
           setPlottedSeries(prev => prev.map(ps =>
-            ps.id === s.id ? { ...ps, data } : ps
+            ps.id === s.id && (data.length || !ps.data?.length) ? { ...ps, data } : ps
           ));
         })
         .catch(() => {});
     }
   }, [resolveBasket]);
+
+  // The nightly price update (lib/dataRefresh): refetch what is plotted, in
+  // place, so panes, zoom, drawings and indicators stay. Pair candles are built
+  // from their legs by the OHLC effect once their entry is gone.
+  const dataRev = useDataRev();
+  useEffect(() => {
+    if (!dataRev) return;
+    setOhlcCache((prev) => Object.fromEntries(Object.entries(prev).filter(([tk]) => !parsePairTicker(tk))));
+    refetchSeriesData(stripRefetchableData(plottedSeriesRef.current).map((s) => (isBasketTicker(s.ticker) ? { ...s, data: [] } : s)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dataRev]);
 
   // Set when the page was entered via a cross-page ?ticker= navigation (gap
   // screener, Ranking, etc.). The async workspace restore must NOT clobber that

@@ -2,12 +2,14 @@
 // in memory, so a 32-leg set costs 32 requests rather than two per pair.
 import { getMetricSeries } from "@/lib/dataService";
 import { boundedSet } from "@/lib/boundedCache";
+import { onDataCleared } from "@/lib/dataCaches";
 
 export interface LegPoint { time: string; value: number }
 
 const LEG_CACHE_CAP = 64;
 // Promises, so concurrent pairs sharing a leg share one request.
 const legCache = new Map<string, Promise<LegPoint[]>>();
+onDataCleared(() => legCache.clear());
 
 /** `metric` (docs/metric-expansion-plan.md §1.4): default price. A non-price metric
  *  never falls back to the Yahoo price proxy — a name without it returns []. */

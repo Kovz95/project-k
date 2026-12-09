@@ -62,6 +62,7 @@ import { metricView, fmtChange, upVerb, PRICE_VIEW, type MetricView } from "@/li
 import { normalizeMetricParam, parseChangeParam, type ChangeMode } from "@shared/metricChange";
 import { getMetricSeriesForTickers } from "@/lib/dataService";
 import { PRICE_ONLY_NOTE } from "@/lib/earningsColumns";
+import { onDataCleared } from "@/lib/dataCaches";
 
 // Playbook stats table headers (lib/forwardStatsColumns): rows are horizons in trading days.
 const EARN_FS_CTX: FsCtx = { counted: "matched prints with this horizon available", from: "the reaction close" };
@@ -134,6 +135,7 @@ function peersOf(t: TickerMeta | undefined, all: TickerMeta[], pool: Pool, scope
 
 /** Load many names' prints with bounded concurrency (cached per ticker + asOf + surprise basis). */
 const loadCache = new Map<string, Promise<LoadedPrints | null>>();
+onDataCleared(() => loadCache.clear());
 const LOAD_CACHE_MAX = 600;
 /** Cache key of one load; a metric measure adds a suffix, so price keys are unchanged. */
 const loadKey = (ticker: string, asOf: string, surprise: SurpriseConfig, relativeTo?: string, measure?: MeasureCfg | null): string => {

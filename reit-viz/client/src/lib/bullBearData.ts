@@ -18,6 +18,7 @@ import { loadBasisAligned } from "./attribution";
 import { fetchMetricSeries } from "./fetchMetricSeries";
 import { fetchStaticSeries } from "./macroStatic";
 import { ntmEstimate, type BBTickerInput, type RateSeries } from "./bullBearMultiple";
+import { onDataCleared } from "@/lib/dataCaches";
 
 export type BBPeriod = "FY1" | "FY2" | "LTM";
 export const BB_PERIODS: { key: BBPeriod; label: string }[] = [
@@ -29,6 +30,7 @@ export const BB_PERIODS: { key: BBPeriod; label: string }[] = [
 // Session cache: settings changes re-run the engine, never the loads. Keyed by
 // period + ticker; a data-mode switch reloads the page (boot mode), so no mode key.
 const inputCache = new Map<string, Promise<BBTickerInput | null>>();
+onDataCleared(() => inputCache.clear());
 
 /** One name's engine input (cached per session), or null when it has no positive P/FFO history. */
 export function loadBullBearInput(ticker: string, period: BBPeriod): Promise<BBTickerInput | null> {

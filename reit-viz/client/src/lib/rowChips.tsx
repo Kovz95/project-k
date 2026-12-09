@@ -19,6 +19,7 @@ import { useEffect, useMemo, useState } from "react";
 import { getMetricSeries, getDates, prefetchMetricSeries } from "@/lib/dataService";
 import { isFreshTime } from "@/lib/freshness";
 import { inferRerateMetric, percentileRank } from "@/lib/valuationRerate";
+import { onDataCleared } from "@/lib/dataCaches";
 
 export interface ValStatus {
   metric: string;
@@ -41,6 +42,7 @@ const SI_MIN_OBS = 12;
 
 const valCache = new Map<string, ValStatus | null>();
 const siCache = new Map<string, SiStatus | null>();
+onDataCleared(() => { valCache.clear(); siCache.clear(); });
 const inFlight = new Set<string>();
 
 async function computeVal(ticker: string): Promise<ValStatus | null> {

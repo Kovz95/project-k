@@ -22,6 +22,7 @@ import { isFreshTime } from "@/lib/freshness";
 import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
 import PeriodChip from "@/components/PeriodChip";
 import { ValuationAsOfChip } from "@/components/ValuationAsOf";
+import { useDataRev } from "@/lib/dataRefresh";
 
 const LOOKBACKS: { key: string; label: string; bars: number }[] = [
   { key: "3m", label: "3M", bars: 63 },
@@ -142,6 +143,7 @@ export default function WallOverview() {
   // ── data ──
   const [series, setSeries] = useState<Record<string, TimeValue[] | null>>({});
   const [dataKey, setDataKey] = useState(0);
+  const dataRev = useDataRev();
   // Global date axis for the freshness check on each thumb's header value.
   const [axis, setAxis] = useState<string[]>([]);
   useEffect(() => { getDates().then(setAxis).catch(() => {}); }, []);
@@ -169,7 +171,7 @@ export default function WallOverview() {
     Array.from({ length: 6 }, next);
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tickers.join(","), metric, dataKey, JSON.stringify(wall?.tileOverrides ?? null), pairOpt ? [...pairOpt.legs].join(",") : ""]);
+  }, [tickers.join(","), metric, dataKey, dataRev, JSON.stringify(wall?.tileOverrides ?? null), pairOpt ? [...pairOpt.legs].join(",") : ""]);
 
   // ── grid: fit N thumbs to the container (thumb aspect ≈ 1.6) ──
   const gridRef = useRef<HTMLDivElement | null>(null);

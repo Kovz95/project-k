@@ -117,13 +117,13 @@ export function AnalogPeers({
       const split = await loadRegime(regime, ticker, barTimes, freq);
       setRegimeMissing(regime.series && !split ? regime.series : "");
       // A metric outcome: workbook peers' metric, batch-loaded (never name by name); the rest have none.
-      let outcomeMsg: { change: AnalogOutcome["change"]; series: Record<string, { time: string; value: number }[]> } | undefined;
+      let outcomeMsg: { metric: string; change: AnalogOutcome["change"]; series: Record<string, { time: string; value: number }[]> } | undefined;
       if (outcome) {
         const book = peers.filter((m) => m.inWorkbook).map((m) => m.ticker);
         const got = book.length ? await getMetricSeriesForTickers(book, [outcome.metric]) : {};
         const series: Record<string, { time: string; value: number }[]> = {};
         for (const t of book) { const pts = Object.values(got[t] ?? {})[0]; if (pts?.length) series[t.toUpperCase()] = pts; }
-        outcomeMsg = { change: outcome.change, series };
+        outcomeMsg = { metric: outcome.metric, change: outcome.change, series };
       }
       const task = { type: "pool", ids, bands, horizons: horizons.map((h) => h.bars), gap: 3, trials: 500, freq, asOf, origin: self.location.origin, regime: split ? { ...split, times: barTimes } : null, ...(outcomeMsg ? { outcome: outcomeMsg } : {}), ...(legs ? { pairs: peerPairs, raw: legs.raw, missing: [] } : {}) };
       const out = await untilAborted(pool.run<PoolResult>(task, async () => { throw new Error("Workers are unavailable here."); }, (m) => setProgress(m)) as Promise<PoolResult>, ctl.signal);

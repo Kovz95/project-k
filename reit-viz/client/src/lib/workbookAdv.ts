@@ -8,6 +8,7 @@
 // longer-lived cache, so a warm call returns near-instantly.
 import { useEffect, useState } from "react";
 import { boundedSet } from "@/lib/boundedCache";
+import { onDataCleared } from "@/lib/dataCaches";
 
 export interface AdvEntry {
   advUsdMM: number | null;
@@ -106,6 +107,7 @@ export interface BulkAdvStatus {
 }
 
 let _bulkMemo: Promise<{ map: AdvMap; status: BulkAdvStatus | null }> | null = null;
+onDataCleared(() => { _memo.clear(); _bulkMemo = null; });
 
 export function loadBulkAdv(window = 63): Promise<{ map: AdvMap; status: BulkAdvStatus | null }> {
   if (_bulkMemo) return _bulkMemo;

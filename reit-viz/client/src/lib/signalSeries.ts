@@ -15,7 +15,9 @@
 //
 // Pure helpers first (no imports beyond shared/), then the loader (main thread / alert
 // server only — it reaches dataService; workers receive the arrays).
+import { maxStaleLag } from "@shared/derivedMetrics";
 import { carryForwardOntoDates, isPriceMetric } from "@shared/metricChange";
+import { onDataCleared } from "@/lib/dataCaches";
 
 export interface SignalInputLike { kind?: string; series?: string; metric?: string }
 
@@ -57,12 +59,15 @@ export interface SignalSeries {
   /** Price volumes on `dates` (volume-weighted MA types). */
   volumes: number[];
   metric: string;
+  /** The metric stopped printing before the last priced bar: `signal` has no current value. */
+  stopped?: boolean;
 }
 
 /**
  * Pure split: carry `metricPts` onto `priceDates` (no lookahead) and keep the bars where
- * both the carried metric and the price are finite (price > 0). `maxLag` (bars) drops a
- * metric that stopped printing instead of passing a stale value off as current.
+ * both the carried metric and the price are finite (price > 0). A metric that stopped
+ * printing ends `maxLag` bars later (default: the metric's shared freshness window)
+ * instead of passing a stale value off as current.
  */
 export function splitOntoPrice(
   metricPts: ReadonlyArray<{ time: string; value: number }>,
@@ -71,13 +76,15 @@ export function splitOntoPrice(
   opts?: { volumes?: readonly number[]; maxLag?: number; metric?: string },
 ): SignalSeries {
   const pts = metricPts.filter((p) => p && typeof p.time === "string" && Number.isFinite(p.value)).map((p) => ({ time: p.time.slice(0, 10), value: p.value }));
-  const carried = carryForwardOntoDates(pts, priceDates, opts?.maxLag ?? Infinity);
+  const carried = carryForwardOntoDates(pts, priceDates, opts?.maxLag ?? (opts?.metric ? maxStaleLag(opts.metric) : Infinity));
   const out: SignalSeries = { dates: [], signal: [], price: [], volumes: [], metric: opts?.metric ?? "" };
   const n = Math.min(priceDates.length, price.length);
   for (let i = 0; i < n; i++) {
     const s = carried[i];
     const p = price[i];
-    if (s == null || !Number.isFinite(s) || !Number.isFinite(p) || p <= 0) continue;
+    if (!Number.isFinite(p) || p <= 0) continue;
+    out.stopped = s == null || !Number.isFinite(s);
+    if (s == null || !Number.isFinite(s)) continue;
     out.dates.push(priceDates[i]);
     out.signal.push(s);
     out.price.push(p);
@@ -101,6 +108,7 @@ export function closeOnlyBars<T extends { closes: number[]; highs: number[]; low
 // a time and expires, so a later single-name run never reads a stale batch.
 const PRIMED_TTL_MS = 10 * 60_000;
 let primed: { metric: string; at: number; series: Map<string, { time: string; value: number }[]> } | null = null;
+onDataCleared(() => { primed = null; });
 /** Batch-load `metric` for `tickers` before a universe run; loadSignalSeries reads it. */
 export async function primeSignalMetric(tickers: string[], metric: string | null | undefined): Promise<void> {
   primed = null;
@@ -126,8 +134,8 @@ function primedSeries(ticker: string, metric: string): { time: string; value: nu
 /**
  * Load one name's split series for a METRIC selection: price = the adjusted close (date
  * range applied), signal = the metric carried onto those dates. Null for a price
- * selection (callers keep their price path) or when the name has no such metric / too
- * little overlap. `minBars` (default 50) mirrors the engines' own floors.
+ * selection (callers keep their price path) or when the name has no such metric, one that
+ * stopped printing, or too little overlap. `minBars` (default 50) mirrors the engines' own floors.
  */
 export async function loadSignalSeries(
   ticker: string,
@@ -147,5 +155,8 @@ export async function loadSignalSeries(
   if (!raw || !raw.adjCloses?.length || !pts.length) return null;
   const f = filterByDateRange(raw, opts?.dateRange ?? null);
   const s = splitOntoPrice(pts, f.dates, f.adjCloses, { volumes: f.volumes, metric });
+  // Stopped before the range's last bar: no current signal, so no run (a range ending while it
+  // still printed works).
+  if (s.stopped) return null;
   return s.dates.length >= (opts?.minBars ?? 50) ? s : null;
 }

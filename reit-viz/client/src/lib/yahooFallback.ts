@@ -21,10 +21,12 @@ export interface YahooDaily {
 }
 
 import { boundedSet } from "@/lib/boundedCache";
+import { onDataCleared } from "@/lib/dataCaches";
 
 // Bounded: full-history OHLCV per symbol; eviction just refetches later.
 const YAHOO_CACHE_CAP = 150;
 const yahooCache = new Map<string, Promise<YahooDaily | null>>();
+onDataCleared(() => yahooCache.clear());
 
 /** Fetch normalized daily OHLCV for an arbitrary Yahoo symbol, or null if none. */
 export function fetchYahooDaily(symbol: string): Promise<YahooDaily | null> {

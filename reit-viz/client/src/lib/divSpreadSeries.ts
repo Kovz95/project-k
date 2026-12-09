@@ -13,6 +13,7 @@
 import { fetchStaticSeries } from "@/lib/macroStatic";
 import { getMetricSeries, type TimeValue } from "@/lib/dataService";
 import { spreadSeries } from "@/lib/divSpreadMath";
+import { onDataCleared } from "@/lib/dataCaches";
 
 export { spreadSeries };
 
@@ -43,6 +44,7 @@ function rateSeries(tenorId: string): Promise<TimeValue[]> {
 }
 
 const cache = new Map<string, Promise<TimeValue[]>>();
+onDataCleared(() => { cache.clear(); rateCache.clear(); });
 
 export function divSpreadSeries(symbol: string, metric: string): Promise<TimeValue[]> {
   const def = divSpreadDef(metric);

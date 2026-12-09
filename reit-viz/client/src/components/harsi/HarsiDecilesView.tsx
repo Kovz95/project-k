@@ -286,7 +286,7 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
               // HARSI on the metric (carried onto price dates, no lookahead; H = L = C), returns on price.
               const pts = metricPointsUpTo(Object.values(metricAll?.[t.ticker] ?? {})[0] ?? [], raw.dates[n - 1]);
               const ss = pts.length ? splitOntoPrice(pts, raw.dates, raw.adjCloses, { metric }) : null;
-              if (!ss || ss.dates.length < 300) { noMetric++; }
+              if (!ss || ss.dates.length < 300 || ss.stopped) { noMetric++; } // none, too short, or stopped
               else {
                 const gate = densityGate("seasonal", pts.filter((p) => p.time >= ss.dates[0]));
                 if (gate.verdict === "block") { blocked.push(t.ticker); blockReason = gate.reason; }

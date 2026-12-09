@@ -15,7 +15,7 @@ import { scannerPairRow, tradeHitOf, scannerPairAlertScore, SCANNER_PAIR_ALERT, 
 import { fetchDailyAnySymbol, fetchDailyMetric } from "@/lib/mtfData";
 import { isPriceMetric } from "@shared/metricChange";
 import type { GateResult } from "@shared/metricDensity";
-import { alignMetricOnPrice, metricWindowGate, type MetricPt } from "@/lib/metricOnPrice";
+import { alignMetricOnPrice, metricMaxStaleDays, metricWindowGate, type MetricPt } from "@/lib/metricOnPrice";
 import { directionWords } from "@/lib/metricDirection";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -143,7 +143,7 @@ export async function loadScannerSignal(ticker: string, metric: string, asOf?: s
     const md = await fetchDailyMetric(ticker, metric).catch(() => null);
     pts = md ? md.dates.map((time, i) => ({ time, value: md.closes[i] })) : [];
   }
-  const aligned = alignMetricOnPrice(prices, pts);
+  const aligned = alignMetricOnPrice(prices, pts, metricMaxStaleDays(metric));
   if (!aligned) return { ok: false, reason: pts.length ? `${metric} has stopped updating` : `no ${metric}` };
   const gate = metricWindowGate("seasonal", pts, aligned.prices);
   if (gate?.verdict === "block") return { ok: false, reason: gate.reason, gate };

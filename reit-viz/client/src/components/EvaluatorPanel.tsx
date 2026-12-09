@@ -2088,6 +2088,11 @@ function HitConditionsTable({
           </Hinted>
         </label>
         <ValuationAsOfChip tickers={[context.fundTicker]} compact testId="hit-conditions-asof-chip" />
+        {context.bar === "hourly" && (
+          <span className="text-[10px] text-muted-foreground" title="Multiples and yields have one value a day, at the close. An hourly bar uses the last finished day's, so a signal never reads a close that hasn't happened yet." data-testid="hit-conditions-daily-note">
+            valuations: daily close, used from the next session
+          </span>
+        )}
         {/* Parsed fundamentals of the evaluated company as extra features */}
         {(addableFundamentals.length > 0 || extraMetrics.length > 0) && (
           <label className="flex items-center gap-1">

@@ -102,6 +102,7 @@ import { getPatternSettings } from "@/lib/patternSettings";
 import ExportMenu from "@/components/ExportMenu";
 import { panePairOf, seedFitsPane } from "@/lib/seedPane";
 import { heldFromTime, useValuationAsOf } from "@/lib/valuationAsOf";
+import { DailyValuationMark } from "@/components/ValuationAsOf";
 
 // ── Gradient color helper for color-by-variable ──
 // Maps normalised [0,1] → red→yellow→green hex
@@ -6573,6 +6574,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
             {paneSeries.length} series
           </span>
         )}
+        {intraday && !hideValuationAsOf && <DailyValuationMark series={paneSeries as any} />}
         {fundamentalLatest.map((f) => (
           <span
             key={f.id}

@@ -24,10 +24,12 @@ import { useBaskets, type Basket } from "@/lib/useBaskets";
 import { AUTO_BASKET_GROUP_LABELS, groupAutoBaskets, isAutoBasketId, listedBaskets } from "@/lib/autoBaskets";
 import { fetchBasketOhlcFor } from "@/lib/basketMetricSeries";
 import { ensureSeries, type SeriesCache } from "@/lib/bookCorrLoad";
-import { getMultiMetricForAllTickers, getMetricTrailingForTickers } from "@/lib/dataService";
+import { getMultiMetricForAllTickers, getMetricTrailingForTickers, type MetricTrail } from "@/lib/dataService";
 import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { ValuationAsOfChip, ValuationRowMark } from "@/components/ValuationAsOf";
+import { onDataCleared } from "@/lib/dataCaches";
+import { useDataRev } from "@/lib/dataRefresh";
 import {
   PERIODS, PERIOD_LABEL, dayToIso, isoToDay, moveZ, percentileOf, periodBars, periodReturn, periodStartDay, summarize, zScores,
   type BasketSummary, type PeriodKey, type Series,
@@ -58,6 +60,7 @@ type Bench = string; // "universe" | "universe-eq" | "VNQ" | "SPY" | a basket id
 // Module caches: kept while the app is open, so switching tabs doesn't refetch.
 const seriesCache: SeriesCache = new Map();
 const indexCache = new Map<string, Promise<Series | null>>();
+onDataCleared(() => { seriesCache.clear(); indexCache.clear(); });
 
 function basketKey(b: Pick<Basket, "tickers" | "weighting" | "rebalance" | "customWeights" | "volLookback">): string {
   return JSON.stringify([[...b.tickers].sort(), b.weighting, b.rebalance, b.customWeights ?? {}, b.volLookback]);
@@ -183,6 +186,7 @@ export default function BasketPerformance() {
   // ── Load prices ──
   const [loading, setLoading] = useState<{ done: number; total: number; phase: string } | null>(null);
   const [dataRev, setDataRev] = useState(0);
+  const storeRev = useDataRev(); // the nightly price update, under an open page
   const indexes = useRef(new Map<string, Series | null>());
   const runId = useRef(0);
   const memberSyms = useMemo(() => {
@@ -229,7 +233,7 @@ export default function BasketPerformance() {
     })().catch(() => { if (id === runId.current) setLoading(null); });
     return () => ctrl.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loadKey, allTickers.length]);
+  }, [loadKey, allTickers.length, storeRev]);
 
   // ── Compute ──
   const memberSeries = useCallback((t: string): Series | null => {
@@ -570,15 +574,16 @@ function MemberTable(props: {
 }) {
   const { b, periods, activeSort, asOfDay, basketRets, summary, memberRet, memberSeries, nameOf, metric } = props;
   const tickers = useMemo(() => [...new Set(b.tickers.map((t) => t.toUpperCase()))], [b.tickers]);
-  // Valuation: latest value, z vs basket peers, percentile vs own last 5 years.
+  // Valuation on the page's as-of day: value, z vs basket peers, percentile vs own last 5 years.
+  const asOfIso = asOfDay === asOfDay ? dayToIso(asOfDay) : undefined;
   const [val, setVal] = useState<{ metric: string; v: Map<string, number>; pct: Map<string, number> } | null>(null);
   useEffect(() => {
     let alive = true;
     setVal(null);
     (async () => {
       const [rows, trail] = await Promise.all([
-        getMultiMetricForAllTickers([metric]).catch(() => [] as any[]),
-        getMetricTrailingForTickers(tickers, metric, 1260).catch(() => ({} as Record<string, number[]>)),
+        getMultiMetricForAllTickers([metric], asOfIso).catch(() => [] as any[]),
+        getMetricTrailingForTickers(tickers, metric, 1260, asOfIso).catch(() => ({} as Record<string, MetricTrail>)),
       ]);
       if (!alive) return;
       const v = new Map<string, number>();
@@ -588,14 +593,14 @@ function MemberTable(props: {
       }
       const pct = new Map<string, number>();
       for (const t of tickers) {
-        const h = trail[t] ?? [];
+        const h = trail[t]?.values ?? [];
         const x = v.get(t);
         if (x !== undefined) pct.set(t, percentileOf(x, h));
       }
       setVal({ metric, v, pct });
     })();
     return () => { alive = false; };
-  }, [tickers, metric]);
+  }, [tickers, metric, asOfIso]);
   const valZ = useMemo(() => {
     const m = new Map<string, number>();
     if (!val) return m;
@@ -638,7 +643,7 @@ function MemberTable(props: {
         <span className="text-muted-foreground">{tickers.length} names · weighting {b.weighting.replace("_", " ")}</span>
         <span className="ml-auto text-muted-foreground">Valuation</span>
         <MetricPicker value={metric} onChange={props.setMetric} symbols={tickers} testId="bp-metric" triggerClassName="h-6 min-w-[150px] font-mono text-[11px]" />
-        <ValuationAsOfChip metrics={[metric]} tickers={tickers} testId="bp-asof-chip" />
+        <ValuationAsOfChip metrics={[metric]} tickers={tickers} asOf={asOfIso} testId="bp-asof-chip" />
         <Hinted id="bp-open-ranking"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" data-testid="bp-open-ranking"
           onClick={() => {
             // Ranking's basket scope reads this key when it mounts (components/BasketScopeSelect).

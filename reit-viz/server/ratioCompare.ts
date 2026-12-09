@@ -13,6 +13,8 @@ import fs from "fs";
 import path from "path";
 import { rleDecode, type RleArray } from "./realign";
 import { yieldToLoop } from "./dataWriteLock";
+import { readExtensionState, readOverlay } from "./priceExtension";
+import { restoreCells } from "./priceOverlay";
 
 export type RatioSource = "workbook" | "computed";
 /** Per ratio, per ticker: dates compared, median |a ÷ b − 1|, share within 0.5%. */
@@ -51,11 +53,15 @@ function agreement(a: (number | null)[], b: (number | null)[]) {
   };
 }
 
-/** Ratios in a freshly parsed output dir vs the live dataset, on shared dates. */
+/** Ratios in a freshly parsed output dir vs the live dataset, on shared dates. The live side is the
+ *  last workbook's own values: without the days the price update added, and with the workbook's
+ *  values back on the rows it overlaid, or the report would compare the new sheet with our sums. */
 export async function compareRatiosWithLive(parsedDir: string, parsedDates: string[], dataDir: string): Promise<RatioAgreement> {
   const out: RatioAgreement = {};
   let liveDates: string[] = [];
   try { liveDates = JSON.parse(fs.readFileSync(path.join(dataDir, "dates.json"), "utf8")); } catch { return out; }
+  const ext = readExtensionState(dataDir), cells = readOverlay(dataDir)?.cells ?? {};
+  if (ext.state === "extended" && ext.workbookLen && liveDates.length === ext.totalLen) liveDates = liveDates.slice(0, ext.workbookLen);
   const liveIdx = new Map(liveDates.map((d, i) => [d, i] as const));
   const parsedTickerDir = path.join(parsedDir, "tickers");
   if (!fs.existsSync(parsedTickerDir)) return out;
@@ -74,6 +80,7 @@ export async function compareRatiosWithLive(parsedDir: string, parsedDates: stri
       if (!isRatioMetric(name) || !live[name]) continue;
       const a = rleDecode(parsed[name], parsedDates.length);
       const liveDense = rleDecode(live[name], liveDates.length);
+      restoreCells({ [name]: liveDense }, liveIdx, cells[ticker] ?? []);
       const b = parsedDates.map((d) => { const i = liveIdx.get(d); return i == null ? null : liveDense[i]; });
       const ag = agreement(a, b);
       if (ag) (out[name] ??= {})[ticker] = ag;

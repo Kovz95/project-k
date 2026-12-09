@@ -49,6 +49,7 @@ import type { Hint } from "@/lib/hints/types";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { useUniversePin } from "@/lib/universePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
+import { onDataCleared } from "@/lib/dataCaches";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -541,6 +542,7 @@ async function loadTargetSeries(params: {
 // every constituent). The workbook may not contain SPY, so fall back to the
 // server's Yahoo price cache.
 let spySeriesPromise: Promise<{ dates: string[]; closes: number[] } | null> | null = null;
+onDataCleared(() => { spySeriesPromise = null; });
 function loadSpySeries(): Promise<{ dates: string[]; closes: number[] } | null> {
   if (!spySeriesPromise) {
     spySeriesPromise = (async () => {

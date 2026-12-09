@@ -44,12 +44,12 @@ import { onBeforeDataWrite, onDataWritten, withDataWrite, yieldToLoop } from "./
 import { DATA_MODES, getActiveMode, type DataMode } from "./dataMode";
 import { fetchYahooPrices, type YahooPriceData } from "./yahooPrices";
 import { findBadDates, overlayName, restoreCells, type Dense, type NameSeries, type OverlayCell, type OverlayFile } from "./priceOverlay";
-import { fillStoppedDays, makePriceStat, tailFor } from "./priceTail";
+import { fillStoppedDays, fillStoppedMultiples, makePriceStat, tailFor } from "./priceTail";
 import { ANCHOR_DAYS, lastClosedDay, pickBars, type BarSource, type PriceBars, type ScaledBar } from "./priceSources";
 import { fetchAlertBars } from "./alertPriceBars";
 // The anchor test lives with the source logic now; scripts/test-price-anchor.ts imports it from here.
 export { anchorK, isPlaceholderRow } from "./priceSources";
-import { rescaleWithClose } from "@shared/valuationRules";
+import { priceEarningsEstimate, rescaleWithClose } from "@shared/valuationRules";
 
 const LABEL = "price-extension";
 const OHLC = ["open", "high", "low", "close"] as const;
@@ -119,6 +119,9 @@ export interface ExtensionState {
   /** Names whose workbook closes stopped early, filled inside the workbook range
    *  from a price source (overlay cells, put back by the strip). */
   filled?: Record<string, { from: string; to: string; days: number }>;
+  /** Names with multiples the vendor stopped before their closes, filled as close ÷ estimate
+   *  (overlay cells too): name → metrics. */
+  lagFilled?: Record<string, string[]>;
   /** Names anchored on their newest days because their price ratio drifts slowly. */
   drift?: string[];
   /** Skipped names' last workbook close: their prices and multiples stop there. */
@@ -148,8 +151,14 @@ let rerunTimer: ReturnType<typeof setTimeout> | null = null;
 
 const stateFile = (dir: string) => path.join(dir, "price-extension.json");
 const overlayFile = (dir: string) => path.join(dir, "price-overlay.json");
-function readOverlay(dir: string): OverlayFile | null {
+export function readOverlay(dir: string): OverlayFile | null {
   try { const o = JSON.parse(fs.readFileSync(overlayFile(dir), "utf8")); return o && typeof o.cells === "object" ? o : null; } catch { return null; }
+}
+/** Index of the last printed value in a stored series, or −1. */
+function lastPrinted(enc: RleArray): number {
+  let i = 0, last = -1;
+  for (const x of enc) { if (typeof x === "string") i += parseInt(x.slice(1), 10); else { if (x != null) last = i; i++; } }
+  return last;
 }
 const datesFile = (dir: string) => path.join(dir, "dates.json");
 const tickersDir = (dir: string) => path.join(dir, "tickers");
@@ -225,8 +234,9 @@ async function mapLimit<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>): 
  *  shared/valuationRules.ts / server/priceTail.ts / server/priceSources.ts), so
  *  the next run rebuilds.
  *  valuation-v1: PEG moves with price; 10 significant figures.
- *  sources-v1: the alert price database, the drift anchor, stopped names filled. */
-const RULES = "anchor-v2+overlay-v1+valuation-v1+sources-v1";
+ *  sources-v1: the alert price database, the drift anchor, stopped names filled.
+ *  lag-v1: multiples stopped before their closes filled as close ÷ estimate. */
+const RULES = "anchor-v2+overlay-v1+valuation-v1+sources-v1+lag-v1";
 /** Fingerprint of the bars an extension is built from: every Yahoo bar after
  *  `wbLast` (minus the zero-volume phantom "today" row) and the anchor window,
  *  and every alert-database bar read, up to the last closed session `upTo`. */
@@ -311,6 +321,7 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
     type Plan = { ticker: string; file: string; raw: Record<string, RleArray>; lastIdx: number; bars: Map<string, ScaledBar> };
     const sources: Record<string, BarSource> = {};
     const filled: Record<string, { from: string; to: string; days: number }> = {};
+    const lagFilled: Record<string, string[]> = {};
     const drift: string[] = [];
     const current: string[] = [];
     const skippedAsOf: Record<string, string> = {};
@@ -366,6 +377,11 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
         skipped[t] = `${!y || typeof y === "string" ? `Yahoo: ${y || "no data"} · ` : ""}workbook closes stop at ${wbDates[lastIdx]}`;
         skippedAsOf[t] = wbDates[lastIdx]; writeOverlay(); continue;
       }
+      // Multiples that stop before the closes do (before the closes themselves are carried on).
+      if (Object.entries(raw).some(([m, arr]) => priceEarningsEstimate(m) && Array.isArray(arr) && lastPrinted(arr) < lastIdx)) {
+        const lag = fillStoppedMultiples(decoded(), wbDates, lastIdx);
+        if (lag.length) { cells.push(...lag); lagFilled[t] = [...new Set(lag.map((c) => c.m))]; }
+      }
       const ohl = OHLC.filter((m) => m !== "close" && Array.isArray(raw[m])).map((m) => rleDecode(raw[m], n));
       const pick = pickBars({ wbDates, close, lastIdx, ohl, yahoo: y, alert: alertRes.bars.get(t) ?? (alertRes.error ? `${ALERT_UNREAD}${alertRes.error})` : "no listing with bars"), today });
       if ("error" in pick) {
@@ -420,9 +436,10 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
     const nFilled = Object.keys(filled).length, nAlert = Object.values(sources).filter((s) => s !== "yahoo").length;
     const overlayMsg = (overlayInfo ? `; ${overlayInfo.dates.length} workbook rows set to Yahoo's bar (${overlayInfo.dates.join(", ")})` : "")
       + (nFilled ? `; ${nFilled} names' stopped closes filled (${Object.entries(filled).map(([t, f]) => `${t} ${f.from}→${f.to}`).join(", ")})` : "")
+      + (Object.keys(lagFilled).length ? `; stopped multiples filled (${Object.entries(lagFilled).map(([t, ms]) => `${t} ${ms.join(" + ")}`).join(", ")})` : "")
       + (nAlert ? `; ${nAlert} names with alert-database bars` : "")
       + (alertRes.error ? `; alert price database not read: ${alertRes.error}` : "");
-    const sourceInfo = { sources, filled, drift, skippedAsOf, alertDb: { names: alertRes.bars.size, ...(alertRes.error ? { error: alertRes.error } : {}) } };
+    const sourceInfo = { sources, filled, lagFilled, drift, skippedAsOf, alertDb: { names: alertRes.bars.size, ...(alertRes.error ? { error: alertRes.error } : {}) } };
 
     // New axis days: those at least a quarter of the extended names traded
     // (drops a lone foreign holiday bar / stray row).

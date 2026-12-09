@@ -39,6 +39,7 @@ import { onWall, postWall, currentGeom, WIN_ID } from "@/lib/wallChannel";
 import { useRegimeBands } from "@/lib/regimeShading";
 import { REGIME_PRESETS } from "@shared/macroRegimes";
 import { ValuationAsOfChip } from "@/components/ValuationAsOf";
+import { useDataRev } from "@/lib/dataRefresh";
 import {
   useWalls, useWallTickers, priceOnlyTileNote, wallPageTickers, wallPageSize, upsertWall, removeTickerFromWall, materializeSlots, wallOverviewUrl,
   effectiveTileTemplate, setTileOverride, wallPairOpt, applyTileEdit, clearTileEdits, wallTilesDiffer,
@@ -176,6 +177,7 @@ export default function WallPage() {
   // focusTicker. Definition changes arrive through useWalls (type "walls").
   const [hlTicker, setHlTicker] = useState<string | null>(null);
   const [dataKey, setDataKey] = useState(0);
+  const dataRev = useDataRev();
   useEffect(() => {
     if (!wallId) return;
     const hello = () => postWall({ type: "hello", wallId, page, win: WIN_ID, geom: currentGeom(), t: Date.now() });
@@ -276,7 +278,7 @@ export default function WallPage() {
     })).then(() => { if (alive) setShown({ tickers: target, tiles: next }); });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [targetTickers.join(","), metricsKey, dataKey, pairOpt ? [...pairOpt.legs].join(",") : ""]);
+  }, [targetTickers.join(","), metricsKey, dataKey, dataRev, pairOpt ? [...pairOpt.legs].join(",") : ""]);
 
   // ── indicators: the canonical IndicatorsPanel, scoped to this page's tiles ──
   // Single-pane edits become that ticker's override; "apply to all" becomes

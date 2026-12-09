@@ -11,6 +11,7 @@ import { isDefaultMetricName } from "@/lib/defaultEarningsMetric";
 import { boundedSet } from "@/lib/boundedCache";
 import { ratioSeries } from "@/lib/pairValuation";
 import { splitPairKey } from "@/lib/wallPairs";
+import { onDataCleared } from "@/lib/dataCaches";
 
 const cache = new Map<string, Promise<TimeValue[]>>();
 const CACHE_CAP = 400; // 8 windows × 8 tiles × a few metrics, per realm
@@ -77,6 +78,7 @@ export function clearWallSeriesCache(): void {
 
 // ── latest value of one metric for every workbook ticker (wall sort) ──
 const latestCache = new Map<string, { at: number; p: Promise<Map<string, number | null>> }>();
+onDataCleared(() => { cache.clear(); latestCache.clear(); });
 const LATEST_TTL_MS = 5 * 60 * 1000;
 
 export function fetchLatestValues(metric: string): Promise<Map<string, number | null>> {

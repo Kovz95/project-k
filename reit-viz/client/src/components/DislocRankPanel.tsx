@@ -2,7 +2,7 @@
 // their OWN track record — when this spread was stretched this way before, did
 // fading it pay? Validate tests that ranking month by month across every pair
 // in scope. Kernel lib/dislocRank, worker workers/dislocRank.worker.ts.
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, Loader2, Pin, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,6 +14,7 @@ import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { DR_DEFAULTS, DR_RANK_BY, drScore, type DRCfg, type DRPairNow, type DRRankBy, type DRValidateResult, type TickerSeries } from "@/lib/dislocRank";
 import { loadDislocSeries } from "@/lib/dislocRankLoad";
 import type { DislocationRow } from "@/lib/correlationDislocationScan";
+import { onDataCleared } from "@/lib/dataCaches";
 
 const pct = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 const fmt = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
@@ -55,6 +56,7 @@ export function DislocRankPanel({ rows, scopeMeta, onPin }: {
   const [err, setErr] = useState("");
   const abortRef = useRef<AbortController | null>(null);
   const cache = useRef(new Map<string, TickerSeries | null>());
+  useEffect(() => onDataCleared(() => cache.current.clear()), []);
 
   const cfgKey = JSON.stringify(cfg);
   const rowKey = rows.map((r) => `${r.a}/${r.b}`).join(",");

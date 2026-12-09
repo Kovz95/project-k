@@ -19,7 +19,7 @@ import { fetchIntradayBars, type IntradayBar } from "@/lib/fetchIntradayBars";
 import { splitPairSymbol as splitPairShared } from "@/lib/pairSymbol";
 import { fetchDailyAnySymbol, fetchDailyMetric, ratioOhlc, isMonthComplete, type DailySeriesInput } from "@/lib/mtfData";
 import { isPriceMetric } from "@shared/metricChange";
-import { alignMetricOnPrice, metricWindowGate, type MetricPt } from "@/lib/metricOnPrice";
+import { alignMetricOnPrice, metricMaxStaleDays, metricWindowGate, type MetricPt } from "@/lib/metricOnPrice";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { dateOfTimestamp } from "@/lib/chartFrequency";
 import type { SlopeFreq } from "@/lib/maSlope";
@@ -254,7 +254,7 @@ export async function loadSlopeSeriesFor(symbol: string, freq: SlopeFreq, asOf?:
   const adj = daily.adjCloses.length === daily.dates.length ? daily.adjCloses : daily.closes;
   const prices: MetricPt[] = daily.dates.map((time, i) => ({ time, value: adj[i] }));
   const pts: MetricPt[] = md ? md.dates.map((time, i) => ({ time, value: md.closes[i] })) : [];
-  const aligned = alignMetricOnPrice(prices, pts);
+  const aligned = alignMetricOnPrice(prices, pts, metricMaxStaleDays(m));
   if (!aligned) return { ok: false, reason: pts.length ? `${m} has stopped updating` : `no ${m}` };
   const gate = metricWindowGate(freq === "monthly" ? "monthly-view" : "seasonal", pts, aligned.prices);
   if (gate?.verdict === "block") return { ok: false, reason: gate.reason };

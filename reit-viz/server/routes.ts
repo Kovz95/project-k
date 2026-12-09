@@ -66,10 +66,11 @@ import {
   type ClassOverrideMap,
 } from "./classificationOverrides";
 import { isRetiredMetric } from "../shared/retiredMetrics";
+import { toDateRuns, type DateRuns } from "@shared/dateRuns";
 
 // Ticker data lives in the active mode's folder (data/modes/<mode>/, server/dataMode.ts); shared caches in data/.
 
-function readExtensionStateSync(): { state?: string; workbookLastDate?: string; extendedThrough?: string; extended?: number; skipped?: Record<string, string> } {
+function readExtensionStateSync(): { state?: string; workbookLastDate?: string; extendedThrough?: string; extended?: number; appliedAt?: string; skipped?: Record<string, string> } {
   try { return JSON.parse(fs.readFileSync(path.join(modeDataDir(), "price-extension.json"), "utf-8")); } catch { return {}; }
 }
 
@@ -903,13 +904,14 @@ export async function registerRoutes(server: Server, app: Express) {
   }
 
   // ── Batch trailing values for all tickers (valuation overview, heatmap sparklines) ──
-  // POST body: { metric: "P/FFO FY2", trailingDays?: 1260 }
+  // POST body: { metric: "P/FFO FY2", trailingDays?: 1260, end?: "2026-03-31" (the last date read) }
   // Returns: { data: { ADC: { current: 15.2, values: [...], dates: [...] }, ... } }
   app.post("/api/batch-trailing", cachedScanRoute("/api/batch-trailing", async (req, res) => {
     try {
-      const { metric, trailingDays = 1260 } = req.body as {
+      const { metric, trailingDays = 1260, end } = req.body as {
         metric: string;
         trailingDays?: number;
+        end?: string;
       };
       if (!metric) {
         return res.status(400).json({ error: "metric required" });
@@ -920,6 +922,8 @@ export async function registerRoutes(server: Server, app: Express) {
 
       const datesPath = path.join(modeDataDir(), "dates.json");
       const allDates: string[] = fs.existsSync(datesPath) ? readJSON(datesPath) : [];
+      let endIdx = allDates.length - 1;
+      if (end) while (endIdx >= 0 && allDates[endIdx] > end) endIdx--;
 
       const mult = metricDisplayMult(metric);
 
@@ -938,13 +942,13 @@ export async function registerRoutes(server: Server, app: Express) {
           // Build sorted pairs array filtered to valid date range
           const pairs: [number, number][] = [];
           for (const [idx, val] of decoded.entries()) {
-            if (idx < allDates.length) pairs.push([idx, val]);
+            if (idx <= endIdx) pairs.push([idx, val]);
           }
           pairs.sort((a, b) => a[0] - b[0]);
           const lastN = pairs.slice(-trailingDays);
           if (lastN.length === 0) continue;
           // Series that stopped updating has no CURRENT value (shared freshness rule).
-          if (!isFreshAt(metric, lastN[lastN.length - 1][0], allDates.length - 1)) continue;
+          if (!isFreshAt(metric, lastN[lastN.length - 1][0], endIdx)) continue;
 
           result[ticker] = {
             current: lastN[lastN.length - 1][1] * mult,
@@ -962,7 +966,8 @@ export async function registerRoutes(server: Server, app: Express) {
 
   // ── Batch trailing for MULTIPLE metrics at once ──
   // POST body: { metrics: ["P/FFO FY2", "Dividend Yield", ...], trailingDays: 250 }
-  // Returns: { data: { "P/FFO FY2": { ADC: { current, values }, ... }, ... } }
+  // Returns: { data: { "P/FFO FY2": { ADC: { current, values, runs }, ... }, ... } }
+  // (`runs` = the values' global date indices, shared/dateRuns)
   app.post("/api/batch-trailing-multi", async (req, res) => {
     try {
       const { metrics, trailingDays = 1260 } = req.body as {
@@ -982,8 +987,8 @@ export async function registerRoutes(server: Server, app: Express) {
       const files = fs.readdirSync(tickerDir).filter(f => f.endsWith(".json"));
       const cacheKey = "batch-trailing-multi:" + JSON.stringify({ metrics, trailingDays });
       const payload = await cachedScan(cacheKey, tickerDataSignature(tickerDir, files), async () => {
-        // Result shape: { metricName: { ticker: { current, values } } }
-        const result: Record<string, Record<string, { current: number | null; values: number[] }>> = {};
+        // Result shape: { metricName: { ticker: { current, values, runs } } }
+        const result: Record<string, Record<string, { current: number | null; values: number[]; runs: DateRuns }>> = {};
         for (const m of metrics) result[m] = {};
         const lastGlobalIdx = getDates().length - 1;
 
@@ -1008,6 +1013,7 @@ export async function registerRoutes(server: Server, app: Express) {
               result[metric][ticker] = {
                 current: lastN[lastN.length - 1][1] * mult,
                 values: lastN.map(p => p[1] * mult),
+                runs: toDateRuns(lastN.map((p) => p[0])),
               };
             }
           } catch { /* skip */ }
@@ -5077,6 +5083,10 @@ export async function registerRoutes(server: Server, app: Express) {
           return Object.keys(ext.skipped ?? {}).filter((t) => !hidden.has(t.toUpperCase())).length;
         })(),
         lastUpdated: stat.mtime.toISOString(),
+        mode: getActiveMode(),
+        // Changes when the stored data does (client lib/dataRefresh): when the daily price
+        // update was applied; null while a write has it taken off and not yet put back.
+        dataStamp: extended ? ext.appliedAt ?? null : ext.appliedAt ? null : `workbook:${dates[dates.length - 1] ?? ""}`,
       });
     } catch (e: any) {
       res.status(500).json({ error: e.message });

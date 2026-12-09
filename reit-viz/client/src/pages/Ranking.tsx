@@ -6,7 +6,7 @@ import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { getMultiMetricForAllTickers, getMetricTrailing, getMetricTrailingForTickers, formatMetricDisplay, formatMetricValue, metricDecimals, getRevisionMomentumAll, getTickersCacheSync, getTickers, getMetricSeries } from "@/lib/dataService";
+import { getMultiMetricForAllTickers, getMetricTrailingForTickers, type MetricTrail, formatMetricDisplay, formatMetricValue, metricDecimals, getRevisionMomentumAll, getTickersCacheSync, getTickers, getMetricSeries } from "@/lib/dataService";
 import {
   WINDOW_OPTIONS,
   BASIS_FAMILIES,
@@ -463,9 +463,20 @@ const AVG_PRESETS = [
   { label: "250-day avg", value: "250" },
 ];
 
+/** A column's shared date span: its names' median first day → their latest. One span per column, so a
+ *  name whose data starts later or stops earlier is drawn there, not stretched to the full width. */
+export function trailSpan(trails: MetricTrail[]): [number, number] | null {
+  const own = trails.filter((t) => t.dates.length > 1);
+  if (!own.length) return null;
+  const first = own.map((t) => t.dates[0]).sort()[Math.floor((own.length - 1) / 2)];
+  const last = own.map((t) => t.dates[t.dates.length - 1]).sort()[own.length - 1];
+  return first < last ? [Date.parse(first), Date.parse(last)] : null;
+}
+
 // Sparkline mini canvas renderer
-function Sparkline({ values, currentValue, width = 80, height = 24 }: {
-  values: number[];
+function Sparkline({ trail, span, currentValue, width = 80, height = 24 }: {
+  trail: MetricTrail | undefined;
+  span: [number, number] | null;
   currentValue: number | null;
   width?: number;
   height?: number;
@@ -474,13 +485,17 @@ function Sparkline({ values, currentValue, width = 80, height = 24 }: {
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || values.length < 2) return;
+    if (!canvas || !trail || !span) return;
+    const at = trail.dates.map((d) => Date.parse(d));
+    const from = at.findIndex((t) => t >= span[0]);
+    const values = from < 0 ? [] : trail.values.slice(from);
     const ctx = canvas.getContext("2d")!;
     const dpr = window.devicePixelRatio || 1;
     canvas.width = width * dpr;
     canvas.height = height * dpr;
     canvas.style.width = `${width}px`;
     canvas.style.height = `${height}px`;
+    if (values.length < 2) return;
     ctx.scale(dpr, dpr);
 
     const min = Math.min(...values);
@@ -489,6 +504,7 @@ function Sparkline({ values, currentValue, width = 80, height = 24 }: {
     const pad = 2;
     const plotW = width - 2 * pad;
     const plotH = height - 2 * pad;
+    const xOf = (i: number) => pad + ((at[from + i] - span[0]) / (span[1] - span[0])) * plotW;
 
     ctx.clearRect(0, 0, width, height);
 
@@ -501,7 +517,7 @@ function Sparkline({ values, currentValue, width = 80, height = 24 }: {
     ctx.strokeStyle = "rgba(14, 165, 233, 0.5)";
     ctx.lineWidth = 1;
     for (let i = 0; i < values.length; i++) {
-      const x = pad + (i / (values.length - 1)) * plotW;
+      const x = xOf(i);
       const y = pad + plotH - ((values[i] - min) / range) * plotH;
       if (i === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
@@ -512,13 +528,13 @@ function Sparkline({ values, currentValue, width = 80, height = 24 }: {
     if (currentValue !== null) {
       const cy = pad + plotH - ((currentValue - min) / range) * plotH;
       ctx.beginPath();
-      ctx.arc(pad + plotW, cy, 2.5, 0, Math.PI * 2);
+      ctx.arc(xOf(values.length - 1), cy, 2.5, 0, Math.PI * 2);
       ctx.fillStyle = "#0ea5e9";
       ctx.fill();
     }
-  }, [values, currentValue, width, height]);
+  }, [trail, span, currentValue, width, height]);
 
-  if (values.length < 2) return <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/85">—</span>;
+  if ((trail?.values.length ?? 0) < 2) return <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/85">—</span>;
   return <canvas ref={canvasRef} style={{ width, height }} />;
 }
 
@@ -540,7 +556,7 @@ interface CompositeRow extends ClassifiedBase {
   histPctile: Record<string, number | null>;
   /** Historical z-score: (current - trailingMean) / trailingStd */
   histZScore: Record<string, number | null>;
-  sparklineData: Record<string, number[]>;
+  sparklineData: Record<string, MetricTrail | undefined>;
 }
 
 export default function Ranking({ initialTab = "table", initialTemplate }: { initialTab?: RankingTab; initialTemplate?: string } = {}) {
@@ -869,17 +885,17 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
 
   // Fetch sparkline/historical data for each ticker's metrics
   const { data: sparklineMap = {} } = useQuery({
-    queryKey: ["sparklines", metrics.join(","), sparklineLookback],
+    queryKey: ["sparklines", metrics.join(","), sparklineLookback, dateInput],
     queryFn: async () => {
-      const map: Record<string, Record<string, number[]>> = {};
+      const map: Record<string, Record<string, MetricTrail>> = {};
       // Only fetch for tickers that have data
       const tickers = rawRows.filter(r => Object.values(r.values).some(v => v !== null)).map(r => r.ticker);
       // One batch request per metric (not every ticker's full history).
       for (const metric of metrics) {
-        const byTicker = await getMetricTrailingForTickers(tickers, metric, sparklineLookback);
-        for (const [ticker, vals] of Object.entries(byTicker)) {
+        const byTicker = await getMetricTrailingForTickers(tickers, metric, sparklineLookback, dateInput || undefined); // a past Date's history ends there
+        for (const [ticker, trail] of Object.entries(byTicker)) {
           if (!map[ticker]) map[ticker] = {};
-          map[ticker][metric] = vals;
+          map[ticker][metric] = trail;
         }
       }
       return map;
@@ -928,6 +944,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
   const activeMetrics = metrics;
   const asOfData = useValuationAsOf();
   const effectiveRawRows = rawRows;
+  const trailSpans = useMemo(() => Object.fromEntries(activeMetrics.map((m) => [m, trailSpan(Object.values(sparklineMap).flatMap((t) => (t[m] ? [t[m]] : [])))])), [sparklineMap, activeMetrics]);
 
   // Build composite rows with Z-scores, percentiles (all classification levels), sparklines
   const compositeRows = useMemo(() => {
@@ -964,7 +981,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
       const groupZScoreMap: Record<string, Record<ClassLevelKey, number | null>> = {};
       const histPctileMap: Record<string, number | null> = {};
       const histZScoreMap: Record<string, number | null> = {};
-      const sparkData: Record<string, number[]> = {};
+      const sparkData: CompositeRow["sparklineData"] = {};
 
       for (const metric of metrics) {
         const z = zScoresByMetric[metric][idx];
@@ -991,8 +1008,9 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
         }
 
         // Historical percentile + historical z-score
-        const trailing = sparklineMap[r.ticker]?.[metric] || [];
-        sparkData[metric] = trailing;
+        const trail = sparklineMap[r.ticker]?.[metric];
+        const trailing = trail?.values ?? [];
+        sparkData[metric] = trail;
         // A print series (parsed fundamentals) is judged on its PRINTS — at
         // least 4 of them (plan P11); a daily metric keeps the > 5 bars gate.
         const own = ownHistorySample(metric, trailing, 6);
@@ -2190,7 +2208,8 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                         {colVis.sparkline && (
                           <td className="px-1 py-1 text-center">
                             <Sparkline
-                              values={row.sparklineData[m] || []}
+                              trail={row.sparklineData[m]}
+                              span={trailSpans[m]}
                               currentValue={val}
                               width={64}
                               height={18}

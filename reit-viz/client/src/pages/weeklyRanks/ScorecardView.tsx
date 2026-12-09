@@ -11,6 +11,7 @@ import { getCloseIndexMap, getDates } from "@/lib/dataService";
 import { callInstances, sortSnapshots, type CallEvent, type CallInstance, type CallMeta, type HistSnapshot } from "@/lib/rankHistory";
 import { scoreRanking, scoreCalls, type Bucket, type Horizon, type PriceBook, type RankingScore, type CallScore, type CloseMap } from "@/lib/rankScorecard";
 import { WR_HINTS } from "@/lib/hints/weeklyRanks";
+import { onDataCleared } from "@/lib/dataCaches";
 
 export type ScHorizon = "since" | "1w" | "1m" | "3m" | "6m" | "1y";
 export type ScBucket = "5" | "10" | "q" | "t";
@@ -46,6 +47,7 @@ export interface ScorecardViewProps {
 // Closes are cached for the session (the data layer caches too; this skips the
 // re-map). Keyed by symbol; a data-mode switch reloads the page anyway.
 const closeCache = new Map<string, Promise<CloseMap>>();
+onDataCleared(() => closeCache.clear());
 export const loadCloses = (t: string) => {
   let p = closeCache.get(t);
   if (!p) { p = getCloseIndexMap(t).catch(() => new Map<number, number>()); closeCache.set(t, p); }

@@ -25,6 +25,8 @@ import { detectFyRolls, fyRollsFromDates, type RollInfo } from "@/lib/attributio
 import { changeBy, carryForwardOntoDates, isPriceMetric, type ChangeMode, type ChangeSpec, type ChangeUnitLabel } from "@shared/metricChange";
 import { clientSeriesChangeSpec } from "@/lib/metricChangeClient";
 import { fetchEarningsHistory, reportedPrints, todayIso, type EarningsHistoryRow } from "@/lib/reportedEarnings";
+import { onDataCleared } from "@/lib/dataCaches";
+import { maxStaleLag } from "@shared/derivedMetrics";
 
 // ── Measure (docs/metric-expansion-partial-plan.md P1) ───────────────────────
 // What the forward stats and the post-print path measure: price (default, every
@@ -242,9 +244,10 @@ export function metricChangeAt(ms: PrintMeasure, a: number, b: number): number |
 }
 
 /** The metric's points onto the price axis AS OF their own dates (a value stamped on day d is
- *  first usable on the first bar ≥ d, never earlier), so no future value leaks backwards. */
-export function alignMeasure(dates: string[], pts: ReadonlyArray<{ time: string; value: number }>): Array<number | null> {
-  return carryForwardOntoDates(pts.filter((p) => Number.isFinite(p.value)).map((p) => ({ time: p.time.slice(0, 10), value: p.value })), dates);
+ *  first usable on the first bar ≥ d, never earlier), so no future value leaks backwards.
+ *  With `metric`, a value older than its freshness window is unknown, not unchanged. */
+export function alignMeasure(dates: string[], pts: ReadonlyArray<{ time: string; value: number }>, metric?: string): Array<number | null> {
+  return carryForwardOntoDates(pts.filter((p) => Number.isFinite(p.value)).map((p) => ({ time: p.time.slice(0, 10), value: p.value })), dates, metric ? maxStaleLag(metric) : Infinity);
 }
 
 /** Every print as a PrintEvent (sorted by date; prints without a reaction bar
@@ -511,6 +514,7 @@ export function reactionBand(reactionRet: number, band = 2): { lo: number; hi: n
  *  Q4 print). [] when the name lacks the series. Cached per ticker × metric. */
 const consCache = new Map<string, Promise<MetricSeriesPoint[]>>();
 let wbLastP: Promise<string | null> | null = null;
+onDataCleared(() => { consCache.clear(); wbLastP = null; });
 /** Last date the workbook itself covers. Past it the price axis is Yahoo-
  *  extended and every estimate series is CARRIED at its last workbook value
  *  (server/priceExtension.ts), so consensus there is unknown, not unchanged. */
@@ -660,7 +664,7 @@ export async function loadPrintEvents(ticker: string, opts?: { asOf?: string; ho
   if (mCfg) {
     const pts = await mPtsP;
     // Aligned onto the as-of-cut dates only, so nothing after `asOf` (or after a bar) is read.
-    const values = alignMeasure(dates, pts);
+    const values = alignMeasure(dates, pts, mCfg.metric);
     const spec = clientSeriesChangeSpec(mCfg.metric, mCfg.mode);
     measure = { values, spec, metric: mCfg.metric, mode: spec.mode, unit: spec.unit, available: values.some((v) => v != null), key: measureKey(mCfg) };
   }

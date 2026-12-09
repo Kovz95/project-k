@@ -47,6 +47,7 @@ import { ATTR_HEAD, ATTR_HELP } from "@/lib/attributionColumns";
 import type { ColHelp } from "@/lib/columns/types";
 import { formatMetricValue } from "@/lib/dataService";
 import { fixedNoNegZero } from "@/lib/dataService";
+import { useDataRev } from "@/lib/dataRefresh";
 
 /** A multiple-context value (now / avg / at-start) in its metric's Data-tab format. */
 const fmtMult = (c: MultipleContext, v: number) => formatMetricValue(v, c.name) || "—";
@@ -140,6 +141,7 @@ export default function AttributionCompare({
   // ── Data loading (cached per symbol; cache flushes on basis/period change) ──
   const cacheRef = useRef(new Map<string, { basis: BasisFamily; aligned: AlignedData } | null>());
   const [rollAdj] = useRollAdjust();
+  const dataRev = useDataRev();
   const [cacheVer, setCacheVer] = useState(0);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const runRef = useRef({ cancelled: false });
@@ -147,7 +149,7 @@ export default function AttributionCompare({
   useEffect(() => {
     cacheRef.current.clear();
     setCacheVer(v => v + 1);
-  }, [basisMode, period, rollAdj]);
+  }, [basisMode, period, rollAdj, dataRev]);
 
   useEffect(() => {
     const missing = symbols.filter(s => !cacheRef.current.has(s));

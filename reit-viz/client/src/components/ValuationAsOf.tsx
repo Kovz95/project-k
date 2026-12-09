@@ -3,11 +3,12 @@
 //                                                             no metric is a valuation
 //   <EvHeldMark metric={m} />                                 "held" beside an EV metric's name
 //   <ValuationRowMark ticker={t} metrics={[…]} />             only on a row that is older
+//   <DailyValuationMark series={pane} />                      hourly bars: the multiple is one value a day
 // Cell tooltips: valuationTitle(asOf, ticker, metric) from @/lib/valuationAsOf.
 import { useMemo } from "react";
 import { Clock3 } from "lucide-react";
 import { useExcludedTickers } from "@/lib/excludedTickers";
-import { asOfDetail, asOfText, EV_HELD_WHY, isHeldEv, olderThanRest, shortDay, summarizeAsOf, useValuationAsOf } from "@/lib/valuationAsOf";
+import { asOfDetail, asOfText, EV_HELD_WHY, isHeldEv, olderThanRest, shortDay, summarizeAsOf, useValuationAsOf, valuationKind } from "@/lib/valuationAsOf";
 import { cn } from "@/lib/utils";
 
 type Names = readonly (string | null | undefined)[];
@@ -43,6 +44,26 @@ export function ValuationAsOfChip({ metrics, tickers, asOf, compact, className, 
     >
       <Clock3 className="h-2.5 w-2.5 flex-shrink-0" aria-hidden />
       {asOfText(s, compact)}
+    </span>
+  );
+}
+
+/** Beside a valuation drawn on hourly bars: it has one value a day, so it steps at each close
+ *  instead of moving with the hourly price. `note` adds how the page uses it. */
+export function DailyValuationMark({ series, note, testId = "valuation-daily" }: {
+  series: readonly { metric: string; visible?: boolean; lastDay?: string }[];
+  note?: string;
+  testId?: string;
+}) {
+  const days = [...new Set(series.flatMap((s) => (s.visible !== false && valuationKind(s.metric) && s.lastDay ? [s.lastDay] : [])))].sort();
+  if (!days.length) return null;
+  return (
+    <span
+      className="whitespace-nowrap rounded border border-border/60 bg-muted/40 px-1 text-[9px] leading-4 text-muted-foreground"
+      title={`This valuation has one value a day, at the close: the last is ${days[days.length - 1]}. It doesn't move with the hourly price.${note ? ` ${note}` : ""}`}
+      data-testid={testId}
+    >
+      daily · as of close {days.map((d) => shortDay(d, days[days.length - 1])).join(" / ")}
     </span>
   );
 }

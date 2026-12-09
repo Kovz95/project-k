@@ -6,11 +6,13 @@
 // kept briefly after, long enough for the second loader to pick it up; each
 // loader's own cache holds the long-lived copy.
 import { API_BASE } from "@/lib/queryClient";
+import { onDataCleared } from "@/lib/dataCaches";
 
 export interface TickerApiJson { dates: string[]; metrics: Record<string, (number | null)[]> }
 
 const SHARE_MS = 60_000;
 const shared = new Map<string, { p: Promise<TickerApiJson | null>; at: number }>();
+onDataCleared(() => shared.clear());
 
 function looksLikeHtml(text: string): boolean {
   return /^\s*</.test(text);

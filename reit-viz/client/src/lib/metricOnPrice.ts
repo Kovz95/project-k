@@ -7,6 +7,7 @@
 //
 // No React / page imports: the Scanner replay worker and the nightly alert adapters load it.
 import { carryForwardOntoDates } from "@shared/metricChange";
+import { maxStaleLag } from "@shared/derivedMetrics";
 import { densityGate, type GateKind, type GateResult } from "@shared/metricDensity";
 
 export type MetricPt = { time: string; value: number };
@@ -15,6 +16,9 @@ export type MetricPt = { time: string; value: number };
  *  treated as stopped: carrying it forward would pass a stale print off as today's reading.
  *  Long enough for quarterly fundamentals reported ~6 weeks after quarter end. */
 export const METRIC_MAX_STALE_DAYS = 200;
+/** The same for one metric: a daily series (a multiple, a yield) has the shared freshness window of
+ *  63 trading days; only prints get the longer one. */
+export const metricMaxStaleDays = (metric: string): number => Math.min(METRIC_MAX_STALE_DAYS, Math.ceil((maxStaleLag(metric) * 7) / 5));
 
 export interface MetricOnPrice {
   /** Price points from the first date the metric is known (same order as the input). */

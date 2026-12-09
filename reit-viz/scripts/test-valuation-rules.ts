@@ -9,7 +9,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import { classifyPriceSeries, looksPriceBasedButUnclassified, priceEarningsEstimate, rescaleWithClose } from "../shared/valuationRules";
-import { MAX_METRIC_LAG, makePriceStat, roundTail, tailFor, type TailInput } from "../server/priceTail";
+import { fillStoppedMultiples, MAX_METRIC_LAG, makePriceStat, roundTail, tailFor, type TailInput } from "../server/priceTail";
 
 let fails = 0;
 const check = (name: string, ok: boolean, detail: unknown = "") => {
@@ -155,6 +155,21 @@ if (replayFile) {
     off.push(...r.off);
   }
   check(`replay of real data (${Object.keys(data.tickers).length} names, ${compared} values compared): predicted = stored within 1e-4`, compared > 0 && off.length === 0, off.slice(0, 15));
+}
+
+// ── a multiple the vendor stopped while the closes went on (fillStoppedMultiples, P4) ──
+{
+  const days = Array.from({ length: 100 }, (_, i) => new Date(Date.UTC(2026, 0, 1) + i * 864e5).toISOString().slice(0, 10));
+  const close = days.map((_, i) => 100 + i), est = days.map((_, i) => (i < 90 ? 5 : 5.5));
+  const stop = (k: number) => close.map((c, i) => (i < k ? c / est[i] : null));
+  const run = (m: Record<string, (number | null)[]>) => { const d = JSON.parse(JSON.stringify({ close, "FFO FY2": est, ...m })); return { cells: fillStoppedMultiples(d, days, 99), d }; };
+  const a = run({ "P/FFO FY2": stop(95) });
+  check("filled with close ÷ that day's estimate, and recorded", a.cells.length === 5 && a.cells.every((c) => c.m === "P/FFO FY2" && c.orig === null) && Math.abs(a.d["P/FFO FY2"][99] - 199 / 5.5) < 1e-8);
+  check("stopped more than 3 months ago: left alone", run({ "P/FFO FY2": stop(30) }).cells.length === 0);
+  check("earnings turned negative: left alone", run({ "P/FFO FY2": stop(95), "FFO FY2": est.map((v, i) => (i < 95 ? v : -1)) }).cells.length === 0);
+  check("a multiple that isn't close ÷ estimate: left alone", run({ "P/FFO FY2": stop(95).map((v) => v && v * 1.02) }).cells.length === 0);
+  check("an estimate that stopped too is carried 5 days, no further", run({ "P/FFO FY2": stop(80), "FFO FY2": est.map((v, i) => (i < 80 ? v : null)) }).cells.length === 5);
+  check("no estimate series, EV multiples: left alone", run({ "P/E FY1": stop(95), "EV/EBITDA FY2": stop(95) }).cells.length === 0);
 }
 
 console.log(fails ? `\n${fails} FAILED` : "\nall passed");

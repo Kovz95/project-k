@@ -22,6 +22,7 @@ import {
 } from "@/lib/eventSources";
 import { forwardFillOnDates } from "@/lib/guidanceMetrics";
 import { printOrdinalsOnDates, printsKey } from "@/lib/fundamentalSignals";
+import { maxStaleBars } from "@shared/derivedMetrics";
 
 /** Sparse fundamental prints per series key (lib/eventSources fundSeriesKey) —
  *  forward-filled onto the (possibly resampled) bar axis inside computeStudy,
@@ -113,7 +114,7 @@ export function computeStudy(
       if (gate.verdict === "block") { metricBlocked.add(c.id); mcBlocked.push(`${m}: ${gate.reason}`); continue; }
       if (!metricSeries[m]) {
         const lvl = extras?.metricLevel?.[m];
-        metricSeries[m] = { values: carryForwardOntoDates(pts, b.dates), ...(lvl != null ? { level: lvl } : {}) };
+        metricSeries[m] = { values: carryForwardOntoDates(pts, b.dates, maxStaleBars(m, barMode)), ...(lvl != null ? { level: lvl } : {}) };
       }
     }
   }
@@ -125,7 +126,7 @@ export function computeStudy(
   let res: StudyRunResult;
   if (outcome) {
     // Same bars, same hits; forward changes on the outcome metric (as of each bar).
-    const ob: EventBundle = { dates: b.dates, closes: carryForwardOntoDates(extras!.outcomePts!, b.dates) };
+    const ob: EventBundle = { dates: b.dates, closes: carryForwardOntoDates(extras!.outcomePts!, b.dates, maxStaleBars(outcome.metric, barMode)) };
     res = runEventStudy(ob, hits, outcome.mode === "level" ? { horizons, level: outcome.scale } : { horizons });
   } else {
     res = runEventStudy(b, hits, { horizons });

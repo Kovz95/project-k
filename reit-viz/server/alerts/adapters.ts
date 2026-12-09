@@ -1665,7 +1665,7 @@ const heatmapConviction: Adapter = async (spec) => {
   const [snapshot, trailing] = await Promise.all([eng.fetchHeatmapSnapshot(), eng.fetchHeatmapTrailing(spec.trailingDays)]);
   const columns = eng.ALL_COLUMNS.filter((c) => !mc.isMetricUnavailable(c.metric));
   const rows = eng.enrichHeatmapRows(eng.buildHeatmapRows(snapshot as any[]), {
-    columns, reference: spec.reference, trailingMap: eng.buildTrailingMap(trailing), groupBy: spec.groupBy, peerScope: spec.peerScope, asOfOffset: 0,
+    columns, reference: spec.reference, trailingMap: eng.buildTrailingMap(trailing), groupBy: spec.groupBy, peerScope: spec.peerScope, asOfIdx: null,
   });
   const want = new Set(spec.tickers as string[]);
   const ranked = rows.filter((r) => want.has(r.ticker) && r.conviction != null).sort((a, b) => (b.conviction as number) - (a.conviction as number));

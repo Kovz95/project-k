@@ -110,6 +110,7 @@ jobs:
           npx tsx scripts/test-price-overlay.ts
           npx tsx scripts/test-price-extension-run.ts
           npx tsx scripts/test-valuation-asof.ts
+          npx tsx scripts/test-valuation-pages.ts
       - name: Build
         run: npm run build
       - name: Package the release

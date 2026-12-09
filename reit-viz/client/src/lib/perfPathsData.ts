@@ -15,6 +15,7 @@ import {
   type PeriodsSpark, type CalendarSpark, type PathSet, type PathChange,
 } from "@shared/perfPaths";
 import { resampleSeries, barsFor, BAR_UNIT, type BarMode } from "@shared/barMode";
+import { onDataCleared } from "@/lib/dataCaches";
 
 /** Closes on a date axis + which table's pricing rules apply ("composite" = basket / pair rows, priced client-side). */
 export interface PathSource { dates: string[]; c: Float64Array; rules: "server" | "composite"; bars?: Array<{ date: string; close: number }> }
@@ -22,6 +23,7 @@ export interface PathRowLike { ticker: string; isBasket?: boolean; isPair?: bool
 export type BarsByName = Record<string, Array<{ date: string; close: number }>> | undefined;
 
 const srcCache = new Map<string, Promise<PathSource | null>>();
+onDataCleared(() => srcCache.clear());
 const compSrc = new WeakMap<object, PathSource>();
 const compSrcLevel = new WeakMap<object, PathSource>();
 function fromBars(bars: Array<{ date: string; close: number }>, rules: PathSource["rules"], keepNonPositive = false): PathSource {

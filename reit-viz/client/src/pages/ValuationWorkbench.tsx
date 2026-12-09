@@ -43,6 +43,7 @@ import { BullBearLens } from "@/components/valuation/BullBearLens";
 import { BB_HANDOFF_KEY } from "@/components/valuation/BullBearScreenerTab";
 import { readUiSettings, type BBUiSettings } from "@/components/valuation/bullBearControls";
 import { ValuationAsOfChip } from "@/components/ValuationAsOf";
+import { useDataRev } from "@/lib/dataRefresh";
 
 /** P/D valuation metrics that match an Attribution basis (first available wins). */
 const basisMultipleMetrics = (fam: string, period: string): string[] =>
@@ -328,6 +329,7 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
     }
   }, [tickers, activeTicker]);
 
+  const dataRev = useDataRev(); // the nightly price update, under an open page
   // Load single ticker data
   const loadSingle = useCallback(async () => {
     if (!activeTicker) return;
@@ -345,7 +347,7 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
     } finally {
       setLoadingSingle(false);
     }
-  }, [activeTicker, basisMode, basisPeriod, baskets, rollAdj]);
+  }, [activeTicker, basisMode, basisPeriod, baskets, rollAdj, dataRev]);
 
   useEffect(() => { loadSingle(); }, [loadSingle]);
 
@@ -405,7 +407,7 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
     if (mode !== "basket") return;
     if (!basketRunTickers || basketRunTickers.length === 0) { setTableRows([]); return; }
     runTable(basketRunTickers);
-  }, [mode, basketRunTickers, runTable]);
+  }, [mode, basketRunTickers, runTable, dataRev]);
 
   // Equal-weight aggregate across the computed rows (basket summary strip).
   // Column filters on top of the computed rows (tableRows = baseRows).

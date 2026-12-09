@@ -9,6 +9,7 @@
 
 import { getDates, getTickerSlim } from "@/lib/dataService";
 import { boundedSet } from "@/lib/boundedCache";
+import { onDataCleared } from "@/lib/dataCaches";
 
 export interface RatioBar {
   date: string;
@@ -32,6 +33,7 @@ export interface PairRatioData {
 // inside dataService.
 const YAHOO_LEG_CACHE_CAP = 300; // close series per leg; eviction = refetch later
 const yahooLegCache = new Map<string, Promise<{ dates: string[]; closes: number[] } | null>>();
+onDataCleared(() => yahooLegCache.clear());
 
 function fetchYahooLeg(ticker: string): Promise<{ dates: string[]; closes: number[] } | null> {
   const key = ticker.toUpperCase();

@@ -5,7 +5,7 @@
 // The live backend has no /api/metric-series route; the metric comes from
 // GET /api/ticker/<sym> ({ dates, metrics }). See lib/tickerData.ts.
 
-import { fetchTickerRawSlim, getDenseSeries, denseSeriesInputs } from "@/lib/tickerData";
+import { fetchTickerRawSlim, getDenseSeries } from "@/lib/tickerData";
 import { isDefaultMetricName, resolveDefaultMetricFor } from "@/lib/defaultEarningsMetric";
 import { getTickers } from "@/lib/dataService";
 
@@ -17,7 +17,7 @@ export type MetricSeriesPoint = { time: string; value: number };
 export async function prefetchDenseSeries(ticker: string, metrics: string[]): Promise<void> {
   const metas = metrics.some(isDefaultMetricName) ? await getTickers() : null;
   const meta = metas?.find((t) => t.ticker === ticker);
-  const inputs = metrics.flatMap((m) => denseSeriesInputs(isDefaultMetricName(m) ? resolveDefaultMetricFor(m, meta) : m));
+  const inputs = metrics.map((m) => (isDefaultMetricName(m) ? resolveDefaultMetricFor(m, meta) : m));
   await fetchTickerRawSlim(ticker, inputs).catch(() => {});
 }
 
@@ -32,7 +32,7 @@ export async function fetchMetricSeries(
     metric = resolveDefaultMetricFor(metric, metas.find((t) => t.ticker === ticker));
   }
   // One metric (+ its stale-multiple inputs), not the full record.
-  const raw = await fetchTickerRawSlim(ticker, denseSeriesInputs(metric));
+  const raw = await fetchTickerRawSlim(ticker, [metric]);
   if (!raw) return [];
   let series = getDenseSeries(raw, metric);
 

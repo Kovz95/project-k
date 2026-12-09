@@ -21,6 +21,7 @@ import type { ScopeRow } from "@/lib/groupScope";
 import { useReclassificationOverrides } from "@/lib/reclassificationOverrides";
 import { applyClassOverrides, effectiveGlobalRows } from "@/lib/classOverrideApply";
 import type { ActiveIndicators, SubTransformSetting } from "@/components/ChartPane";
+import { useDataRev } from "@/lib/dataRefresh";
 
 export type WallSource =
   | { kind: "universe" }                 // every workbook ticker that carries the tile metric
@@ -528,12 +529,13 @@ export function useWallTickers(wall: Wall | undefined): { tickers: string[]; pag
       .catch(() => {});
     return () => { alive = false; };
   }, [needsGlobal]);
+  const dataRev = useDataRev();
   useEffect(() => {
     if (!sortMetric) return;
     let alive = true;
     fetchLatestValues(sortMetric).then((map) => { if (alive) setLatest({ metric: sortMetric, map }); }).catch(() => {});
     return () => { alive = false; };
-  }, [sortMetric]);
+  }, [sortMetric, dataRev]);
   const tickers = useMemo(() => {
     if (!wall) return [];
     const raw = resolveWallTickers(wall, baskets, metas, needsGlobal ? new Set([...excluded, ...excludedGlobal]) : excluded, globalRows);

@@ -7,6 +7,7 @@ import "./stock-alerts/shell/alertSiteHome";
 // next: the data mode, before anything reads browser storage (see file)
 import { checkBootDataMode } from "./lib/dataModeBoot";
 import { startDataModeWatch } from "./lib/dataMode";
+import { startDataRefreshWatch } from "./lib/dataRefresh";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./index.css";
@@ -76,6 +77,8 @@ installFreezeRecorder();
 checkBootDataMode(API_BASE || "");
 // …and keep following it while this tab stays open (switches made elsewhere).
 startDataModeWatch();
+// New prices reach tabs left open across the nightly update (lib/dataRefresh).
+startDataRefreshWatch();
 // Reclassifications refresh pages already built (lib/classOverrideSync).
 installClassOverrideSync();
 

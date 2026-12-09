@@ -218,8 +218,8 @@ export async function resolveSeriesDataStatic(
     // deployment — the server deployment statically mounts /data/macro ONLY,
     // so that fetch returned the SPA's index.html on prod and stock legs of
     // the correlation engine silently failed.
-    const { fetchTickerRawSlim, getDenseSeries, denseSeriesInputs } = await import("./tickerData");
-    const raw = await fetchTickerRawSlim(ticker, denseSeriesInputs(metric)); // one series, not the full record
+    const { fetchTickerRawSlim, getDenseSeries } = await import("./tickerData");
+    const raw = await fetchTickerRawSlim(ticker, [metric]); // one series, not the full record
     const stored = raw ? (getDenseSeries(raw, metric) as DataPoint[]) : [];
     if (stored.length || PRICE_FIELDS.has(metric.toLowerCase())) return stored;
     // Not a stored column: a calculated metric (FFO Yield FY2, HV 30D, dividend spreads, PEG,
@@ -238,8 +238,8 @@ export async function resolveSeriesDataStatic(
 export async function adjustedCloseStatic(seriesSpec: string): Promise<DataPoint[] | null> {
   const i = seriesSpec.indexOf(":");
   if (i <= 0 || /^(MACRO|BASKET):/i.test(seriesSpec) || seriesSpec.slice(i + 1).toLowerCase() !== "close") return null;
-  const { fetchTickerRawSlim, toDenseOHLCV, denseSeriesInputs } = await import("./tickerData");
-  const raw = await fetchTickerRawSlim(seriesSpec.slice(0, i).toUpperCase(), denseSeriesInputs("close")); // the record already loaded for the close
+  const { fetchTickerRawSlim, toDenseOHLCV } = await import("./tickerData");
+  const raw = await fetchTickerRawSlim(seriesSpec.slice(0, i).toUpperCase(), ["close"]); // the record already loaded for the close
   if (!raw?.metrics.adjClose) return null;
   const d = toDenseOHLCV(raw);
   return d.dates.map((time, k) => ({ time, value: d.adjCloses[k] }));

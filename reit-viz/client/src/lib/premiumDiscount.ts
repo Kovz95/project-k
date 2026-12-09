@@ -10,6 +10,9 @@
 //   computePremiumDiff(targetSeries, groupSeries, mode)       → (number|null)[]
 //   computePremiumDiffAbs(dim, value, metric, aggregation, getMetricSeries) → Promise<(number|null)[]>
 
+import { maxStaleLag } from "@shared/derivedMetrics";
+import { carryForwardOntoDates } from "@shared/metricChange";
+
 export interface PremiumSeriesInput {
   metricValues: (number | null)[];
   priceValues: (number | null)[];
@@ -43,26 +46,14 @@ function mean(arr: number[]): number {
 }
 
 /**
- * Index a series of { time, value } points onto a sorted date array,
- * carrying forward the last known value where the series has gaps.
- * Recovered from function `t5` referenced in sq/R2 (index bundle).
+ * Index a series of { time, value } points onto a sorted date array (NaN = none),
+ * carrying the last known value over gaps for as long as it still counts as
+ * current for `metric` (shared maxStaleLag). A multiple the workbook stopped, or
+ * a delisted name's, then leaves the peer group instead of being compared with
+ * peers' current ones for good.
  */
-function indexSeriesToDates(
-  rawSeries: TimeValue[],
-  dates: string[]
-): Float64Array {
-  const map = new Map<string, number>();
-  for (const pt of rawSeries) {
-    if (Number.isFinite(pt.value)) map.set(pt.time, pt.value);
-  }
-  const out = new Float64Array(dates.length);
-  let carry = NaN;
-  for (let i = 0; i < dates.length; i++) {
-    const v = map.get(dates[i]);
-    if (v !== undefined) { carry = v; out[i] = v; }
-    else out[i] = carry; // forward-fill
-  }
-  return out;
+export function indexSeriesToDates(rawSeries: TimeValue[], dates: string[], metric: string): Float64Array {
+  return Float64Array.from(carryForwardOntoDates(rawSeries, dates, maxStaleLag(metric)), (v) => v ?? NaN);
 }
 
 /**
@@ -151,7 +142,7 @@ export async function computePremiumSeries(
       peers.map(async (p) => {
         try {
           const raw = await getMetricSeries(p.ticker, metric);
-          return { ticker: p.ticker, indexed: indexSeriesToDates(raw, tradingDates) };
+          return { ticker: p.ticker, indexed: indexSeriesToDates(raw, tradingDates, metric) };
         } catch {
           return null;
         }
@@ -190,7 +181,7 @@ export async function computePremiumSeries(
   } else {
     try {
       const raw = await getMetricSeries(target, metric);
-      targetIndexed = indexSeriesToDates(raw, tradingDates);
+      targetIndexed = indexSeriesToDates(raw, tradingDates, metric);
     } catch {
       targetIndexed = new Float64Array(tradingDates.length).fill(NaN);
     }
@@ -340,7 +331,7 @@ export async function computePremiumDiffAbs(
       peers.map(async (p) => {
         try {
           const raw = await getMetricSeries(p.ticker, metric);
-          return { ticker: p.ticker, indexed: indexSeriesToDates(raw, tradingDates) };
+          return { ticker: p.ticker, indexed: indexSeriesToDates(raw, tradingDates, metric) };
         } catch {
           return null;
         }

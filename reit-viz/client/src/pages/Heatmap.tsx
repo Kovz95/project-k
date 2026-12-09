@@ -180,7 +180,9 @@ export default function Heatmap() {
   // deferred copy so dragging the As-of slider doesn't recompute per input event.
   const matrixAsOf = useDeferredValue(asOfOffset);
   /** The day the table shows when it is set back; null = the latest. */
-  const asOfDate = asOfOffset > 0 && axisDates?.length ? axisDates[Math.max(0, axisDates.length - 1 - asOfOffset)] : null;
+  const asOfIdx = asOfOffset > 0 ? Math.max(0, (axisDates?.length ?? 0) - 1 - asOfOffset) : null;
+  const asOfDate = asOfIdx != null ? axisDates?.[asOfIdx] ?? null : null;
+  const matrixAsOfDate = matrixAsOf > 0 && axisDates?.length ? axisDates[Math.max(0, axisDates.length - 1 - matrixAsOf)] : undefined;
   // Hide cross-calendar (mixed-market) pairs from the dislocations panel.
   const [hideXcal, setHideXcal] = useState(false);
   const [classFilters, setClassFilters] = useState<ClassFilters>(emptyClassFilters);
@@ -312,7 +314,7 @@ export default function Heatmap() {
   const rows = useMemo((): HeatmapRow[] => (snapshot ? buildHeatmapRows(snapshot) : []), [snapshot]);
 
   // Compute z-scores and percentiles based on chosen reference
-  const enrichedRows = useMemo(() => enrichHeatmapRows(rows, { columns: COLUMNS, reference, trailingMap, groupBy, peerScope, asOfOffset }), [rows, reference, trailingMap, groupBy, peerScope, asOfOffset, COLUMNS]);
+  const enrichedRows = useMemo(() => enrichHeatmapRows(rows, { columns: COLUMNS, reference, trailingMap, groupBy, peerScope, asOfIdx }), [rows, reference, trailingMap, groupBy, peerScope, asOfIdx, COLUMNS]);
 
   const geo = useGeoFilter(enrichedRows, "heatmap-geo");
 
@@ -475,7 +477,7 @@ export default function Heatmap() {
         }
       }));
       const ids = matrixLegs.filter((l) => !l.inWorkbook).map((l) => ({ id: l.label, label: l.label, market: marketOf(l.label) }));
-      const out = await fetchRatioMatrix(ids, given, { trailingDays, asOf: matrixAsOf, onProgress: setMatrixProgress, signal });
+      const out = await fetchRatioMatrix(ids, given, { trailingDays, asOf: matrixAsOf, end: matrixAsOfDate, onProgress: setMatrixProgress, signal });
       const got = new Set(given.map((g) => g.label));
       return { ...out, missing: [...out.missing, ...book.filter((t) => !got.has(t))] };
     },
@@ -569,6 +571,7 @@ export default function Heatmap() {
         let lastJoined: string | undefined;
         if (sa) {
           for (let i = 0; i < sa.times.length; i++) {
+            if (matrixAsOfDate && sa.times[i] > matrixAsOfDate) break;
             const ca = sa.closes[i];
             const cb = mb.get(sa.times[i]);
             if (cb !== undefined && cb !== 0 && Number.isFinite(ca) && Number.isFinite(cb)) {
@@ -577,8 +580,7 @@ export default function Heatmap() {
             }
           }
         }
-        const asOfRatios = matrixAsOf > 0 ? ratios.slice(0, Math.max(0, ratios.length - matrixAsOf)) : ratios;
-        const windowed = trailingDays > 0 ? asOfRatios.slice(-trailingDays) : asOfRatios;
+        const windowed = trailingDays > 0 ? ratios.slice(-trailingDays) : ratios;
         if (windowed.length < 20) {
           return {
             key, a, b, diag: false, text: "—", bg: "transparent",
@@ -622,7 +624,7 @@ export default function Heatmap() {
       .filter(e => { const k = [e.a, e.b].sort().join("/"); if (seen.has(k)) return false; seen.add(k); return true; })
       .slice(0, 40);
     return { tickers, rows, top };
-  }, [closeSeriesMap, matrixTickers, trailingDays, displayMode, matrixAsOf, matrixGroupData, matrixGroupRun]);
+  }, [closeSeriesMap, matrixTickers, trailingDays, displayMode, matrixAsOfDate, matrixGroupData, matrixGroupRun]);
 
   // Past table size the matrix is pixels. Colour follows the view's display mode.
   // Neutral middle = the theme background (matrixCellRgb; dark = the original scale).
@@ -683,6 +685,7 @@ export default function Heatmap() {
     const times: string[] = [];
     const ratios: number[] = [];
     for (let i = 0; i < sa.times.length; i++) {
+      if (matrixAsOfDate && sa.times[i] > matrixAsOfDate) break;
       const ca = sa.closes[i];
       const cb = mb.get(sa.times[i]);
       if (cb !== undefined && cb !== 0 && Number.isFinite(ca) && Number.isFinite(cb)) {
@@ -690,9 +693,7 @@ export default function Heatmap() {
         if (Number.isFinite(r)) { times.push(sa.times[i]); ratios.push(r); }
       }
     }
-    const n = matrixAsOf > 0 ? Math.max(0, ratios.length - matrixAsOf) : ratios.length;
-    const t = times.slice(0, n);
-    const r = ratios.slice(0, n);
+    const t = times, r = ratios;
     if (r.length < 20) return { a, b, ratioSeries: [], zSeries: [], lastZ: null as number | null, current: null as number | null };
     const ratioSeries = t.map((time, i) => ({ time, value: r[i] }));
     const win = trailingDays > 0 ? trailingDays : r.length;
@@ -716,7 +717,7 @@ export default function Heatmap() {
       if (zSeries[i].value != null) { lastZ = zSeries[i].value; break; }
     }
     return { a, b, ratioSeries, zSeries, lastZ, current: r[r.length - 1] };
-  }, [matrixPair, closeSeriesMap, matrixPairSeries, matrixGroupRun, trailingDays, matrixAsOf]);
+  }, [matrixPair, closeSeriesMap, matrixPairSeries, matrixGroupRun, trailingDays, matrixAsOfDate]);
 
   const toggleSort = useCallback((key: string) => {
     if (sortCol === key) {
@@ -1157,7 +1158,7 @@ export default function Heatmap() {
       {/* As-of replay banner */}
       {asOfOffset > 0 && (
         <div className="px-3 py-1 text-[10px] text-amber-300 bg-amber-500/10 border-b border-amber-500/20 flex-shrink-0" data-testid="heatmap-asof-banner">
-          Replaying as of ~{asOfOffset} trading days ago — values, z-scores{viewMode === "matrix" ? " and ratios" : ""} reflect that point in time.
+          Replaying {asOfDate ? <>the close of <b>{asOfDate}</b> ({asOfOffset} trading days ago)</> : `${asOfOffset} trading days ago`} — values, z-scores{viewMode === "matrix" ? " and ratios" : ""} reflect that point in time.
           <button onClick={() => setAsOfOffset(0)} className="underline ml-1">back to today</button>
         </div>
       )}
@@ -1426,7 +1427,7 @@ export default function Heatmap() {
               )}
               {asOfOffset > 0 && (
                 <div className="border border-amber-500/40 rounded px-2 py-1 text-[10px] text-amber-400">
-                  as of ~{asOfOffset}d ago
+                  as of {asOfDate ?? `${asOfOffset}d ago`}
                 </div>
               )}
             </div>

@@ -87,6 +87,10 @@ export function maxStaleLag(metric: string): number {
   return 63;
 }
 
+/** maxStaleLag counted in weekly / monthly bars: for a metric carried onto those. */
+export const maxStaleBars = (metric: string, bars: string | null | undefined): number =>
+  Math.ceil(maxStaleLag(metric) / (bars === "monthly" ? 21 : bars === "weekly" ? 5 : 1));
+
 /** A series that prints once a quarter / year (parsed fundamentals, their transforms, the reported × market
  *  ratios, guidance): sparse on the daily axis, so cross-company joins (basket averages, pair ratios) carry each
  *  print forward instead of matching exact dates. */

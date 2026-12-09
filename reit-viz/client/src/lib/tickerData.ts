@@ -181,13 +181,6 @@ const _slim = makeSlimLoader<RawTicker | null>(async (ticker, ms) => {
 /** OHLCV series toDenseOHLCV reads (either spelling, either volume name). */
 export const OHLCV_INPUTS = ["close", "open", "high", "low", "Close", "Open", "High", "Low", "volume", "Volume", "Volume (shares)"];
 
-/** Stored series getDenseSeries reads for `metric` (+ close and the estimate
- *  for a stale price multiple's extension). */
-export function denseSeriesInputs(metric: string): string[] {
-  const pm = parseMultipleMetric(metric);
-  return pm ? [metric, "close", pm.estimateMetric] : [metric];
-}
-
 /** fetchTickerRaw, but only `metrics` (+ "(Default)" pseudo-metrics resolved
  *  and aliased like fetchTickerRaw does) unless the full record is at hand. */
 export async function fetchTickerRawSlim(ticker: string, metrics: string[]): Promise<RawTicker | null> {
@@ -417,56 +410,11 @@ export function getDenseSeries(
     const v = arr[i];
     if (typeof v === "number" && !Number.isNaN(v)) out.push({ time: dates[i], value: v });
   }
-  return extendStaleMultiple(raw, metric, out);
+  return out;
 }
 
 /** Parse a stored price-multiple metric name into its family/period and the
- *  matching per-share estimate metric ("P/FFO FY2" → "FFO FY2"). Shared with
- *  dataService's sparse-pairs path so both read paths freshen stale tails; the
- *  rule lives with the price extension's in shared/valuationRules.ts. */
+ *  matching per-share estimate metric ("P/FFO FY2" → "FFO FY2"). The rule lives
+ *  with the price update's in shared/valuationRules.ts (which also fills a
+ *  multiple the vendor stopped early: server/priceTail.ts fillStoppedMultiples). */
 export const parseMultipleMetric = priceEarningsEstimate;
-
-/** Stored price multiples sometimes stop updating days before the close
- *  series does (vendor lag — e.g. AHR's P/FFO columns froze at 2026-07-20
- *  while close and the FFO estimates kept printing through 2026-07-24). The
- *  stored columns equal close ÷ estimate exactly (verified to 4 decimals), so
- *  extend the stale tail with that same formula, forward-filling the estimate
- *  over gaps. Only APPENDS after the last stored point — stored values are
- *  never rewritten and mid-series gaps are left alone. */
-function extendStaleMultiple(
-  raw: RawTicker,
-  metric: string,
-  out: { time: string; value: number }[]
-): { time: string; value: number }[] {
-  if (out.length === 0) return out;
-  const dates = raw.dates;
-  const lastTime = out[out.length - 1].time;
-  if (!dates.length || dates[dates.length - 1] <= lastTime) return out; // already fresh
-  const pm = parseMultipleMetric(metric);
-  if (!pm) return out;
-  const estRaw = raw.metrics[pm.estimateMetric];
-  const closeRaw = raw.metrics.close;
-  if (!estRaw || !closeRaw) return out;
-  let tailStart = dates.length - 1;
-  while (tailStart > 0 && dates[tailStart - 1] > lastTime) tailStart--;
-  const est = expandRLE(estRaw);
-  const close = expandRLE(closeRaw);
-  // Last known estimate at/before the tail (estimates are stepwise). A
-  // multiple is only defined for a POSITIVE estimate — vendors stop printing
-  // P/E once earnings turn negative, so a non-positive estimate ends the
-  // extension instead of inventing negative multiples.
-  let lastEst: number | null = null;
-  for (let i = Math.min(tailStart, est.length) - 1; i >= 0; i--) {
-    const e = est[i];
-    if (typeof e === "number" && Number.isFinite(e) && e !== 0) { lastEst = e > 0 ? e : null; break; }
-  }
-  for (let i = tailStart; i < dates.length; i++) {
-    const e = est[i];
-    if (typeof e === "number" && Number.isFinite(e) && e !== 0) lastEst = e > 0 ? e : null;
-    const c = close[i];
-    if (lastEst != null && typeof c === "number" && Number.isFinite(c) && c > 0) {
-      out.push({ time: dates[i], value: c / lastEst });
-    }
-  }
-  return out;
-}

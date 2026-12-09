@@ -907,7 +907,7 @@ for (const [fKey, actualFreq] of [["daily", "daily"], ["weekly", "weekly"], ["da
 // signalOntoAxis + splitOntoPrice: sparse metric carried forward (no lookahead) onto the axis
 {
   const pts = [{ time: dates[100], value: 10 }, { time: dates[300], value: 12 }, { time: dates[301] + "T00:00:00Z", value: 13 }];
-  const ss = splitOntoPrice(pts, dates, price, { metric: "P/FFO FY2" });
+  const ss = splitOntoPrice(pts, dates, price, { metric: "P/FFO FY2", maxLag: Infinity }); // a 200-bar hole: the freshness cut is tested in test-valuation-pages.ts
   check("split: starts at the first print", ss.dates[0] === dates[100] && ss.dates.length === N - 100);
   check("split: value only from its own date (no lookahead)", ss.signal[199] === 10 && ss.signal[200] === 12 && ss.signal[201] === 13);
   check("split: price aligned", ss.price.every((p, k) => p === price[k + 100]));

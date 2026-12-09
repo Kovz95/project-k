@@ -2,7 +2,7 @@
 // in chunks, so a large group never sits on the main thread.
 //
 // Protocol:
-//   in:  { type: "ratioMatrix", ids, given, trailingDays, asOf, since, origin }
+//   in:  { type: "ratioMatrix", ids, given, trailingDays, asOf, end, since, origin }
 //   out: { type: "progress", phase, done, total } then { type: "result", result } or { type: "error", error }
 import { computeRatioMatrix, type RatioSeries } from "@/lib/ratioMatrix";
 import { loadBars } from "@/lib/yahooBars";
@@ -13,10 +13,10 @@ self.onmessage = async (e: MessageEvent) => {
   const msg = e.data;
   if (msg?.type !== "ratioMatrix") return;
   try {
-    const { ids, given, trailingDays, asOf, since, origin } = msg as {
+    const { ids, given, trailingDays, asOf, end, since, origin } = msg as {
       ids: { id: string; label: string; market: string }[];
       given: RatioSeries[];
-      trailingDays: number; asOf: number; since?: string; origin: string;
+      trailingDays: number; asOf: number; end?: string; since?: string; origin: string;
     };
     const byLabel = new Map(given.map((g) => [g.label, g]));
     const of = new Map(ids.map((x) => [x.id.toUpperCase(), x]));
@@ -31,9 +31,14 @@ self.onmessage = async (e: MessageEvent) => {
       },
     });
     const order = [...given.map((g) => g.label), ...ids.map((x) => x.label)];
-    const series = order.map((l) => byLabel.get(l)).filter(Boolean) as RatioSeries[];
+    const upTo = (s: RatioSeries): RatioSeries => {
+      const n = s.times.filter((t) => t <= end!).length;
+      return { ...s, times: s.times.slice(0, n), closes: Array.prototype.slice.call(s.closes, 0, n) };
+    };
+    const all = order.map((l) => byLabel.get(l)).filter(Boolean) as RatioSeries[];
+    const series = end ? all.map(upTo) : all; // every pair on the same date, not N of its own bars back
     const result = await computeRatioMatrix(series, {
-      trailingDays, asOf,
+      trailingDays, asOf: end ? 0 : asOf,
       onRow: (done, total) => post({ type: "progress", phase: "compute", done, total }),
     });
     const named = (list: string[]) => list.map((m) => of.get(m.toUpperCase())?.label ?? m);

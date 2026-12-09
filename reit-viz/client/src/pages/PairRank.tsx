@@ -97,6 +97,7 @@ import { PRK_HINTS } from "@/lib/hints/pairRank"; // importing also registers th
 import { Swords, Play, Square, Download, ExternalLink, X, AlertTriangle, Check, ChevronDown, ChevronRight, Trophy, Repeat, Trash2, Plus, Loader2, GitCompareArrows } from "lucide-react";
 import { ValuationAsOfChip, ValuationRowMark } from "@/components/ValuationAsOf";
 import { asOfCsvCols, useValuationAsOf } from "@/lib/valuationAsOf";
+import { onDataCleared } from "@/lib/dataCaches";
 
 // ─── Constants / types ──────────────────────────────────────────────────────
 
@@ -645,6 +646,11 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   // ── Run ──────────────────────────────────────────────────────────────────
   // Judges with their own series: one closes map per distinct (metric, mode), cached across runs.
   const extraClosesRef = useRef<Map<string, { series: JudgeSeries; closes: Map<string, TimeValue[]> }>>(new Map());
+  // New prices under an open page: the next run loads them, the charts keep what the last run read.
+  useEffect(() => onDataCleared(() => {
+    for (const m of [closesRef.current, hourlyClosesRef.current]) delete (m as any).__basis;
+    extraClosesRef.current = new Map();
+  }), []);
   // Read inside loadCloses, which must stay stable for the callbacks that hold it.
   const globalRef = useRef(global); globalRef.current = global;
   const workbookLegsRef = useRef(workbookLegs); workbookLegsRef.current = workbookLegs;

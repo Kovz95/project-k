@@ -80,6 +80,7 @@ export async function followServerDataMode(delayMs = 1500): Promise<DataModeStat
 // unless an upload is running from this tab.
 let uploadBusy = false;
 export const setUploadBusy = (b: boolean): void => { uploadBusy = b; };
+export const isUploadBusy = (): boolean => uploadBusy;
 export function startDataModeWatch(intervalMs = 5 * 60_000): void {
   const check = () => {
     if (document.visibilityState !== "visible" || uploadBusy) return;

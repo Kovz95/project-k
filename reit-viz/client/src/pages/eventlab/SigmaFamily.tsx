@@ -24,7 +24,8 @@ import {
 } from "@/lib/sigmaAnalogs";
 import { useAppStatus } from "@/lib/appStatus";
 import fetchMetricSeriesBatch from "@/lib/fetchMetricSeriesBatch";
-import { getMetricSeriesForTickers } from "@/lib/dataService";
+import { getDates, getMetricSeriesForTickers } from "@/lib/dataService";
+import { staleSince } from "@/lib/freshness";
 import {
   EWMA_LAMBDA, sigmaStep, empiricalPercentile, computeVolAndDistribution, sigmaGateFor, gateTag, periodMoveFields,
 } from "@/lib/sigmaMetric";
@@ -71,6 +72,8 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { barKey } from "@shared/barMode";
 import { guardLine } from "@/lib/chartTheme";
 import { currentTheme } from "@/lib/theme";
+import { ValuationRowMark } from "@/components/ValuationAsOf";
+import { onDataCleared } from "@/lib/dataCaches";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -969,6 +972,10 @@ export default function SigmaFamily({ onOpenStudy }: {
 
   // Index state
   const indexHistoryCache = React.useRef<Map<string, { dates: string[]; closes: number[] }>>(new Map());
+  // New prices under an open page: the next run loads them.
+  React.useEffect(() => onDataCleared(() => {
+    for (const c of [customHistoryCache, pairLegHistoryCache, indexHistoryCache, analogCacheRef]) c.current.clear();
+  }), []);
   const [indexLiveRows, setIndexLiveRows] = React.useState<IndexLiveRow[]>([]);
   const [loadingIndexData, setLoadingIndexData] = React.useState(false);
   const [indexEarningsData, setIndexEarningsData] = React.useState<IndexEarningsRow[]>([]);
@@ -1083,7 +1090,7 @@ export default function SigmaFamily({ onOpenStudy }: {
       const neededBars = Math.max(lookbackDays + window + 5, distLookback + window + 5, effFreq === "daily" ? 504 : 60);
       const minBars = Math.min(neededBars * dailyFactor, 2520);
       // A metric keeps short / sparse series (the density gate below says why σ is "—").
-      const batchData = await fetchMetricSeriesBatch(seriesMetric, isMetric ? 0 : minBars);
+      const [batchData, axis] = await Promise.all([fetchMetricSeriesBatch(seriesMetric, isMetric ? 0 : minBars), getDates()]);
       const tickerSet = new Set(tickerList.map((t: any) => t.ticker));
       const rows: LiveRow[] = [];
       for (const item of batchData) {
@@ -1092,6 +1099,12 @@ export default function SigmaFamily({ onOpenStudy }: {
           const vals = (item.values || []).map((v: number | null) => (v == null ? NaN : v));
           if (vals.filter((v) => Number.isFinite(v)).length < 2) {
             rows.push(blankRow(item.ticker, item.name, item.sector || "", item.subindustry || "", noMetricNote, `${item.ticker} has no ${mv.metric} series.`));
+            continue;
+          }
+          // The "latest" move of a series that stopped is an old one: no reading (shared freshness rule).
+          const end = staleSince((item.dates || []).map((time, i) => ({ time, value: vals[i] })), mv.metric, axis);
+          if (end) {
+            rows.push(blankRow(item.ticker, item.name, item.sector || "", item.subindustry || "", `data ends ${end}`, `${item.ticker}'s ${mv.metric} stops at ${end}.`));
             continue;
           }
           // σ needs real moves: quarterly-or-sparser series and < 60 non-zero changes in the
@@ -3482,6 +3495,7 @@ export default function SigmaFamily({ onOpenStudy }: {
                     >
                       <td className="px-3 py-1.5 font-bold text-foreground whitespace-nowrap">
                         {row.ticker}
+                        {isMetric && <ValuationRowMark ticker={row.ticker} metrics={[seriesMetric]} />}
                         <OpenInChartsButton ticker={row.ticker} source="Event Lab · Sigma" className="ml-1.5"
                           testId={`sigma-open-charts-${row.ticker}`} />
                       </td>

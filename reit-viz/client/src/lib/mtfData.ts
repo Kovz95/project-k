@@ -27,6 +27,7 @@ import { maxStaleLag } from "@shared/derivedMetrics";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { dateOfTimestamp } from "@/lib/chartFrequency";
 import type { DataPoint, OhlcBar } from "@/lib/indicators";
+import { onDataCleared } from "@/lib/dataCaches";
 
 export type Timeframe = "H" | "D" | "W" | "M";
 
@@ -117,6 +118,7 @@ export interface DailySeriesInput {
 // don't refetch it.
 const YAHOO_DAILY_CACHE_CAP = 150; // full-history series; eviction = refetch later
 const yahooDailyCache = new Map<string, Promise<DailySeriesInput | null>>();
+onDataCleared(() => yahooDailyCache.clear());
 
 export async function fetchDailyAnySymbol(ticker: string): Promise<DailySeriesInput | null> {
   // Only workbook tickers have a workbook file: a benchmark like SPY went straight to two 404s

@@ -53,6 +53,7 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { ValuationAsOfChip, ValuationRowMark } from "@/components/ValuationAsOf";
 import { asOfCsvCols, useValuationAsOf } from "@/lib/valuationAsOf";
+import { onDataCleared } from "@/lib/dataCaches";
 import ClassificationFilters, {
   emptyClassFilters, applyClassFilters, serializeClassFilters, deserializeClassFilters, type ClassFilters,
 } from "@/components/ClassificationFilters";
@@ -282,6 +283,7 @@ export function AttributionScreenerTab({ scope }: { scope: ScreenerScope }) {
   useEffect(() => () => { clientRef.current?.dispose(); clientRef.current = null; }, []);
   const alignedRef = useRef<Map<string, { basis: string; aligned: AlignedData }>>(new Map());
   const [loadedSig, setLoadedSig] = useState("");
+  useEffect(() => onDataCleared(() => setLoadedSig("")), []); // new prices under an open page: Load reads them
   const [loadedInfo, setLoadedInfo] = useState<{ n: number; skipped: string[]; maxDate: string; basisMix: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState({ done: 0, total: 0 });

@@ -14,6 +14,8 @@ import { marketOf } from "@/lib/tickerMarket";
 import { apiRequest } from "@/lib/queryClient";
 import type { FilterColumn } from "@/lib/columnFilters";
 import { fixedNoNegZero } from "@/lib/dataService";
+import { runsUpTo, type DateRuns } from "@shared/dateRuns";
+import { isFreshAt } from "@shared/derivedMetrics";
 
 // ── Column definitions ──
 
@@ -209,7 +211,9 @@ export function groupByLevel(rows: HeatmapRow[], level: GroupLevel): Map<string,
   return map;
 }
 
-export type HeatmapTrailing = Record<string, Record<string, { current: number | null; values: number[] }>>;
+/** `runs` = the global date indices of `values` (shared/dateRuns). */
+export interface TrailingSeries { values: number[]; runs: DateRuns }
+export type HeatmapTrailing = Record<string, Record<string, { current: number | null } & TrailingSeries>>;
 
 /** Latest snapshot of every heatmap metric for all tickers. */
 export const fetchHeatmapSnapshot = () => getMultiMetricForAllTickers(ALL_METRICS);
@@ -225,18 +229,18 @@ export async function fetchHeatmapTrailing(trailingDays: number, metrics: string
   return json.data as HeatmapTrailing;
 }
 
-/** metric → ticker → trailing values[] */
-export function buildTrailingMap(trailingMulti: HeatmapTrailing | null | undefined): Map<string, Map<string, number[]>> {
-  if (!trailingMulti) return new Map<string, Map<string, number[]>>();
-  const outer = new Map<string, Map<string, number[]>>();
-  for (const [metric, tickerData] of Object.entries(trailingMulti)) {
-    const inner = new Map<string, number[]>();
-    for (const [ticker, d] of Object.entries(tickerData)) {
-      inner.set(ticker, d.values);
-    }
-    outer.set(metric, inner);
-  }
+/** metric → ticker → trailing values and their dates */
+export function buildTrailingMap(trailingMulti: HeatmapTrailing | null | undefined): Map<string, Map<string, TrailingSeries>> {
+  const outer = new Map<string, Map<string, TrailingSeries>>();
+  for (const [metric, tickerData] of Object.entries(trailingMulti ?? {})) outer.set(metric, new Map(Object.entries(tickerData)));
   return outer;
+}
+
+/** The trailing values up to date index `at`; empty when the last of them is already stale there. */
+export function trailingUpTo(s: TrailingSeries | undefined, metric: string, at: number): number[] {
+  if (!s) return [];
+  const { count, last } = runsUpTo(s.runs, at);
+  return count > 0 && isFreshAt(metric, last, at) ? s.values.slice(0, count) : [];
 }
 
 export function buildHeatmapRows(snapshot: any[]): HeatmapRow[] {
@@ -258,39 +262,34 @@ export function buildHeatmapRows(snapshot: any[]): HeatmapRow[] {
   }));
 }
 
-/** Per-column z / percentile (vs peers or own history, as of `asOfOffset`
- *  bars back) + the Conviction composite and strongest dislocation per row.
+/** Per-column z / percentile (vs peers or own history, as of global date index
+ *  `asOfIdx`; null = latest) + the Conviction composite and strongest dislocation per row.
  *  Mutates and returns a copy of the row list, as the page memo did. */
 export function enrichHeatmapRows(
   rows: HeatmapRow[],
-  opts: { columns: ColDef[]; reference: string; trailingMap: Map<string, Map<string, number[]>>; groupBy: string; peerScope: string; asOfOffset: number },
+  opts: { columns: ColDef[]; reference: string; trailingMap: Map<string, Map<string, TrailingSeries>>; groupBy: string; peerScope: string; asOfIdx: number | null },
 ): HeatmapRow[] {
   if (rows.length === 0) return rows;
-  const { columns: COLUMNS, reference, trailingMap, groupBy, peerScope, asOfOffset } = opts;
+  const { columns: COLUMNS, reference, trailingMap, groupBy, peerScope, asOfIdx } = opts;
 
   const peerLevel = groupBy !== "none" ? groupBy : "subindustry";
   const groups = groupByLevel(rows, peerLevel as GroupLevel);
 
   for (const col of COLUMNS) {
-    const series = trailingMap.get(col.metric); // ticker → trailing values[]
-    // As-of value + trailing window per ticker. offset 0 = current snapshot;
-    // offset N = value N bars back (and history truncated to that point).
+    const series = trailingMap.get(col.metric);
+    // As-of value + trailing window per ticker: the current snapshot, or on a
+    // past date the last value at or before it, with the history ending there.
     const effVal = new Map<string, number | null>();
     const effTrail = new Map<string, number[]>();
     for (const r of rows) {
-      const s = series?.get(r.ticker) ?? [];
-      if (asOfOffset > 0) {
-        if (s.length > asOfOffset) {
-          const idx = s.length - 1 - asOfOffset;
-          effVal.set(r.ticker, s[idx] ?? null);
-          effTrail.set(r.ticker, s.slice(0, idx + 1));
-        } else {
-          effVal.set(r.ticker, null);
-          effTrail.set(r.ticker, []);
-        }
+      const s = series?.get(r.ticker);
+      if (asOfIdx != null) {
+        const upTo = trailingUpTo(s, col.metric, asOfIdx);
+        effVal.set(r.ticker, upTo.length ? upTo[upTo.length - 1] : null);
+        effTrail.set(r.ticker, upTo);
       } else {
         effVal.set(r.ticker, r.values[col.metric] ?? null);
-        effTrail.set(r.ticker, s);
+        effTrail.set(r.ticker, s?.values ?? []);
       }
       r.effValues[col.key] = effVal.get(r.ticker) ?? null;
     }

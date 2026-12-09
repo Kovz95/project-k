@@ -9,14 +9,15 @@ export interface RatioProgress { phase: string; done: number; total: number }
 export async function fetchRatioMatrix(
   ids: { id: string; label: string; market: string }[],
   given: RatioSeries[],
-  opts: { trailingDays: number; asOf: number; onProgress?: (m: RatioProgress) => void; signal?: AbortSignal },
+  /** `end` = the as-of date (its offset, `asOf`, only sizes the fetch). */
+  opts: { trailingDays: number; asOf: number; end?: string; onProgress?: (m: RatioProgress) => void; signal?: AbortSignal },
 ): Promise<RatioMatrixData> {
-  const { trailingDays, asOf, onProgress, signal } = opts;
+  const { trailingDays, asOf, end, onProgress, signal } = opts;
   if (signal?.aborted) throw abortError();
   const pool = new RealWorkerPool(() => new Worker(new URL("../workers/ratioMatrix.worker.ts", import.meta.url), { type: "module" }), 1);
   try {
     const out = await untilAborted(pool.run<RatioMatrixData>(
-      { type: "ratioMatrix", ids, given, trailingDays, asOf, since: ratioSince(trailingDays, asOf), origin: self.location.origin },
+      { type: "ratioMatrix", ids, given, trailingDays, asOf, end, since: ratioSince(trailingDays, asOf), origin: self.location.origin },
       onProgress,
     ), signal);
     if (!out) throw new Error("The pair matrix returned nothing.");
