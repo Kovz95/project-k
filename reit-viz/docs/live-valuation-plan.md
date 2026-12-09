@@ -1,7 +1,7 @@
 
 # Price ÷ earnings multiples on the latest close — plan
 
-**Date:** 2026-12-08 · **Status:** plan only, nothing built · **Depends on:** the price
+**Date:** 2026-12-08 · **Status:** decisions D1–D6 taken as recommended (user, 2026-12-08); P0 done 2026-12-09 (§9); next P1 · **Depends on:** the price
 extension (`server/priceExtension.ts`, `server/priceOverlay.ts`), the alert price
 database (`PriceService` over `server/stockAlerts/channel.ts`)
 
@@ -413,6 +413,8 @@ Each phase is its own deploy and is checked on prod afterwards
   fill. PEG if D4. The `P / EPRA NTA` fix if P0 calls for it.
 - The Series Health "unclassified" line. Bump `RULES`.
 - Move the new-day rules out of `runOnce` into a pure function.
+- Round tail values to 10 significant figures, not 6 decimals (P0: up to 5e-4
+  relative error on small yields; carried estimates like −0.0518513 → −0.051851).
 - The screen alerts and vsModels wait for the day's extension. The prewarm
   re-warms single-metric valuation scans.
 - Tests: `scripts/test-valuation-rules.ts` (every known name's kind, the rule math,
@@ -471,7 +473,10 @@ Notes for every phase:
 
 ## 7. Decisions
 
-| # | Question | Recommendation |
+All six were taken as recommended on 2026-12-08 (user: "go ahead with the
+recommended decisions").
+
+| # | Question | Decision |
 |---|---|---|
 | D1 | Skipped names: alert-DB fallback, drift-tolerant anchor, filling a stopped name's days through the overlay | Yes to all three. |
 | D2 | How the as-of is shown | Page chip + exception row markers + EV held mark + cell tooltips + chart marker (not a date beside every value). |
@@ -504,4 +509,75 @@ Notes for every phase:
 
 ## 9. Phase 0 results
 
-(empty until P0 runs)
+Measured on prod on 2026-12-09 at 01:08 UTC, read-only.
+- Two GET-only probes ran through `verify-prod.yml` on a throwaway branch,
+  since deleted: runs 48202219091 and 48202555491.
+- `/api/kv` and `/api/workspaces` were the same before and after both.
+
+**Prod's state.**
+- Mode FactSet, 72 names, from workbook `D_D_D_D_D_REITS.xlsm`: uploaded
+  2026-11-30, data to 2026-11-27.
+- Prices are extended to 2026-12-08 for all 72 names.
+- Skipped: none. Auto-excluded: none. Overlay rows: none.
+- `tickers.json` lists 717 series names. About 164 come from the market workbook;
+  553 are uploaded company fundamentals (`DLR · …`, `WY · …`, ADC, EQIX, RYN).
+- No series name looks price-based without matching a rule.
+
+**Price ÷ earnings: already right on every extended day.**
+- There are 831 series: P/E, P/FFO and P/AFFO for LTM, FY0, FY1 and FY2, plus
+  P / EPRA Earnings FY1/FY2 on one name.
+- 817 of them reach 2026-12-08 at exactly v₀ × Pₜ / P₀, with error under 1e-5 and
+  no mismatches.
+- On workbook days every stored multiple equals close ÷ the stored estimate (none
+  more than 0.5 % off). So v₀ × Pₜ / P₀ and "today's close ÷ the held estimate" are
+  the same number.
+- **14 series end early because the workbook stopped them,** not the extension,
+  so there's no estimate to hold. The as-of display shows their end date (§4.4,
+  "older denominator").
+  - ARE, MPT, RHP, SUI and WELL P/AFFO LTM and FY0 (2012–2024);
+  - DOC P/AFFO LTM (2026-03-30);
+  - HR P/E LTM (2026-09-29: EPS LTM went negative, then empty);
+  - EQIX P / EPRA Earnings FY1/FY2 (2009).
+- **Estimates stay flat on extended days.** The two apparent changes (COLD and HR
+  EPS FY2) are the extension's 6-decimal rounding (−0.0518513 → −0.051851).
+
+**Other P/x and yields** (unchanged by this plan).
+- No rule mismatches on the other P/x.
+- 59 series end early inside the workbook:
+  - P/TBV ends 2009-12-31 for 51 names;
+  - BNL and VNO P / NAV end in 2020;
+  - PLD and CDP P/B FY2;
+  - BXP and HR P/FCF LTM end 2026-09-29.
+- Yields drift from the rule by up to 5e-4 relative. That's the 6-decimal
+  rounding on small fractions (WY FCF/P), not the rule.
+
+**PEG ratio** (72 names) is empty after 2026-11-27, as expected.
+- Its definition is exactly P/E FY2 ÷ (FY2 EPS Growth × 100): median ratio
+  1.0000 on the last workbook day.
+- On days EPS FY1 doesn't change, it moves in step with price (median 99 % of days;
+  the rest are FY2 revisions).
+- With the estimates held, PEG ∝ price exactly, which confirms D4.
+
+**EV series** all end 2026-11-27 (a few end earlier in the workbook) and stay held,
+as scoped.
+
+**P / EPRA NTA** isn't in the current workbook (no EPRA NTA names among the 72).
+P1 keeps today's rule. The P5 check flags the series if it comes back, so its
+units can be read then.
+
+**FY roll (G4).**
+- Roll months detected heuristically from FY1/FY2 (last 4 rolls per name):
+  Feb 134, Jan 30, Nov 12, May 11, Aug 11, Mar 8, the rest ≤ 5.
+- Next report dates from FMP: 6 in Jan 2027, 64 in Feb, 2 in Mar. Every name has
+  its Q4 print within 90 days.
+- After its print, a name runs on its pre-roll FY1 until the next upload. D5
+  covers that window.
+
+**What this changes in the plan:**
+- **G1 / P2 (skipped names):** none are skipped today. P2 stays, as cover for a
+  Yahoo outage or a symbol stub like EQR's in November. It's the lowest-priority
+  phase.
+- **P1 gains one item:** the tail is rounded to 10 significant figures instead of
+  6 decimals, so small yields and estimates keep their precision.
+- **D4 is confirmed.**
+- **No `P / EPRA NTA` change** for now.
