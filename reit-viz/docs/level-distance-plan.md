@@ -1,6 +1,9 @@
 # Plan: % to the nearest meaningful support and resistance
 
-Status 2026-12-09: **built** (steps 1–3). Step 4, the check on prod, is recorded at the end.
+Status 2026-12-09: **live** (95c2ce80), all four steps done. Checked on prod the same day, read-only: 71
+of 71 stocks ranked in 9 s, 8.2% typical distance to support, 6 stocks at a record high or low;
+sorting, All levels, Charts (5 of 5 stocks) and Pairs work, with no errors and no stored setting
+changed. The extras (Universal Screener columns, an alert condition) are not built.
 
 ## What you get
 
