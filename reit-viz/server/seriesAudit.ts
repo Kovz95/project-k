@@ -6,7 +6,7 @@
 import fs from "fs";
 import path from "path";
 import { derivedSeriesSources, DERIVED_SERIES_NAMES, maxStaleLag } from "@shared/derivedMetrics";
-import { looksPriceBasedButUnclassified } from "@shared/valuationRules";
+import { classifyPriceSeries, looksPriceBasedButUnclassified } from "@shared/valuationRules";
 import { yieldToLoop } from "./dataWriteLock";
 import macroEvents from "./macro-events.json";
 
@@ -29,6 +29,9 @@ export interface SeriesAudit {
   staleTickers: { ticker: string; lastDate: string }[];
   /** metric → tickers whose series stopped well before their own last close */
   staleSeries: Record<string, { ticker: string; lastDate: string }[]>;
+  /** EV series while prices run past the workbook: held at its last day on purpose, so a name
+   *  whose EV reaches that day isn't stale. Null when prices end with the workbook. */
+  heldEv: { asOf: string; metrics: string[] } | null;
   /** derived picker metrics no loaded ticker can compute */
   derivedMissing: { metric: string; sources: string[] }[];
   /** Stored names that look price-based but match no rule in shared/valuationRules.ts:
@@ -63,6 +66,11 @@ export async function computeSeriesAudit(dataDir: string): Promise<SeriesAudit> 
   const dates: string[] = readOr(path.join(dataDir, "dates.json"), []);
   const globalLast = dates.length - 1;
 
+  // The daily price update adds no EV (server/priceExtension.ts): measure EV to the workbook's last day.
+  const ext = readOr<{ state?: string; workbookLen?: number; workbookLastDate?: string }>(path.join(dataDir, "price-extension.json"), {});
+  const wbEnd = ext.state === "extended" && ext.workbookLen ? ext.workbookLen - 1 : null;
+  const heldEv = new Set<string>();
+
   const staleTickers: SeriesAudit["staleTickers"] = [];
   const staleSeries: SeriesAudit["staleSeries"] = {};
   for (const t of metas) {
@@ -77,7 +85,10 @@ export async function computeSeriesAudit(dataDir: string): Promise<SeriesAudit> 
     for (const [m, enc] of Object.entries(raw)) {
       if (!Array.isArray(enc) || m.startsWith("__")) continue; // "__…" = companion series, not a metric
       const li = lastIndex(enc);
-      if (li < 0 || closeIdx - li <= maxStaleLag(m)) continue;
+      if (li < 0) continue;
+      const held = wbEnd != null && classifyPriceSeries(m) === "held-ev";
+      if (held) heldEv.add(m);
+      if ((held ? Math.min(closeIdx, wbEnd!) : closeIdx) - li <= maxStaleLag(m)) continue;
       (staleSeries[m] ??= []).push({ ticker: t.ticker, lastDate: dates[li] ?? "?" });
     }
   }
@@ -130,6 +141,7 @@ export async function computeSeriesAudit(dataDir: string): Promise<SeriesAudit> 
     tickers: metas.length,
     staleTickers,
     staleSeries,
+    heldEv: wbEnd != null && heldEv.size ? { asOf: ext.workbookLastDate ?? dates[wbEnd] ?? "", metrics: [...heldEv].sort() } : null,
     derivedMissing,
     unclassifiedPriceLike,
     macroCalendar,

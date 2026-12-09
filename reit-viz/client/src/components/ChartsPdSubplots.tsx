@@ -38,6 +38,7 @@ import {
 import { getCapWeightedBasketSeries } from "@/lib/basketAggregation";
 import MetricPicker, { inCategories, VALUATION_CATEGORIES } from "@/components/MetricPicker";
 import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
+import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 
 // Peer / group fetcher: one series per name — slim, not the full record.
 const slimMetricSeries = (ticker: string, metric: string) => getMetricSeries(ticker, metric, { slim: true });
@@ -922,6 +923,7 @@ export default function ChartsPdSubplots({
             triggerClassName="h-6 text-[10px] font-mono max-w-[200px]"
           />
         </label>
+        <ValuationAsOfChip metrics={[valMetric]} compact testId="pd-subplots-asof-chip" />
         <label className="flex items-center gap-1 text-[10px] font-mono text-muted-foreground">
           Growth
           <MetricPicker

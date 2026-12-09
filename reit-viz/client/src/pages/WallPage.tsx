@@ -38,6 +38,7 @@ import { usePatternSettings, setPatternSettings, notifyPatternsSettingsChanged }
 import { onWall, postWall, currentGeom, WIN_ID } from "@/lib/wallChannel";
 import { useRegimeBands } from "@/lib/regimeShading";
 import { REGIME_PRESETS } from "@shared/macroRegimes";
+import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 import {
   useWalls, useWallTickers, priceOnlyTileNote, wallPageTickers, wallPageSize, upsertWall, removeTickerFromWall, materializeSlots, wallOverviewUrl,
   effectiveTileTemplate, setTileOverride, wallPairOpt, applyTileEdit, clearTileEdits, wallTilesDiffer,
@@ -843,6 +844,7 @@ export default function WallPage() {
         </a>
         <span className="font-medium" data-testid="wall-name">{wall.name}</span>
         <span className="text-muted-foreground">{metrics.join(" + ")}{overlayClose ? " + close" : ""}</span>
+        <ValuationAsOfChip metrics={metrics} tickers={allTickers} compact testId="wall-asof-chip" />
         <span className="text-muted-foreground">·</span>
         <button className="px-1 text-muted-foreground hover:text-foreground disabled:opacity-30" disabled={page <= 0} onClick={() => goto(page - 1)} data-testid="wall-prev" title="Previous page (←)">
           <ChevronLeft className="w-3 h-3" />
@@ -1137,6 +1139,7 @@ export default function WallPage() {
                   paneId={paneId}
                   paneLabel={tk}
                   patternsScope="wall"
+                  hideValuationAsOf
                   series={t.series}
                   ohlcData={null}
                   activeTicker={null}

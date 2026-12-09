@@ -18,6 +18,7 @@ import { toRatioSource, compareRatiosWithLive, type RatioSource, type RatioRepor
 import { realignTickerData, realignTickerFiles, realignTickerFilesAsync, mergeTickerDataByDate, dropStrayDuplicates, rleDecode, rleEncode, sameAxis, type RleArray } from "./realign";
 import { computeRvVerdictBatch } from "./rvVerdict";
 import { computeSeriesAudit } from "./seriesAudit";
+import { computeValuationAsOf } from "./valuationAsOf";
 import { fetchYahooPrices, fetchYahooPricesPaced, clearCache, resolvePriceSymbol, yahooFetchStats, yahooSymbolCandidates, type YahooPriceData } from "./yahooPrices";
 import { fetchYahooIntraday } from "./intradayPrices";
 import { getAdvBatch } from "./adv";
@@ -5180,6 +5181,15 @@ export async function registerRoutes(server: Server, app: Express) {
       res.json({ ...(await computeSeriesAudit(modeDataDir())), dataMode: getActiveMode() });
     } catch (e: any) {
       res.status(500).json({ error: e?.message ?? "series audit failed" });
+    }
+  }));
+  // ── The day each name's valuations are from (server/valuationAsOf.ts): price,
+  // held estimates, EV. Cached on the data signature like the audit above.
+  app.get("/api/valuation-asof", cachedScanRoute("/api/valuation-asof", async (_req, res) => {
+    try {
+      res.json(await computeValuationAsOf(modeDataDir(), getActiveMode(), readExtensionStateSync() as any));
+    } catch (e: any) {
+      res.status(500).json({ error: e?.message ?? "valuation as-of failed" });
     }
   }));
   // ── Wipe a specific workbook's tickers ──

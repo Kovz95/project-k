@@ -42,6 +42,7 @@ import { PremiumDiscountLens, PdTrackRecordPanel, type PdTrackRecord } from "@/c
 import { BullBearLens } from "@/components/valuation/BullBearLens";
 import { BB_HANDOFF_KEY } from "@/components/valuation/BullBearScreenerTab";
 import { readUiSettings, type BBUiSettings } from "@/components/valuation/bullBearControls";
+import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 
 /** P/D valuation metrics that match an Attribution basis (first available wins). */
 const basisMultipleMetrics = (fam: string, period: string): string[] =>
@@ -538,6 +539,8 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
             universe={() => (mode === "basket" ? basketRunTickers ?? [] : filteredUniverseTickers)}
             pin={universePin}
           />}
+          {/* The P/D lens has its own chip, for its chosen metric. */}
+          {mode !== "pd" && <ValuationAsOfChip testId="vwb-asof-chip" />}
           {/* One valuation-context block: the subject's multiple vs its trailing
               history, on every lens (Single shows the full strip in its own header). */}
           {mode === "pd" && multCtx && <ValuationStrip c={multCtx} compact testId="vwb-valuation-strip" />}

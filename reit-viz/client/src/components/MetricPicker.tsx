@@ -40,6 +40,7 @@ import { Hinted, HintExplainer } from "@/components/Hinted";
 import { SHARED_PICKER_HINTS } from "@/lib/hints/sharedPickers";
 import "@/lib/hints/sharedPickers"; // registers the shared picker hints wherever this mounts
 import { cn } from "@/lib/utils";
+import { EvHeldMark } from "@/components/ValuationAsOf";
 
 export type MetricPickerMode = "single" | "multi" | "add";
 
@@ -260,6 +261,7 @@ export function MetricPickerPanel(props0: MetricPickerProps & { onClose?: () => 
           <span className="w-3 flex-shrink-0" />
         )}
         {renderItem ? renderItem(m) : <span className="min-w-0 [overflow-wrap:anywhere]">{label(m)}</span>}
+        <EvHeldMark metric={m} className="flex-shrink-0" />
       </CommandItem>
     );
   };
@@ -378,6 +380,7 @@ export default function MetricPicker(props0: MetricPickerProps) {
       )}
     >
       <span className="truncate">{text}</span>
+      {mode === "single" && <EvHeldMark metric={value} className="ml-auto flex-shrink-0" />}
       <ChevronsUpDown className="w-3 h-3 opacity-50 flex-shrink-0" />
     </button>
   );

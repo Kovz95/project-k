@@ -48,6 +48,7 @@ import {
 } from "@/lib/analogEngine";
 import { ratioOhlcv } from "@/lib/analogPair";
 import type { PairSetMode } from "@/lib/analogPairSet";
+import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 import "@/lib/hints/analogs";
 
 type Freq = "daily" | "weekly" | "monthly";
@@ -581,6 +582,7 @@ export default function Analogs() {
         <Hinted id="analogs-rsi-deciles">
           <Button size="sm" variant="outline" className="h-7 text-xs" disabled={cfg.freq !== "daily"} onClick={() => patch({ conditions: rsiDeciles() })} data-testid="analogs-rsi-deciles">Weekly × daily RSI deciles</Button>
         </Hinted>
+        <ValuationAsOfChip metrics={[...cfg.conditions.filter((c) => c.measure === "metric").map((c) => String(c.params.metric ?? "P/FFO (FY1)")), outcome?.metric]} tickers={[cfg.ticker, cfg.pairB]} testId="analogs-asof-chip" />
         {running ? (
           <Hinted id="analogs-cancel"><Button size="sm" variant="outline" className="h-7 text-xs gap-1" onClick={() => abortRef.current?.abort()} data-testid="analogs-cancel"><Square className="w-3 h-3" /> Cancel</Button></Hinted>
         ) : (

@@ -25,6 +25,7 @@ import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
 import { ColHead } from "@/components/ColHead";
 import { getHint } from "@/lib/hints/types";
 import { optHeader, optFilterLabel } from "@/lib/optimizerColumns";
+import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 import "@/lib/hints/evaluatorPanel"; // control hints (shared-eval-* catalog; registers on import)
 export { buildBacktestResult, type SignalProfile, type SignalDetailRow, type HorizonRow, type BacktestResult };
 
@@ -2086,6 +2087,7 @@ function HitConditionsTable({
           </select>
           </Hinted>
         </label>
+        <ValuationAsOfChip tickers={[context.fundTicker]} compact testId="hit-conditions-asof-chip" />
         {/* Parsed fundamentals of the evaluated company as extra features */}
         {(addableFundamentals.length > 0 || extraMetrics.length > 0) && (
           <label className="flex items-center gap-1">

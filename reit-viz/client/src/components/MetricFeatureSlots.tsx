@@ -6,6 +6,7 @@
 // `${p}-${i}-metric-opt-…`), `${p}-${i}-kind`, `${p}-${i}-remove`.
 import MetricPicker, { VALUATION_CATEGORIES } from "@/components/MetricPicker";
 import { Hinted } from "@/components/Hinted";
+import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 import {
   MAX_METRIC_FEATURES, METRIC_FEATURE_KINDS, metricFeatureKey, metricFeatureKeys, parseMetricFeatureKey,
   type MetricFeatureKind,
@@ -56,6 +57,7 @@ export default function MetricFeatureSlots({ enabled, onChange, testIdPrefix: p,
               testId={`${p}-${i}-metric`}
               triggerClassName="h-5 text-[10px] font-mono min-w-[120px]"
             />
+            <ValuationAsOfChip metrics={[f.metric]} compact testId={`${p}-${i}-asof-chip`} />
             <select
               value={f.kind}
               disabled={off}

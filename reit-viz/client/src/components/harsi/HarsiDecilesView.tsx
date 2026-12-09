@@ -32,6 +32,7 @@ import { getMetricSeriesForTickers } from "@/lib/dataService";
 import { splitOntoPrice } from "@/lib/signalSeries";
 import { metricPointsUpTo } from "@/lib/metricOnPrice";
 import { densityGate } from "@shared/metricDensity";
+import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 
 type Metric = "excess" | "shrunk" | "mean" | "median" | "hit" | "n";
 /** Hover hint for the "signal on" picker (docs/metric-expansion-partial-plan.md P6). */
@@ -494,6 +495,7 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
             triggerClassName="text-[11px] font-mono h-[22px] max-w-[200px]"
           />
         </span></Hinted>
+        <ValuationAsOfChip metrics={[signalMetric]} tickers={runList.map((r) => r.ticker)} compact testId="hd-asof-chip" />
         <button type="button" onClick={run} disabled={running || runList.length === 0}
           className="inline-flex items-center gap-1 px-3 py-1 rounded bg-primary text-primary-foreground font-bold disabled:opacity-50" data-testid="hd-run">
           {running ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />} Run on {runList.length} names

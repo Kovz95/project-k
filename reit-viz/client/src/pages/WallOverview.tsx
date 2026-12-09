@@ -21,6 +21,7 @@ import { formatMetricDisplay, getDates, type TimeValue } from "@/lib/dataService
 import { isFreshTime } from "@/lib/freshness";
 import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
 import PeriodChip from "@/components/PeriodChip";
+import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 
 const LOOKBACKS: { key: string; label: string; bars: number }[] = [
   { key: "3m", label: "3M", bars: 63 },
@@ -234,6 +235,7 @@ export default function WallOverview() {
         <a href="#/walls" className="text-muted-foreground hover:text-foreground" title="Walls index"><LayoutGrid className="w-3 h-3" /></a>
         <span className="font-medium" data-testid="wall-overview-name">{wall.name}</span>
         <span className="text-muted-foreground">overview · {metric} · {tickers.length} names · {loaded < tickers.length ? `${loaded}/${tickers.length} loaded` : `${cols}×${rows}`}</span>
+        <ValuationAsOfChip metrics={[metric]} tickers={tickers} compact testId="wall-overview-asof-chip" />
         <span className="flex-1" />
         <label className="flex items-center gap-1 text-muted-foreground">
           lookback

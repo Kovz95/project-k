@@ -81,6 +81,7 @@ import { evalZScreenTicker, priceOnlyZSeries, metricSign, DATE_PRESETS, DEFAULT_
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { alertRange, alertPresetKey } from "@/lib/alerts";
 import { fixedNoNegZero } from "@/lib/dataService";
+import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 
 // ── Constants ──
 
@@ -1398,6 +1399,7 @@ export default function ZScoreOptimizer() {
                   testId="optimizer-metric"
                   triggerClassName="h-7 text-xs font-mono min-w-[140px]"
                 />
+                <ValuationAsOfChip metrics={[selectedMetric]} compact className="self-start" testId="opt-asof-chip" />
               </div>
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Transform</label>

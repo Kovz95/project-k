@@ -85,6 +85,7 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { ColHead } from "@/components/ColHead";
 import { fsHead, type FsCtx } from "@/lib/forwardStatsColumns";
 import { studyHead, studyFilterLabel, type StudyColCtx } from "@/lib/studyColumns";
+import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 
 // Inline icon creation (from bundle)
 const UserIcon = createLucideIcon("User", [
@@ -399,6 +400,7 @@ function ConditionEditor({ cond, onChange, onRemove, canRemove, outcomeIsMetric 
               <Hinted id="study-mc-metric" span>
                 <MetricPicker value={p.metric} onChange={(m) => m && set("mcMetric", m)} symbols={metricSymbols} testId="study-mc-metric" triggerClassName="h-8 max-w-[220px]" />
               </Hinted>
+              <ValuationAsOfChip metrics={[p.metric]} tickers={metricSymbols} compact className="self-start" testId="study-mc-asof-chip" />
             </div>
             <div className="flex flex-col gap-1 w-[170px]">
               <Label className="text-xs text-muted-foreground">Condition</Label>

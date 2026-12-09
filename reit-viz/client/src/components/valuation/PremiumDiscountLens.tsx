@@ -69,6 +69,7 @@ import { useUniverseDefaults } from "@/lib/universeDefaults";
 import { useUniverse } from "@/lib/universeContext";
 import { useUniverseSignature } from "@/lib/universeSignature";
 import { valuationHighIsCheap, premiumScore, growthScore, pdVerdict } from "@/lib/rvVerdict";
+import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 
 // Peer / group fetcher: one series per name — slim, not the full record.
 const slimMetricSeries = (ticker: string, metric: string) => getMetricSeries(ticker, metric, { slim: true });
@@ -2430,7 +2431,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
               triggerClassName="h-7 text-xs font-mono w-[230px]"
             />
           </div>
-
+          <ValuationAsOfChip metrics={[valMetric]} className="self-center" testId="pd-asof-chip" />
         </div>
 
         {/* ── Second header row: chart visibility (left) + actions (right) ── */}

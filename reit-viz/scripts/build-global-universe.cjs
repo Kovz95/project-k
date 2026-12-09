@@ -6,6 +6,7 @@
 const path = require("path");
 const fs = require("fs");
 const XLSX = require("xlsx");
+const { exportDateOf } = require("./universe-export-date.cjs");
 
 // Source: the Bloomberg global-universe workbook (default scripts/GLOBAL-UNIVERSE-BBG.xlsx,
 // or pass a path). Its "Company Overview (BBG)" sheet holds BDP formulas per name:
@@ -17,7 +18,9 @@ const XLSX = require("xlsx");
 // rows have no Bloomberg values (workbook saved before the refresh finished) unless
 // --allow-partial.
 //
-// Usage: node scripts/build-global-universe.cjs [workbook.xlsx] [--allow-partial]
+// Usage: node scripts/build-global-universe.cjs [workbook.xlsx] [--allow-partial] [--export-date=YYYY-MM-DD]
+// exportDate (the day its prices are from, shown on Universe › Global) defaults to the
+// day the workbook was last saved, as the workbook itself records it.
 
 const args = process.argv.slice(2);
 const ALLOW_PARTIAL = args.includes("--allow-partial");
@@ -142,6 +145,7 @@ for (const rec of MANUAL_ADDITIONS) {
 const out = {
   schemaVersion: 1,
   builtAt: new Date().toISOString(),
+  exportDate: exportDateOf(process.argv, wb),
   count: records.length,
   sourceFile: path.basename(SRC),
   source: "bloomberg",

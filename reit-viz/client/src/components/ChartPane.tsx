@@ -101,6 +101,7 @@ import { KEY_DEFAULTS, selectKeyDiagonals, selectKeyLevels, selectKeyPatterns, l
 import { getPatternSettings } from "@/lib/patternSettings";
 import ExportMenu from "@/components/ExportMenu";
 import { panePairOf, seedFitsPane } from "@/lib/seedPane";
+import { heldFromTime, useValuationAsOf } from "@/lib/valuationAsOf";
 
 // ── Gradient color helper for color-by-variable ──
 // Maps normalised [0,1] → red→yellow→green hex
@@ -843,6 +844,8 @@ interface ChartPaneProps {
    *  nothing (bare keys preserved). Must match the IndicatorsPanel's
    *  patternsScope so the panel edits the same key this pane reads. */
   patternsScope?: string;
+  /** No "estimates held from here" line (wall tiles: too small, the wall's header has the dates). */
+  hideValuationAsOf?: boolean;
   /** Daily-axis floor on px per bar (default 1). Small hosts (wall tiles)
    *  lower it so a narrow pane can still show years of daily bars. */
   minBarSpacing?: number;
@@ -2338,6 +2341,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   paneLabel,
   paneBadge,
   patternsScope,
+  hideValuationAsOf = false,
   // 1 px/bar capped the visible window at ~chart-width bars (~5Y of daily
   // data), so 10Y / Max silently showed 5Y. Walls use the same 0.05.
   minBarSpacing: dailyMinBarSpacing = 0.05,
@@ -2621,6 +2625,17 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     }
     return out;
   }, [paneSeries, periodTextByLabel, dataTransform]);
+  // The day a price multiple's estimates are held from (live-valuation-plan.md §4.4).
+  const valuationAsOf = useValuationAsOf();
+  const heldFrom = useMemo(() => {
+    if (hideValuationAsOf || intraday) return null;
+    for (const s of paneSeries) {
+      if (!s.visible) continue;
+      const t = heldFromTime(valuationAsOf, s.ticker, s.metric, (s.data as { time: unknown }[]).map((d) => String(d.time)));
+      if (t) return t;
+    }
+    return null;
+  }, [valuationAsOf, paneSeries, hideValuationAsOf, intraday]);
   // Pane menu: which series' transform picker is open.
   const [transformMenuFor, setTransformMenuFor] = useState<string | null>(null);
   // Visible series with ZERO points (e.g. a saved layout's metric that isn't
@@ -5594,7 +5609,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
 
     // ── Earnings & Ex-Div & Macro vertical lines ──
     {
-      const lineEntries: { time: string; color: string; label?: string }[] = [];
+      const lineEntries: { time: string; color: string; label?: string; note?: boolean }[] = [];
       for (const d of earningsDates) {
         lineEntries.push({ time: d, color: "#f59e0b", label: "E" });
       }
@@ -5607,6 +5622,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       for (const e of fyBoundaryLines) {
         lineEntries.push(e);
       }
+      if (heldFrom) lineEntries.push({ time: heldFrom, color: "#94a3b8", label: "estimates held from here", note: true });
       // Fractal "as-of" anchor marker — shows the point in time the lines are drawn at.
       if (activeIndicators.fractalLines?.anchorDate) {
         lineEntries.push({
@@ -5689,7 +5705,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
 
     // Notify parent about current series map for crosshair sync
     onSeriesMapUpdate?.(paneId, seriesMapRef.current);
-  }, [paneSeries, freqPaneSeries, ohlcData, freqOhlcData, paneFreq, seriesFreqEff, activeTicker, compare, chartConfig, activeIndicators, chartReady, earningsDates, exDivDates, macroEventLines, fyBoundaryLines, dataTransform, zScoreWindow, showQuarterShading, regimeBands, colorByData, IC, IC_W, IC_S, IC_O, IC_G, detectorOhlc, autoTrendlineResults, tvAnchorIdx, tvAnchorDate, srLevelResults, fibLevelResults, patternResults, patternBars, keyBreakMarkers, keyLinesOnly]);
+  }, [paneSeries, freqPaneSeries, ohlcData, freqOhlcData, paneFreq, seriesFreqEff, activeTicker, compare, chartConfig, activeIndicators, chartReady, earningsDates, exDivDates, macroEventLines, fyBoundaryLines, heldFrom, dataTransform, zScoreWindow, showQuarterShading, regimeBands, colorByData, IC, IC_W, IC_S, IC_O, IC_G, detectorOhlc, autoTrendlineResults, tvAnchorIdx, tvAnchorDate, srLevelResults, fibLevelResults, patternResults, patternBars, keyBreakMarkers, keyLinesOnly]);
 
   // Toolbar "Labels" toggle: hide/show the right-axis last-value badges +
   // price lines on every series in this pane. Runs AFTER the render effect

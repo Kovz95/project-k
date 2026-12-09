@@ -74,6 +74,18 @@ export function anchorK(
   return { error: `workbook vs ${label} price ratio not steady (${lo.toFixed(4)}–${hi.toFixed(4)})` };
 }
 
+/**
+ * The latest day whose US session is over: today from 16:20 New York time (the close plus
+ * Yahoo's delay), else the day before. A run during the session (a deploy, a restart, a
+ * workbook upload) would otherwise store a part-day price as that day's close.
+ */
+export function lastClosedDay(now = new Date()): string {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(now).map((x) => [x.type, x.value]));
+  const day = `${p.year}-${p.month}-${p.day}`;
+  if (+p.hour * 60 + +p.minute >= 16 * 60 + 20) return day;
+  return new Date(Date.parse(`${day}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+}
+
 /** A source's bars after `after` up to `today`, by date (closes > 0, weekdays). A zero-volume
  *  LAST bar is Yahoo's phantom "today" row and is left out. */
 function barsAfter(y: PriceBars, after: string, today: string, k: number): Map<string, ScaledBar> {
@@ -99,6 +111,7 @@ export interface PickInput {
   ohl: (number | null)[][];
   yahoo: PriceBars | string | undefined;
   alert: PriceBars | string | undefined;
+  /** Bars up to this day (lastClosedDay). */
   today: string;
 }
 export type BarPick = { bars: Map<string, ScaledBar>; source: BarSource; drift: boolean; alertDays: number } | { error: string };

@@ -56,6 +56,7 @@ import { type DataPoint, MiniChart, type PairChartFreq, PairsHiddenSubPanes, pai
 import { BAR_UNIT, parseBarMode, type BarMode } from "@shared/barMode";
 import { useResolvedTheme } from "@/lib/theme";
 import { chartTheme } from "@/lib/chartTheme";
+import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 
 const LOOKBACK_OPTIONS = [
   { label: "20d", value: 20 },
@@ -1791,6 +1792,7 @@ export default function Pairs() {
 
         <span className="text-xs font-semibold text-muted-foreground">Metric B</span>
         <MetricPicker value={metricB} onChange={setMetricB} testId="pairs-metric-b" symbols={[tickerB]} triggerClassName={LEG_METRIC_TRIGGER} />
+        <ValuationAsOfChip metrics={[metricA, metricB]} tickers={[tickerA, tickerB]} testId="pairs-asof-chip" />
 
         <div className="h-5 w-px bg-border mx-1" />
 

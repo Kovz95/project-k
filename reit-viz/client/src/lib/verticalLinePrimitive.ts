@@ -12,6 +12,7 @@ interface VerticalLineEntry {
   time: string;   // "YYYY-MM-DD"
   color: string;
   label?: string;  // optional short label drawn at top
+  note?: boolean;  // a longer label: small print at the foot of the line, to its left, on panes with room for it
 }
 
 interface AttachedParams {
@@ -21,6 +22,9 @@ interface AttachedParams {
 }
 
 /* ── Renderer ─────────────────────────────────────────────────────── */
+
+/** Below this a pane's value tags and header leave no room for a note. */
+const NOTE_MIN_HEIGHT = 110;
 
 class VerticalLineRenderer {
   private _lines: VerticalLineEntry[];
@@ -51,8 +55,17 @@ class VerticalLineRenderer {
         ctx.lineTo(x, h);
         ctx.stroke();
 
+        if (entry.note) {
+          if (!entry.label || h < NOTE_MIN_HEIGHT) { ctx.restore(); continue; }
+          ctx.setLineDash([]);
+          ctx.globalAlpha = 0.9;
+          ctx.font = "9px sans-serif";
+          ctx.fillStyle = guardLine(entry.color);
+          const left = x - 4 - ctx.measureText(entry.label).width >= 0;
+          ctx.textAlign = left ? "right" : "left";
+          ctx.fillText(entry.label, left ? x - 4 : x + 4, h - 6);
         // Draw label at top if provided
-        if (entry.label) {
+        } else if (entry.label) {
           ctx.setLineDash([]);
           ctx.globalAlpha = 0.85;
           ctx.font = "bold 9px sans-serif";

@@ -51,6 +51,8 @@ import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { ValuationAsOfChip, ValuationRowMark } from "@/components/ValuationAsOf";
+import { asOfCsvCols, useValuationAsOf } from "@/lib/valuationAsOf";
 import ClassificationFilters, {
   emptyClassFilters, applyClassFilters, serializeClassFilters, deserializeClassFilters, type ClassFilters,
 } from "@/components/ClassificationFilters";
@@ -547,8 +549,10 @@ export function AttributionScreenerTab({ scope }: { scope: ScreenerScope }) {
   const sort = useTableSort<ScreenRow>("multShare", "desc", "desc", "attr-screener");
   const sortedRows = sort.apply(cfRows, screenSortValue);
 
+  const asOfData = useValuationAsOf();
   const exportScreen = () => {
-    const head = ["symbol", "group", "basis", "date", "state", "days_in_state", ...ATTR_FIELDS.map((f) => f.key), "own_n", "own_median", "own_hit", "all_n", "all_median", "all_hit"];
+    const asOfCols = asOfCsvCols(asOfData);
+    const head = ["symbol", "group", "basis", "date", "state", "days_in_state", ...ATTR_FIELDS.map((f) => f.key), "own_n", "own_median", "own_hit", "all_n", "all_median", "all_hit", ...asOfCols.headers];
     const q = (s: string) => `"${s.replace(/"/g, '""')}"`;
     const x = (n: number | null | undefined) => (n == null || !Number.isFinite(n) ? "" : n.toFixed(3));
     downloadCsv([
@@ -558,6 +562,7 @@ export function AttributionScreenerTab({ scope }: { scope: ScreenerScope }) {
         r.ticker, q(r.group), q(r.basis), r.date, r.state ?? "", r.stateDays,
         ...ATTR_FIELDS.map((f) => x(r.values[f.key])),
         r.own?.n ?? "", x(r.own?.median), x(r.own?.hit), r.all?.n ?? "", x(r.all?.median), x(r.all?.hit),
+        ...asOfCols.row(r.ticker, r.date),
       ].join(",")),
     ], `attribution-screen-${new Date().toISOString().slice(0, 10)}.csv`);
   };
@@ -575,7 +580,7 @@ export function AttributionScreenerTab({ scope }: { scope: ScreenerScope }) {
         {/* Title */}
         <div className="flex items-start justify-between gap-2">
           <div>
-            <h2 className="text-xs font-bold" data-testid="ascr-tab-title">Attribution</h2>
+            <h2 className="text-xs font-bold" data-testid="ascr-tab-title">Attribution <ValuationAsOfChip tickers={targets} className="ml-2 align-middle" testId="ascr-asof-chip" /></h2>
             <p className="text-[10px] text-muted-foreground max-w-4xl">
               Splits each stock's move over the window into the change in its multiple (re-rating) and the change in its
               estimate (revisions): Price move = Re-rating + Revisions, all in log %. <b>Screen</b> ranks the scope on that split today, and
@@ -827,6 +832,7 @@ export function AttributionScreenerTab({ scope }: { scope: ScreenerScope }) {
                             <td className="px-1.5 py-1 font-bold whitespace-nowrap">
                               {r.ticker}
                               <OpenInChartsButton ticker={r.ticker} source="Valuation Screener · Attribution" testId={`ascr-open-charts-${r.ticker}`} className="ml-1.5" />
+                              <ValuationRowMark ticker={r.ticker} />
                               {staleCutoff && r.date < staleCutoff && (
                                 <span className="ml-1 px-1 rounded text-[9px] font-normal bg-amber-500/20 text-amber-300 border border-amber-500/40"
                                   title={`Data ends ${r.date}; this row is as of that date`}>to {r.date}</span>

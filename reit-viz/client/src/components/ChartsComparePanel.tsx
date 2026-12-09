@@ -22,6 +22,7 @@ import { GlobalPickerSwitch } from "@/components/GlobalTickerPicker";
 import type { PlottedSeries } from "@/pages/Dashboard";
 import type { TickerMeta } from "@shared/schema";
 import { getMetricSeries } from "@/lib/dataService";
+import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 
 // Color palette (bundle: ad)
 const COMPARE_COLORS = [
@@ -339,6 +340,7 @@ export default function ChartsComparePanel({
         coverageMode="any"
         triggerClassName="h-6 text-[11px] w-full"
       />
+      <ValuationAsOfChip metrics={[metric]} tickers={selectedTickers} compact testId="compare-asof-chip" />
 
       <div className="space-y-1">
         <div className="text-[10px] text-muted-foreground font-semibold uppercase tracking-wider">

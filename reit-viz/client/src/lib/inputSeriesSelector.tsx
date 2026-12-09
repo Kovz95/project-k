@@ -4,6 +4,7 @@
 import { createElement } from "react";
 import { Hinted } from "@/components/Hinted";
 import MetricPicker from "@/components/MetricPicker";
+import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 import "@/lib/hints/sharedPickers"; // registers the shared picker hints wherever this mounts
 
 export type InputSeriesKind = "ohlcv" | "workbook" | "close";
@@ -150,6 +151,7 @@ export function InputSeriesSelector({
           </span>
         </Hinted>
       )}
+      {isMetric && <ValuationAsOfChip metrics={[value.metric]} tickers={symbols} compact testId={`shared-input-series-asof-${fam}`} />}
     </span>
   );
 }

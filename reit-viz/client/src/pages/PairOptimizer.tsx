@@ -58,6 +58,7 @@ import { PS } from "@/lib/columns/pairStats";
 import { G } from "@/lib/columns/glossary";
 import { hasClassFilters as hasClfFilters } from "@/lib/classFilterCore";
 import type { ScopeStart } from "@/lib/groupScope";
+import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -571,6 +572,7 @@ export default function PairOptimizer() {
               testId="pair-opt-metric"
               triggerClassName="h-7 text-xs font-mono min-w-[140px]"
             />
+            <ValuationAsOfChip metrics={[selectedMetric]} compact className="self-start" testId="opt-asof-chip" />
           </div>
 
           {/* Mode */}

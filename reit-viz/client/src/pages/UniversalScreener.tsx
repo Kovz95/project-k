@@ -87,6 +87,7 @@ import { uhsHead, UHS_EXPANDED_ROWS } from "@/lib/universalScreenerColumns";
 import { Hinted, HintExplainer } from "@/components/Hinted";
 import { useUniversePin, isTemplateUniverse, makeTemplateUniverse, type TemplateUniverse, type PinMode } from "@/lib/universePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
+import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 
 type UniverseMode = "all" | "classification" | "basket" | "global";
 
@@ -928,6 +929,7 @@ export default function UniversalScreener() {
           <span className="text-[10px] text-muted-foreground">
             Screens every signal family for setups with historical hit rate above your threshold that fire regularly — then shows what's on today.
           </span>
+          {settings.families.includes("valuation") && <ValuationAsOfChip tickers={universeTickers} testId="uhs-asof-chip" />}
         </div>
 
         <div className="flex items-center gap-2 flex-wrap text-[11px]">

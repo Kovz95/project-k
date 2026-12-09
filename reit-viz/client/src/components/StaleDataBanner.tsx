@@ -1,7 +1,7 @@
 // App-wide warning when the REIT workbook data is out of date. Workbook prices,
-// estimates and multiples only change when a new REITS.xlsm is uploaded (no
-// server job refreshes them), so a missed upload otherwise goes unnoticed —
-// every page keeps working on data that silently stops at the last upload.
+// estimates and EV multiples only change when a new REITS.xlsm is uploaded, so a
+// missed upload otherwise goes unnoticed. The daily price update carries prices,
+// price ÷ earnings multiples and yields past it (server/priceExtension.ts).
 //
 // Reads /api/data/status through react-query: uploads call
 // queryClient.invalidateQueries(), so the banner clears itself after one.
@@ -99,13 +99,12 @@ export default function StaleDataBanner() {
       data-testid="stale-data-banner"
     >
       <AlertTriangle className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
-      <span className="truncate">
-        REIT workbook data ends <b>{lastDate}</b> — {age} days old
-        {uploadedLabel ? ` (last upload ${uploadedLabel})` : ""}.{" "}
+      <span className="min-w-0" title={uploadedLabel ? `Last upload ${uploadedLabel}` : undefined}>
+        REIT workbook data ends <b>{lastDate}</b>, {age} days ago.{" "}
         {leftBehind ? (
           <span data-testid="stale-data-left-behind">The daily price update reached only <b>{extendedNames} of {data!.tickers}</b> names (through {pricesThrough}): the other {leftBehind} stop at {lastDate}.</span>
         ) : pricesThrough ? (
-          <>Prices, P/x multiples and yields are extended through <b>{pricesThrough}</b>{skippedNames > 0 && <span data-testid="stale-data-skipped"> except <b>{skippedNames}</b> name{skippedNames === 1 ? "" : "s"} (Series Health says why)</span>}; estimates stay as of the workbook until a new REITS.xlsm is uploaded.</>
+          <>Price ÷ earnings multiples and yields use closes through <b>{pricesThrough}</b>{skippedNames > 0 && <span data-testid="stale-data-skipped"> except <b>{skippedNames}</b> name{skippedNames === 1 ? "" : "s"} (Series Health says why)</span>}. Estimates and EV stay at {lastDate} until the next upload.</>
         ) : (
           <>Prices, estimates and multiples for workbook tickers stop there until a new REITS.xlsm is uploaded.</>
         )}

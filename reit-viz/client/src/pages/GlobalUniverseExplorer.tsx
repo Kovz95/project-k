@@ -36,6 +36,7 @@ import { useReclassificationOverrides, revertClassificationOverride, type Classi
 import { overrideKeyFor, overrideFor, overrideBaseFor, workbookKeyIndex, workbookRowsByKey, orphanOverrideKeys } from "@/lib/classOverrideApply";
 import { AddTagColumnButton, TagCell, TagColumnLabel, TagColumnMenu, TagValueDatalists } from "@/components/TagColumns";
 import { isTagKey, tagColumnIdOf, tagFilterKey, tagValueOf, useTagColumns, useTagVersion } from "@/lib/tickerTags";
+import { useValuationAsOf } from "@/lib/valuationAsOf";
 
 // Classification cell colours, broad → narrow (by position among the visible levels).
 const CLASS_CELL_CLASS = ["text-cyan-400 max-w-[140px]", "text-cyan-300 max-w-[160px]", "text-cyan-200 max-w-[180px]",
@@ -110,6 +111,9 @@ function compareValues(a: any, b: any): number {
   if (typeof a === "number" && typeof b === "number") return a - b;
   return String(a).localeCompare(String(b));
 }
+
+/** Columns whose numbers are the screen export's, not a daily feed's. */
+const SNAPSHOT_COLS = new Set(["price", "marketCapMM", "peFy2"]);
 
 /** Where the list comes from: the FactSet file joined with the alert app's listings. */
 function UniverseSyncLine({ sync, delisted }: { sync: GlobalUniverseSyncInfo; delisted: GURecord[] }) {
@@ -445,9 +449,9 @@ export default function GlobalUniverseExplorer() {
     };
     const csvCols = cols.filter((c) => !ALL_CLASS_KEYS.includes(c as any) || classTax.isVisible(c));
     // Custom tag columns go last, headed by their names.
-    const lines = [[...csvCols, ...tagColumns.map((c) => escape(c.name))].join(",")];
+    const lines = [[...csvCols, ...tagColumns.map((c) => escape(c.name)), ...(exportDate ? ["export_date"] : [])].join(",")];
     for (const row of sortedRows as GlobalRecord[]) {
-      lines.push([...csvCols.map((c) => escape(row[c])), ...tagColumns.map((c) => escape(tagValueOf(row, c.id) ?? ""))].join(","));
+      lines.push([...csvCols.map((c) => escape(row[c])), ...tagColumns.map((c) => escape(tagValueOf(row, c.id) ?? "")), ...(exportDate ? [exportDate] : [])].join(","));
     }
     const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -468,6 +472,7 @@ export default function GlobalUniverseExplorer() {
     cf.clearAll();
   };
 
+  const exportDate = useValuationAsOf()?.globalUniverse.exportDate ?? null;
   const ColHeader = (key: string, label: string, align: "left" | "right" = "left", hint?: Hint) => (
     <th
       onClick={() => handleSort(key)}
@@ -481,6 +486,9 @@ export default function GlobalUniverseExplorer() {
           : <span>{label}{sortSuffix(key)}</span>}
         <ColumnFilterButton cf={cf} columnKey={key} rows={baseRows} />
       </span>
+      {exportDate && SNAPSHOT_COLS.has(key) && (
+        <div className="text-[9px] font-normal normal-case tracking-normal" title={`From the screen export of ${exportDate}`} data-testid={`gu-asof-${key}`}>as of {shortDay(exportDate)}</div>
+      )}
     </th>
   );
 
@@ -511,6 +519,11 @@ export default function GlobalUniverseExplorer() {
         </div>
         {/* Kept in step with the alert app's price database (docs/universe-sync-plan.md) */}
         {sync && !error && <UniverseSyncLine sync={sync} delisted={delisted ?? []} />}
+        {exportDate && !error && (
+          <div className="mt-1 text-[10px] text-muted-foreground" data-testid="gu-export-date">
+            Price, market cap, sales, volume and P/E FY2 are from the screen export of <span className="text-foreground font-semibold">{exportDate}</span>. They don't update daily.
+          </div>
+        )}
         {/* Exclusions management panel (global namespace) */}
         <div className="mt-1 rounded border border-border bg-card/50 text-[10px] font-mono">
           <button

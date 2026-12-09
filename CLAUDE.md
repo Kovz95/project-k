@@ -180,6 +180,19 @@ first line still names the Next file they came from. How it fits together:
   phone's sign-up). Actions in `vizActions/push-actions.ts`. Tests:
   `npx tsx --test reit-viz/scripts/push.test.ts` and `phone-app.test.ts`.
 
+## Valuations between workbook uploads
+
+`reit-viz/docs/live-valuation-plan.md`. The daily price update
+(`reit-viz/server/priceExtension.ts`) adds each finished session's close after
+the workbook's last day, from Yahoo, then the alert price database. Price ÷
+earnings multiples and yields move with it; estimates are held; EV multiples
+stay at the workbook's day on purpose (no share count). Which series is which:
+`shared/valuationRules.ts`, the one rule list. A page showing a valuation
+carries its dates: `<ValuationAsOfChip metrics tickers>`, `<EvHeldMark>`,
+`<ValuationRowMark>` (`client/src/components/ValuationAsOf.tsx`), and
+`asOfCsvCols` for its CSV. `MetricPicker`, `MetricChangeControl` and the
+input-series picker include what they need already.
+
 ## Local
 
 - `stockalert/.env` (gitignored) sets `COMPOSE_PROJECT_NAME=stock-market-alert-app`,

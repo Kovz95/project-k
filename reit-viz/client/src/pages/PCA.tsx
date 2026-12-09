@@ -86,6 +86,7 @@ import {
 import { PagePresets } from "@/components/PagePresets";
 import { useUniversePin } from "@/lib/universePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
+import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 
 // ── Constants ──
 
@@ -1338,6 +1339,7 @@ export default function PCA() {
             placeholder="Pick metrics…"
             triggerClassName="h-6 text-[10px] font-mono"
           />
+          <ValuationAsOfChip metrics={selectedMetrics} tickers={universeTickers} testId="pca-asof-chip" />
           {availableMetrics.map((m) => {
             const on = selectedMetrics.includes(m);
             return (

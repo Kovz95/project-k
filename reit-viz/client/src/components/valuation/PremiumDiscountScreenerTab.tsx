@@ -49,6 +49,7 @@ import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { useUniversePin } from "@/lib/universePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
+import { ValuationAsOfChip, ValuationRowMark } from "@/components/ValuationAsOf";
 
 function verdictScore(verdict: string): number {
   if (verdict === "Attractive") return 2;
@@ -320,6 +321,7 @@ export function PremiumDiscountScreenerTab({ scope }: { scope: ScreenerScope }) 
             labelOf={pdsMetricLabel}
             triggerClassName="h-7 min-w-[265px] text-[11px]"
           />
+          <ValuationAsOfChip metrics={[valuationMetricSel]} tickers={universeTickers} testId="pds-asof-chip" />
           <span className="text-muted-foreground">Peers by</span>
           <Select value={peerDimension} onValueChange={setPeerDimension}>
             <SelectTrigger className="h-7 w-auto min-w-[165px] text-[11px]"><SelectValue /></SelectTrigger>
@@ -492,6 +494,7 @@ export function PremiumDiscountScreenerTab({ scope }: { scope: ScreenerScope }) 
                   <td className="px-2 py-1 font-semibold text-foreground whitespace-nowrap">
                     {row.ticker}
                     <OpenInChartsButton ticker={row.ticker} source="Valuation Screener · Premium ÷ Discount" testId={`pd-open-charts-${row.ticker}`} className="ml-1.5" />
+                    <ValuationRowMark ticker={row.ticker} metrics={[valuationMetricSel]} />
                   </td>
                   <td className="px-2 py-1 text-foreground/70 truncate max-w-[180px]">{row.name}</td>
                   <td className="px-2 py-1 text-foreground dark:text-foreground/60 truncate max-w-[160px]">{row.peerClass}</td>

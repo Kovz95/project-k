@@ -143,6 +143,7 @@ import { foreignModeLabel, DATA_MODE_LABEL } from "@/lib/dataMode";
 import { BOOT_DATA_MODE } from "@/lib/dataModeBoot";
 import { useRegimeBands, type RegimeBand } from "@/lib/regimeShading";
 import { REGIME_PRESETS } from "@shared/macroRegimes";
+import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 
 // Legacy LayoutMode replaced by GridLayout from GridLayoutPicker
 
@@ -2726,6 +2727,9 @@ export default function ChartArea({
           <option value="">Regime: off</option>
           {REGIME_PRESETS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
         </select>
+
+        {/* What day the plotted multiples are from; each pane marks where their estimates stop */}
+        <ValuationAsOfChip metrics={plottedMetricNames} tickers={plottedSeries.map((s) => s.ticker)} compact testId="charts-asof-chip" />
 
         {/* Earnings markers toggle */}
         <Button

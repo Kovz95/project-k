@@ -7,13 +7,16 @@
 // a path. The sheet's real column headers live in the first data row, so we read
 // raw and map by position.
 //
-// Usage: node scripts/build-global-universe-factset.cjs [workbook.xlsx]
+// Usage: node scripts/build-global-universe-factset.cjs [workbook.xlsx] [--export-date=YYYY-MM-DD]
+// exportDate (the day its prices are from, shown on Universe › Global) defaults to the
+// day the workbook was last saved, as the workbook itself records it.
 
 const path = require("path");
 const fs = require("fs");
 const XLSX = require("xlsx");
+const { exportDateOf } = require("./universe-export-date.cjs");
 
-const SRC = path.resolve(process.argv[2] || path.join(__dirname, "GLOBAL-UNIVERSE.xlsx"));
+const SRC = path.resolve(process.argv.slice(2).find((a) => !a.startsWith("--")) || path.join(__dirname, "GLOBAL-UNIVERSE.xlsx"));
 const OUT = path.join(__dirname, "..", "client", "public", "data", "global-universe.factset.json");
 
 // xlsx column key (after sheet_to_json) -> output field. Numeric fields are coerced.
@@ -106,6 +109,7 @@ for (const rec of MANUAL_ADDITIONS) {
 const out = {
   schemaVersion: 1,
   builtAt: new Date().toISOString(),
+  exportDate: exportDateOf(process.argv, wb),
   count: records.length,
   sourceFile: path.basename(SRC),
   source: "factset",

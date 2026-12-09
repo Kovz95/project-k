@@ -1,7 +1,7 @@
 
 # Price ÷ earnings multiples on the latest close — plan
 
-**Date:** 2026-12-08 · **Status:** decisions D1–D6 taken as recommended (user, 2026-12-08); P0 done 2026-12-09 (§9); P1 deployed and verified on prod 2026-12-09 (§10); P2 built and checked on prod data 2026-12-09 (§11), not deployed yet; next P3 · **Depends on:** the price
+**Date:** 2026-12-08 · **Status:** decisions D1–D6 taken as recommended (user, 2026-12-08); P0 done 2026-12-09 (§9); P1 deployed and verified on prod 2026-12-09 (§10); P2 deployed and verified on prod 2026-12-09 (§11); P3 built and checked on made-up data 2026-12-09 (§12), not deployed yet; next P4 · **Depends on:** the price
 extension (`server/priceExtension.ts`, `server/priceOverlay.ts`), the alert price
 database (`PriceService` over `server/stockAlerts/channel.ts`)
 
@@ -656,7 +656,7 @@ deleted; `/api/kv` and `/api/workspaces` were unchanged):
 
 ## 11. Phase 2 results
 
-Built 2026-12-09. Not deployed yet.
+Built 2026-12-09 in commits `1630f371` and `576e92ff`. Deployed 2026-12-09 at 17:31 UTC (deploy run 48361913987).
 
 **What changed.**
 - `server/priceSources.ts` (pure) picks each name's new bars, already at the
@@ -698,3 +698,73 @@ the stores were unchanged), FactSet mode, 72 names:
   values within 0.001 % where the estimate didn't change.
 - The 06:30 UTC run had already filled the 18 names' missing 12-08 bars (§10), so
   the alert database would add no days today.
+
+**Verified on prod after the deploy:** 19/19 checks passed (read-only run 48362838395;
+the stores were unchanged):
+- All 72 names are updated, each with its source recorded (Yahoo for all 72). The alert
+  database answered for 71.
+- 8,232 new-day multiples equal last workbook value × close ratio (max relative error
+  7.6e-10). EV is empty and the estimates are carried exactly.
+- Series Health shows the "Daily price update" section.
+
+**Found by that check, fixed in P3:** the run after the deploy was at 17:35 UTC, with the
+US market open, and stored that moment's price as the 12-09 close. Any run during the
+session (a deploy, a restart, a workbook upload) always did this, until the 22:15 UTC run
+replaced it.
+
+## 12. Phase 3 results
+
+Built 2026-12-09. Not deployed yet.
+
+- `GET /api/valuation-asof` (`server/valuationAsOf.ts`, cached on the data signature):
+  each name's price day and source, the workbook day its estimates are held from, its EV
+  day, the skip reason, and any multiple the workbook stops earlier. The rules and the
+  wording are pure functions in `shared/valuationAsOf.ts`; `client/src/lib/valuationAsOf.ts`
+  reads it (`useValuationAsOf`).
+- `client/src/components/ValuationAsOf.tsx`:
+  - `ValuationAsOfChip`: "Valuations · price 12-08 · estimates 11-27 (workbook) · 1 name
+    older · EV as of 11-27". It appears only when a metric on show is a valuation. It is
+    amber when names are older, and its tooltip names them with the reason. A page set to
+    a past day (Heatmap, Ranking, Scatter, Basket Metric Inspector) shows no later date.
+  - `EvHeldMark`: "held" beside an EV metric, in every `MetricPicker` and on the Heatmap,
+    Ranking and Screener headers.
+  - `ValuationRowMark`: a clock on a row whose multiple is older than the rest.
+- Where the chip is:
+  - Charts' toolbar (one for all panes), the P/D subplots, Compare, the Walls and their
+    overview (compact);
+  - Heatmap, Ranking, Scatter, PCA;
+  - Valuation Workbench and its P/D lens, all three Valuation Screener tabs, Re-Rate;
+  - Pairs, Pair Rank, Pair Ratios, the Pair and Z-Score optimizers;
+  - Basket Performance, the basket inspector, Stock and Universal Screener;
+  - Hit Conditions, Signal Engine, HARSI deciles, Find Best MA, Event Study, Analogs,
+    Correlation, Data Explorer;
+  - every page that uses `MetricChangeControl` or the input-series picker (MA Slope, Macro
+    Sensitivity, Metric Regression, Sigma, the MA / ROC / RSI / range optimizers, Scanner …).
+- Cell tooltips on Heatmap, Ranking and Screener: "price 12-08 (Yahoo) · estimate held from
+  11-27 (workbook)".
+- Charts draw a dashed line at the workbook day on panes with a price multiple, labelled
+  "estimates held from here" when the pane is at least 110 px tall. Hourly charts and wall
+  tiles don't.
+- CSVs gain `price_as_of` and `estimate_as_of` as the last columns, only when the table
+  holds a valuation: Heatmap, Ranking, Scatter, Re-Rate, Attribution and Bull-Bear
+  screeners, Pair Rank, Pair Ratios, Stock Screener (both modes). The Global Universe CSV
+  gains `export_date`.
+- Universe › Global says which export its price, market cap and P/E FY2 are from
+  (2026-06-16, the FactSet workbook's save date; the Bloomberg file falls back to its
+  build date). The build scripts write `exportDate` (`--export-date=`, else the workbook's
+  save date).
+- The stale-data banner says what moves and what stays, and wraps instead of being cut.
+- Series Health lists the EV series as held, and measures them to the workbook's last day,
+  so they don't turn "stale" 63 days after it.
+- **Only finished sessions** (`lastClosedDay`, `server/priceSources.ts`): the price update
+  takes a day's bar from 16:20 New York time on. A workbook that already has the latest
+  close no longer lists every name as not updated.
+- Tests: `test-valuation-asof.ts` (new, in `deploy-stack.yml`); `test-price-anchor.ts` and
+  `test-price-extension-run.ts` cover the finished-session rule.
+
+**Checked in a browser** on a made-up 38-name dataset (the built server in a scratch
+folder): the chip on each page above that opens on a valuation, or after picking one on
+Pairs, Pair Rank, Pair Ratios, MA Slope and MA Crossover; the marker on Charts; both wall
+views; the tooltips; Series Health; five CSVs. No page errors.
+
+**Left for later phases:** hourly valuation panes' label (P4).

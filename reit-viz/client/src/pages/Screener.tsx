@@ -124,6 +124,8 @@ import { AlertMeButton } from "@/components/AlertMeButton";
 import { useClassTaxonomy, visibleClassKey } from "@/lib/classLevels";
 import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
 import PeriodChip from "@/components/PeriodChip";
+import { EvHeldMark, ValuationAsOfChip, ValuationRowMark } from "@/components/ValuationAsOf";
+import { asOfCsvCols, useValuationAsOf, valuationTitle } from "@/lib/valuationAsOf";
 
 function IndicatorPicker({
   value,
@@ -1430,17 +1432,24 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
     );
   }
 
+  // The metrics the open mode screens on, for the as-of dates.
+  const asOfData = useValuationAsOf();
+  const condMetrics = (cs: ScreenerCondition[]) => cs.flatMap((c) => [c.leftMetric, (c.sourceType ?? "metric") === "metric" ? null : c.sourceMetric2, c.rightType === "metric" ? c.rightMetric : null]);
+  const shownMetrics = screenMode === "single" ? condMetrics(conditions) : [pairsMetricA, pairsMetricB, pairsRel.enabled ? pairsRel.metric : null];
+
   // ── Export pairs CSV ──
   function exportPairsCSV() {
     if (sortedPairsResults.length === 0) return;
     const relCols = pairsRelShown ? `,Rel ${pairsRunExtras!.relMult!.metric} Ratio,Rel Z,Rel Pctile` : "";
+    const asOfCols = asOfCsvCols(asOfData, [pairsMetricA, pairsMetricB, pairsRelShown ? pairsRunExtras!.relMult!.metric : null]);
     const maCols = pairsMaShown ? ",MA Slope (bps/bar),MA Curvature,Slope Regime,Slope Inflection Bars Ago,Curvature Regime,Curvature Inflection Bars Ago" : "";
-    const header = `Ticker A,Ticker B,Ratio,Log Ratio,Raw Z,Spread Z,OLS Resid Z,Correlation,Rolling Beta,Rolling R2,Beta-Adj Spread,Half-Life,Data Points${relCols}${maCols}`;
+    const header = `Ticker A,Ticker B,Ratio,Log Ratio,Raw Z,Spread Z,OLS Resid Z,Correlation,Rolling Beta,Rolling R2,Beta-Adj Spread,Half-Life,Data Points${relCols}${maCols}${asOfCols.headers.map((h) => `,${h}`).join("")}`;
     const f = (v: any) => v !== null && v !== undefined ? v : "N/A";
     const lines = sortedPairsResults.map(r =>
       `${r.tickerA},${r.tickerB},${f(r.ratio)},${f(r.logRatio)},${f(r.rawZ)},${f(r.spreadZ)},${f(r.olsResidZ)},${f(r.correlation)},${f(r.rollingBeta)},${f(r.rollingR2)},${f(r.betaAdjSpread)},${f(r.halfLife)},${f(r.dataPoints)}`
       + (pairsRelShown ? `,${f(r.relRatio)},${f(r.relZ)},${f(r.relPctile)}` : "")
       + (pairsMaShown ? `,${f(r.maSlope)},${f(r.maCurv)},${f(r.maSlopeDir)},${f(r.maSlopeBarsAgo)},${f(r.maCurvDir)},${f(r.maCurvBarsAgo)}` : "")
+      + asOfCols.row(`${r.tickerA}/${r.tickerB}`).map((d) => `,${d}`).join("")
     );
     const csv = [header, ...lines].join("\n");
     const blob = new Blob([csv], { type: "text/csv" });
@@ -1507,6 +1516,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
   // ── Export single-mode results to CSV ──
   function exportCsv() {
     const cols = lastRunConditions ?? conditions;
+    const asOfCols = asOfCsvCols(asOfData, condMetrics(cols));
     const rows = sortedResults.map((row) => {
       const rec: Record<string, any> = {
         ticker: row.ticker,
@@ -1525,6 +1535,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
         rec["Today Prem %"] = row.rv.lastP ?? null;
         rec["Today Growth Diff (pp)"] = row.rv.lastG ?? null;
       }
+      asOfCols.row(row.ticker).forEach((d, i) => { rec[asOfCols.headers[i]] = d; });
       return rec;
     });
     const header = Object.keys(rows[0] || {});
@@ -1893,6 +1904,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
           universe={screenMode !== "coint" ? () => scopedTickers.map((t) => t.ticker) : undefined}
           pin={screenMode !== "coint" ? universePin : undefined}
         />
+        {screenMode !== "coint" && <ValuationAsOfChip metrics={shownMetrics} tickers={scopedTickers.map((t) => t.ticker)} testId="screener-asof-chip" />}
 
         {/* Basket scope + universe filter toggle: the single / pairs modes' scope controls
             (the Cointegration mode carries its own scope row) */}
@@ -2171,7 +2183,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
                               >
                                 <ColHead col={cond.id} align="right" hintId="screener-col-cond" label={singleCondHeader(cond)} hint={singleCondHint(cond)}
                                   active={sort.key === cond.id} dir={sort.dir} onSort={() => toggleSort(cond.id)}
-                                  filter={<ColumnFilterButton cf={cf} columnKey={cond.id} rows={results} className="ml-0.5" />} />
+                                  filter={<><EvHeldMark metric={cond.leftMetric} /><ColumnFilterButton cf={cf} columnKey={cond.id} rows={results} className="ml-0.5" /></>} />
                               </th>,
                               hasLookback && (
                                 <th
@@ -2292,6 +2304,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
                                   key={cond.id}
                                   className="px-2 py-1.5 text-right font-mono tabular-nums text-foreground"
                                   data-testid={`val-${row.ticker}-${cond.id}`}
+                                  title={hasLookback || val == null ? undefined : valuationTitle(asOfData, row.ticker, cond.leftMetric)}
                                 >
                                   {display}
                                   {/* parsed fundamental read "now": name the print's period */}

@@ -79,6 +79,8 @@ import { fixedNoNegZero } from "@/lib/dataService";
 import { HORIZONS, richOf, computeRerateCell, rerateCellRich, type TickerMetaLite, type IndAnchor, type Cell, type RerateCellSettings } from "@/lib/rerateEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useAlertApply } from "@/lib/alerts";
+import { ValuationAsOfChip, ValuationRowMark } from "@/components/ValuationAsOf";
+import { asOfCsvCols, useValuationAsOf } from "@/lib/valuationAsOf";
 
 
 const GROUP_LEVELS: { value: string; label: string }[] = [
@@ -833,13 +835,15 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
 
   // CSV of the visible table: every shown (column × metric) through the same
   // getters the column filters use.
+  const asOfData = useValuationAsOf();
   const exportCsv = () => {
     const q = (s: string) => `"${String(s ?? "").replace(/"/g, '""')}"`;
+    const asOfCols = asOfCsvCols(asOfData, effMetricKeys);
     if (view === "peers" && peerData) {
       // Cross-section export (the retired Distributions page's peers CSV).
       const lines = [...peerData.scored].sort((a, b) => a.richZ - b.richZ)
-        .map((s) => [s.ticker, s.value, s.z.toFixed(3), (s.pct * 100).toFixed(1), s.grouped ? "1" : "0"].join(","));
-      const blob = new Blob([["Ticker,Value,PeerZ,PeerPct,GroupRelative", ...lines].join("\n")], { type: "text/csv" });
+        .map((s) => [s.ticker, s.value, s.z.toFixed(3), (s.pct * 100).toFixed(1), s.grouped ? "1" : "0", ...asOfCols.row(s.ticker)].join(","));
+      const blob = new Blob([[["Ticker,Value,PeerZ,PeerPct,GroupRelative", ...asOfCols.headers].join(","), ...lines].join("\n")], { type: "text/csv" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url; a.download = `rerate_peers_${(distMetricKey || "ratio").replace(/[^a-zA-Z0-9_]/g, "_")}.csv`; a.click();
@@ -847,10 +851,11 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
       return;
     }
     const numCols = filterColumns.filter((c) => c.key !== "ticker");
-    const headers = [pairMode ? "Pair" : "Ticker", "Name", "Sector", "Subindustry", ...numCols.map((c) => c.label)];
+    const headers = [pairMode ? "Pair" : "Ticker", "Name", "Sector", "Subindustry", ...numCols.map((c) => c.label), ...asOfCols.headers];
     const lines = visible.map((r) => [
       r.meta.ticker, q(r.meta.name), q(r.meta.sector), q(r.meta.subindustry),
       ...numCols.map((c) => { const v = c.get(r); return typeof v === "number" && Number.isFinite(v) ? String(+v.toFixed(4)) : ""; }),
+      ...asOfCols.row(r.meta.ticker),
     ].join(","));
     const blob = new Blob([[headers.join(","), ...lines].join("\n")], { type: "text/csv" });
     const url = URL.createObjectURL(blob);
@@ -983,6 +988,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
           ticker={isPairRow ? `${row.meta.legA!.toUpperCase()}/${row.meta.legB!.toUpperCase()}` : row.meta.ticker}
           source="Rerate Residence" className="ml-1.5"
           testId={`vrr-open-charts-${isPairRow ? `${row.meta.legA!.toUpperCase()}/${row.meta.legB!.toUpperCase()}` : row.meta.ticker}`} />
+        {!(pairMode && pairBasis === "price") && <ValuationRowMark ticker={isPairRow ? `${row.meta.legA!.toUpperCase()}/${row.meta.legB!.toUpperCase()}` : row.meta.ticker} metrics={effMetricKeys} />}
       </td>
       {effMetricKeys.map((mk, i) => (
         <Fragment key={mk}>{renderMetricCells(row.meta, row.byMetric[mk], effMetrics[i])}</Fragment>
@@ -1024,6 +1030,7 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
         <div className={pairMode && pairBasis === "price" ? "opacity-40 pointer-events-none" : ""}>
           <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-0.5">{pairMode ? "Metric (for ratio)" : "Metrics"}</div>
           <RerateMetricPicker selected={metricKeys} onChange={setMetrics} />
+          <ValuationAsOfChip metrics={metricKeys} className="ml-1.5" testId="vrr-asof-chip" />
         </div>
         {!pairMode && (
           <div>

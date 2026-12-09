@@ -18,6 +18,7 @@ interface SeriesAudit {
   derivedMissing: { metric: string; sources: string[] }[];
   /** Series names that look price-based but match no rule in shared/valuationRules.ts
    *  (the price extension would carry them flat). Absent on older servers. */
+  heldEv?: { asOf: string; metrics: string[] } | null;
   unclassifiedPriceLike?: { metric: string; tickers: number }[];
   macroCalendar?: { type: string; lastScheduled: string; needsUpdate: boolean }[];
   newSinceLast: {
@@ -355,6 +356,15 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
                   <div className={calendarDue.length ? "text-amber-400" : "text-muted-foreground"}>
                     {audit.macroCalendar.map((c) => `${c.type} through ${c.lastScheduled}`).join(" · ")}
                     {calendarDue.length > 0 && " — schedule running out: extend scripts/generate-macro-events.py"}
+                  </div>
+                </div>
+              )}
+
+              {audit.heldEv && (
+                <div data-testid="series-health-held-ev">
+                  <div className="font-medium">EV multiples held at the workbook value</div>
+                  <div className="text-muted-foreground">
+                    {audit.heldEv.metrics.join(", ")} as of {audit.heldEv.asOf}: the workbook has no share count to move them with the price.
                   </div>
                 </div>
               )}

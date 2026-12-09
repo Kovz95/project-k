@@ -43,6 +43,8 @@ import { matchBasketsByName } from "@/lib/ratioLegSearch";
 import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
 import { useResolvedTheme } from "@/lib/theme";
 import { chartTheme, guardLine } from "@/lib/chartTheme";
+import { ValuationAsOfChip, ValuationRowMark } from "@/components/ValuationAsOf";
+import { asOfCsvCols, useValuationAsOf } from "@/lib/valuationAsOf";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -712,11 +714,13 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
     return () => document.removeEventListener("keydown", handler);
   }, []);
 
+  const asOfData = useValuationAsOf();
   const handleExportCsv = useCallback(() => {
-    const header = "Pair,Current Ratio,Z-Score (log ratio),Mean (ratio),Std Dev (ratio),30d Chg%,90d Chg%";
+    const asOfCols = asOfCsvCols(asOfData, [metric]);
+    const header = ["Pair,Current Ratio,Z-Score (log ratio),Mean (ratio),Std Dev (ratio),30d Chg%,90d Chg%", ...asOfCols.headers].join(",");
     const rows = cf.apply(filteredPairs).map(
       (p) =>
-        `"${pairLabel(p)}",${p.currentRatio.toFixed(4)},${p.zScore.toFixed(3)},${p.mean.toFixed(4)},${p.std.toFixed(4)},${p.pctChange30d == null ? "" : p.pctChange30d.toFixed(2)},${p.pctChange90d == null ? "" : p.pctChange90d.toFixed(2)}`
+        `"${pairLabel(p)}",${p.currentRatio.toFixed(4)},${p.zScore.toFixed(3)},${p.mean.toFixed(4)},${p.std.toFixed(4)},${p.pctChange30d == null ? "" : p.pctChange30d.toFixed(2)},${p.pctChange90d == null ? "" : p.pctChange90d.toFixed(2)}${asOfCols.row(`${p.tickerA}/${p.tickerB}`).map((d) => `,${d}`).join("")}`
     );
     const csv = [header, ...rows].join("\n");
     const blob = new Blob([csv], { type: "text/csv" });
@@ -904,6 +908,7 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
               Ratio Metric
             </div>
             <MetricPicker value={metric} onChange={setMetric} testId="ratio-metric" labelOf={metricLabel} triggerClassName="h-7 text-[11px] w-full" />
+            <ValuationAsOfChip metrics={[metric]} tickers={tickerList} className="max-w-full whitespace-normal" testId="ratio-asof-chip" />
           </div>
           {/* Lookback */}
           <div className="space-y-1">
@@ -1218,6 +1223,7 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
                             <span className="text-muted-foreground dark:text-muted-foreground/85">/</span>
                             <span className={pair.tickerB.startsWith("BASKET:") ? "text-amber-300" : "text-foreground"}>{pair.labelB ?? pair.tickerB}</span>
                           </span>
+                          <ValuationRowMark ticker={`${pair.tickerA}/${pair.tickerB}`} metrics={[metric]} />
                           <button
                             className="ml-auto pl-1 opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-foreground transition-opacity"
                             title="View ratio + z-score detail charts"

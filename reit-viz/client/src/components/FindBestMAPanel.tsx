@@ -12,6 +12,7 @@ import { getTickers } from "@/lib/dataService";
 import MetricPicker from "@/components/MetricPicker";
 import { getMaLines, setMaLines } from "@/components/ChartPane";
 import type { ActiveIndicators, MaKey } from "@/components/ChartPane";
+import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 import {
   loadMaInput,
   scoreMovingAverages,
@@ -170,6 +171,7 @@ export function FindBestMAPanel({
               testId="find-best-ma-metric"
               triggerClassName="w-full text-xs font-mono"
             />
+            {input.kind !== "close" && <ValuationAsOfChip metrics={[input.metric]} compact testId="find-best-ma-asof-chip" />}
           </div>
 
           <div className="space-y-1">

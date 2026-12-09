@@ -2,7 +2,7 @@
 // choice between Yahoo and the alert price database, and the stopped-name fill (P2).
 // Run from reit-viz/: npx tsx scripts/test-price-anchor.ts
 import { anchorK, isPlaceholderRow } from "../server/priceExtension";
-import { pickBars } from "../server/priceSources";
+import { lastClosedDay, pickBars } from "../server/priceSources";
 import { fillStoppedDays } from "../server/priceTail";
 import { restoreCells } from "../server/priceOverlay";
 
@@ -78,6 +78,9 @@ check("…but not with a jump in it", "error" in kOf(jumpy), kOf(jumpy));
 const wbDates = dates.slice(0, N - 5); // the workbook ends 5 days before the bars do
 const wb = book(); const wbClose = wb.close.slice(0, N - 5), wbOhl = wb.ohl.map((a) => a.slice(0, N - 5));
 const today = dates[N - 1];
+check("a day counts once the US session is over (16:20 New York, winter and summer time)",
+  ([["2026-12-09T17:35:00Z", "2026-12-08"], ["2026-12-09T21:19:00Z", "2026-12-08"], ["2026-12-09T21:20:00Z", "2026-12-09"], ["2026-12-09T22:15:00Z", "2026-12-09"], ["2026-12-10T04:59:00Z", "2026-12-09"], ["2026-12-10T06:30:00Z", "2026-12-09"], ["2026-07-01T20:19:00Z", "2026-06-30"], ["2026-07-01T20:20:00Z", "2026-07-01"]] as const)
+    .every(([at, day]) => lastClosedDay(new Date(at)) === day), lastClosedDay(new Date("2026-12-09T17:35:00Z")));
 const yFull = { dates, closes: yClose, opens: yClose.map((v) => v * 0.99), highs: yClose.map((v) => v * 1.01), lows: yClose.map((v) => v * 0.98), volumes: yClose.map(() => 1000) };
 const alertAt = (scale: number) => ({ dates, closes: yClose.map((v) => v * scale) });
 const pick = (yahoo: any, alert: any, close = wbClose, lastIdx = N - 6) => pickBars({ wbDates, close, lastIdx, ohl: wbOhl, yahoo, alert, today });

@@ -133,6 +133,7 @@ import { GlobalNamePicker } from "@/components/GlobalNamePicker";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { CORR_PARTS, corrHint } from "@/lib/hints/correlation";
 import { getHint, type Hint } from "@/lib/hints/types";
+import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 
 // ── Types ──
 interface TickerMeta {
@@ -3124,6 +3125,7 @@ function SeriesPicker({
                 testId={`${testId}-metric`}
                 triggerClassName="w-full h-7 font-mono text-[11px]"
               />
+              <ValuationAsOfChip metrics={[metric]} tickers={[ticker]} compact testId={`${testId}-asof-chip`} />
             </>
           ) : sourceType === "basket" ? (
             <>
@@ -4661,6 +4663,7 @@ export default function Correlation() {
                 testId="uni-corr-metric"
                 triggerClassName="w-full h-6 font-mono text-[11px]"
               />
+              <ValuationAsOfChip metrics={[uniMetric]} compact testId="uni-corr-asof-chip" />
             </div>
             )}
 

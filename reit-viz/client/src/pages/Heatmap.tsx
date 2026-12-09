@@ -90,6 +90,8 @@ import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { REPORTED_KPI_COLUMNS } from "@/lib/reportedTemplates";
 import { useUniversePin } from "@/lib/universePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
+import { EvHeldMark, ValuationAsOfChip, ValuationRowMark } from "@/components/ValuationAsOf";
+import { asOfCsvCols, useValuationAsOf, valuationTitle } from "@/lib/valuationAsOf";
 
 // Built-in template: the headline reported KPIs as columns (every covered
 // company, period chip per cell), sorted by the first one so covered names
@@ -154,6 +156,7 @@ export default function Heatmap() {
   // "TICKER › Category › Sub"; transforms too when that setting is on) minus
   // the built-in columns.
   const builtinMetricKeys = useMemo(() => COLUMNS.map((c) => c.metric), [COLUMNS]);
+  const asOfData = useValuationAsOf();
   // Parsed fundamentals: "2Q26" chip after the raw value (as-of aware).
   const fundPeriods = useFundamentalPeriods();
   const { data: axisDates } = useQuery({ queryKey: ["heatmap-dates"], queryFn: getDates, staleTime: Infinity });
@@ -176,6 +179,8 @@ export default function Heatmap() {
   // The pair-matrix memos below join every pair's full history: feed them a
   // deferred copy so dragging the As-of slider doesn't recompute per input event.
   const matrixAsOf = useDeferredValue(asOfOffset);
+  /** The day the table shows when it is set back; null = the latest. */
+  const asOfDate = asOfOffset > 0 && axisDates?.length ? axisDates[Math.max(0, axisDates.length - 1 - asOfOffset)] : null;
   // Hide cross-calendar (mixed-market) pairs from the dislocations panel.
   const [hideXcal, setHideXcal] = useState(false);
   const [classFilters, setClassFilters] = useState<ClassFilters>(emptyClassFilters);
@@ -765,7 +770,8 @@ export default function Heatmap() {
     const groupLabel = groupBy !== "none" ? visibleLevelsOf(GROUP_LEVELS, "value", () => true).find(g => g.value === groupBy)?.label || "Group" : "Subindustry";
     const refLabel = reference === "peers" ? "Peers" : `${trailingDays}d Hist`;
     const modeLabel = displayMode === "zscore" ? ` (Z vs ${refLabel})` : displayMode === "percentile" ? ` (Pctile vs ${refLabel})` : "";
-    const header = ["Ticker", "Name", groupLabel, "Conviction", "Course window", "Course side", "Course against", "Course finished", "Course of", "Course rest %", "chart_says", ...COLUMNS.map(c => c.label + modeLabel)].join(",");
+    const asOfCols = asOfCsvCols(asOfData, COLUMNS.map((c) => c.metric), asOfDate);
+    const header = ["Ticker", "Name", groupLabel, "Conviction", "Course window", "Course side", "Course against", "Course finished", "Course of", "Course rest %", "chart_says", ...COLUMNS.map(c => c.label + modeLabel), ...asOfCols.headers].join(",");
     const lines = sorted.map(r => {
       const groupVal = groupBy !== "none" ? ((r as any)[groupBy] || "Other") : r.subindustry;
       const vals = COLUMNS.map(c => {
@@ -780,10 +786,10 @@ export default function Heatmap() {
         // Plain fixed-decimals (no separators / "%") so the CSV stays numeric.
         return v !== null && v !== undefined ? v.toFixed(metricDecimals(c.metric)) : "";
       });
-      return [r.ticker, `"${r.name}"`, `"${groupVal}"`, r.conviction != null ? r.conviction.toFixed(2) : "", ...(() => { const lc = courseOf(r); return lc ? [`"${lc.label}"`, lc.bull ? "bull" : "bear", lc.c.against ? 1 : 0, lc.c.against ? lc.c.recovered : lc.c.held, lc.c.against ? lc.c.nAgainst : lc.c.nOnTrack, lc.c.restMean == null ? "" : lc.c.restMean.toFixed(4)] : ["", "", "", "", "", ""]; })(), `"${directionCsv(dirOf(r.ticker))}"`, ...vals].join(",");
+      return [r.ticker, `"${r.name}"`, `"${groupVal}"`, r.conviction != null ? r.conviction.toFixed(2) : "", ...(() => { const lc = courseOf(r); return lc ? [`"${lc.label}"`, lc.bull ? "bull" : "bear", lc.c.against ? 1 : 0, lc.c.against ? lc.c.recovered : lc.c.held, lc.c.against ? lc.c.nAgainst : lc.c.nOnTrack, lc.c.restMean == null ? "" : lc.c.restMean.toFixed(4)] : ["", "", "", "", "", ""]; })(), `"${directionCsv(dirOf(r.ticker))}"`, ...vals, ...asOfCols.row(r.ticker)].join(",");
     });
     dl([header, ...lines].join("\n"), `relval_${displayMode}_${reference}${asOfOffset > 0 ? `_asof-${asOfOffset}d` : ""}_${today}.csv`);
-  }, [sorted, displayMode, reference, groupBy, trailingDays, viewMode, matrixData, matrixGroupData, matrixGroupRun, asOfOffset, dirOf]);
+  }, [sorted, displayMode, reference, groupBy, trailingDays, viewMode, matrixData, matrixGroupData, matrixGroupRun, asOfOffset, asOfDate, asOfData, dirOf]);
 
   // ── Render helpers ──
   const SortIcon = ({ colKey }: { colKey: string }) => {
@@ -808,6 +814,7 @@ export default function Heatmap() {
     <tr key={r.ticker} className="hover:bg-accent/30 transition-colors" data-testid={`heatmap-row-${r.ticker}`} data-conv={r.conviction ?? ""}>
       <td className={`px-2 py-1 font-mono font-bold text-[11px] whitespace-nowrap sticky left-0 bg-background z-10 ${manualTickers.has(r.ticker) ? "text-amber-300 border-l-2 border-amber-400/70" : "text-primary"}`}>
         {manualTickers.has(r.ticker) ? "★ " : ""}{r.ticker}
+        {asOfOffset === 0 && <ValuationRowMark ticker={r.ticker} metrics={builtinMetricKeys} />}
         <OpenInChartsButton ticker={r.ticker} source="Heatmap" className="ml-1" testId={`heatmap-open-charts-${r.ticker}`} />
       </td>
       <td className="px-2 py-1 text-[10px] text-muted-foreground truncate max-w-[140px] sticky left-[60px] bg-background z-10">
@@ -865,13 +872,13 @@ export default function Heatmap() {
             key={col.key}
             className="px-2 py-1 text-right font-mono text-[11px] tabular-nums whitespace-nowrap cursor-pointer"
             style={{ backgroundColor: bg }}
-            title={`${tooltip}${tooltip ? " · " : ""}click → Charts`}
+            title={[`${tooltip}${tooltip ? " · " : ""}click → Charts`, asOfOffset === 0 && valuationTitle(asOfData, r.ticker, col.metric)].filter(Boolean).join("\n")}
             onClick={() => openInCharts(r.ticker, col.metric)}
           >
             {cellText}
             {displayMode === "raw" && v != null && (
               <PeriodChip
-                period={periodLabelFor(fundPeriods, col.metric, null, asOfOffset > 0 && axisDates?.length ? axisDates[Math.max(0, axisDates.length - 1 - asOfOffset)] : null, r.ticker)}
+                period={periodLabelFor(fundPeriods, col.metric, null, asOfDate, r.ticker)}
                 className="ml-1"
                 testId={`heatmap-period-${r.ticker}-${col.key}`}
               />
@@ -1131,6 +1138,7 @@ export default function Heatmap() {
             triggerClassName="h-6 text-[11px] w-[150px]"
           />
         )}
+        {viewMode === "metrics" && <ValuationAsOfChip metrics={builtinMetricKeys} tickers={scopeRows.map((r) => r.ticker)} asOf={asOfDate} testId="heatmap-asof-chip" />}
 
         <div className="flex-1" />
 
@@ -1534,6 +1542,7 @@ export default function Heatmap() {
                       <Hinted id={`heatmap-col-${col.key}`} hint={modeNote ? { ...colHelp(col), note: modeNote } : colHelp(col)} span>
                         <span className="whitespace-normal inline-block max-w-[7rem] text-right">{colHeader(col)}{modeSuffix && <span className="block normal-case font-normal tracking-normal text-muted-foreground dark:text-muted-foreground/85">{modeSuffix.trim()}</span>}</span>
                       </Hinted>
+                      <EvHeldMark metric={col.metric} className="normal-case tracking-normal" />
                       <SortIcon colKey={col.key} />
                       <ColumnFilterButton cf={cf} columnKey={col.key} rows={baseRows} />
                       {col.key.startsWith("x:") && (

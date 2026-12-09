@@ -926,6 +926,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
 
 
   const activeMetrics = metrics;
+  const asOfData = useValuationAsOf();
   const effectiveRawRows = rawRows;
 
   // Build composite rows with Z-scores, percentiles (all classification levels), sparklines
@@ -1230,7 +1231,8 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
     const attrHeaders = showAttribution
       ? ["Attr Total%", "Attr Multiple%", "Attr Estimate%", "Attr Multiple Share%"]
       : [];
-    const headers = [...baseHeaders, ...metricHeaders, ...(activeMetrics.length > 1 ? ["Composite Z"] : []), ...(colVis.chartSays ? ["chart_says"] : []), ...attrHeaders];
+    const asOfCols = asOfCsvCols(asOfData, activeMetrics, dateInput || null);
+    const headers = [...baseHeaders, ...metricHeaders, ...(activeMetrics.length > 1 ? ["Composite Z"] : []), ...(colVis.chartSays ? ["chart_says"] : []), ...attrHeaders, ...asOfCols.headers];
     const lines = sorted.map((r, i) => {
       const base = [i + 1, r.ticker, `"${r.name}"`, `"${r.subindustry}"`];
       const metricVals: (string | number)[] = [];
@@ -1254,6 +1256,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
         metricVals.push(ar?.estimatePct?.toFixed(2) ?? "");
         metricVals.push(ar ? (ar.multipleShare * 100).toFixed(1) : "");
       }
+      metricVals.push(...asOfCols.row(r.ticker));
       return [...base, ...metricVals].join(",");
     });
     const csv = [headers.join(","), ...lines].join("\n");
@@ -1441,6 +1444,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
               data-testid={`rank-metric-chip-${m}`}
             >
               {m}
+              <EvHeldMark metric={m} />
               {metrics.length > 1 && (
                 <Hinted id="rank-metric-remove"><button onClick={() => removeMetric(m)} className="hover:text-destructive" data-testid={`rank-metric-remove-${m}`}>
                   <X className="w-3 h-3" />
@@ -1463,6 +1467,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
             />
             </React.Fragment>
             )}
+            <ValuationAsOfChip metrics={activeMetrics} tickers={baseRows.map((r) => r.ticker)} asOf={dateInput || null} className="ml-1" testId="rank-asof-chip" />
             {activeMetrics.length > 1 && (
               <DropdownMenu open={showWeights} onOpenChange={setShowWeights}>
                 <Hinted id="composite-weights-btn"><DropdownMenuTrigger asChild>
@@ -2118,6 +2123,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                       {row.ticker}
                       <ExternalLink className="w-2.5 h-2.5 opacity-0 group-hover:opacity-60" />
                     </button></Hinted>
+                    {!dateInput && <ValuationRowMark ticker={row.ticker} metrics={activeMetrics} />}
                     {(() => {
                       const side = tagValueOf(row, BOOK_TAG_COLUMN_ID);
                       if (side !== "Long" && side !== "Short") return null;
@@ -2143,7 +2149,7 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
                     return (
                       <React.Fragment key={m + "-data"}>
                         {colVis.value && (
-                          <td className={`px-1 py-1 text-right font-mono tabular-nums border-l border-border/20 ${isNeg ? "text-red-400" : ""}`}>
+                          <td className={`px-1 py-1 text-right font-mono tabular-nums border-l border-border/20 ${isNeg ? "text-red-400" : ""}`} title={val != null && !dateInput ? valuationTitle(asOfData, row.ticker, m) : undefined}>
                             {formatMetricDisplay(val, m) || "—"}
                             {val != null && <PeriodChip period={periodLabelFor(fundPeriods, m, null, dateInput || null, row.ticker)} className="ml-1" testId={`rank-period-${row.ticker}-${m}`} />}
                           </td>
@@ -2373,3 +2379,5 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
 
 // Need React import for fragments
 import React from "react";
+import { EvHeldMark, ValuationAsOfChip, ValuationRowMark } from "@/components/ValuationAsOf";
+import { asOfCsvCols, useValuationAsOf, valuationTitle } from "@/lib/valuationAsOf";

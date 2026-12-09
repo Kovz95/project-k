@@ -29,6 +29,8 @@ import { runBullBearRows, runBullBearValidation, type BBRunPayload } from "@/lib
 import type { BBValidateResult, BBRvSummary } from "@/lib/bullBearValidate";
 import type { CalibKey, CalibStat } from "@/lib/bullBearMultiple";
 import { PEER_GROUP_KEYS } from "@/lib/classTaxonomy";
+import { ValuationAsOfChip, ValuationRowMark } from "@/components/ValuationAsOf";
+import { asOfCsvCols, useValuationAsOf } from "@/lib/valuationAsOf";
 import {
   TARGETS_KEY, BANDS, HORIZONS, LOOKBACKS, PEER_LABELS, SHOCKS, BEAR_WIDENS, DEFAULT_UI, Seg, fin, fx, fpct, fusd, move,
   settingsFrom, readUiSettings, peerPool, type BBUiSettings,
@@ -373,12 +375,14 @@ export function BullBearScreenerTab({ scope }: { scope: ScreenerScope }) {
     try { sessionStorage.setItem(BB_HANDOFF_KEY, JSON.stringify({ ticker: r.ticker, ...(ranWith ?? ui) })); } catch { /* blocked */ }
   };
 
+  const asOfData = useValuationAsOf();
   function exportCsv() {
+    const asOfCols = asOfCsvCols(asOfData);
     const head = ["ticker", "name", "subindustry", "date", "close", "pffo", "pctile", "bear", "mid", "bull", "down_pct", "up_pct", "skew", "bear_price", "bull_price", "spread_pct", "disagree", "anchors_used",
-      ...ANCHOR_KEYS.flatMap((k) => [`${k}_bear`, `${k}_bull`, `${k}_used`]), "your_pffo", "your_move_pct"];
+      ...ANCHOR_KEYS.flatMap((k) => [`${k}_bear`, `${k}_bull`, `${k}_used`]), "your_pffo", "your_move_pct", ...asOfCols.headers];
     const f = (v: number, d = 2) => (fin(v) ? v.toFixed(d) : "");
     const lines = sorted.map((r) => [r.ticker, `"${(r.name ?? "").replace(/"/g, "'")}"`, `"${r.subindustry}"`, r.date, f(r.close), f(r.m0), f(r.pct, 0), f(r.bear), f(r.mid), f(r.bull), f(r.down), f(r.up), f(r.skew), f(r.bearPrice), f(r.bullPrice), f(r.spread, 0), r.disagree ? 1 : 0, r.nOk,
-      ...ANCHOR_KEYS.flatMap((k) => [f(r.a[k].bear), f(r.a[k].bull), r.a[k].ok ? 1 : 0]), f(r.yours ?? NaN), f(r.yoursMove ?? NaN)].join(","));
+      ...ANCHOR_KEYS.flatMap((k) => [f(r.a[k].bear), f(r.a[k].bull), r.a[k].ok ? 1 : 0]), f(r.yours ?? NaN), f(r.yoursMove ?? NaN), ...asOfCols.row(r.ticker, r.date)].join(","));
     const st = ranWith ?? ui;
     downloadCsv([`# bull/bear P/FFO ${st.period} | band ${st.band}/${100 - st.band} | horizon ${st.horizon}d | lookback ${st.lookback}d | peers ${st.peerLevel} | 10Y ${st.shock}`, head.join(","), ...lines].join("\n"), `bull_bear_pffo_${st.period}.csv`);
   }
@@ -404,6 +408,7 @@ export function BullBearScreenerTab({ scope }: { scope: ScreenerScope }) {
             className={`px-1.5 py-0.5 text-[10px] border rounded ${showAnchors ? "border-primary/60 bg-primary/15" : "border-border text-muted-foreground hover:bg-muted"}`}>Anchor columns {showAnchors ? "on" : "off"}</button>
         </Hinted>
         <HintExplainer id="bb-anchors" />
+        <ValuationAsOfChip tickers={subjects} testId="bbs-asof-chip" />
         <div className="flex-1" />
         {running ? (
           <Hinted id="bbs-cancel"><Button size="sm" variant="destructive" className="h-7 text-[11px]" onClick={() => { cancelRef.current = true; setRunning(false); setProgress(""); }} data-testid="bbs-cancel"><X className="w-3 h-3 mr-1" />Cancel</Button></Hinted>
@@ -471,7 +476,7 @@ export function BullBearScreenerTab({ scope }: { scope: ScreenerScope }) {
             <tbody>
               {sorted.map((r) => (
                 <tr key={r.ticker} className="border-b border-border/30 hover:bg-ink/5" data-testid={`bbs-row-${r.ticker}`}>
-                  <td className="px-2 py-1 font-semibold whitespace-nowrap">{r.ticker}<OpenInChartsButton ticker={r.ticker} source="Valuation Screener · Bull / Bear" testId={`bbs-open-charts-${r.ticker}`} className="ml-1.5" /></td>
+                  <td className="px-2 py-1 font-semibold whitespace-nowrap">{r.ticker}<OpenInChartsButton ticker={r.ticker} source="Valuation Screener · Bull / Bear" testId={`bbs-open-charts-${r.ticker}`} className="ml-1.5" /><ValuationRowMark ticker={r.ticker} /></td>
                   <td className="px-2 py-1 text-foreground/70 truncate max-w-[170px]" title={r.name}>{r.name}</td>
                   <td className="px-2 py-1 text-foreground dark:text-foreground/60 truncate max-w-[150px]" title={`${r.subindustry} · peers: ${r.peers} at ${r.peerLevel}`}>{r.subindustry}</td>
                   <td className="px-2 py-1 text-right">{fx(r.m0)}</td>

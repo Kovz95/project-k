@@ -54,6 +54,8 @@ import { useBasketScope, BasketScopeSelect, BasketLeftOutNote } from "@/componen
 import { CanvasDownloadButton } from "@/lib/exportMenu";
 import { fetchScatterData } from "@/lib/fetchWorkbookData";
 import { useFundamentalPeriods, periodLabelFor, type AllPeriods } from "@/lib/fundamentalPeriods";
+import { ValuationAsOfChip } from "@/components/ValuationAsOf";
+import { asOfCsvCols, useValuationAsOf } from "@/lib/valuationAsOf";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -1892,10 +1894,13 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
     a.click();
   };
 
+  const asOfData = useValuationAsOf();
+  const valMetrics = [metricX, metricY, metricZ === "none" ? null : metricZ, colorMode === "metric" ? colorMetric : null];
   const handleExportCsv = () => {
     const extraCol = colorMode === "metric" ? "," + colorMetric : "";
+    const asOfCols = asOfCsvCols(asOfData, valMetrics, dateOverride || null);
     const fwdCol = activeFwdReturns && fwdInfo ? `,Fwd ${FWD_HORIZONS.find((h) => h.key === fwdHorizon)?.label ?? fwdHorizon} %` : "";
-    const header = `Ticker,Name,Subindustry,${metricX},${metricY}${metricZ !== "none" ? "," + metricZ : ""}${extraCol}${overallRegression ? ",Residual" : ""}${fwdCol}`;
+    const header = `Ticker,Name,Subindustry,${metricX},${metricY}${metricZ !== "none" ? "," + metricZ : ""}${extraCol}${overallRegression ? ",Residual" : ""}${fwdCol}${asOfCols.headers.map((h) => `,${h}`).join("")}`;
     const rows = transformedPoints.map((p) => {
       let row = `${p.ticker},"${p.name}","${p.subindustry}",${p._rawX ?? p.x},${p._rawY ?? p.y}${metricZ !== "none" ? "," + (p.z ?? "") : ""}`;
       if (colorMode === "metric") row += `,${p.colorVal ?? ""}`;
@@ -1904,6 +1909,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
         row += `,${resid.toFixed(4)}`;
       }
       if (activeFwdReturns && fwdInfo) row += `,${activeFwdReturns[p.ticker]?.toFixed(4) ?? ""}`;
+      row += asOfCols.row(p.ticker).map((d) => `,${d}`).join("");
       return row;
     });
     const csv = [header, ...rows].join("\n");
@@ -2019,6 +2025,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
         ) : (
           <MetricPicker value={colorMetric} onChange={setColorMetric} testId="scatter-color-metric" triggerClassName="h-6 text-[11px] w-[180px]" />
         )}
+        <ValuationAsOfChip metrics={valMetrics} asOf={dateOverride || null} testId="scatter-asof-chip" />
         <div className="h-5 w-px bg-border mx-0.5" />
         <span className="text-xs font-semibold text-muted-foreground">Date</span>
         <DateInput

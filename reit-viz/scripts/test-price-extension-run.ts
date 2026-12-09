@@ -5,6 +5,7 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { lastClosedDay } from "../server/priceSources";
 
 let fails = 0;
 const check = (name: string, ok: boolean, detail?: unknown) => {
@@ -12,9 +13,10 @@ const check = (name: string, ok: boolean, detail?: unknown) => {
   console.log(`${ok ? "ok  " : "FAIL"} ${name}${!ok && detail !== undefined ? ` ${JSON.stringify(detail)?.slice(0, 600)}` : ""}`);
 };
 
-// Weekdays up to today; the workbook ends 3 days before.
+// Weekdays up to the last finished session; the workbook ends 3 days before.
 const D: string[] = [];
-for (let d = new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`); D.length < 200; d = new Date(d.getTime() - 86400_000)) {
+const CLOSED = lastClosedDay(), LIVE = new Date(Date.parse(`${CLOSED}T00:00:00Z`) + 86400_000).toISOString().slice(0, 10);
+for (let d = new Date(`${CLOSED}T00:00:00Z`); D.length < 200; d = new Date(d.getTime() - 86400_000)) {
   if (d.getUTCDay() % 6 !== 0) D.unshift(d.toISOString().slice(0, 10));
 }
 const N = D.length, n = N - 3, wb = D.slice(0, n), newDays = D.slice(n);
@@ -58,8 +60,9 @@ async function main() {
     fs.writeFileSync(path.join(dir, "tickers", `${t}.json`), JSON.stringify(raw));
     if (x.yahoo) {
       const idx = D.map((_, i) => i).filter(x.yahoo);
-      const at = (f: number) => idx.map((i) => p[i] * f);
-      fs.writeFileSync(path.join(root, "data", "yahoo-cache", `${t}.json`), JSON.stringify({ ticker: t, dates: idx.map((i) => D[i]), opens: at(0.99), highs: at(1.01), lows: at(0.98), closes: at(1), adjCloses: at(1), volumes: idx.map(() => 1000), fetchedAt: new Date().toISOString() }));
+      // …and a bar of the day still trading, which isn't a close.
+      const at = (f: number) => [...idx.map((i) => p[i] * f), 150 * f];
+      fs.writeFileSync(path.join(root, "data", "yahoo-cache", `${t}.json`), JSON.stringify({ ticker: t, dates: [...idx.map((i) => D[i]), LIVE], opens: at(0.99), highs: at(1.01), lows: at(0.98), closes: at(1), adjCloses: at(1), volumes: [...idx.map(() => 1000), 500], fetchedAt: new Date().toISOString() }));
     }
   }
   fs.writeFileSync(path.join(dir, "dates.json"), JSON.stringify(wb));
@@ -91,7 +94,7 @@ async function main() {
 
   console.log(await pe.runPriceExtension());
   const st = pe.readExtensionState(dir);
-  check("the axis gets the new days", JSON.stringify(axis().slice(n)) === JSON.stringify(newDays), axis().slice(n - 1));
+  check("the axis gets the new days, not the one still trading", JSON.stringify(axis().slice(n)) === JSON.stringify(newDays), axis().slice(n - 1));
   check("each name's source", st.sources?.ZZOKA === "yahoo" && st.sources?.ZZGAP === "yahoo+alert-db" && st.sources?.ZZDEAD === "alert-db" && st.sources?.ZZSTOP === "yahoo", st.sources);
   check("closes on every new day, whatever the source", ["ZZOKA", "ZZGAP", "ZZDEAD", "ZZSTOP", "ZZMOVED"].every((t) => tail.every((i) => near(val(t, "close")[i], px(names[t].seed)[i]))));
   check("the multiple is the new close ÷ the held estimate", ["ZZOKA", "ZZGAP", "ZZDEAD", "ZZSTOP", "ZZMOVED"].every((t) => tail.every((i) => near(val(t, "P/FFO FY2")[i], px(names[t].seed)[i] / EST) && val(t, "FFO FY2")[i] === EST)));
@@ -116,6 +119,17 @@ async function main() {
   await pe.stripPriceExtension();
   const back = Object.keys(names).filter((t) => JSON.stringify(read(t)) !== JSON.stringify(original[t]));
   check("the strip puts the workbook back exactly", axis().length === n && back.length === 0 && !fs.existsSync(path.join(dir, "price-overlay.json")), back);
+
+  // A workbook already at the last finished session: nothing to add, and nobody missed an update.
+  delete process.env.PRICE_EXTENSION_ALERT_DB;
+  for (const t of Object.keys(names)) fs.rmSync(path.join(dir, "tickers", `${t}.json`));
+  for (const t of ["ZZOKA", "ZZOKB"]) {
+    const c = rleEncode(px(names[t].seed));
+    fs.writeFileSync(path.join(dir, "tickers", `${t}.json`), JSON.stringify({ close: c, open: c, high: c, low: c }));
+  }
+  fs.writeFileSync(path.join(dir, "dates.json"), JSON.stringify(D));
+  const same = await pe.runPriceExtension(), now = pe.readExtensionState(dir);
+  check("a workbook with the latest close already: nothing to extend, no name listed as missed", /nothing to extend/.test(same) && now.state === "clean" && Object.keys(now.skipped ?? {}).length === 0 && axis().length === N, [same, now.skipped]);
 
   server.forceShutdown();
 }

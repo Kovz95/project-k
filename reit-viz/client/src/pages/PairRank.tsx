@@ -95,6 +95,8 @@ import { PairBookPanel } from "@/components/pairRank/PairBookPanel";
 import { bookSnapshot, type BookSnap } from "@/lib/pairBook";
 import { PRK_HINTS } from "@/lib/hints/pairRank"; // importing also registers the prk-* hint catalog (docs/control-hints-plan.md)
 import { Swords, Play, Square, Download, ExternalLink, X, AlertTriangle, Check, ChevronDown, ChevronRight, Trophy, Repeat, Trash2, Plus, Loader2, GitCompareArrows } from "lucide-react";
+import { ValuationAsOfChip, ValuationRowMark } from "@/components/ValuationAsOf";
+import { asOfCsvCols, useValuationAsOf } from "@/lib/valuationAsOf";
 
 // ─── Constants / types ──────────────────────────────────────────────────────
 
@@ -1595,14 +1597,17 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   // survives hash navigation between /pair-rank and /pair-ratios).
   useEffect(() => { if (initialTab) setTab(initialTab); }, [initialTab]);
 
+  const asOfData = useValuationAsOf();
+  const valMetrics = [cfg.basis, ...activeSpecs.map((s) => s.series?.metric)];
   const exportCsv = () => {
     if (!result) return;
+    const asOfCols = asOfCsvCols(asOfData, [result.basis]);
     const jrHead = [
       ...(rungRanks ? [...rungRanks.freqs.map((f) => `rank_${f}`), "aligned"] : []),
       ...(judgeRanks ? judgeRanks.labels.map((l, k) => JSON.stringify(`rank_judge${k + 1}_${l.label}${l.series ? ` @ ${l.series}` : ""}`)) : []),
     ];
-    const head = ["rank", "ticker", "name", "score", "wins", "losses", "neutral", "avg_margin", "agreement", "prior_rank", "delta", "group", "group_size", "group_rank", "group_pct", "pooled_rank", ...jrHead, "course_window", "course_side", "course_against", "course_finished", "course_of", "course_rest_pct", "chart_says"];
-    const lines = filteredRows.map((r) => [r.rank, r.ticker, JSON.stringify(r.name), r.score.toFixed(4), r.wins, r.losses, r.neutral, r.margin.toFixed(4), r.agree == null ? "" : r.agree.toFixed(3), r.prior ?? "", r.delta ?? "", JSON.stringify(r.group), r.groupSize, r.groupRank ?? "", r.pct == null ? "" : r.pct.toFixed(4), r.pooled ?? "", ...(rungRanks ? [...rungRanks.freqs.map((_, k) => (r as any)[`rung${k}`] ?? ""), (r as any).align == null ? "" : ((r as any).align as number).toFixed(2)] : []), ...(judgeRanks ? judgeRanks.labels.map((_, k) => (r as any)[`j${k}`] ?? "") : []), ...(r.course ? [JSON.stringify(r.course.label), r.course.bull ? "bull" : "bear", r.course.c.against ? 1 : 0, r.course.c.against ? r.course.c.recovered : r.course.c.held, r.course.c.against ? r.course.c.nAgainst : r.course.c.nOnTrack, r.course.c.restMean == null ? "" : r.course.c.restMean.toFixed(4)] : ["", "", "", "", "", ""]), JSON.stringify(directionCsv(r.dir))].join(","));
+    const head = ["rank", "ticker", "name", "score", "wins", "losses", "neutral", "avg_margin", "agreement", "prior_rank", "delta", "group", "group_size", "group_rank", "group_pct", "pooled_rank", ...jrHead, "course_window", "course_side", "course_against", "course_finished", "course_of", "course_rest_pct", "chart_says", ...asOfCols.headers];
+    const lines = filteredRows.map((r) => [r.rank, r.ticker, JSON.stringify(r.name), r.score.toFixed(4), r.wins, r.losses, r.neutral, r.margin.toFixed(4), r.agree == null ? "" : r.agree.toFixed(3), r.prior ?? "", r.delta ?? "", JSON.stringify(r.group), r.groupSize, r.groupRank ?? "", r.pct == null ? "" : r.pct.toFixed(4), r.pooled ?? "", ...(rungRanks ? [...rungRanks.freqs.map((_, k) => (r as any)[`rung${k}`] ?? ""), (r as any).align == null ? "" : ((r as any).align as number).toFixed(2)] : []), ...(judgeRanks ? judgeRanks.labels.map((_, k) => (r as any)[`j${k}`] ?? "") : []), ...(r.course ? [JSON.stringify(r.course.label), r.course.bull ? "bull" : "bear", r.course.c.against ? 1 : 0, r.course.c.against ? r.course.c.recovered : r.course.c.held, r.course.c.against ? r.course.c.nAgainst : r.course.c.nOnTrack, r.course.c.restMean == null ? "" : r.course.c.restMean.toFixed(4)] : ["", "", "", "", "", ""]), JSON.stringify(directionCsv(r.dir)), ...asOfCols.row(r.ticker)].join(","));
     const blob = new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" });
     // The run's bars in the file name (W and D exports used to look identical).
     const freqTag = result.ladder ? `ladder-${result.ladder.rungs.map((f) => FREQ_LABEL[f]).join("")}` : (FREQ_LABEL[result.freq] ?? "D");
@@ -1815,6 +1820,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
             disabled={needHourly}
           />
         </label></Hinted>
+        <ValuationAsOfChip metrics={valMetrics} tickers={legsAll} testId="prk-asof-chip" />
         <Hinted id="prk-basis-mode"><label className="text-[11px] text-muted-foreground flex items-center gap-1">as
           <select value={cfg.basisMode ?? "auto"} onChange={(e) => patch({ basisMode: e.target.value as "auto" | BasisMode })} className="h-7 bg-background border border-border rounded px-1 text-xs" data-testid="prk-basis-mode">
             <option value="auto">auto → {effBasisMode}</option>
@@ -2294,7 +2300,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                           <td className="text-right pr-1 py-1 font-mono text-muted-foreground">{r.rank}</td>
                           <td className={`text-right pr-1 font-mono ${r.delta === null ? "text-muted-foreground" : r.delta > 0 ? "text-emerald-400" : r.delta < 0 ? "text-rose-400" : "text-muted-foreground"}`} data-testid={`prk-delta-${r.ticker}`}>{r.delta === null ? (compareSnap ? "new" : "") : r.delta === 0 ? "=" : r.delta > 0 ? `▲${r.delta}` : `▼${-r.delta}`}</td>
                           <td className="text-muted-foreground">{isOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}</td>
-                          <td className="font-mono font-semibold whitespace-nowrap">{r.ticker}<OpenInChartsButton ticker={r.ticker} source="Pair Rank" testId={`prk-open-charts-${r.ticker}`} className="ml-1.5" /></td>
+                          <td className="font-mono font-semibold whitespace-nowrap">{r.ticker}<OpenInChartsButton ticker={r.ticker} source="Pair Rank" testId={`prk-open-charts-${r.ticker}`} className="ml-1.5" />{result && <ValuationRowMark ticker={r.ticker} metrics={[result.basis]} />}</td>
                           <td className="text-muted-foreground truncate max-w-[220px]">{r.name}</td>
                           {pooled && <td className="pl-2 text-muted-foreground truncate max-w-[200px]" title={r.group} data-testid={`prk-pooled-group-${r.ticker}`}>{r.group}</td>}
                           {pooled && <td className="text-right pr-2 font-mono" data-testid={`prk-pooled-ingroup-${r.ticker}`}>{r.groupRank}<span className="text-muted-foreground">/{r.groupSize}</span></td>}

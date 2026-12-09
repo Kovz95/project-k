@@ -42,6 +42,7 @@ import {
 } from "lucide-react";
 import { ArrowUpDown } from "lucide-react";
 import { Pin } from "lucide-react";
+import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 
 const LayersIcon = createLucideIcon("Layers", [
   ["path", {
@@ -1821,6 +1822,7 @@ export default function DataExplorer() {
           />
           is set
         </label>
+        <ValuationAsOfChip metrics={displayMetrics} testId="dx-asof-chip" />
 
         {filtersActive && (
           <>

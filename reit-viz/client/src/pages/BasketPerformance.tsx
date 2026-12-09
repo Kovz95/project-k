@@ -27,6 +27,7 @@ import { ensureSeries, type SeriesCache } from "@/lib/bookCorrLoad";
 import { getMultiMetricForAllTickers, getMetricTrailingForTickers } from "@/lib/dataService";
 import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
+import { ValuationAsOfChip, ValuationRowMark } from "@/components/ValuationAsOf";
 import {
   PERIODS, PERIOD_LABEL, dayToIso, isoToDay, moveZ, percentileOf, periodBars, periodReturn, periodStartDay, summarize, zScores,
   type BasketSummary, type PeriodKey, type Series,
@@ -637,6 +638,7 @@ function MemberTable(props: {
         <span className="text-muted-foreground">{tickers.length} names · weighting {b.weighting.replace("_", " ")}</span>
         <span className="ml-auto text-muted-foreground">Valuation</span>
         <MetricPicker value={metric} onChange={props.setMetric} symbols={tickers} testId="bp-metric" triggerClassName="h-6 min-w-[150px] font-mono text-[11px]" />
+        <ValuationAsOfChip metrics={[metric]} tickers={tickers} testId="bp-asof-chip" />
         <Hinted id="bp-open-ranking"><Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" data-testid="bp-open-ranking"
           onClick={() => {
             // Ranking's basket scope reads this key when it mounts (components/BasketScopeSelect).
@@ -672,6 +674,7 @@ function MemberTable(props: {
                   <td className="px-1.5 py-1 whitespace-nowrap">
                     <span className="font-mono font-semibold">{t}</span>
                     <OpenInChartsButton ticker={t} source="Basket Performance" className="ml-1" />
+                    <ValuationRowMark ticker={t} metrics={[metric]} />
                     <span className="ml-1 text-muted-foreground truncate">{nameOf.get(t) ?? ""}</span>
                   </td>
                   {periods.map((p) => { const x = memberRet(t, p); return <td key={p} className={`px-1.5 py-1 text-right font-mono ${tone(x)}`} data-testid={`bp-mret-${t}-${p}`}>{fmtPct(x)}</td>; })}

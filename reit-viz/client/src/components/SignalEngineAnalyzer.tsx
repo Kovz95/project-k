@@ -32,6 +32,7 @@ import PeriodChip from "@/components/PeriodChip";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 
 // Column filters for the per-category signal tables (one shared filter state,
 // applied within each category group like the shared sort).
@@ -1579,6 +1580,7 @@ function ResultView({
           testId="signal-engine-wb-metric"
           triggerClassName="h-7 text-[11px] max-w-[280px] bg-card/50"
         />
+        <ValuationAsOfChip metrics={[workbookMetric]} compact testId="signal-engine-asof-chip" />
         {workbookMetric && workbookLatest && (
           <span className="font-mono text-foreground/80" data-testid="signal-engine-wb-latest">
             {formatMetricDisplay(workbookLatest.value, workbookMetric)}

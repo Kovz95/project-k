@@ -28,6 +28,7 @@ import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import BasketWeightsPanel from "@/components/BasketWeightsPanel";
+import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -488,6 +489,7 @@ export function BasketMetricInspector({
               </span>
             )}
           />
+          <ValuationAsOfChip metrics={[metric]} tickers={basket.tickers} asOf={asOfInput || null} testId="basket-math-asof-chip" />
           </>)}
           <span className={`text-[10px] font-mono uppercase tracking-wider text-muted-foreground ${view === "metric" ? "ml-2" : ""}`}>
             As of

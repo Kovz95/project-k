@@ -15,6 +15,7 @@ import { isPriceMetric, type ChangeMode } from "@shared/metricChange";
 import { densityGate, FREQ_LABEL, type GateKind, type GateResult } from "@shared/metricDensity";
 import { clientChangeUnit, clientDefaultChangeMode } from "@/lib/metricChangeClient";
 import { cn } from "@/lib/utils";
+import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 
 export interface MetricChangeValue {
   /** "close" = price. */
@@ -93,6 +94,7 @@ export default function MetricChangeControl({ metric, changeMode, onChange, test
         disabled={disabled}
         triggerClassName="max-w-[220px]"
       />
+      <ValuationAsOfChip metrics={[m]} compact testId={`${p}-asof-chip`} />
       {!isPrice && !hideChange && (
         <ChangeModeToggle metric={m} changeMode={changeMode} onChange={(md) => onChange({ metric: m, changeMode: md })} testIdPrefix={p} disabled={disabled} />
       )}
