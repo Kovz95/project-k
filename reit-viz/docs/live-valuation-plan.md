@@ -1,7 +1,7 @@
 
 # Price ÷ earnings multiples on the latest close — plan
 
-**Date:** 2026-12-08 · **Status:** decisions D1–D6 taken as recommended (user, 2026-12-08); P0 done 2026-12-09 (§9); P1 built and tested 2026-12-09, not yet deployed (§10) · **Depends on:** the price
+**Date:** 2026-12-08 · **Status:** decisions D1–D6 taken as recommended (user, 2026-12-08); P0 done 2026-12-09 (§9); P1 deployed and verified on prod 2026-12-09 (§10); next P2 · **Depends on:** the price
 extension (`server/priceExtension.ts`, `server/priceOverlay.ts`), the alert price
 database (`PriceService` over `server/stockAlerts/channel.ts`)
 
@@ -584,7 +584,7 @@ units can be read then.
 
 ## 10. Phase 1 results
 
-Built 2026-12-09 in commit `0cbb0044`, not yet deployed.
+Built 2026-12-09 in commit `0cbb0044`. Deployed 2026-12-09 at 01:39 UTC (deploy run 48206117797).
 
 **What changed.**
 - `shared/valuationRules.ts` is now the one rule list. `classifyPriceSeries` sorts
@@ -629,8 +629,28 @@ deleted; `/api/kv` and `/api/workspaces` were unchanged):
   - 50 PEG values now filled;
   - no other differences.
 
-**After deploying, check that:**
-- `/api/price-extension` shows the tail rebuilt after the deploy (`appliedAt` later than the deploy; `RULES` is part of `yahooSig`, so the first run can't skip as "up to date");
-- `PEG ratio` reaches the extended date;
-- the next nightly alerts log shows the wait.
+**Verified on prod after the deploy:** 15/15 checks passed (read-only run
+48207530615; the throwaway branch is deleted).
+- The tail was rebuilt at 01:43 UTC: 72 names extended 11-30 → 12-08, none skipped.
+- 6,945 new-day price multiples equal the last workbook value × the close ratio
+  (max relative error 7.6e-10). Yields are within 6.7e-10; before, they were off by
+  up to 5e-4.
+- `PEG ratio` is filled on every new day each name has a close (72/72).
+- EV stays empty on the new days, and estimates are carried exactly.
+- Series Health shows an empty unclassified list. The prewarm re-warmed after the
+  rebuild (20/20).
+- `#/valuation` and `#/heatmap` render with no page errors and no failed reads.
+- The stores are unchanged.
+- Still to see: the nightly alerts log line "waited Ns for the price extension"
+  (22:45 UTC, `server-p8-viz.yml` inspect).
+
+**Finding for P2: a missing latest bar.**
+- At 01:43 UTC, 18 names had no 12-08 bar: AHR, AMH, APLE, BNL, BRX, COLD, CTRE,
+  EPRT, GLPI, HR, INVH, IRT, LINE, OUT, PECO, PK, REXR, VICI.
+- So their multiples stop at 12-07 until a later run.
+- The cause: Yahoo serves the day's bar with a volume but no close, hours after the
+  close. `yahooPrices.ts` skips a bar with no close.
+- The forced 06:30 UTC run catches up once Yahoo fills it. This predates P1.
+- P2 should also fill a name's missing latest bar from the alert price database,
+  not only names that are skipped outright.
 
