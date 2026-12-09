@@ -22,6 +22,8 @@ export interface TickerAsOf {
   skipped?: string;
   /** Price-based series that stop before its last close (metric → last day). */
   older?: Record<string, string>;
+  /** Valuation series other names have and this one doesn't. */
+  lacks?: string[];
 }
 
 export interface ValuationAsOf {
@@ -65,7 +67,7 @@ const legsOf = (symbol: string): string[] => symbol.split("/").map((s) => s.trim
 export function asOfFor(data: ValuationAsOf | null | undefined, ticker: string, metric: string): { kind: ValuationKind; price: string | null; estimates: string | null; source: PriceSource; skipped?: string; stopped: boolean } | null {
   const kind = valuationKind(metric);
   const t = data?.tickers[ticker.trim().toUpperCase()];
-  if (!kind || !t) return null;
+  if (!kind || !t || t.lacks?.includes(metric)) return null;
   if (kind === "held-ev") return { kind, price: t.ev, estimates: t.ev, source: "workbook", stopped: false };
   const own = t.older?.[metric];
   return { kind, price: own ?? t.price, estimates: t.estimates, source: t.source, skipped: t.skipped, stopped: !!own };
@@ -76,7 +78,7 @@ export function asOfFor(data: ValuationAsOf | null | undefined, ticker: string, 
  *  the metric doesn't move with price or nothing was added after that day. */
 export function heldFromTime(data: ValuationAsOf | null | undefined, ticker: string, metric: string, times: readonly string[]): string | null {
   const a = asOfFor(data, ticker, metric);
-  if (a?.kind !== "moves" || !a.estimates || !times.length || !(times[times.length - 1] > a.estimates)) return null;
+  if (a?.kind !== "moves" || !a.estimates || (a.stopped && a.price! <= a.estimates) || !times.length || !(times[times.length - 1] > a.estimates)) return null;
   return times.find((t) => t >= a.estimates!) ?? null;
 }
 
@@ -106,6 +108,8 @@ export interface AsOfSummary {
   moves: boolean;
   /** Names whose price multiples are older than `price`. */
   older: { ticker: string; date: string; why: string }[];
+  /** Set when the workbook stopped the multiple for every name on show: the latest day any has. */
+  lastValue?: string;
 }
 
 /** The earlier of a day and the page's own as-of day. */
@@ -166,22 +170,27 @@ export function summarizeAsOf(
   const moves = !shown || moving!.length > 0;
   const hasEv = !!shown?.some(isHeldEv);
   if (!moves && !hasEv) return null;
+  const valued = shown?.filter((m) => valuationKind(m));
   const names = (tickers
     ? [...new Set(tickers.flatMap((t) => (t ? legsOf(t) : [])))].filter((t) => data.tickers[t])
-    : Object.keys(data.tickers).filter((t) => !hidden?.has(t)));
+    : Object.keys(data.tickers).filter((t) => !hidden?.has(t)))
+    .filter((t) => !valued || valued.some((m) => !data.tickers[t].lacks?.includes(m))); // no value here, no date
   if (!names.length) return null;
   const rows = names.map((t) => ({ ticker: t, a: data.tickers[t] }));
   const price = capDay(mostCommon(rows.map((r) => r.a.price)), asOf);
   const older: AsOfSummary["older"] = [];
+  let nStopped = 0;
   if (moves && price) {
     for (const { ticker, a } of rows) {
-      if (a.price && a.price < price) { older.push({ ticker, date: a.price, why: a.skipped ?? "no newer price" }); continue; }
       const stopped = stoppedSeries(a, moving, price);
-      if (stopped) older.push({ ticker, ...stopped });
+      if (stopped) nStopped++;
+      if (a.price && a.price < price) older.push({ ticker, date: a.price, why: a.skipped ?? "no newer price" });
+      else if (stopped) older.push({ ticker, ...stopped });
     }
   }
+  const lastValue = moving?.length === 1 && nStopped === rows.length ? older.map((o) => o.date).sort().pop() : undefined;
   return {
-    price, moves, older,
+    price, moves, older, ...(lastValue ? { lastValue } : {}),
     estimates: capDay(mostCommon(rows.map((r) => r.a.estimates)) ?? data.workbookLastDate, asOf),
     ev: hasEv ? capDay(mostCommon(rows.map((r) => r.a.ev)) ?? data.workbookLastDate, asOf) : null,
   };
@@ -191,7 +200,8 @@ export function summarizeAsOf(
 export function asOfText(s: AsOfSummary, compact = false): string {
   const ref = s.price ?? s.ev;
   const parts: string[] = [];
-  if (s.moves) {
+  if (s.lastValue) parts.push(`${compact ? "" : "Valuations · "}last value ${shortDay(s.lastValue, ref)}`);
+  else if (s.moves) {
     parts.push(compact ? `price ${shortDay(s.price, ref)}` : `Valuations · price ${shortDay(s.price, ref)}`, compact ? `est. ${shortDay(s.estimates, ref)}` : `estimates ${shortDay(s.estimates, ref)} (workbook)`);
     if (s.older.length) parts.push(`${s.older.length} name${s.older.length === 1 ? "" : "s"} older`);
   }
@@ -202,7 +212,8 @@ export function asOfText(s: AsOfSummary, compact = false): string {
 /** The chip's tooltip: what moves, what doesn't, and the exceptions. */
 export function asOfDetail(s: AsOfSummary, maxNames = 12): string {
   const lines: string[] = [];
-  if (s.moves) {
+  if (s.lastValue) lines.push(`The workbook has no value of this multiple after ${s.lastValue}.`);
+  else if (s.moves) {
     lines.push(`Price ÷ earnings multiples and yields use the ${s.price} close.`);
     lines.push(`Their estimates are the workbook's, held from ${s.estimates} until the next upload.`);
   }
@@ -220,12 +231,15 @@ export function asOfDetail(s: AsOfSummary, maxNames = 12): string {
  */
 export function asOfCsvCols(data: ValuationAsOf | null | undefined, metrics?: readonly (string | null | undefined)[], asOf?: string | null): { headers: string[]; row: (symbol: string, day?: string | null) => string[] } {
   if (metrics && !metrics.some((m) => !!m && valuationKind(m))) return { headers: [], row: () => [] };
-  return { headers: ["price_as_of", "estimate_as_of"], row: (symbol, day) => asOfCsv(data, symbol, day ?? asOf) };
+  const moving = metrics?.filter((m): m is string => !!m && valuationKind(m) === "moves");
+  return { headers: ["price_as_of", "estimate_as_of"], row: (symbol, day) => asOfCsv(data, symbol, day ?? asOf, moving?.length === 1 ? moving[0] : undefined) };
 }
-/** One row's two dates: the older leg of a pair, blank for a name outside the workbook. */
-export function asOfCsv(data: ValuationAsOf | null | undefined, symbol: string, asOf?: string | null): [string, string] {
+/** One row's two dates: the older leg of a pair, blank for a name outside the workbook. With the
+ *  table's one multiple, a name the workbook stopped it for gives the multiple's own last day. */
+export function asOfCsv(data: ValuationAsOf | null | undefined, symbol: string, asOf?: string | null, metric?: string): [string, string] {
   const legs = legsOf(symbol).map((l) => data?.tickers[l]);
   if (!legs.length || legs.some((a) => !a)) return ["", ""];
   const oldest = (xs: (string | null)[]) => (xs.some((x) => !x) ? null : (xs as string[]).sort()[0]);
-  return [capDay(oldest(legs.map((a) => a!.price)), asOf) ?? "", capDay(oldest(legs.map((a) => a!.estimates)), asOf) ?? ""];
+  const own = (a: TickerAsOf) => (metric ? a.older?.[metric] : undefined);
+  return [capDay(oldest(legs.map((a) => own(a!) ?? a!.price)), asOf) ?? "", capDay(oldest(legs.map((a) => own(a!) ?? a!.estimates)), asOf) ?? ""];
 }

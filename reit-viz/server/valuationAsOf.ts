@@ -55,18 +55,34 @@ export function tickerAsOf(raw: Record<string, unknown>, dates: string[], wbLen:
   };
 }
 
+/** The valuation series a name has any value of. */
+export function valuationSeries(raw: Record<string, unknown>): string[] {
+  return Object.entries(raw).filter(([m, enc]) => !m.startsWith("__") && Array.isArray(enc) && valuationKind(m) && enc.some((x) => typeof x === "number" && Number.isFinite(x))).map(([m]) => m);
+}
+/** Fill in `lacks`: the series some other name has and this one doesn't. */
+export function markLacks(tickers: ValuationAsOf["tickers"], has: Map<string, string[]>): void {
+  const all = [...new Set([...has.values()].flat())];
+  for (const [t, a] of Object.entries(tickers)) {
+    const own = new Set(has.get(t)), lacks = all.filter((m) => !own.has(m));
+    if (lacks.length) a.lacks = lacks;
+  }
+}
+
 export async function computeValuationAsOf(dataDir: string, mode: DataMode, ext: ExtensionState): Promise<ValuationAsOf> {
   const readOr = <T,>(p: string, empty: T): T => { try { return JSON.parse(fs.readFileSync(p, "utf-8")); } catch { return empty; } };
   const dates = readOr<string[]>(path.join(dataDir, "dates.json"), []);
   const metas = readOr<{ ticker: string }[]>(path.join(dataDir, "tickers.json"), []);
   const extended = ext.state === "extended" && !!ext.workbookLen && ext.totalLen === dates.length;
   const wbLen = extended ? ext.workbookLen! : dates.length;
-  const tickers: ValuationAsOf["tickers"] = {};
+  const tickers: ValuationAsOf["tickers"] = {}, has = new Map<string, string[]>();
   for (const { ticker } of metas) {
     await yieldToLoop();
     const raw = readOr<Record<string, unknown> | null>(path.join(dataDir, "tickers", `${ticker}.json`), null);
-    if (raw) tickers[ticker.toUpperCase()] = tickerAsOf(raw, dates, wbLen, extended ? ext : {}, ticker);
+    if (!raw) continue;
+    tickers[ticker.toUpperCase()] = tickerAsOf(raw, dates, wbLen, extended ? ext : {}, ticker);
+    has.set(ticker.toUpperCase(), valuationSeries(raw));
   }
+  markLacks(tickers, has);
   const meta = loadUniverseFile(mode).meta as { exportDate?: string; builtAt?: string };
   return {
     mode,

@@ -6,7 +6,7 @@ import path from "path";
 import { createRequire } from "module";
 import { computeSeriesAudit } from "../server/seriesAudit";
 import { asOfCsv, asOfCsvCols, heldFromTime, asOfDetail, asOfFor, asOfText, isHeldEv, olderThanRest, shortDay, summarizeAsOf, valuationTitle, type ValuationAsOf } from "../shared/valuationAsOf";
-import { tickerAsOf } from "../server/valuationAsOf";
+import { markLacks, tickerAsOf, valuationSeries } from "../server/valuationAsOf";
 import { rleEncode } from "../server/realign";
 
 let fails = 0;
@@ -67,6 +67,17 @@ check("chart marker: the workbook day on a multiple that runs past it, the bar h
   && heldFromTime(data, "AAPL", "P/FFO FY2", ["2026-11-25", "2026-12-08"]) === null);
 const none = asOfCsvCols(data, ["Volatility (1Y)", null]), some = asOfCsvCols(data, ["Price", "P/FFO FY2"], "2026-12-02");
 check("CSV columns only when a valuation is in the table", none.headers.length === 0 && none.row("O").length === 0 && some.headers.join() === "price_as_of,estimate_as_of" && some.row("O").join() === "2026-12-02,2026-11-27" && asOfCsvCols(data).headers.length === 2);
+
+// ── a multiple the workbook stopped for every name that has it (P/TBV on prod: 51 of 72 names, 2009) ──
+const TBV = "P / Tangible book value (P/TBV)";
+const dead: ValuationAsOf = { ...data, tickers: { O: t("2026-12-08", { older: { [TBV]: "2009-12-31" } }), NNN: t("2026-12-08", { older: { [TBV]: "2009-12-30" } }), EPRT: t("2026-12-08") } };
+markLacks(dead.tickers, new Map([["O", valuationSeries({ [TBV]: rleEncode([1, null]), "P/FFO FY2": rleEncode([1, 2]), close: rleEncode([1, 2]), __at: rleEncode([1, 1]) })], ["NNN", [TBV, "P/FFO FY2"]], ["EPRT", valuationSeries({ [TBV]: rleEncode([null, null]), "P/FFO FY2": rleEncode([1, 2]) })]]));
+check("a name without the series lacks it; one with it doesn't", JSON.stringify([dead.tickers.O.lacks, dead.tickers.NNN.lacks, dead.tickers.EPRT.lacks]) === JSON.stringify([undefined, undefined, [TBV]]), dead.tickers);
+const gone = summarizeAsOf(dead, [TBV])!;
+check("stopped everywhere: the chip gives its last value, not today's price", asOfText(gone) === "Valuations · last value 2009-12-31" && asOfText(gone, true) === "last value 2009-12-31" && asOfDetail(gone).startsWith("The workbook has no value of this multiple after 2009-12-31."), [asOfText(gone), gone]);
+check("…not when a multiple that still runs is beside it, or some names still have it", asOfText(summarizeAsOf(dead, [TBV, "P/FFO FY2"])!) === "Valuations · price 12-08 · estimates 11-27 (workbook) · 2 names older" && sum(["P/E LTM"], ["O", "NNN"])!.lastValue === undefined, asOfText(summarizeAsOf(dead, [TBV, "P/FFO FY2"])!));
+check("…no chip, tooltip or chart marker where there is no value", summarizeAsOf(dead, [TBV], ["EPRT"]) === null && valuationTitle(dead, "EPRT", TBV) === undefined && heldFromTime(dead, "O", TBV, ["2009-12-30", "2026-11-27", "2026-12-08"]) === null);
+check("…and its CSV gives each name's own last day", asOfCsvCols(dead, ["close", TBV]).row("NNN").join() === "2009-12-30,2009-12-30" && asOfCsvCols(dead, ["P/FFO FY2"]).row("NNN").join() === "2026-12-08,2026-11-27");
 
 // ── Series Health: EV held at the workbook's last day isn't stale; EV that stopped before it is ──
 async function audit() {

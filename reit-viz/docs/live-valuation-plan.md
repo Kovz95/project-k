@@ -767,4 +767,10 @@ folder): the chip on each page above that opens on a valuation, or after picking
 Pairs, Pair Rank, Pair Ratios, MA Slope and MA Crossover; the marker on Charts; both wall
 views; the tooltips; Series Health; five CSVs. No page errors.
 
+**Checked on prod's real series before the deploy** (read-only, throwaway branch, stores
+unchanged): all 72 names have prices through 12-09, with estimates and EV from 11-27. The run
+also showed multiples the workbook stopped for every name that has them: P/TBV for 51 names
+in 2009, P / NAV for 2 in 2020. Their chip now reads "last value 2009-12-31" instead of
+today's price date, and names without a multiple no longer count towards its chip.
+
 **Left for later phases:** hourly valuation panes' label (P4).
