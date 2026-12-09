@@ -1,7 +1,7 @@
 
 # Price ÷ earnings multiples on the latest close — plan
 
-**Date:** 2026-12-08 · **Status:** decisions D1–D6 taken as recommended (user, 2026-12-08); P0 done 2026-12-09 (§9); next P1 · **Depends on:** the price
+**Date:** 2026-12-08 · **Status:** decisions D1–D6 taken as recommended (user, 2026-12-08); P0 done 2026-12-09 (§9); P1 built and tested 2026-12-09, not yet deployed (§10) · **Depends on:** the price
 extension (`server/priceExtension.ts`, `server/priceOverlay.ts`), the alert price
 database (`PriceService` over `server/stockAlerts/channel.ts`)
 
@@ -581,3 +581,56 @@ units can be read then.
   6 decimals, so small yields and estimates keep their precision.
 - **D4 is confirmed.**
 - **No `P / EPRA NTA` change** for now.
+
+## 10. Phase 1 results
+
+Built 2026-12-09 in commit `0cbb0044`, not yet deployed.
+
+**What changed.**
+- `shared/valuationRules.ts` is now the one rule list. `classifyPriceSeries` sorts
+  every series into a kind: `ohlc`, `price-earnings`, `price-other`, `yield`,
+  `price-stat`, `held-ev`, `volume` or `carry`. Its users:
+  - the price extension, through `server/priceTail.ts` `tailFor`, a pure function;
+  - the overlay's rescale (`rescaleWithClose`);
+  - the client's vendor-lag fill (`priceEarningsEstimate`, which
+    `parseMultipleMetric` now re-exports);
+  - Series Health's guard.
+- Among stored series, only `PEG ratio` changes behaviour: it moves with price
+  (D4). Three derived-on-read names also change kind, but derived names are never
+  stored, so the extension doesn't touch them.
+- New-day values are stored at 10 significant figures. Carried estimates are
+  copied exactly.
+- `RULES` is now `anchor-v2+overlay-v1+valuation-v1`, so the first run after the
+  deploy rebuilds every tail.
+- The screen alerts (nightly and post-upload) and vsModels wait for
+  `priceExtensionSettled()`. That means the nightly pass over both modes, any run
+  in flight, and the re-run due after a write. They give up after 20 minutes.
+- The prewarm keeps up to 6 single-metric valuation scans (price multiples and
+  yields) apart from the 20 price scans. It replays them after data writes, not at
+  server start.
+- Series Health: a "Price-based names with no update rule" line, which counts as
+  an issue.
+- Tests:
+  - `scripts/test-valuation-rules.ts`: 818 known names pinned to their kind in
+    `scripts/fixtures/valuation-metric-names.json`, the rule math, and a replay.
+  - `test-price-overlay.ts` now uses the real rescale.
+  - All three price tests run in `deploy-stack.yml`.
+
+**Checked on prod data** (read-only probe run 48205535388; the throwaway branch is
+deleted; `/api/kv` and `/api/workspaces` were unchanged):
+- **Replay:** for each of the 72 names, the workbook was ended 20 days early and the
+  new code predicted the multiples for those 20 days.
+  - Every P/E, P/FFO, P/AFFO and PEG value on a day its estimates hadn't changed
+    matched the stored value within 1e-4.
+  - That's 8,976 values.
+- **Old vs new code** on 10 names' full records:
+  - 5,672 new-day values identical;
+  - 1,098 differ only by rounding;
+  - 50 PEG values now filled;
+  - no other differences.
+
+**After deploying, check that:**
+- `/api/price-extension` shows the tail rebuilt after the deploy (`appliedAt` later than the deploy; `RULES` is part of `yahooSig`, so the first run can't skip as "up to date");
+- `PEG ratio` reaches the extended date;
+- the next nightly alerts log shows the wait.
+
