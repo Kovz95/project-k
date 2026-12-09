@@ -1,7 +1,7 @@
 
 # Price ÷ earnings multiples on the latest close — plan
 
-**Date:** 2026-12-08 · **Status:** decisions D1–D6 taken as recommended (user, 2026-12-08); P0 done 2026-12-09 (§9); P1 deployed and verified on prod 2026-12-09 (§10); P2 deployed and verified on prod 2026-12-09 (§11); P3 deployed and verified on prod 2026-12-09 (§12); P4 deployed and verified on prod 2026-12-09 (§13); P5 built and checked on made-up data 2026-12-09 (§14), not deployed yet (the last phase) · **Depends on:** the price
+**Date:** 2026-12-08 · **Status:** decisions D1–D6 taken as recommended (user, 2026-12-08); P0 done 2026-12-09 (§9); P1 deployed and verified on prod 2026-12-09 (§10); P2 deployed and verified on prod 2026-12-09 (§11); P3 deployed and verified on prod 2026-12-09 (§12); P4 deployed and verified on prod 2026-12-09 (§13); P5, the last phase, deployed and verified on prod 2026-12-09 (§14). No name has rolled on prod yet: the first Q4 report is PLD, 2027-01-20 · **Depends on:** the price
 extension (`server/priceExtension.ts`, `server/priceOverlay.ts`), the alert price
 database (`PriceService` over `server/stockAlerts/channel.ts`)
 
@@ -853,7 +853,9 @@ but it moves in steps of 5 (it named the right date for 10).
 
 ## 14. Phase 5 results
 
-Built 2026-12-09. Not deployed yet.
+Built 2026-12-09. Deployed the same day (19:57 UTC, run 48391088800). The added days rebuilt at
+20:01 and the permanent check passed 30 of 30 (run 48393091049, stores unchanged). Still to see on
+prod: a real roll. Run the check again in late January and February 2027.
 
 **The fiscal-year roll.** When a name reports its Q4 after the last workbook, the daily price
 update moves its FY1 rows on from that day:
