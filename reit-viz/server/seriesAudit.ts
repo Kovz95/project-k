@@ -6,6 +6,7 @@
 import fs from "fs";
 import path from "path";
 import { derivedSeriesSources, DERIVED_SERIES_NAMES, maxStaleLag } from "@shared/derivedMetrics";
+import { looksPriceBasedButUnclassified } from "@shared/valuationRules";
 import { yieldToLoop } from "./dataWriteLock";
 import macroEvents from "./macro-events.json";
 
@@ -30,6 +31,9 @@ export interface SeriesAudit {
   staleSeries: Record<string, { ticker: string; lastDate: string }[]>;
   /** derived picker metrics no loaded ticker can compute */
   derivedMissing: { metric: string; sources: string[] }[];
+  /** Stored names that look price-based but match no rule in shared/valuationRules.ts:
+   *  the price extension carries them flat (docs/live-valuation-plan.md §4.1). */
+  unclassifiedPriceLike: { metric: string; tickers: number }[];
   /** Macro event calendar (server/macro-events.json, hand-maintained from
    *  official schedules): last scheduled date per type; needsUpdate when the
    *  schedule runs out within 30 days — extend scripts/generate-macro-events.py. */
@@ -86,6 +90,11 @@ export async function computeSeriesAudit(dataDir: string): Promise<SeriesAudit> 
     if (!sets.some((s) => src.every((x) => s.has(x)))) derivedMissing.push({ metric: m, sources: src });
   }
 
+  const nameCount = new Map<string, number>();
+  for (const t of metas) for (const m of t.metrics ?? []) nameCount.set(m, (nameCount.get(m) ?? 0) + 1);
+  const unclassifiedPriceLike = [...nameCount].filter(([m]) => looksPriceBasedButUnclassified(m))
+    .map(([metric, tickers]) => ({ metric, tickers })).sort((a, b) => a.metric.localeCompare(b.metric));
+
   // Diff vs the previous data version's audit. Stored in a SUBFOLDER: the
   // data signature (routes.ts tickerDataSignature) watches top-level files,
   // so writing it there would invalidate its own cache on every read.
@@ -122,6 +131,7 @@ export async function computeSeriesAudit(dataDir: string): Promise<SeriesAudit> 
     staleTickers,
     staleSeries,
     derivedMissing,
+    unclassifiedPriceLike,
     macroCalendar,
     newSinceLast,
     previousGeneratedAt: sameData ? prev!.previousGeneratedAt : prev?.generatedAt ?? null,

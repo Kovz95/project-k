@@ -19,6 +19,7 @@
 
 import { boundedSetIdle, TICKER_CACHE_IDLE_MS } from "@/lib/boundedCache";
 import { makeSlimLoader } from "@/lib/slimBatch";
+import { priceEarningsEstimate } from "@shared/valuationRules";
 
 export interface RawTicker {
   dates: string[];
@@ -419,21 +420,11 @@ export function getDenseSeries(
   return extendStaleMultiple(raw, metric, out);
 }
 
-// "P/FFO FY2", "P/FFO (FY1)", "P/E LTM", "P/AFFO (FY0)", … → family + period.
-const MULTIPLE_METRIC_RE = /^P\/(FFO|AFFO|E)\s*(?:\((FY\d|LTM)\)|(FY\d|LTM))\s*$/i;
-
 /** Parse a stored price-multiple metric name into its family/period and the
  *  matching per-share estimate metric ("P/FFO FY2" → "FFO FY2"). Shared with
- *  dataService's sparse-pairs path so both read paths freshen stale tails. */
-export function parseMultipleMetric(
-  metric: string
-): { family: string; period: string; estimateMetric: string } | null {
-  const m = metric.trim().match(MULTIPLE_METRIC_RE);
-  if (!m) return null;
-  const family = m[1].toUpperCase() === "E" ? "EPS" : m[1].toUpperCase();
-  const period = (m[2] ?? m[3] ?? "").toUpperCase();
-  return { family, period, estimateMetric: `${family} ${period}` };
-}
+ *  dataService's sparse-pairs path so both read paths freshen stale tails; the
+ *  rule lives with the price extension's in shared/valuationRules.ts. */
+export const parseMultipleMetric = priceEarningsEstimate;
 
 /** Stored price multiples sometimes stop updating days before the close
  *  series does (vendor lag — e.g. AHR's P/FFO columns froze at 2026-07-20

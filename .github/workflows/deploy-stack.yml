@@ -91,7 +91,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Type-check
         run: npx tsc --noEmit -p tsconfig.json
-      - name: Tests (login, old-site redirects, cross-links, macro overlay, breadth universes, short interest, book correlations)
+      - name: Tests (login, old-site redirects, cross-links, macro overlay, breadth universes, short interest, book correlations, price extension rules)
         run: |
           set -e
           npx tsx scripts/auth.test.ts
@@ -105,6 +105,9 @@ jobs:
           npx tsx --test scripts/phone-app.test.ts
           npx tsx scripts/test-finra-si.ts
           npx tsx scripts/test-book-corr.ts
+          npx tsx scripts/test-valuation-rules.ts
+          npx tsx scripts/test-price-anchor.ts
+          npx tsx scripts/test-price-overlay.ts
       - name: Build
         run: npm run build
       - name: Package the release

@@ -12,21 +12,22 @@
 //     data. It is re-applied after the write finishes.
 //   - State lives in DATA_DIR/price-extension.json.
 //
-// What is extended, per ticker:
+// What is extended, per ticker (the kinds: shared/valuationRules.ts; the new-day
+// values: server/priceTail.ts; docs/live-valuation-plan.md):
 //   - open/high/low/close: Yahoo bar × k, where k = workbook close ÷ Yahoo
 //     close over the last ~20 shared days. The ratio must be steady (≤ 1.5 %
 //     spread), so a wrong symbol, a pence/pound unit gap or a dividend-adjusted
 //     series is caught and the ticker is skipped rather than extended badly.
-//   - price-numerator multiples ("P/…": P/FFO, P/AFFO, P/E, P/S …):
-//     last value × close_t / close_then (the estimate is held constant — the
-//     same as recomputing with the last estimate, and consistent with the
-//     Bloomberg-calculated values the workbook carries).
+//   - price multiples (P/FFO, P/AFFO, P/E, PEG, P/S, P/B …): last value ×
+//     close_t / close_then. The market workbook's estimate is held, so this is
+//     today's close ÷ that estimate (the workbook's own multiples are exactly
+//     close ÷ estimate).
 //   - price-denominator yields (Dividend / FFO / AFFO / Earnings yields):
 //     last value × close_then / close_t.
 //   - 1M/3M/6M/1Y price change, 52-week high/low, % off 52-week high/low:
 //     rebuilt from the extended bars with the workbook's conventions.
-//   - EV-based multiples, Enterprise Value, PEG, volumes:
-//     left empty on the new days (they need more than price).
+//   - Enterprise Value and EV multiples, volumes: left empty on the new days
+//     (EV needs a share count and net debt the workbook doesn't give).
 //   - everything else that is a DAILY series at the workbook's end (estimates,
 //     guidance, ratings, short interest …): carried at its last workbook value,
 //     "as of the workbook". Without this the shared freshness rule (63 trading
@@ -43,26 +44,11 @@ import { onBeforeDataWrite, onDataWritten, withDataWrite, yieldToLoop } from "./
 import { DATA_MODES, getActiveMode, type DataMode } from "./dataMode";
 import { fetchYahooPrices, type YahooPriceData } from "./yahooPrices";
 import { findBadDates, overlayName, restoreCells, type Dense, type NameSeries, type OverlayCell, type OverlayFile } from "./priceOverlay";
+import { MAX_METRIC_LAG, makePriceStat, tailFor } from "./priceTail";
+import { rescaleWithClose } from "@shared/valuationRules";
 
 const LABEL = "price-extension";
 const OHLC = ["open", "high", "low", "close"] as const;
-// "P/FFO FY2", "P/E (FY1)", "P / NAV", "P / EPRA Earnings (FY1)", "P / Tangible book value …"
-const PRICE_NUMERATOR = (m: string) => /^P\s*\//.test(m);
-// "Dividend Yield (FY1)", "FFO Yield FY2", "FCF/P (LTM)" …
-const PRICE_DENOMINATOR = (m: string) => /^(Dividend Yield|FFO Yield|AFFO Yield|FFO\/AFFO Yield|Earnings Yield|FCF Yield|FCF\/P)\b/i.test(m);
-// Price- or volume-dependent series this job can't rebuild exactly: left empty on new days.
-const PRICE_DEPENDENT = (m: string) =>
-  /^(EV\/|FCF\/EV|Enterprise Value|PEG|\d+M Avg Daily|Dollar Volume|Volume|HV )/i.test(m);
-// Price statistics rebuilt from the extended bars with the workbook's own
-// conventions (checked against it: exact): N-month change = close vs the last
-// close on/before the same calendar day N months back, in percent; 52-week
-// high/low = max high / min low over 252 bars; % off = close ÷ that − 1 (fraction).
-const PRICE_CHG = /^(\d+)([MY]) Price Chg%$/;
-const PRICE_STATS = new Set(["52wk High", "52wk Low", "% off 52wk High", "% off 52wk Low"]);
-/** A carried series must be daily near the end: at least this many of the last 20 workbook bars set. */
-const CARRY_MIN_DENSITY = 15;
-/** A multiple whose last value is older than this (bars before the last close) is not extended. */
-const MAX_METRIC_LAG = 10;
 // A name Yahoo no longer knows ("No data found, symbol may be delisted") whose
 // workbook closes also stopped this many trading days ago is delisted or merged
 // away: it is added to the mode's "workbook" exclusions so no page shows it.
@@ -145,14 +131,6 @@ const stateFile = (dir: string) => path.join(dir, "price-extension.json");
 const overlayFile = (dir: string) => path.join(dir, "price-overlay.json");
 function readOverlay(dir: string): OverlayFile | null {
   try { const o = JSON.parse(fs.readFileSync(overlayFile(dir), "utf8")); return o && typeof o.cells === "object" ? o : null; } catch { return null; }
-}
-/** How a price-based value on an overlaid row moves when its close moves by the factor f. */
-function rescaleOnRow(m: string, v: number, f: number): number | undefined {
-  if (PRICE_NUMERATOR(m)) return v * f;
-  if (PRICE_DENOMINATOR(m)) return v / f;
-  if (PRICE_CHG.test(m)) return ((1 + v / 100) * f - 1) * 100;
-  if (m === "% off 52wk High" || m === "% off 52wk Low") return (1 + v) * f - 1;
-  return undefined;
 }
 const datesFile = (dir: string) => path.join(dir, "dates.json");
 const tickersDir = (dir: string) => path.join(dir, "tickers");
@@ -252,8 +230,10 @@ async function mapLimit<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>): 
   return out;
 }
 
-/** Part of the fingerprint: bump it when the rules change, so the next run rebuilds. */
-const RULES = "anchor-v2+overlay-v1";
+/** Part of the fingerprint: bump it when the rules change (here or in
+ *  shared/valuationRules.ts / server/priceTail.ts), so the next run rebuilds.
+ *  valuation-v1: PEG moves with price; 10 significant figures. */
+const RULES = "anchor-v2+overlay-v1+valuation-v1";
 /** Fingerprint of the Yahoo bars an extension is built from: every bar after
  *  `wbLast` (minus the zero-volume phantom "today" row) and the anchor window. */
 function yahooSignature(yahoo: Map<string, YahooPriceData | string>, wbLast: string): string {
@@ -342,7 +322,7 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
       if (bad.size) {
         const dense: Record<string, Dense> = {};
         for (const [m, arr] of Object.entries(raw)) if (Array.isArray(arr)) dense[m] = rleDecode(arr, n);
-        const cells = overlayName(dense, wbDates, y, bad, rescaleOnRow);
+        const cells = overlayName(dense, wbDates, y, bad, rescaleWithClose);
         if (cells.length) {
           for (const m of new Set(cells.map((c) => c.m))) raw[m] = rleEncode(dense[m]);
           overlay[t] = cells;
@@ -402,70 +382,19 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
       const closeExt = ext.map((d) => { const i = p.bars.get(d); return i == null ? null : y.closes[i] * p.k; });
       const yAt = (src: number[]) => ext.map((d) => { const i = p.bars.get(d); return i == null || !Number.isFinite(src[i]) ? null : src[i] * p.k; });
       // Whole-axis price series (workbook + new days) for the rebuilt price stats.
-      const allDates = [...wbDates, ...ext];
-      const closeAll = [...closeWb, ...closeExt];
-      const highAll = [...(Array.isArray(p.raw.high) ? rleDecode(p.raw.high, n) : closeWb), ...yAt(y.highs)];
-      const lowAll = [...(Array.isArray(p.raw.low) ? rleDecode(p.raw.low, n) : closeWb), ...yAt(y.lows)];
-      // 52-week window by calendar (the axis carries some non-US holiday rows,
-      // so 252 bars is a little short of a year).
-      const windowExtreme = (a: (number | null)[], i: number, max: boolean) => {
-        const d = new Date(`${allDates[i]}T00:00:00Z`);
-        d.setUTCFullYear(d.getUTCFullYear() - 1);
-        const from = d.toISOString().slice(0, 10);
-        let best: number | null = null;
-        for (let j = i; j >= 0 && allDates[j] > from; j--) { const v = a[j]; if (v != null && (best == null || (max ? v > best : v < best))) best = v; }
-        return best;
-      };
-      const priceStat = (m: string, i: number): number | null => {
-        const c = closeAll[i];
-        if (c == null) return null;
-        const chg = PRICE_CHG.exec(m);
-        if (chg) {
-          const d = new Date(`${allDates[i]}T00:00:00Z`);
-          d.setUTCMonth(d.getUTCMonth() - (chg[2] === "Y" ? 12 : 1) * +chg[1]);
-          const target = d.toISOString().slice(0, 10);
-          let j = i;
-          while (j > 0 && allDates[j] > target) j--;
-          while (j > 0 && closeAll[j] == null) j--;
-          const c0 = closeAll[j];
-          return c0 && c0 > 0 ? (c / c0 - 1) * 100 : null;
-        }
-        if (m === "52wk High") return windowExtreme(highAll, i, true);
-        if (m === "52wk Low") return windowExtreme(lowAll, i, false);
-        const ref = windowExtreme(m === "% off 52wk High" ? highAll : lowAll, i, m === "% off 52wk High");
-        return ref && ref > 0 ? c / ref - 1 : null;
-      };
+      const highExt = yAt(y.highs), lowExt = yAt(y.lows);
+      const priceStat = makePriceStat(
+        [...wbDates, ...ext],
+        [...closeWb, ...closeExt],
+        [...(Array.isArray(p.raw.high) ? rleDecode(p.raw.high, n) : closeWb), ...highExt],
+        [...(Array.isArray(p.raw.low) ? rleDecode(p.raw.low, n) : closeWb), ...lowExt],
+      );
+      const input = { n, ext: ext.length, closeWb, closeExt, bars: { open: yAt(y.opens), high: highExt, low: lowExt }, lastIdx: p.lastIdx, priceStat };
       const out: Record<string, RleArray> = {};
       for (const [m, arr] of Object.entries(p.raw)) {
         if (!Array.isArray(arr)) { out[m] = arr; continue; }
         const dense = rleDecode(arr, n);
-        let tail: (number | null)[];
-        if ((OHLC as readonly string[]).includes(m)) {
-          tail = yAt(m === "open" ? y.opens : m === "high" ? y.highs : m === "low" ? y.lows : y.closes);
-        } else if (PRICE_CHG.test(m) || PRICE_STATS.has(m)) {
-          let mi = n - 1;
-          while (mi >= 0 && dense[mi] == null) mi--;
-          tail = mi >= p.lastIdx - MAX_METRIC_LAG ? ext.map((_, k) => priceStat(m, n + k)) : ext.map(() => null);
-        } else if (PRICE_NUMERATOR(m) || PRICE_DENOMINATOR(m)) {
-          let mi = n - 1;
-          while (mi >= 0 && dense[mi] == null) mi--;
-          const v0 = mi >= 0 ? dense[mi] : null, c0 = mi >= 0 ? closeWb[mi] : null;
-          if (v0 == null || c0 == null || !(c0 > 0) || mi < p.lastIdx - MAX_METRIC_LAG) tail = ext.map(() => null);
-          else {
-            const inv = PRICE_DENOMINATOR(m);
-            tail = closeExt.map((c) => (c == null || !(c > 0) ? null : inv ? v0 * (c0 / c) : v0 * (c / c0)));
-          }
-        } else if (!PRICE_DEPENDENT(m)) {
-          let mi = n - 1;
-          while (mi >= 0 && dense[mi] == null) mi--;
-          let set = 0;
-          for (let i = Math.max(0, n - 20); i < n; i++) if (dense[i] != null) set++;
-          const v0 = mi >= 0 ? dense[mi] : null;
-          tail = v0 != null && mi >= p.lastIdx - MAX_METRIC_LAG && set >= CARRY_MIN_DENSITY ? ext.map(() => v0) : ext.map(() => null);
-        } else {
-          tail = ext.map(() => null);
-        }
-        out[m] = rleEncode([...dense, ...tail.map((v) => (v == null || !Number.isFinite(v) ? null : Math.round(v * 1e6) / 1e6))]);
+        out[m] = rleEncode([...dense, ...tailFor(m, dense, input)]);
       }
       writeAtomic(p.file, JSON.stringify(out));
       await yieldToLoop();
@@ -542,7 +471,33 @@ export function initPriceExtension(o: PriceExtensionOpts, schedule: boolean): vo
       await runPriceExtension(true, m).catch(() => {});
     }
   };
-  const loop = (h: number, m: number) => setTimeout(async () => { await nightly(); loop(h, m); }, msUntil(h, m));
+  const loop = (h: number, m: number) => setTimeout(async () => {
+    nightlyRun = nightly().finally(() => { nightlyRun = null; });
+    await nightlyRun;
+    loop(h, m);
+  }, msUntil(h, m));
   loop(22, 15);
   loop(6, 30);
+}
+
+/** The nightly pass over every data mode, while it runs. */
+let nightlyRun: Promise<void> | null = null;
+
+/** Resolves once no extension run is in flight or due: the nightly pass over
+ *  every mode, a run (its Yahoo fetch runs before it takes the write lock, so a
+ *  reader that doesn't wait can read yesterday's tail and then see it
+ *  rewritten), or the re-run due 45 s after a data write. The nightly screen
+ *  alerts and the vsModels rankings call it first. Gives up after `maxWaitMs`
+ *  (false) so a hung fetch can't stop them. */
+export async function priceExtensionSettled(maxWaitMs = 20 * 60_000): Promise<boolean> {
+  const deadline = Date.now() + maxWaitMs;
+  for (;;) {
+    const busy: Promise<unknown> | null = nightlyRun ?? running ?? (rerunTimer ? new Promise((r) => setTimeout(r, 5_000)) : null);
+    if (!busy) return true;
+    const left = deadline - Date.now();
+    if (left <= 0) return false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([busy.catch(() => {}), new Promise((r) => { timer = setTimeout(r, left); })]);
+    clearTimeout(timer);
+  }
 }

@@ -16,6 +16,9 @@ interface SeriesAudit {
   staleTickers: { ticker: string; lastDate: string }[];
   staleSeries: Record<string, { ticker: string; lastDate: string }[]>;
   derivedMissing: { metric: string; sources: string[] }[];
+  /** Series names that look price-based but match no rule in shared/valuationRules.ts
+   *  (the price extension would carry them flat). Absent on older servers. */
+  unclassifiedPriceLike?: { metric: string; tickers: number }[];
   macroCalendar?: { type: string; lastScheduled: string; needsUpdate: boolean }[];
   newSinceLast: {
     staleTickers: string[];
@@ -97,7 +100,8 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
   const excluded = useExcludedTickers("workbook");
   const isExcluded = (t: string) => excluded.has(t.toUpperCase());
   const fundIssues = fund ? fund.behind.length + fund.stale.length : 0;
-  const issues = (audit ? audit.staleTickers.filter((t) => !isExcluded(t.ticker)).length + calendarDue.length : 0) + fundIssues;
+  const unclassified = audit?.unclassifiedPriceLike ?? [];
+  const issues = (audit ? audit.staleTickers.filter((t) => !isExcluded(t.ticker)).length + calendarDue.length + unclassified.length : 0) + fundIssues;
 
   return (
     <div className="rounded-md border border-border" data-testid="series-health">
@@ -197,6 +201,21 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
                   ))
                 )}
               </div>
+
+              {unclassified.length > 0 && (
+                <div data-testid="series-health-unclassified">
+                  <div className="font-medium text-amber-400">Price-based names with no update rule ({unclassified.length})</div>
+                  <div className="text-[11px] text-muted-foreground">
+                    The daily price update carries these flat past the workbook date. Add the spelling to shared/valuationRules.ts.
+                  </div>
+                  {unclassified.map((u) => (
+                    <div key={u.metric} className="text-[11px]">
+                      <span className="font-mono">{u.metric}</span>{" "}
+                      <span className="text-muted-foreground">{u.tickers} name{u.tickers === 1 ? "" : "s"}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               {sources && (
                 <div data-testid="series-health-sources">

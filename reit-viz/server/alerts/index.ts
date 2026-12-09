@@ -14,6 +14,7 @@ import type { Express } from "express";
 import { sqlite } from "../storage";
 import { onDataWritten } from "../dataWriteLock";
 import { modeDataDir, getActiveMode } from "../dataMode";
+import { priceExtensionSettled } from "../priceExtension";
 import { ALERT_RETENTION_DAYS, DEFAULT_ALERT_COOLDOWN_DAYS, type AlertDefinition, type AlertHit, type AlertInboxHit } from "@shared/alerts";
 import type { JobResult } from "./worker";
 
@@ -286,6 +287,16 @@ export function runAlerts(ids?: number[]): Promise<string> {
   return current;
 }
 
+/** The nightly and post-upload runs read the day's prices and multiples: wait
+ *  for the price extension to finish adding them (docs/live-valuation-plan.md P1). */
+async function waitForPrices(why: string): Promise<void> {
+  const t0 = Date.now();
+  const settled = await priceExtensionSettled();
+  const s = Math.round((Date.now() - t0) / 1000);
+  if (!settled) console.warn(`[alerts] ${why}: the price extension is still running after ${s}s; running on what is there`);
+  else if (s >= 1) console.log(`[alerts] ${why}: waited ${s}s for the price extension`);
+}
+
 const msUntil = (hourUtc: number, minute: number) => {
   const now = new Date();
   const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), hourUtc, minute));
@@ -304,6 +315,7 @@ export function registerAlertRoutes(app: Express, schedule: boolean): void {
       state.nextScheduledAt = new Date(Date.now() + ms).toISOString();
       console.log(`[alerts] nightly run scheduled for ${state.nextScheduledAt}`);
       setTimeout(async () => {
+        await waitForPrices("nightly");
         console.log("[alerts] nightly run starting");
         try { console.log(`[alerts] nightly: ${await runAlerts()}`); }
         catch (e: any) { console.error(`[alerts] nightly run failed: ${e?.message ?? e}`); }
@@ -316,7 +328,7 @@ export function registerAlertRoutes(app: Express, schedule: boolean): void {
     onDataWritten((label) => {
       if (label.startsWith("price-extension") || label.startsWith("migration") || label.startsWith("mode switch")) return;
       if (t) clearTimeout(t);
-      t = setTimeout(() => { t = null; Promise.resolve().then(() => runAlerts()).catch((e) => console.error(`[alerts] post-upload run failed: ${e?.message ?? e}`)); }, 5 * 60_000);
+      t = setTimeout(() => { t = null; waitForPrices("post-upload").then(() => runAlerts()).catch((e) => console.error(`[alerts] post-upload run failed: ${e?.message ?? e}`)); }, 5 * 60_000);
     });
   }
 

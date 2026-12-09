@@ -14,6 +14,7 @@ import { Worker } from "worker_threads";
 import type { Express } from "express";
 import { storage } from "../storage";
 import { getActiveMode, type DataMode } from "../dataMode";
+import { priceExtensionSettled } from "../priceExtension";
 import { nyClock, isNyseTradingDay } from "@shared/usMarketCalendar";
 import { normalizeBlob } from "@/lib/rankingsModel";
 import { mergeRuns, normalizeRunsBlob, type ModelRunsBlob, type NightlyStatus } from "@/lib/vsModels";
@@ -130,7 +131,12 @@ export function registerVsModelsRoutes(app: Express, schedule: boolean): void {
       const ms = msUntil(h, m);
       state.nextScheduledAt = new Date(Date.now() + ms).toISOString();
       console.log(`[vs-models] nightly run scheduled for ${state.nextScheduledAt}`);
-      setTimeout(() => { runVsModels("nightly").catch(() => {}).finally(loop); }, ms);
+      setTimeout(async () => {
+        // The rankings read the day's prices and multiples: wait for the price extension.
+        const t0 = Date.now();
+        if (!(await priceExtensionSettled())) console.warn(`[vs-models] the price extension is still running after ${Math.round((Date.now() - t0) / 1000)}s; running on what is there`);
+        runVsModels("nightly").catch(() => {}).finally(loop);
+      }, ms);
     };
     loop();
   }

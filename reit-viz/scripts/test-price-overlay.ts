@@ -1,6 +1,7 @@
 // Workbook rows that aren't closing prices (server/priceOverlay.ts).
 // Run from reit-viz/: npx tsx scripts/test-price-overlay.ts
 import { findBadDates, overlayName, restoreCells, type Dense } from "../server/priceOverlay";
+import { rescaleWithClose } from "../shared/valuationRules";
 
 let fails = 0;
 const check = (name: string, ok: boolean, detail: unknown = "") => {
@@ -30,6 +31,7 @@ function name(s: number, k: number) {
     "1M Price Chg%": close.map((c, i) => (c == null || i < 20 ? null : (c / close[i - 20]! - 1) * 100)),
     "% off 52wk High": close.map((c) => (c == null ? null : c / 70 - 1)),
     "Enterprise Value": close.map((c) => (c == null ? null : c * 10 + 500)),
+    "PEG ratio": close.map((c) => (c == null ? null : c / est / 5)),
   };
   return { y, metrics, k };
 }
@@ -40,8 +42,8 @@ const { bad, share } = findBadDates(book.map((b) => ({ close: b.metrics.close, y
 check("finds the two shared bad rows and nothing else", bad.size === 2 && bad.has(dates[PRE]) && bad.has(dates[MID]), [...bad]);
 check("one name's slip stays below the bar", !bad.has(dates[LONE]) && (share.get(dates[LONE])!.off === 1), share.get(dates[LONE]));
 
-const rescale = (m: string, v: number, f: number) =>
-  m.startsWith("P/") ? v * f : m === "Dividend Yield" ? v / f : m === "1M Price Chg%" ? ((1 + v / 100) * f - 1) * 100 : m === "% off 52wk High" ? (1 + v) * f - 1 : undefined;
+// The extension's own rule (shared/valuationRules.ts), not a stand-in.
+const rescale = rescaleWithClose;
 
 // A name at twice Yahoo's price (a different share class / unit).
 const b = book[3];
@@ -54,6 +56,7 @@ check("the mid-session row too", near(m.close[MID], b.y.closes[MID] * 2) && near
 check("P/FFO and the yield move with the close", near(m["P/FFO FY2"][PRE], m.close[PRE]! / 4) && near(m["Dividend Yield"][MID], 2 / m.close[MID]!));
 check("1M change and % off the high move with the close", near(m["1M Price Chg%"][PRE], (m.close[PRE]! / before.close[PRE - 20]! - 1) * 100) && near(m["% off 52wk High"][MID], m.close[MID]! / 70 - 1));
 check("EV is left alone", m["Enterprise Value"][PRE] === before["Enterprise Value"][PRE]);
+check("PEG moves with the close like P/E", near(m["PEG ratio"][PRE], m.close[PRE]! / 4 / 5) && near(m["PEG ratio"][MID], m.close[MID]! / 4 / 5));
 check("no other row changes", Object.entries(m).every(([k, a]) => a.every((v, i) => i === PRE || i === MID || v === before[k][i])));
 check("every change is recorded with the workbook's value", cells.length > 0 && cells.every((c) => before[c.m][dates.indexOf(c.d)] === c.orig && m[c.m][dates.indexOf(c.d)] === c.now));
 
