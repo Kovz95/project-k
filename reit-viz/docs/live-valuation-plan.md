@@ -836,3 +836,8 @@ without this phase.
 Basket Performance, Heatmap, Workbench, Charts and wall windows reached each of them; tabs
 with nothing new refetched no prices; hourly Charts with made-up bars; 36 pages opened without
 errors.
+
+**The fill checked on prod's real series before the deploy** (run 48381934182, read-only,
+throwaway branch, stores unchanged): 817 of 829 price ÷ earnings series reach the last close,
+so it would fill nothing today. The other 12 are left alone: 11 stopped 168 to 3,499 trading
+days before the closes, and Healthcare Realty's P/E LTM had negative earnings on its last day.
