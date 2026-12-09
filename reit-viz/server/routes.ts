@@ -68,7 +68,7 @@ import { isRetiredMetric } from "../shared/retiredMetrics";
 
 // Ticker data lives in the active mode's folder (data/modes/<mode>/, server/dataMode.ts); shared caches in data/.
 
-function readExtensionStateSync(): { state?: string; workbookLastDate?: string; extendedThrough?: string; extended?: number } {
+function readExtensionStateSync(): { state?: string; workbookLastDate?: string; extendedThrough?: string; extended?: number; skipped?: Record<string, string> } {
   try { return JSON.parse(fs.readFileSync(path.join(modeDataDir(), "price-extension.json"), "utf-8")); } catch { return {}; }
 }
 
@@ -5069,6 +5069,12 @@ export async function registerRoutes(server: Server, app: Express) {
         workbookLastDate: extended ? ext.workbookLastDate : dates[dates.length - 1] || null,
         pricesExtendedThrough: extended ? ext.extendedThrough : null,
         pricesExtendedNames: extended ? ext.extended ?? null : null,
+        // Names the daily price update couldn't reach (Series Health lists why), less the hidden ones.
+        pricesSkippedNames: (() => {
+          let hidden = new Set<string>();
+          try { hidden = new Set((readJSON(path.join(modeDataDir(), "excluded-tickers.json")).workbook ?? []).map((t: string) => String(t).toUpperCase())); } catch { /* none */ }
+          return Object.keys(ext.skipped ?? {}).filter((t) => !hidden.has(t.toUpperCase())).length;
+        })(),
         lastUpdated: stat.mtime.toISOString(),
       });
     } catch (e: any) {

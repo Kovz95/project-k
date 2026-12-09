@@ -108,6 +108,7 @@ jobs:
           npx tsx scripts/test-valuation-rules.ts
           npx tsx scripts/test-price-anchor.ts
           npx tsx scripts/test-price-overlay.ts
+          npx tsx scripts/test-price-extension-run.ts
       - name: Build
         run: npm run build
       - name: Package the release

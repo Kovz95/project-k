@@ -15,6 +15,14 @@ import { fdsToAlertSymbols, toAlertTicker } from "@shared/alertSymbols";
  * `tried` is the first spelling looked up, for the page's "not found" list.
  */
 export function alertSymbolFor(vizTicker: string, known: Set<string>): { symbol: string | null; tried: string } {
+  const tries = alertSymbolCandidates(vizTicker);
+  for (const s of tries) if (known.has(s)) return { symbol: s, tried: s };
+  return { symbol: null, tried: tries[0] ?? vizTicker.trim().toUpperCase() };
+}
+
+/** Every alert spelling of a viz ticker, best first (alertSymbolFor tries them in
+ *  order; the price extension asks the alert price database for all of them). */
+export function alertSymbolCandidates(vizTicker: string): string[] {
   const t = vizTicker.trim().toUpperCase();
   const tries: string[] = [];
   const listing = resolvePriceSymbol(t);
@@ -25,6 +33,5 @@ export function alertSymbolFor(vizTicker: string, known: Set<string>): { symbol:
     if (/^[A-Z]+\.[A-Z]$/.test(y)) tries.push(y.replace(".", "-"));
   }
   tries.push(t);
-  for (const s of tries) if (known.has(s)) return { symbol: s, tried: s };
-  return { symbol: null, tried: tries[0] ?? t };
+  return [...new Set(tries)];
 }

@@ -112,3 +112,42 @@ export function makePriceStat(allDates: string[], closeAll: Dense, highAll: Dens
     return ref && ref > 0 ? c / ref - 1 : null;
   };
 }
+
+/** One filled value inside the workbook range (an overlay cell, put back by the strip). */
+export interface FillCell { m: string; d: string; orig: null; now: number }
+
+/**
+ * A name whose workbook closes stop before the axis ends (a failed sheet refresh)
+ * while a price source still trades it: fill its empty days inside the workbook
+ * range with the same rules as the new days, from its last close
+ * (docs/live-valuation-plan.md §4.2.3). `metrics` are the name's dense series on
+ * `wbDates` and are filled in place; only empty cells are written. `bar(d)` gives
+ * the source's bar for a day at the workbook's scale. Returns the cells written.
+ */
+export function fillStoppedDays(
+  metrics: Record<string, Dense>, wbDates: string[], lastIdx: number,
+  bar: (d: string) => { o: number | null; h: number | null; l: number | null; c: number } | undefined,
+): FillCell[] {
+  const close = metrics.close;
+  const n = wbDates.length;
+  if (!close || lastIdx < 0 || lastIdx >= n - 1) return [];
+  const days = wbDates.slice(lastIdx + 1);
+  const got = days.map(bar);
+  if (!got.some(Boolean)) return [];
+  const closeExt = got.map((b) => b?.c ?? null);
+  const bars = { open: got.map((b) => b?.o ?? null), high: got.map((b) => b?.h ?? null), low: got.map((b) => b?.l ?? null) };
+  const head = (a: Dense | undefined) => (a ?? close).slice(0, lastIdx + 1);
+  const priceStat = makePriceStat(wbDates, [...head(close), ...closeExt], [...head(metrics.high), ...bars.high], [...head(metrics.low), ...bars.low]);
+  const input: TailInput = { n: lastIdx + 1, ext: days.length, closeWb: head(close), closeExt, bars, lastIdx, priceStat };
+  const cells: FillCell[] = [];
+  for (const [m, a] of Object.entries(metrics)) {
+    const tail = tailFor(m, a.slice(0, lastIdx + 1), input);
+    for (let j = 0; j < tail.length; j++) {
+      const i = lastIdx + 1 + j, v = tail[j];
+      if (v == null || a[i] != null) continue;
+      a[i] = v;
+      cells.push({ m, d: wbDates[i], orig: null, now: v });
+    }
+  }
+  return cells;
+}

@@ -31,6 +31,8 @@ interface DataStatus {
   pricesExtendedThrough?: string | null;
   /** How many names the Yahoo extension reached. */
   pricesExtendedNames?: number | null;
+  /** Names it couldn't reach (not counting hidden ones); Series Health says why. */
+  pricesSkippedNames?: number;
   lastUpdated: string;
 }
 
@@ -74,6 +76,7 @@ export default function StaleDataBanner() {
   // Most names left behind: their prices silently end with the workbook, whatever its age.
   const extendedNames = data?.pricesExtendedNames ?? null;
   const leftBehind = pricesThrough && extendedNames != null && data && extendedNames < data.tickers * MIN_EXTENDED_SHARE ? data.tickers - extendedNames : 0;
+  const skippedNames = data?.pricesSkippedNames ?? 0;
   if (!(age > STALE_DAYS) && !leftBehind) return null;
   const dismissId = leftBehind ? `${lastDate}|prices` : lastDate;
   if (dismissal && dismissal.lastDate === dismissId && Date.now() - dismissal.at < DISMISS_MS) return null;
@@ -102,7 +105,7 @@ export default function StaleDataBanner() {
         {leftBehind ? (
           <span data-testid="stale-data-left-behind">The daily price update reached only <b>{extendedNames} of {data!.tickers}</b> names (through {pricesThrough}): the other {leftBehind} stop at {lastDate}.</span>
         ) : pricesThrough ? (
-          <>Prices, P/x multiples and yields are extended from Yahoo through <b>{pricesThrough}</b>; estimates stay as of the workbook until a new REITS.xlsm is uploaded.</>
+          <>Prices, P/x multiples and yields are extended through <b>{pricesThrough}</b>; estimates stay as of the workbook until a new REITS.xlsm is uploaded.{skippedNames > 0 && <span data-testid="stale-data-skipped"> {skippedNames} name{skippedNames === 1 ? "" : "s"} couldn&apos;t be updated (Series Health says why).</span>}</>
         ) : (
           <>Prices, estimates and multiples for workbook tickers stop there until a new REITS.xlsm is uploaded.</>
         )}

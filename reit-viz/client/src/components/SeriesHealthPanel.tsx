@@ -27,6 +27,20 @@ interface SeriesAudit {
   previousGeneratedAt: string | null;
 }
 
+/** GET /api/price-extension — the daily price update (server/priceExtension.ts). */
+interface PriceUpdate {
+  state?: string;
+  workbookLastDate?: string;
+  extendedThrough?: string;
+  extended?: number;
+  skipped?: Record<string, string>;
+  skippedAsOf?: Record<string, string>;
+  sources?: Record<string, "yahoo" | "alert-db" | "yahoo+alert-db">;
+  filled?: Record<string, { from: string; to: string; days: number }>;
+  drift?: string[];
+  alertDb?: { names: number; error?: string };
+}
+
 /** GET /api/source-health — outside (non-workbook) data sources. */
 interface SourceHealth {
   checkedAt: string;
@@ -57,6 +71,7 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
   // Names the nightly price extension hid on its own (delisted on Yahoo + closes
   // stopped), ticker → why (server/priceExtension.ts autoExclude).
   const [autoExcluded, setAutoExcluded] = useState<Record<string, string>>({});
+  const [priceUpdate, setPriceUpdate] = useState<PriceUpdate | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -73,6 +88,7 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
       try {
         const pe = await (await apiRequest("GET", "/api/price-extension")).json();
         setAutoExcluded(pe?.autoExcluded && typeof pe.autoExcluded === "object" ? pe.autoExcluded : {});
+        setPriceUpdate(pe && typeof pe === "object" ? (pe as PriceUpdate) : null);
       } catch { /* none */ }
       try {
         const fh = await (await apiRequest("GET", "/api/fundamentals/health")).json();
@@ -161,6 +177,43 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
                   )}
                 </div>
               )}
+
+              {priceUpdate?.state === "extended" && (() => {
+                const src = Object.values(priceUpdate.sources ?? {});
+                const count = (k: string) => src.filter((v) => v === k).length;
+                const skipped = Object.entries(priceUpdate.skipped ?? {}).filter(([t]) => !isExcluded(t));
+                const filled = Object.entries(priceUpdate.filled ?? {});
+                return (
+                  <div data-testid="series-health-price-update">
+                    <div className="font-medium">Daily price update</div>
+                    <div className="text-muted-foreground">
+                      {priceUpdate.extended} names through {priceUpdate.extendedThrough} (workbook ends {priceUpdate.workbookLastDate})
+                      {src.length > 0 && <> · bars from Yahoo {count("yahoo")}, Yahoo + alert price database {count("yahoo+alert-db")}, alert price database only {count("alert-db")}</>}
+                    </div>
+                    {priceUpdate.alertDb?.error && (
+                      <div className="text-amber-400" data-testid="series-health-alert-db">Alert price database not read: {priceUpdate.alertDb.error}</div>
+                    )}
+                    {filled.length > 0 && (
+                      <div className="text-[11px]" data-testid="series-health-filled">
+                        Workbook closes that stopped early, filled from a price source: {filled.map(([t, f]) => `${t} ${f.from}–${f.to}`).join(", ")}
+                      </div>
+                    )}
+                    {(priceUpdate.drift?.length ?? 0) > 0 && (
+                      <div className="text-[11px] text-muted-foreground">Price ratio drifts slowly, scaled on the newest days: {priceUpdate.drift!.join(", ")}</div>
+                    )}
+                    {skipped.length > 0 && (
+                      <div data-testid="series-health-skipped">
+                        <div className="text-amber-400">Not updated ({skipped.length}): prices and multiples stop at the date shown</div>
+                        {skipped.map(([t, why]) => (
+                          <div key={t} className="font-mono text-[11px]">
+                            {t} <span className="text-muted-foreground">valuation as of {priceUpdate.skippedAsOf?.[t] ?? priceUpdate.workbookLastDate} · {why}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               <div>
                 <div className="font-medium">Tickers whose data stopped ({audit.staleTickers.length})</div>
