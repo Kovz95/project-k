@@ -70,6 +70,22 @@ console.log("3. Validate: a planted bounce shows up only in the support test; no
   check(n.tests.every((x) => Math.abs(x.t ?? 0) < 2.5), `noise: every test |t| < 2.5 (${n.tests.map((x) => `${x.k} ${x.t?.toFixed(2)}`).join(", ")})`);
 }
 
+console.log("5. Major mode (docs/level-distance-plan.md)");
+{
+  const cfg: LRCfg = { ...LR_DEFAULTS, years: 4, mode: "major" }, b = bars(3, 1500), cut = 1300;
+  const slice = (n: number): LRBars => ({ ...b, dates: b.dates.slice(0, n), opens: b.opens.slice(0, n), highs: b.highs.slice(0, n), lows: b.lows.slice(0, n), closes: b.closes.slice(0, n), adj: b.adj.slice(0, n) });
+  const full = computeLevelTicker(b, cfg)!, part = computeLevelTicker(slice(cut), cfg)!, fm = new Map(full.months.map((p) => [p.ym, p]));
+  const shared = part.months.filter((p) => fm.has(p.ym)), same = shared.filter((p) => JSON.stringify({ ...p, fwd: 0 }) === JSON.stringify({ ...fm.get(p.ym)!, fwd: 0 }));
+  check(shared.length >= 20 && same.length === shared.length, `no look-ahead: ${same.length} of ${shared.length} month-ends unchanged when later bars are removed`);
+  const { sup, res, upDown } = full.now;
+  check(full.now.levels.every((l) => l.kind === "major" && l.label.length > 0) && full.since === "2014", `every level says why it is one (${full.now.levels.length} levels, history since ${full.since})`);
+  check(!sup || !res || Math.abs(upDown! - res.distPct / sup.distPct) < 1e-9, `upside ÷ downside = ${upDown?.toFixed(2)}`);
+  const strict = computeLevelTicker(b, { ...cfg, minTurns: 4 })!;
+  check(strict.now.levels.length <= full.now.levels.length, `needing 4 turns leaves fewer levels (${strict.now.levels.length} vs ${full.now.levels.length})`);
+  const old = JSON.stringify(computeLevelTicker(b, { ...LR_DEFAULTS, years: 1 })!.now);
+  check(!old.includes('"major"') && !old.includes("upDown"), "All levels (Rank Matrix, Weekly Ranks) is untouched by Major mode");
+}
+
 console.log("6. weekly bars (frequency plan F3 #11)");
 {
   const b = bars(31, 2600);

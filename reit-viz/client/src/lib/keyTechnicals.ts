@@ -400,6 +400,8 @@ export interface KeyTechnicalsOptions {
   /** Which events to compute (default all). */
   kinds?: BreakKind[];
   trendlineConfig?: Partial<TrendlineConfig>;
+  /** Date level recency is measured from (default today); set it when reading past dates. */
+  asOfDate?: string;
   /** MACD S/R engine knobs (kind "macdsr"); defaults = the ChartPrime script's. */
   macdSrConfig?: Partial<MacdSrConfig>;
 }
@@ -454,7 +456,7 @@ export function computeKeyTechnicals(bars: KeyBars, opts: KeyTechnicalsOptions =
   // BOTH sides (a level just broken has flipped sides by now).
   let levels = { support: [] as SRLevel[], resistance: [] as SRLevel[] };
   if (kinds.has("level")) {
-    const all = detectSRLevels({ dates, closes, highs, lows }, { ...DEFAULT_SR_CONFIG, enableMA: false, enableFib: false });
+    const all = detectSRLevels({ dates, closes, highs, lows }, { ...DEFAULT_SR_CONFIG, enableMA: false, enableFib: false, asOfDate: opts.asOfDate ?? "" });
     levels = selectKeyLevels(all, lastClose, { perSide: opts.levelsPerSide });
     for (const lv of [...levels.support, ...levels.resistance]) {
       const x = lastCross(closes, () => lv.price, 0, lb);

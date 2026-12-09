@@ -261,3 +261,37 @@ export function computeBasesMtf(
   }
   return out;
 }
+
+/** What was known about each time frame's base, in chart bars (`fromIdx` = first bar you could know it). */
+export interface BaseTimeline { tf: BaseTf; states: { fromIdx: number; startIdx: number; top: number; bottom: number; open: boolean }[] }
+
+/** One pass over the history, then `openBasesAt` reads any past bar without recomputing. */
+export function baseTimeline(times: (string | number)[], closes: number[], tfs: BaseTf[], chartFreq: BarFrequency = inferBarFrequency(times)): BaseTimeline[] {
+  const out: BaseTimeline[] = [];
+  for (const tf of new Set<BaseTf>(tfs)) {
+    if (tf !== chartFreq && (tf === "hourly" || !tfIsHigher(tf, chartFreq))) continue;
+    const h = tf === chartFreq || tf === "hourly" ? null : resampleToTf(times, { highs: closes, lows: closes, closes }, tf);
+    const { events } = computeBases(h ? h.closes.slice(0, h.ranges.length - 1) : closes, { minBars: LONG_BASE_BARS[tf] });
+    out.push({
+      tf,
+      states: events.map((e) => ({
+        // A week or month is known once the next one's first bar exists.
+        fromIdx: h ? h.ranges[e.idx].last + 1 : e.idx,
+        startIdx: h ? h.ranges[e.startIdx].first : e.startIdx,
+        top: e.top, bottom: e.bottom, open: e.kind === "confirmed" || e.kind === "failed",
+      })),
+    });
+  }
+  return out;
+}
+
+/** Bases price was inside as of chart bar `m`, the same stretch on two time frames counted once. */
+export function openBasesAt(line: BaseTimeline[], m: number): { tf: BaseTf; startIdx: number; top: number; bottom: number }[] {
+  const open = line.flatMap(({ tf, states }) => {
+    let at = -1;
+    for (let i = 0; i < states.length && states[i].fromIdx <= m; i++) at = i;
+    const x = states[at];
+    return x?.open ? [{ tf, startIdx: x.startIdx, endIdx: m, top: x.top, bottom: x.bottom }] : [];
+  });
+  return mergeSameBase(open as unknown as TfBase[]);
+}

@@ -7,6 +7,7 @@ import { computeFibSwing, FIB_RETRACEMENTS } from "@/lib/fibAnalysis";
 import { atrSeries, detectGaps, type GapEvent } from "@/lib/gapAnalysis";
 import { monthEndIdx } from "@/lib/signalRank";
 import { lrBars, pointFrom, type Level, type LRCfg, type LRPoint, type LRTicker } from "@/lib/levelRank";
+import { majorLevelsAt, majorSeries, majorWhy, type MajorSeries, type MajorSide } from "@/lib/majorLevels";
 import { barKey } from "@shared/barMode";
 
 export interface LRBars { ticker: string; dates: string[]; opens: number[]; highs: number[]; lows: number[]; closes: number[]; /** Dividend-adjusted closes (forward returns). */ adj: number[] }
@@ -40,7 +41,7 @@ export function levelsAt(b: LRBars, m: number, cfg: LRCfg, gaps: GapEvent[]): Le
   const kinds = new Set(cfg.kinds);
   if (kinds.has("sr") || kinds.has("trendline")) {
     const sl = { dates: b.dates.slice(s, m + 1), closes: b.closes.slice(s, m + 1), highs: b.highs.slice(s, m + 1), lows: b.lows.slice(s, m + 1), opens: b.opens.slice(s, m + 1) };
-    const kt = computeKeyTechnicals(sl, { kinds: [...(kinds.has("sr") ? ["level" as const] : []), ...(kinds.has("trendline") ? ["trendline" as const] : [])], levelsPerSide: 3 });
+    const kt = computeKeyTechnicals(sl, { kinds: [...(kinds.has("sr") ? ["level" as const] : []), ...(kinds.has("trendline") ? ["trendline" as const] : [])], levelsPerSide: 3, asOfDate: b.dates[m].slice(0, 10) });
     for (const lv of [...kt.levels.support, ...kt.levels.resistance]) out.push({ price: lv.price, kind: "sr", label: "S/R" });
     const last = sl.closes.length - 1;
     for (const tl of kt.diagonals) {
@@ -71,6 +72,24 @@ export function levelsAt(b: LRBars, m: number, cfg: LRCfg, gaps: GapEvent[]): Le
   return out.filter((l) => Number.isFinite(l.price) && l.price > 0 && Math.abs(l.price - close) / close <= cfg.maxDistPct);
 }
 
+/** A point's two sides read from the major levels at bar m. */
+function majorPoint(s: MajorSeries, m: number, p: LRPoint, since: string): LRPoint & { levels: Level[] } {
+  const q = majorLevelsAt(s, m);
+  if (!q) return { ...p, levels: [] };
+  const date = (i: number) => String(s.bars.times[i]);
+  const side = (x: MajorSide | null): LRPoint["sup"] => x && {
+    price: x.price, distPct: x.distPct, distAtr: x.distAtr, confluence: [],
+    turns: x.turns.length, lastTurn: x.turns.length ? date(x.turns[x.turns.length - 1]) : undefined,
+    also: majorWhy({ turns: [], sources: x.sources }, since), why: majorWhy(x, since),
+  };
+  const { support, resistance } = q;
+  return {
+    ...p, sup: side(support), res: side(resistance), upDown: q.upDown,
+    pos: support && resistance ? (q.close - support.price) / (resistance.price - support.price) : null,
+    levels: q.levels.map((l) => ({ price: l.price, kind: "major", label: majorWhy(l, since) })),
+  };
+}
+
 export function computeLevelTicker(b0: LRBars, cfg: LRCfg): LRTicker | null {
   if (b0.closes.length < 300) return null;
   const weekly = cfg.bars === "weekly";
@@ -81,13 +100,16 @@ export function computeLevelTicker(b0: LRBars, cfg: LRCfg): LRTicker | null {
   const gaps = cfg.kinds.includes("gap")
     ? detectGaps(b.ticker, { freq: weekly ? "weekly" : "daily", keys: b.dates, dates: b.dates, opens: b.opens, highs: b.highs, lows: b.lows, closes: b.closes }, { type: "open", minPct: cfg.gapMinPct, minAtr: 0, hourlyMode: "session", includeExDiv: false, horizons: [lrBars(5, cfg)] })
     : [];
+  const major = cfg.mode === "major" ? majorSeries({ times: b.dates, highs: b.highs, lows: b.lows, closes: b.closes }, cfg.minTurns ? { minTurns: cfg.minTurns } : {}) : null;
+  const since = b.dates[0].slice(0, 4);
   const at = (m: number): LRPoint & { levels: Level[] } => {
-    const lv = levelsAt(b, m, cfg, gaps);
     let lo = Infinity, hi = -Infinity; for (let i = Math.max(0, m - year + 1); i <= m; i++) { if (b.lows[i] < lo) lo = b.lows[i]; if (b.highs[i] > hi) hi = b.highs[i]; }
     const fwd = m + h < n && b.adj[m] > 0 && b.adj[m + h] > 0 ? Math.log(b.adj[m + h] / b.adj[m]) * 100 : null;
-    return { ...pointFrom(lv, b.dates[m].slice(0, 7), m, b.dates[m], b.closes[m], atr[m] ?? 0, lo, hi, fwd, cfg), levels: lv };
+    const lv = major ? [] : levelsAt(b, m, cfg, gaps);
+    const p = pointFrom(lv, b.dates[m].slice(0, 7), m, b.dates[m], b.closes[m], atr[m] ?? 0, lo, hi, fwd, cfg);
+    return major ? majorPoint(major, m, p, since) : { ...p, levels: lv };
   };
-  const since = n - 1 - Math.round(cfg.years * year) - h;
-  const months = monthEndIdx(b.dates).filter((m) => m >= Math.max(warm, since) && m < n - 1).map((m) => { const { levels: _l, ...p } = at(m); return p; });
-  return { ticker: b.ticker, now: at(n - 1), months };
+  const from = n - 1 - Math.round(cfg.years * year) - h;
+  const months = monthEndIdx(b.dates).filter((m) => m >= Math.max(warm, from) && m < n - 1).map((m) => { const { levels: _l, ...p } = at(m); return p; });
+  return { ticker: b.ticker, now: at(n - 1), months, since };
 }

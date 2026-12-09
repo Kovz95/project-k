@@ -1,6 +1,7 @@
-// Levels & Trendlines › Level Proximity Rank: every stock's nearest key support
-// below and resistance above (S/R, trendlines, Fibonacci, open gaps), in ATRs,
-// ranked by closeness — plus a month-end walk-forward test of whether being
+// Levels & Trendlines › Level Proximity Rank: every stock's nearest support below and
+// resistance above, in % and ATRs, ranked by closeness. Opens on MAJOR levels (prices the
+// stock made a big turn at more than once, lib/majorLevels); "All levels" = the nearest line
+// of any kind (S/R, trendlines, Fibonacci, open gaps). Plus a month-end walk-forward test of whether being
 // near a level predicted anything. Kernel lib/levelRank, detection lib/levelRankRun.
 import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { Fragment, useMemo, useRef, useState } from "react";
@@ -8,7 +9,11 @@ import { ChevronDown, ChevronRight, Download, Loader2, Play, Square } from "luci
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Hinted } from "@/components/Hinted";
-import { HintTh, RankCorrTable } from "@/components/ValidateTable";
+import { RankCorrTable } from "@/components/ValidateTable";
+import { ColHead } from "@/components/ColHead";
+import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
+import { useTableSort } from "@/lib/useTableSort";
 import type { Hint } from "@/lib/hints/types";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { DirectionBadge, DIRECTION_HEADER, directionHint, directionCsv } from "@/components/DirectionBadge";
@@ -22,10 +27,39 @@ import { computeLevelTicker, type LRBars } from "@/lib/levelRankRun";
 const pct = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 const f2 = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
 const KIND_SHORT: Record<LevelKind, string> = { sr: "S/R", trendline: "TL", fib: "Fib", gap: "Gap" };
-const th = (col: string, label: string, hint: Hint | string, align: "left" | "right" = "right") => <HintTh col={col} label={label} hint={hint} align={align} hintId={`lr-col-${col}`} />;
 /** Validate horizons in calendar time (trading days; weekly runs count them in weeks). */
 const HORIZON_LABEL: Record<number, string> = { 5: "1 week", 10: "2 weeks", 21: "1 month", 42: "2 months", 63: "3 months" };
-const kindsOf = (s: Side | null) => (s ? [...new Set(s.confluence.map((l) => KIND_SHORT[l.kind]))].join("+") : "");
+const kindsOf = (s: Side | null) => (s ? [...new Set(s.confluence.map((l) => (l.kind === "major" ? "Major" : KIND_SHORT[l.kind])))].join("+") : "");
+
+/** One table column: header, hover definition, and the value it filters and sorts on. */
+interface Col { key: string; label: string; hint: Hint | string; type: "num" | "text"; get: (r: LRTicker) => number | string | null | undefined; /** Sorts on this instead of `get`. */ sortBy?: (r: LRTicker) => number | null | undefined }
+const round = (v: number | null | undefined, d: number) => (v == null || !Number.isFinite(v) ? null : +v.toFixed(d));
+const sideCols = (major: boolean, id: "sup" | "res", of: (r: LRTicker) => Side | null): Col[] => {
+  const name = id === "sup" ? "support" : "resistance", Name = id === "sup" ? "Support" : "Resistance", way = id === "sup" ? "down" : "up";
+  return [
+    { key: name, label: Name, type: "num", get: (r) => round(of(r)?.price, 2),
+      hint: major ? `Nearest major level ${id === "sup" ? "below" : "above"} price: the middle of a band where the stock made a big turn more than once, or a 1-year or record ${id === "sup" ? "low or high" : "high or low"}, or the edge of a base it is in.` : `Nearest key level ${id === "sup" ? "below" : "above"} price (S/R, trendline, Fibonacci or open gap).` },
+    { key: `${id}-pct`, label: `% to ${name}`, type: "num", get: (r) => round(of(r)?.distPct, 1), hint: `Distance from price ${way} to the nearest ${name}, as % of price.` },
+    { key: `${id}-atr`, label: `ATRs to ${name}`, type: "num", get: (r) => round(of(r)?.distAtr, 2), hint: `Distance ${way} to the nearest ${name} in ATR(14) units: 1 = one typical bar's range.` },
+    ...(major ? [
+      { key: `${id}-why`, label: `Why it's ${name}`, type: "text", get: (r) => of(r)?.why, sortBy: (r) => of(r)?.turns, hint: { does: "Why this price is a major level: how many separate big turns price made there in the last 5 years, and whether it is the 1-year high or low, the highest or lowest since the history starts, or the top or bottom of a base price is in.", read: "Sorts by the number of turns." } },
+      { key: `${id}-last`, label: "Last turned there", type: "text", get: (r) => of(r)?.lastTurn, hint: `When price last made a big turn at this ${name}.` },
+    ] as Col[] : [
+      { key: `${id}-kinds`, label: `${Name} source`, type: "text", get: (r) => kindsOf(of(r)), hint: `Level types in the ${name}'s confluence band (S/R, TL = trendline, Fib, Gap); ×n = levels stacked there.` },
+    ] as Col[]),
+  ];
+};
+const UP_DOWN: Col = { key: "up-down", label: "Upside ÷ downside", type: "num", get: (r) => round(r.now.upDown, 1), hint: { does: "% up to resistance divided by % down to support.", read: "3 = three times as far to the resistance as to the support. It measures room, not odds." } };
+const POSITION: Col = { key: "pos", label: "Position in range (0–1)", type: "num", get: (r) => round(r.now.pos, 2), hint: "Where price sits between support and resistance: 0 = on support, 1 = on resistance." };
+const columnsFor = (major: boolean): Col[] => [
+  { key: "ticker", label: "Ticker", type: "text", get: (r) => r.ticker, hint: "The stock." },
+  { key: "close", label: "Close", type: "num", get: (r) => round(r.now.close, 2), hint: "Latest close." },
+  ...(major ? [UP_DOWN] : []),
+  ...sideCols(major, "sup", (r) => r.now.sup), ...sideCols(major, "res", (r) => r.now.res),
+  ...(major ? [] : [POSITION]),
+];
+const plainHead = (col: string, label: string, hint: Hint | string, align: "left" | "right") => <th className={`px-1.5 align-bottom font-normal text-${align}`}><ColHead col={col} label={label} hint={hint} align={align} hintId={`lr-col-${col}`} /></th>;
+const COLUMNS = { major: columnsFor(true), all: columnsFor(false) };
 
 async function loadBars(t: string): Promise<LRBars | null> {
   const r = await fetchTickerOHLCV(t);
@@ -41,7 +75,7 @@ async function loadBars(t: string): Promise<LRBars | null> {
 }
 
 export function LevelRankPanel({ tickers }: { tickers: string[] }) {
-  const [cfg, setCfg] = useState<LRCfg>(LR_DEFAULTS);
+  const [cfg, setCfg] = useState<LRCfg>({ ...LR_DEFAULTS, mode: "major", minTurns: 2 });
   const [list, setList] = useState<LRList>("support");
   const [maxAtr, setMaxAtr] = useState<number | null>(null);
   const [res, setRes] = useState<{ key: string; rows: LRTicker[]; missing: string[]; ms: number } | null>(null);
@@ -51,7 +85,13 @@ export function LevelRankPanel({ tickers }: { tickers: string[] }) {
   const [open, setOpen] = useState<string | null>(null);
   useExpandedSync("level-rank", open, setOpen);
   const cancel = useRef(false);
-  usePublishRankSettings("level", { cfg }, "Levels");
+  const major = cfg.mode === "major";
+  // The Rank Matrix scores every kind of level, so it isn't told about Major mode.
+  usePublishRankSettings("level", { cfg: { ...cfg, mode: undefined, minTurns: undefined } }, "Levels");
+  const columns = COLUMNS[major ? "major" : "all"];
+  const sort = useTableSort<LRTicker>("", "asc", "asc", "level-rank");
+  const cf = useColumnFilters<LRTicker>(columns as FilterColumn<LRTicker>[], { persistKey: "level-rank" });
+  const pickList = (l: LRList) => { setList(l); sort.setSort("", "asc"); };
   const runKey = `${tickers.join(",")}|${JSON.stringify(cfg)}`;
   const current = res && res.key === runKey ? res : null;
 
@@ -80,9 +120,12 @@ export function LevelRankPanel({ tickers }: { tickers: string[] }) {
   const ranked = useMemo(() => {
     if (!current) return [];
     const side = (r: LRTicker) => (list === "support" ? r.now.sup : r.now.res);
-    return current.rows.filter((r) => side(r) && (maxAtr == null || side(r)!.distAtr <= maxAtr))
-      .sort((a, b) => side(a)!.distAtr - side(b)!.distAtr);
-  }, [current, list, maxAtr]);
+    const far = (r: LRTicker) => side(r)?.distAtr ?? Infinity;
+    // Major: a stock at its high or low has no level that side; list it last, not never.
+    return current.rows.filter((r) => (side(r) || major) && (maxAtr == null || far(r) <= maxAtr))
+      .sort((a, b) => (far(a) === far(b) ? 0 : far(a) - far(b)));
+  }, [current, list, maxAtr, major]);
+  const shown = useMemo(() => sort.apply(cf.apply(ranked), (r, key) => { const c = columns.find((x) => x.key === key); return (c?.sortBy ?? c?.get)?.(r); }), [ranked, cf.apply, sort.apply, columns]);
   const weekly = cfg.bars === "weekly";
   const hLabel = HORIZON_LABEL[cfg.h] ?? `${cfg.h}d`;
   const val = useMemo(() => (current ? validateLevels(current.rows, lrBars(cfg.h, cfg), cfg.confluenceAtr) : null), [current, cfg.h, cfg.bars, cfg.confluenceAtr]);
@@ -90,32 +133,52 @@ export function LevelRankPanel({ tickers }: { tickers: string[] }) {
   const { get: dirOf } = useAbsDirection(useMemo(() => current?.rows.map((r) => r.ticker) ?? [], [current]));
 
   const csv = () => {
-    const head = ["rank", "ticker", "close", "atr", "support", "support_dist_pct", "support_dist_atr", "support_kinds", "resistance", "resistance_dist_pct", "resistance_dist_atr", "resistance_kinds", "range_pos", "from_1y_low_atr", "chart_says"];
-    const s = (x: Side | null) => (x ? [x.price.toFixed(2), x.distPct.toFixed(2), x.distAtr.toFixed(2), kindsOf(x)] : ["", "", "", ""]);
-    const lines = ranked.map((r, i) => [i + 1, r.ticker, r.now.close.toFixed(2), r.now.atr.toFixed(3), ...s(r.now.sup), ...s(r.now.res), r.now.pos?.toFixed(3) ?? "", r.now.lowAtr?.toFixed(2) ?? "", `"${directionCsv(dirOf(r.ticker))}"`].join(","));
-    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" })); a.download = `level_proximity_${list}${weekly ? "_weekly" : ""}.csv`; a.click();
+    const why = major ? ["turns", "last_turn", "also"] : ["kinds"];
+    const head = ["rank", "ticker", "close", "atr", ...["support", "resistance"].flatMap((x) => [x, `${x}_dist_pct`, `${x}_dist_atr`, ...why.map((w) => `${x}_${w}`)]), ...(major ? ["upside_downside"] : []), "range_pos", "from_1y_low_atr", "chart_says"];
+    const s = (x: Side | null) => (x ? [x.price.toFixed(2), x.distPct.toFixed(2), x.distAtr.toFixed(2), ...(major ? [x.turns ?? "", x.lastTurn ?? "", x.also ?? ""] : [kindsOf(x)])] : ["", "", "", ...why.map(() => "")]);
+    const lines = shown.map((r, i) => [i + 1, r.ticker, r.now.close.toFixed(2), r.now.atr.toFixed(3), ...s(r.now.sup), ...s(r.now.res), ...(major ? [r.now.upDown?.toFixed(2) ?? ""] : []), r.now.pos?.toFixed(3) ?? "", r.now.lowAtr?.toFixed(2) ?? "", `"${directionCsv(dirOf(r.ticker))}"`].join(","));
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([[head.join(","), ...lines].join("\n")], { type: "text/csv" })); a.download = `level_proximity${major ? "_major" : ""}_${list}${weekly ? "_weekly" : ""}.csv`; a.click();
   };
-  const sideCells = (x: Side | null, tone: string) => x ? (
+  const sideCells = (r: LRTicker, x: Side | null, tone: string, below: boolean) => x ? (
     <>
       <td className="px-1.5 text-right">{x.price.toFixed(2)}</td>
       <td className="px-1.5 text-right">{x.distPct.toFixed(1)}%</td>
       <td className={`px-1.5 text-right font-semibold ${tone}`}>{x.distAtr.toFixed(2)}</td>
-      <td className="px-1.5 text-[10px] text-muted-foreground" title={x.confluence.map((l) => `${l.label} ${l.price.toFixed(2)}`).join("\n")}>{kindsOf(x)}{x.confluence.length > 1 ? ` ×${x.confluence.length}` : ""}</td>
+      {major ? (
+        <>
+          <td className="px-1.5 whitespace-nowrap text-[10px] text-muted-foreground">{x.why}</td>
+          <td className="px-1.5 whitespace-nowrap text-[10px] text-muted-foreground">{x.lastTurn ?? "—"}</td>
+        </>
+      ) : <td className="px-1.5 text-[10px] text-muted-foreground" title={x.confluence.map((l) => `${l.label} ${l.price.toFixed(2)}`).join("\n")}>{kindsOf(x)}{x.confluence.length > 1 ? ` ×${x.confluence.length}` : ""}</td>}
     </>
-  ) : <><td className="px-1.5 text-right text-muted-foreground">—</td><td /><td /><td /></>;
+  ) : major ? <td colSpan={5} className="px-1.5 text-[10px] text-muted-foreground">none {below ? "below" : "above"}: near its {below ? "lowest" : "highest"} since {r.since}</td>
+    : <><td className="px-1.5 text-right text-muted-foreground">—</td><td /><td /><td /></>;
   const zoneVerdict = !val ? "" : val.zone.t == null ? "Not enough month-ends to judge."
     : `Stocks within ${cfg.confluenceAtr} ${weekly ? "weekly " : ""}ATR of support then returned ${pct(val.zone.near)} vs ${pct(val.zone.rest)} for the rest over ${hLabel} (difference ${pct(val.zone.diff)}, t ${f2(val.zone.t)}) — ${Math.abs(val.zone.t) >= 2 ? (val.zone.t > 0 ? "support held more often than chance." : "being near support was a WARNING, not a buy.") : "no reliable bounce."}`;
 
   return (
     <div className="space-y-2" data-testid="lr-panel">
       <div className="text-[10px] text-muted-foreground">
-        Each stock's nearest key level below (support) and above (resistance) from the levels this page draws — key S/R, unbroken key trendlines, Fibonacci retracements of the last year's swing and unfilled gaps — within {Math.round(cfg.maxDistPct * 100)}% of price. Distance in {weekly ? "weekly " : ""}ATR(14) so quiet and volatile stocks compare.{weekly ? " Weekly: every level, ATR and gap comes from weekly bars (2-year S/R window, 1-year Fibonacci swing)." : ""}
+        {major
+          ? <>How far each stock is from the nearest <b>major level</b> below (support) and above (resistance): a price where it made a big turn at least {cfg.minTurns ?? 2} times in the last 5 years, its 1-year or record high and low, or the edge of a base it is in. This shows where price turned before, not where it will turn next: tested on past prices, these levels held no better than random lines the same distance away.</>
+          : <>Each stock's nearest key level below (support) and above (resistance) from the levels this page draws — key S/R, unbroken key trendlines, Fibonacci retracements of the last year's swing and unfilled gaps — within {Math.round(cfg.maxDistPct * 100)}% of price. Distance in {weekly ? "weekly " : ""}ATR(14) so quiet and volatile stocks compare.{weekly ? " Weekly: every level, ATR and gap comes from weekly bars (2-year S/R window, 1-year Fibonacci swing)." : ""}</>}
       </div>
       <div className="flex items-center gap-2 flex-wrap text-[10px] text-muted-foreground">
-        <span className="flex items-center gap-1.5">levels
+        <Hinted id="lr-mode"><span className="inline-flex rounded border border-border overflow-hidden" data-testid="lr-mode">
+          {(["major", "all"] as const).map((v) => (
+            <button key={v} type="button" onClick={() => setCfg((c) => ({ ...c, mode: v === "major" ? "major" : undefined }))} data-testid={`lr-mode-${v}`}
+              className={`px-2 h-6 ${major === (v === "major") ? "bg-primary text-primary-foreground font-semibold" : "hover:bg-muted"}`}>{v === "major" ? "Major levels" : "All levels"}</button>
+          ))}
+        </span></Hinted>
+        {major ? (
+          <Hinted id="lr-min-turns"><label className="flex items-center gap-1">turned price at least
+            <select value={cfg.minTurns ?? 2} onChange={(e) => setCfg((c) => ({ ...c, minTurns: +e.target.value }))} className="h-6 bg-background border border-border rounded text-[11px]" data-testid="lr-min-turns">
+              {[2, 3, 4].map((k) => <option key={k} value={k}>{k} times</option>)}
+            </select></label></Hinted>
+        ) : <span className="flex items-center gap-1.5">levels
           {LEVEL_KINDS.map((k) => (
             <Hinted key={k.v} id="lr-kind"><label className="flex items-center gap-0.5 cursor-pointer"><input type="checkbox" checked={cfg.kinds.includes(k.v)} onChange={(e) => setCfg((c) => ({ ...c, kinds: e.target.checked ? [...c.kinds, k.v] : c.kinds.filter((x) => x !== k.v) }))} data-testid={`lr-kind-${k.v}`} />{k.label}</label></Hinted>
-          ))}</span>
+          ))}</span>}
         <Hinted id="lr-bars"><span className="inline-flex rounded border border-border overflow-hidden" data-testid="lr-bars">
           {(["daily", "weekly"] as const).map((f) => (
             <button key={f} type="button" onClick={() => setCfg((c) => ({ ...c, bars: f === "daily" ? undefined : f }))} data-testid={`lr-bars-${f}`}
@@ -131,7 +194,7 @@ export function LevelRankPanel({ tickers }: { tickers: string[] }) {
         {busy ? (
           <Hinted id="lr-cancel"><Button size="sm" variant="outline" className="h-6 text-[10px] gap-1" onClick={() => { cancel.current = true; }} data-testid="lr-cancel"><Square className="w-3 h-3" /> Cancel</Button></Hinted>
         ) : (
-          <Hinted id="lr-run"><Button size="sm" className="h-6 text-[10px] gap-1" disabled={!tickers.length || !cfg.kinds.length} onClick={() => void run()} data-testid="lr-run"><Play className="w-3 h-3" /> Rank {tickers.length} stocks</Button></Hinted>
+          <Hinted id="lr-run"><Button size="sm" className="h-6 text-[10px] gap-1" disabled={!tickers.length || (!major && !cfg.kinds.length)} onClick={() => void run()} data-testid="lr-run"><Play className="w-3 h-3" /> Rank {tickers.length} stocks</Button></Hinted>
         )}
         {busy && <span className="inline-flex items-center gap-1" data-testid="lr-busy"><Loader2 className="w-3 h-3 animate-spin" /> {progress[0]}/{progress[1]}</span>}
       </div>
@@ -142,32 +205,28 @@ export function LevelRankPanel({ tickers }: { tickers: string[] }) {
         <>
           <div className="flex items-center gap-2 flex-wrap text-[10px]">
             <span className="inline-flex rounded border border-border overflow-hidden" data-testid="lr-list">
-              <Hinted id="lr-list-support"><button className={`px-2 h-6 ${list === "support" ? "bg-primary text-primary-foreground font-semibold" : "hover:bg-muted"}`} onClick={() => setList("support")} data-testid="lr-list-support">Nearest support</button></Hinted>
-              <Hinted id="lr-list-resistance"><button className={`px-2 h-6 border-l border-border ${list === "resistance" ? "bg-primary text-primary-foreground font-semibold" : "hover:bg-muted"}`} onClick={() => setList("resistance")} data-testid="lr-list-resistance">Nearest resistance</button></Hinted>
+              <Hinted id="lr-list-support"><button className={`px-2 h-6 ${list === "support" ? "bg-primary text-primary-foreground font-semibold" : "hover:bg-muted"}`} onClick={() => pickList("support")} data-testid="lr-list-support">Nearest support</button></Hinted>
+              <Hinted id="lr-list-resistance"><button className={`px-2 h-6 border-l border-border ${list === "resistance" ? "bg-primary text-primary-foreground font-semibold" : "hover:bg-muted"}`} onClick={() => pickList("resistance")} data-testid="lr-list-resistance">Nearest resistance</button></Hinted>
             </span>
             <Hinted id="lr-max-atr"><label className="flex items-center gap-1 text-muted-foreground">within
-              <Input type="number" step={0.25} min={0} placeholder="any" defaultValue="" onChange={(e) => setMaxAtr(e.target.value === "" ? null : Math.max(0, +e.target.value))} className="h-6 w-14 text-[11px]" data-testid="lr-max-atr" /> ATR</label></Hinted>
-            <span className="text-muted-foreground" data-testid="lr-read">{ranked.length} of {current.rows.length} stocks{current.missing.length ? ` (${current.missing.length} without enough history)` : ""} · {(current.ms / 1000).toFixed(0)}s</span>
+              <Input type="number" step={0.25} min={0} placeholder="any" defaultValue="" onChange={(e) => setMaxAtr(e.target.value === "" ? null : Math.max(0, +e.target.value))} className="h-6 w-16 text-[11px]" data-testid="lr-max-atr" /> ATR</label></Hinted>
+            <span className="text-muted-foreground" data-testid="lr-read">{shown.length} of {current.rows.length} stocks{current.missing.length ? ` (${current.missing.length} without enough history)` : ""} · {(current.ms / 1000).toFixed(0)}s</span>
             <Hinted id="lr-csv"><Button size="sm" variant="outline" className="h-6 px-2 text-[10px] ml-auto" onClick={csv} data-testid="lr-csv"><Download className="w-3 h-3 mr-1" />CSV</Button></Hinted>
           </div>
+          <ColumnFilterBar cf={cf} shown={shown.length} total={ranked.length} className="mb-1" />
           <div className="overflow-auto max-h-[440px] border border-border/40 rounded">
             <table className="text-[11px] font-mono w-full" data-testid="lr-table">
               <thead className="sticky top-0 z-20 bg-card text-muted-foreground text-[10px] [&_th]:bg-card"><tr>
-                {th("rank", "Rank", "Position in the list, in the order chosen above.")}{th("ticker", "Ticker", "The stock.", "left")}{th("close", "Close", "Latest close.")}
-                {th("support", "Support", "Nearest key level below price (S/R, trendline, Fibonacci or open gap).")}
-                {th("sup-pct", "% to support", "Distance from price down to the nearest support, as % of price.")}
-                {th("sup-atr", "ATRs to support", "Distance down to the nearest support in ATR(14) units.")}
-                {th("sup-kinds", "Support source", "Level types in the support's confluence band (S/R, TL = trendline, Fib, Gap); ×n = levels stacked there.", "left")}
-                {th("resistance", "Resistance", "Nearest key level above price.")}
-                {th("res-pct", "% to resistance", "Distance from price up to the nearest resistance, as % of price.")}
-                {th("res-atr", "ATRs to resistance", "Distance up to the nearest resistance in ATR(14) units.")}
-                {th("res-kinds", "Resistance source", "Level types in the resistance's confluence band (S/R, TL = trendline, Fib, Gap); ×n = levels stacked there.", "left")}
-                {th("pos", "Position in range (0–1)", "Where price sits between support and resistance: 0 = on support, 1 = on resistance.")}
-                {th("chart-says", DIRECTION_HEADER, directionHint(), "left")}<th />
+                {plainHead("rank", "Rank", "Position in the list, in the order shown.", "right")}
+                {columns.map((c) => {
+                  const left = c.type === "text";
+                  return <th key={c.key} className={`px-1.5 align-bottom font-normal ${left ? "text-left" : "text-right"}`}><ColHead col={c.key} label={c.label} hint={c.hint} align={left ? "left" : "right"} hintId={`lr-col-${c.key}`} sort={sort} filter={<ColumnFilterButton cf={cf} columnKey={c.key} rows={ranked} />} /></th>;
+                })}
+                {plainHead("chart-says", DIRECTION_HEADER, directionHint(), "left")}<th />
               </tr></thead>
               <tbody>
-                {ranked.length === 0 && <tr><td colSpan={14} className="px-2 py-2 text-muted-foreground">No stocks match.</td></tr>}
-                {ranked.map((r, i) => {
+                {shown.length === 0 && <tr><td colSpan={columns.length + 3} className="px-2 py-2 text-muted-foreground">No stocks match.</td></tr>}
+                {shown.map((r, i) => {
                   const isOpen = open === r.ticker;
                   return (
                     <Fragment key={r.ticker}>
@@ -175,15 +234,16 @@ export function LevelRankPanel({ tickers }: { tickers: string[] }) {
                         <td className="px-1.5 text-right text-muted-foreground">{i + 1}</td>
                         <td className="px-1.5 font-bold"><span className="inline-flex items-center gap-1">{isOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}{r.ticker}</span></td>
                         <td className="px-1.5 text-right">{r.now.close.toFixed(2)}</td>
-                        {sideCells(r.now.sup, "text-emerald-400")}
-                        {sideCells(r.now.res, "text-rose-400")}
-                        <td className="px-1.5 text-right">{f2(r.now.pos)}</td>
+                        {major && <td className="px-1.5 text-right font-semibold">{f2(r.now.upDown, 1)}</td>}
+                        {sideCells(r, r.now.sup, "text-emerald-400", true)}
+                        {sideCells(r, r.now.res, "text-rose-400", false)}
+                        {!major && <td className="px-1.5 text-right">{f2(r.now.pos)}</td>}
                         <td className="px-1.5" onClick={(e) => e.stopPropagation()}><DirectionBadge cell={dirOf(r.ticker)} testId={`lr-chart-says-${r.ticker}`} /></td>
                         <td className="px-1" onClick={(e) => e.stopPropagation()}><OpenInChartsButton ticker={r.ticker} source="Levels · Level Proximity Rank" testId={`lr-chart-${i}`} /></td>
                       </tr>
                       {isOpen && (
-                        <tr className="bg-card/40"><td colSpan={14} className="px-6 py-1.5 text-[10px]" data-testid={`lr-detail-${r.ticker}`}>
-                          <div className="text-muted-foreground mb-0.5">Every level within {Math.round(cfg.maxDistPct * 100)}% of {r.now.close.toFixed(2)} as of {r.now.date} (ATR {r.now.atr.toFixed(2)}):</div>
+                        <tr className="bg-card/40"><td colSpan={columns.length + 3} className="px-6 py-1.5 text-[10px]" data-testid={`lr-detail-${r.ticker}`}>
+                          <div className="text-muted-foreground mb-0.5">{major ? "Every major level, highest first; price" : `Every level within ${Math.round(cfg.maxDistPct * 100)}% of`} {r.now.close.toFixed(2)} as of {r.now.date} (ATR {r.now.atr.toFixed(2)}):</div>
                           <div className="flex flex-wrap gap-x-4 gap-y-0.5">
                             {[...r.now.levels].sort((a, b) => b.price - a.price).map((l, k) => (
                               <span key={k} className={l.price > r.now.close ? "text-rose-300" : "text-emerald-300"}>{l.label} <b>{l.price.toFixed(2)}</b> <span className="text-muted-foreground">({(((l.price - r.now.close) / r.now.close) * 100).toFixed(1)}%, {((l.price - r.now.close) / (r.now.atr || 1)).toFixed(1)} ATR)</span></span>

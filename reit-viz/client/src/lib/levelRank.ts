@@ -2,6 +2,8 @@
 // below and resistance above, from four level sources the app already draws:
 // key S/R + key trendlines (lib/keyTechnicals), Fibonacci retracements of the
 // trailing swing (lib/fibAnalysis convention), and unfilled gaps (lib/gapAnalysis).
+// In "major" mode the levels are lib/majorLevels instead: prices the stock made a big
+// turn at more than once (docs/level-distance-plan.md), however far away they are.
 // Distances are in ATR(14) so a 2% move means the same thing on a quiet and a
 // volatile stock. Validate re-detects the levels point-in-time at month-ends
 // (trailing window only) and asks whether proximity predicts the next h bars.
@@ -12,7 +14,7 @@ export type LevelKind = "sr" | "trendline" | "fib" | "gap";
 export const LEVEL_KINDS: Array<{ v: LevelKind; label: string }> = [
   { v: "sr", label: "S/R" }, { v: "trendline", label: "Trendlines" }, { v: "fib", label: "Fibonacci" }, { v: "gap", label: "Open gaps" },
 ];
-export interface Level { price: number; kind: LevelKind; label: string }
+export interface Level { price: number; kind: LevelKind | "major"; label: string }
 
 export interface LRCfg {
   /** Forward horizon (bars) for Validate. */
@@ -33,6 +35,10 @@ export interface LRCfg {
   /** Bar size (frequency plan F3 #11): weekly runs every detector, ATR and gap on weekly OHLC bars;
    *  h / window / fibLookback stay in trading days and convert to weeks (÷5). Absent = daily. */
   bars?: "daily" | "weekly";
+  /** "major" = only prices that turned the stock more than once (lib/majorLevels); absent = every level. */
+  mode?: "major";
+  /** Major mode: turns a price needs (default 2). */
+  minTurns?: number;
 }
 /** Trading days → bars of the run (weekly ÷5, at least 1). */
 export const lrBars = (days: number, cfg: Pick<LRCfg, "bars">): number => (cfg.bars === "weekly" ? Math.max(1, Math.round(days / 5)) : days);
@@ -42,6 +48,8 @@ export interface Side {
   price: number; distPct: number; distAtr: number;
   /** Every level within `confluenceAtr` of the nearest one on this side (incl. it). */
   confluence: Level[];
+  /** Major mode: how many times price turned here, when it last did, and what else the price is ("1-yr high"); `why` says both. */
+  turns?: number; lastTurn?: string; also?: string; why?: string;
 }
 export interface LRPoint {
   ym: string; m: number; date: string; close: number; atr: number;
@@ -52,8 +60,11 @@ export interface LRPoint {
   lowAtr: number | null; highAtr: number | null;
   /** Adjusted log return over the next h bars, %. */
   fwd: number | null;
+  /** Major mode: % up to resistance ÷ % down to support. */
+  upDown?: number | null;
 }
-export interface LRTicker { ticker: string; now: LRPoint & { levels: Level[] }; months: LRPoint[] }
+/** `since` = first year of the history behind "highest since …". */
+export interface LRTicker { since?: string; ticker: string; now: LRPoint & { levels: Level[] }; months: LRPoint[] }
 
 /** Nearest support (≤ close) and resistance (> close) with confluence. */
 export function nearestSides(levels: Level[], close: number, atr: number, confluenceAtr: number): { sup: Side | null; res: Side | null } {

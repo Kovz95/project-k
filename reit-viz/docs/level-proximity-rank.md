@@ -1,5 +1,10 @@
 # Level Proximity Rank (Levels & Trendlines › Level Proximity Rank)
 
+Since 2026-12-09 it opens on **Major levels**: only prices the stock made a big turn at more
+than once, its 1-year and record high and low, and the edges of a base it is in
+(`docs/level-distance-plan.md`). The rest of this page describes **All levels**, one click
+away, which Weekly Ranks and Rank Matrix still use.
+
 Shipped 2026-11-11. Ranking-ideas item #3 (single stocks): "closest to a breakout or support".
 
 - Levels within 15% of the close from four sources the app already draws: key S/R

@@ -26,6 +26,7 @@ import { computeMaSlopeSeries, defaultMaSlopeParams } from "./maSlope";
 import { harsiCellSeries } from "./harsiDeciles";
 import { harsiCompute } from "./harsi";
 import { IchimokuCloudPrimitive, type CloudPoint } from "./ichimokuCloudPrimitive";
+import { MAJOR_DEFAULTS, majorLevelsAt, majorSeries, majorWhy } from "./majorLevels";
 import { BaseBoxPrimitive, type BaseBox } from "./baseBoxPrimitive";
 import { BASE_DEFAULTS, LONG_BASE_BARS, computeBasesMtf, mergeSameBase, type BaseTf } from "./bases";
 import {
@@ -2517,12 +2518,73 @@ const BASES: IndicatorDef = {
   },
 };
 
+// ─────────────────────────────────────────────────────────────────────────
+// Major levels — the nearest prices either side that the stock made a big turn at more
+// than once, with how far away they are (lib/majorLevels, docs/level-distance-plan.md).
+// Same levels as Levels & Trendlines › Level Proximity Rank. Read at the last bar.
+// ─────────────────────────────────────────────────────────────────────────
+
+const MAJOR_LEVELS: IndicatorDef = {
+  id: "majorlvls",
+  label: "Major levels (% to support / resistance)",
+  category: "Trend",
+  renderTarget: "overlay",
+  worksOnCloseOnly: true,
+  lookback: () => null, // a level starts at its first turn
+  params: [
+    { key: "minTurns", label: "Turned price at least (times)", default: MAJOR_DEFAULTS.minTurns, min: 1, max: 10 },
+    { key: "years", label: "Years of turns", default: MAJOR_DEFAULTS.years, min: 1, max: 30 },
+    { key: "swingAtr", label: "Size of a turn (ATRs, 0 = usual)", default: 0, min: 0, max: 30, step: 0.5 },
+    { key: "each", label: "Levels each side", default: 1, min: 1, max: 10 },
+  ],
+  colorKeys: ["major_support", "major_resistance"],
+  components: [
+    { key: "support", label: "Support", colorKey: "major_support" },
+    { key: "resistance", label: "Resistance", colorKey: "major_resistance" },
+    { key: "turns", label: "Turn dots" },
+    { key: "labels", label: "Labels" },
+  ],
+  renderOverlay: (ctx, bars, p) => {
+    const n = bars.length;
+    if (n < 20) return;
+    const hidden = ctx.hiddenParts ?? new Set<string>();
+    const s = majorSeries(
+      { times: bars.map((b) => b.time), highs: bars.map((b) => b.high), lows: bars.map((b) => b.low), closes: bars.map((b) => b.close) },
+      { minTurns: Math.max(1, Math.round(p.minTurns)), years: p.years, swingAtr: p.swingAtr },
+    );
+    const q = majorLevelsAt(s);
+    if (!q) return;
+    const since = barDate(bars[0].time).slice(0, 4), each = Math.max(1, Math.round(p.each));
+    const below = q.levels.filter((l) => l.price <= q.close).slice(-each), above = q.levels.filter((l) => l.price > q.close).slice(0, each);
+    for (const [side, list] of [["support", below], ["resistance", above]] as const) {
+      if (hidden.has(side)) continue;
+      const color = ctx.colors[side === "support" ? "major_support" : "major_resistance"];
+      for (const l of list) {
+        const move = (l.price / q.close - 1) * 100;
+        const title = `${side === "support" ? "Support" : "Resistance"} ${move >= 0 ? "+" : "−"}${Math.abs(move).toFixed(1)}% · ${majorWhy(l, since)}${ctx.baseLabel}`;
+        const line = ctx.chart.addSeries(LineSeries, {
+          color, lineWidth: 2, title: hidden.has("labels") ? "" : title, lastValueVisible: !hidden.has("labels"),
+          priceLineVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null,
+        });
+        // From the first turn (or, for a level with none, the past year) to the last bar, with a point at each turn.
+        const turns = l.turns.map((i) => s.last[i]);
+        const from = turns.length ? turns[0] : Math.max(0, s.last[Math.max(0, s.last.length - 1 - (s.freq === "monthly" ? 12 : s.freq === "weekly" ? 52 : 252))]);
+        line.setData([...new Set([from, ...turns, n - 1])].map((i) => ({ time: bars[i].time as unknown as Time, value: l.price })));
+        ctx.register(line);
+        if (!hidden.has("turns") && turns.length) {
+          createSeriesMarkers(line, turns.map((i) => ({ time: bars[i].time as unknown as Time, position: "inBar" as const, shape: "circle" as const, color, size: 0.7 })));
+        }
+      }
+    }
+  },
+};
+
 export const PANE_INDICATORS: IndicatorDef[] = [
   ADX, CCI, WILLIAMS_R, SLOW_STOCH, AROON, MA_DIST, MA_SLOPE, CHOPPINESS, VHF, VORTEX, TTM_SQUEEZE, AUTOCORR,
   ZSCORE, PCTRANK, ROBUST_Z, MINMAX, REG_RESID, FRACDIFF, WINSOR_Z, IQR_POS, PERSISTENCE, RANK_ROC, PCTL_DISP, PRPCTL, REALIZED_VOL, DRAWDOWN, BB_PCTB, BB_WIDTH, HALF_LIFE, HURST, EFF_RATIO, REG_SLOPE,
   SKEW, KURTOSIS, ENTROPY, DEMARKER, TD_REI, IND_RESPONSE, MACD_SR_OSC, TREND_TEMPLATE, HARSI, HARSI_MTF,
 ];
-export const OVERLAY_INDICATORS: IndicatorDef[] = [SUPERTREND, PSAR, KELTNER, DONCHIAN, PCTLBANDS, ICHIMOKU, KALMAN, CUSUM_CP, HMM_REGIME, TD_SEQUENTIAL, TD_COMBO, TDST, MACD_SR, BASES, IND_RESPONSE_LEGS];
+export const OVERLAY_INDICATORS: IndicatorDef[] = [SUPERTREND, PSAR, KELTNER, DONCHIAN, PCTLBANDS, ICHIMOKU, KALMAN, CUSUM_CP, HMM_REGIME, TD_SEQUENTIAL, TD_COMBO, TDST, MACD_SR, MAJOR_LEVELS, BASES, IND_RESPONSE_LEGS];
 export const ALL_REGISTRY_INDICATORS: IndicatorDef[] = [...PANE_INDICATORS, ...OVERLAY_INDICATORS];
 
 const BY_ID = new Map(ALL_REGISTRY_INDICATORS.map((d) => [d.id, d]));

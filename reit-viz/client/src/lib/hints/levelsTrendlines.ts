@@ -21,20 +21,25 @@ const SR_SCORE = "Level score = 0.3 × min(touches ÷ 10, 1) + 0.3 × bounce rat
 
 export const LEVELS_HINTS: HintCatalog = {
   // ── Level Proximity Rank (lib/levelRank, components/LevelRankPanel) ──
-  "lr-toggle": { does: "Show the Level Proximity Rank: every single stock in the current scope by distance to its nearest key support below and resistance above." },
+  "lr-toggle": { does: "Show the Level Proximity Rank: every single stock in the current scope by how far it is (% and ATRs) from its nearest major support below and resistance above." },
+  "lr-mode": {
+    does: "Which levels to measure to. Major = prices where the stock made a big turn (5 ATRs on daily bars, 3 on weekly) more than once in 5 years, plus its 1-year and record high and low and the edges of a base it is in. All = the nearest line of any kind this page draws.",
+    read: "Major levels are typically 8–9% away; with All, half the stocks have a line within 1.5%. Neither predicts a turn.",
+  },
+  "lr-min-turns": { does: "How many separate times price must have turned inside a band about one ATR wide for it to count as a major level.", read: "At 2 about 6 in 10 nearest levels are such prices; at 3 only a third are, and the rest are a 1-year or record high or low or a base edge, further away." },
   "lr-kind": {
     does: "Which level sources count: key S/R (pivot clusters), unbroken key trendlines projected to today, Fibonacci retracements of the last 252 bars' swing, and unfilled gaps of at least 1% (the fill price).",
     read: "Levels further than 15% from the close are ignored.",
   },
-  "lr-bars": { does: "Bar size of the scan: daily, or weekly OHLC bars — every level (key S/R on a 2-year window, trendlines, the 1-year Fibonacci swing, open gaps) and the ATR come from weekly bars.", read: "Weekly levels are the bigger, slower ones a weekly chart shows; distances are in weekly ATR, so they read smaller." },
+  "lr-bars": { does: "Bar size of the scan: daily, or weekly OHLC bars — every level and the ATR come from weekly bars (All levels: key S/R on a 2-year window, trendlines, the 1-year Fibonacci swing, open gaps).", read: "Weekly levels are the bigger, slower ones a weekly chart shows; distances are in weekly ATR, so they read smaller." },
   "lr-h": { does: "Validate horizon: the forward return each month-end's level reading is tested against (adjusted closes)." },
   "lr-years": { does: "Years of month-ends Validate re-detects levels for. Each month-end runs the detectors on the bars up to that date only, so it scales the run time." },
   "lr-run": { does: "Load OHLC for every single stock in scope, detect today's levels, and re-detect them point-in-time at each past month-end for Validate." },
   "lr-cancel": { does: "Stop the run." },
-  "lr-list-support": { does: "List stocks by distance to the nearest level below, closest first.", read: "Distance is in ATR(14), so 1.0 means one typical day's range away. Kinds shows which sources agree within half an ATR (×N = how many levels)." },
+  "lr-list-support": { does: "List stocks by distance to the nearest level below, closest first.", read: "Distance is in ATR(14), so 1.0 means one typical day's range away. Click any column header to sort by it instead." },
   "lr-list-resistance": { does: "List stocks by distance to the nearest level above, closest first." },
   "lr-max-atr": { does: "Only stocks within this many ATRs of the level (blank = all)." },
-  "lr-csv": { does: "Download the listed stocks with both sides' levels, distances and sources." },
+  "lr-csv": { does: "Download the listed stocks with both sides' levels, distances and what makes each one a level." },
   // ── Header ────────────────────────────────────────────────────────────────
   "levels-indicators-toggle": {
     does: "Open the shared Indicators panel for the merged chart of the expanded result row (bands, MAs, Trendlines v2, Fractal Trendlines, patterns off).",

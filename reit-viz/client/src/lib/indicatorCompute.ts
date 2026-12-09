@@ -110,8 +110,8 @@ const BUILTIN_BY_ID = new Map(BUILTINS.map((b) => [b.ind.id, b]));
 /** Registry defs that need the price series itself (dates, resampling, price vs
  *  its MAs) — same exclusions Charts applies to indicator-on-indicator. */
 const PRICE_ONLY = new Set(["indresp", "indresplegs", "trendtpl", "harsimtf", "macdsr"]);
-/** Registry defs that draw shapes; their few lines are box edges, not a reading to judge. */
-const SHAPES_ONLY = new Set(["bases"]);
+/** Registry defs that draw shapes (box edges, today's levels back through time): nothing to judge. */
+const SHAPES_ONLY = new Set(["bases", "majorlvls"]);
 
 // ── The recording fake chart ─────────────────────────────────────────────────
 // Any method we don't model returns a no-op that itself returns a no-op proxy,
