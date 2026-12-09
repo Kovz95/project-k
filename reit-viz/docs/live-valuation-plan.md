@@ -1,7 +1,7 @@
 
 # Price ÷ earnings multiples on the latest close — plan
 
-**Date:** 2026-12-08 · **Status:** decisions D1–D6 taken as recommended (user, 2026-12-08); P0 done 2026-12-09 (§9); P1 deployed and verified on prod 2026-12-09 (§10); next P2 · **Depends on:** the price
+**Date:** 2026-12-08 · **Status:** decisions D1–D6 taken as recommended (user, 2026-12-08); P0 done 2026-12-09 (§9); P1 deployed and verified on prod 2026-12-09 (§10); P2 built and checked on prod data 2026-12-09 (§11), not deployed yet; next P3 · **Depends on:** the price
 extension (`server/priceExtension.ts`, `server/priceOverlay.ts`), the alert price
 database (`PriceService` over `server/stockAlerts/channel.ts`)
 
@@ -654,3 +654,47 @@ deleted; `/api/kv` and `/api/workspaces` were unchanged):
 - P2 should also fill a name's missing latest bar from the alert price database,
   not only names that are skipped outright.
 
+## 11. Phase 2 results
+
+Built 2026-12-09. Not deployed yet.
+
+**What changed.**
+- `server/priceSources.ts` (pure) picks each name's new bars, already at the
+  workbook's scale. `anchorK` moved here from `priceExtension.ts`.
+  - Yahoo first. The alert price database adds the days Yahoo lacks, or supplies
+    every bar when Yahoo fails or its ratio isn't steady.
+  - Beside Yahoo's bars, an alert bar is used only if it has volume and the two
+    sources agree within 2 % on the nearest earlier shared day.
+  - Drift: a 20-day ratio spread of 1.5–5 % is accepted when every step is at most
+    0.3 % and the newest 5 days agree within 0.5 %.
+- `server/alertPriceBars.ts` reads the bars over gRPC (three tries, 15 s apart).
+  Symbols come from `alertSymbolCandidates`, the same rule Breadth uses. If the
+  read fails, the run goes on with Yahoo alone and the state says so.
+  `PRICE_EXTENSION_ALERT_DB=0` turns it off.
+- `fillStoppedDays` (`server/priceTail.ts`): closes that stop 1–63 trading days
+  before the workbook's end are filled inside the workbook range. The cells are
+  recorded in the overlay file, so the strip puts them back.
+- Auto-hiding a delisted name works as before. It now waits when the alert
+  database couldn't be read.
+- `price-extension.json` gains `sources`, `filled`, `drift`, `skippedAsOf` and
+  `alertDb`. `RULES` gains `+sources-v1`, so the first run after the deploy rebuilds.
+- Series Health has a "Daily price update" section: sources, filled and drifting
+  names, and the names not updated with "valuation as of D" and the reason. Names not
+  updated count as an issue. The stale-data banner counts them
+  (`/api/data/status` `pricesSkippedNames`).
+- Tests: `test-price-anchor.ts` (drift, source choice, fill) and the new
+  `test-price-extension-run.ts`, which drives the whole run (extend, nothing new,
+  alert database away, strip) on a temp folder with a fake price service. Both run in
+  `deploy-stack.yml`.
+
+**Checked on prod data** (read-only run 48360212752; the throwaway branch is deleted;
+the stores were unchanged), FactSet mode, 72 names:
+- 71 names anchor on the alert database alone. UDR has no listing there (retired on
+  purpose), so Yahoo is its only source.
+- 497 new-day closes from the alert database match prod's Yahoo-based closes
+  (max difference 0.000 %).
+- With the last 10 workbook days removed and filled from the alert database: 710
+  closes within 0.19 % of the workbook (99th percentile 0.022 %), and 132 P/FFO FY2
+  values within 0.001 % where the estimate didn't change.
+- The 06:30 UTC run had already filled the 18 names' missing 12-08 bars (§10), so
+  the alert database would add no days today.

@@ -105,7 +105,7 @@ export default function StaleDataBanner() {
         {leftBehind ? (
           <span data-testid="stale-data-left-behind">The daily price update reached only <b>{extendedNames} of {data!.tickers}</b> names (through {pricesThrough}): the other {leftBehind} stop at {lastDate}.</span>
         ) : pricesThrough ? (
-          <>Prices, P/x multiples and yields are extended through <b>{pricesThrough}</b>; estimates stay as of the workbook until a new REITS.xlsm is uploaded.{skippedNames > 0 && <span data-testid="stale-data-skipped"> {skippedNames} name{skippedNames === 1 ? "" : "s"} couldn&apos;t be updated (Series Health says why).</span>}</>
+          <>Prices, P/x multiples and yields are extended through <b>{pricesThrough}</b>{skippedNames > 0 && <span data-testid="stale-data-skipped"> except <b>{skippedNames}</b> name{skippedNames === 1 ? "" : "s"} (Series Health says why)</span>}; estimates stay as of the workbook until a new REITS.xlsm is uploaded.</>
         ) : (
           <>Prices, estimates and multiples for workbook tickers stop there until a new REITS.xlsm is uploaded.</>
         )}

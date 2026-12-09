@@ -117,7 +117,10 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
   const isExcluded = (t: string) => excluded.has(t.toUpperCase());
   const fundIssues = fund ? fund.behind.length + fund.stale.length : 0;
   const unclassified = audit?.unclassifiedPriceLike ?? [];
-  const issues = (audit ? audit.staleTickers.filter((t) => !isExcluded(t.ticker)).length + calendarDue.length + unclassified.length : 0) + fundIssues;
+  // Names the daily price update couldn't reach; one already listed as stopped counts once.
+  const stopped = new Set((audit?.staleTickers ?? []).map((t) => t.ticker.toUpperCase()));
+  const notUpdated = Object.entries(priceUpdate?.state === "extended" ? priceUpdate.skipped ?? {} : {}).filter(([t]) => !isExcluded(t));
+  const issues = (audit ? audit.staleTickers.filter((t) => !isExcluded(t.ticker)).length + calendarDue.length + unclassified.length + notUpdated.filter(([t]) => !stopped.has(t.toUpperCase())).length : 0) + fundIssues;
 
   return (
     <div className="rounded-md border border-border" data-testid="series-health">
@@ -181,7 +184,6 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
               {priceUpdate?.state === "extended" && (() => {
                 const src = Object.values(priceUpdate.sources ?? {});
                 const count = (k: string) => src.filter((v) => v === k).length;
-                const skipped = Object.entries(priceUpdate.skipped ?? {}).filter(([t]) => !isExcluded(t));
                 const filled = Object.entries(priceUpdate.filled ?? {});
                 return (
                   <div data-testid="series-health-price-update">
@@ -201,10 +203,10 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
                     {(priceUpdate.drift?.length ?? 0) > 0 && (
                       <div className="text-[11px] text-muted-foreground">Price ratio drifts slowly, scaled on the newest days: {priceUpdate.drift!.join(", ")}</div>
                     )}
-                    {skipped.length > 0 && (
+                    {notUpdated.length > 0 && (
                       <div data-testid="series-health-skipped">
-                        <div className="text-amber-400">Not updated ({skipped.length}): prices and multiples stop at the date shown</div>
-                        {skipped.map(([t, why]) => (
+                        <div className="text-amber-400">Not updated ({notUpdated.length}): prices and multiples stop at the date shown</div>
+                        {notUpdated.map(([t, why]) => (
                           <div key={t} className="font-mono text-[11px]">
                             {t} <span className="text-muted-foreground">valuation as of {priceUpdate.skippedAsOf?.[t] ?? priceUpdate.workbookLastDate} · {why}</span>
                           </div>
