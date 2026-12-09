@@ -45,6 +45,20 @@ function fyRows(fy1: FyPoint[], fy2: FyPoint[]): FyRow[] {
   return rows;
 }
 
+/** Between uploads the price update moves the labels on at a company's Q4 report
+ *  (shared/fyLabels.ts): FY1 takes the workbook's FY2 estimate and FY2, with no year above it
+ *  in the workbook, keeps its own. Index of the first day of that closing stretch, where FY1 and
+ *  FY2 are the same year and so exactly equal; −1 without one. Non-positive or missing
+ *  values end the search. */
+export function sameYearFrom(fy1: ArrayLike<number | null>, fy2: ArrayLike<number | null>): number {
+  let i = Math.min(fy1.length, fy2.length) - 1;
+  if (i < 1 || !(fy1[i]! > 0) || fy1[i] !== fy2[i]) return -1;
+  while (i > 0 && fy1[i - 1] === fy2[i - 1]) i--;
+  // It must start with FY1 stepping up (or down) to an FY2 that didn't move that day.
+  return i > 0 && fy1[i - 1]! > 0 && fy2[i - 1] === fy2[i] ? i : -1;
+}
+const heldRoll = (rows: FyRow[]) => sameYearFrom(rows.map((r) => r.f1), rows.map((r) => r.f2));
+
 /** Roll artifact on row i (see the section comment). */
 function rollFactor(rows: FyRow[], i: number, period: "FY1" | "FY2"): number {
   return period === "FY1" ? rows[i - 1].f2 / rows[i - 1].f1 : rows[i].f2 / rows[i].f1;
@@ -79,6 +93,9 @@ export function fyRollsFromDates(
     const k = rollFactor(rows, i, period);
     if (Number.isFinite(k) && Math.abs(Math.log(k)) <= 0.5) rollAt.set(i, k);
   }
+  // The price update's own roll is after the workbook's last recorded one.
+  const h = heldRoll(rows);
+  if (h > 0) rollAt.set(h, rollFactor(rows, h, period));
   return buildRollInfo(rows, rollAt);
 }
 
@@ -149,7 +166,10 @@ export function detectFyRolls(
     }
     picked.push(c);
   }
-  return buildRollInfo(rows, new Map(picked.map((c) => [c.i, c.k])));
+  const rollAt = new Map(picked.map((c) => [c.i, c.k]));
+  const h = heldRoll(rows); // exact, so it needs no season
+  if (h > 0) rollAt.set(h, rollFactor(rows, h, period));
+  return buildRollInfo(rows, rollAt);
 }
 
 /** Factor lookup forward-filled onto ascending dates. */

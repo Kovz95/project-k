@@ -200,6 +200,12 @@ effect that loads series itself puts `useDataRev()` in its dependencies
 (react-query pages need neither). A metric carried forward onto other dates stops
 at `maxStaleLag(metric)` (`shared/derivedMetrics.ts`).
 
+From a name's Q4 report until the next upload its FY1 rows are the workbook's FY2
+estimate, and FY2 is that same year (`shared/fyLabels.ts`, `server/fyRollDay.ts`):
+code that divides FY2 by FY1 must ask `sameYearFrom` (`shared/fyRoll.ts`) first.
+Check all of it on prod with `verify-prod.yml what=valuation`
+(`reit-viz/scripts/valuation-freshness-check.mjs`; action `server` skips the browser).
+
 ## Local
 
 - `stockalert/.env` (gitignored) sets `COMPOSE_PROJECT_NAME=stock-market-alert-app`,

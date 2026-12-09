@@ -6,6 +6,7 @@
 // share count to move them with. GET /api/valuation-asof sends the dates per
 // name (server/valuationAsOf.ts); everything here is pure, shared by the page
 // chip, the cell tooltips and scripts/test-valuation-asof.ts.
+import { fyLabelOf } from "./fyLabels";
 import { classifyPriceSeries, type PriceSeriesKind } from "./valuationRules";
 
 export type PriceSource = "workbook" | "yahoo" | "alert-db" | "yahoo+alert-db";
@@ -24,6 +25,9 @@ export interface TickerAsOf {
   older?: Record<string, string>;
   /** Valuation series other names have and this one doesn't. */
   lacks?: string[];
+  /** It reported its Q4 after the workbook: from this day FY1 is the next year, on the workbook's
+   *  FY2 estimate, and FY2 is that same year until the next upload (shared/fyLabels.ts). */
+  rolled?: string;
 }
 
 export interface ValuationAsOf {
@@ -55,6 +59,8 @@ export function shortDay(d: string | null | undefined, ref?: string | null): str
   if (!d) return "—";
   return ref && ref.slice(0, 4) !== d.slice(0, 4) ? d : d.slice(5);
 }
+
+const ROLLED_WHY = "The workbook has no later estimate, so FY1 and FY2 are the same year until the next upload.";
 
 const SOURCE_LABEL: Record<PriceSource, string> = {
   workbook: "workbook", yahoo: "Yahoo", "alert-db": "alert price database", "yahoo+alert-db": "Yahoo + alert price database",
@@ -92,7 +98,9 @@ export function valuationTitle(data: ValuationAsOf | null | undefined, ticker: s
     const ref = data!.extendedThrough ?? data!.workbookLastDate;
     if (a.kind === "held-ev") return `${who}as of ${shortDay(a.price, ref)} (workbook). ${EV_HELD_WHY}.`;
     if (a.stopped) return `${who}last value ${shortDay(a.price, ref)}: the workbook has none after it.`;
-    return `${who}price ${shortDay(a.price, ref)} (${SOURCE_LABEL[a.source]}) · estimate held from ${shortDay(a.estimates, ref)} (workbook)${a.skipped ? ` · price not updated: ${a.skipped}` : ""}`;
+    const rolled = data!.tickers[l].rolled, fy = rolled ? fyLabelOf(metric) : null;
+    const roll = fy === 1 ? ` · FY1 is the next year since ${shortDay(rolled, ref)} (Q4 reported): the workbook's FY2 estimate` : fy === 2 ? ` · the same year as FY1 since ${shortDay(rolled, ref)} (Q4 reported), until the next upload` : "";
+    return `${who}price ${shortDay(a.price, ref)} (${SOURCE_LABEL[a.source]}) · estimate held from ${shortDay(a.estimates, ref)} (workbook)${roll}${a.skipped ? ` · price not updated: ${a.skipped}` : ""}`;
   });
   const text = parts.filter(Boolean).join("\n");
   return text || undefined;
@@ -110,6 +118,8 @@ export interface AsOfSummary {
   older: { ticker: string; date: string; why: string }[];
   /** Set when the workbook stopped the multiple for every name on show: the latest day any has. */
   lastValue?: string;
+  /** Names whose FY1 moved on a year after the workbook, when an FY1 or FY2 multiple is on show. */
+  rolled: { ticker: string; date: string }[];
 }
 
 /** The earlier of a day and the page's own as-of day. */
@@ -188,9 +198,10 @@ export function summarizeAsOf(
       else if (stopped) older.push({ ticker, ...stopped });
     }
   }
+  const rolled = !moves || (moving && !moving.some(fyLabelOf)) ? [] : rows.flatMap(({ ticker, a }) => (a.rolled && a.rolled <= (asOf ?? a.rolled) ? [{ ticker, date: a.rolled }] : []));
   const lastValue = moving?.length === 1 && nStopped === rows.length ? older.map((o) => o.date).sort().pop() : undefined;
   return {
-    price, moves, older, ...(lastValue ? { lastValue } : {}),
+    price, moves, older, rolled, ...(lastValue ? { lastValue } : {}),
     estimates: capDay(mostCommon(rows.map((r) => r.a.estimates)) ?? data.workbookLastDate, asOf),
     ev: hasEv ? capDay(mostCommon(rows.map((r) => r.a.ev)) ?? data.workbookLastDate, asOf) : null,
   };
@@ -204,6 +215,7 @@ export function asOfText(s: AsOfSummary, compact = false): string {
   else if (s.moves) {
     parts.push(compact ? `price ${shortDay(s.price, ref)}` : `Valuations · price ${shortDay(s.price, ref)}`, compact ? `est. ${shortDay(s.estimates, ref)}` : `estimates ${shortDay(s.estimates, ref)} (workbook)`);
     if (s.older.length) parts.push(`${s.older.length} name${s.older.length === 1 ? "" : "s"} older`);
+    if (s.rolled.length && !compact) parts.push(`FY1 = FY2 for ${s.rolled.length} name${s.rolled.length === 1 ? "" : "s"}`);
   }
   if (s.ev) parts.push(s.moves ? `EV as of ${shortDay(s.ev, ref)}` : `${compact ? "" : "Valuations · "}EV as of ${shortDay(s.ev, ref)} (workbook)`);
   return parts.join(" · ");
@@ -216,6 +228,10 @@ export function asOfDetail(s: AsOfSummary, maxNames = 12): string {
   else if (s.moves) {
     lines.push(`Price ÷ earnings multiples and yields use the ${s.price} close.`);
     lines.push(`Their estimates are the workbook's, held from ${s.estimates} until the next upload.`);
+  }
+  if (s.rolled.length) {
+    const names = s.rolled.slice(0, maxNames).map((r) => `${r.ticker} ${shortDay(r.date, s.price)}`).join(", ");
+    lines.push(`${s.rolled.length === 1 ? "One name has" : `${s.rolled.length} names have`} reported Q4 since the workbook, so FY1 is the next year there, on the workbook's FY2 estimate. ${ROLLED_WHY}`, `${names}${s.rolled.length > maxNames ? ` and ${s.rolled.length - maxNames} more` : ""}`);
   }
   if (s.ev) lines.push(`EV multiples are as of ${s.ev}. ${EV_HELD_WHY}.`);
   if (s.older.length) {

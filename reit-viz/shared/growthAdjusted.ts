@@ -28,6 +28,8 @@
 // Roll days are found in the series themselves (the day FY1 takes the old FY2 value); a name with
 // no detectable roll gets no reading. Everything runs on global date indices (≈ 252 a year).
 
+import { sameYearFrom } from "./fyRoll";
+
 export type GrowthAdjKind = "peg" | "yieldPlusGrowth" | "fitZ" | "condPct";
 export interface GrowthAdjDef { fam: "FFO" | "AFFO"; kind: GrowthAdjKind }
 
@@ -172,6 +174,9 @@ export function ntmRows(fam: "FFO" | "AFFO", get: (stored: string) => Pairs | un
   let span = 252;
   if (rolls.length >= 2) { const gaps = rolls.slice(1).map((r, k) => r - rolls[k]).sort((a, b) => a - b); span = gaps[gaps.length >> 1]; }
   const out: NtmRow[] = [];
+  // After a roll between uploads FY1 and FY2 are the same year: the growth to it stays the one known before.
+  const same = sameYearFrom(fy1, fy2);
+  const heldG = same > 0 ? fy2[same - 1] / fy1[same - 1] - 1 : NaN;
   let k = 0; // first roll index > i
   for (const [i, px] of close) {
     while (k < rolls.length && rolls[k] <= i) k++;
@@ -183,7 +188,7 @@ export function ntmRows(fam: "FFO" | "AFFO", get: (stored: string) => Pairs | un
     const a = fy1[i], b = fy2[i];
     if (!(px > 0) || !(a > 0) || !(b > 0)) continue;
     const est = w * a + (1 - w) * b;
-    const gb = b / a - 1;
+    const gb = same > 0 && i >= same ? heldG : b / a - 1;
     // FY0-based growth when it is credible; otherwise both vintages use FY2/FY1. Some names report FY0
     // on a different basis from the consensus estimates (EQIX: NAREIT FFO vs AFFO-style consensus, a
     // stored "FY1 FFO Growth" of 62%), which would swamp the blend.

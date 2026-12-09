@@ -1,4 +1,4 @@
-import { startEarningsLastSchedule, refreshEarningsLast, earningsLastResponse } from "./earningsLast";
+import { startEarningsLastSchedule, refreshEarningsLast, earningsLastResponse, reportsByTicker } from "./earningsLast";
 import { initScanPrewarm, recordScanRequests, schedulePrewarm, getPrewarmStatus, pinScans } from "./scanPrewarm";
 import { SI_PREWARM_SCANS } from "@shared/shortInterestSources";
 import type { Express, Request, Response } from "express";
@@ -445,6 +445,7 @@ export async function registerRoutes(server: Server, app: Express) {
       {
         dataDir: (mode) => modeDataDir(mode),
         invalidate: () => { datesCache = null; },
+        reports: (dir) => reportsByTicker(dir),
         // Re-stamp the uploaded fundamentals onto the extended axis when the last
         // projection ran on the stripped one (an upload's own projection always
         // does): prints dated after the workbook's last date land in the series.

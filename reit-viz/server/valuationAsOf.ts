@@ -26,7 +26,7 @@ function lastIndex(enc: Rle, max: number): number {
 
 /** One name's dates from its stored series. `wbLen` = the workbook's part of `dates`;
  *  `filledFrom` = the first workbook day its closes were filled from a price source. */
-export function tickerAsOf(raw: Record<string, unknown>, dates: string[], wbLen: number, ext: Pick<ExtensionState, "sources" | "skipped" | "filled">, ticker: string): TickerAsOf {
+export function tickerAsOf(raw: Record<string, unknown>, dates: string[], wbLen: number, ext: Pick<ExtensionState, "sources" | "skipped" | "filled" | "rolled">, ticker: string): TickerAsOf {
   const end = dates.length - 1;
   const at = (i: number) => (i >= 0 ? dates[i] ?? null : null);
   // A filled day inside the workbook range isn't the workbook's own.
@@ -52,6 +52,7 @@ export function tickerAsOf(raw: Record<string, unknown>, dates: string[], wbLen:
     ev: at(ev),
     ...(ext.skipped?.[ticker] ? { skipped: ext.skipped[ticker] } : {}),
     ...(Object.keys(older).length ? { older } : {}),
+    ...(ext.rolled?.[ticker] ? { rolled: ext.rolled[ticker] } : {}),
   };
 }
 

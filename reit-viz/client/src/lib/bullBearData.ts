@@ -19,6 +19,7 @@ import { fetchMetricSeries } from "./fetchMetricSeries";
 import { fetchStaticSeries } from "./macroStatic";
 import { ntmEstimate, type BBTickerInput, type RateSeries } from "./bullBearMultiple";
 import { onDataCleared } from "@/lib/dataCaches";
+import { sameYearFrom } from "@shared/fyRoll";
 
 export type BBPeriod = "FY1" | "FY2" | "LTM";
 export const BB_PERIODS: { key: BBPeriod; label: string }[] = [
@@ -55,7 +56,9 @@ async function loadBullBearInputUncached(ticker: string, period: BBPeriod): Prom
   const a = raw.aligned;
   const fy1 = a.dates.map((d) => m1.get(d) ?? NaN);
   const fy2 = a.dates.map((d) => m2.get(d) ?? NaN);
-  const growth = a.dates.map((_, i) => (fy1[i] > 0 && fy2[i] > 0 ? fy2[i] / fy1[i] - 1 : NaN));
+  // After a roll between uploads FY1 and FY2 are the same year (shared/fyLabels.ts): growth stays the last known.
+  const same = sameYearFrom(fy1, fy2);
+  const growth = a.dates.map((_, i) => { const j = same > 0 && i >= same ? same - 1 : i; return fy1[j] > 0 && fy2[j] > 0 ? fy2[j] / fy1[j] - 1 : NaN; });
   let ntm: number[] | null = null;
   if (period !== "LTM") {
     const adj = await loadBasisAligned(ticker, "FFO", period, { rollAdjust: true }).catch(() => null);

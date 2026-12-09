@@ -15,7 +15,7 @@
 import fs from "fs";
 import path from "path";
 import { sharedDataDir } from "./dataMode";
-import { tagEarningsRows } from "./earningsSymbols";
+import { earningsSymbolIndex, tagEarningsRows } from "./earningsSymbols";
 
 export interface LastPrint {
   date: string;
@@ -154,6 +154,13 @@ export function refreshEarningsLast(): Promise<void> {
 export function startEarningsLastSchedule(): void {
   setTimeout(() => { void refreshEarningsLast(); }, 90 * 1000);
   setInterval(() => { void refreshEarningsLast(); }, REFRESH_MS).unref?.();
+}
+
+/** Each workbook name's recent reports (server/fyRollDay.ts), by the names the ticker files have. */
+export function reportsByTicker(dataDir: string): Map<string, LastPrint[]> {
+  const index = earningsSymbolIndex(dataDir), out = new Map<string, LastPrint[]>();
+  for (const [symbol, prints] of Object.entries(readStore().bySymbol)) for (const t of index.get(symbol.toUpperCase()) ?? []) out.set(t, [...(out.get(t) ?? []), ...prints]);
+  return out;
 }
 
 /** Universe names' latest print, tagged with the internal tickers the client keys on. */

@@ -15,6 +15,10 @@ name: Verify prod (signed in)
 #             scripts/universe-sync-check.mjs (the join, both data modes, the
 #             listings FMP never priced, the Global Universe page); action
 #             "server" skips the browser
+#   valuation — price ÷ earnings multiples on the latest close: reit-viz/scripts/
+#             valuation-freshness-check.mjs (every name and series, held estimates
+#             and EV, the fiscal-year roll, the pages' as-of chips); action
+#             "server" skips the browser
 #   login   — the login itself: wrong password refused, right one signs in,
 #             pages and API locked without it, the bridge works with it,
 #             /healthz open, plain-HTTP :8090 closed
@@ -23,7 +27,7 @@ on:
   workflow_dispatch:
     inputs:
       what:
-        description: "checker | read | si | universe | login"
+        description: "checker | read | si | universe | valuation | login"
         required: true
         default: login
       action:
@@ -221,6 +225,15 @@ jobs:
           mkdir -p "$RUNNER_TEMP/pp" && cd "$RUNNER_TEMP/pp" && npm init -y > /dev/null && npm i --silent puppeteer-core@25.1.0
           cd "$GITHUB_WORKSPACE/reit-viz"
           CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable)"           PUPPETEER_DIR="$RUNNER_TEMP/pp/node_modules/"           VERIFY_OUT="$RUNNER_TEMP/shots"             node scripts/universe-sync-check.mjs "$VIZ"
+
+      - name: Valuations on the latest close
+        if: github.event.inputs.what == 'valuation'
+        env:
+          VALUATION_ONLY: ${{ github.event.inputs.action == 'server' && 'server' || '' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/pp" && cd "$RUNNER_TEMP/pp" && npm init -y > /dev/null && npm i --silent puppeteer-core@25.1.0
+          cd "$GITHUB_WORKSPACE/reit-viz"
+          CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable)" PUPPETEER_DIR="$RUNNER_TEMP/pp/node_modules/" node scripts/valuation-freshness-check.mjs "$VIZ"
 
       - name: Screenshots
         if: always() && (github.event.inputs.what == 'checker' || github.event.inputs.what == 'si' || github.event.inputs.what == 'universe')

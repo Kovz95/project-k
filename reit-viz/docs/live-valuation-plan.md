@@ -1,7 +1,7 @@
 
 # Price ÷ earnings multiples on the latest close — plan
 
-**Date:** 2026-12-08 · **Status:** decisions D1–D6 taken as recommended (user, 2026-12-08); P0 done 2026-12-09 (§9); P1 deployed and verified on prod 2026-12-09 (§10); P2 deployed and verified on prod 2026-12-09 (§11); P3 deployed and verified on prod 2026-12-09 (§12); P4 built and checked on made-up data 2026-12-09 (§13), not deployed yet; next P5 · **Depends on:** the price
+**Date:** 2026-12-08 · **Status:** decisions D1–D6 taken as recommended (user, 2026-12-08); P0 done 2026-12-09 (§9); P1 deployed and verified on prod 2026-12-09 (§10); P2 deployed and verified on prod 2026-12-09 (§11); P3 deployed and verified on prod 2026-12-09 (§12); P4 deployed and verified on prod 2026-12-09 (§13); P5 built and checked on made-up data 2026-12-09 (§14), not deployed yet (the last phase) · **Depends on:** the price
 extension (`server/priceExtension.ts`, `server/priceOverlay.ts`), the alert price
 database (`PriceService` over `server/stockAlerts/channel.ts`)
 
@@ -213,7 +213,8 @@ today's rule multiplies it by Pₜ/P₀. That's wrong if it's stored as a premiu
 
 ### 4.3 Fiscal-year roll while estimates are held (G4)
 
-Decision D5. Roll the held estimates at each name's Q4 report date.
+Decision D5. Roll the held estimates at each name's Q4 report date. **Built as §14 says, which
+differs from this section on FY2 and FY0.**
 - The date comes from the FMP earnings calendar, which stays current without an
   upload. Bloomberg `fy_roll` events give the roll season as a check.
 - From that day:
@@ -781,7 +782,8 @@ with the right chip and no errors; EV shown as held; the Global Universe named i
 
 ## 13. Phase 4 results
 
-Built 2026-12-09. Not deployed yet.
+Built 2026-12-09. Deployed the same day (19:13 UTC, run 48382378981) and checked on prod (end
+of this section).
 
 1. **One calendar day for every name.** The server sends each trailing series with the days
    its values are from (`shared/dateRuns.ts`).
@@ -841,3 +843,64 @@ errors.
 throwaway branch, stores unchanged): 817 of 829 price ÷ earnings series reach the last close,
 so it would fill nothing today. The other 12 are left alone: 11 stopped 168 to 3,499 trading
 days before the closes, and Healthcare Realty's P/E LTM had negative earnings on its last day.
+
+**Checked on prod after the deploy** (run 48383355856, read-only, stores unchanged): the added
+days rebuilt, prices to 12-08 and estimates to 11-27 for all 72 names, nothing to fill, every
+page as before, Ranking on a past Date with that date in its chip, and an update landing under an
+open Heatmap, Basket Performance and Workbench (simulated in the browser) refetched each of
+them. 79 of 80 checks passed; the other expected the Heatmap slider to stop at 12 days back,
+but it moves in steps of 5 (it named the right date for 10).
+
+## 14. Phase 5 results
+
+Built 2026-12-09. Not deployed yet.
+
+**The fiscal-year roll.** When a name reports its Q4 after the last workbook, the daily price
+update moves its FY1 rows on from that day:
+- FY1 takes the series that was called FY2: the estimate, its growth, and the multiples and
+  yields on it (`nextYearSeries`, `shared/fyLabels.ts`). Only the rows the vendor rolls at the
+  report: FFO, AFFO, EPS, EPRA earnings, sales, EBITDA, operating income, book value, free cash
+  flow. Dividends per share, NAV, net interest income, returns and tangible book don't roll
+  there in the vendor's history, so they stay.
+- **FY2 keeps the year it had, still on the latest price** (the plan said it would go empty).
+  The workbook has no FY3, and `P/FFO FY2` is what Ranking, Charts, Scatter, Walls, Basket
+  Performance and the Workbench open on. Until the next upload FY1 and FY2 are the same year.
+- **FY0 and LTM stay the workbook's** (the plan had FY0 take the old FY1 estimate). They are
+  reported numbers, and the vendor moves FY0 at the year's end, not at the report.
+- The day (`server/fyRollDay.ts`): the report's own day when it is before the open, the next
+  trading day otherwise. The report must have its results in (`earnings-last.json`, refreshed
+  every 6 hours) and fall within 40 days of the name's usual roll date, read from its own history.
+  A report the workbook covers is left to the vendor. A name with no usual date isn't rolled.
+- The next upload puts everything back first, as with every added day.
+
+**Measured on prod's history** (72 names, 606 Q4 reports from 2018 to 2026; each replayed as if the
+workbook had stopped 10 trading days before):
+
+| Five days after the report, distance from the vendor's number (median) | Rolled | Not rolled |
+|---|---|---|
+| P/FFO (FY1) | 0.9 % | 5.2 % |
+| P/AFFO (FY1) | 1.6 % | 5.5 % |
+| P/E (FY1) | 6.8 % | 19.0 % |
+
+603 of the 606 rolled, and one of the 1,929 other quarters' reports did (INVH, March 2018). Where the
+vendor's own roll could be dated (530), it was the same day for 427 and within a day for 69 more.
+Nothing would roll today. The next reports are PLD on 2027-01-20, then the rest to early March.
+
+**What reads it as a roll, not a revision:** the roll adjustment in Attribution, Ranking's
+estimate revisions, Metric Regression and Bull/Bear (`sameYearFrom`, `shared/fyRoll.ts`). The
+next-twelve-month multiples (growth-adjusted metrics, Bull/Bear) no longer step back a year
+after a report, and their growth stays the last known instead of turning zero.
+
+**What the user sees:** the chip adds "FY1 = FY2 for 3 names", and its tooltip names them with the
+day. The tooltips on FY1 and FY2 cells say which year they are on. Series Health lists the names.
+
+**The permanent check:** `scripts/valuation-freshness-check.mjs`, run as `verify-prod.yml
+what=valuation` (action `server` skips the browser). It recomputes every price ÷ earnings series
+of every name on each added day, checks that estimates are held and EV isn't moved, checks the
+roll and the as-of endpoint, then opens about 60 pages. Read-only. First run, on prod before this
+deploy (run 48389241798): 30 of 30; 889 of 903 series on the 12-08 close, the other 14 stopped
+inside the workbook.
+
+**Tests:** `test-fy-roll.ts` (new, in `deploy-stack.yml`) and `test-price-extension-run.ts` (a name
+that reports after its workbook: rolled, rebuilt once, put back exactly). On the made-up dataset
+the check passed with three rolled names and caught five faults planted in the data.

@@ -2,6 +2,7 @@
 // §4.1, P1): pure, so scripts/test-valuation-rules.ts can check them. The kinds
 // come from shared/valuationRules.ts; server/priceExtension.ts calls tailFor()
 // for every series of every extended name.
+import { nextYearSeries } from "@shared/fyLabels";
 import { classifyPriceSeries, movesWithPrice, PRICE_CHG_RE, priceEarningsEstimate } from "@shared/valuationRules";
 
 type Dense = (number | null)[];
@@ -68,6 +69,22 @@ export function tailFor(m: string, dense: Dense, t: TailInput): Dense {
     case "volume":
       return none();
   }
+}
+
+/**
+ * The new-day values of series `m` for a name whose fiscal year moved on at new day `from`
+ * (server/fyRollDay.ts): from there an FY1 row is the series that was FY2 (shared/fyLabels.ts).
+ * A next-year multiple that is empty while its estimate isn't had earnings turn negative, so
+ * the row is empty too; with no estimate for the next year at all the row keeps its own.
+ */
+export function tailAcrossRoll(m: string, get: (name: string) => Dense | undefined, t: TailInput, from: number): Dense {
+  const own = tailFor(m, get(m)!, t);
+  const src = from >= 0 ? nextYearSeries(m, (x) => !!get(x)) : null;
+  if (!src) return own;
+  const next = tailFor(src, get(src)!, t);
+  const est = priceEarningsEstimate(src)?.estimateMetric, e = est ? get(est) : undefined;
+  const known = next.some((v) => v != null) || (!!e && tailFor(est!, e, t).some((v) => v != null));
+  return known ? own.map((v, k) => (k >= from ? next[k] : v)) : own;
 }
 
 /** A computed new-day value as stored: 10 significant figures (6 decimals lost

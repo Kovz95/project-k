@@ -38,6 +38,7 @@ interface PriceUpdate {
   skippedAsOf?: Record<string, string>;
   sources?: Record<string, "yahoo" | "alert-db" | "yahoo+alert-db">;
   filled?: Record<string, { from: string; to: string; days: number }>;
+  rolled?: Record<string, string>;
   drift?: string[];
   alertDb?: { names: number; error?: string };
 }
@@ -199,6 +200,11 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
                     {filled.length > 0 && (
                       <div className="text-[11px]" data-testid="series-health-filled">
                         Workbook closes that stopped early, filled from a price source: {filled.map(([t, f]) => `${t} ${f.from}–${f.to}`).join(", ")}
+                      </div>
+                    )}
+                    {Object.keys(priceUpdate.rolled ?? {}).length > 0 && (
+                      <div className="text-[11px]" data-testid="series-health-rolled">
+                        Q4 reported since the workbook, so FY1 is the next year (the workbook's FY2 estimate): {Object.entries(priceUpdate.rolled!).map(([t, d]) => `${t} ${d}`).join(", ")}. FY1 and FY2 are the same year there until the next upload.
                       </div>
                     )}
                     {(priceUpdate.drift?.length ?? 0) > 0 && (

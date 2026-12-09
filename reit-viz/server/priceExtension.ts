@@ -44,11 +44,13 @@ import { onBeforeDataWrite, onDataWritten, withDataWrite, yieldToLoop } from "./
 import { DATA_MODES, getActiveMode, type DataMode } from "./dataMode";
 import { fetchYahooPrices, type YahooPriceData } from "./yahooPrices";
 import { findBadDates, overlayName, restoreCells, type Dense, type NameSeries, type OverlayCell, type OverlayFile } from "./priceOverlay";
-import { fillStoppedDays, fillStoppedMultiples, makePriceStat, tailFor } from "./priceTail";
+import { pastRolls, rollDayFor, type Print } from "./fyRollDay";
+import { fillStoppedDays, fillStoppedMultiples, makePriceStat, tailAcrossRoll } from "./priceTail";
 import { ANCHOR_DAYS, lastClosedDay, pickBars, type BarSource, type PriceBars, type ScaledBar } from "./priceSources";
 import { fetchAlertBars } from "./alertPriceBars";
 // The anchor test lives with the source logic now; scripts/test-price-anchor.ts imports it from here.
 export { anchorK, isPlaceholderRow } from "./priceSources";
+import { fyLabelOf } from "@shared/fyLabels";
 import { priceEarningsEstimate, rescaleWithClose } from "@shared/valuationRules";
 
 const LABEL = "price-extension";
@@ -122,6 +124,9 @@ export interface ExtensionState {
   /** Names with multiples the vendor stopped before their closes, filled as close ÷ estimate
    *  (overlay cells too): name → metrics. */
   lagFilled?: Record<string, string[]>;
+  /** Names that reported their Q4 after the workbook: name → the first day whose FY1 is the
+   *  next year, the workbook's FY2 estimate (server/fyRollDay.ts). */
+  rolled?: Record<string, string>;
   /** Names anchored on their newest days because their price ratio drifts slowly. */
   drift?: string[];
   /** Skipped names' last workbook close: their prices and multiples stop there. */
@@ -134,6 +139,8 @@ export interface ExtensionState {
 export interface PriceExtensionOpts {
   /** The data folder of a mode (default: the active mode). */
   dataDir: (mode?: DataMode) => string;
+  /** Each name's recent earnings reports (server/earningsLast.ts), for the fiscal-year roll. */
+  reports?: (dir: string) => Map<string, Print[]>;
   /** Called after dates.json changes (routes.ts datesCache = null). */
   invalidate: () => void;
   /** Called under the write lock once the extension is on disk (and on a run
@@ -235,14 +242,17 @@ async function mapLimit<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>): 
  *  the next run rebuilds.
  *  valuation-v1: PEG moves with price; 10 significant figures.
  *  sources-v1: the alert price database, the drift anchor, stopped names filled.
- *  lag-v1: multiples stopped before their closes filled as close ÷ estimate. */
-const RULES = "anchor-v2+overlay-v1+valuation-v1+sources-v1+lag-v1";
+ *  lag-v1: multiples stopped before their closes filled as close ÷ estimate.
+ *  fyroll-v1: FY1 takes the workbook's FY2 estimate from a name's Q4 report. */
+const RULES = "anchor-v2+overlay-v1+valuation-v1+sources-v1+lag-v1+fyroll-v1";
 /** Fingerprint of the bars an extension is built from: every Yahoo bar after
  *  `wbLast` (minus the zero-volume phantom "today" row) and the anchor window,
- *  and every alert-database bar read, up to the last closed session `upTo`. */
-function yahooSignature(yahoo: Map<string, YahooPriceData | string>, wbLast: string, upTo: string, alert?: Map<string, PriceBars>): string {
+ *  and every alert-database bar read, up to the last closed session `upTo`; and
+ *  every earnings report since `wbLast` (it can move a name's fiscal year on). */
+function yahooSignature(yahoo: Map<string, YahooPriceData | string>, wbLast: string, upTo: string, alert?: Map<string, PriceBars>, reports?: Map<string, Print[]>): string {
   const h = crypto.createHash("sha1");
   h.update(`${RULES};`);
+  for (const t of [...yahoo.keys()].sort()) for (const p of reports?.get(t.toUpperCase()) ?? []) if (p.date >= wbLast && p.date <= upTo) h.update(`r:${t}|${p.date}|${p.time}|${p.epsActual != null || p.revenueActual != null};`);
   for (const t of [...(alert?.keys() ?? [])].sort()) {
     const a = alert!.get(t)!;
     h.update(`a:${t}|`);
@@ -290,6 +300,8 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
 
   // Only finished sessions: a bar of the day still trading isn't a close.
   const today = lastClosedDay();
+  let reports = new Map<string, Print[]>();
+  try { reports = opts!.reports?.(dir) ?? reports; } catch (e: any) { console.warn(`[price-extension] earnings reports not read: ${e?.message ?? e}`); }
 
   // Same Yahoo bars as the extension already on disk → leave it. Re-applying
   // identical bars still rewrites every ticker file, which throws away every
@@ -300,7 +312,7 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
     let axis: string[] = [];
     try { axis = readJson(datesFile(dir)); } catch { /* fall through to a full run */ }
     const intact = st.state === "extended" && !!st.workbookLastDate && axis.length === st.totalLen && axis[axis.length - 1] === st.extendedThrough;
-    if (intact && st.yahooSig && st.yahooSig === yahooSignature(yahoo, st.workbookLastDate!, today, alertRes.bars)) {
+    if (intact && st.yahooSig && st.yahooSig === yahooSignature(yahoo, st.workbookLastDate!, today, alertRes.bars, reports)) {
       const message = `up to date through ${st.extendedThrough} (no new bars)`;
       writeState(dir, { ...st, lastRun: { at: new Date().toISOString(), ok: true, message } });
       // a projection that ran on the stripped axis since this extension was applied is re-done on the extended one
@@ -453,6 +465,7 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
     }
     await flushOverlay(false);
 
+    const rolled: Record<string, string> = {};
     for (const p of plans) {
       const closeWb = rleDecode(p.raw.close, n);
       // The picked bars are already at the workbook's scale (server/priceSources.ts).
@@ -467,11 +480,22 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
         [...(Array.isArray(p.raw.low) ? rleDecode(p.raw.low, n) : closeWb), ...lowExt],
       );
       const input = { n, ext: ext.length, closeWb, closeExt, bars: { open: barAt("o"), high: highExt, low: lowExt }, lastIdx: p.lastIdx, priceStat };
+      const decoded = new Map<string, Dense>();
+      const get = (m: string): Dense | undefined => {
+        const had = decoded.get(m);
+        if (had || !Array.isArray(p.raw[m])) return had;
+        const a = rleDecode(p.raw[m], n);
+        if (fyLabelOf(m)) decoded.set(m, a); // the rows a roll reads twice
+        return a;
+      };
+      // A name that reported its Q4 after the workbook: its FY1 is the next year from that day.
+      const prints = reports.get(p.ticker.toUpperCase());
+      const rollDay = prints?.length ? rollDayFor(pastRolls(get, wbDates, n), prints, wbLast, ext) : null;
+      if (rollDay) rolled[p.ticker] = rollDay;
+      const from = rollDay ? ext.indexOf(rollDay) : -1;
       const out: Record<string, RleArray> = {};
       for (const [m, arr] of Object.entries(p.raw)) {
-        if (!Array.isArray(arr)) { out[m] = arr; continue; }
-        const dense = rleDecode(arr, n);
-        out[m] = rleEncode([...dense, ...tailFor(m, dense, input)]);
+        out[m] = !Array.isArray(arr) ? arr : rleEncode([...get(m)!, ...tailAcrossRoll(m, get, input, from)]);
       }
       writeAtomic(p.file, JSON.stringify(out));
       await yieldToLoop();
@@ -479,12 +503,12 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
     const total = [...wbDates, ...ext];
     writeAtomic(datesFile(dir), JSON.stringify(total));
     opts!.invalidate();
-    const msg = `extended ${plans.length} tickers ${ext[0]} → ${ext[ext.length - 1]} (${ext.length} days); skipped ${Object.keys(skipped).length}${overlayMsg}`;
+    const msg = `extended ${plans.length} tickers ${ext[0]} → ${ext[ext.length - 1]} (${ext.length} days); skipped ${Object.keys(skipped).length}${overlayMsg}${Object.keys(rolled).length ? `; FY1 moved to the next year for ${Object.entries(rolled).map(([t, d]) => `${t} ${d}`).join(", ")}` : ""}`;
     const appliedAt = new Date().toISOString();
     writeState(dir, {
-      yahooSig: yahooSignature(yahoo, wbLast, today, alertRes.bars),
+      yahooSig: yahooSignature(yahoo, wbLast, today, alertRes.bars, reports),
       state: "extended", workbookLen: n, workbookLastDate: wbLast, totalLen: total.length, extendedThrough: ext[ext.length - 1],
-      appliedAt, extended: plans.length, skipped, autoExcluded, overlay: overlayInfo, ...sourceInfo, lastRun: { at: appliedAt, ok: true, message: msg },
+      appliedAt, extended: plans.length, skipped, autoExcluded, overlay: overlayInfo, ...sourceInfo, rolled, lastRun: { at: appliedAt, ok: true, message: msg },
     });
     console.log(`[price-extension] ${msg}`);
     if (opts!.afterExtend) await opts!.afterExtend(dir, appliedAt);

@@ -111,6 +111,7 @@ jobs:
           npx tsx scripts/test-price-extension-run.ts
           npx tsx scripts/test-valuation-asof.ts
           npx tsx scripts/test-valuation-pages.ts
+          npx tsx scripts/test-fy-roll.ts
       - name: Build
         run: npm run build
       - name: Package the release
