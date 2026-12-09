@@ -26,6 +26,8 @@ import { computeMaSlopeSeries, defaultMaSlopeParams } from "./maSlope";
 import { harsiCellSeries } from "./harsiDeciles";
 import { harsiCompute } from "./harsi";
 import { IchimokuCloudPrimitive, type CloudPoint } from "./ichimokuCloudPrimitive";
+import { BaseBoxPrimitive, type BaseBox } from "./baseBoxPrimitive";
+import { BASE_DEFAULTS, LONG_BASE_BARS, computeBasesMtf, mergeSameBase, type BaseTf } from "./bases";
 import {
   RESPONSE_SOURCES,
   computeResponseAnalogOnBars,
@@ -89,6 +91,7 @@ import {
   macdCrosses,
   macdSrLevelsAt,
   inferBarFrequency,
+  barDate,
   MACD_SR_TF_LABEL,
   type MacdSrConfig,
   type MacdSrLevel,
@@ -2418,12 +2421,108 @@ const HARSI_MTF: IndicatorDef = {
   },
 };
 
+// ─────────────────────────────────────────────────────────────────────────
+// Bases — long sideways stretches on the chart's bars and every coarser time
+// frame (lib/bases, docs/bases-indicator.md). Amber box = price is still inside,
+// green / red = it left through the top / bottom.
+// ─────────────────────────────────────────────────────────────────────────
+
+const BASE_TFS: { tf: BaseTf; label: string; param: string }[] = [
+  { tf: "hourly", label: "Hourly", param: "minHourly" },
+  { tf: "daily", label: "Daily", param: "minDaily" },
+  { tf: "weekly", label: "Weekly", param: "minWeekly" },
+  { tf: "monthly", label: "Monthly", param: "minMonthly" },
+];
+const BASE_TF_LABEL = Object.fromEntries(BASE_TFS.map((x) => [x.tf, x.label])) as Record<BaseTf, string>;
+
+/** "7 wk" / "14 mo" / "3.2 yr" between two bar times. */
+export function baseDuration(from: string | number, to: string | number): string {
+  const days = (Date.parse(barDate(to) + "T00:00:00Z") - Date.parse(barDate(from) + "T00:00:00Z")) / 86400000;
+  if (days < 90) return `${Math.max(1, Math.round(days / 7))} wk`;
+  return days < 730 ? `${Math.round(days / 30.44)} mo` : `${(days / 365.25).toFixed(1)} yr`;
+}
+
+const BASES: IndicatorDef = {
+  id: "bases",
+  label: "Bases (long sideways stretches)",
+  category: "Trend",
+  renderTarget: "overlay",
+  worksOnCloseOnly: true,
+  lookback: () => null, // each base has its own length
+  params: [
+    ...BASE_TFS.map(({ tf, label, param }) => ({ key: param, label: `Shortest ${label.toLowerCase()} base (bars)`, default: LONG_BASE_BARS[tf], min: 10, max: 1000 })),
+    { key: "tightness", label: "Max height (% of normal range)", default: BASE_DEFAULTS.maxTightness * 100, min: 10, max: 100 },
+    { key: "maxHeight", label: "Max height (% of price)", default: BASE_DEFAULTS.maxHeightPct, min: 2, max: 200 },
+    { key: "keep", label: "Latest per time frame", default: 2, min: 1, max: 50 },
+  ],
+  colorKeys: ["base_open", "base_up", "base_down"],
+  components: [
+    ...BASE_TFS.map(({ tf, label }) => ({ key: tf, label })),
+    { key: "breaks", label: "Breakouts", colorKey: "base_up" },
+    { key: "labels", label: "Box labels" },
+    { key: "edges", label: "Edge prices", colorKey: "base_open" },
+  ],
+  renderOverlay: (ctx, bars, p) => {
+    const n = bars.length;
+    if (n < 10) return;
+    const hidden = ctx.hiddenParts ?? new Set<string>();
+    const times = bars.map((b) => b.time);
+    const shown = BASE_TFS.filter((x) => !hidden.has(x.tf));
+    const found = computeBasesMtf(times, bars.map((b) => b.close), shown.map((x) => x.tf), {
+      minBars: Object.fromEntries(BASE_TFS.map((x) => [x.tf, p[x.param]])),
+      maxTightness: p.tightness / 100,
+      maxHeightPct: p.maxHeight,
+    });
+    const bases = mergeSameBase(shown.flatMap(({ tf }) => found.filter((b) => b.tf === tf).slice(-Math.max(1, Math.floor(p.keep)))));
+    if (!bases.length) return;
+    const t = (i: number) => bars[i].time as unknown as Time;
+    const colorOf = (b: { status: string }) => ctx.colors[b.status === "open" ? "base_open" : b.status === "up" ? "base_up" : "base_down"];
+    const tfText = (b: (typeof bases)[number]) => [b.tf, ...(b.also ?? [])].map((tf) => BASE_TF_LABEL[tf]).join(" + ");
+
+    // Boxes hang off an invisible close line so they share the price scale.
+    const carrier = ctx.chart.addSeries(LineSeries, {
+      color: "rgba(0,0,0,0)", lineVisible: false, title: "",
+      lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false,
+      autoscaleInfoProvider: () => null,
+    });
+    carrier.setData(asLine(barsToCloses(bars)));
+    ctx.register(carrier);
+    const boxes: BaseBox[] = bases.map((b) => ({
+      from: t(b.startIdx), to: t(b.endIdx), top: b.top, bottom: b.bottom, color: colorOf(b),
+      label: hidden.has("labels") ? "" : `${tfText(b)} base · ${baseDuration(bars[b.startIdx].time, bars[b.endIdx].time)} · ${b.heightPct.toFixed(0)}% tall`,
+    }));
+    (carrier as unknown as { attachPrimitive: (x: unknown) => void }).attachPrimitive(new BaseBoxPrimitive(boxes));
+
+    if (!hidden.has("breaks")) {
+      const markers: SeriesMarker<Time>[] = bases.filter((b) => b.breakIdx != null).map((b) => ({
+        time: t(b.breakIdx!), position: b.status === "up" ? "belowBar" : "aboveBar", shape: b.status === "up" ? "arrowUp" : "arrowDown",
+        color: colorOf(b), size: 1, text: [b.tf, ...(b.also ?? [])].map((tf) => tf[0].toUpperCase()).join("+"),
+      }));
+      markers.sort((a, b) => (String(a.time) < String(b.time) ? -1 : String(a.time) > String(b.time) ? 1 : 0));
+      if (markers.length) createSeriesMarkers(carrier, markers);
+    }
+    if (!hidden.has("edges")) {
+      for (const b of bases) {
+        if (b.status !== "open") continue;
+        for (const [value, side] of [[b.top, "top"], [b.bottom, "bottom"]] as const) {
+          const s = ctx.chart.addSeries(LineSeries, {
+            color: colorOf(b), lineWidth: 1, title: `${BASE_TF_LABEL[b.tf]} base ${side}${ctx.baseLabel}`,
+            priceLineVisible: false, crosshairMarkerVisible: false, autoscaleInfoProvider: () => null,
+          });
+          s.setData([{ time: t(b.startIdx), value }, { time: t(n - 1), value }]);
+          ctx.register(s);
+        }
+      }
+    }
+  },
+};
+
 export const PANE_INDICATORS: IndicatorDef[] = [
   ADX, CCI, WILLIAMS_R, SLOW_STOCH, AROON, MA_DIST, MA_SLOPE, CHOPPINESS, VHF, VORTEX, TTM_SQUEEZE, AUTOCORR,
   ZSCORE, PCTRANK, ROBUST_Z, MINMAX, REG_RESID, FRACDIFF, WINSOR_Z, IQR_POS, PERSISTENCE, RANK_ROC, PCTL_DISP, PRPCTL, REALIZED_VOL, DRAWDOWN, BB_PCTB, BB_WIDTH, HALF_LIFE, HURST, EFF_RATIO, REG_SLOPE,
   SKEW, KURTOSIS, ENTROPY, DEMARKER, TD_REI, IND_RESPONSE, MACD_SR_OSC, TREND_TEMPLATE, HARSI, HARSI_MTF,
 ];
-export const OVERLAY_INDICATORS: IndicatorDef[] = [SUPERTREND, PSAR, KELTNER, DONCHIAN, PCTLBANDS, ICHIMOKU, KALMAN, CUSUM_CP, HMM_REGIME, TD_SEQUENTIAL, TD_COMBO, TDST, MACD_SR, IND_RESPONSE_LEGS];
+export const OVERLAY_INDICATORS: IndicatorDef[] = [SUPERTREND, PSAR, KELTNER, DONCHIAN, PCTLBANDS, ICHIMOKU, KALMAN, CUSUM_CP, HMM_REGIME, TD_SEQUENTIAL, TD_COMBO, TDST, MACD_SR, BASES, IND_RESPONSE_LEGS];
 export const ALL_REGISTRY_INDICATORS: IndicatorDef[] = [...PANE_INDICATORS, ...OVERLAY_INDICATORS];
 
 const BY_ID = new Map(ALL_REGISTRY_INDICATORS.map((d) => [d.id, d]));

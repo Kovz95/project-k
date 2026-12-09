@@ -252,6 +252,10 @@ export const INDICATOR_COLORS = {
   macdsrosc_dn: '#FF6D00',
   macdsrosc_env: 'rgba(120, 123, 134, 0.7)',
   macdsrosc_zero: 'rgba(120, 123, 134, 0.7)',
+  // Bases (long sideways stretches) — overlay
+  base_open: '#f59e0b',
+  base_up: '#22c55e',
+  base_down: '#ef4444',
   // HARSI MTF deciles (weekly × daily decile study) — pane
   harsimtf_weekly: '#f59e0b',
   harsimtf_daily: '#38bdf8',

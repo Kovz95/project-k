@@ -40,7 +40,7 @@ console.log("B0.1 catalog covers the Charts registry");
 const cat = computeCatalog();
 const catIds = new Set(cat.map((c) => c.id));
 const markerOnly = ALL_REGISTRY_INDICATORS.filter((d) => !catIds.has(d.id)).map((d) => d.id);
-check(markerOnly.every((id) => ["cusumcp", "tdseq", "tdcombo", "indresplegs"].includes(id)), `only marker-drawing indicators are missing (${markerOnly.join(", ") || "none"})`);
+check(markerOnly.every((id) => ["cusumcp", "tdseq", "tdcombo", "indresplegs", "bases"].includes(id)), `only marker-drawing indicators are missing (${markerOnly.join(", ") || "none"})`);
 check(["rsi", "macd", "stoch", "roc", "ma", "bb", "atr"].every((id) => catIds.has(id)), "built-ins RSI/MACD/Stoch/ROC/MA/BB/ATR present");
 check(cat.length >= 59, `catalog has ${cat.length} indicators`);
 for (const d of ALL_REGISTRY_INDICATORS) if (d.outputs && catIds.has(d.id)) {
