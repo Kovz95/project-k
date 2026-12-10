@@ -23,6 +23,9 @@ const { appUrl, buildPayload, deviceWants } = await import("../server/stockAlert
 const { PushWatcher } = await import("../server/stockAlerts/push/watcher");
 const { pushText, batchPing, pingWorthy } = await import("../client/src/stock-alerts/lib/inbox-ping");
 const { sectionHrefFromAppUrl } = await import("../client/src/lib/phoneApp");
+const { zoneForDevice } = await import("../shared/timeZonePref");
+const { updatePushDevice, subscribePush } = await import("../server/stockAlerts/vizActions/push-actions");
+const { pushStore } = await import("../server/stockAlerts/push/store");
 import type { InboxChannelsData, InboxNotificationData } from "../server/stockAlerts/actions/inbox-actions";
 import type { StreamNotificationsResponse } from "../server/stockAlerts/gen/inbox/v1/inbox";
 
@@ -234,6 +237,53 @@ test("pushText: one alert with its conditions; a batch; a failed job", () => {
   assert.equal(job.body, "Timed out after 30 min\nRetrying at 17:10");
 });
 
+// ─── the time in a job's notification (docs/time-zone-plan.md §13) ────────────
+
+/** A skipped job as the worker stores it (stockalert/inbox/system.go JobSkipped). */
+const skippedJob = (id: number) => {
+  const n = sys(id, "warning");
+  return { ...n, system: { ...n.system!, title: "NYSE daily check skipped", lines: ["FMP hasn't published the 2026-12-10 daily bar yet", "Started 2026-12-10 04:40:03 PM ET"] } };
+};
+const plain = (s: string) => s.replace(/\s+/g, " ");
+
+test("pushText: a job's start in the phone's zone; New York time while that isn't known", () => {
+  const body = (tz?: string) => plain(pushText([skippedJob(1)], tz).body);
+  assert.equal(body("Europe/London"), "FMP hasn't published the 2026-12-10 daily bar yet Started Dec 10, 2026, 9:40:03 PM GMT");
+  assert.match(body("Asia/Tokyo"), /Started Dec 11, 2026, 6:40:03 AM JST$/);
+  assert.match(body(), /Started 2026-12-10 04:40:03 PM ET$/);
+  assert.equal(plain(buildPayload([skippedJob(2)], CHANNELS, Date.now(), "Europe/London").body), body("Europe/London"));
+});
+
+test("zoneForDevice: the zone picked in the app, else the device's own", () => {
+  assert.equal(zoneForDevice("Asia/Tokyo", "Europe/London"), "Asia/Tokyo");
+  for (const none of ["auto", null, undefined, "", "Mars/Base", 5]) assert.equal(zoneForDevice(none, "Europe/London"), "Europe/London", String(none));
+  assert.equal(zoneForDevice("auto", null), undefined);
+  assert.equal(zoneForDevice("auto", "Mars/Base"), undefined);
+});
+
+test("a device's zone: stored when it signs up or opens the app, kept otherwise, junk ignored", async () => {
+  const endpoint = "https://fcm.googleapis.com/fcm/send/zone";
+  const subscription = { endpoint, keys: fakeBrowser().keys };
+  const zone = () => pushStore().find(endpoint)!.timeZone;
+  await subscribePush({ subscription, name: "Pixel" });
+  assert.equal(zone(), null, "an app from before this was built says nothing");
+  await updatePushDevice(endpoint, { timeZone: "Europe/London" });
+  assert.equal(zone(), "Europe/London");
+  await updatePushDevice(endpoint, { systemAlerts: false });
+  await updatePushDevice(endpoint, { timeZone: "Mars/Base" });
+  await subscribePush({ subscription });
+  assert.equal(zone(), "Europe/London");
+  await subscribePush({ subscription, timeZone: "America/New_York" });
+  assert.equal(zone(), "America/New_York");
+  assert.equal(pushStore().find(endpoint)!.systemAlerts, false, "the other settings stay");
+  pushStore().remove(endpoint);
+  // A devices file from before this was built still loads.
+  const old = path.join(dir, "old.json");
+  fs.writeFileSync(old, JSON.stringify({ version: 1, lastId: 7, devices: [{ id: "x", endpoint: APPLE, keys: fakeBrowser().keys, name: "iPhone", channels: null, systemAlerts: true, createdAt: "2026-12-08T00:00:00Z", lastSentAt: null, lastError: null }] }));
+  assert.equal(new PushStore(old).devices()[0].timeZone, null);
+  assert.equal(new PushStore(old).lastId(), 7);
+});
+
 test("payload: app address, tag, badge (unmuted unread), timestamp", () => {
   const n = alert(12, { createdAt: "2026-12-08T21:40:00.000Z" });
   const p = buildPayload([n], CHANNELS);
@@ -306,7 +356,7 @@ function wire(n: InboxNotificationData): StreamNotificationsResponse {
       conditions: n.conditions.map((c) => ({ text: c.text, timeframe: c.timeframe, met: c.met, valuesText: c.valuesText, readings: [] })),
       channelIds: n.channelIds,
       starred: false,
-      system: undefined,
+      system: n.system ?? undefined,
     },
   } as unknown as StreamNotificationsResponse;
 }
@@ -321,7 +371,7 @@ async function until(cond: () => boolean, what: string, ms = 2000) {
   }
 }
 
-function setup(file: string, sendImpl?: (endpoint: string) => { ok: true; status: number } | { ok: false; status: number; gone: boolean; error: string }) {
+function setup(file: string, sendImpl?: (endpoint: string) => { ok: true; status: number } | { ok: false; status: number; gone: boolean; error: string }, timeZonePref?: () => unknown) {
   const store = new PushStore(path.join(dir, file));
   const stream = new FakeStream();
   const sent: { endpoint: string; payload: any }[] = [];
@@ -334,6 +384,7 @@ function setup(file: string, sendImpl?: (endpoint: string) => { ok: true; status
       sent.push({ endpoint: target.endpoint, payload });
       return sendImpl ? sendImpl(target.endpoint) : { ok: true as const, status: 201 };
     },
+    timeZonePref,
     log: (m) => logs.push(m),
     batchMs: 20,
     retryMinMs: 5,
@@ -413,6 +464,35 @@ test("watcher: stale alerts and resyncs don't flood; an ended subscription is re
   await until(() => store.devices().length === 1, "removal");
   assert.equal(store.devices()[0].name, "Pixel");
   assert.ok(logs.some((l) => /Old iPhone: subscription ended \(410 Unregistered\); removed/.test(l)));
+  watcher.stop();
+  await watcher.done;
+});
+
+test("watcher: a job's time follows the picked zone, else each device's own", async () => {
+  let pref: unknown = "auto";
+  const { store, stream, sent, watcher } = setup("w3.json", undefined, () => {
+    if (pref === "broken") throw new Error("no database");
+    return pref;
+  });
+  const b = "https://fcm.googleapis.com/fcm/send/tokyo", c = "https://fcm.googleapis.com/fcm/send/unknown";
+  store.upsert({ endpoint: APPLE, keys: fakeBrowser().keys, name: "iPhone", channels: null, systemAlerts: true, timeZone: "Europe/London" });
+  store.upsert({ endpoint: b, keys: fakeBrowser().keys, name: "Pixel", channels: null, systemAlerts: true, timeZone: "Asia/Tokyo" });
+  store.upsert({ endpoint: c, keys: fakeBrowser().keys, name: "Old", channels: null, systemAlerts: true });
+  store.setLastId(1);
+  watcher.ensure();
+  await until(() => stream.calls.length === 1, "the stream");
+  const run = async (id: number) => {
+    sent.length = 0;
+    stream.push(wire(skippedJob(id)));
+    await until(() => sent.length === 3 && store.lastId() === id, `job ${id}`);
+    return [APPLE, b, c].map((e) => plain(sent.find((s) => s.endpoint === e)!.payload.body).split("Started ")[1]);
+  };
+  const own = ["Dec 10, 2026, 9:40:03 PM GMT", "Dec 11, 2026, 6:40:03 AM JST", "2026-12-10 04:40:03 PM ET"];
+  assert.deepEqual(await run(2), own);
+  pref = "Europe/Paris"; // picked since: read again before each send
+  assert.deepEqual(await run(3), Array(3).fill("Dec 10, 2026, 10:40:03 PM CET"));
+  pref = "broken";
+  assert.deepEqual(await run(4), own, "still sent");
   watcher.stop();
   await watcher.done;
 });

@@ -360,6 +360,12 @@ Routes (under `#/stock-alerts`) include: the dashboard, `/alerts` (+ `/add`,
   the triggering bar (`→ **38.57**`, `→ **75.10** vs **73.19** (+2.6%)`): the
   checker fills `CheckResult.Readings` for triggered alerts via
   `expr.Evaluator.ExplainCondition`, and `discord/values.go` renders them.
+- **Times in Discord messages** are `discord.ReaderTime` (`<t:UNIX:f>`), which
+  each reader sees in their own zone; never write a clock time out
+  (`discord/time_test.go` fails on one). It doesn't work in embed titles or
+  footers: an alert's footer says "Triggered" and the embed's `Timestamp`
+  supplies the time. The inbox's stored job lines (`inbox/system.go` `etTime`)
+  stay New York text in one fixed format, which viz finds and converts.
 
 ### In-app alert channels (`inbox`)
 - Plan: `docs/IN_APP_ALERT_CHANNELS_PLAN.md`. **P1 (recording), P2 (the

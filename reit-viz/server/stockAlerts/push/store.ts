@@ -20,6 +20,8 @@ export type PushDevice = {
   channels: string[] | null;
   /** Failed and skipped jobs (worker status at warning or error), as in-app. */
   systemAlerts: boolean;
+  /** The zone the device was in when the app was last opened; null until it says (docs/time-zone-plan.md §13). */
+  timeZone: string | null;
   createdAt: string;
   lastSentAt: string | null;
   /** The last send's error ("403 BadJwtToken"…); null after a success. */
@@ -43,7 +45,7 @@ export class PushStore {
       this.cache = {
         version: 1,
         lastId: Number.isSafeInteger(raw?.lastId) && raw.lastId > 0 ? raw.lastId : 0,
-        devices: Array.isArray(raw?.devices) ? raw.devices.filter(isDevice) : [],
+        devices: Array.isArray(raw?.devices) ? raw.devices.filter(isDevice).map((d: PushDevice) => ({ ...d, timeZone: d.timeZone ?? null })) : [],
       };
     } catch {
       this.cache = empty();
@@ -80,7 +82,7 @@ export class PushStore {
   }
 
   /** Adds a device, or updates the one with this endpoint (keeping its id and history). */
-  upsert(input: { endpoint: string; keys: PushKeys; name: string; channels: string[] | null; systemAlerts: boolean }, now = new Date()): PushDevice {
+  upsert(input: { endpoint: string; keys: PushKeys; name: string; channels: string[] | null; systemAlerts: boolean; timeZone?: string | null }, now = new Date()): PushDevice {
     const data = this.load();
     const at = data.devices.findIndex((d) => d.endpoint === input.endpoint);
     const prev = at >= 0 ? data.devices[at] : undefined;
@@ -91,6 +93,7 @@ export class PushStore {
       name: input.name,
       channels: input.channels,
       systemAlerts: input.systemAlerts,
+      timeZone: input.timeZone ?? prev?.timeZone ?? null,
       createdAt: prev?.createdAt ?? now.toISOString(),
       lastSentAt: prev?.lastSentAt ?? null,
       lastError: prev?.lastError ?? null,
@@ -102,12 +105,13 @@ export class PushStore {
   }
 
   /** Changes a device's settings; undefined if there's none with this endpoint. */
-  update(endpoint: string, change: { channels?: string[] | null; systemAlerts?: boolean; name?: string }): PushDevice | undefined {
+  update(endpoint: string, change: { channels?: string[] | null; systemAlerts?: boolean; name?: string; timeZone?: string }): PushDevice | undefined {
     const d = this.load().devices.find((x) => x.endpoint === endpoint);
     if (!d) return undefined;
     if (change.channels !== undefined) d.channels = change.channels;
     if (change.systemAlerts !== undefined) d.systemAlerts = change.systemAlerts;
     if (change.name !== undefined) d.name = change.name;
+    if (change.timeZone !== undefined) d.timeZone = change.timeZone;
     this.save();
     return { ...d };
   }

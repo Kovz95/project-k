@@ -15,6 +15,7 @@ import { useInboxChannels } from "@/stock-alerts/lib/hooks/useInbox";
 import { inboxBadgeCount } from "@/stock-alerts/lib/inbox-badge";
 import { DiscordDeliveryBar } from "@/stock-alerts/viz/discord-delivery/DiscordDelivery";
 import { closeShownNotifications, ensureServiceWorker, setAppBadge } from "@/stock-alerts/viz/phone/push-client";
+import { reportTimeZone } from "@/stock-alerts/viz/phone/push-time-zone";
 import { PHONE_DASHBOARD_PATH } from "@/stock-alerts/viz/phone/PhoneMore";
 import { installPhoneAppHead, isIos, isStandalone, sectionHrefFromAppUrl } from "@/lib/phoneApp";
 import { useResolvedTheme } from "@/lib/theme";
@@ -179,13 +180,17 @@ export default function PhoneApp() {
   useEffect(() => {
     void ensureServiceWorker();
     void closeShownNotifications();
+    void reportTimeZone();
     // A tapped notification, with the app already open (/sw.js posts it).
     const onMessage = (e: MessageEvent) => {
       if (e.data?.type === "stock-alerts:open" && typeof e.data.url === "string") navigateToSection(sectionHrefFromAppUrl(e.data.url, window.location.origin));
     };
-    // Back in front: what's in Notification Center is in the Inbox now.
+    // Back in front: what's in Notification Center is in the Inbox now, and the
+    // phone may have moved to another time zone.
     const onVisible = () => {
-      if (document.visibilityState === "visible") void closeShownNotifications();
+      if (document.visibilityState !== "visible") return;
+      void closeShownNotifications();
+      void reportTimeZone();
     };
     navigator.serviceWorker?.addEventListener("message", onMessage);
     document.addEventListener("visibilitychange", onVisible);

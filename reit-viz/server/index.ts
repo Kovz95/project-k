@@ -174,8 +174,8 @@ installPhoneAppRoutes(app);
 
   // Push notifications for the Stock Alerts phone app (docs/phone-app-plan.md §5):
   // one stream of new alerts while any device is signed up (server/stockAlerts/push).
-  void import("./stockAlerts/push")
-    .then(({ startPushWatcher }) => startPushWatcher())
+  void Promise.all([import("./stockAlerts/push"), import("./storage"), import("@shared/timeZonePref")])
+    .then(([{ startPushWatcher }, { storage }, { TIME_ZONE_KEY }]) => startPushWatcher(() => JSON.parse(storage.getPref(TIME_ZONE_KEY) ?? "null")))
     .catch((e) => console.error("[push] could not start:", e?.message ?? e));
 
   // Nightly global-universe $ ADV refresh (production-gated; ADV_NIGHTLY=1 to

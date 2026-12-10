@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	db "stockalert/database/generated"
+	"stockalert/discord"
 	discordv1 "stockalert/gen/go/discord/v1"
 )
 
@@ -292,7 +293,7 @@ func (s *Server) sendTestMessage(ctx context.Context, mapping map[string]Channel
 	}
 	body := map[string]string{
 		"content": fmt.Sprintf("**Test message – %s**\n📊 This is a test from **%s** to verify the webhook for **%s**.\n⏰ Sent at: %s\n✅ If you see this, the channel is configured correctly.",
-			title, title, chName, time.Now().UTC().Format("2006-01-02 15:04:05")),
+			title, title, chName, discord.ReaderTime(time.Now())),
 		"username": username,
 	}
 	payload, _ := json.Marshal(body)

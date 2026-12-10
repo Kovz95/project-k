@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	db "stockalert/database/generated"
+	"stockalert/discord"
 	discordv1 "stockalert/gen/go/discord/v1"
 )
 
@@ -164,7 +165,7 @@ func (s *Server) SendHourlyTestMessage(ctx context.Context, req *discordv1.SendH
 	}
 	body := map[string]string{
 		"content": fmt.Sprintf("**Test message – Hourly routing**\n📊 This is a test from **Hourly Discord Management** to verify the webhook for **%s**.\n⏰ Sent at: %s\n✅ If you see this, the channel is configured correctly.",
-			chName, time.Now().UTC().Format("2006-01-02 15:04:05")),
+			chName, discord.ReaderTime(time.Now())),
 		"username": "Hourly Alert Test",
 	}
 	payload, _ := json.Marshal(body)

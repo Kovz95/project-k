@@ -46,9 +46,9 @@ func NewStatusNotifier(notifier *Notifier, webhookURL, jobLabel, timeframe strin
 // NotifyStart sends a job-started message.
 func (s *StatusNotifier) NotifyStart(runTime time.Time, exchange string) {
 	msg := fmt.Sprintf(
-		"✅ **%s Alert Check Started**\n• Run Time (EST): %s\n• Timeframe: %s\n• Exchange: %s",
+		"✅ **%s Alert Check Started**\n• Run Time: %s\n• Timeframe: %s\n• Exchange: %s",
 		s.jobLabel,
-		FormatESTTime(runTime),
+		ReaderTime(runTime),
 		s.timeframe,
 		exchange,
 	)
@@ -66,9 +66,9 @@ func (s *StatusNotifier) NotifyComplete(
 	alertStats *AlertStats,
 ) {
 	msg := fmt.Sprintf(
-		"✅ **%s Alert Check Complete**\n• Run Time (EST): %s\n• Duration: %s\n• Timeframe: %s\n• Exchange: %s",
+		"✅ **%s Alert Check Complete**\n• Run Time: %s\n• Duration: %s\n• Timeframe: %s\n• Exchange: %s",
 		s.jobLabel,
-		FormatESTTime(runTime),
+		ReaderTime(runTime),
 		FormatDuration(durationSec),
 		s.timeframe,
 		exchange,
@@ -97,9 +97,9 @@ func (s *StatusNotifier) NotifyComplete(
 // NotifySkipped sends a job-skipped message.
 func (s *StatusNotifier) NotifySkipped(runTime time.Time, reason string) {
 	msg := fmt.Sprintf(
-		"⚪ **%s Alert Check Skipped**\n• Run Time (EST): %s\n• Reason: %s",
+		"⚪ **%s Alert Check Skipped**\n• Run Time: %s\n• Reason: %s",
 		s.jobLabel,
-		FormatESTTime(runTime),
+		ReaderTime(runTime),
 		reason,
 	)
 	if err := s.notifier.SendMessage(s.webhookURL, msg); err != nil {
@@ -110,9 +110,9 @@ func (s *StatusNotifier) NotifySkipped(runTime time.Time, reason string) {
 // NotifyError sends a job-error message.
 func (s *StatusNotifier) NotifyError(runTime time.Time, errMsg string) {
 	msg := fmt.Sprintf(
-		"❌ **%s Scheduler Error**\n• Run Time (EST): %s\n• Error: %s",
+		"❌ **%s Scheduler Error**\n• Run Time: %s\n• Error: %s",
 		s.jobLabel,
-		FormatESTTime(runTime),
+		ReaderTime(runTime),
 		errMsg,
 	)
 	if err := s.notifier.SendMessage(s.webhookURL, msg); err != nil {
@@ -123,10 +123,10 @@ func (s *StatusNotifier) NotifyError(runTime time.Time, errMsg string) {
 // NotifySchedulerStart sends a scheduler-online message.
 func (s *StatusNotifier) NotifySchedulerStart(scheduleInfo string) {
 	msg := fmt.Sprintf(
-		"✅ **%s Scheduler Online**\n• Schedules: %s\n• Timestamp (EST): %s",
+		"✅ **%s Scheduler Online**\n• Schedules: %s\n• Timestamp: %s",
 		s.jobLabel,
 		scheduleInfo,
-		FormatESTTime(time.Now().UTC()),
+		ReaderTime(time.Now()),
 	)
 	if err := s.notifier.SendMessage(s.webhookURL, msg); err != nil {
 		log.Printf("discord/status: notify_scheduler_start failed: %v", err)
@@ -136,9 +136,9 @@ func (s *StatusNotifier) NotifySchedulerStart(scheduleInfo string) {
 // NotifySchedulerStop sends a scheduler-stopped message.
 func (s *StatusNotifier) NotifySchedulerStop() {
 	msg := fmt.Sprintf(
-		"⏹️ **%s Scheduler Stopped**\n• Timestamp (EST): %s",
+		"⏹️ **%s Scheduler Stopped**\n• Timestamp: %s",
 		s.jobLabel,
-		FormatESTTime(time.Now().UTC()),
+		ReaderTime(time.Now()),
 	)
 	if err := s.notifier.SendMessage(s.webhookURL, msg); err != nil {
 		log.Printf("discord/status: notify_scheduler_stop failed: %v", err)

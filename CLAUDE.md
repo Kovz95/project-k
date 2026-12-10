@@ -126,7 +126,9 @@ first line still names the Next file they came from. How it fits together:
   days (`formatBarDay`, `formatCalendarDay`) and never do. Hourly research keys are New York time: show them with
   `<BarTime>` / `formatResearchBar`. A column heading names the place, a lone time carries its abbreviation.
   `?tz=Europe/London` sets one page load and saves nothing. On 1H charts `lib/chartTimeAxis.ts` formats the labels and
-  never moves the bars, whose UTC times are how panes match them. Day counts ("triggered today", the trigger filters)
+  never moves the bars, whose UTC times are how panes match them. Outside the app: Discord messages carry Discord's own
+  timestamps (`discord.ReaderTime`), so each reader sees their device's zone, and a job's time in a push notification is
+  written in the zone picked in the app, else the one the phone last reported (`shared/timeZonePref.ts`). Day counts ("triggered today", the trigger filters)
   send the zone to alert_service, which works out where each day starts (`apps/grpc/alert_service/days.go`). Tests:
   `npx tsx --test reit-viz/scripts/time-zone.test.ts`.
 - Check with `node reit-viz/scripts/verify-stock-alerts.mjs [vizBase]`
@@ -185,7 +187,7 @@ first line still names the Next file they came from. How it fits together:
   (`web-push` builds the encrypted request, `send.ts` allows only the known push
   services; `watcher.ts` follows the inbox stream from the last id it pushed and
   sends each device what the in-app toasts would show, same rules as
-  `lib/inbox-ping.ts`, skipping alerts older than 15 min), devices and VAPID keys
+  `lib/inbox-ping.ts`, skipping alerts older than 15 min), devices (with the time zone each last reported) and VAPID keys
   in `data/push-devices.json` / `data/push-vapid.json` (gitignored; `/state/data`
   in the container, so they survive deploys: losing the keys breaks every
   phone's sign-up). Actions in `vizActions/push-actions.ts`. Tests:

@@ -21,6 +21,7 @@ import (
 	"stockalert/expr"
 
 	db "stockalert/database/generated"
+	"stockalert/discord"
 	discordv1 "stockalert/gen/go/discord/v1"
 )
 
@@ -328,7 +329,7 @@ func (s *Server) SendCustomDiscordChannelTestMessage(ctx context.Context, req *d
 		"embeds": []map[string]interface{}{
 			{
 				"title":       fmt.Sprintf("🧪 Test — %s", name),
-				"description": fmt.Sprintf("Condition: `%s`\nSent at: %s", entry.Condition, time.Now().UTC().Format("2006-01-02 15:04:05 UTC")),
+				"description": fmt.Sprintf("Condition: `%s`\nSent at: %s", entry.Condition, discord.ReaderTime(time.Now())),
 				"color":       0x00FF00,
 			},
 		},

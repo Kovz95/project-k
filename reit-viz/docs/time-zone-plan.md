@@ -1,8 +1,8 @@
 # The app in your own time zone — plan
 
 **Date:** 2026-12-10 · **Status:** P1 (§9), P2 and the 1H charts (§11), and the setting for the **whole app** with
-day counts in your days (§12) live and checked on prod (2026-12-10). P4 (Discord and phone notification text) not
-started
+day counts in your days (§12) live and checked on prod (2026-12-10). P4 (Discord and phone notifications, §13)
+built and tested, not deployed yet
 
 §1–§8 are the first plan, when the setting covered only the Stock Alerts section. §12 replaces what they say about
 where the setting is, and about the rest of viz.
@@ -258,7 +258,7 @@ never was: it now says "since midnight in London".
 - "Today" on the Earnings Calendar, Event Lab and Global Universe: the US trading day. Gap Analysis's "Hour of day
   (ET)" groups by the hour of the New York session.
 - Pair Rank's saved rankings, the date in a downloaded file's name, and server logs: UTC days.
-- Discord messages and phone notifications (P4): still New York time.
+- Discord messages: they follow the reader's own device, not this setting (§13).
 
 **Checks.**
 - `npx tsx --test scripts/time-zone.test.ts` now searches the whole client for times formatted outside `timeFormat.ts`;
@@ -273,3 +273,32 @@ never was: it now says "since midnight in London".
 - The checker also reads the top bar, Market Hours in two zones, and that the activity chart ends on each zone's today.
 - **On prod** (2026-12-10, `ffbc44cb`): the checker passed 129 of 129. 51 pages opened in Tokyo time without an error,
   every time on them in JST or under a heading that names Tokyo, and no saved setting changed.
+
+## 13. P4 as built: Discord and phone notifications
+
+**Discord.** A message has one text for everyone who reads it, so it can't follow the app's setting. It uses Discord's
+own timestamps instead, which each reader sees in the zone and language of their device.
+- The six job status messages (started, complete, skipped, error; scheduler online, stopped) give their time as
+  `<t:1796938803:f>`, which a reader in London sees as "10 December 2026 21:40". The "(EST)" label is gone; it
+  was wrong all summer. `discord.ReaderTime` writes it.
+- An alert's footer says "Triggered", and Discord prints the message's own time after it, as it already did. The New
+  York time that stood there is gone. (`<t:…>` doesn't work in a footer or a title.)
+- The four test messages on the Discord pages said "Sent at" in UTC, two of them without saying so: same timestamps now.
+
+**Phone notifications.** An alert's notification has no time in its text. A skipped or failed job's does ("Started …"),
+and the server writes it, so the server has to know the phone's zone.
+- The phone app reports the device's zone when it opens, when it comes back to the front in another zone, and when
+  notifications are turned on (`viz/phone/push-time-zone.ts`). It is kept with the device in `push-devices.json`.
+- A zone picked in the app wins over it, as everywhere else: the sender reads the saved setting before each send
+  (`zoneForDevice` in `shared/timeZonePref.ts`).
+- A phone that hasn't opened the app since this was deployed, with the setting on Automatic, keeps getting New York time,
+  marked ET, until it does. Nobody has to sign up again.
+- The stored line stays New York text (`inbox/system.go` `etTime`), because the app finds and converts it there.
+
+**Checks.**
+- `stockalert/discord/time_test.go` sends all six status messages to a stand-in server and fails on any clock time or zone
+  name written out; the same for an alert's embed. No real Discord message was sent.
+- `scripts/push.test.ts`: the line in London, Tokyo and unknown zones; a picked zone; a setting that can't be read (the
+  notification still goes); a devices file from before this.
+- The built viz, a stand-in alert service and a fake phone on this machine: New York time before the app is opened, London
+  after, Tokyo after "travelling", and New York again (marked EST) once picked in the app.

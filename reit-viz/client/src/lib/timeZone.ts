@@ -10,22 +10,11 @@
 // page load (checks) until one is picked by hand; it is never saved.
 import { useSyncExternalStore } from "react";
 import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
+import { AUTO_TIME_ZONE, isTimeZone, TIME_ZONE_KEY } from "@shared/timeZonePref";
 
 /** "auto" or an IANA zone name. */
 export type TimeZonePref = string;
-export const AUTO_TIME_ZONE = "auto";
-/** Named when the setting covered only Stock Alerts; kept so a saved pick still counts. */
-export const TIME_ZONE_KEY = "stock-alerts:time-zone:v1";
-
-export function isTimeZone(v: unknown): v is string {
-  if (typeof v !== "string" || !v) return false;
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: v });
-    return true;
-  } catch {
-    return false;
-  }
-}
+export { AUTO_TIME_ZONE, isTimeZone, TIME_ZONE_KEY };
 
 /** This device's zone, as it is now (a laptop can change zone while the page is open). */
 export function deviceTimeZone(): string {

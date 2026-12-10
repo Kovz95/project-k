@@ -13,6 +13,7 @@ import { useInboxChannels } from "@/stock-alerts/lib/hooks/useInbox";
 import { groupChannels } from "@/stock-alerts/components/inbox/channel-groups";
 import { ChannelDot } from "@/stock-alerts/components/inbox/channel-color";
 import { formatRelative } from "@/stock-alerts/lib/inbox-format";
+import { deviceTimeZone } from "@/lib/timeZone";
 import { cn } from "@/lib/utils";
 import {
   getPushStatus,
@@ -74,7 +75,8 @@ export function PushSettings() {
     try {
       // The permission prompt first, straight from the tap (iOS needs that).
       const sub = subscriptionJson(await subscribeThisDevice(key));
-      put(sub.endpoint, await subscribePush({ subscription: sub, name: deviceName() }));
+      const timeZone = deviceTimeZone();
+      put(sub.endpoint, await subscribePush({ subscription: sub, name: deviceName(), timeZone }));
       setEndpoint(sub.endpoint);
       toast.success("Notifications are on for this device.");
     } catch (e) {

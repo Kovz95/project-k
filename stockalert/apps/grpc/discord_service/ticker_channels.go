@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	db "stockalert/database/generated"
+	"stockalert/discord"
 	discordv1 "stockalert/gen/go/discord/v1"
 )
 
@@ -402,7 +403,7 @@ func (s *Server) SendTickerDiscordChannelTestMessage(ctx context.Context, req *d
 		"embeds": []map[string]interface{}{
 			{
 				"title":       fmt.Sprintf("🧪 Test — %s", name),
-				"description": fmt.Sprintf("Tickers: `%s`\nPairs: `%s`\nTimeframes: `%s`\nSent at: %s", strings.Join(entry.Tickers, ", "), strings.Join(entry.Pairs, ", "), strings.Join(entry.Timeframes, ", "), time.Now().UTC().Format("2006-01-02 15:04:05 UTC")),
+				"description": fmt.Sprintf("Tickers: `%s`\nPairs: `%s`\nTimeframes: `%s`\nSent at: %s", strings.Join(entry.Tickers, ", "), strings.Join(entry.Pairs, ", "), strings.Join(entry.Timeframes, ", "), discord.ReaderTime(time.Now())),
 				"color":       0x00FF00,
 			},
 		},

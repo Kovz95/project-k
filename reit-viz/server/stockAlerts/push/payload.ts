@@ -43,8 +43,9 @@ export function appUrl(href: string): string {
   return `/?${q.toString()}#/stock-alerts${path === "/" ? "" : path}`;
 }
 
-export function buildPayload(batch: InboxNotificationData[], channels: InboxChannelsData | undefined, now = Date.now()): PushPayload {
-  const { title, body, href } = pushText(batch);
+/** `timeZone`: the zone to write times in (shared/timeZonePref.ts zoneForDevice); without one they stay in New York time. */
+export function buildPayload(batch: InboxNotificationData[], channels: InboxChannelsData | undefined, now = Date.now(), timeZone?: string): PushPayload {
+  const { title, body, href } = pushText(batch, timeZone);
   const newest = batch.reduce((m, n) => Math.max(m, n.createdAt ? Date.parse(n.createdAt) || 0 : 0), 0);
   return {
     title,

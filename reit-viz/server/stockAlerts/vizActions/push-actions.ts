@@ -10,6 +10,7 @@ import { ensurePushWatcher, pushWatcherRunning } from "../push";
 import { appUrl } from "../push/payload";
 import { endpointProblem, keysProblem, sendPush, vapidKeys } from "../push/send";
 import { pushStore, type PushDevice } from "../push/store";
+import { isTimeZone } from "@shared/timeZonePref";
 
 export type PushDeviceData = {
   id: string;
@@ -78,6 +79,8 @@ export async function subscribePush(input: {
   name?: string;
   channels?: string[] | null;
   systemAlerts?: boolean;
+  /** The zone the device is in. */
+  timeZone?: string;
 }): Promise<PushStatusData> {
   const sub = input?.subscription;
   const problem = endpointProblem(sub?.endpoint) ?? keysProblem({ endpoint: sub?.endpoint, keys: sub?.keys });
@@ -90,16 +93,18 @@ export async function subscribePush(input: {
     name: input.name !== undefined ? cleanName(input.name) : (prev?.name ?? cleanName(undefined)),
     channels: input.channels !== undefined ? cleanChannels(input.channels) : (prev?.channels ?? null),
     systemAlerts: typeof input.systemAlerts === "boolean" ? input.systemAlerts : (prev?.systemAlerts ?? true),
+    timeZone: isTimeZone(input.timeZone) ? input.timeZone : null,
   });
   ensurePushWatcher();
   return status(sub.endpoint);
 }
 
-/** Changes the asking device's settings. */
-export async function updatePushDevice(endpoint: string, change: { channels?: string[] | null; systemAlerts?: boolean }): Promise<PushStatusData> {
-  const next: { channels?: string[] | null; systemAlerts?: boolean } = {};
+/** Changes the asking device's settings, or records the zone it's in (viz/phone/push-time-zone.ts). */
+export async function updatePushDevice(endpoint: string, change: { channels?: string[] | null; systemAlerts?: boolean; timeZone?: string }): Promise<PushStatusData> {
+  const next: { channels?: string[] | null; systemAlerts?: boolean; timeZone?: string } = {};
   if (change && "channels" in change) next.channels = cleanChannels(change.channels);
   if (typeof change?.systemAlerts === "boolean") next.systemAlerts = change.systemAlerts;
+  if (isTimeZone(change?.timeZone)) next.timeZone = change.timeZone;
   if (!pushStore().update(endpoint, next)) throw new Error("This device isn't signed up for notifications");
   return status(endpoint);
 }

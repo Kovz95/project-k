@@ -67,7 +67,6 @@ func FormatAlertEmbed(info AlertInfo) Embed {
 	condText = truncateRunes(condText, 4096)
 
 	now := time.Now().UTC()
-	et := toET(now)
 
 	envTag := EnvironmentTag()
 	// Company name first, then ticker (e.g. "Berkshire Hathaway Inc. — BRK-B").
@@ -88,9 +87,9 @@ func FormatAlertEmbed(info AlertInfo) Embed {
 		Title:       title,
 		Description: condText,
 		Color:       color,
-		Footer: &EmbedFooter{
-			Text: fmt.Sprintf("Triggered at %s", et.Format("2006-01-02 03:04:05 PM ET")),
-		},
+		// Discord prints Timestamp after the footer, in each reader's own time:
+		// "Triggered • Today at 21:41". Footer text can't hold a ReaderTime.
+		Footer:    &EmbedFooter{Text: "Triggered"},
 		Timestamp: now.Format(time.RFC3339),
 	}
 
@@ -159,16 +158,9 @@ func FormatDuration(seconds float64) string {
 	return fmt.Sprintf("%ds", s)
 }
 
-// FormatESTTime formats a UTC time as Eastern Time.
-func FormatESTTime(t time.Time) string {
-	return toET(t).Format("2006-01-02 03:04:05 PM")
-}
-
-// toET converts a time to America/New_York timezone.
-func toET(t time.Time) time.Time {
-	loc, err := time.LoadLocation("America/New_York")
-	if err != nil {
-		return t
-	}
-	return t.In(loc)
+// ReaderTime is t as a Discord timestamp: each reader sees the date and time in
+// their own zone and language ("10 December 2026 21:40"). It works in a message's
+// content and in an embed's description and fields, not in titles or footers.
+func ReaderTime(t time.Time) string {
+	return fmt.Sprintf("<t:%d:f>", t.Unix())
 }

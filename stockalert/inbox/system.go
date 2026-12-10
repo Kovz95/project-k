@@ -54,7 +54,15 @@ type SystemEvent struct {
 	Exchange  string `json:"-"`
 }
 
-func etTime(t time.Time) string { return discord.FormatESTTime(t) + " ET" }
+// etTime writes a job's start into its stored text, always in New York time and
+// in this one format: viz finds it there and shows it in the reader's zone
+// (localizeJobLine in reit-viz/client/src/lib/timeFormat.ts).
+func etTime(t time.Time) string {
+	if loc, err := time.LoadLocation("America/New_York"); err == nil {
+		t = t.In(loc)
+	}
+	return t.Format("2006-01-02 03:04:05 PM") + " ET"
+}
 
 func count(n int, one, many string) string {
 	if n == 1 {
