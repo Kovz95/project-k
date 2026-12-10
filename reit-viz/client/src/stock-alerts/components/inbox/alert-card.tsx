@@ -26,7 +26,7 @@ import {
   formatRelative,
   groupConditions,
 } from "@/stock-alerts/lib/inbox-format";
-import { formatEventTime, formatFull, localizeJobLine } from "@/stock-alerts/lib/time-format";
+import { formatEventTime, formatFull, localizeJobLine } from "@/lib/timeFormat";
 import { currentTimeZone, useTimeZone } from "@/lib/timeZone";
 import type { InboxNotificationData } from "@/stock-alerts/actions/inbox-actions";
 import { ChannelDot, channelColorFill } from "@/stock-alerts/components/inbox/channel-color";

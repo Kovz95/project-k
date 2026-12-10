@@ -1,4 +1,4 @@
-// The time zone Stock Alerts shows its times in (docs/time-zone-plan.md §3).
+// The time zone the app shows its times in (docs/time-zone-plan.md §3, §12).
 //
 // "auto" is this device's own zone; anything else is an IANA name picked by
 // hand ("Europe/London"), which covers every device: it lives in the server's
@@ -14,6 +14,7 @@ import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
 /** "auto" or an IANA zone name. */
 export type TimeZonePref = string;
 export const AUTO_TIME_ZONE = "auto";
+/** Named when the setting covered only Stock Alerts; kept so a saved pick still counts. */
 export const TIME_ZONE_KEY = "stock-alerts:time-zone:v1";
 
 export function isTimeZone(v: unknown): v is string {

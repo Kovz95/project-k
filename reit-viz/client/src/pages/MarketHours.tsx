@@ -1,11 +1,13 @@
 // Market Hours: when each stock market's pre-market, open, close and post-market fall in
-// London time, for any date. All timetable and DST logic is in shared/marketHours.ts; this
-// page only renders it. London formatting is explicit, so the page is right on any laptop.
+// the app's time zone (lib/timeZone), for any date. All timetable and DST logic is in
+// shared/marketHours.ts; this page only renders it.
 import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Clock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { API_BASE } from "@/lib/queryClient";
 import { usePersistedState } from "@/lib/persistedState";
+import { zoneCity, zoneLabel } from "@/lib/timeFormat";
+import { useTimeZone } from "@/lib/timeZone";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -13,8 +15,8 @@ import { Hinted } from "@/components/Hinted";
 import { getHint } from "@/lib/hints/types";
 import "@/lib/hints/marketHours"; // registers the page's control hints
 import {
-  EXCHANGES, LONDON, addDays, buildHolidayMap, dateInZone, dayDelta, dayPlan, liveTradingDate, londonZoneLabel, offsetLabel,
-  statusAt, summarise, timeInZone, to12h, to12hText, tzOffsetMin, upcomingChanges, usUkGaps, zonedToUtc,
+  EXCHANGES, addDays, buildHolidayMap, dateInZone, dayDelta, dayPlan, liveTradingDate, offsetLabel,
+  statusAt, summarise, timeInZone, to12h, to12hText, tzOffsetMin, upcomingChanges, usClockGaps, zonedToUtc,
   type DayPlan, type DaySummary, type ExchangeDef, type HolidayMap, type LiveStatus, type SessionKind, type Span,
 } from "@shared/marketHours";
 
@@ -56,7 +58,7 @@ function countdown(ms: number): string {
   return d ? `${d}d ${h}h` : h ? `${h}h ${m % 60}m` : `${m}m`;
 }
 
-function LondonClock() {
+function HomeClock({ tz }: { tz: string }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);
@@ -65,12 +67,14 @@ function LondonClock() {
   const secs = String(new Date(now).getUTCSeconds()).padStart(2, "0");
   return (
     <span className="font-mono text-sm tabular-nums" data-testid="mh-clock">
-      {to12h(timeInZone(now, LONDON), secs)} <span className="text-muted-foreground">{londonZoneLabel(now)}</span>
+      {to12h(timeInZone(now, tz), secs)} <span className="text-muted-foreground">{zoneLabel(tz, now)}</span>
     </span>
   );
 }
 
 export default function MarketHours() {
+  const home = useTimeZone();
+  const city = zoneCity(home);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 30_000);
@@ -80,7 +84,7 @@ export default function MarketHours() {
   // null = live view, which follows the clock past midnight.
   const [picked, setPicked] = useState<string | null>(null);
   const [localView, setLocalView] = usePersistedState("reit-viz:market-hours:local-view", false);
-  const today = dateInZone(now, LONDON);
+  const today = dateInZone(now, home);
   const date = picked ?? today;
   const live = picked === null || picked === today;
 
@@ -112,9 +116,9 @@ export default function MarketHours() {
     return {
       ex, plan, sum: summarise(plan), live: liveStatus,
       status: liveStatus ? LIVE_LABEL[liveStatus.state] : DAY_LABEL[plan.state],
-      offsetMin: tzOffsetMin(ex.tz, noon) - tzOffsetMin(LONDON, noon),
+      offsetMin: tzOffsetMin(ex.tz, noon) - tzOffsetMin(home, noon),
     };
-  }), [date, live, now, holidays]);
+  }), [date, live, now, holidays, home]);
 
   const columns = useMemo<FilterColumn<Row>[]>(() => [
     { key: "exchange", type: "text", label: "Exchange", get: (r) => r.ex.name },
@@ -140,10 +144,10 @@ export default function MarketHours() {
     }
   });
 
-  const changes = useMemo(() => upcomingChanges(now, now + 366 * 24 * HOUR), [today]); // eslint-disable-line react-hooks/exhaustive-deps
-  const gaps = useMemo(() => usUkGaps(now, now + 366 * 24 * HOUR), [today]); // eslint-disable-line react-hooks/exhaustive-deps
+  const changes = useMemo(() => upcomingChanges(now, now + 366 * 24 * HOUR, home), [today, home]); // eslint-disable-line react-hooks/exhaustive-deps
+  const gaps = useMemo(() => usClockGaps(now, now + 366 * 24 * HOUR, home), [today, home]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const zoneFor = (r: Row) => (localView ? r.ex.tz : LONDON);
+  const zoneFor = (r: Row) => (localView ? r.ex.tz : home);
   const time = (r: Row, ms: number | null | undefined) => {
     if (ms == null) return <span className="text-muted-foreground dark:text-muted-foreground/85">—</span>;
     const tz = zoneFor(r);
@@ -165,9 +169,9 @@ export default function MarketHours() {
     );
   };
 
-  // The London day can be 23 or 25 hours long, so the axis uses real elapsed time.
-  const dayStart = zonedToUtc(date, "00:00", LONDON);
-  const dayEnd = zonedToUtc(addDays(date, 1), "00:00", LONDON);
+  // A day can be 23 or 25 hours long, so the axis uses real elapsed time.
+  const dayStart = zonedToUtc(date, "00:00", home);
+  const dayEnd = zonedToUtc(addDays(date, 1), "00:00", home);
   const dayLen = dayEnd - dayStart;
   const pct = (ms: number) => ((ms - dayStart) / dayLen) * 100;
   const ticks: number[] = [];
@@ -184,7 +188,7 @@ export default function MarketHours() {
     <div className="h-full overflow-y-auto p-4 space-y-4" data-testid="mh-page">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="flex items-center gap-2 text-sm font-semibold"><Clock className="w-4 h-4" /> Market Hours</h1>
-        <LondonClock />
+        <HomeClock tz={home} />
         <div className="flex items-center gap-1 ml-auto">
           <Hinted id="mh-prev"><Button variant="outline" size="sm" className="h-7 w-7 p-0" onClick={() => setPicked(addDays(date, -1))} data-testid="mh-prev"><ChevronLeft className="w-3.5 h-3.5" /></Button></Hinted>
           <Hinted id="mh-date">
@@ -196,12 +200,12 @@ export default function MarketHours() {
           </Hinted>
           <Hinted id="mh-next"><Button variant="outline" size="sm" className="h-7 w-7 p-0" onClick={() => setPicked(addDays(date, 1))} data-testid="mh-next"><ChevronRight className="w-3.5 h-3.5" /></Button></Hinted>
           <Hinted id="mh-today"><Button variant={live ? "secondary" : "outline"} size="sm" className="h-7 text-xs" onClick={() => setPicked(null)} data-testid="mh-today">Today</Button></Hinted>
-          <Hinted id="mh-local"><Button variant={localView ? "secondary" : "outline"} size="sm" className="h-7 text-xs" onClick={() => setLocalView((v) => !v)} data-testid="mh-local">{localView ? "Exchange time" : "London time"}</Button></Hinted>
+          <Hinted id="mh-local"><Button variant={localView ? "secondary" : "outline"} size="sm" className="h-7 text-xs" onClick={() => setLocalView((v) => !v)} data-testid="mh-local">{localView ? "Exchange time" : `${city} time`}</Button></Hinted>
         </div>
       </div>
 
       <p className="text-xs text-muted-foreground" data-testid="mh-subtitle">
-        {live ? "Each market's current or next trading day" : `Trading day of ${niceDate(date)}`}, in {localView ? "each exchange's local time" : `London time (${londonZoneLabel(dayStart + 12 * HOUR)})`}.
+        {live ? "Each market's current or next trading day" : `Trading day of ${niceDate(date)}`}, in {localView ? "each exchange's local time" : `${city} time (${zoneLabel(home, dayStart + 12 * HOUR)})`}.
         {" "}A small −1d or +1d means the time falls on the day before or after {niceDate(date)}.
       </p>
 
@@ -214,7 +218,7 @@ export default function MarketHours() {
               <th data-testid="mh-col-status"><SortHeader label="Status" columnKey="status" sort={sort} hint={getHint("mh-col-status")} hintId="mh-col-status" filter={<ColumnFilterButton cf={cf} columnKey="status" rows={rows} />} /></th>
               <th data-testid="mh-col-exchange"><SortHeader label="Exchange" columnKey="exchange" sort={sort} hint={getHint("mh-col-exchange")} hintId="mh-col-exchange" filter={<ColumnFilterButton cf={cf} columnKey="exchange" rows={rows} />} /></th>
               <th data-testid="mh-col-region"><SortHeader label="Region" columnKey="region" sort={sort} hint={getHint("mh-col-region")} hintId="mh-col-region" filter={<ColumnFilterButton cf={cf} columnKey="region" rows={rows} />} /></th>
-              <th data-testid="mh-col-offset"><SortHeader label="vs London (hours)" columnKey="offset" sort={sort} hint={getHint("mh-col-offset")} hintId="mh-col-offset" /></th>
+              <th data-testid="mh-col-offset"><SortHeader label={`vs ${city} (hours)`} columnKey="offset" sort={sort} hint={getHint("mh-col-offset")} hintId="mh-col-offset" /></th>
               <th data-testid="mh-col-pre"><SortHeader label="Pre-market" columnKey="pre" sort={sort} hint={getHint("mh-col-pre")} hintId="mh-col-pre" /></th>
               <th data-testid="mh-col-open"><SortHeader label="Open" columnKey="open" sort={sort} hint={getHint("mh-col-open")} hintId="mh-col-open" /></th>
               <th data-testid="mh-col-lunch"><SortHeader label="Lunch" columnKey="lunch" sort={sort} hint={getHint("mh-col-lunch")} hintId="mh-col-lunch" /></th>
@@ -265,14 +269,14 @@ export default function MarketHours() {
 
       <section className="rounded border border-border bg-card p-3 space-y-2" data-testid="mh-timeline">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h2 className="text-xs font-semibold">{niceDate(date)} in London</h2>
+          <h2 className="text-xs font-semibold">{niceDate(date)} in {city}</h2>
           {LEGEND.map(([cls, label]) => (
             <span key={label} className="inline-flex items-center gap-1 text-[10px] text-muted-foreground"><span className={`inline-block w-2.5 h-2.5 rounded-sm ${cls}`} />{label}</span>
           ))}
         </div>
         <div className="min-w-[640px]">
           <div className="relative ml-24 h-4 text-[9px] text-muted-foreground">
-            {ticks.map((t) => <span key={t} className="absolute -translate-x-1/2 first:translate-x-0" style={{ left: `${pct(t)}%` }}>{to12h(timeInZone(t, LONDON)).replace(":00", "")}</span>)}
+            {ticks.map((t) => <span key={t} className="absolute -translate-x-1/2 first:translate-x-0" style={{ left: `${pct(t)}%` }}>{to12h(timeInZone(t, home)).replace(":00", "")}</span>)}
           </div>
           {timeline.map(({ ex, blocks }) => (
             <div key={ex.id} className="flex items-center h-5" data-testid={`mh-lane-${ex.id}`}>
@@ -285,7 +289,7 @@ export default function MarketHours() {
                   return (
                     <span
                       key={i} className={`absolute top-0 bottom-0 ${KIND_BAR[b.kind]}`} style={{ left: `${left}%`, width: `${right - left}%` }}
-                      title={`${ex.short}: ${to12h(b.start)}–${to12h(b.end)} local, ${to12h(timeInZone(b.startUtc, LONDON))}–${to12h(timeInZone(b.endUtc, LONDON))} London`}
+                      title={`${ex.short}: ${to12h(b.start)}–${to12h(b.end)} local, ${to12h(timeInZone(b.startUtc, home))}–${to12h(timeInZone(b.endUtc, home))} ${city}`}
                       data-kind={b.kind}
                     />
                   );
@@ -301,7 +305,7 @@ export default function MarketHours() {
         <h2 className="text-xs font-semibold">Clock changes in the next 12 months</h2>
         {gaps.map((g) => (
           <p key={g.from} className="text-xs text-amber-400 dark:text-amber-400/90" data-testid="mh-gap">
-            US and UK clocks are out of step from {niceDate(g.from)} to {niceDate(g.to)}, so NYSE and Nasdaq open at {to12h(g.usOpenLondon)} in London, an hour earlier than usual.
+            US and {city} clocks are out of step from {niceDate(g.from)} to {niceDate(g.to)}, so NYSE and Nasdaq open at {to12h(g.usOpen)} in {city}{g.shiftMin ? `, ${Math.abs(g.shiftMin) === 60 ? "an hour" : `${Math.abs(g.shiftMin)} minutes`} ${g.shiftMin < 0 ? "earlier" : "later"} than usual` : ""}.
           </p>
         ))}
         <div className="space-y-1.5">
@@ -317,7 +321,7 @@ export default function MarketHours() {
             </div>
           ))}
         </div>
-        <p className="text-[11px] text-muted-foreground">Ranges are continuous trading hours in London time, before and after the change.</p>
+        <p className="text-[11px] text-muted-foreground">Ranges are continuous trading hours in {city} time, before and after the change.</p>
       </section>
 
       <p className="text-[11px] text-muted-foreground">

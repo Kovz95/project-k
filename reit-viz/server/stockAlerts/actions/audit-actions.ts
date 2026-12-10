@@ -76,8 +76,8 @@ function mapBreakdown(b: { hourly?: number; daily?: number; weekly?: number; mon
   };
 }
 
-export async function getDashboardStatsFromServer(): Promise<DashboardStatsResponse> {
-  const response = await alertClient.getDashboardStats({});
+export async function getDashboardStatsFromServer(timeZone?: string): Promise<DashboardStatsResponse> {
+  const response = await alertClient.getDashboardStats({ timeZone: timeZone || "" });
   return {
     activeAlerts: response.activeAlerts ?? 0,
     triggeredToday: response.triggeredToday ?? 0,
@@ -92,10 +92,14 @@ export async function getDashboardStatsFromServer(): Promise<DashboardStatsRespo
 export type TriggerCountByDayRow = { date: string; count: number };
 
 export async function getTriggerCountByDayFromServer(
-  days: number = 30
+  days: number = 30,
+  timeZone?: string
 ): Promise<TriggerCountByDayRow[]> {
   const clamped = Math.min(90, Math.max(7, days));
-  const response = await alertClient.getTriggerCountByDay({ days: clamped });
+  const response = await alertClient.getTriggerCountByDay({
+    days: clamped,
+    timeZone: timeZone || "",
+  });
   return (response.rows ?? []).map((r) => ({
     date: r.date ?? "",
     count: Number(r.count ?? 0),

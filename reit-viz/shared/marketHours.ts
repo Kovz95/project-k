@@ -367,8 +367,6 @@ export function timeInZone(utcMs: number, tz: string): string {
 export function dayDelta(utcMs: number, tradingDate: string, tz: string): number {
   return Math.round((Date.parse(`${dateInZone(utcMs, tz)}T12:00:00Z`) - Date.parse(`${tradingDate}T12:00:00Z`)) / DAY_MS);
 }
-/** "GMT" or "BST" for an instant. */
-export const londonZoneLabel = (utcMs: number): string => (tzOffsetMin(LONDON, utcMs) === 0 ? "GMT" : "BST");
 /** "14:30" → "2:30pm" for display. The engine stays on 24-hour strings. */
 export function to12h(hhmm: string, seconds?: string): string {
   const h = Number(hhmm.slice(0, 2));
@@ -538,39 +536,57 @@ export function clockChanges(tz: string, fromUtc: number, toUtc: number): ClockC
 export interface ChangeEffect { exchange: ExchangeDef; before: string; after: string }
 export interface ClockChangeDay { date: string; zones: ClockChange[]; effects: ChangeEffect[] }
 
-function coreRangeLondon(ex: ExchangeDef, date: string): string {
+function coreRange(ex: ExchangeDef, date: string, home: string): string {
   const cores = scheduleFor(ex, date).sessions.filter((x) => x.kind === "core");
   const open = zonedToUtc(date, cores[0].start, ex.tz);
   const close = zonedToUtc(date, cores[cores.length - 1].end, ex.tz);
-  return `${timeInZone(open, LONDON)}–${timeInZone(close, LONDON)}`;
+  return `${timeInZone(open, home)}–${timeInZone(close, home)}`;
 }
 
-/** Every upcoming clock change in London or an exchange zone, with what moves in London time. */
-export function upcomingChanges(fromUtc: number, toUtc: number): ClockChangeDay[] {
-  const zones = Array.from(new Set([LONDON, ...EXCHANGES.map((e) => e.tz)]));
+/** Every upcoming clock change in `home` (the reader's zone) or an exchange zone, with what moves in home time. */
+export function upcomingChanges(fromUtc: number, toUtc: number, home: string = LONDON): ClockChangeDay[] {
+  const zones = Array.from(new Set([home, ...EXCHANGES.map((e) => e.tz)]));
   const byDate = new Map<string, ClockChange[]>();
   for (const tz of zones) for (const c of clockChanges(tz, fromUtc, toUtc)) byDate.set(c.date, [...(byDate.get(c.date) ?? []), c]);
   return Array.from(byDate.entries()).sort((a, b) => a[0].localeCompare(b[0])).map(([date, list]) => ({
     date,
     zones: list,
-    effects: EXCHANGES.map((exchange) => ({ exchange, before: coreRangeLondon(exchange, addDays(date, -1)), after: coreRangeLondon(exchange, addDays(date, 1)) }))
+    effects: EXCHANGES.map((exchange) => ({ exchange, before: coreRange(exchange, addDays(date, -1), home), after: coreRange(exchange, addDays(date, 1), home) }))
       .filter((e) => e.before !== e.after),
   }));
 }
 
-export interface GapWindow { from: string; to: string; usOpenLondon: string }
+export interface GapWindow {
+  from: string;
+  to: string;
+  /** When US markets open in the reader's zone meanwhile, "HH:mm". */
+  usOpen: string;
+  /** Minutes later than before and after it, or null when those two differ (Sydney). */
+  shiftMin: number | null;
+}
 
-/** Stretches when US and UK clocks are out of step, so US markets open an hour off usual in London. */
-export function usUkGaps(fromUtc: number, toUtc: number): GapWindow[] {
+/** Longer than any stretch between two places' clock changes; a season isn't a gap. */
+const GAP_MAX_DAYS = 50;
+
+/** Short stretches when US clocks and those in `home` are out of step, so US markets open at an unusual hour there. */
+export function usClockGaps(fromUtc: number, toUtc: number, home: string = LONDON): GapWindow[] {
   const us = EXCHANGES[0];
-  const out: GapWindow[] = [];
-  let start: string | null = null;
-  let last = "";
+  const runs: Array<{ from: string; to: string; days: number; ahead: number }> = [];
   for (let t = Math.floor(fromUtc / DAY_MS) * DAY_MS + DAY_MS / 2; t <= toUtc; t += DAY_MS) {
     const date = new Date(t).toISOString().slice(0, 10);
-    if (tzOffsetMin(LONDON, t) - tzOffsetMin(us.tz, t) === 240) { if (!start) start = date; last = date; } // usually 300
-    else if (start) { out.push({ from: start, to: last, usOpenLondon: timeInZone(zonedToUtc(last, "09:30", us.tz), LONDON) }); start = null; }
+    const ahead = tzOffsetMin(home, t) - tzOffsetMin(us.tz, t);
+    const run = runs[runs.length - 1];
+    if (run?.ahead === ahead) { run.to = date; run.days++; } else runs.push({ from: date, to: date, days: 1, ahead });
   }
-  if (start) out.push({ from: start, to: last, usOpenLondon: timeInZone(zonedToUtc(last, "09:30", us.tz), LONDON) });
-  return out;
+  // The usual gap is the one most days have: a window that starts inside a short stretch still finds it.
+  const days = new Map<number, number>();
+  for (const r of runs) days.set(r.ahead, (days.get(r.ahead) ?? 0) + r.days);
+  const usual = Array.from(days.entries()).sort((a, b) => b[1] - a[1])[0]?.[0];
+  return runs
+    .map((r, i) => ({ r, before: runs[i - 1]?.ahead ?? runs[i + 1]?.ahead, after: runs[i + 1]?.ahead ?? runs[i - 1]?.ahead }))
+    .filter(({ r }) => r.ahead !== usual && r.days <= GAP_MAX_DAYS)
+    .map(({ r, before, after }) => ({
+      from: r.from, to: r.to, usOpen: timeInZone(zonedToUtc(r.to, "09:30", us.tz), home),
+      shiftMin: before !== undefined && before === after ? r.ahead - before : null,
+    }));
 }

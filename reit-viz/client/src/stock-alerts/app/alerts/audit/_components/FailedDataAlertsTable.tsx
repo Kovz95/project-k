@@ -10,7 +10,7 @@ import {
 } from "@/stock-alerts/components/ui/table";
 import { Button } from "@/stock-alerts/components/ui/button";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
-import { formatStamp, zoneCity } from "@/stock-alerts/lib/time-format";
+import { formatStamp, zoneCity } from "@/lib/timeFormat";
 import { useTimeZone } from "@/lib/timeZone";
 
 type FailedAlertRow = {

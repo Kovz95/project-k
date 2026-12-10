@@ -1,7 +1,7 @@
 // The zones the picker offers (docs/time-zone-plan.md §3): the exchange cities
 // first, then every zone the browser knows, found by place or by a bigger city
 // in the same zone ("Frankfurt" finds Berlin).
-import { zoneCity } from "@/stock-alerts/lib/time-format";
+import { zoneCity } from "@/lib/timeFormat";
 
 export const COMMON_ZONES = [
   "Europe/London",

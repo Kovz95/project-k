@@ -16,7 +16,7 @@ import {
   SelectValue,
 } from "@/stock-alerts/components/ui/select";
 import { getConditionStrings } from "@/stock-alerts/lib/alert-filters";
-import { formatStamp, zoneLabel } from "@/stock-alerts/lib/time-format";
+import { formatStamp, zoneLabel } from "@/lib/timeFormat";
 import { useTimeZone } from "@/lib/timeZone";
 import { formatCondition } from "@/stock-alerts/app/alerts/audit/_components/formatCondition";
 import type { AuditHistoryRow } from "../../../../../../../server/stockAlerts/gen/alert/v1/alert";

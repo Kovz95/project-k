@@ -4,7 +4,7 @@
 // both places; change them together.
 
 import type { InboxConditionData, InboxNotificationData } from "@/stock-alerts/actions/inbox-actions";
-import { formatFull, localizeJobLine } from "@/stock-alerts/lib/time-format";
+import { formatFull, localizeJobLine } from "@/lib/timeFormat";
 
 type Timeframe = { key: string; label: string; rank: number };
 

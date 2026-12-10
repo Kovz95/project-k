@@ -1,5 +1,7 @@
 // Weekly Ranks › Vs models: your ranking next to the app's automated rankings (the Rank
 // Matrix models), today and over time, and which ranked your names better afterwards.
+import { formatClock } from "@/lib/timeFormat";
+import { useTimeZone } from "@/lib/timeZone";
 import { useEffect, useMemo, useState } from "react";
 import { Loader2, Play, Square } from "lucide-react";
 import { Hinted } from "@/components/Hinted";
@@ -65,6 +67,7 @@ export interface VsModelsViewProps {
 }
 
 export function VsModelsView(p: VsModelsViewProps) {
+  const tz = useTimeZone();
   const { blob, nightly, job, loaded } = useModelRuns();
   // A nightly run may have landed since the page loaded: re-read that store on open.
   useEffect(() => { void (loaded ? refreshNightly() : loadModelRuns()); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -80,7 +83,7 @@ export function VsModelsView(p: VsModelsViewProps) {
   }))), [list, past.data]);
   const runs = useMemo(() => withDaily(saved, days), [saved, days]);
   const nightlyNote = nightly.status
-    ? `Runs automatically every trading night after the close · last nightly run ${fmtDate(nightly.status.date || nightly.status.at.slice(0, 10))} at ${new Date(nightly.status.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}${nightly.status.rankings[p.rankingKey] ? `: ${nightly.status.rankings[p.rankingKey]}` : " (this ranking wasn't in it yet)"}`
+    ? `Runs automatically every trading night after the close · last nightly run ${fmtDate(nightly.status.date || nightly.status.at.slice(0, 10))} at ${formatClock(nightly.status.at, tz)}${nightly.status.rankings[p.rankingKey] ? `: ${nightly.status.rankings[p.rankingKey]}` : " (this ranking wasn't in it yet)"}`
     : "Runs automatically every trading night after the close (from tonight, for rankings with 5+ names).";
   // Today's comparison reads the newest list, even when the models last ran a day or two before it.
   const latest = useMemo<ModelRun | null>(() => {
@@ -108,7 +111,7 @@ export function VsModelsView(p: VsModelsViewProps) {
         )}
         <span className={MUTED} data-testid="wr-vm-last">
           {!loaded ? "Loading saved runs…"
-            : latest ? `Latest reading ${latest.date === p.today ? "today" : fmtDate(latest.date)} at ${new Date(latest.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} (${latest.by === "nightly" ? "nightly run" : "your run"}) · ${runs.length} saved model reading${runs.length === 1 ? "" : "s"} for this ranking`
+            : latest ? `Latest reading ${latest.date === p.today ? "today" : fmtDate(latest.date)} at ${formatClock(latest.at, tz)} (${latest.by === "nightly" ? "nightly run" : "your run"}) · ${runs.length} saved model reading${runs.length === 1 ? "" : "s"} for this ranking`
             : "No run yet for this ranking. A run takes about a minute; each model uses the settings its own page last used (as Rank Matrix)."}
         </span>
         {busyElsewhere && <span className={MUTED}>Another ranking's run is in progress.</span>}

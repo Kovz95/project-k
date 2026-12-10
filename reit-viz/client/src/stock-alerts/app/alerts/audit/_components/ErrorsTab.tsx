@@ -4,7 +4,7 @@ import { AlertTriangleIcon, CheckCircle2Icon } from "lucide-react";
 
 import { useAuditLog } from "@/stock-alerts/lib/hooks/useAudit";
 import type { AuditHistoryRow } from "@/stock-alerts/actions/audit-actions";
-import { formatDateTime, zoneCity } from "@/stock-alerts/lib/time-format";
+import { formatDateTime, zoneCity } from "@/lib/timeFormat";
 import { useTimeZone } from "@/lib/timeZone";
 import {
   Card,

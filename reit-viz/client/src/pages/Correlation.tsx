@@ -27,7 +27,7 @@ import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
 import { fetchPairwiseCorrelation, fetchMatrixCorrelation } from "@/lib/correlationEngine";
 import type { CorrFrequency, LegTransform } from "@/lib/correlationEngine";
 import ChartPane, { withSubTransform } from "@/components/ChartPane";
-import { HourlyTimeZone } from "@/stock-alerts/viz/time-zone/TimeZonePicker";
+import { HourlyTimeZone } from "@/components/TimeZonePicker";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import { deleteIndicatorBadge, getInstances, setInstances } from "@/lib/indicatorInstances";
 import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";

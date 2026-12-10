@@ -3,7 +3,7 @@ import type { ColumnDef, FilterFn } from "@tanstack/react-table";
 import type { ScanMatch } from "../../../../../../server/stockAlerts/gen/price/v1/price";
 import { matchConditionValues, shortValueLabel, valueColumnId } from "@/stock-alerts/app/scanner/_components/conditionValues";
 import { ChartLink } from "@/stock-alerts/viz/chart-link";
-import { formatMatchDate } from "@/stock-alerts/lib/time-format";
+import { formatMatchDate } from "@/lib/timeFormat";
 
 const facetedFilterFn: FilterFn<ScanMatch> = (row, columnId, filterValue: string[]) => {
   if (!filterValue || filterValue.length === 0) return true;

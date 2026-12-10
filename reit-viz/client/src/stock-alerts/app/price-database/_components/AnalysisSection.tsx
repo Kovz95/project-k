@@ -10,7 +10,7 @@ import {
   TableRow,
 } from "@/stock-alerts/components/ui/table";
 import { Card, CardContent, CardHeader, CardTitle } from "@/stock-alerts/components/ui/card";
-import { formatBarDay, formatDate } from "@/stock-alerts/lib/time-format";
+import { formatBarDay, formatDate } from "@/lib/timeFormat";
 import { useTimeZone } from "@/lib/timeZone";
 
 function formatNum(n: number): string {

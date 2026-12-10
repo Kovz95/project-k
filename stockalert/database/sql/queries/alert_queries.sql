@@ -113,11 +113,10 @@ WHERE
   AND (CASE sqlc.arg(triggered_filter)::text
     WHEN '' THEN TRUE
     WHEN 'never' THEN last_triggered IS NULL
-    WHEN 'today' THEN last_triggered::date = CURRENT_DATE
-    WHEN 'this_week' THEN last_triggered >= CURRENT_DATE - INTERVAL '7 days'
-    WHEN 'this_month' THEN date_trunc('month', last_triggered) = date_trunc('month', CURRENT_DATE)
-    WHEN 'this_year' THEN date_trunc('year', last_triggered) = date_trunc('year', CURRENT_DATE)
-    ELSE TRUE END)
+    -- today, this_week, this_month, this_year: the caller works out the start in
+    -- the reader's time zone (apps/grpc/alert_service/days.go).
+    ELSE sqlc.narg(triggered_since)::timestamptz IS NULL
+      OR last_triggered >= sqlc.narg(triggered_since)::timestamptz END)
   AND (sqlc.arg(condition_search)::text = '' OR
     conditions::text ILIKE '%' || sqlc.arg(condition_search)::text || '%')
   -- Ticker-set filter (portfolio membership). Case-insensitive exact match on
@@ -197,11 +196,10 @@ WHERE
   AND (CASE sqlc.arg(triggered_filter)::text
     WHEN '' THEN TRUE
     WHEN 'never' THEN last_triggered IS NULL
-    WHEN 'today' THEN last_triggered::date = CURRENT_DATE
-    WHEN 'this_week' THEN last_triggered >= CURRENT_DATE - INTERVAL '7 days'
-    WHEN 'this_month' THEN date_trunc('month', last_triggered) = date_trunc('month', CURRENT_DATE)
-    WHEN 'this_year' THEN date_trunc('year', last_triggered) = date_trunc('year', CURRENT_DATE)
-    ELSE TRUE END)
+    -- today, this_week, this_month, this_year: the caller works out the start in
+    -- the reader's time zone (apps/grpc/alert_service/days.go).
+    ELSE sqlc.narg(triggered_since)::timestamptz IS NULL
+      OR last_triggered >= sqlc.narg(triggered_since)::timestamptz END)
   AND (sqlc.arg(condition_search)::text = '' OR
     conditions::text ILIKE '%' || sqlc.arg(condition_search)::text || '%')
   -- Ticker-set filter (portfolio membership). Must stay identical to

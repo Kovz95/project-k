@@ -1,17 +1,16 @@
-// "Times: London (GMT)": which zone the section's times are shown in
-// (docs/time-zone-plan.md §3). The desktop has a searchable list, in the
-// sidebar's foot and on Scheduler Status; the phone app has the phone's own
-// picker, on its More page.
+// Which zone the app's times are shown in (docs/time-zone-plan.md §3, §12). The
+// setting is the globe in the top bar; "Change" links beside some times open the
+// same searchable list. The phone app has the phone's own picker, on its More page.
 import { useId, useState } from "react";
 import { Check, Globe } from "lucide-react";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { AUTO_TIME_ZONE, deviceTimeZone, useTimeZone, useTimeZonePref } from "@/lib/timeZone";
 import { cn } from "@/lib/utils";
-import { formatClock, zoneCity, zoneName } from "@/stock-alerts/lib/time-format";
-import { allZones, COMMON_ZONES, searchZones } from "./zones";
+import { formatClock, zoneCity, zoneLabel, zoneName } from "@/lib/timeFormat";
+import { allZones, COMMON_ZONES, searchZones } from "@/lib/timeZoneList";
 
-const NOTE = "Changes the times shown in Stock Alerts and on hourly charts, on all your devices. Jobs still run when each exchange closes.";
+const NOTE = "Every time in the app is shown in this zone, on all your devices. Daily, weekly and monthly bars keep their dates, and jobs still run when each exchange closes.";
 
 function ZoneList({ onPicked }: { onPicked: () => void }) {
   const [pref, setPref] = useTimeZonePref();
@@ -60,7 +59,7 @@ function ZoneList({ onPicked }: { onPicked: () => void }) {
   );
 }
 
-export function TimeZonePicker({ variant }: { variant: "sidebar" | "link" }) {
+export function TimeZonePicker({ variant }: { variant: "nav" | "link" }) {
   const tz = useTimeZone();
   const [pref] = useTimeZonePref();
   const [open, setOpen] = useState(false);
@@ -69,16 +68,17 @@ export function TimeZonePicker({ variant }: { variant: "sidebar" | "link" }) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        {variant === "sidebar" ? (
+        {variant === "nav" ? (
           <button
             type="button"
             title={title}
-            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-muted-foreground hover:bg-muted hover:text-foreground"
-            data-testid="time-zone-sidebar"
+            aria-label={`Time zone: ${name}. Change`}
+            className="inline-flex h-7 items-center gap-1 whitespace-nowrap px-1.5 text-xs text-muted-foreground hover:text-foreground"
+            data-testid="time-zone-nav"
             data-time-zone={tz}
           >
             <Globe className="h-3.5 w-3.5 flex-shrink-0" />
-            <span className="min-w-0 flex-1 truncate">Times: {name}</span>
+            {zoneLabel(tz)}
           </button>
         ) : (
           <button type="button" title={title} className="text-xs text-primary hover:underline" data-testid="time-zone-change" data-time-zone={tz}>
@@ -86,7 +86,7 @@ export function TimeZonePicker({ variant }: { variant: "sidebar" | "link" }) {
           </button>
         )}
       </PopoverTrigger>
-      <PopoverContent side={variant === "sidebar" ? "right" : "bottom"} align={variant === "sidebar" ? "end" : "start"} className="w-72 p-0">
+      <PopoverContent side="bottom" align={variant === "nav" ? "end" : "start"} className="w-72 p-0">
         <ZoneList onPicked={() => setOpen(false)} />
       </PopoverContent>
     </Popover>

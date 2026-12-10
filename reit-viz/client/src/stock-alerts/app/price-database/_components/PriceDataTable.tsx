@@ -12,7 +12,7 @@ import {
 } from "@tanstack/react-table";
 import type { PriceRowData } from "@/stock-alerts/actions/price-database-actions";
 import { Button } from "@/stock-alerts/components/ui/button";
-import { formatBar, zoneCity } from "@/stock-alerts/lib/time-format";
+import { formatBar, zoneCity } from "@/lib/timeFormat";
 import { useTimeZone } from "@/lib/timeZone";
 import {
   DropdownMenu,

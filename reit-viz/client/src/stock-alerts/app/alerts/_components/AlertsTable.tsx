@@ -2,7 +2,7 @@
 import type { AlertData } from "@/stock-alerts/actions/alert-actions";
 import type { AlertSort, AlertSortKey } from "@/stock-alerts/lib/alert-sort";
 import { SortableTh } from "@/stock-alerts/components/sortable-th";
-import { zoneCity } from "@/stock-alerts/lib/time-format";
+import { zoneCity } from "@/lib/timeFormat";
 import { useTimeZone } from "@/lib/timeZone";
 import { AlertsTableRow } from "@/stock-alerts/app/alerts/_components/AlertsTableRow";
 

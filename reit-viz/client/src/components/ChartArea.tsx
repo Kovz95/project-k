@@ -1,3 +1,5 @@
+import { formatEventTime } from "@/lib/timeFormat";
+import { useTimeZone } from "@/lib/timeZone";
 import { useGridSplits } from "@/lib/useGridSplits";
 import { useClassTaxonomy } from "@/lib/classLevels";
 import { CreateAlertButton } from "@/stock-alerts/viz/create-alert";
@@ -384,6 +386,7 @@ export default function ChartArea({
   colorByMap: colorByMapProp,
   onColorByMapChange,
 }: ChartAreaProps) {
+  const tz = useTimeZone();
   const [isMaximized, setIsMaximized] = useState(false);
   const [maximizedPaneId, setMaximizedPaneId] = useState<number | null>(null);
   const [showViewSaveInput, setShowViewSaveInput] = useState(false);
@@ -2321,11 +2324,7 @@ export default function ChartArea({
                       ) : lastManualSaveAt ? (
                         <span>
                           Last manual save:{" "}
-                          {new Date(lastManualSaveAt).toLocaleTimeString([], {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                            second: "2-digit",
-                          })}
+                          {formatEventTime(lastManualSaveAt, tz)}
                         </span>
                       ) : (
                         <span>Not yet manually saved</span>

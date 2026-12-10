@@ -3,6 +3,8 @@
 // keeping a backup that "Recently deleted" can restore. Fundamentals uploads,
 // baskets, classifications and saved charts are not touched. Row trash icons in
 // the uploaded-workbooks table open this panel pre-filled (`request`).
+import { formatMoment } from "@/lib/timeFormat";
+import { useTimeZone } from "@/lib/timeZone";
 import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Loader2, RotateCcw, Trash2, X } from "lucide-react";
@@ -37,6 +39,7 @@ export default function DeleteTickerPanel({
   /** Data changed (delete / restore): refresh status, sources and client caches. */
   onChanged?: () => void;
 }) {
+  const tz = useTimeZone();
   const [open, setOpen] = useState(false);
   useExpandedSync("delete-ticker", open, setOpen);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -188,7 +191,7 @@ export default function DeleteTickerPanel({
                 <div key={d.id} className="flex items-center gap-2" data-testid={`delete-ticker-item-${d.ticker}`}>
                   <span className="font-mono font-semibold w-16">{d.ticker}</span>
                   <span className="text-muted-foreground flex-1 truncate">
-                    {new Date(d.deletedAt).toLocaleString()} · {fmtBytes(d.bytes)}{d.present ? " · back in the data (re-uploaded)" : ""}
+                    {formatMoment(d.deletedAt, tz)} · {fmtBytes(d.bytes)}{d.present ? " · back in the data (re-uploaded)" : ""}
                   </span>
                   {discardId === d.id ? (
                     <span className="flex items-center gap-1.5">

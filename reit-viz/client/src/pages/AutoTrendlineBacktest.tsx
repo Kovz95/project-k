@@ -1,4 +1,6 @@
 // Reconstructed from recovered-bundle/AutoTrendlineBacktest-BuiEwErn.js on 2026-06-11
+import { formatEventTime } from "@/lib/timeFormat";
+import { useTimeZone } from "@/lib/timeZone";
 import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import { parseInputSelection } from "@/lib/inputSeriesSelector";
 import { useOptimizerRunAll } from "@/lib/optimizerRunSignal";
@@ -121,6 +123,7 @@ function returnClass(val: number): string {
 // ─── Component ───────────────────────────────────────────────────────────────
 
 export default function AutoTrendlineBacktest() {
+  const tz = useTimeZone();
   const {
     universeTickers,
     filteredCount,
@@ -1047,7 +1050,7 @@ export default function AutoTrendlineBacktest() {
             )}
             {lastRunAt && (
               <span className="ml-3">
-                Last run: {new Date(lastRunAt).toLocaleTimeString()} ({lastRunTimeframe})
+                Last run: {formatEventTime(lastRunAt, tz)} ({lastRunTimeframe})
               </span>
             )}
             {skipped.length > 0 && (

@@ -118,15 +118,17 @@ first line still names the Next file they came from. How it fits together:
   switches (alerts, job status) that the shell shows above every `/discord*`
   page, plus an "alerts off" note on the sidebar's Discord heading; the worker
   reads them before each send (`stockalert/discord/delivery.go`).
-- **Time zone** (`reit-viz/docs/time-zone-plan.md`): the section shows times in the zone picked in the
-  sidebar's foot (default: the device's). `useTimeZone()` (`client/src/lib/timeZone.ts`) gives it, and only
-  `client/src/stock-alerts/lib/time-format.ts` formats a date or time: a test fails on `toLocaleDateString`,
-  `Intl.DateTimeFormat` or `America/New_York` anywhere else in the section. Moments convert; daily, weekly and
-  monthly bars are calendar days (`formatBarDay`, `formatCalendarDay`) and never do. A column heading names the
-  place, a lone time carries its abbreviation. `?tz=Europe/London` sets one page load and saves nothing. viz's hourly
-  charts (Charts and Pair Math on 1H) follow it too: `lib/chartTimeAxis.ts` formats the labels and never moves the bars,
-  whose UTC times are how panes match them. Day counts ("triggered today") are still UTC days (P3). Tests:
-  `npx tsx --test reit-viz/scripts/stock-alerts-timezone.test.ts`.
+- **Time zone** (`reit-viz/docs/time-zone-plan.md`, §12 = the whole app): every time in viz, not only this section, is
+  shown in the zone picked in the top bar (default: the device's). `useTimeZone()` (`client/src/lib/timeZone.ts`) gives
+  it, and only `client/src/lib/timeFormat.ts` formats a date or time (`formatMoment` for a "saved" or "ran" stamp): a
+  test fails on `toLocaleDateString`, `Intl.DateTimeFormat`, `America/New_York` or `new Date(x).toLocaleString()` anywhere
+  else in the client, apart from a short list with reasons. Moments convert; daily, weekly and monthly bars are calendar
+  days (`formatBarDay`, `formatCalendarDay`) and never do. Hourly research keys are New York time: show them with
+  `<BarTime>` / `formatResearchBar`. A column heading names the place, a lone time carries its abbreviation.
+  `?tz=Europe/London` sets one page load and saves nothing. On 1H charts `lib/chartTimeAxis.ts` formats the labels and
+  never moves the bars, whose UTC times are how panes match them. Day counts ("triggered today", the trigger filters)
+  send the zone to alert_service, which works out where each day starts (`apps/grpc/alert_service/days.go`). Tests:
+  `npx tsx --test reit-viz/scripts/time-zone.test.ts`.
 - Check with `node reit-viz/scripts/verify-stock-alerts.mjs [vizBase]`
   (read-only; opens each page and runs its steps, checking that each renders
   its data; it presses Add Alert's save, blocked in the browser, to check what

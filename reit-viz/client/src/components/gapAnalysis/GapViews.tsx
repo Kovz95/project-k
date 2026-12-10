@@ -1,6 +1,8 @@
 // Gap Analysis result views (docs/gap-analysis-plan.md §4): Summary, Thresholds,
 // Time to fill, Conditions, Gap log, By name. All pure over the filtered events;
 // the page owns the run, the filters and the tab.
+import { formatResearchBar } from "@/lib/timeFormat";
+import { useTimeZone } from "@/lib/timeZone";
 import { useMemo, useState } from "react";
 import {
   ResponsiveContainer, ComposedChart, LineChart, Line, Bar, XAxis, YAxis, Tooltip, CartesianGrid, Legend,
@@ -338,9 +340,10 @@ export function ConditionsView({ events, freq, horizons, hIdx, active, onPick }:
 // ─── Gap log ────────────────────────────────────────────────────────────────
 
 export function GapLogView({ events, freq, horizons, onChart }: ViewProps & { onChart: (rows: GapEvent[]) => void }) {
+  const tz = useTimeZone();
   const columns = useMemo<GapCol<GapEvent>[]>(() => [
     { key: "sym", type: "text", label: "Symbol", hint: { does: "Ticker (or A/B ratio) that gapped." }, get: (e) => e.sym },
-    { key: "key", type: "text", label: "Gap date", csv: "Gap bar", hint: { does: "Date (or hour) of the gap bar." }, get: (e) => e.key },
+    { key: "key", type: "text", label: "Gap date", csv: "Gap bar", hint: { does: "Date of the gap bar, or on hourly bars its time, in the app's time zone." }, get: (e) => formatResearchBar(e.key, tz) },
     { key: "dir", type: "cat", label: "Direction", csv: "Dir", hint: { does: "Up gap (opened above the prior bar) or down gap (opened below)." }, get: (e) => e.dir },
     { key: "sizePct", type: "num", label: "Size %", hint: { does: "Gap size as % of the fill level (the prior close, or the prior high/low for full gaps)." }, get: (e) => e.sizePct },
     { key: "sizeAtr", type: "num", label: "Size (ATRs)", csv: "Size ×ATR", hint: { does: "Gap size ÷ ATR(14) on the bar before the gap." }, get: (e) => e.sizeAtr },
@@ -358,7 +361,7 @@ export function GapLogView({ events, freq, horizons, onChart }: ViewProps & { on
     { key: "ret20", type: "num", label: "Prior 20-bar return %", csv: "Ret 20 %", hint: { does: "Return over the 20 bars up to the bar before the gap." }, get: (e) => e.snap.ret20 },
     { key: "relVol", type: "num", label: "Gap-bar volume vs 20-bar avg (×)", csv: "Rel vol", hint: { does: "Volume on the gap bar ÷ the average of the prior 20 bars.", read: "Blank for pair ratios (no volume)." }, get: (e) => e.snap.relVol },
     { key: "earnings", type: "cat", label: "Earnings", hint: { does: "Yes = an earnings report date fell between the prior bar and the gap bar." }, get: (e) => (e.earnings ? "Yes" : "No") },
-  ], [horizons, freq]);
+  ], [horizons, freq, tz]);
   const cf = useColumnFilters(columns, { persistKey: "gap-analysis-log" });
   const sort = useTableSort<GapEvent>("key", "desc", "desc", "gap-analysis-log");
   const rows = useMemo(() => {
@@ -403,11 +406,11 @@ export function GapLogView({ events, freq, horizons, onChart }: ViewProps & { on
               return (
                 <tr key={`${e.sym}|${e.key}|${e.dir}`} className="border-t border-border hover:bg-card/40" data-testid={`gapan-log-row-${idx}`}>
                   <td className="px-2 py-0.5 font-bold whitespace-nowrap">{e.sym}<OpenInChartsButton ticker={e.sym} source="Gap Analysis" className="ml-1.5" testId={`gapan-log-open-charts-${idx}`} /></td>
-                  <td className="px-2 py-0.5 whitespace-nowrap">{e.key}{e.exDiv && <span className="ml-1 text-[9px] text-amber-400" title="Ex-dividend between these bars">ex-div</span>}</td>
+                  <td className="px-2 py-0.5 whitespace-nowrap">{formatResearchBar(e.key, tz)}{e.exDiv && <span className="ml-1 text-[9px] text-amber-400" title="Ex-dividend between these bars">ex-div</span>}</td>
                   <td className={`px-2 py-0.5 ${e.dir === "up" ? "text-emerald-400" : "text-rose-400"}`}>{e.dir === "up" ? "▲" : "▼"}</td>
                   <td className="px-2 py-0.5 text-right">{e.sizePct.toFixed(2)}</td>
                   <td className="px-2 py-0.5 text-right">{numFmt(e.sizeAtr, 2)}</td>
-                  <td className="px-2 py-0.5 text-right" title={e.fillKey ? `Filled ${e.fillKey}` : "Not filled"}>{e.filled ? "Yes" : <span className="text-amber-400">open</span>}</td>
+                  <td className="px-2 py-0.5 text-right" title={e.fillKey ? `Filled ${formatResearchBar(e.fillKey, tz)}` : "Not filled"}>{e.filled ? "Yes" : <span className="text-amber-400">open</span>}</td>
                   <td className="px-2 py-0.5 text-right">{e.barsToFill ?? "—"}</td>
                   <td className="px-2 py-0.5 text-right">{e.maxFillPct.toFixed(0)}</td>
                   <td className="px-2 py-0.5 text-right">{e.maePct.toFixed(2)}</td>

@@ -1,4 +1,6 @@
 // Reconstructed from recovered-bundle/SlowStochOptimizer-BINIVNO0.js on 2026-06-11
+import { formatEventTime, formatResearchBar } from "@/lib/timeFormat";
+import { useTimeZone } from "@/lib/timeZone";
 import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { RankMinSignals, useRankMinSignals, useRankWorkspace, rankPresetProps, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
@@ -176,6 +178,7 @@ function ssBestOf(e: SSEnriched): (SSBest & { side: "Long" | "Short" }) | null {
 }
 
 export default function SlowStochOptimizer() {
+  const tz = useTimeZone();
   const [tickers, setTickers] = useState<TickerMeta[]>([]);
   const [selectedTicker, setSelectedTicker] = useState("");
   const [fetchedAt, setFetchedAt] = useState<number | null>(null);
@@ -1142,7 +1145,7 @@ export default function SlowStochOptimizer() {
                 <Hinted id="slowstoch-refresh"><Button data-testid="slowstoch-refresh" size="sm" variant="outline" onClick={handleRefresh} disabled={refreshing || !selectedTicker} className="h-7 px-2 text-xs">
                   {refreshing ? "…" : "↻"}
                 </Button></Hinted>
-                {fetchedAt && <span className="text-[10px] text-muted-foreground">{new Date(fetchedAt).toLocaleTimeString()}</span>}
+                {fetchedAt && <span className="text-[10px] text-muted-foreground">{formatEventTime(fetchedAt, tz)}</span>}
               </div>
             )}
 
@@ -1409,7 +1412,7 @@ export default function SlowStochOptimizer() {
                           className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                         ><Filter className="w-3 h-3" /> Screen</button></Hinted>
                         {firing && (
-                          <span className="text-[9px] font-mono text-muted-foreground" title={firing.lastDate ? `Last fired ${firing.lastDate}` : "Never fired"}>
+                          <span className="text-[9px] font-mono text-muted-foreground" title={firing.lastDate ? `Last fired ${formatResearchBar(firing.lastDate, tz)}` : "Never fired"}>
                             {firing.barsAgo === null ? "never" : firing.barsAgo === 0 ? "fires today" : `${firing.barsAgo}b ago`}
                           </span>
                         )}

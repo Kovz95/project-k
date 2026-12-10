@@ -1,7 +1,11 @@
-# Stock Alerts in your own time zone — plan
+# The app in your own time zone — plan
 
-**Date:** 2026-12-10 · **Status:** P1 live and checked on prod (2026-12-10, see §9). P2 and every
-1H chart built, not deployed (§11). The rest of P3, and P4, not started
+**Date:** 2026-12-10 · **Status:** P1 (§9), P2 and the 1H charts (§11) live and checked on prod (2026-12-10).
+The setting for the **whole app**, with day counts in your days, built and not deployed (§12). P4 (Discord and
+phone notification text) not started
+
+§1–§8 are the first plan, when the setting covered only the Stock Alerts section. §12 replaces what they say about
+where the setting is, and about the rest of viz.
 
 ## 1. Goal
 
@@ -47,8 +51,8 @@ summer every daily bar reads "1:00 AM". Being able to pick a zone would make thi
 - It picks a **place, not an offset**: London is GMT in winter and BST in summer, and the label says which.
 - **Saved on the server**, so one pick covers the PC, the Inbox pop-out and the iPhone app. With Automatic,
   each device uses its own clock.
-- **Where it is:** the foot of the Stock Alerts sidebar ("Times: London (GMT)"), the clock card on Scheduler
-  Status, and the phone app's More tab.
+- **Where it is:** the top bar, on every page (§12; it was the foot of the Stock Alerts sidebar), the clock card on
+  Scheduler Status, under the 1H button on Charts, and the phone app's More tab.
 - 12-hour and 24-hour formats stay as each page has them.
 
 ## 4. Rules for the code
@@ -120,7 +124,7 @@ Discord uses the reader's device, not the pick in §3.
 
 ## 6. Checks
 
-- **Unit tests** (`scripts/stock-alerts-timezone.test.ts`), with London, New York, Tokyo and Sydney, in winter, in
+- **Unit tests** (`scripts/time-zone.test.ts`), with London, New York, Tokyo and Sydney, in winter, in
   summer and in the weeks when the US and UK clocks are out of step. NYSE's daily run, 4:40 PM in New York:
 
   | Date | London |
@@ -149,14 +153,16 @@ sends a Discord message locally: P4's wording is checked in tests.
 2. **One pick for all devices**, rather than one per device.
 3. **The New York and UTC columns go** from the Scheduler table. The alternative is keeping New York as a second
    column.
-4. **Only the Stock Alerts section changes.** viz's Market Hours page is always in London time, and stays that way.
+4. ~~Only the Stock Alerts section changes; Market Hours stays in London time.~~ Changed on 2026-12-10: the setting
+   covers the whole app (§12).
 
 ## 9. P1 as built
 
 - **Files.** `client/src/lib/timeZone.ts` (the setting: `useTimeZone()`, `currentTimeZone()` outside React,
-  `?tz=`), `client/src/stock-alerts/lib/time-format.ts` (every formatter; no browser code, since the push server
-  imports it through `inbox-format.ts`), `client/src/stock-alerts/viz/time-zone/` (`TimeZonePicker`, the phone's
-  `PhoneTimeZoneRow`, and `zones.ts`, the list and its search, where "Frankfurt" finds Berlin). `formatDate.ts` and
+  `?tz=`), `client/src/lib/timeFormat.ts` (every formatter; no browser code, since the push server imports it through
+  `inbox-format.ts`), `client/src/components/TimeZonePicker.tsx` (with the phone's `PhoneTimeZoneRow`) and
+  `client/src/lib/timeZoneList.ts` (the list and its search, where "Frankfurt" finds Berlin). The last three moved
+  there from the section with §12. `formatDate.ts` and
   `formatAuditDate.ts` are gone.
 - **Where the zone is written.** A column names the place ("Last Triggered (London)"), because its rows can span a
   clock change. A time on its own carries the abbreviation of its own date ("9:40 PM GMT").
@@ -168,16 +174,16 @@ sends a Discord message locally: P4's wording is checked in tests.
   which used to split them into two cells.
 - **Still New York or UTC until P2 and P3** (since built, §11, apart from the day counts): the Scheduler table's run and
   candle columns, Exchange Hours, day counts, hourly chart axes.
-- **Checks.** `npx tsx --test scripts/stock-alerts-timezone.test.ts`: the formatters, the setting, and a search of the
+- **Checks.** `npx tsx --test scripts/time-zone.test.ts`: the formatters, the setting, and a search of the
   section's source for times formatted anywhere else (Exchange Hours is let through until P2). The checker's "time
   zone" block compares each shown time on the Scheduler's queue and the Starred cards with its own sum.
   `TestSystemEventText` pins the stored "Started … ET" line.
 - **On prod** (2026-12-10): the checker passed 123 of 123, with 49 queued runs read correctly in London and New York.
   The Starred view was empty, so three real alerts' times were put through the formatter by hand instead.
 
-## 10. The rest of viz (mostly not planned yet)
+## 10. The rest of viz, before §12
 
-The pick applies to the Stock Alerts section and to viz's hourly charts. Elsewhere:
+Until §12 the pick applied to the Stock Alerts section and to viz's hourly charts. Elsewhere:
 
 - **Charts, daily, weekly and monthly:** dates only, nothing to convert.
 - **Charts and Pair Math on 1H:** built with P2 (§11).
@@ -209,10 +215,59 @@ the axis marks, the crosshair's label and the hover readout. A new zone redraws 
 - **Two bugs fixed on the way.** On 1H, the hover readout and the Response Legs panel printed the raw bar time
   ("1796913000"). The Price Database chart treated daily bars as hourly ones; it now goes by the timeframe loaded.
 
-**Still to do in P3:** "triggered today" and activity per day in your days, and Alert Monitoring › Browse's trigger
-filter.
-
 **Checks.** `TestRunMomentsMatchText` compares the new fields with the old text for every exchange on every tab, in
 winter, in summer and in the weeks the clocks disagree. The unit tests cover the run cells, the exchange hours and the
 chart labels, and their source search now includes Exchange Hours. The checker's "time zone" block reads every run on
 the Scheduler's daily table and every open and close on Exchange Hours in London and New York.
+
+**On prod** (2026-12-10, `68e731a0`): the checker passed 125 of 125, with 50 queued runs, 50 exchanges' next runs and 90
+opens and closes read correctly in London and New York. On Charts at 1H the same bar read "2024-11-01 13:30 GMT" and
+"2024-11-01 09:30 EDT".
+
+## 12. One setting for the whole app
+
+Asked for on 2026-12-10: the time zone as a global setting, in a corner of the app.
+
+**Where it is.** The top bar's right-hand corner, on every page: a globe and the zone's abbreviation ("GMT"). It opens
+the same list as before. The copy in the Stock Alerts sidebar is gone; the Scheduler's clock card, the 1H button and
+the phone's More tab keep theirs, and they all change the one setting. A pick made when it covered only Stock Alerts
+still counts (same key, `stock-alerts:time-zone:v1`).
+
+**What follows it now, besides §9 and §11:**
+- **Market Hours**, all of it: the clock, the table, "vs London (hours)", the timeline, the clock changes and the weeks
+  US hours move (`usClockGaps(from, to, home)`, which used to be London's only).
+- **Every "saved", "updated", "ran" and "next run" time**: workspaces, baskets, uploads and the Data page, Daily and
+  Weekly Ranks, Pair Rank and its setups log, screen alerts, the screeners and optimizers, Macro, Yield Correlation,
+  Liquidity, exported charts. They read "Dec 10, 9:40 PM GMT" (`formatMoment`).
+- **Hourly research bars.** Gap Analysis, the optimizers and Event Lab key an hourly bar by New York time
+  ("2026-12-10 10:30"); it is shown as "2026-12-10 15:30 GMT" (`formatResearchBar`, `<BarTime>`). The keys don't change.
+- **Help text that names a nightly job's hour** in UTC (`localizeUtcTimes`, in `Hinted`).
+- **Today, for your own records:** new Weekly Ranks snapshots and Book entries are dated by your day.
+- **Day counts** (what was left of P3): "Triggered today", the activity chart, and the "Today / This Week / This Month /
+  This Year" filters on Alerts, Delete Alerts and Alert Monitoring › Browse.
+
+**Day counts, how.** `ListAlerts`, `SearchAlertsStream`, `GetDashboardStats` and `GetTriggerCountByDay` take a
+`time_zone`; empty or unknown means UTC, as before. `alert_service/days.go` works out when each day starts there and
+sends Postgres plain moments, so a 23- or 25-hour day is right and the database's own zone doesn't matter. The zone is
+part of the query key, and a filter sends it only when it counts days, so a new zone reloads nothing else. "Triggers
+(7d)" is still the last seven times 24 hours. The card under "Triggered Today" said "in the last 24 hours", which it
+never was: it now says "since midnight in London".
+
+**What doesn't follow it, on purpose:**
+- Daily, weekly and monthly bars and every date taken from them.
+- "Today" on the Earnings Calendar, Event Lab and Global Universe: the US trading day. Gap Analysis's "Hour of day
+  (ET)" groups by the hour of the New York session.
+- Pair Rank's saved rankings, the date in a downloaded file's name, and server logs: UTC days.
+- Discord messages and phone notifications (P4): still New York time.
+
+**Checks.**
+- `npx tsx --test scripts/time-zone.test.ts` now searches the whole client for times formatted outside `timeFormat.ts`;
+  the files allowed their own zone are listed there, each with its reason. It runs in the deploy's tests, with
+  `test-market-hours.ts`.
+- `go test ./apps/grpc/alert_service/`: the start of the day, week, month and year in London, New York and Tokyo,
+  across a clock change.
+- Before deploying, the built viz and the real alert service ran against an in-memory Postgres: four triggers on one
+  UTC day count as 4 in London, 3 in New York, 2 in Los Angeles and 1 in Tokyo, on the dashboard and in the filters. A
+  browser opened 58 pages in Los Angeles time and found no error and no time without its zone (little market data was
+  loaded, so tables that need it were empty).
+- The checker also reads the top bar, Market Hours in two zones, and that the activity chart ends on each zone's today.

@@ -29,7 +29,7 @@ import { BrowseTab } from "@/stock-alerts/app/alerts/audit/_components/BrowseTab
 import { EvaluationLogTab } from "@/stock-alerts/app/alerts/audit/_components/EvaluationLogTab";
 import { ErrorsTab } from "@/stock-alerts/app/alerts/audit/_components/ErrorsTab";
 import { FailedDataTab } from "@/stock-alerts/app/alerts/audit/_components/FailedDataTab";
-import { formatStamp, zoneCity } from "@/stock-alerts/lib/time-format";
+import { formatStamp, zoneCity } from "@/lib/timeFormat";
 import { useTimeZone } from "@/lib/timeZone";
 import type { AuditSummaryRow } from "@/stock-alerts/actions/audit-actions";
 

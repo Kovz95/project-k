@@ -3,6 +3,8 @@
 //   left   = saved snapshots (+ "as of" date jump)
 //   middle = one snapshot: its full ranking vs now, and the calls in force then
 //   right  = pair lookup ("on this date I liked A over B") + the call log
+import { formatMoment } from "@/lib/timeFormat";
+import { useTimeZone } from "@/lib/timeZone";
 import { useMemo, useState } from "react";
 import { Download, Trash2, RotateCcw, GitCompare, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -39,10 +41,6 @@ export interface HistoryViewProps {
 }
 
 const fmtDate = (d: string) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "—");
-const fmtWhen = (at: string) => {
-  const d = new Date(at);
-  return isNaN(d.getTime()) ? at : d.toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
-};
 /** Plain-English verb for a log event. */
 export function eventVerb(e: CallEvent): string {
   if (e.op === "add") return e.src === "import" ? "imported" : e.src === "duel" ? "made (duel)" : "made";
@@ -53,6 +51,7 @@ const callText = (e: { kind: "pin" | "tie"; a: string; b: string }) => `${e.a} $
 interface HistRow { ticker: string; then: number; now: number | null; delta: number | null }
 
 export function HistoryView(p: HistoryViewProps) {
+  const tz = useTimeZone();
   const sorted = useMemo(() => sortSnapshots(p.snapshots), [p.snapshots]);
   const newestFirst = useMemo(() => sorted.slice().reverse(), [sorted]);
   const [selId, setSelId] = useState<string>("");
@@ -218,7 +217,7 @@ export function HistoryView(p: HistoryViewProps) {
               )}
               <div className="text-[11px] text-muted-foreground" data-testid="wr-hist-meta">
                 Ranking dated <b className="text-foreground">{fmtDate(sel.date)}</b>
-                {sel.savedAt ? <> · saved {fmtWhen(sel.savedAt)}</> : null}
+                {sel.savedAt ? <> · saved {formatMoment(sel.savedAt, tz)}</> : null}
                 {sel.backdated ? <> · <span className="text-amber-400">backdated</span></> : null}
                 {" · "}{sel.order.length} names · {p.listName}
               </div>
@@ -299,7 +298,7 @@ export function HistoryView(p: HistoryViewProps) {
                   <div className="text-[10px] text-muted-foreground">Calls on record</div>
                   {ph.events.map((e, i) => (
                     <div key={i} className="flex gap-1.5 text-[10.5px]" data-testid="wr-hist-pair-event">
-                      <span className="text-muted-foreground whitespace-nowrap">{fmtWhen(e.at)}</span>
+                      <span className="text-muted-foreground whitespace-nowrap">{formatMoment(e.at, tz)}</span>
                       <span className="font-mono">{callText(e)}</span>
                       <span className="text-muted-foreground">{eventVerb(e)}</span>
                     </div>
@@ -342,7 +341,7 @@ export function HistoryView(p: HistoryViewProps) {
           {logRows.slice(0, LOG_SHOW).map((e, i) => (
             <div key={`${e.at}-${i}`} className="text-[10.5px] leading-snug" data-testid="wr-hist-log-row">
               <div className="flex gap-1.5">
-                <span className="text-muted-foreground whitespace-nowrap">{fmtWhen(e.at)}</span>
+                <span className="text-muted-foreground whitespace-nowrap">{formatMoment(e.at, tz)}</span>
                 <span className={`font-mono ${e.op === "remove" ? "line-through text-muted-foreground" : e.kind === "tie" ? "text-violet-300" : ""}`}>{callText(e)}</span>
               </div>
               <div className="pl-2 text-muted-foreground">{eventVerb(e)}{e.note ? ` — ${e.note}` : ""}</div>

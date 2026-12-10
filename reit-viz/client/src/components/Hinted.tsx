@@ -9,6 +9,8 @@ import { HelpCircle } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { getExplainer, getHint, hintText, type Explainer, type Hint } from "@/lib/hints/types";
+import { localizeUtcTimes } from "@/lib/timeFormat";
+import { useTimeZone } from "@/lib/timeZone";
 import { cn } from "@/lib/utils";
 
 type Side = "top" | "bottom" | "left" | "right";
@@ -26,6 +28,12 @@ export interface HintedProps {
   children: React.ReactElement;
 }
 
+/** Mounted only while the tooltip is open. A job's "22:45 UTC" reads in the app's time zone. */
+function HintBody({ text }: { text: string }) {
+  const tz = useTimeZone();
+  return <>{localizeUtcTimes(text, tz)}</>;
+}
+
 /** Hover tooltip for one control, text from the registered page catalog. Falls back to
  *  rendering the child untouched when no hint is registered (so a missing entry is a
  *  test failure, never a runtime one). */
@@ -41,7 +49,7 @@ export function Hinted({ id, hint, side = "bottom", align = "center", span, clas
     <Tooltip>
       <TooltipTrigger asChild data-hint-id={id} data-hint={text}>{trigger}</TooltipTrigger>
       <TooltipContent side={side} align={align} className="max-w-[28rem] whitespace-pre-line text-xs leading-snug" data-testid={`hint-${id}`}>
-        {text}
+        <HintBody text={text} />
       </TooltipContent>
     </Tooltip>
   );

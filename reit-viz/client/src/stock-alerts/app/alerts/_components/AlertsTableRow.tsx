@@ -6,7 +6,7 @@ import type { AlertData } from "@/stock-alerts/actions/alert-actions";
 import { getConditionStrings } from "@/stock-alerts/lib/alert-filters";
 import { alertTickerLabel } from "@/stock-alerts/lib/alert-sort";
 import { ChartLink } from "@/stock-alerts/viz/chart-link";
-import { formatDateTime } from "@/stock-alerts/lib/time-format";
+import { formatDateTime } from "@/lib/timeFormat";
 import { useTimeZone } from "@/lib/timeZone";
 
 function formatConditions(conditions: unknown): string {

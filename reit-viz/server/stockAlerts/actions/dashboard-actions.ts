@@ -24,8 +24,11 @@ export type DashboardStats = {
   error?: string;
 };
 
-/** Stats for the dashboard KPI cards. Uses GetDashboardStats RPC (lightweight). Never throws; returns fallback and optional error. */
-export async function getDashboardStats(): Promise<DashboardStats> {
+/**
+ * Stats for the dashboard KPI cards. Uses GetDashboardStats RPC (lightweight). Never throws; returns fallback and optional error.
+ * "Triggered today" is the day in `timeZone` (UTC without one).
+ */
+export async function getDashboardStats(timeZone?: string): Promise<DashboardStats> {
   const fallback: DashboardStats = {
     activeAlerts: 0,
     triggeredToday: 0,
@@ -33,7 +36,7 @@ export async function getDashboardStats(): Promise<DashboardStats> {
     triggersLast7d: 0,
   };
   try {
-    const data = await getDashboardStatsFromServer();
+    const data = await getDashboardStatsFromServer(timeZone);
     return {
       activeAlerts: data.activeAlerts,
       triggeredToday: data.triggeredToday,
@@ -54,13 +57,14 @@ export type TriggerCountByDay = { date: string; count: number }[];
 
 /** Alert trigger counts by day for the activity chart. Uses GetTriggerCountByDay RPC (same source as dashboard stats). Never throws. */
 export async function getTriggerCountByDay(
-  days: number = 90
+  days: number = 90,
+  timeZone?: string
 ): Promise<TriggerCountByDay> {
   const clampedDays = Math.min(90, Math.max(7, days));
   try {
-    return await getTriggerCountByDayFromServer(clampedDays);
+    return await getTriggerCountByDayFromServer(clampedDays, timeZone);
   } catch {
-    return fillEmptyDays(clampedDays);
+    return emptyDays(clampedDays, timeZone);
   }
 }
 
@@ -97,15 +101,17 @@ export async function getDashboardAlerts(
   }
 }
 
-function fillEmptyDays(days: number): TriggerCountByDay {
-  const result: TriggerCountByDay = [];
-  const start = new Date();
-  start.setDate(start.getDate() - days);
-  start.setHours(0, 0, 0, 0);
-  for (let d = 0; d < days; d++) {
-    const day = new Date(start);
-    day.setDate(day.getDate() + d);
-    result.push({ date: day.toISOString().slice(0, 10), count: 0 });
+/** The last `days` calendar days in `timeZone`, ending today, with no triggers. */
+function emptyDays(days: number, timeZone?: string, now: Date = new Date()): TriggerCountByDay {
+  let today: string;
+  try {
+    today = new Intl.DateTimeFormat("en-CA", { timeZone: timeZone || "UTC" }).format(now);
+  } catch {
+    today = now.toISOString().slice(0, 10);
   }
-  return result;
+  const end = Date.parse(`${today}T00:00:00Z`);
+  return Array.from({ length: days }, (_, i) => ({
+    date: new Date(end - (days - 1 - i) * 86_400_000).toISOString().slice(0, 10),
+    count: 0,
+  }));
 }

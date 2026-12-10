@@ -258,6 +258,10 @@ export type ConditionOption = {
 
 const EMPTY_PORTFOLIO_SENTINEL = "__empty_portfolio__";
 
+/** The zone to send with a "last triggered" filter: none for the ones that don't count days. */
+export const triggeredTimeZone = (filter: string, timeZone?: string): string | undefined =>
+  filter === "All" || filter === "Never" ? undefined : timeZone;
+
 /**
  * Build the server-side filter object from the full filter state.
  *
@@ -265,10 +269,14 @@ const EMPTY_PORTFOLIO_SENTINEL = "__empty_portfolio__";
  * (the caller resolves it against the portfolios query). When a portfolio is
  * selected but has no holdings we send a sentinel ticker so the result set is
  * empty rather than silently unfiltered.
+ *
+ * `tz` is the zone whose days "Today", "This Week", … count in. It is sent
+ * only with those, so a change of zone reloads nothing else.
  */
 export function toServerFilters(
   filters: AlertFiltersState,
-  portfolioTickers?: string[]
+  portfolioTickers?: string[],
+  tz?: string
 ): SearchAlertsFilters {
   // Prefer the more specific value: a picked/typed condition (`conditionSearch`,
   // an exact expression or free text — which already contains the indicator)
@@ -281,6 +289,7 @@ export function toServerFilters(
   const search = filters.searchText.trim() || filters.nameSearch.trim() || undefined;
 
   const list = (values: string[]) => (values.length > 0 ? values : undefined);
+  const timeZone = triggeredTimeZone(filters.triggeredFilter, tz);
 
   let tickers: string[] | undefined;
   if (filters.portfolioId) {
@@ -297,6 +306,7 @@ export function toServerFilters(
     countries: list(filters.countries),
     triggeredFilter:
       filters.triggeredFilter !== "All" ? filters.triggeredFilter : undefined,
+    timeZone,
     conditionSearch,
     tickers,
     // The sidebar labels are plural ("Stocks"/"ETFs") but stock_metadata.asset_type

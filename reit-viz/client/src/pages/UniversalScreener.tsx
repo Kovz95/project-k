@@ -8,6 +8,8 @@
 // Evaluation runs through the shared buildBacktestResult kernel via
 // lib/universalSweep; signal definitions live in lib/universalSignalCatalog.
 
+import { formatMoment } from "@/lib/timeFormat";
+import { useTimeZone } from "@/lib/timeZone";
 import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { CreateAlertButton } from "@/stock-alerts/viz/create-alert";
 import { universalSetupPrefill } from "@/stock-alerts/viz/universal-prefill";
@@ -213,6 +215,7 @@ function retColor(v: number | null | undefined): string {
 }
 
 export default function UniversalScreener() {
+  const tz = useTimeZone();
   const { baskets } = useBaskets();
   const [, navigate] = useLocation();
   const [workbookTickers, setWorkbookTickers] = useState<TickerRow[]>([]);
@@ -1424,8 +1427,8 @@ export default function UniversalScreener() {
         </div>
         {lastRunAt && (
           <Hinted id="uhs-staleness"><span className="text-[10px] text-muted-foreground" data-testid="uhs-staleness">
-            Library built {new Date(lastRunAt).toLocaleString()}
-            {refreshedAt && ` · firing refreshed ${new Date(refreshedAt).toLocaleString()}`}
+            Library built {formatMoment(lastRunAt, tz)}
+            {refreshedAt && ` · firing refreshed ${formatMoment(refreshedAt, tz)}`}
             {loadedScopeDesc && ` · ${loadedScopeDesc}`}
             {/* The bars the library was built on (its labels like "252d" count those bars). */}
             {(() => { const b = rowsSettings().barMode ?? "daily"; return b !== "daily" ? ` · ${b} bars` : ""; })()}

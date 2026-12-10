@@ -1,5 +1,8 @@
 // Reconstructed from recovered-bundle/ROCOptimizer-BRhXmIfg.js on 2026-06-12
 
+import { BarTime } from "@/components/BarTime";
+import { formatResearchBar } from "@/lib/timeFormat";
+import { useTimeZone } from "@/lib/timeZone";
 import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { RankMinSignals, useRankMinSignals, useRankWorkspace, rankPresetProps, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
@@ -367,7 +370,7 @@ function SignalDatesTable({ dates, persistKey, variant }: { dates: SignalDate[];
           )}
           {shown.map((d, di) => (
             <tr key={di} className={grid ? undefined : "border-t border-border/20"}>
-              <td className={`${cellPad} text-foreground`}>{d.date}</td>
+              <td className={`${cellPad} text-foreground`}><BarTime at={d.date} /></td>
               <td className={`${cellPad} text-right ${retCls(d.ret1m)}`}>{d.ret1m !== null ? pctSigned(d.ret1m) : "—"}</td>
               <td className={`${cellPad} text-right ${retCls(d.ret3m)}`}>{d.ret3m !== null ? pctSigned(d.ret3m) : "—"}</td>
               <td className={`${cellPad} text-right ${retCls(d.ret6m)}`}>{d.ret6m !== null ? pctSigned(d.ret6m) : "—"}</td>
@@ -482,6 +485,7 @@ function getTickerCurrentROCFormatted(ticker: TickerResult, cfg: RocConfig | und
 // ─── Main component ───────────────────────────────────────────────────────────
 
 export default function ROCOptimizer() {
+  const tz = useTimeZone();
   const [tickers, setTickers] = useState<any[]>([]);
   const [selectedTicker, setSelectedTicker] = useState("");
   const [inputSelection, setInputSelection] = usePersistedState("roc-input-selection", defaultInputSelection);
@@ -2893,7 +2897,7 @@ export default function ROCOptimizer() {
                            
                             className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                           ><LineChart className="w-3 h-3" /> Plot</button></Hinted>
-                          <span className="text-[9px] font-mono text-muted-foreground" title={gridFiring.lastDate ? `Last fired ${gridFiring.lastDate}` : "Never fired"}>
+                          <span className="text-[9px] font-mono text-muted-foreground" title={gridFiring.lastDate ? `Last fired ${formatResearchBar(gridFiring.lastDate, tz)}` : "Never fired"}>
                             {gridFiring.barsAgo === null ? "never" : gridFiring.barsAgo === 0 ? "fires today" : `${gridFiring.barsAgo}b ago`}
                           </span>
                         </div>
@@ -3403,7 +3407,7 @@ export default function ROCOptimizer() {
                                       className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                                     ><Filter className="w-3 h-3" /> Screen</button></Hinted>
                                     {sideFiring && (
-                                      <span className="text-[9px] font-mono text-muted-foreground" title={sideFiring.lastDate ? `Last fired ${sideFiring.lastDate}` : "Never fired"}>
+                                      <span className="text-[9px] font-mono text-muted-foreground" title={sideFiring.lastDate ? `Last fired ${formatResearchBar(sideFiring.lastDate, tz)}` : "Never fired"}>
                                         {sideFiring.barsAgo === null ? "never" : sideFiring.barsAgo === 0 ? "fires today" : `${sideFiring.barsAgo}b ago`}
                                       </span>
                                     )}

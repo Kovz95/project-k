@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -35,6 +36,7 @@ func nonNilStrings(s []string) []string {
 type alertSearchFilters struct {
 	search          string
 	triggeredFilter string
+	triggeredSince  pgtype.Timestamptz // start of that filter's window, in the reader's zone
 	conditionSearch string
 	exchanges       []string
 	timeframes      []string
@@ -80,6 +82,7 @@ func (f alertSearchFilters) searchParams(lim, off int32, sort alertSort) db.Sear
 		FilterTimeframes:     f.timeframes,
 		FilterCountries:      f.countries,
 		TriggeredFilter:      f.triggeredFilter,
+		TriggeredSince:       f.triggeredSince,
 		ConditionSearch:      f.conditionSearch,
 		FilterAssetTypes:     f.assetTypes,
 		FilterEconomies:      f.economies,
@@ -105,6 +108,7 @@ func (f alertSearchFilters) countParams() db.CountSearchAlertsParams {
 		FilterTimeframes:     f.timeframes,
 		FilterCountries:      f.countries,
 		TriggeredFilter:      f.triggeredFilter,
+		TriggeredSince:       f.triggeredSince,
 		ConditionSearch:      f.conditionSearch,
 		FilterAssetTypes:     f.assetTypes,
 		FilterEconomies:      f.economies,
@@ -125,6 +129,7 @@ func filtersFromListRequest(req *alertv1.ListAlertsRequest) alertSearchFilters {
 	return alertSearchFilters{
 		search:          req.GetSearch(),
 		triggeredFilter: req.GetTriggeredFilter(),
+		triggeredSince:  triggeredSince(req.GetTriggeredFilter(), time.Now(), dayZone(req.GetTimeZone())),
 		conditionSearch: req.GetConditionSearch(),
 		exchanges:       nonNilStrings(req.GetExchanges()),
 		timeframes:      nonNilStrings(req.GetTimeframes()),
@@ -148,6 +153,7 @@ func filtersFromStreamRequest(req *alertv1.SearchAlertsStreamRequest) alertSearc
 	return alertSearchFilters{
 		search:          req.GetSearch(),
 		triggeredFilter: req.GetTriggeredFilter(),
+		triggeredSince:  triggeredSince(req.GetTriggeredFilter(), time.Now(), dayZone(req.GetTimeZone())),
 		conditionSearch: req.GetConditionSearch(),
 		exchanges:       nonNilStrings(req.GetExchanges()),
 		timeframes:      nonNilStrings(req.GetTimeframes()),

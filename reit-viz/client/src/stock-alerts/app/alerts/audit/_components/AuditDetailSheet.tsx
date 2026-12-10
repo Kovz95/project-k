@@ -27,7 +27,7 @@ import {
   auditDetailSheetOpenAtom,
   auditSelectedAlertIdAtom,
 } from "@/stock-alerts/lib/store/audit";
-import { formatStamp, zoneCity } from "@/stock-alerts/lib/time-format";
+import { formatStamp, zoneCity } from "@/lib/timeFormat";
 import { useTimeZone } from "@/lib/timeZone";
 import { formatCondition } from "@/stock-alerts/app/alerts/audit/_components/formatCondition";
 import { useMemo } from "react";

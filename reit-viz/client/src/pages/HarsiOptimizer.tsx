@@ -1,4 +1,6 @@
 // Reconstructed from recovered-bundle/HarsiOptimizer-BXuhMFq0.js on 2026-06-11
+import { formatEventTime, formatResearchBar } from "@/lib/timeFormat";
+import { useTimeZone } from "@/lib/timeZone";
 import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { RankMinSignals, useRankMinSignals, useRankWorkspace, rankPresetProps, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
@@ -603,6 +605,7 @@ function HarsiRow({
 // ── Main Component ─────────────────────────────────────────────────────────────
 
 export default function HarsiOptimizer() {
+  const tz = useTimeZone();
   const [allTickers, setAllTickers] = useState<TickerMeta[]>([]);
   const [selectedTicker, setSelectedTicker] = useState("");
   const [lastFetchedAt, setLastFetchedAt] = useState<number | null>(null);
@@ -2357,7 +2360,7 @@ export default function HarsiOptimizer() {
                   </Button></Hinted>
                   {lastFetchedAt && (
                     <span className="text-[10px] text-muted-foreground">
-                      {new Date(lastFetchedAt).toLocaleTimeString()}
+                      {formatEventTime(lastFetchedAt, tz)}
                     </span>
                   )}
                 </div>
@@ -2857,7 +2860,7 @@ export default function HarsiOptimizer() {
                             className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                           ><Filter className="w-3 h-3" /> Screen</button></Hinted>
                           {firing && (
-                            <span className="text-[9px] font-mono text-muted-foreground" title={firing.lastDate ? `Last fired ${firing.lastDate}` : "Never fired"}>
+                            <span className="text-[9px] font-mono text-muted-foreground" title={firing.lastDate ? `Last fired ${formatResearchBar(firing.lastDate, tz)}` : "Never fired"}>
                               {firing.barsAgo === null ? "never" : firing.barsAgo === 0 ? "fires today" : `${firing.barsAgo}b ago`}
                             </span>
                           )}

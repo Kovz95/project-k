@@ -4,7 +4,7 @@ import { ChevronRightIcon, ExternalLinkIcon, LayoutDashboardIcon, LogOutIcon } f
 import Link from "@/stock-alerts/lib/nav";
 import { SECTION_GROUPS } from "@/stock-alerts/shell/pages";
 import { isStandalone, leavePhoneApp } from "@/lib/phoneApp";
-import { PhoneTimeZoneRow } from "@/stock-alerts/viz/time-zone/TimeZonePicker";
+import { PhoneTimeZoneRow } from "@/components/TimeZonePicker";
 import { PushSettings } from "./PushSettings";
 
 /** Pages the tab bar already has. */

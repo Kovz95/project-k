@@ -1,5 +1,6 @@
 // Ported from stockalert/apps/ui/web/lib/hooks/useAudit.ts (the Next UI, deleted in P8 Step 5).
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useTimeZone } from "@/lib/timeZone";
 import {
   getAuditSummary,
   getPerformanceMetrics,
@@ -51,9 +52,10 @@ export function useAuditLog(params: AuditLogParams) {
 }
 
 export function useTriggerCountByDay(days: number) {
+  const tz = useTimeZone();
   return useQuery({
-    queryKey: [...AUDIT_KEY, "trigger-count-by-day", days],
-    queryFn: () => getTriggerCountByDayFromServer(days),
+    queryKey: [...AUDIT_KEY, "trigger-count-by-day", days, tz],
+    queryFn: () => getTriggerCountByDayFromServer(days, tz),
   });
 }
 

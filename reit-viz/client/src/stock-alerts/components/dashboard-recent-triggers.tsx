@@ -5,7 +5,7 @@ import { Button } from "@/stock-alerts/components/ui/button";
 import { Badge } from "@/stock-alerts/components/ui/badge";
 import { Skeleton } from "@/stock-alerts/components/ui/skeleton";
 import { ChevronRightIcon, ZapIcon } from "lucide-react";
-import { formatStamp, zoneLabel } from "@/stock-alerts/lib/time-format";
+import { formatStamp, zoneLabel } from "@/lib/timeFormat";
 import { useTimeZone } from "@/lib/timeZone";
 import { formatCondition } from "@/stock-alerts/app/alerts/audit/_components/formatCondition";
 

@@ -4,7 +4,7 @@ import type { PriceRowData } from "@/stock-alerts/actions/price-database-actions
 import { Button } from "@/stock-alerts/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/stock-alerts/components/ui/card";
 import { DownloadIcon, FileSpreadsheetIcon } from "lucide-react";
-import { formatBarDay, formatDate } from "@/stock-alerts/lib/time-format";
+import { formatBarDay, formatDate } from "@/lib/timeFormat";
 import { useTimeZone } from "@/lib/timeZone";
 
 function formatCellTime(iso: string | null): string {

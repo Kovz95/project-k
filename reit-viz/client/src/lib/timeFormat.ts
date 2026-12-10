@@ -1,11 +1,11 @@
-// How the Stock Alerts section writes times (docs/time-zone-plan.md §4): the
-// only place in it that formats a clock time or a date. Plain functions that
-// take the zone, because the server uses some of them (push notifications);
-// components get the zone from useTimeZone() (client/src/lib/timeZone.ts).
+// How the app writes times (docs/time-zone-plan.md §4): the only place that
+// turns a moment into text. Plain functions that take the zone, because the
+// server uses some of them (push notifications); components get the zone from
+// useTimeZone() (lib/timeZone.ts).
 //
-// A moment (a run, a trigger, an hourly bar) is shown in the chosen zone. A
-// calendar day (a daily, weekly or monthly bar) is a date and never converts:
-// formatBarDay, formatBar with intraday false, and formatCalendarDay.
+// A moment (a run, a save, a trigger, an hourly bar) is shown in the chosen
+// zone. A calendar day (a daily, weekly or monthly bar) is a date and never
+// converts: formatBarDay, formatBar with intraday false, and formatCalendarDay.
 import { dayDelta, zonedToUtc } from "@shared/marketHours";
 
 type Instant = Date | string | number | null | undefined;
@@ -145,10 +145,25 @@ export function formatEventTime(v: Instant, tz: string, now: Date = new Date()):
   return dayKey(d, tz) === dayKey(now, tz) ? time : `${formatter("en-US", tz, { month: "short", day: "numeric" }).format(d)}, ${time}`;
 }
 
+/** A save, an upload or a run: "Dec 10, 9:40 PM GMT", with the year when it isn't this one. */
+export function formatMoment(v: Instant, tz: string, now: Date = new Date()): string {
+  const d = toDate(v);
+  if (!d) return NONE;
+  const sameYear = dayKey(d, tz).slice(0, 4) === dayKey(now, tz).slice(0, 4);
+  const f = formatter("en-US", tz, { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }), hour: "numeric", minute: "2-digit" });
+  return `${f.format(d)} ${zoneLabel(tz, d)}`;
+}
+
 /** "Dec 10, 2026". */
 export function formatDate(v: Instant, tz: string): string {
   const d = toDate(v);
   return d ? formatter("en-US", tz, { dateStyle: "medium" }).format(d) : NONE;
+}
+
+/** "Thu, Dec 10, 2026": a day's heading over the things that happened in it. */
+export function formatWeekdayDate(v: Instant, tz: string): string {
+  const d = toDate(v);
+  return d ? formatter("en-US", tz, { weekday: "short", month: "short", day: "numeric", year: "numeric" }).format(d) : NONE;
 }
 
 /** "Dec 10, 2026, 9:40 PM". The column says which zone. */
@@ -195,6 +210,20 @@ export function localizeJobLine(line: string, tz: string): string {
     const hour = (Number(hh) % 12) + (half === "PM" ? 12 : 0);
     return formatFull(zonedToUtc(date, `${String(hour).padStart(2, "0")}:${mm}`, NEW_YORK) + Number(ss) * 1000, tz);
   });
+}
+
+// Hourly research runs key their bars by the New York clock (lib/hourlyBars, lib/gapBars).
+const NEW_YORK_BAR = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})$/;
+
+/** A research bar's key as text: "2026-12-10 10:30" (New York) is "2026-12-10 15:30 GMT" in London; a date stays a date. */
+export function formatResearchBar(key: string, tz: string): string {
+  const m = NEW_YORK_BAR.exec(key);
+  return m ? formatHourlyBar(zonedToUtc(m[1], m[2], NEW_YORK) / 1000, tz) : key;
+}
+
+/** Help text naming a nightly job's hour: "runs at 22:45 UTC" reads "runs at 10:45 PM GMT" in London. */
+export function localizeUtcTimes(text: string, tz: string, now: Date = new Date()): string {
+  return text.replace(/\b(\d{2}:\d{2}) UTC\b/g, (_m, hhmm: string) => formatClock(`${dayKey(now, "UTC")}T${hhmm}:00Z`, tz));
 }
 
 // ── an exchange's own hours, in the chosen zone ──

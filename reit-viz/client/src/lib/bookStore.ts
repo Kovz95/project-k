@@ -6,6 +6,8 @@
 // through setBook(); every other page reads it through the built-in "Book" tag column
 // (id sys-book, Long / Short) this module publishes, so any filter row, ticker picker
 // or tag-aware table can filter by the book without visiting /book.
+import { dayInZone } from "@/lib/timeFormat";
+import { currentTimeZone } from "@/lib/timeZone";
 import { useSyncExternalStore } from "react";
 import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
 import { BOOK_TAG_COLUMN_ID, setVirtualTagColumn } from "@/lib/tickerTagsCore";
@@ -50,10 +52,9 @@ export const BOOK_WINDOWS = [60, 120, 252, 504] as const;
 export const BOOK_TOPKS = [3, 5, 10] as const;
 export const BOOK_DEFAULTS: BookBlob = { v: 1, longs: [], shorts: [], window: 252, freq: "daily", topK: 5, hideBook: false, scope: null };
 
-/** Today as local YYYY-MM-DD. */
+/** Today in the app's time zone, YYYY-MM-DD. */
 export function bookToday(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return dayInZone(new Date(), currentTimeZone());
 }
 
 function normPositions(v: unknown): BookPosition[] {

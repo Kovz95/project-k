@@ -5,7 +5,7 @@
 // and nothing else. Daily, weekly and monthly bars are dates and keep the
 // chart library's own labels.
 import { TickMarkType, type IChartApi, type Time } from "lightweight-charts";
-import { formatHourlyBar, formatHourlyCrosshair, formatHourlyTick } from "@/stock-alerts/lib/time-format";
+import { formatHourlyBar, formatHourlyCrosshair, formatHourlyTick } from "@/lib/timeFormat";
 
 const MARKS: Partial<Record<TickMarkType, "year" | "month" | "day">> = {
   [TickMarkType.Year]: "year",

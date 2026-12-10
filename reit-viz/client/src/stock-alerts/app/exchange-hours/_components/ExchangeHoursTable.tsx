@@ -24,7 +24,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/stock-alerts/componen
 import { ChevronUp, ChevronDown, ChevronsUpDown } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useTimeZone } from "@/lib/timeZone";
-import { dayInZone, formatClock, formatDayClock, formatWallClock as to12h, sessionTime, zoneCity, zoneLabel, type SessionTime } from "@/stock-alerts/lib/time-format";
+import { dayInZone, formatClock, formatDayClock, formatWallClock as to12h, sessionTime, zoneCity, zoneLabel, type SessionTime } from "@/lib/timeFormat";
 import { useExchangeHours, type ExchangeHoursData } from "@/stock-alerts/lib/hooks/useScheduler";
 
 type Row = ExchangeHoursData["rows"][number];

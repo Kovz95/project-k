@@ -2,7 +2,7 @@
 // Re-run with TZ=Asia/Tokyo: results must not depend on the machine's timezone.
 import {
   EXCHANGES, LONDON, addDays, buildHolidayMap, clockChanges, dateInZone, dayDelta, dayPlan, isUsDst, liveTradingDate,
-  normaliseFmpHolidays, offsetLabel, statusAt, summarise, timeInZone, to12h, to12hText, upcomingChanges, usUkGaps, zonedToUtc, type HolidayMap,
+  normaliseFmpHolidays, offsetLabel, statusAt, summarise, timeInZone, to12h, to12hText, upcomingChanges, usClockGaps, zonedToUtc, type HolidayMap,
 } from "../shared/marketHours";
 
 let failures = 0;
@@ -141,9 +141,9 @@ eq(clockChanges(LONDON, y0, y1).map((c) => c.date), ["2027-03-28", "2027-10-31"]
 eq(clockChanges("America/New_York", y0, y1).map((c) => c.date), ["2027-03-14", "2027-11-07"], "New York changes");
 eq(clockChanges("Australia/Sydney", y0, y1).map((c) => c.date), ["2027-04-04", "2027-10-03"], "Sydney changes");
 eq(clockChanges("Asia/Tokyo", y0, y1), [], "Tokyo never changes");
-eq(usUkGaps(y0, y1), [
-  { from: "2027-03-14", to: "2027-03-27", usOpenLondon: "13:30" },
-  { from: "2027-10-31", to: "2027-11-06", usOpenLondon: "13:30" },
+eq(usClockGaps(y0, y1), [
+  { from: "2027-03-14", to: "2027-03-27", usOpen: "13:30", shiftMin: -60 },
+  { from: "2027-10-31", to: "2027-11-06", usOpen: "13:30", shiftMin: -60 },
 ], "US/UK gap windows");
 const spring = upcomingChanges(y0, y1).find((c) => c.date === "2027-03-14")!;
 eq(spring.effects.find((e) => e.exchange.id === "us"), { exchange: ex("us"), before: "14:30–21:00", after: "13:30–20:00" }, "US change shifts NYSE");

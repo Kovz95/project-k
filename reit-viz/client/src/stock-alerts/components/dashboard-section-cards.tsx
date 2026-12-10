@@ -9,6 +9,8 @@ import {
   CardTitle,
 } from "@/stock-alerts/components/ui/card";
 import { useDashboardStats } from "@/stock-alerts/lib/hooks/useDashboard";
+import { zoneCity } from "@/lib/timeFormat";
+import { useTimeZone } from "@/lib/timeZone";
 import type { DashboardTimeframeBreakdown } from "@/stock-alerts/actions/dashboard-actions";
 import {
   BellIcon,
@@ -69,6 +71,7 @@ function StatCard({
 
 export function DashboardSectionCards() {
   const { data: stats, isLoading, error } = useDashboardStats();
+  const tz = useTimeZone();
 
   if (error) {
     return (
@@ -131,7 +134,7 @@ export function DashboardSectionCards() {
         <StatCard
           description="Triggered Today"
           value={stats.triggeredToday}
-          footer="Triggers in the last 24 hours"
+          footer={`Triggers since midnight in ${zoneCity(tz)}`}
           icon={TrendingUpIcon}
           badge={
             stats.triggeredToday > 0 ? (

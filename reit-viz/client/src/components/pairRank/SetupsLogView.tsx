@@ -8,6 +8,8 @@
 //   <Hinted id="prk-setups-log-col-calls"> <Hinted id="prk-setups-log-col-tmb"> <Hinted id="prk-setups-log-col-ic">
 //   <Hinted id="prk-setups-log-col-spread"> <Hinted id="prk-setups-log-col-hit"> <Hinted id="prk-setups-log-col-status">
 //   <Hinted id="prk-setups-log-stat-tmb"> <Hinted id="prk-setups-log-stat-ic"> <Hinted id="prk-setups-log-stat-spread"> <Hinted id="prk-setups-log-stat-hit">
+import { formatMoment } from "@/lib/timeFormat";
+import { useTimeZone } from "@/lib/timeZone";
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, BookOpen, Pause, Play, Trash2, RefreshCw } from "lucide-react";
@@ -31,11 +33,6 @@ const fmtT = (v: number | null | undefined) => (v == null || !Number.isFinite(v)
 const fmtPct = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "—" : `${(v * 100).toFixed(0)}%`);
 const signCls = (v: number | null | undefined) => (v == null || !Number.isFinite(v) || v === 0 ? "" : v > 0 ? "text-emerald-400" : "text-red-400");
 const tCls = (t: number | null | undefined) => (t == null ? "text-muted-foreground" : t >= 2 ? "text-emerald-400" : t <= -2 ? "text-red-400" : Math.abs(t) >= 1.5 ? "text-amber-300" : "text-muted-foreground");
-const fmtWhen = (iso: string | null | undefined) => {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-};
 const CALL_ROWS = 60;
 
 interface Scored { meta: SetupsLogEntry; manual: boolean; scored: ScoredEntry }
@@ -56,6 +53,7 @@ async function loadScoringBars(legs: string[]): Promise<Record<string, SetupsBar
 }
 
 export function SetupsLogView({ legs, settings, h }: { legs: string[]; settings: SetupsLogSettings; h: number }) {
+  const tz = useTimeZone();
   const qc = useQueryClient();
   const logsQ = useQuery({
     queryKey: ["setups-log"], queryFn: listSetupsLogs, retry: false,
@@ -148,9 +146,9 @@ export function SetupsLogView({ legs, settings, h }: { legs: string[]; settings:
             </div>
           </div>
           <div className="text-[11px] text-muted-foreground" data-testid="prk-setups-log-status">
-            {st.running ? "checking now…" : log.lastStatus ?? "not checked yet"}{log.lastRunAt && !st.running ? ` (${fmtWhen(log.lastRunAt)})` : ""}
+            {st.running ? "checking now…" : log.lastStatus ?? "not checked yet"}{log.lastRunAt && !st.running ? ` (${formatMoment(log.lastRunAt, tz)})` : ""}
             {" · "}next month-end <span className="text-foreground" data-testid="prk-setups-log-next">{st.nextMonthEnd}</span>
-            {st.nextScheduledAt ? ` · nightly check ${fmtWhen(st.nextScheduledAt)}` : ""}
+            {st.nextScheduledAt ? ` · nightly check ${formatMoment(st.nextScheduledAt, tz)}` : ""}
             {" · "}<span data-testid="prk-setups-log-count">{log.entries.length}</span> logged
           </div>
           {tabSpec && !sameSetupsLogSpec(log.spec, tabSpec) && (
@@ -230,6 +228,7 @@ function statusText(H: ScoredHorizon): string {
 }
 
 function EntriesTable({ scored, h, label, sel, onSel }: { scored: Scored[]; h: number; label: string; sel: string | null; onSel: (d: string) => void }) {
+  const tz = useTimeZone();
   const rows = [...scored].sort((a, b) => (a.meta.asOf < b.meta.asOf ? 1 : -1));
   const th = (t: string, hint: string, right = true) => <th className={`${HEAD_CELL} px-2 py-1 ${right ? "text-right" : "text-left"}`}><Hinted id={hint} span><span className="text-muted-foreground">{t}</span></Hinted></th>;
   return (
@@ -248,7 +247,7 @@ function EntriesTable({ scored, h, label, sel, onSel }: { scored: Scored[]; h: n
               <tr key={s.meta.id} onClick={() => onSel(s.meta.asOf)} className={`border-b border-border/30 cursor-pointer hover:bg-accent/30 ${sel === s.meta.asOf ? "bg-accent/40" : ""}`}
                 data-testid={`prk-setups-log-row-${s.meta.asOf}`} data-status={H?.status ?? ""} data-calls={H?.calls.n ?? 0} data-spread={H?.calls.meanBp ?? ""} data-tmb={H?.rank.topMinusBottomBp ?? ""} data-kind={tag[0]}>
                 <td className="px-2 py-1 font-mono">{s.meta.asOf}</td>
-                <td className="px-2 py-1"><span className="text-muted-foreground">{fmtWhen(s.meta.loggedAt)}</span> <span className={`px-1 rounded text-[10px] ${tag[1]}`} title={s.manual ? "Forced for a past date through the API — not part of the record" : s.meta.late ? "Written after the next session's close (a missed night caught up)" : "Written before the next session's close"}>{tag[0]}</span></td>
+                <td className="px-2 py-1"><span className="text-muted-foreground">{formatMoment(s.meta.loggedAt, tz)}</span> <span className={`px-1 rounded text-[10px] ${tag[1]}`} title={s.manual ? "Forced for a past date through the API — not part of the record" : s.meta.late ? "Written after the next session's close (a missed night caught up)" : "Written before the next session's close"}>{tag[0]}</span></td>
                 <td className="px-2 py-1 text-right font-mono" title={`engine ${s.meta.engine}`}>{s.meta.legs}</td>
                 <td className="px-2 py-1 text-muted-foreground">{H ? statusText(H) : "—"}</td>
                 <td className="px-2 py-1 text-right font-mono">{H?.calls.n ?? "—"}</td>

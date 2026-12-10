@@ -1,15 +1,12 @@
 // Banner for a template's saved ticker list (lib/universePin.ts). Shows which
 // list the page is running on and what changed between the saved list and the
 // live definition, with a one-click switch between the two.
+import { formatDate } from "@/lib/timeFormat";
+import { useTimeZone } from "@/lib/timeZone";
 import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useMemo, useState } from "react";
 import { ListChecks, X } from "lucide-react";
 import { diffUniverse, type UniversePin } from "@/lib/universePin";
-
-function fmtDate(iso: string): string {
-  const d = new Date(iso);
-  return Number.isFinite(d.getTime()) ? d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
-}
 
 function Names({ label, names, tone, testId }: { label: string; names: string[]; tone: string; testId: string }) {
   const [open, setOpen] = useState(false);
@@ -40,6 +37,7 @@ export function UniversePinBanner({
   testIdPrefix?: string;
   className?: string;
 }) {
+  const tz = useTimeZone();
   const s = pin.state;
   const diff = useMemo(() => (s ? diffUniverse(s.tickers, liveTickers) : { added: [], dropped: [] }), [s, liveTickers]);
   const missing = useMemo(() => {
@@ -48,7 +46,7 @@ export function UniversePinBanner({
     return s.tickers.filter((t) => !a.has(t.toUpperCase()));
   }, [s, available]);
   if (!s) return null;
-  const date = fmtDate(s.savedAt);
+  const date = formatDate(s.savedAt, tz);
   const same = !diff.added.length && !diff.dropped.length;
   const running = s.mode === "exact" ? s.tickers.length - missing.length : liveTickers.length;
 

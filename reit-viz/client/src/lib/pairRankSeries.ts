@@ -11,6 +11,7 @@
 //                    intraday prints. Judge series that ARE daily (estimates,
 //                    ratings, drift) are carried forward onto the hourly axis by
 //                    extraPanelsFor → alignDailyToIntraday (strictly-before rule).
+import { formatHourlyBar } from "@/lib/timeFormat";
 import { getMetricSeries, type TimeValue } from "@/lib/dataService";
 import { fetchIntradayBars } from "@/lib/fetchIntradayBars";
 import { intradayTimeKey, type BasisMode, type Frequency } from "@/lib/pairRank";
@@ -49,5 +50,5 @@ export function sessionCloses(series: TimeValue[]): TimeValue[] {
   return out;
 }
 
-/** Human form of a panel's last key: hourly keys show their UTC time. */
-export const fmtAxisKey = (k: string): string => (k.length > 10 ? `${k.replace("T", " ")} UTC` : k);
+/** Human form of a panel's last key: an hourly key is a UTC time, shown in the chosen zone. */
+export const fmtAxisKey = (k: string, tz: string): string => (k.length > 10 ? formatHourlyBar(Date.parse(`${k}:00Z`) / 1000, tz) : k);

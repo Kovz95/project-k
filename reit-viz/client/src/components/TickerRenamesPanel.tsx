@@ -3,6 +3,8 @@
 // custom charts, annotations — via /api/ticker-renames (server/tickerRenames.ts).
 // Shows saved references to tickers missing from the workbook, a preview of
 // what a rename would touch, and the applied renames with Undo.
+import { formatDate } from "@/lib/timeFormat";
+import { useTimeZone } from "@/lib/timeZone";
 import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronRight, Loader2, Replace, Undo2 } from "lucide-react";
@@ -39,6 +41,7 @@ const KIND_LABEL: Record<Hit["kind"], string> = {
 };
 
 export default function TickerRenamesPanel({ refreshKey }: { refreshKey?: unknown }) {
+  const tz = useTimeZone();
   const [open, setOpen] = useState(false);
   useExpandedSync("ticker-renames", open, setOpen);
   const [dangling, setDangling] = useState<Dangling[] | null>(null);
@@ -171,7 +174,7 @@ export default function TickerRenamesPanel({ refreshKey }: { refreshKey?: unknow
               {[...renames].reverse().slice(0, 8).map((r) => (
                 <div key={r.id} className="flex items-center gap-2" data-testid={`ticker-renames-record-${r.from}-${r.to}`}>
                   <span className="font-mono">{r.from} → {r.to}</span>
-                  <span className="text-muted-foreground flex-1 truncate" title={r.places.join("\n")}>{new Date(r.appliedAt).toLocaleDateString()} · {r.changed} refs{r.undoneAt ? " · undone" : ""}</span>
+                  <span className="text-muted-foreground flex-1 truncate" title={r.places.join("\n")}>{formatDate(r.appliedAt, tz)} · {r.changed} refs{r.undoneAt ? " · undone" : ""}</span>
                   {!r.undoneAt && (
                     <button className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground" onClick={() => void undo(r)} disabled={busy} data-testid={`ticker-renames-undo-${r.from}-${r.to}`}><Undo2 className="w-3 h-3" /> Undo</button>
                   )}

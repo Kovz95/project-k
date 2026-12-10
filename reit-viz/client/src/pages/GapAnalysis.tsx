@@ -8,6 +8,8 @@
 // gapAnalysis.worker.ts). Bars: lib/gapBars. Views: components/gapAnalysis/GapViews.
 // The Open gaps tab is the Gap Fill screener (pages/GapFillScreener, embedded).
 
+import { formatMoment, formatResearchBar } from "@/lib/timeFormat";
+import { currentTimeZone, useTimeZone } from "@/lib/timeZone";
 import { GlobalPickButton } from "@/components/GlobalTickerPicker";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
@@ -117,6 +119,7 @@ const slimEvents = (rows: GapEvent[]) => (rows.length <= MAX_PERSIST_EVENTS ? ro
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 
 export default function GapAnalysis({ initialTab }: { initialTab?: Tab } = {}) {
+  const tz = useTimeZone();
   const [settings, setSettings] = usePersistedState<Settings>("reit-viz:gap-analysis:settings", DEFAULT_SETTINGS);
   const s: Settings = { ...DEFAULT_SETTINGS, ...settings };
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setSettings((p) => ({ ...DEFAULT_SETTINGS, ...p, [k]: v }));
@@ -299,7 +302,7 @@ export default function GapAnalysis({ initialTab }: { initialTab?: Tab } = {}) {
     }
     sendConfigToCharts({
       ticker: sym,
-      label: `Gap ${rows[0].dir} ${rows[0].sizePct.toFixed(2)}% · ${rows[0].key}${rows[0].filled ? ` → filled ${rows[0].fillKey}` : " (open)"}`,
+      label: `Gap ${rows[0].dir} ${rows[0].sizePct.toFixed(2)}% · ${formatResearchBar(rows[0].key, currentTimeZone())}${rows[0].fillKey ? ` → filled ${formatResearchBar(rows[0].fillKey, currentTimeZone())}` : " (open)"}`,
       source: "research:gapanalysis",
       indicators: [],
       signals: rows.map((e) => ({ date: e.date, direction: e.dir, type: "gap", label: `${e.dir === "up" ? "▲" : "▼"} gap ${e.sizePct.toFixed(1)}%` })),
@@ -509,7 +512,7 @@ export default function GapAnalysis({ initialTab }: { initialTab?: Tab } = {}) {
           {runError && <div className="text-[11px] text-rose-400" data-testid="gapan-error">{runError}</div>}
           {runInfo && !running && (
             <div className="text-[10px] text-muted-foreground" data-testid="gapan-run-info">
-              Last run: {runInfo.label} · {runInfo.freq} · {runInfo.type === "open" ? "open gaps" : "full gaps"}{runInfo.freq === "hourly" ? ` (${runInfo.hourlyMode === "session" ? "session opens" : "every bar"})` : ""} · {events.length.toLocaleString()} gaps over {runInfo.names} {runInfo.names === 1 ? "series" : "series"} · {new Date(runInfo.at).toLocaleString()}
+              Last run: {runInfo.label} · {runInfo.freq} · {runInfo.type === "open" ? "open gaps" : "full gaps"}{runInfo.freq === "hourly" ? ` (${runInfo.hourlyMode === "session" ? "session opens" : "every bar"})` : ""} · {events.length.toLocaleString()} gaps over {runInfo.names} {runInfo.names === 1 ? "series" : "series"} · {formatMoment(runInfo.at, tz)}
               {runInfo.truncated && <span className="text-amber-400"> · stopped at {MAX_EVENTS.toLocaleString()} gaps: raise the minimum size or narrow the scope</span>}
               {stale && <span className="text-amber-400"> · settings changed since: Run again</span>}
               {events.length > MAX_PERSIST_EVENTS && <span> · too many gaps to keep across a reload</span>}

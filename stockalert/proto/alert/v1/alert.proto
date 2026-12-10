@@ -73,6 +73,9 @@ message ListAlertsRequest {
   string sort_by = 21;
   // Descending when true (Z→A, newest first). Ignored when sort_by is empty.
   bool sort_desc = 22;
+  // Zone whose calendar days triggered_filter counts in ("Europe/London").
+  // Empty or unknown = UTC.
+  string time_zone = 23;
 }
 
 message ListAlertsResponse {
@@ -104,6 +107,8 @@ message SearchAlertsStreamRequest {
   // Restrict to alerts whose ticker is in this set (case-insensitive). Used to
   // filter by portfolio membership. Empty = no filter.
   repeated string tickers = 18;
+  // Zone whose calendar days triggered_filter counts in. Empty or unknown = UTC.
+  string time_zone = 19;
 }
 
 message SearchAlertsStreamChunk {
@@ -226,7 +231,10 @@ message BulkUpdateLastTriggeredResponse {
 // ---------------------------------------------------------------------------
 
 // GetDashboardStats: lightweight aggregates for dashboard KPI cards (no large payloads).
-message GetDashboardStatsRequest {}
+message GetDashboardStatsRequest {
+  // Zone whose day "triggered today" counts ("Europe/London"). Empty or unknown = UTC.
+  string time_zone = 1;
+}
 
 // Counts split by timeframe (hourly, daily, weekly) for dashboard breakdown.
 message DashboardTimeframeBreakdown {
@@ -238,7 +246,7 @@ message DashboardTimeframeBreakdown {
 
 message GetDashboardStatsResponse {
   int32 active_alerts = 1;      // COUNT(*) FROM alerts
-  int32 triggered_today = 2;     // COUNT(*) FROM alert_audits WHERE alert_triggered AND timestamp today
+  int32 triggered_today = 2;     // COUNT(*) FROM alert_audits WHERE alert_triggered AND timestamp today (in the request's time_zone)
   int32 watched_symbols = 3;     // COUNT(DISTINCT ticker/ratio) FROM alerts
   int32 triggers_last_7d = 4;    // COUNT(*) FROM alert_audits WHERE alert_triggered AND timestamp last 7d
   DashboardTimeframeBreakdown active_alerts_by_timeframe = 5;
@@ -249,6 +257,8 @@ message GetDashboardStatsResponse {
 // GetTriggerCountByDay: trigger counts per day from alert_audits (same source as dashboard stats).
 message GetTriggerCountByDayRequest {
   int32 days = 1;  // 7-90, default 30
+  // Zone whose calendar days are counted ("Europe/London"). Empty or unknown = UTC.
+  string time_zone = 2;
 }
 
 message TriggerCountRow {

@@ -1,4 +1,5 @@
 // Ported from stockalert/apps/ui/web/app/alerts/_components/AlertsContainer.tsx (the Next UI, deleted in P8 Step 5).
+import { useTimeZone } from "@/lib/timeZone";
 import * as React from "react";
 import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { Button } from "@/stock-alerts/components/ui/button";
@@ -53,6 +54,7 @@ export function AlertsContainer() {
   };
 
   // Debounce filter changes so typing doesn't spam the server.
+  const tz = useTimeZone();
   const [debounced, setDebounced] = React.useState(filters);
   React.useEffect(() => {
     const timer = setTimeout(() => {
@@ -71,8 +73,8 @@ export function AlertsContainer() {
   );
 
   const serverFilters = React.useMemo(
-    () => toServerFilters(debounced, portfolioTickers),
-    [debounced, portfolioTickers]
+    () => toServerFilters(debounced, portfolioTickers, tz),
+    [debounced, portfolioTickers, tz]
   );
 
   const hasClientFilters = needsClientFiltering(debounced);

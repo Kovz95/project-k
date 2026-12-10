@@ -1,6 +1,8 @@
 // Alerts inbox (docs/screen-alerts-plan.md): the nightly runs' NEW hits by
 // day, plus every alert's settings (on/off, mode, cooldown), last-run status
 // and Run now. Clicking a hit opens its screen with the alert's settings.
+import { formatDateTime, formatFull, formatMoment, formatRunAt, formatWeekdayDate, zoneCity } from "@/lib/timeFormat";
+import { useTimeZone } from "@/lib/timeZone";
 import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { CreateAlertButton } from "@/stock-alerts/viz/create-alert";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
@@ -60,7 +62,6 @@ const SCREEN_LABEL: Record<string, string> = {
   "heatmap-conviction": "Heatmap conviction",
   "val-rerate": "Re-Rate + Residence",
 };
-const dayOf = (iso: string) => new Date(iso).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
 
 function openChart(subject: string) {
   const i = subject.indexOf("/");
@@ -69,6 +70,7 @@ function openChart(subject: string) {
 }
 
 export default function Alerts() {
+  const tz = useTimeZone();
   const [, setLocation] = useLocation();
   const [alerts, setAlerts] = useState<AlertWithUnread[]>([]);
   const [run, setRun] = useState<AlertRunState | null>(null);
@@ -131,7 +133,7 @@ export default function Alerts() {
   const groups = useMemo(() => {
     const out: { day: string; alerts: { alertId: number; name: string; hits: AlertInboxHit[] }[] }[] = [];
     for (const h of shownHits) {
-      const day = dayOf(h.runAt);
+      const day = formatWeekdayDate(h.runAt, tz);
       let g = out.find((x) => x.day === day);
       if (!g) out.push((g = { day, alerts: [] }));
       let ag = g.alerts.find((x) => x.alertId === h.alertId);
@@ -139,7 +141,7 @@ export default function Alerts() {
       ag.hits.push(h);
     }
     return out;
-  }, [shownHits]);
+  }, [shownHits, tz]);
   const unreadTotal = alerts.reduce((s, a) => s + a.unread, 0);
 
   const openHit = async (h: AlertInboxHit) => {
@@ -163,11 +165,11 @@ export default function Alerts() {
         {run?.running ? (
           <span className="flex items-center gap-1 text-[11px] text-muted-foreground" data-testid="alerts-running"><Loader2 className="w-3 h-3 animate-spin" /> running {run.done}/{run.total}…</span>
         ) : run?.lastSummary ? (
-          <span className="text-[11px] text-muted-foreground" data-testid="alerts-last-run" title={run.lastFinishedAt ?? ""}>last run: {run.lastSummary}</span>
+          <span className="text-[11px] text-muted-foreground" data-testid="alerts-last-run" title={run.lastFinishedAt ? formatFull(run.lastFinishedAt, tz) : ""}>last run: {run.lastSummary}</span>
         ) : null}
         {!run?.running && run?.nextScheduledAt && (
-          <span className="text-[11px] text-muted-foreground" data-testid="alerts-next-run" title={run.nextScheduledAt}>
-            next nightly run: {new Date(run.nextScheduledAt).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}
+          <span className="text-[11px] text-muted-foreground" data-testid="alerts-next-run" title={formatFull(run.nextScheduledAt, tz)}>
+            next nightly run: {formatRunAt(run.nextScheduledAt, tz)}
           </span>
         )}
         <Button size="sm" variant="outline" className="h-7 text-xs gap-1" disabled={!!run?.running || !alerts.some((a) => a.enabled)} onClick={() => void runNow()} data-testid="alerts-run-all">
@@ -202,8 +204,8 @@ export default function Alerts() {
             <span className="text-muted-foreground">{SCREEN_LABEL[a.screenId] ?? a.screenId}</span>
             {a.unread > 0 && <span className="px-1.5 rounded bg-primary/15 text-primary font-mono" data-testid={`alert-unread-${a.id}`}>{a.unread} new</span>}
             <span className="flex-1" />
-            <span className={`truncate max-w-[22rem] ${a.lastStatus?.startsWith("error") ? "text-destructive" : "text-muted-foreground"}`} title={a.lastRunAt ?? ""} data-testid={`alert-status-${a.id}`}>
-              {a.lastRunAt ? `${new Date(a.lastRunAt).toLocaleString()} · ${a.lastStatus}` : "not run yet"}
+            <span className={`truncate max-w-[22rem] ${a.lastStatus?.startsWith("error") ? "text-destructive" : "text-muted-foreground"}`} title={a.lastRunAt ? formatFull(a.lastRunAt, tz) : ""} data-testid={`alert-status-${a.id}`}>
+              {a.lastRunAt ? `${formatMoment(a.lastRunAt, tz)} · ${a.lastStatus}` : "not run yet"}
             </span>
             <select className="h-6 px-1 bg-background border border-border rounded" value={a.mode} onChange={(e) => void updateAlert(a.id, { mode: e.target.value as "new" | "every" })} data-testid={`alert-mode-${a.id}`}>
               <option value="new">only new</option>
@@ -224,7 +226,7 @@ export default function Alerts() {
               {runs.length === 0 ? <span className="text-muted-foreground">No runs yet.</span> : (
                 <table className="w-full max-w-2xl">
                   <thead className="sticky top-0 z-20 bg-card [&_th]:bg-card"><tr className="text-muted-foreground text-left">
-                    <th className="font-normal pr-3"><Hinted id="alert-run-col-ran" hint="When the alert ran (your local time)." span><span>Ran</span></Hinted></th>
+                    <th className="font-normal pr-3"><Hinted id="alert-run-col-ran" hint="When the alert ran." span><span>Ran ({zoneCity(tz)})</span></Hinted></th>
                     <th className="font-normal pr-3"><Hinted id="alert-run-col-data" hint="Last date of data the run screened." span><span>Data to</span></Hinted></th>
                     <th className="font-normal pr-3 text-right"><Hinted id="alert-run-col-hits" hint="Names that passed the screen on this run." span><span>Hits</span></Hinted></th>
                     <th className="font-normal pr-3 text-right"><Hinted id="alert-run-col-new" hint={{ does: "Hits posted to the inbox: names not seen within the cooldown window (only-new mode).", read: "Every-hit mode posts all hits. The first run of an only-new alert is a silent baseline and posts 0." }} span><span>New hits</span></Hinted></th>
@@ -234,7 +236,7 @@ export default function Alerts() {
                   <tbody>
                     {runs.slice(0, 15).map((r) => (
                       <tr key={r.id} data-testid="alert-history-row">
-                        <td className="pr-3">{new Date(r.ran_at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</td>
+                        <td className="pr-3">{formatDateTime(r.ran_at, tz)}</td>
                         <td className="pr-3">{r.data_date ?? "–"}</td>
                         <td className="pr-3 text-right">{r.error ? "–" : r.hit_count}</td>
                         <td className="pr-3 text-right">{r.error ? "–" : r.new_count}</td>

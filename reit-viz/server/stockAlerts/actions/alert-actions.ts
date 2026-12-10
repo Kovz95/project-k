@@ -141,6 +141,8 @@ export type SearchAlertsFilters = {
   timeframes?: string[];
   countries?: string[];
   triggeredFilter?: string;
+  /** Zone whose calendar days `triggeredFilter` counts in (UTC without one). */
+  timeZone?: string;
   conditionSearch?: string;
   // Market-data filters, resolved server-side against stock_metadata.
   assetTypes?: string[];
@@ -175,6 +177,7 @@ function toFilterRequest(filters: SearchAlertsFilters) {
     countries: filters.countries || [],
     triggeredFilter:
       TRIGGERED_FILTER_MAP[filters.triggeredFilter || ""] || filters.triggeredFilter || "",
+    timeZone: filters.timeZone || "",
     conditionSearch: filters.conditionSearch || "",
     assetTypes: filters.assetTypes || [],
     economies: filters.economies || [],

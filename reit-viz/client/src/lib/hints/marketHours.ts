@@ -9,18 +9,18 @@ export const HINT_PAGE: HintPageSpec = {
 
 export const MH_HINTS: HintCatalog = {
   "mh-date": {
-    does: "Show each market's sessions for this trading date, converted to London time for that date.",
-    read: "Pick a date past a clock change to see what moves: on 16 Mar 2027 NYSE opens 1:30pm in London.",
+    does: "Show each market's sessions for this trading date, converted to your time zone for that date.",
+    read: "Pick a date past a clock change to see what moves: on 16 Mar 2027 NYSE opens 1:30pm in London, not 2:30pm.",
   },
   "mh-prev": { does: "Go back one day." },
   "mh-next": { does: "Go forward one day." },
   "mh-today": {
     does: "Return to live view: each market's current or next trading day, with live status and countdowns.",
-    note: "Asian markets can already be on tomorrow's trading day in the London evening, and a market on its weekend shows its next session.",
+    note: "Asian markets can already be on tomorrow's trading day in your evening, and a market on its weekend shows its next session.",
   },
   "mh-local": {
-    does: "Switch the table between London time and each exchange's own local time.",
-    note: "The timeline always stays in London time.",
+    does: "Switch the table between your time zone and each exchange's own local time.",
+    note: "The timeline always stays in your time zone, the one picked with the globe in the top bar.",
   },
   "mh-col-status": {
     does: "Live state in today's view; the kind of day (Trading, Early close, Holiday, Weekend) on any other date.",
@@ -29,8 +29,8 @@ export const MH_HINTS: HintCatalog = {
   "mh-col-exchange": { does: "The market. Hover a name for its caveats and how its times were checked." },
   "mh-col-region": { does: "Americas, Europe or Asia-Pacific." },
   "mh-col-offset": {
-    does: "Hours the exchange's clock is ahead of or behind London on this date.",
-    read: "This changes during the year even for markets with no DST, because London's clock moves.",
+    does: "Hours the exchange's clock is ahead of or behind yours on this date.",
+    read: "This can change during the year even for markets with no daylight saving time, when your own clock moves.",
   },
   "mh-col-pre": {
     does: "The session before the open.",

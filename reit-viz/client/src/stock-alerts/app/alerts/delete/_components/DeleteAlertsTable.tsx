@@ -2,7 +2,7 @@
 import { useAtomValue, useSetAtom } from "jotai";
 import type { AlertData } from "@/stock-alerts/actions/alert-actions";
 import { Checkbox } from "@/stock-alerts/components/ui/checkbox";
-import { formatDateTime, zoneCity } from "@/stock-alerts/lib/time-format";
+import { formatDateTime, zoneCity } from "@/lib/timeFormat";
 import { useTimeZone } from "@/lib/timeZone";
 import { deleteAlertsSelectedAtom } from "@/stock-alerts/lib/store/delete-alerts";
 import {

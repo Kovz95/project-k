@@ -12,7 +12,7 @@ import {
 } from "@/stock-alerts/lib/hooks/useScheduler";
 import type { Timeframe } from "@/stock-alerts/lib/hooks/useScheduler";
 import type { SchedulerStatusData } from "@/stock-alerts/actions/scheduler-actions";
-import { formatRunAt } from "@/stock-alerts/lib/time-format";
+import { formatRunAt } from "@/lib/timeFormat";
 import { useTimeZone } from "@/lib/timeZone";
 import { toast } from "sonner";
 

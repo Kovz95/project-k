@@ -12,7 +12,6 @@ import { ExternalLink, Loader2 } from "lucide-react";
 import Link from "@/stock-alerts/lib/nav";
 import { InboxNavBadge } from "@/stock-alerts/components/inbox/inbox-nav-badge";
 import { DiscordDeliveryBar, DiscordOffNote } from "@/stock-alerts/viz/discord-delivery/DiscordDelivery";
-import { TimeZonePicker } from "@/stock-alerts/viz/time-zone/TimeZonePicker";
 import { cn } from "@/lib/utils";
 import { OLD_SITE, SECTION_GROUPS } from "./pages";
 import { stockAlertsQueryClient } from "./queryClient";
@@ -113,9 +112,6 @@ function Sidebar() {
           })}
         </div>
       ))}
-      </div>
-      <div className="border-t border-border p-1">
-        <TimeZonePicker variant="sidebar" />
       </div>
     </aside>
   );

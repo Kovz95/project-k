@@ -6,6 +6,8 @@
 // Yahoo daily close × volume, FX-converted to USD, 63 trading days ≈ 3 months.
 // The server cache refreshes daily, so the buckets re-rank every day on load.
 
+import { formatMoment } from "@/lib/timeFormat";
+import { useTimeZone } from "@/lib/timeZone";
 import { getClassTaxonomy, visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useClassTaxonomy } from "@/lib/classLevels";
 import { useEffect, useMemo, useState, useCallback, useRef } from "react";
@@ -186,14 +188,8 @@ const CLOSES_PAGE = 200;
 
 const fmtCorr = (c: number | null | undefined): string => (c == null ? "—" : c.toFixed(2));
 
-// Nightly-refresh timestamp arrives as UTC ISO; show it in local 12-hour time.
-const fmtRefreshTime = (iso: string): string => {
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return iso;
-  return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true });
-};
-
 export default function LiquidityCapacity() {
+  const tz = useTimeZone();
   const { universeTickers } = useUniverse();
   const [allTickers, setAllTickers] = useState<TickerMeta[]>([]);
   useEffect(() => { fetchWorkbookTickers().then(setAllTickers).catch(() => {}); }, []);
@@ -880,7 +876,7 @@ export default function LiquidityCapacity() {
                   : `live nightly ADV: ${liveCount.toLocaleString()} of ${rows.length.toLocaleString()} in scope`}
                 <br />
                 {bulkStatus?.finishedAt
-                  ? `last refresh ${fmtRefreshTime(bulkStatus.finishedAt)}`
+                  ? `last refresh ${formatMoment(bulkStatus.finishedAt, tz)}`
                   : bulkStatus?.running
                     ? `refresh running (${bulkStatus.attempted}/${bulkStatus.total})…`
                     : "rest from FactSet snapshot"}

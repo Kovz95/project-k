@@ -1095,8 +1095,8 @@ try {
       schedReady && schedText.includes(`Current Time (${city})`) && schedText.includes(`Last Run (${city})`) && schedText.includes(`Next Run (${city})`) && queued.wrong.length === 0 && queued.cells > 40,
       queued.wrong.join(" | ") || `${queued.n - queued.cells} queued runs, ${queued.cells} exchanges' next runs`,
     );
-    const foot = await page.evaluate(() => document.querySelector('[data-testid="time-zone-sidebar"]')?.textContent.trim() ?? "");
-    check(`time zone: the sidebar says ${city}`, foot.startsWith(`Times: ${city} (`), foot);
+    const bar = await page.evaluate(() => document.querySelector('[data-testid="time-zone-nav"]')?.textContent.trim() ?? "");
+    check(`time zone: the top bar says ${city}'s zone`, label.test(bar), bar);
 
     await page.goto(vizUrl(`/exchange-hours?tz=${tz}`), { waitUntil: "domcontentloaded" });
     const hoursReady = await waitFor(page, () => page.evaluate(() => !!document.querySelector("time[data-session-cell]")), 60000, `exchange hours in ${city}`);
@@ -1118,7 +1118,15 @@ try {
     const alertsReady = await waitFor(page, () => page.evaluate((c) => [...document.querySelectorAll("th")].some((th) => th.textContent.includes(`Last Triggered (${c})`)), city), 60000, `alerts in ${city}`);
     check(`time zone: the Alerts headings say ${city}`, alertsReady);
   }
-  await page.click('[data-testid="time-zone-sidebar"]');
+  // The rest of the app: Market Hours, and the dashboard's chart ending on that zone's today.
+  for (const [tz, city] of [["Asia/Tokyo", "Tokyo"], ["America/Los_Angeles", "Los Angeles"]]) {
+    await page.goto(`${BASE}/?tz=${tz}#/market-hours`, { waitUntil: "domcontentloaded" });
+    check(`time zone: Market Hours in ${city} time`, await waitFor(page, () => page.evaluate((c) => document.body.innerText.includes(`${c} time`), city), 30000, `market hours in ${city}`));
+    const days = await callRead("dashboard-actions", "getTriggerCountByDay", [7, tz]).catch((e) => [{ date: e.message }]);
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date());
+    check(`time zone: activity by day ends on ${city}'s today`, days.length === 7 && days[6].date === today, `${days[0]?.date} … ${days[6]?.date}, today ${today}`);
+  }
+  await page.click('[data-testid="time-zone-nav"]');
   check("time zone: the picker opens", await waitFor(page, () => page.evaluate(() => !!document.querySelector('[data-testid="time-zone-auto"]')), 10000, "time zone picker"));
   await page.screenshot({ path: path.join(OUT, "new-time-zone.png") });
   await page.keyboard.press("Escape");

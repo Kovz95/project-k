@@ -6,7 +6,7 @@ import {
   searchAlerts,
   type SearchAlertsFilters,
 } from "@/stock-alerts/actions/alert-actions";
-import { getConditionStrings } from "@/stock-alerts/lib/alert-filters";
+import { getConditionStrings, triggeredTimeZone } from "@/stock-alerts/lib/alert-filters";
 import { Card, CardContent, CardHeader, CardTitle } from "@/stock-alerts/components/ui/card";
 import { Button } from "@/stock-alerts/components/ui/button";
 import { Input } from "@/stock-alerts/components/ui/input";
@@ -18,7 +18,7 @@ import {
   SelectValue,
 } from "@/stock-alerts/components/ui/select";
 import { ChevronDownIcon } from "lucide-react";
-import { formatDate } from "@/stock-alerts/lib/time-format";
+import { formatDate } from "@/lib/timeFormat";
 import { useTimeZone } from "@/lib/timeZone";
 
 const PAGE_SIZE = 50;
@@ -83,9 +83,11 @@ export function BrowseTab({ onOpenTicker }: { onOpenTicker: (ticker: string) => 
     setApplied(buildFilters());
   };
 
+  // "Today" is a day in the zone shown now, not the one at the time of Apply.
+  const timeZone = triggeredTimeZone(applied?.filters.triggeredFilter ?? "All", tz);
   const { data, isFetching, error } = useQuery({
-    queryKey: ["audit-browse-alerts", applied?.filters, page],
-    queryFn: () => searchAlerts(applied!.filters, page, PAGE_SIZE),
+    queryKey: ["audit-browse-alerts", applied?.filters, timeZone, page],
+    queryFn: () => searchAlerts({ ...applied!.filters, timeZone }, page, PAGE_SIZE),
     enabled: applied != null,
   });
 

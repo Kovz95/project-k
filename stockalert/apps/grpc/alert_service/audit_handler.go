@@ -18,7 +18,8 @@ import (
 func itoa(i int) string { return strconv.Itoa(i) }
 
 // GetDashboardStats returns lightweight aggregates for dashboard KPI cards (no large payloads).
-func (s *Server) GetDashboardStats(ctx context.Context, _ *alertv1.GetDashboardStatsRequest) (*alertv1.GetDashboardStatsResponse, error) {
+func (s *Server) GetDashboardStats(ctx context.Context, req *alertv1.GetDashboardStatsRequest) (*alertv1.GetDashboardStatsResponse, error) {
+	today := startOfDay(time.Now(), dayZone(req.GetTimeZone()), 0)
 	conn, err := s.pool.Acquire(ctx)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to acquire connection: %v", err)
@@ -29,9 +30,9 @@ func (s *Server) GetDashboardStats(ctx context.Context, _ *alertv1.GetDashboardS
 	err = conn.QueryRow(ctx, `
 		SELECT
 			(SELECT COUNT(*) FROM alerts),
-			(SELECT COUNT(*) FROM alert_audits WHERE alert_triggered = true AND timestamp >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')),
+			(SELECT COUNT(*) FROM alert_audits WHERE alert_triggered = true AND timestamp >= $1),
 			(SELECT COUNT(*) FROM alert_audits WHERE alert_triggered = true AND timestamp >= (NOW() AT TIME ZONE 'UTC') - INTERVAL '7 days')
-	`).Scan(&activeAlerts, &triggeredToday, &triggersLast7d)
+	`, today).Scan(&activeAlerts, &triggeredToday, &triggersLast7d)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "dashboard stats query: %v", err)
 	}
@@ -71,8 +72,8 @@ func (s *Server) GetDashboardStats(ctx context.Context, _ *alertv1.GetDashboardS
 			COUNT(*) FILTER (WHERE LOWER(TRIM(COALESCE(evaluation_type, ''))) = 'weekly') AS weekly,
 			COUNT(*) FILTER (WHERE LOWER(TRIM(COALESCE(evaluation_type, ''))) = 'monthly') AS monthly
 		FROM alert_audits
-		WHERE alert_triggered = true AND timestamp >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-	`).Scan(&todayHourly, &todayDaily, &todayWeekly, &todayMonthly)
+		WHERE alert_triggered = true AND timestamp >= $1
+	`, today).Scan(&todayHourly, &todayDaily, &todayWeekly, &todayMonthly)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "dashboard triggered today by timeframe: %v", err)
 	}
@@ -127,11 +128,8 @@ func (s *Server) GetTriggerCountByDay(ctx context.Context, req *alertv1.GetTrigg
 	if days > 90 {
 		days = 90
 	}
-	// Window is the last `days` calendar days INCLUDING today, so cutoff is
-	// (days-1) days back at UTC midnight. The fill loop below emits exactly
-	// `days` points ending on today; a plain -days cutoff dropped today.
-	cutoff := time.Now().UTC().AddDate(0, 0, -(int(days) - 1))
-	cutoff = time.Date(cutoff.Year(), cutoff.Month(), cutoff.Day(), 0, 0, 0, 0, time.UTC)
+	// The last `days` calendar days INCLUDING today, in the reader's zone.
+	starts := dayStarts(time.Now(), dayZone(req.GetTimeZone()), int(days))
 
 	conn, err := s.pool.Acquire(ctx)
 	if err != nil {
@@ -139,48 +137,37 @@ func (s *Server) GetTriggerCountByDay(ctx context.Context, req *alertv1.GetTrigg
 	}
 	defer conn.Release()
 
-	query := `
-		SELECT (date_trunc('day', timestamp AT TIME ZONE 'UTC'))::date::text AS day, COUNT(*)::bigint
+	// width_bucket gives the 1-based day each trigger falls in.
+	rows, err := conn.Query(ctx, `
+		SELECT width_bucket(timestamp, $1::timestamptz[])::int AS day, COUNT(*)::bigint
 		FROM alert_audits
-		WHERE alert_triggered = true AND timestamp >= $1
-		GROUP BY (date_trunc('day', timestamp AT TIME ZONE 'UTC'))::date
-		ORDER BY day
-	`
-	rows, err := conn.Query(ctx, query, cutoff)
+		WHERE alert_triggered = true AND timestamp >= $2
+		GROUP BY 1
+	`, starts, starts[0])
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "trigger count by day: %v", err)
 	}
 	defer rows.Close()
 
-	var out []*alertv1.TriggerCountRow
+	// A day without triggers stays at 0, so the chart has a point for every day.
+	out := make([]*alertv1.TriggerCountRow, len(starts))
+	for i, start := range starts {
+		out[i] = &alertv1.TriggerCountRow{Date: start.Format("2006-01-02")}
+	}
 	for rows.Next() {
-		var day string
+		var day int
 		var count int64
 		if err := rows.Scan(&day, &count); err != nil {
 			return nil, status.Errorf(codes.Internal, "scan trigger count row: %v", err)
 		}
-		out = append(out, &alertv1.TriggerCountRow{Date: day, Count: count})
+		if day >= 1 && day <= len(out) {
+			out[day-1].Count = count
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, status.Errorf(codes.Internal, "trigger count rows: %v", err)
 	}
-
-	// Fill missing days with 0 so the chart has a point for every day
-	daySet := make(map[string]int64)
-	for _, r := range out {
-		daySet[r.Date] = r.Count
-	}
-	var filled []*alertv1.TriggerCountRow
-	for d := 0; d < int(days); d++ {
-		dt := cutoff.AddDate(0, 0, d)
-		key := dt.Format("2006-01-02")
-		c := int64(0)
-		if n, ok := daySet[key]; ok {
-			c = n
-		}
-		filled = append(filled, &alertv1.TriggerCountRow{Date: key, Count: c})
-	}
-	return &alertv1.GetTriggerCountByDayResponse{Rows: filled}, nil
+	return &alertv1.GetTriggerCountByDayResponse{Rows: out}, nil
 }
 
 func (s *Server) GetAuditSummary(ctx context.Context, req *alertv1.GetAuditSummaryRequest) (*alertv1.GetAuditSummaryResponse, error) {

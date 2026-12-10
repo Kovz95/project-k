@@ -29,7 +29,7 @@ import { toast } from "sonner";
 import type { Timeframe } from "@/stock-alerts/lib/hooks/useScheduler";
 import { updatePrices } from "@/stock-alerts/actions/price-database-actions";
 import { ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
-import { formatClockSeconds, formatDate, formatFull, formatRunCell, zoneCity } from "@/stock-alerts/lib/time-format";
+import { formatClockSeconds, formatDate, formatFull, formatRunCell, zoneCity } from "@/lib/timeFormat";
 import { useTimeZone } from "@/lib/timeZone";
 
 // PriceService Timeframe enum values (server/stockAlerts/gen/price/v1/price.ts):

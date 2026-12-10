@@ -48,6 +48,7 @@ import DataManager from "@/components/DataManager";
 import AlertsNavButton from "@/components/AlertsNavButton";
 import { SECTION_PALETTE_PAGES } from "@/stock-alerts/shell/pages";
 import ThemeToggle from "@/components/ThemeToggle";
+import { TimeZonePicker } from "@/components/TimeZonePicker";
 import LogoutButton from "@/components/LogoutButton";
 import { useResolvedTheme } from "@/lib/theme";
 import StaleDataBanner from "@/components/StaleDataBanner";
@@ -521,6 +522,8 @@ function NavBar() {
         {/* Bloomberg / FactSet dataset (docs/data-source-modes-plan.md) */}
         <DataModeSwitch />
         {/* Save / load the whole app from any page (not just Charts). */}
+        {/* The zone every time is shown in (docs/time-zone-plan.md §12) */}
+        <TimeZonePicker variant="nav" />
         {/* Dark / Light / System (docs/light-mode-plan.md) */}
         <ThemeToggle />
         <AlertsNavButton />
@@ -725,7 +728,7 @@ const PAGES = [
   { path: "/performance", label: "Performance" },
   { path: "/event-lab", label: "Event Lab" },
   { path: "/earnings-calendar", label: "Earnings Calendar (Event Lab tab)" },
-  { path: "/market-hours", label: "Market Hours (London time)" },
+  { path: "/market-hours", label: "Market Hours" },
   { path: "/sentiment", label: "Sentiment" },
   { path: "/short-interest", label: "Short Interest" },
   { path: "/pair-ratios", label: "Pair Ratios (Pair Rank tab)" },

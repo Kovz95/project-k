@@ -130,6 +130,11 @@ export interface ListAlertsRequest {
   sortBy: string;
   /** Descending when true (Z→A, newest first). Ignored when sort_by is empty. */
   sortDesc: boolean;
+  /**
+   * Zone whose calendar days triggered_filter counts in ("Europe/London").
+   * Empty or unknown = UTC.
+   */
+  timeZone: string;
 }
 
 export interface ListAlertsResponse {
@@ -163,6 +168,8 @@ export interface SearchAlertsStreamRequest {
    * filter by portfolio membership. Empty = no filter.
    */
   tickers: string[];
+  /** Zone whose calendar days triggered_filter counts in. Empty or unknown = UTC. */
+  timeZone: string;
 }
 
 export interface SearchAlertsStreamChunk {
@@ -291,6 +298,8 @@ export interface BulkUpdateLastTriggeredResponse {
 
 /** GetDashboardStats: lightweight aggregates for dashboard KPI cards (no large payloads). */
 export interface GetDashboardStatsRequest {
+  /** Zone whose day "triggered today" counts ("Europe/London"). Empty or unknown = UTC. */
+  timeZone: string;
 }
 
 /** Counts split by timeframe (hourly, daily, weekly) for dashboard breakdown. */
@@ -304,7 +313,7 @@ export interface DashboardTimeframeBreakdown {
 export interface GetDashboardStatsResponse {
   /** COUNT(*) FROM alerts */
   activeAlerts: number;
-  /** COUNT(*) FROM alert_audits WHERE alert_triggered AND timestamp today */
+  /** COUNT(*) FROM alert_audits WHERE alert_triggered AND timestamp today (in the request's time_zone) */
   triggeredToday: number;
   /** COUNT(DISTINCT ticker/ratio) FROM alerts */
   watchedSymbols: number;
@@ -319,6 +328,8 @@ export interface GetDashboardStatsResponse {
 export interface GetTriggerCountByDayRequest {
   /** 7-90, default 30 */
   days: number;
+  /** Zone whose calendar days are counted ("Europe/London"). Empty or unknown = UTC. */
+  timeZone: string;
 }
 
 export interface TriggerCountRow {
@@ -1174,6 +1185,7 @@ function createBaseListAlertsRequest(): ListAlertsRequest {
     tickers: [],
     sortBy: "",
     sortDesc: false,
+    timeZone: "",
   };
 }
 
@@ -1244,6 +1256,9 @@ export const ListAlertsRequest: MessageFns<ListAlertsRequest> = {
     }
     if (message.sortDesc !== false) {
       writer.uint32(176).bool(message.sortDesc);
+    }
+    if (message.timeZone !== "") {
+      writer.uint32(186).string(message.timeZone);
     }
     return writer;
   },
@@ -1431,6 +1446,14 @@ export const ListAlertsRequest: MessageFns<ListAlertsRequest> = {
           message.sortDesc = reader.bool();
           continue;
         }
+        case 23: {
+          if (tag !== 186) {
+            break;
+          }
+
+          message.timeZone = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1524,6 +1547,11 @@ export const ListAlertsRequest: MessageFns<ListAlertsRequest> = {
         : isSet(object.sort_desc)
         ? globalThis.Boolean(object.sort_desc)
         : false,
+      timeZone: isSet(object.timeZone)
+        ? globalThis.String(object.timeZone)
+        : isSet(object.time_zone)
+        ? globalThis.String(object.time_zone)
+        : "",
     };
   },
 
@@ -1595,6 +1623,9 @@ export const ListAlertsRequest: MessageFns<ListAlertsRequest> = {
     if (message.sortDesc !== false) {
       obj.sortDesc = message.sortDesc;
     }
+    if (message.timeZone !== "") {
+      obj.timeZone = message.timeZone;
+    }
     return obj;
   },
 
@@ -1625,6 +1656,7 @@ export const ListAlertsRequest: MessageFns<ListAlertsRequest> = {
     message.tickers = object.tickers?.map((e) => e) || [];
     message.sortBy = object.sortBy ?? "";
     message.sortDesc = object.sortDesc ?? false;
+    message.timeZone = object.timeZone ?? "";
     return message;
   },
 };
@@ -1749,6 +1781,7 @@ function createBaseSearchAlertsStreamRequest(): SearchAlertsStreamRequest {
     etfFocuses: [],
     etfNiches: [],
     tickers: [],
+    timeZone: "",
   };
 }
 
@@ -1807,6 +1840,9 @@ export const SearchAlertsStreamRequest: MessageFns<SearchAlertsStreamRequest> = 
     }
     for (const v of message.tickers) {
       writer.uint32(146).string(v!);
+    }
+    if (message.timeZone !== "") {
+      writer.uint32(154).string(message.timeZone);
     }
     return writer;
   },
@@ -1962,6 +1998,14 @@ export const SearchAlertsStreamRequest: MessageFns<SearchAlertsStreamRequest> = 
           message.tickers.push(reader.string());
           continue;
         }
+        case 19: {
+          if (tag !== 154) {
+            break;
+          }
+
+          message.timeZone = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -2039,6 +2083,11 @@ export const SearchAlertsStreamRequest: MessageFns<SearchAlertsStreamRequest> = 
       tickers: globalThis.Array.isArray(object?.tickers)
         ? object.tickers.map((e: any) => globalThis.String(e))
         : [],
+      timeZone: isSet(object.timeZone)
+        ? globalThis.String(object.timeZone)
+        : isSet(object.time_zone)
+        ? globalThis.String(object.time_zone)
+        : "",
     };
   },
 
@@ -2098,6 +2147,9 @@ export const SearchAlertsStreamRequest: MessageFns<SearchAlertsStreamRequest> = 
     if (message.tickers?.length) {
       obj.tickers = message.tickers;
     }
+    if (message.timeZone !== "") {
+      obj.timeZone = message.timeZone;
+    }
     return obj;
   },
 
@@ -2124,6 +2176,7 @@ export const SearchAlertsStreamRequest: MessageFns<SearchAlertsStreamRequest> = 
     message.etfFocuses = object.etfFocuses?.map((e) => e) || [];
     message.etfNiches = object.etfNiches?.map((e) => e) || [];
     message.tickers = object.tickers?.map((e) => e) || [];
+    message.timeZone = object.timeZone ?? "";
     return message;
   },
 };
@@ -3884,11 +3937,14 @@ export const BulkUpdateLastTriggeredResponse: MessageFns<BulkUpdateLastTriggered
 };
 
 function createBaseGetDashboardStatsRequest(): GetDashboardStatsRequest {
-  return {};
+  return { timeZone: "" };
 }
 
 export const GetDashboardStatsRequest: MessageFns<GetDashboardStatsRequest> = {
-  encode(_: GetDashboardStatsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+  encode(message: GetDashboardStatsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.timeZone !== "") {
+      writer.uint32(10).string(message.timeZone);
+    }
     return writer;
   },
 
@@ -3899,6 +3955,14 @@ export const GetDashboardStatsRequest: MessageFns<GetDashboardStatsRequest> = {
     while (reader.pos < end) {
       const tag = reader.uint32();
       switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.timeZone = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -3908,20 +3972,30 @@ export const GetDashboardStatsRequest: MessageFns<GetDashboardStatsRequest> = {
     return message;
   },
 
-  fromJSON(_: any): GetDashboardStatsRequest {
-    return {};
+  fromJSON(object: any): GetDashboardStatsRequest {
+    return {
+      timeZone: isSet(object.timeZone)
+        ? globalThis.String(object.timeZone)
+        : isSet(object.time_zone)
+        ? globalThis.String(object.time_zone)
+        : "",
+    };
   },
 
-  toJSON(_: GetDashboardStatsRequest): unknown {
+  toJSON(message: GetDashboardStatsRequest): unknown {
     const obj: any = {};
+    if (message.timeZone !== "") {
+      obj.timeZone = message.timeZone;
+    }
     return obj;
   },
 
   create<I extends Exact<DeepPartial<GetDashboardStatsRequest>, I>>(base?: I): GetDashboardStatsRequest {
     return GetDashboardStatsRequest.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<GetDashboardStatsRequest>, I>>(_: I): GetDashboardStatsRequest {
+  fromPartial<I extends Exact<DeepPartial<GetDashboardStatsRequest>, I>>(object: I): GetDashboardStatsRequest {
     const message = createBaseGetDashboardStatsRequest();
+    message.timeZone = object.timeZone ?? "";
     return message;
   },
 };
@@ -4236,13 +4310,16 @@ export const GetDashboardStatsResponse: MessageFns<GetDashboardStatsResponse> = 
 };
 
 function createBaseGetTriggerCountByDayRequest(): GetTriggerCountByDayRequest {
-  return { days: 0 };
+  return { days: 0, timeZone: "" };
 }
 
 export const GetTriggerCountByDayRequest: MessageFns<GetTriggerCountByDayRequest> = {
   encode(message: GetTriggerCountByDayRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
     if (message.days !== 0) {
       writer.uint32(8).int32(message.days);
+    }
+    if (message.timeZone !== "") {
+      writer.uint32(18).string(message.timeZone);
     }
     return writer;
   },
@@ -4262,6 +4339,14 @@ export const GetTriggerCountByDayRequest: MessageFns<GetTriggerCountByDayRequest
           message.days = reader.int32();
           continue;
         }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.timeZone = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -4272,13 +4357,23 @@ export const GetTriggerCountByDayRequest: MessageFns<GetTriggerCountByDayRequest
   },
 
   fromJSON(object: any): GetTriggerCountByDayRequest {
-    return { days: isSet(object.days) ? globalThis.Number(object.days) : 0 };
+    return {
+      days: isSet(object.days) ? globalThis.Number(object.days) : 0,
+      timeZone: isSet(object.timeZone)
+        ? globalThis.String(object.timeZone)
+        : isSet(object.time_zone)
+        ? globalThis.String(object.time_zone)
+        : "",
+    };
   },
 
   toJSON(message: GetTriggerCountByDayRequest): unknown {
     const obj: any = {};
     if (message.days !== 0) {
       obj.days = Math.round(message.days);
+    }
+    if (message.timeZone !== "") {
+      obj.timeZone = message.timeZone;
     }
     return obj;
   },
@@ -4289,6 +4384,7 @@ export const GetTriggerCountByDayRequest: MessageFns<GetTriggerCountByDayRequest
   fromPartial<I extends Exact<DeepPartial<GetTriggerCountByDayRequest>, I>>(object: I): GetTriggerCountByDayRequest {
     const message = createBaseGetTriggerCountByDayRequest();
     message.days = object.days ?? 0;
+    message.timeZone = object.timeZone ?? "";
     return message;
   },
 };

@@ -10,7 +10,7 @@ import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/stock-alerts/components/ui/button";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/stock-alerts/components/ui/chart";
-import { formatCalendarDay } from "@/stock-alerts/lib/time-format";
+import { formatCalendarDay } from "@/lib/timeFormat";
 import type {
   BreadthBucketData,
   BreadthCellData,

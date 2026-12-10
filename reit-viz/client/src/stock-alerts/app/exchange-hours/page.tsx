@@ -1,7 +1,7 @@
 // Ported from stockalert/apps/ui/web/app/exchange-hours/page.tsx (the Next UI, deleted in P8 Step 5).
 import { useTimeZone } from "@/lib/timeZone";
-import { zoneName } from "@/stock-alerts/lib/time-format";
-import { TimeZonePicker } from "@/stock-alerts/viz/time-zone/TimeZonePicker";
+import { zoneName } from "@/lib/timeFormat";
+import { TimeZonePicker } from "@/components/TimeZonePicker";
 import { ExchangeHoursTable } from "@/stock-alerts/app/exchange-hours/_components/ExchangeHoursTable";
 
 export default function ExchangeHoursPage() {

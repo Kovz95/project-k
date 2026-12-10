@@ -1,3 +1,5 @@
+import { formatMoment } from "@/lib/timeFormat";
+import { useTimeZone } from "@/lib/timeZone";
 import { usePersistedExpanded, useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useState, useRef, useCallback, useMemo, useEffect } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -67,6 +69,7 @@ type UploadMode = "replace" | "merge" | "update";
 type ConflictStep = "idle" | "uploading" | "preview" | "resolving" | "merging" | "done";
 
 export default function DataManager() {
+  const tz = useTimeZone();
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<DataStatus | null>(null);
   const [loading, setLoading] = useState(false);
@@ -257,15 +260,6 @@ export default function DataManager() {
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  };
-
-  const formatDate = (iso: string) => {
-    try {
-      return new Date(iso).toLocaleDateString("en-US", {
-        month: "short", day: "numeric", year: "numeric",
-        hour: "numeric", minute: "2-digit",
-      });
-    } catch { return iso; }
   };
 
   const STALE_DAYS = 10;
@@ -966,12 +960,7 @@ export default function DataManager() {
               <div>
                 <span className="text-muted-foreground">Last updated:</span>{" "}
                 <span className="font-medium">
-                  {status.lastUpdated ? new Date(status.lastUpdated).toLocaleDateString("en-US", {
-                    month: "short",
-                    day: "numeric",
-                    hour: "numeric",
-                    minute: "2-digit",
-                  }) : "never (no upload in this mode)"}
+                  {status.lastUpdated ? formatMoment(status.lastUpdated, tz) : "never (no upload in this mode)"}
                 </span>
               </div>
             </div>
@@ -1484,7 +1473,7 @@ export default function DataManager() {
                                   <div className={`text-[10px] flex gap-3 mt-0.5 ${wbStale ? "text-red-400 dark:text-red-400/85" : "text-muted-foreground"}`}>
                                     <span>{wb.tickers.length} ticker{wb.tickers.length !== 1 ? "s" : ""}</span>
                                     <span>{formatBytes(wb.totalSize)}</span>
-                                    <span>{formatDate(wb.uploadedAt)}</span>
+                                    <span>{formatMoment(wb.uploadedAt, tz)}</span>
                                   </div>
                                 </div>
                               </button>

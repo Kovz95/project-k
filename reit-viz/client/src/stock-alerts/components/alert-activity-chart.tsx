@@ -4,7 +4,7 @@ import { Area, AreaChart, CartesianGrid, XAxis } from "recharts";
 
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useTriggerCountByDay } from "@/stock-alerts/lib/hooks/useDashboard";
-import { formatCalendarDay } from "@/stock-alerts/lib/time-format";
+import { formatCalendarDay } from "@/lib/timeFormat";
 import {
   Card,
   CardAction,

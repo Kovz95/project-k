@@ -1,5 +1,7 @@
 // Event Lab port of SigmaMove.tsx (wholesale copy; only the component name differs).
 // Original: reconstructed from recovered-bundle/SigmaMove-BeLjHH1_.js on 2026-06-11
+import { formatClockSeconds, formatFull, zoneLabel } from "@/lib/timeFormat";
+import { useTimeZone } from "@/lib/timeZone";
 import { GlobalPickButton } from "@/components/GlobalTickerPicker";
 import React from "react";
 import { PagePresets } from "@/components/PagePresets";
@@ -703,6 +705,7 @@ export default function SigmaFamily({ onOpenStudy }: {
   /** Open a preconfigured, auto-run Event Study for this row's move (wired by the Event Lab shell). */
   onOpenStudy?: (p: { ticker: string; tickerB?: string; sigma: number; sigmaMax?: number; direction: "up" | "down" | "either"; sigmaWindow: number; barMode?: "daily" | "weekly" | "monthly" }) => void;
 }) {
+  const tz = useTimeZone();
   const { filteredTickersList: tickerList } = useAppContext();
   const { setLastQuoteFetchedAt } = useAppStatus();
 
@@ -2716,13 +2719,9 @@ export default function SigmaFamily({ onOpenStudy }: {
               </span></Hinted>
             )}
             {!isEarningsMode && fetchedAt && (
-              <Hinted id="sigma-status-quotes" hint={{ ...SIGMA_TAB_HINTS["sigma-status-quotes"], read: `Last batch: ${fetchedAt}` }}><span data-testid="sigma-status-quotes">
+              <Hinted id="sigma-status-quotes" hint={{ ...SIGMA_TAB_HINTS["sigma-status-quotes"], read: `Last batch: ${formatFull(fetchedAt, tz)}` }}><span data-testid="sigma-status-quotes">
                 Quotes:{" "}
-                {new Date(fetchedAt).toLocaleTimeString("en-US", {
-                  hour: "numeric",
-                  minute: "2-digit",
-                  second: "2-digit",
-                })}
+                {formatClockSeconds(fetchedAt, tz)} {zoneLabel(tz, fetchedAt)}
               </span></Hinted>
             )}
             {isEarningsMode ? (

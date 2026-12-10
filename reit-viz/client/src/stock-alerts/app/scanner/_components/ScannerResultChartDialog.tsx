@@ -12,7 +12,7 @@ import type { ScanMatch } from "../../../../../../server/stockAlerts/gen/price/v
 import { Timeframe } from "../../../../../../server/stockAlerts/gen/price/v1/price";
 import { ScannerResultChart, type ChartMarker } from "@/stock-alerts/app/scanner/_components/ScannerResultChart";
 import { ResponseAnalogPanel } from "@/stock-alerts/app/scanner/_components/ResponseAnalogPanel";
-import { formatMatchDate } from "@/stock-alerts/lib/time-format";
+import { formatMatchDate } from "@/lib/timeFormat";
 import { useTimeZone } from "@/lib/timeZone";
 import { isResponseAnalogCondition, useResponseAnalogs } from "@/stock-alerts/lib/hooks/useResponseAnalogs";
 

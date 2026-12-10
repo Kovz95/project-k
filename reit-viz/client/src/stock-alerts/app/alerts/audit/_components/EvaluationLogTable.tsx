@@ -16,7 +16,7 @@ import {
   auditDetailSheetOpenAtom,
 } from "@/stock-alerts/lib/store/audit";
 import type { SortDirection } from "@/stock-alerts/lib/store/audit";
-import { formatStamp, zoneCity } from "@/stock-alerts/lib/time-format";
+import { formatStamp, zoneCity } from "@/lib/timeFormat";
 import { useTimeZone } from "@/lib/timeZone";
 import type { AuditHistoryRow } from "@/stock-alerts/actions/audit-actions";
 

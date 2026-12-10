@@ -1,4 +1,5 @@
 // Ported from stockalert/apps/ui/web/app/alerts/delete/_components/DeleteAlertsContainer.tsx (the Next UI, deleted in P8 Step 5).
+import { useTimeZone } from "@/lib/timeZone";
 import * as React from "react";
 import { useAtom, useAtomValue, useSetAtom, useStore } from "jotai";
 import { toast } from "sonner";
@@ -60,6 +61,7 @@ export function DeleteAlertsContainer() {
   };
 
   // Debounce server filters to avoid spamming on every keystroke
+  const tz = useTimeZone();
   const [debouncedFilters, setDebouncedFilters] =
     React.useState<AlertFiltersState>(filters);
 
@@ -81,8 +83,8 @@ export function DeleteAlertsContainer() {
   );
 
   const serverFilters = React.useMemo(
-    () => toServerFilters(debouncedFilters, portfolioTickers),
-    [debouncedFilters, portfolioTickers]
+    () => toServerFilters(debouncedFilters, portfolioTickers, tz),
+    [debouncedFilters, portfolioTickers, tz]
   );
 
   // When a filter can only be evaluated in the browser we must pull every

@@ -1,12 +1,15 @@
 // Weekly Ranks call history — dated calls, the call log, and what is known about
 // one pair over time. docs/weekly-ranks-history-plan.md §0–§2.
 //
-// PURE and dependency-free (no `@/` imports) so it runs standalone under
-// `npx tsx scripts/test-rank-history.ts`.
+// PURE but for "today", which is the date in the app's time zone (lib/timeZone);
+// it runs standalone under `npx tsx scripts/test-rank-history.ts`.
 //
 // Vocabulary: a PIN is a strict call `a ▸ b` (a ranks above b); a TIE is `a ≈ b`.
 // Every call carries meta { at, note } while it is live, and every add / remove
 // is appended to the list's call log, so a retracted call is still on record.
+
+import { dayInZone } from "@/lib/timeFormat";
+import { currentTimeZone } from "@/lib/timeZone";
 
 export interface CallMeta {
   /** ISO datetime the call was made. */
@@ -49,11 +52,9 @@ export const LOG_CAP = 5000;
 export function pinKey(a: string, b: string): string { return `${a}>${b}`; }
 export function tieKey(a: string, b: string): string { return a < b ? `${a}≈${b}` : `${b}≈${a}`; }
 
-const pad = (n: number) => String(n).padStart(2, "0");
-
-/** Local calendar date (YYYY-MM-DD) of a Date — never the UTC date. */
+/** Calendar date (YYYY-MM-DD) of a Date in the app's time zone — never the UTC date. */
 export function localDate(d: Date = new Date()): string {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return dayInZone(d, currentTimeZone());
 }
 
 /** Local calendar date of an ISO datetime ("" when unparseable). */

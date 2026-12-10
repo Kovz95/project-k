@@ -1,7 +1,7 @@
-// The Stock Alerts section's times in the chosen zone (docs/time-zone-plan.md):
-// the formatters, the stored New York job lines, the zone search, the setting
-// itself, and a scan of the section's source for times formatted anywhere else.
-// Run: npx tsx --test scripts/stock-alerts-timezone.test.ts
+// The app's times in the chosen zone (docs/time-zone-plan.md): the formatters,
+// the stored New York job lines, Market Hours from any zone, the zone search, the
+// setting itself, and a scan of the client's source for times formatted elsewhere.
+// Run: npx tsx --test scripts/time-zone.test.ts
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -10,6 +10,7 @@ import {
   formatBar,
   formatBarDay,
   formatCalendarDay,
+  dayInZone,
   formatClock,
   formatClockSeconds,
   formatDate,
@@ -21,20 +22,25 @@ import {
   formatHourlyCrosshair,
   formatHourlyTick,
   formatMatchDate,
+  formatMoment,
+  formatResearchBar,
   formatRunAt,
   formatRunCell,
   formatStamp,
   formatWallClock,
   formatWeekday,
+  formatWeekdayDate,
   localizeJobLine,
+  localizeUtcTimes,
   sessionTime,
   zoneCity,
   zoneLabel,
   zoneName,
-} from "@/stock-alerts/lib/time-format";
+} from "@/lib/timeFormat";
 import { alertPlainText } from "@/stock-alerts/lib/inbox-format";
 import type { InboxNotificationData } from "@/stock-alerts/actions/inbox-actions";
-import { allZones, COMMON_ZONES, searchZones } from "@/stock-alerts/viz/time-zone/zones";
+import { usClockGaps } from "@shared/marketHours";
+import { allZones, COMMON_ZONES, searchZones } from "@/lib/timeZoneList";
 
 const LON = "Europe/London";
 const NY = "America/New_York";
@@ -201,6 +207,43 @@ test("a copied card carries the chosen zone", () => {
   assert.doesNotMatch(text, /\bET\b/);
 });
 
+test("a moment on any page: date, time and zone, with the year only when it isn't this one", () => {
+  const now = new Date("2026-12-10T21:45:00Z");
+  eq(formatMoment("2026-12-10T21:40:00Z", LON, now), "Dec 10, 9:40 PM GMT");
+  eq(formatMoment("2026-12-10T21:40:00Z", TOK, now), "Dec 11, 6:40 AM JST");
+  eq(formatMoment("2025-07-01T12:00:00Z", LON, now), "Jul 1, 2025, 1:00 PM BST");
+  // New Year's Eve in New York is already 2027 in London.
+  eq(formatMoment("2027-01-01T03:00:00Z", NY, new Date("2027-01-01T03:30:00Z")), "Dec 31, 10:00 PM EST");
+  assert.equal(formatMoment(null, LON, now), "—");
+  eq(formatWeekdayDate("2026-12-10T21:40:00Z", TOK), "Fri, Dec 11, 2026");
+  assert.equal(dayInZone("2026-12-10T21:40:00Z", TOK), "2026-12-11");
+  assert.equal(dayInZone("2027-06-30T23:30:00Z", LON), "2027-07-01"); // summer: already the 1st
+});
+
+test("a research bar: hourly keys are New York time and convert, dates don't", () => {
+  assert.equal(formatResearchBar("2026-12-10 10:30", LON), "2026-12-10 15:30 GMT");
+  assert.equal(formatResearchBar("2026-12-10 10:30", NY), "2026-12-10 10:30 EST");
+  assert.equal(formatResearchBar("2027-03-16 10:30", LON), "2027-03-16 14:30 GMT"); // the clocks disagree
+  assert.equal(formatResearchBar("2026-12-10 10:30", SYD), "2026-12-11 02:30 AEDT");
+  for (const tz of [LON, NY, SYD]) assert.equal(formatResearchBar("2026-12-10", tz), "2026-12-10");
+});
+
+test("help text: a job's UTC time reads in the chosen zone", () => {
+  const winter = new Date("2026-12-10T12:00:00Z"), summer = new Date("2027-07-01T12:00:00Z");
+  eq(localizeUtcTimes("Ranked nightly at 23:05 UTC.", LON, winter), "Ranked nightly at 11:05 PM GMT.");
+  eq(localizeUtcTimes("Ranked nightly at 23:05 UTC.", LON, summer), "Ranked nightly at 12:05 AM BST.");
+  eq(localizeUtcTimes("Runs at 07:20 UTC and 09:30 UTC", NY, winter), "Runs at 2:20 AM EST and 4:30 AM EST");
+  assert.equal(localizeUtcTimes("Days are counted in UTC", LON, winter), "Days are counted in UTC");
+});
+
+test("Market Hours: the weeks US hours move by an hour, seen from any zone", () => {
+  const year = (home: string) => usClockGaps(Date.UTC(2027, 0, 1), Date.UTC(2027, 11, 31), home);
+  // London changes two weeks after New York in March, one week before it in autumn.
+  assert.deepEqual(year(LON).map((g) => [g.from, g.to]), [["2027-03-14", "2027-03-27"], ["2027-10-31", "2027-11-06"]]);
+  assert.ok(year(LON).every((g) => g.shiftMin === -60), JSON.stringify(year(LON)));
+  assert.deepEqual(year(NY), []); // New York moves with itself
+});
+
 test("the zone list and its search", () => {
   const zones = allZones();
   assert.ok(zones.length > 300, `${zones.length} zones`);
@@ -274,22 +317,44 @@ test("the setting: automatic by default, a pick is saved and shared, ?tz= is nei
   assert.equal((await openPage({ server, local: bad })).mod.currentTimeZone(), device);
 });
 
-// ── nothing else in the section formats a time ──
+// ── nothing else in the client formats a time ──
 
-test("the section formats times only in lib/time-format.ts", () => {
-  const root = path.resolve(import.meta.dirname, "../client/src/stock-alerts");
-  const skip = new Set([
-    "lib/time-format.ts",
-    "viz/time-zone/zones.ts", // the list of zones itself
-  ]);
+test("the client formats times only in lib/timeFormat.ts", () => {
+  const root = path.resolve(import.meta.dirname, "../client/src");
   const banned = /toLocale(Date|Time)String|dateStyle|timeStyle|timeZone:|DateTimeFormat|America\/New_York|\bnew Date\([^()]*\)\.toLocaleString|\bd\.toLocaleString/;
+  // A calendar date ("2026-12-09") put into words is the same in every zone:
+  // read at UTC and shown in UTC, or read and shown in the device's zone.
+  const calendarDay = /timeZone: "UTC"|T00:00:00`\)|\+ "T00:00:00"\)/;
+  // Files that mean a zone of their own, and why.
+  const own: Record<string, string> = {
+    "lib/timeFormat.ts": "the formatters",
+    "lib/timeZone.ts": "the setting",
+    "lib/timeZoneList.ts": "the list of zones",
+    "lib/gapBars.ts": "bars cut into New York sessions",
+    "lib/hourlyBars.ts": "bars cut into New York sessions",
+    "lib/hourlyRsiData.ts": "bars cut into New York sessions",
+    "workers/pairSetups.worker.ts": "bars cut into New York sessions",
+    "lib/universeContext.tsx": "the US trading day",
+    "pages/EarningsCalendar.tsx": "the US trading day",
+    "pages/GlobalUniverseExplorer.tsx": "the US trading day",
+    "pages/eventlab/EarningsFamily.tsx": "the US trading day",
+    "pages/eventlab/SigmaFamily.tsx": "the last day a study reads to",
+    "pages/weeklyRanks/rankCharts.tsx": "a calendar date",
+    "components/seasonal/SeasonalGroupCalls.tsx": "a day of the year",
+  };
+  const used = new Set<string>();
   const found: string[] = [];
   for (const f of fs.readdirSync(root, { recursive: true }) as string[]) {
     const rel = f.replace(/\\/g, "/");
-    if (!/\.tsx?$/.test(rel) || skip.has(rel)) continue;
+    if (!/\.tsx?$/.test(rel)) continue;
     fs.readFileSync(path.join(root, f), "utf8")
       .split("\n")
-      .forEach((l, i) => banned.test(l) && found.push(`${rel}:${i + 1} ${l.trim()}`));
+      .forEach((l, i) => {
+        if (!banned.test(l) || calendarDay.test(l)) return;
+        if (own[rel]) used.add(rel);
+        else found.push(`${rel}:${i + 1} ${l.trim().slice(0, 160)}`);
+      });
   }
   assert.deepEqual(found, []);
+  assert.deepEqual(Object.keys(own).filter((k) => !used.has(k)), [], "listed, but no longer formats a time");
 });

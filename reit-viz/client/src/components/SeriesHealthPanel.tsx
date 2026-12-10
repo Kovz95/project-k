@@ -3,6 +3,8 @@
 // stale per ticker, derived metrics with no source rows, and what became stale
 // with the latest upload. The server recomputes it whenever the data changes,
 // so this panel is the "after every upload" check.
+import { formatMoment } from "@/lib/timeFormat";
+import { useTimeZone } from "@/lib/timeZone";
 import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useCallback, useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, HeartPulse, Loader2, RefreshCw } from "lucide-react";
@@ -63,6 +65,7 @@ interface FundHealth {
 }
 
 export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown }) {
+  const tz = useTimeZone();
   const [open, setOpen] = useState(false);
   useExpandedSync("series-health", open, setOpen);
   const [audit, setAudit] = useState<SeriesAudit | null>(null);
@@ -300,7 +303,7 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
                   {sources.adv && (
                     <div className="text-muted-foreground">
                       ADV (Yahoo, nightly): {sources.adv.entries - sources.adv.stale} names current · through {sources.adv.newestAsOf ?? "—"}
-                      {" "}· {sources.adv.nightly.finishedAt ? `last run ${sources.adv.nightly.finishedAt.slice(0, 16).replace("T", " ")} UTC` : "nightly job hasn't run since the last server restart"}
+                      {" "}· {sources.adv.nightly.finishedAt ? `last run ${formatMoment(sources.adv.nightly.finishedAt, tz)}` : "nightly job hasn't run since the last server restart"}
                       {sources.adv.stale > 0 && <span className="text-amber-400"> · {sources.adv.stale} stopped trading (hidden)</span>}
                       {sources.adv.nightly.lastError && <span className="text-red-400"> · {sources.adv.nightly.lastError}</span>}
                     </div>
@@ -317,7 +320,7 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
                     return (
                       <div className={f.lastRun && !f.lastRun.ok ? "text-red-400" : stale ? "text-amber-400" : "text-muted-foreground"} data-testid="sh-finra-si">
                         Short interest (FINRA): {f.covered} of {f.names} names · latest settlement {f.latestSettlement || "—"}
-                        {f.lastRun ? ` · last run ${f.lastRun.at.slice(0, 16).replace("T", " ")} UTC` : " · not fetched yet"}
+                        {f.lastRun ? ` · last run ${formatMoment(f.lastRun.at, tz)}` : " · not fetched yet"}
                         {f.lastRun && !f.lastRun.ok && ` · ${f.lastRun.message}`}
                       </div>
                     );

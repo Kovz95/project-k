@@ -29,7 +29,7 @@ import {
   defaultStockDatabaseFilters,
   type StockDatabaseFiltersState,
 } from "@/stock-alerts/app/database/stock/_components/types";
-import { formatCalendarDay, formatClock } from "@/stock-alerts/lib/time-format";
+import { formatCalendarDay, formatClock } from "@/lib/timeFormat";
 import { useTimeZone } from "@/lib/timeZone";
 import { ChartLink } from "@/stock-alerts/viz/chart-link";
 import { UniversePicker } from "@/components/UniversePicker";

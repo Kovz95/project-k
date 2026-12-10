@@ -317,7 +317,10 @@ type ListAlertsRequest struct {
 	// updated_at newest first, then name, then alert_id, so paging is stable.
 	SortBy string `protobuf:"bytes,21,opt,name=sort_by,json=sortBy,proto3" json:"sort_by,omitempty"`
 	// Descending when true (Z→A, newest first). Ignored when sort_by is empty.
-	SortDesc      bool `protobuf:"varint,22,opt,name=sort_desc,json=sortDesc,proto3" json:"sort_desc,omitempty"`
+	SortDesc bool `protobuf:"varint,22,opt,name=sort_desc,json=sortDesc,proto3" json:"sort_desc,omitempty"`
+	// Zone whose calendar days triggered_filter counts in ("Europe/London").
+	// Empty or unknown = UTC.
+	TimeZone      string `protobuf:"bytes,23,opt,name=time_zone,json=timeZone,proto3" json:"time_zone,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -506,6 +509,13 @@ func (x *ListAlertsRequest) GetSortDesc() bool {
 	return false
 }
 
+func (x *ListAlertsRequest) GetTimeZone() string {
+	if x != nil {
+		return x.TimeZone
+	}
+	return ""
+}
+
 type ListAlertsResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Alerts        []*Alert               `protobuf:"bytes,1,rep,name=alerts,proto3" json:"alerts,omitempty"`
@@ -589,7 +599,9 @@ type SearchAlertsStreamRequest struct {
 	EtfNiches      []string `protobuf:"bytes,17,rep,name=etf_niches,json=etfNiches,proto3" json:"etf_niches,omitempty"`
 	// Restrict to alerts whose ticker is in this set (case-insensitive). Used to
 	// filter by portfolio membership. Empty = no filter.
-	Tickers       []string `protobuf:"bytes,18,rep,name=tickers,proto3" json:"tickers,omitempty"`
+	Tickers []string `protobuf:"bytes,18,rep,name=tickers,proto3" json:"tickers,omitempty"`
+	// Zone whose calendar days triggered_filter counts in. Empty or unknown = UTC.
+	TimeZone      string `protobuf:"bytes,19,opt,name=time_zone,json=timeZone,proto3" json:"time_zone,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -748,6 +760,13 @@ func (x *SearchAlertsStreamRequest) GetTickers() []string {
 		return x.Tickers
 	}
 	return nil
+}
+
+func (x *SearchAlertsStreamRequest) GetTimeZone() string {
+	if x != nil {
+		return x.TimeZone
+	}
+	return ""
 }
 
 type SearchAlertsStreamChunk struct {
@@ -1754,7 +1773,9 @@ func (x *BulkUpdateLastTriggeredResponse) GetUpdatedCount() int32 {
 
 // GetDashboardStats: lightweight aggregates for dashboard KPI cards (no large payloads).
 type GetDashboardStatsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Zone whose day "triggered today" counts ("Europe/London"). Empty or unknown = UTC.
+	TimeZone      string `protobuf:"bytes,1,opt,name=time_zone,json=timeZone,proto3" json:"time_zone,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1787,6 +1808,13 @@ func (x *GetDashboardStatsRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use GetDashboardStatsRequest.ProtoReflect.Descriptor instead.
 func (*GetDashboardStatsRequest) Descriptor() ([]byte, []int) {
 	return file_alert_v1_alert_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *GetDashboardStatsRequest) GetTimeZone() string {
+	if x != nil {
+		return x.TimeZone
+	}
+	return ""
 }
 
 // Counts split by timeframe (hourly, daily, weekly) for dashboard breakdown.
@@ -1861,7 +1889,7 @@ func (x *DashboardTimeframeBreakdown) GetMonthly() int32 {
 type GetDashboardStatsResponse struct {
 	state                      protoimpl.MessageState       `protogen:"open.v1"`
 	ActiveAlerts               int32                        `protobuf:"varint,1,opt,name=active_alerts,json=activeAlerts,proto3" json:"active_alerts,omitempty"`         // COUNT(*) FROM alerts
-	TriggeredToday             int32                        `protobuf:"varint,2,opt,name=triggered_today,json=triggeredToday,proto3" json:"triggered_today,omitempty"`   // COUNT(*) FROM alert_audits WHERE alert_triggered AND timestamp today
+	TriggeredToday             int32                        `protobuf:"varint,2,opt,name=triggered_today,json=triggeredToday,proto3" json:"triggered_today,omitempty"`   // COUNT(*) FROM alert_audits WHERE alert_triggered AND timestamp today (in the request's time_zone)
 	WatchedSymbols             int32                        `protobuf:"varint,3,opt,name=watched_symbols,json=watchedSymbols,proto3" json:"watched_symbols,omitempty"`   // COUNT(DISTINCT ticker/ratio) FROM alerts
 	TriggersLast_7D            int32                        `protobuf:"varint,4,opt,name=triggers_last_7d,json=triggersLast7d,proto3" json:"triggers_last_7d,omitempty"` // COUNT(*) FROM alert_audits WHERE alert_triggered AND timestamp last 7d
 	ActiveAlertsByTimeframe    *DashboardTimeframeBreakdown `protobuf:"bytes,5,opt,name=active_alerts_by_timeframe,json=activeAlertsByTimeframe,proto3" json:"active_alerts_by_timeframe,omitempty"`
@@ -1952,8 +1980,10 @@ func (x *GetDashboardStatsResponse) GetTriggersLast_7DByTimeframe() *DashboardTi
 
 // GetTriggerCountByDay: trigger counts per day from alert_audits (same source as dashboard stats).
 type GetTriggerCountByDayRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Days          int32                  `protobuf:"varint,1,opt,name=days,proto3" json:"days,omitempty"` // 7-90, default 30
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Days  int32                  `protobuf:"varint,1,opt,name=days,proto3" json:"days,omitempty"` // 7-90, default 30
+	// Zone whose calendar days are counted ("Europe/London"). Empty or unknown = UTC.
+	TimeZone      string `protobuf:"bytes,2,opt,name=time_zone,json=timeZone,proto3" json:"time_zone,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1993,6 +2023,13 @@ func (x *GetTriggerCountByDayRequest) GetDays() int32 {
 		return x.Days
 	}
 	return 0
+}
+
+func (x *GetTriggerCountByDayRequest) GetTimeZone() string {
+	if x != nil {
+		return x.TimeZone
+	}
+	return ""
 }
 
 type TriggerCountRow struct {
@@ -5500,7 +5537,7 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"created_at\x18\x15 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
 	"updated_at\x18\x16 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12*\n" +
-	"\x11trigger_on_change\x18\x17 \x01(\bR\x0ftriggerOnChangeJ\x04\b\x10\x10\x11J\x04\b\x11\x10\x12\"\xcc\x05\n" +
+	"\x11trigger_on_change\x18\x17 \x01(\bR\x0ftriggerOnChangeJ\x04\b\x10\x10\x11J\x04\b\x11\x10\x12\"\xe9\x05\n" +
 	"\x11ListAlertsRequest\x12\x1b\n" +
 	"\tpage_size\x18\x01 \x01(\x05R\bpageSize\x12\x12\n" +
 	"\x04page\x18\x02 \x01(\x05R\x04page\x12\x16\n" +
@@ -5534,12 +5571,13 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"etf_niches\x18\x13 \x03(\tR\tetfNiches\x12\x18\n" +
 	"\atickers\x18\x14 \x03(\tR\atickers\x12\x17\n" +
 	"\asort_by\x18\x15 \x01(\tR\x06sortBy\x12\x1b\n" +
-	"\tsort_desc\x18\x16 \x01(\bR\bsortDesc\"\x8d\x01\n" +
+	"\tsort_desc\x18\x16 \x01(\bR\bsortDesc\x12\x1b\n" +
+	"\ttime_zone\x18\x17 \x01(\tR\btimeZone\"\x8d\x01\n" +
 	"\x12ListAlertsResponse\x122\n" +
 	"\x06alerts\x18\x01 \x03(\v2\x1a.stockalert.alert.v1.AlertR\x06alerts\x12\"\n" +
 	"\rhas_next_page\x18\x02 \x01(\bR\vhasNextPage\x12\x1f\n" +
 	"\vtotal_count\x18\x03 \x01(\x05R\n" +
-	"totalCount\"\xed\x04\n" +
+	"totalCount\"\x8a\x05\n" +
 	"\x19SearchAlertsStreamRequest\x12\x16\n" +
 	"\x06search\x18\x01 \x01(\tR\x06search\x12\x1c\n" +
 	"\texchanges\x18\x02 \x03(\tR\texchanges\x12\x1e\n" +
@@ -5569,7 +5607,8 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"etfFocuses\x12\x1d\n" +
 	"\n" +
 	"etf_niches\x18\x11 \x03(\tR\tetfNiches\x12\x18\n" +
-	"\atickers\x18\x12 \x03(\tR\atickers\"a\n" +
+	"\atickers\x18\x12 \x03(\tR\atickers\x12\x1b\n" +
+	"\ttime_zone\x18\x13 \x01(\tR\btimeZone\"a\n" +
 	"\x17SearchAlertsStreamChunk\x122\n" +
 	"\x06alerts\x18\x01 \x03(\v2\x1a.stockalert.alert.v1.AlertR\x06alerts\x12\x12\n" +
 	"\x04done\x18\x02 \x01(\bR\x04done\",\n" +
@@ -5652,8 +5691,9 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"\balert_id\x18\x01 \x01(\tR\aalertId\x12A\n" +
 	"\x0elast_triggered\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\rlastTriggered\"F\n" +
 	"\x1fBulkUpdateLastTriggeredResponse\x12#\n" +
-	"\rupdated_count\x18\x01 \x01(\x05R\fupdatedCount\"\x1a\n" +
-	"\x18GetDashboardStatsRequest\"}\n" +
+	"\rupdated_count\x18\x01 \x01(\x05R\fupdatedCount\"7\n" +
+	"\x18GetDashboardStatsRequest\x12\x1b\n" +
+	"\ttime_zone\x18\x01 \x01(\tR\btimeZone\"}\n" +
 	"\x1bDashboardTimeframeBreakdown\x12\x16\n" +
 	"\x06hourly\x18\x01 \x01(\x05R\x06hourly\x12\x14\n" +
 	"\x05daily\x18\x02 \x01(\x05R\x05daily\x12\x16\n" +
@@ -5666,9 +5706,10 @@ const file_alert_v1_alert_proto_rawDesc = "" +
 	"\x10triggers_last_7d\x18\x04 \x01(\x05R\x0etriggersLast7d\x12m\n" +
 	"\x1aactive_alerts_by_timeframe\x18\x05 \x01(\v20.stockalert.alert.v1.DashboardTimeframeBreakdownR\x17activeAlertsByTimeframe\x12q\n" +
 	"\x1ctriggered_today_by_timeframe\x18\x06 \x01(\v20.stockalert.alert.v1.DashboardTimeframeBreakdownR\x19triggeredTodayByTimeframe\x12r\n" +
-	"\x1dtriggers_last_7d_by_timeframe\x18\a \x01(\v20.stockalert.alert.v1.DashboardTimeframeBreakdownR\x19triggersLast7dByTimeframe\"1\n" +
+	"\x1dtriggers_last_7d_by_timeframe\x18\a \x01(\v20.stockalert.alert.v1.DashboardTimeframeBreakdownR\x19triggersLast7dByTimeframe\"N\n" +
 	"\x1bGetTriggerCountByDayRequest\x12\x12\n" +
-	"\x04days\x18\x01 \x01(\x05R\x04days\";\n" +
+	"\x04days\x18\x01 \x01(\x05R\x04days\x12\x1b\n" +
+	"\ttime_zone\x18\x02 \x01(\tR\btimeZone\";\n" +
 	"\x0fTriggerCountRow\x12\x12\n" +
 	"\x04date\x18\x01 \x01(\tR\x04date\x12\x14\n" +
 	"\x05count\x18\x02 \x01(\x03R\x05count\"X\n" +

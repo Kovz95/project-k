@@ -1,4 +1,5 @@
 // Reconstructed from recovered-bundle/EvaluatorPanel-BcObXxAZ.js on 2026-06-11
+import { BarTime } from "@/components/BarTime";
 import React from "react";
 import {
   formatHitRate,
@@ -1804,7 +1805,7 @@ function SignalDetailTable({ signals, filterKey }: SignalDetailTableProps) {
                     <td className="text-right px-2 py-1 text-muted-foreground">
                       {sig.num}
                     </td>
-                    <td className="text-left px-2 py-1 text-foreground">{sig.date}</td>
+                    <td className="text-left px-2 py-1 text-foreground"><BarTime at={sig.date} /></td>
                     <td className="text-right px-2 py-1 text-muted-foreground">
                       {sig.entryPrice.toFixed(2)}
                     </td>
@@ -2643,7 +2644,7 @@ export function EvaluatorPanelResult({
           <div className="text-right">
             <div className="text-xs text-muted-foreground">Window</div>
             <div className="text-xs text-foreground font-mono">
-              {result.firstSignalDate ?? "—"} → {result.lastSignalDate ?? "—"}
+              <BarTime at={result.firstSignalDate} /> → <BarTime at={result.lastSignalDate} />
             </div>
           </div>
         </div>

@@ -1,4 +1,6 @@
 // Reconstructed from recovered-bundle/index-CsG73Aq_.js (component Cqe) on 2026-06-17
+import { formatMoment } from "@/lib/timeFormat";
+import { useTimeZone } from "@/lib/timeZone";
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
   Dialog,
@@ -96,6 +98,7 @@ export default function WorkspaceManager({
   onSetActiveWorkspaceId: onSetActiveIdProp,
   compact = false,
 }: WorkspaceManagerProps) {
+  const tz = useTimeZone();
   const { serializeAll, restoreAll } = useWorkspaceContext();
   const universe = useUniverse();
   const [activeIdLocal, setActiveIdLocal] = useState<number | null>(readActiveId);
@@ -502,19 +505,6 @@ export default function WorkspaceManager({
     if (importRef.current) importRef.current.value = "";
   };
 
-  const fmtDate = (iso: string) => {
-    try {
-      return new Date(iso).toLocaleDateString("en-US", {
-        month: "short",
-        day: "numeric",
-        hour: "numeric",
-        minute: "2-digit",
-      });
-    } catch {
-      return iso;
-    }
-  };
-
   const WorkspaceRow = ({ ws }: { ws: WorkspaceMeta }) => (
     <div
       className={`flex items-center gap-1.5 p-2 rounded text-xs border ${
@@ -539,7 +529,7 @@ export default function WorkspaceManager({
         </div>
         <div className="text-[10px] text-muted-foreground flex items-center gap-1 mt-0.5">
           <Clock className="w-3 h-3" />
-          {fmtDate(ws.updatedAt)}
+          {formatMoment(ws.updatedAt, tz)}
         </div>
       </div>
       <Button

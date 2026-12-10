@@ -1,8 +1,8 @@
 // Ported from stockalert/apps/ui/web/app/scheduler/_components/TimeInfoBar.tsx (the Next UI, deleted in P8 Step 5).
 import { useEffect, useMemo, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/stock-alerts/components/ui/card";
-import { formatClockSeconds, formatDate, formatWeekday, zoneCity, zoneLabel } from "@/stock-alerts/lib/time-format";
-import { TimeZonePicker } from "@/stock-alerts/viz/time-zone/TimeZonePicker";
+import { formatClockSeconds, formatDate, formatWeekday, zoneCity, zoneLabel } from "@/lib/timeFormat";
+import { TimeZonePicker } from "@/components/TimeZonePicker";
 import { useTimeZone } from "@/lib/timeZone";
 import { clockChanges } from "@shared/marketHours";
 

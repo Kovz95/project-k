@@ -3,7 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/stock-alerts/compone
 import { Button } from "@/stock-alerts/components/ui/button";
 import type { DatabaseStatsData } from "@/stock-alerts/actions/price-database-actions";
 import { Loader2Icon } from "lucide-react";
-import { formatBarDay, formatDate } from "@/stock-alerts/lib/time-format";
+import { formatBarDay, formatDate } from "@/lib/timeFormat";
 import { useTimeZone } from "@/lib/timeZone";
 
 export type TimeframeKind = "hourly" | "daily" | "weekly" | "monthly";
