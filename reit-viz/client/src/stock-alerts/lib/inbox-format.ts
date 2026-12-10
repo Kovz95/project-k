@@ -4,6 +4,7 @@
 // both places; change them together.
 
 import type { InboxConditionData, InboxNotificationData } from "@/stock-alerts/actions/inbox-actions";
+import { formatFull, localizeJobLine } from "@/stock-alerts/lib/time-format";
 
 type Timeframe = { key: string; label: string; rank: number };
 
@@ -131,27 +132,6 @@ export function boldRuns(text: string): { text: string; bold: boolean }[] {
   return out;
 }
 
-const ET = "America/New_York";
-const etDay = new Intl.DateTimeFormat("en-CA", { timeZone: ET, year: "numeric", month: "2-digit", day: "2-digit" });
-const etTime = new Intl.DateTimeFormat("en-US", { timeZone: ET, hour: "numeric", minute: "2-digit" });
-const etDate = new Intl.DateTimeFormat("en-US", { timeZone: ET, month: "short", day: "numeric" });
-const etFull = new Intl.DateTimeFormat("en-US", {
-  timeZone: ET,
-  dateStyle: "medium",
-  timeStyle: "medium",
-});
-
-/** "4:41 PM ET" today (in New York), "Dec 2, 4:41 PM ET" before that. */
-export function formatEtTime(iso: string, now = new Date()): string {
-  const d = new Date(iso);
-  const time = `${etTime.format(d)} ET`;
-  return etDay.format(d) === etDay.format(now) ? time : `${etDate.format(d)}, ${time}`;
-}
-
-export function formatEtFull(iso: string): string {
-  return `${etFull.format(new Date(iso))} ET`;
-}
-
 const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 
 /** "3 minutes ago", "yesterday", … */
@@ -165,11 +145,11 @@ export function formatRelative(iso: string, now = new Date()): string {
   return rtf.format(Math.round(secs / (30 * 86400)), "month");
 }
 
-/** Plain-text copy of an alert, close to what Discord shows. */
-export function alertPlainText(n: InboxNotificationData): string {
+/** Plain-text copy of an alert, close to what Discord shows, with its times in `tz`. */
+export function alertPlainText(n: InboxNotificationData, tz: string): string {
   if (n.system) {
-    const lines = [n.system.title, ...n.system.lines];
-    if (n.createdAt) lines.push(`Logged ${formatEtFull(n.createdAt)}`);
+    const lines = [n.system.title, ...n.system.lines.map((l) => localizeJobLine(l, tz))];
+    if (n.createdAt) lines.push(`Logged ${formatFull(n.createdAt, tz)}`);
     return lines.join("\n");
   }
   const lines = [alertTitle(n)];
@@ -184,6 +164,6 @@ export function alertPlainText(n: InboxNotificationData): string {
   }
   const meta = [n.timeframe, n.exchange, n.economy, n.isin].filter(Boolean).join(" · ");
   if (meta) lines.push("", meta);
-  if (n.createdAt) lines.push(`Triggered ${formatEtFull(n.createdAt)}`);
+  if (n.createdAt) lines.push(`Triggered ${formatFull(n.createdAt, tz)}`);
   return lines.join("\n");
 }

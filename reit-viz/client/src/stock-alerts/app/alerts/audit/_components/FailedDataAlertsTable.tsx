@@ -10,7 +10,8 @@ import {
 } from "@/stock-alerts/components/ui/table";
 import { Button } from "@/stock-alerts/components/ui/button";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
-import { formatAuditDateShort } from "@/stock-alerts/app/alerts/audit/_components/formatAuditDate";
+import { formatStamp, zoneCity } from "@/stock-alerts/lib/time-format";
+import { useTimeZone } from "@/lib/timeZone";
 
 type FailedAlertRow = {
   alertId: string;
@@ -33,6 +34,7 @@ const PAGE_SIZE = 20;
 
 export function FailedDataAlertsTable({ rows }: FailedDataAlertsTableProps) {
   const [page, setPage] = useState(1);
+  const tz = useTimeZone();
 
   if (!rows?.length) return null;
 
@@ -53,8 +55,8 @@ export function FailedDataAlertsTable({ rows }: FailedDataAlertsTableProps) {
               <TableHead>Exchange</TableHead>
               <TableHead>Timeframe</TableHead>
               <TableHead className="text-right">Failures</TableHead>
-              <TableHead>Last failure</TableHead>
-              <TableHead>First failure</TableHead>
+              <TableHead>Last failure ({zoneCity(tz)})</TableHead>
+              <TableHead>First failure ({zoneCity(tz)})</TableHead>
               <TableHead className="text-right">Avg (ms)</TableHead>
             </TableRow>
           </TableHeader>
@@ -69,10 +71,10 @@ export function FailedDataAlertsTable({ rows }: FailedDataAlertsTableProps) {
                 <TableCell>{r.timeframe ?? "—"}</TableCell>
                 <TableCell className="text-right">{r.failureCount}</TableCell>
                 <TableCell className="text-xs whitespace-nowrap">
-                  {formatAuditDateShort(r.lastFailure)}
+                  {formatStamp(r.lastFailure, tz, { seconds: false })}
                 </TableCell>
                 <TableCell className="text-xs whitespace-nowrap">
-                  {formatAuditDateShort(r.firstFailure)}
+                  {formatStamp(r.firstFailure, tz, { seconds: false })}
                 </TableCell>
                 <TableCell className="text-right">
                   {r.avgExecutionTime != null ? r.avgExecutionTime.toFixed(0) : "—"}

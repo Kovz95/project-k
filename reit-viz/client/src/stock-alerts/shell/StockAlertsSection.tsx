@@ -12,6 +12,7 @@ import { ExternalLink, Loader2 } from "lucide-react";
 import Link from "@/stock-alerts/lib/nav";
 import { InboxNavBadge } from "@/stock-alerts/components/inbox/inbox-nav-badge";
 import { DiscordDeliveryBar, DiscordOffNote } from "@/stock-alerts/viz/discord-delivery/DiscordDelivery";
+import { TimeZonePicker } from "@/stock-alerts/viz/time-zone/TimeZonePicker";
 import { cn } from "@/lib/utils";
 import { OLD_SITE, SECTION_GROUPS } from "./pages";
 import { stockAlertsQueryClient } from "./queryClient";
@@ -67,7 +68,8 @@ export const PORTED_ROUTES = SECTION_GROUPS.flatMap((g) => g.pages)
 function Sidebar() {
   const [location] = useLocation();
   return (
-    <aside className="w-48 flex-shrink-0 overflow-y-auto border-r border-border bg-card py-2 text-xs" data-testid="sa-sidebar">
+    <aside className="flex w-48 flex-shrink-0 flex-col border-r border-border bg-card text-xs" data-testid="sa-sidebar">
+      <div className="min-h-0 flex-1 overflow-y-auto py-2">
       {SECTION_GROUPS.map((g) => (
         <div key={g.label} className="mb-2">
           <div className="px-3 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
@@ -111,6 +113,10 @@ function Sidebar() {
           })}
         </div>
       ))}
+      </div>
+      <div className="border-t border-border p-1">
+        <TimeZonePicker variant="sidebar" />
+      </div>
     </aside>
   );
 }

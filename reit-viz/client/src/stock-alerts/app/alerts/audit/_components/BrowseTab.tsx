@@ -18,6 +18,8 @@ import {
   SelectValue,
 } from "@/stock-alerts/components/ui/select";
 import { ChevronDownIcon } from "lucide-react";
+import { formatDate } from "@/stock-alerts/lib/time-format";
+import { useTimeZone } from "@/lib/timeZone";
 
 const PAGE_SIZE = 50;
 const EMPTY_PORTFOLIO_SENTINEL = "__empty_portfolio__";
@@ -38,6 +40,7 @@ type TriggerStatus = (typeof TRIGGER_STATUS_OPTIONS)[number];
 type AppliedFilters = { filters: SearchAlertsFilters; label: string };
 
 export function BrowseTab({ onOpenTicker }: { onOpenTicker: (ticker: string) => void }) {
+  const tz = useTimeZone();
   const { data: portfolios } = usePortfolios();
 
   const [search, setSearch] = useState("");
@@ -178,7 +181,7 @@ export function BrowseTab({ onOpenTicker }: { onOpenTicker: (ticker: string) => 
                           <strong>{alert.isRatio ? alert.ratio : alert.ticker}</strong> — {alert.name}
                           {alert.lastTriggered && (
                             <span className="text-muted-foreground font-normal text-xs">
-                              last triggered {new Date(alert.lastTriggered).toLocaleDateString()}
+                              last triggered {formatDate(alert.lastTriggered, tz)}
                             </span>
                           )}
                           <ChevronDownIcon className="size-4 ml-auto" />

@@ -1,0 +1,225 @@
+// The Stock Alerts section's times in the chosen zone (docs/time-zone-plan.md):
+// the formatters, the stored New York job lines, the zone search, the setting
+// itself, and a scan of the section's source for times formatted anywhere else.
+// Run: npx tsx --test scripts/stock-alerts-timezone.test.ts
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  formatBar,
+  formatBarDay,
+  formatCalendarDay,
+  formatClock,
+  formatClockSeconds,
+  formatDate,
+  formatDateTime,
+  formatEventTime,
+  formatFull,
+  formatMatchDate,
+  formatRunAt,
+  formatStamp,
+  formatWeekday,
+  localizeJobLine,
+  zoneCity,
+  zoneLabel,
+} from "@/stock-alerts/lib/time-format";
+import { alertPlainText } from "@/stock-alerts/lib/inbox-format";
+import type { InboxNotificationData } from "@/stock-alerts/actions/inbox-actions";
+import { allZones, COMMON_ZONES, searchZones } from "@/stock-alerts/viz/time-zone/zones";
+
+const LON = "Europe/London";
+const NY = "America/New_York";
+const TOK = "Asia/Tokyo";
+const SYD = "Australia/Sydney";
+/** Intl writes a narrow space before AM/PM. */
+const plain = (s: string) => s.replace(/\s+/g, " ");
+const eq = (got: string, want: string) => assert.equal(plain(got), want);
+
+test("NYSE's daily run (4:40 PM in New York) in London: winter, the weeks the clocks disagree, summer", () => {
+  eq(formatClock("2026-12-10T21:40:00Z", NY), "4:40 PM EST");
+  eq(formatClock("2026-12-10T21:40:00Z", LON), "9:40 PM GMT");
+  eq(formatClock("2027-03-16T20:40:00Z", NY), "4:40 PM EDT");
+  eq(formatClock("2027-03-16T20:40:00Z", LON), "8:40 PM GMT");
+  eq(formatClock("2027-07-01T20:40:00Z", NY), "4:40 PM EDT");
+  eq(formatClock("2027-07-01T20:40:00Z", LON), "9:40 PM BST");
+});
+
+test("zone labels and places", () => {
+  const winter = "2026-12-10T12:00:00Z", summer = "2027-07-10T12:00:00Z";
+  assert.deepEqual([zoneLabel(LON, winter), zoneLabel(LON, summer)], ["GMT", "BST"]);
+  assert.deepEqual([zoneLabel(NY, winter), zoneLabel(NY, summer)], ["EST", "EDT"]);
+  assert.deepEqual([zoneLabel("Europe/Paris", winter), zoneLabel("Europe/Paris", summer)], ["CET", "CEST"]);
+  assert.deepEqual([zoneLabel(SYD, winter), zoneLabel(SYD, summer)], ["AEDT", "AEST"]);
+  assert.equal(zoneLabel(TOK, winter), "JST");
+  assert.equal(zoneLabel("UTC"), "UTC");
+  assert.equal(zoneLabel("America/Sao_Paulo", winter), "GMT-3");
+  assert.deepEqual([LON, NY, "Asia/Calcutta", "America/Argentina/Buenos_Aires", "UTC"].map(zoneCity), ["London", "New York", "Kolkata", "Buenos Aires", "UTC"]);
+});
+
+test("a coming run names its day unless that's today, in the chosen zone", () => {
+  const now = new Date("2026-12-10T21:00:00Z"); // Thursday; already Friday in Tokyo
+  eq(formatRunAt("2026-12-10T21:40:00Z", LON, now), "9:40 PM GMT");
+  eq(formatRunAt("2026-12-11T07:10:00Z", LON, now), "Fri, Dec 11, 7:10 AM GMT");
+  eq(formatRunAt("2026-12-11T07:10:00Z", NY, now), "Fri, Dec 11, 2:10 AM EST");
+  eq(formatRunAt("2026-12-11T07:10:00Z", TOK, now), "4:10 PM JST");
+  assert.equal(formatRunAt(null, LON, now), "—");
+});
+
+test("an inbox card: the time today, the date before it; midnight belongs to the chosen zone", () => {
+  const now = new Date("2026-12-11T00:30:00Z"); // 12:30 AM in London, still the 10th in New York
+  eq(formatEventTime("2026-12-10T21:41:00Z", LON, now), "Dec 10, 9:41 PM GMT");
+  eq(formatEventTime("2026-12-10T21:41:00Z", NY, now), "4:41 PM EST");
+  eq(formatFull("2026-12-10T21:41:03Z", LON), "Dec 10, 2026, 9:41:03 PM GMT");
+});
+
+test("stamps, dates and weekdays", () => {
+  const at = "2026-12-11T00:05:09Z";
+  assert.equal(formatStamp(at, LON), "2026-12-11, 00:05:09"); // never "24:05"
+  assert.equal(formatStamp(at, NY), "2026-12-10, 19:05:09");
+  assert.equal(formatStamp(new Date(at), LON, { seconds: false }), "2026-12-11, 00:05");
+  assert.equal(formatStamp(undefined, LON), "—");
+  assert.equal(formatDate(at, NY), "Dec 10, 2026");
+  eq(formatDateTime(at, LON), "Dec 11, 2026, 12:05 AM");
+  eq(formatClockSeconds(at, NY), "7:05:09 PM");
+  assert.equal(formatWeekday(at, NY), "Thursday");
+  assert.equal(formatWeekday(at, LON), "Friday");
+  assert.equal(formatDate("not a date", LON), "—");
+});
+
+test("a daily, weekly or monthly bar is the same date in every zone; an hourly bar converts", () => {
+  for (const tz of [LON, NY, TOK, SYD, "America/Los_Angeles", "Pacific/Auckland"]) {
+    assert.equal(formatBar("2026-12-09T00:00:00.000Z", false, tz), "Dec 9, 2026");
+    assert.equal(formatBar("2026-07-09T00:00:00.000Z", false, tz), "Jul 9, 2026");
+  }
+  eq(formatBar("2026-12-09T20:30:00.000Z", true, NY), "Dec 9, 2026, 3:30 PM");
+  eq(formatBar("2026-12-09T20:30:00.000Z", true, LON), "Dec 9, 2026, 8:30 PM");
+  assert.equal(formatBarDay(null), "—");
+  assert.equal(formatCalendarDay("2026-12-09"), "Dec 9, 2026");
+  assert.equal(formatCalendarDay("2026-12-09", "monthDay"), "Dec 9");
+  assert.equal(formatCalendarDay("2026-12-09", "monthYear"), "Dec 26");
+});
+
+test("scanner matches: hourly moments convert, dates don't", () => {
+  eq(formatMatchDate("2026-12-10T14:30:00Z", LON), "2026-12-10 2:30 PM GMT");
+  eq(formatMatchDate("2026-12-10T14:30:00Z", NY), "2026-12-10 9:30 AM EST");
+  assert.equal(formatMatchDate("2026-12-10", NY), "2026-12-10");
+  assert.equal(formatMatchDate("", NY), "");
+  assert.equal(formatMatchDate(undefined, NY), "");
+});
+
+test("stored job lines: the worker's New York time is rewritten, the rest is left alone", () => {
+  // Exactly what stockalert/inbox/system_test.go pins.
+  const line = "Started 2026-12-03 04:40:03 PM ET, took 1m 12s";
+  eq(localizeJobLine(line, LON), "Started Dec 3, 2026, 9:40:03 PM GMT, took 1m 12s");
+  eq(localizeJobLine(line, NY), "Started Dec 3, 2026, 4:40:03 PM EST, took 1m 12s");
+  eq(localizeJobLine("Started 2027-07-01 12:05:09 AM ET", LON), "Started Jul 1, 2027, 5:05:09 AM BST"); // midnight
+  eq(localizeJobLine("Started 2027-07-01 12:05:09 PM ET", LON), "Started Jul 1, 2027, 5:05:09 PM BST"); // noon
+  const other = "Prices: 512 of 520 updated · 3 failed · 5 skipped";
+  assert.equal(localizeJobLine(other, LON), other);
+});
+
+test("a copied card carries the chosen zone", () => {
+  const base = { id: 1, ticker: "AAPL", pair: "", stockName: "Apple Inc.", alertName: "", conditions: [], timeframe: "daily", exchange: "NASDAQ", economy: "", isin: "", createdAt: "2026-12-10T21:41:03Z", channelIds: [], starred: false };
+  const alert = plain(alertPlainText(base as unknown as InboxNotificationData, LON));
+  assert.match(alert, /Triggered Dec 10, 2026, 9:41:03 PM GMT$/);
+  const job = { ...base, system: { kind: "job_complete", level: "info", title: "NYSE daily check complete", lines: ["Started 2026-12-10 04:40:03 PM ET, took 1m 12s"] } };
+  const text = plain(alertPlainText(job as unknown as InboxNotificationData, LON));
+  assert.match(text, /Started Dec 10, 2026, 9:40:03 PM GMT, took 1m 12s/);
+  assert.match(text, /Logged Dec 10, 2026, 9:41:03 PM GMT$/);
+  assert.doesNotMatch(text, /\bET\b/);
+});
+
+test("the zone list and its search", () => {
+  const zones = allZones();
+  assert.ok(zones.length > 300, `${zones.length} zones`);
+  assert.equal(new Set(zones).size, zones.length);
+  for (const z of zones) assert.doesNotThrow(() => formatClock("2026-12-10T12:00:00Z", z), z);
+  assert.deepEqual(searchZones(""), [...COMMON_ZONES]);
+  assert.equal(searchZones("lond")[0], LON);
+  assert.equal(searchZones("new york")[0], NY);
+  assert.equal(searchZones("frankfurt")[0], "Europe/Berlin");
+  assert.equal(searchZones("mumbai")[0], "Asia/Kolkata");
+  assert.equal(searchZones("bst")[0], LON);
+  assert.deepEqual(searchZones("nowhere at all"), []);
+});
+
+// ── the setting (client/src/lib/timeZone.ts), with a stand-in browser ──
+
+type Page = Awaited<ReturnType<typeof openPage>>;
+let pageNo = 0;
+async function openPage(opts: { server: { value: unknown }; local?: Map<string, string>; search?: string }) {
+  const local = opts.local ?? new Map<string, string>();
+  const on = new Map<string, ((e: unknown) => void)[]>();
+  const add = (k: string, f: (e: unknown) => void) => void on.set(k, [...(on.get(k) ?? []), f]);
+  const posts: unknown[] = [];
+  const g = globalThis as Record<string, unknown>;
+  const storage = { getItem: (k: string) => local.get(k) ?? null, setItem: (k: string, v: string) => void local.set(k, v), removeItem: (k: string) => void local.delete(k) };
+  g.localStorage = storage;
+  g.window = { localStorage: storage, location: { search: opts.search ?? "", hostname: "localhost" }, addEventListener: add };
+  g.document = { visibilityState: "visible", addEventListener: add };
+  g.fetch = async (_url: string, init?: { method?: string; body?: string }) => {
+    if (init?.method === "POST") {
+      opts.server.value = JSON.parse(init.body!).value;
+      posts.push(opts.server.value);
+    }
+    return { ok: true, headers: { get: () => "application/json" }, json: async () => ({ value: opts.server.value }) };
+  };
+  // A fresh copy of the module per page (its state is the page's).
+  const mod = (await import(`../client/src/lib/timeZone.ts?page=${++pageNo}`)) as typeof import("@/lib/timeZone");
+  return { mod, local, posts, fire: (k: string, e: unknown = {}) => (on.get(k) ?? []).forEach((f) => f(e)) };
+}
+const settle = () => new Promise((r) => setTimeout(r, 600)); // past saveServerPref's debounce
+const stored = (p: Page) => JSON.parse(p.local.get("stock-alerts:time-zone:v1") ?? "null");
+
+test("the setting: automatic by default, a pick is saved and shared, ?tz= is neither", async () => {
+  const device = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const server = { value: null as unknown };
+  const pc = await openPage({ server });
+  assert.equal(pc.mod.currentTimeZone(), device);
+  pc.mod.setTimeZonePref(TOK);
+  assert.equal(pc.mod.currentTimeZone(), TOK);
+  assert.equal(stored(pc), TOK);
+  await settle();
+  assert.equal(server.value, TOK);
+
+  // The next page on this device starts in it, before asking the server.
+  const again = await openPage({ server, local: pc.local });
+  assert.equal(again.mod.currentTimeZone(), TOK);
+
+  // A check's override: this page only, nothing written, until a pick replaces it.
+  const probe = await openPage({ server, local: pc.local, search: "?tz=Australia/Sydney" });
+  assert.equal(probe.mod.currentTimeZone(), SYD);
+  await settle();
+  assert.deepEqual([probe.posts.length, server.value, stored(probe)], [0, TOK, TOK]);
+  probe.mod.setTimeZonePref("auto");
+  assert.equal(probe.mod.currentTimeZone(), device);
+  await settle();
+  assert.equal(server.value, "auto");
+
+  // Nonsense in the address or in storage falls back to the device.
+  assert.equal((await openPage({ server, search: "?tz=Mars/Base" })).mod.currentTimeZone(), device);
+  const bad = new Map([["stock-alerts:time-zone:v1", '"Mars/Base"']]);
+  assert.equal((await openPage({ server, local: bad })).mod.currentTimeZone(), device);
+});
+
+// ── nothing else in the section formats a time ──
+
+test("the section formats times only in lib/time-format.ts", () => {
+  const root = path.resolve(import.meta.dirname, "../client/src/stock-alerts");
+  const skip = new Set([
+    "lib/time-format.ts",
+    "viz/time-zone/zones.ts", // the list of zones itself
+    "app/exchange-hours/_components/ExchangeHoursTable.tsx", // step 2 of the plan
+  ]);
+  const banned = /toLocale(Date|Time)String|dateStyle|timeStyle|timeZone:|DateTimeFormat|America\/New_York|\bnew Date\([^()]*\)\.toLocaleString|\bd\.toLocaleString/;
+  const found: string[] = [];
+  for (const f of fs.readdirSync(root, { recursive: true }) as string[]) {
+    const rel = f.replace(/\\/g, "/");
+    if (!/\.tsx?$/.test(rel) || skip.has(rel)) continue;
+    fs.readFileSync(path.join(root, f), "utf8")
+      .split("\n")
+      .forEach((l, i) => banned.test(l) && found.push(`${rel}:${i + 1} ${l.trim()}`));
+  }
+  assert.deepEqual(found, []);
+});

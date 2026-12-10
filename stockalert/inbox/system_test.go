@@ -50,6 +50,12 @@ func TestSystemEventText(t *testing.T) {
 	if ev.Title != "NYSE daily check complete" || ev.Level != LevelInfo || ev.Kind != "job_complete" {
 		t.Fatalf("complete = %+v", ev)
 	}
+	// The whole line, format included: viz finds the New York time in it and
+	// rewrites it in the reader's zone (reit-viz/client/src/stock-alerts/lib/
+	// time-format.ts localizeJobLine, tested on this same text).
+	if want := "Started 2026-12-03 04:40:03 PM ET, took 1m 12s"; ev.Lines[0] != want {
+		t.Errorf("complete line 1 = %q, want %q", ev.Lines[0], want)
+	}
 	joined := strings.Join(ev.Lines, "\n")
 	for _, want := range []string{"04:40:03 PM ET", "1m 12s", "512 of 520 updated", "4 triggered", "1 error"} {
 		if !strings.Contains(joined, want) {

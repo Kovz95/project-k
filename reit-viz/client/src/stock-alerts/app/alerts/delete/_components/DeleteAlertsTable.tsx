@@ -2,7 +2,8 @@
 import { useAtomValue, useSetAtom } from "jotai";
 import type { AlertData } from "@/stock-alerts/actions/alert-actions";
 import { Checkbox } from "@/stock-alerts/components/ui/checkbox";
-import { formatAlertDate } from "@/stock-alerts/app/alerts/_components/formatDate";
+import { formatDateTime, zoneCity } from "@/stock-alerts/lib/time-format";
+import { useTimeZone } from "@/lib/timeZone";
 import { deleteAlertsSelectedAtom } from "@/stock-alerts/lib/store/delete-alerts";
 import {
   alertTickerLabel,
@@ -30,6 +31,7 @@ type DeleteAlertsTableProps = {
 };
 
 export function DeleteAlertsTable({ alerts, sort, onSort }: DeleteAlertsTableProps) {
+  const tz = useTimeZone();
   const selected = useAtomValue(deleteAlertsSelectedAtom);
   const setSelected = useSetAtom(deleteAlertsSelectedAtom);
 
@@ -74,7 +76,7 @@ export function DeleteAlertsTable({ alerts, sort, onSort }: DeleteAlertsTablePro
             <SortableTh label="Exchange" sortKey="exchange" shown={sort} onSort={onSort} />
             <th className="text-left p-3 font-medium">Conditions</th>
             <SortableTh
-              label="Last Triggered"
+              label={`Last Triggered (${zoneCity(tz)})`}
               sortKey="last_triggered"
               shown={sort}
               onSort={onSort}
@@ -112,7 +114,7 @@ export function DeleteAlertsTable({ alerts, sort, onSort }: DeleteAlertsTablePro
                 <td className="p-3 text-xs max-w-xs truncate">
                   {extractConditionText(alert.conditions) || "\u2014"}
                 </td>
-                <td className="p-3 text-xs">{formatAlertDate(alert.lastTriggered)}</td>
+                <td className="p-3 text-xs">{formatDateTime(alert.lastTriggered, tz)}</td>
               </tr>
             ))
           )}

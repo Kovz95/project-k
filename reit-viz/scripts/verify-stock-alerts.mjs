@@ -1066,6 +1066,49 @@ try {
   await sleep(1000);
   check("Discord on/off: no switches on other pages", (await page.$('[data-testid="discord-delivery"]')) === null);
 
+  // ── time zone (docs/time-zone-plan.md) ──
+  // ?tz= shows one page load in a zone and saves nothing; the picker is opened,
+  // never used. Every <time> on the Scheduler's queue and the Starred cards must
+  // read as that zone's clock, worked out here from its datetime.
+  const ZONES = [["Europe/London", "London", /\b(GMT|BST)$/], ["America/New_York", "New York", /\b(EST|EDT)$/]];
+  for (const [tz, city, label] of ZONES) {
+    const clock = new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit", hour12: true });
+    const readTimes = async () => {
+      const times = await page.evaluate(() =>
+        [...document.querySelectorAll("time[datetime]")].map((t) => ({ at: t.getAttribute("datetime"), text: t.textContent.replace(/\s+/g, " ").trim() })),
+      );
+      const wrong = times.filter((t) => !label.test(t.text) || !t.text.includes(clock.format(new Date(t.at)).replace(/\s+/g, " ")));
+      return { n: times.length, wrong: wrong.slice(0, 3).map((t) => `${t.at} shown as ${t.text}`) };
+    };
+    await page.goto(vizUrl(`/scheduler?tz=${tz}`), { waitUntil: "domcontentloaded" });
+    const schedReady = await waitFor(page, async () => { const t = await textOf(page, { h1: "Scheduler Status" }); return /NYSE/.test(t) && !/Loading/.test(t); }, 60000, `scheduler in ${city}`);
+    const schedText = await textOf(page, { h1: "Scheduler Status" });
+    const queued = await readTimes();
+    check(
+      `time zone: Scheduler in ${city} time`,
+      schedReady && schedText.includes(`Current Time (${city})`) && schedText.includes(`Last Run (${city})`) && queued.wrong.length === 0,
+      queued.wrong.join(" | ") || `${queued.n} queued runs`,
+    );
+    const foot = await page.evaluate(() => document.querySelector('[data-testid="time-zone-sidebar"]')?.textContent.trim() ?? "");
+    check(`time zone: the sidebar says ${city}`, foot.startsWith(`Times: ${city} (`), foot);
+
+    await page.goto(vizUrl(`/inbox?view=starred&tz=${tz}`), { waitUntil: "domcontentloaded" });
+    await waitFor(page, async () => /Starred/.test(await textOf(page, '[class*="grid-cols-[15rem_minmax(0,1fr)]"]')), 30000, "starred view");
+    await sleep(2000);
+    const cards = await readTimes();
+    check(`time zone: Starred cards in ${city} time`, cards.wrong.length === 0, cards.wrong.join(" | ") || `${cards.n} cards`);
+
+    await page.goto(vizUrl(`/alerts?tz=${tz}`), { waitUntil: "domcontentloaded" });
+    const alertsReady = await waitFor(page, () => page.evaluate((c) => [...document.querySelectorAll("th")].some((th) => th.textContent.includes(`Last Triggered (${c})`)), city), 60000, `alerts in ${city}`);
+    check(`time zone: the Alerts headings say ${city}`, alertsReady);
+  }
+  await page.click('[data-testid="time-zone-sidebar"]');
+  check("time zone: the picker opens", await waitFor(page, () => page.evaluate(() => !!document.querySelector('[data-testid="time-zone-auto"]')), 10000, "time zone picker"));
+  await page.screenshot({ path: path.join(OUT, "new-time-zone.png") });
+  await page.keyboard.press("Escape");
+  const tzSaves = refused.filter((r) => r.includes("time-zone"));
+  check("time zone: looking saved nothing", tzSaves.length === 0, tzSaves.join(" | "));
+
   await page.goto(vizUrl("/"), { waitUntil: "domcontentloaded" });
   await waitFor(page, async () => /Active Alerts/.test(await textOf(page, '[class*="@container/main"]')), 60000, "dashboard again");
 

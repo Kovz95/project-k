@@ -3,6 +3,7 @@ import type { ColumnDef, FilterFn } from "@tanstack/react-table";
 import type { ScanMatch } from "../../../../../../server/stockAlerts/gen/price/v1/price";
 import { matchConditionValues, shortValueLabel, valueColumnId } from "@/stock-alerts/app/scanner/_components/conditionValues";
 import { ChartLink } from "@/stock-alerts/viz/chart-link";
+import { formatMatchDate } from "@/stock-alerts/lib/time-format";
 
 const facetedFilterFn: FilterFn<ScanMatch> = (row, columnId, filterValue: string[]) => {
   if (!filterValue || filterValue.length === 0) return true;
@@ -10,29 +11,14 @@ const facetedFilterFn: FilterFn<ScanMatch> = (row, columnId, filterValue: string
 };
 facetedFilterFn.autoRemove = (val: unknown) => !val || (Array.isArray(val) && val.length === 0);
 
-/**
- * Format the scanner's match_date for display. Hourly values are RFC3339 UTC
- * instants which we render in US Eastern (ET) 12-hour time so every market's
- * bars are shown in one consistent, local-to-the-user timezone. Daily/weekly
- * values are date-only and shown unchanged. The raw ISO value backs sorting.
- */
-function formatMatchDate(value: unknown): string {
-  if (typeof value !== "string" || value === "") return "";
-  if (!value.includes("T")) return value; // date-only (daily/weekly)
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return value;
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/New_York",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "numeric",
-    minute: "2-digit",
-    hour12: true,
-  }).formatToParts(d);
-  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
-  return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")} ${get("dayPeriod")} ET`;
-}
+/** Match dates filter on the text shown (in the chosen zone), not the stored UTC moment. */
+const matchDateFilterFn =
+  (tz: string): FilterFn<ScanMatch> =>
+  (row, columnId, filterValue: string) =>
+    formatMatchDate(row.getValue(columnId), tz)
+      .replace(/\s+/g, " ") // Intl puts a narrow space before AM/PM
+      .toLowerCase()
+      .includes(String(filterValue ?? "").trim().toLowerCase());
 
 /** Columns present (filterable, exportable) but hidden from the grid by default. */
 export const HIDDEN_SCANNER_COLUMNS: Record<string, boolean> = {
@@ -45,7 +31,8 @@ export const HIDDEN_SCANNER_COLUMNS: Record<string, boolean> = {
 export function getScannerColumns(
   hasMatchDates: boolean,
   valueLabels: string[],
-  hasTicker2: boolean
+  hasTicker2: boolean,
+  tz: string
 ): ColumnDef<ScanMatch>[] {
   const columns: ColumnDef<ScanMatch>[] = [
     {
@@ -89,9 +76,10 @@ export function getScannerColumns(
     columns.push({
       accessorKey: "matchDate",
       header: "Match Date",
-      enableSorting: true,
+      enableSorting: true, // by the moment itself
       enableColumnFilter: true,
-      cell: ({ getValue }) => formatMatchDate(getValue()),
+      filterFn: matchDateFilterFn(tz),
+      cell: ({ getValue }) => formatMatchDate(getValue(), tz),
     });
   }
 

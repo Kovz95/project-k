@@ -27,7 +27,8 @@ import {
   auditDetailSheetOpenAtom,
   auditSelectedAlertIdAtom,
 } from "@/stock-alerts/lib/store/audit";
-import { formatAuditDateTime } from "@/stock-alerts/app/alerts/audit/_components/formatAuditDate";
+import { formatStamp, zoneCity } from "@/stock-alerts/lib/time-format";
+import { useTimeZone } from "@/lib/timeZone";
 import { formatCondition } from "@/stock-alerts/app/alerts/audit/_components/formatCondition";
 import { useMemo } from "react";
 
@@ -37,6 +38,7 @@ const executionChartConfig = {
 } satisfies ChartConfig;
 
 export function AuditDetailSheet() {
+  const tz = useTimeZone();
   const [open, setOpen] = useAtom(auditDetailSheetOpenAtom);
   const alertId = useAtomValue(auditSelectedAlertIdAtom);
   const { data: historyRows, isLoading } = useAlertHistory(alertId ?? "", 200);
@@ -50,10 +52,10 @@ export function AuditDetailSheet() {
       )
       .filter((r) => r.executionTimeMs != null)
       .map((r) => ({
-        time: formatAuditDateTime(r.timestamp),
+        time: formatStamp(r.timestamp, tz),
         executionTimeMs: r.executionTimeMs,
       }));
-  }, [historyRows]);
+  }, [historyRows, tz]);
 
   return (
     <Sheet open={open} onOpenChange={setOpen}>
@@ -97,7 +99,7 @@ export function AuditDetailSheet() {
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Timestamp</TableHead>
+                      <TableHead>Timestamp ({zoneCity(tz)})</TableHead>
                       <TableHead>Type</TableHead>
                       <TableHead>Price</TableHead>
                       <TableHead>Cache</TableHead>
@@ -111,7 +113,7 @@ export function AuditDetailSheet() {
                     {historyRows.map((r) => (
                       <TableRow key={r.id}>
                         <TableCell className="text-xs whitespace-nowrap">
-                          {formatAuditDateTime(r.timestamp)}
+                          {formatStamp(r.timestamp, tz)}
                         </TableCell>
                         <TableCell>{r.evaluationType}</TableCell>
                         <TableCell>{r.priceDataPulled ? "Yes" : "No"}</TableCell>

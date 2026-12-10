@@ -1,6 +1,7 @@
 // Ported from stockalert/apps/ui/web/app/scanner/_components/ScannerResults.tsx (the Next UI, deleted in P8 Step 5).
 import * as React from "react";
 import { Button } from "@/stock-alerts/components/ui/button";
+import { useTimeZone } from "@/lib/timeZone";
 import { DataTable } from "@/stock-alerts/components/ui/data-table";
 import type { ScanMatch } from "../../../../../../server/stockAlerts/gen/price/v1/price";
 import { getScannerColumns, HIDDEN_SCANNER_COLUMNS } from "@/stock-alerts/app/scanner/_components/scannerResultsColumns";
@@ -17,6 +18,7 @@ type ScannerResultsProps = {
 };
 
 function ScannerResultsComponent({ matches, onDownloadCsv, onCreateAlerts, scanning, scanProgress, onRowClick }: ScannerResultsProps) {
+  const tz = useTimeZone();
   const hasMatchDates = React.useMemo(() => matches.some((m) => m.matchDate), [matches]);
   const valueLabels = React.useMemo(() => conditionValueLabels(matches), [matches]);
   const hasTicker2 = React.useMemo(
@@ -36,8 +38,8 @@ function ScannerResultsComponent({ matches, onDownloadCsv, onCreateAlerts, scann
   }, [matches, hasMatchDates]);
 
   const columns = React.useMemo(
-    () => getScannerColumns(hasMatchDates, valueLabels, hasTicker2),
-    [hasMatchDates, valueLabels, hasTicker2]
+    () => getScannerColumns(hasMatchDates, valueLabels, hasTicker2, tz),
+    [hasMatchDates, valueLabels, hasTicker2, tz]
   );
 
   const statusLine =

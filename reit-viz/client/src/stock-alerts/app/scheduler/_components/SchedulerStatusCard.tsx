@@ -12,6 +12,8 @@ import {
 } from "@/stock-alerts/lib/hooks/useScheduler";
 import type { Timeframe } from "@/stock-alerts/lib/hooks/useScheduler";
 import type { SchedulerStatusData } from "@/stock-alerts/actions/scheduler-actions";
+import { formatRunAt } from "@/stock-alerts/lib/time-format";
+import { useTimeZone } from "@/lib/timeZone";
 import { toast } from "sonner";
 
 function formatTimeAgo(iso: string | null): string {
@@ -23,16 +25,6 @@ function formatTimeAgo(iso: string | null): string {
   const hours = Math.floor(mins / 60);
   if (hours < 24) return `${hours}h ${mins % 60}m ago`;
   return `${Math.floor(hours / 24)}d ago`;
-}
-
-function formatProcessAt(iso: string | null): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  return d.toLocaleString("en-US", {
-    timeZone: "America/New_York",
-    dateStyle: "short",
-    timeStyle: "short",
-  });
 }
 
 /** e.g. "124 (80 scheduled, 44 pending)" or just "124" if no breakdown */
@@ -55,6 +47,7 @@ function formatQueueSize(
 export function SchedulerStatusCard({ timeframe }: { timeframe: Timeframe }) {
   const { data: status, isLoading: statusLoading, error: statusError } = useSchedulerStatus();
   const { data: queueTasks, isLoading: queueLoading } = useQueueTasks();
+  const tz = useTimeZone();
   const startMutation = useStartScheduler();
   const stopMutation = useStopScheduler();
   // Hourly tab only (same query the schedule table uses, so it's shared):
@@ -281,9 +274,9 @@ export function SchedulerStatusCard({ timeframe }: { timeframe: Timeframe }) {
                       {t.state}
                     </Badge>
                     {t.nextProcessAt && (
-                      <span className="text-xs">
-                        {formatProcessAt(t.nextProcessAt)}
-                      </span>
+                      <time dateTime={t.nextProcessAt} className="text-xs tabular-nums">
+                        {formatRunAt(t.nextProcessAt, tz)}
+                      </time>
                     )}
                   </div>
                 </li>

@@ -2,6 +2,8 @@
 import type { AlertData } from "@/stock-alerts/actions/alert-actions";
 import type { AlertSort, AlertSortKey } from "@/stock-alerts/lib/alert-sort";
 import { SortableTh } from "@/stock-alerts/components/sortable-th";
+import { zoneCity } from "@/stock-alerts/lib/time-format";
+import { useTimeZone } from "@/lib/timeZone";
 import { AlertsTableRow } from "@/stock-alerts/app/alerts/_components/AlertsTableRow";
 
 /**
@@ -21,6 +23,7 @@ export function AlertsTable({
   onSort?: (key: AlertSortKey) => void;
 }) {
   const showTriggerCount = triggerCountByAlertId != null;
+  const city = zoneCity(useTimeZone());
   const header = (label: string, key: AlertSortKey) =>
     onSort ? (
       <SortableTh label={label} sortKey={key} shown={sort} onSort={onSort} />
@@ -40,8 +43,8 @@ export function AlertsTable({
             {showTriggerCount && (
               <th className="text-left p-3 font-medium">Triggered</th>
             )}
-            {header("Last Triggered", "last_triggered")}
-            {header("Updated", "updated_at")}
+            {header(`Last Triggered (${city})`, "last_triggered")}
+            {header(`Updated (${city})`, "updated_at")}
           </tr>
         </thead>
         <tbody>

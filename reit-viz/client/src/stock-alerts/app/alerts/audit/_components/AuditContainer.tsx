@@ -29,7 +29,8 @@ import { BrowseTab } from "@/stock-alerts/app/alerts/audit/_components/BrowseTab
 import { EvaluationLogTab } from "@/stock-alerts/app/alerts/audit/_components/EvaluationLogTab";
 import { ErrorsTab } from "@/stock-alerts/app/alerts/audit/_components/ErrorsTab";
 import { FailedDataTab } from "@/stock-alerts/app/alerts/audit/_components/FailedDataTab";
-import { formatAuditDateShort } from "@/stock-alerts/app/alerts/audit/_components/formatAuditDate";
+import { formatStamp, zoneCity } from "@/stock-alerts/lib/time-format";
+import { useTimeZone } from "@/lib/timeZone";
 import type { AuditSummaryRow } from "@/stock-alerts/actions/audit-actions";
 
 // The shared days/alertId/ticker/status filter bar only drives these tabs; the
@@ -44,6 +45,7 @@ const FILTER_BAR_TABS: ReadonlySet<AuditTab> = new Set<AuditTab>([
 export function AuditContainer() {
   const queryClient = useQueryClient();
   const clearMutation = useClearAuditData();
+  const tz = useTimeZone();
 
   const [activeTab, setActiveTab] = useAtom(auditActiveTabAtom);
   const [byTickerSeed, setByTickerSeed] = useAtom(auditByTickerSeedAtom);
@@ -121,9 +123,10 @@ export function AuditContainer() {
     const headers = [
       "Alert ID", "Ticker", "Stock Name", "Exchange", "Timeframe",
       "Type", "Checks", "Price Pulls", "Evaluations",
-      "Triggers", "Avg Time (ms)", "Last Check", "First Check",
+      "Triggers", "Avg Time (ms)", `Last Check (${zoneCity(tz)})`, `First Check (${zoneCity(tz)})`,
     ];
-    const toStr = (d: Date | undefined) => (d ? formatAuditDateShort(d) : "");
+    // No comma between date and time: it would split the cell.
+    const toStr = (d: Date | undefined) => (d ? formatStamp(d, tz, { seconds: false }).replace(", ", " ") : "");
     const lines = [
       headers.join(","),
       ...rows.map((r: AuditSummaryRow) =>

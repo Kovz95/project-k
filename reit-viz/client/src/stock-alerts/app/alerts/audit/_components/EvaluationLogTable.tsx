@@ -16,7 +16,8 @@ import {
   auditDetailSheetOpenAtom,
 } from "@/stock-alerts/lib/store/audit";
 import type { SortDirection } from "@/stock-alerts/lib/store/audit";
-import { formatAuditDateTime } from "@/stock-alerts/app/alerts/audit/_components/formatAuditDate";
+import { formatStamp, zoneCity } from "@/stock-alerts/lib/time-format";
+import { useTimeZone } from "@/lib/timeZone";
 import type { AuditHistoryRow } from "@/stock-alerts/actions/audit-actions";
 
 type SortableColumn = {
@@ -46,6 +47,7 @@ type EvaluationLogTableProps = {
 };
 
 export function EvaluationLogTable({ rows, isLoading }: EvaluationLogTableProps) {
+  const tz = useTimeZone();
   const [sortField, setSortField] = useAtom(auditLogSortFieldAtom);
   const [sortDir, setSortDir] = useAtom(auditLogSortDirectionAtom);
   const setSelectedAlertId = useSetAtom(auditSelectedAlertIdAtom);
@@ -85,7 +87,7 @@ export function EvaluationLogTable({ rows, isLoading }: EvaluationLogTableProps)
                 onClick={col.sortable ? () => handleSort(col.key) : undefined}
               >
                 <span className="inline-flex items-center gap-1">
-                  {col.label}
+                  {col.key === "timestamp" ? `${col.label} (${zoneCity(tz)})` : col.label}
                   {col.sortable && sortField === col.key && (
                     sortDir === "asc"
                       ? <ChevronUpIcon className="size-3" />
@@ -104,7 +106,7 @@ export function EvaluationLogTable({ rows, isLoading }: EvaluationLogTableProps)
               onClick={() => handleRowClick(r.alertId)}
             >
               <TableCell className="text-xs whitespace-nowrap">
-                {formatAuditDateTime(r.timestamp)}
+                {formatStamp(r.timestamp, tz)}
               </TableCell>
               <TableCell className="font-mono text-xs">{r.alertId}</TableCell>
               <TableCell>{r.ticker}</TableCell>

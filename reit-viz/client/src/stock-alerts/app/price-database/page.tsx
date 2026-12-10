@@ -131,6 +131,8 @@ function PriceDatabaseMain() {
   const filters = useAtomValue(priceDatabaseFiltersAtom);
   const loadedData = useAtomValue(priceDatabaseLoadedDataAtom);
   const loadMeta = useAtomValue(priceDatabaseLoadMetaAtom);
+  // The loaded rows' timeframe, not the filter's, which may have changed since.
+  const intraday = loadMeta?.loadedFilters.timeframe === Timeframe.HOURLY;
 
   const handleUpdate = React.useCallback(
     (timeframe: TimeframeKind) => {
@@ -234,19 +236,20 @@ function PriceDatabaseMain() {
             <TabsTrigger value="export">Export</TabsTrigger>
           </TabsList>
           <TabsContent value="table" className="mt-4">
-            <PriceDataTable data={loadedData} />
+            <PriceDataTable data={loadedData} intraday={intraday} />
           </TabsContent>
           <TabsContent value="charts" className="mt-4">
             <PriceChartsSection data={loadedData} />
           </TabsContent>
           <TabsContent value="analysis" className="mt-4">
-            <AnalysisSection data={loadedData} />
+            <AnalysisSection data={loadedData} intraday={intraday} />
           </TabsContent>
           <TabsContent value="export" className="mt-4">
             <ExportSection
               data={loadedData}
               tickerCount={tickerCount}
               dateRange={dateRange}
+              intraday={intraday}
             />
           </TabsContent>
         </Tabs>

@@ -29,6 +29,8 @@ import { toast } from "sonner";
 import type { Timeframe } from "@/stock-alerts/lib/hooks/useScheduler";
 import { updatePrices } from "@/stock-alerts/actions/price-database-actions";
 import { ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
+import { formatClockSeconds, formatDate, formatFull, zoneCity } from "@/stock-alerts/lib/time-format";
+import { useTimeZone } from "@/lib/timeZone";
 
 // PriceService Timeframe enum values (server/stockAlerts/gen/price/v1/price.ts):
 // TIMEFRAME_HOURLY=1, TIMEFRAME_DAILY=2, TIMEFRAME_WEEKLY=3, TIMEFRAME_MONTHLY=4
@@ -64,8 +66,8 @@ function formatCountdown(totalSeconds: number): string {
 }
 
 // Relative label for a past timestamp ("just now", "5m ago", "2h ago", "3d ago"),
-// falling back to a local date for anything older than a week.
-function formatRelativeTime(d: Date, nowMs: number): string {
+// falling back to a date for anything older than a week.
+function formatRelativeTime(d: Date, nowMs: number, tz: string): string {
   const sec = Math.floor((nowMs - d.getTime()) / 1000);
   if (sec < 60) return "just now";
   const min = Math.floor(sec / 60);
@@ -74,23 +76,23 @@ function formatRelativeTime(d: Date, nowMs: number): string {
   if (hr < 24) return `${hr}h ago`;
   const days = Math.floor(hr / 24);
   if (days < 7) return `${days}d ago`;
-  return d.toLocaleDateString();
+  return formatDate(d, tz);
 }
 
 type LastRunDisplay = { relative: string; time: string | null; full: string | null };
 
 // "Last Run" uses lastRunStart (RFC3339 UTC start of the run). Shows the relative
-// label and the local clock time inline on one line; `full` is the complete local
-// date+time (with seconds) kept as a title for extra context. When there is no run
+// label and the clock time (in the chosen zone, which the heading names) inline on
+// one line; `full` is the complete date+time, kept as a title for extra context. When there is no run
 // on record, returns a "Never run" placeholder.
-function formatLastRun(row: ExchangeScheduleRow, nowMs: number): LastRunDisplay {
+function formatLastRun(row: ExchangeScheduleRow, nowMs: number, tz: string): LastRunDisplay {
   if (!row.lastRunStart) return { relative: "Never run", time: null, full: null };
   const d = new Date(row.lastRunStart);
   if (Number.isNaN(d.getTime())) return { relative: "Never run", time: null, full: null };
   return {
-    relative: formatRelativeTime(d, nowMs),
-    time: d.toLocaleTimeString(),
-    full: d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" }),
+    relative: formatRelativeTime(d, nowMs, tz),
+    time: formatClockSeconds(d, tz),
+    full: formatFull(d, tz),
   };
 }
 
@@ -175,6 +177,7 @@ const REGIONS = ["All", "Asia-Pacific", "Europe", "Americas"] as const;
 export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
   const { data, isLoading, error } = useExchangeSchedule(timeframe);
   const schedule = data?.rows;
+  const tz = useTimeZone();
   const unscheduledAlerts = data?.unscheduledAlerts ?? 0;
   const evaluate = useEvaluateExchange();
   const runJob = useRunExchangeJob();
@@ -471,7 +474,7 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
                       )}
                       <SortableHead label="Local TZ" sortId="localTz" {...sp} />
                       <SortableHead label="Time Remaining" sortId="timeRemaining" {...sp} />
-                      <SortableHead label="Last Run" sortId="lastRun" {...sp} />
+                      <SortableHead label={`Last Run (${zoneCity(tz)})`} sortId="lastRun" {...sp} />
                       <SortableHead
                         label="Stocks"
                         sortId="stocks"
@@ -564,7 +567,7 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
                     </TableCell>
                     <TableCell className="whitespace-nowrap">
                       {(() => {
-                        const lr = formatLastRun(row, effectiveNow);
+                        const lr = formatLastRun(row, effectiveNow, tz);
                         return lr.time ? (
                           <span title={lr.full ?? undefined} className="tabular-nums">
                             {lr.relative}

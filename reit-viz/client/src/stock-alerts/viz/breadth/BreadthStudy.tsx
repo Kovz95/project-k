@@ -10,6 +10,7 @@ import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/stock-alerts/components/ui/button";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/stock-alerts/components/ui/chart";
+import { formatCalendarDay } from "@/stock-alerts/lib/time-format";
 import type {
   BreadthBucketData,
   BreadthCellData,
@@ -449,7 +450,7 @@ export function MemberStudyPanel({
                 <CartesianGrid vertical={false} />
                 <XAxis
                   dataKey="date"
-                  tickFormatter={(d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", year: "2-digit", timeZone: "UTC" })}
+                  tickFormatter={(d: string) => formatCalendarDay(d, "monthYear")}
                   minTickGap={48}
                   tick={{ fontSize: 11 }}
                   tickLine={false}

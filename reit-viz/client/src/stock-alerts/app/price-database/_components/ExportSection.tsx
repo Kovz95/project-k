@@ -4,6 +4,8 @@ import type { PriceRowData } from "@/stock-alerts/actions/price-database-actions
 import { Button } from "@/stock-alerts/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/stock-alerts/components/ui/card";
 import { DownloadIcon, FileSpreadsheetIcon } from "lucide-react";
+import { formatBarDay, formatDate } from "@/stock-alerts/lib/time-format";
+import { useTimeZone } from "@/lib/timeZone";
 
 function formatCellTime(iso: string | null): string {
   if (!iso) return "";
@@ -76,13 +78,16 @@ type ExportSectionProps = {
   data: PriceRowData[];
   tickerCount: number;
   dateRange: { min: string | null; max: string | null };
+  intraday: boolean;
 };
 
 export function ExportSection({
   data,
   tickerCount,
   dateRange,
+  intraday,
 }: ExportSectionProps) {
+  const tz = useTimeZone();
   const [excelLoading, setExcelLoading] = React.useState(false);
   const [excelError, setExcelError] = React.useState<string | null>(null);
 
@@ -102,12 +107,7 @@ export function ExportSection({
     }
   };
 
-  const minStr = dateRange.min
-    ? new Date(dateRange.min).toLocaleDateString()
-    : "—";
-  const maxStr = dateRange.max
-    ? new Date(dateRange.max).toLocaleDateString()
-    : "—";
+  const day = (iso: string | null) => (intraday ? formatDate(iso, tz) : formatBarDay(iso));
 
   return (
     <Card>
@@ -117,7 +117,7 @@ export function ExportSection({
       <CardContent className="space-y-4">
         <p className="text-muted-foreground text-sm">
           {data.length.toLocaleString()} rows · {tickerCount} ticker(s) ·{" "}
-          {minStr} – {maxStr}
+          {day(dateRange.min)} – {day(dateRange.max)}
         </p>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" onClick={handleCsv}>

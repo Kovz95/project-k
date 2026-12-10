@@ -1,9 +1,10 @@
 // The phone app's More tab (docs/phone-app-plan.md §4): notifications for this
-// device, the section's other pages, the full site, sign out.
+// device, the time zone, the section's other pages, the full site, sign out.
 import { ChevronRightIcon, ExternalLinkIcon, LayoutDashboardIcon, LogOutIcon } from "lucide-react";
 import Link from "@/stock-alerts/lib/nav";
 import { SECTION_GROUPS } from "@/stock-alerts/shell/pages";
 import { isStandalone, leavePhoneApp } from "@/lib/phoneApp";
+import { PhoneTimeZoneRow } from "@/stock-alerts/viz/time-zone/TimeZonePicker";
 import { PushSettings } from "./PushSettings";
 
 /** Pages the tab bar already has. */
@@ -25,6 +26,8 @@ export default function PhoneMore() {
       <div className="rounded-xl border border-border bg-card p-4">
         <PushSettings />
       </div>
+
+      <PhoneTimeZoneRow />
 
       {groups.map((g) => (
         <nav key={g.label} aria-label={g.label} className="space-y-1.5">

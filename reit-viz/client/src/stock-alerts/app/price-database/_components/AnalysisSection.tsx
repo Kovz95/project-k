@@ -10,6 +10,8 @@ import {
   TableRow,
 } from "@/stock-alerts/components/ui/table";
 import { Card, CardContent, CardHeader, CardTitle } from "@/stock-alerts/components/ui/card";
+import { formatBarDay, formatDate } from "@/stock-alerts/lib/time-format";
+import { useTimeZone } from "@/lib/timeZone";
 
 function formatNum(n: number): string {
   if (Number.isInteger(n)) return n.toLocaleString();
@@ -109,10 +111,12 @@ function computeRecentChanges(data: PriceRowData[]): RecentChange[] {
 }
 
 type AnalysisSectionProps = {
+  intraday: boolean;
   data: PriceRowData[];
 };
 
-export function AnalysisSection({ data }: AnalysisSectionProps) {
+export function AnalysisSection({ data, intraday }: AnalysisSectionProps) {
+  const tz = useTimeZone();
   const summary = React.useMemo(() => computeSummaryByTicker(data), [data]);
   const recentChanges = React.useMemo(() => computeRecentChanges(data), [data]);
 
@@ -162,10 +166,10 @@ export function AnalysisSection({ data }: AnalysisSectionProps) {
                       {s.totalVolume.toLocaleString()}
                     </TableCell>
                     <TableCell className="text-muted-foreground text-xs">
-                      {s.dateMin ? new Date(s.dateMin).toLocaleDateString() : "—"}
+                      {intraday ? formatDate(s.dateMin, tz) : formatBarDay(s.dateMin)}
                     </TableCell>
                     <TableCell className="text-muted-foreground text-xs">
-                      {s.dateMax ? new Date(s.dateMax).toLocaleDateString() : "—"}
+                      {intraday ? formatDate(s.dateMax, tz) : formatBarDay(s.dateMax)}
                     </TableCell>
                   </TableRow>
                 ))}

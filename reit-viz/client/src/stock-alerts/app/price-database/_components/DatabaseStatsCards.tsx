@@ -3,15 +3,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/stock-alerts/compone
 import { Button } from "@/stock-alerts/components/ui/button";
 import type { DatabaseStatsData } from "@/stock-alerts/actions/price-database-actions";
 import { Loader2Icon } from "lucide-react";
-
-function formatDate(iso: string | null): string {
-  if (!iso) return "—";
-  try {
-    return new Date(iso).toLocaleDateString();
-  } catch {
-    return "—";
-  }
-}
+import { formatBarDay, formatDate } from "@/stock-alerts/lib/time-format";
+import { useTimeZone } from "@/lib/timeZone";
 
 export type TimeframeKind = "hourly" | "daily" | "weekly" | "monthly";
 
@@ -31,6 +24,7 @@ export function DatabaseStatsCards({
   updatePending = {},
 }: DatabaseStatsCardsProps) {
   const canUpdate = exchanges.length > 0;
+  const tz = useTimeZone();
 
   return (
     <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -45,8 +39,8 @@ export function DatabaseStatsCards({
             {stats.hourlyRecords.toLocaleString()} records
           </p>
           <p className="text-muted-foreground text-xs">
-            {stats.hourlyTickers} tickers · {formatDate(stats.hourlyMin)} –{" "}
-            {formatDate(stats.hourlyMax)}
+            {stats.hourlyTickers} tickers · {formatDate(stats.hourlyMin, tz)} –{" "}
+            {formatDate(stats.hourlyMax, tz)}
           </p>
           {updatePending.hourly ? (
             <p className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -76,8 +70,8 @@ export function DatabaseStatsCards({
             {stats.dailyRecords.toLocaleString()} records
           </p>
           <p className="text-muted-foreground text-xs">
-            {stats.dailyTickers} tickers · {formatDate(stats.dailyMin)} –{" "}
-            {formatDate(stats.dailyMax)}
+            {stats.dailyTickers} tickers · {formatBarDay(stats.dailyMin)} –{" "}
+            {formatBarDay(stats.dailyMax)}
           </p>
           {updatePending.daily ? (
             <p className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -107,8 +101,8 @@ export function DatabaseStatsCards({
             {stats.weeklyRecords.toLocaleString()} records
           </p>
           <p className="text-muted-foreground text-xs">
-            {stats.weeklyTickers} tickers · {formatDate(stats.weeklyMin)} –{" "}
-            {formatDate(stats.weeklyMax)}
+            {stats.weeklyTickers} tickers · {formatBarDay(stats.weeklyMin)} –{" "}
+            {formatBarDay(stats.weeklyMax)}
           </p>
           {updatePending.weekly ? (
             <p className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -138,8 +132,8 @@ export function DatabaseStatsCards({
             {stats.monthlyRecords.toLocaleString()} records
           </p>
           <p className="text-muted-foreground text-xs">
-            {stats.monthlyTickers} tickers · {formatDate(stats.monthlyMin)} –{" "}
-            {formatDate(stats.monthlyMax)}
+            {stats.monthlyTickers} tickers · {formatBarDay(stats.monthlyMin)} –{" "}
+            {formatBarDay(stats.monthlyMax)}
           </p>
           {updatePending.monthly ? (
             <p className="flex items-center gap-2 text-sm text-muted-foreground">

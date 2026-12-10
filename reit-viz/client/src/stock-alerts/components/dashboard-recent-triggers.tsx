@@ -5,7 +5,8 @@ import { Button } from "@/stock-alerts/components/ui/button";
 import { Badge } from "@/stock-alerts/components/ui/badge";
 import { Skeleton } from "@/stock-alerts/components/ui/skeleton";
 import { ChevronRightIcon, ZapIcon } from "lucide-react";
-import { formatAuditDateTime } from "@/stock-alerts/app/alerts/audit/_components/formatAuditDate";
+import { formatStamp, zoneLabel } from "@/stock-alerts/lib/time-format";
+import { useTimeZone } from "@/lib/timeZone";
 import { formatCondition } from "@/stock-alerts/app/alerts/audit/_components/formatCondition";
 
 const DAYS = 7;
@@ -16,6 +17,7 @@ const LIMIT = 12;
  * evaluations, with the ticker, the alert, and the condition that tripped it.
  */
 export function DashboardRecentTriggers() {
+  const tz = useTimeZone();
   const { data, isLoading, error } = useAuditLog({
     days: DAYS,
     page: 1,
@@ -96,7 +98,7 @@ export function DashboardRecentTriggers() {
                   )}
                 </div>
                 <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
-                  {formatAuditDateTime(r.timestamp)}
+                  {formatStamp(r.timestamp, tz)} {r.timestamp ? zoneLabel(tz, r.timestamp) : ""}
                 </span>
               </div>
             );

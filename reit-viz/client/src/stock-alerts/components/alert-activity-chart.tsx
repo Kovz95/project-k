@@ -4,6 +4,7 @@ import { Area, AreaChart, CartesianGrid, XAxis } from "recharts";
 
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useTriggerCountByDay } from "@/stock-alerts/lib/hooks/useDashboard";
+import { formatCalendarDay } from "@/stock-alerts/lib/time-format";
 import {
   Card,
   CardAction,
@@ -36,12 +37,6 @@ const chartConfig = {
     color: "hsl(var(--primary))",
   },
 } satisfies ChartConfig;
-
-/** Parse a date-only "YYYY-MM-DD" string as a LOCAL calendar day (not UTC midnight). */
-function parseLocalDay(s: string): Date {
-  const [y, m, d] = s.slice(0, 10).split("-").map(Number);
-  return new Date(y, m - 1, d);
-}
 
 export function AlertActivityChart() {
   const isMobile = useIsMobile();
@@ -155,24 +150,13 @@ export function AlertActivityChart() {
                 axisLine={false}
                 tickMargin={8}
                 minTickGap={32}
-                tickFormatter={(value) => {
-                  const date = parseLocalDay(String(value));
-                  return date.toLocaleDateString("en-US", {
-                    month: "short",
-                    day: "numeric",
-                  });
-                }}
+                tickFormatter={(value) => formatCalendarDay(String(value), "monthDay")}
               />
               <ChartTooltip
                 cursor={false}
                 content={
                   <ChartTooltipContent
-                    labelFormatter={(value) =>
-                      parseLocalDay(String(value)).toLocaleDateString("en-US", {
-                        month: "short",
-                        day: "numeric",
-                      })
-                    }
+                    labelFormatter={(value) => formatCalendarDay(String(value), "monthDay")}
                     indicator="dot"
                   />
                 }

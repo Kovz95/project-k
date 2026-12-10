@@ -12,6 +12,8 @@ import {
 } from "@tanstack/react-table";
 import type { PriceRowData } from "@/stock-alerts/actions/price-database-actions";
 import { Button } from "@/stock-alerts/components/ui/button";
+import { formatBar, zoneCity } from "@/stock-alerts/lib/time-format";
+import { useTimeZone } from "@/lib/timeZone";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -43,26 +45,13 @@ import {
   Columns3Icon,
 } from "lucide-react";
 
-function formatTime(iso: string | null): string {
-  if (!iso) return "—";
-  try {
-    const d = new Date(iso);
-    return d.toLocaleString(undefined, {
-      dateStyle: "short",
-      timeStyle: "short",
-    });
-  } catch {
-    return "—";
-  }
-}
-
 function formatNum(n: number): string {
   if (n === 0) return "0";
   if (Number.isInteger(n)) return n.toLocaleString();
   return n.toLocaleString(undefined, { maximumFractionDigits: 4 });
 }
 
-const columns: ColumnDef<PriceRowData>[] = [
+const getColumns = (intraday: boolean, tz: string): ColumnDef<PriceRowData>[] => [
   {
     accessorKey: "ticker",
     header: "Ticker",
@@ -72,8 +61,8 @@ const columns: ColumnDef<PriceRowData>[] = [
   },
   {
     accessorKey: "time",
-    header: "Date / Time",
-    cell: ({ row }) => formatTime(row.original.time),
+    header: intraday ? `Date / Time (${zoneCity(tz)})` : "Date",
+    cell: ({ row }) => formatBar(row.original.time, intraday, tz),
   },
   {
     accessorKey: "open",
@@ -122,7 +111,10 @@ const columns: ColumnDef<PriceRowData>[] = [
   },
 ];
 
-export function PriceDataTable({ data }: { data: PriceRowData[] }) {
+/** `intraday`: hourly bars, whose times are moments; other bars are calendar days. */
+export function PriceDataTable({ data, intraday }: { data: PriceRowData[]; intraday: boolean }) {
+  const tz = useTimeZone();
+  const columns = React.useMemo(() => getColumns(intraday, tz), [intraday, tz]);
   const [sorting, setSorting] = React.useState<SortingState>([
     { id: "time", desc: true },
   ]);
