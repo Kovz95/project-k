@@ -12,6 +12,8 @@ import {
 } from "lightweight-charts";
 import type { ChartBar, ChartSeries } from "@/stock-alerts/actions/scanner-actions";
 import { Timeframe } from "../../../../../../server/stockAlerts/gen/price/v1/price";
+import { applyHourlyTimeLabels } from "@/lib/chartTimeAxis";
+import { useTimeZone } from "@/lib/timeZone";
 import { useIndicatorSeries } from "@/stock-alerts/lib/hooks/useIndicatorSeries";
 import { Button } from "@/stock-alerts/components/ui/button";
 import { Skeleton } from "@/stock-alerts/components/ui/skeleton";
@@ -83,6 +85,7 @@ export function ScannerResultChart({ ticker, timeframe, conditions, matchDate, e
   const barsRef = React.useRef<ChartBar[]>([]);
   const markersApiRef = React.useRef<ReturnType<typeof createSeriesMarkers<Time>> | null>(null);
   const isIntraday = timeframe === Timeframe.TIMEFRAME_HOURLY;
+  const tz = useTimeZone();
 
   const defaultRange = isIntraday ? 3 : timeframe === Timeframe.TIMEFRAME_WEEKLY ? null : 12;
   const [range, setRange] = React.useState<number | null>(defaultRange);
@@ -219,6 +222,11 @@ export function ScannerResultChart({ ticker, timeframe, conditions, matchDate, e
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result, isIntraday]);
+
+  // Hourly bars in the chosen zone; daily and weekly ones are dates.
+  React.useEffect(() => {
+    if (chartInstance.current && isIntraday) applyHourlyTimeLabels(chartInstance.current, tz);
+  }, [result, isIntraday, tz]);
 
   // Markers: the scan-match arrow plus any caller-supplied markers, each
   // snapped to the bar whose date matches (markers on unknown bars are skipped).

@@ -14,6 +14,8 @@ import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useEffect, useMemo, useState } from "react";
 import { Route, ChevronDown, ChevronUp, Maximize2, Minimize2, Crosshair, Pin, PinOff, Eye } from "lucide-react";
 import type { OhlcPoint } from "@/lib/dataService";
+import { barTimeText } from "@/lib/chartTimeAxis";
+import { useTimeZone } from "@/lib/timeZone";
 import {
   responseAnalogDetailAt,
   resolveResponseInput,
@@ -90,6 +92,7 @@ export function ResponseLegsPanel({
   // Which bar to evaluate at: pinned > hovered (when following) > latest.
   const [follow, setFollow] = useState(true);
   const [pinnedTime, setPinnedTime] = useState<string | null>(null);
+  const timeZone = useTimeZone(); // hourly bars only
   useEffect(() => { setPinnedTime(null); }, [ticker]);
 
   const bars = useMemo<OhlcBar[]>(() => {
@@ -197,7 +200,7 @@ export function ResponseLegsPanel({
           <div className="flex items-center gap-1.5 flex-wrap">
             {/* As-of controls */}
             <span className="text-[9px] font-mono text-muted-foreground" data-testid="response-legs-asof">
-              as of {asOf ?? "—"}{mode === "hover" ? " (cursor)" : mode === "pinned" ? " (pinned)" : " (latest)"}
+              as of {asOf ? barTimeText(asOf, timeZone) : "—"}{mode === "hover" ? " (cursor)" : mode === "pinned" ? " (pinned)" : " (latest)"}
             </span>
             <button
               onClick={() => setFollow((v) => !v)}
@@ -280,11 +283,11 @@ export function ResponseLegsPanel({
           {!ticker || bars.length < 30 ? (
             <p className="text-[10px] font-mono text-muted-foreground">Not enough price history to establish indicator legs.</p>
           ) : !detail || detail.dir === 0 ? (
-            <p className="text-[10px] font-mono text-muted-foreground">No indicator leg is established as of {asOf ?? "this bar"} (not enough history to confirm a reversal).</p>
+            <p className="text-[10px] font-mono text-muted-foreground">No indicator leg is established as of {asOf ? barTimeText(asOf, timeZone) : "this bar"} (not enough history to confirm a reversal).</p>
           ) : (
             <>
               <p className="text-[10px] font-mono leading-relaxed">
-                <span className="text-foreground font-semibold">{mode === "latest" ? "Current" : `As of ${asOf}:`} {dirWord}-leg</span> since {bars[detail.legStart].time} ({detail.bars} bars):{" "}
+                <span className="text-foreground font-semibold">{mode === "latest" ? "Current" : `As of ${asOf ? barTimeText(asOf, timeZone) : "—"}:`} {dirWord}-leg</span> since {barTimeText(bars[detail.legStart].time, timeZone)} ({detail.bars} bars):{" "}
                 {srcLabel} moved <span className="text-foreground font-semibold">{num(detail.move)}</span>, price moved{" "}
                 <span className={`font-semibold ${cls(detail.pricePct ?? NaN)}`}>{pct(detail.pricePct)}</span> in the indicator&apos;s direction.
                 {n > 0 ? (
@@ -323,8 +326,8 @@ export function ResponseLegsPanel({
                             onClick={() => onFocusRange?.(r.start, r.end)}
                           >
                             <td className="px-2 py-1">★</td>
-                            <td className="px-2 py-1">{r.start}</td>
-                            <td className="px-2 py-1">{mode === "latest" ? `now (${r.end})` : r.end}</td>
+                            <td className="px-2 py-1">{barTimeText(r.start, timeZone)}</td>
+                            <td className="px-2 py-1">{mode === "latest" ? `now (${barTimeText(r.end, timeZone)})` : barTimeText(r.end, timeZone)}</td>
                             <td className="px-2 py-1 text-right">{num(r.indMove)} so far</td>
                             <td className="px-2 py-1 text-right">{r.bars}</td>
                             <td className={`px-2 py-1 text-right ${cls(r.resp)}`}>{pct(r.resp)}</td>
@@ -341,8 +344,8 @@ export function ResponseLegsPanel({
                             title={onFocusRange ? "Focus the chart on this leg" : undefined}
                           >
                             <td className="px-2 py-1 text-amber-300">A{r.n}</td>
-                            <td className="px-2 py-1">{r.start}</td>
-                            <td className="px-2 py-1">{r.end}</td>
+                            <td className="px-2 py-1">{barTimeText(r.start, timeZone)}</td>
+                            <td className="px-2 py-1">{barTimeText(r.end, timeZone)}</td>
                             <td className="px-2 py-1 text-right">{num(r.indMove)}</td>
                             <td className="px-2 py-1 text-right">{r.sampleBars}</td>
                             <td className={`px-2 py-1 text-right ${cls(r.resp)}`}>{pct(r.resp)}</td>

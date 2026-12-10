@@ -141,6 +141,7 @@ func applyHourlyNeed(rows []*schedulerv1.ExchangeScheduleRow, need *hourlyNeedSu
 		row.HourlyNeeded = allTickers || need.needed(row.Symbol)
 		if !row.HourlyNeeded {
 			row.NextRunEt = ""
+			row.NextRunUnix = 0
 			row.TimeRemainingSeconds = 0
 		}
 	}
@@ -362,6 +363,7 @@ func buildDailyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[s
 			Region:               region,
 			RunTimeEt:            nextRunET.Format("3:04 PM"),
 			RunTimeUtc:           nextRun.UTC().Format("3:04 PM"),
+			NextRunUnix:          nextRun.Unix(),
 			LocalClose:           closeLocal(sym, nextRun, tz),
 			LocalTz:              tz,
 			TimeRemainingSeconds: remaining,
@@ -419,6 +421,7 @@ func buildWeeklyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[
 			Region:               region,
 			RunTimeEt:            runET.Format("3:04 PM"),
 			RunTimeUtc:           runUTC.Format("3:04 PM"),
+			NextRunUnix:          nextFriday.Unix(),
 			LocalClose:           closeLocal(sym, nextFriday, tz),
 			LocalTz:              tz,
 			TimeRemainingSeconds: remaining,
@@ -458,6 +461,7 @@ func buildMonthlyRows(nowET, now time.Time, eastern *time.Location, lastRuns map
 			Region:               region,
 			RunTimeEt:            runET.Format("3:04 PM"),
 			RunTimeUtc:           runUTC.Format("3:04 PM"),
+			NextRunUnix:          nextRun.Unix(),
 			LocalClose:           closeLocal(sym, nextRun, tz),
 			LocalTz:              tz,
 			TimeRemainingSeconds: remaining,
@@ -502,11 +506,15 @@ func buildHourlyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[
 		runTimeEt := ""
 		runTimeUtc := ""
 		nextRunEt := ""
+		var nextRunUnix, nextCandleUnix int64
 		if isOpen {
 			runTimeEt = nextCandleClose.In(eastern).Format("3:04 PM")
 			runTimeUtc = nextCandleClose.UTC().Format("3:04 PM")
 			// Actual job fire time = candle close + run offset.
-			nextRunEt = nextCandleClose.Add(hourlyRunOffset).In(eastern).Format("3:04 PM")
+			nextRun := nextCandleClose.Add(hourlyRunOffset)
+			nextRunEt = nextRun.In(eastern).Format("3:04 PM")
+			nextRunUnix = nextRun.Unix()
+			nextCandleUnix = nextCandleClose.Unix()
 		}
 
 		// Close (local): the exchange's session close on the next daily run day
@@ -527,6 +535,8 @@ func buildHourlyRows(nowET, now time.Time, eastern *time.Location, lastRuns map[
 			TimeRemainingSeconds: remaining,
 			CandleClose:          candleCloseLabel(sym),
 			NextRunEt:            nextRunEt,
+			NextRunUnix:          nextRunUnix,
+			NextCandleUnix:       nextCandleUnix,
 			IsOpen:               isOpen,
 		}
 		if lr, ok := lastRuns[sym]; ok {

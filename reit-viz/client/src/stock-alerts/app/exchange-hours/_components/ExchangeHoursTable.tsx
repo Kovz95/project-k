@@ -23,6 +23,8 @@ import { Skeleton } from "@/stock-alerts/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/stock-alerts/components/ui/tooltip";
 import { ChevronUp, ChevronDown, ChevronsUpDown } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useTimeZone } from "@/lib/timeZone";
+import { dayInZone, formatClock, formatDayClock, formatWallClock as to12h, sessionTime, zoneCity, zoneLabel, type SessionTime } from "@/stock-alerts/lib/time-format";
 import { useExchangeHours, type ExchangeHoursData } from "@/stock-alerts/lib/hooks/useScheduler";
 
 type Row = ExchangeHoursData["rows"][number];
@@ -32,8 +34,8 @@ type StatusFilter = "all" | "open" | "closed" | "noschedule";
 type Filters = {
   status: StatusFilter;
   exchange: string;
-  openEt: string;
-  closeEt: string;
+  open: string;
+  close: string;
   openLocal: string;
   closeLocal: string;
   timeUntil: string;
@@ -45,8 +47,8 @@ type Filters = {
 const EMPTY_FILTERS: Filters = {
   status: "all",
   exchange: "",
-  openEt: "",
-  closeEt: "",
+  open: "",
+  close: "",
   openLocal: "",
   closeLocal: "",
   timeUntil: "",
@@ -55,15 +57,43 @@ const EMPTY_FILTERS: Filters = {
   stocksMax: "",
 };
 
-/** Convert a "HH:MM" (24-hour) clock string to 12-hour form, e.g. "16:00" -> "4:00 PM". */
-function to12h(hhmm: string): string {
-  const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
-  if (!m) return hhmm || "—";
-  const hour24 = Number(m[1]);
-  const minutes = m[2];
-  const period = hour24 >= 12 ? "PM" : "AM";
-  const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
-  return `${hour12}:${minutes} ${period}`;
+/** A row's session in the chosen zone. */
+type Hours = { open: SessionTime | null; close: SessionTime | null; earlyClose: SessionTime | null };
+const NO_HOURS: Hours = { open: null, close: null, earlyClose: null };
+
+/**
+ * The session each row shows: today's while the exchange is open (or closing
+ * early today), else the next one, so a clock change in between is counted.
+ */
+function hoursIn(row: Row, tz: string, nowMs: number): Hours {
+  if (!row.supported || !row.timezone) return NO_HOURS;
+  const next = !row.isOpen && !row.isHalfDay && row.nextOpenUnix;
+  const day = dayInZone(next ? row.nextOpenUnix * 1000 : nowMs, row.timezone);
+  const at = (hhmm: string) => sessionTime(day, hhmm, row.timezone, tz);
+  return { open: at(row.openLocal), close: at(row.closeLocal), earlyClose: row.isHalfDay ? at(row.earlyCloseLocal) : null };
+}
+
+/** The close in force: the early one on a half-day. */
+const closeOf = (h: Hours) => h.earlyClose ?? h.close;
+const sessionText = (t: SessionTime | null) => (t ? `${t.text}${t.dayTag ? ` ${t.dayTag}` : ""}` : "—");
+
+function SessionCell({ time, early, regular }: { time: SessionTime | null; early?: boolean; regular?: SessionTime | null }) {
+  if (!time) return <>—</>;
+  return (
+    <time
+      dateTime={time.at.toISOString()}
+      className={early ? "text-amber-600 dark:text-amber-400" : undefined}
+      title={early ? `Early close today · regular ${sessionText(regular ?? null)}` : undefined}
+      data-session-cell
+    >
+      {time.text}{" "}
+      {time.dayTag && (
+        <span className="text-xs text-muted-foreground" title={time.dayTag.startsWith("+") ? "The day after the exchange's own trading day" : "The day before the exchange's own trading day"}>
+          {time.dayTag}
+        </span>
+      )}
+    </time>
+  );
 }
 
 /**
@@ -97,22 +127,11 @@ function formatTimeUntilOpen(row: Row, nowMs: number): string {
   return `${minutes}m ${seconds}s`;
 }
 
-/** Absolute next-open time (exchange-local + ET) for the countdown tooltip, or null. */
-function formatNextOpen(row: Row): string | null {
+/** Absolute next-open time (exchange-local + the chosen zone) for the countdown tooltip, or null. */
+function formatNextOpen(row: Row, tz: string): string | null {
   if (!row.supported || row.isOpen || !row.nextOpenUnix) return null;
-  const d = new Date(row.nextOpenUnix * 1000);
-  const opts: Intl.DateTimeFormatOptions = {
-    weekday: "short",
-    hour: "numeric",
-    minute: "2-digit",
-  };
-  try {
-    const local = d.toLocaleString("en-US", { ...opts, timeZone: row.timezone || "UTC" });
-    const et = d.toLocaleString("en-US", { ...opts, timeZone: "America/New_York" });
-    return `Opens ${local} local · ${et} ET`;
-  } catch {
-    return null;
-  }
+  const at = row.nextOpenUnix * 1000;
+  return `Opens ${formatDayClock(at, row.timezone || "UTC")} local · ${formatDayClock(at, tz)} ${zoneLabel(tz, at)}`;
 }
 
 const STATUS_CHIPS: { value: StatusFilter; label: string }[] = [
@@ -147,7 +166,7 @@ function StatusBadge({ row }: { row: Row }) {
   );
 }
 
-/** Close-time cell content: shows the early close (amber) on a half-day, else the regular close. */
+/** "Close (local)" cell content: shows the early close (amber) on a half-day, else the regular close. */
 function closeDisplay(row: Row, regular: string, early: string) {
   if (!row.supported) return "—";
   if (row.isHalfDay && early) {
@@ -187,8 +206,8 @@ type SortKey =
   | "status"
   | "timeUntil"
   | "exchange"
-  | "openEt"
-  | "closeEt"
+  | "open"
+  | "close"
   | "openLocal"
   | "closeLocal"
   | "timezone"
@@ -203,11 +222,12 @@ function statusRank(row: Row): number {
   return row.isOpen ? 1 : 0;
 }
 
-// sortValue returns a comparable (number or string) for a row + column. Times
-// are compared as zero-padded "HH:MM" (lexicographic == chronological), with
+// sortValue returns a comparable (number or string) for a row + column. Local
+// times are compared as zero-padded "HH:MM" (lexicographic == chronological), the
+// chosen zone's in the order a trading day runs (the evening before first), with
 // unsupported rows pushed to the end. "Opens in" sorts open markets first, then
 // by the actual next-open instant.
-function sortValue(row: Row, key: SortKey): number | string {
+function sortValue(row: Row, key: SortKey, hours: Hours): number | string {
   switch (key) {
     case "status":
       return statusRank(row);
@@ -217,10 +237,10 @@ function sortValue(row: Row, key: SortKey): number | string {
       return row.nextOpenUnix;
     case "exchange":
       return row.exchange.toLowerCase();
-    case "openEt":
-      return row.supported ? row.openEt : "99:99";
-    case "closeEt":
-      return row.supported ? row.closeEt : "99:99";
+    case "open":
+      return hours.open?.minutes ?? Number.POSITIVE_INFINITY;
+    case "close":
+      return closeOf(hours)?.minutes ?? Number.POSITIVE_INFINITY;
     case "openLocal":
       return row.supported ? row.openLocal : "99:99";
     case "closeLocal":
@@ -268,7 +288,8 @@ function SortableHeader({
 }
 
 export function ExchangeHoursTable() {
-  const { data, isLoading, error } = useExchangeHours();
+  const { data, isLoading, error, dataUpdatedAt } = useExchangeHours();
+  const tz = useTimeZone();
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   // Default sort surfaces the useful rows first: open markets, then the ones
   // opening soonest.
@@ -291,6 +312,14 @@ export function ExchangeHoursTable() {
     return () => clearInterval(id);
   }, []);
 
+  // Once a minute, not once a second: a session's time only moves with the date.
+  const minute = Math.floor(nowMs / 60_000);
+  const hours = useMemo(
+    () => new Map((data?.rows ?? []).map((r) => [r.exchange, hoursIn(r, tz, minute * 60_000)])),
+    [data, tz, minute]
+  );
+  const hoursOf = (row: Row) => hours.get(row.exchange) ?? NO_HOURS;
+
   const setFilter = <K extends keyof Filters>(key: K, value: Filters[K]) =>
     setFilters((f) => ({ ...f, [key]: value }));
 
@@ -312,8 +341,8 @@ export function ExchangeHoursTable() {
 
       // Text columns (match the displayed, 12-hour values)
       if (!contains(`${row.exchange} ${row.displayName}`, filters.exchange)) return false;
-      if (!contains(to12h(row.openEt), filters.openEt)) return false;
-      if (!contains(to12h(row.closeEt), filters.closeEt)) return false;
+      if (!contains(sessionText(hoursOf(row).open), filters.open)) return false;
+      if (!contains(sessionText(closeOf(hoursOf(row))), filters.close)) return false;
       if (!contains(to12h(row.openLocal), filters.openLocal)) return false;
       if (!contains(to12h(row.closeLocal), filters.closeLocal)) return false;
       if (!contains(row.timezone, filters.timezone)) return false;
@@ -327,7 +356,7 @@ export function ExchangeHoursTable() {
 
       return true;
     });
-  }, [data, filters, nowMs]);
+  }, [data, filters, nowMs, hours]);
 
   const sortedRows = useMemo(() => {
     if (!sort.key) return rows;
@@ -335,8 +364,8 @@ export function ExchangeHoursTable() {
     const factor = sort.dir === "asc" ? 1 : -1;
     const copy = [...rows];
     copy.sort((a, b) => {
-      const av = sortValue(a, key);
-      const bv = sortValue(b, key);
+      const av = sortValue(a, key, hoursOf(a));
+      const bv = sortValue(b, key, hoursOf(b));
       const cmp =
         typeof av === "number" && typeof bv === "number"
           ? av - bv
@@ -346,7 +375,7 @@ export function ExchangeHoursTable() {
       return a.exchange.localeCompare(b.exchange);
     });
     return copy;
-  }, [rows, sort]);
+  }, [rows, sort, hours]);
 
   const openCount = data?.rows.filter((r) => r.isOpen).length ?? 0;
   const supportedCount = data?.rows.filter((r) => r.supported).length ?? 0;
@@ -365,12 +394,12 @@ export function ExchangeHoursTable() {
       <CardHeader>
         <CardTitle>Exchange Trading Hours</CardTitle>
         <CardDescription>
-          Regular session open/close for every exchange in the database, shown in US
-          Eastern (ET) and the exchange&apos;s local time (12-hour clock).
-          {data?.referenceEt ? (
+          Regular session open/close for every exchange in the database, in {zoneCity(tz)}{" "}
+          time and the exchange&apos;s local time (12-hour clock).
+          {data ? (
             <>
               {" "}
-              All times as of <span className="font-medium">{data.referenceEt}</span>.{" "}
+              All times as of <span className="font-medium">{formatClock(dataUpdatedAt, tz)}</span>.{" "}
               {data.rows.length} exchanges &middot; {openCount} open now &middot;{" "}
               {holidayCount > 0 ? <>{holidayCount} on holiday &middot; </> : null}
               {data.rows.length - supportedCount} without a schedule.
@@ -418,8 +447,8 @@ export function ExchangeHoursTable() {
                   <SortableHeader label="Status" sortKey="status" sort={sort} onSort={handleSort} />
                   <SortableHeader label="Opens in" sortKey="timeUntil" sort={sort} onSort={handleSort} />
                   <SortableHeader label="Exchange" sortKey="exchange" sort={sort} onSort={handleSort} />
-                  <SortableHeader label="Open (ET)" sortKey="openEt" sort={sort} onSort={handleSort} align="right" />
-                  <SortableHeader label="Close (ET)" sortKey="closeEt" sort={sort} onSort={handleSort} align="right" />
+                  <SortableHeader label={`Open (${zoneCity(tz)})`} sortKey="open" sort={sort} onSort={handleSort} align="right" />
+                  <SortableHeader label={`Close (${zoneCity(tz)})`} sortKey="close" sort={sort} onSort={handleSort} align="right" />
                   <SortableHeader label="Open (local)" sortKey="openLocal" sort={sort} onSort={handleSort} align="right" />
                   <SortableHeader label="Close (local)" sortKey="closeLocal" sort={sort} onSort={handleSort} align="right" />
                   <SortableHeader label="Timezone" sortKey="timezone" sort={sort} onSort={handleSort} />
@@ -458,14 +487,14 @@ export function ExchangeHoursTable() {
                   </TableHead>
                   <TableHead className="align-top">
                     <ColumnFilterInput
-                      value={filters.openEt}
-                      onChange={(v) => setFilter("openEt", v)}
+                      value={filters.open}
+                      onChange={(v) => setFilter("open", v)}
                     />
                   </TableHead>
                   <TableHead className="align-top">
                     <ColumnFilterInput
-                      value={filters.closeEt}
-                      onChange={(v) => setFilter("closeEt", v)}
+                      value={filters.close}
+                      onChange={(v) => setFilter("close", v)}
                     />
                   </TableHead>
                   <TableHead className="align-top">
@@ -510,7 +539,8 @@ export function ExchangeHoursTable() {
               </TableHeader>
               <TableBody>
                 {sortedRows.map((row) => {
-                  const nextOpenTip = formatNextOpen(row);
+                  const nextOpenTip = formatNextOpen(row, tz);
+                  const h = hoursOf(row);
                   return (
                   <TableRow
                     key={row.exchange}
@@ -540,10 +570,10 @@ export function ExchangeHoursTable() {
                       ) : null}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
-                      {row.supported ? to12h(row.openEt) : "—"}
+                      <SessionCell time={h.open} />
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
-                      {closeDisplay(row, row.closeEt, row.earlyCloseEt)}
+                      <SessionCell time={closeOf(h)} early={!!h.earlyClose} regular={h.close} />
                     </TableCell>
                     <TableCell className="text-right tabular-nums text-muted-foreground">
                       {row.supported ? to12h(row.openLocal) : "—"}

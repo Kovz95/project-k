@@ -29,7 +29,7 @@ import { toast } from "sonner";
 import type { Timeframe } from "@/stock-alerts/lib/hooks/useScheduler";
 import { updatePrices } from "@/stock-alerts/actions/price-database-actions";
 import { ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
-import { formatClockSeconds, formatDate, formatFull, zoneCity } from "@/stock-alerts/lib/time-format";
+import { formatClockSeconds, formatDate, formatFull, formatRunCell, zoneCity } from "@/stock-alerts/lib/time-format";
 import { useTimeZone } from "@/lib/timeZone";
 
 // PriceService Timeframe enum values (server/stockAlerts/gen/price/v1/price.ts):
@@ -96,8 +96,8 @@ function formatLastRun(row: ExchangeScheduleRow, nowMs: number, tz: string): Las
   };
 }
 
-// clockToMinutes parses a "h:mm AM/PM" label into minutes-since-midnight so the
-// time-of-day columns sort chronologically rather than alphabetically. Blank or
+// clockToMinutes parses a "h:mm AM/PM" label into minutes-since-midnight so
+// "Close (local)" sorts chronologically rather than alphabetically. Blank or
 // "—" values sort to the bottom (ascending).
 function clockToMinutes(s: string): number {
   if (!s) return Number.POSITIVE_INFINITY;
@@ -118,9 +118,8 @@ const SORT_ACCESSORS: Record<string, (r: ExchangeScheduleRow) => number | string
   region: (r) => r.region.toLowerCase(),
   // Hourly ranks open+scheduled above open+idle; other tabs never set hourlyNeeded.
   status: (r) => (r.isOpen ? (r.hourlyNeeded ? 2 : 1) : 0),
-  nextRunEt: (r) => clockToMinutes(r.nextRunEt),
-  runTimeEt: (r) => clockToMinutes(r.runTimeEt),
-  runTimeUtc: (r) => clockToMinutes(r.runTimeUtc),
+  nextRun: (r) => r.nextRunUnix || Number.POSITIVE_INFINITY,
+  nextCandle: (r) => r.nextCandleUnix || Number.POSITIVE_INFINITY,
   localClose: (r) => clockToMinutes(r.localClose),
   candleClose: (r) => r.candleClose,
   localTz: (r) => r.localTz.toLowerCase(),
@@ -130,6 +129,16 @@ const SORT_ACCESSORS: Record<string, (r: ExchangeScheduleRow) => number | string
   alerts: (r) => r.alertsTied,
   priced: (r) => r.stocksPriced,
 };
+
+// A coming run or candle close, in the chosen zone (which the heading names).
+function RunTime({ unix, tz, now }: { unix: number; tz: string; now: Date }) {
+  const at = new Date(unix * 1000);
+  return (
+    <time dateTime={at.toISOString()} title={formatFull(at, tz)} data-run-cell>
+      {formatRunCell(at, tz, now)}
+    </time>
+  );
+}
 
 // SortableHead renders a clickable column header with an active/idle sort arrow.
 function SortableHead({
@@ -205,6 +214,7 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
   }, [schedule]);
 
   const effectiveNow = nowMs ?? anchorRef.current ?? 0;
+  const now = new Date(effectiveNow || Date.now());
   const displayedRemaining = (snapshotSeconds: number): number => {
     if (nowMs === null || anchorRef.current === null) return snapshotSeconds;
     const elapsed = Math.floor((nowMs - anchorRef.current) / 1000);
@@ -460,15 +470,13 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
                       <SortableHead label="Status" sortId="status" {...sp} />
                       {timeframe === "hourly" ? (
                         <>
-                          <SortableHead label="Next Run (ET)" sortId="nextRunEt" {...sp} />
-                          <SortableHead label="Next Candle (ET)" sortId="runTimeEt" {...sp} />
-                          <SortableHead label="Next Candle (UTC)" sortId="runTimeUtc" {...sp} />
+                          <SortableHead label={`Next Run (${zoneCity(tz)})`} sortId="nextRun" {...sp} />
+                          <SortableHead label={`Next Candle (${zoneCity(tz)})`} sortId="nextCandle" {...sp} />
                           <SortableHead label="Candle Close" sortId="candleClose" {...sp} />
                         </>
                       ) : (
                         <>
-                          <SortableHead label="Run (ET)" sortId="runTimeEt" {...sp} />
-                          <SortableHead label="Run (UTC)" sortId="runTimeUtc" {...sp} />
+                          <SortableHead label={`Next Run (${zoneCity(tz)})`} sortId="nextRun" {...sp} />
                           <SortableHead label="Close (local)" sortId="localClose" {...sp} />
                         </>
                       )}
@@ -505,7 +513,7 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
             <TableBody>
               {filtered.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={timeframe === "hourly" ? 15 : 14} className="text-center text-muted-foreground">
+                  <TableCell colSpan={timeframe === "hourly" ? 14 : 13} className="text-center text-muted-foreground">
                     No exchanges found.
                   </TableCell>
                 </TableRow>
@@ -541,21 +549,24 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
                     {timeframe === "hourly" ? (
                       <>
                         <TableCell className="tabular-nums">
-                          {row.nextRunEt ||
-                            (row.isOpen && !row.hourlyNeeded ? (
-                              <span className="text-muted-foreground">No hourly alerts</span>
-                            ) : (
-                              "—"
-                            ))}
+                          {row.nextRunUnix ? (
+                            <RunTime unix={row.nextRunUnix} tz={tz} now={now} />
+                          ) : row.isOpen && !row.hourlyNeeded ? (
+                            <span className="text-muted-foreground">No hourly alerts</span>
+                          ) : (
+                            "—"
+                          )}
                         </TableCell>
-                        <TableCell className="tabular-nums">{row.runTimeEt || "—"}</TableCell>
-                        <TableCell className="tabular-nums">{row.runTimeUtc || "—"}</TableCell>
+                        <TableCell className="tabular-nums">
+                          {row.nextCandleUnix ? <RunTime unix={row.nextCandleUnix} tz={tz} now={now} /> : "—"}
+                        </TableCell>
                         <TableCell className="tabular-nums">{row.candleClose || "—"}</TableCell>
                       </>
                     ) : (
                       <>
-                        <TableCell className="tabular-nums">{row.runTimeEt}</TableCell>
-                        <TableCell className="tabular-nums">{row.runTimeUtc}</TableCell>
+                        <TableCell className="whitespace-nowrap tabular-nums">
+                          {row.nextRunUnix ? <RunTime unix={row.nextRunUnix} tz={tz} now={now} /> : "—"}
+                        </TableCell>
                         <TableCell className="tabular-nums">{row.localClose}</TableCell>
                       </>
                     )}

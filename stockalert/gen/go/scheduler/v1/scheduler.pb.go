@@ -567,8 +567,16 @@ type ExchangeScheduleRow struct {
 	// hourly_tickers_needed: hourly rows only — distinct tickers on this exchange
 	// that alerts read at hourly resolution (ratio alerts count both legs).
 	HourlyTickersNeeded int64 `protobuf:"varint,19,opt,name=hourly_tickers_needed,json=hourlyTickersNeeded,proto3" json:"hourly_tickers_needed,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// next_run_unix: Unix seconds of this exchange's next run, for the page to
+	// show in the reader's time zone (run_time_et / next_run_et are the same
+	// moment as New York text). Hourly: 0 when the exchange is closed or gets no
+	// hourly job.
+	NextRunUnix int64 `protobuf:"varint,20,opt,name=next_run_unix,json=nextRunUnix,proto3" json:"next_run_unix,omitempty"`
+	// next_candle_unix: hourly rows only — Unix seconds of the next candle close.
+	// 0 when the exchange is closed and for daily/weekly/monthly rows.
+	NextCandleUnix int64 `protobuf:"varint,21,opt,name=next_candle_unix,json=nextCandleUnix,proto3" json:"next_candle_unix,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ExchangeScheduleRow) Reset() {
@@ -730,6 +738,20 @@ func (x *ExchangeScheduleRow) GetHourlyNeeded() bool {
 func (x *ExchangeScheduleRow) GetHourlyTickersNeeded() int64 {
 	if x != nil {
 		return x.HourlyTickersNeeded
+	}
+	return 0
+}
+
+func (x *ExchangeScheduleRow) GetNextRunUnix() int64 {
+	if x != nil {
+		return x.NextRunUnix
+	}
+	return 0
+}
+
+func (x *ExchangeScheduleRow) GetNextCandleUnix() int64 {
+	if x != nil {
+		return x.NextCandleUnix
 	}
 	return 0
 }
@@ -1561,7 +1583,7 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\rweekly_paused\x18\r \x01(\bR\fweeklyPaused\x12%\n" +
 	"\x0emonthly_paused\x18\x0e \x01(\bR\rmonthlyPaused\":\n" +
 	"\x1aGetExchangeScheduleRequest\x12\x1c\n" +
-	"\ttimeframe\x18\x01 \x01(\tR\ttimeframe\"\xa5\x05\n" +
+	"\ttimeframe\x18\x01 \x01(\tR\ttimeframe\"\xf3\x05\n" +
 	"\x13ExchangeScheduleRow\x12\x1a\n" +
 	"\bexchange\x18\x01 \x01(\tR\bexchange\x12\x16\n" +
 	"\x06symbol\x18\x02 \x01(\tR\x06symbol\x12\x16\n" +
@@ -1586,7 +1608,9 @@ const file_scheduler_v1_scheduler_proto_rawDesc = "" +
 	"\rstocks_priced\x18\x10 \x01(\x03R\fstocksPriced\x12\x17\n" +
 	"\ais_open\x18\x11 \x01(\bR\x06isOpen\x12#\n" +
 	"\rhourly_needed\x18\x12 \x01(\bR\fhourlyNeeded\x122\n" +
-	"\x15hourly_tickers_needed\x18\x13 \x01(\x03R\x13hourlyTickersNeeded\"\x8e\x01\n" +
+	"\x15hourly_tickers_needed\x18\x13 \x01(\x03R\x13hourlyTickersNeeded\x12\"\n" +
+	"\rnext_run_unix\x18\x14 \x01(\x03R\vnextRunUnix\x12(\n" +
+	"\x10next_candle_unix\x18\x15 \x01(\x03R\x0enextCandleUnix\"\x8e\x01\n" +
 	"\x1bGetExchangeScheduleResponse\x12@\n" +
 	"\x04rows\x18\x01 \x03(\v2,.stockalert.scheduler.v1.ExchangeScheduleRowR\x04rows\x12-\n" +
 	"\x12unscheduled_alerts\x18\x02 \x01(\x03R\x11unscheduledAlerts\"1\n" +

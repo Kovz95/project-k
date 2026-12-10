@@ -53,6 +53,7 @@ import MetricPicker from "@/components/MetricPicker";
 import { fundamentalInfo, useShowTransforms, setShowTransforms, useMetricCatalogVersion } from "@/lib/metricCatalog";
 import TransformPicker from "@/components/TransformPicker";
 import { getSeriesColor } from "@/lib/chartColors";
+import { HourlyTimeZone } from "@/stock-alerts/viz/time-zone/TimeZonePicker";
 import ChartsComparePanel from "./ChartsComparePanel";
 import BasketMetricInspector, { type InspectableBasket } from "./BasketMetricInspector";
 import { useBaskets } from "@/lib/useBaskets";
@@ -830,6 +831,7 @@ export default function Sidebar({
                     </Button>
                   ))}
                 </div>
+                {chartConfig.frequency === "hourly" && <HourlyTimeZone />}
               </div>
               {/* Background grid line prominence */}
               <div>

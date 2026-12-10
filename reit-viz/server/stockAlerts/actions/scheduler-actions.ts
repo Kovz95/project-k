@@ -66,6 +66,10 @@ export type ExchangeScheduleRow = {
   hourlyNeeded: boolean;
   /** Hourly only: distinct tickers alerts on this exchange read at hourly resolution. */
   hourlyTickersNeeded: number;
+  /** Unix seconds of the next run; 0 = none (hourly: closed, or no hourly job). */
+  nextRunUnix: number;
+  /** Hourly only: Unix seconds of the next candle close; 0 when closed. */
+  nextCandleUnix: number;
 };
 
 export type ExchangeScheduleData = {
@@ -226,6 +230,8 @@ export async function getExchangeSchedule(timeframe: string = "daily"): Promise<
     isOpen: Boolean(row.isOpen),
     hourlyNeeded: Boolean(row.hourlyNeeded),
     hourlyTickersNeeded: Number(row.hourlyTickersNeeded ?? 0),
+    nextRunUnix: Number(row.nextRunUnix ?? 0),
+    nextCandleUnix: Number(row.nextCandleUnix ?? 0),
   }));
   return { rows, unscheduledAlerts: Number(res.unscheduledAlerts ?? 0) };
 }

@@ -8,17 +8,10 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { AUTO_TIME_ZONE, deviceTimeZone, useTimeZone, useTimeZonePref } from "@/lib/timeZone";
 import { cn } from "@/lib/utils";
-import { formatClock, zoneCity, zoneLabel } from "@/stock-alerts/lib/time-format";
+import { formatClock, zoneCity, zoneName } from "@/stock-alerts/lib/time-format";
 import { allZones, COMMON_ZONES, searchZones } from "./zones";
 
-/** "London (GMT)", or just "UTC" when the two are the same. */
-function zoneName(tz: string): string {
-  const city = zoneCity(tz);
-  const label = zoneLabel(tz);
-  return city === label ? city : `${city} (${label})`;
-}
-
-const NOTE = "Changes how times are shown, here and on your other devices. Jobs still run when each exchange closes.";
+const NOTE = "Changes the times shown in Stock Alerts and on hourly charts, on all your devices. Jobs still run when each exchange closes.";
 
 function ZoneList({ onPicked }: { onPicked: () => void }) {
   const [pref, setPref] = useTimeZonePref();
@@ -97,6 +90,17 @@ export function TimeZonePicker({ variant }: { variant: "sidebar" | "link" }) {
         <ZoneList onPicked={() => setOpen(false)} />
       </PopoverContent>
     </Popover>
+  );
+}
+
+/** Under viz's 1H buttons (Charts, Pair Math): which zone the hourly chart's times are in. */
+export function HourlyTimeZone() {
+  const tz = useTimeZone();
+  return (
+    <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground" data-testid="chart-time-zone">
+      <span className="min-w-0 truncate">Times: {zoneName(tz)}</span>
+      <TimeZonePicker variant="link" />
+    </div>
   );
 }
 

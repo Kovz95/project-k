@@ -123,8 +123,9 @@ first line still names the Next file they came from. How it fits together:
   `client/src/stock-alerts/lib/time-format.ts` formats a date or time: a test fails on `toLocaleDateString`,
   `Intl.DateTimeFormat` or `America/New_York` anywhere else in the section. Moments convert; daily, weekly and
   monthly bars are calendar days (`formatBarDay`, `formatCalendarDay`) and never do. A column heading names the
-  place, a lone time carries its abbreviation. `?tz=Europe/London` sets one page load and saves nothing. The
-  Scheduler table and Exchange Hours are still New York time (P2). Tests:
+  place, a lone time carries its abbreviation. `?tz=Europe/London` sets one page load and saves nothing. viz's hourly
+  charts (Charts and Pair Math on 1H) follow it too: `lib/chartTimeAxis.ts` formats the labels and never moves the bars,
+  whose UTC times are how panes match them. Day counts ("triggered today") are still UTC days (P3). Tests:
   `npx tsx --test reit-viz/scripts/stock-alerts-timezone.test.ts`.
 - Check with `node reit-viz/scripts/verify-stock-alerts.mjs [vizBase]`
   (read-only; opens each page and runs its steps, checking that each renders

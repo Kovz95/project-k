@@ -1068,17 +1068,23 @@ try {
 
   // ── time zone (docs/time-zone-plan.md) ──
   // ?tz= shows one page load in a zone and saves nothing; the picker is opened,
-  // never used. Every <time> on the Scheduler's queue and the Starred cards must
-  // read as that zone's clock, worked out here from its datetime.
+  // never used. Every <time> on the Scheduler, the Exchange Hours page and the
+  // Starred cards must read as that zone's clock, worked out here from its
+  // datetime. A table cell leaves the zone to its column's heading; any other
+  // time carries the abbreviation.
   const ZONES = [["Europe/London", "London", /\b(GMT|BST)$/], ["America/New_York", "New York", /\b(EST|EDT)$/]];
   for (const [tz, city, label] of ZONES) {
     const clock = new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit", hour12: true });
     const readTimes = async () => {
       const times = await page.evaluate(() =>
-        [...document.querySelectorAll("time[datetime]")].map((t) => ({ at: t.getAttribute("datetime"), text: t.textContent.replace(/\s+/g, " ").trim() })),
+        [...document.querySelectorAll("time[datetime]")].map((t) => ({
+          at: t.getAttribute("datetime"),
+          text: t.textContent.replace(/\s+/g, " ").trim(),
+          cell: t.hasAttribute("data-run-cell") || t.hasAttribute("data-session-cell"),
+        })),
       );
-      const wrong = times.filter((t) => !label.test(t.text) || !t.text.includes(clock.format(new Date(t.at)).replace(/\s+/g, " ")));
-      return { n: times.length, wrong: wrong.slice(0, 3).map((t) => `${t.at} shown as ${t.text}`) };
+      const wrong = times.filter((t) => (!t.cell && !label.test(t.text)) || !t.text.includes(clock.format(new Date(t.at)).replace(/\s+/g, " ")));
+      return { n: times.length, cells: times.filter((t) => t.cell).length, wrong: wrong.slice(0, 3).map((t) => `${t.at} shown as ${t.text}`) };
     };
     await page.goto(vizUrl(`/scheduler?tz=${tz}`), { waitUntil: "domcontentloaded" });
     const schedReady = await waitFor(page, async () => { const t = await textOf(page, { h1: "Scheduler Status" }); return /NYSE/.test(t) && !/Loading/.test(t); }, 60000, `scheduler in ${city}`);
@@ -1086,11 +1092,21 @@ try {
     const queued = await readTimes();
     check(
       `time zone: Scheduler in ${city} time`,
-      schedReady && schedText.includes(`Current Time (${city})`) && schedText.includes(`Last Run (${city})`) && queued.wrong.length === 0,
-      queued.wrong.join(" | ") || `${queued.n} queued runs`,
+      schedReady && schedText.includes(`Current Time (${city})`) && schedText.includes(`Last Run (${city})`) && schedText.includes(`Next Run (${city})`) && queued.wrong.length === 0 && queued.cells > 40,
+      queued.wrong.join(" | ") || `${queued.n - queued.cells} queued runs, ${queued.cells} exchanges' next runs`,
     );
     const foot = await page.evaluate(() => document.querySelector('[data-testid="time-zone-sidebar"]')?.textContent.trim() ?? "");
     check(`time zone: the sidebar says ${city}`, foot.startsWith(`Times: ${city} (`), foot);
+
+    await page.goto(vizUrl(`/exchange-hours?tz=${tz}`), { waitUntil: "domcontentloaded" });
+    const hoursReady = await waitFor(page, () => page.evaluate(() => !!document.querySelector("time[data-session-cell]")), 60000, `exchange hours in ${city}`);
+    const hoursText = await textOf(page, { h1: "Exchange Hours" });
+    const sessions = await readTimes();
+    check(
+      `time zone: Exchange Hours in ${city} time`,
+      hoursReady && hoursText.includes(`Open (${city})`) && hoursText.includes(`Close (${city})`) && !/\(ET\)|Eastern/.test(hoursText) && sessions.wrong.length === 0,
+      sessions.wrong.join(" | ") || `${sessions.cells} opens and closes`,
+    );
 
     await page.goto(vizUrl(`/inbox?view=starred&tz=${tz}`), { waitUntil: "domcontentloaded" });
     await waitFor(page, async () => /Starred/.test(await textOf(page, '[class*="grid-cols-[15rem_minmax(0,1fr)]"]')), 30000, "starred view");

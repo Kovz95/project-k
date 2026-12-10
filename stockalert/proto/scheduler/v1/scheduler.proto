@@ -116,6 +116,14 @@ message ExchangeScheduleRow {
   // hourly_tickers_needed: hourly rows only — distinct tickers on this exchange
   // that alerts read at hourly resolution (ratio alerts count both legs).
   int64 hourly_tickers_needed = 19;
+  // next_run_unix: Unix seconds of this exchange's next run, for the page to
+  // show in the reader's time zone (run_time_et / next_run_et are the same
+  // moment as New York text). Hourly: 0 when the exchange is closed or gets no
+  // hourly job.
+  int64 next_run_unix = 20;
+  // next_candle_unix: hourly rows only — Unix seconds of the next candle close.
+  // 0 when the exchange is closed and for daily/weekly/monthly rows.
+  int64 next_candle_unix = 21;
 }
 
 message GetExchangeScheduleResponse {

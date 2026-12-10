@@ -14,15 +14,23 @@ import {
   formatClockSeconds,
   formatDate,
   formatDateTime,
+  formatDayClock,
   formatEventTime,
   formatFull,
+  formatHourlyBar,
+  formatHourlyCrosshair,
+  formatHourlyTick,
   formatMatchDate,
   formatRunAt,
+  formatRunCell,
   formatStamp,
+  formatWallClock,
   formatWeekday,
   localizeJobLine,
+  sessionTime,
   zoneCity,
   zoneLabel,
+  zoneName,
 } from "@/stock-alerts/lib/time-format";
 import { alertPlainText } from "@/stock-alerts/lib/inbox-format";
 import type { InboxNotificationData } from "@/stock-alerts/actions/inbox-actions";
@@ -64,6 +72,69 @@ test("a coming run names its day unless that's today, in the chosen zone", () =>
   eq(formatRunAt("2026-12-11T07:10:00Z", NY, now), "Fri, Dec 11, 2:10 AM EST");
   eq(formatRunAt("2026-12-11T07:10:00Z", TOK, now), "4:10 PM JST");
   assert.equal(formatRunAt(null, LON, now), "—");
+});
+
+test("a run in the Scheduler's table: the heading names the zone, the cell says which day", () => {
+  const now = new Date("2026-12-10T21:00:00Z"); // Thursday; already Friday in Tokyo
+  eq(formatRunCell("2026-12-10T21:40:00Z", LON, now), "9:40 PM");
+  eq(formatRunCell("2026-12-11T07:10:00Z", LON, now), "Fri 7:10 AM");
+  eq(formatRunCell("2026-12-11T07:10:00Z", TOK, now), "4:10 PM");
+  eq(formatRunCell("2026-12-16T21:40:00Z", LON, now), "Wed 9:40 PM");
+  eq(formatRunCell("2026-12-17T21:40:00Z", LON, now), "Dec 17, 9:40 PM"); // a week on: "Thu" would read as today
+  eq(formatRunCell("2026-12-31T21:40:00Z", LON, now), "Dec 31, 9:40 PM");
+  eq(formatRunCell("2026-12-09T21:40:00Z", LON, now), "Dec 9, 9:40 PM"); // not refreshed yet
+  assert.equal(formatRunCell(0 || null, LON, now), "—");
+  eq(formatDayClock("2026-12-11T14:30:00Z", NY), "Fri 9:30 AM");
+  assert.deepEqual([zoneName("UTC"), zoneName(TOK)], ["UTC", "Tokyo (JST)"]);
+});
+
+test("an exchange's hours in the chosen zone, with the day when it isn't the exchange's own", () => {
+  const at = (day: string, hhmm: string, ex: string, tz: string) => {
+    const t = sessionTime(day, hhmm, ex, tz)!;
+    return plain(`${t.text} ${t.dayTag}`).trim();
+  };
+  // NYSE in London: five hours behind, four in the weeks the clocks disagree.
+  assert.equal(at("2026-12-10", "09:30", NY, LON), "2:30 PM");
+  assert.equal(at("2026-12-10", "16:00", NY, LON), "9:00 PM");
+  assert.equal(at("2027-03-16", "09:30", NY, LON), "1:30 PM");
+  assert.equal(at("2027-03-29", "09:30", NY, LON), "2:30 PM");
+  // Sydney opens the evening before in London; Tokyo at midnight, on the day.
+  assert.equal(at("2026-12-10", "10:00", SYD, LON), "11:00 PM −1 day");
+  assert.equal(at("2026-12-10", "16:00", SYD, LON), "5:00 AM");
+  assert.equal(at("2026-12-10", "09:00", TOK, LON), "12:00 AM");
+  // NYSE closes the next morning in Sydney.
+  assert.equal(at("2026-12-10", "16:00", NY, SYD), "8:00 AM +1 day");
+  assert.equal(at("2026-12-10", "16:00", NY, NY), "4:00 PM");
+  // Sorted, the evening before comes first.
+  const min = (hhmm: string, ex: string) => sessionTime("2026-12-10", hhmm, ex, LON)!.minutes;
+  assert.deepEqual([min("10:00", SYD), min("09:00", TOK), min("08:00", LON)], [-60, 0, 480]);
+  assert.equal(sessionTime("2026-12-10", "", NY, LON), null);
+  assert.equal(sessionTime("2026-12-10", "09:30", "", LON), null);
+  assert.deepEqual(["16:00", "00:05", "12:00", ""].map(formatWallClock), ["4:00 PM", "12:05 AM", "12:00 PM", "—"]);
+});
+
+test("hourly charts: labels in the chosen zone, date marks that match the bar's own date there", () => {
+  const s = (iso: string) => Date.parse(iso) / 1000;
+  const open = s("2026-12-10T14:30:00Z"); // NYSE's first bar
+  assert.equal(formatHourlyBar(open, LON), "2026-12-10 14:30 GMT");
+  assert.equal(formatHourlyBar(open, NY), "2026-12-10 09:30 EST");
+  assert.equal(formatHourlyBar(s("2027-07-01T13:30:00Z"), LON), "2027-07-01 14:30 BST");
+  assert.equal(formatHourlyCrosshair(open, LON), "10 Dec '26   14:30 GMT");
+  assert.equal(formatHourlyCrosshair(open, SYD), "11 Dec '26   01:30 AEDT");
+
+  assert.equal(formatHourlyTick(open, "time", LON), "14:30");
+  assert.equal(formatHourlyTick(s("2026-12-11T00:00:00Z"), "time", LON), "00:00"); // never "24:00"
+  // The same date here as in UTC: the library's own label ("10", "Dec", "2027").
+  for (const mark of ["day", "month", "year"] as const) assert.equal(formatHourlyTick(open, mark, LON), null);
+  // Tokyo's first bar (00:00 UTC) is the evening before in New York.
+  assert.equal(formatHourlyTick(s("2026-12-10T00:00:00Z"), "day", NY), "9");
+  assert.equal(formatHourlyTick(s("2026-12-01T00:00:00Z"), "month", NY), "Nov 30"); // not "Dec"
+  assert.equal(formatHourlyTick(s("2027-01-04T00:00:00Z"), "year", NY), null); // Jan 3, still 2027
+  assert.equal(formatHourlyTick(s("2027-01-01T00:00:00Z"), "year", NY), "Dec 31");
+  // New York's first bar is the next day in Sydney.
+  assert.equal(formatHourlyTick(open, "day", SYD), "11");
+  assert.equal(formatHourlyTick(s("2026-11-30T14:30:00Z"), "day", SYD), "Dec 1");
+  assert.equal(formatHourlyTick(s("2026-12-01T14:30:00Z"), "month", SYD), null); // Dec 2
 });
 
 test("an inbox card: the time today, the date before it; midnight belongs to the chosen zone", () => {
@@ -210,7 +281,6 @@ test("the section formats times only in lib/time-format.ts", () => {
   const skip = new Set([
     "lib/time-format.ts",
     "viz/time-zone/zones.ts", // the list of zones itself
-    "app/exchange-hours/_components/ExchangeHoursTable.tsx", // step 2 of the plan
   ]);
   const banned = /toLocale(Date|Time)String|dateStyle|timeStyle|timeZone:|DateTimeFormat|America\/New_York|\bnew Date\([^()]*\)\.toLocaleString|\bd\.toLocaleString/;
   const found: string[] = [];

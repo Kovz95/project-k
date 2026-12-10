@@ -143,6 +143,18 @@ export interface ExchangeScheduleRow {
    * that alerts read at hourly resolution (ratio alerts count both legs).
    */
   hourlyTickersNeeded: number;
+  /**
+   * next_run_unix: Unix seconds of this exchange's next run, for the page to
+   * show in the reader's time zone (run_time_et / next_run_et are the same
+   * moment as New York text). Hourly: 0 when the exchange is closed or gets no
+   * hourly job.
+   */
+  nextRunUnix: number;
+  /**
+   * next_candle_unix: hourly rows only — Unix seconds of the next candle close.
+   * 0 when the exchange is closed and for daily/weekly/monthly rows.
+   */
+  nextCandleUnix: number;
 }
 
 export interface GetExchangeScheduleResponse {
@@ -1143,6 +1155,8 @@ function createBaseExchangeScheduleRow(): ExchangeScheduleRow {
     isOpen: false,
     hourlyNeeded: false,
     hourlyTickersNeeded: 0,
+    nextRunUnix: 0,
+    nextCandleUnix: 0,
   };
 }
 
@@ -1204,6 +1218,12 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
     }
     if (message.hourlyTickersNeeded !== 0) {
       writer.uint32(152).int64(message.hourlyTickersNeeded);
+    }
+    if (message.nextRunUnix !== 0) {
+      writer.uint32(160).int64(message.nextRunUnix);
+    }
+    if (message.nextCandleUnix !== 0) {
+      writer.uint32(168).int64(message.nextCandleUnix);
     }
     return writer;
   },
@@ -1367,6 +1387,22 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
           message.hourlyTickersNeeded = longToNumber(reader.int64());
           continue;
         }
+        case 20: {
+          if (tag !== 160) {
+            break;
+          }
+
+          message.nextRunUnix = longToNumber(reader.int64());
+          continue;
+        }
+        case 21: {
+          if (tag !== 168) {
+            break;
+          }
+
+          message.nextCandleUnix = longToNumber(reader.int64());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1461,6 +1497,16 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
         : isSet(object.hourly_tickers_needed)
         ? globalThis.Number(object.hourly_tickers_needed)
         : 0,
+      nextRunUnix: isSet(object.nextRunUnix)
+        ? globalThis.Number(object.nextRunUnix)
+        : isSet(object.next_run_unix)
+        ? globalThis.Number(object.next_run_unix)
+        : 0,
+      nextCandleUnix: isSet(object.nextCandleUnix)
+        ? globalThis.Number(object.nextCandleUnix)
+        : isSet(object.next_candle_unix)
+        ? globalThis.Number(object.next_candle_unix)
+        : 0,
     };
   },
 
@@ -1523,6 +1569,12 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
     if (message.hourlyTickersNeeded !== 0) {
       obj.hourlyTickersNeeded = Math.round(message.hourlyTickersNeeded);
     }
+    if (message.nextRunUnix !== 0) {
+      obj.nextRunUnix = Math.round(message.nextRunUnix);
+    }
+    if (message.nextCandleUnix !== 0) {
+      obj.nextCandleUnix = Math.round(message.nextCandleUnix);
+    }
     return obj;
   },
 
@@ -1550,6 +1602,8 @@ export const ExchangeScheduleRow: MessageFns<ExchangeScheduleRow> = {
     message.isOpen = object.isOpen ?? false;
     message.hourlyNeeded = object.hourlyNeeded ?? false;
     message.hourlyTickersNeeded = object.hourlyTickersNeeded ?? 0;
+    message.nextRunUnix = object.nextRunUnix ?? 0;
+    message.nextCandleUnix = object.nextCandleUnix ?? 0;
     return message;
   },
 };

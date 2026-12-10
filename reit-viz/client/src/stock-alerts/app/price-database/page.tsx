@@ -239,7 +239,7 @@ function PriceDatabaseMain() {
             <PriceDataTable data={loadedData} intraday={intraday} />
           </TabsContent>
           <TabsContent value="charts" className="mt-4">
-            <PriceChartsSection data={loadedData} />
+            <PriceChartsSection data={loadedData} intraday={intraday} />
           </TabsContent>
           <TabsContent value="analysis" className="mt-4">
             <AnalysisSection data={loadedData} intraday={intraday} />

@@ -6,6 +6,8 @@ import {
   HistogramSeries,
   ColorType,
 } from "lightweight-charts";
+import { applyHourlyTimeLabels } from "@/lib/chartTimeAxis";
+import { useTimeZone } from "@/lib/timeZone";
 import type { PriceRowData } from "@/stock-alerts/actions/price-database-actions";
 import { Label } from "@/stock-alerts/components/ui/label";
 import {
@@ -60,9 +62,11 @@ function resolveCssColor(cssColor: string): string {
 
 type PriceChartsSectionProps = {
   data: PriceRowData[];
+  /** Hourly bars. Any other bar is a date, though its time reads midnight UTC. */
+  intraday: boolean;
 };
 
-export function PriceChartsSection({ data }: PriceChartsSectionProps) {
+export function PriceChartsSection({ data, intraday }: PriceChartsSectionProps) {
   const chartRef = React.useRef<HTMLDivElement>(null);
   const chartInstance = React.useRef<ReturnType<typeof createChart> | null>(null);
   const [selectedTicker, setSelectedTicker] = React.useState<string>("");
@@ -88,9 +92,8 @@ export function PriceChartsSection({ data }: PriceChartsSectionProps) {
   const chartData = React.useMemo(() => {
     if (!selectedTicker) return { candlestick: [], volume: [] };
     const rows = seriesByTicker.get(selectedTicker) ?? [];
-    const isIntraday = rows.some((r) => r.time?.includes("T") && r.time.length > 10);
     const candlestick = rows.map((r) => {
-      const t = isIntraday ? toChartTimeUTC(r.time) : toChartTime(r.time);
+      const t = intraday ? toChartTimeUTC(r.time) : toChartTime(r.time);
       return {
         time: t as import("lightweight-charts").Time,
         open: r.open,
@@ -100,7 +103,7 @@ export function PriceChartsSection({ data }: PriceChartsSectionProps) {
       };
     });
     const volume = rows.map((r) => {
-      const t = isIntraday ? toChartTimeUTC(r.time) : toChartTime(r.time);
+      const t = intraday ? toChartTimeUTC(r.time) : toChartTime(r.time);
       const color = r.close >= r.open ? "rgba(34, 171, 148, 0.5)" : "rgba(255, 82, 82, 0.5)";
       return {
         time: t as import("lightweight-charts").Time,
@@ -109,7 +112,7 @@ export function PriceChartsSection({ data }: PriceChartsSectionProps) {
       };
     });
     return { candlestick, volume };
-  }, [selectedTicker, seriesByTicker]);
+  }, [selectedTicker, seriesByTicker, intraday]);
 
   const latestOHLCV = React.useMemo(() => {
     if (!selectedTicker) return null;
@@ -148,7 +151,7 @@ export function PriceChartsSection({ data }: PriceChartsSectionProps) {
       grid: { vertLines: { color: borderColor }, horzLines: { color: borderColor } },
       width: chartRef.current.clientWidth,
       height: 360,
-      timeScale: { timeVisible: true, secondsVisible: false },
+      timeScale: { timeVisible: intraday, secondsVisible: false },
       rightPriceScale: { borderColor },
     });
 
@@ -184,7 +187,13 @@ export function PriceChartsSection({ data }: PriceChartsSectionProps) {
       chart.remove();
       chartInstance.current = null;
     };
-  }, [selectedTicker, chartData.candlestick, chartData.volume]);
+  }, [selectedTicker, chartData.candlestick, chartData.volume, intraday]);
+
+  // Hourly bars in the chosen zone; daily and weekly ones are dates.
+  const tz = useTimeZone();
+  React.useEffect(() => {
+    if (chartInstance.current && intraday) applyHourlyTimeLabels(chartInstance.current, tz);
+  }, [selectedTicker, chartData, intraday, tz]);
 
   if (data.length === 0) {
     return (

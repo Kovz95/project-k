@@ -67,9 +67,9 @@ func TestApplyHourlyNeed(t *testing.T) {
 	newRows := func() []*schedulerv1.ExchangeScheduleRow {
 		return []*schedulerv1.ExchangeScheduleRow{
 			{Symbol: calendar.ExchangeNYSE, Exchange: "New York Stock Exchange", IsOpen: true,
-				NextRunEt: "10:40 AM", TimeRemainingSeconds: 600, StocksExpected: 2000, AlertsTied: 2},
+				NextRunEt: "10:40 AM", NextRunUnix: 1796917200, TimeRemainingSeconds: 600, StocksExpected: 2000, AlertsTied: 2},
 			{Symbol: calendar.ExchangeNASDAQ, Exchange: "NASDAQ", IsOpen: true,
-				NextRunEt: "10:40 AM", TimeRemainingSeconds: 600, StocksExpected: 3000, AlertsTied: 0},
+				NextRunEt: "10:40 AM", NextRunUnix: 1796917200, TimeRemainingSeconds: 600, StocksExpected: 3000, AlertsTied: 0},
 		}
 	}
 	need := summarizeHourlyNeed(sampleHourlyAlerts())
@@ -82,13 +82,13 @@ func TestApplyHourlyNeed(t *testing.T) {
 			t.Errorf("NYSE row = needed %v tickers %d stocks %d alerts %d, want true/4/4/4",
 				nyse.HourlyNeeded, nyse.HourlyTickersNeeded, nyse.StocksExpected, nyse.AlertsTied)
 		}
-		if nyse.NextRunEt != "10:40 AM" || nyse.TimeRemainingSeconds != 600 {
+		if nyse.NextRunEt != "10:40 AM" || nyse.NextRunUnix != 1796917200 || nyse.TimeRemainingSeconds != 600 {
 			t.Errorf("NYSE next run cleared: %q %d", nyse.NextRunEt, nyse.TimeRemainingSeconds)
 		}
 		if nasdaq.HourlyNeeded || nasdaq.StocksExpected != 0 {
 			t.Errorf("NASDAQ row = needed %v stocks %d, want false/0", nasdaq.HourlyNeeded, nasdaq.StocksExpected)
 		}
-		if nasdaq.NextRunEt != "" || nasdaq.TimeRemainingSeconds != 0 {
+		if nasdaq.NextRunEt != "" || nasdaq.NextRunUnix != 0 || nasdaq.TimeRemainingSeconds != 0 {
 			t.Errorf("NASDAQ idle row should have no next run: %q %d", nasdaq.NextRunEt, nasdaq.TimeRemainingSeconds)
 		}
 	})

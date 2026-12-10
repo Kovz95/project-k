@@ -6,7 +6,7 @@
 // A moment (a run, a trigger, an hourly bar) is shown in the chosen zone. A
 // calendar day (a daily, weekly or monthly bar) is a date and never converts:
 // formatBarDay, formatBar with intraday false, and formatCalendarDay.
-import { zonedToUtc } from "@shared/marketHours";
+import { dayDelta, zonedToUtc } from "@shared/marketHours";
 
 type Instant = Date | string | number | null | undefined;
 
@@ -80,6 +80,13 @@ export function zoneCity(tz: string): string {
   return CITY_NAMES[tz] ?? (tz.split("/").pop() || tz).replace(/_/g, " ");
 }
 
+/** "London (GMT)", or just "UTC" when the two are the same. */
+export function zoneName(tz: string): string {
+  const city = zoneCity(tz);
+  const label = zoneLabel(tz);
+  return city === label ? city : `${city} (${label})`;
+}
+
 // ── moments, in the chosen zone ──
 
 const dayKey = (d: Date, tz: string) => formatter("en-CA", tz, { year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
@@ -109,6 +116,25 @@ export function formatRunAt(v: Instant, tz: string, now: Date = new Date()): str
   if (dayKey(d, tz) === dayKey(now, tz)) return formatClock(d, tz);
   const f = formatter("en-US", tz, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   return `${f.format(d)} ${zoneLabel(tz, d)}`;
+}
+
+/** "Fri 2:30 PM". */
+export function formatDayClock(v: Instant, tz: string): string {
+  const d = toDate(v);
+  return d ? formatter("en-US", tz, { weekday: "short", hour: "numeric", minute: "2-digit" }).format(d) : NONE;
+}
+
+/**
+ * A coming run in a table whose heading names the zone: "9:40 PM" today,
+ * "Fri 2:10 AM" within the week, "Dec 31, 9:40 PM" after that.
+ */
+export function formatRunCell(v: Instant, tz: string, now: Date = new Date()): string {
+  const d = toDate(v);
+  if (!d) return NONE;
+  const days = dayDelta(d.getTime(), dayKey(now, tz), tz);
+  if (days > 0 && days < 7) return formatDayClock(d, tz);
+  const time = formatter("en-US", tz, { hour: "numeric", minute: "2-digit" }).format(d);
+  return days === 0 ? time : `${formatter("en-US", tz, { month: "short", day: "numeric" }).format(d)}, ${time}`;
 }
 
 /** A past event: "9:41 PM GMT" today, "Dec 2, 9:41 PM GMT" before that. */
@@ -169,6 +195,81 @@ export function localizeJobLine(line: string, tz: string): string {
     const hour = (Number(hh) % 12) + (half === "PM" ? 12 : 0);
     return formatFull(zonedToUtc(date, `${String(hour).padStart(2, "0")}:${mm}`, NEW_YORK) + Number(ss) * 1000, tz);
   });
+}
+
+// ── an exchange's own hours, in the chosen zone ──
+
+/** "16:00" -> "4:00 PM"; anything else as it is. */
+export function formatWallClock(hhmm: string): string {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
+  if (!m) return hhmm || NONE;
+  const hour = Number(m[1]);
+  return `${hour % 12 || 12}:${m[2]} ${hour >= 12 ? "PM" : "AM"}`;
+}
+
+export interface SessionTime {
+  /** The moment, for <time dateTime>. */
+  at: Date;
+  /** "11:00 PM" */
+  text: string;
+  /** "−1 day" when the chosen zone is still on the day before the exchange's trading day, "+1 day" after it, else "". */
+  dayTag: string;
+  /** Minutes since the trading day's midnight in the chosen zone, to sort by. */
+  minutes: number;
+}
+
+/** An exchange's wall-clock time on one of its trading days ("10:00", Sydney), as the chosen zone reads it. */
+export function sessionTime(tradingDay: string, hhmm: string, exchangeTz: string, tz: string): SessionTime | null {
+  if (!/^\d{2}:\d{2}$/.test(hhmm) || !exchangeTz) return null;
+  const at = new Date(zonedToUtc(tradingDay, hhmm, exchangeTz));
+  if (Number.isNaN(at.getTime())) return null;
+  const days = dayDelta(at.getTime(), tradingDay, tz);
+  const [h, m] = formatter("en-GB", tz, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at).split(":").map(Number);
+  return {
+    at,
+    text: formatWallClock(`${h}:${String(m).padStart(2, "0")}`),
+    dayTag: days === 0 ? "" : `${days < 0 ? "−" : "+"}${Math.abs(days)} day`,
+    minutes: days * 1440 + h * 60 + m,
+  };
+}
+
+/** The date it is in a zone: "2026-12-10". */
+export function dayInZone(v: Instant, tz: string): string {
+  const d = toDate(v);
+  return d ? dayKey(d, tz) : "";
+}
+
+// ── hourly bars on a chart (client/src/lib/chartTimeAxis.ts) ──
+
+const clock24 = (d: Date, tz: string) => formatter("en-GB", tz, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
+
+/** The hovered hourly bar, next to the values: "2026-12-10 14:30 GMT". */
+export function formatHourlyBar(epochSeconds: number, tz: string): string {
+  const d = new Date(epochSeconds * 1000);
+  return `${dayKey(d, tz)} ${clock24(d, tz)} ${zoneLabel(tz, d)}`;
+}
+
+/** The crosshair's label under an hourly chart, in the chart library's style: "10 Dec '26   14:30 GMT". */
+export function formatHourlyCrosshair(epochSeconds: number, tz: string): string {
+  const d = new Date(epochSeconds * 1000);
+  const [y, , day] = dayKey(d, tz).split("-");
+  return `${day} ${formatter("en-US", tz, { month: "short" }).format(d)} '${y.slice(2)}   ${clock24(d, tz)} ${zoneLabel(tz, d)}`;
+}
+
+/**
+ * A mark on an hourly chart's time axis, or null for the library's own. It puts
+ * a year, month or day mark on the first bar of each UTC day; where that bar is
+ * on another date in the chosen zone, the mark must say that date.
+ */
+export function formatHourlyTick(epochSeconds: number, mark: "year" | "month" | "day" | "time", tz: string): string | null {
+  const d = new Date(epochSeconds * 1000);
+  if (mark === "time") return clock24(d, tz);
+  const here = dayKey(d, tz);
+  const utc = d.toISOString().slice(0, 10);
+  if (here === utc) return null;
+  const same = mark === "year" ? 4 : 7; // "2026", "2026-12"
+  if (here.slice(0, same) === utc.slice(0, same)) return mark === "day" ? String(Number(here.slice(8))) : null;
+  return formatter("en-US", tz, { month: "short", day: "numeric" }).format(d);
 }
 
 // ── calendar days, the same in every zone ──

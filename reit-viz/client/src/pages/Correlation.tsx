@@ -27,6 +27,7 @@ import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
 import { fetchPairwiseCorrelation, fetchMatrixCorrelation } from "@/lib/correlationEngine";
 import type { CorrFrequency, LegTransform } from "@/lib/correlationEngine";
 import ChartPane, { withSubTransform } from "@/components/ChartPane";
+import { HourlyTimeZone } from "@/stock-alerts/viz/time-zone/TimeZonePicker";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import { deleteIndicatorBadge, getInstances, setInstances } from "@/lib/indicatorInstances";
 import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
@@ -4144,6 +4145,7 @@ export default function Correlation() {
                   </button></Hinted>
                 ))}
               </div>
+              {corrFreq === "hourly" && <HourlyTimeZone />}
               {corrFreq === "hourly" && (
                 <div className="text-[9px] text-muted-foreground leading-snug">
                   60-min bars from the server's intraday store — up to ~5y with the FMP feed, ~2y on the

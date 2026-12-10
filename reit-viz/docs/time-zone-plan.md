@@ -1,6 +1,7 @@
 # Stock Alerts in your own time zone — plan
 
-**Date:** 2026-12-10 · **Status:** P1 live and checked on prod (2026-12-10, see §9), P2–P4 not started
+**Date:** 2026-12-10 · **Status:** P1 live and checked on prod (2026-12-10, see §9). P2 and every
+1H chart built, not deployed (§11). The rest of P3, and P4, not started
 
 ## 1. Goal
 
@@ -165,8 +166,8 @@ sends a Discord message locally: P4's wording is checked in tests.
   The loaded rows' timeframe decides, not the filter's. The CSV and Excel exports are still UTC timestamps.
 - **The Alert Monitoring CSV** names the zone in its two date headings, and its dates no longer contain a comma,
   which used to split them into two cells.
-- **Still New York or UTC until P2 and P3:** the Scheduler table's run and candle columns, Exchange Hours, day counts,
-  hourly chart axes.
+- **Still New York or UTC until P2 and P3** (since built, §11, apart from the day counts): the Scheduler table's run and
+  candle columns, Exchange Hours, day counts, hourly chart axes.
 - **Checks.** `npx tsx --test scripts/stock-alerts-timezone.test.ts`: the formatters, the setting, and a search of the
   section's source for times formatted anywhere else (Exchange Hours is let through until P2). The checker's "time
   zone" block compares each shown time on the Scheduler's queue and the Starred cards with its own sum.
@@ -174,15 +175,44 @@ sends a Discord message locally: P4's wording is checked in tests.
 - **On prod** (2026-12-10): the checker passed 123 of 123, with 49 queued runs read correctly in London and New York.
   The Starred view was empty, so three real alerts' times were put through the formatter by hand instead.
 
-## 10. The rest of viz (not planned yet)
+## 10. The rest of viz (mostly not planned yet)
 
-The pick applies only to the Stock Alerts section. Elsewhere:
+The pick applies to the Stock Alerts section and to viz's hourly charts. Elsewhere:
 
 - **Charts, daily, weekly and monthly:** dates only, nothing to convert.
-- **Charts on 1H:** the axis is UTC, unlabelled. That is London time in winter and an hour behind it in summer. The
-  shift from P3 would serve this too.
+- **Charts and Pair Math on 1H:** built with P2 (§11).
 - **Market Hours:** always London.
 - **Hourly backtests and setups:** labelled in New York time, on purpose, as their sessions are New York days.
 - **"Last run", "updated" and "next run" stamps** (Daily Ranks, Weekly Ranks, screen alerts, screeners, Data): the
   device's zone, so right in London, but they don't follow a picked city.
 - **"Today" on the Earnings Calendar, Event Lab and Global Universe:** the New York date, on purpose.
+
+## 11. P2 and the hourly charts as built
+
+**Scheduler table.** `ExchangeScheduleRow` carries `next_run_unix` and `next_candle_unix`; `close_unix` was dropped, since
+"Close (local)" stays in the exchange's own time. The headings name the place ("Next Run (London)", "Next Candle
+(London)") and the cells say the day: "9:40 PM" today, "Fri 7:10 AM" within the week, "Dec 31, 9:40 PM" after that
+(`formatRunCell`). The ET and UTC text fields are still sent, but no page reads them.
+
+**Exchange Hours.** `sessionTime()` turns an exchange's wall clock into the chosen zone, with "−1 day" or "+1 day" when
+that isn't the exchange's own trading day. A closed exchange shows its **next** session, so a clock change over a
+weekend is already counted; an open one, or one closing early today, shows today's. The zone's columns sort in the order
+a trading day runs, the evening before first.
+
+**Hourly charts** (`client/src/lib/chartTimeAxis.ts`). §5 planned to shift the bar times. Bar times are how panes,
+drawings, comparisons and indicators match bars, so instead **the data stays in UTC and only the labels are formatted**:
+the axis marks, the crosshair's label and the hover readout. A new zone redraws the labels without rebuilding the chart.
+- The chart library puts its year, month and day marks on the first bar of each UTC day. Where that bar falls on another
+  date in the chosen zone, the mark says that date (Tokyo's 1 Dec open reads "Nov 30" in New York).
+- It covers Charts and Pair Math on 1H (both draw with `ChartPane`; Walls have no hourly bars), the Scanner's result
+  chart and the Price Database chart. Under the 1H button: "Times: London (GMT) · Change" (`HourlyTimeZone`).
+- **Two bugs fixed on the way.** On 1H, the hover readout and the Response Legs panel printed the raw bar time
+  ("1796913000"). The Price Database chart treated daily bars as hourly ones; it now goes by the timeframe loaded.
+
+**Still to do in P3:** "triggered today" and activity per day in your days, and Alert Monitoring › Browse's trigger
+filter.
+
+**Checks.** `TestRunMomentsMatchText` compares the new fields with the old text for every exchange on every tab, in
+winter, in summer and in the weeks the clocks disagree. The unit tests cover the run cells, the exchange hours and the
+chart labels, and their source search now includes Exchange Hours. The checker's "time zone" block reads every run on
+the Scheduler's daily table and every open and close on Exchange Hours in London and New York.
