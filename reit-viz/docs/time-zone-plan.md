@@ -1,6 +1,6 @@
 # Stock Alerts in your own time zone — plan
 
-**Date:** 2026-12-10 · **Status:** P1 built (2026-12-10, see §9), P2–P4 not started
+**Date:** 2026-12-10 · **Status:** P1 live and checked on prod (2026-12-10, see §9), P2–P4 not started
 
 ## 1. Goal
 
@@ -171,3 +171,18 @@ sends a Discord message locally: P4's wording is checked in tests.
   section's source for times formatted anywhere else (Exchange Hours is let through until P2). The checker's "time
   zone" block compares each shown time on the Scheduler's queue and the Starred cards with its own sum.
   `TestSystemEventText` pins the stored "Started … ET" line.
+- **On prod** (2026-12-10): the checker passed 123 of 123, with 49 queued runs read correctly in London and New York.
+  The Starred view was empty, so three real alerts' times were put through the formatter by hand instead.
+
+## 10. The rest of viz (not planned yet)
+
+The pick applies only to the Stock Alerts section. Elsewhere:
+
+- **Charts, daily, weekly and monthly:** dates only, nothing to convert.
+- **Charts on 1H:** the axis is UTC, unlabelled. That is London time in winter and an hour behind it in summer. The
+  shift from P3 would serve this too.
+- **Market Hours:** always London.
+- **Hourly backtests and setups:** labelled in New York time, on purpose, as their sessions are New York days.
+- **"Last run", "updated" and "next run" stamps** (Daily Ranks, Weekly Ranks, screen alerts, screeners, Data): the
+  device's zone, so right in London, but they don't follow a picked city.
+- **"Today" on the Earnings Calendar, Event Lab and Global Universe:** the New York date, on purpose.
