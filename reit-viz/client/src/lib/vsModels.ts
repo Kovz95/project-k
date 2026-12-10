@@ -9,7 +9,13 @@ import { pointOnOrBefore, weekKey, type RankPoint } from "./rankTrends";
 /** The models' consensus: equal-weight average percentile of the directional models
  *  (Level proximity says where support is, not a view, so it's shown but not counted). */
 export const CONSENSUS = "consensus" as const;
-export type ModelKey = RMColKey | typeof CONSENSUS;
+/** A saved Daily Ranks list (docs/daily-ranks-plan.md): its own nightly job makes it, so it isn't one
+ *  of the models, isn't stored with their readings, and isn't in the consensus. */
+export const DAILY = "daily" as const;
+export type ModelKey = RMColKey | typeof CONSENSUS | typeof DAILY;
+
+/** One day of a Daily Ranks list: place by name among the `n` ranked, 1 = beats the others by the most. */
+export interface DailyDay { date: string; kind: "live" | "rebuilt"; n: number; places: Record<string, number> }
 
 export interface ModelRun {
   date: string;
@@ -23,6 +29,8 @@ export interface ModelRun {
   rows: Record<string, number[]>;
   /** Who ran it: you (the Run button) or the server's nightly job. Absent = you. */
   by?: "you" | "nightly";
+  /** The Daily Ranks list as it stood that day. Added when the page reads the runs (withDaily), never saved. */
+  daily?: DailyDay;
 }
 /** The nightly job's last run, stored with its readings. */
 export interface NightlyStatus {
@@ -109,6 +117,7 @@ export function buildRun(names: string[], columns: RMColumn[], date: string, mod
 
 /** A model's percentile for a name in a run (null = none). */
 export function pctOf(run: ModelRun, t: string, k: ModelKey): number | null {
+  if (k === DAILY) { const p = run.daily?.places[t], n = run.daily?.n ?? 0; return p == null ? null : n > 1 ? 100 * (1 - (p - 1) / (n - 1)) : 50; }
   const row = run.rows[t];
   if (!row) return null;
   const i = k === CONSENSUS ? 0 : run.cols.indexOf(k) + 1;
@@ -116,7 +125,19 @@ export function pctOf(run: ModelRun, t: string, k: ModelKey): number | null {
   const v = row[i];
   return v == null || v < 0 ? null : v;
 }
-export const runHas = (run: ModelRun, k: ModelKey): boolean => k === CONSENSUS || run.cols.includes(k);
+export const runHas = (run: ModelRun, k: ModelKey): boolean => (k === DAILY ? !!run.daily : k === CONSENSUS || run.cols.includes(k));
+
+/** A list up to this much older than a reading still stands for it: past days of large groups are filled in weekly. */
+const DAILY_LAG_MS = 7 * 86_400_000;
+/** Give each reading the newest list made from closes on or before its date. */
+export function withDaily(runs: readonly ModelRun[], days: readonly DailyDay[]): ModelRun[] {
+  const asc = [...days].sort((a, b) => a.date.localeCompare(b.date));
+  return runs.map((r) => {
+    let day: DailyDay | undefined;
+    for (const d of asc) if (d.date <= r.date) day = d; else break;
+    return day && Date.parse(r.date) - Date.parse(day.date) <= DAILY_LAG_MS ? { ...r, daily: day } : r;
+  });
+}
 
 /** Average ranks (1 = smallest), ties share. */
 function avgRanks(xs: number[]): number[] {
@@ -176,7 +197,7 @@ export function disagreements(order: readonly string[], run: ModelRun, k: ModelK
 /** Every model's rank of each of your names (within the names that model covers). */
 export function ranksByModel(order: readonly string[], run: ModelRun): Map<ModelKey, Map<string, number>> {
   const out = new Map<ModelKey, Map<string, number>>();
-  for (const k of [CONSENSUS as ModelKey, ...run.cols]) out.set(k, new Map(modelOrder(order, run, k).map((t, i) => [t, i + 1])));
+  for (const k of [CONSENSUS as ModelKey, ...run.cols, ...(run.daily ? [DAILY] : [])]) out.set(k, new Map(modelOrder(order, run, k).map((t, i) => [t, i + 1])));
   return out;
 }
 
@@ -201,19 +222,19 @@ export function yourOrderOn(points: readonly RankPoint[], date: string): string[
   return pointOnOrBefore(points, date)?.order ?? null;
 }
 
-export interface AgreementSeries { dates: string[]; kinds: Array<ModelRun["kind"]>; by: Array<NonNullable<ModelRun["by"]>>; series: Map<ModelKey, Array<number | null>> }
+export interface AgreementSeries { dates: string[]; kinds: Array<ModelRun["kind"]>; by: Array<NonNullable<ModelRun["by"]>>; daily: Array<DailyDay | null>; series: Map<ModelKey, Array<number | null>> }
 /** For each run (one per date, this mode), each model's agreement with your order as it
  *  stood that day. Runs before your first recorded point are skipped. */
 export function agreementOverTime(points: readonly RankPoint[], runs: readonly ModelRun[], keys: ModelKey[]): AgreementSeries {
-  const dates: string[] = [], kinds: Array<ModelRun["kind"]> = [], by: AgreementSeries["by"] = [];
+  const dates: string[] = [], kinds: Array<ModelRun["kind"]> = [], by: AgreementSeries["by"] = [], daily: AgreementSeries["daily"] = [];
   const series = new Map<ModelKey, Array<number | null>>(keys.map((k) => [k, []]));
   for (const run of runs) {
     const order = yourOrderOn(points, run.date);
     if (!order || order.length < 5) continue;
-    dates.push(run.date); kinds.push(run.kind); by.push(run.by ?? "you");
+    dates.push(run.date); kinds.push(run.kind); by.push(run.by ?? "you"); daily.push(run.daily ?? null);
     for (const k of keys) series.get(k)!.push(runHas(run, k) ? agreementWith(order, run, k).rho : null);
   }
-  return { dates, kinds, by, series };
+  return { dates, kinds, by, daily, series };
 }
 
 /** One run per ISO week (the latest), so overlapping windows don't count many times. */
@@ -241,7 +262,7 @@ export function headToHead(points: readonly RankPoint[], run: ModelRun, k: Model
   const you = scoreRanking(common, run.date, h, pb, bucket);
   if (!you.window) return null;
   const model = scoreRanking(modelOrder(common, run, k), run.date, h, pb, bucket);
-  return { date: run.date, kind: run.kind, by: run.by ?? "you", n: you.n, you, model };
+  return { date: run.date, kind: k === DAILY ? run.daily!.kind : run.kind, by: k === DAILY ? "nightly" : run.by ?? "you", n: you.n, you, model };
 }
 
 export interface VsSummary {

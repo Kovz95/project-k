@@ -114,6 +114,24 @@ async function buildAll() {
     logLevel: "info",
   });
 
+  // Daily Ranks worker thread (server/dailyRanks/worker.ts): the client's ranking run
+  // (lib/dailyRankRun + Pair Rank's kernel), bundled whole the same way.
+  console.log("building daily-ranks worker...");
+  await esbuild({
+    entryPoints: ["server/dailyRanks/worker.ts"],
+    platform: "node",
+    bundle: true,
+    format: "esm",
+    outfile: "dist/dailyRanksWorker.mjs",
+    define: {
+      "process.env.NODE_ENV": '"production"',
+      "import.meta.env": '{"DEV":false,"PROD":true,"MODE":"production"}',
+    },
+    banner: { js: "import { createRequire as __cr } from 'module'; const require = __cr(import.meta.url);" },
+    minify: true,
+    logLevel: "info",
+  });
+
   // "Chart says" worker thread (server/absDirection/worker.ts): lib/absDirection over every
   // name's prices from disk; loaded by server/absDirection/index.ts.
   console.log("building abs-direction worker...");

@@ -42,6 +42,34 @@ export interface PairRankOrderResult {
   groups?: Array<{ label: string; order: string[]; scores: number[] }>;
 }
 
+/** The series of every judge that reads its own (a multiple, an estimate, a built indicator): one
+ *  closes map per distinct (metric, mode). Shared with Daily Ranks (lib/dailyRankRun). */
+export async function loadJudgeSeries(legs: string[], specs: JudgeSpec[], basis: string): Promise<Map<string, { series: JudgeSeries; closes: Map<string, TimeValue[]> }>> {
+  const out = new Map<string, { series: JudgeSeries; closes: Map<string, TimeValue[]> }>();
+  const legPipes = new Map<string, IndicatorPipe>();
+  for (const sp of specs) if (sp.pipe && sp.series && isLegPipeMetric(sp.series.metric)) legPipes.set(sp.series.metric, sp.pipe);
+  const loadPlain = async (syms: string[], metric: string) => {
+    const m = new Map<string, TimeValue[]>();
+    for (const leg of syms) { try { m.set(leg, (await getMetricSeries(leg, metric)).filter((p) => Number.isFinite(p.value))); } catch { /* skip leg */ } }
+    return m;
+  };
+  for (const sr of distinctJudgeSeries(specs)) {
+    const lp = isLegPipeMetric(sr.metric) ? legPipes.get(sr.metric) : undefined;
+    if (lp) { out.set(judgeSeriesKey(sr), { series: sr, closes: await loadLegPipeCloses(legs, lp, { basis, loadSeries: loadPlain }) }); continue; }
+    const m = new Map<string, TimeValue[]>();
+    for (const leg of legs) {
+      try { m.set(leg, (await getMetricSeries(leg, sr.metric)).filter((p) => Number.isFinite(p.value) && (sr.mode === "spread" || p.value > 0))); } catch { /* skip leg */ }
+    }
+    out.set(judgeSeriesKey(sr), { series: sr, closes: m });
+  }
+  return out;
+}
+
+/** Definitions of catalog and built judges, when the specs use any. */
+export function extraJudgesFor(specs: JudgeSpec[]) {
+  return specs.some((s) => s.id.startsWith(CATALOG_JUDGE_PREFIX) || s.id.startsWith(PIPE_JUDGE_PREFIX)) ? { ...catalogJudges(), ...pipeJudgesFor(specs) } : undefined;
+}
+
 export async function runPairRankOrder(legs: string[], cfg: PairRankRunCfg, savedSpecs: JudgeSpec[], pairing?: Pairing, alertGroups?: PairRankAlertGroup[]): Promise<PairRankOrderResult> {
   const spread = cfg.basisMode === "spread";
   // Builder judges re-derive their series for this run, exactly as the page does.
@@ -71,23 +99,7 @@ export async function runPairRankOrder(legs: string[], cfg: PairRankRunCfg, save
   const closes = closesD ?? closesH!;
   // Judges with their own series (plan C0): one closes map per distinct (metric, mode), across every rung's judges.
   const allSpecs = rungs.flatMap((f) => rungSpecs(lad, f, specs));
-  const extraCloses = new Map<string, { series: JudgeSeries; closes: Map<string, TimeValue[]> }>();
-  const legPipes = new Map<string, IndicatorPipe>();
-  for (const sp of allSpecs) if (sp.pipe && sp.series && isLegPipeMetric(sp.series.metric)) legPipes.set(sp.series.metric, sp.pipe);
-  const loadPlain = async (syms: string[], metric: string) => {
-    const m = new Map<string, TimeValue[]>();
-    for (const leg of syms) { try { m.set(leg, (await getMetricSeries(leg, metric)).filter((p) => Number.isFinite(p.value))); } catch { /* skip leg */ } }
-    return m;
-  };
-  for (const sr of distinctJudgeSeries(allSpecs)) {
-    const lp = isLegPipeMetric(sr.metric) ? legPipes.get(sr.metric) : undefined;
-    if (lp) { extraCloses.set(judgeSeriesKey(sr), { series: sr, closes: await loadLegPipeCloses(legs, lp, { basis: cfg.basis, loadSeries: loadPlain }) }); continue; }
-    const m = new Map<string, TimeValue[]>();
-    for (const leg of legs) {
-      try { m.set(leg, (await getMetricSeries(leg, sr.metric)).filter((p) => Number.isFinite(p.value) && (sr.mode === "spread" || p.value > 0))); } catch { /* skip leg */ }
-    }
-    extraCloses.set(judgeSeriesKey(sr), { series: sr, closes: m });
-  }
+  const extraCloses = await loadJudgeSeries(legs, allSpecs, cfg.basis);
   const withHistory = legs.filter((l) => (!closesD || (closesD.get(l)?.length ?? 0) >= cfg.minBars) && (!closesH || (closesH.get(l)?.length ?? 0) >= cfg.minBars));
   const dropped = legs.filter((l) => !withHistory.includes(l));
   // Same group discipline as the page's run: one tournament per group
@@ -108,7 +120,7 @@ export async function runPairRankOrder(legs: string[], cfg: PairRankRunCfg, save
     groups = [{ label: "", idx: usable.map((_, i) => i) }];
   }
   const n = usable.length;
-  const extra = allSpecs.some((s) => s.id.startsWith(CATALOG_JUDGE_PREFIX) || s.id.startsWith(PIPE_JUDGE_PREFIX)) ? { ...catalogJudges(), ...pipeJudgesFor(allSpecs) } : undefined;
+  const extra = extraJudgesFor(allSpecs);
   const effConfMin = within ? Math.max(cfg.confMin, WITHIN_CONF_MIN) : cfg.confMin;
   const today = new Date().toISOString().slice(0, 10);
   const panelsD = closesD ? groups.map((g) => buildPanel(g.idx.map((i) => usable[i]), closesD, !spread)) : null;

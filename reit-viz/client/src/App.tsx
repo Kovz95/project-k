@@ -74,6 +74,7 @@ const Dashboard = lazy(() => import("@/pages/Dashboard"));
 const UniverseHub = lazy(() => import("@/pages/UniverseHub"));
 const Ranking = lazy(() => import("@/pages/Ranking"));
 const WeeklyRanks = lazy(() => import("@/pages/WeeklyRanks"));
+const DailyRanks = lazy(() => import("@/pages/DailyRanks"));
 const Book = lazy(() => import("@/pages/Book"));
 const MarketHours = lazy(() => import("@/pages/MarketHours"));
 const PairRank = lazy(() => import("@/pages/PairRank"));
@@ -350,6 +351,7 @@ function NavBar() {
       group: [
         { path: "/ranking", label: "Ranking", icon: ListOrdered },
         { path: "/weekly-ranks", label: "Weekly Ranks", icon: Trophy },
+        { path: "/daily-ranks", label: "Daily Ranks", icon: ListOrdered },
         { path: "/book", label: "Long/Short Book", icon: Briefcase },
         { path: "/rank-matrix", label: "Rank Matrix", icon: Grid3X3 },
         { path: "/scatter", label: "XY Scatter", icon: ScatterChart },
@@ -710,6 +712,7 @@ const PAGES = [
   { path: "/universe", label: "Universe" },
   { path: "/ranking", label: "Ranking" },
   { path: "/weekly-ranks", label: "Weekly Ranks" },
+  { path: "/daily-ranks", label: "Daily Ranks" },
   { path: "/book", label: "Long/Short Book (my longs, shorts, correlated names)" },
   { path: "/rank-matrix", label: "Rank Matrix (every ranking side by side)" },
   { path: "/pair-rank", label: "Pair Rank" },
@@ -858,6 +861,7 @@ function AppShell() {
               <Route path="/relative-strength">{() => <Ranking initialTab="validate" />}</Route>
               <Route path="/ranker">{() => <Ranking initialTab="validate" />}</Route>
               <Route path="/weekly-ranks" component={WeeklyRanks} />
+              <Route path="/daily-ranks" component={DailyRanks} />
               <Route path="/book" component={Book} />
               <Route path="/market-hours" component={MarketHours} />
               <Route path="/pair-rank">{() => <PairRank />}</Route>

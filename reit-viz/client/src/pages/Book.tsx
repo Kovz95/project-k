@@ -40,6 +40,11 @@ import { cutSeries, focusPairRho, isoToDay, dayToIso, positionReturn, type BookC
 import { ensureSeries, runBookCorr, seriesFor, type LoadReport, type SeriesCache } from "@/lib/bookCorrLoad";
 import { BookMatrixPanel } from "@/components/book/BookMatrix";
 import { onDataCleared } from "@/lib/dataCaches";
+import { READING_LABEL, readingOf } from "@/lib/dailyRank";
+import { listsFor, sidesWith, type PlaceList } from "@/lib/dailyPlaces";
+import { useDailyPlaces } from "@/lib/dailyRanksClient";
+import { usePersistedState } from "@/lib/persistedState";
+import { ReadingBadge } from "@/components/dailyRanks/parts";
 
 // ── Settings ────────────────────────────────────────────────────────────────
 
@@ -240,6 +245,11 @@ export default function Book() {
 
   // ── What to correlate ──
   const bookSyms = useMemo(() => [...vLongs.map((p) => p.t), ...vShorts.map((p) => p.t)], [vLongs, vShorts]);
+  // Daily Ranks: the newest place each position has on one of your saved lists (live book only).
+  const places = useDailyPlaces();
+  const [dailyWant, setDailyWant] = usePersistedState<number>("reit-viz:book:daily-list", 0);
+  const dailyLists = useMemo(() => (readOnly ? [] : listsFor(places.data?.lists ?? [], bookSyms, "book:all", dailyWant)), [readOnly, places.data, bookSyms, dailyWant]);
+  const daily = dailyLists[0] ?? null;
   const [lookup, setLookup] = useState("");
   const candidates = useMemo(() => {
     const out: string[] = [];
@@ -602,6 +612,18 @@ export default function Book() {
               <Play className="w-3 h-3" /> Run on {candidates.length.toLocaleString()} names
             </Button></Hinted>
           )}
+          {daily && (
+            <span className="ml-auto inline-flex items-center gap-1 flex-wrap" data-testid="book-daily-note">
+              Daily rank from
+              {dailyLists.length > 1 ? (
+                <Hinted id="book-daily-list"><select value={daily.id} onChange={(e) => setDailyWant(Number(e.target.value))} data-testid="book-daily-list" aria-label="Daily Ranks list to read"
+                  className="h-5 bg-background border border-border rounded px-1 text-[10px] text-foreground max-w-[200px]">
+                  {[...dailyLists].sort((a, b) => a.id - b.id).map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+                </select></Hinted>
+              ) : <a href="#/daily-ranks" className="underline underline-offset-2 hover:text-foreground">{daily.name}</a>}
+              · {daily.n.toLocaleString()} names, closes of {daily.date}
+            </span>
+          )}
         </div>
 
         {/* Longs | Shorts */}
@@ -626,6 +648,7 @@ export default function Book() {
               waitingRun={bigScope && stale && !running}
               tooShort={result?.tooShort ?? []}
               freq={result?.freq ?? freq}
+              daily={daily}
               addNote={addNote[side]}
               onAdd={(sym) => addTo(side, sym)}
               onRemove={(t) => removeFrom(side, t)}
@@ -938,6 +961,8 @@ function SideCard(props: {
   waitingRun: boolean;
   tooShort: string[];
   freq: Freq;
+  /** The Daily Ranks list its places come from; null = no list holds a position. */
+  daily: PlaceList | null;
   addNote: string;
   onAdd: (sym: string) => void;
   onRemove: (t: string) => void;
@@ -946,7 +971,7 @@ function SideCard(props: {
   onNote: (t: string) => void;
   actions: { add: (side: Side, sym: string) => void; lookup: (sym: string) => void };
 }) {
-  const { side, positions, nameOf, perf, topK, neighborsOf, bestOtherSide, sideOf, hasResult, tooShort, freq, readOnly, asOf } = props;
+  const { side, positions, nameOf, perf, topK, neighborsOf, bestOtherSide, sideOf, hasResult, tooShort, freq, daily, readOnly, asOf } = props;
   const sign = side === "long" ? 1 : -1;
   const other: Side = side === "long" ? "short" : "long";
   const sort = useTableSort<Position>("", "desc", "desc", `book-${side}`);
@@ -958,6 +983,7 @@ function SideCard(props: {
       case "at": return p.at;
       case "ret": return pf && Number.isFinite(pf.ret) ? sign * pf.ret : null;
       case "d1": return pf && Number.isFinite(pf.ret2) ? sign * pf.ret2 : null;
+      case "daily": return daily?.names[p.t]?.[0] ?? null;
       case "top": return neighborsOf(p.t, 1)[0]?.rho ?? null;
       case "hedge": return bestOtherSide(side, p.t)?.rho ?? null;
       default: return null;
@@ -1011,6 +1037,7 @@ function SideCard(props: {
                     ? <SortHeader label={`Since ${shortDate(asOf)}`} columnKey="d1" sort={sort} align="right" hintId="book-col-since" />
                     : <SortHeader label="1D" columnKey="d1" sort={sort} align="right" hintId="book-col-pnl1d" />}
                 </th>
+                {daily && <th className="text-right px-1.5 py-1 font-normal"><SortHeader label="Daily rank" columnKey="daily" sort={sort} align="right" hintId="book-col-daily" /></th>}
                 <th className="text-left px-1.5 py-1 font-normal"><SortHeader label={`Top ${topK} correlated`} columnKey="top" sort={sort} hintId="book-col-top" /></th>
                 <th className="text-left px-1 py-1 font-normal"><SortHeader label={side === "long" ? "Best hedge" : "Best offset"} columnKey="hedge" sort={sort} hintId="book-col-hedge" /></th>
                 {!readOnly && <th className="px-1 py-1" />}
@@ -1034,7 +1061,7 @@ function SideCard(props: {
                           </button>
                         )}
                       </div>
-                      <div className="text-[10px] text-muted-foreground truncate max-w-[160px]" title={nameOf.get(pos.t)}>{nameOf.get(pos.t) ?? ""}</div>
+                      <div className={`text-[10px] text-muted-foreground truncate max-w-[160px] ${daily ? "2xl:max-w-[110px] min-[1800px]:max-w-[160px]" : ""}`} title={nameOf.get(pos.t)}>{nameOf.get(pos.t) ?? ""}</div>
                     </td>
                     <td className="px-1 py-1 text-right">
                       {readOnly ? <span className="font-mono">{pos.w ?? "—"}</span> : (
@@ -1066,6 +1093,7 @@ function SideCard(props: {
                       data-testid={`book-pnl2-${side}-${pos.t}`}>
                       {pf ? fmtPct(sign * pf.ret2, asOf ? 1 : 2) : "—"}
                     </td>
+                    {daily && <td className="px-1.5 py-1 text-right whitespace-nowrap" data-testid={`book-daily-${side}-${pos.t}`}><DailyCell list={daily} t={pos.t} side={side} /></td>}
                     <td className="px-1.5 py-1">
                       <div className="flex flex-wrap gap-1" data-testid={`book-top-${side}-${pos.t}`}>
                         {!hasResult || (!short && !props.computed.includes(pos.t)) ? <span className="text-muted-foreground">{props.waitingRun ? "Press Run" : "…"}</span>
@@ -1097,6 +1125,23 @@ function SideCard(props: {
         </div>
       )}
     </div>
+  );
+}
+
+/** A position's place on the Daily Ranks list, its own up/down arrow, and whether the list is against it. */
+function DailyCell({ list, t, side }: { list: PlaceList; t: string; side: Side }) {
+  const x = list.names[t];
+  if (!x) return <span className="text-muted-foreground" title={`${t} isn't on the “${list.name}” list`}>—</span>;
+  const [place, margin, own] = x, call = sidesWith(margin, side === "long" ? 1 : -1, list.tau);
+  const pairs = call === "close" ? "It wins about as much as it loses against the others." : `It ${margin > 0 ? "beats" : "loses to"} most of the others, which ${call === "with" ? "agrees with" : "is against"} your ${side}.`;
+  return (
+    <span title={`#${place} of ${list.n} on ${list.name}, closes of ${list.date}. ${pairs}${own == null ? "" : ` On its own: ${READING_LABEL[readingOf(own)].toLowerCase()} (${own > 0 ? "+" : ""}${own}).`}`}>
+      <span className="inline-flex items-center gap-1">
+        <span className="font-mono font-semibold">#{place}</span>
+        <ReadingBadge value={own} iconOnly />
+      </span>
+      {call === "against" && <span className="block text-[10px] leading-tight text-amber-700 dark:text-amber-400">against you</span>}
+    </span>
   );
 }
 

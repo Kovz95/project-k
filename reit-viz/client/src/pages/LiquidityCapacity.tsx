@@ -61,7 +61,10 @@ import { useGlobalUniverse, type GlobalRecord } from "@/lib/globalUniverse";
 import { hasClassFilters as hasClfFilters } from "@/lib/classFilterCore";
 import { restoredScopeStart, type ScopeStart } from "@/lib/groupScope";
 import {
+  CAPACITY_CONFIG_KEY,
   DEFAULT_CAPACITY_CONFIG,
+  basisValue,
+  sanitizeConfig,
   tierThresholds,
   effectiveAdvMM,
   maxPositionPct,
@@ -136,38 +139,6 @@ interface Row {
   /** Where the sizing $ ADV came from: live = the 63-day Yahoo figure on your basis; snapshot =
    *  the FactSet snapshot mean (Global names the nightly job hasn't reached); null = none. */
   advSource: "live" | "snapshot" | null;
-}
-
-function basisValue(entry: AdvEntry | undefined, basis: AdvBasis): number | null {
-  if (!entry) return null;
-  const v = basis === "mean" ? entry.advUsdMM
-    : basis === "p25" ? entry.p25UsdMM
-    : entry.medianUsdMM;
-  return v == null || !Number.isFinite(v) ? null : v;
-}
-
-/** Merge a stored (possibly partial / stale-shaped) config over the defaults. */
-function sanitizeConfig(raw: any): CapacityConfig {
-  const d = DEFAULT_CAPACITY_CONFIG;
-  if (!raw || typeof raw !== "object") return d;
-  const num = (v: any, fallback: number) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : fallback);
-  const tiers = Array.isArray(raw.tiers)
-    ? raw.tiers
-        .filter((t: any) => t && typeof t.label === "string" && Number.isFinite(t.pct) && t.pct > 0)
-        .slice(0, 6)
-        .map((t: any) => ({ label: t.label.slice(0, 20), pct: t.pct }))
-    : d.tiers;
-  return {
-    aumMM: num(raw.aumMM, d.aumMM),
-    tiers: tiers.length > 0 ? tiers : d.tiers,
-    buildDays: num(raw.buildDays, d.buildDays) || d.buildDays,
-    participationPct: num(raw.participationPct, d.participationPct) || d.participationPct,
-    sizeForExit: typeof raw.sizeForExit === "boolean" ? raw.sizeForExit : d.sizeForExit,
-    exitDays: num(raw.exitDays, d.exitDays) || d.exitDays,
-    exitParticipationPct: num(raw.exitParticipationPct, d.exitParticipationPct) || d.exitParticipationPct,
-    stressHaircutPct: Math.min(num(raw.stressHaircutPct, d.stressHaircutPct), 90),
-    advBasis: raw.advBasis === "mean" || raw.advBasis === "p25" || raw.advBasis === "median" ? raw.advBasis : d.advBasis,
-  };
 }
 
 const fmtDays = (d: number | null): string => (d == null ? "—" : d >= 10 ? d.toFixed(0) : d.toFixed(1));
@@ -301,7 +272,7 @@ export default function LiquidityCapacity() {
 
   // ── Config (sticky across visits)
   const [storedCfg, setStoredCfg] = usePersistedState<CapacityConfig>(
-    "reit-viz:liquidity-capacity:config-v1",
+    CAPACITY_CONFIG_KEY,
     DEFAULT_CAPACITY_CONFIG,
   );
   const cfg = useMemo(() => sanitizeConfig(storedCfg), [storedCfg]);

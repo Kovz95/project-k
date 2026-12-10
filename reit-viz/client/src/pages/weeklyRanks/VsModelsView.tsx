@@ -15,22 +15,28 @@ import type { RMName } from "@/lib/rankMatrixRun";
 import type { CloseMap, PriceBook } from "@/lib/rankScorecard";
 import type { ChartPoint } from "@/lib/rankTrends";
 import {
-  CONSENSUS, agreementOverTime, agreementWith, disagreements, mergeRuns, ranksByModel, runHas, summarizeVs,
-  type ModelKey, type ModelRun, type VsSummary,
+  CONSENSUS, DAILY, agreementOverTime, agreementWith, disagreements, mergeRuns, ranksByModel, runHas, summarizeVs, withDaily,
+  type DailyDay, type ModelKey, type ModelRun, type VsSummary,
 } from "@/lib/vsModels";
+import { listsFor, type PlaceList } from "@/lib/dailyPlaces";
+import { useDailyHistory, useDailyPlaces } from "@/lib/dailyRanksClient";
 import { cancelModelRun, loadModelRuns, refreshNightly, startModelRun, useModelRuns, type StepKey } from "@/lib/vsModelsRun";
 import { loadCloses, SC_BUCKETS, SC_HORIZONS, type ScBucket, type ScHorizon } from "@/pages/weeklyRanks/ScorecardView";
 import { RankLineChart, RANK_PALETTE, type ChartSeries } from "@/pages/weeklyRanks/rankCharts";
 import { WR_HINTS } from "@/lib/hints/weeklyRanks";
 
-export interface VmSettings { horizon: ScHorizon; bucket: ScBucket }
-export const VM_DEFAULTS: VmSettings = { horizon: "1m", bucket: "q" };
+/** `daily` = the Daily Ranks list picked to compare with; 0 = the one that fits the ranking best. */
+export interface VmSettings { horizon: ScHorizon; bucket: ScBucket; daily: number }
+export const VM_DEFAULTS: VmSettings = { horizon: "1m", bucket: "q", daily: 0 };
 
-const MODEL_KEYS: ModelKey[] = [CONSENSUS, ...RM_COLUMNS.map((c) => c.k)];
+const MODEL_KEYS: ModelKey[] = [CONSENSUS, ...RM_COLUMNS.map((c) => c.k), DAILY];
+/** The rows to show: Daily Ranks only when a list holds these names. */
+const keysFor = (runs: ModelRun[]) => MODEL_KEYS.filter((k) => k !== DAILY || runs.some((r) => r.daily));
 const def = (k: RMColKey) => RM_COLUMNS.find((c) => c.k === k)!;
-const labelOf = (k: ModelKey) => (k === CONSENSUS ? "Models' consensus" : def(k).label);
-const headOf = (k: ModelKey) => (k === CONSENSUS ? "Consensus" : def(k).head);
-const colorOf = (k: ModelKey) => RANK_PALETTE[MODEL_KEYS.indexOf(k) % RANK_PALETTE.length];
+const labelOf = (k: ModelKey) => (k === CONSENSUS ? "Models' consensus" : k === DAILY ? "Daily Ranks" : def(k).label);
+const headOf = (k: ModelKey) => (k === CONSENSUS ? "Consensus" : k === DAILY ? "Daily Ranks" : def(k).head);
+// Daily Ranks is your own list, not a model: it takes the text colour, which no model has.
+const colorOf = (k: ModelKey) => (k === DAILY ? "hsl(var(--foreground))" : RANK_PALETTE[MODEL_KEYS.indexOf(k) % RANK_PALETTE.length]);
 
 const pct = (v: number | null | undefined, digits = 1) => (v == null || !Number.isFinite(v) ? "—" : `${v > 0 ? "+" : ""}${(v * 100).toFixed(digits)}%`);
 const rhoTxt = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(2)}`);
@@ -62,11 +68,25 @@ export function VsModelsView(p: VsModelsViewProps) {
   const { blob, nightly, job, loaded } = useModelRuns();
   // A nightly run may have landed since the page loaded: re-read that store on open.
   useEffect(() => { void (loaded ? refreshNightly() : loadModelRuns()); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const runs = useMemo(() => mergeRuns(blob.runs[p.rankingKey] ?? [], nightly.runs[p.rankingKey] ?? []), [blob, nightly, p.rankingKey]);
+  const saved = useMemo(() => mergeRuns(blob.runs[p.rankingKey] ?? [], nightly.runs[p.rankingKey] ?? []), [blob, nightly, p.rankingKey]);
+  // Daily Ranks (its own nightly job): the list that fits this ranking, joined to each reading by date.
+  const places = useDailyPlaces();
+  const lists = useMemo(() => listsFor(places.data?.lists ?? [], p.order, p.rankingKey, p.settings.daily, 5), [places.data, p.order, p.rankingKey, p.settings.daily]);
+  const list = lists[0] ?? null;
+  const past = useDailyHistory(list);
+  const days = useMemo<DailyDay[]>(() => (!list || !past.data ? [] : past.data.dates.map((date, i) => ({
+    date, kind: past.data!.kinds[i], n: past.data!.counts[i],
+    places: Object.fromEntries(Object.entries(past.data!.r).flatMap(([t, v]) => (v[i] == null ? [] : [[t, v[i]!]]))),
+  }))), [list, past.data]);
+  const runs = useMemo(() => withDaily(saved, days), [saved, days]);
   const nightlyNote = nightly.status
     ? `Runs automatically every trading night after the close · last nightly run ${fmtDate(nightly.status.date || nightly.status.at.slice(0, 10))} at ${new Date(nightly.status.at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}${nightly.status.rankings[p.rankingKey] ? `: ${nightly.status.rankings[p.rankingKey]}` : " (this ranking wasn't in it yet)"}`
     : "Runs automatically every trading night after the close (from tonight, for rankings with 5+ names).";
-  const latest = useMemo(() => [...runs].reverse().find((r) => r.kind === "live") ?? null, [runs]);
+  // Today's comparison reads the newest list, even when the models last ran a day or two before it.
+  const latest = useMemo<ModelRun | null>(() => {
+    const r = [...saved].reverse().find((x) => x.kind === "live") ?? null;
+    return r && list ? { ...r, daily: { date: list.date, kind: "live", n: list.n, places: Object.fromEntries(Object.entries(list.names).map(([t, v]) => [t, v[0]])) } } : r;
+  }, [saved, list]);
   const mine = job && job.key === p.rankingKey ? job : null;
   const busyElsewhere = !!job?.running && job.key !== p.rankingKey;
   const tooFew = p.order.length < 5;
@@ -107,7 +127,7 @@ export function VsModelsView(p: VsModelsViewProps) {
       )}
       {tooFew && <div className={`text-[11px] ${MUTED}`} data-testid="wr-vm-too-few">Rank at least 5 names to compare them with the models.</div>}
 
-      {latest ? <TodaySection {...p} run={latest} /> : loaded && !mine?.running && (
+      {latest ? <TodaySection {...p} run={latest} list={list} lists={lists} /> : loaded && !mine?.running && (
         <div className="rounded border border-border bg-card/40 px-3 py-2 text-[11px] text-muted-foreground" data-testid="wr-vm-empty">
           Run the models to see how your order compares with each automated ranking in the app (the Rank Matrix models), scored on the names in this ranking. The first run also rebuilds month-ends back to your first saved snapshot or recorded day, so the over-time chart and the scoring below start with some history.
         </div>
@@ -120,10 +140,10 @@ export function VsModelsView(p: VsModelsViewProps) {
 
 // ── Today ──────────────────────────────────────────────────────────────────
 
-interface TodayRow { t: string; you: number; cons: number | null; gap: number | null; ranks: Partial<Record<RMColKey, number>> }
+interface TodayRow { t: string; you: number; cons: number | null; gap: number | null; daily: number | null; ranks: Partial<Record<RMColKey, number>> }
 
-function TodaySection(p: VsModelsViewProps & { run: ModelRun }) {
-  const { run, order } = p;
+function TodaySection(p: VsModelsViewProps & { run: ModelRun; list: PlaceList | null; lists: PlaceList[] }) {
+  const { run, order, list } = p;
   const keys = useMemo(() => MODEL_KEYS.filter((k) => runHas(run, k)), [run]);
   const missing = useMemo(() => RM_COLUMNS.map((c) => c.k).filter((k) => !run.cols.includes(k)), [run]);
   const agree = useMemo(() => keys.map((k) => ({ k, ...agreementWith(order, run, k) })), [keys, order, run]);
@@ -133,7 +153,7 @@ function TodaySection(p: VsModelsViewProps & { run: ModelRun }) {
   const rows = useMemo<TodayRow[]>(() => order.map((t, i) => {
     const r: TodayRow["ranks"] = {};
     for (const k of run.cols) { const v = ranks.get(k)?.get(t); if (v != null) r[k] = v; }
-    return { t, you: i + 1, cons: ranks.get(CONSENSUS)?.get(t) ?? null, gap: disMap.get(t)?.gap ?? null, ranks: r };
+    return { t, you: i + 1, cons: ranks.get(CONSENSUS)?.get(t) ?? null, gap: disMap.get(t)?.gap ?? null, daily: ranks.get(DAILY)?.get(t) ?? null, ranks: r };
   }), [order, run, ranks, disMap]);
   const counts = useMemo(() => new Map(keys.map((k) => [k, ranks.get(k)?.size ?? 0])), [keys, ranks]);
   const big = Math.max(3, Math.round(dis.length / 4));
@@ -148,9 +168,10 @@ function TodaySection(p: VsModelsViewProps & { run: ModelRun }) {
     { key: "you", type: "num", label: "You", get: (r) => r.you },
     { key: "consensus", type: "num", label: "Consensus", get: (r) => r.cons },
     { key: "gap", type: "num", label: "You vs models", get: (r) => r.gap },
+    ...(list ? [{ key: "daily", type: "num", label: "Daily Ranks", get: (r) => r.daily } satisfies FilterColumn<TodayRow>] : []),
     directionFilterColumn<TodayRow>((r) => dirOf(r.t), "chart"),
     ...run.cols.map((k): FilterColumn<TodayRow> => ({ key: k, type: "num", label: headOf(k), get: (r) => r.ranks[k] ?? null })),
-  ], [run.cols, p.nameOf, dirOf]);
+  ], [run.cols, p.nameOf, dirOf, list]);
   const cf = useColumnFilters(cols, { persistKey: "weekly-ranks-vm-today" });
   const sort = useTableSort<TodayRow>("", "asc", "asc", "wr-vm-today");
   const shown = useMemo(() => sort.apply(cf.apply(rows), (r, k) => {
@@ -160,6 +181,7 @@ function TodaySection(p: VsModelsViewProps & { run: ModelRun }) {
       case "you": return r.you;
       case "consensus": return r.cons;
       case "gap": return r.gap;
+      case "daily": return r.daily;
       case "chart": return directionSort(dirOf(r.t));
       default: return r.ranks[k as RMColKey] ?? null;
     }
@@ -174,7 +196,7 @@ function TodaySection(p: VsModelsViewProps & { run: ModelRun }) {
       <div className="flex gap-2 flex-wrap" data-testid="wr-vm-agree">
         {agree.map((a) => (
           <div key={a.k} className={`rounded border px-2 py-1 min-w-[118px] ${a.k === CONSENSUS ? "border-primary/60 bg-primary/[0.05]" : "border-border bg-card/40"}`} data-testid={`wr-vm-agree-${a.k}`}
-            title={`${labelOf(a.k)}: rank correlation with your order over the ${a.n} names it scores (+1 = same order, 0 = unrelated, −1 = reversed).${a.k === "level" ? " Level proximity says how close a name is to support — not a bullish or bearish view." : ""}${a.k === CONSENSUS ? " Consensus = the average percentile of the directional models (Level proximity isn't counted)." : ""}`}>
+            title={`${labelOf(a.k)}: rank correlation with your order over the ${a.n} names it scores (+1 = same order, 0 = unrelated, −1 = reversed).${a.k === "level" ? " Level proximity says how close a name is to support — not a bullish or bearish view." : ""}${a.k === CONSENSUS ? " Consensus = the average percentile of the directional models (Level proximity isn't counted)." : ""}${a.k === DAILY && list ? ` From your “${list.name}” list, closes of ${fmtDate(list.date)}. It isn't one of the models and isn't in the consensus.` : ""}`}>
             <div className="text-[10px] text-muted-foreground truncate">{headOf(a.k)}{a.k === "level" ? " (not a view)" : ""}</div>
             <div className="flex items-baseline gap-1.5">
               <span className={`font-mono text-sm font-semibold ${rhoCls(a.rho)}`} data-testid={`wr-vm-rho-${a.k}`}>{rhoTxt(a.rho)}</span>
@@ -183,6 +205,19 @@ function TodaySection(p: VsModelsViewProps & { run: ModelRun }) {
           </div>
         ))}
       </div>
+
+      {list && (
+        <div className={`flex items-center gap-1.5 flex-wrap text-[10.5px] ${MUTED}`} data-testid="wr-vm-daily-note">
+          <span>Daily Ranks is your saved list</span>
+          {p.lists.length > 1 ? (
+            <Hinted id="wr-vm-daily-list"><select value={list.id} onChange={(e) => p.setSettings({ ...p.settings, daily: Number(e.target.value) })} data-testid="wr-vm-daily-list" aria-label="Daily Ranks list to compare with"
+              className="h-6 bg-background border border-border rounded px-1 text-[11px] text-foreground max-w-[220px]">
+              {[...p.lists].sort((a, b) => a.id - b.id).map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </select></Hinted>
+          ) : <b className="font-medium text-foreground">{list.name}</b>}
+          <span>: {list.n} names, {list.judging}, closes of {fmtDate(list.date)}. It isn't one of the models and isn't in the consensus. <a href="#/daily-ranks" className="underline underline-offset-2 hover:text-foreground">Open Daily Ranks</a></span>
+        </div>
+      )}
 
       {missing.length > 0 && (
         <div className={`text-[10.5px] ${MUTED}`} data-testid="wr-vm-missing">
@@ -214,7 +249,7 @@ function TodaySection(p: VsModelsViewProps & { run: ModelRun }) {
         <table className="w-full text-xs" data-testid="wr-vm-table">
           <thead className={th}>
             <tr>
-              {([["ticker", "Ticker", "left"], ["name", "Name", "left"], ["you", "You", "right"], ["consensus", "Consensus", "right"], ["gap", "You vs models", "right"], ["chart", DIRECTION_HEADER, "left"]] as const).map(([k, label, al]) => (
+              {([["ticker", "Ticker", "left"], ["name", "Name", "left"], ["you", "You", "right"], ["consensus", "Consensus", "right"], ["gap", "You vs models", "right"], ...(list ? [["daily", "Daily Ranks", "right"] as const] : []), ["chart", DIRECTION_HEADER, "left"]] as const).map(([k, label, al]) => (
                 <th key={k} className={`p-1.5 align-bottom ${al === "right" ? "text-right" : "text-left"}`}>
                   <SortHeader label={label} columnKey={k} sort={sort} align={al} hint={WR_HINTS[`wr-vm-col-${k}`]} hintId={`wr-vm-col-${k}`} filter={<ColumnFilterButton cf={cf} columnKey={k} rows={rows} />} />
                 </th>
@@ -238,6 +273,7 @@ function TodaySection(p: VsModelsViewProps & { run: ModelRun }) {
                 <td className={`p-1.5 text-right font-mono ${r.gap != null && Math.abs(r.gap) >= big ? "font-semibold" : ""}`} data-testid={`wr-vm-gap-${r.t}`}>
                   {r.gap == null ? <span className={MUTED}>—</span> : r.gap === 0 ? "0" : `${r.gap > 0 ? "+" : ""}${r.gap}`}
                 </td>
+                {list && <td className={`p-1.5 text-right font-mono ${tier(r.daily, counts.get(DAILY) ?? 0)}`} title={list.names[r.t] ? `#${list.names[r.t][0]} of ${list.n} on ${list.name}` : `Not on ${list.name}`} data-testid={`wr-vm-daily-${r.t}`}>{r.daily ?? <span className={MUTED}>—</span>}</td>}
                 <td className="p-1.5 text-left"><DirectionBadge cell={dirOf(r.t)} testId={`wr-vm-chart-says-${r.t}`} /></td>
                 {run.cols.map((k) => (
                   <td key={k} className={`p-1.5 text-right font-mono ${tier(r.ranks[k], counts.get(k) ?? 0)}`} data-testid={`wr-vm-cell-${r.t}-${k}`}>
@@ -250,7 +286,7 @@ function TodaySection(p: VsModelsViewProps & { run: ModelRun }) {
         </table>
       </div>
       <div className="text-[10px] text-muted-foreground">
-        Each model column is that model's rank of your names (1 = it likes it most), among the names it scores; green = its top fifth, red = its bottom fifth. You vs models: + means you rank the name higher than the consensus does.
+        Each model column is that model's rank of your names (1 = it likes it most), among the names it scores; green = its top fifth, red = its bottom fifth. You vs models: + means you rank the name higher than the consensus does.{list ? " Daily Ranks is read the same way: the names' order on that list, counted among yours." : ""}
       </div>
     </section>
   );
@@ -260,12 +296,14 @@ function TodaySection(p: VsModelsViewProps & { run: ModelRun }) {
 
 function OverTimeSection({ points, runs }: { points: ChartPoint[]; runs: ModelRun[] }) {
   const [hidden, setHidden] = useState<ModelKey[]>(["level"]);
-  const ser = useMemo(() => agreementOverTime(points, runs, MODEL_KEYS), [points, runs]);
-  const series: ChartSeries[] = useMemo(() => MODEL_KEYS.filter((k) => !hidden.includes(k) && ser.series.get(k)!.some((v) => v != null))
-    .map((k) => ({ key: k, label: headOf(k), values: ser.series.get(k)!, color: colorOf(k), strong: true })), [ser, hidden]);
+  const keys = useMemo(() => keysFor(runs), [runs]);
+  const ser = useMemo(() => agreementOverTime(points, runs, keys), [points, runs, keys]);
+  const series: ChartSeries[] = useMemo(() => keys.filter((k) => !hidden.includes(k) && ser.series.get(k)!.some((v) => v != null))
+    .map((k) => ({ key: k, label: headOf(k), values: ser.series.get(k)!, color: colorOf(k), strong: true })), [ser, hidden, keys]);
   const toggle = (k: ModelKey) => setHidden((h) => (h.includes(k) ? h.filter((x) => x !== k) : [...h, k]));
   const tip = (s: ChartSeries, i: number) => {
-    const v = s.values[i];
+    const v = s.values[i], day = ser.daily[i];
+    if (s.key === DAILY) return v == null || !day ? `Daily Ranks: no list for ${ser.dates[i]}` : `Daily Ranks: ${rhoTxt(v)} (${rhoWord(v)}) on ${ser.dates[i]} — list of ${day.date}, ${day.kind === "rebuilt" ? "filled in later from data up to that day" : "made that evening"}`;
     return `${labelOf(s.key as ModelKey)}: ${v == null ? "no reading" : `${rhoTxt(v)} (${rhoWord(v)})`} on ${ser.dates[i]} — ${ser.kinds[i] === "rebuilt" ? "rebuilt from data up to that month-end" : ser.by[i] === "nightly" ? "nightly run after the close" : "your run that day"}`;
   };
   const rebuilt = ser.kinds.filter((k) => k === "rebuilt").length;
@@ -273,7 +311,7 @@ function OverTimeSection({ points, runs }: { points: ChartPoint[]; runs: ModelRu
     <section className="space-y-2" data-testid="wr-vm-ot">
       <div className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Over time · how closely each model agreed with your order</div>
       <div className="flex items-center gap-1 flex-wrap text-[10.5px]">
-        {MODEL_KEYS.map((k) => {
+        {keys.map((k) => {
           const off = hidden.includes(k);
           return (
             <Hinted key={k} id="wr-vm-ot-chip"><button type="button" onClick={() => toggle(k)} data-testid={`wr-vm-ot-chip-${k}`} data-on={off ? "false" : "true"}
@@ -325,7 +363,7 @@ function WhoWasRight(p: VsModelsViewProps & { runs: ModelRun[] }) {
     return () => { alive = false; };
   }, [namesKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const sums = useMemo<VsSummary[]>(() => (pb ? MODEL_KEYS.map((k) => summarizeVs(p.points, runs, k, h, pb, b)) : []), [pb, p.points, runs, h, b]);
+  const sums = useMemo<VsSummary[]>(() => (pb ? keysFor(runs).map((k) => summarizeVs(p.points, runs, k, h, pb, b)) : []), [pb, p.points, runs, h, b]);
   const sort = useTableSort<VsSummary>("", "desc", "desc", "wr-vm-score");
   const shown = useMemo(() => sort.apply(sums, (s, k) => {
     switch (k) {
@@ -422,7 +460,7 @@ function ScoreRows({ s, open, onToggle }: { s: VsSummary; open: boolean; onToggl
                 {[...s.rows].reverse().map((r) => (
                   <tr key={r.date} className="border-t border-border/30">
                     <td className="p-1 pl-6 font-mono">{r.date}</td>
-                    <td className="p-1 text-muted-foreground">{r.kind === "rebuilt" ? "rebuilt month-end" : r.by === "nightly" ? "nightly run" : "your run"}</td>
+                    <td className="p-1 text-muted-foreground">{s.k === DAILY ? (r.kind === "rebuilt" ? "list filled in later" : "that evening's list") : r.kind === "rebuilt" ? "rebuilt month-end" : r.by === "nightly" ? "nightly run" : "your run"}</td>
                     <td className="p-1 text-right font-mono">{r.n}</td>
                     <td className={`p-1 text-right font-mono ${signCls(r.you.spread)} ${r.you.spread! > r.model.spread! ? "font-semibold" : ""}`}>{pct(r.you.spread)}</td>
                     <td className={`p-1 text-right font-mono ${signCls(r.model.spread)} ${r.model.spread! > r.you.spread! ? "font-semibold" : ""}`}>{pct(r.model.spread)}</td>

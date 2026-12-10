@@ -501,6 +501,9 @@ export async function registerRoutes(server: Server, app: Express) {
     // "Chart says" absolute up/down per name (server/absDirection), for every ranking table.
     const { registerAbsDirectionRoutes } = await import("./absDirection");
     registerAbsDirectionRoutes(app, process.env.NODE_ENV === "production" || process.env.ABS_DIRECTION_NIGHTLY === "1");
+    // Daily Ranks (server/dailyRanks): saved groups ranked every trading night.
+    const { registerDailyRanksRoutes } = await import("./dailyRanks");
+    registerDailyRanksRoutes(app, process.env.NODE_ENV === "production" || process.env.DAILY_RANKS_NIGHTLY === "1");
     const { registerTickerRenameRoutes } = await import("./tickerRenames");
     registerTickerRenameRoutes(app, {
       sharedDir: sharedDataDir(),

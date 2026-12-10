@@ -206,6 +206,24 @@ code that divides FY2 by FY1 must ask `sameYearFrom` (`shared/fyRoll.ts`) first.
 Check all of it on prod with `verify-prod.yml what=valuation`
 (`reit-viz/scripts/valuation-freshness-check.mjs`; action `server` skips the browser).
 
+## Daily Ranks
+
+`reit-viz/docs/daily-ranks-plan.md` (§14 = as built). `#/daily-ranks`: saved groups ranked 1…N every
+trading night by comparing every pair, with each stock's own reading against cash, sizes and a record.
+- `server/dailyRanks/`: tables `daily_rank_setups/_runs/_state` in viz's SQLite, the schedule (23:05 UTC on
+  trading days, 10:00 UTC for foreign names and misses), `/api/daily-ranks`. `worker.ts` runs the client's own code
+  (`lib/dailyRankRun.ts`) against this server; it is a build entry in `script/build.ts`.
+- The scoring is Pair Rank's kernel (`scorePairsAtDates`). `lib/dailyRank.ts` = one day's list and
+  `setupHash`: changing the group, judging, "within" or averaging starts a new history. Sizing settings
+  (`spec.sizes`) don't. A list made live is never replaced by a rebuilt one.
+- Other pages read a list's newest places from `/api/daily-ranks/places` (`lib/dailyPlaces.ts`): the Book's
+  "Daily rank" column, and Weekly Ranks › Vs models, which joins lists to the model readings by date on the
+  page (`withDaily`): never saved with them, never in the consensus, never a list from a later day.
+- Pure parts: `lib/dailySizing.ts` (ranks → sizes), `lib/dailyRankRecord.ts` (does it work). None of the
+  eight ways of judging has been shown to predict returns, and the page says so: keep it saying so.
+- Tests: `npx tsx --tsconfig tsconfig.json --test scripts/daily-ranks.test.ts`. The server is off by default
+  outside production; `DAILY_RANKS_NIGHTLY=1` turns the schedule on.
+
 ## Local
 
 - `stockalert/.env` (gitignored) sets `COMPOSE_PROJECT_NAME=stock-market-alert-app`,

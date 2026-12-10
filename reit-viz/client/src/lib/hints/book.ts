@@ -98,6 +98,12 @@ export const BOOK_HINTS: HintCatalog = {
     note: "From daily closes, dividends excluded. Blank when there is no close within a week before the added date.",
   },
   "book-col-pnl1d": { does: "The last bar's price change, signed for the side." },
+  "book-col-daily": {
+    does: "The position's place on your Daily Ranks list, which compares every pair of names after each close (1 = beats the others by the most), and an arrow for the stock on its own.",
+    read: "“against you” means a long that loses to most of the others, or a short that beats most of them. Hover for the detail.",
+    note: "Unproven: no way of judging has been shown to predict returns. The list's track record is on the Daily Ranks page.",
+  },
+  "book-daily-list": { does: "Which saved Daily Ranks list the Daily rank column reads.", read: "Left alone, it is a list of your Book if you have one, else the list holding the most of your positions." },
   "book-col-pnl-asof": { does: "Price return from the added date to the as-of date, signed for the side: what the position had made by then." },
   "book-col-since": { does: "Price return from the as-of date to the latest close, signed for the side: how the position has done since." },
   "book-col-top": {

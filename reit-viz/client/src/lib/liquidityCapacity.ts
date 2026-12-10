@@ -50,6 +50,42 @@ export const DEFAULT_CAPACITY_CONFIG: CapacityConfig = {
   advBasis: "median",
 };
 
+/** Where the Liquidity Capacity page keeps its settings in this browser. */
+export const CAPACITY_CONFIG_KEY = "reit-viz:liquidity-capacity:config-v1";
+
+/** The $MM a day the chosen basis reads off an ADV entry. */
+export function basisValue(entry: { advUsdMM: number | null; medianUsdMM?: number | null; p25UsdMM?: number | null } | undefined, basis: AdvBasis): number | null {
+  if (!entry) return null;
+  const v = basis === "mean" ? entry.advUsdMM
+    : basis === "p25" ? entry.p25UsdMM
+    : entry.medianUsdMM;
+  return v == null || !Number.isFinite(v) ? null : v;
+}
+
+/** Merge a stored (possibly partial / stale-shaped) config over the defaults. */
+export function sanitizeConfig(raw: any): CapacityConfig {
+  const d = DEFAULT_CAPACITY_CONFIG;
+  if (!raw || typeof raw !== "object") return d;
+  const num = (v: any, fallback: number) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : fallback);
+  const tiers = Array.isArray(raw.tiers)
+    ? raw.tiers
+        .filter((t: any) => t && typeof t.label === "string" && Number.isFinite(t.pct) && t.pct > 0)
+        .slice(0, 6)
+        .map((t: any) => ({ label: t.label.slice(0, 20), pct: t.pct }))
+    : d.tiers;
+  return {
+    aumMM: num(raw.aumMM, d.aumMM),
+    tiers: tiers.length > 0 ? tiers : d.tiers,
+    buildDays: num(raw.buildDays, d.buildDays) || d.buildDays,
+    participationPct: num(raw.participationPct, d.participationPct) || d.participationPct,
+    sizeForExit: typeof raw.sizeForExit === "boolean" ? raw.sizeForExit : d.sizeForExit,
+    exitDays: num(raw.exitDays, d.exitDays) || d.exitDays,
+    exitParticipationPct: num(raw.exitParticipationPct, d.exitParticipationPct) || d.exitParticipationPct,
+    stressHaircutPct: Math.min(num(raw.stressHaircutPct, d.stressHaircutPct), 90),
+    advBasis: raw.advBasis === "mean" || raw.advBasis === "p25" || raw.advBasis === "median" ? raw.advBasis : d.advBasis,
+  };
+}
+
 /** $MM ADV needed to run a `pct`% position at the config's build/exit settings. */
 export function requiredAdvMM(cfg: CapacityConfig, pct: number): number | null {
   if (!(cfg.aumMM > 0) || !(pct > 0)) return null;

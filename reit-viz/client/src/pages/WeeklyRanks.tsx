@@ -75,6 +75,7 @@ const RM_LEVEL_KEYS = ["subindustry", "industry", "industryGroup", "subsector", 
 const normalizeVm = (v: any): VmSettings => ({
   horizon: SC_HORIZONS.some((x) => x.v === v?.horizon) ? v.horizon : VM_DEFAULTS.horizon,
   bucket: SC_BUCKETS.some((x) => x.v === v?.bucket) ? v.bucket : VM_DEFAULTS.bucket,
+  daily: Number.isInteger(v?.daily) && v.daily > 0 ? v.daily : 0,
 });
 const nowIso = () => new Date().toISOString();
 /** A symbol typed or pasted into the add box (workbook, Global or any Yahoo symbol). */
