@@ -10,11 +10,10 @@ import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 import { useToast } from "@/hooks/use-toast";
 import { useBook } from "@/lib/bookStore";
 import { downloadCsv } from "@/lib/csvExport";
-import { useUniverse } from "@/lib/universeContext";
 import { usePersistedSort } from "@/lib/useTableSort";
 import { DEFAULT_METHOD, DEFAULT_SMOOTH, GROUP_LEVEL_LABEL, READING_LABEL, judgingOf, readingOf, type DailyGroup } from "@/lib/dailyRank";
 import type { DailyLatest, DailySetupInfo } from "@/lib/dailyRanksApi";
-import { closeDay, deleteSetup, runSetupNow, saveSetup, testSentence, useDailyLatest, useDailySetups } from "@/lib/dailyRanksClient";
+import { closeDay, deleteSetup, runSetupNow, saveSetup, testSentence, useDailyLatest, useDailySetups, useWorkbookCount } from "@/lib/dailyRanksClient";
 import "@/lib/hints/dailyRanks";
 import { SetupEditor } from "@/components/dailyRanks/SetupEditor";
 import { TodayTab, useTodayRows, type TodayRow } from "@/components/dailyRanks/TodayTab";
@@ -79,7 +78,7 @@ export default function DailyRanks() {
   const { toast } = useToast();
   const q = useDailySetups();
   const setups = q.data?.setups ?? [], state = q.data?.state;
-  const book = useBook(), { allTickers } = useUniverse();
+  const book = useBook(), inWorkbook = useWorkbookCount();
   // The list and tab on show: kept through a refresh and in the workspace.
   const [view, setView] = usePersistedSort<{ setup: number; tab: string }>("dr-view", { setup: 0, tab: "today" });
   const picked = view.setup, tab = (TABS.find((t) => t.id === view.tab)?.id ?? "today") as Tab;
@@ -95,7 +94,7 @@ export default function DailyRanks() {
   const has = (k: DailyGroup["kind"]) => setups.some((s) => s.spec.group.kind === k);
   const quicks = [
     ...(!has("book") && inBook >= 3 ? [{ name: "My Book", count: inBook, go: () => quick("My Book", { kind: "book", side: "all" }, "Long/Short Book") }] : []),
-    ...(!has("workbook") && allTickers.length >= 3 ? [{ name: "Whole workbook", count: allTickers.length, go: () => quick("Whole workbook", { kind: "workbook" }, "Whole workbook") }] : []),
+    ...(!has("workbook") && inWorkbook >= 3 ? [{ name: "Whole workbook", count: inWorkbook, go: () => quick("Whole workbook", { kind: "workbook" }, "Whole workbook") }] : []),
   ];
   const running = !!setup && state?.running === setup.id, waiting = !!setup && !!state?.queued.includes(setup.id);
 

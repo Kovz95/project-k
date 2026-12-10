@@ -3,7 +3,7 @@
 **Date:** 2026-12-09 · **Status:** §11 decided 2026-12-09 (all
 as recommended). P0 done 2026-12-09 (§3.1): no way of judging passed. Default judging chosen
 2026-12-09: **Ride relative strength, averaged over five days**. P1–P4 built and checked locally
-2026-12-10 (§14), and P5 the same day except the phone summary (off, §11); not deployed.
+2026-12-10 (§14), and P5 the same day except the phone summary (off, §11). Deployed 2026-12-10 (`992231a1`) and checked on prod.
 
 ## 1. The ask
 
@@ -383,6 +383,12 @@ the same base to compare.
 - Changes to "Chart says", Weekly Ranks' order or Rank Matrix's columns.
 
 ## 14. As built (2026-12-10)
+
+**On prod since 2026-12-10** (`992231a1`). Checked signed in, refusing every write: the routes are locked without
+a login, the nightly run is armed for 23:05 UTC, the start screen and editor work up to Save, every tab, the Book
+column and the Vs models line draw a list handed to the test browser only, and no store changed. No list was saved
+on prod, so the first nightly run and its time there are still to be checked. Found: the "whole workbook" button
+counted a hidden stock (72, where 71 are ranked); fixed after the deploy, goes out with the next one.
 
 Built on branch `feat/daily-ranks`: the nightly job, the page (Today, Sizes, Over time, Track record), the
 record and the 10-year test. From P5, the Vs models line and the Book column are built; the phone summary

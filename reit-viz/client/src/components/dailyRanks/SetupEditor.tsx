@@ -23,7 +23,7 @@ import {
   type DailyGroup, type DailyJudging, type DailySetupSpec, type GroupLevel,
 } from "@/lib/dailyRank";
 import type { DailySetupInfo } from "@/lib/dailyRanksApi";
-import { groupOfKey, keyOfGroup, saveSetup } from "@/lib/dailyRanksClient";
+import { groupOfKey, keyOfGroup, saveSetup, useWorkbookCount } from "@/lib/dailyRanksClient";
 
 interface SavedComposite { id: string; name: string; specs: JudgeSpec[]; combine?: CombineCfg }
 const fmt = (n: number) => n.toLocaleString("en-US");
@@ -49,7 +49,7 @@ function usePreview(group: DailyGroup | null): Preview {
 
 export function SetupEditor({ setup, onClose, onSaved }: { setup: DailySetupInfo | null; onClose: () => void; onSaved: (s: DailySetupInfo) => void }) {
   const was = setup?.spec ?? null;
-  const { allTickers } = useUniverse();
+  const { allTickers } = useUniverse(), inWorkbook = useWorkbookCount();
   const { baskets } = useBaskets();
   const book = useBook();
   const scope = useGroupScope(allTickers as unknown as ScopeRow[], "dr-scope");
@@ -148,7 +148,7 @@ export function SetupEditor({ setup, onClose, onSaved }: { setup: DailySetupInfo
             {how === "pick" && (
               <UniversePicker activeKey={pickKey} activeLabel={pickKey ? (groupLabel || "Pick a group") : ""} activeCount={preview.state === "ok" ? n : null} placeholder="Pick a group"
                 baskets={baskets} bookCounts={{ all: book.longs.length + book.shorts.length, long: book.longs.length, short: book.shorts.length }}
-                top={[{ key: "workbook", label: "Whole workbook", count: allTickers.length }]} onPick={setPickKey} testId="dr-group" hintPrefix="dr-group" searchPlaceholder="Search baskets, sectors, countries, tags…" />
+                top={[{ key: "workbook", label: "Whole workbook", count: inWorkbook }]} onPick={setPickKey} testId="dr-group" hintPrefix="dr-group" searchPlaceholder="Search baskets, sectors, countries, tags…" />
             )}
           </div>
           {how === "build" && (

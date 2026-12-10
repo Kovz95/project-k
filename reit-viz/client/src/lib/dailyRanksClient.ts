@@ -7,6 +7,7 @@ import { LARGE_NAMES, type DailyGroup, type DailySetupSpec } from "@/lib/dailyRa
 import { MIN_SIZED, type DailyTest, type PairRecord } from "@/lib/dailyRankRecord";
 import { DEFAULT_SIZES } from "@/lib/dailySizing";
 import { groupKey, type DailyPlaces } from "@/lib/dailyPlaces";
+import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
 
 const ROOT = "/api/daily-ranks";
 
@@ -33,6 +34,10 @@ export const useDailyLatest = (s: DailySetupInfo | null) =>
   useQuery<DailyLatest>({ queryKey: [ROOT, "latest", s?.id ?? 0, ...stamp(s)], queryFn: () => call("GET", `${ROOT}/setups/${s!.id}/latest`), enabled: !!s, placeholderData: (prev) => (prev?.setup.id === s?.id && prev?.setup.hash === s?.hash ? prev : undefined) });
 export const useDailyHistory = (s: Stamped | null, on = true) =>
   useQuery<DailyHistory>({ queryKey: [ROOT, "history", s?.id ?? 0, ...stamp(s)], queryFn: () => call("GET", `${ROOT}/setups/${s!.id}/history`), enabled: !!s && on });
+
+/** How many names "Whole workbook" ranks: without the ones you've hidden, as the nightly run reads it. */
+export const useWorkbookCount = (): number =>
+  useQuery<number>({ queryKey: [ROOT, "workbook-count"], queryFn: async () => (await fetchWorkbookTickers()).length, staleTime: 60_000 }).data ?? 0;
 
 /** Every saved list's newest places, for the pages that show a name's daily rank. */
 export const useDailyPlaces = () =>
