@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-10 · **Status:** P1 (§9), P2 and the 1H charts (§11), and the setting for the **whole app** with
 day counts in your days (§12) live and checked on prod (2026-12-10). P4 (Discord and phone notifications, §13)
-built and tested, not deployed yet
+live since 2026-12-10
 
 §1–§8 are the first plan, when the setting covered only the Stock Alerts section. §12 replaces what they say about
 where the setting is, and about the rest of viz.
@@ -302,3 +302,11 @@ and the server writes it, so the server has to know the phone's zone.
   notification still goes); a devices file from before this.
 - The built viz, a stand-in alert service and a fake phone on this machine: New York time before the app is opened, London
   after, Tokyo after "travelling", and New York again (marked EST) once picked in the app.
+- **On prod** (2026-12-10, `7b65beee`): the signed-up iPhone is still signed up with the same key, and the sender is
+  running. The checker passed 127 of 129, then 128 of 129. The two Breadth failures were its own race, right after the
+  restart: it read the top row before the table re-sorted, then clicked the row that took its place; both passed on the
+  second run. There the saved workspace list changed instead, which the checker's browser can't do (it refuses every
+  write): an open tab autosaving. The worker's first run on it (NYSE hourly, 19:40 UTC) finished without an error.
+- Not seen on prod yet: both Discord switches (alerts, job status) were off that day, so no message went out. The test
+  button on a Discord page ignores the switches and shows the new time. A phone shows its line at the next skipped or
+  failed job.
