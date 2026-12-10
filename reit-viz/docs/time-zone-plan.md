@@ -1,8 +1,8 @@
 # The app in your own time zone — plan
 
-**Date:** 2026-12-10 · **Status:** P1 (§9), P2 and the 1H charts (§11) live and checked on prod (2026-12-10).
-The setting for the **whole app**, with day counts in your days, built and not deployed (§12). P4 (Discord and
-phone notification text) not started
+**Date:** 2026-12-10 · **Status:** P1 (§9), P2 and the 1H charts (§11), and the setting for the **whole app** with
+day counts in your days (§12) live and checked on prod (2026-12-10). P4 (Discord and phone notification text) not
+started
 
 §1–§8 are the first plan, when the setting covered only the Stock Alerts section. §12 replaces what they say about
 where the setting is, and about the rest of viz.
@@ -271,3 +271,5 @@ never was: it now says "since midnight in London".
   browser opened 58 pages in Los Angeles time and found no error and no time without its zone (little market data was
   loaded, so tables that need it were empty).
 - The checker also reads the top bar, Market Hours in two zones, and that the activity chart ends on each zone's today.
+- **On prod** (2026-12-10, `ffbc44cb`): the checker passed 129 of 129. 51 pages opened in Tokyo time without an error,
+  every time on them in JST or under a heading that names Tokyo, and no saved setting changed.
