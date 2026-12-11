@@ -687,6 +687,75 @@ message GetBreadthResponse {
   BreadthRow total = 7;
 }
 
+// --- Signals (Signal Performance and the Dashboard) ---
+// reit-viz/docs/signal-performance-and-direction-ranks-plan.md.
+
+// GetSignalFiresRequest asks for every time each signal fired and what the stock
+// did next: what the alerts really did, and the same signals run back over the
+// stored prices.
+message GetSignalFiresRequest {
+  // Also return signals no alert watches for any more.
+  bool include_retired = 1;
+}
+
+// SignalDef is one thing alerts watch for: a timeframe and a condition that only
+// points one way ("RSI under 30 or over 70" is two).
+message SignalDef {
+  string timeframe = 1;            // hourly | daily | weekly | monthly
+  string condition = 2;
+  string read = 3;                 // the direction it is read in by default: up | down | ""
+  bool retired = 4;                // no alert watches for it now
+  int32 alerts = 5;                // alerts watching for it
+  int32 names = 6;                 // stocks and pairs they cover
+  string sample_alert_id = 7;
+  string replay_problem = 8;       // why it couldn't be run back over past prices
+}
+
+// SignalFire is one time a signal fired. Returns are fractions (0.01 = 1%) from
+// the first price after it that could have been traded, the next session's open
+// (an hourly signal: the open of the next candle), to the close N trading days
+// on. NaN where that day hasn't come.
+message SignalFire {
+  int32 signal = 1;                // index into signals
+  string ticker = 2;
+  string ticker2 = 3;              // a pair's second leg
+  string day = 4;                  // the session it fired in, YYYY-MM-DD
+  int64 fired_at_ms = 5;           // 0 for a replayed daily, weekly or monthly one
+  bool replay = 6;                 // worked out from past prices, not a real alert
+  bool held = 7;                   // already true on the bar before
+  double reading = 8;              // what it measured; NaN when that isn't one number
+  string alert_id = 9;
+  string entry_day = 10;           // "" until there is a price to enter at
+  repeated float returns = 11;     // one per horizon
+  // What it did beyond the others: its return less the average return of the rest
+  // of its country and sector over the same days (for a pair, less its own average
+  // over every day). No stock counts for more than a 50% move on either side, so
+  // random days come out at zero.
+  repeated float excess = 12;
+  float since = 13;                // to the newest close
+  float excess_since = 14;
+}
+
+message SignalStock {
+  string ticker = 1;
+  string name = 2;
+  string country = 3;
+  string sector = 4;
+  string subindustry = 5;          // a REIT's property type
+  int32 group_size = 6;            // the stocks it is compared with, itself included
+}
+
+message GetSignalFiresResponse {
+  repeated SignalDef signals = 1;
+  repeated int32 horizons = 2;     // trading days
+  repeated SignalFire fires = 3;   // oldest first
+  repeated SignalStock stocks = 4;
+  string prices_to = 5;            // the newest daily bar read
+  int64 computed_at_ms = 6;
+  // The replay is worked out in the background; false until the first is done.
+  bool replay_ready = 7;
+}
+
 // PriceService provides read-only access to the price database and on-demand updates.
 service PriceService {
   rpc GetStockMetadataMap(GetStockMetadataMapRequest) returns (GetStockMetadataMapResponse);
@@ -709,4 +778,5 @@ service PriceService {
   rpc SaveScannerPreset(SaveScannerPresetRequest) returns (SaveScannerPresetResponse);
   rpc DeleteScannerPreset(DeleteScannerPresetRequest) returns (DeleteScannerPresetResponse);
   rpc GetBreadth(GetBreadthRequest) returns (GetBreadthResponse);
+  rpc GetSignalFires(GetSignalFiresRequest) returns (GetSignalFiresResponse);
 }

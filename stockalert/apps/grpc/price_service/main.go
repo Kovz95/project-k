@@ -146,6 +146,8 @@ func main() {
 	pricev1.RegisterPriceServiceServer(grpcServer, server)
 	// GetBreadth's closes load in the background, ready for the first request.
 	server.WarmBreadth()
+	// Then the signals' record, which the Dashboard opens with.
+	server.WarmSignals()
 
 	serviceName := pricev1.PriceService_ServiceDesc.ServiceName
 	healthServer := health.NewServer()

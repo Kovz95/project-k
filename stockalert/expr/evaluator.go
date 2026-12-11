@@ -135,6 +135,12 @@ func splitOnBoolKeyword(s string) (op, left, right string) {
 	return "", "", ""
 }
 
+// SplitBool is how a compound condition is read: op "and" or "or" with its two
+// sides, or "" when the condition is a single test.
+func SplitBool(condition string) (op, left, right string) {
+	return splitOnBoolKeyword(condition)
+}
+
 // stripOuterParens removes one layer of surrounding parentheses from s if they
 // are balanced and wrap the entire expression.
 func stripOuterParens(s string) string {
@@ -428,6 +434,9 @@ func applyArith(a float64, op string, b float64) float64 {
 		return math.NaN()
 	}
 }
+
+// Compare is how a condition's operator reads two values.
+func Compare(a float64, op string, b float64) (bool, error) { return compareValues(a, op, b) }
 
 // compareValues performs the comparison operation.
 func compareValues(a float64, op string, b float64) (bool, error) {

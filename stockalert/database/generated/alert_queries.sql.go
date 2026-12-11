@@ -378,6 +378,55 @@ func (q *Queries) InsertAlertAudit(ctx context.Context, arg InsertAlertAuditPara
 	return err
 }
 
+const insertSignalFires = `-- name: InsertSignalFires :execrows
+
+INSERT INTO signal_fires (fired_at, alert_id, ticker, ticker2, timeframe, condition, reading, held, source)
+SELECT f.fired_at, f.alert_id, f.ticker, f.ticker2, f.timeframe, f.condition,
+       NULLIF(f.reading, 'NaN'::float8), f.held, $1::text
+FROM (
+    SELECT unnest($2::timestamptz[]) AS fired_at,
+           unnest($3::text[])        AS alert_id,
+           unnest($4::text[])          AS ticker,
+           unnest($5::text[])         AS ticker2,
+           unnest($6::text[])       AS timeframe,
+           unnest($7::text[])       AS condition,
+           unnest($8::float8[])       AS reading,
+           unnest($9::boolean[])         AS held
+) f
+ON CONFLICT (alert_id, fired_at, condition) DO NOTHING
+`
+
+type InsertSignalFiresParams struct {
+	Source     string
+	FiredAts   []pgtype.Timestamptz
+	AlertIds   []string
+	Tickers    []string
+	Ticker2s   []string
+	Timeframes []string
+	Conditions []string
+	Readings   []float64
+	Helds      []bool
+}
+
+// Which signals fired (migration 023). Writing the same trigger again changes nothing.
+func (q *Queries) InsertSignalFires(ctx context.Context, arg InsertSignalFiresParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertSignalFires,
+		arg.Source,
+		arg.FiredAts,
+		arg.AlertIds,
+		arg.Tickers,
+		arg.Ticker2s,
+		arg.Timeframes,
+		arg.Conditions,
+		arg.Readings,
+		arg.Helds,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const listAlerts = `-- name: ListAlerts :many
 SELECT
     alert_id, name, stock_name, ticker, ticker1, ticker2,
@@ -661,6 +710,97 @@ func (q *Queries) ListAlertsPaginated(ctx context.Context, arg ListAlertsPaginat
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.TriggerOnChange,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSignalFires = `-- name: ListSignalFires :many
+SELECT fired_at, alert_id, ticker, ticker2, timeframe, condition, reading, held, source
+FROM signal_fires
+ORDER BY fired_at, id
+`
+
+type ListSignalFiresRow struct {
+	FiredAt   pgtype.Timestamptz
+	AlertID   string
+	Ticker    string
+	Ticker2   string
+	Timeframe string
+	Condition string
+	Reading   pgtype.Float8
+	Held      bool
+	Source    string
+}
+
+func (q *Queries) ListSignalFires(ctx context.Context) ([]ListSignalFiresRow, error) {
+	rows, err := q.db.Query(ctx, listSignalFires)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSignalFiresRow
+	for rows.Next() {
+		var i ListSignalFiresRow
+		if err := rows.Scan(
+			&i.FiredAt,
+			&i.AlertID,
+			&i.Ticker,
+			&i.Ticker2,
+			&i.Timeframe,
+			&i.Condition,
+			&i.Reading,
+			&i.Held,
+			&i.Source,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnsignedTriggers = `-- name: ListUnsignedTriggers :many
+SELECT a.timestamp, a.alert_id, a.ticker, a.timeframe, a.evaluation_type
+FROM alert_audits a
+WHERE a.alert_triggered
+  AND NOT EXISTS (SELECT 1 FROM signal_fires f WHERE f.alert_id = a.alert_id AND f.fired_at = a.timestamp)
+ORDER BY a.timestamp, a.id
+`
+
+type ListUnsignedTriggersRow struct {
+	Timestamp      pgtype.Timestamptz
+	AlertID        string
+	Ticker         string
+	Timeframe      pgtype.Text
+	EvaluationType string
+}
+
+// Triggers with no signal recorded, oldest first: the ones from before migration 023.
+func (q *Queries) ListUnsignedTriggers(ctx context.Context) ([]ListUnsignedTriggersRow, error) {
+	rows, err := q.db.Query(ctx, listUnsignedTriggers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUnsignedTriggersRow
+	for rows.Next() {
+		var i ListUnsignedTriggersRow
+		if err := rows.Scan(
+			&i.Timestamp,
+			&i.AlertID,
+			&i.Ticker,
+			&i.Timeframe,
+			&i.EvaluationType,
 		); err != nil {
 			return nil, err
 		}

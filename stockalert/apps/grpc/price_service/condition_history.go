@@ -228,9 +228,33 @@ func (t *conditionTest) at(v conditionView, i int) map[string]*indicator.OHLCV {
 	return out
 }
 
+// conditionTurns is every anchor bar the conditions turned true on.
+type conditionTurns struct {
+	bars     []int // oldest first
+	first    int   // the first bar tested
+	barsTrue int
+	trueNow  bool
+}
+
 // run steps through the anchor's bars and sums the record up. problem is set,
 // in words for the page, when there is nothing to show.
 func (t *conditionTest) run(ctx context.Context) (h *pricev1.GetConditionHistoryResponse, problem string) {
+	turned, problem := t.turns(ctx)
+	if turned == nil {
+		return nil, problem
+	}
+	dates := t.series[t.anchor].Dates
+	h = summarizeFires(t.anchor, dates, t.series["daily"], turned.bars, turned.first)
+	h.BarsTested = int32(len(dates) - turned.first)
+	h.BarsTrue = int32(turned.barsTrue)
+	h.TrueNow = turned.trueNow
+	h.From, h.To = dates[turned.first], dates[len(dates)-1]
+	return h, ""
+}
+
+// turns judges every anchor bar. nil, with the reason in problem, when nothing
+// can be tested.
+func (t *conditionTest) turns(ctx context.Context) (out *conditionTurns, problem string) {
 	registry := indicator.NewDefaultRegistry()
 	plain, mixed := expr.NewEvaluator(registry), alertpkg.NewEvaluator(registry)
 	anchor, view := t.series[t.anchor], t.newView()
@@ -304,12 +328,7 @@ func (t *conditionTest) run(ctx context.Context) (h *pricev1.GetConditionHistory
 		}
 	}
 
-	h = summarizeFires(t.anchor, anchor.Dates, t.series["daily"], turned, first)
-	h.BarsTested = int32(n - first)
-	h.BarsTrue = int32(barsTrue)
-	h.TrueNow = state[n-1] == barTrue
-	h.From, h.To = anchor.Dates[first], anchor.Dates[n-1]
-	return h, ""
+	return &conditionTurns{bars: turned, first: first, barsTrue: barsTrue, trueNow: state[n-1] == barTrue}, ""
 }
 
 // becameComputable: some condition had no value on the bar before i and has one on i.

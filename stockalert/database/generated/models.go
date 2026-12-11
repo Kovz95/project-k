@@ -222,6 +222,19 @@ type ScannerPreset struct {
 	UpdatedAt pgtype.Timestamptz
 }
 
+type SignalFire struct {
+	ID        int64
+	FiredAt   pgtype.Timestamptz
+	AlertID   string
+	Ticker    string
+	Ticker2   string
+	Timeframe string
+	Condition string
+	Reading   pgtype.Float8
+	Held      bool
+	Source    string
+}
+
 type SignalOutcome struct {
 	ID           int64
 	AlertAuditID int64

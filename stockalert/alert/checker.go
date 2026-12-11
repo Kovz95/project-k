@@ -150,6 +150,7 @@ type Checker struct {
 	mu              sync.Mutex
 	deferredAudits  []DeferredAudit
 	deferredTrigger []DeferredTrigger
+	deferredSignals []SignalFire
 }
 
 // NewChecker creates a Checker with the given DB queries and indicator registry.
@@ -222,6 +223,7 @@ func (ch *Checker) CheckAlerts(
 	ch.mu.Lock()
 	ch.deferredAudits = ch.deferredAudits[:0]
 	ch.deferredTrigger = ch.deferredTrigger[:0]
+	ch.deferredSignals = ch.deferredSignals[:0]
 	ch.mu.Unlock()
 
 	normalizedTF := NormalizeTimeframe(timeframe)
@@ -240,6 +242,9 @@ func (ch *Checker) CheckAlerts(
 	// Flush deferred writes
 	if err := ch.flushAudits(ctx); err != nil {
 		log.Printf("alert/checker: failed to flush audits: %v", err)
+	}
+	if err := ch.flushSignals(ctx); err != nil {
+		log.Printf("alert/checker: failed to record signals: %v", err)
 	}
 	if err := ch.flushTriggers(ctx); err != nil {
 		log.Printf("alert/checker: failed to flush triggers: %v", err)
@@ -676,6 +681,7 @@ func (ch *Checker) checkSingleAlert(ctx context.Context, alert *db.Alert, normal
 		// Only triggered alerts pay for this second pass: the values are just
 		// for the Discord embed.
 		result.Readings = readView(view)
+		ch.recordSignals(alert, view, normalizedTF, audit.Timestamp)
 		now := time.Now().UTC()
 		ch.mu.Lock()
 		ch.deferredTrigger = append(ch.deferredTrigger, DeferredTrigger{

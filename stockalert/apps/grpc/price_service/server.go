@@ -16,6 +16,8 @@ type Server struct {
 	logger  *slog.Logger
 	// breadth holds GetBreadth's panel of closes (breadth.go).
 	breadth *breadthCache
+	// signals holds GetSignalFires' report and its replay (signal_report.go).
+	signals *signalCache
 }
 
 // NewServer creates a new PriceService server.
@@ -23,5 +25,6 @@ func NewServer(pool *pgxpool.Pool, updater *priceUpdater, logger *slog.Logger) *
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Server{pool: pool, updater: updater, logger: logger, breadth: &breadthCache{}}
+	return &Server{pool: pool, updater: updater, logger: logger, breadth: &breadthCache{},
+		signals: &signalCache{building: map[bool]chan struct{}{}, replay: map[replayKey]replayRecord{}}}
 }
