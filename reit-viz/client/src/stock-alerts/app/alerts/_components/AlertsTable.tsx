@@ -14,11 +14,14 @@ import { AlertsTableRow } from "@/stock-alerts/app/alerts/_components/AlertsTabl
 export function AlertsTable({
   alerts,
   triggerCountByAlertId,
+  sidesByAlertId,
   sort = null,
   onSort,
 }: {
   alerts: AlertData[];
   triggerCountByAlertId?: Record<string, number>;
+  /** With the counts: which signals each alert has been firing on. */
+  sidesByAlertId?: Record<string, { label: string; n: number }[]>;
   sort?: AlertSort | null;
   onSort?: (key: AlertSortKey) => void;
 }) {
@@ -57,6 +60,7 @@ export function AlertsTable({
                   ? triggerCountByAlertId[alert.alertId]
                   : undefined
               }
+              sides={sidesByAlertId?.[alert.alertId]}
               columnCount={showTriggerCount ? 8 : 7}
             />
           ))}

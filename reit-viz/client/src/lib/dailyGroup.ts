@@ -34,10 +34,8 @@ export async function resolveDailyGroup(group: DailyGroup, fresh = false): Promi
   await Promise.all([hydrateTags(fresh), fresh ? hydrateBook(true) : whenBookHydrated()]);
   const workbook = (await fetchWorkbookTickers()) as any[];
   const byWb = new Map(workbook.map((m) => [String(m.ticker).toUpperCase(), m]));
-  const ofWorkbook = (m: any): GroupMember => ({ t: String(m.ticker).toUpperCase(), name: String(m.name ?? m.ticker), inWorkbook: true, levels: levelsOf(m) });
   if (group.kind === "workbook") return workbook.map(ofWorkbook);
 
-  const globalRows = async () => { const [rows, hidden] = await Promise.all([loadEffectiveGlobalRecords(), hiddenGlobal()]); return hidden.size ? rows.filter((r) => !hidden.has(String(r.ticker).toUpperCase())) : rows; };
   if (group.kind === "filter") {
     const rows = resolveSavedScope({ source: group.source, filters: group.filters, nations: group.nations, exchanges: group.exchanges, limit: group.limit, manual: group.manual }, workbook as ScopeRow[], group.source === "global" ? ((await globalRows()) as unknown as ScopeRow[]) : []);
     const seen = new Set<string>();
@@ -62,6 +60,16 @@ export async function resolveDailyGroup(group: DailyGroup, fresh = false): Promi
     if (!basket) throw new Error("the basket no longer exists");
     symbols = basket.tickers;
   }
+  return describeNames(symbols);
+}
+
+const globalRows = async () => { const [rows, hidden] = await Promise.all([loadEffectiveGlobalRecords(), hiddenGlobal()]); return hidden.size ? rows.filter((r) => !hidden.has(String(r.ticker).toUpperCase())) : rows; };
+/** Bloomberg leaves "False" where it has no company name. */
+const ofWorkbook = (m: any): GroupMember => ({ t: String(m.ticker).toUpperCase(), name: m.name && m.name !== "False" ? String(m.name) : String(m.ticker), inWorkbook: true, levels: levelsOf(m) });
+
+/** Symbols → members with their company name and classification, whatever list they came from. */
+export async function describeNames(symbols: string[]): Promise<GroupMember[]> {
+  const byWb = new Map(((await fetchWorkbookTickers()) as any[]).map((m) => [String(m.ticker).toUpperCase(), m]));
   const uniq = [...new Set(symbols.map((s) => s.trim().toUpperCase()).filter(Boolean))];
   // Names outside the workbook get their company name and classification from the Global Universe.
   const outside = uniq.some((s) => !byWb.has(s));

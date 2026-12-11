@@ -71,7 +71,13 @@ const READ_ACTIONS = new Set([
   "dashboard-actions.getDashboardStats",
   "dashboard-actions.getTriggerCountByDay",
   "dashboard-actions.getDashboardAlerts",
-  "signal-performance-actions.getSignalPerformance",
+  "signal-actions.getSignalTable",
+  "signal-actions.getSignalDetail",
+  "signal-actions.getSignalStocks",
+  "signal-actions.getDashboardSignals",
+  "signal-actions.getLastSignals",
+  "direction-actions.getDirectionRanks",
+  "direction-actions.getDirectionPortfolios",
   "audit-actions.getAuditLog",
   "scheduler-actions.getSchedulerStatus",
   "scheduler-actions.getExchangeSchedule",
@@ -126,6 +132,9 @@ const READ_ACTIONS = new Set([
   "discord-custom-actions.listCustomDiscordChannels",
   "discord-ticker-actions.listTickerDiscordChannels",
 ]);
+
+// viz's own reads that take a list in a body: daily prices, for Direction Ranks' charts.
+const READ_POSTS = /\/api\/yahoo-prices\/bars(\?|$)/;
 
 // Add Alert's save, which the checker presses in both tabs to compare what
 // each would send: refused in viz like any write, and blocked in the old tab
@@ -209,7 +218,7 @@ const PAGES = [
     path: "/",
     name: "Dashboard",
     root: '[class*="@container/main"]',
-    ready: (t) => /Active Alerts/.test(t) && /Recent triggers/.test(t) && /Most triggered/.test(t),
+    ready: (t) => /Active Alerts/.test(t) && /Which signals are working/.test(t) && /Recent triggers/.test(t) && /Most triggered/.test(t),
     settle: 2500, // the slower panels (signal performance)
   },
   {
@@ -311,9 +320,9 @@ const PAGES = [
   {
     path: "/alerts/performance",
     name: "SignalPerformance",
-    root: { h1: "Signal Performance", up: 3 },
-    ready: (t) => /Forward return by horizon/.test(t) && /Alert leaderboard/.test(t) && !/Loading/.test(t),
-    settle: 2500,
+    root: '[data-testid="signal-performance-page"]',
+    ready: (t) => /All signals/.test(t) && /How it's measured/.test(t),
+    steps: [{ name: "By stock", run: clickText('button[role="radio"], [data-slot="toggle-group-item"]', "By stock"), ready: (t) => /Most fired|Signals/.test(t) && !/Loading/.test(t) }],
   },
   {
     // Searched and sorted only: nothing is selected or deleted.
@@ -508,7 +517,7 @@ async function guard(page, refused, saves = null) {
   cdp.on("Fetch.requestPaused", async (ev) => {
     const { requestId, request } = ev;
     const m = request.url.match(/\/api\/sa\/([^/?]+)\/([^/?]+)/);
-    const ok = request.method === "GET" || request.method === "HEAD" || (request.method === "POST" && m && READ_ACTIONS.has(`${m[1]}.${m[2]}`));
+    const ok = request.method === "GET" || request.method === "HEAD" || (request.method === "POST" && ((m && READ_ACTIONS.has(`${m[1]}.${m[2]}`)) || READ_POSTS.test(request.url)));
     if (ok) return cdp.send("Fetch.continueRequest", { requestId }).catch(() => {});
     if (saves && m && `${m[1]}.${m[2]}` === SAVE_ACTION) {
       saves.push(await postBody(cdp, ev));
@@ -809,8 +818,8 @@ try {
     [...document.querySelectorAll('[data-testid="sa-sidebar"] a')].map((a) => ({ text: a.textContent.trim(), href: a.getAttribute("href"), external: a.target === "_blank", current: a.getAttribute("aria-current") })),
   );
   // The ported pages, plus the viz-only ones (no old-site page to compare with).
-  const VIZ_ONLY_PAGES = ["/breadth", "/alerts/screens"];
-  check("sidebar lists 20 pages", side.length === 20, `${side.length}`);
+  const VIZ_ONLY_PAGES = ["/breadth", "/direction", "/alerts/screens"];
+  check("sidebar lists 21 pages", side.length === 21, `${side.length}`);
   const dash = side.find((s) => s.text === "Dashboard");
   check("sidebar: Dashboard is in viz and current", !!dash && !dash.external && dash.current === "page" && /#\/stock-alerts$/.test(dash.href), JSON.stringify(dash));
   const inViz = side.filter((s) => !s.external);
@@ -822,7 +831,7 @@ try {
     inViz.map((s) => s.href).join(" "),
   );
   const ext = side.filter((s) => s.external);
-  const rest = 20 - want.length;
+  const rest = 21 - want.length;
   check(rest ? `sidebar: the other ${rest} open the old site` : "sidebar: no page links out to the old site", ext.length === rest && ext.every((s) => s.href.startsWith("https://stockalertappkovich.com/")), `${ext.length} external`);
 
   // An unknown path inside the section (every page is ported since P6), then
@@ -1113,6 +1122,55 @@ try {
   check("Breadth: ?universe=book opens the book and drops the query", bookReady && bookView.picker === "book:all" && bookView.query === "", JSON.stringify(bookView));
   await page.evaluate(() => localStorage.removeItem("stock-alerts:breadth:v1"));
 
+  {
+    // ── Signal Performance (docs/signal-performance-and-direction-ranks-plan.md) ──
+    // The signals add up to the total row, the Dashboard shows the same verdicts, and one opens.
+    await page.evaluate(() => ["stock-alerts:signal-performance:v1", "stock-alerts:direction:v1"].forEach((k) => localStorage.removeItem(k)));
+    const q = { source: "live", windowDays: null, names: "all", timeframe: "all", retired: false };
+    const table = await callRead("signal-actions", "getSignalTable", [q]).catch((e) => ({ error: e.message }));
+    const dashSignals = await callRead("signal-actions", "getDashboardSignals", ["UTC"]).catch((e) => ({ error: e.message }));
+    const addUp = (table.rows ?? []).reduce((a, r) => a + r.fired, 0);
+    check("Signal Performance: the signals add up to the total", !table.error && table.rows.length > 0 && addUp === table.total.fired, table.error ?? `${table.rows.length} signals, ${addUp} fires, total ${table.total.fired}`);
+    check("Signal Performance: every return and t value is a number or blank", !table.error && table.rows.every((r) => r.stats.every((h) => [h.ret, h.edge, h.t, h.beat].every((v) => v === null || Number.isFinite(v)))), table.error ?? "");
+    const verdictOf = (rows) => (rows ?? []).filter((r) => !r.retired).map((r) => `${r.id}: ${r.verdict}`).sort().join("; ");
+    check("Dashboard and Signal Performance give each signal the same verdict", !dashSignals.error && verdictOf(dashSignals.rows) === verdictOf(table.rows), dashSignals.error ?? `${verdictOf(dashSignals.rows)} / ${verdictOf(table.rows)}`);
+    console.log(`  (record: ${JSON.stringify(table.firstDay)}, prices to ${table.pricesTo}, replay ${table.replayReady ? "ready" : "still running"}; ${table.headline?.text})`);
+    const one = (table.rows ?? []).find((r) => r.fired > 0);
+    if (one) {
+      const d = await callRead("signal-actions", "getSignalDetail", [one.id, q, one.judged.days]).catch((e) => ({ error: e.message }));
+      check("Signal Performance: a signal's split by direction adds up to it", !d.error && d.byTrend.every((t) => t.rows.reduce((a, r) => a + r.fires, t.unknown) === d.totalTriggers), d.error ?? d.byTrend.map((t) => `${t.chart} ${t.rows.map((r) => r.fires).join("/")} + ${t.unknown} unknown of ${d.totalTriggers}`).join("; "));
+      check("Signal Performance: most fires have a direction", !d.error && d.byTrend.every((t) => t.unknown <= d.totalTriggers / 2), d.error ?? "");
+      await page.goto(vizUrl(`/alerts/performance?signal=${encodeURIComponent(one.id)}`), { waitUntil: "domcontentloaded" });
+      const opened = await waitFor(page, () => page.evaluate(() => !!document.querySelector('[data-testid="signal-detail"] [data-testid="signal-trends"]')), 120000, "signal detail");
+      check(`Signal Performance: ?signal= opens ${one.label}`, opened && (await textOf(page, '[data-testid="signal-detail"]')).includes(one.label));
+    }
+
+    // ── Direction Ranks: the page shows the hourly job's lists ──
+    // Opening a group asks the server to keep it up to date; that is a write, refused here.
+    const dir = await callRead("direction-actions", "getDirectionRanks", ["alerts"]).catch((e) => ({ error: e.message }));
+    const lists = dir.data?.lists;
+    check("Direction Ranks: the names with alerts have lists", !dir.error && !!lists && lists.names.length > 1, dir.error ?? JSON.stringify(dir.last));
+    if (lists) {
+      const n = lists.names.length;
+      check("Direction Ranks: every pair is there, every score is within ±100", lists.p.every((c) => c.length === (n * (n - 1)) / 2) && [...lists.s, ...lists.p].every((c) => c.every((v) => v === null || Math.abs(v) <= 100)), `${n} names, ${lists.p[0]?.length} pairs`);
+      console.log(`  (bars: ${JSON.stringify(lists.bars)}, made ${dir.data.madeAt}, dropped ${dir.data.dropped.map((d) => `${d.t}: ${d.why}`).join("; ") || "none"}, next ${dir.nextAt})`);
+      const age = Date.now() - Date.parse(dir.data.madeAt);
+      check("Direction Ranks: no older than a long weekend", age < 4.5 * 86_400_000, `${(age / 3_600_000).toFixed(1)} h`);
+      await page.goto(vizUrl("/direction"), { waitUntil: "domcontentloaded" });
+      const dirReady = await waitFor(page, async () => (await page.$$('[data-testid="direction-row"]')).length === n, 60000, "direction rows");
+      check(`Direction Ranks: Stocks lists all ${n} names`, dirReady);
+      await page.click('[data-testid="direction-row"] button');
+      const charts = await waitFor(page, () => page.evaluate(() => document.querySelectorAll('[data-testid="direction-sheet"] [data-testid="direction-price-chart"] svg').length === 3), 90000, "three charts");
+      const scores = await page.evaluate(() => [...document.querySelectorAll('[data-testid="direction-chart"]')].map((e) => ({ tf: e.dataset.tf, own: Number(e.dataset.score), listed: Number(e.querySelector("h3 > span:last-child").textContent.replace("−", "-")) })));
+      check("Direction Ranks: a stock's three charts give the list's own scores", charts && scores.every((x) => Math.abs(x.own - x.listed) <= 1), JSON.stringify(scores));
+      await page.goto(vizUrl("/direction?tab=pairs"), { waitUntil: "domcontentloaded" });
+      const pairsReady = await waitFor(page, async () => (await page.$$('[data-testid="pair-row"]')).length > 0 && /pairs/.test(await textOf(page, '[data-testid="pairs-count"]')), 60000, "pair rows");
+      const perStock = await page.evaluate(() => { const c = {}; for (const r of document.querySelectorAll('[data-testid="pair-row"]')) for (const t of r.dataset.pair.split("/")) c[t] = (c[t] ?? 0) + 1; return Math.max(0, ...Object.values(c)); });
+      check("Direction Ranks: Pairs opens with at most 3 pairs per stock", pairsReady && perStock <= 3, `${perStock}`);
+    }
+    await page.evaluate(() => ["stock-alerts:signal-performance:v1", "stock-alerts:direction:v1"].forEach((k) => localStorage.removeItem(k)));
+  }
+
   // ── Discord on/off (viz-only; read here, never pressed) ──
   // The two switches sit above each Discord page and show GetDiscordDelivery,
   // the sidebar's "alerts off" note follows them, and other pages have neither switch.
@@ -1368,7 +1426,8 @@ try {
   check("no failed requests from the section", ours.length === 0, ours.slice(0, 5).join(" | "));
   if (badResponses.length) console.log(`  other failed requests (viz's own): ${[...new Set(badResponses)].slice(0, 8).join(", ")}`);
   check("no failed /api/sa calls", saFailures.length === 0, saFailures.slice(0, 5).join(" | "));
-  const saRefused = refused.filter((r) => r.includes("/api/sa/"));
+  // Opening Direction Ranks asks the server to bring a late list up to date: expected just after a candle ends.
+  const saRefused = refused.filter((r) => r.includes("/api/sa/") && !r.includes("followDirectionRanks"));
   check("no unexpected /api/sa calls", saRefused.length === 0, saRefused.join(" | "));
   if (refused.length) console.log(`  refused (viz's own non-GET calls, expected in a guarded run): ${[...new Set(refused)].slice(0, 8).join(", ")}`);
 

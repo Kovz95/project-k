@@ -15,6 +15,7 @@ export const DR_HINTS: HintCatalog = {
   "dr-setup": { does: "Show this list.", read: "A red dot means its last run failed; open it to see why." },
   "dr-new": { does: "Choose a group of stocks, and how each pair is judged, and save it. It is ranked at once and then every trading night." },
   "dr-change": { does: "Change this list's stocks, judging or name.", note: "Changing the stocks or the judging starts a new history, so a place from one method is never read as a move under another." },
+  "dr-direction": { does: "Open these stocks in Direction Ranks: which way each one, and each pair, is pointing on its 1H, 1D and 1W chart.", read: "This page is about how much to own, from 3 to 12 months of relative strength. That one is about right now." },
   "dr-run": { does: "Rank it again now on the closes the site has.", read: "It isn't needed: every list runs by itself after the close." },
   "dr-nightly": { does: "Turn this list's nightly run on or off. Off keeps its history." },
   "dr-delete": { does: "Remove this list.", note: "Asks first." },

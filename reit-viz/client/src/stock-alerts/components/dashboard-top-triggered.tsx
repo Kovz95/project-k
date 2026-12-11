@@ -5,6 +5,7 @@ import { Button } from "@/stock-alerts/components/ui/button";
 import { AlertsTable } from "@/stock-alerts/app/alerts/_components/AlertsTable";
 import { AlertsLoading } from "@/stock-alerts/app/alerts/_components/AlertsLoading";
 import { ChevronRightIcon } from "lucide-react";
+import { useDashboardSignals } from "@/stock-alerts/viz/signals/useDashboardSignals";
 
 function Header() {
   return (
@@ -12,7 +13,7 @@ function Header() {
       <div>
         <h2 className="text-lg font-semibold">Most triggered (30 days)</h2>
         <p className="text-muted-foreground text-xs">
-          Alerts ranked by how often they fired in the last 30 days.
+          Alerts ranked by how often they fired in the last 30 days, and on which side.
         </p>
       </div>
       <Button variant="ghost" size="sm" asChild>
@@ -32,6 +33,7 @@ function Header() {
  */
 export function DashboardTopTriggered() {
   const { data, isLoading, error } = useDashboardAlerts();
+  const signals = useDashboardSignals();
 
   if (isLoading) {
     return (
@@ -86,6 +88,7 @@ export function DashboardTopTriggered() {
       <AlertsTable
         alerts={data.alerts}
         triggerCountByAlertId={data.triggerCountByAlertId}
+        sidesByAlertId={signals.data?.sides}
       />
       {data.totalCount > data.alerts.length && (
         <p className="text-muted-foreground mt-2 text-xs">

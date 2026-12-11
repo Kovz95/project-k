@@ -99,11 +99,5 @@ export function sizingSentence(t: DailyTest | null, names: number): { text: stri
     : { text: `Unproven: ${head} ${s.diff.t != null && s.diff.t >= 2 ? `Sizing by rank did better than that (t = ${n1(s.diff.t)}), but it hasn't been shown to make money` : s.diff.t != null && s.diff.t <= -2 ? `Sizing by rank did worse than that (t = ${n1(s.diff.t)})` : `The difference could easily be luck (t = ${n1(s.diff.t)}; 2 or more would mean something)`}.`, proof };
 }
 
-/** A UniversePicker key → the group it means, and back. */
-export function groupOfKey(key: string): DailyGroup | null {
-  if (key === "workbook") return { kind: "workbook" };
-  if (key.startsWith("book:")) { const side = key.slice(5); return { kind: "book", side: side === "long" || side === "short" ? side : "all" }; }
-  if (key.startsWith("basket:")) return { kind: "basket", id: key.slice(7) };
-  return null;
-}
+export { groupOfKey } from "@/lib/dailyPlaces";
 export const keyOfGroup = (g: DailyGroup | null): string => (g ? groupKey(g) : "");

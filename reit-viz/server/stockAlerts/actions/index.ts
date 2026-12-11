@@ -14,7 +14,6 @@ import * as scannerActions from "./scanner-actions";
 import * as scannerPresetActions from "./scanner-preset-actions";
 import * as scannerTemplateActions from "./scanner-template-actions";
 import * as schedulerActions from "./scheduler-actions";
-import * as signalPerformanceActions from "./signal-performance-actions";
 import * as stockDatabaseActions from "./stock-database-actions";
 
 export const ACTION_MODULES = {
@@ -33,6 +32,5 @@ export const ACTION_MODULES = {
   "scanner-preset-actions": scannerPresetActions,
   "scanner-template-actions": scannerTemplateActions,
   "scheduler-actions": schedulerActions,
-  "signal-performance-actions": signalPerformanceActions,
   "stock-database-actions": stockDatabaseActions,
 } as const;

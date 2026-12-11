@@ -288,6 +288,8 @@ export async function fetchYahooIntraday(
   ticker: string,
   interval = "60m",
   days?: number,
+  /** Prices fetched before this moment (epoch ms) are too old, whatever REFRESH_TTL_MS says. */
+  freshFrom = 0,
 ): Promise<IntradayPriceData> {
   const sym = (ticker ?? "").toUpperCase();
   if (!sym) throw new Error("ticker is required");
@@ -300,16 +302,17 @@ export async function fetchYahooIntraday(
   const running = inflight.get(key);
   if (running) return running.then((d) => sliceToDays(d, rangeDays));
 
-  const p = refreshStore(sym, interval).finally(() => inflight.delete(key));
+  const p = refreshStore(sym, interval, freshFrom).finally(() => inflight.delete(key));
   inflight.set(key, p);
   return p.then((d) => sliceToDays(d, rangeDays));
 }
 
-async function refreshStore(sym: string, interval: string): Promise<IntradayPriceData> {
+async function refreshStore(sym: string, interval: string, freshFrom: number): Promise<IntradayPriceData> {
   const spec = INTRADAY_INTERVALS[interval];
   const store = readStore(sym, interval);
   const now = Date.now();
-  if (store && now - new Date(store.fetchedAt).getTime() < REFRESH_TTL_MS) return store;
+  const fetchedAt = store ? new Date(store.fetchedAt).getTime() : 0;
+  if (store && now - fetchedAt < REFRESH_TTL_MS && fetchedAt >= Math.min(freshFrom, now)) return store;
 
   // FMP bills bandwidth and the key is shared with the alert app, so:
   //  - a symbol FMP has no history for is not re-probed for FMP_MISS_RETRY_MS;

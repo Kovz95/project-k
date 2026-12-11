@@ -23,6 +23,13 @@ export interface PlaceList {
 export interface DailyPlaces { lists: PlaceList[]; mode: string }
 
 export const groupKey = (g: DailyGroup): string => (g.kind === "workbook" ? "workbook" : g.kind === "book" ? `book:${g.side}` : g.kind === "basket" ? `basket:${g.id}` : "");
+/** A UniversePicker key → the group it means. */
+export function groupOfKey(key: string): DailyGroup | null {
+  if (key === "workbook") return { kind: "workbook" };
+  if (key.startsWith("book:")) { const side = key.slice(5); return { kind: "book", side: side === "long" || side === "short" ? side : "all" }; }
+  if (key.startsWith("basket:")) return { kind: "basket", id: key.slice(7) };
+  return null;
+}
 
 const covers = (l: PlaceList, names: readonly string[]) => names.reduce((c, t) => c + (t in l.names ? 1 : 0), 0);
 
