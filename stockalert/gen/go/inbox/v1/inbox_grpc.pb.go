@@ -34,6 +34,7 @@ const (
 	InboxService_CountByTimeframe_FullMethodName     = "/stockalert.inbox.v1.InboxService/CountByTimeframe"
 	InboxService_MarkRead_FullMethodName             = "/stockalert.inbox.v1.InboxService/MarkRead"
 	InboxService_StarNotification_FullMethodName     = "/stockalert.inbox.v1.InboxService/StarNotification"
+	InboxService_PostScreenResult_FullMethodName     = "/stockalert.inbox.v1.InboxService/PostScreenResult"
 	InboxService_StreamNotifications_FullMethodName  = "/stockalert.inbox.v1.InboxService/StreamNotifications"
 	InboxService_PreviewRouting_FullMethodName       = "/stockalert.inbox.v1.InboxService/PreviewRouting"
 	InboxService_SendTestNotification_FullMethodName = "/stockalert.inbox.v1.InboxService/SendTestNotification"
@@ -63,6 +64,7 @@ type InboxServiceClient interface {
 	CountByTimeframe(ctx context.Context, in *CountByTimeframeRequest, opts ...grpc.CallOption) (*CountByTimeframeResponse, error)
 	MarkRead(ctx context.Context, in *MarkReadRequest, opts ...grpc.CallOption) (*MarkReadResponse, error)
 	StarNotification(ctx context.Context, in *StarNotificationRequest, opts ...grpc.CallOption) (*StarNotificationResponse, error)
+	PostScreenResult(ctx context.Context, in *PostScreenResultRequest, opts ...grpc.CallOption) (*PostScreenResultResponse, error)
 	// Live: stays open, so Envoy routes it without the 30 s timeout.
 	StreamNotifications(ctx context.Context, in *StreamNotificationsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamNotificationsResponse], error)
 	// Tools
@@ -229,6 +231,16 @@ func (c *inboxServiceClient) StarNotification(ctx context.Context, in *StarNotif
 	return out, nil
 }
 
+func (c *inboxServiceClient) PostScreenResult(ctx context.Context, in *PostScreenResultRequest, opts ...grpc.CallOption) (*PostScreenResultResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PostScreenResultResponse)
+	err := c.cc.Invoke(ctx, InboxService_PostScreenResult_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *inboxServiceClient) StreamNotifications(ctx context.Context, in *StreamNotificationsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[StreamNotificationsResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &InboxService_ServiceDesc.Streams[0], InboxService_StreamNotifications_FullMethodName, cOpts...)
@@ -301,6 +313,7 @@ type InboxServiceServer interface {
 	CountByTimeframe(context.Context, *CountByTimeframeRequest) (*CountByTimeframeResponse, error)
 	MarkRead(context.Context, *MarkReadRequest) (*MarkReadResponse, error)
 	StarNotification(context.Context, *StarNotificationRequest) (*StarNotificationResponse, error)
+	PostScreenResult(context.Context, *PostScreenResultRequest) (*PostScreenResultResponse, error)
 	// Live: stays open, so Envoy routes it without the 30 s timeout.
 	StreamNotifications(*StreamNotificationsRequest, grpc.ServerStreamingServer[StreamNotificationsResponse]) error
 	// Tools
@@ -361,6 +374,9 @@ func (UnimplementedInboxServiceServer) MarkRead(context.Context, *MarkReadReques
 }
 func (UnimplementedInboxServiceServer) StarNotification(context.Context, *StarNotificationRequest) (*StarNotificationResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method StarNotification not implemented")
+}
+func (UnimplementedInboxServiceServer) PostScreenResult(context.Context, *PostScreenResultRequest) (*PostScreenResultResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PostScreenResult not implemented")
 }
 func (UnimplementedInboxServiceServer) StreamNotifications(*StreamNotificationsRequest, grpc.ServerStreamingServer[StreamNotificationsResponse]) error {
 	return status.Error(codes.Unimplemented, "method StreamNotifications not implemented")
@@ -665,6 +681,24 @@ func _InboxService_StarNotification_Handler(srv interface{}, ctx context.Context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _InboxService_PostScreenResult_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PostScreenResultRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InboxServiceServer).PostScreenResult(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: InboxService_PostScreenResult_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InboxServiceServer).PostScreenResult(ctx, req.(*PostScreenResultRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _InboxService_StreamNotifications_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(StreamNotificationsRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -796,6 +830,10 @@ var InboxService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "StarNotification",
 			Handler:    _InboxService_StarNotification_Handler,
+		},
+		{
+			MethodName: "PostScreenResult",
+			Handler:    _InboxService_PostScreenResult_Handler,
 		},
 		{
 			MethodName: "PreviewRouting",

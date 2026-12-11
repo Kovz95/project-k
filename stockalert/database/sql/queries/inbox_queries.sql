@@ -23,11 +23,16 @@ SELECT pg_advisory_xact_lock(7321015);
 -- name: InsertInboxNotification :one
 INSERT INTO inbox_notifications (
     source, alert_id, alert_name, ticker, pair, stock_name,
-    timeframe, exchange, economy, isin, conditions, system
+    timeframe, exchange, economy, isin, conditions, system, screen, dedup_key
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14
 )
 RETURNING id;
+
+-- name: GetInboxNotificationByDedupKey :one
+-- The notification stored under @dedup_key. Read it after LockInboxWrites: no
+-- other writer can store the same key in between.
+SELECT id FROM inbox_notifications WHERE dedup_key = @dedup_key::text;
 
 -- name: InsertInboxDeliveries :exec
 INSERT INTO inbox_deliveries (channel_id, notification_id)
@@ -157,10 +162,10 @@ VALUES (@channel_id::uuid, @kind, @value, @timeframes::text[]);
 -- name: ListInboxNotifications :many
 -- The "All alerts" feed, newest first, without worker status events.
 -- @before_id = 0 starts at the newest; @ticker_pattern is an ILIKE pattern
--- ('' = no filter).
+-- ('' = no filter), also matched against the names a nightly screen found.
 SELECT n.id, n.created_at, n.source, n.alert_id, n.alert_name, n.ticker, n.pair,
        n.stock_name, n.timeframe, n.exchange, n.economy, n.isin, n.conditions,
-       (n.starred_at IS NOT NULL)::boolean AS starred, n.system,
+       (n.starred_at IS NOT NULL)::boolean AS starred, n.system, n.screen,
        COALESCE((SELECT array_agg(d.channel_id::text ORDER BY d.channel_id)
                  FROM inbox_deliveries d WHERE d.notification_id = n.id), '{}')::text[] AS channel_ids
 FROM inbox_notifications n
@@ -168,7 +173,8 @@ WHERE n.source <> 'system'
   AND (@before_id::bigint = 0 OR n.id < @before_id::bigint)
   AND (cardinality(@timeframes::text[]) = 0 OR n.timeframe = ANY(@timeframes::text[]))
   AND (@ticker_pattern::text = '' OR n.ticker ILIKE @ticker_pattern::text
-       OR COALESCE(n.pair, '') ILIKE @ticker_pattern::text)
+       OR COALESCE(n.pair, '') ILIKE @ticker_pattern::text
+       OR COALESCE(n.screen ->> 'subjects', '') ILIKE @ticker_pattern::text)
 ORDER BY n.id DESC
 LIMIT @row_limit::int;
 
@@ -176,7 +182,7 @@ LIMIT @row_limit::int;
 -- Starred notifications from every channel (system ones too), newest first.
 SELECT n.id, n.created_at, n.source, n.alert_id, n.alert_name, n.ticker, n.pair,
        n.stock_name, n.timeframe, n.exchange, n.economy, n.isin, n.conditions,
-       (n.starred_at IS NOT NULL)::boolean AS starred, n.system,
+       (n.starred_at IS NOT NULL)::boolean AS starred, n.system, n.screen,
        COALESCE((SELECT array_agg(d.channel_id::text ORDER BY d.channel_id)
                  FROM inbox_deliveries d WHERE d.notification_id = n.id), '{}')::text[] AS channel_ids
 FROM inbox_notifications n
@@ -184,7 +190,8 @@ WHERE n.starred_at IS NOT NULL
   AND (@before_id::bigint = 0 OR n.id < @before_id::bigint)
   AND (cardinality(@timeframes::text[]) = 0 OR n.timeframe = ANY(@timeframes::text[]))
   AND (@ticker_pattern::text = '' OR n.ticker ILIKE @ticker_pattern::text
-       OR COALESCE(n.pair, '') ILIKE @ticker_pattern::text)
+       OR COALESCE(n.pair, '') ILIKE @ticker_pattern::text
+       OR COALESCE(n.screen ->> 'subjects', '') ILIKE @ticker_pattern::text)
 ORDER BY n.id DESC
 LIMIT @row_limit::int;
 
@@ -199,7 +206,7 @@ WHERE id = @id::bigint;
 -- after a NOTIFY, and a reconnecting client's backfill.
 SELECT n.id, n.created_at, n.source, n.alert_id, n.alert_name, n.ticker, n.pair,
        n.stock_name, n.timeframe, n.exchange, n.economy, n.isin, n.conditions,
-       (n.starred_at IS NOT NULL)::boolean AS starred, n.system,
+       (n.starred_at IS NOT NULL)::boolean AS starred, n.system, n.screen,
        COALESCE((SELECT array_agg(d.channel_id::text ORDER BY d.channel_id)
                  FROM inbox_deliveries d WHERE d.notification_id = n.id), '{}')::text[] AS channel_ids
 FROM inbox_notifications n
@@ -215,7 +222,7 @@ SELECT COALESCE(MAX(id), 0)::bigint FROM inbox_notifications;
 -- One channel's feed, driven by the deliveries PK (channel_id, notification_id).
 SELECT n.id, n.created_at, n.source, n.alert_id, n.alert_name, n.ticker, n.pair,
        n.stock_name, n.timeframe, n.exchange, n.economy, n.isin, n.conditions,
-       (n.starred_at IS NOT NULL)::boolean AS starred, n.system,
+       (n.starred_at IS NOT NULL)::boolean AS starred, n.system, n.screen,
        COALESCE((SELECT array_agg(d.channel_id::text ORDER BY d.channel_id)
                  FROM inbox_deliveries d WHERE d.notification_id = n.id), '{}')::text[] AS channel_ids
 FROM inbox_deliveries dd
@@ -224,7 +231,8 @@ WHERE dd.channel_id = @channel_id::uuid
   AND (@before_id::bigint = 0 OR dd.notification_id < @before_id::bigint)
   AND (cardinality(@timeframes::text[]) = 0 OR n.timeframe = ANY(@timeframes::text[]))
   AND (@ticker_pattern::text = '' OR n.ticker ILIKE @ticker_pattern::text
-       OR COALESCE(n.pair, '') ILIKE @ticker_pattern::text)
+       OR COALESCE(n.pair, '') ILIKE @ticker_pattern::text
+       OR COALESCE(n.screen ->> 'subjects', '') ILIKE @ticker_pattern::text)
 ORDER BY dd.notification_id DESC
 LIMIT @row_limit::int;
 
@@ -256,6 +264,14 @@ SELECT r.channel_id::text AS channel_id, r.value, r.timeframes
 FROM inbox_channel_rules r
 JOIN inbox_channels c ON c.id = r.channel_id
 WHERE r.kind = 'system' AND c.enabled
+ORDER BY c.category, c.position, lower(c.name);
+
+-- name: ListInboxScreenRules :many
+-- 'screen' rules of enabled channels: where viz's nightly screens go.
+SELECT r.channel_id::text AS channel_id, r.value
+FROM inbox_channel_rules r
+JOIN inbox_channels c ON c.id = r.channel_id
+WHERE r.kind = 'screen' AND c.enabled
 ORDER BY c.category, c.position, lower(c.name);
 
 -- name: GetInboxLastReadID :one

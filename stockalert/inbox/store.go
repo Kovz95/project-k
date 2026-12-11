@@ -3,6 +3,7 @@ package inbox
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -143,32 +144,33 @@ func (s *Store) Write(ctx context.Context, ns []Notification) (int, error) {
 		s.logger.Warn("inbox: routing config unavailable; storing without channel deliveries", "error", err)
 		routing = NewRouting(nil, nil, nil)
 	}
-	ids, err := s.write(ctx, ns, routing.Resolve)
-	return len(ids), err
+	_, added, err := s.write(ctx, ns, routing.Resolve)
+	return added, err
 }
 
 // WriteTo stores one notification delivered to exactly channelIDs, bypassing
 // routing (a test message for a channel). Returns the notification's id.
 func (s *Store) WriteTo(ctx context.Context, n Notification, channelIDs []string) (int64, error) {
-	ids, err := s.write(ctx, []Notification{n}, func(Notification) []string { return channelIDs })
+	ids, _, err := s.write(ctx, []Notification{n}, func(Notification) []string { return channelIDs })
 	if err != nil {
 		return 0, err
 	}
 	return ids[0], nil
 }
 
-// write stores ns in one transaction, delivering each to resolve(n), and
-// returns the new ids in order.
-func (s *Store) write(ctx context.Context, ns []Notification, resolve func(Notification) []string) ([]int64, error) {
+// write stores ns in one transaction, delivering each to resolve(n). It
+// returns their ids in order and how many were added: one whose DedupKey is
+// already stored keeps its old row, id and deliveries.
+func (s *Store) write(ctx context.Context, ns []Notification, resolve func(Notification) []string) ([]int64, int, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("begin: %w", err)
+		return nil, 0, fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback(ctx) // no-op once committed
 
 	q := db.New(tx)
 	if err := q.LockInboxWrites(ctx); err != nil {
-		return nil, fmt.Errorf("lock: %w", err)
+		return nil, 0, fmt.Errorf("lock: %w", err)
 	}
 
 	var (
@@ -176,20 +178,36 @@ func (s *Store) write(ctx context.Context, ns []Notification, resolve func(Notif
 		notifIDs   []int64
 		ids        = make([]int64, 0, len(ns))
 		maxID      int64
+		added      int
 	)
 	for _, n := range ns {
+		if n.DedupKey != "" {
+			id, err := q.GetInboxNotificationByDedupKey(ctx, n.DedupKey)
+			if err == nil {
+				ids = append(ids, id)
+				continue
+			}
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return nil, 0, fmt.Errorf("look up %s: %w", n.DedupKey, err)
+			}
+		}
 		conds := n.Conditions
 		if conds == nil {
 			conds = []Condition{}
 		}
 		condJSON, err := json.Marshal(conds)
 		if err != nil {
-			return nil, fmt.Errorf("encode conditions for %s: %w", n.Ticker, err)
+			return nil, 0, fmt.Errorf("encode conditions for %s: %w", n.Ticker, err)
 		}
-		var sysJSON []byte // NULL for an alert
+		var sysJSON, screenJSON []byte // NULL for an alert
 		if n.System != nil {
 			if sysJSON, err = json.Marshal(n.System); err != nil {
-				return nil, fmt.Errorf("encode system event: %w", err)
+				return nil, 0, fmt.Errorf("encode system event: %w", err)
+			}
+		}
+		if n.Screen != nil {
+			if screenJSON, err = json.Marshal(n.Screen); err != nil {
+				return nil, 0, fmt.Errorf("encode screen result: %w", err)
 			}
 		}
 		id, err := q.InsertInboxNotification(ctx, db.InsertInboxNotificationParams{
@@ -205,37 +223,43 @@ func (s *Store) write(ctx context.Context, ns []Notification, resolve func(Notif
 			Isin:       n.ISIN,
 			Conditions: condJSON,
 			System:     sysJSON,
+			Screen:     screenJSON,
+			DedupKey:   optText(n.DedupKey),
 		})
 		if err != nil {
-			return nil, fmt.Errorf("insert notification for %s: %w", n.Ticker, err)
+			return nil, 0, fmt.Errorf("insert notification for %s: %w", n.Ticker, err)
 		}
 		maxID = id
+		added++
 		ids = append(ids, id)
 		for _, ch := range resolve(n) {
 			channelIDs = append(channelIDs, ch)
 			notifIDs = append(notifIDs, id)
 		}
 	}
+	if added == 0 {
+		return ids, 0, nil // every one was stored before: nothing to announce
+	}
 	if len(channelIDs) > 0 {
 		if err := q.InsertInboxDeliveries(ctx, db.InsertInboxDeliveriesParams{
 			ChannelIds:      channelIDs,
 			NotificationIds: notifIDs,
 		}); err != nil {
-			return nil, fmt.Errorf("insert deliveries: %w", err)
+			return nil, 0, fmt.Errorf("insert deliveries: %w", err)
 		}
 	}
 	payload, _ := json.Marshal(struct {
 		MaxID int64 `json:"max_id"`
 		Count int   `json:"count"`
-	}{maxID, len(ns)})
+	}{maxID, added})
 	if err := q.NotifyInboxNew(ctx, string(payload)); err != nil {
-		return nil, fmt.Errorf("notify: %w", err)
+		return nil, 0, fmt.Errorf("notify: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit: %w", err)
+		return nil, 0, fmt.Errorf("commit: %w", err)
 	}
-	s.logger.Debug("inbox: stored notifications", "count", len(ns), "deliveries", len(channelIDs), "max_id", maxID)
-	return ids, nil
+	s.logger.Debug("inbox: stored notifications", "count", added, "deliveries", len(channelIDs), "max_id", maxID)
+	return ids, added, nil
 }
 
 // pruneBatch caps one retention DELETE, so a large backlog is removed in

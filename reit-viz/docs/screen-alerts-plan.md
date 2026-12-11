@@ -1,5 +1,8 @@
 # Nightly screen alerts — plan
 
+> Since 2026-12-11 the results arrive in the Stock Alerts Inbox and the page is Stock Alerts › Nightly Screens;
+> the bell and its own inbox are gone (`alerts-research-setups-overlap-plan.md`, Step 2).
+
 Status: **PLAN, not started** (2026-10-09). In-app notifications only.
 
 ## What it does

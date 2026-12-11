@@ -552,6 +552,15 @@ function resolveParamsForAdd(
     p.sarAcceleration = p.sarAcceleration ?? 0.02;
     p.sarMaxAcceleration = p.sarMaxAcceleration ?? 0.2;
   }
+  if (category === "harsi_charts") {
+    p.harsiChartsPeriod = p.harsiChartsPeriod ?? 14;
+    p.harsiChartsSmoothing = p.harsiChartsSmoothing ?? 1;
+    if (type === "harsi_charts_level") {
+      p.harsiChartsOperator = p.harsiChartsOperator ?? "<";
+      p.harsiChartsLevel = p.harsiChartsLevel ?? -20;
+      p.harsiChartsLevel2 = p.harsiChartsLevel2 ?? 20;
+    }
+  }
   if (category === "harsi") {
     p.harsiPeriod = p.harsiPeriod ?? 14;
     p.harsiSmoothing = p.harsiSmoothing ?? 1;
@@ -2263,6 +2272,108 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                     />
                   </FieldContent>
                 </Field>
+              </>
+            )}
+
+            {category === "harsi_charts" && (
+              <>
+                <Field>
+                  <FieldLabel>RSI length</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={2}
+                      max={100}
+                      value={params.harsiChartsPeriod ?? 14}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          harsiChartsPeriod: e.target.value !== "" ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldLabel>Candle smoothing</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={50}
+                      value={params.harsiChartsSmoothing ?? 1}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          harsiChartsSmoothing: e.target.value !== "" ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {type === "harsi_charts_level" && (
+                  <>
+                <Field>
+                  <FieldLabel>Condition</FieldLabel>
+                  <FieldContent>
+                    <Select
+                      value={params.harsiChartsOperator ?? "<"}
+                      onValueChange={(v) => setParams({ ...params, harsiChartsOperator: v })}
+                    >
+                      <SelectTrigger className="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="between">between (range)</SelectItem>
+                        <SelectItem value=">">{">"} (above)</SelectItem>
+                        <SelectItem value=">=">{">="} (at or above)</SelectItem>
+                        <SelectItem value="<">{"<"} (below)</SelectItem>
+                        <SelectItem value="<=">{"<="} (at or below)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </FieldContent>
+                </Field>
+                <Field>
+                  <FieldLabel>{params.harsiChartsOperator === "between" ? "Lower bound" : "Level"}</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={-80}
+                      max={80}
+                      value={params.harsiChartsLevel ?? -20}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          harsiChartsLevel: e.target.value !== "" ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                {params.harsiChartsOperator === "between" && (
+                <Field>
+                  <FieldLabel>Upper bound</FieldLabel>
+                  <FieldContent>
+                    <Input
+                      type="number"
+                      min={-80}
+                      max={80}
+                      value={params.harsiChartsLevel2 ?? 20}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          harsiChartsLevel2: e.target.value !== "" ? Number(e.target.value) : undefined,
+                        })
+                      }
+                    />
+                  </FieldContent>
+                </Field>
+                )}
+                  </>
+                )}
+                <p className="text-xs text-muted-foreground">
+                  The HARSI that Charts draws: RSI of the Heikin-Ashi close, scaled to ±80 (−20 ≈ RSI 37.5, +20 ≈ RSI 62.5). The plain &ldquo;HARSI&rdquo; type uses the RSI of the close, so the two give different readings.
+                </p>
               </>
             )}
 

@@ -45,5 +45,19 @@ export function toInboxNotificationData(n: InboxNotification): InboxNotification
           lines: n.system.lines ?? [],
         }
       : null,
+    screen: n.screen
+      ? {
+          screenId: Number(n.screen.screenId),
+          runId: Number(n.screen.runId),
+          name: n.screen.name,
+          kind: n.screen.kind,
+          route: n.screen.route,
+          newCount: n.screen.newCount,
+          hits: (n.screen.hits ?? []).map((h) => ({ subject: h.subject, label: h.label, direction: h.direction, date: h.date, detail: h.detail })),
+          subjects: n.screen.subjects ?? [],
+          ranAt: n.screen.ranAt ? n.screen.ranAt.toISOString() : null,
+          dataDate: n.screen.dataDate,
+        }
+      : null,
   };
 }

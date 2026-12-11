@@ -1,6 +1,7 @@
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { Shield as CointIcon } from "lucide-react";
 import { CreateAlertButton } from "@/stock-alerts/viz/create-alert";
+import { screenerAlertPrefill } from "@/stock-alerts/viz/screener-prefill";
 import { PairsCointegrationScreener } from "@/components/screener/PairsCointegrationScreener";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { getTickers, getMetricSeries, formatMetricDisplay, getTradingDates } from "@/lib/dataService";
@@ -119,7 +120,11 @@ import { ColHead } from "@/components/ColHead";
 import type { Hint } from "@/lib/hints/types";
 import { PS, PSH } from "@/lib/columns/pairStats";
 
-import { CONDITION_FREQS, condFreqOf, conditionNeedsWorkbook, isPriceField, DEFAULT_METRIC, INDICATOR_TYPES, ENGINE_MA_TYPES, INDICATOR_DEFAULTS, SOURCE_TYPES, OPERATORS, OPERATOR_LABELS, LOOKBACK_OPTIONS, LOOKBACK_PRESETS, CONDITION_UNITS_VERSION, isUnitsV2RescaledMetric, LEVEL_INDICATORS, SCALE_LINEAR_INDICATORS, leftRescaledInV2, migrateConditionUnits, newCondition, SCREENER_TEMPLATES, applyIndicator, screenerIndicatorHandoff, screenerChartConfig, resolveSourceSeries, percentileRank, compareOp, getLookbackRange, cutDatesAsOf, evaluateCondition, conditionLabel, fmtValue, INDICATOR_GROUPS, type IndicatorType, type SourceType, type Operator, type RightType, type IndicatorConfig, type LookbackMode, type ScreenerCondition, type RvVerdict, type ScreenerResult, type ScreenerTemplate, screenTicker } from "@/lib/stockScreenerEngine";
+import { screenAlertConditions, splitConditions, type AlertScanReport } from "@/lib/screenerAlertScan";
+import { formatMatchDate } from "@/lib/timeFormat";
+import { useTimeZone } from "@/lib/timeZone";
+import { AlertConditionEditor, AlertScanNote } from "@/stock-alerts/viz/alert-scan/alert-condition";
+import { ALERT_TIMEFRAME_LABELS, conditionsProblem, hasMatchDate, isAlertCondition, newAlertTests, CONDITION_FREQS, condFreqOf, conditionNeedsWorkbook, isPriceField, DEFAULT_METRIC, INDICATOR_TYPES, ENGINE_MA_TYPES, INDICATOR_DEFAULTS, SOURCE_TYPES, OPERATORS, OPERATOR_LABELS, LOOKBACK_OPTIONS, LOOKBACK_PRESETS, CONDITION_UNITS_VERSION, isUnitsV2RescaledMetric, LEVEL_INDICATORS, SCALE_LINEAR_INDICATORS, leftRescaledInV2, migrateConditionUnits, newCondition, SCREENER_TEMPLATES, applyIndicator, screenerIndicatorHandoff, screenerChartConfig, resolveSourceSeries, percentileRank, compareOp, getLookbackRange, cutDatesAsOf, evaluateCondition, conditionLabel, fmtValue, INDICATOR_GROUPS, type IndicatorType, type SourceType, type Operator, type RightType, type IndicatorConfig, type LookbackMode, type ScreenerCondition, type RvVerdict, type ScreenerResult, type ScreenerTemplate, screenTicker } from "@/lib/stockScreenerEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useClassTaxonomy, visibleClassKey } from "@/lib/classLevels";
 import { useFundamentalPeriods, periodLabelFor } from "@/lib/fundamentalPeriods";
@@ -301,6 +306,11 @@ function pairsExtrasRequest(rel: PairsRelCfg, ma: PairsMaCfg) {
 // One header per condition: the screened value plus the test it had to pass,
 // e.g. "RSI(14) < 30". Keys (cond.id / "<id>-date" / rv_*) are unchanged.
 function singleCondHeader(cond: ScreenerCondition): string {
+  if (isAlertCondition(cond)) {
+    const a = cond.alert ?? newAlertTests();
+    const first = a.tests[0]?.label ?? "no test yet";
+    return `${first}${a.tests.length > 1 ? ` +${a.tests.length - 1}` : ""} (${ALERT_TIMEFRAME_LABELS[a.timeframe]})`;
+  }
   const left = cond.leftIndicator ? `${cond.leftIndicator.type}(${cond.leftIndicator.period})` : cond.leftMetric;
   const op = OPERATOR_LABELS[cond.operator] ?? cond.operator;
   let right = "";
@@ -315,6 +325,9 @@ function singleCondHeader(cond: ScreenerCondition): string {
   return `${left} ${op} ${right}`.trim();
 }
 function singleCondHint(cond: ScreenerCondition): Hint {
+  if (isAlertCondition(cond)) {
+    return { does: `What the alert engine's indicators read on the bar the condition was true. Condition: ${conditionLabel(cond)}.`, note: "From the alert price database, which can be on a different day than the rest of the screen." };
+  }
   const lookback = (cond.lookbackMode ?? "now") !== "now";
   return {
     does: lookback
@@ -524,6 +537,10 @@ function ConditionRow({
             key={st.value}
             onClick={() => {
               const p: Partial<ScreenerCondition> = { sourceType: st.value };
+              if (st.value === "alert") {
+                patch({ ...p, alert: c.alert ?? newAlertTests() });
+                return;
+              }
               // Set sensible defaults when switching source type
               if (st.value !== "metric" && !c.sourceTicker2 && tickers.length > 0) {
                 p.sourceTicker2 = tickers[0]?.ticker ?? "";
@@ -547,6 +564,7 @@ function ConditionRow({
         ))}
       </div>
 
+      {srcType === "alert" ? <AlertConditionEditor value={c.alert ?? newAlertTests()} onChange={(alert) => patch({ alert })} /> : <>
       {/* LEFT SIDE — Metric 1 (always shown) */}
       {/* App-wide searchable picker; "select-metric" is the historical id of the left metric */}
       <MetricPicker
@@ -800,6 +818,7 @@ function ConditionRow({
           </div>
         )}
       </div>
+      </>}
 
       {/* REMOVE */}
       <button
@@ -873,6 +892,10 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
   const [asOf, setAsOf] = useState("");
   const [lastRunAsOf, setLastRunAsOf] = useState("");
   const [warnSource, setWarnSource] = useState<string | null>(null);
+  // What the alert engine said about the last run's alert conditions, and viz's own last day.
+  const [alertScan, setAlertScan] = useState<(AlertScanReport & { ownDate: string | null }) | null>(null);
+  const [askingEngine, setAskingEngine] = useState(false);
+  const timeZone = useTimeZone();
   const [pairsMetricA, setPairsMetricA] = useState("close");
   const [pairsMetricB, setPairsMetricB] = useState("close");
   const [pairsZWindow, setPairsZWindow] = useState(60);
@@ -1010,8 +1033,10 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
     ];
     for (const cond of conditions) {
       const label = singleCondHeader(cond);
-      cols.push({ key: cond.id, type: "num", label, get: (r) => r.values?.[cond.id] ?? null });
-      if ((cond.lookbackMode ?? "now") !== "now") {
+      cols.push(isAlertCondition(cond)
+        ? { key: cond.id, type: "text", label, get: (r) => r.alertValues?.[cond.id] ?? null }
+        : { key: cond.id, type: "num", label, get: (r) => r.values?.[cond.id] ?? null });
+      if (hasMatchDate(cond)) {
         cols.push({ key: `${cond.id}-date`, type: "date", label: `${label}: last true on`, get: (r) => r.matchDates?.[cond.id] ?? null });
       }
     }
@@ -1080,6 +1105,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
     groupScope: group.serialize(),
     results,
     hasRun,
+    alertScan,
     sort,
     screenMode,
     pairsMetricA,
@@ -1101,7 +1127,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
     pairsColFilters: cfPairs.filters,
     asOf,
     universePin: universePin.serialize(),
-  }), [universePin.serialize, asOf, conditions, results, hasRun, sort, screenMode, pairsMetricA, pairsMetricB, pairsZWindow, pairsBetaLookback, pairsSpreadZWindow, pairsOlsResidWindow, pairsMinCorr, pairsMaxHalfLife, pairsZFilter, pairsResults, pairsHasRun, pairsSort, pairsRel, pairsMa, pairsRunExtras, cf.filters, cfPairs.filters]);
+  }), [universePin.serialize, asOf, conditions, results, hasRun, alertScan, sort, screenMode, pairsMetricA, pairsMetricB, pairsZWindow, pairsBetaLookback, pairsSpreadZWindow, pairsOlsResidWindow, pairsMinCorr, pairsMaxHalfLife, pairsZFilter, pairsResults, pairsHasRun, pairsSort, pairsRel, pairsMa, pairsRunExtras, cf.filters, cfPairs.filters]);
 
   const restore = useCallback((saved: any) => {
     if (!saved) return;
@@ -1131,11 +1157,13 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
         const oldKeys = Object.keys(r.values);
         const newValues: Record<string, number | null> = {};
         const newMatchDates: Record<string, string | null> = {};
+        const newAlertValues: Record<string, string> = {};
         for (let i = 0; i < Math.min(oldKeys.length, condIds.length); i++) {
           newValues[condIds[i]] = r.values[oldKeys[i]];
           if (r.matchDates) newMatchDates[condIds[i]] = r.matchDates[oldKeys[i]];
+          if (r.alertValues?.[oldKeys[i]]) newAlertValues[condIds[i]] = r.alertValues[oldKeys[i]];
         }
-        return { ...r, values: newValues, matchDates: newMatchDates };
+        return { ...r, values: newValues, matchDates: newMatchDates, alertValues: newAlertValues };
       });
       setResults(remapped.map(rescaleValues));
     } else if (Array.isArray(saved.results)) {
@@ -1143,6 +1171,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
     }
 
     if (typeof saved.hasRun === "boolean") setHasRun(saved.hasRun);
+    setAlertScan(saved.hasRun ? saved.alertScan ?? null : null);
     if (saved.sort) setSort(saved.sort);
     group.hydrate(saved.groupScope);
     if (saved.screenMode) setScreenMode(saved.screenMode);
@@ -1195,8 +1224,16 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
   // ── Run screen ──
   async function runScreen() {
     if (isScanning || conditions.length === 0) return;
+    const problem = conditionsProblem(conditions, asOf || undefined);
+    if (problem) {
+      setScanError(problem);
+      return;
+    }
+    const { own, alert } = splitConditions(conditions);
 
     setIsScanning(true);
+    setAlertScan(null);
+    setAskingEngine(false);
     setScanError(null);
     setResults([]);
     setHasRun(false);
@@ -1211,19 +1248,19 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
 
     // Compute scan-window banner when any condition uses preset lookback
     try {
-      if (conditions.some((c) => (c.lookbackMode ?? "now") === "preset")) {
+      if (own.some((c) => (c.lookbackMode ?? "now") === "preset")) {
         const dates = cutDatesAsOf(await getTradingDates(), asOf || undefined);
         const end = dates[dates.length - 1];
         const presetDays =
-          conditions.find((c) => (c.lookbackMode ?? "now") === "preset")?.lookbackPresetDays ?? 21;
+          own.find((c) => (c.lookbackMode ?? "now") === "preset")?.lookbackPresetDays ?? 21;
         const startIdx = Math.max(0, dates.length - presetDays);
         const start = dates[startIdx];
         setWarnSource(`Scan window: ${start} to ${end}`);
       }
     } catch {}
 
-    const matchedResults: ScreenerResult[] = [];
-    const BATCH = 20;
+    let matchedResults: ScreenerResult[] = [];
+    const BATCH = own.length ? 20 : total;
 
     try {
       for (let b = 0; b < tickers.length; b += BATCH) {
@@ -1231,7 +1268,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
         const batch = tickers.slice(b, b + BATCH);
 
         const batchResults = await Promise.all(
-          batch.map(async (ticker) => ({ ticker, ...(await screenTicker(ticker.ticker, conditions, asOf || undefined)) }))
+          batch.map(async (ticker) => ({ ticker, ...(await screenTicker(ticker.ticker, own, asOf || undefined)) }))
         );
 
         for (const r of batchResults) {
@@ -1249,6 +1286,22 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
         }
 
         setScanProgress({ done: Math.min(b + BATCH, total), total });
+      }
+
+      // ── Alert conditions: the alert engine's answer about the names still left ──
+      // Throws when it can't be reached: then nobody is listed.
+      if (alert.length && matchedResults.length) {
+        setAskingEngine(true);
+        const { passed, report } = await screenAlertConditions(matchedResults.map((r) => r.ticker), alert, {
+          isCancelled: () => abortRef.current,
+          onProgress: (done, total) => setScanProgress({ done, total }),
+        });
+        matchedResults = matchedResults.flatMap((r) => {
+          const p = passed.get(r.ticker);
+          return p ? [{ ...r, matchDates: { ...r.matchDates, ...p.dates }, alertValues: p.values }] : [];
+        });
+        setAlertScan({ ...report, ownDate: own.length ? (await getTradingDates().catch(() => [] as string[])).at(-1) ?? null : null });
+        setAskingEngine(false);
       }
 
       // ── Relative-Value verdict filter (applied after AND conditions) ──
@@ -1434,7 +1487,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
 
   // The metrics the open mode screens on, for the as-of dates.
   const asOfData = useValuationAsOf();
-  const condMetrics = (cs: ScreenerCondition[]) => cs.flatMap((c) => [c.leftMetric, (c.sourceType ?? "metric") === "metric" ? null : c.sourceMetric2, c.rightType === "metric" ? c.rightMetric : null]);
+  const condMetrics = (cs: ScreenerCondition[]) => cs.filter((c) => !isAlertCondition(c)).flatMap((c) => [c.leftMetric, (c.sourceType ?? "metric") === "metric" ? null : c.sourceMetric2, c.rightType === "metric" ? c.rightMetric : null]);
   const shownMetrics = screenMode === "single" ? condMetrics(conditions) : [pairsMetricA, pairsMetricB, pairsRel.enabled ? pairsRel.metric : null];
 
   // ── Export pairs CSV ──
@@ -1490,6 +1543,10 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
         av = a.matchDates?.[condId] ?? "";
         bv = b.matchDates?.[condId] ?? "";
       }
+      else if (conditions.some((c) => c.id === sort.key && isAlertCondition(c))) {
+        av = a.alertValues?.[sort.key] ?? "";
+        bv = b.alertValues?.[sort.key] ?? "";
+      }
       else {
         // condition id → numeric value
         av = a.values[sort.key] ?? -Infinity;
@@ -1501,7 +1558,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
       return sort.dir === "asc" ? cmp : -cmp;
     });
     return arr;
-  }, [filteredResults, sort]);
+  }, [filteredResults, sort, conditions]);
 
   // ── Stale-results detection (filters changed since last run) ──
   const isStale = useMemo(() => {
@@ -1524,7 +1581,10 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
         sector: row.sector,
       };
       cols.forEach((c) => {
-        rec[c.leftMetric] = row.values[c.id] ?? null;
+        if (isAlertCondition(c)) {
+          rec[conditionLabel(c)] = row.alertValues?.[c.id] ?? null;
+          rec[`${conditionLabel(c)}: true on`] = row.matchDates?.[c.id] ?? null;
+        } else rec[c.leftMetric] = row.values[c.id] ?? null;
       });
       if (rvFilter !== "all" && row.rv) {
         rec["RV Verdict"] = row.rv.label;
@@ -1958,6 +2018,8 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
             defaultName={`Screener · ${conditions.map(conditionLabel).join(" ∧ ").slice(0, 80)}`}
             getSpec={() => {
               if (conditions.length === 0) return { error: "Add at least one condition." };
+              const problem = conditionsProblem(conditions);
+              if (problem) return { error: problem };
               // Same names the run takes: a workbook-only condition leaves price-only names out.
               const alertNames = conditions.some(conditionNeedsWorkbook) ? scopedTickers.filter((t) => !t.priceOnly) : scopedTickers;
               if (alertNames.length === 0) return { error: "Nothing in scope to screen." };
@@ -2080,7 +2142,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
                   />
                 </div>
                 <span className="text-[10px] text-muted-foreground whitespace-nowrap">
-                  Scanning {scanProgress.done} of {scanProgress.total} tickers…
+                  {askingEngine ? "Asking the alert engine:" : "Scanning"} {scanProgress.done} of {scanProgress.total} tickers…
                 </span>
               </div>
             </div>
@@ -2158,6 +2220,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
                   )}
                 </div>
 
+                <AlertScanNote report={alertScan} />
                 <ColumnFilterBar cf={cf} shown={filteredResults.length} total={results.length} className="px-3 py-1 border-b border-border/40 shrink-0" />
 
                 {results.length === 0 ? (
@@ -2174,7 +2237,8 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
                           {ColHeader({ label: "Name", sortKey: "name" })}
                           {ColHeader({ label: "Sector", sortKey: "sector" })}
                           {conditions.map((cond) => {
-                            const hasLookback = (cond.lookbackMode ?? "now") !== "now";
+                            const hasLookback = hasMatchDate(cond);
+                            const isAlert = isAlertCondition(cond);
                             return [
                               <th
                                 key={cond.id}
@@ -2183,15 +2247,15 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
                               >
                                 <ColHead col={cond.id} align="right" hintId="screener-col-cond" label={singleCondHeader(cond)} hint={singleCondHint(cond)}
                                   active={sort.key === cond.id} dir={sort.dir} onSort={() => toggleSort(cond.id)}
-                                  filter={<><EvHeldMark metric={cond.leftMetric} /><ColumnFilterButton cf={cf} columnKey={cond.id} rows={results} className="ml-0.5" /></>} />
+                                  filter={<>{!isAlert && <EvHeldMark metric={cond.leftMetric} />}<ColumnFilterButton cf={cf} columnKey={cond.id} rows={results} className="ml-0.5" /></>} />
                               </th>,
                               hasLookback && (
                                 <th
                                   key={`${cond.id}-date`}
                                   className="px-2 py-1.5 text-right text-[10px] font-semibold tracking-wider text-muted-foreground align-bottom"
                                 >
-                                  <ColHead col={`${cond.id}-date`} align="right" hintId="screener-col-cond-date" label="Last true on"
-                                    hint={{ does: `Most recent date in the lookback window on which the condition was true: ${conditionLabel(cond)}.` }}
+                                  <ColHead col={`${cond.id}-date`} align="right" hintId="screener-col-cond-date" label={isAlert ? "True on" : "Last true on"}
+                                    hint={{ does: isAlert ? `The newest bar in the alert price database the condition was true on: ${conditionLabel(cond)}.` : `Most recent date in the lookback window on which the condition was true: ${conditionLabel(cond)}.` }}
                                     active={sort.key === `${cond.id}-date`} dir={sort.dir} onSort={() => toggleSort(`${cond.id}-date`)}
                                     filter={<ColumnFilterButton cf={cf} columnKey={`${cond.id}-date`} rows={results} className="ml-0.5" />} />
                                 </th>
@@ -2268,7 +2332,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
                               >
                                 {row.ticker}
                               </span>
-                              <CreateAlertButton prefill={{ symbol: row.ticker, from: "Stock Screener" }} className="ml-1.5" testId={`screener-create-alert-${row.ticker}`} />
+                              <CreateAlertButton prefill={screenerAlertPrefill(row.ticker, lastRunConditions ?? conditions)} className="ml-1.5" testId={`screener-create-alert-${row.ticker}`} />
                             </td>
 
                             {/* Name */}
@@ -2296,8 +2360,19 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
                                 const valKeys = Object.keys(row.values);
                                 if (ci < valKeys.length) val = row.values[valKeys[ci]];
                               }
+                              if (isAlertCondition(cond)) {
+                                const text = row.alertValues?.[cond.id];
+                                return [
+                                  <td key={cond.id} className="px-2 py-1.5 text-right font-mono tabular-nums text-foreground max-w-[260px] truncate" title={text} data-testid={`val-${row.ticker}-${cond.id}`}>
+                                    {text || "—"}
+                                  </td>,
+                                  <td key={`${cond.id}-date`} className="px-2 py-1.5 text-right font-mono tabular-nums text-muted-foreground text-[10px] whitespace-nowrap">
+                                    {row.matchDates?.[cond.id] ? formatMatchDate(row.matchDates[cond.id], timeZone) : "—"}
+                                  </td>,
+                                ];
+                              }
                               const display = fmtValue(val, cond);
-                              const hasLookback = (cond.lookbackMode ?? "now") !== "now";
+                              const hasLookback = hasMatchDate(cond);
                               const matchDate = row.matchDates?.[cond.id];
                               return [
                                 <td

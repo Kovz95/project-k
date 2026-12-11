@@ -48,9 +48,11 @@ import {
   type PullbackSetup,
 } from "@/stock-alerts/app/alerts/add/_components/pullbackPreset";
 import { SymbolListPicker } from "@/stock-alerts/components/symbol-list-picker";
+import { FillFromUniverse } from "@/stock-alerts/viz/universe/alert-universe";
 import {
   buildConditionsStruct,
   buildMixedTimeframeParams,
+  conditionEntryToExpression,
   generateAlertNameFromConditions,
 } from "@/stock-alerts/app/alerts/add/_components/types";
 import type { ConditionEntry, AssetType } from "@/stock-alerts/app/alerts/add/_components/types";
@@ -60,6 +62,8 @@ import { groupByRegion, regionOfCountry, regionOfExchange } from "@/stock-alerts
 import { useFullStockMetadata } from "@/stock-alerts/lib/hooks/useStockDatabase";
 import { cn } from "@/lib/utils";
 import { isPhoneApp } from "@/lib/phoneApp";
+import { TestSetupButton, type TestableSetup } from "@/stock-alerts/viz/test-setup";
+import { ConditionHistoryInline } from "@/stock-alerts/viz/history/condition-history";
 import {
   addAlertNameAtom,
   addAlertIsRatioAtom,
@@ -603,11 +607,12 @@ function TickerControls() {
                   onCheckedChange={(c) => setBulkMode(!!c)}
                 />
                 <Label htmlFor="bulk-mode" className="text-sm leading-tight">
-                  Multiple tickers (same conditions)
+                  Multiple tickers, or the Book, a basket or a tag (same conditions)
                 </Label>
               </div>
               {bulkMode && (
                 <FieldContent className="mt-2">
+                  <FillFromUniverse onFill={(symbols) => setBulkTickersText(symbols.join(", "))} testId="bulk-fill" />
                   <SymbolListPicker
                     value={bulkTickersText}
                     onChange={setBulkTickersText}
@@ -674,6 +679,34 @@ function AdvancedTimeframeSection() {
 }
 
 // ─── RightConditionsPanel ─────────────────────────────────────────────────────
+
+/** "Test this setup" for what the form holds now: one ticker or ratio with at least one condition. */
+function TestThisSetup() {
+  const ticker = useAtomValue(addAlertTickerAtom);
+  const ticker1 = useAtomValue(addAlertTicker1Atom);
+  const ticker2 = useAtomValue(addAlertTicker2Atom);
+  const isRatio = useAtomValue(addAlertIsRatioAtom);
+  const timeframe = useAtomValue(addAlertTimeframeAtom);
+  const conditions = useAtomValue(addAlertConditionsAtom);
+  const combinationLogic = useAtomValue(addAlertCombinationLogicAtom);
+  const mixed = useAtomValue(addAlertEnableMixedTimeframeAtom);
+  const groups = useAtomValue(timeframeGroupsAtom);
+  const interGroupLogic = useAtomValue(interGroupLogicAtom);
+  const setup = React.useMemo<TestableSetup | null>(() => {
+    const expressions = (entries: ConditionEntry[]) => entries.map(conditionEntryToExpression).filter((s) => s.length > 0);
+    const list = mixed
+      ? groups.map((g) => ({ timeframe: g.timeframe, logic: g.combinationLogic, conditions: expressions(g.conditions) }))
+      : [{ timeframe, logic: combinationLogic, conditions: expressions(conditions) }];
+    const a = (isRatio ? ticker1 : ticker).trim();
+    if (!a || (isRatio && !ticker2.trim()) || !list.some((g) => g.conditions.length)) return null;
+    return { ticker: a, ...(isRatio ? { ticker2: ticker2.trim() } : {}), timeframe, groups: list, logic: interGroupLogic };
+  }, [ticker, ticker1, ticker2, isRatio, timeframe, conditions, combinationLogic, mixed, groups, interGroupLogic]);
+  return (
+    <ConditionHistoryInline setup={setup}>
+      <TestSetupButton setup={setup} label="Test this setup" />
+    </ConditionHistoryInline>
+  );
+}
 
 function RightConditionsPanel() {
   const enableMixedTimeframe = useAtomValue(addAlertEnableMixedTimeframeAtom);
@@ -1276,6 +1309,7 @@ export function AddAlertForm() {
           <AdvancedTimeframeSection />
         </div>
         <RightConditionsPanel />
+        <TestThisSetup />
         {submitArea}
       </form>
     );
@@ -1299,7 +1333,10 @@ export function AddAlertForm() {
         </div>
 
         {/* ── Right: conditions panel ── */}
-        <div className="flex-1 min-w-0">
+        <div className="flex-1 min-w-0 space-y-4">
+          <div className="flex justify-end">
+            <TestThisSetup />
+          </div>
           <RightConditionsPanel />
         </div>
       </div>

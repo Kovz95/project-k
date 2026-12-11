@@ -12,6 +12,7 @@ import {
   universeFromParam,
 } from "@/stock-alerts/viz/breadth/universe";
 import { alertSymbolFor } from "../server/stockAlerts/vizActions/breadth-symbols";
+import { matchTickers } from "../server/stockAlerts/vizActions/alert-symbols";
 import { setYahooSymbolAlias } from "../server/yahooPrices";
 import type { Basket } from "@/lib/useBaskets";
 
@@ -109,4 +110,18 @@ test("alertSymbolFor: viz tickers → the alert database's symbols", () => {
   assert.deepEqual(look("AVB"), { symbol: null, tried: "AVB" });
   assert.deepEqual(look("LABS-GB"), { symbol: null, tried: "LABS.L" });
   setYahooSymbolAlias((s) => s);
+});
+
+test("matchTickers: a list for the Scanner keeps its order, once each, and names what it can't find", () => {
+  const known = new Set(["PLD", "ADC", "BRK-B"]);
+  assert.deepEqual(matchTickers(["adc", " PLD", "BRK.B", "ADC", "", "AVB"], known), {
+    matched: [
+      { ticker: "ADC", symbol: "ADC" },
+      { ticker: "PLD", symbol: "PLD" },
+      { ticker: "BRK.B", symbol: "BRK-B" },
+    ],
+    unmatched: [{ ticker: "AVB", tried: "AVB" }],
+  });
+  // An empty alert database matches nobody, rather than everybody.
+  assert.equal(matchTickers(["PLD"], new Set()).matched.length, 0);
 });

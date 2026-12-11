@@ -16,6 +16,8 @@ import {
 import { Badge } from "@/stock-alerts/components/ui/badge";
 import { Button } from "@/stock-alerts/components/ui/button";
 import { ChartLink } from "@/stock-alerts/viz/chart-link";
+import { ResearchMenu } from "@/stock-alerts/viz/research-menu";
+import { ScreenCardActions, ScreenCardBody, ScreenCardHeader } from "@/stock-alerts/viz/screen-card";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/stock-alerts/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import {
@@ -183,14 +185,43 @@ function SystemCard({ notification: n, channels, accentChannelId, showChannels, 
   );
 }
 
+/** What one of viz's nightly screens newly found (source "screen"). */
+function ScreenCard({ notification: n, channels, accentChannelId, showChannels, onToggleStar, selected }: CardProps) {
+  const accent = channels.get(accentChannelId ?? "") ?? n.channelIds.map((id) => channels.get(id)).find(Boolean);
+  const fill = accent ? channelColorFill(accent.color) : { className: "bg-border", style: undefined };
+  const delivered = n.channelIds.map((id) => channels.get(id)).filter(Boolean) as CardChannel[];
+  return (
+    <article className={cardClass(selected)} data-inbox-card={n.id} tabIndex={-1} aria-current={selected || undefined}>
+      <span aria-hidden className={cn("absolute inset-y-0 left-0 w-1", fill.className)} style={fill.style} />
+      <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
+        <ScreenCardHeader notification={n} />
+        <CardTime createdAt={n.createdAt} />
+      </header>
+      <ScreenCardBody notification={n} />
+      <footer className="mt-3 flex flex-wrap items-center gap-1.5">
+        {showChannels && <DeliveredChips channels={delivered} />}
+        <div className="ml-auto flex items-center gap-0.5">
+          {onToggleStar && <StarButton starred={n.starred} onToggle={onToggleStar} />}
+          <ScreenCardActions notification={n} />
+          <Button size="icon-sm" variant="ghost" onClick={() => copyText(n)} aria-label="Copy" title="Copy (c)">
+            <CopyIcon />
+          </Button>
+        </div>
+      </footer>
+    </article>
+  );
+}
+
 /**
  * One triggered alert, with the content of its Discord embed: title, the
  * alert's name when it adds something, conditions grouped by timeframe with
  * their values on the triggering bar, and the timeframe/exchange/economy/ISIN.
- * A worker status event (source "system") gets a card of its own.
+ * A worker status event (source "system") and a nightly screen's result
+ * (source "screen") get cards of their own.
  */
 export function AlertCard(props: CardProps) {
   if (props.notification.system) return <SystemCard {...props} />;
+  if (props.notification.screen) return <ScreenCard {...props} />;
   return <TriggerCard {...props} />;
 }
 
@@ -277,6 +308,15 @@ function TriggerCard({ notification: n, channels, accentChannelId, showChannels,
               conditions={n.conditions.map((c) => c.text)}
               triggeredAt={n.createdAt}
               source="Inbox"
+            />
+          )}
+          {symbol && n.source !== "test" && (
+            <ResearchMenu
+              ticker={n.pair ? n.pair.split("/")[0] : n.ticker}
+              ticker2={n.pair ? n.pair.split("/")[1] : undefined}
+              exchange={n.exchange}
+              isin={n.isin}
+              timeframe={n.timeframe}
             />
           )}
           {symbol && n.source !== "test" && (

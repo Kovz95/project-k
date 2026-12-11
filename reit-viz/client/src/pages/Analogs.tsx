@@ -35,6 +35,8 @@ import { fmtOutcome, outUnit, diffUnit, type AnalogOutcome } from "@/lib/analogO
 import { downsampleOhlc, downsampleSeries } from "@/lib/chartFrequency";
 import { createSweepPool, untilAborted } from "@/lib/sweepPool";
 import { usePersistedState } from "@/lib/persistedState";
+import { useAlertApply } from "@/lib/alerts";
+import { ANALOGS_HANDOFF, type SubjectHandoff } from "@/stock-alerts/viz/setup-handoff";
 import { usePublishRankSettings } from "@/lib/rankSettings";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
@@ -315,6 +317,12 @@ export default function Analogs() {
   const patch = useCallback((p: Partial<Config>) => setCfg((c) => ({ ...c, ...p })), [setCfg]);
   const [tickers, setTickers] = useState<TickerMeta[]>([]);
   useEffect(() => { fetchWorkbookTickers().then(setTickers).catch(() => {}); }, []);
+  // Opened from an alert in the Stock Alerts Inbox (stock-alerts/viz/research-menu.tsx): its
+  // stock and bars; the conditions stay the ones last used here.
+  useAlertApply(ANALOGS_HANDOFF, (h: SubjectHandoff) => {
+    const [ticker, pairB = ""] = h.symbol.split("/");
+    setCfg((c) => ({ ...c, ticker, pairB, freq: h.freq, asOf: "", conditions: c.conditions.map((x) => fitTf(x, h.freq)) }));
+  });
 
   const [series, setSeries] = useState<{ key: string; bars: OhlcBar[]; prices: number[]; error?: string } | null>(null);
   const [readings, setReadings] = useState<Reading[]>([]);

@@ -9,12 +9,9 @@
 import * as React from "react";
 import { LineChart } from "lucide-react";
 import { toast } from "sonner";
-import { useQueryClient } from "@tanstack/react-query";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import type { ChartSignal } from "@/lib/chartBridge";
-import { getFullStockMetadata, type FullStockMetadataRow } from "@/stock-alerts/actions/stock-database-actions";
-import { STOCK_DATABASE_METADATA_KEY } from "@/stock-alerts/lib/hooks/useStockDatabase";
-import { toChartSymbol } from "./symbols";
+import { useChartSymbol } from "./chart-symbol";
 import { conditionIndicators } from "./condition-indicators";
 import { sendToMainWindow } from "./main-window";
 import { isInboxPopout } from "@/lib/popout";
@@ -32,58 +29,13 @@ export type ChartLinkProps = {
   className?: string;
 };
 
-type Resolved = { symbol: string } | { error: string };
-
-/** A Yahoo symbol from an ISIN, through viz's Yahoo search (BSE India's numeric codes). */
-async function symbolFromIsin(isin: string): Promise<string | null> {
-  try {
-    const res = await fetch(`/api/yahoo-search?q=${encodeURIComponent(isin)}`);
-    const json = (await res.json()) as { results?: { symbol: string }[] };
-    const hit = (json.results ?? []).find((r) => /\.(BO|NS)$/.test(r.symbol)) ?? json.results?.[0];
-    return hit?.symbol ?? null;
-  } catch {
-    return null;
-  }
-}
-
 export function ChartLink({ ticker, ticker2, exchange, isin, timeframe, conditions, triggeredAt, source, className }: ChartLinkProps) {
-  const queryClient = useQueryClient();
+  const resolve = useChartSymbol();
   const [busy, setBusy] = React.useState(false);
   const legs = ticker2 ? [ticker, ticker2] : [ticker];
   const name = legs.map((t) => t.toUpperCase()).join("/");
   // Charts is a desktop page: the phone app (docs/phone-app-plan.md) leaves it out.
   if (!ticker.trim() || isPhoneApp) return null;
-
-  /** One leg's Yahoo symbol. The ISIN, when only it can name the listing, comes from the
-   *  card or from the alert app's symbol list (the cache Add Alert and the Scanner fill). */
-  const resolve = async (fmp: string, knownIsin?: string, knownExchange?: string): Promise<Resolved> => {
-    let meta: FullStockMetadataRow | undefined;
-    let ex = knownExchange ?? "";
-    let code = knownIsin ?? "";
-    if (!ex || (!code && /^\d+\.NS$/i.test(fmp))) {
-      try {
-        const rows = await queryClient.fetchQuery({
-          queryKey: STOCK_DATABASE_METADATA_KEY,
-          queryFn: async () => {
-            const r = await getFullStockMetadata();
-            if ("error" in r) throw new Error(r.error);
-            return r.data;
-          },
-          staleTime: 1000 * 60 * 5,
-        });
-        meta = rows.find((r) => r.symbol.toUpperCase() === fmp.toUpperCase());
-      } catch {
-        // without the list, the spelling rules alone
-      }
-      ex ||= meta?.exchange ?? "";
-      code ||= meta?.isin ?? "";
-    }
-    const cs = toChartSymbol(fmp, ex, code);
-    if (cs.kind === "symbol") return { symbol: cs.symbol };
-    if (cs.kind === "none") return { error: cs.reason };
-    const found = await symbolFromIsin(cs.isin);
-    return found ? { symbol: found } : { error: `No Charts listing found for ${fmp} (ISIN ${cs.isin})` };
-  };
 
   const open = async (e: React.MouseEvent) => {
     e.preventDefault();

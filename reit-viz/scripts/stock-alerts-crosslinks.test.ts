@@ -57,8 +57,30 @@ test("alert conditions → Charts indicators (what prod's alerts use, and the sh
   assert.deepEqual(conditionIndicators(["price_cross_above_ma: 50 (EMA)"]).indicators, [{ kind: "ma", maType: "ema", period: 50 }]);
   assert.deepEqual(conditionIndicators(["ma_crossover: 50 > 200"]).indicators, [{ kind: "ma", maType: "sma", period: 50 }, { kind: "ma", maType: "sma", period: 200 }]);
   assert.deepEqual(conditionIndicators(["close[-1] > sma(200)[-1]"]).indicators, [{ kind: "ma", maType: "sma", period: 200 }]);
-  assert.deepEqual(conditionIndicators(["rsi(14, input=obv())[-1] < 30"]), { indicators: [], omitted: ["RSI of another series"] });
+  assert.deepEqual(conditionIndicators(["rsi(14, input=obv())[-1] < 30"]), { indicators: [{ kind: "builtin", key: "obv", params: {} }], omitted: ["RSI of another series"] });
   assert.deepEqual(conditionIndicators(["auto_trendline_cross_any(length=10)[-1] == 1"]).omitted, ["AUTO_TRENDLINE_CROSS_ANY"]);
+  // Charts' own HARSI, which the "HARSI (Charts version)" conditions read.
+  assert.deepEqual(conditionIndicators(["harsi_charts_flip(period=14, candle_smoothing=1)[-1] == 2"]), {
+    indicators: [{ kind: "registry", id: "harsi", params: { rsiLength: 14, candleSmoothing: 1, stochFit: 80 } }], omitted: [],
+  });
+  // The other indicators both apps define alike.
+  const reg = (c: string) => conditionIndicators([c]).indicators.map((i) => (i.kind === "registry" ? [i.id, ...Object.values(i.params)] : i));
+  assert.deepEqual(reg("plus_di(14)[-1] > minus_di(14)[-1]"), [["adx", 14]]);
+  assert.deepEqual(reg("stoch_k(21, 5, 4)[-1] < 20"), [["slowstoch", 21, 5, 4]]);
+  assert.deepEqual(reg("slow_stoch_k(smooth_k=10, smooth_d=5)[-1] < 20"), [["slowstoch", 10, 3, 5]]);
+  assert.deepEqual(reg("Close[-1] > keltner_upper(20, 1.5, 10)[-1]"), [["keltner", 20, 1.5, 10]]);
+  assert.deepEqual(reg("supertrend(14, multiplier=2.0)[-1] > 0"), [["supertrend", 14, 2]]);
+  assert.deepEqual(reg("Close[-1] > ichimoku_cloud_top()[-27]"), [["ichimoku", 9, 26, 52, 26]]);
+  assert.deepEqual(reg("macd_sr_break_up(12, 26, 9, 6)[-1] == 1"), [["macdsr", 12, 26, 9]]);
+  // Inside a crossing, and each on its own timeframe.
+  assert.deepEqual(conditionIndicators(["crossover(ema(10), ema(50))[-1] == 1"]).indicators, [{ kind: "ma", maType: "ema", period: 10 }, { kind: "ma", maType: "ema", period: 50 }]);
+  assert.deepEqual(conditionIndicators(["(Close[-1] > ema(20)_weekly[-1]) and (rsi(14)[-1] < 40)"], "1d").indicators, [
+    { kind: "ma", maType: "ema", period: 20, freq: "weekly" }, { kind: "builtin", key: "rsi", params: { period: 14 } },
+  ]);
+  assert.deepEqual(conditionIndicators(["Close[-1] > kama(length=50)[-1]"]).indicators, [{ kind: "ma", maType: "kama", period: 50 }]);
+  // Settings Charts' version doesn't have: named, not drawn wrong.
+  assert.deepEqual(conditionIndicators(["Close[-1] > alma(20, 0.5, 6)[-1]"]), { indicators: [], omitted: ["ALMA with its own settings"] });
+  assert.deepEqual(conditionIndicators(["volume_ratio(20)[-1] > 1.5", "price_above: 150"]).omitted, ["VOLUME_RATIO", "PRICE_ABOVE"]);
 });
 
 test("Universal Screener signals → the alert condition Add Alert would save", () => {
@@ -72,10 +94,12 @@ test("Universal Screener signals → the alert condition Add Alert would save", 
   assert.equal(expr("tech.macd_cross", "m12_26_9", "short"), "macd_bearish_crossover");
   assert.equal(expr("tech.bollinger_touch", "b20_2", "long"), "close[-1] < bbands(20, 2, type='lower')[-1]");
   assert.equal(expr("tech.ma_cross", "s50_200", "long"), "ma_crossover: 50 > 200");
-  // No exact equivalent: EMA crossovers, a falling SMA cross, an unmapped signal.
-  assert.equal(expr("tech.ma_cross", "e10_30", "long"), null);
-  assert.equal(expr("tech.ma_cross", "s50_200", "short"), null);
-  assert.equal(expr("tech.williams_r", "wr14", "long"), null);
+  // No entry of the form's own: carried as an expression (compared in condition-bridge.test.ts).
+  assert.equal(expr("tech.ma_cross", "e10_30", "long"), "ema(10)[-1] > ema(30)[-1]");
+  assert.equal(expr("tech.ma_cross", "s50_200", "short"), "sma(50)[-1] < sma(200)[-1]");
+  assert.ok(expr("tech.williams_r", "wr14", "long")?.startsWith("willr(14)[-1]"));
+  // No equivalent at all.
+  assert.equal(expr("event.volume_spike", "", "long"), null);
 });
 
 test("a Universal Screener row's pre-fill and its Add Alert URL", () => {

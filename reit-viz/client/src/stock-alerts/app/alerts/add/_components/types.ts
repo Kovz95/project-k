@@ -24,6 +24,7 @@ export type ConditionCategory =
   | "sar"
   | "obv_macd"
   | "harsi"
+  | "harsi_charts"
   | "ma_zscore"
   | "ewo"
   | "roc"
@@ -80,7 +81,9 @@ export type ConditionCategory =
   | "td_tdst"
   | "td_combo"
   | "cross_timeframe"
-  | "mtf_pullback";
+  | "mtf_pullback"
+  // Carried over from viz (stock-alerts/viz/condition-bridge.ts): params.expression as it is.
+  | "expression";
 
 export type PriceConditionType =
   | "price_above"
@@ -609,6 +612,15 @@ export type ConditionParams = {
   harsiRsiOperator?: string; // ">", "<", ">=", "<=", "between" for harsi_rsi_level
   harsiRsiLevel?: number;
   harsiRsiLevel2?: number; // upper bound when harsiRsiOperator is "between"
+  // HARSI (Charts version): the RSI of the Heikin-Ashi close, on Charts' ±80 scale
+  harsiChartsPeriod?: number;
+  harsiChartsSmoothing?: number; // candle smoothing, 1 = off
+  harsiChartsOperator?: string; // ">", "<", ">=", "<=", "between"
+  harsiChartsLevel?: number;
+  harsiChartsLevel2?: number;
+  // "expression" category: a condition carried over from viz, and its name there
+  expression?: string;
+  expressionLabel?: string;
   // MA Z-Score
   maZScoreThreshold?: number;
   maZScoreThreshold2?: number; // upper bound when maZScoreOperator is "between"
@@ -1956,6 +1968,34 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
           return "";
       }
     }
+    case "harsi_charts": {
+      // Charts' own HARSI (stockalert/indicator/harsi_charts.go), not the one above.
+      const hc = `timeperiod=${params.harsiChartsPeriod ?? 14}, candle_smoothing=${params.harsiChartsSmoothing ?? 1}`;
+      const rsiLine = `harsi_charts_rsi(${hc})`;
+      switch (type) {
+        case "harsi_charts_level": {
+          const op = params.harsiChartsOperator ?? "<";
+          const level = params.harsiChartsLevel ?? -20;
+          if (op === BETWEEN_OPERATOR)
+            return buildBetweenExpr(`${rsiLine}[-1]`, level, params.harsiChartsLevel2 ?? 20);
+          return `${rsiLine}[-1] ${op} ${level}`;
+        }
+        case "harsi_charts_green":
+          return `harsi_charts_color(${hc})[-1] == 1`;
+        case "harsi_charts_red":
+          return `harsi_charts_color(${hc})[-1] == 0`;
+        case "harsi_charts_flip_buy":
+          return `harsi_charts_flip(${hc})[-1] == 2`;
+        case "harsi_charts_flip_sell":
+          return `harsi_charts_flip(${hc})[-1] == 1`;
+        case "harsi_charts_flip_any":
+          return `harsi_charts_flip(${hc})[-1] > 0`;
+        default:
+          return "";
+      }
+    }
+    case "expression":
+      return params.expression?.trim() ?? "";
     case "ma_zscore": {
       const threshold = params.maZScoreThreshold ?? 2;
       const maLen = params.maZScoreMaLength ?? 20;
@@ -3187,7 +3227,7 @@ export function conditionEntryLabel(entry: ConditionEntry): string {
     return `MA Slope+Curvature: ${entry.type}`;
   const presetCategories: ConditionCategory[] = [
     "donchian", "pivot_sr", "ichimoku", "trend_magic", "supertrend", "sar",
-    "obv_macd", "harsi", "ma_zscore", "ewo", "roc", "willr", "cci", "atr", "kalman_roc_stoch", "slow_stoch",
+    "obv_macd", "harsi", "harsi_charts", "ma_zscore", "ewo", "roc", "willr", "cci", "atr", "kalman_roc_stoch", "slow_stoch",
     "auto_trendline", "macd_sr",
     "kalman", "vwap", "keltner", "trix", "ppo", "ult_osc", "cmf", "chaikin_osc",
     "vortex", "choppiness", "fisher", "connors_rsi",
@@ -3323,6 +3363,10 @@ export function generateAlertNameFromConditions(
         return "BBands";
       case "volume":
         return "Volume";
+      case "harsi_charts":
+        return "HARSI (Charts)";
+      case "expression":
+        return params.expressionLabel || params.expression || "";
       default:
         return category.replace(/_/g, " ");
     }

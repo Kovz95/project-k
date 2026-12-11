@@ -5,6 +5,8 @@ import { RoutingTab } from "@/stock-alerts/app/inbox/channels/_components/Routin
 import { ConditionsTab } from "@/stock-alerts/app/inbox/channels/_components/ConditionsTab";
 import { TickersTab } from "@/stock-alerts/app/inbox/channels/_components/TickersTab";
 import { PortfoliosTab } from "@/stock-alerts/app/inbox/channels/_components/PortfoliosTab";
+import { ScreensTab } from "@/stock-alerts/viz/nightly-screens/ScreensTab";
+import { useSearchParams } from "@/stock-alerts/lib/nav";
 import { SystemTab } from "@/stock-alerts/app/inbox/channels/_components/SystemTab";
 import { TestPreviewTab } from "@/stock-alerts/app/inbox/channels/_components/TestPreviewTab";
 import { ImportTab } from "@/stock-alerts/app/inbox/channels/_components/ImportTab";
@@ -15,12 +17,15 @@ const TABS = [
   { value: "conditions", label: "Conditions", Component: ConditionsTab },
   { value: "tickers", label: "Tickers & Pairs", Component: TickersTab },
   { value: "portfolios", label: "Portfolios", Component: PortfoliosTab },
+  { value: "screens", label: "Screens", Component: ScreensTab },
   { value: "system", label: "System", Component: SystemTab },
   { value: "test", label: "Test & Preview", Component: TestPreviewTab },
   { value: "import", label: "Import", Component: ImportTab },
 ] as const;
 
 export function InboxChannelsContainer() {
+  // Nightly Screens links to its tab.
+  const linked = useSearchParams().get("tab");
   return (
     <div className="space-y-6 px-4 py-6 lg:px-6">
       <div className="space-y-1">
@@ -28,11 +33,11 @@ export function InboxChannelsContainer() {
         <p className="text-sm text-muted-foreground">
           Every triggered alert is stored in the app as well as sent to Discord. Channels sort those alerts the
           way Discord channels do: one economy route per alert, plus any condition, ticker, pair or portfolio
-          rules that match. The System tab adds the scheduler&apos;s status messages. Discord is unaffected by
-          anything here.
+          rules that match. The Screens tab places your nightly screens, and the System tab adds the
+          scheduler&apos;s status messages. Discord is unaffected by anything here.
         </p>
       </div>
-      <Tabs defaultValue="channels" className="space-y-4">
+      <Tabs defaultValue={TABS.find((t) => t.value === linked)?.value ?? "channels"} className="space-y-4">
         <TabsList className="flex h-auto flex-wrap">
           {TABS.map((t) => (
             <TabsTrigger key={t.value} value={t.value}>

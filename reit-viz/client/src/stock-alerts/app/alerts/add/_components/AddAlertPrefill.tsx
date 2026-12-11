@@ -4,6 +4,9 @@
 //   ?ticker=AAPL                 the asset (?ticker=A&ticker2=B: a ratio)
 //   ?timeframe=1d                1h | 1d | 1wk | 1mo
 //   ?conditions=[{category,type,params},…]   condition entries (JSON)
+//   ?groups=[{timeframe,conditions},…]       conditions on several timeframes, all
+//                                required (Grouped / Multi-Timeframe Conditions)
+//   ?note=…                      what the link couldn't carry over, and why
 //   ?once=1                      Alert once per setup (trigger_on_change)
 //   ?from=…                      where the link came from, shown in a toast
 // The ticker is looked up in the symbol list (exact symbol, case aside). One
@@ -18,6 +21,7 @@ import { toast } from "sonner";
 import { useFullStockMetadata } from "@/stock-alerts/lib/hooks/useStockDatabase";
 import {
   addAlertBulkModeAtom,
+  addAlertCombinationLogicAtom,
   addAlertConditionsAtom,
   addAlertEnableMixedTimeframeAtom,
   addAlertIsRatioAtom,
@@ -30,9 +34,13 @@ import {
   addAlertTickerAtom,
   addAlertTimeframeAtom,
   addAlertTriggerOnChangeAtom,
+  interGroupLogicAtom,
+  timeframeGroupsAtom,
 } from "@/stock-alerts/lib/store/add-alert";
 import { TIMEFRAMES } from "@/stock-alerts/app/alerts/add/_components/constants";
-import type { ConditionEntry } from "@/stock-alerts/app/alerts/add/_components/types";
+import type { ConditionEntry, TimeframeGroup } from "@/stock-alerts/app/alerts/add/_components/types";
+
+const NOTE_TOAST = "add-alert-prefill-note";
 
 const newId = () => `cond_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
 
@@ -40,18 +48,39 @@ const newId = () => `cond_${Date.now()}_${Math.random().toString(36).slice(2, 9)
 function parseConditions(raw: string | null): ConditionEntry[] | null {
   if (!raw) return null;
   try {
-    const list: unknown = JSON.parse(raw);
-    if (!Array.isArray(list)) return null;
-    const out = list
-      .filter(
-        (c): c is Omit<ConditionEntry, "id"> =>
-          !!c && typeof c === "object" && typeof c.category === "string" && typeof c.type === "string" && !!c.params && typeof c.params === "object",
-      )
-      .map((c) => ({ id: newId(), category: c.category, type: c.type, params: c.params }) as ConditionEntry);
-    return out.length ? out : null;
+    return conditionEntries(JSON.parse(raw));
   } catch {
     return null;
   }
+}
+
+/** Timeframe groups from ?groups=, or null. All or nothing: a group short of a condition would be another alert. */
+function parseGroups(raw: string | null): TimeframeGroup[] | null {
+  if (!raw) return null;
+  try {
+    const list: unknown = JSON.parse(raw);
+    if (!Array.isArray(list) || !list.length) return null;
+    const out: TimeframeGroup[] = [];
+    for (const g of list as { timeframe?: unknown; conditions?: unknown }[]) {
+      const conditions = conditionEntries(g?.conditions);
+      if (!conditions || !TIMEFRAMES.some((t) => t.value === g.timeframe)) return null;
+      out.push({ id: newId(), timeframe: String(g.timeframe), combinationLogic: "AND", conditions });
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function conditionEntries(list: unknown): ConditionEntry[] | null {
+  if (!Array.isArray(list)) return null;
+  const out = list
+    .filter(
+      (c): c is Omit<ConditionEntry, "id"> =>
+        !!c && typeof c === "object" && typeof c.category === "string" && typeof c.type === "string" && !!c.params && typeof c.params === "object",
+    )
+    .map((c) => ({ id: newId(), category: c.category, type: c.type, params: c.params }) as ConditionEntry);
+  return out.length ? out : null;
 }
 
 export function AddAlertPrefill() {
@@ -90,10 +119,18 @@ export function AddAlertPrefill() {
 
     const timeframe = params.get("timeframe");
     if (timeframe && TIMEFRAMES.some((t) => t.value === timeframe)) store.set(addAlertTimeframeAtom, timeframe);
-    const conditions = parseConditions(params.get("conditions"));
+    const groups = parseGroups(params.get("groups"));
+    const conditions = groups ? null : parseConditions(params.get("conditions"));
     if (conditions) {
       store.set(addAlertEnableMixedTimeframeAtom, false);
       store.set(addAlertConditionsAtom, conditions);
+      if (conditions.length > 1) store.set(addAlertCombinationLogicAtom, "AND");
+    }
+    if (groups) {
+      store.set(addAlertConditionsAtom, []);
+      store.set(addAlertEnableMixedTimeframeAtom, true);
+      store.set(timeframeGroupsAtom, groups);
+      store.set(interGroupLogicAtom, "AND");
     }
     if (params.get("once") === "1") store.set(addAlertTriggerOnChangeAtom, true);
 
@@ -102,11 +139,16 @@ export function AddAlertPrefill() {
       toast.error(`${missing.join(" and ")} ${missing.length > 1 ? "aren't" : "isn't"} in the alert database`, {
         description: "Pick the asset in the search box.",
       });
+    } else if (from && params.get("note")) {
+      toast.warning(`Pre-filled from ${from}`, { id: NOTE_TOAST, description: params.get("note"), duration: 20_000 });
     } else if (from) {
       toast.success(`Pre-filled from ${from}`, { description: "Check it, then press Add alert." });
     }
     router.replace(pathname);
   }, [ticker, symbols, isError, params, store, router, pathname]);
+
+  // The long note is about this form: it goes when you leave the page.
+  useEffect(() => () => void toast.dismiss(NOTE_TOAST), []);
 
   return null;
 }

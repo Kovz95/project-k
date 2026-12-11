@@ -1,12 +1,18 @@
 // Bridge modules written in viz rather than ported from the Next UI (see
 // ../actions/index.ts for the ported ones). Same surface rules: only the
 // exported functions are callable, through POST /api/sa/:module/:fn.
+import * as alertScanActions from "./alert-scan-actions";
 import * as breadthActions from "./breadth-actions";
+import * as conditionHistoryActions from "./condition-history-actions";
 import * as discordDeliveryActions from "./discord-delivery-actions";
 import * as pushActions from "./push-actions";
+import * as universeActions from "./universe-actions";
 
 export const VIZ_ACTION_MODULES = {
+  "alert-scan-actions": alertScanActions,
   "breadth-actions": breadthActions,
+  "condition-history-actions": conditionHistoryActions,
   "discord-delivery-actions": discordDeliveryActions,
   "push-actions": pushActions,
+  "universe-actions": universeActions,
 };

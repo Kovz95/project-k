@@ -359,8 +359,9 @@ CREATE TABLE IF NOT EXISTS inbox_channel_rules (
     id         BIGSERIAL PRIMARY KEY,
     channel_id UUID NOT NULL REFERENCES inbox_channels(id) ON DELETE CASCADE,
     -- 'system' routes worker status events; its value is the lowest level
-    -- shown: info | warning | error (migration 016).
-    kind       TEXT NOT NULL CHECK (kind IN ('condition', 'ticker', 'pair', 'portfolio', 'all', 'system')),
+    -- shown: info | warning | error (migration 016). 'screen' routes viz's
+    -- nightly screens; its value is one screen's id, '' = all (migration 022).
+    kind       TEXT NOT NULL CHECK (kind IN ('condition', 'ticker', 'pair', 'portfolio', 'all', 'system', 'screen')),
     value      TEXT NOT NULL DEFAULT '',
     timeframes TEXT[] NOT NULL DEFAULT '{}'
 );
@@ -384,8 +385,13 @@ CREATE TABLE IF NOT EXISTS inbox_notifications (
     -- P6 (migration 016): starred rows are kept past retention; source
     -- 'system' rows (worker status events) carry their payload in system.
     starred_at TIMESTAMPTZ,
-    system     JSONB
+    system     JSONB,
+    -- Migration 022: source 'screen' rows (viz's nightly screens) carry their
+    -- result in screen; dedup_key names it, so a retry can't store it twice.
+    screen     JSONB,
+    dedup_key  TEXT
 );
+CREATE UNIQUE INDEX IF NOT EXISTS uq_inbox_notifications_dedup_key ON inbox_notifications (dedup_key) WHERE dedup_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_inbox_notifications_created ON inbox_notifications (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_inbox_notifications_ticker ON inbox_notifications (ticker, id DESC);
 CREATE INDEX IF NOT EXISTS idx_inbox_notifications_starred ON inbox_notifications (id DESC) WHERE starred_at IS NOT NULL;

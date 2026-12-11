@@ -3,7 +3,7 @@
 // (discord/formatter.go, discord/conditions.go) so an alert reads the same in
 // both places; change them together.
 
-import type { InboxConditionData, InboxNotificationData } from "@/stock-alerts/actions/inbox-actions";
+import type { InboxConditionData, InboxNotificationData, InboxScreenResultData } from "@/stock-alerts/actions/inbox-actions";
 import { formatFull, localizeJobLine } from "@/lib/timeFormat";
 
 type Timeframe = { key: string; label: string; rank: number };
@@ -117,9 +117,17 @@ export function displayAlertName(name: string, ticker: string, stockName: string
 /** "Company — TICKER", or the ticker (the pair for a ratio alert) alone. */
 export function alertTitle(n: InboxNotificationData): string {
   if (n.system) return n.system.title;
+  if (n.screen) return `${n.screen.name}: ${n.screen.newCount} new`;
   const symbol = n.pair || n.ticker;
   const name = n.stockName.trim();
   return name && name.toLowerCase() !== symbol.toLowerCase() && !n.pair ? `${name} — ${symbol}` : symbol;
+}
+
+/** The names a nightly screen found, the first few: "PLD, EQR, AVB, +9 more". */
+export function screenNames(s: InboxScreenResultData, max: number): string {
+  const names = s.subjects.length ? s.subjects : s.hits.map((h) => h.subject);
+  const more = names.length - max;
+  return names.slice(0, max).join(", ") + (more > 0 ? `, +${more} more` : "");
 }
 
 /** Splits "**38.57** vs **36.10** (+6.8%)" into plain and bold runs. */
@@ -150,6 +158,14 @@ export function alertPlainText(n: InboxNotificationData, tz: string): string {
   if (n.system) {
     const lines = [n.system.title, ...n.system.lines.map((l) => localizeJobLine(l, tz))];
     if (n.createdAt) lines.push(`Logged ${formatFull(n.createdAt, tz)}`);
+    return lines.join("\n");
+  }
+  if (n.screen) {
+    const s = n.screen;
+    const lines = [alertTitle(n), ...s.hits.map((h) => `• ${[h.subject, h.label, h.date, h.detail].filter(Boolean).join(" · ")}`)];
+    if (s.newCount > s.hits.length) lines.push(`+${s.newCount - s.hits.length} more`);
+    lines.push("", [s.kind, s.dataDate && `data to ${s.dataDate}`].filter(Boolean).join(" · "));
+    if (s.ranAt) lines.push(`Ran ${formatFull(s.ranAt, tz)}`);
     return lines.join("\n");
   }
   const lines = [alertTitle(n)];

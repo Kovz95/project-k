@@ -224,6 +224,19 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         ],
       },
       {
+        key: "harsi_charts",
+        name: "HARSI (Charts version)",
+        description: "The HARSI that Charts draws: RSI of the Heikin-Ashi close, on a ±80 scale. The plain HARSI uses the RSI of the close, so readings differ.",
+        signals: [
+          { value: "harsi_charts_level", label: "HARSI RSI line (level/band)", example: "harsi_charts_rsi(timeperiod=14, candle_smoothing=1)[-1] < -20" },
+          { value: "harsi_charts_green", label: "Candle is Green", example: "harsi_charts_color(timeperiod=14, candle_smoothing=1)[-1] == 1" },
+          { value: "harsi_charts_red", label: "Candle is Red", example: "harsi_charts_color(timeperiod=14, candle_smoothing=1)[-1] == 0" },
+          { value: "harsi_charts_flip_buy", label: "Red to Green (Buy flip)", example: "harsi_charts_flip(timeperiod=14, candle_smoothing=1)[-1] == 2" },
+          { value: "harsi_charts_flip_sell", label: "Green to Red (Sell flip)", example: "harsi_charts_flip(timeperiod=14, candle_smoothing=1)[-1] == 1" },
+          { value: "harsi_charts_flip_any", label: "Any Flip", example: "harsi_charts_flip(timeperiod=14, candle_smoothing=1)[-1] > 0" },
+        ],
+      },
+      {
         key: "obv_macd",
         name: "OBV MACD",
         description: "MACD computed on On-Balance Volume — volume-driven momentum.",

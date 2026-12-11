@@ -1,8 +1,7 @@
 // Client side of nightly screen alerts (docs/screen-alerts-plan.md):
-// /api/alerts calls, the unread-count hook behind the nav bell, and the
-// "open this screen with the alert's settings" hand-off that PagePresets
-// consumes on mount.
-import { useEffect, useState } from "react";
+// /api/alerts calls, and the "open this screen with the alert's settings"
+// hand-off that PagePresets consumes on mount.
+import { useEffect } from "react";
 import { API_BASE } from "@/lib/queryClient";
 import type { AlertDefinition, AlertInboxHit } from "@shared/alerts";
 import { alertSpecMetricHint } from "@/lib/alertApplyMetric";
@@ -26,7 +25,8 @@ async function call<T = any>(method: "GET" | "POST", url: string, body?: unknown
   return j as T;
 }
 
-export const listAlerts = () => call<{ alerts: AlertWithUnread[]; run: AlertRunState }>("GET", "/api/alerts");
+/** `inboxWaiting`: runs whose card the Stock Alerts Inbox doesn't have yet. */
+export const listAlerts = () => call<{ alerts: AlertWithUnread[]; run: AlertRunState; inboxWaiting?: number }>("GET", "/api/alerts");
 export async function createAlert(a: { name: string; screenId: string; route: string; presetKey?: string | null; config: unknown; spec: unknown; mode?: "new" | "every" }) {
   const r = await call<{ alert: AlertDefinition }>("POST", "/api/alerts", a);
   notifyChanged();
@@ -40,7 +40,7 @@ export async function updateAlert(id: number, patch: Partial<Pick<AlertDefinitio
 export async function deleteAlert(id: number) { await call("POST", `/api/alerts/${id}/delete`); notifyChanged(); }
 export const runAlertsNow = (ids?: number[]) => call<{ started: boolean; run: AlertRunState; message?: string }>("POST", "/api/alerts/run", ids ? { ids } : {});
 /** Inbox filter, applied server-side (listing AND "mark these read"). */
-export interface HitFilter { alertId?: number; unread?: boolean; screenId?: string; dir?: "long" | "short"; q?: string }
+export interface HitFilter { alertId?: number; runId?: number; unread?: boolean; screenId?: string; dir?: "long" | "short"; q?: string }
 export const listHits = (q: HitFilter & { limit?: number } = {}) => {
   const p = new URLSearchParams();
   if (q.alertId) p.set("alertId", String(q.alertId));
@@ -54,23 +54,6 @@ export const listHits = (q: HitFilter & { limit?: number } = {}) => {
 export const listRuns = (id: number) => call<{ runs: { id: number; ran_at: string; data_date: string | null; hit_count: number; new_count: number; ms: number; error: string | null }[] }>("GET", `/api/alerts/runs/${id}`);
 export async function markRead(q: { ids?: number[]; all?: boolean; alertId?: number; filter?: HitFilter }) { await call("POST", "/api/alerts/hits/read", q); notifyChanged(); }
 
-/** Unread hit count for the nav bell: polled every 5 min, on focus, and on local changes. */
-export function useUnreadAlerts(): { unread: number; latest: string | null } {
-  const [v, setV] = useState<{ unread: number; latest: string | null }>({ unread: 0, latest: null });
-  useEffect(() => {
-    let alive = true;
-    const load = () => call<{ unread: number; latest: string | null }>("GET", "/api/alerts/unread-count")
-      .then((r) => { if (alive) setV({ unread: r.unread ?? 0, latest: r.latest ?? null }); })
-      .catch(() => {});
-    load();
-    const t = setInterval(load, 5 * 60_000);
-    window.addEventListener("focus", load);
-    window.addEventListener("hashchange", load); // page changes (e.g. opening /alerts after a run)
-    window.addEventListener(ALERTS_CHANGED_EVENT, load);
-    return () => { alive = false; clearInterval(t); window.removeEventListener("focus", load); window.removeEventListener("hashchange", load); window.removeEventListener(ALERTS_CHANGED_EVENT, load); };
-  }, []);
-  return v;
-}
 
 // ── open a screen with an alert's settings ──
 const APPLY_KEY = "reit-viz:alert-apply";

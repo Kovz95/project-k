@@ -4,19 +4,29 @@
 // Inbox in the small window. The viz window handles these messages in
 // onMainWindowMessage (./inbox-window.tsx).
 import { sendConfigToCharts, type ChartIndicatorHandoff } from "@/lib/chartIndicatorHandoff";
+import { isScreenOpen, openScreen, type ScreenOpen } from "./open-screen";
+import { isSetupPage, openSetupInNewWindow, type SetupHandoff } from "./setup-handoff";
 
 export type MainWindowMessage =
   /** A section page, e.g. "/alerts/history?ticker=AAPL". */
   | { type: "stock-alerts:navigate"; href: string }
   /** Open Charts with this research view (sendConfigToCharts' payload). */
   | { type: "stock-alerts:charts"; payload: Omit<ChartIndicatorHandoff, "createdAt"> }
+  /** Open a Setups page on this stock (viz/setup-handoff.ts). */
+  | { type: "stock-alerts:setup"; handoff: SetupHandoff }
+  /** Open the screen a nightly screen's card is from (viz/open-screen.ts). */
+  | { type: "stock-alerts:screen"; open: ScreenOpen }
   /** Just bring viz forward. */
   | { type: "stock-alerts:focus" };
 
-const MESSAGE_TYPES = new Set(["stock-alerts:navigate", "stock-alerts:charts", "stock-alerts:focus"]);
+const MESSAGE_TYPES = new Set(["stock-alerts:navigate", "stock-alerts:charts", "stock-alerts:setup", "stock-alerts:screen", "stock-alerts:focus"]);
 
 export function isMainWindowMessage(data: unknown): data is MainWindowMessage {
-  return !!data && typeof data === "object" && MESSAGE_TYPES.has((data as { type?: unknown }).type as string);
+  if (!data || typeof data !== "object") return false;
+  const m = data as { type?: unknown; handoff?: { page?: unknown }; open?: unknown };
+  if (m.type === "stock-alerts:setup") return isSetupPage(m.handoff?.page);
+  if (m.type === "stock-alerts:screen") return isScreenOpen(m.open);
+  return MESSAGE_TYPES.has(m.type as string);
 }
 
 /** The viz window to send to: the pop-out's opener, or for the Keep-on-top
@@ -54,5 +64,7 @@ export function sendToMainWindow(msg: MainWindowMessage): void {
   }
   // The viz window it came from is gone: open a new one.
   if (msg.type === "stock-alerts:charts") sendConfigToCharts(msg.payload, { newWindow: true });
+  else if (msg.type === "stock-alerts:setup") openSetupInNewWindow(msg.handoff);
+  else if (msg.type === "stock-alerts:screen") void openScreen(msg.open, { newWindow: true });
   else window.open(msg.type === "stock-alerts:navigate" ? sectionUrl(msg.href) : `${window.location.origin}/#/`, "_blank");
 }

@@ -1,12 +1,12 @@
 // "Create alert" from viz's Charts and screeners (merge plan P7): opens the
 // Stock Alerts Add Alert page pre-filled through its URL (the alert app's
 // AddAlertPrefill reads ?ticker=, ?ticker2=, ?timeframe=, ?conditions=,
-// ?once= and ?from=, then clears them). Nothing is saved until the user
+// ?groups=, ?once=, ?from= and ?note=, then clears them). Nothing is saved until the user
 // presses "Add alert" there.
 //
-// A Universal Screener row also carries its signal where the alert app has the
-// same condition: viz/universal-prefill.ts (kept apart so Charts doesn't load
-// the signal catalog).
+// Rows that carry their conditions too: the Universal Screener
+// (viz/universal-prefill.ts), MTF Setups (viz/setup-prefill.ts) and the Stock
+// Screener (viz/screener-prefill.ts), kept apart so Charts loads none of them.
 
 import { BellPlus } from "lucide-react";
 import type { ConditionEntry } from "@/stock-alerts/app/alerts/add/_components/types";
@@ -20,10 +20,14 @@ export interface AlertPrefill {
   symbol: string;
   timeframe?: "1h" | "1d" | "1wk" | "1mo";
   conditions?: AlertCondition[];
+  /** Conditions on more than one timeframe, all required: one entry per timeframe, finest first. */
+  groups?: { timeframe: "1h" | "1d" | "1wk" | "1mo"; conditions: AlertCondition[] }[];
   /** Alert once per setup (trigger_on_change). */
   once?: boolean;
   /** Where it came from, shown on Add Alert ("Charts", "Universal Screener: RSI 14 …"). */
   from: string;
+  /** What couldn't be carried over, and why: shown on Add Alert. */
+  note?: string;
 }
 
 /** The Add Alert URL (section-relative) for a pre-fill. */
@@ -34,8 +38,10 @@ export function addAlertHref(p: AlertPrefill): string {
   if (b) q.set("ticker2", toAlertTicker(b));
   if (p.timeframe) q.set("timeframe", p.timeframe);
   if (p.conditions?.length) q.set("conditions", JSON.stringify(p.conditions));
+  if (p.groups?.length) q.set("groups", JSON.stringify(p.groups));
   if (p.once) q.set("once", "1");
   q.set("from", p.from);
+  if (p.note) q.set("note", p.note);
   return `/alerts/add?${q.toString()}`;
 }
 

@@ -1,6 +1,6 @@
 // Reconstructed from recovered-bundle/index-CsG73Aq_.js on 2025-01-31
 import { lazy, Suspense } from "react";
-import { Switch, Route, Router, Link, useLocation } from "wouter";
+import { Switch, Route, Router, Link, Redirect, useLocation } from "wouter";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -45,7 +45,7 @@ import {
   BellRing,
 } from "lucide-react";
 import DataManager from "@/components/DataManager";
-import AlertsNavButton from "@/components/AlertsNavButton";
+
 import { SECTION_PALETTE_PAGES } from "@/stock-alerts/shell/pages";
 import ThemeToggle from "@/components/ThemeToggle";
 import { TimeZonePicker } from "@/components/TimeZonePicker";
@@ -77,7 +77,7 @@ const Ranking = lazy(() => import("@/pages/Ranking"));
 const WeeklyRanks = lazy(() => import("@/pages/WeeklyRanks"));
 const DailyRanks = lazy(() => import("@/pages/DailyRanks"));
 const Book = lazy(() => import("@/pages/Book"));
-const MarketHours = lazy(() => import("@/pages/MarketHours"));
+const HoursPage = lazy(() => import("@/components/HoursPage"));
 const PairRank = lazy(() => import("@/pages/PairRank"));
 const Scatter = lazy(() => import("@/pages/Scatter"));
 const Pairs = lazy(() => import("@/pages/Pairs"));
@@ -128,7 +128,7 @@ const MaSlope = lazy(() => import("@/pages/MaSlope"));
 const DataExplorer = lazy(() => import("@/pages/DataExplorer"));
 const PCA = lazy(() => import("@/pages/PCA"));
 const Walls = lazy(() => import("@/pages/Walls"));
-const Alerts = lazy(() => import("@/pages/Alerts"));
+
 // The stock alert app's pages (docs/stock-alerts-merge-plan.md).
 const StockAlertsSection = lazy(() => import("@/stock-alerts/shell/StockAlertsSection"));
 // App-wide: the inbox live provider + toasts, and the unread badge on the nav entry.
@@ -526,7 +526,7 @@ function NavBar() {
         <TimeZonePicker variant="nav" />
         {/* Dark / Light / System (docs/light-mode-plan.md) */}
         <ThemeToggle />
-        <AlertsNavButton />
+
         <WorkspaceManager compact />
         <UploadStatus />
         <DataManager />
@@ -710,7 +710,7 @@ const NUM_NAV = [
 const PAGES = [
   { path: "/", label: "Charts" },
   { path: "/walls", label: "Walls" },
-  { path: "/alerts", label: "Screen Alerts" },
+
   ...SECTION_PALETTE_PAGES,
   { path: "/universe", label: "Universe" },
   { path: "/ranking", label: "Ranking" },
@@ -734,7 +734,7 @@ const PAGES = [
   { path: "/pair-ratios", label: "Pair Ratios (Pair Rank tab)" },
   { path: "/screeners", label: "All Screeners" },
   { path: "/universal-screener", label: "Universal Hit-Rate Screener" },
-  { path: "/scanner", label: "Scanner" },
+  { path: "/scanner", label: "Reversion Scanner (was Scanner)" },
   { path: "/gap-analysis", label: "Gap Analysis" },
   { path: "/gap-fill", label: "Gap Fill (Gap Analysis › Open gaps)" },
   { path: "/fib-analysis", label: "Fibonacci Analysis" },
@@ -866,10 +866,11 @@ function AppShell() {
               <Route path="/weekly-ranks" component={WeeklyRanks} />
               <Route path="/daily-ranks" component={DailyRanks} />
               <Route path="/book" component={Book} />
-              <Route path="/market-hours" component={MarketHours} />
+              <Route path="/market-hours">{() => <HoursPage initial="market" />}</Route>
               <Route path="/pair-rank">{() => <PairRank />}</Route>
               <Route path="/walls" component={Walls} />
-              <Route path="/alerts" component={Alerts} />
+              {/* Screen Alerts is the Stock Alerts section's Nightly Screens now. */}
+              <Route path="/alerts">{() => <Redirect to="/stock-alerts/alerts/screens" replace />}</Route>
               <Route path="/wall/:wallId/overview" component={WallOverview} />
               <Route path="/wall/:wallId/:page" component={WallPage} />
               <Route path="/scatter" component={Scatter} />

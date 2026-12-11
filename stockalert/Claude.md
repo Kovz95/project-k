@@ -159,7 +159,7 @@ Envoy fronts all four on **:8081** and routes by proto path prefix.
 | Service | Proto package | Envoy route prefix | Notes |
 |---------|---------------|--------------------|-------|
 | **AlertService** | `stockalert.alert.v1` | `/stockalert.alert.v1.AlertService/` | Alert CRUD, search (streaming), bulk ops, dashboard/audit analytics, portfolios, `EvaluateExchange` (sync eval + Discord). Depends on `alert.Checker`, `discord.Router/Accumulator`, FMP. `CreateAlert`/`UpdateAlert` set exchange + country from the ticker's `stock_metadata` listing (ratio: first leg), overriding the client; Create rejects a ticker with no listing and no exchange, since no job would ever evaluate it (`listing.go`). |
-| **PriceService** | `stockalert.price.v1` | `/stockalert.price.v1.PriceService/` | Metadata, DB stats, stale scans, `UpdatePrices` (streaming progress), `RunScan`, ticker delete, `GetBreadth` (share of each group above its moving averages, for viz's Breadth page: the maths in `indicator/breadth`, members and closes in `apps/grpc/price_service/breadth.go`, which keeps every ticker's whole daily history in memory (closes, plus highs, lows and volume for FRAMA, T3 and VWMA), about 500 MB with its cached states and up to ~1 GB during a big study, under `GOMEMLIMIT=1GiB`, reloaded in the background every 30 min; the drill-down's forward-return study is `indicator/breadth/study.go`). Envoy timeout **600s** (long streams). |
+| **PriceService** | `stockalert.price.v1` | `/stockalert.price.v1.PriceService/` | Metadata, DB stats, stale scans, `UpdatePrices` (streaming progress), `RunScan` (for single symbols it also returns how many names it `checked`, and each one it couldn't with the reason: a caller that filters on the scan must not read those as "no"), `GetConditionHistory` (every past bar a set of conditions turned true on for one name or ratio, and the 5/10/20/60-day returns after it beside any day's: `condition_history.go`, which gives each bar only the look-back a live alert would have), ticker delete, `GetBreadth` (share of each group above its moving averages, for viz's Breadth page: the maths in `indicator/breadth`, members and closes in `apps/grpc/price_service/breadth.go`, which keeps every ticker's whole daily history in memory (closes, plus highs, lows and volume for FRAMA, T3 and VWMA), about 500 MB with its cached states and up to ~1 GB during a big study, under `GOMEMLIMIT=1GiB`, reloaded in the background every 30 min; the drill-down's forward-return study is `indicator/breadth/study.go`). Envoy timeout **600s** (long streams). |
 | **DiscordConfigService** | `stockalert.discord.v1` | `/stockalert.discord.v1.DiscordConfigService/` | Per-timeframe webhook config (hourly/daily/weekly), custom channels, routing resolution + test messages. |
 | **InboxService** | `stockalert.inbox.v1` | `/stockalert.inbox.v1.InboxService/` | In-app alert channels: channel CRUD/reorder, economy route matrix, additive rules, feed (keyset paging), unread counts + read state, starring (`StarNotification`, the Starred view), routing preview, test message, import from Discord, and the live `StreamNotifications` stream (Envoy routes it with no timeout). **Hosted by the discord_service binary** (no container of its own); it also runs the retention cleanup (`INBOX_RETENTION_DAYS`). See "In-app alert channels" below. |
 | **SchedulerService** | `stockalert.scheduler.v1` | `/stockalert.scheduler.v1.SchedulerService/` | `GetSchedulerStatus`, `GetExchangeSchedule`, `Start/StopScheduler`, `RunExchangeJob`, `ListQueueTasks`. Talks to Asynq (Redis) + Postgres. |
@@ -303,7 +303,10 @@ Routes (under `#/stock-alerts`) include: the dashboard, `/alerts` (+ `/add`,
   gRPC healthchecks in `docker-compose.yml` have a 5-minute `start_period`;
   Envoy waits for all four to be healthy. Keep a data migration well inside
   that on the prod VPS, which runs several times slower than a dev machine
-  (migration 014 took 13 s locally and over 55 s on prod).
+  (migration 014 took 13 s locally and over 55 s on prod). On a pull request,
+  `stockalert-ci.yml` applies the branch's migrations to a throwaway Postgres
+  holding `main`'s schema, replays the new ones, and runs the inbox's database
+  tests there; `*_integration_test.go` skips everywhere else.
   When adding DDL: add it to **both** `schema.sql` (for fresh databases) and a
   new numbered migration, and **write it idempotently** (`CREATE ... IF NOT
   EXISTS`, `ADD COLUMN IF NOT EXISTS`, guarded `DO $$` blocks) — migrations
@@ -382,6 +385,13 @@ Routes (under `#/stock-alerts`) include: the dashboard, `/alerts` (+ `/add`,
   without a timeframe matches every rule), as `source = 'system'` rows with a
   `system` JSON payload, and are left out of "All alerts" and its unread
   count. Managed on the System tab of `/inbox/channels`.
+- Nightly screens (`inbox/screen.go`, migration 022): viz runs saved screens on
+  its own data and posts what each newly found with `PostScreenResult`
+  (discord_service `inbox_screen.go`), one `source = 'screen'` row per screen and
+  run with a `screen` JSON payload. `dedup_key` names the run, so viz can post
+  again after an unclear failure. They're in "All alerts" and in channels with a
+  `screen` rule (value = one screen's id, '' = all; the migration makes a
+  "Screens" channel with one), and no other rule kind applies. Never in Discord.
 - Starring (P6): `StarNotification` sets `starred_at`; `ListNotifications`
   with `starred` lists them from every channel (`/inbox?view=starred`, not
   read-tracked), and retention keeps them. `/inbox` keyboard shortcuts are

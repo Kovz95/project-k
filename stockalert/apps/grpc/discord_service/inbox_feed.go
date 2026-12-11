@@ -38,6 +38,7 @@ type notificationRow struct {
 	Conditions []byte
 	Starred    bool
 	System     []byte
+	Screen     []byte
 	ChannelIds []string
 }
 
@@ -83,6 +84,15 @@ func toProtoNotification(r notificationRow) *inboxv1.InboxNotification {
 			sys = &inboxv1.InboxSystemEvent{Kind: ev.Kind, Level: ev.Level, Title: ev.Title, Lines: ev.Lines}
 		}
 	}
+	var screen *inboxv1.InboxScreenResult
+	if len(r.Screen) > 0 {
+		var res inbox.ScreenResult
+		if err := json.Unmarshal(r.Screen, &res); err != nil {
+			log.Printf("inbox: notification %d: bad screen JSON: %v", r.ID, err)
+		} else {
+			screen = toProtoScreenResult(res)
+		}
+	}
 	return &inboxv1.InboxNotification{
 		Id:         r.ID,
 		CreatedAt:  pbTime(r.CreatedAt),
@@ -99,6 +109,7 @@ func toProtoNotification(r notificationRow) *inboxv1.InboxNotification {
 		Conditions: pc,
 		ChannelIds: append([]string{}, r.ChannelIds...),
 		System:     sys,
+		Screen:     screen,
 		Starred:    r.Starred,
 	}
 }

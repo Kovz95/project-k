@@ -14,8 +14,9 @@ import {
   type ImportedChannel,
 } from "../gen/inbox/v1/inbox";
 
-/** "system" routes worker status events; its value is the lowest level shown. */
-export type InboxRuleKind = "condition" | "ticker" | "pair" | "portfolio" | "all" | "system";
+/** "system" routes worker status events; its value is the lowest level shown.
+ *  "screen" routes viz's nightly screens; its value is one screen's id, "" = all. */
+export type InboxRuleKind = "condition" | "ticker" | "pair" | "portfolio" | "all" | "system" | "screen";
 
 /** Worker status levels, lowest first: a system rule shows its level and above. */
 export type InboxSystemLevel = "info" | "warning" | "error";
@@ -114,10 +115,33 @@ export type InboxSystemEventData = {
   lines: string[];
 };
 
+/** One name a nightly screen found. */
+export type InboxScreenHitData = {
+  subject: string; // viz's ticker, or "A/B"
+  label: string;
+  direction: number; // 1 bullish, -1 bearish, 0 neutral
+  date: string;
+  detail: string;
+};
+
+/** What one of viz's nightly screens newly found in one run. */
+export type InboxScreenResultData = {
+  screenId: number;
+  runId: number;
+  name: string;
+  kind: string; // the page it's from, e.g. "MA Slope"
+  route: string;
+  newCount: number;
+  hits: InboxScreenHitData[]; // the first of them
+  subjects: string[]; // every new name
+  ranAt: string | null;
+  dataDate: string;
+};
+
 export type InboxNotificationData = {
   id: number;
   createdAt: string | null;
-  source: string; // scheduler | manual_eval | test | system
+  source: string; // scheduler | manual_eval | test | system | screen
   alertId: string;
   alertName: string;
   ticker: string;
@@ -132,6 +156,8 @@ export type InboxNotificationData = {
   starred: boolean;
   /** Set for a worker status event (source "system"); null for an alert. */
   system: InboxSystemEventData | null;
+  /** Set for a nightly screen's result (source "screen"); null for anything else. */
+  screen: InboxScreenResultData | null;
 };
 
 export type InboxFeedPage = {
@@ -150,6 +176,7 @@ const KIND_TO_PROTO: Record<InboxRuleKind, RuleKind> = {
   portfolio: RuleKind.RULE_KIND_PORTFOLIO,
   all: RuleKind.RULE_KIND_ALL,
   system: RuleKind.RULE_KIND_SYSTEM,
+  screen: RuleKind.RULE_KIND_SCREEN,
 };
 
 function kindFromProto(k: RuleKind): InboxRuleKind {
@@ -164,6 +191,8 @@ function kindFromProto(k: RuleKind): InboxRuleKind {
       return "portfolio";
     case RuleKind.RULE_KIND_SYSTEM:
       return "system";
+    case RuleKind.RULE_KIND_SCREEN:
+      return "screen";
     default:
       return "all";
   }

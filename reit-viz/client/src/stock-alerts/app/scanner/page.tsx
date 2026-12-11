@@ -1,6 +1,6 @@
 // Ported from stockalert/apps/ui/web/app/scanner/page.tsx (the Next UI, deleted in P8 Step 5).
 import * as React from "react";
-import { useAtomValue, useSetAtom } from "jotai";
+import { useAtom, useAtomValue, useSetAtom } from "jotai";
 import { useFullStockMetadata } from "@/stock-alerts/lib/hooks/useStockDatabase";
 import { usePortfolios } from "@/stock-alerts/lib/hooks/useAlertHistory";
 import { runScan } from "@/stock-alerts/actions/scanner-actions";
@@ -54,6 +54,7 @@ import {
   scannerRatioGroupTickersAtom,
   scannerUniverseSourceAtom,
   scannerSymbolListAtom,
+  scannerUniverseKeyAtom,
   scannerTimeframeAtom,
   scannerLastScanAtom,
   scannerLookbackDaysAtom,
@@ -74,6 +75,7 @@ import {
   type ScannerUniverseSource,
 } from "@/stock-alerts/lib/store/scanner";
 import { ScannerSymbolPicker } from "@/stock-alerts/app/scanner/_components/ScannerSymbolPicker";
+import { AlertUniversePicker, FillFromUniverse, UnmatchedNames, useAlertUniverse } from "@/stock-alerts/viz/universe/alert-universe";
 import {
   useScannerPresets,
   useSaveScannerPreset,
@@ -193,6 +195,13 @@ function ScannerScanSetup({
     return rows.map((r) => r.symbol);
   }, [metadata, filters, portfolioId, selectedPortfolio]);
 
+  const [universeKey, setUniverseKey] = useAtom(scannerUniverseKeyAtom);
+  const list = useAlertUniverse(universeKey, !pairMode && universeSource === "universe");
+  const listed = React.useMemo(() => {
+    const set = new Set(filteredSymbols);
+    return (list.symbols ?? []).filter((s) => set.has(s)).length;
+  }, [list.symbols, filteredSymbols]);
+
   const field = "flex flex-col gap-1.5";
 
   return (
@@ -232,11 +241,19 @@ function ScannerScanSetup({
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="filters">Filters &amp; portfolio</SelectItem>
+                <SelectItem value="universe">Book, basket or tag</SelectItem>
                 <SelectItem value="symbols">Specific symbols</SelectItem>
               </SelectContent>
             </Select>
           )}
         </div>
+
+        {!pairMode && universeSource === "universe" && (
+          <div className={field}>
+            <Label className="text-xs">List</Label>
+            <AlertUniversePicker value={universeKey} onPick={setUniverseKey} testId="scanner-universe" />
+          </div>
+        )}
 
         <div className={field}>
           <Label className="text-xs">Timeframe</Label>
@@ -281,6 +298,22 @@ function ScannerScanSetup({
 
       {!pairMode && universeSource === "symbols" && <ScannerSymbolPicker />}
 
+      {!pairMode && universeSource === "universe" && (
+        <div className="space-y-2" data-testid="scanner-universe-status">
+          <p className="text-xs text-muted-foreground">
+            {list.loading
+              ? "Looking the names up…"
+              : list.problem ?? (
+                  <>
+                    Scanning <b className="text-foreground">{listed}</b> of the {list.symbols?.length ?? 0} names in {list.universe.label}
+                    {listed < (list.symbols?.length ?? 0) ? "; the filters on the left leave out the rest." : ". The filters on the left narrow it."}
+                  </>
+                )}
+          </p>
+          <UnmatchedNames unmatched={list.unmatched} requested={list.requested} testId="scanner-universe-unmatched" />
+        </div>
+      )}
+
       {pairMode && pairSource === "group" && (
         <div className="space-y-2 rounded-md border bg-muted/20 p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -295,6 +328,7 @@ function ScannerScanSetup({
               Fill from filtered symbols ({filteredSymbols.length.toLocaleString()})
             </Button>
           </div>
+          <FillFromUniverse onFill={(symbols) => setGroupText(symbols.join(", "))} testId="scanner-fill" />
           <Textarea
             className="h-24 font-mono text-xs"
             placeholder="AAPL, MSFT, GOOGL — comma, space, or newline separated"
@@ -343,6 +377,8 @@ function RunScanSection({
   const groupText = useAtomValue(scannerRatioGroupTickersAtom);
   const universeSource = useAtomValue(scannerUniverseSourceAtom);
   const symbolList = useAtomValue(scannerSymbolListAtom);
+  const universeKey = useAtomValue(scannerUniverseKeyAtom);
+  const { symbols: listSymbols } = useAlertUniverse(universeKey, !pairMode && universeSource === "universe");
   const conditions = useAtomValue(scannerConditionsAtom);
   const combinationLogic = useAtomValue(scannerCombinationLogicAtom);
   const enableMixedTimeframe = useAtomValue(scannerEnableMixedTimeframeAtom);
@@ -377,8 +413,13 @@ function RunScanSection({
         rows = rows.filter((r) => set.has(r.symbol));
       }
     }
+    if (universeSource === "universe") {
+      // No answer yet, or a deleted basket: nobody, never everybody.
+      const set = new Set(listSymbols ?? []);
+      rows = rows.filter((r) => set.has(r.symbol));
+    }
     return rows.map((r) => r.symbol).slice(0, MAX_TICKERS);
-  }, [universeSource, symbolList, metadata, filters, portfolioId, portfolioOptions]);
+  }, [universeSource, symbolList, listSymbols, metadata, filters, portfolioId, portfolioOptions]);
 
   const pairsForScan = React.useMemo(() => {
     if (!pairMode) return [];
@@ -445,6 +486,10 @@ function RunScanSection({
       combinationLogic: combinationLogic || "AND",
       timeframe,
       mixed: enableMixedTimeframe,
+      groups: mixedTimeframeParams
+        ? mixedTimeframeParams.timeframeGroups.map((g) => ({ timeframe: g.timeframe, conditions: g.conditions, logic: g.combinationLogic }))
+        : [{ timeframe, conditions: [...conditions], logic: combinationLogic || "AND" }],
+      groupLogic: interGroupLogic,
     });
     const symbolBatches = pairMode ? [] : chunk(filteredSymbolsForScan, SCAN_BATCH_SIZE);
     const pairBatches = pairMode ? chunk(pairsForScan, SCAN_BATCH_SIZE) : [];
@@ -632,6 +677,7 @@ function ScannerPresetSection() {
   const ratioGroupTickers = useAtomValue(scannerRatioGroupTickersAtom);
   const universeSource = useAtomValue(scannerUniverseSourceAtom);
   const symbolList = useAtomValue(scannerSymbolListAtom);
+  const [universeKey, setUniverseKey] = useAtom(scannerUniverseKeyAtom);
   const setPairMode = useSetAtom(scannerPairModeAtom);
   const setPairSource = useSetAtom(scannerPairSourceAtom);
   const setRatioGroupTickers = useSetAtom(scannerRatioGroupTickersAtom);
@@ -656,6 +702,7 @@ function ScannerPresetSection() {
       ratioGroupTickers,
       universeSource,
       symbolList,
+      universeKey,
       savedAt: new Date().toISOString(),
     };
     savePreset.mutate(preset, {
@@ -687,6 +734,7 @@ function ScannerPresetSection() {
     setRatioGroupTickers(p.ratioGroupTickers ?? "");
     setUniverseSource(p.universeSource ?? "filters");
     setSymbolList(p.symbolList ?? "");
+    setUniverseKey(p.universeKey ?? "");
     setSelectedPreset("");
   };
 
