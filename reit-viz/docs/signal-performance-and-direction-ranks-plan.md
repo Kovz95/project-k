@@ -358,14 +358,14 @@ Each step ships and is checked on its own. Steps 5 and 6 don't depend on 1 to 4,
 ### 12.4 Checked on prod (2026-12-11, after pull request 7's deploy)
 
 - The live checker passed 152 of 152, and no saved setting changed.
-- The backfill named about 28,800 triggers of deleted trendline alerts, back to the June snapshot's.
+- The backfill named about 28,800 triggers of trendline alerts deleted since.
 - Direction Ranks' first run on FMP's hourly prices: 69 names, 2,346 pairs, 27 seconds. JAN is left out: too little weekly
   history.
 - A minute after the restart price_service held about 1 GB, most of it Breadth's panel.
 
 ### 12.5 The comparison was unfair, and how it was fixed (2026-12-11)
 
-The first look at prod, an hour after the deploy, had two signals "Working" (1H and 1D RSI under 30) and one "Backwards"
+The first look at prod, minutes after the deploy, had two signals "Working" (1H and 1D RSI under 30) and one "Backwards"
 (1W HARSI turned down). But every signal's names beat their group, the overbought ones too. The cause: **the names with alerts
 beat US real estate on any day at all.** On the June prices, May 2021 to June 2026, 58 of 187 names:
 
