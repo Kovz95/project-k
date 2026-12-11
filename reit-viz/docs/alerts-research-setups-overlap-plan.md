@@ -190,7 +190,8 @@ Each step ships alone and is useful alone. No page is removed by any of them.
 
 ## 9. What is built
 
-All six steps were built on 2026-12-11, on the branch `feat/alerts-research-setups`. **Not deployed yet.**
+All six steps were built on 2026-12-11, on the branch `feat/alerts-research-setups` (pull request 5). **Not
+deployed yet.**
 
 | Step | Where it lives | Differences from the plan |
 |---|---|---|
@@ -206,11 +207,10 @@ condition can turn true on different dates in the two apps near a dividend, even
 The parity test compares formulas on the same bars, so it can't show this.
 
 **Checked before deploying.** The type-check, every test CI runs, every Go module's tests, and the pages in a
-browser against a stand-in alert engine with made-up answers.
+browser against a stand-in alert engine with made-up answers. The pull request's checks ran migration 022 and the
+inbox's database tests on a throwaway Postgres: on `main`'s schema, on a new database, and the migration twice.
 
-**Not checked before deploying**, because it needs the alert app's own database:
-- Migration 022 and the new inbox queries have never run. A migration that fails stops the alert services from
-  starting, so this is the one to watch.
+**Not checked before deploying**, because it needs the alert app's own data:
 - `RunScan`'s new fields and `GetConditionHistory` have only run on made-up bars in Go tests.
 - §8's "same list as the Scanner" and "dates match the 250-bar look-back". `verify-stock-alerts.mjs` now checks
   both on prod.
