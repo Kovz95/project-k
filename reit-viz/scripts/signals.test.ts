@@ -45,7 +45,7 @@ const always = (t: Trend): TrendOf => () => t;
 const HORIZONS = [1, 2, 3, 5, 10, 15, 20, 30, 40, 60];
 const row = (day: string, over: Partial<SignalFireRow> = {}): SignalFireRow => ({
   signal: 0, symbol: "PLD", day, firedAtMs: Date.parse(`${day}T21:40:00Z`), held: false, reading: 28, alertId: "a1", entryDay: day,
-  returns: HORIZONS.map(() => 0.01), excess: HORIZONS.map(() => 0.01), since: 0.02, excessSince: 0.01, ...over,
+  returns: HORIZONS.map(() => 0.01), excess: HORIZONS.map(() => 0.01), usual: HORIZONS.map(() => 0), since: 0.02, excessSince: 0.01, ...over,
 });
 
 test("a run of days counts once, and so do two alerts on the same thing", () => {
@@ -66,6 +66,15 @@ test("edge is measured the way the signal is read", () => {
   close(observe(f, 3, "down")!.edge, 0.03);
   close(observe(f, 3, "up")!.edge, -0.03);
   assert.equal(observe(f, 3, "watch")!.edge, null);
+  // Less what the stock does against its group on any day: it usually trails by 1%, or leads by 1%.
+  close(observe({ ...f, usual: HORIZONS.map(() => -0.01) }, 3, "down")!.edge, 0.02);
+  close(observe({ ...f, usual: HORIZONS.map(() => 0.01) }, 3, "down")!.edge, 0.04);
+  // A pair's is taken off already; a stock whose usual lead isn't known can't be judged, but its plain return stands.
+  close(observe({ ...f, usual: null }, 3, "down")!.edge, 0.03);
+  for (const usual of [[], HORIZONS.map(() => null)]) {
+    const o = observe({ ...f, usual }, 3, "down")!;
+    assert.deepEqual([o.edge, o.excess, o.usual, o.ret], [null, null, null, 0.01]);
+  }
   assert.equal(observe(row("2026-03-02", { entryDay: null }), 3, "up"), null);
   assert.equal(observe(row("2026-03-02", { returns: HORIZONS.map(() => null) }), 3, "up"), null);
   // Monday and the Sunday after it are one week; the next Monday isn't.
@@ -103,7 +112,7 @@ test("the t value allows for fires that share a week", () => {
   assert.equal(clusteredT(Array.from({ length: 20 }, (_, i) => ({ week: i, value: 0.01 })), 5), null); // no spread at all
 });
 
-const stat = (over: Partial<HorizonStats> = {}): HorizonStats => ({ days: 10, n: 100, ret: 0.01, nEdge: 100, excess: 0.01, edge: 0.01, median: 0.01, beat: 0.6, t: 3, weeks: 50, halves: [0.01, 0.01], ...over });
+const stat = (over: Partial<HorizonStats> = {}): HorizonStats => ({ days: 10, n: 100, ret: 0.01, nEdge: 100, excess: 0.01, usual: 0, edge: 0.01, median: 0.01, beat: 0.6, t: 3, weeks: 50, halves: [0.01, 0.01], ...over });
 
 test("the verdict rule", () => {
   assert.equal(verdict(stat(), "up"), "working");
@@ -120,18 +129,18 @@ test("the verdict rule", () => {
 test("the sentence at the top", () => {
   const r = (label: string, v: ReturnType<typeof verdict>, over = {}) => ({ label, verdict: v, judged: stat(over) });
   assert.equal(headline([]).text, "No signal has fired in this window.");
-  assert.equal(headline([r("A", "working"), r("B", "none"), r("C", "early")]).text, "1 of your 3 signals is beating its group: A.");
+  assert.equal(headline([r("A", "working"), r("B", "none"), r("C", "early")]).text, "1 of your 3 signals is beating its group by more than usual: A.");
   assert.equal(headline([r("A", "early"), r("B", "early")]).text, "Too early to say whether any of them works.");
   const none = headline([r("A", "none", { edge: 0.001, t: 1 }), r("B", "none", { edge: 0.004, t: 1.5 }), r("C", "backwards", { edge: -0.01 })]);
-  assert.equal(none.text, "None of your 3 signals is beating its group so far.");
-  assert.equal(none.detail, "Closest: B, +0.4% beyond its group after 10 days. Going the wrong way: C.");
+  assert.equal(none.text, "None of your 3 signals is beating its group by more than usual so far.");
+  assert.equal(none.detail, "Closest: B, +0.4% more than usual after 10 days. Going the wrong way: C.");
 });
 
 test("medians, halves and bins", () => {
   assert.equal(median([3, 1, 2]), 2);
   assert.equal(median([4, 1, 2, 3]), 2.5);
   assert.equal(median([]), null);
-  const o = (day: number, edge: number): Observation => ({ day, week: Math.floor(day / 7), ret: edge, excess: edge, edge });
+  const o = (day: number, edge: number): Observation => ({ day, week: Math.floor(day / 7), ret: edge, excess: edge, usual: 0, edge });
   const h = horizonStats([o(30, 4), o(1, 1), o(2, 2), o(2, 2), o(2, 2), o(40, 5)], 5);
   assert.deepEqual(h.halves, [1.75, 4.5]); // day 2 stays whole
   assert.equal(h.beat, 1);
@@ -173,7 +182,7 @@ function reply() {
     ],
     horizons: HORIZONS, fires: fires.sort((a, b) => a.day.localeCompare(b.day)),
     stocks: [["PLD", "Prologis", "Industrial and Warehouse Equity REITs"], ["BXP", "BXP", "Office Equity REITs"], ["O", "Realty Income", "NNN Equity REITs"]]
-      .map(([ticker, name, subindustry]) => ({ ticker, name, country: "UNITED STATES", sector: "Real Estate", subindustry, groupSize: 189 })),
+      .map(([ticker, name, subindustry]) => ({ ticker, name, country: "UNITED STATES", sector: "Real Estate", subindustry, groupSize: 189, usual: HORIZONS.map(() => 0), usualHourly: [] })),
     pricesTo: "2026-12-10", computedAtMs: 1, replayReady: true,
   } as any;
 }
@@ -189,7 +198,7 @@ test("the signals table", () => {
   // Too few live fires, so the verdict is the replay's, in the direction each is read.
   const [o, u] = t.rows;
   assert.deepEqual([u.verdict, u.from, o.verdict, o.from], ["working", "replay", "backwards", "replay"]);
-  assert.match(t.headline.text, /^1 of your 2 signals is beating its group: 1D RSI\(14\) under 30\.$/);
+  assert.match(t.headline.text, /^1 of your 2 signals is beating its group by more than usual: 1D RSI\(14\) under 30\.$/);
   assert.match(t.headline.detail, /Going the wrong way: 1D RSI\(14\) over 70/);
 
   const replay = signalTable(book, { source: "replay", windowDays: null, names: "all" }, "all", NOW);
@@ -208,13 +217,41 @@ test("a verdict doesn't move with the window, and follows how the signal is read
   assert.deepEqual(flipped.slice(0, 2).map((v) => v.verdict), ["watch", "working"]);
 });
 
+// What prod showed on 2026-12-11: the names with alerts beat US real estate on any
+// day, so oversold read "working" and overbought "backwards" with nothing behind either.
+test("names that always beat their group don't make a signal look good or bad", () => {
+  const rep = reply(), lead = HORIZONS.map((h) => 0.01 * h / 10); // what these fires beat it by, on average
+  for (const s of rep.stocks) s.usual = lead;
+  const book = unpack(rep, {}), [u, o] = verdicts(book);
+  assert.deepEqual([u.verdict, o.verdict], ["none", "none"]);
+  close(u.judged.usual, 0.01);
+  assert.ok(Math.abs(u.judged.edge!) < 0.002, `left with ${u.judged.edge}`);
+  const d = signalDetail(book, { source: "replay", windowDays: null, names: "all" }, `daily|${under}`, 10, always("up"), NOW);
+  close(d.path.find((p) => p.days === 10)!.expected, 0.03); // the group's 2% and the usual 1%
+  close(d.live.find((h) => h.days === 5)!.excess, 0.03 / 2 - 0.005);
+  close(signalDetail(book, { source: "live", windowDays: null, names: "all" }, `daily|${under}`, 10, always("up"), NOW).triggers[0].excess5, 0.03 / 2); // "vs group" is the plain difference
+  // Too little history to know what is usual: no verdict, rather than a flattering one.
+  for (const s of rep.stocks) s.usual = HORIZONS.map(() => NaN);
+  assert.deepEqual(verdicts(unpack(rep, {})).slice(0, 2).map((v) => v.verdict), ["early", "early"]);
+});
+
+test("an hourly signal uses the lead measured from hourly candles, and a pair none", () => {
+  const rep = reply();
+  rep.signals[0].timeframe = "hourly";
+  Object.assign(rep.stocks.find((s: any) => s.ticker === "PLD"), { usual: HORIZONS.map(() => 0.5), usualHourly: HORIZONS.map(() => 0.001) });
+  rep.fires.push({ ...rep.fires.find((f: any) => f.ticker === "PLD" && !f.replay), ticker2: "BXP" });
+  const { live } = unpack(rep, {});
+  assert.equal(live.find((f) => f.symbol === "PLD")!.usual![3], 0.001);
+  assert.equal(live.find((f) => f.symbol === "PLD/BXP")!.usual, null);
+});
+
 test("one signal's record", () => {
   const book = unpack(reply(), {}), q = { source: "replay" as const, windowDays: null, names: "all" };
   const d = signalDetail(book, q, `daily|${over}`, 10, always("up"), NOW);
   assert.equal(d.path[0].stock, 0);
   const ten = d.path.find((p) => p.days === 10)!;
-  close(ten.group, 0.02, 1e-9); // every fire's group made 0.2% a day
-  close(ten.stock! - ten.group!, d.replay[2].excess!, 1e-12);
+  close(ten.expected, 0.02, 1e-9); // every fire's group made 0.2% a day
+  close(ten.stock! - ten.expected!, d.replay[2].excess!, 1e-12);
   close(d.replay[2].edge, -d.replay[2].excess!, 1e-12);
   assert.equal(d.spread.reduce((a, b) => a + b.n, 0), 312);
   assert.ok(d.spread.slice(0, 10).reduce((a, b) => a + b.n, 0) > 200, "read down, most outcomes sit left of zero");

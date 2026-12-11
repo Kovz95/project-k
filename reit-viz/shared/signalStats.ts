@@ -4,8 +4,13 @@
 // the same code.
 //
 // Edge is the number everything is judged on: how far a stock beat the average of
-// its country and sector, in the direction the signal is read. Read "down", a stock
-// that lagged by 1% is an edge of +1%. Returns here are fractions.
+// its country and sector, less how far it beats them on any ordinary day, in the
+// direction the signal is read. Read "down", a stock that lagged by 1% more than
+// usual is an edge of +1%. Returns here are fractions.
+//
+// The ordinary day matters because watched names aren't a fair sample of their
+// group: on 2026-12-11 they beat US real estate by 0.4% over any 20 days, which
+// alone made an oversold signal look good and an overbought one look wrong.
 
 /** Which way a signal is read. "watch": it has no direction, so no edge and no verdict. */
 export type SignalRead = "up" | "down" | "watch";
@@ -32,7 +37,10 @@ export interface SignalFireRow {
   alertId: string;
   entryDay: string | null;
   returns: (number | null)[];
+  /** Beyond the rest of its group; a pair's, beyond its own ordinary days. */
   excess: (number | null)[];
+  /** How far the stock beats its group on an ordinary day, per horizon. Null for a pair: already taken off. */
+  usual: (number | null)[] | null;
   since: number | null;
   excessSince: number | null;
 }
@@ -63,7 +71,7 @@ export function firstOfEachRun(fires: SignalFireRow[], timeframeOf: (signal: num
 }
 
 /** One observation: what it did, and the week it was entered in. */
-export interface Observation { week: number; day: number; ret: number; excess: number | null; edge: number | null }
+export interface Observation { week: number; day: number; ret: number; excess: number | null; usual: number | null; edge: number | null }
 
 export interface HorizonStats {
   days: number;
@@ -73,8 +81,10 @@ export interface HorizonStats {
   ret: number | null;
   /** Fires that could be compared. */
   nEdge: number;
-  /** Average return beyond the group, whichever way it is read. */
+  /** Average return beyond the group and the stock's usual lead over it, whichever way it is read. */
   excess: number | null;
+  /** The usual lead that was taken off, on average. */
+  usual: number | null;
   edge: number | null;
   median: number | null;
   /** Share with a positive edge. */
@@ -96,13 +106,19 @@ export function median(xs: number[]): number | null {
 
 const signOf = (read: SignalRead) => (read === "up" ? 1 : read === "down" ? -1 : 0);
 
+/** What a fire did beyond its group and beyond its usual lead over it. Null when either isn't known. */
+export function beyondUsual(f: SignalFireRow, k: number): number | null {
+  const excess = f.excess[k], usual = f.usual ? f.usual[k] : 0;
+  return excess == null || usual == null ? null : excess - usual;
+}
+
 export function observe(f: SignalFireRow, k: number, read: SignalRead): Observation | null {
   const ret = f.returns[k];
   if (ret == null || !f.entryDay) return null;
-  const excess = f.excess[k];
+  const excess = beyondUsual(f, k);
   const day = dayNumber(f.entryDay);
   // Weeks run Monday to Sunday; day 0 was a Thursday.
-  return { week: Math.floor((day + 3) / 7), day, ret, excess, edge: excess == null || read === "watch" ? null : excess * signOf(read) };
+  return { week: Math.floor((day + 3) / 7), day, ret, excess, usual: excess == null ? null : f.usual?.[k] ?? 0, edge: excess == null || read === "watch" ? null : excess * signOf(read) };
 }
 
 /**
@@ -145,6 +161,7 @@ export function horizonStats(obs: Observation[], days: number): HorizonStats {
     ret: mean(obs.map((o) => o.ret)),
     nEdge: edges.length,
     excess: mean(excess),
+    usual: mean(obs.filter((o) => o.usual != null).map((o) => o.usual!)),
     edge: mean(edges.map((o) => o.edge)),
     median: median(edges.map((o) => o.edge)),
     beat: edges.length ? edges.filter((o) => o.edge > 0).length / edges.length : null,
@@ -202,14 +219,14 @@ export function headline(rows: { label: string; verdict: Verdict; judged: Horizo
   if (backwards.length) parts.push(`Going the wrong way: ${names(backwards)}.`);
   if (working.length) {
     if (early.length) parts.push(`${count(early.length)} ${early.length === 1 ? "has" : "have"} too few fires to judge.`);
-    return { text: `${working.length} of your ${count(judged.length)} ${working.length === 1 ? "is" : "are"} beating ${working.length === 1 ? "its" : "their"} group: ${names(working)}.`, detail: parts.join(" ") };
+    return { text: `${working.length} of your ${count(judged.length)} ${working.length === 1 ? "is" : "are"} beating ${working.length === 1 ? "its" : "their"} group by more than usual: ${names(working)}.`, detail: parts.join(" ") };
   }
   if (early.length === judged.length) {
     const { minFires, minWeeks } = VERDICT_RULES;
     return { text: "Too early to say whether any of them works.", detail: `A signal needs ${minFires} fires over ${minWeeks} different weeks first.` };
   }
   const best = judged.filter((r) => r.verdict === "none" && r.judged.edge != null && r.judged.edge > 0).sort((a, b) => (b.judged.t ?? 0) - (a.judged.t ?? 0))[0];
-  if (best) parts.unshift(`Closest: ${best.label}, ${pct(best.judged.edge!)} beyond its group after ${best.judged.days} days.`);
+  if (best) parts.unshift(`Closest: ${best.label}, ${pct(best.judged.edge!)} more than usual after ${best.judged.days} days.`);
   if (early.length) parts.push(`${count(early.length)} ${early.length === 1 ? "has" : "have"} too few fires to judge.`);
-  return { text: judged.length === 1 ? "Your one signal isn't beating its group so far." : `None of your ${count(judged.length)} is beating its group so far.`, detail: parts.join(" ") };
+  return { text: judged.length === 1 ? "Your one signal isn't beating its group by more than usual so far." : `None of your ${count(judged.length)} is beating its group by more than usual so far.`, detail: parts.join(" ") };
 }

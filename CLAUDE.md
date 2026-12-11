@@ -274,7 +274,8 @@ trading night by comparing every pair, with each stock's own reading against cas
   ticker has to rename it there too. Splitting and default reads: `stockalert/alert/signals.go`; a new two-sided indicator
   goes in its table (a test fails otherwise).
 - `PriceService.GetSignalFires` scores every fire from the next open against the same country and sector, and replays today's
-  signals over past prices. viz's server makes the tables (`server/stockAlerts/signals/`), the numbers and the **one verdict
+  signals over past prices. It also sends each stock's usual lead over that group on an ordinary day, which is taken off before
+  judging (`beyondUsual`): watched names beat their group anyway, so without it every signal read up looks good (§12.5). viz's server makes the tables (`server/stockAlerts/signals/`), the numbers and the **one verdict
   rule** are in `shared/signalStats.ts`: fixed before any result was seen, on the whole record. Don't tune it to make
   something pass. Which way each signal is read is saved in `data/signal-reads.json` (gitignored).
 - **Direction Ranks** (`#/stock-alerts/direction`, `viz/direction/`): every stock and pair of a group on 1H, 1D and 1W.

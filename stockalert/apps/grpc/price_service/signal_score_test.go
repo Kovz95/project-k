@@ -204,6 +204,119 @@ func TestPairIsComparedWithItsOwnOrdinaryDays(t *testing.T) {
 	}
 }
 
+// Half a group drifts up against the other half for good. Any day at all "beats
+// the group" for those names; what is left after their usual lead is nothing.
+func TestAStockThatAlwaysLeadsHasNoEdge(t *testing.T) {
+	r := rand.New(rand.NewSource(5))
+	runs, group := map[string]*priceRun{}, map[string]string{}
+	for i := 0; i < 20; i++ {
+		closes, px, drift := make([]float64, 500), 100.0, 0.0
+		if i < 10 {
+			drift = 0.002
+		}
+		for k := range closes {
+			px *= math.Exp(drift + r.NormFloat64()*0.01 - 0.00005)
+			closes[k] = px
+		}
+		t := fmt.Sprintf("S%02d", i)
+		runs[t], group[t] = dailyRun(closes, 0), "us"
+	}
+	s := newSignalScorer(false, runs, group)
+	k := horizonIndex(20)
+	plain, net, n := 0.0, 0.0, 0
+	for i := 0; i < 10; i++ {
+		ticker := fmt.Sprintf("S%02d", i)
+		usual := s.usual(ticker)
+		for d := 0; d < 470; d += 7 { // a "signal" that knows nothing
+			e := s.score(ticker, "", runs[ticker].day[d], time.Time{}).excess[k]
+			plain, net, n = plain+float64(e), net+float64(e-usual[k]), n+1
+		}
+	}
+	plain, net = plain/float64(n), net/float64(n)
+	if plain < 0.004 {
+		t.Errorf("these names should beat their group on any day, got %v: this test shows nothing", plain)
+	}
+	if math.Abs(net) > 0.0015 {
+		t.Errorf("a signal that knows nothing is left with %v", net)
+	}
+}
+
+func TestUsualIsEveryDaysScoreAveraged(t *testing.T) {
+	s := dailyGroup(160)
+	run, usual := s.runs["A"], s.usual("A")
+	for _, h := range []int{1, 20} {
+		k, sum, n := horizonIndex(h), 0.0, 0
+		for i := range run.day {
+			// Firing the day before bar i buys at bar i's open.
+			if e := float64(s.score("A", "", run.day[i]-1, time.Time{}).excess[k]); !math.IsNaN(e) {
+				sum, n = sum+e, n+1
+			}
+		}
+		if want := sum / float64(n); math.Abs(float64(usual[k])-want) > 1e-6 {
+			t.Errorf("%d days: %v, want %v", h, usual[k], want)
+		}
+	}
+	// 60 days on leaves 101 days to average, which is too few.
+	if k := horizonIndex(60); !math.IsNaN(float64(usual[k])) {
+		t.Errorf("60 days: %v from 101 sessions", usual[k])
+	}
+	for _, none := range []string{"A", "nobody"} {
+		lone := newSignalScorer(false, map[string]*priceRun{"A": run}, map[string]string{})
+		if u := lone.usual(none); len(u) != len(signalHorizons) || !math.IsNaN(float64(u[0])) {
+			t.Errorf("%s has no group, yet a usual lead of %v", none, u)
+		}
+	}
+}
+
+// Seven candles are one session: they mustn't make a short history look long.
+func TestUsualCountsSessionsNotCandles(t *testing.T) {
+	build := func(sessions int) *signalScorer {
+		runs, group := map[string]*priceRun{}, map[string]string{}
+		for i := 0; i < 7; i++ {
+			var at []int64
+			var day []int32
+			var open, cl []float64
+			for _, d := range weekdays("2025-01-06", sessions) {
+				t0, _ := time.Parse("2006-01-02 15:04", d+" 14:30")
+				for h := 0; h < 7; h++ {
+					at, day = append(at, t0.Add(time.Duration(h)*time.Hour).Unix()), append(day, civilDay(t0))
+					open, cl = append(open, 50), append(cl, 50)
+				}
+			}
+			t := fmt.Sprintf("S%d", i)
+			runs[t], group[t] = newPriceRun(at, day, open, cl), "us"
+		}
+		return newSignalScorer(true, runs, group)
+	}
+	if u := build(100).usual("S0"); !math.IsNaN(float64(u[0])) {
+		t.Errorf("100 sessions gave %v", u[0])
+	}
+	if u := build(130).usual("S0"); u[0] != 0 {
+		t.Errorf("130 flat sessions gave %v", u[0])
+	}
+}
+
+// The size of prod's active signals: one group of 190, 1,430 days, 58 names asked about.
+func BenchmarkUsual(b *testing.B) {
+	r := rand.New(rand.NewSource(1))
+	runs, group := map[string]*priceRun{}, map[string]string{}
+	for i := 0; i < 190; i++ {
+		closes, px := make([]float64, 1430), 100.0
+		for k := range closes {
+			px *= math.Exp(r.NormFloat64() * 0.01)
+			closes[k] = px
+		}
+		t := fmt.Sprintf("S%d", i)
+		runs[t], group[t] = dailyRun(closes, 0), "us"
+	}
+	for b.Loop() {
+		s := newSignalScorer(false, runs, group)
+		for i := 0; i < 58; i++ {
+			s.usual(fmt.Sprintf("S%d", i))
+		}
+	}
+}
+
 func TestAMissingOpenReadsAsTheCloseBefore(t *testing.T) {
 	r := newPriceRun([]int64{1, 2, 3}, []int32{1, 2, 3}, []float64{0, 0, 12}, []float64{10, 11, 13})
 	if r.open[0] != 10 || r.open[1] != 10 || r.open[2] != 12 {

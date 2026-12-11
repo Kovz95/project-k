@@ -3,8 +3,9 @@ package main
 // How a signal is scored (reit-viz/docs/signal-performance-and-direction-ranks-plan.md §4):
 // in at the first price that could have been traded after it, out at the close N
 // trading days on, beside the average of the other stocks of its country and
-// sector over the same days. This file is the arithmetic, on plain price
-// arrays; signal_report.go finds the fires and loads the prices.
+// sector over the same days, and beside what the stock does against them on an
+// ordinary day. This file is the arithmetic, on plain price arrays;
+// signal_report.go finds the fires and loads the prices.
 
 import (
 	"math"
@@ -27,6 +28,9 @@ const (
 	// signalStaleDays: a group member whose last price is older than this on the
 	// exit day is left out.
 	signalStaleDays = 7
+	// signalUsualMin: a stock's usual lead needs this many sessions behind it.
+	// Fewer say more about those weeks than about the stock.
+	signalUsualMin = 120
 )
 
 // priceRun is one stock's bars, daily or hourly, oldest first.
@@ -253,6 +257,48 @@ func (s *signalScorer) groupMove(ticker string, entry int64, exit int32, own flo
 }
 
 func capMove(x float64) float64 { return math.Max(-signalMoveCap, math.Min(signalMoveCap, x)) }
+
+// usual is how far a stock beats the rest of its group when nothing has fired:
+// score's excess, averaged over every bar it could have been bought on. The names
+// people set alerts on aren't a fair sample of their group. On 58 of 187 US real
+// estate names any day at all "beat the group" by 0.4% over 20 days, which made
+// oversold signals look good and overbought ones look wrong.
+func (s *signalScorer) usual(ticker string) []float32 {
+	out := blankFire().excess
+	run := s.runs[ticker]
+	if run == nil || s.groupOf[ticker] == "" {
+		return out
+	}
+	for k, h := range signalHorizons {
+		sum, n, sessions, last, entry := 0.0, 0, 0, -1, 0
+		for i := range run.at {
+			for run.ends[entry] < i {
+				entry++
+			}
+			x := s.exitSession(entry, h)
+			if x >= len(run.ends) {
+				break
+			}
+			if !(run.open[i] > 0) {
+				continue
+			}
+			end := run.ends[x]
+			own := run.close[end]/run.open[i] - 1
+			beyond := capMove(own) - s.groupMove(ticker, run.at[i], run.day[end], own)
+			if math.IsNaN(beyond) {
+				continue
+			}
+			sum, n = sum+beyond, n+1
+			if entry != last {
+				sessions, last = sessions+1, entry
+			}
+		}
+		if sessions >= signalUsualMin {
+			out[k] = float32(sum / float64(n))
+		}
+	}
+	return out
+}
 
 // pair is a ratio's bars and what it does on an ordinary day.
 func (s *signalScorer) pair(a, b string) *pairRecord {

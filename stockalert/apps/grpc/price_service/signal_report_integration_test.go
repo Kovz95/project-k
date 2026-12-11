@@ -183,6 +183,18 @@ func TestSignalFiresIntegration(t *testing.T) {
 			}
 		}
 	}
+	for _, st := range rep.Stocks {
+		if st.Ticker != name(0) {
+			continue
+		}
+		// 130 sessions: 126 have a close five sessions on, enough to average; 111 have one twenty on.
+		if len(st.Usual) != len(signalHorizons) || math.IsNaN(float64(st.Usual[3])) || !math.IsNaN(float64(st.Usual[6])) {
+			t.Errorf("its usual lead: %v", st.Usual)
+		}
+		if len(st.UsualHourly) != 0 {
+			t.Errorf("an hourly lead with no hourly signal: %v", st.UsualHourly)
+		}
+	}
 	for _, want := range []string{"live rsi(14)[-1] < 30", "live rsi(14)[-1] > 70", "replay rsi(14)[-1] < 30", "retired " + alertpkg.SplitSides(archivedCross)[1]} {
 		if found[want] == 0 {
 			t.Errorf("no %q in %v", want, found)

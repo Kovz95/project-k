@@ -1,8 +1,8 @@
 // Stock Alerts › Signal Performance (docs/signal-performance-and-direction-ranks-plan.md §5.1):
 // is anything the alerts watch for worth acting on? One row per signal ("1D RSI(14)
 // under 30"), all of them together, and a click-through record of each. Everything is
-// measured against the rest of the stock's country and sector, from the first price
-// that could have been traded after the alert.
+// measured against the rest of the stock's country and sector, less the stock's usual
+// lead over them, from the first price that could have been traded after the alert.
 //
 // Rewritten in viz; the Next page it replaced averaged every alert into one number.
 import * as React from "react";
@@ -113,7 +113,7 @@ export default function SignalPerformancePage() {
           <TrendingUpIcon className="size-6" aria-hidden />
           Signal Performance
         </h1>
-        <p className="text-sm text-muted-foreground">What each signal was worth: how the stock did afterwards, against the rest of its country and sector.</p>
+        <p className="text-sm text-muted-foreground">What each signal was worth: how the stock did afterwards, beyond what it usually does against its country and sector.</p>
       </div>
 
       {table.error && !t ? (
@@ -236,7 +236,9 @@ function Notes({ table, source, since, tz }: { table: SignalTable; source: Setti
       <p>
         <strong className="font-medium text-foreground">How it&apos;s measured.</strong> You get in at the next session&apos;s open after the alert (an hourly one: the next
         candle&apos;s open) and out at the close. The stock is compared with the average of the other stocks of its country and sector over the same days; a pair with its own
-        average over every day. &quot;In its favour&quot; follows how the signal is read: on one read Down, +0.5% means the stock lagged its group by 0.5%. &quot;Right&quot; is how often it went that way.
+        average over every day. Some stocks beat their group on any day, signal or not, so each one&apos;s usual lead (its average over every day on
+        record) is taken off too. One with under 120 sessions of prices isn&apos;t judged. &quot;In its favour&quot; follows how the signal is read: on one read Down, +0.5% means the stock did
+        0.5% worse against its group than usual. &quot;Right&quot; is how often it went that way.
         A run of days with the condition still true counts once. No costs are taken off.
       </p>
       <p>

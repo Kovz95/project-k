@@ -1,7 +1,7 @@
 # Signal Performance by signal, a clearer Dashboard, and Direction Ranks — plan
 
-**Date:** 2026-12-11 · **Status:** all seven steps built on 2026-12-11 with the recommended decisions (§9). In pull
-request 7, not merged or deployed yet. §12 says what was built, how it differs from this plan, and what hasn't been checked.
+**Date:** 2026-12-11 · **Status:** all seven steps built on 2026-12-11 with the recommended decisions (§9), and
+live since that evening (pull request 7). §12 says what was built, how it differs from this plan, and what hasn't been checked.
 
 ## 1. The ask
 
@@ -355,15 +355,39 @@ Each step ships and is checked on its own. Steps 5 and 6 don't depend on 1 to 4,
 - Speed on this machine: 71 names take 2 to 17 seconds and the whole workbook (174 names, 15,051 pairs) 23 the first time.
   Their records take 7 and 14.
 
-### 12.4 Not checked yet
+### 12.4 Checked on prod (2026-12-11, after pull request 7's deploy)
 
-- Migration 023, the new queries and the backfill have run only on the throwaway Postgres of pull request 7's checks
-  (`SIGNALS_TEST_DATABASE_URL` in `stockalert-ci.yml`), on a few made-up rows. They haven't seen prod's data.
-- On prod: how long the first report and the replay take, how much memory they use, and how many old triggers the backfill
-  can name.
-- Direction Ranks' 1H prices on prod, where they come from FMP. Here they came from Yahoo.
+- The live checker passed 152 of 152, and no saved setting changed.
+- The backfill named about 28,800 triggers of deleted trendline alerts, back to the June snapshot's.
+- Direction Ranks' first run on FMP's hourly prices: 69 names, 2,346 pairs, 27 seconds. JAN is left out: too little weekly
+  history.
+- A minute after the restart price_service held about 1 GB, most of it Breadth's panel.
 
-### 12.5 Found on the way, not fixed
+### 12.5 The comparison was unfair, and how it was fixed (2026-12-11)
+
+The first look at prod, an hour after the deploy, had two signals "Working" (1H and 1D RSI under 30) and one "Backwards"
+(1W HARSI turned down). But every signal's names beat their group, the overbought ones too. The cause: **the names with alerts
+beat US real estate on any day at all.** On the June prices, May 2021 to June 2026, 58 of 187 names:
+
+| After | 5 days | 10 | 20 | 60 |
+|---|---|---|---|---|
+| Their lead on an ordinary day | +0.08% | +0.17% | +0.38% | +1.21% |
+
+That flattered every signal read up and counted against every one read down. The random-day check in 12.2 missed it: it ran over
+the whole group, where leads and lags cancel.
+
+The fix: each stock's **usual lead** (its score averaged over every bar it could have been bought on) is taken off before
+anything is judged, as was already done for pairs. The rule itself (30 fires, 12 weeks, 0.2%, t 2, both halves) hasn't moved.
+- `signalScorer.usual` works it out, from a year before the group's first fire; under 120 sessions it's unknown and the
+  stock isn't judged. Bars are loaded a group at a time, which also holds less in memory.
+- `GetSignalFires` sends it per stock (`usual`, `usual_hourly`); `beyondUsual` in `shared/signalStats.ts` takes it off.
+- The lists of triggers still show the plain "vs group" difference, and say so.
+
+With the lead taken off, on the June prices: 1D RSI under 30 +0.34% after 10 days (t 1.3), 1W HARSI turned down +0.28% after
+20 (t 1.2), 1W HARSI turned up +0.05% (t 0.2). None passes. 1H RSI under 30 couldn't be redone here: the hourly prices are
+only on prod.
+
+### 12.6 Found on the way, not fixed
 
 Add Alert's Pivot S/R choices **"Near Any Level"** and **"Any Crossover"** write `abs(pivot_sr(...))`. The alert engine can't
 run that, so an alert made with either can never fire. No live alert uses them.

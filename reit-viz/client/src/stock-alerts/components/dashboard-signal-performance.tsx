@@ -55,8 +55,8 @@ export function DashboardSignalPerformance() {
                   <th className="text-left">Signal</th>
                   <th className="text-left">Read as</th>
                   <th className="text-left">Verdict</th>
-                  <th className="text-right" title="How far it beat its group in the direction it is read">After 5 days</th>
-                  <th className="text-right" title="How far it beat its group in the direction it is read">After 20 days</th>
+                  <th className="text-right" title="How far it beat its group by more than usual, in the direction it is read">After 5 days</th>
+                  <th className="text-right" title="How far it beat its group by more than usual, in the direction it is read">After 20 days</th>
                   <th className="text-right">Fired today</th>
                   <th className="text-right">Last 7 days</th>
                   <th className="text-left">Last fired</th>
@@ -81,7 +81,7 @@ export function DashboardSignalPerformance() {
             </table>
           </div>
           <p className="mt-2 text-[11px] text-muted-foreground">
-            The percentages are how far the stock beat the rest of its country and sector, in the direction the signal is read, from the next open. They come from your
+            The percentages are how far the stock beat the rest of its country and sector by more than it usually does, in the direction the signal is read, from the next open. They come from your
             alerts once there are enough of them, and from the same signal run back over past prices until then. No costs are taken off.
           </p>
         </>
