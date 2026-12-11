@@ -91,12 +91,15 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Type-check
         run: npx tsc --noEmit -p tsconfig.json
-      - name: Tests (login, old-site redirects, cross-links, macro overlay, breadth universes, short interest, book correlations, price extension rules, daily ranks, time zone)
+      - name: Tests (login, old-site redirects, cross-links, conditions carried to and from alerts, macro overlay, breadth universes, short interest, book correlations, price extension rules, daily ranks, time zone)
         run: |
           set -e
           npx tsx scripts/auth.test.ts
           npx tsx scripts/old-site-redirects.test.ts
           npx tsx --test scripts/stock-alerts-crosslinks.test.ts
+          npx tsx --test scripts/condition-bridge.test.ts
+          npx tsx --test scripts/inbox-screens.test.ts
+          npx tsx --test scripts/screener-alert-conditions.test.ts
           npx tsx --test scripts/macro-overlay.test.ts
           npx tsx --test scripts/breadth-universe.test.ts
           npx tsx --test scripts/universe-sync.test.ts

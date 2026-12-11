@@ -442,7 +442,18 @@ These are registered in `indicator/registry.go`. Use any of these names in an ex
 `volume_ratio`, `obv`, `obv_macd`, `obv_macd_signal`
 
 **Advanced / Custom:**
-`ewo`, `harsi_flip` (alias: `harsi`), `slope_sma`, `slope_ema`, `slope_hma`
+`ewo`, `harsi_flip` (alias: `harsi`), `slope_sma`, `slope_ema`, `slope_hma`,
+`harsi_charts_rsi`, `harsi_charts_color`, `harsi_charts_flip`
+
+The `harsi_charts_*` three are viz's HARSI (`indicator/harsi_charts.go`): the RSI
+of the Heikin-Ashi close, where `harsi_*` takes the RSI of the close. They can be
+13 points apart at the same length, so neither replaces the other.
+
+`viz_parity_test.go` checks that this engine and viz agree on every condition
+viz carries into an alert (`testdata/viz_parity.json`, written by
+`reit-viz/scripts/condition-bridge-fixture.ts`). If a change here breaks it,
+either the change is wrong or the condition has to leave viz's
+`condition-bridge.ts`.
 
 **MA Slope + Curvature:**
 `ma_slope_curve_ma`, `ma_slope_curve_slope`, `ma_slope_curve_curve`, `ma_slope_curve_turn_up`, `ma_slope_curve_turn_dn`, `ma_slope_curve_bend_up`, `ma_slope_curve_bend_dn`, `ma_slope_curve_early_up`, `ma_slope_curve_early_dn`

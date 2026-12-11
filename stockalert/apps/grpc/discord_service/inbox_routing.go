@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"sort"
+	"strconv"
 	"strings"
 
 	"google.golang.org/grpc/codes"
@@ -218,6 +219,15 @@ func (n *ruleNormalizer) normalize(r *inboxv1.ChannelRule) (normalizedRule, erro
 	switch kind {
 	case inbox.RuleAll:
 		value = ""
+	case inbox.RuleScreen:
+		if value != "" {
+			id, err := strconv.ParseInt(value, 10, 64)
+			if err != nil || id <= 0 {
+				return normalizedRule{}, status.Errorf(codes.InvalidArgument, "a screen rule's value must be a saved screen's id, or empty for every screen, not %q", r.GetValue())
+			}
+			value = strconv.FormatInt(id, 10) // "03" and "3" are one rule
+		}
+		tfs = []string{} // a screen's result has no timeframe
 	case inbox.RuleSystem:
 		value = strings.ToLower(value)
 		if value == "" {

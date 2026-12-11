@@ -96,7 +96,8 @@ export function RulesByChannel({
               {list.map((r) => (
                 <li key={`${r.kind}\u0000${r.value}\u0000${r.timeframes.join(",")}`} className="flex items-center gap-3 px-3 py-2">
                   <div className="min-w-0 flex-1">{renderValue(r)}</div>
-                  <span className="shrink-0 text-xs text-muted-foreground">{timeframesLabel(r.timeframes)}</span>
+                  {/* A nightly screen's result has no timeframe. */}
+                  {r.kind !== "screen" && <span className="shrink-0 text-xs text-muted-foreground">{timeframesLabel(r.timeframes)}</span>}
                   <Button
                     size="icon-sm"
                     variant="ghost"

@@ -91,7 +91,7 @@ export function PagePresets({
     return () => { cancelled = true; };
   }, [storageKey]);
 
-  // Opened from an alert hit (Alerts inbox): apply that alert's settings once,
+  // Opened from a nightly screen's hit (its Inbox card, or Nightly Screens): apply that alert's settings once,
   // after the page's own restore has run.
   useEffect(() => {
     const pending = takeAlertApply(storageKey);

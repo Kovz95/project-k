@@ -29,6 +29,7 @@ import {
   RESEARCH_BY_KEY,
   normalizeResearchKeys,
   RESEARCH_FAMILIES,
+  RESEARCH_LINKS,
   RESEARCH_REGISTRY,
   RESEARCH_VERBS,
   entriesForFamily,
@@ -97,8 +98,8 @@ const VERB_BADGE: Record<ResearchVerb, string> = {
 };
 
 /** The bar sizes a tool runs on ("H D W M"), as one small chip. */
-function BarsChip({ entry }: { entry: ResearchEntry }) {
-  const bars = researchBarsOf(entry.key);
+function BarsChip({ entry }: { entry: { key: string; bars?: string } }) {
+  const bars = entry.bars ?? researchBarsOf(entry.key);
   if (!bars) return null;
   return (
     <span data-testid={`research-bars-${entry.key}`}
@@ -109,7 +110,7 @@ function BarsChip({ entry }: { entry: ResearchEntry }) {
   );
 }
 
-function VerbBadges({ entry }: { entry: ResearchEntry }) {
+function VerbBadges({ entry }: { entry: Pick<ResearchEntry, "verbs"> }) {
   return (
     <span className="inline-flex items-center gap-0.5">
       {RESEARCH_VERBS.filter((v) => entry.verbs[v.key]).map((v) => (
@@ -383,6 +384,25 @@ export default function Research({ initialKeys, initialVerb, initialFamily, page
                 </div>
               );
             })}
+            {familyFilter === "all" && RESEARCH_LINKS.some((l) => verb === "all" || l.verbs[verb]) && (
+              <div className="flex items-center gap-1 flex-wrap" data-testid="research-group-links">
+                <span className="text-[10px] font-semibold text-muted-foreground w-[150px] flex-shrink-0">Elsewhere in the app</span>
+                {RESEARCH_LINKS.filter((l) => verb === "all" || l.verbs[verb]).map((l) => (
+                  <a
+                    key={l.key}
+                    href={l.href}
+                    title={l.blurb}
+                    data-testid={`research-link-${l.key}`}
+                    className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded border border-dashed border-border bg-background text-muted-foreground hover:text-foreground"
+                  >
+                    {l.label}
+                    <ExternalLink className="w-3 h-3" />
+                    <VerbBadges entry={l} />
+                    <BarsChip entry={l} />
+                  </a>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 

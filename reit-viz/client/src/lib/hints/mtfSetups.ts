@@ -116,7 +116,7 @@ export const MTF_HINTS: HintCatalog = {
   "mtf-bookmark-del": { does: "Delete this bookmark from this browser." },
   "mtf-custom-leg": {
     does: "One condition of your combo, grouped by timeframe; all chosen legs must be ON together for an entry.",
-    read: "Hourly legs are offered only on the Hourly base. The third leg is optional.",
+    read: "Hourly legs are offered only on the Hourly base. One is enough; the second and third are optional.",
   },
   "mtf-custom-dir-long": { does: "Evaluate the combo as a long: hits and wins count up moves." },
   "mtf-custom-dir-short": { does: "Evaluate the combo as a short: hits and wins count down moves." },

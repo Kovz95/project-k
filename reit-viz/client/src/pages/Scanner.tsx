@@ -987,7 +987,7 @@ export default function Scanner() {
       <div className="flex flex-col gap-2 p-3 border-b border-border bg-card/30 flex-shrink-0">
         <div className="flex items-center gap-2 flex-wrap">
           <Zap className="w-4 h-4 text-amber-400" />
-          <span className="text-sm font-semibold">Signal Scanner</span>
+          <span className="text-sm font-semibold">Reversion Scanner</span>
           <span className="text-[10px] text-muted-foreground">Ranks the workbook by how each signal's buckets did in the past, pairs and singles. History only: replayed from 2013 on today's names, these rankings and labels showed no edge over the next 20 days.</span>
           <PagePresets
             storageKey="reit-viz:scanner:presets"
@@ -1091,7 +1091,7 @@ export default function Scanner() {
             screenId="signal-scanner"
             route="/scanner"
             presetKey="reit-viz:scanner:presets"
-            defaultName={`Scanner · ${scanMode} · ${activeTickers.length} names`}
+            defaultName={`Reversion Scanner · ${scanMode} · ${activeTickers.length} names`}
             getSpec={() => {
               if (activeTickers.length === 0 || (scanMode === "pairs" && activeTickers.length < 2)) return { error: "Universe is empty — pick a basket / classification with tickers." };
               if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };

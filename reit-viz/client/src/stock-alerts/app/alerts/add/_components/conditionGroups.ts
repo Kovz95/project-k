@@ -58,6 +58,7 @@ export const CATEGORY_GROUP: Record<ConditionCategory, IndicatorGroupName> = {
   aroon: "Momentum & Oscillators",
   ewo: "Momentum & Oscillators",
   harsi: "Momentum & Oscillators",
+  harsi_charts: "Momentum & Oscillators",
   coppock: "Momentum & Oscillators",
   elder_ray: "Momentum & Oscillators",
 
@@ -120,6 +121,7 @@ export const CATEGORY_GROUP: Record<ConditionCategory, IndicatorGroupName> = {
   // dropdown, but they are ConditionCategories so they must be placed.
   cross_timeframe: "Composite & Transforms",
   mtf_pullback: "Composite & Transforms",
+  expression: "Composite & Transforms",
 };
 
 /** Sort key for a group name (unknown names sort last). */

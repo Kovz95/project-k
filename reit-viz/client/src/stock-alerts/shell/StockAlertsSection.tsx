@@ -31,7 +31,8 @@ getDefaultStore().set(queryClientAtom, stockAlertsQueryClient);
 export const PAGE_COMPONENTS: Record<string, ComponentType> = {
   "/": lazy(() => import("@/stock-alerts/app/page")),
   "/scheduler": lazy(() => import("@/stock-alerts/app/scheduler/page")),
-  "/exchange-hours": lazy(() => import("@/stock-alerts/app/exchange-hours/page")),
+  // Two tabs with viz's Market Hours; the page itself is app/exchange-hours/page.
+  "/exchange-hours": lazy(() => import("@/components/HoursPage").then((m) => ({ default: m.SectionHoursPage }))),
   "/database/stock": lazy(() => import("@/stock-alerts/app/database/stock/page")),
   "/indicators": lazy(() => import("@/stock-alerts/app/indicators/page")),
   "/price-database": lazy(() => import("@/stock-alerts/app/price-database/page")),
@@ -39,6 +40,7 @@ export const PAGE_COMPONENTS: Record<string, ComponentType> = {
   "/inbox/channels": lazy(() => import("@/stock-alerts/app/inbox/channels/page")),
   "/alerts": lazy(() => import("@/stock-alerts/app/alerts/page")),
   "/alerts/audit": lazy(() => import("@/stock-alerts/app/alerts/audit/page")),
+  "/alerts/screens": lazy(() => import("@/stock-alerts/viz/nightly-screens/NightlyScreensPage")),
   "/alerts/performance": lazy(() => import("@/stock-alerts/app/alerts/performance/page")),
   "/alerts/delete": lazy(() => import("@/stock-alerts/app/alerts/delete/page")),
   "/portfolios": lazy(() => import("@/stock-alerts/app/portfolios/page")),

@@ -50,6 +50,8 @@ import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { useUniversePin } from "@/lib/universePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { onDataCleared } from "@/lib/dataCaches";
+import { useAlertApply } from "@/lib/alerts";
+import { SIMILAR_SETUPS_HANDOFF, type SubjectHandoff } from "@/stock-alerts/viz/setup-handoff";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -1451,6 +1453,19 @@ export default function SimilarSetups() {
     setPairInputText(raw);
     setTypedPair(`${m[1]}/${m[2]}`);
   };
+
+  // Opened from an alert in the Stock Alerts Inbox (stock-alerts/viz/research-menu.tsx).
+  useAlertApply(SIMILAR_SETUPS_HANDOFF, (h: SubjectHandoff) => {
+    setMode("single");
+    if (h.symbol.includes("/")) {
+      setTypedPair(h.symbol);
+      setPairInputText(h.symbol);
+      setPairInputError(null);
+    } else {
+      clearTypedPair();
+      setSingleTicker(h.symbol);
+    }
+  });
 
   // Basket
   const [basketSymbol, setBasketSymbol] = React.useState("");

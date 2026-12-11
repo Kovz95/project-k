@@ -19,6 +19,7 @@ const (
 	SourceManualEval = "manual_eval" // AlertService.EvaluateExchange
 	SourceTest       = "test"        // a test message sent from the UI
 	SourceSystem     = "system"      // a worker status event (system.go); not in "All alerts"
+	SourceScreen     = "screen"      // what one of viz's nightly screens found (screen.go)
 )
 
 // Reading is one comparison's values on the triggering bar. A value that
@@ -60,6 +61,11 @@ type Notification struct {
 	Conditions []Condition
 	// System is the payload of a SourceSystem row; nil for an alert.
 	System *SystemEvent
+	// Screen is the payload of a SourceScreen row; nil for anything else.
+	Screen *ScreenResult
+	// DedupKey, when set, names the notification: one already stored under it
+	// is kept and this one isn't added.
+	DedupKey string
 
 	// Routing inputs; not stored.
 	IsRatio bool

@@ -1,11 +1,11 @@
-// Signal Scanner hints for the M5 metric control (docs/metric-expansion-plan.md §3.11; catalog
+// Reversion Scanner hints for the M5 metric control (docs/metric-expansion-plan.md §3.11; catalog
 // rules in docs/control-hints-plan.md). Keyed by data-testid / Hinted id. Only the scanner-metric
 // control is catalogued so far; the tables carry their column hints inline (ColHead).
 import { registerHints, type HintCatalog, type HintPageSpec } from "./types";
 
 export const HINT_PAGE: HintPageSpec = {
   routes: ["scanner"],
-  name: "Signal Scanner · signal metric",
+  name: "Reversion Scanner · signal metric",
   prefix: ["scanner-metric"],
   files: ["client/src/pages/Scanner.tsx"],
 };

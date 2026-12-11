@@ -28,6 +28,11 @@ export enum RuleKind {
    * online/stopped); value: the lowest level shown, info | warning | error.
    */
   RULE_KIND_SYSTEM = 6,
+  /**
+   * RULE_KIND_SCREEN - viz's nightly screens; value: one saved screen's id, or empty for every
+   * screen. Their results have no timeframe, so the rule's timeframes are ignored.
+   */
+  RULE_KIND_SCREEN = 7,
   UNRECOGNIZED = -1,
 }
 
@@ -54,6 +59,9 @@ export function ruleKindFromJSON(object: any): RuleKind {
     case 6:
     case "RULE_KIND_SYSTEM":
       return RuleKind.RULE_KIND_SYSTEM;
+    case 7:
+    case "RULE_KIND_SCREEN":
+      return RuleKind.RULE_KIND_SCREEN;
     case -1:
     case "UNRECOGNIZED":
     default:
@@ -77,6 +85,8 @@ export function ruleKindToJSON(object: RuleKind): string {
       return "RULE_KIND_ALL";
     case RuleKind.RULE_KIND_SYSTEM:
       return "RULE_KIND_SYSTEM";
+    case RuleKind.RULE_KIND_SCREEN:
+      return "RULE_KIND_SCREEN";
     case RuleKind.UNRECOGNIZED:
     default:
       return "UNRECOGNIZED";
@@ -274,12 +284,55 @@ export interface InboxSystemEvent {
   lines: string[];
 }
 
+/** One name a nightly screen found. */
+export interface InboxScreenHit {
+  /** viz's ticker, or "A/B" for a pair */
+  subject: string;
+  /** e.g. "▲ slope flip · EMA 50" */
+  label: string;
+  /** 1 bullish, -1 bearish, 0 neutral */
+  direction: number;
+  /** the event's date (yyyy-mm-dd), if the screen has one */
+  date: string;
+  /** one line of supporting numbers */
+  detail: string;
+}
+
+/**
+ * What one of viz's nightly screens newly found in one run (source "screen"):
+ * one notification per screen and run, however many names.
+ */
+export interface InboxScreenResult {
+  /** the saved screen, in viz's database */
+  screenId: number;
+  /** its run there */
+  runId: number;
+  /** the name it was saved under */
+  name: string;
+  /** the page it's from, e.g. "MA Slope" */
+  kind: string;
+  /** that page in viz, e.g. "/ma-slope" */
+  route: string;
+  /** every new name, also those past the hits listed */
+  newCount: number;
+  /** the first of them */
+  hits: InboxScreenHit[];
+  /** every new name, for the Inbox's ticker search */
+  subjects: string[];
+  /** the run, which can be before the notification */
+  ranAt?:
+    | Date
+    | undefined;
+  /** last day of data it read (yyyy-mm-dd) */
+  dataDate: string;
+}
+
 export interface InboxNotification {
   id: number;
   createdAt?:
     | Date
     | undefined;
-  /** scheduler | manual_eval | test */
+  /** scheduler | manual_eval | test | system | screen */
   source: string;
   alertId: string;
   alertName: string;
@@ -298,6 +351,8 @@ export interface InboxNotification {
   /** set when source is "system" */
   system?: InboxSystemEvent | undefined;
   starred: boolean;
+  /** set when source is "screen" */
+  screen?: InboxScreenResult | undefined;
 }
 
 export interface ListNotificationsRequest {
@@ -309,7 +364,7 @@ export interface ListNotificationsRequest {
   limit: number;
   /** empty = every timeframe */
   timeframes: string[];
-  /** case-insensitive substring of the ticker or pair */
+  /** case-insensitive substring of the ticker or pair, or of a name a screen found */
   ticker: string;
   /** Only starred notifications, from every channel; channel_id must be empty. */
   starred: boolean;
@@ -383,6 +438,23 @@ export interface StarNotificationRequest {
 }
 
 export interface StarNotificationResponse {
+}
+
+/**
+ * viz posts what a nightly screen newly found. It's stored once per key, so a
+ * retry after an unclear failure can't post it twice, and goes to the channels
+ * with a "screen" rule for it, plus "All alerts". Never to Discord.
+ */
+export interface PostScreenResultRequest {
+  /** names this result, e.g. "screen:3:512:2026-12-11T22:47:03.120Z" */
+  key: string;
+  result?: InboxScreenResult | undefined;
+}
+
+export interface PostScreenResultResponse {
+  notificationId: number;
+  /** the key was stored before; nothing was added */
+  alreadyPosted: boolean;
 }
 
 export interface StreamNotificationsRequest {
@@ -2919,6 +2991,367 @@ export const InboxSystemEvent: MessageFns<InboxSystemEvent> = {
   },
 };
 
+function createBaseInboxScreenHit(): InboxScreenHit {
+  return { subject: "", label: "", direction: 0, date: "", detail: "" };
+}
+
+export const InboxScreenHit: MessageFns<InboxScreenHit> = {
+  encode(message: InboxScreenHit, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.subject !== "") {
+      writer.uint32(10).string(message.subject);
+    }
+    if (message.label !== "") {
+      writer.uint32(18).string(message.label);
+    }
+    if (message.direction !== 0) {
+      writer.uint32(24).int32(message.direction);
+    }
+    if (message.date !== "") {
+      writer.uint32(34).string(message.date);
+    }
+    if (message.detail !== "") {
+      writer.uint32(42).string(message.detail);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): InboxScreenHit {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseInboxScreenHit();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.subject = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.label = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.direction = reader.int32();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.date = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.detail = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): InboxScreenHit {
+    return {
+      subject: isSet(object.subject) ? globalThis.String(object.subject) : "",
+      label: isSet(object.label) ? globalThis.String(object.label) : "",
+      direction: isSet(object.direction) ? globalThis.Number(object.direction) : 0,
+      date: isSet(object.date) ? globalThis.String(object.date) : "",
+      detail: isSet(object.detail) ? globalThis.String(object.detail) : "",
+    };
+  },
+
+  toJSON(message: InboxScreenHit): unknown {
+    const obj: any = {};
+    if (message.subject !== "") {
+      obj.subject = message.subject;
+    }
+    if (message.label !== "") {
+      obj.label = message.label;
+    }
+    if (message.direction !== 0) {
+      obj.direction = Math.round(message.direction);
+    }
+    if (message.date !== "") {
+      obj.date = message.date;
+    }
+    if (message.detail !== "") {
+      obj.detail = message.detail;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<InboxScreenHit>, I>>(base?: I): InboxScreenHit {
+    return InboxScreenHit.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<InboxScreenHit>, I>>(object: I): InboxScreenHit {
+    const message = createBaseInboxScreenHit();
+    message.subject = object.subject ?? "";
+    message.label = object.label ?? "";
+    message.direction = object.direction ?? 0;
+    message.date = object.date ?? "";
+    message.detail = object.detail ?? "";
+    return message;
+  },
+};
+
+function createBaseInboxScreenResult(): InboxScreenResult {
+  return {
+    screenId: 0,
+    runId: 0,
+    name: "",
+    kind: "",
+    route: "",
+    newCount: 0,
+    hits: [],
+    subjects: [],
+    ranAt: undefined,
+    dataDate: "",
+  };
+}
+
+export const InboxScreenResult: MessageFns<InboxScreenResult> = {
+  encode(message: InboxScreenResult, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.screenId !== 0) {
+      writer.uint32(8).int64(message.screenId);
+    }
+    if (message.runId !== 0) {
+      writer.uint32(16).int64(message.runId);
+    }
+    if (message.name !== "") {
+      writer.uint32(26).string(message.name);
+    }
+    if (message.kind !== "") {
+      writer.uint32(34).string(message.kind);
+    }
+    if (message.route !== "") {
+      writer.uint32(42).string(message.route);
+    }
+    if (message.newCount !== 0) {
+      writer.uint32(48).int32(message.newCount);
+    }
+    for (const v of message.hits) {
+      InboxScreenHit.encode(v!, writer.uint32(58).fork()).join();
+    }
+    for (const v of message.subjects) {
+      writer.uint32(66).string(v!);
+    }
+    if (message.ranAt !== undefined) {
+      Timestamp.encode(toTimestamp(message.ranAt), writer.uint32(74).fork()).join();
+    }
+    if (message.dataDate !== "") {
+      writer.uint32(82).string(message.dataDate);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): InboxScreenResult {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseInboxScreenResult();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.screenId = longToNumber(reader.int64());
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.runId = longToNumber(reader.int64());
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.name = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.kind = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.route = reader.string();
+          continue;
+        }
+        case 6: {
+          if (tag !== 48) {
+            break;
+          }
+
+          message.newCount = reader.int32();
+          continue;
+        }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.hits.push(InboxScreenHit.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 8: {
+          if (tag !== 66) {
+            break;
+          }
+
+          message.subjects.push(reader.string());
+          continue;
+        }
+        case 9: {
+          if (tag !== 74) {
+            break;
+          }
+
+          message.ranAt = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 10: {
+          if (tag !== 82) {
+            break;
+          }
+
+          message.dataDate = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): InboxScreenResult {
+    return {
+      screenId: isSet(object.screenId)
+        ? globalThis.Number(object.screenId)
+        : isSet(object.screen_id)
+        ? globalThis.Number(object.screen_id)
+        : 0,
+      runId: isSet(object.runId)
+        ? globalThis.Number(object.runId)
+        : isSet(object.run_id)
+        ? globalThis.Number(object.run_id)
+        : 0,
+      name: isSet(object.name) ? globalThis.String(object.name) : "",
+      kind: isSet(object.kind) ? globalThis.String(object.kind) : "",
+      route: isSet(object.route) ? globalThis.String(object.route) : "",
+      newCount: isSet(object.newCount)
+        ? globalThis.Number(object.newCount)
+        : isSet(object.new_count)
+        ? globalThis.Number(object.new_count)
+        : 0,
+      hits: globalThis.Array.isArray(object?.hits)
+        ? object.hits.map((e: any) => InboxScreenHit.fromJSON(e))
+        : [],
+      subjects: globalThis.Array.isArray(object?.subjects) ? object.subjects.map((e: any) => globalThis.String(e)) : [],
+      ranAt: isSet(object.ranAt)
+        ? fromJsonTimestamp(object.ranAt)
+        : isSet(object.ran_at)
+        ? fromJsonTimestamp(object.ran_at)
+        : undefined,
+      dataDate: isSet(object.dataDate)
+        ? globalThis.String(object.dataDate)
+        : isSet(object.data_date)
+        ? globalThis.String(object.data_date)
+        : "",
+    };
+  },
+
+  toJSON(message: InboxScreenResult): unknown {
+    const obj: any = {};
+    if (message.screenId !== 0) {
+      obj.screenId = Math.round(message.screenId);
+    }
+    if (message.runId !== 0) {
+      obj.runId = Math.round(message.runId);
+    }
+    if (message.name !== "") {
+      obj.name = message.name;
+    }
+    if (message.kind !== "") {
+      obj.kind = message.kind;
+    }
+    if (message.route !== "") {
+      obj.route = message.route;
+    }
+    if (message.newCount !== 0) {
+      obj.newCount = Math.round(message.newCount);
+    }
+    if (message.hits?.length) {
+      obj.hits = message.hits.map((e) => InboxScreenHit.toJSON(e));
+    }
+    if (message.subjects?.length) {
+      obj.subjects = message.subjects;
+    }
+    if (message.ranAt !== undefined) {
+      obj.ranAt = message.ranAt.toISOString();
+    }
+    if (message.dataDate !== "") {
+      obj.dataDate = message.dataDate;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<InboxScreenResult>, I>>(base?: I): InboxScreenResult {
+    return InboxScreenResult.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<InboxScreenResult>, I>>(object: I): InboxScreenResult {
+    const message = createBaseInboxScreenResult();
+    message.screenId = object.screenId ?? 0;
+    message.runId = object.runId ?? 0;
+    message.name = object.name ?? "";
+    message.kind = object.kind ?? "";
+    message.route = object.route ?? "";
+    message.newCount = object.newCount ?? 0;
+    message.hits = object.hits?.map((e) => InboxScreenHit.fromPartial(e)) || [];
+    message.subjects = object.subjects?.map((e) => e) || [];
+    message.ranAt = object.ranAt ?? undefined;
+    message.dataDate = object.dataDate ?? "";
+    return message;
+  },
+};
+
 function createBaseInboxNotification(): InboxNotification {
   return {
     id: 0,
@@ -2937,6 +3370,7 @@ function createBaseInboxNotification(): InboxNotification {
     channelIds: [],
     system: undefined,
     starred: false,
+    screen: undefined,
   };
 }
 
@@ -2989,6 +3423,9 @@ export const InboxNotification: MessageFns<InboxNotification> = {
     }
     if (message.starred !== false) {
       writer.uint32(128).bool(message.starred);
+    }
+    if (message.screen !== undefined) {
+      InboxScreenResult.encode(message.screen, writer.uint32(138).fork()).join();
     }
     return writer;
   },
@@ -3128,6 +3565,14 @@ export const InboxNotification: MessageFns<InboxNotification> = {
           message.starred = reader.bool();
           continue;
         }
+        case 17: {
+          if (tag !== 138) {
+            break;
+          }
+
+          message.screen = InboxScreenResult.decode(reader, reader.uint32());
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -3177,6 +3622,7 @@ export const InboxNotification: MessageFns<InboxNotification> = {
         : [],
       system: isSet(object.system) ? InboxSystemEvent.fromJSON(object.system) : undefined,
       starred: isSet(object.starred) ? globalThis.Boolean(object.starred) : false,
+      screen: isSet(object.screen) ? InboxScreenResult.fromJSON(object.screen) : undefined,
     };
   },
 
@@ -3230,6 +3676,9 @@ export const InboxNotification: MessageFns<InboxNotification> = {
     if (message.starred !== false) {
       obj.starred = message.starred;
     }
+    if (message.screen !== undefined) {
+      obj.screen = InboxScreenResult.toJSON(message.screen);
+    }
     return obj;
   },
 
@@ -3256,6 +3705,9 @@ export const InboxNotification: MessageFns<InboxNotification> = {
       ? InboxSystemEvent.fromPartial(object.system)
       : undefined;
     message.starred = object.starred ?? false;
+    message.screen = (object.screen !== undefined && object.screen !== null)
+      ? InboxScreenResult.fromPartial(object.screen)
+      : undefined;
     return message;
   },
 };
@@ -4255,6 +4707,168 @@ export const StarNotificationResponse: MessageFns<StarNotificationResponse> = {
   },
   fromPartial<I extends Exact<DeepPartial<StarNotificationResponse>, I>>(_: I): StarNotificationResponse {
     const message = createBaseStarNotificationResponse();
+    return message;
+  },
+};
+
+function createBasePostScreenResultRequest(): PostScreenResultRequest {
+  return { key: "", result: undefined };
+}
+
+export const PostScreenResultRequest: MessageFns<PostScreenResultRequest> = {
+  encode(message: PostScreenResultRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.key !== "") {
+      writer.uint32(10).string(message.key);
+    }
+    if (message.result !== undefined) {
+      InboxScreenResult.encode(message.result, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PostScreenResultRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBasePostScreenResultRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.key = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.result = InboxScreenResult.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): PostScreenResultRequest {
+    return {
+      key: isSet(object.key) ? globalThis.String(object.key) : "",
+      result: isSet(object.result) ? InboxScreenResult.fromJSON(object.result) : undefined,
+    };
+  },
+
+  toJSON(message: PostScreenResultRequest): unknown {
+    const obj: any = {};
+    if (message.key !== "") {
+      obj.key = message.key;
+    }
+    if (message.result !== undefined) {
+      obj.result = InboxScreenResult.toJSON(message.result);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<PostScreenResultRequest>, I>>(base?: I): PostScreenResultRequest {
+    return PostScreenResultRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PostScreenResultRequest>, I>>(object: I): PostScreenResultRequest {
+    const message = createBasePostScreenResultRequest();
+    message.key = object.key ?? "";
+    message.result = (object.result !== undefined && object.result !== null)
+      ? InboxScreenResult.fromPartial(object.result)
+      : undefined;
+    return message;
+  },
+};
+
+function createBasePostScreenResultResponse(): PostScreenResultResponse {
+  return { notificationId: 0, alreadyPosted: false };
+}
+
+export const PostScreenResultResponse: MessageFns<PostScreenResultResponse> = {
+  encode(message: PostScreenResultResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.notificationId !== 0) {
+      writer.uint32(8).int64(message.notificationId);
+    }
+    if (message.alreadyPosted !== false) {
+      writer.uint32(16).bool(message.alreadyPosted);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): PostScreenResultResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBasePostScreenResultResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.notificationId = longToNumber(reader.int64());
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.alreadyPosted = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): PostScreenResultResponse {
+    return {
+      notificationId: isSet(object.notificationId)
+        ? globalThis.Number(object.notificationId)
+        : isSet(object.notification_id)
+        ? globalThis.Number(object.notification_id)
+        : 0,
+      alreadyPosted: isSet(object.alreadyPosted)
+        ? globalThis.Boolean(object.alreadyPosted)
+        : isSet(object.already_posted)
+        ? globalThis.Boolean(object.already_posted)
+        : false,
+    };
+  },
+
+  toJSON(message: PostScreenResultResponse): unknown {
+    const obj: any = {};
+    if (message.notificationId !== 0) {
+      obj.notificationId = Math.round(message.notificationId);
+    }
+    if (message.alreadyPosted !== false) {
+      obj.alreadyPosted = message.alreadyPosted;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<PostScreenResultResponse>, I>>(base?: I): PostScreenResultResponse {
+    return PostScreenResultResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<PostScreenResultResponse>, I>>(object: I): PostScreenResultResponse {
+    const message = createBasePostScreenResultResponse();
+    message.notificationId = object.notificationId ?? 0;
+    message.alreadyPosted = object.alreadyPosted ?? false;
     return message;
   },
 };
@@ -5472,6 +6086,14 @@ export const InboxServiceDefinition = {
       responseStream: false,
       options: {},
     },
+    postScreenResult: {
+      name: "PostScreenResult",
+      requestType: PostScreenResultRequest,
+      requestStream: false,
+      responseType: PostScreenResultResponse,
+      responseStream: false,
+      options: {},
+    },
     /** Live: stays open, so Envoy routes it without the 30 s timeout. */
     streamNotifications: {
       name: "StreamNotifications",
@@ -5568,6 +6190,10 @@ export interface InboxServiceImplementation<CallContextExt = {}> {
     request: StarNotificationRequest,
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<StarNotificationResponse>>;
+  postScreenResult(
+    request: PostScreenResultRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<PostScreenResultResponse>>;
   /** Live: stays open, so Envoy routes it without the 30 s timeout. */
   streamNotifications(
     request: StreamNotificationsRequest,
@@ -5647,6 +6273,10 @@ export interface InboxServiceClient<CallOptionsExt = {}> {
     request: DeepPartial<StarNotificationRequest>,
     options?: CallOptions & CallOptionsExt,
   ): Promise<StarNotificationResponse>;
+  postScreenResult(
+    request: DeepPartial<PostScreenResultRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<PostScreenResultResponse>;
   /** Live: stays open, so Envoy routes it without the 30 s timeout. */
   streamNotifications(
     request: DeepPartial<StreamNotificationsRequest>,

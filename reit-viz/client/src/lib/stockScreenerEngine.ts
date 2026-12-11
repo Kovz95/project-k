@@ -74,13 +74,36 @@ export const INDICATOR_DEFAULTS: Partial<Record<IndicatorType, number>> = {
 };
 
 // Source type for the left side of a condition
-export type SourceType = "metric" | "correlation" | "derived";
+export type SourceType = "metric" | "correlation" | "derived" | "alert";
 
 export const SOURCE_TYPES: { value: SourceType; label: string }[] = [
   { value: "metric", label: "Single Metric" },
   { value: "correlation", label: "Correlation" },
   { value: "derived", label: "Pairs / Derived" },
+  { value: "alert", label: "Alert condition" },
 ];
+
+/** Tests the alert engine answers, on its own prices (lib/screenerAlertScan.ts):
+ *  built with Add Alert's builder, so anything an alert can say works here. */
+export interface AlertTests {
+  timeframe: "1h" | "1d" | "1wk" | "1mo";
+  logic: "AND" | "OR";
+  /** 0 = its latest bar; n = any of its last n bars. */
+  lookbackBars: number;
+  tests: { expression: string; label: string }[];
+}
+export const ALERT_TIMEFRAME_LABELS: Record<AlertTests["timeframe"], string> = { "1h": "hourly", "1d": "daily", "1wk": "weekly", "1mo": "monthly" };
+export const newAlertTests = (): AlertTests => ({ timeframe: "1d", logic: "AND", lookbackBars: 0, tests: [] });
+export const isAlertCondition = (c: ScreenerCondition): boolean => c.sourceType === "alert";
+/** Its results carry the date it was true on, beside the value. */
+export const hasMatchDate = (c: ScreenerCondition): boolean => isAlertCondition(c) || (c.lookbackMode ?? "now") !== "now";
+/** Why the screen can't run as it stands, or null. */
+export function conditionsProblem(conds: ScreenerCondition[], asOf?: string): string | null {
+  if (!conds.some(isAlertCondition)) return null;
+  if (conds.some((c) => isAlertCondition(c) && !c.alert?.tests.length)) return "The alert condition has no test in it yet: press “Add test”, or remove the row.";
+  if (asOf) return "Alert conditions are only tested on the latest bars. Clear the as-of date, or remove them.";
+  return null;
+}
 
 export const OPERATORS = [">", "<", ">=", "<=", "crosses_above", "crosses_below"] as const;
 export type Operator = typeof OPERATORS[number];
@@ -134,6 +157,8 @@ export interface ScreenerCondition {
   sourceMetric2?: string;              // metric for second ticker
   derivedType?: DerivedType;           // which derived computation (ratio, zscore, etc.)
   derivedWindow?: number;              // rolling window for corr / z-score etc.
+  /** sourceType "alert": everything below is unused. */
+  alert?: AlertTests;
   // ── Operator ──
   operator: Operator;
   // ── Right side ──
@@ -224,6 +249,8 @@ export interface ScreenerResult {
   subsector: string;
   values: Record<string, number | null>; // keyed by condition id → left value (latest or value at match date)
   matchDates: Record<string, string | null>; // keyed by condition id → date when condition was true (lookback mode)
+  /** Keyed by condition id: what an alert condition's indicators read that day, as text. */
+  alertValues?: Record<string, string>;
   /** Not in the workbook: Yahoo price and volume only, so no verdict. */
   priceOnly?: boolean;
   rv?: RvVerdict; // relative-value verdict (attached when rvFilter !== "all")
@@ -234,6 +261,7 @@ export const isPriceField = (metric: string | undefined): boolean => !metric || 
 
 /** True when a condition reads something a price-only name doesn't have. */
 export function conditionNeedsWorkbook(c: ScreenerCondition): boolean {
+  if (isAlertCondition(c)) return false;
   if (!isPriceField(c.leftMetric)) return true;
   if (c.sourceMetric2 && !isPriceField(c.sourceMetric2)) return true;
   return c.rightType === "metric" && !isPriceField(c.rightMetric);
@@ -699,6 +727,11 @@ export async function evaluateCondition(
 // Human-readable condition label
 // ─────────────────────────────────────────────
 export function conditionLabel(cond: ScreenerCondition): string {
+  if (isAlertCondition(cond)) {
+    const a = cond.alert ?? newAlertTests();
+    const tests = a.tests.map((t) => t.label).join(a.logic === "OR" ? " or " : " and ") || "no test yet";
+    return `Alert, ${ALERT_TIMEFRAME_LABELS[a.timeframe]}: ${tests}${a.lookbackBars ? ` (in its last ${a.lookbackBars} bars)` : ""}`;
+  }
   const srcType = cond.sourceType ?? "metric";
   let baseSource = cond.leftMetric;
   if (srcType === "correlation") {
@@ -770,7 +803,8 @@ export const INDICATOR_GROUPS: { label: string; types: (typeof INDICATOR_TYPES[n
 ];
 
 /** One name through the screen: every condition must pass (AND), with each
- *  condition's left value and match date keyed by condition id. */
+ *  condition's left value and match date keyed by condition id. Alert conditions
+ *  aren't for this function: ask the alert engine (lib/screenerAlertScan.ts). */
 export async function screenTicker(symbol: string, conditions: ScreenerCondition[], asOf?: string): Promise<{ allPass: boolean; values: Record<string, number | null>; matchDates: Record<string, string | null> }> {
   const evalResults = await Promise.all(conditions.map((cond) => evaluateCondition(symbol, cond, asOf)));
   const allPass = evalResults.every((r) => r.pass);

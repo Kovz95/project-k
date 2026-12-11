@@ -17,6 +17,7 @@ import {
   LayoutDashboard,
   List,
   MessageSquare,
+  MoonStar,
   ScanSearch,
   Settings2,
   Tag,
@@ -44,6 +45,8 @@ export const SECTION_GROUPS: { label: string; pages: SectionPage[] }[] = [
       { path: "/", label: "Dashboard", icon: LayoutDashboard, ported: true },
       { path: "/alerts", label: "Alerts", icon: List, ported: true },
       { path: "/alerts/add", label: "Add Alert", icon: CirclePlus, ported: true },
+      // viz-owned (viz/nightly-screens): viz's own Screen Alerts page until it moved here.
+      { path: "/alerts/screens", label: "Nightly Screens", icon: MoonStar, ported: true },
       { path: "/alerts/audit", label: "Alert Monitoring", icon: Activity, ported: true },
       { path: "/alerts/performance", label: "Signal Performance", icon: TrendingUp, ported: true },
       { path: "/alerts/delete", label: "Delete Alerts", icon: Trash2, ported: true },

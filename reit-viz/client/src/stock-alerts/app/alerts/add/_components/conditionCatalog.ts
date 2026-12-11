@@ -171,6 +171,13 @@ export const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "harsi", type: "harsi_above_ma",   label: "HARSI Above its MA",     categoryLabel: "HARSI" },
   { category: "harsi", type: "harsi_below_ma",   label: "HARSI Below its MA",     categoryLabel: "HARSI" },
   { category: "harsi", type: "harsi_rsi_level",  label: "HARSI RSI (level/band)", categoryLabel: "HARSI" },
+  // HARSI as viz's Charts draws it (RSI of the Heikin-Ashi close, ±80 scale)
+  { category: "harsi_charts", type: "harsi_charts_level",     label: "HARSI RSI line (level/band)", categoryLabel: "HARSI (Charts version)" },
+  { category: "harsi_charts", type: "harsi_charts_green",     label: "Candle is Green",             categoryLabel: "HARSI (Charts version)" },
+  { category: "harsi_charts", type: "harsi_charts_red",       label: "Candle is Red",               categoryLabel: "HARSI (Charts version)" },
+  { category: "harsi_charts", type: "harsi_charts_flip_buy",  label: "Red to Green (Buy flip)",     categoryLabel: "HARSI (Charts version)" },
+  { category: "harsi_charts", type: "harsi_charts_flip_sell", label: "Green to Red (Sell flip)",    categoryLabel: "HARSI (Charts version)" },
+  { category: "harsi_charts", type: "harsi_charts_flip_any",  label: "Any Flip",                    categoryLabel: "HARSI (Charts version)" },
   // MA Z-Score
   { category: "ma_zscore", type: "ma_zscore_compare", label: "Z-Score vs Threshold", categoryLabel: "MA Z-Score" },
   { category: "ma_zscore", type: "ma_zscore_value",   label: "Z-Score Raw Value",    categoryLabel: "MA Z-Score" },

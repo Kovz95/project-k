@@ -4,7 +4,7 @@
 // two never disagree. Plain code: the server imports it.
 // (docs/phone-app-plan.md §5)
 import type { InboxChannelsData, InboxNotificationData } from "@/stock-alerts/actions/inbox-actions";
-import { alertTitle, displayAlertName, parseTimeframe } from "@/stock-alerts/lib/inbox-format";
+import { alertTitle, displayAlertName, parseTimeframe, screenNames } from "@/stock-alerts/lib/inbox-format";
 import { localizeJobLine } from "@/lib/timeFormat";
 
 /** Only in muted channels: stored and counted, but no ping. */
@@ -26,6 +26,7 @@ export function pingWorthy(n: InboxNotificationData, channels: InboxChannelsData
 /** One line about n: the alert's name, else its first condition; a status event's first line. */
 export function pingSummary(n: InboxNotificationData): string {
   if (n.system) return n.system.lines[0] ?? "";
+  if (n.screen) return screenNames(n.screen, 6);
   return displayAlertName(n.alertName, n.ticker, n.stockName) || n.conditions.find((c) => c.text.trim())?.text || "";
 }
 
@@ -66,6 +67,7 @@ export function pushText(batch: InboxNotificationData[], timeZone?: string): Pin
   if (batch.length !== 1) return ping;
   const n = batch[0];
   if (n.system) return { ...ping, body: n.system.lines.slice(0, 3).map((l) => (timeZone ? localizeJobLine(l, timeZone) : l)).join("\n") };
+  if (n.screen) return { ...ping, body: `${screenNames(n.screen, 12)}\n${n.screen.kind}` };
   const lines: string[] = [];
   const name = displayAlertName(n.alertName, n.ticker, n.stockName);
   if (name) lines.push(name);

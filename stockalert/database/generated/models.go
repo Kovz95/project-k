@@ -167,6 +167,8 @@ type InboxNotification struct {
 	Conditions []byte
 	StarredAt  pgtype.Timestamptz
 	System     []byte
+	Screen     []byte
+	DedupKey   pgtype.Text
 }
 
 type InboxReadState struct {

@@ -252,6 +252,7 @@ var (
 		inboxv1.RuleKind_RULE_KIND_PORTFOLIO: inbox.RulePortfolio,
 		inboxv1.RuleKind_RULE_KIND_ALL:       inbox.RuleAll,
 		inboxv1.RuleKind_RULE_KIND_SYSTEM:    inbox.RuleSystem,
+		inboxv1.RuleKind_RULE_KIND_SCREEN:    inbox.RuleScreen,
 	}
 	ruleKindFromDB = func() map[string]inboxv1.RuleKind {
 		m := make(map[string]inboxv1.RuleKind, len(ruleKindToDB))

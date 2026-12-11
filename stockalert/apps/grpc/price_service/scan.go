@@ -144,6 +144,7 @@ func (s *Server) RunScan(ctx context.Context, req *pricev1.RunScanRequest) (resp
 
 	var mu sync.Mutex
 	var matches []*pricev1.ScanMatch
+	var tally scanTally
 	truncated := false
 	sem := make(chan struct{}, scanMaxConcurrency)
 	var wg sync.WaitGroup
@@ -178,14 +179,18 @@ func (s *Server) RunScan(ctx context.Context, req *pricev1.RunScanRequest) (resp
 
 			workerConn, err := s.pool.Acquire(ctx)
 			if err != nil {
+				mu.Lock()
+				tally.add(ticker, scanStatus{problem: "the price database didn't answer"}, false)
+				mu.Unlock()
 				return
 			}
 			defer workerConn.Release()
 			q := db.New(workerConn)
 
 			var tickerMatches []*pricev1.ScanMatch
+			var st scanStatus
 			if mixedParams != nil && len(mixedParams.TimeframeGroups) > 0 {
-				tickerMatches = s.scanOneTickerMixed(
+				tickerMatches, st = s.scanOneTickerMixed(
 					ctx,
 					q,
 					mixedEval,
@@ -196,7 +201,7 @@ func (s *Server) RunScan(ctx context.Context, req *pricev1.RunScanRequest) (resp
 					lookbackDays,
 				)
 			} else {
-				tickerMatches = s.scanOneTicker(
+				tickerMatches, st = s.scanOneTicker(
 					ctx,
 					q,
 					legacyEval,
@@ -209,11 +214,12 @@ func (s *Server) RunScan(ctx context.Context, req *pricev1.RunScanRequest) (resp
 				)
 			}
 
-			if len(tickerMatches) == 0 {
-				return
+			for _, m := range tickerMatches {
+				m.LastBar = st.lastBar
 			}
 
 			mu.Lock()
+			tally.add(ticker, st, len(tickerMatches) > 0)
 			matches = append(matches, tickerMatches...)
 			if len(matches) >= scanMaxTotalMatches {
 				truncated = true
@@ -223,12 +229,61 @@ func (s *Server) RunScan(ctx context.Context, req *pricev1.RunScanRequest) (resp
 	}
 
 	wg.Wait()
+	// A scan cut short has names nobody looked at: an error, not an answer.
+	if ctx.Err() != nil {
+		return nil, status.FromContextError(ctx.Err()).Err()
+	}
 
-	resp = &pricev1.RunScanResponse{Matches: matches}
+	resp = &pricev1.RunScanResponse{
+		Matches:   matches,
+		Checked:   int32(tally.checked),
+		Unchecked: tally.unchecked,
+		LatestBar: tally.latestBar,
+	}
 	if truncated {
 		resp.ErrorMessage = "Results truncated: exceeded 50,000 match limit."
 	}
 	return resp, nil
+}
+
+// scanStatus says whether one name could be evaluated on its newest bar.
+type scanStatus struct {
+	lastBar string // its newest bar; "" without price data
+	problem string // why it couldn't be evaluated; "" when it was
+}
+
+// scanTally counts what a scan could and couldn't answer for. A name that
+// matched was answered, whatever else went wrong (one broken condition under OR).
+type scanTally struct {
+	checked   int
+	unchecked []*pricev1.ScanUnchecked
+	latestBar string
+}
+
+func (t *scanTally) add(ticker string, st scanStatus, matched bool) {
+	if st.problem != "" && !matched {
+		t.unchecked = append(t.unchecked, &pricev1.ScanUnchecked{Ticker: ticker, Reason: st.problem})
+		return
+	}
+	t.checked++
+	if st.lastBar > t.latestBar {
+		t.latestBar = st.lastBar
+	}
+}
+
+// seriesStatus is the status of a name's primary series before any evaluation.
+func seriesStatus(data *indicator.OHLCV) scanStatus {
+	if data == nil || data.Len() == 0 {
+		return scanStatus{problem: "no price data"}
+	}
+	st := scanStatus{}
+	if n := len(data.Dates); n > 0 {
+		st.lastBar = data.Dates[n-1]
+	}
+	if data.Len() < scanMinBars {
+		st.problem = fmt.Sprintf("only %d bars", data.Len())
+	}
+	return st
 }
 
 // runPairScan scans ratio (ticker1/ticker2) series for the request's pairs,
@@ -622,11 +677,12 @@ func (s *Server) scanOneTicker(
 	conditions []string,
 	combinationLogic string,
 	lookbackDays int,
-) []*pricev1.ScanMatch {
+) ([]*pricev1.ScanMatch, scanStatus) {
 	primaryKey := timeframeEnumToKey(timeframe)
 	ohlcv := s.loadOHLCVForKey(ctx, q, ticker, primaryKey)
-	if ohlcv == nil || ohlcv.Len() < scanMinBars {
-		return nil
+	st := seriesStatus(ohlcv)
+	if st.problem != "" {
+		return nil, st
 	}
 
 	totalBars := ohlcv.Len()
@@ -654,6 +710,8 @@ func (s *Server) scanOneTicker(
 		for _, tf := range refTFs {
 			if d := s.loadOHLCVForKey(ctx, q, ticker, tf); d != nil && d.Len() > 0 {
 				tfData[tf] = d
+			} else {
+				st.problem = "no " + tf + " price data"
 			}
 		}
 		ctxMap[expr.CrossTimeframeDataKey] = tfData
@@ -665,7 +723,14 @@ func (s *Server) scanOneTicker(
 			evalOHLCV = ohlcv.Slice(barIdx + 1)
 		}
 
-		ok, err := eval.EvalConditionList(evalOHLCV, conditions, combinationLogic, ctxMap)
+		ok, diags, err := eval.EvalConditionListDiag(evalOHLCV, conditions, combinationLogic, ctxMap)
+		if barIdx == totalBars-1 && st.problem == "" {
+			if err != nil {
+				st.problem = err.Error()
+			} else if len(diags) > 0 {
+				st.problem = diags[0]
+			}
+		}
 		if err != nil || !ok {
 			continue
 		}
@@ -675,7 +740,7 @@ func (s *Server) scanOneTicker(
 		matches = append(matches, match)
 	}
 
-	return matches
+	return matches, st
 }
 
 // formatOperandValues computes the latest value of each indicator operand the
@@ -733,15 +798,19 @@ func (s *Server) scanOneTickerMixed(
 	anchorTimeframe pricev1.Timeframe,
 	params *alertpkg.MixedTimeframeParams,
 	lookbackDays int,
-) []*pricev1.ScanMatch {
+) ([]*pricev1.ScanMatch, scanStatus) {
 	if params == nil || len(params.TimeframeGroups) == 0 {
-		return nil
+		return nil, scanStatus{problem: "no conditions"}
 	}
 
 	anchorKey := timeframeEnumToKey(anchorTimeframe)
 	anchorSeries := s.loadSeriesForKey(ctx, q, ticker, anchorKey)
-	if anchorSeries == nil || anchorSeries.data == nil || anchorSeries.data.Len() < scanMinBars {
-		return nil
+	if anchorSeries == nil || anchorSeries.data == nil {
+		return nil, seriesStatus(nil)
+	}
+	st := seriesStatus(anchorSeries.data)
+	if st.problem != "" {
+		return nil, st
 	}
 
 	seriesByTF := map[string]*scanSeries{
@@ -753,7 +822,8 @@ func (s *Server) scanOneTickerMixed(
 		if _, exists := seriesByTF[tfKey]; !exists {
 			series := s.loadSeriesForKey(ctx, q, ticker, tfKey)
 			if series == nil || series.data == nil || series.data.Len() == 0 {
-				return nil
+				st.problem = "no " + tfKey + " price data"
+				return nil, st
 			}
 			seriesByTF[tfKey] = series
 		}
@@ -770,7 +840,7 @@ func (s *Server) scanOneTickerMixed(
 		}
 	}
 
-	return scanOneTickerMixedSeries(eval, ticker, meta, anchorKey, anchorSeries, seriesByTF, params, lookbackDays)
+	return scanOneTickerMixedSeries(eval, ticker, meta, anchorKey, anchorSeries, seriesByTF, params, lookbackDays), st
 }
 
 func scanOneTickerMixedSeries(
@@ -950,6 +1020,10 @@ func parseSeriesTimes(dates []string, timeframeKey string) ([]time.Time, bool) {
 // the request asks for, so the per-timeframe loaders can widen their lookback.
 type scanHistoryBarsKey struct{}
 
+// scanSinceKey overrides every loader's start date (GetConditionHistory reads
+// whatever the database holds).
+type scanSinceKey struct{}
+
 // scanRequiredHistoryBars is the largest history any plain or mixed-group
 // condition in the request references; 0 when none do.
 func scanRequiredHistoryBars(req *pricev1.RunScanRequest, mixed *alertpkg.MixedTimeframeParams) int {
@@ -967,6 +1041,9 @@ func scanRequiredHistoryBars(req *pricev1.RunScanRequest, mixed *alertpkg.MixedT
 // scanSince is the query start date for a timeframe: its default lookback,
 // widened when the request's conditions need deeper history.
 func scanSince(ctx context.Context, tf string, defaultDays int) time.Time {
+	if all, ok := ctx.Value(scanSinceKey{}).(time.Time); ok {
+		return all
+	}
 	now := time.Now()
 	since := now.AddDate(0, 0, -defaultDays)
 	if bars, ok := ctx.Value(scanHistoryBarsKey{}).(int); ok && bars > 0 {

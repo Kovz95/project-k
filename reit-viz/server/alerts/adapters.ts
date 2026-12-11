@@ -3,7 +3,7 @@
 // "@/lib/…"), fed by the client's own loaders (see worker.ts). Runs only
 // inside the alert worker thread.
 import type { AlertHit, AlertUniverse } from "@shared/alerts";
-import { allPairs, boundedMap, noteRun, noteSkipped, pairTotal, pool } from "./runBudget";
+import { allPairs, boundedMap, budgetLeftMs, noteRun, noteSkipped, pairTotal, pool } from "./runBudget";
 
 export type Adapter = (spec: any) => Promise<AlertHit[]>;
 
@@ -1045,11 +1045,24 @@ const mtfSetups: Adapter = async (spec) => {
 // verdict filter via lib/rvVerdict. Key = name: posts when it newly matches.
 const stockScreener: Adapter = async (spec) => {
   const eng = await import("@/lib/stockScreenerEngine");
-  type Match = { ticker: string; meta: any; values: Record<string, number | null>; matchDates: Record<string, string | null> };
-  const matched = await boundedMap(spec.tickers as any[], async (t): Promise<Match | undefined> => {
-    const r = await eng.screenTicker(t.ticker, spec.conditions);
+  const alertScan = await import("@/lib/screenerAlertScan");
+  type Match = { ticker: string; meta: any; values: Record<string, number | null>; matchDates: Record<string, string | null>; alertValues?: Record<string, string> };
+  const conds = alertScan.splitConditions(spec.conditions);
+  let matched = await boundedMap(spec.tickers as any[], async (t): Promise<Match | undefined> => {
+    const r = await eng.screenTicker(t.ticker, conds.own);
     return r.allPass ? { ticker: t.ticker, meta: t, values: r.values, matchDates: r.matchDates } : undefined;
   }, { concurrency: 20 });
+  // Alert conditions: the alert engine's answer about the names still left. An
+  // engine that's down fails the run, so the last good one stands.
+  if (conds.alert.length && matched.length) {
+    const { passed, report } = await alertScan.screenAlertConditions(matched.map((m) => m.ticker), conds.alert, { isCancelled: () => budgetLeftMs() <= 0 });
+    const note = alertScan.alertScanNote(report, eng.ALERT_TIMEFRAME_LABELS);
+    if (note) noteRun(note);
+    matched = matched.flatMap((m) => {
+      const p = passed.get(m.ticker);
+      return p ? [{ ...m, matchDates: { ...m.matchDates, ...p.dates }, alertValues: p.values }] : [];
+    });
+  }
   let rows: (Match & { rv?: any })[] = matched;
   if (spec.rv && matched.length) {
     const rvm = await import("@/lib/rvVerdict");
@@ -1069,7 +1082,7 @@ const stockScreener: Adapter = async (spec) => {
       subject: m.ticker,
       label: `matches ${(spec.labels as string[]).length === 1 ? spec.labels[0] : `all ${spec.labels.length} conditions`}${m.rv ? ` · RV ${m.rv.label}` : ""}`,
       date: dates[dates.length - 1],
-      detail: (spec.conditions as any[]).map((c, i) => `${spec.labels[i]}: ${fmt(m.values[c.id])}`).join(" · "),
+      detail: (spec.conditions as any[]).map((c, i) => `${spec.labels[i]}: ${eng.isAlertCondition(c) ? m.alertValues?.[c.id] || "yes" : fmt(m.values[c.id])}`).join(" · "),
     } as AlertHit;
   });
 };
@@ -1116,7 +1129,7 @@ const earningsReaction: Adapter = async (spec) => {
   return hits;
 };
 
-// ── Signal Scanner (/scanner) — lib/scannerEngine: the page's price load and
+// ── Reversion Scanner (/scanner) — lib/scannerEngine: the page's price load and
 // per-name / per-pair best-signal row. A row fires when its current best
 // bucket is directional with n ≥ minN (the table's "hide small" view); key =
 // subject + signal + bucket + direction. `spec.metric` (optional, singles only; absent =

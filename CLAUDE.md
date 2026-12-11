@@ -72,7 +72,7 @@ first line still names the Next file they came from. How it fits together:
   `OTHER_ROUTES` instead.
 - Cross-links (P7) live in `client/src/stock-alerts/viz/`, written by hand.
   "Open in Charts" on the alert pages is `<ChartLink>` (`viz/chart-link.tsx`).
-  "Create alert" on viz's Charts and screeners is `CreateAlertButton`
+  "Create alert" on viz's Charts, screeners and Setups is `CreateAlertButton`
   (`viz/create-alert.tsx`): it opens Add Alert with `?ticker=`, `?ticker2=`,
   `?timeframe=`, `?conditions=` (JSON `ConditionEntry`s without ids), `?once=1`
   and `?from=`, which `AddAlertPrefill` reads and clears. Symbol spellings are in
@@ -83,9 +83,38 @@ first line still names the Next file they came from. How it fits together:
   spellings, `toAlertTicker` turns an old one into the new listing (the list is
   `shared/alertSymbolRespellings.json`), and Bucharest stays `.BU` ↔ `.RO`
   (retired from the alert DB, FMP has no prices). Alert conditions → Charts indicators in
-  `viz/condition-indicators.ts`; Universal Screener signals → alert conditions
-  in `viz/universal-prefill.ts`. Tests: `npx tsx --test
+  `viz/condition-indicators.ts`; a viz page's conditions → alert conditions in
+  `viz/*-prefill.ts`. Tests: `npx tsx --test
   reit-viz/scripts/stock-alerts-crosslinks.test.ts`.
+- **Joined up with Setups and Research**
+  (`reit-viz/docs/alerts-research-setups-overlap-plan.md`, §9 = as built):
+  - `viz/condition-bridge.ts` is the one table of conditions that cross between
+    viz and the alert engine. Only ones both engines answer the same way are in
+    it; the rest say why, and the page shows it. Both sides are tested against
+    `stockalert/expr/testdata/viz_parity.json`. After changing an indicator on
+    viz's side, rewrite it with `npx tsx scripts/condition-bridge-fixture.ts
+    --write` and run both tests. "Create alert" on MTF Setups, the Stock Screener
+    and the Trend Template, and "Test this setup" on Add Alert and the Scanner, use it.
+  - **Nightly Screens** (`/alerts/screens`, `viz/nightly-screens/`) is viz's old
+    Screen Alerts page; `#/alerts` redirects there. `server/alerts/inboxPost.ts`
+    posts each run's new names to the Inbox as one card (source `screen`), and
+    retries until the alert app has it. Never to Discord.
+  - The Scanner and Add Alert take viz's Universe picker
+    (`viz/universe/alert-universe.tsx`); viz tickers become alert symbols in
+    `vizActions/alert-symbols.ts`, which Breadth uses too.
+  - The Stock Screener's **Alert condition** (`lib/screenerAlertScan.ts`,
+    `viz/alert-scan/`, `vizActions/alert-scan-actions.ts`) asks the alert engine
+    about the names viz's own conditions left. A name the engine couldn't check is
+    listed with the reason and never counts as a pass; an engine that doesn't
+    answer is an error, on the page and in the nightly run.
+  - "How did this do before?" (`viz/history/`, `PriceService.GetConditionHistory`).
+  - Every function a listed action module exports can be called from the
+    browser, so helpers go in a file `vizActions/index.ts` doesn't list.
+  - Research's Scanner is called Reversion Scanner (still `/scanner`), and
+    `RESEARCH_LINKS` lists the alert Scanner in the hub. `components/HoursPage.tsx`
+    holds Market Hours and Exchange Hours as tabs; each address opens its own.
+  - Tests: `condition-bridge`, `inbox-screens` and `screener-alert-conditions`
+    (`npx tsx --test reit-viz/scripts/<name>.test.ts`).
 - The Inbox pop-out (`reit-viz/docs/inbox-popout-plan.md`): `?popout=inbox`
   or a window named `stock-alerts-inbox*` (`lib/popout.ts`) makes App.tsx
   render only `shell/InboxPopout.tsx`, with no AutoSaveManager (like kiosk).

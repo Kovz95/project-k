@@ -113,7 +113,7 @@ export const RESEARCH_REGISTRY: ResearchEntry[] = [
     verbs: { screen: "partial", optimize: "full", evaluate: "full" },
     blurb: "Rate-of-change signal families, sweep + grid ladder",
     Component: lazy(() => import("@/pages/ROCOptimizer")) },
-  { key: "scanner", label: "Scanner", route: "/scanner", family: "oscillators", legacy: "scr",
+  { key: "scanner", label: "Reversion Scanner", route: "/scanner", family: "oscillators", legacy: "scr",
     verbs: { screen: "full", evaluate: "partial" },
     blurb: "Conditional buckets on z-60 / dist-200MA / RSI14 / percentile with current-bucket forward stats; singles + pairs",
     Component: lazy(() => import("@/pages/Scanner")) },
@@ -194,9 +194,15 @@ export const RESEARCH_BARS: Record<string, string> = {
   z: "D W M", momentum: "D W M", combo: "D W M", range: "D W M", pca: "D W", macrosens: "D W M Q",
   pairopt: "D W M",
   pattern: "D W M", levels: "D W M", autotl: "D W M", fib: "D W M", gapfill: "H D W M",
-  universal: "D W M", stock: "D W M", valscreen: "—",
+  universal: "D W M", stock: "H D W M", valscreen: "—",
 };
 export const researchBarsOf = (key: string): string | null => RESEARCH_BARS[key] ?? null;
+
+/** Screeners that live outside the hub: listed beside its tools, opened where they are. */
+export const RESEARCH_LINKS: { key: string; label: string; href: string; verbs: ResearchEntry["verbs"]; bars: string; blurb: string }[] = [
+  { key: "alert-scanner", label: "Alert Scanner", href: "#/stock-alerts/scanner", verbs: { screen: "full", evaluate: "partial" }, bars: "H D W M",
+    blurb: "Who meets these conditions now, with every condition Add Alert has, on hourly to monthly bars. Opens in Stock Alerts › Scanner" },
+];
 
 export const RESEARCH_BY_KEY: ReadonlyMap<string, ResearchEntry> = new Map(RESEARCH_REGISTRY.map((e) => [e.key, e]));
 /** Retired keys → their new home (saved selections / alias routes keep working). */

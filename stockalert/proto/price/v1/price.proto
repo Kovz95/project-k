@@ -259,11 +259,69 @@ message ScanMatch {
   string match_date = 14;           // YYYY-MM-DD (or RFC3339 for hourly): date of the latest bar used in the calc
   string ticker2 = 15;              // ratio denominator (pair mode only); ticker holds ticker1
   bool is_ratio = 16;               // true when this match is a ratio/pair result
+  string last_bar = 17;             // the name's own newest bar (match_date can be an earlier one with a lookback); single-symbol scans only
+}
+
+// ScanUnchecked is a name the scan was asked about and couldn't answer for: not
+// a "no match". A caller that filters on the scan must not read it as one.
+message ScanUnchecked {
+  string ticker = 1;
+  string reason = 2;                // "no price data", "only 12 bars", "condition 1 (…): unknown indicator"
 }
 
 message RunScanResponse {
   repeated ScanMatch matches = 1;
   string error_message = 2;        // set if scan failed
+  // Single-symbol scans only (a pair scan leaves these empty).
+  int32 checked = 3;               // names evaluated, matched or not
+  repeated ScanUnchecked unchecked = 4;
+  string latest_bar = 5;           // the newest bar among the names evaluated
+}
+
+// --- A condition's own past ("How did this do before?") ---
+
+// GetConditionHistoryRequest asks for every past bar on which a set of
+// conditions turned true for one name or ratio, and what its price did next.
+message GetConditionHistoryRequest {
+  string ticker = 1;
+  string ticker2 = 2;              // set for a ratio: ticker / ticker2
+  Timeframe timeframe = 3;
+  repeated string conditions = 4;  // ignored when mixed_timeframe_params has groups
+  string combination_logic = 5;
+  MixedTimeframeScanParams mixed_timeframe_params = 6;
+}
+
+// ConditionFire is one bar the conditions turned true on (false on the bar
+// before), measured from the daily close at or after it.
+message ConditionFire {
+  string bar = 1;                  // YYYY-MM-DD, or RFC3339 for hourly
+  string entry_date = 2;           // the daily close the returns start from
+  double close = 3;
+  repeated double returns = 4;     // %, one per horizon; NaN when that day hasn't come yet
+}
+
+// ConditionHorizon sums up the returns after the fires, beside every day's.
+message ConditionHorizon {
+  int32 days = 1;                  // trading days after the entry close
+  int32 n = 2;
+  double mean = 3;                 // %
+  double median = 4;
+  double up = 5;                   // % of them above zero
+  int32 all_n = 6;                 // the same over every day since the first bar tested
+  double all_mean = 7;
+  double all_median = 8;
+  double all_up = 9;
+}
+
+message GetConditionHistoryResponse {
+  string error_message = 1;        // set when there is nothing to show
+  repeated ConditionFire fires = 2;     // oldest first
+  repeated ConditionHorizon horizons = 3;
+  string from = 4;                 // the first bar tested
+  string to = 5;                   // the newest
+  int32 bars_tested = 6;
+  int32 bars_true = 7;
+  bool true_now = 8;               // true on the newest bar
 }
 
 // --- Indicator series (for charting a scan result) ---
@@ -641,6 +699,7 @@ service PriceService {
   rpc ScanStaleHourly(ScanStaleHourlyRequest) returns (ScanStaleHourlyResponse);
   rpc GetHourlyDataQuality(GetHourlyDataQualityRequest) returns (GetHourlyDataQualityResponse);
   rpc RunScan(RunScanRequest) returns (RunScanResponse);
+  rpc GetConditionHistory(GetConditionHistoryRequest) returns (GetConditionHistoryResponse);
   rpc GetIndicatorSeries(GetIndicatorSeriesRequest) returns (GetIndicatorSeriesResponse);
   rpc GetResponseAnalogs(GetResponseAnalogsRequest) returns (GetResponseAnalogsResponse);
   rpc UpdatePrices(UpdatePricesRequest) returns (stream UpdatePricesProgress);

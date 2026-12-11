@@ -5,7 +5,8 @@
 // Diff rule: a hit is NEW when its key wasn't seen for this alert within
 // `cooldownDays` (screen_alert_seen keeps the last time each key appeared), so a
 // signal that flickers in and out doesn't re-alert daily. Mode "every" posts
-// every hit of every run. New hits land in screen_alert_hits — the inbox.
+// every hit of every run. New hits land in screen_alert_hits, and each run that
+// found any becomes one card in the Stock Alerts Inbox (./inboxPost.ts).
 // An alert's first run is a silent baseline (see storeResult).
 import path from "path";
 import fs from "fs";
@@ -17,6 +18,8 @@ import { modeDataDir, getActiveMode } from "../dataMode";
 import { priceExtensionSettled } from "../priceExtension";
 import { ALERT_RETENTION_DAYS, DEFAULT_ALERT_COOLDOWN_DAYS, type AlertDefinition, type AlertHit, type AlertInboxHit } from "@shared/alerts";
 import type { JobResult } from "./worker";
+import { addPostedColumn, createInboxPoster } from "./inboxPost";
+import { inboxClient } from "../stockAlerts/channel";
 
 // Tables are prefixed screen_ — prod already has an unrelated legacy
 // "alerts" table (103 rows from an earlier version), which must be left alone.
@@ -80,6 +83,9 @@ try { sqlite.exec("ALTER TABLE screen_alerts ADD COLUMN data_mode TEXT"); } catc
 try { sqlite.exec("ALTER TABLE screen_alerts ADD COLUMN resume_at INTEGER"); } catch { /* exists */ }
 try { sqlite.exec("ALTER TABLE screen_alert_runs ADD COLUMN partial INTEGER NOT NULL DEFAULT 0"); } catch { /* exists */ }
 try { sqlite.exec("ALTER TABLE screen_alert_runs ADD COLUMN note TEXT"); } catch { /* exists */ }
+addPostedColumn(sqlite);
+
+const inboxPoster = createInboxPoster({ sqlite, post: (req) => inboxClient.postScreenResult(req, { signal: AbortSignal.timeout(20_000) }) });
 
 const rowToAlert = (r: any): AlertDefinition => ({
   id: r.id, name: r.name, screenId: r.screen_id, route: r.route, presetKey: r.preset_key,
@@ -267,8 +273,14 @@ export function runAlerts(ids?: number[]): Promise<string> {
       if (!a) return;
       if (!r.ok) failed++;
       console.log(`[alerts] #${a.id} ${a.screenId} ${r.ok ? `ok ${r.hits?.length ?? 0} hits` : `FAILED ${r.error}`} · ${(r.ms / 1000).toFixed(1)}s${r.heapMb != null ? ` · heap ${r.heapMb} MB` : ""}`);
-      try { fresh += storeResult(a, r, new Date().toISOString(), dd); } catch (e: any) { failed++; console.error(`[alerts] storing alert ${a.id} failed: ${e?.message ?? e}`); }
+      try {
+        const n = storeResult(a, r, new Date().toISOString(), dd);
+        fresh += n;
+        // As each screen finishes: its card is its own phone notification.
+        if (n) void inboxPoster.flush();
+      } catch (e: any) { failed++; console.error(`[alerts] storing alert ${a.id} failed: ${e?.message ?? e}`); }
     });
+    void inboxPoster.flush(); // and any card an earlier run couldn't post
     prune();
     const msg = `${alerts.length} alert${alerts.length === 1 ? "" : "s"} · ${fresh} new hit${fresh === 1 ? "" : "s"}${failed ? ` · ${failed} failed` : ""} · ${((Date.now() - t0) / 1000).toFixed(1)}s`;
     console.log(`[alerts] ${msg}`);
@@ -323,6 +335,8 @@ export function registerAlertRoutes(app: Express, schedule: boolean): void {
       }, ms);
     };
     loop();
+    // Cards left over from before a restart, once the alert app is up too.
+    setTimeout(() => void inboxPoster.flush(), 60_000).unref?.();
     // …and after a workbook upload (debounced; the extension re-applies first).
     let t: ReturnType<typeof setTimeout> | null = null;
     onDataWritten((label) => {
@@ -334,7 +348,7 @@ export function registerAlertRoutes(app: Express, schedule: boolean): void {
 
   app.get("/api/alerts", (_req, res) => {
     const unread = new Map((sqlite.prepare("SELECT alert_id, COUNT(*) n FROM screen_alert_hits WHERE read_at IS NULL GROUP BY alert_id").all() as any[]).map((r) => [r.alert_id, r.n]));
-    res.json({ alerts: listAlerts().map((a) => ({ ...a, unread: unread.get(a.id) ?? 0 })), run: state });
+    res.json({ alerts: listAlerts().map((a) => ({ ...a, unread: unread.get(a.id) ?? 0 })), run: state, inboxWaiting: inboxPoster.waiting() });
   });
 
   app.post("/api/alerts", (req, res) => {
@@ -394,6 +408,7 @@ export function registerAlertRoutes(app: Express, schedule: boolean): void {
   const hitWhere = (f: any) => {
     const where: string[] = [], args: unknown[] = [];
     if (f?.alertId) { where.push("h.alert_id = ?"); args.push(Number(f.alertId)); }
+    if (f?.runId) { where.push("h.run_id = ?"); args.push(Number(f.runId)); }
     if (f?.unread === "1" || f?.unread === true) where.push("h.read_at IS NULL");
     if (typeof f?.screenId === "string" && f.screenId) { where.push("a.screen_id = ?"); args.push(f.screenId); }
     if (f?.dir === "long") where.push("h.direction = 1");
@@ -416,10 +431,6 @@ export function registerAlertRoutes(app: Express, schedule: boolean): void {
     res.json({ hits, total });
   });
 
-  app.get("/api/alerts/unread-count", (_req, res) => {
-    const r = sqlite.prepare("SELECT COUNT(*) n, MAX(run_at) latest FROM screen_alert_hits WHERE read_at IS NULL").get() as { n: number; latest: string | null };
-    res.json({ unread: r.n, latest: r.latest });
-  });
 
   // Mark read: { ids }, { filter } (the inbox filter) or { all: true } (optionally { alertId }).
   app.post("/api/alerts/hits/read", (req, res) => {

@@ -2,7 +2,7 @@
 // (docs/screen-alerts-plan.md). The page supplies getSpec(): exactly the input
 // it passes its own engine (resolved names + parameters), which the server
 // replays every night; and getConfig(): its preset capture(), used to reopen
-// the screen with these settings from the Alerts inbox.
+// the screen with these settings from Nightly Screens and its Inbox cards.
 import { useState } from "react";
 import { Link } from "wouter";
 import { BellPlus, Loader2 } from "lucide-react";
@@ -52,7 +52,7 @@ export function AlertMeButton({
     finally { setBusy(false); }
   };
   const runNow = async (id: number) => {
-    try { await runAlertsNow([id]); setMsg({ ok: true, text: mode === "new" ? "Running the baseline now — see its status in the Alerts inbox; new hits appear from the next run on." : "Running now — results land in the Alerts inbox in a minute.", id }); }
+    try { await runAlertsNow([id]); setMsg({ ok: true, text: mode === "new" ? "Running the baseline now — see its status on Nightly Screens; new hits appear from the next run on." : "Running now — results land in your Inbox in a minute.", id }); }
     catch (e: any) { setMsg({ ok: false, text: e?.message ?? String(e), id }); }
   };
 
@@ -85,7 +85,7 @@ export function AlertMeButton({
               {msg?.id && (
                 <>
                   <Hinted id="shared-alertme-run"><Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => void runNow(msg.id!)} data-testid={`${testIdPrefix}-run`}>Run now</Button></Hinted>
-                  <Hinted id="shared-alertme-inbox" span><Link href="/alerts" className="underline text-muted-foreground hover:text-foreground" onClick={() => setOpen(false)}>Screen Alerts inbox →</Link></Hinted>
+                  <Hinted id="shared-alertme-inbox" span><Link href="/stock-alerts/alerts/screens" className="underline text-muted-foreground hover:text-foreground" onClick={() => setOpen(false)}>Nightly Screens →</Link></Hinted>
                 </>
               )}
             </div>

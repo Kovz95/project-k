@@ -34,6 +34,8 @@ export type SavedPreset = {
   // Single-symbol universe state (optional).
   universeSource?: ScannerUniverseSource;
   symbolList?: string;
+  /** universeSource "universe": the Book, a basket or a tag (a UniversePicker key). */
+  universeKey?: string;
   savedAt: string;
 };
 
@@ -95,8 +97,10 @@ export const scannerInterGroupLogicAtom = atom<"AND" | "OR">("AND");
 export const scannerPairModeAtom = atom<boolean>(false);
 
 // Single-symbol universe source: "filters" = the sidebar filters + portfolio;
-// "symbols" = an explicit ticker list (search-and-add or bulk paste).
-export type ScannerUniverseSource = "filters" | "symbols";
+// "symbols" = an explicit ticker list (search-and-add or bulk paste);
+// "universe" = one of viz's own lists, narrowed by the same filters.
+export type ScannerUniverseSource = "filters" | "symbols" | "universe";
+export const scannerUniverseKeyAtom = atom<string>("");
 export const scannerUniverseSourceAtom = atom<ScannerUniverseSource>("filters");
 // Free-text symbol list for the "symbols" universe source (comma/space/newline).
 export const scannerSymbolListAtom = atom<string>("");
@@ -129,6 +133,9 @@ export const scannerLastScanAtom = atom<{
   combinationLogic: string;
   timeframe: ScannerTimeframe;
   mixed: boolean;
+  /** Every condition that ran, one list per timeframe ("Test this setup", viz/test-setup.tsx). */
+  groups: { timeframe: string; conditions: string[]; logic: string }[];
+  groupLogic: string;
 } | null>(null);
 export const scannerScanningAtom = atom<boolean>(false);
 export const scannerScanErrorAtom = atom<string | null>(null);

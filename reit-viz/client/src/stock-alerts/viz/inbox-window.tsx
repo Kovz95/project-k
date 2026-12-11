@@ -24,6 +24,8 @@ import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { INBOX_POPOUT_NAME, isInboxKeptOnTop, isInboxPopout } from "@/lib/popout";
 import { isPhoneApp } from "@/lib/phoneApp";
 import { isMainWindowMessage, sendToMainWindow } from "./main-window";
+import { openScreen } from "./open-screen";
+import { openSetup } from "./setup-handoff";
 
 export { isInboxPopout };
 
@@ -198,6 +200,8 @@ export function onMainWindowMessage(e: MessageEvent): void {
   const m = e.data;
   if (m.type === "stock-alerts:navigate") navigateToSection(m.href);
   else if (m.type === "stock-alerts:charts") sendConfigToCharts(m.payload);
+  else if (m.type === "stock-alerts:setup") openSetup(m.handoff);
+  else if (m.type === "stock-alerts:screen") void openScreen(m.open);
   window.focus();
 }
 

@@ -1,11 +1,13 @@
 // Ported from stockalert/apps/ui/web/app/scanner/_components/ScannerResults.tsx (the Next UI, deleted in P8 Step 5).
 import * as React from "react";
+import { useAtomValue } from "jotai";
 import { Button } from "@/stock-alerts/components/ui/button";
 import { useTimeZone } from "@/lib/timeZone";
 import { DataTable } from "@/stock-alerts/components/ui/data-table";
 import type { ScanMatch } from "../../../../../../server/stockAlerts/gen/price/v1/price";
 import { getScannerColumns, HIDDEN_SCANNER_COLUMNS } from "@/stock-alerts/app/scanner/_components/scannerResultsColumns";
 import { conditionValueLabels, matchConditionValues } from "@/stock-alerts/app/scanner/_components/conditionValues";
+import { scannerLastScanAtom } from "@/stock-alerts/lib/store/scanner";
 import { ScannerResultsToolbar } from "@/stock-alerts/app/scanner/_components/ScannerResultsToolbar";
 
 type ScannerResultsProps = {
@@ -19,6 +21,7 @@ type ScannerResultsProps = {
 
 function ScannerResultsComponent({ matches, onDownloadCsv, onCreateAlerts, scanning, scanProgress, onRowClick }: ScannerResultsProps) {
   const tz = useTimeZone();
+  const lastScan = useAtomValue(scannerLastScanAtom);
   const hasMatchDates = React.useMemo(() => matches.some((m) => m.matchDate), [matches]);
   const valueLabels = React.useMemo(() => conditionValueLabels(matches), [matches]);
   const hasTicker2 = React.useMemo(
@@ -38,8 +41,8 @@ function ScannerResultsComponent({ matches, onDownloadCsv, onCreateAlerts, scann
   }, [matches, hasMatchDates]);
 
   const columns = React.useMemo(
-    () => getScannerColumns(hasMatchDates, valueLabels, hasTicker2, tz),
-    [hasMatchDates, valueLabels, hasTicker2, tz]
+    () => getScannerColumns(hasMatchDates, valueLabels, hasTicker2, tz, lastScan ? { timeframe: lastScan.timeframe, groups: lastScan.groups, logic: lastScan.groupLogic } : null),
+    [hasMatchDates, valueLabels, hasTicker2, tz, lastScan]
   );
 
   const statusLine =

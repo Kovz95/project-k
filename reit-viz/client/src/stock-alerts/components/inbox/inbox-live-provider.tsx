@@ -51,7 +51,8 @@ function feedShows(key: readonly unknown[], n: InboxNotificationData): boolean {
   if (timeframes && !timeframes.split(",").includes(n.timeframe)) return false;
   if (ticker) {
     const t = ticker.toLowerCase();
-    if (!n.ticker.toLowerCase().includes(t) && !n.pair.toLowerCase().includes(t)) return false;
+    const names = [n.ticker, n.pair, ...(n.screen?.subjects ?? [])];
+    if (!names.some((s) => s.toLowerCase().includes(t))) return false;
   }
   return true;
 }

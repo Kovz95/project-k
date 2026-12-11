@@ -38,6 +38,7 @@ import {
   addAlertEtfFiltersAtom,
 } from "@/stock-alerts/lib/store/add-alert";
 import { AssetAutocomplete } from "@/stock-alerts/app/alerts/add/_components/AssetAutocomplete";
+import { FillFromUniverse } from "@/stock-alerts/viz/universe/alert-universe";
 
 /** Distinct, upper-cased tickers parsed from a comma/newline-separated string. */
 export function parseGroupTickers(text: string): string[] {
@@ -199,6 +200,7 @@ export function AlertTickerSection() {
                 </Button>
               </div>
               <FieldContent>
+                <FillFromUniverse onFill={(symbols) => setGroupTickers(symbols.join(", "))} testId="ratio-group-fill" />
                 <Textarea
                   placeholder="AAPL, MSFT, GOOGL, AMZN"
                   value={groupTickers}

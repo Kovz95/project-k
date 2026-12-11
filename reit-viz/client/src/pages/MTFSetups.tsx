@@ -61,6 +61,11 @@ import { PagePresets } from "@/components/PagePresets";
 import { useUniversePin } from "@/lib/universePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { useAlertApply } from "@/lib/alerts";
+import { CreateAlertButton } from "@/stock-alerts/viz/create-alert";
+import { setupAlertPrefill } from "@/stock-alerts/viz/setup-prefill";
+import { parseLegKey } from "@/stock-alerts/viz/condition-bridge";
+import { MTF_SETUP_HANDOFF, type MtfSetupHandoff } from "@/stock-alerts/viz/setup-handoff";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import DateInput from "@/components/DateInput";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -103,6 +108,13 @@ interface MtfBookmark {
   symbol: string;
   legKeys: string[];
   direction: MtfDirection;
+}
+
+/** Add Alert pre-fill for a setup: its conditions go with it, unless they read a metric (alerts read prices). */
+function alertPrefillOf(r: MtfSetupRow) {
+  const name = r.legs.map((l) => l.label).join(" + ");
+  if (r.source) return { symbol: r.symbol, from: `MTF Setups: ${name}`, note: `Conditions not carried over: they read ${r.source}, and alerts read prices.` };
+  return setupAlertPrefill(r.symbol, r.legs.map((l) => ({ id: l.def.id, tf: l.tf })), `MTF Setups: ${name}`);
 }
 
 const BOOKMARKS_KEY = "reit-viz:mtf-bookmarks";
@@ -186,8 +198,10 @@ export default function MTFSetups() {
   const [ticker, setTicker] = useState("VMRK");
   // The default name may not exist in the loaded dataset (VMRK is Bloomberg-only;
   // FactSet mode still has EQR/AVB): fall back to the first universe name.
+  // A symbol handed over by "Test this setup" may be outside the workbook: keep it.
+  const handedOver = useRef(false);
   useEffect(() => {
-    if (!workbookTickers.length) return;
+    if (!workbookTickers.length || handedOver.current) return;
     if (!workbookTickers.some((t: any) => String(t?.ticker ?? t).toUpperCase() === ticker.toUpperCase())) {
       setTicker(String(workbookTickers[0]?.ticker ?? workbookTickers[0]));
     }
@@ -412,7 +426,7 @@ export default function MTFSetups() {
       .filter(Boolean)
       .map((k) => instances.find((i) => i.key === k))
       .filter(Boolean) as ConditionInstance[];
-    if (legs.length < 2) { setCustomErr("Pick at least two conditions."); return; }
+    if (legs.length < 1) { setCustomErr("Pick at least one condition."); return; }
     const matrix = computeConditionMatrix(bundle, effectiveBase, legs);
     const states = legs.map((l) => matrix.get(l.key)!).filter(Boolean);
     if (states.length !== legs.length) { setCustomErr("A leg is unavailable for this base timeframe."); return; }
@@ -462,6 +476,7 @@ export default function MTFSetups() {
       lastFiredLabel: entryLabelOf(lastFiredIdx),
       activeNow: state[state.length - 1] === true,
       entryLabels: [...new Set(entries.slice(-20).map(entryLabelOf))],
+      ...(bundle.closeOnly ? { source: bundle.closeOnly } : {}),
     });
   };
 
@@ -497,9 +512,28 @@ export default function MTFSetups() {
     setPendingEval(true);
   };
 
+  // "Test this setup" on the Stock Alerts pages (stock-alerts/viz/test-setup.tsx).
+  const [testNote, setTestNote] = useState<string | null>(null);
+  const customRef = useRef<HTMLDivElement>(null);
+  useAlertApply(MTF_SETUP_HANDOFF, (h: MtfSetupHandoff) => {
+    const tfs = h.legKeys.map((k) => parseLegKey(k)?.tf);
+    const base = (["H", "D", "W", "M"] as const).find((t) => tfs.includes(t));
+    handedOver.current = true;
+    // Alerts read prices: a metric picked here earlier would change the conditions.
+    setSettings(({ condMetric: _c, ...rest }) => rest);
+    if (base) setBaseTf(base);
+    applyBookmark({ name: "", symbol: h.symbol, legKeys: h.legKeys, direction: "long" });
+    setTestNote(
+      `From Stock Alerts: ${h.symbol}.${h.leftOut?.length ? ` Not tested, because Setups has no match for them: ${h.leftOut.join("; ")}.` : ""}`,
+    );
+  });
+  useEffect(() => {
+    if (testNote && customRow) customRef.current?.scrollIntoView({ block: "nearest" });
+  }, [testNote, customRow]);
+
   const saveCurrentCombo = () => {
     const legs = customLegs.filter(Boolean);
-    if (legs.length < 2 || !ambientLabel) return;
+    if (legs.length < 1 || !ambientLabel) return;
     const name = window.prompt("Bookmark name:", `${ambientLabel} ${customDir} (${legs.map((k) => k.split("@")[0]).join("+")})`);
     if (!name?.trim()) return;
     persistBookmarks([...bookmarks, { name: name.trim(), symbol: ambientLabel, legKeys: legs, direction: customDir }]);
@@ -1032,7 +1066,8 @@ export default function MTFSetups() {
                             <span className="text-muted-foreground text-[10px]">—</span>
                           )}
                         </td>
-                        <td className="text-right py-0.5 pr-2" onClick={(e) => e.stopPropagation()}>
+                        <td className="text-right py-0.5 pr-2 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                          <CreateAlertButton prefill={alertPrefillOf(r)} className="mr-1" testId={`mtf-create-alert-${r.key}`} />
                           <Hinted id="mtf-open-chart" hint={r.symbol.includes("/")
                               ? { does: "Open the A/B ratio pane on Charts with this setup's recent entries marked as vertical signal lines." }
                               : { does: "Open the name on Charts with this setup's recent entries marked as vertical signal lines.", note: "Hourly entries land as day markers." }}><button type="button" onClick={() => openOnChart(r)} className="text-muted-foreground hover:text-primary p-0.5" data-testid={`mtf-open-chart-${r.key}`}>
@@ -1088,7 +1123,13 @@ export default function MTFSetups() {
 
         {/* Custom combo builder */}
         {bundle && (
-          <div className="px-3 py-2 border-t border-border" data-testid="mtf-custom">
+          <div ref={customRef} className="px-3 py-2 border-t border-border" data-testid="mtf-custom">
+            {testNote && (
+              <div className="mb-1.5 text-[11px] text-foreground" data-testid="mtf-test-note">
+                {testNote}{" "}
+                <button type="button" className="text-muted-foreground hover:text-foreground" aria-label="Dismiss" onClick={() => setTestNote(null)}>×</button>
+              </div>
+            )}
             <div className="flex items-center gap-2 mb-1.5">
               <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Test your own combo</span>
               <Hinted id="mtf-custom-base"><span className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground" data-testid="mtf-custom-base">
@@ -1129,7 +1170,7 @@ export default function MTFSetups() {
                       className="bg-background border border-border rounded px-1 py-0.5 text-[11px] max-w-[240px]"
                       data-testid={`mtf-custom-leg-${i}`}
                     >
-                      <option value="">{i < 2 ? `Condition ${i + 1}…` : "Condition 3 (optional)…"}</option>
+                      <option value="">{i < 1 ? "Condition 1…" : `Condition ${i + 1} (optional)…`}</option>
                       {(["H", "D", "W", "M"] as Timeframe[])
                         .filter((tf) => tf !== "H" || effectiveBase === "H")
                         .map((tf) => (
@@ -1156,7 +1197,7 @@ export default function MTFSetups() {
                 Evaluate
               </button></Hinted>
               <Hinted id="mtf-custom-save"><button type="button" onClick={saveCurrentCombo} data-testid="mtf-custom-save"
-                disabled={customLegs.filter(Boolean).length < 2}
+                disabled={customLegs.filter(Boolean).length < 1}
                 className="px-2 py-0.5 rounded text-[11px] border border-border text-muted-foreground hover:text-foreground disabled:opacity-40">
                 ★ Save
               </button></Hinted>
@@ -1168,6 +1209,7 @@ export default function MTFSetups() {
                   <span>{customRow.legs.map((l) => l.label).join(" + ")}</span>
                   <span className={customRow.direction === "long" ? "text-green-400" : "text-red-400"}>{customRow.direction}</span>
                   {customRow.activeNow && <span className="text-primary text-[10px] px-1.5 rounded bg-primary/15 border border-primary/40">ON now</span>}
+                  <CreateAlertButton prefill={alertPrefillOf(customRow)} testId="mtf-custom-create-alert" />
                 </div>
                 <table className="text-[10px] mt-1">
                   <thead>

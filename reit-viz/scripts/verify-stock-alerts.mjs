@@ -62,6 +62,8 @@ async function signInContext(ctx) {
   await ctx.setCookie({ name: "viz_session", value: SESSION, domain: u.hostname, path: "/", httpOnly: true, secure: u.protocol === "https:", sameSite: "Lax" });
 }
 
+const TIMEFRAME_DAILY = 2; // price.v1.Timeframe
+
 // Actions a page may call while it is checked. Anything else through /api/sa is refused.
 const READ_ACTIONS = new Set([
   "breadth-actions.getBreadth",
@@ -105,6 +107,9 @@ const READ_ACTIONS = new Set([
   "alert-history-actions.searchStocks",
   "alert-history-actions.getTriggerHistoryByTicker",
   "scanner-actions.runScan",
+  "alert-scan-actions.scanTickers",
+  "condition-history-actions.getConditionHistory",
+  "universe-actions.matchUniverse",
   "scanner-actions.getIndicatorSeries",
   "scanner-actions.getResponseAnalogs",
   "scanner-preset-actions.listScannerPresets",
@@ -278,7 +283,7 @@ const PAGES = [
     root: { h1: "In-App Channels" },
     ready: (t) => /In-App Channels/.test(t) && /Import/.test(t) && !/Loading/.test(t),
     // Each tab only reads until one of its buttons is pressed.
-    steps: ["Routing", "Conditions", "Tickers & Pairs", "Portfolios", "System", "Test & Preview", "Import"].map((t) => ({ name: `${t} tab`, run: tab(t) })),
+    steps: ["Routing", "Conditions", "Tickers & Pairs", "Portfolios", "Screens", "System", "Test & Preview", "Import"].map((t) => ({ name: `${t} tab`, run: tab(t) })),
   },
   {
     path: "/alerts",
@@ -804,20 +809,20 @@ try {
     [...document.querySelectorAll('[data-testid="sa-sidebar"] a')].map((a) => ({ text: a.textContent.trim(), href: a.getAttribute("href"), external: a.target === "_blank", current: a.getAttribute("aria-current") })),
   );
   // The ported pages, plus the viz-only ones (no old-site page to compare with).
-  const VIZ_ONLY_PAGES = ["/breadth"];
-  check("sidebar lists 19 pages", side.length === 19, `${side.length}`);
+  const VIZ_ONLY_PAGES = ["/breadth", "/alerts/screens"];
+  check("sidebar lists 20 pages", side.length === 20, `${side.length}`);
   const dash = side.find((s) => s.text === "Dashboard");
   check("sidebar: Dashboard is in viz and current", !!dash && !dash.external && dash.current === "page" && /#\/stock-alerts$/.test(dash.href), JSON.stringify(dash));
   const inViz = side.filter((s) => !s.external);
   const sidebarPages = PAGES.filter((p) => p.sidebar !== false);
   const want = [...sidebarPages.map((p) => p.path.split("?")[0]), ...VIZ_ONLY_PAGES].map((p) => vizUrl(p).replace(`${BASE}/`, ""));
   check(
-    `sidebar: the ${sidebarPages.length} ported pages and ${VIZ_ONLY_PAGES.length} viz-only page open in viz`,
+    `sidebar: the ${sidebarPages.length} ported pages and ${VIZ_ONLY_PAGES.length} viz-only pages open in viz`,
     inViz.length === want.length && want.every((w) => inViz.some((s) => s.href.endsWith(w))),
     inViz.map((s) => s.href).join(" "),
   );
   const ext = side.filter((s) => s.external);
-  const rest = 19 - want.length;
+  const rest = 20 - want.length;
   check(rest ? `sidebar: the other ${rest} open the old site` : "sidebar: no page links out to the old site", ext.length === rest && ext.every((s) => s.href.startsWith("https://stockalertappkovich.com/")), `${ext.length} external`);
 
   // An unknown path inside the section (every page is ported since P6), then
@@ -939,6 +944,69 @@ try {
   // ── Breadth (docs/breadth-plan.md: viz-only, read-only) ──
   // Default settings: by sector, the 200-day SMA, stocks only.
   await page.evaluate(() => localStorage.removeItem("stock-alerts:breadth:v1"));
+  // Nightly Screens (viz-only): viz's old Screen Alerts page. Reading it marks
+  // nothing read; Run now, the switches and Mark read are left alone.
+  await page.goto(`${BASE}/#/alerts`, { waitUntil: "domcontentloaded" });
+  const screensReady = await waitFor(page, async () => /Your screens \(\d+\)/i.test(await textOf(page, '[data-testid="alerts-list"]')), 60000, "nightly screens");
+  check("the old Screen Alerts address opens Nightly Screens", screensReady && /#\/stock-alerts\/alerts\/screens$/.test(page.url()), page.url());
+  check("Nightly Screens: every result has reached the Inbox", !(await page.$('[data-testid="alerts-inbox-waiting"]')), await textOf(page, '[data-testid="alerts-inbox-waiting"]').catch(() => ""));
+
+  {
+    // ── The alert engine asked from outside the Scanner (alerts-research-setups-overlap-plan.md §8) ──
+    // The Stock Screener's alert conditions list the names the Scanner lists, and
+    // say which ones it couldn't answer for.
+    const scanNames = ["AAPL", "MSFT", "NVDA", "AMZN", "META", "GOOGL", "TSLA", "JPM", "O", "SPG", "PLD", "AMT"];
+    const scanTest = "price_above_ma: 200 (SMA)";
+    const uniNames = await callRead("universe-actions", "matchUniverse", [[...scanNames, "ZZZQ-NOT-LISTED"]]).catch((e) => ({ error: e.message }));
+    check(
+      "a viz universe becomes alert symbols, and the unknown name is listed",
+      !uniNames.error && uniNames.matched.length === scanNames.length && uniNames.unmatched.map((u) => u.ticker).join() === "ZZZQ-NOT-LISTED",
+      uniNames.error ?? `${uniNames.matched.length} matched, missing: ${uniNames.unmatched.map((u) => u.ticker).join(", ")}`,
+    );
+    const asScreener = await callRead("alert-scan-actions", "scanTickers", [{ tickers: [...scanNames, "ZZZQ-NOT-LISTED"], timeframe: "1d", conditions: [scanTest], logic: "AND", lookbackBars: 0 }]).catch((e) => ({ error: e.message }));
+    const asScanner = await callRead("scanner-actions", "runScan", [{ timeframe: TIMEFRAME_DAILY, conditions: [scanTest], combinationLogic: "AND", tickers: scanNames, lookbackDays: 0 }]).catch((e) => ({ error: e.message }));
+    const nameList = (rows) => (rows ?? []).map((m) => m.ticker).sort().join(", ");
+    check(
+      "Stock Screener alert condition: the same names as the Scanner",
+      !asScreener.error && !asScanner.error && nameList(asScreener.matches) === nameList(asScanner.data),
+      asScreener.error ?? asScanner.error ?? `screener: ${nameList(asScreener.matches) || "nobody"} / scanner: ${nameList(asScanner.data) || "nobody"}`,
+    );
+    check(
+      "Stock Screener alert condition: every name is checked or named with a reason",
+      !asScreener.error && asScreener.checked === scanNames.length && asScreener.unchecked.length === 1 && !!asScreener.unchecked[0].reason && /^\d{4}-/.test(asScreener.latestBar),
+      asScreener.error ?? JSON.stringify({ checked: asScreener.checked, unchecked: asScreener.unchecked, latestBar: asScreener.latestBar }),
+    );
+    // "How did this do before?": the bars it turned true on are among the bars the
+    // Scanner finds it true on, over the Scanner's longest look-back.
+    const past = await callRead("condition-history-actions", "getConditionHistory", [{ ticker: "O", timeframe: "1d", groups: [{ timeframe: "1d", conditions: [scanTest], logic: "AND" }] }]).catch((e) => ({ error: e.message }));
+    const back = await callRead("scanner-actions", "runScan", [{ timeframe: TIMEFRAME_DAILY, conditions: [scanTest], combinationLogic: "AND", tickers: ["O"], lookbackDays: 250 }]).catch((e) => ({ error: e.message }));
+    const trueDays = [...new Set((back.data ?? []).map((m) => m.matchDate.slice(0, 10)))].sort();
+    const firedLately = (past.fires ?? []).map((f) => f.bar.slice(0, 10)).filter((d) => trueDays.length && d > trueDays[0]);
+    const strays = firedLately.filter((d) => !trueDays.includes(d));
+    check(
+      "How did this do before: its dates are days the Scanner also finds",
+      !past.error && !back.error && past.fires.length > 0 && trueDays.length > 0 && strays.length === 0,
+      past.error ?? back.error ?? (strays.length ? `not in the Scanner: ${strays.join(", ")}` : `${past.fires.length} since ${past.from}, ${firedLately.length} in the Scanner's ${trueDays.length} days`),
+    );
+    check(
+      "How did this do before: four horizons, and never more results than signals",
+      !past.error && past.horizons?.map((h) => h.days).join() === "5,10,20,60" && past.horizons.every((h) => h.signal.n <= past.fires.length && h.anyDay.n > h.signal.n),
+      past.error ?? JSON.stringify(past.horizons?.map((h) => [h.days, h.signal.n, h.anyDay.n])),
+    );
+  }
+
+  // Research's Scanner kept its address, and the hub links the alert one.
+  await page.goto(`${BASE}/#/research`, { waitUntil: "domcontentloaded" });
+  const hubLinks = await waitFor(page, () => page.evaluate(() => /Reversion Scanner/.test(document.querySelector('[data-testid="all-scr-toggle-scanner"]')?.textContent ?? "") && !!document.querySelector('[data-testid="research-link-alert-scanner"]')), 60000, "Research's tools");
+  check("Research lists the Reversion Scanner and links the Alert Scanner", hubLinks);
+  // Market Hours and Exchange Hours: one page, each address on its own tab.
+  const hoursTabs = [];
+  for (const [url, key] of [[`${BASE}/#/market-hours`, "market"], [vizUrl("/exchange-hours"), "exchange"]]) {
+    await page.goto(url, { waitUntil: "domcontentloaded" });
+    hoursTabs.push(await waitFor(page, () => page.evaluate((k) => document.querySelector(`[data-testid="hours-tab-${k}"]`)?.getAttribute("aria-selected") === "true", key), 60000, `hours tab ${key}`));
+  }
+  check("Market Hours and Exchange Hours each open on their own tab", hoursTabs.every(Boolean));
+
   await page.goto(vizUrl("/breadth"), { waitUntil: "domcontentloaded" });
   const breadthReady = await waitFor(page, async () => (await page.$$('[data-testid="breadth-row"]')).length > 0, 120000, "breadth rows");
   const breadthRows = () =>

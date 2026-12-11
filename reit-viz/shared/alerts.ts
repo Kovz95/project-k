@@ -71,6 +71,54 @@ export type AlertUniverse =
   | { kind: "class"; filters: Record<string, string[]>; search?: string; manualTickers?: string[]; basketId?: string | null; source?: "workbook" | "global"; nations?: string[]; exchanges?: string[]; limit?: number | null }
   | { kind: "pairCombo"; filters: Record<string, string[]>; search?: string; manualTickers?: string[]; source?: "workbook" | "global"; maxPairs?: number };
 
+/** A screen's adapter id → the name of the page it's from. */
+const SCREEN_LABEL: Record<string, string> = {
+  "ma-slope": "MA Slope",
+  "wall-scan": "Wall scan",
+  "pattern-screener": "Pattern Screener",
+  "levels-breakouts": "Levels breakouts",
+  "attribution-screener": "Attribution Screener",
+  "optimizer-signal": "Optimizer signal",
+  "ma-cross-signal": "MA Crossover",
+  "rsi-regime-signal": "RSI Regime",
+  "oscillators-signal": "Oscillators",
+  "slow-stoch-signal": "Slow Stoch",
+  "harsi-signal": "HARSI",
+  "tva-signal": "TVA",
+  "roc-signal": "ROC",
+  "momentum-signal": "Momentum",
+  "combo-signal": "Combo",
+  "zscore-signal": "Z-Score",
+  "dual-ma-signal": "Dual MA",
+  "macro-sensitivity": "Macro Sensitivity",
+  "macro-regime-flip": "Macro regime flip",
+  "fib-levels": "Fibonacci",
+  "trend-template": "Trend Template",
+  "pair-rank": "Pair Rank",
+  "corr-dislocation": "Correlation dislocations",
+  "seasonal-upcoming": "Seasonality windows",
+  "mtf-setups": "MTF Setups",
+  "stock-screener": "Stock Screener",
+  "signal-scanner": "Reversion Scanner",
+  "analogs": "Analogs",
+  "earnings-reaction": "Earnings Reaction",
+  "pair-screener": "Pair Screener",
+  "gap-fill": "Gap Fill",
+  "short-interest": "Short Interest",
+  "ratings": "Ratings",
+  "pd-screener": "P/D Screener",
+  "setups-screener": "Setups Screener",
+  "universal-screener": "Universal Screener",
+  "fundamentals-print": "Fundamental prints",
+  "range-bands": "Range Optimizer",
+  "harsi-deciles": "HARSI MTF Deciles",
+  "auto-trendline": "Fractal Trendline BT",
+  "ranking": "Ranking",
+  "heatmap-conviction": "Heatmap conviction",
+  "val-rerate": "Re-Rate + Residence",
+};
+export const screenKindLabel = (screenId: string): string => SCREEN_LABEL[screenId] ?? screenId;
+
 export const ALERT_RETENTION_DAYS = 90;
 /** ≈ 5 trading days. */
 export const DEFAULT_ALERT_COOLDOWN_DAYS = 7;

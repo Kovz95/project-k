@@ -245,6 +245,19 @@ func (q *Queries) GetInboxMaxNotificationID(ctx context.Context) (int64, error) 
 	return column_1, err
 }
 
+const getInboxNotificationByDedupKey = `-- name: GetInboxNotificationByDedupKey :one
+SELECT id FROM inbox_notifications WHERE dedup_key = $1::text
+`
+
+// The notification stored under @dedup_key. Read it after LockInboxWrites: no
+// other writer can store the same key in between.
+func (q *Queries) GetInboxNotificationByDedupKey(ctx context.Context, dedupKey string) (int64, error) {
+	row := q.db.QueryRow(ctx, getInboxNotificationByDedupKey, dedupKey)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const inboxAllUnreadCount = `-- name: InboxAllUnreadCount :one
 SELECT count(*)::int
 FROM inbox_notifications
@@ -290,9 +303,9 @@ func (q *Queries) InsertInboxDeliveries(ctx context.Context, arg InsertInboxDeli
 const insertInboxNotification = `-- name: InsertInboxNotification :one
 INSERT INTO inbox_notifications (
     source, alert_id, alert_name, ticker, pair, stock_name,
-    timeframe, exchange, economy, isin, conditions, system
+    timeframe, exchange, economy, isin, conditions, system, screen, dedup_key
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14
 )
 RETURNING id
 `
@@ -310,6 +323,8 @@ type InsertInboxNotificationParams struct {
 	Isin       string
 	Conditions []byte
 	System     []byte
+	Screen     []byte
+	DedupKey   pgtype.Text
 }
 
 func (q *Queries) InsertInboxNotification(ctx context.Context, arg InsertInboxNotificationParams) (int64, error) {
@@ -326,6 +341,8 @@ func (q *Queries) InsertInboxNotification(ctx context.Context, arg InsertInboxNo
 		arg.Isin,
 		arg.Conditions,
 		arg.System,
+		arg.Screen,
+		arg.DedupKey,
 	)
 	var id int64
 	err := row.Scan(&id)
@@ -404,7 +421,7 @@ func (q *Queries) ListDistinctEconomies(ctx context.Context) ([]string, error) {
 const listInboxChannelNotifications = `-- name: ListInboxChannelNotifications :many
 SELECT n.id, n.created_at, n.source, n.alert_id, n.alert_name, n.ticker, n.pair,
        n.stock_name, n.timeframe, n.exchange, n.economy, n.isin, n.conditions,
-       (n.starred_at IS NOT NULL)::boolean AS starred, n.system,
+       (n.starred_at IS NOT NULL)::boolean AS starred, n.system, n.screen,
        COALESCE((SELECT array_agg(d.channel_id::text ORDER BY d.channel_id)
                  FROM inbox_deliveries d WHERE d.notification_id = n.id), '{}')::text[] AS channel_ids
 FROM inbox_deliveries dd
@@ -413,7 +430,8 @@ WHERE dd.channel_id = $1::uuid
   AND ($2::bigint = 0 OR dd.notification_id < $2::bigint)
   AND (cardinality($3::text[]) = 0 OR n.timeframe = ANY($3::text[]))
   AND ($4::text = '' OR n.ticker ILIKE $4::text
-       OR COALESCE(n.pair, '') ILIKE $4::text)
+       OR COALESCE(n.pair, '') ILIKE $4::text
+       OR COALESCE(n.screen ->> 'subjects', '') ILIKE $4::text)
 ORDER BY dd.notification_id DESC
 LIMIT $5::int
 `
@@ -442,6 +460,7 @@ type ListInboxChannelNotificationsRow struct {
 	Conditions []byte
 	Starred    bool
 	System     []byte
+	Screen     []byte
 	ChannelIds []string
 }
 
@@ -477,6 +496,7 @@ func (q *Queries) ListInboxChannelNotifications(ctx context.Context, arg ListInb
 			&i.Conditions,
 			&i.Starred,
 			&i.System,
+			&i.Screen,
 			&i.ChannelIds,
 		); err != nil {
 			return nil, err
@@ -558,7 +578,7 @@ func (q *Queries) ListInboxChannels(ctx context.Context) ([]ListInboxChannelsRow
 const listInboxNotifications = `-- name: ListInboxNotifications :many
 SELECT n.id, n.created_at, n.source, n.alert_id, n.alert_name, n.ticker, n.pair,
        n.stock_name, n.timeframe, n.exchange, n.economy, n.isin, n.conditions,
-       (n.starred_at IS NOT NULL)::boolean AS starred, n.system,
+       (n.starred_at IS NOT NULL)::boolean AS starred, n.system, n.screen,
        COALESCE((SELECT array_agg(d.channel_id::text ORDER BY d.channel_id)
                  FROM inbox_deliveries d WHERE d.notification_id = n.id), '{}')::text[] AS channel_ids
 FROM inbox_notifications n
@@ -566,7 +586,8 @@ WHERE n.source <> 'system'
   AND ($1::bigint = 0 OR n.id < $1::bigint)
   AND (cardinality($2::text[]) = 0 OR n.timeframe = ANY($2::text[]))
   AND ($3::text = '' OR n.ticker ILIKE $3::text
-       OR COALESCE(n.pair, '') ILIKE $3::text)
+       OR COALESCE(n.pair, '') ILIKE $3::text
+       OR COALESCE(n.screen ->> 'subjects', '') ILIKE $3::text)
 ORDER BY n.id DESC
 LIMIT $4::int
 `
@@ -594,12 +615,13 @@ type ListInboxNotificationsRow struct {
 	Conditions []byte
 	Starred    bool
 	System     []byte
+	Screen     []byte
 	ChannelIds []string
 }
 
 // The "All alerts" feed, newest first, without worker status events.
 // @before_id = 0 starts at the newest; @ticker_pattern is an ILIKE pattern
-// (” = no filter).
+// (” = no filter), also matched against the names a nightly screen found.
 func (q *Queries) ListInboxNotifications(ctx context.Context, arg ListInboxNotificationsParams) ([]ListInboxNotificationsRow, error) {
 	rows, err := q.db.Query(ctx, listInboxNotifications,
 		arg.BeforeID,
@@ -630,6 +652,7 @@ func (q *Queries) ListInboxNotifications(ctx context.Context, arg ListInboxNotif
 			&i.Conditions,
 			&i.Starred,
 			&i.System,
+			&i.Screen,
 			&i.ChannelIds,
 		); err != nil {
 			return nil, err
@@ -645,7 +668,7 @@ func (q *Queries) ListInboxNotifications(ctx context.Context, arg ListInboxNotif
 const listInboxNotificationsAfter = `-- name: ListInboxNotificationsAfter :many
 SELECT n.id, n.created_at, n.source, n.alert_id, n.alert_name, n.ticker, n.pair,
        n.stock_name, n.timeframe, n.exchange, n.economy, n.isin, n.conditions,
-       (n.starred_at IS NOT NULL)::boolean AS starred, n.system,
+       (n.starred_at IS NOT NULL)::boolean AS starred, n.system, n.screen,
        COALESCE((SELECT array_agg(d.channel_id::text ORDER BY d.channel_id)
                  FROM inbox_deliveries d WHERE d.notification_id = n.id), '{}')::text[] AS channel_ids
 FROM inbox_notifications n
@@ -675,6 +698,7 @@ type ListInboxNotificationsAfterRow struct {
 	Conditions []byte
 	Starred    bool
 	System     []byte
+	Screen     []byte
 	ChannelIds []string
 }
 
@@ -705,6 +729,7 @@ func (q *Queries) ListInboxNotificationsAfter(ctx context.Context, arg ListInbox
 			&i.Conditions,
 			&i.Starred,
 			&i.System,
+			&i.Screen,
 			&i.ChannelIds,
 		); err != nil {
 			return nil, err
@@ -866,10 +891,44 @@ func (q *Queries) ListInboxRulesForRouting(ctx context.Context) ([]ListInboxRule
 	return items, nil
 }
 
+const listInboxScreenRules = `-- name: ListInboxScreenRules :many
+SELECT r.channel_id::text AS channel_id, r.value
+FROM inbox_channel_rules r
+JOIN inbox_channels c ON c.id = r.channel_id
+WHERE r.kind = 'screen' AND c.enabled
+ORDER BY c.category, c.position, lower(c.name)
+`
+
+type ListInboxScreenRulesRow struct {
+	ChannelID string
+	Value     string
+}
+
+// 'screen' rules of enabled channels: where viz's nightly screens go.
+func (q *Queries) ListInboxScreenRules(ctx context.Context) ([]ListInboxScreenRulesRow, error) {
+	rows, err := q.db.Query(ctx, listInboxScreenRules)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListInboxScreenRulesRow
+	for rows.Next() {
+		var i ListInboxScreenRulesRow
+		if err := rows.Scan(&i.ChannelID, &i.Value); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listInboxStarredNotifications = `-- name: ListInboxStarredNotifications :many
 SELECT n.id, n.created_at, n.source, n.alert_id, n.alert_name, n.ticker, n.pair,
        n.stock_name, n.timeframe, n.exchange, n.economy, n.isin, n.conditions,
-       (n.starred_at IS NOT NULL)::boolean AS starred, n.system,
+       (n.starred_at IS NOT NULL)::boolean AS starred, n.system, n.screen,
        COALESCE((SELECT array_agg(d.channel_id::text ORDER BY d.channel_id)
                  FROM inbox_deliveries d WHERE d.notification_id = n.id), '{}')::text[] AS channel_ids
 FROM inbox_notifications n
@@ -877,7 +936,8 @@ WHERE n.starred_at IS NOT NULL
   AND ($1::bigint = 0 OR n.id < $1::bigint)
   AND (cardinality($2::text[]) = 0 OR n.timeframe = ANY($2::text[]))
   AND ($3::text = '' OR n.ticker ILIKE $3::text
-       OR COALESCE(n.pair, '') ILIKE $3::text)
+       OR COALESCE(n.pair, '') ILIKE $3::text
+       OR COALESCE(n.screen ->> 'subjects', '') ILIKE $3::text)
 ORDER BY n.id DESC
 LIMIT $4::int
 `
@@ -905,6 +965,7 @@ type ListInboxStarredNotificationsRow struct {
 	Conditions []byte
 	Starred    bool
 	System     []byte
+	Screen     []byte
 	ChannelIds []string
 }
 
@@ -939,6 +1000,7 @@ func (q *Queries) ListInboxStarredNotifications(ctx context.Context, arg ListInb
 			&i.Conditions,
 			&i.Starred,
 			&i.System,
+			&i.Screen,
 			&i.ChannelIds,
 		); err != nil {
 			return nil, err

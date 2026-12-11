@@ -381,12 +381,91 @@ export interface ScanMatch {
   ticker2: string;
   /** true when this match is a ratio/pair result */
   isRatio: boolean;
+  /** the name's own newest bar (match_date can be an earlier one with a lookback); single-symbol scans only */
+  lastBar: string;
+}
+
+/**
+ * ScanUnchecked is a name the scan was asked about and couldn't answer for: not
+ * a "no match". A caller that filters on the scan must not read it as one.
+ */
+export interface ScanUnchecked {
+  ticker: string;
+  /** "no price data", "only 12 bars", "condition 1 (…): unknown indicator" */
+  reason: string;
 }
 
 export interface RunScanResponse {
   matches: ScanMatch[];
   /** set if scan failed */
   errorMessage: string;
+  /** Single-symbol scans only (a pair scan leaves these empty). */
+  checked: number;
+  unchecked: ScanUnchecked[];
+  /** the newest bar among the names evaluated */
+  latestBar: string;
+}
+
+/**
+ * GetConditionHistoryRequest asks for every past bar on which a set of
+ * conditions turned true for one name or ratio, and what its price did next.
+ */
+export interface GetConditionHistoryRequest {
+  ticker: string;
+  /** set for a ratio: ticker / ticker2 */
+  ticker2: string;
+  timeframe: Timeframe;
+  /** ignored when mixed_timeframe_params has groups */
+  conditions: string[];
+  combinationLogic: string;
+  mixedTimeframeParams?: MixedTimeframeScanParams | undefined;
+}
+
+/**
+ * ConditionFire is one bar the conditions turned true on (false on the bar
+ * before), measured from the daily close at or after it.
+ */
+export interface ConditionFire {
+  /** YYYY-MM-DD, or RFC3339 for hourly */
+  bar: string;
+  /** the daily close the returns start from */
+  entryDate: string;
+  close: number;
+  /** %, one per horizon; NaN when that day hasn't come yet */
+  returns: number[];
+}
+
+/** ConditionHorizon sums up the returns after the fires, beside every day's. */
+export interface ConditionHorizon {
+  /** trading days after the entry close */
+  days: number;
+  n: number;
+  /** % */
+  mean: number;
+  median: number;
+  /** % of them above zero */
+  up: number;
+  /** the same over every day since the first bar tested */
+  allN: number;
+  allMean: number;
+  allMedian: number;
+  allUp: number;
+}
+
+export interface GetConditionHistoryResponse {
+  /** set when there is nothing to show */
+  errorMessage: string;
+  /** oldest first */
+  fires: ConditionFire[];
+  horizons: ConditionHorizon[];
+  /** the first bar tested */
+  from: string;
+  /** the newest */
+  to: string;
+  barsTested: number;
+  barsTrue: number;
+  /** true on the newest bar */
+  trueNow: boolean;
 }
 
 /**
@@ -4230,6 +4309,7 @@ function createBaseScanMatch(): ScanMatch {
     matchDate: "",
     ticker2: "",
     isRatio: false,
+    lastBar: "",
   };
 }
 
@@ -4282,6 +4362,9 @@ export const ScanMatch: MessageFns<ScanMatch> = {
     }
     if (message.isRatio !== false) {
       writer.uint32(128).bool(message.isRatio);
+    }
+    if (message.lastBar !== "") {
+      writer.uint32(138).string(message.lastBar);
     }
     return writer;
   },
@@ -4421,6 +4504,14 @@ export const ScanMatch: MessageFns<ScanMatch> = {
           message.isRatio = reader.bool();
           continue;
         }
+        case 17: {
+          if (tag !== 138) {
+            break;
+          }
+
+          message.lastBar = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -4488,6 +4579,11 @@ export const ScanMatch: MessageFns<ScanMatch> = {
         : isSet(object.is_ratio)
         ? globalThis.Boolean(object.is_ratio)
         : false,
+      lastBar: isSet(object.lastBar)
+        ? globalThis.String(object.lastBar)
+        : isSet(object.last_bar)
+        ? globalThis.String(object.last_bar)
+        : "",
     };
   },
 
@@ -4541,6 +4637,9 @@ export const ScanMatch: MessageFns<ScanMatch> = {
     if (message.isRatio !== false) {
       obj.isRatio = message.isRatio;
     }
+    if (message.lastBar !== "") {
+      obj.lastBar = message.lastBar;
+    }
     return obj;
   },
 
@@ -4565,12 +4664,89 @@ export const ScanMatch: MessageFns<ScanMatch> = {
     message.matchDate = object.matchDate ?? "";
     message.ticker2 = object.ticker2 ?? "";
     message.isRatio = object.isRatio ?? false;
+    message.lastBar = object.lastBar ?? "";
+    return message;
+  },
+};
+
+function createBaseScanUnchecked(): ScanUnchecked {
+  return { ticker: "", reason: "" };
+}
+
+export const ScanUnchecked: MessageFns<ScanUnchecked> = {
+  encode(message: ScanUnchecked, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.ticker !== "") {
+      writer.uint32(10).string(message.ticker);
+    }
+    if (message.reason !== "") {
+      writer.uint32(18).string(message.reason);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ScanUnchecked {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseScanUnchecked();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.ticker = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.reason = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ScanUnchecked {
+    return {
+      ticker: isSet(object.ticker) ? globalThis.String(object.ticker) : "",
+      reason: isSet(object.reason) ? globalThis.String(object.reason) : "",
+    };
+  },
+
+  toJSON(message: ScanUnchecked): unknown {
+    const obj: any = {};
+    if (message.ticker !== "") {
+      obj.ticker = message.ticker;
+    }
+    if (message.reason !== "") {
+      obj.reason = message.reason;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ScanUnchecked>, I>>(base?: I): ScanUnchecked {
+    return ScanUnchecked.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ScanUnchecked>, I>>(object: I): ScanUnchecked {
+    const message = createBaseScanUnchecked();
+    message.ticker = object.ticker ?? "";
+    message.reason = object.reason ?? "";
     return message;
   },
 };
 
 function createBaseRunScanResponse(): RunScanResponse {
-  return { matches: [], errorMessage: "" };
+  return { matches: [], errorMessage: "", checked: 0, unchecked: [], latestBar: "" };
 }
 
 export const RunScanResponse: MessageFns<RunScanResponse> = {
@@ -4580,6 +4756,15 @@ export const RunScanResponse: MessageFns<RunScanResponse> = {
     }
     if (message.errorMessage !== "") {
       writer.uint32(18).string(message.errorMessage);
+    }
+    if (message.checked !== 0) {
+      writer.uint32(24).int32(message.checked);
+    }
+    for (const v of message.unchecked) {
+      ScanUnchecked.encode(v!, writer.uint32(34).fork()).join();
+    }
+    if (message.latestBar !== "") {
+      writer.uint32(42).string(message.latestBar);
     }
     return writer;
   },
@@ -4607,6 +4792,30 @@ export const RunScanResponse: MessageFns<RunScanResponse> = {
           message.errorMessage = reader.string();
           continue;
         }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.checked = reader.int32();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.unchecked.push(ScanUnchecked.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.latestBar = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -4624,6 +4833,15 @@ export const RunScanResponse: MessageFns<RunScanResponse> = {
         : isSet(object.error_message)
         ? globalThis.String(object.error_message)
         : "",
+      checked: isSet(object.checked) ? globalThis.Number(object.checked) : 0,
+      unchecked: globalThis.Array.isArray(object?.unchecked)
+        ? object.unchecked.map((e: any) => ScanUnchecked.fromJSON(e))
+        : [],
+      latestBar: isSet(object.latestBar)
+        ? globalThis.String(object.latestBar)
+        : isSet(object.latest_bar)
+        ? globalThis.String(object.latest_bar)
+        : "",
     };
   },
 
@@ -4635,6 +4853,15 @@ export const RunScanResponse: MessageFns<RunScanResponse> = {
     if (message.errorMessage !== "") {
       obj.errorMessage = message.errorMessage;
     }
+    if (message.checked !== 0) {
+      obj.checked = Math.round(message.checked);
+    }
+    if (message.unchecked?.length) {
+      obj.unchecked = message.unchecked.map((e) => ScanUnchecked.toJSON(e));
+    }
+    if (message.latestBar !== "") {
+      obj.latestBar = message.latestBar;
+    }
     return obj;
   },
 
@@ -4645,6 +4872,686 @@ export const RunScanResponse: MessageFns<RunScanResponse> = {
     const message = createBaseRunScanResponse();
     message.matches = object.matches?.map((e) => ScanMatch.fromPartial(e)) || [];
     message.errorMessage = object.errorMessage ?? "";
+    message.checked = object.checked ?? 0;
+    message.unchecked = object.unchecked?.map((e) => ScanUnchecked.fromPartial(e)) || [];
+    message.latestBar = object.latestBar ?? "";
+    return message;
+  },
+};
+
+function createBaseGetConditionHistoryRequest(): GetConditionHistoryRequest {
+  return {
+    ticker: "",
+    ticker2: "",
+    timeframe: 0,
+    conditions: [],
+    combinationLogic: "",
+    mixedTimeframeParams: undefined,
+  };
+}
+
+export const GetConditionHistoryRequest: MessageFns<GetConditionHistoryRequest> = {
+  encode(message: GetConditionHistoryRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.ticker !== "") {
+      writer.uint32(10).string(message.ticker);
+    }
+    if (message.ticker2 !== "") {
+      writer.uint32(18).string(message.ticker2);
+    }
+    if (message.timeframe !== 0) {
+      writer.uint32(24).int32(message.timeframe);
+    }
+    for (const v of message.conditions) {
+      writer.uint32(34).string(v!);
+    }
+    if (message.combinationLogic !== "") {
+      writer.uint32(42).string(message.combinationLogic);
+    }
+    if (message.mixedTimeframeParams !== undefined) {
+      MixedTimeframeScanParams.encode(message.mixedTimeframeParams, writer.uint32(50).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetConditionHistoryRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetConditionHistoryRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.ticker = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.ticker2 = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.timeframe = reader.int32() as any;
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.conditions.push(reader.string());
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.combinationLogic = reader.string();
+          continue;
+        }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.mixedTimeframeParams = MixedTimeframeScanParams.decode(reader, reader.uint32());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetConditionHistoryRequest {
+    return {
+      ticker: isSet(object.ticker) ? globalThis.String(object.ticker) : "",
+      ticker2: isSet(object.ticker2) ? globalThis.String(object.ticker2) : "",
+      timeframe: isSet(object.timeframe) ? timeframeFromJSON(object.timeframe) : 0,
+      conditions: globalThis.Array.isArray(object?.conditions)
+        ? object.conditions.map((e: any) => globalThis.String(e))
+        : [],
+      combinationLogic: isSet(object.combinationLogic)
+        ? globalThis.String(object.combinationLogic)
+        : isSet(object.combination_logic)
+        ? globalThis.String(object.combination_logic)
+        : "",
+      mixedTimeframeParams: isSet(object.mixedTimeframeParams)
+        ? MixedTimeframeScanParams.fromJSON(object.mixedTimeframeParams)
+        : isSet(object.mixed_timeframe_params)
+        ? MixedTimeframeScanParams.fromJSON(object.mixed_timeframe_params)
+        : undefined,
+    };
+  },
+
+  toJSON(message: GetConditionHistoryRequest): unknown {
+    const obj: any = {};
+    if (message.ticker !== "") {
+      obj.ticker = message.ticker;
+    }
+    if (message.ticker2 !== "") {
+      obj.ticker2 = message.ticker2;
+    }
+    if (message.timeframe !== 0) {
+      obj.timeframe = timeframeToJSON(message.timeframe);
+    }
+    if (message.conditions?.length) {
+      obj.conditions = message.conditions;
+    }
+    if (message.combinationLogic !== "") {
+      obj.combinationLogic = message.combinationLogic;
+    }
+    if (message.mixedTimeframeParams !== undefined) {
+      obj.mixedTimeframeParams = MixedTimeframeScanParams.toJSON(message.mixedTimeframeParams);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetConditionHistoryRequest>, I>>(base?: I): GetConditionHistoryRequest {
+    return GetConditionHistoryRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetConditionHistoryRequest>, I>>(object: I): GetConditionHistoryRequest {
+    const message = createBaseGetConditionHistoryRequest();
+    message.ticker = object.ticker ?? "";
+    message.ticker2 = object.ticker2 ?? "";
+    message.timeframe = object.timeframe ?? 0;
+    message.conditions = object.conditions?.map((e) => e) || [];
+    message.combinationLogic = object.combinationLogic ?? "";
+    message.mixedTimeframeParams = (object.mixedTimeframeParams !== undefined && object.mixedTimeframeParams !== null)
+      ? MixedTimeframeScanParams.fromPartial(object.mixedTimeframeParams)
+      : undefined;
+    return message;
+  },
+};
+
+function createBaseConditionFire(): ConditionFire {
+  return { bar: "", entryDate: "", close: 0, returns: [] };
+}
+
+export const ConditionFire: MessageFns<ConditionFire> = {
+  encode(message: ConditionFire, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.bar !== "") {
+      writer.uint32(10).string(message.bar);
+    }
+    if (message.entryDate !== "") {
+      writer.uint32(18).string(message.entryDate);
+    }
+    if (message.close !== 0) {
+      writer.uint32(25).double(message.close);
+    }
+    writer.uint32(34).fork();
+    for (const v of message.returns) {
+      writer.double(v);
+    }
+    writer.join();
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ConditionFire {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseConditionFire();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.bar = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.entryDate = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 25) {
+            break;
+          }
+
+          message.close = reader.double();
+          continue;
+        }
+        case 4: {
+          if (tag === 33) {
+            message.returns.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 34) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.returns.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ConditionFire {
+    return {
+      bar: isSet(object.bar) ? globalThis.String(object.bar) : "",
+      entryDate: isSet(object.entryDate)
+        ? globalThis.String(object.entryDate)
+        : isSet(object.entry_date)
+        ? globalThis.String(object.entry_date)
+        : "",
+      close: isSet(object.close) ? globalThis.Number(object.close) : 0,
+      returns: globalThis.Array.isArray(object?.returns) ? object.returns.map((e: any) => globalThis.Number(e)) : [],
+    };
+  },
+
+  toJSON(message: ConditionFire): unknown {
+    const obj: any = {};
+    if (message.bar !== "") {
+      obj.bar = message.bar;
+    }
+    if (message.entryDate !== "") {
+      obj.entryDate = message.entryDate;
+    }
+    if (message.close !== 0) {
+      obj.close = message.close;
+    }
+    if (message.returns?.length) {
+      obj.returns = message.returns;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ConditionFire>, I>>(base?: I): ConditionFire {
+    return ConditionFire.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ConditionFire>, I>>(object: I): ConditionFire {
+    const message = createBaseConditionFire();
+    message.bar = object.bar ?? "";
+    message.entryDate = object.entryDate ?? "";
+    message.close = object.close ?? 0;
+    message.returns = object.returns?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseConditionHorizon(): ConditionHorizon {
+  return { days: 0, n: 0, mean: 0, median: 0, up: 0, allN: 0, allMean: 0, allMedian: 0, allUp: 0 };
+}
+
+export const ConditionHorizon: MessageFns<ConditionHorizon> = {
+  encode(message: ConditionHorizon, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.days !== 0) {
+      writer.uint32(8).int32(message.days);
+    }
+    if (message.n !== 0) {
+      writer.uint32(16).int32(message.n);
+    }
+    if (message.mean !== 0) {
+      writer.uint32(25).double(message.mean);
+    }
+    if (message.median !== 0) {
+      writer.uint32(33).double(message.median);
+    }
+    if (message.up !== 0) {
+      writer.uint32(41).double(message.up);
+    }
+    if (message.allN !== 0) {
+      writer.uint32(48).int32(message.allN);
+    }
+    if (message.allMean !== 0) {
+      writer.uint32(57).double(message.allMean);
+    }
+    if (message.allMedian !== 0) {
+      writer.uint32(65).double(message.allMedian);
+    }
+    if (message.allUp !== 0) {
+      writer.uint32(73).double(message.allUp);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ConditionHorizon {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseConditionHorizon();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.days = reader.int32();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.n = reader.int32();
+          continue;
+        }
+        case 3: {
+          if (tag !== 25) {
+            break;
+          }
+
+          message.mean = reader.double();
+          continue;
+        }
+        case 4: {
+          if (tag !== 33) {
+            break;
+          }
+
+          message.median = reader.double();
+          continue;
+        }
+        case 5: {
+          if (tag !== 41) {
+            break;
+          }
+
+          message.up = reader.double();
+          continue;
+        }
+        case 6: {
+          if (tag !== 48) {
+            break;
+          }
+
+          message.allN = reader.int32();
+          continue;
+        }
+        case 7: {
+          if (tag !== 57) {
+            break;
+          }
+
+          message.allMean = reader.double();
+          continue;
+        }
+        case 8: {
+          if (tag !== 65) {
+            break;
+          }
+
+          message.allMedian = reader.double();
+          continue;
+        }
+        case 9: {
+          if (tag !== 73) {
+            break;
+          }
+
+          message.allUp = reader.double();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ConditionHorizon {
+    return {
+      days: isSet(object.days) ? globalThis.Number(object.days) : 0,
+      n: isSet(object.n) ? globalThis.Number(object.n) : 0,
+      mean: isSet(object.mean) ? globalThis.Number(object.mean) : 0,
+      median: isSet(object.median) ? globalThis.Number(object.median) : 0,
+      up: isSet(object.up) ? globalThis.Number(object.up) : 0,
+      allN: isSet(object.allN)
+        ? globalThis.Number(object.allN)
+        : isSet(object.all_n)
+        ? globalThis.Number(object.all_n)
+        : 0,
+      allMean: isSet(object.allMean)
+        ? globalThis.Number(object.allMean)
+        : isSet(object.all_mean)
+        ? globalThis.Number(object.all_mean)
+        : 0,
+      allMedian: isSet(object.allMedian)
+        ? globalThis.Number(object.allMedian)
+        : isSet(object.all_median)
+        ? globalThis.Number(object.all_median)
+        : 0,
+      allUp: isSet(object.allUp)
+        ? globalThis.Number(object.allUp)
+        : isSet(object.all_up)
+        ? globalThis.Number(object.all_up)
+        : 0,
+    };
+  },
+
+  toJSON(message: ConditionHorizon): unknown {
+    const obj: any = {};
+    if (message.days !== 0) {
+      obj.days = Math.round(message.days);
+    }
+    if (message.n !== 0) {
+      obj.n = Math.round(message.n);
+    }
+    if (message.mean !== 0) {
+      obj.mean = message.mean;
+    }
+    if (message.median !== 0) {
+      obj.median = message.median;
+    }
+    if (message.up !== 0) {
+      obj.up = message.up;
+    }
+    if (message.allN !== 0) {
+      obj.allN = Math.round(message.allN);
+    }
+    if (message.allMean !== 0) {
+      obj.allMean = message.allMean;
+    }
+    if (message.allMedian !== 0) {
+      obj.allMedian = message.allMedian;
+    }
+    if (message.allUp !== 0) {
+      obj.allUp = message.allUp;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ConditionHorizon>, I>>(base?: I): ConditionHorizon {
+    return ConditionHorizon.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ConditionHorizon>, I>>(object: I): ConditionHorizon {
+    const message = createBaseConditionHorizon();
+    message.days = object.days ?? 0;
+    message.n = object.n ?? 0;
+    message.mean = object.mean ?? 0;
+    message.median = object.median ?? 0;
+    message.up = object.up ?? 0;
+    message.allN = object.allN ?? 0;
+    message.allMean = object.allMean ?? 0;
+    message.allMedian = object.allMedian ?? 0;
+    message.allUp = object.allUp ?? 0;
+    return message;
+  },
+};
+
+function createBaseGetConditionHistoryResponse(): GetConditionHistoryResponse {
+  return { errorMessage: "", fires: [], horizons: [], from: "", to: "", barsTested: 0, barsTrue: 0, trueNow: false };
+}
+
+export const GetConditionHistoryResponse: MessageFns<GetConditionHistoryResponse> = {
+  encode(message: GetConditionHistoryResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.errorMessage !== "") {
+      writer.uint32(10).string(message.errorMessage);
+    }
+    for (const v of message.fires) {
+      ConditionFire.encode(v!, writer.uint32(18).fork()).join();
+    }
+    for (const v of message.horizons) {
+      ConditionHorizon.encode(v!, writer.uint32(26).fork()).join();
+    }
+    if (message.from !== "") {
+      writer.uint32(34).string(message.from);
+    }
+    if (message.to !== "") {
+      writer.uint32(42).string(message.to);
+    }
+    if (message.barsTested !== 0) {
+      writer.uint32(48).int32(message.barsTested);
+    }
+    if (message.barsTrue !== 0) {
+      writer.uint32(56).int32(message.barsTrue);
+    }
+    if (message.trueNow !== false) {
+      writer.uint32(64).bool(message.trueNow);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetConditionHistoryResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetConditionHistoryResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.errorMessage = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.fires.push(ConditionFire.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.horizons.push(ConditionHorizon.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.from = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.to = reader.string();
+          continue;
+        }
+        case 6: {
+          if (tag !== 48) {
+            break;
+          }
+
+          message.barsTested = reader.int32();
+          continue;
+        }
+        case 7: {
+          if (tag !== 56) {
+            break;
+          }
+
+          message.barsTrue = reader.int32();
+          continue;
+        }
+        case 8: {
+          if (tag !== 64) {
+            break;
+          }
+
+          message.trueNow = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetConditionHistoryResponse {
+    return {
+      errorMessage: isSet(object.errorMessage)
+        ? globalThis.String(object.errorMessage)
+        : isSet(object.error_message)
+        ? globalThis.String(object.error_message)
+        : "",
+      fires: globalThis.Array.isArray(object?.fires) ? object.fires.map((e: any) => ConditionFire.fromJSON(e)) : [],
+      horizons: globalThis.Array.isArray(object?.horizons)
+        ? object.horizons.map((e: any) => ConditionHorizon.fromJSON(e))
+        : [],
+      from: isSet(object.from) ? globalThis.String(object.from) : "",
+      to: isSet(object.to) ? globalThis.String(object.to) : "",
+      barsTested: isSet(object.barsTested)
+        ? globalThis.Number(object.barsTested)
+        : isSet(object.bars_tested)
+        ? globalThis.Number(object.bars_tested)
+        : 0,
+      barsTrue: isSet(object.barsTrue)
+        ? globalThis.Number(object.barsTrue)
+        : isSet(object.bars_true)
+        ? globalThis.Number(object.bars_true)
+        : 0,
+      trueNow: isSet(object.trueNow)
+        ? globalThis.Boolean(object.trueNow)
+        : isSet(object.true_now)
+        ? globalThis.Boolean(object.true_now)
+        : false,
+    };
+  },
+
+  toJSON(message: GetConditionHistoryResponse): unknown {
+    const obj: any = {};
+    if (message.errorMessage !== "") {
+      obj.errorMessage = message.errorMessage;
+    }
+    if (message.fires?.length) {
+      obj.fires = message.fires.map((e) => ConditionFire.toJSON(e));
+    }
+    if (message.horizons?.length) {
+      obj.horizons = message.horizons.map((e) => ConditionHorizon.toJSON(e));
+    }
+    if (message.from !== "") {
+      obj.from = message.from;
+    }
+    if (message.to !== "") {
+      obj.to = message.to;
+    }
+    if (message.barsTested !== 0) {
+      obj.barsTested = Math.round(message.barsTested);
+    }
+    if (message.barsTrue !== 0) {
+      obj.barsTrue = Math.round(message.barsTrue);
+    }
+    if (message.trueNow !== false) {
+      obj.trueNow = message.trueNow;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetConditionHistoryResponse>, I>>(base?: I): GetConditionHistoryResponse {
+    return GetConditionHistoryResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetConditionHistoryResponse>, I>>(object: I): GetConditionHistoryResponse {
+    const message = createBaseGetConditionHistoryResponse();
+    message.errorMessage = object.errorMessage ?? "";
+    message.fires = object.fires?.map((e) => ConditionFire.fromPartial(e)) || [];
+    message.horizons = object.horizons?.map((e) => ConditionHorizon.fromPartial(e)) || [];
+    message.from = object.from ?? "";
+    message.to = object.to ?? "";
+    message.barsTested = object.barsTested ?? 0;
+    message.barsTrue = object.barsTrue ?? 0;
+    message.trueNow = object.trueNow ?? false;
     return message;
   },
 };
@@ -9680,6 +10587,14 @@ export const PriceServiceDefinition = {
       responseStream: false,
       options: {},
     },
+    getConditionHistory: {
+      name: "GetConditionHistory",
+      requestType: GetConditionHistoryRequest,
+      requestStream: false,
+      responseType: GetConditionHistoryResponse,
+      responseStream: false,
+      options: {},
+    },
     getIndicatorSeries: {
       name: "GetIndicatorSeries",
       requestType: GetIndicatorSeriesRequest,
@@ -9793,6 +10708,10 @@ export interface PriceServiceImplementation<CallContextExt = {}> {
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<GetHourlyDataQualityResponse>>;
   runScan(request: RunScanRequest, context: CallContext & CallContextExt): Promise<DeepPartial<RunScanResponse>>;
+  getConditionHistory(
+    request: GetConditionHistoryRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<GetConditionHistoryResponse>>;
   getIndicatorSeries(
     request: GetIndicatorSeriesRequest,
     context: CallContext & CallContextExt,
@@ -9869,6 +10788,10 @@ export interface PriceServiceClient<CallOptionsExt = {}> {
     options?: CallOptions & CallOptionsExt,
   ): Promise<GetHourlyDataQualityResponse>;
   runScan(request: DeepPartial<RunScanRequest>, options?: CallOptions & CallOptionsExt): Promise<RunScanResponse>;
+  getConditionHistory(
+    request: DeepPartial<GetConditionHistoryRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<GetConditionHistoryResponse>;
   getIndicatorSeries(
     request: DeepPartial<GetIndicatorSeriesRequest>,
     options?: CallOptions & CallOptionsExt,

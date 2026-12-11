@@ -3,6 +3,8 @@ import type { ColumnDef, FilterFn } from "@tanstack/react-table";
 import type { ScanMatch } from "../../../../../../server/stockAlerts/gen/price/v1/price";
 import { matchConditionValues, shortValueLabel, valueColumnId } from "@/stock-alerts/app/scanner/_components/conditionValues";
 import { ChartLink } from "@/stock-alerts/viz/chart-link";
+import { TestSetupButton, type TestableSetup } from "@/stock-alerts/viz/test-setup";
+import { ConditionHistoryButton } from "@/stock-alerts/viz/history/condition-history";
 import { formatMatchDate } from "@/lib/timeFormat";
 
 const facetedFilterFn: FilterFn<ScanMatch> = (row, columnId, filterValue: string[]) => {
@@ -32,7 +34,9 @@ export function getScannerColumns(
   hasMatchDates: boolean,
   valueLabels: string[],
   hasTicker2: boolean,
-  tz: string
+  tz: string,
+  /** The conditions that ran, for "Test this setup" and "How did this do before?". */
+  ran: Pick<TestableSetup, "timeframe" | "groups" | "logic"> | null = null
 ): ColumnDef<ScanMatch>[] {
   const columns: ColumnDef<ScanMatch>[] = [
     {
@@ -51,6 +55,23 @@ export function getScannerColumns(
             source="Scanner"
             className="h-5 w-5"
           />
+          {ran && (
+            <TestSetupButton
+              setup={{
+                ...ran,
+                ticker: row.original.ticker,
+                ticker2: row.original.isRatio ? row.original.ticker2 : undefined,
+                exchange: row.original.exchange,
+              }}
+              className="h-5 w-5"
+            />
+          )}
+          {ran && (
+            <ConditionHistoryButton
+              setup={{ ...ran, ticker: row.original.ticker, ticker2: row.original.isRatio ? row.original.ticker2 : undefined }}
+              className="h-5 w-5"
+            />
+          )}
         </span>
       ),
     },

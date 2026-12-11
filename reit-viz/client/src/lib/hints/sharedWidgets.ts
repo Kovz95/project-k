@@ -87,10 +87,10 @@ export const SHARED_WIDGET_HINTS: HintCatalog = {
 
   // ── AlertMeButton ("Alert me" on every screen) ─────────────────────────────
   "shared-alertme-open": {
-    does: "Open the form that saves this screen's current settings as a nightly alert: the server re-runs the screen after each close and files the hits in the Alerts inbox.",
+    does: "Open the form that saves this screen's current settings as a nightly alert: the server re-runs the screen after each close and posts new hits to your Stock Alerts Inbox, one card per screen.",
     note: "The alert replays exactly the settings as configured when it is created; to change them later, create a new alert.",
   },
-  "shared-alertme-name": { does: "Name shown in the Alerts inbox and the alert list; defaults to the screen's own description." },
+  "shared-alertme-name": { does: "Name shown on its Inbox card and on Nightly Screens; defaults to the screen's own description." },
   "shared-alertme-mode-new": {
     does: "Report a hit only when the same signal was not already reported within the cooldown (7 days by default).",
     read: "The first run records what matches today as the baseline; from the next run on you see only new hits.",
@@ -103,10 +103,10 @@ export const SHARED_WIDGET_HINTS: HintCatalog = {
     note: "Disabled while saving and once this alert exists; use Run now for an immediate pass.",
   },
   "shared-alertme-run": {
-    does: "Run just this alert now instead of waiting for tonight; its hits land in the Alerts inbox within about a minute.",
+    does: "Run just this alert now instead of waiting for tonight; its hits land in your Inbox within about a minute.",
     note: "In only-new-hits mode the first run builds the baseline, so new hits appear from the run after.",
   },
-  "shared-alertme-inbox": { does: "Go to the Alerts inbox, where every alert's hits and run history are listed." },
+  "shared-alertme-inbox": { does: "Go to Nightly Screens, where every saved screen's hits and run history are listed." },
 
   // ── DateInput (date box + calendar button) ─────────────────────────────────
   "shared-datepicker-input": {

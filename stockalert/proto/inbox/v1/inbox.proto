@@ -123,6 +123,9 @@ enum RuleKind {
   // Worker status events (job started/complete/skipped/failed, worker
   // online/stopped); value: the lowest level shown, info | warning | error.
   RULE_KIND_SYSTEM = 6;
+  // viz's nightly screens; value: one saved screen's id, or empty for every
+  // screen. Their results have no timeframe, so the rule's timeframes are ignored.
+  RULE_KIND_SCREEN = 7;
 }
 
 message ChannelRule {
@@ -178,10 +181,34 @@ message InboxSystemEvent {
   repeated string lines = 4;                  // details, one per line
 }
 
+// One name a nightly screen found.
+message InboxScreenHit {
+  string subject = 1;                         // viz's ticker, or "A/B" for a pair
+  string label = 2;                           // e.g. "▲ slope flip · EMA 50"
+  int32 direction = 3;                        // 1 bullish, -1 bearish, 0 neutral
+  string date = 4;                            // the event's date (yyyy-mm-dd), if the screen has one
+  string detail = 5;                          // one line of supporting numbers
+}
+
+// What one of viz's nightly screens newly found in one run (source "screen"):
+// one notification per screen and run, however many names.
+message InboxScreenResult {
+  int64 screen_id = 1;                        // the saved screen, in viz's database
+  int64 run_id = 2;                           // its run there
+  string name = 3;                            // the name it was saved under
+  string kind = 4;                            // the page it's from, e.g. "MA Slope"
+  string route = 5;                           // that page in viz, e.g. "/ma-slope"
+  int32 new_count = 6;                        // every new name, also those past the hits listed
+  repeated InboxScreenHit hits = 7;           // the first of them
+  repeated string subjects = 8;               // every new name, for the Inbox's ticker search
+  google.protobuf.Timestamp ran_at = 9;       // the run, which can be before the notification
+  string data_date = 10;                      // last day of data it read (yyyy-mm-dd)
+}
+
 message InboxNotification {
   int64 id = 1;
   google.protobuf.Timestamp created_at = 2;
-  string source = 3;                          // scheduler | manual_eval | test
+  string source = 3;                          // scheduler | manual_eval | test | system | screen
   string alert_id = 4;
   string alert_name = 5;
   string ticker = 6;
@@ -195,6 +222,7 @@ message InboxNotification {
   repeated string channel_ids = 14;           // channels it landed in
   InboxSystemEvent system = 15;               // set when source is "system"
   bool starred = 16;
+  InboxScreenResult screen = 17;              // set when source is "screen"
 }
 
 message ListNotificationsRequest {
@@ -202,7 +230,7 @@ message ListNotificationsRequest {
   int64 before_id = 2;                        // only older than this id; 0 = newest
   int32 limit = 3;                            // default 50, max 200
   repeated string timeframes = 4;             // empty = every timeframe
-  string ticker = 5;                          // case-insensitive substring of the ticker or pair
+  string ticker = 5;                          // case-insensitive substring of the ticker or pair, or of a name a screen found
   // Only starred notifications, from every channel; channel_id must be empty.
   bool starred = 6;
 }
@@ -245,6 +273,18 @@ message StarNotificationRequest {
   bool starred = 2;                           // false unstars
 }
 message StarNotificationResponse {}
+
+// viz posts what a nightly screen newly found. It's stored once per key, so a
+// retry after an unclear failure can't post it twice, and goes to the channels
+// with a "screen" rule for it, plus "All alerts". Never to Discord.
+message PostScreenResultRequest {
+  string key = 1;                             // names this result, e.g. "screen:3:512:2026-12-11T22:47:03.120Z"
+  InboxScreenResult result = 2;
+}
+message PostScreenResultResponse {
+  int64 notification_id = 1;
+  bool already_posted = 2;                    // the key was stored before; nothing was added
+}
 
 // ---------------------------------------------------------------------------
 // Live
@@ -348,6 +388,7 @@ service InboxService {
   rpc CountByTimeframe(CountByTimeframeRequest) returns (CountByTimeframeResponse);
   rpc MarkRead(MarkReadRequest) returns (MarkReadResponse);
   rpc StarNotification(StarNotificationRequest) returns (StarNotificationResponse);
+  rpc PostScreenResult(PostScreenResultRequest) returns (PostScreenResultResponse);
 
   // Live: stays open, so Envoy routes it without the 30 s timeout.
   rpc StreamNotifications(StreamNotificationsRequest) returns (stream StreamNotificationsResponse);

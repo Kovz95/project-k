@@ -18,6 +18,7 @@ import type {
   BreadthStudyCell,
   GetBreadthResponse,
 } from "../gen/price/v1/price";
+import { alertSymbols, type UnmatchedTicker } from "./alert-symbols";
 import { alertSymbolFor } from "./breadth-symbols";
 
 export type BreadthGroupBy =
@@ -180,12 +181,7 @@ export type BreadthDetailData = {
   memberStudy: BreadthMemberStudyData | null;
 };
 
-export type BreadthUnmatched = {
-  /** The viz ticker. */
-  ticker: string;
-  /** The alert-database symbol it was looked up as. */
-  tried: string;
-};
+export type BreadthUnmatched = UnmatchedTicker;
 
 export type BreadthResult = {
   asOf: string;
@@ -307,27 +303,6 @@ function detailData(d: BreadthDetail | undefined, vizOf: Map<string, string>): B
 }
 
 // ── viz tickers → alert symbols ──────────────────────────────────────────
-// The alert database's symbols, refreshed every 30 minutes (the breadth
-// panel's own reload interval): a listing added there shows up here as soon
-// as the panel holds its bars.
-const SYMBOLS_TTL_MS = 30 * 60 * 1000;
-let symbolsCache: { at: number; set: Set<string> } | null = null;
-let symbolsLoading: Promise<Set<string>> | null = null;
-
-async function alertSymbols(): Promise<Set<string>> {
-  if (symbolsCache && Date.now() - symbolsCache.at < SYMBOLS_TTL_MS) return symbolsCache.set;
-  symbolsLoading ??= priceClient
-    .getStockMetadataMap({})
-    .then((res) => {
-      const set = new Set((res.items ?? []).map((i) => i.symbol.toUpperCase()));
-      symbolsCache = { at: Date.now(), set };
-      return set;
-    })
-    .finally(() => {
-      symbolsLoading = null;
-    });
-  return symbolsLoading;
-}
 
 type Resolved = {
   universe: string[];
