@@ -90,6 +90,9 @@ jobs:
           cache-dependency-path: reit-viz/package-lock.json
       - run: npm ci --no-audit --no-fund
       - name: Type-check
+        # It needs about 2 GB, Node's own limit here: it ran out on 2026-12-11.
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: npx tsc --noEmit -p tsconfig.json
       - name: Tests (login, old-site redirects, cross-links, conditions carried to and from alerts, macro overlay, breadth universes, short interest, book correlations, price extension rules, daily ranks, time zone)
         run: |

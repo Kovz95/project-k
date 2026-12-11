@@ -1,7 +1,7 @@
 # Stock Alerts, Research and Setups: what overlaps, and what to join up — plan
 
 **Date:** 2026-12-11 · **Status:** approved the same day ("go with your suggestions"): every recommendation in §7
-stands. All six steps are built, and none is deployed yet (§9).
+stands. All six steps are built and live since the same day (§9).
 
 ## 1. The ask
 
@@ -190,8 +190,7 @@ Each step ships alone and is useful alone. No page is removed by any of them.
 
 ## 9. What is built
 
-All six steps were built on 2026-12-11, on the branch `feat/alerts-research-setups` (pull request 5). **Not
-deployed yet.**
+All six steps were built on 2026-12-11 and deployed the same day (pull request 5).
 
 | Step | Where it lives | Differences from the plan |
 |---|---|---|
@@ -210,11 +209,13 @@ The parity test compares formulas on the same bars, so it can't show this.
 browser against a stand-in alert engine with made-up answers. The pull request's checks ran migration 022 and the
 inbox's database tests on a throwaway Postgres: on `main`'s schema, on a new database, and the migration twice.
 
-**Not checked before deploying**, because it needs the alert app's own data:
-- `RunScan`'s new fields and `GetConditionHistory` have only run on made-up bars in Go tests.
-- §8's "same list as the Scanner" and "dates match the 250-bar look-back". `verify-stock-alerts.mjs` now checks
-  both on prod.
-- A nightly screen reaching the Inbox and the phone.
+**Checked on prod after deploying.** The services came up healthy with migration 022 applied. The same condition
+listed the same names in the Stock Screener and the Scanner. For Realty Income crossing above its 20-day average,
+the history's dates over a year (11) and the returns after them (25) matched ones recalculated from the stored
+closes. `verify-stock-alerts.mjs` repeats the first comparison, and checks the dates against the Scanner's
+look-back.
+
+**Not seen yet:** a real nightly screen's card in the Inbox and on the phone. It needs a saved screen.
 
 **Known limits.** A hand-written `price_above_ma: 50 (KAMA)` is read as KAMA(21) by the alert engine, as it was
 before. FRAMA and T3 drawn by Open in Charts are calculated slightly differently from the alert's. The Scanner page
