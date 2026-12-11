@@ -1,7 +1,7 @@
 # Signal Performance by signal, a clearer Dashboard, and Direction Ranks — plan
 
-**Date:** 2026-12-11 · **Status:** all seven steps built on 2026-12-11 with the recommended decisions (§9). Not merged or
-deployed yet. §12 says what was built, how it differs from this plan, and what hasn't been checked.
+**Date:** 2026-12-11 · **Status:** all seven steps built on 2026-12-11 with the recommended decisions (§9). In pull
+request 7, not merged or deployed yet. §12 says what was built, how it differs from this plan, and what hasn't been checked.
 
 ## 1. The ask
 
@@ -357,8 +357,8 @@ Each step ships and is checked on its own. Steps 5 and 6 don't depend on 1 to 4,
 
 ### 12.4 Not checked yet
 
-- **Nothing here has run on a Postgres.** Migration 023, the new queries and the backfill run for the first time in the
-  pull request's checks (`SIGNALS_TEST_DATABASE_URL` in `stockalert-ci.yml`).
+- Migration 023, the new queries and the backfill have run only on the throwaway Postgres of pull request 7's checks
+  (`SIGNALS_TEST_DATABASE_URL` in `stockalert-ci.yml`), on a few made-up rows. They haven't seen prod's data.
 - On prod: how long the first report and the replay take, how much memory they use, and how many old triggers the backfill
   can name.
 - Direction Ranks' 1H prices on prod, where they come from FMP. Here they came from Yahoo.
