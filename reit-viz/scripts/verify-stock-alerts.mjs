@@ -976,17 +976,26 @@ try {
       !asScreener.error && asScreener.checked === scanNames.length && asScreener.unchecked.length === 1 && !!asScreener.unchecked[0].reason && /^\d{4}-/.test(asScreener.latestBar),
       asScreener.error ?? JSON.stringify({ checked: asScreener.checked, unchecked: asScreener.unchecked, latestBar: asScreener.latestBar }),
     );
-    // "How did this do before?": the bars it turned true on are among the bars the
-    // Scanner finds it true on, over the Scanner's longest look-back.
-    const past = await callRead("condition-history-actions", "getConditionHistory", [{ ticker: "O", timeframe: "1d", groups: [{ timeframe: "1d", conditions: [scanTest], logic: "AND" }] }]).catch((e) => ({ error: e.message }));
-    const back = await callRead("scanner-actions", "runScan", [{ timeframe: TIMEFRAME_DAILY, conditions: [scanTest], combinationLogic: "AND", tickers: ["O"], lookbackDays: 250 }]).catch((e) => ({ error: e.message }));
-    const trueDays = [...new Set((back.data ?? []).map((m) => m.matchDate.slice(0, 10)))].sort();
-    const firedLately = (past.fires ?? []).map((f) => f.bar.slice(0, 10)).filter((d) => trueDays.length && d > trueDays[0]);
-    const strays = firedLately.filter((d) => !trueDays.includes(d));
+    // "How did this do before?": the same dates as the Scanner over its longest
+    // look-back. A name is above its average or below it, so the two scans give
+    // every trading day, and a date is a day above that follows a day below. A
+    // 20-day average, because the Scanner loads 400 days: a 200-day one leaves it
+    // about 80 to compare, with hardly a crossing in them.
+    const above = "price_above_ma: 20 (SMA)";
+    const past = await callRead("condition-history-actions", "getConditionHistory", [{ ticker: "O", timeframe: "1d", groups: [{ timeframe: "1d", conditions: [above], logic: "AND" }] }]).catch((e) => ({ error: e.message }));
+    const daysOf = async (condition) => {
+      const r = await callRead("scanner-actions", "runScan", [{ timeframe: TIMEFRAME_DAILY, conditions: [condition], combinationLogic: "AND", tickers: ["O"], lookbackDays: 250 }]);
+      if (r.error) throw new Error(r.error);
+      return new Set(r.data.map((m) => m.matchDate.slice(0, 10)));
+    };
+    const [up, down] = await Promise.all([daysOf(above), daysOf("price_below_ma: 20 (SMA)")]).catch((e) => [null, e.message]);
+    const days = up ? [...new Set([...up, ...down])].sort() : [];
+    const crossed = days.filter((d, i) => i > 0 && up.has(d) && !up.has(days[i - 1]));
+    const fired = (past.fires ?? []).map((f) => f.bar.slice(0, 10)).filter((d) => d > days[0] && d <= days.at(-1)).sort();
     check(
-      "How did this do before: its dates are days the Scanner also finds",
-      !past.error && !back.error && past.fires.length > 0 && trueDays.length > 0 && strays.length === 0,
-      past.error ?? back.error ?? (strays.length ? `not in the Scanner: ${strays.join(", ")}` : `${past.fires.length} since ${past.from}, ${firedLately.length} in the Scanner's ${trueDays.length} days`),
+      "How did this do before: the same dates as the Scanner's look-back",
+      !past.error && !!up && days.length > 200 && crossed.length > 0 && fired.join() === crossed.join(),
+      past.error ?? (up ? `${fired.length} dates, the Scanner ${crossed.length}, over ${days.length} days${fired.join() === crossed.join() ? "" : `: ${fired.join(" ")} / ${crossed.join(" ")}`}` : down),
     );
     check(
       "How did this do before: four horizons, and never more results than signals",
