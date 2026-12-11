@@ -21,10 +21,12 @@ function formatConditions(conditions: unknown): string {
 export function AlertsTableRow({
   alert,
   triggerCount,
+  sides,
   columnCount,
 }: {
   alert: AlertData;
   triggerCount?: number;
+  sides?: { label: string; n: number }[];
   columnCount: number;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -74,6 +76,11 @@ export function AlertsTableRow({
         {triggerCount !== undefined && (
           <td className="p-3 text-right tabular-nums">
             {(triggerCount ?? 0).toLocaleString()}
+            {sides?.map((s) => (
+              <div key={s.label} className="whitespace-nowrap text-[11px] text-muted-foreground" data-testid="alert-side">
+                {s.label} × {s.n}
+              </div>
+            ))}
           </td>
         )}
         <td className="p-3 text-xs">{formatDateTime(alert.lastTriggered, tz)}</td>

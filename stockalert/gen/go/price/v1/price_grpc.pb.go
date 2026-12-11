@@ -39,6 +39,7 @@ const (
 	PriceService_SaveScannerPreset_FullMethodName    = "/stockalert.price.v1.PriceService/SaveScannerPreset"
 	PriceService_DeleteScannerPreset_FullMethodName  = "/stockalert.price.v1.PriceService/DeleteScannerPreset"
 	PriceService_GetBreadth_FullMethodName           = "/stockalert.price.v1.PriceService/GetBreadth"
+	PriceService_GetSignalFires_FullMethodName       = "/stockalert.price.v1.PriceService/GetSignalFires"
 )
 
 // PriceServiceClient is the client API for PriceService service.
@@ -67,6 +68,7 @@ type PriceServiceClient interface {
 	SaveScannerPreset(ctx context.Context, in *SaveScannerPresetRequest, opts ...grpc.CallOption) (*SaveScannerPresetResponse, error)
 	DeleteScannerPreset(ctx context.Context, in *DeleteScannerPresetRequest, opts ...grpc.CallOption) (*DeleteScannerPresetResponse, error)
 	GetBreadth(ctx context.Context, in *GetBreadthRequest, opts ...grpc.CallOption) (*GetBreadthResponse, error)
+	GetSignalFires(ctx context.Context, in *GetSignalFiresRequest, opts ...grpc.CallOption) (*GetSignalFiresResponse, error)
 }
 
 type priceServiceClient struct {
@@ -286,6 +288,16 @@ func (c *priceServiceClient) GetBreadth(ctx context.Context, in *GetBreadthReque
 	return out, nil
 }
 
+func (c *priceServiceClient) GetSignalFires(ctx context.Context, in *GetSignalFiresRequest, opts ...grpc.CallOption) (*GetSignalFiresResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetSignalFiresResponse)
+	err := c.cc.Invoke(ctx, PriceService_GetSignalFires_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // PriceServiceServer is the server API for PriceService service.
 // All implementations must embed UnimplementedPriceServiceServer
 // for forward compatibility.
@@ -312,6 +324,7 @@ type PriceServiceServer interface {
 	SaveScannerPreset(context.Context, *SaveScannerPresetRequest) (*SaveScannerPresetResponse, error)
 	DeleteScannerPreset(context.Context, *DeleteScannerPresetRequest) (*DeleteScannerPresetResponse, error)
 	GetBreadth(context.Context, *GetBreadthRequest) (*GetBreadthResponse, error)
+	GetSignalFires(context.Context, *GetSignalFiresRequest) (*GetSignalFiresResponse, error)
 	mustEmbedUnimplementedPriceServiceServer()
 }
 
@@ -381,6 +394,9 @@ func (UnimplementedPriceServiceServer) DeleteScannerPreset(context.Context, *Del
 }
 func (UnimplementedPriceServiceServer) GetBreadth(context.Context, *GetBreadthRequest) (*GetBreadthResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetBreadth not implemented")
+}
+func (UnimplementedPriceServiceServer) GetSignalFires(context.Context, *GetSignalFiresRequest) (*GetSignalFiresResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetSignalFires not implemented")
 }
 func (UnimplementedPriceServiceServer) mustEmbedUnimplementedPriceServiceServer() {}
 func (UnimplementedPriceServiceServer) testEmbeddedByValue()                      {}
@@ -756,6 +772,24 @@ func _PriceService_GetBreadth_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PriceService_GetSignalFires_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetSignalFiresRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PriceServiceServer).GetSignalFires(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PriceService_GetSignalFires_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PriceServiceServer).GetSignalFires(ctx, req.(*GetSignalFiresRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // PriceService_ServiceDesc is the grpc.ServiceDesc for PriceService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -838,6 +872,10 @@ var PriceService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetBreadth",
 			Handler:    _PriceService_GetBreadth_Handler,
+		},
+		{
+			MethodName: "GetSignalFires",
+			Handler:    _PriceService_GetSignalFires_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

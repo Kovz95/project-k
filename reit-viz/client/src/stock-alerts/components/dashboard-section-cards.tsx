@@ -12,6 +12,7 @@ import { useDashboardStats } from "@/stock-alerts/lib/hooks/useDashboard";
 import { zoneCity } from "@/lib/timeFormat";
 import { useTimeZone } from "@/lib/timeZone";
 import type { DashboardTimeframeBreakdown } from "@/stock-alerts/actions/dashboard-actions";
+import { useDashboardSignals } from "@/stock-alerts/viz/signals/useDashboardSignals";
 import {
   BellIcon,
   TrendingUpIcon,
@@ -30,6 +31,23 @@ function TimeframeBreakdown({ by }: { by: DashboardTimeframeBreakdown }) {
   return <span className="text-muted-foreground">{parts.join(" · ")}</span>;
 }
 
+/** The busiest signals of a period: "1D RSI(14) under 30  12". */
+function SignalBreakdown({ rows }: { rows: { label: string; n: number }[] }) {
+  const fired = rows.filter((r) => r.n > 0).sort((a, b) => b.n - a.n);
+  if (fired.length === 0) return null;
+  const rest = fired.slice(4).reduce((a, r) => a + r.n, 0);
+  return (
+    <ul className="w-full space-y-0.5 text-xs" data-testid="dashboard-card-signals">
+      {[...fired.slice(0, 4), ...(rest ? [{ label: "Other signals", n: rest }] : [])].map((r) => (
+        <li key={r.label} className="text-muted-foreground flex justify-between gap-2">
+          <span className="truncate" title={r.label}>{r.label}</span>
+          <span className="text-foreground tabular-nums">{r.n}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function StatCard({
   description,
   value,
@@ -37,6 +55,7 @@ function StatCard({
   icon: Icon,
   badge,
   timeframeBreakdown,
+  signals,
 }: {
   description: string;
   value: string | number;
@@ -44,6 +63,7 @@ function StatCard({
   icon: React.ElementType;
   badge?: React.ReactNode;
   timeframeBreakdown?: DashboardTimeframeBreakdown;
+  signals?: { label: string; n: number }[];
 }) {
   return (
     <Card className="@container/card">
@@ -60,6 +80,7 @@ function StatCard({
             <TimeframeBreakdown by={timeframeBreakdown} />
           </div>
         )}
+        {signals && <SignalBreakdown rows={signals} />}
         <div className="line-clamp-1 flex gap-2 font-medium">
           <Icon className="size-4 shrink-0" />
           {footer}
@@ -72,6 +93,7 @@ function StatCard({
 export function DashboardSectionCards() {
   const { data: stats, isLoading, error } = useDashboardStats();
   const tz = useTimeZone();
+  const signals = useDashboardSignals().data?.rows;
 
   if (error) {
     return (
@@ -145,6 +167,7 @@ export function DashboardSectionCards() {
             ) : undefined
           }
           timeframeBreakdown={stats.triggeredTodayByTimeframe}
+          signals={signals?.map((s) => ({ label: s.label, n: s.today }))}
         />
         <StatCard
           description="Watched Symbols"
@@ -166,6 +189,7 @@ export function DashboardSectionCards() {
             ) : undefined
           }
           timeframeBreakdown={stats.triggersLast7dByTimeframe}
+          signals={signals?.map((s) => ({ label: s.label, n: s.week }))}
         />
       </div>
     </div>

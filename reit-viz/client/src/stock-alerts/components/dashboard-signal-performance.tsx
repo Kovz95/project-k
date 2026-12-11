@@ -1,129 +1,91 @@
-// Ported from stockalert/apps/ui/web/components/dashboard-signal-performance.tsx (the Next UI, deleted in P8 Step 5).
+// Dashboard › Which signals are working: a row per signal with its verdict, what it
+// did 5 and 20 days on, and how busy it has been. Each opens its record on Signal
+// Performance (docs/signal-performance-and-direction-ranks-plan.md §5.2).
 import * as React from "react";
-import { useSignalPerformance } from "@/stock-alerts/lib/hooks/useSignalPerformance";
+import { ChevronRightIcon } from "lucide-react";
+import Link, { useRouter } from "@/stock-alerts/lib/nav";
+import { Button } from "@/stock-alerts/components/ui/button";
 import { Skeleton } from "@/stock-alerts/components/ui/skeleton";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/stock-alerts/components/ui/select";
+import { useTimeZone } from "@/lib/timeZone";
+import { EdgeCell, LastFired, ReadMark, VerdictBadge } from "@/stock-alerts/viz/signals/signal-bits";
+import { useDashboardSignals } from "@/stock-alerts/viz/signals/useDashboardSignals";
 
-const HORIZONS = [5, 10, 20];
-
-function pct(v: number | null): string {
-  if (v == null) return "—";
-  return `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`;
-}
-
-function tone(v: number | null): string {
-  if (v == null) return "text-foreground";
-  return v >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive";
-}
+const performance = (id: string) => `/alerts/performance?signal=${encodeURIComponent(id)}`;
 
 export function DashboardSignalPerformance() {
-  const [horizon, setHorizon] = React.useState(5);
-  const { data, isLoading, error } = useSignalPerformance(horizon);
+  const tz = useTimeZone();
+  const router = useRouter();
+  const { data, error } = useDashboardSignals();
+  const at = (row: NonNullable<typeof data>["rows"][number], days: number) => row.stats.find((h) => h.days === days)!;
 
   return (
-    <div className="px-4 lg:px-6">
-      <div className="mb-4 flex items-start justify-between gap-4">
+    <div className="px-4 lg:px-6" data-testid="dashboard-signals">
+      <div className="mb-3 flex items-start justify-between gap-4">
         <div>
-          <h2 className="text-lg font-semibold">Signal performance</h2>
-          <p className="text-muted-foreground text-xs">
-            Did the alerts work? Realized forward return after each trigger.
-          </p>
+          <h2 className="text-lg font-semibold">Which signals are working</h2>
+          {data && (
+            <p className="text-sm text-muted-foreground" data-testid="dashboard-signals-headline">
+              {data.headline.text} {data.headline.detail}
+            </p>
+          )}
         </div>
-        <Select value={String(horizon)} onValueChange={(v) => setHorizon(Number(v))}>
-          <SelectTrigger className="h-8 w-36">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {HORIZONS.map((h) => (
-              <SelectItem key={h} value={String(h)}>
-                {h}-day horizon
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <Button variant="ghost" size="sm" asChild>
+          <Link href="/alerts/performance">
+            Signal Performance
+            <ChevronRightIcon className="ml-1 size-4" />
+          </Link>
+        </Button>
       </div>
 
-      {isLoading ? (
-        <Skeleton className="h-28 w-full rounded-lg" />
-      ) : error ? (
-        <p className="text-sm text-destructive">
-          {error instanceof Error ? error.message : "Failed to compute performance."}
-        </p>
-      ) : !data || data.maturedCount === 0 ? (
-        <div className="text-muted-foreground rounded-lg border py-8 text-center text-sm">
-          No triggers with a realized {horizon}-day return in the last{" "}
-          {data?.lookbackDays ?? 90} days yet.
+      {error && !data ? (
+        <p className="text-sm text-destructive">{error instanceof Error ? error.message : "Failed to load the signals."}</p>
+      ) : !data ? (
+        <div className="space-y-2">
+          <Skeleton className="h-40 w-full rounded-lg" />
+          <p className="text-xs text-muted-foreground">The first visit after a restart takes a minute or two.</p>
         </div>
+      ) : data.rows.length === 0 ? (
+        <p className="rounded-lg border py-8 text-center text-sm text-muted-foreground">No active alerts to judge.</p>
       ) : (
-        <div className="rounded-lg border">
-          <div className="grid grid-cols-2 gap-px bg-border sm:grid-cols-4">
-            <Stat label={`Avg ${horizon}-day return`} value={pct(data.avgReturnPct)} valueClass={tone(data.avgReturnPct)} />
-            <Stat label="Median return" value={pct(data.medianReturnPct)} valueClass={tone(data.medianReturnPct)} />
-            <Stat
-              label="Win rate"
-              value={data.winRatePct == null ? "—" : `${data.winRatePct.toFixed(0)}%`}
-              valueClass={
-                data.winRatePct != null && data.winRatePct >= 50
-                  ? "text-emerald-600 dark:text-emerald-400"
-                  : "text-foreground"
-              }
-            />
-            <Stat label="Triggers scored" value={data.maturedCount.toLocaleString()} sub={`last ${data.lookbackDays}d`} />
-          </div>
-
-          {data.perAlert.length > 0 && (
-            <div className="border-t px-4 py-3">
-              <p className="text-muted-foreground mb-2 text-xs font-medium">Best alerts by avg return</p>
-              <div className="space-y-1">
-                {data.perAlert.slice(0, 3).map((a) => (
-                  <div key={a.alertId || `${a.ticker}-${a.alertName}`} className="flex items-center justify-between gap-3 text-sm">
-                    <span className="min-w-0 truncate">
-                      <span className="font-mono font-medium">{a.ticker}</span>{" "}
-                      <span className="text-muted-foreground">{a.alertName}</span>
-                    </span>
-                    <span className="flex shrink-0 items-center gap-3 tabular-nums">
-                      <span className={tone(a.avgReturnPct)}>{pct(a.avgReturnPct)}</span>
-                      <span className="text-muted-foreground text-xs">{a.winRatePct.toFixed(0)}% · n={a.count}</span>
-                    </span>
-                  </div>
+        <>
+          <div className="overflow-x-auto rounded-lg border bg-card">
+            <table className="w-full text-sm" data-testid="dashboard-signals-table">
+              <thead className="whitespace-nowrap border-b bg-muted/40 text-xs [&_th]:px-3 [&_th]:py-2 [&_th]:font-medium">
+                <tr>
+                  <th className="text-left">Signal</th>
+                  <th className="text-left">Read as</th>
+                  <th className="text-left">Verdict</th>
+                  <th className="text-right" title="How far it beat its group in the direction it is read">After 5 days</th>
+                  <th className="text-right" title="How far it beat its group in the direction it is read">After 20 days</th>
+                  <th className="text-right">Fired today</th>
+                  <th className="text-right">Last 7 days</th>
+                  <th className="text-left">Last fired</th>
+                </tr>
+              </thead>
+              <tbody className="[&_td]:px-3 [&_td]:py-2">
+                {data.rows.map((r) => (
+                  <tr key={r.id} className="cursor-pointer border-b last:border-0 hover:bg-muted/40" onClick={() => router.push(performance(r.id))} data-testid="dashboard-signal-row">
+                    <td className="whitespace-nowrap">
+                      <Link href={performance(r.id)} className="font-medium hover:underline" onClick={(e) => e.stopPropagation()}>{r.label}</Link>
+                    </td>
+                    <td className="text-xs text-muted-foreground"><ReadMark read={r.read} /></td>
+                    <td><VerdictBadge v={r} read={r.read} /></td>
+                    <EdgeCell h={at(r, 5)} />
+                    <EdgeCell h={at(r, 20)} />
+                    <td className="text-right tabular-nums">{r.today || <span className="text-muted-foreground">0</span>}</td>
+                    <td className="text-right tabular-nums">{r.week || <span className="text-muted-foreground">0</span>}</td>
+                    <td className="whitespace-nowrap text-xs text-muted-foreground"><LastFired ms={r.lastMs} day={r.lastDay} tz={tz} /></td>
+                  </tr>
                 ))}
-              </div>
-            </div>
-          )}
-
-          <p className="text-muted-foreground border-t px-4 py-2 text-[11px]">
-            Close on the trigger day vs {horizon} trading days later, from daily prices — every trigger
-            with price data in the last {data.lookbackDays} days. Not trading advice — no costs,
-            slippage, or position sizing.
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-2 text-[11px] text-muted-foreground">
+            The percentages are how far the stock beat the rest of its country and sector, in the direction the signal is read, from the next open. They come from your
+            alerts once there are enough of them, and from the same signal run back over past prices until then. No costs are taken off.
           </p>
-        </div>
+        </>
       )}
-    </div>
-  );
-}
-
-function Stat({
-  label,
-  value,
-  valueClass,
-  sub,
-}: {
-  label: string;
-  value: string;
-  valueClass?: string;
-  sub?: string;
-}) {
-  return (
-    <div className="bg-card px-4 py-3">
-      <div className="text-muted-foreground text-xs">{label}</div>
-      <div className={`text-xl font-semibold tabular-nums ${valueClass ?? ""}`}>{value}</div>
-      {sub && <div className="text-muted-foreground text-[11px]">{sub}</div>}
     </div>
   );
 }

@@ -112,6 +112,8 @@ jobs:
           npx tsx --test scripts/time-zone.test.ts
           npx tsx scripts/test-market-hours.ts
           npx tsx --tsconfig tsconfig.json --test scripts/daily-ranks.test.ts
+          npx tsx --tsconfig tsconfig.json --test scripts/direction-ranks.test.ts
+          npx tsx --tsconfig tsconfig.json --test scripts/signals.test.ts
           npx tsx scripts/test-finra-si.ts
           npx tsx scripts/test-book-corr.ts
           npx tsx scripts/test-valuation-rules.ts

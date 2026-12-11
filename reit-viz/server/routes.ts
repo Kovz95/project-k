@@ -504,6 +504,9 @@ export async function registerRoutes(server: Server, app: Express) {
     // Daily Ranks (server/dailyRanks): saved groups ranked every trading night.
     const { registerDailyRanksRoutes } = await import("./dailyRanks");
     registerDailyRanksRoutes(app, process.env.NODE_ENV === "production" || process.env.DAILY_RANKS_NIGHTLY === "1");
+    // Direction Ranks (server/directionRanks): which way each stock and pair points on 1H, 1D and 1W, every hour.
+    const { startDirectionRanks } = await import("./directionRanks");
+    if (process.env.NODE_ENV === "production" || process.env.DIRECTION_RANKS_HOURLY === "1") startDirectionRanks();
     const { registerTickerRenameRoutes } = await import("./tickerRenames");
     registerTickerRenameRoutes(app, {
       sharedDir: sharedDataDir(),
@@ -5520,13 +5523,14 @@ export async function registerRoutes(server: Server, app: Express) {
 
   // ── Yahoo Finance price history routes ──────────────────────────────────
 
-  // GET /api/intraday/:ticker?interval=60m&days=180 — intraday bars (Yahoo)
+  // GET /api/intraday/:ticker?interval=60m&days=180 — intraday bars (Yahoo).
+  // &freshFrom=<epoch ms>: fetch again unless they were fetched since then (Direction Ranks, after each candle).
   app.get("/api/intraday/:ticker", async (req, res) => {
     const ticker = req.params.ticker.toUpperCase();
     const interval = String(req.query.interval || "60m");
     const days = req.query.days ? parseInt(String(req.query.days)) : undefined;
     try {
-      const data = await fetchYahooIntraday(ticker, interval, Number.isFinite(days) ? days : undefined);
+      const data = await fetchYahooIntraday(ticker, interval, Number.isFinite(days) ? days : undefined, Number(req.query.freshFrom) || 0);
       res.set("Cache-Control", "public, max-age=300");
       res.json(data);
     } catch (e: any) {

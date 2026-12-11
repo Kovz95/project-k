@@ -266,6 +266,27 @@ trading night by comparing every pair, with each stock's own reading against cas
 - Tests: `npx tsx --tsconfig tsconfig.json --test scripts/daily-ranks.test.ts`. The server is off by default
   outside production; `DAILY_RANKS_NIGHTLY=1` turns the schedule on.
 
+## Signal Performance and Direction Ranks
+
+`reit-viz/docs/signal-performance-and-direction-ranks-plan.md` (§12 = as built).
+- **A signal** is a timeframe, a condition and one side ("1D RSI(14) under 30"). The alert checker writes the side that fired
+  to `signal_fires` (migration 023), which outlives the alert, the trigger log and the Inbox. A migration that renames a
+  ticker has to rename it there too. Splitting and default reads: `stockalert/alert/signals.go`; a new two-sided indicator
+  goes in its table (a test fails otherwise).
+- `PriceService.GetSignalFires` scores every fire from the next open against the same country and sector, and replays today's
+  signals over past prices. viz's server makes the tables (`server/stockAlerts/signals/`), the numbers and the **one verdict
+  rule** are in `shared/signalStats.ts`: fixed before any result was seen, on the whole record. Don't tune it to make
+  something pass. Which way each signal is read is saved in `data/signal-reads.json` (gitignored).
+- **Direction Ranks** (`#/stock-alerts/direction`, `viz/direction/`): every stock and pair of a group on 1H, 1D and 1W.
+  Scoring = Pair Rank's `scoreSeries` with look-backs in each chart's own bars (`client/src/lib/directionRank.ts`; changing
+  `DIRECTION_SPECS` means raising `DIRECTION_RECIPE`). `server/directionRanks/` runs it 10 minutes after each hourly candle
+  and at 7:20 PM New York in a worker (a build entry in `script/build.ts`), tables `direction_groups` and `direction_runs`. Off outside
+  production; `DIRECTION_RANKS_HOURLY=1` turns it on. The page's charts use the job's own loader (`lib/directionLoad.ts`),
+  so their scores are the list's. `/api/intraday/:ticker?freshFrom=<ms>` asks for bars fetched since then.
+- No direction has been shown to predict returns, and the page says so: keep it saying so. Daily Ranks is how much to own,
+  Direction Ranks is which way it points now.
+- Tests: `npx tsx --tsconfig tsconfig.json --test scripts/signals.test.ts` and `scripts/direction-ranks.test.ts`.
+
 ## Local
 
 - `stockalert/.env` (gitignored) sets `COMPOSE_PROJECT_NAME=stock-market-alert-app`,

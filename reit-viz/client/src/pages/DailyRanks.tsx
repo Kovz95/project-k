@@ -4,7 +4,7 @@
 import { formatEventTime, formatRunAt } from "@/lib/timeFormat";
 import { useTimeZone } from "@/lib/timeZone";
 import { useEffect, useMemo, useState } from "react";
-import { Download, Loader2, Pencil, Play, Plus, Trash2 } from "lucide-react";
+import { Compass, Download, Loader2, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Hinted } from "@/components/Hinted";
@@ -17,6 +17,7 @@ import { DEFAULT_METHOD, DEFAULT_SMOOTH, GROUP_LEVEL_LABEL, READING_LABEL, judgi
 import type { DailyLatest, DailySetupInfo } from "@/lib/dailyRanksApi";
 import { closeDay, deleteSetup, runSetupNow, saveSetup, testSentence, useDailyLatest, useDailySetups, useWorkbookCount } from "@/lib/dailyRanksClient";
 import "@/lib/hints/dailyRanks";
+import { navigateToSection } from "@/stock-alerts/lib/nav";
 import { SetupEditor } from "@/components/dailyRanks/SetupEditor";
 import { TodayTab, useTodayRows, type TodayRow } from "@/components/dailyRanks/TodayTab";
 import { OverTimeTab } from "@/components/dailyRanks/OverTimeTab";
@@ -123,6 +124,7 @@ export default function DailyRanks() {
               {TABS.map((t, i) => <Hinted key={t.id} id={`dr-tab-${t.id}`}><button type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)} data-testid={`dr-tab-${t.id}`} className={`px-2.5 text-xs ${i ? "border-l border-border" : ""} ${tab === t.id ? "bg-primary text-primary-foreground" : "bg-card text-muted-foreground hover:text-foreground"}`}>{t.label}</button></Hinted>)}
             </div>
             <div className="flex items-center gap-1 flex-wrap text-[11px] text-muted-foreground">
+              <Hinted id="dr-direction"><Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => navigateToSection(`/direction?group=daily:${setup.id}&label=${encodeURIComponent(setup.name)}`)} data-testid="dr-direction"><Compass className="w-3 h-3 mr-1" />Direction now</Button></Hinted>
               <Hinted id="dr-change"><Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setEditor(setup)} data-testid="dr-change"><Pencil className="w-3 h-3 mr-1" />Change</Button></Hinted>
               <Hinted id="dr-run"><Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={running || waiting} onClick={() => void attempt(() => runSetupNow(setup.id), "Couldn't start it")} data-testid="dr-run">{running || waiting ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <Play className="w-3 h-3 mr-1" />}{running ? "Ranking…" : waiting ? "Waiting…" : "Run now"}</Button></Hinted>
               <Hinted id="dr-delete"><Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => { if (window.confirm(`Remove “${setup.name}”? Its ${setup.lists} saved days go with it.`)) void attempt(async () => { await deleteSetup(setup.id); setPicked(0); }, "Couldn't remove it"); }} data-testid="dr-delete" aria-label={`Remove ${setup.name}`}><Trash2 className="w-3 h-3" /></Button></Hinted>

@@ -1,244 +1,255 @@
-// Ported from stockalert/apps/ui/web/app/alerts/performance/page.tsx (the Next UI, deleted in P8 Step 5).
+// Stock Alerts › Signal Performance (docs/signal-performance-and-direction-ranks-plan.md §5.1):
+// is anything the alerts watch for worth acting on? One row per signal ("1D RSI(14)
+// under 30"), all of them together, and a click-through record of each. Everything is
+// measured against the rest of the stock's country and sector, from the first price
+// that could have been traded after the alert.
+//
+// Rewritten in viz; the Next page it replaced averaged every alert into one number.
 import * as React from "react";
-import { useQueries } from "@tanstack/react-query";
-import { getSignalPerformance } from "@/stock-alerts/actions/signal-performance-actions";
-import { useSignalPerformance } from "@/stock-alerts/lib/hooks/useSignalPerformance";
-import { Card, CardContent, CardHeader, CardTitle } from "@/stock-alerts/components/ui/card";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { Download, TrendingUpIcon } from "lucide-react";
+import { Button } from "@/stock-alerts/components/ui/button";
+import { Label } from "@/stock-alerts/components/ui/label";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/stock-alerts/components/ui/select";
 import { Skeleton } from "@/stock-alerts/components/ui/skeleton";
-import { Badge } from "@/stock-alerts/components/ui/badge";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/stock-alerts/components/ui/table";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/stock-alerts/components/ui/select";
-import { TrendingUpIcon } from "lucide-react";
+import { ToggleGroup, ToggleGroupItem } from "@/stock-alerts/components/ui/toggle-group";
+import { usePathname, useRouter, useSearchParams } from "@/stock-alerts/lib/nav";
+import { cn } from "@/lib/utils";
+import { formatCalendarDay, formatMoment } from "@/lib/timeFormat";
+import { useTimeZone } from "@/lib/timeZone";
+import { VERDICT_HORIZON, VERDICT_LABEL, VERDICT_RULES } from "@shared/signalStats";
+import { getSignalTable, type SignalQuery, type SignalTable } from "@/stock-alerts/viz/signals/signal-actions";
+import { csvPct, downloadCsv, SERIES_VARS, SIGNALS_KEY } from "@/stock-alerts/viz/signals/signal-bits";
+import { SignalDetailSheet } from "@/stock-alerts/viz/signals/SignalDetail";
+import { SignalsTable, type SignalSort } from "@/stock-alerts/viz/signals/SignalsTable";
+import { StocksPanel } from "@/stock-alerts/viz/signals/StocksPanel";
 
-const HORIZONS = [5, 10, 20, 60];
-const LOOKBACKS = [30, 90, 180, 365];
+const WINDOWS = [30, 90, 180, 365] as const;
+const TIMEFRAMES = [["all", "All"], ["hourly", "1H"], ["daily", "1D"], ["weekly", "1W"], ["monthly", "1M"]] as const;
 
-function pct(v: number | null | undefined): string {
-  if (v == null) return "—";
-  return `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`;
+interface Settings {
+  source: "live" | "replay";
+  /** 0 = everything. */
+  window: number;
+  timeframe: string;
+  names: string;
+  plain: boolean;
+  retired: boolean;
+  groupBy: "timeframe" | "family" | "none";
+  sort: SignalSort;
+  view: "signals" | "stocks";
 }
-function tone(v: number | null | undefined): string {
-  if (v == null) return "text-foreground";
-  return v >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive";
-}
-function winTone(v: number | null | undefined): string {
-  if (v == null) return "text-foreground";
-  return v >= 50 ? "text-emerald-600 dark:text-emerald-400" : "text-foreground";
+const DEFAULTS: Settings = { source: "live", window: 0, timeframe: "all", names: "all", plain: false, retired: false, groupBy: "timeframe", sort: { by: "label", desc: false }, view: "signals" };
+const KEY = "stock-alerts:signal-performance:v1";
+
+function loadSettings(): Settings {
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEY) ?? "null");
+    if (!raw || typeof raw !== "object") return DEFAULTS;
+    const s = { ...DEFAULTS, ...raw };
+    return {
+      ...s,
+      source: s.source === "replay" ? "replay" : "live",
+      window: [0, ...WINDOWS].includes(s.window) ? s.window : 0,
+      timeframe: TIMEFRAMES.some(([v]) => v === s.timeframe) ? s.timeframe : "all",
+      names: typeof s.names === "string" && s.names ? s.names : "all",
+      groupBy: s.groupBy === "family" || s.groupBy === "none" ? s.groupBy : "timeframe",
+      view: s.view === "stocks" ? "stocks" : "signals",
+      sort: typeof s.sort?.by === "string" ? s.sort : DEFAULTS.sort,
+    };
+  } catch {
+    return DEFAULTS;
+  }
 }
 
-export default function PerformancePage() {
-  const [lookback, setLookback] = React.useState(90);
-  const [leaderHorizon, setLeaderHorizon] = React.useState(5);
+export default function SignalPerformancePage() {
+  const tz = useTimeZone();
+  const [s, setS] = React.useState<Settings>(loadSettings);
+  const set = (patch: Partial<Settings>) => setS((old) => ({ ...old, ...patch }));
+  React.useEffect(() => {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(s));
+    } catch {
+      // private mode: settings last for the visit
+    }
+  }, [s]);
 
-  // Summary across horizons (topAlerts:1 keeps each payload tiny — we only need
-  // the aggregate; the first call per horizon also backfills its outcomes).
-  const horizonResults = useQueries({
-    queries: HORIZONS.map((h) => ({
-      queryKey: ["signal-performance", h, lookback, 1],
-      queryFn: () => getSignalPerformance({ horizonDays: h, lookbackDays: lookback, topAlerts: 1 }),
-      staleTime: 5 * 60_000,
-    })),
+  // ?signal=<id> opens one signal (links from the Dashboard), and keeps it on reload.
+  const params = useSearchParams(), router = useRouter(), pathname = usePathname();
+  const open = params.get("signal");
+  const setOpen = (id: string | null) => router.replace(id ? `${pathname}?signal=${encodeURIComponent(id)}` : pathname);
+
+  const query: SignalQuery = React.useMemo(
+    () => ({ source: s.source, windowDays: s.window || null, names: s.names, timeframe: s.timeframe, retired: s.retired }),
+    [s.source, s.window, s.names, s.timeframe, s.retired],
+  );
+  const table = useQuery({
+    queryKey: [...SIGNALS_KEY, "table", query],
+    queryFn: () => getSignalTable(query),
+    staleTime: 60_000,
+    placeholderData: keepPreviousData,
+    // The replay is worked out in the background after a restart: look again until it's there.
+    refetchInterval: (q) => (q.state.data && !q.state.data.replayReady ? 15_000 : 5 * 60_000),
   });
+  const t = table.data;
+  const since = t ? t.firstDay[s.source] : null;
 
-  const leader = useSignalPerformance(leaderHorizon, lookback, 50);
-  const perAlert = leader.data?.perAlert ?? [];
+  const csv = () => {
+    if (!t) return;
+    const head = ["timeframe", "signal", "condition", "read_as", "record", "fired", "repeats", "names", "last_fired"];
+    for (const h of t.horizons) head.push(`in_its_favour_${h}d_pct`, `plain_return_${h}d_pct`, `right_${h}d_pct`, `fires_${h}d`);
+    head.push("verdict", "verdict_from", "judged_after_days", "t");
+    downloadCsv(`signal-performance-${s.source}.csv`, head, t.rows.map((r) => [
+      r.timeframe, r.label, r.condition, r.read, s.source, r.fired, r.repeats, r.firedNames, r.lastDay,
+      ...r.stats.flatMap((h) => [csvPct(h.edge), csvPct(h.ret), csvPct(h.beat), h.nEdge]),
+      VERDICT_LABEL[r.verdict], r.from, r.judged.days, r.judged.t == null ? null : +r.judged.t.toFixed(2),
+    ]));
+  };
 
   return (
-    <div className="p-6 flex flex-col gap-6">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="flex items-center gap-2 text-2xl font-bold">
-            <TrendingUpIcon className="size-6" />
-            Signal Performance
-          </h1>
-          <p className="text-muted-foreground text-sm">
-            Did the alerts work? Realized forward return after each trigger — close
-            on the trigger day vs N trading days later, from daily prices.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-muted-foreground text-xs">Window</span>
-          <Select value={String(lookback)} onValueChange={(v) => setLookback(Number(v))}>
-            <SelectTrigger className="h-8 w-32">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {LOOKBACKS.map((d) => (
-                <SelectItem key={d} value={String(d)}>
-                  Last {d} days
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+    <div className={cn("space-y-5 p-4 sm:p-6", SERIES_VARS)} data-testid="signal-performance-page">
+      <div>
+        <h1 className="flex items-center gap-2 text-2xl font-bold">
+          <TrendingUpIcon className="size-6" aria-hidden />
+          Signal Performance
+        </h1>
+        <p className="text-sm text-muted-foreground">What each signal was worth: how the stock did afterwards, against the rest of its country and sector.</p>
       </div>
 
-      {/* ── Return by horizon ── */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Forward return by horizon</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Horizon</TableHead>
-                  <TableHead className="text-right">Avg return</TableHead>
-                  <TableHead className="text-right">Median</TableHead>
-                  <TableHead className="text-right">Win rate</TableHead>
-                  <TableHead className="text-right">Triggers scored</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {HORIZONS.map((h, i) => {
-                  const q = horizonResults[i];
-                  const d = q.data;
-                  return (
-                    <TableRow key={h}>
-                      <TableCell className="font-medium">{h}-day</TableCell>
-                      {q.isLoading ? (
-                        <TableCell colSpan={4}>
-                          <Skeleton className="h-4 w-full" />
-                        </TableCell>
-                      ) : q.error ? (
-                        <TableCell colSpan={4} className="text-destructive text-xs">
-                          {q.error instanceof Error ? q.error.message : "Failed"}
-                        </TableCell>
-                      ) : !d || d.maturedCount === 0 ? (
-                        <TableCell colSpan={4} className="text-muted-foreground text-xs">
-                          No matured triggers
-                        </TableCell>
-                      ) : (
-                        <>
-                          <TableCell className={`text-right tabular-nums ${tone(d.avgReturnPct)}`}>
-                            {pct(d.avgReturnPct)}
-                          </TableCell>
-                          <TableCell className={`text-right tabular-nums ${tone(d.medianReturnPct)}`}>
-                            {pct(d.medianReturnPct)}
-                          </TableCell>
-                          <TableCell className={`text-right tabular-nums ${winTone(d.winRatePct)}`}>
-                            {d.winRatePct == null ? "—" : `${d.winRatePct.toFixed(0)}%`}
-                          </TableCell>
-                          <TableCell className="text-right tabular-nums text-muted-foreground">
-                            {d.maturedCount.toLocaleString()}
-                          </TableCell>
-                        </>
-                      )}
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </div>
-          <p className="text-muted-foreground mt-3 text-[11px]">
-            A flat average with a ~50% win rate means the triggers carried no edge over
-            simply holding for the horizon.
-          </p>
-        </CardContent>
-      </Card>
+      {table.error && !t ? (
+        <div className="rounded-lg border border-destructive/50 bg-destructive/10 px-4 py-3 text-sm text-destructive" data-testid="signals-error">
+          {(table.error as Error).message}
+        </div>
+      ) : (
+        <Headline table={t} />
+      )}
 
-      {/* ── Leaderboard ── */}
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between gap-4">
-          <div>
-            <CardTitle className="text-base">Alert leaderboard</CardTitle>
-            <p className="text-muted-foreground text-xs">
-              Alerts ranked by average {leaderHorizon}-day return
-              {leader.data ? ` · ${perAlert.length} shown` : ""}.
-            </p>
-          </div>
-          <Select value={String(leaderHorizon)} onValueChange={(v) => setLeaderHorizon(Number(v))}>
-            <SelectTrigger className="h-8 w-32">
-              <SelectValue />
-            </SelectTrigger>
+      <div className="flex flex-wrap items-end gap-x-5 gap-y-3 rounded-lg border bg-card p-4">
+        <Field label="Record">
+          <ToggleGroup type="single" variant="outline" value={s.source} onValueChange={(v) => v && set({ source: v as Settings["source"] })} aria-label="Record">
+            <ToggleGroupItem value="live" className="h-8 px-3 text-xs" title="What your alerts really did">Your alerts</ToggleGroupItem>
+            <ToggleGroupItem value="replay" className="h-8 px-3 text-xs" title="The same signals run back over past prices, on the names that have them now">Replay</ToggleGroupItem>
+          </ToggleGroup>
+        </Field>
+        <Field label="Period">
+          <Select value={String(s.window)} onValueChange={(v) => set({ window: Number(v) })}>
+            <SelectTrigger size="sm" className="w-36" aria-label="Period" data-testid="signals-window"><SelectValue /></SelectTrigger>
             <SelectContent>
-              {HORIZONS.map((h) => (
-                <SelectItem key={h} value={String(h)}>
-                  {h}-day horizon
-                </SelectItem>
-              ))}
+              <SelectItem value="0">Everything</SelectItem>
+              {WINDOWS.map((d) => <SelectItem key={d} value={String(d)}>{d === 365 ? "Last year" : `Last ${d} days`}</SelectItem>)}
             </SelectContent>
           </Select>
-        </CardHeader>
-        <CardContent>
-          {leader.isLoading ? (
-            <div className="space-y-2">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <Skeleton key={i} className="h-9 w-full" />
-              ))}
-            </div>
-          ) : leader.error ? (
-            <p className="text-destructive text-sm">
-              {leader.error instanceof Error ? leader.error.message : "Failed to load leaderboard."}
-            </p>
-          ) : perAlert.length === 0 ? (
-            <p className="text-muted-foreground rounded-lg border py-8 text-center text-sm">
-              No scored triggers in this window yet.
-            </p>
-          ) : (
-            <div className="max-h-[28rem] overflow-auto rounded-md border">
-              <Table>
-                <TableHeader className="bg-card sticky top-0">
-                  <TableRow>
-                    <TableHead className="w-8 text-right">#</TableHead>
-                    <TableHead>Ticker</TableHead>
-                    <TableHead>Alert</TableHead>
-                    <TableHead className="text-right">Triggers</TableHead>
-                    <TableHead className="text-right">Avg return</TableHead>
-                    <TableHead className="text-right">Win rate</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {perAlert.map((a, i) => (
-                    <TableRow key={a.alertId || `${a.ticker}-${a.alertName}-${i}`}>
-                      <TableCell className="text-right text-muted-foreground text-xs tabular-nums">
-                        {i + 1}
-                      </TableCell>
-                      <TableCell className="font-mono font-medium">{a.ticker}</TableCell>
-                      <TableCell className="text-muted-foreground max-w-[16rem] truncate">
-                        {a.alertName}
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">{a.count}</TableCell>
-                      <TableCell className={`text-right tabular-nums ${tone(a.avgReturnPct)}`}>
-                        {pct(a.avgReturnPct)}
-                      </TableCell>
-                      <TableCell className="text-right tabular-nums">
-                        {a.winRatePct.toFixed(0)}%
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-          {leader.data && leader.data.computedNow > 0 && (
-            <p className="text-muted-foreground mt-2 text-[11px]">
-              <Badge variant="secondary" className="mr-1 text-[10px]">
-                {leader.data.computedNow.toLocaleString()}
-              </Badge>
-              new outcomes computed this load (incremental backfill).
-            </p>
-          )}
-        </CardContent>
-      </Card>
+        </Field>
+        <Field label="Timeframe">
+          <ToggleGroup type="single" variant="outline" value={s.timeframe} onValueChange={(v) => v && set({ timeframe: v })} aria-label="Timeframe">
+            {TIMEFRAMES.map(([v, label]) => <ToggleGroupItem key={v} value={v} className="h-8 px-2.5 text-xs">{label}</ToggleGroupItem>)}
+          </ToggleGroup>
+        </Field>
+        <Field label="Names">
+          <Select value={s.names} onValueChange={(v) => set({ names: v })}>
+            <SelectTrigger size="sm" className="w-48" aria-label="Names" data-testid="signals-names"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All names</SelectItem>
+              <SelectItem value="stocks">Stocks only</SelectItem>
+              <SelectItem value="pairs">Pairs only</SelectItem>
+              <SelectGroup>
+                <SelectLabel>Property type</SelectLabel>
+                {/* The saved one stays listed while the table loads, or the picker would show nothing. */}
+                {[...new Set([...(t?.nameFilters ?? []), ...(["all", "stocks", "pairs"].includes(s.names) ? [] : [s.names])])].map((n) => <SelectItem key={n} value={n}>{n}</SelectItem>)}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </Field>
+        <Field label="Show">
+          <ToggleGroup type="single" variant="outline" value={s.view} onValueChange={(v) => v && set({ view: v as Settings["view"] })} aria-label="Show">
+            <ToggleGroupItem value="signals" className="h-8 px-3 text-xs">By signal</ToggleGroupItem>
+            <ToggleGroupItem value="stocks" className="h-8 px-3 text-xs">By stock</ToggleGroupItem>
+          </ToggleGroup>
+        </Field>
+        <Button variant="ghost" size="sm" className="ml-auto h-8 px-2 text-xs" onClick={csv} disabled={!t} title="Download the signals table as CSV">
+          <Download className="mr-1 size-3.5" aria-hidden />
+          CSV
+        </Button>
+      </div>
 
-      <p className="text-muted-foreground text-xs">
-        Not trading advice — returns are gross of costs, slippage, and position sizing,
-        and are limited to triggers whose ticker has daily price data.
+      {s.view === "stocks" ? (
+        <StocksPanel query={query} />
+      ) : !t ? (
+        !table.error && (
+          <div className="space-y-2" data-testid="signals-loading">
+            {Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-10 w-full" />)}
+            <p className="text-xs text-muted-foreground">Reading every past trigger and the prices after it. The first visit after a restart takes a minute or two.</p>
+          </div>
+        )
+      ) : (
+        <div className={cn("space-y-3 transition-opacity", table.isPlaceholderData && "opacity-60")}>
+          {s.source === "replay" && !t.replayReady && (
+            <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm" data-testid="replay-pending">
+              Still running the signals back over past prices. The rows fill in when it&apos;s done.
+            </p>
+          )}
+          <SignalsTable
+            table={t}
+            tz={tz}
+            plain={s.plain}
+            onPlain={(plain) => set({ plain })}
+            retired={s.retired}
+            onRetired={(retired) => set({ retired })}
+            groupBy={s.groupBy}
+            onGroupBy={(groupBy) => set({ groupBy })}
+            sort={s.sort}
+            onSort={(sort) => set({ sort })}
+            onOpen={setOpen}
+          />
+        </div>
+      )}
+
+      {t && <Notes table={t} source={s.source} since={since} tz={tz} />}
+
+      <SignalDetailSheet id={open} query={query} onClose={() => setOpen(null)} />
+    </div>
+  );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="space-y-1">
+      <Label className="text-xs">{label}</Label>
+      <div>{children}</div>
+    </div>
+  );
+}
+
+function Headline({ table }: { table: SignalTable | undefined }) {
+  if (!table) return <Skeleton className="h-16 w-full" />;
+  return (
+    <div className="rounded-lg border bg-card px-4 py-3" data-testid="signals-headline">
+      <p className="text-base font-medium">{table.headline.text}</p>
+      {table.headline.detail && <p className="text-sm text-muted-foreground">{table.headline.detail}</p>}
+    </div>
+  );
+}
+
+function Notes({ table, source, since, tz }: { table: SignalTable; source: Settings["source"]; since: string | null; tz: string }) {
+  return (
+    <div className="max-w-4xl space-y-1.5 text-xs text-muted-foreground" data-testid="signals-notes">
+      <p>
+        <strong className="font-medium text-foreground">How it&apos;s measured.</strong> You get in at the next session&apos;s open after the alert (an hourly one: the next
+        candle&apos;s open) and out at the close. The stock is compared with the average of the other stocks of its country and sector over the same days; a pair with its own
+        average over every day. &quot;In its favour&quot; follows how the signal is read: on one read Down, +0.5% means the stock lagged its group by 0.5%. &quot;Right&quot; is how often it went that way.
+        A run of days with the condition still true counts once. No costs are taken off.
+      </p>
+      <p>
+        <strong className="font-medium text-foreground">The verdict</strong> uses one rule, set before any result was seen: at least {VERDICT_RULES.minFires} fires over {VERDICT_RULES.minWeeks} different
+        weeks, more than {VERDICT_RULES.minEdge * 100}% in its favour, a t value of {VERDICT_RULES.minT} or more, and ahead in both halves of the record. It is read after {VERDICT_HORIZON.hourly} trading
+        days for 1H, {VERDICT_HORIZON.daily} for 1D, {VERDICT_HORIZON.weekly} for 1W and {VERDICT_HORIZON.monthly} for 1M, on your alerts once there are enough of them and on the replay until then. The
+        filters above don&apos;t change it. With several signals on trial, one can pass by luck.
+      </p>
+      <p>
+        {source === "replay"
+          ? "The replay runs today's signals over past prices of today's names. Names that failed or were bought out since aren't in it, which flatters buying."
+          : "Your alerts: every trigger the app recorded, with what it measured at the time."}
+        {since && ` From ${formatCalendarDay(since)}.`} Prices to {formatCalendarDay(table.pricesTo)}, worked out {formatMoment(table.computedAtMs, tz)}.
       </p>
     </div>
   );

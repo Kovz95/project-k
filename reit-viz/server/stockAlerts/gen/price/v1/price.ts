@@ -906,6 +906,101 @@ export interface GetBreadthResponse {
   total?: BreadthRow | undefined;
 }
 
+/**
+ * GetSignalFiresRequest asks for every time each signal fired and what the stock
+ * did next: what the alerts really did, and the same signals run back over the
+ * stored prices.
+ */
+export interface GetSignalFiresRequest {
+  /** Also return signals no alert watches for any more. */
+  includeRetired: boolean;
+}
+
+/**
+ * SignalDef is one thing alerts watch for: a timeframe and a condition that only
+ * points one way ("RSI under 30 or over 70" is two).
+ */
+export interface SignalDef {
+  /** hourly | daily | weekly | monthly */
+  timeframe: string;
+  condition: string;
+  /** the direction it is read in by default: up | down | "" */
+  read: string;
+  /** no alert watches for it now */
+  retired: boolean;
+  /** alerts watching for it */
+  alerts: number;
+  /** stocks and pairs they cover */
+  names: number;
+  sampleAlertId: string;
+  /** why it couldn't be run back over past prices */
+  replayProblem: string;
+}
+
+/**
+ * SignalFire is one time a signal fired. Returns are fractions (0.01 = 1%) from
+ * the first price after it that could have been traded, the next session's open
+ * (an hourly signal: the open of the next candle), to the close N trading days
+ * on. NaN where that day hasn't come.
+ */
+export interface SignalFire {
+  /** index into signals */
+  signal: number;
+  ticker: string;
+  /** a pair's second leg */
+  ticker2: string;
+  /** the session it fired in, YYYY-MM-DD */
+  day: string;
+  /** 0 for a replayed daily, weekly or monthly one */
+  firedAtMs: number;
+  /** worked out from past prices, not a real alert */
+  replay: boolean;
+  /** already true on the bar before */
+  held: boolean;
+  /** what it measured; NaN when that isn't one number */
+  reading: number;
+  alertId: string;
+  /** "" until there is a price to enter at */
+  entryDay: string;
+  /** one per horizon */
+  returns: number[];
+  /**
+   * What it did beyond the others: its return less the average return of the rest
+   * of its country and sector over the same days (for a pair, less its own average
+   * over every day). No stock counts for more than a 50% move on either side, so
+   * random days come out at zero.
+   */
+  excess: number[];
+  /** to the newest close */
+  since: number;
+  excessSince: number;
+}
+
+export interface SignalStock {
+  ticker: string;
+  name: string;
+  country: string;
+  sector: string;
+  /** a REIT's property type */
+  subindustry: string;
+  /** the stocks it is compared with, itself included */
+  groupSize: number;
+}
+
+export interface GetSignalFiresResponse {
+  signals: SignalDef[];
+  /** trading days */
+  horizons: number[];
+  /** oldest first */
+  fires: SignalFire[];
+  stocks: SignalStock[];
+  /** the newest daily bar read */
+  pricesTo: string;
+  computedAtMs: number;
+  /** The replay is worked out in the background; false until the first is done. */
+  replayReady: boolean;
+}
+
 function createBaseStockMetadata(): StockMetadata {
   return { symbol: "", name: "", exchange: "", isin: "" };
 }
@@ -10501,6 +10596,910 @@ export const GetBreadthResponse: MessageFns<GetBreadthResponse> = {
   },
 };
 
+function createBaseGetSignalFiresRequest(): GetSignalFiresRequest {
+  return { includeRetired: false };
+}
+
+export const GetSignalFiresRequest: MessageFns<GetSignalFiresRequest> = {
+  encode(message: GetSignalFiresRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.includeRetired !== false) {
+      writer.uint32(8).bool(message.includeRetired);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetSignalFiresRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetSignalFiresRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.includeRetired = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetSignalFiresRequest {
+    return {
+      includeRetired: isSet(object.includeRetired)
+        ? globalThis.Boolean(object.includeRetired)
+        : isSet(object.include_retired)
+        ? globalThis.Boolean(object.include_retired)
+        : false,
+    };
+  },
+
+  toJSON(message: GetSignalFiresRequest): unknown {
+    const obj: any = {};
+    if (message.includeRetired !== false) {
+      obj.includeRetired = message.includeRetired;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetSignalFiresRequest>, I>>(base?: I): GetSignalFiresRequest {
+    return GetSignalFiresRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetSignalFiresRequest>, I>>(object: I): GetSignalFiresRequest {
+    const message = createBaseGetSignalFiresRequest();
+    message.includeRetired = object.includeRetired ?? false;
+    return message;
+  },
+};
+
+function createBaseSignalDef(): SignalDef {
+  return {
+    timeframe: "",
+    condition: "",
+    read: "",
+    retired: false,
+    alerts: 0,
+    names: 0,
+    sampleAlertId: "",
+    replayProblem: "",
+  };
+}
+
+export const SignalDef: MessageFns<SignalDef> = {
+  encode(message: SignalDef, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.timeframe !== "") {
+      writer.uint32(10).string(message.timeframe);
+    }
+    if (message.condition !== "") {
+      writer.uint32(18).string(message.condition);
+    }
+    if (message.read !== "") {
+      writer.uint32(26).string(message.read);
+    }
+    if (message.retired !== false) {
+      writer.uint32(32).bool(message.retired);
+    }
+    if (message.alerts !== 0) {
+      writer.uint32(40).int32(message.alerts);
+    }
+    if (message.names !== 0) {
+      writer.uint32(48).int32(message.names);
+    }
+    if (message.sampleAlertId !== "") {
+      writer.uint32(58).string(message.sampleAlertId);
+    }
+    if (message.replayProblem !== "") {
+      writer.uint32(66).string(message.replayProblem);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SignalDef {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSignalDef();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.timeframe = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.condition = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.read = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.retired = reader.bool();
+          continue;
+        }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.alerts = reader.int32();
+          continue;
+        }
+        case 6: {
+          if (tag !== 48) {
+            break;
+          }
+
+          message.names = reader.int32();
+          continue;
+        }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.sampleAlertId = reader.string();
+          continue;
+        }
+        case 8: {
+          if (tag !== 66) {
+            break;
+          }
+
+          message.replayProblem = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SignalDef {
+    return {
+      timeframe: isSet(object.timeframe) ? globalThis.String(object.timeframe) : "",
+      condition: isSet(object.condition) ? globalThis.String(object.condition) : "",
+      read: isSet(object.read) ? globalThis.String(object.read) : "",
+      retired: isSet(object.retired) ? globalThis.Boolean(object.retired) : false,
+      alerts: isSet(object.alerts) ? globalThis.Number(object.alerts) : 0,
+      names: isSet(object.names) ? globalThis.Number(object.names) : 0,
+      sampleAlertId: isSet(object.sampleAlertId)
+        ? globalThis.String(object.sampleAlertId)
+        : isSet(object.sample_alert_id)
+        ? globalThis.String(object.sample_alert_id)
+        : "",
+      replayProblem: isSet(object.replayProblem)
+        ? globalThis.String(object.replayProblem)
+        : isSet(object.replay_problem)
+        ? globalThis.String(object.replay_problem)
+        : "",
+    };
+  },
+
+  toJSON(message: SignalDef): unknown {
+    const obj: any = {};
+    if (message.timeframe !== "") {
+      obj.timeframe = message.timeframe;
+    }
+    if (message.condition !== "") {
+      obj.condition = message.condition;
+    }
+    if (message.read !== "") {
+      obj.read = message.read;
+    }
+    if (message.retired !== false) {
+      obj.retired = message.retired;
+    }
+    if (message.alerts !== 0) {
+      obj.alerts = Math.round(message.alerts);
+    }
+    if (message.names !== 0) {
+      obj.names = Math.round(message.names);
+    }
+    if (message.sampleAlertId !== "") {
+      obj.sampleAlertId = message.sampleAlertId;
+    }
+    if (message.replayProblem !== "") {
+      obj.replayProblem = message.replayProblem;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SignalDef>, I>>(base?: I): SignalDef {
+    return SignalDef.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SignalDef>, I>>(object: I): SignalDef {
+    const message = createBaseSignalDef();
+    message.timeframe = object.timeframe ?? "";
+    message.condition = object.condition ?? "";
+    message.read = object.read ?? "";
+    message.retired = object.retired ?? false;
+    message.alerts = object.alerts ?? 0;
+    message.names = object.names ?? 0;
+    message.sampleAlertId = object.sampleAlertId ?? "";
+    message.replayProblem = object.replayProblem ?? "";
+    return message;
+  },
+};
+
+function createBaseSignalFire(): SignalFire {
+  return {
+    signal: 0,
+    ticker: "",
+    ticker2: "",
+    day: "",
+    firedAtMs: 0,
+    replay: false,
+    held: false,
+    reading: 0,
+    alertId: "",
+    entryDay: "",
+    returns: [],
+    excess: [],
+    since: 0,
+    excessSince: 0,
+  };
+}
+
+export const SignalFire: MessageFns<SignalFire> = {
+  encode(message: SignalFire, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.signal !== 0) {
+      writer.uint32(8).int32(message.signal);
+    }
+    if (message.ticker !== "") {
+      writer.uint32(18).string(message.ticker);
+    }
+    if (message.ticker2 !== "") {
+      writer.uint32(26).string(message.ticker2);
+    }
+    if (message.day !== "") {
+      writer.uint32(34).string(message.day);
+    }
+    if (message.firedAtMs !== 0) {
+      writer.uint32(40).int64(message.firedAtMs);
+    }
+    if (message.replay !== false) {
+      writer.uint32(48).bool(message.replay);
+    }
+    if (message.held !== false) {
+      writer.uint32(56).bool(message.held);
+    }
+    if (message.reading !== 0) {
+      writer.uint32(65).double(message.reading);
+    }
+    if (message.alertId !== "") {
+      writer.uint32(74).string(message.alertId);
+    }
+    if (message.entryDay !== "") {
+      writer.uint32(82).string(message.entryDay);
+    }
+    writer.uint32(90).fork();
+    for (const v of message.returns) {
+      writer.float(v);
+    }
+    writer.join();
+    writer.uint32(98).fork();
+    for (const v of message.excess) {
+      writer.float(v);
+    }
+    writer.join();
+    if (message.since !== 0) {
+      writer.uint32(109).float(message.since);
+    }
+    if (message.excessSince !== 0) {
+      writer.uint32(117).float(message.excessSince);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SignalFire {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSignalFire();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 8) {
+            break;
+          }
+
+          message.signal = reader.int32();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.ticker = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.ticker2 = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.day = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.firedAtMs = longToNumber(reader.int64());
+          continue;
+        }
+        case 6: {
+          if (tag !== 48) {
+            break;
+          }
+
+          message.replay = reader.bool();
+          continue;
+        }
+        case 7: {
+          if (tag !== 56) {
+            break;
+          }
+
+          message.held = reader.bool();
+          continue;
+        }
+        case 8: {
+          if (tag !== 65) {
+            break;
+          }
+
+          message.reading = reader.double();
+          continue;
+        }
+        case 9: {
+          if (tag !== 74) {
+            break;
+          }
+
+          message.alertId = reader.string();
+          continue;
+        }
+        case 10: {
+          if (tag !== 82) {
+            break;
+          }
+
+          message.entryDay = reader.string();
+          continue;
+        }
+        case 11: {
+          if (tag === 93) {
+            message.returns.push(reader.float());
+
+            continue;
+          }
+
+          if (tag === 90) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.returns.push(reader.float());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 12: {
+          if (tag === 101) {
+            message.excess.push(reader.float());
+
+            continue;
+          }
+
+          if (tag === 98) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.excess.push(reader.float());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 13: {
+          if (tag !== 109) {
+            break;
+          }
+
+          message.since = reader.float();
+          continue;
+        }
+        case 14: {
+          if (tag !== 117) {
+            break;
+          }
+
+          message.excessSince = reader.float();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SignalFire {
+    return {
+      signal: isSet(object.signal) ? globalThis.Number(object.signal) : 0,
+      ticker: isSet(object.ticker) ? globalThis.String(object.ticker) : "",
+      ticker2: isSet(object.ticker2) ? globalThis.String(object.ticker2) : "",
+      day: isSet(object.day) ? globalThis.String(object.day) : "",
+      firedAtMs: isSet(object.firedAtMs)
+        ? globalThis.Number(object.firedAtMs)
+        : isSet(object.fired_at_ms)
+        ? globalThis.Number(object.fired_at_ms)
+        : 0,
+      replay: isSet(object.replay) ? globalThis.Boolean(object.replay) : false,
+      held: isSet(object.held) ? globalThis.Boolean(object.held) : false,
+      reading: isSet(object.reading) ? globalThis.Number(object.reading) : 0,
+      alertId: isSet(object.alertId)
+        ? globalThis.String(object.alertId)
+        : isSet(object.alert_id)
+        ? globalThis.String(object.alert_id)
+        : "",
+      entryDay: isSet(object.entryDay)
+        ? globalThis.String(object.entryDay)
+        : isSet(object.entry_day)
+        ? globalThis.String(object.entry_day)
+        : "",
+      returns: globalThis.Array.isArray(object?.returns)
+        ? object.returns.map((e: any) => globalThis.Number(e))
+        : [],
+      excess: globalThis.Array.isArray(object?.excess)
+        ? object.excess.map((e: any) => globalThis.Number(e))
+        : [],
+      since: isSet(object.since) ? globalThis.Number(object.since) : 0,
+      excessSince: isSet(object.excessSince)
+        ? globalThis.Number(object.excessSince)
+        : isSet(object.excess_since)
+        ? globalThis.Number(object.excess_since)
+        : 0,
+    };
+  },
+
+  toJSON(message: SignalFire): unknown {
+    const obj: any = {};
+    if (message.signal !== 0) {
+      obj.signal = Math.round(message.signal);
+    }
+    if (message.ticker !== "") {
+      obj.ticker = message.ticker;
+    }
+    if (message.ticker2 !== "") {
+      obj.ticker2 = message.ticker2;
+    }
+    if (message.day !== "") {
+      obj.day = message.day;
+    }
+    if (message.firedAtMs !== 0) {
+      obj.firedAtMs = Math.round(message.firedAtMs);
+    }
+    if (message.replay !== false) {
+      obj.replay = message.replay;
+    }
+    if (message.held !== false) {
+      obj.held = message.held;
+    }
+    if (message.reading !== 0) {
+      obj.reading = message.reading;
+    }
+    if (message.alertId !== "") {
+      obj.alertId = message.alertId;
+    }
+    if (message.entryDay !== "") {
+      obj.entryDay = message.entryDay;
+    }
+    if (message.returns?.length) {
+      obj.returns = message.returns;
+    }
+    if (message.excess?.length) {
+      obj.excess = message.excess;
+    }
+    if (message.since !== 0) {
+      obj.since = message.since;
+    }
+    if (message.excessSince !== 0) {
+      obj.excessSince = message.excessSince;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SignalFire>, I>>(base?: I): SignalFire {
+    return SignalFire.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SignalFire>, I>>(object: I): SignalFire {
+    const message = createBaseSignalFire();
+    message.signal = object.signal ?? 0;
+    message.ticker = object.ticker ?? "";
+    message.ticker2 = object.ticker2 ?? "";
+    message.day = object.day ?? "";
+    message.firedAtMs = object.firedAtMs ?? 0;
+    message.replay = object.replay ?? false;
+    message.held = object.held ?? false;
+    message.reading = object.reading ?? 0;
+    message.alertId = object.alertId ?? "";
+    message.entryDay = object.entryDay ?? "";
+    message.returns = object.returns?.map((e) => e) || [];
+    message.excess = object.excess?.map((e) => e) || [];
+    message.since = object.since ?? 0;
+    message.excessSince = object.excessSince ?? 0;
+    return message;
+  },
+};
+
+function createBaseSignalStock(): SignalStock {
+  return { ticker: "", name: "", country: "", sector: "", subindustry: "", groupSize: 0 };
+}
+
+export const SignalStock: MessageFns<SignalStock> = {
+  encode(message: SignalStock, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.ticker !== "") {
+      writer.uint32(10).string(message.ticker);
+    }
+    if (message.name !== "") {
+      writer.uint32(18).string(message.name);
+    }
+    if (message.country !== "") {
+      writer.uint32(26).string(message.country);
+    }
+    if (message.sector !== "") {
+      writer.uint32(34).string(message.sector);
+    }
+    if (message.subindustry !== "") {
+      writer.uint32(42).string(message.subindustry);
+    }
+    if (message.groupSize !== 0) {
+      writer.uint32(48).int32(message.groupSize);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SignalStock {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSignalStock();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.ticker = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.name = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.country = reader.string();
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.sector = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.subindustry = reader.string();
+          continue;
+        }
+        case 6: {
+          if (tag !== 48) {
+            break;
+          }
+
+          message.groupSize = reader.int32();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): SignalStock {
+    return {
+      ticker: isSet(object.ticker) ? globalThis.String(object.ticker) : "",
+      name: isSet(object.name) ? globalThis.String(object.name) : "",
+      country: isSet(object.country) ? globalThis.String(object.country) : "",
+      sector: isSet(object.sector) ? globalThis.String(object.sector) : "",
+      subindustry: isSet(object.subindustry) ? globalThis.String(object.subindustry) : "",
+      groupSize: isSet(object.groupSize)
+        ? globalThis.Number(object.groupSize)
+        : isSet(object.group_size)
+        ? globalThis.Number(object.group_size)
+        : 0,
+    };
+  },
+
+  toJSON(message: SignalStock): unknown {
+    const obj: any = {};
+    if (message.ticker !== "") {
+      obj.ticker = message.ticker;
+    }
+    if (message.name !== "") {
+      obj.name = message.name;
+    }
+    if (message.country !== "") {
+      obj.country = message.country;
+    }
+    if (message.sector !== "") {
+      obj.sector = message.sector;
+    }
+    if (message.subindustry !== "") {
+      obj.subindustry = message.subindustry;
+    }
+    if (message.groupSize !== 0) {
+      obj.groupSize = Math.round(message.groupSize);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<SignalStock>, I>>(base?: I): SignalStock {
+    return SignalStock.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SignalStock>, I>>(object: I): SignalStock {
+    const message = createBaseSignalStock();
+    message.ticker = object.ticker ?? "";
+    message.name = object.name ?? "";
+    message.country = object.country ?? "";
+    message.sector = object.sector ?? "";
+    message.subindustry = object.subindustry ?? "";
+    message.groupSize = object.groupSize ?? 0;
+    return message;
+  },
+};
+
+function createBaseGetSignalFiresResponse(): GetSignalFiresResponse {
+  return { signals: [], horizons: [], fires: [], stocks: [], pricesTo: "", computedAtMs: 0, replayReady: false };
+}
+
+export const GetSignalFiresResponse: MessageFns<GetSignalFiresResponse> = {
+  encode(message: GetSignalFiresResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.signals) {
+      SignalDef.encode(v!, writer.uint32(10).fork()).join();
+    }
+    writer.uint32(18).fork();
+    for (const v of message.horizons) {
+      writer.int32(v);
+    }
+    writer.join();
+    for (const v of message.fires) {
+      SignalFire.encode(v!, writer.uint32(26).fork()).join();
+    }
+    for (const v of message.stocks) {
+      SignalStock.encode(v!, writer.uint32(34).fork()).join();
+    }
+    if (message.pricesTo !== "") {
+      writer.uint32(42).string(message.pricesTo);
+    }
+    if (message.computedAtMs !== 0) {
+      writer.uint32(48).int64(message.computedAtMs);
+    }
+    if (message.replayReady !== false) {
+      writer.uint32(56).bool(message.replayReady);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetSignalFiresResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetSignalFiresResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.signals.push(SignalDef.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 2: {
+          if (tag === 16) {
+            message.horizons.push(reader.int32());
+
+            continue;
+          }
+
+          if (tag === 18) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.horizons.push(reader.int32());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.fires.push(SignalFire.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.stocks.push(SignalStock.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.pricesTo = reader.string();
+          continue;
+        }
+        case 6: {
+          if (tag !== 48) {
+            break;
+          }
+
+          message.computedAtMs = longToNumber(reader.int64());
+          continue;
+        }
+        case 7: {
+          if (tag !== 56) {
+            break;
+          }
+
+          message.replayReady = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetSignalFiresResponse {
+    return {
+      signals: globalThis.Array.isArray(object?.signals) ? object.signals.map((e: any) => SignalDef.fromJSON(e)) : [],
+      horizons: globalThis.Array.isArray(object?.horizons) ? object.horizons.map((e: any) => globalThis.Number(e)) : [],
+      fires: globalThis.Array.isArray(object?.fires) ? object.fires.map((e: any) => SignalFire.fromJSON(e)) : [],
+      stocks: globalThis.Array.isArray(object?.stocks) ? object.stocks.map((e: any) => SignalStock.fromJSON(e)) : [],
+      pricesTo: isSet(object.pricesTo)
+        ? globalThis.String(object.pricesTo)
+        : isSet(object.prices_to)
+        ? globalThis.String(object.prices_to)
+        : "",
+      computedAtMs: isSet(object.computedAtMs)
+        ? globalThis.Number(object.computedAtMs)
+        : isSet(object.computed_at_ms)
+        ? globalThis.Number(object.computed_at_ms)
+        : 0,
+      replayReady: isSet(object.replayReady)
+        ? globalThis.Boolean(object.replayReady)
+        : isSet(object.replay_ready)
+        ? globalThis.Boolean(object.replay_ready)
+        : false,
+    };
+  },
+
+  toJSON(message: GetSignalFiresResponse): unknown {
+    const obj: any = {};
+    if (message.signals?.length) {
+      obj.signals = message.signals.map((e) => SignalDef.toJSON(e));
+    }
+    if (message.horizons?.length) {
+      obj.horizons = message.horizons.map((e) => Math.round(e));
+    }
+    if (message.fires?.length) {
+      obj.fires = message.fires.map((e) => SignalFire.toJSON(e));
+    }
+    if (message.stocks?.length) {
+      obj.stocks = message.stocks.map((e) => SignalStock.toJSON(e));
+    }
+    if (message.pricesTo !== "") {
+      obj.pricesTo = message.pricesTo;
+    }
+    if (message.computedAtMs !== 0) {
+      obj.computedAtMs = Math.round(message.computedAtMs);
+    }
+    if (message.replayReady !== false) {
+      obj.replayReady = message.replayReady;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetSignalFiresResponse>, I>>(base?: I): GetSignalFiresResponse {
+    return GetSignalFiresResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetSignalFiresResponse>, I>>(object: I): GetSignalFiresResponse {
+    const message = createBaseGetSignalFiresResponse();
+    message.signals = object.signals?.map((e) => SignalDef.fromPartial(e)) || [];
+    message.horizons = object.horizons?.map((e) => e) || [];
+    message.fires = object.fires?.map((e) => SignalFire.fromPartial(e)) || [];
+    message.stocks = object.stocks?.map((e) => SignalStock.fromPartial(e)) || [];
+    message.pricesTo = object.pricesTo ?? "";
+    message.computedAtMs = object.computedAtMs ?? 0;
+    message.replayReady = object.replayReady ?? false;
+    return message;
+  },
+};
+
 /** PriceService provides read-only access to the price database and on-demand updates. */
 export type PriceServiceDefinition = typeof PriceServiceDefinition;
 export const PriceServiceDefinition = {
@@ -10667,6 +11666,14 @@ export const PriceServiceDefinition = {
       responseStream: false,
       options: {},
     },
+    getSignalFires: {
+      name: "GetSignalFires",
+      requestType: GetSignalFiresRequest,
+      requestStream: false,
+      responseType: GetSignalFiresResponse,
+      responseStream: false,
+      options: {},
+    },
   },
 } as const;
 
@@ -10748,6 +11755,10 @@ export interface PriceServiceImplementation<CallContextExt = {}> {
     request: GetBreadthRequest,
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<GetBreadthResponse>>;
+  getSignalFires(
+    request: GetSignalFiresRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<GetSignalFiresResponse>>;
 }
 
 export interface PriceServiceClient<CallOptionsExt = {}> {
@@ -10828,6 +11839,10 @@ export interface PriceServiceClient<CallOptionsExt = {}> {
     request: DeepPartial<GetBreadthRequest>,
     options?: CallOptions & CallOptionsExt,
   ): Promise<GetBreadthResponse>;
+  getSignalFires(
+    request: DeepPartial<GetSignalFiresRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<GetSignalFiresResponse>;
 }
 
 type Builtin = Date | Function | Uint8Array | string | number | boolean | undefined;

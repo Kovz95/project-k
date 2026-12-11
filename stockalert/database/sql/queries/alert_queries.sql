@@ -308,3 +308,34 @@ INSERT INTO alert_audits (
     $12, $13, $14, $15,
     $16, $17, $18
 );
+
+-- Which signals fired (migration 023). Writing the same trigger again changes nothing.
+
+-- name: InsertSignalFires :execrows
+INSERT INTO signal_fires (fired_at, alert_id, ticker, ticker2, timeframe, condition, reading, held, source)
+SELECT f.fired_at, f.alert_id, f.ticker, f.ticker2, f.timeframe, f.condition,
+       NULLIF(f.reading, 'NaN'::float8), f.held, @source::text
+FROM (
+    SELECT unnest(@fired_ats::timestamptz[]) AS fired_at,
+           unnest(@alert_ids::text[])        AS alert_id,
+           unnest(@tickers::text[])          AS ticker,
+           unnest(@ticker2s::text[])         AS ticker2,
+           unnest(@timeframes::text[])       AS timeframe,
+           unnest(@conditions::text[])       AS condition,
+           unnest(@readings::float8[])       AS reading,
+           unnest(@helds::boolean[])         AS held
+) f
+ON CONFLICT (alert_id, fired_at, condition) DO NOTHING;
+
+-- name: ListSignalFires :many
+SELECT fired_at, alert_id, ticker, ticker2, timeframe, condition, reading, held, source
+FROM signal_fires
+ORDER BY fired_at, id;
+
+-- name: ListUnsignedTriggers :many
+-- Triggers with no signal recorded, oldest first: the ones from before migration 023.
+SELECT a.timestamp, a.alert_id, a.ticker, a.timeframe, a.evaluation_type
+FROM alert_audits a
+WHERE a.alert_triggered
+  AND NOT EXISTS (SELECT 1 FROM signal_fires f WHERE f.alert_id = a.alert_id AND f.fired_at = a.timestamp)
+ORDER BY a.timestamp, a.id;
