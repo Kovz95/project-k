@@ -121,13 +121,27 @@ func joinSignalReports(a, b *pricev1.GetSignalFiresResponse) *pricev1.GetSignalF
 		Fires:   append([]*pricev1.SignalFire(nil), a.Fires...),
 		Stocks:  append([]*pricev1.SignalStock(nil), a.Stocks...),
 	}
-	have := map[string]bool{}
-	for _, st := range a.Stocks {
-		have[st.Ticker] = true
+	have := map[string]int{}
+	for i, st := range a.Stocks {
+		have[st.Ticker] = i
 	}
 	for _, st := range b.Stocks {
-		if !have[st.Ticker] {
+		i, ok := have[st.Ticker]
+		if !ok {
 			out.Stocks = append(out.Stocks, st)
+			continue
+		}
+		// Known from both: fill in the bar size only the retired signals use.
+		if o := a.Stocks[i]; len(o.Usual) < len(st.Usual) || len(o.UsualHourly) < len(st.UsualHourly) {
+			m := &pricev1.SignalStock{Ticker: o.Ticker, Name: o.Name, Country: o.Country, Sector: o.Sector, Subindustry: o.Subindustry, GroupSize: o.GroupSize,
+				Usual: o.Usual, UsualHourly: o.UsualHourly}
+			if len(m.Usual) == 0 {
+				m.Usual = st.Usual
+			}
+			if len(m.UsualHourly) == 0 {
+				m.UsualHourly = st.UsualHourly
+			}
+			out.Stocks[i] = m
 		}
 	}
 	// Copied field by field: the cached messages are shared between requests.
@@ -424,44 +438,67 @@ func (s *Server) scoreSignals(ctx context.Context, rep *pricev1.GetSignalFiresRe
 	}
 
 	// Two bar sizes: hourly signals are entered at the next candle, the rest at
-	// the next session's open.
-	type lot struct {
+	// the next session's open. Scored a group at a time, so only one group's bars
+	// are held: the retired signals fired on thousands of names.
+	type batchKey struct {
+		hourly bool
+		group  string // "" for pairs and for names with no group
+	}
+	type batch struct {
 		symbols map[signalSymbol]bool
 		from    time.Time
-		scorer  *signalScorer
+		fires   []int
 	}
-	lots := map[bool]*lot{}
-	for _, f := range fires {
-		hourly := f.key.timeframe == "hourly"
-		l := lots[hourly]
-		if l == nil {
-			l = &lot{symbols: map[signalSymbol]bool{}, from: time.Now()}
-			lots[hourly] = l
+	sort.SliceStable(fires, func(i, j int) bool { return fires[i].firedDay < fires[j].firedDay })
+	batches := map[batchKey]*batch{}
+	for i, f := range fires {
+		k := batchKey{hourly: f.key.timeframe == "hourly"}
+		// A year of days before the first fire, to know what is usual for the stock.
+		from := time.Unix(int64(f.firedDay)*86400, 0).UTC().AddDate(-1, 0, -7)
+		if f.symbol.ticker2 == "" {
+			k.group = book.groupOf[f.symbol.ticker]
+		} else {
+			from = time.Date(breadthPanelSinceYear, 1, 1, 0, 0, 0, 0, time.UTC) // its ordinary days are all of them
 		}
-		l.symbols[f.symbol] = true
-		at := time.Unix(int64(f.firedDay)*86400, 0).UTC()
-		if f.symbol.ticker2 != "" {
-			at = time.Date(breadthPanelSinceYear, 1, 1, 0, 0, 0, 0, time.UTC) // its ordinary days are all of them
+		b := batches[k]
+		if b == nil {
+			b = &batch{symbols: map[signalSymbol]bool{}, from: from}
+			batches[k] = b
 		}
-		if at.Before(l.from) {
-			l.from = at
+		b.symbols[f.symbol] = true
+		b.fires = append(b.fires, i)
+		if from.Before(b.from) {
+			b.from = from
 		}
 	}
-	for hourly, l := range lots {
-		runs, newest, err := s.loadPriceRuns(ctx, book, book.tickersFor(l.symbols), l.from.AddDate(0, 0, -7), hourly)
+	scores := make([]scoredFire, len(fires))
+	usual := map[bool]map[string][]float32{false: {}, true: {}} // hourly -> ticker
+	var pricesTo int32
+	for k, b := range batches {
+		runs, newest, err := s.loadPriceRuns(ctx, book, book.tickersFor(b.symbols), b.from, k.hourly)
 		if err != nil {
 			return err
 		}
-		if !hourly && newest > 0 {
-			rep.PricesTo = dayString(newest)
+		if !k.hourly {
+			pricesTo = max(pricesTo, newest)
 		}
-		l.scorer = newSignalScorer(hourly, runs, book.groupOf)
+		scorer := newSignalScorer(k.hourly, runs, book.groupOf)
+		for _, i := range b.fires {
+			f := fires[i]
+			scores[i] = scorer.score(f.symbol.ticker, f.symbol.ticker2, f.firedDay, f.firedAt)
+		}
+		for sym := range b.symbols {
+			if sym.ticker2 == "" {
+				usual[k.hourly][sym.ticker] = scorer.usual(sym.ticker)
+			}
+		}
+	}
+	if pricesTo > 0 {
+		rep.PricesTo = dayString(pricesTo)
 	}
 
-	sort.SliceStable(fires, func(i, j int) bool { return fires[i].firedDay < fires[j].firedDay })
-	for _, f := range fires {
-		l := lots[f.key.timeframe == "hourly"]
-		sc := l.scorer.score(f.symbol.ticker, f.symbol.ticker2, f.firedDay, f.firedAt)
+	for i, f := range fires {
+		sc := scores[i]
 		pf := &pricev1.SignalFire{Signal: index[f.key], Ticker: f.symbol.ticker, Ticker2: f.symbol.ticker2, Day: dayString(f.firedDay),
 			Replay: f.replay, Held: f.held, Reading: f.reading, AlertId: f.alertID,
 			Returns: sc.returns, Excess: sc.excess, Since: sc.since, ExcessSince: sc.excessSince}
@@ -486,7 +523,8 @@ func (s *Server) scoreSignals(ctx context.Context, rep *pricev1.GetSignalFiresRe
 	for _, t := range names {
 		m := book.meta[t]
 		rep.Stocks = append(rep.Stocks, &pricev1.SignalStock{Ticker: t, Name: pgTextString(m.Name), Country: pgTextString(m.Country),
-			Sector: pgTextString(m.RbicsSector), Subindustry: pgTextString(m.RbicsSubindustry), GroupSize: int32(len(book.members[book.groupOf[t]]))})
+			Sector: pgTextString(m.RbicsSector), Subindustry: pgTextString(m.RbicsSubindustry), GroupSize: int32(len(book.members[book.groupOf[t]])),
+			Usual: usual[false][t], UsualHourly: usual[true][t]})
 	}
 	return nil
 }

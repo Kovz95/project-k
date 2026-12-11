@@ -5,7 +5,7 @@
 import type { GetSignalFiresResponse } from "../gen/price/v1/price";
 import { signalFamily, signalLabel, TF_ORDER } from "@shared/signalNames";
 import {
-  MAIN_HORIZONS, firstOfEachRun, headline, histogram, horizonStats, observe, statsFor, verdict, verdictHorizon,
+  MAIN_HORIZONS, beyondUsual, firstOfEachRun, headline, histogram, horizonStats, observe, statsFor, verdict, verdictHorizon,
   type HorizonStats, type Observation, type SignalFireRow, type SignalRead, type Verdict,
 } from "@shared/signalStats";
 import { trendCharts, type Trend, type TrendChart, type TrendOf } from "./trend";
@@ -66,11 +66,14 @@ export function unpack(rep: GetSignalFiresResponse, reads: Record<string, Signal
     };
   });
   const live: SignalFireRow[] = [], replay: SignalFireRow[] = [];
+  // One array per stock and bar size, shared by all its fires.
+  const usual = new Map(rep.stocks.map((s) => [s.ticker, { daily: s.usual.map(num), hourly: s.usualHourly.map(num) }]));
   for (const f of rep.fires) {
     (f.replay ? replay : live).push({
       signal: f.signal, symbol: f.ticker2 ? `${f.ticker}/${f.ticker2}` : f.ticker, day: f.day, firedAtMs: Number(f.firedAtMs) || null,
       held: f.held, reading: num(f.reading), alertId: f.alertId, entryDay: f.entryDay || null,
-      returns: f.returns.map(num), excess: f.excess.map(num), since: num(f.since), excessSince: num(f.excessSince),
+      returns: f.returns.map(num), excess: f.excess.map(num),
+      usual: f.ticker2 ? null : usual.get(f.ticker)?.[signals[f.signal].timeframe === "hourly" ? "hourly" : "daily"] ?? [], since: num(f.since), excessSince: num(f.excessSince),
     });
   }
   return {
@@ -203,7 +206,7 @@ export interface SignalTrigger {
   firedAtMs: number | null;
   reading: number | null;
   alertId: string;
-  /** The stock's plain return and its return beyond the group, 5 and 20 days on and to the newest close. */
+  /** The stock's plain return and its return beyond the group (its usual lead still in), 5 and 20 days on and to the newest close. */
   ret5: number | null; ret20: number | null; since: number | null;
   excess5: number | null; excess20: number | null; excessSince: number | null;
   read: SignalRead;
@@ -222,8 +225,8 @@ export interface TrendSplit {
 export interface SignalDetail {
   signal: SignalInfo & SignalVerdict;
   horizon: number;
-  /** Average move by trading day, beside the group's over the same days. */
-  path: { days: number; n: number; stock: number | null; group: number | null }[];
+  /** Average move by trading day, beside what was to be expected: the group's over the same days plus the stock's usual lead. */
+  path: { days: number; n: number; stock: number | null; expected: number | null }[];
   spread: { from: number; to: number; n: number }[];
   live: HorizonStats[];
   replay: HorizonStats[];
@@ -293,14 +296,14 @@ export function signalDetail(book: SignalBookData, filter: SignalFilter, id: str
   const fires = filter.source === "live" ? live : replay;
   const k = book.horizons.indexOf(horizon);
   if (k < 0) throw new Error(`No ${horizon}-day returns.`);
-  const path = [{ days: 0, n: fires.length, stock: 0 as number | null, group: 0 as number | null }];
+  const path = [{ days: 0, n: fires.length, stock: 0 as number | null, expected: 0 as number | null }];
   book.horizons.forEach((days, j) => {
-    const both = fires.filter((f) => f.returns[j] != null && f.excess[j] != null);
-    const own = both.reduce((a, f) => a + f.returns[j]!, 0) / both.length, beyond = both.reduce((a, f) => a + f.excess[j]!, 0) / both.length;
-    path.push({ days, n: both.length, stock: both.length ? own : null, group: both.length ? own - beyond : null });
+    const both = fires.filter((f) => f.returns[j] != null && beyondUsual(f, j) != null);
+    const own = both.reduce((a, f) => a + f.returns[j]!, 0) / both.length, beyond = both.reduce((a, f) => a + beyondUsual(f, j)!, 0) / both.length;
+    path.push({ days, n: both.length, stock: both.length ? own : null, expected: both.length ? own - beyond : null });
   });
   const side = s.read === "down" ? -1 : 1;
-  const outcomes = fires.map((f) => f.excess[k]).filter((v): v is number => v != null).map((v) => v * side);
+  const outcomes = fires.map((f) => beyondUsual(f, k)).filter((v): v is number => v != null).map((v) => v * side);
   const best = (a: BreakdownRow, b: BreakdownRow) => (b.stats.edge ?? b.stats.excess ?? -9) - (a.stats.edge ?? a.stats.excess ?? -9);
   return {
     signal: { ...s, ...verdicts(book)[at] }, horizon, path, spread: outcomes.length ? histogram(outcomes, binWidth(outcomes), 20) : [],

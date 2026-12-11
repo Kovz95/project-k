@@ -1,18 +1,18 @@
-// The two charts of a signal's record: the average path beside the group's, and how
-// spread out the results were.
+// The two charts of a signal's record: the average path beside what was to be expected
+// (the group's, plus the stock's usual lead over it), and how spread out the results were.
 import * as React from "react";
 import { Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ReferenceLine, XAxis, YAxis } from "recharts";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/stock-alerts/components/ui/chart";
 import type { SignalDetail, SignalSource } from "./signal-actions";
 import { share, signed, SOURCE_NAME } from "./signal-bits";
 
-const PATH = { stock: { label: "The stock", color: "var(--sig-1)" }, group: { label: "Its group", color: "var(--sig-2)" } } satisfies ChartConfig;
-const LINES = ["stock", "group"] as const;
+const PATH = { stock: { label: "The stock", color: "var(--sig-1)" }, expected: { label: "Its group, plus its usual lead", color: "var(--sig-2)" } } satisfies ChartConfig;
+const LINES = ["stock", "expected"] as const;
 
-interface PathPoint { days: number; n: number; stock: number; group: number }
+interface PathPoint { days: number; n: number; stock: number; expected: number }
 
 export function PathChart({ d, source }: { d: SignalDetail; source: SignalSource }) {
-  const data: PathPoint[] = d.path.filter((p) => p.stock != null && p.group != null).map((p) => ({ days: p.days, n: p.n, stock: p.stock! * 100, group: p.group! * 100 }));
+  const data: PathPoint[] = d.path.filter((p) => p.stock != null && p.expected != null).map((p) => ({ days: p.days, n: p.n, stock: p.stock! * 100, expected: p.expected! * 100 }));
   const end = data[data.length - 1];
   return (
     <section className="space-y-1">
@@ -122,7 +122,7 @@ export function SpreadChart({ d }: { d: SignalDetail }) {
         </>
       )}
       <p className="text-[11px] text-muted-foreground">
-        How far the stock beat its group{d.signal.read === "down" ? ", turned round because this one is read Down" : ""}. The end bars hold everything beyond.
+        How far the stock beat its group, less its usual lead{d.signal.read === "down" ? ", turned round because this one is read Down" : ""}. The end bars hold everything beyond.
       </p>
     </section>
   );

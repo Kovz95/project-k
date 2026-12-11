@@ -730,7 +730,8 @@ message SignalFire {
   // What it did beyond the others: its return less the average return of the rest
   // of its country and sector over the same days (for a pair, less its own average
   // over every day). No stock counts for more than a 50% move on either side, so
-  // random days come out at zero.
+  // random days come out at zero over a whole group. One stock's don't: take off
+  // its usual lead (SignalStock) before calling this the signal's doing.
   repeated float excess = 12;
   float since = 13;                // to the newest close
   float excess_since = 14;
@@ -743,6 +744,11 @@ message SignalStock {
   string sector = 4;
   string subindustry = 5;          // a REIT's property type
   int32 group_size = 6;            // the stocks it is compared with, itself included
+  // How far it beats the rest of its group on an ordinary day, one per horizon: a
+  // fire's excess, averaged over every bar it could have been bought on. NaN with
+  // under 120 sessions to average; empty when no fire of it was bought on such bars.
+  repeated float usual = 7;        // bought at a session's open
+  repeated float usual_hourly = 8; // bought at an hourly candle's open
 }
 
 message GetSignalFiresResponse {

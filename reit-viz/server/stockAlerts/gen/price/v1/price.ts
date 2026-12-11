@@ -968,7 +968,8 @@ export interface SignalFire {
    * What it did beyond the others: its return less the average return of the rest
    * of its country and sector over the same days (for a pair, less its own average
    * over every day). No stock counts for more than a 50% move on either side, so
-   * random days come out at zero.
+   * random days come out at zero over a whole group. One stock's don't: take off
+   * its usual lead (SignalStock) before calling this the signal's doing.
    */
   excess: number[];
   /** to the newest close */
@@ -985,6 +986,14 @@ export interface SignalStock {
   subindustry: string;
   /** the stocks it is compared with, itself included */
   groupSize: number;
+  /**
+   * How far it beats the rest of its group on an ordinary day, one per horizon: a
+   * fire's excess, averaged over every bar it could have been bought on. NaN with
+   * under 120 sessions to average; empty when no fire of it was bought on such bars.
+   */
+  usual: number[];
+  /** bought at an hourly candle's open */
+  usualHourly: number[];
 }
 
 export interface GetSignalFiresResponse {
@@ -11177,7 +11186,7 @@ export const SignalFire: MessageFns<SignalFire> = {
 };
 
 function createBaseSignalStock(): SignalStock {
-  return { ticker: "", name: "", country: "", sector: "", subindustry: "", groupSize: 0 };
+  return { ticker: "", name: "", country: "", sector: "", subindustry: "", groupSize: 0, usual: [], usualHourly: [] };
 }
 
 export const SignalStock: MessageFns<SignalStock> = {
@@ -11200,6 +11209,16 @@ export const SignalStock: MessageFns<SignalStock> = {
     if (message.groupSize !== 0) {
       writer.uint32(48).int32(message.groupSize);
     }
+    writer.uint32(58).fork();
+    for (const v of message.usual) {
+      writer.float(v);
+    }
+    writer.join();
+    writer.uint32(66).fork();
+    for (const v of message.usualHourly) {
+      writer.float(v);
+    }
+    writer.join();
     return writer;
   },
 
@@ -11258,6 +11277,42 @@ export const SignalStock: MessageFns<SignalStock> = {
           message.groupSize = reader.int32();
           continue;
         }
+        case 7: {
+          if (tag === 61) {
+            message.usual.push(reader.float());
+
+            continue;
+          }
+
+          if (tag === 58) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.usual.push(reader.float());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 8: {
+          if (tag === 69) {
+            message.usualHourly.push(reader.float());
+
+            continue;
+          }
+
+          if (tag === 66) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.usualHourly.push(reader.float());
+            }
+
+            continue;
+          }
+
+          break;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -11279,6 +11334,12 @@ export const SignalStock: MessageFns<SignalStock> = {
         : isSet(object.group_size)
         ? globalThis.Number(object.group_size)
         : 0,
+      usual: globalThis.Array.isArray(object?.usual) ? object.usual.map((e: any) => globalThis.Number(e)) : [],
+      usualHourly: globalThis.Array.isArray(object?.usualHourly)
+        ? object.usualHourly.map((e: any) => globalThis.Number(e))
+        : globalThis.Array.isArray(object?.usual_hourly)
+        ? object.usual_hourly.map((e: any) => globalThis.Number(e))
+        : [],
     };
   },
 
@@ -11302,6 +11363,12 @@ export const SignalStock: MessageFns<SignalStock> = {
     if (message.groupSize !== 0) {
       obj.groupSize = Math.round(message.groupSize);
     }
+    if (message.usual?.length) {
+      obj.usual = message.usual;
+    }
+    if (message.usualHourly?.length) {
+      obj.usualHourly = message.usualHourly;
+    }
     return obj;
   },
 
@@ -11316,6 +11383,8 @@ export const SignalStock: MessageFns<SignalStock> = {
     message.sector = object.sector ?? "";
     message.subindustry = object.subindustry ?? "";
     message.groupSize = object.groupSize ?? 0;
+    message.usual = object.usual?.map((e) => e) || [];
+    message.usualHourly = object.usualHourly?.map((e) => e) || [];
     return message;
   },
 };

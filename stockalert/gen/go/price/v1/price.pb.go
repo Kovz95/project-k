@@ -5634,7 +5634,8 @@ type SignalFire struct {
 	// What it did beyond the others: its return less the average return of the rest
 	// of its country and sector over the same days (for a pair, less its own average
 	// over every day). No stock counts for more than a 50% move on either side, so
-	// random days come out at zero.
+	// random days come out at zero over a whole group. One stock's don't: take off
+	// its usual lead (SignalStock) before calling this the signal's doing.
 	Excess        []float32 `protobuf:"fixed32,12,rep,packed,name=excess,proto3" json:"excess,omitempty"`
 	Since         float32   `protobuf:"fixed32,13,opt,name=since,proto3" json:"since,omitempty"` // to the newest close
 	ExcessSince   float32   `protobuf:"fixed32,14,opt,name=excess_since,json=excessSince,proto3" json:"excess_since,omitempty"`
@@ -5771,13 +5772,18 @@ func (x *SignalFire) GetExcessSince() float32 {
 }
 
 type SignalStock struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Ticker        string                 `protobuf:"bytes,1,opt,name=ticker,proto3" json:"ticker,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Country       string                 `protobuf:"bytes,3,opt,name=country,proto3" json:"country,omitempty"`
-	Sector        string                 `protobuf:"bytes,4,opt,name=sector,proto3" json:"sector,omitempty"`
-	Subindustry   string                 `protobuf:"bytes,5,opt,name=subindustry,proto3" json:"subindustry,omitempty"`               // a REIT's property type
-	GroupSize     int32                  `protobuf:"varint,6,opt,name=group_size,json=groupSize,proto3" json:"group_size,omitempty"` // the stocks it is compared with, itself included
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Ticker      string                 `protobuf:"bytes,1,opt,name=ticker,proto3" json:"ticker,omitempty"`
+	Name        string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Country     string                 `protobuf:"bytes,3,opt,name=country,proto3" json:"country,omitempty"`
+	Sector      string                 `protobuf:"bytes,4,opt,name=sector,proto3" json:"sector,omitempty"`
+	Subindustry string                 `protobuf:"bytes,5,opt,name=subindustry,proto3" json:"subindustry,omitempty"`               // a REIT's property type
+	GroupSize   int32                  `protobuf:"varint,6,opt,name=group_size,json=groupSize,proto3" json:"group_size,omitempty"` // the stocks it is compared with, itself included
+	// How far it beats the rest of its group on an ordinary day, one per horizon: a
+	// fire's excess, averaged over every bar it could have been bought on. NaN with
+	// under 120 sessions to average; empty when no fire of it was bought on such bars.
+	Usual         []float32 `protobuf:"fixed32,7,rep,packed,name=usual,proto3" json:"usual,omitempty"`                                // bought at a session's open
+	UsualHourly   []float32 `protobuf:"fixed32,8,rep,packed,name=usual_hourly,json=usualHourly,proto3" json:"usual_hourly,omitempty"` // bought at an hourly candle's open
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5852,6 +5858,20 @@ func (x *SignalStock) GetGroupSize() int32 {
 		return x.GroupSize
 	}
 	return 0
+}
+
+func (x *SignalStock) GetUsual() []float32 {
+	if x != nil {
+		return x.Usual
+	}
+	return nil
+}
+
+func (x *SignalStock) GetUsualHourly() []float32 {
+	if x != nil {
+		return x.UsualHourly
+	}
+	return nil
 }
 
 type GetSignalFiresResponse struct {
@@ -6458,7 +6478,7 @@ const file_price_v1_price_proto_rawDesc = "" +
 	"\areturns\x18\v \x03(\x02R\areturns\x12\x16\n" +
 	"\x06excess\x18\f \x03(\x02R\x06excess\x12\x14\n" +
 	"\x05since\x18\r \x01(\x02R\x05since\x12!\n" +
-	"\fexcess_since\x18\x0e \x01(\x02R\vexcessSince\"\xac\x01\n" +
+	"\fexcess_since\x18\x0e \x01(\x02R\vexcessSince\"\xe5\x01\n" +
 	"\vSignalStock\x12\x16\n" +
 	"\x06ticker\x18\x01 \x01(\tR\x06ticker\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x18\n" +
@@ -6466,7 +6486,9 @@ const file_price_v1_price_proto_rawDesc = "" +
 	"\x06sector\x18\x04 \x01(\tR\x06sector\x12 \n" +
 	"\vsubindustry\x18\x05 \x01(\tR\vsubindustry\x12\x1d\n" +
 	"\n" +
-	"group_size\x18\x06 \x01(\x05R\tgroupSize\"\xc5\x02\n" +
+	"group_size\x18\x06 \x01(\x05R\tgroupSize\x12\x14\n" +
+	"\x05usual\x18\a \x03(\x02R\x05usual\x12!\n" +
+	"\fusual_hourly\x18\b \x03(\x02R\vusualHourly\"\xc5\x02\n" +
 	"\x16GetSignalFiresResponse\x128\n" +
 	"\asignals\x18\x01 \x03(\v2\x1e.stockalert.price.v1.SignalDefR\asignals\x12\x1a\n" +
 	"\bhorizons\x18\x02 \x03(\x05R\bhorizons\x125\n" +

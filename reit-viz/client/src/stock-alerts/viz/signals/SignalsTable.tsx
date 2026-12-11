@@ -161,7 +161,7 @@ function Row({ r, tz, plain, onOpen }: { r: SignalTableRow; tz: string; plain: b
       <td className="text-right tabular-nums">{r.firedNames}</td>
       <td className="whitespace-nowrap text-xs text-muted-foreground"><LastFired ms={r.lastMs} day={r.lastDay} tz={tz} /></td>
       {r.stats.map((h) => <EdgeCell key={h.days} h={h} plain={plain} />)}
-      <td className="text-right tabular-nums" title={`Fires where the stock beat its group in the direction the signal is read, after ${r.judged.days} trading days`}>{share(judgedAt(r)?.beat)}</td>
+      <td className="text-right tabular-nums" title={`Fires where the stock beat its group by more than usual, in the direction the signal is read, after ${r.judged.days} trading days`}>{share(judgedAt(r)?.beat)}</td>
     </tr>
   );
 }

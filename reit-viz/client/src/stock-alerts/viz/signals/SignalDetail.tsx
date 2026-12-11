@@ -300,7 +300,7 @@ function Triggers({ d, source }: { d: SignalDetail; source: SignalQuery["source"
       {d.triggers.length > shown && (
         <Button variant="outline" size="sm" className="h-7 text-xs" onClick={() => setShown(shown + 100)}>Show more</Button>
       )}
-      <p className="text-[11px] text-muted-foreground">&quot;vs group&quot; here is the plain difference: plus means the stock did better than its group.</p>
+      <p className="text-[11px] text-muted-foreground">&quot;vs group&quot; here is the plain difference: plus means the stock did better than its group. Its usual lead isn&apos;t taken off.</p>
     </section>
   );
 }

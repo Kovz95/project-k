@@ -1,5 +1,5 @@
 // Pieces Signal Performance and the Dashboard share: number formats, the verdict
-// badge, the "read as" picker, and the cell that says how far a signal beat its group.
+// badge, the "read as" picker, and the cell that says how far a signal beat its group by more than usual.
 import * as React from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -45,7 +45,14 @@ export function verdictReason(v: SignalVerdict, read: SignalRead): string {
   if (v.verdict === "early") {
     return `Judged after ${j.days} trading days, on every name. So far ${j.nEdge} fires over ${j.weeks} weeks; it needs ${VERDICT_RULES.minFires} over ${VERDICT_RULES.minWeeks}.`;
   }
-  return `Judged after ${j.days} trading days on ${SOURCE_NAME[v.from]}, every name and the whole record: ${signed(j.edge)} in its favour, right on ${share(j.beat)} of ${j.nEdge.toLocaleString("en-US")} fires, t ${j.t?.toFixed(1) ?? "—"}. First half ${signed(j.halves[0])}, second half ${signed(j.halves[1])}.`;
+  return `Judged after ${j.days} trading days on ${SOURCE_NAME[v.from]}, every name and the whole record: ${signed(j.edge)} in its favour, right on ${share(j.beat)} of ${j.nEdge.toLocaleString("en-US")} fires, t ${j.t?.toFixed(1) ?? "—"}. First half ${signed(j.halves[0])}, second half ${signed(j.halves[1])}.${usualLead(j)}`;
+}
+
+/** " On an ordinary day these names beat their group by 0.2% over 10 days, which is taken off." */
+function usualLead(j: HorizonStats): string {
+  if (j.usual == null || Math.abs(j.usual) < 0.0005) return "";
+  const size = `${Math.abs(j.usual * 100).toFixed(1)}% over ${j.days} days`;
+  return j.usual > 0 ? ` On an ordinary day these names beat their group by ${size}, which is taken off.` : ` On an ordinary day these names trail their group by ${size}, which is allowed for.`;
 }
 
 export function VerdictBadge({ v, read }: { v: SignalVerdict; read: SignalRead }) {
@@ -106,11 +113,11 @@ function shade(h: HorizonStats): React.CSSProperties | undefined {
   return depth < 0.03 ? undefined : { backgroundColor: `hsl(${h.edge > 0 ? "152 70% 40%" : "350 75% 55%"} / ${depth.toFixed(3)})` };
 }
 
-/** How far it beat its group in the direction it is read, or the plain return. */
+/** How far it beat its group by more than usual, in the direction it is read; or the plain return. */
 export function EdgeCell({ h, plain, className }: { h: HorizonStats; plain?: boolean; className?: string }) {
   const n = plain ? h.n : h.nEdge, v = plain ? h.ret : h.edge;
   if (!n || v == null) {
-    return <td className={cn("text-right text-muted-foreground", className)} title={h.n ? "Nothing to compare: no direction is set, or its group is too small" : `No fire is ${h.days} trading days old yet`}>—</td>;
+    return <td className={cn("text-right text-muted-foreground", className)} title={h.n ? "Nothing to compare: no direction is set, its group is too small, or its prices don't go back far enough" : `No fire is ${h.days} trading days old yet`}>—</td>;
   }
   return (
     <td
@@ -120,6 +127,7 @@ export function EdgeCell({ h, plain, className }: { h: HorizonStats; plain?: boo
         `${h.days} trading days after: ${n.toLocaleString("en-US")} fires`,
         h.edge != null ? `${signed(h.edge, 2)} in its favour on average, ${signed(h.median, 2)} in the middle, right on ${share(h.beat)}` : "",
         `plain return ${signed(h.ret, 2)}`,
+        h.usual ? `usual lead ${signed(h.usual, 2)}, taken off` : "",
         h.t != null ? `t ${h.t.toFixed(1)} over ${h.weeks} weeks` : "",
       ].filter(Boolean).join(" · ")}
     >
