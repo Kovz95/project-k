@@ -63,7 +63,7 @@ async function stores() {
 }
 
 // POSTs that only read.
-const READ_POST = /\/api\/sa\/[^/]+\/(get|list|search)[A-Za-z0-9]*$|\/api\/(yahoo-prices\/(bars|closes)|basket\/(series|coverage|ohlc|weights)|batch-[^/?]+|liquidity\/adv)\b/;
+const READ_POST = /\/api\/sa\/[^/]+\/(get|list|search)[A-Za-z0-9]*$|\/api\/(yahoo-prices\/(bars|closes)|basket\/(series|coverage|ohlc|weights)|batch-[^/?]+|liquidity\/adv|quotes\/live)\b/;
 
 const before = await stores();
 const browser = await puppeteer.launch({
