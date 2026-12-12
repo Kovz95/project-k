@@ -10,7 +10,7 @@
 // triangle census run on the main thread (µs at N=60).
 // See docs/pair-rank-plan.md.
 import { formatMoment } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { GlobalPickButton } from "@/components/GlobalTickerPicker";
 import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { visibleLevelsOf } from "@/lib/classTaxonomy";
@@ -332,7 +332,7 @@ const uniq = <T,>(a: T[]) => [...new Set(a)];
 
 /** `initialTab`: alias entrance (/pair-ratios → the Ratios tab) — wins over the restored tab on that visit. */
 export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
-  const tz = useTimeZone();
+  const tv = useTimeView();
   // ── Scope ────────────────────────────────────────────────────────────────
   const { universeTickers } = useUniverse();
   const theme = useResolvedTheme(); // matrix colours follow the theme
@@ -2085,7 +2085,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
           {result && derived && (
             <>
               <span className="text-muted-foreground" data-testid="prk-run-meta">
-                <b className="text-foreground">{result.presetLabel}</b>{result.combine && (result.combine.rule !== "mean" || result.combine.minAgree > 0) ? <span data-testid="prk-run-combine"> · {COMBINE_RULES.find((r) => r.value === result.combine!.rule)?.label ?? result.combine.rule}{result.combine.minAgree > 0 ? ` · agree ≥ ${Math.round(result.combine.minAgree * 100)}%` : ""}</span> : null} · {result.ladder ? <span data-testid="prk-run-ladder" title={`Top-down ladder (${LADDER_RULES.find((r) => r.value === result.ladder!.rule)?.label ?? result.ladder.rule}): the highest timeframe decides, lower rungs confirm`}>{ladderLabel(result.ladder)} {result.ladder.rule}{ladderPresetLabel(result.ladder) ? ` (${ladderPresetLabel(result.ladder)})` : ""}</span> : (FREQ_LABEL[result.freq] ?? "D")}{result.partial ? " (forming bar)" : ""} · {result.basis === "close" ? "price" : result.basis}{result.basisMode === "spread" ? " (spread A−B)" : ""} · {result.n} names{result.groups ? <> in <b className="text-foreground">{result.groups.length}</b> {tax.label((result.pairing as { level: string }).level)} group{result.groups.length === 1 ? "" : "s"} / {groupPairCount(result.groups).toLocaleString()} pairs</> : <> / {pairCount(result.n).toLocaleString()} pairs</>} · data to {fmtAxisKey(result.lastDate, tz)} · ran {formatMoment(result.ranAt, tz)} in {(result.ms / 1000).toFixed(1)}s
+                <b className="text-foreground">{result.presetLabel}</b>{result.combine && (result.combine.rule !== "mean" || result.combine.minAgree > 0) ? <span data-testid="prk-run-combine"> · {COMBINE_RULES.find((r) => r.value === result.combine!.rule)?.label ?? result.combine.rule}{result.combine.minAgree > 0 ? ` · agree ≥ ${Math.round(result.combine.minAgree * 100)}%` : ""}</span> : null} · {result.ladder ? <span data-testid="prk-run-ladder" title={`Top-down ladder (${LADDER_RULES.find((r) => r.value === result.ladder!.rule)?.label ?? result.ladder.rule}): the highest timeframe decides, lower rungs confirm`}>{ladderLabel(result.ladder)} {result.ladder.rule}{ladderPresetLabel(result.ladder) ? ` (${ladderPresetLabel(result.ladder)})` : ""}</span> : (FREQ_LABEL[result.freq] ?? "D")}{result.partial ? " (forming bar)" : ""} · {result.basis === "close" ? "price" : result.basis}{result.basisMode === "spread" ? " (spread A−B)" : ""} · {result.n} names{result.groups ? <> in <b className="text-foreground">{result.groups.length}</b> {tax.label((result.pairing as { level: string }).level)} group{result.groups.length === 1 ? "" : "s"} / {groupPairCount(result.groups).toLocaleString()} pairs</> : <> / {pairCount(result.n).toLocaleString()} pairs</>} · data to {fmtAxisKey(result.lastDate, tv)} · ran {formatMoment(result.ranAt, tv)} in {(result.ms / 1000).toFixed(1)}s
               </span>
               <Hinted id="prk-consistency"><span className={derived.census.consistency >= 0.9 ? "text-emerald-400" : derived.census.consistency >= 0.75 ? "text-amber-400" : "text-rose-400"} data-testid="prk-consistency">
                 consistency <b>{(derived.census.consistency * 100).toFixed(1)}%</b> ({derived.census.cyclic.toLocaleString()} cyclic / {derived.census.decided.toLocaleString()} decided triangles)
@@ -2567,7 +2567,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
                 <div className="border border-border rounded" data-testid="prk-val-result">
                   <div className="px-2 py-1.5 border-b border-border text-[11px] flex items-center gap-3 flex-wrap">
                     <b>{en.label}</b>
-                    <span className="text-muted-foreground">{en.n} legs{en.groups ? <> in {en.groups} {en.level} groups (IC on pooled within-group ranks)</> : null} · {wf.rows.length} {freqCal(en.freq).rebalanceLabel} ({fmtAxisKey(wf.rows[0]?.date ?? "", tz)} → {fmtAxisKey(wf.rows[wf.rows.length - 1]?.date ?? "", tz)}) · {en.basis === "close" ? "price" : en.basis} · τ {en.tau} · conf≥{en.confMin} · {(en.ms / 1000).toFixed(1)}s</span>
+                    <span className="text-muted-foreground">{en.n} legs{en.groups ? <> in {en.groups} {en.level} groups (IC on pooled within-group ranks)</> : null} · {wf.rows.length} {freqCal(en.freq).rebalanceLabel} ({fmtAxisKey(wf.rows[0]?.date ?? "", tv)} → {fmtAxisKey(wf.rows[wf.rows.length - 1]?.date ?? "", tv)}) · {en.basis === "close" ? "price" : en.basis} · τ {en.tau} · conf≥{en.confMin} · {(en.ms / 1000).toFixed(1)}s</span>
                   </div>
                   <div className="grid grid-cols-2 gap-3 p-3">
                     {wf.summaries.map((sm) => (

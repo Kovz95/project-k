@@ -6,8 +6,8 @@ import { ChevronLeft, ChevronRight, Clock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { API_BASE } from "@/lib/queryClient";
 import { usePersistedState } from "@/lib/persistedState";
-import { zoneCity, zoneLabel } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { formatHourMark, formatWallClock, wallClockText, zoneCity, zoneLabel, type Clock as ClockStyle } from "@/lib/timeFormat";
+import { useTimeView } from "@/lib/timeZone";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -16,7 +16,7 @@ import { getHint } from "@/lib/hints/types";
 import "@/lib/hints/marketHours"; // registers the page's control hints
 import {
   EXCHANGES, addDays, buildHolidayMap, dateInZone, dayDelta, dayPlan, liveTradingDate, offsetLabel,
-  statusAt, summarise, timeInZone, to12h, to12hText, tzOffsetMin, upcomingChanges, usClockGaps, zonedToUtc,
+  statusAt, summarise, timeInZone, tzOffsetMin, upcomingChanges, usClockGaps, zonedToUtc,
   type DayPlan, type DaySummary, type ExchangeDef, type HolidayMap, type LiveStatus, type SessionKind, type Span,
 } from "@shared/marketHours";
 
@@ -58,7 +58,7 @@ function countdown(ms: number): string {
   return d ? `${d}d ${h}h` : h ? `${h}h ${m % 60}m` : `${m}m`;
 }
 
-function HomeClock({ tz }: { tz: string }) {
+function HomeClock({ tz, clock }: { tz: string; clock: ClockStyle }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);
@@ -67,13 +67,13 @@ function HomeClock({ tz }: { tz: string }) {
   const secs = String(new Date(now).getUTCSeconds()).padStart(2, "0");
   return (
     <span className="font-mono text-sm tabular-nums" data-testid="mh-clock">
-      {to12h(timeInZone(now, tz), secs)} <span className="text-muted-foreground">{zoneLabel(tz, now)}</span>
+      {formatWallClock(timeInZone(now, tz), clock, secs)} <span className="text-muted-foreground">{zoneLabel(tz, now)}</span>
     </span>
   );
 }
 
 export default function MarketHours() {
-  const home = useTimeZone();
+  const { zone: home, clock } = useTimeView();
   const city = zoneCity(home);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -154,7 +154,7 @@ export default function MarketHours() {
     const delta = dayDelta(ms, date, tz);
     return (
       <span className="whitespace-nowrap">
-        {to12h(timeInZone(ms, tz))}
+        {formatWallClock(timeInZone(ms, tz), clock)}
         {delta !== 0 && <sup className="ml-0.5 text-[9px] text-amber-400" title={`Falls on ${niceDate(dateInZone(ms, tz))}`}>{delta > 0 ? `+${delta}` : `−${-delta}`}d</sup>}
       </span>
     );
@@ -188,7 +188,7 @@ export default function MarketHours() {
     <div className="h-full overflow-y-auto p-4 space-y-4" data-testid="mh-page">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="flex items-center gap-2 text-sm font-semibold"><Clock className="w-4 h-4" /> Market Hours</h1>
-        <HomeClock tz={home} />
+        <HomeClock tz={home} clock={clock} />
         <div className="flex items-center gap-1 ml-auto">
           <Hinted id="mh-prev"><Button variant="outline" size="sm" className="h-7 w-7 p-0" onClick={() => setPicked(addDays(date, -1))} data-testid="mh-prev"><ChevronLeft className="w-3.5 h-3.5" /></Button></Hinted>
           <Hinted id="mh-date">
@@ -237,7 +237,7 @@ export default function MarketHours() {
                   {r.plan.state === "early" && live && <span className="ml-1 rounded px-1.5 py-0.5 text-[10px] bg-amber-500/15 text-amber-800 dark:text-amber-400">Early close</span>}
                   {r.plan.unconfirmed && <span className="ml-1 text-[10px] text-amber-400 dark:text-amber-400/80" title="The holiday calendar doesn't reach this date, so a closure can't be ruled out." data-testid={`mh-unconfirmed-${r.ex.id}`}>Not confirmed</span>}
                 </td>
-                <td className="font-sans whitespace-nowrap" title={`${r.ex.note ? `${to12hText(r.ex.note)}\n\n` : ""}Times checked ${r.ex.verifiedOn} against ${r.ex.quality === "primary" ? "the exchange's own information" : "secondary sources"}.`}>
+                <td className="font-sans whitespace-nowrap" title={`${r.ex.note ? `${wallClockText(r.ex.note, clock)}\n\n` : ""}Times checked ${r.ex.verifiedOn} against ${r.ex.quality === "primary" ? "the exchange's own information" : "secondary sources"}.`}>
                   {r.ex.name}
                   {r.plan.holidayName && <span className="ml-1.5 text-[10px] text-muted-foreground">{r.plan.holidayName}</span>}
                 </td>
@@ -276,7 +276,7 @@ export default function MarketHours() {
         </div>
         <div className="min-w-[640px]">
           <div className="relative ml-24 h-4 text-[9px] text-muted-foreground">
-            {ticks.map((t) => <span key={t} className="absolute -translate-x-1/2 first:translate-x-0" style={{ left: `${pct(t)}%` }}>{to12h(timeInZone(t, home)).replace(":00", "")}</span>)}
+            {ticks.map((t) => <span key={t} className="absolute -translate-x-1/2 first:translate-x-0" style={{ left: `${pct(t)}%` }}>{formatHourMark(timeInZone(t, home), clock)}</span>)}
           </div>
           {timeline.map(({ ex, blocks }) => (
             <div key={ex.id} className="flex items-center h-5" data-testid={`mh-lane-${ex.id}`}>
@@ -289,7 +289,7 @@ export default function MarketHours() {
                   return (
                     <span
                       key={i} className={`absolute top-0 bottom-0 ${KIND_BAR[b.kind]}`} style={{ left: `${left}%`, width: `${right - left}%` }}
-                      title={`${ex.short}: ${to12h(b.start)}–${to12h(b.end)} local, ${to12h(timeInZone(b.startUtc, home))}–${to12h(timeInZone(b.endUtc, home))} ${city}`}
+                      title={`${ex.short}: ${formatWallClock(b.start, clock)}–${formatWallClock(b.end, clock)} local, ${formatWallClock(timeInZone(b.startUtc, home), clock)}–${formatWallClock(timeInZone(b.endUtc, home), clock)} ${city}`}
                       data-kind={b.kind}
                     />
                   );
@@ -305,7 +305,7 @@ export default function MarketHours() {
         <h2 className="text-xs font-semibold">Clock changes in the next 12 months</h2>
         {gaps.map((g) => (
           <p key={g.from} className="text-xs text-amber-400 dark:text-amber-400/90" data-testid="mh-gap">
-            US and {city} clocks are out of step from {niceDate(g.from)} to {niceDate(g.to)}, so NYSE and Nasdaq open at {to12h(g.usOpen)} in {city}{g.shiftMin ? `, ${Math.abs(g.shiftMin) === 60 ? "an hour" : `${Math.abs(g.shiftMin)} minutes`} ${g.shiftMin < 0 ? "earlier" : "later"} than usual` : ""}.
+            US and {city} clocks are out of step from {niceDate(g.from)} to {niceDate(g.to)}, so NYSE and Nasdaq open at {formatWallClock(g.usOpen, clock)} in {city}{g.shiftMin ? `, ${Math.abs(g.shiftMin) === 60 ? "an hour" : `${Math.abs(g.shiftMin)} minutes`} ${g.shiftMin < 0 ? "earlier" : "later"} than usual` : ""}.
           </p>
         ))}
         <div className="space-y-1.5">
@@ -315,7 +315,7 @@ export default function MarketHours() {
               <span className="text-muted-foreground"> · {c.zones.map((z) => z.tz.split("/").pop()!.replace(/_/g, " ")).join(", ")} {c.zones[0].toMin > c.zones[0].fromMin ? "clocks go forward" : "clocks go back"}</span>
               {c.effects.length > 0 && (
                 <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground font-mono tabular-nums">
-                  {c.effects.map((e) => <span key={e.exchange.id}>{e.exchange.short} {to12hText(e.before)} → {to12hText(e.after)}</span>)}
+                  {c.effects.map((e) => <span key={e.exchange.id}>{e.exchange.short} {wallClockText(e.before, clock)} → {wallClockText(e.after, clock)}</span>)}
                 </div>
               )}
             </div>

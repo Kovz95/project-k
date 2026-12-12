@@ -5,6 +5,7 @@ import type { InboxChannelsData, InboxNotificationData } from "@/stock-alerts/ac
 import { pingWorthy, pushText } from "@/stock-alerts/lib/inbox-ping";
 import { inboxBadgeCount } from "@/stock-alerts/lib/inbox-badge";
 import type { PushDevice } from "./store";
+import type { TimeView } from "@/lib/timeFormat";
 
 export type PushPayload = {
   title: string;
@@ -43,9 +44,9 @@ export function appUrl(href: string): string {
   return `/?${q.toString()}#/stock-alerts${path === "/" ? "" : path}`;
 }
 
-/** `timeZone`: the zone to write times in (shared/timeZonePref.ts zoneForDevice); without one they stay in New York time. */
-export function buildPayload(batch: InboxNotificationData[], channels: InboxChannelsData | undefined, now = Date.now(), timeZone?: string): PushPayload {
-  const { title, body, href } = pushText(batch, timeZone);
+/** `view`: the zone and clock to write times in (shared/timeZonePref.ts viewForDevice); without one they stay as stored, New York 12-hour. */
+export function buildPayload(batch: InboxNotificationData[], channels: InboxChannelsData | undefined, now = Date.now(), view?: TimeView): PushPayload {
+  const { title, body, href } = pushText(batch, view);
   const newest = batch.reduce((m, n) => Math.max(m, n.createdAt ? Date.parse(n.createdAt) || 0 : 0), 0);
   return {
     title,

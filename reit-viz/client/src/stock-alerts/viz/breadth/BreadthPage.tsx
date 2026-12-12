@@ -30,7 +30,7 @@ import {
   type StockDatabaseFiltersState,
 } from "@/stock-alerts/app/database/stock/_components/types";
 import { formatCalendarDay, formatClock } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { ChartLink } from "@/stock-alerts/viz/chart-link";
 import { UniversePicker } from "@/components/UniversePicker";
 import { useBaskets, savedBasketsLoaded } from "@/lib/useBaskets";
@@ -264,7 +264,7 @@ function toBreadthFilter(f: StockDatabaseFiltersState): BreadthFilterInput {
 // ── Page ─────────────────────────────────────────────────────────────────────
 
 export default function BreadthPage() {
-  const tz = useTimeZone();
+  const tv = useTimeView();
   const [settings, update] = useSettings();
   const [detailGroup, setDetailGroup] = React.useState<string | null>(null);
   const [find, setFind] = React.useState("");
@@ -449,7 +449,7 @@ export default function BreadthPage() {
                 Each average uses Add Alert&apos;s own settings, so the count matches what an alert would find.
                 Percentile: today&apos;s reading among every reading of the group&apos;s since its line starts
                 {data.historyFrom ? ` (${longDate(data.historyFrom)} for the earliest)` : ""}; hover it for the last year&apos;s.
-                {data.dataLoadedAt && <> Closes loaded {formatClock(data.dataLoadedAt, tz)}.</>}
+                {data.dataLoadedAt && <> Closes loaded {formatClock(data.dataLoadedAt, tv)}.</>}
               </p>
             </div>
           )}

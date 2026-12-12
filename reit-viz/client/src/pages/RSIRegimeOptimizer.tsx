@@ -1,6 +1,6 @@
 // Reconstructed from recovered-bundle/RSIRegimeOptimizer-DgnHrF3m.js on 2026-06-11
 import { formatResearchBar } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { metricCoverageSymbols } from "@/lib/useMetricCoverage";
 import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { RankMinSignals, useRankMinSignals, useRankWorkspace, rankPresetProps, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
@@ -200,7 +200,7 @@ function rsiResultColumns(returnMode: string): FilterColumn<RsiTickerResult>[] {
 // ── Main Component ─────────────────────────────────────────────────────────────
 
 export default function RSIRegimeOptimizer() {
-  const tz = useTimeZone();
+  const tv = useTimeView();
   const [allTickers, setAllTickers] = useState<TickerMeta[]>([]);
   const [selectedTicker, setSelectedTicker] = useState("");
   const [returnMode, setReturnMode] = useState("threshold");
@@ -2176,7 +2176,7 @@ export default function RSIRegimeOptimizer() {
                                       className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                                     ><Filter className="w-3 h-3" /> Screen</button></Hinted>
                                     {firing && (
-                                      <span className="text-[9px] font-mono text-muted-foreground" title={firing.lastDate ? `Last fired ${formatResearchBar(firing.lastDate, tz)}` : "Never fired"}>
+                                      <span className="text-[9px] font-mono text-muted-foreground" title={firing.lastDate ? `Last fired ${formatResearchBar(firing.lastDate, tv)}` : "Never fired"}>
                                         {firing.barsAgo === null ? "never" : firing.barsAgo === 0 ? "fires today" : `${firing.barsAgo}b ago`}
                                       </span>
                                     )}

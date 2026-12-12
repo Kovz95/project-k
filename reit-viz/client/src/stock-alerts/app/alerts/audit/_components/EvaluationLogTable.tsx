@@ -17,7 +17,7 @@ import {
 } from "@/stock-alerts/lib/store/audit";
 import type { SortDirection } from "@/stock-alerts/lib/store/audit";
 import { formatStamp, zoneCity } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import type { AuditHistoryRow } from "@/stock-alerts/actions/audit-actions";
 
 type SortableColumn = {
@@ -47,7 +47,7 @@ type EvaluationLogTableProps = {
 };
 
 export function EvaluationLogTable({ rows, isLoading }: EvaluationLogTableProps) {
-  const tz = useTimeZone();
+  const tv = useTimeView(), tz = tv.zone;
   const [sortField, setSortField] = useAtom(auditLogSortFieldAtom);
   const [sortDir, setSortDir] = useAtom(auditLogSortDirectionAtom);
   const setSelectedAlertId = useSetAtom(auditSelectedAlertIdAtom);
@@ -106,7 +106,7 @@ export function EvaluationLogTable({ rows, isLoading }: EvaluationLogTableProps)
               onClick={() => handleRowClick(r.alertId)}
             >
               <TableCell className="text-xs whitespace-nowrap">
-                {formatStamp(r.timestamp, tz)}
+                {formatStamp(r.timestamp, tv)}
               </TableCell>
               <TableCell className="font-mono text-xs">{r.alertId}</TableCell>
               <TableCell>{r.ticker}</TableCell>

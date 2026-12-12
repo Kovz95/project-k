@@ -7,7 +7,7 @@
 // queryClient.invalidateQueries(), so the banner clears itself after one.
 
 import { formatMoment } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { AlertTriangle, X } from "lucide-react";
@@ -54,7 +54,7 @@ export function daysSince(date: string, now = new Date()): number {
 }
 
 export default function StaleDataBanner() {
-  const tz = useTimeZone();
+  const tv = useTimeView();
   const { data } = useQuery<DataStatus | null>({
     queryKey: ["/api/data/status", "stale-banner"],
     queryFn: async () => {
@@ -84,7 +84,7 @@ export default function StaleDataBanner() {
   const dismissId = leftBehind ? `${lastDate}|prices` : lastDate;
   if (dismissal && dismissal.lastDate === dismissId && Date.now() - dismissal.at < DISMISS_MS) return null;
 
-  const uploadedLabel = data?.lastUpdated ? formatMoment(data.lastUpdated, tz) : null;
+  const uploadedLabel = data?.lastUpdated ? formatMoment(data.lastUpdated, tv) : null;
 
   const dismiss = () => {
     const v = { lastDate: dismissId, at: Date.now() };

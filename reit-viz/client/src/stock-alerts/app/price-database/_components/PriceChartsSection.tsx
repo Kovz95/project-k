@@ -7,7 +7,7 @@ import {
   ColorType,
 } from "lightweight-charts";
 import { applyHourlyTimeLabels } from "@/lib/chartTimeAxis";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import type { PriceRowData } from "@/stock-alerts/actions/price-database-actions";
 import { Label } from "@/stock-alerts/components/ui/label";
 import {
@@ -190,10 +190,10 @@ export function PriceChartsSection({ data, intraday }: PriceChartsSectionProps) 
   }, [selectedTicker, chartData.candlestick, chartData.volume, intraday]);
 
   // Hourly bars in the chosen zone; daily and weekly ones are dates.
-  const tz = useTimeZone();
+  const tv = useTimeView();
   React.useEffect(() => {
-    if (chartInstance.current && intraday) applyHourlyTimeLabels(chartInstance.current, tz);
-  }, [selectedTicker, chartData, intraday, tz]);
+    if (chartInstance.current && intraday) applyHourlyTimeLabels(chartInstance.current, tv);
+  }, [selectedTicker, chartData, intraday, tv]);
 
   if (data.length === 0) {
     return (

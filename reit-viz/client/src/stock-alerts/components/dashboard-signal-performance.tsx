@@ -6,14 +6,14 @@ import { ChevronRightIcon } from "lucide-react";
 import Link, { useRouter } from "@/stock-alerts/lib/nav";
 import { Button } from "@/stock-alerts/components/ui/button";
 import { Skeleton } from "@/stock-alerts/components/ui/skeleton";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { EdgeCell, LastFired, ReadMark, VerdictBadge } from "@/stock-alerts/viz/signals/signal-bits";
 import { useDashboardSignals } from "@/stock-alerts/viz/signals/useDashboardSignals";
 
 const performance = (id: string) => `/alerts/performance?signal=${encodeURIComponent(id)}`;
 
 export function DashboardSignalPerformance() {
-  const tz = useTimeZone();
+  const tv = useTimeView();
   const router = useRouter();
   const { data, error } = useDashboardSignals();
   const at = (row: NonNullable<typeof data>["rows"][number], days: number) => row.stats.find((h) => h.days === days)!;
@@ -74,7 +74,7 @@ export function DashboardSignalPerformance() {
                     <EdgeCell h={at(r, 20)} />
                     <td className="text-right tabular-nums">{r.today || <span className="text-muted-foreground">0</span>}</td>
                     <td className="text-right tabular-nums">{r.week || <span className="text-muted-foreground">0</span>}</td>
-                    <td className="whitespace-nowrap text-xs text-muted-foreground"><LastFired ms={r.lastMs} day={r.lastDay} tz={tz} /></td>
+                    <td className="whitespace-nowrap text-xs text-muted-foreground"><LastFired ms={r.lastMs} day={r.lastDay} tv={tv} /></td>
                   </tr>
                 ))}
               </tbody>

@@ -4,7 +4,7 @@ import { SortableTh } from "@/stock-alerts/components/sortable-th";
 import { Input } from "@/stock-alerts/components/ui/input";
 import { stockRows, type DirectionLists, type StockRow } from "@/lib/directionRank";
 import type { LastSignal } from "@/stock-alerts/viz/signals/signal-actions";
-import { formatMoment } from "@/lib/timeFormat";
+import { formatMoment, type TimeView } from "@/lib/timeFormat";
 import { cn } from "@/lib/utils";
 import { AgreeMark, ChartCell, Change, Choice, sortRows, type Show, type Sort } from "./direction-bits";
 
@@ -33,7 +33,7 @@ export function useStockRows(lists: DirectionLists, labels: Record<string, strin
   }, [lists, labels, v, last, side]);
 }
 
-export function StocksTable({ lists, labels, kinds, view, onView, rows, last, side, tz, onOpen }: {
+export function StocksTable({ lists, labels, kinds, view, onView, rows, last, side, tv, onOpen }: {
   lists: DirectionLists;
   labels: Record<string, string>;
   kinds: Record<string, string>;
@@ -42,7 +42,7 @@ export function StocksTable({ lists, labels, kinds, view, onView, rows, last, si
   rows: StockRow[];
   last: (t: string) => LastSignal | undefined;
   side: (t: string) => string;
-  tz: string;
+  tv: TimeView;
   onOpen: (t: string) => void;
 }) {
   const n = lists.names.length, all = React.useMemo(() => stockRows(lists, false), [lists]);
@@ -91,7 +91,7 @@ export function StocksTable({ lists, labels, kinds, view, onView, rows, last, si
                   {[0, 1, 2].map((k) => <ChartCell key={k} place={r.r[k]} score={lists.s[k][i]} share={view.versus ? lists.w[k][i] : undefined} n={n} />)}
                   <td><AgreeMark agree={r.agree} /></td>
                   <td className="text-right"><Change v={r.change} /></td>
-                  <td className="whitespace-nowrap text-xs text-muted-foreground" title={l ? formatMoment(l.atMs, tz) : undefined}>{l ? <><span aria-hidden className="mr-1 text-[9px]">{MARK[l.read]}</span>{l.label}</> : "—"}</td>
+                  <td className="whitespace-nowrap text-xs text-muted-foreground" title={l ? formatMoment(l.atMs, tv) : undefined}>{l ? <><span aria-hidden className="mr-1 text-[9px]">{MARK[l.read]}</span>{l.label}</> : "—"}</td>
                   <td className={cn("text-xs", !side(r.t) && "text-muted-foreground")}>{side(r.t) || "—"}</td>
                 </tr>
               );

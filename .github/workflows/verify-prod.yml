@@ -27,7 +27,7 @@ on:
   workflow_dispatch:
     inputs:
       what:
-        description: "checker | read | si | universe | valuation | login"
+        description: "checker | read | si | universe | valuation | clock | login"
         required: true
         default: login
       action:
@@ -235,8 +235,18 @@ jobs:
           cd "$GITHUB_WORKSPACE/reit-viz"
           CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable)" PUPPETEER_DIR="$RUNNER_TEMP/pp/node_modules/" node scripts/valuation-freshness-check.mjs "$VIZ"
 
+      - name: Every page in both clocks
+        if: github.event.inputs.what == 'clock'
+        run: |
+          mkdir -p "$RUNNER_TEMP/pp" && cd "$RUNNER_TEMP/pp" && npm init -y > /dev/null && npm i --silent puppeteer-core@25.1.0
+          cd "$GITHUB_WORKSPACE/reit-viz"
+          CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable)" \
+          PUPPETEER_DIR="$RUNNER_TEMP/pp/node_modules/" \
+          VERIFY_OUT="$RUNNER_TEMP/shots" \
+            node scripts/clock-sweep.mjs "$VIZ"
+
       - name: Screenshots
-        if: always() && (github.event.inputs.what == 'checker' || github.event.inputs.what == 'si' || github.event.inputs.what == 'universe')
+        if: always() && (github.event.inputs.what == 'checker' || github.event.inputs.what == 'si' || github.event.inputs.what == 'universe' || github.event.inputs.what == 'clock')
         uses: actions/upload-artifact@v4
         with:
           name: verify-${{ github.event.inputs.what }}-shots

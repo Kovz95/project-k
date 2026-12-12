@@ -10,7 +10,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/stock-alerts/components/ui/toggl
 import { ChartLink } from "@/stock-alerts/viz/chart-link";
 import { cn } from "@/lib/utils";
 import { formatCalendarDay, formatMoment } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { TF_SHORT } from "@shared/signalNames";
 import { MAIN_HORIZONS, verdictHorizon } from "@shared/signalStats";
 import { getSignalDetail, type BreakdownRow, type HorizonStats, type SignalDetail, type SignalQuery, type SignalTrigger, type TrendSplit } from "./signal-actions";
@@ -237,7 +237,7 @@ function Breakdown({ title, rows, min = 1, ends }: { title: string; rows: Breakd
 const isoMoment = (t: SignalTrigger) => (t.firedAtMs ? new Date(t.firedAtMs).toISOString() : null);
 
 function Triggers({ d, source }: { d: SignalDetail; source: SignalQuery["source"] }) {
-  const tz = useTimeZone();
+  const tv = useTimeView();
   const [shown, setShown] = React.useState(25);
   const measured = d.triggers.some((t) => t.reading != null);
   const csv = () =>
@@ -278,7 +278,7 @@ function Triggers({ d, source }: { d: SignalDetail; source: SignalQuery["source"
               const [a, b] = t.symbol.split("/");
               return (
                 <tr key={i} className="border-b last:border-0 hover:bg-muted/40">
-                  <td className="whitespace-nowrap text-xs">{t.firedAtMs ? formatMoment(t.firedAtMs, tz) : formatCalendarDay(t.day)}</td>
+                  <td className="whitespace-nowrap text-xs">{t.firedAtMs ? formatMoment(t.firedAtMs, tv) : formatCalendarDay(t.day)}</td>
                   <td title={t.name}><span className="font-mono font-medium">{t.symbol}</span></td>
                   {measured && <td className="text-right tabular-nums">{reading(t.reading)}</td>}
                   {([[t.ret5, t.excess5], [t.ret20, t.excess20], [t.since, t.excessSince]] as const).map(([own, beyond], j) => (

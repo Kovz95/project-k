@@ -9,8 +9,8 @@ import { HelpCircle } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { getExplainer, getHint, hintText, type Explainer, type Hint } from "@/lib/hints/types";
-import { localizeUtcTimes } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { localizeHelpTimes } from "@/lib/timeFormat";
+import { useTimeView } from "@/lib/timeZone";
 import { cn } from "@/lib/utils";
 
 type Side = "top" | "bottom" | "left" | "right";
@@ -28,10 +28,10 @@ export interface HintedProps {
   children: React.ReactElement;
 }
 
-/** Mounted only while the tooltip is open. A job's "22:45 UTC" reads in the app's time zone. */
+/** Mounted only while the tooltip is open. A job's "22:45 UTC" reads in the app's time zone and clock, "13:30" in its clock. */
 function HintBody({ text }: { text: string }) {
-  const tz = useTimeZone();
-  return <>{localizeUtcTimes(text, tz)}</>;
+  const tv = useTimeView();
+  return <>{localizeHelpTimes(text, tv)}</>;
 }
 
 /** Hover tooltip for one control, text from the registered page catalog. Falls back to

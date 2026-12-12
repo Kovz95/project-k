@@ -1,6 +1,6 @@
 # 12-hour or 24-hour clock — plan
 
-**Date:** 2026-12-12 · **Status:** plan, nothing built yet.
+**Date:** 2026-12-12 · **Status:** built on branch `feat/clock-format` (§10), not deployed yet.
 
 This extends `time-zone-plan.md`. Its §3 said "12-hour and 24-hour formats stay as each page has them". This plan
 replaces that with a setting.
@@ -161,3 +161,34 @@ viz only: no Go, proto or database change.
 One step and one deploy, viz only. Most of the work is changing about 110 calls. The type-check lists them, and each
 change is the same small edit. The rest is the setting, the switch, Market Hours, the Scheduler's Close (local) column,
 the push sender and the checks. Nothing here sends a Discord message.
+
+## 10. As built
+
+The plan stands, with these details:
+
+- **The setting.** `shared/timeZonePref.ts` has `Clock`, `CLOCK_KEY`, `clockOf` and `viewForDevice`.
+  `client/src/lib/timeZone.ts` keeps the clock beside the zone: `useTimeView()`, `currentTimeView()` outside React,
+  `useClockPref()`, `setClockPref()`, `?clock=`. `useTimeView()` hands back one frozen object per zone and clock.
+- **The switch.** `ClockSwitch` in `TimeZonePicker.tsx` (a toggle group at the top of the popover; a second press on
+  the chosen side keeps it), and `PhoneClockRow` on the phone's More tab. The globe carries `data-clock` for checks.
+- **The formatters.** Every one that writes a time of day takes a `TimeView`. 24-hour uses `hourCycle: "h23"`, so
+  hours have two digits and midnight is 00. Alert Monitoring's stamp reads "2026-12-10, 9:40:03 PM" in 12-hour.
+  New: `formatHourMark` (Market Hours' timeline, Gap Analysis's hour groups), `formatWallClockText` (the scheduler's
+  "3:04 PM"), `wallClockText`, and `localizeHelpTimes`, which replaced `localizeUtcTimes`: one pass over a tip, a
+  "22:45 UTC" moment converted to the zone and clock, any other "13:30" to the clock only. The two Market Hours tips are
+  now written in 24-hour, so the tip shows them in the chosen clock.
+- **The calls.** A small script rewrote the ~110 calls where a component did `const tz = useTimeZone()`; the rest were
+  done by hand, prop by prop, until the type-check passed. Memos and effects that listed only the zone now list the
+  view, so a new clock reruns them (Gap Analysis, Alert Monitoring's detail sheet, the Price Database and Scanner
+  charts, Charts' hourly axis).
+- **Market Hours** writes "2:30 PM" like the rest of the app. Its range cells are a little wider than with "2:30pm", so
+  in 12-hour some wrap after the dash on a narrow screen. `to12h` and `to12hText` left `shared/marketHours.ts`; their
+  tests moved to `time-zone.test.ts`.
+- **Phone notifications.** `startPushWatcher(timeZonePref, clockPref)`; the sender reads both before each send.
+- **Checks.** `time-zone.test.ts`: every formatter in 24-hour, the formerly 24-hour places in 12-hour, wall clocks,
+  help tips, the clock setting, and the source scan now refusing `hourCycle`, `hour12` and "AM"/"PM" literals.
+  `push.test.ts`: `viewForDevice` and the watcher following a picked clock. The checker reads the Scheduler, Exchange
+  Hours and Starred cards in London 24-hour as well, sees the switch in the popover, and opens every section page in
+  each clock looking for a time written the other way. `scripts/clock-sweep.mjs` does that for every other viz page
+  (`verify-prod.yml what=clock`).
+

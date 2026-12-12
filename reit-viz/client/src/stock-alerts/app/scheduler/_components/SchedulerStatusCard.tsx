@@ -13,7 +13,7 @@ import {
 import type { Timeframe } from "@/stock-alerts/lib/hooks/useScheduler";
 import type { SchedulerStatusData } from "@/stock-alerts/actions/scheduler-actions";
 import { formatRunAt } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { toast } from "sonner";
 
 function formatTimeAgo(iso: string | null): string {
@@ -47,7 +47,7 @@ function formatQueueSize(
 export function SchedulerStatusCard({ timeframe }: { timeframe: Timeframe }) {
   const { data: status, isLoading: statusLoading, error: statusError } = useSchedulerStatus();
   const { data: queueTasks, isLoading: queueLoading } = useQueueTasks();
-  const tz = useTimeZone();
+  const tv = useTimeView();
   const startMutation = useStartScheduler();
   const stopMutation = useStopScheduler();
   // Hourly tab only (same query the schedule table uses, so it's shared):
@@ -275,7 +275,7 @@ export function SchedulerStatusCard({ timeframe }: { timeframe: Timeframe }) {
                     </Badge>
                     {t.nextProcessAt && (
                       <time dateTime={t.nextProcessAt} className="text-xs tabular-nums">
-                        {formatRunAt(t.nextProcessAt, tz)}
+                        {formatRunAt(t.nextProcessAt, tv)}
                       </time>
                     )}
                   </div>

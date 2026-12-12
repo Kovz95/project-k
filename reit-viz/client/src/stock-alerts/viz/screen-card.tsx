@@ -9,7 +9,7 @@ import { Button } from "@/stock-alerts/components/ui/button";
 import { alertTitle } from "@/stock-alerts/lib/inbox-format";
 import type { InboxNotificationData } from "@/stock-alerts/actions/inbox-actions";
 import { formatCalendarDay, formatMoment } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { isPhoneApp } from "@/lib/phoneApp";
 import { cn } from "@/lib/utils";
 import { sendToMainWindow } from "./main-window";
@@ -54,7 +54,7 @@ function useOpen(n: InboxNotificationData) {
 
 export function ScreenCardBody({ notification: n }: { notification: InboxNotificationData }) {
   const s = n.screen!;
-  const tz = useTimeZone();
+  const tv = useTimeView();
   const { open, busy } = useOpen(n);
   const shown = s.hits.slice(0, SHOWN);
   const more = s.newCount - shown.length;
@@ -98,7 +98,7 @@ export function ScreenCardBody({ notification: n }: { notification: InboxNotific
           </>
         )}
         {s.dataDate && <>Data to {formatCalendarDay(s.dataDate)}</>}
-        {late && <> · Ran {formatMoment(s.ranAt!, tz)}</>}
+        {late && <> · Ran {formatMoment(s.ranAt!, tv)}</>}
       </p>
     </div>
   );

@@ -12,8 +12,8 @@ import { buildDirPanel, dayOfKey, directionOf, DIRECTION_PARTS, DIR_TFS, DIR_TF_
 import { hourlyEnd, loadDirectionPrices } from "@/lib/directionLoad";
 import { navigateToPairs } from "@/lib/navigateToPairs";
 import { isPhoneApp } from "@/lib/phoneApp";
-import { formatCalendarDay, formatMoment } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { formatCalendarDay, formatMoment, type TimeView } from "@/lib/timeFormat";
+import { useTimeView } from "@/lib/timeZone";
 import { cn } from "@/lib/utils";
 import { ChartLink } from "@/stock-alerts/viz/chart-link";
 import { CreateAlertButton } from "@/stock-alerts/viz/create-alert";
@@ -27,7 +27,7 @@ const BARS = 120, HISTORY = 60;
 interface Point { label: string; price: number; a20: number | null; a50: number | null; score: number | null }
 interface ChartData { tf: DirTf; now: DirectionReading | null; points: Point[] }
 
-async function loadCharts(symbol: string, bars: DirectionLists["bars"], tz: string): Promise<ChartData[]> {
+async function loadCharts(symbol: string, bars: DirectionLists["bars"], tv: TimeView): Promise<ChartData[]> {
   const legs = symbol.split("/");
   // Cut at the list's own bars: a candle that has finished since isn't in its scores either.
   const prices = await loadDirectionPrices(legs, { hourlyDays: 130, through: bars.daily!, now: bars.hourly ? Date.parse(bars.hourly) : Date.now() });
@@ -53,7 +53,7 @@ async function loadCharts(symbol: string, bars: DirectionLists["bars"], tz: stri
     };
     const weekly = prices.get(legs[0])!.weekly, weekDay = new Map(tf === "weekly" && weekly ? Array.from(weekly.keys, (k, i) => [k, weekly.dates[i]] as const) : []);
     const hours = prices.get(legs[0])!.hourly, start = new Map(tf === "hourly" && hours ? hours.keys.map((k, i) => [k, hours.times[i]] as const) : []);
-    const label = (k: number) => (tf === "hourly" ? formatMoment(hourlyEnd(start.get(k) ?? k * 3600, isUsListedSymbol(legs[0])), tz) : formatCalendarDay(tf === "daily" ? dayOfKey(k) : weekDay.get(k) ?? ""));
+    const label = (k: number) => (tf === "hourly" ? formatMoment(hourlyEnd(start.get(k) ?? k * 3600, isUsListedSymbol(legs[0])), tv) : formatCalendarDay(tf === "daily" ? dayOfKey(k) : weekDay.get(k) ?? ""));
     const from = Math.max(0, p.length - BARS);
     return {
       tf, now: directionOf(x),
@@ -160,10 +160,10 @@ export function DirectionSheet({ symbol, lists, labels, kinds, scores, onClose, 
   /** Every pair with this stock in it. */
   onPairs: (t: string) => void;
 }) {
-  const tz = useTimeZone(), pair = !!symbol?.includes("/"), [a, b] = (symbol ?? "").split("/");
+  const tv = useTimeView(), pair = !!symbol?.includes("/"), [a, b] = (symbol ?? "").split("/");
   const q = useQuery({
-    queryKey: ["direction", "charts", symbol, lists.bars, tz],
-    queryFn: () => loadCharts(symbol!, lists.bars, tz),
+    queryKey: ["direction", "charts", symbol, lists.bars, tv.zone, tv.clock],
+    queryFn: () => loadCharts(symbol!, lists.bars, tv),
     enabled: !!symbol && !!lists.bars.daily, staleTime: 10 * 60_000, retry: 1,
   });
   const own = symbol ? scores(symbol) : [];

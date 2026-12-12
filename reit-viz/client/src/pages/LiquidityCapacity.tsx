@@ -7,7 +7,7 @@
 // The server cache refreshes daily, so the buckets re-rank every day on load.
 
 import { formatMoment } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { getClassTaxonomy, visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useClassTaxonomy } from "@/lib/classLevels";
 import { useEffect, useMemo, useState, useCallback, useRef } from "react";
@@ -189,7 +189,7 @@ const CLOSES_PAGE = 200;
 const fmtCorr = (c: number | null | undefined): string => (c == null ? "—" : c.toFixed(2));
 
 export default function LiquidityCapacity() {
-  const tz = useTimeZone();
+  const tv = useTimeView();
   const { universeTickers } = useUniverse();
   const [allTickers, setAllTickers] = useState<TickerMeta[]>([]);
   useEffect(() => { fetchWorkbookTickers().then(setAllTickers).catch(() => {}); }, []);
@@ -876,7 +876,7 @@ export default function LiquidityCapacity() {
                   : `live nightly ADV: ${liveCount.toLocaleString()} of ${rows.length.toLocaleString()} in scope`}
                 <br />
                 {bulkStatus?.finishedAt
-                  ? `last refresh ${formatMoment(bulkStatus.finishedAt, tz)}`
+                  ? `last refresh ${formatMoment(bulkStatus.finishedAt, tv)}`
                   : bulkStatus?.running
                     ? `refresh running (${bulkStatus.attempted}/${bulkStatus.total})…`
                     : "rest from FactSet snapshot"}

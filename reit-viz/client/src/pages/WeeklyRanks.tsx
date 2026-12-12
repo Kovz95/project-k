@@ -10,7 +10,7 @@
 // The ranking is YOUR judgment; the app keeps it internally consistent. See
 // docs/conviction-ranking-plan.md and lib/convictionGraph.ts (the pure engine).
 import { formatMoment } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { getClassTaxonomy, visibleLevelsOf } from "@/lib/classTaxonomy";
 import { createWallFromTickers } from "@/lib/walls";
 import { LayoutGrid as WallIcon } from "lucide-react";
@@ -113,7 +113,7 @@ function resolveKey(k: unknown): string | null {
 }
 
 export default function WeeklyRanks() {
-  const tz = useTimeZone();
+  const tv = useTimeView();
   const { universeTickers, allTickers } = useUniverse();
   // Every workbook symbol (unfiltered): the universe filter narrows these only.
   const workbookSet = useMemo(() => new Set(allTickers.map((t) => t.ticker.toUpperCase())), [allTickers]);
@@ -782,7 +782,7 @@ export default function WeeklyRanks() {
     const pretty = new Date(`${cd.date}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: cd.date.slice(0, 4) === localDate().slice(0, 4) ? undefined : "numeric" });
     return cd.inferred
       ? { text: `by ${pretty}`, title: `Made before calls were dated; first seen in the snapshot dated ${cd.date}.` }
-      : { text: pretty, title: `Made ${formatMoment(meta!.at, tz)}` };
+      : { text: pretty, title: `Made ${formatMoment(meta!.at, tv)}` };
   };
 
   // Click a row while "pin from X" is armed → assert X ▸ (clicked). Else arm.

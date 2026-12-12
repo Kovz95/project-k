@@ -11,8 +11,8 @@ import { useBook } from "@/lib/bookStore";
 import { useDailySetups, useWorkbookCount } from "@/lib/dailyRanksClient";
 import { DEFAULT_DIRECTION_GROUP, isDirectionGroupKey, MAX_DIR_NAMES, pairRows, stockRows } from "@/lib/directionRank";
 import { isPhoneApp } from "@/lib/phoneApp";
-import { formatCalendarDay, formatEventTime, formatMoment } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { formatCalendarDay, formatEventTime, formatMoment, type TimeView } from "@/lib/timeFormat";
+import { useTimeView } from "@/lib/timeZone";
 import { savedBasketsLoaded, useBaskets } from "@/lib/useBaskets";
 import { Button } from "@/stock-alerts/components/ui/button";
 import { Skeleton } from "@/stock-alerts/components/ui/skeleton";
@@ -59,7 +59,7 @@ function loadSettings(): Settings {
 const busy = (v: DirectionView | undefined) => !!v && (v.running || v.queued);
 
 export default function DirectionPage() {
-  const tz = useTimeZone(), qc = useQueryClient();
+  const tv = useTimeView(), qc = useQueryClient();
   const [s, setS] = React.useState<Settings>(loadSettings);
   const set = React.useCallback((patch: Partial<Settings>) => setS((old) => ({ ...old, ...patch })), []);
   const setStocks = React.useCallback((p: Partial<StocksView>) => setS((old) => ({ ...old, stocks: { ...old.stocks, ...p } })), []);
@@ -152,12 +152,12 @@ export default function DirectionPage() {
         <Tabs value={s.tab} onValueChange={(t) => set({ tab: t as Tab })}>
           <TabsList>{TABS.map(([t, label]) => <TabsTrigger key={t} value={t} data-testid={`direction-tab-${t}`}>{label}</TabsTrigger>)}</TabsList>
         </Tabs>
-        <Status v={v?.key === s.group ? v : undefined} tz={tz} onRun={() => void follow(true)} />
+        <Status v={v?.key === s.group ? v : undefined} tv={tv} onRun={() => void follow(true)} />
       </div>
 
       {v?.last && !v.last.ok && (
         <p className="rounded-lg border border-destructive/50 bg-destructive/10 px-4 py-2 text-sm text-destructive" data-testid="direction-failed">
-          The last run ({formatEventTime(v.last.at, tz)}) failed: {v.last.status}.{data && ` These are the lists from ${formatEventTime(data.madeAt, tz)}.`}
+          The last run ({formatEventTime(v.last.at, tv)}) failed: {v.last.status}.{data && ` These are the lists from ${formatEventTime(data.madeAt, tv)}.`}
         </p>
       )}
       {view.error && !v ? (
@@ -177,7 +177,7 @@ export default function DirectionPage() {
               <button type="button" className="underline" onClick={() => set({ tab: "record" })}>Track record</button>
             </p>
           )}
-          <Body s={s} data={data} view={v!} mine={mine} last={last} side={side} tz={tz} onStocks={setStocks} onPairs={setPairs} onOpen={setOpen} />
+          <Body s={s} data={data} view={v!} mine={mine} last={last} side={side} tv={tv} onStocks={setStocks} onPairs={setPairs} onOpen={setOpen} />
           {data.dropped.length > 0 && s.tab !== "record" && (
             <details className="text-xs text-muted-foreground" data-testid="direction-dropped">
               <summary className="cursor-pointer">{data.dropped.length} name{data.dropped.length === 1 ? "" : "s"} left out or not fully read</summary>
@@ -195,14 +195,14 @@ export default function DirectionPage() {
   );
 }
 
-function Body({ s, data, view, mine, last, side, tz, onStocks, onPairs, onOpen }: {
+function Body({ s, data, view, mine, last, side, tv, onStocks, onPairs, onOpen }: {
   s: Settings;
   data: NonNullable<DirectionView["data"]>;
   view: DirectionView;
   mine: ReadonlyMap<string, string>;
   last: (t: string) => LastSignal | undefined;
   side: (t: string) => string;
-  tz: string;
+  tv: TimeView;
   onStocks: (p: Partial<StocksView>) => void;
   onPairs: (p: Partial<PairsView>) => void;
   onOpen: (x: string) => void;
@@ -225,7 +225,7 @@ function Body({ s, data, view, mine, last, side, tz, onStocks, onPairs, onOpen }
   return (
     <div className="space-y-2">
       {s.tab === "stocks"
-        ? <StocksTable lists={lists} labels={labels} kinds={kinds} view={s.stocks} onView={onStocks} rows={stocks} last={last} side={side} tz={tz} onOpen={onOpen} />
+        ? <StocksTable lists={lists} labels={labels} kinds={kinds} view={s.stocks} onView={onStocks} rows={stocks} last={last} side={side} tv={tv} onOpen={onOpen} />
         : <PairsTable lists={lists} kinds={kinds} view={s.pairs} onView={onPairs} result={pairs} mine={mine} onOpen={onOpen} />}
       <div className="flex flex-wrap items-start gap-x-4 gap-y-1 text-xs text-muted-foreground">
         <p className="min-w-0 max-w-3xl flex-1 basis-64">
@@ -242,17 +242,17 @@ function Body({ s, data, view, mine, last, side, tz, onStocks, onPairs, onOpen }
 }
 
 /** "1H to Dec 11, 4:30 PM GMT · 1D to Dec 10 · 1W to Dec 4", and when the next run is. */
-function Status({ v, tz, onRun }: { v: DirectionView | undefined; tz: string; onRun: () => void }) {
+function Status({ v, tv, onRun }: { v: DirectionView | undefined; tv: TimeView; onRun: () => void }) {
   const b = v?.data?.lists.bars;
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground sm:ml-auto" data-testid="direction-status">
-      {b && <span>1H to {b.hourly ? formatMoment(b.hourly, tz) : "—"} · 1D to {b.daily ? formatCalendarDay(b.daily, "monthDay") : "—"} · 1W to {b.weekly ? formatCalendarDay(b.weekly, "monthDay") : "—"}</span>}
+      {b && <span>1H to {b.hourly ? formatMoment(b.hourly, tv) : "—"} · 1D to {b.daily ? formatCalendarDay(b.daily, "monthDay") : "—"} · 1W to {b.weekly ? formatCalendarDay(b.weekly, "monthDay") : "—"}</span>}
       {busy(v)
         ? <span className="inline-flex items-center gap-1"><Loader2 className="size-3 animate-spin" aria-hidden />{v!.data ? "Updating" : "Working it out"}</span>
         : v && (
           <button type="button" onClick={onRun} className="inline-flex items-center gap-1 hover:text-foreground" data-testid="direction-run"
-            title={v.nextAt ? `Updates by itself after each hourly candle and in the evening. Next: ${formatMoment(v.nextAt, tz)}. Press to run it now.` : "Run it again now"}>
-            <RefreshCw className="size-3" aria-hidden />{v.nextAt ? `Next ${formatEventTime(v.nextAt, tz)}` : "Update"}
+            title={v.nextAt ? `Updates by itself after each hourly candle and in the evening. Next: ${formatMoment(v.nextAt, tv)}. Press to run it now.` : "Run it again now"}>
+            <RefreshCw className="size-3" aria-hidden />{v.nextAt ? `Next ${formatEventTime(v.nextAt, tv)}` : "Update"}
           </button>
         )}
     </div>

@@ -6,13 +6,13 @@ import { Skeleton } from "@/stock-alerts/components/ui/skeleton";
 import { ChartLink } from "@/stock-alerts/viz/chart-link";
 import { ChevronRightIcon, ZapIcon } from "lucide-react";
 import { formatCalendarDay, formatMoment } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { cn } from "@/lib/utils";
 import { reading, ReadMark, signed, tone } from "@/stock-alerts/viz/signals/signal-bits";
 import { useDashboardSignals } from "@/stock-alerts/viz/signals/useDashboardSignals";
 
 export function DashboardRecentTriggers() {
-  const tz = useTimeZone();
+  const tv = useTimeView();
   const { data, error } = useDashboardSignals();
   const rows = data?.recent ?? [];
 
@@ -72,7 +72,7 @@ export function DashboardRecentTriggers() {
                     <td className="text-muted-foreground text-xs"><ReadMark read={r.read} /></td>
                     <td className={cn("text-right tabular-nums", tone(r.since))}>{signed(r.since)}</td>
                     <td className={cn("text-right tabular-nums", tone(r.excessSince))}>{signed(r.excessSince)}</td>
-                    <td className="text-muted-foreground whitespace-nowrap text-xs">{r.firedAtMs ? formatMoment(r.firedAtMs, tz) : formatCalendarDay(r.day)}</td>
+                    <td className="text-muted-foreground whitespace-nowrap text-xs">{r.firedAtMs ? formatMoment(r.firedAtMs, tv) : formatCalendarDay(r.day)}</td>
                     <td className="text-right">
                       <ChartLink ticker={a} ticker2={b} triggeredAt={r.firedAtMs ? new Date(r.firedAtMs).toISOString() : r.day} source="Dashboard" />
                     </td>

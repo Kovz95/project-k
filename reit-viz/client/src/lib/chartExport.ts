@@ -6,7 +6,7 @@
  */
 
 import { formatMoment } from "@/lib/timeFormat";
-import { currentTimeZone } from "@/lib/timeZone";
+import { currentTimeView } from "@/lib/timeZone";
 import type { IChartApi } from "lightweight-charts";
 import { jsPDF } from "jspdf";
 
@@ -65,7 +65,7 @@ export function exportChartPdf(chart: IChartApi, label: string) {
     doc.setTextColor(120);
     doc.text(label, 10, 8);
     doc.setFontSize(7);
-    doc.text(formatMoment(new Date(), currentTimeZone()), 10, 13);
+    doc.text(formatMoment(new Date(), currentTimeView()), 10, 13);
 
     // Chart image
     doc.addImage(imgData, "PNG", 5, 16, pdfW - 10, pdfH - 2);
@@ -107,7 +107,7 @@ export function exportCanvasPdf(canvas: HTMLCanvasElement, label: string) {
     doc.setTextColor(120);
     doc.text(label, 10, 8);
     doc.setFontSize(7);
-    doc.text(formatMoment(new Date(), currentTimeZone()), 10, 13);
+    doc.text(formatMoment(new Date(), currentTimeView()), 10, 13);
     doc.addImage(imgData, "PNG", 5, 16, pdfW - 10, pdfH - 2);
     doc.save(makeFilename(label, "pdf"));
   } catch (err) {

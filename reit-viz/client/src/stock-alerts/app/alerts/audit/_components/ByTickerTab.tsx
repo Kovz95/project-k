@@ -17,7 +17,7 @@ import {
 } from "@/stock-alerts/components/ui/select";
 import { getConditionStrings } from "@/stock-alerts/lib/alert-filters";
 import { formatStamp, zoneLabel } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { formatCondition } from "@/stock-alerts/app/alerts/audit/_components/formatCondition";
 import type { AuditHistoryRow } from "../../../../../../../server/stockAlerts/gen/alert/v1/alert";
 import { SearchIcon, ChevronDownIcon } from "lucide-react";
@@ -31,7 +31,7 @@ function TriggerHistoryList({
   rows: AuditHistoryRow[];
   showAll: boolean;
 }) {
-  const tz = useTimeZone();
+  const tv = useTimeView(), tz = tv.zone;
   // Capture "now" once at mount so render stays pure; used only for the
   // "days since last trigger" tile.
   const [nowMs] = useState(() => Date.now());
@@ -109,7 +109,7 @@ function TriggerHistoryList({
                 {row.alertName || row.alertId?.slice(0, 8) || "Alert"}
               </span>
               <span className="text-muted-foreground text-xs">
-                {row.timestamp ? `${formatStamp(row.timestamp, tz)} ${zoneLabel(tz, row.timestamp)}` : "—"}
+                {row.timestamp ? `${formatStamp(row.timestamp, tv)} ${zoneLabel(tz, row.timestamp)}` : "—"}
               </span>
               <ChevronDownIcon className="size-4 ml-auto" />
             </summary>

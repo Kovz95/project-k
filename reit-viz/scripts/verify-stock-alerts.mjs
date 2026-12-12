@@ -1201,15 +1201,21 @@ try {
   await sleep(1000);
   check("Discord on/off: no switches on other pages", (await page.$('[data-testid="discord-delivery"]')) === null);
 
-  // ── time zone (docs/time-zone-plan.md) ──
-  // ?tz= shows one page load in a zone and saves nothing; the picker is opened,
-  // never used. Every <time> on the Scheduler, the Exchange Hours page and the
-  // Starred cards must read as that zone's clock, worked out here from its
-  // datetime. A table cell leaves the zone to its column's heading; any other
-  // time carries the abbreviation.
-  const ZONES = [["Europe/London", "London", /\b(GMT|BST)$/], ["America/New_York", "New York", /\b(EST|EDT)$/]];
-  for (const [tz, city, label] of ZONES) {
-    const clock = new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit", hour12: true });
+  // ── time zone and clock (docs/time-zone-plan.md, docs/clock-format-plan.md) ──
+  // ?tz= and ?clock= show one page load in a zone and a clock and save nothing;
+  // the picker is opened, never used. Every <time> on the Scheduler, the Exchange
+  // Hours page and the Starred cards must read as that zone's clock, 12-hour or
+  // 24-hour, worked out here from its datetime. A table cell leaves the zone to
+  // its column's heading; any other time carries the abbreviation.
+  const ZONES = [
+    ["Europe/London", "London", /\b(GMT|BST)$/, "12h"],
+    ["America/New_York", "New York", /\b(EST|EDT)$/, "12h"],
+    ["Europe/London", "London", /\b(GMT|BST)$/, "24h"],
+  ];
+  for (const [tz, city, label, hours] of ZONES) {
+    const clock = new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit", hourCycle: hours === "24h" ? "h23" : "h12" });
+    const q = `tz=${tz}&clock=${hours}`;
+    const as = `${city} time, ${hours === "24h" ? "24-hour" : "12-hour"}`;
     const readTimes = async () => {
       const times = await page.evaluate(() =>
         [...document.querySelectorAll("time[datetime]")].map((t) => ({
@@ -1221,35 +1227,38 @@ try {
       const wrong = times.filter((t) => (!t.cell && !label.test(t.text)) || !t.text.includes(clock.format(new Date(t.at)).replace(/\s+/g, " ")));
       return { n: times.length, cells: times.filter((t) => t.cell).length, wrong: wrong.slice(0, 3).map((t) => `${t.at} shown as ${t.text}`) };
     };
-    await page.goto(vizUrl(`/scheduler?tz=${tz}`), { waitUntil: "domcontentloaded" });
+    await page.goto(vizUrl(`/scheduler?${q}`), { waitUntil: "domcontentloaded" });
     const schedReady = await waitFor(page, async () => { const t = await textOf(page, { h1: "Scheduler Status" }); return /NYSE/.test(t) && !/Loading/.test(t); }, 60000, `scheduler in ${city}`);
     const schedText = await textOf(page, { h1: "Scheduler Status" });
     const queued = await readTimes();
     check(
-      `time zone: Scheduler in ${city} time`,
+      `time zone: Scheduler in ${as}`,
       schedReady && schedText.includes(`Current Time (${city})`) && schedText.includes(`Last Run (${city})`) && schedText.includes(`Next Run (${city})`) && queued.wrong.length === 0 && queued.cells > 40,
       queued.wrong.join(" | ") || `${queued.n - queued.cells} queued runs, ${queued.cells} exchanges' next runs`,
     );
-    const bar = await page.evaluate(() => document.querySelector('[data-testid="time-zone-nav"]')?.textContent.trim() ?? "");
-    check(`time zone: the top bar says ${city}'s zone`, label.test(bar), bar);
+    const bar = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="time-zone-nav"]');
+      return { text: el?.textContent.trim() ?? "", clock: el?.getAttribute("data-clock") ?? "" };
+    });
+    check(`time zone: the top bar says ${city}'s zone and the ${hours} clock`, label.test(bar.text) && bar.clock === hours, JSON.stringify(bar));
 
-    await page.goto(vizUrl(`/exchange-hours?tz=${tz}`), { waitUntil: "domcontentloaded" });
+    await page.goto(vizUrl(`/exchange-hours?${q}`), { waitUntil: "domcontentloaded" });
     const hoursReady = await waitFor(page, () => page.evaluate(() => !!document.querySelector("time[data-session-cell]")), 60000, `exchange hours in ${city}`);
     const hoursText = await textOf(page, { h1: "Exchange Hours" });
     const sessions = await readTimes();
     check(
-      `time zone: Exchange Hours in ${city} time`,
+      `time zone: Exchange Hours in ${as}`,
       hoursReady && hoursText.includes(`Open (${city})`) && hoursText.includes(`Close (${city})`) && !/\(ET\)|Eastern/.test(hoursText) && sessions.wrong.length === 0,
       sessions.wrong.join(" | ") || `${sessions.cells} opens and closes`,
     );
 
-    await page.goto(vizUrl(`/inbox?view=starred&tz=${tz}`), { waitUntil: "domcontentloaded" });
+    await page.goto(vizUrl(`/inbox?view=starred&${q}`), { waitUntil: "domcontentloaded" });
     await waitFor(page, async () => /Starred/.test(await textOf(page, '[class*="grid-cols-[15rem_minmax(0,1fr)]"]')), 30000, "starred view");
     await sleep(2000);
     const cards = await readTimes();
-    check(`time zone: Starred cards in ${city} time`, cards.wrong.length === 0, cards.wrong.join(" | ") || `${cards.n} cards`);
+    check(`time zone: Starred cards in ${as}`, cards.wrong.length === 0, cards.wrong.join(" | ") || `${cards.n} cards`);
 
-    await page.goto(vizUrl(`/alerts?tz=${tz}`), { waitUntil: "domcontentloaded" });
+    await page.goto(vizUrl(`/alerts?${q}`), { waitUntil: "domcontentloaded" });
     const alertsReady = await waitFor(page, () => page.evaluate((c) => [...document.querySelectorAll("th")].some((th) => th.textContent.includes(`Last Triggered (${c})`)), city), 60000, `alerts in ${city}`);
     check(`time zone: the Alerts headings say ${city}`, alertsReady);
   }
@@ -1262,10 +1271,32 @@ try {
     check(`time zone: activity by day ends on ${city}'s today`, days.length === 7 && days[6].date === today, `${days[0]?.date} … ${days[6]?.date}, today ${today}`);
   }
   await page.click('[data-testid="time-zone-nav"]');
-  check("time zone: the picker opens", await waitFor(page, () => page.evaluate(() => !!document.querySelector('[data-testid="time-zone-auto"]')), 10000, "time zone picker"));
+  check(
+    "time zone: the picker opens, with the 12-hour / 24-hour switch",
+    await waitFor(page, () => page.evaluate(() => !!document.querySelector('[data-testid="time-zone-auto"]') && !!document.querySelector('[data-testid="clock-24h"]')), 10000, "time zone picker"),
+  );
   await page.screenshot({ path: path.join(OUT, "new-time-zone.png") });
   await page.keyboard.press("Escape");
-  const tzSaves = refused.filter((r) => r.includes("time-zone"));
+
+  // Every page of the section in each clock: no time written the other way. In
+  // 24-hour there is no AM or PM; in 12-hour no hour from 13 to 23.
+  const OTHER_WAY = { "24h": /\b\d{1,2}:\d{2}(?::\d{2})?\s?(?:AM|PM)\b/g, "12h": /\b(?:1[3-9]|2[0-3]):[0-5]\d\b/g };
+  for (const hours of ["24h", "12h"]) {
+    const wrong = [];
+    let opened = 0;
+    for (const p of PAGES) {
+      const at = typeof p.path === "function" ? await p.path() : p.path;
+      const [pp, pq] = at.split("?");
+      await page.goto(vizUrl(`${pp}?${pq ? `${pq}&` : ""}clock=${hours}`), { waitUntil: "domcontentloaded" });
+      if (!(await waitFor(page, async () => p.ready(await textOf(page, p.root)), p.loadMs ?? 90000, `${p.name} in ${hours}`))) continue;
+      opened++;
+      await sleep(p.settle ?? 1500);
+      const found = (await page.evaluate(() => document.body.innerText)).match(OTHER_WAY[hours]);
+      if (found) wrong.push(`${p.name}: ${[...new Set(found)].slice(0, 4).join(", ")}`);
+    }
+    check(`clock: every page in ${hours === "24h" ? "24-hour" : "12-hour"}`, opened === PAGES.length && wrong.length === 0, wrong.join(" | ") || `${opened} of ${PAGES.length} pages`);
+  }
+  const tzSaves = refused.filter((r) => r.includes("time-zone") || r.includes("clock"));
   check("time zone: looking saved nothing", tzSaves.length === 0, tzSaves.join(" | "));
 
   await page.goto(vizUrl("/"), { waitUntil: "domcontentloaded" });

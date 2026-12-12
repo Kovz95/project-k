@@ -5,7 +5,7 @@ import { matchConditionValues, shortValueLabel, valueColumnId } from "@/stock-al
 import { ChartLink } from "@/stock-alerts/viz/chart-link";
 import { TestSetupButton, type TestableSetup } from "@/stock-alerts/viz/test-setup";
 import { ConditionHistoryButton } from "@/stock-alerts/viz/history/condition-history";
-import { formatMatchDate } from "@/lib/timeFormat";
+import { formatMatchDate, type TimeView } from "@/lib/timeFormat";
 
 const facetedFilterFn: FilterFn<ScanMatch> = (row, columnId, filterValue: string[]) => {
   if (!filterValue || filterValue.length === 0) return true;
@@ -15,9 +15,9 @@ facetedFilterFn.autoRemove = (val: unknown) => !val || (Array.isArray(val) && va
 
 /** Match dates filter on the text shown (in the chosen zone), not the stored UTC moment. */
 const matchDateFilterFn =
-  (tz: string): FilterFn<ScanMatch> =>
+  (tv: TimeView): FilterFn<ScanMatch> =>
   (row, columnId, filterValue: string) =>
-    formatMatchDate(row.getValue(columnId), tz)
+    formatMatchDate(row.getValue(columnId), tv)
       .replace(/\s+/g, " ") // Intl puts a narrow space before AM/PM
       .toLowerCase()
       .includes(String(filterValue ?? "").trim().toLowerCase());
@@ -34,7 +34,7 @@ export function getScannerColumns(
   hasMatchDates: boolean,
   valueLabels: string[],
   hasTicker2: boolean,
-  tz: string,
+  tv: TimeView,
   /** The conditions that ran, for "Test this setup" and "How did this do before?". */
   ran: Pick<TestableSetup, "timeframe" | "groups" | "logic"> | null = null
 ): ColumnDef<ScanMatch>[] {
@@ -99,8 +99,8 @@ export function getScannerColumns(
       header: "Match Date",
       enableSorting: true, // by the moment itself
       enableColumnFilter: true,
-      filterFn: matchDateFilterFn(tz),
-      cell: ({ getValue }) => formatMatchDate(getValue(), tz),
+      filterFn: matchDateFilterFn(tv),
+      cell: ({ getValue }) => formatMatchDate(getValue(), tv),
     });
   }
 

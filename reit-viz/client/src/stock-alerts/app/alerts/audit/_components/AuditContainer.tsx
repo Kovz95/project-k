@@ -30,7 +30,7 @@ import { EvaluationLogTab } from "@/stock-alerts/app/alerts/audit/_components/Ev
 import { ErrorsTab } from "@/stock-alerts/app/alerts/audit/_components/ErrorsTab";
 import { FailedDataTab } from "@/stock-alerts/app/alerts/audit/_components/FailedDataTab";
 import { formatStamp, zoneCity } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import type { AuditSummaryRow } from "@/stock-alerts/actions/audit-actions";
 
 // The shared days/alertId/ticker/status filter bar only drives these tabs; the
@@ -45,7 +45,7 @@ const FILTER_BAR_TABS: ReadonlySet<AuditTab> = new Set<AuditTab>([
 export function AuditContainer() {
   const queryClient = useQueryClient();
   const clearMutation = useClearAuditData();
-  const tz = useTimeZone();
+  const tv = useTimeView(), tz = tv.zone;
 
   const [activeTab, setActiveTab] = useAtom(auditActiveTabAtom);
   const [byTickerSeed, setByTickerSeed] = useAtom(auditByTickerSeedAtom);
@@ -126,7 +126,7 @@ export function AuditContainer() {
       "Triggers", "Avg Time (ms)", `Last Check (${zoneCity(tz)})`, `First Check (${zoneCity(tz)})`,
     ];
     // No comma between date and time: it would split the cell.
-    const toStr = (d: Date | undefined) => (d ? formatStamp(d, tz, { seconds: false }).replace(", ", " ") : "");
+    const toStr = (d: Date | undefined) => (d ? formatStamp(d, tv, { seconds: false }).replace(", ", " ") : "");
     const lines = [
       headers.join(","),
       ...rows.map((r: AuditSummaryRow) =>

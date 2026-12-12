@@ -5,7 +5,7 @@
 // night (server/alerts/inboxPost.ts). It was viz's own page at #/alerts, with a
 // bell in the top bar, until docs/alerts-research-setups-overlap-plan.md Step 2.
 import { formatDateTime, formatFull, formatMoment, formatRunAt, formatWeekdayDate, zoneCity } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { CreateAlertButton } from "@/stock-alerts/viz/create-alert";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
@@ -30,7 +30,7 @@ function openChart(subject: string) {
 }
 
 export default function NightlyScreensPage() {
-  const tz = useTimeZone();
+  const tv = useTimeView(), tz = tv.zone;
   // An Inbox card links here on its own screen.
   const linked = Number(useSearchParams().get("screen")) || null;
   const [alerts, setAlerts] = useState<AlertWithUnread[]>([]);
@@ -132,11 +132,11 @@ export default function NightlyScreensPage() {
         {run?.running ? (
           <span className="flex items-center gap-1 text-[11px] text-muted-foreground" data-testid="alerts-running"><Loader2 className="w-3 h-3 animate-spin" /> running {run.done}/{run.total}…</span>
         ) : run?.lastSummary ? (
-          <span className="text-[11px] text-muted-foreground" data-testid="alerts-last-run" title={run.lastFinishedAt ? formatFull(run.lastFinishedAt, tz) : ""}>last run: {run.lastSummary}</span>
+          <span className="text-[11px] text-muted-foreground" data-testid="alerts-last-run" title={run.lastFinishedAt ? formatFull(run.lastFinishedAt, tv) : ""}>last run: {run.lastSummary}</span>
         ) : null}
         {!run?.running && run?.nextScheduledAt && (
-          <span className="text-[11px] text-muted-foreground" data-testid="alerts-next-run" title={formatFull(run.nextScheduledAt, tz)}>
-            next nightly run: {formatRunAt(run.nextScheduledAt, tz)}
+          <span className="text-[11px] text-muted-foreground" data-testid="alerts-next-run" title={formatFull(run.nextScheduledAt, tv)}>
+            next nightly run: {formatRunAt(run.nextScheduledAt, tv)}
           </span>
         )}
         <Button size="sm" variant="outline" className="h-7 text-xs gap-1" disabled={!!run?.running || !alerts.some((a) => a.enabled)} onClick={() => void runNow()} data-testid="alerts-run-all">
@@ -176,8 +176,8 @@ export default function NightlyScreensPage() {
             <span className="text-muted-foreground">{screenKindLabel(a.screenId)}</span>
             {a.unread > 0 && <span className="px-1.5 rounded bg-primary/15 text-primary font-mono" data-testid={`alert-unread-${a.id}`}>{a.unread} new</span>}
             <span className="flex-1" />
-            <span className={`truncate max-w-[22rem] ${a.lastStatus?.startsWith("error") ? "text-destructive" : "text-muted-foreground"}`} title={a.lastRunAt ? formatFull(a.lastRunAt, tz) : ""} data-testid={`alert-status-${a.id}`}>
-              {a.lastRunAt ? `${formatMoment(a.lastRunAt, tz)} · ${a.lastStatus}` : "not run yet"}
+            <span className={`truncate max-w-[22rem] ${a.lastStatus?.startsWith("error") ? "text-destructive" : "text-muted-foreground"}`} title={a.lastRunAt ? formatFull(a.lastRunAt, tv) : ""} data-testid={`alert-status-${a.id}`}>
+              {a.lastRunAt ? `${formatMoment(a.lastRunAt, tv)} · ${a.lastStatus}` : "not run yet"}
             </span>
             <select className="h-6 px-1 bg-background border border-border rounded" value={a.mode} onChange={(e) => void updateAlert(a.id, { mode: e.target.value as "new" | "every" })} data-testid={`alert-mode-${a.id}`}>
               <option value="new">only new</option>
@@ -208,7 +208,7 @@ export default function NightlyScreensPage() {
                   <tbody>
                     {runs.slice(0, 15).map((r) => (
                       <tr key={r.id} data-testid="alert-history-row">
-                        <td className="pr-3">{formatDateTime(r.ran_at, tz)}</td>
+                        <td className="pr-3">{formatDateTime(r.ran_at, tv)}</td>
                         <td className="pr-3">{r.data_date ?? "–"}</td>
                         <td className="pr-3 text-right">{r.error ? "–" : r.hit_count}</td>
                         <td className="pr-3 text-right">{r.error ? "–" : r.new_count}</td>

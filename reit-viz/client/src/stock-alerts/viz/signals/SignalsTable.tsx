@@ -4,6 +4,7 @@ import { Checkbox } from "@/stock-alerts/components/ui/checkbox";
 import { SortableTh } from "@/stock-alerts/components/sortable-th";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/stock-alerts/components/ui/select";
 import { cn } from "@/lib/utils";
+import type { TimeView } from "@/lib/timeFormat";
 import { TF_SHORT } from "@shared/signalNames";
 import type { SignalTable, SignalTableRow } from "./signal-actions";
 import { EdgeCell, LastFired, ReadPicker, share, VerdictBadge } from "./signal-bits";
@@ -32,10 +33,10 @@ function sortValue(r: SignalTableRow, by: string, plain: boolean): number | null
 }
 
 export function SignalsTable({
-  table, tz, plain, onPlain, retired, onRetired, groupBy, onGroupBy, sort, onSort, onOpen,
+  table, tv, plain, onPlain, retired, onRetired, groupBy, onGroupBy, sort, onSort, onOpen,
 }: {
   table: SignalTable;
-  tz: string;
+  tv: TimeView;
   plain: boolean;
   onPlain: (v: boolean) => void;
   retired: boolean;
@@ -113,7 +114,7 @@ export function SignalsTable({
               <td className="hidden text-xs font-normal text-muted-foreground sm:table-cell">each as read</td>
               <td className="text-right tabular-nums" title={table.total.repeats ? `${table.total.repeats.toLocaleString("en-US")} repeats left out` : undefined}>{table.total.fired.toLocaleString("en-US")}</td>
               <td className="text-right tabular-nums">{table.total.firedNames}</td>
-              <td className="whitespace-nowrap text-xs font-normal text-muted-foreground"><LastFired ms={table.total.lastMs} day={table.total.lastDay} tz={tz} /></td>
+              <td className="whitespace-nowrap text-xs font-normal text-muted-foreground"><LastFired ms={table.total.lastMs} day={table.total.lastDay} tv={tv} /></td>
               {table.total.stats.map((h) => <EdgeCell key={h.days} h={h} plain={plain} />)}
               <td className="text-right text-muted-foreground">—</td>
             </tr>
@@ -124,7 +125,7 @@ export function SignalsTable({
                     <td colSpan={7 + table.horizons.length} className="!py-1 text-[11px] font-medium text-muted-foreground">{key}</td>
                   </tr>
                 )}
-                {rows.map((r) => <Row key={r.id} r={r} tz={tz} plain={plain} onOpen={onOpen} />)}
+                {rows.map((r) => <Row key={r.id} r={r} tv={tv} plain={plain} onOpen={onOpen} />)}
               </React.Fragment>
             ))}
           </tbody>
@@ -135,7 +136,7 @@ export function SignalsTable({
   );
 }
 
-function Row({ r, tz, plain, onOpen }: { r: SignalTableRow; tz: string; plain: boolean; onOpen: (id: string) => void }) {
+function Row({ r, tv, plain, onOpen }: { r: SignalTableRow; tv: TimeView; plain: boolean; onOpen: (id: string) => void }) {
   return (
     <tr className={cn("cursor-pointer border-b last:border-0 hover:bg-muted/40", r.retired && "text-muted-foreground")} onClick={() => onOpen(r.id)} data-testid="signal-row" data-signal={r.id}>
       <td className="min-w-[11rem]">
@@ -159,7 +160,7 @@ function Row({ r, tz, plain, onOpen }: { r: SignalTableRow; tz: string; plain: b
       <td className="hidden sm:table-cell" onClick={(e) => e.stopPropagation()}><ReadPicker signal={r} /></td>
       <td className="text-right tabular-nums" title={r.repeats ? `and ${r.repeats.toLocaleString("en-US")} repeats, on days it was still true` : undefined}>{r.fired.toLocaleString("en-US")}</td>
       <td className="text-right tabular-nums">{r.firedNames}</td>
-      <td className="whitespace-nowrap text-xs text-muted-foreground"><LastFired ms={r.lastMs} day={r.lastDay} tz={tz} /></td>
+      <td className="whitespace-nowrap text-xs text-muted-foreground"><LastFired ms={r.lastMs} day={r.lastDay} tv={tv} /></td>
       {r.stats.map((h) => <EdgeCell key={h.days} h={h} plain={plain} />)}
       <td className="text-right tabular-nums" title={`Fires where the stock beat its group by more than usual, in the direction the signal is read, after ${r.judged.days} trading days`}>{share(judgedAt(r)?.beat)}</td>
     </tr>

@@ -29,7 +29,7 @@ import {
   groupConditions,
 } from "@/stock-alerts/lib/inbox-format";
 import { formatEventTime, formatFull, localizeJobLine } from "@/lib/timeFormat";
-import { currentTimeZone, useTimeZone } from "@/lib/timeZone";
+import { currentTimeView, useTimeView } from "@/lib/timeZone";
 import type { InboxNotificationData } from "@/stock-alerts/actions/inbox-actions";
 import { ChannelDot, channelColorFill } from "@/stock-alerts/components/inbox/channel-color";
 
@@ -71,17 +71,17 @@ type CardProps = {
 };
 
 function CardTime({ createdAt }: { createdAt: string | null }) {
-  const tz = useTimeZone();
+  const tv = useTimeView();
   if (!createdAt) return null;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <time dateTime={createdAt} className="shrink-0 text-xs text-muted-foreground tabular-nums">
-          {formatEventTime(createdAt, tz)}
+          {formatEventTime(createdAt, tv)}
         </time>
       </TooltipTrigger>
       <TooltipContent>
-        {formatRelative(createdAt)} · {formatFull(createdAt, tz)}
+        {formatRelative(createdAt)} · {formatFull(createdAt, tv)}
       </TooltipContent>
     </Tooltip>
   );
@@ -115,7 +115,7 @@ function DeliveredChips({ channels }: { channels: CardChannel[] }) {
 
 async function copyText(n: InboxNotificationData) {
   try {
-    await navigator.clipboard.writeText(alertPlainText(n, currentTimeZone()));
+    await navigator.clipboard.writeText(alertPlainText(n, currentTimeView()));
     toast.success(n.system ? "Status message copied." : "Alert copied.");
   } catch {
     toast.error("Couldn't copy to the clipboard.");
@@ -134,7 +134,7 @@ const cardClass = (selected?: boolean) =>
 /** A worker status event: its title, details, timeframe and exchange. */
 function SystemCard({ notification: n, channels, accentChannelId, showChannels, onToggleStar, selected }: CardProps) {
   const ev = n.system!;
-  const tz = useTimeZone();
+  const tv = useTimeView();
   const accent = channels.get(accentChannelId ?? "") ?? n.channelIds.map((id) => channels.get(id)).find(Boolean);
   const accentFill = accent ? channelColorFill(accent.color) : { className: "bg-border", style: undefined };
   const levelFill = LEVEL_FILL[ev.level];
@@ -165,7 +165,7 @@ function SystemCard({ notification: n, channels, accentChannelId, showChannels, 
         <ul className="mt-2 space-y-0.5 text-sm">
           {ev.lines.map((line, i) => (
             <li key={i} className={cn("break-words", i > 0 || ev.level === "info" ? "text-muted-foreground" : "")}>
-              {localizeJobLine(line, tz)}
+              {localizeJobLine(line, tv)}
             </li>
           ))}
         </ul>

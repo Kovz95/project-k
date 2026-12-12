@@ -13,7 +13,7 @@
  * vendor-neutral): one apply projects onto both modes' daily axes.
  */
 import { formatMoment } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, FileSpreadsheet, Loader2, Trash2, Upload, X } from "lucide-react";
@@ -73,7 +73,7 @@ const FH = {
 
 /** Box 2: every workbook in use, as a dropdown; the companies from the picked one + its upload history. */
 function UploadedWorkbooks({ status }: { status: Status | null }) {
-  const tz = useTimeZone();
+  const tv = useTimeView();
   const uploads = status?.uploads ?? [];
   const companies = useMemo(() => Object.entries(status?.companies ?? {}).sort((a, b) => a[0].localeCompare(b[0])), [status]);
   // Workbooks in use (a company's current source) first, then history-only ones.
@@ -136,7 +136,7 @@ function UploadedWorkbooks({ status }: { status: Status | null }) {
                   <tr key={t} className="border-t border-border/50" data-testid={`fund-company-${t}`}>
                     <td className="px-1.5 py-0.5 font-mono">{t}</td>
                     {!selected && <td className="px-1.5 py-0.5 whitespace-nowrap">{c.workbook}</td>}
-                    <td className="px-1.5 py-0.5 whitespace-nowrap text-muted-foreground">{c.uploadedAt ? formatMoment(c.uploadedAt, tz) : ""}</td>
+                    <td className="px-1.5 py-0.5 whitespace-nowrap text-muted-foreground">{c.uploadedAt ? formatMoment(c.uploadedAt, tv) : ""}</td>
                     <td className="px-1.5 py-0.5 text-right tabular-nums">{c.metrics}</td>
                     <td className="px-1.5 py-0.5 whitespace-nowrap">{c.firstPeriod} → {c.lastPeriod} <span className="text-muted-foreground">({c.quarters}Q + {c.years}FY)</span></td>
                     <td className="px-1.5 py-0.5 whitespace-nowrap">{MONTHS[c.fiscalYearEndMonth - 1]} <span className="text-muted-foreground">({c.fyeSource})</span></td>
@@ -167,7 +167,7 @@ function UploadedWorkbooks({ status }: { status: Status | null }) {
                   {shownUploads.map((u, i) => (
                     <tr key={i} className="border-t border-border/50" data-testid={`fund-upload-${i}`}>
                       <td className="px-1.5 py-0.5 whitespace-nowrap">{u.workbook}</td>
-                      <td className="px-1.5 py-0.5 whitespace-nowrap text-muted-foreground">{u.uploadedAt ? formatMoment(u.uploadedAt, tz) : ""}</td>
+                      <td className="px-1.5 py-0.5 whitespace-nowrap text-muted-foreground">{u.uploadedAt ? formatMoment(u.uploadedAt, tv) : ""}</td>
                       <td className="px-1.5 py-0.5">{u.mergeMode}</td>
                       <td className="px-1.5 py-0.5 font-mono">{u.tickers.join(", ")}</td>
                       <td className="px-1.5 py-0.5 text-right tabular-nums">{u.metrics}</td>

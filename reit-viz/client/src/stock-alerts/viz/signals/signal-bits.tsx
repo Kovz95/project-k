@@ -5,7 +5,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/stock-alerts/components/ui/select";
 import { cn } from "@/lib/utils";
-import { formatCalendarDay, formatMoment } from "@/lib/timeFormat";
+import { formatCalendarDay, formatMoment, type TimeView } from "@/lib/timeFormat";
 import { VERDICT_LABEL, VERDICT_RULES, type HorizonStats, type SignalRead, type Verdict } from "@shared/signalStats";
 import { setSignalRead, type SignalInfo, type SignalSource, type SignalVerdict } from "./signal-actions";
 
@@ -137,9 +137,9 @@ export function EdgeCell({ h, plain, className }: { h: HorizonStats; plain?: boo
 }
 
 /** When it last fired: the moment, or the day for a replayed one. */
-export function LastFired({ ms, day, tz }: { ms: number | null; day: string | null; tz: string }) {
+export function LastFired({ ms, day, tv }: { ms: number | null; day: string | null; tv: TimeView }) {
   if (!day) return <span className="text-muted-foreground">—</span>;
-  return <>{ms ? formatMoment(ms, tz) : formatCalendarDay(day)}</>;
+  return <>{ms ? formatMoment(ms, tv) : formatCalendarDay(day)}</>;
 }
 
 /** "28.2", "0.0041". */
