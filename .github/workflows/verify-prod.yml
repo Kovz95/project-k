@@ -240,6 +240,8 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/pp" && cd "$RUNNER_TEMP/pp" && npm init -y > /dev/null && npm i --silent puppeteer-core@25.1.0
           cd "$GITHUB_WORKSPACE/reit-viz"
+          # The sweep reads the page list from App.tsx, outside the sparse checkout.
+          mkdir -p client/src && git show HEAD:reit-viz/client/src/App.tsx > client/src/App.tsx
           CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable)" \
           PUPPETEER_DIR="$RUNNER_TEMP/pp/node_modules/" \
           VERIFY_OUT="$RUNNER_TEMP/shots" \
