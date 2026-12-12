@@ -7,7 +7,7 @@ import { getConditionStrings } from "@/stock-alerts/lib/alert-filters";
 import { alertTickerLabel } from "@/stock-alerts/lib/alert-sort";
 import { ChartLink } from "@/stock-alerts/viz/chart-link";
 import { formatDateTime } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 
 function formatConditions(conditions: unknown): string {
   const parts = getConditionStrings(conditions);
@@ -30,7 +30,7 @@ export function AlertsTableRow({
   columnCount: number;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const tz = useTimeZone();
+  const tv = useTimeView();
   const conditionStrings = getConditionStrings(alert.conditions);
   const hasConditions = conditionStrings.length > 0;
 
@@ -83,8 +83,8 @@ export function AlertsTableRow({
             ))}
           </td>
         )}
-        <td className="p-3 text-xs">{formatDateTime(alert.lastTriggered, tz)}</td>
-        <td className="p-3 text-xs">{formatDateTime(alert.updatedAt, tz)}</td>
+        <td className="p-3 text-xs">{formatDateTime(alert.lastTriggered, tv)}</td>
+        <td className="p-3 text-xs">{formatDateTime(alert.updatedAt, tv)}</td>
       </tr>
       {expanded && (
         <tr className="border-b bg-muted/20">

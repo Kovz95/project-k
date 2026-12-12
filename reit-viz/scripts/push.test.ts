@@ -23,7 +23,7 @@ const { appUrl, buildPayload, deviceWants } = await import("../server/stockAlert
 const { PushWatcher } = await import("../server/stockAlerts/push/watcher");
 const { pushText, batchPing, pingWorthy } = await import("../client/src/stock-alerts/lib/inbox-ping");
 const { sectionHrefFromAppUrl } = await import("../client/src/lib/phoneApp");
-const { zoneForDevice } = await import("../shared/timeZonePref");
+const { viewForDevice, zoneForDevice } = await import("../shared/timeZonePref");
 const { updatePushDevice, subscribePush } = await import("../server/stockAlerts/vizActions/push-actions");
 const { pushStore } = await import("../server/stockAlerts/push/store");
 import type { InboxChannelsData, InboxNotificationData } from "../server/stockAlerts/actions/inbox-actions";
@@ -246,12 +246,22 @@ const skippedJob = (id: number) => {
 };
 const plain = (s: string) => s.replace(/\s+/g, " ");
 
-test("pushText: a job's start in the phone's zone; New York time while that isn't known", () => {
-  const body = (tz?: string) => plain(pushText([skippedJob(1)], tz).body);
+test("pushText: a job's start in the phone's zone and the picked clock; New York time while the zone isn't known", () => {
+  const body = (zone?: string, clock: "12h" | "24h" = "12h") => plain(pushText([skippedJob(1)], zone ? { zone, clock } : undefined).body);
   assert.equal(body("Europe/London"), "FMP hasn't published the 2026-12-10 daily bar yet Started Dec 10, 2026, 9:40:03 PM GMT");
   assert.match(body("Asia/Tokyo"), /Started Dec 11, 2026, 6:40:03 AM JST$/);
+  assert.match(body("Europe/London", "24h"), /Started Dec 10, 2026, 21:40:03 GMT$/);
   assert.match(body(), /Started 2026-12-10 04:40:03 PM ET$/);
-  assert.equal(plain(buildPayload([skippedJob(2)], CHANNELS, Date.now(), "Europe/London").body), body("Europe/London"));
+  assert.equal(plain(buildPayload([skippedJob(2)], CHANNELS, Date.now(), { zone: "Europe/London", clock: "12h" }).body), body("Europe/London"));
+});
+
+test("viewForDevice: the picked zone and clock; 12-hour unless 24-hour is picked", () => {
+  assert.deepEqual(viewForDevice("Asia/Tokyo", "24h", "Europe/London"), { zone: "Asia/Tokyo", clock: "24h" });
+  assert.deepEqual(viewForDevice("auto", null, "Europe/London"), { zone: "Europe/London", clock: "12h" });
+  for (const bad of [undefined, "", "25h", 24, "auto"]) assert.equal(viewForDevice("auto", bad, "Europe/London")?.clock, "12h", String(bad));
+  // No zone known: 12-hour leaves the stored New York line as it is; 24-hour rewrites it in New York time.
+  assert.equal(viewForDevice("auto", "12h", null), undefined);
+  assert.deepEqual(viewForDevice("auto", "24h", null), { zone: "America/New_York", clock: "24h" });
 });
 
 test("zoneForDevice: the zone picked in the app, else the device's own", () => {
@@ -371,7 +381,7 @@ async function until(cond: () => boolean, what: string, ms = 2000) {
   }
 }
 
-function setup(file: string, sendImpl?: (endpoint: string) => { ok: true; status: number } | { ok: false; status: number; gone: boolean; error: string }, timeZonePref?: () => unknown) {
+function setup(file: string, sendImpl?: (endpoint: string) => { ok: true; status: number } | { ok: false; status: number; gone: boolean; error: string }, timeZonePref?: () => unknown, clockPref?: () => unknown) {
   const store = new PushStore(path.join(dir, file));
   const stream = new FakeStream();
   const sent: { endpoint: string; payload: any }[] = [];
@@ -385,6 +395,7 @@ function setup(file: string, sendImpl?: (endpoint: string) => { ok: true; status
       return sendImpl ? sendImpl(target.endpoint) : { ok: true as const, status: 201 };
     },
     timeZonePref,
+    clockPref,
     log: (m) => logs.push(m),
     batchMs: 20,
     retryMinMs: 5,
@@ -493,6 +504,34 @@ test("watcher: a job's time follows the picked zone, else each device's own", as
   assert.deepEqual(await run(3), Array(3).fill("Dec 10, 2026, 10:40:03 PM CET"));
   pref = "broken";
   assert.deepEqual(await run(4), own, "still sent");
+  watcher.stop();
+  await watcher.done;
+});
+
+test("watcher: a job's time follows the picked clock, read before each send", async () => {
+  let clock: unknown = null;
+  const { store, stream, sent, watcher } = setup("w4.json", undefined, () => "auto", () => {
+    if (clock === "broken") throw new Error("no database");
+    return clock;
+  });
+  const c = "https://fcm.googleapis.com/fcm/send/unknown";
+  store.upsert({ endpoint: APPLE, keys: fakeBrowser().keys, name: "iPhone", channels: null, systemAlerts: true, timeZone: "Europe/London" });
+  store.upsert({ endpoint: c, keys: fakeBrowser().keys, name: "Old", channels: null, systemAlerts: true });
+  store.setLastId(1);
+  watcher.ensure();
+  await until(() => stream.calls.length === 1, "the stream");
+  const run = async (id: number) => {
+    sent.length = 0;
+    stream.push(wire(skippedJob(id)));
+    await until(() => sent.length === 2 && store.lastId() === id, `job ${id}`);
+    return [APPLE, c].map((e) => plain(sent.find((s) => s.endpoint === e)!.payload.body).split("Started ")[1]);
+  };
+  const twelve = ["Dec 10, 2026, 9:40:03 PM GMT", "2026-12-10 04:40:03 PM ET"];
+  assert.deepEqual(await run(2), twelve); // nothing picked: 12-hour
+  clock = "24h";
+  assert.deepEqual(await run(3), ["Dec 10, 2026, 21:40:03 GMT", "Dec 10, 2026, 16:40:03 EST"]);
+  clock = "broken";
+  assert.deepEqual(await run(4), twelve, "still sent, in 12-hour");
   watcher.stop();
   await watcher.done;
 });

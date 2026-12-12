@@ -15,8 +15,8 @@ import { Skeleton } from "@/stock-alerts/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/stock-alerts/components/ui/toggle-group";
 import { usePathname, useRouter, useSearchParams } from "@/stock-alerts/lib/nav";
 import { cn } from "@/lib/utils";
-import { formatCalendarDay, formatMoment } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { formatCalendarDay, formatMoment, type TimeView } from "@/lib/timeFormat";
+import { useTimeView } from "@/lib/timeZone";
 import { VERDICT_HORIZON, VERDICT_LABEL, VERDICT_RULES } from "@shared/signalStats";
 import { getSignalTable, type SignalQuery, type SignalTable } from "@/stock-alerts/viz/signals/signal-actions";
 import { csvPct, downloadCsv, SERIES_VARS, SIGNALS_KEY } from "@/stock-alerts/viz/signals/signal-bits";
@@ -63,7 +63,7 @@ function loadSettings(): Settings {
 }
 
 export default function SignalPerformancePage() {
-  const tz = useTimeZone();
+  const tv = useTimeView();
   const [s, setS] = React.useState<Settings>(loadSettings);
   const set = (patch: Partial<Settings>) => setS((old) => ({ ...old, ...patch }));
   React.useEffect(() => {
@@ -190,7 +190,7 @@ export default function SignalPerformancePage() {
           )}
           <SignalsTable
             table={t}
-            tz={tz}
+            tv={tv}
             plain={s.plain}
             onPlain={(plain) => set({ plain })}
             retired={s.retired}
@@ -204,7 +204,7 @@ export default function SignalPerformancePage() {
         </div>
       )}
 
-      {t && <Notes table={t} source={s.source} since={since} tz={tz} />}
+      {t && <Notes table={t} source={s.source} since={since} tv={tv} />}
 
       <SignalDetailSheet id={open} query={query} onClose={() => setOpen(null)} />
     </div>
@@ -230,7 +230,7 @@ function Headline({ table }: { table: SignalTable | undefined }) {
   );
 }
 
-function Notes({ table, source, since, tz }: { table: SignalTable; source: Settings["source"]; since: string | null; tz: string }) {
+function Notes({ table, source, since, tv }: { table: SignalTable; source: Settings["source"]; since: string | null; tv: TimeView }) {
   return (
     <div className="max-w-4xl space-y-1.5 text-xs text-muted-foreground" data-testid="signals-notes">
       <p>
@@ -251,7 +251,7 @@ function Notes({ table, source, since, tz }: { table: SignalTable; source: Setti
         {source === "replay"
           ? "The replay runs today's signals over past prices of today's names. Names that failed or were bought out since aren't in it, which flatters buying."
           : "Your alerts: every trigger the app recorded, with what it measured at the time."}
-        {since && ` From ${formatCalendarDay(since)}.`} Prices to {formatCalendarDay(table.pricesTo)}, worked out {formatMoment(table.computedAtMs, tz)}.
+        {since && ` From ${formatCalendarDay(since)}.`} Prices to {formatCalendarDay(table.pricesTo)}, worked out {formatMoment(table.computedAtMs, tv)}.
       </p>
     </div>
   );

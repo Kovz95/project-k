@@ -13,7 +13,7 @@ import { Timeframe } from "../../../../../../server/stockAlerts/gen/price/v1/pri
 import { ScannerResultChart, type ChartMarker } from "@/stock-alerts/app/scanner/_components/ScannerResultChart";
 import { ResponseAnalogPanel } from "@/stock-alerts/app/scanner/_components/ResponseAnalogPanel";
 import { formatMatchDate } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { isResponseAnalogCondition, useResponseAnalogs } from "@/stock-alerts/lib/hooks/useResponseAnalogs";
 
 function timeframeLabel(tf: Timeframe): string {
@@ -37,7 +37,7 @@ type Props = {
 };
 
 export function ScannerResultChartDialog({ match, conditions, timeframe, onOpenChange }: Props) {
-  const tz = useTimeZone();
+  const tv = useTimeView();
   const open = match !== null;
   const tvUrl = match
     ? `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(match.ticker)}`
@@ -117,7 +117,7 @@ export function ScannerResultChartDialog({ match, conditions, timeframe, onOpenC
               <DialogDescription className="flex flex-wrap items-center gap-3">
                 <span>
                   {match.exchange}
-                  {match.matchDate ? ` · matched ${formatMatchDate(match.matchDate, tz)}` : ""}
+                  {match.matchDate ? ` · matched ${formatMatchDate(match.matchDate, tv)}` : ""}
                 </span>
                 <a
                   href={tvUrl}

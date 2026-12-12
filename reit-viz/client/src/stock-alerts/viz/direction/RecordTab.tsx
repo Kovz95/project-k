@@ -4,7 +4,7 @@ import * as React from "react";
 import type { Stat } from "@/lib/dailyRankRecord";
 import { DIR_HORIZONS, type DirHorizon, type DirRecordPart, type DirectionRecord } from "@/lib/directionRecord";
 import { formatCalendarDay, formatMoment } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { cn } from "@/lib/utils";
 import { Choice } from "./direction-bits";
 
@@ -69,7 +69,7 @@ function Part({ p, h }: { p: DirRecordPart; h: DirHorizon }) {
 }
 
 export function RecordTab({ record, busy }: { record: DirectionRecord | null; busy: boolean }) {
-  const tz = useTimeZone();
+  const tv = useTimeView();
   const [h, setH] = React.useState<DirHorizon>(5);
   return (
     <div className="max-w-4xl space-y-4" data-testid="direction-record">
@@ -107,7 +107,7 @@ export function RecordTab({ record, busy }: { record: DirectionRecord | null; bu
             </p>
             <p>
               The rebuilt lists are one every {record.everyWeeks === 1 ? "week" : `${record.everyWeeks} weeks`}, from today&apos;s {record.names} names and as far back as their hourly prices go.
-              Names that failed or were bought out since aren&apos;t in them. Worked out {formatMoment(record.at, tz)}.
+              Names that failed or were bought out since aren&apos;t in them. Worked out {formatMoment(record.at, tv)}.
             </p>
           </div>
         </>

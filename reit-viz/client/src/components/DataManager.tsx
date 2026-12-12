@@ -1,5 +1,5 @@
 import { formatMoment } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { usePersistedExpanded, useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useState, useRef, useCallback, useMemo, useEffect } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -69,7 +69,7 @@ type UploadMode = "replace" | "merge" | "update";
 type ConflictStep = "idle" | "uploading" | "preview" | "resolving" | "merging" | "done";
 
 export default function DataManager() {
-  const tz = useTimeZone();
+  const tv = useTimeView();
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<DataStatus | null>(null);
   const [loading, setLoading] = useState(false);
@@ -960,7 +960,7 @@ export default function DataManager() {
               <div>
                 <span className="text-muted-foreground">Last updated:</span>{" "}
                 <span className="font-medium">
-                  {status.lastUpdated ? formatMoment(status.lastUpdated, tz) : "never (no upload in this mode)"}
+                  {status.lastUpdated ? formatMoment(status.lastUpdated, tv) : "never (no upload in this mode)"}
                 </span>
               </div>
             </div>
@@ -1473,7 +1473,7 @@ export default function DataManager() {
                                   <div className={`text-[10px] flex gap-3 mt-0.5 ${wbStale ? "text-red-400 dark:text-red-400/85" : "text-muted-foreground"}`}>
                                     <span>{wb.tickers.length} ticker{wb.tickers.length !== 1 ? "s" : ""}</span>
                                     <span>{formatBytes(wb.totalSize)}</span>
-                                    <span>{formatMoment(wb.uploadedAt, tz)}</span>
+                                    <span>{formatMoment(wb.uploadedAt, tv)}</span>
                                   </div>
                                 </div>
                               </button>

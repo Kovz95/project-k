@@ -2,7 +2,7 @@
 // night by comparing every pair, with each stock's own up/down reading beside its place. The ranking
 // is made on the server (server/dailyRanks); this page shows it, its history and whether it works.
 import { formatEventTime, formatRunAt } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { useEffect, useMemo, useState } from "react";
 import { Compass, Download, Loader2, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -55,7 +55,7 @@ function SetupView({ setup, tab, running, waiting }: { setup: DailySetupInfo; ta
 }
 
 function Loaded({ d, setup, tab }: { d: DailyLatest; setup: DailySetupInfo; tab: Tab }) {
-  const tz = useTimeZone();
+  const tv = useTimeView();
   const rows = useTodayRows(d);
   const proof = testSentence(d.test);
   const metrics = useMemo(() => setup.spec.judging.specs.map((s) => s.series?.metric).filter((m): m is string => !!m), [setup]);
@@ -68,7 +68,7 @@ function Loaded({ d, setup, tab }: { d: DailyLatest; setup: DailySetupInfo; tab:
           {metrics.length > 0 && <ValuationAsOfChip metrics={metrics} tickers={tickers} />}
           <Hinted id="dr-csv"><button type="button" onClick={() => exportCsv(d, rows)} className="inline-flex items-center gap-1 hover:text-foreground" data-testid="dr-csv"><Download className="w-3 h-3" /> CSV</button></Hinted>
         </div>
-        {setup.last && !setup.last.ok && <p className="text-red-600 dark:text-red-400" data-testid="dr-failed">The last run ({formatEventTime(setup.last.at, tz)}) failed: {setup.last.status}. This is the list before it.</p>}
+        {setup.last && !setup.last.ok && <p className="text-red-600 dark:text-red-400" data-testid="dr-failed">The last run ({formatEventTime(setup.last.at, tv)}) failed: {setup.last.status}. This is the list before it.</p>}
         {tab === "today" && <p className={proof.proof === "none" ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground"} data-testid="dr-proof">{proof.text}</p>}
       </div>
       {tab === "today" ? <TodayTab d={d} setup={setup} rows={rows} /> : tab === "sizes" ? <SizesTab d={d} setup={setup} rows={rows} /> : tab === "history" ? <OverTimeTab d={d} setup={setup} /> : <RecordTab d={d} setup={setup} />}
@@ -77,7 +77,7 @@ function Loaded({ d, setup, tab }: { d: DailyLatest; setup: DailySetupInfo; tab:
 }
 
 export default function DailyRanks() {
-  const tz = useTimeZone();
+  const tv = useTimeView();
   const { toast } = useToast();
   const q = useDailySetups();
   const setups = q.data?.setups ?? [], state = q.data?.state;
@@ -129,7 +129,7 @@ export default function DailyRanks() {
               <Hinted id="dr-run"><Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={running || waiting} onClick={() => void attempt(() => runSetupNow(setup.id), "Couldn't start it")} data-testid="dr-run">{running || waiting ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <Play className="w-3 h-3 mr-1" />}{running ? "Ranking…" : waiting ? "Waiting…" : "Run now"}</Button></Hinted>
               <Hinted id="dr-delete"><Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => { if (window.confirm(`Remove “${setup.name}”? Its ${setup.lists} saved days go with it.`)) void attempt(async () => { await deleteSetup(setup.id); setPicked(0); }, "Couldn't remove it"); }} data-testid="dr-delete" aria-label={`Remove ${setup.name}`}><Trash2 className="w-3 h-3" /></Button></Hinted>
               <Hinted id="dr-nightly" span><label className="inline-flex items-center gap-1.5 cursor-pointer"><Switch checked={setup.enabled} onCheckedChange={(v) => void attempt(() => saveSetup({ id: setup.id, enabled: v }), "Couldn't change it")} data-testid="dr-nightly" className="scale-75" />Every trading night</label></Hinted>
-              {setup.enabled && state?.nextScheduledAt && <span className="hidden md:inline" data-testid="dr-next">· next {formatRunAt(state.nextScheduledAt, tz)}</span>}
+              {setup.enabled && state?.nextScheduledAt && <span className="hidden md:inline" data-testid="dr-next">· next {formatRunAt(state.nextScheduledAt, tv)}</span>}
             </div>
           </div>
         )}

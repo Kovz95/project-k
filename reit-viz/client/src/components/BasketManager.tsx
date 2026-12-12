@@ -6,7 +6,7 @@
 // the actual per-metric aggregation math is visible on this page too.
 
 import { formatMoment } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { usePersistedExpanded, useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { createWallFromTickers } from "@/lib/walls";
@@ -110,7 +110,7 @@ function BasketCard({
   selected: boolean;
   onToggleSelect: (id: string) => void;
 }) {
-  const tz = useTimeZone();
+  const tv = useTimeView();
   const { baskets, updateBasket, deleteBasket, addBasket } = useBaskets();
   const [expanded, setExpanded] = usePersistedExpanded<boolean>(`basket-card:${basket.id}`, false);
   // Baskets saved with row ids (054052) still read as listings.
@@ -566,8 +566,8 @@ function BasketCard({
 
           {/* Metadata */}
           <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-[9px] font-mono text-muted-foreground border-t border-border/60 pt-2">
-            <span>Created {formatMoment(basket.createdAt, tz)}</span>
-            <span>Updated {formatMoment(basket.updatedAt, tz)}</span>
+            <span>Created {formatMoment(basket.createdAt, tv)}</span>
+            <span>Updated {formatMoment(basket.updatedAt, tv)}</span>
             <span className="truncate">id {basket.id}</span>
           </div>
         </div>

@@ -10,14 +10,15 @@ import { PushWatcher } from "./watcher";
 
 let watcher: PushWatcher | null = null;
 
-/** `timeZonePref` reads the app's saved time zone choice, for the times in a notification. */
-export function startPushWatcher(timeZonePref?: () => unknown): PushWatcher {
+/** `timeZonePref` and `clockPref` read the app's saved time zone and clock choices, for the times in a notification. */
+export function startPushWatcher(timeZonePref?: () => unknown, clockPref?: () => unknown): PushWatcher {
   watcher ??= new PushWatcher({
     store: pushStore(),
     stream: (req, opts) => inboxClient.streamNotifications(req, opts),
     listChannels: listInboxChannels,
     send: (target, payload) => sendPush(target, payload),
     timeZonePref,
+    clockPref,
   });
   watcher.ensure();
   return watcher;

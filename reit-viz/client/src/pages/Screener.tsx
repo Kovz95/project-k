@@ -122,7 +122,7 @@ import { PS, PSH } from "@/lib/columns/pairStats";
 
 import { screenAlertConditions, splitConditions, type AlertScanReport } from "@/lib/screenerAlertScan";
 import { formatMatchDate } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { AlertConditionEditor, AlertScanNote } from "@/stock-alerts/viz/alert-scan/alert-condition";
 import { ALERT_TIMEFRAME_LABELS, conditionsProblem, hasMatchDate, isAlertCondition, newAlertTests, CONDITION_FREQS, condFreqOf, conditionNeedsWorkbook, isPriceField, DEFAULT_METRIC, INDICATOR_TYPES, ENGINE_MA_TYPES, INDICATOR_DEFAULTS, SOURCE_TYPES, OPERATORS, OPERATOR_LABELS, LOOKBACK_OPTIONS, LOOKBACK_PRESETS, CONDITION_UNITS_VERSION, isUnitsV2RescaledMetric, LEVEL_INDICATORS, SCALE_LINEAR_INDICATORS, leftRescaledInV2, migrateConditionUnits, newCondition, SCREENER_TEMPLATES, applyIndicator, screenerIndicatorHandoff, screenerChartConfig, resolveSourceSeries, percentileRank, compareOp, getLookbackRange, cutDatesAsOf, evaluateCondition, conditionLabel, fmtValue, INDICATOR_GROUPS, type IndicatorType, type SourceType, type Operator, type RightType, type IndicatorConfig, type LookbackMode, type ScreenerCondition, type RvVerdict, type ScreenerResult, type ScreenerTemplate, screenTicker } from "@/lib/stockScreenerEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
@@ -895,7 +895,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
   // What the alert engine said about the last run's alert conditions, and viz's own last day.
   const [alertScan, setAlertScan] = useState<(AlertScanReport & { ownDate: string | null }) | null>(null);
   const [askingEngine, setAskingEngine] = useState(false);
-  const timeZone = useTimeZone();
+  const tv = useTimeView();
   const [pairsMetricA, setPairsMetricA] = useState("close");
   const [pairsMetricB, setPairsMetricB] = useState("close");
   const [pairsZWindow, setPairsZWindow] = useState(60);
@@ -2367,7 +2367,7 @@ export default function Screener({ initialMode }: { initialMode?: ScreenerMode }
                                     {text || "—"}
                                   </td>,
                                   <td key={`${cond.id}-date`} className="px-2 py-1.5 text-right font-mono tabular-nums text-muted-foreground text-[10px] whitespace-nowrap">
-                                    {row.matchDates?.[cond.id] ? formatMatchDate(row.matchDates[cond.id], timeZone) : "—"}
+                                    {row.matchDates?.[cond.id] ? formatMatchDate(row.matchDates[cond.id], tv) : "—"}
                                   </td>,
                                 ];
                               }

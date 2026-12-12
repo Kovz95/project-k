@@ -160,6 +160,13 @@ first line still names the Next file they came from. How it fits together:
   written in the zone picked in the app, else the one the phone last reported (`shared/timeZonePref.ts`). Day counts ("triggered today", the trigger filters)
   send the zone to alert_service, which works out where each day starts (`apps/grpc/alert_service/days.go`). Tests:
   `npx tsx --test reit-viz/scripts/time-zone.test.ts`.
+  **12-hour or 24-hour** (`reit-viz/docs/clock-format-plan.md`): a switch in the same popover (and the phone's More tab),
+  saved for every device (`reit-viz:clock:v1`, default 12-hour). A formatter that writes a time of day takes
+  `useTimeView()` (`{ zone, clock }`, one object per pair, so memos keyed on it rerun), not the bare zone: the type-check
+  finds a call that forgets. Wall-clock readings (Market Hours, an exchange's hours, the scheduler's "Close (local)" text)
+  go through `formatWallClock` / `wallClockText`; help tips through `localizeHelpTimes`. Downloaded files stay 24-hour.
+  `?clock=24h` sets one page load. The source test also fails on `hourCycle`, `hour12` or an "AM"/"PM" literal outside
+  `timeFormat.ts`. Check every page in both clocks: `verify-prod.yml what=clock` (`scripts/clock-sweep.mjs`).
 - Check with `node reit-viz/scripts/verify-stock-alerts.mjs [vizBase]`
   (read-only; opens each page and runs its steps, checking that each renders
   its data; it presses Add Alert's save, blocked in the browser, to check what

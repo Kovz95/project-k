@@ -29,8 +29,8 @@ import { toast } from "sonner";
 import type { Timeframe } from "@/stock-alerts/lib/hooks/useScheduler";
 import { updatePrices } from "@/stock-alerts/actions/price-database-actions";
 import { ArrowUp, ArrowDown, ArrowUpDown } from "lucide-react";
-import { formatClockSeconds, formatDate, formatFull, formatRunCell, zoneCity } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { formatClockSeconds, formatDate, formatFull, formatRunCell, formatWallClockText, zoneCity, type TimeView } from "@/lib/timeFormat";
+import { useTimeView } from "@/lib/timeZone";
 
 // PriceService Timeframe enum values (server/stockAlerts/gen/price/v1/price.ts):
 // TIMEFRAME_HOURLY=1, TIMEFRAME_DAILY=2, TIMEFRAME_WEEKLY=3, TIMEFRAME_MONTHLY=4
@@ -85,18 +85,19 @@ type LastRunDisplay = { relative: string; time: string | null; full: string | nu
 // label and the clock time (in the chosen zone, which the heading names) inline on
 // one line; `full` is the complete date+time, kept as a title for extra context. When there is no run
 // on record, returns a "Never run" placeholder.
-function formatLastRun(row: ExchangeScheduleRow, nowMs: number, tz: string): LastRunDisplay {
+function formatLastRun(row: ExchangeScheduleRow, nowMs: number, tv: TimeView): LastRunDisplay {
   if (!row.lastRunStart) return { relative: "Never run", time: null, full: null };
   const d = new Date(row.lastRunStart);
   if (Number.isNaN(d.getTime())) return { relative: "Never run", time: null, full: null };
   return {
-    relative: formatRelativeTime(d, nowMs, tz),
-    time: formatClockSeconds(d, tz),
-    full: formatFull(d, tz),
+    relative: formatRelativeTime(d, nowMs, tv.zone),
+    time: formatClockSeconds(d, tv),
+    full: formatFull(d, tv),
   };
 }
 
-// clockToMinutes parses a "h:mm AM/PM" label into minutes-since-midnight so
+// clockToMinutes parses the scheduler's "h:mm AM/PM" text (it writes Close
+// (local) that way; the page shows it in the chosen clock) into minutes-since-midnight so
 // "Close (local)" sorts chronologically rather than alphabetically. Blank or
 // "—" values sort to the bottom (ascending).
 function clockToMinutes(s: string): number {
@@ -131,11 +132,11 @@ const SORT_ACCESSORS: Record<string, (r: ExchangeScheduleRow) => number | string
 };
 
 // A coming run or candle close, in the chosen zone (which the heading names).
-function RunTime({ unix, tz, now }: { unix: number; tz: string; now: Date }) {
+function RunTime({ unix, tv, now }: { unix: number; tv: TimeView; now: Date }) {
   const at = new Date(unix * 1000);
   return (
-    <time dateTime={at.toISOString()} title={formatFull(at, tz)} data-run-cell>
-      {formatRunCell(at, tz, now)}
+    <time dateTime={at.toISOString()} title={formatFull(at, tv)} data-run-cell>
+      {formatRunCell(at, tv, now)}
     </time>
   );
 }
@@ -186,7 +187,7 @@ const REGIONS = ["All", "Asia-Pacific", "Europe", "Americas"] as const;
 export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
   const { data, isLoading, error } = useExchangeSchedule(timeframe);
   const schedule = data?.rows;
-  const tz = useTimeZone();
+  const tv = useTimeView(), tz = tv.zone;
   const unscheduledAlerts = data?.unscheduledAlerts ?? 0;
   const evaluate = useEvaluateExchange();
   const runJob = useRunExchangeJob();
@@ -550,7 +551,7 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
                       <>
                         <TableCell className="tabular-nums">
                           {row.nextRunUnix ? (
-                            <RunTime unix={row.nextRunUnix} tz={tz} now={now} />
+                            <RunTime unix={row.nextRunUnix} tv={tv} now={now} />
                           ) : row.isOpen && !row.hourlyNeeded ? (
                             <span className="text-muted-foreground">No hourly alerts</span>
                           ) : (
@@ -558,16 +559,16 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
                           )}
                         </TableCell>
                         <TableCell className="tabular-nums">
-                          {row.nextCandleUnix ? <RunTime unix={row.nextCandleUnix} tz={tz} now={now} /> : "—"}
+                          {row.nextCandleUnix ? <RunTime unix={row.nextCandleUnix} tv={tv} now={now} /> : "—"}
                         </TableCell>
                         <TableCell className="tabular-nums">{row.candleClose || "—"}</TableCell>
                       </>
                     ) : (
                       <>
                         <TableCell className="whitespace-nowrap tabular-nums">
-                          {row.nextRunUnix ? <RunTime unix={row.nextRunUnix} tz={tz} now={now} /> : "—"}
+                          {row.nextRunUnix ? <RunTime unix={row.nextRunUnix} tv={tv} now={now} /> : "—"}
                         </TableCell>
-                        <TableCell className="tabular-nums">{row.localClose}</TableCell>
+                        <TableCell className="tabular-nums">{formatWallClockText(row.localClose, tv.clock)}</TableCell>
                       </>
                     )}
                     <TableCell className="text-xs">{row.localTz}</TableCell>
@@ -578,7 +579,7 @@ export function ExchangeScheduleTable({ timeframe }: { timeframe: Timeframe }) {
                     </TableCell>
                     <TableCell className="whitespace-nowrap">
                       {(() => {
-                        const lr = formatLastRun(row, effectiveNow, tz);
+                        const lr = formatLastRun(row, effectiveNow, tv);
                         return lr.time ? (
                           <span title={lr.full ?? undefined} className="tabular-nums">
                             {lr.relative}

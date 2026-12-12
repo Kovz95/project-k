@@ -1,6 +1,6 @@
 // Reconstructed from recovered-bundle/index-CsG73Aq_.js (component Cqe) on 2026-06-17
 import { formatMoment } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
   Dialog,
@@ -98,7 +98,7 @@ export default function WorkspaceManager({
   onSetActiveWorkspaceId: onSetActiveIdProp,
   compact = false,
 }: WorkspaceManagerProps) {
-  const tz = useTimeZone();
+  const tv = useTimeView();
   const { serializeAll, restoreAll } = useWorkspaceContext();
   const universe = useUniverse();
   const [activeIdLocal, setActiveIdLocal] = useState<number | null>(readActiveId);
@@ -529,7 +529,7 @@ export default function WorkspaceManager({
         </div>
         <div className="text-[10px] text-muted-foreground flex items-center gap-1 mt-0.5">
           <Clock className="w-3 h-3" />
-          {formatMoment(ws.updatedAt, tz)}
+          {formatMoment(ws.updatedAt, tv)}
         </div>
       </div>
       <Button

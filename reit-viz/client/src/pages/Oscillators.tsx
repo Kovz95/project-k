@@ -1,6 +1,6 @@
 // Reconstructed from recovered-bundle/Oscillators-BTlPqSR6.js on 2026-06-12
 import { formatResearchBar } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
 import { RankMinSignals, useRankMinSignals, useRankWorkspace, rankPresetProps, OPTIMIZER_RANK_BY_VALUES } from "@/components/RankMinSignals";
 import { optHeader, optFilterLabel, optHelp } from "@/lib/optimizerColumns";
@@ -252,7 +252,7 @@ const stochCfgLabel = (closeOnly: boolean, kLen: number, sk: number, sd: number,
   `${closeOnly ? "Stoch close-only" : "Stoch"}(${kLen},${sk},${sd}) ${os}/${ob}`;
 
 export default function Oscillators() {
-  const tz = useTimeZone();
+  const tv = useTimeView();
   const [allTickers, setAllTickers] = useState<any[]>([]);
   const [selectedTicker, setSelectedTicker] = useState("");
   const [lastFetchTime, setLastFetchTime] = useState<number | null>(null);
@@ -2420,7 +2420,7 @@ export default function Oscillators() {
                                       className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground hover:bg-accent disabled:opacity-40"
                                     ><Filter className="w-3 h-3" /> Screen</button></Hinted>
                                     {firing && (
-                                      <span className="text-[9px] font-mono text-muted-foreground" title={firing.lastDate ? `Last fired ${formatResearchBar(firing.lastDate, tz)}` : "Never fired"}>
+                                      <span className="text-[9px] font-mono text-muted-foreground" title={firing.lastDate ? `Last fired ${formatResearchBar(firing.lastDate, tv)}` : "Never fired"}>
                                         {firing.barsAgo === null ? "never" : firing.barsAgo === 0 ? "fires today" : `${firing.barsAgo}b ago`}
                                       </span>
                                     )}

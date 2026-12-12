@@ -1,5 +1,5 @@
 import { formatMoment } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -505,7 +505,7 @@ function MacroPane({
 
 // ── Main Macro Page ──
 export default function Macro() {
-  const tz = useTimeZone();
+  const tv = useTimeView();
   const qc = useQueryClient();
   const [panes, setPanes] = useState<Pane[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>(["DGS2", "DGS5", "DGS10", "DGS30"]);
@@ -1032,7 +1032,7 @@ export default function Macro() {
           <span className="text-[10px] text-muted-foreground">
             {selectedIds.length} series · {panes.length} pane{panes.length !== 1 ? "s" : ""}
             {refreshMutation.data && (
-              <> · Last refresh: {formatMoment(refreshMutation.data.timestamp, tz)}</>
+              <> · Last refresh: {formatMoment(refreshMutation.data.timestamp, tv)}</>
             )}
           </span>
           <span className="text-[10px] text-muted-foreground dark:text-muted-foreground/85">· Source: FRED (St. Louis Fed)</span>

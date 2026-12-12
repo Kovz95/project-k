@@ -15,7 +15,7 @@ import {
 import type { IChartApi, ISeriesApi, Time, SeriesMarker } from "lightweight-charts";
 import { createThemedChart } from "@/lib/themedChart";
 import { applyHourlyTimeLabels, barTimeText } from "@/lib/chartTimeAxis";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import type { PlottedSeries, ChartConfig } from "@/pages/Dashboard";
 import { getDates, canonicalMetric, formatMetricDisplay, metricDecimals } from "@/lib/dataService";
 import { fundamentalInfo } from "@/lib/metricCatalog";
@@ -5805,11 +5805,11 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
 
   // Hourly bars are moments: the axis and the crosshair show them in the chosen
   // time zone (docs/time-zone-plan.md). Any other bar is a date.
-  const timeZone = useTimeZone();
+  const tv = useTimeView();
   useEffect(() => {
     const chart = chartRef.current;
-    if (chart && chartReady && intraday) applyHourlyTimeLabels(chart, timeZone);
-  }, [intraday, chartReady, timeZone]);
+    if (chart && chartReady && intraday) applyHourlyTimeLabels(chart, tv);
+  }, [intraday, chartReady, tv]);
 
   // ── Restore persisted trendline seeds for the active ticker ──
   useEffect(() => {
@@ -6736,7 +6736,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           style={{ top: colorByMetric ? 44 : 26 }}
           data-testid={`chart-pane-${paneId}-readout`}
         >
-          <span className="text-muted-foreground dark:text-muted-foreground/85">{barTimeText(hoverReadout.time, timeZone)}</span>
+          <span className="text-muted-foreground dark:text-muted-foreground/85">{barTimeText(hoverReadout.time, tv)}</span>
           {(() => { const bases = compareBases(); return hoverReadout.items.map((it, i) => {
             const period = periodTextByLabel.get(it.label)?.get(it.asOf ?? hoverReadout.time);
             // Compare %: the change since the left edge of the view (what the axis shows); the

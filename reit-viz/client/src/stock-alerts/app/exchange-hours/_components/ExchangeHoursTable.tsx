@@ -23,8 +23,8 @@ import { Skeleton } from "@/stock-alerts/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/stock-alerts/components/ui/tooltip";
 import { ChevronUp, ChevronDown, ChevronsUpDown } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useTimeZone } from "@/lib/timeZone";
-import { dayInZone, formatClock, formatDayClock, formatWallClock as to12h, sessionTime, zoneCity, zoneLabel, type SessionTime } from "@/lib/timeFormat";
+import { useTimeView } from "@/lib/timeZone";
+import { dayInZone, formatClock, formatDayClock, formatWallClock, sessionTime, zoneCity, zoneLabel, type Clock, type SessionTime, type TimeView } from "@/lib/timeFormat";
 import { useExchangeHours, type ExchangeHoursData } from "@/stock-alerts/lib/hooks/useScheduler";
 
 type Row = ExchangeHoursData["rows"][number];
@@ -65,11 +65,12 @@ const NO_HOURS: Hours = { open: null, close: null, earlyClose: null };
  * The session each row shows: today's while the exchange is open (or closing
  * early today), else the next one, so a clock change in between is counted.
  */
-function hoursIn(row: Row, tz: string, nowMs: number): Hours {
+function hoursIn(row: Row, tv: TimeView, nowMs: number): Hours {
+  const tz = tv.zone;
   if (!row.supported || !row.timezone) return NO_HOURS;
   const next = !row.isOpen && !row.isHalfDay && row.nextOpenUnix;
   const day = dayInZone(next ? row.nextOpenUnix * 1000 : nowMs, row.timezone);
-  const at = (hhmm: string) => sessionTime(day, hhmm, row.timezone, tz);
+  const at = (hhmm: string) => sessionTime(day, hhmm, row.timezone, tv);
   return { open: at(row.openLocal), close: at(row.closeLocal), earlyClose: row.isHalfDay ? at(row.earlyCloseLocal) : null };
 }
 
@@ -128,10 +129,10 @@ function formatTimeUntilOpen(row: Row, nowMs: number): string {
 }
 
 /** Absolute next-open time (exchange-local + the chosen zone) for the countdown tooltip, or null. */
-function formatNextOpen(row: Row, tz: string): string | null {
+function formatNextOpen(row: Row, tv: TimeView): string | null {
   if (!row.supported || row.isOpen || !row.nextOpenUnix) return null;
   const at = row.nextOpenUnix * 1000;
-  return `Opens ${formatDayClock(at, row.timezone || "UTC")} local · ${formatDayClock(at, tz)} ${zoneLabel(tz, at)}`;
+  return `Opens ${formatDayClock(at, { zone: row.timezone || "UTC", clock: tv.clock })} local · ${formatDayClock(at, tv)} ${zoneLabel(tv.zone, at)}`;
 }
 
 const STATUS_CHIPS: { value: StatusFilter; label: string }[] = [
@@ -167,19 +168,19 @@ function StatusBadge({ row }: { row: Row }) {
 }
 
 /** "Close (local)" cell content: shows the early close (amber) on a half-day, else the regular close. */
-function closeDisplay(row: Row, regular: string, early: string) {
+function closeDisplay(row: Row, regular: string, early: string, clock: Clock) {
   if (!row.supported) return "—";
   if (row.isHalfDay && early) {
     return (
       <span
         className="text-amber-600 dark:text-amber-400"
-        title={`Early close today · regular ${to12h(regular)}`}
+        title={`Early close today · regular ${formatWallClock(regular, clock)}`}
       >
-        {to12h(early)}
+        {formatWallClock(early, clock)}
       </span>
     );
   }
-  return to12h(regular);
+  return formatWallClock(regular, clock);
 }
 
 /** A compact text filter input rendered under a column header. */
@@ -289,7 +290,7 @@ function SortableHeader({
 
 export function ExchangeHoursTable() {
   const { data, isLoading, error, dataUpdatedAt } = useExchangeHours();
-  const tz = useTimeZone();
+  const tv = useTimeView(), tz = tv.zone;
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   // Default sort surfaces the useful rows first: open markets, then the ones
   // opening soonest.
@@ -315,8 +316,8 @@ export function ExchangeHoursTable() {
   // Once a minute, not once a second: a session's time only moves with the date.
   const minute = Math.floor(nowMs / 60_000);
   const hours = useMemo(
-    () => new Map((data?.rows ?? []).map((r) => [r.exchange, hoursIn(r, tz, minute * 60_000)])),
-    [data, tz, minute]
+    () => new Map((data?.rows ?? []).map((r) => [r.exchange, hoursIn(r, tv, minute * 60_000)])),
+    [data, tv, minute]
   );
   const hoursOf = (row: Row) => hours.get(row.exchange) ?? NO_HOURS;
 
@@ -339,12 +340,12 @@ export function ExchangeHoursTable() {
       if (filters.status === "closed" && (!row.supported || row.isOpen)) return false;
       if (filters.status === "noschedule" && row.supported) return false;
 
-      // Text columns (match the displayed, 12-hour values)
+      // Text columns (match the displayed values, in the chosen clock)
       if (!contains(`${row.exchange} ${row.displayName}`, filters.exchange)) return false;
       if (!contains(sessionText(hoursOf(row).open), filters.open)) return false;
       if (!contains(sessionText(closeOf(hoursOf(row))), filters.close)) return false;
-      if (!contains(to12h(row.openLocal), filters.openLocal)) return false;
-      if (!contains(to12h(row.closeLocal), filters.closeLocal)) return false;
+      if (!contains(formatWallClock(row.openLocal, tv.clock), filters.openLocal)) return false;
+      if (!contains(formatWallClock(row.closeLocal, tv.clock), filters.closeLocal)) return false;
       if (!contains(row.timezone, filters.timezone)) return false;
       if (!contains(formatTimeUntilOpen(row, nowMs), filters.timeUntil)) return false;
 
@@ -356,7 +357,7 @@ export function ExchangeHoursTable() {
 
       return true;
     });
-  }, [data, filters, nowMs, hours]);
+  }, [data, filters, nowMs, hours, tv]);
 
   const sortedRows = useMemo(() => {
     if (!sort.key) return rows;
@@ -399,7 +400,7 @@ export function ExchangeHoursTable() {
           {data ? (
             <>
               {" "}
-              All times as of <span className="font-medium">{formatClock(dataUpdatedAt, tz)}</span>.{" "}
+              All times as of <span className="font-medium">{formatClock(dataUpdatedAt, tv)}</span>.{" "}
               {data.rows.length} exchanges &middot; {openCount} open now &middot;{" "}
               {holidayCount > 0 ? <>{holidayCount} on holiday &middot; </> : null}
               {data.rows.length - supportedCount} without a schedule.
@@ -539,7 +540,7 @@ export function ExchangeHoursTable() {
               </TableHeader>
               <TableBody>
                 {sortedRows.map((row) => {
-                  const nextOpenTip = formatNextOpen(row, tz);
+                  const nextOpenTip = formatNextOpen(row, tv);
                   const h = hoursOf(row);
                   return (
                   <TableRow
@@ -576,10 +577,10 @@ export function ExchangeHoursTable() {
                       <SessionCell time={closeOf(h)} early={!!h.earlyClose} regular={h.close} />
                     </TableCell>
                     <TableCell className="text-right tabular-nums text-muted-foreground">
-                      {row.supported ? to12h(row.openLocal) : "—"}
+                      {row.supported ? formatWallClock(row.openLocal, tv.clock) : "—"}
                     </TableCell>
                     <TableCell className="text-right tabular-nums text-muted-foreground">
-                      {closeDisplay(row, row.closeLocal, row.earlyCloseLocal)}
+                      {closeDisplay(row, row.closeLocal, row.earlyCloseLocal, tv.clock)}
                     </TableCell>
                     <TableCell className="text-muted-foreground">{row.timezone || "—"}</TableCell>
                     <TableCell className="text-right tabular-nums">{row.stockCount}</TableCell>

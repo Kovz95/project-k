@@ -3,7 +3,7 @@ import { useAtomValue, useSetAtom } from "jotai";
 import type { AlertData } from "@/stock-alerts/actions/alert-actions";
 import { Checkbox } from "@/stock-alerts/components/ui/checkbox";
 import { formatDateTime, zoneCity } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { deleteAlertsSelectedAtom } from "@/stock-alerts/lib/store/delete-alerts";
 import {
   alertTickerLabel,
@@ -31,7 +31,7 @@ type DeleteAlertsTableProps = {
 };
 
 export function DeleteAlertsTable({ alerts, sort, onSort }: DeleteAlertsTableProps) {
-  const tz = useTimeZone();
+  const tv = useTimeView(), tz = tv.zone;
   const selected = useAtomValue(deleteAlertsSelectedAtom);
   const setSelected = useSetAtom(deleteAlertsSelectedAtom);
 
@@ -114,7 +114,7 @@ export function DeleteAlertsTable({ alerts, sort, onSort }: DeleteAlertsTablePro
                 <td className="p-3 text-xs max-w-xs truncate">
                   {extractConditionText(alert.conditions) || "\u2014"}
                 </td>
-                <td className="p-3 text-xs">{formatDateTime(alert.lastTriggered, tz)}</td>
+                <td className="p-3 text-xs">{formatDateTime(alert.lastTriggered, tv)}</td>
               </tr>
             ))
           )}

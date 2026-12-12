@@ -5,7 +5,7 @@ import { AlertTriangleIcon, CheckCircle2Icon } from "lucide-react";
 import { useAuditLog } from "@/stock-alerts/lib/hooks/useAudit";
 import type { AuditHistoryRow } from "@/stock-alerts/actions/audit-actions";
 import { formatDateTime, zoneCity } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import {
   Card,
   CardContent,
@@ -71,7 +71,7 @@ function displayMessage(row: AuditHistoryRow, category: HealthCategory): string 
 
 export function ErrorsTab({ onOpenTicker }: { onOpenTicker: (ticker: string) => void }) {
   const [days, setDays] = useState(7);
-  const tz = useTimeZone();
+  const tv = useTimeView(), tz = tv.zone;
 
   const { data, isLoading, error } = useAuditLog({
     days,
@@ -247,7 +247,7 @@ export function ErrorsTab({ onOpenTicker }: { onOpenTicker: (ticker: string) => 
                       </TableCell>
                       <TableCell className="text-right tabular-nums">{g.occurrences}</TableCell>
                       <TableCell className="text-muted-foreground">
-                        {formatDateTime(g.lastSeen, tz)}
+                        {formatDateTime(g.lastSeen, tv)}
                       </TableCell>
                     </TableRow>
                   ))}

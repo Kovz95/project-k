@@ -28,7 +28,7 @@ import {
   auditSelectedAlertIdAtom,
 } from "@/stock-alerts/lib/store/audit";
 import { formatStamp, zoneCity } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { formatCondition } from "@/stock-alerts/app/alerts/audit/_components/formatCondition";
 import { useMemo } from "react";
 
@@ -38,7 +38,7 @@ const executionChartConfig = {
 } satisfies ChartConfig;
 
 export function AuditDetailSheet() {
-  const tz = useTimeZone();
+  const tv = useTimeView(), tz = tv.zone;
   const [open, setOpen] = useAtom(auditDetailSheetOpenAtom);
   const alertId = useAtomValue(auditSelectedAlertIdAtom);
   const { data: historyRows, isLoading } = useAlertHistory(alertId ?? "", 200);
@@ -52,10 +52,10 @@ export function AuditDetailSheet() {
       )
       .filter((r) => r.executionTimeMs != null)
       .map((r) => ({
-        time: formatStamp(r.timestamp, tz),
+        time: formatStamp(r.timestamp, tv),
         executionTimeMs: r.executionTimeMs,
       }));
-  }, [historyRows, tz]);
+  }, [historyRows, tv]);
 
   return (
     <Sheet open={open} onOpenChange={setOpen}>
@@ -113,7 +113,7 @@ export function AuditDetailSheet() {
                     {historyRows.map((r) => (
                       <TableRow key={r.id}>
                         <TableCell className="text-xs whitespace-nowrap">
-                          {formatStamp(r.timestamp, tz)}
+                          {formatStamp(r.timestamp, tv)}
                         </TableCell>
                         <TableCell>{r.evaluationType}</TableCell>
                         <TableCell>{r.priceDataPulled ? "Yes" : "No"}</TableCell>

@@ -1,11 +1,12 @@
-// An hourly chart's time labels, in the chosen time zone (docs/time-zone-plan.md).
+// An hourly chart's time labels, in the chosen time zone and clock (docs/time-zone-plan.md,
+// docs/clock-format-plan.md).
 //
 // Hourly bars keep their UTC times: panes, drawings, comparisons and indicators
-// match bars by them. Only the labels change, so a new zone redraws the axis
+// match bars by them. Only the labels change, so a new zone or clock redraws the axis
 // and nothing else. Daily, weekly and monthly bars are dates and keep the
 // chart library's own labels.
 import { TickMarkType, type IChartApi, type Time } from "lightweight-charts";
-import { formatHourlyBar, formatHourlyCrosshair, formatHourlyTick } from "@/lib/timeFormat";
+import { formatHourlyBar, formatHourlyCrosshair, formatHourlyTick, type TimeView } from "@/lib/timeFormat";
 
 const MARKS: Partial<Record<TickMarkType, "year" | "month" | "day">> = {
   [TickMarkType.Year]: "year",
@@ -20,18 +21,18 @@ function dateLabel(t: Time, locale: string): string {
   return `${String(d.getUTCDate()).padStart(2, "0")} ${month} '${String(d.getUTCFullYear()).slice(2)}`;
 }
 
-/** Label this chart's hourly bars in `tz`. Bars that are dates keep the library's labels. */
-export function applyHourlyTimeLabels(chart: IChartApi, tz: string): void {
+/** Label this chart's hourly bars in `t`'s zone and clock. Bars that are dates keep the library's labels. */
+export function applyHourlyTimeLabels(chart: IChartApi, t: TimeView): void {
   const locale = chart.options().localization.locale;
   chart.applyOptions({
-    localization: { timeFormatter: (t: Time) => (typeof t === "number" ? formatHourlyCrosshair(t, tz) : dateLabel(t, locale)) },
+    localization: { timeFormatter: (time: Time) => (typeof time === "number" ? formatHourlyCrosshair(time, t) : dateLabel(time, locale)) },
     timeScale: {
-      tickMarkFormatter: (t: Time, mark: TickMarkType) => (typeof t === "number" ? formatHourlyTick(t, MARKS[mark] ?? "time", tz) : null),
+      tickMarkFormatter: (time: Time, mark: TickMarkType) => (typeof time === "number" ? formatHourlyTick(time, MARKS[mark] ?? "time", t) : null),
     },
   });
 }
 
-/** A bar time as text: an hourly bar (epoch seconds, as a number or its string) in `tz`, a date as it is. */
-export function barTimeText(time: string, tz: string): string {
-  return /^\d{9,}$/.test(time) ? formatHourlyBar(Number(time), tz) : time;
+/** A bar time as text: an hourly bar (epoch seconds, as a number or its string) in `t`, a date as it is. */
+export function barTimeText(time: string, t: TimeView): string {
+  return /^\d{9,}$/.test(time) ? formatHourlyBar(Number(time), t) : time;
 }

@@ -2,7 +2,7 @@
 // Re-run with TZ=Asia/Tokyo: results must not depend on the machine's timezone.
 import {
   EXCHANGES, LONDON, addDays, buildHolidayMap, clockChanges, dateInZone, dayDelta, dayPlan, isUsDst, liveTradingDate,
-  normaliseFmpHolidays, offsetLabel, statusAt, summarise, timeInZone, to12h, to12hText, upcomingChanges, usClockGaps, zonedToUtc, type HolidayMap,
+  normaliseFmpHolidays, offsetLabel, statusAt, summarise, timeInZone, upcomingChanges, usClockGaps, zonedToUtc, type HolidayMap,
 } from "../shared/marketHours";
 
 let failures = 0;
@@ -128,12 +128,8 @@ eq(liveTradingDate(ex("lse"), at("2026-11-06", "20:00")), "2026-11-06", "LSE is 
 eq(liveTradingDate(ex("lse"), at("2026-11-07", "12:00")), "2026-11-09", "London Saturday shows Monday");
 eq(liveTradingDate(ex("us"), at("2026-11-26", "16:00")), "2026-11-26", "a holiday stays visible");
 
-// 12-hour display.
-eq(["00:00", "00:05", "09:30", "12:00", "12:30", "13:00", "23:59"].map((t) => to12h(t)), ["12:00am", "12:05am", "9:30am", "12:00pm", "12:30pm", "1:00pm", "11:59pm"], "12-hour edges");
-eq(to12h("13:54", "07"), "1:54:07pm", "12-hour with seconds");
+// Offsets. (12-hour and 24-hour display: scripts/time-zone.test.ts.)
 eq([540, -300, 330, 0].map(offsetLabel), ["+9h", "−5h", "+5h 30m", "0h"], "offsets read as hours");
-eq(to12hText("14:30–21:00"), "2:30pm–9:00pm", "range to 12-hour");
-eq(to12hText("The 16:15 to 17:00 session, launched 2026-09-14."), "The 4:15pm to 5:00pm session, launched 2026-09-14.", "sentence to 12-hour, dates untouched");
 
 // Clock changes come from Intl, not a hardcoded list.
 const y0 = Date.parse("2026-11-06T12:00:00Z"), y1 = Date.parse("2027-11-30T12:00:00Z");

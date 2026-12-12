@@ -367,13 +367,8 @@ export function timeInZone(utcMs: number, tz: string): string {
 export function dayDelta(utcMs: number, tradingDate: string, tz: string): number {
   return Math.round((Date.parse(`${dateInZone(utcMs, tz)}T12:00:00Z`) - Date.parse(`${tradingDate}T12:00:00Z`)) / DAY_MS);
 }
-/** "14:30" → "2:30pm" for display. The engine stays on 24-hour strings. */
-export function to12h(hhmm: string, seconds?: string): string {
-  const h = Number(hhmm.slice(0, 2));
-  return `${h % 12 || 12}:${hhmm.slice(3, 5)}${seconds ? `:${seconds}` : ""}${h < 12 ? "am" : "pm"}`;
-}
-/** Every 24-hour time inside a sentence or range, in 12-hour form. */
-export const to12hText = (text: string): string => text.replace(/\b\d\d:\d\d\b/g, (m) => to12h(m));
+// The engine works in 24-hour strings ("14:30"); pages show them in the chosen
+// clock with formatWallClock and wallClockText (client/src/lib/timeFormat.ts).
 /** Hours ahead of or behind, e.g. "+9h", "−5h", "+5h 30m". */
 export function offsetLabel(min: number): string {
   if (min === 0) return "0h";

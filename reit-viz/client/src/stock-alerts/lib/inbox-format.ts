@@ -4,7 +4,7 @@
 // both places; change them together.
 
 import type { InboxConditionData, InboxNotificationData, InboxScreenResultData } from "@/stock-alerts/actions/inbox-actions";
-import { formatFull, localizeJobLine } from "@/lib/timeFormat";
+import { formatFull, localizeJobLine, type TimeView } from "@/lib/timeFormat";
 
 type Timeframe = { key: string; label: string; rank: number };
 
@@ -153,11 +153,11 @@ export function formatRelative(iso: string, now = new Date()): string {
   return rtf.format(Math.round(secs / (30 * 86400)), "month");
 }
 
-/** Plain-text copy of an alert, close to what Discord shows, with its times in `tz`. */
-export function alertPlainText(n: InboxNotificationData, tz: string): string {
+/** Plain-text copy of an alert, close to what Discord shows, with its times in `tv`'s zone and clock. */
+export function alertPlainText(n: InboxNotificationData, tv: TimeView): string {
   if (n.system) {
-    const lines = [n.system.title, ...n.system.lines.map((l) => localizeJobLine(l, tz))];
-    if (n.createdAt) lines.push(`Logged ${formatFull(n.createdAt, tz)}`);
+    const lines = [n.system.title, ...n.system.lines.map((l) => localizeJobLine(l, tv))];
+    if (n.createdAt) lines.push(`Logged ${formatFull(n.createdAt, tv)}`);
     return lines.join("\n");
   }
   if (n.screen) {
@@ -165,7 +165,7 @@ export function alertPlainText(n: InboxNotificationData, tz: string): string {
     const lines = [alertTitle(n), ...s.hits.map((h) => `• ${[h.subject, h.label, h.date, h.detail].filter(Boolean).join(" · ")}`)];
     if (s.newCount > s.hits.length) lines.push(`+${s.newCount - s.hits.length} more`);
     lines.push("", [s.kind, s.dataDate && `data to ${s.dataDate}`].filter(Boolean).join(" · "));
-    if (s.ranAt) lines.push(`Ran ${formatFull(s.ranAt, tz)}`);
+    if (s.ranAt) lines.push(`Ran ${formatFull(s.ranAt, tv)}`);
     return lines.join("\n");
   }
   const lines = [alertTitle(n)];
@@ -180,6 +180,6 @@ export function alertPlainText(n: InboxNotificationData, tz: string): string {
   }
   const meta = [n.timeframe, n.exchange, n.economy, n.isin].filter(Boolean).join(" · ");
   if (meta) lines.push("", meta);
-  if (n.createdAt) lines.push(`Triggered ${formatFull(n.createdAt, tz)}`);
+  if (n.createdAt) lines.push(`Triggered ${formatFull(n.createdAt, tv)}`);
   return lines.join("\n");
 }

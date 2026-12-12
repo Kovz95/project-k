@@ -5,7 +5,7 @@
 // (docs/phone-app-plan.md §5)
 import type { InboxChannelsData, InboxNotificationData } from "@/stock-alerts/actions/inbox-actions";
 import { alertTitle, displayAlertName, parseTimeframe, screenNames } from "@/stock-alerts/lib/inbox-format";
-import { localizeJobLine } from "@/lib/timeFormat";
+import { localizeJobLine, type TimeView } from "@/lib/timeFormat";
 
 /** Only in muted channels: stored and counted, but no ping. */
 export function onlyMuted(n: InboxNotificationData, channels: InboxChannelsData | undefined): boolean {
@@ -60,13 +60,14 @@ const MAX_CONDITIONS = 2;
  * A push notification's text. One alert gets more than a toast's one line,
  * since the lock screen shows it alone: its name, the conditions that held with
  * their values (as on the card), then timeframe and exchange. A job's lines hold
- * the one time in a notification; it is written in `timeZone` when that's known.
+ * the one time in a notification; it is written in `view`'s zone and clock when
+ * that's known (shared/timeZonePref.ts viewForDevice).
  */
-export function pushText(batch: InboxNotificationData[], timeZone?: string): PingText {
+export function pushText(batch: InboxNotificationData[], view?: TimeView): PingText {
   const ping = batchPing(batch);
   if (batch.length !== 1) return ping;
   const n = batch[0];
-  if (n.system) return { ...ping, body: n.system.lines.slice(0, 3).map((l) => (timeZone ? localizeJobLine(l, timeZone) : l)).join("\n") };
+  if (n.system) return { ...ping, body: n.system.lines.slice(0, 3).map((l) => (view ? localizeJobLine(l, view) : l)).join("\n") };
   if (n.screen) return { ...ping, body: `${screenNames(n.screen, 12)}\n${n.screen.kind}` };
   const lines: string[] = [];
   const name = displayAlertName(n.alertName, n.ticker, n.stockName);

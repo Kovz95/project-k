@@ -7,7 +7,7 @@ import { Plus, X } from "lucide-react";
 import { ALERT_TIMEFRAME_LABELS, type AlertTests } from "@/lib/stockScreenerEngine";
 import type { AlertScanReport } from "@/lib/screenerAlertScan";
 import { formatCalendarDay, formatMatchDate } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { ConditionBuilder } from "@/stock-alerts/app/alerts/add/_components/ConditionBuilder";
 import { conditionEntryLabel, conditionEntryToExpression, type ConditionEntry } from "@/stock-alerts/app/alerts/add/_components/types";
 
@@ -111,10 +111,10 @@ export function AlertConditionEditor({ value, onChange }: { value: AlertTests; o
 
 /** Which day each side was on, and who wasn't checked. Nothing without an alert condition. */
 export function AlertScanNote({ report }: { report: (AlertScanReport & { ownDate: string | null }) | null }) {
-  const tz = useTimeZone();
+  const tv = useTimeView();
   const [open, setOpen] = React.useState(false);
   if (!report) return null;
-  const day = (bar: string) => (bar.includes("T") ? formatMatchDate(bar, tz) : formatCalendarDay(bar));
+  const day = (bar: string) => (bar.includes("T") ? formatMatchDate(bar, tv) : formatCalendarDay(bar));
   const missed = report.unchecked;
   return (
     <div className="px-3 py-1 border-b border-border/40 text-[10px] text-muted-foreground shrink-0" data-testid="alert-scan-note">

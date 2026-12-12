@@ -11,7 +11,7 @@ import {
 import { Button } from "@/stock-alerts/components/ui/button";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import { formatStamp, zoneCity } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 
 type FailedAlertRow = {
   alertId: string;
@@ -34,7 +34,7 @@ const PAGE_SIZE = 20;
 
 export function FailedDataAlertsTable({ rows }: FailedDataAlertsTableProps) {
   const [page, setPage] = useState(1);
-  const tz = useTimeZone();
+  const tv = useTimeView(), tz = tv.zone;
 
   if (!rows?.length) return null;
 
@@ -71,10 +71,10 @@ export function FailedDataAlertsTable({ rows }: FailedDataAlertsTableProps) {
                 <TableCell>{r.timeframe ?? "—"}</TableCell>
                 <TableCell className="text-right">{r.failureCount}</TableCell>
                 <TableCell className="text-xs whitespace-nowrap">
-                  {formatStamp(r.lastFailure, tz, { seconds: false })}
+                  {formatStamp(r.lastFailure, tv, { seconds: false })}
                 </TableCell>
                 <TableCell className="text-xs whitespace-nowrap">
-                  {formatStamp(r.firstFailure, tz, { seconds: false })}
+                  {formatStamp(r.firstFailure, tv, { seconds: false })}
                 </TableCell>
                 <TableCell className="text-right">
                   {r.avgExecutionTime != null ? r.avgExecutionTime.toFixed(0) : "—"}

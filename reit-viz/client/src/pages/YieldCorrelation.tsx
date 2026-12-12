@@ -2,8 +2,8 @@
 // the former standalone :8091 app (16 views); analytics served by
 // server/yieldCorr.ts at /api/yc/*. Views live in ./yieldcorr/.
 
-import { formatMoment } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { formatMoment, type TimeView } from "@/lib/timeFormat";
+import { useTimeView } from "@/lib/timeZone";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { API_BASE } from "@/lib/queryClient";
@@ -105,15 +105,15 @@ const FRESH = {
 };
 
 /** The server's stamp is UTC without saying so: "2026-12-10 23:31:05". */
-function updatedText(stamp: string, tz: string): string {
+function updatedText(stamp: string, tv: TimeView): string {
   const d = new Date(`${stamp.replace(" ", "T")}Z`);
-  return Number.isNaN(d.getTime()) ? stamp : formatMoment(d, tz);
+  return Number.isNaN(d.getTime()) ? stamp : formatMoment(d, tv);
 }
 
 function FreshnessBadge({ f }: { f: YcFreshness }) {
   const s = FRESH[f.overallStatus] ?? FRESH.stale;
   const flagged = f.items.filter((i) => i.status !== "current");
-  const updated = updatedText(f.lastUpdated, useTimeZone());
+  const updated = updatedText(f.lastUpdated, useTimeView());
   const Row = ({ k, v }: { k: string; v: string }) => <div className="flex justify-between"><span>{k}</span><span className="font-medium text-foreground tabular-nums">{v}</span></div>;
   return (
     <Popover>
@@ -167,7 +167,7 @@ function FreshnessBadge({ f }: { f: YcFreshness }) {
 }
 
 export default function YieldCorrelation() {
-  const tz = useTimeZone();
+  const tv = useTimeView();
   const [ticker, setTicker] = useState("VNQ");
   const [win, setWin] = useState("252");
   const [freq, setFreq] = useState<YcFreq>("daily");
@@ -277,7 +277,7 @@ export default function YieldCorrelation() {
               <span>Method: {freq === "daily" ? "Daily" : freq === "weekly" ? "Weekly" : "Monthly"} returns (%) vs Δ Yield (bps){freq === "daily" ? "" : " · Sector Map, Curve Ranking and Spread TA stay daily"}</span>
               <span>Yields: FRED DGS2, DGS5, DGS10, DFII10, T10YIE</span>
               <span>{tickers.length} REITs available</span>
-              <span>Updated: {updatedText(d.metadata.lastUpdated, tz)}</span>
+              <span>Updated: {updatedText(d.metadata.lastUpdated, tv)}</span>
             </div>
           </>
         )}

@@ -10,7 +10,7 @@
 // in the Inbox).
 import type { InboxChannelsData, InboxNotificationData } from "@/stock-alerts/actions/inbox-actions";
 import { toInboxNotificationData } from "@/stock-alerts/lib/inbox-convert";
-import { zoneForDevice } from "@shared/timeZonePref";
+import { viewForDevice } from "@shared/timeZonePref";
 import type { StreamNotificationsRequest, StreamNotificationsResponse } from "../gen/inbox/v1/inbox";
 import { buildPayload, deviceWants, type PushPayload } from "./payload";
 import type { SendResult, PushTarget } from "./send";
@@ -23,6 +23,8 @@ export type PushWatcherDeps = {
   send: (target: PushTarget, payload: PushPayload) => Promise<SendResult>;
   /** The app's saved time zone choice ("auto" or a zone), read before each send. */
   timeZonePref?: () => unknown;
+  /** The app's saved clock ("12h" or "24h"), read before each send. */
+  clockPref?: () => unknown;
   log?: (msg: string) => void;
   batchMs?: number;
   maxAgeMs?: number;
@@ -144,6 +146,15 @@ export class PushWatcher {
     }
   }
 
+  private clockPref(): unknown {
+    try {
+      return this.deps.clockPref?.();
+    } catch (e) {
+      this.log(`clock setting unavailable (${e instanceof Error ? e.message : e}): using 12-hour`);
+      return undefined;
+    }
+  }
+
   private queueFlush(): void {
     const batch = this.pending;
     const maxId = this.pendingMax;
@@ -164,12 +175,12 @@ export class PushWatcher {
       } catch (e) {
         this.log(`channel list unavailable (${e instanceof Error ? e.message : e}): sending without mute rules or badge`);
       }
-      const pref = this.timeZonePref();
+      const pref = this.timeZonePref(), clock = this.clockPref();
       await Promise.all(
         devices.map(async (device) => {
           const wanted = fresh.filter((n) => deviceWants(device, n, channels));
           if (wanted.length === 0) return;
-          const res = await this.deps.send(device, buildPayload(wanted, channels, now, zoneForDevice(pref, device.timeZone)));
+          const res = await this.deps.send(device, buildPayload(wanted, channels, now, viewForDevice(pref, clock, device.timeZone)));
           if (res.ok) {
             this.deps.store.recordResult(device.id, null);
           } else if (res.gone) {

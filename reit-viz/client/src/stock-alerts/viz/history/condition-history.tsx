@@ -10,7 +10,7 @@ import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { History } from "lucide-react";
 import { formatCalendarDay, formatMatchDate } from "@/lib/timeFormat";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/stock-alerts/components/ui/dialog";
 import type { TestableSetup } from "@/stock-alerts/viz/test-setup";
 import { getConditionHistory, type ConditionHistory, type ConditionHistoryStats } from "./condition-history-actions";
@@ -25,7 +25,7 @@ const tone = (v: number | null) => (v == null || v === 0 ? "" : v > 0 ? "text-em
 const nameOf = (s: TestableSetup) => (s.ticker2 ? `${s.ticker}/${s.ticker2}` : s.ticker);
 
 export function ConditionHistoryPanel({ setup }: { setup: TestableSetup }) {
-  const tz = useTimeZone();
+  const tv = useTimeView();
   const [all, setAll] = React.useState(false);
   const timeframe = setup.timeframe ?? setup.groups[0].timeframe;
   const q = useQuery({
@@ -37,7 +37,7 @@ export function ConditionHistoryPanel({ setup }: { setup: TestableSetup }) {
   if (q.isPending) return <p className="text-sm text-muted-foreground" data-testid="history-loading">Testing every past bar of {nameOf(setup)}…</p>;
   if (q.error) return <p className="text-sm text-destructive" data-testid="history-error">No record: {q.error.message}</p>;
   const h: ConditionHistory = q.data;
-  const bar = (b: string) => (b.includes("T") ? formatMatchDate(b, tz) : formatCalendarDay(b));
+  const bar = (b: string) => (b.includes("T") ? formatMatchDate(b, tv) : formatCalendarDay(b));
   const what = setup.ticker2 ? "ratio" : "price";
   const fires = all ? h.fires : h.fires.slice(0, SHOWN);
 

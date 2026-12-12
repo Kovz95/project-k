@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/stock-alerts/components/ui/card";
 import { formatClockSeconds, formatDate, formatWeekday, zoneCity, zoneLabel } from "@/lib/timeFormat";
 import { TimeZonePicker } from "@/components/TimeZonePicker";
-import { useTimeZone } from "@/lib/timeZone";
+import { useTimeView } from "@/lib/timeZone";
 import { clockChanges } from "@shared/marketHours";
 
 const YEAR_MS = 366 * 86_400_000;
@@ -17,7 +17,7 @@ function nextClockChange(tz: string, from: number): string {
 }
 
 export function TimeInfoBar() {
-  const tz = useTimeZone();
+  const tv = useTimeView(), tz = tv.zone;
   const [now, setNow] = useState<Date | null>(null);
 
   useEffect(() => {
@@ -45,7 +45,7 @@ export function TimeInfoBar() {
         </CardHeader>
         <CardContent>
           <span className="text-xl font-semibold tabular-nums" data-testid="scheduler-clock">
-            {now ? formatClockSeconds(now, tz) : "--:--:-- --"}
+            {now ? formatClockSeconds(now, tv) : "--:--:-- --"}
           </span>
         </CardContent>
       </Card>
