@@ -33,7 +33,7 @@ const ROUTES = process.env.CLOCK_ROUTES?.split(",") ?? [
 // ── what counts as a time written the other way ──
 const OTHER_WAY = {
   "24h": /\b\d{1,2}:\d{2}(?::\d{2})?\s?(?:AM|PM)\b/g,
-  "12h": /\b(?:1[3-9]|2[0-3]):[0-5]\d\b/g,
+  "12h": /(?<![:\d])(?:1[3-9]|2[0-3]):[0-5]\d\b/g,
 };
 
 // ── sign in, when the login is on ──

@@ -1280,7 +1280,7 @@ try {
 
   // Every page of the section in each clock: no time written the other way. In
   // 24-hour there is no AM or PM; in 12-hour no hour from 13 to 23.
-  const OTHER_WAY = { "24h": /\b\d{1,2}:\d{2}(?::\d{2})?\s?(?:AM|PM)\b/g, "12h": /\b(?:1[3-9]|2[0-3]):[0-5]\d\b/g };
+  const OTHER_WAY = { "24h": /\b\d{1,2}:\d{2}(?::\d{2})?\s?(?:AM|PM)\b/g, "12h": /(?<![:\d])(?:1[3-9]|2[0-3]):[0-5]\d\b/g };
   for (const hours of ["24h", "12h"]) {
     const wrong = [];
     let opened = 0;
