@@ -23,6 +23,17 @@ fs.mkdirSync(OUT, { recursive: true });
 /** Far from the machine running it, so a time left in the device's zone shows. */
 const ZONE = process.env.CLOCK_ZONE || "Asia/Tokyo";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function settle(page, maxMs = 20000) {
+  const look = () => page.evaluate(() => `${document.body.innerText.length}|${document.querySelectorAll('.animate-spin, [aria-busy="true"]').length}`).catch(() => "");
+  let last = "", same = 0;
+  for (const end = Date.now() + maxMs; Date.now() < end; ) {
+    await sleep(500);
+    const now = await look();
+    same = now === last && now.endsWith("|0") ? same + 1 : 0;
+    if (same >= 3) return;
+    last = now;
+  }
+}
 
 // ── the pages: every route App.tsx declares, without parameters ──
 const app = fs.readFileSync(path.join(import.meta.dirname, "../client/src/App.tsx"), "utf8");
@@ -33,7 +44,7 @@ const ROUTES = process.env.CLOCK_ROUTES?.split(",") ?? [
 // ── what counts as a time written the other way ──
 const OTHER_WAY = {
   "24h": /\b\d{1,2}:\d{2}(?::\d{2})?\s?(?:AM|PM)\b/g,
-  "12h": /\b(?:1[3-9]|2[0-3]):[0-5]\d\b/g,
+  "12h": /(?<![:\d])(?:1[3-9]|2[0-3]):[0-5]\d\b/g,
 };
 
 // ── sign in, when the login is on ──
@@ -95,9 +106,9 @@ try {
     for (const route of ROUTES) {
       errors = [];
       await page.goto(`${BASE}/?tz=${ZONE}&clock=${clock}#${route}`, { waitUntil: "domcontentloaded", timeout: 60000 }).catch(() => {});
-      // One request may stay open: the Inbox's live stream, on every page.
-      await page.waitForNetworkIdle({ idleTime: 1500, timeout: 25000, concurrency: 1 }).catch(() => {});
-      await sleep(1000);
+      // The network is never quiet on prod (live streams, polling), so wait until the
+      // page's text has stopped changing for 1.5 s with no spinner showing (at most 20 s).
+      await settle(page);
       const seen = await page.evaluate(() => ({
         text: document.body.innerText,
         clock: document.querySelector('[data-testid="time-zone-nav"]')?.getAttribute("data-clock") ?? "",
