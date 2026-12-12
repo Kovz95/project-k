@@ -53,7 +53,7 @@ summer every daily bar reads "1:00 AM". Being able to pick a zone would make thi
   each device uses its own clock.
 - **Where it is:** the top bar, on every page (§12; it was the foot of the Stock Alerts sidebar), the clock card on
   Scheduler Status, under the 1H button on Charts, and the phone app's More tab.
-- 12-hour and 24-hour formats stay as each page has them.
+- 12-hour and 24-hour formats stay as each page has them. (A setting for that is planned in `clock-format-plan.md`.)
 
 ## 4. Rules for the code
 
