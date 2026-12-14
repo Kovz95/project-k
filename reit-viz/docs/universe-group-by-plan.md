@@ -1,6 +1,6 @@
 # Group by classification on Universe › Workbook — plan
 
-**Date:** 2026-12-14 · **Status:** live since 2026-12-14 01:34 UTC (PR #11, `c1dedf5d`); as built in §11.
+**Date:** 2026-12-14 · **Status:** Workbook tab live since 2026-12-14 01:34 UTC (PR #11, `c1dedf5d`), as built in §11. Global tab built on branch `feat/global-group-by` (§12), not deployed yet.
 
 ## 1. Goal
 
@@ -165,8 +165,7 @@ Put the Group by hint next to the column hints in `lib/universeColumns.ts`, as `
 2. **One-child chains merged** into one header. Without it, the REIT half of the table opens with five headers in a row.
 3. **Groups A→Z**, except by total when sorted by $ ADV.
 4. **Header shows count and $ ADV totals.** No other per-group figures: the table has no numeric column besides $ ADV.
-5. **Workbook tab only.** The Global tab (about 9,400 names) could take the same code later. It would need the table
-   virtualized first.
+5. **Workbook tab first.** The Global tab (about 9,400 names) followed the same day: §12.
 6. **A moved row is followed** (its group opens, the row flashes), rather than left to disappear.
 7. **Off by default** (Group by = None), so the page looks as it does today until you pick a level.
 
@@ -223,3 +222,43 @@ picker listed the six levels. Every level put each name in exactly one group, wi
 Collapse all, Expand all and the $ ADV order worked. No page errors; no write was attempted, and no saved store changed.
 On prod every name is an Equity REIT: Economy through Industry each hold one value (Finance › Real Estate › REITs ›
 Equity REITs), so grouping by any of them gives one group of 71; Subindustry splits it into 14 groups (15 header rows).
+
+## 12. Universe › Global
+
+Asked for the same day, once the Workbook tab was live. Same control, same tree, same rules (§3–§5), with what the
+Global tab needs on top:
+
+- **Pages.** Global shows 200 lines a page (about 9,400 names, 48 pages). Groups are built from the whole filtered list,
+  never from one page, so counts and totals are the group's. When grouped, a page holds 200 lines with the header rows
+  counted, so folding groups shortens the list (all folded: one page). A page that starts inside a group first repeats
+  the headers it sits under, marked "(continued)"; clicking one folds that group as usual. After folding, the table
+  stays on the last page that still exists. Grouping, or changing the level, goes back to page 1.
+- **Totals.** Headers total Mkt Cap, Sales and $ ADV (the three columns in $ millions; trillions read "42.69T").
+  Sorting by one of them orders the groups by that total. The page's default sort is Mkt Cap, highest first, so by
+  default the biggest groups come first.
+- **Labels.** The picker and the header tooltips use the Global table's own level names (Sub-Sector, Industry Group,
+  Sub-Industry under FactSet; BICS names under Bloomberg).
+- **Following a reclassify** goes to the page the row lands on, then opens its group, scrolls to it and flashes it. A
+  move that gives a merged header a second child splits it, so its key changes; the row's own new path is opened and
+  the old sibling keeps its state.
+- **Shared code.** Both tabs now use `useClassGroupBy(pageKey, taxonomy)` (`lib/useClassGroupBy.ts`: the saved
+  level, Nested, the folded groups, the levels to group by) and `<GroupByBar prefix>` (`components/GroupByBar.tsx`).
+  The Workbook tab keeps its keys (`reit-viz:universe:*`) and test ids. Global's keys are
+  `reit-viz:global-universe:groupBy` / `:groupNested` / `:collapsed-v1`; Group by and Nested also ride the page's
+  workspace entry. Paging is `pageOfDraw` / `drawPageCount` in `lib/universeGroups.ts`.
+- **Test ids:** `gu-group-bar`, `gu-group-by`, `gu-group-nested`, `gu-collapse-all`, `gu-group-summary`; header rows
+  `gu-grouprow` (with `data-group-key`, `data-depth`, `data-count`, `data-collapsed`, `data-continued`) and the cells
+  `gu-grouprow-name`, `-count`, `-mktcap`, `-sales`, `-dollarvol`; rows `gu-row-<ticker>` with `data-depth` (rows on
+  the Workbook tab got `data-depth` too); pager `gu-page`, `gu-pages`, `gu-page-prev`, `gu-page-next`.
+- **Tests:** three more in `scripts/universe-groups.test.ts` (15 in all): every line once across pages at several
+  page sizes, the continued headers, and 9,000 names grouped six levels deep (28 ms).
+
+Local check (2026-12-14, scratch source server with the local data and the FactSet global file, 9,414 names): 35 of
+35 passed. Levels have 12 / 32 / 91 / 323 / 754 / 1,443 values; nested to Sub-Industry that is 2,083 header rows and
+11,497 lines on 58 pages. Walking every page at Economy, Industry Group, Sub-Industry and flat Industry Group: each
+name appeared once, every header's count matched its rows, no page held more than 200 lines, and every page after
+the first opened with the right continued headers. Collapse all gave the 12 economies on one page, ordered by total
+market cap; a Sales sort reordered them by total sales. Folding everything from the last page landed on page 1 of 1.
+Changing a page-1 name's Economy to Utilities moved the table to page 56 of 56 with the row open, in view and
+flashing; the revert brought it back to page 1. The setting survived a reload, None gave the 48 flat pages back, and
+there were no page errors. The Workbook tab's 58 checks passed again on the shared code.

@@ -1,5 +1,6 @@
 // Universe › Workbook "Group by" (docs/universe-group-by-plan.md §6.1, §7):
 // the classification tree, merged one-child chains, order, sums, folding.
+// Universe › Global pages the drawn list (§12): pageOfDraw.
 // Run: npx tsx --test scripts/universe-groups.test.ts
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -7,9 +8,12 @@ import {
   BLANK_GROUP,
   allGroupKeys,
   buildClassGroups,
+  drawPageCount,
   flattenGroups,
   groupKeyOf,
+  pageOfDraw,
   pathKeysOf,
+  type DrawItem,
   type GroupNode,
 } from "@/lib/universeGroups";
 
@@ -211,4 +215,56 @@ test("no levels or no rows: nothing to draw", () => {
   assert.deepEqual(buildClassGroups(ROWS, []), []);
   assert.deepEqual(buildClassGroups([], LEVELS), []);
   assert.deepEqual(flattenGroups([], () => false), []);
+});
+
+test("pages: every line once across pages; a page inside a group repeats its headers, marked continued", () => {
+  const tree = buildClassGroups(ROWS, LEVELS);
+  const items = flattenGroups(tree, () => false); // 8 headers + 8 rows = 16 lines
+  assert.equal(items.length, 16);
+  for (const size of [1, 3, 5, 7, 16, 40]) {
+    const pages = drawPageCount(items, size);
+    assert.equal(pages, Math.max(1, Math.ceil(16 / size)));
+    const seen: DrawItem<Row>[] = [];
+    for (let p = 0; p < pages; p++) {
+      const page = pageOfDraw(items, p, size);
+      const own = page.filter((d) => !d.continued);
+      assert.ok(own.length <= size, `page ${p} at size ${size} holds at most ${size} own lines`);
+      seen.push(...own.map(({ continued: _c, ...d }) => d as DrawItem<Row>));
+      // Continued headers come first, one per depth from 0 down, and lead into the page's first own line.
+      const lead = page.filter((d) => d.continued);
+      assert.deepEqual(lead.map((d) => d.depth), lead.map((_, i) => i));
+      if (own.length) assert.equal(lead.length, p === 0 ? 0 : own[0].depth);
+      // Each continued header is the nearest header above the page at its depth.
+      for (const h of lead) {
+        const start = p * size;
+        const nearest = [...items.slice(0, start)].reverse().find((d) => d.kind === "group" && d.depth === h.depth);
+        assert.equal((h as { node: GroupNode<Row> }).node.key, (nearest as { node: GroupNode<Row> }).node.key);
+      }
+    }
+    assert.deepEqual(seen, items, `size ${size}: the pages hold every line once, in order`);
+  }
+});
+
+test("pages: a page that starts on a top-level header repeats nothing; empty and past-the-end pages", () => {
+  const items = flattenGroups(buildClassGroups(ROWS, LEVELS), () => false);
+  const utlAt = items.findIndex((d) => d.kind === "group" && d.depth === 0 && d.node.values[0] === "Utilities");
+  const page = pageOfDraw(items, 1, utlAt); // page 1 starts exactly on Utilities
+  assert.equal(page[0].kind, "group");
+  assert.ok(!page[0].continued);
+  assert.deepEqual(pageOfDraw(items, 99, 5), []);
+  assert.deepEqual(pageOfDraw([], 0, 5), []);
+  assert.equal(drawPageCount([], 200), 1);
+});
+
+test("Global-sized list: 9,000 names group in well under a second", () => {
+  const big: Row[] = [];
+  for (let i = 0; i < 9000; i++) {
+    big.push({ ticker: `T${i}`, adv: i % 7 ? i : null, economy: `E${i % 12}`, sector: `S${i % 30}`, subsector: `SS${i % 70}`, industryGroup: `IG${i % 150}`, industry: `I${i % 300}`, subindustry: `SI${i % 700}` });
+  }
+  const t0 = performance.now();
+  const tree = buildClassGroups(big, LEVELS, { sums: { adv: (r) => r.adv }, order: { sum: "adv", dir: "desc" } });
+  const items = flattenGroups(tree, () => false);
+  const ms = performance.now() - t0;
+  assert.equal(items.filter((d) => d.kind === "row").length, 9000);
+  assert.ok(ms < 1000, `took ${ms.toFixed(0)} ms`);
 });
