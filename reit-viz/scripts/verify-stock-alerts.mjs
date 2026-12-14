@@ -428,6 +428,22 @@ const PAGES = [
         run: clickText("button", "Run Scan"),
         ready: (t) => /Scan results \(\d+ match/.test(t) && !/Scanning/.test(t),
       },
+      {
+        // Viz's ready-made template (viz/scanner-templates.ts). Loading it only
+        // fills the conditions and switches to Ratio pairs: nothing is run or saved.
+        name: "ready-made template: pairs daily below / weekly above 50",
+        run: seq(
+          clickText('[data-testid="scanner-template-select"]', "Load template…"),
+          clickText('[role="option"]', "Pairs: daily below 50, weekly above 50 (HARSI + RSI)"),
+          clickText('[data-testid="scanner-template-load"]', "Load"),
+        ),
+        ready: (t) =>
+          /Pairs from/.test(t) &&
+          /harsi_charts_rsi\(timeperiod=14, candle_smoothing=1\)\[-1\] < 0/.test(t) &&
+          /harsi_charts_rsi\(timeperiod=14, candle_smoothing=1\)\[-1\] > 0/.test(t) &&
+          /rsi\(14\)\[-1\] < 50/.test(t) &&
+          /rsi\(14\)\[-1\] > 50/.test(t),
+      },
     ],
   },
   {

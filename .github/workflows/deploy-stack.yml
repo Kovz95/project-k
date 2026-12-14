@@ -110,6 +110,7 @@ jobs:
           npx tsx --test scripts/short-interest-sources.test.ts
           npx tsx --test scripts/push.test.ts
           npx tsx --test scripts/inbox-timeframe-colors.test.ts
+          npx tsx --test scripts/scanner-templates.test.ts
           npx tsx --test scripts/phone-app.test.ts
           npx tsx --test scripts/time-zone.test.ts
           npx tsx scripts/test-market-hours.ts

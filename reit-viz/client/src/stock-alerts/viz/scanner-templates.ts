@@ -1,0 +1,80 @@
+// Viz's own: ready-made Scanner templates, listed above the saved ones in the
+// Scanner's "Load template…" menu (app/scanner/page.tsx ScannerTemplateSection).
+// They ship with the app, so they can't be deleted; saving one under a new name
+// makes an editable copy. Loading one does what loading a saved template does,
+// and may also switch the scan mode (`scanMode`), which saved templates leave alone.
+import type { ConditionEntry, TimeframeGroup } from "@/stock-alerts/app/alerts/add/_components/types";
+import type { SavedTemplate } from "@/stock-alerts/lib/scanner-template-types";
+
+export type BuiltInScannerTemplate = SavedTemplate & {
+  /** Stable key; the menu's value is `BUILT_IN_PREFIX + id`. */
+  id: string;
+  /** One or two sentences under the menu once it's picked. */
+  description: string;
+  /** "pairs" switches the Scanner to Ratio pairs (the pair list itself is untouched). */
+  scanMode?: "pairs";
+};
+
+/** Menu values of ready-made templates, so they never clash with a saved template's name. */
+export const BUILT_IN_PREFIX = "builtin::";
+
+/**
+ * Charts' HARSI RSI line (HARSI (Charts version) › "HARSI RSI line"). It is drawn
+ * around zero: 0 is an RSI of 50 on the Heikin-Ashi close.
+ */
+function harsiLine(id: string, op: "<" | ">", level: number): ConditionEntry {
+  return {
+    id,
+    category: "harsi_charts",
+    type: "harsi_charts_level",
+    params: { harsiChartsPeriod: 14, harsiChartsSmoothing: 1, harsiChartsOperator: op, harsiChartsLevel: level },
+  };
+}
+
+/** RSI › RSI Level, RSI(14) of the close. */
+function rsiLevel(id: string, op: "<" | ">", level: number): ConditionEntry {
+  return { id, category: "rsi", type: "rsi_level", params: { rsiPeriod: 14, rsiLevelOperator: op, rsiLevel: level } };
+}
+
+export const BUILT_IN_SCANNER_TEMPLATES: BuiltInScannerTemplate[] = [
+  {
+    kind: "template",
+    id: "pairs-daily-below-50-weekly-above-50",
+    name: "Pairs: daily below 50, weekly above 50 (HARSI + RSI)",
+    description:
+      "Daily HARSI line and RSI(14) both below 50, while the weekly ones are both above 50. The HARSI line is drawn " +
+      "around zero, so its 50 is 0. Switches the scan to Ratio pairs: pick the pairs, then run.",
+    scanMode: "pairs",
+    conditions: [],
+    combinationLogic: "AND",
+    enableMixedTimeframe: true,
+    timeframeGroups: [
+      {
+        id: "daily",
+        timeframe: "1d",
+        combinationLogic: "AND",
+        conditions: [harsiLine("daily-harsi", "<", 0), rsiLevel("daily-rsi", "<", 50)],
+      },
+      {
+        id: "weekly",
+        timeframe: "1wk",
+        combinationLogic: "AND",
+        conditions: [harsiLine("weekly-harsi", ">", 0), rsiLevel("weekly-rsi", ">", 50)],
+      },
+    ],
+    interGroupLogic: "AND",
+    // The scan runs on daily bars; the weekly group reads the last finished week.
+    timeframe: "1d",
+    lookbackDays: 0,
+    savedAt: "2026-12-14",
+  },
+];
+
+/** The template's groups as fresh state: new ids, and nothing shared with the constant above. */
+export function freshGroups(groups: TimeframeGroup[], newId: () => string = () => crypto.randomUUID()): TimeframeGroup[] {
+  return groups.map((g) => ({
+    ...g,
+    id: newId(),
+    conditions: g.conditions.map((c) => ({ ...c, id: newId(), params: structuredClone(c.params) })),
+  }));
+}
