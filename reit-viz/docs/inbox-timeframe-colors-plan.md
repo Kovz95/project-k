@@ -1,6 +1,6 @@
 # Inbox timeframe colours — plan
 
-**Date:** 2026-12-14 · **Status:** built on branch `feat/inbox-timeframe-colors` (§10), not deployed yet. Choices
+**Date:** 2026-12-14 · **Status:** live 2026-12-14 (PR #20, merge `0a328e35`), prod checks passed (§10). Choices
 picked: A yes, B yes, C no, D not now.
 
 ## 1. Goal
@@ -185,4 +185,14 @@ Checks:
 - **The checker** (`verify-stock-alerts.mjs`, Starred view only) gets a block: the filter's four dots, each starred
   card's tag naming its timeframe, stripes matching the filter's dot colours, and the setting switching every stripe to
   the channel and back (this browser's storage only). Dry run of that block against the made-up inbox: 6/6.
-- Still to do: deploy, then `verify-prod.yml` with `checker`, and a look on the phone.
+- **On prod after the deploy:**
+  - `verify-prod.yml` `checker` 161/161, the new block included. Prod's Starred view is empty, so it could only check
+    the filter's dots and the setting.
+  - A one-off read-only probe (throwaway branch, deleted) opened All alerts with every write refused.
+    - 50 of 50 cards tagged (26 hourly, 23 weekly, 1 daily), with stripes matching the filter's dots and no footer
+      badge left.
+    - Tag contrast 8.2 in dark and 6.5 in light. "Card stripe: Channel" moved every stripe and kept the tags.
+    - The phone app had nothing wider than the screen.
+    - Unread 2 → 2 and starred unchanged (nothing marked read), saved settings unchanged, no page errors.
+  - Not seen on prod yet: a mixed-timeframe alert's group dots (none on the first page), and a live toast or push
+    with its dot or emoji (they need a new alert to arrive).
