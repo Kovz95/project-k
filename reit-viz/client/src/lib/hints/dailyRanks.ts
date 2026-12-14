@@ -1,5 +1,5 @@
 // Daily Ranks control hints (docs/control-hints-plan.md). Keyed by data-testid or column.
-import { registerHints, type HintCatalog, type HintPageSpec } from "./types";
+import { registerHints, type Hint, type HintCatalog, type HintPageSpec } from "./types";
 
 export const HINT_PAGE: HintPageSpec = {
   routes: ["daily-ranks"], name: "Daily Ranks", prefix: "dr",
@@ -36,6 +36,7 @@ export const DR_HINTS: HintCatalog = {
   "dr-name": { does: "What this list is called. Left empty, it takes the name shown." },
   "dr-save": { does: "Save the list. Its first ranking starts straight away." },
   // Today
+  "dr-today-grouprow": { does: "A classification group in this list: how many names it holds and their average place, margin, own reading and volatility. Click to fold or open it." },
   "dr-cash": { does: "Where holding cash would rank if it were one of the stocks.", read: "Cash early in the list means most of the group is falling, so the top of the list is only the least bad." },
   "dr-dropped": { does: "The names in the group that couldn't be ranked, each with the reason." },
   // Sizes
@@ -110,3 +111,11 @@ export const DR_HISTORY_COLUMNS: HintCatalog = {
 };
 
 registerHints(DR_HINTS, undefined, HINT_PAGE);
+
+/** The Group by row above Today's list (components/GroupByBar, id `dr-today-group-by`): passed inline,
+ *  the testid lives in the shared component. docs/universe-group-by-plan.md §16. */
+export const DR_GROUP_BY_HINT: Hint = {
+  does: "Groups the list by a classification level. With Nested on, it groups by every level from the top down to the one picked. With Nested off, it groups by that level only. One setting for every list.",
+  read: "Each header shows how many names it holds and their average place, margin, own reading, own rank and volatility (every name counts the same). Click a header to fold it, in this list only.",
+  note: "Sorting by a number column (Rank, the moves, Margin, Strength…) also orders the groups by their average, so sorted by Rank the best-placed group comes first. The Cash line shows only when the list isn't grouped. A name found in neither universe goes under —.",
+};
