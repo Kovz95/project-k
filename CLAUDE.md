@@ -125,6 +125,13 @@ first line still names the Next file they came from. How it fits together:
     with its scan.
     - The core is `viz/scan-alerts.ts`; the server action is `vizActions/scan-alert-actions.ts`.
     - Tests: `scan-alerts`, and `scripts/test-alert-adapters.ts`.
+  - **Scan → Charts** (`reit-viz/docs/scan-to-charts-plan.md`, §7 = as built). The Scanner results' chart icon
+    (`viz/scan-chart/scan-chart-link.tsx`) opens the scan's own view on Charts (`viz/scan-chart/ScanChartView.tsx`,
+    laid over Charts' layout, which stays loaded and saving): one chart per timeframe the scan read, hourly included,
+    on the engine's bars (a pair's ratio via `GetIndicatorSeries.ticker2`), with the engine's own lines and its
+    pass/fail per condition per bar (`ConditionTrace`), never Charts' indicators. So its numbers are the scan's: keep
+    it that way. Pure parts and the sessionStorage hand-off in `viz/scan-charts.ts`. Tests: `scan-charts`, and
+    `go test ./apps/grpc/price_service` (`TestIndicatorChart*`).
   - Tests: `condition-bridge`, `inbox-screens` and `screener-alert-conditions`
     (`npx tsx --test reit-viz/scripts/<name>.test.ts`).
 - The Inbox pop-out (`reit-viz/docs/inbox-popout-plan.md`): `?popout=inbox`

@@ -2,7 +2,7 @@
 import type { ColumnDef, FilterFn } from "@tanstack/react-table";
 import type { ScanMatch } from "../../../../../../server/stockAlerts/gen/price/v1/price";
 import { matchConditionValues, shortValueLabel, valueColumnId } from "@/stock-alerts/app/scanner/_components/conditionValues";
-import { ChartLink } from "@/stock-alerts/viz/chart-link";
+import { ScanChartLink } from "@/stock-alerts/viz/scan-chart/scan-chart-link";
 import { TestSetupButton, type TestableSetup } from "@/stock-alerts/viz/test-setup";
 import { ConditionHistoryButton } from "@/stock-alerts/viz/history/condition-history";
 import { formatMatchDate, type TimeView } from "@/lib/timeFormat";
@@ -47,14 +47,7 @@ export function getScannerColumns(
       cell: ({ row }) => (
         <span className="inline-flex items-center gap-1">
           {row.original.ticker}
-          <ChartLink
-            ticker={row.original.ticker}
-            ticker2={row.original.isRatio ? row.original.ticker2 : undefined}
-            exchange={row.original.exchange}
-            triggeredAt={row.original.matchDate || null}
-            source="Scanner"
-            className="h-5 w-5"
-          />
+          <ScanChartLink row={row.original} className="h-5 w-5" />
           {ran && (
             <TestSetupButton
               setup={{
