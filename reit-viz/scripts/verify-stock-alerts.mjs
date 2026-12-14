@@ -444,6 +444,19 @@ const PAGES = [
           /rsi\(14\)\[-1\] < 50/.test(t) &&
           /rsi\(14\)\[-1\] > 50/.test(t),
       },
+      {
+        // The opposite setup replaces the conditions above when loaded: daily > 0 / > 50,
+        // then weekly < 0 / < 50, in that order (the first template has them the other way round).
+        name: "ready-made template: pairs daily above / weekly below 50",
+        run: seq(
+          clickText('[data-testid="scanner-template-select"]', "Load template…"),
+          clickText('[role="option"]', "Pairs: daily above 50, weekly below 50 (HARSI + RSI)"),
+          clickText('[data-testid="scanner-template-load"]', "Load"),
+        ),
+        ready: (t) =>
+          /Pairs from/.test(t) &&
+          /1d \(Daily\)[\s\S]*harsi_charts_rsi\(timeperiod=14, candle_smoothing=1\)\[-1\] > 0[\s\S]*rsi\(14\)\[-1\] > 50[\s\S]*1wk \(Weekly\)[\s\S]*harsi_charts_rsi\(timeperiod=14, candle_smoothing=1\)\[-1\] < 0[\s\S]*rsi\(14\)\[-1\] < 50/.test(t),
+      },
     ],
   },
   {

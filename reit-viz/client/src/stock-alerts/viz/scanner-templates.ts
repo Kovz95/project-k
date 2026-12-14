@@ -36,14 +36,21 @@ function rsiLevel(id: string, op: "<" | ">", level: number): ConditionEntry {
   return { id, category: "rsi", type: "rsi_level", params: { rsiPeriod: 14, rsiLevelOperator: op, rsiLevel: level } };
 }
 
-export const BUILT_IN_SCANNER_TEMPLATES: BuiltInScannerTemplate[] = [
-  {
+const word = (op: "<" | ">") => (op === "<" ? "below" : "above");
+
+/**
+ * Ratio pairs where the daily HARSI line and RSI(14) sit on one side of 50 and the
+ * weekly ones on the other. Scans on daily bars; the weekly group reads the last
+ * finished week.
+ */
+function dailyVsWeekly(daily: "<" | ">", weekly: "<" | ">", savedAt: string): BuiltInScannerTemplate {
+  return {
     kind: "template",
-    id: "pairs-daily-below-50-weekly-above-50",
-    name: "Pairs: daily below 50, weekly above 50 (HARSI + RSI)",
+    id: `pairs-daily-${word(daily)}-50-weekly-${word(weekly)}-50`,
+    name: `Pairs: daily ${word(daily)} 50, weekly ${word(weekly)} 50 (HARSI + RSI)`,
     description:
-      "Daily HARSI line and RSI(14) both below 50, while the weekly ones are both above 50. The HARSI line is drawn " +
-      "around zero, so its 50 is 0. Switches the scan to Ratio pairs: pick the pairs, then run.",
+      `Daily HARSI line and RSI(14) both ${word(daily)} 50, while the weekly ones are both ${word(weekly)} 50. The HARSI ` +
+      "line is drawn around zero, so its 50 is 0. Switches the scan to Ratio pairs: pick the pairs, then run.",
     scanMode: "pairs",
     conditions: [],
     combinationLogic: "AND",
@@ -53,21 +60,25 @@ export const BUILT_IN_SCANNER_TEMPLATES: BuiltInScannerTemplate[] = [
         id: "daily",
         timeframe: "1d",
         combinationLogic: "AND",
-        conditions: [harsiLine("daily-harsi", "<", 0), rsiLevel("daily-rsi", "<", 50)],
+        conditions: [harsiLine("daily-harsi", daily, 0), rsiLevel("daily-rsi", daily, 50)],
       },
       {
         id: "weekly",
         timeframe: "1wk",
         combinationLogic: "AND",
-        conditions: [harsiLine("weekly-harsi", ">", 0), rsiLevel("weekly-rsi", ">", 50)],
+        conditions: [harsiLine("weekly-harsi", weekly, 0), rsiLevel("weekly-rsi", weekly, 50)],
       },
     ],
     interGroupLogic: "AND",
-    // The scan runs on daily bars; the weekly group reads the last finished week.
     timeframe: "1d",
     lookbackDays: 0,
-    savedAt: "2026-12-14",
-  },
+    savedAt,
+  };
+}
+
+export const BUILT_IN_SCANNER_TEMPLATES: BuiltInScannerTemplate[] = [
+  dailyVsWeekly("<", ">", "2026-12-14"),
+  dailyVsWeekly(">", "<", "2026-12-14"),
 ];
 
 /** The template's groups as fresh state: new ids, and nothing shared with the constant above. */
