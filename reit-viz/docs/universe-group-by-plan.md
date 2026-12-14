@@ -1,6 +1,6 @@
 # Group by classification on Universe › Workbook — plan
 
-**Date:** 2026-12-14 · **Status:** Workbook tab live since 2026-12-14 01:34 UTC (PR #11, `c1dedf5d`), as built in §11. Global tab live since 2026-12-14 02:06 UTC (PR #12, `b6d48252`), as built in §12. Baskets tab live since 2026-12-14 02:59 UTC (PR #13, `2c7efd96`), as built in §13. Basket Performance live since 2026-12-14 03:16 UTC (PR #14, `94791413`), as built in §14. The Long/Short Book (not a Universe tab) live since 2026-12-14 03:36 UTC (PR #15, `2b0fde64`), as built in §15. Daily Ranks › Today built on branch `feat/daily-ranks-group-by` (§16), not deployed yet.
+**Date:** 2026-12-14 · **Status:** Workbook tab live since 2026-12-14 01:34 UTC (PR #11, `c1dedf5d`), as built in §11. Global tab live since 2026-12-14 02:06 UTC (PR #12, `b6d48252`), as built in §12. Baskets tab live since 2026-12-14 02:59 UTC (PR #13, `2c7efd96`), as built in §13. Basket Performance live since 2026-12-14 03:16 UTC (PR #14, `94791413`), as built in §14. The Long/Short Book (not a Universe tab) live since 2026-12-14 03:36 UTC (PR #15, `2b0fde64`), as built in §15. Daily Ranks › Today live since 2026-12-14 04:22 UTC (PR #16, `81810e0a`), as built in §16.
 
 ## 1. Goal
 
@@ -468,3 +468,16 @@ order inside each; by Strength, +65 … and −80 …; by ticker A→Z; "—" la
 chart opened IRM's folded group and its row; the setting carried to My Book; a group folded in one list stayed
 folded there; the setting survived a reload, None gave the plain list back, no page errors. The test record,
 Expected column and real lists are left to the prod check.
+
+Prod check (2026-12-14, after the 04:22 UTC deploy; a one-off probe on a throwaway branch, signed in, every write
+refused, never touching Run now, Change, Remove, the nightly switch or a quick-add; settings, workspaces,
+reclassifications, baskets, the book and the lists compared before and after): 30 of 30, nothing written, nothing
+changed. The real lists: Whole workbook (71 names, closes of Dec 11, with the Group and Book columns) and My Book (4).
+At every level on Whole workbook, and at Sub-Industry on My Book: each name once, counts right, every header's
+average place, margin, strength, own rank and volatility equal to its names'; headers span the table, which stays
+1,673px wide. Grouped, the cash line went away. Flat at Sub-Industry, the groups ran by average place #5.2 (Hotel and
+Motel), #11.7, #16.5 … and the other way #56.3 …; by Strength +66 … and −32 …; by ticker A→Z. Collapse all, a dot
+on the chart (APLE) opening its folded group, Expand all; the setting carried to My Book, folds stayed per list; the
+setting survived a reload; None gave the plain list and its cash line back; no page errors. Neither real list shows
+the Expected column (their test hasn't found a bigger reading followed by a bigger move), so that column's average
+is still checked only by the code path it shares with the others.
