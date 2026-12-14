@@ -24,7 +24,8 @@ import {
   inboxSoundAtom,
   inboxToastsAtom,
 } from "@/stock-alerts/lib/store/inbox-live";
-import { batchPing, pingWorthy } from "@/stock-alerts/lib/inbox-ping";
+import { batchPing, pingTimeframe, pingWorthy, withTimeframeEmoji } from "@/stock-alerts/lib/inbox-ping";
+import { TimeframeDot } from "@/stock-alerts/components/inbox/timeframe-color";
 import { playInboxChime, unlockInboxSound } from "@/stock-alerts/lib/inbox-sound";
 import { inboxBadgeCount } from "@/stock-alerts/components/inbox/inbox-nav-badge";
 import { inboxInView, inboxPingsElsewhere, isInboxPopout } from "@/stock-alerts/viz/inbox-window";
@@ -139,6 +140,9 @@ export function InboxLiveProvider() {
       if (loud.length === 0) return;
       const one = loud.length === 1 ? loud[0] : null;
       const { title, body, href } = batchPing(loud);
+      // Alerts of one timeframe: a dot in its colour on the toast, its emoji on
+      // the desktop notification (docs/inbox-timeframe-colors-plan.md).
+      const tf = pingTimeframe(loud);
 
       // A pop-out's feed shows each alert as it lands: no toast there.
       if (store.get(inboxToastsAtom) && !isInboxPopout) {
@@ -147,6 +151,7 @@ export function InboxLiveProvider() {
         const show = level === "error" ? toast.error : level === "warning" ? toast.warning : toast;
         show(title, {
           description: body || undefined,
+          icon: level !== "error" && level !== "warning" && tf ? <TimeframeDot timeframe={tf} className="size-2.5" /> : undefined,
           action: { label: "View", onClick: () => routerRef.current.push(href) },
         });
       }
@@ -157,7 +162,7 @@ export function InboxLiveProvider() {
         Notification.permission === "granted"
       ) {
         try {
-          const desktop = new Notification(title, { body });
+          const desktop = new Notification(withTimeframeEmoji({ title, body, href }, loud).title, { body });
           desktop.onclick = () => {
             window.focus();
             routerRef.current.push(href);

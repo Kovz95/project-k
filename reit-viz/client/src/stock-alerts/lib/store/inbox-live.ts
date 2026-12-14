@@ -14,3 +14,12 @@ export const inboxLiveStatusAtom = atom<InboxLiveStatus>("connecting");
 export const inboxToastsAtom = atomWithStorage("inbox.notify.toasts", true);
 export const inboxDesktopAtom = atomWithStorage("inbox.notify.desktop", false);
 export const inboxSoundAtom = atomWithStorage("inbox.notify.sound", false);
+
+/**
+ * What the stripe down each Inbox card's left edge shows (docs/inbox-timeframe-colors-plan.md):
+ * the alert's timeframe colour, or its channel's colour as before. Saved per browser.
+ */
+export type InboxCardColor = "timeframe" | "channel";
+export const inboxCardColorAtom = atomWithStorage<InboxCardColor>("inbox.cardColor", "timeframe", undefined, {
+  getOnInit: true,
+});

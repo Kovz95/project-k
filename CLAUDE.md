@@ -124,6 +124,13 @@ first line still names the Next file they came from. How it fits together:
   In a pop-out, `lib/nav.tsx` sends any page but the Inbox to the viz window
   that opened it (`viz/main-window.ts`). Viz-only controls carry
   `data-viz-only`, which the checker leaves out of its text comparison.
+- **Timeframe colours** (`reit-viz/docs/inbox-timeframe-colors-plan.md`): hourly sky, daily emerald, weekly
+  violet, monthly orange, from one table (`lib/timeframe-colors.ts`, plain data: the server reads its emoji for
+  pushes; `<TimeframeTag>` / `<TimeframeDot>` in `components/inbox/timeframe-color.tsx`). Cards carry the tag before
+  the title, and the stripe follows the timeframe unless "Card stripe: Channel" is picked (`inbox.cardColor`, per
+  browser). Toasts get the dot, phone and desktop notifications the emoji (`pingTimeframe` in `lib/inbox-ping.ts`).
+  A new tint follows viz's chip rule (`bg-x-500/15 text-x-800 dark:text-x-300`): light mode remaps 50–400. Tests:
+  `npx tsx --test reit-viz/scripts/inbox-timeframe-colors.test.ts`.
 - **Viz-only pages** (no Next original): the page lives in
   `client/src/stock-alerts/viz/<name>/`, its server module in
   `server/stockAlerts/vizActions/` (listed in `vizActions/index.ts`, which

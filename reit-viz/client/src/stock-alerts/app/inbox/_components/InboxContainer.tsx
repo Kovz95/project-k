@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrig
 import { ToggleGroup, ToggleGroupItem } from "@/stock-alerts/components/ui/toggle-group";
 import { useInboxChannels, useInboxTimeframeCounts, useMarkInboxRead } from "@/stock-alerts/lib/hooks/useInbox";
 import { ChannelDot } from "@/stock-alerts/components/inbox/channel-color";
+import { TimeframeDot } from "@/stock-alerts/components/inbox/timeframe-color";
 import { InboxLiveStatus } from "@/stock-alerts/components/inbox/inbox-live-status";
 import { InboxNotifySettings } from "@/stock-alerts/components/inbox/inbox-notify-settings";
 import { groupChannels } from "@/stock-alerts/components/inbox/channel-groups";
@@ -413,6 +414,7 @@ export function InboxContainer() {
                       className="gap-1.5 px-2.5 text-xs"
                       data-testid={`inbox-tf-${t.value}`}
                     >
+                      <TimeframeDot timeframe={t.value} />
                       {t.label}
                       {n > 0 && (
                         <span

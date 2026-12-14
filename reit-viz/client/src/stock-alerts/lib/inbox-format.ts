@@ -44,6 +44,8 @@ const PULLBACK_NAME = /\b(pullback in uptrend|bounce in downtrend)\b/i;
 
 export type ConditionGroup = {
   label: string; // "" for a single-timeframe alert's flat list
+  /** The group's timeframe ("hourly" …), for its colour; "" with the flat list. */
+  timeframe: string;
   items: InboxConditionData[];
 };
 
@@ -76,7 +78,7 @@ export function groupConditions(n: InboxNotificationData): ConditionGroup[] {
   groups.sort((a, b) => b.tf.rank - a.tf.rank); // stable in modern engines
   if (groups.length === 0) return [];
   if (groups.length === 1 && groups[0].tf.key === primary.key) {
-    return [{ label: "", items: groups[0].items }];
+    return [{ label: "", timeframe: "", items: groups[0].items }];
   }
   const m = PULLBACK_NAME.exec(n.alertName);
   const role = m ? (m[1].toLowerCase().startsWith("bounce") ? "Bounce" : "Pullback") : "";
@@ -84,7 +86,7 @@ export function groupConditions(n: InboxNotificationData): ConditionGroup[] {
     let label = g.tf.label || "Conditions";
     if (role && g.tf.rank > primary.rank) label = `Trend (${label})`;
     else if (role && g.tf.key === primary.key) label = `${role} (${label})`;
-    return { label, items: g.items };
+    return { label, timeframe: g.tf.key, items: g.items };
   });
 }
 
