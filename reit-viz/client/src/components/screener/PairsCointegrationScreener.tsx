@@ -34,6 +34,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { ShieldAlert, ShieldCheck, Shield, Download, Play, Square, ExternalLink, ArrowUpDown, ChevronUp, ChevronDown, Loader2 } from "lucide-react";
+import { pairCountOf } from "@/lib/boundedRun";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { pairScreenerColumns, emptyClassFiltersLocal, MIN_HISTORY, MIN_WEEKLY, BATCH_SIZE, SPREAD_Z_WINDOW, KEEP_ALL_PAIRS, adfTest, computeOlsResiduals, computeRatioResiduals, computeOlsResidualsSingle, computeZScore, runBacktest, screenPair, pairPassesFilters, type PairResult, type ClassFilters } from "@/lib/pairsScreenerEngine";
@@ -209,10 +210,7 @@ export function PairsCointegrationScreener() {
     [universePin.exact, universePin.pick, legPool, liveTickerList],
   );
 
-  const totalPairs = useMemo(() => {
-    const n = tickerList.length;
-    return n * (n - 1) / 2;
-  }, [tickerList]);
+  const totalPairs = useMemo(() => pairCountOf(tickerList.length), [tickerList]);
 
   const handleRun = useCallback(async () => {
     if (tickerList.length < 2) return;
@@ -410,7 +408,7 @@ export function PairsCointegrationScreener() {
                   settings: { betaLookback, olsResidWindow, verifyDays, model, absZMin, btResidMode, btRollingWindow, ...(bars === "weekly" ? { bars } : {}) },
                   filters: { pMax, hlMin, hlMax, absZMin, stableOnly, minWinRate },
                 },
-                summary: `Every night: test the ${(tickerList.length * (tickerList.length - 1)) / 2} pairs and report pairs that newly pass the screen (p ≤ ${pMax}, half-life ${hlMin}–${hlMax}, |z| ≥ ${absZMin}). A large group stops on its time budget, says how far it got, and carries on the next night.`,
+                summary: `Every night: test the ${totalPairs} pairs and report pairs that newly pass the screen (p ≤ ${pMax}, half-life ${hlMin}–${hlMax}, |z| ≥ ${absZMin}). A large group stops on its time budget, says how far it got, and carries on the next night.`,
               };
             }}
             getConfig={() => { const { allResults: _r, ...cfg } = getWorkspaceState() as any; return cfg; }}

@@ -3,6 +3,7 @@
 // is the count that will be ranked.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
+import { pairCountOf } from "@/lib/boundedRun";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -114,9 +115,9 @@ export function SetupEditor({ setup, onClose, onSaved }: { setup: DailySetupInfo
     if (!within || !n) return null;
     const of = new Map(members.map((m) => [m.t, m.levels[within] ?? ""]));
     const p = partitionLegs(members.map((m) => m.t), (t) => of.get(t) ?? "", MIN_NAMES);
-    return { groups: p.groups.length, names: p.groups.reduce((a, g) => a + g.idx.length, 0), pairs: p.groups.reduce((a, g) => a + (g.idx.length * (g.idx.length - 1)) / 2, 0) };
+    return { groups: p.groups.length, names: p.groups.reduce((a, g) => a + g.idx.length, 0), pairs: p.groups.reduce((a, g) => a + pairCountOf(g.idx.length), 0) };
   }, [within, members, n]);
-  const pairs = inGroups ? inGroups.pairs : (n * (n - 1)) / 2;
+  const pairs = inGroups ? inGroups.pairs : pairCountOf(n);
   const tooFew = preview.state === "ok" && (inGroups ? inGroups.names : n) < MIN_NAMES, tooMany = n > MAX_NAMES;
   const canSave = !!spec && preview.state === "ok" && !tooFew && !tooMany && !saving;
 

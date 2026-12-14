@@ -1,6 +1,6 @@
 // Ready-made Scanner templates (client/src/stock-alerts/viz/scanner-templates.ts):
 // what each sends to the alert engine, and that loading one never shares state
-// with the template itself.
+// with the template itself. Also: pair counts never print "-0".
 //   npx tsx --test scripts/scanner-templates.test.ts
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -65,4 +65,23 @@ test("the Scanner lists them above the saved templates and switches to pairs on 
   assert.ok(src.indexOf("BUILT_IN_SCANNER_TEMPLATES.map") < src.indexOf("templates.map((t) => (\n                      <SelectItem key={t.name}"), "ready-made first");
   assert.match(src, /builtIn\?\.scanMode === "pairs"\) setPairMode\(true\)/);
   assert.match(src, /disabled=\{!selectedTemplate \|\| !!builtIn\}/, "no delete for a ready-made one");
+});
+
+// n × (n − 1) / 2 is −0 for no names, and (−0).toLocaleString() prints "-0" ("0 tickers → -0 ratio pairs").
+test("pair counts never show -0", async () => {
+  const { pairCountOf } = await import("../client/src/lib/boundedRun");
+  assert.ok(Object.is(pairCountOf(0), 0) && Object.is(pairCountOf(1), 0));
+  assert.equal(pairCountOf(0).toLocaleString(), "0");
+  assert.equal(pairCountOf(5), 10);
+  for (const f of [
+    "client/src/stock-alerts/app/scanner/page.tsx",
+    "client/src/components/screener/PairsCointegrationScreener.tsx",
+    "client/src/components/DislocRankPanel.tsx",
+    "client/src/components/pairRank/PairRatiosTab.tsx",
+    "client/src/components/dailyRanks/SetupEditor.tsx",
+  ]) {
+    const src = fs.readFileSync(path.join(ROOT, f), "utf8");
+    assert.match(src, /pairCountOf\(/, `${f} counts pairs with pairCountOf`);
+    assert.doesNotMatch(src, /\(\s*(\w+(?:\.length)?)\s*\*\s*\(\s*\1\s*-\s*1\s*\)\s*\)\s*\/\s*2|(\w+)\s*\*\s*\(\s*\2\s*-\s*1\s*\)\s*\/\s*2/, `${f} has no raw n × (n − 1) / 2`);
+  }
 });

@@ -4,6 +4,7 @@
 // in scope. Kernel lib/dislocRank, worker workers/dislocRank.worker.ts.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, Loader2, Pin, Play, Square } from "lucide-react";
+import { pairCountOf } from "@/lib/boundedRun";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Hinted } from "@/components/Hinted";
@@ -199,7 +200,7 @@ export function DislocRankPanel({ rows, scopeMeta, onPin }: {
       <div className="border-t border-border/40 pt-1.5 space-y-1" data-testid="disloc-rank-validate">
         <div className="flex items-center gap-2 flex-wrap text-[10px] text-muted-foreground">
           <span className="font-semibold text-foreground text-[11px]">Validate</span>
-          <span>at each month-end, every pair in scope stretched past |z| {cfg.entry} gets this score from its episodes finished by then; the outcome is the next {cfg.h}-day fade return ({Math.min(MAX_VALIDATE_PAIRS, (scopeMeta.length * (scopeMeta.length - 1)) / 2).toLocaleString()} pairs)</span>
+          <span>at each month-end, every pair in scope stretched past |z| {cfg.entry} gets this score from its episodes finished by then; the outcome is the next {cfg.h}-day fade return ({Math.min(MAX_VALIDATE_PAIRS, pairCountOf(scopeMeta.length)).toLocaleString()} pairs)</span>
           <Hinted id="disloc-rank-val-years"><label className="flex items-center gap-1">years<Input type="number" min={2} max={15} value={years} onChange={(e) => setYears(Math.max(2, Math.min(15, Math.round(+e.target.value || 5))))} className="h-6 w-12 text-[11px]" data-testid="disloc-rank-val-years" /></label></Hinted>
           <Hinted id="disloc-rank-val-run"><Button size="sm" className="h-6 text-[10px] gap-1" disabled={!!busy || scopeMeta.length < 3} onClick={() => go("validate")} data-testid="disloc-rank-val-run"><Play className="w-3 h-3" /> Run</Button></Hinted>
         </div>

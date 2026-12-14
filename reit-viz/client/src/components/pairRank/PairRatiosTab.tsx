@@ -18,6 +18,7 @@ import MetricPicker from "@/components/MetricPicker";
 import { SlidersHorizontal, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Download, Loader2, ExternalLink, Maximize2 } from "lucide-react";
+import { pairCountOf } from "@/lib/boundedRun";
 import { batchGetMetricSeries, getMetricSeries } from "@/lib/dataService";
 import { fetchWorkbookData } from "@/lib/fetchWorkbookData";
 import { fetchGlobalDates } from "@/lib/fetchGlobalDates";
@@ -1084,7 +1085,7 @@ export function PairRatiosTab({ legs, priceOnly = 0 }: { legs: string[]; /** Leg
             <Loader2 className="w-5 h-5 animate-spin" />
             {isLoadingWorkbook
               ? `Loading ticker data${loadProgress ? `: ${loadProgress.done.toLocaleString()} of ${loadProgress.total.toLocaleString()} names` : "..."}`
-              : `Working out ${((tickerList.length * (tickerList.length - 1)) / 2).toLocaleString()} pairs...`}
+              : `Working out ${pairCountOf(tickerList.length).toLocaleString()} pairs...`}
           </div>
         ) : tickerList.length < 2 ? (
           <div className="flex items-center justify-center h-full text-muted-foreground text-sm">

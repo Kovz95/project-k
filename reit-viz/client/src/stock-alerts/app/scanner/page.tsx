@@ -6,6 +6,7 @@ import { usePortfolios } from "@/stock-alerts/lib/hooks/useAlertHistory";
 import { runScan } from "@/stock-alerts/actions/scanner-actions";
 import { conditionEntryToExpression } from "@/stock-alerts/app/alerts/add/_components/types";
 import { parseGroupTickers, unorderedPairs } from "@/stock-alerts/app/alerts/add/_components/AlertTickerSection";
+import { pairCountOf } from "@/lib/boundedRun";
 import type { ScanMatch } from "../../../../../server/stockAlerts/gen/price/v1/price";
 import {
   ScannerFilters,
@@ -186,7 +187,7 @@ function ScannerScanSetup({
   const portfolioPairCount = selectedPortfolio?.pairs.length ?? 0;
 
   const groupTickers = React.useMemo(() => parseGroupTickers(groupText), [groupText]);
-  const groupPairCount = (groupTickers.length * (groupTickers.length - 1)) / 2;
+  const groupPairCount = pairCountOf(groupTickers.length);
   const overCap = groupPairCount > MAX_TICKERS;
 
   const filteredSymbols = React.useMemo(() => {
