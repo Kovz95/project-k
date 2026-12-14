@@ -1,4 +1,4 @@
-// The "Group by" row above Universe › Workbook and Universe › Global
+// The "Group by" row above Universe › Workbook, Global and Baskets
 // (docs/universe-group-by-plan.md §3). Test ids: <prefix>-group-bar, -group-by,
 // -group-nested, -collapse-all, -group-summary.
 import { Hinted } from "@/components/Hinted";
@@ -17,13 +17,21 @@ export interface GroupByBarProps {
   /** Header rows in the tree; null while not grouped. */
   groupCount: number | null;
   nameCount: number;
+  /** Replaces the "N groups · M names" text (null = none). */
+  summary?: string | null;
   allCollapsed: boolean;
   onToggleAll: () => void;
   hint: Hint;
   className?: string;
 }
 
-export function GroupByBar({ prefix, levels, groupBy, onGroupBy, nested, onNested, atTopLevel, groupCount, nameCount, allCollapsed, onToggleAll, hint, className = "" }: GroupByBarProps) {
+export function GroupByBar({ prefix, levels, groupBy, onGroupBy, nested, onNested, atTopLevel, groupCount, nameCount, summary, allCollapsed, onToggleAll, hint, className = "" }: GroupByBarProps) {
+  const text =
+    summary !== undefined
+      ? summary
+      : groupCount != null
+        ? `${groupCount.toLocaleString()} group${groupCount === 1 ? "" : "s"} · ${nameCount.toLocaleString()} name${nameCount === 1 ? "" : "s"}`
+        : null;
   return (
     <div className={`flex-shrink-0 flex flex-wrap items-center gap-3 px-3 py-1 border-b border-border bg-card/60 text-[11px] ${className}`} data-testid={`${prefix}-group-bar`}>
       <Hinted id={`${prefix}-group-by`} hint={hint} span>
@@ -65,9 +73,9 @@ export function GroupByBar({ prefix, levels, groupBy, onGroupBy, nested, onNeste
           {allCollapsed ? "Expand all" : "Collapse all"}
         </button>
       )}
-      {groupCount != null && (
+      {text && (
         <span className="text-[10px] text-muted-foreground" data-testid={`${prefix}-group-summary`}>
-          {groupCount.toLocaleString()} group{groupCount === 1 ? "" : "s"} · {nameCount.toLocaleString()} name{nameCount === 1 ? "" : "s"}
+          {text}
         </span>
       )}
     </div>

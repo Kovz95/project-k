@@ -50,6 +50,13 @@ export const GLOBAL_GROUP_BY: Hint = {
   note: "Sorting and column filters still apply inside each group. Sorting by Mkt Cap, Sales or $ ADV also orders the groups by their total. Pages count header lines too; a group that runs onto the next page repeats its header there, marked continued.",
 };
 
+/** Universe › Baskets "Group by" (docs/universe-group-by-plan.md §13). */
+export const BASKETS_GROUP_BY: Hint = {
+  does: "Groups the members of every basket by a classification level, inside each basket you open. With Nested on, it groups by every level from the top down to the one picked. With Nested off, it groups by that level only.",
+  read: "Click a group's header to fold or open it, in that basket only. Each header shows how many members it holds and, in an equal- or custom-weighted basket, their share of the basket's weight. A group with only one group inside shares its header with it. A member found in neither universe goes under —.",
+  note: "Market-cap, inverse-vol and price weights move with the data, so those baskets' headers show counts only; the Σ inspector shows those weights.",
+};
+
 /** Universe › Global fixed columns (classification columns use the taxonomy labels). */
 export const GLOBAL_COLS = {
   ticker: { label: "Ticker", hint: { does: "Bloomberg / FactSet ticker; click the chart icon to open it in Charts." } },
