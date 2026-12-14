@@ -1,0 +1,218 @@
+# Group by classification on Universe › Workbook — plan
+
+**Date:** 2026-12-14 · **Status:** built on branch `feat/universe-group-by` (§11), not deployed yet.
+
+## 1. Goal
+
+Add a **Group by** control to the Workbook table (`#/universe`, Workbook tab). It groups the table by any of the six
+classification levels: Economy, Sector, Subsector, Ind. Group, Industry, Subindustry. Picking a level groups the table
+by every level from Economy down to that one, as a tree, so picking Subindustry shows all six. Each group is a header
+row you can fold, with its count and $ ADV totals.
+
+## 2. What's there now
+
+- `client/src/pages/Universe.tsx` (the Workbook tab, inside `pages/UniverseHub.tsx`) shows one flat table. It has
+  Ticker, Name, Nation, Exchange, $ ADV 90d, $ ADV 30d and Last report, then one column per classification level, then
+  any tag columns. Each classification cell can be edited (`ClassOverrideCell`). The table can be sorted by any column
+  and filtered per column (`useColumnFilters`, key `universe`).
+- No grouping at all.
+- Which levels show comes from the taxonomy (`lib/classTaxonomy.ts`). FactSet data shows all six levels. Bloomberg BICS
+  shows four, because the parser copies BICS level 1 into Economy and Sector, and level 2 into Subsector and Ind. Group.
+  Since the 2026-10-09 audit, a picker shows every visible level, even one with a single value.
+- Other pages already group with one level at a time: Valuation Re-Rate (`groupBy` select +
+  `useCollapsedGroups("reit-viz:vrr:collapsed-v1")`), Heatmap, Weekly Ranks, Liquidity Capacity. None of them nests
+  levels.
+
+The local data (FactSet, 184 names) has 3 / 3 / 4 / 8 / 10 / 39 distinct values from Economy down to Subindustry.
+Most of the upper levels are chains with one child each: Finance → Real Estate → Real Estate Investment Trusts (REITs) →
+Equity REITs → Equity REITs. A plain six-level tree would put five header rows above the first REIT. §4 deals with that.
+
+## 3. The control
+
+A slim row just above the table, beside the column-filter bar:
+
+`Group by [None ▾]  ☑ Nested  [Collapse all]`
+
+- **Group by:** None, then every visible level, broadest first, using the taxonomy's labels (`tax.keys`,
+  `tax.label`). FactSet data: six choices. Bloomberg data: four (Sector, Industry Group, Industry, Sub-Industry).
+- **Nested** (on by default): group by every level from the top down to the chosen one. Off: group by the chosen level
+  only, one header per value (the flat grouping the other pages have).
+- **Collapse all / Expand all:** hidden while nothing is grouped, as on the other pages.
+- A hover hint on Group by (the `Hinted` pattern), in plain English: what it does, that clicking a header folds it, and
+  that sorting and filters apply inside each group.
+- Saved like the page's other view state: `usePersistedState` keys `reit-viz:universe:groupBy` and
+  `reit-viz:universe:groupNested`, plus `groupBy` and `groupNested` in the page's workspace entry (`universe-page`). A
+  saved level that the current data hides (Subsector under BICS) opens as its visible twin (`visibleClassKey`).
+
+## 4. What a grouped table looks like
+
+The full tree on the local data, with the §4.2 merging (header row counts in brackets):
+
+```
+▾ Finance › Real Estate › Real Estate Investment Trusts (REITs) › Equity REITs   (131)
+   ▾ Apartment Equity REITs   (11)
+        AVB  …
+   ▸ Data Center Equity REITs   (2)
+   …
+▾ Utilities   (52)
+   ▾ Energy Utilities   (50)
+      ▸ Electric Utilities   (32)
+      ▸ Natural Gas Utilities › United States Natural Gas Utilities   (9)
+      …
+   ▸ Water Utilities › United States Water Utilities   (2)
+▸ Telecommunications › … › General Communications Services   (1)
+```
+
+49 header rows for 184 names at full depth; 10 at Ind. Group; 3 at Economy.
+
+### 4.1 Header rows
+
+- One row per group, indented by depth, with ▾/▸. Clicking the row folds or opens it. Folding a parent hides everything
+  under it. The children keep their own state, so opening the parent again shows them as they were.
+- The first cells, across Ticker to Exchange, show the group's name and how many names it holds. The $ ADV 90d and
+  30d cells show the group's total (sum of the known values; the hover says "n of m names have $ ADV"). Other cells stay
+  empty.
+- Hovering the name shows each level it stands for, with labels: "Economy: Finance · Sector: Real Estate · …".
+- Names with no value at a level go in a "—" group, listed last.
+
+### 4.2 Chains with one child are merged
+
+When a group has exactly one child group, the two share one header ("Finance › Real Estate › …"). A name repeated at
+consecutive levels is written once ("Equity REITs › Equity REITs" → "Equity REITs"; "Utilities › Utilities" →
+"Utilities"). This only changes what is drawn: the tree underneath is unchanged.
+
+### 4.3 Order
+
+- Groups are listed A→Z, with "—" last.
+- When the table is sorted by a $ ADV column, groups are ordered by their total in that column, in the same direction.
+  That keeps "sort by $ ADV" meaning "biggest first" at every level.
+- Rows inside a group keep the table's sort, so clicking a header still works as it does now.
+
+## 5. How it works with the rest of the page
+
+| Part | Behaviour when grouped |
+|---|---|
+| The universe filters at the top (classification, geography, basket, $ ADV, search) | Groups are built from what they leave, as the table is now. |
+| Column filters | Groups are built from the rows the table shows, so counts and totals match what you see. A group with no row left disappears. |
+| Editing a classification cell | If the edit changes a level the table is grouped by, the name moves to its new group. That group opens, the table scrolls to the row, and the row flashes briefly, so the name doesn't vanish into a folded group. |
+| Tag columns, the trash button, revert | Unchanged; they act on rows, wherever the row sits. |
+| Workspaces | Group by and Nested ride the page's workspace entry; folded groups ride it through `useCollapsedGroups` (`groups:reit-viz:universe:collapsed-v1`). |
+| Bloomberg ↔ FactSet | The picker and the tree only use visible levels, so BICS's copied levels never make duplicate headers. Folded-group keys hold classification names; a key from the other vendor's data matches nothing and does nothing (same as Heatmap's). |
+| The Global tab | Not changed (§9). |
+
+## 6. Build
+
+### 6.1 `client/src/lib/universeGroups.ts` (new, no React)
+
+- `buildClassGroups(rows, levels, opts)` returns the tree. `levels` = the visible levels down to the chosen one (or just
+  that level when Nested is off). `opts` gives the sort (`compareRows`), an optional group order (`groupValue` for the
+  $ ADV totals) and the $ ADV readers. Each node has `level`, `value`, `key`, `trail` (after §4.2 merging), `rows` (its
+  own rows, leaves only), `count`, `adv90`, `adv30`, `advKnown`, `children`.
+- `key` = the full path from the top, written as `JSON.stringify([[level, value], …])` down to the deepest level the
+  header stands for. The level is in the key because Ind. Group and Industry can share a name ("Equity REITs").
+- `flattenGroups(tree, isCollapsed)` returns what to draw, in order: `{ kind: "group", node, depth }` and
+  `{ kind: "row", row, depth }`.
+- `pathOf(row, levels)` gives the keys to open when an edit moves a row (§5).
+
+### 6.2 `client/src/pages/Universe.tsx`
+
+- State: `groupBy` (`"none"` or a level) and `groupNested`. Persisted as in §3, added to `serializeUniversePage` and
+  `restoreUniversePage`.
+- `const groups = useCollapsedGroups("reit-viz:universe:collapsed-v1")`.
+- A `useMemo` builds the tree from `sortedRows` with the same row comparison the table already uses. Move that
+  comparison out of the `sortedRows` memo into a function, so both use it.
+- `<tbody>`: when not grouped, the rows as now. When grouped, walk `flattenGroups` and draw a header row
+  (`data-testid="universe-grouprow-<key>"`, `data-depth`) or the existing row. Move the existing row into a
+  `renderRow` function, so both paths draw it the same way. The header's colSpan uses the count the "no tickers" row
+  already uses.
+- The control row from §3: testids `universe-group-by`, `universe-group-nested`, `universe-collapse-all`.
+- Reclassify follow (§5): give `ClassOverrideCell` an optional `onCommitted(field, value)` prop (the Global tab doesn't
+  pass it, so nothing changes there). The page works out the row's new path, opens those keys, and keeps a
+  `flashTicker` for about 1.5 s. An effect scrolls `universe-row-<ticker>` into view.
+
+### 6.3 The hint
+
+Put the Group by hint next to the column hints in `lib/universeColumns.ts`, as `UNIVERSE_GROUP_BY`.
+
+## 7. Checks
+
+- **Unit tests** `scripts/universe-groups.test.ts` (`npx tsx --test scripts/universe-groups.test.ts` from `reit-viz/`):
+  - the tree at each depth and in flat mode
+  - every row sits in exactly one leaf, and the counts add up
+  - one-child chains merge, and a name repeated at consecutive levels is written once
+  - blank values go to "—", listed last
+  - BICS-style rows (Economy = Sector, Subsector = Ind. Group) with only the visible levels make no duplicate headers
+  - keys stay the same when the sort changes, and differ for the same name at two levels
+  - $ ADV totals skip missing values and count the known ones; groups follow a $ ADV sort in both directions
+  - folding a parent hides its subtree, and the children keep their state
+- **Type-check** from `reit-viz/` (`npx tsc`), and the existing tests.
+- **Local look** on the verify server (`npx vite --config vite.verify.config.mts`, port 5210, data from the local
+  container on 5001, which is FactSet): each level, Nested on and off, Collapse all, a column filter, a $ ADV sort, a
+  reclassify that moves a row (then revert it), switching back to None, and a workspace save and load.
+- **Prod after the deploy:** a probe through `verify-prod.yml` on a throwaway branch, with every write blocked and the
+  stores compared before and after (the probe rules in memory). It opens `#/universe` and checks:
+  - the picker lists the levels the live data has (six in FactSet mode)
+  - each level renders, and the header counts add up to the rows shown
+  - every row appears once
+  - Collapse all leaves only top-level headers
+  - no console errors
+  It never edits a cell on prod.
+
+## 8. Choices made here (say if you want them different)
+
+1. **One picker, tree down to the chosen level**, with Nested to switch to a single level. The alternative is a
+   multi-select of levels in any order; that's more control than six fixed, ordered levels need.
+2. **One-child chains merged** into one header. Without it, the REIT half of the table opens with five headers in a row.
+3. **Groups A→Z**, except by total when sorted by $ ADV.
+4. **Header shows count and $ ADV totals.** No other per-group figures: the table has no numeric column besides $ ADV.
+5. **Workbook tab only.** The Global tab (about 9,400 names) could take the same code later. It would need the table
+   virtualized first.
+6. **A moved row is followed** (its group opens, the row flashes), rather than left to disappear.
+7. **Off by default** (Group by = None), so the page looks as it does today until you pick a level.
+
+## 9. Not in this plan
+
+- Grouping by Nation, Exchange or a tag column. `buildClassGroups` takes any field reader, so they're a small step
+  later, but the request is the classification levels.
+- A "filter to this group" button on a header.
+- Hide-the-whole-group (bulk exclude) from a header.
+- Sticky group headers while scrolling.
+
+## 10. Order and size
+
+One PR, about half a day:
+
+1. `lib/universeGroups.ts` + its test (about 150 lines each).
+2. `Universe.tsx`: the control, `renderRow`, grouped rendering, workspace (about 150 lines changed).
+3. The `ClassOverrideCell` prop and reclassify follow.
+4. Hint, type-check, tests, the local look.
+5. PR. Merging it to `main` deploys; then the prod probe (§7).
+
+## 11. As built
+
+Built as planned, with these details:
+
+- **Files:** `client/src/lib/universeGroups.ts` (tree, merging, order, sums, `flattenGroups`, `allGroupKeys`,
+  `pathKeysOf`); `client/src/pages/Universe.tsx` (control row, `renderRow` / `renderGroupHeader`, workspace fields,
+  reclassify follow); `ClassOverrideCell` takes `onCommitted`; `useCollapsedGroups` gained `expand(keys)`;
+  `UNIVERSE_GROUP_BY` hint in `lib/universeColumns.ts`.
+- **Test ids:** every header row is `universe-grouprow`, with `data-group-key` (the JSON path), `data-depth`,
+  `data-count` and `data-collapsed`. Inside it: `universe-grouprow-name`, `-count`, `-adv90`, `-adv30`. The control
+  row is `universe-group-bar`, with `universe-group-by`, `universe-group-nested`, `universe-collapse-all` and
+  `universe-group-summary` ("49 groups · 184 names").
+- **Nested** is shown only while a level is picked, and is disabled at the top level (both settings give the same
+  groups there).
+- **The row follow** also runs in the flat table: after any classification edit, the table scrolls to the row and
+  flashes it, since sorting by a classification column can move it there too. Groups are opened only when grouped.
+- **$ ADV 90d totals** are drawn "~" and in italics when any of the names in the group uses the static Global
+  estimate, like the row cells.
+- **Tests:** `scripts/universe-groups.test.ts` (12 tests), added to `deploy-stack.yml`'s test list.
+
+Local check (2026-12-14, viz's server from source in a scratch folder with a copy of the local FactSet data, 184 names,
+through the verify Vite on 5210): 58 of 58 checks passed. Header rows per level: Economy 3, Sector 3, Subsector 5,
+Ind. Group 10, Industry 14, Subindustry 49. Every level put each row in exactly one group, and every header's count
+matched the rows under it. Nested off (Industry) gave one header per value. Collapse all, Expand all and folding one
+header worked, and a child kept its state under its parent. A $ ADV sort ordered the groups both ways. A reclassify
+into a folded group opened it, scrolled to the row and flashed it, and the revert put it back. The setting survived a
+reload. No console errors came from the page; the only ones were the Stock Alerts badge's 500s, because the local
+alert stack was down.
