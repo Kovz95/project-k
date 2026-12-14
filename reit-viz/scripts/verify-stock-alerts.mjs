@@ -208,6 +208,20 @@ const PREFILL_QUERY = new URLSearchParams({
   once: "1",
   from: "the checker",
 }).toString();
+// A Scanner ready-made template's "Create alert" link (viz/scanner-templates.ts
+// templateAlertHref): a ratio alert, pair left to pick, daily + weekly groups.
+const HARSI_LINE = (op, level) => ({ category: "harsi_charts", type: "harsi_charts_level", params: { harsiChartsPeriod: 14, harsiChartsSmoothing: 1, harsiChartsOperator: op, harsiChartsLevel: level } });
+const RSI_LEVEL = (op, level) => ({ category: "rsi", type: "rsi_level", params: { rsiPeriod: 14, rsiLevelOperator: op, rsiLevel: level } });
+const TEMPLATE_ALERT_QUERY = new URLSearchParams({
+  ratio: "1",
+  timeframe: "1d",
+  groups: JSON.stringify([
+    { timeframe: "1d", conditions: [HARSI_LINE("<", 0), RSI_LEVEL("<", 50)] },
+    { timeframe: "1wk", conditions: [HARSI_LINE(">", 0), RSI_LEVEL(">", 50)] },
+  ]),
+  once: "1",
+  from: "Scanner template: Pairs: daily below 50, weekly above 50 (HARSI + RSI)",
+}).toString();
 
 // Ported pages: path in the section (or an async function giving it), the
 // element whose text must match the old site's (a selector, or { h1, up } for
@@ -395,6 +409,19 @@ const PAGES = [
     root: { h1: "Add Alert", up: 1 },
     ready: (t) => /Selected: AAPL - Apple/.test(t) && /rsi\(14\)\[-1\] < 30/.test(t),
     steps: [{ name: "Add alert (save blocked)", run: clickText("button", "Add alert") }],
+  },
+  {
+    // The same from a Scanner ready-made template's "Create alert": nothing is
+    // pressed (there's no pair yet, so a save would only ask for one).
+    path: `/alerts/add?${TEMPLATE_ALERT_QUERY}`,
+    name: "AddAlertFromTemplate",
+    sidebar: false,
+    root: { h1: "Add Alert", up: 1 },
+    ready: (t) =>
+      // Shown only for a ratio alert (AlertTickerSection).
+      /Ratio group — create every pair/.test(t) &&
+      /1d \(Daily\)[\s\S]*harsi_charts_rsi\(timeperiod=14, candle_smoothing=1\)\[-1\] < 0[\s\S]*rsi\(14\)\[-1\] < 50[\s\S]*1wk \(Weekly\)[\s\S]*harsi_charts_rsi\(timeperiod=14, candle_smoothing=1\)\[-1\] > 0[\s\S]*rsi\(14\)\[-1\] > 50/.test(t),
+    steps: [],
   },
   {
     // A small scan (8 named symbols, one condition): read-only. The save,

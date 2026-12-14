@@ -6,7 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { BUILT_IN_PREFIX, BUILT_IN_SCANNER_TEMPLATES, freshGroups } from "../client/src/stock-alerts/viz/scanner-templates";
+import { BUILT_IN_PREFIX, BUILT_IN_SCANNER_TEMPLATES, freshGroups, templateAlertHref } from "../client/src/stock-alerts/viz/scanner-templates";
 import { conditionEntryToExpression } from "../client/src/stock-alerts/app/alerts/add/_components/types";
 import { SCANNER_TEMPLATE_PREFIX } from "../client/src/stock-alerts/lib/scanner-template-types";
 
@@ -83,6 +83,33 @@ test("the Scanner lists them above the saved templates and switches to pairs on 
   assert.ok(src.indexOf("BUILT_IN_SCANNER_TEMPLATES.map") < src.indexOf("templates.map((t) => (\n                      <SelectItem key={t.name}"), "ready-made first");
   assert.match(src, /builtIn\?\.scanMode === "pairs"\) setPairMode\(true\)/);
   assert.match(src, /disabled=\{!selectedTemplate \|\| !!builtIn\}/, "no delete for a ready-made one");
+});
+
+test("Create alert: Add Alert gets each template's groups as a ratio alert, pair left to pick", () => {
+  for (const t of BUILT_IN_SCANNER_TEMPLATES) {
+    const href = templateAlertHref(t);
+    assert.ok(href.startsWith("/alerts/add?"), href);
+    const q = new URLSearchParams(href.slice(href.indexOf("?") + 1));
+    assert.equal(q.get("ratio"), "1");
+    assert.equal(q.get("ticker"), null, "no pair: picked on Add Alert");
+    assert.equal(q.get("ticker2"), null);
+    assert.equal(q.get("timeframe"), "1d");
+    assert.equal(q.get("once"), "1", "alert once per setup");
+    assert.equal(q.get("from"), `Scanner template: ${t.name}`);
+    assert.equal(q.get("conditions"), null, "groups only");
+    const groups = JSON.parse(q.get("groups")!);
+    assert.deepEqual(
+      groups.map((g: { timeframe: string; conditions: object[] }) => [g.timeframe, g.conditions.map((c) => conditionEntryToExpression({ id: "x", ...c } as never))]),
+      expressions(t.id).map(([tf, , exprs]) => [tf, exprs]),
+      `${t.id}: the same conditions as the scan`,
+    );
+    assert.ok(groups.every((g: { conditions: object[] }) => g.conditions.every((c) => !("id" in c))), "ids dropped");
+  }
+  const prefill = fs.readFileSync(path.join(ROOT, "client/src/stock-alerts/app/alerts/add/_components/AddAlertPrefill.tsx"), "utf8");
+  assert.match(prefill, /const ratioOnly = !ticker && params\.get\("ratio"\) === "1";/);
+  assert.match(prefill, /if \(ratioOnly\) \{\s*store\.set\(addAlertIsRatioAtom, true\);/);
+  const page = fs.readFileSync(path.join(ROOT, "client/src/stock-alerts/app/scanner/page.tsx"), "utf8");
+  assert.match(page, /builtIn\?\.scanMode === "pairs" && \([\s\S]{0,200}navigateToSection\(templateAlertHref\(builtIn\)\)/);
 });
 
 // n × (n − 1) / 2 is −0 for no names, and (−0).toLocaleString() prints "-0" ("0 tickers → -0 ratio pairs").
