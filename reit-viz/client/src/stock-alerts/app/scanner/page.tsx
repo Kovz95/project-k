@@ -34,7 +34,9 @@ import {
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/stock-alerts/components/ui/select";
@@ -89,6 +91,7 @@ import {
   useDeleteScannerTemplate,
 } from "@/stock-alerts/lib/hooks/useScannerTemplates";
 import type { SavedTemplate } from "@/stock-alerts/lib/scanner-template-types";
+import { BUILT_IN_PREFIX, BUILT_IN_SCANNER_TEMPLATES, freshGroups } from "@/stock-alerts/viz/scanner-templates";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
@@ -881,7 +884,9 @@ function ScannerPresetSection() {
  * Save / Load template — a lighter cousin of ScannerPresetSection. A template
  * captures only the scan conditions (+ timeframe + lookback); loading one leaves
  * the filters, portfolio, symbol/pair universe, and single-vs-pairs scan mode
- * untouched so the user re-picks those fresh each time.
+ * untouched so the user re-picks those fresh each time. The menu also lists
+ * viz's ready-made templates (viz/scanner-templates.ts) above the saved ones:
+ * they can't be deleted, and one may switch the scan mode to Ratio pairs.
  */
 function ScannerTemplateSection() {
   const [templateToDelete, setTemplateToDelete] = React.useState<string | null>(null);
@@ -907,6 +912,10 @@ function ScannerTemplateSection() {
   const setTimeframe = useSetAtom(scannerTimeframeAtom);
   const setLookbackDays = useSetAtom(scannerLookbackDaysAtom);
   const setLookbackInput = useSetAtom(scannerLookbackInputAtom);
+  const setPairMode = useSetAtom(scannerPairModeAtom);
+  const builtIn = selectedTemplate.startsWith(BUILT_IN_PREFIX)
+    ? BUILT_IN_SCANNER_TEMPLATES.find((t) => BUILT_IN_PREFIX + t.id === selectedTemplate)
+    : undefined;
 
   const handleSaveTemplate = () => {
     if (!templateName.trim()) return;
@@ -935,18 +944,25 @@ function ScannerTemplateSection() {
   // Load only the condition-related state; deliberately does NOT touch filters,
   // portfolio, symbols, or scan mode — that omission is the whole point.
   const handleLoadTemplate = () => {
-    const t = templates.find((x) => x.name === selectedTemplate);
+    const t = builtIn ?? templates.find((x) => x.name === selectedTemplate);
     if (!t) return;
-    setConditions(t.conditions);
+    setConditions([...t.conditions]);
     setCombinationLogic(t.combinationLogic);
     setEnableMixedTimeframe(t.enableMixedTimeframe ?? false);
-    setTimeframeGroups(t.timeframeGroups ?? []);
+    // Fresh ids and copies: editing the loaded conditions never touches the template.
+    setTimeframeGroups(freshGroups(t.timeframeGroups ?? []));
     setInterGroupLogic(t.interGroupLogic ?? "AND");
     setTimeframe(t.timeframe as ScannerTimeframe);
     const days = t.lookbackDays ?? 0;
     setLookbackDays(days);
     setLookbackInput(String(days));
+    if (builtIn?.scanMode === "pairs") setPairMode(true);
     setSelectedTemplate("");
+    toast.success(
+      builtIn?.scanMode === "pairs"
+        ? `Loaded "${t.name}". Scan mode is now Ratio pairs: pick the pairs, then run.`
+        : `Loaded "${t.name}".`
+    );
   };
 
   const handleDeleteTemplate = () => {
@@ -973,7 +989,8 @@ function ScannerTemplateSection() {
           <h3 className="font-semibold">Save / Load template</h3>
           <p className="text-xs text-muted-foreground">
             Templates save only the scan conditions (with timeframe &amp; lookback).
-            Loading one leaves your filters, symbols, and scan mode untouched.
+            Loading one leaves your filters and symbols untouched, and your scan mode too,
+            unless a ready-made template says it switches it.
           </p>
         </div>
         <div className="flex flex-wrap gap-2 items-end">
@@ -995,18 +1012,31 @@ function ScannerTemplateSection() {
             {saveTemplate.isPending ? "Saving…" : "Save"}
           </Button>
         </div>
-        {templates.length > 0 && (
+        <div className="space-y-2">
           <div className="flex flex-wrap gap-2 items-end">
             <Select value={selectedTemplate} onValueChange={setSelectedTemplate}>
-              <SelectTrigger className="h-8 w-56">
+              <SelectTrigger className="h-8 w-56 sm:w-80" data-testid="scanner-template-select">
                 <SelectValue placeholder="Load template…" />
               </SelectTrigger>
               <SelectContent>
-                {templates.map((t) => (
-                  <SelectItem key={t.name} value={t.name}>
-                    {t.name}
-                  </SelectItem>
-                ))}
+                <SelectGroup>
+                  <SelectLabel>Ready-made</SelectLabel>
+                  {BUILT_IN_SCANNER_TEMPLATES.map((t) => (
+                    <SelectItem key={t.id} value={BUILT_IN_PREFIX + t.id} data-testid={`scanner-template-builtin-${t.id}`}>
+                      {t.name}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+                {templates.length > 0 && (
+                  <SelectGroup>
+                    <SelectLabel>Saved</SelectLabel>
+                    {templates.map((t) => (
+                      <SelectItem key={t.name} value={t.name}>
+                        {t.name}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                )}
               </SelectContent>
             </Select>
             <Button
@@ -1014,6 +1044,7 @@ function ScannerTemplateSection() {
               variant="outline"
               onClick={handleLoadTemplate}
               disabled={!selectedTemplate}
+              data-testid="scanner-template-load"
             >
               Load
             </Button>
@@ -1021,13 +1052,19 @@ function ScannerTemplateSection() {
               size="sm"
               variant="destructive"
               onClick={() => setTemplateToDelete(selectedTemplate)}
-              disabled={!selectedTemplate}
+              disabled={!selectedTemplate || !!builtIn}
+              title={builtIn ? "Ready-made templates can't be deleted" : undefined}
             >
               <Trash2Icon className="mr-1 size-4" />
               Delete
             </Button>
           </div>
-        )}
+          {builtIn && (
+            <p className="max-w-2xl text-xs text-muted-foreground" data-testid="scanner-template-description">
+              {builtIn.description}
+            </p>
+          )}
+        </div>
       </div>
       <AlertDialog
         open={templateToDelete !== null}

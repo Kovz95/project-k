@@ -113,6 +113,9 @@ first line still names the Next file they came from. How it fits together:
   - Research's Scanner is called Reversion Scanner (still `/scanner`), and
     `RESEARCH_LINKS` lists the alert Scanner in the hub. `components/HoursPage.tsx`
     holds Market Hours and Exchange Hours as tabs; each address opens its own.
+  - Ready-made Scanner templates (`viz/scanner-templates.ts`) sit above the saved ones in the Scanner's "Load
+    template…" menu: they can't be deleted, and one may switch the scan to Ratio pairs. Charts' HARSI line is centred
+    on 0, so its "50" is 0. Tests: `scanner-templates`.
   - Tests: `condition-bridge`, `inbox-screens` and `screener-alert-conditions`
     (`npx tsx --test reit-viz/scripts/<name>.test.ts`).
 - The Inbox pop-out (`reit-viz/docs/inbox-popout-plan.md`): `?popout=inbox`
