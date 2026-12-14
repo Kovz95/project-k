@@ -1,6 +1,6 @@
 # Group by classification on Universe › Workbook — plan
 
-**Date:** 2026-12-14 · **Status:** Workbook tab live since 2026-12-14 01:34 UTC (PR #11, `c1dedf5d`), as built in §11. Global tab live since 2026-12-14 02:06 UTC (PR #12, `b6d48252`), as built in §12. Baskets tab live since 2026-12-14 02:59 UTC (PR #13, `2c7efd96`), as built in §13. Basket Performance live since 2026-12-14 03:16 UTC (PR #14, `94791413`), as built in §14. The Long/Short Book (not a Universe tab) built on branch `feat/book-group-by` (§15), not deployed yet.
+**Date:** 2026-12-14 · **Status:** Workbook tab live since 2026-12-14 01:34 UTC (PR #11, `c1dedf5d`), as built in §11. Global tab live since 2026-12-14 02:06 UTC (PR #12, `b6d48252`), as built in §12. Baskets tab live since 2026-12-14 02:59 UTC (PR #13, `2c7efd96`), as built in §13. Basket Performance live since 2026-12-14 03:16 UTC (PR #14, `94791413`), as built in §14. The Long/Short Book (not a Universe tab) live since 2026-12-14 03:36 UTC (PR #15, `2b0fde64`), as built in §15.
 
 ## 1. Goal
 
@@ -416,3 +416,12 @@ groups +9.1% … −40.3% and back, positions in order inside each; by Size %, 5
 Finance folded in Longs stayed open in Shorts; Collapse all and Expand all covered both sides. The setting survived a
 reload, None gave the plain tables back, grouping left both tables as wide as the plain ones (879px; Ticker column
 215px against 150px plain), no page errors.
+
+Prod check (2026-12-14, after the 03:36 UTC deploy; a one-off probe on a throwaway branch, signed in, every write
+refused, settings, workspaces, reclassifications, baskets, the book and its snapshots compared before and after):
+30 of 30, nothing written, nothing changed. The live book held 3 longs (ELS, O, ADC) and 1 short (KIM), with the
+Daily rank column showing. At every level, both sides: each position once, counts right, header size = total of its
+positions' sizes, header P&L and 1D = their average, headers spanning the table with the Daily rank column in it;
+tables no wider than ungrouped (Ticker column 182px). Finance folded in Longs stayed open in Shorts; Collapse all,
+Expand all, reload, None and the hint all checked; no page errors. With 2 priced groups and 1 sized one on the long
+side, the group order by P&L and by Size % had too few groups to test there; it was tested locally (above).
