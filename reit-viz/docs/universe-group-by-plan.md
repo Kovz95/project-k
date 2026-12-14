@@ -1,6 +1,6 @@
 # Group by classification on Universe › Workbook — plan
 
-**Date:** 2026-12-14 · **Status:** Workbook tab live since 2026-12-14 01:34 UTC (PR #11, `c1dedf5d`), as built in §11. Global tab live since 2026-12-14 02:06 UTC (PR #12, `b6d48252`), as built in §12. Baskets tab live since 2026-12-14 02:59 UTC (PR #13, `2c7efd96`), as built in §13. Basket Performance live since 2026-12-14 03:16 UTC (PR #14, `94791413`), as built in §14.
+**Date:** 2026-12-14 · **Status:** Workbook tab live since 2026-12-14 01:34 UTC (PR #11, `c1dedf5d`), as built in §11. Global tab live since 2026-12-14 02:06 UTC (PR #12, `b6d48252`), as built in §12. Baskets tab live since 2026-12-14 02:59 UTC (PR #13, `2c7efd96`), as built in §13. Basket Performance live since 2026-12-14 03:16 UTC (PR #14, `94791413`), as built in §14. The Long/Short Book (not a Universe tab) built on branch `feat/book-group-by` (§15), not deployed yet.
 
 ## 1. Goal
 
@@ -377,3 +377,42 @@ right); a group folded in one basket stayed open in the other and stayed folded 
 first run read 24 of 25: workspace 78 was saved at 03:16:38 (before the probe began) and again at 03:17:32 (during
 it), with no write from the probe refused. Another open copy of the app was autosaving after the deploy. The rerun
 changed nothing.
+
+## 15. Long/Short Book
+
+Asked for the same day, after Basket Performance. The Book's tables of stocks are its two cards, Longs and Shorts,
+so Group by groups **each card's positions**.
+
+- **The control** is one row above the two cards (`<GroupByBar prefix="book">`): None or any visible level, Nested,
+  Collapse all / Expand all, and "N groups in M longs · K groups in L shorts". One setting for both sides; folds are
+  per side (`long|<key>`, `short|<key>`), so folding Finance in Longs leaves it open in Shorts. Collapse all covers both.
+- **Headers** show how many positions they hold, their **total Size %** (positions with no size left out; the tooltip
+  says how many had one), and their **average P&L and 1D**, each position counting the same, ones with no price left
+  out. Both are from the position's side: a short that fell is a gain, as in its own row. Added, Daily rank, Top
+  correlated and Best hedge stay blank on a header. In the as-of view P&L and 1D are the "P&L to <date>" and
+  "Since <date>" columns, averaged the same way.
+- **Order.** Positions keep the card's sort inside each group. Sorting by Size % orders the groups by their total; by
+  P&L or 1D, by their average (`order.stat: "mean"`); any other sort leaves them A→Z. "—" stays last.
+- **Which class:** the same lookup as the basket tabs (`useBasketMemberRows`): a workbook ticker, a Global symbol or
+  an old row id finds its class, reclassifications apply; any other Yahoo symbol goes under "—".
+- **Width.** A header's name wraps inside 220px. A long merged path (NVDA's Technology › … › Data Center Graphics
+  Accelerator/Controller) would otherwise widen the Ticker column and push the other columns off the card.
+- **Saved:** `reit-viz:book:groupBy` / `:groupNested` / `:collapsed-v1` (none collide with the book's own
+  `reit-viz:book` and `reit-viz:book:snapshots` server prefs), and the workspace (`group-by:book`,
+  `group-nested:book`), like the Baskets tab.
+- **Test ids:** `book-group-bar`, `book-group-by`, `book-group-nested`, `book-collapse-all`, `book-group-summary`;
+  headers `book-grouprow` (with `data-side`, `data-group-key`, `data-depth`, `data-count`, `data-collapsed`), their
+  cells `book-grouprow-name`, `-count`, `-size`, `-pnl` and `-pnl2` (the last three with `data-value`, the raw number);
+  position rows `book-row-<side>-<ticker>` gained `data-depth`. The control's hint is `BOOK_GROUP_BY_HINT`, passed
+  inline (its testid lives in the shared component, so a catalog key would read as dead); `book-grouprow` is in
+  `BOOK_HINTS`.
+
+Local check (2026-12-14, scratch source server, FactSet, a scratch book of 9 longs, O PLD AVB EQR DLR EQIX PSA NVDA
+ZZZZQ, and 5 shorts, SPG MAC EXR CUBE AMT, two with no size): 31 of 31 passed. At every level nested, and at
+Sub-Industry flat, on both sides: each position once, counts right, every header's size equal to the total of its
+positions' sizes, and its P&L and 1D equal to the average of its positions' shown values; every header spans the
+whole table. NVDA went under Technology, ZZZZQ under "—", last. Flat at Sub-Industry, sorting by P&L ordered the
+groups +9.1% … −40.3% and back, positions in order inside each; by Size %, 5.5 3 3 2.5 2 2 1; by ticker, A→Z.
+Finance folded in Longs stayed open in Shorts; Collapse all and Expand all covered both sides. The setting survived a
+reload, None gave the plain tables back, grouping left both tables as wide as the plain ones (879px; Ticker column
+215px against 150px plain), no page errors.
