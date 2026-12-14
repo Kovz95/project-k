@@ -24,9 +24,11 @@ export interface ClassOverrideCellProps {
   testId?: string;
   /** Rendered after the value (e.g. a "WB" tag). */
   suffix?: ReactNode;
+  /** After a save that changed the value: the field and its new value (the baseline after a revert). */
+  onCommitted?: (field: ClassificationField, value: string) => void;
 }
 
-export function ClassOverrideCell({ overrideKey, field, value, base, overridden, listId, className = "text-muted-foreground", note, testId, suffix }: ClassOverrideCellProps) {
+export function ClassOverrideCell({ overrideKey, field, value, base, overridden, listId, className = "text-muted-foreground", note, testId, suffix, onCommitted }: ClassOverrideCellProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const ref = useRef<HTMLInputElement>(null);
@@ -42,7 +44,11 @@ export function ClassOverrideCell({ overrideKey, field, value, base, overridden,
     done.current = true;
     const v = draft.trim();
     // Clearing the text reverts to the baseline; typing the baseline itself also drops the override.
-    if (v !== (value || "") || v === "") commitClassificationOverride(overrideKey, field, v, v === "" ? "" : base);
+    if (v !== (value || "") || v === "") {
+      commitClassificationOverride(overrideKey, field, v, v === "" ? "" : base);
+      const next = v === "" ? base : v;
+      if (next !== (value || "")) onCommitted?.(field, next);
+    }
     setEditing(false);
   };
   const cancel = () => { done.current = true; setEditing(false); };

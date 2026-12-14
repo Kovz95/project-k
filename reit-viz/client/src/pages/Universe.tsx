@@ -1,6 +1,6 @@
 // Reconstructed from recovered-bundle/Universe-s8lkGiqo.js on 2026-06-11
 
-import { useClassTaxonomy, ALL_CLASS_KEYS } from "@/lib/classLevels";
+import { useClassTaxonomy, ALL_CLASS_KEYS, visibleClassKey } from "@/lib/classLevels";
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useUniverse } from "@/lib/universeContext";
@@ -45,7 +45,10 @@ import { useFundamentalPeriods, latestPrint } from "@/lib/fundamentalPeriods";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { Hinted } from "@/components/Hinted";
 import type { Hint } from "@/lib/hints/types";
-import { UNIVERSE_COLS } from "@/lib/universeColumns";
+import { UNIVERSE_COLS, UNIVERSE_GROUP_BY } from "@/lib/universeColumns";
+import { usePersistedState } from "@/lib/persistedState";
+import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
+import { allGroupKeys, buildClassGroups, flattenGroups, pathKeysOf, type GroupNode, type GroupSum } from "@/lib/universeGroups";
 import { AddTagColumnButton, TagCell, TagColumnLabel, TagColumnMenu, TagValueDatalists } from "@/components/TagColumns";
 import { isTagKey, tagColumnIdOf, tagFilterKey, tagValueOf, useTagColumns, useTagVersion } from "@/lib/tickerTags";
 
@@ -248,6 +251,20 @@ export default function Universe() {
   // $ ADV live outside the row, so the column set is rebuilt with those maps.
   // Classification levels the loaded data distinguishes (4 for Bloomberg BICS).
   const tax = useClassTaxonomy();
+  // Group by a classification level (docs/universe-group-by-plan.md). Nested =
+  // every level from the top down to the picked one; off = that level only.
+  const [groupByRaw, setGroupBy] = usePersistedState<string>("reit-viz:universe:groupBy", "none");
+  const [groupNested, setGroupNested] = usePersistedState<boolean>("reit-viz:universe:groupNested", true);
+  // A saved level the data hides (Subsector under BICS) shows as its visible twin.
+  const groupBy: string =
+    groupByRaw === "none" || !(ALL_CLASS_KEYS as string[]).includes(groupByRaw) ? "none" : visibleClassKey(groupByRaw, tax);
+  const groupLevels = useMemo<string[]>(() => {
+    if (groupBy === "none") return [];
+    const at = tax.keys.indexOf(groupBy as (typeof tax.keys)[number]);
+    if (at < 0) return [];
+    return groupNested ? tax.keys.slice(0, at + 1) : [groupBy];
+  }, [groupBy, groupNested, tax]);
+  const groups = useCollapsedGroups("reit-viz:universe:collapsed-v1");
   // Reported: the latest actual earnings report (FMP calendar actuals, kept current
   // server-side every 6h — lib/lastReported), uploaded fundamentals in the tooltip.
   const fundPeriods = useFundamentalPeriods();
@@ -277,15 +294,17 @@ export default function Universe() {
   // ── Workspace save/restore: this page's OWN view state only. The master
   // universe filters (class/search/manual/geo/basket/ADV) are saved globally. ──
   const serializeUniversePage = useCallback(() => ({
-    sortCol, sortDir, showExcluded, colFilters: cf.filters,
-  }), [sortCol, sortDir, showExcluded, cf.filters]);
+    sortCol, sortDir, showExcluded, colFilters: cf.filters, groupBy: groupByRaw, groupNested,
+  }), [sortCol, sortDir, showExcluded, cf.filters, groupByRaw, groupNested]);
   const restoreUniversePage = useCallback((state: any) => {
     if (!state) return;
     if (typeof state.sortCol === "string") setSortCol(state.sortCol);
     if (state.sortDir === "asc" || state.sortDir === "desc") setSortDir(state.sortDir);
     if (typeof state.showExcluded === "boolean") setShowExcluded(state.showExcluded);
     if (state.colFilters !== undefined) cf.setAll(state.colFilters);
-  }, [cf.setAll]);
+    if (typeof state.groupBy === "string") setGroupBy(state.groupBy);
+    if (typeof state.groupNested === "boolean") setGroupNested(state.groupNested);
+  }, [cf.setAll, setGroupBy, setGroupNested]);
   useWorkspaceTab("universe-page", serializeUniversePage, restoreUniversePage);
   // baseRows = master-universe-filtered list; column filters on top, then sort.
   const baseRows = filteredTickersList as any[];
@@ -346,6 +365,41 @@ export default function Universe() {
     () => new Set(filteredTickersList.map((t: any) => t.ticker)),
     [filteredTickersList]
   );
+
+  // The group tree, built from the rows the table shows (after both filter
+  // kinds), in the table's sort. Sorted by a $ ADV column, groups follow their total.
+  const groupTree = useMemo(() => {
+    if (groupLevels.length === 0) return null;
+    return buildClassGroups(sortedRows, groupLevels, {
+      sums: {
+        advUsd: (r: any) => advOf(r.ticker),
+        advUsd30: (r: any) => adv30Of(r.ticker),
+        // Rows whose 90-day figure is the static Global estimate (drawn "~" in the row).
+        advEst: (r: any) => (advMap.get(String(r.ticker).toUpperCase())?.source === "global" ? 1 : null),
+      },
+      order: sortCol === "advUsd" || sortCol === "advUsd30" ? { sum: sortCol, dir: sortDir } : undefined,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sortedRows, groupLevels, advMap, adv30Map, sortCol, sortDir]);
+  const groupDraw = useMemo(() => (groupTree ? flattenGroups(groupTree, groups.isCollapsed) : null), [groupTree, groups.isCollapsed]);
+  const groupKeys = useMemo(() => (groupTree ? allGroupKeys(groupTree) : []), [groupTree]);
+
+  // After a reclassification the row may move (to another group, or in the
+  // sort): open its new group, scroll to it, flash it for a moment.
+  const [flashTicker, setFlashTicker] = useState<string | null>(null);
+  const onClassCommitted = useCallback((row: any, field: string, value: string) => {
+    if (groupLevels.includes(field)) groups.expand(pathKeysOf({ ...row, [field]: value }, groupLevels));
+    setFlashTicker(String(row.ticker));
+  }, [groupLevels, groups.expand]);
+  useEffect(() => {
+    if (!flashTicker) return;
+    const t = window.setTimeout(() => setFlashTicker(null), 1600);
+    return () => window.clearTimeout(t);
+  }, [flashTicker]);
+  useEffect(() => {
+    if (!flashTicker) return;
+    document.querySelector(`[data-testid="universe-row-${CSS.escape(flashTicker)}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [flashTicker, groupDraw, sortedRows]);
 
   const classColumns: { key: ClassificationField; label: string }[] = (ALL_CLASS_KEYS as ClassificationField[])
     .filter((k) => tax.isVisible(k)).map((k) => ({ key: k, label: tax.label(k) }));
@@ -438,6 +492,262 @@ export default function Universe() {
     ) {
       resetAllClassificationOverrides();
     }
+  };
+
+  // One ticker row; `depth` > 0 when it sits under group headers (indents the ticker).
+  const renderRow = (ticker: any, rowIdx: number, depth = 0) => {
+    const inFiltered = filteredSet.has(ticker.ticker);
+    const tickerOverrides = overrides[ticker.ticker];
+    const hasOverrides = !!tickerOverrides && Object.keys(tickerOverrides).length > 0;
+    return (
+      <tr
+        key={ticker.ticker}
+        className={`border-b border-border/30 transition-colors ${flashTicker === ticker.ticker ? "bg-primary/20" : rowIdx % 2 === 0 ? "bg-card/30" : ""} ${inFiltered ? "hover:bg-accent/30" : "opacity-40"}`}
+        data-testid={`universe-row-${ticker.ticker}`}
+      >
+        <td className="py-1 px-2 text-center">
+          {inFiltered && <Check className="w-3 h-3 text-primary" />}
+        </td>
+        <td
+          className="py-1 px-2 font-mono font-bold text-foreground whitespace-nowrap"
+          style={depth > 0 ? { paddingLeft: 8 + (depth - 1) * 16 } : undefined}
+        >
+          {ticker.ticker}
+          <OpenInChartsButton
+            ticker={ticker.ticker}
+            source="Universe · Workbook"
+            className="ml-1.5"
+            testId={`universe-open-charts-${ticker.ticker}`}
+          />
+          {(() => {
+            const key = String(ticker.ticker).toUpperCase();
+            const delisted =
+              advMap.get(key)?.delisted === true || adv30Map.get(key)?.delisted === true;
+            return delisted ? (
+              <span
+                className="ml-1.5 align-middle text-[8px] font-sans font-medium uppercase tracking-wide px-1 py-px rounded bg-rose-500/15 text-rose-800 dark:text-rose-400 border border-rose-500/30"
+                title="No live market data — Yahoo reports this symbol as delisted"
+              >
+                delisted
+              </span>
+            ) : null;
+          })()}
+        </td>
+        <td className="py-1 px-2 truncate max-w-[200px]" title={ticker.name}>
+          {ticker.name}
+        </td>
+        {(() => {
+          const nation = nationOf(ticker.ticker);
+          return (
+            <td className="py-1 px-2 text-muted-foreground truncate max-w-[120px]" title={nation || ""}>
+              {nation || <span className="opacity-50 italic">—</span>}
+            </td>
+          );
+        })()}
+        {(() => {
+          const exch = exchangeOf(ticker.ticker);
+          return (
+            <td className="py-1 px-2 text-muted-foreground truncate max-w-[120px]" title={exch || ""}>
+              {exch || <span className="opacity-50 italic">—</span>}
+            </td>
+          );
+        })()}
+        {(() => {
+          const info = advMap.get(String(ticker.ticker).toUpperCase());
+          const dv = info?.dollarVolMM ?? null;
+          const hasDv = dv != null && Number.isFinite(dv);
+          const isEstimate = info?.source === "global";
+          const shares =
+            info?.adv != null && Number.isFinite(info.adv)
+              ? `${info.adv.toFixed(2)}M sh/day`
+              : null;
+          const cur = info?.currency ?? null;
+          const px =
+            info?.price != null && Number.isFinite(info.price)
+              ? (cur && cur !== "USD" ? `${info.price.toFixed(2)} ${cur}` : `$${info.price.toFixed(2)}`)
+              : null;
+          // Non-US names are quoted in a local currency and converted to USD.
+          const curNote = cur && cur !== "USD" ? ` · quoted in ${cur} → USD` : "";
+          const title = !hasDv
+            ? "No $ ADV data for this ticker"
+            : info?.source === "yahoo90"
+              ? `90-day ADV (Yahoo): ${fmtUsdMM(dv)}` +
+                (shares ? ` · ${shares}` : "") +
+                (px ? ` × ${px}` : "") +
+                curNote +
+                (info?.asOf ? ` · as of ${info.asOf}` : "") +
+                (info?.days ? ` · ${info.days} bars` : "")
+              : `Estimate (global dataset): ${fmtUsdMM(dv)}` +
+                (shares ? ` · ${shares}` : "") +
+                (px ? ` × ${px}` : "") +
+                " · live 90-day figure pending";
+          return (
+            <td
+              className={`py-1 px-2 text-right font-mono tabular-nums ${
+                !hasDv
+                  ? "text-muted-foreground"
+                  : isEstimate
+                    ? "text-muted-foreground italic"
+                    : "text-foreground"
+              }`}
+              title={title}
+            >
+              {hasDv ? (isEstimate ? "~" : "") + fmtUsdMM(dv) : "—"}
+            </td>
+          );
+        })()}
+        {(() => {
+          const e30 = adv30Map.get(String(ticker.ticker).toUpperCase());
+          const dv30 = e30?.advUsdMM ?? null;
+          const has30 = dv30 != null && Number.isFinite(dv30);
+          const sh30 =
+            e30?.advShares != null && Number.isFinite(e30.advShares)
+              ? `${e30.advShares.toFixed(2)}M sh/day`
+              : null;
+          const cur30 = e30?.currency ?? null;
+          const px30 =
+            e30?.lastClose != null && Number.isFinite(e30.lastClose)
+              ? (cur30 && cur30 !== "USD" ? `${e30.lastClose.toFixed(2)} ${cur30}` : `$${e30.lastClose.toFixed(2)}`)
+              : null;
+          const curNote30 = cur30 && cur30 !== "USD" ? ` · quoted in ${cur30} → USD` : "";
+          return (
+            <td
+              className={`py-1 px-2 text-right font-mono tabular-nums ${has30 ? "text-foreground" : "text-muted-foreground"}`}
+              title={
+                has30
+                  ? `30-day ADV (Yahoo): ${fmtUsdMM(dv30)}` +
+                    (sh30 ? ` · ${sh30}` : "") +
+                    (px30 ? ` × ${px30}` : "") +
+                    curNote30 +
+                    (e30?.asOf ? ` · as of ${e30.asOf}` : "") +
+                    (e30?.days ? ` · ${e30.days} bars` : "")
+                  : "No live 30-day ADV for this ticker"
+              }
+            >
+              {has30 ? fmtUsdMM(dv30) : "—"}
+            </td>
+          );
+        })()}
+        {(() => {
+          const rc = reportedOf(ticker.ticker);
+          return (
+            <td className="py-1 px-2 font-mono" data-testid={`universe-fund-${ticker.ticker}`} title={rc.title}>
+              {rc.label ? (
+                <span className="whitespace-nowrap">
+                  <span className="px-1 rounded bg-primary/10 text-primary">{rc.label}</span>
+                  {rc.date && <span className="ml-1 text-[10px] text-muted-foreground">{shortDay(rc.date)}</span>}
+                  {rc.uploadBehind && <span className="ml-1 text-[10px] text-amber-400" title="Uploaded fundamentals are behind this report">●</span>}
+                </span>
+              ) : <span className="opacity-50 italic">—</span>}
+            </td>
+          );
+        })()}
+        {classColumns.map(({ key }) => (
+          <ClassOverrideCell
+            key={key}
+            overrideKey={ticker.ticker}
+            field={key}
+            value={ticker[key] || ""}
+            base={baseClassMap.get(ticker.ticker)?.[key] || ""}
+            overridden={!!tickerOverrides && tickerOverrides[key] !== undefined}
+            listId={`class-values-${key}`}
+            note="Also changes this name on the Global tab"
+            testId={`universe-class-${ticker.ticker}-${key}`}
+            onCommitted={(field, value) => onClassCommitted(ticker, field, value)}
+          />
+        ))}
+        {tagColumns.map((c) => (
+          <TagCell
+            key={c.id}
+            row={ticker}
+            column={c}
+            listId={`universe-tag-values-${c.id}`}
+            testId={`universe-tag-${ticker.ticker}-${c.id}`}
+          />
+        ))}
+        <td />
+        <td className="py-1 px-2 text-center">
+          <div className="inline-flex items-center gap-1.5">
+            {hasOverrides && (
+              <button
+                type="button"
+                onClick={() => {
+                  window.confirm(
+                    `Revert all reclassification overrides for ${ticker.ticker}?`
+                  ) && revertClassificationOverride(ticker.ticker);
+                }}
+                className="text-muted-foreground hover:text-foreground"
+                title={`Revert ${ticker.ticker} to workbook defaults`}
+              >
+                <RotateCcw className="w-3 h-3" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                window.confirm(
+                  `Hide ${ticker.ticker} from the universe?\n\nIt will be excluded from EVERY tab (Ranking, Scatter, Valuation, etc.).\nRestorable from the Universe page header.`
+                ) && excludeTicker("workbook", ticker.ticker);
+              }}
+              className="text-muted-foreground hover:text-red-700 dark:hover:text-red-400"
+              title={`Hide ${ticker.ticker} from all tabs`}
+            >
+              <Trash2 className="w-3 h-3" />
+            </button>
+          </div>
+        </td>
+      </tr>
+    );
+  };
+
+  // A group header: the levels it stands for, the count, and the $ ADV totals
+  // under their columns (docs/universe-group-by-plan.md §4.1).
+  const renderGroupHeader = (node: GroupNode<any>, depth: number) => {
+    const folded = groups.isCollapsed(node.key);
+    const estimates = node.sums.advEst?.known ?? 0;
+    const head = node.trail.slice(0, -1);
+    const last = node.trail[node.trail.length - 1];
+    const sumCell = (sum: GroupSum | undefined, label: string, est: number, testId: string) => {
+      const has = !!sum && sum.known > 0;
+      return (
+        <td
+          className={`py-1 px-2 text-right font-mono tabular-nums ${has ? (est > 0 ? "text-muted-foreground italic" : "text-foreground/80") : "text-muted-foreground"}`}
+          title={has
+            ? `Total ${label} of the ${sum!.known} of ${node.count} name(s) that have one${est > 0 ? ` (${est} of them static estimates)` : ""}`
+            : `No ${label} for these names`}
+          data-testid={testId}
+        >
+          {has ? (est > 0 ? "~" : "") + fmtUsdMM(sum!.total) : "—"}
+        </td>
+      );
+    };
+    return (
+      <tr
+        key={`group:${node.key}`}
+        className="bg-muted/40 border-y border-border cursor-pointer select-none hover:bg-muted/60"
+        onClick={() => groups.toggle(node.key)}
+        data-testid="universe-grouprow"
+        data-group-key={node.key}
+        data-depth={depth}
+        data-count={node.count}
+        data-collapsed={folded ? "true" : undefined}
+      >
+        <td
+          colSpan={5}
+          className="py-1 pr-2 text-left text-[11px] font-semibold text-foreground/90"
+          style={{ paddingLeft: 8 + depth * 16 }}
+          title={node.levels.map((l, i) => `${tax.label(l)}: ${node.values[i]}`).join("\n")}
+        >
+          <span className="inline-block w-3 text-muted-foreground">{folded ? "▸" : "▾"}</span>
+          {head.length > 0 && <span className="font-normal text-muted-foreground">{head.join(" › ")} › </span>}
+          <span data-testid="universe-grouprow-name">{last}</span>
+          <span className="font-normal text-muted-foreground" data-testid="universe-grouprow-count"> · {node.count}</span>
+        </td>
+        {sumCell(node.sums.advUsd, UNIVERSE_COLS.advUsd.label, estimates, "universe-grouprow-adv90")}
+        {sumCell(node.sums.advUsd30, UNIVERSE_COLS.advUsd30.label, 0, "universe-grouprow-adv30")}
+        <td colSpan={3 + classColumns.length + tagColumns.length} />
+      </tr>
+    );
   };
 
   return (
@@ -785,6 +1095,55 @@ export default function Universe() {
           <option key={t.ticker} value={t.ticker}>{t.name}</option>
         ))}
       </datalist>
+      <div className="flex-shrink-0 flex flex-wrap items-center gap-3 px-3 py-1 border-b border-border bg-card/60 text-[11px]" data-testid="universe-group-bar">
+        <Hinted id="universe-group-by" hint={UNIVERSE_GROUP_BY} span>
+          <label className="inline-flex items-center gap-1.5">
+            <span className="text-muted-foreground">Group by</span>
+            <select
+              value={groupBy}
+              onChange={(e) => setGroupBy(e.target.value)}
+              className="h-6 px-1.5 rounded border border-border bg-background text-[11px] focus:outline-none focus:ring-1 focus:ring-primary"
+              data-testid="universe-group-by"
+            >
+              <option value="none">None</option>
+              {tax.keys.map((k) => (
+                <option key={k} value={k}>{tax.label(k)}</option>
+              ))}
+            </select>
+          </label>
+        </Hinted>
+        {groupBy !== "none" && (
+          <label
+            className="inline-flex items-center gap-1 cursor-pointer"
+            title="On: every level from the top down to the one picked. Off: that level only."
+          >
+            <input
+              type="checkbox"
+              checked={groupNested}
+              onChange={(e) => setGroupNested(e.target.checked)}
+              disabled={tax.keys.indexOf(groupBy as (typeof tax.keys)[number]) === 0}
+              className="h-3 w-3"
+              data-testid="universe-group-nested"
+            />
+            <span>Nested</span>
+          </label>
+        )}
+        {groupTree && groupTree.length > 0 && (
+          <button
+            type="button"
+            onClick={() => groups.toggleAll(groupKeys)}
+            className="h-6 px-2 rounded text-[10px] border border-border text-muted-foreground hover:text-foreground hover:bg-card/80"
+            data-testid="universe-collapse-all"
+          >
+            {groups.allCollapsed(groupKeys) ? "Expand all" : "Collapse all"}
+          </button>
+        )}
+        {groupTree && (
+          <span className="text-[10px] text-muted-foreground" data-testid="universe-group-summary">
+            {groupKeys.length} group{groupKeys.length === 1 ? "" : "s"} · {sortedRows.length} name{sortedRows.length === 1 ? "" : "s"}
+          </span>
+        )}
+      </div>
       <ColumnFilterBar cf={cf} shown={sortedRows.length} total={baseRows.length} className="flex-shrink-0 px-3 py-1 border-b border-border bg-card/60" />
       <div className="flex-1 overflow-auto">
         <table className="w-full text-[11px]">
@@ -827,206 +1186,12 @@ export default function Universe() {
             </tr>
           </thead>
           <tbody>
-            {sortedRows.map((ticker: any, rowIdx: number) => {
-              const inFiltered = filteredSet.has(ticker.ticker);
-              const tickerOverrides = overrides[ticker.ticker];
-              const hasOverrides = !!tickerOverrides && Object.keys(tickerOverrides).length > 0;
-              return (
-                <tr
-                  key={ticker.ticker}
-                  className={`border-b border-border/30 ${rowIdx % 2 === 0 ? "bg-card/30" : ""} ${inFiltered ? "hover:bg-accent/30" : "opacity-40"}`}
-                  data-testid={`universe-row-${ticker.ticker}`}
-                >
-                  <td className="py-1 px-2 text-center">
-                    {inFiltered && <Check className="w-3 h-3 text-primary" />}
-                  </td>
-                  <td className="py-1 px-2 font-mono font-bold text-foreground whitespace-nowrap">
-                    {ticker.ticker}
-                    <OpenInChartsButton
-                      ticker={ticker.ticker}
-                      source="Universe · Workbook"
-                      className="ml-1.5"
-                      testId={`universe-open-charts-${ticker.ticker}`}
-                    />
-                    {(() => {
-                      const key = String(ticker.ticker).toUpperCase();
-                      const delisted =
-                        advMap.get(key)?.delisted === true || adv30Map.get(key)?.delisted === true;
-                      return delisted ? (
-                        <span
-                          className="ml-1.5 align-middle text-[8px] font-sans font-medium uppercase tracking-wide px-1 py-px rounded bg-rose-500/15 text-rose-800 dark:text-rose-400 border border-rose-500/30"
-                          title="No live market data — Yahoo reports this symbol as delisted"
-                        >
-                          delisted
-                        </span>
-                      ) : null;
-                    })()}
-                  </td>
-                  <td className="py-1 px-2 truncate max-w-[200px]" title={ticker.name}>
-                    {ticker.name}
-                  </td>
-                  {(() => {
-                    const nation = nationOf(ticker.ticker);
-                    return (
-                      <td className="py-1 px-2 text-muted-foreground truncate max-w-[120px]" title={nation || ""}>
-                        {nation || <span className="opacity-50 italic">—</span>}
-                      </td>
-                    );
-                  })()}
-                  {(() => {
-                    const exch = exchangeOf(ticker.ticker);
-                    return (
-                      <td className="py-1 px-2 text-muted-foreground truncate max-w-[120px]" title={exch || ""}>
-                        {exch || <span className="opacity-50 italic">—</span>}
-                      </td>
-                    );
-                  })()}
-                  {(() => {
-                    const info = advMap.get(String(ticker.ticker).toUpperCase());
-                    const dv = info?.dollarVolMM ?? null;
-                    const hasDv = dv != null && Number.isFinite(dv);
-                    const isEstimate = info?.source === "global";
-                    const shares =
-                      info?.adv != null && Number.isFinite(info.adv)
-                        ? `${info.adv.toFixed(2)}M sh/day`
-                        : null;
-                    const cur = info?.currency ?? null;
-                    const px =
-                      info?.price != null && Number.isFinite(info.price)
-                        ? (cur && cur !== "USD" ? `${info.price.toFixed(2)} ${cur}` : `$${info.price.toFixed(2)}`)
-                        : null;
-                    // Non-US names are quoted in a local currency and converted to USD.
-                    const curNote = cur && cur !== "USD" ? ` · quoted in ${cur} → USD` : "";
-                    const title = !hasDv
-                      ? "No $ ADV data for this ticker"
-                      : info?.source === "yahoo90"
-                        ? `90-day ADV (Yahoo): ${fmtUsdMM(dv)}` +
-                          (shares ? ` · ${shares}` : "") +
-                          (px ? ` × ${px}` : "") +
-                          curNote +
-                          (info?.asOf ? ` · as of ${info.asOf}` : "") +
-                          (info?.days ? ` · ${info.days} bars` : "")
-                        : `Estimate (global dataset): ${fmtUsdMM(dv)}` +
-                          (shares ? ` · ${shares}` : "") +
-                          (px ? ` × ${px}` : "") +
-                          " · live 90-day figure pending";
-                    return (
-                      <td
-                        className={`py-1 px-2 text-right font-mono tabular-nums ${
-                          !hasDv
-                            ? "text-muted-foreground"
-                            : isEstimate
-                              ? "text-muted-foreground italic"
-                              : "text-foreground"
-                        }`}
-                        title={title}
-                      >
-                        {hasDv ? (isEstimate ? "~" : "") + fmtUsdMM(dv) : "—"}
-                      </td>
-                    );
-                  })()}
-                  {(() => {
-                    const e30 = adv30Map.get(String(ticker.ticker).toUpperCase());
-                    const dv30 = e30?.advUsdMM ?? null;
-                    const has30 = dv30 != null && Number.isFinite(dv30);
-                    const sh30 =
-                      e30?.advShares != null && Number.isFinite(e30.advShares)
-                        ? `${e30.advShares.toFixed(2)}M sh/day`
-                        : null;
-                    const cur30 = e30?.currency ?? null;
-                    const px30 =
-                      e30?.lastClose != null && Number.isFinite(e30.lastClose)
-                        ? (cur30 && cur30 !== "USD" ? `${e30.lastClose.toFixed(2)} ${cur30}` : `$${e30.lastClose.toFixed(2)}`)
-                        : null;
-                    const curNote30 = cur30 && cur30 !== "USD" ? ` · quoted in ${cur30} → USD` : "";
-                    return (
-                      <td
-                        className={`py-1 px-2 text-right font-mono tabular-nums ${has30 ? "text-foreground" : "text-muted-foreground"}`}
-                        title={
-                          has30
-                            ? `30-day ADV (Yahoo): ${fmtUsdMM(dv30)}` +
-                              (sh30 ? ` · ${sh30}` : "") +
-                              (px30 ? ` × ${px30}` : "") +
-                              curNote30 +
-                              (e30?.asOf ? ` · as of ${e30.asOf}` : "") +
-                              (e30?.days ? ` · ${e30.days} bars` : "")
-                            : "No live 30-day ADV for this ticker"
-                        }
-                      >
-                        {has30 ? fmtUsdMM(dv30) : "—"}
-                      </td>
-                    );
-                  })()}
-                  {(() => {
-                    const rc = reportedOf(ticker.ticker);
-                    return (
-                      <td className="py-1 px-2 font-mono" data-testid={`universe-fund-${ticker.ticker}`} title={rc.title}>
-                        {rc.label ? (
-                          <span className="whitespace-nowrap">
-                            <span className="px-1 rounded bg-primary/10 text-primary">{rc.label}</span>
-                            {rc.date && <span className="ml-1 text-[10px] text-muted-foreground">{shortDay(rc.date)}</span>}
-                            {rc.uploadBehind && <span className="ml-1 text-[10px] text-amber-400" title="Uploaded fundamentals are behind this report">●</span>}
-                          </span>
-                        ) : <span className="opacity-50 italic">—</span>}
-                      </td>
-                    );
-                  })()}
-                  {classColumns.map(({ key }) => (
-                    <ClassOverrideCell
-                      key={key}
-                      overrideKey={ticker.ticker}
-                      field={key}
-                      value={ticker[key] || ""}
-                      base={baseClassMap.get(ticker.ticker)?.[key] || ""}
-                      overridden={!!tickerOverrides && tickerOverrides[key] !== undefined}
-                      listId={`class-values-${key}`}
-                      note="Also changes this name on the Global tab"
-                      testId={`universe-class-${ticker.ticker}-${key}`}
-                    />
-                  ))}
-                  {tagColumns.map((c) => (
-                    <TagCell
-                      key={c.id}
-                      row={ticker}
-                      column={c}
-                      listId={`universe-tag-values-${c.id}`}
-                      testId={`universe-tag-${ticker.ticker}-${c.id}`}
-                    />
-                  ))}
-                  <td />
-                  <td className="py-1 px-2 text-center">
-                    <div className="inline-flex items-center gap-1.5">
-                      {hasOverrides && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            window.confirm(
-                              `Revert all reclassification overrides for ${ticker.ticker}?`
-                            ) && revertClassificationOverride(ticker.ticker);
-                          }}
-                          className="text-muted-foreground hover:text-foreground"
-                          title={`Revert ${ticker.ticker} to workbook defaults`}
-                        >
-                          <RotateCcw className="w-3 h-3" />
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          window.confirm(
-                            `Hide ${ticker.ticker} from the universe?\n\nIt will be excluded from EVERY tab (Ranking, Scatter, Valuation, etc.).\nRestorable from the Universe page header.`
-                          ) && excludeTicker("workbook", ticker.ticker);
-                        }}
-                        className="text-muted-foreground hover:text-red-700 dark:hover:text-red-400"
-                        title={`Hide ${ticker.ticker} from all tabs`}
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
+            {groupDraw
+              ? (() => {
+                  let rowIdx = 0;
+                  return groupDraw.map((d) => (d.kind === "group" ? renderGroupHeader(d.node, d.depth) : renderRow(d.row, rowIdx++, d.depth)));
+                })()
+              : sortedRows.map((ticker: any, rowIdx: number) => renderRow(ticker, rowIdx))}
             {sortedRows.length === 0 && (
               <tr>
                 <td
