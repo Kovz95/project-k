@@ -1,5 +1,6 @@
 // Ported from stockalert/apps/ui/web/components/inbox/alert-card.tsx (the Next UI, deleted in P8 Step 5).
 import Link from "@/stock-alerts/lib/nav";
+import { useAtomValue } from "jotai";
 import { toast } from "sonner";
 import {
   CircleCheckIcon,
@@ -32,6 +33,9 @@ import { formatEventTime, formatFull, localizeJobLine } from "@/lib/timeFormat";
 import { currentTimeView, useTimeView } from "@/lib/timeZone";
 import type { InboxNotificationData } from "@/stock-alerts/actions/inbox-actions";
 import { ChannelDot, channelColorFill } from "@/stock-alerts/components/inbox/channel-color";
+import { TimeframeDot, TimeframeTag } from "@/stock-alerts/components/inbox/timeframe-color";
+import { timeframeColor } from "@/stock-alerts/lib/timeframe-colors";
+import { inboxCardColorAtom, type InboxCardColor } from "@/stock-alerts/lib/store/inbox-live";
 
 export type CardChannel = { id: string; name: string; color: string };
 
@@ -125,6 +129,39 @@ async function copyText(n: InboxNotificationData) {
 /** Copies a card's text, as its Copy button does (the c shortcut). */
 export const copyNotification = copyText;
 
+type Fill = { className: string; style?: React.CSSProperties };
+
+/** The channel colour a card takes: the one being viewed, else the first it went to. */
+function channelFill(n: InboxNotificationData, channels: Map<string, CardChannel>, accentChannelId?: string): Fill {
+  const accent = channels.get(accentChannelId ?? "") ?? n.channelIds.map((id) => channels.get(id)).find(Boolean);
+  return accent ? channelColorFill(accent.color) : { className: "bg-border", style: undefined };
+}
+
+/**
+ * The left stripe (docs/inbox-timeframe-colors-plan.md): the alert's timeframe
+ * colour (grey without one), or its channel's, as the Inbox setting says.
+ */
+function Stripe({ fill, by }: { fill: Fill; by: InboxCardColor | "level" }) {
+  return (
+    <span
+      aria-hidden
+      className={cn("absolute inset-y-0 left-0 w-1", fill.className)}
+      style={fill.style}
+      data-testid="inbox-card-stripe"
+      data-stripe={by}
+    />
+  );
+}
+
+function stripeFill(
+  n: InboxNotificationData,
+  by: InboxCardColor,
+  channels: Map<string, CardChannel>,
+  accentChannelId?: string
+): Fill {
+  return by === "timeframe" ? { className: timeframeColor(n.timeframe).fill } : channelFill(n, channels, accentChannelId);
+}
+
 const cardClass = (selected?: boolean) =>
   cn(
     "relative scroll-mt-24 overflow-hidden rounded-lg border border-border bg-card py-3 pr-4 pl-5 outline-none",
@@ -135,22 +172,24 @@ const cardClass = (selected?: boolean) =>
 function SystemCard({ notification: n, channels, accentChannelId, showChannels, onToggleStar, selected }: CardProps) {
   const ev = n.system!;
   const tv = useTimeView();
-  const accent = channels.get(accentChannelId ?? "") ?? n.channelIds.map((id) => channels.get(id)).find(Boolean);
-  const accentFill = accent ? channelColorFill(accent.color) : { className: "bg-border", style: undefined };
+  const by = useAtomValue(inboxCardColorAtom);
+  // A worker event without a timeframe (online, stopped) keeps its channel's colour.
+  const stripeBy: InboxCardColor = n.timeframe ? by : "channel";
   const levelFill = LEVEL_FILL[ev.level];
   const { Icon, className: iconClass } = SYSTEM_ICONS[ev.kind] ?? SYSTEM_ICONS.job_started;
   const delivered = n.channelIds.map((id) => channels.get(id)).filter(Boolean) as CardChannel[];
 
   return (
     <article className={cardClass(selected)} data-inbox-card={n.id} tabIndex={-1} aria-current={selected || undefined}>
-      <span
-        aria-hidden
-        className={cn("absolute inset-y-0 left-0 w-1", levelFill ?? accentFill.className)}
-        style={levelFill ? undefined : accentFill.style}
-      />
+      {levelFill ? (
+        <Stripe fill={{ className: levelFill }} by="level" />
+      ) : (
+        <Stripe fill={stripeFill(n, stripeBy, channels, accentChannelId)} by={stripeBy} />
+      )}
       <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Icon className={cn("size-4 shrink-0", iconClass)} aria-hidden />
+          <TimeframeTag timeframe={n.timeframe} />
           <h3 className="font-semibold">{ev.title}</h3>
           <Badge variant="outline">System</Badge>
           {ev.level !== "info" && (
@@ -171,7 +210,6 @@ function SystemCard({ notification: n, channels, accentChannelId, showChannels, 
         </ul>
       )}
       <footer className="mt-3 flex flex-wrap items-center gap-1.5">
-        {n.timeframe && <Badge variant="secondary" className="capitalize">{n.timeframe}</Badge>}
         {n.exchange && <Badge variant="outline">{n.exchange}</Badge>}
         {showChannels && <DeliveredChips channels={delivered} />}
         <div className="ml-auto flex items-center gap-0.5">
@@ -187,12 +225,12 @@ function SystemCard({ notification: n, channels, accentChannelId, showChannels, 
 
 /** What one of viz's nightly screens newly found (source "screen"). */
 function ScreenCard({ notification: n, channels, accentChannelId, showChannels, onToggleStar, selected }: CardProps) {
-  const accent = channels.get(accentChannelId ?? "") ?? n.channelIds.map((id) => channels.get(id)).find(Boolean);
-  const fill = accent ? channelColorFill(accent.color) : { className: "bg-border", style: undefined };
+  // No timeframe: a screen card keeps its channel's colour whatever the setting.
+  const fill = channelFill(n, channels, accentChannelId);
   const delivered = n.channelIds.map((id) => channels.get(id)).filter(Boolean) as CardChannel[];
   return (
     <article className={cardClass(selected)} data-inbox-card={n.id} tabIndex={-1} aria-current={selected || undefined}>
-      <span aria-hidden className={cn("absolute inset-y-0 left-0 w-1", fill.className)} style={fill.style} />
+      <Stripe fill={fill} by="channel" />
       <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
         <ScreenCardHeader notification={n} />
         <CardTime createdAt={n.createdAt} />
@@ -226,8 +264,7 @@ export function AlertCard(props: CardProps) {
 }
 
 function TriggerCard({ notification: n, channels, accentChannelId, showChannels, onToggleStar, selected }: CardProps) {
-  const accent = channels.get(accentChannelId ?? "") ?? n.channelIds.map((id) => channels.get(id)).find(Boolean);
-  const fill = accent ? channelColorFill(accent.color) : { className: "bg-border", style: undefined };
+  const by = useAtomValue(inboxCardColorAtom);
   const name = displayAlertName(n.alertName, n.ticker, n.stockName);
   const groups = groupConditions(n);
   const symbol = n.pair || n.ticker;
@@ -235,10 +272,11 @@ function TriggerCard({ notification: n, channels, accentChannelId, showChannels,
 
   return (
     <article className={cardClass(selected)} data-inbox-card={n.id} tabIndex={-1} aria-current={selected || undefined}>
-      <span aria-hidden className={cn("absolute inset-y-0 left-0 w-1", fill.className)} style={fill.style} />
+      <Stripe fill={stripeFill(n, by, channels, accentChannelId)} by={by} />
 
       <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <TimeframeTag timeframe={n.timeframe} />
           <h3 className="font-semibold">{alertTitle(n)}</h3>
           {SOURCE_LABELS[n.source] && <Badge variant="outline">{SOURCE_LABELS[n.source]}</Badge>}
         </div>
@@ -250,7 +288,12 @@ function TriggerCard({ notification: n, channels, accentChannelId, showChannels,
       <div className="mt-2 space-y-2">
         {groups.map((g, gi) => (
           <div key={gi} className="space-y-1">
-            {g.label && <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{g.label}</p>}
+            {g.label && (
+              <p className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                {g.timeframe && <TimeframeDot timeframe={g.timeframe} />}
+                {g.label}
+              </p>
+            )}
             <ul className="space-y-1">
               {g.items.map((c, ci) => (
                 <li
@@ -280,7 +323,6 @@ function TriggerCard({ notification: n, channels, accentChannelId, showChannels,
       </div>
 
       <footer className="mt-3 flex flex-wrap items-center gap-1.5">
-        {n.timeframe && <Badge variant="secondary" className="capitalize">{n.timeframe}</Badge>}
         {n.exchange && <Badge variant="outline">{n.exchange}</Badge>}
         {n.economy && <Badge variant="outline">{n.economy}</Badge>}
         {n.isin && (

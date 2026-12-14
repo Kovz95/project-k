@@ -6,6 +6,7 @@
 import type { InboxChannelsData, InboxNotificationData } from "@/stock-alerts/actions/inbox-actions";
 import { alertTitle, displayAlertName, parseTimeframe, screenNames } from "@/stock-alerts/lib/inbox-format";
 import { localizeJobLine, type TimeView } from "@/lib/timeFormat";
+import { sharedTimeframe, TIMEFRAME_COLORS, type TimeframeKey } from "@/stock-alerts/lib/timeframe-colors";
 
 /** Only in muted channels: stored and counted, but no ping. */
 export function onlyMuted(n: InboxNotificationData, channels: InboxChannelsData | undefined): boolean {
@@ -54,6 +55,26 @@ export function batchPing(batch: InboxNotificationData[]): PingText {
   };
 }
 
+/**
+ * The timeframe a ping is coloured by (docs/inbox-timeframe-colors-plan.md):
+ * alerts that all share one. A status event or a nightly screen in the batch
+ * gives none, as does a mix of timeframes.
+ */
+export function pingTimeframe(batch: InboxNotificationData[]): TimeframeKey | "" {
+  if (batch.some((n) => n.system || n.screen)) return "";
+  return sharedTimeframe(batch.map((n) => n.timeframe));
+}
+
+/**
+ * The title with the timeframe's emoji circle in front ("🔵 Apple Inc. — AAPL"),
+ * for notifications the phone or the desktop draws, which can't be coloured.
+ * The in-app toast shows a coloured dot instead.
+ */
+export function withTimeframeEmoji(ping: PingText, batch: InboxNotificationData[]): PingText {
+  const tf = pingTimeframe(batch);
+  return tf ? { ...ping, title: `${TIMEFRAME_COLORS[tf].emoji} ${ping.title}` } : ping;
+}
+
 const MAX_CONDITIONS = 2;
 
 /**
@@ -61,10 +82,11 @@ const MAX_CONDITIONS = 2;
  * since the lock screen shows it alone: its name, the conditions that held with
  * their values (as on the card), then timeframe and exchange. A job's lines hold
  * the one time in a notification; it is written in `view`'s zone and clock when
- * that's known (shared/timeZonePref.ts viewForDevice).
+ * that's known (shared/timeZonePref.ts viewForDevice). The title starts with
+ * the timeframe's emoji when the alerts share one (withTimeframeEmoji).
  */
 export function pushText(batch: InboxNotificationData[], view?: TimeView): PingText {
-  const ping = batchPing(batch);
+  const ping = withTimeframeEmoji(batchPing(batch), batch);
   if (batch.length !== 1) return ping;
   const n = batch[0];
   if (n.system) return { ...ping, body: n.system.lines.slice(0, 3).map((l) => (view ? localizeJobLine(l, view) : l)).join("\n") };

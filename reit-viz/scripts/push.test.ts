@@ -222,13 +222,13 @@ test("deviceWants: in-app rules, then the device's channels and job switch", () 
 
 test("pushText: one alert with its conditions; a batch; a failed job", () => {
   const one = pushText([alert(1)]);
-  assert.equal(one.title, "Apple Inc. — AAPL");
+  assert.equal(one.title, "\u{1F7E2} Apple Inc. — AAPL", "a daily alert: the green circle (docs/inbox-timeframe-colors-plan.md)");
   assert.equal(one.body, "RSI oversold\nrsi(14) < 30 → 28.40 vs 30.00\nclose > sma(200)\nDaily · NASDAQ");
   assert.equal(one.href, "/inbox?channel=us");
   const many = alert(9, { conditions: [1, 2, 3, 4].map((i) => ({ text: `c${i}`, timeframe: "", met: true, valuesText: "", readings: [] })) });
   assert.match(pushText([many]).body, /c1\nc2\n\+2 more conditions/);
   const batch = pushText([alert(1), alert(2, { ticker: "MSFT", stockName: "Microsoft" }), alert(3, { ticker: "NVDA", stockName: "" }), alert(4)]);
-  assert.equal(batch.title, "4 new alerts");
+  assert.equal(batch.title, "\u{1F7E2} 4 new alerts");
   assert.equal(batch.body, "Apple Inc. — AAPL, Microsoft — MSFT, NVDA, +1 more");
   assert.equal(batch.href, "/inbox?channel=us", "all in one channel: open it");
   assert.equal(batchPing([alert(1), alert(2, { channelIds: ["eu"] })]).href, "/inbox");
@@ -423,10 +423,10 @@ test("watcher: idle without devices; batches a run per device; keeps its positio
   stream.push(wire(alert(103, { channelIds: ["eu"], ticker: "SAP", stockName: "SAP SE" })));
   await until(() => sent.length === 2, "one send per device");
   const toPhone = sent.find((s) => s.endpoint === APPLE)!.payload;
-  assert.equal(toPhone.title, "3 new alerts");
+  assert.equal(toPhone.title, "\u{1F7E2} 3 new alerts");
   assert.equal(toPhone.badge, 6);
   const toPixel = sent.find((s) => s.endpoint !== APPLE)!.payload;
-  assert.equal(toPixel.title, "SAP SE — SAP", "only its channel");
+  assert.equal(toPixel.title, "\u{1F7E2} SAP SE — SAP", "only its channel");
   await until(() => store.lastId() === 103, "position after the batch");
   assert.ok(store.find(APPLE)!.lastSentAt, "success recorded");
 

@@ -905,6 +905,57 @@ try {
     check(`Inbox card "Open in Charts" opens ${fromCard.ticker} on Charts`, fromCard.ok, fromCard.banner);
   } else console.log("  (no starred alert: the inbox card's chart link isn't checked)");
 
+  // ── Inbox timeframe colours (docs/inbox-timeframe-colors-plan.md) ──
+  // The Starred view again (the card check above left for Charts). Colours are
+  // compared with the filter's own dots, so no colour value is written here.
+  await page.goto(vizUrl("/inbox?view=starred"), { waitUntil: "domcontentloaded" });
+  await waitFor(page, async () => !!(await page.$('[data-testid="inbox-tf-monthly"]')), 30000, "timeframe filter");
+  await sleep(2000);
+  const tfDots = await page.evaluate(() =>
+    Object.fromEntries(
+      ["hourly", "daily", "weekly", "monthly"].map((tf) => {
+        const d = document.querySelector(`[data-testid="inbox-tf-${tf}"] [data-testid="inbox-tf-dot"]`);
+        return [tf, d && d.getAttribute("data-timeframe") === tf ? getComputedStyle(d).backgroundColor : null];
+      })
+    )
+  );
+  const dotColours = Object.values(tfDots);
+  check("Inbox filter: each timeframe chip has its own coloured dot", dotColours.every(Boolean) && new Set(dotColours).size === 4, JSON.stringify(tfDots));
+  const readTfCards = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll("[data-inbox-card]")].map((card) => {
+        const tag = card.querySelector('[data-testid="inbox-tf-tag"]');
+        const stripe = card.querySelector('[data-testid="inbox-card-stripe"]');
+        return {
+          id: card.getAttribute("data-inbox-card"),
+          tag: tag ? [tag.textContent.trim().toLowerCase(), tag.getAttribute("data-timeframe")] : null,
+          stripe: stripe ? [stripe.getAttribute("data-stripe"), getComputedStyle(stripe).backgroundColor] : null,
+        };
+      })
+    );
+  const tfCards = await readTfCards();
+  if (tfCards.length > 0) {
+    const tagged = tfCards.filter((c) => c.tag);
+    const badTag = tagged.filter((c) => !(c.tag[0] === c.tag[1] && c.tag[1] in tfDots));
+    check(`Inbox cards: ${tagged.length} of ${tfCards.length} starred carry a timeframe tag that names its timeframe`, tagged.length > 0 && badTag.length === 0, JSON.stringify(badTag.slice(0, 3)));
+    const badStripe = tfCards.filter((c) => !c.stripe || (c.stripe[0] === "timeframe" && c.stripe[1] !== tfDots[c.tag?.[1]] && c.tag));
+    check("Inbox cards: stripes follow the timeframe colour (the default)", badStripe.length === 0 && tfCards.some((c) => c.stripe?.[0] === "timeframe"), JSON.stringify(badStripe.slice(0, 3)));
+  } else console.log("  (no starred alert: only the filter's dots are checked)");
+  // The setting (this browser's localStorage only): Channel, then back.
+  await page.evaluate(() => [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Notifications")?.click());
+  const settingShown = await waitFor(page, async () => !!(await page.$('[data-testid="inbox-card-color-channel"]')), 10000, "card stripe setting").catch(() => false);
+  const startsOn = await page.evaluate(() => document.querySelector('[data-testid="inbox-card-color-timeframe"]')?.getAttribute("data-state"));
+  check('Inbox "Card stripe" setting is there and starts on Timeframe', settingShown && startsOn === "on", String(startsOn));
+  if (settingShown && tfCards.length > 0) {
+    await page.click('[data-testid="inbox-card-color-channel"]');
+    await sleep(500);
+    const asChannel = await readTfCards();
+    check('Inbox "Card stripe: Channel" switches every stripe to its channel', asChannel.every((c) => c.stripe && c.stripe[0] !== "timeframe"));
+    await page.click('[data-testid="inbox-card-color-timeframe"]');
+    await sleep(300);
+  }
+  await page.keyboard.press("Escape");
+
   // ── Inbox pop-out (docs/inbox-popout-plan.md) ──
   // The Starred view only, as everywhere here: an unfiltered view marks alerts read.
   await page.goto(vizUrl("/inbox?view=starred"), { waitUntil: "domcontentloaded" });

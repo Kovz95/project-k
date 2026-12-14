@@ -7,7 +7,14 @@ import { Button } from "@/stock-alerts/components/ui/button";
 import { Checkbox } from "@/stock-alerts/components/ui/checkbox";
 import { Label } from "@/stock-alerts/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/stock-alerts/components/ui/popover";
-import { inboxDesktopAtom, inboxSoundAtom, inboxToastsAtom } from "@/stock-alerts/lib/store/inbox-live";
+import {
+  inboxCardColorAtom,
+  inboxDesktopAtom,
+  inboxSoundAtom,
+  inboxToastsAtom,
+  type InboxCardColor,
+} from "@/stock-alerts/lib/store/inbox-live";
+import { ToggleGroup, ToggleGroupItem } from "@/stock-alerts/components/ui/toggle-group";
 import { playInboxChime, unlockInboxSound } from "@/stock-alerts/lib/inbox-sound";
 import { InboxWindowSettings } from "@/stock-alerts/viz/inbox-window";
 import { isPhoneApp } from "@/lib/phoneApp";
@@ -43,6 +50,39 @@ function Row({
         </Label>
         <p className="text-xs text-muted-foreground">{hint}</p>
       </div>
+    </div>
+  );
+}
+
+/**
+ * What the stripe down each card's left edge shows (docs/inbox-timeframe-colors-plan.md).
+ * The timeframe tag before each title is there either way.
+ */
+function CardColorSetting() {
+  const [by, setBy] = useAtom(inboxCardColorAtom);
+  return (
+    <div className="space-y-1.5 border-t border-border pt-3" data-viz-only>
+      <p className="text-sm font-medium">Card stripe</p>
+      <ToggleGroup
+        type="single"
+        variant="outline"
+        size="sm"
+        value={by}
+        onValueChange={(v) => v && setBy(v as InboxCardColor)}
+        aria-label="Card stripe colour"
+        data-testid="inbox-card-color"
+      >
+        <ToggleGroupItem value="timeframe" className="px-3 text-xs" data-testid="inbox-card-color-timeframe">
+          Timeframe
+        </ToggleGroupItem>
+        <ToggleGroupItem value="channel" className="px-3 text-xs" data-testid="inbox-card-color-channel">
+          Channel
+        </ToggleGroupItem>
+      </ToggleGroup>
+      <p className="text-xs text-muted-foreground">
+        The colour down each card&apos;s left edge: its timeframe (as on the filter), or the channel it went to.
+        Saved in this browser.
+      </p>
     </div>
   );
 }
@@ -136,6 +176,7 @@ export function InboxNotifySettings() {
           hint="A short chime. Plays a sample when you turn it on."
         />
         <InboxWindowSettings />
+        <CardColorSetting />
       </PopoverContent>
     </Popover>
   );
