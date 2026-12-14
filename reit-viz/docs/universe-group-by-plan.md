@@ -1,6 +1,6 @@
 # Group by classification on Universe › Workbook — plan
 
-**Date:** 2026-12-14 · **Status:** Workbook tab live since 2026-12-14 01:34 UTC (PR #11, `c1dedf5d`), as built in §11. Global tab live since 2026-12-14 02:06 UTC (PR #12, `b6d48252`), as built in §12. Baskets tab built on branch `feat/baskets-group-by` (§13), not deployed yet.
+**Date:** 2026-12-14 · **Status:** Workbook tab live since 2026-12-14 01:34 UTC (PR #11, `c1dedf5d`), as built in §11. Global tab live since 2026-12-14 02:06 UTC (PR #12, `b6d48252`), as built in §12. Baskets tab live since 2026-12-14 02:59 UTC (PR #13, `2c7efd96`), as built in §13.
 
 ## 1. Goal
 
@@ -319,3 +319,12 @@ in another; Collapse all and Expand all covered all three. Adding AAT to the cus
 opened it with AAT inside; removing AAT from the grouped card saved the basket back to its three members. The
 setting survived a reload, None gave the flat chips back, the Workbook tab's summary still read "3 groups · 184
 names", and there were no page errors.
+
+Prod check (2026-12-14, after the 02:59 UTC deploy; a one-off probe on a throwaway branch, signed in, every write
+refused, settings, workspaces, reclassifications and baskets compared before and after): 18 of 18. FactSet mode; the
+tab opened at None. The four saved baskets with members (9 and 3 names on daily market cap, 58 equal-weighted, 74
+on market cap) were opened and grouped at all six levels, nested and flat: each member once, every count right, the
+equal basket's shares adding to 100%, the others counts only. Every member found its class (none under "—"). As on
+the other tabs, the all-REIT data gives one header per basket down to Industry; Sub-Industry splits the 58 and 74
+into 14 and 15 headers. Folding stayed per basket, Collapse all / Expand all covered all four, an auto basket grouped
+with counts only, None gave the chips back. No write was refused, no store changed, no page errors.
