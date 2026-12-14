@@ -73,6 +73,7 @@ export type AlertUniverse =
 
 /** A screen's adapter id → the name of the page it's from. */
 const SCREEN_LABEL: Record<string, string> = {
+  "alert-scanner": "Scanner",
   "ma-slope": "MA Slope",
   "wall-scan": "Wall scan",
   "pattern-screener": "Pattern Screener",

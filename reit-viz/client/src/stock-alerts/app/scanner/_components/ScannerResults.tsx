@@ -53,7 +53,14 @@ function ScannerResultsComponent({ matches, onDownloadCsv, onCreateAlerts, scann
   if (matches.length === 0) {
     return (
       <div className="space-y-4 rounded-lg border bg-card p-4">
-        <h3 className="font-semibold">Scan results (0 matches)</h3>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <h3 className="font-semibold">Scan results (0 matches)</h3>
+          {onCreateAlerts && !scanning && (
+            <Button size="sm" variant="outline" onClick={onCreateAlerts} title="Alert on everything scanned, for when any of it starts to pass">
+              Create alerts…
+            </Button>
+          )}
+        </div>
         <p className="text-sm text-muted-foreground">{statusLine} No symbols matched your conditions.</p>
       </div>
     );

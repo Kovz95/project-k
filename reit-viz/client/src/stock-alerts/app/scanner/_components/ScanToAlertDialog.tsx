@@ -1,7 +1,11 @@
 // Ported from stockalert/apps/ui/web/app/scanner/_components/ScanToAlertDialog.tsx (the Next UI, deleted in P8 Step 5).
+// Reworked in viz for every scan (reit-viz/docs/scan-to-alerts-plan.md): single names or ratio pairs, one timeframe
+// or timeframe groups, the matches or everything scanned, as one alert each or one nightly scan alert. The alerts
+// carry the exact condition strings the scan sent (viz/scan-alerts.ts builds them).
 import * as React from "react";
 import Link from "@/stock-alerts/lib/nav";
 import { toast } from "sonner";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Dialog,
   DialogContent,
@@ -12,18 +16,26 @@ import {
 } from "@/stock-alerts/components/ui/dialog";
 import { Button } from "@/stock-alerts/components/ui/button";
 import { Checkbox } from "@/stock-alerts/components/ui/checkbox";
+import { Input } from "@/stock-alerts/components/ui/input";
 import { Label } from "@/stock-alerts/components/ui/label";
-import {
-  createAlertsBulk,
-  type CreateAlertInput,
-  type BulkCreateResult,
-} from "@/stock-alerts/actions/alert-actions";
 import type { ScanMatch } from "../../../../../../server/stockAlerts/gen/price/v1/price";
-import type { ScannerTimeframe } from "@/stock-alerts/lib/store/scanner";
-
-// Chunked to stay well under Next's server-action body limit, and to give the
-// user incremental progress on large match sets. Mirrors the Add Alert bulk path.
-const BATCH = 300;
+import type { ScannerLastScan } from "@/stock-alerts/lib/store/scanner";
+import { ALERTS_KEY } from "@/stock-alerts/lib/store/alerts";
+import { createAlert as createScreenAlert } from "@/lib/alerts";
+import {
+  alertDuplicateKey,
+  alertTimeframe,
+  defaultScanAlertPrefix,
+  SCAN_ALERT_BATCH,
+  scanAlertCap,
+  scanAlertRequests,
+  scanAlertSpec,
+  scanAlertSubjects,
+  scanAlertUniverseNote,
+  scanNeedsHourly,
+} from "@/stock-alerts/viz/scan-alerts";
+import { createScanAlerts, existingAlertKeys, type ScanAlertsResult } from "@/stock-alerts/viz/scan-alert-actions";
+import { SCANNER_PRESET_KEY, type ScanAlertConfig } from "@/stock-alerts/viz/scan-alert-reopen";
 
 const TF_LABEL: Record<string, string> = {
   "1h": "Hourly",
@@ -32,138 +44,137 @@ const TF_LABEL: Record<string, string> = {
   "1mo": "Monthly",
 };
 
-/** A `_<tf>` operand (e.g. `ema(20)_weekly[-1]`): a multi-timeframe setup. */
-const CROSS_TF_OPERAND = /_(hourly|daily|weekly|monthly)\[/;
-
-export type ScanSpec = {
-  conditions: string[];
-  combinationLogic: string;
-  timeframe: ScannerTimeframe;
-  mixed: boolean;
-};
+const EXISTING_KEYS = ["scan-alerts", "existing-keys"] as const;
 
 type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   matches: ScanMatch[];
-  spec: ScanSpec | null;
+  scan: ScannerLastScan | null;
 };
 
-export function ScanToAlertDialog({ open, onOpenChange, matches, spec }: Props) {
+export function ScanToAlertDialog({ open, onOpenChange, matches, scan }: Props) {
+  const queryClient = useQueryClient();
+  const [how, setHow] = React.useState<"alerts" | "nightly">("alerts");
+  const [which, setWhich] = React.useState<"matches" | "all">("matches");
+  const [once, setOnce] = React.useState(true);
+  const [prefix, setPrefix] = React.useState("");
   const [creating, setCreating] = React.useState(false);
   const [progress, setProgress] = React.useState<{ done: number; total: number } | null>(null);
-  const [result, setResult] = React.useState<BulkCreateResult | null>(null);
-  const [triggerOnChange, setTriggerOnChange] = React.useState(false);
+  const [result, setResult] = React.useState<ScanAlertsResult | null>(null);
+  const [saved, setSaved] = React.useState<{ id: number; name: string } | null>(null);
 
-  // One alert per distinct matched ticker.
-  const items = React.useMemo(() => {
-    const seen = new Set<string>();
-    const out: { ticker: string; stockName?: string; exchange?: string; country?: string }[] = [];
-    for (const m of matches) {
-      const t = m.ticker?.trim();
-      if (!t || seen.has(t)) continue;
-      seen.add(t);
-      out.push({
-        ticker: t,
-        stockName: m.name || t,
-        exchange: m.exchange || undefined,
-        country: m.country || undefined,
-      });
-    }
-    return out;
-  }, [matches]);
+  const existing = useQuery({ queryKey: EXISTING_KEYS, queryFn: existingAlertKeys, enabled: open && !!scan, staleTime: 0 });
+  const existingSet = React.useMemo(() => new Set(existing.data ?? []), [existing.data]);
 
-  const dupCount = matches.length - items.length;
+  const pairs = !!scan?.universe.pairMode;
+  const noun = pairs ? "pair" : "stock";
+  const matchCount = React.useMemo(
+    () => (scan ? (pairs ? scanAlertSubjects(scan.universe, "matches", matches).pairs.length : scanAlertSubjects(scan.universe, "matches", matches).names.length) : 0),
+    [scan, pairs, matches],
+  );
+  const allCount = scan ? (pairs ? scan.universe.pairs.length : scan.universe.names.length) : 0;
 
-  // Reset transient state each time the dialog opens. Multi-timeframe setups
-  // (the pullback preset) default to alert-once: one ping per pullback.
+  // Reset each time the dialog opens: the matches when there are some, else everything scanned.
   React.useEffect(() => {
-    if (open) {
-      setResult(null);
-      setProgress(null);
-      setTriggerOnChange((spec?.conditions ?? []).some((c) => CROSS_TF_OPERAND.test(c)));
-    }
-  }, [open, spec]);
+    if (!open || !scan) return;
+    setResult(null);
+    setSaved(null);
+    setProgress(null);
+    setHow("alerts");
+    setWhich(matchCount > 0 ? "matches" : "all");
+    setOnce(true);
+    setPrefix(defaultScanAlertPrefix(scan.label, scan));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, scan]);
 
-  // A mixed-timeframe scan snapshots no flat conditions, so we can't rebuild the
-  // alert's condition struct from it here — gate it with a pointer to Add Alert.
-  const mixed = spec == null || spec.mixed || spec.conditions.length === 0;
+  const requests = React.useMemo(
+    () => (scan ? scanAlertRequests(scan, scan.universe, which, matches, { prefix, triggerOnChange: once }) : []),
+    [scan, which, matches, prefix, once],
+  );
+  const fresh = React.useMemo(() => requests.filter((r) => !existingSet.has(alertDuplicateKey(r))), [requests, existingSet]);
+  const dupCount = requests.length - fresh.length;
+  const hourly = scan ? scanNeedsHourly(scan) : false;
+  const cap = scan ? scanAlertCap(scan) : 0;
+  const overCap = fresh.length > cap;
+  const checkTf = scan ? TF_LABEL[alertTimeframe(scan)] ?? alertTimeframe(scan) : "";
 
-  const handleCreate = async () => {
-    if (!spec || mixed || items.length === 0) return;
-
-    const shared = {
-      ticker1: "",
-      ticker2: "",
-      combinationLogic: spec.combinationLogic || "AND",
-      action: "",
-      timeframe: spec.timeframe,
-      triggerOnChange,
-      exchange: "",
-      country: "",
-      ratio: "No",
-      isRatio: false,
-      // Same struct the Add Alert form produces: { condition_1: { conditions, combination_logic } }
-      conditions: {
-        condition_1: {
-          conditions: spec.conditions,
-          combination_logic: spec.combinationLogic || "AND",
-        },
-      } as unknown as CreateAlertInput["conditions"],
-    } satisfies Omit<CreateAlertInput, "name" | "stockName" | "ticker">;
-
+  const createAlerts = async () => {
+    if (!scan || !fresh.length || overCap) return;
     setCreating(true);
     setResult(null);
-    const agg: BulkCreateResult = { created: 0, failed: 0, skippedDuplicates: 0, errors: [] };
-    setProgress({ done: 0, total: items.length });
+    const agg: ScanAlertsResult = { created: 0, failed: 0, skippedDuplicates: dupCount, errors: [] };
+    setProgress({ done: 0, total: fresh.length });
     try {
-      for (let i = 0; i < items.length; i += BATCH) {
-        const batch = items.slice(i, i + BATCH);
-        const r = await createAlertsBulk(shared, batch);
+      for (let i = 0; i < fresh.length; i += SCAN_ALERT_BATCH) {
+        const r = await createScanAlerts(fresh.slice(i, i + SCAN_ALERT_BATCH));
         agg.created += r.created;
         agg.failed += r.failed;
         agg.skippedDuplicates += r.skippedDuplicates;
         agg.errors.push(...r.errors);
-        setProgress({ done: Math.min(i + BATCH, items.length), total: items.length });
+        setProgress({ done: Math.min(i + SCAN_ALERT_BATCH, fresh.length), total: fresh.length });
       }
       setResult(agg);
-      if (agg.created > 0) toast.success(`Created ${agg.created} alert${agg.created === 1 ? "" : "s"}`);
-      if (agg.failed > 0) toast.error(`${agg.failed} alert${agg.failed === 1 ? "" : "s"} failed to create`);
+      if (agg.created > 0) toast.success(`Created ${agg.created.toLocaleString()} alert${agg.created === 1 ? "" : "s"}`);
+      if (agg.failed > 0) toast.error(`${agg.failed.toLocaleString()} alert${agg.failed === 1 ? "" : "s"} couldn't be created`);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to create alerts");
+      if (agg.created || agg.failed) setResult(agg);
     } finally {
       setCreating(false);
       setProgress(null);
+      void queryClient.invalidateQueries({ queryKey: EXISTING_KEYS });
+      void queryClient.invalidateQueries({ queryKey: ALERTS_KEY });
+    }
+  };
+
+  const saveNightly = async () => {
+    if (!scan) return;
+    const name = prefix.trim() || defaultScanAlertPrefix(scan.label, scan);
+    setCreating(true);
+    try {
+      const config: ScanAlertConfig = { label: name, editor: scan.editor };
+      const a = await createScreenAlert({
+        name,
+        screenId: "alert-scanner",
+        route: "/stock-alerts/scanner",
+        presetKey: SCANNER_PRESET_KEY,
+        config,
+        spec: scanAlertSpec(scan, scan.universe, name),
+        mode: "new",
+      });
+      setSaved({ id: a.id, name });
+      toast.success("Saved the nightly scan alert");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Couldn't save the scan alert");
+    } finally {
+      setCreating(false);
     }
   };
 
   const pct = progress ? Math.round((progress.done / Math.max(1, progress.total)) * 100) : 0;
+  const done = !!result || !!saved;
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!creating) onOpenChange(o); }}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="sm:max-w-xl" data-testid="scan-alerts-dialog">
         <DialogHeader>
-          <DialogTitle>Create alerts from scan</DialogTitle>
+          <DialogTitle>Create alerts from this scan</DialogTitle>
           <DialogDescription>
-            {mixed
-              ? "Mixed-timeframe scans can't be turned into alerts automatically yet."
-              : "One recurring alert per matched symbol, using the exact conditions this scan ran."}
+            The conditions this scan ran, on the {noun}s it scanned: one alert per {noun}, or one nightly scan alert.
           </DialogDescription>
         </DialogHeader>
 
-        {mixed ? (
-          <p className="text-sm text-muted-foreground">
-            This scan used mixed-timeframe groups. Build the alert directly on the{" "}
-            <Link href="/alerts/add" className="underline font-medium">Add Alert</Link> page —
-            the scan-to-alert bridge currently supports single-timeframe scans.
-          </p>
-        ) : result ? (
+        {!scan ? null : result ? (
           <div className="space-y-3">
             <div className="grid grid-cols-3 gap-2">
               <Stat label="Created" value={result.created} tone="good" />
-              <Stat label="Duplicates" value={result.skippedDuplicates} tone="muted" />
+              <Stat label="Already had one" value={result.skippedDuplicates} tone="muted" />
               <Stat label="Failed" value={result.failed} tone={result.failed ? "bad" : "muted"} />
             </div>
+            <p className="text-xs text-muted-foreground">
+              Each is named “{prefix.trim()} · …”: search that name in Alerts or Delete Alerts to find them together.
+            </p>
             {result.errors.length > 0 && (
               <div className="max-h-32 overflow-y-auto rounded-md border bg-muted/30 p-2 font-mono text-xs space-y-0.5">
                 {result.errors.slice(0, 20).map((e, i) => (
@@ -175,44 +186,88 @@ export function ScanToAlertDialog({ open, onOpenChange, matches, spec }: Props) 
               </div>
             )}
           </div>
-        ) : (
-          <div className="space-y-3 text-sm">
+        ) : saved ? (
+          <div className="space-y-2 text-sm" data-testid="scan-alerts-saved">
             <p>
-              This will create <strong>{items.length.toLocaleString()}</strong> alert
-              {items.length === 1 ? "" : "s"} — one per matched symbol
-              {dupCount > 0 ? ` (${dupCount} duplicate ticker${dupCount === 1 ? "" : "s"} collapsed)` : ""}.
+              Saved <strong>{saved.name}</strong>. Its first run (tonight, after the US close) records who passes
+              today; after that the Inbox gets one card with the {noun}s that newly pass.
             </p>
-            <div className="rounded-md border bg-muted/30 p-3 space-y-2">
-              <Row label="Timeframe" value={TF_LABEL[spec?.timeframe ?? "1d"] ?? spec?.timeframe} />
-              <Row label="Combine conditions with" value={(spec?.combinationLogic || "AND").toUpperCase()} />
-              <div>
-                <div className="text-xs text-muted-foreground mb-1">Conditions</div>
-                <div className="space-y-1">
-                  {(spec?.conditions ?? []).map((c, i) => (
-                    <pre key={i} className="whitespace-pre-wrap rounded bg-background p-1.5 font-mono text-xs">{c}</pre>
-                  ))}
+            <p className="text-xs text-muted-foreground">Change or delete it on Nightly Screens.</p>
+          </div>
+        ) : (
+          <div className="space-y-4 text-sm">
+            <ScanConditions scan={scan} />
+            {scan.stoppedEarly && (
+              <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs" data-testid="scan-alerts-stopped">
+                This scan stopped part-way, so its matches are from part of the list.
+              </p>
+            )}
+
+            <fieldset className="space-y-1.5">
+              <legend className="text-xs text-muted-foreground mb-1">How</legend>
+              <Choice name="scan-alerts-how" checked={how === "alerts"} onPick={() => setHow("alerts")} testId="scan-alerts-how-alerts"
+                label={`One alert per ${noun}`}
+                hint="Checked at each close like any alert: Inbox, phone and Discord when it fires." />
+              <Choice name="scan-alerts-how" checked={how === "nightly"} onPick={() => setHow("nightly")} testId="scan-alerts-how-nightly"
+                label="One nightly scan alert"
+                hint={`Re-runs this scan on all ${allCount.toLocaleString()} ${noun}${allCount === 1 ? "" : "s"} after each US close and posts the ones that newly pass to the Inbox as one card. Never to Discord.`} />
+            </fieldset>
+
+            {how === "alerts" ? (
+              <>
+                <fieldset className="space-y-1.5">
+                  <legend className="text-xs text-muted-foreground mb-1">For</legend>
+                  <Choice name="scan-alerts-which" checked={which === "matches"} disabled={matchCount === 0} onPick={() => setWhich("matches")} testId="scan-alerts-which-matches"
+                    label={`The ${noun}s that matched (${matchCount.toLocaleString()})`} />
+                  <Choice name="scan-alerts-which" checked={which === "all"} onPick={() => setWhich("all")} testId="scan-alerts-which-all"
+                    label={`Everything scanned (${allCount.toLocaleString()})`}
+                    hint="Pings when any of them starts to pass." />
+                </fieldset>
+
+                <div className="rounded-md border bg-muted/30 px-3 py-2 text-xs space-y-1" data-testid="scan-alerts-count">
+                  <p>
+                    <strong className="text-sm">{fresh.length.toLocaleString()}</strong> new alert{fresh.length === 1 ? "" : "s"}
+                    {existing.isPending ? " (checking which ones you already have…)" : dupCount > 0 ? `; ${dupCount.toLocaleString()} ${dupCount === 1 ? "is" : "are"} skipped: you already have that alert` : ""}.
+                  </p>
+                  {existing.isError && <p className="text-muted-foreground">Couldn't check your alerts first; any you already have are still skipped.</p>}
+                  {overCap && (
+                    <p className="text-destructive" data-testid="scan-alerts-over-cap">
+                      That's more than {cap.toLocaleString()} separate alerts{hourly ? " that read hourly bars" : ""}. Use one nightly
+                      scan alert instead{which === "all" && matchCount > 0 && matchCount <= cap ? ", or pick the matches only" : ", or narrow the scan"}.
+                    </p>
+                  )}
+                  <p className="text-muted-foreground">
+                    Checked after each {checkTf.toLowerCase()} close{pairs ? " of the first stock's exchange" : " of its exchange"}.
+                    {scan.lookbackDays > 0 ? ` This scan looked back ${scan.lookbackDays} bars; an alert reads the newest bar only.` : ""}
+                  </p>
                 </div>
-              </div>
-            </div>
-            <div className="flex items-start gap-2">
-              <Checkbox
-                id="scan-trigger-on-change"
-                checked={triggerOnChange}
-                disabled={creating}
-                onCheckedChange={(c) => setTriggerOnChange(!!c)}
-                className="mt-0.5"
-              />
-              <div className="space-y-0.5">
-                <Label htmlFor="scan-trigger-on-change">Alert once per setup</Label>
-                <p className="text-xs text-muted-foreground">
-                  Ping only on the bar the conditions first become true, not again on
-                  every bar they stay true.
+
+                <div className="flex items-start gap-2">
+                  <Checkbox id="scan-trigger-on-change" checked={once} disabled={creating} onCheckedChange={(c) => setOnce(!!c)} className="mt-0.5" />
+                  <div className="space-y-0.5">
+                    <Label htmlFor="scan-trigger-on-change">Alert once per setup</Label>
+                    <p className="text-xs text-muted-foreground">
+                      Ping on the bar the conditions first become true, not again on every bar they stay true.
+                    </p>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="rounded-md border bg-muted/30 px-3 py-2 text-xs space-y-1" data-testid="scan-alerts-nightly-note">
+                <p>{scanAlertUniverseNote(scan.universe)}</p>
+                <p className="text-muted-foreground">
+                  The first run records who passes today; after that you get only {noun}s that newly pass.
+                  {hourly ? " It runs once a night, not every hour." : ""}
+                  {scan.lookbackDays > 0 ? ` It keeps this scan's look-back of ${scan.lookbackDays} bars.` : ""}
                 </p>
               </div>
+            )}
+
+            <div className="space-y-1">
+              <Label htmlFor="scan-alerts-name" className="text-xs">{how === "alerts" ? "Name (each alert adds its ticker)" : "Name"}</Label>
+              <Input id="scan-alerts-name" value={prefix} disabled={creating} onChange={(e) => setPrefix(e.target.value)} maxLength={120} data-testid="scan-alerts-name" />
             </div>
-            <p className="text-xs text-muted-foreground">
-              Names are generated as “&lt;Company&gt; Alert”. Alerts that already exist are skipped.
-            </p>
+
             {progress && (
               <div className="space-y-1">
                 <div className="h-2 w-full overflow-hidden rounded bg-muted">
@@ -227,19 +282,25 @@ export function ScanToAlertDialog({ open, onOpenChange, matches, spec }: Props) 
         )}
 
         <DialogFooter>
-          {result ? (
+          {done ? (
             <>
               <Button variant="outline" onClick={() => onOpenChange(false)}>Close</Button>
-              <Button asChild><Link href="/alerts">Go to Alerts</Link></Button>
+              <Button asChild>
+                {saved ? <Link href="/alerts/screens">Nightly Screens</Link> : <Link href="/alerts">Go to Alerts</Link>}
+              </Button>
             </>
-          ) : mixed ? (
-            <Button variant="outline" onClick={() => onOpenChange(false)}>Close</Button>
           ) : (
             <>
               <Button variant="outline" disabled={creating} onClick={() => onOpenChange(false)}>Cancel</Button>
-              <Button disabled={creating || items.length === 0} onClick={handleCreate}>
-                {creating ? "Creating…" : `Create ${items.length.toLocaleString()} alert${items.length === 1 ? "" : "s"}`}
-              </Button>
+              {how === "alerts" ? (
+                <Button disabled={creating || !scan || fresh.length === 0 || overCap || existing.isPending} onClick={createAlerts} data-testid="scan-alerts-create">
+                  {creating ? "Creating…" : `Create ${fresh.length.toLocaleString()} alert${fresh.length === 1 ? "" : "s"}`}
+                </Button>
+              ) : (
+                <Button disabled={creating || !scan || allCount === 0} onClick={saveNightly} data-testid="scan-alerts-save-nightly">
+                  {creating ? "Saving…" : "Save scan alert"}
+                </Button>
+              )}
             </>
           )}
         </DialogFooter>
@@ -248,12 +309,48 @@ export function ScanToAlertDialog({ open, onOpenChange, matches, spec }: Props) 
   );
 }
 
-function Row({ label, value }: { label: string; value?: React.ReactNode }) {
+/** The conditions as they ran: one list, or one per timeframe. */
+function ScanConditions({ scan }: { scan: ScannerLastScan }) {
+  const groups = scan.mixed ? scan.groups : [{ timeframe: scan.timeframe, conditions: scan.conditions, logic: scan.combinationLogic }];
   return (
-    <div className="flex justify-between gap-4 text-xs">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="font-medium">{value}</span>
+    <div className="rounded-md border bg-muted/30 p-3 space-y-2" data-testid="scan-alerts-conditions">
+      {groups.map((g, gi) => (
+        <div key={gi}>
+          <div className="text-xs text-muted-foreground mb-1">
+            {TF_LABEL[g.timeframe] ?? g.timeframe}
+            {g.conditions.length > 1 ? ((g.logic || "AND").toUpperCase() === "OR" ? " · any of these" : " · all of these") : ""}
+          </div>
+          <div className="space-y-1">
+            {g.conditions.map((c, i) => (
+              <pre key={i} className="whitespace-pre-wrap rounded bg-background p-1.5 font-mono text-xs">{c}</pre>
+            ))}
+          </div>
+        </div>
+      ))}
+      {groups.length > 1 && (
+        <div className="text-xs text-muted-foreground">{(scan.groupLogic || "AND").toUpperCase() === "OR" ? "Any timeframe" : "Every timeframe"} must pass.</div>
+      )}
     </div>
+  );
+}
+
+function Choice({ name, checked, onPick, label, hint, disabled, testId }: {
+  name: string;
+  checked: boolean;
+  onPick: () => void;
+  label: string;
+  hint?: string;
+  disabled?: boolean;
+  testId: string;
+}) {
+  return (
+    <label className={`flex items-start gap-2 rounded-md px-1 py-0.5 ${disabled ? "opacity-50" : "cursor-pointer"}`}>
+      <input type="radio" name={name} checked={checked} disabled={disabled} onChange={onPick} className="mt-1 accent-primary" data-testid={testId} />
+      <span>
+        <span className="block">{label}</span>
+        {hint && <span className="block text-xs text-muted-foreground">{hint}</span>}
+      </span>
+    </label>
   );
 }
 

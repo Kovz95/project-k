@@ -7,6 +7,7 @@ import * as conditionHistoryActions from "./condition-history-actions";
 import * as directionActions from "./direction-actions";
 import * as discordDeliveryActions from "./discord-delivery-actions";
 import * as pushActions from "./push-actions";
+import * as scanAlertActions from "./scan-alert-actions";
 import * as signalActions from "./signal-actions";
 import * as universeActions from "./universe-actions";
 
@@ -17,6 +18,7 @@ export const VIZ_ACTION_MODULES = {
   "direction-actions": directionActions,
   "discord-delivery-actions": discordDeliveryActions,
   "push-actions": pushActions,
+  "scan-alert-actions": scanAlertActions,
   "signal-actions": signalActions,
   "universe-actions": universeActions,
 };

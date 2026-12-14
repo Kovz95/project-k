@@ -34,11 +34,27 @@ const universe = [
   { ticker: "AAPL", name: "Apple", fdsTicker: "AAPL-US", nation: "UNITED STATES", exchange: "NASDAQ", marketCapMM: 3000000, subindustry: "Hardware" },
 ];
 const asked: string[] = [];
+// The alert stack's bridge, for the alert Scanner's nightly scan: what it was asked, and a scan that can fail.
+const scanReqs: any[] = [];
+let scanFails = false;
+const meta = (symbol: string, country = "United States") => ({ symbol, name: symbol, exchange: "NYSE", country, isin: "", assetType: "Stock", rbicsEconomy: "", rbicsSector: "", rbicsSubsector: "", rbicsIndustryGroup: "", rbicsIndustry: "", rbicsSubindustry: "" });
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
 g.fetch = async (u: any, init?: any) => {
   const url = new URL(String(u), `${BASE}/`);
   const p = url.pathname;
   asked.push(p);
+  if (p.startsWith("/api/sa/")) {
+    const fn = p.split("/")[4];
+    const args = JSON.parse(init?.body ?? "{}").args ?? [];
+    if (fn === "getFullStockMetadata") return json({ result: { data: [meta("AAPL"), meta("MSFT"), meta("O"), meta("SHEL.L", "United Kingdom")] } });
+    if (fn === "listPortfolios") return json({ result: [{ portfolioId: "p1", name: "Book", tickers: ["AAPL", "O", "SHEL.L"], pairs: [{ ticker1: "O", ticker2: "NNN" }] }] });
+    if (fn === "runScan") {
+      const req = args[0];
+      scanReqs.push(req);
+      if (scanFails) return json({ result: { error: "connection refused" } });
+      return json({ result: { data: req.pairs?.length ? [{ ticker: "O", ticker2: "NNN", isRatio: true, matchDate: "2026-12-14", conditionValues: "rsi=40.2" }] : req.tickers.includes("AAPL") ? [{ ticker: "AAPL", matchDate: "2026-12-14T15:30:00Z", conditionValues: "" }] : [] } });
+    }
+  }
   if (p === "/api/tickers") return json([{ ticker: "O", name: "Realty Income", subindustry: "REIT" }]);
   if (p === "/api/baskets") return json({ baskets: [] });
   if (p.startsWith("/api/excluded-tickers/")) return json({ tickers: [] });
@@ -175,6 +191,34 @@ async function main() {
   try { await ADAPTERS["corr-dislocation"]({ names: [{ label: "SHORT", inWorkbook: false }, { label: "NOPE-GB", inWorkbook: false }], window: 60, mode: "breakdown" }); } catch (e: any) { few = e.message; }
   endAlertRun();
   check("too few names says why", /enough history/.test(few), few);
+
+  // ── The alert Scanner's nightly scan alert (viz/scan-alerts runSavedScan, through the bridge) ──
+  const { defaultStockDatabaseFilters } = await import("../client/src/stock-alerts/app/database/stock/_components/types");
+  const q = { timeframe: "1d", mixed: false, conditions: ["rsi(14)[-1] < 30"], combinationLogic: "AND", groups: [{ timeframe: "1d", conditions: ["rsi(14)[-1] < 30"], logic: "AND" }], groupLogic: "AND", lookbackDays: 2 };
+  beginAlertRun({ budgetMs: 60_000 });
+  const scanHits = await ADAPTERS["alert-scanner"]({ v: 1, label: "Scan · RSI", question: q, universe: { kind: "filters", filters: { ...defaultStockDatabaseFilters, countries: ["United States"] }, portfolioId: "p1" } });
+  endAlertRun();
+  const sent = scanReqs.at(-1);
+  check("alert scanner: the filters and the portfolio are read again", JSON.stringify(sent?.tickers) === JSON.stringify(["AAPL", "O"]), JSON.stringify(sent?.tickers));
+  check("alert scanner: the scan's own request", sent?.timeframe === 2 && JSON.stringify(sent.conditions) === JSON.stringify(q.conditions) && sent.lookbackDays === 2 && sent.maxTickers === 200, JSON.stringify(sent));
+  check("alert scanner: a hit per name, keyed by the name", JSON.stringify(scanHits.map((h) => [h.key, h.subject, h.date])) === JSON.stringify([["AAPL", "AAPL", "2026-12-14"]]), JSON.stringify(scanHits));
+  beginAlertRun({ budgetMs: 60_000 });
+  const pairHits = await ADAPTERS["alert-scanner"]({ v: 1, label: "Scan · RSI", question: q, universe: { kind: "portfolioPairs", portfolioId: "p1" } });
+  endAlertRun();
+  check("alert scanner: a portfolio's pairs are read again", JSON.stringify(scanReqs.at(-1)?.pairs) === JSON.stringify([{ ticker1: "O", ticker2: "NNN" }]) && JSON.stringify(scanReqs.at(-1)?.tickers) === "[]");
+  check("alert scanner: a pair hit is A/B, with its readings", pairHits.length === 1 && pairHits[0].key === "O/NNN" && pairHits[0].detail === "rsi=40.2", JSON.stringify(pairHits));
+  let scanErr = "";
+  scanFails = true;
+  beginAlertRun({ budgetMs: 60_000 });
+  try { await ADAPTERS["alert-scanner"]({ v: 1, label: "Scan · RSI", question: q, universe: { kind: "symbols", tickers: ["AAPL"] } }); } catch (e: any) { scanErr = e.message; }
+  endAlertRun();
+  scanFails = false;
+  check("alert scanner: an engine that doesn't answer fails the run (never \"nobody passed\")", /alert engine's scan failed: connection refused/.test(scanErr), scanErr);
+  let goneErr = "";
+  beginAlertRun({ budgetMs: 60_000 });
+  try { await ADAPTERS["alert-scanner"]({ v: 1, label: "Scan · RSI", question: q, universe: { kind: "portfolioPairs", portfolioId: "gone" } }); } catch (e: any) { goneErr = e.message; }
+  endAlertRun();
+  check("alert scanner: a deleted portfolio says so", /no longer exists/.test(goneErr), goneErr);
 
   console.log(fails ? `${fails} FAILED` : "all passed");
   process.exit(fails ? 1 : 0);

@@ -6,6 +6,7 @@ import {
   type StockDatabaseFiltersState,
 } from "@/stock-alerts/app/database/stock/_components";
 import type { TimeframeGroup } from "@/stock-alerts/app/alerts/add/_components/types";
+import type { ScanQuestion, ScanUniverse } from "@/stock-alerts/viz/scan-alerts";
 
 /**
  * localStorage key the scanner used to persist presets in before they moved to
@@ -128,14 +129,28 @@ export const scannerResultsAtom = atom<ScanMatch[] | null>(null);
  * conditions is empty for mixed-timeframe scans (chart shows candles only; the
  * scan→alert bridge gates mixed scans off `mixed`).
  */
-export const scannerLastScanAtom = atom<{
-  conditions: string[];
-  combinationLogic: string;
+export type ScannerLastScan = ScanQuestion & {
   timeframe: ScannerTimeframe;
+  /** Who was scanned, for "Create alerts…" (viz/scan-alerts.ts). */
+  universe: ScanUniverse;
+  /** The template or preset loaded, if the conditions are still its own. */
+  label: string | null;
+  /** The Scanner's settings, so a nightly scan alert's card can reopen this scan. */
+  editor: Omit<SavedPreset, "name" | "savedAt">;
+  /** Cancelled or failed part-way: the matches are from part of the list. */
+  stoppedEarly: boolean;
+};
+export const scannerLastScanAtom = atom<ScannerLastScan | null>(null);
+/** The template or preset last loaded, with the very arrays it set: the scan is still "its" scan while the
+ *  editor holds those arrays (any edit makes new ones). */
+export const scannerLoadedNameAtom = atom<{
+  name: string;
+  conditions: string[];
+  groups: TimeframeGroup[];
+  timeframe: string;
   mixed: boolean;
-  /** Every condition that ran, one list per timeframe ("Test this setup", viz/test-setup.tsx). */
-  groups: { timeframe: string; conditions: string[]; logic: string }[];
-  groupLogic: string;
+  combinationLogic: string;
+  interGroupLogic: string;
 } | null>(null);
 export const scannerScanningAtom = atom<boolean>(false);
 export const scannerScanErrorAtom = atom<string | null>(null);

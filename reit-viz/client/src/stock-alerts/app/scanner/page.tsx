@@ -60,6 +60,7 @@ import {
   scannerUniverseKeyAtom,
   scannerTimeframeAtom,
   scannerLastScanAtom,
+  scannerLoadedNameAtom,
   scannerLookbackDaysAtom,
   scannerLookbackInputAtom,
   scannerResultsAtom,
@@ -93,6 +94,8 @@ import {
 } from "@/stock-alerts/lib/hooks/useScannerTemplates";
 import type { SavedTemplate } from "@/stock-alerts/lib/scanner-template-types";
 import { BUILT_IN_PREFIX, BUILT_IN_SCANNER_TEMPLATES, freshGroups, templateAlertHref } from "@/stock-alerts/viz/scanner-templates";
+import type { ScanUniverse } from "@/stock-alerts/viz/scan-alerts";
+import { ScanAlertReopen } from "@/stock-alerts/viz/scan-alert-reopen";
 import { navigateToSection } from "@/stock-alerts/lib/nav";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -398,8 +401,10 @@ function RunScanSection({
   const setResults = useSetAtom(scannerResultsAtom);
   const setScanProgress = useSetAtom(scannerScanProgressAtom);
   const setLastScan = useSetAtom(scannerLastScanAtom);
+  const loadedName = useAtomValue(scannerLoadedNameAtom);
 
   const cancelledRef = React.useRef(false);
+  const metaBySymbol = React.useMemo(() => new Map(metadata.map((r) => [r.symbol, r])), [metadata]);
 
   const handleCancel = React.useCallback(() => {
     cancelledRef.current = true;
@@ -486,6 +491,37 @@ function RunScanSection({
     setResults([]);
     // Snapshot what this scan used, so a clicked result charts exactly these
     // indicators/timeframe (mixed-timeframe scans chart candles only).
+    // Who is scanned, for "Create alerts…" (viz/scan-alerts.ts): the names with what the page knows of them,
+    // or the pairs, and where they came from.
+    const universe: ScanUniverse = pairMode
+      ? {
+          pairMode: true,
+          names: [],
+          pairs: pairsForScan,
+          source: pairSource === "group" ? { kind: "group" } : { kind: "portfolioPairs", portfolioId },
+        }
+      : {
+          pairMode: false,
+          names: filteredSymbolsForScan.map((t) => {
+            const r = metaBySymbol.get(t);
+            return { ticker: t, name: r?.name || undefined, exchange: r?.exchange || undefined, country: r?.country || undefined };
+          }),
+          pairs: [],
+          source:
+            universeSource === "symbols" ? { kind: "symbols" }
+            : universeSource === "universe" ? { kind: "universe", key: universeKey }
+            : { kind: "filters", filters, portfolioId },
+        };
+    // Still the loaded template's or preset's scan while the editor holds the very arrays it set.
+    const label =
+      loadedName &&
+      loadedName.mixed === enableMixedTimeframe &&
+      loadedName.timeframe === timeframe &&
+      loadedName.combinationLogic === combinationLogic &&
+      loadedName.interGroupLogic === interGroupLogic &&
+      (enableMixedTimeframe ? loadedName.groups === timeframeGroups : loadedName.conditions === conditions)
+        ? loadedName.name
+        : null;
     setLastScan({
       conditions: enableMixedTimeframe ? [] : [...conditions],
       combinationLogic: combinationLogic || "AND",
@@ -495,6 +531,27 @@ function RunScanSection({
         ? mixedTimeframeParams.timeframeGroups.map((g) => ({ timeframe: g.timeframe, conditions: g.conditions, logic: g.combinationLogic }))
         : [{ timeframe, conditions: [...conditions], logic: combinationLogic || "AND" }],
       groupLogic: interGroupLogic,
+      lookbackDays,
+      universe,
+      label,
+      editor: {
+        conditions: [...conditions],
+        combinationLogic,
+        timeframe,
+        enableMixedTimeframe,
+        timeframeGroups: [...timeframeGroups],
+        interGroupLogic,
+        filters,
+        portfolioId,
+        lookbackDays,
+        pairMode,
+        pairSource,
+        ratioGroupTickers: groupText,
+        universeSource,
+        symbolList,
+        universeKey,
+      },
+      stoppedEarly: false,
     });
     const symbolBatches = pairMode ? [] : chunk(filteredSymbolsForScan, SCAN_BATCH_SIZE);
     const pairBatches = pairMode ? chunk(pairsForScan, SCAN_BATCH_SIZE) : [];
@@ -516,6 +573,7 @@ function RunScanSection({
       });
       if ("error" in res) {
         setScanError(res.error);
+        setLastScan((s) => (s ? { ...s, stoppedEarly: true } : s));
         setResults(allMatches.length > 0 ? allMatches : null);
         setScanning(false);
         setScanProgress(null);
@@ -524,6 +582,7 @@ function RunScanSection({
       allMatches.push(...(res.data ?? []));
       setResults([...allMatches]);
     }
+    if (cancelledRef.current) setLastScan((s) => (s ? { ...s, stoppedEarly: true } : s));
     setScanning(false);
     setScanProgress(null);
     setResults(allMatches);
@@ -543,6 +602,15 @@ function RunScanSection({
     setResults,
     setScanProgress,
     setLastScan,
+    metaBySymbol,
+    pairSource,
+    portfolioId,
+    universeSource,
+    universeKey,
+    filters,
+    loadedName,
+    groupText,
+    symbolList,
   ]);
 
   const mixedTimeframeInvalid =
@@ -612,8 +680,8 @@ function ScannerResultsSection() {
   }, [results]);
 
   // Ratio/pair results can't be charted (the chart fetches a single ticker's
-  // series) or turned into single-ticker alerts, so those actions are disabled
-  // for a pair scan.
+  // series), so a row click does nothing for a pair scan. Any finished scan,
+  // pairs and timeframe groups included, can be made into alerts.
   const isRatioResults = results !== null && results.some((m) => m.isRatio);
 
   if (results === null) return null;
@@ -623,9 +691,7 @@ function ScannerResultsSection() {
       <ScannerResults
         matches={results}
         onDownloadCsv={handleDownloadCsv}
-        onCreateAlerts={
-          results.length > 0 && !isRatioResults ? () => setCreateOpen(true) : undefined
-        }
+        onCreateAlerts={lastScan ? () => setCreateOpen(true) : undefined}
         scanning={scanning}
         scanProgress={scanProgress}
         onRowClick={isRatioResults ? undefined : setSelected}
@@ -634,7 +700,7 @@ function ScannerResultsSection() {
         open={createOpen}
         onOpenChange={setCreateOpen}
         matches={results}
-        spec={lastScan}
+        scan={lastScan}
       />
       <ScannerResultChartDialog
         match={selected}
@@ -658,6 +724,7 @@ function ScannerPresetSection() {
   const queryClient = useQueryClient();
   const selectedPreset = useAtomValue(scannerSelectedPresetAtom);
   const setSelectedPreset = useSetAtom(scannerSelectedPresetAtom);
+  const setLoadedName = useSetAtom(scannerLoadedNameAtom);
   const conditions = useAtomValue(scannerConditionsAtom);
   const combinationLogic = useAtomValue(scannerCombinationLogicAtom);
   const enableMixedTimeframe = useAtomValue(scannerEnableMixedTimeframeAtom);
@@ -723,12 +790,22 @@ function ScannerPresetSection() {
   const handleLoadPreset = () => {
     const p = presets.find((x) => x.name === selectedPreset);
     if (!p) return;
+    const groups = p.timeframeGroups ?? [];
     setConditions(p.conditions);
     setCombinationLogic(p.combinationLogic);
     setTimeframe(p.timeframe as ScannerTimeframe);
     setEnableMixedTimeframe(p.enableMixedTimeframe ?? false);
-    setTimeframeGroups(p.timeframeGroups ?? []);
+    setTimeframeGroups(groups);
     setInterGroupLogic(p.interGroupLogic ?? "AND");
+    setLoadedName({
+      name: p.name,
+      conditions: p.conditions,
+      groups,
+      timeframe: p.timeframe,
+      mixed: p.enableMixedTimeframe ?? false,
+      combinationLogic: p.combinationLogic,
+      interGroupLogic: p.interGroupLogic ?? "AND",
+    });
     setFilters(p.filters);
     setPortfolioId(p.portfolioId);
     const days = p.lookbackDays ?? 0;
@@ -899,6 +976,7 @@ function ScannerTemplateSection() {
   const deleteTemplate = useDeleteScannerTemplate();
   const selectedTemplate = useAtomValue(scannerSelectedTemplateAtom);
   const setSelectedTemplate = useSetAtom(scannerSelectedTemplateAtom);
+  const setLoadedName = useSetAtom(scannerLoadedNameAtom);
   const conditions = useAtomValue(scannerConditionsAtom);
   const combinationLogic = useAtomValue(scannerCombinationLogicAtom);
   const enableMixedTimeframe = useAtomValue(scannerEnableMixedTimeframeAtom);
@@ -948,13 +1026,24 @@ function ScannerTemplateSection() {
   const handleLoadTemplate = () => {
     const t = builtIn ?? templates.find((x) => x.name === selectedTemplate);
     if (!t) return;
-    setConditions([...t.conditions]);
+    const conds = [...t.conditions];
+    // Fresh ids and copies: editing the loaded conditions never touches the template.
+    const groups = freshGroups(t.timeframeGroups ?? []);
+    setConditions(conds);
     setCombinationLogic(t.combinationLogic);
     setEnableMixedTimeframe(t.enableMixedTimeframe ?? false);
-    // Fresh ids and copies: editing the loaded conditions never touches the template.
-    setTimeframeGroups(freshGroups(t.timeframeGroups ?? []));
+    setTimeframeGroups(groups);
     setInterGroupLogic(t.interGroupLogic ?? "AND");
     setTimeframe(t.timeframe as ScannerTimeframe);
+    setLoadedName({
+      name: t.name,
+      conditions: conds,
+      groups,
+      timeframe: t.timeframe,
+      mixed: t.enableMixedTimeframe ?? false,
+      combinationLogic: t.combinationLogic,
+      interGroupLogic: t.interGroupLogic ?? "AND",
+    });
     const days = t.lookbackDays ?? 0;
     setLookbackDays(days);
     setLookbackInput(String(days));
@@ -1115,6 +1204,7 @@ function ScannerMain({
 }) {
   return (
     <main className="space-y-6">
+      <ScanAlertReopen />
       <ScannerScanSetup metadata={metadata} portfolioOptions={portfolioOptions} />
       <ScannerConditionSection />
       <RunScanSection metadata={metadata} portfolioOptions={portfolioOptions} />

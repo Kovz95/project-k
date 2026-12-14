@@ -114,6 +114,7 @@ const READ_ACTIONS = new Set([
   "alert-history-actions.getTriggerHistoryByTicker",
   "scanner-actions.runScan",
   "alert-scan-actions.scanTickers",
+  "scan-alert-actions.existingAlertKeys",
   "condition-history-actions.getConditionHistory",
   "universe-actions.matchUniverse",
   "scanner-actions.getIndicatorSeries",
@@ -191,6 +192,33 @@ const seq = (...fns) => async (pg) => {
     await f(pg);
     await sleep(400);
   }
+};
+/** Clicks the first visible element matching `selector`. */
+const clickSel = (selector) => async (pg) => {
+  const ok = await waitFor(
+    pg,
+    () =>
+      pg.evaluate((s) => {
+        const el = [...document.querySelectorAll(s)].find((e) => e.getBoundingClientRect().height > 0 && !e.disabled);
+        if (!el) return false;
+        el.scrollIntoView({ block: "center" });
+        el.click();
+        return true;
+      }, selector),
+    30000,
+    selector,
+  );
+  if (!ok) throw new Error(`no enabled ${selector}`);
+};
+// A dialog renders outside the page's root, so a step reads it here and fails if it isn't right.
+const dialogText = (pg) => pg.evaluate(() => [...document.querySelectorAll('[role="dialog"]')].map((d) => d.textContent.replace(/\s+/g, " ")).join(" "));
+const dialogShows = (test, what) => async (pg) => {
+  const ok = await waitFor(pg, async () => test(await dialogText(pg)), 30000, what);
+  if (!ok) throw new Error(`the dialog doesn't show ${what}: ${(await dialogText(pg)).slice(0, 300)}`);
+};
+const closeDialog = async (pg) => {
+  await pg.keyboard.press("Escape");
+  if (!(await waitFor(pg, async () => !(await dialogText(pg)), 10000, "dialog closed"))) throw new Error("the dialog didn't close");
 };
 // Radix Tabs switch on mousedown, not click.
 const tab = (label) => async (pg) => {
@@ -454,6 +482,29 @@ const PAGES = [
         name: "run the scan",
         run: clickText("button", "Run Scan"),
         ready: (t) => /Scan results \(\d+ match/.test(t) && !/Scanning/.test(t),
+      },
+      {
+        // "Create alerts…" (viz/scan-alerts.ts): one alert for each of the 8 scanned, less any you
+        // already have. Read only: nothing is pressed but the choices, and the dialog is closed.
+        name: "create alerts: everything scanned (nothing created)",
+        run: seq(
+          clickText("button", "Create alerts…"),
+          clickSel('[data-testid="scan-alerts-which-all"]'),
+          dialogShows((t) => {
+            const m = t.match(/(\d+) new alerts?(?:; (\d+) (?:is|are) skipped)?/);
+            return /Create alerts from this scan/.test(t) && /Everything scanned \(8\)/.test(t) && !/checking which ones/.test(t) && !!m && +m[1] + +(m[2] ?? 0) === 8;
+          }, "8 alerts for the 8 scanned"),
+        ),
+        ready: (t) => /Scan results \(\d+ match/.test(t),
+      },
+      {
+        name: "create alerts: one nightly scan alert (nothing saved)",
+        run: seq(
+          clickSel('[data-testid="scan-alerts-how-nightly"]'),
+          dialogShows((t) => /It keeps this list of names/.test(t) && /Save scan alert/.test(t) && /all 8 stocks/.test(t), "the nightly scan alert's note"),
+          closeDialog,
+        ),
+        ready: (t) => /Scan results \(\d+ match/.test(t),
       },
       {
         // Viz's ready-made template (viz/scanner-templates.ts). Loading it only

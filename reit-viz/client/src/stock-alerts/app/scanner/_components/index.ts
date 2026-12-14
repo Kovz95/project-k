@@ -3,4 +3,4 @@ export { ScannerFilters, type PortfolioOption } from "@/stock-alerts/app/scanner
 export { ScannerConditionSection } from "@/stock-alerts/app/scanner/_components/ScannerConditionSection";
 export { ScannerResults, scanMatchesToCsv } from "@/stock-alerts/app/scanner/_components/ScannerResults";
 export { ScannerResultChartDialog } from "@/stock-alerts/app/scanner/_components/ScannerResultChartDialog";
-export { ScanToAlertDialog, type ScanSpec } from "@/stock-alerts/app/scanner/_components/ScanToAlertDialog";
+export { ScanToAlertDialog } from "@/stock-alerts/app/scanner/_components/ScanToAlertDialog";
