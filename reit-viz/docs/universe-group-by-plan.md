@@ -1,6 +1,6 @@
 # Group by classification on Universe › Workbook — plan
 
-**Date:** 2026-12-14 · **Status:** built on branch `feat/universe-group-by` (§11), not deployed yet.
+**Date:** 2026-12-14 · **Status:** live since 2026-12-14 01:34 UTC (PR #11, `c1dedf5d`); as built in §11.
 
 ## 1. Goal
 
@@ -216,3 +216,10 @@ header worked, and a child kept its state under its parent. A $ ADV sort ordered
 into a folded group opened it, scrolled to the row and flashed it, and the revert put it back. The setting survived a
 reload. No console errors came from the page; the only ones were the Stock Alerts badge's 500s, because the local
 alert stack was down.
+
+Prod check (2026-12-14 01:35 UTC, `verify-prod.yml` on a throwaway branch with `scripts/universe-group-probe.mjs`,
+every write refused, stores compared before and after): 17 of 17 passed. Active mode FactSet, 71 of 72 names shown. The
+picker listed the six levels. Every level put each name in exactly one group, with counts that add up. Flat mode,
+Collapse all, Expand all and the $ ADV order worked. No page errors; no write was attempted, and no saved store changed.
+On prod every name is an Equity REIT: Economy through Industry each hold one value (Finance › Real Estate › REITs ›
+Equity REITs), so grouping by any of them gives one group of 71; Subindustry splits it into 14 groups (15 header rows).
