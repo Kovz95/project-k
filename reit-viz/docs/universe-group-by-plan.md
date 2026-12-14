@@ -1,6 +1,6 @@
 # Group by classification on Universe › Workbook — plan
 
-**Date:** 2026-12-14 · **Status:** Workbook tab live since 2026-12-14 01:34 UTC (PR #11, `c1dedf5d`), as built in §11. Global tab live since 2026-12-14 02:06 UTC (PR #12, `b6d48252`), as built in §12. Baskets tab live since 2026-12-14 02:59 UTC (PR #13, `2c7efd96`), as built in §13. Basket Performance built on branch `feat/basket-perf-group-by` (§14), not deployed yet.
+**Date:** 2026-12-14 · **Status:** Workbook tab live since 2026-12-14 01:34 UTC (PR #11, `c1dedf5d`), as built in §11. Global tab live since 2026-12-14 02:06 UTC (PR #12, `b6d48252`), as built in §12. Baskets tab live since 2026-12-14 02:59 UTC (PR #13, `2c7efd96`), as built in §13. Basket Performance live since 2026-12-14 03:16 UTC (PR #14, `94791413`), as built in §14.
 
 ## 1. Goal
 
@@ -365,3 +365,15 @@ shown returns. With Equal weighting, vs basket equalled the group's 3M average m
 sorted by ticker, A→Z. Collapse all / Expand all, flat mode, and in the mixed test basket ROP-CH, 7182 and NVDA under
 their own classes with ZZZZQ under "—", last. A group folded in one basket stayed open in another and was still folded
 on going back. The setting survived a reload, None gave the plain table back, no page errors.
+
+Prod check (2026-12-14, after the 03:16 UTC deploy; a one-off probe on a throwaway branch, signed in, every write
+refused, settings, workspaces, reclassifications and baskets compared before and after): 25 of 25 on the second run.
+23 baskets, prices to 2026-12-11, FactSet. In the biggest auto basket (a tag value, 71 names), at every level each
+member appeared once, every count matched, and every header's return equalled its members' average (105 cells at
+Sub-Industry); vs basket equalled the group's 3M average minus the basket's own weighted return (+0.6%). Flat at
+Sub-Industry, sorting by 1M ordered the 14 groups best first (+1.6% …) and worst first (−8.9% …); by ticker, A→Z.
+Collapse all / Expand all worked; the setting carried to the user's 74-name saved basket (15 headers, 105 averages
+right); a group folded in one basket stayed open in the other and stayed folded in its own. No page errors. The
+first run read 24 of 25: workspace 78 was saved at 03:16:38 (before the probe began) and again at 03:17:32 (during
+it), with no write from the probe refused. Another open copy of the app was autosaving after the deploy. The rerun
+changed nothing.
