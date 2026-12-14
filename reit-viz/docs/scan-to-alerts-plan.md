@@ -1,7 +1,7 @@
 # Scan → alerts — plan
 
-**Date:** 2026-12-14 · **Status:** built 2026-12-14 with the recommended choices (A3, B both, C yes, D yes,
-E yes, F cap); not deployed yet. As built: §8.
+**Date:** 2026-12-14 · **Status:** live since 2026-12-14 (PR #25), built with the recommended choices (A3,
+B both, C yes, D yes, E yes, F cap). As built: §8.
 
 ## 1. Goal
 
@@ -16,7 +16,7 @@ a portfolio's pairs.
 |---|---|---|
 | Scanner results › **Create alerts…** (`app/scanner/_components/ScanToAlertDialog.tsx`) | Makes one recurring alert per **matched** symbol, with the scan's exact conditions, timeframe and AND/OR. "Alert once per setup" is pre-ticked only when a condition reads another timeframe (`_weekly[`…). | **Pair scans:** the button is hidden (`isRatioResults` in `app/scanner/page.tsx`). **Grouped (multi-timeframe) scans:** the dialog says "can't be turned into alerts automatically yet" and points to Add Alert. **Universe:** it only offers the matches, never every name scanned. **Lookback:** not carried. **Duplicates:** pressing it twice makes two of each. The alert service accepts identical alerts, and `createAlertsBulk` never counts `skippedDuplicates`, so it always reports 0. |
 | **Add Alert** (`app/alerts/add/`) | Can make every shape by hand: "apply to filtered" (filters → one alert each), a pasted ticker list, one ratio pair, a ratio group (every pair of a list), and grouped timeframes. | You rebuild the conditions and the universe yourself. Portfolio pairs aren't a source. |
-| Ready-made template › **Create alert** (built 2026-12-14, not deployed) | Opens Add Alert as a ratio alert with the template's daily and weekly groups, alert-once on, and leaves the pair to pick (`?ratio=1`). | One pair at a time; only the two ready-made templates. |
+| Ready-made template › **Create alert** (live 2026-12-14, PR #24) | Opens Add Alert as a ratio alert with the template's daily and weekly groups, alert-once on, and leaves the pair to pick (`?ratio=1`). | One pair at a time; only the two ready-made templates. |
 | **Nightly Screens** (`/alerts/screens`, `server/alerts/`) | Re-runs about 30 saved viz screens after the close (22:45 UTC) and posts each run's **new** names to the Inbox as one card. | The alert Scanner isn't one of its screen kinds (`ADAPTERS` in `server/alerts/adapters.ts`). |
 
 So the feature doesn't exist. The one case that works today is a single-stock scan on one timeframe, and only for
@@ -179,3 +179,6 @@ hourly gate, `alert.NeedsHourly`). Creating is one gRPC call per alert, so 20,00
     nightly option. Nothing is pressed.
   - A local browser probe with the bridge stubbed passed 25/25. It covered single, over the cap, nightly saved,
     pairs with groups and a duplicate, reopen, and a narrow window.
+  - On prod after the deploy, a read-only probe passed 17/17. It ran a real pair scan of O, NNN and ADC, then
+    pressed Create and Save; both were refused and their payloads checked, and the alert count stayed at 175.
+    The checker passed 166/166.
