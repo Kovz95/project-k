@@ -6,12 +6,32 @@ export const HINT_PAGE: HintPageSpec = {
   routes: ["valuation-workbench", "attribution", "premium-discount"],
   name: "Valuation Workbench · Bull / Bear",
   prefix: "bb",
-  files: ["client/src/components/valuation/BullBearLens.tsx"],
+  files: [
+    "client/src/components/valuation/BullBearLens.tsx",
+    "client/src/components/valuation/BullBearAllNames.tsx",
+    "client/src/components/valuation/bullBearCharts.tsx",
+  ],
 };
 
 const CALIB = "Validated 2026-11-13 on prod (72 names, monthly 2013–2025, 12M, 20/80): the blend held 52.6% of outcomes vs the 60% target (26.9% fell below, 20.5% above) — too narrow, mostly on the downside. Up ÷ down (upside ÷ |downside|) did not rank 12-month returns (rank corr. −0.04, t −1.3), and neither did plain cheapness.";
 
 export const BULL_BEAR_HINTS: HintCatalog = {
+  "bb-view": {
+    does: "One name = a single company's ranges, anchors and charts. All names = every company in the scope bar above in one table: bear / mid / bull, the prices, the moves and R/R, with a range bar per row.",
+    read: "In All names, click a row to open its charts under it, or Expand all to read the whole list without switching names. Open goes to that name's One name view.",
+  },
+  "bb-all-expand-all": {
+    does: "Open (or close) every row's charts: the range by anchor and the P/FFO history, under each row.",
+  },
+  "bb-all-csv": {
+    does: "Download the All names table in its current order: blended and per-anchor bear / mid / bull, prices, moves, R/R and the valuation dates.",
+  },
+  "bb-all-refresh": {
+    does: "Compute every row again. The view already does this by itself when the scope or a setting changes.",
+  },
+  "bb-all-open": {
+    does: "Switch to the One name view on this company (full-size charts, the outcome distribution, your P/FFO).",
+  },
   "bb-period": {
     does: "Which P/FFO the bear / bull multiples and prices are quoted on: FY1, FY2 or trailing (LTM).",
     read: "Prices = multiple × that basis's consensus today. The own-history and rates ranges are computed on the constant-maturity (NTM) multiple either way, so the February fiscal-year roll never shows up as a de-rating.",
