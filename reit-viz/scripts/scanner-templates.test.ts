@@ -18,6 +18,8 @@ const expressions = (id: string) =>
 test("pairs daily-below / weekly-above: the exact conditions the engine gets", () => {
   const t = byId("pairs-daily-below-50-weekly-above-50");
   assert.ok(t, "template exists");
+  assert.equal(t.name, "Pairs: daily below 50, weekly above 50 (HARSI + RSI)");
+  assert.match(t.description, /^Daily HARSI line and RSI\(14\) both below 50, while the weekly ones are both above 50\./);
   assert.equal(t.scanMode, "pairs");
   assert.equal(t.enableMixedTimeframe, true);
   assert.equal(t.interGroupLogic, "AND");
@@ -28,6 +30,22 @@ test("pairs daily-below / weekly-above: the exact conditions the engine gets", (
   assert.deepEqual(expressions(t.id), [
     ["1d", "AND", ["harsi_charts_rsi(timeperiod=14, candle_smoothing=1)[-1] < 0", "rsi(14)[-1] < 50"]],
     ["1wk", "AND", ["harsi_charts_rsi(timeperiod=14, candle_smoothing=1)[-1] > 0", "rsi(14)[-1] > 50"]],
+  ]);
+});
+
+test("pairs daily-above / weekly-below: the opposite setup", () => {
+  const t = byId("pairs-daily-above-50-weekly-below-50");
+  assert.ok(t, "template exists");
+  assert.equal(t.name, "Pairs: daily above 50, weekly below 50 (HARSI + RSI)");
+  assert.match(t.description, /^Daily HARSI line and RSI\(14\) both above 50, while the weekly ones are both below 50\./);
+  assert.equal(t.scanMode, "pairs");
+  assert.equal(t.enableMixedTimeframe, true);
+  assert.equal(t.interGroupLogic, "AND");
+  assert.equal(t.timeframe, "1d");
+  assert.equal(t.lookbackDays, 0);
+  assert.deepEqual(expressions(t.id), [
+    ["1d", "AND", ["harsi_charts_rsi(timeperiod=14, candle_smoothing=1)[-1] > 0", "rsi(14)[-1] > 50"]],
+    ["1wk", "AND", ["harsi_charts_rsi(timeperiod=14, candle_smoothing=1)[-1] < 0", "rsi(14)[-1] < 50"]],
   ]);
 });
 
