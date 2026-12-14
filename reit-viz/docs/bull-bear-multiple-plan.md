@@ -1,5 +1,7 @@
 # Bull / Bear P/FFO multiple (plan)
 
+_Layout and the All names view (2026-12-14): `docs/bull-bear-layout-plan.md`._
+
 _Drafted 2026-11-13. Status: **B0–B3 BUILT and prod-verified 2026-11-13** (00dc0d7, ea16dcf, 512bc94, 7a56016, a13f69b; build notes §5). B4 optional, not recommended given the B3 finding. Builds on Re-Rate (`lib/valuationRerate.ts` — ↑Rich / ↓Cheap
 / R:R, `impliedMoveToMultiple`), the own-history convention (`lib/valuationContext.ts`), the attribution loader with
 the FY-roll chain-link (`lib/attribution.ts` `loadBasisAligned`), the peer taxonomy (`lib/classTaxonomy.ts`

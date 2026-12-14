@@ -23,9 +23,10 @@ import { G, GH } from "@/lib/columns/glossary";
 import { downloadCsv } from "@/components/valuation/AttributionLens";
 import { loadServerPref } from "@/lib/serverPrefs";
 import type { ScreenerScope } from "@/components/valuation/screenerScope";
-import { BB_PERIODS, loadBullBearInputs, loadTenYear } from "@/lib/bullBearData";
-import { ANCHOR_KEYS, ANCHOR_LABELS, buildContext, bullBearAt, type AnchorKey, type BBRow } from "@/lib/bullBearMultiple";
-import { runBullBearRows, runBullBearValidation, type BBRunPayload } from "@/lib/bullBearRun";
+import { BB_PERIODS } from "@/lib/bullBearData";
+import { ANCHOR_KEYS, ANCHOR_LABELS, type AnchorKey, type BBRow } from "@/lib/bullBearMultiple";
+import { runBullBearValidation, type BBRunPayload } from "@/lib/bullBearRun";
+import { runBullBearUniverse } from "@/components/valuation/bullBearUniverse";
 import type { BBValidateResult, BBRvSummary } from "@/lib/bullBearValidate";
 import type { CalibKey, CalibStat } from "@/lib/bullBearMultiple";
 import { PEER_GROUP_KEYS } from "@/lib/classTaxonomy";
@@ -33,7 +34,7 @@ import { ValuationAsOfChip, ValuationRowMark } from "@/components/ValuationAsOf"
 import { asOfCsvCols, useValuationAsOf } from "@/lib/valuationAsOf";
 import {
   TARGETS_KEY, BANDS, HORIZONS, LOOKBACKS, PEER_LABELS, SHOCKS, BEAR_WIDENS, DEFAULT_UI, Seg, fin, fx, fpct, fusd, move,
-  settingsFrom, readUiSettings, peerPool, type BBUiSettings,
+  readUiSettings, type BBUiSettings,
 } from "@/components/valuation/bullBearControls";
 import "@/lib/hints/bullBear";
 import "@/lib/hints/bullBearScreener";
@@ -217,10 +218,6 @@ function ValidatePanel({ val, withSettings, open, onToggle }: { val: BBValidateR
   );
 }
 
-// Rows take < 1 s in the worker; a silent worker past this is stuck (seen on the Vite dev
-// server: module fetches queued behind the peer loads) and the main-thread fallback runs.
-const TIMEOUT_MS = 15_000;
-
 export function BullBearScreenerTab({ scope }: { scope: ScreenerScope }) {
   const { allTickers, filteredPool } = scope;
   const subjects = useMemo(() => filteredPool.map((t) => t.ticker), [filteredPool]);
@@ -280,37 +277,14 @@ export function BullBearScreenerTab({ scope }: { scope: ScreenerScope }) {
     setRunning(true); setErr(""); setProgress("");
     const st = ui;
     try {
-      const pool = peerPool(subjects, allTickers, st.peerLevel);
-      const { inputs, skipped: sk } = await loadBullBearInputs(pool, st.period, (d, t) => setProgress(`Loading P/FFO ${d}/${t} (scope ${subjects.length} + peers)`));
-      if (cancelRef.current) return;
-      const rates = await loadTenYear();
-      const metas = allTickers.map((t) => ({ ticker: t.ticker, subindustry: t.subindustry, industry: t.industry, industryGroup: t.industryGroup, sector: t.sector }));
-      const settings = settingsFrom(st);
-      const subj = subjects.filter((t) => inputs.some((i) => i.ticker === t));
-      setProgress(`Computing ${subj.length} names…`);
-      const payload: BBRunPayload = { inputs, metas, rates, settings, subjects: subj };
-      lastRun.current = { ...payload, groups: Object.fromEntries(allTickers.filter((t) => subj.includes(t.ticker)).map((t) => [t.ticker, t.subindustry || "-"])) };
-      let out: BBRow[];
-      const job = runBullBearRows(payload);
-      try {
-        out = await Promise.race([job.promise, new Promise<never>((_, rej) => setTimeout(() => rej(new Error("worker timeout")), TIMEOUT_MS))]);
-      } catch (e: any) {
-        job.cancel();
-        if (cancelRef.current) return;
-        // Fallback: the same engine on the main thread, a few names per frame.
-        console.warn("bull/bear worker failed — computing on the main thread", e?.message);
-        const ctx = buildContext(inputs, metas, rates, settings, subj);
-        out = [];
-        for (let i = 0; i < subj.length; i++) {
-          const r = bullBearAt(ctx, subj[i]);
-          if (r) out.push(r);
-          if (i % 5 === 4) { setProgress(`Computing ${i + 1}/${subj.length} (main thread)…`); await new Promise((res) => setTimeout(res, 0)); if (cancelRef.current) return; }
-        }
-      }
-      if (cancelRef.current) return;
+      // Shared with the lens's All names view (bullBearUniverse.ts): peer pool → loads → worker → fallback.
+      const res = await runBullBearUniverse({ subjects, all: allTickers, ui: st, onProgress: setProgress, cancelled: () => cancelRef.current });
+      if (!res || cancelRef.current) return;
+      const subj = res.payload.subjects ?? [];
+      lastRun.current = { ...res.payload, groups: Object.fromEntries(allTickers.filter((t) => subj.includes(t.ticker)).map((t) => [t.ticker, t.subindustry || "-"])) };
       const byT = new Map(allTickers.map((t) => [t.ticker, t]));
-      setRows(out.map((r) => slim(r, byT.get(r.ticker))));
-      setSkipped(subjects.filter((t) => sk.includes(t)));
+      setRows(res.rows.map((r) => slim(r, byT.get(r.ticker))));
+      setSkipped(res.skipped);
       setRanWith(st);
     } catch (e: any) {
       setErr(String(e?.message ?? e));

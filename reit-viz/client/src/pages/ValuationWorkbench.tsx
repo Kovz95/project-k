@@ -527,7 +527,7 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
         <div className="flex items-center gap-3">
           <h1 className="text-sm font-bold tracking-tight" data-testid="vwb-title">Valuation Workbench</h1>
           <span className="text-[10px] text-muted-foreground">{mode === "bullbear"
-            ? "bear and bull P/FFO from four anchors — own history, peers, growth, rates — and the implied prices at today's consensus"
+            ? "bear and bull P/FFO from four anchors — own history, peers, growth, rates — and the implied prices at today's consensus, for one name or all names in the scope"
             : mode === "pd"
             ? "growth-adjusted premium ÷ discount of the subject vs peers, a ticker, a group or a basket"
             : "Δln(P) = Δln(M) + Δln(E) — decompose returns into multiple expansion vs estimate revisions"}</span>
@@ -552,7 +552,7 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
           {/* Mode toggle */}
           <div className="flex items-center gap-0.5 border border-border rounded">
             {WORKBENCH_MODES.map(m => (
-              <button key={m} onClick={() => setMode(m)} className={`px-2 py-1 text-[10px] whitespace-nowrap ${mode === m ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`} data-testid={`attr-mode-${m}`} title={m === "bullbear" ? "Bull / Bear: a bear and a bull P/FFO for one name from four anchors, the implied prices and upside ÷ downside" : m === "runs" ? "2–3 independent runs next to each other — each with its own ticker, basis, period and window" : m === "pd" ? "Premium ÷ Discount: the subject's growth-adjusted premium vs a comparison (the former Premium / Discount page)" : m === "single" ? "Single-subject attribution: Δln(P) = Δln(M) + Δln(E)" : undefined}>
+              <button key={m} onClick={() => setMode(m)} className={`px-2 py-1 text-[10px] whitespace-nowrap ${mode === m ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`} data-testid={`attr-mode-${m}`} title={m === "bullbear" ? "Bull / Bear: a bear and a bull P/FFO from four anchors, the implied prices and R/R (upside ÷ downside), for one name or every name in the scope" : m === "runs" ? "2–3 independent runs next to each other — each with its own ticker, basis, period and window" : m === "pd" ? "Premium ÷ Discount: the subject's growth-adjusted premium vs a comparison (the former Premium / Discount page)" : m === "single" ? "Single-subject attribution: Δln(P) = Δln(M) + Δln(E)" : undefined}>
                 {MODE_LABELS[m]}
               </button>
             ))}
@@ -835,7 +835,7 @@ export default function ValuationWorkbench({ initialLens }: { initialLens?: Work
             handoffSeq={pdEntrances}
           />
         ) : mode === "bullbear" ? (
-          <BullBearLens subject={activeTicker} onSubjectChange={setActiveTicker} tickerOptions={tickerOptions} settingsRequest={bbRequest} />
+          <BullBearLens subject={activeTicker} onSubjectChange={setActiveTicker} tickerOptions={tickerOptions} settingsRequest={bbRequest} scopeTickers={filteredUniverseTickers} />
         ) : mode === "compare" ? (
           <AttributionCompare
             tickerOptions={tickerOptions}
