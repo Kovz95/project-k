@@ -8,9 +8,10 @@
 // `reit-viz:book:snapshots`; both shared by the two data modes). The store also
 // publishes the built-in "Book" tag column, so every page can filter by the live book.
 // History: lib/bookHistory.ts. Kernel: lib/bookCorr.ts (worker:
-// workers/bookCorr.worker.ts); loading: lib/bookCorrLoad.ts.
+// workers/bookCorr.worker.ts); loading: lib/bookCorrLoad.ts. Group by (positions
+// under classification headers): docs/universe-group-by-plan.md §15.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Briefcase, Camera, History, Loader2, MoreHorizontal, Play, RefreshCw, Search, Settings2, StickyNote, Undo2, X } from "lucide-react";
+import { Briefcase, Camera, ChevronDown, ChevronRight, History, Loader2, MoreHorizontal, Play, RefreshCw, Search, Settings2, StickyNote, Undo2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -21,7 +22,7 @@ import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { BreadthLinkButton } from "@/stock-alerts/viz/breadth-link";
 import DateInput from "@/components/DateInput";
 import { Hinted, HintExplainer } from "@/components/Hinted";
-import "@/lib/hints/book"; // registers the page's control hints
+import { BOOK_GROUP_BY_HINT } from "@/lib/hints/book"; // also registers the page's control hints
 import { useUniverse } from "@/lib/universeContext";
 import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { useGroupScope } from "@/lib/useGroupScope";
@@ -45,6 +46,13 @@ import { listsFor, sidesWith, type PlaceList } from "@/lib/dailyPlaces";
 import { useDailyPlaces } from "@/lib/dailyRanksClient";
 import { usePersistedState } from "@/lib/persistedState";
 import { ReadingBadge } from "@/components/dailyRanks/parts";
+import { useClassTaxonomy } from "@/lib/classLevels";
+import { useClassGroupBy } from "@/lib/useClassGroupBy";
+import { GroupByBar } from "@/components/GroupByBar";
+import { useBasketMemberRows } from "@/lib/useBasketMemberRows";
+import { basketGroupKey, memberValueGetter } from "@/lib/basketGroups";
+import { allGroupKeys, buildClassGroups, flattenGroups, type DrawItem, type GroupNode, type GroupSum } from "@/lib/universeGroups";
+import type { ClassTaxonomy } from "@/lib/classTaxonomy";
 
 // ── Settings ────────────────────────────────────────────────────────────────
 
@@ -245,6 +253,23 @@ export default function Book() {
 
   // ── What to correlate ──
   const bookSyms = useMemo(() => [...vLongs.map((p) => p.t), ...vShorts.map((p) => p.t)], [vLongs, vShorts]);
+
+  // Group by (docs/universe-group-by-plan.md §15): each side's positions under
+  // classification headers. One setting for both sides; folds per side.
+  const tax = useClassTaxonomy();
+  const classGroup = useClassGroupBy("book", tax, { workspace: true });
+  const classRows = useBasketMemberRows();
+  const classGet = useMemo(() => memberValueGetter(classRows), [classRows]);
+  const { groupLevels } = classGroup;
+  const sideGroupKeys = useMemo(() => {
+    const of = (side: Side, ps: Position[]) =>
+      groupLevels.length === 0 ? [] : allGroupKeys(buildClassGroups(ps, groupLevels, { get: (p, lv) => classGet(p.t, lv) })).map((k) => basketGroupKey(side, k));
+    return { long: of("long", vLongs), short: of("short", vShorts) };
+  }, [groupLevels, classGet, vLongs, vShorts]);
+  const bookGrouping = useMemo<BookGrouping>(
+    () => ({ levels: groupLevels, groups: classGroup.groups, tax, get: classGet }),
+    [groupLevels, classGroup.groups, tax, classGet],
+  );
   // Daily Ranks: the newest place each position has on one of your saved lists (live book only).
   const places = useDailyPlaces();
   const [dailyWant, setDailyWant] = usePersistedState<number>("reit-viz:book:daily-list", 0);
@@ -626,6 +651,31 @@ export default function Book() {
           )}
         </div>
 
+        {/* Group by: one setting for both sides */}
+        {(vLongs.length > 0 || vShorts.length > 0) && (() => {
+          const keys = [...sideGroupKeys.long, ...sideGroupKeys.short];
+          const folded = keys.length > 0 && classGroup.groups.allCollapsed(keys);
+          const n = (k: number, what: string) => `${k.toLocaleString()} ${what}${k === 1 ? "" : "s"}`;
+          return (
+            <GroupByBar
+              prefix="book"
+              levels={tax.keys.map((k) => ({ key: k, label: tax.label(k) }))}
+              groupBy={classGroup.groupBy}
+              onGroupBy={classGroup.setGroupBy}
+              nested={classGroup.groupNested}
+              onNested={classGroup.setGroupNested}
+              atTopLevel={classGroup.atTopLevel}
+              groupCount={groupLevels.length ? keys.length : null}
+              nameCount={vLongs.length + vShorts.length}
+              summary={groupLevels.length ? `${n(sideGroupKeys.long.length, "group")} in ${n(vLongs.length, "long")} · ${n(sideGroupKeys.short.length, "group")} in ${n(vShorts.length, "short")}` : null}
+              allCollapsed={folded}
+              onToggleAll={() => (folded ? classGroup.groups.expand(keys) : classGroup.groups.collapse(keys))}
+              hint={BOOK_GROUP_BY_HINT}
+              className="rounded border"
+            />
+          );
+        })()}
+
         {/* Longs | Shorts */}
         <div className="grid grid-cols-1 2xl:grid-cols-2 gap-3">
           {(["long", "short"] as Side[]).map((side) => (
@@ -656,6 +706,7 @@ export default function Book() {
               onPatch={(t, c) => patch(side, t, c)}
               onNote={(t) => openNote(side, t)}
               actions={actions}
+              grouping={bookGrouping}
             />
           ))}
         </div>
@@ -970,6 +1021,7 @@ function SideCard(props: {
   onPatch: (t: string, change: Partial<Position>) => void;
   onNote: (t: string) => void;
   actions: { add: (side: Side, sym: string) => void; lookup: (sym: string) => void };
+  grouping: BookGrouping;
 }) {
   const { side, positions, nameOf, perf, topK, neighborsOf, bestOtherSide, sideOf, hasResult, tooShort, freq, daily, readOnly, asOf } = props;
   const sign = side === "long" ? 1 : -1;
@@ -991,6 +1043,60 @@ function SideCard(props: {
   });
   const p = `book-${side}`;
   const accent = side === "long" ? "text-emerald-400" : "text-rose-400";
+
+  // Group by: positions in the table's order under classification headers. A header
+  // totals its sizes and averages its P&L (each position counting the same); sorting
+  // by size orders the groups by their total, by P&L or 1D by their average.
+  const { levels: groupLevels, groups } = props.grouping;
+  let draw: DrawItem<Position>[] | null = null;
+  if (groupLevels.length > 0) {
+    const k = sort.sortKey;
+    const num = (x: number | null | undefined) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+    const tree = buildClassGroups(rows, groupLevels, {
+      get: (pos, lv) => props.grouping.get(pos.t, lv),
+      sums: {
+        w: (pos) => num(pos.w),
+        ret: (pos) => { const pf = perf.get(pos.t); return pf ? num(sign * pf.ret) : null; },
+        d1: (pos) => { const pf = perf.get(pos.t); return pf ? num(sign * pf.ret2) : null; },
+      },
+      order: k === "w" ? { sum: "w", dir: sort.sortDir } : k === "ret" || k === "d1" ? { sum: k, dir: sort.sortDir, stat: "mean" } : undefined,
+    });
+    draw = flattenGroups(tree, (key) => groups.isCollapsed(basketGroupKey(side, key)));
+  }
+  const meanOf = (g: GroupSum | undefined) => (g && g.known > 0 ? g.total / g.known : NaN);
+  const groupRow = (n: GroupNode<Position>, depth: number) => {
+    const key = basketGroupKey(side, n.key);
+    const folded = groups.isCollapsed(key);
+    const size = n.sums.w;
+    const pnl = meanOf(n.sums.ret);
+    const pnl2 = meanOf(n.sums.d1);
+    const path = n.levels.map((lv, j) => `${props.grouping.tax.label(lv)}: ${n.values[j]}`).join(" › ");
+    const priced = (g: GroupSum | undefined) => (g ? `Average of the ${g.known} of ${n.count} with a price, each counting the same` : undefined);
+    return (
+      <tr key={`g${n.key}`} className="bg-accent/40 border-b border-border/30 cursor-pointer hover:bg-accent/60" onClick={() => groups.toggle(key)}
+        data-testid="book-grouprow" data-side={side} data-group-key={n.key} data-depth={depth} data-count={n.count} data-collapsed={folded ? "true" : "false"}>
+        {/* The name wraps inside a fixed width: a long merged path (Technology › … › Data Center Graphics
+            Accelerator/Controller) would otherwise widen the Ticker column and push the rest off the card. */}
+        <td className="px-1.5 py-1" style={{ paddingLeft: 6 + depth * 14 }} title={`${path}\n${n.count} ${side}${n.count === 1 ? "" : "s"}`}>
+          <Hinted id="book-grouprow" span><span className="inline-flex items-start gap-1 font-semibold max-w-[220px] whitespace-normal">
+            {folded ? <ChevronRight className="w-3 h-3 mt-0.5 flex-shrink-0" /> : <ChevronDown className="w-3 h-3 mt-0.5 flex-shrink-0" />}
+            <span>
+              <span data-testid="book-grouprow-name">{n.trail.join(" › ")}</span>{" "}
+              <span className="font-normal text-muted-foreground whitespace-nowrap" data-testid="book-grouprow-count">· {n.count}</span>
+            </span>
+          </span></Hinted>
+        </td>
+        <td className="px-1 py-1 text-right font-mono" data-testid="book-grouprow-size" data-value={size && size.known > 0 ? size.total : undefined}
+          title={size ? `Total of the ${size.known} of ${n.count} with a size` : undefined}>
+          {size && size.known > 0 ? String(Math.round(size.total * 100) / 100) : "—"}
+        </td>
+        <td />
+        <td className={`px-1 py-1 text-right font-mono ${pnlClass(pnl)}`} data-testid="book-grouprow-pnl" data-value={Number.isFinite(pnl) ? pnl : undefined} title={priced(n.sums.ret)}>{fmtPct(pnl)}</td>
+        <td className={`px-1 py-1 text-right font-mono ${pnlClass(pnl2)}`} data-testid="book-grouprow-pnl2" data-value={Number.isFinite(pnl2) ? pnl2 : undefined} title={priced(n.sums.d1)}>{fmtPct(pnl2, asOf ? 1 : 2)}</td>
+        <td colSpan={(daily ? 1 : 0) + 2 + (readOnly ? 0 : 1)} />
+      </tr>
+    );
+  };
   return (
     <div className="border border-border/40 rounded" data-testid={`${p}-card`}>
       <div className="flex items-center gap-2 px-2 py-1.5 border-b border-border/40 flex-wrap">
@@ -1044,14 +1150,16 @@ function SideCard(props: {
               </tr>
             </thead>
             <tbody>
-              {rows.map((pos) => {
+              {(draw ?? rows.map((row) => ({ kind: "row" as const, row, depth: 0 }))).map((it) => {
+                if (it.kind === "group") return groupRow(it.node, it.depth);
+                const pos = it.row;
                 const pf = perf.get(pos.t);
                 const nbs = neighborsOf(pos.t, topK);
                 const best = bestOtherSide(side, pos.t);
                 const short = tooShort.includes(pos.t);
                 return (
-                  <tr key={pos.t} className="border-b border-border/20 hover:bg-accent/20 align-top" data-testid={`book-row-${side}-${pos.t}`}>
-                    <td className="px-1.5 py-1 whitespace-nowrap">
+                  <tr key={pos.t} className="border-b border-border/20 hover:bg-accent/20 align-top" data-testid={`book-row-${side}-${pos.t}`} data-depth={it.depth}>
+                    <td className="px-1.5 py-1 whitespace-nowrap" style={it.depth ? { paddingLeft: 6 + it.depth * 14 } : undefined}>
                       <div className="flex items-center gap-1">
                         <span className={`font-mono font-semibold ${accent}`}>{pos.t}</span>
                         <OpenInChartsButton ticker={pos.t} source="Long/Short Book" testId={`book-open-charts-${pos.t}`} />
@@ -1362,3 +1470,11 @@ function TopPairsPanel({ result, nameOf, sideOf }: { result: BookCorrResult | nu
     </div>
   );
 }
+
+/** Group by state for the side cards: levels from useClassGroupBy, folds, the taxonomy, a position's class. */
+type BookGrouping = {
+  levels: string[];
+  groups: ReturnType<typeof useClassGroupBy>["groups"];
+  tax: ClassTaxonomy;
+  get: (ticker: string, level: string) => string | null;
+};

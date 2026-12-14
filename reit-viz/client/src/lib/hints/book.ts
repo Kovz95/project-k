@@ -1,7 +1,7 @@
 // Long/Short Book control hints (docs/control-hints-plan.md). Keyed by data-testid;
 // per-row testids (`book-flip-long-O`) are keyed by their base. Method:
 // lib/bookCorr.ts (kernel) + lib/bookCorrLoad.ts (prices).
-import { registerHints, type ExplainerCatalog, type HintCatalog, type HintPageSpec } from "./types";
+import { registerHints, type ExplainerCatalog, type Hint, type HintCatalog, type HintPageSpec } from "./types";
 
 export const HINT_PAGE: HintPageSpec = {
   routes: ["book"],
@@ -27,6 +27,7 @@ export const BOOK_HINTS: HintCatalog = {
   },
   "book-compare-open": { does: "Open the Compare against pool under the header." },
   "book-compare-done": { does: "Close the Compare against panel (the pool stays as set)." },
+  "book-grouprow": { does: "A classification group on this side of the book: its positions' total size and average P&L. Click to fold or open it." },
   "book-viewing": {
     does: "What's on screen: your live book (editable), a saved snapshot, or the book on any date.",
     read: "A snapshot or a past date is read-only: correlations end on that date, P&L shows up to then and since.",
@@ -154,3 +155,11 @@ export const BOOK_EXPLAINERS: ExplainerCatalog = {
 };
 
 registerHints(BOOK_HINTS, BOOK_EXPLAINERS, HINT_PAGE);
+
+/** The Group by row above Longs | Shorts (components/GroupByBar, id `book-group-by`): passed inline, the
+ *  testid lives in the shared component. docs/universe-group-by-plan.md §15. */
+export const BOOK_GROUP_BY_HINT: Hint = {
+  does: "Groups your longs and your shorts by a classification level. With Nested on, it groups by every level from the top down to the one picked. With Nested off, it groups by that level only. One setting for both sides.",
+  read: "Each header shows how many positions it holds, their total Size %, and their average P&L and 1D (every position counts the same, ones with no price left out). Click a header to fold it, on that side only.",
+  note: "Sorting by Size % orders the groups by their total; by P&L or 1D, by their average. A symbol found in neither universe goes under —.",
+};
