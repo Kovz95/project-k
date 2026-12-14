@@ -1,6 +1,7 @@
 // Universe › Workbook "Group by" (docs/universe-group-by-plan.md §6.1, §7):
 // the classification tree, merged one-child chains, order, sums, folding.
 // Universe › Global pages the drawn list (§12): pageOfDraw.
+// Universe › Baskets groups each basket's members (§13): memberRowLookup, basketGroups.
 // Run: npx tsx --test scripts/universe-groups.test.ts
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -16,6 +17,8 @@ import {
   type DrawItem,
   type GroupNode,
 } from "@/lib/universeGroups";
+import { memberRowLookup } from "@/lib/scopeResolve";
+import { basketGroupKey, basketGroupKeys, basketMemberTree, fixedBasketWeights, memberPathKeys } from "@/lib/basketGroups";
 
 const LEVELS = ["economy", "sector", "subsector", "industryGroup", "industry", "subindustry"];
 
@@ -267,4 +270,71 @@ test("Global-sized list: 9,000 names group in well under a second", () => {
   const ms = performance.now() - t0;
   assert.equal(items.filter((d) => d.kind === "row").length, 9000);
   assert.ok(ms < 1000, `took ${ms.toFixed(0)} ms`);
+});
+
+// ── Universe › Baskets (§13) ────────────────────────────────────────────────
+
+const WB = [
+  { ticker: "EQIX", economy: "Finance", sector: "Real Estate", industry: "Data Center REITs" },
+  { ticker: "PLD", economy: "Finance", sector: "Real Estate", industry: "Industrial REITs" },
+];
+const GLOBAL = [
+  // The workbook name in the Global file: its own (older) class must not win.
+  { ticker: "EQIX", fdsTicker: "EQIX-US", nation: "UNITED STATES", economy: "Finance", sector: "Real Estate", industry: "Specialty REITs" },
+  // A Global-only UK listing: stored as HSBA-GB, older saves hold the row id.
+  { ticker: "054052", fdsTicker: "HSBA-GB", nation: "UNITED KINGDOM", economy: "Finance", sector: "Banking", industry: "Diversified Banks" },
+  // A Global-only US name: stored by its plain symbol.
+  { ticker: "ARM", fdsTicker: "ARM-US", nation: "UNITED STATES", economy: "Technology", sector: "Semiconductors", industry: "Chip Design" },
+];
+
+test("baskets: a member reads its row under every spelling a basket may hold", () => {
+  const rows = memberRowLookup(WB, GLOBAL);
+  assert.equal(rows.get("EQIX")?.industry, "Data Center REITs", "workbook row wins");
+  assert.equal(rows.get("EQIX-US")?.industry, "Data Center REITs", "a Global spelling of a workbook name reads the workbook row");
+  assert.equal(rows.get("HSBA-GB")?.industry, "Diversified Banks");
+  assert.equal(rows.get("054052")?.industry, "Diversified Banks", "older saves with the row id");
+  assert.equal(rows.get("ARM")?.sector, "Semiconductors");
+  assert.equal(rows.get("NOPE"), undefined);
+});
+
+test("baskets: weights shown only where the weighting fixes them", () => {
+  const eq = fixedBasketWeights({ tickers: ["A", "B", "C", "D"], weighting: "equal" })!;
+  assert.deepEqual([...eq.values()], [0.25, 0.25, 0.25, 0.25]);
+  // Custom: a member with no weight of its own counts 1/n, then all are normalized.
+  const cu = fixedBasketWeights({ tickers: ["A", "B"], weighting: "custom", customWeights: { A: 1.5 } })!;
+  assert.ok(Math.abs(cu.get("A")! - 0.75) < 1e-12 && Math.abs(cu.get("B")! - 0.25) < 1e-12);
+  for (const w of ["market_cap", "yahoo_cap", "fmp_cap_daily", "inverse_vol", "price"]) {
+    assert.equal(fixedBasketWeights({ tickers: ["A"], weighting: w }), null, w);
+  }
+  assert.equal(fixedBasketWeights({ tickers: [], weighting: "equal" }), null);
+});
+
+test("baskets: members group by their rows, unknown names last under —, weights add up", () => {
+  const rows = memberRowLookup(WB, GLOBAL);
+  const members = ["ARM", "HSBA-GB", "EQIX", "ZZZZ", "PLD"];
+  const weights = fixedBasketWeights({ tickers: members, weighting: "equal" });
+  const tree = basketMemberTree(members, ["economy", "sector"], rows, weights);
+  assert.deepEqual(tree.map((n) => n.trail.join(" › ")), ["Finance", "Technology › Semiconductors", BLANK_GROUP]);
+  const fin = tree[0];
+  assert.equal(fin.count, 3);
+  assert.deepEqual(fin.children.map((c) => [c.trail.join(), c.rows]), [["Banking", ["HSBA-GB"]], ["Real Estate", ["EQIX", "PLD"]]]);
+  assert.ok(Math.abs(fin.sums.weight.total - 0.6) < 1e-12);
+  assert.deepEqual(tree[2].rows, ["ZZZZ"]);
+  const total = tree.reduce((a, n) => a + n.sums.weight.total, 0);
+  assert.ok(Math.abs(total - 1) < 1e-12);
+  // No weights: counts only.
+  assert.equal(basketMemberTree(members, ["economy"], rows, null)[0].sums.weight, undefined);
+});
+
+test("baskets: fold keys are per basket, and an added member's headers can be opened", () => {
+  const rows = memberRowLookup(WB, GLOBAL);
+  const keys = basketGroupKeys([{ id: "b1", tickers: ["EQIX", "ARM"] }, { id: "b2", tickers: ["EQIX"] }], ["economy", "sector"], rows);
+  // b1: Finance › Real Estate (one chain) and Technology › Semiconductors; b2: one chain.
+  assert.equal(keys.length, 3);
+  assert.equal(new Set(keys).size, 3);
+  assert.ok(keys.every((k) => k.startsWith("b1|") || k.startsWith("b2|")));
+  const open = memberPathKeys("b2", "EQIX", ["economy", "sector"], rows);
+  assert.ok(open.includes(keys.find((k) => k.startsWith("b2|"))!), "the merged header's key is among them");
+  assert.equal(basketGroupKey("b2", groupKeyOf([["economy", "Finance"]])), open[0]);
+  assert.deepEqual(basketGroupKeys([{ id: "b1", tickers: ["EQIX"] }], [], rows), []);
 });

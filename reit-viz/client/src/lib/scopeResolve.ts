@@ -22,6 +22,28 @@ export function scopeSymbolOf(row: ScopeRow): string | null {
   return priceSymbolOf(row);
 }
 
+/** Basket member → its row, for every spelling a basket may hold: a workbook
+ *  ticker, a Global listing's symbol (HSBA-GB), or the row id older saves used
+ *  (054052). Workbook rows win, as in mergeScopePool, and a Global spelling of a
+ *  workbook name reads the workbook row. Pass rows with overrides applied. */
+export function memberRowLookup(workbook: ScopeRow[], global: ScopeRow[]): Map<string, ScopeRow> {
+  const out = new Map<string, ScopeRow>();
+  const put = (k: unknown, r: ScopeRow) => {
+    const s = String(k ?? "").trim().toUpperCase();
+    if (s && !out.has(s)) out.set(s, r);
+  };
+  const wb = mergeScopePool("workbook", workbook, global);
+  for (const r of wb) put(r.ticker, r);
+  for (const g of global) {
+    const hit = out.get(String(g.ticker).toUpperCase()) ?? (g.fdsTicker ? out.get(String(g.fdsTicker).toUpperCase()) : undefined);
+    const row = hit?.inWorkbook ? hit : g;
+    put(priceSymbolOf(g), row);
+    put(g.ticker, row);
+    put(g.fdsTicker, row);
+  }
+  return out;
+}
+
 export function selectionOf(s: SavedScope): ScopeSelection {
   return {
     filters: deserializeClassFilters(s.filters as any) as any,

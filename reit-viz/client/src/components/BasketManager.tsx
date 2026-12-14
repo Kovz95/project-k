@@ -36,6 +36,13 @@ import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { listingLabels } from "@/lib/basketMembers";
 import { OpenInChartsButton } from "./OpenInChartsButton";
 import type { ScopeRow } from "@/lib/groupScope";
+import { useClassTaxonomy } from "@/lib/classLevels";
+import { useClassGroupBy } from "@/lib/useClassGroupBy";
+import { GroupByBar } from "./GroupByBar";
+import { BASKETS_GROUP_BY } from "@/lib/universeColumns";
+import { BasketMemberGroups, type BasketGrouping } from "./BasketMemberGroups";
+import { basketGroupKeys, fixedBasketWeights, memberPathKeys } from "@/lib/basketGroups";
+import { useBasketMemberRows } from "@/lib/useBasketMemberRows";
 import BasketMetricInspector, {
   type InspectableBasket,
 } from "./BasketMetricInspector";
@@ -103,12 +110,15 @@ function BasketCard({
   onInspect,
   selected,
   onToggleSelect,
+  grouping,
 }: {
   basket: Basket;
   tickers: TickerLike[];
   onInspect: (id: string) => void;
   selected: boolean;
   onToggleSelect: (id: string) => void;
+  /** Group by is on: members sit under classification headers. */
+  grouping: BasketGrouping | null;
 }) {
   const tv = useTimeView();
   const { baskets, updateBasket, deleteBasket, addBasket } = useBaskets();
@@ -148,8 +158,10 @@ function BasketCard({
       if (!up || basket.tickers.includes(up)) return;
       updateBasket(basket.id, { tickers: [...basket.tickers, up] });
       setSearch("");
+      // Grouped: open the headers the new member lands under, so it shows.
+      if (grouping) grouping.expand(memberPathKeys(basket.id, up, grouping.levels, grouping.rows));
     },
-    [basket.id, basket.tickers, updateBasket],
+    [basket.id, basket.tickers, updateBasket, grouping],
   );
 
   // ---- Bulk add by classification group (shared BulkAddByGroup panel) ----
@@ -205,6 +217,40 @@ function BasketCard({
     const next = { ...basket.customWeights, [ticker]: raw };
     updateBasket(basket.id, { customWeights: next });
   };
+
+  // Share of the weight per member, for the group headers (equal / custom only).
+  const fixedWeights = useMemo(
+    () => fixedBasketWeights(basket),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [basket.tickers, basket.weighting, basket.customWeights],
+  );
+
+  const chip = (t: string) => (
+    <span
+      key={t}
+      className="inline-flex items-center gap-1 text-[10px] font-mono bg-sky-500/15 border border-sky-500/40 text-sky-200 rounded px-1.5 py-0.5"
+      data-testid={`basket-${basket.id}-member-${t}`}
+    >
+      {labels.get(t) ?? t}
+      <TagPills row={t} />
+      <OpenInChartsButton
+        ticker={t}
+        source={`Basket · ${basket.name}`}
+        className="text-sky-300 dark:text-sky-300/70 hover:text-sky-100"
+        iconClassName="w-2.5 h-2.5"
+        testId={`basket-${basket.id}-open-charts-${t}`}
+      />
+      <button
+        type="button"
+        onClick={() => removeTicker(t)}
+        className="hover:text-rose-300"
+        title={`Remove ${t}`}
+        data-testid={`basket-${basket.id}-remove-${t}`}
+      >
+        <X className="w-2.5 h-2.5" />
+      </button>
+    </span>
+  );
 
   // Normalized custom-weight preview (mirrors the app's normalizeWeights).
   const customTotal = useMemo(() => {
@@ -350,39 +396,18 @@ function BasketCard({
               Tickers ({basket.tickers.length})
             </div>
             <div
-              className="flex flex-wrap gap-1 min-h-[26px] p-1.5 bg-background/40 border border-border rounded"
+              className={`${grouping && basket.tickers.length > 0 ? "flex" : "flex flex-wrap gap-1"} min-h-[26px] p-1.5 bg-background/40 border border-border rounded`}
               data-testid={`basket-tickers-${basket.id}`}
+              data-grouped={grouping ? "true" : undefined}
             >
               {basket.tickers.length === 0 ? (
                 <span className="text-[10px] text-muted-foreground px-1 py-0.5">
                   No tickers. Add some below.
                 </span>
+              ) : grouping ? (
+                <BasketMemberGroups basketId={basket.id} tickers={basket.tickers} grouping={grouping} weights={fixedWeights} renderChip={chip} />
               ) : (
-                basket.tickers.map((t) => (
-                  <span
-                    key={t}
-                    className="inline-flex items-center gap-1 text-[10px] font-mono bg-sky-500/15 border border-sky-500/40 text-sky-200 rounded px-1.5 py-0.5"
-                  >
-                    {labels.get(t) ?? t}
-                    <TagPills row={t} />
-                    <OpenInChartsButton
-                      ticker={t}
-                      source={`Basket · ${basket.name}`}
-                      className="text-sky-300 dark:text-sky-300/70 hover:text-sky-100"
-                      iconClassName="w-2.5 h-2.5"
-                      testId={`basket-${basket.id}-open-charts-${t}`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => removeTicker(t)}
-                      className="hover:text-rose-300"
-                      title={`Remove ${t}`}
-                      data-testid={`basket-${basket.id}-remove-${t}`}
-                    >
-                      <X className="w-2.5 h-2.5" />
-                    </button>
-                  </span>
-                ))
+                basket.tickers.map(chip)
               )}
             </div>
             <div className="mt-1">
@@ -585,11 +610,13 @@ function AutoBasketCard({
   onInspect,
   selected,
   onToggleSelect,
+  grouping,
 }: {
   basket: Basket;
   onInspect: (id: string) => void;
   selected: boolean;
   onToggleSelect: (id: string) => void;
+  grouping: BasketGrouping | null;
 }) {
   const { baskets, addBasket } = useBaskets();
   const [expanded, setExpanded] = usePersistedExpanded<boolean>(`auto-basket-card:${basket.id}`, false);
@@ -602,6 +629,24 @@ function AutoBasketCard({
       rebalance: basket.rebalance,
     });
   }, [baskets, basket, addBasket]);
+
+  const autoChip = (t: string) => (
+    <span
+      key={t}
+      className="inline-flex items-center gap-1 text-[10px] font-mono bg-sky-500/10 border border-sky-500/30 text-sky-200 rounded px-1.5 py-0.5"
+      data-testid={`basket-${basket.id}-member-${t}`}
+    >
+      {t}
+      <TagPills row={t} />
+      <OpenInChartsButton
+        ticker={t}
+        source={`Basket · ${basket.name}`}
+        className="text-sky-300 dark:text-sky-300/70 hover:text-sky-100"
+        iconClassName="w-2.5 h-2.5"
+        testId={`basket-${basket.id}-open-charts-${t}`}
+      />
+    </span>
+  );
 
   return (
     <div
@@ -665,20 +710,12 @@ function AutoBasketCard({
       </div>
       {expanded && (
         <div className="border-t border-border/60 px-2 py-1.5 flex flex-col gap-1">
-        <div className="flex flex-wrap gap-1" data-testid={`basket-tickers-${basket.id}`}>
-          {basket.tickers.map((t) => (
-            <span key={t} className="inline-flex items-center gap-1 text-[10px] font-mono bg-sky-500/10 border border-sky-500/30 text-sky-200 rounded px-1.5 py-0.5">
-              {t}
-              <TagPills row={t} />
-              <OpenInChartsButton
-                ticker={t}
-                source={`Basket · ${basket.name}`}
-                className="text-sky-300 dark:text-sky-300/70 hover:text-sky-100"
-                iconClassName="w-2.5 h-2.5"
-                testId={`basket-${basket.id}-open-charts-${t}`}
-              />
-            </span>
-          ))}
+        <div className={grouping ? "flex" : "flex flex-wrap gap-1"} data-testid={`basket-tickers-${basket.id}`} data-grouped={grouping ? "true" : undefined}>
+          {grouping ? (
+            <BasketMemberGroups basketId={basket.id} tickers={basket.tickers} grouping={grouping} renderChip={autoChip} />
+          ) : (
+            basket.tickers.map(autoChip)
+          )}
         </div>
         <TagMix tickers={basket.tickers} testId={`basket-${basket.id}-tag-mix`} />
         </div>
@@ -782,8 +819,41 @@ export function BasketManager({ tickers }: { tickers: TickerLike[] }) {
     [selectedBaskets],
   );
 
+  // Group by (docs/universe-group-by-plan.md §13): every basket's members under
+  // classification headers, one setting for the tab, folds per basket.
+  const tax = useClassTaxonomy();
+  const { groupBy, setGroupBy, groupNested, setGroupNested, groupLevels, groups, atTopLevel } = useClassGroupBy("basket-manager", tax, { workspace: true });
+  const memberRows = useBasketMemberRows();
+  const grouping = useMemo<BasketGrouping | null>(
+    () =>
+      groupLevels.length === 0
+        ? null
+        : { levels: groupLevels, rows: memberRows, labelOf: (k) => tax.label(k), isCollapsed: groups.isCollapsed, toggle: groups.toggle, expand: groups.expand },
+    [groupLevels, memberRows, tax, groups.isCollapsed, groups.toggle, groups.expand],
+  );
+  const groupKeys = useMemo(
+    () => (grouping ? basketGroupKeys(filtered, groupLevels, memberRows) : []),
+    [grouping, filtered, groupLevels, memberRows],
+  );
+
   return (
     <div data-testid="basket-manager">
+      <GroupByBar
+        prefix="baskets"
+        levels={tax.keys.map((k) => ({ key: k, label: tax.label(k) }))}
+        groupBy={groupBy}
+        onGroupBy={setGroupBy}
+        nested={groupNested}
+        onNested={setGroupNested}
+        atTopLevel={atTopLevel}
+        groupCount={grouping ? groupKeys.length : null}
+        nameCount={0}
+        summary={grouping ? "members grouped inside each basket you open" : null}
+        allCollapsed={groups.allCollapsed(groupKeys)}
+        onToggleAll={() => groups.toggleAll(groupKeys)}
+        hint={BASKETS_GROUP_BY}
+        className="rounded-md border mb-2"
+      />
       <div className="flex items-center justify-between gap-2 mb-2">
         <div className="text-[9px] font-mono uppercase tracking-wider text-muted-foreground">
           Saved baskets ({baskets.filter((b) => !isAutoBasketId(b.id)).length})
@@ -861,6 +931,7 @@ export function BasketManager({ tickers }: { tickers: TickerLike[] }) {
               onInspect={setInspectId}
               selected={selectedIds.has(b.id)}
               onToggleSelect={toggleSelect}
+              grouping={grouping}
             />
           ))}
         </div>
@@ -911,6 +982,7 @@ export function BasketManager({ tickers }: { tickers: TickerLike[] }) {
                             onInspect={setInspectId}
                             selected={selectedIds.has(b.id)}
                             onToggleSelect={toggleSelect}
+                            grouping={grouping}
                           />
                         ))}
                       </div>

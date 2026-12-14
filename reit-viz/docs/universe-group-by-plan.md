@@ -1,6 +1,6 @@
 # Group by classification on Universe › Workbook — plan
 
-**Date:** 2026-12-14 · **Status:** Workbook tab live since 2026-12-14 01:34 UTC (PR #11, `c1dedf5d`), as built in §11. Global tab live since 2026-12-14 02:06 UTC (PR #12, `b6d48252`), as built in §12.
+**Date:** 2026-12-14 · **Status:** Workbook tab live since 2026-12-14 01:34 UTC (PR #11, `c1dedf5d`), as built in §11. Global tab live since 2026-12-14 02:06 UTC (PR #12, `b6d48252`), as built in §12. Baskets tab built on branch `feat/baskets-group-by` (§13), not deployed yet.
 
 ## 1. Goal
 
@@ -271,3 +271,51 @@ after the first. Collapse all gave the 12 economies on one page, Technology firs
 back. The Workbook's checks passed as on the first deploy. The one miss was "starts ungrouped": the Workbook opened at
 Sub-Industry, the user's own choice saved in the FactSet autosave workspace at 02:03 UTC (after the Workbook went
 live, before this deploy). No write was refused, no store changed, no page errors.
+
+## 13. Universe › Baskets
+
+Asked for the same day, after Global. The Baskets tab has no ticker table: its lists of names are each basket's
+members, shown as chips. So Group by there groups **the members inside each basket**. The baskets themselves aren't
+grouped: a basket's members usually span several classes.
+
+- **One control for the tab**, above the saved baskets (`<GroupByBar prefix="baskets">`): None or any visible
+  level, Nested, Collapse all / Expand all. It applies to every saved basket and every auto basket you open; the
+  editor at the top (a basket being built) stays flat.
+- **Members under headers.** Each open basket draws its members as chips under the same tree as the other tabs
+  (merged one-child chains, A→Z, "—" last for a member neither universe knows). Folds are per basket: the key is
+  `<basketId>|<group key>`, so folding Utilities in one basket leaves it open in the others. Collapse all folds
+  every header in every basket.
+- **Which class.** A member is read through `memberRowLookup` (`lib/scopeResolve.ts`), which knows every spelling a
+  basket may hold: a workbook ticker, a Global listing's symbol (HSBA-GB, ROP-CH), or the row id older saves used
+  (054052, 7182). Workbook rows win, and reclassifications apply (`useBasketMemberRows`: the workbook with
+  overrides, plus the Global rows, hidden and delisted ones included).
+- **Weights.** In an equal- or custom-weighted basket each header shows its share of the basket's weight (custom as
+  normalized live, the same way the card's preview does: a member with no weight of its own counts 1/n). Market-cap,
+  inverse-vol and price weights move with the data, so those baskets' headers (and every auto basket's, which are
+  market-cap weighted) show counts only.
+- **Adding a member** to a folded group opens the headers it lands under, so it shows. Remove (×) and Open in
+  Charts work from a grouped chip as from a flat one.
+- **Saved:** `reit-viz:basket-manager:groupBy` / `:groupNested` / `:collapsed-v1`. The tab has no workspace entry of
+  its own, so `useClassGroupBy(..., { workspace: true })` puts the level and Nested in the workspace too
+  (`group-by:basket-manager`, `group-nested:basket-manager`); folds ride it as on the other tabs.
+- **Code:** pure `lib/basketGroups.ts` (`basketMemberTree`, `fixedBasketWeights`, `basketGroupKeys`,
+  `memberPathKeys`), `components/BasketMemberGroups.tsx`, wired in `components/BasketManager.tsx`. `GroupByBar` takes
+  an optional `summary` in place of "N groups · M names".
+- **Test ids:** `baskets-group-bar`, `baskets-group-by`, `baskets-group-nested`, `baskets-collapse-all`,
+  `baskets-group-summary`; headers `basket-grouprow` (with `data-basket`, `data-group-key`, `data-depth`,
+  `data-count`, `data-collapsed`, `data-weight` when known) and `basket-grouprow-name`, `-count`, `-weight`; chip
+  blocks `basket-group-chips`; chips `basket-<id>-member-<ticker>`; `basket-tickers-<id>` carries `data-grouped`.
+- **Tests:** four more in `scripts/universe-groups.test.ts` (19 in all): the lookup under every spelling, the
+  weights per scheme, the member tree with an unknown name and weights adding to 100%, per-basket fold keys.
+
+Local check (2026-12-14, scratch source server, three test baskets made there: 11 names equal-weighted mixing
+workbook REITs and utilities, ROP-CH, the row id 7182, NVDA and an unknown ZZZZQ; 3 custom-weighted; 4
+market-cap): 35 of 35 passed. At every level, nested and flat, each member appeared once and every header's count
+matched its chips (the equal basket: 5 / 7 / 7 / 9 / 11 / 15 headers from Economy to Sub-Industry). ROP-CH read
+Healthcare, 7182 Finance (shown as 7182-JP), NVDA Technology, ZZZZQ went under "—", last. Equal weights were count
+÷ 11 and added to 100%; the custom basket read Real Estate 69.2% and Utilities 30.8%, the card's own preview; the
+market-cap basket and an auto basket (131 members) showed counts only. Folding Utilities in one basket left it open
+in another; Collapse all and Expand all covered all three. Adding AAT to the custom basket with Real Estate folded
+opened it with AAT inside; removing AAT from the grouped card saved the basket back to its three members. The
+setting survived a reload, None gave the flat chips back, the Workbook tab's summary still read "3 groups · 184
+names", and there were no page errors.
