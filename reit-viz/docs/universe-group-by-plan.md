@@ -1,6 +1,6 @@
 # Group by classification on Universe › Workbook — plan
 
-**Date:** 2026-12-14 · **Status:** Workbook tab live since 2026-12-14 01:34 UTC (PR #11, `c1dedf5d`), as built in §11. Global tab built on branch `feat/global-group-by` (§12), not deployed yet.
+**Date:** 2026-12-14 · **Status:** Workbook tab live since 2026-12-14 01:34 UTC (PR #11, `c1dedf5d`), as built in §11. Global tab live since 2026-12-14 02:06 UTC (PR #12, `b6d48252`), as built in §12.
 
 ## 1. Goal
 
@@ -262,3 +262,12 @@ market cap; a Sales sort reordered them by total sales. Folding everything from 
 Changing a page-1 name's Economy to Utilities moved the table to page 56 of 56 with the row open, in view and
 flashing; the revert brought it back to page 1. The setting survived a reload, None gave the 48 flat pages back, and
 there were no page errors. The Workbook tab's 58 checks passed again on the shared code.
+
+Prod check (2026-12-14, after the 02:06 UTC deploy; the same one-off probe on a throwaway branch, signed in, every
+write refused, stores compared before and after): 27 of 28. Global had 10,049 names on 51 flat pages (FactSet).
+Nested to Economy (12 groups, 51 pages) and to Sub-Industry (2,095 header rows, 12,144 lines, 61 pages), every page
+was walked: each name once, every count right, no page over 200 lines, the right "(continued)" headers on every page
+after the first. Collapse all gave the 12 economies on one page, Technology first at 45.67T; None gave the 51 pages
+back. The Workbook's checks passed as on the first deploy. The one miss was "starts ungrouped": the Workbook opened at
+Sub-Industry, the user's own choice saved in the FactSet autosave workspace at 02:03 UTC (after the Workbook went
+live, before this deploy). No write was refused, no store changed, no page errors.
