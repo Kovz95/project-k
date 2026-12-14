@@ -1,6 +1,6 @@
 # Group by classification on Universe › Workbook — plan
 
-**Date:** 2026-12-14 · **Status:** Workbook tab live since 2026-12-14 01:34 UTC (PR #11, `c1dedf5d`), as built in §11. Global tab live since 2026-12-14 02:06 UTC (PR #12, `b6d48252`), as built in §12. Baskets tab live since 2026-12-14 02:59 UTC (PR #13, `2c7efd96`), as built in §13. Basket Performance live since 2026-12-14 03:16 UTC (PR #14, `94791413`), as built in §14. The Long/Short Book (not a Universe tab) live since 2026-12-14 03:36 UTC (PR #15, `2b0fde64`), as built in §15.
+**Date:** 2026-12-14 · **Status:** Workbook tab live since 2026-12-14 01:34 UTC (PR #11, `c1dedf5d`), as built in §11. Global tab live since 2026-12-14 02:06 UTC (PR #12, `b6d48252`), as built in §12. Baskets tab live since 2026-12-14 02:59 UTC (PR #13, `2c7efd96`), as built in §13. Basket Performance live since 2026-12-14 03:16 UTC (PR #14, `94791413`), as built in §14. The Long/Short Book (not a Universe tab) live since 2026-12-14 03:36 UTC (PR #15, `2b0fde64`), as built in §15. Daily Ranks › Today built on branch `feat/daily-ranks-group-by` (§16), not deployed yet.
 
 ## 1. Goal
 
@@ -425,3 +425,46 @@ positions' sizes, header P&L and 1D = their average, headers spanning the table 
 tables no wider than ungrouped (Ticker column 182px). Finance folded in Longs stayed open in Shorts; Collapse all,
 Expand all, reload, None and the hint all checked; no page errors. With 2 priced groups and 1 sized one on the long
 side, the group order by P&L and by Size % had too few groups to test there; it was tested locally (above).
+
+## 16. Daily Ranks › Today
+
+Asked for the same day, after the Book. The page's table of stocks is the Today tab's list, 1…N, so Group by groups
+**that list**. Sizes, Over time and Track record are left as they are (Sizes already has its own by-group tilts).
+
+- **The control** sits between the column filters and the list (`<GroupByBar prefix="dr-today">`; the prefix isn't
+  `dr`, because the list editor's group picker already uses `dr-group…` test ids). One setting for every list; folds
+  per list (`<setup id>|<group key>`). It groups the names the column filters leave.
+- **Headers** show how many names they hold and their **average place** ("average place #36.0", next to the name),
+  and their average margin, strength, own rank, expected move and volatility in those columns. Each name counts the
+  same. Beats – loses, Range by measure, On its own and the Book column stay blank on a header.
+- **Order.** Names keep the table's sort inside each group. Sorting by a number column (Rank, 1 day, 1 week, Beats,
+  Margin, Range, On its own = Strength, Own rank, Expected, Volatility) also orders the groups by their average, so,
+  as the list opens (Rank ascending), the best-placed group comes first. Ticker, Company, Group and Book leave them
+  A→Z. "—" stays last.
+- **Cash.** The "Cash would be here" line shows only when the list isn't grouped: inside groups it has no place.
+- **The chart.** Clicking a dot opens its name's groups first (`pathKeysOf`), then scrolls to its row and opens it.
+- **Which class:** the same lookup as the basket tabs and the Book (`useBasketMemberRows`).
+- **Width.** A header's name and average place are one run of text, wrapping inside 460px. A long merged path
+  (NVDA's whole Global classification) would otherwise widen the first five columns.
+- **Saved:** `reit-viz:daily-ranks:groupBy` / `:groupNested` / `:collapsed-v1`, and the workspace
+  (`group-by:daily-ranks`, `group-nested:daily-ranks`).
+- **Fixed on the way:** the cash line, the opened row's detail and the "No stock passes these column filters" row
+  spanned one column too few (`cols` counted 8 fixed columns; there are 9).
+- **Test ids:** `dr-today-group-bar`, `dr-today-group-by`, `dr-today-group-nested`, `dr-today-collapse-all`,
+  `dr-today-group-summary`; headers `dr-today-grouprow` (with `data-setup`, `data-group-key`, `data-depth`,
+  `data-count`, `data-collapsed`), their cells `dr-today-grouprow-name`, `-count`, `-rank`, `-margin`, `-strength`,
+  `-own`, `-exp`, `-vol` (all but name and count with `data-value`, the raw average); rows `dr-row-<ticker>` gained
+  `data-depth`. The control's hint is `DR_GROUP_BY_HINT`, passed inline; `dr-today-grouprow` is in `DR_HINTS`.
+
+Local check (2026-12-14, scratch source server, FactSet): 32 of 32 passed. The scratch server can't rank a list (its
+worker reads `/api/ticker/<t>`, which a scratch folder doesn't serve), so the check fed the page two made-up newest
+runs in the server's own format, from a fixed seed: Whole workbook (the 184 workbook names plus NVDA and an unknown
+ZZZZQ, 186 names, cash at #112) and My Book (14 names, with the Book column). No test record, so no Expected column.
+At every level nested and at Sub-Industry flat: each name once, counts right, every header's average place, own rank
+(exact), margin and strength (within 0.5 of the shown rounded values) and volatility equal to its names' average;
+every header spans the table, which stays as wide as ungrouped (1,773px). The cash line went away grouped and came
+back ungrouped. Sorted by Rank the groups ran #13.0, #24.0, #28.0 … and the other way #180.0, #177.0 …, names in rank
+order inside each; by Strength, +65 … and −80 …; by ticker A→Z; "—" last. Collapse all and Expand all; a dot on the
+chart opened IRM's folded group and its row; the setting carried to My Book; a group folded in one list stayed
+folded there; the setting survived a reload, None gave the plain list back, no page errors. The test record,
+Expected column and real lists are left to the prod check.

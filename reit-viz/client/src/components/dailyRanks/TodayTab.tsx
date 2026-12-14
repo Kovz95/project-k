@@ -1,4 +1,5 @@
 // Daily Ranks › Today: the newest list, 1…N, with each stock's own reading beside its place.
+// Group by (docs/universe-group-by-plan.md §16): the list under classification headers.
 import { Fragment, useCallback, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { ColHead } from "@/components/ColHead";
@@ -13,7 +14,13 @@ import { READING_LABEL, aloneRanks, readingOf, type DailyRow } from "@/lib/daily
 import { CALL_AT, expectedMove } from "@/lib/dailyRankRecord";
 import type { DailyLatest, DailySetupInfo } from "@/lib/dailyRanksApi";
 import { closeDay, pct, useDailyHistory } from "@/lib/dailyRanksClient";
-import { DR_COLUMNS } from "@/lib/hints/dailyRanks";
+import { DR_COLUMNS, DR_GROUP_BY_HINT } from "@/lib/hints/dailyRanks";
+import { useClassTaxonomy } from "@/lib/classLevels";
+import { useClassGroupBy } from "@/lib/useClassGroupBy";
+import { GroupByBar } from "@/components/GroupByBar";
+import { useBasketMemberRows } from "@/lib/useBasketMemberRows";
+import { basketGroupKey, memberValueGetter } from "@/lib/basketGroups";
+import { allGroupKeys, buildClassGroups, flattenGroups, pathKeysOf, type GroupNode, type GroupSum } from "@/lib/universeGroups";
 import { RankLineChart, type ChartSeries } from "@/pages/weeklyRanks/rankCharts";
 import { CentreBar, MoveCell, ReadingBadge, ReadingMix, READINGS } from "./parts";
 import { RankScatter } from "./RankScatter";
@@ -21,6 +28,13 @@ import { RankScatter } from "./RankScatter";
 export interface TodayRow extends DailyRow {
   name: string; kind: string; side: "Long" | "Short" | ""; d1: number | null; w1: number | null; own: number | null; exp: number | null;
 }
+
+const fin = (x: number | null | undefined): number | null => (typeof x === "number" && Number.isFinite(x) ? x : null);
+/** What a group header averages (each name counting the same), keyed like the table's sort columns. */
+const GROUP_SUMS: Record<string, (r: TodayRow) => number | null> = {
+  r: (r) => r.r, d1: (r) => fin(r.d1), w1: (r) => fin(r.w1), w: (r) => r.w, s: (r) => fin(r.s), range: (r) => r.hi - r.lo,
+  a: (r) => fin(r.a), own: (r) => fin(r.own), exp: (r) => fin(r.exp), v: (r) => fin(r.v),
+};
 
 /** The table's rows: the list joined with names, your Book, earlier places and the absolute order. */
 export function useTodayRows(d: DailyLatest): TodayRow[] {
@@ -96,19 +110,71 @@ export function TodayTab({ d, setup, rows }: { d: DailyLatest; setup: DailySetup
   const cf = useColumnFilters(columns, { persistKey: "dr-today" });
   const sort = useTableSort<TodayRow>("r", "asc", "desc", "dr-today");
   const shown = sort.apply(cf.apply(rows), (r, k) => (k === "range" ? r.hi - r.lo : k === "reading" ? r.a : (r as any)[k]));
-  // Cash only has a place while the list is in its own order.
-  const cashAt = run.cash != null && sort.sortKey === "r" ? shown.findIndex((r) => (sort.sortDir === "asc" ? r.r >= run.cash! : r.r < run.cash!)) : -1;
-  const cashLast = run.cash != null && sort.sortKey === "r" && cashAt < 0 && shown.length > 0 && shown.length === rows.length;
+
+  // Group by: the shown names, in the table's order, under classification headers. A header
+  // averages its names (each counting the same); sorting by a number column orders the groups
+  // by their average, any other sort A→Z. One setting for every list; folds per list.
+  const tax = useClassTaxonomy();
+  const cg = useClassGroupBy("daily-ranks", tax, { workspace: true });
+  const classRows = useBasketMemberRows();
+  const classGet = useMemo(() => memberValueGetter(classRows), [classRows]);
+  const scope = (k: string) => basketGroupKey(String(setup.id), k);
+  const orderKey = sort.sortKey === "reading" ? "a" : sort.sortKey;
+  const tree = cg.groupLevels.length === 0 ? null : buildClassGroups(shown, cg.groupLevels, {
+    get: (r, lv) => classGet(r.t, lv),
+    sums: GROUP_SUMS,
+    order: orderKey in GROUP_SUMS ? { sum: orderKey, dir: sort.sortDir, stat: "mean" } : undefined,
+  });
+  const draw = tree ? flattenGroups(tree, (k) => cg.groups.isCollapsed(scope(k))) : null;
+  const groupKeys = tree ? allGroupKeys(tree).map(scope) : [];
+  const allFolded = groupKeys.length > 0 && cg.groups.allCollapsed(groupKeys);
+
+  // Cash only has a place while the list is in its own order, and not grouped.
+  const cashAt = run.cash != null && sort.sortKey === "r" && !tree ? shown.findIndex((r) => (sort.sortDir === "asc" ? r.r >= run.cash! : r.r < run.cash!)) : -1;
+  const cashLast = run.cash != null && sort.sortKey === "r" && !tree && cashAt < 0 && shown.length > 0 && shown.length === rows.length;
 
   const th = (key: string, label: string, align: "left" | "right" = "right") => (
     <th className={`${HEAD_CELL} px-2 py-1.5 font-medium text-${align}`}><ColHead label={label} col={key} hint={DR_COLUMNS[key]} align={align} sort={sort} wrap={label.length > 12} filter={<ColumnFilterButton cf={cf} columnKey={key} rows={rows} />} /></th>
   );
-  const cols = 8 + (anyKind ? 1 : 0) + (anySide ? 1 : 0) + (canAlone ? 3 : 0) + (anyExp ? 1 : 0);
+  const cols = 9 + (anyKind ? 1 : 0) + (anySide ? 1 : 0) + (canAlone ? 3 : 0) + (anyExp ? 1 : 0);
   const cashRow = (key: string) => (
     <tr key={key} className="bg-muted/60" data-testid="dr-cash"><td colSpan={cols} className="px-2 py-1 text-[11px] text-muted-foreground border-y border-dashed border-foreground/30">
       <Hinted id="dr-cash" span><span><b className="text-foreground">Cash would be here, #{run.cash}.</b> {run.cash! <= 1 ? "Holding cash beats every name." : run.cash! > n ? "Every name beats holding cash." : `${run.cash! - 1} name${run.cash === 2 ? " does" : "s do"} better against the others than cash does; ${n - run.cash! + 1} ${n - run.cash! + 1 === 1 ? "does" : "do"} worse.`}</span></Hinted>
     </td></tr>
   );
+  const meanOf = (g: GroupSum | undefined): number | null => (g && g.known > 0 ? g.total / g.known : null);
+  const dv = (x: number | null) => (x == null ? undefined : x);
+  const groupRow = (n: GroupNode<TodayRow>, depth: number) => {
+    const key = scope(n.key), folded = cg.groups.isCollapsed(key);
+    const m = (k: string) => meanOf(n.sums[k]);
+    const rank = m("r"), own = m("own"), vol = m("v");
+    const path = n.levels.map((lv, j) => `${tax.label(lv)}: ${n.values[j]}`).join(" › ");
+    return (
+      <tr key={`g${n.key}`} className="bg-muted border-y border-border cursor-pointer select-none hover:bg-accent" onClick={() => cg.groups.toggle(key)}
+        data-testid="dr-today-grouprow" data-setup={setup.id} data-group-key={n.key} data-depth={depth} data-count={n.count} data-collapsed={folded ? "true" : "false"}>
+        <td colSpan={5} className="px-2 py-1 text-[11px]" title={`${path}\n${n.count} name${n.count === 1 ? "" : "s"}. The figures are their average, each name counting the same.`}>
+          {/* One run of text that wraps inside a fixed width: a long merged path would otherwise widen
+              the first five columns. */}
+          <span className="sticky left-2 inline-block max-w-[460px] whitespace-normal align-middle" style={{ paddingLeft: depth * 14 }}>
+            <Hinted id="dr-today-grouprow" span className="inline"><span className="font-semibold">
+              {folded ? <ChevronRight className="inline w-3 h-3 mr-1 -mt-0.5 text-muted-foreground" /> : <ChevronDown className="inline w-3 h-3 mr-1 -mt-0.5 text-muted-foreground" />}
+              <span data-testid="dr-today-grouprow-name">{n.trail.join(" › ")}</span>{" "}
+              <span className="font-normal text-muted-foreground whitespace-nowrap" data-testid="dr-today-grouprow-count">· {n.count}</span>
+            </span></Hinted>{" "}
+            <span className="text-muted-foreground tabular-nums whitespace-nowrap" data-testid="dr-today-grouprow-rank" data-value={dv(rank)}>· average place #{rank == null ? "—" : rank.toFixed(1)}</span>
+          </span>
+        </td>
+        {anyKind && <td />}{anySide && <td />}
+        <td />
+        <td className="px-2 py-1" data-testid="dr-today-grouprow-margin" data-value={dv(m("s"))}><CentreBar value={m("s")} /></td>
+        <td />
+        {canAlone && <><td /><td className="px-2 py-1" data-testid="dr-today-grouprow-strength" data-value={dv(m("a"))}><CentreBar value={m("a")} /></td>
+          <td className="px-2 py-1 text-right tabular-nums" data-testid="dr-today-grouprow-own" data-value={dv(own)}>{own == null ? "—" : own.toFixed(1)}</td></>}
+        {anyExp && <td className="px-2 py-1 text-right tabular-nums" data-testid="dr-today-grouprow-exp" data-value={dv(m("exp"))}>{pct(m("exp"))}</td>}
+        <td className="px-2 py-1 text-right tabular-nums text-muted-foreground" data-testid="dr-today-grouprow-vol" data-value={dv(vol)}>{vol == null ? "—" : `${Math.round(100 * vol)}%`}</td>
+      </tr>
+    );
+  };
 
   return (
     <div className="space-y-3 p-3" data-testid="dr-today">
@@ -131,11 +197,26 @@ export function TodayTab({ d, setup, rows }: { d: DailyLatest; setup: DailySetup
             )}
             <button type="button" onClick={() => setChart((v) => !v)} className="text-[11px] text-muted-foreground hover:text-foreground underline underline-offset-2" data-testid="dr-chart-toggle">{chart ? "Hide the chart" : "Show rank against own reading"}</button>
           </div>
-          {chart && <div className="rounded border border-border bg-card p-2"><RankScatter rows={run.names} cash={run.cash} nameOf={nameOf} active={open} onPick={(t) => { setOpen(t); requestAnimationFrame(() => document.querySelector(`[data-testid="dr-row-${CSS.escape(t)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" })); }} /></div>}
+          {chart && <div className="rounded border border-border bg-card p-2"><RankScatter rows={run.names} cash={run.cash} nameOf={nameOf} active={open} onPick={(t) => { setOpen(t); if (cg.groupLevels.length) cg.groups.expand(pathKeysOf(t, cg.groupLevels, classGet).map(scope)); requestAnimationFrame(() => document.querySelector(`[data-testid="dr-row-${CSS.escape(t)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" })); }} /></div>}
         </div>
       )}
 
       <ColumnFilterBar cf={cf} shown={shown.length} total={rows.length} />
+      <GroupByBar
+        prefix="dr-today"
+        levels={tax.keys.map((k) => ({ key: k, label: tax.label(k) }))}
+        groupBy={cg.groupBy}
+        onGroupBy={cg.setGroupBy}
+        nested={cg.groupNested}
+        onNested={cg.setGroupNested}
+        atTopLevel={cg.atTopLevel}
+        groupCount={tree ? groupKeys.length : null}
+        nameCount={shown.length}
+        allCollapsed={allFolded}
+        onToggleAll={() => (allFolded ? cg.groups.expand(groupKeys) : cg.groups.collapse(groupKeys))}
+        hint={DR_GROUP_BY_HINT}
+        className="rounded border"
+      />
       <ScrollTable className="rounded border border-border bg-card" maxHeight="75vh" testId="dr-table">
         <table className="w-full text-xs whitespace-nowrap">
           <thead className={STICKY_HEAD}><tr className="border-b border-border text-muted-foreground align-bottom">
@@ -146,13 +227,15 @@ export function TodayTab({ d, setup, rows }: { d: DailyLatest; setup: DailySetup
             {anyExp && th("exp", "Expected 1 month")}{th("v", "Volatility")}
           </tr></thead>
           <tbody>
-            {shown.map((r, i) => {
+            {(draw ?? shown.map((row) => ({ kind: "row" as const, row, depth: 0 }))).map((it, i) => {
+              if (it.kind === "group") return groupRow(it.node, it.depth);
+              const r = it.row;
               const on = open === r.t;
               return (
                 <Fragment key={r.t}>
                   {i === cashAt && cashRow("cash")}
-                  <tr className={`group border-b border-border/50 cursor-pointer hover:bg-accent/50 ${on ? "bg-accent/40" : ""}`} onClick={() => setOpen(on ? null : r.t)} data-testid={`dr-row-${r.t}`}>
-                    <td className="sticky left-0 z-10 bg-card px-2 py-1 font-semibold tabular-nums">
+                  <tr className={`group border-b border-border/50 cursor-pointer hover:bg-accent/50 ${on ? "bg-accent/40" : ""}`} onClick={() => setOpen(on ? null : r.t)} data-testid={`dr-row-${r.t}`} data-depth={it.depth}>
+                    <td className="sticky left-0 z-10 bg-card px-2 py-1 font-semibold tabular-nums" style={it.depth ? { paddingLeft: 8 + it.depth * 14 } : undefined}>
                       <button type="button" className="inline-flex items-center gap-1" aria-expanded={on} aria-label={`${on ? "Hide" : "Show"} why ${r.t} is ranked ${r.r}`} data-testid="dr-expand">{on ? <ChevronDown className="w-3 h-3 text-muted-foreground" /> : <ChevronRight className="w-3 h-3 text-muted-foreground" />}{r.r}</button>
                     </td>
                     <td className="px-2 py-1 text-right"><MoveCell now={r.r} was={d.prev ? d.prev.places[r.t] : null} /></td>
