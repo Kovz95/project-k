@@ -2,6 +2,7 @@
 // the classification tree, merged one-child chains, order, sums, folding.
 // Universe › Global pages the drawn list (§12): pageOfDraw.
 // Universe › Baskets groups each basket's members (§13): memberRowLookup, basketGroups.
+// Universe › Basket Performance groups a basket's member table (§14): groups ordered by an average.
 // Run: npx tsx --test scripts/universe-groups.test.ts
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -337,4 +338,23 @@ test("baskets: fold keys are per basket, and an added member's headers can be op
   assert.ok(open.includes(keys.find((k) => k.startsWith("b2|"))!), "the merged header's key is among them");
   assert.equal(basketGroupKey("b2", groupKeyOf([["economy", "Finance"]])), open[0]);
   assert.deepEqual(basketGroupKeys([{ id: "b1", tickers: ["EQIX"] }], [], rows), []);
+});
+
+// ── Universe › Basket Performance (§14) ─────────────────────────────────────
+
+test("perf: groups can be ordered by their members' average, not the total", () => {
+  // Big has more members (a larger total) but a lower average than Small.
+  const rows = [
+    { t: "A", g: "Big", r: 0.02 }, { t: "B", g: "Big", r: 0.02 }, { t: "C", g: "Big", r: 0.02 }, { t: "D", g: "Big", r: null },
+    { t: "E", g: "Small", r: 0.05 },
+    { t: "F", g: "None", r: null },
+  ];
+  const opts = (stat?: "total" | "mean", dir: "asc" | "desc" = "desc") => ({ sums: { r: (x: (typeof rows)[number]) => x.r }, order: { sum: "r", dir, stat } });
+  const names = (tree: GroupNode<(typeof rows)[number]>[]) => tree.map((n) => n.values[0]);
+  assert.deepEqual(names(buildClassGroups(rows, ["g"], opts("total"))), ["Big", "Small", "None"]);
+  assert.deepEqual(names(buildClassGroups(rows, ["g"], opts("mean"))), ["Small", "Big", "None"], "mean skips the member with no value; no value at all goes last");
+  assert.deepEqual(names(buildClassGroups(rows, ["g"], opts("mean", "asc"))), ["Big", "Small", "None"]);
+  const big = buildClassGroups(rows, ["g"], opts("mean"))[1];
+  assert.equal(big.sums.r.known, 3);
+  assert.ok(Math.abs(big.sums.r.total / big.sums.r.known - 0.02) < 1e-12);
 });

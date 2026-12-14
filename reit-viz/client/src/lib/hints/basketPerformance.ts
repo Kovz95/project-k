@@ -26,6 +26,12 @@ export const BASKET_PERF_HINTS: HintCatalog = {
   "bp-bench": { does: "What the vs bench column compares each basket with: the whole REIT workbook (cap-weighted or equal), VNQ, SPY, or any basket." },
   "bp-custom-start": { does: "Add a Custom column: returns from this date's close to the latest close. Clear it to remove the column." },
   "bp-search": { does: "Show only baskets whose name contains this text, or that hold this exact ticker." },
+  "bp-group-by": {
+    does: "Groups the members of the basket you open by a classification level. With Nested on, it groups by every level from the top down to the one picked. With Nested off, it groups by that level only. One setting for every basket.",
+    read: "Each header shows how many members it holds and their average return per period (every member counts the same, members with no price left out), and that average minus the basket's own return. Click a header to fold it, in that basket only.",
+    note: "Sorting by a period or vs basket also orders the groups by their average. A member found in neither universe goes under —.",
+  },
+  "bp-grouprow": { does: "A classification group inside this basket: its members' average return per period. Click to fold or open it." },
 
   // ── Columns ───────────────────────────────────────────────────────────────
   "bp-col-basket": { does: "The basket. Click it (or the arrow) to list every member." },

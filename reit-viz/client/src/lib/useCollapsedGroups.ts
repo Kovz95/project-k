@@ -26,6 +26,11 @@ export function useCollapsedGroups(storageKey: string) {
       setKeys((prev) => (groupKeys.length > 0 && groupKeys.every((k) => prev.includes(k)) ? [] : groupKeys)),
     [setKeys],
   );
+  /** Fold these groups (leave the rest as they are). */
+  const collapse = useCallback(
+    (groupKeys: string[]) => setKeys((prev) => (groupKeys.every((k) => prev.includes(k)) ? prev : [...new Set([...prev, ...groupKeys])])),
+    [setKeys],
+  );
   /** Open these groups (leave the rest as they are). */
   const expand = useCallback(
     (groupKeys: string[]) => setKeys((prev) => (prev.some((k) => groupKeys.includes(k)) ? prev.filter((k) => !groupKeys.includes(k)) : prev)),
@@ -36,5 +41,5 @@ export function useCollapsedGroups(storageKey: string) {
     (groupKeys: string[]) => groupKeys.length > 0 && groupKeys.every((k) => collapsed.has(k)),
     [collapsed],
   );
-  return { collapsed, isCollapsed, toggle, toggleAll, allCollapsed, expand };
+  return { collapsed, isCollapsed, toggle, toggleAll, allCollapsed, expand, collapse };
 }

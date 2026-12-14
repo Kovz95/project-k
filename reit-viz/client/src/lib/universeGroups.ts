@@ -42,8 +42,9 @@ export interface GroupOptions<R> {
   get?: (row: R, level: string) => string | null | undefined;
   /** Numeric readers summed per group (null = no value). */
   sums?: Record<string, (row: R) => number | null | undefined>;
-  /** Order groups by one sum's total instead of A→Z; groups with no value go last. */
-  order?: { sum: string; dir: "asc" | "desc" };
+  /** Order groups by one sum's total (or its mean over the rows with a value) instead
+   *  of A→Z; groups with no value go last. */
+  order?: { sum: string; dir: "asc" | "desc"; stat?: "total" | "mean" };
 }
 
 const defaultGet = (row: unknown, level: string) => (row as Record<string, unknown>)?.[level] as string | null | undefined;
@@ -86,7 +87,11 @@ function compareGroups<R>(order: GroupOptions<R>["order"]) {
       const aHas = !!as && as.known > 0;
       const bHas = !!bs && bs.known > 0;
       if (aHas !== bHas) return aHas ? -1 : 1;
-      if (aHas && bHas && as.total !== bs.total) return order.dir === "asc" ? as.total - bs.total : bs.total - as.total;
+      if (aHas && bHas) {
+        const av = order.stat === "mean" ? as.total / as.known : as.total;
+        const bv = order.stat === "mean" ? bs.total / bs.known : bs.total;
+        if (av !== bv) return order.dir === "asc" ? av - bv : bv - av;
+      }
     }
     return a.values[0].localeCompare(b.values[0]);
   };

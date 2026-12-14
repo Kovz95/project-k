@@ -1,6 +1,6 @@
 # Group by classification on Universe › Workbook — plan
 
-**Date:** 2026-12-14 · **Status:** Workbook tab live since 2026-12-14 01:34 UTC (PR #11, `c1dedf5d`), as built in §11. Global tab live since 2026-12-14 02:06 UTC (PR #12, `b6d48252`), as built in §12. Baskets tab live since 2026-12-14 02:59 UTC (PR #13, `2c7efd96`), as built in §13.
+**Date:** 2026-12-14 · **Status:** Workbook tab live since 2026-12-14 01:34 UTC (PR #11, `c1dedf5d`), as built in §11. Global tab live since 2026-12-14 02:06 UTC (PR #12, `b6d48252`), as built in §12. Baskets tab live since 2026-12-14 02:59 UTC (PR #13, `2c7efd96`), as built in §13. Basket Performance built on branch `feat/basket-perf-group-by` (§14), not deployed yet.
 
 ## 1. Goal
 
@@ -328,3 +328,40 @@ equal basket's shares adding to 100%, the others counts only. Every member found
 the other tabs, the all-REIT data gives one header per basket down to Industry; Sub-Industry splits the 58 and 74
 into 14 and 15 headers. Folding stayed per basket, Collapse all / Expand all covered all four, an auto basket grouped
 with counts only, None gave the chips back. No write was refused, no store changed, no page errors.
+
+## 14. Universe › Basket Performance
+
+Asked for the same day, after Baskets. The page's main table lists baskets, already in sets (Sector, Subindustry,
+My baskets…). Its table of stocks is the members table that opens under a basket row (returns per period, vs basket,
+z, valuation). So, as on the Baskets tab, Group by groups **that members table**.
+
+- **The control** sits in the opened basket's panel, just above the members table (`<GroupByBar prefix="bp">`): None
+  or any visible level, Nested, Collapse all / Expand all, "N groups · M names". One setting for every basket (it
+  stays as you move from basket to basket); folds are per basket (`<basketId>|<group key>`), and Collapse all folds
+  only this basket's headers (`useCollapsedGroups` gained `collapse(keys)` for that).
+- **Headers** show the members' **average return per period**, each member counting the same and members with no
+  price left out (the tooltip says how many of the group were priced), and that average minus the basket's own return
+  over the ranking period in the vs basket column. The z, valuation and sparkline columns stay blank on a header.
+- **Order.** Members keep the table's sort inside each group. Sorting by a period or by vs basket also orders the
+  groups by their average (`order.stat: "mean"` in `buildClassGroups`; a total would favour big groups); any other
+  sort leaves the groups A→Z. "—" stays last.
+- **Which class:** the same `useBasketMemberRows` lookup as the Baskets tab (workbook ticker, Global symbol, old row
+  id; reclassifications apply).
+- **Saved:** `reit-viz:basket-performance:groupBy` / `:groupNested` / `:collapsed-v1`, and Group by and Nested ride
+  the page's workspace entry. Presets leave them alone (a preset is about what's ranked, not how members are drawn).
+- **Test ids:** `bp-group-bar`, `bp-group-by`, `bp-group-nested`, `bp-collapse-all`, `bp-group-summary`; headers
+  `bp-grouprow` (with `data-basket`, `data-group-key`, `data-depth`, `data-count`, `data-collapsed`), its cells
+  `bp-grouprow-name`, `-count`, `bp-grouprow-ret-<period>` and `bp-grouprow-vs` (both with `data-value`, the raw
+  number); member rows `bp-member-<id>-<ticker>` gained `data-depth`. Hints `bp-group-by`, `bp-grouprow` in
+  `lib/hints/basketPerformance.ts`.
+- **Tests:** one more in `scripts/universe-groups.test.ts` (20 in all): ordering by the average, not the total, with
+  unpriced members left out.
+
+Local check (2026-12-14, scratch source server, prices to 2026-12-11, 45 baskets): 34 of 34 passed. In the 131-name
+Auto Sect: Real Estate basket, at every level nested and flat, each member appeared once, every count matched, and
+every header's return in every period (7 periods, 112 cells at Sub-Industry) equalled the average of its members'
+shown returns. With Equal weighting, vs basket equalled the group's 3M average minus the basket's −3.9%. Sorted by
+1M the 15 sub-industry groups ran best first (+1.6% …), then worst first (−9.0% …), members in order inside each;
+sorted by ticker, A→Z. Collapse all / Expand all, flat mode, and in the mixed test basket ROP-CH, 7182 and NVDA under
+their own classes with ZZZZQ under "—", last. A group folded in one basket stayed open in another and was still folded
+on going back. The setting survived a reload, None gave the plain table back, no page errors.
