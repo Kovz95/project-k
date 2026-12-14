@@ -1727,7 +1727,51 @@ const valRerate: Adapter = async (spec) => {
   return hits;
 };
 
+// ── The alert Scanner (/stock-alerts/scanner) — viz/scan-alerts runSavedScan: the page's own RunScan batches
+// against the alert price database (docs/scan-to-alerts-plan.md). A hit = a stock or pair that passes; key =
+// the name, so it posts when it newly passes. Filters & portfolio and a portfolio's pairs are read again here.
+const alertScanner: Adapter = async (spec) => {
+  const sa = await import("@/stock-alerts/viz/scan-alerts");
+  const { runScan } = await import("@/stock-alerts/actions/scanner-actions");
+  let portfolios: Promise<any[]> | null = null;
+  const portfolio = async (id: string) => {
+    portfolios ??= import("@/stock-alerts/actions/portfolio-actions").then((m) => m.listPortfolios() as Promise<any[]>);
+    const p = (await portfolios).find((x) => x?.portfolioId === id);
+    if (!p) throw new Error(`the portfolio this scan used no longer exists`);
+    return p;
+  };
+  const { hits, scanned, stopped } = await sa.runSavedScan(spec, {
+    runScan: runScan as any,
+    filteredSymbols: async (filters, portfolioId) => {
+      const [{ getFullStockMetadata }, { applyStockDatabaseFilters }] = await Promise.all([
+        import("@/stock-alerts/actions/stock-database-actions"),
+        import("@/stock-alerts/app/database/stock/_components/types"),
+      ]);
+      const meta = await getFullStockMetadata();
+      if ("error" in meta) throw new Error(`the stock list couldn't be read: ${meta.error}`);
+      let rows = applyStockDatabaseFilters(meta.data, filters as any);
+      if (portfolioId && portfolioId !== "All") {
+        const set = new Set<string>((await portfolio(portfolioId)).tickers ?? []);
+        rows = rows.filter((r) => set.has(r.symbol));
+      }
+      return rows.map((r) => r.symbol);
+    },
+    portfolioPairs: async (id) => ((await portfolio(id)).pairs ?? []).map((x: any) => ({ ticker1: x.ticker1, ticker2: x.ticker2 })),
+    isCancelled: () => budgetLeftMs() <= 0,
+  });
+  if (stopped) noteRun(`ran out of time after ${scanned.toLocaleString()} names; the rest weren't scanned`);
+  return hits.map((h) => ({
+    key: sa.hitSubject(h),
+    subject: sa.hitSubject(h),
+    label: "passes the scan",
+    direction: 0 as const,
+    date: h.matchDate ? h.matchDate.slice(0, 10) : undefined,
+    detail: h.conditionValues || undefined,
+  }));
+};
+
 export const ADAPTERS: Record<string, Adapter> = {
+  "alert-scanner": alertScanner,
   "val-rerate": valRerate,
   "heatmap-conviction": heatmapConviction,
   "ranking": ranking,

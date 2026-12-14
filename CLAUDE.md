@@ -117,6 +117,14 @@ first line still names the Next file they came from. How it fits together:
     template…" menu: they can't be deleted, and one may switch the scan to Ratio pairs. Charts' HARSI line is centred
     on 0, so its "50" is 0. A pairs template's "Create alert" opens Add Alert as a ratio alert with its groups and the
     pair left to pick (`?ratio=1`, read by `AddAlertPrefill`). Tests: `scanner-templates`.
+  - **Scan → alerts** (`reit-viz/docs/scan-to-alerts-plan.md`, §8 = as built). The Scanner's "Create alerts…" opens
+    after any finished scan: single names or pairs, flat or timeframe groups. It makes one alert per stock or pair,
+    for the matches or everything scanned, with the exact strings the scan sent. Alerts you already have are
+    skipped. There is a cap of 1,000 alerts, or 100 when hourly. The other choice is one nightly scan alert
+    (Nightly Screens kind `alert-scanner`), which posts newly passing names to the Inbox and reopens the Scanner
+    with its scan.
+    - The core is `viz/scan-alerts.ts`; the server action is `vizActions/scan-alert-actions.ts`.
+    - Tests: `scan-alerts`, and `scripts/test-alert-adapters.ts`.
   - Tests: `condition-bridge`, `inbox-screens` and `screener-alert-conditions`
     (`npx tsx --test reit-viz/scripts/<name>.test.ts`).
 - The Inbox pop-out (`reit-viz/docs/inbox-popout-plan.md`): `?popout=inbox`

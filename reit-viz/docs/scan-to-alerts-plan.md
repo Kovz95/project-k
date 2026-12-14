@@ -1,6 +1,7 @@
 # Scan → alerts — plan
 
-**Date:** 2026-12-14 · **Status:** plan, nothing built. Choices A–F (§5) are open.
+**Date:** 2026-12-14 · **Status:** built 2026-12-14 with the recommended choices (A3, B both, C yes, D yes,
+E yes, F cap); not deployed yet. As built: §8.
 
 ## 1. Goal
 
@@ -132,3 +133,49 @@ hourly gate, `alert.NeedsHourly`). Creating is one gRPC call per alert, so 20,00
 - Editing a batch later: delete it and make a new one.
 - Changing how alerts are scheduled.
 - Making a scan's lookback into an alert rule.
+
+## 8. As built (2026-12-14)
+
+- **Pure core:** `client/src/stock-alerts/viz/scan-alerts.ts`.
+  - `scanAlertRequests` turns the last scan into create requests: single → `ticker`; pair → `isRatio`, `ticker1`,
+    `ticker2`, `ratio: "Yes"`; flat → `conditions.condition_1`; grouped → `mixed_timeframe_params`. The strings are
+    the ones the scan sent.
+  - A grouped alert's own timeframe is the quickest group's (`alertTimeframe`): the scheduler picks an alert's job
+    by that field.
+  - `alertDuplicateKey`: the ticker(s) in order, the timeframe in either spelling, and the conditions with order
+    and spacing ignored.
+  - `scanNeedsHourly` follows the worker's hourly gate. The caps are 1,000 alerts, or 100 when hourly.
+  - `runSavedScan` re-runs a saved scan in the page's own 200-name batches. An engine error fails the run.
+- **The snapshot:** `scannerLastScanAtom` (`lib/store/scanner.ts`) keeps:
+  - the universe (names with exchange and country, or pairs) and its source;
+  - the lookback;
+  - the Scanner's settings (`editor`), so a card can reopen the scan;
+  - `stoppedEarly`;
+  - the loaded template's or preset's name. `scannerLoadedNameAtom` holds the arrays it set, so any edit drops
+    the name.
+- **Server:** `server/stockAlerts/vizActions/scan-alert-actions.ts` (stub `viz/scan-alert-actions.ts`).
+  - `existingAlertKeys` is a read: the checker may call it.
+  - `createScanAlerts` takes at most 300 requests and reads your alerts once per call. It skips duplicates,
+    including repeats within the batch, and creates six at a time. Add Alert's `createAlertsBulk` is unchanged.
+- **Dialog:** `app/scanner/_components/ScanToAlertDialog.tsx`.
+  - It opens after any finished scan (`ScannerResultsSection`), even one with no matches.
+  - How: one alert per stock or pair, or one nightly scan alert.
+  - For: the matches, or everything scanned.
+  - It shows the count after duplicates, the cap, when the alerts are checked, and the lookback note.
+  - "Alert once per setup" is on by default, and the name prefix can be edited.
+- **Nightly scan alert:**
+  - It is saved on `/api/alerts` as screen kind `alert-scanner`, route `/stock-alerts/scanner`, preset key
+    `stock-alerts-scanner`. The adapter is `alertScanner` in `server/alerts/adapters.ts`; its label is "Scanner"
+    in `shared/alerts.ts`.
+  - Filters & portfolio and a portfolio's pairs are read again each night. A pasted list, a viz list and a ratio
+    group are kept as they were (`scanAlertSpec`).
+  - The card or "open" reopens the Scanner with the scan: `viz/scan-alert-reopen.tsx`, through
+    `takeAlertApply`.
+- **Tests:**
+  - `scripts/scan-alerts.test.ts` runs in deploy-stack.
+  - `scripts/test-alert-adapters.ts` has the alert-scanner cases (filters and portfolio re-read, pairs, engine
+    error, deleted portfolio).
+  - The checker's Scanner steps open the dialog on its 8-symbol scan: 8 alerts less any you have, then the
+    nightly option. Nothing is pressed.
+  - A local browser probe with the bridge stubbed passed 25/25. It covered single, over the cap, nightly saved,
+    pairs with groups and a duplicate, reopen, and a narrow window.
