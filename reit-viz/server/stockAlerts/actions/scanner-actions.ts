@@ -30,8 +30,17 @@ export type ChartSeries = {
   values: (number | null)[]; // aligned to bars; null where un-computable
 };
 
+/** One of the request's conditions judged on every returned bar, the way the scan judges a bar. */
+export type ConditionTraceData = {
+  condition: string;
+  /** Labels of the series it reads (ChartSeries.label). */
+  operands: string[];
+  /** Aligned to bars. */
+  passes: boolean[];
+};
+
 export type IndicatorSeriesResult =
-  | { bars: ChartBar[]; series: ChartSeries[] }
+  | { bars: ChartBar[]; series: ChartSeries[]; conditions: ConditionTraceData[] }
   | { error: string };
 
 /**
@@ -40,6 +49,8 @@ export type IndicatorSeriesResult =
  */
 export async function getIndicatorSeries(request: {
   ticker: string;
+  /** Set for a ratio: ticker / ticker2, built the way the scan builds it. */
+  ticker2?: string;
   timeframe: Timeframe;
   conditions: string[];
   maxBars?: number;
@@ -47,6 +58,7 @@ export async function getIndicatorSeries(request: {
   try {
     const res = await priceClient.getIndicatorSeries({
       ticker: request.ticker,
+      ticker2: request.ticker2 ?? "",
       timeframe: request.timeframe,
       conditions: request.conditions.filter(Boolean),
       maxBars: request.maxBars ?? 0,
@@ -68,6 +80,7 @@ export async function getIndicatorSeries(request: {
         pane: s.pane,
         values: s.values.map((v) => (Number.isFinite(v) ? v : null)),
       })),
+      conditions: (res.conditions ?? []).map((c) => ({ condition: c.condition, operands: [...c.operands], passes: [...c.passes] })),
     };
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);

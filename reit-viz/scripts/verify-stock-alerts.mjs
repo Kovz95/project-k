@@ -220,6 +220,16 @@ const closeDialog = async (pg) => {
   await pg.keyboard.press("Escape");
   if (!(await waitFor(pg, async () => !(await dialogText(pg)), 10000, "dialog closed"))) throw new Error("the dialog didn't close");
 };
+// The Scanner's scan view on Charts (viz/scan-chart/) sits outside the section's root, so a step reads it here.
+const scanViewShows = (test, what) => async (pg) => {
+  const read = () =>
+    pg.evaluate(() => {
+      const v = document.querySelector('[data-testid="scan-chart-view"]');
+      return v ? { text: v.textContent.replace(/\s+/g, " "), charts: [...v.querySelectorAll('section[data-testid^="scan-chart-1"]')].map((c) => ({ tf: c.dataset.testid.slice(11), canvases: c.querySelectorAll("canvas").length })) } : null;
+    });
+  const ok = await waitFor(pg, async () => { const v = await read(); return !!v && test(v); }, 60000, what);
+  if (!ok) throw new Error(`the scan view doesn't show ${what}: ${JSON.stringify(await read())?.slice(0, 400)}`);
+};
 // Radix Tabs switch on mousedown, not click.
 const tab = (label) => async (pg) => {
   const handle = await pg.evaluateHandle((t) => [...document.querySelectorAll('[role="tab"]')].find((e) => e.textContent.trim() === t), label);
@@ -482,6 +492,26 @@ const PAGES = [
         name: "run the scan",
         run: clickText("button", "Run Scan"),
         ready: (t) => /Scan results \(\d+ match/.test(t) && !/Scanning/.test(t),
+      },
+      {
+        // "Open in Charts" on a result (viz/scan-chart/, docs/scan-to-charts-plan.md): Charts opens the scan's own
+        // view, the engine's daily bars with the strip, and its verdict must be the scan's. Back returns to the
+        // Scanner with its results. Read only: the view asks scanner-actions.getIndicatorSeries.
+        name: "open a result in Charts: the scan's view, then back",
+        run: seq(
+          clickSel('[data-testid="sa-open-scan-in-charts"]'),
+          scanViewShows(
+            (v) =>
+              /Back to Scanner/.test(v.text) &&
+              /Daily\s*· read/.test(v.text) &&
+              /price_above: 200/.test(v.text) &&
+              /Passes the scan on the bars marked below/.test(v.text) &&
+              v.charts.length === 1 && v.charts[0].tf === "1d" && v.charts[0].canvases > 0,
+            "one daily chart that passes the scan",
+          ),
+          clickSel('[data-testid="scan-chart-back"]'),
+        ),
+        ready: (t) => /Scan results \(\d+ match/.test(t),
       },
       {
         // "Create alerts…" (viz/scan-alerts.ts): one alert for each of the 8 scanned, less any you

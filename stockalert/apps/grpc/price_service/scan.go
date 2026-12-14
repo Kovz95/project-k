@@ -1230,9 +1230,14 @@ func (s *Server) GetIndicatorSeries(ctx context.Context, req *pricev1.GetIndicat
 		}
 	}()
 
-	ticker := req.GetTicker()
+	ticker := strings.TrimSpace(req.GetTicker())
 	if ticker == "" {
 		return &pricev1.GetIndicatorSeriesResponse{ErrorMessage: "ticker is required"}, nil
+	}
+	ticker2 := strings.TrimSpace(req.GetTicker2())
+	name := ticker
+	if ticker2 != "" {
+		name = ticker + "/" + ticker2
 	}
 	key := timeframeEnumToKey(req.GetTimeframe())
 
@@ -1243,47 +1248,28 @@ func (s *Server) GetIndicatorSeries(ctx context.Context, req *pricev1.GetIndicat
 	defer conn.Release()
 	q := db.New(conn)
 
-	// Load full history so indicators warm up correctly; we trim to the
-	// requested trailing window only at the end. History-aware operands
+	// The bars the scan reads: the same loaders and look-back as RunScan, and for
+	// a ratio the scan's own ratio series. History-aware operands
 	// (ind_response_* / ind_leg_*) widen the load the same way RunScan does, so
-	// the plotted line is computed on the same bars the scan evaluated.
+	// every line is computed on the same bars the scan evaluated.
 	if bars := expr.RequiredHistoryBars(req.GetConditions()); bars > 0 {
 		ctx = context.WithValue(ctx, scanHistoryBarsKey{}, bars)
 	}
-	data := s.loadOHLCVForKey(ctx, q, ticker, key)
+	var data *indicator.OHLCV
+	if ticker2 != "" {
+		data = s.loadRatioOHLCVForKey(ctx, q, ticker, ticker2, key)
+	} else {
+		data = s.loadOHLCVForKey(ctx, q, ticker, key)
+	}
 	if data == nil || data.Len() == 0 {
-		return &pricev1.GetIndicatorSeriesResponse{ErrorMessage: "no price data for " + ticker}, nil
+		return &pricev1.GetIndicatorSeriesResponse{ErrorMessage: "no price data for " + name}, nil
 	}
 	times, ok := parseSeriesTimes(data.Dates, key)
 	if !ok || len(times) != data.Len() {
-		return &pricev1.GetIndicatorSeriesResponse{ErrorMessage: "could not parse bar times for " + ticker}, nil
+		return &pricev1.GetIndicatorSeriesResponse{ErrorMessage: "could not parse bar times for " + name}, nil
 	}
 
-	// Discover which indicator series the conditions reference and compute each.
-	ops, _ := expr.ExtractIndicatorOperands(req.GetConditions())
-	eval := expr.NewEvaluator(indicator.NewDefaultRegistry())
-	ctxMap := map[string]interface{}{"ticker": ticker}
-
-	series := make([]*pricev1.IndicatorSeries, 0, len(ops))
-	for _, op := range ops {
-		vals, cerr := eval.ComputeOperandSeries(data, op, ctxMap)
-		if cerr != nil || len(vals) != data.Len() {
-			continue // skip an indicator that fails rather than failing the whole chart
-		}
-		// go-talib fills the warm-up period with zeros; NaN them so a chart
-		// starts the line at the first real value instead of a flat line at 0.
-		for i := 0; i < len(vals) && vals[i] == 0; i++ {
-			vals[i] = math.NaN()
-		}
-		pane, _ := expr.PaneFor(op.Indicator)
-		series = append(series, &pricev1.IndicatorSeries{
-			Label:  expr.OperandLabel(op),
-			Values: vals,
-			Pane:   pane,
-		})
-	}
-
-	// Trailing window shared by bars and every series (aligned by construction).
+	// Trailing window shared by bars, every series and every condition's answers.
 	maxBars := int(req.GetMaxBars())
 	if maxBars <= 0 {
 		maxBars = defaultIndicatorBars
@@ -1296,10 +1282,31 @@ func (s *Server) GetIndicatorSeries(ctx context.Context, req *pricev1.GetIndicat
 		start = n - maxBars
 	}
 
+	ctxMap := map[string]interface{}{"ticker": ticker}
+	// An operand of another timeframe (rsi(14)_weekly[-1]) reads that timeframe's
+	// bars, loaded as the scan loads them (scanOneTicker, scanOnePair).
+	if refTFs := alertpkg.ReferencedTimeframesFromStrings(req.GetConditions(), key); len(refTFs) > 0 {
+		tfData := map[string]*indicator.OHLCV{key: data}
+		for _, tf := range refTFs {
+			var d *indicator.OHLCV
+			if ticker2 != "" {
+				d = s.loadRatioOHLCVForKey(ctx, q, ticker, ticker2, tf)
+			} else {
+				d = s.loadOHLCVForKey(ctx, q, ticker, tf)
+			}
+			if d != nil && d.Len() > 0 {
+				tfData[tf] = d
+			}
+		}
+		ctxMap[expr.CrossTimeframeDataKey] = tfData
+	}
+	eval := expr.NewEvaluator(indicator.NewDefaultRegistry())
+	series, traces := indicatorChart(eval, data, req.GetConditions(), ctxMap, start)
+
 	bars := make([]*pricev1.PriceRow, 0, data.Len()-start)
 	for i := start; i < data.Len(); i++ {
 		bars = append(bars, &pricev1.PriceRow{
-			Ticker: ticker,
+			Ticker: name,
 			Time:   timestamppb.New(times[i]),
 			Open:   data.Open[i],
 			High:   data.High[i],
@@ -1308,9 +1315,59 @@ func (s *Server) GetIndicatorSeries(ctx context.Context, req *pricev1.GetIndicat
 			Volume: int64(data.Volume[i]),
 		})
 	}
-	for _, ser := range series {
-		ser.Values = ser.Values[start:]
+	return &pricev1.GetIndicatorSeriesResponse{Bars: bars, Series: series, Conditions: traces}, nil
+}
+
+// indicatorChart computes, on the bars a scan reads, the line of every
+// indicator its conditions use, and each condition's answer on every bar from
+// `start` on. A bar is judged the way scanOneTicker and scanOnePair judge it:
+// on the bars up to and including it. Series and answers come back trimmed to
+// the bars from `start`.
+func indicatorChart(eval *expr.Evaluator, data *indicator.OHLCV, conditions []string, ctxMap map[string]interface{}, start int) ([]*pricev1.IndicatorSeries, []*pricev1.ConditionTrace) {
+	n := data.Len()
+	if start < 0 || start > n {
+		start = 0
+	}
+	ops, _ := expr.ExtractIndicatorOperands(conditions)
+	series := make([]*pricev1.IndicatorSeries, 0, len(ops))
+	for _, op := range ops {
+		vals, cerr := eval.ComputeOperandSeries(data, op, ctxMap)
+		if cerr != nil || len(vals) != n {
+			continue // skip an indicator that fails rather than failing the whole chart
+		}
+		// go-talib fills the warm-up period with zeros; NaN them so a chart
+		// starts the line at the first real value instead of a flat line at 0.
+		for i := 0; i < len(vals) && vals[i] == 0; i++ {
+			vals[i] = math.NaN()
+		}
+		pane, _ := expr.PaneFor(op.Indicator)
+		series = append(series, &pricev1.IndicatorSeries{
+			Label:  expr.OperandLabel(op),
+			Values: vals[start:],
+			Pane:   pane,
+		})
 	}
 
-	return &pricev1.GetIndicatorSeriesResponse{Bars: bars, Series: series}, nil
+	traces := make([]*pricev1.ConditionTrace, 0, len(conditions))
+	for _, c := range conditions {
+		if strings.TrimSpace(c) == "" {
+			continue
+		}
+		tr := &pricev1.ConditionTrace{Condition: c, Passes: make([]bool, n-start)}
+		if cops, err := expr.ExtractIndicatorOperands([]string{c}); err == nil {
+			for _, op := range cops {
+				tr.Operands = append(tr.Operands, expr.OperandLabel(op))
+			}
+		}
+		for i := start; i < n; i++ {
+			view := data
+			if i != n-1 {
+				view = data.Slice(i + 1)
+			}
+			ok, err := eval.EvalConditionList(view, []string{c}, "AND", ctxMap)
+			tr.Passes[i-start] = err == nil && ok
+		}
+		traces = append(traces, tr)
+	}
+	return series, traces
 }

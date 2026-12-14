@@ -479,6 +479,20 @@ export interface GetIndicatorSeriesRequest {
   conditions: string[];
   /** trailing window to return; 0 = server default */
   maxBars: number;
+  /** set for a ratio: ticker / ticker2, built the way the scan builds it */
+  ticker2: string;
+}
+
+/**
+ * ConditionTrace is one of the request's conditions judged on every returned
+ * bar, the way the scan judges a bar (on the bars up to and including it).
+ */
+export interface ConditionTrace {
+  condition: string;
+  /** labels of the series it reads (IndicatorSeries.label) */
+  operands: string[];
+  /** aligned to bars: true where the condition held */
+  passes: boolean[];
 }
 
 /** IndicatorSeries is one bar-aligned indicator line. */
@@ -497,6 +511,8 @@ export interface GetIndicatorSeriesResponse {
   series: IndicatorSeries[];
   /** set if the request failed */
   errorMessage: string;
+  /** one per request condition, in order */
+  conditions: ConditionTrace[];
 }
 
 /**
@@ -5661,7 +5677,7 @@ export const GetConditionHistoryResponse: MessageFns<GetConditionHistoryResponse
 };
 
 function createBaseGetIndicatorSeriesRequest(): GetIndicatorSeriesRequest {
-  return { ticker: "", timeframe: 0, conditions: [], maxBars: 0 };
+  return { ticker: "", timeframe: 0, conditions: [], maxBars: 0, ticker2: "" };
 }
 
 export const GetIndicatorSeriesRequest: MessageFns<GetIndicatorSeriesRequest> = {
@@ -5677,6 +5693,9 @@ export const GetIndicatorSeriesRequest: MessageFns<GetIndicatorSeriesRequest> = 
     }
     if (message.maxBars !== 0) {
       writer.uint32(32).int32(message.maxBars);
+    }
+    if (message.ticker2 !== "") {
+      writer.uint32(42).string(message.ticker2);
     }
     return writer;
   },
@@ -5720,6 +5739,14 @@ export const GetIndicatorSeriesRequest: MessageFns<GetIndicatorSeriesRequest> = 
           message.maxBars = reader.int32();
           continue;
         }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.ticker2 = reader.string();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -5741,6 +5768,7 @@ export const GetIndicatorSeriesRequest: MessageFns<GetIndicatorSeriesRequest> = 
         : isSet(object.max_bars)
         ? globalThis.Number(object.max_bars)
         : 0,
+      ticker2: isSet(object.ticker2) ? globalThis.String(object.ticker2) : "",
     };
   },
 
@@ -5758,6 +5786,9 @@ export const GetIndicatorSeriesRequest: MessageFns<GetIndicatorSeriesRequest> = 
     if (message.maxBars !== 0) {
       obj.maxBars = Math.round(message.maxBars);
     }
+    if (message.ticker2 !== "") {
+      obj.ticker2 = message.ticker2;
+    }
     return obj;
   },
 
@@ -5770,6 +5801,111 @@ export const GetIndicatorSeriesRequest: MessageFns<GetIndicatorSeriesRequest> = 
     message.timeframe = object.timeframe ?? 0;
     message.conditions = object.conditions?.map((e) => e) || [];
     message.maxBars = object.maxBars ?? 0;
+    message.ticker2 = object.ticker2 ?? "";
+    return message;
+  },
+};
+
+function createBaseConditionTrace(): ConditionTrace {
+  return { condition: "", operands: [], passes: [] };
+}
+
+export const ConditionTrace: MessageFns<ConditionTrace> = {
+  encode(message: ConditionTrace, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.condition !== "") {
+      writer.uint32(10).string(message.condition);
+    }
+    for (const v of message.operands) {
+      writer.uint32(18).string(v!);
+    }
+    writer.uint32(26).fork();
+    for (const v of message.passes) {
+      writer.bool(v);
+    }
+    writer.join();
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ConditionTrace {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseConditionTrace();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.condition = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.operands.push(reader.string());
+          continue;
+        }
+        case 3: {
+          if (tag === 24) {
+            message.passes.push(reader.bool());
+
+            continue;
+          }
+
+          if (tag === 26) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.passes.push(reader.bool());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ConditionTrace {
+    return {
+      condition: isSet(object.condition) ? globalThis.String(object.condition) : "",
+      operands: globalThis.Array.isArray(object?.operands) ? object.operands.map((e: any) => globalThis.String(e)) : [],
+      passes: globalThis.Array.isArray(object?.passes) ? object.passes.map((e: any) => globalThis.Boolean(e)) : [],
+    };
+  },
+
+  toJSON(message: ConditionTrace): unknown {
+    const obj: any = {};
+    if (message.condition !== "") {
+      obj.condition = message.condition;
+    }
+    if (message.operands?.length) {
+      obj.operands = message.operands;
+    }
+    if (message.passes?.length) {
+      obj.passes = message.passes;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ConditionTrace>, I>>(base?: I): ConditionTrace {
+    return ConditionTrace.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ConditionTrace>, I>>(object: I): ConditionTrace {
+    const message = createBaseConditionTrace();
+    message.condition = object.condition ?? "";
+    message.operands = object.operands?.map((e) => e) || [];
+    message.passes = object.passes?.map((e) => e) || [];
     return message;
   },
 };
@@ -5879,7 +6015,7 @@ export const IndicatorSeries: MessageFns<IndicatorSeries> = {
 };
 
 function createBaseGetIndicatorSeriesResponse(): GetIndicatorSeriesResponse {
-  return { bars: [], series: [], errorMessage: "" };
+  return { bars: [], series: [], errorMessage: "", conditions: [] };
 }
 
 export const GetIndicatorSeriesResponse: MessageFns<GetIndicatorSeriesResponse> = {
@@ -5892,6 +6028,9 @@ export const GetIndicatorSeriesResponse: MessageFns<GetIndicatorSeriesResponse> 
     }
     if (message.errorMessage !== "") {
       writer.uint32(26).string(message.errorMessage);
+    }
+    for (const v of message.conditions) {
+      ConditionTrace.encode(v!, writer.uint32(34).fork()).join();
     }
     return writer;
   },
@@ -5927,6 +6066,14 @@ export const GetIndicatorSeriesResponse: MessageFns<GetIndicatorSeriesResponse> 
           message.errorMessage = reader.string();
           continue;
         }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.conditions.push(ConditionTrace.decode(reader, reader.uint32()));
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -5947,6 +6094,9 @@ export const GetIndicatorSeriesResponse: MessageFns<GetIndicatorSeriesResponse> 
         : isSet(object.error_message)
         ? globalThis.String(object.error_message)
         : "",
+      conditions: globalThis.Array.isArray(object?.conditions)
+        ? object.conditions.map((e: any) => ConditionTrace.fromJSON(e))
+        : [],
     };
   },
 
@@ -5961,6 +6111,9 @@ export const GetIndicatorSeriesResponse: MessageFns<GetIndicatorSeriesResponse> 
     if (message.errorMessage !== "") {
       obj.errorMessage = message.errorMessage;
     }
+    if (message.conditions?.length) {
+      obj.conditions = message.conditions.map((e) => ConditionTrace.toJSON(e));
+    }
     return obj;
   },
 
@@ -5972,6 +6125,7 @@ export const GetIndicatorSeriesResponse: MessageFns<GetIndicatorSeriesResponse> 
     message.bars = object.bars?.map((e) => PriceRow.fromPartial(e)) || [];
     message.series = object.series?.map((e) => IndicatorSeries.fromPartial(e)) || [];
     message.errorMessage = object.errorMessage ?? "";
+    message.conditions = object.conditions?.map((e) => ConditionTrace.fromPartial(e)) || [];
     return message;
   },
 };

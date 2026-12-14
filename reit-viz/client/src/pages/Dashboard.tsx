@@ -181,6 +181,8 @@ import { useToast } from "@/hooks/use-toast";
 import { rememberedSymbolName } from "@/lib/symbolNames";
 import { SYNTHETIC_TICKERS, isComparedTicker, isClientDerivedSeries } from "@/lib/comparedStocks";
 import { useDataRev } from "@/lib/dataRefresh";
+import { ScanChartView } from "@/stock-alerts/viz/scan-chart/ScanChartView";
+import { peekScanChart, clearScanChart, type ScanChartSpec } from "@/stock-alerts/viz/scan-charts";
 
 const PAIRS_PRESETS: PairsPresetDef[] = [
   {
@@ -777,6 +779,11 @@ export default function Dashboard() {
   // writes the research view. "Restore my layout" re-applies it.
   const [researchRequest] = useState<ResearchViewRequest | null>(() => peekResearchView());
   useEffect(() => { clearResearchView(); }, []);
+  // A Scanner result opened from the Stock Alerts Scanner (stock-alerts/viz/scan-charts.ts): its own view sits
+  // over Charts, which loads and saves the user's layout underneath as usual. Read in the initializer (StrictMode
+  // may run it twice) and cleared once mounted, like the research view.
+  const [scanChart, setScanChart] = useState<ScanChartSpec | null>(() => peekScanChart());
+  useEffect(() => { clearScanChart(); }, []);
   const researchPendingRef = useRef<ResearchViewRequest | null>(researchRequest);
   type ResearchViewState = { label: string; seriesLabel: string; ticker: string; activatedAt: number; range?: string; source?: string; periods?: RegimeBand[] };
   const [researchView, setResearchView] = useState<ResearchViewState | null>(null);
@@ -2761,7 +2768,12 @@ export default function Dashboard() {
           onForceOpenHandled={() => setForceOpenSection(null)}
         />
       )}
-      <div className="flex-1 flex flex-col overflow-hidden">
+      <div className="relative flex-1 flex flex-col overflow-hidden">
+        {scanChart && (
+          <div className="absolute inset-0 z-40 bg-background">
+            <ScanChartView spec={scanChart} onClose={() => setScanChart(null)} />
+          </div>
+        )}
         <ChartArea
           plottedSeries={plottedSeries}
           panes={panes}
