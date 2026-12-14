@@ -1,7 +1,7 @@
 # Bull / Bear: bigger charts, an All names view, fill the page (plan)
 
 _Drafted 2026-12-14. Builds on `docs/bull-bear-multiple-plan.md` (the engine, the lens, the screener tab).
-Status: built and checked locally 2026-12-14 (§5); not yet deployed._
+Status: **live 2026-12-14** (PR #17); prod check 32/32 (§5)._
 
 ## 0. Ask (user's words)
 
@@ -129,3 +129,12 @@ two can't drift.
     switches to One name.
   - At 1200: one column with no sideways scroll. At 1280: two columns.
   - The screener tab still runs through the shared helper (180 rows). No page errors.
+
+**Prod, 2026-12-14** (`verify-prod.yml` on a throwaway branch, signed in; every write refused, 43 saved
+settings compared before and after, none changed): 32/32.
+- All names: the 71 names in the default scope in 23.7 s on first open. A setting change re-ran in 2.1 s.
+- 70 of 71 names have an R/R. RYN reads "all ↑" because its bear case is above today's price.
+- Every check from the local run passed on real data, including O's row matching its One name blend
+  (10.5 · 13.2 · 15.2), the One name sizes at 1920, and 1200/1280.
+- Seen only on real data: O's history starts November 2016, so its "2016" label sat on "2017". Fixed: year
+  labels keep 34 px apart, and a partial first year gives way.

@@ -121,6 +121,15 @@ export function HistoryChart({ input, row, lookback, target, width, height }: {
   const yt = Array.from({ length: nY + 1 }, (_, i) => lo + ((hi - lo) * i) / nY);
   const years = pts.map((p, i) => ({ i, y: p.d.slice(0, 4) })).filter((p, i, a) => i === 0 || p.y !== a[i - 1].y);
   const everyYear = Math.max(1, Math.ceil(years.length / Math.max(2, Math.floor((W - L - R) / 60))));
+  // Year labels at least 34 px apart. A series that starts late in a year opens with a
+  // partial year whose label would sit on the next one's ("2016" over "2017"): drop that one.
+  const shownYears = years.filter((_, k) => k % everyYear === 0);
+  const yearLabels: typeof years = [];
+  shownYears.forEach((p, k) => {
+    if (k === 0 && shownYears.length > 1 && x(shownYears[1].i) - x(p.i) < 34) return;
+    const prev = yearLabels[yearLabels.length - 1];
+    if (!prev || x(p.i) - x(prev.i) >= 34) yearLabels.push(p);
+  });
   const last = pts[pts.length - 1];
   // Right-edge labels, nudged apart so they never sit on top of each other.
   const tags = [
@@ -138,7 +147,7 @@ export function HistoryChart({ input, row, lookback, target, width, height }: {
   return (
     <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} className="block" data-testid="bb-history">
       {yt.map((v, i) => <g key={i}><line x1={L} x2={W - R} y1={y(v)} y2={y(v)} className="stroke-border" strokeWidth={0.5} /><text x={L - 5} y={y(v) + 3.5} textAnchor="end" fontSize={SMALL} className="fill-muted-foreground">{v.toFixed(hi - lo < 8 ? 1 : 0)}×</text></g>)}
-      {years.filter((_, k) => k % everyYear === 0).map((p) => <text key={p.i} x={x(p.i)} y={H - 6} fontSize={SMALL} className="fill-muted-foreground">{p.y}</text>)}
+      {yearLabels.map((p) => <text key={p.i} x={x(p.i)} y={H - 6} fontSize={SMALL} className="fill-muted-foreground">{p.y}</text>)}
       {fin(row.bear) && fin(row.bull) && <rect x={L} width={W - L - R} y={y(row.bull)} height={Math.max(1, y(row.bear) - y(row.bull))} className="fill-primary/15" />}
       {fin(row.bear) && <line x1={L} x2={W - R} y1={y(row.bear)} y2={y(row.bear)} className="stroke-rose-400" strokeWidth={1} strokeDasharray="5 3" />}
       {fin(row.bull) && <line x1={L} x2={W - R} y1={y(row.bull)} y2={y(row.bull)} className="stroke-emerald-400" strokeWidth={1} strokeDasharray="5 3" />}
