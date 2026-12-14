@@ -26,6 +26,14 @@ import { fetchBasketOhlcFor } from "@/lib/basketMetricSeries";
 import { ensureSeries, type SeriesCache } from "@/lib/bookCorrLoad";
 import { getMultiMetricForAllTickers, getMetricTrailingForTickers, type MetricTrail } from "@/lib/dataService";
 import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
+import { useClassTaxonomy } from "@/lib/classLevels";
+import { useClassGroupBy } from "@/lib/useClassGroupBy";
+import { GroupByBar } from "@/components/GroupByBar";
+import { useBasketMemberRows } from "@/lib/useBasketMemberRows";
+import { basketGroupKey, memberValueGetter } from "@/lib/basketGroups";
+import { allGroupKeys, buildClassGroups, flattenGroups, type GroupNode } from "@/lib/universeGroups";
+import { BASKET_PERF_HINTS } from "@/lib/hints/basketPerformance";
+import type { ClassTaxonomy } from "@/lib/classTaxonomy";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { ValuationAsOfChip, ValuationRowMark } from "@/components/ValuationAsOf";
 import { onDataCleared } from "@/lib/dataCaches";
@@ -130,6 +138,12 @@ export default function BasketPerformance() {
   const [metric, setMetric] = useState("P/FFO FY2");
   const [sortCol, setSortCol] = useState<string>("ret");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
+  // Group by (docs/universe-group-by-plan.md §14): the open basket's members under
+  // classification headers. One setting for every basket; folds per basket.
+  const tax = useClassTaxonomy();
+  const memberGroup = useClassGroupBy("basket-performance", tax);
+  const { setGroupBy, setGroupNested } = memberGroup;
+  const memberRows = useBasketMemberRows();
 
   /** Apply saved settings (a workspace, a preset, or a built-in's partial config). */
   const applySettings = useCallback((s: any) => {
@@ -144,10 +158,13 @@ export default function BasketPerformance() {
     if (typeof s.metric === "string") setMetric(s.metric);
     if (typeof s.sortCol === "string") setSortCol(s.sortCol);
     if (s.sortDir === "asc" || s.sortDir === "desc") setSortDir(s.sortDir);
-  }, []);
+    // Workspaces only: presets leave Group by as it is.
+    if (typeof s.groupBy === "string") setGroupBy(s.groupBy);
+    if (typeof s.groupNested === "boolean") setGroupNested(s.groupNested);
+  }, [setGroupBy, setGroupNested]);
   useWorkspaceTab(
     "basket-performance",
-    () => ({ sets, splits, sortPeriod, weighting, bench, customStart, search, metric, sortCol, sortDir }),
+    () => ({ sets, splits, sortPeriod, weighting, bench, customStart, search, metric, sortCol, sortDir, groupBy: memberGroup.groupByRaw, groupNested: memberGroup.groupNested }),
     applySettings,
   );
   /** A preset: every setting except the search box (a passing filter, not a view). */
@@ -472,6 +489,7 @@ export default function BasketPerformance() {
                                 b={r.b} periods={periods} activeSort={activeSort} asOfDay={asOfDay} customStart={cs}
                                 basketRets={r.rets} summary={r.summary} memberRet={memberRet} memberSeries={memberSeries}
                                 nameOf={nameOf} metric={metric} setMetric={setMetric}
+                                grouping={{ ...memberGroup, tax, rows: memberRows }}
                               />
                             </td>
                           </tr>
@@ -571,8 +589,9 @@ function MemberTable(props: {
   basketRets: Record<PeriodKey, number>; summary: BasketSummary;
   memberRet: (t: string, p: PeriodKey) => number; memberSeries: (t: string) => Series | null;
   nameOf: Map<string, string>; metric: string; setMetric: (m: string) => void;
+  grouping: MemberGrouping;
 }) {
-  const { b, periods, activeSort, asOfDay, basketRets, summary, memberRet, memberSeries, nameOf, metric } = props;
+  const { b, periods, activeSort, asOfDay, basketRets, summary, memberRet, memberSeries, nameOf, metric, grouping } = props;
   const tickers = useMemo(() => [...new Set(b.tickers.map((t) => t.toUpperCase()))], [b.tickers]);
   // Valuation on the page's as-of day: value, z vs basket peers, percentile vs own last 5 years.
   const asOfIso = asOfDay === asOfDay ? dayToIso(asOfDay) : undefined;
@@ -629,6 +648,81 @@ function MemberTable(props: {
       return dir === "asc" ? (x as number) - (y as number) : (y as number) - (x as number);
     });
   }, [tickers, sortCol, dir, memberRet, summary, activeSort, basketRets, val, valZ]);
+
+  // Group by: members in the table's order under classification headers. Each
+  // header averages its members' returns (equal weight); sorting by a period or
+  // vs basket orders the groups by that average.
+  const { groupLevels, groups } = grouping;
+  const tree = useMemo<GroupNode<string>[] | null>(() => {
+    if (groupLevels.length === 0) return null;
+    const orderBy = (periods as string[]).includes(sortCol) ? sortCol : sortCol === "x" ? activeSort : null;
+    const sums: Record<string, (t: string) => number | null> = {};
+    for (const p of periods) sums[p] = (t) => { const x = memberRet(t, p); return Number.isFinite(x) ? x : null; };
+    return buildClassGroups(rows, groupLevels, {
+      get: memberValueGetter(grouping.rows),
+      sums,
+      order: orderBy ? { sum: orderBy, dir, stat: "mean" } : undefined,
+    });
+  }, [rows, groupLevels, grouping.rows, periods, memberRet, sortCol, dir, activeSort]);
+  const draw = useMemo(() => (tree ? flattenGroups(tree, (k) => groups.isCollapsed(basketGroupKey(b.id, k))) : null), [tree, groups, b.id]);
+  const groupKeys = useMemo(() => (tree ? allGroupKeys(tree).map((k) => basketGroupKey(b.id, k)) : []), [tree, b.id]);
+  const allFolded = groups.allCollapsed(groupKeys);
+  const meanOf = (n: GroupNode<string>, p: PeriodKey) => { const s = n.sums[p]; return s && s.known > 0 ? s.total / s.known : NaN; };
+
+  const memberRow = (t: string, depth: number) => {
+    const ex = memberRet(t, activeSort) - basketRets[activeSort];
+    const z = summary.z.get(t) ?? NaN;
+    const v = val?.v.get(t);
+    const vz = valZ.get(t) ?? NaN;
+    const pct = val?.pct.get(t) ?? NaN;
+    return (
+      <tr key={t} className="border-b border-border/20" data-testid={`bp-member-${b.id}-${t}`} data-depth={depth}>
+        <td className="px-1.5 py-1 whitespace-nowrap" style={depth ? { paddingLeft: 6 + depth * 14 } : undefined}>
+          <span className="font-mono font-semibold">{t}</span>
+          <OpenInChartsButton ticker={t} source="Basket Performance" className="ml-1" />
+          <ValuationRowMark ticker={t} metrics={[metric]} />
+          <span className="ml-1 text-muted-foreground truncate">{nameOf.get(t) ?? ""}</span>
+        </td>
+        {periods.map((p) => { const x = memberRet(t, p); return <td key={p} className={`px-1.5 py-1 text-right font-mono ${tone(x)}`} data-testid={`bp-mret-${t}-${p}`}>{fmtPct(x)}</td>; })}
+        <td className={`px-1.5 py-1 text-right font-mono ${tone(ex)}`}>{fmtPct(ex)}</td>
+        <td className={`px-1.5 py-1 text-right font-mono ${zTone(z)}`} data-testid={`bp-mz-${t}`}>{fmtZ(z)}</td>
+        <td className="px-1.5 py-1 text-right font-mono">{v === undefined ? (val ? "—" : "…") : v.toFixed(1)}</td>
+        <td className={`px-1.5 py-1 text-right font-mono ${Number.isFinite(vz) ? (vz <= -1 ? "text-emerald-700 dark:text-emerald-400" : vz >= 1 ? "text-rose-700 dark:text-rose-400" : "") : "text-muted-foreground"}`}
+          title={Number.isFinite(vz) ? (vz < 0 ? "Cheaper than its basket peers (lower multiple)" : "Richer than its basket peers") : ""}>{fmtZ(vz)}</td>
+        <td className="px-1.5 py-1 text-right font-mono text-muted-foreground">{Number.isFinite(pct) ? `${Math.round(pct * 100)}%` : "—"}</td>
+        <td className="px-1.5 py-1"><Spark s={memberSeries(t)} asOfDay={asOfDay} /></td>
+      </tr>
+    );
+  };
+  const groupRow = (n: GroupNode<string>, depth: number) => {
+    const key = basketGroupKey(b.id, n.key);
+    const folded = groups.isCollapsed(key);
+    const ex = meanOf(n, activeSort) - basketRets[activeSort];
+    const path = n.levels.map((lv, j) => `${grouping.tax.label(lv)}: ${n.values[j]}`).join(" › ");
+    return (
+      <tr key={`g${n.key}`} className="bg-accent/40 border-b border-border/30 cursor-pointer hover:bg-accent/60" onClick={() => groups.toggle(key)}
+        data-testid="bp-grouprow" data-basket={b.id} data-group-key={n.key} data-depth={depth} data-count={n.count} data-collapsed={folded ? "true" : "false"}>
+        <td className="px-1.5 py-1 whitespace-nowrap" style={{ paddingLeft: 6 + depth * 14 }} title={`${path}\n${n.count} member${n.count === 1 ? "" : "s"}. Returns: the members' average, each counting the same.`}>
+          <Hinted id="bp-grouprow" span><span className="inline-flex items-center gap-1 font-semibold">
+            {folded ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+            <span data-testid="bp-grouprow-name">{n.trail.join(" › ")}</span>
+            <span className="font-normal text-muted-foreground" data-testid="bp-grouprow-count">· {n.count}</span>
+          </span></Hinted>
+        </td>
+        {periods.map((p) => {
+          const m = meanOf(n, p);
+          const s = n.sums[p];
+          return (
+            <td key={p} className={`px-1.5 py-1 text-right font-mono ${tone(m)}`} data-testid={`bp-grouprow-ret-${p}`} data-value={Number.isFinite(m) ? m : undefined}
+              title={s ? `Average of ${s.known} of ${n.count} members with a price` : undefined}>{fmtPct(m)}</td>
+          );
+        })}
+        <td className={`px-1.5 py-1 text-right font-mono ${tone(ex)}`} data-testid="bp-grouprow-vs" data-value={Number.isFinite(ex) ? ex : undefined}>{fmtPct(ex)}</td>
+        <td colSpan={5} />
+      </tr>
+    );
+  };
+
   const head = (col: string, label: string, { hintId: hint }: { hintId: string }, right = true) => (
     <th className={`px-1.5 py-1 font-normal whitespace-nowrap ${right ? "text-right" : "text-left"}`}>
       <Hinted id={hint}><button type="button" className={`hover:text-foreground ${sortCol === col ? "text-foreground font-semibold" : ""}`}
@@ -653,6 +747,21 @@ function MemberTable(props: {
           Open on Ranking
         </Button></Hinted>
       </div>
+      <GroupByBar
+        prefix="bp"
+        levels={grouping.tax.keys.map((k) => ({ key: k, label: grouping.tax.label(k) }))}
+        groupBy={grouping.groupBy}
+        onGroupBy={grouping.setGroupBy}
+        nested={grouping.groupNested}
+        onNested={grouping.setGroupNested}
+        atTopLevel={grouping.atTopLevel}
+        groupCount={tree ? groupKeys.length : null}
+        nameCount={tickers.length}
+        allCollapsed={allFolded}
+        onToggleAll={() => (allFolded ? groups.expand(groupKeys) : groups.collapse(groupKeys))}
+        hint={BASKET_PERF_HINTS["bp-group-by"]}
+        className="rounded border"
+      />
       <div className="overflow-auto max-h-[50vh]">
         <table className="w-full text-[11px]">
           <thead className="sticky top-0 bg-card text-muted-foreground">
@@ -668,31 +777,9 @@ function MemberTable(props: {
             </tr>
           </thead>
           <tbody>
-            {rows.map((t) => {
-              const ex = memberRet(t, activeSort) - basketRets[activeSort];
-              const z = summary.z.get(t) ?? NaN;
-              const v = val?.v.get(t);
-              const vz = valZ.get(t) ?? NaN;
-              const pct = val?.pct.get(t) ?? NaN;
-              return (
-                <tr key={t} className="border-b border-border/20" data-testid={`bp-member-${b.id}-${t}`}>
-                  <td className="px-1.5 py-1 whitespace-nowrap">
-                    <span className="font-mono font-semibold">{t}</span>
-                    <OpenInChartsButton ticker={t} source="Basket Performance" className="ml-1" />
-                    <ValuationRowMark ticker={t} metrics={[metric]} />
-                    <span className="ml-1 text-muted-foreground truncate">{nameOf.get(t) ?? ""}</span>
-                  </td>
-                  {periods.map((p) => { const x = memberRet(t, p); return <td key={p} className={`px-1.5 py-1 text-right font-mono ${tone(x)}`} data-testid={`bp-mret-${t}-${p}`}>{fmtPct(x)}</td>; })}
-                  <td className={`px-1.5 py-1 text-right font-mono ${tone(ex)}`}>{fmtPct(ex)}</td>
-                  <td className={`px-1.5 py-1 text-right font-mono ${zTone(z)}`} data-testid={`bp-mz-${t}`}>{fmtZ(z)}</td>
-                  <td className="px-1.5 py-1 text-right font-mono">{v === undefined ? (val ? "—" : "…") : v.toFixed(1)}</td>
-                  <td className={`px-1.5 py-1 text-right font-mono ${Number.isFinite(vz) ? (vz <= -1 ? "text-emerald-700 dark:text-emerald-400" : vz >= 1 ? "text-rose-700 dark:text-rose-400" : "") : "text-muted-foreground"}`}
-                    title={Number.isFinite(vz) ? (vz < 0 ? "Cheaper than its basket peers (lower multiple)" : "Richer than its basket peers") : ""}>{fmtZ(vz)}</td>
-                  <td className="px-1.5 py-1 text-right font-mono text-muted-foreground">{Number.isFinite(pct) ? `${Math.round(pct * 100)}%` : "—"}</td>
-                  <td className="px-1.5 py-1"><Spark s={memberSeries(t)} asOfDay={asOfDay} /></td>
-                </tr>
-              );
-            })}
+            {draw
+              ? draw.map((it) => (it.kind === "group" ? groupRow(it.node, it.depth) : memberRow(it.row, it.depth)))
+              : rows.map((t) => memberRow(t, 0))}
           </tbody>
         </table>
       </div>
@@ -701,6 +788,9 @@ function MemberTable(props: {
 }
 
 /** A tiny 3-month close line. */
+/** Group by state from the page (useClassGroupBy) with the taxonomy and member rows. */
+type MemberGrouping = ReturnType<typeof useClassGroupBy> & { tax: ClassTaxonomy; rows: Map<string, Record<string, unknown>> };
+
 function Spark({ s, asOfDay }: { s: Series | null; asOfDay: number }) {
   if (!s || !(asOfDay === asOfDay)) return null;
   const from = periodStartDay("3M", asOfDay);
