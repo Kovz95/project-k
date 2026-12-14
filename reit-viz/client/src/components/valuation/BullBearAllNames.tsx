@@ -53,6 +53,14 @@ function columns(period: string): Col[] {
     { k: "name", label: "Name", get: (x) => x.name, hint: { does: "Company name." } },
     { k: "sub", label: "Sub-industry", get: (x) => x.sub || null, hint: { does: "Sub-industry. Hover a cell for the peer count and the peer level actually used." } },
     { k: "close", label: "Price ($)", right: true, get: (x) => x.r.close, hint: { does: "Last close." } },
+    {
+      k: "est", label: period === "LTM" ? "FFO LTM ($)" : `FFO ${period} est ($)`, right: true, get: (x) => x.r.est,
+      hint: {
+        does: `${period === "LTM" ? "FFO per share over the last twelve months" : `Consensus FFO per share for ${period === "FY1" ? "this" : "next"} fiscal year`}: the denominator of P/FFO ${period}. Price ÷ P/FFO now.`,
+        read: "Held flat: every implied price is a P/FFO × this number, so the bear and bull moves are re-rating only.",
+        note: "Estimates stay at the workbook's date between uploads (the mark next to the ticker shows it). From a company's Q4 report until the next upload, FY1 is the next year's estimate.",
+      },
+    },
     { k: "m0", label: `P/FFO ${period} now`, right: true, get: (x) => x.r.m0, hint: { does: `Today's P/FFO on the ${period} basis.` } },
     { k: "pct", label: "Richness (0–100)", right: true, get: (x) => x.r.pct, hint: { ...GH.richness("own history (constant-maturity NTM P/FFO, over the lookback window)"), read: "100 = the most expensive it has been in that history, 0 = the cheapest." } },
     { k: "range", label: "Range: bear → bull (% move)", hint: { does: "The price move to the blended bear case (red) and bull case (green), on one scale shared by every row. Black tick = mid, amber line = today, dashed blue = your P/FFO.", read: "A long green part and a short red part = more room up than down. ◂ / ▸ = the bar runs past the axis." } },
@@ -171,11 +179,11 @@ export function BullBearAllNames({ active, subjects, universe, ui, targets, axis
     const asOfCols = asOfCsvCols(asOfData);
     const st = ranWith ?? ui;
     const f = (v: number, d = 2) => (fin(v) ? v.toFixed(d) : "");
-    const head = ["ticker", "name", "subindustry", "date", "close", "pffo", "pctile", "bear", "mid", "bull", "bear_price", "mid_price", "bull_price", "down_pct", "to_mid_pct", "up_pct", "rr", "spread_pct", "disagree", "anchors_used",
+    const head = ["ticker", "name", "subindustry", "date", "close", "ffo_est", "pffo", "pctile", "bear", "mid", "bull", "bear_price", "mid_price", "bull_price", "down_pct", "to_mid_pct", "up_pct", "rr", "spread_pct", "disagree", "anchors_used",
       ...ANCHOR_KEYS.flatMap((k) => [`${k}_bear`, `${k}_mid`, `${k}_bull`, `${k}_used`]), "your_pffo", "your_move_pct", ...asOfCols.headers];
     const lines = sorted.map((x) => {
       const r = x.r;
-      return [x.t, `"${x.name.replace(/"/g, "'")}"`, `"${x.sub}"`, r.date, f(r.close), f(r.m0), f(r.pct, 0), f(r.bear), f(r.mid), f(r.bull), f(r.bearPrice), f(x.midPrice), f(r.bullPrice), f(r.down), f(r.toMid), f(r.up), f(r.skew), f(r.spread * 100, 0), r.disagree ? 1 : 0, r.nOk,
+      return [x.t, `"${x.name.replace(/"/g, "'")}"`, `"${x.sub}"`, r.date, f(r.close), f(r.est, 4), f(r.m0), f(r.pct, 0), f(r.bear), f(r.mid), f(r.bull), f(r.bearPrice), f(x.midPrice), f(r.bullPrice), f(r.down), f(r.toMid), f(r.up), f(r.skew), f(r.spread * 100, 0), r.disagree ? 1 : 0, r.nOk,
         ...ANCHOR_KEYS.flatMap((k) => [f(r.anchors[k].bear), f(r.anchors[k].mid), f(r.anchors[k].bull), r.anchors[k].ok ? 1 : 0]), f(x.yours), f(x.yoursMove), ...asOfCols.row(x.t, r.date)].join(",");
     });
     downloadCsv([`# bull/bear all names, P/FFO ${st.period} | band ${st.band}/${100 - st.band} | horizon ${st.horizon}d | lookback ${st.lookback}d | peers ${st.peerLevel} | 10Y ${st.shock} | widen bear x${st.bearWiden}`, head.join(","), ...lines].join("\n"), `bull_bear_all_${st.period}.csv`);
@@ -271,6 +279,7 @@ export function BullBearAllNames({ active, subjects, universe, ui, targets, axis
                   case "name": return <td key={c.k} className={`${td} text-foreground/70`} title={x.name}><div className="truncate max-w-[150px]">{x.name}</div></td>;
                   case "sub": return <td key={c.k} className={`${td} text-foreground/70`} title={`${x.sub} · peers: ${r.peers.length} at ${r.peerLevel}`}><div className="truncate max-w-[120px]">{x.sub}</div></td>;
                   case "close": return <td key={c.k} className={`${td} text-right`}>{fusd(r.close)}</td>;
+                  case "est": return <td key={c.k} className={`${td} text-right text-foreground/80`} data-testid={`bb-all-est-${x.t}`}>{fusd(r.est)}</td>;
                   case "m0": return <td key={c.k} className={`${td} text-right`}>{fx(r.m0)}</td>;
                   case "pct": return <td key={c.k} className={`${td} text-right text-foreground/70`}>{fx(r.pct, 0)}</td>;
                   case "range": return <td key={c.k} className="px-1.5 py-1"><RangeBar down={r.down} toMid={r.toMid} up={r.up} yours={x.yoursMove} lo={axLo} hi={axHi} testId={`bb-all-range-${x.t}`} /></td>;

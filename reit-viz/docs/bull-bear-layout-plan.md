@@ -138,3 +138,14 @@ settings compared before and after, none changed): 32/32.
   (10.5 · 13.2 · 15.2), the One name sizes at 1920, and 1200/1280.
 - Seen only on real data: O's history starts November 2016, so its "2016" label sat on "2017". Fixed: year
   labels keep 34 px apart, and a partial first year gives way.
+
+**FFO est column (2026-12-14, user ask).** All names gained **FFO FY1 est ($)**, the denominator of the multiple.
+- It follows the Multiple switch: "FFO FY2 est ($)" for FY2 and "FFO LTM ($)" for LTM.
+- It shows `est` = close ÷ today's multiple, the same number as the One name card's "est", and it is the
+  `ffo_est` column in the CSV.
+- Its hint says the estimate is held flat, stays at the workbook's date between uploads, and that after a Q4 report
+  FY1 is the next year's estimate.
+- Local checks (synthetic data):
+  - 33/33 on the layout check: est on every row = price ÷ P/FFO now, O's est matches its One name card, no
+    sideways scroll at 1920, R/R in view at 1280. The range bar is now 351 px wide at 1920.
+  - Under FY2 and LTM: the right header, and price ÷ est = the multiple on all 180 rows.
