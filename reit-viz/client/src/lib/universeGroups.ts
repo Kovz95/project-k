@@ -160,6 +160,30 @@ export function flattenGroups<R>(tree: GroupNode<R>[], isCollapsed: (key: string
   return out;
 }
 
+export type PagedDrawItem<R> = DrawItem<R> & { continued?: boolean };
+
+/** How many pages `items` fills at `pageSize` lines a page (at least 1). */
+export const drawPageCount = (items: unknown[], pageSize: number): number => Math.max(1, Math.ceil(items.length / pageSize));
+
+/** One page of a drawn list (headers count as lines). A page that starts inside a
+ *  group first repeats the headers it sits under, marked `continued`. */
+export function pageOfDraw<R>(items: DrawItem<R>[], page: number, pageSize: number): PagedDrawItem<R>[] {
+  const start = page * pageSize;
+  const slice: PagedDrawItem<R>[] = items.slice(start, start + pageSize);
+  if (start === 0 || slice.length === 0) return slice;
+  const lead: PagedDrawItem<R>[] = [];
+  // A row at depth d sits under a header at d - 1; a header at d under one at d - 1.
+  let need = slice[0].depth - 1;
+  for (let i = start - 1; i >= 0 && need >= 0; i--) {
+    const it = items[i];
+    if (it.kind === "group" && it.depth === need) {
+      lead.unshift({ ...it, continued: true });
+      need--;
+    }
+  }
+  return [...lead, ...slice];
+}
+
 /** Every header key in the tree (for Collapse all). */
 export function allGroupKeys<R>(tree: GroupNode<R>[]): string[] {
   const out: string[] = [];

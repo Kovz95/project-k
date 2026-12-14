@@ -26,7 +26,10 @@ import { computeClassTaxonomy, ALL_CLASS_KEYS } from "@/lib/classTaxonomy";
 import { useQuery } from "@tanstack/react-query";
 import { getTickers } from "@/lib/dataService";
 import { Hinted } from "@/components/Hinted";
-import { GLOBAL_COLS } from "@/lib/universeColumns";
+import { GLOBAL_COLS, GLOBAL_GROUP_BY } from "@/lib/universeColumns";
+import { useClassGroupBy } from "@/lib/useClassGroupBy";
+import { GroupByBar } from "@/components/GroupByBar";
+import { allGroupKeys, buildClassGroups, drawPageCount, flattenGroups, pageOfDraw, pathKeysOf, type GroupSum, type PagedDrawItem } from "@/lib/universeGroups";
 import type { Hint } from "@/lib/hints/types";
 import { SaveGroupAsBasket } from "@/components/SaveGroupAsBasket";
 import { handOffScope, SCOPE_TARGETS } from "@/lib/scopeHandoff";
@@ -104,6 +107,11 @@ function fmtMM(val: number | null | undefined): string {
   return val.toFixed(2) + "M";
 }
 
+/** A group header's total ($ millions): trillions read as "42.69T", not "42694.56B". */
+function fmtTotalMM(val: number): string {
+  return Math.abs(val) >= 1e6 ? (val / 1e6).toFixed(2) + "T" : fmtMM(val);
+}
+
 function compareValues(a: any, b: any): number {
   if (a == null && b == null) return 0;
   if (a == null) return 1;
@@ -111,6 +119,9 @@ function compareValues(a: any, b: any): number {
   if (typeof a === "number" && typeof b === "number") return a - b;
   return String(a).localeCompare(String(b));
 }
+
+/** Columns a group header totals (docs/universe-group-by-plan.md §12). */
+const SUMMED = ["marketCapMM", "salesMM", "dollarVolMM"];
 
 /** Columns whose numbers are the screen export's, not a daily feed's. */
 const SNAPSHOT_COLS = new Set(["price", "marketCapMM", "peFy2"]);
@@ -212,6 +223,10 @@ export default function GlobalUniverseExplorer() {
     const bics = (records as any[]).length > 0 && !t0.isVisible("economy") && !t0.isVisible("subsector");
     return bics ? computeClassTaxonomy((records as any[]).map((r) => ({ ...r, classSource: "bloomberg-bics" }))) : t0;
   }, [records]);
+  // The levels' names as the table's headers write them (BICS mode → Bloomberg spellings).
+  const levelLabel = useCallback((k: string) => (classTax.isBics ? classTax.label(k) : LABELS[k] ?? k), [classTax]);
+  // Group by a classification level (docs/universe-group-by-plan.md §12).
+  const { groupByRaw, groupBy, setGroupBy, groupNested, setGroupNested, groupLevels, groups, atTopLevel } = useClassGroupBy("global-universe", classTax);
   const excludedGlobal = useExcludedTickers("global");
   const [showExcluded, setShowExcluded] = useState(false);
   const [excludeInput, setExcludeInput] = useState("");
@@ -264,7 +279,9 @@ export default function GlobalUniverseExplorer() {
     colFilters: cf.filters,
     reportedOnly,
     reportedWithinDays,
-  }), [classFilters, search, pastedTickers, sort, showExcluded, cf.filters, reportedOnly, reportedWithinDays]);
+    groupBy: groupByRaw,
+    groupNested,
+  }), [classFilters, search, pastedTickers, sort, showExcluded, cf.filters, reportedOnly, reportedWithinDays, groupByRaw, groupNested]);
   const restoreGlobalUniverse = useCallback((state: any) => {
     if (!state) return;
     if (state.classFilters !== undefined) setClassFilters(deserializeClassFilters(state.classFilters));
@@ -277,7 +294,9 @@ export default function GlobalUniverseExplorer() {
     if (state.colFilters !== undefined) cf.setAll(state.colFilters);
     setReportedOnly(state.reportedOnly === true);
     setReportedWithinDays(typeof state.reportedWithinDays === "number" && state.reportedWithinDays >= 0 ? state.reportedWithinDays : 14);
-  }, [cf.setAll]);
+    if (typeof state.groupBy === "string") setGroupBy(state.groupBy);
+    if (typeof state.groupNested === "boolean") setGroupNested(state.groupNested);
+  }, [cf.setAll, setGroupBy, setGroupNested]);
   useWorkspaceTab("global-universe", serializeGlobalUniverse, restoreGlobalUniverse);
 
   const pastedTickerSet = useMemo(() => {
@@ -361,13 +380,54 @@ export default function GlobalUniverseExplorer() {
 
   useEffect(() => {
     setPage(0);
-  }, [classFilters, search, pastedTickers, sort.key, sort.dir, cf.filters, reportedOnly, reportedWithinDays]);
+  }, [classFilters, search, pastedTickers, sort.key, sort.dir, cf.filters, reportedOnly, reportedWithinDays, groupBy, groupNested]);
 
-  const totalPages = Math.max(1, Math.ceil(sortedRows.length / PAGE_SIZE));
+  // The group tree over the whole filtered list (not one page), in the table's sort.
+  // Sorted by Mkt Cap, Sales or $ ADV, groups follow their total.
+  const groupTree = useMemo(() => {
+    if (groupLevels.length === 0) return null;
+    return buildClassGroups(sortedRows as GlobalRecord[], groupLevels, {
+      sums: Object.fromEntries(SUMMED.map((k) => [k, (r: GlobalRecord) => r[k] as number | null])),
+      order: SUMMED.includes(sort.key) ? { sum: sort.key, dir: sort.dir } : undefined,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sortedRows, groupLevels, sort.key, sort.dir]);
+  const groupDraw = useMemo(() => (groupTree ? flattenGroups(groupTree, groups.isCollapsed) : null), [groupTree, groups.isCollapsed]);
+  const groupKeys = useMemo(() => (groupTree ? allGroupKeys(groupTree) : []), [groupTree]);
+
+  // Grouped, a page holds PAGE_SIZE lines, headers included.
+  const totalPages = groupDraw ? drawPageCount(groupDraw, PAGE_SIZE) : Math.max(1, Math.ceil(sortedRows.length / PAGE_SIZE));
+  // Folding groups shortens the list: stay on the last page there is.
+  const safePage = Math.min(page, totalPages - 1);
   const pageRows = useMemo(
-    () => sortedRows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE),
-    [sortedRows, page]
+    () => sortedRows.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE),
+    [sortedRows, safePage]
   );
+  const pageItems = useMemo(() => (groupDraw ? pageOfDraw(groupDraw, safePage, PAGE_SIZE) : null), [groupDraw, safePage]);
+
+  // After a reclassification the row may move (another group, another place in
+  // the sort, another page): open its group, go to its page, scroll to it, flash it.
+  const [flashTicker, setFlashTicker] = useState<string | null>(null);
+  const onClassCommitted = useCallback((row: any, field: string, value: string) => {
+    if (groupLevels.includes(field)) groups.expand(pathKeysOf({ ...row, [field]: value }, groupLevels));
+    setFlashTicker(String(row.ticker));
+  }, [groupLevels, groups.expand]);
+  useEffect(() => {
+    if (!flashTicker) return;
+    const t = window.setTimeout(() => setFlashTicker(null), 1600);
+    return () => window.clearTimeout(t);
+  }, [flashTicker]);
+  useEffect(() => {
+    if (!flashTicker) return;
+    const at = groupDraw
+      ? groupDraw.findIndex((d) => d.kind === "row" && String(d.row.ticker) === flashTicker)
+      : sortedRows.findIndex((r) => String(r.ticker) === flashTicker);
+    if (at >= 0 && Math.floor(at / PAGE_SIZE) !== safePage) {
+      setPage(Math.floor(at / PAGE_SIZE));
+      return;
+    }
+    document.querySelector(`[data-testid="gu-row-${CSS.escape(flashTicker)}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [flashTicker, groupDraw, sortedRows, safePage]);
 
   // Run on this group / Save as basket. Run carries the rule, so the group stays
   // live; Save stores exactly the rows on screen.
@@ -491,6 +551,200 @@ export default function GlobalUniverseExplorer() {
       )}
     </th>
   );
+
+  // One row; `depth` > 0 when it sits under group headers (indents the ticker).
+  const renderRow = (row: any, depth = 0) => (
+    <tr
+      key={`${row.ticker}-${row.fdsTicker}`}
+      className={`hover:bg-accent/30 border-b border-border/40 transition-colors ${flashTicker === String(row.ticker) ? "bg-primary/20" : ""}`}
+      data-testid={`gu-row-${row.ticker}`}
+      data-depth={depth}
+    >
+      <td
+        className="px-2 py-1 font-bold text-foreground whitespace-nowrap"
+        style={depth > 0 ? { paddingLeft: 8 + (depth - 1) * 16 } : undefined}
+      >
+        {row.ticker}
+        <OpenInChartsButton
+          ticker={chartSymbolOf(row)}
+          source="Universe · Global"
+          className="ml-1.5"
+          testId={`gu-open-charts-${row.ticker}`}
+        />
+      </td>
+      <td
+        className="px-2 py-1 text-muted-foreground truncate max-w-[220px]"
+        title={row.name}
+      >
+        {row.name}
+      </td>
+      <td className="px-2 py-1 text-muted-foreground">{row.nation ?? "—"}</td>
+      <td className="px-2 py-1 text-muted-foreground">{row.exchange ?? "—"}</td>
+      {(() => {
+        const { key: ovKey, workbookTicker } = overrideKeyFor(row, wbIndex);
+        const rec = overrideFor(overrides, ovKey);
+        const raw = rawById.get(String(row.ticker));
+        return classTax.keys.map((k, i) => (
+          <ClassOverrideCell
+            key={k}
+            overrideKey={ovKey}
+            field={k as ClassificationField}
+            value={row[k] || ""}
+            base={overrideBaseFor(row, k as any, wbIndex, wbBy, raw)}
+            overridden={!!rec && rec[k as ClassificationField] !== undefined}
+            listId={`gu-class-values-${k}`}
+            className={CLASS_CELL_CLASS[i] ?? CLASS_CELL_CLASS[5]}
+            note={workbookTicker ? `Workbook name (${workbookTicker}): also changes it on the Workbook tab` : undefined}
+            testId={`gu-class-${row.ticker}-${k}`}
+            suffix={workbookTicker && i === classTax.keys.length - 1 ? <span className="text-[8px] px-0.5 rounded bg-primary/15 text-primary" title="In the workbook — edits sync with Universe › Workbook">WB</span> : undefined}
+            onCommitted={(field, value) => onClassCommitted(row, field, value)}
+          />
+        ));
+      })()}
+      <td className="px-2 py-1 text-right">
+        {row.price != null && Number.isFinite(row.price)
+          ? row.price.toFixed(2)
+          : "—"}
+      </td>
+      <td className="px-2 py-1 text-right">{fmtMM(row.marketCapMM)}</td>
+      <td className="px-2 py-1 text-right">{fmtMM(row.salesMM)}</td>
+      <td className="px-2 py-1 text-right" title="Average daily volume, millions of shares">{fmtNum(row.adv, 2)}</td>
+      <td className="px-2 py-1 text-right">{fmtMM(row.dollarVolMM)}</td>
+      <td className="px-2 py-1 text-right">
+        {row.peFy2 != null && Number.isFinite(row.peFy2)
+          ? row.peFy2.toFixed(2)
+          : "—"}
+      </td>
+      <td
+        className="px-2 py-1 whitespace-nowrap text-muted-foreground"
+        title={row.nextEarnings
+          ? `FMP calendar${row.earnTime === "bmo" ? " · pre-market" : row.earnTime === "amc" ? " · after close" : ""} — ${
+              row.earnStatus === "Confirmed"
+                ? "confirmed by the company"
+                : row.earnStatus === "Projected"
+                  ? "FMP's projected date, not yet confirmed by the company"
+                  : "confirmation status unknown"
+            }`
+          : ""}
+        data-testid={`gu-earn-${row.ticker}`}
+        data-earn-status={row.earnStatus || undefined}
+      >
+        {row.nextEarnings == null ? (
+          "—"
+        ) : row.earnStatus === "Confirmed" ? (
+          <span className="text-foreground">
+            {row.nextEarnings}
+            <span className="ml-1 text-emerald-400 font-bold">✓</span>
+          </span>
+        ) : row.earnStatus === "Projected" ? (
+          <span className="italic opacity-70">
+            {row.nextEarnings}
+            <span className="ml-1 not-italic text-[9px] uppercase tracking-wide">est</span>
+          </span>
+        ) : (
+          row.nextEarnings
+        )}
+      </td>
+      <td
+        className={`px-2 py-1 text-right font-mono tabular-nums ${
+          row.earnDays == null ? "text-muted-foreground" : row.earnDays <= 2 ? "text-red-400 font-bold" : row.earnDays <= 7 ? "text-amber-400" : ""
+        }`}
+      >
+        {row.earnDays ?? "—"}
+      </td>
+      <td
+        className="px-2 py-1 font-mono"
+        data-testid={`global-universe-fund-${row.ticker}`}
+        title={row.reportedTitle ?? ""}
+      >
+        {row.reported ? (
+          <span className="whitespace-nowrap">
+            <span className="px-1 rounded bg-primary/10 text-primary">{row.reported}</span>
+            {row.reportedDate && <span className="ml-1 text-[10px] text-muted-foreground">{shortDay(row.reportedDate)}</span>}
+            {row.reportedUploadBehind && <span className="ml-1 text-[10px] text-amber-400" title="Uploaded fundamentals are behind this report">●</span>}
+          </span>
+        ) : <span className="opacity-50 italic">—</span>}
+      </td>
+      {tagColumns.map((c) => (
+        <TagCell
+          key={c.id}
+          row={row}
+          column={c}
+          listId={`gu-tag-values-${c.id}`}
+          className="px-2 py-1"
+          testId={`gu-tag-${row.ticker}-${c.id}`}
+        />
+      ))}
+      <td />
+      <td className="px-2 py-1 text-center">
+        <button
+          type="button"
+          onClick={() => {
+            window.confirm(
+              `Hide ${row.ticker} (${row.name}) from the global universe?\n\nIt will be excluded from every place that uses the global universe — pair-combo, optimizer "Global" mode, this explorer.\n\nRestorable from the header above.`
+            ) && excludeTicker("global", row.ticker);
+          }}
+          className="text-muted-foreground hover:text-red-700 dark:hover:text-red-400"
+          title={`Hide ${row.ticker} from global universe`}
+        >
+          <Trash2 className="w-3 h-3" />
+        </button>
+      </td>
+    </tr>
+  );
+
+  // A group header: the levels it stands for, the count, and the totals under
+  // their columns. `continued` = repeated at the top of a page it runs onto.
+  const renderGroupHeader = (item: PagedDrawItem<GlobalRecord> & { kind: "group" }) => {
+    const { node, depth, continued } = item;
+    const folded = groups.isCollapsed(node.key);
+    const head = node.trail.slice(0, -1);
+    const last = node.trail[node.trail.length - 1];
+    const sumCell = (sum: GroupSum | undefined, label: string, testId: string) => {
+      const has = !!sum && sum.known > 0;
+      return (
+        <td
+          className={`px-2 py-1 text-right tabular-nums ${has ? "text-foreground/80" : "text-muted-foreground"}`}
+          title={has ? `Total ${label} of the ${sum!.known.toLocaleString()} of ${node.count.toLocaleString()} name(s) that have one` : `No ${label} for these names`}
+          data-testid={testId}
+        >
+          {has ? fmtTotalMM(sum!.total) : "—"}
+        </td>
+      );
+    };
+    return (
+      <tr
+        key={`group:${node.key}${continued ? ":continued" : ""}`}
+        className="bg-muted/40 border-y border-border cursor-pointer select-none hover:bg-muted/60"
+        onClick={() => groups.toggle(node.key)}
+        data-testid="gu-grouprow"
+        data-group-key={node.key}
+        data-depth={depth}
+        data-count={node.count}
+        data-collapsed={folded ? "true" : undefined}
+        data-continued={continued ? "true" : undefined}
+      >
+        <td
+          colSpan={4 + classTax.keys.length}
+          className="py-1 pr-2 text-left text-[11px] font-semibold text-foreground/90"
+          style={{ paddingLeft: 8 + depth * 16 }}
+          title={node.levels.map((l, i) => `${levelLabel(l)}: ${node.values[i]}`).join("\n")}
+        >
+          <span className="inline-block w-3 text-muted-foreground">{folded ? "▸" : "▾"}</span>
+          {head.length > 0 && <span className="font-normal text-muted-foreground">{head.join(" › ")} › </span>}
+          <span data-testid="gu-grouprow-name">{last}</span>
+          <span className="font-normal text-muted-foreground" data-testid="gu-grouprow-count"> · {node.count.toLocaleString()}</span>
+          {continued && <span className="ml-1.5 font-normal italic text-muted-foreground">(continued)</span>}
+        </td>
+        <td />
+        {sumCell(node.sums.marketCapMM, GLOBAL_COLS.marketCapMM.label, "gu-grouprow-mktcap")}
+        {sumCell(node.sums.salesMM, GLOBAL_COLS.salesMM.label, "gu-grouprow-sales")}
+        <td />
+        {sumCell(node.sums.dollarVolMM, GLOBAL_COLS.dollarVolMM.label, "gu-grouprow-dollarvol")}
+        <td colSpan={6 + tagColumns.length} />
+      </tr>
+    );
+  };
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
@@ -734,6 +988,22 @@ ${orphans.join(", ")}
           )}
         </div>
       )}
+      {!loading && !error && (
+        <GroupByBar
+          prefix="gu"
+          levels={classTax.keys.map((k) => ({ key: k, label: levelLabel(k) }))}
+          groupBy={groupBy}
+          onGroupBy={setGroupBy}
+          nested={groupNested}
+          onNested={setGroupNested}
+          atTopLevel={atTopLevel}
+          groupCount={groupTree ? groupKeys.length : null}
+          nameCount={sortedRows.length}
+          allCollapsed={groups.allCollapsed(groupKeys)}
+          onToggleAll={() => groups.toggleAll(groupKeys)}
+          hint={GLOBAL_GROUP_BY}
+        />
+      )}
       <ColumnFilterBar cf={cf} shown={sortedRows.length} total={baseRows.length} className="flex-shrink-0 px-4 py-1 border-b border-border bg-card/60" />
       <div className="flex-1 overflow-auto">
         {!loading && !error && (
@@ -781,140 +1051,10 @@ ${orphans.join(", ")}
               </tr>
             </thead>
             <tbody>
-              {pageRows.map((row: any) => (
-                <tr
-                  key={`${row.ticker}-${row.fdsTicker}`}
-                  className="hover:bg-accent/30 border-b border-border/40"
-                >
-                  <td className="px-2 py-1 font-bold text-foreground whitespace-nowrap">
-                    {row.ticker}
-                    <OpenInChartsButton
-                      ticker={chartSymbolOf(row)}
-                      source="Universe · Global"
-                      className="ml-1.5"
-                      testId={`gu-open-charts-${row.ticker}`}
-                    />
-                  </td>
-                  <td
-                    className="px-2 py-1 text-muted-foreground truncate max-w-[220px]"
-                    title={row.name}
-                  >
-                    {row.name}
-                  </td>
-                  <td className="px-2 py-1 text-muted-foreground">{row.nation ?? "—"}</td>
-                  <td className="px-2 py-1 text-muted-foreground">{row.exchange ?? "—"}</td>
-                  {(() => {
-                    const { key: ovKey, workbookTicker } = overrideKeyFor(row, wbIndex);
-                    const rec = overrideFor(overrides, ovKey);
-                    const raw = rawById.get(String(row.ticker));
-                    return classTax.keys.map((k, i) => (
-                      <ClassOverrideCell
-                        key={k}
-                        overrideKey={ovKey}
-                        field={k as ClassificationField}
-                        value={row[k] || ""}
-                        base={overrideBaseFor(row, k as any, wbIndex, wbBy, raw)}
-                        overridden={!!rec && rec[k as ClassificationField] !== undefined}
-                        listId={`gu-class-values-${k}`}
-                        className={CLASS_CELL_CLASS[i] ?? CLASS_CELL_CLASS[5]}
-                        note={workbookTicker ? `Workbook name (${workbookTicker}): also changes it on the Workbook tab` : undefined}
-                        testId={`gu-class-${row.ticker}-${k}`}
-                        suffix={workbookTicker && i === classTax.keys.length - 1 ? <span className="text-[8px] px-0.5 rounded bg-primary/15 text-primary" title="In the workbook — edits sync with Universe › Workbook">WB</span> : undefined}
-                      />
-                    ));
-                  })()}
-                  <td className="px-2 py-1 text-right">
-                    {row.price != null && Number.isFinite(row.price)
-                      ? row.price.toFixed(2)
-                      : "—"}
-                  </td>
-                  <td className="px-2 py-1 text-right">{fmtMM(row.marketCapMM)}</td>
-                  <td className="px-2 py-1 text-right">{fmtMM(row.salesMM)}</td>
-                  <td className="px-2 py-1 text-right" title="Average daily volume, millions of shares">{fmtNum(row.adv, 2)}</td>
-                  <td className="px-2 py-1 text-right">{fmtMM(row.dollarVolMM)}</td>
-                  <td className="px-2 py-1 text-right">
-                    {row.peFy2 != null && Number.isFinite(row.peFy2)
-                      ? row.peFy2.toFixed(2)
-                      : "—"}
-                  </td>
-                  <td
-                    className="px-2 py-1 whitespace-nowrap text-muted-foreground"
-                    title={row.nextEarnings
-                      ? `FMP calendar${row.earnTime === "bmo" ? " · pre-market" : row.earnTime === "amc" ? " · after close" : ""} — ${
-                          row.earnStatus === "Confirmed"
-                            ? "confirmed by the company"
-                            : row.earnStatus === "Projected"
-                              ? "FMP's projected date, not yet confirmed by the company"
-                              : "confirmation status unknown"
-                        }`
-                      : ""}
-                    data-testid={`gu-earn-${row.ticker}`}
-                    data-earn-status={row.earnStatus || undefined}
-                  >
-                    {row.nextEarnings == null ? (
-                      "—"
-                    ) : row.earnStatus === "Confirmed" ? (
-                      <span className="text-foreground">
-                        {row.nextEarnings}
-                        <span className="ml-1 text-emerald-400 font-bold">✓</span>
-                      </span>
-                    ) : row.earnStatus === "Projected" ? (
-                      <span className="italic opacity-70">
-                        {row.nextEarnings}
-                        <span className="ml-1 not-italic text-[9px] uppercase tracking-wide">est</span>
-                      </span>
-                    ) : (
-                      row.nextEarnings
-                    )}
-                  </td>
-                  <td
-                    className={`px-2 py-1 text-right font-mono tabular-nums ${
-                      row.earnDays == null ? "text-muted-foreground" : row.earnDays <= 2 ? "text-red-400 font-bold" : row.earnDays <= 7 ? "text-amber-400" : ""
-                    }`}
-                  >
-                    {row.earnDays ?? "—"}
-                  </td>
-                  <td
-                    className="px-2 py-1 font-mono"
-                    data-testid={`global-universe-fund-${row.ticker}`}
-                    title={row.reportedTitle ?? ""}
-                  >
-                    {row.reported ? (
-                      <span className="whitespace-nowrap">
-                        <span className="px-1 rounded bg-primary/10 text-primary">{row.reported}</span>
-                        {row.reportedDate && <span className="ml-1 text-[10px] text-muted-foreground">{shortDay(row.reportedDate)}</span>}
-                        {row.reportedUploadBehind && <span className="ml-1 text-[10px] text-amber-400" title="Uploaded fundamentals are behind this report">●</span>}
-                      </span>
-                    ) : <span className="opacity-50 italic">—</span>}
-                  </td>
-                  {tagColumns.map((c) => (
-                    <TagCell
-                      key={c.id}
-                      row={row}
-                      column={c}
-                      listId={`gu-tag-values-${c.id}`}
-                      className="px-2 py-1"
-                      testId={`gu-tag-${row.ticker}-${c.id}`}
-                    />
-                  ))}
-                  <td />
-                  <td className="px-2 py-1 text-center">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        window.confirm(
-                          `Hide ${row.ticker} (${row.name}) from the global universe?\n\nIt will be excluded from every place that uses the global universe — pair-combo, optimizer "Global" mode, this explorer.\n\nRestorable from the header above.`
-                        ) && excludeTicker("global", row.ticker);
-                      }}
-                      className="text-muted-foreground hover:text-red-700 dark:hover:text-red-400"
-                      title={`Hide ${row.ticker} from global universe`}
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-              {pageRows.length === 0 && (
+              {pageItems
+                ? pageItems.map((d) => (d.kind === "group" ? renderGroupHeader(d) : renderRow(d.row, d.depth)))
+                : pageRows.map((row: any) => renderRow(row))}
+              {sortedRows.length === 0 && (
                 <tr>
                   <td
                     colSpan={99}
@@ -931,23 +1071,25 @@ ${orphans.join(", ")}
       </div>
 
       {/* Pagination */}
-      {!loading && !error && sortedRows.length > PAGE_SIZE && (
+      {!loading && !error && totalPages > 1 && (
         <div className="flex-shrink-0 px-4 py-1.5 border-t border-border bg-card flex items-center gap-2 text-[10px] font-mono">
           <span className="text-muted-foreground">
             Page{" "}
-            <span className="text-foreground font-bold">{page + 1}</span> / {totalPages} (
-            {sortedRows.length.toLocaleString()} rows)
+            <span className="text-foreground font-bold" data-testid="gu-page">{safePage + 1}</span> / <span data-testid="gu-pages">{totalPages}</span> (
+            {sortedRows.length.toLocaleString()} rows{groupDraw ? `, ${groupDraw.length.toLocaleString()} lines with group headers` : ""})
           </span>
           <button
-            onClick={() => setPage((p) => Math.max(0, p - 1))}
-            disabled={page === 0}
+            onClick={() => setPage(Math.max(0, safePage - 1))}
+            disabled={safePage === 0}
+            data-testid="gu-page-prev"
             className="px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-30"
           >
             ← Prev
           </button>
           <button
-            onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
-            disabled={page >= totalPages - 1}
+            onClick={() => setPage(Math.min(totalPages - 1, safePage + 1))}
+            disabled={safePage >= totalPages - 1}
+            data-testid="gu-page-next"
             className="px-2 py-0.5 rounded border border-border bg-background text-muted-foreground hover:text-foreground disabled:opacity-30"
           >
             Next →

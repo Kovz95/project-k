@@ -43,6 +43,13 @@ export const UNIVERSE_GROUP_BY: Hint = {
   note: "Sorting and column filters still apply inside each group. Sorting by a $ ADV column also orders the groups by their total.",
 };
 
+/** Universe › Global "Group by" (docs/universe-group-by-plan.md §12). */
+export const GLOBAL_GROUP_BY: Hint = {
+  does: "Groups the whole filtered list by a classification level. With Nested on, it groups by every level from the top down to the one picked, so the last level shows all of them. With Nested off, it groups by that level only.",
+  read: "Click a group's header to fold or open it. Each header shows how many names it holds and their total market cap, sales and $ ADV. A group with only one group inside shares its header with it.",
+  note: "Sorting and column filters still apply inside each group. Sorting by Mkt Cap, Sales or $ ADV also orders the groups by their total. Pages count header lines too; a group that runs onto the next page repeats its header there, marked continued.",
+};
+
 /** Universe › Global fixed columns (classification columns use the taxonomy labels). */
 export const GLOBAL_COLS = {
   ticker: { label: "Ticker", hint: { does: "Bloomberg / FactSet ticker; click the chart icon to open it in Charts." } },

@@ -1,6 +1,6 @@
 // Reconstructed from recovered-bundle/Universe-s8lkGiqo.js on 2026-06-11
 
-import { useClassTaxonomy, ALL_CLASS_KEYS, visibleClassKey } from "@/lib/classLevels";
+import { useClassTaxonomy, ALL_CLASS_KEYS } from "@/lib/classLevels";
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { useUniverse } from "@/lib/universeContext";
@@ -46,8 +46,8 @@ import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { Hinted } from "@/components/Hinted";
 import type { Hint } from "@/lib/hints/types";
 import { UNIVERSE_COLS, UNIVERSE_GROUP_BY } from "@/lib/universeColumns";
-import { usePersistedState } from "@/lib/persistedState";
-import { useCollapsedGroups } from "@/lib/useCollapsedGroups";
+import { useClassGroupBy } from "@/lib/useClassGroupBy";
+import { GroupByBar } from "@/components/GroupByBar";
 import { allGroupKeys, buildClassGroups, flattenGroups, pathKeysOf, type GroupNode, type GroupSum } from "@/lib/universeGroups";
 import { AddTagColumnButton, TagCell, TagColumnLabel, TagColumnMenu, TagValueDatalists } from "@/components/TagColumns";
 import { isTagKey, tagColumnIdOf, tagFilterKey, tagValueOf, useTagColumns, useTagVersion } from "@/lib/tickerTags";
@@ -251,20 +251,8 @@ export default function Universe() {
   // $ ADV live outside the row, so the column set is rebuilt with those maps.
   // Classification levels the loaded data distinguishes (4 for Bloomberg BICS).
   const tax = useClassTaxonomy();
-  // Group by a classification level (docs/universe-group-by-plan.md). Nested =
-  // every level from the top down to the picked one; off = that level only.
-  const [groupByRaw, setGroupBy] = usePersistedState<string>("reit-viz:universe:groupBy", "none");
-  const [groupNested, setGroupNested] = usePersistedState<boolean>("reit-viz:universe:groupNested", true);
-  // A saved level the data hides (Subsector under BICS) shows as its visible twin.
-  const groupBy: string =
-    groupByRaw === "none" || !(ALL_CLASS_KEYS as string[]).includes(groupByRaw) ? "none" : visibleClassKey(groupByRaw, tax);
-  const groupLevels = useMemo<string[]>(() => {
-    if (groupBy === "none") return [];
-    const at = tax.keys.indexOf(groupBy as (typeof tax.keys)[number]);
-    if (at < 0) return [];
-    return groupNested ? tax.keys.slice(0, at + 1) : [groupBy];
-  }, [groupBy, groupNested, tax]);
-  const groups = useCollapsedGroups("reit-viz:universe:collapsed-v1");
+  // Group by a classification level (docs/universe-group-by-plan.md).
+  const { groupByRaw, groupBy, setGroupBy, groupNested, setGroupNested, groupLevels, groups, atTopLevel } = useClassGroupBy("universe", tax);
   // Reported: the latest actual earnings report (FMP calendar actuals, kept current
   // server-side every 6h — lib/lastReported), uploaded fundamentals in the tooltip.
   const fundPeriods = useFundamentalPeriods();
@@ -504,6 +492,7 @@ export default function Universe() {
         key={ticker.ticker}
         className={`border-b border-border/30 transition-colors ${flashTicker === ticker.ticker ? "bg-primary/20" : rowIdx % 2 === 0 ? "bg-card/30" : ""} ${inFiltered ? "hover:bg-accent/30" : "opacity-40"}`}
         data-testid={`universe-row-${ticker.ticker}`}
+        data-depth={depth}
       >
         <td className="py-1 px-2 text-center">
           {inFiltered && <Check className="w-3 h-3 text-primary" />}
@@ -1095,55 +1084,20 @@ export default function Universe() {
           <option key={t.ticker} value={t.ticker}>{t.name}</option>
         ))}
       </datalist>
-      <div className="flex-shrink-0 flex flex-wrap items-center gap-3 px-3 py-1 border-b border-border bg-card/60 text-[11px]" data-testid="universe-group-bar">
-        <Hinted id="universe-group-by" hint={UNIVERSE_GROUP_BY} span>
-          <label className="inline-flex items-center gap-1.5">
-            <span className="text-muted-foreground">Group by</span>
-            <select
-              value={groupBy}
-              onChange={(e) => setGroupBy(e.target.value)}
-              className="h-6 px-1.5 rounded border border-border bg-background text-[11px] focus:outline-none focus:ring-1 focus:ring-primary"
-              data-testid="universe-group-by"
-            >
-              <option value="none">None</option>
-              {tax.keys.map((k) => (
-                <option key={k} value={k}>{tax.label(k)}</option>
-              ))}
-            </select>
-          </label>
-        </Hinted>
-        {groupBy !== "none" && (
-          <label
-            className="inline-flex items-center gap-1 cursor-pointer"
-            title="On: every level from the top down to the one picked. Off: that level only."
-          >
-            <input
-              type="checkbox"
-              checked={groupNested}
-              onChange={(e) => setGroupNested(e.target.checked)}
-              disabled={tax.keys.indexOf(groupBy as (typeof tax.keys)[number]) === 0}
-              className="h-3 w-3"
-              data-testid="universe-group-nested"
-            />
-            <span>Nested</span>
-          </label>
-        )}
-        {groupTree && groupTree.length > 0 && (
-          <button
-            type="button"
-            onClick={() => groups.toggleAll(groupKeys)}
-            className="h-6 px-2 rounded text-[10px] border border-border text-muted-foreground hover:text-foreground hover:bg-card/80"
-            data-testid="universe-collapse-all"
-          >
-            {groups.allCollapsed(groupKeys) ? "Expand all" : "Collapse all"}
-          </button>
-        )}
-        {groupTree && (
-          <span className="text-[10px] text-muted-foreground" data-testid="universe-group-summary">
-            {groupKeys.length} group{groupKeys.length === 1 ? "" : "s"} · {sortedRows.length} name{sortedRows.length === 1 ? "" : "s"}
-          </span>
-        )}
-      </div>
+      <GroupByBar
+        prefix="universe"
+        levels={tax.keys.map((k) => ({ key: k, label: tax.label(k) }))}
+        groupBy={groupBy}
+        onGroupBy={setGroupBy}
+        nested={groupNested}
+        onNested={setGroupNested}
+        atTopLevel={atTopLevel}
+        groupCount={groupTree ? groupKeys.length : null}
+        nameCount={sortedRows.length}
+        allCollapsed={groups.allCollapsed(groupKeys)}
+        onToggleAll={() => groups.toggleAll(groupKeys)}
+        hint={UNIVERSE_GROUP_BY}
+      />
       <ColumnFilterBar cf={cf} shown={sortedRows.length} total={baseRows.length} className="flex-shrink-0 px-3 py-1 border-b border-border bg-card/60" />
       <div className="flex-1 overflow-auto">
         <table className="w-full text-[11px]">
