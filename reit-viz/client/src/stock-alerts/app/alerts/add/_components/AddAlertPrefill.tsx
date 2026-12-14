@@ -2,6 +2,8 @@
 // Pre-fills Add Alert from its URL, for links from other pages (viz's Charts
 // and screeners, reit-viz/client/src/stock-alerts/viz/create-alert.tsx):
 //   ?ticker=AAPL                 the asset (?ticker=A&ticker2=B: a ratio)
+//   ?ratio=1                     with no ticker: a ratio alert whose pair is left to
+//                                pick (a Scanner ready-made template's Create alert)
 //   ?timeframe=1d                1h | 1d | 1wk | 1mo
 //   ?conditions=[{category,type,params},…]   condition entries (JSON)
 //   ?groups=[{timeframe,conditions},…]       conditions on several timeframes, all
@@ -92,9 +94,11 @@ export function AddAlertPrefill() {
   const done = useRef(false);
 
   const ticker = params.get("ticker")?.trim().toUpperCase() ?? "";
+  // A ratio alert with its pair still to pick: only the conditions come in.
+  const ratioOnly = !ticker && params.get("ratio") === "1";
   useEffect(() => {
-    if (done.current || !ticker) return;
-    if (!symbols && !isError) return; // wait for the symbol list
+    if (done.current || (!ticker && !ratioOnly)) return;
+    if (ticker && !symbols && !isError) return; // wait for the symbol list
     done.current = true;
 
     const ticker2 = params.get("ticker2")?.trim().toUpperCase() ?? "";
@@ -105,7 +109,13 @@ export function AddAlertPrefill() {
 
     store.set(addAlertBulkModeAtom, false);
     store.set(addAlertRatioGroupModeAtom, false);
-    if (ticker2) {
+    if (ratioOnly) {
+      store.set(addAlertIsRatioAtom, true);
+      store.set(addAlertTicker1Atom, "");
+      store.set(addAlertStockName1Atom, "");
+      store.set(addAlertTicker2Atom, "");
+      store.set(addAlertStockName2Atom, "");
+    } else if (ticker2) {
       store.set(addAlertIsRatioAtom, true);
       store.set(addAlertTicker1Atom, a ? a.symbol : "");
       store.set(addAlertStockName1Atom, a ? a.name : "");
@@ -142,10 +152,12 @@ export function AddAlertPrefill() {
     } else if (from && params.get("note")) {
       toast.warning(`Pre-filled from ${from}`, { id: NOTE_TOAST, description: params.get("note"), duration: 20_000 });
     } else if (from) {
-      toast.success(`Pre-filled from ${from}`, { description: "Check it, then press Add alert." });
+      toast.success(`Pre-filled from ${from}`, {
+        description: ratioOnly ? "Pick the two tickers (or a ratio group), then press Add alert." : "Check it, then press Add alert.",
+      });
     }
     router.replace(pathname);
-  }, [ticker, symbols, isError, params, store, router, pathname]);
+  }, [ticker, ratioOnly, symbols, isError, params, store, router, pathname]);
 
   // The long note is about this form: it goes when you leave the page.
   useEffect(() => () => void toast.dismiss(NOTE_TOAST), []);

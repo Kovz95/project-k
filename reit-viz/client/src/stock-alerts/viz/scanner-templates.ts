@@ -89,3 +89,26 @@ export function freshGroups(groups: TimeframeGroup[], newId: () => string = () =
     conditions: g.conditions.map((c) => ({ ...c, id: newId(), params: structuredClone(c.params) })),
   }));
 }
+
+/**
+ * Add Alert, pre-filled with a ready-made pairs template: a ratio alert with the
+ * template's groups (ids dropped), "Alert once per setup" on, and the pair left
+ * to pick (`?ratio=1`, read by AddAlertPrefill). Nothing is saved until "Add alert".
+ */
+export function templateAlertHref(t: BuiltInScannerTemplate): string {
+  const q = new URLSearchParams();
+  q.set("ratio", "1");
+  q.set("timeframe", t.timeframe);
+  q.set(
+    "groups",
+    JSON.stringify(
+      t.timeframeGroups.map((g) => ({
+        timeframe: g.timeframe,
+        conditions: g.conditions.map(({ category, type, params }) => ({ category, type, params })),
+      })),
+    ),
+  );
+  q.set("once", "1");
+  q.set("from", `Scanner template: ${t.name}`);
+  return `/alerts/add?${q.toString()}`;
+}

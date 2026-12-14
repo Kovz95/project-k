@@ -42,7 +42,7 @@ import {
   SelectValue,
 } from "@/stock-alerts/components/ui/select";
 import { Skeleton } from "@/stock-alerts/components/ui/skeleton";
-import { Trash2Icon } from "lucide-react";
+import { BellPlusIcon, Trash2Icon } from "lucide-react";
 import { Timeframe } from "../../../../../server/stockAlerts/gen/price/v1/price";
 import {
   scannerFiltersAtom,
@@ -92,7 +92,8 @@ import {
   useDeleteScannerTemplate,
 } from "@/stock-alerts/lib/hooks/useScannerTemplates";
 import type { SavedTemplate } from "@/stock-alerts/lib/scanner-template-types";
-import { BUILT_IN_PREFIX, BUILT_IN_SCANNER_TEMPLATES, freshGroups } from "@/stock-alerts/viz/scanner-templates";
+import { BUILT_IN_PREFIX, BUILT_IN_SCANNER_TEMPLATES, freshGroups, templateAlertHref } from "@/stock-alerts/viz/scanner-templates";
+import { navigateToSection } from "@/stock-alerts/lib/nav";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
@@ -1049,6 +1050,18 @@ function ScannerTemplateSection() {
             >
               Load
             </Button>
+            {builtIn?.scanMode === "pairs" && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => navigateToSection(templateAlertHref(builtIn))}
+                title="Open Add Alert with these conditions as a ratio alert: pick the pair there"
+                data-testid="scanner-template-create-alert"
+              >
+                <BellPlusIcon className="mr-1 size-4" />
+                Create alert
+              </Button>
+            )}
             <Button
               size="sm"
               variant="destructive"
