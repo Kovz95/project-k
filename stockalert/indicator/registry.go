@@ -259,6 +259,7 @@ func NewDefaultRegistry() *Registry {
 	r.Register("slope", Slope)
 	r.Register("bars_since", BarsSince)
 	r.Register("streak", Streak)
+	r.Register("abs", Abs)
 	// Convergence family (converge.go): is A approaching B, and how soon?
 	r.Register("gap", Gap)
 	r.Register("gap_pct", GapPct)

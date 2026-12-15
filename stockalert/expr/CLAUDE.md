@@ -129,6 +129,8 @@ The UI lets users pick "catalog" conditions from a dropdown instead of writing r
 | `rsi_oversold: 30` | `rsi(14)[-1] < 30` |
 | `rsi_oversold: 25 (21)` | `rsi(21)[-1] < 25` (custom level + period) |
 | `rsi_overbought: 70` | `rsi(14)[-1] > 70` |
+| `rsi_overbought: 75 (21)` | `rsi(21)[-1] > 75` (custom level + period; the period was dropped until 2026-12-15) |
+| `price_near_ma: 50 within 2 (T3)` | `ma_distance_pct(50, ma_type='T3')[-1] < 2`: distance from the line `t3(50)` draws (any MA Add Alert offers; FRAMA and VWMA are computed from the bars) |
 | `macd_bullish_crossover` | `macd(12, 26, 9, type=line)[-1] > macd(12, 26, 9, type=signal)[-1]` |
 | `macd_bearish_crossover` | `macd(12, 26, 9, type=line)[-1] < macd(12, 26, 9, type=signal)[-1]` |
 | `macd_histogram_positive` | `macd(12, 26, 9, type=histogram)[-1] > 0` |
@@ -139,6 +141,12 @@ The UI lets users pick "catalog" conditions from a dropdown instead of writing r
 | `volume_below_average: 0.5x` | `volume_ratio(20)[-1] < 0.5` |
 
 If the input string is NOT a catalog condition, `ExpandCatalogCondition` returns `""` and the evaluator treats it as a raw expression.
+
+It also rewrites a comparison of two comparisons, which the parser can't read, into
+plain and/or (`boolcompare.go`): `((A) != (B))` → `(A and not B) or (not A and B)`,
+and `==` likewise, "not" being the flipped operator. Add Alert's Trend Magic "any
+cross" writes that form. Every path (firing, the Scanner, condition history, the
+scan view's readings, Discord's live values) expands conditions here first.
 
 ---
 
@@ -233,7 +241,12 @@ supertrend(10, multiplier=3.0)[-1]
 ```
 zscore(rsi(14), lookback=20)[-1]          z-score of RSI
 sma(period=20, input=rsi(14))[-1]         SMA applied to RSI values
+abs(pivot_sr(...)[-2])                    an index inside the call is the bar it reads
 ```
+
+An index on a nested operand says which bar it reads: on each bar, `f(x[-2])`
+sees x from one bar earlier than `f(x)` does, and `[-1]` (or none) is the bar itself. Until 2026-12-15 an inner
+index was silently dropped.
 
 ### Arithmetic between operands
 
@@ -254,6 +267,7 @@ function's parentheses (use nested indicators there instead).
 
 ### Transforms (operate on any indicator/column)
 
+`abs` (absolute value per bar),
 `crossover`/`crossunder`/`cross` (true cross detection, 1.0 on the crossing bar),
 `rising`/`falling` (strictly monotonic over N bars), `change` (diff over N),
 `highest`/`lowest` (rolling extreme), `slope` (regression slope), `bars_since`
@@ -488,7 +502,7 @@ either cross), `macd_sr_support_count`,
 
 **Transforms (compose over any operand):**
 `crossover`, `crossunder`, `cross`, `rising`, `falling`, `change`, `highest`,
-`lowest`, `slope`, `bars_since`, `streak`, `gap`, `gap_pct`, `converging`, `bars_to_cross`, `relative_gap`
+`lowest`, `slope`, `bars_since`, `streak`, `abs`, `gap`, `gap_pct`, `converging`, `bars_to_cross`, `relative_gap`
 
 **Indicator response vs history (compose over any operand; see section above):**
 `ind_response_pctile`, `ind_response_ratio`, `ind_leg_price_pct`, `ind_leg_move`,
@@ -600,6 +614,18 @@ This usually means there isn't enough price history to compute the indicator. Fo
 
 **Panic caught as error:**
 Some go-talib functions panic when the data is shorter than the period. The evaluator wraps the call in a recover, so you get an error like `indicator "rsi" panicked (data may be too short)` instead of a crash.
+
+**MA periods:** `kama(20)` and `frama(20)` take 20 as `length`, like every other
+MA (`KAMA(df, length=20)`, Add Alert's form, drops the `df`). Until 2026-12-15 the
+number was dropped, so they ran as KAMA(21) and FRAMA(16), and the MA shortcuts,
+which write `kama(N)`, compared one KAMA with itself. `supertrend_line(10, 2)`
+takes 2 as the multiplier. An MA type an MA-taking function can't compute
+(`ma_distance_pct`, `harsi_ma`, `ma_slope_curve_*`) is an error; it used to be an
+HMA without a word (`indicator.checkMaType`). Tests: `broken_conditions_test.go`.
+
+**Ichimoku lagging span:** `ichimoku_lagging(...)` is the bar's own close, with or
+without `visual=True` (which used to shift it 26 bars back, empty at `[-1]`, so
+Add Alert's four lagging-span conditions never fired).
 
 **Positional param going to wrong key:**
 If you add a new indicator with positional args and it's not in `remapPositionalParams()`, the first positional arg lands in `"period"` and the rest in `"_pos_1"`, `"_pos_2"`, etc. These `_pos_N` keys are deleted before the indicator function is called, so those params are silently lost. Always add a remapping entry for multi-param indicators.

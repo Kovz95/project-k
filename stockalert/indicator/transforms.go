@@ -322,3 +322,15 @@ func Streak(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	}
 	return out, nil
 }
+
+// Abs returns the absolute value of the input on every bar (NaN stays NaN).
+// Args: input. Add Alert's Pivot S/R "near any" and "any crossover" read
+// `abs(pivot_sr(...)[-1]) == 1` / `== 2`.
+func Abs(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	x := resolveInput(data, params)
+	out := make([]float64, len(x))
+	for i, v := range x {
+		out[i] = math.Abs(v)
+	}
+	return out, nil
+}

@@ -390,6 +390,12 @@ func (e *Evaluator) computeSeries(data *indicator.OHLCV, op *Operand, ctx map[st
 			if err != nil {
 				return nil, fmt.Errorf("nested indicator param %q: %w", key, err)
 			}
+			// An index inside the call says which bar it reads: abs(x[-2]) is
+			// x two bars back, so the series moves k−1 bars later. [-1] (and no
+			// index) is the bar itself. Before, any inner index was dropped.
+			if nestedOp.Specifier < -1 {
+				nestedSeries = indicator.Shift(nestedSeries, -nestedOp.Specifier-1)
+			}
 			params["_computed_"+key] = nestedSeries
 			delete(params, key)
 		}

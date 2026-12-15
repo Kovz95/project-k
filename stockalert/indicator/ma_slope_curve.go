@@ -1,7 +1,9 @@
 package indicator
 
 import (
+	"fmt"
 	"math"
+	"strings"
 
 	"github.com/markcheno/go-talib"
 )
@@ -11,7 +13,7 @@ import (
 // accepts the legacy `ma_len` key, and `normalization` accepts `norm_mode`.
 func parseMaSlopeConfig(params map[string]interface{}) maSlopeConfig {
 	return maSlopeConfig{
-		maType:          paramString(params, "ma_type", "EMA"),
+		maType:          strings.ToUpper(paramString(params, "ma_type", "EMA")),
 		period:          paramInt(params, "period", paramInt(params, "ma_len", 50)),
 		slopeLookback:   paramInt(params, "slope_lookback", 3),
 		measure:         paramString(params, "measure", "diff"),
@@ -27,7 +29,32 @@ func parseMaSlopeConfig(params map[string]interface{}) maSlopeConfig {
 	}
 }
 
-// fMa returns MA of src by type (HMA, EMA, SMA, WMA, RMA).
+// checkMaSlopeType refuses an MA type the slope engine can't compute (SMA and
+// EMA are its own; the rest go through fMa).
+func checkMaSlopeType(params map[string]interface{}) error {
+	return checkMaType("ma_slope_curve", parseMaSlopeConfig(params).maType)
+}
+
+// fMaTypes are the MA types fMa computes on a bare series. FRAMA (highs and
+// lows) and VWMA (volume) need more than one series, so they aren't here.
+var fMaTypes = map[string]bool{
+	"SMA": true, "EMA": true, "HMA": true, "WMA": true, "RMA": true, "SMMA": true, "DEMA": true, "TEMA": true,
+	"TRIMA": true, "ZLEMA": true, "ALMA": true, "VIDYA": true, "MCGINLEY": true, "KALMAN": true,
+	"KAMA": true, "LSMA": true, "SLSMA": true, "T3": true,
+}
+
+// checkMaType refuses an MA type fMa can't compute. Before, fMa quietly drew an
+// HMA for any type it didn't know, so "price near the 20 KAMA" measured from an
+// HMA (indicator-set-parity-plan.md §2.5).
+func checkMaType(fn, maType string) error {
+	if !fMaTypes[maType] {
+		return fmt.Errorf("%s: ma_type %q isn't one it can compute", fn, maType)
+	}
+	return nil
+}
+
+// fMa returns MA of src by type (see fMaTypes). Callers check the type first
+// (checkMaType); an unknown one gets an empty line, never a stand-in MA.
 func fMa(src []float64, maType string, maLen int) []float64 {
 	switch maType {
 	case "SMA":
@@ -38,7 +65,7 @@ func fMa(src []float64, maType string, maLen int) []float64 {
 		return computeHMA(src, maLen)
 	case "WMA":
 		return talib.Wma(src, maLen)
-	case "RMA":
+	case "RMA", "SMMA":
 		return RMA(src, maLen)
 	case "DEMA":
 		return talib.Dema(src, maLen)
@@ -56,10 +83,16 @@ func fMa(src []float64, maType string, maLen int) []float64 {
 		return mcginleySeries(src, maLen)
 	case "KALMAN":
 		return kalmanSeries(src, 25.0, 1.0)
-	// Note: VWMA is intentionally omitted — fMa operates on a bare price slice
-	// and has no access to volume. Selecting VWMA here falls through to HMA.
+	case "KAMA":
+		return kamaSeries(src, maLen, 0.666, 0.0645)
+	case "LSMA":
+		return talib.LinearReg(src, maLen)
+	case "SLSMA":
+		return talib.LinearReg(talib.LinearReg(src, maLen), maLen)
+	case "T3":
+		return talib.T3(src, maLen, 0.7)
 	default:
-		return computeHMA(src, maLen)
+		return nanSliceF(len(src))
 	}
 }
 
@@ -295,54 +328,81 @@ func pulseBase(n, warmupIdx int) []float64 {
 
 // MaSlopeCurveMA returns the MA line. Params: ma_len/timeperiod, ma_type, input, slope_lookback, smooth_type, smooth_len, norm_mode, atr_len, slope_thr, curve_thr.
 func MaSlopeCurveMA(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	if err := checkMaSlopeType(params); err != nil {
+		return nil, err
+	}
 	ma, _, _, _, _, _, _, _, _ := maSlopeCurveCalc(data, params)
 	return ma, nil
 }
 
 // MaSlopeCurveSlope returns the normalized slope series.
 func MaSlopeCurveSlope(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	if err := checkMaSlopeType(params); err != nil {
+		return nil, err
+	}
 	_, slope, _, _, _, _, _, _, _ := maSlopeCurveCalc(data, params)
 	return slope, nil
 }
 
 // MaSlopeCurveCurve returns the normalized curvature series.
 func MaSlopeCurveCurve(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	if err := checkMaSlopeType(params); err != nil {
+		return nil, err
+	}
 	_, _, curve, _, _, _, _, _, _ := maSlopeCurveCalc(data, params)
 	return curve, nil
 }
 
 // MaSlopeCurveTurnUp returns 1 on slope turn-up pulse bars, 0 otherwise.
 func MaSlopeCurveTurnUp(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	if err := checkMaSlopeType(params); err != nil {
+		return nil, err
+	}
 	_, _, _, turnUp, _, _, _, _, _ := maSlopeCurveCalc(data, params)
 	return turnUp, nil
 }
 
 // MaSlopeCurveTurnDn returns 1 on slope turn-down pulse bars, 0 otherwise.
 func MaSlopeCurveTurnDn(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	if err := checkMaSlopeType(params); err != nil {
+		return nil, err
+	}
 	_, _, _, _, turnDn, _, _, _, _ := maSlopeCurveCalc(data, params)
 	return turnDn, nil
 }
 
 // MaSlopeCurveBendUp returns 1 on curvature bend-up pulse bars, 0 otherwise.
 func MaSlopeCurveBendUp(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	if err := checkMaSlopeType(params); err != nil {
+		return nil, err
+	}
 	_, _, _, _, _, bendUp, _, _, _ := maSlopeCurveCalc(data, params)
 	return bendUp, nil
 }
 
 // MaSlopeCurveBendDn returns 1 on curvature bend-down pulse bars, 0 otherwise.
 func MaSlopeCurveBendDn(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	if err := checkMaSlopeType(params); err != nil {
+		return nil, err
+	}
 	_, _, _, _, _, _, bendDn, _, _ := maSlopeCurveCalc(data, params)
 	return bendDn, nil
 }
 
 // MaSlopeCurveEarlyUp returns 1 on early bend-up pulse bars, 0 otherwise.
 func MaSlopeCurveEarlyUp(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	if err := checkMaSlopeType(params); err != nil {
+		return nil, err
+	}
 	_, _, _, _, _, _, _, earlyUp, _ := maSlopeCurveCalc(data, params)
 	return earlyUp, nil
 }
 
 // MaSlopeCurveEarlyDn returns 1 on early bend-down pulse bars, 0 otherwise.
 func MaSlopeCurveEarlyDn(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	if err := checkMaSlopeType(params); err != nil {
+		return nil, err
+	}
 	_, _, _, _, _, _, _, _, earlyDn := maSlopeCurveCalc(data, params)
 	return earlyDn, nil
 }
