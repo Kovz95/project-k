@@ -12,7 +12,14 @@ import (
 func HMA(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 20)
 	input := resolveInput(data, params)
-	return computeHMA(input, period), nil
+	return blankFirst(computeHMA(input, period), hmaLookback(period)), nil
+}
+
+// hmaLookback is the bars computeHMA needs before a reading: the full WMA's, then the √n WMA's over 2·WMA(n/2) −
+// WMA(n). Before it computeHMA gives go-talib's zeros, then a stretch where the full WMA is still 0, so the HMA there
+// is twice the half-length WMA (79.8 on a price of 100) (warmup.go).
+func hmaLookback(period int) int {
+	return (period - 1) + (int(math.Sqrt(float64(period))) - 1)
 }
 
 // computeHMA is the core HMA algorithm, usable by other indicators.
@@ -296,6 +303,13 @@ func MASpreadZscore(data *OHLCV, params map[string]interface{}) ([]float64, erro
 	default:
 		ma = talib.Sma(price, maLength)
 	}
+	// The average's warm-up is go-talib's zeros, which made the spread the price itself there, and the z-score's
+	// windows averaged it in for their first 19 bars. Empty, the windows wait for a full one (warmup.go).
+	if maType == "HMA" {
+		ma = blankFirst(ma, hmaLookback(maLength))
+	} else {
+		ma = blankFirst(ma, maLength-1)
+	}
 
 	n := len(price)
 	spread := make([]float64, n)
@@ -509,7 +523,9 @@ func SlopeSMA(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 20)
 	input := resolveInput(data, params)
 	sma := talib.Sma(input, period)
-	return Gradient(sma), nil
+	// Gradient's first reading needs the average on the bar before: a slope taken across its warm-up's zeros was
+	// hundreds of times off.
+	return blankFirst(Gradient(sma), period), nil
 }
 
 // SlopeEMA computes the gradient of EMA.
@@ -518,7 +534,7 @@ func SlopeEMA(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 20)
 	input := resolveInput(data, params)
 	ema := talib.Ema(input, period)
-	return Gradient(ema), nil
+	return blankFirst(Gradient(ema), period), nil
 }
 
 // SlopeHMA computes the gradient of HMA.
@@ -527,5 +543,5 @@ func SlopeHMA(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 20)
 	input := resolveInput(data, params)
 	hma := computeHMA(input, period)
-	return Gradient(hma), nil
+	return blankFirst(Gradient(hma), hmaLookback(period)+1), nil
 }

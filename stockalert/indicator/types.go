@@ -34,6 +34,23 @@ func (o *OHLCV) Slice(end int) *OHLCV {
 	return s
 }
 
+// From returns the OHLCV from bar start on, sharing the original's arrays like Slice. A column that doesn't cover
+// every close (a caller that loaded closes only) is left out.
+func (o *OHLCV) From(start int) *OHLCV {
+	n := len(o.Close)
+	cut := func(c []float64) []float64 {
+		if len(c) != n {
+			return nil
+		}
+		return c[start:]
+	}
+	s := &OHLCV{Open: cut(o.Open), High: cut(o.High), Low: cut(o.Low), Close: o.Close[start:], Volume: cut(o.Volume)}
+	if len(o.Dates) == n {
+		s.Dates = o.Dates[start:]
+	}
+	return s
+}
+
 // Len returns the number of bars in the OHLCV data.
 func (o *OHLCV) Len() int {
 	return len(o.Close)

@@ -50,7 +50,9 @@ func RSI(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 func ROC(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 10)
 	input := resolveInput(data, params)
-	return nanFillLeadingWarmup(talib.Roc(input, period)), nil
+	// TA-Lib's lookback exactly: ROC is 0 wherever the value is unchanged, and blanking every leading 0 emptied a ROC of
+	// a flat start (a ROC of rsi(14) on a steady rise, where RSI stays at 100) for good.
+	return blankFirst(talib.Roc(input, period), period), nil
 }
 
 // ATR computes Average True Range.
@@ -71,7 +73,8 @@ func CCI(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 // Params: timeperiod (int, default 14).
 func WILLR(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 14)
-	return nanFillLeadingWarmup(talib.WillR(data.High, data.Low, data.Close, period)), nil
+	// TA-Lib's lookback exactly: %R is 0 on a close at the window's high.
+	return blankFirst(talib.WillR(data.High, data.Low, data.Close, period), period-1), nil
 }
 
 // MADistancePct returns the absolute percent distance of the price from a
@@ -131,6 +134,10 @@ func maForDistance(data *OHLCV, params map[string]interface{}, price []float64, 
 	}
 	if err := checkMaType("ma_distance_pct", maType); err != nil {
 		return nil, err
+	}
+	if maType == "HMA" {
+		// The line hma(n) draws: empty until it has a reading (hmaLookback), not twice the half-length WMA.
+		return blankFirst(fMa(price, maType, period), hmaLookback(period)), nil
 	}
 	return fMa(price, maType, period), nil
 }

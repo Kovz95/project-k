@@ -1,15 +1,13 @@
 package indicator
 
-import (
-	"math"
+import "math"
 
-	"github.com/markcheno/go-talib"
-)
-
-// donchianMid computes (highest high + lowest low) / 2 over the given period.
+// donchianMid computes (highest high + lowest low) / 2 over the given period, empty for the first period−1 bars.
+// Every Ichimoku line comes from it, so Span A is empty until the Kijun exists (it averaged a 0 Kijun into its
+// first bars, half the price) and the cloud until Span B does: math.Max and math.Min keep a NaN.
 func donchianMid(high, low []float64, period int) []float64 {
-	hh := talib.Max(high, period)
-	ll := talib.Min(low, period)
+	hh := donchianHigh(high, period)
+	ll := donchianLow(low, period)
 	out := make([]float64, len(high))
 	for i := range out {
 		out[i] = (hh[i] + ll[i]) / 2
@@ -138,7 +136,9 @@ func IchimokuCloudSignal(data *OHLCV, params map[string]interface{}) ([]float64,
 
 	out := make([]float64, len(spanA))
 	for i := range out {
-		if spanA[i] > spanB[i] {
+		if math.IsNaN(spanA[i]) || math.IsNaN(spanB[i]) {
+			out[i] = math.NaN()
+		} else if spanA[i] > spanB[i] {
 			out[i] = 1
 		} else if spanA[i] < spanB[i] {
 			out[i] = -1

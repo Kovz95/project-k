@@ -401,23 +401,63 @@ func (e *Evaluator) computeSeries(data *indicator.OHLCV, op *Operand, ctx map[st
 		}
 	}
 
-	// Catch panics from go-talib when data is too short for the period
-	var (
-		series  []float64
-		callErr error
-	)
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				callErr = fmt.Errorf("indicator %q panicked (data may be too short): %v", name, r)
-			}
-		}()
-		series, callErr = fn(data, params)
-	}()
-	if callErr != nil {
-		return nil, callErr
+	if lead := nestedLead(data, params); lead > 0 {
+		return callFromFirstReading(name, fn, data, params, lead)
 	}
-	return series, nil
+	return callIndicator(name, fn, data, params)
+}
+
+// callIndicator runs one registry function, turning a go-talib panic (data too short for the period) into an error.
+func callIndicator(name string, fn indicator.IndicatorFunc, data *indicator.OHLCV, params map[string]interface{}) (series []float64, callErr error) {
+	defer func() {
+		if r := recover(); r != nil {
+			series, callErr = nil, fmt.Errorf("indicator %q panicked (data may be too short): %v", name, r)
+		}
+	}()
+	return fn(data, params)
+}
+
+// nestedLead is how many bars the nested inputs (params["_computed_*"]) have no reading for before their first one:
+// an indicator's warm-up, like rsi(14)'s first 14 bars. 0 when there are none, or one isn't a series of every bar.
+func nestedLead(data *indicator.OHLCV, params map[string]interface{}) int {
+	lead := 0
+	for k, v := range params {
+		if !strings.HasPrefix(k, "_computed_") {
+			continue
+		}
+		s, ok := v.([]float64)
+		if !ok || len(s) != data.Len() {
+			return 0
+		}
+		lead = max(lead, indicator.LeadingNaN(s))
+	}
+	return lead
+}
+
+// callFromFirstReading runs a function on nested inputs from their first reading on, with the bars before it empty.
+// Many functions keep a running sum (go-talib's WMA, STDDEV, LINEARREG…), which one NaN turns into NaN for every bar
+// after: hma(input=rsi(14)) had no value at all. Run on the bars from the first reading, they give what they give on
+// a price series that starts there. A function that doesn't answer with one value per bar it was given runs on every
+// bar, as before.
+func callFromFirstReading(name string, fn indicator.IndicatorFunc, data *indicator.OHLCV, params map[string]interface{}, lead int) ([]float64, error) {
+	n := data.Len()
+	if lead >= n {
+		return nanSeries(n), nil
+	}
+	trimmed := make(map[string]interface{}, len(params))
+	for k, v := range params {
+		if s, ok := v.([]float64); ok && strings.HasPrefix(k, "_computed_") {
+			v = s[lead:]
+		}
+		trimmed[k] = v
+	}
+	part, err := callIndicator(name, fn, data.From(lead), trimmed)
+	if err != nil || len(part) != n-lead {
+		return callIndicator(name, fn, data, params)
+	}
+	out := nanSeries(n)
+	copy(out[lead:], part)
+	return out, nil
 }
 
 // applyArith combines two scalars with a binary arithmetic operator. NaN inputs
