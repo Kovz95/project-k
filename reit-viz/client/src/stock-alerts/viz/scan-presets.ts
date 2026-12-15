@@ -33,13 +33,20 @@ export function chartsKeyOf(d: HandoffIndicator): string | null {
   return null;
 }
 
-/** Whether Charts draws this engine function the same way (the indicator list), and why not when it doesn't. */
+/** Running totals: the list calls them `same` (one formula), but the level depends on the first bar read. Charts' line
+ *  starts at the stock's first bar and the scan's at its own window, so this view draws the scan's. */
+const RUNNING_TOTALS: Record<string, string> = {
+  obv: "OBV is a running total: Charts' starts at the stock's first bar and the scan's at its own window, so their levels differ",
+};
+
+/** Whether Charts draws this engine function the same way (the indicator list) with the scan's numbers, and why not
+ *  when it doesn't. */
 export function sameInCharts(name: string, d: HandoffIndicator): { same: true } | { same: false; why: string } {
   const fn = ALIASES[name] ?? name;
   const key = chartsKeyOf(d);
   const e = ENTRIES.find((x) => x.engine?.includes(fn) && !!key && !!x.charts?.includes(key));
   if (!e) return { same: false, why: "Charts has no indicator that gives the same numbers" };
-  if (e.status === "same") return { same: true };
+  if (e.status === "same") return RUNNING_TOTALS[fn] ? { same: false, why: RUNNING_TOTALS[fn] } : { same: true };
   if (e.status === "differs") return { same: false, why: `Charts' ${e.label} differs. ${e.note ?? ""}`.trim() };
   return { same: false, why: `Charts' ${e.label} isn't checked against the engine yet` };
 }

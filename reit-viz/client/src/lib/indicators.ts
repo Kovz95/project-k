@@ -577,6 +577,8 @@ export interface OhlcBar {
   high: number;
   low: number;
   close: number;
+  /** Shares traded, where the source has them (lib/candleIndicators: OBV and VWAP read it). */
+  volume?: number;
 }
 
 /** Wilder True Range per bar: max(H-L, |H-prevClose|, |L-prevClose|).

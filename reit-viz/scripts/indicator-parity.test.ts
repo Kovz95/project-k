@@ -9,6 +9,10 @@ import fs from "node:fs";
 import catalog from "../shared/indicatorCatalog.json";
 import { FIXTURE, buildFixture, bridgeSeries, ratioOf, readParity, serialise } from "./indicator-parity-fixture";
 import { framaSeries, t3Series } from "@/lib/maEngine";
+import { computeATR, computeStochastic, type OhlcBar } from "@/lib/indicators";
+import { atrLine, candlesUnder, indicatorBars, obvLine, periodVolume, sourceNote, stochLines, volumesOf, vwapLine } from "@/lib/candleIndicators";
+import { downsampleOhlc } from "@/lib/chartFrequency";
+import { resampleIndicatorBars } from "@/lib/indicatorRegistry";
 
 test("indicator_parity.json is what Charts' code computes today", () => {
   const want = serialise(buildFixture(bridgeSeries()));
@@ -62,4 +66,62 @@ test("T3: TA-Lib's warm-up, empty before bar 6×(length−1), and nothing on a s
   assert.ok(t3.slice(0, 42).every((v) => v === null));
   near(t3.slice(42, 46), [105.50308540749779, 108.19069903913248, 110.91359185175332, 113.47175194212292], "bar 42 +");
   assert.ok(t3Series(mid.slice(0, 42), 8).every((v) => v === null));
+});
+
+// ATR, Stochastic, OBV and VWAP (lib/candleIndicators): the fixture proves them on candles; these pin the rest.
+const day = (i: number) => `2026-11-${String(2 + i).padStart(2, "0")}`;
+const closes = [10, 11, 10.5, 12, 11.5, 13, 12, 14, 13.5, 15, 14, 16, 15.5, 17, 16, 18, 17.5, 19, 18, 20].map((value, i) => ({ time: day(i), value }));
+
+test("without candles, ATR and the Stochastic are the close-only lines Charts drew before, marked (close only)", () => {
+  const src = indicatorBars(closes, null);
+  assert.equal(src.candles, false);
+  assert.deepEqual(atrLine(src.bars, 5), computeATR(closes, 5));
+  assert.deepEqual(stochLines(src.bars, 5, 3), computeStochastic(closes, 5, 3));
+  assert.equal(sourceNote(false, false, false), " (close only)");
+});
+
+test("candles count only when they match the line bar for bar", () => {
+  const candles: OhlcBar[] = closes.map((p) => ({ time: p.time, open: p.value, high: p.value + 1, low: p.value - 1, close: p.value }));
+  assert.equal(indicatorBars(closes, candles).candles, true);
+  assert.equal(indicatorBars(closes, candles.slice(1)).candles, false);
+  // candlesUnder picks the line's own bars out of a longer set, and gives up on a point with none.
+  assert.deepEqual(candlesUnder(closes.slice(2, 5), candles), candles.slice(2, 5));
+  assert.equal(candlesUnder([...closes.slice(0, 3), { time: "2026-12-31", value: 1 }], candles), null);
+});
+
+test("OBV and VWAP use volume only when it reaches the last bar; a gap before that trades nothing", () => {
+  const bar = (time: string, close: number, volume?: number): OhlcBar => ({ time, open: close, high: close + 1, low: close - 1, close, ...(volume === undefined ? {} : { volume }) });
+  const full = [bar("a", 10, 100), bar("b", 11, 200), bar("c", 10.5, 50), bar("d", 12, 300)];
+  assert.deepEqual(obvLine(full).line.map((p) => p.value), [100, 300, 250, 550]); // TA-Lib starts at the first volume
+  const gap = [bar("a", 10, 100), bar("b", 11), bar("c", 10.5, 50), bar("d", 12, 300)];
+  assert.deepEqual(volumesOf(gap), [100, 0, 50, 300]);
+  // The stored volume stops before the last bar (the days added after the workbook's last day): none of it is used.
+  const stale = [bar("a", 10, 100), bar("b", 11, 200), bar("c", 10.5), bar("d", 12)];
+  assert.equal(volumesOf(stale), null);
+  const o = obvLine(stale);
+  assert.equal(o.volume, false);
+  assert.deepEqual(o.line.map((p) => p.value), [1, 2, 1, 2]);
+  assert.equal(sourceNote(true, true, o.volume), " (no volume)");
+  // VWAP: (H+L+C)/3 = C here, weighted by volume over the window; equal weights without volume.
+  const v = vwapLine(full, 2);
+  assert.equal(v.volume, true);
+  assert.deepEqual(v.line.map((p) => p.value), [(10 * 100 + 11 * 200) / 300, (11 * 200 + 10.5 * 50) / 250, (10.5 * 50 + 12 * 300) / 350]);
+  assert.deepEqual(vwapLine(stale, 2).line.map((p) => p.value), [10.5, 10.75, 11.25]);
+  // A window that traded nothing has no reading, as the engine's is NaN (the pair's ratio candles carry volume 0).
+  assert.deepEqual(vwapLine([bar("a", 10, 0), bar("b", 11, 0), bar("c", 12, 5)], 2).line.map((p) => p.time), ["c"]);
+});
+
+test("a week's volume is its days' sum, and none once its last day has none", () => {
+  assert.equal(periodVolume(undefined, 5), 5);
+  assert.equal(periodVolume(5, 7), 12);
+  assert.equal(periodVolume(12, undefined), undefined);
+  const days: OhlcBar[] = [
+    { time: "2026-12-07", open: 1, high: 2, low: 0.5, close: 1.5, volume: 10 },
+    { time: "2026-12-08", open: 1.5, high: 3, low: 1, close: 2, volume: 20 },
+    { time: "2026-12-14", open: 2, high: 2.5, low: 1.5, close: 2.2, volume: 5 },
+    { time: "2026-12-15", open: 2.2, high: 2.4, low: 2, close: 2.3 },
+  ];
+  for (const weeks of [downsampleOhlc(days, "weekly"), resampleIndicatorBars(days, "weekly")]) {
+    assert.deepEqual(weeks.map((w) => [w.time, w.volume]), [["2026-12-08", 30], ["2026-12-15", undefined]]);
+  }
 });

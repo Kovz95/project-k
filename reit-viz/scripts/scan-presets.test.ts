@@ -68,13 +68,14 @@ test("what Charts draws the same is carried as its own indicator; the rest stay 
   assert.deepEqual(Object.keys(p.linked).sort(), ["harsi_charts_rsi(14)", "hma(20)", "macd_line(12,26,9)", "macd_signal(12,26,9)", "rsi(14)", "sma(50)"]);
   // The numbers the conditions compare with, on the carried indicators' own panes.
   assert.deepEqual(p.indicators.subLevels, { "rsi#s1": [30], "harsi#s2": [0] });
-  // OBV differs in Charts; the weekly EMA is read from weekly bars; volume ratio has no Charts indicator.
+  // OBV is a running total, so Charts' level isn't the scan's; the weekly EMA is read from weekly bars; volume ratio
+  // has no Charts indicator.
   const why = Object.fromEntries(p.engineLines.map((l) => [l.line.label, l.why]));
   assert.deepEqual(Object.keys(why).sort(), ["ema(20)_weekly", "obv", "volume_ratio(20)"]);
-  assert.match(why["obv"], /Charts' OBV differs/);
+  assert.match(why["obv"], /running total/);
   assert.match(why["ema(20)_weekly"], /weekly bars/);
   assert.match(why["volume_ratio(20)"], /no indicator/);
-  assert.ok(!p.presets.some((x) => x.name === "obv"), "a line Charts draws differently is never added");
+  assert.ok(!p.presets.some((x) => x.name === "obv"), "a line whose numbers aren't the scan's is never added");
   // The engine's own lines off the candles go in panes of their own, with their levels.
   assert.deepEqual(p.supplied.map((s) => [s.key, s.lines.map((l) => l.label), s.levels]), [["volume_ratio", ["volume_ratio(20)"], [1.5]], ["obv", ["obv"], [0]]]);
   assert.deepEqual(p.supplied[0].lines[0].data, [
@@ -82,6 +83,12 @@ test("what Charts draws the same is carried as its own indicator; the rest stay 
     { time: "2026-12-11", value: 2 },
     { time: "2026-12-14", value: 3 },
   ]);
+});
+
+test("an entry the list says differs is the engine's line, with how it differs", () => {
+  const z = sameInCharts("zscore", { kind: "registry", id: "zscore", params: { period: 63 } });
+  assert.equal(z.same, false);
+  assert.match((z as { why: string }).why, /^Charts' Z-score differs\./);
 });
 
 test("every condition Add Alert offers: an indicator is carried exactly when the list says Charts draws it the same", () => {

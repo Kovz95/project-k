@@ -131,6 +131,11 @@ func TestIndicatorParity(t *testing.T) {
 			compared := 0
 			for k, w := range want {
 				if w == nil {
+					// No reading on either side (VWAP over ratio candles, which trade nothing) is agreement; Charts
+					// empty where the engine reads (a warm-up) is skipped, and the count below catches too many.
+					if math.IsNaN(tail[k]) {
+						compared++
+					}
 					continue
 				}
 				compared++

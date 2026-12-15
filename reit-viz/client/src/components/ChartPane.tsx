@@ -35,13 +35,11 @@ import {
   computeHeikinAshi,
   computeHASignals,
   computeBollingerBands,
-  computeATR,
-  computeVWAP,
   computeROC,
   computeStochastic,
   rollingAutocorrOfSeries,
-  computeOBV,
 } from "@/lib/indicators";
+import { atrLine, candlesUnder, indicatorBars, obvLine, sourceNote, stochLines, vwapLine, VWAP_PERIOD } from "@/lib/candleIndicators";
 import type { HASmoothConfig, OhlcBar } from "@/lib/indicators";
 import { rollingZScoreOfSeries, rollingPercentileOfSeries } from "@/lib/quantIndicators";
 import {
@@ -1199,6 +1197,7 @@ function SubIndicatorChart({
   freqSources,
   closeData,
   ohlcBars,
+  ownCandles = null,
   fullDates,
   spacerTimes,
   activeIndicators,
@@ -1244,6 +1243,9 @@ function SubIndicatorChart({
   /** Raw price OHLC bars for the active ticker — used by registry pane
    *  indicators (ADX, CCI, …) that need real high/low, not close-only. */
   ohlcBars: OhlcBar[];
+  /** The stock's own candles under `closeData`, one per point, when that line is its close (else null): ATR,
+   *  Stochastic and OBV read them as the alert engine does (lib/candleIndicators). */
+  ownCandles?: OhlcBar[] | null;
   /** Global trading-date axis — used for the invisible spacer so the sub-chart
    *  shares identical logical indices with the parent pane (see below). */
   fullDates: string[];
@@ -1657,24 +1659,32 @@ function SubIndicatorChart({
       }
     }
 
+    // ATR, Stochastic and OBV read the stock's own candles (resampled with the closes for a W/M instance), as the
+    // alert engine does; any other line stands in as o=h=l=c bars, and says so (lib/candleIndicators).
+    const candleBarsFor = (eff: ReturnType<typeof effectiveFreq>) => {
+      const input = eff && freqSources ? (freqSources.close(eff) as unknown as typeof closeData) : closeData;
+      const candles = ownCandles && eff ? resampleIndicatorBars(ownCandles, eff as "weekly" | "monthly") : ownCandles;
+      return indicatorBars(input, candles);
+    };
+
     // ── ATR (one line per instance: period × compute frequency) ──
     if (indKey === "atr" && instances.length > 0) {
       let atrIdx = 0;
       for (const inst of instances) {
         const eff = effectiveFreq(frequency, inst);
-        const input = eff && freqSources ? (freqSources.close(eff) as unknown as typeof closeData) : closeData;
+        const src = candleBarsFor(eff);
         for (const p of indicatorPeriods(inst.params.period as number | number[] | undefined)) {
-          const atrData = computeATR(input, p);
+          const atrData = atrLine(src.bars, p);
           if (!atrData.length) continue;
-          const atrLine = chart.addSeries(LineSeries, {
+          const atrSeries = chart.addSeries(LineSeries, {
             color: shadeHex(IC.atr, atrIdx),
             lineWidth: 1,
-            title: `ATR ${p}${freqSuffix(eff)}${baseLabel}`,
+            title: `ATR ${p}${freqSuffix(eff)}${sourceNote(src.candles, false, false)}${baseLabel}`,
           });
-          atrLine.setData(atrData);
-          applyInstChrome(atrLine, inst);
-          subSeriesList.push(atrLine);
-          if (!firstSubSeries) firstSubSeries = atrLine;
+          atrSeries.setData(atrData as { time: Time; value: number }[]);
+          applyInstChrome(atrSeries, inst);
+          subSeriesList.push(atrSeries);
+          if (!firstSubSeries) firstSubSeries = atrSeries;
           chart.timeScale().fitContent();
           atrIdx++;
         }
@@ -1728,18 +1738,18 @@ function SubIndicatorChart({
       let refSpan: { time: Time; value: number }[] = [];
       instances.forEach((inst, ii) => {
         const eff = effectiveFreq(frequency, inst);
-        const input = eff && freqSources ? (freqSources.close(eff) as unknown as typeof closeData) : closeData;
+        const src = candleBarsFor(eff);
         const kPeriod = typeof inst.params.kPeriod === "number" ? inst.params.kPeriod : 14;
         const dPeriod = typeof inst.params.dPeriod === "number" ? inst.params.dPeriod : 3;
-        const stoch = computeStochastic(input, kPeriod, dPeriod);
+        const stoch = stochLines(src.bars, kPeriod, dPeriod);
         if (stoch.k.length === 0) return;
         const sfx = freqSuffix(eff);
         const kLine = chart.addSeries(LineSeries, {
           color: shadeHex(IC.stoch_k, ii),
           lineWidth: 1,
-          title: `%K(${kPeriod})${sfx}${baseLabel}`,
+          title: `%K(${kPeriod})${sfx}${sourceNote(src.candles, false, false)}${baseLabel}`,
         });
-        kLine.setData(stoch.k);
+        kLine.setData(stoch.k as { time: Time; value: number }[]);
         tagLine(kLine, `${instLinePrefix(ii, inst.iid)}k`, "%K");
         applyInstChrome(kLine, inst);
         subSeriesList.push(kLine);
@@ -1752,7 +1762,7 @@ function SubIndicatorChart({
             title: `%D(${dPeriod})${sfx}`,
             crosshairMarkerVisible: false,
           });
-          dLine.setData(stoch.d);
+          dLine.setData(stoch.d as { time: Time; value: number }[]);
           tagLine(dLine, `${instLinePrefix(ii, inst.iid)}d`, "%D");
           applyInstChrome(dLine, inst);
           subSeriesList.push(dLine);
@@ -1784,18 +1794,18 @@ function SubIndicatorChart({
     if (indKey === "obv" && instances.length > 0) {
       instances.forEach((inst, ii) => {
         const eff = effectiveFreq(frequency, inst);
-        const input = eff && freqSources ? (freqSources.close(eff) as unknown as typeof closeData) : closeData;
-        const obvData = computeOBV(input);
-        if (obvData.length === 0) return;
-        const obvLine = chart.addSeries(LineSeries, {
+        const src = candleBarsFor(eff);
+        const obv = obvLine(src.bars);
+        if (src.bars.length < 2) return;
+        const obvSeries = chart.addSeries(LineSeries, {
           color: shadeHex(IC.obv, ii),
           lineWidth: 1,
-          title: `OBV${freqSuffix(eff) ? ` ${freqSuffix(eff)}` : ""}${baseLabel}`,
+          title: `OBV${freqSuffix(eff) ? ` ${freqSuffix(eff)}` : ""}${sourceNote(src.candles, true, obv.volume)}${baseLabel}`,
         });
-        obvLine.setData(obvData);
-        applyInstChrome(obvLine, inst);
-        subSeriesList.push(obvLine);
-        if (!firstSubSeries) firstSubSeries = obvLine;
+        obvSeries.setData(obv.line as { time: Time; value: number }[]);
+        applyInstChrome(obvSeries, inst);
+        subSeriesList.push(obvSeries);
+        if (!firstSubSeries) firstSubSeries = obvSeries;
         chart.timeScale().fitContent();
       });
     }
@@ -2263,7 +2273,7 @@ function SubIndicatorChart({
       chartRef.current = null;
       try { chart.remove(); } catch {}
     };
-  }, [closeData, ohlcBars, fullDates, spacerTimes, activeIndicators, type, indKey, instances, freqSources, baseLabel, lookbackEntries, parentChart, IC, gridColor, gridVertColor, gridMinorColor, frequency, overlayDef, sourceData, sourceLineLabel, onPrimaryData, subTransform, subTransformWindow, supplied]);
+  }, [closeData, ohlcBars, ownCandles, fullDates, spacerTimes, activeIndicators, type, indKey, instances, freqSources, baseLabel, lookbackEntries, parentChart, IC, gridColor, gridVertColor, gridMinorColor, frequency, overlayDef, sourceData, sourceLineLabel, onPrimaryData, subTransform, subTransformWindow, supplied]);
 
   // Toolbar "Labels"/"Px line" state applied to the LIVE series (no rebuild):
   // runs after the creation effect (definition order) so a fresh chart gets
@@ -5106,11 +5116,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       const ownCandles: OhlcBar[] | null = (() => {
         const ps = primarySeries as { metric?: string; ticker?: string };
         if (dataTransform !== "raw" || ps.metric !== "close" || ps.ticker !== activeTicker) return null;
-        const bars = Array.isArray(paneOhlcData) ? (paneOhlcData as OhlcBar[]) : [];
-        if (bars.length === 0) return null;
-        const byTime = new Map<string, OhlcBar>(bars.map((b) => [String(b.time), b]));
-        const out: (OhlcBar | undefined)[] = closeData.map((d: { time: unknown }) => byTime.get(String(d.time)));
-        return out.every((b): b is OhlcBar => !!b) ? out : null;
+        return candlesUnder(closeData, paneOhlcData);
       })();
       const candleOptsFor = (freq: MaFreqOpt, src: typeof closeData): MaOptions | undefined => {
         if (!ownCandles) return undefined;
@@ -5187,16 +5193,19 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       });
 
       // ── VWAP ── (overlay on main chart)
+      // The alert engine's rolling VWAP on the stock's candles and volume (lib/candleIndicators); without them the line's
+      // own values, equally weighted, stand in and say so.
       if (activeIndicators.vwap) {
-        const vwapData = computeVWAP(closeData);
-        if (vwapData.length > 0) {
+        const src = indicatorBars(closeData, ownCandles);
+        const vwap = vwapLine(src.bars, VWAP_PERIOD);
+        if (vwap.line.length > 0) {
           const s = chart.addSeries(LineSeries, {
             color: IC.vwap,
             lineWidth: 1,
-            title: `VWAP${baseLabel}`,
+            title: `VWAP ${VWAP_PERIOD}${sourceNote(src.candles, true, vwap.volume)}${baseLabel}`,
             lineStyle: LineStyle.LargeDashed,
           });
-          s.setData(vwapData);
+          s.setData(vwap.line as { time: Time; value: number }[]);
           indicatorSeriesRef.current.push(s);
         }
       }
@@ -6652,6 +6661,11 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   // the same bars the pane displays.
   const primaryForSub = freqPaneSeries.find((s: any) => s.visible && s.data.length > 0);
   const subCloseData = primaryForSub ? primaryForSub.data : [];
+  // The stock's own candles under that line (the pane's, at the close series' frequency), when it is the stock's close.
+  const subOwnCandles = useMemo(
+    () => (primaryForSub && primaryForSub.metric === "close" && primaryForSub.ticker === activeTicker ? candlesUnder(subCloseData, freqOhlcData) : null),
+    [primaryForSub, subCloseData, activeTicker, freqOhlcData],
+  );
   const subBaseLabel = primaryForSub && primaryForSub.metric !== "close" ? ` (${primaryForSub.metric})` : "";
 
   // Shared per-frequency resample cache for every sub-pane instance: five
@@ -7109,6 +7123,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
               onTransformSetting={onSubTransformChange ? (s) => onSubTransformChange(st, s) : undefined}
               closeData={subCloseData}
               ohlcBars={ohlcBars}
+              ownCandles={subOwnCandles}
               fullDates={fullDates}
               spacerTimes={spacerTimes}
               activeIndicators={activeIndicators}

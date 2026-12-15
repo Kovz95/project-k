@@ -8,14 +8,16 @@
 // What Charts draws for an expression comes from the alert → Charts hand-off (viz/condition-indicators.ts), the same
 // mapping the scan view's presets use, so the fixture proves the lines the scan view draws. Entries the hand-off
 // doesn't draw (yet: step 5 makes it read the list) name their Charts indicator here (EXTRA); ChartPane's own paths
-// (MAs, ATR, OBV, VWAP) and the indicators Charts draws as a level book or markers are read per bar (CUSTOM).
+// (MAs; ATR, Stochastic, OBV and VWAP from lib/candleIndicators, on the stock's candles) and the indicators Charts
+// draws as a level book or markers are read per bar (CUSTOM, CUSTOM_EXPR).
 // The bars are the condition bridge's three sets (testdata/viz_parity.json), their first two as a pair (ratio candles
 // by the engine's rule, indicator.RatioOHLCV) and the first by week, the last two stored here.
 import fs from "node:fs";
 import path from "node:path";
 import { conditionCalls } from "@/stock-alerts/viz/condition-indicators";
 import { computeLines, type OhlcBar } from "@/lib/indicatorCompute";
-import { computeSMA, computeEMA, computeHMA, computeOBV, computeVWAP, computeATR } from "@/lib/indicators";
+import { computeSMA, computeEMA, computeHMA } from "@/lib/indicators";
+import { atrLine, obvLine, stochLines, vwapLine } from "@/lib/candleIndicators";
 import { candleMaOptions, computeMaByType, type MaType } from "@/lib/maEngine";
 import type { HandoffIndicator } from "@/lib/chartIndicatorHandoff";
 import { computeMaSlopeSeries, defaultMaSlopeParams } from "@/lib/maSlope";
@@ -118,6 +120,18 @@ const kw = (expr: string): Record<string, string> =>
 /** Entries Charts draws as something other than lines per bar (a level book, markers), or whose lines are one of
  *  several outputs: read per bar from the function Charts draws with. One value (or null) per bar. */
 type Custom = { label: string; sparse?: true; values: (number | null)[] };
+const perBar = (bars: OhlcBar[], line: { time: unknown; value: number }[], label: string): Custom => {
+  const at = new Map(line.map((p) => [String(p.time), p.value]));
+  return { label, values: bars.map((b) => at.get(String(b.time)) ?? null) };
+};
+/** Charts' own Stochastic pane (no slowing) on a stock's candles is the engine's stoch_k(k, 1, d): the hand-off draws
+ *  stoch_k as the Slow Stochastic, so these are read off the built-in here. */
+const CUSTOM_EXPR: Record<string, (bars: OhlcBar[]) => Custom> = Object.fromEntries(
+  ([[14, 3], [9, 5]] as const).flatMap(([k, d]) => (["k", "d"] as const).map((out) => [
+    `stoch_${out}(${k}, 1, ${d})`,
+    (bars: OhlcBar[]) => perBar(bars, stochLines(bars, k, d)[out], `candleIndicators.stochLines(candles, ${k}, ${d}) ${out} (builtin:stochastic)`),
+  ])),
+);
 const tdMarks = (bars: OhlcBar[], combo: 0 | 1) => {
   const at = new Map(bars.map((b, i) => [String(b.time), i]));
   return computeTDSequential(bars, 0, 0, combo).map((m) => ({ ...m, i: at.get(String(m.time))! }));
@@ -162,20 +176,10 @@ const CUSTOM: Record<string, (bars: OhlcBar[], expr: string) => Custom> = {
       }),
     };
   }])),
-  // ChartPane draws these three from closes alone: computeATR(closes) (not computeLines' true-range ATR, which the
-  // engine matches), computeOBV(closes) and computeVWAP(closes), without volume.
-  atr: (bars, expr) => {
-    const at = new Map(computeATR(bars.map((b) => ({ time: b.time, value: b.close })) as any, first(expr)).map((p) => [String(p.time), p.value]));
-    return { label: "indicators.computeATR(closes)", values: bars.map((b) => at.get(String(b.time)) ?? null) };
-  },
-  obv: (bars) => {
-    const at = new Map(computeOBV(bars.map((b) => ({ time: b.time, value: b.close })) as any).map((p) => [String(p.time), p.value]));
-    return { label: "indicators.computeOBV(closes)", values: bars.map((b) => at.get(String(b.time)) ?? null) };
-  },
-  vwap: (bars) => {
-    const at = new Map(computeVWAP(bars.map((b) => ({ time: b.time, value: b.close })) as any).map((p) => [String(p.time), p.value]));
-    return { label: "indicators.computeVWAP(closes)", values: bars.map((b) => at.get(String(b.time)) ?? null) };
-  },
+  // ChartPane's ATR pane, OBV pane and VWAP overlay on a stock's candles and volume (lib/candleIndicators).
+  atr: (bars, expr) => perBar(bars, atrLine(bars, first(expr)), `candleIndicators.atrLine(candles, ${first(expr)})`),
+  obv: (bars) => perBar(bars, obvLine(bars).line, "candleIndicators.obvLine(candles)"),
+  vwap: (bars, expr) => perBar(bars, vwapLine(bars, first(expr)).line, `candleIndicators.vwapLine(candles, ${first(expr)})`),
   // Setup: Charts marks each count 1..9; a bar without a mark is 0 on the engine. Buy counts are positive there.
   td_setup: (bars) => {
     const v: (number | null)[] = bars.map((_, i) => (i < 4 ? null : 0));
@@ -208,6 +212,7 @@ export const CASES: { id: string; expression: string }[] = [
   ...["willr(14)", "willr(21)"].map((expression) => ({ id: "willr", expression })),
   ...["td_demarker(13)", "td_demarker(8)"].map((expression) => ({ id: "td_demarker", expression })),
   ...["(5, 3, 3)", "(14, 3, 3)"].flatMap((a) => ["stoch_k", "stoch_d"].map((f) => ({ id: "stoch", expression: f + a }))),
+  ...Object.keys(CUSTOM_EXPR).map((expression) => ({ id: "stoch", expression })),
   ...["(14)", "(10)"].flatMap((a) => ["adx", "plus_di", "minus_di"].map((f) => ({ id: "adx", expression: f + a }))),
   ...["aroon_osc(14)", "aroon_osc(25)"].map((expression) => ({ id: "aroon", expression })),
   ...["harsi_charts_rsi(timeperiod=14, candle_smoothing=1)", "harsi_charts_rsi(timeperiod=7, candle_smoothing=3)"].map((expression) => ({ id: "harsi_charts", expression })),
@@ -233,8 +238,10 @@ export const CASES: { id: string; expression: string }[] = [
     ["line", "signal", "support", "resistance", "support_count", "resistance_count", "break_down", "break_up", "new_level"].map((o) => ({ id: "macd_sr", expression: `macd_sr_${o}${a}` }))),
   ...["td_setup", "td_perfection", "td_countdown"].map((expression) => ({ id: "td_sequential", expression })),
   { id: "td_combo", expression: "td_combo" },
+  ...["atr(14)", "atr(21)"].map((expression) => ({ id: "atr", expression })),
+  { id: "obv", expression: "obv" },
+  ...["vwap(20)", "vwap(10)"].map((expression) => ({ id: "vwap", expression })),
   // Listed as `differs`: here so the test says when one starts agreeing.
-  { id: "atr", expression: "atr(14)" }, { id: "obv", expression: "obv" }, { id: "vwap", expression: "vwap(20)" },
   { id: "zscore", expression: "zscore(Close, lookback=63)" }, { id: "percent_rank", expression: "percent_rank(timeperiod=252)" },
   { id: "skew", expression: "skew(timeperiod=63)" }, { id: "kurtosis", expression: "kurtosis(timeperiod=63)" },
   { id: "ma_distance", expression: "ma_distance_pct(200, ma_type='SMA')" },
@@ -303,6 +310,10 @@ const tail = (v: (number | null)[], keep: number) =>
 
 function caseOf(c: { id: string; expression: string }, series: FixtureSeries[], keeps: number[]): ParityCase {
   const fn = /^([a-z_]+)/.exec(c.expression)![1];
+  if (CUSTOM_EXPR[c.expression]) {
+    const runs = series.map((s) => CUSTOM_EXPR[c.expression](barsOf(s)));
+    return { id: c.id, expression: c.expression, charts: runs[0].label, values: runs.map((r, k) => tail(r.values, keeps[k])) };
+  }
   if (CUSTOM[fn]) {
     const runs = series.map((s) => CUSTOM[fn](barsOf(s), c.expression));
     return { id: c.id, expression: c.expression, charts: runs[0].label, values: runs.map((r, k) => tail(r.values, keeps[k])), ...(runs[0].sparse ? { sparse: true as const } : {}) };
