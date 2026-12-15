@@ -145,6 +145,30 @@ test("the engine's own HARSI: Charts' copy, linked by the setting the line names
   assert.ok(levels.includes(5) && !levels.includes(2), JSON.stringify(p.indicators.subLevels));
 });
 
+test("Ichimoku: an unshifted span and Add Alert's visual cloud are two drawings, each linked to its own line", () => {
+  // The engine's labels (expr.OperandLabel): every keyword, sorted.
+  const V = "ichimoku_cloud_top(base_periods=26, conversion_periods=9, displacement=26, span_b_periods=52, visual=true)";
+  const U = "ichimoku_cloud_top(base_periods=26, conversion_periods=9, displacement=26, span_b_periods=52)";
+  const data: Pick<ScanChartData, "series" | "conditions"> = {
+    series: [line(U, "price"), line(V, "price"), line("ichimoku_conversion(periods=9)", "price")],
+    conditions: [
+      // Listed first, so a link by the first number would take the visual line to the unshifted drawing.
+      trace("Close[-1] > ichimoku_cloud_top(conversion_periods=9, base_periods=26, span_b_periods=52, displacement=26)[-1]", [U]),
+      trace("Close[-1] > ichimoku_cloud_top(conversion_periods=9, base_periods=26, span_b_periods=52, displacement=26, visual=True)[-1]", [V]),
+      trace("Close[-1] > ichimoku_conversion(periods=9)[-1]", ["ichimoku_conversion(periods=9)"]),
+    ],
+  };
+  const p = scanPresets(data, "1d");
+  assert.deepEqual(getInstances(p.indicators, "ichimoku").map((i) => [i.iid, i.params]), [
+    ["s1", { conv: 9, base: 26, spanB: 52, displacement: 0 }],
+    ["s2", { conv: 9, base: 26, spanB: 52, displacement: 26 }],
+  ]);
+  assert.deepEqual(Object.fromEntries(Object.entries(p.linked).map(([k, v]) => [k, v.iid])), {
+    [U]: "s1", [V]: "s2", "ichimoku_conversion(periods=9)": "s2",
+  });
+  assert.deepEqual(p.engineLines, []);
+});
+
 test("an entry the list says differs is the engine's line, with how it differs", () => {
   const v = sameInCharts("hist_vol", { kind: "registry", id: "realizedvol", params: { window: 21 } });
   assert.equal(v.same, false);

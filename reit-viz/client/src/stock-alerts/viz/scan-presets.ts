@@ -13,7 +13,7 @@ import { getInstances, setInstances, paneGroups, subChartKeyFor } from "@/lib/in
 import { instLinePrefix } from "@/lib/indicatorLines";
 import { getIndicatorDef } from "@/lib/indicatorRegistry";
 import type { HandoffIndicator } from "@/lib/chartIndicatorHandoff";
-import { conditionCalls, HARSI_ALERT_FUNCTIONS, STATISTIC_FUNCTIONS } from "./condition-indicators";
+import { conditionCalls, HARSI_ALERT_FUNCTIONS, ICHIMOKU_FUNCTIONS, STATISTIC_FUNCTIONS } from "./condition-indicators";
 import { conditionLevels, type ScanChartData, type ScanChartLine, type ScanChartTf } from "./scan-charts";
 
 type CatalogEntry = { id: string; label: string; engine?: string[]; charts?: string[]; status: string; note?: string };
@@ -83,6 +83,12 @@ function presetForLine(label: string, p: ReturnType<typeof parseEngineLabel>, pr
     if (!d || typeof d === "string" || d.kind !== "registry") return undefined;
     const k = p.name === "harsi_ma" ? "maPeriod" : "rsiLength";
     return presets.find((x) => x.name === p.name && x.drawn.kind === "registry" && x.drawn.params[k] === d.params[k]);
+  }
+  if (ICHIMOKU_FUNCTIONS.has(p.name)) {
+    // By every setting: an unshifted span and a visual one at the same lengths are two drawings (displacement 0, 26).
+    const d = conditionCalls(label)[0]?.drawn;
+    if (!d || typeof d === "string" || d.kind !== "registry") return undefined;
+    return presets.find((x) => x.name === p.name && x.drawn.kind === "registry" && sameParams(x.drawn.params, d.params));
   }
   return presets.find((x) => x.name === p.name && (p.nums.length === 0 || drawnNums(x.drawn).includes(p.nums[0])));
 }

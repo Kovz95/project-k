@@ -73,7 +73,8 @@ test("alert conditions → Charts indicators (what prod's alerts use, and the sh
   assert.deepEqual(reg("slow_stoch_k(smooth_k=10, smooth_d=5)[-1] < 20"), [["slowstoch", 10, 3, 5]]);
   assert.deepEqual(reg("Close[-1] > keltner_upper(20, 1.5, 10)[-1]"), [["keltner", 20, 1.5, 10]]);
   assert.deepEqual(reg("supertrend(14, multiplier=2.0)[-1] > 0"), [["supertrend", 14, 2]]);
-  assert.deepEqual(reg("Close[-1] > ichimoku_cloud_top()[-27]"), [["ichimoku", 9, 26, 52, 26]]);
+  // Unshifted (no visual=True): the engine reads the cloud on the bar it is worked out for, so Charts draws it there.
+  assert.deepEqual(reg("Close[-1] > ichimoku_cloud_top()[-27]"), [["ichimoku", 9, 26, 52, 0]]);
   assert.deepEqual(reg("macd_sr_break_up(12, 26, 9, 6)[-1] == 1"), [["macdsr", 12, 26, 9, 20]]);
   assert.deepEqual(reg("macd_sr_support(fast=8, slow=21, signal=5, lookback=6, max_levels=10)[-1] > 0"), [["macdsr", 8, 21, 5, 10]]);
   // MACD's settings by either name (Add Alert's MA-input picker writes fast=).
@@ -140,6 +141,34 @@ test("alert conditions → Charts indicators: the engine's own HARSI, read as th
   assert.deepEqual(harsi("harsi_ma(period=9, ma_type='DEMA', harsi_period=14, smoothing=1)[-1] > 0"), ["HARSI (alert version) with a DEMA average"]);
   // Charts' own HARSI is still what harsi_charts_* reads.
   assert.deepEqual(harsi("harsi_charts_flip(timeperiod=14, candle_smoothing=1)[-1] == 2"), [["harsi", { rsiLength: 14, candleSmoothing: 1, stochFit: 80 }]]);
+});
+
+test("alert conditions → Charts indicators: Ichimoku, its spans drawn where the engine reads them", () => {
+  const ich = (c: string) => {
+    const r = conditionIndicators([c]);
+    return r.indicators.length ? r.indicators.map((i) => (i.kind === "registry" ? [i.id, i.params] : i)) : r.omitted;
+  };
+  const P = (conv: number, base: number, spanB: number, displacement: number) => [["ichimoku", { conv, base, spanB, displacement }]];
+  // Add Alert's cloud conditions (visual=True): the engine reads the cloud `displacement` bars on, as Charts draws it.
+  const CLOUD = "conversion_periods=9, base_periods=26, span_b_periods=52, displacement=26, visual=True";
+  assert.deepEqual(ich(`Close[-1] > ichimoku_cloud_top(${CLOUD})[-1]`), P(9, 26, 52, 26));
+  assert.deepEqual(ich(`ichimoku_cloud_signal(${CLOUD})[-1] == 1`), P(9, 26, 52, 26));
+  assert.deepEqual(ich("Close[-1] < ichimoku_cloud_bottom(conversion_periods=7, base_periods=22, span_b_periods=44, displacement=22, visual=True)[-1]"), P(7, 22, 44, 22));
+  // Without visual the engine reads the spans unshifted: Charts draws them with a displacement of 0.
+  assert.deepEqual(ich("Close[-1] > ichimoku_span_a(conversion_periods=9, base_periods=26, displacement=26)[-1]"), P(9, 26, 52, 0));
+  assert.deepEqual(ich("Close[-1] > ichimoku_cloud_top(displacement=30, visual=False)[-1]"), P(9, 26, 52, 0));
+  // Each function's own keywords, as the engine reads them: Span B takes `periods` (not span_b_periods), the Tenkan
+  // `periods` (not conversion_periods, which it ignores).
+  assert.deepEqual(ich("Close[-1] > ichimoku_span_b(periods=44, span_b_periods=60, displacement=22, visual=True)[-1]"), P(9, 26, 44, 22));
+  assert.deepEqual(ich("ichimoku_conversion(periods=12)[-1] > ichimoku_base(periods=30)[-1]"), [...P(12, 26, 52, 26), ...P(9, 30, 52, 26)]);
+  assert.deepEqual(ich("Close[-1] > ichimoku_conversion(conversion_periods=12)[-1]"), P(9, 26, 52, 26));
+  // The lagging span (the close): Charts' Chikou, drawn `displacement` bars back beside the close it is compared with.
+  assert.deepEqual(ich("ichimoku_lagging(displacement=26, visual=True)[-1] > Close[-27]"), P(9, 26, 52, 26));
+  // Settings Charts' panel doesn't take, a number by position or a keyword the engine doesn't know: the engine's line.
+  assert.deepEqual(ich("Close[-1] > ichimoku_span_b(periods=400, visual=True)[-1]"), ["Ichimoku at settings Charts' panel doesn't take"]);
+  assert.deepEqual(ich("Close[-1] > ichimoku_cloud_top(displacement=26.5, visual=True)[-1]"), ["Ichimoku at settings Charts' panel doesn't take"]);
+  assert.deepEqual(ich("Close[-1] > ichimoku_conversion(12)[-1]"), ["ICHIMOKU_CONVERSION"]);
+  assert.deepEqual(ich("Close[-1] > ichimoku_base(periods=26, offset=2)[-1]"), ["ICHIMOKU_BASE"]);
 });
 
 test("Universal Screener signals → the alert condition Add Alert would save", () => {

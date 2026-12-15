@@ -144,7 +144,7 @@ first line still names the Next file they came from. How it fits together:
     `stockalert/expr/testdata/ui_conditions.json`: after changing a condition, its defaults (`addDefaults.ts`) or the
     catalog, rewrite it with `npx tsx --tsconfig tsconfig.json scripts/ui-conditions-fixture.ts --write`. A condition
     must write a comparison, never a bare value. `same` and `differs` are proven by numbers:
-    `stockalert/expr/testdata/indicator_parity.json` holds the line Charts draws for 164 engine expressions, from Charts'
+    `stockalert/expr/testdata/indicator_parity.json` holds the line Charts draws for 176 engine expressions, from Charts'
     own code (`scripts/indicator-parity-fixture.ts --write`), and `indicator_parity_test.go` fails when the engine's
     numbers don't fit an entry's status. After changing an indicator on either side, rewrite it and run both
     (`indicator-parity` is the Charts side).

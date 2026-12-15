@@ -650,6 +650,10 @@ preset or nightly screen used them when they changed. `indicator_parity_test.go`
 **Ichimoku lagging span:** `ichimoku_lagging(...)` is the bar's own close, with or
 without `visual=True` (which used to shift it 26 bars back, empty at `[-1]`, so
 Add Alert's four lagging-span conditions never fired).
+The spans and the cloud (`ichimoku_span_a`, `_span_b`, `_cloud_top`, `_cloud_bottom`, `_cloud_signal`) are read on
+the bar they are worked out for, or with `visual=True` `displacement` bars later, where a chart draws them. viz's
+hand-off to Charts follows that (an unshifted one is drawn with a displacement of 0), so a change here moves Charts too.
+`ichimoku_span_b` takes its length as `periods`; `span_b_periods` is read only by the cloud functions.
 
 **Positional param going to wrong key:**
 If you add a new indicator with positional args and it's not in `remapPositionalParams()`, the first positional arg lands in `"period"` and the rest in `"_pos_1"`, `"_pos_2"`, etc. These `_pos_N` keys are deleted before the indicator function is called, so those params are silently lost. Always add a remapping entry for multi-param indicators.
