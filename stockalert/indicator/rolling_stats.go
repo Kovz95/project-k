@@ -7,14 +7,24 @@
 //
 //   - rolling_median / mad -> robust location & dispersion (source units).
 //   - robust_zscore        -> (x - median) / (1.4826 * MAD); a drop-in for zscore.
-//   - skew / kurtosis      -> distribution shape (population g1; EXCESS kurtosis).
-//   - winsor_zscore        -> z-score after clipping the window's tails.
-//   - entropy              -> normalized Shannon entropy, 0..1 "disorder" read.
+//   - skew / kurtosis      -> distribution shape of the source's log returns
+//     (population g1; EXCESS kurtosis).
+//   - winsor_zscore        -> the current value against the window's mean and σ
+//     after clipping its tails.
+//   - entropy              -> normalized Shannon entropy of the source's log
+//     returns, 0..1 "disorder" read.
 //
 // All compute over a rolling window, emit math.NaN() during warmup, return a
 // slice the same length as data.Close, and accept an arbitrary `input=` source
 // (nested indicator / price column / default Close) via resolveInput — mirroring
 // ZScore (advanced.go) and PercentRank (percentile_rank.go).
+//
+// skew, kurtosis, winsor_zscore and entropy are Charts' (reit-viz
+// quantIndicators.ts): by choice C3 of reit-viz/docs/indicator-set-parity-plan.md
+// Charts' statistics define these, and no saved alert, Scanner preset or nightly
+// screen used them when they changed (2026-12-15). Until then skew, kurtosis and
+// entropy read the source's own values, and winsor_zscore clipped the current
+// value too. stockalert/expr/indicator_parity_test.go holds both to Charts' numbers.
 
 package indicator
 
@@ -172,9 +182,28 @@ func windowMoments(w []float64) (mean, m2, m3, m4 float64) {
 	return
 }
 
-// Skewness is the rolling population skewness g1 = m3 / m2^1.5 over `timeperiod`
-// bars. >0 = right tail longer (upside stretches further); <0 = left tail. A
-// (near-)flat window (m2==0) yields 0.
+// logReturns is the return series the distribution-shape statistics read, as
+// Charts' logRetOf: log(x[i]/x[i−1]) where both are positive, 0 where either
+// isn't (a spread or z-score line can cross zero), NaN where either is missing
+// and at bar 0. So the first full window of `length` returns ends at bar length.
+func logReturns(x []float64) []float64 {
+	r := make([]float64, len(x))
+	for i := range r {
+		switch {
+		case i == 0 || math.IsNaN(x[i]) || math.IsNaN(x[i-1]):
+			r[i] = math.NaN()
+		case x[i] > 0 && x[i-1] > 0:
+			r[i] = math.Log(x[i] / x[i-1])
+		default:
+			r[i] = 0
+		}
+	}
+	return r
+}
+
+// Skewness is the rolling population skewness g1 = m3 / m2^1.5 of the source's
+// log returns over `timeperiod` bars. >0 = the up moves stretch further; <0 =
+// the down moves. A window of equal returns (m2==0) yields 0.
 //
 // Params: timeperiod (int, default 20), input (string/nested, default Close).
 func Skewness(data *OHLCV, params map[string]interface{}) ([]float64, error) {
@@ -182,7 +211,7 @@ func Skewness(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	if length < 2 {
 		length = 2
 	}
-	src := resolveInput(data, params)
+	src := logReturns(resolveInput(data, params))
 	n := len(src)
 	out := make([]float64, n)
 	buf := make([]float64, 0, length)
@@ -200,15 +229,17 @@ func Skewness(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 		if m2 == 0 {
 			out[i] = 0
 		} else {
-			out[i] = m3 / math.Pow(m2, 1.5)
+			sd := math.Sqrt(m2)
+			out[i] = m3 / (sd * sd * sd)
 		}
 	}
 	return out, nil
 }
 
-// Kurtosis is the rolling population EXCESS kurtosis g2 = m4/m2^2 - 3 over
-// `timeperiod` bars, so 0 = normal and >0 = fatter tails than normal (σ-bands
-// understate the extremes). A flat window (m2==0) yields 0.
+// Kurtosis is the rolling population EXCESS kurtosis g2 = m4/m2^2 - 3 of the
+// source's log returns over `timeperiod` bars, so 0 = normal and >0 = fatter
+// tails than normal (σ-bands understate the extremes). A window of equal
+// returns (m2==0) yields 0.
 //
 // Params: timeperiod (int, default 20), input (string/nested, default Close).
 func Kurtosis(data *OHLCV, params map[string]interface{}) ([]float64, error) {
@@ -216,7 +247,7 @@ func Kurtosis(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	if length < 2 {
 		length = 2
 	}
-	src := resolveInput(data, params)
+	src := logReturns(resolveInput(data, params))
 	n := len(src)
 	out := make([]float64, n)
 	buf := make([]float64, 0, length)
@@ -241,10 +272,10 @@ func Kurtosis(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 }
 
 // WinsorZScore clips the window to its [limit, 1-limit] quantiles (Winsorizing
-// the tails), then returns the population z-score of the current value against
-// the clipped window. A middle ground between raw zscore and full percentile
-// ranking: the tails still count, but capped so a single spike can't blow out
-// the mean and σ. std==0 -> 0.
+// the tails), then returns the population z-score of the current value, as it
+// is, against the clipped window's mean and σ. A middle ground between raw
+// zscore and full percentile ranking: one spike can't blow out the mean and σ,
+// and a value beyond the clip line still reads large. std==0 -> 0.
 //
 // Params: lookback (int, default 20), limit (float64 fraction, default 0.05),
 // input (string/nested, default Close).
@@ -297,27 +328,21 @@ func WinsorZScore(data *OHLCV, params map[string]interface{}) ([]float64, error)
 			variance += d * d
 		}
 		std := math.Sqrt(variance / nf)
-		// Clip the current value the same way before standardizing.
-		cur := src[i]
-		if cur < lo {
-			cur = lo
-		} else if cur > hi {
-			cur = hi
-		}
 		if std == 0 {
 			out[i] = 0
 		} else {
-			out[i] = (cur - mean) / std
+			out[i] = (src[i] - mean) / std
 		}
 	}
 	return out, nil
 }
 
-// Entropy is the normalized rolling Shannon entropy of the source over
-// `timeperiod` bars: the window is binned into `bins` equal-width buckets across
-// its own [min,max], and H = -Σ p·log(p) is divided by log(bins) to give 0..1
-// (0 = ordered/concentrated, 1 = maximally disordered/uniform). A distribution-
-// free "disorder" read, independent of level. A flat window yields 0.
+// Entropy is the normalized rolling Shannon entropy of the source's log returns
+// over `timeperiod` bars: the window's returns are binned into `bins` equal-width
+// buckets across their own [min,max], and H = -Σ p·log(p) is divided by
+// log(bins) to give 0..1 (0 = concentrated, 1 = maximally disordered/uniform).
+// A distribution-free "disorder" read, independent of level. A window of equal
+// returns yields 0.
 //
 // Params: timeperiod (int, default 20), bins (int, default 8),
 // input (string/nested, default Close).
@@ -330,7 +355,7 @@ func Entropy(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	if bins < 2 {
 		bins = 2
 	}
-	src := resolveInput(data, params)
+	src := logReturns(resolveInput(data, params))
 	n := len(src)
 	out := make([]float64, n)
 	buf := make([]float64, 0, length)
@@ -364,7 +389,8 @@ func Entropy(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 		}
 		span := hi - lo
 		for _, v := range w {
-			b := int(float64(bins) * (v - lo) / span)
+			// Charts' order of operations, so a return on a bin edge lands where Charts puts it.
+			b := int(math.Floor((v - lo) / span * float64(bins)))
 			if b >= bins {
 				b = bins - 1 // the max value lands in the last bin
 			}

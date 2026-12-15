@@ -8,6 +8,7 @@
 
 import type { HandoffFreq, HandoffIndicator } from "@/lib/chartIndicatorHandoff";
 import { MA_KEYS } from "@/components/ChartPane";
+import { getIndicatorDef } from "@/lib/indicatorRegistry";
 
 export interface ConditionIndicators {
   indicators: HandoffIndicator[];
@@ -79,6 +80,46 @@ const TRANSFORMS = new Set([
 /** An average's own settings beyond its length, at the values both apps use. */
 const MA_DEFAULTS: Record<string, string[]> = { alma: ["0.85", "6"], lsma: ["0"], slsma: ["0"], t3: ["0.7"], kama: ["0.666", "0.0645"], frama: ["1", "198"] };
 
+/** The statistics the engine computes as Charts does (since 2026-12-15, reit-viz/docs/indicator-set-parity-plan.md §5
+ *  step 4): their Charts indicator and name. */
+const STATISTICS: Record<string, { id: string; label: string }> = {
+  zscore: { id: "zscore", label: "Z-score" },
+  robust_zscore: { id: "robustz", label: "Robust z-score" },
+  winsor_zscore: { id: "winsorz", label: "Winsorized z-score" },
+  percent_rank: { id: "pctrank", label: "Percent rank" },
+  skew: { id: "skew", label: "Skew" },
+  kurtosis: { id: "kurtosis", label: "Kurtosis" },
+  entropy: { id: "entropy", label: "Entropy" },
+};
+
+/** A statistic on the close, as Charts' indicator at the engine's settings, or why it isn't drawn: Charts' reads the
+ *  chart's own close, and its panel takes settings within its limits. The z-scores take their input first and their
+ *  lookback second (`zscore(rsi(14), 20)`); the others take only the window positionally (entropy's bins are named). */
+function statistic(c: Call): HandoffIndicator | string {
+  const { id, label } = STATISTICS[c.name];
+  const zFamily = c.name.endsWith("zscore");
+  const input = c.named.input ?? (zFamily ? c.positional[0] : undefined);
+  if (input !== undefined && input !== "close") return `${label} of another series`;
+  const at = zFamily ? 1 : 0;
+  // Read as written, not defaulted when odd: the engine would run a 0 or a fraction its own way.
+  const given = (v: string | undefined, d: number) => (v === undefined ? d : Number(v));
+  const params: Record<string, number> = {
+    window: given(c.named[zFamily ? "lookback" : "timeperiod"] ?? c.positional[at], c.name === "percent_rank" ? 252 : 20),
+  };
+  if (c.name === "winsor_zscore") params.clipPct = Math.round(given(c.named.limit, 0.05) * 1e6) / 1e4;
+  if (c.name === "entropy") params.bins = given(c.named.bins, 8);
+  if (c.name === "percent_rank") {
+    const smoothed = (len: string | undefined, kind: string | undefined, d: number) => given(len, d) >= 2 && !!kind && kind !== "none";
+    if (smoothed(c.named.smooth, c.named.smooth_type, 0) || smoothed(c.named.output_smooth_len, c.named.output_smooth, 3)) return `${label}, smoothed`;
+  }
+  const def = getIndicatorDef(id);
+  const ok = !!def && Object.entries(params).every(([k, v]) => {
+    const p = def.params.find((x) => x.key === k);
+    return !!p && (k === "clipPct" ? Number.isFinite(v) : Number.isInteger(v)) && v >= p.min && v <= p.max;
+  });
+  return ok ? { kind: "registry", id, params } : `${label} at settings Charts' panel doesn't take`;
+}
+
 /** What Charts draws for one function, or the name to say wasn't drawn. */
 function drawn(c: Call): HandoffIndicator | string {
   const p = (i: number, d: number, ...names: string[]) => num(names.map((n) => c.named[n]).find((v) => v !== undefined) ?? c.positional[i], d);
@@ -87,6 +128,7 @@ function drawn(c: Call): HandoffIndicator | string {
   const ofPrice = input === undefined || input === "close";
   const title = c.name.toUpperCase();
 
+  if (STATISTICS[c.name]) return statistic(c);
   if (MA_SET.has(c.name)) {
     if (!ofPrice) return `${title} of another series`;
     const at = c.positional[0] === "df" ? 1 : 0;

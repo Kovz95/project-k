@@ -638,6 +638,12 @@ takes 2 as the multiplier. `macd_line`, `macd_signal` and `macd_histogram` take 
 (`ma_distance_pct`, `harsi_ma`, `ma_slope_curve_*`) is an error; it used to be an
 HMA without a word (`indicator.checkMaType`). Tests: `broken_conditions_test.go`.
 
+**The statistics are Charts' (since 2026-12-15):** `zscore` uses the sample σ (÷ n−1; `ma_spread_zscore` keeps the
+population σ); `percent_rank(N)` counts the window's other bars at or below the bar, over N bars with the bar itself
+(TradingView's `ta.percentrank` over N−1); `skew`, `kurtosis` and `entropy` read the input's log returns, not its
+values; `winsor_zscore` measures the current value unclipped against the clipped window. No saved alert, Scanner
+preset or nightly screen used them when they changed. `indicator_parity_test.go` holds them to Charts' numbers.
+
 **Ichimoku lagging span:** `ichimoku_lagging(...)` is the bar's own close, with or
 without `visual=True` (which used to shift it 26 bars back, empty at `[-1]`, so
 Add Alert's four lagging-span conditions never fired).

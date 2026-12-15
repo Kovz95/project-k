@@ -20,14 +20,17 @@ func TestZScoreLength(t *testing.T) {
 	}
 }
 
-// TestZScoreConventionIsPopulation locks the standard-deviation convention used
-// by BOTH z-score implementations to POPULATION std (ddof=0, divide by N):
-//   - ZScore (the rolling transform) divides variance by the valid count.
-//   - MASpreadZscore uses nanAwareRollingStdDev, which divides by the window.
-// They are consistent; this test guards against either drifting to sample std
-// (ddof=1, divide by N-1), which would silently shift every existing z-score
-// alert's value.
-func TestZScoreConventionIsPopulation(t *testing.T) {
+// TestZScoreConventions locks the standard-deviation convention of the two
+// z-score implementations, which differ on purpose:
+//   - ZScore (zscore) divides the variance by n−1, the SAMPLE σ, because it is
+//     Charts' Rolling Z-Score (reit-viz/docs/indicator-set-parity-plan.md, choice
+//     C3; it was the population σ until 2026-12-15, when no saved alert, Scanner
+//     preset or nightly screen used it).
+//   - MASpreadZscore (ma_spread_zscore, engine-only) uses nanAwareRollingStdDev,
+//     the POPULATION σ (divide by the window).
+//
+// Either drifting silently shifts every z-score condition's value.
+func TestZScoreConventions(t *testing.T) {
 	// nanAwareRollingStdDev (used by MASpreadZscore) on [1,2,3,4,5], window 5:
 	// mean=3, variance=(4+1+0+1+4)/5=2, population std=sqrt(2)=1.4142...
 	// (sample std would be sqrt(10/4)=1.5811...).
@@ -40,7 +43,7 @@ func TestZScoreConventionIsPopulation(t *testing.T) {
 	}
 
 	// ZScore on the same series with lookback 5: z at last bar =
-	// (5-3)/sqrt(2)=1.41421356 (population). Sample would give 1.2649.
+	// (5-3)/sqrt(10/4)=1.26491 (sample). Population would give 1.4142.
 	data := &OHLCV{Close: make([]float64, len(x))}
 	out, err := ZScore(data, map[string]interface{}{
 		"_computed_input": x,
@@ -49,9 +52,9 @@ func TestZScoreConventionIsPopulation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantZ := (5.0 - 3.0) / math.Sqrt(2.0)
-	if got := out[len(out)-1]; math.Abs(got-wantZ) > 1e-9 {
-		t.Errorf("ZScore = %v, want population z %v (not sample 1.2649)", got, wantZ)
+	wantZ := (5.0 - 3.0) / math.Sqrt(2.5)
+	if got := out[len(out)-1]; !(math.Abs(got-wantZ) <= 1e-9) {
+		t.Errorf("ZScore = %v, want sample z %v (not population 1.4142)", got, wantZ)
 	}
 }
 
@@ -107,8 +110,8 @@ func TestZScoreConstantSeries(t *testing.T) {
 func TestZScoreMathAccuracy(t *testing.T) {
 	// Known series [1, 2, 3, 4, 5] with lookback=3.
 	// Each window is a 3-element arithmetic sequence with spacing 1:
-	//   window mean = middle element, population std = sqrt(2/3)
-	//   z-score of last element = 1 / sqrt(2/3) = sqrt(3/2) ≈ 1.22474487
+	//   window mean = middle element, sample std = sqrt(2/2) = 1
+	//   z-score of last element = 1 / 1 = 1
 	series := []float64{1, 2, 3, 4, 5}
 	data := &OHLCV{Open: series, High: series, Low: series, Close: series, Volume: series}
 	result, err := ZScore(data, map[string]interface{}{"lookback": 3})
@@ -122,10 +125,10 @@ func TestZScoreMathAccuracy(t *testing.T) {
 	if !math.IsNaN(result[0]) || !math.IsNaN(result[1]) {
 		t.Errorf("ZScore[0]=%f ZScore[1]=%f — both should be NaN", result[0], result[1])
 	}
-	expected := math.Sqrt(3.0 / 2.0)
+	expected := 1.0
 	const tol = 1e-9
 	for _, i := range []int{2, 3, 4} {
-		if math.Abs(result[i]-expected) > tol {
+		if !(math.Abs(result[i]-expected) <= tol) {
 			t.Errorf("ZScore[%d] = %.10f, want %.10f", i, result[i], expected)
 		}
 	}
@@ -152,10 +155,10 @@ func TestZScoreNegativeForBelowMean(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := -math.Sqrt(3.0 / 2.0)
+	expected := -1.0
 	const tol = 1e-9
 	for _, i := range []int{2, 3, 4} {
-		if math.Abs(result[i]-expected) > tol {
+		if !(math.Abs(result[i]-expected) <= tol) {
 			t.Errorf("ZScore[%d] = %.10f, want %.10f", i, result[i], expected)
 		}
 	}

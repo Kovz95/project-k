@@ -86,9 +86,11 @@ test("what Charts draws the same is carried as its own indicator; the rest stay 
 });
 
 test("an entry the list says differs is the engine's line, with how it differs", () => {
-  const z = sameInCharts("zscore", { kind: "registry", id: "zscore", params: { period: 63 } });
-  assert.equal(z.same, false);
-  assert.match((z as { why: string }).why, /^Charts' Z-score differs\./);
+  const v = sameInCharts("hist_vol", { kind: "registry", id: "realizedvol", params: { window: 21 } });
+  assert.equal(v.same, false);
+  assert.match((v as { why: string }).why, /^Charts' Historical \(realized\) volatility differs\. .*annualizes/);
+  // Z-score was the example until 2026-12-15, when the engine took Charts' statistics (plan §5 step 4).
+  assert.deepEqual(sameInCharts("zscore", { kind: "registry", id: "zscore", params: { window: 63 } }), { same: true });
 });
 
 test("every condition Add Alert offers: an indicator is carried exactly when the list says Charts draws it the same", () => {
@@ -113,9 +115,9 @@ test("every condition Add Alert offers: an indicator is carried exactly when the
   assert.deepEqual([...carried].sort(), [
     "builtin:bollinger", "builtin:macd", "builtin:roc", "builtin:rsi",
     "ma:alma", "ma:dema", "ma:ema", "ma:frama", "ma:hma", "ma:kama", "ma:lsma", "ma:sma", "ma:t3", "ma:tema", "ma:wma",
-    "registry:adx", "registry:aroon", "registry:cci", "registry:demarker", "registry:donchian", "registry:harsi",
-    "registry:ichimoku", "registry:keltner", "registry:macdsr", "registry:psar", "registry:slowstoch", "registry:supertrend",
-    "registry:williamsr",
+    "registry:adx", "registry:aroon", "registry:cci", "registry:demarker", "registry:donchian", "registry:entropy", "registry:harsi",
+    "registry:ichimoku", "registry:keltner", "registry:kurtosis", "registry:macdsr", "registry:pctrank", "registry:psar",
+    "registry:robustz", "registry:skew", "registry:slowstoch", "registry:supertrend", "registry:williamsr", "registry:winsorz",
   ]);
 });
 
