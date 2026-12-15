@@ -75,13 +75,13 @@ func IchimokuSpanB(data *OHLCV, params map[string]interface{}) ([]float64, error
 // IchimokuLagging computes the Lagging Span (Chikou Span).
 // Params: displacement (int, default 26), visual (bool, default false).
 func IchimokuLagging(data *OHLCV, params map[string]interface{}) ([]float64, error) {
-	displacement := paramInt(params, "displacement", 26)
-	visual := paramBool(params, "visual", false)
-
-	if visual {
-		return Shift(data.Close, -displacement), nil
-	}
-	// Unshifted: just Close
+	// visual=True used to shift the close 26 bars back, as a chart draws the
+	// span. Read at [-1] that is always empty, so every lagging-span condition
+	// Add Alert writes (`ichimoku_lagging(visual=True)[-1] > Close[-27]`) was
+	// false on every bar. A condition compares the span's own value, today's
+	// close, with the close `displacement` bars back; that is what it now gets,
+	// with or without visual. (indicator-set-parity-plan.md §2.5)
+	_ = paramInt(params, "displacement", 26)
 	out := make([]float64, len(data.Close))
 	copy(out, data.Close)
 	return out, nil

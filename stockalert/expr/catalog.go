@@ -144,6 +144,9 @@ func ExpandCatalogCondition(condition string) string {
 	if condition == "" {
 		return ""
 	}
+	if r := expandBoolCompare(condition); r != "" {
+		return r
+	}
 
 	colon := strings.Index(condition, ":")
 	var key, valueStr string
@@ -199,8 +202,8 @@ func ExpandCatalogCondition(condition string) string {
 		ind := maIndicator(maType)
 		return fmt.Sprintf("(close[-1] < %s(%d)[-1]) and (close[-2] >= %s(%d)[-2])", ind, period, ind, period)
 	case "price_near_ma":
-		// "price_near_ma: 50 within 2 (EMA)" → within ±2% of the 50-period EMA.
-		// ma_type supports SMA/EMA/HMA/WMA/RMA (see indicator.fMa).
+		// "price_near_ma: 50 within 2 (EMA)" → within ±2% of the 50-period EMA:
+		// the line the named MA indicator draws (indicator.maForDistance).
 		period, tolPct, maType := parseMANearValue(valueStr)
 		return fmt.Sprintf("ma_distance_pct(%d, ma_type='%s')[-1] < %g", period, maType, tolPct)
 
@@ -223,10 +226,16 @@ func ExpandCatalogCondition(condition string) string {
 		}
 		return fmt.Sprintf("rsi(%d)[-1] < %d", period, level)
 	case "rsi_overbought":
+		// "75 (21)" = level 75 on RSI(21), as rsi_oversold reads it. The period
+		// used to be dropped here, so every overbought shortcut ran on RSI(14).
 		level, period := 70, 14
 		if valueStr != "" {
 			numStr := strings.TrimSpace(valueStr)
 			if idx := strings.Index(numStr, " ("); idx > 0 {
+				paren := strings.TrimSuffix(numStr[idx+2:], ")")
+				if p, err := strconv.Atoi(strings.TrimSpace(paren)); err == nil && p > 0 {
+					period = p
+				}
 				numStr = strings.TrimSpace(numStr[:idx])
 			}
 			if v, err := strconv.Atoi(numStr); err == nil && v >= 0 && v <= 100 {

@@ -1,6 +1,7 @@
 package indicator
 
 import (
+	"fmt"
 	"math"
 	"strings"
 
@@ -77,15 +78,19 @@ func WILLR(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 // moving average: abs(price - ma) / ma * 100. Compare it to a bare number to
 // scan for stocks trading within ±x% of a moving average, e.g.
 // ma_distance_pct(50)[-1] < 2 (within 2% of the 50-period SMA).
-// Params: timeperiod (int, default 20), ma_type (string, default "SMA";
-// one of SMA/EMA/HMA/WMA/RMA), input (string, default "Close"). The MA is
-// computed on the input series and the distance is measured from that same
-// series, so a custom input compares that series to its own MA.
+// Params: timeperiod (int, default 20), ma_type (string, default "SMA"; any
+// MA Add Alert offers), input (string, default "Close"). The distance is
+// measured from the input series to the MA the named MA indicator draws
+// (maForDistance), so "price near the 20 T3" and "price above the 20 T3" read
+// the same line. A custom input compares that series to its own MA.
 func MADistancePct(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 20)
 	maType := strings.ToUpper(paramString(params, "ma_type", "SMA"))
 	price := resolveInput(data, params)
-	ma := fMa(price, maType, period)
+	ma, err := maForDistance(data, params, price, maType, period)
+	if err != nil {
+		return nil, err
+	}
 
 	n := len(price)
 	out := make([]float64, n)
@@ -100,6 +105,34 @@ func MADistancePct(data *OHLCV, params map[string]interface{}) ([]float64, error
 		out[i] = math.Abs((p-m)/m) * 100
 	}
 	return out, nil
+}
+
+// maForDistance is the MA ma_distance_pct measures from: the line the named MA
+// indicator draws on these bars. t3(n) runs on (H+L+2C)/4, frama(n) on the
+// high/low midpoint and vwma(n) weights by volume, so those three are computed
+// from the bars, not from the bare input. Every other type is fMa on the input.
+// Until 2026-12 any type fMa didn't know became an HMA without a word
+// (indicator-set-parity-plan.md §2.5).
+func maForDistance(data *OHLCV, params map[string]interface{}, price []float64, maType string, period int) ([]float64, error) {
+	_, computed := params["_computed_input"]
+	custom := computed || !strings.EqualFold(paramString(params, "input", "Close"), "Close")
+	switch maType {
+	case "T3":
+		if !custom {
+			return T3(data, map[string]interface{}{"length": period})
+		}
+	case "FRAMA":
+		if custom {
+			return nil, fmt.Errorf("ma_distance_pct: FRAMA reads the bars' highs and lows, so it can't take a custom input")
+		}
+		return FRAMA(data, map[string]interface{}{"length": period})
+	case "VWMA":
+		return vwmaSeries(price, data.Volume, period), nil
+	}
+	if err := checkMaType("ma_distance_pct", maType); err != nil {
+		return nil, err
+	}
+	return fMa(price, maType, period), nil
 }
 
 // VolumeRatio returns volume / SMA(volume, period) for each bar.

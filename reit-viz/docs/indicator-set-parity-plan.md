@@ -1,0 +1,219 @@
+# Indicator set parity: the Scanner and Charts offer the same indicators, computed the same way
+
+Status: 2026-12-15. The choices are made (§4: A3, B1, C3, D1, E1, F1, as recommended). Step 1, the §2.5
+fixes, is built (branch `fix/alert-conditions-that-cant-fire`). The rest is not started.
+
+## 1. Goal
+
+Three promises, each checked by a test:
+
+1. **Scan it, chart it.** Anything you can scan or alert on, you can put on Charts under the same name and settings,
+   and Charts draws the scan's numbers.
+2. **Chart it, scan it.** Anything on Charts that is a number per bar, you can scan for. Where one can't be scanned,
+   the list says why.
+3. **No silent drift.** CI fails when either side gains, loses or changes an indicator and the shared list doesn't
+   say so.
+
+Today none of the three holds in general. The condition bridge (`viz/condition-bridge.ts`) proves about 40 conditions
+pass and fail alike on both sides. But it tests conditions, not the lines Charts draws, and it covers a third of what
+the Scanner offers.
+
+## 2. Where things stand (read from the code, 2026-12-15)
+
+The alert engine's registry (`stockalert/indicator/registry.go`) has about 90 functions. The Scanner and Add Alert share
+one picker, so they offer the same ones. Charts has about 70: 12 MA types, 11 built-ins and about 50 in its registry.
+
+### 2.1 On both sides, and shown to agree (for conditions)
+
+These are carried by the bridge and tested against `viz_parity.json`:
+- **MAs:** SMA, EMA, WMA, DEMA, TEMA, KAMA (as `kama(length=n)`), ALMA, LSMA, SLSMA.
+- **Oscillators:** RSI, ROC, CCI, Williams %R, Stochastic (the alert `stoch_k` is Charts' Slow Stochastic), ADX and
+  ±DI, Aroon, MACD (12/26/9 only), TD DeMarker.
+- **Bands and trend:** Bollinger, Keltner, Donchian, SuperTrend, Parabolic SAR, Ichimoku, rolling highest/lowest.
+- **HARSI (Charts version):** `harsi_charts_*` equals Charts' HARSI to 1e-6 (`TestVizHarsiParity`). It is the only
+  number-by-number check today.
+
+The bridge evaluates with viz's MTF Setups code. For most of these that is the code Charts draws with. The SMA, EMA and
+HMA lines on the candles are a separate path, which is how the HMA gap below got through.
+
+### 2.2 On both sides under the same name, but computed differently
+
+This is the dangerous group: the name promises a match that isn't there.
+
+| Indicator | Alert engine | Charts | Effect |
+|---|---|---|---|
+| **HMA** | half period and √n rounded down | the line on the candles rounds them to nearest (`indicators.ts` `computeHMA`); maEngine, used everywhere else, rounds down | For odd periods (9, 21, 25…) the HMA on Charts is not the HMA the alert reads |
+| **ATR** | true range, Wilder | built-in pane: \|change in close\| | Different numbers on every stock |
+| **Stochastic** | `stoch_k` 5/3/3 on high/low/close | built-in pane: high and low of *closes*, no slowing | Different (Charts' Slow Stochastic matches) |
+| **OBV** | real volume | built-in: +1/−1 per bar, no volume | Different. The alert → Charts hand-off draws this one for an alert's `obv` |
+| **VWAP** | rolling 20-bar, HLC3 × volume | running average of price from the first bar, no volume | Not the same indicator |
+| **FRAMA** | on high/low midpoint | on closes | Bridge refuses it; the hand-off still draws Charts' |
+| **T3** | on (H+L+2C)/4 | on closes (maEngine can do the blend; the overlay doesn't ask) | Same as FRAMA |
+| **HARSI** | `harsi_*`: candles from the RSIs of close, high and low, about ±50 | RSI of the Heikin-Ashi close, ±80 (= engine `harsi_charts_*`) | Two indicators share the name. Indicator Response's default input uses the engine's |
+| **Z-score** | population σ, 20 bars | sample σ, 63 bars | Small difference in level; different default |
+| **Percent rank** | share of the previous N bars at or below | (count at or below − 1)/(N − 1) | Not tested; likely different |
+| **Skew, kurtosis** | on the input (close) | on log returns | Different inputs |
+| **Ichimoku** | spans unshifted unless `visual=True` | spans shifted 26 bars ahead | Same numbers at a different place |
+| **ROC default** | 10 bars | 12 (Add Alert's default is also 12) | Only an expression with no period |
+| Not yet compared | MACD S/R, MA Slope + Curvature, Indicator Response, TD Sequential/Combo/TDST, TTM Squeeze, Choppiness, Vortex, TD REI, Trend Template, realized volatility, robust z, winsorized z, entropy | | The fixtures (§3.2) settle each |
+
+### 2.3 Alert engine only (about 45)
+
+- **MAs:** RMA/SMMA, TRIMA, VWMA, ZLEMA, VIDYA, McGinley, Kalman MA (Charts' "Kalman" is a different filter), linear
+  regression.
+- **Oscillators:** Momentum, Stoch RSI, CMO, MFI, TRIX, PPO (SMA mode), Ultimate Oscillator, Fisher, Connors RSI, Elliott
+  Wave Oscillator, Coppock, Elder Ray, Klinger, Kalman ROC Stoch, OBV MACD, smoothed RSI.
+- **Volatility and volume:** NATR, standard deviation, historical volatility (near Charts' realized volatility), volume
+  ratio, A/D, CMF, Chaikin oscillator.
+- **Trend:** Trend Magic, squeeze on/off, regression slope, MA slopes.
+- **Statistics:** rolling median, MAD, percentile, MA spread z-score, distance from an MA.
+- **Levels and patterns:** Pivot S/R, auto trendlines (Charts' Trendlines v2 is a different method), engine HARSI.
+- **Building blocks** (not indicators, nothing to chart): crossover, rising, falling, change, bars since, streak,
+  converging, gap.
+
+### 2.4 Charts only (about 25)
+
+- **Numbers per bar:** % from MA (the engine has an unsigned version), Bollinger %B and bandwidth, drawdown, efficiency
+  ratio, VHF, regression slope + R², min-max, IQR position, rank ROC, percentile dispersion, percent rank + percentiles,
+  persistence, autocorrelation, Hurst, AR(1) half-life, regression residual, fractional difference, MACD S/R
+  oscillator, Heikin-Ashi candles, mean ± σ bands, HARSI MTF deciles.
+- **Not a number per bar:** fractal trendlines, Trendlines v2, S/R levels, Fibonacci, patterns, bases, major levels.
+- **Can't be scanned honestly:** the HMM regime overlay (it uses later bars), and the static mean band (it uses the whole
+  window).
+
+### 2.5 Alert conditions that can't fire, found on the way
+
+**Fixed in the engine** (step 1), so alerts already saved in these forms are repaired too. Each fix has a test in
+`stockalert/expr/broken_conditions_test.go` that failed before it. A read-only count on prod (2026-12-15) found none
+of them in the 175 live alerts (292 conditions: `rsi` 232, `harsi_flip` 59, `relative_gap` and `ema` once each), the
+one saved Scanner preset, or any nightly screen. So no live alert changes; what Add Alert and the Scanner write from
+now on works.
+
+Each was in Add Alert and the Scanner:
+1. **Ichimoku lagging span** (4 conditions): the UI asks for `ichimoku_lagging(visual=True)[-1]`, which is always empty
+   on the last bar, so the comparison is always false.
+2. **Pivot S/R "near any" and "any crossover"**: the UI writes `abs(...)`, which the expression parser doesn't have.
+3. **Trend Magic "any cross"** compares two comparisons; it probably doesn't parse (to confirm with a test).
+4. **"Price near MA" with KAMA, FRAMA, T3, LSMA, SLSMA or VWMA** silently measures from an HMA: the engine's shared MA
+   helper (`fMa`) turns unknown types into HMA. HARSI's MA, MA spread z-score and MA Slope share it.
+5. **RSI overbought** ignores a custom period and always uses RSI(14).
+6. **`kama(20)` and `frama(20)`** typed as expressions run as KAMA(21) and FRAMA(16): the period is dropped. Add Alert
+   writes `length=`, so only hand-typed ones are hit.
+7. **`supertrend_line(10, 3)`** drops the 3.
+
+Also fixed while there: an index inside a function call (`abs(x[-2])`) was silently dropped and is now the bar it
+reads; the engine's MA helper also takes `SMMA`, the other name the MA shortcuts accept for RMA.
+
+## 3. Design
+
+### 3.1 One list both sides read
+
+`shared/indicatorCatalog.json`. It is JSON so the Go tests read the same file. One entry per indicator:
+- `id`, `label` and `group`: the name and group both pickers show;
+- the engine side: the function, its parameters with defaults, its output lines;
+- the Charts side: built-in, MA type or registry id, how each parameter maps, which line;
+- what it needs: close only, high/low, or volume; whether it works on pairs;
+- `status`: `same`, `differs` (with what differs), `engine-only` or `charts-only` (with a reason), or `never` (with a
+  reason).
+
+The alert → Charts hand-off (`viz/condition-indicators.ts`) and the scan view's presets then read the list instead of
+keeping tables of their own. A `differs` entry draws the engine's own line, never Charts' look-alike.
+
+### 3.2 Number fixtures, both directions
+
+The same pattern as the bridge's `viz_parity.json`, but for values, not pass/fail:
+- `npx tsx scripts/indicator-parity-fixture.ts --write` runs **the code Charts draws with** (imported, not copied) for
+  every `same` entry and a few settings each. It runs on the bridge's three bar sets (AAPL, ADC, a synthetic series,
+  900 bars) plus one ratio. It writes `stockalert/expr/testdata/indicator_parity.json`.
+- **Go test:** the engine's function on those bars equals each value to 1e-6 relative, after the warm-up the entry
+  states.
+- **TS test:** Charts' code still writes the same file. A change on either side fails until the other agrees, or the
+  entry is marked `differs`.
+- **Warm-up:** several engine functions leave TA-Lib's zeros in the warm-up bars instead of empty values (HMA, MACD,
+  Bollinger, ADX, stochastics), so a condition there compares with 0. The fixture records both sides; §5 step 4 decides
+  per function.
+
+### 3.3 Completeness guards
+
+These tests make promise 3 hold:
+- **Go:** every name in `NewDefaultRegistry()`, aliases included, has an entry.
+- **TS:** every Charts built-in key, MA type and registry id has an entry.
+- **TS:** every function Add Alert / the Scanner can write has an entry.
+
+A new indicator on either side fails CI until it is listed, with its counterpart or the reason it has none. The first
+run fails on everything; seeding the list from §2 makes it pass.
+
+### 3.4 Which definition wins when they differ
+
+**The engine's, by default.** It is what fires alerts and passes scans, and Charts should show that. Changing Charts
+moves a line on the screen. Changing the engine changes when live alerts fire. So any engine change first counts the
+live alerts it touches (a read-only query on prod), and the PR states the count.
+
+Exceptions:
+- the engine is the one that's wrong (§2.5);
+- Charts' definition feeds research pages, and no live alert uses the engine's (choice C).
+
+### 3.5 Pairs
+
+Charts draws a pair as one line of closes, so high/low indicators are blank on pairs. The engine builds ratio candles
+(high ÷ high, low ÷ low, close ÷ close; volume 0). With choice D1, Charts' pair panes get the same candles from the same
+rule, and high/low indicators draw on pairs and match the scan. Volume indicators stay off on pairs on both sides,
+because pairs have no volume.
+
+## 4. Choices
+
+| | Question | Options | Recommendation |
+|---|---|---|---|
+| **A** | Engine-only indicators on Charts | **A1** one Charts entry, "Alert indicator": Charts sends the pane's own bars and an engine expression to a new PriceService call and draws what comes back. Exact by construction, covers every engine indicator, including future ones · **A2** port each to TypeScript, fixture-tested · **A3** A1 now, A2 later for the few you use daily | **A3.** A1 closes the whole gap in one step and can't drift. Porting costs about 45 functions' worth of code that has to be kept equal. A1 needs the alert stack up and makes a round trip per change, so the everyday ones can be ported later. |
+| **B** | Charts-only indicators in the Scanner | **B1** port the per-bar, honest ones (§2.4, first list) to Go, fixture-tested, in batches; list the rest with reasons · **B2** list all as Charts-only | **B1.** They are small functions, and the fixture proves each. |
+| **C** | Where the maths differ | **C1** the engine's definition everywhere; Charts follows · **C2** Charts' everywhere; the engine follows · **C3** per row: C1 by default; C2 for the statistics (z-score, percent rank, skew, kurtosis) if no live alert uses the engine's | **C3.** Charts' statistics feed research pages; moving them would move past results. |
+| **D** | Pairs | **D1** Charts' pair panes get ratio candles built like the engine's · **D2** keep pairs close-only and mark high/low indicators "not on pairs" on both sides | **D1.** Otherwise half the oscillators can't be checked on pairs, and pairs are what your templates scan. |
+| **E** | The §2.5 conditions | **E1** fix first, in their own PR, each with a failing test and a count of live alerts affected · **E2** fold them into the rest | **E1.** They are live alerts that can't fire today, and the fixes are small. |
+| **F** | The pickers | **F1** both pickers take names and groups from the list; their layouts stay · **F2** one shared picker component · **F3** names checked by a test only | **F1.** F2 is a large UI change for little gain. |
+
+## 5. Build steps (with the recommendations)
+
+1. **The §2.5 fixes (E1).** One Go or TS test each that fails now:
+   - lagging span compares the current close with the close 26 bars back;
+   - `abs()` in the parser (or the UI writes `== 1 or == -1`);
+   - Trend Magic's cross as two conditions;
+   - `fMa` covers every type the pickers offer, or refuses one it can't do (never a silent HMA);
+   - RSI overbought keeps its period;
+   - positional KAMA, FRAMA and SuperTrend arguments.
+
+   Count the live alerts each one touches first (read-only; never `listPortfolios`).
+2. **The list and its guards** (§3.1, §3.3), seeded from §2. No behaviour changes.
+3. **The fixtures** (§3.2) for every entry on both sides. The results move entries between `same` and `differs`, and
+   settle §2.2's "not yet compared" row.
+4. **Close §2.2**, one PR per family, by choice C:
+   - **MAs:** Charts' HMA line rounds down like everything else. FRAMA and T3 take the engine's inputs on stocks, then
+     the bridge carries them.
+   - **ATR, Stochastic, OBV, VWAP:** on a pane with real candles, the true-range ATR, the high/low stochastic, real
+     volume, and the engine's rolling VWAP. The close-only stand-ins stay for metric lines, labelled "(close only)".
+   - **Statistics** by choice C.
+   - **HARSI:** the engine's version gets a Charts entry, "HARSI (alert)"; both pickers name both versions plainly.
+   - **Ichimoku:** the list records the shift, so the hand-off draws it in the right place.
+   - **Warm-up:** empty values, not zeros, where it changes no live alert.
+5. **The hand-off and the scan view read the list** (§3.1). The scan view then shows Charts' own indicator for every
+   `same` entry.
+6. **Engine-only on Charts (A1):** `PriceService.ComputeSeries(bars, expression)` and the "Alert indicator" entry, with
+   per-instance W/M (Charts resamples, then sends).
+7. **Pairs (D1).**
+8. **Charts-only into the Scanner (B1)**, in batches of about five, each with fixtures and its picker entry.
+9. **The pickers (F1).**
+
+Every step adds its tests to `deploy-stack.yml`. Steps that change what's drawn also get the checker and a read-only
+prod probe after deploy.
+
+## 6. How this meets the scan view work
+
+The scan view's phase 2 (`scan-view-full-charts-plan.md`, choice B1) shows Charts' own indicator only where the two are
+proven the same, and the engine's line otherwise. Until step 5, it uses a small table of its own that leaves HMA out,
+because of the gap in §2.2. After step 5, it reads the list, and each entry that turns `same` is one more Charts
+indicator in the view.
+
+## 7. Out of scope
+
+- Deeper price history (`scan-view-full-charts-plan.md`, A3).
+- Drawing tools (trendlines, Fibonacci, patterns) as scan conditions.
+- Changing how alerts are evaluated, beyond §2.5 and the counted changes in step 4.

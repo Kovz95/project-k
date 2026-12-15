@@ -1435,8 +1435,8 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
         return `price_cross_below_ma: ${period} (${maType})`;
       }
       if (type === "price_near_ma" && params.maPeriod != null) {
-        // Within ±tol% of the MA. ma_type supports SMA/EMA/HMA/WMA/RMA only
-        // (the ma_distance_pct indicator's fMa dispatcher).
+        // Within ±tol% of the MA: the line the named MA draws (any type offered;
+        // the engine's maForDistance).
         const tol = params.maTolerancePct ?? 2;
         return `price_near_ma: ${period} within ${tol} (${maType})`;
       }

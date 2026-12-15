@@ -513,7 +513,7 @@ func remapPositionalParams(op *Operand) {
 			op.Params["max_acceleration"] = v
 			delete(op.Params, "_pos_1")
 		}
-	case "supertrend", "supertrend_upper", "supertrend_lower":
+	case "supertrend", "supertrend_upper", "supertrend_lower", "supertrend_line":
 		if v, ok := op.Params["_pos_1"]; ok {
 			op.Params["multiplier"] = v
 			delete(op.Params, "_pos_1")
@@ -578,7 +578,18 @@ func remapPositionalParams(op *Operand) {
 			delete(op.Params, "_pos_1")
 		}
 	case "frama", "kama":
-		// Discard the Python 'df' dataframe positional arg that the frontend emits
+		// Add Alert writes `KAMA(df, length=20, ...)`: the first positional is
+		// the old Python dataframe, dropped. A number there is the period, as in
+		// every other MA (`kama(20)`, which the MA shortcuts write); it used to
+		// be dropped too, so kama(20) ran as KAMA(21) and frama(20) as FRAMA(16).
+		if v, ok := op.Params["period"]; ok {
+			switch v.(type) {
+			case int, float64:
+				if _, named := op.Params["length"]; !named {
+					op.Params["length"] = v
+				}
+			}
+		}
 		delete(op.Params, "period")
 	case "alma":
 		// alma(period, offset, sigma)
@@ -750,7 +761,7 @@ func remapPositionalParams(op *Operand) {
 			op.Params["length"] = v
 			delete(op.Params, "_pos_1")
 		}
-	case "bars_since", "streak":
+	case "bars_since", "streak", "abs":
 		// single operand → "input".
 		if v, ok := op.Params["period"]; ok {
 			op.Params["input"] = v

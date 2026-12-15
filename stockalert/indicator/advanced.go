@@ -171,10 +171,19 @@ func KAMA(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 		price = data.Close
 	}
 
-	n := data.Len()
+	return kamaSeries(price, length, fastEnd, slowEnd), nil
+}
+
+// kamaSeries is Kaufman's adaptive MA of price: efficiency ratio over `length`
+// bars, smoothing (ER·(fast−slow)+slow)², seeded with the SMA at bar `length`.
+func kamaSeries(price []float64, length int, fastEnd, slowEnd float64) []float64 {
+	n := len(price)
 	kama := make([]float64, n)
 	for i := range kama {
 		kama[i] = math.NaN()
+	}
+	if length < 1 {
+		return kama
 	}
 
 	for i := length; i < n; i++ {
@@ -204,7 +213,7 @@ func KAMA(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 		}
 	}
 
-	return kama, nil
+	return kama
 }
 
 // EWO computes Elliott Wave Oscillator.
@@ -432,6 +441,9 @@ func HARSIMa(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	maType := strings.ToUpper(paramString(params, "ma_type", "EMA"))
 	harsiPeriod := paramInt(params, "harsi_period", 14)
 	smoothing := paramInt(params, "smoothing", 1)
+	if err := checkMaType("harsi_ma", maType); err != nil {
+		return nil, err
+	}
 	closeHA := computeHARSI(data, harsiPeriod, smoothing).closeHA
 	return fMa(closeHA, maType, maPeriod), nil
 }
