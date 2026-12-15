@@ -795,7 +795,18 @@ type DrawSpec = {
 // shared across every ChartPane (same module). A pane that mounts *after* a drawing
 // was made reads this to catch up, so newly-added panes get the drawings too.
 // Kept in sync at the create / delete / clear-all choke points below.
-const allPanesDrawings = new Map<string, DrawSpec>();
+// The "all panes" drawing registry, one per host scope (Charts: ""). A host
+// that lays its own panes over Charts (the Scanner's scan view) passes an
+// eventScope, so neither picks up the other's drawings.
+const drawingRegistries = new Map<string, Map<string, DrawSpec>>();
+function drawingRegistry(scope: string): Map<string, DrawSpec> {
+  let r = drawingRegistries.get(scope);
+  if (!r) {
+    r = new Map();
+    drawingRegistries.set(scope, r);
+  }
+  return r;
+}
 
 // A right-click "delete on all panes" target: identify the same drawing on every
 // pane by its shared group id, or (for lines drawn independently per pane) by its
@@ -847,6 +858,11 @@ interface ChartPaneProps {
    *  nothing (bare keys preserved). Must match the IndicatorsPanel's
    *  patternsScope so the panel edits the same key this pane reads. */
   patternsScope?: string;
+  /** The panes this one talks to: drawing, measuring and crosshair-leave
+   *  broadcasts carry it, and a pane only hears its own scope's. Charts passes
+   *  nothing (""). The Scanner's scan view, laid over Charts, passes "scan", so
+   *  "all panes" drawings, Clear and measurements stay on its own charts. */
+  eventScope?: string;
   /** No "estimates held from here" line (wall tiles: too small, the wall's header has the dates). */
   hideValuationAsOf?: boolean;
   /** Daily-axis floor on px per bar (default 1). Small hosts (wall tiles)
@@ -2344,6 +2360,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   paneLabel,
   paneBadge,
   patternsScope,
+  eventScope = "",
   hideValuationAsOf = false,
   // 1 px/bar capped the visible window at ~chart-width bars (~5Y of daily
   // data), so 10Y / Max silently showed 5Y. Walls use the same 0.05.
@@ -2404,6 +2421,9 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   onMovePaneUp,
   onMovePaneDown,
 }, ref) => {
+  const allPanesDrawings = drawingRegistry(eventScope);
+  // A broadcast from another host's panes (see eventScope) is not for this one.
+  const inScope = (ev: Event) => (((ev as CustomEvent).detail?.scope as string | undefined) ?? "") === eventScope;
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   // Grid lines per line kind (W2): chartConfig.gridLines, falling back to the single prominence.
@@ -2471,10 +2491,10 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
 
   // Clear this pane's readout when any pane broadcasts a pointer-leave.
   useEffect(() => {
-    const clear = () => setHoverReadout(null);
+    const clear = (ev: Event) => { if (inScope(ev)) setHoverReadout(null); };
     window.addEventListener("reit-viz-crosshair-leave", clear);
     return () => window.removeEventListener("reit-viz-crosshair-leave", clear);
-  }, []);
+  }, [eventScope]);
 
   // Map a pane's crosshair `values` (title → number) to labelled, colored items
   // by looking up each series' color from the pane's series map.
@@ -3247,6 +3267,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   // range and the logical-range sync keeps them aligned.
   useEffect(() => {
     const onRoom = (ev: Event) => {
+      if (!inScope(ev)) return;
       const chart = chartRef.current;
       if (!chart) return;
       const bars = Number((ev as CustomEvent).detail?.bars);
@@ -3262,21 +3283,21 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     };
     window.addEventListener("reit-viz-measure-room", onRoom);
     return () => window.removeEventListener("reit-viz-measure-room", onRoom);
-  }, [measureFutureAxis]);
+  }, [measureFutureAxis, eventScope]);
 
   // "All panes" wiring: follower panes redraw on span broadcasts; every pane
   // clears on a clear broadcast.
   useEffect(() => {
     const onSpan = (ev: Event) => {
       const d = (ev as CustomEvent).detail;
-      if (!measureAllRef.current || activeTool !== "measure") return;
+      if (!inScope(ev) || !measureAllRef.current || activeTool !== "measure") return;
       if (d.originPaneId === paneId) return; // origin draws itself
       drawSpanMeasure(d);
     };
-    const onClear = () => clearMeasureOverlay();
+    const onClear = (ev: Event) => { if (inScope(ev)) clearMeasureOverlay(); };
     // Origin finished its drag: followers commit their mirrored measure so it
     // persists alongside any earlier ones instead of being overwritten.
-    const onCommit = () => { try { measurePrimRef.current?.prim.commitCurrent(); } catch {} };
+    const onCommit = (ev: Event) => { if (!inScope(ev)) return; try { measurePrimRef.current?.prim.commitCurrent(); } catch {} };
     window.addEventListener("reit-viz-measure-span", onSpan);
     window.addEventListener("reit-viz-measure-clear", onClear);
     window.addEventListener("reit-viz-measure-commit", onCommit);
@@ -3285,7 +3306,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       window.removeEventListener("reit-viz-measure-clear", onClear);
       window.removeEventListener("reit-viz-measure-commit", onCommit);
     };
-  }, [paneId, activeTool, drawSpanMeasure, clearMeasureOverlay]);
+  }, [paneId, activeTool, drawSpanMeasure, clearMeasureOverlay, eventScope]);
 
   useImperativeHandle(ref, () => ({
     getChart: () => chartRef.current,
@@ -3603,7 +3624,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       // setCrosshairPosition (fires the move event) but cleared via
       // clearCrosshairPosition (does NOT), so they'd keep a stale value. A
       // window broadcast clears them all reliably.
-      window.dispatchEvent(new CustomEvent("reit-viz-crosshair-leave"));
+      window.dispatchEvent(new CustomEvent("reit-viz-crosshair-leave", { detail: { scope: eventScope } }));
     };
 
     // When the user scrolls (wheel) the chart pans/zooms, so re-extract at the
@@ -3867,7 +3888,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         if (groupId) {
           allPanesDrawings.set(groupId, { groupId, type: "hline", color: drawColor, price: priceCoord });
           window.dispatchEvent(new CustomEvent("reit-viz-draw-add", {
-            detail: { originPaneId: paneId, groupId, type: "hline", color: drawColor, price: priceCoord },
+            detail: { scope: eventScope, originPaneId: paneId, groupId, type: "hline", color: drawColor, price: priceCoord },
           }));
         }
       } else if (activeTool === "trendline") {
@@ -3911,7 +3932,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           if (groupId) {
             allPanesDrawings.set(groupId, { groupId, type: "trendline", color: drawColor, points });
             window.dispatchEvent(new CustomEvent("reit-viz-draw-add", {
-              detail: { originPaneId: paneId, groupId, type: "trendline", color: drawColor, points },
+              detail: { scope: eventScope, originPaneId: paneId, groupId, type: "trendline", color: drawColor, points },
             }));
           }
         }
@@ -4007,7 +4028,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         if (groupId) {
           allPanesDrawings.set(groupId, { groupId, type: "freehand", color: drawColor, points });
           window.dispatchEvent(new CustomEvent("reit-viz-draw-add", {
-            detail: { originPaneId: paneId, groupId, type: "freehand", color: drawColor, points },
+            detail: { scope: eventScope, originPaneId: paneId, groupId, type: "freehand", color: drawColor, points },
           }));
         }
       } else if (liveSeries) {
@@ -4212,7 +4233,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       // "All panes" mode: mirror this time span onto every other pane.
       if (measureAllRef.current) {
         window.dispatchEvent(new CustomEvent("reit-viz-measure-span", {
-          detail: { startTime: start.time, endTime: end.time, startAhead, endAhead, anchorTime, originPaneId: paneId },
+          detail: { scope: eventScope, startTime: start.time, endTime: end.time, startAhead, endAhead, anchorTime, originPaneId: paneId },
         }));
       }
     };
@@ -4285,7 +4306,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       try { measurePrimRef.current?.prim.commitCurrent(); } catch {}
       // All-panes mode: tell follower panes to finalize their mirror too.
       if (measureAllRef.current) {
-        window.dispatchEvent(new CustomEvent("reit-viz-measure-commit"));
+        window.dispatchEvent(new CustomEvent("reit-viz-measure-commit", { detail: { scope: eventScope } }));
       }
       // Leave the drawn line + box on screen; the readout clears on tool switch.
     };
@@ -4461,7 +4482,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     if (spec.groupId) allPanesDrawings.delete(spec.groupId);
     deleteMatchingDrawings(spec);
     window.dispatchEvent(new CustomEvent("reit-viz-draw-delete-all", {
-      detail: { ...spec, originPaneId: paneId },
+      detail: { ...spec, scope: eventScope, originPaneId: paneId },
     }));
   }, [deleteMatchingDrawings]);
 
@@ -4470,7 +4491,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   useEffect(() => {
     const onAdd = (ev: Event) => {
       const d = (ev as CustomEvent).detail;
-      if (!d || d.originPaneId === paneId || !drawAllRef.current) return;
+      if (!d || !inScope(ev) || d.originPaneId === paneId || !drawAllRef.current) return;
       const added = addDrawingFromSpec({
         id: `${d.groupId}-${paneId}`, groupId: d.groupId, type: d.type,
         color: d.color, price: d.price, points: d.points,
@@ -4479,7 +4500,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     };
     const onDeleteAll = (ev: Event) => {
       const d = (ev as CustomEvent).detail;
-      if (!d || d.originPaneId === paneId) return;
+      if (!d || !inScope(ev) || d.originPaneId === paneId) return;
       deleteMatchingDrawings(d);
     };
     window.addEventListener("reit-viz-draw-add", onAdd);
@@ -4488,7 +4509,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       window.removeEventListener("reit-viz-draw-add", onAdd);
       window.removeEventListener("reit-viz-draw-delete-all", onDeleteAll);
     };
-  }, [paneId, addDrawingFromSpec, deleteMatchingDrawings, onDrawingAdded]);
+  }, [paneId, addDrawingFromSpec, deleteMatchingDrawings, onDrawingAdded, eventScope]);
 
   // Catch-up for panes added *after* an "all panes" drawing was made: once this
   // pane's chart is ready (and its data has loaded, needed for hline ranges),

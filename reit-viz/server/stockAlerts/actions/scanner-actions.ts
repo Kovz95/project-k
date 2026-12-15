@@ -37,10 +37,18 @@ export type ConditionTraceData = {
   operands: string[];
   /** Aligned to bars. */
   passes: boolean[];
+  /** Each operand's value on every bar, from the bars its answer came from: the scan's reading. */
+  readings: { operand: string; values: (number | null)[] }[];
 };
 
 export type IndicatorSeriesResult =
-  | { bars: ChartBar[]; series: ChartSeries[]; conditions: ConditionTraceData[] }
+  | {
+      bars: ChartBar[];
+      series: ChartSeries[];
+      conditions: ConditionTraceData[];
+      /** Index in bars where the scan's own window starts (0 unless fullHistory loaded more). */
+      scanStart: number;
+    }
   | { error: string };
 
 /**
@@ -54,6 +62,8 @@ export async function getIndicatorSeries(request: {
   timeframe: Timeframe;
   conditions: string[];
   maxBars?: number;
+  /** Every bar the database holds; each bar still judged on the scan's window (scan-view-full-charts-plan.md). */
+  fullHistory?: boolean;
 }): Promise<IndicatorSeriesResult> {
   try {
     const res = await priceClient.getIndicatorSeries({
@@ -62,6 +72,7 @@ export async function getIndicatorSeries(request: {
       timeframe: request.timeframe,
       conditions: request.conditions.filter(Boolean),
       maxBars: request.maxBars ?? 0,
+      fullHistory: request.fullHistory ?? false,
     });
     if (res.errorMessage) {
       return { error: res.errorMessage };
@@ -80,7 +91,13 @@ export async function getIndicatorSeries(request: {
         pane: s.pane,
         values: s.values.map((v) => (Number.isFinite(v) ? v : null)),
       })),
-      conditions: (res.conditions ?? []).map((c) => ({ condition: c.condition, operands: [...c.operands], passes: [...c.passes] })),
+      conditions: (res.conditions ?? []).map((c) => ({
+        condition: c.condition,
+        operands: [...c.operands],
+        passes: [...c.passes],
+        readings: (c.readings ?? []).map((r) => ({ operand: r.operand, values: r.values.map((v) => (Number.isFinite(v) ? v : null)) })),
+      })),
+      scanStart: res.scanStart ?? 0,
     };
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);

@@ -52,7 +52,7 @@ func TestIndicatorChartIsWhatTheScanReads(t *testing.T) {
 	eval := expr.NewEvaluator(indicator.NewDefaultRegistry())
 	ctxMap := map[string]interface{}{"ticker": "A"}
 
-	series, traces := indicatorChart(eval, data, conds, ctxMap, start)
+	series, traces := indicatorChart(eval, data, conds, ctxMap, start, nil)
 	if len(series) == 0 {
 		t.Fatal("no series")
 	}
@@ -111,6 +111,16 @@ func TestIndicatorChartIsWhatTheScanReads(t *testing.T) {
 					r, _ := strconv.ParseFloat(reading, 64)
 					t.Fatalf("bar %d: %s on the chart is %s (%v), the scan read %s (%v)", i, label, line, vals[i-start], reading, r)
 				}
+				// The trace's own reading (the strip's number) is the scan's too.
+				for _, tr := range traces {
+					for _, rd := range tr.Readings {
+						if rd.Operand == label {
+							if got := formatScanValue(rd.Values[i-start]); got != reading {
+								t.Fatalf("bar %d: %q reads %s as %s, the scan read %s", i, tr.Condition, label, got, reading)
+							}
+						}
+					}
+				}
 			}
 		}
 	}
@@ -123,7 +133,7 @@ func TestIndicatorChartIsWhatTheScanReads(t *testing.T) {
 func TestIndicatorChartSkipsBlankConditionsAndKeepsOrder(t *testing.T) {
 	data := walkLeg(3, 120)
 	eval := expr.NewEvaluator(indicator.NewDefaultRegistry())
-	_, traces := indicatorChart(eval, data, []string{"rsi(14)[-1] > 50", " ", "Close[-1] > 0"}, map[string]interface{}{"ticker": "A"}, 0)
+	_, traces := indicatorChart(eval, data, []string{"rsi(14)[-1] > 50", " ", "Close[-1] > 0"}, map[string]interface{}{"ticker": "A"}, 0, nil)
 	if len(traces) != 2 || traces[0].Condition != "rsi(14)[-1] > 50" || traces[1].Condition != "Close[-1] > 0" {
 		t.Fatalf("traces = %+v", traces)
 	}
@@ -131,5 +141,92 @@ func TestIndicatorChartSkipsBlankConditionsAndKeepsOrder(t *testing.T) {
 		if !p {
 			t.Fatalf("Close > 0 should hold on every bar; bar %d says no", i)
 		}
+	}
+}
+
+// With full_history (reit-viz/docs/scan-view-full-charts-plan.md) the view draws
+// every bar the database holds, but a bar inside the scan's window must still be
+// judged, and read, exactly as the scan judged it, and a bar before it on its
+// own trailing window of the same length.
+func TestIndicatorChartFullHistoryKeepsTheScansReadings(t *testing.T) {
+	const n, scanStart, days = 700, 420, 280
+	data := indicator.RatioOHLCV(walkLeg(5, n), walkLeg(9, n))
+	conds := []string{
+		"harsi_charts_rsi(timeperiod=14, candle_smoothing=1)[-1] < 0",
+		"rsi(14)[-1] < 50",
+		"Close[-1] > ema(200)[-1]", // a long average: more history moves it
+	}
+	eval := expr.NewEvaluator(indicator.NewDefaultRegistry())
+	ctxMap := map[string]interface{}{"ticker": "A"}
+	windows := scanWindows(data.Dates, scanStart, days)
+	for i := scanStart; i < n; i++ {
+		if windows[i] != scanStart {
+			t.Fatalf("bar %d inside the scan's window starts at %d, want %d", i, windows[i], scanStart)
+		}
+	}
+	if w := windows[scanStart-1]; w != scanStart-1-days {
+		t.Fatalf("the bar before the scan's window starts at %d, want %d (its own %d days)", w, scanStart-1-days, days)
+	}
+
+	full, fullTraces := indicatorChart(eval, data, conds, ctxMap, 0, windows)
+	_, scanTraces := indicatorChart(eval, barsBetween(data, scanStart, n), conds, ctxMap, 0, nil)
+	for c := range conds {
+		ft, st := fullTraces[c], scanTraces[c]
+		for i := scanStart; i < n; i++ {
+			if ft.Passes[i] != st.Passes[i-scanStart] {
+				t.Fatalf("%q bar %d: full history says %v, the scan's window %v", conds[c], i, ft.Passes[i], st.Passes[i-scanStart])
+			}
+			for k := range ft.Readings {
+				a, b := ft.Readings[k].Values[i], st.Readings[k].Values[i-scanStart]
+				if a != b && !(math.IsNaN(a) && math.IsNaN(b)) {
+					t.Fatalf("%q bar %d: %s reads %v on full history, %v on the scan's window", conds[c], i, ft.Readings[k].Operand, a, b)
+				}
+			}
+		}
+		for i := days + 30; i < scanStart; i++ {
+			want, err := eval.EvalConditionList(barsBetween(data, windows[i], i+1), []string{conds[c]}, "AND", ctxMap)
+			if (err == nil && want) != ft.Passes[i] {
+				t.Fatalf("%q bar %d before the scan's window: %v, its trailing window says %v", conds[c], i, ft.Passes[i], want)
+			}
+		}
+	}
+	// Why the readings are sent: the EMA(200) line drawn over all 700 bars is not
+	// what the scan read on its 280.
+	var ema []float64
+	for _, s := range full {
+		if s.Label == "ema(200)" {
+			ema = s.Values
+		}
+	}
+	var read float64
+	for _, rd := range fullTraces[2].Readings {
+		if rd.Operand == "ema(200)" {
+			read = rd.Values[n-1]
+		}
+	}
+	if ema == nil || read == 0 {
+		t.Fatalf("no ema(200) line (%v) or reading (%v)", ema != nil, read)
+	}
+	t.Logf("last bar: ema(200) over all history %.6f, the scan's reading %.6f", ema[n-1], read)
+	if ema[n-1] == read {
+		t.Fatal("expected the full-history EMA(200) to differ from the scan's reading")
+	}
+}
+
+func TestFirstBarFrom(t *testing.T) {
+	days := []string{"2026-01-02", "2026-01-05", "2026-01-06"}
+	since := time.Date(2026, 1, 3, 15, 0, 0, 0, time.UTC)
+	if got := firstBarFrom(days, since, "daily"); got != 1 {
+		t.Fatalf("daily: %d, want 1", got)
+	}
+	if got := firstBarFrom(days, time.Date(2026, 1, 6, 23, 0, 0, 0, time.UTC), "daily"); got != 2 {
+		t.Fatalf("daily, same day: %d, want 2 (the loader queries by date)", got)
+	}
+	hours := []string{"2026-01-05T14:30:00Z", "2026-01-05T15:30:00Z", "2026-01-05T16:30:00Z"}
+	if got := firstBarFrom(hours, time.Date(2026, 1, 5, 15, 0, 0, 0, time.UTC), "hourly"); got != 1 {
+		t.Fatalf("hourly: %d, want 1", got)
+	}
+	if got := firstBarFrom(days, time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), "daily"); got != len(days) {
+		t.Fatalf("after every bar: %d, want %d", got, len(days))
 	}
 }
