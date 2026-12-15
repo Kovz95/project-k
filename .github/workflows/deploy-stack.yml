@@ -114,6 +114,7 @@ jobs:
           npx tsx --test scripts/scan-alerts.test.ts
           npx tsx --test scripts/scan-charts.test.ts
           npx tsx --test scripts/indicator-catalog.test.ts
+          npx tsx --test scripts/yahoo-cache-merge.test.ts
           npx tsx --test scripts/phone-app.test.ts
           npx tsx --test scripts/time-zone.test.ts
           npx tsx scripts/test-market-hours.ts

@@ -25,6 +25,9 @@ export interface YahooPriceData {
   /** Listing currency from Yahoo (e.g. "USD", "GBP", "GBp" for pence). Needed to
    *  convert price-based figures ($ ADV) to USD for non-US names. */
   currency?: string;
+  /** The newest bar whose session had ended when it was fetched (see finalThroughOf).
+   *  Absent on files written before 2026-12-15. */
+  finalThrough?: string;
 }
 
 const CACHE_DIR = path.join(process.cwd(), "data", "yahoo-cache");
@@ -196,12 +199,20 @@ function readCacheAnyAge(ticker: string): YahooPriceData | null {
   }
 }
 
-interface ChartBars {
+export interface ChartBars {
   dates: string[]; opens: number[]; highs: number[]; lows: number[];
   closes: number[]; adjCloses: number[]; volumes: number[];
   currency?: string;
   /** Response body size, for the fetch counters. */
   bytes: number;
+  /** Sessions Yahoo listed with no close (left out of `dates`). Some hours after
+   *  the US close Yahoo blanks the day's bar, volume kept, before filling it in
+   *  again (seen 2026-12-15 ~02:00 UTC on every US name). */
+  gaps?: string[];
+  /** When the last bar in `dates` opened, epoch s (Yahoo stamps a daily bar with its session's open). */
+  lastOpen?: number;
+  /** When that bar's session ends, epoch s, when Yahoo says (its current trading period is that session). */
+  lastEnd?: number;
 }
 
 /** One v8 chart request from `period1` (epoch s) to now, parsed to bars. */
@@ -265,7 +276,12 @@ async function fetchChart(sym: string, period1: number): Promise<ChartBars> {
   };
   for (let i = 0; i < timestamps.length; i++) {
     const close = quote.close?.[i];
-    if (timestamps[i] == null || close == null) continue; // skip holidays / null bars
+    if (timestamps[i] == null) continue;
+    if (close == null) { // a session with no close yet: see ChartBars.gaps
+      (out.gaps ??= []).push(new Date(timestamps[i] * 1000).toISOString().slice(0, 10));
+      continue;
+    }
+    out.lastOpen = timestamps[i];
     out.dates.push(new Date(timestamps[i] * 1000).toISOString().slice(0, 10));
     out.opens.push(quote.open?.[i] ?? close);
     out.highs.push(quote.high?.[i] ?? close);
@@ -274,19 +290,42 @@ async function fetchChart(sym: string, period1: number): Promise<ChartBars> {
     out.adjCloses.push(adj?.[i] ?? close);
     out.volumes.push(quote.volume?.[i] ?? 0);
   }
+  const reg = result?.meta?.currentTradingPeriod?.regular;
+  if (out.lastOpen != null && Number.isFinite(reg?.start) && Number.isFinite(reg?.end) && out.lastOpen >= reg.start - 3600 && out.lastOpen <= reg.end) out.lastEnd = reg.end;
   return out;
 }
 
 const relDiff = (a: number, b: number) => Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b), 1e-9);
 
-/** Tail fetch merged onto `prev`, or null when the overlap says history moved
- *  (dividend / split re-adjustment) or can't be checked — caller goes full. */
-async function refreshTail(sym: string, prev: YahooPriceData): Promise<YahooPriceData | null> {
-  const lastDate = prev.dates[prev.dates.length - 1];
-  const fromMs = Date.parse(`${lastDate}T00:00:00Z`) - TAIL_OVERLAP_DAYS * 86400000;
-  const tail = await fetchChart(sym, Math.floor(fromMs / 1000));
-  fetchStats.bytesTail += tail.bytes;
+/** A daily bar's close is taken as final this long after its session ended (Yahoo's
+ *  closing-auction fixes are in by then)... */
+const SETTLE_SECS = 30 * 60;
+/** ...or, when Yahoo doesn't say when it ends, this long after it opened: every regular
+ *  session is shorter (US 6.5 h, so 6:30 PM New York; Europe ends 30 min before it,
+ *  ASX and Tokyo hours before). */
+const FINAL_AFTER_SECS = 9 * 3600;
+
+/** The newest bar of `b` whose session had ended at `nowMs`: the last one once it has
+ *  settled (above), or once a later session exists; else the one before it. */
+export function finalThroughOf(b: Pick<ChartBars, "dates" | "gaps" | "lastOpen" | "lastEnd">, nowMs: number): string | undefined {
+  const n = b.dates.length;
+  if (!n) return undefined;
+  const last = b.dates[n - 1];
+  const later = (b.gaps ?? []).some((d) => d > last);
+  const doneAt = b.lastEnd != null ? b.lastEnd + SETTLE_SECS : b.lastOpen != null ? b.lastOpen + FINAL_AFTER_SECS : null;
+  if (later || (doneAt != null && nowMs >= doneAt * 1000)) return last;
+  return n > 1 ? b.dates[n - 2] : undefined;
+}
+
+/** Tail bars merged onto `prev`, or null when the overlap says history moved
+ *  (dividend / split re-adjustment) or can't be checked: the caller goes full.
+ *  The tail replaces `prev` from its first date on, except that a finished bar
+ *  `prev` already holds is never given up for one Yahoo lists with no close
+ *  (ChartBars.gaps): the store must not go back a day. A bar cached mid-session
+ *  isn't kept that way; it stays out until Yahoo has its close. */
+export function mergeTail(sym: string, prev: YahooPriceData, tail: ChartBars, nowMs: number): YahooPriceData | null {
   if (tail.dates.length === 0) return null;
+  const lastDate = prev.dates[prev.dates.length - 1];
   const prevIdx = new Map<string, number>();
   for (let i = 0; i < prev.dates.length; i++) prevIdx.set(prev.dates[i], i);
   // Compare overlap bars, skipping the newest cached bar — it may have been an
@@ -307,18 +346,65 @@ async function refreshTail(sym: string, prev: YahooPriceData): Promise<YahooPric
   const cut = tail.dates[0];
   let keep = 0;
   while (keep < prev.dates.length && prev.dates[keep] < cut) keep++;
-  return {
+  const head: YahooPriceData = {
     ticker: sym,
-    dates: [...prev.dates.slice(0, keep), ...tail.dates],
-    opens: [...prev.opens.slice(0, keep), ...tail.opens],
-    highs: [...prev.highs.slice(0, keep), ...tail.highs],
-    lows: [...prev.lows.slice(0, keep), ...tail.lows],
-    closes: [...prev.closes.slice(0, keep), ...tail.closes],
-    adjCloses: [...(prev.adjCloses ?? prev.closes).slice(0, keep), ...tail.adjCloses],
-    volumes: [...prev.volumes.slice(0, keep), ...tail.volumes],
-    fetchedAt: new Date().toISOString(),
-    currency: tail.currency ?? prev.currency,
+    dates: prev.dates.slice(0, keep), opens: prev.opens.slice(0, keep), highs: prev.highs.slice(0, keep), lows: prev.lows.slice(0, keep),
+    closes: prev.closes.slice(0, keep), adjCloses: (prev.adjCloses ?? prev.closes).slice(0, keep), volumes: prev.volumes.slice(0, keep),
+    fetchedAt: "", currency: tail.currency ?? prev.currency,
   };
+  return withHeldBars(prev, tail, nowMs, head);
+}
+
+/** `bars` (after `head`, if given) as a cache file, plus each finished bar of `prev`
+ *  on a session `bars` lists with no close (mergeTail). A held bar's adjusted close
+ *  takes the adjustment of the newest fresh bar before it. */
+function withHeldBars(prev: YahooPriceData | null, bars: ChartBars, nowMs: number, head?: YahooPriceData): YahooPriceData {
+  type Row = { d: string; o: number; h: number; l: number; c: number; a: number; v: number };
+  const rows: Row[] = bars.dates.map((d, i) => ({ d, o: bars.opens[i], h: bars.highs[i], l: bars.lows[i], c: bars.closes[i], a: bars.adjCloses[i], v: bars.volumes[i] }));
+  const blank = new Set(bars.gaps ?? []), have = new Set(bars.dates);
+  let held: string | undefined;
+  if (prev?.finalThrough && blank.size) {
+    for (let j = 0; j < prev.dates.length; j++) {
+      const d = prev.dates[j];
+      if (d < bars.dates[0] || have.has(d) || !blank.has(d) || d > prev.finalThrough) continue;
+      let k = rows.length - 1;
+      while (k >= 0 && rows[k].d > d) k--;
+      const f = k >= 0 && rows[k].c > 0 ? rows[k].a / rows[k].c : 1;
+      rows.push({ d, o: prev.opens[j], h: prev.highs[j], l: prev.lows[j], c: prev.closes[j], a: prev.closes[j] * f, v: prev.volumes[j] });
+      held = d;
+    }
+    rows.sort((x, y) => (x.d < y.d ? -1 : x.d > y.d ? 1 : 0));
+  }
+  const fresh = finalThroughOf(bars, nowMs);
+  const finalThrough = held && (!fresh || held > fresh) ? held : fresh;
+  const h = head ?? { dates: [], opens: [], highs: [], lows: [], closes: [], adjCloses: [], volumes: [] };
+  return {
+    ticker: head?.ticker ?? prev?.ticker ?? "",
+    dates: [...h.dates, ...rows.map((r) => r.d)],
+    opens: [...h.opens, ...rows.map((r) => r.o)],
+    highs: [...h.highs, ...rows.map((r) => r.h)],
+    lows: [...h.lows, ...rows.map((r) => r.l)],
+    closes: [...h.closes, ...rows.map((r) => r.c)],
+    adjCloses: [...h.adjCloses, ...rows.map((r) => r.a)],
+    volumes: [...h.volumes, ...rows.map((r) => r.v)],
+    fetchedAt: new Date(nowMs).toISOString(),
+    currency: head?.currency ?? bars.currency ?? prev?.currency,
+    ...(finalThrough ? { finalThrough } : {}),
+  };
+}
+
+/** A full download as a cache file, keeping `prev`'s finished bars Yahoo has blanked (mergeTail). */
+export function fullFromBars(sym: string, prev: YahooPriceData | null, bars: ChartBars, nowMs: number): YahooPriceData {
+  return { ...withHeldBars(prev, bars, nowMs), ticker: sym };
+}
+
+/** Tail fetch merged onto `prev` (mergeTail), or null: the caller goes full. */
+async function refreshTail(sym: string, prev: YahooPriceData): Promise<YahooPriceData | null> {
+  const lastDate = prev.dates[prev.dates.length - 1];
+  const fromMs = Date.parse(`${lastDate}T00:00:00Z`) - TAIL_OVERLAP_DAYS * 86400000;
+  const tail = await fetchChart(sym, Math.floor(fromMs / 1000));
+  fetchStats.bytesTail += tail.bytes;
+  return mergeTail(sym, prev, tail, Date.now());
 }
 
 /**
@@ -340,8 +426,8 @@ export async function fetchYahooPrices(
     if (cached) return cached;
   }
 
+  const prev = readCacheAnyAge(sym);
   if (!opts.full) {
-    const prev = readCacheAnyAge(sym);
     if (prev) {
       const merged = await refreshTail(sym, prev).catch(() => null);
       if (merged) {
@@ -353,13 +439,13 @@ export async function fetchYahooPrices(
     }
   }
 
-  const { bytes, ...bars } = await fetchChart(sym, Math.floor(new Date(HISTORY_START).getTime() / 1000));
+  const bars = await fetchChart(sym, Math.floor(new Date(HISTORY_START).getTime() / 1000));
   fetchStats.full++;
-  fetchStats.bytesFull += bytes;
+  fetchStats.bytesFull += bars.bytes;
   if (bars.dates.length === 0) {
     throw new Error(`No price data returned for ${sym}`);
   }
-  const data: YahooPriceData = { ticker: sym, ...bars, fetchedAt: new Date().toISOString() };
+  const data = fullFromBars(sym, prev, bars, Date.now());
   writeCache(data);
   return data;
 }
