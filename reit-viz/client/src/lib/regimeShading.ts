@@ -9,6 +9,9 @@ import { REGIME_PRESETS, regimeTimeline, spells, type KnownPoint } from "@shared
 
 export interface RegimeBand {
   from: string; to: string; state: number; label: string;
+  /** On an hourly axis (epoch-second times): the band's first and last bar, so it covers those
+   *  hours and not their whole days (the scan view's shading). from/to still name the days. */
+  fromSec?: number; toSec?: number;
   /** Explicit colours (seasonal period bands); default = the regime state's palette. */
   fill?: string; edge?: string; text?: string;
 }
@@ -24,7 +27,15 @@ const timeKey = (t: any): string | null => {
   if (t && typeof t === "object" && "year" in t) return `${t.year}-${String(t.month).padStart(2, "0")}-${String(t.day).padStart(2, "0")}`;
   return null;
 };
-const lowerBound = (keys: string[], k: string) => { let lo = 0, hi = keys.length; while (lo < hi) { const m = (lo + hi) >> 1; if (keys[m] < k) lo = m + 1; else hi = m; } return lo; };
+const lowerBound = <T,>(keys: T[], k: T) => { let lo = 0, hi = keys.length; while (lo < hi) { const m = (lo + hi) >> 1; if (keys[m] < k) lo = m + 1; else hi = m; } return lo; };
+
+/** The axis indices a band covers [a, z], by its hours when it has them and the axis is hourly. */
+export function bandSpan(b: Pick<RegimeBand, "from" | "to" | "fromSec" | "toSec">, keys: string[], secs: number[]): [number, number] {
+  if (b.fromSec != null && b.toSec != null && secs.length === keys.length && secs.every(Number.isFinite)) {
+    return [lowerBound(secs, b.fromSec), lowerBound(secs, b.toSec + 1) - 1];
+  }
+  return [lowerBound(keys, b.from), lowerBound(keys, nextDay(b.to)) - 1];
+}
 const nextDay = (iso: string) => new Date(Date.parse(iso + "T00:00:00Z") + 86400000).toISOString().slice(0, 10);
 
 class BandPrimitive {
@@ -34,6 +45,7 @@ class BandPrimitive {
   private src: AxisTimes | null = null;
   private times: any[] = [];
   private keys: string[] = [];
+  private secs: number[] = [];
   constructor(private bands: RegimeBand[], private axis: () => AxisTimes) {}
   attached(p: { chart: IChartApi; requestUpdate: () => void }) {
     this.chart = p.chart;
@@ -48,13 +60,13 @@ class BandPrimitive {
     const src = this.axis();
     if (src === this.src) return;
     this.src = src;
-    this.times = []; this.keys = [];
-    for (const t of src) { const k = timeKey(t); if (k) { this.times.push(t); this.keys.push(k); } }
+    this.times = []; this.keys = []; this.secs = [];
+    for (const t of src) { const k = timeKey(t); if (k) { this.times.push(t); this.keys.push(k); this.secs.push(typeof t === "number" ? t : NaN); } }
   }
   paneViews() {
     if (!this.chart) return [];
     this.readAxis();
-    const chart = this.chart, times = this.times, keys = this.keys, bands = this.bands;
+    const chart = this.chart, times = this.times, keys = this.keys, secs = this.secs, bands = this.bands;
     return [{
       zOrder: () => "bottom",
       renderer: () => ({
@@ -66,7 +78,7 @@ class BandPrimitive {
           if (n < 2) return;
           const half = Math.max(0.5, (ts.options().barSpacing ?? 6) / 2);
           for (const b of bands) {
-            const a = lowerBound(keys, b.from), z = lowerBound(keys, nextDay(b.to)) - 1;
+            const [a, z] = bandSpan(b, keys, secs);
             if (a >= n || z < a) continue;
             const xa = ts.timeToCoordinate(times[a] as Time), xz = ts.timeToCoordinate(times[z] as Time);
             if (xa === null || xz === null) continue;

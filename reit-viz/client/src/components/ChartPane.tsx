@@ -536,6 +536,9 @@ export interface ActiveIndicators {
    *  Keys not listed keep their natural order after the listed ones; "ovl:"
    *  panes always follow their source pane and are never listed here. */
   subPaneOrder?: string[];
+  /** Extra dashed levels per sub-pane (subKey → values), beside the pane's own (RSI 70/30): the
+   *  numbers a scan's conditions compare with, drawn by the scan view. */
+  subLevels?: Record<string, number[]>;
 }
 
 /** Resolve the MA line instances (period + frequency) for one MA type.
@@ -950,6 +953,8 @@ interface ChartPaneProps {
   showQuarterShading?: boolean;
   /** Macro regime bands (Charts toolbar › Regime shading; lib/regimeShading). */
   regimeBands?: RegimeBand[] | null;
+  /** Sub-panes of lines the host computed (the scan view's engine lines). */
+  suppliedPanes?: SuppliedPane[];
   /** Earnings dates as YYYY-MM-DD strings to mark on charts */
   earningsDates?: string[];
   /** Ex-dividend dates as YYYY-MM-DD strings */
@@ -1036,6 +1041,19 @@ function withOpacity(color: string, opacity?: number): string {
 // Built-in ids plus any registry pane-indicator id (see indicatorRegistry.ts),
 // so the union is widened to string.
 type SubChartType = "rsi" | "macd" | "ha" | "atr" | "roc" | "stochastic" | "obv" | string;
+
+/**
+ * A sub-pane of lines the host supplies, computed elsewhere: the scan view's lines from the alert
+ * engine that no Charts indicator gives the same way (shared/indicatorCatalog.json). Drawn under
+ * the price pane after Charts' own sub-panes, as `ext:<key>`.
+ */
+export interface SuppliedPane {
+  key: string;
+  title: string;
+  lines: { label: string; color: string; data: { time: string | number; value: number }[] }[];
+  /** Dashed lines at these values (the numbers the conditions compare with). */
+  levels?: number[];
+}
 
 // Stable empty fallbacks — fresh literals per render would defeat the
 // SubIndicatorChart effect's dependency check and recreate charts constantly.
@@ -1198,8 +1216,11 @@ function SubIndicatorChart({
   onPrimaryData,
   transformSetting,
   onTransformSetting,
+  supplied,
 }: {
   type: SubChartType;
+  /** For an `ext:` pane: the lines to draw. */
+  supplied?: SuppliedPane;
   /** Base indicator id this pane renders ("rsi", "macd", registry id) — the
    *  pane's `type` is the sub-chart KEY (base id, or "base#group" for a
    *  non-legacy instance pane group). Empty for "ovl:" panes. */
@@ -1777,6 +1798,23 @@ function SubIndicatorChart({
     // render per INSTANCE in this pane group (each with its own params +
     // compute frequency); extras get shaded colors and skip the ref lines.
     const regDef = indKey && !BUILTIN_SUB_KEYS.has(indKey) ? getIndicatorDef(indKey) : undefined;
+    if (type.startsWith("ext:") && supplied) {
+      for (const l of supplied.lines) {
+        const data = l.data.filter((d) => Number.isFinite(d.value)) as { time: Time; value: number }[];
+        if (!data.length) continue;
+        const line = chart.addSeries(LineSeries, { color: l.color, lineWidth: 2, title: l.label, priceLineVisible: false });
+        line.setData(data);
+        subSeriesList.push(line);
+        if (!firstSubSeries) {
+          firstSubSeries = line;
+          for (const level of supplied.levels ?? []) {
+            line.createPriceLine({ price: level, color: l.color, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "" });
+          }
+        }
+      }
+      chart.timeScale().fitContent();
+    }
+
     if (regDef?.renderPane && instances.length > 0) {
       const drawRefLine = (level: number, color: string, first: unknown, last: unknown) => {
         const ref = chart.addSeries(LineSeries, {
@@ -1869,6 +1907,13 @@ function SubIndicatorChart({
       // Overlay panes publish too — they can be a chained source (P4).
       lines: collectLines([...subSeriesList, ...extraLineSeries]),
     };
+    const extraLevels = activeIndicators.subLevels?.[type];
+    if (extraLevels?.length && firstSubSeries) {
+      for (const level of extraLevels) {
+        firstSubSeries.createPriceLine({ price: level, color: "rgba(148, 163, 184, 0.9)", lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "" });
+      }
+    }
+
     if (paneOverlays.length > 0 && firstSubSeries) {
       {
         const OVERLAY_PALETTE = ["#38bdf8", "#f472b6", "#facc15", "#4ade80", "#c084fc", "#fb923c"];
@@ -2209,7 +2254,7 @@ function SubIndicatorChart({
       chartRef.current = null;
       try { chart.remove(); } catch {}
     };
-  }, [closeData, ohlcBars, fullDates, spacerTimes, activeIndicators, type, indKey, instances, freqSources, baseLabel, lookbackEntries, parentChart, IC, gridColor, gridVertColor, gridMinorColor, frequency, overlayDef, sourceData, sourceLineLabel, onPrimaryData, subTransform, subTransformWindow]);
+  }, [closeData, ohlcBars, fullDates, spacerTimes, activeIndicators, type, indKey, instances, freqSources, baseLabel, lookbackEntries, parentChart, IC, gridColor, gridVertColor, gridMinorColor, frequency, overlayDef, sourceData, sourceLineLabel, onPrimaryData, subTransform, subTransformWindow, supplied]);
 
   // Toolbar "Labels"/"Px line" state applied to the LIVE series (no rebuild):
   // runs after the creation effect (definition order) so a fresh chart gets
@@ -2241,7 +2286,8 @@ function SubIndicatorChart({
   // panes of the same indicator read apart at a glance; multi-instance merged
   // panes fall back to the base name.
   const baseId = parseSubChartKey(type).baseId;
-  const label = type.startsWith("ovl:") && overlayDef ? overlayPaneLabel(overlayDef, activeIndicators.indicatorOverlays)
+  const label = type.startsWith("ext:") && supplied ? supplied.title
+    : type.startsWith("ovl:") && overlayDef ? overlayPaneLabel(overlayDef, activeIndicators.indicatorOverlays)
     : indKey && instances.length === 1 ? instanceLabel(indKey, instances[0])
     : baseId === "rsi" ? "RSI" : baseId === "macd" ? "MACD" : baseId === "ha" ? "Heikin-Ashi"
     : baseId === "atr" ? "ATR" : baseId === "roc" ? "ROC" : baseId === "stochastic" ? "Stochastic"
@@ -2407,6 +2453,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   onSeriesMapUpdate,
   showQuarterShading = false,
   regimeBands = null,
+  suppliedPanes,
   earningsDates = NO_LINES as any,
   fyBoundaryLines = NO_LINES as any,
   exDivDates = NO_LINES as any,
@@ -6437,6 +6484,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     pushGroups("obv");
     // Registry-driven sub-pane indicators (see indicatorRegistry.ts).
     for (const def of PANE_INDICATORS) pushGroups(def.id);
+    for (const sp of suppliedPanes ?? []) descs.push({ subKey: `ext:${sp.key}`, baseId: "", instances: EMPTY_INSTANCES });
     // User-chosen vertical order (header up/down arrows): listed keys first
     // in that order, unlisted keys keep their natural order after them. Base
     // panes only — ovl panes are interleaved AFTER sorting so they stay
@@ -6474,7 +6522,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       return interleaved;
     }
     return descs;
-  }, [activeIndicators]);
+  }, [activeIndicators, suppliedPanes]);
   // Temporarily hidden subplots unmount entirely (state stays enabled).
   const hiddenSet = new Set(activeIndicators.hiddenSubCharts ?? []);
   const visibleSubPanes = subPaneDescs.filter((d) => !hiddenSet.has(d.subKey));
@@ -7012,6 +7060,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
               sourceData={ovlPick?.data as { time: Time; value: number }[] | undefined}
               sourceLineLabel={ovlSrc && ovlSrc.lines.length > 1 ? ovlPick?.label : undefined}
               onPrimaryData={handleSubPrimaryData}
+              supplied={st.startsWith("ext:") ? suppliedPanes?.find((p) => `ext:${p.key}` === st) : undefined}
               transformSetting={activeIndicators.subTransforms?.[st]}
               onTransformSetting={onSubTransformChange ? (s) => onSubTransformChange(st, s) : undefined}
               closeData={subCloseData}
