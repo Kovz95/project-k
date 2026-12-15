@@ -90,6 +90,33 @@ test("alert conditions → Charts indicators (what prod's alerts use, and the sh
   assert.deepEqual(conditionIndicators(["volume_ratio(20)[-1] > 1.5", "price_above: 150"]).omitted, ["VOLUME_RATIO", "PRICE_ABOVE"]);
 });
 
+test("alert conditions → Charts indicators: the statistics, on the close, at settings Charts' panel takes", () => {
+  const reg = (c: string) => conditionIndicators([c]).indicators.map((i) => (i.kind === "registry" ? [i.id, i.params] : i));
+  const omitted = (c: string) => conditionIndicators([c]).omitted;
+  // What Add Alert writes for each, and the forms the parser reads (z-scores: input then lookback; the rest: the window).
+  assert.deepEqual(reg("zscore(Close, lookback=63)[-1] > 2"), [["zscore", { window: 63 }]]);
+  assert.deepEqual(reg("zscore(close, 30)[-1] > 2"), [["zscore", { window: 30 }]]);
+  assert.deepEqual(reg("zscore(lookback=40)[-1] > 2"), [["zscore", { window: 40 }]]);
+  assert.deepEqual(reg("robust_zscore(Close, lookback=20)[-1] > 2"), [["robustz", { window: 20 }]]);
+  assert.deepEqual(reg("winsor_zscore(Close, lookback=20, limit=0.05)[-1] > 2"), [["winsorz", { window: 20, clipPct: 5 }]]);
+  assert.deepEqual(reg("winsor_zscore(Close, lookback=20, limit=0.025)[-1] > 2"), [["winsorz", { window: 20, clipPct: 2.5 }]]);
+  assert.deepEqual(reg("percent_rank(timeperiod=252)[-1] > 80"), [["pctrank", { window: 252 }]]);
+  assert.deepEqual(reg("percent_rank(126)[-1] < 20"), [["pctrank", { window: 126 }]]);
+  assert.deepEqual(reg("skew(timeperiod=20)[-1] > 0"), [["skew", { window: 20 }]]);
+  assert.deepEqual(reg("kurtosis(30)[-1] > 1"), [["kurtosis", { window: 30 }]]);
+  assert.deepEqual(reg("entropy(timeperiod=20, bins=8)[-1] > 0.8"), [["entropy", { window: 20, bins: 8 }]]);
+  assert.deepEqual(reg("entropy(timeperiod=63)[-1] > 0.8"), [["entropy", { window: 63, bins: 8 }]]);
+  // Charts' reads the chart's close: a statistic of another series isn't drawn.
+  assert.deepEqual(omitted("zscore(rsi(14), lookback=20)[-1] > 2"), ["Z-score of another series"]);
+  assert.deepEqual(omitted("skew(timeperiod=20, input=rsi(14))[-1] > 0"), ["Skew of another series"]);
+  // Settings Charts' panel doesn't take (skew needs 10 bars, Clip % runs 1 to 25) or a smoothed rank: named, not drawn wrong.
+  assert.deepEqual(omitted("skew(timeperiod=5)[-1] > 0"), ["Skew at settings Charts' panel doesn't take"]);
+  assert.deepEqual(omitted("winsor_zscore(Close, lookback=20, limit=0)[-1] > 2"), ["Winsorized z-score at settings Charts' panel doesn't take"]);
+  assert.deepEqual(omitted("zscore(Close, lookback=20.5)[-1] > 2"), ["Z-score at settings Charts' panel doesn't take"]);
+  assert.deepEqual(omitted("percent_rank(timeperiod=252, output_smooth='sma', output_smooth_len=5)[-1] > 80"), ["Percent rank, smoothed"]);
+  assert.deepEqual(reg("percent_rank(timeperiod=252, output_smooth='none')[-1] > 80"), [["pctrank", { window: 252 }]]);
+});
+
 test("Universal Screener signals → the alert condition Add Alert would save", () => {
   const expr = (id: string, preset: string, dir: "long" | "short", bars?: "daily" | "weekly") => {
     const c = universalSetupCondition(id, preset, dir, bars);

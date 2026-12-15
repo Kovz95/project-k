@@ -37,29 +37,54 @@ func TestPercentRankWarmupThenMonotonic(t *testing.T) {
 	if len(out) != n {
 		t.Fatalf("expected %d values, got %d", n, len(out))
 	}
-	// First `length` bars (0..9) are warmup NaN; the first computable bar is 10.
-	for i := 0; i < 10; i++ {
+	// The window is `length` bars with the bar itself, so bars 0..8 are warmup
+	// NaN and the first computable bar is 9.
+	for i := 0; i < 9; i++ {
 		if !math.IsNaN(out[i]) {
 			t.Fatalf("bar %d should be NaN warmup, got %v", i, out[i])
 		}
 	}
-	for i := 10; i < n; i++ {
-		if math.Abs(out[i]-100.0) > 1e-9 {
+	for i := 9; i < n; i++ {
+		if !(math.Abs(out[i]-100.0) <= 1e-9) {
 			t.Fatalf("bar %d: increasing series should rank 100, got %v", i, out[i])
 		}
 	}
 }
 
 func TestPercentRankMidValue(t *testing.T) {
-	// Window of the previous 4 bars = [10,20,30,40], current = 25.
+	// A 5-bar window: the previous 4 bars = [10,20,30,40], current = 25.
 	// Two of four previous values (10, 20) are <= 25 -> 50%.
 	closes := []float64{10, 20, 30, 40, 25}
-	out, err := PercentRank(ohlcvFromClose(closes), map[string]interface{}{"timeperiod": 4})
+	out, err := PercentRank(ohlcvFromClose(closes), map[string]interface{}{"timeperiod": 5})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := out[4]; math.Abs(got-50.0) > 1e-9 {
+	if got := out[4]; !(math.Abs(got-50.0) <= 1e-9) {
 		t.Fatalf("expected 50, got %v", got)
+	}
+}
+
+// TestPercentRankIsCharts pins percent_rank(N) to Charts' Percentile Rank over N
+// bars: (count of the window's bars at or below the current, itself included,
+// − 1) ÷ (N − 1) × 100 (reit-viz quantIndicators.ts computeRollingPercentile).
+func TestPercentRankIsCharts(t *testing.T) {
+	closes := []float64{5, 9, 2, 7, 7, 1, 8, 3, 7, 6, 4, 10, 7}
+	const n = 6
+	out, err := PercentRank(ohlcvFromClose(closes), map[string]interface{}{"timeperiod": n})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := n - 1; i < len(closes); i++ {
+		below := 0
+		for j := i - n + 1; j <= i; j++ {
+			if closes[j] <= closes[i] {
+				below++
+			}
+		}
+		want := float64(below-1) / float64(n-1) * 100
+		if !(math.Abs(out[i]-want) <= 1e-9) {
+			t.Errorf("bar %d: percent_rank %v, Charts' %v", i, out[i], want)
+		}
 	}
 }
 

@@ -228,8 +228,12 @@ export const CASES: { id: string; expression: string }[] = [
   { id: "choppiness", expression: "choppiness(14)" },
   { id: "ttm_squeeze", expression: "squeeze_momentum(bb_length=20, bb_mult=2, kc_length=20, kc_mult=1.5)" },
   { id: "robust_zscore", expression: "robust_zscore(Close, lookback=63)" },
-  { id: "winsor_zscore", expression: "winsor_zscore(Close, lookback=63, limit=0.05)" },
-  { id: "entropy", expression: "entropy(timeperiod=63, bins=8)" },
+  ...["winsor_zscore(Close, lookback=63, limit=0.05)", "winsor_zscore(Close, lookback=20, limit=0.1)"].map((expression) => ({ id: "winsor_zscore", expression })),
+  ...["entropy(timeperiod=63, bins=8)", "entropy(timeperiod=20, bins=5)"].map((expression) => ({ id: "entropy", expression })),
+  ...["zscore(Close, lookback=63)", "zscore(Close, lookback=20)"].map((expression) => ({ id: "zscore", expression })),
+  ...["percent_rank(timeperiod=252)", "percent_rank(timeperiod=63)"].map((expression) => ({ id: "percent_rank", expression })),
+  ...["skew(timeperiod=63)", "skew(timeperiod=20)"].map((expression) => ({ id: "skew", expression })),
+  ...["kurtosis(timeperiod=63)", "kurtosis(timeperiod=20)"].map((expression) => ({ id: "kurtosis", expression })),
   { id: "tdst", expression: "tdst_resistance" }, { id: "tdst", expression: "tdst_support" },
   ...["ind_response_pctile", "ind_response_ratio", "ind_leg_price_pct", "ind_leg_move", "ind_leg_analogs"].map((f) => ({ id: "ind_response", expression: `${f}(rsi(14), 500)` })),
   ...["(ma_type='EMA', period=50, slope_lookback=3)", "(ma_type='SMA', period=20, slope_lookback=5)"].flatMap((a) =>
@@ -242,8 +246,6 @@ export const CASES: { id: string; expression: string }[] = [
   { id: "obv", expression: "obv" },
   ...["vwap(20)", "vwap(10)"].map((expression) => ({ id: "vwap", expression })),
   // Listed as `differs`: here so the test says when one starts agreeing.
-  { id: "zscore", expression: "zscore(Close, lookback=63)" }, { id: "percent_rank", expression: "percent_rank(timeperiod=252)" },
-  { id: "skew", expression: "skew(timeperiod=63)" }, { id: "kurtosis", expression: "kurtosis(timeperiod=63)" },
   { id: "ma_distance", expression: "ma_distance_pct(200, ma_type='SMA')" },
   ...["hist_vol(timeperiod=21)", "hist_vol(timeperiod=63)"].map((expression) => ({ id: "hist_vol", expression })),
 ];

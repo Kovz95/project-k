@@ -4,7 +4,8 @@ Status: 2026-12-15. The choices are made (§4: A3, B1, C3, D1, E1, F1, as recomm
 fixes, is live (PR #29; a prod scan of each fixed form, 17/17). Step 2, the list and its guards, is live (PR #30; a prod
 check of the Indicator Library, 13/13). Step 3, the number fixtures, is live (PR #34; a prod probe, 15/15, and the
 checker, 167/167). Step 4's first family, the moving averages, is live (PR #35; a prod probe, 13/13, and the checker,
-167/167). Its second, ATR, Stochastic, OBV and VWAP, is built, not deployed (§5). The rest of step 4 and steps 5 to 9 are
+167/167). Its second, ATR, Stochastic, OBV and VWAP, is live (PR #36; a prod probe, 13/13, and the checker, 167/167).
+Its third, the statistics, is built, not deployed (§5). The rest of step 4 (HARSI, Ichimoku, warm-up) and steps 5 to 9 are
 not started.
 
 ## 1. Goal
@@ -54,12 +55,12 @@ This is the dangerous group: the name promises a match that isn't there.
 | ~~**FRAMA**~~ | on high/low midpoint | on closes, and (found in step 4) its second half was n bars wide, its windows included the bar, and it started from the first bar | **Closed in step 4:** Charts computes the engine's FRAMA on a stock's candles |
 | ~~**T3**~~ | on (H+L+2C)/4, TA-Lib's seeding | on closes, each EMA from the first bar | **Closed in step 4:** Charts uses the blend and TA-Lib's seeding on a stock's candles |
 | **HARSI** | `harsi_*`: candles from the RSIs of close, high and low, about ±50 | RSI of the Heikin-Ashi close, ±80 (= engine `harsi_charts_*`) | Two indicators share the name. Indicator Response's default input uses the engine's |
-| **Z-score** | population σ, 20 bars | sample σ, 63 bars | Small difference in level; different default |
-| **Percent rank** | share of the previous N bars at or below | (count at or below − 1)/(N − 1) | Not tested; likely different |
-| **Skew, kurtosis** | on the input (close) | on log returns | Different inputs |
+| ~~**Z-score**~~ | population σ, 20 bars | sample σ, 63 bars | **Closed in step 4:** the engine uses the sample σ; the defaults still differ |
+| ~~**Percent rank**~~ | share of the previous N bars at or below | (count at or below − 1)/(N − 1) | **Closed in step 4:** the engine counts Charts' window, the N bars with the bar itself |
+| ~~**Skew, kurtosis**~~ | on the input (close) | on log returns | **Closed in step 4:** the engine reads log returns |
 | **Ichimoku** | spans unshifted unless `visual=True` | spans shifted 26 bars ahead | Same numbers at a different place |
 | **ROC default** | 10 bars | 12 (Add Alert's default is also 12) | Only an expression with no period |
-| Compared in step 3 | **Same:** MACD S/R, MA Slope + Curvature, Indicator Response, TD Combo, TTM Squeeze, Choppiness, Vortex, robust z. **Differ:** TD Sequential (the countdown's 13th: the engine keeps DeMark's bar-8 rule), TDST (Charts takes true highs and lows), TD REI (the engine keeps the range-expansion filter), winsorized z (the engine clips the current value too), entropy (Charts bins log returns, the engine levels), historical vs realized volatility (equal on daily bars; on weekly Charts annualizes by √52, the engine by √252) | | The list's notes say how; Trend Template stays Charts-only (alerts write it as MA conditions) |
+| Compared in step 3 | **Same:** MACD S/R, MA Slope + Curvature, Indicator Response, TD Combo, TTM Squeeze, Choppiness, Vortex, robust z. **Differ:** TD Sequential (the countdown's 13th: the engine keeps DeMark's bar-8 rule), TDST (Charts takes true highs and lows), TD REI (the engine keeps the range-expansion filter), ~~winsorized z (the engine clipped the current value too), entropy (Charts bins log returns, the engine levels)~~ (both closed in step 4), historical vs realized volatility (equal on daily bars; on weekly Charts annualizes by √52, the engine by √252) | | The list's notes say how; Trend Template stays Charts-only (alerts write it as MA conditions) |
 
 ### 2.3 Alert engine only (about 45)
 
@@ -208,12 +209,13 @@ because pairs have no volume.
      unless it is excused with a reason. Not covered: cross-timeframe and pullback conditions (they need other
      timeframes' bars) and typed expressions.
 3. **The fixtures** (§3.2) for every entry on both sides. The results move entries between `same` and `differs`, and
-   settle §2.2's "not yet compared" row. **Built** (not deployed):
+   settle §2.2's "not yet compared" row. **Live** (PR #34, 2026-12-15; a prod probe, 15/15, and the checker, 167/167):
    - `scripts/indicator-parity-fixture.ts --write` writes `stockalert/expr/testdata/indicator_parity.json`: 141 engine
-     expressions, two settings for most, each with the line Charts draws for it on the last 150 bars of the bridge's
-     three sets, of the AAPL/ADC ratio candles (the engine's rule), and on the last 20 bars of AAPL by week. What Charts
-     draws comes from the alert → Charts hand-off, ChartPane's own paths (MAs, ATR, OBV, VWAP), or, where Charts draws a
-     level book or markers (MACD S/R, MA Slope, TD Sequential), the function it draws with, read per bar.
+     expressions then (153 after step 4's families), two settings for most, each with the line Charts draws for it on
+     the last 150 bars of the bridge's three sets, of the AAPL/ADC ratio candles (the engine's rule), and on the last 20
+     bars of AAPL by week. What Charts draws comes from the alert → Charts hand-off, ChartPane's own paths (MAs, ATR,
+     OBV, VWAP), or, where Charts draws a level book or markers (MACD S/R, MA Slope, TD Sequential), the function it
+     draws with, read per bar.
    - `stockalert/expr/indicator_parity_test.go`: the engine equals Charts to 1e-6 relative (the weekly set to 1e-3: on
      188 bars recursive lines still carry their seeds, about 1e-4). An entry marked `same` must agree on every case, one
      marked `differs` must disagree somewhere, nothing else may have cases, and every `same` entry has one.
@@ -257,7 +259,9 @@ because pairs have no volume.
        (`indicator/ma_parity_test.go`, `scripts/indicator-parity.test.ts`); the fixtures cover the rest.
    - **ATR, Stochastic, OBV, VWAP:** on a pane with real candles, the true-range ATR, the high/low stochastic, real
      volume, and the engine's rolling VWAP. The close-only stand-ins stay for metric lines, labelled "(close only)".
-     **Built** (not deployed):
+     **Live** (PR #36, 2026-12-15; prod probe 13/13: the scan view of O daily draws ATR 14 0.9007, %K(14) 35.74, %D(3)
+     31.34, OBV's last move 5,354,325 and VWAP 20 59.115, each the engine's reading, where before it drew 0.478, 28.65,
+     20.55, 1 and no VWAP; checker 167/167):
      - `lib/candleIndicators.ts` holds what Charts draws for the four, for ChartPane and the fixture. On a stock's own
        candles (the pane's, resampled for a W/M instance) they are the engine's: ATR from the true range, the
        Stochastic from the highs and lows with no slowing (= `stoch_k(k, 1, d)`; the list puts it beside the Slow
@@ -279,7 +283,34 @@ because pairs have no volume.
        trade nothing), so its "too few to compare" guard still catches Charts drawing nothing where the engine reads.
      - `computeLines`' "Stochastic (fast)" (the judge builder's) still reads closes: changing it would move saved
        judges' numbers. The list: 39 `same`, 11 `differs`.
-   - **Statistics** by choice C.
+   - **Statistics** by choice C: the engine takes Charts' z-score, percent rank, skew, kurtosis, winsorized z-score and
+     entropy (C3's C2 rows; the last two turned out to differ in step 3 and are statistics too). **Built** (not deployed):
+     - The count first (§3.4, a read-only prod read, 2026-12-15): none of the 175 alerts (292 conditions: rsi 232,
+       harsi_flip 59, relative_gap 1, ema 1), the one saved Scanner preset, the Scanner templates or the nightly screens
+       read any of the six. So no live alert moves.
+     - `zscore` divides by n − 1 (Charts' sample σ). `ma_spread_zscore`, engine-only, keeps the population σ.
+     - `percent_rank(N)` counts the window's other bars at or below the bar, over N bars with the bar itself: Charts'
+       (count − 1) ÷ (N − 1), TradingView's `ta.percentrank` over N − 1. It read the N bars before, one more than Charts.
+     - `skew`, `kurtosis` and `entropy` read their input's log returns (0 where a value isn't positive, as Charts), not
+       its values, so the first reading is one bar later. Entropy bins in Charts' order of operations, so a return on a
+       bin edge lands where Charts puts it.
+     - `winsor_zscore` measures the current value as it is, against the clipped window; it clipped the value too, so a
+       spike read about 2 however far out it was.
+     - Kept: on a window with no spread the engine reads 0 where Charts draws nothing, and the engine's defaults (20 bars;
+       percent rank 252) stay, so Add Alert writes what it did. The list's notes say both.
+     - The hand-off (`condition-indicators.ts`) now carries the six and robust z-score (`same` since step 3) when they
+       read the close, at settings Charts' panel takes. So the scan view and "Open in Charts" draw Charts' own; a
+       statistic of another series (Add Alert's default z-score reads RSI), a smoothed percent rank, or a setting Charts'
+       panel doesn't take (skew under 10 bars, Clip % outside 1–25) is named instead.
+     - The scan view links an engine line to Charts' statistic by its window, reading the line's name as the hand-off
+       reads a condition. The engine names a statistic by its window alone (`entropy(20)`) or by every setting, sorted
+       (`winsor_zscore(input=Close, limit=0.05, lookback=20)`), so the first number, which links the other indicators,
+       can be the limit, or the period of RSI inside a z-score of RSI. The pre-deploy probe showed both names.
+     - Tests: the fixtures took a second setting for each (153 cases), and the engine's own tests were rewritten for the
+       new definitions; three of the old ones passed on NaN. With the old engine code the parity test fails on exactly
+       the six. The Indicator Library's descriptions say what each reads. The list: 45 `same`, 5 `differs`.
+     - Left as `differs`: TD REI, TD Sequential's countdown, TDST, distance from an MA (unsigned in the engine) and
+       historical volatility on weekly bars (Charts annualizes by the bars' spacing).
    - **HARSI:** the engine's version gets a Charts entry, "HARSI (alert)"; both pickers name both versions plainly.
    - **Ichimoku:** the list records the shift, so the hand-off draws it in the right place.
    - **Warm-up:** empty values, not zeros, where it changes no live alert.

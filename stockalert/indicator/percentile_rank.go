@@ -4,7 +4,8 @@
 // Two related but distinct statistics computed over a rolling lookback window:
 //
 //   - percent_rank -> "where does the current value sit vs its own history?"
-//     Output 0-100 (Pine ta.percentrank).
+//     Output 0-100 (Charts' Percentile Rank; Pine's ta.percentrank over one
+//     bar fewer, see PercentRank).
 //   - percentile   -> "what value marks the Nth percentile of the window?"
 //     Output in source units (Pine ta.percentile_linear_interpolation /
 //     ta.percentile_nearest_rank).
@@ -51,10 +52,13 @@ func smoothSeries(x []float64, length int, kind string) []float64 {
 	}
 }
 
-// PercentRank computes Pine's ta.percentrank: for each bar, the percentage
-// (0-100) of the previous `timeperiod` values that are <= the current value.
-// The current bar is excluded from the window; the first `timeperiod` bars are
-// NaN (warmup).
+// PercentRank: for each bar, the percentage (0-100) of the other values in its
+// `timeperiod`-bar window (the bar itself included, so the previous
+// timeperiod−1 bars) that are <= the current value. This is Charts' Percentile
+// Rank, (count at or below − 1) ÷ (N − 1) (reit-viz quantIndicators.ts
+// computeRollingPercentile), and Pine's ta.percentrank over timeperiod−1 bars.
+// Until 2026-12-15 it was ta.percentrank over timeperiod bars, one more than
+// Charts'. The first timeperiod−1 bars are NaN (warmup).
 //
 // Params:
 //
@@ -75,13 +79,13 @@ func PercentRank(data *OHLCV, params map[string]interface{}) ([]float64, error) 
 	n := len(src)
 	out := make([]float64, n)
 	for i := 0; i < n; i++ {
-		if i < length || math.IsNaN(src[i]) {
+		if i < length-1 || math.IsNaN(src[i]) {
 			out[i] = math.NaN()
 			continue
 		}
 		cur := src[i]
 		count, valid := 0, 0
-		for j := i - length; j < i; j++ {
+		for j := i - length + 1; j < i; j++ {
 			if math.IsNaN(src[j]) {
 				continue
 			}

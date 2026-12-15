@@ -681,7 +681,7 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         key: "zscore",
         name: "Z-Score",
         description:
-          "Rolling z-score (standard deviations from the mean) of a chosen source — RSI by default, or any input source. Compare to a level in σ or detect crossings.",
+          "Rolling z-score (sample standard deviations from the mean, as Charts' Rolling Z-Score) of a chosen source — RSI by default, or any input source. Compare to a level in σ or detect crossings.",
         signals: [
           { value: "zscore_compare", label: "Z-Score vs Level", example: "zscore(rsi(14), lookback=20)[-1] > 2" },
           { value: "zscore_cross_above", label: "Z-Score Cross Above", example: "(zscore(rsi(14), lookback=20)[-1] > 2) and (zscore(rsi(14), lookback=20)[-2] <= 2)" },
@@ -692,7 +692,7 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         key: "percent_rank",
         name: "Percent Rank",
         description:
-          "Where the current value sits vs its own history over the lookback window, 0–100 (Pine ta.percentrank). Best pointed at a mean-reverting source (ATR%, Volume, distance-from-MA) via the rank source.",
+          "Where the current value sits vs its own history, 0–100: the share of the window's other bars at or below it, over the lookback window with the bar itself (Charts' Percentile Rank; TradingView's ta.percentrank over one bar fewer). Best pointed at a mean-reverting source (ATR%, Volume, distance-from-MA) via the rank source.",
         signals: [
           { value: "pr_overbought", label: "Overbought (> 80)", example: "percent_rank(timeperiod=252)[-1] > 80" },
           { value: "pr_oversold", label: "Oversold (< 20)", example: "percent_rank(timeperiod=252)[-1] < 20" },
@@ -749,7 +749,7 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         key: "skew",
         name: "Skewness",
         description:
-          "Rolling distribution asymmetry (population g1). Positive skew = the upside percentiles stretch further than the downside; negative = the reverse. Explains why percentile bands lean one way vs symmetric σ-bands.",
+          "Rolling asymmetry (population g1) of the source's log returns, as Charts' Rolling Skewness. Positive skew = the up moves stretch further than the down moves; negative = the reverse.",
         signals: [
           { value: "skew_positive", label: "Positive Skew (> 0)", example: "skew(timeperiod=20)[-1] > 0" },
           { value: "skew_negative", label: "Negative Skew (< 0)", example: "skew(timeperiod=20)[-1] < 0" },
@@ -760,7 +760,7 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         key: "kurtosis",
         name: "Kurtosis (excess)",
         description:
-          "Rolling excess kurtosis (0 = normal, > 0 = fatter tails than normal). High kurtosis means σ-bands understate the extremes — a direct read on when to trust percentile bands over stdev bands.",
+          "Rolling excess kurtosis of the source's log returns, as Charts' Rolling Kurtosis (0 = normal, > 0 = fatter tails than normal). High kurtosis means σ-bands understate the extreme moves.",
         signals: [
           { value: "kurt_high", label: "Fat Tails (> 1)", example: "kurtosis(timeperiod=20)[-1] > 1" },
           { value: "kurt_low", label: "Thin Tails (< 0)", example: "kurtosis(timeperiod=20)[-1] < 0" },
@@ -771,7 +771,7 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         key: "winsor_zscore",
         name: "Winsorized Z-Score",
         description:
-          "Z-score after clipping the window's top and bottom few percent (default 5%) — a middle ground between raw stdev and full percentile ranking. The tails still count but can't blow out the mean and σ.",
+          "The current value against the window's mean and σ after clipping its top and bottom few percent (default 5%), as Charts' Winsorized Z-Score — a middle ground between raw stdev and full percentile ranking. One spike can't blow out the mean and σ, and a value beyond the clip line still reads large.",
         signals: [
           { value: "wz_compare", label: "Winsor Z vs Level", example: "winsor_zscore(Close, lookback=20, limit=0.05)[-1] > 2" },
           { value: "wz_cross_above", label: "Winsor Z Cross Above", example: "(winsor_zscore(Close, lookback=20, limit=0.05)[-1] > 2) and (winsor_zscore(Close, lookback=20, limit=0.05)[-2] <= 2)" },
@@ -782,7 +782,7 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         key: "entropy",
         name: "Entropy",
         description:
-          "Normalized rolling Shannon entropy (0 = ordered/trending, 1 = maximally disordered) over a histogram of the source. A distribution-free read on how choppy the series is, independent of level.",
+          "Normalized rolling Shannon entropy (0 = ordered, 1 = maximally disordered) over a histogram of the source's log returns, as Charts' Rolling Entropy. A distribution-free read on how choppy the series is, independent of level.",
         signals: [
           { value: "ent_high", label: "High Disorder (> 0.8)", example: "entropy(timeperiod=20, bins=8)[-1] > 0.8" },
           { value: "ent_low", label: "Low Disorder (< 0.2)", example: "entropy(timeperiod=20, bins=8)[-1] < 0.2" },

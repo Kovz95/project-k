@@ -453,6 +453,8 @@ func HARSIMa(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 // The input series is typically a nested indicator expression (e.g. zscore(rsi(14), lookback=20))
 // which the evaluator resolves into a pre-computed series passed as "_computed_input".
 // Falls back to a price column (default "Close") when no nested series is provided.
+// σ is the sample standard deviation (÷ n−1), as Charts' Rolling Z-Score draws it
+// (reit-viz quantIndicators.ts computeRollingZScore; the population σ until 2026-12-15).
 // Params: lookback (int, default 20).
 func ZScore(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	lookback := paramInt(params, "lookback", 20)
@@ -480,7 +482,7 @@ func ZScore(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 			continue
 		}
 		mean := sum / float64(valid)
-		// Compute population std dev
+		// Sample std dev
 		variance := 0.0
 		for _, v := range window {
 			if !math.IsNaN(v) {
@@ -488,7 +490,7 @@ func ZScore(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 				variance += d * d
 			}
 		}
-		std := math.Sqrt(variance / float64(valid))
+		std := math.Sqrt(variance / float64(valid-1))
 		if std == 0 {
 			out[i] = 0
 		} else {
