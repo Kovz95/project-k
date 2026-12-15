@@ -339,6 +339,9 @@ type harsiComponents struct {
 
 // computeHARSI builds the Heikin-Ashi RSI candle series from OHLCV data.
 // period is the RSI length; smoothing controls the recursive HA-open blend.
+// Charts draws a copy of it as "HARSI (alert version)"
+// (reit-viz/client/src/lib/harsiAlert.ts, go-talib's warm-up included);
+// expr's indicator_parity_test.go holds the two to the same numbers.
 func computeHARSI(data *OHLCV, period, smoothing int) harsiComponents {
 	n := data.Len()
 

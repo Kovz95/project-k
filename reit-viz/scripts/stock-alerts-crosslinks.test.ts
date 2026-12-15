@@ -6,7 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { toChartSymbol, toAlertTicker } from "@/stock-alerts/viz/symbols";
-import { conditionIndicators } from "@/stock-alerts/viz/condition-indicators";
+import { conditionCalls, conditionIndicators } from "@/stock-alerts/viz/condition-indicators";
 import { universalSetupCondition, universalSetupPrefill } from "@/stock-alerts/viz/universal-prefill";
 import { addAlertHref } from "@/stock-alerts/viz/create-alert";
 import { conditionEntryToExpression } from "@/stock-alerts/app/alerts/add/_components/types";
@@ -48,7 +48,10 @@ test("alert conditions → Charts indicators (what prod's alerts use, and the sh
   assert.deepEqual(conditionIndicators(["rsi(14)[-1] < 30"]), { indicators: [{ kind: "builtin", key: "rsi", params: { period: 14 } }], omitted: [] });
   // Both RSI conditions of an alert draw one pane.
   assert.equal(conditionIndicators(["rsi(14)[-1] < 30", "rsi(14)[-1] > 70"]).indicators.length, 1);
-  assert.deepEqual(conditionIndicators(["harsi_flip(period=14, smoothing=1)[-1] > 0"]), { indicators: [], omitted: ["HARSI"] });
+  // The engine's own HARSI: Charts' copy of it, "HARSI (alert version)".
+  assert.deepEqual(conditionIndicators(["harsi_flip(period=14, smoothing=1)[-1] > 0"]), {
+    indicators: [{ kind: "registry", id: "harsialert", params: { rsiLength: 14, smoothing: 1, maType: 1, maPeriod: 9 } }], omitted: [],
+  });
   assert.deepEqual(conditionIndicators(["rsi(14)[-1] < 30"], "1wk").indicators, [{ kind: "builtin", key: "rsi", params: { period: 14 }, freq: "weekly" }]);
   assert.deepEqual(conditionIndicators(["macd_bullish_crossover"]).indicators, [{ kind: "builtin", key: "macd", params: { fast: 12, slow: 26, signal: 9 } }]);
   assert.deepEqual(conditionIndicators(["macd(8, 21, 5, type=line)[-1] > macd(8, 21, 5, type=signal)[-1]"]).indicators, [{ kind: "builtin", key: "macd", params: { fast: 8, slow: 21, signal: 5 } }]);
@@ -115,6 +118,28 @@ test("alert conditions → Charts indicators: the statistics, on the close, at s
   assert.deepEqual(omitted("zscore(Close, lookback=20.5)[-1] > 2"), ["Z-score at settings Charts' panel doesn't take"]);
   assert.deepEqual(omitted("percent_rank(timeperiod=252, output_smooth='sma', output_smooth_len=5)[-1] > 80"), ["Percent rank, smoothed"]);
   assert.deepEqual(reg("percent_rank(timeperiod=252, output_smooth='none')[-1] > 80"), [["pctrank", { window: 252 }]]);
+});
+
+test("alert conditions → Charts indicators: the engine's own HARSI, read as the parser reads it", () => {
+  const harsi = (c: string) => conditionCalls(c).map((x) => (typeof x.drawn === "string" ? x.drawn : x.drawn.kind === "registry" ? [x.drawn.id, x.drawn.params] : x.drawn));
+  const at = (rsiLength: number, smoothing: number, maType = 1, maPeriod = 9) => ["harsialert", { rsiLength, smoothing, maType, maPeriod }];
+  // Add Alert's forms. The close and its MA at the same lengths are one pane.
+  assert.deepEqual(harsi("harsi_close(period=14, smoothing=1)[-1] > 0"), [at(14, 1)]);
+  assert.deepEqual(harsi("(harsi_rsi(period=7, smoothing=3)[-1] >= -20) and (harsi_rsi(period=7, smoothing=3)[-1] <= 20)"), [at(7, 3), at(7, 3)]);
+  assert.deepEqual(harsi("harsi_close(period=14, smoothing=1)[-1] > harsi_ma(period=9, ma_type='EMA', harsi_period=14, smoothing=1)[-1]"), [at(14, 1), at(14, 1)]);
+  assert.equal(conditionIndicators(["harsi_close(period=14, smoothing=1)[-1] > harsi_ma(period=9, ma_type='EMA', harsi_period=14, smoothing=1)[-1]"]).indicators.length, 1);
+  assert.deepEqual(harsi("harsi_ma(period=20, ma_type='RMA', harsi_period=21, smoothing=2)[-1] > 0"), [at(21, 2, 4, 20)]);
+  // Positional: harsi_flip (and its alias) take the smoothing second; harsi_close drops a second number, as the engine does.
+  assert.deepEqual(harsi("harsi_flip(7, 3)[-1] == 2"), [at(7, 3)]);
+  assert.deepEqual(harsi("harsi(21, 2)[-1] == 1"), [at(21, 2)]);
+  assert.deepEqual(harsi("harsi_close(10, 4)[-1] > 0"), [at(10, 1)]);
+  assert.deepEqual(harsi("harsi_flip(timeperiod=9)[-1] > 0"), [at(9, 1)]);
+  // Settings the panel doesn't take, and an average it doesn't draw, are named.
+  assert.deepEqual(harsi("harsi_flip(period=1, smoothing=1)[-1] > 0"), ["HARSI (alert version) at settings Charts' panel doesn't take"]);
+  assert.deepEqual(harsi("harsi_close(period=14.5, smoothing=1)[-1] > 0"), ["HARSI (alert version) at settings Charts' panel doesn't take"]);
+  assert.deepEqual(harsi("harsi_ma(period=9, ma_type='DEMA', harsi_period=14, smoothing=1)[-1] > 0"), ["HARSI (alert version) with a DEMA average"]);
+  // Charts' own HARSI is still what harsi_charts_* reads.
+  assert.deepEqual(harsi("harsi_charts_flip(timeperiod=14, candle_smoothing=1)[-1] == 2"), [["harsi", { rsiLength: 14, candleSmoothing: 1, stochFit: 80 }]]);
 });
 
 test("Universal Screener signals → the alert condition Add Alert would save", () => {

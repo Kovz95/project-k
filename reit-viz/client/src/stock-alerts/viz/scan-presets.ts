@@ -13,7 +13,7 @@ import { getInstances, setInstances, paneGroups, subChartKeyFor } from "@/lib/in
 import { instLinePrefix } from "@/lib/indicatorLines";
 import { getIndicatorDef } from "@/lib/indicatorRegistry";
 import type { HandoffIndicator } from "@/lib/chartIndicatorHandoff";
-import { conditionCalls, STATISTIC_FUNCTIONS } from "./condition-indicators";
+import { conditionCalls, HARSI_ALERT_FUNCTIONS, STATISTIC_FUNCTIONS } from "./condition-indicators";
 import { conditionLevels, type ScanChartData, type ScanChartLine, type ScanChartTf } from "./scan-charts";
 
 type CatalogEntry = { id: string; label: string; engine?: string[]; charts?: string[]; status: string; note?: string };
@@ -22,6 +22,9 @@ const ENTRIES = (catalog as { entries: CatalogEntry[] }).entries;
 const ALIASES: Record<string, string> = { bb: "bbands", psar: "sar", harsi: "harsi_flip" };
 const TF_WORD: Record<ScanChartTf, string> = { "1h": "hourly", "1d": "daily", "1wk": "weekly", "1mo": "monthly" };
 const MA_SET = new Set<string>(MA_KEYS);
+/** Functions whose numbers are codes, not readings (a flip is 1 or 2, a colour 0 or 1): what a condition compares them
+ *  with isn't drawn as a level on their pane. */
+const CODES = new Set(["harsi_flip", "harsi", "harsi_charts_flip", "harsi_charts_color"]);
 /** Built-in indicators Charts draws in a pane of their own (the rest, Bollinger, go on the candles). */
 const BUILTIN_PANES = new Set(["rsi", "macd", "roc", "obv", "stochastic", "atr"]);
 
@@ -67,12 +70,19 @@ const drawnNums = (d: HandoffIndicator): number[] =>
  *  statistic's label names only its window (`entropy(20)`) or every setting, sorted
  *  (`winsor_zscore(input=Close, limit=0.05, lookback=20)`), so its first number may not be the window, and it may read
  *  another series (`zscore(input=rsi(14), lookback=20)`): it is read as the hand-off reads a condition, and matched by
- *  window. */
+ *  window. The engine's HARSI names one setting, read the same way: the RSI's length (`harsi_flip(14)`), or the MA's
+ *  (`harsi_ma(9)`). */
 function presetForLine(label: string, p: ReturnType<typeof parseEngineLabel>, presets: ScanPreset[]): ScanPreset | undefined {
   if (STATISTIC_FUNCTIONS.has(p.name)) {
     const d = conditionCalls(label)[0]?.drawn;
     if (!d || typeof d === "string" || d.kind !== "registry") return undefined;
     return presets.find((x) => x.name === p.name && x.drawn.kind === "registry" && x.drawn.params.window === d.params.window);
+  }
+  if (HARSI_ALERT_FUNCTIONS.has(p.name)) {
+    const d = conditionCalls(label)[0]?.drawn;
+    if (!d || typeof d === "string" || d.kind !== "registry") return undefined;
+    const k = p.name === "harsi_ma" ? "maPeriod" : "rsiLength";
+    return presets.find((x) => x.name === p.name && x.drawn.kind === "registry" && x.drawn.params[k] === d.params[k]);
   }
   return presets.find((x) => x.name === p.name && (p.nums.length === 0 || drawnNums(x.drawn).includes(p.nums[0])));
 }
@@ -205,7 +215,7 @@ export function scanPresets(
     for (const { operand, level } of conditionLevels(t.condition, t.operands)) {
       const preset = linked[operand];
       if (preset) {
-        if (!preset.iid || preset.drawn.kind === "ma") continue;
+        if (!preset.iid || preset.drawn.kind === "ma" || CODES.has(preset.name)) continue;
         const pane = paneOfInstance(preset.drawn.kind === "builtin" ? preset.drawn.key : (preset.drawn as { id: string }).id, preset.iid, ind);
         if (!pane) continue;
         const l = (subLevels[pane] ??= []);
@@ -268,6 +278,8 @@ const LINE_OF: Record<string, string> = {
   adx: "adx", plus_di: "plus", minus_di: "minus",
   stoch_k: "k", stoch_d: "d", slow_stoch_k: "k", slow_stoch_d: "d",
   harsi_charts_rsi: "rsi",
+  // The engine's own HARSI on "HARSI (alert version)": its candles' close, its RSI line and its MA (harsi_flip is a code).
+  harsi_close: "close", harsi_rsi: "rsi", harsi_ma: "ma",
   aroon_osc: "up-down",
 };
 /** One-line indicators: the pane's first line. */

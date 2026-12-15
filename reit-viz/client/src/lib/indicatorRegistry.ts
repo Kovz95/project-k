@@ -26,6 +26,7 @@ import { frameOfDates, trendTemplateHistory, TREND_FRAMES, type TrendFrame } fro
 import { computeMaSlopeSeries, defaultMaSlopeParams } from "./maSlope";
 import { harsiCellSeries } from "./harsiDeciles";
 import { harsiCompute } from "./harsi";
+import { harsiAlert, HARSI_ALERT_MA_TYPES } from "./harsiAlert";
 import { IchimokuCloudPrimitive, type CloudPoint } from "./ichimokuCloudPrimitive";
 import { MAJOR_DEFAULTS, majorLevelsAt, majorSeries, majorWhy } from "./majorLevels";
 import { BaseBoxPrimitive, type BaseBox } from "./baseBoxPrimitive";
@@ -2320,6 +2321,89 @@ const HARSI: IndicatorDef = {
   },
 };
 
+// ─────────────────────────────────────────────────────────────────────────
+// HARSI (alert version): the alert engine's own HARSI (lib/harsiAlert, number for number with harsi_close, harsi_rsi,
+// harsi_ma and harsi_flip). Heikin-Ashi candles from the RSIs of the close, high and low, centred on 0 (about ±50),
+// coloured as the engine reads them (green when the close is above the open); the arrows are the bars harsi_flip
+// reads 2 (red to green) and 1 (green to red). Charts' HARSI above takes the RSI of the Heikin-Ashi close instead.
+// ─────────────────────────────────────────────────────────────────────────
+const HARSI_ALERT: IndicatorDef = {
+  id: "harsialert",
+  label: "HARSI (alert version)",
+  category: "Oscillators",
+  renderTarget: "pane",
+  params: [
+    { key: "rsiLength", label: "RSI length", default: 14, min: 2, max: 100 },
+    { key: "smoothing", label: "Smoothing", default: 1, min: 0, max: 50 },
+    { key: "maType", label: "MA type", default: 1, min: 0, max: HARSI_ALERT_MA_TYPES.length - 1, options: HARSI_ALERT_MA_TYPES.map((t, i) => ({ value: i, label: t })) },
+    { key: "maPeriod", label: "MA length", default: 9, min: 2, max: 200 },
+    { key: "ob", label: "Guide level (±)", default: 20, min: 0, max: 50 },
+  ],
+  colorKeys: ["harsi_up", "harsi_dn", "harsi_rsi", "harsia_ma", "harsi_ref"],
+  outputs: [{ key: "close", label: "HARSI (candle close)" }, { key: "rsi", label: "RSI line" }, { key: "ma", label: "MA of HARSI" }],
+  primaryOutput: "close",
+  components: [
+    { key: "candles", label: "Candles", colorKey: "harsi_up" },
+    { key: "flips", label: "Flips", colorKey: "harsi_up" },
+    { key: "rsi", label: "RSI line", colorKey: "harsi_rsi" },
+    { key: "ma", label: "MA", colorKey: "harsia_ma" },
+  ],
+  lookback: (p) => p.rsiLength,
+  renderPane: (ctx, bars, p) => {
+    const maType = HARSI_ALERT_MA_TYPES[p.maType] ?? "EMA";
+    const h = harsiAlert(bars, { period: p.rsiLength, smoothing: p.smoothing, maPeriod: p.maPeriod, maType });
+    if (h.start >= bars.length) return;
+    const hidden = ctx.hiddenParts ?? new Set<string>();
+    const pts = (arr: (number | null)[]) => {
+      const out: { time: string; value: number }[] = [];
+      arr.forEach((v, i) => { if (v !== null && Number.isFinite(v)) out.push({ time: bars[i].time, value: v }); });
+      return out;
+    };
+    const title = `HARSI (alert) ${p.rsiLength}${ctx.baseLabel}`;
+    let carrier: ISeriesApi<"Candlestick"> | ISeriesApi<"Line">;
+    if (!hidden.has("candles")) {
+      const candles: { time: string; open: number; high: number; low: number; close: number; color: string; wickColor: string; borderColor: string }[] = [];
+      for (let i = h.start; i < bars.length; i++) {
+        const color = h.close[i]! > h.open[i]! ? ctx.colors.harsi_up : ctx.colors.harsi_dn;
+        candles.push({ time: bars[i].time, open: h.open[i]!, high: h.high[i]!, low: h.low[i]!, close: h.close[i]!, color, wickColor: color, borderColor: color });
+      }
+      const cs = ctx.chart.addSeries(CandlestickSeries, {
+        upColor: ctx.colors.harsi_up, downColor: ctx.colors.harsi_dn, borderVisible: false,
+        wickUpColor: ctx.colors.harsi_up, wickDownColor: ctx.colors.harsi_dn,
+        title, priceLineVisible: false, lastValueVisible: true,
+      });
+      cs.setData(candles as any);
+      ctx.register(cs, "close");
+      carrier = cs;
+    } else {
+      // Without the candles their close is a line, so the indicator's value is still there to read.
+      const s = ctx.chart.addSeries(LineSeries, { color: ctx.colors.harsi_up, lineWidth: 2, title });
+      s.setData(asLine(pts(h.close)));
+      ctx.register(s, "close");
+      carrier = s;
+    }
+    const add = (line: { time: string; value: number }[], colorKey: string, lineTitle: string, key: string) => {
+      if (!line.length || hidden.has(key)) return;
+      const s = ctx.chart.addSeries(LineSeries, { color: ctx.colors[colorKey], lineWidth: 1, title: lineTitle });
+      s.setData(asLine(line));
+      ctx.register(s, key);
+    };
+    add(pts(h.rsi), "harsi_rsi", `RSI ${p.rsiLength}`, "rsi");
+    add(pts(h.ma), "harsia_ma", `${maType} ${p.maPeriod}`, "ma");
+    const f = bars[h.start].time, l = bars[bars.length - 1].time;
+    ctx.refLine(0, "rgba(255,255,255,0.15)", f, l);
+    if (p.ob > 0) { ctx.refLine(p.ob, ctx.colors.harsi_ref, f, l); ctx.refLine(-p.ob, ctx.colors.harsi_ref, f, l); }
+    if (!hidden.has("flips")) {
+      const markers: SeriesMarker<Time>[] = [];
+      h.flip.forEach((v, i) => {
+        if (v === 2) markers.push({ time: bars[i].time as unknown as Time, position: "belowBar", shape: "arrowUp", color: ctx.colors.harsi_up, size: 0.6 });
+        else if (v === 1) markers.push({ time: bars[i].time as unknown as Time, position: "aboveBar", shape: "arrowDown", color: ctx.colors.harsi_dn, size: 0.6 });
+      });
+      if (markers.length) createSeriesMarkers(carrier, markers);
+    }
+  },
+};
+
 const HARSI_MTF: IndicatorDef = {
   id: "harsimtf",
   label: "HARSI MTF deciles",
@@ -2584,7 +2668,7 @@ const MAJOR_LEVELS: IndicatorDef = {
 export const PANE_INDICATORS: IndicatorDef[] = [
   ADX, CCI, WILLIAMS_R, SLOW_STOCH, AROON, MA_DIST, MA_SLOPE, CHOPPINESS, VHF, VORTEX, TTM_SQUEEZE, AUTOCORR,
   ZSCORE, PCTRANK, ROBUST_Z, MINMAX, REG_RESID, FRACDIFF, WINSOR_Z, IQR_POS, PERSISTENCE, RANK_ROC, PCTL_DISP, PRPCTL, REALIZED_VOL, DRAWDOWN, BB_PCTB, BB_WIDTH, HALF_LIFE, HURST, EFF_RATIO, REG_SLOPE,
-  SKEW, KURTOSIS, ENTROPY, DEMARKER, TD_REI, IND_RESPONSE, MACD_SR_OSC, TREND_TEMPLATE, HARSI, HARSI_MTF,
+  SKEW, KURTOSIS, ENTROPY, DEMARKER, TD_REI, IND_RESPONSE, MACD_SR_OSC, TREND_TEMPLATE, HARSI, HARSI_ALERT, HARSI_MTF,
 ];
 export const OVERLAY_INDICATORS: IndicatorDef[] = [SUPERTREND, PSAR, KELTNER, DONCHIAN, PCTLBANDS, ICHIMOKU, KALMAN, CUSUM_CP, HMM_REGIME, TD_SEQUENTIAL, TD_COMBO, TDST, MACD_SR, MAJOR_LEVELS, BASES, IND_RESPONSE_LEGS];
 export const ALL_REGISTRY_INDICATORS: IndicatorDef[] = [...PANE_INDICATORS, ...OVERLAY_INDICATORS];

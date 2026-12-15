@@ -272,4 +272,6 @@ export const INDICATOR_COLORS = {
   harsi_k: '#38bdf8',
   harsi_d: '#f59e0b',
   harsi_ref: 'rgba(148, 163, 184, 0.35)',
+  // HARSI (alert version): the engine's own; the candles, RSI line and guides share HARSI's colours
+  harsia_ma: '#a78bfa',
 };

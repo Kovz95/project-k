@@ -23,6 +23,7 @@ import type { HandoffIndicator } from "@/lib/chartIndicatorHandoff";
 import { computeMaSlopeSeries, defaultMaSlopeParams } from "@/lib/maSlope";
 import { computeMacdSr, macdSrLevelsAt } from "@/lib/macdSrLevels";
 import { computeTDSequential } from "@/lib/quantIndicators";
+import { harsiAlert, HARSI_ALERT_MA_TYPES } from "@/lib/harsiAlert";
 // Types only: importing the bridge's script would run its own --write.
 import type { FixtureSeries } from "./condition-bridge-fixture";
 
@@ -68,6 +69,7 @@ const LINE: Record<string, string | ((l: Record<string, Map<string, number>>, t:
   adx: "adx", plus_di: "plus", minus_di: "minus",
   aroon_osc: (l, t) => { const u = l.up?.get(t), d = l.down?.get(t); return u === undefined || d === undefined ? undefined : u - d; },
   harsi_charts_rsi: "rsi",
+  harsi_close: "close", harsi_rsi: "rsi", harsi_ma: "ma",
   keltner_middle: "l0", keltner_upper: "l1", keltner_lower: "l2",
   donchian_upper: "l0", donchian_lower: "l1", donchian_basis: "l2",
   supertrend_line: "l0", sar: "l0",
@@ -176,6 +178,14 @@ const CUSTOM: Record<string, (bars: OhlcBar[], expr: string) => Custom> = {
       }),
     };
   }])),
+  // The engine's own HARSI's flips: the arrows "HARSI (alert version)" draws, at the hand-off's settings.
+  harsi_flip: (bars, expr) => {
+    const d = conditionCalls(`${expr}[-1] > 0`)[0]?.drawn;
+    if (!d || typeof d === "string" || d.kind !== "registry") throw new Error(`${expr}: Charts draws nothing (${d ?? "no call"})`);
+    const p = d.params;
+    const h = harsiAlert(bars, { period: p.rsiLength, smoothing: p.smoothing, maPeriod: p.maPeriod, maType: HARSI_ALERT_MA_TYPES[p.maType] });
+    return { label: `harsiAlert.harsiAlert flip (registry:harsialert ${JSON.stringify(p)})`, values: h.flip };
+  },
   // ChartPane's ATR pane, OBV pane and VWAP overlay on a stock's candles and volume (lib/candleIndicators).
   atr: (bars, expr) => perBar(bars, atrLine(bars, first(expr)), `candleIndicators.atrLine(candles, ${first(expr)})`),
   obv: (bars) => perBar(bars, obvLine(bars).line, "candleIndicators.obvLine(candles)"),
@@ -216,6 +226,10 @@ export const CASES: { id: string; expression: string }[] = [
   ...["(14)", "(10)"].flatMap((a) => ["adx", "plus_di", "minus_di"].map((f) => ({ id: "adx", expression: f + a }))),
   ...["aroon_osc(14)", "aroon_osc(25)"].map((expression) => ({ id: "aroon", expression })),
   ...["harsi_charts_rsi(timeperiod=14, candle_smoothing=1)", "harsi_charts_rsi(timeperiod=7, candle_smoothing=3)"].map((expression) => ({ id: "harsi_charts", expression })),
+  ...["(period=14, smoothing=1)", "(period=7, smoothing=3)"].flatMap((a) => ["harsi_close", "harsi_rsi", "harsi_flip"].map((f) => ({ id: "harsi_alert", expression: f + a }))),
+  ...["(period=9, ma_type='EMA', harsi_period=14, smoothing=1)", "(period=20, ma_type='SMA', harsi_period=7, smoothing=3)",
+    "(period=16, ma_type='HMA', harsi_period=14, smoothing=2)", "(period=10, ma_type='WMA', harsi_period=14, smoothing=1)",
+    "(period=14, ma_type='RMA', harsi_period=21, smoothing=1)"].map((a) => ({ id: "harsi_alert", expression: `harsi_ma${a}` })),
   ...["keltner_upper", "keltner_middle", "keltner_lower"].map((f) => ({ id: "keltner", expression: `${f}(20, 2, 10)` })),
   ...["(20)", "(55)"].flatMap((a) => ["donchian_upper", "donchian_lower", "donchian_basis"].map((f) => ({ id: "donchian", expression: f + a }))),
   ...["supertrend_line(period=10, multiplier=3, use_hl2=True, use_builtin_atr=True)", "supertrend_line(period=7, multiplier=2, use_hl2=True, use_builtin_atr=True)"].map((expression) => ({ id: "supertrend", expression })),

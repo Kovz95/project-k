@@ -116,6 +116,35 @@ test("the statistics: Charts' own on the close, linked to the engine's line by w
   assert.deepEqual(p.engineLines.map((l) => [l.line.label, l.why]), [["zscore(input=rsi(14), lookback=20)", "Charts doesn't draw Z-score of another series"]]);
 });
 
+test("the engine's own HARSI: Charts' copy, linked by the setting the line names; a flip's code is no level", () => {
+  // The engine's labels (expr.OperandLabel): harsi_close/_flip/_rsi name the RSI's length, harsi_ma its MA's.
+  const H = "harsi_close(period=14, smoothing=1)";
+  const data: Pick<ScanChartData, "series" | "conditions"> = {
+    series: [line("harsi_flip(14)", "harsi_flip"), line("harsi_close(9)", "harsi_close"), line("harsi_close(14)", "harsi_close"), line("harsi_ma(9)", "harsi_ma")],
+    conditions: [
+      trace("harsi_flip(period=14, smoothing=1)[-1] == 2", ["harsi_flip(14)"]),
+      // Listed first, so a link by the first number would take harsi_close(9) to this one (its MA is 9 long).
+      trace(`${H}[-1] > harsi_ma(period=9, ma_type='EMA', harsi_period=14, smoothing=1)[-1]`, ["harsi_close(14)", "harsi_ma(9)"]),
+      trace("harsi_close(period=9, smoothing=1)[-1] > 5", ["harsi_close(9)"]),
+    ],
+  };
+  const p = scanPresets(data, "1d");
+  assert.deepEqual(getInstances(p.indicators, "harsialert").map((i) => [i.iid, i.params]), [
+    ["s1", { rsiLength: 14, smoothing: 1, maType: 1, maPeriod: 9 }],
+    ["s2", { rsiLength: 9, smoothing: 1, maType: 1, maPeriod: 9 }],
+  ]);
+  assert.deepEqual(Object.fromEntries(Object.entries(p.linked).map(([k, v]) => [k, v.iid])), {
+    "harsi_flip(14)": "s1", "harsi_close(9)": "s2", "harsi_close(14)": "s1", "harsi_ma(9)": "s1",
+  });
+  assert.deepEqual(p.engineLines, []);
+  // Readbacks: the candles' close, the MA line; a flip has none (it is a code, not a line).
+  const rb = (label: string) => readbackFor(p.linked[label], p.indicators)?.key ?? null;
+  assert.deepEqual([rb("harsi_close(14)"), rb("harsi_ma(9)"), rb("harsi_flip(14)")], ["close", "ma", null]);
+  // "== 2" picks a flip: not a level of HARSI. "> 5" on harsi_close(9) is.
+  const levels = Object.values(p.indicators.subLevels ?? {}).flat();
+  assert.ok(levels.includes(5) && !levels.includes(2), JSON.stringify(p.indicators.subLevels));
+});
+
 test("an entry the list says differs is the engine's line, with how it differs", () => {
   const v = sameInCharts("hist_vol", { kind: "registry", id: "realizedvol", params: { window: 21 } });
   assert.equal(v.same, false);
@@ -146,7 +175,7 @@ test("every condition Add Alert offers: an indicator is carried exactly when the
   assert.deepEqual([...carried].sort(), [
     "builtin:bollinger", "builtin:macd", "builtin:roc", "builtin:rsi",
     "ma:alma", "ma:dema", "ma:ema", "ma:frama", "ma:hma", "ma:kama", "ma:lsma", "ma:sma", "ma:t3", "ma:tema", "ma:wma",
-    "registry:adx", "registry:aroon", "registry:cci", "registry:demarker", "registry:donchian", "registry:entropy", "registry:harsi",
+    "registry:adx", "registry:aroon", "registry:cci", "registry:demarker", "registry:donchian", "registry:entropy", "registry:harsi", "registry:harsialert",
     "registry:ichimoku", "registry:keltner", "registry:kurtosis", "registry:macdsr", "registry:pctrank", "registry:psar",
     "registry:robustz", "registry:skew", "registry:slowstoch", "registry:supertrend", "registry:williamsr", "registry:winsorz",
   ]);

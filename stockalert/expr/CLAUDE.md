@@ -461,7 +461,10 @@ These are registered in `indicator/registry.go`. Use any of these names in an ex
 
 The `harsi_charts_*` three are viz's HARSI (`indicator/harsi_charts.go`): the RSI
 of the Heikin-Ashi close, where `harsi_*` takes the RSI of the close. They can be
-13 points apart at the same length, so neither replaces the other.
+13 points apart at the same length, so neither replaces the other. Charts draws both:
+its own HARSI is `harsi_charts_*`'s, and "HARSI (alert version)" (`reit-viz/client/src/lib/harsiAlert.ts`) is a
+copy of `harsi_*`, TA-Lib's warm-up included, held to the engine's numbers by `indicator_parity_test.go`. A change
+to `computeHARSI` (or to go-talib's RSI, EMA, SMA or WMA) has to be made there too.
 
 `viz_parity_test.go` checks that this engine and viz agree on every condition
 viz carries into an alert (`testdata/viz_parity.json`, written by
