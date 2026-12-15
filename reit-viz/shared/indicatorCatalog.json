@@ -51,8 +51,8 @@
     { "id": "kalman_roc_stoch", "label": "Kalman ROC Stoch", "group": "Oscillators", "engine": ["kalman_roc_stoch", "kalman_roc_stoch_signal", "kalman_roc_stoch_crossover"], "status": "engine-only" },
     { "id": "obv_macd", "label": "OBV MACD", "group": "Oscillators", "engine": ["obv_macd", "obv_macd_signal"], "status": "engine-only" },
     { "id": "my_smoothed_rsi", "label": "Smoothed RSI", "group": "Oscillators", "engine": ["my_smoothed_rsi"], "status": "engine-only" },
-    { "id": "harsi_charts", "label": "HARSI", "group": "Oscillators", "engine": ["harsi_charts_rsi", "harsi_charts_color", "harsi_charts_flip"], "charts": ["registry:harsi"], "status": "same", "note": "To 1e-6 (TestVizHarsiParity)." },
-    { "id": "harsi_alert", "label": "HARSI (alert)", "group": "Oscillators", "engine": ["harsi_flip", "harsi_close", "harsi_rsi", "harsi_ma"], "status": "engine-only", "note": "Candles from the RSIs of close, high and low, about ±50; not Charts' HARSI (harsi_charts_*)." },
+    { "id": "harsi_charts", "label": "HARSI (Charts version)", "group": "Oscillators", "engine": ["harsi_charts_rsi", "harsi_charts_color", "harsi_charts_flip"], "charts": ["registry:harsi"], "status": "same", "note": "To 1e-6 (TestVizHarsiParity)." },
+    { "id": "harsi_alert", "label": "HARSI (alert version)", "group": "Oscillators", "engine": ["harsi_flip", "harsi_close", "harsi_rsi", "harsi_ma"], "charts": ["registry:harsialert"], "status": "same", "note": "Charts' \"HARSI (alert version)\" is a copy of the engine's (lib/harsiAlert): candles from the RSIs of close, high and low, about ±50, with TA-Lib's warm-up. Not Charts' own HARSI (harsi_charts_*)." },
     { "id": "harsi_mtf", "label": "HARSI MTF deciles", "group": "Oscillators", "charts": ["registry:harsimtf"], "status": "charts-only" },
     { "id": "macd_sr_osc", "label": "MACD S/R oscillator", "group": "Oscillators", "charts": ["registry:macdsrosc"], "status": "charts-only" },
 

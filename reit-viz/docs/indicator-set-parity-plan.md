@@ -5,8 +5,8 @@ fixes, is live (PR #29; a prod scan of each fixed form, 17/17). Step 2, the list
 check of the Indicator Library, 13/13). Step 3, the number fixtures, is live (PR #34; a prod probe, 15/15, and the
 checker, 167/167). Step 4's first family, the moving averages, is live (PR #35; a prod probe, 13/13, and the checker,
 167/167). Its second, ATR, Stochastic, OBV and VWAP, is live (PR #36; a prod probe, 13/13, and the checker, 167/167).
-Its third, the statistics, is built, not deployed (§5). The rest of step 4 (HARSI, Ichimoku, warm-up) and steps 5 to 9 are
-not started.
+Its third, the statistics, is live (PR #37; a prod probe, 17/17). Its fourth, HARSI, is built, not deployed (§5). The rest
+of step 4 (Ichimoku, warm-up) and steps 5 to 9 are not started.
 
 ## 1. Goal
 
@@ -54,7 +54,7 @@ This is the dangerous group: the name promises a match that isn't there.
 | ~~**VWAP**~~ | rolling 20-bar, HLC3 × volume | running average of price from the first bar, no volume | **Closed in step 4:** the engine's rolling VWAP, where the candles carry volume to the last bar |
 | ~~**FRAMA**~~ | on high/low midpoint | on closes, and (found in step 4) its second half was n bars wide, its windows included the bar, and it started from the first bar | **Closed in step 4:** Charts computes the engine's FRAMA on a stock's candles |
 | ~~**T3**~~ | on (H+L+2C)/4, TA-Lib's seeding | on closes, each EMA from the first bar | **Closed in step 4:** Charts uses the blend and TA-Lib's seeding on a stock's candles |
-| **HARSI** | `harsi_*`: candles from the RSIs of close, high and low, about ±50 | RSI of the Heikin-Ashi close, ±80 (= engine `harsi_charts_*`) | Two indicators share the name. Indicator Response's default input uses the engine's |
+| ~~**HARSI**~~ | `harsi_*`: candles from the RSIs of close, high and low, about ±50 | RSI of the Heikin-Ashi close, ±80 (= engine `harsi_charts_*`) | **Closed in step 4:** Charts draws the engine's too, as "HARSI (alert version)", and both pickers name both |
 | ~~**Z-score**~~ | population σ, 20 bars | sample σ, 63 bars | **Closed in step 4:** the engine uses the sample σ; the defaults still differ |
 | ~~**Percent rank**~~ | share of the previous N bars at or below | (count at or below − 1)/(N − 1) | **Closed in step 4:** the engine counts Charts' window, the N bars with the bar itself |
 | ~~**Skew, kurtosis**~~ | on the input (close) | on log returns | **Closed in step 4:** the engine reads log returns |
@@ -211,7 +211,7 @@ because pairs have no volume.
 3. **The fixtures** (§3.2) for every entry on both sides. The results move entries between `same` and `differs`, and
    settle §2.2's "not yet compared" row. **Live** (PR #34, 2026-12-15; a prod probe, 15/15, and the checker, 167/167):
    - `scripts/indicator-parity-fixture.ts --write` writes `stockalert/expr/testdata/indicator_parity.json`: 141 engine
-     expressions then (153 after step 4's families), two settings for most, each with the line Charts draws for it on
+     expressions then (164 now), two settings for most, each with the line Charts draws for it on
      the last 150 bars of the bridge's three sets, of the AAPL/ADC ratio candles (the engine's rule), and on the last 20
      bars of AAPL by week. What Charts draws comes from the alert → Charts hand-off, ChartPane's own paths (MAs, ATR,
      OBV, VWAP), or, where Charts draws a level book or markers (MACD S/R, MA Slope, TD Sequential), the function it
@@ -284,7 +284,9 @@ because pairs have no volume.
      - `computeLines`' "Stochastic (fast)" (the judge builder's) still reads closes: changing it would move saved
        judges' numbers. The list: 39 `same`, 11 `differs`.
    - **Statistics** by choice C: the engine takes Charts' z-score, percent rank, skew, kurtosis, winsorized z-score and
-     entropy (C3's C2 rows; the last two turned out to differ in step 3 and are statistics too). **Built** (not deployed):
+     entropy (C3's C2 rows; the last two turned out to differ in step 3 and are statistics too). **Live** (PR #37,
+     2026-12-15; a prod probe of the scan view of O daily, 17/17, each statistic drawn as Charts' own at the engine's
+     reading, 8/17 before the deploy):
      - The count first (§3.4, a read-only prod read, 2026-12-15): none of the 175 alerts (292 conditions: rsi 232,
        harsi_flip 59, relative_gap 1, ema 1), the one saved Scanner preset, the Scanner templates or the nightly screens
        read any of the six. So no live alert moves.
@@ -311,7 +313,28 @@ because pairs have no volume.
        the six. The Indicator Library's descriptions say what each reads. The list: 45 `same`, 5 `differs`.
      - Left as `differs`: TD REI, TD Sequential's countdown, TDST, distance from an MA (unsigned in the engine) and
        historical volatility on weekly bars (Charts annualizes by the bars' spacing).
-   - **HARSI:** the engine's version gets a Charts entry, "HARSI (alert)"; both pickers name both versions plainly.
+   - **HARSI:** the engine's version gets a Charts entry, "HARSI (alert version)"; both pickers name both versions
+     plainly. **Built** (not deployed):
+     - Charts only: no engine change, so no live alert moves (59 of the 292 live conditions are `harsi_flip`).
+     - `lib/harsiAlert.ts` is the engine's HARSI (`computeHARSI` and the four functions read from it) on Charts' bars:
+       TA-Lib's RSI, EMA, SMA and WMA as go-talib runs them, warm-up included (its RSI writes 0 there, −50 once
+       centred, and the candles' open carries that start forward), the engine's HMA and RMA, and the flip as a change
+       of candle colour. Charts draws each reading from the first bar it is real.
+     - The Charts indicator "HARSI (alert version)" (`harsialert`; the plan's "HARSI (alert)", named to match Add
+       Alert's "HARSI (Charts version)"): the candles, coloured as the engine reads them, arrows on the flips
+       (`harsi_flip` 2 and 1), the RSI line and the MA (SMA, EMA, HMA, WMA or RMA, Add Alert's five).
+     - The hand-off carries `harsi_flip` (and `harsi`), `harsi_close`, `harsi_rsi` and `harsi_ma` at the engine's
+       settings, read as the parser reads them: `harsi_close(10, 4)` drops the 4 and smooths by 1, as the engine does.
+       Every setting is spelled out, so a condition on the close and one on its MA share a pane. Settings the panel
+       doesn't take, or an average it doesn't draw (`harsi_ma` also takes DEMA and others), are named instead.
+     - The scan view links the engine's HARSI lines by the setting their name carries (the RSI's length, or the MA's
+       for `harsi_ma`), reads back the candle close, the RSI line and the MA, and draws no level at a flip's code (1 or
+       2; likewise for Charts' own HARSI's flip and colour, which had drawn one).
+     - Names: Add Alert lists "HARSI (alert version)" and "HARSI (Charts version)"; Charts lists its own "HARSI
+       (Heikin-Ashi RSI)" and "HARSI (alert version)"; the Indicator Library says which is which.
+     - Tests: 11 fixture cases (164 in all), at two settings and each of the five averages. Marked `differs`, the
+       parity test fails because every case agrees. The compared bars are past the warm-up, so the warm-up's port
+       rests on the code, line for line with go-talib. The list: 46 `same`, 5 `differs`.
    - **Ichimoku:** the list records the shift, so the hand-off draws it in the right place.
    - **Warm-up:** empty values, not zeros, where it changes no live alert.
 5. **The hand-off and the scan view read the list** (§3.1). The scan view then shows Charts' own indicator for every

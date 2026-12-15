@@ -204,8 +204,8 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "harsi",
-        name: "HARSI",
-        description: "Heikin-Ashi RSI oscillator with flip and MA-cross signals.",
+        name: "HARSI (alert version)",
+        description: "The alert app's own HARSI: Heikin-Ashi candles built from the RSIs of the close, high and low, centred on 0 (about ±50), with flip and MA-cross signals. Charts draws it as \"HARSI (alert version)\", with the same numbers.",
         signals: [
           { value: "harsi_bullish", label: "HARSI > 0 (Bullish)", example: "harsi_close(14, 1)[-1] > 0" },
           { value: "harsi_bearish", label: "HARSI < 0 (Bearish)", example: "harsi_close(14, 1)[-1] < 0" },
@@ -221,7 +221,7 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       {
         key: "harsi_charts",
         name: "HARSI (Charts version)",
-        description: "The HARSI that Charts draws: RSI of the Heikin-Ashi close, on a ±80 scale. The plain HARSI uses the RSI of the close, so readings differ.",
+        description: "The HARSI that Charts draws: RSI of the Heikin-Ashi close, on a ±80 scale. The alert version uses the RSIs of the close, high and low, so readings differ.",
         signals: [
           { value: "harsi_charts_level", label: "HARSI RSI line (level/band)", example: "harsi_charts_rsi(timeperiod=14, candle_smoothing=1)[-1] < -20" },
           { value: "harsi_charts_green", label: "Candle is Green", example: "harsi_charts_color(timeperiod=14, candle_smoothing=1)[-1] == 1" },

@@ -553,7 +553,7 @@ export function defaultRuleFor(ind: string | undefined, mode: PipeSourceMode): P
     case "rsi": case "slowstoch": case "stoch": return { kind: "level", mid: 50, scale: 50 };
     case "pctrank": case "prpctl": return { kind: "zone", lo: 20, hi: 80 };
     case "williamsr": return { kind: "level", mid: -50, scale: 50 };
-    case "harsi": return { kind: "level", mid: 0, scale: 50 };
+    case "harsi": case "harsialert": return { kind: "level", mid: 0, scale: 50 };
     case "cci": return { kind: "level", mid: 0, scale: 200 };
     case "macd": return { kind: "lines", a: "macd", b: "signal", win: 126 };
     case "zscore": case "robustz": case "winsorz": return { kind: "level", mid: 0, scale: 2 };

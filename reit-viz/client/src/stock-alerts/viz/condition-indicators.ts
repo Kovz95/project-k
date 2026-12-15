@@ -3,12 +3,13 @@
 // apps define the same way are carried (viz/condition-bridge.ts and its tests
 // compare them), plus the moving averages Charts has. The rest are named in
 // `omitted`, so the hand-off says what it left out. The alert app's own HARSI
-// (harsi_*) is one of them: Charts' HARSI is computed differently, and is what
-// harsi_charts_* conditions read.
+// (harsi_*) is drawn as Charts' "HARSI (alert version)", a copy of the engine's;
+// Charts' own HARSI is computed differently, and is what harsi_charts_* reads.
 
 import type { HandoffFreq, HandoffIndicator } from "@/lib/chartIndicatorHandoff";
 import { MA_KEYS } from "@/components/ChartPane";
 import { getIndicatorDef } from "@/lib/indicatorRegistry";
+import { HARSI_ALERT_MA_TYPES } from "@/lib/harsiAlert";
 
 export interface ConditionIndicators {
   indicators: HandoffIndicator[];
@@ -121,6 +122,35 @@ function statistic(c: Call): HandoffIndicator | string {
   return ok ? { kind: "registry", id, params } : `${label} at settings Charts' panel doesn't take`;
 }
 
+/** The engine's own HARSI functions (`harsi` is harsi_flip's alias). */
+export const HARSI_ALERT_FUNCTIONS: ReadonlySet<string> = new Set(["harsi_flip", "harsi", "harsi_close", "harsi_rsi", "harsi_ma"]);
+
+/** The engine's own HARSI as Charts' "HARSI (alert version)" at the engine's settings, or why it isn't drawn. Read as
+ *  the parser reads them (expr/parser.go): `period` wins over `timeperiod`; harsi_flip takes the RSI length and the
+ *  smoothing positionally, harsi_close and harsi_rsi only the length (a second number is dropped, so the smoothing is
+ *  1), and harsi_ma's first number is its MA's length, the RSI's being harsi_period. Every setting is spelled out, so
+ *  a condition on the close and one on its MA at the same lengths share a pane. */
+function harsiAlertOf(c: Call): HandoffIndicator | string {
+  const label = "HARSI (alert version)";
+  // Read as written, not defaulted when odd: the engine would run a 0 its own way.
+  const given = (v: string | undefined, d: number) => (v === undefined ? d : Number(v));
+  const isMa = c.name === "harsi_ma";
+  const isFlip = c.name === "harsi_flip" || c.name === "harsi";
+  const rsiLength = given(isMa ? c.named.harsi_period : c.named.period ?? c.positional[0] ?? c.named.timeperiod, 14);
+  const smoothing = given(isFlip ? c.positional[1] ?? c.named.smoothing : c.named.smoothing, 1);
+  const maType = isMa ? (c.named.ma_type ?? "EMA").toUpperCase() : "EMA";
+  const maPeriod = isMa ? given(c.named.period ?? c.positional[0], 9) : 9;
+  const typeAt = (HARSI_ALERT_MA_TYPES as readonly string[]).indexOf(maType);
+  if (typeAt < 0) return `${label} with a ${maType} average`;
+  const params = { rsiLength, smoothing, maType: typeAt, maPeriod };
+  const def = getIndicatorDef("harsialert");
+  const ok = !!def && Object.entries(params).every(([k, v]) => {
+    const p = def.params.find((x) => x.key === k);
+    return !!p && Number.isInteger(v) && v >= p.min && v <= p.max;
+  });
+  return ok ? { kind: "registry", id: "harsialert", params } : `${label} at settings Charts' panel doesn't take`;
+}
+
 /** What Charts draws for one function, or the name to say wasn't drawn. */
 function drawn(c: Call): HandoffIndicator | string {
   const p = (i: number, d: number, ...names: string[]) => num(names.map((n) => c.named[n]).find((v) => v !== undefined) ?? c.positional[i], d);
@@ -130,6 +160,7 @@ function drawn(c: Call): HandoffIndicator | string {
   const title = c.name.toUpperCase();
 
   if (STATISTICS[c.name]) return statistic(c);
+  if (HARSI_ALERT_FUNCTIONS.has(c.name)) return harsiAlertOf(c);
   if (MA_SET.has(c.name)) {
     if (!ofPrice) return `${title} of another series`;
     const at = c.positional[0] === "df" ? 1 : 0;
