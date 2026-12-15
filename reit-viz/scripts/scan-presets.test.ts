@@ -1,0 +1,187 @@
+// The scan view on Charts' own charts (docs/scan-view-full-charts-plan.md): the indicators a scan's conditions carry
+// (client/src/stock-alerts/viz/scan-presets.ts), the setup remembered per timeframe without them, Charts' value at
+// the read bar for the strip, and the crosshair linked across timeframes (scan-chart/linked-crosshair.ts).
+//   npx tsx --test scripts/scan-presets.test.ts
+import test from "node:test";
+import assert from "node:assert/strict";
+import { getMaLines } from "@/components/ChartPane";
+import { getInstances, setInstances } from "@/lib/indicatorInstances";
+import { conditionCalls } from "@/stock-alerts/viz/condition-indicators";
+import {
+  chartsKeyOf,
+  chartsValueAt,
+  parseEngineLabel,
+  readbackFor,
+  sameInCharts,
+  scanPresets,
+  stripPresets,
+} from "@/stock-alerts/viz/scan-presets";
+import { linkedCrosshairTime, periodKey } from "@/stock-alerts/viz/scan-chart/linked-crosshair";
+import type { ScanChartData } from "@/stock-alerts/viz/scan-charts";
+import { uiConditions } from "./ui-conditions-fixture";
+
+const HC = "harsi_charts_rsi(timeperiod=14, candle_smoothing=1)[-1]";
+const line = (label: string, pane: string) => ({ label, pane, values: [1, 2, 3] });
+const trace = (condition: string, operands: string[]) => ({ condition, operands, passes: [false, true, true] });
+
+// One daily pane: what the engine would send (its labels, expr.OperandLabel) for a mix of conditions.
+const DATA: Pick<ScanChartData, "series" | "conditions"> = {
+  series: [
+    line("rsi(14)", "rsi"),
+    line("sma(50)", "price"),
+    line("harsi_charts_rsi(14)", "harsi"),
+    line("hma(20)", "price"),
+    line("ema(20)_weekly", "price"),
+    line("macd_line(12,26,9)", "macd"),
+    line("macd_signal(12,26,9)", "macd"),
+    line("volume_ratio(20)", "volume_ratio"),
+  ],
+  conditions: [
+    trace("rsi(14)[-1] < 30", ["rsi(14)"]),
+    trace("Close[-1] > sma(50)[-1]", ["sma(50)"]),
+    trace(`${HC} > 0`, ["harsi_charts_rsi(14)"]),
+    trace("hma(20)[-1] > Close[-1]", ["hma(20)"]),
+    trace("ema(20)_weekly[-1] < Close[-1]", ["ema(20)_weekly"]),
+    trace("macd_line(12, 26, 9)[-1] > macd_signal(12, 26, 9)[-1]", ["macd_line(12,26,9)", "macd_signal(12,26,9)"]),
+    trace("volume_ratio(20)[-1] > 1.5", ["volume_ratio(20)"]),
+  ],
+};
+
+test("engine line names: function, numbers, timeframe", () => {
+  assert.deepEqual(parseEngineLabel("rsi(14)"), { name: "rsi", nums: [14] });
+  assert.deepEqual(parseEngineLabel("ema(20)_weekly"), { name: "ema", nums: [20], timeframe: "weekly" });
+  assert.deepEqual(parseEngineLabel("ichimoku_conversion"), { name: "ichimoku_conversion", nums: [] });
+  assert.deepEqual(parseEngineLabel("stoch_k(fast_k_period=5, slow_d_period=3, slow_k_period=3)").nums, [5, 3, 3]);
+});
+
+test("what Charts draws the same is carried as its own indicator; the rest stay the engine's, with why", () => {
+  const p = scanPresets(DATA, "1d", ["2026-12-10", "2026-12-11", "2026-12-14"]);
+  // RSI 14 and HARSI 14/1 as Charts instances of their own, MACD once for its two lines, SMA 50 on the candles.
+  assert.deepEqual(getInstances(p.indicators, "rsi").map((i) => [i.iid, i.params]), [["s1", { period: 14 }]]);
+  assert.deepEqual(getInstances(p.indicators, "harsi").map((i) => [i.iid, i.params]), [["s2", { rsiLength: 14, candleSmoothing: 1, stochFit: 80 }]]);
+  assert.deepEqual(getInstances(p.indicators, "macd").map((i) => i.params), [{ fast: 12, slow: 26, signal: 9 }]);
+  assert.deepEqual(getMaLines(p.indicators, "sma").map((l) => l.p), [50]);
+  assert.deepEqual(Object.keys(p.linked).sort(), ["harsi_charts_rsi(14)", "macd_line(12,26,9)", "macd_signal(12,26,9)", "rsi(14)", "sma(50)"]);
+  // The numbers the conditions compare with, on the carried indicators' own panes.
+  assert.deepEqual(p.indicators.subLevels, { "rsi#s1": [30], "harsi#s2": [0] });
+  // HMA differs in Charts; the weekly EMA is read from weekly bars; volume ratio has no Charts indicator.
+  const why = Object.fromEntries(p.engineLines.map((l) => [l.line.label, l.why]));
+  assert.deepEqual(Object.keys(why).sort(), ["ema(20)_weekly", "hma(20)", "volume_ratio(20)"]);
+  assert.match(why["hma(20)"], /Charts' HMA differs/);
+  assert.match(why["ema(20)_weekly"], /weekly bars/);
+  assert.match(why["volume_ratio(20)"], /no indicator/);
+  assert.equal(getMaLines(p.indicators, "hma").length, 0, "a line Charts draws differently is never added");
+  // The engine's own lines off the candles go in panes of their own, with their levels.
+  assert.deepEqual(p.supplied.map((s) => [s.key, s.lines.map((l) => l.label), s.levels]), [["volume_ratio", ["volume_ratio(20)"], [1.5]]]);
+  assert.deepEqual(p.supplied[0].lines[0].data, [
+    { time: "2026-12-10", value: 1 },
+    { time: "2026-12-11", value: 2 },
+    { time: "2026-12-14", value: 3 },
+  ]);
+});
+
+test("every condition Add Alert offers: an indicator is carried exactly when the list says Charts draws it the same", () => {
+  const carried = new Set<string>();
+  for (const c of uiConditions()) {
+    const calls = conditionCalls(c.expression);
+    const p = scanPresets({ series: [], conditions: [trace(c.expression, [])] }, "1d");
+    for (const call of calls) {
+      if (typeof call.drawn === "string" || call.timeframe) continue;
+      const same = sameInCharts(call.name, call.drawn).same;
+      const has = p.presets.some((x) => x.name === call.name && JSON.stringify(x.drawn) === JSON.stringify(call.drawn));
+      assert.equal(has, same, `${c.id}: ${call.name} → ${chartsKeyOf(call.drawn)}`);
+      if (same) carried.add(chartsKeyOf(call.drawn)!);
+    }
+    for (const x of p.presets) {
+      if (x.drawn.kind === "builtin" || x.drawn.kind === "registry") {
+        assert.ok(Object.values(x.drawn.params).every(Number.isFinite), `${c.id}: settings`);
+      }
+    }
+  }
+  // What Add Alert's conditions bring onto the scan view as Charts' own indicators.
+  assert.deepEqual([...carried].sort(), [
+    "builtin:bollinger", "builtin:macd", "builtin:roc", "builtin:rsi",
+    "ma:alma", "ma:dema", "ma:ema", "ma:kama", "ma:lsma", "ma:sma", "ma:tema", "ma:wma",
+    "registry:adx", "registry:aroon", "registry:cci", "registry:demarker", "registry:donchian", "registry:harsi",
+    "registry:ichimoku", "registry:keltner", "registry:psar", "registry:slowstoch", "registry:supertrend", "registry:williamsr",
+  ]);
+});
+
+test("the remembered setup (D2): the presets join it and come off again; the user's own stays", () => {
+  // Saved for daily: RSI 21 and RSI 14 of the user's own.
+  let saved = setInstances({}, "rsi", [{ iid: "i1", params: { period: 21 } }, { iid: "i2", params: { period: 14 } }]);
+  saved = { ...saved, subLevels: { stale: [1] } };
+  const p = scanPresets(DATA, "1d", [], saved);
+  // The user's RSI 14 stands for the scan's: no second one.
+  assert.deepEqual(getInstances(p.indicators, "rsi").map((i) => i.iid), ["i1", "i2"]);
+  assert.equal(p.presets.find((x) => x.name === "rsi")?.iid, "i2");
+  assert.deepEqual(p.indicators.subLevels?.["rsi#i2"], [30]);
+  assert.equal(p.indicators.subLevels?.stale, undefined);
+  // The user adds ROC 10; saving keeps theirs and drops what the scan added.
+  const changed = setInstances(p.indicators, "roc", [{ iid: "i3", params: { period: 10 } }]);
+  const kept = stripPresets(changed, p);
+  assert.deepEqual(getInstances(kept, "rsi").map((i) => i.iid), ["i1", "i2"]);
+  assert.deepEqual(getInstances(kept, "roc").map((i) => i.iid), ["i3"]);
+  assert.deepEqual(getInstances(kept, "harsi"), []);
+  assert.deepEqual(getInstances(kept, "macd"), []);
+  assert.deepEqual(getMaLines(kept, "sma"), []);
+  assert.equal(kept.subLevels, undefined);
+  // An SMA 50 the user had already is theirs: the scan's SMA 50 doesn't take it away.
+  const withSma = scanPresets(DATA, "1d", [], { maLines: { sma: [{ p: 50 }] } } as never);
+  assert.deepEqual(withSma.addedMa, []);
+  assert.deepEqual(getMaLines(stripPresets(withSma.indicators, withSma), "sma").map((l) => l.p), [50]);
+});
+
+test("Charts' value at the read bar, from the line it drew", () => {
+  const p = scanPresets(DATA, "1d");
+  const drawn = new Map([
+    ["price", [{ key: "sma#0", label: "SMA 50", data: [{ time: "2026-12-14", value: 101.5 }] }]],
+    ["rsi#s1", [{ key: "first", label: "", data: [{ time: "2026-12-11", value: 40 }, { time: "2026-12-14", value: 41.234 }] }]],
+    ["macd#s3", [
+      { key: "first", label: "", data: [] },
+      { key: "hist", label: "Histogram", data: [{ time: "2026-12-14", value: 0.1 }] },
+      { key: "macd", label: "MACD", data: [{ time: "2026-12-14", value: 1.2 }] },
+      { key: "signal", label: "Signal", data: [{ time: "2026-12-14", value: 1.1 }] },
+    ]],
+  ]);
+  const at = (label: string) => {
+    const rb = readbackFor(p.linked[label], p.indicators);
+    return rb ? chartsValueAt(rb, drawn, "2026-12-14") : null;
+  };
+  assert.equal(at("rsi(14)"), 41.234);
+  assert.equal(at("sma(50)"), 101.5);
+  assert.equal(at("macd_line(12,26,9)"), 1.2);
+  assert.equal(at("macd_signal(12,26,9)"), 1.1);
+  // Settings changed on the chart (RSI 14 → 21): another line, nothing to compare.
+  const rsi21 = setInstances(p.indicators, "rsi", [{ iid: "s1", params: { period: 21 } }]);
+  assert.equal(readbackFor(p.linked["rsi(14)"], rsi21), null);
+  // Aroon's oscillator is Charts' up − down.
+  const aroon = scanPresets({ series: [line("aroon_osc(14)", "aroon_osc")], conditions: [trace("aroon_osc(14)[-1] > 50", ["aroon_osc(14)"])] }, "1d");
+  const rb = readbackFor(aroon.linked["aroon_osc(14)"], aroon.indicators)!;
+  assert.deepEqual(rb, { where: "aroon#s1", key: "up-down" });
+  const lines = new Map([["aroon#s1", [
+    { key: "up", label: "Aroon Up", data: [{ time: "2026-12-14", value: 85.7 }] },
+    { key: "down", label: "Aroon Down", data: [{ time: "2026-12-14", value: 14.3 }] },
+  ]]]);
+  assert.ok(Math.abs(chartsValueAt(rb, lines, "2026-12-14")! - 71.4) < 1e-9);
+});
+
+test("the linked crosshair marks the bar covering the same time", () => {
+  assert.equal(periodKey("2026-12-09", "1wk"), "2026-12-07");
+  assert.equal(periodKey("2026-12-13", "1wk"), "2026-12-07");
+  assert.equal(periodKey("2026-12-09", "1mo"), "2026-12");
+  const weeks = ["2026-11-27", "2026-12-04", "2026-12-11"];
+  const days = ["2026-12-09", "2026-12-10", "2026-12-11", "2026-12-14"];
+  // A Wednesday marks its week; a week marks its last day.
+  assert.equal(linkedCrosshairTime("2026-12-09", "1d", "1wk", weeks), "2026-12-11");
+  assert.equal(linkedCrosshairTime("2026-12-11", "1wk", "1d", days), "2026-12-11");
+  assert.equal(linkedCrosshairTime("2026-12-04", "1wk", "1d", days), null);
+  // An hourly bar belongs to its UTC day; a day marks its last hour.
+  const h = (iso: string) => Date.parse(iso) / 1000;
+  const hours = [h("2026-12-11T20:30:00Z"), h("2026-12-14T14:30:00Z"), h("2026-12-14T20:30:00Z")];
+  assert.equal(linkedCrosshairTime(h("2026-12-14T15:30:00Z"), "1h", "1d", days), "2026-12-14");
+  assert.equal(linkedCrosshairTime("2026-12-14", "1d", "1h", hours), h("2026-12-14T20:30:00Z"));
+  assert.equal(linkedCrosshairTime("2026-12-11", "1wk", "1h", hours), h("2026-12-11T20:30:00Z"));
+  // A month marks its month's bar.
+  assert.equal(linkedCrosshairTime("2026-11-18", "1d", "1mo", ["2026-10-30", "2026-11-30", "2026-12-14"]), "2026-11-30");
+});

@@ -1,6 +1,6 @@
 # Scan view → full Charts: Charts' own charts, tools and history — plan
 
-**Date:** 2026-12-15 · **Status:** plan, nothing built. Choices A–E (§4) are open.
+**Date:** 2026-12-15 · **Status:** built on `feat/scan-view-full-charts`, not deployed. Choices: A1, B1, C1, D2, E1. As built: §7.
 Follows `scan-to-charts-plan.md` (live 2026-12-15, PR #27).
 
 ## 1. Goal
@@ -138,3 +138,29 @@ computed on the scan's own window, even when more history is drawn. The engine a
 - Charts' main layout holding several timeframes at once (one frequency and one scroll for all panes).
 - Drawing the scan on Charts' own prices.
 - The alert database backfill (A3), unless chosen: a plan of its own.
+
+## 7. As built (2026-12-15, not deployed)
+
+- **Engine** (`apps/grpc/price_service`): `GetIndicatorSeries.full_history` loads every bar the database holds and
+  reads each bar on the trailing window the scan would have loaded (`scanWindows`); each condition's trace carries
+  those readings (`readings`), which the strip shows. `expr.OperandLabel` keeps the timeframe (`ema(20)_weekly`), and
+  `ExtractIndicatorOperands` no longer folds `ema(20)_weekly` into `ema(20)`.
+- **The view** (`viz/scan-chart/ScanChartView.tsx`) is one `ChartPane` per timeframe, with Charts' `IndicatorsPanel`,
+  zoom buttons, drawing and measure tools (off on hourly, C1), on the engine's bars:
+  - the time axis is the scan's own bars on every timeframe (`spacerTimes`), never viz's daily date list, so weekly
+    candles, shading, drawings and the measure tool all sit on the scan's bars;
+  - an H-line spans a pane's own axis when it has one (`ChartPane`, Charts' W/M/1H included);
+  - `window.__scanCharts` holds the charts for checks.
+- **Presets** (`viz/scan-presets.ts`): a condition becomes Charts' own indicator only when
+  `shared/indicatorCatalog.json` says the two give the same numbers; the rest stay the engine's lines, named
+  "(engine)" with the reason on hover. Levels from the conditions go on the indicator's pane. The strip adds
+  "(Charts X)" where Charts' value on the read bar differs (a weekly RSI or MACD can, by a few hundredths: Charts
+  reads the whole history, the scan its window).
+- **D2**: the indicator setup per timeframe in server prefs `scan-view:v1`, without the presets.
+- **E1**: `viz/scan-chart/linked-crosshair.ts` (the coarser timeframe's period).
+- **Checks run.** Type-check; tests `scan-presets` (new), `scan-charts`, crosslinks, time zone, indicator catalog;
+  `go test ./expr ./apps/grpc/price_service`. A local browser run (24/24) on the real engine's output for a synthetic
+  name (1,511 daily and 303 weekly bars): presets, engine lines and levels, shading, CCI added and remembered without
+  the presets, an H-line, Close and reopen. With the old axis line put back, its axis check fails (weekly bars at
+  slots 5524..7034 of viz's daily list).
+- **Still to do:** the prod probe and the checker's Scanner step after a deploy (§5 step 6).

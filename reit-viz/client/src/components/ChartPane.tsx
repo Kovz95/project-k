@@ -955,6 +955,12 @@ interface ChartPaneProps {
   regimeBands?: RegimeBand[] | null;
   /** Sub-panes of lines the host computed (the scan view's engine lines). */
   suppliedPanes?: SuppliedPane[];
+  /** Every indicator line this pane drew, as drawn: "price" (the lines on the candles, keyed by their instance tag,
+   *  "sma#0" / "psar#i2") or a sub-pane's key ("rsi#s1", its lines keyed as for indicator-on-indicator, plus "first").
+   *  The scan view reads Charts' value at the bar the scan read from these. */
+  onDrawnLines?: (where: string, lines: DrawnLine[]) => void;
+  /** Hide the header's C/W/M chip: a host whose every pane already is its own timeframe (the scan view). */
+  hideFreqChip?: boolean;
   /** Earnings dates as YYYY-MM-DD strings to mark on charts */
   earningsDates?: string[];
   /** Ex-dividend dates as YYYY-MM-DD strings */
@@ -1047,6 +1053,9 @@ type SubChartType = "rsi" | "macd" | "ha" | "atr" | "roc" | "stochastic" | "obv"
  * engine that no Charts indicator gives the same way (shared/indicatorCatalog.json). Drawn under
  * the price pane after Charts' own sub-panes, as `ext:<key>`.
  */
+/** One line a pane drew (ChartPane's onDrawnLines). */
+export interface DrawnLine { key: string; label: string; data: { time: unknown; value: number }[] }
+
 export interface SuppliedPane {
   key: string;
   title: string;
@@ -2454,6 +2463,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   showQuarterShading = false,
   regimeBands = null,
   suppliedPanes,
+  onDrawnLines,
+  hideFreqChip = false,
   earningsDates = NO_LINES as any,
   fyBoundaryLines = NO_LINES as any,
   exDivDates = NO_LINES as any,
@@ -3816,9 +3827,14 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     if (spec.type === "hline" && spec.price != null) {
       // Span the shared global date axis so the line renders on every pane at the
       // same price — even panes whose own series is sparse (e.g. a P/FFO ratio
-      // with few points). Fall back to this pane's own dates only if the global
-      // axis isn't loaded yet; bail (so the caller can retry) if neither is ready.
-      const sortedTimes = fullDates.length >= 2
+      // with few points). A pane with an axis of its own (spacerTimes: weekly,
+      // monthly, hourly, the scan view's engine bars) spans that instead: the
+      // daily list's days would be new slots on it. Fall back to this pane's own
+      // dates only if no axis is loaded yet; bail (so the caller can retry) if
+      // neither is ready.
+      const sortedTimes: (string | number)[] = spacerTimes && spacerTimes.length >= 2
+        ? spacerTimes
+        : fullDates.length >= 2
         ? fullDates
         : [...new Set(paneSeries.flatMap((ps) => ps.data.map((d) => d.time)))].sort();
       if (sortedTimes.length < 2) return false;
@@ -3847,7 +3863,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       price: spec.price, points: spec.points, seriesRef,
     });
     return true;
-  }, [paneSeries, fullDates]);
+  }, [paneSeries, fullDates, spacerTimes]);
 
   // Workspace restore: re-create the saved drawings. Specs that can't be drawn
   // yet (chart/axis still loading) stay pending and are retried as data lands.
@@ -5776,6 +5792,13 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
 
     // Notify parent about current series map for crosshair sync
     onSeriesMapUpdate?.(paneId, seriesMapRef.current);
+    if (onDrawnLines) {
+      onDrawnLines("price", indicatorSeriesRef.current.map((s) => ({
+        key: (s as { __indTag?: string }).__indTag ?? "",
+        label: String((s.options() as { title?: string }).title ?? ""),
+        data: seriesPoints(s),
+      })));
+    }
   }, [paneSeries, freqPaneSeries, ohlcData, freqOhlcData, paneFreq, seriesFreqEff, activeTicker, compare, chartConfig, activeIndicators, chartReady, earningsDates, exDivDates, macroEventLines, fyBoundaryLines, heldFrom, dataTransform, zScoreWindow, showQuarterShading, regimeBands, colorByData, IC, IC_W, IC_S, IC_O, IC_G, detectorOhlc, autoTrendlineResults, tvAnchorIdx, tvAnchorDate, srLevelResults, fibLevelResults, patternResults, patternBars, keyBreakMarkers, keyLinesOnly]);
 
   // Toolbar "Labels" toggle: hide/show the right-axis last-value badges +
@@ -6625,11 +6648,14 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   // overlay pane picks up fresh data; the signature check stops ping-pong.
   const subPrimaryRef = useRef(new Map<string, PublishedSource>());
   const [, setSubPrimaryVer] = useState(0);
+  const onDrawnLinesRef = useRef(onDrawnLines);
+  onDrawnLinesRef.current = onDrawnLines;
   const handleSubPrimaryData = useCallback((t: string, data: PublishedSource) => {
     const prev = subPrimaryRef.current.get(t);
     if (prev && publishedSig(prev) === publishedSig(data)) return;
     subPrimaryRef.current.set(t, data);
     setSubPrimaryVer((v) => v + 1);
+    onDrawnLinesRef.current?.(t, [{ key: "first", label: "", data: data.first }, ...data.lines]);
   }, []);
 
   return (
@@ -6765,7 +6791,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         {/* Per-pane display frequency: THIS pane's series at chart / weekly /
             monthly bars (period-end points on the shared axis). Only coarser
             than the chart's own frequency has an effect. */}
-        <div className="flex items-center gap-px ml-0.5">
+        {!hideFreqChip && <div className="flex items-center gap-px ml-0.5">
           {(["chart", "weekly", "monthly"] as const).map((f) => (
             <button
               key={f}
@@ -6785,7 +6811,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
               {f === "chart" ? "C" : f === "weekly" ? "W" : "M"}
             </button>
           ))}
-        </div>
+        </div>}
         <ExportMenu
           getChart={() => chartRef.current}
           label={`${paneLabel}_${paneSeries.map(s => s.label).join("_")}`}
