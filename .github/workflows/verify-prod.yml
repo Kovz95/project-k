@@ -6,6 +6,7 @@ name: Verify prod (signed in)
 # one-off universe-recheck job, scheduled for 2026-12-07).
 #   checker — reit-viz/scripts/verify-stock-alerts.mjs against prod viz and the
 #             old site (headless Chrome); screenshots uploaded as an artifact
+#             only while the repo is private (it's public since 2026-12-15)
 #   read    — one bridge read: reit-viz/scripts/prod-read.mjs <action> <args>
 #             (get*/list*/search* functions only)
 #   si      — Short Interest's FINRA source end to end: reit-viz/scripts/
@@ -247,8 +248,10 @@ jobs:
           VERIFY_OUT="$RUNNER_TEMP/shots" \
             node scripts/clock-sweep.mjs "$VIZ"
 
+      # Only while the repo is private: a public repo's artifacts are anyone's to download, and these are pictures of
+      # the live pages (alerts, portfolios, the inbox). Since 2026-12-15 the repo is public.
       - name: Screenshots
-        if: always() && (github.event.inputs.what == 'checker' || github.event.inputs.what == 'si' || github.event.inputs.what == 'universe' || github.event.inputs.what == 'clock')
+        if: always() && github.event.repository.private == true && (github.event.inputs.what == 'checker' || github.event.inputs.what == 'si' || github.event.inputs.what == 'universe' || github.event.inputs.what == 'clock')
         uses: actions/upload-artifact@v4
         with:
           name: verify-${{ github.event.inputs.what }}-shots
