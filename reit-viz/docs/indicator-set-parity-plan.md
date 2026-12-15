@@ -2,8 +2,9 @@
 
 Status: 2026-12-15. The choices are made (§4: A3, B1, C3, D1, E1, F1, as recommended). Step 1, the §2.5
 fixes, is live (PR #29; a prod scan of each fixed form, 17/17). Step 2, the list and its guards, is live (PR #30; a prod
-check of the Indicator Library, 13/13). Step 3, the number fixtures, is built, not deployed (§5). Steps 4 to 9 are not
-started.
+check of the Indicator Library, 13/13). Step 3, the number fixtures, is live (PR #34; a prod probe, 15/15, and the
+checker, 167/167). Step 4's first family, the moving averages, is built, not deployed (§5). The rest of step 4 and steps 5
+to 9 are not started.
 
 ## 1. Goal
 
@@ -44,13 +45,13 @@ This is the dangerous group: the name promises a match that isn't there.
 
 | Indicator | Alert engine | Charts | Effect |
 |---|---|---|---|
-| **HMA** | half period and √n rounded down | the line on the candles rounds them to nearest (`indicators.ts` `computeHMA`); maEngine, used everywhere else, rounds down | For odd periods (9, 21, 25…) the HMA on Charts is not the HMA the alert reads |
+| ~~**HMA**~~ | half period and √n rounded down | the line on the candles rounded them to nearest (`indicators.ts` `computeHMA`) | **Closed in step 4:** Charts rounds down too |
 | **ATR** | true range, Wilder | built-in pane: \|change in close\| | Different numbers on every stock. Charts' `computeATRFromOHLC` (what `computeLines` uses) equals the engine's; the pane just doesn't call it |
 | **Stochastic** | `stoch_k` 5/3/3 on high/low/close | built-in pane: high and low of *closes*, no slowing | Different (Charts' Slow Stochastic matches) |
 | **OBV** | real volume | built-in: +1/−1 per bar, no volume | Different. The alert → Charts hand-off draws this one for an alert's `obv` |
 | **VWAP** | rolling 20-bar, HLC3 × volume | running average of price from the first bar, no volume | Not the same indicator |
-| **FRAMA** | on high/low midpoint | on closes | Bridge refuses it; the hand-off still draws Charts' |
-| **T3** | on (H+L+2C)/4 | on closes (maEngine can do the blend; the overlay doesn't ask) | Same as FRAMA |
+| ~~**FRAMA**~~ | on high/low midpoint | on closes, and (found in step 4) its second half was n bars wide, its windows included the bar, and it started from the first bar | **Closed in step 4:** Charts computes the engine's FRAMA on a stock's candles |
+| ~~**T3**~~ | on (H+L+2C)/4, TA-Lib's seeding | on closes, each EMA from the first bar | **Closed in step 4:** Charts uses the blend and TA-Lib's seeding on a stock's candles |
 | **HARSI** | `harsi_*`: candles from the RSIs of close, high and low, about ±50 | RSI of the Heikin-Ashi close, ±80 (= engine `harsi_charts_*`) | Two indicators share the name. Indicator Response's default input uses the engine's |
 | **Z-score** | population σ, 20 bars | sample σ, 63 bars | Small difference in level; different default |
 | **Percent rank** | share of the previous N bars at or below | (count at or below − 1)/(N − 1) | Not tested; likely different |
@@ -228,10 +229,30 @@ because pairs have no volume.
      - The scan view now shows Charts' own MACD S/R for a `macd_sr_*` condition (the one newly `same` entry the
        hand-off draws), and the hand-off passes `max_levels` to it.
      - Left for step 4: go-talib's T3 panics with fewer than 6×(length−1)+1 bars, so `t3(37)` on a short history is an
-       error, not an empty reading. The weekly case shows it.
+       error, not an empty reading. The weekly case shows it. (Done in step 4's MA family.)
 4. **Close §2.2**, one PR per family, by choice C:
    - **MAs:** Charts' HMA line rounds down like everything else. FRAMA and T3 take the engine's inputs on stocks, then
-     the bridge carries them.
+     the bridge carries them. **Built** (not deployed):
+     - HMA: `computeHMA` (the line on the candles, the Stock Screener, pair mini-charts) rounds down. The Screener's
+       guard that carried only HMA periods where the two roundings agreed is gone.
+     - T3 only differed in its input: on (H+L+2C)/4 Charts already matched to 1e-12. `t3Series` now also seeds and warms
+       up as TA-Lib (first value at bar 6×(length−1), nothing on a shorter history), so the two agree from the first bar.
+     - FRAMA differed in its formula too, not only its input: Charts' second half was n bars wide (Ehlers' is n/2), its
+       windows included the bar (the engine's end the bar before) and it started from the first bar (the engine from
+       bar n). By choice C1 `framaSeries` is now the engine's, on every page that uses it (Charts, MTF Setups, the
+       optimizers, the screeners), so FRAMA moves there.
+     - One engine bug: where a FRAMA half had no range (a halt), the engine read its previous *value*, a price, as the
+       fractal dimension, which pinned the average to its slowest. It now keeps the last dimension, like Charts. And
+       T3's warm-up is empty instead of zeros (a condition read Close > 0 there), and a history too short for it is no
+       reading instead of an error (go-talib panicked). No live alert reads FRAMA or T3 (the 12-15 count).
+     - `maEngine.candleMaOptions` is what gives FRAMA and T3 the bars, used by ChartPane (on the stock's own candles,
+       resampled for a W/M instance; a metric line or a pair has only closes), MTF Setups and the fixture.
+     - The bridge carries FRAMA and T3 from MTF Setups (bars 4.6× and 7× the period: FRAMA's settling, measured on the
+       bridge's three sets, gave the EMA's 3.2× error), not from the Stock Screener and Universal Screener, which have
+       only closes (the Screener says why). The hand-off reads Add Alert's `FRAMA(df, length=, FC=1, SC=198)` as Charts'
+       FRAMA, and the reverse bridge finds its Setups row. The scan view now draws Charts' own HMA, FRAMA and T3.
+     - The list: 36 `same`, 14 `differs`. A halted series pins the flat-half rule to the same numbers on both sides
+       (`indicator/ma_parity_test.go`, `scripts/indicator-parity.test.ts`); the fixtures cover the rest.
    - **ATR, Stochastic, OBV, VWAP:** on a pane with real candles, the true-range ATR, the high/low stochastic, real
      volume, and the engine's rolling VWAP. The close-only stand-ins stay for metric lines, labelled "(close only)".
    - **Statistics** by choice C.

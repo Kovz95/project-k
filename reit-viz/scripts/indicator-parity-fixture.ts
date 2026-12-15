@@ -16,7 +16,7 @@ import path from "node:path";
 import { conditionCalls } from "@/stock-alerts/viz/condition-indicators";
 import { computeLines, type OhlcBar } from "@/lib/indicatorCompute";
 import { computeSMA, computeEMA, computeHMA, computeOBV, computeVWAP, computeATR } from "@/lib/indicators";
-import { computeMaByType, type MaType } from "@/lib/maEngine";
+import { candleMaOptions, computeMaByType, type MaType } from "@/lib/maEngine";
 import type { HandoffIndicator } from "@/lib/chartIndicatorHandoff";
 import { computeMaSlopeSeries, defaultMaSlopeParams } from "@/lib/maSlope";
 import { computeMacdSr, macdSrLevelsAt } from "@/lib/macdSrLevels";
@@ -286,7 +286,8 @@ function chartsLines(d: HandoffIndicator, bars: OhlcBar[]): Record<string, Map<s
     const pts = bars.map((b) => ({ time: b.time, value: b.close }));
     const core = { sma: computeSMA, ema: computeEMA, hma: computeHMA }[d.maType];
     if (core) return keyed({ ma: core(pts as any, d.period) as any });
-    const v = computeMaByType(bars.map((b) => b.close), d.period, d.maType.toUpperCase() as MaType);
+    // ChartPane's extra MAs on a stock's candles: FRAMA and T3 take candleMaOptions there.
+    const v = computeMaByType(bars.map((b) => b.close), d.period, d.maType.toUpperCase() as MaType, candleMaOptions(bars.map((b) => b.high), bars.map((b) => b.low)));
     return keyed({ ma: bars.flatMap((b, i) => (v[i] != null && Number.isFinite(v[i]) ? [{ time: b.time, value: v[i] as number }] : [])) });
   }
   if (d.kind === "builtin") {

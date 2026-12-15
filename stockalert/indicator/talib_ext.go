@@ -4,6 +4,8 @@
 package indicator
 
 import (
+	"math"
+
 	"github.com/markcheno/go-talib"
 )
 
@@ -162,7 +164,22 @@ func T3(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 		}
 		input = col
 	}
-	return talib.T3(input, length, vFactor), nil
+	return t3Series(input, length, vFactor), nil
+}
+
+// t3Series is TA-Lib's T3 with its warm-up empty. go-talib fills the bars before 6×(length−1) with zeros, which a
+// condition reads as an average of 0 (so Close > t3 held there), and panics on fewer bars than that, which made an
+// alert on a short history an error. Charts draws the same line (reit-viz/client/src/lib/maEngine.ts t3Series).
+func t3Series(src []float64, length int, vFactor float64) []float64 {
+	lookback := 6 * (length - 1)
+	if length < 1 || len(src) <= lookback {
+		return nanSliceF(len(src))
+	}
+	out := talib.T3(src, length, vFactor)
+	for i := 0; i < lookback; i++ {
+		out[i] = math.NaN()
+	}
+	return out
 }
 
 // LSMA returns the Least Squares Moving Average (linear regression endpoint).

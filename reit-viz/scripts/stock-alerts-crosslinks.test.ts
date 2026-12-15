@@ -84,6 +84,9 @@ test("alert conditions → Charts indicators (what prod's alerts use, and the sh
   assert.deepEqual(conditionIndicators(["Close[-1] > kama(length=50)[-1]"]).indicators, [{ kind: "ma", maType: "kama", period: 50 }]);
   // Settings Charts' version doesn't have: named, not drawn wrong.
   assert.deepEqual(conditionIndicators(["Close[-1] > alma(20, 0.5, 6)[-1]"]), { indicators: [], omitted: ["ALMA with its own settings"] });
+  // Add Alert's FRAMA at its default FC and SC is Charts' FRAMA (the same numbers since 2026-12-15); other FC/SC aren't.
+  assert.deepEqual(conditionIndicators(["FRAMA(df, length=50, FC=1, SC=198)[-1] < Close[-1]"]).indicators, [{ kind: "ma", maType: "frama", period: 50 }]);
+  assert.deepEqual(conditionIndicators(["FRAMA(df, length=50, FC=4, SC=300)[-1] < Close[-1]"]), { indicators: [], omitted: ["FRAMA with its own settings"] });
   assert.deepEqual(conditionIndicators(["volume_ratio(20)[-1] > 1.5", "price_above: 150"]).omitted, ["VOLUME_RATIO", "PRICE_ABOVE"]);
 });
 

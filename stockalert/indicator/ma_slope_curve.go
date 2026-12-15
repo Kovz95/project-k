@@ -90,7 +90,7 @@ func fMa(src []float64, maType string, maLen int) []float64 {
 	case "SLSMA":
 		return talib.LinearReg(talib.LinearReg(src, maLen), maLen)
 	case "T3":
-		return talib.T3(src, maLen, 0.7)
+		return t3Series(src, maLen, 0.7)
 	default:
 		return nanSliceF(len(src))
 	}

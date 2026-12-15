@@ -6,7 +6,7 @@
 import { conditionLabel, condFreqOf, isAlertCondition, OPERATOR_LABELS, type IndicatorConfig, type ScreenerCondition } from "@/lib/stockScreenerEngine";
 import type { AlertTests } from "@/lib/stockScreenerEngine";
 import type { Timeframe } from "@/lib/mtfData";
-import { closeOperand, TF_TO_ALERT, tooLong, type CarriedCondition, type LeftOut } from "./condition-bridge";
+import { closeOperand, NEEDS_BARS, TF_TO_ALERT, tooLong, type CarriedCondition, type LeftOut } from "./condition-bridge";
 import { carriedEntry, leftOutNote } from "./setup-prefill";
 import type { AlertPrefill } from "./create-alert";
 
@@ -25,10 +25,6 @@ export function screenerConditionLabel(c: ScreenerCondition): string {
   return `${sideLabel(c.leftMetric, c.leftIndicator)} ${OPERATOR_LABELS[c.operator]} ${right}`;
 }
 
-/** The Screener's own HMA rounds half the period and its square root; the alert
- *  engine cuts them down. The two are the same average only where that agrees. */
-const hmaAgrees = (p: number) => p % 2 === 0 && Math.round(Math.sqrt(p)) === Math.floor(Math.sqrt(p));
-
 /** One Screener condition as an alert expression on its own bars, or why not. */
 export function screenerConditionToAlert(c: ScreenerCondition): ({ ok: true; tf: Timeframe; bars: number } & CarriedCondition) | ({ ok: false } & LeftOut) {
   const label = screenerConditionLabel(c);
@@ -39,9 +35,11 @@ export function screenerConditionToAlert(c: ScreenerCondition): ({ ok: true; tf:
   if ((c.lookbackMode ?? "now") !== "now") return no("it looks for any past day in a window, and alerts test the latest bar");
   if (c.rightType === "percentile") return no("it ranks the value against its own past, which the alert engine does differently");
   const side = (ind?: IndicatorConfig) =>
-    !ind ? { op: "Close", bars: 1 } : ind.type === "HMA" && !hmaAgrees(ind.period) ? null : closeOperand(ind.type, ind.period);
+    !ind ? { op: "Close", bars: 1 } : closeOperand(ind.type, ind.period);
+  const differs = (type: string) =>
+    NEEDS_BARS.has(type) ? `the Screener computes ${type} from closes alone, and alerts from the highs and lows` : `the two apps calculate ${type} differently`;
   const left = side(c.leftIndicator);
-  if (!left) return no(`the two apps calculate ${c.leftIndicator!.type} differently`);
+  if (!left) return no(differs(c.leftIndicator!.type));
   let right: { op: string; bars: number; number?: boolean };
   if (c.rightType === "value") {
     if (typeof c.rightValue !== "number" || !Number.isFinite(c.rightValue)) return no("it has no value to compare with");
@@ -49,7 +47,7 @@ export function screenerConditionToAlert(c: ScreenerCondition): ({ ok: true; tf:
   } else {
     if (!isClose(c.rightMetric)) return no(`it reads ${c.rightMetric}, and alerts read prices`);
     const r = side(c.rightIndicator);
-    if (!r) return no(`the two apps calculate ${c.rightIndicator!.type} differently`);
+    if (!r) return no(differs(c.rightIndicator!.type));
     right = r;
   }
   const cross = c.operator === "crosses_above" || c.operator === "crosses_below";

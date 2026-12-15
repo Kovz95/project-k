@@ -59,6 +59,10 @@ test("what Add Alert's own form writes → Setups legs", () => {
   assert.deepEqual(legs(form("moving_average", "price_below_ma", { maPeriod: 21, maType: "EMA" })), ["px_lt_ema21@D"]);
   assert.deepEqual(legs(form("moving_average", "price_above_ma", { maPeriod: 50, maType: "KAMA" })), ["px_gt_kama50@D"]);
   assert.deepEqual(legs(form("moving_average", "price_cross_above_ma", { maPeriod: 50, maType: "HMA" })), ["px_gt_hma50@D"]);
+  // FRAMA and T3 read highs and lows on both sides since 2026-12-15.
+  assert.deepEqual(legs(form("moving_average", "price_above_ma", { maPeriod: 50, maType: "FRAMA" })), ["px_gt_frama50@D"]);
+  assert.deepEqual(legs("Close[-1] > frama(length=50)[-1]"), ["px_gt_frama50@D"]);
+  assert.deepEqual(legs("t3(21)_weekly[-1] < t3(50)_weekly[-1]", "1h"), ["cross_t3_bear@W"]);
   assert.deepEqual(legs(form("moving_average", "ma_crossover", { fastPeriod: 50, slowPeriod: 200 })), ["golden_sma@D"]);
   assert.deepEqual(legs(form("macd", "macd_bullish_crossover", {})), ["macd_bull@D"]);
   assert.deepEqual(legs(form("bollinger", "price_below_lower_band", { bbPeriod: 20, bbStd: 2 })), ["bb_below@D"]);
@@ -81,7 +85,6 @@ test("conditions Setups has no match for stay out, whole", () => {
     "(rsi(14)[-1] < 30) and (volume_ratio(20)[-1] > 2)", // half of it isn't there
     "rsi(14)[-2] < 30",
     "harsi_rsi(14, 1)[-1] < -20",
-    "Close[-1] > frama(length=50)[-1]",
   ]) assert.equal(legs(x), null, x);
   assert.equal(legs("Close[-1] >= 0.98 * highest(Close, 252)[-1]"), null);
 });
@@ -108,14 +111,15 @@ test("a Setups row → Add Alert: one timeframe as conditions, several as groups
   assert.equal(one.note, undefined);
   assert.equal(generateAlertNameFromConditions(one.conditions as ConditionEntry[], "AND"), "RSI(14) < 30 + Close > SMA(200)");
 
-  const two = setupAlertPrefill("AVB", parse("dmi_bear@D", "ichi_tk_bull@W", "cross_frama_bear@D"), "MTF Setups: x");
+  // FRAMA reads highs and lows on both sides since 2026-12-15, so its cross is carried; T3(50) needs 350 daily bars.
+  const two = setupAlertPrefill("AVB", parse("dmi_bear@D", "ichi_tk_bull@W", "cross_frama_bear@D", "cross_t3_bull@D"), "MTF Setups: x");
   assert.equal(two.conditions, undefined);
   assert.equal(two.timeframe, "1d");
   assert.deepEqual(two.groups!.map((g) => [g.timeframe, g.conditions.map(asSaved)]), [
-    ["1d", ["plus_di(14)[-1] < minus_di(14)[-1]"]],
+    ["1d", ["plus_di(14)[-1] < minus_di(14)[-1]", "frama(21)[-1] < frama(50)[-1]"]],
     ["1wk", ["ichimoku_conversion()[-1] > ichimoku_base()[-1]"]],
   ]);
-  assert.match(two.note!, /^Not carried over: FRAMA\(21\) < FRAMA\(50\) \(daily\), because the two apps calculate FRAMA differently\.$/);
+  assert.match(two.note!, /^Not carried over: T3\(21\) > T3\(50\) \(daily\), because on daily bars it needs about 350, and alerts load 248\.$/);
   const q = new URLSearchParams(addAlertHref(two).split("?")[1]);
   assert.equal(JSON.parse(q.get("groups")!).length, 2);
   assert.equal(q.get("once"), "1");
@@ -143,13 +147,15 @@ test("a Stock Screener match → Add Alert: the price conditions, and why the ot
     c({ leftIndicator: rsi, lookbackMode: "preset", lookbackPresetDays: 21 }),
     c({ leftIndicator: { type: "ATR", period: 14 } }),
     c({ operator: ">", rightType: "metric", rightMetric: "close", rightIndicator: { type: "HMA", period: 33 } }),
+    c({ operator: ">", rightType: "metric", rightMetric: "close", rightIndicator: { type: "FRAMA", period: 20 } }),
     c({ operator: ">", rightType: "metric", rightMetric: "close", rightIndicator: { type: "EMA", period: 200 } }),
   ]);
+  // HMA rounds down on both sides since 2026-12-15, so an odd period is carried.
   assert.deepEqual(p.groups!.map((g) => [g.timeframe, g.conditions.map(asSaved)]), [
-    ["1d", ["rsi(14)[-1] < 30"]],
+    ["1d", ["rsi(14)[-1] < 30", "Close[-1] > hma(33)[-1]"]],
     ["1wk", ["(Close[-1] > sma(40)[-1]) and (Close[-2] <= sma(40)[-2])"]],
   ]);
-  for (const part of ["P/FFO FY2 < 15, because it reads P/FFO FY2", "10th percentile, because it ranks", "because it looks for any past day", "calculate ATR differently", "calculate HMA differently", "EMA(200), because on daily bars it needs about 640"])
+  for (const part of ["P/FFO FY2 < 15, because it reads P/FFO FY2", "10th percentile, because it ranks", "because it looks for any past day", "calculate ATR differently", "the Screener computes FRAMA from closes alone, and alerts from the highs and lows", "EMA(200), because on daily bars it needs about 640"])
     assert.ok(p.note!.includes(part), `${part}\n  in: ${p.note}`);
   assert.equal(p.once, true);
   // Nothing on price at all: the ticker, and the reason.
