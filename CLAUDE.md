@@ -132,6 +132,14 @@ first line still names the Next file they came from. How it fits together:
     pass/fail per condition per bar (`ConditionTrace`), never Charts' indicators. So its numbers are the scan's: keep
     it that way. Pure parts and the sessionStorage hand-off in `viz/scan-charts.ts`. Tests: `scan-charts`, and
     `go test ./apps/grpc/price_service` (`TestIndicatorChart*`).
+  - **One indicator list** (`reit-viz/docs/indicator-set-parity-plan.md`): `reit-viz/shared/indicatorCatalog.json`
+    names every alert-engine function and every Charts indicator, and whether the two give the same numbers
+    (`same`, `differs` with how, `unchecked`, or one side only with why). A new indicator on either side fails CI
+    until it is listed: `stockalert/expr/indicator_catalog_test.go` (engine) and `indicator-catalog` (Charts). Every
+    condition the Add Alert builder offers is run by the engine (`ui_conditions_test.go`) from
+    `stockalert/expr/testdata/ui_conditions.json`: after changing a condition, its defaults (`addDefaults.ts`) or the
+    catalog, rewrite it with `npx tsx --tsconfig tsconfig.json scripts/ui-conditions-fixture.ts --write`. A condition
+    must write a comparison, never a bare value.
   - Tests: `condition-bridge`, `inbox-screens` and `screener-alert-conditions`
     (`npx tsx --test reit-viz/scripts/<name>.test.ts`).
 - The Inbox pop-out (`reit-viz/docs/inbox-popout-plan.md`): `?popout=inbox`

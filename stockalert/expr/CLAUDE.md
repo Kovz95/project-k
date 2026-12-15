@@ -531,6 +531,11 @@ cd expr && go test ./...
 The test files are:
 - `expr_test.go` — tokenizer, parser, evaluator, and catalog tests
 - `nested_indicator_test.go` — tests for nested indicator expressions (zscore, MA-of-indicator, FRAMA/KAMA, MACD components)
+- `ui_conditions_test.go` — every condition viz's Add Alert builder offers (`testdata/ui_conditions.json`, written by
+  `reit-viz/scripts/ui-conditions-fixture.ts --write`) must evaluate, and hold on some bar and not on another, of
+  three price series. A condition excused from that says why in the test.
+- `indicator_catalog_test.go` — every registered function and alias is in `reit-viz/shared/indicatorCatalog.json`,
+  the one list of indicators on both sides. A new indicator goes there too, with what Charts has for it.
 
 ---
 
@@ -597,6 +602,9 @@ var indicatorAliases = map[string]string{
 ```
 
 5. **Write tests** in `expr/expr_test.go` or `expr/nested_indicator_test.go`.
+
+6. **List it** in `reit-viz/shared/indicatorCatalog.json`, under the Charts indicator it matches or as `engine-only`
+   (`indicator_catalog_test.go` fails until you do).
 
 ### Add a new operator
 

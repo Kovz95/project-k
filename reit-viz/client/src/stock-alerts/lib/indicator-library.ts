@@ -110,7 +110,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         description: "Z-score of the price-vs-moving-average spread — how stretched price is from its MA.",
         signals: [
           { value: "ma_zscore_compare", label: "Z-Score vs Threshold", example: "ma_spread_zscore(ma_length=20)[-1] > 2" },
-          { value: "ma_zscore_value", label: "Z-Score Raw Value", example: "ma_spread_zscore(ma_length=20)[-1]" },
         ],
       },
       {
@@ -177,7 +176,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         description: "Commodity Channel Index.",
         signals: [
           { value: "cci_compare", label: "CCI vs Level", example: "cci(20)[-1] > 100" },
-          { value: "cci_value", label: "CCI Raw Value", example: "cci(20)[-1]" },
         ],
       },
       {
@@ -190,7 +188,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
           { value: "roc_cross_above_zero", label: "ROC Crossover Above Zero", example: "(roc(12)[-1] > 0) and (roc(12)[-2] <= 0)" },
           { value: "roc_cross_below_zero", label: "ROC Crossover Below Zero", example: "(roc(12)[-1] < 0) and (roc(12)[-2] >= 0)" },
           { value: "roc_compare", label: "ROC Custom Comparison", example: "roc(12)[-1] > 0" },
-          { value: "roc_value", label: "ROC Raw Value", example: "roc(12)[-1]" },
         ],
       },
       {
@@ -203,7 +200,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
           { value: "ewo_cross_above_zero", label: "EWO Crossover Above Zero", example: "(ewo(...)[-1] > 0) and (ewo(...)[-2] <= 0)" },
           { value: "ewo_cross_below_zero", label: "EWO Crossover Below Zero", example: "(ewo(...)[-1] < 0) and (ewo(...)[-2] >= 0)" },
           { value: "ewo_compare", label: "EWO Custom Comparison", example: "ewo(...)[-1] > 0" },
-          { value: "ewo_value", label: "EWO Raw Value", example: "ewo(...)[-1]" },
         ],
       },
       {
@@ -211,7 +207,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         name: "HARSI",
         description: "Heikin-Ashi RSI oscillator with flip and MA-cross signals.",
         signals: [
-          { value: "harsi_value", label: "HARSI Raw Value", example: "harsi_close(14, 1)[-1]" },
           { value: "harsi_bullish", label: "HARSI > 0 (Bullish)", example: "harsi_close(14, 1)[-1] > 0" },
           { value: "harsi_bearish", label: "HARSI < 0 (Bearish)", example: "harsi_close(14, 1)[-1] < 0" },
           { value: "harsi_flip_buy", label: "Red to Green (Buy flip)", example: "harsi_flip(14, 1)[-1] == 2" },
@@ -241,7 +236,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         name: "OBV MACD",
         description: "MACD computed on On-Balance Volume — volume-driven momentum.",
         signals: [
-          { value: "obv_macd_value", label: "OBV MACD Raw Value", example: "obv_macd(28, 14)[-1]" },
           { value: "obv_macd_positive", label: "OBV MACD > 0", example: "obv_macd(28, 14)[-1] > 0" },
           { value: "obv_macd_negative", label: "OBV MACD < 0", example: "obv_macd(28, 14)[-1] < 0" },
           { value: "obv_macd_signal_bullish", label: "Signal Bullish", example: "obv_macd_signal(28, 14, p=1)[-1] == 1" },
@@ -263,7 +257,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
           { value: "krs_above_50", label: "KRS Above 50", example: "kalman_roc_stoch(...)[-1] > 50" },
           { value: "krs_below_50", label: "KRS Below 50", example: "kalman_roc_stoch(...)[-1] < 50" },
           { value: "krs_between_10_60", label: "KRS Between 10 and 60", example: "(kalman_roc_stoch(...)[-1] > 10) and (kalman_roc_stoch(...)[-1] < 60)" },
-          { value: "krs_value", label: "KRS Raw Value", example: "kalman_roc_stoch(...)[-1]" },
         ],
       },
       {
@@ -467,9 +460,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         name: "Donchian Channel",
         description: "Highest-high / lowest-low channel: bands, breakouts, position and width.",
         signals: [
-          { value: "donchian_upper_value", label: "Donchian Upper Value", example: "donchian_upper(20)[-1]" },
-          { value: "donchian_lower_value", label: "Donchian Lower Value", example: "donchian_lower(20)[-1]" },
-          { value: "donchian_basis_value", label: "Donchian Basis Value", example: "donchian_basis(20)[-1]" },
           { value: "donchian_price_vs_upper", label: "Price Above Upper Band", example: "Close[-1] > donchian_upper(20, 1)[-1]" },
           { value: "donchian_price_vs_lower", label: "Price Below Lower Band", example: "Close[-1] < donchian_lower(20, 1)[-1]" },
           { value: "donchian_price_vs_basis", label: "Price Above Basis", example: "Close[-1] > donchian_basis(20)[-1]" },
@@ -477,11 +467,9 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
           { value: "donchian_breakout_lower", label: "Lower Band Breakout", example: "(Close[-1] < donchian_lower(20, 1)[-1]) and (Close[-2] >= donchian_lower(20, 1)[-2])" },
           { value: "donchian_basis_cross_up", label: "Basis Cross Up", example: "(Close[-1] > donchian_basis(20)[-1]) and (Close[-2] <= donchian_basis(20)[-2])" },
           { value: "donchian_basis_cross_down", label: "Basis Cross Down", example: "(Close[-1] < donchian_basis(20)[-1]) and (Close[-2] >= donchian_basis(20)[-2])" },
-          { value: "donchian_position_value", label: "Position Value (0–1)", example: "donchian_position(20)[-1]" },
           { value: "donchian_position_above", label: "Near Upper Band (> 0.8)", example: "donchian_position(20)[-1] >= 0.8" },
           { value: "donchian_position_below", label: "Near Lower Band (< 0.2)", example: "donchian_position(20)[-1] <= 0.2" },
           { value: "donchian_position_near_middle", label: "Near Middle (0.4–0.6)", example: "(donchian_position(20)[-1] > 0.4) and (donchian_position(20)[-1] < 0.6)" },
-          { value: "donchian_width_value", label: "Width Value", example: "donchian_width(20)[-1]" },
           { value: "donchian_width_expanding", label: "Width Expanding", example: "donchian_width(20)[-1] > donchian_width(20)[-2]" },
           { value: "donchian_width_contracting", label: "Width Contracting", example: "donchian_width(20)[-1] < donchian_width(20)[-2]" },
         ],
@@ -492,7 +480,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         description: "Average True Range volatility.",
         signals: [
           { value: "atr_compare", label: "ATR vs Value", example: "atr(14)[-1] > 2" },
-          { value: "atr_value", label: "ATR Raw Value", example: "atr(14)[-1]" },
         ],
       },
       {
@@ -548,7 +535,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         signals: [
           { value: "flip_up_expected", label: "Price close to SAR from below (flip up possible)", example: "relative_gap(Close, sar(0.02, 0.2), 3)[-1] <= 0.2 and gap(Close, sar(0.02, 0.2))[-1] < 0" },
           { value: "flip_down_expected", label: "Price close to SAR from above (flip down possible)", example: "relative_gap(Close, sar(0.02, 0.2), 3)[-1] <= 0.2 and gap(Close, sar(0.02, 0.2))[-1] > 0" },
-          { value: "sar_value", label: "SAR Value", example: "sar(0.02, 0.2)[-1]" },
           { value: "sar_price_above", label: "Price Above SAR", example: "Close[-1] > sar(0.02, 0.2)[-1]" },
           { value: "sar_price_below", label: "Price Below SAR", example: "Close[-1] < sar(0.02, 0.2)[-1]" },
           { value: "sar_cross_above", label: "Price Crossed Above SAR", example: "(Close[-1] > sar(0.02, 0.2)[-1]) and (Close[-2] <= sar(0.02, 0.2)[-2])" },
@@ -713,7 +699,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
           { value: "pr_level", label: "Percent Rank vs Level", example: "percent_rank(timeperiod=252)[-1] > 80" },
           { value: "pr_cross_above_level", label: "Crosses Above Level", example: "(percent_rank(timeperiod=252)[-1] > 80) and (percent_rank(timeperiod=252)[-2] <= 80)" },
           { value: "pr_cross_below_level", label: "Crosses Below Level", example: "(percent_rank(timeperiod=252)[-1] < 20) and (percent_rank(timeperiod=252)[-2] >= 20)" },
-          { value: "pr_value", label: "Percent Rank Raw Value", example: "percent_rank(timeperiod=252, input=atr(14))[-1]" },
         ],
       },
       {
@@ -726,7 +711,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
           { value: "pctl_price_below_lower", label: "Source Below Lower Band", example: "Close[-1] < percentile(timeperiod=252, percentile=20)[-1]" },
           { value: "pctl_price_cross_above_upper", label: "Source Crosses Above Upper Band", example: "(Close[-1] > percentile(timeperiod=252, percentile=80)[-1]) and (Close[-2] <= percentile(timeperiod=252, percentile=80)[-2])" },
           { value: "pctl_price_cross_below_lower", label: "Source Crosses Below Lower Band", example: "(Close[-1] < percentile(timeperiod=252, percentile=20)[-1]) and (Close[-2] >= percentile(timeperiod=252, percentile=20)[-2])" },
-          { value: "pctl_value", label: "Percentile Raw Value", example: "percentile(timeperiod=252, percentile=50)[-1]" },
         ],
       },
       {
@@ -739,7 +723,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
           { value: "rmed_below", label: "Source Below Median", example: "Close[-1] < rolling_median(timeperiod=20)[-1]" },
           { value: "rmed_cross_above", label: "Source Crosses Above Median", example: "(Close[-1] > rolling_median(timeperiod=20)[-1]) and (Close[-2] <= rolling_median(timeperiod=20)[-2])" },
           { value: "rmed_cross_below", label: "Source Crosses Below Median", example: "(Close[-1] < rolling_median(timeperiod=20)[-1]) and (Close[-2] >= rolling_median(timeperiod=20)[-2])" },
-          { value: "rmed_value", label: "Median Raw Value", example: "rolling_median(timeperiod=20)[-1]" },
         ],
       },
       {
@@ -749,7 +732,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
           "Robust dispersion — median(|x − median|) over the window, in source units. Ignores outliers the way stddev can't, so it stays tight when a spike would blow out σ.",
         signals: [
           { value: "mad_compare", label: "MAD vs Level", example: "mad(timeperiod=20)[-1] > 1.5" },
-          { value: "mad_value", label: "MAD Raw Value", example: "mad(timeperiod=20, input=rsi(14))[-1]" },
         ],
       },
       {
@@ -772,7 +754,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
           { value: "skew_positive", label: "Positive Skew (> 0)", example: "skew(timeperiod=20)[-1] > 0" },
           { value: "skew_negative", label: "Negative Skew (< 0)", example: "skew(timeperiod=20)[-1] < 0" },
           { value: "skew_level", label: "Skew vs Level", example: "skew(timeperiod=20)[-1] > 0.5" },
-          { value: "skew_value", label: "Skew Raw Value", example: "skew(timeperiod=20, input=roc(1))[-1]" },
         ],
       },
       {
@@ -784,7 +765,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
           { value: "kurt_high", label: "Fat Tails (> 1)", example: "kurtosis(timeperiod=20)[-1] > 1" },
           { value: "kurt_low", label: "Thin Tails (< 0)", example: "kurtosis(timeperiod=20)[-1] < 0" },
           { value: "kurt_level", label: "Kurtosis vs Level", example: "kurtosis(timeperiod=20)[-1] > 3" },
-          { value: "kurt_value", label: "Kurtosis Raw Value", example: "kurtosis(timeperiod=20, input=roc(1))[-1]" },
         ],
       },
       {
@@ -807,7 +787,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
           { value: "ent_high", label: "High Disorder (> 0.8)", example: "entropy(timeperiod=20, bins=8)[-1] > 0.8" },
           { value: "ent_low", label: "Low Disorder (< 0.2)", example: "entropy(timeperiod=20, bins=8)[-1] < 0.2" },
           { value: "ent_level", label: "Entropy vs Level", example: "entropy(timeperiod=20, bins=8)[-1] > 0.9" },
-          { value: "ent_value", label: "Entropy Raw Value", example: "entropy(timeperiod=20, bins=8)[-1]" },
         ],
       },
     ],
