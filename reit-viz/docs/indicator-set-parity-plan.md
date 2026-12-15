@@ -1,8 +1,8 @@
 # Indicator set parity: the Scanner and Charts offer the same indicators, computed the same way
 
 Status: 2026-12-15. The choices are made (§4: A3, B1, C3, D1, E1, F1, as recommended). Step 1, the §2.5
-fixes, is live (PR #29; a prod scan of each fixed form, 17/17). Step 2, the list and its guards, is built (branch
-`feat/indicator-catalog`). Steps 3 to 9 are not started.
+fixes, is live (PR #29; a prod scan of each fixed form, 17/17). Step 2, the list and its guards, is live (PR #30; a prod
+check of the Indicator Library, 13/13). Steps 3 to 9 are not started.
 
 ## 1. Goal
 
