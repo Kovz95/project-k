@@ -11,6 +11,7 @@
 //    day — "daily RSI under hourly price").
 
 import type { IntradayBar } from "@/lib/fetchIntradayBars";
+import { periodVolume } from "@/lib/candleIndicators";
 
 export type ChartFrequency = "hourly" | "daily" | "weekly" | "monthly";
 
@@ -76,6 +77,7 @@ export function downsampleOhlc(bars: OhlcBar[], freq: "weekly" | "monthly"): Ohl
         high: Math.max(agg.high, b.high),
         low: Math.min(agg.low, b.low),
         close: b.close,
+        volume: periodVolume(agg.volume, b.volume),
       };
     } else {
       out.push({ ...b });
@@ -94,7 +96,7 @@ export function dateOfTimestamp(ts: number): string {
 
 /** Intraday bars → candlestick data (epoch-second times, typed loosely for LWC). */
 export function intradayToOhlc(bars: IntradayBar[]): any[] {
-  return bars.map((b) => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close }));
+  return bars.map((b) => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume }));
 }
 
 /** Intraday bars → close line series. */

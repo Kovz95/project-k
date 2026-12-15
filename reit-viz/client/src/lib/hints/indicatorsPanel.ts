@@ -232,8 +232,8 @@ export const IND_HINTS: HintCatalog = {
 
   // ── Overlays / trend tools ───────────────────────────────────────────────
   "shared-ind-vwap": {
-    does: "Draw the cumulative volume-weighted average price over the loaded history as a line on the price chart.",
-    note: "Needs volume; on panes without it the line is skipped.",
+    does: "Draw the alert engine's VWAP on the price chart: the average of (high + low + close) / 3 over the last 20 bars, weighted by volume.",
+    note: "Needs the stock's volume through the last bar. The stored volume stops at the workbook's last day, so until the next upload a daily chart weighs each bar the same and the line says (no volume); on a metric or pair line it averages the line itself (close only).",
   },
   "shared-ind-ha-signals": {
     does: "Mark ▲ / ▼ on the price series where the Heikin-Ashi candle colour flips (uses the Heikin-Ashi smoothing above when set).",

@@ -20,6 +20,7 @@
 import { LineSeries, LineStyle, LineType, HistogramSeries, CandlestickSeries, createSeriesMarkers, type IChartApi, type ISeriesApi, type Time, type SeriesMarker } from "lightweight-charts";
 import { computeKalmanTrend, computeCusumChangePoints, computeHmmRegimes } from "./adaptiveModels";
 import type { OhlcBar } from "./indicators";
+import { periodVolume } from "./candleIndicators";
 import { MA_TYPES } from "./maEngine";
 import { frameOfDates, trendTemplateHistory, TREND_FRAMES, type TrendFrame } from "./trendTemplate";
 import { computeMaSlopeSeries, defaultMaSlopeParams } from "./maSlope";
@@ -162,6 +163,7 @@ export function resampleIndicatorBars(bars: OhlcBar[], freq: "weekly" | "monthly
       cur.low = Math.min(cur.low, b.low);
       cur.close = b.close;
       cur.time = b.time;
+      cur.volume = periodVolume(cur.volume, b.volume);
     }
   }
   if (cur) out.push(cur);

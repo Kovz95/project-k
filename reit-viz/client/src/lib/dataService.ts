@@ -52,6 +52,9 @@ export interface OhlcPoint {
   high: number;
   low: number;
   close: number;
+  /** From the stored volume series, on the days it has one (none on the days the daily update added after the
+   *  workbook's last day, and none in a slim read). */
+  volume?: number;
 }
 
 /** Common classification fields shared by all row types */
@@ -977,16 +980,21 @@ export async function getOhlcData(symbol: string, opts?: { slim?: boolean }): Pr
   const highMap = rawData.high ? toIndexMap(rawData.high) : new Map();
   const lowMap = rawData.low ? toIndexMap(rawData.low) : new Map();
   const closeMap = rawData.close ? toIndexMap(rawData.close) : new Map();
+  // The workbook's name for it, else the Yahoo-built record's (getYahooRaw writes both).
+  const volRaw = rawData["Volume (shares)"] ?? rawData.volume;
+  const volMap: Map<number, number> = volRaw ? toIndexMap(volRaw) : new Map();
 
   const ohlc: OhlcPoint[] = [];
   for (const [idx, closeVal] of closeMap.entries()) {
     if (idx < dates.length) {
+      const vol = volMap.get(idx);
       ohlc.push({
         time: dates[idx],
         open: openMap.get(idx) ?? closeVal,
         high: highMap.get(idx) ?? closeVal,
         low: lowMap.get(idx) ?? closeVal,
         close: closeVal,
+        ...(vol !== undefined && Number.isFinite(vol) ? { volume: vol } : {}),
       });
     }
   }

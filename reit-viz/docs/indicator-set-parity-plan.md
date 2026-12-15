@@ -3,8 +3,9 @@
 Status: 2026-12-15. The choices are made (§4: A3, B1, C3, D1, E1, F1, as recommended). Step 1, the §2.5
 fixes, is live (PR #29; a prod scan of each fixed form, 17/17). Step 2, the list and its guards, is live (PR #30; a prod
 check of the Indicator Library, 13/13). Step 3, the number fixtures, is live (PR #34; a prod probe, 15/15, and the
-checker, 167/167). Step 4's first family, the moving averages, is built, not deployed (§5). The rest of step 4 and steps 5
-to 9 are not started.
+checker, 167/167). Step 4's first family, the moving averages, is live (PR #35; a prod probe, 13/13, and the checker,
+167/167). Its second, ATR, Stochastic, OBV and VWAP, is built, not deployed (§5). The rest of step 4 and steps 5 to 9 are
+not started.
 
 ## 1. Goal
 
@@ -46,10 +47,10 @@ This is the dangerous group: the name promises a match that isn't there.
 | Indicator | Alert engine | Charts | Effect |
 |---|---|---|---|
 | ~~**HMA**~~ | half period and √n rounded down | the line on the candles rounded them to nearest (`indicators.ts` `computeHMA`) | **Closed in step 4:** Charts rounds down too |
-| **ATR** | true range, Wilder | built-in pane: \|change in close\| | Different numbers on every stock. Charts' `computeATRFromOHLC` (what `computeLines` uses) equals the engine's; the pane just doesn't call it |
-| **Stochastic** | `stoch_k` 5/3/3 on high/low/close | built-in pane: high and low of *closes*, no slowing | Different (Charts' Slow Stochastic matches) |
-| **OBV** | real volume | built-in: +1/−1 per bar, no volume | Different. The alert → Charts hand-off draws this one for an alert's `obv` |
-| **VWAP** | rolling 20-bar, HLC3 × volume | running average of price from the first bar, no volume | Not the same indicator |
+| ~~**ATR**~~ | true range, Wilder | built-in pane: \|change in close\| | **Closed in step 4:** the pane uses the true range on a stock's candles |
+| ~~**Stochastic**~~ | `stoch_k` 5/3/3 on high/low/close | built-in pane: high and low of *closes*, no slowing | **Closed in step 4:** on a stock's candles the pane is `stoch_k(k, 1, d)` (the Slow Stochastic was already the engine's) |
+| ~~**OBV**~~ | real volume | built-in: +1/−1 per bar, no volume | **Closed in step 4:** real volume where the candles carry it to the last bar. A running total, so the levels differ by where each side starts |
+| ~~**VWAP**~~ | rolling 20-bar, HLC3 × volume | running average of price from the first bar, no volume | **Closed in step 4:** the engine's rolling VWAP, where the candles carry volume to the last bar |
 | ~~**FRAMA**~~ | on high/low midpoint | on closes, and (found in step 4) its second half was n bars wide, its windows included the bar, and it started from the first bar | **Closed in step 4:** Charts computes the engine's FRAMA on a stock's candles |
 | ~~**T3**~~ | on (H+L+2C)/4, TA-Lib's seeding | on closes, each EMA from the first bar | **Closed in step 4:** Charts uses the blend and TA-Lib's seeding on a stock's candles |
 | **HARSI** | `harsi_*`: candles from the RSIs of close, high and low, about ±50 | RSI of the Heikin-Ashi close, ±80 (= engine `harsi_charts_*`) | Two indicators share the name. Indicator Response's default input uses the engine's |
@@ -232,7 +233,8 @@ because pairs have no volume.
        error, not an empty reading. The weekly case shows it. (Done in step 4's MA family.)
 4. **Close §2.2**, one PR per family, by choice C:
    - **MAs:** Charts' HMA line rounds down like everything else. FRAMA and T3 take the engine's inputs on stocks, then
-     the bridge carries them. **Built** (not deployed):
+     the bridge carries them. **Live** (PR #35, 2026-12-15; prod probe 13/13: the scan view of O draws Charts' FRAMA 20,
+     T3 10 and HMA 21 at the engine's readings, and a weekly T3(100) is no reading; checker 167/167):
      - HMA: `computeHMA` (the line on the candles, the Stock Screener, pair mini-charts) rounds down. The Screener's
        guard that carried only HMA periods where the two roundings agreed is gone.
      - T3 only differed in its input: on (H+L+2C)/4 Charts already matched to 1e-12. `t3Series` now also seeds and warms
@@ -255,6 +257,28 @@ because pairs have no volume.
        (`indicator/ma_parity_test.go`, `scripts/indicator-parity.test.ts`); the fixtures cover the rest.
    - **ATR, Stochastic, OBV, VWAP:** on a pane with real candles, the true-range ATR, the high/low stochastic, real
      volume, and the engine's rolling VWAP. The close-only stand-ins stay for metric lines, labelled "(close only)".
+     **Built** (not deployed):
+     - `lib/candleIndicators.ts` holds what Charts draws for the four, for ChartPane and the fixture. On a stock's own
+       candles (the pane's, resampled for a W/M instance) they are the engine's: ATR from the true range, the
+       Stochastic from the highs and lows with no slowing (= `stoch_k(k, 1, d)`; the list puts it beside the Slow
+       Stochastic under `stoch`), OBV from volume starting at the first bar's, and VWAP over 20 bars of (H+L+C)/3 ×
+       volume. On any other line the line stands in as o=h=l=c bars, which is the old close-only ATR and Stochastic.
+     - Found on the way: Charts' candles carried no volume. They do now (`getOhlcData` from the stored volume, the
+       hourly bars from Yahoo's, the scan view from the engine's; weeks and months add theirs up). But the stored
+       volume stops at the workbook's last day, because the daily update leaves volume empty on the days it adds
+       (live-valuation plan). OBV and VWAP use volume only when it reaches the last bar, so on a daily chart they say
+       "(no volume)" from the day after an upload until the next one; hourly charts and the scan view have it. Filling
+       volume on those days is the price update's change, not this one.
+     - VWAP's stand-in is now the same 20-bar window with equal weights (a line without candles: its own 20-bar
+       average), not the running average since the first bar, so the switch means one indicator everywhere. Its help
+       text had described a volume-weighted line it never drew.
+     - OBV is `same` in the list (one formula; the fixture runs both on the same bars) but stays the engine's line in
+       the scan view: a running total's level depends on its first bar, and Charts' starts at the stock's first while
+       the scan's starts at its window (`scan-presets.ts` `RUNNING_TOTALS`).
+     - The engine test counts a bar where neither side has a reading as agreeing (VWAP over the pair's candles, which
+       trade nothing), so its "too few to compare" guard still catches Charts drawing nothing where the engine reads.
+     - `computeLines`' "Stochastic (fast)" (the judge builder's) still reads closes: changing it would move saved
+       judges' numbers. The list: 39 `same`, 11 `differs`.
    - **Statistics** by choice C.
    - **HARSI:** the engine's version gets a Charts entry, "HARSI (alert)"; both pickers name both versions plainly.
    - **Ichimoku:** the list records the shift, so the hand-off draws it in the right place.

@@ -1809,7 +1809,7 @@ export default function IndicatorsPanel<Id extends number | string>({
           <div className="flex items-center justify-between gap-2">
             <div>
               <Label className="text-xs font-medium">VWAP</Label>
-              <p className="text-[10px] text-muted-foreground mt-0.5">Cumulative avg overlay</p>
+              <p className="text-[10px] text-muted-foreground mt-0.5">20-bar, volume-weighted</p>
             </div>
             <Hinted id="shared-ind-vwap" hint={indHint("shared-ind-vwap", `${activeIndicators.vwap ? "On" : "Off"} now.`)}><Switch
               checked={!!activeIndicators.vwap}

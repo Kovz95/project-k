@@ -76,7 +76,7 @@ interface Prepared {
   ticker: string;
   intraday: boolean;
   times: (string | number | null)[];
-  ohlc: { time: string | number; open: number; high: number; low: number; close: number }[];
+  ohlc: { time: string | number; open: number; high: number; low: number; close: number; volume: number }[];
   /** The chart's time axis: the engine's own bars, never viz's daily date list (whose days, weeks and hours aren't
    *  the scan's). ChartPane's shading, drawings and measure tool all read it. */
   axis: (string | number)[];
@@ -112,7 +112,7 @@ function prepare(spec: ScanChartSpec, pane: ScanChartPane, data: ScanChartData, 
   const times = data.bars.map((b) => (b.time ? chartTime(b.time, intraday) : null));
   const ticker = `scan:${spec.name}:${pane.tf}`;
   const presets = scanPresets(data, pane.tf, times, saved ?? {});
-  const ohlc = data.bars.flatMap((b, i) => (times[i] === null ? [] : [{ time: times[i]!, open: b.open, high: b.high, low: b.low, close: b.close }]));
+  const ohlc = data.bars.flatMap((b, i) => (times[i] === null ? [] : [{ time: times[i]!, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume }]));
   const close: PlottedSeries = {
     id: `scan-close-${pane.tf}`, ticker, metric: "close", color: "#64748b", paneIndex: 0, visible: true,
     label: spec.name, data: ohlc.map((b) => ({ time: b.time as string, value: b.close })),
