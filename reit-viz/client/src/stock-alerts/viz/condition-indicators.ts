@@ -91,6 +91,7 @@ const STATISTICS: Record<string, { id: string; label: string }> = {
   kurtosis: { id: "kurtosis", label: "Kurtosis" },
   entropy: { id: "entropy", label: "Entropy" },
 };
+export const STATISTIC_FUNCTIONS: ReadonlySet<string> = new Set(Object.keys(STATISTICS));
 
 /** A statistic on the close, as Charts' indicator at the engine's settings, or why it isn't drawn: Charts' reads the
  *  chart's own close, and its panel takes settings within its limits. The z-scores take their input first and their

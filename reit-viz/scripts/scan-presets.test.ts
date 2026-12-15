@@ -85,6 +85,37 @@ test("what Charts draws the same is carried as its own indicator; the rest stay 
   ]);
 });
 
+test("the statistics: Charts' own on the close, linked to the engine's line by window; another series stays the engine's", () => {
+  // The engine's labels (expr.OperandLabel): only the window when there is a timeperiod, else every setting, sorted.
+  const data: Pick<ScanChartData, "series" | "conditions"> = {
+    series: [
+      line("winsor_zscore(input=Close, limit=0.05, lookback=20)", "winsor_zscore"),
+      line("zscore(input=Close, lookback=14)", "zscore"),
+      line("zscore(input=rsi(14), lookback=20)", "zscore"),
+      line("entropy(20)", "entropy"),
+      line("percent_rank(252)", "percent_rank"),
+    ],
+    conditions: [
+      trace("winsor_zscore(Close, lookback=20, limit=0.05)[-1] > 2", ["winsor_zscore(input=Close, limit=0.05, lookback=20)"]),
+      trace("zscore(Close, lookback=14)[-1] > 2", ["zscore(input=Close, lookback=14)"]),
+      trace("zscore(rsi(14), lookback=20)[-1] > 2", ["zscore(input=rsi(14), lookback=20)"]),
+      trace("entropy(timeperiod=20, bins=8)[-1] > 0.8", ["entropy(20)"]),
+      trace("percent_rank(timeperiod=252)[-1] > 80", ["percent_rank(252)"]),
+    ],
+  };
+  const p = scanPresets(data, "1d");
+  const linkedTo = Object.fromEntries(Object.entries(p.linked).map(([k, v]) => [k, v.drawn.kind === "registry" ? [v.drawn.id, v.drawn.params] : null]));
+  assert.deepEqual(linkedTo, {
+    // The winsorized z-score's first number is its limit, 0.05: matched by its window, 20.
+    "winsor_zscore(input=Close, limit=0.05, lookback=20)": ["winsorz", { window: 20, clipPct: 5 }],
+    // Not the z-score of RSI, though its first number, 14, is this one's window.
+    "zscore(input=Close, lookback=14)": ["zscore", { window: 14 }],
+    "entropy(20)": ["entropy", { window: 20, bins: 8 }],
+    "percent_rank(252)": ["pctrank", { window: 252 }],
+  });
+  assert.deepEqual(p.engineLines.map((l) => [l.line.label, l.why]), [["zscore(input=rsi(14), lookback=20)", "Charts doesn't draw Z-score of another series"]]);
+});
+
 test("an entry the list says differs is the engine's line, with how it differs", () => {
   const v = sameInCharts("hist_vol", { kind: "registry", id: "realizedvol", params: { window: 21 } });
   assert.equal(v.same, false);

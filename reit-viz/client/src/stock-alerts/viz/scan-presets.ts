@@ -13,7 +13,7 @@ import { getInstances, setInstances, paneGroups, subChartKeyFor } from "@/lib/in
 import { instLinePrefix } from "@/lib/indicatorLines";
 import { getIndicatorDef } from "@/lib/indicatorRegistry";
 import type { HandoffIndicator } from "@/lib/chartIndicatorHandoff";
-import { conditionCalls } from "./condition-indicators";
+import { conditionCalls, STATISTIC_FUNCTIONS } from "./condition-indicators";
 import { conditionLevels, type ScanChartData, type ScanChartLine, type ScanChartTf } from "./scan-charts";
 
 type CatalogEntry = { id: string; label: string; engine?: string[]; charts?: string[]; status: string; note?: string };
@@ -62,6 +62,20 @@ export function parseEngineLabel(label: string): { name: string; nums: number[];
 
 const drawnNums = (d: HandoffIndicator): number[] =>
   d.kind === "ma" ? [d.period] : d.kind === "builtin" || d.kind === "registry" ? Object.values(d.params ?? {}).filter((v): v is number => typeof v === "number") : [];
+
+/** The preset an engine line stands for: the same function, and its first number among the preset's settings. A
+ *  statistic's label names only its window (`entropy(20)`) or every setting, sorted
+ *  (`winsor_zscore(input=Close, limit=0.05, lookback=20)`), so its first number may not be the window, and it may read
+ *  another series (`zscore(input=rsi(14), lookback=20)`): it is read as the hand-off reads a condition, and matched by
+ *  window. */
+function presetForLine(label: string, p: ReturnType<typeof parseEngineLabel>, presets: ScanPreset[]): ScanPreset | undefined {
+  if (STATISTIC_FUNCTIONS.has(p.name)) {
+    const d = conditionCalls(label)[0]?.drawn;
+    if (!d || typeof d === "string" || d.kind !== "registry") return undefined;
+    return presets.find((x) => x.name === p.name && x.drawn.kind === "registry" && x.drawn.params.window === d.params.window);
+  }
+  return presets.find((x) => x.name === p.name && (p.nums.length === 0 || drawnNums(x.drawn).includes(p.nums[0])));
+}
 
 export interface ScanPreset {
   /** The engine function the condition calls ("rsi", "macd_line", "stoch_k"). */
@@ -179,7 +193,7 @@ export function scanPresets(
   for (const s of data.series) {
     const p = parseEngineLabel(s.label);
     const other = p.timeframe && p.timeframe !== own ? p.timeframe : undefined;
-    const preset = other ? undefined : presets.find((x) => x.name === p.name && (p.nums.length === 0 || drawnNums(x.drawn).includes(p.nums[0])));
+    const preset = other ? undefined : presetForLine(s.label, p, presets);
     if (preset) linked[s.label] = preset;
     else engineLines.push({ line: s, why: notCarried.get(other ? `${p.name}_${other}` : p.name) ?? "Charts has no indicator that gives the same numbers" });
   }

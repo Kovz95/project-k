@@ -302,6 +302,10 @@ because pairs have no volume.
        read the close, at settings Charts' panel takes. So the scan view and "Open in Charts" draw Charts' own; a
        statistic of another series (Add Alert's default z-score reads RSI), a smoothed percent rank, or a setting Charts'
        panel doesn't take (skew under 10 bars, Clip % outside 1–25) is named instead.
+     - The scan view links an engine line to Charts' statistic by its window, reading the line's name as the hand-off
+       reads a condition. The engine names a statistic by its window alone (`entropy(20)`) or by every setting, sorted
+       (`winsor_zscore(input=Close, limit=0.05, lookback=20)`), so the first number, which links the other indicators,
+       can be the limit, or the period of RSI inside a z-score of RSI. The pre-deploy probe showed both names.
      - Tests: the fixtures took a second setting for each (153 cases), and the engine's own tests were rewritten for the
        new definitions; three of the old ones passed on NaN. With the old engine code the parity test fails on exactly
        the six. The Indicator Library's descriptions say what each reads. The list: 45 `same`, 5 `differs`.
