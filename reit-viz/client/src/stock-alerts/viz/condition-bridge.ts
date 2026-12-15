@@ -60,8 +60,8 @@ interface Entry {
   bars: number;
 }
 
-/** The alert engine's moving average for a viz type. `kama(50)` would be read
- *  as KAMA(21) there (parser.go drops its positional period), hence `length=`. */
+/** The alert engine's moving average for a viz type, on a page that has the bars (FRAMA and T3 read highs and lows).
+ *  KAMA is written `length=` (until 2026-12-15 parser.go dropped its positional period). */
 function maOperand(type: string, period: number): { op: string; bars: number } | null {
   switch (type) {
     case "SMA": case "WMA": case "ALMA": case "LSMA":
@@ -78,10 +78,20 @@ function maOperand(type: string, period: number): { op: string; bars: number } |
       return { op: `tema(${period})`, bars: Math.round(4.9 * period) };
     case "KAMA":
       return { op: `kama(length=${period})`, bars: Math.round(4.5 * period) };
-    default: // FRAMA and T3 are built differently in the two apps
+    case "T3":
+      // TA-Lib's T3 starts at bar 6×(period−1); its six chained averages settle by about 7×period.
+      return { op: `t3(${period})`, bars: 7 * period };
+    case "FRAMA":
+      // Adaptive, so how long its start lingers depends on the prices: 4.6×period on the bridge's three sets gave the
+      // error the EMA has at its 3.2×period.
+      return { op: `frama(${period})`, bars: Math.round(4.6 * period) };
+    default:
       return null;
   }
 }
+
+/** FRAMA and T3 read the bars' highs and lows in the alert engine, so a page that has only closes can't carry them. */
+export const NEEDS_BARS = new Set(["FRAMA", "T3"]);
 
 /**
  * An indicator of the close, as an alert operand (without its `[-1]`) and the
@@ -100,7 +110,7 @@ export function closeOperand(type: string, period: number): { op: string; bars: 
     case "BB Upper": return { op: `bbands(${period}, 2.0, type='upper')`, bars: period };
     case "BB Basis": return { op: `sma(${period})`, bars: period };
     case "BB Lower": return { op: `bbands(${period}, 2.0, type='lower')`, bars: period };
-    default: return period < 2 ? null : maOperand(type, period);
+    default: return period < 2 || NEEDS_BARS.has(type) ? null : maOperand(type, period);
   }
 }
 
@@ -333,7 +343,9 @@ function parseComparison(raw: string): Parsed | null {
     .replace(/\b(timeperiod|period|length|smooth_k|fast_period|slow_period|signal_period|multiplier|std_dev|mult)=/g, "")
     .replace(/,input=close\b/g, "")
     .replace(/\b(kama)\(df,(\d+),fast_end=0\.666,slow_end=0\.0645\)/g, "$1($2)")
-    .replace(/(\d)\.0+(?=\D|$)/g, "$1");
+    .replace(/(\d)\.0+(?=\D|$)/g, "$1")
+    // Add Alert's FRAMA at its default FC and SC (`FRAMA(df, length=50, FC=1, SC=198)`).
+    .replace(/\bframa\(df,(\d+),fc=1,sc=198\)/g, "frama($1)");
   const m = /^(.+?)(>=|<=|>|<)(.+)$/.exec(s);
   if (!m) return null;
   let [, a, op, b] = m;

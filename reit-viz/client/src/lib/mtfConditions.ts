@@ -25,7 +25,7 @@ import {
   computeIchimoku,
   type DataPoint,
 } from "@/lib/indicators";
-import { computeMaByType, MA_TYPES, type MaType } from "@/lib/maEngine";
+import { candleMaOptions, computeMaByType, MA_TYPES, type MaType } from "@/lib/maEngine";
 import type { MtfBundle, TfSeries, Timeframe } from "@/lib/mtfData";
 
 export type ConditionFamily =
@@ -213,13 +213,11 @@ function highsOf(tf: TfSeries): (number | null)[] {
 function lowsOf(tf: TfSeries): (number | null)[] {
   return memo(tf, "lows", () => tf.bars.map((b) => b.low));
 }
-/** Any maEngine MA type/period on this TF's closes (index-aligned already). */
+/** Any maEngine MA type/period on this TF's closes (index-aligned already); FRAMA and T3 read the bars as the alert
+ *  engine does, so the condition bridge can carry them. */
 function maOf(tf: TfSeries, type: MaType, period: number): (number | null)[] {
   return memo(tf, `ma:${type}:${period}`, () =>
-    computeMaByType(tf.closes, period, type, {
-      highs: tf.bars.map((b) => b.high),
-      lows: tf.bars.map((b) => b.low),
-    }),
+    computeMaByType(tf.closes, period, type, candleMaOptions(tf.bars.map((b) => b.high), tf.bars.map((b) => b.low))),
   );
 }
 /**

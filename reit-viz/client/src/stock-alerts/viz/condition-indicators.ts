@@ -77,7 +77,7 @@ const TRANSFORMS = new Set([
 ]);
 
 /** An average's own settings beyond its length, at the values both apps use. */
-const MA_DEFAULTS: Record<string, string[]> = { alma: ["0.85", "6"], lsma: ["0"], slsma: ["0"], t3: ["0.7"], kama: ["0.666", "0.0645"] };
+const MA_DEFAULTS: Record<string, string[]> = { alma: ["0.85", "6"], lsma: ["0"], slsma: ["0"], t3: ["0.7"], kama: ["0.666", "0.0645"], frama: ["1", "198"] };
 
 /** What Charts draws for one function, or the name to say wasn't drawn. */
 function drawn(c: Call): HandoffIndicator | string {

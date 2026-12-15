@@ -65,7 +65,7 @@ export const SCREENER_SAMPLES: ScreenerCondition[] = [
   value("RSI", 14, "<", 35), value("RSI", 7, "crosses_above", 30), value("RSI", 21, ">=", 55), value("ROC", 12, ">", 2.5), value("ROC", 63, "<=", 0),
   value("MACD Hist", 26, "crosses_below", 0), value("MACD Line", 26, ">", 0),
   versus("MACD Signal", 26, "crosses_above", { type: "MACD Line", period: 26 }),
-  versus("SMA", 37, "crosses_above"), versus("EMA", 30, ">"), versus("WMA", 25, "<"), versus("HMA", 38, "crosses_below"), versus("HMA", 20, ">"), versus("DEMA", 24, ">"), versus("TEMA", 18, ">"),
+  versus("SMA", 37, "crosses_above"), versus("EMA", 30, ">"), versus("WMA", 25, "<"), versus("HMA", 38, "crosses_below"), versus("HMA", 20, ">"), versus("HMA", 33, "<"), versus("DEMA", 24, ">"), versus("TEMA", 18, ">"),
   versus("KAMA", 20, "<"), versus("ALMA", 20, ">"), versus("LSMA", 25, "crosses_above"), versus("SLSMA", 25, ">"),
   versus("BB Upper", 20, ">"), versus("BB Basis", 20, "<="), versus("BB Lower", 15, "<"), versus("SMA", 50, ">", { type: "SMA", period: 10 }),
 ];

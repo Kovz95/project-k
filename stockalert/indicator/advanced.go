@@ -60,6 +60,10 @@ func FRAMA(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 
 	len1 := length / 2
 	w := math.Log(2 / (sc + 1))
+	// A flat half (no range) has no fractal dimension: the last one carries on, 1 before any. Until 2026-12-15 the
+	// previous FRAMA value, a price, was read as the dimension there, which pinned the average to its slowest. Charts
+	// computes the same (reit-viz/client/src/lib/maEngine.ts framaSeries).
+	prevDimen := 1.0
 
 	for i := length; i < n; i++ {
 		// First half period
@@ -114,12 +118,9 @@ func FRAMA(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 		var dimen float64
 		if n1 > 0 && n2 > 0 && n3 > 0 {
 			dimen = (math.Log(n1+n2) - math.Log(n3)) / math.Log(2)
+			prevDimen = dimen
 		} else {
-			if i > length && !math.IsNaN(out[i-1]) {
-				dimen = out[i-1]
-			} else {
-				dimen = 1
-			}
+			dimen = prevDimen
 		}
 
 		// Alpha calculation

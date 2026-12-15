@@ -35,6 +35,7 @@ const DATA: Pick<ScanChartData, "series" | "conditions"> = {
     line("macd_line(12,26,9)", "macd"),
     line("macd_signal(12,26,9)", "macd"),
     line("volume_ratio(20)", "volume_ratio"),
+    line("obv", "obv"),
   ],
   conditions: [
     trace("rsi(14)[-1] < 30", ["rsi(14)"]),
@@ -44,6 +45,7 @@ const DATA: Pick<ScanChartData, "series" | "conditions"> = {
     trace("ema(20)_weekly[-1] < Close[-1]", ["ema(20)_weekly"]),
     trace("macd_line(12, 26, 9)[-1] > macd_signal(12, 26, 9)[-1]", ["macd_line(12,26,9)", "macd_signal(12,26,9)"]),
     trace("volume_ratio(20)[-1] > 1.5", ["volume_ratio(20)"]),
+    trace("obv()[-1] > 0", ["obv"]),
   ],
 };
 
@@ -56,23 +58,25 @@ test("engine line names: function, numbers, timeframe", () => {
 
 test("what Charts draws the same is carried as its own indicator; the rest stay the engine's, with why", () => {
   const p = scanPresets(DATA, "1d", ["2026-12-10", "2026-12-11", "2026-12-14"]);
-  // RSI 14 and HARSI 14/1 as Charts instances of their own, MACD once for its two lines, SMA 50 on the candles.
+  // RSI 14 and HARSI 14/1 as Charts instances of their own, MACD once for its two lines, SMA 50 and HMA 20 on the
+  // candles (HMA has rounded down on both sides since 2026-12-15).
   assert.deepEqual(getInstances(p.indicators, "rsi").map((i) => [i.iid, i.params]), [["s1", { period: 14 }]]);
   assert.deepEqual(getInstances(p.indicators, "harsi").map((i) => [i.iid, i.params]), [["s2", { rsiLength: 14, candleSmoothing: 1, stochFit: 80 }]]);
   assert.deepEqual(getInstances(p.indicators, "macd").map((i) => i.params), [{ fast: 12, slow: 26, signal: 9 }]);
   assert.deepEqual(getMaLines(p.indicators, "sma").map((l) => l.p), [50]);
-  assert.deepEqual(Object.keys(p.linked).sort(), ["harsi_charts_rsi(14)", "macd_line(12,26,9)", "macd_signal(12,26,9)", "rsi(14)", "sma(50)"]);
+  assert.deepEqual(getMaLines(p.indicators, "hma").map((l) => l.p), [20]);
+  assert.deepEqual(Object.keys(p.linked).sort(), ["harsi_charts_rsi(14)", "hma(20)", "macd_line(12,26,9)", "macd_signal(12,26,9)", "rsi(14)", "sma(50)"]);
   // The numbers the conditions compare with, on the carried indicators' own panes.
   assert.deepEqual(p.indicators.subLevels, { "rsi#s1": [30], "harsi#s2": [0] });
-  // HMA differs in Charts; the weekly EMA is read from weekly bars; volume ratio has no Charts indicator.
+  // OBV differs in Charts; the weekly EMA is read from weekly bars; volume ratio has no Charts indicator.
   const why = Object.fromEntries(p.engineLines.map((l) => [l.line.label, l.why]));
-  assert.deepEqual(Object.keys(why).sort(), ["ema(20)_weekly", "hma(20)", "volume_ratio(20)"]);
-  assert.match(why["hma(20)"], /Charts' HMA differs/);
+  assert.deepEqual(Object.keys(why).sort(), ["ema(20)_weekly", "obv", "volume_ratio(20)"]);
+  assert.match(why["obv"], /Charts' OBV differs/);
   assert.match(why["ema(20)_weekly"], /weekly bars/);
   assert.match(why["volume_ratio(20)"], /no indicator/);
-  assert.equal(getMaLines(p.indicators, "hma").length, 0, "a line Charts draws differently is never added");
+  assert.ok(!p.presets.some((x) => x.name === "obv"), "a line Charts draws differently is never added");
   // The engine's own lines off the candles go in panes of their own, with their levels.
-  assert.deepEqual(p.supplied.map((s) => [s.key, s.lines.map((l) => l.label), s.levels]), [["volume_ratio", ["volume_ratio(20)"], [1.5]]]);
+  assert.deepEqual(p.supplied.map((s) => [s.key, s.lines.map((l) => l.label), s.levels]), [["volume_ratio", ["volume_ratio(20)"], [1.5]], ["obv", ["obv"], [0]]]);
   assert.deepEqual(p.supplied[0].lines[0].data, [
     { time: "2026-12-10", value: 1 },
     { time: "2026-12-11", value: 2 },
@@ -101,7 +105,7 @@ test("every condition Add Alert offers: an indicator is carried exactly when the
   // What Add Alert's conditions bring onto the scan view as Charts' own indicators.
   assert.deepEqual([...carried].sort(), [
     "builtin:bollinger", "builtin:macd", "builtin:roc", "builtin:rsi",
-    "ma:alma", "ma:dema", "ma:ema", "ma:kama", "ma:lsma", "ma:sma", "ma:tema", "ma:wma",
+    "ma:alma", "ma:dema", "ma:ema", "ma:frama", "ma:hma", "ma:kama", "ma:lsma", "ma:sma", "ma:t3", "ma:tema", "ma:wma",
     "registry:adx", "registry:aroon", "registry:cci", "registry:demarker", "registry:donchian", "registry:harsi",
     "registry:ichimoku", "registry:keltner", "registry:macdsr", "registry:psar", "registry:slowstoch", "registry:supertrend",
     "registry:williamsr",
@@ -129,8 +133,9 @@ test("the remembered setup (D2): the presets join it and come off again; the use
   assert.equal(kept.subLevels, undefined);
   // An SMA 50 the user had already is theirs: the scan's SMA 50 doesn't take it away.
   const withSma = scanPresets(DATA, "1d", [], { maLines: { sma: [{ p: 50 }] } } as never);
-  assert.deepEqual(withSma.addedMa, []);
+  assert.deepEqual(withSma.addedMa, [{ key: "hma", p: 20 }]);
   assert.deepEqual(getMaLines(stripPresets(withSma.indicators, withSma), "sma").map((l) => l.p), [50]);
+  assert.deepEqual(getMaLines(stripPresets(withSma.indicators, withSma), "hma"), []);
 });
 
 test("Charts' value at the read bar, from the line it drew", () => {

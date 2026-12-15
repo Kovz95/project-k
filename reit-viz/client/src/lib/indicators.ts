@@ -172,8 +172,10 @@ export function computeHMA(data: DataPoint[], period: number): DataPoint[] {
     return out;
   }
 
-  const halfPeriod = Math.max(1, Math.round(period / 2));
-  const sqrtPeriod = Math.max(1, Math.round(Math.sqrt(period)));
+  // Rounded down, as the alert engine and maEngine do (indicator-set-parity-plan.md step 4). Until 2026-12-15 this
+  // rounded to nearest, so an odd period's HMA on the candles wasn't the alert's.
+  const halfPeriod = Math.max(1, Math.floor(period / 2));
+  const sqrtPeriod = Math.max(1, Math.floor(Math.sqrt(period)));
 
   const wmaHalf = wma(data, halfPeriod);
   const wmaFull = wma(data, period);

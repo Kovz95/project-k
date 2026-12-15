@@ -23,7 +23,7 @@ import { labelsOnFor, type LabelsMode, resolveGridLines, minorGridColorFor } fro
 import { MinorGridPrimitive } from "@/lib/minorGridPrimitive";
 import TransformPicker from "@/components/TransformPicker";
 import { seriesUnitMetric, formatSeriesValue } from "@/components/DataTable";
-import { computeMaByType, type MaType } from "@/lib/maEngine";
+import { candleMaOptions, computeMaByType, type MaOptions, type MaType } from "@/lib/maEngine";
 import {
   computeSMA,
   computeEMA,
@@ -5100,11 +5100,29 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         ["lsma", "LSMA", 1, IC.lsma],
         ["slsma", "SLSMA", 2, IC.slsma],
       ];
+      // FRAMA and T3 read the bars as the alert engine does (FRAMA's dimension and price from the highs and lows, T3
+      // on (H+L+2C)/4): on the stock's own candles they get them, resampled with the closes for a W/M instance. On
+      // any other line (a metric, a pair, a transform) the closes stand in.
+      const ownCandles: OhlcBar[] | null = (() => {
+        const ps = primarySeries as { metric?: string; ticker?: string };
+        if (dataTransform !== "raw" || ps.metric !== "close" || ps.ticker !== activeTicker) return null;
+        const bars = Array.isArray(paneOhlcData) ? (paneOhlcData as OhlcBar[]) : [];
+        if (bars.length === 0) return null;
+        const byTime = new Map<string, OhlcBar>(bars.map((b) => [String(b.time), b]));
+        const out: (OhlcBar | undefined)[] = closeData.map((d: { time: unknown }) => byTime.get(String(d.time)));
+        return out.every((b): b is OhlcBar => !!b) ? out : null;
+      })();
+      const candleOptsFor = (freq: MaFreqOpt, src: typeof closeData): MaOptions | undefined => {
+        if (!ownCandles) return undefined;
+        const bars = src === closeData ? ownCandles : resampleIndicatorBars(ownCandles, freq as "weekly" | "monthly");
+        if (bars.length !== src.length || bars.some((b, i) => String(b.time) !== String(src[i].time))) return undefined;
+        return candleMaOptions(bars.map((b) => b.high), bars.map((b) => b.low));
+      };
       for (const [field, maType, width, color] of EXTRA_MA) {
         getMaLines(activeIndicators, field as MaKey).forEach(({ p: period, f }, pi) => {
           const { src, suffix } = maSourceFor(f ?? "chart");
           const srcVals = src.map((d: any) => d.value as number);
-          const series = computeMaByType(srcVals, period, maType);
+          const series = computeMaByType(srcVals, period, maType, maType === "FRAMA" || maType === "T3" ? candleOptsFor(f ?? "chart", src) : undefined);
           const maData: { time: Time; value: number }[] = [];
           for (let i = 0; i < src.length; i++) {
             const v = series[i];

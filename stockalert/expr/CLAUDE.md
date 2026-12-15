@@ -623,6 +623,8 @@ The indicator name in the expression does not match any registered name. Check s
 
 **NaN result (condition always false):**
 This usually means there isn't enough price history to compute the indicator. For example, RSI(14) needs at least 14 bars. The evaluator silently returns `false` for NaN comparisons — it does NOT return an error.
+`t3(n)` has no reading before bar 6×(n−1), and none at all on a shorter history (TA-Lib's lookback): until 2026-12-15
+its warm-up read 0, so `Close > t3(n)` held there, and a short history was an error.
 
 **Panic caught as error:**
 Some go-talib functions panic when the data is shorter than the period. The evaluator wraps the call in a recover, so you get an error like `indicator "rsi" panicked (data may be too short)` instead of a crash.
