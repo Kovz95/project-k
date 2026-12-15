@@ -71,7 +71,11 @@ test("alert conditions → Charts indicators (what prod's alerts use, and the sh
   assert.deepEqual(reg("Close[-1] > keltner_upper(20, 1.5, 10)[-1]"), [["keltner", 20, 1.5, 10]]);
   assert.deepEqual(reg("supertrend(14, multiplier=2.0)[-1] > 0"), [["supertrend", 14, 2]]);
   assert.deepEqual(reg("Close[-1] > ichimoku_cloud_top()[-27]"), [["ichimoku", 9, 26, 52, 26]]);
-  assert.deepEqual(reg("macd_sr_break_up(12, 26, 9, 6)[-1] == 1"), [["macdsr", 12, 26, 9]]);
+  assert.deepEqual(reg("macd_sr_break_up(12, 26, 9, 6)[-1] == 1"), [["macdsr", 12, 26, 9, 20]]);
+  assert.deepEqual(reg("macd_sr_support(fast=8, slow=21, signal=5, lookback=6, max_levels=10)[-1] > 0"), [["macdsr", 8, 21, 5, 10]]);
+  // MACD's settings by either name (Add Alert's MA-input picker writes fast=).
+  assert.deepEqual(conditionIndicators(["macd_line(fast=8, slow=21, signal=5)[-1] > 0"]).indicators, [{ kind: "builtin", key: "macd", params: { fast: 8, slow: 21, signal: 5 } }]);
+  assert.deepEqual(conditionIndicators(["macd_signal(8, 21, 5)[-1] > 0"]).indicators, [{ kind: "builtin", key: "macd", params: { fast: 8, slow: 21, signal: 5 } }]);
   // Inside a crossing, and each on its own timeframe.
   assert.deepEqual(conditionIndicators(["crossover(ema(10), ema(50))[-1] == 1"]).indicators, [{ kind: "ma", maType: "ema", period: 10 }, { kind: "ma", maType: "ema", period: 50 }]);
   assert.deepEqual(conditionIndicators(["(Close[-1] > ema(20)_weekly[-1]) and (rsi(14)[-1] < 40)"], "1d").indicators, [

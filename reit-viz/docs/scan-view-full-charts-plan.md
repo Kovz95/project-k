@@ -1,6 +1,7 @@
 # Scan view → full Charts: Charts' own charts, tools and history — plan
 
-**Date:** 2026-12-15 · **Status:** built on `feat/scan-view-full-charts`, not deployed. Choices: A1, B1, C1, D2, E1. As built: §7.
+**Date:** 2026-12-15 · **Status:** live since 2026-12-15 (PR #32; prod probe 32/32, checker 166/167, the one miss being Direction Ranks'
+known Yahoo gap). Choices: A1, B1, C1, D2, E1. As built: §7.
 Follows `scan-to-charts-plan.md` (live 2026-12-15, PR #27).
 
 ## 1. Goal
@@ -139,7 +140,7 @@ computed on the scan's own window, even when more history is drawn. The engine a
 - Drawing the scan on Charts' own prices.
 - The alert database backfill (A3), unless chosen: a plan of its own.
 
-## 7. As built (2026-12-15, not deployed)
+## 7. As built (2026-12-15, live: PR #32)
 
 - **Engine** (`apps/grpc/price_service`): `GetIndicatorSeries.full_history` loads every bar the database holds and
   reads each bar on the trailing window the scan would have loaded (`scanWindows`); each condition's trace carries

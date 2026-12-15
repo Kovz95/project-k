@@ -103,7 +103,8 @@ test("every condition Add Alert offers: an indicator is carried exactly when the
     "builtin:bollinger", "builtin:macd", "builtin:roc", "builtin:rsi",
     "ma:alma", "ma:dema", "ma:ema", "ma:kama", "ma:lsma", "ma:sma", "ma:tema", "ma:wma",
     "registry:adx", "registry:aroon", "registry:cci", "registry:demarker", "registry:donchian", "registry:harsi",
-    "registry:ichimoku", "registry:keltner", "registry:psar", "registry:slowstoch", "registry:supertrend", "registry:williamsr",
+    "registry:ichimoku", "registry:keltner", "registry:macdsr", "registry:psar", "registry:slowstoch", "registry:supertrend",
+    "registry:williamsr",
   ]);
 });
 

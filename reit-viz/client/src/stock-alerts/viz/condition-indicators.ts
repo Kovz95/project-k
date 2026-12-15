@@ -101,7 +101,7 @@ function drawn(c: Call): HandoffIndicator | string {
     case "roc":
       return ofPrice ? { kind: "builtin", key: "roc", params: { period: p(0, 12, "timeperiod", "period") } } : "ROC of another series";
     case "macd": case "macd_line": case "macd_signal": case "macd_histogram":
-      return { kind: "builtin", key: "macd", params: { fast: p(0, 12, "fast_period"), slow: p(1, 26, "slow_period"), signal: p(2, 9, "signal_period") } };
+      return { kind: "builtin", key: "macd", params: { fast: p(0, 12, "fast_period", "fast"), slow: p(1, 26, "slow_period", "slow"), signal: p(2, 9, "signal_period", "signal") } };
     case "bbands": case "bb":
       return ofPrice ? { kind: "builtin", key: "bollinger", params: { period: p(0, 20, "timeperiod", "period"), mult: p(1, 2, "std_dev") } } : "Bollinger Bands of another series";
     case "obv":
@@ -146,7 +146,7 @@ function drawn(c: Call): HandoffIndicator | string {
     }
   }
   if (c.name.startsWith("macd_sr_") && p(3, 6, "lookback") === 6 && !c.named.ma_type && !c.named.signal_ma_type) {
-    return registry("macdsr", { fast: p(0, 12, "fast", "fast_period"), slow: p(1, 26, "slow", "slow_period"), signal: p(2, 9, "signal", "signal_period") });
+    return registry("macdsr", { fast: p(0, 12, "fast", "fast_period"), slow: p(1, 26, "slow", "slow_period"), signal: p(2, 9, "signal", "signal_period"), maxLevels: p(-1, 20, "max_levels") });
   }
   return c.name.startsWith("harsi") ? "HARSI" : title;
 }
