@@ -5,8 +5,9 @@ fixes, is live (PR #29; a prod scan of each fixed form, 17/17). Step 2, the list
 check of the Indicator Library, 13/13). Step 3, the number fixtures, is live (PR #34; a prod probe, 15/15, and the
 checker, 167/167). Step 4's first family, the moving averages, is live (PR #35; a prod probe, 13/13, and the checker,
 167/167). Its second, ATR, Stochastic, OBV and VWAP, is live (PR #36; a prod probe, 13/13, and the checker, 167/167).
-Its third, the statistics, is live (PR #37; a prod probe, 17/17). Its fourth, HARSI, is built, not deployed (§5). The rest
-of step 4 (Ichimoku, warm-up) and steps 5 to 9 are not started.
+Its third, the statistics, is live (PR #37; a prod probe, 17/17). Its fourth, HARSI, is live (PR #38; a prod probe, 16/16,
+and the checker, 167/167). Its fifth, Ichimoku, is built, not deployed (§5). The rest of step 4 (warm-up) and steps 5 to 9
+are not started.
 
 ## 1. Goal
 
@@ -58,7 +59,7 @@ This is the dangerous group: the name promises a match that isn't there.
 | ~~**Z-score**~~ | population σ, 20 bars | sample σ, 63 bars | **Closed in step 4:** the engine uses the sample σ; the defaults still differ |
 | ~~**Percent rank**~~ | share of the previous N bars at or below | (count at or below − 1)/(N − 1) | **Closed in step 4:** the engine counts Charts' window, the N bars with the bar itself |
 | ~~**Skew, kurtosis**~~ | on the input (close) | on log returns | **Closed in step 4:** the engine reads log returns |
-| **Ichimoku** | spans unshifted unless `visual=True` | spans shifted 26 bars ahead | Same numbers at a different place |
+| ~~**Ichimoku**~~ | spans unshifted unless `visual=True` | spans shifted 26 bars ahead | **Closed in step 4:** the hand-off draws each span where the engine reads it |
 | **ROC default** | 10 bars | 12 (Add Alert's default is also 12) | Only an expression with no period |
 | Compared in step 3 | **Same:** MACD S/R, MA Slope + Curvature, Indicator Response, TD Combo, TTM Squeeze, Choppiness, Vortex, robust z. **Differ:** TD Sequential (the countdown's 13th: the engine keeps DeMark's bar-8 rule), TDST (Charts takes true highs and lows), TD REI (the engine keeps the range-expansion filter), ~~winsorized z (the engine clipped the current value too), entropy (Charts bins log returns, the engine levels)~~ (both closed in step 4), historical vs realized volatility (equal on daily bars; on weekly Charts annualizes by √52, the engine by √252) | | The list's notes say how; Trend Template stays Charts-only (alerts write it as MA conditions) |
 
@@ -211,7 +212,7 @@ because pairs have no volume.
 3. **The fixtures** (§3.2) for every entry on both sides. The results move entries between `same` and `differs`, and
    settle §2.2's "not yet compared" row. **Live** (PR #34, 2026-12-15; a prod probe, 15/15, and the checker, 167/167):
    - `scripts/indicator-parity-fixture.ts --write` writes `stockalert/expr/testdata/indicator_parity.json`: 141 engine
-     expressions then (164 now), two settings for most, each with the line Charts draws for it on
+     expressions then (176 now), two settings for most, each with the line Charts draws for it on
      the last 150 bars of the bridge's three sets, of the AAPL/ADC ratio candles (the engine's rule), and on the last 20
      bars of AAPL by week. What Charts draws comes from the alert → Charts hand-off, ChartPane's own paths (MAs, ATR,
      OBV, VWAP), or, where Charts draws a level book or markers (MACD S/R, MA Slope, TD Sequential), the function it
@@ -314,7 +315,9 @@ because pairs have no volume.
      - Left as `differs`: TD REI, TD Sequential's countdown, TDST, distance from an MA (unsigned in the engine) and
        historical volatility on weekly bars (Charts annualizes by the bars' spacing).
    - **HARSI:** the engine's version gets a Charts entry, "HARSI (alert version)"; both pickers name both versions
-     plainly. **Built** (not deployed):
+     plainly. **Live** (PR #38, 2026-12-15; a prod probe of the scan view of O daily, 16/16: each reading drawn at the
+     engine's, and the last two candles, red then green, giving the engine's flip, 2; 9/16 before the deploy; the
+     checker, 167/167):
      - Charts only: no engine change, so no live alert moves (59 of the 292 live conditions are `harsi_flip`).
      - `lib/harsiAlert.ts` is the engine's HARSI (`computeHARSI` and the four functions read from it) on Charts' bars:
        TA-Lib's RSI, EMA, SMA and WMA as go-talib runs them, warm-up included (its RSI writes 0 there, −50 once
@@ -335,7 +338,25 @@ because pairs have no volume.
      - Tests: 11 fixture cases (164 in all), at two settings and each of the five averages. Marked `differs`, the
        parity test fails because every case agrees. The compared bars are past the warm-up, so the warm-up's port
        rests on the code, line for line with go-talib. The list: 46 `same`, 5 `differs`.
-   - **Ichimoku:** the list records the shift, so the hand-off draws it in the right place.
+   - **Ichimoku:** the list records the shift, so the hand-off draws it in the right place. **Built** (not deployed):
+     - Charts only: no engine change, so no live alert moves.
+     - Where the engine reads a span: on the bar it is worked out for, or, with `visual=True` (every cloud condition Add
+       Alert writes), `displacement` bars on, where Charts draws it. The hand-off already drew the visual ones in the
+       right place. An unshifted one (`ichimoku_span_a(...)` from the Scanner, with no `visual`) it drew 26 bars ahead
+       of the bar the engine read; it now draws it with a displacement of 0. The list's note said the engine never
+       shifts; it now says when it does.
+     - Each function's settings are read as the engine reads them: the Tenkan and Kijun take `periods` only, Span B
+       `periods` (not `span_b_periods`, which only the cloud functions read). It had drawn `conversion_periods=12` on
+       a Tenkan the engine runs at 9. Settings Charts' panel doesn't take, a number by position or a keyword the engine
+       doesn't know leave the engine's line, as before.
+     - The scan view links the engine's Ichimoku lines by every setting, so an unshifted span and a visual one at the
+       same lengths are two drawings, each linked to its own line.
+     - The lagging span is the bar's own close (§2.5): Charts' Chikou, drawn `displacement` bars back beside the close
+       Add Alert compares it with.
+     - Tests: 16 fixture cases (176 in all; 4 before): the Tenkan and Kijun at two lengths, Span A and B unshifted and
+       visual, Add Alert's cloud top, bottom and colour (`ichimoku_cloud_signal`, from Charts' two spans) and an
+       unshifted cloud, and the lagging span against the Chikou. Marked `differs`, the parity test fails because
+       every case agrees; with the old hand-off it fails on the unshifted Span A.
    - **Warm-up:** empty values, not zeros, where it changes no live alert.
 5. **The hand-off and the scan view read the list** (§3.1). The scan view then shows Charts' own indicator for every
    `same` entry.

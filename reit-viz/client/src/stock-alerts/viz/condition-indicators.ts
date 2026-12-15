@@ -122,6 +122,41 @@ function statistic(c: Call): HandoffIndicator | string {
   return ok ? { kind: "registry", id, params } : `${label} at settings Charts' panel doesn't take`;
 }
 
+/** The engine's Ichimoku functions (indicator/ichimoku.go). */
+export const ICHIMOKU_FUNCTIONS: ReadonlySet<string> = new Set([
+  "ichimoku_conversion", "ichimoku_base", "ichimoku_span_a", "ichimoku_span_b", "ichimoku_lagging",
+  "ichimoku_cloud_top", "ichimoku_cloud_bottom", "ichimoku_cloud_signal",
+]);
+/** The ones that read the leading spans: drawn `displacement` bars ahead only with `visual=True`. */
+const ICHIMOKU_SPANS = new Set(["ichimoku_span_a", "ichimoku_span_b", "ichimoku_cloud_top", "ichimoku_cloud_bottom", "ichimoku_cloud_signal"]);
+
+/** Ichimoku at the engine's settings, read as the engine reads them, with its spans drawn where the engine reads them.
+ *  The engine takes a span on the bar it is worked out for, or, with `visual=True` (every cloud condition Add Alert
+ *  writes), `displacement` bars later, where a chart draws it. Charts draws the spans `displacement` bars ahead, so
+ *  an unshifted span is drawn with a displacement of 0. Each function reads only its own keywords (the Tenkan
+ *  `periods`, not `conversion_periods`; Span B `periods`, not `span_b_periods`); the others it ignores, and so does
+ *  this. A number given by position, or a keyword it doesn't know, leaves the engine's line. */
+function ichimokuOf(c: Call, title: string): HandoffIndicator | string {
+  const known = new Set(["periods", "conversion_periods", "base_periods", "span_b_periods", "displacement", "visual"]);
+  if (c.positional.length || !Object.keys(c.named).every((k) => known.has(k))) return title;
+  // Read as written, not defaulted when odd: a displacement of 0 is a real one.
+  const given = (k: string, d: number) => (c.named[k] === undefined ? d : Number(c.named[k]));
+  const visual = /^true$/i.test(c.named.visual ?? "");
+  const displacement = given("displacement", 26);
+  const params = {
+    conv: c.name === "ichimoku_conversion" ? given("periods", 9) : given("conversion_periods", 9),
+    base: c.name === "ichimoku_base" ? given("periods", 26) : given("base_periods", 26),
+    spanB: c.name === "ichimoku_span_b" ? given("periods", 52) : given("span_b_periods", 52),
+    displacement: ICHIMOKU_SPANS.has(c.name) && !visual ? 0 : displacement,
+  };
+  const def = getIndicatorDef("ichimoku");
+  const ok = !!def && Number.isInteger(displacement) && displacement >= 0 && Object.entries(params).every(([k, v]) => {
+    const p = def.params.find((x) => x.key === k);
+    return !!p && Number.isInteger(v) && v >= p.min && v <= p.max;
+  });
+  return ok ? { kind: "registry", id: "ichimoku", params } : "Ichimoku at settings Charts' panel doesn't take";
+}
+
 /** The engine's own HARSI functions (`harsi` is harsi_flip's alias). */
 export const HARSI_ALERT_FUNCTIONS: ReadonlySet<string> = new Set(["harsi_flip", "harsi", "harsi_close", "harsi_rsi", "harsi_ma"]);
 
@@ -205,20 +240,7 @@ function drawn(c: Call): HandoffIndicator | string {
     case "harsi_charts_rsi": case "harsi_charts_color": case "harsi_charts_flip":
       return registry("harsi", { rsiLength: p(0, 14, "timeperiod", "period"), candleSmoothing: p(1, 1, "candle_smoothing"), stochFit: p(2, 80, "scale") });
   }
-  if (c.name.startsWith("ichimoku_")) {
-    // Add Alert writes ichimoku_conversion(periods=9), ichimoku_base(periods=26) and the cloud's
-    // (conversion_periods=9, base_periods=26, span_b_periods=52, displacement=26, visual=True).
-    const known = new Set(["periods", "conversion_periods", "base_periods", "span_b_periods", "displacement", "visual"]);
-    if (!c.positional.length && Object.keys(c.named).every((k) => known.has(k))) {
-      const n = (k: string, d: number) => num(c.named[k], d);
-      return registry("ichimoku", {
-        conv: c.name === "ichimoku_conversion" ? n("periods", n("conversion_periods", 9)) : n("conversion_periods", 9),
-        base: c.name === "ichimoku_base" ? n("periods", n("base_periods", 26)) : n("base_periods", 26),
-        spanB: n("span_b_periods", 52),
-        displacement: n("displacement", 26),
-      });
-    }
-  }
+  if (ICHIMOKU_FUNCTIONS.has(c.name)) return ichimokuOf(c, title);
   if (c.name.startsWith("macd_sr_") && p(3, 6, "lookback") === 6 && !c.named.ma_type && !c.named.signal_ma_type) {
     return registry("macdsr", { fast: p(0, 12, "fast", "fast_period"), slow: p(1, 26, "slow", "slow_period"), signal: p(2, 9, "signal", "signal_period"), maxLevels: p(-1, 20, "max_levels") });
   }

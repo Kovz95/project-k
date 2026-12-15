@@ -73,7 +73,11 @@ const LINE: Record<string, string | ((l: Record<string, Map<string, number>>, t:
   keltner_middle: "l0", keltner_upper: "l1", keltner_lower: "l2",
   donchian_upper: "l0", donchian_lower: "l1", donchian_basis: "l2",
   supertrend_line: "l0", sar: "l0",
-  ichimoku_conversion: "l0", ichimoku_base: "l1", ichimoku_span_b: "l3", ichimoku_span_a: "l4",
+  ichimoku_conversion: "l0", ichimoku_base: "l1", ichimoku_lagging: "l2", ichimoku_span_b: "l3", ichimoku_span_a: "l4",
+  // The cloud from Charts' two spans (Senkou A l4, Senkou B l3): its top, its bottom, and its colour (A above B: 1).
+  ichimoku_cloud_top: (l, t) => { const a = l.l4?.get(t), b = l.l3?.get(t); return a === undefined || b === undefined ? undefined : Math.max(a, b); },
+  ichimoku_cloud_bottom: (l, t) => { const a = l.l4?.get(t), b = l.l3?.get(t); return a === undefined || b === undefined ? undefined : Math.min(a, b); },
+  ichimoku_cloud_signal: (l, t) => { const a = l.l4?.get(t), b = l.l3?.get(t); return a === undefined || b === undefined ? undefined : a > b ? 1 : a < b ? -1 : 0; },
   td_rei: "l0", vortex_plus: "plus", vortex_minus: "minus", choppiness: "l0", squeeze_momentum: "l0",
   robust_zscore: "l0", winsor_zscore: "l0", entropy: "l0", tdst_resistance: "l0", tdst_support: "l1",
   ind_response_pctile: "l0", ind_response_ratio: "l0", ind_leg_price_pct: "l0", ind_leg_move: "l0", ind_leg_analogs: "l0",
@@ -234,9 +238,18 @@ export const CASES: { id: string; expression: string }[] = [
   ...["(20)", "(55)"].flatMap((a) => ["donchian_upper", "donchian_lower", "donchian_basis"].map((f) => ({ id: "donchian", expression: f + a }))),
   ...["supertrend_line(period=10, multiplier=3, use_hl2=True, use_builtin_atr=True)", "supertrend_line(period=7, multiplier=2, use_hl2=True, use_builtin_atr=True)"].map((expression) => ({ id: "supertrend", expression })),
   ...["sar(0.02, 0.2)", "sar(0.03, 0.3)"].map((expression) => ({ id: "psar", expression })),
-  ...["ichimoku_conversion(periods=9)", "ichimoku_base(periods=26)",
+  // Ichimoku: unshifted spans (Charts draws them with a displacement of 0) and visual ones (drawn ahead, as Add Alert's
+  // cloud conditions read them), the cloud as Add Alert writes it, and the lagging span (Charts' Chikou, drawn back).
+  ...["ichimoku_conversion(periods=9)", "ichimoku_conversion(periods=20)", "ichimoku_base(periods=26)", "ichimoku_base(periods=40)",
     "ichimoku_span_a(conversion_periods=9, base_periods=26, span_b_periods=52, displacement=26)",
-    "ichimoku_span_b(conversion_periods=9, base_periods=26, span_b_periods=52, displacement=26)"].map((expression) => ({ id: "ichimoku", expression })),
+    "ichimoku_span_a(conversion_periods=9, base_periods=26, displacement=26, visual=True)",
+    "ichimoku_span_a(conversion_periods=7, base_periods=22, displacement=22, visual=True)",
+    "ichimoku_span_b(conversion_periods=9, base_periods=26, span_b_periods=52, displacement=26)",
+    "ichimoku_span_b(periods=44, displacement=22, visual=True)",
+    ...["ichimoku_cloud_top", "ichimoku_cloud_bottom", "ichimoku_cloud_signal"].flatMap((f) => [
+      `${f}(conversion_periods=9, base_periods=26, span_b_periods=52, displacement=26, visual=True)`,
+      `${f}(conversion_periods=7, base_periods=22, span_b_periods=44, displacement=22)`]),
+    "ichimoku_lagging(displacement=26, visual=True)"].map((expression) => ({ id: "ichimoku", expression })),
   { id: "td_rei", expression: "td_rei(5)" },
   { id: "vortex", expression: "vortex_plus(14)" }, { id: "vortex", expression: "vortex_minus(14)" },
   { id: "choppiness", expression: "choppiness(14)" },
@@ -339,8 +352,9 @@ function caseOf(c: { id: string; expression: string }, series: FixtureSeries[], 
   if (!drawn || typeof drawn === "string") throw new Error(`${c.expression}: Charts draws nothing (${drawn ?? "no call"})`);
   const line = drawn.kind === "ma" ? "ma" : fn === "bbands" ? bandLine(c.expression) : LINE[fn];
   if (!line) throw new Error(`${c.expression}: which of Charts' lines is ${fn}?`);
-  // Charts draws Ichimoku's spans `displacement` bars ahead; the engine reads them on their own bar.
-  const shift = fn === "ichimoku_span_a" || fn === "ichimoku_span_b" ? (drawn.kind === "registry" ? drawn.params.displacement ?? 26 : 26) : 0;
+  // Charts draws Ichimoku's lagging span (the close) `displacement` bars back; the engine reads it on its own bar. (The
+  // spans the hand-off draws where the engine reads them.)
+  const shift = fn === "ichimoku_lagging" && drawn.kind === "registry" ? -(drawn.params.displacement ?? 26) : 0;
   const values = series.map((s, si) => {
     const lines = chartsLines(drawn, barsOf(s));
     const at = (t: string) => (typeof line === "function" ? line(lines, t) : lines[line]?.get(t));
@@ -353,7 +367,7 @@ function caseOf(c: { id: string; expression: string }, series: FixtureSeries[], 
     return out;
   });
   const label = drawn.kind === "ma" ? `ma:${drawn.maType} ${drawn.period}` : `${drawn.kind}:${"id" in drawn ? drawn.id : (drawn as any).key} ${JSON.stringify((drawn as any).params)}`;
-  return { id: c.id, expression: c.expression, charts: `${label} ${typeof line === "function" ? "up-down" : line}${shift ? ` (drawn ${shift} bars ahead)` : ""}`, values };
+  return { id: c.id, expression: c.expression, charts: `${label} ${typeof line === "function" ? (fn === "aroon_osc" ? "up-down" : fn.replace(/^ichimoku_/, "")) : line}${shift ? ` (drawn ${-shift} bars back)` : ""}`, values };
 }
 
 export function buildFixture(base: FixtureSeries[], ratio?: FixtureSeries): ParityFixture {
