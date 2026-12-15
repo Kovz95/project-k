@@ -242,31 +242,39 @@ export function ScanChartView({ spec, onClose }: { spec: ScanChartSpec; onClose:
       try { chart.clearCrosshairPosition(); } catch { /* removed */ }
     }
   }, []);
+  // Mark the hovered chart's time on the others, at that bar's close: on these charts a crosshair set without a price
+  // (NaN) draws nothing, and on the first series of a ChartPane (its empty spacer line) neither. A programmatic set
+  // fires no crosshairMove (LWC 5.1), so nothing echoes back, and a hover on a sub-pane arrives through
+  // onSubCrosshairSync instead.
+  const linkFrom = React.useCallback((fromId: number, time: unknown) => {
+    if (hoveredRef.current !== fromId) return;
+    const from = prepared.find((p) => p.paneId === fromId);
+    if (!from) return;
+    try {
+      for (const to of prepared) {
+        if (to === from) continue;
+        const other = chartsRef.current.get(to.paneId);
+        const s = other?.panes()[0]?.getSeries().find((x) => x.seriesType() === "Candlestick" && x.data().length > 0);
+        if (!other || !s) continue;
+        const t = time === undefined || time === null ? null : linkedCrosshairTime(time as string | number, from.pane.tf, to.pane.tf, to.times);
+        const close = t === null ? undefined : to.data.bars[to.times.lastIndexOf(t)]?.close;
+        if (t === null || close === undefined || !Number.isFinite(close)) other.clearCrosshairPosition();
+        else other.setCrosshairPosition(close, t as Time, s);
+      }
+    } catch { /* a chart torn down mid-move */ }
+  }, [prepared]);
   React.useEffect(() => {
     if (prepared.length < 2) return;
     const subs: (() => void)[] = [];
     for (const from of prepared) {
       const chart = chartsRef.current.get(from.paneId);
       if (!chart) continue;
-      const handler = (param: MouseEventParams<Time>) => {
-        if (hoveredRef.current !== from.paneId) return;
-        try {
-          for (const to of prepared) {
-            if (to === from) continue;
-            const other = chartsRef.current.get(to.paneId);
-            const s = other?.panes()[0]?.getSeries()[0];
-            if (!other || !s) continue;
-            const t = param.time === undefined ? null : linkedCrosshairTime(param.time as string | number, from.pane.tf, to.pane.tf, to.times);
-            if (t === null) other.clearCrosshairPosition();
-            else other.setCrosshairPosition(NaN, t as Time, s);
-          }
-        } catch { /* a chart torn down mid-move */ }
-      };
+      const handler = (param: MouseEventParams<Time>) => linkFrom(from.paneId, param.time);
       chart.subscribeCrosshairMove(handler);
       subs.push(() => { try { chart.unsubscribeCrosshairMove(handler); } catch { /* removed */ } });
     }
     return () => subs.forEach((u) => u());
-  }, [prepared, drawnVer]);
+  }, [prepared, drawnVer, linkFrom]);
 
   // Tools: one colour and measure setting for the view, a tool and a range per chart.
   const [tools, setTools] = React.useState<Record<number, string>>({});
@@ -422,6 +430,7 @@ export function ScanChartView({ spec, onClose }: { spec: ScanChartSpec; onClose:
                         onSubTransformChange={(type, s) => changeIndicators(p.paneId, withSubTransform(ind, type, s))}
                         onChartReady={onChartReady}
                         onChartDestroyed={onChartDestroyed}
+                        onSubCrosshairSync={prepared.length > 1 ? linkFrom : undefined}
                       />
                     </div>
                   </section>
