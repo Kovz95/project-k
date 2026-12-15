@@ -6,8 +6,8 @@ check of the Indicator Library, 13/13). Step 3, the number fixtures, is live (PR
 checker, 167/167). Step 4's first family, the moving averages, is live (PR #35; a prod probe, 13/13, and the checker,
 167/167). Its second, ATR, Stochastic, OBV and VWAP, is live (PR #36; a prod probe, 13/13, and the checker, 167/167).
 Its third, the statistics, is live (PR #37; a prod probe, 17/17). Its fourth, HARSI, is live (PR #38; a prod probe, 16/16,
-and the checker, 167/167). Its fifth, Ichimoku, is built, not deployed (§5). The rest of step 4 (warm-up) and steps 5 to 9
-are not started.
+and the checker, 167/167). Its fifth, Ichimoku, is live (PR #39; a prod probe, 15/15, and the checker, 167/167). Its
+last, the warm-up, is built, not deployed (§5). Steps 5 to 9 are not started.
 
 ## 1. Goal
 
@@ -146,7 +146,7 @@ The same pattern as the bridge's `viz_parity.json`, but for values, not pass/fai
   entry is marked `differs`.
 - **Warm-up:** several engine functions leave TA-Lib's zeros in the warm-up bars instead of empty values (HMA, MACD,
   Bollinger, ADX, stochastics), so a condition there compares with 0. The fixture records both sides; §5 step 4 decides
-  per function.
+  per function. Step 4 made them empty (§5, "Warm-up").
 
 ### 3.3 Completeness guards
 
@@ -338,7 +338,10 @@ because pairs have no volume.
      - Tests: 11 fixture cases (164 in all), at two settings and each of the five averages. Marked `differs`, the
        parity test fails because every case agrees. The compared bars are past the warm-up, so the warm-up's port
        rests on the code, line for line with go-talib. The list: 46 `same`, 5 `differs`.
-   - **Ichimoku:** the list records the shift, so the hand-off draws it in the right place. **Built** (not deployed):
+   - **Ichimoku:** the list records the shift, so the hand-off draws it in the right place. **Live** (PR #39,
+     2026-12-15; a prod probe of the scan view of O daily, 15/15: an unshifted Span A drawn ending on the last bar at the
+     engine's 59.34, where it had shown 57.30; Add Alert's cloud 26 bars ahead at the engine's top 58.12 and bottom 57.3;
+     the Tenkan and Kijun at the engine's 59.65 and 59.03; the checker, 167/167):
      - Charts only: no engine change, so no live alert moves.
      - Where the engine reads a span: on the bar it is worked out for, or, with `visual=True` (every cloud condition Add
        Alert writes), `displacement` bars on, where Charts draws it. The hand-off already drew the visual ones in the
@@ -357,7 +360,40 @@ because pairs have no volume.
        visual, Add Alert's cloud top, bottom and colour (`ichimoku_cloud_signal`, from Charts' two spans) and an
        unshifted cloud, and the lagging span against the Chikou. Marked `differs`, the parity test fails because
        every case agrees; with the old hand-off it fails on the unshifted Span A.
-   - **Warm-up:** empty values, not zeros, where it changes no live alert.
+   - **Warm-up:** empty values, not zeros, where it changes no live alert. **Built** (not deployed):
+     - The count (a read-only prod probe, 2026-12-15): the 175 live alerts read `rsi` (116) and `harsi_flip` (59),
+       nothing else, and the Scanner's saved templates, presets and screens read none of the functions below. `rsi`'s
+       warm-up was empty already. HARSI keeps TA-Lib's: Charts' "HARSI (alert version)" copies it, and `harsi_flip` is
+       what the 59 alerts read. So no live alert moves.
+     - Engine only (`stockalert/indicator/warmup.go`). 41 functions wrote go-talib's 0 on their warm-up bars, and a
+       condition read it as a value: `Close > bbands(20, 2, type='upper')` held on a new listing's first 19 bars,
+       `stoch_k < 20` on its first 8. They are empty now, so a condition there doesn't hold:
+       - The oscillators that sit at exactly 0 (Stochastic, Slow Stochastic, StochRSI, Aroon, MFI, momentum, CMO, the
+         DIs; and ROC and Williams %R, which blanked every leading 0) blank TA-Lib's lookback exactly. Blanking up to
+         the first non-zero emptied a ROC of a flat input for good.
+       - The rest (ADX, Bollinger, linear regression, LSMA, MACD, NATR, OBV MACD, SAR, standard deviation, the smoothed
+         RSI) blank their leading zeros where the registry hands them out, so code that calls them itself keeps its
+         numbers.
+       - Some warm-ups weren't zeros but part of a value. Ichimoku's Span A averaged a 0 Kijun into its first bars
+         (half the price) and the cloud a 0 Span B; Donchian's position was 0.5; the HMA was twice the half-length WMA
+         while the full one was still 0 (bars 9 to 21 at 20); and the HMA, SMA and EMA slopes, the smoothed LSMA,
+         `ma_spread_zscore` and `ma_distance_pct` on an HMA were taken across their averages' zeros. Each is empty now
+         until what it's made of exists. Found by computing every function on a history and on the same history from
+         bar 120: a windowed one agrees from its first reading, and these didn't for 2 to 20 bars.
+     - A function of a nested input that starts empty (`hma(20, input=rsi(14))`) runs from the input's first reading
+       (`expr/evaluator.go` `callFromFirstReading`). One with a running sum (go-talib's WMA under the HMA, LINEARREG,
+       STDDEV, RSI, CMO) had no value on any bar after an empty one: the zeros above had hidden it, and an input that
+       already started empty (any RSI) had it all along.
+     - Tests: `TestNoZeroWarmup` (no registered function's first values are 0 on three random series, but HARSI's and
+       the counts', each with why), `TestOscillatorWarmupIsTALibLookback` (against go-talib, 17 settings),
+       `TestChannelWarmup`, `TestNestedInputReadFromFirstReading` and `TestWarmupBarHoldsNoCondition`. On the old
+       code each fails: the first on all 41 functions, the nested one on 8 functions, the last on all 9 conditions.
+       Charts is unchanged, and the parity fixtures and Add Alert's conditions pass as they were.
+     - Left as it was: a history shorter than a function's lookback is still an error (go-talib panics); an HMA used
+       as a smoothing option inside `kalman_roc_stoch`, `ma_slope_curve_*` and the percentile-rank smoother keeps its
+       start (recursive or ranked, and in no live alert). Found on the way: the `slope_*` functions take a centred
+       difference (`Gradient`), so on every bar but the last a slope takes in the next bar: `slope_sma(20)[-2]` isn't
+       the slope as it read a bar earlier, and the scan view's engine line shows the same. No live alert reads one.
 5. **The hand-off and the scan view read the list** (§3.1). The scan view then shows Charts' own indicator for every
    `same` entry.
 6. **Engine-only on Charts (A1):** `PriceService.ComputeSeries(bars, expression)` and the "Alert indicator" entry, with

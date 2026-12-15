@@ -68,7 +68,7 @@ func NewDefaultRegistry() *Registry {
 	r.Register("ma_distance_pct", MADistancePct)
 
 	// Additional TA-Lib (talib_ext.go)
-	r.Register("adx", ADX)
+	r.Register("adx", emptyWarmup(ADX))
 	r.Register("stoch_k", StochK)
 	r.Register("stoch_d", StochD)
 	r.Register("slow_stoch_k", SlowStochK)
@@ -82,23 +82,23 @@ func NewDefaultRegistry() *Registry {
 	// Medium priority: trend / volatility / slope
 	r.Register("plus_di", PlusDI)
 	r.Register("minus_di", MinusDI)
-	r.Register("natr", Natr)
-	r.Register("linear_reg_slope", LinearRegSlope)
-	r.Register("linear_reg", LinearReg)
-	r.Register("lsma", LSMA)
+	r.Register("natr", emptyWarmup(Natr))
+	r.Register("linear_reg_slope", emptyWarmup(LinearRegSlope))
+	r.Register("linear_reg", emptyWarmup(LinearReg))
+	r.Register("lsma", emptyWarmup(LSMA))
 	r.Register("t3", T3)
 	r.Register("slsma", SLSMA)
-	r.Register("stddev", StdDev)
+	r.Register("stddev", emptyWarmup(StdDev))
 	r.Register("aroon_osc", AroonOsc)
 	r.Register("cmo", Cmo)
 
 	// Multi-output indicators
-	r.Register("macd", MACD)
-	r.Register("macd_line", MACDLine)
-	r.Register("macd_signal", MACDSignal)
-	r.Register("macd_histogram", MACDHistogram)
-	r.Register("bbands", BBANDS)
-	r.Register("sar", SAR)
+	r.Register("macd", emptyWarmup(MACD))
+	r.Register("macd_line", emptyWarmup(MACDLine))
+	r.Register("macd_signal", emptyWarmup(MACDSignal))
+	r.Register("macd_histogram", emptyWarmup(MACDHistogram))
+	r.Register("bbands", emptyWarmup(BBANDS))
+	r.Register("sar", emptyWarmup(SAR))
 
 	// Advanced indicators
 	r.Register("hma", HMA)
@@ -154,7 +154,7 @@ func NewDefaultRegistry() *Registry {
 	r.Register("kalman_roc_stoch_crossover", KalmanROCStochCrossover)
 
 	// OBV MACD
-	r.Register("obv_macd", OBVMACD)
+	r.Register("obv_macd", emptyWarmup(OBVMACD))
 	r.Register("obv_macd_signal", OBVMACDSignal)
 
 	// Pivot S/R
@@ -190,7 +190,7 @@ func NewDefaultRegistry() *Registry {
 	r.Register("auto_trendline_new", AutoTrendlineNew)
 
 	// Custom (e.g. from TradingView / Pine Script — add more in indicator/custom.go)
-	r.Register("my_smoothed_rsi", MySmoothedRSI)
+	r.Register("my_smoothed_rsi", emptyWarmup(MySmoothedRSI))
 
 	// MA Slope + Curvature
 	r.Register("ma_slope_curve_ma", MaSlopeCurveMA)

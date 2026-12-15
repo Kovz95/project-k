@@ -629,6 +629,15 @@ This usually means there isn't enough price history to compute the indicator. Fo
 `t3(n)` has no reading before bar 6×(n−1), and none at all on a shorter history (TA-Lib's lookback): until 2026-12-15
 its warm-up read 0, so `Close > t3(n)` held there, and a short history was an error.
 
+**Warm-up bars have no reading (since 2026-12-15).** A function's warm-up is NaN, not go-talib's 0
+(`indicator/warmup.go`), so a condition read there doesn't hold: `Close > bbands(20, 2, type='upper')` used to hold
+against a 0 band on a new listing's first 19 bars. The oscillators that sit at exactly 0 (Stochastic, StochRSI, Aroon,
+MFI, momentum, CMO, the DIs, ROC, Williams %R) blank TA-Lib's lookback exactly; the rest blank their leading zeros where
+the registry hands them out. HARSI keeps TA-Lib's warm-up (Charts' copy has it, and live alerts read `harsi_flip`).
+`TestNoZeroWarmup` fails on a new function whose first values are 0. A function of a nested input that starts empty
+runs from the input's first reading (`callFromFirstReading`): `hma(20, input=rsi(14))` had no value at all, because
+go-talib's running sums turn one NaN into NaN for every bar after.
+
 **Panic caught as error:**
 Some go-talib functions panic when the data is shorter than the period. The evaluator wraps the call in a recover, so you get an error like `indicator "rsi" panicked (data may be too short)` instead of a crash.
 

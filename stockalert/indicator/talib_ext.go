@@ -16,6 +16,15 @@ func ADX(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	return talib.Adx(data.High, data.Low, data.Close, period), nil
 }
 
+// These oscillators sit at exactly 0 often (Stochastic and StochRSI at the bottom of their range, Aroon with up and
+// down level, MFI with no buying, momentum and CMO on an unchanged close, a DI with no move its way), so their
+// warm-up is blanked to TA-Lib's lookback exactly, not up to their first non-zero value (warmup.go).
+
+// stochLookback is TA-Lib's lookback for STOCH with SMA smoothing: the %K window, then each average's.
+func stochLookback(fastK, slowK, slowD int) int {
+	return (fastK - 1) + (slowK - 1) + (slowD - 1)
+}
+
 // StochK returns the Stochastic %K line.
 // Params: fast_k_period (int, default 5), slow_k_period (int, default 3), slow_d_period (int, default 3).
 func StochK(data *OHLCV, params map[string]interface{}) ([]float64, error) {
@@ -23,7 +32,7 @@ func StochK(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	slowK := paramInt(params, "slow_k_period", 3)
 	slowD := paramInt(params, "slow_d_period", 3)
 	k, _ := talib.Stoch(data.High, data.Low, data.Close, fastK, slowK, talib.SMA, slowD, talib.SMA)
-	return k, nil
+	return blankFirst(k, stochLookback(fastK, slowK, slowD)), nil
 }
 
 // StochD returns the Stochastic %D line (signal).
@@ -33,7 +42,7 @@ func StochD(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	slowK := paramInt(params, "slow_k_period", 3)
 	slowD := paramInt(params, "slow_d_period", 3)
 	_, d := talib.Stoch(data.High, data.Low, data.Close, fastK, slowK, talib.SMA, slowD, talib.SMA)
-	return d, nil
+	return blankFirst(d, stochLookback(fastK, slowK, slowD)), nil
 }
 
 // SlowStochK returns the Slow Stochastic %K line, matching Pine Script's Slow Stochastic study:
@@ -46,7 +55,7 @@ func SlowStochK(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	smoothK := paramInt(params, "smooth_k", 14)
 	smoothD := paramInt(params, "smooth_d", 3)
 	k, _ := talib.Stoch(data.High, data.Low, data.Close, smoothK, 3, talib.SMA, smoothD, talib.SMA)
-	return k, nil
+	return blankFirst(k, stochLookback(smoothK, 3, smoothD)), nil
 }
 
 // SlowStochD returns the Slow Stochastic %D line (signal), matching Pine Script's Slow Stochastic study:
@@ -58,7 +67,7 @@ func SlowStochD(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	smoothK := paramInt(params, "smooth_k", 14)
 	smoothD := paramInt(params, "smooth_d", 3)
 	_, d := talib.Stoch(data.High, data.Low, data.Close, smoothK, 3, talib.SMA, smoothD, talib.SMA)
-	return d, nil
+	return blankFirst(d, stochLookback(smoothK, 3, smoothD)), nil
 }
 
 // StochRsiK returns the Stochastic RSI %K line.
@@ -68,7 +77,7 @@ func StochRsiK(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	fastK := paramInt(params, "fast_k_period", 5)
 	fastD := paramInt(params, "fast_d_period", 3)
 	k, _ := talib.StochRsi(data.Close, period, fastK, fastD, talib.SMA)
-	return k, nil
+	return blankFirst(k, period+stochLookback(fastK, 1, fastD)), nil
 }
 
 // StochRsiD returns the Stochastic RSI %D line.
@@ -78,7 +87,7 @@ func StochRsiD(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	fastK := paramInt(params, "fast_k_period", 5)
 	fastD := paramInt(params, "fast_d_period", 3)
 	_, d := talib.StochRsi(data.Close, period, fastK, fastD, talib.SMA)
-	return d, nil
+	return blankFirst(d, period+stochLookback(fastK, 1, fastD)), nil
 }
 
 // OBV computes On Balance Volume.
@@ -91,7 +100,7 @@ func OBV(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 // Params: timeperiod (int, default 14).
 func MFI(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 14)
-	return talib.Mfi(data.High, data.Low, data.Close, data.Volume, period), nil
+	return blankFirst(talib.Mfi(data.High, data.Low, data.Close, data.Volume, period), period), nil
 }
 
 // Mom computes Momentum (close - close[n]).
@@ -99,7 +108,7 @@ func MFI(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 func Mom(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 10)
 	input := resolveInput(data, params)
-	return talib.Mom(input, period), nil
+	return blankFirst(talib.Mom(input, period), period), nil
 }
 
 // Ad computes Accumulation/Distribution line.
@@ -114,14 +123,14 @@ func Ad(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 // Params: timeperiod (int, default 14).
 func PlusDI(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 14)
-	return talib.PlusDI(data.High, data.Low, data.Close, period), nil
+	return blankFirst(talib.PlusDI(data.High, data.Low, data.Close, period), period), nil
 }
 
 // MinusDI returns the Minus Directional Indicator (-DI, part of ADX system).
 // Params: timeperiod (int, default 14).
 func MinusDI(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 14)
-	return talib.MinusDI(data.High, data.Low, data.Close, period), nil
+	return blankFirst(talib.MinusDI(data.High, data.Low, data.Close, period), period), nil
 }
 
 // Natr returns the Normalized Average True Range (ATR as percentage of close).
@@ -211,7 +220,9 @@ func SLSMA(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	if offset != 0 {
 		slsma = Shift(slsma, offset)
 	}
-	return slsma, nil
+	// A regression of a regression: the outer one's windows hold the inner one's warm-up zeros until bar 2(n−1), and
+	// each shift moves that by offset (warmup.go).
+	return blankFirst(slsma, 2*(length-1)+2*offset), nil
 }
 
 // StdDev returns the rolling standard deviation over the period.
@@ -227,7 +238,7 @@ func StdDev(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 // Params: timeperiod (int, default 14).
 func AroonOsc(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 14)
-	return talib.AroonOsc(data.High, data.Low, period), nil
+	return blankFirst(talib.AroonOsc(data.High, data.Low, period), period), nil
 }
 
 // Cmo returns the Chande Momentum Oscillator.
@@ -235,5 +246,5 @@ func AroonOsc(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 func Cmo(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 14)
 	input := resolveInput(data, params)
-	return talib.Cmo(input, period), nil
+	return blankFirst(talib.Cmo(input, period), period), nil
 }
