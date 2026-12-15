@@ -9,7 +9,12 @@ name: Server universe refresh (FactSet screen → stock_metadata)
 #      Global Universe joins with), lists what it would add and update, and runs
 #      stockalert/migration/refresh_stock_universe.sql inside a transaction it
 #      rolls back (counts before and after).
-#   3. Read the report, then run it again with mode=apply.
+#   3. Read the report, then run it again with mode=apply. The log has its
+#      summary (counts, the first symbols added or not in the screen); the full
+#      stage.csv and report.json are uploaded only while the repo is private,
+#      since a public repo's artifacts are anyone's (public since 2026-12-15).
+#      For the full lists, run scripts/universe-refresh.ts locally on a copy of
+#      the listings.
 # It only adds and updates listings. A listing the screen no longer has is left
 # as it is (reported); retiring one is a reviewed migration, as 017-021 were.
 # A symbol with stored bars and no listing was retired by one of those: it stays
@@ -79,7 +84,10 @@ jobs:
             ${READD:+--readd "$READD"} \
             --out "$RUNNER_TEMP/stage.csv" --report "$RUNNER_TEMP/report.json"
 
+      # Only while the repo is private: stage.csv is every listing built from the
+      # FactSet screen, and a public repo's artifacts are anyone's to download.
       - uses: actions/upload-artifact@v4
+        if: github.event.repository.private == true
         with:
           name: universe-refresh-${{ github.event.inputs.mode }}
           path: |
