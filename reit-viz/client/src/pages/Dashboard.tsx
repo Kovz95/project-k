@@ -2316,6 +2316,8 @@ export default function Dashboard() {
     const handler = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)
         return;
+      // The Scanner's scan view covers Charts: its keys mustn't step or undo the layout underneath.
+      if (scanChart) return;
       if ((e.ctrlKey || e.metaKey) && (e.key === "z" || e.key === "Z") && !e.shiftKey) {
         e.preventDefault();
         undoLayout();
@@ -2329,7 +2331,7 @@ export default function Dashboard() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [navigateTicker, undoLayout]);
+  }, [navigateTicker, undoLayout, scanChart]);
 
   // Pending ticker from URL (set before tickerList loads)
   const pendingTickerRef = useRef<string | null>(null);

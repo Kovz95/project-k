@@ -168,6 +168,8 @@ test("wiring: the Scanner's chart icon opens the scan view, Charts mounts it ove
   assert.match(dash, /\{scanChart && \(\s*<div className="absolute inset-0 z-40 bg-background">\s*<ScanChartView/);
   // The view sits OVER ChartArea, which stays mounted: unmounting it would let autosave write an empty layout.
   assert.match(dash, /<\/div>\s*\)\}\s*<ChartArea/);
+  // Charts' arrow keys and Ctrl+Z would step or undo the hidden layout under the view.
+  assert.match(dash, /if \(scanChart\) return;[\s\S]{0,600}navigateTicker\("next"\)[\s\S]{0,300}\}, \[navigateTicker, undoLayout, scanChart\]\);/);
   const view = fs.readFileSync(path.join(root, "client/src/stock-alerts/viz/scan-chart/ScanChartView.tsx"), "utf8");
   assert.match(view, /getIndicatorSeries\(\{\s*ticker: spec\.ticker,\s*ticker2: spec\.ticker2,/);
   const action = fs.readFileSync(path.join(root, "server/stockAlerts/actions/scanner-actions.ts"), "utf8");
