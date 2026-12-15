@@ -131,8 +131,19 @@ function drawn(c: Call): HandoffIndicator | string {
     case "harsi_charts_rsi": case "harsi_charts_color": case "harsi_charts_flip":
       return registry("harsi", { rsiLength: p(0, 14, "timeperiod", "period"), candleSmoothing: p(1, 1, "candle_smoothing"), stochFit: p(2, 80, "scale") });
   }
-  if (c.name.startsWith("ichimoku_") && !c.positional.length && !Object.keys(c.named).length) {
-    return registry("ichimoku", { conv: 9, base: 26, spanB: 52, displacement: 26 });
+  if (c.name.startsWith("ichimoku_")) {
+    // Add Alert writes ichimoku_conversion(periods=9), ichimoku_base(periods=26) and the cloud's
+    // (conversion_periods=9, base_periods=26, span_b_periods=52, displacement=26, visual=True).
+    const known = new Set(["periods", "conversion_periods", "base_periods", "span_b_periods", "displacement", "visual"]);
+    if (!c.positional.length && Object.keys(c.named).every((k) => known.has(k))) {
+      const n = (k: string, d: number) => num(c.named[k], d);
+      return registry("ichimoku", {
+        conv: c.name === "ichimoku_conversion" ? n("periods", n("conversion_periods", 9)) : n("conversion_periods", 9),
+        base: c.name === "ichimoku_base" ? n("periods", n("base_periods", 26)) : n("base_periods", 26),
+        spanB: n("span_b_periods", 52),
+        displacement: n("displacement", 26),
+      });
+    }
   }
   if (c.name.startsWith("macd_sr_") && p(3, 6, "lookback") === 6 && !c.named.ma_type && !c.named.signal_ma_type) {
     return registry("macdsr", { fast: p(0, 12, "fast", "fast_period"), slow: p(1, 26, "slow", "slow_period"), signal: p(2, 9, "signal", "signal_period") });
@@ -141,6 +152,43 @@ function drawn(c: Call): HandoffIndicator | string {
 }
 
 // ── An alert's conditions ───────────────────────────────────────────────────
+
+/** One indicator a condition reads: the engine function, and what Charts draws for it (a name when nothing). */
+export interface ConditionCall {
+  name: string;
+  /** The `_weekly` on `ema(20)_weekly[-1]`. */
+  timeframe?: string;
+  drawn: HandoffIndicator | string;
+}
+
+/** Every indicator one condition reads (transforms left out, the shorthand forms spelled out). */
+export function conditionCalls(raw: string): ConditionCall[] {
+  const lower = raw.trim().toLowerCase();
+  if (!lower) return [];
+  // The shorthand forms (stockalert/expr/catalog.go): MACD is 12/26/9, the bands 20 / 2.
+  if (/^macd_(bullish_crossover|bearish_crossover|histogram_positive)\b/.test(lower)) {
+    return [{ name: "macd", drawn: { kind: "builtin", key: "macd", params: { fast: 12, slow: 26, signal: 9 } } }];
+  }
+  if (/^price_(above_upper|below_lower)_band\b/.test(lower)) {
+    return [{ name: "bbands", drawn: { kind: "builtin", key: "bollinger", params: { period: 20, mult: 2 } } }];
+  }
+  const ma = (type: string, period: number): ConditionCall => {
+    const t = type.toLowerCase();
+    return { name: t, drawn: MA_SET.has(t) ? { kind: "ma", maType: t, period } : t.toUpperCase() };
+  };
+  // "price_above_ma: 200 (SMA)", "ma_crossover: 50 > 200"
+  const price = /^price_(?:above|below|cross_above|cross_below)_ma:\s*(\d+)\s*(?:\(\s*(\w+)\s*\))?/.exec(lower);
+  if (price) return [ma(price[2] ?? "sma", num(price[1], 200))];
+  const cross = /^ma_cross(?:over|under):\s*(\d+)\s*[<>]\s*(\d+)\s*(?:\(\s*(\w+)\s*\))?/.exec(lower);
+  if (cross) return [ma(cross[3] ?? "sma", num(cross[1], 50)), ma(cross[3] ?? "sma", num(cross[2], 200))];
+  const rsi = /^rsi_(oversold|overbought)\b(?:.*\((\d+)\))?/.exec(lower);
+  if (rsi) return [{ name: "rsi", drawn: { kind: "builtin", key: "rsi", params: { period: num(rsi[2], 14) } } }];
+
+  const calls = callsIn(lower);
+  if (calls.length) return calls.filter((c) => !TRANSFORMS.has(c.name)).map((c) => ({ name: c.name, ...(c.timeframe ? { timeframe: c.timeframe } : {}), drawn: drawn(c) }));
+  const name = /^([a-z_]+?)(?:_(?:hourly|daily|weekly|monthly))?(?:\(|:|\[|\s|$)/.exec(lower)?.[1];
+  return name && !["close", "open", "high", "low", "volume"].includes(name) ? [{ name, drawn: name.toUpperCase() }] : [];
+}
 
 export function conditionIndicators(conditions: string[], timeframe?: string): ConditionIndicators {
   const out: HandoffIndicator[] = [];
@@ -151,43 +199,10 @@ export function conditionIndicators(conditions: string[], timeframe?: string): C
     const key = JSON.stringify(withFreq);
     if (!out.some((x) => JSON.stringify(x) === key)) out.push(withFreq);
   };
-  const ma = (type: string, ...periods: number[]) => {
-    const t = type.toLowerCase();
-    if (MA_SET.has(t)) for (const period of periods) add({ kind: "ma", maType: t, period });
-    else omitted.add(t.toUpperCase());
-  };
-
   for (const raw of conditions) {
-    const lower = raw.trim().toLowerCase();
-    if (!lower) continue;
-
-    // The shorthand forms (stockalert/expr/catalog.go): MACD is 12/26/9, the bands 20 / 2.
-    if (/^macd_(bullish_crossover|bearish_crossover|histogram_positive)\b/.test(lower)) {
-      add({ kind: "builtin", key: "macd", params: { fast: 12, slow: 26, signal: 9 } });
-      continue;
-    }
-    if (/^price_(above_upper|below_lower)_band\b/.test(lower)) {
-      add({ kind: "builtin", key: "bollinger", params: { period: 20, mult: 2 } });
-      continue;
-    }
-    // "price_above_ma: 200 (SMA)", "ma_crossover: 50 > 200"
-    const price = /^price_(?:above|below|cross_above|cross_below)_ma:\s*(\d+)\s*(?:\(\s*(\w+)\s*\))?/.exec(lower);
-    if (price) { ma(price[2] ?? "sma", num(price[1], 200)); continue; }
-    const cross = /^ma_cross(?:over|under):\s*(\d+)\s*[<>]\s*(\d+)\s*(?:\(\s*(\w+)\s*\))?/.exec(lower);
-    if (cross) { ma(cross[3] ?? "sma", num(cross[1], 50), num(cross[2], 200)); continue; }
-    const rsi = /^rsi_(oversold|overbought)\b(?:.*\((\d+)\))?/.exec(lower);
-    if (rsi) { add({ kind: "builtin", key: "rsi", params: { period: num(rsi[2], 14) } }); continue; }
-
-    const calls = callsIn(lower);
-    for (const c of calls) {
-      if (TRANSFORMS.has(c.name)) continue;
-      const d = drawn(c);
-      if (typeof d === "string") omitted.add(d);
-      else add(d, c.timeframe ?? timeframe);
-    }
-    if (!calls.length) {
-      const name = /^([a-z_]+?)(?:_(?:hourly|daily|weekly|monthly))?(?:\(|:|\[|\s|$)/.exec(lower)?.[1];
-      if (name && !["close", "open", "high", "low", "volume"].includes(name)) omitted.add(name.toUpperCase());
+    for (const c of conditionCalls(raw)) {
+      if (typeof c.drawn === "string") omitted.add(c.drawn);
+      else add(c.drawn, c.timeframe ?? timeframe);
     }
   }
   return { indicators: out, omitted: [...omitted] };

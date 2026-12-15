@@ -1255,11 +1255,19 @@ func (s *Server) GetIndicatorSeries(ctx context.Context, req *pricev1.GetIndicat
 	if bars := expr.RequiredHistoryBars(req.GetConditions()); bars > 0 {
 		ctx = context.WithValue(ctx, scanHistoryBarsKey{}, bars)
 	}
+	// Where the scan's own window starts now. full_history loads from the start
+	// of the database instead, and each bar is then judged on the window the
+	// scan would have had (scanWindows).
+	scanFrom := scanSince(ctx, key, scanDefaultDays(key))
+	loadCtx := ctx
+	if req.GetFullHistory() {
+		loadCtx = context.WithValue(ctx, scanSinceKey{}, time.Date(1990, 1, 1, 0, 0, 0, 0, time.UTC))
+	}
 	var data *indicator.OHLCV
 	if ticker2 != "" {
-		data = s.loadRatioOHLCVForKey(ctx, q, ticker, ticker2, key)
+		data = s.loadRatioOHLCVForKey(loadCtx, q, ticker, ticker2, key)
 	} else {
-		data = s.loadOHLCVForKey(ctx, q, ticker, key)
+		data = s.loadOHLCVForKey(loadCtx, q, ticker, key)
 	}
 	if data == nil || data.Len() == 0 {
 		return &pricev1.GetIndicatorSeriesResponse{ErrorMessage: "no price data for " + name}, nil
@@ -1282,9 +1290,16 @@ func (s *Server) GetIndicatorSeries(ctx context.Context, req *pricev1.GetIndicat
 		start = n - maxBars
 	}
 
+	scanStart := firstBarFrom(data.Dates, scanFrom, key)
+	var windows []int
+	if scanStart > 0 {
+		windows = scanWindows(data.Dates, scanStart, int(math.Ceil(time.Since(scanFrom).Hours()/24)))
+	}
+
 	ctxMap := map[string]interface{}{"ticker": ticker}
 	// An operand of another timeframe (rsi(14)_weekly[-1]) reads that timeframe's
-	// bars, loaded as the scan loads them (scanOneTicker, scanOnePair).
+	// bars, loaded as the scan loads them (scanOneTicker, scanOnePair): its own
+	// window, even with full_history (a bar before it has no such reading).
 	if refTFs := alertpkg.ReferencedTimeframesFromStrings(req.GetConditions(), key); len(refTFs) > 0 {
 		tfData := map[string]*indicator.OHLCV{key: data}
 		for _, tf := range refTFs {
@@ -1301,7 +1316,7 @@ func (s *Server) GetIndicatorSeries(ctx context.Context, req *pricev1.GetIndicat
 		ctxMap[expr.CrossTimeframeDataKey] = tfData
 	}
 	eval := expr.NewEvaluator(indicator.NewDefaultRegistry())
-	series, traces := indicatorChart(eval, data, req.GetConditions(), ctxMap, start)
+	series, traces := indicatorChart(eval, data, req.GetConditions(), ctxMap, start, windows)
 
 	bars := make([]*pricev1.PriceRow, 0, data.Len()-start)
 	for i := start; i < data.Len(); i++ {
@@ -1315,15 +1330,60 @@ func (s *Server) GetIndicatorSeries(ctx context.Context, req *pricev1.GetIndicat
 			Volume: int64(data.Volume[i]),
 		})
 	}
-	return &pricev1.GetIndicatorSeriesResponse{Bars: bars, Series: series, Conditions: traces}, nil
+	return &pricev1.GetIndicatorSeriesResponse{Bars: bars, Series: series, Conditions: traces, ScanStart: int32(max(scanStart-start, 0))}, nil
 }
 
-// indicatorChart computes, on the bars a scan reads, the line of every
-// indicator its conditions use, and each condition's answer on every bar from
-// `start` on. A bar is judged the way scanOneTicker and scanOnePair judge it:
-// on the bars up to and including it. Series and answers come back trimmed to
-// the bars from `start`.
-func indicatorChart(eval *expr.Evaluator, data *indicator.OHLCV, conditions []string, ctxMap map[string]interface{}, start int) ([]*pricev1.IndicatorSeries, []*pricev1.ConditionTrace) {
+// scanDefaultDays is how far back RunScan loads a timeframe.
+func scanDefaultDays(key string) int {
+	switch key {
+	case "hourly":
+		return scanLookbackDaysHourly
+	case "weekly":
+		return scanLookbackDaysWeekly
+	case "monthly":
+		return scanLookbackDaysMonthly
+	default:
+		return scanLookbackDaysDaily
+	}
+}
+
+// firstBarFrom is the first bar the scan's loader would return for a start of
+// since: dated on or after since's day (its date query), or for hourly at or
+// after since. len(dates) when none is.
+func firstBarFrom(dates []string, since time.Time, key string) int {
+	day := since.Format("2006-01-02")
+	for i, d := range dates {
+		if key == "hourly" {
+			if at, err := barTime(d); err == nil && !at.Before(since) {
+				return i
+			}
+			continue
+		}
+		if len(d) >= 10 && d[:10] >= day {
+			return i
+		}
+	}
+	return len(dates)
+}
+
+// scanWindows gives, for every bar, the first bar of the window it is judged
+// on: from scanStart on, the scan's own window (the bars the scan read, so a
+// bar there reads exactly as RunScan reads it); before it, a trailing window
+// of days, as GetConditionHistory judges a past bar.
+func scanWindows(dates []string, scanStart, days int) []int {
+	out := windowStarts(dates, days)
+	for i := scanStart; i < len(out); i++ {
+		out[i] = scanStart
+	}
+	return out
+}
+
+// indicatorChart computes the line of every indicator the conditions use over
+// all the bars, and each condition's answer and operand readings on every bar
+// from `start` on. A bar is judged the way scanOneTicker and scanOnePair judge
+// it: on the bars up to and including it, from windows[i] (nil: from the first
+// bar). Series and answers come back trimmed to the bars from `start`.
+func indicatorChart(eval *expr.Evaluator, data *indicator.OHLCV, conditions []string, ctxMap map[string]interface{}, start int, windows []int) ([]*pricev1.IndicatorSeries, []*pricev1.ConditionTrace) {
 	n := data.Len()
 	if start < 0 || start > n {
 		start = 0
@@ -1354,20 +1414,42 @@ func indicatorChart(eval *expr.Evaluator, data *indicator.OHLCV, conditions []st
 			continue
 		}
 		tr := &pricev1.ConditionTrace{Condition: c, Passes: make([]bool, n-start)}
-		if cops, err := expr.ExtractIndicatorOperands([]string{c}); err == nil {
-			for _, op := range cops {
-				tr.Operands = append(tr.Operands, expr.OperandLabel(op))
-			}
+		cops, _ := expr.ExtractIndicatorOperands([]string{c})
+		for _, op := range cops {
+			tr.Operands = append(tr.Operands, expr.OperandLabel(op))
+			tr.Readings = append(tr.Readings, &pricev1.OperandReading{Operand: expr.OperandLabel(op), Values: make([]float64, n-start)})
 		}
 		for i := start; i < n; i++ {
+			from := 0
+			if windows != nil {
+				from = windows[i]
+			}
 			view := data
-			if i != n-1 {
-				view = data.Slice(i + 1)
+			if from != 0 || i != n-1 {
+				view = barsBetween(data, from, i+1)
 			}
 			ok, err := eval.EvalConditionList(view, []string{c}, "AND", ctxMap)
 			tr.Passes[i-start] = err == nil && ok
+			for k, op := range cops {
+				tr.Readings[k].Values[i-start] = lastReading(eval, view, op, ctxMap)
+			}
 		}
 		traces = append(traces, tr)
 	}
 	return series, traces
+}
+
+// lastReading is an operand's value on the last bar of view, NaN when it has
+// none (go-talib's warm-up zeros, as the lines above treat them).
+func lastReading(eval *expr.Evaluator, view *indicator.OHLCV, op *expr.Operand, ctxMap map[string]interface{}) float64 {
+	vals, err := eval.ComputeOperandSeries(view, op, ctxMap)
+	if err != nil || len(vals) == 0 || len(vals) != view.Len() {
+		return math.NaN()
+	}
+	for _, v := range vals {
+		if v != 0 {
+			return vals[len(vals)-1]
+		}
+	}
+	return math.NaN()
 }

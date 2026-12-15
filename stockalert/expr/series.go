@@ -80,7 +80,7 @@ func ExtractIndicatorOperands(conditions []string) ([]*Operand, error) {
 }
 
 // operandKey is a stable identity for an indicator operand (canonical name +
-// sorted params), used to de-duplicate repeated references across conditions.
+// sorted params + timeframe), used to de-duplicate repeated references across conditions.
 func operandKey(op *Operand) string {
 	keys := make([]string, 0, len(op.Params))
 	for k := range op.Params {
@@ -92,13 +92,26 @@ func operandKey(op *Operand) string {
 	for _, k := range keys {
 		fmt.Fprintf(&b, "|%s=%s", k, formatParam(op.Params[k]))
 	}
+	// ema(20) and ema(20)_weekly are two operands (two lines on a chart, two values in a scan row).
+	if op.Timeframe != "" {
+		b.WriteString("|@" + op.Timeframe)
+	}
 	return b.String()
 }
 
 // OperandLabel builds a concise human label for an indicator operand, e.g.
 // "rsi(14)", "sma(50)", "harsi_close(14)", "macd_line(12,26,9)". Falls back to
 // a generic name(k=v, ...) form, or the bare name when there are no params.
+// A cross-timeframe operand keeps its suffix ("ema(20)_weekly"), so it isn't
+// named like the same indicator on the chart's own bars.
 func OperandLabel(op *Operand) string {
+	if op.Timeframe != "" {
+		return operandLabel(op) + "_" + op.Timeframe
+	}
+	return operandLabel(op)
+}
+
+func operandLabel(op *Operand) string {
 	name := strings.ToLower(op.Indicator)
 	// Two-operand transforms (crossover family, convergence family): render as
 	// name(a, b[, length]) so e.g. bars_to_cross(Close, sma(200), 3) and

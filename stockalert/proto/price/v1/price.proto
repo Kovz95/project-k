@@ -334,6 +334,11 @@ message GetIndicatorSeriesRequest {
   repeated string conditions = 3;  // serialized expression strings from the scan
   int32 max_bars = 4;              // trailing window to return; 0 = server default
   string ticker2 = 5;              // set for a ratio: ticker / ticker2, built the way the scan builds it
+  // Load every bar the database holds instead of the scan's own window. Each bar
+  // is still judged on the bars the scan would have had: inside the scan's
+  // window on the scan's own (so the last bars read exactly as the scan read
+  // them), before it on its own trailing window of the same length.
+  bool full_history = 6;
 }
 
 // ConditionTrace is one of the request's conditions judged on every returned
@@ -342,6 +347,16 @@ message ConditionTrace {
   string condition = 1;
   repeated string operands = 2;    // labels of the series it reads (IndicatorSeries.label)
   repeated bool passes = 3;        // aligned to bars: true where the condition held
+  // Each operand's value on every bar, from the same bars its answer came from
+  // (the scan's reading). With full_history a long average drawn over all the
+  // history can differ from it; this is the one the scan saw.
+  repeated OperandReading readings = 4;
+}
+
+// OperandReading is one operand's value on every returned bar.
+message OperandReading {
+  string operand = 1;              // as in ConditionTrace.operands
+  repeated double values = 2;      // aligned to bars; NaN where un-computable
 }
 
 // IndicatorSeries is one bar-aligned indicator line.
@@ -356,6 +371,9 @@ message GetIndicatorSeriesResponse {
   repeated IndicatorSeries series = 2;
   string error_message = 3;        // set if the request failed
   repeated ConditionTrace conditions = 4;  // one per request condition, in order
+  // Index in bars of the first bar of the scan's own window (0 unless
+  // full_history loaded more).
+  int32 scan_start = 5;
 }
 
 // --- Response-analog detail (the past legs behind an ind_response_* value) ---

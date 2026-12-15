@@ -125,12 +125,16 @@ first line still names the Next file they came from. How it fits together:
     with its scan.
     - The core is `viz/scan-alerts.ts`; the server action is `vizActions/scan-alert-actions.ts`.
     - Tests: `scan-alerts`, and `scripts/test-alert-adapters.ts`.
-  - **Scan → Charts** (`reit-viz/docs/scan-to-charts-plan.md`, §7 = as built). The Scanner results' chart icon
-    (`viz/scan-chart/scan-chart-link.tsx`) opens the scan's own view on Charts (`viz/scan-chart/ScanChartView.tsx`,
-    laid over Charts' layout, which stays loaded and saving): one chart per timeframe the scan read, hourly included,
-    on the engine's bars (a pair's ratio via `GetIndicatorSeries.ticker2`), with the engine's own lines and its
-    pass/fail per condition per bar (`ConditionTrace`), never Charts' indicators. So its numbers are the scan's: keep
-    it that way. Pure parts and the sessionStorage hand-off in `viz/scan-charts.ts`. Tests: `scan-charts`, and
+  - **Scan → Charts** (`reit-viz/docs/scan-to-charts-plan.md` §7, and `scan-view-full-charts-plan.md` §7 for
+    Charts' own charts). The Scanner results' chart icon (`viz/scan-chart/scan-chart-link.tsx`) opens the scan's own
+    view on Charts (`viz/scan-chart/ScanChartView.tsx`, laid over Charts' layout, which stays loaded and saving): one
+    Charts `ChartPane` per timeframe the scan read, hourly included, on every bar the engine holds
+    (`GetIndicatorSeries.full_history`; a pair's ratio via `ticker2`), each bar read on the window the scan would have
+    loaded, with its pass/fail per condition per bar (`ConditionTrace`). A condition is drawn as Charts' own indicator
+    only where `indicatorCatalog.json` says `same` (`viz/scan-presets.ts`), else as the engine's line. The strip's
+    numbers are the scan's: keep it that way. Each chart's time axis is the scan's own bars (`spacerTimes`), never
+    viz's daily date list. Added indicators are remembered per timeframe (`scan-view:v1`), drawings aren't. Pure parts
+    and the sessionStorage hand-off in `viz/scan-charts.ts`. Tests: `scan-charts`, `scan-presets`, and
     `go test ./apps/grpc/price_service` (`TestIndicatorChart*`).
   - **One indicator list** (`reit-viz/docs/indicator-set-parity-plan.md`): `reit-viz/shared/indicatorCatalog.json`
     names every alert-engine function and every Charts indicator, and whether the two give the same numbers

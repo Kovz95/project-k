@@ -99,8 +99,21 @@ export function paneConditions(p: ScanChartPane): string[] {
 
 export interface ScanChartBar { time: string | null; open: number; high: number; low: number; close: number; volume: number }
 export interface ScanChartLine { label: string; pane: string; values: (number | null)[] }
-export interface ScanChartTrace { condition: string; operands: string[]; passes: boolean[] }
-export interface ScanChartData { bars: ScanChartBar[]; series: ScanChartLine[]; conditions: ScanChartTrace[] }
+export interface ScanChartTrace {
+  condition: string;
+  operands: string[];
+  passes: boolean[];
+  /** Each operand's value on every bar, judged on that bar's own trailing scan window (the scan's own on the read
+   *  bar), in the order of `operands`. Absent from an engine older than the full-history charts. */
+  readings?: { operand: string; values: (number | null)[] }[];
+}
+export interface ScanChartData {
+  bars: ScanChartBar[];
+  series: ScanChartLine[];
+  conditions: ScanChartTrace[];
+  /** Where the scan's own bars start (0 unless the whole history was loaded). */
+  scanStart?: number;
+}
 
 /**
  * The bar the scan read on this chart. A normal scan reads the last bar of every timeframe. A look-back match
@@ -188,14 +201,17 @@ export interface ScanChartReading {
   values: { label: string; value: number | null }[];
 }
 
+/** Each condition's answer and readings on one bar: the engine's own trailing-window readings when it sent them
+ *  (what the scan read), else the value of the line drawn there. */
 export function readingsAt(data: ScanChartData, idx: number): ScanChartReading[] {
   const byLabel = new Map(data.series.map((s) => [s.label, s.values]));
+  const clean = (v: number | null | undefined) => (v === undefined || v === null || !Number.isFinite(v) ? null : v);
   return data.conditions.map((t) => ({
     condition: t.condition,
     passed: idx >= 0 && idx < t.passes.length ? t.passes[idx] : null,
-    values: t.operands.map((label) => {
-      const v = byLabel.get(label)?.[idx];
-      return { label, value: v === undefined || v === null || !Number.isFinite(v) ? null : v };
+    values: t.operands.map((label, k) => {
+      const own = t.readings?.[k];
+      return { label, value: clean(own && own.operand === label ? own.values[idx] : byLabel.get(label)?.[idx]) };
     }),
   }));
 }

@@ -36,6 +36,23 @@ func TestExtractIndicatorOperands(t *testing.T) {
 	}
 }
 
+// A cross-timeframe operand is named with its suffix: on a daily chart, ema(20) and ema(20)_weekly are two lines.
+func TestOperandLabelKeepsTimeframe(t *testing.T) {
+	ops, err := ExtractIndicatorOperands([]string{"ema(20)[-1] > ema(20)_weekly[-1]", "rsi(14)_hourly[-1] < 30"})
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	got := map[string]bool{}
+	for _, op := range ops {
+		got[OperandLabel(op)] = true
+	}
+	for _, want := range []string{"ema(20)", "ema(20)_weekly", "rsi(14)_hourly"} {
+		if !got[want] {
+			t.Errorf("missing %q; got %v", want, got)
+		}
+	}
+}
+
 func TestPaneFor(t *testing.T) {
 	cases := []struct {
 		name        string

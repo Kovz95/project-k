@@ -66,8 +66,6 @@ import {
   Globe,
   Megaphone,
   CircleDollarSign,
-  Magnet,
-  Rows3,
   Save,
   Trash2,
   X,
@@ -100,6 +98,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
+import { DrawToolControls, RangeButtons } from "@/components/DrawToolbar";
 import { consumeResearchOrigin, goBackToResearch } from "@/lib/researchReturn";
 import { consumeIndicatorHandoff, writeIndicatorHandoff, handoffSeriesLabel } from "@/lib/chartIndicatorHandoff";
 import { getMaLines, setMaLines, MA_KEYS, type MaKey } from "./ChartPane";
@@ -1571,14 +1570,6 @@ export default function ChartArea({
   }, [rowFracs, colFracs]);
 
   // Drawing tools
-  const drawTools = [
-    { id: "hline", label: "H-Line" },
-    { id: "trendline", label: "Trendline" },
-    { id: "measure", label: "Measure" },
-    { id: "freehand", label: "Freehand" },
-    { id: "eraser", label: "Eraser" },
-    { id: "fractal-anchor", label: "As-of Anchor" },
-  ];
 
   // Click a candle (with the As-of Anchor tool active) to set the as-of date for
   // that pane's Fractal Trendlines (auto-enabled if off, using the period +
@@ -2603,21 +2594,7 @@ export default function ChartArea({
         <div className="mx-1 w-px h-4 bg-border" />
 
         {/* Time ranges */}
-        <div className="flex gap-0.5">
-          {/* ChartPane resolves each label (counted back from the pane's last data date). */}
-          {["1M", "3M", "6M", "YTD", "1Y", "2Y", "3Y", "5Y", "10Y", "Max"].map((range) => (
-            <Button
-              key={range}
-              variant={timeRange === range ? "default" : "ghost"}
-              size="sm"
-              className="h-6 px-1.5 text-[11px]"
-              onClick={() => setTimeRange(range)}
-              data-testid={`range-${range}`}
-            >
-              {range}
-            </Button>
-          ))}
-        </div>
+        <RangeButtons value={timeRange} onChange={setTimeRange} />
 
 
 
@@ -2991,134 +2968,19 @@ export default function ChartArea({
             Pairs & Formula › Pair Math › Output = Correlation (incl. the
             computed "Attr: …" legs). The old Correlation panel duplicated it. */}
 
-        {/* Draw tools */}
-        <Select
-          value={activeTool}
-          onValueChange={(v) => setActiveTool(v)}
-        >
-          <SelectTrigger
-            className={`h-6 text-[11px] w-auto min-w-[120px] ${activeTool !== "none" ? "border-primary text-primary" : ""}`}
-            data-testid="draw-menu"
-          >
-            <SelectValue placeholder="Draw" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="none">No tool</SelectItem>
-            {drawTools.map((t) => (
-              <SelectItem key={t.id} value={t.id}>{t.label}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        {activeTool !== "none" && activeTool !== "eraser" && activeTool !== "measure" && (
-          <input
-            type="color"
-            value={drawColor}
-            onChange={(e) => setDrawColor(e.target.value)}
-            className="w-5 h-5 rounded cursor-pointer border-0 p-0"
-            title="Drawing color"
-          />
-        )}
-
-        {/* Single pane vs. all panes — applies to every drawing/measure tool */}
-        {activeTool !== "none" && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className={`h-6 px-2 text-[11px] gap-1 ${drawAll ? "border border-primary text-primary" : "text-muted-foreground"}`}
-            onClick={() => setDrawAll((v) => !v)}
-            title={drawAll ? "All panes — this tool applies to every pane at the same spot" : "Single pane — this tool applies only to the pane you click. Turn on to apply to all panes at once."}
-            data-testid="draw-all-toggle"
-          >
-            <Rows3 className="w-3 h-3" />
-            {drawAll ? "All panes" : "Single pane"}
-          </Button>
-        )}
-
-        {activeTool === "measure" && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className={`h-6 px-2 text-[11px] gap-1 ${measureShade ? "border border-primary text-primary" : "text-muted-foreground"}`}
-            onClick={() => setMeasureShade((v) => !v)}
-            title={measureShade ? "Hide shaded rectangle" : "Show shaded rectangle"}
-            data-testid="measure-shade-toggle"
-          >
-            <span
-              className="inline-block w-3 h-3 rounded-sm border"
-              style={{
-                borderColor: "currentColor",
-                background: measureShade ? "rgba(8,153,129,0.35)" : "transparent",
-              }}
-            />
-            Shade
-          </Button>
-        )}
-
-        {activeTool === "measure" && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className={`h-6 px-2 text-[11px] gap-1 ${measureMagnet ? "border border-primary text-primary" : "text-muted-foreground"}`}
-            onClick={() => setMeasureMagnet((v) => !v)}
-            title={measureMagnet ? "Magnet on — snapping to data points" : "Magnet off — free placement"}
-            data-testid="measure-magnet-toggle"
-          >
-            <Magnet className="w-3 h-3" />
-            Magnet
-          </Button>
-        )}
-
-        {activeTool === "measure" && (
-          // Open blank space past the last bar to drag a measurement into (drag-pan
-          // is off while a tool is armed). Holding a drag at the right edge also
-          // keeps extending it. See docs/measure-future-plan.md.
-          <div className="flex items-center gap-0.5" data-testid="measure-room">
-            <span
-              className="text-[10px] text-muted-foreground mr-0.5"
-              title="Open empty space past the last bar so you can measure into the future (or hold a measure drag at the right edge)"
-            >
-              Room ahead
-            </span>
-            {[100, 250, 500].map((n) => (
-              <Button
-                key={n}
-                variant="ghost"
-                size="sm"
-                className="h-6 px-1.5 text-[11px] text-muted-foreground hover:text-primary"
-                onClick={() => window.dispatchEvent(new CustomEvent("reit-viz-measure-room", { detail: { bars: n } }))}
-                title={`Show ${n} empty bars past the last bar`}
-                data-testid={`measure-room-${n}`}
-              >
-                +{n}
-              </Button>
-            ))}
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-6 px-1.5 text-[11px] text-muted-foreground hover:text-primary"
-              onClick={() => window.dispatchEvent(new CustomEvent("reit-viz-measure-room", { detail: { bars: 0 } }))}
-              title="Back to the normal right margin"
-              data-testid="measure-room-0"
-            >
-              <X className="w-3 h-3" />
-            </Button>
-          </div>
-        )}
-
-        {activeTool === "measure" && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-6 px-2 text-[11px] gap-1 text-muted-foreground hover:text-destructive"
-            onClick={() => window.dispatchEvent(new CustomEvent("reit-viz-measure-clear"))}
-            title="Clear all measurements"
-            data-testid="measure-clear"
-          >
-            <Trash2 className="w-3 h-3" />
-            Clear
-          </Button>
-        )}
+        {/* Draw tools (shared with the scan view: DrawToolbar.tsx) */}
+        <DrawToolControls
+          activeTool={activeTool}
+          onTool={setActiveTool}
+          drawColor={drawColor}
+          onDrawColor={setDrawColor}
+          drawAll={drawAll}
+          onDrawAll={setDrawAll}
+          measureShade={measureShade}
+          onMeasureShade={setMeasureShade}
+          measureMagnet={measureMagnet}
+          onMeasureMagnet={setMeasureMagnet}
+        />
 
         {activeTool === "fractal-anchor" && (
           <div className="flex items-center gap-0.5" data-testid="fractal-toolbar">

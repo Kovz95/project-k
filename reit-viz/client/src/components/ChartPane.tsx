@@ -536,6 +536,9 @@ export interface ActiveIndicators {
    *  Keys not listed keep their natural order after the listed ones; "ovl:"
    *  panes always follow their source pane and are never listed here. */
   subPaneOrder?: string[];
+  /** Extra dashed levels per sub-pane (subKey → values), beside the pane's own (RSI 70/30): the
+   *  numbers a scan's conditions compare with, drawn by the scan view. */
+  subLevels?: Record<string, number[]>;
 }
 
 /** Resolve the MA line instances (period + frequency) for one MA type.
@@ -795,7 +798,18 @@ type DrawSpec = {
 // shared across every ChartPane (same module). A pane that mounts *after* a drawing
 // was made reads this to catch up, so newly-added panes get the drawings too.
 // Kept in sync at the create / delete / clear-all choke points below.
-const allPanesDrawings = new Map<string, DrawSpec>();
+// The "all panes" drawing registry, one per host scope (Charts: ""). A host
+// that lays its own panes over Charts (the Scanner's scan view) passes an
+// eventScope, so neither picks up the other's drawings.
+const drawingRegistries = new Map<string, Map<string, DrawSpec>>();
+function drawingRegistry(scope: string): Map<string, DrawSpec> {
+  let r = drawingRegistries.get(scope);
+  if (!r) {
+    r = new Map();
+    drawingRegistries.set(scope, r);
+  }
+  return r;
+}
 
 // A right-click "delete on all panes" target: identify the same drawing on every
 // pane by its shared group id, or (for lines drawn independently per pane) by its
@@ -847,6 +861,11 @@ interface ChartPaneProps {
    *  nothing (bare keys preserved). Must match the IndicatorsPanel's
    *  patternsScope so the panel edits the same key this pane reads. */
   patternsScope?: string;
+  /** The panes this one talks to: drawing, measuring and crosshair-leave
+   *  broadcasts carry it, and a pane only hears its own scope's. Charts passes
+   *  nothing (""). The Scanner's scan view, laid over Charts, passes "scan", so
+   *  "all panes" drawings, Clear and measurements stay on its own charts. */
+  eventScope?: string;
   /** No "estimates held from here" line (wall tiles: too small, the wall's header has the dates). */
   hideValuationAsOf?: boolean;
   /** Daily-axis floor on px per bar (default 1). Small hosts (wall tiles)
@@ -934,6 +953,14 @@ interface ChartPaneProps {
   showQuarterShading?: boolean;
   /** Macro regime bands (Charts toolbar › Regime shading; lib/regimeShading). */
   regimeBands?: RegimeBand[] | null;
+  /** Sub-panes of lines the host computed (the scan view's engine lines). */
+  suppliedPanes?: SuppliedPane[];
+  /** Every indicator line this pane drew, as drawn: "price" (the lines on the candles, keyed by their instance tag,
+   *  "sma#0" / "psar#i2") or a sub-pane's key ("rsi#s1", its lines keyed as for indicator-on-indicator, plus "first").
+   *  The scan view reads Charts' value at the bar the scan read from these. */
+  onDrawnLines?: (where: string, lines: DrawnLine[]) => void;
+  /** Hide the header's C/W/M chip: a host whose every pane already is its own timeframe (the scan view). */
+  hideFreqChip?: boolean;
   /** Earnings dates as YYYY-MM-DD strings to mark on charts */
   earningsDates?: string[];
   /** Ex-dividend dates as YYYY-MM-DD strings */
@@ -1020,6 +1047,22 @@ function withOpacity(color: string, opacity?: number): string {
 // Built-in ids plus any registry pane-indicator id (see indicatorRegistry.ts),
 // so the union is widened to string.
 type SubChartType = "rsi" | "macd" | "ha" | "atr" | "roc" | "stochastic" | "obv" | string;
+
+/**
+ * A sub-pane of lines the host supplies, computed elsewhere: the scan view's lines from the alert
+ * engine that no Charts indicator gives the same way (shared/indicatorCatalog.json). Drawn under
+ * the price pane after Charts' own sub-panes, as `ext:<key>`.
+ */
+/** One line a pane drew (ChartPane's onDrawnLines). */
+export interface DrawnLine { key: string; label: string; data: { time: unknown; value: number }[] }
+
+export interface SuppliedPane {
+  key: string;
+  title: string;
+  lines: { label: string; color: string; data: { time: string | number; value: number }[] }[];
+  /** Dashed lines at these values (the numbers the conditions compare with). */
+  levels?: number[];
+}
 
 // Stable empty fallbacks — fresh literals per render would defeat the
 // SubIndicatorChart effect's dependency check and recreate charts constantly.
@@ -1182,8 +1225,11 @@ function SubIndicatorChart({
   onPrimaryData,
   transformSetting,
   onTransformSetting,
+  supplied,
 }: {
   type: SubChartType;
+  /** For an `ext:` pane: the lines to draw. */
+  supplied?: SuppliedPane;
   /** Base indicator id this pane renders ("rsi", "macd", registry id) — the
    *  pane's `type` is the sub-chart KEY (base id, or "base#group" for a
    *  non-legacy instance pane group). Empty for "ovl:" panes. */
@@ -1761,6 +1807,23 @@ function SubIndicatorChart({
     // render per INSTANCE in this pane group (each with its own params +
     // compute frequency); extras get shaded colors and skip the ref lines.
     const regDef = indKey && !BUILTIN_SUB_KEYS.has(indKey) ? getIndicatorDef(indKey) : undefined;
+    if (type.startsWith("ext:") && supplied) {
+      for (const l of supplied.lines) {
+        const data = l.data.filter((d) => Number.isFinite(d.value)) as { time: Time; value: number }[];
+        if (!data.length) continue;
+        const line = chart.addSeries(LineSeries, { color: l.color, lineWidth: 2, title: l.label, priceLineVisible: false });
+        line.setData(data);
+        subSeriesList.push(line);
+        if (!firstSubSeries) {
+          firstSubSeries = line;
+          for (const level of supplied.levels ?? []) {
+            line.createPriceLine({ price: level, color: l.color, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "" });
+          }
+        }
+      }
+      chart.timeScale().fitContent();
+    }
+
     if (regDef?.renderPane && instances.length > 0) {
       const drawRefLine = (level: number, color: string, first: unknown, last: unknown) => {
         const ref = chart.addSeries(LineSeries, {
@@ -1853,6 +1916,13 @@ function SubIndicatorChart({
       // Overlay panes publish too — they can be a chained source (P4).
       lines: collectLines([...subSeriesList, ...extraLineSeries]),
     };
+    const extraLevels = activeIndicators.subLevels?.[type];
+    if (extraLevels?.length && firstSubSeries) {
+      for (const level of extraLevels) {
+        firstSubSeries.createPriceLine({ price: level, color: "rgba(148, 163, 184, 0.9)", lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "" });
+      }
+    }
+
     if (paneOverlays.length > 0 && firstSubSeries) {
       {
         const OVERLAY_PALETTE = ["#38bdf8", "#f472b6", "#facc15", "#4ade80", "#c084fc", "#fb923c"];
@@ -2193,7 +2263,7 @@ function SubIndicatorChart({
       chartRef.current = null;
       try { chart.remove(); } catch {}
     };
-  }, [closeData, ohlcBars, fullDates, spacerTimes, activeIndicators, type, indKey, instances, freqSources, baseLabel, lookbackEntries, parentChart, IC, gridColor, gridVertColor, gridMinorColor, frequency, overlayDef, sourceData, sourceLineLabel, onPrimaryData, subTransform, subTransformWindow]);
+  }, [closeData, ohlcBars, fullDates, spacerTimes, activeIndicators, type, indKey, instances, freqSources, baseLabel, lookbackEntries, parentChart, IC, gridColor, gridVertColor, gridMinorColor, frequency, overlayDef, sourceData, sourceLineLabel, onPrimaryData, subTransform, subTransformWindow, supplied]);
 
   // Toolbar "Labels"/"Px line" state applied to the LIVE series (no rebuild):
   // runs after the creation effect (definition order) so a fresh chart gets
@@ -2225,7 +2295,8 @@ function SubIndicatorChart({
   // panes of the same indicator read apart at a glance; multi-instance merged
   // panes fall back to the base name.
   const baseId = parseSubChartKey(type).baseId;
-  const label = type.startsWith("ovl:") && overlayDef ? overlayPaneLabel(overlayDef, activeIndicators.indicatorOverlays)
+  const label = type.startsWith("ext:") && supplied ? supplied.title
+    : type.startsWith("ovl:") && overlayDef ? overlayPaneLabel(overlayDef, activeIndicators.indicatorOverlays)
     : indKey && instances.length === 1 ? instanceLabel(indKey, instances[0])
     : baseId === "rsi" ? "RSI" : baseId === "macd" ? "MACD" : baseId === "ha" ? "Heikin-Ashi"
     : baseId === "atr" ? "ATR" : baseId === "roc" ? "ROC" : baseId === "stochastic" ? "Stochastic"
@@ -2344,6 +2415,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   paneLabel,
   paneBadge,
   patternsScope,
+  eventScope = "",
   hideValuationAsOf = false,
   // 1 px/bar capped the visible window at ~chart-width bars (~5Y of daily
   // data), so 10Y / Max silently showed 5Y. Walls use the same 0.05.
@@ -2390,6 +2462,9 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   onSeriesMapUpdate,
   showQuarterShading = false,
   regimeBands = null,
+  suppliedPanes,
+  onDrawnLines,
+  hideFreqChip = false,
   earningsDates = NO_LINES as any,
   fyBoundaryLines = NO_LINES as any,
   exDivDates = NO_LINES as any,
@@ -2404,6 +2479,9 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   onMovePaneUp,
   onMovePaneDown,
 }, ref) => {
+  const allPanesDrawings = drawingRegistry(eventScope);
+  // A broadcast from another host's panes (see eventScope) is not for this one.
+  const inScope = (ev: Event) => (((ev as CustomEvent).detail?.scope as string | undefined) ?? "") === eventScope;
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   // Grid lines per line kind (W2): chartConfig.gridLines, falling back to the single prominence.
@@ -2471,10 +2549,10 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
 
   // Clear this pane's readout when any pane broadcasts a pointer-leave.
   useEffect(() => {
-    const clear = () => setHoverReadout(null);
+    const clear = (ev: Event) => { if (inScope(ev)) setHoverReadout(null); };
     window.addEventListener("reit-viz-crosshair-leave", clear);
     return () => window.removeEventListener("reit-viz-crosshair-leave", clear);
-  }, []);
+  }, [eventScope]);
 
   // Map a pane's crosshair `values` (title → number) to labelled, colored items
   // by looking up each series' color from the pane's series map.
@@ -3247,6 +3325,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   // range and the logical-range sync keeps them aligned.
   useEffect(() => {
     const onRoom = (ev: Event) => {
+      if (!inScope(ev)) return;
       const chart = chartRef.current;
       if (!chart) return;
       const bars = Number((ev as CustomEvent).detail?.bars);
@@ -3262,21 +3341,21 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     };
     window.addEventListener("reit-viz-measure-room", onRoom);
     return () => window.removeEventListener("reit-viz-measure-room", onRoom);
-  }, [measureFutureAxis]);
+  }, [measureFutureAxis, eventScope]);
 
   // "All panes" wiring: follower panes redraw on span broadcasts; every pane
   // clears on a clear broadcast.
   useEffect(() => {
     const onSpan = (ev: Event) => {
       const d = (ev as CustomEvent).detail;
-      if (!measureAllRef.current || activeTool !== "measure") return;
+      if (!inScope(ev) || !measureAllRef.current || activeTool !== "measure") return;
       if (d.originPaneId === paneId) return; // origin draws itself
       drawSpanMeasure(d);
     };
-    const onClear = () => clearMeasureOverlay();
+    const onClear = (ev: Event) => { if (inScope(ev)) clearMeasureOverlay(); };
     // Origin finished its drag: followers commit their mirrored measure so it
     // persists alongside any earlier ones instead of being overwritten.
-    const onCommit = () => { try { measurePrimRef.current?.prim.commitCurrent(); } catch {} };
+    const onCommit = (ev: Event) => { if (!inScope(ev)) return; try { measurePrimRef.current?.prim.commitCurrent(); } catch {} };
     window.addEventListener("reit-viz-measure-span", onSpan);
     window.addEventListener("reit-viz-measure-clear", onClear);
     window.addEventListener("reit-viz-measure-commit", onCommit);
@@ -3285,7 +3364,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       window.removeEventListener("reit-viz-measure-clear", onClear);
       window.removeEventListener("reit-viz-measure-commit", onCommit);
     };
-  }, [paneId, activeTool, drawSpanMeasure, clearMeasureOverlay]);
+  }, [paneId, activeTool, drawSpanMeasure, clearMeasureOverlay, eventScope]);
 
   useImperativeHandle(ref, () => ({
     getChart: () => chartRef.current,
@@ -3603,7 +3682,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       // setCrosshairPosition (fires the move event) but cleared via
       // clearCrosshairPosition (does NOT), so they'd keep a stale value. A
       // window broadcast clears them all reliably.
-      window.dispatchEvent(new CustomEvent("reit-viz-crosshair-leave"));
+      window.dispatchEvent(new CustomEvent("reit-viz-crosshair-leave", { detail: { scope: eventScope } }));
     };
 
     // When the user scrolls (wheel) the chart pans/zooms, so re-extract at the
@@ -3748,9 +3827,14 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     if (spec.type === "hline" && spec.price != null) {
       // Span the shared global date axis so the line renders on every pane at the
       // same price — even panes whose own series is sparse (e.g. a P/FFO ratio
-      // with few points). Fall back to this pane's own dates only if the global
-      // axis isn't loaded yet; bail (so the caller can retry) if neither is ready.
-      const sortedTimes = fullDates.length >= 2
+      // with few points). A pane with an axis of its own (spacerTimes: weekly,
+      // monthly, hourly, the scan view's engine bars) spans that instead: the
+      // daily list's days would be new slots on it. Fall back to this pane's own
+      // dates only if no axis is loaded yet; bail (so the caller can retry) if
+      // neither is ready.
+      const sortedTimes: (string | number)[] = spacerTimes && spacerTimes.length >= 2
+        ? spacerTimes
+        : fullDates.length >= 2
         ? fullDates
         : [...new Set(paneSeries.flatMap((ps) => ps.data.map((d) => d.time)))].sort();
       if (sortedTimes.length < 2) return false;
@@ -3779,7 +3863,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       price: spec.price, points: spec.points, seriesRef,
     });
     return true;
-  }, [paneSeries, fullDates]);
+  }, [paneSeries, fullDates, spacerTimes]);
 
   // Workspace restore: re-create the saved drawings. Specs that can't be drawn
   // yet (chart/axis still loading) stay pending and are retried as data lands.
@@ -3867,7 +3951,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         if (groupId) {
           allPanesDrawings.set(groupId, { groupId, type: "hline", color: drawColor, price: priceCoord });
           window.dispatchEvent(new CustomEvent("reit-viz-draw-add", {
-            detail: { originPaneId: paneId, groupId, type: "hline", color: drawColor, price: priceCoord },
+            detail: { scope: eventScope, originPaneId: paneId, groupId, type: "hline", color: drawColor, price: priceCoord },
           }));
         }
       } else if (activeTool === "trendline") {
@@ -3911,7 +3995,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           if (groupId) {
             allPanesDrawings.set(groupId, { groupId, type: "trendline", color: drawColor, points });
             window.dispatchEvent(new CustomEvent("reit-viz-draw-add", {
-              detail: { originPaneId: paneId, groupId, type: "trendline", color: drawColor, points },
+              detail: { scope: eventScope, originPaneId: paneId, groupId, type: "trendline", color: drawColor, points },
             }));
           }
         }
@@ -4007,7 +4091,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         if (groupId) {
           allPanesDrawings.set(groupId, { groupId, type: "freehand", color: drawColor, points });
           window.dispatchEvent(new CustomEvent("reit-viz-draw-add", {
-            detail: { originPaneId: paneId, groupId, type: "freehand", color: drawColor, points },
+            detail: { scope: eventScope, originPaneId: paneId, groupId, type: "freehand", color: drawColor, points },
           }));
         }
       } else if (liveSeries) {
@@ -4212,7 +4296,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       // "All panes" mode: mirror this time span onto every other pane.
       if (measureAllRef.current) {
         window.dispatchEvent(new CustomEvent("reit-viz-measure-span", {
-          detail: { startTime: start.time, endTime: end.time, startAhead, endAhead, anchorTime, originPaneId: paneId },
+          detail: { scope: eventScope, startTime: start.time, endTime: end.time, startAhead, endAhead, anchorTime, originPaneId: paneId },
         }));
       }
     };
@@ -4285,7 +4369,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       try { measurePrimRef.current?.prim.commitCurrent(); } catch {}
       // All-panes mode: tell follower panes to finalize their mirror too.
       if (measureAllRef.current) {
-        window.dispatchEvent(new CustomEvent("reit-viz-measure-commit"));
+        window.dispatchEvent(new CustomEvent("reit-viz-measure-commit", { detail: { scope: eventScope } }));
       }
       // Leave the drawn line + box on screen; the readout clears on tool switch.
     };
@@ -4461,7 +4545,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     if (spec.groupId) allPanesDrawings.delete(spec.groupId);
     deleteMatchingDrawings(spec);
     window.dispatchEvent(new CustomEvent("reit-viz-draw-delete-all", {
-      detail: { ...spec, originPaneId: paneId },
+      detail: { ...spec, scope: eventScope, originPaneId: paneId },
     }));
   }, [deleteMatchingDrawings]);
 
@@ -4470,7 +4554,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   useEffect(() => {
     const onAdd = (ev: Event) => {
       const d = (ev as CustomEvent).detail;
-      if (!d || d.originPaneId === paneId || !drawAllRef.current) return;
+      if (!d || !inScope(ev) || d.originPaneId === paneId || !drawAllRef.current) return;
       const added = addDrawingFromSpec({
         id: `${d.groupId}-${paneId}`, groupId: d.groupId, type: d.type,
         color: d.color, price: d.price, points: d.points,
@@ -4479,7 +4563,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     };
     const onDeleteAll = (ev: Event) => {
       const d = (ev as CustomEvent).detail;
-      if (!d || d.originPaneId === paneId) return;
+      if (!d || !inScope(ev) || d.originPaneId === paneId) return;
       deleteMatchingDrawings(d);
     };
     window.addEventListener("reit-viz-draw-add", onAdd);
@@ -4488,7 +4572,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       window.removeEventListener("reit-viz-draw-add", onAdd);
       window.removeEventListener("reit-viz-draw-delete-all", onDeleteAll);
     };
-  }, [paneId, addDrawingFromSpec, deleteMatchingDrawings, onDrawingAdded]);
+  }, [paneId, addDrawingFromSpec, deleteMatchingDrawings, onDrawingAdded, eventScope]);
 
   // Catch-up for panes added *after* an "all panes" drawing was made: once this
   // pane's chart is ready (and its data has loaded, needed for hline ranges),
@@ -5708,6 +5792,13 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
 
     // Notify parent about current series map for crosshair sync
     onSeriesMapUpdate?.(paneId, seriesMapRef.current);
+    if (onDrawnLines) {
+      onDrawnLines("price", indicatorSeriesRef.current.map((s) => ({
+        key: (s as { __indTag?: string }).__indTag ?? "",
+        label: String((s.options() as { title?: string }).title ?? ""),
+        data: seriesPoints(s),
+      })));
+    }
   }, [paneSeries, freqPaneSeries, ohlcData, freqOhlcData, paneFreq, seriesFreqEff, activeTicker, compare, chartConfig, activeIndicators, chartReady, earningsDates, exDivDates, macroEventLines, fyBoundaryLines, heldFrom, dataTransform, zScoreWindow, showQuarterShading, regimeBands, colorByData, IC, IC_W, IC_S, IC_O, IC_G, detectorOhlc, autoTrendlineResults, tvAnchorIdx, tvAnchorDate, srLevelResults, fibLevelResults, patternResults, patternBars, keyBreakMarkers, keyLinesOnly]);
 
   // Toolbar "Labels" toggle: hide/show the right-axis last-value badges +
@@ -6416,6 +6507,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     pushGroups("obv");
     // Registry-driven sub-pane indicators (see indicatorRegistry.ts).
     for (const def of PANE_INDICATORS) pushGroups(def.id);
+    for (const sp of suppliedPanes ?? []) descs.push({ subKey: `ext:${sp.key}`, baseId: "", instances: EMPTY_INSTANCES });
     // User-chosen vertical order (header up/down arrows): listed keys first
     // in that order, unlisted keys keep their natural order after them. Base
     // panes only — ovl panes are interleaved AFTER sorting so they stay
@@ -6453,7 +6545,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       return interleaved;
     }
     return descs;
-  }, [activeIndicators]);
+  }, [activeIndicators, suppliedPanes]);
   // Temporarily hidden subplots unmount entirely (state stays enabled).
   const hiddenSet = new Set(activeIndicators.hiddenSubCharts ?? []);
   const visibleSubPanes = subPaneDescs.filter((d) => !hiddenSet.has(d.subKey));
@@ -6556,11 +6648,14 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   // overlay pane picks up fresh data; the signature check stops ping-pong.
   const subPrimaryRef = useRef(new Map<string, PublishedSource>());
   const [, setSubPrimaryVer] = useState(0);
+  const onDrawnLinesRef = useRef(onDrawnLines);
+  onDrawnLinesRef.current = onDrawnLines;
   const handleSubPrimaryData = useCallback((t: string, data: PublishedSource) => {
     const prev = subPrimaryRef.current.get(t);
     if (prev && publishedSig(prev) === publishedSig(data)) return;
     subPrimaryRef.current.set(t, data);
     setSubPrimaryVer((v) => v + 1);
+    onDrawnLinesRef.current?.(t, [{ key: "first", label: "", data: data.first }, ...data.lines]);
   }, []);
 
   return (
@@ -6696,7 +6791,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         {/* Per-pane display frequency: THIS pane's series at chart / weekly /
             monthly bars (period-end points on the shared axis). Only coarser
             than the chart's own frequency has an effect. */}
-        <div className="flex items-center gap-px ml-0.5">
+        {!hideFreqChip && <div className="flex items-center gap-px ml-0.5">
           {(["chart", "weekly", "monthly"] as const).map((f) => (
             <button
               key={f}
@@ -6716,7 +6811,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
               {f === "chart" ? "C" : f === "weekly" ? "W" : "M"}
             </button>
           ))}
-        </div>
+        </div>}
         <ExportMenu
           getChart={() => chartRef.current}
           label={`${paneLabel}_${paneSeries.map(s => s.label).join("_")}`}
@@ -6991,6 +7086,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
               sourceData={ovlPick?.data as { time: Time; value: number }[] | undefined}
               sourceLineLabel={ovlSrc && ovlSrc.lines.length > 1 ? ovlPick?.label : undefined}
               onPrimaryData={handleSubPrimaryData}
+              supplied={st.startsWith("ext:") ? suppliedPanes?.find((p) => `ext:${p.key}` === st) : undefined}
               transformSetting={activeIndicators.subTransforms?.[st]}
               onTransformSetting={onSubTransformChange ? (s) => onSubTransformChange(st, s) : undefined}
               closeData={subCloseData}

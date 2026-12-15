@@ -481,6 +481,13 @@ export interface GetIndicatorSeriesRequest {
   maxBars: number;
   /** set for a ratio: ticker / ticker2, built the way the scan builds it */
   ticker2: string;
+  /**
+   * Load every bar the database holds instead of the scan's own window. Each bar
+   * is still judged on the bars the scan would have had: inside the scan's
+   * window on the scan's own (so the last bars read exactly as the scan read
+   * them), before it on its own trailing window of the same length.
+   */
+  fullHistory: boolean;
 }
 
 /**
@@ -493,6 +500,20 @@ export interface ConditionTrace {
   operands: string[];
   /** aligned to bars: true where the condition held */
   passes: boolean[];
+  /**
+   * Each operand's value on every bar, from the same bars its answer came from
+   * (the scan's reading). With full_history a long average drawn over all the
+   * history can differ from it; this is the one the scan saw.
+   */
+  readings: OperandReading[];
+}
+
+/** OperandReading is one operand's value on every returned bar. */
+export interface OperandReading {
+  /** as in ConditionTrace.operands */
+  operand: string;
+  /** aligned to bars; NaN where un-computable */
+  values: number[];
 }
 
 /** IndicatorSeries is one bar-aligned indicator line. */
@@ -513,6 +534,11 @@ export interface GetIndicatorSeriesResponse {
   errorMessage: string;
   /** one per request condition, in order */
   conditions: ConditionTrace[];
+  /**
+   * Index in bars of the first bar of the scan's own window (0 unless
+   * full_history loaded more).
+   */
+  scanStart: number;
 }
 
 /**
@@ -5677,7 +5703,7 @@ export const GetConditionHistoryResponse: MessageFns<GetConditionHistoryResponse
 };
 
 function createBaseGetIndicatorSeriesRequest(): GetIndicatorSeriesRequest {
-  return { ticker: "", timeframe: 0, conditions: [], maxBars: 0, ticker2: "" };
+  return { ticker: "", timeframe: 0, conditions: [], maxBars: 0, ticker2: "", fullHistory: false };
 }
 
 export const GetIndicatorSeriesRequest: MessageFns<GetIndicatorSeriesRequest> = {
@@ -5696,6 +5722,9 @@ export const GetIndicatorSeriesRequest: MessageFns<GetIndicatorSeriesRequest> = 
     }
     if (message.ticker2 !== "") {
       writer.uint32(42).string(message.ticker2);
+    }
+    if (message.fullHistory !== false) {
+      writer.uint32(48).bool(message.fullHistory);
     }
     return writer;
   },
@@ -5747,6 +5776,14 @@ export const GetIndicatorSeriesRequest: MessageFns<GetIndicatorSeriesRequest> = 
           message.ticker2 = reader.string();
           continue;
         }
+        case 6: {
+          if (tag !== 48) {
+            break;
+          }
+
+          message.fullHistory = reader.bool();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -5769,6 +5806,11 @@ export const GetIndicatorSeriesRequest: MessageFns<GetIndicatorSeriesRequest> = 
         ? globalThis.Number(object.max_bars)
         : 0,
       ticker2: isSet(object.ticker2) ? globalThis.String(object.ticker2) : "",
+      fullHistory: isSet(object.fullHistory)
+        ? globalThis.Boolean(object.fullHistory)
+        : isSet(object.full_history)
+        ? globalThis.Boolean(object.full_history)
+        : false,
     };
   },
 
@@ -5789,6 +5831,9 @@ export const GetIndicatorSeriesRequest: MessageFns<GetIndicatorSeriesRequest> = 
     if (message.ticker2 !== "") {
       obj.ticker2 = message.ticker2;
     }
+    if (message.fullHistory !== false) {
+      obj.fullHistory = message.fullHistory;
+    }
     return obj;
   },
 
@@ -5802,12 +5847,13 @@ export const GetIndicatorSeriesRequest: MessageFns<GetIndicatorSeriesRequest> = 
     message.conditions = object.conditions?.map((e) => e) || [];
     message.maxBars = object.maxBars ?? 0;
     message.ticker2 = object.ticker2 ?? "";
+    message.fullHistory = object.fullHistory ?? false;
     return message;
   },
 };
 
 function createBaseConditionTrace(): ConditionTrace {
-  return { condition: "", operands: [], passes: [] };
+  return { condition: "", operands: [], passes: [], readings: [] };
 }
 
 export const ConditionTrace: MessageFns<ConditionTrace> = {
@@ -5823,6 +5869,9 @@ export const ConditionTrace: MessageFns<ConditionTrace> = {
       writer.bool(v);
     }
     writer.join();
+    for (const v of message.readings) {
+      OperandReading.encode(v!, writer.uint32(34).fork()).join();
+    }
     return writer;
   },
 
@@ -5867,6 +5916,14 @@ export const ConditionTrace: MessageFns<ConditionTrace> = {
 
           break;
         }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.readings.push(OperandReading.decode(reader, reader.uint32()));
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -5881,6 +5938,9 @@ export const ConditionTrace: MessageFns<ConditionTrace> = {
       condition: isSet(object.condition) ? globalThis.String(object.condition) : "",
       operands: globalThis.Array.isArray(object?.operands) ? object.operands.map((e: any) => globalThis.String(e)) : [],
       passes: globalThis.Array.isArray(object?.passes) ? object.passes.map((e: any) => globalThis.Boolean(e)) : [],
+      readings: globalThis.Array.isArray(object?.readings)
+        ? object.readings.map((e: any) => OperandReading.fromJSON(e))
+        : [],
     };
   },
 
@@ -5895,6 +5955,9 @@ export const ConditionTrace: MessageFns<ConditionTrace> = {
     if (message.passes?.length) {
       obj.passes = message.passes;
     }
+    if (message.readings?.length) {
+      obj.readings = message.readings.map((e) => OperandReading.toJSON(e));
+    }
     return obj;
   },
 
@@ -5906,6 +5969,95 @@ export const ConditionTrace: MessageFns<ConditionTrace> = {
     message.condition = object.condition ?? "";
     message.operands = object.operands?.map((e) => e) || [];
     message.passes = object.passes?.map((e) => e) || [];
+    message.readings = object.readings?.map((e) => OperandReading.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseOperandReading(): OperandReading {
+  return { operand: "", values: [] };
+}
+
+export const OperandReading: MessageFns<OperandReading> = {
+  encode(message: OperandReading, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.operand !== "") {
+      writer.uint32(10).string(message.operand);
+    }
+    writer.uint32(18).fork();
+    for (const v of message.values) {
+      writer.double(v);
+    }
+    writer.join();
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): OperandReading {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseOperandReading();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.operand = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag === 17) {
+            message.values.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 18) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.values.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): OperandReading {
+    return {
+      operand: isSet(object.operand) ? globalThis.String(object.operand) : "",
+      values: globalThis.Array.isArray(object?.values) ? object.values.map((e: any) => globalThis.Number(e)) : [],
+    };
+  },
+
+  toJSON(message: OperandReading): unknown {
+    const obj: any = {};
+    if (message.operand !== "") {
+      obj.operand = message.operand;
+    }
+    if (message.values?.length) {
+      obj.values = message.values;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<OperandReading>, I>>(base?: I): OperandReading {
+    return OperandReading.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<OperandReading>, I>>(object: I): OperandReading {
+    const message = createBaseOperandReading();
+    message.operand = object.operand ?? "";
+    message.values = object.values?.map((e) => e) || [];
     return message;
   },
 };
@@ -6015,7 +6167,7 @@ export const IndicatorSeries: MessageFns<IndicatorSeries> = {
 };
 
 function createBaseGetIndicatorSeriesResponse(): GetIndicatorSeriesResponse {
-  return { bars: [], series: [], errorMessage: "", conditions: [] };
+  return { bars: [], series: [], errorMessage: "", conditions: [], scanStart: 0 };
 }
 
 export const GetIndicatorSeriesResponse: MessageFns<GetIndicatorSeriesResponse> = {
@@ -6031,6 +6183,9 @@ export const GetIndicatorSeriesResponse: MessageFns<GetIndicatorSeriesResponse> 
     }
     for (const v of message.conditions) {
       ConditionTrace.encode(v!, writer.uint32(34).fork()).join();
+    }
+    if (message.scanStart !== 0) {
+      writer.uint32(40).int32(message.scanStart);
     }
     return writer;
   },
@@ -6074,6 +6229,14 @@ export const GetIndicatorSeriesResponse: MessageFns<GetIndicatorSeriesResponse> 
           message.conditions.push(ConditionTrace.decode(reader, reader.uint32()));
           continue;
         }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.scanStart = reader.int32();
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -6097,6 +6260,11 @@ export const GetIndicatorSeriesResponse: MessageFns<GetIndicatorSeriesResponse> 
       conditions: globalThis.Array.isArray(object?.conditions)
         ? object.conditions.map((e: any) => ConditionTrace.fromJSON(e))
         : [],
+      scanStart: isSet(object.scanStart)
+        ? globalThis.Number(object.scanStart)
+        : isSet(object.scan_start)
+        ? globalThis.Number(object.scan_start)
+        : 0,
     };
   },
 
@@ -6114,6 +6282,9 @@ export const GetIndicatorSeriesResponse: MessageFns<GetIndicatorSeriesResponse> 
     if (message.conditions?.length) {
       obj.conditions = message.conditions.map((e) => ConditionTrace.toJSON(e));
     }
+    if (message.scanStart !== 0) {
+      obj.scanStart = Math.round(message.scanStart);
+    }
     return obj;
   },
 
@@ -6126,6 +6297,7 @@ export const GetIndicatorSeriesResponse: MessageFns<GetIndicatorSeriesResponse> 
     message.series = object.series?.map((e) => IndicatorSeries.fromPartial(e)) || [];
     message.errorMessage = object.errorMessage ?? "";
     message.conditions = object.conditions?.map((e) => ConditionTrace.fromPartial(e)) || [];
+    message.scanStart = object.scanStart ?? 0;
     return message;
   },
 };
