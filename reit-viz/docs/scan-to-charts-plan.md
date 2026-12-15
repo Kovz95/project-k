@@ -1,6 +1,6 @@
 # Scanner → Charts: show what the scan checked — plan
 
-**Date:** 2026-12-14 · **Status:** built on branch `feat/scan-to-charts`, not deployed. §7 = as built.
+**Date:** 2026-12-14 · **Status:** live since 2026-12-15 (PR #27). §7 = as built. Next: `scan-view-full-charts-plan.md` (Charts' own tools and more history).
 
 ## 1. Goal
 
@@ -106,4 +106,15 @@ lines, not Charts' HARSI), D1 for now (the Scanner only), E2 (hourly now).
   - an engine error on one timeframe shows which and why, no charts, and Try again loads it;
   - nothing written, no page errors.
 - Type-check, `npm run build`, every Go module builds.
-- Not yet: deploy, the checker on prod, the prod probe.
+- Live 2026-12-15: PR #27 (merge 2ba9f382), deploy 49423822403.
+  - Checker 49425038690: 167/167, including Scanner › "open a result in Charts".
+  - Prod probe 49425527420 (throwaway branch, deleted): 19/19.
+    - Hourly JPM: one hourly chart, read time with its zone.
+    - The pairs template on 10 REITs: 3 of 45 pairs match; O/EPRT opens Daily (275 bars) above Weekly (286), passes,
+      all four ticked; Back keeps the results.
+    - The view's readings equal `runScan`'s own values on O/NNN and O, daily and weekly. O/NNN daily: HARSI 17.55,
+      RSI 57.37; weekly 39.32, 64.47.
+    - kv (37) and workspaces (2) unchanged; alerts 175 → 175.
+  - Note: a timeframe-group scan reports no `conditionValues`; a one-timeframe scan does.
+- Found after release: Charts' arrow keys and Ctrl+Z still acted on the hidden layout under the view. Fixed on
+  `fix/scan-view-keys`.
