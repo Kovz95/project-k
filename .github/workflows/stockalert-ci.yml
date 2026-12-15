@@ -9,6 +9,8 @@ on:
     branches: [main]
     paths:
       - 'stockalert/**'
+      # Read by expr/indicator_catalog_test.go.
+      - 'reit-viz/shared/indicatorCatalog.json'
       - '.github/workflows/stockalert-ci.yml'
 
 # Cancel superseded runs for the same PR to save CI minutes.

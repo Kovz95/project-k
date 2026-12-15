@@ -1,0 +1,115 @@
+// The shared indicator list (shared/indicatorCatalog.json) and the conditions
+// Add Alert writes (reit-viz/docs/indicator-set-parity-plan.md §3.1, §3.3):
+// - every indicator Charts can draw is listed, once;
+// - every function Add Alert and the Scanner write is a listed engine function;
+// - stockalert/expr/testdata/ui_conditions.json is what the builder writes today
+//   (the engine's ui_conditions_test.go runs each condition).
+// The engine side of the list is checked by stockalert/expr/indicator_catalog_test.go.
+//   npx tsx --tsconfig tsconfig.json --test scripts/indicator-catalog.test.ts
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { MA_KEYS } from "@/components/ChartPane";
+import { BUILTIN_INSTANCE_DEFS } from "@/lib/indicatorInstances";
+import { ALL_REGISTRY_INDICATORS } from "@/lib/indicatorRegistry";
+import { MA_TYPES } from "@/lib/maEngine";
+import { UI_FIXTURE, fixtureText, uiConditions } from "./ui-conditions-fixture";
+
+interface CatalogEntry {
+  id: string;
+  label: string;
+  group: string;
+  engine?: string[];
+  charts?: string[];
+  status: string;
+  note?: string;
+}
+const catalog: { entries: CatalogEntry[] } = JSON.parse(
+  fs.readFileSync(path.resolve(import.meta.dirname, "../shared/indicatorCatalog.json"), "utf8"),
+);
+
+/**
+ * Charts' toggles in ActiveIndicators that draw an indicator but aren't a period
+ * instance (BUILTIN_INSTANCE_DEFS), plus the Patterns panel. A new toggle goes here
+ * and in the list. (`ad` and `cmf` are declared in ActiveIndicators but nothing
+ * draws them.)
+ */
+const OTHER_BUILTINS = ["vwap", "mean", "heikinAshi", "fractalLines", "autoTrendlines", "srLevels", "fibLevels", "patterns"];
+
+/** The engine's aliases (stockalert/expr/evaluator.go indicatorAliases). */
+const ENGINE_ALIASES = new Set(["bb", "psar", "harsi", "median"]);
+
+function chartsKeys(): string[] {
+  return [
+    ...MA_KEYS.map((k) => `ma:${k}`),
+    ...Object.keys(BUILTIN_INSTANCE_DEFS).map((k) => `builtin:${k}`),
+    ...OTHER_BUILTINS.map((k) => `builtin:${k}`),
+    ...ALL_REGISTRY_INDICATORS.map((d) => `registry:${d.id}`),
+  ];
+}
+
+test("every indicator Charts draws is in the list, once, and every listed key exists", () => {
+  const listed = new Map<string, string>();
+  for (const e of catalog.entries) {
+    for (const k of e.charts ?? []) {
+      assert.ok(!listed.has(k), `${k} is listed under both ${listed.get(k)} and ${e.id}`);
+      listed.set(k, e.id);
+    }
+  }
+  const keys = chartsKeys();
+  const missing = keys.filter((k) => !listed.has(k));
+  assert.deepEqual(missing, [], `Charts draws these, but shared/indicatorCatalog.json doesn't list them: add each with the engine's counterpart or why there is none`);
+  const known = new Set(keys);
+  const stale = [...listed.keys()].filter((k) => !known.has(k));
+  assert.deepEqual(stale, [], "listed, but Charts has no such key");
+});
+
+test("entries have unique ids and the fields their status needs", () => {
+  const ids = new Set<string>();
+  for (const e of catalog.entries) {
+    assert.ok(!ids.has(e.id), `duplicate id ${e.id}`);
+    ids.add(e.id);
+    assert.ok(e.label && e.group, `${e.id} needs a label and a group`);
+    if (e.status === "differs" || e.status === "never") assert.ok(e.note, `${e.id} is ${e.status}: say how or why in its note`);
+  }
+});
+
+test("Charts' MA types are each an MA entry", () => {
+  // maEngine's types feed the registry indicators' MA settings; each should have an
+  // engine counterpart or be named in the list.
+  const engineNames = new Set(catalog.entries.flatMap((e) => e.engine ?? []));
+  const unknown = MA_TYPES.map((t) => t.toLowerCase()).filter((t) => !engineNames.has(t) && !MA_KEYS.includes(t as never));
+  assert.deepEqual(unknown, []);
+});
+
+test("every function Add Alert and the Scanner write is a listed engine function", () => {
+  const engineNames = new Set(catalog.entries.flatMap((e) => e.engine ?? []));
+  const used = new Map<string, string>();
+  for (const c of uiConditions()) {
+    for (const m of c.expression.matchAll(/([A-Za-z_][A-Za-z0-9_]*)\s*\(/g)) {
+      const name = m[1].toLowerCase();
+      if (name === "and" || name === "or" || name === "not") continue;
+      if (!used.has(name)) used.set(name, c.id);
+    }
+  }
+  const unlisted = [...used].filter(([name]) => !engineNames.has(name) && !ENGINE_ALIASES.has(name)).map(([name, id]) => `${name} (${id})`);
+  assert.deepEqual(unlisted, []);
+});
+
+test("every condition the builder offers writes a comparison", () => {
+  // A bare value ("atr(14)[-1]") can't be evaluated; the Scanner shows each
+  // indicator's value as a column anyway (expr.ExtractIndicatorOperands).
+  // Catalog shortcuts ("price_above_ma: 20 (SMA)", "macd_bullish_crossover") are expanded by the engine.
+  const shortcut = (e: string) => /^[a-z_]+(:|$)/.test(e.trim());
+  const bare = uiConditions().filter((c) => !shortcut(c.expression) && !/[<>]=?|[=!]=/.test(c.expression)).map((c) => c.id);
+  assert.deepEqual(bare, []);
+});
+
+test("ui_conditions.json is what the builder writes today", () => {
+  const onDisk = fs.readFileSync(UI_FIXTURE, "utf8").replace(/\r\n/g, "\n");
+  assert.ok(
+    onDisk === fixtureText(),
+    "stockalert/expr/testdata/ui_conditions.json is out of date: npx tsx --tsconfig tsconfig.json scripts/ui-conditions-fixture.ts --write, then run the engine's ui_conditions_test.go",
+  );
+});

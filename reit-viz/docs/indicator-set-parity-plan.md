@@ -1,7 +1,8 @@
 # Indicator set parity: the Scanner and Charts offer the same indicators, computed the same way
 
 Status: 2026-12-15. The choices are made (§4: A3, B1, C3, D1, E1, F1, as recommended). Step 1, the §2.5
-fixes, is built (branch `fix/alert-conditions-that-cant-fire`). The rest is not started.
+fixes, is live (PR #29; a prod scan of each fixed form, 17/17). Step 2, the list and its guards, is built (branch
+`feat/indicator-catalog`). Steps 3 to 9 are not started.
 
 ## 1. Goal
 
@@ -104,6 +105,15 @@ Each was in Add Alert and the Scanner:
 Also fixed while there: an index inside a function call (`abs(x[-2])`) was silently dropped and is now the bar it
 reads; the engine's MA helper also takes `SMMA`, the other name the MA shortcuts accept for RMA.
 
+**Found by step 2's test** (`ui_conditions_test.go`, which runs every condition the builder offers):
+- **21 "Raw Value" picks** (ATR, CCI, ROC, SAR, the five Donchian values, EWO, HARSI, Kalman ROC Stoch, OBV MACD, MA
+  z-score, percent rank, percentile, rolling median, MAD, skew, kurtosis, entropy) wrote a bare value with no
+  comparison, which the engine refuses, so every alert or scan with one failed. They are out of the builder and the
+  Indicator Library. The Scanner already shows each indicator's value as a column. None was in a live alert.
+- **Two defaults that make a condition meaningless**, left as they are because the level is the user's to set:
+  "Low entropy" starts at 0.2, below any 20-bar entropy on the test's bars (0.63 at the lowest), so it never holds;
+  "MAD compare" starts at `> 0`, which holds whenever the price moved. The test runs them at 0.75 and 2.
+
 ## 3. Design
 
 ### 3.1 One list both sides read
@@ -182,7 +192,18 @@ because pairs have no volume.
    - positional KAMA, FRAMA and SuperTrend arguments.
 
    Count the live alerts each one touches first (read-only; never `listPortfolios`).
-2. **The list and its guards** (§3.1, §3.3), seeded from §2. No behaviour changes.
+2. **The list and its guards** (§3.1, §3.3), seeded from §2. No behaviour changes. **Built:**
+   - `shared/indicatorCatalog.json`: 128 entries, every engine function (188) and every Charts key (85) once.
+   - `stockalert/expr/indicator_catalog_test.go`: every registered function and alias is listed, and each entry's
+     status matches its sides.
+   - `scripts/indicator-catalog.test.ts`: every Charts MA, built-in and registry id is listed; every function the
+     builder writes is a listed engine function; no condition writes a bare value.
+   - The builder's own conditions, run by the engine: `scripts/ui-conditions-fixture.ts` writes every condition Add
+     Alert and the Scanner offer, as the builder saves them (its defaults moved to `addDefaults.ts` for this), to
+     `stockalert/expr/testdata/ui_conditions.json` (564 conditions). `ui_conditions_test.go` evaluates each on the
+     bridge's three series and fails on an error, on a condition that never holds, or on one that always holds,
+     unless it is excused with a reason. Not covered: cross-timeframe and pullback conditions (they need other
+     timeframes' bars) and typed expressions.
 3. **The fixtures** (§3.2) for every entry on both sides. The results move entries between `same` and `differs`, and
    settle §2.2's "not yet compared" row.
 4. **Close §2.2**, one PR per family, by choice C:
