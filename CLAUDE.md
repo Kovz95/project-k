@@ -143,7 +143,11 @@ first line still names the Next file they came from. How it fits together:
     condition the Add Alert builder offers is run by the engine (`ui_conditions_test.go`) from
     `stockalert/expr/testdata/ui_conditions.json`: after changing a condition, its defaults (`addDefaults.ts`) or the
     catalog, rewrite it with `npx tsx --tsconfig tsconfig.json scripts/ui-conditions-fixture.ts --write`. A condition
-    must write a comparison, never a bare value.
+    must write a comparison, never a bare value. `same` and `differs` are proven by numbers:
+    `stockalert/expr/testdata/indicator_parity.json` holds the line Charts draws for 141 engine expressions, from Charts'
+    own code (`scripts/indicator-parity-fixture.ts --write`), and `indicator_parity_test.go` fails when the engine's
+    numbers don't fit an entry's status. After changing an indicator on either side, rewrite it and run both
+    (`indicator-parity` is the Charts side).
   - Tests: `condition-bridge`, `inbox-screens` and `screener-alert-conditions`
     (`npx tsx --test reit-viz/scripts/<name>.test.ts`).
 - The Inbox pop-out (`reit-viz/docs/inbox-popout-plan.md`): `?popout=inbox`

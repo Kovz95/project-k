@@ -536,6 +536,10 @@ The test files are:
   three price series. A condition excused from that says why in the test.
 - `indicator_catalog_test.go` — every registered function and alias is in `reit-viz/shared/indicatorCatalog.json`,
   the one list of indicators on both sides. A new indicator goes there too, with what Charts has for it.
+- `indicator_parity_test.go` — the engine's numbers against the line Charts draws for the same expression
+  (`testdata/indicator_parity.json`, written from Charts' own code by `reit-viz/scripts/indicator-parity-fixture.ts
+  --write`). An entry the list calls `same` must agree to 1e-6 everywhere, one it calls `differs` must disagree
+  somewhere. When a change here breaks it, either the change is wrong or the entry's status changes, with what differs.
 
 ---
 
@@ -627,7 +631,8 @@ Some go-talib functions panic when the data is shorter than the period. The eval
 MA (`KAMA(df, length=20)`, Add Alert's form, drops the `df`). Until 2026-12-15 the
 number was dropped, so they ran as KAMA(21) and FRAMA(16), and the MA shortcuts,
 which write `kama(N)`, compared one KAMA with itself. `supertrend_line(10, 2)`
-takes 2 as the multiplier. An MA type an MA-taking function can't compute
+takes 2 as the multiplier. `macd_line`, `macd_signal` and `macd_histogram` take `macd`'s positional order: until
+2026-12-15 `macd_line(8, 21, 5)` ran as 12/26/9. An MA type an MA-taking function can't compute
 (`ma_distance_pct`, `harsi_ma`, `ma_slope_curve_*`) is an error; it used to be an
 HMA without a word (`indicator.checkMaType`). Tests: `broken_conditions_test.go`.
 

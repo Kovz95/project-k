@@ -2,7 +2,8 @@
 
 Status: 2026-12-15. The choices are made (§4: A3, B1, C3, D1, E1, F1, as recommended). Step 1, the §2.5
 fixes, is live (PR #29; a prod scan of each fixed form, 17/17). Step 2, the list and its guards, is live (PR #30; a prod
-check of the Indicator Library, 13/13). Steps 3 to 9 are not started.
+check of the Indicator Library, 13/13). Step 3, the number fixtures, is built, not deployed (§5). Steps 4 to 9 are not
+started.
 
 ## 1. Goal
 
@@ -44,7 +45,7 @@ This is the dangerous group: the name promises a match that isn't there.
 | Indicator | Alert engine | Charts | Effect |
 |---|---|---|---|
 | **HMA** | half period and √n rounded down | the line on the candles rounds them to nearest (`indicators.ts` `computeHMA`); maEngine, used everywhere else, rounds down | For odd periods (9, 21, 25…) the HMA on Charts is not the HMA the alert reads |
-| **ATR** | true range, Wilder | built-in pane: \|change in close\| | Different numbers on every stock |
+| **ATR** | true range, Wilder | built-in pane: \|change in close\| | Different numbers on every stock. Charts' `computeATRFromOHLC` (what `computeLines` uses) equals the engine's; the pane just doesn't call it |
 | **Stochastic** | `stoch_k` 5/3/3 on high/low/close | built-in pane: high and low of *closes*, no slowing | Different (Charts' Slow Stochastic matches) |
 | **OBV** | real volume | built-in: +1/−1 per bar, no volume | Different. The alert → Charts hand-off draws this one for an alert's `obv` |
 | **VWAP** | rolling 20-bar, HLC3 × volume | running average of price from the first bar, no volume | Not the same indicator |
@@ -56,7 +57,7 @@ This is the dangerous group: the name promises a match that isn't there.
 | **Skew, kurtosis** | on the input (close) | on log returns | Different inputs |
 | **Ichimoku** | spans unshifted unless `visual=True` | spans shifted 26 bars ahead | Same numbers at a different place |
 | **ROC default** | 10 bars | 12 (Add Alert's default is also 12) | Only an expression with no period |
-| Not yet compared | MACD S/R, MA Slope + Curvature, Indicator Response, TD Sequential/Combo/TDST, TTM Squeeze, Choppiness, Vortex, TD REI, Trend Template, realized volatility, robust z, winsorized z, entropy | | The fixtures (§3.2) settle each |
+| Compared in step 3 | **Same:** MACD S/R, MA Slope + Curvature, Indicator Response, TD Combo, TTM Squeeze, Choppiness, Vortex, robust z. **Differ:** TD Sequential (the countdown's 13th: the engine keeps DeMark's bar-8 rule), TDST (Charts takes true highs and lows), TD REI (the engine keeps the range-expansion filter), winsorized z (the engine clips the current value too), entropy (Charts bins log returns, the engine levels), historical vs realized volatility (equal on daily bars; on weekly Charts annualizes by √52, the engine by √252) | | The list's notes say how; Trend Template stays Charts-only (alerts write it as MA conditions) |
 
 ### 2.3 Alert engine only (about 45)
 
@@ -205,7 +206,29 @@ because pairs have no volume.
      unless it is excused with a reason. Not covered: cross-timeframe and pullback conditions (they need other
      timeframes' bars) and typed expressions.
 3. **The fixtures** (§3.2) for every entry on both sides. The results move entries between `same` and `differs`, and
-   settle §2.2's "not yet compared" row.
+   settle §2.2's "not yet compared" row. **Built** (not deployed):
+   - `scripts/indicator-parity-fixture.ts --write` writes `stockalert/expr/testdata/indicator_parity.json`: 141 engine
+     expressions, two settings for most, each with the line Charts draws for it on the last 150 bars of the bridge's
+     three sets, of the AAPL/ADC ratio candles (the engine's rule), and on the last 20 bars of AAPL by week. What Charts
+     draws comes from the alert → Charts hand-off, ChartPane's own paths (MAs, ATR, OBV, VWAP), or, where Charts draws a
+     level book or markers (MACD S/R, MA Slope, TD Sequential), the function it draws with, read per bar.
+   - `stockalert/expr/indicator_parity_test.go`: the engine equals Charts to 1e-6 relative (the weekly set to 1e-3: on
+     188 bars recursive lines still carry their seeds, about 1e-4). An entry marked `same` must agree on every case, one
+     marked `differs` must disagree somewhere, nothing else may have cases, and every `same` entry has one.
+   - `scripts/indicator-parity.test.ts` (in `deploy-stack.yml`): the file is what Charts' code computes today, and every
+     entry on both sides has cases.
+   - Results. The list is now 33 `same`, 17 `differs`, none unchecked (127 entries):
+     - The 25 `same` entries agreed, but one engine bug turned up: `macd_line`, `macd_signal` and `macd_histogram` took
+       no positional settings (only `macd` was remapped), so `macd_line(8, 21, 5)` ran as 12/26/9. Fixed in the
+       parser. No live alert reads MACD (the 12-15 count: rsi 232, harsi_flip 59, relative_gap 1, ema 1), and Add
+       Alert writes `fast=`. The hand-off had the mirror bug: it didn't read `fast=`, so Charts drew those at 12/26/9.
+     - The 13 unchecked and historical/realized volatility settled as in §2.2. The two volatility entries are now one.
+     - Every `differs` row confirmed, ATR included: Charts' true-range ATR already equals the engine's, so step 4's ATR
+       change is which function the pane calls.
+     - The scan view now shows Charts' own MACD S/R for a `macd_sr_*` condition (the one newly `same` entry the
+       hand-off draws), and the hand-off passes `max_levels` to it.
+     - Left for step 4: go-talib's T3 panics with fewer than 6×(length−1)+1 bars, so `t3(37)` on a short history is an
+       error, not an empty reading. The weekly case shows it.
 4. **Close §2.2**, one PR per family, by choice C:
    - **MAs:** Charts' HMA line rounds down like everything else. FRAMA and T3 take the engine's inputs on stocks, then
      the bridge carries them.

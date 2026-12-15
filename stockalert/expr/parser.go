@@ -478,7 +478,10 @@ func remapPositionalParams(op *Operand) {
 
 	// Handle multi-positional indicators
 	switch ind {
-	case "macd":
+	case "macd", "macd_line", "macd_signal", "macd_histogram":
+		// The three parts take macd's order too (indicator.macdParams reads either
+		// spelling). Until 2026-12-15 their positional settings were dropped, so
+		// macd_line(8, 21, 5) ran as 12/26/9.
 		if v, ok := op.Params["period"]; ok {
 			op.Params["fast_period"] = v
 			delete(op.Params, "period")

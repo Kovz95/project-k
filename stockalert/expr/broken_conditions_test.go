@@ -129,6 +129,10 @@ func TestMAPositionalPeriodsAreKept(t *testing.T) {
 		{"kama(20)", "kama(length=20)", "kama(length=21)"},
 		{"frama(20)", "frama(length=20)", "frama(length=16)"},
 		{"supertrend_line(10, 2)", "supertrend_line(10, multiplier=2)", "supertrend_line(10, multiplier=3)"},
+		// Found by the indicator fixtures (indicator_parity_test.go): the MACD parts ran as 12/26/9.
+		{"macd_line(8, 21, 5)", "macd_line(fast=8, slow=21, signal=5)", "macd_line(12, 26, 9)"},
+		{"macd_signal(8, 21, 5)", "macd_signal(fast=8, slow=21, signal=5)", "macd_signal(12, 26, 9)"},
+		{"macd_histogram(8, 21, 5)", "macd_histogram(fast=8, slow=21, signal=5)", "macd_histogram(12, 26, 9)"},
 	}
 	for _, c := range cases {
 		sameOnEveryBar(t, data, 120, c.positional+"[-1] > Close[-1]", c.named+"[-1] > Close[-1]")
