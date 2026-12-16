@@ -32,49 +32,61 @@ export async function fetchAlertBars(tickers: string[], from: string): Promise<A
   const bars = new Map<string, PriceBars & { symbol: string }>();
   if (process.env.PRICE_EXTENSION_ALERT_DB === "0") return { bars, error: "turned off (PRICE_EXTENSION_ALERT_DB=0)" };
   const cands = new Map(tickers.map((t) => [t, alertSymbolCandidates(t)] as const));
-  const symbols = [...new Set([...cands.values()].flat())];
-  const bySymbol = new Map<string, { d: string; o: number; h: number; l: number; c: number; v: number }[]>();
+  let bySymbol: Map<string, PriceBars>;
   try {
-    const { priceClient } = await import("./stockAlerts/channel");
-    const { Timeframe, DayFilter } = await import("./stockAlerts/gen/price/v1/price");
-    for (let i = 0; i < symbols.length; i += CHUNK) {
-      const ask = () => priceClient.loadPriceData(
-        { timeframe: Timeframe.TIMEFRAME_DAILY, tickers: symbols.slice(i, i + CHUNK), startDate: new Date(`${from}T00:00:00Z`), maxRows: ROW_CAP, dayFilter: DayFilter.DAY_FILTER_ALL },
-        { signal: AbortSignal.timeout(TIMEOUT_MS) },
-      );
-      let res: Awaited<ReturnType<typeof ask>> | undefined;
-      for (let attempt = 1; !res; attempt++) {
-        try { res = await ask(); } catch (e) {
-          if (attempt >= TRIES) throw e;
-          await new Promise((r) => setTimeout(r, RETRY_MS));
-        }
-      }
-      const rows = res.rows ?? [];
-      if (rows.length >= ROW_CAP) throw new Error(`a read hit its ${ROW_CAP}-row cap`);
-      for (const r of rows) {
-        if (!r.time || !(r.close > 0)) continue;
-        const d = isoDay(r.time);
-        if (weekend(d)) continue; // a stray weekend row (some exchanges' feeds)
-        const sym = String(r.ticker).toUpperCase();
-        const list = bySymbol.get(sym) ?? [];
-        list.push({ d, o: r.open, h: r.high, l: r.low, c: r.close, v: r.volume });
-        bySymbol.set(sym, list);
-      }
-    }
+    bySymbol = await loadAlertDaily([...new Set([...cands.values()].flat())], from, CHUNK);
   } catch (e: any) {
     return { bars: new Map(), error: e?.message ?? String(e) };
   }
   for (const [t, list] of cands) {
     const sym = list.find((s) => bySymbol.has(s));
-    if (!sym) continue;
-    // One bar per day (the last row for a date wins), oldest first.
-    const day = new Map(bySymbol.get(sym)!.map((x) => [x.d, x] as const));
+    if (sym) bars.set(t, { symbol: sym, ...bySymbol.get(sym)! });
+  }
+  return { bars };
+}
+
+/**
+ * Daily bars from `from` (YYYY-MM-DD) for each alert symbol the database holds: one bar per day (the
+ * last row for a date wins), oldest first, weekend rows dropped. `chunk` symbols per call: a read
+ * back to 2021-03 is ~1,460 rows a name, so about 30 stay under the row cap. Throws when the
+ * database can't be read, or a read fills its cap (some bars would be missing).
+ */
+export async function loadAlertDaily(symbols: string[], from: string, chunk = CHUNK): Promise<Map<string, PriceBars>> {
+  const bySymbol = new Map<string, { d: string; o: number; h: number; l: number; c: number; v: number }[]>();
+  const { priceClient } = await import("./stockAlerts/channel");
+  const { Timeframe, DayFilter } = await import("./stockAlerts/gen/price/v1/price");
+  for (let i = 0; i < symbols.length; i += chunk) {
+    const ask = () => priceClient.loadPriceData(
+      { timeframe: Timeframe.TIMEFRAME_DAILY, tickers: symbols.slice(i, i + chunk), startDate: new Date(`${from}T00:00:00Z`), maxRows: ROW_CAP, dayFilter: DayFilter.DAY_FILTER_ALL },
+      { signal: AbortSignal.timeout(TIMEOUT_MS) },
+    );
+    let res: Awaited<ReturnType<typeof ask>> | undefined;
+    for (let attempt = 1; !res; attempt++) {
+      try { res = await ask(); } catch (e) {
+        if (attempt >= TRIES) throw e;
+        await new Promise((r) => setTimeout(r, RETRY_MS));
+      }
+    }
+    const rows = res.rows ?? [];
+    if (rows.length >= ROW_CAP) throw new Error(`a read hit its ${ROW_CAP}-row cap`);
+    for (const r of rows) {
+      if (!r.time || !(r.close > 0)) continue;
+      const d = isoDay(r.time);
+      if (weekend(d)) continue; // a stray weekend row (some exchanges' feeds)
+      const sym = String(r.ticker).toUpperCase();
+      const list = bySymbol.get(sym) ?? [];
+      list.push({ d, o: r.open, h: r.high, l: r.low, c: r.close, v: r.volume });
+      bySymbol.set(sym, list);
+    }
+  }
+  const out = new Map<string, PriceBars>();
+  for (const [sym, list] of bySymbol) {
+    const day = new Map(list.map((x) => [x.d, x] as const));
     const rows = [...day.values()].sort((a, b) => (a.d < b.d ? -1 : 1));
-    bars.set(t, {
-      symbol: sym,
+    out.set(sym, {
       dates: rows.map((x) => x.d), closes: rows.map((x) => x.c), opens: rows.map((x) => x.o),
       highs: rows.map((x) => x.h), lows: rows.map((x) => x.l), volumes: rows.map((x) => x.v),
     });
   }
-  return { bars };
+  return out;
 }

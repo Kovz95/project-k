@@ -94,7 +94,7 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=4096
         run: npx tsc --noEmit -p tsconfig.json
-      - name: Tests (login, old-site redirects, cross-links, conditions carried to and from alerts, macro overlay, breadth universes, short interest, book correlations, price extension rules, daily ranks, time zone)
+      - name: Tests (login, old-site redirects, cross-links, conditions carried to and from alerts, macro overlay, breadth universes, short interest, book correlations, price extension rules, daily ranks, time zone, price sources)
         run: |
           set -e
           npx tsx scripts/auth.test.ts
@@ -121,6 +121,7 @@ jobs:
           npx tsx --test scripts/yahoo-cache-merge.test.ts
           npx tsx --test scripts/phone-app.test.ts
           npx tsx --test scripts/time-zone.test.ts
+          npx tsx --tsconfig tsconfig.json --test scripts/price-sources.test.ts
           npx tsx scripts/test-market-hours.ts
           npx tsx --tsconfig tsconfig.json --test scripts/daily-ranks.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/direction-ranks.test.ts

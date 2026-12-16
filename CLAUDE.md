@@ -197,6 +197,15 @@ first line still names the Next file they came from. How it fits together:
 
     A choice keyword takes a word, read by `paramChoice` (`indicator/registry.go`), never true/false. A registry overlay
     whose line may be missing registers its lines with keys, as TDST does, so the next line doesn't take its place.
+    **Price sources** (step 2): Data Management's "Price sources" panel compares Charts' daily bars with the alert price
+    database's for every name both hold. It counts days over 0.1% and 1%, days one side lacks, and flags units (×100),
+    scale, a level change (an unadjusted split) and one side stopping.
+    - Charts' bars are read as its panes read them: a workbook name's from its ticker file, any other from the Yahoo cache,
+      on the date axis's days only.
+    - Code: `server/priceCompare/`. `compare.ts` is pure; `index.ts` is the job (09:40 UTC, off outside production unless
+      `PRICE_SOURCES_NIGHTLY=1`) and its routes (`GET /api/price-sources`, `/name/:ticker`, `POST /run`). The report is
+      `price-compare.json` in the mode's folder.
+    - Check on prod with `verify-prod.yml what=prices`: counts only; action `run` compares again first. Tests: `price-sources`.
   - Tests: `condition-bridge`, `inbox-screens` and `screener-alert-conditions`
     (`npx tsx --test reit-viz/scripts/<name>.test.ts`).
 - The Inbox pop-out (`reit-viz/docs/inbox-popout-plan.md`): `?popout=inbox`

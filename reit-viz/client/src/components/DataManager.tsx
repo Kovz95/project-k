@@ -18,6 +18,7 @@ import { useTableSort, SortHeader, type TableSort } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import SeriesHealthPanel from "@/components/SeriesHealthPanel";
+import PriceSourcesPanel from "@/components/PriceSourcesPanel";
 import TickerRenamesPanel from "@/components/TickerRenamesPanel";
 import DeleteTickerPanel from "@/components/DeleteTickerPanel";
 import ExcelFormatGuide from "@/components/ExcelFormatGuide";
@@ -1611,6 +1612,9 @@ export default function DataManager() {
 
         {/* Series health — stale tickers/series, re-checked after each upload */}
         <SeriesHealthPanel refreshKey={uploadResult} />
+
+        {/* Price sources — Charts' daily bars against the alert price database's, compared nightly */}
+        <PriceSourcesPanel />
 
         {/* Ticker renames — carry a symbol change through every saved item */}
         <TickerRenamesPanel refreshKey={uploadResult} />
