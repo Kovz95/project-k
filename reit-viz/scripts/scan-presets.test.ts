@@ -196,12 +196,13 @@ test("every condition Add Alert offers: an indicator is carried exactly when the
     }
   }
   // What Add Alert's conditions bring onto the scan view as Charts' own indicators (ATR, Choppiness, MA Slope, TD Combo,
-  // TTM Squeeze and Vortex since step 5, when the hand-off began to read the list and bare names).
+  // TTM Squeeze and Vortex since step 5, when the hand-off began to read the list and bare names; Indicator Response
+  // and the VWAP switch since its second part).
   assert.deepEqual([...carried].sort(), [
-    "builtin:atr", "builtin:bollinger", "builtin:macd", "builtin:roc", "builtin:rsi",
+    "builtin:atr", "builtin:bollinger", "builtin:macd", "builtin:roc", "builtin:rsi", "builtin:vwap",
     "ma:alma", "ma:dema", "ma:ema", "ma:frama", "ma:hma", "ma:kama", "ma:lsma", "ma:sma", "ma:t3", "ma:tema", "ma:wma",
     "registry:adx", "registry:aroon", "registry:cci", "registry:choppiness", "registry:demarker", "registry:donchian", "registry:entropy", "registry:harsi", "registry:harsialert",
-    "registry:ichimoku", "registry:keltner", "registry:kurtosis", "registry:macdsr", "registry:maslope", "registry:pctrank", "registry:psar",
+    "registry:ichimoku", "registry:indresp", "registry:keltner", "registry:kurtosis", "registry:macdsr", "registry:maslope", "registry:pctrank", "registry:psar",
     "registry:robustz", "registry:skew", "registry:slowstoch", "registry:supertrend", "registry:tdcombo", "registry:ttmsqueeze", "registry:vortex", "registry:williamsr", "registry:winsorz",
   ]);
 });
@@ -328,5 +329,50 @@ test("the newly drawn indicators (step 5): which of Charts' lines the strip read
     { key: "minus", label: "VI−", data: [{ time: "2026-12-14", value: 0.9 }] },
   ]]]);
   assert.equal(chartsValueAt(v, drawn, "2026-12-14"), 0.9);
+});
+
+test("Indicator Response and VWAP (step 5, part 2): carried from the list, linked by every setting, read back", () => {
+  // The engine's labels (expr.OperandLabel): Indicator Response names every setting and its input, sorted.
+  const H = "ind_response_pctile(history=500, input=harsi_rsi(14))";
+  const W = "ind_response_pctile(history=500, input=willr(14))";
+  const D = "ind_leg_dir(history=500, input=harsi_rsi(14))";
+  const data: Pick<ScanChartData, "series" | "conditions"> = {
+    series: [line(H, "ind_response_pctile"), line(W, "ind_response_pctile"), line(D, "ind_leg_dir"), line("vwap(20)", "price"), line("vwap(10)", "price")],
+    conditions: [
+      trace("ind_response_pctile(harsi_rsi(14), 500)[-1] < 20", [H]),
+      trace("ind_response_pctile(willr(14), 500)[-1] > 80", [W]),
+      trace("ind_leg_dir(harsi_rsi(14), 500)[-1] == 1", [D]),
+      trace("Close[-1] > vwap(20)[-1]", ["vwap(20)"]),
+      trace("Close[-1] > vwap(10)[-1]", ["vwap(10)"]),
+    ],
+  };
+  const p = scanPresets(data, "1d");
+  // Two Indicator Responses, on Charts' RSI and %R inputs; each engine line linked to its own, not the first with a 500.
+  const resp = getInstances(p.indicators, "indresp");
+  assert.deepEqual(resp.map((i) => [i.params.source, i.params.period, i.params.show]), [[0, 14, 0], [4, 14, 0]]);
+  const sourceOf = (label: string) => { const d = p.linked[label]?.drawn; return d?.kind === "registry" ? d.params.source : undefined; };
+  assert.equal(sourceOf(H), 0);
+  assert.equal(sourceOf(W), 4);
+  // The leg's direction isn't one of Charts' Plot choices: the engine's line, saying so.
+  assert.match(p.engineLines.find((l) => l.line.label === D)?.why ?? "", /doesn't plot the leg's direction/);
+  // Each condition's number is a level on its own pane.
+  const levels = Object.entries(p.indicators.subLevels ?? {}).filter(([k]) => k.startsWith("indresp")).map(([, v]) => v).flat().sort((a, b) => a - b);
+  assert.deepEqual(levels, [20, 80]);
+  const rb = readbackFor(p.linked[H], p.indicators);
+  assert.equal(rb?.key, "first");
+  assert.match(rb?.where ?? "", /^indresp#/);
+
+  // VWAP 20: Charts' switch, on the candles, read back by its tag; VWAP 10 stays the engine's line, saying why.
+  assert.equal(p.indicators.vwap, true);
+  assert.deepEqual(p.addedFlags, ["vwap"]);
+  const v = readbackFor(p.linked["vwap(20)"], p.indicators);
+  assert.deepEqual(v, { where: "price", key: "vwap" });
+  assert.equal(chartsValueAt(v!, new Map([["price", [{ key: "vwap", label: "VWAP 20", data: [{ time: "2026-12-14", value: 58.2 }] }]]]), "2026-12-14"), 58.2);
+  assert.match(p.engineLines.find((l) => l.line.label === "vwap(10)")?.why ?? "", /switch at fixed ones/);
+  // The switch the presets turned on isn't remembered with the setup; one the user had on stays.
+  assert.equal(stripPresets(p.indicators, p).vwap, undefined);
+  const own = scanPresets(data, "1d", [], { vwap: true });
+  assert.deepEqual(own.addedFlags, []);
+  assert.equal(stripPresets(own.indicators, own).vwap, true);
 });
 

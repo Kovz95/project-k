@@ -2237,7 +2237,8 @@ func TestEvalHARSI_AllUIExpressions(t *testing.T) {
 		}
 	}
 
-	// The built-in RSI line is the standard RSI centered at zero (RSI - 50).
+	// The built-in RSI line is the standard RSI centered at zero (RSI - 50), on every bar: with no reading in the
+	// warm-up, where it read TA-Lib's 0 - 50 until 2026-12-16 (Indicator Response took the jump for a leg).
 	fRsi := reg.MustGet("harsi_rsi")
 	fPlain := reg.MustGet("rsi")
 	hr, err := fRsi(up, map[string]interface{}{"timeperiod": 14, "smoothing": 1})
@@ -2248,8 +2249,15 @@ func TestEvalHARSI_AllUIExpressions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rsi error: %v", err)
 	}
-	i := len(hr) - 1
-	if diff := hr[i] - (pr[i] - 50); diff > 1e-9 || diff < -1e-9 {
-		t.Errorf("harsi_rsi should equal rsi-50: got %.4f vs %.4f", hr[i], pr[i]-50)
+	for i := range hr {
+		if math.IsNaN(hr[i]) != math.IsNaN(pr[i]) {
+			t.Fatalf("bar %d: harsi_rsi %.4f, rsi %.4f: a reading on one side only", i, hr[i], pr[i])
+		}
+		if diff := hr[i] - (pr[i] - 50); diff > 1e-9 || diff < -1e-9 {
+			t.Fatalf("bar %d: harsi_rsi should equal rsi-50: got %.4f vs %.4f", i, hr[i], pr[i]-50)
+		}
+	}
+	if !math.IsNaN(hr[13]) || math.IsNaN(hr[14]) {
+		t.Errorf("harsi_rsi(14) should first read on bar 14: bar 13 %.4f, bar 14 %.4f", hr[13], hr[14])
 	}
 }

@@ -53,10 +53,27 @@ export interface DrawSettings {
    *  when not given, must be its Bollinger length). */
   equal?: Record<string, { param: DrawSetting; to: string }>;
 }
+/** One of a Charts indicator's input choices (Indicator Response's Input): the Charts indicator the engine's input is
+ *  drawn as ("Close": the close), which of its settings is the choice's length, the values the others must have, and
+ *  the line it must be. */
+export interface DrawSourceChoice {
+  value: number;
+  charts: string;
+  period?: string;
+  same?: Record<string, number>;
+  line?: string;
+}
 /** How the hand-off reads an engine expression into the entry's Charts indicator (its first `charts` key). */
 export interface DrawSpec extends DrawSettings {
   /** The series the function reads must be the close: `input=`, or at this position too (0). */
   input?: number;
+  /** The series the function reads, as one of the Charts indicator's input choices: where the engine reads it, the
+   *  Charts settings the choice and its length go in, and the choices. Another series isn't drawn. */
+  source?: { param: string; period: string; at: DrawSetting; from: DrawSourceChoice[] };
+  /** A Charts setting fixed by which function it is (Indicator Response's Plot). */
+  fixedBy?: Record<string, Record<string, number>>;
+  /** Charts draws it as a switch at fixed settings (VWAP over 20 bars), which `require` holds. */
+  flag?: "vwap";
   /** One function's own settings, in place of all the entry's (slow_stoch_k on the Stochastic). */
   byFunction?: Record<string, DrawSettings>;
   /** Code for what the settings alone don't say (lib below). */
@@ -154,6 +171,12 @@ function drawFrom(c: Call, e: CatalogEntry, d: DrawSpec): HandoffIndicator | str
     if (input !== undefined && input !== "close") return `${label} of another series`;
   }
   const params: Record<string, number> = {};
+  if (d.source) {
+    const choice = sourceOf(String(settingOf(c, d.source.at)), d.source.from);
+    if (!choice) return `${label} of a series Charts' Input doesn't offer`;
+    params[d.source.param] = choice.value;
+    if (choice.period !== undefined) params[d.source.period] = choice.period;
+  }
   for (const [k, s] of Object.entries(d.params ?? {})) {
     // Read as written, not defaulted when odd: the engine would run a 0 or a fraction its own way.
     const v = Number(settingOf(c, s));
@@ -167,7 +190,7 @@ function drawFrom(c: Call, e: CatalogEntry, d: DrawSpec): HandoffIndicator | str
     params[k] = hit[1];
   }
   for (const s of Object.values(d.require ?? {})) {
-    if (!sameValue(settingOf(c, s), s[1])) return `${label} with its own settings`;
+    if (!sameValue(settingOf(c, s), s[1])) return d.flag ? `${label} at other settings (Charts' is a switch at fixed ones)` : `${label} with its own settings`;
   }
   for (const { param, to } of Object.values(d.equal ?? {})) {
     if (Number(settingOf(c, param)) !== params[to]) return `${label} with its own settings`;
@@ -177,6 +200,7 @@ function drawFrom(c: Call, e: CatalogEntry, d: DrawSpec): HandoffIndicator | str
     const smoothed = (len: string | undefined, kind: string | undefined, dflt: number) => given(len, dflt) >= 2 && !!kind && kind !== "none";
     if (smoothed(c.named.smooth, c.named.smooth_type, 0) || smoothed(c.named.output_smooth_len, c.named.output_smooth, 3)) return `${label}, smoothed`;
   }
+  if (d.flag) return { kind: "flag", field: d.flag };
   const [kind, key] = (e.charts?.[0] ?? "").split(":");
   if (kind === "ma") {
     const period = params.period;
@@ -184,8 +208,34 @@ function drawFrom(c: Call, e: CatalogEntry, d: DrawSpec): HandoffIndicator | str
   }
   if (kind !== "builtin" && kind !== "registry") return label;
   if (!chartsTakes(kind, key, params, d.scale ?? {})) return `${label} at settings Charts' panel doesn't take`;
-  const all = { ...params, ...(d.fixed ?? {}) };
+  const all = { ...params, ...(d.fixed ?? {}), ...(d.fixedBy?.[ENGINE_ALIASES[c.name] ?? c.name] ?? {}) };
   return kind === "builtin" ? { kind: "builtin", key: key as Extract<HandoffIndicator, { kind: "builtin" }>["key"], params: all } : { kind: "registry", id: key, params: all };
+}
+
+/** Which of the Charts indicator's input choices a series is (`harsi_rsi(14)` → RSI, length 14): the close, or the
+ *  Charts indicator the hand-off draws it as, at the choice's settings and line. Read as written: a series with an
+ *  index of its own (`rsi(14)[-2]`) or another timeframe's isn't one. */
+function sourceOf(arg: string, from: DrawSourceChoice[]): { value: number; period?: number } | undefined {
+  const a = arg.trim().toLowerCase().replace(/\[\s*-1\s*\]$/, "");
+  if (a === "close") {
+    const f = from.find((x) => x.charts === "Close");
+    return f && { value: f.value };
+  }
+  const m = /^([a-z_][a-z0-9_]*)(\(.*\))?$/.exec(a);
+  if (!m) return undefined;
+  const call = callsIn(m[2] ? a : `${a}()`)[0];
+  if (!call || call.name !== m[1] || call.timeframe) return undefined;
+  const d = drawn(call);
+  if (typeof d === "string" || (d.kind !== "builtin" && d.kind !== "registry")) return undefined;
+  const key = d.kind === "builtin" ? `builtin:${d.key}` : `registry:${d.id}`;
+  const line = lineOf(call.name, call);
+  for (const f of from) {
+    if (f.charts !== key || (f.line !== undefined && f.line !== line)) continue;
+    if (!Object.entries(f.same ?? {}).every(([k, v]) => d.params[k] === v)) continue;
+    const period = f.period === undefined ? undefined : d.params[f.period];
+    return { value: f.value, ...(period !== undefined ? { period } : {}) };
+  }
+  return undefined;
 }
 
 /** Split "14, input=obv(), 3" at its top-level commas. */
@@ -299,8 +349,8 @@ function drawn(c: Call, anyStatus = false): HandoffIndicator | string {
   // A function with settings of its own (slow_stoch_k on the Stochastic) reads only those.
   const own = e.draw.byFunction?.[ENGINE_ALIASES[c.name] ?? c.name];
   if (!own) return drawFrom(c, e, e.draw);
-  const { input, reader, lines } = e.draw;
-  return drawFrom(c, e, { input, reader, lines, ...own });
+  const { input, source, reader, lines, fixedBy, flag } = e.draw;
+  return drawFrom(c, e, { input, source, reader, lines, fixedBy, flag, ...own });
 }
 
 // ── An alert's conditions ───────────────────────────────────────────────────
@@ -369,7 +419,10 @@ export function conditionIndicators(conditions: string[], timeframe?: string): C
   };
   for (const raw of conditions) {
     for (const c of conditionCalls(raw)) {
+      const freq = timeframeFreq(c.timeframe ?? timeframe);
       if (typeof c.drawn === "string") omitted.add(c.drawn);
+      // A switch (VWAP) draws on the chart's own bars: it has no weekly or monthly form.
+      else if (c.drawn.kind === "flag" && freq) omitted.add(`${catalogEntryOf(c.name)?.label ?? c.name.toUpperCase()} on ${freq} bars`);
       else add(c.drawn, c.timeframe ?? timeframe);
     }
   }

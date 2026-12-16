@@ -233,3 +233,44 @@ test("the hand-off reads the indicator list (step 5): defaults, bare names, sett
   // Not drawn: an entry the list doesn't call the same.
   assert.deepEqual(ind("hist_vol(21)[-1] > 0.3").omitted, ["HIST_VOL"]);
 });
+
+test("the hand-off reads the indicator list (step 5, part 2): Indicator Response's input, VWAP's switch", () => {
+  const ind = (c: string, tf?: string) => conditionIndicators([c], tf);
+  const resp = (params: Record<string, number>) => ({ kind: "registry", id: "indresp", params: { reversal: 0, tol: 0.2, minAnalogs: 3, ...params } });
+  const harsi14 = { kind: "registry", id: "harsialert", params: { rsiLength: 14, smoothing: 1, maType: 1, maPeriod: 9 } };
+  // Add Alert's own: harsi_rsi(14) is RSI(14) − 50, Charts' RSI input (a leg doesn't move with the centre). The input is
+  // drawn too, as itself.
+  assert.deepEqual(ind("ind_response_pctile(harsi_rsi(14), 500)[-1] < 20"), {
+    indicators: [resp({ source: 0, period: 14, history: 500, show: 0 }), harsi14],
+    omitted: [],
+  });
+  // Each function is one of Charts' Plot choices; the two it doesn't plot still open the indicator.
+  for (const [fn, show] of [["ind_response_ratio", 1], ["ind_leg_price_pct", 2], ["ind_leg_move", 3], ["ind_leg_analogs", 4], ["ind_leg_bars", 0], ["ind_leg_dir", 0]] as const) {
+    assert.deepEqual(ind(`${fn}(harsi_rsi(14), 500)[-1] > 0`).indicators[0], resp({ source: 0, period: 14, history: 500, show }), fn);
+  }
+  // The other inputs, by position or keyword, and the settings.
+  assert.deepEqual(ind("ind_leg_move(willr(21), 300)[-1] > 10").indicators[0], resp({ source: 4, period: 21, history: 300, show: 3 }));
+  assert.deepEqual(ind("ind_response_ratio(input=cci(20), history=1000, reversal=5, tol=0.3, min_analogs=4)[-1] < 0.5").indicators[0],
+    { kind: "registry", id: "indresp", params: { source: 5, period: 20, history: 1000, reversal: 5, tol: 0.3, minAnalogs: 4, show: 1 } });
+  assert.deepEqual(ind("ind_response_pctile(slow_stoch_k(14), 500)[-1] < 20").indicators[0], resp({ source: 3, period: 14, history: 500, show: 0 }));
+  assert.deepEqual(ind("ind_response_pctile(harsi_charts_rsi(10), 500)[-1] < 20").indicators[0], resp({ source: 1, period: 10, history: 500, show: 0 }));
+  assert.deepEqual(ind("ind_response_pctile(Close, 500)[-1] < 20").indicators, [resp({ source: 6, history: 500, show: 0 })]);
+  assert.deepEqual(ind("ind_response_pctile()[-1] < 20").indicators, [resp({ source: 6, history: 500, show: 0 })]);
+  // Not Charts' numbers: an input Charts' Input doesn't offer (a smoothed HARSI RSI, %D, an index of its own), a setting
+  // it has no counterpart for, a history its panel doesn't take.
+  const notOffered = "Indicator Response of a series Charts' Input doesn't offer";
+  assert.ok(ind("ind_response_pctile(harsi_rsi(14, smoothing=3), 500)[-1] < 20").omitted.includes(notOffered));
+  assert.ok(ind("ind_response_pctile(stoch_d(14, 3, 3), 500)[-1] < 20").omitted.includes(notOffered));
+  assert.ok(ind("ind_response_pctile(rsi(14)[-2], 500)[-1] < 20").omitted.includes(notOffered));
+  assert.ok(ind("ind_response_pctile(zscore(rsi(14), lookback=20), 500)[-1] < 20").omitted.includes(notOffered));
+  assert.deepEqual(ind("ind_response_pctile(rsi(14), 500, reversal_mult=2)[-1] < 20").omitted, ["Indicator Response with its own settings"]);
+  assert.deepEqual(ind("ind_response_pctile(rsi(14), 30)[-1] < 20").omitted, ["Indicator Response at settings Charts' panel doesn't take"]);
+
+  // VWAP: Charts' switch, at its 20 bars (every VWAP condition Add Alert writes).
+  assert.deepEqual(ind("(Close[-1] > vwap(20)[-1]) and (Close[-2] <= vwap(20)[-2])"), { indicators: [{ kind: "flag", field: "vwap" }], omitted: [] });
+  assert.deepEqual(ind("Close[-1] > vwap()[-1]").indicators, [{ kind: "flag", field: "vwap" }]);
+  assert.deepEqual(ind("Close[-1] > vwap(10)[-1]").omitted, ["VWAP at other settings (Charts' is a switch at fixed ones)"]);
+  // It draws on the chart's own bars: a weekly alert's VWAP isn't opened on a daily chart.
+  assert.deepEqual(ind("Close[-1] > vwap(20)[-1]", "1wk"), { indicators: [], omitted: ["VWAP on weekly bars"] });
+});
+

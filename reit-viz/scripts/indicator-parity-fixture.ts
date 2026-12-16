@@ -7,10 +7,10 @@
 //
 // What Charts draws for an expression, and which of its lines, comes from the indicator list's `draw` through the
 // alert → Charts hand-off (viz/condition-indicators.ts operandDrawing), the same reading the scan view's presets use,
-// so the fixture proves the lines the scan view draws (a `differs` entry's too, to show where it differs). Indicator
-// Response, which the list doesn't draw yet, names its Charts indicator here (EXTRA); ChartPane's own paths (MAs; ATR,
-// Stochastic, OBV and VWAP from lib/candleIndicators, on the stock's candles) and the indicators Charts draws as a level
-// book or markers are read per bar (CUSTOM, CUSTOM_EXPR).
+// so the fixture proves the lines the scan view draws (a `differs` entry's too, to show where it differs): Indicator
+// Response's too, with the Input choice the list maps each input to. ChartPane's own paths (MAs; ATR, Stochastic, OBV
+// and VWAP from lib/candleIndicators, on the stock's candles) and the indicators Charts draws as a level book or markers
+// are read per bar (CUSTOM, CUSTOM_EXPR).
 // The bars are the condition bridge's three sets (testdata/viz_parity.json), their first two as a pair (ratio candles
 // by the engine's rule, indicator.RatioOHLCV) and the first by week, the last two stored here.
 import fs from "node:fs";
@@ -73,13 +73,6 @@ const DERIVED: Record<string, { name: string; at: (l: Lines, t: string) => numbe
   // Charts' Chikou (l2), drawn `displacement` bars back (caseOf shifts it).
   "=lagging": { name: "l2", at: (l, t) => l.l2?.get(t) },
 };
-
-/** Entries the list doesn't draw yet (step 5's second part): their Charts indicator and line, named here. Indicator
- *  Response on RSI(14) (Charts' source 0, centred on 0; legs don't move with the centre). `show` picks the line. */
-const EXTRA: Record<string, (expr: string) => HandoffIndicator> = Object.fromEntries(
-  ["ind_response_pctile", "ind_response_ratio", "ind_leg_price_pct", "ind_leg_move", "ind_leg_analogs"].map((f, show) => [f,
-    (expr: string): HandoffIndicator => ({ kind: "registry", id: "indresp", params: { source: 0, period: 14, history: Number(/,\s*(\d+)\)/.exec(expr)?.[1] ?? 500), show } })]),
-);
 
 /** The first number in the call: `td_rei(5)` → 5. */
 const first = (expr: string) => Number(/\(\s*(\d+(?:\.\d+)?)/.exec(expr)![1]);
@@ -229,7 +222,14 @@ export const CASES: { id: string; expression: string }[] = [
   ...["skew(timeperiod=63)", "skew(timeperiod=20)"].map((expression) => ({ id: "skew", expression })),
   ...["kurtosis(timeperiod=63)", "kurtosis(timeperiod=20)"].map((expression) => ({ id: "kurtosis", expression })),
   { id: "tdst", expression: "tdst_resistance" }, { id: "tdst", expression: "tdst_support" },
-  ...["ind_response_pctile", "ind_response_ratio", "ind_leg_price_pct", "ind_leg_move", "ind_leg_analogs"].map((f) => ({ id: "ind_response", expression: `${f}(rsi(14), 500)` })),
+  // Indicator Response: on RSI, and as Add Alert writes it, on harsi_rsi (RSI − 50: Charts' RSI input); then each other
+  // input Charts offers, and settings other than the defaults.
+  ...["rsi(14)", "harsi_rsi(14)"].flatMap((input) => ["ind_response_pctile", "ind_response_ratio", "ind_leg_price_pct", "ind_leg_move", "ind_leg_analogs"]
+    .map((f) => ({ id: "ind_response", expression: `${f}(${input}, 500)` }))),
+  ...["willr(14)", "cci(20)", "slow_stoch_k(14)", "harsi_charts_rsi(14)", "Close"].map((input) => ({ id: "ind_response", expression: `ind_response_pctile(${input}, 500)` })),
+  ...["cci(20)", "harsi_charts_rsi(14)"].map((input) => ({ id: "ind_response", expression: `ind_leg_move(${input}, 500)` })),
+  { id: "ind_response", expression: "ind_response_pctile(rsi(21), 250, 5)" },
+  { id: "ind_response", expression: "ind_response_ratio(rsi(14), history=300, tol=0.3, min_analogs=5)" },
   ...["(ma_type='EMA', period=50, slope_lookback=3)", "(ma_type='SMA', period=20, slope_lookback=5)"].flatMap((a) =>
     ["ma", "slope", "curve", "turn_up", "turn_dn", "bend_up", "bend_dn"].map((o) => ({ id: "ma_slope_curve", expression: `ma_slope_curve_${o}${a}` }))),
   ...["(fast=12, slow=26, signal=9, lookback=6)", "(fast=8, slow=21, signal=5, lookback=4)"].flatMap((a) =>
@@ -314,7 +314,7 @@ function caseOf(c: { id: string; expression: string }, series: FixtureSeries[], 
     const runs = series.map((s) => CUSTOM[fn](barsOf(s), c.expression));
     return { id: c.id, expression: c.expression, charts: runs[0].label, values: runs.map((r, k) => tail(r.values, keeps[k])), ...(runs[0].sparse ? { sparse: true as const } : {}) };
   }
-  const call = EXTRA[fn] ? { drawn: EXTRA[fn](c.expression), line: "l0" } : operandDrawing(c.expression);
+  const call = operandDrawing(c.expression);
   const drawn = call?.drawn;
   if (!drawn || typeof drawn === "string") throw new Error(`${c.expression}: Charts draws nothing (${drawn ?? "no call"})`);
   const line = call!.line;

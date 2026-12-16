@@ -5206,6 +5206,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
             lineStyle: LineStyle.LargeDashed,
           });
           s.setData(vwap.line as { time: Time; value: number }[]);
+          // The scan view reads Charts' value back by this tag (scan-presets readbackFor).
+          tagSeries(s, "vwap");
           indicatorSeriesRef.current.push(s);
         }
       }

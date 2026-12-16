@@ -32,6 +32,9 @@ export type HandoffIndicator =
   | { kind: "ma"; maType: string; period: number; freq?: HandoffFreq }
   | { kind: "builtin"; key: "rsi" | "macd" | "atr" | "roc" | "stochastic" | "obv" | "bollinger"; params: Record<string, number>; freq?: HandoffFreq }
   | { kind: "registry"; id: string; params: Record<string, number>; freq?: HandoffFreq }
+  /** A Charts switch at its fixed settings (VWAP over 20 bars), turned on for the pane. It has no weekly or monthly
+   *  form: one with a `freq` isn't applied. */
+  | { kind: "flag"; field: "vwap"; freq?: HandoffFreq }
   /** Charts "Fractal Trendlines" overlay (period n, pivot timeframe, optional as-of anchor). */
   | { kind: "fractalLines"; n: number; timeframe?: "daily" | "weekly" | "monthly"; anchorDate?: string; freq?: HandoffFreq }
   /** Charts "Trendlines v2" overlay (optional pivot knobs + as-of anchor). */

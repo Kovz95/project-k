@@ -41,6 +41,19 @@ type drawSpec struct {
 	Lines  map[string]interface{} `json:"lines"`
 	// One function's own settings, in place of the entry's (slow_stoch_k on the Stochastic).
 	ByFunction map[string]drawSettings `json:"byFunction"`
+	// The series the function reads, as one of the Charts indicator's input choices (Indicator Response's Input): where
+	// the engine reads it. Which choice each input is, the number fixtures prove (indicator_parity_test.go).
+	Source *struct {
+		At   []interface{} `json:"at"`
+		From []struct {
+			Value  float64 `json:"value"`
+			Charts string  `json:"charts"`
+		} `json:"from"`
+	} `json:"source"`
+	// A Charts setting fixed by which function it is (Indicator Response's Plot).
+	FixedBy map[string]map[string]float64 `json:"fixedBy"`
+	// Charts draws it as a switch, at fixed settings (VWAP over 20 bars): `require` holds them.
+	Flag string `json:"flag"`
 }
 
 type drawCatalog struct {
@@ -185,6 +198,28 @@ func TestCatalogDrawReadsAsTheEngine(t *testing.T) {
 				t.Errorf("%s: draw.byFunction names %s, which isn't one of the entry's functions", e.ID, fn)
 			}
 		}
+		for fn := range e.Draw.FixedBy {
+			if !fns[fn] {
+				t.Errorf("%s: draw.fixedBy names %s, which isn't one of the entry's functions", e.ID, fn)
+			}
+		}
+		if e.Draw.Flag != "" && (len(e.Draw.Params) > 0 || len(e.Draw.Pick) > 0 || len(e.Draw.Equal) > 0) {
+			t.Errorf("%s: a switch (draw.flag) has no settings of its own: what it can draw at goes in require", e.ID)
+		}
+		// The input: given at its position or by its keyword, and the close when neither.
+		var source *drawSetting
+		if e.Draw.Source != nil {
+			if len(e.Draw.Source.From) == 0 {
+				t.Errorf("%s: draw.source takes no input", e.ID)
+			}
+			if got := settingsOf(t, e.ID, map[string][]interface{}{"input": e.Draw.Source.At}, false); len(got) == 1 {
+				source = &got[0]
+			}
+			if source == nil || source.def != "Close" {
+				t.Errorf("%s: draw.source.at %v: want [position, \"Close\", keyword…]", e.ID, e.Draw.Source.At)
+				source = nil
+			}
+		}
 		// A setting is the Charts setting and the keyword the engine reads it by: slow_stoch_k reads %K as smooth_k.
 		readBy, mapped := map[string]bool{}, map[string]drawSetting{}
 		for _, fn := range e.Engine {
@@ -213,6 +248,9 @@ func TestCatalogDrawReadsAsTheEngine(t *testing.T) {
 			if e.Draw.Input != nil && *e.Draw.Input == 0 {
 				at[0] = drawSetting{name: "input", def: "Close"}
 			}
+			if source != nil && source.pos >= 0 {
+				at[source.pos] = drawSetting{name: "input", def: "Close"}
+			}
 			for _, s := range settings {
 				if s.pos >= 0 {
 					at[s.pos] = s
@@ -222,6 +260,28 @@ func TestCatalogDrawReadsAsTheEngine(t *testing.T) {
 			if err != nil {
 				t.Errorf("%s: %s(): %v", e.ID, fn, err)
 				continue
+			}
+			if source != nil {
+				// No input is the close; another series, given by keyword or at its position, is read.
+				for _, k := range source.keywords {
+					if got, err := series(fmt.Sprintf("%s(%s=Close)", fn, k)); err != nil || !sameSeries(base, got) {
+						t.Errorf("%s: %s() isn't %s(%s=Close): the engine's input isn't the close (%v)", e.ID, fn, fn, k, err)
+					}
+				}
+				other, err := series(fmt.Sprintf("%s(%s=rsi(14))", fn, source.keywords[0]))
+				if err != nil || sameSeries(base, other) {
+					t.Errorf("%s: %s(%s=rsi(14)) is %s(): the engine doesn't read %s (%v)", e.ID, fn, source.keywords[0], fn, source.keywords[0], err)
+				}
+				if source.pos >= 0 {
+					args := strings.TrimSuffix(strings.Repeat("Close, ", source.pos), ", ")
+					if args != "" {
+						args += ", "
+					}
+					if got, err := series(fmt.Sprintf("%s(%srsi(14))", fn, args)); err != nil || !sameSeries(other, got) {
+						t.Errorf("%s: %s(%srsi(14)) isn't %s(%s=rsi(14)): the engine doesn't read position %d as the input (%v)", e.ID, fn, args, fn, source.keywords[0], source.pos, err)
+					}
+					checked++
+				}
 			}
 			for _, s := range settings {
 				if s.only != "" && s.only != fn {

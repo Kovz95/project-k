@@ -440,14 +440,21 @@ func HARSIClose(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 // zero (RSI(close) - 50, so +20 ≈ RSI 70 and -20 ≈ RSI 30). When smoothing > 1
 // the line is EMA-smoothed, matching the HARSI "RSI Plot" overlay.
 // Params: timeperiod (int, default 14), smoothing (int, default 1 = raw).
+//
+// Its warm-up has no reading (the first `timeperiod` bars, and the EMA's when smoothed), as Charts' HARSI (alert
+// version) draws it (reit-viz lib/harsiAlert.ts rsiStart). Until 2026-12-16 it read TA-Lib's 0 − 50 there: a condition
+// held against −50, and Indicator Response on it (Add Alert's ind_response_pctile(harsi_rsi(14), 500)) took the jump
+// from −50 to the first RSI for a leg. The candles, their MA and the flips keep TA-Lib's warm-up (computeHARSI).
 func HARSIRsi(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 14)
 	smoothing := paramInt(params, "smoothing", 1)
 	cRSI := computeHARSI(data, period, smoothing).cRSI
+	start := period
 	if smoothing > 1 {
-		return talib.Ema(cRSI, smoothing), nil
+		cRSI = talib.Ema(cRSI, smoothing)
+		start = max(start, smoothing-1)
 	}
-	return cRSI, nil
+	return blankFirst(cRSI, start), nil
 }
 
 // HARSIMa returns a moving average of the HARSI candle close — the signal line

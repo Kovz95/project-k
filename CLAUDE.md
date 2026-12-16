@@ -151,7 +151,9 @@ first line still names the Next file they came from. How it fits together:
     An entry's `draw` is how an engine expression becomes its first Charts indicator: each setting's engine position,
     default and keywords, and which of Charts' lines each function is. The hand-off (`viz/condition-indicators.ts`) and
     the scan view (`viz/scan-presets.ts`) read only that, and draw only `same` entries. `stockalert/expr/catalog_draw_test.go`
-    reads every setting the engine's way; a change to a function's defaults or keywords changes the list too.
+    reads every setting the engine's way; a change to a function's defaults or keywords changes the list too. Indicator
+    Response's input becomes Charts' Input choice (`source`: `harsi_rsi(14)`, Add Alert's, is RSI − 50, Charts' RSI), and
+    VWAP is Charts' switch at 20 bars (`flag`, a hand-off kind of its own: `{ kind: "flag", field: "vwap" }`).
   - Tests: `condition-bridge`, `inbox-screens` and `screener-alert-conditions`
     (`npx tsx --test reit-viz/scripts/<name>.test.ts`).
 - The Inbox pop-out (`reit-viz/docs/inbox-popout-plan.md`): `?popout=inbox`

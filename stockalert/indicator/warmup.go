@@ -6,7 +6,7 @@ import "math"
 // reads as a real value. Close > bbands(20, 2, type='upper') held on a new listing's first 19 bars, stoch_k(...) < 20
 // on its first 8, and Ichimoku's cloud averaged a 0 into its first 25 bars. These helpers make the warm-up empty again
 // (reit-viz/docs/indicator-set-parity-plan.md §5 step 4). HARSI keeps TA-Lib's warm-up, which Charts' "HARSI (alert
-// version)" copies, and 59 live alerts read through harsi_flip.
+// version)" copies, and 59 live alerts read through harsi_flip; harsi_rsi's own line has none (HARSIRsi, step 5).
 
 // blankFirst returns v with its first n values NaN. It works on a copy, because v may be shared.
 func blankFirst(v []float64, n int) []float64 {

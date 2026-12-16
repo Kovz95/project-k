@@ -544,9 +544,9 @@ The test files are:
   --write`). An entry the list calls `same` must agree to 1e-6 everywhere, one it calls `differs` must disagree
   somewhere. When a change here breaks it, either the change is wrong or the entry's status changes, with what differs.
 - `catalog_draw_test.go` — the list's `draw` (how viz's hand-off reads an expression into a Charts indicator: each Charts
-  setting's engine position, default and keywords) is read the engine's way: the default is the engine's, every keyword
-  and position is the same setting, and some function of the entry reads it. A change to a function's defaults or
-  keywords has to change the list too.
+  setting's engine position, default and keywords, and where the input is read, for Indicator Response's Input) is read
+  the engine's way: the default is the engine's, every keyword and position is the same setting, and some function of
+  the entry reads it. A change to a function's defaults or keywords has to change the list too.
 
 ---
 
@@ -637,7 +637,9 @@ its warm-up read 0, so `Close > t3(n)` held there, and a short history was an er
 (`indicator/warmup.go`), so a condition read there doesn't hold: `Close > bbands(20, 2, type='upper')` used to hold
 against a 0 band on a new listing's first 19 bars. The oscillators that sit at exactly 0 (Stochastic, StochRSI, Aroon,
 MFI, momentum, CMO, the DIs, ROC, Williams %R) blank TA-Lib's lookback exactly; the rest blank their leading zeros where
-the registry hands them out. HARSI keeps TA-Lib's warm-up (Charts' copy has it, and live alerts read `harsi_flip`).
+the registry hands them out. HARSI keeps TA-Lib's warm-up (Charts' copy has it, and live alerts read `harsi_flip`),
+except `harsi_rsi`'s own line, which has no reading there since 2026-12-16, as Charts draws it: it read 0 − 50, and
+Indicator Response on it (Add Alert's `ind_response_pctile(harsi_rsi(14), 500)`) took the jump to the first RSI for a leg.
 `TestNoZeroWarmup` fails on a new function whose first values are 0. A function of a nested input that starts empty
 runs from the input's first reading (`callFromFirstReading`): `hma(20, input=rsi(14))` had no value at all, because
 go-talib's running sums turn one NaN into NaN for every bar after.
