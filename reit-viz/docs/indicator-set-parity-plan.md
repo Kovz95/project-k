@@ -12,7 +12,9 @@ the scan view reading the list, is live (PR #43; a prod probe, 20/20, and the ch
 Response and VWAP, is live (PR #44; a prod probe, 21/21, and the checker, 167/167). Step 6's first part, the Alert
 indicator on Charts, is live (PR #45; a prod probe, 22/22, and the checker, 167/167). Its second part, Open in Charts
 drawing the rest as Alert indicators, is live (PR #46; a prod probe, 20/20, and the checker, 167/167). Step 7, pairs, is
-built, not deployed (§5). Steps 8 and 9 are not started.
+live (PR #47; a prod probe, 17/17, and the checker, 166/167: its one failure was the user's own open tab saving its
+workspace, not the checker). Step 8's first batch, Bollinger %B and bandwidth, drawdown, efficiency ratio and VHF, is
+built, not deployed (§5). Step 9 is not started.
 
 ## 1. Goal
 
@@ -559,10 +561,41 @@ pairs on both sides, because pairs have no volume.
    - No volume: OBV stays flat and says "(no volume)", VWAP has no reading, and the Alert indicator refuses volume
      functions ("it reads volume, and these bars have none"), as the engine does on ratio candles.
    - The scan view needed nothing: it already draws the engine's own bars.
+   - On ratio candles the close can sit outside the bar's high–low (the high is high ÷ high, the close close ÷ close; in
+     the fixture's pair, 713 of 900 bars), so the Stochastic and Williams %R leave 0–100: the fixture's
+     `stoch_k(14, 1, 3)` reads −24 to 130, and on prod O/ADC's %D read −15. Both sides do the same, so the numbers agree;
+     a pair's 20/80 zones mean less than a stock's.
    - Tests: `pair-candles` (the rule, RatioOHLCV's three cases, per-leg weeks and months, both resamplers, `candlesUnder`,
      no volume, which relative-value series is a price), in `deploy-stack.yml`; the parity fixture's pair is now built
      by `ratioCandles`, and `TestIndicatorParityRatioIsRatioOHLCV` holds it to `indicator.RatioOHLCV` bar for bar.
 8. **Charts-only into the Scanner (B1)**, in batches of about five, each with fixtures and its picker entry.
+
+   **Batch 1, as built:** Bollinger %B and bandwidth, drawdown, efficiency ratio, VHF.
+   - `stockalert/indicator/charts_ports.go`: `bb_percent_b(period, std_dev)`, `bb_width(period, std_dev)`,
+     `drawdown(window)`, `efficiency_ratio(period)` and `vhf(period)`, each Charts' code (`quantIndicators.ts`)
+     written again in Go, reading `input=` (default the close). The positional settings are `bbands`' (`expr/parser.go`).
+   - %B and bandwidth keep Charts' bands, the SMA ± the **sample** σ (÷ n−1). Bollinger Bands, on both sides, use the
+     population σ, so at 20 bars %B's bands sit 2.6% further from the basis: `bb_percent_b > 1` is a little beyond
+     `close > bbands(type='upper')`. B1 ports Charts' numbers, so the list says so rather than moving either.
+     Written first on the engine's bands, the parity test failed it at once.
+   - Drawdown starts at the first bar, over the bars there are until the window fills, as Charts draws it. In the
+     engine that also happens when the window is longer than the bars an alert loads (about 280 daily, 285 weekly), so
+     Add Alert's window field stops at 252 (a typed expression can ask for more, and reads only what's loaded). Its first 0 is a reading (`zeroWarmupKept`).
+   - The list: the five are `same`, with `draw`, so Open in Charts and the scan view draw Charts' own indicator for
+     them. The parity fixture has two cases each (positional and named settings, default and other values) on all five
+     bar sets, the pair included.
+   - Add Alert and the Scanner: five categories, each a comparison with a level plus presets at Charts' reference lines
+     (%B under 0 / over 1; bandwidth rising or falling; at the window's high; ER over 0.3; VHF over or under 0.35).
+     Bollinger %B, BB Bandwidth and Drawdown sit in Volatility & Bands, Efficiency Ratio and VHF in Trend.
+     `LevelCompareField` now shows the operator the expression writes when none is set (`defaultOperator`), so a
+     field never shows `>` while the condition saves `<`. The Indicator Library describes each.
+   - Signal Performance reads %B like an oscillator (under 0.2 up, over 0.8 down: `alert/signals.go`); the other four
+     have no direction. Names in `shared/signalNames.ts`.
+   - New functions only: no live alert or preset reads them, so no alert's result moves.
+   - Tests: `charts_ports_test.go` (hand-worked numbers), the parity and ui_conditions fixtures (13 new conditions, each
+     fires on some bar and not on another), `TestDefaultRead`.
+
+   **Batches 2 to 4:** the rest of §2.4's first list, each ported or listed `never` with why.
 9. **The pickers (F1).**
 
 Every step adds its tests to `deploy-stack.yml`. Steps that change what's drawn also get the checker and a read-only

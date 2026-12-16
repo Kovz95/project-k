@@ -339,6 +339,7 @@ var oscillatorZones = map[string][2]float64{
 	"harsi_rsi": {-10, 10}, "harsi_charts_rsi": {-10, 10}, "fisher": {-1.5, 1.5},
 	"donchian_position": {0.1, 0.9}, "percent_rank": {20, 80}, "percentile": {20, 80},
 	"zscore": {-1.5, 1.5}, "robust_zscore": {-1.5, 1.5}, "winsor_zscore": {-1.5, 1.5}, "ma_spread_zscore": {-1.5, 1.5},
+	"bb_percent_b": {0.2, 0.8},
 }
 
 // higherIsUp: above the number reads up, below it down.

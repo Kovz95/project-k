@@ -227,6 +227,7 @@ function LevelCompareField({
   step = "0.01",
   lowerLabel = "Value",
   defaultLevel = 0,
+  defaultOperator = ">",
 }: {
   operatorKey: keyof ConditionParams;
   levelKey: keyof ConditionParams;
@@ -236,8 +237,10 @@ function LevelCompareField({
   step?: string;
   lowerLabel?: string;
   defaultLevel?: number;
+  /** The operator the expression writes when none is set (types.ts): shown, so what's saved is what was shown. */
+  defaultOperator?: string;
 }) {
-  const op = (params[operatorKey] as string | undefined) ?? ">";
+  const op = (params[operatorKey] as string | undefined) ?? defaultOperator;
   return (
     <>
       <Field>
@@ -5190,6 +5193,53 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                 <NumberField paramKey="hvAnnual" label="Annualization (bars/yr)" params={params} setParams={setParams} max={366} defaultValue={252} />
                 {type === "hv_level" && (
                   <LevelCompareField operatorKey="hvOperator" levelKey="hvLevel" level2Key="hvLevel2" params={params} setParams={setParams} step="0.1" lowerLabel="HV %" defaultLevel={30} />
+                )}
+              </>
+            )}
+
+            {category === "bb_pctb" && (
+              <>
+                <NumberField paramKey="pctbPeriod" label="Period" params={params} setParams={setParams} min={3} max={200} defaultValue={20} />
+                <NumberField paramKey="pctbStd" label="Std dev" params={params} setParams={setParams} min={0.5} max={4} step="0.5" defaultValue={2} />
+                {type === "pctb_level" && (
+                  <LevelCompareField operatorKey="pctbOperator" levelKey="pctbLevel" level2Key="pctbLevel2" params={params} setParams={setParams} step="0.05" lowerLabel="%B (0 = lower band, 1 = upper)" defaultLevel={0.2} defaultOperator="<" />
+                )}
+              </>
+            )}
+
+            {category === "bb_width" && (
+              <>
+                <NumberField paramKey="bbwPeriod" label="Period" params={params} setParams={setParams} min={3} max={200} defaultValue={20} />
+                <NumberField paramKey="bbwStd" label="Std dev" params={params} setParams={setParams} min={0.5} max={4} step="0.5" defaultValue={2} />
+                {type === "bbw_level" && (
+                  <LevelCompareField operatorKey="bbwOperator" levelKey="bbwLevel" level2Key="bbwLevel2" params={params} setParams={setParams} step="0.5" lowerLabel="Bandwidth % of the basis" defaultLevel={10} defaultOperator="<" />
+                )}
+              </>
+            )}
+
+            {category === "drawdown" && (
+              <>
+                <NumberField paramKey="ddWindow" label="Window (bars)" params={params} setParams={setParams} min={10} max={252} defaultValue={252} />
+                {type === "dd_level" && (
+                  <LevelCompareField operatorKey="ddOperator" levelKey="ddLevel" level2Key="ddLevel2" params={params} setParams={setParams} step="1" lowerLabel="Drawdown % (0 = at the high)" defaultLevel={-20} defaultOperator="<" />
+                )}
+              </>
+            )}
+
+            {category === "eff_ratio" && (
+              <>
+                <NumberField paramKey="erPeriod" label="Period" params={params} setParams={setParams} min={2} max={200} defaultValue={20} />
+                {type === "er_level" && (
+                  <LevelCompareField operatorKey="erOperator" levelKey="erLevel" level2Key="erLevel2" params={params} setParams={setParams} step="0.05" lowerLabel="ER (0–1)" defaultLevel={0.5} />
+                )}
+              </>
+            )}
+
+            {category === "vhf" && (
+              <>
+                <NumberField paramKey="vhfPeriod" label="Period" params={params} setParams={setParams} min={2} max={250} defaultValue={28} />
+                {type === "vhf_level" && (
+                  <LevelCompareField operatorKey="vhfOperator" levelKey="vhfLevel" level2Key="vhfLevel2" params={params} setParams={setParams} step="0.05" lowerLabel="VHF" defaultLevel={0.35} />
                 )}
               </>
             )}

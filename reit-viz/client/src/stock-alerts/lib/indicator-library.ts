@@ -492,6 +492,55 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
           { value: "chop_level", label: "Choppiness vs Level", example: "choppiness(14)[-1] > 50" },
         ],
       },
+      // Ported from Charts (indicator-set-parity-plan.md step 8): the same numbers as Charts' indicators of the same name.
+      {
+        key: "bb_pctb",
+        name: "Bollinger %B",
+        description: "Where the close sits between its Bollinger Bands: 0 on the lower band, 1 on the upper, beyond them outside. Charts' %B, whose bands use the sample σ, so they sit a little (2.6% at 20 bars) outside the Bollinger condition's.",
+        signals: [
+          { value: "pctb_below_lower", label: "Below Lower Band (%B < 0)", example: "bb_percent_b(20, 2)[-1] < 0" },
+          { value: "pctb_above_upper", label: "Above Upper Band (%B > 1)", example: "bb_percent_b(20, 2)[-1] > 1" },
+          { value: "pctb_level", label: "%B vs Level", example: "bb_percent_b(20, 2)[-1] < 0.2" },
+        ],
+      },
+      {
+        key: "bb_width",
+        name: "Bollinger Bandwidth",
+        description: "The Bollinger Bands' width as a percent of their middle line, on %B's bands. Low = a squeeze.",
+        signals: [
+          { value: "bbw_level", label: "Bandwidth vs Level", example: "bb_width(20, 2)[-1] < 10" },
+          { value: "bbw_rising", label: "Bandwidth Rising", example: "bb_width(20, 2)[-1] > bb_width(20, 2)[-2]" },
+          { value: "bbw_falling", label: "Bandwidth Falling", example: "bb_width(20, 2)[-1] < bb_width(20, 2)[-2]" },
+        ],
+      },
+      {
+        key: "drawdown",
+        name: "Drawdown",
+        description: "Percent below the highest close of the window, the bar itself included: 0 at the high. An alert loads about 280 daily or 285 weekly bars, so a longer window reads only those.",
+        signals: [
+          { value: "dd_level", label: "Drawdown vs Level", example: "drawdown(252)[-1] < -20" },
+          { value: "dd_at_high", label: "At Window High", example: "drawdown(252)[-1] >= 0" },
+        ],
+      },
+      {
+        key: "eff_ratio",
+        name: "Efficiency Ratio",
+        description: "Kaufman's efficiency ratio: the net move over the period ÷ the sum of the bar-to-bar moves. 1 = a straight line, near 0 = noise.",
+        signals: [
+          { value: "er_trending", label: "Trending (ER > 0.3)", example: "efficiency_ratio(20)[-1] > 0.3" },
+          { value: "er_level", label: "ER vs Level", example: "efficiency_ratio(20)[-1] > 0.5" },
+        ],
+      },
+      {
+        key: "vhf",
+        name: "Vertical Horizontal Filter",
+        description: "The close's range over the period ÷ the sum of its bar-to-bar moves: high when price trends, low in a range. 0.35 is a common divider.",
+        signals: [
+          { value: "vhf_trending", label: "Trending (> 0.35)", example: "vhf(28)[-1] > 0.35" },
+          { value: "vhf_ranging", label: "Ranging (< 0.35)", example: "vhf(28)[-1] < 0.35" },
+          { value: "vhf_level", label: "VHF vs Level", example: "vhf(28)[-1] > 0.35" },
+        ],
+      },
     ],
   },
   {

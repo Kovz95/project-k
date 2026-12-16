@@ -171,6 +171,10 @@ first line still names the Next file they came from. How it fits together:
     new code reading a pane's candles for an indicator goes through `indicatorCandles`. A relative-value price ratio
     (`closeRatioPair`) gets the pair's candles, any other ratio none. Tests: `pair-candles` and
     `TestIndicatorParityRatioIsRatioOHLCV`.
+    **Charts-only into the engine** (step 8, in batches): Charts indicators the engine lacked are written again in Go
+    with Charts' own numbers (`stockalert/indicator/charts_ports.go`), each `same` in the list with parity cases and an
+    Add Alert condition. Batch 1: `bb_percent_b` and `bb_width` (on Charts' sample-σ bands, a little wider than
+    `bbands`'), `drawdown`, `efficiency_ratio`, `vhf`. Tests: `charts_ports_test.go` and the two fixtures.
   - Tests: `condition-bridge`, `inbox-screens` and `screener-alert-conditions`
     (`npx tsx --test reit-viz/scripts/<name>.test.ts`).
 - The Inbox pop-out (`reit-viz/docs/inbox-popout-plan.md`): `?popout=inbox`

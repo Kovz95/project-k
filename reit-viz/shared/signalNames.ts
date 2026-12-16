@@ -21,6 +21,7 @@ const FN_NAMES: Record<string, string> = {
   stoch_rsi_k: "Stochastic RSI %K", stoch_rsi_d: "Stochastic RSI %D", volume_ratio: "Volume ratio", harsi_close: "HARSI", harsi_rsi: "HARSI RSI",
   harsi_charts_rsi: "HARSI RSI (Charts)", supertrend: "SuperTrend", donchian_upper: "Donchian high", donchian_lower: "Donchian low",
   my_smoothed_rsi: "Smoothed RSI", connors_rsi: "Connors RSI", percent_rank: "Percent rank", hist_vol: "Historical volatility", zscore: "Z-score",
+  bb_percent_b: "Bollinger %B", bb_width: "Bollinger bandwidth", efficiency_ratio: "Efficiency ratio", vhf: "VHF", drawdown: "Drawdown",
 };
 
 /** Indicators that answer in their sign: 1 (or above 0) bullish, -1 bearish. */

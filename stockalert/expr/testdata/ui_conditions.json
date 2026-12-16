@@ -3889,6 +3889,71 @@
    ]
   },
   {
+   "id": "bb_pctb/pctb_below_lower",
+   "label": "Below Lower Band (%B < 0)",
+   "expression": "bb_percent_b(20, 2)[-1] < 0"
+  },
+  {
+   "id": "bb_pctb/pctb_above_upper",
+   "label": "Above Upper Band (%B > 1)",
+   "expression": "bb_percent_b(20, 2)[-1] > 1"
+  },
+  {
+   "id": "bb_pctb/pctb_level",
+   "label": "%B vs Level",
+   "expression": "bb_percent_b(20, 2)[-1] < 0.2"
+  },
+  {
+   "id": "bb_width/bbw_level",
+   "label": "Bandwidth vs Level",
+   "expression": "bb_width(20, 2)[-1] < 10"
+  },
+  {
+   "id": "bb_width/bbw_rising",
+   "label": "Bandwidth Rising",
+   "expression": "bb_width(20, 2)[-1] > bb_width(20, 2)[-2]"
+  },
+  {
+   "id": "bb_width/bbw_falling",
+   "label": "Bandwidth Falling",
+   "expression": "bb_width(20, 2)[-1] < bb_width(20, 2)[-2]"
+  },
+  {
+   "id": "drawdown/dd_level",
+   "label": "Drawdown vs Level",
+   "expression": "drawdown(252)[-1] < -20"
+  },
+  {
+   "id": "drawdown/dd_at_high",
+   "label": "At Window High",
+   "expression": "drawdown(252)[-1] >= 0"
+  },
+  {
+   "id": "eff_ratio/er_trending",
+   "label": "Trending (ER > 0.3)",
+   "expression": "efficiency_ratio(20)[-1] > 0.3"
+  },
+  {
+   "id": "eff_ratio/er_level",
+   "label": "ER vs Level",
+   "expression": "efficiency_ratio(20)[-1] > 0.5"
+  },
+  {
+   "id": "vhf/vhf_trending",
+   "label": "Trending (> 0.35)",
+   "expression": "vhf(28)[-1] > 0.35"
+  },
+  {
+   "id": "vhf/vhf_ranging",
+   "label": "Ranging (< 0.35)",
+   "expression": "vhf(28)[-1] < 0.35"
+  },
+  {
+   "id": "vhf/vhf_level",
+   "label": "VHF vs Level",
+   "expression": "vhf(28)[-1] > 0.35"
+  },
+  {
    "id": "squeeze/squeeze_on",
    "label": "Squeeze On (compressed)",
    "expression": "squeeze_on(bb_length=20, bb_mult=2, kc_length=20, kc_mult=1.5)[-1] == 1"

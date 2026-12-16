@@ -474,7 +474,9 @@ func remapPositionalParams(op *Operand) {
 			// Tier-3 single-period indicators
 			"hist_vol",
 			// Tom DeMark oscillators (single period)
-			"td_demarker", "td_rei":
+			"td_demarker", "td_rei",
+			// Ported from Charts (indicator/charts_ports.go)
+			"drawdown", "efficiency_ratio", "vhf":
 			op.Params["timeperiod"] = period
 			delete(op.Params, "period")
 		}
@@ -529,6 +531,13 @@ func remapPositionalParams(op *Operand) {
 		if v, ok := op.Params["_pos_2"]; ok {
 			op.Params["type"] = v
 			delete(op.Params, "_pos_2")
+		}
+	case "bb_percent_b", "bb_width": // (period, std_dev), as bbands
+		for src, dst := range map[string]string{"period": "timeperiod", "_pos_1": "std_dev"} {
+			if v, ok := op.Params[src]; ok {
+				op.Params[dst] = v
+				delete(op.Params, src)
+			}
 		}
 	case "sar", "psar":
 		if v, ok := op.Params["period"]; ok {
