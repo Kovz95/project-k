@@ -633,7 +633,27 @@ pairs on both sides, because pairs have no volume.
    - Signal Performance reads the slope and the residual as higher-is-up, as `linear_reg_slope` and
      `ma_distance_pct`; the rest have no direction.
 
-   **Batch 4:** the rest of §2.4's first list, each ported or listed `never` with why.
+   **Batch 4, as built:** the list's last eight Charts-only entries, without a new engine function.
+   - **Percentile Bands is the engine's `percentile`** (until now listed engine-only): the same rolling percentile
+     over the window with the bar itself, linear or nearest rank. An engine call is one of the bands, so it is drawn as
+     Charts' middle line at its percentile (Mid %ile), with Charts' 80 and 20 around it. Proven by three parity cases.
+     Add Alert's four Percentile Bands conditions now open as Charts' own indicator, not the Alert indicator. A smoothed
+     percentile, or one of another series, is still the engine's own line, as `percent_rank`'s smoothing already
+     was (`condition-indicators.ts`). `percentile` joins the price-unit tables (`expr/series.go`, the list's
+     `priceUnits`), as `rolling_median`: its Alert indicator goes on the candles.
+   - **Second Charts keys on entries that already match:** Percent Rank + Percentiles draws `percent_rank`'s line
+     (its percentile lines are rescaled to the window's range there); the MACD S/R oscillator draws `macd_sr_line` and
+     `macd_sr_signal` from the same settings; the rolling Mean ± Std Bands are `bbands` at `std_dev` 1 and 2 (the
+     same SMA and population σ; the static band uses later bars). Each is tested equal to the line the entry's
+     parity cases prove (`indicator-catalog.test.ts`).
+   - **`never`, with why:** Charts' Kalman trend measures its noise over the whole history before filtering (later
+     bars in every value); HARSI MTF's own-history deciles rank against all past bars; CUSUM's alarms depend on where the
+     series starts; Heikin-Ashi is candles.
+
+   **Batch 5:** the two left, both portable: the Trend Template's per-bar count of its 7 price criteria (its
+   relative-strength test ranks against other names, and Charts doesn't draw it per bar either) and fractional
+   difference, whose weights need more bars than an alert loads at small orders (282 at d = 0.4), so the engine has to
+   ask the loaders for them (`expr.RequiredHistoryBars`).
 9. **The pickers (F1).**
 
 Every step adds its tests to `deploy-stack.yml`. Steps that change what's drawn also get the checker and a read-only

@@ -162,7 +162,7 @@ var overlayIndicators = map[string]bool{
 	"dema": true, "tema": true, "alma": true, "trima": true, "vwma": true, "zlema": true,
 	"vidya": true, "mcginley": true, "kalman": true, "linear_reg": true, "vwap": true,
 	// Robust location (price-scale, like a moving average)
-	"rolling_median": true,
+	"rolling_median": true, "percentile": true,
 	// Bands / stops / channels (price-scale lines)
 	"bbands":           true,
 	"sar":              true,

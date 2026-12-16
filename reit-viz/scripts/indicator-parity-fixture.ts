@@ -236,6 +236,7 @@ export const CASES: { id: string; expression: string }[] = [
   ...["pctl_dispersion(63, 90, 10)", "pctl_dispersion(timeperiod=20, upper=75, lower=25)"].map((expression) => ({ id: "pctl_disp", expression })),
   ...["band_persistence(63, 20)", "band_persistence(timeperiod=26, pct=10)"].map((expression) => ({ id: "persistence", expression })),
   ...["reg_slope(63)", "reg_slope(timeperiod=20)", "reg_r2(63)", "reg_r2(timeperiod=20)"].map((expression) => ({ id: "reg_slope", expression })),
+  ...["percentile(252, 50)", "percentile(timeperiod=63, percentile=80)", "percentile(timeperiod=40, percentile=20, method='nearest')"].map((expression) => ({ id: "pctl_bands", expression })),
   ...["reg_residual(63)", "reg_residual(timeperiod=20)"].map((expression) => ({ id: "reg_resid", expression })),
   ...["hurst(252)", "hurst(timeperiod=60)"].map((expression) => ({ id: "hurst", expression })),
   ...["half_life(126)", "half_life(timeperiod=40)"].map((expression) => ({ id: "half_life", expression })),

@@ -165,3 +165,56 @@ test("each input choice the list names is one Charts offers, drawn from a `same`
   }
   assert.ok(choices >= 7, "Indicator Response's Input: the list names its choices");
 });
+
+test("a Charts indicator listed beside another draws that entry's numbers (step 8, batch 4)", async () => {
+  const { computeLines } = await import("@/lib/indicatorCompute");
+  const { macdCrosses, computeMacdSr, MACD_SR_DEFAULTS } = await import("@/lib/macdSrLevels");
+  const { computeRollingMeanBands, computeBollingerBands } = await import("@/lib/indicators");
+  let px = 100;
+  const bars = Array.from({ length: 500 }, (_, i) => {
+    const o = px;
+    px *= 1 + Math.sin(i * 0.37) * 0.02 + Math.cos(i * 0.11) * 0.01;
+    const time = new Date(Date.UTC(2020, 0, 1) + i * 864e5).toISOString().slice(0, 10);
+    return { time, open: o, high: Math.max(o, px) * 1.01, low: Math.min(o, px) * 0.99, close: px };
+  });
+  const closes = bars.map((b) => b.close);
+  const byTime = (pts: { time: unknown; value: number }[]) => new Map(pts.map((p) => [String(p.time), p.value]));
+  const close = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b));
+
+  // Percent Rank + Percentiles' rank line is Percent Rank's (percent_rank's, proven by its parity cases).
+  for (const window of [63, 252]) {
+    const rank = computeLines("prpctl", bars, { window }).rank, own = computeLines("pctrank", bars, { window }).l0;
+    assert.ok(rank.length > 100);
+    assert.deepEqual(rank.map((p) => [p.time, p.value]), own.map((p) => [p.time, p.value]), `prpctl ${window}`);
+  }
+
+  // The MACD S/R oscillator's MACD and signal are MACD S/R's (macd_sr_line and macd_sr_signal, proven by theirs), and its
+  // drawn signal is that signal.
+  for (const cfg of [{ fast: 12, slow: 26, signal: 9 }, { fast: 8, slow: 21, signal: 5 }]) {
+    const osc = macdCrosses(closes, { ...MACD_SR_DEFAULTS, ...cfg });
+    const sr = computeMacdSr({ highs: bars.map((b) => b.high), lows: bars.map((b) => b.low), closes }, cfg);
+    assert.deepEqual(osc.macd, sr.macd, `macd ${JSON.stringify(cfg)}`);
+    assert.deepEqual(osc.signal, sr.signal, `signal ${JSON.stringify(cfg)}`);
+  }
+  const drawn = computeLines("macdsrosc", bars).l0;
+  const sr = computeMacdSr({ highs: bars.map((b) => b.high), lows: bars.map((b) => b.low), closes }, { fast: 12, slow: 26, signal: 9 });
+  assert.ok(drawn.length > 400);
+  for (const p of drawn) assert.ok(close(p.value, sr.signal[bars.findIndex((b) => b.time === p.time)]), `macdsrosc ${p.time}`);
+
+  // The rolling Mean ± Std Bands are Charts' Bollinger (bbands', proven by its parity cases) at 1σ and 2σ.
+  const pts = bars.map((b) => ({ time: b.time, value: b.close }));
+  for (const period of [20, 50]) {
+    const mean = computeRollingMeanBands(pts, period);
+    for (const mult of [1, 2]) {
+      const bb = computeBollingerBands(pts, period, mult);
+      for (const [side, band] of [["upper", mult], ["lower", -mult]] as const) {
+        const want = byTime(bb[side]);
+        const got = mean.bands.find((b) => b.mult === band)!.data;
+        assert.ok(got.length > 400);
+        for (const p of got) assert.ok(close(p.value, want.get(String(p.time))!), `mean ${period} ${band}σ ${p.time}: ${p.value} vs ${want.get(String(p.time))}`);
+      }
+    }
+    const basis = byTime(computeBollingerBands(pts, period, 2).basis);
+    for (const p of mean.mean) assert.ok(close(p.value, basis.get(String(p.time))!), `mean ${period} ${p.time}`);
+  }
+});

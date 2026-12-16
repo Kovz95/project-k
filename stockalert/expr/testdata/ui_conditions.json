@@ -3456,46 +3456,22 @@
   {
    "id": "percentile/pctl_price_above_upper",
    "label": "Source Above Upper Band",
-   "expression": "Close[-1] > percentile(timeperiod=252, percentile=80)[-1]",
-   "alertIndicators": [
-    {
-     "expr": "percentile(timeperiod=252, percentile=80)",
-     "onPrice": false
-    }
-   ]
+   "expression": "Close[-1] > percentile(timeperiod=252, percentile=80)[-1]"
   },
   {
    "id": "percentile/pctl_price_below_lower",
    "label": "Source Below Lower Band",
-   "expression": "Close[-1] < percentile(timeperiod=252, percentile=20)[-1]",
-   "alertIndicators": [
-    {
-     "expr": "percentile(timeperiod=252, percentile=20)",
-     "onPrice": false
-    }
-   ]
+   "expression": "Close[-1] < percentile(timeperiod=252, percentile=20)[-1]"
   },
   {
    "id": "percentile/pctl_price_cross_above_upper",
    "label": "Source Crosses Above Upper Band",
-   "expression": "(Close[-1] > percentile(timeperiod=252, percentile=80)[-1]) and (Close[-2] <= percentile(timeperiod=252, percentile=80)[-2])",
-   "alertIndicators": [
-    {
-     "expr": "percentile(timeperiod=252, percentile=80)",
-     "onPrice": false
-    }
-   ]
+   "expression": "(Close[-1] > percentile(timeperiod=252, percentile=80)[-1]) and (Close[-2] <= percentile(timeperiod=252, percentile=80)[-2])"
   },
   {
    "id": "percentile/pctl_price_cross_below_lower",
    "label": "Source Crosses Below Lower Band",
-   "expression": "(Close[-1] < percentile(timeperiod=252, percentile=20)[-1]) and (Close[-2] >= percentile(timeperiod=252, percentile=20)[-2])",
-   "alertIndicators": [
-    {
-     "expr": "percentile(timeperiod=252, percentile=20)",
-     "onPrice": false
-    }
-   ]
+   "expression": "(Close[-1] < percentile(timeperiod=252, percentile=20)[-1]) and (Close[-2] >= percentile(timeperiod=252, percentile=20)[-2])"
   },
   {
    "id": "rolling_median/rmed_above",
