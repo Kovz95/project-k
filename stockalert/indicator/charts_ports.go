@@ -720,3 +720,204 @@ func Autocorr(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	}
 	return out, nil
 }
+
+// ── Batch 5: the Trend Template's price criteria and fractional difference ──
+
+// trendFrame: the Trend Template's moving averages for a frame, its 52 weeks and its month, in that frame's bars
+// (Charts' TREND_FRAMES).
+type trendFrame struct{ fast, mid, slow, year, month int }
+
+var trendFrames = map[string]trendFrame{
+	"daily":   {50, 150, 200, 252, 21},
+	"weekly":  {10, 30, 40, 52, 4},
+	"monthly": {3, 7, 10, 12, 1},
+}
+
+// TrendTemplateFrame reads trend_template's frame: daily, weekly or monthly (Charts' Frame, which can also pick by
+// bar spacing; the engine is told).
+func TrendTemplateFrame(params map[string]interface{}) (string, trendFrame, error) {
+	name := strings.ToLower(strings.TrimSpace(paramString(params, "frame", "daily")))
+	f, ok := trendFrames[name]
+	if !ok {
+		return "", trendFrame{}, fmt.Errorf("trend_template frame must be 'daily', 'weekly' or 'monthly', got %q", name)
+	}
+	return name, f, nil
+}
+
+// TrendTemplateBars is how many bars trend_template needs before it has a reading: its 52 weeks, or its slow average
+// a slope step back, in the frame's bars. Loaders widen their history for it (expr.RequiredHistoryBars).
+func TrendTemplateBars(params map[string]interface{}) int {
+	_, f, err := TrendTemplateFrame(params)
+	if err != nil {
+		return 0
+	}
+	months := int(math.Max(1, jsRound(paramFloat(params, "slope_months", 1))))
+	if n := f.slow + f.month*months; n > f.year {
+		return n
+	}
+	return f.year
+}
+
+// jsRound is JavaScript's Math.round: halves round up.
+func jsRound(v float64) float64 {
+	r := math.Floor(v)
+	if v-r >= 0.5 {
+		r++
+	}
+	return r
+}
+
+// chartsSMA: Charts' smaSeries (maEngine.ts), a running sum, NaN before the period's first full window.
+func chartsSMA(x []float64, period int) []float64 {
+	out := make([]float64, len(x))
+	n := 0.0
+	for i := range x {
+		out[i] = math.NaN()
+		n += x[i]
+		if i >= period {
+			n -= x[i-period]
+		}
+		if i >= period-1 {
+			out[i] = n / float64(period)
+		}
+	}
+	return out
+}
+
+// TrendTemplate: how many of the Trend Template's 7 price criteria hold on each bar, 0 to 7 (Charts' Trend Template,
+// trendTemplate.ts trendTemplateHistory). On a frame's averages (daily 50/150/200, weekly 10/30/40, monthly 3/7/10):
+// the close above the middle and slow averages; the middle above the slow; the slow rising over slope_months months
+// (1); the fast above both; the close above the fast; the close at least above_low % (30) over its 52-week low, and
+// within within_high % (25) of its 52-week high (from the highs and lows, or the closes when the bars lack them). No
+// reading until every criterion can be judged. The eighth, relative strength, ranks a stock against others: not here.
+func TrendTemplate(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	_, f, err := TrendTemplateFrame(params)
+	if err != nil {
+		return nil, err
+	}
+	aboveLow := paramFloat(params, "above_low", 30)
+	withinHigh := paramFloat(params, "within_high", 25)
+	months := paramFloat(params, "slope_months", 1)
+	if aboveLow < 0 {
+		return nil, fmt.Errorf("trend_template above_low must be >= 0, got %v", aboveLow)
+	}
+	if withinHigh <= 0 || withinHigh >= 100 {
+		return nil, fmt.Errorf("trend_template within_high must be above 0 and below 100, got %v", withinHigh)
+	}
+	c := data.Close
+	highs, lows := c, c
+	if len(data.High) == len(c) && len(data.Low) == len(c) && len(c) > 0 {
+		ok := true
+		for i := range c {
+			if math.IsNaN(data.High[i]) || math.IsInf(data.High[i], 0) || math.IsNaN(data.Low[i]) || math.IsInf(data.Low[i], 0) {
+				ok = false
+				break
+			}
+		}
+		if ok {
+			highs, lows = data.High, data.Low
+		}
+	}
+	fast, mid, slow := chartsSMA(c, f.fast), chartsSMA(c, f.mid), chartsSMA(c, f.slow)
+	step := f.month * int(math.Max(1, jsRound(months)))
+	out := make([]float64, len(c))
+	for i := range c {
+		out[i] = math.NaN()
+		// Charts' null: an average before its first window, a slope with no bar a step back, no full year.
+		if i < f.slow-1 || i-step < f.slow-1 || i+1 < f.year {
+			continue
+		}
+		low52, high52 := math.Inf(1), math.Inf(-1)
+		for k := i - f.year + 1; k <= i; k++ {
+			if lows[k] < low52 {
+				low52 = lows[k]
+			}
+			if highs[k] > high52 {
+				high52 = highs[k]
+			}
+		}
+		if !(low52 > 0) || !(high52 > 0) {
+			continue
+		}
+		fi, m, sl := fast[i], mid[i], slow[i]
+		pass := 0
+		for _, ok := range []bool{
+			c[i] > m && c[i] > sl,
+			m > sl,
+			sl > slow[i-step],
+			fi > m && fi > sl,
+			c[i] > fi,
+			c[i] >= low52*(1+aboveLow/100),
+			c[i] >= high52*(1-withinHigh/100),
+		} {
+			if ok {
+				pass++
+			}
+		}
+		out[i] = float64(pass)
+	}
+	return out, nil
+}
+
+// fracDiffWeights: the binomial weights of order d, w₀ = 1, wₖ = −wₖ₋₁(d − k + 1) ÷ k, until one is below 10⁻⁴ in size,
+// or limit of them when limit > 0 (Charts stops at the bars it has).
+func fracDiffWeights(d float64, limit int) []float64 {
+	w := []float64{1}
+	for k := 1; limit <= 0 || k < limit; k++ {
+		wk := -w[k-1] * (d - float64(k) + 1) / float64(k)
+		if math.Abs(wk) < 1e-4 {
+			break
+		}
+		w = append(w, wk)
+	}
+	return w
+}
+
+func fracDiffOrder(params map[string]interface{}) (float64, error) {
+	d := paramFloat(params, "d", 0.4)
+	if !(d > 0) || d > 1 {
+		return 0, fmt.Errorf("frac_diff d must be above 0 and at most 1, got %v", d)
+	}
+	return d, nil
+}
+
+// FracDiffBars is how many bars frac_diff's weights reach back at its order: 282 at d = 0.4, 503 at 0.1. Loaders widen
+// their history for it (expr.RequiredHistoryBars).
+func FracDiffBars(params map[string]interface{}) int {
+	d, err := fracDiffOrder(params)
+	if err != nil {
+		return 0
+	}
+	return len(fracDiffWeights(d, 0))
+}
+
+// FracDiff: the fractional difference of order d (0.4) of the log close (Charts' Fractional Difference,
+// quantIndicators.ts computeFracDiff): each bar's weighted sum of itself and the bars before it, with weights that
+// fade below 10⁻⁴ (282 bars at 0.4). d = 1 is the bar's log return; a small d keeps most of the price's level. As
+// Charts, the weights stop at the bars there are: on a shorter history only the last bar has a reading, from fewer
+// weights. Nothing below 20 bars; the series itself, not its log, when it isn't above 0 throughout.
+func FracDiff(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	d, err := fracDiffOrder(params)
+	if err != nil {
+		return nil, err
+	}
+	x, _ := logOrRaw(resolveInput(data, params))
+	out := make([]float64, len(x))
+	for i := range out {
+		out[i] = math.NaN()
+	}
+	if len(x) < 20 {
+		return out, nil
+	}
+	w := fracDiffWeights(d, len(x))
+	for i := len(w) - 1; i < len(x); i++ {
+		dot := 0.0
+		for j, wj := range w {
+			dot += wj * x[i-j]
+		}
+		if !math.IsInf(dot, 0) {
+			out[i] = dot
+		}
+	}
+	return out, nil
+}

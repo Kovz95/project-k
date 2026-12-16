@@ -251,3 +251,108 @@ func TestAutocorr(t *testing.T) {
 		}
 	}
 }
+
+func TestTrendTemplate(t *testing.T) {
+	// A steady rise: every criterion holds once a year of bars is in; a steady fall: none.
+	up := &OHLCV{Close: geometric(400, 50, 1.002)}
+	got, err := TrendTemplate(up, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, v := range got {
+		if i < 251 && !math.IsNaN(v) {
+			t.Fatalf("trend_template on bar %d = %v, before its year", i, v)
+		}
+		if i >= 251 && v != 7 {
+			t.Fatalf("trend_template on a steady rise, bar %d = %v, want 7", i, v)
+		}
+	}
+	down, _ := TrendTemplate(&OHLCV{Close: geometric(400, 50, 0.998)}, nil)
+	if down[399] != 0 {
+		t.Errorf("trend_template on a steady fall = %v, want 0", down[399])
+	}
+	// A rise of 0.1% a bar: 28.5% over the year, short of 30% above the low (C6); 25% lets it through.
+	slow := &OHLCV{Close: geometric(400, 50, 1.001)}
+	if v, _ := TrendTemplate(slow, nil); v[399] != 6 {
+		t.Errorf("trend_template on a slow rise = %v, want 6 (not 30%% above the low)", v[399])
+	}
+	if v, _ := TrendTemplate(slow, map[string]interface{}{"above_low": 25}); v[399] != 7 {
+		t.Errorf("trend_template(above_low=25) on a slow rise = %v, want 7", v[399])
+	}
+	// The 52-week high and low come from the highs and lows: a high 40% above the close fails C7 (within 25%).
+	spiky := &OHLCV{Close: geometric(400, 50, 1.002), High: geometric(400, 50, 1.002), Low: geometric(400, 50, 1.002)}
+	spiky.High = append([]float64(nil), spiky.High...)
+	spiky.High[300] = spiky.Close[399] * 1.4
+	if v, _ := TrendTemplate(spiky, nil); v[399] != 6 {
+		t.Errorf("trend_template with a spike high = %v, want 6", v[399])
+	}
+	// The weekly frame reads 10/30/40 and 52 bars; three months of slope push the daily start to bar 262.
+	wk, _ := TrendTemplate(&OHLCV{Close: geometric(100, 50, 1.01)}, map[string]interface{}{"frame": "weekly"})
+	if !math.IsNaN(wk[50]) || wk[51] != 7 {
+		t.Errorf("weekly trend_template bars 50, 51 = %v, %v, want NaN, 7", wk[50], wk[51])
+	}
+	m3, _ := TrendTemplate(up, map[string]interface{}{"slope_months": 3})
+	if !math.IsNaN(m3[261]) || m3[262] != 7 {
+		t.Errorf("trend_template(slope_months=3) bars 261, 262 = %v, %v, want NaN, 7", m3[261], m3[262])
+	}
+	if n := TrendTemplateBars(map[string]interface{}{"slope_months": 3}); n != 263 {
+		t.Errorf("TrendTemplateBars(slope_months=3) = %d, want 263", n)
+	}
+	for _, bad := range []map[string]interface{}{{"frame": "hourly"}, {"within_high": 0}, {"above_low": -1}} {
+		if _, err := TrendTemplate(up, bad); err == nil {
+			t.Errorf("trend_template(%v): no error", bad)
+		}
+	}
+}
+
+func TestFracDiff(t *testing.T) {
+	// d = 1 is the log return.
+	c := geometric(60, 10, 1.01)
+	got, err := FracDiff(&OHLCV{Close: c}, map[string]interface{}{"d": 1.0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := make([]float64, 60)
+	for i := range want {
+		want[i] = math.NaN()
+		if i > 0 {
+			want[i] = math.Log(1.01)
+		}
+	}
+	expectNear(t, "frac_diff(1)", got, want, 1e-12)
+	// The weights' width: 282 at 0.4, 503 at 0.1.
+	if n := FracDiffBars(nil); n != 282 {
+		t.Errorf("FracDiffBars(0.4) = %d, want 282", n)
+	}
+	if n := FracDiffBars(map[string]interface{}{"d": 0.1}); n != 503 {
+		t.Errorf("FracDiffBars(0.1) = %d, want 503", n)
+	}
+	long, _ := FracDiff(&OHLCV{Close: geometric(300, 10, 1.001)}, nil)
+	if !math.IsNaN(long[280]) || math.IsNaN(long[281]) {
+		t.Errorf("frac_diff(0.4) on 300 bars: bars 280, 281 = %v, %v, want NaN then a reading", long[280], long[281])
+	}
+	// On fewer bars than the width, as Charts: the last bar only, from the weights there are bars for.
+	x := geometric(100, 10, 1.003)
+	short, _ := FracDiff(&OHLCV{Close: x}, nil)
+	w := fracDiffWeights(0.4, 100)
+	dot := 0.0
+	for j, wj := range w {
+		dot += wj * math.Log(x[99-j])
+	}
+	for i, v := range short {
+		if i < 99 && !math.IsNaN(v) {
+			t.Fatalf("frac_diff on 100 bars has a reading on bar %d", i)
+		}
+	}
+	if math.Abs(short[99]-dot) > 1e-12 {
+		t.Errorf("frac_diff on 100 bars, last bar = %v, want %v", short[99], dot)
+	}
+	if few, _ := FracDiff(&OHLCV{Close: geometric(19, 10, 1.01)}, map[string]interface{}{"d": 1.0}); !math.IsNaN(few[18]) {
+		t.Errorf("frac_diff on 19 bars = %v, want no reading", few[18])
+	}
+	for _, d := range []float64{0, -0.2, 1.5} {
+		if _, err := FracDiff(&OHLCV{Close: c}, map[string]interface{}{"d": d}); err == nil {
+			t.Errorf("frac_diff(d=%v): no error", d)
+		}
+	}
+}

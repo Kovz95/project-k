@@ -356,6 +356,8 @@ var higherIsUp = map[string]bool{
 	"pivot_sr": true, "pivot_sr_crossover": true, "pivot_sr_proximity": true, "ind_leg_dir": true,
 	"td_setup": true, "td_countdown": true, "td_perfection": true, "td_combo": true, // + is a buy setup
 	"rank_roc": true, "reg_slope": true, "reg_residual": true, // the trend's way, as linear_reg_slope and ma_distance_pct
+	"trend_template": true, // more of its uptrend criteria hold
+	"frac_diff":      true, // the price above its long-memory weighting, as a return
 }
 
 // events fire at 1 and have one direction.

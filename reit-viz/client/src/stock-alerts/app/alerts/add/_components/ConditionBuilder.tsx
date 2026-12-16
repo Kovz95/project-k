@@ -5285,6 +5285,30 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
               </>
             )}
 
+            {category === "trend_template" && (
+              <>
+                <SelectField paramKey="ttFrame" label="Averages (match the alert's timeframe)" options={[{ value: "daily", label: "Daily 50/150/200" }, { value: "weekly", label: "Weekly 10/30/40" }, { value: "monthly", label: "Monthly 3/7/10" }]} params={params} setParams={setParams} defaultValue="daily" />
+                <NumberField paramKey="ttAboveLow" label="At least % above the 52-week low" params={params} setParams={setParams} min={0} max={300} defaultValue={30} />
+                <NumberField paramKey="ttWithinHigh" label="Within % of the 52-week high" params={params} setParams={setParams} min={1} max={90} defaultValue={25} />
+                <NumberField paramKey="ttSlopeMonths" label="Slow average rising for (months)" params={params} setParams={setParams} min={1} max={12} defaultValue={1} />
+                {type === "tt_level" && (
+                  <LevelCompareField operatorKey="ttOperator" levelKey="ttLevel" level2Key="ttLevel2" params={params} setParams={setParams} step="1" lowerLabel="Criteria passing (0 to 7)" defaultLevel={6} defaultOperator=">=" />
+                )}
+              </>
+            )}
+
+            {category === "frac_diff" && (
+              <>
+                <NumberField paramKey="fdD" label="Order d (1 = the bar's return)" params={params} setParams={setParams} min={0.05} max={1} step="0.05" defaultValue={0.4} />
+                {(type === "fd_rising" || type === "fd_falling") && (
+                  <NumberField paramKey="fdBars" label="Than this many bars ago" params={params} setParams={setParams} min={1} max={250} defaultValue={5} />
+                )}
+                {type === "fd_level" && (
+                  <LevelCompareField operatorKey="fdOperator" levelKey="fdLevel" level2Key="fdLevel2" params={params} setParams={setParams} step="0.05" lowerLabel="Fractional difference (its level follows the stock's price)" defaultLevel={0.3} defaultOperator=">" />
+                )}
+              </>
+            )}
+
             {category === "minmax" && (
               <>
                 <NumberField paramKey="mmWindow" label="Window (bars)" params={params} setParams={setParams} min={2} max={252} defaultValue={63} />

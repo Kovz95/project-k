@@ -464,6 +464,12 @@ export const ALL_CONDITIONS: SearchableEntry[] = [
   { category: "autocorr", type: "ac_reversal", label: "Below the 95% Band (Reversal)", categoryLabel: "Autocorrelation" },
   { category: "autocorr", type: "ac_momentum", label: "Above the 95% Band (Momentum)", categoryLabel: "Autocorrelation" },
   { category: "autocorr", type: "ac_level",    label: "Autocorrelation vs Level",      categoryLabel: "Autocorrelation" },
+  { category: "trend_template", type: "tt_all",     label: "All 7 Price Criteria Pass",    categoryLabel: "Trend Template" },
+  { category: "trend_template", type: "tt_reached", label: "Just Reached All 7",           categoryLabel: "Trend Template" },
+  { category: "trend_template", type: "tt_level",   label: "Criteria Passing vs Level",    categoryLabel: "Trend Template" },
+  { category: "frac_diff", type: "fd_rising",  label: "Rising (Above N Bars Ago)",  categoryLabel: "Fractional Difference" },
+  { category: "frac_diff", type: "fd_falling", label: "Falling (Below N Bars Ago)", categoryLabel: "Fractional Difference" },
+  { category: "frac_diff", type: "fd_level",      label: "Fractional Difference vs Level", categoryLabel: "Fractional Difference" },
   // TTM Squeeze
   { category: "squeeze", type: "squeeze_on",         label: "Squeeze On (compressed)",  categoryLabel: "TTM Squeeze" },
   { category: "squeeze", type: "squeeze_off",        label: "Squeeze Off (expanded)",   categoryLabel: "TTM Squeeze" },

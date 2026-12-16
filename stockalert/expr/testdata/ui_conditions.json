@@ -4080,6 +4080,36 @@
    "expression": "autocorr(6, 63)[-1] < -0.2"
   },
   {
+   "id": "trend_template/tt_all",
+   "label": "All 7 Price Criteria Pass",
+   "expression": "trend_template(frame='daily')[-1] >= 7"
+  },
+  {
+   "id": "trend_template/tt_reached",
+   "label": "Just Reached All 7",
+   "expression": "(trend_template(frame='daily')[-1] >= 7) and (trend_template(frame='daily')[-2] < 7)"
+  },
+  {
+   "id": "trend_template/tt_level",
+   "label": "Criteria Passing vs Level",
+   "expression": "trend_template(frame='daily')[-1] >= 6"
+  },
+  {
+   "id": "frac_diff/fd_rising",
+   "label": "Rising (Above N Bars Ago)",
+   "expression": "frac_diff(0.4)[-1] > frac_diff(0.4)[-6]"
+  },
+  {
+   "id": "frac_diff/fd_falling",
+   "label": "Falling (Below N Bars Ago)",
+   "expression": "frac_diff(0.4)[-1] < frac_diff(0.4)[-6]"
+  },
+  {
+   "id": "frac_diff/fd_level",
+   "label": "Fractional Difference vs Level",
+   "expression": "frac_diff(0.4)[-1] > 0.3"
+  },
+  {
    "id": "squeeze/squeeze_on",
    "label": "Squeeze On (compressed)",
    "expression": "squeeze_on(bb_length=20, bb_mult=2, kc_length=20, kc_mult=1.5)[-1] == 1"
