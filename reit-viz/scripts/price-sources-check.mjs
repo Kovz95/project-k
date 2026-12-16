@@ -114,6 +114,27 @@ if (wb.length) {
   console.log(`  workbook names after the workbook (the price extension's days): ${wb.length} names, ${sh} shared days, ${pct(o1, sh)} over 1%`);
 }
 
+// Bars under the wrong date: on an exchange where many shared days differ, sample a few names' days and
+// count how often the alert database's close is Charts' close from the day before (dated a day late) or
+// the day after (a day early). Counts only.
+const near = (x, y) => x > 0 && y > 0 && Math.abs(x / y - 1) < 0.001;
+for (const [k, g] of rows.filter(([k, g]) => k.startsWith("exchange") && g.shared && g.daysOver1 / g.shared >= 0.05).slice(0, 10)) {
+  const sample = all.filter((r) => `exchange ${suffix(r.symbol)}` === k && r.over1 > 0).slice(0, 5);
+  let pairs = 0, late = 0, early = 0;
+  for (const r of sample) {
+    const d = (await get(`/api/price-sources/name/${encodeURIComponent(r.ticker)}`)).body;
+    const list = d?.days?.list ?? [];
+    for (let i = 1; i < list.length; i++) {
+      const gap = (Date.parse(list[i].date) - Date.parse(list[i - 1].date)) / 86_400_000;
+      if (gap > 4) continue;
+      pairs++;
+      if (near(list[i].alert, list[i - 1].charts)) late++;
+      if (near(list[i].charts, list[i - 1].alert)) early++;
+    }
+  }
+  console.log(`  dates on ${k}: ${sample.length} names, ${pairs} pairs of neighbouring days that differ: alert close = Charts' the day before ${pct(late, pairs)}, = Charts' the day after ${pct(early, pairs)}`);
+}
+
 // One name's days through the drill-down (which name is not printed).
 const first = all.find(issue) ?? all[0];
 if (first) {
@@ -128,6 +149,7 @@ if (ACTION !== "server") {
   const errors = [];
   const refused = [];
   try {
+   try {
     const page = await browser.newPage();
     await page.setViewport({ width: 1600, height: 1400 });
     if (SESSION) {
@@ -144,15 +166,16 @@ if (ACTION !== "server") {
       refused.push(`${request.method} ${p}`);
       return cdp.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }).catch(() => {});
     });
+    const clickIn = (sel) => page.evaluate((q) => { const el = document.querySelector(q); if (el) el.click(); return !!el; }, sel);
     const waitFor = async (fn, ms) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { const v = await page.evaluate(fn).catch(() => null); if (v) return v; await sleep(400); } return null; };
     await page.goto(`${BASE}/#/`, { waitUntil: "domcontentloaded", timeout: 60_000 });
     await waitFor(() => !!document.querySelector('[data-testid="data-manager-btn"]'), 60_000);
-    await page.click('[data-testid="data-manager-btn"]');
+    await clickIn('[data-testid="data-manager-btn"]');
     const toggle = await waitFor(() => !!document.querySelector('[data-testid="price-sources-toggle"]'), 30_000);
     check("Data Management has the Price sources panel", toggle);
     if (toggle) {
       const opened = await page.evaluate(() => !!document.querySelector('[data-testid="price-sources-body"]'));
-      if (!opened) await page.click('[data-testid="price-sources-toggle"]');
+      if (!opened) await clickIn('[data-testid="price-sources-toggle"]');
       const shown = await waitFor(() => {
         const counts = document.querySelector('[data-testid="price-sources-counts"]')?.textContent ?? "";
         const n = document.querySelectorAll('[data-testid="price-sources-row"]').length;
@@ -161,7 +184,7 @@ if (ACTION !== "server") {
       const names = shown && /([\d,]+) names/.exec(shown.counts)?.[1]?.replace(/,/g, "");
       check("the panel shows the report's counts and its names", shown && Number(names) === c.names, shown ? `${names} names, ${shown.n} rows shown` : "nothing shown");
       if (shown) {
-        await page.click('[data-testid="price-sources-row"]');
+        await clickIn('[data-testid="price-sources-row"]');
         const detail = await waitFor(() => {
           const t = document.querySelector('[data-testid="price-sources-detail"]')?.textContent ?? "";
           return /compared/.test(t) ? t.length : null;
@@ -169,6 +192,9 @@ if (ACTION !== "server") {
         check("a name opens its days", !!detail);
       }
     }
+   } catch (e) {
+    check("the panel's steps ran", false, String(e?.message ?? e).slice(0, 160));
+   }
   } finally {
     await browser.close();
   }
