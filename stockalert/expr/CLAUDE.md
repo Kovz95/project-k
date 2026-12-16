@@ -543,6 +543,10 @@ The test files are:
   (`testdata/indicator_parity.json`, written from Charts' own code by `reit-viz/scripts/indicator-parity-fixture.ts
   --write`). An entry the list calls `same` must agree to 1e-6 everywhere, one it calls `differs` must disagree
   somewhere. When a change here breaks it, either the change is wrong or the entry's status changes, with what differs.
+- `catalog_draw_test.go` — the list's `draw` (how viz's hand-off reads an expression into a Charts indicator: each Charts
+  setting's engine position, default and keywords) is read the engine's way: the default is the engine's, every keyword
+  and position is the same setting, and some function of the entry reads it. A change to a function's defaults or
+  keywords has to change the list too.
 
 ---
 
@@ -646,7 +650,9 @@ MA (`KAMA(df, length=20)`, Add Alert's form, drops the `df`). Until 2026-12-15 t
 number was dropped, so they ran as KAMA(21) and FRAMA(16), and the MA shortcuts,
 which write `kama(N)`, compared one KAMA with itself. `supertrend_line(10, 2)`
 takes 2 as the multiplier. `macd_line`, `macd_signal` and `macd_histogram` take `macd`'s positional order: until
-2026-12-15 `macd_line(8, 21, 5)` ran as 12/26/9. An MA type an MA-taking function can't compute
+2026-12-15 `macd_line(8, 21, 5)` ran as 12/26/9. `macd` reads `fast=`, `slow=` and `signal=` as well as `fast_period=`
+and the like: until 2026-12-16 `macd(fast=8, slow=21, signal=5)` ran as 12/26/9 too. `harsi_charts_*(14, 3, 80)` takes
+candle smoothing and scale second and third; until 2026-12-16 they were dropped. An MA type an MA-taking function can't compute
 (`ma_distance_pct`, `harsi_ma`, `ma_slope_curve_*`) is an error; it used to be an
 HMA without a word (`indicator.checkMaType`). Tests: `broken_conditions_test.go`.
 

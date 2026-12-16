@@ -70,7 +70,8 @@ test("alert conditions → Charts indicators (what prod's alerts use, and the sh
   const reg = (c: string) => conditionIndicators([c]).indicators.map((i) => (i.kind === "registry" ? [i.id, ...Object.values(i.params)] : i));
   assert.deepEqual(reg("plus_di(14)[-1] > minus_di(14)[-1]"), [["adx", 14]]);
   assert.deepEqual(reg("stoch_k(21, 5, 4)[-1] < 20"), [["slowstoch", 21, 5, 4]]);
-  assert.deepEqual(reg("slow_stoch_k(smooth_k=10, smooth_d=5)[-1] < 20"), [["slowstoch", 10, 3, 5]]);
+  // Its %K smoothing is always 3 (the list's `fixed`, after the settings it reads).
+  assert.deepEqual(reg("slow_stoch_k(smooth_k=10, smooth_d=5)[-1] < 20"), [["slowstoch", 10, 5, 3]]);
   assert.deepEqual(reg("Close[-1] > keltner_upper(20, 1.5, 10)[-1]"), [["keltner", 20, 1.5, 10]]);
   assert.deepEqual(reg("supertrend(14, multiplier=2.0)[-1] > 0"), [["supertrend", 14, 2]]);
   // Unshifted (no visual=True): the engine reads the cloud on the bar it is worked out for, so Charts draws it there.
@@ -207,4 +208,28 @@ test("a Universal Screener row's pre-fill and its Add Alert URL", () => {
   const pair = new URL(addAlertHref({ symbol: "SNN.RO/TLV.RO", from: "Charts" }), "http://x");
   assert.equal(pair.searchParams.get("ticker"), "SNN.BU");
   assert.equal(pair.searchParams.get("ticker2"), "TLV.BU");
+});
+
+test("the hand-off reads the indicator list (step 5): defaults, bare names, settings Charts can't take", () => {
+  const ind = (c: string) => conditionIndicators([c]);
+  // A bare call runs at the engine's defaults, which the hand-off now draws (it drew KAMA at 20, ROC at 12).
+  assert.deepEqual(ind("Close[-1] > kama()[-1]").indicators, [{ kind: "ma", maType: "kama", period: 21 }]);
+  assert.deepEqual(ind("roc()[-1] > 0").indicators, [{ kind: "builtin", key: "roc", params: { period: 10 } }]);
+  // MACD's keywords, both spellings.
+  assert.deepEqual(ind("macd(fast=8, slow=21, signal=5, type=signal)[-1] > 0").indicators, [{ kind: "builtin", key: "macd", params: { fast: 8, slow: 21, signal: 5 } }]);
+  // A bare name the engine knows (Add Alert's TD Combo), not a keyword's value (type=line) or a string.
+  assert.deepEqual(ind("(td_combo[-1] == 13) and (td_combo[-2] != 13)"), { indicators: [{ kind: "registry", id: "tdcombo", params: {} }], omitted: [] });
+  assert.deepEqual(conditionCalls("macd(12, 26, 9, type=line)[-1] > 0").map((c) => c.name), ["macd"]);
+  assert.deepEqual(conditionCalls("ma_distance_pct(50, ma_type='sma')[-1] < 2").map((c) => c.name), ["ma_distance_pct"]);
+  // TTM Squeeze has one length: the engine's Keltner length (20 when not given) must be its Bollinger length.
+  assert.deepEqual(ind("squeeze_on(20)[-1] == 1").indicators, [{ kind: "registry", id: "ttmsqueeze", params: { length: 20, bbMult: 2, kcMult: 1.5 } }]);
+  assert.deepEqual(ind("squeeze_on(14)[-1] == 1").omitted, ["TTM Squeeze with its own settings"]);
+  assert.deepEqual(ind("squeeze_on(14, 14)[-1] == 1").indicators, [{ kind: "registry", id: "ttmsqueeze", params: { length: 14, bbMult: 2, kcMult: 1.5 } }]);
+  // MA Slope: its type is Charts' index; only the averages the fixtures prove.
+  assert.deepEqual(ind("ma_slope_curve_slope(50, ma_type='SMA')[-1] > 0").indicators, [{ kind: "registry", id: "maslope", params: { period: 50, lookback: 3, maType: 0 } }]);
+  assert.deepEqual(ind("ma_slope_curve_slope(50, ma_type='HMA')[-1] > 0").omitted, ["MA Slope + Curvature with its own settings"]);
+  // The Slow Stochastic, as Charts' with %K smoothed by 3.
+  assert.deepEqual(ind("slow_stoch_d(9, 5)[-1] < 20").indicators, [{ kind: "registry", id: "slowstoch", params: { kPeriod: 9, dPeriod: 5, slowing: 3 } }]);
+  // Not drawn: an entry the list doesn't call the same.
+  assert.deepEqual(ind("hist_vol(21)[-1] > 0.3").omitted, ["HIST_VOL"]);
 });

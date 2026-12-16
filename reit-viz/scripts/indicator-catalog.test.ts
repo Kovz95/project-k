@@ -4,7 +4,9 @@
 // - every function Add Alert and the Scanner write is a listed engine function;
 // - stockalert/expr/testdata/ui_conditions.json is what the builder writes today
 //   (the engine's ui_conditions_test.go runs each condition).
-// The engine side of the list is checked by stockalert/expr/indicator_catalog_test.go.
+// - the alert → Charts hand-off draws exactly the `same` entries, as their first Charts indicator (step 5).
+// The engine side of the list is checked by stockalert/expr/indicator_catalog_test.go, and its `draw` (how each
+// setting is read) by stockalert/expr/catalog_draw_test.go.
 //   npx tsx --tsconfig tsconfig.json --test scripts/indicator-catalog.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -14,6 +16,8 @@ import { MA_KEYS } from "@/components/ChartPane";
 import { BUILTIN_INSTANCE_DEFS } from "@/lib/indicatorInstances";
 import { ALL_REGISTRY_INDICATORS } from "@/lib/indicatorRegistry";
 import { MA_TYPES } from "@/lib/maEngine";
+import { conditionCalls, lineOf, operandDrawing } from "@/stock-alerts/viz/condition-indicators";
+import { chartsKeyOf } from "@/stock-alerts/viz/scan-presets";
 import { UI_FIXTURE, fixtureText, uiConditions } from "./ui-conditions-fixture";
 
 interface CatalogEntry {
@@ -112,4 +116,41 @@ test("ui_conditions.json is what the builder writes today", () => {
     onDisk === fixtureText(),
     "stockalert/expr/testdata/ui_conditions.json is out of date: npx tsx --tsconfig tsconfig.json scripts/ui-conditions-fixture.ts --write, then run the engine's ui_conditions_test.go",
   );
+});
+
+/** `same` entries the hand-off can't open yet (plan §5 step 5's second part), and why. */
+const NOT_DRAWN_YET: Record<string, string> = {
+  ind_response: "its input is an indicator, which Charts takes as a source choice",
+  vwap: "Charts' VWAP is a toggle with a fixed 20-bar length, not an indicator instance",
+};
+
+test("the hand-off draws every function of a `same` entry as its first Charts indicator, and nothing else", () => {
+  for (const e of catalog.entries) {
+    for (const fn of e.engine ?? []) {
+      // At the engine's defaults, as a condition reads it.
+      const call = conditionCalls(`${fn}()[-1] > 0`).find((c) => c.name === fn);
+      // Transforms (crossover, highest, …) aren't indicators: a condition lists what they read instead.
+      if (!call) {
+        assert.notEqual(e.status, "same", `${e.id}: ${fn} isn't read as a call`);
+        continue;
+      }
+      const drawn = call.drawn;
+      if (e.status !== "same") {
+        assert.equal(typeof drawn, "string", `${e.id} (${e.status}): ${fn} is drawn, but the list doesn't call it the same`);
+        continue;
+      }
+      if (NOT_DRAWN_YET[e.id]) {
+        assert.equal(typeof drawn, "string", `${e.id}: ${fn} is drawn now: take it off NOT_DRAWN_YET`);
+        continue;
+      }
+      assert.ok(typeof drawn !== "string", `${e.id}: ${fn} isn't drawn (${drawn}): give the list's entry a draw`);
+      assert.equal(chartsKeyOf(drawn), e.charts?.[0], `${e.id}: ${fn} is drawn as ${chartsKeyOf(drawn)}, not the entry's first Charts key`);
+      assert.ok(lineOf(fn) !== undefined || call.line !== undefined, `${e.id}: ${fn} names none of Charts' lines`);
+    }
+  }
+  for (const id of Object.keys(NOT_DRAWN_YET)) {
+    assert.equal(catalog.entries.find((e) => e.id === id)?.status, "same", `NOT_DRAWN_YET: ${id} isn't a \`same\` entry`);
+  }
+  // A `differs` entry is drawn only for the fixture that shows where it differs.
+  assert.ok(typeof operandDrawing("hist_vol(21)")?.drawn !== "string");
 });

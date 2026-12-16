@@ -5,16 +5,17 @@
 // stockalert/expr/indicator_parity_test.go (does the engine agree where the list says `same`, and differ where it says
 // `differs`?).
 //
-// What Charts draws for an expression comes from the alert → Charts hand-off (viz/condition-indicators.ts), the same
-// mapping the scan view's presets use, so the fixture proves the lines the scan view draws. Entries the hand-off
-// doesn't draw (yet: step 5 makes it read the list) name their Charts indicator here (EXTRA); ChartPane's own paths
-// (MAs; ATR, Stochastic, OBV and VWAP from lib/candleIndicators, on the stock's candles) and the indicators Charts
-// draws as a level book or markers are read per bar (CUSTOM, CUSTOM_EXPR).
+// What Charts draws for an expression, and which of its lines, comes from the indicator list's `draw` through the
+// alert → Charts hand-off (viz/condition-indicators.ts operandDrawing), the same reading the scan view's presets use,
+// so the fixture proves the lines the scan view draws (a `differs` entry's too, to show where it differs). Indicator
+// Response, which the list doesn't draw yet, names its Charts indicator here (EXTRA); ChartPane's own paths (MAs; ATR,
+// Stochastic, OBV and VWAP from lib/candleIndicators, on the stock's candles) and the indicators Charts draws as a level
+// book or markers are read per bar (CUSTOM, CUSTOM_EXPR).
 // The bars are the condition bridge's three sets (testdata/viz_parity.json), their first two as a pair (ratio candles
 // by the engine's rule, indicator.RatioOHLCV) and the first by week, the last two stored here.
 import fs from "node:fs";
 import path from "node:path";
-import { conditionCalls } from "@/stock-alerts/viz/condition-indicators";
+import { conditionCalls, operandDrawing } from "@/stock-alerts/viz/condition-indicators";
 import { computeLines, type OhlcBar } from "@/lib/indicatorCompute";
 import { computeSMA, computeEMA, computeHMA } from "@/lib/indicators";
 import { atrLine, obvLine, stochLines, vwapLine } from "@/lib/candleIndicators";
@@ -60,62 +61,25 @@ export interface ParityFixture {
   cases: ParityCase[];
 }
 
-/** Which of Charts' lines is the engine function's (keys as computeLines gives them). */
-const LINE: Record<string, string | ((l: Record<string, Map<string, number>>, t: string) => number | undefined)> = {
-  rsi: "rsi", roc: "roc",
-  macd_line: "macd", macd_signal: "signal", macd_histogram: "hist",
-  cci: "l0", willr: "l0", td_demarker: "l0",
-  stoch_k: "k", stoch_d: "d",
-  adx: "adx", plus_di: "plus", minus_di: "minus",
-  aroon_osc: (l, t) => { const u = l.up?.get(t), d = l.down?.get(t); return u === undefined || d === undefined ? undefined : u - d; },
-  harsi_charts_rsi: "rsi",
-  harsi_close: "close", harsi_rsi: "rsi", harsi_ma: "ma",
-  keltner_middle: "l0", keltner_upper: "l1", keltner_lower: "l2",
-  donchian_upper: "l0", donchian_lower: "l1", donchian_basis: "l2",
-  supertrend_line: "l0", sar: "l0",
-  ichimoku_conversion: "l0", ichimoku_base: "l1", ichimoku_lagging: "l2", ichimoku_span_b: "l3", ichimoku_span_a: "l4",
+type Lines = Record<string, Map<string, number>>;
+/** The list's lines worked out from two of Charts' (condition-indicators.ts DrawSpec.lines "=…"): the name the fixture
+ *  gives each, and how. */
+const DERIVED: Record<string, { name: string; at: (l: Lines, t: string) => number | undefined }> = {
+  "=up-down": { name: "up-down", at: (l, t) => { const u = l.up?.get(t), d = l.down?.get(t); return u === undefined || d === undefined ? undefined : u - d; } },
   // The cloud from Charts' two spans (Senkou A l4, Senkou B l3): its top, its bottom, and its colour (A above B: 1).
-  ichimoku_cloud_top: (l, t) => { const a = l.l4?.get(t), b = l.l3?.get(t); return a === undefined || b === undefined ? undefined : Math.max(a, b); },
-  ichimoku_cloud_bottom: (l, t) => { const a = l.l4?.get(t), b = l.l3?.get(t); return a === undefined || b === undefined ? undefined : Math.min(a, b); },
-  ichimoku_cloud_signal: (l, t) => { const a = l.l4?.get(t), b = l.l3?.get(t); return a === undefined || b === undefined ? undefined : a > b ? 1 : a < b ? -1 : 0; },
-  td_rei: "l0", vortex_plus: "plus", vortex_minus: "minus", choppiness: "l0", squeeze_momentum: "l0",
-  robust_zscore: "l0", winsor_zscore: "l0", entropy: "l0", tdst_resistance: "l0", tdst_support: "l1",
-  ind_response_pctile: "l0", ind_response_ratio: "l0", ind_leg_price_pct: "l0", ind_leg_move: "l0", ind_leg_analogs: "l0",
-  hist_vol: "l0", zscore: "l0", percent_rank: "l0", skew: "l0", kurtosis: "l0", ma_distance_pct: "l0",
+  "=cloud-top": { name: "cloud_top", at: (l, t) => { const a = l.l4?.get(t), b = l.l3?.get(t); return a === undefined || b === undefined ? undefined : Math.max(a, b); } },
+  "=cloud-bottom": { name: "cloud_bottom", at: (l, t) => { const a = l.l4?.get(t), b = l.l3?.get(t); return a === undefined || b === undefined ? undefined : Math.min(a, b); } },
+  "=cloud-signal": { name: "cloud_signal", at: (l, t) => { const a = l.l4?.get(t), b = l.l3?.get(t); return a === undefined || b === undefined ? undefined : a > b ? 1 : a < b ? -1 : 0; } },
+  // Charts' Chikou (l2), drawn `displacement` bars back (caseOf shifts it).
+  "=lagging": { name: "l2", at: (l, t) => l.l2?.get(t) },
 };
-/** bbands names its line with type=. */
-const bandLine = (expr: string) => ({ upper: "upper", middle: "basis", lower: "lower" })[/type\s*=\s*'(\w+)'/.exec(expr)?.[1] ?? "middle"] ?? "basis";
 
-/** Entries the hand-off doesn't draw yet: their Charts indicator, named here. */
-const EXTRA: Record<string, (expr: string) => HandoffIndicator> = {
-  td_rei: (e) => ({ kind: "registry", id: "tdrei", params: { period: first(e) } }),
-  vortex_plus: (e) => ({ kind: "registry", id: "vortex", params: { period: first(e) } }),
-  vortex_minus: (e) => ({ kind: "registry", id: "vortex", params: { period: first(e) } }),
-  choppiness: (e) => ({ kind: "registry", id: "choppiness", params: { period: first(e) } }),
-  // Charts' squeeze has one length for both bands.
-  squeeze_momentum: (e) => {
-    const k = kw(e);
-    if (k.bb_length !== k.kc_length) throw new Error(`${e}: Charts' TTM Squeeze takes one length`);
-    return { kind: "registry", id: "ttmsqueeze", params: { length: Number(k.bb_length), bbMult: Number(k.bb_mult), kcMult: Number(k.kc_mult) } };
-  },
-  robust_zscore: (e) => ({ kind: "registry", id: "robustz", params: { window: Number(kw(e).lookback) } }),
-  winsor_zscore: (e) => ({ kind: "registry", id: "winsorz", params: { window: Number(kw(e).lookback), clipPct: Math.round(Number(kw(e).limit) * 1e6) / 1e4 } }),
-  entropy: (e) => ({ kind: "registry", id: "entropy", params: { window: Number(kw(e).timeperiod), bins: Number(kw(e).bins) } }),
-  tdst_resistance: () => ({ kind: "registry", id: "tdst", params: {} }),
-  tdst_support: () => ({ kind: "registry", id: "tdst", params: {} }),
-  hist_vol: (e) => ({ kind: "registry", id: "realizedvol", params: { window: Number(kw(e).timeperiod) } }),
-  zscore: (e) => ({ kind: "registry", id: "zscore", params: { window: Number(kw(e).lookback) } }),
-  percent_rank: (e) => ({ kind: "registry", id: "pctrank", params: { window: Number(kw(e).timeperiod) } }),
-  skew: (e) => ({ kind: "registry", id: "skew", params: { window: Number(kw(e).timeperiod) } }),
-  kurtosis: (e) => ({ kind: "registry", id: "kurtosis", params: { window: Number(kw(e).timeperiod) } }),
-  ma_distance_pct: (e) => {
-    if (kw(e).ma_type !== "SMA") throw new Error(`${e}: only SMA is mapped`);
-    return { kind: "registry", id: "madist", params: { period: first(e), maType: 0 } };
-  },
-  // Indicator Response on RSI(14) (Charts' source 0, centred on 0; legs don't move with the centre). `show` picks the line.
-  ...Object.fromEntries(["ind_response_pctile", "ind_response_ratio", "ind_leg_price_pct", "ind_leg_move", "ind_leg_analogs"].map((f, show) => [f,
-    (expr: string): HandoffIndicator => ({ kind: "registry", id: "indresp", params: { source: 0, period: 14, history: Number(/,\s*(\d+)\)/.exec(expr)?.[1] ?? 500), show } })])),
-};
+/** Entries the list doesn't draw yet (step 5's second part): their Charts indicator and line, named here. Indicator
+ *  Response on RSI(14) (Charts' source 0, centred on 0; legs don't move with the centre). `show` picks the line. */
+const EXTRA: Record<string, (expr: string) => HandoffIndicator> = Object.fromEntries(
+  ["ind_response_pctile", "ind_response_ratio", "ind_leg_price_pct", "ind_leg_move", "ind_leg_analogs"].map((f, show) => [f,
+    (expr: string): HandoffIndicator => ({ kind: "registry", id: "indresp", params: { source: 0, period: 14, history: Number(/,\s*(\d+)\)/.exec(expr)?.[1] ?? 500), show } })]),
+);
 
 /** The first number in the call: `td_rei(5)` → 5. */
 const first = (expr: string) => Number(/\(\s*(\d+(?:\.\d+)?)/.exec(expr)![1]);
@@ -227,6 +191,8 @@ export const CASES: { id: string; expression: string }[] = [
   ...["td_demarker(13)", "td_demarker(8)"].map((expression) => ({ id: "td_demarker", expression })),
   ...["(5, 3, 3)", "(14, 3, 3)"].flatMap((a) => ["stoch_k", "stoch_d"].map((f) => ({ id: "stoch", expression: f + a }))),
   ...Object.keys(CUSTOM_EXPR).map((expression) => ({ id: "stoch", expression })),
+  // Pine's Slow Stochastic, Charts' Slow Stochastic with %K smoothed by 3 (step 5).
+  ...["(14, 3)", "(smooth_k=9, smooth_d=5)"].flatMap((a) => ["slow_stoch_k", "slow_stoch_d"].map((f) => ({ id: "stoch", expression: f + a }))),
   ...["(14)", "(10)"].flatMap((a) => ["adx", "plus_di", "minus_di"].map((f) => ({ id: "adx", expression: f + a }))),
   ...["aroon_osc(14)", "aroon_osc(25)"].map((expression) => ({ id: "aroon", expression })),
   ...["harsi_charts_rsi(timeperiod=14, candle_smoothing=1)", "harsi_charts_rsi(timeperiod=7, candle_smoothing=3)"].map((expression) => ({ id: "harsi_charts", expression })),
@@ -254,6 +220,7 @@ export const CASES: { id: string; expression: string }[] = [
   { id: "vortex", expression: "vortex_plus(14)" }, { id: "vortex", expression: "vortex_minus(14)" },
   { id: "choppiness", expression: "choppiness(14)" },
   { id: "ttm_squeeze", expression: "squeeze_momentum(bb_length=20, bb_mult=2, kc_length=20, kc_mult=1.5)" },
+  { id: "ttm_squeeze", expression: "squeeze_momentum(14)" },
   { id: "robust_zscore", expression: "robust_zscore(Close, lookback=63)" },
   ...["winsor_zscore(Close, lookback=63, limit=0.05)", "winsor_zscore(Close, lookback=20, limit=0.1)"].map((expression) => ({ id: "winsor_zscore", expression })),
   ...["entropy(timeperiod=63, bins=8)", "entropy(timeperiod=20, bins=5)"].map((expression) => ({ id: "entropy", expression })),
@@ -347,17 +314,20 @@ function caseOf(c: { id: string; expression: string }, series: FixtureSeries[], 
     const runs = series.map((s) => CUSTOM[fn](barsOf(s), c.expression));
     return { id: c.id, expression: c.expression, charts: runs[0].label, values: runs.map((r, k) => tail(r.values, keeps[k])), ...(runs[0].sparse ? { sparse: true as const } : {}) };
   }
-  const call = conditionCalls(`${c.expression}[-1] > 0`)[0];
-  const drawn = EXTRA[fn]?.(c.expression) ?? call?.drawn;
+  const call = EXTRA[fn] ? { drawn: EXTRA[fn](c.expression), line: "l0" } : operandDrawing(c.expression);
+  const drawn = call?.drawn;
   if (!drawn || typeof drawn === "string") throw new Error(`${c.expression}: Charts draws nothing (${drawn ?? "no call"})`);
-  const line = drawn.kind === "ma" ? "ma" : fn === "bbands" ? bandLine(c.expression) : LINE[fn];
-  if (!line) throw new Error(`${c.expression}: which of Charts' lines is ${fn}?`);
+  const line = call!.line;
+  if (!line || line === "marks" || line.startsWith("!") || (line.startsWith("=") && !DERIVED[line])) {
+    throw new Error(`${c.expression}: the list names no line of Charts' to read (${line ?? "none"}): read it in CUSTOM`);
+  }
+  const derived = DERIVED[line];
   // Charts draws Ichimoku's lagging span (the close) `displacement` bars back; the engine reads it on its own bar. (The
   // spans the hand-off draws where the engine reads them.)
-  const shift = fn === "ichimoku_lagging" && drawn.kind === "registry" ? -(drawn.params.displacement ?? 26) : 0;
+  const shift = line === "=lagging" && drawn.kind === "registry" ? -(drawn.params.displacement ?? 26) : 0;
   const values = series.map((s, si) => {
     const lines = chartsLines(drawn, barsOf(s));
-    const at = (t: string) => (typeof line === "function" ? line(lines, t) : lines[line]?.get(t));
+    const at = (t: string) => (derived ? derived.at(lines, t) : lines[line]?.get(t));
     const out: (number | null)[] = [];
     for (let i = s.dates.length - keeps[si]; i < s.dates.length; i++) {
       const t = shift ? s.dates[i + shift] : s.dates[i];
@@ -367,7 +337,7 @@ function caseOf(c: { id: string; expression: string }, series: FixtureSeries[], 
     return out;
   });
   const label = drawn.kind === "ma" ? `ma:${drawn.maType} ${drawn.period}` : `${drawn.kind}:${"id" in drawn ? drawn.id : (drawn as any).key} ${JSON.stringify((drawn as any).params)}`;
-  return { id: c.id, expression: c.expression, charts: `${label} ${typeof line === "function" ? (fn === "aroon_osc" ? "up-down" : fn.replace(/^ichimoku_/, "")) : line}${shift ? ` (drawn ${-shift} bars back)` : ""}`, values };
+  return { id: c.id, expression: c.expression, charts: `${label} ${derived ? derived.name : line}${shift ? ` (drawn ${-shift} bars back)` : ""}`, values };
 }
 
 export function buildFixture(base: FixtureSeries[], ratio?: FixtureSeries): ParityFixture {

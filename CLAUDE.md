@@ -148,6 +148,10 @@ first line still names the Next file they came from. How it fits together:
     own code (`scripts/indicator-parity-fixture.ts --write`), and `indicator_parity_test.go` fails when the engine's
     numbers don't fit an entry's status. After changing an indicator on either side, rewrite it and run both
     (`indicator-parity` is the Charts side).
+    An entry's `draw` is how an engine expression becomes its first Charts indicator: each setting's engine position,
+    default and keywords, and which of Charts' lines each function is. The hand-off (`viz/condition-indicators.ts`) and
+    the scan view (`viz/scan-presets.ts`) read only that, and draw only `same` entries. `stockalert/expr/catalog_draw_test.go`
+    reads every setting the engine's way; a change to a function's defaults or keywords changes the list too.
   - Tests: `condition-bridge`, `inbox-screens` and `screener-alert-conditions`
     (`npx tsx --test reit-viz/scripts/<name>.test.ts`).
 - The Inbox pop-out (`reit-viz/docs/inbox-popout-plan.md`): `?popout=inbox`

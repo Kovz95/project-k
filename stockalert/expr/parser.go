@@ -543,6 +543,16 @@ func remapPositionalParams(op *Operand) {
 			op.Params["slow_d_period"] = v
 			delete(op.Params, "_pos_2")
 		}
+	case "harsi_charts_rsi", "harsi_charts_color", "harsi_charts_flip":
+		// harsi_charts_rsi(14, 3, 80): length, candle smoothing, scale. Until 2026-12-16 the second and third were dropped.
+		if v, ok := op.Params["_pos_1"]; ok {
+			op.Params["candle_smoothing"] = v
+			delete(op.Params, "_pos_1")
+		}
+		if v, ok := op.Params["_pos_2"]; ok {
+			op.Params["scale"] = v
+			delete(op.Params, "_pos_2")
+		}
 	case "slow_stoch_k", "slow_stoch_d":
 		if v, ok := op.Params["period"]; ok {
 			op.Params["smooth_k"] = v
