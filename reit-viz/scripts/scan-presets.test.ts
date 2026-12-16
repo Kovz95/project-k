@@ -113,7 +113,7 @@ test("the statistics: Charts' own on the close, linked to the engine's line by w
     "entropy(20)": ["entropy", { window: 20, bins: 8 }],
     "percent_rank(252)": ["pctrank", { window: 252 }],
   });
-  assert.deepEqual(p.engineLines.map((l) => [l.line.label, l.why]), [["zscore(input=rsi(14), lookback=20)", "Charts doesn't draw Z-score of another series"]]);
+  assert.deepEqual(p.engineLines.map((l) => [l.line.label, l.why]), [["zscore(input=rsi(14), lookback=20)", "Charts doesn't draw Z-Score of another series"]]);
 });
 
 test("the engine's own HARSI: Charts' copy, linked by the setting the line names; a flip's code is no level", () => {
@@ -172,7 +172,7 @@ test("Ichimoku: an unshifted span and Add Alert's visual cloud are two drawings,
 test("an entry the list says differs is the engine's line, with how it differs", () => {
   const v = sameInCharts("hist_vol", { kind: "registry", id: "realizedvol", params: { window: 21 } });
   assert.equal(v.same, false);
-  assert.match((v as { why: string }).why, /^Charts' Historical \(realized\) volatility differs\. .*annualizes/);
+  assert.match((v as { why: string }).why, /^Charts' Historical Volatility differs\. .*annualizes/);
   // Z-score was the example until 2026-12-15, when the engine took Charts' statistics (plan §5 step 4).
   assert.deepEqual(sameInCharts("zscore", { kind: "registry", id: "zscore", params: { window: 63 } }), { same: true });
 });

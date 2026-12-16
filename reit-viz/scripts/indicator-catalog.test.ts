@@ -218,3 +218,95 @@ test("a Charts indicator listed beside another draws that entry's numbers (step 
     for (const p of mean.mean) assert.ok(close(p.value, basis.get(String(p.time))!), `mean ${period} ${p.time}`);
   }
 });
+
+// Step 9 (F1): Charts' indicator panel and Add Alert's "Indicator type" (shared by the Scanner and the Indicator
+// Library) take each indicator's name and group from the list (lib/indicatorNames.ts); their layouts stay.
+const pickerList = catalog as unknown as {
+  groups: string[];
+  conditionsOnly: Record<string, { label: string; group: string }>;
+  entries: (CatalogEntry & { conditions?: string[]; names?: Record<string, string> })[];
+};
+
+test("every group is one of the list's, and every picker item takes its name and group from the list (step 9)", async () => {
+  const { ALL_CONDITIONS, CATEGORY_OPTIONS, GROUPED_CATEGORY_OPTIONS } = await import("@/stock-alerts/app/alerts/add/_components/conditionCatalog");
+  const { INDICATOR_LIBRARY } = await import("@/stock-alerts/lib/indicator-library");
+  const { chartsPickerName, conditionPickerName } = await import("@/lib/indicatorNames");
+  const groups = pickerList.groups;
+  assert.equal(new Set(groups).size, groups.length, "a group is listed twice");
+  for (const e of pickerList.entries) assert.ok(groups.includes(e.group), `${e.id}: group "${e.group}" isn't in groups`);
+  for (const [c, v] of Object.entries(pickerList.conditionsOnly)) assert.ok(groups.includes(v.group), `${c}: group "${v.group}" isn't in groups`);
+
+  // Each Add Alert category is placed once: beside its indicator, or in conditionsOnly.
+  const categories = new Set(ALL_CONDITIONS.map((c) => c.category as string));
+  const placed = new Map<string, string>();
+  const place = (c: string, where: string) => {
+    assert.ok(!placed.has(c), `${c} is placed under both ${placed.get(c)} and ${where}`);
+    placed.set(c, where);
+  };
+  for (const e of pickerList.entries) for (const c of e.conditions ?? []) place(c, e.id);
+  for (const c of Object.keys(pickerList.conditionsOnly)) place(c, "conditionsOnly");
+  assert.deepEqual([...categories].filter((c) => !placed.has(c)), [], "Add Alert offers these, but the list doesn't place them");
+  assert.deepEqual([...placed.keys()].filter((c) => !categories.has(c)), [], "placed, but Add Alert has no such category");
+
+  // A `names` key is one of the entry's own picker items.
+  for (const e of pickerList.entries) {
+    for (const k of Object.keys(e.names ?? {})) {
+      assert.ok((e.charts ?? []).includes(k) || (e.conditions ?? []).includes(k), `${e.id}: names.${k} is neither its Charts key nor its category`);
+    }
+  }
+
+  // Add Alert: the list's name and group, none twice, nothing left in "Other".
+  for (const o of CATEGORY_OPTIONS) {
+    const want = conditionPickerName(o.value)!;
+    assert.deepEqual({ name: o.label, group: o.group }, want, o.value);
+  }
+  const addNames = CATEGORY_OPTIONS.map((o) => o.label);
+  assert.deepEqual(addNames.filter((n, i) => addNames.indexOf(n) !== i), [], "two Add Alert categories share a name");
+  assert.deepEqual(GROUPED_CATEGORY_OPTIONS.map((g) => g.group), groups.filter((g) => CATEGORY_OPTIONS.some((o) => o.group === g)));
+  // The Indicator Library shows the same names under the same groups.
+  for (const g of INDICATOR_LIBRARY) {
+    for (const i of g.indicators) assert.deepEqual({ name: i.name, group: g.group }, conditionPickerName(i.key), `library ${i.key}`);
+  }
+
+  // Charts: every key named, none twice; an MA row shows its key in capitals.
+  const chartsNames = new Map<string, string>();
+  for (const k of chartsKeys()) {
+    const p = chartsPickerName(k);
+    assert.ok(p, `${k} has no picker name`);
+    assert.ok(!chartsNames.has(p!.name), `${k} and ${chartsNames.get(p!.name)} are both "${p!.name}"`);
+    chartsNames.set(p!.name, k);
+    if (k.startsWith("ma:")) assert.equal(p!.name, k.slice(3).toUpperCase(), `${k}: the panel's MA row reads ${k.slice(3).toUpperCase()}`);
+  }
+  // The panel's own headings read the list (chartsName(key, fallback)); a fallback is the list's name, never another.
+  const panel = fs.readFileSync(path.resolve(import.meta.dirname, "../client/src/components/IndicatorsPanel.tsx"), "utf8");
+  const calls = [...panel.matchAll(/chartsName\("([^"]+)", "([^"]+)"\)/g)];
+  assert.ok(calls.length >= 14, `IndicatorsPanel names ${calls.length} built-ins from the list`);
+  for (const [, key, fallback] of calls) assert.equal(fallback, chartsPickerName(key)?.name, `${key}'s heading`);
+  // Same name, other maths: a `differs` entry's Charts item says so (its row shows "differs from alerts").
+  for (const e of pickerList.entries) {
+    for (const k of e.charts ?? []) assert.equal(chartsPickerName(k)?.differs !== undefined, e.status === "differs", `${k}: differs tag`);
+  }
+  assert.ok(panel.includes("data-testid={`differs-${def.id}`}"), "the panel's registry row shows a differs tag");
+  for (const t of ["RSI", "MACD", "Stochastic", "Bollinger Bands", "ATR", "OBV", "VWAP"]) {
+    assert.ok(!panel.includes(`title="${t}"`) && !panel.includes(`<Label className="text-xs font-medium">${t}</Label>`), `the panel writes "${t}" itself: read it from the list`);
+  }
+});
+
+test("each Add Alert category sits beside the indicator its conditions compute (step 9)", () => {
+  // The engine's aliases, and the catalog shortcuts it expands ("macd_bullish_crossover").
+  const aliases: Record<string, string> = {
+    harsi: "harsi_flip", psar: "sar", bb: "bbands", median: "rolling_median",
+    macd_bullish_crossover: "macd", macd_bearish_crossover: "macd", macd_histogram_positive: "macd",
+  };
+  const entryOf = new Map<string, (typeof pickerList.entries)[number]>();
+  for (const e of pickerList.entries) for (const c of e.conditions ?? []) entryOf.set(c, e);
+  const wrong: string[] = [];
+  for (const c of uiConditions()) {
+    const cat = c.id.split("/")[0];
+    const e = entryOf.get(cat);
+    if (!e) continue;
+    const words = new Set([...c.expression.toLowerCase().matchAll(/[a-z_][a-z0-9_]*/g)].map((m) => aliases[m[0]] ?? m[0]));
+    if (!(e.engine ?? []).some((f) => words.has(f))) wrong.push(`${c.id} (${e.id}): ${c.expression}`);
+  }
+  assert.deepEqual(wrong, [], "these conditions don't compute the indicator their category is listed beside");
+});

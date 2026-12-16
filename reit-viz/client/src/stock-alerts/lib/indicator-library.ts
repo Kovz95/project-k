@@ -17,10 +17,11 @@ import {
   type SearchableEntry,
 } from "@/stock-alerts/app/alerts/add/_components/conditionCatalog";
 import {
-  CATEGORY_GROUP,
   INDICATOR_GROUP_ORDER,
+  OTHER_GROUP,
+  categoryGroup,
+  categoryName,
 } from "@/stock-alerts/app/alerts/add/_components/conditionGroups";
-import type { ConditionCategory } from "@/stock-alerts/app/alerts/add/_components/types";
 
 export type IndicatorSignal = {
   /** Internal condition-type value, e.g. "rsi_oversold". */
@@ -47,16 +48,20 @@ export type IndicatorGroup = {
   indicators: IndicatorEntry[];
 };
 
-// Curated group / description / example metadata. The displayed library is
+/** A curated entry: its name and group come from the indicator list (conditionGroups.categoryName / categoryGroup). */
+type CuratedEntry = Omit<IndicatorEntry, "name">;
+
+// Curated description / example metadata. The displayed library is
 // generated from this MERGED with ALL_CONDITIONS below, so the builder's signal
 // set is authoritative and the catalog can never silently omit a condition.
-const CURATED_LIBRARY: IndicatorGroup[] = [
+// Each indicator's name and group come from the indicator list, as in Add Alert's
+// "Indicator type" and Charts' panel (step 9 of indicator-set-parity-plan.md).
+const CURATED_LIBRARY: { group: string; indicators: CuratedEntry[] }[] = [
   {
     group: "Price",
     indicators: [
       {
         key: "price",
-        name: "Price",
         description: "Raw last-close price compared against a fixed value.",
         signals: [
           { value: "approaching_from_below", label: "Approaching price level from below", example: "bars_to_cross(Close, 100, 3)[-1] <= 5 and gap(Close, 100)[-1] < 0" },
@@ -74,7 +79,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
     indicators: [
       {
         key: "moving_average",
-        name: "Moving Average",
         description: "Price vs a moving average (any MA type / input source), plus fast-vs-slow MA crossover.",
         signals: [
           { value: "converging_up", label: "Price approaching MA from below", example: "relative_gap(Close, sma(200), 3)[-1] <= 0.2 and gap(Close, sma(200))[-1] < 0" },
@@ -90,7 +94,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "ma_slope_curve",
-        name: "MA Slope & Curvature",
         description: "Slope and curvature (bend) of a moving average, with configurable measure, normalization and thresholds.",
         signals: [
           { value: "slope_positive", label: "Slope Positive", example: "ma_slope_curve_slope(ma_type='EMA', period=50)[-1] > 0" },
@@ -106,7 +109,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "ma_zscore",
-        name: "MA Z-Score",
         description: "Z-score of the price-vs-moving-average spread — how stretched price is from its MA.",
         signals: [
           { value: "ma_zscore_compare", label: "Z-Score vs Threshold", example: "ma_spread_zscore(ma_length=20)[-1] > 2" },
@@ -114,7 +116,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "kalman",
-        name: "Kalman MA",
         description: "Kalman-filter moving average — an adaptive, low-lag trend line.",
         signals: [
           { value: "price_above_kalman", label: "Price Above Kalman", example: "Close[-1] > kalman(25, 1)[-1]" },
@@ -125,7 +126,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "vwap",
-        name: "VWAP",
         description: "Volume Weighted Average Price.",
         signals: [
           { value: "price_above_vwap", label: "Price Above VWAP", example: "Close[-1] > vwap(20)[-1]" },
@@ -141,7 +141,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
     indicators: [
       {
         key: "rsi",
-        name: "RSI",
         description: "Relative Strength Index oscillator levels.",
         signals: [
           { value: "rsi_oversold", label: "RSI Oversold", example: "rsi(14)[-1] < 30" },
@@ -151,7 +150,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "macd",
-        name: "MACD",
         description: "MACD line / signal / histogram crossover signals.",
         signals: [
           { value: "converging_up", label: "Bullish cross expected (line converging up)", example: "bars_to_cross(macd_line(12, 26, 9), macd_signal(12, 26, 9), 3)[-1] <= 5 and gap(macd_line(12, 26, 9), macd_signal(12, 26, 9))[-1] < 0" },
@@ -163,7 +161,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "willr",
-        name: "Williams %R",
         description: "Williams %R momentum (fixed −80 / −20 bands).",
         signals: [
           { value: "willr_oversold", label: "Williams %R Oversold", example: "willr(14)[-1] < -80" },
@@ -172,7 +169,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "cci",
-        name: "CCI",
         description: "Commodity Channel Index.",
         signals: [
           { value: "cci_compare", label: "CCI vs Level", example: "cci(20)[-1] > 100" },
@@ -180,7 +176,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "roc",
-        name: "ROC",
         description: "Rate of Change momentum.",
         signals: [
           { value: "roc_above_zero", label: "ROC Above Zero", example: "roc(12)[-1] > 0" },
@@ -192,7 +187,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "ewo",
-        name: "EWO",
         description: "Elliott Wave Oscillator (difference of two SMAs).",
         signals: [
           { value: "ewo_above_zero", label: "EWO Above Zero", example: "ewo(sma1_length=5, sma2_length=35)[-1] > 0" },
@@ -204,7 +198,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "harsi",
-        name: "HARSI (alert version)",
         description: "The alert app's own HARSI: Heikin-Ashi candles built from the RSIs of the close, high and low, centred on 0 (about ±50), with flip and MA-cross signals. Charts draws it as \"HARSI (alert version)\", with the same numbers.",
         signals: [
           { value: "harsi_bullish", label: "HARSI > 0 (Bullish)", example: "harsi_close(14, 1)[-1] > 0" },
@@ -220,7 +213,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "harsi_charts",
-        name: "HARSI (Charts version)",
         description: "The HARSI that Charts draws: RSI of the Heikin-Ashi close, on a ±80 scale. The alert version uses the RSIs of the close, high and low, so readings differ.",
         signals: [
           { value: "harsi_charts_level", label: "HARSI RSI line (level/band)", example: "harsi_charts_rsi(timeperiod=14, candle_smoothing=1)[-1] < -20" },
@@ -233,7 +225,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "obv_macd",
-        name: "OBV MACD",
         description: "MACD computed on On-Balance Volume — volume-driven momentum.",
         signals: [
           { value: "obv_macd_positive", label: "OBV MACD > 0", example: "obv_macd(28, 14)[-1] > 0" },
@@ -244,7 +235,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "kalman_roc_stoch",
-        name: "Kalman ROC Stochastic",
         description: "Kalman-filtered ROC run through a stochastic — smoothed momentum with trend/cross signals.",
         signals: [
           { value: "krs_uptrend", label: "KRS Uptrend", example: "kalman_roc_stoch_signal(...)[-1] == 1" },
@@ -261,7 +251,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "slow_stoch",
-        name: "Slow Stochastic",
         description: "Slow Stochastic %K / %D with band and crossover signals.",
         signals: [
           { value: "slow_stoch_k_oversold", label: "%K Oversold (< 20)", example: "slow_stoch_k(14, 3)[-1] < 20" },
@@ -284,7 +273,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "stochastic",
-        name: "Stochastic",
         description: "Fast / full Stochastic %K / %D.",
         signals: [
           { value: "overbought", label: "Overbought (%K > 80)", example: "stoch_k(5, 3, 3)[-1] > 80" },
@@ -296,7 +284,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "mfi",
-        name: "MFI",
         description: "Money Flow Index — volume-weighted RSI.",
         signals: [
           { value: "overbought", label: "Overbought (> 80)", example: "mfi(14)[-1] > 80" },
@@ -308,7 +295,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "cmo",
-        name: "CMO",
         description: "Chande Momentum Oscillator.",
         signals: [
           { value: "overbought", label: "Overbought (> 50)", example: "cmo(14)[-1] > 50" },
@@ -322,7 +308,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "momentum",
-        name: "Momentum",
         description: "Raw momentum (price difference over N bars).",
         signals: [
           { value: "above_zero", label: "Above Zero", example: "mom(10)[-1] > 0" },
@@ -334,7 +319,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "aroon",
-        name: "Aroon",
         description: "Aroon Oscillator — trend strength and direction.",
         signals: [
           { value: "above_zero", label: "Oscillator Above Zero", example: "aroon_osc(14)[-1] > 0" },
@@ -348,7 +332,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "connors_rsi",
-        name: "Connors RSI",
         description: "Composite Connors RSI (RSI + streak + percent-rank).",
         signals: [
           { value: "overbought", label: "Overbought (> 90)", example: "connors_rsi(3, 2, 100)[-1] > 90" },
@@ -358,7 +341,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "ult_osc",
-        name: "Ultimate Oscillator",
         description: "Ultimate Oscillator across three timeframes.",
         signals: [
           { value: "overbought", label: "Overbought (> 70)", example: "ult_osc(7, 14, 28)[-1] > 70" },
@@ -368,7 +350,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "ppo",
-        name: "PPO",
         description: "Percentage Price Oscillator (MACD as a percentage).",
         signals: [
           { value: "above_zero", label: "PPO Above Zero", example: "ppo(12, 26)[-1] > 0" },
@@ -380,7 +361,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "trix",
-        name: "TRIX",
         description: "Triple-smoothed EMA rate of change.",
         signals: [
           { value: "above_zero", label: "TRIX Above Zero", example: "trix(15)[-1] > 0" },
@@ -392,7 +372,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "fisher",
-        name: "Fisher Transform",
         description: "Fisher Transform with a trigger line.",
         signals: [
           { value: "cross_above_trigger_expected", label: "Close to crossing above trigger", example: "relative_gap(fisher(9), fisher(9, type='trigger'), 3)[-1] <= 0.2 and gap(fisher(9), fisher(9, type='trigger'))[-1] < 0" },
@@ -408,7 +387,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "cmf",
-        name: "CMF",
         description: "Chaikin Money Flow — accumulation / distribution pressure.",
         signals: [
           { value: "positive_flow", label: "Positive Flow (> 0)", example: "cmf(20)[-1] > 0" },
@@ -420,7 +398,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "chaikin_osc",
-        name: "Chaikin Oscillator",
         description: "MACD of the accumulation / distribution line.",
         signals: [
           { value: "above_zero", label: "Above Zero", example: "chaikin_osc(3, 10)[-1] > 0" },
@@ -436,7 +413,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
     indicators: [
       {
         key: "bollinger",
-        name: "Bollinger Bands",
         description: "Price breaking the Bollinger upper / lower band.",
         signals: [
           { value: "price_above_upper_band", label: "Price Above Upper Band", example: "close[-1] > bbands(20, 2, type='upper')[-1]" },
@@ -445,7 +421,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "keltner",
-        name: "Keltner Channel",
         description: "ATR-based channel around an EMA.",
         signals: [
           { value: "price_above_upper", label: "Price Above Upper Band", example: "Close[-1] > keltner_upper(20, 2, 10)[-1]" },
@@ -457,7 +432,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "donchian",
-        name: "Donchian Channel",
         description: "Highest-high / lowest-low channel: bands, breakouts, position and width.",
         signals: [
           { value: "donchian_price_vs_upper", label: "Price Above Upper Band", example: "Close[-1] > donchian_upper(20, 1)[-1]" },
@@ -476,7 +450,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "atr",
-        name: "ATR",
         description: "Average True Range volatility.",
         signals: [
           { value: "atr_compare", label: "ATR vs Value", example: "atr(14)[-1] > 2" },
@@ -484,7 +457,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "choppiness",
-        name: "Choppiness Index",
         description: "Whether the market is trending vs range-bound.",
         signals: [
           { value: "trending", label: "Trending (< 38.2)", example: "choppiness(14)[-1] < 38.2" },
@@ -495,7 +467,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       // Ported from Charts (indicator-set-parity-plan.md step 8): the same numbers as Charts' indicators of the same name.
       {
         key: "bb_pctb",
-        name: "Bollinger %B",
         description: "Where the close sits between its Bollinger Bands: 0 on the lower band, 1 on the upper, beyond them outside. Charts' %B, whose bands use the sample σ, so they sit a little (2.6% at 20 bars) outside the Bollinger condition's.",
         signals: [
           { value: "pctb_below_lower", label: "Below Lower Band (%B < 0)", example: "bb_percent_b(20, 2)[-1] < 0" },
@@ -505,7 +476,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "bb_width",
-        name: "Bollinger Bandwidth",
         description: "The Bollinger Bands' width as a percent of their middle line, on %B's bands. Low = a squeeze.",
         signals: [
           { value: "bbw_level", label: "Bandwidth vs Level", example: "bb_width(20, 2)[-1] < 10" },
@@ -515,7 +485,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "drawdown",
-        name: "Drawdown",
         description: "Percent below the highest close of the window, the bar itself included: 0 at the high. An alert loads about 280 daily or 285 weekly bars, so a longer window reads only those.",
         signals: [
           { value: "dd_level", label: "Drawdown vs Level", example: "drawdown(252)[-1] < -20" },
@@ -524,7 +493,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "eff_ratio",
-        name: "Efficiency Ratio",
         description: "Kaufman's efficiency ratio: the net move over the period ÷ the sum of the bar-to-bar moves. 1 = a straight line, near 0 = noise.",
         signals: [
           { value: "er_trending", label: "Trending (ER > 0.3)", example: "efficiency_ratio(20)[-1] > 0.3" },
@@ -533,7 +501,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "reg_slope",
-        name: "Regression Slope",
         description: "The least-squares line through the log close over the window: its slope as a yearly % (at 252 bars a year, on every timeframe), and R², how cleanly the closes follow it (0 to 1). Charts' Regression Slope + R².",
         signals: [
           { value: "rsl_up", label: "Uptrend (Slope > 0)", example: "reg_slope(63)[-1] > 0" },
@@ -544,7 +511,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "reg_resid",
-        name: "Regression Residual",
         description: "How far the close sits from the window's least-squares trend line, in %: 0 on the line, above or below it otherwise. The swing left once the trend is taken out.",
         signals: [
           { value: "res_above", label: "Above Trend Line (> 0)", example: "reg_residual(63)[-1] > 0" },
@@ -554,7 +520,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "hurst",
-        name: "Hurst Exponent",
         description: "Whether the close has been trending or mean-reverting over the window, from how its moves grow over 1 to 16 bars: above 0.5 trending, 0.5 a random walk, below 0.5 reverting. A steady drift reads as trending.",
         signals: [
           { value: "hurst_trending", label: "Trending (H > 0.5)", example: "hurst(252)[-1] > 0.5" },
@@ -564,7 +529,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "half_life",
-        name: "Half-Life",
         description: "How many bars the close takes to close half its gap to its mean, from an AR(1) fit over the window. No reading while it isn't reverting, so these conditions don't hold then.",
         signals: [
           { value: "hlf_fast", label: "Reverting Fast (< 20 Bars)", example: "half_life(126)[-1] < 20" },
@@ -573,7 +537,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "autocorr",
-        name: "Autocorrelation",
         description: "How a series correlates with itself a number of bars back (the close's returns, the RSI, or the RSI's change), over the window: below 0 moves tend to reverse, above 0 to continue. The presets sit at the 95% band for noise, ±1.96 ÷ √(window − lag), as Charts draws it.",
         signals: [
           { value: "ac_reversal", label: "Below the 95% Band (Reversal)", example: "autocorr(6, 63)[-1] < -0.26" },
@@ -583,7 +546,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "trend_template",
-        name: "Trend Template",
         description: "How many of the Trend Template's 7 price criteria hold, 0 to 7: the close above its 50, 150 and 200-day averages, the averages stacked, the 200-day rising for a month, at least 30% above the 52-week low and within 25% of the high. Weekly and monthly averages for those timeframes. The eighth, relative strength, ranks a stock against others and isn't here. Charts' Trend Template.",
         signals: [
           { value: "tt_all", label: "All 7 Price Criteria Pass", example: "trend_template(frame='daily')[-1] >= 7" },
@@ -593,7 +555,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "frac_diff",
-        name: "Fractional Difference",
         description: "The log close differenced by a fraction d: each bar weighs itself and up to a few hundred bars before it (282 at d = 0.4), so the line keeps part of the price's memory. At d = 1 it is the bar's return, around 0; at a small d it keeps most of the level, so on a stock it stays above 0 and moves with the price's own level: the presets read it against itself, and a level is one stock's. Charts' Fractional Difference.",
         signals: [
           { value: "fd_rising", label: "Rising (Above N Bars Ago)", example: "frac_diff(0.4)[-1] > frac_diff(0.4)[-6]" },
@@ -603,7 +564,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "minmax",
-        name: "Min-Max Position",
         description: "Where the close sits in its range over the window: 0 at the window's low, 100 at its high. Charts' Min-Max Normalize.",
         signals: [
           { value: "mm_high", label: "Near Window High (≥ 80)", example: "minmax_norm(63)[-1] >= 80" },
@@ -613,7 +573,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "iqr_pos",
-        name: "IQR Position",
         description: "Where the close sits against the window's quartiles: 0 at Q1, 100 at Q3, unclamped. Tukey's outlier fences sit at −150 and 250.",
         signals: [
           { value: "iqr_above_q3", label: "Above Q3 (> 100)", example: "iqr_position(63)[-1] > 100" },
@@ -623,7 +582,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "rank_roc",
-        name: "Rank Rate of Change",
         description: "How far the close's percentile rank in its window moved over the lookback, in rank points (−100 to 100): which way the rank itself is heading.",
         signals: [
           { value: "rr_rising", label: "Rank Rising (> 0)", example: "rank_roc(63, 10)[-1] > 0" },
@@ -633,7 +591,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "pctl_disp",
-        name: "Percentile Dispersion",
         description: "The width between the window's upper and lower percentiles (90th and 10th) as a % of its median: a volatility measure one spike can't stretch.",
         signals: [
           { value: "pd_level", label: "Dispersion vs Level", example: "pctl_dispersion(63, 90, 10)[-1] < 10" },
@@ -643,7 +600,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "persistence",
-        name: "Band Persistence",
         description: "How many bars in a row the close has sat in the top or bottom 20% of its window by percentile rank: +N in the top band, −N in the bottom, 0 between. An alert counts back over the bars it loads (about 280 daily).",
         signals: [
           { value: "ps_high", label: "In Top Band 5+ Bars", example: "band_persistence(63, 20)[-1] >= 5" },
@@ -653,7 +609,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "vhf",
-        name: "Vertical Horizontal Filter",
         description: "The close's range over the period ÷ the sum of its bar-to-bar moves: high when price trends, low in a range. 0.35 is a common divider.",
         signals: [
           { value: "vhf_trending", label: "Trending (> 0.35)", example: "vhf(28)[-1] > 0.35" },
@@ -668,7 +623,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
     indicators: [
       {
         key: "supertrend",
-        name: "SuperTrend",
         description: "ATR-band trend follower with flip signals.",
         signals: [
           { value: "flip_up_expected", label: "Price close to the line from below (flip up possible)", example: "relative_gap(Close, supertrend_line(period=10, multiplier=3, use_hl2=True, use_builtin_atr=True), 3)[-1] <= 0.2 and gap(Close, supertrend_line(period=10, multiplier=3, use_hl2=True, use_builtin_atr=True))[-1] < 0" },
@@ -684,7 +638,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "trend_magic",
-        name: "Trend Magic",
         description: "CCI + ATR trailing line with bull / bear and buy / sell signals.",
         signals: [
           { value: "tm_bullish", label: "Bullish (CCI ≥ 0)", example: "trend_magic_signal(20, 1, 5)[-1] == 1" },
@@ -699,7 +652,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "sar",
-        name: "Parabolic SAR",
         description: "Parabolic Stop-and-Reverse dots.",
         signals: [
           { value: "flip_up_expected", label: "Price close to SAR from below (flip up possible)", example: "relative_gap(Close, sar(0.02, 0.2), 3)[-1] <= 0.2 and gap(Close, sar(0.02, 0.2))[-1] < 0" },
@@ -712,7 +664,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "ichimoku",
-        name: "Ichimoku Cloud",
         description: "Full Ichimoku system: cloud, TK cross, conversion / base lines and lagging span.",
         signals: [
           { value: "tk_cross_up_expected", label: "Bullish TK cross expected (Tenkan converging up on Kijun)", example: "bars_to_cross(ichimoku_conversion(periods=9), ichimoku_base(periods=26), 3)[-1] <= 5 and gap(ichimoku_conversion(periods=9), ichimoku_base(periods=26))[-1] < 0" },
@@ -751,7 +702,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "pivot_sr",
-        name: "Pivot Support / Resistance",
         description: "Pivot-based support/resistance proximity, crossovers and strong-level breaks.",
         signals: [
           { value: "pivot_sr_any_signal", label: "Any Signal", example: "pivot_sr(5, 5)[-1] != 0" },
@@ -767,7 +717,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "auto_trendline",
-        name: "Auto Trendline",
         description: "Automatically-drawn pivot trendlines with break and cross signals.",
         signals: [
           { value: "break_resistance", label: "Close breaks above resistance", example: "auto_trendline_break_up(length=8)[-1] == 1" },
@@ -784,7 +733,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "macd_sr",
-        name: "MACD Support & Resistance",
         description:
           "Port of the TradingView MACD Support and Resistance script: each MACD/signal bearish cross stamps a resistance level at the recent N-bar high, each bullish cross a support level at the N-bar low. Levels stay live until price trades through them (or the level cap drops the oldest). Oscillator and signal MA can each be EMA or SMA.",
         signals: [
@@ -805,7 +753,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "adx",
-        name: "ADX",
         description: "Average Directional Index trend strength with +DI / −DI crosses.",
         signals: [
           { value: "strong_trend", label: "Strong Trend (ADX > 25)", example: "adx(14)[-1] > 25" },
@@ -818,7 +765,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "vortex",
-        name: "Vortex",
         description: "Vortex Indicator VI+ / VI− trend crosses.",
         signals: [
           { value: "bullish_cross", label: "Bullish Cross (VI+ over VI−)", example: "(vortex_plus(14)[-1] > vortex_minus(14)[-1]) and (vortex_plus(14)[-2] <= vortex_minus(14)[-2])" },
@@ -834,7 +780,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
     indicators: [
       {
         key: "volume",
-        name: "Volume",
         description: "Volume relative to its recent average.",
         signals: [
           { value: "volume_above_average", label: "Volume Above Average", example: "volume_above_average: 1.5x" },
@@ -848,7 +793,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
     indicators: [
       {
         key: "zscore",
-        name: "Z-Score",
         description:
           "Rolling z-score (sample standard deviations from the mean, as Charts' Rolling Z-Score) of a chosen source — RSI by default, or any input source. Compare to a level in σ or detect crossings.",
         signals: [
@@ -859,7 +803,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "percent_rank",
-        name: "Percent Rank",
         description:
           "Where the current value sits vs its own history, 0–100: the share of the window's other bars at or below it, over the lookback window with the bar itself (Charts' Percentile Rank; TradingView's ta.percentrank over one bar fewer). Best pointed at a mean-reverting source (ATR%, Volume, distance-from-MA) via the rank source.",
         signals: [
@@ -872,7 +815,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "percentile",
-        name: "Percentile Bands",
         description:
           "The value marking the Nth percentile of the lookback window, in source units (Pine ta.percentile_*). Linear-interpolation or nearest-rank method; the source is both the band input and the comparison operand.",
         signals: [
@@ -884,7 +826,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "rolling_median",
-        name: "Rolling Median",
         description:
           "Robust location — the rolling median of a chosen source (Close by default). Unlike an SMA, a single spike can't drag it, so 'source vs its own median' stays meaningful on noisy series.",
         signals: [
@@ -896,7 +837,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "mad",
-        name: "MAD (Median Absolute Deviation)",
         description:
           "Robust dispersion — median(|x − median|) over the window, in source units. Ignores outliers the way stddev can't, so it stays tight when a spike would blow out σ.",
         signals: [
@@ -905,7 +845,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "robust_zscore",
-        name: "Robust Z-Score",
         description:
           "(x − median) / (1.4826·MAD): an outlier-resistant drop-in for the z-score. One spike drags the mean and inflates σ (widening normal-z bands); median/MAD ignore it, so bands stay tight. Also selectable as the 'Robust' mode on the z-score wrap.",
         signals: [
@@ -916,7 +855,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "skew",
-        name: "Skewness",
         description:
           "Rolling asymmetry (population g1) of the source's log returns, as Charts' Rolling Skewness. Positive skew = the up moves stretch further than the down moves; negative = the reverse.",
         signals: [
@@ -927,7 +865,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "kurtosis",
-        name: "Kurtosis (excess)",
         description:
           "Rolling excess kurtosis of the source's log returns, as Charts' Rolling Kurtosis (0 = normal, > 0 = fatter tails than normal). High kurtosis means σ-bands understate the extreme moves.",
         signals: [
@@ -938,7 +875,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "winsor_zscore",
-        name: "Winsorized Z-Score",
         description:
           "The current value against the window's mean and σ after clipping its top and bottom few percent (default 5%), as Charts' Winsorized Z-Score — a middle ground between raw stdev and full percentile ranking. One spike can't blow out the mean and σ, and a value beyond the clip line still reads large.",
         signals: [
@@ -949,7 +885,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "entropy",
-        name: "Entropy",
         description:
           "Normalized rolling Shannon entropy (0 = ordered, 1 = maximally disordered) over a histogram of the source's log returns, as Charts' Rolling Entropy. A distribution-free read on how choppy the series is, independent of level.",
         signals: [
@@ -965,7 +900,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
     indicators: [
       {
         key: "coppock",
-        name: "Coppock Curve",
         description: "Long-horizon momentum: a weighted MA of two rates of change. Zero-line crosses and turns are classic long signals.",
         signals: [
           { value: "above_zero", label: "Above Zero", example: "coppock(10, 14, 11)[-1] > 0" },
@@ -978,7 +912,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "elder_ray",
-        name: "Elder Ray (Bull/Bear Power)",
         description: "High/Low distance from an EMA — buying (Bull) and selling (Bear) pressure. Classic setups combine trend with a fading opposite power.",
         signals: [
           { value: "bull_positive", label: "Bull Power > 0", example: "elder_bull(13)[-1] > 0" },
@@ -993,7 +926,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "klinger",
-        name: "Klinger Volume Oscillator",
         description: "Volume-force oscillator (fast/slow EMA of volume force) with an EMA signal line. Zero-line and signal-line crosses flag volume-led turns.",
         signals: [
           { value: "above_zero", label: "Above Zero", example: "klinger(34, 55)[-1] > 0" },
@@ -1006,7 +938,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "hist_vol",
-        name: "Historical Volatility",
         description: "Annualized standard deviation of log returns (percent). Compare to a level, or detect rising/falling volatility regimes.",
         signals: [
           { value: "hv_level", label: "HV vs Level", example: "hist_vol(20, 252)[-1] > 30" },
@@ -1016,7 +947,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "squeeze",
-        name: "TTM Squeeze",
         description: "Bollinger-inside-Keltner volatility compression with a momentum histogram. Fire = squeeze releases; ride the momentum sign.",
         signals: [
           { value: "squeeze_on", label: "Squeeze On (compressed)", example: "squeeze_on(bb_length=20, bb_mult=2, kc_length=20, kc_mult=1.5)[-1] == 1" },
@@ -1035,7 +965,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
     indicators: [
       {
         key: "converging",
-        name: "Converging (A approaching B)",
         description:
           "Anticipate a cross instead of waiting for it. bars_to_cross projects how many bars until A reaches B from the average closure of the gap over the last few bars; the signal fires when that projection is within N bars (read N as at least this many — the projection runs short). gap / gap_pct give the signed distance. Backtested on the MACD colour flip: fires on 14% of days, the flip follows within 3 bars 64% of the time vs 22% for a random day. The distance signals use relative_gap instead: the gap as a multiple of the pair's own usual gap, with no cross in the last few bars, so 0.2 means a fifth of the usual distance on any stock. On held-out data that beat the projection at the same signal count on every price-vs-line pair and on Fisher; the projection stays better on standard MACD and the Tenkan/Kijun cross.",
         signals: [
@@ -1049,7 +978,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "indicator_cross",
-        name: "Indicator Crossover",
         description: "True cross detection between any indicator and another indicator or a fixed level — fires only on the crossing bar, not while the level holds.",
         signals: [
           { value: "cross_above", label: "Crosses Above", example: "crossover(rsi(14), 30)[-1] == 1" },
@@ -1059,7 +987,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "rolling_extreme",
-        name: "Rolling High / Low",
         description: "Rolling max/min of any indicator — 'at an N-bar high/low' or breaks of the prior N-bar extreme.",
         signals: [
           { value: "at_high", label: "At N-bar High", example: "Close[-1] >= highest(Close, 20)[-1]" },
@@ -1070,7 +997,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "indicator_trend",
-        name: "Indicator Trend",
         description: "Direction and slope of any indicator: consecutive-bar rising/falling, regression slope sign, or change over N bars vs a level.",
         signals: [
           { value: "rising", label: "Rising N bars", example: "rising(rsi(14), 3)[-1] == 1" },
@@ -1082,7 +1008,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "arithmetic",
-        name: "Indicator Arithmetic",
         description: "Spread, sum, product, or ratio of two operands compared to a level — e.g. price minus its MA, or a fast/slow MA spread.",
         signals: [
           { value: "spread_compare", label: "A ∘ B vs Level", example: "Close[-1] - sma(20)[-1] > 0" },
@@ -1090,7 +1015,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "event_timing",
-        name: "Event Timing",
         description: "How recently an event fired (bars since a cross) or how persistent a trend is (consecutive up/down bars).",
         signals: [
           { value: "bars_since_cross_above", label: "Bars Since Cross Above", example: "bars_since(crossover(rsi(14), 30))[-1] < 5" },
@@ -1101,7 +1025,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "indicator_response",
-        name: "Indicator Response",
         description:
           "Is price responding to the indicator's current move the way it did on this stock's own comparable past moves? Legs are defined by the indicator's own reversals (no overbought/oversold levels, no fixed window); analogs are same-direction past legs within `history` bars, with price sampled where each had covered the same distance. Percentile < 20 = price under-responding vs its history; > 80 = over-responding. Works on any indicator (HARSI RSI, RSI, Stochastic, CMO, …).",
         signals: [
@@ -1121,7 +1044,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
     indicators: [
       {
         key: "td_demarker",
-        name: "TD DeMarker",
         description: "DeMark's bounded (0–1) momentum oscillator comparing recent up-moves to down-moves. Above 0.7 is overbought, below 0.3 oversold; exits from those zones flag exhaustion turns.",
         signals: [
           { value: "overbought", label: "Overbought", example: "td_demarker(13)[-1] > 0.7" },
@@ -1132,7 +1054,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "td_rei",
-        name: "TD REI (Range Expansion Index)",
         description: "DeMark's bounded (−100…+100) momentum oscillator that weights price change by genuine range expansion. ±40 marks over-extension; zero-line crosses flag momentum shifts.",
         signals: [
           { value: "overbought", label: "Overbought", example: "td_rei(5)[-1] > 40" },
@@ -1143,7 +1064,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "td_sequential",
-        name: "TD Sequential",
         description: "DeMark's exhaustion model. A 9-bar Setup (after a price flip) anticipates a turn; the 13-bar Countdown that follows confirms it. Signed internally: positive = buy side, negative = sell side. Perfection and the aggressive countdown variant are exposed as distinct signals.",
         signals: [
           { value: "buy_setup", label: "Buy Setup Completed (9)", example: "(td_setup[-1] == 9) and (td_setup[-2] != 9)" },
@@ -1164,7 +1084,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "td_tdst",
-        name: "TDST (Setup Trend)",
         description: "Support/resistance derived from the most recent completed TD Setup: resistance = highest high of a buy setup, support = lowest low of a sell setup. A close breaking through implies the trend continues rather than reverses.",
         signals: [
           { value: "break_resistance", label: "Close Breaks Above Resistance", example: "(Close[-1] > tdst_resistance[-1]) and (Close[-2] <= tdst_resistance[-2])" },
@@ -1175,7 +1094,6 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
       },
       {
         key: "td_combo",
-        name: "TD Combo",
         description: "A stricter DeMark countdown: each of the 13 bars must show close ≤ low[2], a lower low, and a lower close (mirror for sell), so it advances only on clean momentum bars and confirms exhaustion later than the standard countdown.",
         signals: [
           { value: "buy_combo", label: "Buy Combo Completed (13)", example: "(td_combo[-1] == 13) and (td_combo[-2] != 13)" },
@@ -1360,18 +1278,12 @@ export const ZSCORE_NOTE =
 // a condition. Signals with no curated example render without one.
 
 function buildDerivedLibrary(): IndicatorGroup[] {
-  const OTHER_GROUP = "Other";
-
-  // Group placement comes from the shared CATEGORY_GROUP map (the same one
-  // that orders the builder's "Indicator type" dropdown); the `group` strings
-  // on CURATED_LIBRARY only organise this file for authoring.
-  const curatedEntry = new Map<string, IndicatorEntry>();
-  const curatedGroup = new Map<string, string>();
+  // Group placement and names come from the indicator list (the same ones the
+  // builder's "Indicator type" dropdown and Charts' panel show); the `group`
+  // strings on CURATED_LIBRARY only organise this file for authoring.
+  const curatedEntry = new Map<string, CuratedEntry>();
   for (const g of CURATED_LIBRARY) {
-    for (const e of g.indicators) {
-      curatedEntry.set(e.key, e);
-      curatedGroup.set(e.key, CATEGORY_GROUP[e.key as ConditionCategory] ?? g.group);
-    }
+    for (const e of g.indicators) curatedEntry.set(e.key, e);
   }
   const groupOrder: string[] = [...INDICATOR_GROUP_ORDER];
   const curatedExample = new Map<string, string>(); // `${key}::${value}` -> example
@@ -1399,9 +1311,9 @@ function buildDerivedLibrary(): IndicatorGroup[] {
   for (const cat of catOrder) {
     const conds = byCat.get(cat)!;
     const curated = curatedEntry.get(cat);
-    pushEntry(CATEGORY_GROUP[cat as ConditionCategory] ?? curatedGroup.get(cat) ?? OTHER_GROUP, {
+    pushEntry(categoryGroup(cat), {
       key: cat,
-      name: curated?.name ?? conds[0].categoryLabel,
+      name: categoryName(cat),
       description: curated?.description ?? "",
       signals: conds.map((c) => ({
         value: c.type,
@@ -1413,7 +1325,7 @@ function buildDerivedLibrary(): IndicatorGroup[] {
 
   // Defensive: never drop a curated entry whose key isn't a builder category.
   for (const [key, e] of curatedEntry) {
-    if (!byCat.has(key)) pushEntry(curatedGroup.get(key) ?? OTHER_GROUP, e);
+    if (!byCat.has(key)) pushEntry(categoryGroup(key), { ...e, name: categoryName(key) });
   }
 
   const order = [...groupOrder];
