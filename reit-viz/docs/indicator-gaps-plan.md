@@ -1,6 +1,6 @@
 # The last indicator gaps: five that differ, twelve that can't be alerted on, two price sources
 
-Status: 2026-12-16. Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is built (§8); steps 3–7 are planned. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
+Status: 2026-12-16. Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is live (PR #58, §8), with its first findings still to fix; steps 3–7 are planned. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
 That plan's list (`shared/indicatorCatalog.json`) still has three kinds of gap:
 - 5 `differs` entries (gap 3);
 - 12 `never` entries (gap 4);
@@ -321,7 +321,36 @@ Rough size:
   - Charts applying the bar-8 rule to the aggressive countdown (`indicator-parity`'s new test);
   - a draw naming a setting Charts lacks (`indicator-catalog`).
 
-### Step 2 (gap 5, measure), 2026-12-16: built
+### Step 2 (gap 5, measure), 2026-12-16: live (PR #58)
+
+**The first run on prod** (2026-12-16, FactSet data, `verify-prod what=prices action=run`):
+- **Coverage.** 10,040 names in 616 s; 9,006 compared (71 workbook, 8,935 Yahoo). 691 had no Yahoo bars cached, and
+  343 had no bars in the alert database.
+- **Overall.**
+  - 5,600 agree: no shared day over 1%, no flag, no day missing on Charts.
+  - 2,557 have a day over 1%, 2,246 have days missing on Charts, and 378 are flagged: 369 level changes, 46 scale,
+    10 where one side stops, 1 units.
+- **Workbook names agree.** The price extension's 142 shared days have none over 1%; 2.1% of all their shared days do.
+- **US names mostly agree:** 1.5% of shared days are over 1%, and 2% of names differ on the newest day.
+- **Where many days differ** (share of shared days over 1%): Australia 26.5%, Brazil 26.4%, India NSE 19.9%,
+  Lisbon 13.8%, Argentina 11.7%, Chile 8.8%, Madrid 7.9%, Taiwan 6.9%, Istanbul 6.8%.
+  - Only Australia looks like bars under the wrong date: in 19% of its neighbouring days that differ, the alert close
+    is Charts' close from the day before. No other exchange shows this (under 1.5%).
+  - Australia also has 39,356 alert-database days that Charts' axis has and Charts left empty, three quarters of all
+    such days.
+- **The newest day differs by more than 0.1%** on Chile (96% of names), Argentina (91%), Mexico (55%), Ireland (25%) and
+  Hong Kong (13%). Either the alert database's bar for those markets isn't the final close, or Yahoo's isn't.
+- **Level changes.** 128 in Tokyo, 70 US, 21 Istanbul, 16 KOSDAQ and the rest spread out. These are likely splits one
+  side never adjusted; which side has to be checked name by name.
+- The check prints counts only (the repo is public). The names are in Data Management › Price sources.
+
+**Still to do in this step:** read the names behind these counts and fix what is wrong, each fix its own reviewed change:
+Australia's dates, the newest-day gaps in Latin America, and the unadjusted splits.
+
+**The check itself:** the first post-deploy run crashed in its browser part. A click hit an element the app had just
+replaced, and on prod the app reloads once to apply the saved workspace. Its steps now click inside the page and survive
+the reload, and a browser failure is a failed check, never a skipped store comparison. Rerun: 14/14, stores unchanged.
+
 
 - **The report:** `server/priceCompare/`.
   - `compare.ts` compares one name.
