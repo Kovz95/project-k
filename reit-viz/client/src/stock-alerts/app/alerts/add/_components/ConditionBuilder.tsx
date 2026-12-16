@@ -5235,6 +5235,55 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
               </>
             )}
 
+            {category === "minmax" && (
+              <>
+                <NumberField paramKey="mmWindow" label="Window (bars)" params={params} setParams={setParams} min={2} max={252} defaultValue={63} />
+                {type === "mm_level" && (
+                  <LevelCompareField operatorKey="mmOperator" levelKey="mmLevel" level2Key="mmLevel2" params={params} setParams={setParams} step="1" lowerLabel="Position (0 = window low, 100 = high)" defaultLevel={50} />
+                )}
+              </>
+            )}
+
+            {category === "iqr_pos" && (
+              <>
+                <NumberField paramKey="iqrWindow" label="Window (bars)" params={params} setParams={setParams} min={5} max={252} defaultValue={63} />
+                {type === "iqr_level" && (
+                  <LevelCompareField operatorKey="iqrOperator" levelKey="iqrLevel" level2Key="iqrLevel2" params={params} setParams={setParams} step="10" lowerLabel="Position (Q1 = 0, Q3 = 100; fences −150, 250)" defaultLevel={150} />
+                )}
+              </>
+            )}
+
+            {category === "rank_roc" && (
+              <>
+                <NumberField paramKey="rrWindow" label="Window (bars)" params={params} setParams={setParams} min={5} max={252} defaultValue={63} />
+                <NumberField paramKey="rrLookback" label="Lookback (bars)" params={params} setParams={setParams} min={1} max={200} defaultValue={10} />
+                {type === "rr_level" && (
+                  <LevelCompareField operatorKey="rrOperator" levelKey="rrLevel" level2Key="rrLevel2" params={params} setParams={setParams} step="5" lowerLabel="Rank change (points, −100 to 100)" defaultLevel={30} />
+                )}
+              </>
+            )}
+
+            {category === "pctl_disp" && (
+              <>
+                <NumberField paramKey="pdWindow" label="Window (bars)" params={params} setParams={setParams} min={5} max={252} defaultValue={63} />
+                <NumberField paramKey="pdUpper" label="Upper percentile" params={params} setParams={setParams} min={55} max={99} defaultValue={90} />
+                <NumberField paramKey="pdLower" label="Lower percentile" params={params} setParams={setParams} min={1} max={45} defaultValue={10} />
+                {type === "pd_level" && (
+                  <LevelCompareField operatorKey="pdOperator" levelKey="pdLevel" level2Key="pdLevel2" params={params} setParams={setParams} step="0.5" lowerLabel="Width, % of the median" defaultLevel={10} defaultOperator="<" />
+                )}
+              </>
+            )}
+
+            {category === "persistence" && (
+              <>
+                <NumberField paramKey="psWindow" label="Window (bars)" params={params} setParams={setParams} min={5} max={252} defaultValue={63} />
+                <NumberField paramKey="psPct" label="Band % (top and bottom)" params={params} setParams={setParams} min={5} max={45} defaultValue={20} />
+                {type === "ps_level" && (
+                  <LevelCompareField operatorKey="psOperator" levelKey="psLevel" level2Key="psLevel2" params={params} setParams={setParams} step="1" lowerLabel="Bars in a row (+ top band, − bottom)" defaultLevel={10} defaultOperator=">=" />
+                )}
+              </>
+            )}
+
             {category === "vhf" && (
               <>
                 <NumberField paramKey="vhfPeriod" label="Period" params={params} setParams={setParams} min={2} max={250} defaultValue={28} />

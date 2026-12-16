@@ -73,6 +73,11 @@ export type ConditionCategory =
   | "drawdown"
   | "eff_ratio"
   | "vhf"
+  | "minmax"
+  | "iqr_pos"
+  | "rank_roc"
+  | "pctl_disp"
+  | "persistence"
   | "squeeze"
   | "indicator_cross"
   | "converging"
@@ -897,6 +902,35 @@ export type ConditionParams = {
   vhfOperator?: string;
   vhfLevel?: number;
   vhfLevel2?: number;
+  // Min-max normalize
+  mmWindow?: number;
+  mmOperator?: string;
+  mmLevel?: number;
+  mmLevel2?: number;
+  // IQR position
+  iqrWindow?: number;
+  iqrOperator?: string;
+  iqrLevel?: number;
+  iqrLevel2?: number;
+  // Rank rate of change
+  rrWindow?: number;
+  rrLookback?: number;
+  rrOperator?: string;
+  rrLevel?: number;
+  rrLevel2?: number;
+  // Percentile dispersion
+  pdWindow?: number;
+  pdUpper?: number;
+  pdLower?: number;
+  pdOperator?: string;
+  pdLevel?: number;
+  pdLevel2?: number;
+  // Band persistence
+  psWindow?: number;
+  psPct?: number;
+  psOperator?: string;
+  psLevel?: number;
+  psLevel2?: number;
   // TTM Squeeze
   sqBbLength?: number;
   sqBbMult?: number;
@@ -3131,6 +3165,71 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
           return "";
       }
     }
+    case "minmax": {
+      const ind = `minmax_norm(${params.mmWindow ?? 63})`;
+      switch (type) {
+        case "mm_high":
+          return `${ind}[-1] >= 80`;
+        case "mm_low":
+          return `${ind}[-1] <= 20`;
+        case "mm_level":
+          return levelCompare(ind, params.mmOperator ?? ">", params.mmLevel ?? 50, params.mmLevel2);
+        default:
+          return "";
+      }
+    }
+    case "iqr_pos": {
+      const ind = `iqr_position(${params.iqrWindow ?? 63})`;
+      switch (type) {
+        case "iqr_above_q3":
+          return `${ind}[-1] > 100`;
+        case "iqr_below_q1":
+          return `${ind}[-1] < 0`;
+        case "iqr_level":
+          return levelCompare(ind, params.iqrOperator ?? ">", params.iqrLevel ?? 150, params.iqrLevel2);
+        default:
+          return "";
+      }
+    }
+    case "rank_roc": {
+      const ind = `rank_roc(${params.rrWindow ?? 63}, ${params.rrLookback ?? 10})`;
+      switch (type) {
+        case "rr_rising":
+          return `${ind}[-1] > 0`;
+        case "rr_falling":
+          return `${ind}[-1] < 0`;
+        case "rr_level":
+          return levelCompare(ind, params.rrOperator ?? ">", params.rrLevel ?? 30, params.rrLevel2);
+        default:
+          return "";
+      }
+    }
+    case "pctl_disp": {
+      const ind = `pctl_dispersion(${params.pdWindow ?? 63}, ${params.pdUpper ?? 90}, ${params.pdLower ?? 10})`;
+      switch (type) {
+        case "pd_rising":
+          return `${ind}[-1] > ${ind}[-2]`;
+        case "pd_falling":
+          return `${ind}[-1] < ${ind}[-2]`;
+        case "pd_level":
+          return levelCompare(ind, params.pdOperator ?? "<", params.pdLevel ?? 10, params.pdLevel2);
+        default:
+          return "";
+      }
+    }
+    case "persistence": {
+      const ind = `band_persistence(${params.psWindow ?? 63}, ${params.psPct ?? 20})`;
+      switch (type) {
+        case "ps_high":
+          return `${ind}[-1] >= 5`;
+        case "ps_low":
+          return `${ind}[-1] <= -5`;
+        case "ps_level":
+          return levelCompare(ind, params.psOperator ?? ">=", params.psLevel ?? 10, params.psLevel2);
+        default:
+          return "";
+      }
+    }
     case "squeeze": {
       const bb = params.sqBbLength ?? 20;
       const bbm = params.sqBbMult ?? 2;
@@ -3335,6 +3434,7 @@ export function conditionEntryLabel(entry: ConditionEntry): string {
     "rolling_median", "mad", "robust_zscore", "skew", "kurtosis", "winsor_zscore", "entropy",
     "coppock", "elder_ray", "klinger", "hist_vol", "squeeze",
     "bb_pctb", "bb_width", "drawdown", "eff_ratio", "vhf",
+    "minmax", "iqr_pos", "rank_roc", "pctl_disp", "persistence",
     "indicator_cross", "converging", "rolling_extreme", "indicator_trend", "arithmetic", "event_timing",
     "indicator_response",
     "td_demarker", "td_rei", "td_sequential", "td_tdst", "td_combo",

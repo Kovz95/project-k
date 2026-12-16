@@ -482,10 +482,11 @@ export function resolveParamsForAdd(
     p.comboCount = p.comboCount ?? 12;
   }
   // Each level type saves its operator and level, so the saved condition is what the builder showed.
-  const level = (op: "pctbOperator" | "bbwOperator" | "ddOperator" | "erOperator" | "vhfOperator", lv: "pctbLevel" | "bbwLevel" | "ddLevel" | "erLevel" | "vhfLevel", lv2: "pctbLevel2" | "bbwLevel2" | "ddLevel2" | "erLevel2" | "vhfLevel2", dOp: string, dLevel: number, dLevel2: number) => {
-    p[op] = p[op] ?? dOp;
-    p[lv] = p[lv] ?? dLevel;
-    if (p[op] === "between") p[lv2] = p[lv2] ?? dLevel2;
+  const level = (op: keyof ConditionParams, lv: keyof ConditionParams, lv2: keyof ConditionParams, dOp: string, dLevel: number, dLevel2: number) => {
+    const q = p as Record<string, unknown>;
+    q[op] = q[op] ?? dOp;
+    q[lv] = q[lv] ?? dLevel;
+    if (q[op] === "between") q[lv2] = q[lv2] ?? dLevel2;
   };
   if (category === "bb_pctb") {
     p.pctbPeriod = p.pctbPeriod ?? 20;
@@ -508,6 +509,30 @@ export function resolveParamsForAdd(
   if (category === "vhf") {
     p.vhfPeriod = p.vhfPeriod ?? 28;
     if (type === "vhf_level") level("vhfOperator", "vhfLevel", "vhfLevel2", ">", 0.35, 0.5);
+  }
+  if (category === "minmax") {
+    p.mmWindow = p.mmWindow ?? 63;
+    if (type === "mm_level") level("mmOperator", "mmLevel", "mmLevel2", ">", 50, 80);
+  }
+  if (category === "iqr_pos") {
+    p.iqrWindow = p.iqrWindow ?? 63;
+    if (type === "iqr_level") level("iqrOperator", "iqrLevel", "iqrLevel2", ">", 150, 250);
+  }
+  if (category === "rank_roc") {
+    p.rrWindow = p.rrWindow ?? 63;
+    p.rrLookback = p.rrLookback ?? 10;
+    if (type === "rr_level") level("rrOperator", "rrLevel", "rrLevel2", ">", 30, 60);
+  }
+  if (category === "pctl_disp") {
+    p.pdWindow = p.pdWindow ?? 63;
+    p.pdUpper = p.pdUpper ?? 90;
+    p.pdLower = p.pdLower ?? 10;
+    if (type === "pd_level") level("pdOperator", "pdLevel", "pdLevel2", "<", 10, 20);
+  }
+  if (category === "persistence") {
+    p.psWindow = p.psWindow ?? 63;
+    p.psPct = p.psPct ?? 20;
+    if (type === "ps_level") level("psOperator", "psLevel", "psLevel2", ">=", 10, 20);
   }
   if (category === "hist_vol") {
     p.hvPeriod = p.hvPeriod ?? 20;

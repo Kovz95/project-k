@@ -532,6 +532,56 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         ],
       },
       {
+        key: "minmax",
+        name: "Min-Max Position",
+        description: "Where the close sits in its range over the window: 0 at the window's low, 100 at its high. Charts' Min-Max Normalize.",
+        signals: [
+          { value: "mm_high", label: "Near Window High (≥ 80)", example: "minmax_norm(63)[-1] >= 80" },
+          { value: "mm_low", label: "Near Window Low (≤ 20)", example: "minmax_norm(63)[-1] <= 20" },
+          { value: "mm_level", label: "Position vs Level", example: "minmax_norm(63)[-1] > 50" },
+        ],
+      },
+      {
+        key: "iqr_pos",
+        name: "IQR Position",
+        description: "Where the close sits against the window's quartiles: 0 at Q1, 100 at Q3, unclamped. Tukey's outlier fences sit at −150 and 250.",
+        signals: [
+          { value: "iqr_above_q3", label: "Above Q3 (> 100)", example: "iqr_position(63)[-1] > 100" },
+          { value: "iqr_below_q1", label: "Below Q1 (< 0)", example: "iqr_position(63)[-1] < 0" },
+          { value: "iqr_level", label: "IQR Position vs Level", example: "iqr_position(63)[-1] > 150" },
+        ],
+      },
+      {
+        key: "rank_roc",
+        name: "Rank Rate of Change",
+        description: "How far the close's percentile rank in its window moved over the lookback, in rank points (−100 to 100): which way the rank itself is heading.",
+        signals: [
+          { value: "rr_rising", label: "Rank Rising (> 0)", example: "rank_roc(63, 10)[-1] > 0" },
+          { value: "rr_falling", label: "Rank Falling (< 0)", example: "rank_roc(63, 10)[-1] < 0" },
+          { value: "rr_level", label: "Rank Change vs Level", example: "rank_roc(63, 10)[-1] > 30" },
+        ],
+      },
+      {
+        key: "pctl_disp",
+        name: "Percentile Dispersion",
+        description: "The width between the window's upper and lower percentiles (90th and 10th) as a % of its median: a volatility measure one spike can't stretch.",
+        signals: [
+          { value: "pd_level", label: "Dispersion vs Level", example: "pctl_dispersion(63, 90, 10)[-1] < 10" },
+          { value: "pd_rising", label: "Dispersion Rising", example: "pctl_dispersion(63, 90, 10)[-1] > pctl_dispersion(63, 90, 10)[-2]" },
+          { value: "pd_falling", label: "Dispersion Falling", example: "pctl_dispersion(63, 90, 10)[-1] < pctl_dispersion(63, 90, 10)[-2]" },
+        ],
+      },
+      {
+        key: "persistence",
+        name: "Band Persistence",
+        description: "How many bars in a row the close has sat in the top or bottom 20% of its window by percentile rank: +N in the top band, −N in the bottom, 0 between. An alert counts back over the bars it loads (about 280 daily).",
+        signals: [
+          { value: "ps_high", label: "In Top Band 5+ Bars", example: "band_persistence(63, 20)[-1] >= 5" },
+          { value: "ps_low", label: "In Bottom Band 5+ Bars", example: "band_persistence(63, 20)[-1] <= -5" },
+          { value: "ps_level", label: "Run vs Level", example: "band_persistence(63, 20)[-1] >= 10" },
+        ],
+      },
+      {
         key: "vhf",
         name: "Vertical Horizontal Filter",
         description: "The close's range over the period ÷ the sum of its bar-to-bar moves: high when price trends, low in a range. 0.35 is a common divider.",

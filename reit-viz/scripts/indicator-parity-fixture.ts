@@ -230,6 +230,11 @@ export const CASES: { id: string; expression: string }[] = [
   ...["drawdown(252)", "drawdown(timeperiod=63)"].map((expression) => ({ id: "drawdown", expression })),
   ...["efficiency_ratio(20)", "efficiency_ratio(timeperiod=10)"].map((expression) => ({ id: "eff_ratio", expression })),
   ...["vhf(28)", "vhf(timeperiod=12)"].map((expression) => ({ id: "vhf", expression })),
+  ...["minmax_norm(63)", "minmax_norm(timeperiod=20)"].map((expression) => ({ id: "minmax", expression })),
+  ...["iqr_position(63)", "iqr_position(timeperiod=20)"].map((expression) => ({ id: "iqr_pos", expression })),
+  ...["rank_roc(63, 10)", "rank_roc(timeperiod=26, lookback=4)"].map((expression) => ({ id: "rank_roc", expression })),
+  ...["pctl_dispersion(63, 90, 10)", "pctl_dispersion(timeperiod=20, upper=75, lower=25)"].map((expression) => ({ id: "pctl_disp", expression })),
+  ...["band_persistence(63, 20)", "band_persistence(timeperiod=26, pct=10)"].map((expression) => ({ id: "persistence", expression })),
   // Indicator Response: on RSI, and as Add Alert writes it, on harsi_rsi (RSI − 50: Charts' RSI input); then each other
   // input Charts offers, and settings other than the defaults.
   ...["rsi(14)", "harsi_rsi(14)"].flatMap((input) => ["ind_response_pctile", "ind_response_ratio", "ind_leg_price_pct", "ind_leg_move", "ind_leg_analogs"]
