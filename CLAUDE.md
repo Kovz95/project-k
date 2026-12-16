@@ -176,8 +176,9 @@ first line still names the Next file they came from. How it fits together:
     Add Alert condition. Batch 1: `bb_percent_b` and `bb_width` (on Charts' sample-σ bands, a little wider than
     `bbands`'), `drawdown`, `efficiency_ratio`, `vhf`. Batch 2: `minmax_norm`, `iqr_position`, `rank_roc`,
     `pctl_dispersion`, `band_persistence`. Batch 3: `reg_slope` / `reg_r2`, `reg_residual`, `hurst`, `half_life`,
-    `autocorr` (rounded as Charts rounds; its RSI sources use a copy of Charts' RSI). Tests: `charts_ports_test.go`
-    and the two fixtures.
+    `autocorr` (rounded as Charts rounds; its RSI sources use a copy of Charts' RSI). Batch 4 ported nothing: Charts'
+    Percentile Bands is the engine's `percentile` (drawn as its middle line), three more Charts indicators join entries
+    they match, and four are `never` with why. Tests: `charts_ports_test.go` and the two fixtures.
   - Tests: `condition-bridge`, `inbox-screens` and `screener-alert-conditions`
     (`npx tsx --test reit-viz/scripts/<name>.test.ts`).
 - The Inbox pop-out (`reit-viz/docs/inbox-popout-plan.md`): `?popout=inbox`

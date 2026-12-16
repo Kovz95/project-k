@@ -204,7 +204,7 @@ function drawFrom(c: Call, e: CatalogEntry, d: DrawSpec): HandoffIndicator | str
   for (const { param, to } of Object.values(d.equal ?? {})) {
     if (Number(settingOf(c, param)) !== params[to]) return `${label} with its own settings`;
   }
-  if (d.reader === "statistic" && c.name === "percent_rank") {
+  if ((d.reader === "statistic" && c.name === "percent_rank") || c.name === "percentile") {
     const given = (v: string | undefined, dflt: number) => (v === undefined ? dflt : Number(v));
     const smoothed = (len: string | undefined, kind: string | undefined, dflt: number) => given(len, dflt) >= 2 && !!kind && kind !== "none";
     if (smoothed(c.named.smooth, c.named.smooth_type, 0) || smoothed(c.named.output_smooth_len, c.named.output_smooth, 3)) return `${label}, smoothed`;

@@ -136,7 +136,7 @@ func another(v interface{}) interface{} {
 		}
 		return x * 1.5
 	case string:
-		alt := map[string]string{"line": "signal", "upper": "lower", "EMA": "SMA", "SMA": "EMA", "Close": "HL2", "HL2": "Close", "HLCC4": "Close", "diff": "regress", "ma": "atr", "returns": "rsi"}[x]
+		alt := map[string]string{"line": "signal", "upper": "lower", "EMA": "SMA", "SMA": "EMA", "Close": "HL2", "HL2": "Close", "HLCC4": "Close", "diff": "regress", "ma": "atr", "returns": "rsi", "linear": "nearest"}[x]
 		if alt == "" {
 			return x + "x"
 		}

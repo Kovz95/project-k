@@ -131,6 +131,12 @@ test("alert conditions → Charts indicators: the statistics, on the close, at s
   assert.deepEqual(engine("percent_rank(timeperiod=252, output_smooth='sma', output_smooth_len=5)[-1] > 80"), ["percent_rank(timeperiod=252, output_smooth='sma', output_smooth_len=5)"]);
   assert.deepEqual(engine("zscore(Close, lookback=63)[-1] > 2"), []);
   assert.deepEqual(reg("percent_rank(timeperiod=252, output_smooth='none')[-1] > 80"), [["pctrank", { window: 252 }]]);
+  // A percentile is one of Charts' Percentile Bands: its middle line, at the percentile (step 8, batch 4). Smoothed, or
+  // of another series, it is the engine's own line.
+  assert.deepEqual(reg("Close[-1] > percentile(timeperiod=252, percentile=80)[-1]"), [["pctlbands", { window: 252, midPct: 80, method: 0 }]]);
+  assert.deepEqual(reg("percentile(63, 20, method='nearest')[-1] < Close[-1]"), [["pctlbands", { window: 63, midPct: 20, method: 1 }]]);
+  assert.deepEqual(engine("percentile(timeperiod=252, percentile=80, smooth=5, smooth_type='ema')[-1] > 0"), ["percentile(timeperiod=252, percentile=80, smooth=5, smooth_type='ema')"]);
+  assert.deepEqual(engine("percentile(timeperiod=252, percentile=80, input=rsi(14))[-1] > 0"), ["percentile(timeperiod=252, percentile=80, input=rsi(14))"]);
 });
 
 test("alert conditions → Charts indicators: the engine's own HARSI, read as the parser reads it", () => {
