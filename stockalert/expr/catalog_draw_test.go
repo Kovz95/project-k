@@ -136,7 +136,7 @@ func another(v interface{}) interface{} {
 		}
 		return x * 1.5
 	case string:
-		alt := map[string]string{"line": "signal", "upper": "lower", "EMA": "SMA", "SMA": "EMA", "Close": "HL2", "HL2": "Close", "HLCC4": "Close", "diff": "regress", "ma": "atr"}[x]
+		alt := map[string]string{"line": "signal", "upper": "lower", "EMA": "SMA", "SMA": "EMA", "Close": "HL2", "HL2": "Close", "HLCC4": "Close", "diff": "regress", "ma": "atr", "returns": "rsi"}[x]
 		if alt == "" {
 			return x + "x"
 		}
@@ -313,6 +313,24 @@ func TestCatalogDrawReadsAsTheEngine(t *testing.T) {
 					// A cap (max_levels) shows only when it binds: try the smallest.
 					if low, err := series(fmt.Sprintf("%s(%s=1)", fn, kw)); err == nil && !sameSeries(base, low) {
 						readBy[key] = true
+					}
+				}
+				// A setting read only under one of a pick's other values (autocorr's RSI length, on an RSI source).
+				for _, p := range own.Pick {
+					pk := settingsOf(t, e.ID, map[string][]interface{}{"pick": p.Param}, false)
+					if readBy[key] || len(pk) != 1 || pk[0].keywords[0] == kw {
+						continue
+					}
+					for choice := range p.Map {
+						if choice == pk[0].def {
+							continue
+						}
+						under := fmt.Sprintf("%s=%s", pk[0].keywords[0], literal(choice))
+						b2, err1 := series(fmt.Sprintf("%s(%s)", fn, under))
+						w2, err2 := series(fmt.Sprintf("%s(%s, %s=%s)", fn, under, kw, literal(alt)))
+						if err1 == nil && err2 == nil && !sameSeries(b2, w2) {
+							readBy[key] = true
+						}
 					}
 				}
 				// Every keyword the list names is the same setting.

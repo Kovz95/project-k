@@ -534,6 +534,29 @@ export function resolveParamsForAdd(
     p.psPct = p.psPct ?? 20;
     if (type === "ps_level") level("psOperator", "psLevel", "psLevel2", ">=", 10, 20);
   }
+  if (category === "reg_slope") {
+    p.rslWindow = p.rslWindow ?? 63;
+    if (type === "rsl_level") level("rslOperator", "rslLevel", "rslLevel2", ">", 20, 50);
+  }
+  if (category === "reg_resid") {
+    p.resWindow = p.resWindow ?? 63;
+    if (type === "res_level") level("resOperator", "resLevel", "resLevel2", "<", -5, 5);
+  }
+  if (category === "hurst") {
+    p.hurstWindow = p.hurstWindow ?? 252;
+    if (type === "hurst_level") level("hurstOperator", "hurstLevel", "hurstLevel2", ">", 0.6, 0.8);
+  }
+  if (category === "half_life") {
+    p.hlfWindow = p.hlfWindow ?? 126;
+    if (type === "hlf_level") level("hlfOperator", "hlfLevel", "hlfLevel2", "<", 30, 60);
+  }
+  if (category === "autocorr") {
+    p.acSource = p.acSource ?? "returns";
+    p.acLag = p.acLag ?? 6;
+    p.acWindow = p.acWindow ?? 63;
+    p.acRsiPeriod = p.acRsiPeriod ?? 14;
+    if (type === "ac_level") level("acOperator", "acLevel", "acLevel2", "<", -0.2, 0.2);
+  }
   if (category === "hist_vol") {
     p.hvPeriod = p.hvPeriod ?? 20;
     p.hvAnnual = p.hvAnnual ?? 252;

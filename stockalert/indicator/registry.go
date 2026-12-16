@@ -258,6 +258,12 @@ func NewDefaultRegistry() *Registry {
 	r.Register("rank_roc", RankROC)
 	r.Register("pctl_dispersion", PctlDispersion)
 	r.Register("band_persistence", BandPersistence)
+	r.Register("reg_slope", RegSlope)
+	r.Register("reg_r2", RegR2)
+	r.Register("reg_residual", RegResidual)
+	r.Register("hurst", Hurst)
+	r.Register("half_life", HalfLife)
+	r.Register("autocorr", Autocorr)
 
 	// Generic transforms (transforms.go) — operate on any nested indicator/column
 	r.Register("crossover", Crossover)

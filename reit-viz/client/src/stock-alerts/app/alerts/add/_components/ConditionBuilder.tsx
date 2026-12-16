@@ -5235,6 +5235,56 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
               </>
             )}
 
+            {category === "reg_slope" && (
+              <>
+                <NumberField paramKey="rslWindow" label="Window (bars)" params={params} setParams={setParams} min={10} max={1008} defaultValue={63} />
+                {type === "rsl_level" && (
+                  <LevelCompareField operatorKey="rslOperator" levelKey="rslLevel" level2Key="rslLevel2" params={params} setParams={setParams} step="5" lowerLabel="Slope (% a year, at 252 bars a year)" defaultLevel={20} />
+                )}
+              </>
+            )}
+
+            {category === "reg_resid" && (
+              <>
+                <NumberField paramKey="resWindow" label="Window (bars)" params={params} setParams={setParams} min={10} max={1000} defaultValue={63} />
+                {type === "res_level" && (
+                  <LevelCompareField operatorKey="resOperator" levelKey="resLevel" level2Key="resLevel2" params={params} setParams={setParams} step="1" lowerLabel="% from the trend line" defaultLevel={-5} defaultOperator="<" />
+                )}
+              </>
+            )}
+
+            {category === "hurst" && (
+              <>
+                <NumberField paramKey="hurstWindow" label="Window (bars)" params={params} setParams={setParams} min={48} max={1008} defaultValue={252} />
+                {type === "hurst_level" && (
+                  <LevelCompareField operatorKey="hurstOperator" levelKey="hurstLevel" level2Key="hurstLevel2" params={params} setParams={setParams} step="0.05" lowerLabel="Hurst (0.5 = random walk)" defaultLevel={0.6} />
+                )}
+              </>
+            )}
+
+            {category === "half_life" && (
+              <>
+                <NumberField paramKey="hlfWindow" label="Window (bars)" params={params} setParams={setParams} min={20} max={1008} defaultValue={126} />
+                {type === "hlf_level" && (
+                  <LevelCompareField operatorKey="hlfOperator" levelKey="hlfLevel" level2Key="hlfLevel2" params={params} setParams={setParams} step="1" lowerLabel="Half-life (bars)" defaultLevel={30} defaultOperator="<" />
+                )}
+              </>
+            )}
+
+            {category === "autocorr" && (
+              <>
+                <SelectField paramKey="acSource" label="Source" options={[{ value: "returns", label: "Returns" }, { value: "rsi", label: "RSI level" }, { value: "rsi_change", label: "RSI change" }]} params={params} setParams={setParams} defaultValue="returns" />
+                <NumberField paramKey="acLag" label="Lag (bars)" params={params} setParams={setParams} min={1} max={60} defaultValue={6} />
+                <NumberField paramKey="acWindow" label="Window (bars; at least lag + 5)" params={params} setParams={setParams} min={20} max={500} defaultValue={63} />
+                {(params.acSource ?? "returns") !== "returns" && (
+                  <NumberField paramKey="acRsiPeriod" label="RSI period" params={params} setParams={setParams} min={2} max={100} defaultValue={14} />
+                )}
+                {type === "ac_level" && (
+                  <LevelCompareField operatorKey="acOperator" levelKey="acLevel" level2Key="acLevel2" params={params} setParams={setParams} step="0.05" lowerLabel="Autocorrelation (−1 to 1)" defaultLevel={-0.2} defaultOperator="<" />
+                )}
+              </>
+            )}
+
             {category === "minmax" && (
               <>
                 <NumberField paramKey="mmWindow" label="Window (bars)" params={params} setParams={setParams} min={2} max={252} defaultValue={63} />

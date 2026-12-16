@@ -4029,6 +4029,81 @@
    "expression": "band_persistence(63, 20)[-1] >= 10"
   },
   {
+   "id": "reg_slope/rsl_up",
+   "label": "Uptrend (Slope > 0)",
+   "expression": "reg_slope(63)[-1] > 0"
+  },
+  {
+   "id": "reg_slope/rsl_down",
+   "label": "Downtrend (Slope < 0)",
+   "expression": "reg_slope(63)[-1] < 0"
+  },
+  {
+   "id": "reg_slope/rsl_level",
+   "label": "Slope vs Level",
+   "expression": "reg_slope(63)[-1] > 20"
+  },
+  {
+   "id": "reg_slope/rsl_fit",
+   "label": "Clean Trend (R² ≥ 0.7)",
+   "expression": "reg_r2(63)[-1] >= 0.7"
+  },
+  {
+   "id": "reg_resid/res_above",
+   "label": "Above Trend Line (> 0)",
+   "expression": "reg_residual(63)[-1] > 0"
+  },
+  {
+   "id": "reg_resid/res_below",
+   "label": "Below Trend Line (< 0)",
+   "expression": "reg_residual(63)[-1] < 0"
+  },
+  {
+   "id": "reg_resid/res_level",
+   "label": "Residual vs Level",
+   "expression": "reg_residual(63)[-1] < -5"
+  },
+  {
+   "id": "hurst/hurst_trending",
+   "label": "Trending (H > 0.5)",
+   "expression": "hurst(252)[-1] > 0.5"
+  },
+  {
+   "id": "hurst/hurst_reverting",
+   "label": "Mean-Reverting (H < 0.5)",
+   "expression": "hurst(252)[-1] < 0.5"
+  },
+  {
+   "id": "hurst/hurst_level",
+   "label": "Hurst vs Level",
+   "expression": "hurst(60)[-1] > 0.6"
+  },
+  {
+   "id": "half_life/hlf_fast",
+   "label": "Reverting Fast (< 20 Bars)",
+   "expression": "half_life(126)[-1] < 20"
+  },
+  {
+   "id": "half_life/hlf_level",
+   "label": "Half-Life vs Level",
+   "expression": "half_life(126)[-1] < 30"
+  },
+  {
+   "id": "autocorr/ac_reversal",
+   "label": "Below the 95% Band (Reversal)",
+   "expression": "autocorr(6, 63)[-1] < -0.26"
+  },
+  {
+   "id": "autocorr/ac_momentum",
+   "label": "Above the 95% Band (Momentum)",
+   "expression": "autocorr(6, 63, source='rsi')[-1] > 0.26"
+  },
+  {
+   "id": "autocorr/ac_level",
+   "label": "Autocorrelation vs Level",
+   "expression": "autocorr(6, 63)[-1] < -0.2"
+  },
+  {
    "id": "squeeze/squeeze_on",
    "label": "Squeeze On (compressed)",
    "expression": "squeeze_on(bb_length=20, bb_mult=2, kc_length=20, kc_mult=1.5)[-1] == 1"

@@ -532,6 +532,56 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         ],
       },
       {
+        key: "reg_slope",
+        name: "Regression Slope",
+        description: "The least-squares line through the log close over the window: its slope as a yearly % (at 252 bars a year, on every timeframe), and R², how cleanly the closes follow it (0 to 1). Charts' Regression Slope + R².",
+        signals: [
+          { value: "rsl_up", label: "Uptrend (Slope > 0)", example: "reg_slope(63)[-1] > 0" },
+          { value: "rsl_down", label: "Downtrend (Slope < 0)", example: "reg_slope(63)[-1] < 0" },
+          { value: "rsl_level", label: "Slope vs Level", example: "reg_slope(63)[-1] > 20" },
+          { value: "rsl_fit", label: "Clean Trend (R² ≥ 0.7)", example: "reg_r2(63)[-1] >= 0.7" },
+        ],
+      },
+      {
+        key: "reg_resid",
+        name: "Regression Residual",
+        description: "How far the close sits from the window's least-squares trend line, in %: 0 on the line, above or below it otherwise. The swing left once the trend is taken out.",
+        signals: [
+          { value: "res_above", label: "Above Trend Line (> 0)", example: "reg_residual(63)[-1] > 0" },
+          { value: "res_below", label: "Below Trend Line (< 0)", example: "reg_residual(63)[-1] < 0" },
+          { value: "res_level", label: "Residual vs Level", example: "reg_residual(63)[-1] < -5" },
+        ],
+      },
+      {
+        key: "hurst",
+        name: "Hurst Exponent",
+        description: "Whether the close has been trending or mean-reverting over the window, from how its moves grow over 1 to 16 bars: above 0.5 trending, 0.5 a random walk, below 0.5 reverting. A steady drift reads as trending.",
+        signals: [
+          { value: "hurst_trending", label: "Trending (H > 0.5)", example: "hurst(252)[-1] > 0.5" },
+          { value: "hurst_reverting", label: "Mean-Reverting (H < 0.5)", example: "hurst(252)[-1] < 0.5" },
+          { value: "hurst_level", label: "Hurst vs Level", example: "hurst(252)[-1] > 0.6" },
+        ],
+      },
+      {
+        key: "half_life",
+        name: "Half-Life",
+        description: "How many bars the close takes to close half its gap to its mean, from an AR(1) fit over the window. No reading while it isn't reverting, so these conditions don't hold then.",
+        signals: [
+          { value: "hlf_fast", label: "Reverting Fast (< 20 Bars)", example: "half_life(126)[-1] < 20" },
+          { value: "hlf_level", label: "Half-Life vs Level", example: "half_life(126)[-1] < 30" },
+        ],
+      },
+      {
+        key: "autocorr",
+        name: "Autocorrelation",
+        description: "How a series correlates with itself a number of bars back (the close's returns, the RSI, or the RSI's change), over the window: below 0 moves tend to reverse, above 0 to continue. The presets sit at the 95% band for noise, ±1.96 ÷ √(window − lag), as Charts draws it.",
+        signals: [
+          { value: "ac_reversal", label: "Below the 95% Band (Reversal)", example: "autocorr(6, 63)[-1] < -0.26" },
+          { value: "ac_momentum", label: "Above the 95% Band (Momentum)", example: "autocorr(6, 63)[-1] > 0.26" },
+          { value: "ac_level", label: "Autocorrelation vs Level", example: "autocorr(6, 63)[-1] < -0.2" },
+        ],
+      },
+      {
         key: "minmax",
         name: "Min-Max Position",
         description: "Where the close sits in its range over the window: 0 at the window's low, 100 at its high. Charts' Min-Max Normalize.",

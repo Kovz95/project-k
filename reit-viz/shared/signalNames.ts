@@ -23,7 +23,8 @@ const FN_NAMES: Record<string, string> = {
   my_smoothed_rsi: "Smoothed RSI", connors_rsi: "Connors RSI", percent_rank: "Percent rank", hist_vol: "Historical volatility", zscore: "Z-score",
   bb_percent_b: "Bollinger %B", bb_width: "Bollinger bandwidth", efficiency_ratio: "Efficiency ratio", vhf: "VHF", drawdown: "Drawdown",
   minmax_norm: "Min-max position", iqr_position: "IQR position", rank_roc: "Rank rate of change", pctl_dispersion: "Percentile dispersion",
-  band_persistence: "Band persistence",
+  band_persistence: "Band persistence", reg_slope: "Regression slope", reg_r2: "Regression R²", reg_residual: "Regression residual",
+  hurst: "Hurst exponent", half_life: "Half-life", autocorr: "Autocorrelation",
 };
 
 /** Indicators that answer in their sign: 1 (or above 0) bullish, -1 bearish. */

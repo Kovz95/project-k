@@ -476,7 +476,8 @@ func remapPositionalParams(op *Operand) {
 			// Tom DeMark oscillators (single period)
 			"td_demarker", "td_rei",
 			// Ported from Charts (indicator/charts_ports.go)
-			"drawdown", "efficiency_ratio", "vhf", "minmax_norm", "iqr_position":
+			"drawdown", "efficiency_ratio", "vhf", "minmax_norm", "iqr_position",
+			"reg_slope", "reg_r2", "reg_residual", "hurst", "half_life":
 			op.Params["timeperiod"] = period
 			delete(op.Params, "period")
 		}
@@ -531,6 +532,13 @@ func remapPositionalParams(op *Operand) {
 		if v, ok := op.Params["_pos_2"]; ok {
 			op.Params["type"] = v
 			delete(op.Params, "_pos_2")
+		}
+	case "autocorr": // (lag, window): the lag first, as on Charts
+		for src, dst := range map[string]string{"period": "lag", "_pos_1": "timeperiod"} {
+			if v, ok := op.Params[src]; ok {
+				op.Params[dst] = v
+				delete(op.Params, src)
+			}
 		}
 	case "rank_roc", "pctl_dispersion", "band_persistence": // (period, then their own settings in Charts' order)
 		second := map[string]string{"rank_roc": "lookback", "pctl_dispersion": "upper", "band_persistence": "pct"}[ind]

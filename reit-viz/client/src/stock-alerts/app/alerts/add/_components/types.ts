@@ -78,6 +78,11 @@ export type ConditionCategory =
   | "rank_roc"
   | "pctl_disp"
   | "persistence"
+  | "reg_slope"
+  | "reg_resid"
+  | "hurst"
+  | "half_life"
+  | "autocorr"
   | "squeeze"
   | "indicator_cross"
   | "converging"
@@ -931,6 +936,34 @@ export type ConditionParams = {
   psOperator?: string;
   psLevel?: number;
   psLevel2?: number;
+  // Regression slope (+ R²)
+  rslWindow?: number;
+  rslOperator?: string;
+  rslLevel?: number;
+  rslLevel2?: number;
+  // Regression residual
+  resWindow?: number;
+  resOperator?: string;
+  resLevel?: number;
+  resLevel2?: number;
+  // Hurst exponent
+  hurstWindow?: number;
+  hurstOperator?: string;
+  hurstLevel?: number;
+  hurstLevel2?: number;
+  // AR(1) half-life
+  hlfWindow?: number;
+  hlfOperator?: string;
+  hlfLevel?: number;
+  hlfLevel2?: number;
+  // Autocorrelation
+  acSource?: string;
+  acLag?: number;
+  acWindow?: number;
+  acRsiPeriod?: number;
+  acOperator?: string;
+  acLevel?: number;
+  acLevel2?: number;
   // TTM Squeeze
   sqBbLength?: number;
   sqBbMult?: number;
@@ -3230,6 +3263,80 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
           return "";
       }
     }
+    case "reg_slope": {
+      const w = params.rslWindow ?? 63;
+      const ind = `reg_slope(${w})`;
+      switch (type) {
+        case "rsl_up":
+          return `${ind}[-1] > 0`;
+        case "rsl_down":
+          return `${ind}[-1] < 0`;
+        case "rsl_level":
+          return levelCompare(ind, params.rslOperator ?? ">", params.rslLevel ?? 20, params.rslLevel2);
+        case "rsl_fit":
+          return `reg_r2(${w})[-1] >= 0.7`;
+        default:
+          return "";
+      }
+    }
+    case "reg_resid": {
+      const ind = `reg_residual(${params.resWindow ?? 63})`;
+      switch (type) {
+        case "res_above":
+          return `${ind}[-1] > 0`;
+        case "res_below":
+          return `${ind}[-1] < 0`;
+        case "res_level":
+          return levelCompare(ind, params.resOperator ?? "<", params.resLevel ?? -5, params.resLevel2);
+        default:
+          return "";
+      }
+    }
+    case "hurst": {
+      const ind = `hurst(${params.hurstWindow ?? 252})`;
+      switch (type) {
+        case "hurst_trending":
+          return `${ind}[-1] > 0.5`;
+        case "hurst_reverting":
+          return `${ind}[-1] < 0.5`;
+        case "hurst_level":
+          return levelCompare(ind, params.hurstOperator ?? ">", params.hurstLevel ?? 0.6, params.hurstLevel2);
+        default:
+          return "";
+      }
+    }
+    case "half_life": {
+      const ind = `half_life(${params.hlfWindow ?? 126})`;
+      switch (type) {
+        case "hlf_fast":
+          return `${ind}[-1] < 20`;
+        case "hlf_level":
+          return levelCompare(ind, params.hlfOperator ?? "<", params.hlfLevel ?? 30, params.hlfLevel2);
+        default:
+          return "";
+      }
+    }
+    case "autocorr": {
+      // The engine needs 5 pairs (window − lag); Charts draws nothing with fewer.
+      const lag = params.acLag ?? 6;
+      const w = Math.max(params.acWindow ?? 63, lag + 5);
+      const src = params.acSource ?? "returns";
+      const rsi = params.acRsiPeriod ?? 14;
+      const extra = src === "returns" ? "" : `, source='${src}'${rsi !== 14 ? `, rsi_period=${rsi}` : ""}`;
+      const ind = `autocorr(${lag}, ${w}${extra})`;
+      // Charts' 95% band for white noise: ±1.96 ÷ √(window − lag).
+      const band = Math.round((1.96 / Math.sqrt(w - lag)) * 100) / 100;
+      switch (type) {
+        case "ac_reversal":
+          return `${ind}[-1] < ${-band}`;
+        case "ac_momentum":
+          return `${ind}[-1] > ${band}`;
+        case "ac_level":
+          return levelCompare(ind, params.acOperator ?? "<", params.acLevel ?? -0.2, params.acLevel2);
+        default:
+          return "";
+      }
+    }
     case "squeeze": {
       const bb = params.sqBbLength ?? 20;
       const bbm = params.sqBbMult ?? 2;
@@ -3435,6 +3542,7 @@ export function conditionEntryLabel(entry: ConditionEntry): string {
     "coppock", "elder_ray", "klinger", "hist_vol", "squeeze",
     "bb_pctb", "bb_width", "drawdown", "eff_ratio", "vhf",
     "minmax", "iqr_pos", "rank_roc", "pctl_disp", "persistence",
+    "reg_slope", "reg_resid", "hurst", "half_life", "autocorr",
     "indicator_cross", "converging", "rolling_extreme", "indicator_trend", "arithmetic", "event_timing",
     "indicator_response",
     "td_demarker", "td_rei", "td_sequential", "td_tdst", "td_combo",
