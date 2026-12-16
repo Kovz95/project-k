@@ -139,7 +139,8 @@ test("the hand-off draws every function of a `same` entry as its first Charts in
       assert.ok(lineOf(fn) !== undefined || call.line !== undefined, `${e.id}: ${fn} names none of Charts' lines`);
     }
   }
-  // A `differs` entry is drawn only for the fixture that shows where it differs.
+  // operandDrawing draws an entry whatever its status, for the fixture that shows where a `differs` one differs. None is
+  // left since the indicator-gaps plan's step 1 (2026-12-16); Historical Volatility, the last example, draws as `same`.
   assert.ok(typeof operandDrawing("hist_vol(21)")?.drawn !== "string");
 });
 

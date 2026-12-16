@@ -13,6 +13,7 @@ import { computeATR, computeStochastic, type OhlcBar } from "@/lib/indicators";
 import { atrLine, candlesUnder, indicatorBars, obvLine, periodVolume, sourceNote, stochLines, volumesOf, vwapLine } from "@/lib/candleIndicators";
 import { downsampleOhlc } from "@/lib/chartFrequency";
 import { resampleIndicatorBars } from "@/lib/indicatorRegistry";
+import { computeTDSequential } from "@/lib/quantIndicators";
 
 test("indicator_parity.json is what Charts' code computes today", () => {
   const want = serialise(buildFixture(bridgeSeries()));
@@ -124,4 +125,28 @@ test("a week's volume is its days' sum, and none once its last day has none", ()
   for (const weeks of [downsampleOhlc(days, "weekly"), resampleIndicatorBars(days, "weekly")]) {
     assert.deepEqual(weeks.map((w) => [w.time, w.volume]), [["2026-12-08", 30], ["2026-12-15", undefined]]);
   }
+});
+
+// The forms each side took from the other (docs/indicator-gaps-plan.md §3.1) that the fixture's bars barely reach: on
+// them the bar-8 rule changes 3 of the standard countdown's 181 marks and none of the aggressive one's, so a rule wrongly
+// applied there would pass the fixture.
+test("TD Sequential's 13th bar: the bar-8 rule holds the standard countdown only, as the engine's deferral does", () => {
+  let seed = 20261216;
+  const next = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648 - 0.5; };
+  const bars: OhlcBar[] = [];
+  let price = 100;
+  for (let i = 0; i < 3000; i++) {
+    const open = price * (1 + 0.02 * next());
+    price = open * (1 + 0.03 * next());
+    const time = new Date(Date.UTC(2010, 0, 1) + i * 86400000).toISOString().slice(0, 10);
+    bars.push({ time, open, high: Math.max(open, price) * (1 + 0.005 * Math.abs(next())), low: Math.min(open, price) * (1 - 0.005 * Math.abs(next())), close: price });
+  }
+  const marks = (aggressive: number, combo: number, deferral: number) =>
+    JSON.stringify(computeTDSequential(bars, 0, aggressive, combo, deferral).filter((m) => m.phase === "countdown"));
+  const standardBar8 = marks(0, 0, 1), standardNext = marks(0, 0, 0);
+  assert.notEqual(standardBar8, standardNext, "the bar-8 rule changes the standard countdown");
+  const held = (s: string) => (JSON.parse(s) as { count: number }[]).filter((m) => m.count === 13).length;
+  assert.ok(held(standardBar8) > 0 && held(standardBar8) <= held(standardNext), "the rule holds 13s back, never adds one");
+  assert.equal(marks(1, 0, 1), marks(1, 0, 0), "the aggressive countdown has no bar-8 rule");
+  assert.equal(marks(0, 1, 1), marks(0, 1, 0), "nor does TD Combo");
 });

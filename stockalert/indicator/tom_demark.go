@@ -8,7 +8,10 @@
 // Classic DeMark definitions are used throughout; periods/thresholds are params.
 package indicator
 
-import "math"
+import (
+	"fmt"
+	"math"
+)
 
 // TDDeMarker computes Tom DeMark's DeMarker oscillator (bounded 0..1).
 //
@@ -66,9 +69,16 @@ func TDDeMarker(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 // bars back); the denominator always sums the absolute changes. REI = 100 *
 // sum(signed) / sum(absolute). Classic period is 5; ±40 marks over-extension.
 //
-// Params: timeperiod (int, 5).
+// Params: timeperiod (int, 5), filter (string, "demark"). filter='off' counts
+// every bar, as Charts' TD REI does unless its Range filter is DeMark's
+// (reit-viz/docs/indicator-gaps-plan.md §3.1); its first value comes 4 bars
+// sooner, since nothing reads 5–6 bars back.
 func TDREI(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 5)
+	filter, err := paramChoice(params, "filter", "demark", "demark", "off")
+	if err != nil {
+		return nil, fmt.Errorf("td_rei: %w", err)
+	}
 	n := len(data.Close)
 	out := make([]float64, n)
 	for i := range out {
@@ -78,12 +88,16 @@ func TDREI(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 		return out, nil
 	}
 	h, l := data.High, data.Low
+	// Each bar i in the window references i-2 (change) and, with the filter,
+	// i-5/i-6; the oldest bar therefore needs index-6 >= 0 (index-2 without).
+	reach := 6
+	if filter == "off" {
+		reach = 2
+	}
 
 	for t := 0; t < n; t++ {
 		oldest := t - period + 1
-		// Each bar i in the window references i-2 (change) and i-5/i-6
-		// (expansion filter); the oldest bar therefore needs index-6 >= 0.
-		if oldest-6 < 0 {
+		if oldest-reach < 0 {
 			continue
 		}
 		var num, den float64
@@ -92,8 +106,8 @@ func TDREI(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 			lo2 := l[i] - l[i-2]
 			// Range-expansion filter: the bar's high must reach into the lows of
 			// 5–6 bars ago AND its low into the highs, i.e. the ranges overlap.
-			expand := (h[i] >= l[i-5] || h[i] >= l[i-6]) &&
-				(l[i] <= h[i-5] || l[i] <= h[i-6])
+			expand := filter == "off" || ((h[i] >= l[i-5] || h[i] >= l[i-6]) &&
+				(l[i] <= h[i-5] || l[i] <= h[i-6]))
 			if expand {
 				num += hi2 + lo2
 			}

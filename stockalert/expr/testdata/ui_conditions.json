@@ -637,6 +637,11 @@
    ]
   },
   {
+   "id": "moving_average/price_pct_from_ma",
+   "label": "Price % From MA (below is negative)",
+   "expression": "ma_distance_pct(50, ma_type='SMA', sign='signed')[-1] > 5"
+  },
+  {
    "id": "moving_average/ma_crossover/SMA",
    "label": "MA Crossover (SMA)",
    "expression": "ma_crossover: 10 > 20"
@@ -3834,35 +3839,17 @@
   {
    "id": "hist_vol/hv_level",
    "label": "HV vs Level",
-   "expression": "hist_vol(20, 252)[-1] > 30",
-   "alertIndicators": [
-    {
-     "expr": "hist_vol(20, 252)",
-     "onPrice": false
-    }
-   ]
+   "expression": "hist_vol(20, 252)[-1] > 30"
   },
   {
    "id": "hist_vol/hv_rising",
    "label": "HV Rising",
-   "expression": "hist_vol(20, 252)[-1] > hist_vol(20, 252)[-2]",
-   "alertIndicators": [
-    {
-     "expr": "hist_vol(20, 252)",
-     "onPrice": false
-    }
-   ]
+   "expression": "hist_vol(20, 252)[-1] > hist_vol(20, 252)[-2]"
   },
   {
    "id": "hist_vol/hv_falling",
    "label": "HV Falling",
-   "expression": "hist_vol(20, 252)[-1] < hist_vol(20, 252)[-2]",
-   "alertIndicators": [
-    {
-     "expr": "hist_vol(20, 252)",
-     "onPrice": false
-    }
-   ]
+   "expression": "hist_vol(20, 252)[-1] < hist_vol(20, 252)[-2]"
   },
   {
    "id": "bb_pctb/pctb_below_lower",
@@ -4329,244 +4316,112 @@
   {
    "id": "td_rei/overbought",
    "label": "Overbought",
-   "expression": "td_rei(5)[-1] > 40",
-   "alertIndicators": [
-    {
-     "expr": "td_rei(5)",
-     "onPrice": false
-    }
-   ]
+   "expression": "td_rei(5)[-1] > 40"
   },
   {
    "id": "td_rei/oversold",
    "label": "Oversold",
-   "expression": "td_rei(5)[-1] < -40",
-   "alertIndicators": [
-    {
-     "expr": "td_rei(5)",
-     "onPrice": false
-    }
-   ]
+   "expression": "td_rei(5)[-1] < -40"
   },
   {
    "id": "td_rei/cross_above_zero",
    "label": "Cross Above Zero",
-   "expression": "(td_rei(5)[-1] > 0) and (td_rei(5)[-2] <= 0)",
-   "alertIndicators": [
-    {
-     "expr": "td_rei(5)",
-     "onPrice": false
-    }
-   ]
+   "expression": "(td_rei(5)[-1] > 0) and (td_rei(5)[-2] <= 0)"
   },
   {
    "id": "td_rei/cross_below_zero",
    "label": "Cross Below Zero",
-   "expression": "(td_rei(5)[-1] < 0) and (td_rei(5)[-2] >= 0)",
-   "alertIndicators": [
-    {
-     "expr": "td_rei(5)",
-     "onPrice": false
-    }
-   ]
+   "expression": "(td_rei(5)[-1] < 0) and (td_rei(5)[-2] >= 0)"
   },
   {
    "id": "td_sequential/buy_setup",
    "label": "Buy Setup Completed (9)",
-   "expression": "(td_setup[-1] == 9) and (td_setup[-2] != 9)",
-   "alertIndicators": [
-    {
-     "expr": "td_setup()",
-     "onPrice": false
-    }
-   ]
+   "expression": "(td_setup[-1] == 9) and (td_setup[-2] != 9)"
   },
   {
    "id": "td_sequential/sell_setup",
    "label": "Sell Setup Completed (9)",
-   "expression": "(td_setup[-1] == -9) and (td_setup[-2] != -9)",
-   "alertIndicators": [
-    {
-     "expr": "td_setup()",
-     "onPrice": false
-    }
-   ]
+   "expression": "(td_setup[-1] == -9) and (td_setup[-2] != -9)"
   },
   {
    "id": "td_sequential/buy_setup_perfected",
    "label": "Buy Setup Perfected",
-   "expression": "td_perfection[-1] == 1",
-   "alertIndicators": [
-    {
-     "expr": "td_perfection()",
-     "onPrice": false
-    }
-   ]
+   "expression": "td_perfection[-1] == 1"
   },
   {
    "id": "td_sequential/sell_setup_perfected",
    "label": "Sell Setup Perfected",
-   "expression": "td_perfection[-1] == -1",
-   "alertIndicators": [
-    {
-     "expr": "td_perfection()",
-     "onPrice": false
-    }
-   ]
+   "expression": "td_perfection[-1] == -1"
   },
   {
    "id": "td_sequential/bearish_flip",
    "label": "Bearish Price Flip (buy setup begins)",
-   "expression": "td_setup[-1] == 1",
-   "alertIndicators": [
-    {
-     "expr": "td_setup()",
-     "onPrice": false
-    }
-   ]
+   "expression": "td_setup[-1] == 1"
   },
   {
    "id": "td_sequential/bullish_flip",
    "label": "Bullish Price Flip (sell setup begins)",
-   "expression": "td_setup[-1] == -1",
-   "alertIndicators": [
-    {
-     "expr": "td_setup()",
-     "onPrice": false
-    }
-   ]
+   "expression": "td_setup[-1] == -1"
   },
   {
    "id": "td_sequential/buy_countdown",
    "label": "Buy Countdown Completed (13)",
-   "expression": "(td_countdown(flavor='standard')[-1] == 13) and (td_countdown(flavor='standard')[-2] != 13)",
-   "alertIndicators": [
-    {
-     "expr": "td_countdown(flavor='standard')",
-     "onPrice": false
-    }
-   ]
+   "expression": "(td_countdown(flavor='standard')[-1] == 13) and (td_countdown(flavor='standard')[-2] != 13)"
   },
   {
    "id": "td_sequential/sell_countdown",
    "label": "Sell Countdown Completed (13)",
-   "expression": "(td_countdown(flavor='standard')[-1] == -13) and (td_countdown(flavor='standard')[-2] != -13)",
-   "alertIndicators": [
-    {
-     "expr": "td_countdown(flavor='standard')",
-     "onPrice": false
-    }
-   ]
+   "expression": "(td_countdown(flavor='standard')[-1] == -13) and (td_countdown(flavor='standard')[-2] != -13)"
   },
   {
    "id": "td_sequential/buy_countdown_aggressive",
    "label": "Buy Countdown Completed (13, Aggressive)",
-   "expression": "(td_countdown(flavor='aggressive')[-1] == 13) and (td_countdown(flavor='aggressive')[-2] != 13)",
-   "alertIndicators": [
-    {
-     "expr": "td_countdown(flavor='aggressive')",
-     "onPrice": false
-    }
-   ]
+   "expression": "(td_countdown(flavor='aggressive')[-1] == 13) and (td_countdown(flavor='aggressive')[-2] != 13)"
   },
   {
    "id": "td_sequential/sell_countdown_aggressive",
    "label": "Sell Countdown Completed (13, Aggressive)",
-   "expression": "(td_countdown(flavor='aggressive')[-1] == -13) and (td_countdown(flavor='aggressive')[-2] != -13)",
-   "alertIndicators": [
-    {
-     "expr": "td_countdown(flavor='aggressive')",
-     "onPrice": false
-    }
-   ]
+   "expression": "(td_countdown(flavor='aggressive')[-1] == -13) and (td_countdown(flavor='aggressive')[-2] != -13)"
   },
   {
    "id": "td_sequential/buy_setup_reaches",
    "label": "Buy Setup Reaches N",
-   "expression": "td_setup[-1] == 8",
-   "alertIndicators": [
-    {
-     "expr": "td_setup()",
-     "onPrice": false
-    }
-   ]
+   "expression": "td_setup[-1] == 8"
   },
   {
    "id": "td_sequential/sell_setup_reaches",
    "label": "Sell Setup Reaches N",
-   "expression": "td_setup[-1] == -8",
-   "alertIndicators": [
-    {
-     "expr": "td_setup()",
-     "onPrice": false
-    }
-   ]
+   "expression": "td_setup[-1] == -8"
   },
   {
    "id": "td_sequential/buy_countdown_reaches",
    "label": "Buy Countdown Reaches N",
-   "expression": "(td_countdown(flavor='standard')[-1] == 12) and (td_countdown(flavor='standard')[-2] != 12)",
-   "alertIndicators": [
-    {
-     "expr": "td_countdown(flavor='standard')",
-     "onPrice": false
-    }
-   ]
+   "expression": "(td_countdown(flavor='standard')[-1] == 12) and (td_countdown(flavor='standard')[-2] != 12)"
   },
   {
    "id": "td_sequential/sell_countdown_reaches",
    "label": "Sell Countdown Reaches N",
-   "expression": "(td_countdown(flavor='standard')[-1] == -12) and (td_countdown(flavor='standard')[-2] != -12)",
-   "alertIndicators": [
-    {
-     "expr": "td_countdown(flavor='standard')",
-     "onPrice": false
-    }
-   ]
+   "expression": "(td_countdown(flavor='standard')[-1] == -12) and (td_countdown(flavor='standard')[-2] != -12)"
   },
   {
    "id": "td_tdst/break_resistance",
    "label": "Close Breaks Above Resistance",
-   "expression": "(Close[-1] > tdst_resistance[-1]) and (Close[-2] <= tdst_resistance[-2])",
-   "alertIndicators": [
-    {
-     "expr": "tdst_resistance()",
-     "onPrice": true
-    }
-   ]
+   "expression": "(Close[-1] > tdst_resistance[-1]) and (Close[-2] <= tdst_resistance[-2])"
   },
   {
    "id": "td_tdst/break_support",
    "label": "Close Breaks Below Support",
-   "expression": "(Close[-1] < tdst_support[-1]) and (Close[-2] >= tdst_support[-2])",
-   "alertIndicators": [
-    {
-     "expr": "tdst_support()",
-     "onPrice": true
-    }
-   ]
+   "expression": "(Close[-1] < tdst_support[-1]) and (Close[-2] >= tdst_support[-2])"
   },
   {
    "id": "td_tdst/above_resistance",
    "label": "Close Above Resistance",
-   "expression": "Close[-1] > tdst_resistance[-1]",
-   "alertIndicators": [
-    {
-     "expr": "tdst_resistance()",
-     "onPrice": true
-    }
-   ]
+   "expression": "Close[-1] > tdst_resistance[-1]"
   },
   {
    "id": "td_tdst/below_support",
    "label": "Close Below Support",
-   "expression": "Close[-1] < tdst_support[-1]",
-   "alertIndicators": [
-    {
-     "expr": "tdst_support()",
-     "onPrice": true
-    }
-   ]
+   "expression": "Close[-1] < tdst_support[-1]"
   },
   {
    "id": "td_combo/buy_combo",

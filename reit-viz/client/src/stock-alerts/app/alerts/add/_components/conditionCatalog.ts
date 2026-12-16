@@ -40,6 +40,7 @@ const CONDITION_ROWS: Omit<SearchableEntry, "categoryLabel">[] = [
   { category: "moving_average", type: "price_cross_above_ma", label: "Price Cross Above MA" },
   { category: "moving_average", type: "price_cross_below_ma", label: "Price Cross Below MA" },
   { category: "moving_average", type: "price_near_ma",        label: "Price Near MA (±%)" },
+  { category: "moving_average", type: "price_pct_from_ma",    label: "Price % From MA (below is negative)" },
   { category: "moving_average", type: "ma_crossover",         label: "MA Crossover" },
   { category: "moving_average", type: "converging_up",        label: "Price approaching MA from below" },
   { category: "moving_average", type: "converging_down",      label: "Price approaching MA from above" },

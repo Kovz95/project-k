@@ -136,13 +136,36 @@ func another(v interface{}) interface{} {
 		}
 		return x * 1.5
 	case string:
-		alt := map[string]string{"line": "signal", "upper": "lower", "EMA": "SMA", "SMA": "EMA", "Close": "HL2", "HL2": "Close", "HLCC4": "Close", "diff": "regress", "ma": "atr", "returns": "rsi", "linear": "nearest", "daily": "weekly"}[x]
+		alt := map[string]string{"line": "signal", "upper": "lower", "EMA": "SMA", "SMA": "EMA", "Close": "HL2", "HL2": "Close", "HLCC4": "Close", "diff": "regress", "ma": "atr", "returns": "rsi", "linear": "nearest", "daily": "weekly",
+			// The forms each side took from the other (reit-viz/docs/indicator-gaps-plan.md §3.1).
+			"demark": "off", "bar8": "off", "bar": "true_range", "abs": "signed", "standard": "aggressive"}[x]
 		if alt == "" {
 			return x + "x"
 		}
 		return alt
 	}
 	return v
+}
+
+// gappedOHLCV is a random walk whose bars open away from the last close, their high and low around that open. Unlike
+// wavyOHLCV's cycles, its countdowns sometimes reach 12 above countdown bar 8's close.
+func gappedOHLCV(n int) *indicator.OHLCV {
+	d := &indicator.OHLCV{Open: make([]float64, n), High: make([]float64, n), Low: make([]float64, n), Close: make([]float64, n), Volume: make([]float64, n)}
+	seed := uint64(20261216)
+	next := func() float64 {
+		seed = seed*6364136223846793005 + 1442695040888963407
+		return float64(seed>>11)/float64(uint64(1)<<53) - 0.5
+	}
+	price := 100.0
+	for i := 0; i < n; i++ {
+		open := price * (1 + 0.02*next())
+		price = open * (1 + 0.03*next())
+		d.Open[i], d.Close[i] = open, price
+		d.High[i] = math.Max(open, price) * (1 + 0.005*math.Abs(next()))
+		d.Low[i] = math.Min(open, price) * (1 - 0.005*math.Abs(next()))
+		d.Volume[i] = 1e6 * (1 + next())
+	}
+	return d
 }
 
 func sameSeries(a, b []float64) bool {
@@ -168,12 +191,21 @@ func TestCatalogDrawReadsAsTheEngine(t *testing.T) {
 	}
 	data := wavyOHLCV(400)
 	ev := NewEvaluator(indicator.NewDefaultRegistry())
-	series := func(expr string) ([]float64, error) {
+	seriesOn := func(d *indicator.OHLCV, expr string) ([]float64, error) {
 		op, err := ParseOperand(expr)
 		if err != nil {
 			return nil, err
 		}
-		return ev.computeSeries(data, op, nil)
+		return ev.computeSeries(d, op, nil)
+	}
+	series := func(expr string) ([]float64, error) { return seriesOn(data, expr) }
+	// Longer bars that open away from the last close, for a setting that shows only there: the TD countdown's bar-8
+	// rule (a countdown has to reach 12), TDST's true high and low (a gap).
+	rich := gappedOHLCV(3000)
+	readOnRich := func(fn, kw string, alt interface{}) bool {
+		b, err1 := seriesOn(rich, fn+"()")
+		w, err2 := seriesOn(rich, fmt.Sprintf("%s(%s=%s)", fn, kw, literal(alt)))
+		return err1 == nil && err2 == nil && !sameSeries(b, w)
 	}
 	checked := 0
 	for _, e := range cat.Entries {
@@ -307,7 +339,7 @@ func TestCatalogDrawReadsAsTheEngine(t *testing.T) {
 					t.Errorf("%s: %s(%s=%s): %v", e.ID, fn, kw, literal(alt), err)
 					continue
 				}
-				if !sameSeries(base, want) {
+				if !sameSeries(base, want) || readOnRich(fn, kw, alt) {
 					readBy[key] = true
 				} else if d, ok := s.def.(float64); ok && d == math.Trunc(d) && d > 1 {
 					// A cap (max_levels) shows only when it binds: try the smallest.

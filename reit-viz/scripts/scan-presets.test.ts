@@ -169,10 +169,13 @@ test("Ichimoku: an unshifted span and Add Alert's visual cloud are two drawings,
   assert.deepEqual(p.engineLines, []);
 });
 
-test("an entry the list says differs is the engine's line, with how it differs", () => {
-  const v = sameInCharts("hist_vol", { kind: "registry", id: "realizedvol", params: { window: 21 } });
+test("an entry the list calls the same is Charts' own indicator; one it doesn't is the engine's line, with why", () => {
+  // Historical Volatility was the differs example until 2026-12-16, when each side took the other's form
+  // (docs/indicator-gaps-plan.md §3.1): the list holds no differs entry now.
+  assert.deepEqual(sameInCharts("hist_vol", { kind: "registry", id: "realizedvol", params: { window: 21, ppy: 252 } }), { same: true });
+  const v = sameInCharts("mfi", { kind: "registry", id: "realizedvol", params: { window: 21 } });
   assert.equal(v.same, false);
-  assert.match((v as { why: string }).why, /^Charts' Historical Volatility differs\. .*annualizes/);
+  assert.match((v as { why: string }).why, /^Charts has no indicator that gives the same numbers/);
   // Z-score was the example until 2026-12-15, when the engine took Charts' statistics (plan §5 step 4).
   assert.deepEqual(sameInCharts("zscore", { kind: "registry", id: "zscore", params: { window: 63 } }), { same: true });
 });
@@ -200,7 +203,9 @@ test("every condition Add Alert offers: an indicator is carried exactly when the
   // and the VWAP switch since its second part; Bollinger %B and bandwidth, Drawdown, Efficiency Ratio and VHF since
   // step 8's first batch ported them to the engine; Min-Max, IQR Position, Rank ROC, Percentile Dispersion and Band
   // Persistence since its second; Regression Slope and Residual, Hurst, Half-Life and Autocorrelation since its third; Percentile Bands, the
-  // engine's percentile, since its fourth; Trend Template and Fractional Difference since its fifth).
+  // engine's percentile, since its fourth; Trend Template and Fractional Difference since its fifth; Historical
+  // Volatility, TD REI, TD Sequential, TDST and % from MA since the indicator-gaps plan's step 1 gave each side the
+  // other's form).
   assert.deepEqual([...carried].sort(), [
     "builtin:atr", "builtin:bollinger", "builtin:macd", "builtin:roc", "builtin:rsi", "builtin:vwap",
     "ma:alma", "ma:dema", "ma:ema", "ma:frama", "ma:hma", "ma:kama", "ma:lsma", "ma:sma", "ma:t3", "ma:tema", "ma:wma",
@@ -208,10 +213,10 @@ test("every condition Add Alert offers: an indicator is carried exactly when the
     "registry:choppiness", "registry:demarker", "registry:donchian", "registry:drawdown", "registry:effratio",
     "registry:entropy", "registry:fracdiff", "registry:halflife", "registry:harsi", "registry:harsialert",
     "registry:hurst", "registry:ichimoku", "registry:indresp", "registry:iqrpos", "registry:keltner",
-    "registry:kurtosis", "registry:macdsr", "registry:maslope", "registry:minmax", "registry:pctlbands",
+    "registry:kurtosis", "registry:macdsr", "registry:madist", "registry:maslope", "registry:minmax", "registry:pctlbands",
     "registry:pctldisp", "registry:pctrank", "registry:persistence", "registry:psar", "registry:rankroc",
-    "registry:regresid", "registry:regslope", "registry:robustz", "registry:skew", "registry:slowstoch",
-    "registry:supertrend", "registry:tdcombo", "registry:trendtpl", "registry:ttmsqueeze", "registry:vhf",
+    "registry:realizedvol", "registry:regresid", "registry:regslope", "registry:robustz", "registry:skew", "registry:slowstoch",
+    "registry:supertrend", "registry:tdcombo", "registry:tdrei", "registry:tdseq", "registry:tdst", "registry:trendtpl", "registry:ttmsqueeze", "registry:vhf",
     "registry:vortex", "registry:williamsr", "registry:winsorz",
   ]);
 });

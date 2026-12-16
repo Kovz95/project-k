@@ -366,6 +366,24 @@ func paramString(params map[string]interface{}, key string, def string) string {
 	return def
 }
 
+// paramChoice reads a keyword that takes one of a few words (`filter='off'`), case ignored. Unlike paramString, a
+// value of another kind (a number, or a bare True / False, which the parser reads as a bool) is an error, not the
+// default: the keyword was given and would otherwise be dropped without a word.
+func paramChoice(params map[string]interface{}, key, def string, allowed ...string) (string, error) {
+	v, ok := params[key]
+	if !ok {
+		return def, nil
+	}
+	s, isString := v.(string)
+	s = strings.ToLower(strings.TrimSpace(s))
+	for _, a := range allowed {
+		if isString && s == a {
+			return s, nil
+		}
+	}
+	return "", fmt.Errorf("%s must be '%s', got %v", key, strings.Join(allowed, "' or '"), v)
+}
+
 // paramBool extracts a bool parameter with a default value.
 func paramBool(params map[string]interface{}, key string, def bool) bool {
 	if v, ok := params[key]; ok {

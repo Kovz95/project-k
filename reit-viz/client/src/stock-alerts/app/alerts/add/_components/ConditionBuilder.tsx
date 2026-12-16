@@ -684,7 +684,7 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
               </>
             )}
 
-            {category === "moving_average" && type === "price_near_ma" && (
+            {category === "moving_average" && (type === "price_near_ma" || type === "price_pct_from_ma") && (
               <>
                 <Field>
                   <FieldLabel>MA type</FieldLabel>
@@ -710,7 +710,7 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                     <Input
                       type="number"
                       min={1}
-                      value={params.maPeriod ?? 20}
+                      value={params.maPeriod ?? (type === "price_pct_from_ma" ? 50 : 20)}
                       onChange={(e) =>
                         setParams({
                           ...params,
@@ -720,6 +720,10 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                     />
                   </FieldContent>
                 </Field>
+                {type === "price_pct_from_ma" && (
+                  <LevelCompareField operatorKey="maPctOperator" levelKey="maPctLevel" level2Key="maPctLevel2" params={params} setParams={setParams} step="0.1" lowerLabel="% from MA" defaultLevel={5} />
+                )}
+                {type === "price_near_ma" && (
                 <Field>
                   <FieldLabel>Tolerance (± %)</FieldLabel>
                   <FieldContent>
@@ -737,6 +741,7 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                     />
                   </FieldContent>
                 </Field>
+                )}
               </>
             )}
 
@@ -5163,6 +5168,7 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
             {category === "td_rei" && (
               <>
                 <NumberField paramKey="reiPeriod" label="Period" params={params} setParams={setParams} max={100} defaultValue={5} />
+                <SelectField paramKey="reiFilter" label="Range filter" options={[{ value: "demark", label: "DeMark's (bars whose range doesn't overlap 5–6 bars back add nothing)" }, { value: "off", label: "Off: every bar counts (Charts' default)" }]} params={params} setParams={setParams} defaultValue="demark" />
                 {type === "overbought" && (
                   <NumberField paramKey="reiOverbought" label="Overbought level" params={params} setParams={setParams} min={0} max={100} step="1" defaultValue={40} />
                 )}
@@ -5180,7 +5186,14 @@ export function ConditionBuilder({ onAdd }: ConditionBuilderProps) {
                 {(type === "buy_countdown_reaches" || type === "sell_countdown_reaches") && (
                   <NumberField paramKey="seqCountdownCount" label="Countdown count (1–13)" params={params} setParams={setParams} min={1} max={13} defaultValue={12} />
                 )}
+                {(type === "buy_countdown" || type === "sell_countdown" || type === "buy_countdown_reaches" || type === "sell_countdown_reaches") && (
+                  <SelectField paramKey="seqDeferral" label="13th bar" options={[{ value: "bar8", label: "Needs bar 8's close (DeMark)" }, { value: "off", label: "Next qualifying bar (Charts' default)" }]} params={params} setParams={setParams} defaultValue="bar8" />
+                )}
               </>
+            )}
+
+            {category === "td_tdst" && (
+              <SelectField paramKey="tdstHL" label="Levels from the setup bars'" options={[{ value: "bar", label: "Own high / low" }, { value: "true_range", label: "True high / low: the prior close counts (Charts' default)" }]} params={params} setParams={setParams} defaultValue="bar" />
             )}
 
             {category === "td_combo" && (type === "buy_combo_reaches" || type === "sell_combo_reaches") && (

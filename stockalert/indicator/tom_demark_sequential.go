@@ -21,9 +21,18 @@
 // td_countdown reports 13 only on the completion bar (then clears) so a
 // "== 13" alert is one-shot. Deferred perfection and TDST-based countdown
 // cancellation are intentionally not modeled in this version.
+//
+// Charts' TD Sequential and TDST draw other versions by default, and each side
+// offers the other's as a setting (reit-viz/docs/indicator-gaps-plan.md §3.1):
+// td_countdown(deferral='off') counts 13 on the next qualifying bar, as Charts'
+// countdown does unless its 13th bar "Needs bar 8"; tdst_*(hl='true_range') takes
+// each setup bar's true high or low (the prior close counts), Charts' default.
 package indicator
 
-import "math"
+import (
+	"fmt"
+	"math"
+)
 
 // tdSetupState computes the signed setup count, signed perfection flag, and the
 // carried TDST support/resistance levels, plus per-bar buy/sell completion flags
@@ -104,8 +113,9 @@ func tdSetupState(data *OHLCV) (setup, perf, tdstRes, tdstSup []float64, buyDone
 }
 
 // tdCountdown computes the signed TD Countdown series. aggressive selects the
-// aggressive variant (low<=low[2], no bar-8 deferral) instead of standard.
-func tdCountdown(data *OHLCV, aggressive bool) []float64 {
+// aggressive variant (low<=low[2], no bar-8 deferral) instead of standard; bar8
+// holds the standard count at 12 until the bar-8 rule is met.
+func tdCountdown(data *OHLCV, aggressive, bar8 bool) []float64 {
 	c, h, l := data.Close, data.High, data.Low
 	n := len(c)
 	_, _, _, _, buyDone, sellDone := tdSetupState(data)
@@ -132,7 +142,7 @@ func tdCountdown(data *OHLCV, aggressive bool) []float64 {
 				qualifies = l[t] <= l[t-2]
 			}
 			if qualifies {
-				if !aggressive && buyCd == 12 {
+				if !aggressive && bar8 && buyCd == 12 {
 					if !math.IsNaN(buyCd8) && l[t] <= buyCd8 {
 						buyCd = 13
 					}
@@ -150,7 +160,7 @@ func tdCountdown(data *OHLCV, aggressive bool) []float64 {
 				qualifies = h[t] >= h[t-2]
 			}
 			if qualifies {
-				if !aggressive && sellCd == 12 {
+				if !aggressive && bar8 && sellCd == 12 {
 					if !math.IsNaN(sellCd8) && h[t] >= sellCd8 {
 						sellCd = 13
 					}
@@ -196,21 +206,71 @@ func TDPerfection(data *OHLCV, _ map[string]interface{}) ([]float64, error) {
 
 // TDSTResistance returns the carried TDST resistance level (NaN before the first
 // completed buy setup).
-func TDSTResistance(data *OHLCV, _ map[string]interface{}) ([]float64, error) {
-	_, _, res, _, _, _ := tdSetupState(data)
-	return res, nil
+// Param: hl ('bar' | 'true_range'), default 'bar'.
+func TDSTResistance(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	res, _, err := tdstLevels(data, params)
+	return res, err
 }
 
 // TDSTSupport returns the carried TDST support level (NaN before the first
-// completed sell setup).
-func TDSTSupport(data *OHLCV, _ map[string]interface{}) ([]float64, error) {
-	_, _, _, sup, _, _ := tdSetupState(data)
-	return sup, nil
+// completed sell setup). Param: hl ('bar' | 'true_range'), default 'bar'.
+func TDSTSupport(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	_, sup, err := tdstLevels(data, params)
+	return sup, err
 }
 
-// TDCountdown returns the signed TD Countdown. Param: flavor ("standard" |
-// "aggressive"), default "standard".
+// tdstLevels returns the carried TDST levels. hl='bar' (the default) takes each
+// setup bar's own high (resistance, after a buy setup) or low (support, after a
+// sell setup); hl='true_range' its true high or low, where the prior close
+// counts, as Charts' TDST draws by default.
+func tdstLevels(data *OHLCV, params map[string]interface{}) (res, sup []float64, err error) {
+	hl, err := paramChoice(params, "hl", "bar", "bar", "true_range")
+	if err != nil {
+		return nil, nil, fmt.Errorf("tdst: %w", err)
+	}
+	if hl == "bar" {
+		_, _, res, sup, _, _ = tdSetupState(data)
+		return res, sup, nil
+	}
+	c, h, l := data.Close, data.High, data.Low
+	_, _, _, _, buyDone, sellDone := tdSetupState(data)
+	n := len(c)
+	res, sup = make([]float64, n), make([]float64, n)
+	curRes, curSup := math.NaN(), math.NaN()
+	for t := 0; t < n; t++ {
+		if buyDone[t] {
+			curRes = math.Inf(-1)
+			for k := max(t-8, 0); k <= t; k++ {
+				v := h[k]
+				if k > 0 {
+					v = math.Max(v, c[k-1])
+				}
+				curRes = math.Max(curRes, v)
+			}
+		}
+		if sellDone[t] {
+			curSup = math.Inf(1)
+			for k := max(t-8, 0); k <= t; k++ {
+				v := l[k]
+				if k > 0 {
+					v = math.Min(v, c[k-1])
+				}
+				curSup = math.Min(curSup, v)
+			}
+		}
+		res[t], sup[t] = curRes, curSup
+	}
+	return res, sup, nil
+}
+
+// TDCountdown returns the signed TD Countdown. Params: flavor ("standard" |
+// "aggressive"), default "standard"; deferral ('bar8' | 'off'), default
+// 'bar8': 'off' counts the standard 13 on the next qualifying bar.
 func TDCountdown(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	aggressive := paramString(params, "flavor", "standard") == "aggressive"
-	return tdCountdown(data, aggressive), nil
+	deferral, err := paramChoice(params, "deferral", "bar8", "bar8", "off")
+	if err != nil {
+		return nil, fmt.Errorf("td_countdown: %w", err)
+	}
+	return tdCountdown(data, aggressive, deferral == "bar8"), nil
 }
