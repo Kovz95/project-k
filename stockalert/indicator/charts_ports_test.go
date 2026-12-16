@@ -131,3 +131,123 @@ func TestPctlDispersion(t *testing.T) {
 		t.Error("pctl_dispersion(4): want an error, as Charts draws nothing under 5 bars")
 	}
 }
+
+// expectNear: as expectSeries, within tol (readings that go through logs and exponents).
+func expectNear(t *testing.T, name string, got, want []float64, tol float64) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%s: %d values, want %d", name, len(got), len(want))
+	}
+	for i := range want {
+		if math.IsNaN(want[i]) != math.IsNaN(got[i]) || (!math.IsNaN(want[i]) && math.Abs(got[i]-want[i]) > tol) {
+			t.Errorf("%s[%d] = %v, want %v", name, i, got[i], want[i])
+		}
+	}
+}
+
+func geometric(n int, start, growth float64) []float64 {
+	out := make([]float64, n)
+	for i := range out {
+		out[i] = start * math.Pow(growth, float64(i))
+	}
+	return out
+}
+
+func TestRegressionLines(t *testing.T) {
+	nan := math.NaN()
+	p := map[string]interface{}{"timeperiod": 10}
+	// A steady 0.1% a bar: the log is a straight line, so the slope is 0.1% a bar a year at 252 bars, R² 1, on the line.
+	up := ohlcvFromClose(geometric(12, 100, 1.001))
+	yearly := (math.Pow(1.001, 252) - 1) * 100
+	want := func(v float64) []float64 { return []float64{nan, nan, nan, nan, nan, nan, nan, nan, nan, v, v, v} }
+	slope, _ := RegSlope(up, p)
+	expectNear(t, "reg_slope", slope, want(yearly), 1e-9)
+	r2, _ := RegR2(up, p)
+	expectNear(t, "reg_r2", r2, want(1), 1e-9)
+	resid, _ := RegResidual(up, p)
+	expectNear(t, "reg_residual", resid, want(0), 1e-9)
+
+	// A series that goes to 0 or below is read in its own units: 2 a bar is 504 a year.
+	lin := ohlcvFromClose([]float64{-5, -3, -1, 1, 3, 5, 7, 9, 9, 13})
+	slope, _ = RegSlope(lin, p)
+	// The fit's slope isn't quite 2 a bar (bar 8 is off the line): about 504 a year, with the last bar above the line.
+	resid, _ = RegResidual(lin, p)
+	if !(resid[9] > 0) || math.IsNaN(slope[9]) || slope[9] < 400 || slope[9] > 600 {
+		t.Errorf("signed series: slope %v (want about 504), residual %v (want above 0)", slope[9], resid[9])
+	}
+	if _, err := RegSlope(up, map[string]interface{}{"timeperiod": 9}); err == nil {
+		t.Error("reg_slope(9): want an error, as Charts draws nothing under 10 bars")
+	}
+}
+
+func TestHurstAndHalfLife(t *testing.T) {
+	// A steady trend: every change over τ bars is τ times one bar's, so the spread grows as τ¹ and H = 1.
+	h, err := Hurst(ohlcvFromClose(geometric(60, 50, 1.002)), map[string]interface{}{"timeperiod": 48})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(h[59]-1) > 1e-6 || !math.IsNaN(h[46]) || math.IsNaN(h[47]) {
+		t.Errorf("hurst on a steady trend: [46] %v, [47] %v, [59] %v; want none, then 1", h[46], h[47], h[59])
+	}
+
+	// log price = 0.9^t: each change is −0.1 × the gap to 0, so β = −0.1 and the half-life is ln 2 ÷ −ln 0.9.
+	closes := make([]float64, 24)
+	for i := range closes {
+		closes[i] = math.Exp(math.Pow(0.9, float64(i)))
+	}
+	hl, err := HalfLife(ohlcvFromClose(closes), map[string]interface{}{"timeperiod": 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := math.Ln2 / -math.Log(0.9); math.Abs(hl[23]-want) > 1e-6 || !math.IsNaN(hl[19]) || math.IsNaN(hl[20]) {
+		t.Errorf("half_life: [19] %v, [20] %v, [23] %v; want none, then %v", hl[19], hl[20], hl[23], want)
+	}
+	// A trend that speeds up moves away from its mean (β > 0): no reading.
+	for i := range closes {
+		closes[i] = math.Exp(0.001 * float64(i*i))
+	}
+	hl, _ = HalfLife(ohlcvFromClose(closes), map[string]interface{}{"timeperiod": 20})
+	if !math.IsNaN(hl[23]) {
+		t.Errorf("half_life on a trend = %v, want no reading", hl[23])
+	}
+}
+
+func TestAutocorr(t *testing.T) {
+	nan := math.NaN()
+	zigzag := ohlcvFromClose([]float64{100, 110, 100, 110, 100, 110, 100, 110})
+	// Returns alternate ±ln 1.1: each is minus the one before (−1) and equal to the one two before (+1).
+	got, err := Autocorr(zigzag, map[string]interface{}{"lag": 1, "timeperiod": 6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectSeries(t, "autocorr lag 1", got, []float64{nan, nan, nan, nan, nan, nan, -1, -1})
+	got, _ = Autocorr(zigzag, map[string]interface{}{"lag": 2, "timeperiod": 7})
+	expectSeries(t, "autocorr lag 2", got, []float64{nan, nan, nan, nan, nan, nan, nan, 1})
+	flat, _ := Autocorr(ohlcvFromClose([]float64{5, 5, 5, 5, 5, 5, 5}), map[string]interface{}{"lag": 1, "timeperiod": 6})
+	expectSeries(t, "autocorr flat", flat, []float64{nan, nan, nan, nan, nan, nan, 0})
+	if _, err := Autocorr(zigzag, map[string]interface{}{"lag": 2, "timeperiod": 6}); err == nil {
+		t.Error("autocorr(2, 6): want an error, as Charts draws nothing with fewer than 5 pairs")
+	}
+	if _, err := Autocorr(zigzag, map[string]interface{}{"source": "volume"}); err == nil {
+		t.Error("autocorr(source='volume'): want an error")
+	}
+	if a, b := jsRound4(0.123456), jsRound4(-0.123456); a != 0.1235 || b != -0.1235 {
+		t.Errorf("jsRound4: %v, %v", a, b)
+	}
+
+	// Charts' RSI is the engine's RSI (Wilder's), written Charts' way.
+	d := randomOHLCV(300, 11)
+	engine, _ := RSI(d, map[string]interface{}{"timeperiod": 14})
+	charts := chartsRSI(d.Close, 14)
+	for i := range engine {
+		if math.IsNaN(engine[i]) != math.IsNaN(charts[i]) || (!math.IsNaN(engine[i]) && math.Abs(engine[i]-charts[i]) > 1e-9) {
+			t.Fatalf("chartsRSI[%d] = %v, the engine's RSI %v", i, charts[i], engine[i])
+		}
+	}
+	for _, src := range []string{"rsi", "rsi_change"} {
+		out, err := Autocorr(d, map[string]interface{}{"source": src})
+		if err != nil || math.IsNaN(out[299]) || math.Abs(out[299]) > 1 {
+			t.Errorf("autocorr(source=%s): %v, last %v", src, err, out[299])
+		}
+	}
+}

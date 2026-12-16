@@ -15,7 +15,8 @@ drawing the rest as Alert indicators, is live (PR #46; a prod probe, 20/20, and 
 live (PR #47; a prod probe, 17/17, and the checker, 166/167: its one failure was the user's own open tab saving its
 workspace, not the checker). Step 8's first batch, Bollinger %B and bandwidth, drawdown, efficiency ratio and VHF, is
 live (PR #48; a prod probe, 26/26, and the checker, 167/167). Its second, min-max, IQR position, rank rate of change,
-percentile dispersion and band persistence, is built, not deployed (§5). Step 9 is not started.
+percentile dispersion and band persistence, is live (PR #49; a prod probe, 26/26). Its third, regression slope and
+residual, Hurst, half-life and autocorrelation, is built, not deployed (§5). Step 9 is not started.
 
 ## 1. Goal
 
@@ -612,7 +613,27 @@ pairs on both sides, because pairs have no volume.
    - New functions only. Tests: `charts_ports_test.go`, the two fixtures (15 new conditions), `TestDefaultRead`,
      `scan-presets`.
 
-   **Batches 3 and 4:** the rest of §2.4's first list, each ported or listed `never` with why.
+   **Batch 3, as built:** regression slope (+ R²), regression residual, Hurst exponent, AR(1) half-life, autocorrelation.
+   - `reg_slope(window)` and `reg_r2(window)` (Charts' one indicator, two lines), `reg_residual(window)`,
+     `hurst(window)`, `half_life(window)`, `autocorr(lag, window, source=, rsi_period=)`, each `input=`-able.
+   - Charts reads the log of the series when every value it has is above 0, else the series itself, and decides over
+     the whole history it draws (`logOrRaw`). The engine decides over the bars it loads. On prices it is always the
+     log, so the two can differ only on a signed `input=` that went to 0 or below outside the engine's bars.
+   - The slope is a yearly % at 252 bars a year on every timeframe, as Charts annualises it.
+   - Autocorrelation rounds to 4 places as Charts does (JavaScript's `Math.round`, halves up), so its RSI sources use
+     a line-for-line copy of Charts' RSI: the list's RSI is `same` within 1e-9, but rounding would show a difference
+     at that size. Its source is a `pick` (returns, rsi, rsi_change → Charts' 0, 1, 2).
+   - `catalog_draw_test.go` now also tries a setting under each of a pick's other values: the RSI length is read only
+     on an RSI source. Both it and the parity test fail when the engine ignores that length.
+   - Pickers: Regression Slope (Trend group; an R² ≥ 0.7 "clean trend" condition), Regression Residual, Hurst
+     Exponent, Half-Life, Autocorrelation (Statistical). Autocorrelation's presets are Charts' 95% band, ±1.96 ÷
+     √(window − lag), and its window is kept at least lag + 5. Two presets never hold on the fixture's bars, so the
+     test runs them at other settings (`TEST_SETTINGS`): significant positive autocorrelation (on the RSI source) and
+     Hurst above 0.6 (on 60 bars).
+   - Signal Performance reads the slope and the residual as higher-is-up, as `linear_reg_slope` and
+     `ma_distance_pct`; the rest have no direction.
+
+   **Batch 4:** the rest of §2.4's first list, each ported or listed `never` with why.
 9. **The pickers (F1).**
 
 Every step adds its tests to `deploy-stack.yml`. Steps that change what's drawn also get the checker and a read-only

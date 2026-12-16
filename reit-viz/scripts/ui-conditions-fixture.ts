@@ -33,6 +33,8 @@ export const TEST_SETTINGS: Record<string, { params: Partial<ConditionParams>; w
   approaching_from_below: { params: { priceValue: 70 }, why: "a price the user types" },
   ent_low: { params: { entLevel: 0.75 }, why: "the builder's 0.2 is below any 20-bar entropy on the test's bars (0.63 at the lowest)" },
   mad_compare: { params: { madLevel: 2 }, why: "the builder's 0 holds whenever the price moved at all" },
+  ac_momentum: { params: { acSource: "rsi" }, why: "returns never correlate past the 95% band on the test's bars; the RSI's level, which persists, does" },
+  hurst_level: { params: { hurstWindow: 60 }, why: "a 252-bar Hurst never passes 0.6 on the test's bars; a 60-bar one swings further" },
 };
 /** Condition types whose MA type is a setting: written once per type offered. */
 const MA_TYPED = new Set(["price_above_ma", "price_below_ma", "price_cross_above_ma", "price_cross_below_ma", "price_near_ma", "ma_crossover"]);

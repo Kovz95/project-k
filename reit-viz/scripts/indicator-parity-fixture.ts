@@ -235,6 +235,11 @@ export const CASES: { id: string; expression: string }[] = [
   ...["rank_roc(63, 10)", "rank_roc(timeperiod=26, lookback=4)"].map((expression) => ({ id: "rank_roc", expression })),
   ...["pctl_dispersion(63, 90, 10)", "pctl_dispersion(timeperiod=20, upper=75, lower=25)"].map((expression) => ({ id: "pctl_disp", expression })),
   ...["band_persistence(63, 20)", "band_persistence(timeperiod=26, pct=10)"].map((expression) => ({ id: "persistence", expression })),
+  ...["reg_slope(63)", "reg_slope(timeperiod=20)", "reg_r2(63)", "reg_r2(timeperiod=20)"].map((expression) => ({ id: "reg_slope", expression })),
+  ...["reg_residual(63)", "reg_residual(timeperiod=20)"].map((expression) => ({ id: "reg_resid", expression })),
+  ...["hurst(252)", "hurst(timeperiod=60)"].map((expression) => ({ id: "hurst", expression })),
+  ...["half_life(126)", "half_life(timeperiod=40)"].map((expression) => ({ id: "half_life", expression })),
+  ...["autocorr(6, 63)", "autocorr(lag=1, timeperiod=30)", "autocorr(6, 63, source='rsi')", "autocorr(lag=2, timeperiod=40, source='rsi_change', rsi_period=10)"].map((expression) => ({ id: "autocorr", expression })),
   // Indicator Response: on RSI, and as Add Alert writes it, on harsi_rsi (RSI − 50: Charts' RSI input); then each other
   // input Charts offers, and settings other than the defaults.
   ...["rsi(14)", "harsi_rsi(14)"].flatMap((input) => ["ind_response_pctile", "ind_response_ratio", "ind_leg_price_pct", "ind_leg_move", "ind_leg_analogs"]
