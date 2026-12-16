@@ -20,7 +20,8 @@ residual, Hurst, half-life and autocorrelation, is live (PR #50; a prod probe, 2
 fourth, the list's last Charts-only entries resolved, is live (PR #51; a prod probe, 18/18, and
 the checker, 167/167). Its fifth, the Trend Template and fractional
 difference, is live (PR #52; a prod probe, 22/22, and the checker, 167/167): with it every Charts indicator is in the
-engine or listed `never` with why. Step 9, the pickers, is built, not deployed (§5).
+engine or listed `never` with why. Step 9, the pickers, is live (PR #53; a prod probe, 34/34, and
+the checker, 167/167). Every step is done.
 
 ## 1. Goal
 
@@ -671,7 +672,7 @@ pairs on both sides, because pairs have no volume.
      reads it against itself (rising or falling against N bars ago) or at a level the user picks, not against 0.
    - Tests: `TestTrendTemplate`, `TestFracDiff`, `TestRequiredHistoryBars`, and eight parity cases. A mutated
      engine (52-week range from the closes) fails the parity test.
-9. **The pickers (F1).** Built:
+9. **The pickers (F1).** Live (PR #53; a prod probe, 34/34, and the checker, 167/167):
    - The list holds the one name and group each indicator shows. `groups` gives their order. An entry's `conditions` are
      the Add Alert categories that compute it. `names` gives an item its own name where one entry has two (Slow
      Stochastic beside Stochastic; Percent Rank + Percentiles; MACD S/R Oscillator; Indicator Response: Past Legs; Mean ±
