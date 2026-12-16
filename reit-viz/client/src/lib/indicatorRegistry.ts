@@ -21,6 +21,7 @@ import { LineSeries, LineStyle, LineType, HistogramSeries, CandlestickSeries, cr
 import { computeKalmanTrend, computeCusumChangePoints, computeHmmRegimes } from "./adaptiveModels";
 import type { OhlcBar } from "./indicators";
 import { periodVolume } from "./candleIndicators";
+import { alertSeriesFor } from "@/stock-alerts/viz/alert-series/alert-series";
 import { MA_TYPES } from "./maEngine";
 import { frameOfDates, trendTemplateHistory, TREND_FRAMES, type TrendFrame } from "./trendTemplate";
 import { computeMaSlopeSeries, defaultMaSlopeParams } from "./maSlope";
@@ -126,6 +127,8 @@ export type RegistryIndicatorState = {
   /** A param flagged as `multiInstanceParam` on the def may hold a LIST —
    *  the indicator renders once per value (e.g. autocorr lag 1+6+21). */
   params?: Record<string, number | number[]>;
+  /** Text settings (IndicatorDef.textParams): the Alert indicator's expression. */
+  text?: Record<string, string>;
   /** Compute frequency: bars are resampled to weekly/monthly before the
    *  indicator runs (results plot on period-end dates of the chart axis).
    *  Default "chart" = the pane's own bar frequency. */
@@ -186,6 +189,10 @@ export type PaneRenderCtx = {
   refLine: (level: number, color: string, first: string, last: string) => void;
   /** Component keys the user has hidden (see IndicatorDef.components). */
   hiddenParts?: Set<string>;
+  /** The instance's text settings (IndicatorDef.textParams). */
+  text?: Record<string, string>;
+  /** For an `ownCandles` def: whether the bars are the stock's own candles, and whether they carry volume. */
+  source?: { candles: boolean; volume: boolean };
 };
 
 /** Context handed to a price-chart overlay indicator's render fn. */
@@ -198,6 +205,10 @@ export type OverlayRenderCtx = {
    *  multi-part overlay (e.g. Ichimoku) checks this to skip drawing individual
    *  lines / fills. Absent/empty = draw everything. */
   hiddenParts?: Set<string>;
+  /** The instance's text settings (IndicatorDef.textParams). */
+  text?: Record<string, string>;
+  /** For an `ownCandles` def: whether the bars are the stock's own candles, and whether they carry volume. */
+  source?: { candles: boolean; volume: boolean };
 };
 
 export type IndicatorDef = {
@@ -209,6 +220,12 @@ export type IndicatorDef = {
    *  (ratio/derived series) feed synthesized o=h=l=c bars instead of skipping. */
   worksOnCloseOnly?: boolean;
   params: IndicatorParam[];
+  /** Settings that are text, not numbers (the Alert indicator's expression), kept per instance in its `text`. */
+  textParams?: { key: string; label: string; default: string; placeholder?: string }[];
+  /** Computes on the stock's own candles (and volume) where the pane has them, resampled with an instance's W/M, else
+   *  on the line's closes standing in, and is told which in ctx.source (ChartPane), instead of the pane's generic
+   *  bars. */
+  ownCandles?: boolean;
   /** Named output lines of a MULTI-line pane indicator (ADX: +DI, −DI, ADX),
    *  in draw order. Keys match the `lineKey` passed to ctx.register. Lets an
    *  indicator overlay pick which line it computes on. */
@@ -2665,12 +2682,71 @@ const MAJOR_LEVELS: IndicatorDef = {
   },
 };
 
+// ── The alert engine's own numbers (docs/indicator-set-parity-plan.md §5 step 6) ──
+// Any alert-engine expression (mfi(14), vidya(), zscore(rsi(14), lookback=20)), computed by the engine itself on this
+// pane's bars (PriceService.ComputeSeries): what Charts has no indicator of its own for, or computes another way
+// (indicatorCatalog.json's engine-only and differs entries), drawn with the numbers a scan or an alert would get on the
+// same bars. The answer comes from the server: until it has, nothing is drawn, and the pane draws again when it does
+// (useAlertSeriesRev). The Indicators panel shows the engine's answer or its reason under the expression.
+export const ALERT_EXPR_ID = "alertexpr";
+export const ALERT_EXPR_PRICE_ID = "alertexprprice";
+const ALERT_EXPR_TEXT: IndicatorDef["textParams"] = [
+  { key: "expr", label: "Expression", default: "mfi(14)", placeholder: "an alert-engine expression, e.g. mfi(14)" },
+];
+
+/** Draws the engine's series for the instance's expression, once it has come. On the candles only a series in price
+ *  units: the panel says why another isn't drawn there. */
+function drawAlertSeries(
+  ctx: PaneRenderCtx | OverlayRenderCtx,
+  bars: OhlcBar[],
+  where: "pane" | "price",
+  register: (s: ISeriesApi<"Line">) => void,
+): void {
+  const expr = ctx.text?.expr?.trim();
+  if (!expr || !bars.length) return;
+  const r = alertSeriesFor(bars, expr, ctx.source ?? { candles: false, volume: false });
+  if (r.state !== "ok" || !r.data.length) return;
+  if (where === "price" && r.pane !== "price") return;
+  const s = ctx.chart.addSeries(LineSeries, {
+    color: ctx.colors[where === "price" ? "alertexpr_price" : "alertexpr_line"],
+    lineWidth: 1,
+    title: `Alert ${r.label}${ctx.baseLabel}`,
+  });
+  s.setData(asLine(r.data));
+  register(s);
+}
+
+const ALERT_EXPR: IndicatorDef = {
+  id: ALERT_EXPR_ID,
+  label: "Alert indicator",
+  category: "Alert engine",
+  renderTarget: "pane",
+  ownCandles: true,
+  params: [],
+  textParams: ALERT_EXPR_TEXT,
+  colorKeys: ["alertexpr_line"],
+  renderPane: (ctx, bars) => drawAlertSeries(ctx, bars, "pane", (s) => ctx.register(s)),
+};
+
+const ALERT_EXPR_PRICE: IndicatorDef = {
+  id: ALERT_EXPR_PRICE_ID,
+  label: "Alert indicator (on price)",
+  category: "Alert engine",
+  renderTarget: "overlay",
+  ownCandles: true,
+  params: [],
+  textParams: [{ ...ALERT_EXPR_TEXT[0], default: "vidya()", placeholder: "an alert-engine expression in price units, e.g. vidya()" }],
+  colorKeys: ["alertexpr_price"],
+  renderOverlay: (ctx, bars) => drawAlertSeries(ctx, bars, "price", (s) => ctx.register(s)),
+};
+
 export const PANE_INDICATORS: IndicatorDef[] = [
   ADX, CCI, WILLIAMS_R, SLOW_STOCH, AROON, MA_DIST, MA_SLOPE, CHOPPINESS, VHF, VORTEX, TTM_SQUEEZE, AUTOCORR,
   ZSCORE, PCTRANK, ROBUST_Z, MINMAX, REG_RESID, FRACDIFF, WINSOR_Z, IQR_POS, PERSISTENCE, RANK_ROC, PCTL_DISP, PRPCTL, REALIZED_VOL, DRAWDOWN, BB_PCTB, BB_WIDTH, HALF_LIFE, HURST, EFF_RATIO, REG_SLOPE,
   SKEW, KURTOSIS, ENTROPY, DEMARKER, TD_REI, IND_RESPONSE, MACD_SR_OSC, TREND_TEMPLATE, HARSI, HARSI_ALERT, HARSI_MTF,
+  ALERT_EXPR,
 ];
-export const OVERLAY_INDICATORS: IndicatorDef[] = [SUPERTREND, PSAR, KELTNER, DONCHIAN, PCTLBANDS, ICHIMOKU, KALMAN, CUSUM_CP, HMM_REGIME, TD_SEQUENTIAL, TD_COMBO, TDST, MACD_SR, MAJOR_LEVELS, BASES, IND_RESPONSE_LEGS];
+export const OVERLAY_INDICATORS: IndicatorDef[] = [SUPERTREND, PSAR, KELTNER, DONCHIAN, PCTLBANDS, ICHIMOKU, KALMAN, CUSUM_CP, HMM_REGIME, TD_SEQUENTIAL, TD_COMBO, TDST, MACD_SR, MAJOR_LEVELS, BASES, IND_RESPONSE_LEGS, ALERT_EXPR_PRICE];
 export const ALL_REGISTRY_INDICATORS: IndicatorDef[] = [...PANE_INDICATORS, ...OVERLAY_INDICATORS];
 
 const BY_ID = new Map(ALL_REGISTRY_INDICATORS.map((d) => [d.id, d]));

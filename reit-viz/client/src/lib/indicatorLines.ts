@@ -135,8 +135,9 @@ export function pickSourceLine(
 export const REG_OVERLAY_PREFIX = "reg:";
 /** Defs that need the PRICE series itself, not any line: response analogs
  *  (price legs), the Minervini template (price vs MAs), HARSI MTF (resamples
- *  daily price bars into weekly). */
-const REG_OVERLAY_EXCLUDE = new Set(["indresp", "trendtemplate", "harsimtf"]);
+ *  daily price bars into weekly), the Alert indicator (the stock's own candles, and an expression an overlay doesn't
+ *  carry). */
+const REG_OVERLAY_EXCLUDE = new Set(["indresp", "trendtemplate", "harsimtf", "alertexpr"]);
 
 export function isRegOverlayType(type: string): boolean {
   return type.startsWith(REG_OVERLAY_PREFIX);

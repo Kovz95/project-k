@@ -31,6 +31,7 @@ const (
 	PriceService_RunScan_FullMethodName              = "/stockalert.price.v1.PriceService/RunScan"
 	PriceService_GetConditionHistory_FullMethodName  = "/stockalert.price.v1.PriceService/GetConditionHistory"
 	PriceService_GetIndicatorSeries_FullMethodName   = "/stockalert.price.v1.PriceService/GetIndicatorSeries"
+	PriceService_ComputeSeries_FullMethodName        = "/stockalert.price.v1.PriceService/ComputeSeries"
 	PriceService_GetResponseAnalogs_FullMethodName   = "/stockalert.price.v1.PriceService/GetResponseAnalogs"
 	PriceService_UpdatePrices_FullMethodName         = "/stockalert.price.v1.PriceService/UpdatePrices"
 	PriceService_PreviewDeleteTicker_FullMethodName  = "/stockalert.price.v1.PriceService/PreviewDeleteTicker"
@@ -60,6 +61,7 @@ type PriceServiceClient interface {
 	RunScan(ctx context.Context, in *RunScanRequest, opts ...grpc.CallOption) (*RunScanResponse, error)
 	GetConditionHistory(ctx context.Context, in *GetConditionHistoryRequest, opts ...grpc.CallOption) (*GetConditionHistoryResponse, error)
 	GetIndicatorSeries(ctx context.Context, in *GetIndicatorSeriesRequest, opts ...grpc.CallOption) (*GetIndicatorSeriesResponse, error)
+	ComputeSeries(ctx context.Context, in *ComputeSeriesRequest, opts ...grpc.CallOption) (*ComputeSeriesResponse, error)
 	GetResponseAnalogs(ctx context.Context, in *GetResponseAnalogsRequest, opts ...grpc.CallOption) (*GetResponseAnalogsResponse, error)
 	UpdatePrices(ctx context.Context, in *UpdatePricesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[UpdatePricesProgress], error)
 	PreviewDeleteTicker(ctx context.Context, in *PreviewDeleteTickerRequest, opts ...grpc.CallOption) (*PreviewDeleteTickerResponse, error)
@@ -199,6 +201,16 @@ func (c *priceServiceClient) GetIndicatorSeries(ctx context.Context, in *GetIndi
 	return out, nil
 }
 
+func (c *priceServiceClient) ComputeSeries(ctx context.Context, in *ComputeSeriesRequest, opts ...grpc.CallOption) (*ComputeSeriesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ComputeSeriesResponse)
+	err := c.cc.Invoke(ctx, PriceService_ComputeSeries_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *priceServiceClient) GetResponseAnalogs(ctx context.Context, in *GetResponseAnalogsRequest, opts ...grpc.CallOption) (*GetResponseAnalogsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetResponseAnalogsResponse)
@@ -316,6 +328,7 @@ type PriceServiceServer interface {
 	RunScan(context.Context, *RunScanRequest) (*RunScanResponse, error)
 	GetConditionHistory(context.Context, *GetConditionHistoryRequest) (*GetConditionHistoryResponse, error)
 	GetIndicatorSeries(context.Context, *GetIndicatorSeriesRequest) (*GetIndicatorSeriesResponse, error)
+	ComputeSeries(context.Context, *ComputeSeriesRequest) (*ComputeSeriesResponse, error)
 	GetResponseAnalogs(context.Context, *GetResponseAnalogsRequest) (*GetResponseAnalogsResponse, error)
 	UpdatePrices(*UpdatePricesRequest, grpc.ServerStreamingServer[UpdatePricesProgress]) error
 	PreviewDeleteTicker(context.Context, *PreviewDeleteTickerRequest) (*PreviewDeleteTickerResponse, error)
@@ -370,6 +383,9 @@ func (UnimplementedPriceServiceServer) GetConditionHistory(context.Context, *Get
 }
 func (UnimplementedPriceServiceServer) GetIndicatorSeries(context.Context, *GetIndicatorSeriesRequest) (*GetIndicatorSeriesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetIndicatorSeries not implemented")
+}
+func (UnimplementedPriceServiceServer) ComputeSeries(context.Context, *ComputeSeriesRequest) (*ComputeSeriesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ComputeSeries not implemented")
 }
 func (UnimplementedPriceServiceServer) GetResponseAnalogs(context.Context, *GetResponseAnalogsRequest) (*GetResponseAnalogsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetResponseAnalogs not implemented")
@@ -635,6 +651,24 @@ func _PriceService_GetIndicatorSeries_Handler(srv interface{}, ctx context.Conte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PriceService_ComputeSeries_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ComputeSeriesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PriceServiceServer).ComputeSeries(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PriceService_ComputeSeries_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PriceServiceServer).ComputeSeries(ctx, req.(*ComputeSeriesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _PriceService_GetResponseAnalogs_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetResponseAnalogsRequest)
 	if err := dec(in); err != nil {
@@ -844,6 +878,10 @@ var PriceService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetIndicatorSeries",
 			Handler:    _PriceService_GetIndicatorSeries_Handler,
+		},
+		{
+			MethodName: "ComputeSeries",
+			Handler:    _PriceService_ComputeSeries_Handler,
 		},
 		{
 			MethodName: "GetResponseAnalogs",

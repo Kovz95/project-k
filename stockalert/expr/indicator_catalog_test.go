@@ -73,6 +73,11 @@ func TestIndicatorCatalogListsEveryEngineFunction(t *testing.T) {
 			if hasEngine || !hasCharts || e.Note == "" {
 				t.Errorf("%s is %q: Charts only, with a note saying why", e.ID, e.Status)
 			}
+		case "bridge":
+			// A Charts indicator that draws the engine's own numbers for any expression (the Alert indicator).
+			if hasEngine || !hasCharts || e.Note == "" {
+				t.Errorf("%s is %q: a Charts key with no engine names, and a note saying how", e.ID, e.Status)
+			}
 		default:
 			t.Errorf("%s: unknown status %q", e.ID, e.Status)
 		}

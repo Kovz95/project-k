@@ -36,6 +36,29 @@ func ParseOperand(input string) (*Operand, error) {
 	return op, nil
 }
 
+// ParseWholeOperand is ParseOperand for text that must be one operand and nothing else: ParseOperand stops after the
+// first operand and drops what follows ("rsi(14)[-1] < 30" reads as rsi(14)), which a caller drawing the operand
+// must not do. PriceService.ComputeSeries reads viz's Alert indicator with it.
+func ParseWholeOperand(input string) (*Operand, error) {
+	input = strings.TrimSpace(input)
+	if input == "" {
+		return nil, fmt.Errorf("empty operand")
+	}
+	tokens, err := Tokenize(input)
+	if err != nil {
+		return nil, fmt.Errorf("tokenize operand %q: %w", input, err)
+	}
+	p := &parser{tokens: tokens, pos: 0}
+	op, err := p.parseOperand()
+	if err != nil {
+		return nil, fmt.Errorf("parse operand %q: %w", input, err)
+	}
+	if t := p.peek(); t.Type != TokenEOF {
+		return nil, fmt.Errorf("%q is one operand followed by more (%q at position %d)", input, t.Value, t.Pos)
+	}
+	return op, nil
+}
+
 // ParseCondition parses a condition string like "RSI(14)[-1] < 30"
 // into a Comparison struct. This is the Go equivalent of simplify_conditions().
 func ParseCondition(input string) (*Comparison, error) {

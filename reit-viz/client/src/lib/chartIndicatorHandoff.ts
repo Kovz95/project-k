@@ -31,7 +31,8 @@ export type HandoffFreq = "chart" | "weekly" | "monthly";
 export type HandoffIndicator =
   | { kind: "ma"; maType: string; period: number; freq?: HandoffFreq }
   | { kind: "builtin"; key: "rsi" | "macd" | "atr" | "roc" | "stochastic" | "obv" | "bollinger"; params: Record<string, number>; freq?: HandoffFreq }
-  | { kind: "registry"; id: string; params: Record<string, number>; freq?: HandoffFreq }
+  /** `text`: a registry def's text settings (the Alert indicator's `expr`, an alert-engine expression). */
+  | { kind: "registry"; id: string; params: Record<string, number>; text?: Record<string, string>; freq?: HandoffFreq }
   /** A Charts switch at its fixed settings (VWAP over 20 bars), turned on for the pane. It has no weekly or monthly
    *  form: one with a `freq` isn't applied. */
   | { kind: "flag"; field: "vwap"; freq?: HandoffFreq }

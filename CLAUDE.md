@@ -154,6 +154,13 @@ first line still names the Next file they came from. How it fits together:
     reads every setting the engine's way; a change to a function's defaults or keywords changes the list too. Indicator
     Response's input becomes Charts' Input choice (`source`: `harsi_rsi(14)`, Add Alert's, is RSI − 50, Charts' RSI), and
     VWAP is Charts' switch at 20 bars (`flag`, a hand-off kind of its own: `{ kind: "flag", field: "vwap" }`).
+    **The Alert indicator** (step 6): Charts' entries `alertexpr` (own pane) and `alertexprprice` (on the candles, price
+    units only) draw any alert-engine expression with the engine's own numbers, computed on the pane's bars by
+    `PriceService.ComputeSeries` (`vizActions/alert-series-actions.ts`; the store, which asks once per bars and redraws
+    the pane when the answer comes, is `viz/alert-series/alert-series.ts`). The expression is a registry def's text
+    setting (`textParams`, per instance `text`; a hand-off `registry` entry may carry `text`), and `ownCandles` gives it
+    the stock's own candles. What the bars lack (closes only, no volume) is refused with the reason, never made up. Its
+    list entry has status `bridge`. Tests: `alert-indicator` and `go test ./apps/grpc/price_service` (`TestComputeSeries*`).
   - Tests: `condition-bridge`, `inbox-screens` and `screener-alert-conditions`
     (`npx tsx --test reit-viz/scripts/<name>.test.ts`).
 - The Inbox pop-out (`reit-viz/docs/inbox-popout-plan.md`): `?popout=inbox`

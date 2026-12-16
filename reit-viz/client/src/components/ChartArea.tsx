@@ -36,7 +36,7 @@ import { listedBaskets, isAutoBasketId } from "@/lib/autoBaskets";
 import { resolveRatioLeg, matchBasketsByName } from "@/lib/ratioLegSearch";
 import type { TickerMeta } from "@shared/schema";
 import type { ActiveIndicators, ChartPaneHandle, DrawingSpec } from "./ChartPane";
-import { parseSubChartKey, getInstances, setInstances, effGroup } from "@/lib/indicatorInstances";
+import { parseSubChartKey, getInstances, setInstances, effGroup, textOf } from "@/lib/indicatorInstances";
 import type { IChartApi } from "lightweight-charts";
 import ChartPane, { gridColorFor, withSubTransform, type SubTransformSetting } from "./ChartPane";
 import { useResolvedTheme } from "@/lib/theme";
@@ -1342,12 +1342,15 @@ export default function ChartArea({
           const params: Record<string, number> = {};
           for (const [k, v] of Object.entries(d.params ?? {})) if (typeof v === "number" && Number.isFinite(v)) params[k] = v;
           const freq = d.freq === "weekly" || d.freq === "monthly" ? d.freq : undefined;
+          // A registry def's text settings (the Alert indicator's expression) come as they are, like its numbers.
+          const text = d.kind === "registry" ? textOf(d.text) : undefined;
           const list = getInstances(ind, key);
-          const same = (i: { params: Record<string, number | number[]>; freq?: string }) =>
-            (i.freq ?? undefined) === freq && Object.entries(params).every(([k, v]) => { const pv = i.params[k]; return (Array.isArray(pv) ? pv[0] : pv) === v; });
-          if (!list.some(same)) list.push({ iid: nextIid(list), params, ...(freq ? { freq } : {}) });
+          const same = (i: { params: Record<string, number | number[]>; text?: Record<string, string>; freq?: string }) =>
+            (i.freq ?? undefined) === freq && Object.entries(params).every(([k, v]) => { const pv = i.params[k]; return (Array.isArray(pv) ? pv[0] : pv) === v; })
+            && Object.entries(text ?? {}).every(([k, v]) => i.text?.[k]?.trim() === v.trim());
+          if (!list.some(same)) list.push({ iid: nextIid(list), params, ...(text ? { text } : {}), ...(freq ? { freq } : {}) });
           ind = setInstances(ind, key, list);
-          labels.push(`${key} ${Object.values(params).join("/")}${freq ? ` ${freq[0].toUpperCase()}` : ""}`);
+          labels.push(`${key} ${[...Object.values(text ?? {}), ...Object.values(params)].join("/")}${freq ? ` ${freq[0].toUpperCase()}` : ""}`);
           applied++;
         }
       } catch (e) {

@@ -244,6 +244,9 @@ export const INDICATOR_COLORS = {
   indresp_analog: '#f59e0b',
   indresp_sample: '#38bdf8',
   indresp_current: '#a855f7',
+  // The alert engine's own series (Alert indicator): one colour in its pane, one on the candles.
+  alertexpr_line: '#f43f5e',
+  alertexpr_price: '#e879f9',
   // MACD S/R levels (ChartPrime port) — overlay + oscillator pane
   macdsr_support: '#2962FF',
   macdsr_resistance: '#FF6D00',
