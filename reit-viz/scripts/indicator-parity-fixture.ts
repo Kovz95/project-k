@@ -224,6 +224,12 @@ export const CASES: { id: string; expression: string }[] = [
   ...["skew(timeperiod=63)", "skew(timeperiod=20)"].map((expression) => ({ id: "skew", expression })),
   ...["kurtosis(timeperiod=63)", "kurtosis(timeperiod=20)"].map((expression) => ({ id: "kurtosis", expression })),
   { id: "tdst", expression: "tdst_resistance" }, { id: "tdst", expression: "tdst_support" },
+  // Ported from Charts (step 8): positional and named settings, and other than the defaults.
+  ...["bb_percent_b(20, 2)", "bb_percent_b(timeperiod=10, std_dev=1.5)"].map((expression) => ({ id: "bb_pctb", expression })),
+  ...["bb_width(20, 2)", "bb_width(timeperiod=50, std_dev=2.5)"].map((expression) => ({ id: "bb_width", expression })),
+  ...["drawdown(252)", "drawdown(timeperiod=63)"].map((expression) => ({ id: "drawdown", expression })),
+  ...["efficiency_ratio(20)", "efficiency_ratio(timeperiod=10)"].map((expression) => ({ id: "eff_ratio", expression })),
+  ...["vhf(28)", "vhf(timeperiod=12)"].map((expression) => ({ id: "vhf", expression })),
   // Indicator Response: on RSI, and as Add Alert writes it, on harsi_rsi (RSI − 50: Charts' RSI input); then each other
   // input Charts offers, and settings other than the defaults.
   ...["rsi(14)", "harsi_rsi(14)"].flatMap((input) => ["ind_response_pctile", "ind_response_ratio", "ind_leg_price_pct", "ind_leg_move", "ind_leg_analogs"]

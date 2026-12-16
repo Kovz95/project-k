@@ -72,6 +72,8 @@ export const CATEGORY_GROUP: Record<ConditionCategory, IndicatorGroupName> = {
   auto_trendline: "Trend",
   macd_sr: "Trend",
   vortex: "Trend",
+  eff_ratio: "Trend",
+  vhf: "Trend",
 
   // Volatility & bands
   bollinger: "Volatility & Bands",
@@ -80,6 +82,9 @@ export const CATEGORY_GROUP: Record<ConditionCategory, IndicatorGroupName> = {
   atr: "Volatility & Bands",
   choppiness: "Volatility & Bands",
   hist_vol: "Volatility & Bands",
+  bb_pctb: "Volatility & Bands",
+  bb_width: "Volatility & Bands",
+  drawdown: "Volatility & Bands",
   squeeze: "Volatility & Bands",
 
   // Volume

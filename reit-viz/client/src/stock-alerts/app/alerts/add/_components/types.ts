@@ -67,6 +67,12 @@ export type ConditionCategory =
   | "elder_ray"
   | "klinger"
   | "hist_vol"
+  // Ported from Charts (indicator-set-parity-plan.md step 8)
+  | "bb_pctb"
+  | "bb_width"
+  | "drawdown"
+  | "eff_ratio"
+  | "vhf"
   | "squeeze"
   | "indicator_cross"
   | "converging"
@@ -865,6 +871,32 @@ export type ConditionParams = {
   hvOperator?: string;
   hvLevel?: number;
   hvLevel2?: number; // upper bound when hvOperator is "between"
+  // Bollinger %B and bandwidth (Charts' sample-σ bands)
+  pctbPeriod?: number;
+  pctbStd?: number;
+  pctbOperator?: string;
+  pctbLevel?: number;
+  pctbLevel2?: number;
+  bbwPeriod?: number;
+  bbwStd?: number;
+  bbwOperator?: string;
+  bbwLevel?: number;
+  bbwLevel2?: number;
+  // Drawdown from the window's high
+  ddWindow?: number;
+  ddOperator?: string;
+  ddLevel?: number;
+  ddLevel2?: number;
+  // Efficiency ratio
+  erPeriod?: number;
+  erOperator?: string;
+  erLevel?: number;
+  erLevel2?: number;
+  // Vertical Horizontal Filter
+  vhfPeriod?: number;
+  vhfOperator?: string;
+  vhfLevel?: number;
+  vhfLevel2?: number;
   // TTM Squeeze
   sqBbLength?: number;
   sqBbMult?: number;
@@ -1313,6 +1345,12 @@ function buildBetweenExpr(left: string, lo: number, hi: number): string {
   const a = Math.min(lo, hi);
   const b = Math.max(lo, hi);
   return `(${left} >= ${a}) and (${left} <= ${b})`;
+}
+
+/** `ind[-1] <op> level`, or between level and level2 (level2 defaults to level). */
+function levelCompare(ind: string, op: string, level: number, level2: number | undefined): string {
+  if (op === BETWEEN_OPERATOR) return buildBetweenExpr(`${ind}[-1]`, level, level2 ?? level);
+  return `${ind}[-1] ${op} ${level}`;
 }
 
 export function conditionEntryToExpression(entry: ConditionEntry): string {
@@ -3032,6 +3070,67 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
           return "";
       }
     }
+    case "bb_pctb": {
+      const ind = `bb_percent_b(${params.pctbPeriod ?? 20}, ${params.pctbStd ?? 2})`;
+      switch (type) {
+        case "pctb_below_lower":
+          return `${ind}[-1] < 0`;
+        case "pctb_above_upper":
+          return `${ind}[-1] > 1`;
+        case "pctb_level":
+          return levelCompare(ind, params.pctbOperator ?? "<", params.pctbLevel ?? 0.2, params.pctbLevel2);
+        default:
+          return "";
+      }
+    }
+    case "bb_width": {
+      const ind = `bb_width(${params.bbwPeriod ?? 20}, ${params.bbwStd ?? 2})`;
+      switch (type) {
+        case "bbw_rising":
+          return `${ind}[-1] > ${ind}[-2]`;
+        case "bbw_falling":
+          return `${ind}[-1] < ${ind}[-2]`;
+        case "bbw_level":
+          return levelCompare(ind, params.bbwOperator ?? "<", params.bbwLevel ?? 10, params.bbwLevel2);
+        default:
+          return "";
+      }
+    }
+    case "drawdown": {
+      const ind = `drawdown(${params.ddWindow ?? 252})`;
+      switch (type) {
+        case "dd_at_high":
+          return `${ind}[-1] >= 0`;
+        case "dd_level":
+          return levelCompare(ind, params.ddOperator ?? "<", params.ddLevel ?? -20, params.ddLevel2);
+        default:
+          return "";
+      }
+    }
+    case "eff_ratio": {
+      const ind = `efficiency_ratio(${params.erPeriod ?? 20})`;
+      switch (type) {
+        case "er_trending":
+          return `${ind}[-1] > 0.3`;
+        case "er_level":
+          return levelCompare(ind, params.erOperator ?? ">", params.erLevel ?? 0.5, params.erLevel2);
+        default:
+          return "";
+      }
+    }
+    case "vhf": {
+      const ind = `vhf(${params.vhfPeriod ?? 28})`;
+      switch (type) {
+        case "vhf_trending":
+          return `${ind}[-1] > 0.35`;
+        case "vhf_ranging":
+          return `${ind}[-1] < 0.35`;
+        case "vhf_level":
+          return levelCompare(ind, params.vhfOperator ?? ">", params.vhfLevel ?? 0.35, params.vhfLevel2);
+        default:
+          return "";
+      }
+    }
     case "squeeze": {
       const bb = params.sqBbLength ?? 20;
       const bbm = params.sqBbMult ?? 2;
@@ -3235,6 +3334,7 @@ export function conditionEntryLabel(entry: ConditionEntry): string {
     "percent_rank", "percentile",
     "rolling_median", "mad", "robust_zscore", "skew", "kurtosis", "winsor_zscore", "entropy",
     "coppock", "elder_ray", "klinger", "hist_vol", "squeeze",
+    "bb_pctb", "bb_width", "drawdown", "eff_ratio", "vhf",
     "indicator_cross", "converging", "rolling_extreme", "indicator_trend", "arithmetic", "event_timing",
     "indicator_response",
     "td_demarker", "td_rei", "td_sequential", "td_tdst", "td_combo",

@@ -247,6 +247,13 @@ func NewDefaultRegistry() *Registry {
 	r.Register("winsor_zscore", WinsorZScore)
 	r.Register("entropy", Entropy)
 
+	// Ported from Charts, its numbers (charts_ports.go; reit-viz/docs/indicator-set-parity-plan.md step 8)
+	r.Register("bb_percent_b", BBPercentB)
+	r.Register("bb_width", BBWidth)
+	r.Register("drawdown", Drawdown)
+	r.Register("efficiency_ratio", EfficiencyRatio)
+	r.Register("vhf", VHF)
+
 	// Generic transforms (transforms.go) — operate on any nested indicator/column
 	r.Register("crossover", Crossover)
 	r.Register("crossunder", Crossunder)

@@ -481,6 +481,34 @@ export function resolveParamsForAdd(
   if (category === "td_combo") {
     p.comboCount = p.comboCount ?? 12;
   }
+  // Each level type saves its operator and level, so the saved condition is what the builder showed.
+  const level = (op: "pctbOperator" | "bbwOperator" | "ddOperator" | "erOperator" | "vhfOperator", lv: "pctbLevel" | "bbwLevel" | "ddLevel" | "erLevel" | "vhfLevel", lv2: "pctbLevel2" | "bbwLevel2" | "ddLevel2" | "erLevel2" | "vhfLevel2", dOp: string, dLevel: number, dLevel2: number) => {
+    p[op] = p[op] ?? dOp;
+    p[lv] = p[lv] ?? dLevel;
+    if (p[op] === "between") p[lv2] = p[lv2] ?? dLevel2;
+  };
+  if (category === "bb_pctb") {
+    p.pctbPeriod = p.pctbPeriod ?? 20;
+    p.pctbStd = p.pctbStd ?? 2;
+    if (type === "pctb_level") level("pctbOperator", "pctbLevel", "pctbLevel2", "<", 0.2, 0.8);
+  }
+  if (category === "bb_width") {
+    p.bbwPeriod = p.bbwPeriod ?? 20;
+    p.bbwStd = p.bbwStd ?? 2;
+    if (type === "bbw_level") level("bbwOperator", "bbwLevel", "bbwLevel2", "<", 10, 20);
+  }
+  if (category === "drawdown") {
+    p.ddWindow = p.ddWindow ?? 252;
+    if (type === "dd_level") level("ddOperator", "ddLevel", "ddLevel2", "<", -20, -10);
+  }
+  if (category === "eff_ratio") {
+    p.erPeriod = p.erPeriod ?? 20;
+    if (type === "er_level") level("erOperator", "erLevel", "erLevel2", ">", 0.5, 0.8);
+  }
+  if (category === "vhf") {
+    p.vhfPeriod = p.vhfPeriod ?? 28;
+    if (type === "vhf_level") level("vhfOperator", "vhfLevel", "vhfLevel2", ">", 0.35, 0.5);
+  }
   if (category === "hist_vol") {
     p.hvPeriod = p.hvPeriod ?? 20;
     p.hvAnnual = p.hvAnnual ?? 252;
