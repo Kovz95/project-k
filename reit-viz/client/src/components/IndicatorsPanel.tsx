@@ -38,6 +38,7 @@ import {
   type IndicatorDef,
   type RegistryIndicatorState,
 } from "@/lib/indicatorRegistry";
+import { chartsName, chartsPickerName, indicatorGroupRank, type PickerName } from "@/lib/indicatorNames";
 import { INDICATOR_COLORS, MA_LINE_STYLES, MA_LINE_STYLE_LABELS, MA_OPACITY_STEPS, type MaLineStyle } from "@/lib/chartColors";
 import {
   BUILTIN_INSTANCE_DEFS,
@@ -892,7 +893,7 @@ function HeikinAshiControls({
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
         <div>
-          <Label className="text-xs font-medium">Heikin-Ashi</Label>
+          <Label className="text-xs font-medium">{chartsName("builtin:heikinAshi", "Heikin-Ashi")}</Label>
           <p className="text-[10px] text-muted-foreground mt-0.5">Candle overlay in sub-pane</p>
         </div>
         <Hinted id="shared-ind-toggle" hint={indHint("shared-ind-toggle", `Heikin-Ashi candles in a sub-pane below the price chart: ${isOn ? `on${smoothType !== "none" ? `, ${smoothType} ${smoothPeriod} smoothing` : ""}` : "off"}.`)}><Switch
@@ -1125,15 +1126,25 @@ export function RegistryIndicatorControls({
   const writeInstances = (id: string, list: IndicatorInstance[]) =>
     onChange(setInstances(activeIndicators, id, list));
 
-  // Free-text filter across the (now large) registry — matches label / id /
-  // category so the user can jump straight to "kurtosis", "vortex", "winsor", …
+  // Each indicator's name and group come from the one indicator list (shared/indicatorCatalog.json, via
+  // lib/indicatorNames.ts), so Add Alert and the Scanner show it the same way (indicator-set-parity-plan.md step 9).
+  const nameOf = (d: IndicatorDef): PickerName => chartsPickerName(`registry:${d.id}`) ?? { name: d.label, group: d.category };
+
+  // Free-text filter across the (now large) registry — matches the name, the
+  // registry's own label, id and group, so the user can jump straight to
+  // "kurtosis", "vortex", "winsor", …
   const [indSearch, setIndSearch] = useState("");
   const q = indSearch.trim().toLowerCase();
-  const matchDef = (d: IndicatorDef) =>
-    !q || d.label.toLowerCase().includes(q) || d.id.toLowerCase().includes(q) || d.category.toLowerCase().includes(q);
+  const matchDef = (d: IndicatorDef) => {
+    if (!q) return true;
+    const { name, group } = nameOf(d);
+    return [name, d.label, d.id, group].some((t) => t.toLowerCase().includes(q));
+  };
 
+  // Groups in the list's order; within one, the registry's order.
   const categories: string[] = [];
-  for (const d of ALL_REGISTRY_INDICATORS) if (matchDef(d) && !categories.includes(d.category)) categories.push(d.category);
+  for (const d of ALL_REGISTRY_INDICATORS) if (matchDef(d) && !categories.includes(nameOf(d).group)) categories.push(nameOf(d).group);
+  categories.sort((a, b) => indicatorGroupRank(a) - indicatorGroupRank(b));
 
   return (
     <div className="space-y-4">
@@ -1151,7 +1162,8 @@ export function RegistryIndicatorControls({
       {categories.map((cat) => (
         <div key={cat} className="space-y-3">
           <div className="text-[9px] text-muted-foreground dark:text-muted-foreground/85 font-semibold uppercase tracking-wider">{cat}</div>
-          {ALL_REGISTRY_INDICATORS.filter((d) => d.category === cat && matchDef(d)).map((def) => {
+          {ALL_REGISTRY_INDICATORS.filter((d) => nameOf(d).group === cat && matchDef(d)).map((def) => {
+            const { name, group, differs } = nameOf(def);
             const st = reg[def.id];
             const instances = getInstances(activeIndicators, def.id);
             const enabled = instances.length > 0;
@@ -1160,16 +1172,22 @@ export function RegistryIndicatorControls({
             return (
               <div key={def.id} className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-baseline gap-1.5">
-                    <Label className="text-xs font-medium">{def.label}</Label>
+                  <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+                    <Label className="text-xs font-medium">{name}</Label>
                     <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/85">
                       {def.renderTarget === "pane" ? "sub-pane" : "overlay"}
                     </span>
+                    {differs !== undefined && (
+                      // Same name as Add Alert's, other maths (the list's `differs`): say so, and how on hover.
+                      <span className="text-[9px] text-amber-800 dark:text-amber-300" title={differs} data-testid={`differs-${def.id}`}>
+                        differs from alerts
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-1">
                     {enabled && onCopyIndicator && copyTargets && copyTargets.length > 0 && (
                       <Popover>
-                        <Hinted id="shared-ind-copy-indicator" hint={indHint("shared-ind-copy-indicator", `${def.label}: ${instances.length} instance(s) → pick a target pane.`)}><PopoverTrigger asChild>
+                        <Hinted id="shared-ind-copy-indicator" hint={indHint("shared-ind-copy-indicator", `${name}: ${instances.length} instance(s) → pick a target pane.`)}><PopoverTrigger asChild>
                           <button
                             type="button"
                             className="p-0.5 text-muted-foreground dark:text-muted-foreground/85 hover:text-foreground"
@@ -1179,9 +1197,9 @@ export function RegistryIndicatorControls({
                           </button>
                         </PopoverTrigger></Hinted>
                         <PopoverContent className="w-auto min-w-[9rem] p-1" align="end">
-                          <div className="text-[9px] text-muted-foreground dark:text-muted-foreground/85 px-1.5 py-0.5 uppercase tracking-wider truncate">Copy “{def.label}” to</div>
+                          <div className="text-[9px] text-muted-foreground dark:text-muted-foreground/85 px-1.5 py-0.5 uppercase tracking-wider truncate">Copy “{name}” to</div>
                           {copyTargets.map((t) => (
-                            <Hinted key={String(t.id)} id="shared-ind-copy-indicator-target" hint={indHint("shared-ind-copy-indicator-target", `${def.label} → ${t.label}.`)}><button
+                            <Hinted key={String(t.id)} id="shared-ind-copy-indicator-target" hint={indHint("shared-ind-copy-indicator-target", `${name} → ${t.label}.`)}><button
                               type="button"
                               className="block w-full text-left text-[11px] px-1.5 py-1 rounded hover:bg-accent truncate"
                               onClick={() => onCopyIndicator(def.id, t.id)}
@@ -1191,7 +1209,7 @@ export function RegistryIndicatorControls({
                             </button></Hinted>
                           ))}
                           {copyTargets.length > 1 && (
-                            <Hinted id="shared-ind-copy-indicator-target" hint={indHint("shared-ind-copy-indicator-target", `${def.label} → all ${copyTargets.length} other panes.`)}><button
+                            <Hinted id="shared-ind-copy-indicator-target" hint={indHint("shared-ind-copy-indicator-target", `${name} → all ${copyTargets.length} other panes.`)}><button
                               type="button"
                               className="block w-full text-left text-[11px] px-1.5 py-1 mt-0.5 pt-1 rounded hover:bg-accent border-t border-border/50"
                               onClick={() => onCopyIndicator(def.id, "all")}
@@ -1203,7 +1221,7 @@ export function RegistryIndicatorControls({
                         </PopoverContent>
                       </Popover>
                     )}
-                    <Hinted id="shared-ind-toggle" hint={indHint("shared-ind-toggle", `${def.label} (${def.category}, ${def.renderTarget === "pane" ? "sub-pane" : "overlay"}): ${enabled ? `${instances.length} instance(s) on` : "off"}.`)}><Switch
+                    <Hinted id="shared-ind-toggle" hint={indHint("shared-ind-toggle", `${name} (${group}, ${def.renderTarget === "pane" ? "sub-pane" : "overlay"}): ${enabled ? `${instances.length} instance(s) on` : "off"}.`)}><Switch
                       checked={enabled}
                       onCheckedChange={(on) =>
                         writeInstances(
@@ -1230,7 +1248,7 @@ export function RegistryIndicatorControls({
                   // several frequencies/params at once.
                   <InstanceRows
                     indKey={def.id}
-                    label={def.label}
+                    label={name}
                     params={def.params}
                     instances={instances}
                     onChange={(list) => writeInstances(def.id, list)}
@@ -1750,7 +1768,7 @@ export default function IndicatorsPanel<Id extends number | string>({
           <BuiltinInstanceSection
             frequency={frequency}
             indKey="rsi"
-            title="RSI"
+            title={chartsName("builtin:rsi", "RSI")}
             activeIndicators={activeIndicators}
             onChange={setActiveIndicators}
             presets={[7, 14, 21]}
@@ -1759,7 +1777,7 @@ export default function IndicatorsPanel<Id extends number | string>({
           <BuiltinInstanceSection
             frequency={frequency}
             indKey="macd"
-            title="MACD"
+            title={chartsName("builtin:macd", "MACD")}
             activeIndicators={activeIndicators}
             onChange={setActiveIndicators}
             className="mt-3"
@@ -1768,7 +1786,7 @@ export default function IndicatorsPanel<Id extends number | string>({
           <BuiltinInstanceSection
             frequency={frequency}
             indKey="stochastic"
-            title="Stochastic"
+            title={chartsName("builtin:stochastic", "Stochastic")}
             activeIndicators={activeIndicators}
             onChange={setActiveIndicators}
             className="mt-3"
@@ -1777,7 +1795,7 @@ export default function IndicatorsPanel<Id extends number | string>({
           <BuiltinInstanceSection
             frequency={frequency}
             indKey="roc"
-            title="ROC (Rate of Change)"
+            title={chartsName("builtin:roc", "ROC (Rate of Change)")}
             activeIndicators={activeIndicators}
             onChange={setActiveIndicators}
             presets={[9, 12, 20, 50]}
@@ -1801,7 +1819,7 @@ export default function IndicatorsPanel<Id extends number | string>({
           <BuiltinInstanceSection
             frequency={frequency}
             indKey="bollinger"
-            title="Bollinger Bands"
+            title={chartsName("builtin:bollinger", "Bollinger Bands")}
             activeIndicators={activeIndicators}
             onChange={setActiveIndicators}
             presets={[10, 20, 50]}
@@ -1810,7 +1828,7 @@ export default function IndicatorsPanel<Id extends number | string>({
           <BuiltinInstanceSection
             frequency={frequency}
             indKey="atr"
-            title="ATR"
+            title={chartsName("builtin:atr", "ATR")}
             activeIndicators={activeIndicators}
             onChange={setActiveIndicators}
             presets={[7, 14, 21]}
@@ -1832,7 +1850,7 @@ export default function IndicatorsPanel<Id extends number | string>({
           {/* VWAP */}
           <div className="flex items-center justify-between gap-2">
             <div>
-              <Label className="text-xs font-medium">VWAP</Label>
+              <Label className="text-xs font-medium">{chartsName("builtin:vwap", "VWAP")}</Label>
               <p className="text-[10px] text-muted-foreground mt-0.5">20-bar, volume-weighted</p>
             </div>
             <Hinted id="shared-ind-vwap" hint={indHint("shared-ind-vwap", `${activeIndicators.vwap ? "On" : "Off"} now.`)}><Switch
@@ -1860,7 +1878,7 @@ export default function IndicatorsPanel<Id extends number | string>({
           <BuiltinInstanceSection
             frequency={frequency}
             indKey="obv"
-            title="OBV"
+            title={chartsName("builtin:obv", "OBV")}
             activeIndicators={activeIndicators}
             onChange={setActiveIndicators}
           />
@@ -1904,7 +1922,7 @@ export default function IndicatorsPanel<Id extends number | string>({
           <div className="space-y-2 mt-3">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <Label className="text-xs font-medium">Fractal Trendlines</Label>
+                <Label className="text-xs font-medium">{chartsName("builtin:fractalLines", "Fractal Trendlines")}</Label>
                 <p className="text-[10px] text-muted-foreground mt-0.5">
                   <span className="text-red-400">R</span> /{" "}
                   <span className="text-green-400">S</span> trendlines from last 2 fractal pivots
@@ -2034,7 +2052,7 @@ export default function IndicatorsPanel<Id extends number | string>({
           {/* Trendlines v2 — TradingView "Trend Lines v2" port (lib/tvTrendlines) */}
           <div className="flex items-center justify-between mt-3">
             <div>
-              <Label className="text-xs font-medium">Trendlines v2</Label>
+              <Label className="text-xs font-medium">{chartsName("builtin:autoTrendlines", "Trendlines v2")}</Label>
               <p className="text-[10px] text-muted-foreground mt-0.5">
                 Trendlines v2 — rising <span className="text-green-400">S</span> / falling <span className="text-red-400">R</span> through the last {activeIndicators.autoTrendlineCfg?.pivotCount ?? 3} pivots
               </p>
@@ -2093,7 +2111,7 @@ export default function IndicatorsPanel<Id extends number | string>({
           {/* Horizontal Support / Resistance levels */}
           <div className="flex items-center justify-between mt-3">
             <div>
-              <Label className="text-xs font-medium">S/R Levels</Label>
+              <Label className="text-xs font-medium">{chartsName("builtin:srLevels", "S/R Levels")}</Label>
               <p className="text-[10px] text-muted-foreground mt-0.5">
                 Horizontal support / resistance zones
               </p>
@@ -2108,7 +2126,7 @@ export default function IndicatorsPanel<Id extends number | string>({
           {/* Fibonacci retracement levels */}
           <div className="flex items-center justify-between mt-3">
             <div>
-              <Label className="text-xs font-medium">Fibonacci Levels</Label>
+              <Label className="text-xs font-medium">{chartsName("builtin:fibLevels", "Fibonacci Levels")}</Label>
               <p className="text-[10px] text-muted-foreground mt-0.5">
                 Swing retracements (0–100%) + 127.2/161.8/261.8% extensions
               </p>
@@ -2184,7 +2202,7 @@ export default function IndicatorsPanel<Id extends number | string>({
           {/* Mean + Std Bands */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <Label className="text-xs font-medium">Mean ± Std Bands</Label>
+              <Label className="text-xs font-medium">{chartsName("builtin:mean", "Mean ± Std Bands")}</Label>
               <div className="flex items-center gap-1">
                 {meanCfg?.rolling && (
                   <Hinted id="shared-ind-lookback-w" hint={indHint("shared-ind-lookback-w", `Rolling Mean: ${activeIndicators.meanLookbackOff ? "hidden" : "shown"} now — window ${meanCfg.period} bars.`)}><button

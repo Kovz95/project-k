@@ -181,6 +181,12 @@ first line still names the Next file they came from. How it fits together:
     they match, and four are `never` with why. Batch 5: `trend_template` (told its frame) and `frac_diff`, which reach
     back further than a load, so `expr.RequiredHistoryBars` asks for their bars too. Tests: `charts_ports_test.go` and the
     two fixtures.
+    **The pickers** (step 9): an indicator's name and group in Charts' indicator panel and in Add Alert's Indicator type
+    (which the Scanner and the Indicator Library share) come from the list, through `client/src/lib/indicatorNames.ts`.
+    The list's `groups` give the order; an entry's `label` and `group`; its `conditions` (the Add Alert categories that
+    compute it); `names` for a second item of one entry; `conditionsOnly` for categories that aren't one indicator. A new
+    Add Alert category or Charts indicator fails `indicator-catalog` until the list places it. A `differs` entry's
+    Charts row says "differs from alerts".
   - Tests: `condition-bridge`, `inbox-screens` and `screener-alert-conditions`
     (`npx tsx --test reit-viz/scripts/<name>.test.ts`).
 - The Inbox pop-out (`reit-viz/docs/inbox-popout-plan.md`): `?popout=inbox`

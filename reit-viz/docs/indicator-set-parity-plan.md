@@ -19,8 +19,8 @@ percentile dispersion and band persistence, is live (PR #49; a prod probe, 26/26
 residual, Hurst, half-life and autocorrelation, is live (PR #50; a prod probe, 29/29, and the checker, 167/167). Its
 fourth, the list's last Charts-only entries resolved, is live (PR #51; a prod probe, 18/18, and
 the checker, 167/167). Its fifth, the Trend Template and fractional
-difference, is built, not deployed (§5): with it every Charts indicator is in the engine or listed `never` with why.
-Step 9 is not started.
+difference, is live (PR #52; a prod probe, 22/22, and the checker, 167/167): with it every Charts indicator is in the
+engine or listed `never` with why. Step 9, the pickers, is built, not deployed (§5).
 
 ## 1. Goal
 
@@ -671,7 +671,35 @@ pairs on both sides, because pairs have no volume.
      reads it against itself (rising or falling against N bars ago) or at a level the user picks, not against 0.
    - Tests: `TestTrendTemplate`, `TestFracDiff`, `TestRequiredHistoryBars`, and eight parity cases. A mutated
      engine (52-week range from the closes) fails the parity test.
-9. **The pickers (F1).**
+9. **The pickers (F1).** Built:
+   - The list holds the one name and group each indicator shows. `groups` gives their order. An entry's `conditions` are
+     the Add Alert categories that compute it. `names` gives an item its own name where one entry has two (Slow
+     Stochastic beside Stochastic; Percent Rank + Percentiles; MACD S/R Oscillator; Indicator Response: Past Legs; Mean ±
+     Std Bands; Alert Indicator (on price)). `conditionsOnly` holds the categories that aren't one indicator: price, any
+     moving average, volume, and the six that combine others.
+   - Both pickers read it through `client/src/lib/indicatorNames.ts`:
+     - Add Alert's Indicator type, which the Scanner shares;
+     - the Indicator Library (`/indicators`);
+     - Charts' panel: the More Indicators groups and rows, and the built-ins' headings.
+   - Each picker keeps its layout. The rows lost their own copies (`categoryLabel` on every condition, the Library's
+     curated names).
+   - The groups are Add Alert's nine, so Add Alert and the Library keep every group they had. Charts' More Indicators
+     moves from its own eight (Quant, Adaptive / Regime, Transforms, …) to the same nine.
+   - The names are mostly the Library's longer ones, so some of Add Alert's short ones grew. Examples: SAR → Parabolic
+     SAR, Hist Volatility → Historical Volatility, Keltner → Keltner Channels, ADX → ADX / DMI.
+   - Charts' rows took the same names, for example Rolling Z-Score → Z-Score, Percentile Rank → Percent Rank, Realized
+     Vol (ann. %) → Historical Volatility.
+   - A `differs` entry's Charts row (Historical Volatility, Distance from MA, TD REI, TD Sequential, TDST) says
+     "differs from alerts", its note on hover: same name, other maths.
+   - Search in both pickers still finds the old short names: Add Alert matches the category id, Charts its registry
+     label and id.
+   - Tests (`indicator-catalog`):
+     - every group is one of the list's;
+     - every Add Alert category is placed once;
+     - each picker shows the list's names, none twice;
+     - an MA row reads its key;
+     - the panel's headings come from the list;
+     - each category sits beside the indicator its conditions compute (`ui_conditions.json`).
 
 Every step adds its tests to `deploy-stack.yml`. Steps that change what's drawn also get the checker and a read-only
 prod probe after deploy.

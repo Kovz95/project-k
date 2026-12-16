@@ -319,7 +319,7 @@ test("the hand-off draws the rest as the Alert indicator (step 6, part 2)", () =
   ]);
   // A `_weekly` inside reads the price database's bars, which a chart doesn't send: named, not drawn.
   assert.deepEqual(ind("zscore(ema(20)_weekly, lookback=20)[-1] > 2"), {
-    indicators: [{ kind: "ma", maType: "ema", period: 20, freq: "weekly" }], omitted: ["Z-score of another series"], engine: [],
+    indicators: [{ kind: "ma", maType: "ema", period: 20, freq: "weekly" }], omitted: ["Z-Score of another series"], engine: [],
   });
   // Charts draws the indicator but not the number the condition reads: both, Charts' and the engine's.
   assert.deepEqual(ind("donchian_width(20)[-1] > 5").indicators, [{ kind: "registry", id: "donchian", params: { period: 20 } }, alertLine("donchian_width(20)")]);
