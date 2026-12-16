@@ -10,6 +10,11 @@ import { conditionCalls, conditionIndicators } from "@/stock-alerts/viz/conditio
 import { universalSetupCondition, universalSetupPrefill } from "@/stock-alerts/viz/universal-prefill";
 import { addAlertHref } from "@/stock-alerts/viz/create-alert";
 import { conditionEntryToExpression } from "@/stock-alerts/app/alerts/add/_components/types";
+import type { HandoffIndicator } from "@/lib/chartIndicatorHandoff";
+
+/** The Alert indicator the hand-off opens for an engine expression: on the candles when it is in price units. */
+const alertLine = (expr: string, onPrice = false): HandoffIndicator =>
+  ({ kind: "registry", id: onPrice ? "alertexprprice" : "alertexpr", params: {}, text: { expr } });
 
 test("alert-app symbols → Charts (Yahoo) symbols", () => {
   const sym = (s: string, ex = "", isin = "") => toChartSymbol(s, ex, isin);
@@ -45,12 +50,12 @@ test("Charts symbols → alert-app symbols: the listing migration 021 gave each 
 });
 
 test("alert conditions → Charts indicators (what prod's alerts use, and the shorthand forms)", () => {
-  assert.deepEqual(conditionIndicators(["rsi(14)[-1] < 30"]), { indicators: [{ kind: "builtin", key: "rsi", params: { period: 14 } }], omitted: [] });
+  assert.deepEqual(conditionIndicators(["rsi(14)[-1] < 30"]), { indicators: [{ kind: "builtin", key: "rsi", params: { period: 14 } }], omitted: [], engine: [] });
   // Both RSI conditions of an alert draw one pane.
   assert.equal(conditionIndicators(["rsi(14)[-1] < 30", "rsi(14)[-1] > 70"]).indicators.length, 1);
   // The engine's own HARSI: Charts' copy of it, "HARSI (alert version)".
   assert.deepEqual(conditionIndicators(["harsi_flip(period=14, smoothing=1)[-1] > 0"]), {
-    indicators: [{ kind: "registry", id: "harsialert", params: { rsiLength: 14, smoothing: 1, maType: 1, maPeriod: 9 } }], omitted: [],
+    indicators: [{ kind: "registry", id: "harsialert", params: { rsiLength: 14, smoothing: 1, maType: 1, maPeriod: 9 } }], omitted: [], engine: [],
   });
   assert.deepEqual(conditionIndicators(["rsi(14)[-1] < 30"], "1wk").indicators, [{ kind: "builtin", key: "rsi", params: { period: 14 }, freq: "weekly" }]);
   assert.deepEqual(conditionIndicators(["macd_bullish_crossover"]).indicators, [{ kind: "builtin", key: "macd", params: { fast: 12, slow: 26, signal: 9 } }]);
@@ -60,11 +65,14 @@ test("alert conditions → Charts indicators (what prod's alerts use, and the sh
   assert.deepEqual(conditionIndicators(["price_cross_above_ma: 50 (EMA)"]).indicators, [{ kind: "ma", maType: "ema", period: 50 }]);
   assert.deepEqual(conditionIndicators(["ma_crossover: 50 > 200"]).indicators, [{ kind: "ma", maType: "sma", period: 50 }, { kind: "ma", maType: "sma", period: 200 }]);
   assert.deepEqual(conditionIndicators(["close[-1] > sma(200)[-1]"]).indicators, [{ kind: "ma", maType: "sma", period: 200 }]);
-  assert.deepEqual(conditionIndicators(["rsi(14, input=obv())[-1] < 30"]), { indicators: [{ kind: "builtin", key: "obv", params: {} }], omitted: ["RSI of another series"] });
-  assert.deepEqual(conditionIndicators(["auto_trendline_cross_any(length=10)[-1] == 1"]).omitted, ["AUTO_TRENDLINE_CROSS_ANY"]);
+  // What Charts has no indicator of its own for: the engine's own line, the Alert indicator (step 6, part 2).
+  assert.deepEqual(conditionIndicators(["rsi(14, input=obv())[-1] < 30"]), {
+    indicators: [alertLine("rsi(14, input=obv())"), { kind: "builtin", key: "obv", params: {} }], omitted: [], engine: ["rsi(14, input=obv())"],
+  });
+  assert.deepEqual(conditionIndicators(["auto_trendline_cross_any(length=10)[-1] == 1"]).indicators, [alertLine("auto_trendline_cross_any(length=10)")]);
   // Charts' own HARSI, which the "HARSI (Charts version)" conditions read.
   assert.deepEqual(conditionIndicators(["harsi_charts_flip(period=14, candle_smoothing=1)[-1] == 2"]), {
-    indicators: [{ kind: "registry", id: "harsi", params: { rsiLength: 14, candleSmoothing: 1, stochFit: 80 } }], omitted: [],
+    indicators: [{ kind: "registry", id: "harsi", params: { rsiLength: 14, candleSmoothing: 1, stochFit: 80 } }], omitted: [], engine: [],
   });
   // The other indicators both apps define alike.
   const reg = (c: string) => conditionIndicators([c]).indicators.map((i) => (i.kind === "registry" ? [i.id, ...Object.values(i.params)] : i));
@@ -87,17 +95,18 @@ test("alert conditions → Charts indicators (what prod's alerts use, and the sh
     { kind: "ma", maType: "ema", period: 20, freq: "weekly" }, { kind: "builtin", key: "rsi", params: { period: 14 } },
   ]);
   assert.deepEqual(conditionIndicators(["Close[-1] > kama(length=50)[-1]"]).indicators, [{ kind: "ma", maType: "kama", period: 50 }]);
-  // Settings Charts' version doesn't have: named, not drawn wrong.
-  assert.deepEqual(conditionIndicators(["Close[-1] > alma(20, 0.5, 6)[-1]"]), { indicators: [], omitted: ["ALMA with its own settings"] });
+  // Settings Charts' version doesn't have: not drawn wrong, but as the engine's own line, on the candles.
+  assert.deepEqual(conditionIndicators(["Close[-1] > alma(20, 0.5, 6)[-1]"]), { indicators: [alertLine("alma(20, 0.5, 6)", true)], omitted: [], engine: ["alma(20, 0.5, 6)"] });
   // Add Alert's FRAMA at its default FC and SC is Charts' FRAMA (the same numbers since 2026-12-15); other FC/SC aren't.
   assert.deepEqual(conditionIndicators(["FRAMA(df, length=50, FC=1, SC=198)[-1] < Close[-1]"]).indicators, [{ kind: "ma", maType: "frama", period: 50 }]);
-  assert.deepEqual(conditionIndicators(["FRAMA(df, length=50, FC=4, SC=300)[-1] < Close[-1]"]), { indicators: [], omitted: ["FRAMA with its own settings"] });
-  assert.deepEqual(conditionIndicators(["volume_ratio(20)[-1] > 1.5", "price_above: 150"]).omitted, ["VOLUME_RATIO", "PRICE_ABOVE"]);
+  assert.deepEqual(conditionIndicators(["FRAMA(df, length=50, FC=4, SC=300)[-1] < Close[-1]"]).indicators, [alertLine("FRAMA(df, length=50, FC=4, SC=300)", true)]);
+  // A price level has no line at all: named.
+  assert.deepEqual(conditionIndicators(["volume_ratio(20)[-1] > 1.5", "price_above: 150"]), { indicators: [alertLine("volume_ratio(20)")], omitted: ["PRICE_ABOVE"], engine: ["volume_ratio(20)"] });
 });
 
 test("alert conditions → Charts indicators: the statistics, on the close, at settings Charts' panel takes", () => {
   const reg = (c: string) => conditionIndicators([c]).indicators.map((i) => (i.kind === "registry" ? [i.id, i.params] : i));
-  const omitted = (c: string) => conditionIndicators([c]).omitted;
+  const engine = (c: string) => conditionIndicators([c]).engine;
   // What Add Alert writes for each, and the forms the parser reads (z-scores: input then lookback; the rest: the window).
   assert.deepEqual(reg("zscore(Close, lookback=63)[-1] > 2"), [["zscore", { window: 63 }]]);
   assert.deepEqual(reg("zscore(close, 30)[-1] > 2"), [["zscore", { window: 30 }]]);
@@ -111,14 +120,16 @@ test("alert conditions → Charts indicators: the statistics, on the close, at s
   assert.deepEqual(reg("kurtosis(30)[-1] > 1"), [["kurtosis", { window: 30 }]]);
   assert.deepEqual(reg("entropy(timeperiod=20, bins=8)[-1] > 0.8"), [["entropy", { window: 20, bins: 8 }]]);
   assert.deepEqual(reg("entropy(timeperiod=63)[-1] > 0.8"), [["entropy", { window: 63, bins: 8 }]]);
-  // Charts' reads the chart's close: a statistic of another series isn't drawn.
-  assert.deepEqual(omitted("zscore(rsi(14), lookback=20)[-1] > 2"), ["Z-score of another series"]);
-  assert.deepEqual(omitted("skew(timeperiod=20, input=rsi(14))[-1] > 0"), ["Skew of another series"]);
-  // Settings Charts' panel doesn't take (skew needs 10 bars, Clip % runs 1 to 25) or a smoothed rank: named, not drawn wrong.
-  assert.deepEqual(omitted("skew(timeperiod=5)[-1] > 0"), ["Skew at settings Charts' panel doesn't take"]);
-  assert.deepEqual(omitted("winsor_zscore(Close, lookback=20, limit=0)[-1] > 2"), ["Winsorized z-score at settings Charts' panel doesn't take"]);
-  assert.deepEqual(omitted("zscore(Close, lookback=20.5)[-1] > 2"), ["Z-score at settings Charts' panel doesn't take"]);
-  assert.deepEqual(omitted("percent_rank(timeperiod=252, output_smooth='sma', output_smooth_len=5)[-1] > 80"), ["Percent rank, smoothed"]);
+  // Charts' reads the chart's close: a statistic of another series is the engine's own line.
+  assert.deepEqual(engine("zscore(rsi(14), lookback=20)[-1] > 2"), ["zscore(rsi(14), lookback=20)"]);
+  assert.deepEqual(engine("skew(timeperiod=20, input=rsi(14))[-1] > 0"), ["skew(timeperiod=20, input=rsi(14))"]);
+  // Settings Charts' panel doesn't take (skew needs 10 bars, Clip % runs 1 to 25) or a smoothed rank: not drawn wrong,
+  // the engine's own line.
+  assert.deepEqual(engine("skew(timeperiod=5)[-1] > 0"), ["skew(timeperiod=5)"]);
+  assert.deepEqual(engine("winsor_zscore(Close, lookback=20, limit=0)[-1] > 2"), ["winsor_zscore(Close, lookback=20, limit=0)"]);
+  assert.deepEqual(engine("zscore(Close, lookback=20.5)[-1] > 2"), ["zscore(Close, lookback=20.5)"]);
+  assert.deepEqual(engine("percent_rank(timeperiod=252, output_smooth='sma', output_smooth_len=5)[-1] > 80"), ["percent_rank(timeperiod=252, output_smooth='sma', output_smooth_len=5)"]);
+  assert.deepEqual(engine("zscore(Close, lookback=63)[-1] > 2"), []);
   assert.deepEqual(reg("percent_rank(timeperiod=252, output_smooth='none')[-1] > 80"), [["pctrank", { window: 252 }]]);
 });
 
@@ -147,7 +158,7 @@ test("alert conditions → Charts indicators: the engine's own HARSI, read as th
 test("alert conditions → Charts indicators: Ichimoku, its spans drawn where the engine reads them", () => {
   const ich = (c: string) => {
     const r = conditionIndicators([c]);
-    return r.indicators.length ? r.indicators.map((i) => (i.kind === "registry" ? [i.id, i.params] : i)) : r.omitted;
+    return r.indicators.map((i) => (i.kind === "registry" ? (i.text ? [i.id, i.text.expr] : [i.id, i.params]) : i));
   };
   const P = (conv: number, base: number, spanB: number, displacement: number) => [["ichimoku", { conv, base, spanB, displacement }]];
   // Add Alert's cloud conditions (visual=True): the engine reads the cloud `displacement` bars on, as Charts draws it.
@@ -165,11 +176,13 @@ test("alert conditions → Charts indicators: Ichimoku, its spans drawn where th
   assert.deepEqual(ich("Close[-1] > ichimoku_conversion(conversion_periods=12)[-1]"), P(9, 26, 52, 26));
   // The lagging span (the close): Charts' Chikou, drawn `displacement` bars back beside the close it is compared with.
   assert.deepEqual(ich("ichimoku_lagging(displacement=26, visual=True)[-1] > Close[-27]"), P(9, 26, 52, 26));
-  // Settings Charts' panel doesn't take, a number by position or a keyword the engine doesn't know: the engine's line.
-  assert.deepEqual(ich("Close[-1] > ichimoku_span_b(periods=400, visual=True)[-1]"), ["Ichimoku at settings Charts' panel doesn't take"]);
-  assert.deepEqual(ich("Close[-1] > ichimoku_cloud_top(displacement=26.5, visual=True)[-1]"), ["Ichimoku at settings Charts' panel doesn't take"]);
-  assert.deepEqual(ich("Close[-1] > ichimoku_conversion(12)[-1]"), ["ICHIMOKU_CONVERSION"]);
-  assert.deepEqual(ich("Close[-1] > ichimoku_base(periods=26, offset=2)[-1]"), ["ICHIMOKU_BASE"]);
+  // Settings Charts' panel doesn't take, a number by position or a keyword the engine doesn't know: the engine's line,
+  // on the candles.
+  const own = (e: string) => [["alertexprprice", e]];
+  assert.deepEqual(ich("Close[-1] > ichimoku_span_b(periods=400, visual=True)[-1]"), own("ichimoku_span_b(periods=400, visual=True)"));
+  assert.deepEqual(ich("Close[-1] > ichimoku_cloud_top(displacement=26.5, visual=True)[-1]"), own("ichimoku_cloud_top(displacement=26.5, visual=True)"));
+  assert.deepEqual(ich("Close[-1] > ichimoku_conversion(12)[-1]"), own("ichimoku_conversion(12)"));
+  assert.deepEqual(ich("Close[-1] > ichimoku_base(periods=26, offset=2)[-1]"), own("ichimoku_base(periods=26, offset=2)"));
 });
 
 test("Universal Screener signals → the alert condition Add Alert would save", () => {
@@ -218,20 +231,20 @@ test("the hand-off reads the indicator list (step 5): defaults, bare names, sett
   // MACD's keywords, both spellings.
   assert.deepEqual(ind("macd(fast=8, slow=21, signal=5, type=signal)[-1] > 0").indicators, [{ kind: "builtin", key: "macd", params: { fast: 8, slow: 21, signal: 5 } }]);
   // A bare name the engine knows (Add Alert's TD Combo), not a keyword's value (type=line) or a string.
-  assert.deepEqual(ind("(td_combo[-1] == 13) and (td_combo[-2] != 13)"), { indicators: [{ kind: "registry", id: "tdcombo", params: {} }], omitted: [] });
+  assert.deepEqual(ind("(td_combo[-1] == 13) and (td_combo[-2] != 13)"), { indicators: [{ kind: "registry", id: "tdcombo", params: {} }], omitted: [], engine: [] });
   assert.deepEqual(conditionCalls("macd(12, 26, 9, type=line)[-1] > 0").map((c) => c.name), ["macd"]);
   assert.deepEqual(conditionCalls("ma_distance_pct(50, ma_type='sma')[-1] < 2").map((c) => c.name), ["ma_distance_pct"]);
   // TTM Squeeze has one length: the engine's Keltner length (20 when not given) must be its Bollinger length.
   assert.deepEqual(ind("squeeze_on(20)[-1] == 1").indicators, [{ kind: "registry", id: "ttmsqueeze", params: { length: 20, bbMult: 2, kcMult: 1.5 } }]);
-  assert.deepEqual(ind("squeeze_on(14)[-1] == 1").omitted, ["TTM Squeeze with its own settings"]);
+  assert.deepEqual(ind("squeeze_on(14)[-1] == 1").engine, ["squeeze_on(14)"]);
   assert.deepEqual(ind("squeeze_on(14, 14)[-1] == 1").indicators, [{ kind: "registry", id: "ttmsqueeze", params: { length: 14, bbMult: 2, kcMult: 1.5 } }]);
   // MA Slope: its type is Charts' index; only the averages the fixtures prove.
   assert.deepEqual(ind("ma_slope_curve_slope(50, ma_type='SMA')[-1] > 0").indicators, [{ kind: "registry", id: "maslope", params: { period: 50, lookback: 3, maType: 0 } }]);
-  assert.deepEqual(ind("ma_slope_curve_slope(50, ma_type='HMA')[-1] > 0").omitted, ["MA Slope + Curvature with its own settings"]);
+  assert.deepEqual(ind("ma_slope_curve_slope(50, ma_type='HMA')[-1] > 0").engine, ["ma_slope_curve_slope(50, ma_type='HMA')"]);
   // The Slow Stochastic, as Charts' with %K smoothed by 3.
   assert.deepEqual(ind("slow_stoch_d(9, 5)[-1] < 20").indicators, [{ kind: "registry", id: "slowstoch", params: { kPeriod: 9, dPeriod: 5, slowing: 3 } }]);
-  // Not drawn: an entry the list doesn't call the same.
-  assert.deepEqual(ind("hist_vol(21)[-1] > 0.3").omitted, ["HIST_VOL"]);
+  // An entry the list doesn't call the same: the engine's own line.
+  assert.deepEqual(ind("hist_vol(21)[-1] > 0.3"), { indicators: [alertLine("hist_vol(21)")], omitted: [], engine: ["hist_vol(21)"] });
 });
 
 test("the hand-off reads the indicator list (step 5, part 2): Indicator Response's input, VWAP's switch", () => {
@@ -243,6 +256,7 @@ test("the hand-off reads the indicator list (step 5, part 2): Indicator Response
   assert.deepEqual(ind("ind_response_pctile(harsi_rsi(14), 500)[-1] < 20"), {
     indicators: [resp({ source: 0, period: 14, history: 500, show: 0 }), harsi14],
     omitted: [],
+    engine: [],
   });
   // Each function is one of Charts' Plot choices; the two it doesn't plot still open the indicator.
   for (const [fn, show] of [["ind_response_ratio", 1], ["ind_leg_price_pct", 2], ["ind_leg_move", 3], ["ind_leg_analogs", 4], ["ind_leg_bars", 0], ["ind_leg_dir", 0]] as const) {
@@ -257,20 +271,55 @@ test("the hand-off reads the indicator list (step 5, part 2): Indicator Response
   assert.deepEqual(ind("ind_response_pctile(Close, 500)[-1] < 20").indicators, [resp({ source: 6, history: 500, show: 0 })]);
   assert.deepEqual(ind("ind_response_pctile()[-1] < 20").indicators, [resp({ source: 6, history: 500, show: 0 })]);
   // Not Charts' numbers: an input Charts' Input doesn't offer (a smoothed HARSI RSI, %D, an index of its own), a setting
-  // it has no counterpart for, a history its panel doesn't take.
-  const notOffered = "Indicator Response of a series Charts' Input doesn't offer";
-  assert.ok(ind("ind_response_pctile(harsi_rsi(14, smoothing=3), 500)[-1] < 20").omitted.includes(notOffered));
-  assert.ok(ind("ind_response_pctile(stoch_d(14, 3, 3), 500)[-1] < 20").omitted.includes(notOffered));
-  assert.ok(ind("ind_response_pctile(rsi(14)[-2], 500)[-1] < 20").omitted.includes(notOffered));
-  assert.ok(ind("ind_response_pctile(zscore(rsi(14), lookback=20), 500)[-1] < 20").omitted.includes(notOffered));
-  assert.deepEqual(ind("ind_response_pctile(rsi(14), 500, reversal_mult=2)[-1] < 20").omitted, ["Indicator Response with its own settings"]);
-  assert.deepEqual(ind("ind_response_pctile(rsi(14), 30)[-1] < 20").omitted, ["Indicator Response at settings Charts' panel doesn't take"]);
+  // it has no counterpart for, a history its panel doesn't take. The engine's own line.
+  for (const e of ["ind_response_pctile(harsi_rsi(14, smoothing=3), 500)", "ind_response_pctile(stoch_d(14, 3, 3), 500)", "ind_response_pctile(rsi(14)[-2], 500)",
+    "ind_response_pctile(zscore(rsi(14), lookback=20), 500)", "ind_response_pctile(rsi(14), 500, reversal_mult=2)", "ind_response_pctile(rsi(14), 30)"]) {
+    const r = ind(`${e}[-1] < 20`);
+    assert.ok(r.engine.includes(e) && r.indicators.some((i) => i.kind === "registry" && i.id === "alertexpr" && i.text?.expr === e), e);
+    assert.ok(!r.omitted.some((o) => o.startsWith("Indicator Response")), e);
+  }
+  // The two numbers Charts' Indicator Response doesn't plot: its pane, and the engine's line.
+  assert.deepEqual(ind("ind_leg_bars(harsi_rsi(14), 500)[-1] > 5").engine, ["ind_leg_bars(harsi_rsi(14), 500)"]);
 
   // VWAP: Charts' switch, at its 20 bars (every VWAP condition Add Alert writes).
-  assert.deepEqual(ind("(Close[-1] > vwap(20)[-1]) and (Close[-2] <= vwap(20)[-2])"), { indicators: [{ kind: "flag", field: "vwap" }], omitted: [] });
+  assert.deepEqual(ind("(Close[-1] > vwap(20)[-1]) and (Close[-2] <= vwap(20)[-2])"), { indicators: [{ kind: "flag", field: "vwap" }], omitted: [], engine: [] });
   assert.deepEqual(ind("Close[-1] > vwap()[-1]").indicators, [{ kind: "flag", field: "vwap" }]);
-  assert.deepEqual(ind("Close[-1] > vwap(10)[-1]").omitted, ["VWAP at other settings (Charts' is a switch at fixed ones)"]);
-  // It draws on the chart's own bars: a weekly alert's VWAP isn't opened on a daily chart.
-  assert.deepEqual(ind("Close[-1] > vwap(20)[-1]", "1wk"), { indicators: [], omitted: ["VWAP on weekly bars"] });
+  assert.deepEqual(ind("Close[-1] > vwap(10)[-1]").indicators, [alertLine("vwap(10)", true)]);
+  // The switch draws on the chart's own bars: a weekly alert's VWAP is the engine's, on weekly bars.
+  assert.deepEqual(ind("Close[-1] > vwap(20)[-1]", "1wk"), { indicators: [{ ...alertLine("vwap(20)", true), freq: "weekly" }], omitted: [], engine: ["vwap(20)"] });
 });
 
+
+test("the hand-off draws the rest as the Alert indicator (step 6, part 2)", () => {
+  const ind = (c: string, tf?: string) => conditionIndicators([c], tf);
+  // An engine-only indicator: its own pane, the call as the alert wrote it (case and all).
+  assert.deepEqual(ind("mfi(14)[-1] < 20"), { indicators: [alertLine("mfi(14)")], omitted: [], engine: ["mfi(14)"] });
+  assert.deepEqual(ind("MFI(length=10)[-1] < 20").indicators, [alertLine("MFI(length=10)")]);
+  // In price units (the list's priceUnits): on the candles.
+  assert.deepEqual(ind("vidya(20)[-1] > Close[-1]").indicators, [alertLine("vidya(20)", true)]);
+  assert.deepEqual(ind("Close[-1] > tdst_support()[-1]").indicators, [alertLine("tdst_support()", true)]);
+  // An MA type Charts lacks, from the shorthand: the engine's average at that length.
+  assert.deepEqual(ind("price_above_ma: 200 (VWMA)").indicators, [alertLine("vwma(200)", true)]);
+  // Its timeframe: the alert's, or the operand's own `_weekly`, which the expression leaves out (the chart sends the
+  // weekly bars).
+  assert.deepEqual(ind("mfi(14)[-1] < 20", "1wk").indicators, [{ ...alertLine("mfi(14)"), freq: "weekly" }]);
+  assert.deepEqual(ind("(Close[-1] > sma(50)[-1]) and (mfi(14)_weekly[-1] > 80)", "1d").indicators, [
+    { kind: "ma", maType: "sma", period: 50 }, { ...alertLine("mfi(14)"), freq: "weekly" },
+  ]);
+  // A `_weekly` inside reads the price database's bars, which a chart doesn't send: named, not drawn.
+  assert.deepEqual(ind("zscore(ema(20)_weekly, lookback=20)[-1] > 2"), {
+    indicators: [{ kind: "ma", maType: "ema", period: 20, freq: "weekly" }], omitted: ["Z-score of another series"], engine: [],
+  });
+  // Charts draws the indicator but not the number the condition reads: both, Charts' and the engine's.
+  assert.deepEqual(ind("donchian_width(20)[-1] > 5").indicators, [{ kind: "registry", id: "donchian", params: { period: 20 } }, alertLine("donchian_width(20)")]);
+  assert.deepEqual(ind("Close[-1] > supertrend_upper(10, 3)[-1]").indicators, [{ kind: "registry", id: "supertrend", params: { period: 10, mult: 3 } }, alertLine("supertrend_upper(10, 3)", true)]);
+  // OBV's "!" is where the total starts, not a number Charts leaves out: on Charts' bars it is Charts' own line.
+  assert.deepEqual(ind("obv()[-1] > 0"), { indicators: [{ kind: "builtin", key: "obv", params: {} }], omitted: [], engine: [] });
+  // One line per expression, however many conditions read it; each its own.
+  assert.deepEqual(ind("(mfi(14)[-1] > 20) and (mfi(14)[-2] <= 20) and (cmo(9)[-1] > 0)").engine, ["mfi(14)", "cmo(9)"]);
+  // What has no line (a price level) is still named.
+  assert.deepEqual(ind("price_above: 150"), { indicators: [], omitted: ["PRICE_ABOVE"], engine: [] });
+  // Longer than the engine computes: named.
+  const long = `zscore(Close, lookback=${"1".padStart(400, "0")})`;
+  assert.deepEqual(ind(`${long}[-1] > 2`).engine, []);
+});

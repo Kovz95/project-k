@@ -2,21 +2,26 @@
 // alert pages and for the scan view. What is carried, how, and which line each engine function reads all come from
 // the indicator list (shared/indicatorCatalog.json, `draw`; reit-viz/docs/indicator-set-parity-plan.md §5 step 5):
 // only an entry the list calls `same` is drawn, at the settings the engine reads from the expression, defaults
-// included (stockalert/expr/catalog_draw_test.go reads every one the engine's way). The rest are named in `omitted`,
-// so the hand-off says what it left out. The alert app's own HARSI (harsi_*) is drawn as Charts' "HARSI (alert
+// included (stockalert/expr/catalog_draw_test.go reads every one the engine's way). What Charts can't draw as its own
+// (engine-only, differs, unchecked, settings its panel doesn't take, another series as input) is drawn as the Alert
+// indicator, the engine's own numbers on Charts' bars (step 6): the call as the alert wrote it, on the candles when it
+// is in price units (the list's priceUnits). What even that can't draw is named in `omitted`, so the hand-off says what
+// it left out. The alert app's own HARSI (harsi_*) is drawn as Charts' "HARSI (alert
 // version)", a copy of the engine's; Charts' own HARSI is computed differently, and is what harsi_charts_* reads.
 
 import catalog from "@shared/indicatorCatalog.json";
 import type { HandoffFreq, HandoffIndicator } from "@/lib/chartIndicatorHandoff";
 import { MA_KEYS } from "@/components/ChartPane";
-import { getIndicatorDef } from "@/lib/indicatorRegistry";
+import { ALERT_EXPR_ID, ALERT_EXPR_PRICE_ID, getIndicatorDef } from "@/lib/indicatorRegistry";
 import { BUILTIN_INSTANCE_DEFS } from "@/lib/indicatorInstances";
 import { HARSI_ALERT_MA_TYPES } from "@/lib/harsiAlert";
 
 export interface ConditionIndicators {
   indicators: HandoffIndicator[];
-  /** Indicators in the conditions that Charts doesn't draw, e.g. ["HARSI"]. */
+  /** Indicators in the conditions that Charts doesn't draw at all, e.g. ["PRICE_ABOVE"]. */
   omitted: string[];
+  /** The expressions drawn as Alert indicators (the engine's numbers), e.g. ["mfi(14)"]. */
+  engine: string[];
 }
 
 const MA_SET = new Set<string>(MA_KEYS);
@@ -94,6 +99,8 @@ export interface CatalogEntry {
   draw?: DrawSpec;
 }
 export const CATALOG: readonly CatalogEntry[] = (catalog as unknown as { entries: CatalogEntry[] }).entries;
+/** The engine functions in price units (the list's priceUnits, held to expr.PaneFor by indicator_catalog_test.go). */
+export const PRICE_UNITS: ReadonlySet<string> = new Set((catalog as unknown as { priceUnits: string[] }).priceUnits);
 /** The engine's own aliases (expr/evaluator.go indicatorAliases). */
 export const ENGINE_ALIASES: Readonly<Record<string, string>> = { bb: "bbands", psar: "sar", harsi: "harsi_flip" };
 const BY_ENGINE = new Map(CATALOG.flatMap((e) => (e.engine ?? []).map((f) => [f, e] as const)));
@@ -130,6 +137,8 @@ interface Call {
   named: Record<string, string>;
   /** The `_weekly` on `ema(20)_weekly[-1]`. */
   timeframe?: string;
+  /** The call as the condition wrote it, without its `_weekly` (`mfi(14)`; a bare name is `td_combo()`). */
+  text?: string;
 }
 
 /** The value the engine reads for one setting: its first keyword given, else its position, else its default. A
@@ -251,15 +260,16 @@ function splitArgs(s: string): string[] {
   return out.map((x) => x.trim()).filter(Boolean);
 }
 
-/** Every function call in a (lower-case) condition, the ones inside other calls too. */
-function callsIn(s: string): Call[] {
+/** Every function call in a (lower-case) condition, the ones inside other calls too. `src`: the condition as written
+ *  (the same length), for each call's text. */
+function callsIn(s: string, src: string = s): Call[] {
   const out: Call[] = [];
   const re = /\b([a-z_][a-z0-9_]*)\(/g;
   for (let m = re.exec(s); m; m = re.exec(s)) {
     if (m[1] === "and" || m[1] === "or" || m[1] === "not") continue;
     let depth = 1, end = re.lastIndex;
     for (; end < s.length && depth > 0; end++) depth += s[end] === "(" ? 1 : s[end] === ")" ? -1 : 0;
-    const call: Call = { name: m[1], positional: [], named: {}, timeframe: /^_(hourly|daily|weekly|monthly)\b/.exec(s.slice(end))?.[1] };
+    const call: Call = { name: m[1], positional: [], named: {}, timeframe: /^_(hourly|daily|weekly|monthly)\b/.exec(s.slice(end))?.[1], text: src.slice(m.index, end) };
     for (const a of splitArgs(s.slice(re.lastIndex, end - 1))) {
       const kw = /^([a-z0-9_]+)\s*=\s*(.*)$/.exec(a);
       if (kw) call.named[kw[1]] = kw[2].replace(/["']/g, "");
@@ -273,7 +283,7 @@ function callsIn(s: string): Call[] {
   for (const m of bare.matchAll(/(?<!(?:^|[^=!<>])=\s*)\b([a-z_][a-z0-9_]*)\b(?!\s*\()(?!\s*=(?!=))/g)) {
     const tf = /^(.+?)_(hourly|daily|weekly|monthly)$/.exec(m[1]);
     const name = tf && !catalogEntryOf(m[1]) ? tf[1] : m[1];
-    if (catalogEntryOf(name)) out.push({ name, positional: [], named: {}, ...(tf && name !== m[1] ? { timeframe: tf[2] } : {}) });
+    if (catalogEntryOf(name)) out.push({ name, positional: [], named: {}, text: `${name}()`, ...(tf && name !== m[1] ? { timeframe: tf[2] } : {}) });
   }
   return out;
 }
@@ -363,12 +373,43 @@ export interface ConditionCall {
   drawn: HandoffIndicator | string;
   /** Which of the drawn indicator's lines the function reads (lineOf). */
   line?: string;
+  /** The engine expression for it, when the engine can draw it alone: Open in Charts draws it as the Alert indicator
+   *  where Charts can't draw it as its own (`drawn` a name) or doesn't plot the number it reads (`line` "!…"). */
+  engine?: string;
+}
+
+/** A `!` line about where the total starts, not a number Charts leaves out: on all of Charts' bars the engine's OBV
+ *  starts where Charts' does, so its line would repeat Charts' own. */
+const SAME_ON_CHARTS_BARS: ReadonlySet<string> = new Set(["obv"]);
+
+/** The longest expression the engine computes (compute_series.go maxComputeExprLen). */
+const MAX_ENGINE_EXPR = 400;
+
+/** The call as the engine computes it alone, or undefined: one holding another timeframe's operand (`_weekly` inside)
+ *  would read the price database's bars, which the engine refuses on a chart's. */
+function engineExpr(c: Call): string | undefined {
+  const t = c.text?.trim();
+  if (!t || t.length > MAX_ENGINE_EXPR || /_(hourly|daily|weekly|monthly)\b/i.test(t)) return undefined;
+  return t;
 }
 
 const callDrawing = (c: Call, anyStatus = false): ConditionCall => {
   const line = lineOf(c.name, c);
-  return { name: c.name, ...(c.timeframe ? { timeframe: c.timeframe } : {}), drawn: drawn(c, anyStatus), ...(line !== undefined ? { line } : {}) };
+  const engine = engineExpr(c);
+  return {
+    name: c.name,
+    ...(c.timeframe ? { timeframe: c.timeframe } : {}),
+    drawn: drawn(c, anyStatus),
+    ...(line !== undefined ? { line } : {}),
+    ...(engine ? { engine } : {}),
+  };
 };
+
+/** The Alert indicator for an engine expression: on the candles when the function is in price units. */
+export function alertIndicatorFor(name: string, expr: string): HandoffIndicator {
+  const id = PRICE_UNITS.has(ENGINE_ALIASES[name] ?? name) ? ALERT_EXPR_PRICE_ID : ALERT_EXPR_ID;
+  return { kind: "registry", id, params: {}, text: { expr } };
+}
 
 /** One engine operand (`bbands(20, 2, type='lower')`): its Charts indicator and line, at any status the list has a
  *  draw for (scripts/indicator-parity-fixture.ts draws a `differs` entry too, to show where it differs). */
@@ -381,7 +422,8 @@ export function operandDrawing(expr: string): ConditionCall | undefined {
 
 /** Every indicator one condition reads (transforms left out, the shorthand forms spelled out). */
 export function conditionCalls(raw: string): ConditionCall[] {
-  const lower = raw.trim().toLowerCase();
+  const src = raw.trim();
+  const lower = src.toLowerCase();
   if (!lower) return [];
   // The shorthand forms (stockalert/expr/catalog.go): MACD is 12/26/9, the bands 20 / 2.
   if (/^macd_(bullish_crossover|bearish_crossover|histogram_positive)\b/.test(lower)) {
@@ -392,7 +434,7 @@ export function conditionCalls(raw: string): ConditionCall[] {
   }
   const ma = (type: string, period: number): ConditionCall => {
     const t = type.toLowerCase();
-    return { name: t, drawn: MA_SET.has(t) ? { kind: "ma", maType: t, period } : t.toUpperCase(), line: "ma" };
+    return { name: t, drawn: MA_SET.has(t) ? { kind: "ma", maType: t, period } : t.toUpperCase(), line: "ma", ...(catalogEntryOf(t) ? { engine: `${t}(${period})` } : {}) };
   };
   // "price_above_ma: 200 (SMA)", "ma_crossover: 50 > 200"
   const price = /^price_(?:above|below|cross_above|cross_below)_ma:\s*(\d+)\s*(?:\(\s*(\w+)\s*\))?/.exec(lower);
@@ -402,7 +444,8 @@ export function conditionCalls(raw: string): ConditionCall[] {
   const rsi = /^rsi_(oversold|overbought)\b(?:.*\((\d+)\))?/.exec(lower);
   if (rsi) return [{ name: "rsi", drawn: { kind: "builtin", key: "rsi", params: { period: num(rsi[2], 14) } }, line: "rsi" }];
 
-  const calls = callsIn(lower);
+  // Each call's text from the condition as written (the same length: conditions are ASCII).
+  const calls = callsIn(lower, src.length === lower.length ? src : lower);
   if (calls.length) return calls.filter((c) => !TRANSFORMS.has(c.name)).map((c) => callDrawing(c));
   const name = /^([a-z_]+?)(?:_(?:hourly|daily|weekly|monthly))?(?:\(|:|\[|\s|$)/.exec(lower)?.[1];
   return name && !["close", "open", "high", "low", "volume"].includes(name) ? [{ name, drawn: name.toUpperCase() }] : [];
@@ -411,6 +454,7 @@ export function conditionCalls(raw: string): ConditionCall[] {
 export function conditionIndicators(conditions: string[], timeframe?: string): ConditionIndicators {
   const out: HandoffIndicator[] = [];
   const omitted = new Set<string>();
+  const engine = new Set<string>();
   const add = (d: HandoffIndicator, tf: string | undefined = timeframe) => {
     const freq = timeframeFreq(tf);
     const withFreq = freq ? { ...d, freq } : d;
@@ -420,11 +464,19 @@ export function conditionIndicators(conditions: string[], timeframe?: string): C
   for (const raw of conditions) {
     for (const c of conditionCalls(raw)) {
       const freq = timeframeFreq(c.timeframe ?? timeframe);
-      if (typeof c.drawn === "string") omitted.add(c.drawn);
-      // A switch (VWAP) draws on the chart's own bars: it has no weekly or monthly form.
-      else if (c.drawn.kind === "flag" && freq) omitted.add(`${catalogEntryOf(c.name)?.label ?? c.name.toUpperCase()} on ${freq} bars`);
-      else add(c.drawn, c.timeframe ?? timeframe);
+      // Charts' own, or why not. A switch (VWAP) draws on the chart's own bars: it has no weekly or monthly form.
+      const notOwn = typeof c.drawn === "string" ? c.drawn
+        : c.drawn.kind === "flag" && freq ? `${catalogEntryOf(c.name)?.label ?? c.name.toUpperCase()} on ${freq} bars`
+          : null;
+      if (typeof c.drawn !== "string" && notOwn === null) add(c.drawn, c.timeframe ?? timeframe);
+      // The engine's own line where Charts' isn't it, or doesn't plot the number the condition reads.
+      if (notOwn !== null || (c.line?.startsWith("!") && !SAME_ON_CHARTS_BARS.has(c.name))) {
+        if (c.engine) {
+          add(alertIndicatorFor(c.name, c.engine), c.timeframe ?? timeframe);
+          engine.add(c.engine);
+        } else if (notOwn !== null) omitted.add(notOwn);
+      }
     }
   }
-  return { indicators: out, omitted: [...omitted] };
+  return { indicators: out, omitted: [...omitted], engine: [...engine] };
 }

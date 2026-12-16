@@ -141,8 +141,8 @@ first line still names the Next file they came from. How it fits together:
     (`same`, `differs` with how, `unchecked`, or one side only with why). A new indicator on either side fails CI
     until it is listed: `stockalert/expr/indicator_catalog_test.go` (engine) and `indicator-catalog` (Charts). Every
     condition the Add Alert builder offers is run by the engine (`ui_conditions_test.go`) from
-    `stockalert/expr/testdata/ui_conditions.json`: after changing a condition, its defaults (`addDefaults.ts`) or the
-    catalog, rewrite it with `npx tsx --tsconfig tsconfig.json scripts/ui-conditions-fixture.ts --write`. A condition
+    `stockalert/expr/testdata/ui_conditions.json`: after changing a condition, its defaults (`addDefaults.ts`), the
+    catalog or the Charts hand-off (`condition-indicators.ts`), rewrite it with `npx tsx --tsconfig tsconfig.json scripts/ui-conditions-fixture.ts --write`. A condition
     must write a comparison, never a bare value. `same` and `differs` are proven by numbers:
     `stockalert/expr/testdata/indicator_parity.json` holds the line Charts draws for 176 engine expressions, from Charts'
     own code (`scripts/indicator-parity-fixture.ts --write`), and `indicator_parity_test.go` fails when the engine's
@@ -161,6 +161,10 @@ first line still names the Next file they came from. How it fits together:
     setting (`textParams`, per instance `text`; a hand-off `registry` entry may carry `text`), and `ownCandles` gives it
     the stock's own candles. What the bars lack (closes only, no volume) is refused with the reason, never made up. Its
     list entry has status `bridge`. Tests: `alert-indicator` and `go test ./apps/grpc/price_service` (`TestComputeSeries*`).
+    Open in Charts (step 6 part 2) opens every condition Charts can't draw as its own as one, the call as the alert wrote it
+    (`conditionIndicators`' `engine`; on the candles when the list's `priceUnits`, held to `expr.PaneFor`, says so), and names
+    only what has no line. `ui_conditions.json` carries each condition's (`alertIndicators`) and `ui_conditions_test.go`
+    computes them. The scan view keeps its own engine lines: they are read on the scan's windows.
   - Tests: `condition-bridge`, `inbox-screens` and `screener-alert-conditions`
     (`npx tsx --test reit-viz/scripts/<name>.test.ts`).
 - The Inbox pop-out (`reit-viz/docs/inbox-popout-plan.md`): `?popout=inbox`

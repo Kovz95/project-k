@@ -27,6 +27,12 @@ type uiConditionsFile struct {
 		ID         string `json:"id"`
 		Label      string `json:"label"`
 		Expression string `json:"expression"`
+		// What viz's Open in Charts draws as the Alert indicator for it (the engine's own line), and whether on
+		// the candles.
+		AlertIndicators []struct {
+			Expr    string `json:"expr"`
+			OnPrice bool   `json:"onPrice"`
+		} `json:"alertIndicators"`
 	} `json:"conditions"`
 }
 
@@ -163,4 +169,73 @@ func holdCount(ev *Evaluator, series []*indicator.OHLCV, expression string, ends
 		}
 	}
 	return held, checked, nil
+}
+
+// Open in Charts draws what Charts has no indicator of its own for as the Alert indicator: the expression is computed
+// by PriceService.ComputeSeries (apps/grpc/price_service/compute_series.go computeOne) on the chart's bars. Each one
+// the hand-off writes for a condition here is computed the same way, and goes where the engine says its numbers belong:
+// on the candles (alertexprprice) only when they are in price units.
+func TestUIConditionsAlertIndicatorsCompute(t *testing.T) {
+	raw, err := os.ReadFile("testdata/ui_conditions.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f uiConditionsFile
+	if err := json.Unmarshal(raw, &f); err != nil {
+		t.Fatal(err)
+	}
+	_, series := loadVizParity(t)
+	data := series[0]
+	ev := NewEvaluator(indicator.NewDefaultRegistry())
+	n := 0
+	for _, c := range f.Conditions {
+		for _, a := range c.AlertIndicators {
+			n++
+			where := c.ID + ": " + a.Expr
+			op, err := ParseWholeOperand(a.Expr)
+			switch {
+			case err != nil:
+				t.Errorf("%s: the engine can't read it: %v", where, err)
+				continue
+			case op.ArithOp != "" || op.IsNum || op.Specifier != -1:
+				t.Errorf("%s: not one series (arithmetic, a number or an index)", where)
+				continue
+			case nestedTimeframe(op) != "":
+				t.Errorf("%s: reads _%s bars, which a chart doesn't send", where, nestedTimeframe(op))
+				continue
+			}
+			vals, err := ev.ComputeOperandSeries(data, op, nil)
+			if err != nil {
+				t.Errorf("%s: %v", where, err)
+				continue
+			}
+			if len(vals) != data.Len() {
+				t.Errorf("%s: %d values for %d bars", where, len(vals), data.Len())
+			}
+			if pane, _ := PaneFor(op.Indicator); (pane == "price") != a.OnPrice {
+				t.Errorf("%s: the hand-off puts it %s, the engine's pane is %q", where, map[bool]string{true: "on the candles", false: "in a pane"}[a.OnPrice], pane)
+			}
+		}
+	}
+	if n < 100 {
+		t.Fatalf("only %d Alert indicators in testdata/ui_conditions.json", n)
+	}
+}
+
+// nestedTimeframe is the first `_<tf>` suffix in the operand or one nested in it.
+func nestedTimeframe(op *Operand) string {
+	if op == nil {
+		return ""
+	}
+	if op.Timeframe != "" {
+		return op.Timeframe
+	}
+	for _, v := range op.Params {
+		if inner, ok := v.(*Operand); ok {
+			if tf := nestedTimeframe(inner); tf != "" {
+				return tf
+			}
+		}
+	}
+	return ""
 }

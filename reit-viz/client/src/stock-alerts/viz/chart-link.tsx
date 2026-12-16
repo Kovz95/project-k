@@ -3,8 +3,10 @@
 // this instead.) A click opens the alert's ticker (or ratio) on viz's Charts
 // page as a research view (lib/chartIndicatorHandoff): the user's own layout is
 // parked, Charts shows "← Back", the indicators viz draws the same way as the
-// alert app (viz/condition-indicators.ts) are added, and the trigger gets a
-// marker.
+// alert app (viz/condition-indicators.ts) are added, the rest as the Alert
+// indicator (the engine's own numbers on Charts' bars, step 6 part 2), and the
+// trigger gets a marker. What has no line at all (a price level) is named in
+// the research view's label.
 
 import * as React from "react";
 import { LineChart } from "lucide-react";
