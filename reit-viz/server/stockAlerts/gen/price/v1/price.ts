@@ -542,6 +542,58 @@ export interface GetIndicatorSeriesResponse {
 }
 
 /**
+ * ComputeSeriesRequest asks the alert engine for the series of some expressions on
+ * bars the caller sends, not the price database's: viz's "Alert indicator" sends a
+ * Charts pane's own bars (resampled to weekly or monthly when the indicator is set
+ * to), so Charts can draw any engine function on any series it shows.
+ */
+export interface ComputeSeriesRequest {
+  /** one per bar, oldest first: YYYY-MM-DD, or RFC3339 (UTC) for intraday bars */
+  times: string[];
+  open: number[];
+  high: number[];
+  low: number[];
+  close: number[];
+  /** empty = the bars have none (see no_volume) */
+  volume: number[];
+  /** engine operands: "mfi(14)", "zscore(rsi(14), lookback=20)" */
+  expressions: string[];
+  /**
+   * The bars are a line's closes standing in as candles (open = high = low =
+   * close, no volume). An expression whose numbers depend on more than the
+   * closes is then refused rather than computed on made-up candles.
+   */
+  closesOnly: boolean;
+  /**
+   * The candles are real but have no volume (an index, a source without it); so
+   * is an empty volume. An expression whose numbers depend on volume is then
+   * refused rather than computed on zeros.
+   */
+  noVolume: boolean;
+}
+
+/** ComputedSeries is one expression's series, or why it has none. */
+export interface ComputedSeries {
+  /** as sent */
+  expression: string;
+  /** the engine's name for it (as GetIndicatorSeries labels a line) */
+  label: string;
+  /** aligned to the bars; NaN where it has no reading */
+  values: number[];
+  /** "price" when it is in price units, else its oscillator pane id */
+  pane: string;
+  /** set (and values empty) when it can't be computed on these bars */
+  error: string;
+}
+
+export interface ComputeSeriesResponse {
+  /** one per expression, in order */
+  series: ComputedSeries[];
+  /** set when the request itself is refused */
+  errorMessage: string;
+}
+
+/**
  * GetResponseAnalogsRequest asks, for one ticker and one condition that uses an
  * ind_response_* / ind_leg_* operand, which historical indicator legs were the
  * analogs behind the latest bar's value, and how price responded in each.
@@ -6302,6 +6354,490 @@ export const GetIndicatorSeriesResponse: MessageFns<GetIndicatorSeriesResponse> 
   },
 };
 
+function createBaseComputeSeriesRequest(): ComputeSeriesRequest {
+  return {
+    times: [],
+    open: [],
+    high: [],
+    low: [],
+    close: [],
+    volume: [],
+    expressions: [],
+    closesOnly: false,
+    noVolume: false,
+  };
+}
+
+export const ComputeSeriesRequest: MessageFns<ComputeSeriesRequest> = {
+  encode(message: ComputeSeriesRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.times) {
+      writer.uint32(10).string(v!);
+    }
+    writer.uint32(18).fork();
+    for (const v of message.open) {
+      writer.double(v);
+    }
+    writer.join();
+    writer.uint32(26).fork();
+    for (const v of message.high) {
+      writer.double(v);
+    }
+    writer.join();
+    writer.uint32(34).fork();
+    for (const v of message.low) {
+      writer.double(v);
+    }
+    writer.join();
+    writer.uint32(42).fork();
+    for (const v of message.close) {
+      writer.double(v);
+    }
+    writer.join();
+    writer.uint32(50).fork();
+    for (const v of message.volume) {
+      writer.double(v);
+    }
+    writer.join();
+    for (const v of message.expressions) {
+      writer.uint32(58).string(v!);
+    }
+    if (message.closesOnly !== false) {
+      writer.uint32(64).bool(message.closesOnly);
+    }
+    if (message.noVolume !== false) {
+      writer.uint32(72).bool(message.noVolume);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ComputeSeriesRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseComputeSeriesRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.times.push(reader.string());
+          continue;
+        }
+        case 2: {
+          if (tag === 17) {
+            message.open.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 18) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.open.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 3: {
+          if (tag === 25) {
+            message.high.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 26) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.high.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 4: {
+          if (tag === 33) {
+            message.low.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 34) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.low.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 5: {
+          if (tag === 41) {
+            message.close.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 42) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.close.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 6: {
+          if (tag === 49) {
+            message.volume.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 50) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.volume.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 7: {
+          if (tag !== 58) {
+            break;
+          }
+
+          message.expressions.push(reader.string());
+          continue;
+        }
+        case 8: {
+          if (tag !== 64) {
+            break;
+          }
+
+          message.closesOnly = reader.bool();
+          continue;
+        }
+        case 9: {
+          if (tag !== 72) {
+            break;
+          }
+
+          message.noVolume = reader.bool();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ComputeSeriesRequest {
+    return {
+      times: globalThis.Array.isArray(object?.times) ? object.times.map((e: any) => globalThis.String(e)) : [],
+      open: globalThis.Array.isArray(object?.open) ? object.open.map((e: any) => globalThis.Number(e)) : [],
+      high: globalThis.Array.isArray(object?.high) ? object.high.map((e: any) => globalThis.Number(e)) : [],
+      low: globalThis.Array.isArray(object?.low) ? object.low.map((e: any) => globalThis.Number(e)) : [],
+      close: globalThis.Array.isArray(object?.close) ? object.close.map((e: any) => globalThis.Number(e)) : [],
+      volume: globalThis.Array.isArray(object?.volume) ? object.volume.map((e: any) => globalThis.Number(e)) : [],
+      expressions: globalThis.Array.isArray(object?.expressions)
+        ? object.expressions.map((e: any) => globalThis.String(e))
+        : [],
+      closesOnly: isSet(object.closesOnly)
+        ? globalThis.Boolean(object.closesOnly)
+        : isSet(object.closes_only)
+        ? globalThis.Boolean(object.closes_only)
+        : false,
+      noVolume: isSet(object.noVolume)
+        ? globalThis.Boolean(object.noVolume)
+        : isSet(object.no_volume)
+        ? globalThis.Boolean(object.no_volume)
+        : false,
+    };
+  },
+
+  toJSON(message: ComputeSeriesRequest): unknown {
+    const obj: any = {};
+    if (message.times?.length) {
+      obj.times = message.times;
+    }
+    if (message.open?.length) {
+      obj.open = message.open;
+    }
+    if (message.high?.length) {
+      obj.high = message.high;
+    }
+    if (message.low?.length) {
+      obj.low = message.low;
+    }
+    if (message.close?.length) {
+      obj.close = message.close;
+    }
+    if (message.volume?.length) {
+      obj.volume = message.volume;
+    }
+    if (message.expressions?.length) {
+      obj.expressions = message.expressions;
+    }
+    if (message.closesOnly !== false) {
+      obj.closesOnly = message.closesOnly;
+    }
+    if (message.noVolume !== false) {
+      obj.noVolume = message.noVolume;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ComputeSeriesRequest>, I>>(base?: I): ComputeSeriesRequest {
+    return ComputeSeriesRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ComputeSeriesRequest>, I>>(object: I): ComputeSeriesRequest {
+    const message = createBaseComputeSeriesRequest();
+    message.times = object.times?.map((e) => e) || [];
+    message.open = object.open?.map((e) => e) || [];
+    message.high = object.high?.map((e) => e) || [];
+    message.low = object.low?.map((e) => e) || [];
+    message.close = object.close?.map((e) => e) || [];
+    message.volume = object.volume?.map((e) => e) || [];
+    message.expressions = object.expressions?.map((e) => e) || [];
+    message.closesOnly = object.closesOnly ?? false;
+    message.noVolume = object.noVolume ?? false;
+    return message;
+  },
+};
+
+function createBaseComputedSeries(): ComputedSeries {
+  return { expression: "", label: "", values: [], pane: "", error: "" };
+}
+
+export const ComputedSeries: MessageFns<ComputedSeries> = {
+  encode(message: ComputedSeries, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.expression !== "") {
+      writer.uint32(10).string(message.expression);
+    }
+    if (message.label !== "") {
+      writer.uint32(18).string(message.label);
+    }
+    writer.uint32(26).fork();
+    for (const v of message.values) {
+      writer.double(v);
+    }
+    writer.join();
+    if (message.pane !== "") {
+      writer.uint32(34).string(message.pane);
+    }
+    if (message.error !== "") {
+      writer.uint32(42).string(message.error);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ComputedSeries {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseComputedSeries();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.expression = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.label = reader.string();
+          continue;
+        }
+        case 3: {
+          if (tag === 25) {
+            message.values.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 26) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.values.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 4: {
+          if (tag !== 34) {
+            break;
+          }
+
+          message.pane = reader.string();
+          continue;
+        }
+        case 5: {
+          if (tag !== 42) {
+            break;
+          }
+
+          message.error = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ComputedSeries {
+    return {
+      expression: isSet(object.expression) ? globalThis.String(object.expression) : "",
+      label: isSet(object.label) ? globalThis.String(object.label) : "",
+      values: globalThis.Array.isArray(object?.values) ? object.values.map((e: any) => globalThis.Number(e)) : [],
+      pane: isSet(object.pane) ? globalThis.String(object.pane) : "",
+      error: isSet(object.error) ? globalThis.String(object.error) : "",
+    };
+  },
+
+  toJSON(message: ComputedSeries): unknown {
+    const obj: any = {};
+    if (message.expression !== "") {
+      obj.expression = message.expression;
+    }
+    if (message.label !== "") {
+      obj.label = message.label;
+    }
+    if (message.values?.length) {
+      obj.values = message.values;
+    }
+    if (message.pane !== "") {
+      obj.pane = message.pane;
+    }
+    if (message.error !== "") {
+      obj.error = message.error;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ComputedSeries>, I>>(base?: I): ComputedSeries {
+    return ComputedSeries.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ComputedSeries>, I>>(object: I): ComputedSeries {
+    const message = createBaseComputedSeries();
+    message.expression = object.expression ?? "";
+    message.label = object.label ?? "";
+    message.values = object.values?.map((e) => e) || [];
+    message.pane = object.pane ?? "";
+    message.error = object.error ?? "";
+    return message;
+  },
+};
+
+function createBaseComputeSeriesResponse(): ComputeSeriesResponse {
+  return { series: [], errorMessage: "" };
+}
+
+export const ComputeSeriesResponse: MessageFns<ComputeSeriesResponse> = {
+  encode(message: ComputeSeriesResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.series) {
+      ComputedSeries.encode(v!, writer.uint32(10).fork()).join();
+    }
+    if (message.errorMessage !== "") {
+      writer.uint32(18).string(message.errorMessage);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ComputeSeriesResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseComputeSeriesResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.series.push(ComputedSeries.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.errorMessage = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): ComputeSeriesResponse {
+    return {
+      series: globalThis.Array.isArray(object?.series) ? object.series.map((e: any) => ComputedSeries.fromJSON(e)) : [],
+      errorMessage: isSet(object.errorMessage)
+        ? globalThis.String(object.errorMessage)
+        : isSet(object.error_message)
+        ? globalThis.String(object.error_message)
+        : "",
+    };
+  },
+
+  toJSON(message: ComputeSeriesResponse): unknown {
+    const obj: any = {};
+    if (message.series?.length) {
+      obj.series = message.series.map((e) => ComputedSeries.toJSON(e));
+    }
+    if (message.errorMessage !== "") {
+      obj.errorMessage = message.errorMessage;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<ComputeSeriesResponse>, I>>(base?: I): ComputeSeriesResponse {
+    return ComputeSeriesResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ComputeSeriesResponse>, I>>(object: I): ComputeSeriesResponse {
+    const message = createBaseComputeSeriesResponse();
+    message.series = object.series?.map((e) => ComputedSeries.fromPartial(e)) || [];
+    message.errorMessage = object.errorMessage ?? "";
+    return message;
+  },
+};
+
 function createBaseGetResponseAnalogsRequest(): GetResponseAnalogsRequest {
   return { ticker: "", timeframe: 0, condition: "", barTime: "" };
 }
@@ -11997,6 +12533,14 @@ export const PriceServiceDefinition = {
       responseStream: false,
       options: {},
     },
+    computeSeries: {
+      name: "ComputeSeries",
+      requestType: ComputeSeriesRequest,
+      requestStream: false,
+      responseType: ComputeSeriesResponse,
+      responseStream: false,
+      options: {},
+    },
     getResponseAnalogs: {
       name: "GetResponseAnalogs",
       requestType: GetResponseAnalogsRequest,
@@ -12118,6 +12662,10 @@ export interface PriceServiceImplementation<CallContextExt = {}> {
     request: GetIndicatorSeriesRequest,
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<GetIndicatorSeriesResponse>>;
+  computeSeries(
+    request: ComputeSeriesRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<ComputeSeriesResponse>>;
   getResponseAnalogs(
     request: GetResponseAnalogsRequest,
     context: CallContext & CallContextExt,
@@ -12202,6 +12750,10 @@ export interface PriceServiceClient<CallOptionsExt = {}> {
     request: DeepPartial<GetIndicatorSeriesRequest>,
     options?: CallOptions & CallOptionsExt,
   ): Promise<GetIndicatorSeriesResponse>;
+  computeSeries(
+    request: DeepPartial<ComputeSeriesRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<ComputeSeriesResponse>;
   getResponseAnalogs(
     request: DeepPartial<GetResponseAnalogsRequest>,
     options?: CallOptions & CallOptionsExt,

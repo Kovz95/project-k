@@ -39,7 +39,8 @@ import {
   computeStochastic,
   rollingAutocorrOfSeries,
 } from "@/lib/indicators";
-import { atrLine, candlesUnder, indicatorBars, obvLine, sourceNote, stochLines, vwapLine, VWAP_PERIOD } from "@/lib/candleIndicators";
+import { atrLine, candlesUnder, indicatorBars, obvLine, sourceNote, stochLines, volumesOf, vwapLine, VWAP_PERIOD } from "@/lib/candleIndicators";
+import { useAlertSeriesRev } from "@/stock-alerts/viz/alert-series/alert-series";
 import type { HASmoothConfig, OhlcBar } from "@/lib/indicators";
 import { rollingZScoreOfSeries, rollingPercentileOfSeries } from "@/lib/quantIndicators";
 import {
@@ -50,6 +51,8 @@ import {
   resolveParams,
   resolveParamList,
   resampleIndicatorBars,
+  ALERT_EXPR_ID,
+  ALERT_EXPR_PRICE_ID,
   type RegistryIndicatorState,
 } from "@/lib/indicatorRegistry";
 import { INDICATOR_COLORS } from "@/lib/chartColors";
@@ -1319,6 +1322,8 @@ function SubIndicatorChart({
   const subTransform = txSetting.t;
   const subTransformWindow = txSetting.w;
   const setTx = (s: SubTransformSetting) => (onTransformSetting ? onTransformSetting(s) : setLocalTransform(s));
+  // An Alert indicator pane draws again when the engine's answer arrives (stock-alerts/viz/alert-series).
+  const alertRev = useAlertSeriesRev(indKey === ALERT_EXPR_ID);
 
   // Create chart + populate data (recreated when deps change)
   useEffect(() => {
@@ -1854,8 +1859,12 @@ function SubIndicatorChart({
         const eff = effectiveFreq(frequency, inst);
         // Close-only indicators still work on panes without real OHLC (ratios,
         // derived series) via synthesized o=h=l=c bars from the primary series.
-        const regBars: OhlcBar[] =
-          ohlcBars.length > 0
+        // An ownCandles def (the Alert indicator) reads the stock's own candles and volume, as the alert engine does,
+        // and is told when a line's closes stand in instead (ctx.source).
+        const own = regDef.ownCandles ? candleBarsFor(eff) : null;
+        const regBars: OhlcBar[] = own
+          ? own.bars.filter((b) => Number.isFinite(b.close))
+          : ohlcBars.length > 0
             ? (freqSources && eff ? freqSources.ohlc(eff) : ohlcBars)
             : regDef.worksOnCloseOnly
               ? ((freqSources && eff ? freqSources.close(eff) : closeData) as { time: string; value: number }[])
@@ -1897,6 +1906,8 @@ function SubIndicatorChart({
               },
               refLine: instIdx === 0 && iv === instValues[0] ? drawRefLine : () => {},
               ...(regDef.components?.length ? { hiddenParts: new Set(inst.hiddenParts ?? []) } : {}),
+              ...(inst.text ? { text: inst.text } : {}),
+              ...(own ? { source: { candles: own.candles, volume: own.candles && volumesOf(regBars) !== null } } : {}),
             },
             regBars,
             p2,
@@ -2273,7 +2284,7 @@ function SubIndicatorChart({
       chartRef.current = null;
       try { chart.remove(); } catch {}
     };
-  }, [closeData, ohlcBars, ownCandles, fullDates, spacerTimes, activeIndicators, type, indKey, instances, freqSources, baseLabel, lookbackEntries, parentChart, IC, gridColor, gridVertColor, gridMinorColor, frequency, overlayDef, sourceData, sourceLineLabel, onPrimaryData, subTransform, subTransformWindow, supplied]);
+  }, [closeData, ohlcBars, ownCandles, fullDates, spacerTimes, activeIndicators, type, indKey, instances, freqSources, baseLabel, lookbackEntries, parentChart, IC, gridColor, gridVertColor, gridMinorColor, frequency, overlayDef, sourceData, sourceLineLabel, onPrimaryData, subTransform, subTransformWindow, supplied, alertRev]);
 
   // Toolbar "Labels"/"Px line" state applied to the LIVE series (no rebuild):
   // runs after the creation effect (definition order) so a fresh chart gets
@@ -2500,6 +2511,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   const seriesMapRef = useRef<Map<string, ISeriesApi<any>>>(new Map());
   const { colors: IC, widths: IC_W, styles: IC_S, opacities: IC_O, gradients: IC_G } = useIndicatorColors();
   const indicatorSeriesRef = useRef<ISeriesApi<any>[]>([]);
+  // Alert indicators on the candles draw again when the engine's answer arrives (stock-alerts/viz/alert-series).
+  const alertOverlayRev = useAlertSeriesRev(getInstances(activeIndicators, ALERT_EXPR_PRICE_ID).length > 0);
   // Hover lookback-window primitive. The main series persists across
   // indicator re-renders, so the primitive must be explicitly detached from
   // its anchor before each re-render (unlike overlay-series primitives that
@@ -5237,12 +5250,17 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
           if (!def.renderOverlay) continue;
           const insts = getInstances(activeIndicators, def.id);
           insts.forEach((inst, ii) => {
-            let bars = def.worksOnCloseOnly ? closeBars : realBars;
+            // An ownCandles def (the Alert indicator) reads the stock's own candles and volume, as the alert engine
+            // does, and is told when the line's closes stand in instead (ctx.source).
+            const own = def.ownCandles ? indicatorBars(closeData, ownCandles) : null;
+            let bars = own ? own.bars.filter((b) => Number.isFinite(b.close)) : def.worksOnCloseOnly ? closeBars : realBars;
             if (!bars.length) return;
             // Per-instance compute frequency (weekly/monthly resample), one
             // resample per freq shared across overlay defs.
             const f = inst.freq === "weekly" || inst.freq === "monthly" ? inst.freq : undefined;
-            if (f) {
+            if (f && own) {
+              bars = resampleIndicatorBars(bars, f);
+            } else if (f) {
               const cached = (ovlResampleCache[f] ??= {
                 real: realBars.length ? resampleIndicatorBars(realBars, f) : [],
                 close: closeBars.length ? resampleIndicatorBars(closeBars, f) : [],
@@ -5270,6 +5288,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
                   indicatorSeriesRef.current.push(s);
                 },
                 ...(def.components?.length ? { hiddenParts: new Set(inst.hiddenParts ?? []) } : {}),
+                ...(inst.text ? { text: inst.text } : {}),
+                ...(own ? { source: { candles: own.candles, volume: own.candles && volumesOf(bars) !== null } } : {}),
               };
               const regSt: RegistryIndicatorState = { enabled: true, params: inst.params };
               def.renderOverlay!(instOctx, bars, resolveParams(def, regSt, (chartConfig as { frequency?: string }).frequency ?? "daily"));
@@ -5828,7 +5848,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         data: seriesPoints(s),
       })));
     }
-  }, [paneSeries, freqPaneSeries, ohlcData, freqOhlcData, paneFreq, seriesFreqEff, activeTicker, compare, chartConfig, activeIndicators, chartReady, earningsDates, exDivDates, macroEventLines, fyBoundaryLines, heldFrom, dataTransform, zScoreWindow, showQuarterShading, regimeBands, colorByData, IC, IC_W, IC_S, IC_O, IC_G, detectorOhlc, autoTrendlineResults, tvAnchorIdx, tvAnchorDate, srLevelResults, fibLevelResults, patternResults, patternBars, keyBreakMarkers, keyLinesOnly]);
+  }, [paneSeries, freqPaneSeries, ohlcData, freqOhlcData, paneFreq, seriesFreqEff, activeTicker, compare, chartConfig, activeIndicators, alertOverlayRev, chartReady, earningsDates, exDivDates, macroEventLines, fyBoundaryLines, heldFrom, dataTransform, zScoreWindow, showQuarterShading, regimeBands, colorByData, IC, IC_W, IC_S, IC_O, IC_G, detectorOhlc, autoTrendlineResults, tvAnchorIdx, tvAnchorDate, srLevelResults, fibLevelResults, patternResults, patternBars, keyBreakMarkers, keyLinesOnly]);
 
   // Toolbar "Labels" toggle: hide/show the right-axis last-value badges +
   // price lines on every series in this pane. Runs AFTER the render effect

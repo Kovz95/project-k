@@ -159,6 +159,8 @@ var overlayIndicators = map[string]bool{
 	// Moving averages
 	"sma": true, "ema": true, "hma": true, "wma": true, "rma": true,
 	"frama": true, "kama": true, "lsma": true, "slsma": true, "t3": true,
+	"dema": true, "tema": true, "alma": true, "trima": true, "vwma": true, "zlema": true,
+	"vidya": true, "mcginley": true, "kalman": true, "linear_reg": true, "vwap": true,
 	// Robust location (price-scale, like a moving average)
 	"rolling_median": true,
 	// Bands / stops / channels (price-scale lines)
@@ -166,6 +168,8 @@ var overlayIndicators = map[string]bool{
 	"sar":              true,
 	"supertrend_upper": true, "supertrend_lower": true, "supertrend_line": true,
 	"donchian_upper": true, "donchian_lower": true, "donchian_basis": true,
+	"keltner_upper": true, "keltner_middle": true, "keltner_lower": true,
+	"tdst_resistance": true, "tdst_support": true,
 	"ichimoku_conversion": true, "ichimoku_base": true, "ichimoku_span_a": true,
 	"ichimoku_span_b": true, "ichimoku_lagging": true,
 	"ichimoku_cloud_top": true, "ichimoku_cloud_bottom": true,

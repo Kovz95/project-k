@@ -376,6 +376,44 @@ message GetIndicatorSeriesResponse {
   int32 scan_start = 5;
 }
 
+// --- ComputeSeries: the engine's functions on bars the caller holds ---
+
+// ComputeSeriesRequest asks the alert engine for the series of some expressions on
+// bars the caller sends, not the price database's: viz's "Alert indicator" sends a
+// Charts pane's own bars (resampled to weekly or monthly when the indicator is set
+// to), so Charts can draw any engine function on any series it shows.
+message ComputeSeriesRequest {
+  repeated string times = 1;        // one per bar, oldest first: YYYY-MM-DD, or RFC3339 (UTC) for intraday bars
+  repeated double open = 2;
+  repeated double high = 3;
+  repeated double low = 4;
+  repeated double close = 5;
+  repeated double volume = 6;       // empty = the bars have none (see no_volume)
+  repeated string expressions = 7;  // engine operands: "mfi(14)", "zscore(rsi(14), lookback=20)"
+  // The bars are a line's closes standing in as candles (open = high = low =
+  // close, no volume). An expression whose numbers depend on more than the
+  // closes is then refused rather than computed on made-up candles.
+  bool closes_only = 8;
+  // The candles are real but have no volume (an index, a source without it); so
+  // is an empty volume. An expression whose numbers depend on volume is then
+  // refused rather than computed on zeros.
+  bool no_volume = 9;
+}
+
+// ComputedSeries is one expression's series, or why it has none.
+message ComputedSeries {
+  string expression = 1;            // as sent
+  string label = 2;                 // the engine's name for it (as GetIndicatorSeries labels a line)
+  repeated double values = 3;       // aligned to the bars; NaN where it has no reading
+  string pane = 4;                  // "price" when it is in price units, else its oscillator pane id
+  string error = 5;                 // set (and values empty) when it can't be computed on these bars
+}
+
+message ComputeSeriesResponse {
+  repeated ComputedSeries series = 1;  // one per expression, in order
+  string error_message = 2;            // set when the request itself is refused
+}
+
 // --- Response-analog detail (the past legs behind an ind_response_* value) ---
 
 // GetResponseAnalogsRequest asks, for one ticker and one condition that uses an
@@ -804,6 +842,7 @@ service PriceService {
   rpc RunScan(RunScanRequest) returns (RunScanResponse);
   rpc GetConditionHistory(GetConditionHistoryRequest) returns (GetConditionHistoryResponse);
   rpc GetIndicatorSeries(GetIndicatorSeriesRequest) returns (GetIndicatorSeriesResponse);
+  rpc ComputeSeries(ComputeSeriesRequest) returns (ComputeSeriesResponse);
   rpc GetResponseAnalogs(GetResponseAnalogsRequest) returns (GetResponseAnalogsResponse);
   rpc UpdatePrices(UpdatePricesRequest) returns (stream UpdatePricesProgress);
   rpc PreviewDeleteTicker(PreviewDeleteTickerRequest) returns (PreviewDeleteTickerResponse);

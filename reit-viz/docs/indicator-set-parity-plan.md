@@ -9,7 +9,9 @@ Its third, the statistics, is live (PR #37; a prod probe, 17/17). Its fourth, HA
 and the checker, 167/167). Its fifth, Ichimoku, is live (PR #39; a prod probe, 15/15, and the checker, 167/167). Its
 last, the warm-up, is live (PR #40; a prod probe, 17/17, and the checker, 167/167). Step 5's first part, the hand-off and
 the scan view reading the list, is live (PR #43; a prod probe, 20/20, and the checker, 167/167). Its second, Indicator
-Response and VWAP, is built, not deployed (§5). Steps 6 to 9 are not started.
+Response and VWAP, is live (PR #44; a prod probe, 21/21, and the checker, 167/167). Step 6's first part, the Alert
+indicator on Charts, is built, not deployed (§5). Its second part (Open in Charts draws engine-only conditions as Alert
+indicators) and steps 7 to 9 are not started.
 
 ## 1. Goal
 
@@ -476,6 +478,43 @@ because pairs have no volume.
      - `expr_test.go`: `harsi_rsi` is RSI − 50 on every bar.
 6. **Engine-only on Charts (A1):** `PriceService.ComputeSeries(bars, expression)` and the "Alert indicator" entry, with
    per-instance W/M (Charts resamples, then sends).
+
+   **Part 1, as built: the Alert indicator.** Any alert-engine expression, drawn on Charts with the engine's own numbers.
+   - **The engine** (`stockalert/apps/grpc/price_service/compute_series.go`): `ComputeSeries` takes a pane's bars (times,
+     OHLC, volume) and up to 8 expressions, and returns each one's series on those bars, its label and its pane
+     (`expr.PaneFor`: "price" when it is in price units), or why there is none. At most 50,000 bars and 400 characters an
+     expression. It refuses, with the reason: a typo or more after the operand (`expr.ParseWholeOperand`; the lenient
+     `ParseOperand` read `rsi(14)[-1] < 30` as `rsi(14)`), arithmetic (draw each side), a number, an index (`[-2]`), and
+     a `_weekly`-style suffix (that reads the price database's own bars: set the indicator's timeframe instead).
+   - **What the bars lack is refused, never made up.** `closes_only` (a ratio or derived line, closes standing in as
+     candles) and `no_volume` (or empty volume: an index) make the engine compute each expression again on the same
+     bars with candles or volume made up around them; a series that moves reads what isn't there and is refused ("it
+     reads volume, and these bars have none"). So RSI draws on a ratio, MFI doesn't.
+   - **Price units.** `overlayIndicators` (`expr/series.go`) gained the MAs, Keltner and TDST lines it lacked (DEMA, TEMA,
+     ALMA, TRIMA, VWMA, ZLEMA, VIDYA, McGinley, Kalman, linear regression, VWAP, …). That also moves them onto the price
+     pane in the scan view; firing is unchanged. A test reads every Moving averages entry of the list.
+   - **viz:** `vizActions/alert-series-actions.ts` (`computeAlertSeries`, 60 s), and the store
+     `client/src/stock-alerts/viz/alert-series/alert-series.ts`: answers kept by expression and bars (a hash of every
+     bar; 64 kept), one call per bars for the expressions asked in one tick (8 a call), a refusal kept, a call that
+     failed asked again after 30 s. Charts draws synchronously, so a pane draws nothing until the answer comes, then
+     draws again (`useAlertSeriesRev` in its effect's dependencies). Hourly bars go as RFC3339 UTC.
+   - **Charts:** two registry entries, `alertexpr` ("Alert indicator", its own pane) and `alertexprprice` ("Alert
+     indicator (on price)", only a series in price units), category "Alert engine". A registry def can now have text
+     settings (`textParams`, kept per instance in `text`, through `setInstances` and the legacy registry slot) and read
+     the stock's own candles (`ownCandles`: ChartPane gives it `candleBarsFor` / `indicatorBars`, resampled for an
+     instance's W/M, and `ctx.source` says whether they are candles and have volume). It is not offered to draw on another
+     indicator's line (`REG_OVERLAY_EXCLUDE`).
+   - **The panel** (`AlertExprField.tsx`): the expression (drawn on Enter or leaving the box), a list of every engine-only
+     and differs function as a bare call, and the engine's answer or reason under it.
+   - **The list:** one entry, `alert_indicator`, with a new status, `bridge` (a Charts key with no engine names; both
+     catalog tests accept it). A hand-off `registry` entry can carry `text` (`{ kind: "registry", id: "alertexpr",
+     params: {}, text: { expr: "mfi(14)" } }`); ChartArea applies it.
+   - Tests: `compute_series_test.go` (the engine's own line for 8 expressions, every engine-only function's bare call
+     draws, closes only, no volume, every refusal, hourly times); `alert-indicator` (the request, the store with a fake
+     engine, both entries' drawing, the instance text, the field's list and note), in `deploy-stack.yml`.
+
+   **Part 2 (next):** Open in Charts (`viz/condition-indicators.ts`) and the scan view draw an engine-only or differs
+   condition as an Alert indicator, where today they draw nothing or the scan's own line.
 7. **Pairs (D1).**
 8. **Charts-only into the Scanner (B1)**, in batches of about five, each with fixtures and its picker entry.
 9. **The pickers (F1).**

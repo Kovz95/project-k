@@ -86,8 +86,13 @@ Converts tokens into `Operand` and `Comparison` structs.
 **Public functions you call:**
 
 ```go
-// Parse a single operand (one side of a comparison)
+// Parse a single operand (one side of a comparison). Lenient: it stops after the
+// operand and ignores what follows ("rsi(14)[-1] < 30" reads as rsi(14)[-1]).
 op, err := expr.ParseOperand("RSI(14)[-1]")
+
+// The same, but an error when anything follows the operand: for input that
+// should be one operand only (PriceService.ComputeSeries, Charts' Alert indicator).
+op, err := expr.ParseWholeOperand("mfi(14)")
 
 // Parse a full condition like "RSI(14)[-1] < 30"
 comp, err := expr.ParseCondition("RSI(14)[-1] < 30")

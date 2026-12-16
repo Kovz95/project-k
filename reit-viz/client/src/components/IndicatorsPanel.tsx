@@ -68,6 +68,7 @@ import PatternsPanel from "./PatternsPanel";
 import { Hinted, HintExplainer } from "@/components/Hinted";
 import "@/lib/hints/indicatorsPanel";
 import { indHint } from "@/lib/hints/indicatorsPanel";
+import { AlertExprField } from "@/stock-alerts/viz/alert-series/AlertExprField";
 
 // ── Indicator sets: named ActiveIndicators snapshots, server-synced ──────
 // Saved from whichever pane is selected; applying writes the whole set onto
@@ -541,6 +542,7 @@ export function InstanceRows({
   presets = [],
   multiParamKey,
   components,
+  textParams,
   frequency,
 }: {
   indKey: string;
@@ -557,6 +559,8 @@ export function InstanceRows({
   multiParamKey?: string;
   /** Per-instance show/hide-able sub-parts (Ichimoku lines/cloud …). */
   components?: IndicatorDef["components"];
+  /** Text settings (the Alert indicator's expression), edited per instance under its row. */
+  textParams?: IndicatorDef["textParams"];
   /** The chart's own bar frequency — labels the "Chart" option ("Chart (D)"). */
   frequency?: string;
 }) {
@@ -576,8 +580,11 @@ export function InstanceRows({
     const last = instances[instances.length - 1];
     const p = last ? { ...last.params } : defaultsFor();
     if (firstParamValue !== undefined && params.length > 0) p[params[0].key] = firstParamValue;
+    const text = textParams?.length
+      ? { ...Object.fromEntries(textParams.map((t) => [t.key, t.default])), ...(last?.text ?? {}) }
+      : undefined;
     // Own pane by default: no `pane` field ⇒ group = its own iid.
-    onChange([...instances, { iid: nextIid(instances), params: p }]);
+    onChange([...instances, { iid: nextIid(instances), params: p, ...(text ? { text } : {}) }]);
   };
   const removeInstance = (i: number) => onChange(instances.filter((_, j) => j !== i));
 
@@ -729,6 +736,16 @@ export function InstanceRows({
                 {instanceLabel(indKey, inst)}
               </span>
             </div>
+            {textParams?.map((tp) => (
+              <AlertExprField
+                key={tp.key}
+                value={inst.text?.[tp.key] ?? tp.default}
+                placeholder={tp.placeholder}
+                onPrice={!showPane}
+                onCommit={(v) => setInst(i, { text: { ...(inst.text ?? {}), [tp.key]: v } })}
+                testid={`inst-text-${indKey}-${i}-${tp.key}`}
+              />
+            ))}
             {components && components.length > 0 && (
               <div className="flex flex-wrap gap-1 items-center" data-testid={`inst-components-${indKey}-${i}`}>
                 {components.map((c) => {
@@ -1193,7 +1210,13 @@ export function RegistryIndicatorControls({
                           def.id,
                           on
                             ? lastInstRef.current[def.id] ??
-                              [{ iid: "i1", params: { ...resolveParams(def, st, frequency) } }]
+                              [{
+                                iid: "i1",
+                                params: { ...resolveParams(def, st, frequency) },
+                                ...(def.textParams?.length
+                                  ? { text: { ...Object.fromEntries(def.textParams.map((t) => [t.key, t.default])), ...(st?.text ?? {}) } }
+                                  : {}),
+                              }]
                             : [],
                         )
                       }
@@ -1214,6 +1237,7 @@ export function RegistryIndicatorControls({
                     showPane={def.renderTarget === "pane"}
                     multiParamKey={def.multiInstanceParam}
                     components={def.components}
+                    textParams={def.textParams}
                     frequency={frequency}
                   />
                 )}

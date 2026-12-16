@@ -11,7 +11,7 @@ import { registerHints, type ExplainerCatalog, type Hint, type HintCatalog, type
 export const HINT_PAGE: HintPageSpec = {
   name: "Indicators panel",
   prefix: "shared-ind",
-  files: ["client/src/components/IndicatorsPanel.tsx"],
+  files: ["client/src/components/IndicatorsPanel.tsx", "client/src/stock-alerts/viz/alert-series/AlertExprField.tsx"],
 };
 
 const CHROME_MASTER =
@@ -178,6 +178,10 @@ export const IND_HINTS: HintCatalog = {
   "shared-ind-param": {
     does: "Parameter of this instance; recomputes as you type. Each instance keeps its own value.",
     read: "The default shown for a fresh instance already reflects the chart's bar frequency where the indicator declares one.",
+  },
+  "shared-ind-alert-expr": {
+    does: "Any alert-engine expression (mfi(14), vidya(), zscore(rsi(14), lookback=20)), computed by the alert engine itself on this chart's bars: the numbers a scan or an alert would get. Press Enter to draw it; the list offers the engine's functions Charts has no indicator of its own for.",
+    read: "Under the box: the engine's name for the line, or why it has none (a typo, another timeframe's bars, volume these bars don't have).",
   },
   "shared-ind-component": {
     does: "Show or hide this part of the indicator (one line or fill of a multi-line indicator such as Ichimoku) for this instance only.",

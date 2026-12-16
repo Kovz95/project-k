@@ -34,6 +34,8 @@ export interface IndicatorInstance {
   iid: string;
   /** Param values; arrays only for a registry def's multiInstanceParam. */
   params: Record<string, number | number[]>;
+  /** Text settings (a registry def's textParams): the Alert indicator's expression. */
+  text?: Record<string, string>;
   /** Compute frequency — absent = the chart's own bars. */
   freq?: InstFreq;
   /** Pane-group id. Absent = own pane (group = iid); set = merged into that
@@ -126,6 +128,14 @@ export function chartFreqLabel(chartFreq?: string): string {
   return tag ? `Chart (${tag})` : "Chart";
 }
 
+/** Text settings as stored: strings only, at most 400 characters each (the engine reads no more); none = undefined. */
+export function textOf(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) if (typeof v === "string") out[k] = v.slice(0, 400);
+  return Object.keys(out).length ? out : undefined;
+}
+
 function sanitize(list: IndicatorInstance[]): IndicatorInstance[] {
   const out: IndicatorInstance[] = [];
   for (const i of list) {
@@ -138,9 +148,11 @@ function sanitize(list: IndicatorInstance[]): IndicatorInstance[] {
         if (a.length) params[k] = a;
       }
     }
+    const text = textOf(i.text);
     out.push({
       iid: i.iid,
       params,
+      ...(text ? { text } : {}),
       ...(normFreq(i.freq) ? { freq: normFreq(i.freq) } : {}),
       ...(typeof i.pane === "string" && i.pane ? { pane: i.pane } : {}),
       ...(Array.isArray(i.hiddenParts) && i.hiddenParts.length ? { hiddenParts: i.hiddenParts.filter((p) => typeof p === "string") } : {}),
@@ -186,7 +198,8 @@ export function getInstances(ind: ActiveIndicators, key: string): IndicatorInsta
     default: {
       const st = ind.registry?.[key];
       if (!st?.enabled) return [];
-      return [L("L", { ...(st.params ?? {}) }, normFreq(st.freq), st.hiddenParts)];
+      const text = textOf(st.text);
+      return [{ ...L("L", { ...(st.params ?? {}) }, normFreq(st.freq), st.hiddenParts), ...(text ? { text } : {}) }];
     }
   }
 }
@@ -263,6 +276,7 @@ export function setInstances(ind: ActiveIndicators, key: string, list: Indicator
         reg[key] = {
           enabled: true,
           params: { ...f.params },
+          ...(f.text ? { text: { ...f.text } } : {}),
           ...(f.freq ? { freq: f.freq } : {}),
           ...(f.hiddenParts?.length ? { hiddenParts: f.hiddenParts } : {}),
         };
@@ -333,9 +347,15 @@ export function instanceLabel(key: string, inst: IndicatorInstance): string {
     if (typeof v === "number" && Number.isFinite(v)) vals.push(String(v));
     else if (Array.isArray(v) && v.length) vals.push(v.join("/"));
   }
+  // A text setting (the Alert indicator's expression) names the instance better than any number.
+  let named = false;
+  for (const t of getIndicatorDef(key)?.textParams ?? []) {
+    const v = inst.text?.[t.key]?.trim();
+    if (v) { vals.unshift(v); named = true; }
+  }
   const shown = key === "macd" || key === "stochastic" ? vals : vals.slice(0, 1);
   const sfx = freqSuffix(normFreq(inst.freq));
-  return `${base}${shown.length ? " " + shown.join(",") : ""}${sfx ? (shown.length ? sfx : " " + sfx) : ""}`;
+  return `${base}${shown.length ? " " + shown.join(",") : ""}${sfx ? (shown.length && !named ? sfx : " " + sfx) : ""}`;
 }
 
 // ── Sidebar "Current Layout" chip deletion ──

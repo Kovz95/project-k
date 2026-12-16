@@ -75,7 +75,8 @@ test("entries have unique ids and the fields their status needs", () => {
     assert.ok(!ids.has(e.id), `duplicate id ${e.id}`);
     ids.add(e.id);
     assert.ok(e.label && e.group, `${e.id} needs a label and a group`);
-    if (e.status === "differs" || e.status === "never") assert.ok(e.note, `${e.id} is ${e.status}: say how or why in its note`);
+    if (e.status === "differs" || e.status === "never" || e.status === "bridge") assert.ok(e.note, `${e.id} is ${e.status}: say how or why in its note`);
+    if (e.status === "bridge") assert.ok(!e.engine?.length && e.charts?.length, `${e.id} is a bridge: Charts keys only (it draws any engine expression)`);
   }
 });
 
