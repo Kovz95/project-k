@@ -10,8 +10,8 @@ and the checker, 167/167). Its fifth, Ichimoku, is live (PR #39; a prod probe, 1
 last, the warm-up, is live (PR #40; a prod probe, 17/17, and the checker, 167/167). Step 5's first part, the hand-off and
 the scan view reading the list, is live (PR #43; a prod probe, 20/20, and the checker, 167/167). Its second, Indicator
 Response and VWAP, is live (PR #44; a prod probe, 21/21, and the checker, 167/167). Step 6's first part, the Alert
-indicator on Charts, is built, not deployed (§5). Its second part (Open in Charts draws engine-only conditions as Alert
-indicators) and steps 7 to 9 are not started.
+indicator on Charts, is live (PR #45; a prod probe, 22/22, and the checker, 167/167). Its second part, Open in Charts
+drawing the rest as Alert indicators, is built, not deployed (§5). Steps 7 to 9 are not started.
 
 ## 1. Goal
 
@@ -513,8 +513,28 @@ because pairs have no volume.
      draws, closes only, no volume, every refusal, hourly times); `alert-indicator` (the request, the store with a fake
      engine, both entries' drawing, the instance text, the field's list and note), in `deploy-stack.yml`.
 
-   **Part 2 (next):** Open in Charts (`viz/condition-indicators.ts`) and the scan view draw an engine-only or differs
-   condition as an Alert indicator, where today they draw nothing or the scan's own line.
+   **Part 2, as built: Open in Charts draws the rest as the Alert indicator.**
+   - `conditionIndicators` (`viz/condition-indicators.ts`) still opens Charts' own indicator wherever the list says
+     `same` and Charts' panel takes the settings. What it used to name in `omitted` and leave out (engine-only, differs
+     and unchecked entries, settings Charts' panel doesn't take, another series as the input, an MA type Charts lacks,
+     VWAP on weekly bars) is now the Alert indicator for the call as the alert wrote it (`text: { expr: "mfi(14)" }`),
+     at the alert's timeframe or the operand's own `_weekly` (left out of the expression: the chart sends weekly bars).
+   - Where Charts draws the indicator but not the number the condition reads (a `!` line in the list's `draw`: Donchian's
+     width, one SuperTrend band, MA Slope's curvature and turns, Indicator Response's leg bars and direction), both are
+     opened. OBV's `!` is where the running total starts, which on Charts' own bars is the same: Charts' OBV only.
+   - On the candles (`alertexprprice`) when the function is in price units, else its own pane. Which are is the list's
+     new `priceUnits` (48 functions), which `indicator_catalog_test.go` holds to `expr.PaneFor`.
+   - Still named in `omitted`: what has no line (a price level, `price_above: 150`), an operand with a `_weekly` inside
+     (it reads the price database's bars, which a chart doesn't send), and an expression over 400 characters. The
+     result's `engine` lists the expressions handed over; Charts' toast names them "Alert mfi(14)".
+   - `ui_conditions.json` now carries each condition's Alert indicators (`alertIndicators`: 267 for 259 of the 564), and
+     `ui_conditions_test.go` computes each one as `ComputeSeries` does and checks its place.
+   - **The scan view is unchanged, on purpose.** It already draws the engine's line wherever Charts' isn't the same, read
+     bar by bar on the window the scan loaded: the scan's own numbers. An Alert indicator computes once over every bar
+     Charts has, which for a function that depends on where it starts (an EMA's warm-up, a running total) can differ from
+     what the scan saw.
+   - Tests: `stock-alerts-crosslinks` (the hand-off), `indicator-catalog` (the fixture is current),
+     `ui_conditions_test.go` and `indicator_catalog_test.go` (`priceUnits`).
 7. **Pairs (D1).**
 8. **Charts-only into the Scanner (B1)**, in batches of about five, each with fixtures and its picker entry.
 9. **The pickers (F1).**

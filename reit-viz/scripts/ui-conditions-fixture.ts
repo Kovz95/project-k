@@ -14,6 +14,8 @@ import { resolveParamsForAdd } from "@/stock-alerts/app/alerts/add/_components/a
 import { conditionEntryToExpression, type ConditionCategory, type ConditionEntry, type ConditionParams } from "@/stock-alerts/app/alerts/add/_components/types";
 import { MA_SLOPE_MA_TYPES, MA_TYPES } from "@/stock-alerts/lib/indicator-library";
 import { BUILT_IN_SCANNER_TEMPLATES } from "@/stock-alerts/viz/scanner-templates";
+import { conditionIndicators } from "@/stock-alerts/viz/condition-indicators";
+import { ALERT_EXPR_ID, ALERT_EXPR_PRICE_ID } from "@/lib/indicatorRegistry";
 
 export const UI_FIXTURE = path.resolve(import.meta.dirname, "../../stockalert/expr/testdata/ui_conditions.json");
 
@@ -40,6 +42,18 @@ export interface UiCondition {
   id: string;
   label: string;
   expression: string;
+  /** What Open in Charts draws as the Alert indicator for it (the engine's own line), and whether on the candles:
+   *  ui_conditions_test.go computes each as PriceService.ComputeSeries would, and checks the place. */
+  alertIndicators?: { expr: string; onPrice: boolean }[];
+}
+
+/** The condition with the Alert indicators Open in Charts hands over for it. */
+function withAlertIndicators(c: UiCondition): UiCondition {
+  const alertIndicators = conditionIndicators([c.expression]).indicators.flatMap((i) =>
+    i.kind === "registry" && (i.id === ALERT_EXPR_ID || i.id === ALERT_EXPR_PRICE_ID) && i.text?.expr
+      ? [{ expr: i.text.expr, onPrice: i.id === ALERT_EXPR_PRICE_ID }]
+      : []);
+  return alertIndicators.length ? { ...c, alertIndicators } : c;
 }
 
 function write(category: string, type: string, params: Partial<ConditionParams>): string {
@@ -74,10 +88,10 @@ export function uiConditions(): UiCondition[] {
 }
 
 export function fixtureText(): string {
-  const conditions = uiConditions();
+  const conditions = uiConditions().map(withAlertIndicators);
   const empty = conditions.filter((c) => !c.expression.trim());
   if (empty.length) throw new Error(`these write nothing; give them a setting in TEST_SETTINGS: ${empty.map((c) => c.id).join(", ")}`);
-  const note = "Written by reit-viz/scripts/ui-conditions-fixture.ts --write. Every condition Add Alert and the Scanner can write; ui_conditions_test.go runs each.";
+  const note = "Written by reit-viz/scripts/ui-conditions-fixture.ts --write. Every condition Add Alert and the Scanner can write; ui_conditions_test.go runs each, and computes the Alert indicators Open in Charts draws for it.";
   return JSON.stringify({ note, conditions }, null, 1) + "\n";
 }
 

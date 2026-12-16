@@ -103,6 +103,7 @@ import { consumeResearchOrigin, goBackToResearch } from "@/lib/researchReturn";
 import { consumeIndicatorHandoff, writeIndicatorHandoff, handoffSeriesLabel } from "@/lib/chartIndicatorHandoff";
 import { getMaLines, setMaLines, MA_KEYS, type MaKey } from "./ChartPane";
 import { nextIid } from "@/lib/indicatorInstances";
+import { ALERT_EXPR_ID, ALERT_EXPR_PRICE_ID } from "@/lib/indicatorRegistry";
 import { requestOverlaySource, withoutOverlay } from "@/lib/indicatorLines";
 import { Input } from "@/components/ui/input";
 import DateInput from "@/components/DateInput";
@@ -1350,7 +1351,8 @@ export default function ChartArea({
             && Object.entries(text ?? {}).every(([k, v]) => i.text?.[k]?.trim() === v.trim());
           if (!list.some(same)) list.push({ iid: nextIid(list), params, ...(text ? { text } : {}), ...(freq ? { freq } : {}) });
           ind = setInstances(ind, key, list);
-          labels.push(`${key} ${[...Object.values(text ?? {}), ...Object.values(params)].join("/")}${freq ? ` ${freq[0].toUpperCase()}` : ""}`);
+          const named = key === ALERT_EXPR_ID || key === ALERT_EXPR_PRICE_ID ? "Alert" : key;
+          labels.push(`${named} ${[...Object.values(text ?? {}), ...Object.values(params)].join("/")}${freq ? ` ${freq[0].toUpperCase()}` : ""}`);
           applied++;
         }
       } catch (e) {

@@ -1,5 +1,5 @@
 {
- "note": "Written by reit-viz/scripts/ui-conditions-fixture.ts --write. Every condition Add Alert and the Scanner can write; ui_conditions_test.go runs each.",
+ "note": "Written by reit-viz/scripts/ui-conditions-fixture.ts --write. Every condition Add Alert and the Scanner can write; ui_conditions_test.go runs each, and computes the Alert indicators Open in Charts draws for it.",
  "conditions": [
   {
    "id": "price/price_above",
@@ -49,7 +49,13 @@
   {
    "id": "moving_average/price_above_ma/RMA",
    "label": "Price Above MA (RMA)",
-   "expression": "price_above_ma: 20 (RMA)"
+   "expression": "price_above_ma: 20 (RMA)",
+   "alertIndicators": [
+    {
+     "expr": "rma(20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_above_ma/HMA",
@@ -69,7 +75,13 @@
   {
    "id": "moving_average/price_above_ma/TRIMA",
    "label": "Price Above MA (TRIMA)",
-   "expression": "price_above_ma: 20 (TRIMA)"
+   "expression": "price_above_ma: 20 (TRIMA)",
+   "alertIndicators": [
+    {
+     "expr": "trima(20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_above_ma/KAMA",
@@ -94,7 +106,13 @@
   {
    "id": "moving_average/price_above_ma/VWMA",
    "label": "Price Above MA (VWMA)",
-   "expression": "price_above_ma: 20 (VWMA)"
+   "expression": "price_above_ma: 20 (VWMA)",
+   "alertIndicators": [
+    {
+     "expr": "vwma(20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_above_ma/ALMA",
@@ -104,17 +122,35 @@
   {
    "id": "moving_average/price_above_ma/ZLEMA",
    "label": "Price Above MA (ZLEMA)",
-   "expression": "price_above_ma: 20 (ZLEMA)"
+   "expression": "price_above_ma: 20 (ZLEMA)",
+   "alertIndicators": [
+    {
+     "expr": "zlema(20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_above_ma/VIDYA",
    "label": "Price Above MA (VIDYA)",
-   "expression": "price_above_ma: 20 (VIDYA)"
+   "expression": "price_above_ma: 20 (VIDYA)",
+   "alertIndicators": [
+    {
+     "expr": "vidya(20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_above_ma/MCGINLEY",
    "label": "Price Above MA (MCGINLEY)",
-   "expression": "price_above_ma: 20 (MCGINLEY)"
+   "expression": "price_above_ma: 20 (MCGINLEY)",
+   "alertIndicators": [
+    {
+     "expr": "mcginley(20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_below_ma/SMA",
@@ -134,7 +170,13 @@
   {
    "id": "moving_average/price_below_ma/RMA",
    "label": "Price Below MA (RMA)",
-   "expression": "price_below_ma: 20 (RMA)"
+   "expression": "price_below_ma: 20 (RMA)",
+   "alertIndicators": [
+    {
+     "expr": "rma(20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_below_ma/HMA",
@@ -154,7 +196,13 @@
   {
    "id": "moving_average/price_below_ma/TRIMA",
    "label": "Price Below MA (TRIMA)",
-   "expression": "price_below_ma: 20 (TRIMA)"
+   "expression": "price_below_ma: 20 (TRIMA)",
+   "alertIndicators": [
+    {
+     "expr": "trima(20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_below_ma/KAMA",
@@ -179,7 +227,13 @@
   {
    "id": "moving_average/price_below_ma/VWMA",
    "label": "Price Below MA (VWMA)",
-   "expression": "price_below_ma: 20 (VWMA)"
+   "expression": "price_below_ma: 20 (VWMA)",
+   "alertIndicators": [
+    {
+     "expr": "vwma(20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_below_ma/ALMA",
@@ -189,17 +243,35 @@
   {
    "id": "moving_average/price_below_ma/ZLEMA",
    "label": "Price Below MA (ZLEMA)",
-   "expression": "price_below_ma: 20 (ZLEMA)"
+   "expression": "price_below_ma: 20 (ZLEMA)",
+   "alertIndicators": [
+    {
+     "expr": "zlema(20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_below_ma/VIDYA",
    "label": "Price Below MA (VIDYA)",
-   "expression": "price_below_ma: 20 (VIDYA)"
+   "expression": "price_below_ma: 20 (VIDYA)",
+   "alertIndicators": [
+    {
+     "expr": "vidya(20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_below_ma/MCGINLEY",
    "label": "Price Below MA (MCGINLEY)",
-   "expression": "price_below_ma: 20 (MCGINLEY)"
+   "expression": "price_below_ma: 20 (MCGINLEY)",
+   "alertIndicators": [
+    {
+     "expr": "mcginley(20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_cross_above_ma/SMA",
@@ -219,7 +291,13 @@
   {
    "id": "moving_average/price_cross_above_ma/RMA",
    "label": "Price Cross Above MA (RMA)",
-   "expression": "price_cross_above_ma: 20 (RMA)"
+   "expression": "price_cross_above_ma: 20 (RMA)",
+   "alertIndicators": [
+    {
+     "expr": "rma(20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_cross_above_ma/HMA",
@@ -239,7 +317,13 @@
   {
    "id": "moving_average/price_cross_above_ma/TRIMA",
    "label": "Price Cross Above MA (TRIMA)",
-   "expression": "price_cross_above_ma: 20 (TRIMA)"
+   "expression": "price_cross_above_ma: 20 (TRIMA)",
+   "alertIndicators": [
+    {
+     "expr": "trima(20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_cross_above_ma/KAMA",
@@ -264,7 +348,13 @@
   {
    "id": "moving_average/price_cross_above_ma/VWMA",
    "label": "Price Cross Above MA (VWMA)",
-   "expression": "price_cross_above_ma: 20 (VWMA)"
+   "expression": "price_cross_above_ma: 20 (VWMA)",
+   "alertIndicators": [
+    {
+     "expr": "vwma(20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_cross_above_ma/ALMA",
@@ -274,17 +364,35 @@
   {
    "id": "moving_average/price_cross_above_ma/ZLEMA",
    "label": "Price Cross Above MA (ZLEMA)",
-   "expression": "price_cross_above_ma: 20 (ZLEMA)"
+   "expression": "price_cross_above_ma: 20 (ZLEMA)",
+   "alertIndicators": [
+    {
+     "expr": "zlema(20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_cross_above_ma/VIDYA",
    "label": "Price Cross Above MA (VIDYA)",
-   "expression": "price_cross_above_ma: 20 (VIDYA)"
+   "expression": "price_cross_above_ma: 20 (VIDYA)",
+   "alertIndicators": [
+    {
+     "expr": "vidya(20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_cross_above_ma/MCGINLEY",
    "label": "Price Cross Above MA (MCGINLEY)",
-   "expression": "price_cross_above_ma: 20 (MCGINLEY)"
+   "expression": "price_cross_above_ma: 20 (MCGINLEY)",
+   "alertIndicators": [
+    {
+     "expr": "mcginley(20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_cross_below_ma/SMA",
@@ -304,7 +412,13 @@
   {
    "id": "moving_average/price_cross_below_ma/RMA",
    "label": "Price Cross Below MA (RMA)",
-   "expression": "price_cross_below_ma: 20 (RMA)"
+   "expression": "price_cross_below_ma: 20 (RMA)",
+   "alertIndicators": [
+    {
+     "expr": "rma(20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_cross_below_ma/HMA",
@@ -324,7 +438,13 @@
   {
    "id": "moving_average/price_cross_below_ma/TRIMA",
    "label": "Price Cross Below MA (TRIMA)",
-   "expression": "price_cross_below_ma: 20 (TRIMA)"
+   "expression": "price_cross_below_ma: 20 (TRIMA)",
+   "alertIndicators": [
+    {
+     "expr": "trima(20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_cross_below_ma/KAMA",
@@ -349,7 +469,13 @@
   {
    "id": "moving_average/price_cross_below_ma/VWMA",
    "label": "Price Cross Below MA (VWMA)",
-   "expression": "price_cross_below_ma: 20 (VWMA)"
+   "expression": "price_cross_below_ma: 20 (VWMA)",
+   "alertIndicators": [
+    {
+     "expr": "vwma(20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_cross_below_ma/ALMA",
@@ -359,17 +485,35 @@
   {
    "id": "moving_average/price_cross_below_ma/ZLEMA",
    "label": "Price Cross Below MA (ZLEMA)",
-   "expression": "price_cross_below_ma: 20 (ZLEMA)"
+   "expression": "price_cross_below_ma: 20 (ZLEMA)",
+   "alertIndicators": [
+    {
+     "expr": "zlema(20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_cross_below_ma/VIDYA",
    "label": "Price Cross Below MA (VIDYA)",
-   "expression": "price_cross_below_ma: 20 (VIDYA)"
+   "expression": "price_cross_below_ma: 20 (VIDYA)",
+   "alertIndicators": [
+    {
+     "expr": "vidya(20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_cross_below_ma/MCGINLEY",
    "label": "Price Cross Below MA (MCGINLEY)",
-   "expression": "price_cross_below_ma: 20 (MCGINLEY)"
+   "expression": "price_cross_below_ma: 20 (MCGINLEY)",
+   "alertIndicators": [
+    {
+     "expr": "mcginley(20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_near_ma/SMA",
@@ -389,7 +533,13 @@
   {
    "id": "moving_average/price_near_ma/RMA",
    "label": "Price Near MA (±%) (RMA)",
-   "expression": "price_near_ma: 20 within 2 (RMA)"
+   "expression": "price_near_ma: 20 within 2 (RMA)",
+   "alertIndicators": [
+    {
+     "expr": "rma()",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_near_ma/HMA",
@@ -409,7 +559,13 @@
   {
    "id": "moving_average/price_near_ma/TRIMA",
    "label": "Price Near MA (±%) (TRIMA)",
-   "expression": "price_near_ma: 20 within 2 (TRIMA)"
+   "expression": "price_near_ma: 20 within 2 (TRIMA)",
+   "alertIndicators": [
+    {
+     "expr": "trima()",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_near_ma/KAMA",
@@ -434,7 +590,13 @@
   {
    "id": "moving_average/price_near_ma/VWMA",
    "label": "Price Near MA (±%) (VWMA)",
-   "expression": "price_near_ma: 20 within 2 (VWMA)"
+   "expression": "price_near_ma: 20 within 2 (VWMA)",
+   "alertIndicators": [
+    {
+     "expr": "vwma()",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_near_ma/ALMA",
@@ -444,17 +606,35 @@
   {
    "id": "moving_average/price_near_ma/ZLEMA",
    "label": "Price Near MA (±%) (ZLEMA)",
-   "expression": "price_near_ma: 20 within 2 (ZLEMA)"
+   "expression": "price_near_ma: 20 within 2 (ZLEMA)",
+   "alertIndicators": [
+    {
+     "expr": "zlema()",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_near_ma/VIDYA",
    "label": "Price Near MA (±%) (VIDYA)",
-   "expression": "price_near_ma: 20 within 2 (VIDYA)"
+   "expression": "price_near_ma: 20 within 2 (VIDYA)",
+   "alertIndicators": [
+    {
+     "expr": "vidya()",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/price_near_ma/MCGINLEY",
    "label": "Price Near MA (±%) (MCGINLEY)",
-   "expression": "price_near_ma: 20 within 2 (MCGINLEY)"
+   "expression": "price_near_ma: 20 within 2 (MCGINLEY)",
+   "alertIndicators": [
+    {
+     "expr": "mcginley()",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "moving_average/ma_crossover/SMA",
@@ -629,27 +809,57 @@
   {
    "id": "ma_slope_curve/slope_positive/WMA",
    "label": "Slope Positive (WMA)",
-   "expression": "ma_slope_curve_slope(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0"
+   "expression": "ma_slope_curve_slope(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_slope(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_positive/HMA",
    "label": "Slope Positive (HMA)",
-   "expression": "ma_slope_curve_slope(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0"
+   "expression": "ma_slope_curve_slope(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_slope(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_positive/DEMA",
    "label": "Slope Positive (DEMA)",
-   "expression": "ma_slope_curve_slope(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0"
+   "expression": "ma_slope_curve_slope(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_slope(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_positive/TEMA",
    "label": "Slope Positive (TEMA)",
-   "expression": "ma_slope_curve_slope(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0"
+   "expression": "ma_slope_curve_slope(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_slope(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_positive/RMA",
    "label": "Slope Positive (RMA)",
-   "expression": "ma_slope_curve_slope(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0"
+   "expression": "ma_slope_curve_slope(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_slope(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_negative/SMA",
@@ -664,27 +874,57 @@
   {
    "id": "ma_slope_curve/slope_negative/WMA",
    "label": "Slope Negative (WMA)",
-   "expression": "ma_slope_curve_slope(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0"
+   "expression": "ma_slope_curve_slope(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_slope(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_negative/HMA",
    "label": "Slope Negative (HMA)",
-   "expression": "ma_slope_curve_slope(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0"
+   "expression": "ma_slope_curve_slope(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_slope(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_negative/DEMA",
    "label": "Slope Negative (DEMA)",
-   "expression": "ma_slope_curve_slope(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0"
+   "expression": "ma_slope_curve_slope(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_slope(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_negative/TEMA",
    "label": "Slope Negative (TEMA)",
-   "expression": "ma_slope_curve_slope(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0"
+   "expression": "ma_slope_curve_slope(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_slope(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_negative/RMA",
    "label": "Slope Negative (RMA)",
-   "expression": "ma_slope_curve_slope(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0"
+   "expression": "ma_slope_curve_slope(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_slope(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_level/SMA",
@@ -699,247 +939,541 @@
   {
    "id": "ma_slope_curve/slope_level/WMA",
    "label": "Slope Level (WMA)",
-   "expression": "ma_slope_curve_slope(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0"
+   "expression": "ma_slope_curve_slope(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_slope(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_level/HMA",
    "label": "Slope Level (HMA)",
-   "expression": "ma_slope_curve_slope(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0"
+   "expression": "ma_slope_curve_slope(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_slope(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_level/DEMA",
    "label": "Slope Level (DEMA)",
-   "expression": "ma_slope_curve_slope(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0"
+   "expression": "ma_slope_curve_slope(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_slope(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_level/TEMA",
    "label": "Slope Level (TEMA)",
-   "expression": "ma_slope_curve_slope(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0"
+   "expression": "ma_slope_curve_slope(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_slope(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_level/RMA",
    "label": "Slope Level (RMA)",
-   "expression": "ma_slope_curve_slope(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0"
+   "expression": "ma_slope_curve_slope(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_slope(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_turn_up/SMA",
    "label": "Slope Turn Up (SMA)",
-   "expression": "ma_slope_curve_turn_up(ma_type='SMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_turn_up(ma_type='SMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_turn_up(ma_type='SMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_turn_up/EMA",
    "label": "Slope Turn Up (EMA)",
-   "expression": "ma_slope_curve_turn_up(ma_type='EMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_turn_up(ma_type='EMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_turn_up(ma_type='EMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_turn_up/WMA",
    "label": "Slope Turn Up (WMA)",
-   "expression": "ma_slope_curve_turn_up(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_turn_up(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_turn_up(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_turn_up/HMA",
    "label": "Slope Turn Up (HMA)",
-   "expression": "ma_slope_curve_turn_up(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_turn_up(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_turn_up(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_turn_up/DEMA",
    "label": "Slope Turn Up (DEMA)",
-   "expression": "ma_slope_curve_turn_up(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_turn_up(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_turn_up(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_turn_up/TEMA",
    "label": "Slope Turn Up (TEMA)",
-   "expression": "ma_slope_curve_turn_up(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_turn_up(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_turn_up(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_turn_up/RMA",
    "label": "Slope Turn Up (RMA)",
-   "expression": "ma_slope_curve_turn_up(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_turn_up(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_turn_up(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_turn_down/SMA",
    "label": "Slope Turn Down (SMA)",
-   "expression": "ma_slope_curve_turn_dn(ma_type='SMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_turn_dn(ma_type='SMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_turn_dn(ma_type='SMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_turn_down/EMA",
    "label": "Slope Turn Down (EMA)",
-   "expression": "ma_slope_curve_turn_dn(ma_type='EMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_turn_dn(ma_type='EMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_turn_dn(ma_type='EMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_turn_down/WMA",
    "label": "Slope Turn Down (WMA)",
-   "expression": "ma_slope_curve_turn_dn(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_turn_dn(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_turn_dn(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_turn_down/HMA",
    "label": "Slope Turn Down (HMA)",
-   "expression": "ma_slope_curve_turn_dn(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_turn_dn(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_turn_dn(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_turn_down/DEMA",
    "label": "Slope Turn Down (DEMA)",
-   "expression": "ma_slope_curve_turn_dn(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_turn_dn(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_turn_dn(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_turn_down/TEMA",
    "label": "Slope Turn Down (TEMA)",
-   "expression": "ma_slope_curve_turn_dn(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_turn_dn(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_turn_dn(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/slope_turn_down/RMA",
    "label": "Slope Turn Down (RMA)",
-   "expression": "ma_slope_curve_turn_dn(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_turn_dn(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_turn_dn(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/curve_positive/SMA",
    "label": "Curvature Positive (SMA)",
-   "expression": "ma_slope_curve_curve(ma_type='SMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0"
+   "expression": "ma_slope_curve_curve(ma_type='SMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_curve(ma_type='SMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/curve_positive/EMA",
    "label": "Curvature Positive (EMA)",
-   "expression": "ma_slope_curve_curve(ma_type='EMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0"
+   "expression": "ma_slope_curve_curve(ma_type='EMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_curve(ma_type='EMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/curve_positive/WMA",
    "label": "Curvature Positive (WMA)",
-   "expression": "ma_slope_curve_curve(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0"
+   "expression": "ma_slope_curve_curve(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_curve(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/curve_positive/HMA",
    "label": "Curvature Positive (HMA)",
-   "expression": "ma_slope_curve_curve(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0"
+   "expression": "ma_slope_curve_curve(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_curve(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/curve_positive/DEMA",
    "label": "Curvature Positive (DEMA)",
-   "expression": "ma_slope_curve_curve(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0"
+   "expression": "ma_slope_curve_curve(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_curve(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/curve_positive/TEMA",
    "label": "Curvature Positive (TEMA)",
-   "expression": "ma_slope_curve_curve(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0"
+   "expression": "ma_slope_curve_curve(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_curve(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/curve_positive/RMA",
    "label": "Curvature Positive (RMA)",
-   "expression": "ma_slope_curve_curve(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0"
+   "expression": "ma_slope_curve_curve(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_curve(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/curve_negative/SMA",
    "label": "Curvature Negative (SMA)",
-   "expression": "ma_slope_curve_curve(ma_type='SMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0"
+   "expression": "ma_slope_curve_curve(ma_type='SMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_curve(ma_type='SMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/curve_negative/EMA",
    "label": "Curvature Negative (EMA)",
-   "expression": "ma_slope_curve_curve(ma_type='EMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0"
+   "expression": "ma_slope_curve_curve(ma_type='EMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_curve(ma_type='EMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/curve_negative/WMA",
    "label": "Curvature Negative (WMA)",
-   "expression": "ma_slope_curve_curve(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0"
+   "expression": "ma_slope_curve_curve(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_curve(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/curve_negative/HMA",
    "label": "Curvature Negative (HMA)",
-   "expression": "ma_slope_curve_curve(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0"
+   "expression": "ma_slope_curve_curve(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_curve(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/curve_negative/DEMA",
    "label": "Curvature Negative (DEMA)",
-   "expression": "ma_slope_curve_curve(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0"
+   "expression": "ma_slope_curve_curve(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_curve(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/curve_negative/TEMA",
    "label": "Curvature Negative (TEMA)",
-   "expression": "ma_slope_curve_curve(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0"
+   "expression": "ma_slope_curve_curve(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_curve(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/curve_negative/RMA",
    "label": "Curvature Negative (RMA)",
-   "expression": "ma_slope_curve_curve(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0"
+   "expression": "ma_slope_curve_curve(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_curve(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/bend_up/SMA",
    "label": "Curvature Bend Up (SMA)",
-   "expression": "ma_slope_curve_bend_up(ma_type='SMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_bend_up(ma_type='SMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_bend_up(ma_type='SMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/bend_up/EMA",
    "label": "Curvature Bend Up (EMA)",
-   "expression": "ma_slope_curve_bend_up(ma_type='EMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_bend_up(ma_type='EMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_bend_up(ma_type='EMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/bend_up/WMA",
    "label": "Curvature Bend Up (WMA)",
-   "expression": "ma_slope_curve_bend_up(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_bend_up(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_bend_up(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/bend_up/HMA",
    "label": "Curvature Bend Up (HMA)",
-   "expression": "ma_slope_curve_bend_up(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_bend_up(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_bend_up(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/bend_up/DEMA",
    "label": "Curvature Bend Up (DEMA)",
-   "expression": "ma_slope_curve_bend_up(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_bend_up(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_bend_up(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/bend_up/TEMA",
    "label": "Curvature Bend Up (TEMA)",
-   "expression": "ma_slope_curve_bend_up(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_bend_up(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_bend_up(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/bend_up/RMA",
    "label": "Curvature Bend Up (RMA)",
-   "expression": "ma_slope_curve_bend_up(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_bend_up(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_bend_up(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/bend_down/SMA",
    "label": "Curvature Bend Down (SMA)",
-   "expression": "ma_slope_curve_bend_dn(ma_type='SMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_bend_dn(ma_type='SMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_bend_dn(ma_type='SMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/bend_down/EMA",
    "label": "Curvature Bend Down (EMA)",
-   "expression": "ma_slope_curve_bend_dn(ma_type='EMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_bend_dn(ma_type='EMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_bend_dn(ma_type='EMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/bend_down/WMA",
    "label": "Curvature Bend Down (WMA)",
-   "expression": "ma_slope_curve_bend_dn(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_bend_dn(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_bend_dn(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/bend_down/HMA",
    "label": "Curvature Bend Down (HMA)",
-   "expression": "ma_slope_curve_bend_dn(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_bend_dn(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_bend_dn(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/bend_down/DEMA",
    "label": "Curvature Bend Down (DEMA)",
-   "expression": "ma_slope_curve_bend_dn(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_bend_dn(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_bend_dn(ma_type='DEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/bend_down/TEMA",
    "label": "Curvature Bend Down (TEMA)",
-   "expression": "ma_slope_curve_bend_dn(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_bend_dn(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_bend_dn(ma_type='TEMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ma_slope_curve/bend_down/RMA",
    "label": "Curvature Bend Down (RMA)",
-   "expression": "ma_slope_curve_bend_dn(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1"
+   "expression": "ma_slope_curve_bend_dn(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ma_slope_curve_bend_dn(ma_type='RMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "donchian/donchian_price_vs_upper",
    "label": "Price Above Upper Band",
-   "expression": "Close[-1] > donchian_upper(20, 1)[-1]"
+   "expression": "Close[-1] > donchian_upper(20, 1)[-1]",
+   "alertIndicators": [
+    {
+     "expr": "donchian_upper(20, 1)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "donchian/donchian_price_vs_lower",
    "label": "Price Below Lower Band",
-   "expression": "Close[-1] < donchian_lower(20, 1)[-1]"
+   "expression": "Close[-1] < donchian_lower(20, 1)[-1]",
+   "alertIndicators": [
+    {
+     "expr": "donchian_lower(20, 1)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "donchian/donchian_price_vs_basis",
@@ -949,12 +1483,24 @@
   {
    "id": "donchian/donchian_breakout_upper",
    "label": "Upper Band Breakout",
-   "expression": "(Close[-1] > donchian_upper(20, 1)[-1]) and (Close[-2] <= donchian_upper(20, 1)[-2])"
+   "expression": "(Close[-1] > donchian_upper(20, 1)[-1]) and (Close[-2] <= donchian_upper(20, 1)[-2])",
+   "alertIndicators": [
+    {
+     "expr": "donchian_upper(20, 1)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "donchian/donchian_breakout_lower",
    "label": "Lower Band Breakout",
-   "expression": "(Close[-1] < donchian_lower(20, 1)[-1]) and (Close[-2] >= donchian_lower(20, 1)[-2])"
+   "expression": "(Close[-1] < donchian_lower(20, 1)[-1]) and (Close[-2] >= donchian_lower(20, 1)[-2])",
+   "alertIndicators": [
+    {
+     "expr": "donchian_lower(20, 1)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "donchian/donchian_basis_cross_up",
@@ -969,72 +1515,164 @@
   {
    "id": "donchian/donchian_position_above",
    "label": "Near Upper Band (>0.8)",
-   "expression": "donchian_position(20)[-1] >= 0.8"
+   "expression": "donchian_position(20)[-1] >= 0.8",
+   "alertIndicators": [
+    {
+     "expr": "donchian_position(20)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "donchian/donchian_position_below",
    "label": "Near Lower Band (<0.2)",
-   "expression": "donchian_position(20)[-1] <= 0.2"
+   "expression": "donchian_position(20)[-1] <= 0.2",
+   "alertIndicators": [
+    {
+     "expr": "donchian_position(20)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "donchian/donchian_position_near_middle",
    "label": "Near Middle (0.4–0.6)",
-   "expression": "(donchian_position(20)[-1] > 0.4) and (donchian_position(20)[-1] < 0.6)"
+   "expression": "(donchian_position(20)[-1] > 0.4) and (donchian_position(20)[-1] < 0.6)",
+   "alertIndicators": [
+    {
+     "expr": "donchian_position(20)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "donchian/donchian_width_expanding",
    "label": "Width Expanding",
-   "expression": "donchian_width(20)[-1] > donchian_width(20)[-2]"
+   "expression": "donchian_width(20)[-1] > donchian_width(20)[-2]",
+   "alertIndicators": [
+    {
+     "expr": "donchian_width(20)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "donchian/donchian_width_contracting",
    "label": "Width Contracting",
-   "expression": "donchian_width(20)[-1] < donchian_width(20)[-2]"
+   "expression": "donchian_width(20)[-1] < donchian_width(20)[-2]",
+   "alertIndicators": [
+    {
+     "expr": "donchian_width(20)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "pivot_sr/pivot_sr_any_signal",
    "label": "Any Signal",
-   "expression": "pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)[-1] != 0"
+   "expression": "pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)[-1] != 0",
+   "alertIndicators": [
+    {
+     "expr": "pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "pivot_sr/pivot_sr_near_support",
    "label": "Near Support",
-   "expression": "pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)[-1] == 1"
+   "expression": "pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "pivot_sr/pivot_sr_near_resistance",
    "label": "Near Resistance",
-   "expression": "pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)[-1] == -1"
+   "expression": "pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)[-1] == -1",
+   "alertIndicators": [
+    {
+     "expr": "pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "pivot_sr/pivot_sr_near_any",
    "label": "Near Any Level",
-   "expression": "abs(pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)[-1]) == 1"
+   "expression": "abs(pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)[-1]) == 1",
+   "alertIndicators": [
+    {
+     "expr": "abs(pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)[-1])",
+     "onPrice": false
+    },
+    {
+     "expr": "pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "pivot_sr/pivot_sr_crossover_bullish",
    "label": "Bullish Crossover",
-   "expression": "pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)[-1] == 2"
+   "expression": "pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)[-1] == 2",
+   "alertIndicators": [
+    {
+     "expr": "pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "pivot_sr/pivot_sr_crossover_bearish",
    "label": "Bearish Crossover",
-   "expression": "pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)[-1] == -2"
+   "expression": "pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)[-1] == -2",
+   "alertIndicators": [
+    {
+     "expr": "pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "pivot_sr/pivot_sr_any_crossover",
    "label": "Any Crossover",
-   "expression": "abs(pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)[-1]) == 2"
+   "expression": "abs(pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)[-1]) == 2",
+   "alertIndicators": [
+    {
+     "expr": "abs(pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)[-1])",
+     "onPrice": false
+    },
+    {
+     "expr": "pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "pivot_sr/pivot_sr_broke_strong_resistance",
    "label": "Broke Strong Resistance",
-   "expression": "pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)[-1] == 3"
+   "expression": "pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)[-1] == 3",
+   "alertIndicators": [
+    {
+     "expr": "pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "pivot_sr/pivot_sr_broke_strong_support",
    "label": "Broke Strong Support",
-   "expression": "pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)[-1] == -3"
+   "expression": "pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)[-1] == -3",
+   "alertIndicators": [
+    {
+     "expr": "pivot_sr(left_bars=5, right_bars=5, proximity_threshold=1, buffer_percent=0.5)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "ichimoku/ichimoku_price_above_cloud",
@@ -1199,42 +1837,90 @@
   {
    "id": "trend_magic/tm_bullish",
    "label": "Bullish (CCI >= 0)",
-   "expression": "trend_magic_signal(cci_period=20, atr_multiplier=1, atr_period=5)[-1] == 1"
+   "expression": "trend_magic_signal(cci_period=20, atr_multiplier=1, atr_period=5)[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "trend_magic_signal(cci_period=20, atr_multiplier=1, atr_period=5)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "trend_magic/tm_bearish",
    "label": "Bearish (CCI < 0)",
-   "expression": "trend_magic_signal(cci_period=20, atr_multiplier=1, atr_period=5)[-1] == -1"
+   "expression": "trend_magic_signal(cci_period=20, atr_multiplier=1, atr_period=5)[-1] == -1",
+   "alertIndicators": [
+    {
+     "expr": "trend_magic_signal(cci_period=20, atr_multiplier=1, atr_period=5)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "trend_magic/tm_price_above",
    "label": "Price Above Trend Magic",
-   "expression": "Close[-1] > trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)[-1]"
+   "expression": "Close[-1] > trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)[-1]",
+   "alertIndicators": [
+    {
+     "expr": "trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "trend_magic/tm_price_below",
    "label": "Price Below Trend Magic",
-   "expression": "Close[-1] < trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)[-1]"
+   "expression": "Close[-1] < trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)[-1]",
+   "alertIndicators": [
+    {
+     "expr": "trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "trend_magic/tm_price_crossed",
    "label": "Price Crossed Trend Magic",
-   "expression": "(Close[-1] > trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)[-1] and Close[-2] <= trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)[-2]) or (Close[-1] < trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)[-1] and Close[-2] >= trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)[-2])"
+   "expression": "(Close[-1] > trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)[-1] and Close[-2] <= trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)[-2]) or (Close[-1] < trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)[-1] and Close[-2] >= trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)[-2])",
+   "alertIndicators": [
+    {
+     "expr": "trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "trend_magic/tm_buy_signal",
    "label": "Buy Signal (Low crosses above)",
-   "expression": "Low[-1] > trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)[-1] and Low[-2] <= trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)[-2]"
+   "expression": "Low[-1] > trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)[-1] and Low[-2] <= trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)[-2]",
+   "alertIndicators": [
+    {
+     "expr": "trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "trend_magic/tm_sell_signal",
    "label": "Sell Signal (High crosses below)",
-   "expression": "High[-1] < trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)[-1] and High[-2] >= trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)[-2]"
+   "expression": "High[-1] < trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)[-1] and High[-2] >= trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)[-2]",
+   "alertIndicators": [
+    {
+     "expr": "trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "trend_magic/tm_any_cross",
    "label": "Any Cross",
-   "expression": "((Close[-1] > trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)[-1]) != (Close[-2] > trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)[-2]))"
+   "expression": "((Close[-1] > trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)[-1]) != (Close[-2] > trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)[-2]))",
+   "alertIndicators": [
+    {
+     "expr": "trend_magic(cci_period=20, atr_multiplier=1, atr_period=5)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "supertrend/st_uptrend",
@@ -1249,12 +1935,24 @@
   {
    "id": "supertrend/st_price_above",
    "label": "Price Above SuperTrend",
-   "expression": "Close[-1] > supertrend_upper(period=10, multiplier=3, use_hl2=True, use_builtin_atr=True)[-1]"
+   "expression": "Close[-1] > supertrend_upper(period=10, multiplier=3, use_hl2=True, use_builtin_atr=True)[-1]",
+   "alertIndicators": [
+    {
+     "expr": "supertrend_upper(period=10, multiplier=3, use_hl2=True, use_builtin_atr=True)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "supertrend/st_price_below",
    "label": "Price Below SuperTrend",
-   "expression": "Close[-1] < supertrend_lower(period=10, multiplier=3, use_hl2=True, use_builtin_atr=True)[-1]"
+   "expression": "Close[-1] < supertrend_lower(period=10, multiplier=3, use_hl2=True, use_builtin_atr=True)[-1]",
+   "alertIndicators": [
+    {
+     "expr": "supertrend_lower(period=10, multiplier=3, use_hl2=True, use_builtin_atr=True)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "supertrend/st_changed_uptrend",
@@ -1314,22 +2012,46 @@
   {
    "id": "obv_macd/obv_macd_positive",
    "label": "OBV MACD > 0",
-   "expression": "obv_macd(window_len=28, v_len=14, obv_len=1, ma_type='DEMA', ma_len=9, slow_len=26, slope_len=2)[-1] > 0"
+   "expression": "obv_macd(window_len=28, v_len=14, obv_len=1, ma_type='DEMA', ma_len=9, slow_len=26, slope_len=2)[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "obv_macd(window_len=28, v_len=14, obv_len=1, ma_type='DEMA', ma_len=9, slow_len=26, slope_len=2)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "obv_macd/obv_macd_negative",
    "label": "OBV MACD < 0",
-   "expression": "obv_macd(window_len=28, v_len=14, obv_len=1, ma_type='DEMA', ma_len=9, slow_len=26, slope_len=2)[-1] < 0"
+   "expression": "obv_macd(window_len=28, v_len=14, obv_len=1, ma_type='DEMA', ma_len=9, slow_len=26, slope_len=2)[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "obv_macd(window_len=28, v_len=14, obv_len=1, ma_type='DEMA', ma_len=9, slow_len=26, slope_len=2)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "obv_macd/obv_macd_signal_bullish",
    "label": "Signal Bullish",
-   "expression": "obv_macd_signal(window_len=28, v_len=14, obv_len=1, ma_type='DEMA', ma_len=9, slow_len=26, slope_len=2, p=1)[-1] == 1"
+   "expression": "obv_macd_signal(window_len=28, v_len=14, obv_len=1, ma_type='DEMA', ma_len=9, slow_len=26, slope_len=2, p=1)[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "obv_macd_signal(window_len=28, v_len=14, obv_len=1, ma_type='DEMA', ma_len=9, slow_len=26, slope_len=2, p=1)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "obv_macd/obv_macd_signal_bearish",
    "label": "Signal Bearish",
-   "expression": "obv_macd_signal(window_len=28, v_len=14, obv_len=1, ma_type='DEMA', ma_len=9, slow_len=26, slope_len=2, p=1)[-1] == -1"
+   "expression": "obv_macd_signal(window_len=28, v_len=14, obv_len=1, ma_type='DEMA', ma_len=9, slow_len=26, slope_len=2, p=1)[-1] == -1",
+   "alertIndicators": [
+    {
+     "expr": "obv_macd_signal(window_len=28, v_len=14, obv_len=1, ma_type='DEMA', ma_len=9, slow_len=26, slope_len=2, p=1)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "harsi/harsi_bullish",
@@ -1409,32 +2131,68 @@
   {
    "id": "ma_zscore/ma_zscore_compare",
    "label": "Z-Score vs Threshold",
-   "expression": "ma_spread_zscore(price_col='Close', ma_length=20, spread_mean_window=20, spread_std_window=20, ma_type='SMA', use_percent=True, output='zscore')[-1] > 2"
+   "expression": "ma_spread_zscore(price_col='Close', ma_length=20, spread_mean_window=20, spread_std_window=20, ma_type='SMA', use_percent=True, output='zscore')[-1] > 2",
+   "alertIndicators": [
+    {
+     "expr": "ma_spread_zscore(price_col='Close', ma_length=20, spread_mean_window=20, spread_std_window=20, ma_type='SMA', use_percent=True, output='zscore')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ewo/ewo_above_zero",
    "label": "EWO Above Zero",
-   "expression": "ewo(sma1_length=5, sma2_length=35, source='Close', use_percent=True)[-1] > 0"
+   "expression": "ewo(sma1_length=5, sma2_length=35, source='Close', use_percent=True)[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "ewo(sma1_length=5, sma2_length=35, source='Close', use_percent=True)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ewo/ewo_below_zero",
    "label": "EWO Below Zero",
-   "expression": "ewo(sma1_length=5, sma2_length=35, source='Close', use_percent=True)[-1] < 0"
+   "expression": "ewo(sma1_length=5, sma2_length=35, source='Close', use_percent=True)[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "ewo(sma1_length=5, sma2_length=35, source='Close', use_percent=True)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ewo/ewo_cross_above_zero",
    "label": "EWO Crossover Above Zero",
-   "expression": "(ewo(sma1_length=5, sma2_length=35, source='Close', use_percent=True)[-1] > 0) and (ewo(sma1_length=5, sma2_length=35, source='Close', use_percent=True)[-2] <= 0)"
+   "expression": "(ewo(sma1_length=5, sma2_length=35, source='Close', use_percent=True)[-1] > 0) and (ewo(sma1_length=5, sma2_length=35, source='Close', use_percent=True)[-2] <= 0)",
+   "alertIndicators": [
+    {
+     "expr": "ewo(sma1_length=5, sma2_length=35, source='Close', use_percent=True)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ewo/ewo_cross_below_zero",
    "label": "EWO Crossover Below Zero",
-   "expression": "(ewo(sma1_length=5, sma2_length=35, source='Close', use_percent=True)[-1] < 0) and (ewo(sma1_length=5, sma2_length=35, source='Close', use_percent=True)[-2] >= 0)"
+   "expression": "(ewo(sma1_length=5, sma2_length=35, source='Close', use_percent=True)[-1] < 0) and (ewo(sma1_length=5, sma2_length=35, source='Close', use_percent=True)[-2] >= 0)",
+   "alertIndicators": [
+    {
+     "expr": "ewo(sma1_length=5, sma2_length=35, source='Close', use_percent=True)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ewo/ewo_compare",
    "label": "EWO Custom Comparison",
-   "expression": "ewo(sma1_length=5, sma2_length=35, source='Close', use_percent=True)[-1] > 0"
+   "expression": "ewo(sma1_length=5, sma2_length=35, source='Close', use_percent=True)[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "ewo(sma1_length=5, sma2_length=35, source='Close', use_percent=True)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "roc/roc_above_zero",
@@ -1564,102 +2322,222 @@
   {
    "id": "kalman_roc_stoch/krs_uptrend",
    "label": "KRS Uptrend",
-   "expression": "kalman_roc_stoch_signal(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)[-1] == 1"
+   "expression": "kalman_roc_stoch_signal(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "kalman_roc_stoch_signal(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "kalman_roc_stoch/krs_downtrend",
    "label": "KRS Downtrend",
-   "expression": "kalman_roc_stoch_signal(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)[-1] == -1"
+   "expression": "kalman_roc_stoch_signal(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)[-1] == -1",
+   "alertIndicators": [
+    {
+     "expr": "kalman_roc_stoch_signal(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "kalman_roc_stoch/krs_cross_bullish",
    "label": "KRS Bullish Crossover",
-   "expression": "kalman_roc_stoch_crossover(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)[-1] == 1"
+   "expression": "kalman_roc_stoch_crossover(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "kalman_roc_stoch_crossover(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "kalman_roc_stoch/krs_cross_bearish",
    "label": "KRS Bearish Crossunder",
-   "expression": "kalman_roc_stoch_crossover(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)[-1] == -1"
+   "expression": "kalman_roc_stoch_crossover(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)[-1] == -1",
+   "alertIndicators": [
+    {
+     "expr": "kalman_roc_stoch_crossover(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "kalman_roc_stoch/krs_cross_any",
    "label": "KRS Any Cross",
-   "expression": "kalman_roc_stoch_crossover(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)[-1] != 0"
+   "expression": "kalman_roc_stoch_crossover(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)[-1] != 0",
+   "alertIndicators": [
+    {
+     "expr": "kalman_roc_stoch_crossover(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "kalman_roc_stoch/krs_above_60",
    "label": "KRS Above 60 (Overbought)",
-   "expression": "kalman_roc_stoch(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)[-1] > 60"
+   "expression": "kalman_roc_stoch(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)[-1] > 60",
+   "alertIndicators": [
+    {
+     "expr": "kalman_roc_stoch(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "kalman_roc_stoch/krs_below_10",
    "label": "KRS Below 10 (Oversold)",
-   "expression": "kalman_roc_stoch(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)[-1] < 10"
+   "expression": "kalman_roc_stoch(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)[-1] < 10",
+   "alertIndicators": [
+    {
+     "expr": "kalman_roc_stoch(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "kalman_roc_stoch/krs_above_50",
    "label": "KRS Above 50",
-   "expression": "kalman_roc_stoch(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)[-1] > 50"
+   "expression": "kalman_roc_stoch(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)[-1] > 50",
+   "alertIndicators": [
+    {
+     "expr": "kalman_roc_stoch(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "kalman_roc_stoch/krs_below_50",
    "label": "KRS Below 50",
-   "expression": "kalman_roc_stoch(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)[-1] < 50"
+   "expression": "kalman_roc_stoch(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)[-1] < 50",
+   "alertIndicators": [
+    {
+     "expr": "kalman_roc_stoch(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "kalman_roc_stoch/krs_between_10_60",
    "label": "KRS Between 10 and 60",
-   "expression": "(kalman_roc_stoch(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)[-1] > 10) and (kalman_roc_stoch(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)[-1] < 60)"
+   "expression": "(kalman_roc_stoch(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)[-1] > 10) and (kalman_roc_stoch(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)[-1] < 60)",
+   "alertIndicators": [
+    {
+     "expr": "kalman_roc_stoch(ma_type='TEMA', lsma_off=0, smooth_len=12, kal_src='Close', sharp=25, k_period=1, roc_len=9, stoch_len=14, smooth_k=1, smooth_d=3)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "auto_trendline/break_resistance",
    "label": "Close breaks above resistance",
-   "expression": "auto_trendline_break_up(length=8)[-1] == 1"
+   "expression": "auto_trendline_break_up(length=8)[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "auto_trendline_break_up(length=8)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "auto_trendline/break_support",
    "label": "Close breaks below support",
-   "expression": "auto_trendline_break_down(length=8)[-1] == 1"
+   "expression": "auto_trendline_break_down(length=8)[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "auto_trendline_break_down(length=8)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "auto_trendline/cross_resistance",
    "label": "Close crosses resistance (either way)",
-   "expression": "auto_trendline_cross_upper(length=8)[-1] == 1"
+   "expression": "auto_trendline_cross_upper(length=8)[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "auto_trendline_cross_upper(length=8)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "auto_trendline/cross_support",
    "label": "Close crosses support (either way)",
-   "expression": "auto_trendline_cross_lower(length=8)[-1] == 1"
+   "expression": "auto_trendline_cross_lower(length=8)[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "auto_trendline_cross_lower(length=8)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "auto_trendline/cross_any",
    "label": "Close crosses either trendline",
-   "expression": "auto_trendline_cross_any(length=8)[-1] == 1"
+   "expression": "auto_trendline_cross_any(length=8)[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "auto_trendline_cross_any(length=8)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "auto_trendline/above_resistance",
    "label": "Price above resistance line",
-   "expression": "Close[-1] > auto_trendline_upper(length=8)[-1]"
+   "expression": "Close[-1] > auto_trendline_upper(length=8)[-1]",
+   "alertIndicators": [
+    {
+     "expr": "auto_trendline_upper(length=8)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "auto_trendline/below_support",
    "label": "Price below support line",
-   "expression": "Close[-1] < auto_trendline_lower(length=8)[-1]"
+   "expression": "Close[-1] < auto_trendline_lower(length=8)[-1]",
+   "alertIndicators": [
+    {
+     "expr": "auto_trendline_lower(length=8)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "auto_trendline/resistance_changed",
    "label": "Resistance line changed",
-   "expression": "auto_trendline_resistance_changed(length=8)[-1] == 1"
+   "expression": "auto_trendline_resistance_changed(length=8)[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "auto_trendline_resistance_changed(length=8)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "auto_trendline/support_changed",
    "label": "Support line changed",
-   "expression": "auto_trendline_support_changed(length=8)[-1] == 1"
+   "expression": "auto_trendline_support_changed(length=8)[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "auto_trendline_support_changed(length=8)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "auto_trendline/new_trendline",
    "label": "Any trendline changed",
-   "expression": "auto_trendline_new(length=8)[-1] == 1"
+   "expression": "auto_trendline_new(length=8)[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "auto_trendline_new(length=8)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "macd_sr/break_support",
@@ -1729,22 +2607,46 @@
   {
    "id": "kalman/price_above_kalman",
    "label": "Price Above Kalman",
-   "expression": "Close[-1] > kalman(25, 1)[-1]"
+   "expression": "Close[-1] > kalman(25, 1)[-1]",
+   "alertIndicators": [
+    {
+     "expr": "kalman(25, 1)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "kalman/price_below_kalman",
    "label": "Price Below Kalman",
-   "expression": "Close[-1] < kalman(25, 1)[-1]"
+   "expression": "Close[-1] < kalman(25, 1)[-1]",
+   "alertIndicators": [
+    {
+     "expr": "kalman(25, 1)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "kalman/price_cross_above_kalman",
    "label": "Price Cross Above Kalman",
-   "expression": "(Close[-1] > kalman(25, 1)[-1]) and (Close[-2] <= kalman(25, 1)[-2])"
+   "expression": "(Close[-1] > kalman(25, 1)[-1]) and (Close[-2] <= kalman(25, 1)[-2])",
+   "alertIndicators": [
+    {
+     "expr": "kalman(25, 1)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "kalman/price_cross_below_kalman",
    "label": "Price Cross Below Kalman",
-   "expression": "(Close[-1] < kalman(25, 1)[-1]) and (Close[-2] >= kalman(25, 1)[-2])"
+   "expression": "(Close[-1] < kalman(25, 1)[-1]) and (Close[-2] >= kalman(25, 1)[-2])",
+   "alertIndicators": [
+    {
+     "expr": "kalman(25, 1)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "vwap/price_above_vwap",
@@ -1794,112 +2696,244 @@
   {
    "id": "trix/above_zero",
    "label": "TRIX Above Zero",
-   "expression": "trix(15)[-1] > 0"
+   "expression": "trix(15)[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "trix(15)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "trix/below_zero",
    "label": "TRIX Below Zero",
-   "expression": "trix(15)[-1] < 0"
+   "expression": "trix(15)[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "trix(15)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "trix/cross_above_zero",
    "label": "TRIX Cross Above Zero",
-   "expression": "(trix(15)[-1] > 0) and (trix(15)[-2] <= 0)"
+   "expression": "(trix(15)[-1] > 0) and (trix(15)[-2] <= 0)",
+   "alertIndicators": [
+    {
+     "expr": "trix(15)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "trix/cross_below_zero",
    "label": "TRIX Cross Below Zero",
-   "expression": "(trix(15)[-1] < 0) and (trix(15)[-2] >= 0)"
+   "expression": "(trix(15)[-1] < 0) and (trix(15)[-2] >= 0)",
+   "alertIndicators": [
+    {
+     "expr": "trix(15)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "trix/trix_level",
    "label": "TRIX vs Level",
-   "expression": "trix(15)[-1] > 0"
+   "expression": "trix(15)[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "trix(15)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ppo/above_zero",
    "label": "PPO Above Zero",
-   "expression": "ppo(12, 26)[-1] > 0"
+   "expression": "ppo(12, 26)[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "ppo(12, 26)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ppo/below_zero",
    "label": "PPO Below Zero",
-   "expression": "ppo(12, 26)[-1] < 0"
+   "expression": "ppo(12, 26)[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "ppo(12, 26)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ppo/cross_above_zero",
    "label": "PPO Cross Above Zero",
-   "expression": "(ppo(12, 26)[-1] > 0) and (ppo(12, 26)[-2] <= 0)"
+   "expression": "(ppo(12, 26)[-1] > 0) and (ppo(12, 26)[-2] <= 0)",
+   "alertIndicators": [
+    {
+     "expr": "ppo(12, 26)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ppo/cross_below_zero",
    "label": "PPO Cross Below Zero",
-   "expression": "(ppo(12, 26)[-1] < 0) and (ppo(12, 26)[-2] >= 0)"
+   "expression": "(ppo(12, 26)[-1] < 0) and (ppo(12, 26)[-2] >= 0)",
+   "alertIndicators": [
+    {
+     "expr": "ppo(12, 26)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ppo/ppo_level",
    "label": "PPO vs Level",
-   "expression": "ppo(12, 26)[-1] > 0"
+   "expression": "ppo(12, 26)[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "ppo(12, 26)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ult_osc/overbought",
    "label": "Overbought (> 70)",
-   "expression": "ult_osc(7, 14, 28)[-1] > 70"
+   "expression": "ult_osc(7, 14, 28)[-1] > 70",
+   "alertIndicators": [
+    {
+     "expr": "ult_osc(7, 14, 28)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ult_osc/oversold",
    "label": "Oversold (< 30)",
-   "expression": "ult_osc(7, 14, 28)[-1] < 30"
+   "expression": "ult_osc(7, 14, 28)[-1] < 30",
+   "alertIndicators": [
+    {
+     "expr": "ult_osc(7, 14, 28)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "ult_osc/ult_level",
    "label": "Ult Osc vs Level",
-   "expression": "ult_osc(7, 14, 28)[-1] > 50"
+   "expression": "ult_osc(7, 14, 28)[-1] > 50",
+   "alertIndicators": [
+    {
+     "expr": "ult_osc(7, 14, 28)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "cmf/positive_flow",
    "label": "Positive Flow (> 0)",
-   "expression": "cmf(20)[-1] > 0"
+   "expression": "cmf(20)[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "cmf(20)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "cmf/negative_flow",
    "label": "Negative Flow (< 0)",
-   "expression": "cmf(20)[-1] < 0"
+   "expression": "cmf(20)[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "cmf(20)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "cmf/cross_above_zero",
    "label": "Cross Above Zero",
-   "expression": "(cmf(20)[-1] > 0) and (cmf(20)[-2] <= 0)"
+   "expression": "(cmf(20)[-1] > 0) and (cmf(20)[-2] <= 0)",
+   "alertIndicators": [
+    {
+     "expr": "cmf(20)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "cmf/cross_below_zero",
    "label": "Cross Below Zero",
-   "expression": "(cmf(20)[-1] < 0) and (cmf(20)[-2] >= 0)"
+   "expression": "(cmf(20)[-1] < 0) and (cmf(20)[-2] >= 0)",
+   "alertIndicators": [
+    {
+     "expr": "cmf(20)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "cmf/cmf_level",
    "label": "CMF vs Level",
-   "expression": "cmf(20)[-1] > 0.1"
+   "expression": "cmf(20)[-1] > 0.1",
+   "alertIndicators": [
+    {
+     "expr": "cmf(20)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "chaikin_osc/above_zero",
    "label": "Above Zero",
-   "expression": "chaikin_osc(3, 10)[-1] > 0"
+   "expression": "chaikin_osc(3, 10)[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "chaikin_osc(3, 10)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "chaikin_osc/below_zero",
    "label": "Below Zero",
-   "expression": "chaikin_osc(3, 10)[-1] < 0"
+   "expression": "chaikin_osc(3, 10)[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "chaikin_osc(3, 10)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "chaikin_osc/cross_above_zero",
    "label": "Cross Above Zero",
-   "expression": "(chaikin_osc(3, 10)[-1] > 0) and (chaikin_osc(3, 10)[-2] <= 0)"
+   "expression": "(chaikin_osc(3, 10)[-1] > 0) and (chaikin_osc(3, 10)[-2] <= 0)",
+   "alertIndicators": [
+    {
+     "expr": "chaikin_osc(3, 10)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "chaikin_osc/cross_below_zero",
    "label": "Cross Below Zero",
-   "expression": "(chaikin_osc(3, 10)[-1] < 0) and (chaikin_osc(3, 10)[-2] >= 0)"
+   "expression": "(chaikin_osc(3, 10)[-1] < 0) and (chaikin_osc(3, 10)[-2] >= 0)",
+   "alertIndicators": [
+    {
+     "expr": "chaikin_osc(3, 10)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "vortex/bullish_cross",
@@ -1939,62 +2973,150 @@
   {
    "id": "fisher/above_zero",
    "label": "Above Zero",
-   "expression": "fisher(9)[-1] > 0"
+   "expression": "fisher(9)[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "fisher(9)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "fisher/below_zero",
    "label": "Below Zero",
-   "expression": "fisher(9)[-1] < 0"
+   "expression": "fisher(9)[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "fisher(9)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "fisher/cross_above_zero",
    "label": "Cross Above Zero",
-   "expression": "(fisher(9)[-1] > 0) and (fisher(9)[-2] <= 0)"
+   "expression": "(fisher(9)[-1] > 0) and (fisher(9)[-2] <= 0)",
+   "alertIndicators": [
+    {
+     "expr": "fisher(9)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "fisher/cross_below_zero",
    "label": "Cross Below Zero",
-   "expression": "(fisher(9)[-1] < 0) and (fisher(9)[-2] >= 0)"
+   "expression": "(fisher(9)[-1] < 0) and (fisher(9)[-2] >= 0)",
+   "alertIndicators": [
+    {
+     "expr": "fisher(9)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "fisher/cross_above_trigger",
    "label": "Cross Above Trigger",
-   "expression": "(fisher(9)[-1] > fisher(9, type='trigger')[-1]) and (fisher(9)[-2] <= fisher(9, type='trigger')[-2])"
+   "expression": "(fisher(9)[-1] > fisher(9, type='trigger')[-1]) and (fisher(9)[-2] <= fisher(9, type='trigger')[-2])",
+   "alertIndicators": [
+    {
+     "expr": "fisher(9)",
+     "onPrice": false
+    },
+    {
+     "expr": "fisher(9, type='trigger')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "fisher/cross_below_trigger",
    "label": "Cross Below Trigger",
-   "expression": "(fisher(9)[-1] < fisher(9, type='trigger')[-1]) and (fisher(9)[-2] >= fisher(9, type='trigger')[-2])"
+   "expression": "(fisher(9)[-1] < fisher(9, type='trigger')[-1]) and (fisher(9)[-2] >= fisher(9, type='trigger')[-2])",
+   "alertIndicators": [
+    {
+     "expr": "fisher(9)",
+     "onPrice": false
+    },
+    {
+     "expr": "fisher(9, type='trigger')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "fisher/fisher_level",
    "label": "Fisher vs Level",
-   "expression": "fisher(9)[-1] > 0"
+   "expression": "fisher(9)[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "fisher(9)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "fisher/cross_above_trigger_expected",
    "label": "Close to crossing above trigger",
-   "expression": "relative_gap(fisher(9), fisher(9, type='trigger'), 3)[-1] <= 0.2 and gap(fisher(9), fisher(9, type='trigger'))[-1] < 0"
+   "expression": "relative_gap(fisher(9), fisher(9, type='trigger'), 3)[-1] <= 0.2 and gap(fisher(9), fisher(9, type='trigger'))[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "fisher(9)",
+     "onPrice": false
+    },
+    {
+     "expr": "fisher(9, type='trigger')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "fisher/cross_below_trigger_expected",
    "label": "Close to crossing below trigger",
-   "expression": "relative_gap(fisher(9), fisher(9, type='trigger'), 3)[-1] <= 0.2 and gap(fisher(9), fisher(9, type='trigger'))[-1] > 0"
+   "expression": "relative_gap(fisher(9), fisher(9, type='trigger'), 3)[-1] <= 0.2 and gap(fisher(9), fisher(9, type='trigger'))[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "fisher(9)",
+     "onPrice": false
+    },
+    {
+     "expr": "fisher(9, type='trigger')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "connors_rsi/overbought",
    "label": "Overbought (> 90)",
-   "expression": "connors_rsi(3, 2, 100)[-1] > 90"
+   "expression": "connors_rsi(3, 2, 100)[-1] > 90",
+   "alertIndicators": [
+    {
+     "expr": "connors_rsi(3, 2, 100)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "connors_rsi/oversold",
    "label": "Oversold (< 10)",
-   "expression": "connors_rsi(3, 2, 100)[-1] < 10"
+   "expression": "connors_rsi(3, 2, 100)[-1] < 10",
+   "alertIndicators": [
+    {
+     "expr": "connors_rsi(3, 2, 100)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "connors_rsi/connors_level",
    "label": "Connors RSI vs Level",
-   "expression": "connors_rsi(3, 2, 100)[-1] > 50"
+   "expression": "connors_rsi(3, 2, 100)[-1] > 50",
+   "alertIndicators": [
+    {
+     "expr": "connors_rsi(3, 2, 100)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "adx/strong_trend",
@@ -2054,87 +3176,189 @@
   {
    "id": "mfi/overbought",
    "label": "Overbought (> 80)",
-   "expression": "mfi(14)[-1] > 80"
+   "expression": "mfi(14)[-1] > 80",
+   "alertIndicators": [
+    {
+     "expr": "mfi(14)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "mfi/oversold",
    "label": "Oversold (< 20)",
-   "expression": "mfi(14)[-1] < 20"
+   "expression": "mfi(14)[-1] < 20",
+   "alertIndicators": [
+    {
+     "expr": "mfi(14)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "mfi/mfi_level",
    "label": "MFI vs Level",
-   "expression": "mfi(14)[-1] > 80"
+   "expression": "mfi(14)[-1] > 80",
+   "alertIndicators": [
+    {
+     "expr": "mfi(14)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "mfi/cross_above_level",
    "label": "Crosses Above Level",
-   "expression": "(mfi(14)[-1] > 80) and (mfi(14)[-2] <= 80)"
+   "expression": "(mfi(14)[-1] > 80) and (mfi(14)[-2] <= 80)",
+   "alertIndicators": [
+    {
+     "expr": "mfi(14)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "mfi/cross_below_level",
    "label": "Crosses Below Level",
-   "expression": "(mfi(14)[-1] < 80) and (mfi(14)[-2] >= 80)"
+   "expression": "(mfi(14)[-1] < 80) and (mfi(14)[-2] >= 80)",
+   "alertIndicators": [
+    {
+     "expr": "mfi(14)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "cmo/overbought",
    "label": "Overbought (> 50)",
-   "expression": "cmo(14)[-1] > 50"
+   "expression": "cmo(14)[-1] > 50",
+   "alertIndicators": [
+    {
+     "expr": "cmo(14)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "cmo/oversold",
    "label": "Oversold (< −50)",
-   "expression": "cmo(14)[-1] < -50"
+   "expression": "cmo(14)[-1] < -50",
+   "alertIndicators": [
+    {
+     "expr": "cmo(14)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "cmo/above_zero",
    "label": "Above Zero",
-   "expression": "cmo(14)[-1] > 0"
+   "expression": "cmo(14)[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "cmo(14)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "cmo/below_zero",
    "label": "Below Zero",
-   "expression": "cmo(14)[-1] < 0"
+   "expression": "cmo(14)[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "cmo(14)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "cmo/cross_above_zero",
    "label": "Cross Above Zero",
-   "expression": "(cmo(14)[-1] > 0) and (cmo(14)[-2] <= 0)"
+   "expression": "(cmo(14)[-1] > 0) and (cmo(14)[-2] <= 0)",
+   "alertIndicators": [
+    {
+     "expr": "cmo(14)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "cmo/cross_below_zero",
    "label": "Cross Below Zero",
-   "expression": "(cmo(14)[-1] < 0) and (cmo(14)[-2] >= 0)"
+   "expression": "(cmo(14)[-1] < 0) and (cmo(14)[-2] >= 0)",
+   "alertIndicators": [
+    {
+     "expr": "cmo(14)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "cmo/cmo_level",
    "label": "CMO vs Level",
-   "expression": "cmo(14)[-1] > 50"
+   "expression": "cmo(14)[-1] > 50",
+   "alertIndicators": [
+    {
+     "expr": "cmo(14)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "momentum/above_zero",
    "label": "Above Zero",
-   "expression": "mom(10)[-1] > 0"
+   "expression": "mom(10)[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "mom(10)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "momentum/below_zero",
    "label": "Below Zero",
-   "expression": "mom(10)[-1] < 0"
+   "expression": "mom(10)[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "mom(10)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "momentum/cross_above_zero",
    "label": "Cross Above Zero",
-   "expression": "(mom(10)[-1] > 0) and (mom(10)[-2] <= 0)"
+   "expression": "(mom(10)[-1] > 0) and (mom(10)[-2] <= 0)",
+   "alertIndicators": [
+    {
+     "expr": "mom(10)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "momentum/cross_below_zero",
    "label": "Cross Below Zero",
-   "expression": "(mom(10)[-1] < 0) and (mom(10)[-2] >= 0)"
+   "expression": "(mom(10)[-1] < 0) and (mom(10)[-2] >= 0)",
+   "alertIndicators": [
+    {
+     "expr": "mom(10)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "momentum/mom_level",
    "label": "Momentum vs Level",
-   "expression": "mom(10)[-1] > 0"
+   "expression": "mom(10)[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "mom(10)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "aroon/above_zero",
@@ -2174,17 +3398,35 @@
   {
    "id": "zscore/zscore_compare",
    "label": "Z-Score vs Level",
-   "expression": "zscore(rsi(14), lookback=20)[-1] > 2"
+   "expression": "zscore(rsi(14), lookback=20)[-1] > 2",
+   "alertIndicators": [
+    {
+     "expr": "zscore(rsi(14), lookback=20)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "zscore/zscore_cross_above",
    "label": "Z-Score Cross Above",
-   "expression": "(zscore(rsi(14), lookback=20)[-1] > 2) and (zscore(rsi(14), lookback=20)[-2] <= 2)"
+   "expression": "(zscore(rsi(14), lookback=20)[-1] > 2) and (zscore(rsi(14), lookback=20)[-2] <= 2)",
+   "alertIndicators": [
+    {
+     "expr": "zscore(rsi(14), lookback=20)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "zscore/zscore_cross_below",
    "label": "Z-Score Cross Below",
-   "expression": "(zscore(rsi(14), lookback=20)[-1] < 2) and (zscore(rsi(14), lookback=20)[-2] >= 2)"
+   "expression": "(zscore(rsi(14), lookback=20)[-1] < 2) and (zscore(rsi(14), lookback=20)[-2] >= 2)",
+   "alertIndicators": [
+    {
+     "expr": "zscore(rsi(14), lookback=20)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "percent_rank/pr_overbought",
@@ -2214,47 +3456,101 @@
   {
    "id": "percentile/pctl_price_above_upper",
    "label": "Source Above Upper Band",
-   "expression": "Close[-1] > percentile(timeperiod=252, percentile=80)[-1]"
+   "expression": "Close[-1] > percentile(timeperiod=252, percentile=80)[-1]",
+   "alertIndicators": [
+    {
+     "expr": "percentile(timeperiod=252, percentile=80)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "percentile/pctl_price_below_lower",
    "label": "Source Below Lower Band",
-   "expression": "Close[-1] < percentile(timeperiod=252, percentile=20)[-1]"
+   "expression": "Close[-1] < percentile(timeperiod=252, percentile=20)[-1]",
+   "alertIndicators": [
+    {
+     "expr": "percentile(timeperiod=252, percentile=20)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "percentile/pctl_price_cross_above_upper",
    "label": "Source Crosses Above Upper Band",
-   "expression": "(Close[-1] > percentile(timeperiod=252, percentile=80)[-1]) and (Close[-2] <= percentile(timeperiod=252, percentile=80)[-2])"
+   "expression": "(Close[-1] > percentile(timeperiod=252, percentile=80)[-1]) and (Close[-2] <= percentile(timeperiod=252, percentile=80)[-2])",
+   "alertIndicators": [
+    {
+     "expr": "percentile(timeperiod=252, percentile=80)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "percentile/pctl_price_cross_below_lower",
    "label": "Source Crosses Below Lower Band",
-   "expression": "(Close[-1] < percentile(timeperiod=252, percentile=20)[-1]) and (Close[-2] >= percentile(timeperiod=252, percentile=20)[-2])"
+   "expression": "(Close[-1] < percentile(timeperiod=252, percentile=20)[-1]) and (Close[-2] >= percentile(timeperiod=252, percentile=20)[-2])",
+   "alertIndicators": [
+    {
+     "expr": "percentile(timeperiod=252, percentile=20)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "rolling_median/rmed_above",
    "label": "Source Above Median",
-   "expression": "Close[-1] > rolling_median(timeperiod=20)[-1]"
+   "expression": "Close[-1] > rolling_median(timeperiod=20)[-1]",
+   "alertIndicators": [
+    {
+     "expr": "rolling_median(timeperiod=20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "rolling_median/rmed_below",
    "label": "Source Below Median",
-   "expression": "Close[-1] < rolling_median(timeperiod=20)[-1]"
+   "expression": "Close[-1] < rolling_median(timeperiod=20)[-1]",
+   "alertIndicators": [
+    {
+     "expr": "rolling_median(timeperiod=20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "rolling_median/rmed_cross_above",
    "label": "Source Crosses Above Median",
-   "expression": "(Close[-1] > rolling_median(timeperiod=20)[-1]) and (Close[-2] <= rolling_median(timeperiod=20)[-2])"
+   "expression": "(Close[-1] > rolling_median(timeperiod=20)[-1]) and (Close[-2] <= rolling_median(timeperiod=20)[-2])",
+   "alertIndicators": [
+    {
+     "expr": "rolling_median(timeperiod=20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "rolling_median/rmed_cross_below",
    "label": "Source Crosses Below Median",
-   "expression": "(Close[-1] < rolling_median(timeperiod=20)[-1]) and (Close[-2] >= rolling_median(timeperiod=20)[-2])"
+   "expression": "(Close[-1] < rolling_median(timeperiod=20)[-1]) and (Close[-2] >= rolling_median(timeperiod=20)[-2])",
+   "alertIndicators": [
+    {
+     "expr": "rolling_median(timeperiod=20)",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "mad/mad_compare",
    "label": "MAD vs Level",
-   "expression": "mad(timeperiod=20)[-1] > 2"
+   "expression": "mad(timeperiod=20)[-1] > 2",
+   "alertIndicators": [
+    {
+     "expr": "mad(timeperiod=20)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "robust_zscore/rz_compare",
@@ -2334,117 +3630,263 @@
   {
    "id": "coppock/above_zero",
    "label": "Above Zero",
-   "expression": "coppock(10, 14, 11)[-1] > 0"
+   "expression": "coppock(10, 14, 11)[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "coppock(10, 14, 11)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "coppock/below_zero",
    "label": "Below Zero",
-   "expression": "coppock(10, 14, 11)[-1] < 0"
+   "expression": "coppock(10, 14, 11)[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "coppock(10, 14, 11)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "coppock/cross_above_zero",
    "label": "Cross Above Zero",
-   "expression": "(coppock(10, 14, 11)[-1] > 0) and (coppock(10, 14, 11)[-2] <= 0)"
+   "expression": "(coppock(10, 14, 11)[-1] > 0) and (coppock(10, 14, 11)[-2] <= 0)",
+   "alertIndicators": [
+    {
+     "expr": "coppock(10, 14, 11)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "coppock/cross_below_zero",
    "label": "Cross Below Zero",
-   "expression": "(coppock(10, 14, 11)[-1] < 0) and (coppock(10, 14, 11)[-2] >= 0)"
+   "expression": "(coppock(10, 14, 11)[-1] < 0) and (coppock(10, 14, 11)[-2] >= 0)",
+   "alertIndicators": [
+    {
+     "expr": "coppock(10, 14, 11)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "coppock/rising",
    "label": "Turning Up",
-   "expression": "coppock(10, 14, 11)[-1] > coppock(10, 14, 11)[-2]"
+   "expression": "coppock(10, 14, 11)[-1] > coppock(10, 14, 11)[-2]",
+   "alertIndicators": [
+    {
+     "expr": "coppock(10, 14, 11)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "coppock/falling",
    "label": "Turning Down",
-   "expression": "coppock(10, 14, 11)[-1] < coppock(10, 14, 11)[-2]"
+   "expression": "coppock(10, 14, 11)[-1] < coppock(10, 14, 11)[-2]",
+   "alertIndicators": [
+    {
+     "expr": "coppock(10, 14, 11)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "elder_ray/bull_positive",
    "label": "Bull Power > 0",
-   "expression": "elder_bull(13)[-1] > 0"
+   "expression": "elder_bull(13)[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "elder_bull(13)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "elder_ray/bull_negative",
    "label": "Bull Power < 0",
-   "expression": "elder_bull(13)[-1] < 0"
+   "expression": "elder_bull(13)[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "elder_bull(13)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "elder_ray/bear_positive",
    "label": "Bear Power > 0",
-   "expression": "elder_bear(13)[-1] > 0"
+   "expression": "elder_bear(13)[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "elder_bear(13)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "elder_ray/bear_negative",
    "label": "Bear Power < 0",
-   "expression": "elder_bear(13)[-1] < 0"
+   "expression": "elder_bear(13)[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "elder_bear(13)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "elder_ray/bull_rising",
    "label": "Bull Power Rising",
-   "expression": "elder_bull(13)[-1] > elder_bull(13)[-2]"
+   "expression": "elder_bull(13)[-1] > elder_bull(13)[-2]",
+   "alertIndicators": [
+    {
+     "expr": "elder_bull(13)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "elder_ray/bear_rising",
    "label": "Bear Power Rising",
-   "expression": "elder_bear(13)[-1] > elder_bear(13)[-2]"
+   "expression": "elder_bear(13)[-1] > elder_bear(13)[-2]",
+   "alertIndicators": [
+    {
+     "expr": "elder_bear(13)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "elder_ray/buy_setup",
    "label": "Buy Setup (Bear<0 rising)",
-   "expression": "(elder_bear(13)[-1] < 0) and (elder_bear(13)[-1] > elder_bear(13)[-2])"
+   "expression": "(elder_bear(13)[-1] < 0) and (elder_bear(13)[-1] > elder_bear(13)[-2])",
+   "alertIndicators": [
+    {
+     "expr": "elder_bear(13)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "elder_ray/sell_setup",
    "label": "Sell Setup (Bull>0 falling)",
-   "expression": "(elder_bull(13)[-1] > 0) and (elder_bull(13)[-1] < elder_bull(13)[-2])"
+   "expression": "(elder_bull(13)[-1] > 0) and (elder_bull(13)[-1] < elder_bull(13)[-2])",
+   "alertIndicators": [
+    {
+     "expr": "elder_bull(13)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "klinger/above_zero",
    "label": "Above Zero",
-   "expression": "klinger(34, 55)[-1] > 0"
+   "expression": "klinger(34, 55)[-1] > 0",
+   "alertIndicators": [
+    {
+     "expr": "klinger(34, 55)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "klinger/below_zero",
    "label": "Below Zero",
-   "expression": "klinger(34, 55)[-1] < 0"
+   "expression": "klinger(34, 55)[-1] < 0",
+   "alertIndicators": [
+    {
+     "expr": "klinger(34, 55)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "klinger/cross_above_zero",
    "label": "Cross Above Zero",
-   "expression": "(klinger(34, 55)[-1] > 0) and (klinger(34, 55)[-2] <= 0)"
+   "expression": "(klinger(34, 55)[-1] > 0) and (klinger(34, 55)[-2] <= 0)",
+   "alertIndicators": [
+    {
+     "expr": "klinger(34, 55)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "klinger/cross_below_zero",
    "label": "Cross Below Zero",
-   "expression": "(klinger(34, 55)[-1] < 0) and (klinger(34, 55)[-2] >= 0)"
+   "expression": "(klinger(34, 55)[-1] < 0) and (klinger(34, 55)[-2] >= 0)",
+   "alertIndicators": [
+    {
+     "expr": "klinger(34, 55)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "klinger/signal_bullish",
    "label": "Cross Above Signal",
-   "expression": "(klinger(34, 55)[-1] > klinger_signal(34, 55, 13)[-1]) and (klinger(34, 55)[-2] <= klinger_signal(34, 55, 13)[-2])"
+   "expression": "(klinger(34, 55)[-1] > klinger_signal(34, 55, 13)[-1]) and (klinger(34, 55)[-2] <= klinger_signal(34, 55, 13)[-2])",
+   "alertIndicators": [
+    {
+     "expr": "klinger(34, 55)",
+     "onPrice": false
+    },
+    {
+     "expr": "klinger_signal(34, 55, 13)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "klinger/signal_bearish",
    "label": "Cross Below Signal",
-   "expression": "(klinger(34, 55)[-1] < klinger_signal(34, 55, 13)[-1]) and (klinger(34, 55)[-2] >= klinger_signal(34, 55, 13)[-2])"
+   "expression": "(klinger(34, 55)[-1] < klinger_signal(34, 55, 13)[-1]) and (klinger(34, 55)[-2] >= klinger_signal(34, 55, 13)[-2])",
+   "alertIndicators": [
+    {
+     "expr": "klinger(34, 55)",
+     "onPrice": false
+    },
+    {
+     "expr": "klinger_signal(34, 55, 13)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "hist_vol/hv_level",
    "label": "HV vs Level",
-   "expression": "hist_vol(20, 252)[-1] > 30"
+   "expression": "hist_vol(20, 252)[-1] > 30",
+   "alertIndicators": [
+    {
+     "expr": "hist_vol(20, 252)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "hist_vol/hv_rising",
    "label": "HV Rising",
-   "expression": "hist_vol(20, 252)[-1] > hist_vol(20, 252)[-2]"
+   "expression": "hist_vol(20, 252)[-1] > hist_vol(20, 252)[-2]",
+   "alertIndicators": [
+    {
+     "expr": "hist_vol(20, 252)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "hist_vol/hv_falling",
    "label": "HV Falling",
-   "expression": "hist_vol(20, 252)[-1] < hist_vol(20, 252)[-2]"
+   "expression": "hist_vol(20, 252)[-1] < hist_vol(20, 252)[-2]",
+   "alertIndicators": [
+    {
+     "expr": "hist_vol(20, 252)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "squeeze/squeeze_on",
@@ -2624,12 +4066,24 @@
   {
    "id": "indicator_response/leg_up",
    "label": "Indicator Leg Is Up",
-   "expression": "ind_leg_dir(harsi_rsi(14), 500)[-1] == 1"
+   "expression": "ind_leg_dir(harsi_rsi(14), 500)[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "ind_leg_dir(harsi_rsi(14), 500)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "indicator_response/leg_down",
    "label": "Indicator Leg Is Down",
-   "expression": "ind_leg_dir(harsi_rsi(14), 500)[-1] == -1"
+   "expression": "ind_leg_dir(harsi_rsi(14), 500)[-1] == -1",
+   "alertIndicators": [
+    {
+     "expr": "ind_leg_dir(harsi_rsi(14), 500)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "td_demarker/overbought",
@@ -2654,112 +4108,244 @@
   {
    "id": "td_rei/overbought",
    "label": "Overbought",
-   "expression": "td_rei(5)[-1] > 40"
+   "expression": "td_rei(5)[-1] > 40",
+   "alertIndicators": [
+    {
+     "expr": "td_rei(5)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "td_rei/oversold",
    "label": "Oversold",
-   "expression": "td_rei(5)[-1] < -40"
+   "expression": "td_rei(5)[-1] < -40",
+   "alertIndicators": [
+    {
+     "expr": "td_rei(5)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "td_rei/cross_above_zero",
    "label": "Cross Above Zero",
-   "expression": "(td_rei(5)[-1] > 0) and (td_rei(5)[-2] <= 0)"
+   "expression": "(td_rei(5)[-1] > 0) and (td_rei(5)[-2] <= 0)",
+   "alertIndicators": [
+    {
+     "expr": "td_rei(5)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "td_rei/cross_below_zero",
    "label": "Cross Below Zero",
-   "expression": "(td_rei(5)[-1] < 0) and (td_rei(5)[-2] >= 0)"
+   "expression": "(td_rei(5)[-1] < 0) and (td_rei(5)[-2] >= 0)",
+   "alertIndicators": [
+    {
+     "expr": "td_rei(5)",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "td_sequential/buy_setup",
    "label": "Buy Setup Completed (9)",
-   "expression": "(td_setup[-1] == 9) and (td_setup[-2] != 9)"
+   "expression": "(td_setup[-1] == 9) and (td_setup[-2] != 9)",
+   "alertIndicators": [
+    {
+     "expr": "td_setup()",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "td_sequential/sell_setup",
    "label": "Sell Setup Completed (9)",
-   "expression": "(td_setup[-1] == -9) and (td_setup[-2] != -9)"
+   "expression": "(td_setup[-1] == -9) and (td_setup[-2] != -9)",
+   "alertIndicators": [
+    {
+     "expr": "td_setup()",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "td_sequential/buy_setup_perfected",
    "label": "Buy Setup Perfected",
-   "expression": "td_perfection[-1] == 1"
+   "expression": "td_perfection[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "td_perfection()",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "td_sequential/sell_setup_perfected",
    "label": "Sell Setup Perfected",
-   "expression": "td_perfection[-1] == -1"
+   "expression": "td_perfection[-1] == -1",
+   "alertIndicators": [
+    {
+     "expr": "td_perfection()",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "td_sequential/bearish_flip",
    "label": "Bearish Price Flip (buy setup begins)",
-   "expression": "td_setup[-1] == 1"
+   "expression": "td_setup[-1] == 1",
+   "alertIndicators": [
+    {
+     "expr": "td_setup()",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "td_sequential/bullish_flip",
    "label": "Bullish Price Flip (sell setup begins)",
-   "expression": "td_setup[-1] == -1"
+   "expression": "td_setup[-1] == -1",
+   "alertIndicators": [
+    {
+     "expr": "td_setup()",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "td_sequential/buy_countdown",
    "label": "Buy Countdown Completed (13)",
-   "expression": "(td_countdown(flavor='standard')[-1] == 13) and (td_countdown(flavor='standard')[-2] != 13)"
+   "expression": "(td_countdown(flavor='standard')[-1] == 13) and (td_countdown(flavor='standard')[-2] != 13)",
+   "alertIndicators": [
+    {
+     "expr": "td_countdown(flavor='standard')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "td_sequential/sell_countdown",
    "label": "Sell Countdown Completed (13)",
-   "expression": "(td_countdown(flavor='standard')[-1] == -13) and (td_countdown(flavor='standard')[-2] != -13)"
+   "expression": "(td_countdown(flavor='standard')[-1] == -13) and (td_countdown(flavor='standard')[-2] != -13)",
+   "alertIndicators": [
+    {
+     "expr": "td_countdown(flavor='standard')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "td_sequential/buy_countdown_aggressive",
    "label": "Buy Countdown Completed (13, Aggressive)",
-   "expression": "(td_countdown(flavor='aggressive')[-1] == 13) and (td_countdown(flavor='aggressive')[-2] != 13)"
+   "expression": "(td_countdown(flavor='aggressive')[-1] == 13) and (td_countdown(flavor='aggressive')[-2] != 13)",
+   "alertIndicators": [
+    {
+     "expr": "td_countdown(flavor='aggressive')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "td_sequential/sell_countdown_aggressive",
    "label": "Sell Countdown Completed (13, Aggressive)",
-   "expression": "(td_countdown(flavor='aggressive')[-1] == -13) and (td_countdown(flavor='aggressive')[-2] != -13)"
+   "expression": "(td_countdown(flavor='aggressive')[-1] == -13) and (td_countdown(flavor='aggressive')[-2] != -13)",
+   "alertIndicators": [
+    {
+     "expr": "td_countdown(flavor='aggressive')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "td_sequential/buy_setup_reaches",
    "label": "Buy Setup Reaches N",
-   "expression": "td_setup[-1] == 8"
+   "expression": "td_setup[-1] == 8",
+   "alertIndicators": [
+    {
+     "expr": "td_setup()",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "td_sequential/sell_setup_reaches",
    "label": "Sell Setup Reaches N",
-   "expression": "td_setup[-1] == -8"
+   "expression": "td_setup[-1] == -8",
+   "alertIndicators": [
+    {
+     "expr": "td_setup()",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "td_sequential/buy_countdown_reaches",
    "label": "Buy Countdown Reaches N",
-   "expression": "(td_countdown(flavor='standard')[-1] == 12) and (td_countdown(flavor='standard')[-2] != 12)"
+   "expression": "(td_countdown(flavor='standard')[-1] == 12) and (td_countdown(flavor='standard')[-2] != 12)",
+   "alertIndicators": [
+    {
+     "expr": "td_countdown(flavor='standard')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "td_sequential/sell_countdown_reaches",
    "label": "Sell Countdown Reaches N",
-   "expression": "(td_countdown(flavor='standard')[-1] == -12) and (td_countdown(flavor='standard')[-2] != -12)"
+   "expression": "(td_countdown(flavor='standard')[-1] == -12) and (td_countdown(flavor='standard')[-2] != -12)",
+   "alertIndicators": [
+    {
+     "expr": "td_countdown(flavor='standard')",
+     "onPrice": false
+    }
+   ]
   },
   {
    "id": "td_tdst/break_resistance",
    "label": "Close Breaks Above Resistance",
-   "expression": "(Close[-1] > tdst_resistance[-1]) and (Close[-2] <= tdst_resistance[-2])"
+   "expression": "(Close[-1] > tdst_resistance[-1]) and (Close[-2] <= tdst_resistance[-2])",
+   "alertIndicators": [
+    {
+     "expr": "tdst_resistance()",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "td_tdst/break_support",
    "label": "Close Breaks Below Support",
-   "expression": "(Close[-1] < tdst_support[-1]) and (Close[-2] >= tdst_support[-2])"
+   "expression": "(Close[-1] < tdst_support[-1]) and (Close[-2] >= tdst_support[-2])",
+   "alertIndicators": [
+    {
+     "expr": "tdst_support()",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "td_tdst/above_resistance",
    "label": "Close Above Resistance",
-   "expression": "Close[-1] > tdst_resistance[-1]"
+   "expression": "Close[-1] > tdst_resistance[-1]",
+   "alertIndicators": [
+    {
+     "expr": "tdst_resistance()",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "td_tdst/below_support",
    "label": "Close Below Support",
-   "expression": "Close[-1] < tdst_support[-1]"
+   "expression": "Close[-1] < tdst_support[-1]",
+   "alertIndicators": [
+    {
+     "expr": "tdst_support()",
+     "onPrice": true
+    }
+   ]
   },
   {
    "id": "td_combo/buy_combo",

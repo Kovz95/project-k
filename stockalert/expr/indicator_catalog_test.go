@@ -17,7 +17,9 @@ import (
 // Its Charts side is checked by reit-viz/scripts/indicator-catalog.test.ts.
 
 type indicatorCatalog struct {
-	Entries []struct {
+	// The engine functions in price units: viz draws them on the candles (Open in Charts' Alert indicators).
+	PriceUnits []string `json:"priceUnits"`
+	Entries    []struct {
 		ID     string   `json:"id"`
 		Engine []string `json:"engine"`
 		Charts []string `json:"charts"`
@@ -98,5 +100,40 @@ func TestIndicatorCatalogListsEveryEngineFunction(t *testing.T) {
 		sort.Strings(missing)
 		t.Errorf("registered but not in reit-viz/shared/indicatorCatalog.json: %s\n"+
 			"Add each to an entry, with what Charts has for it (or why nothing).", strings.Join(missing, ", "))
+	}
+}
+
+// The list's priceUnits is this engine's own price-unit table (PaneFor, from overlayIndicators): Open in Charts puts
+// those functions on the candles and the rest in panes of their own (reit-viz condition-indicators.ts).
+func TestIndicatorCatalogPriceUnitsArePaneFor(t *testing.T) {
+	raw, err := os.ReadFile("../../reit-viz/shared/indicatorCatalog.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cat indicatorCatalog
+	if err := json.Unmarshal(raw, &cat); err != nil {
+		t.Fatal(err)
+	}
+	inList := map[string]bool{}
+	for _, name := range cat.PriceUnits {
+		if inList[name] {
+			t.Errorf("priceUnits lists %s twice", name)
+		}
+		inList[name] = true
+	}
+	listed := map[string]bool{}
+	for _, e := range cat.Entries {
+		for _, name := range e.Engine {
+			listed[name] = true
+			pane, _ := PaneFor(name)
+			if (pane == "price") != inList[name] {
+				t.Errorf("%s: PaneFor says %q, but priceUnits %s it", name, pane, map[bool]string{true: "lists", false: "doesn't list"}[inList[name]])
+			}
+		}
+	}
+	for _, name := range cat.PriceUnits {
+		if !listed[name] {
+			t.Errorf("priceUnits lists %s, which no entry names", name)
+		}
 	}
 }
