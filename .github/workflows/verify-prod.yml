@@ -20,6 +20,9 @@ name: Verify prod (signed in)
 #             valuation-freshness-check.mjs (every name and series, held estimates
 #             and EV, the fiscal-year roll, the pages' as-of chips); action
 #             "server" skips the browser
+#   prices  — the Price sources report (Charts' daily bars against the alert price
+#             database's): reit-viz/scripts/price-sources-check.mjs, counts only;
+#             action "run" compares every name again first, "server" skips the browser
 #   login   — the login itself: wrong password refused, right one signs in,
 #             pages and API locked without it, the bridge works with it,
 #             /healthz open, plain-HTTP :8090 closed
@@ -28,7 +31,7 @@ on:
   workflow_dispatch:
     inputs:
       what:
-        description: "checker | read | si | universe | valuation | clock | login"
+        description: "checker | read | si | universe | valuation | prices | clock | login"
         required: true
         default: login
       action:
@@ -235,6 +238,15 @@ jobs:
           mkdir -p "$RUNNER_TEMP/pp" && cd "$RUNNER_TEMP/pp" && npm init -y > /dev/null && npm i --silent puppeteer-core@25.1.0
           cd "$GITHUB_WORKSPACE/reit-viz"
           CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable)" PUPPETEER_DIR="$RUNNER_TEMP/pp/node_modules/" node scripts/valuation-freshness-check.mjs "$VIZ"
+
+      - name: Price sources
+        if: github.event.inputs.what == 'prices'
+        env:
+          PRICES_ACTION: ${{ (github.event.inputs.action == 'run' || github.event.inputs.action == 'server') && github.event.inputs.action || '' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/pp" && cd "$RUNNER_TEMP/pp" && npm init -y > /dev/null && npm i --silent puppeteer-core@25.1.0
+          cd "$GITHUB_WORKSPACE/reit-viz"
+          CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable)" PUPPETEER_DIR="$RUNNER_TEMP/pp/node_modules/" node scripts/price-sources-check.mjs "$VIZ"
 
       - name: Every page in both clocks
         if: github.event.inputs.what == 'clock'

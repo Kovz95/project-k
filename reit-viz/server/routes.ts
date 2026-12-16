@@ -504,6 +504,9 @@ export async function registerRoutes(server: Server, app: Express) {
     // Daily Ranks (server/dailyRanks): saved groups ranked every trading night.
     const { registerDailyRanksRoutes } = await import("./dailyRanks");
     registerDailyRanksRoutes(app, process.env.NODE_ENV === "production" || process.env.DAILY_RANKS_NIGHTLY === "1");
+    // Price sources (server/priceCompare): Charts' daily bars against the alert price database's, every night.
+    const { registerPriceCompareRoutes } = await import("./priceCompare");
+    registerPriceCompareRoutes(app, process.env.NODE_ENV === "production" || process.env.PRICE_SOURCES_NIGHTLY === "1");
     // Direction Ranks (server/directionRanks): which way each stock and pair points on 1H, 1D and 1W, every hour.
     const { startDirectionRanks } = await import("./directionRanks");
     if (process.env.NODE_ENV === "production" || process.env.DIRECTION_RANKS_HOURLY === "1") startDirectionRanks();

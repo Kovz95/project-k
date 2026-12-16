@@ -1,6 +1,6 @@
 # The last indicator gaps: five that differ, twelve that can't be alerted on, two price sources
 
-Status: 2026-12-16. Step 1 (gap 3) is live (PR #55, §8); steps 2–7 are planned. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
+Status: 2026-12-16. Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is built (§8); steps 3–7 are planned. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
 That plan's list (`shared/indicatorCatalog.json`) still has three kinds of gap:
 - 5 `differs` entries (gap 3);
 - 12 `never` entries (gap 4);
@@ -320,3 +320,47 @@ Rough size:
   - the engine ignoring `filter`, and Charts ignoring `trueHL` (the parity test);
   - Charts applying the bar-8 rule to the aggressive countdown (`indicator-parity`'s new test);
   - a draw naming a setting Charts lacks (`indicator-catalog`).
+
+### Step 2 (gap 5, measure), 2026-12-16: built
+
+- **The report:** `server/priceCompare/`.
+  - `compare.ts` compares one name.
+  - `index.ts` runs over every name: workbook names (the mode's `tickers.json`) and every Global Universe row with an
+    alert symbol that is still listed.
+  - It reads the alert database in batches of 30 symbols back to 2021-03-01 (`loadAlertDaily`, split out of
+    `fetchAlertBars`).
+  - It waits for the price extension to finish, since that rewrites the ticker files.
+  - The report is `price-compare.json` in the mode's folder; a failed run keeps the previous rows and adds `lastError`.
+  - It refuses to run when the alert database's listings don't answer (the Global Universe then falls back to its file),
+    or when not one name has bars on both sides. Either would have stored an empty report over a good one.
+  - Nightly at 09:40 UTC in production (`PRICE_SOURCES_NIGHTLY=1` elsewhere), and 15 minutes after a restart when the
+    report is missing or older than 20 hours.
+- **Charts' side, as its panes read it:**
+  - a workbook name: the ticker file's closes, highs and lows on `dates.json` (the workbook, then the price extension's
+    bars);
+  - any other name: the Yahoo cache (`readCachedPrices`, up to 14 days old), the axis's days only, and final bars only
+    (`finalThrough`).
+- **Per name:**
+  - the days both could have (the later first day to the earlier last day), and the shared days;
+  - shared days over 0.1% and over 1%, the largest gap, the newest shared day's gap, and the median Charts ÷ alerts ratio;
+  - days missing on Charts, split into days on its axis (`alertOnly`) and days off it (`offAxis`: a local trading day
+    the axis lacks);
+  - days only on Charts, and how many of them repeat the close before;
+  - highs and lows over 1%;
+  - for workbook names, the price extension's days again (`tail`);
+  - the flags:
+    - `units`: the ratio is within 10% of 100 or 1/100;
+    - `scale`: the ratio is steady outside 0.8–1.25;
+    - `step`: the ratio moves by 15% or more between two steady 10-day windows; dated to the first day at the new
+      level, and named when it is a common split;
+    - `stops`: one side's bars end more than 7 days before the other's.
+- **Data Management › Price sources** (`PriceSourcesPanel.tsx`): the counts; the names with an issue, filtered by kind,
+  source and search; Run now. Click a name for its days, read again from both sides (`GET /api/price-sources/name/:ticker`).
+- **CI:** `verify-prod.yml what=prices` (`scripts/price-sources-check.mjs`) prints counts only, by Charts' source and by
+  the alert symbol's exchange suffix, because the repo is public. Action `run` compares again first.
+- **Tests:** `price-sources`:
+  - the comparison: units, scale, a split, a single bad print, missing days on and off the axis, the extension's days,
+    one side stopping, highs and lows;
+  - reading a ticker file;
+  - the job's batches.
+  - Mutation checks: six rules broken one at a time, each caught.
