@@ -1,6 +1,6 @@
 # The last indicator gaps: five that differ, twelve that can't be alerted on, two price sources
 
-Status: 2026-12-16. Step 1 (gap 3) is built (§8); steps 2–7 are planned. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
+Status: 2026-12-16. Step 1 (gap 3) is live (PR #55, §8); steps 2–7 are planned. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
 That plan's list (`shared/indicatorCatalog.json`) still has three kinds of gap:
 - 5 `differs` entries (gap 3);
 - 12 `never` entries (gap 4);
@@ -254,7 +254,19 @@ Rough size:
 
 ## 8. As built
 
-### Step 1 (gap 3), 2026-12-16
+### Step 1 (gap 3), 2026-12-16: live (PR #55)
+
+- **On prod after the deploy:**
+  - On O, Charts' own TD REI, % from MA, Realized Vol and TDST (both lines) are drawn as Open in Charts now hands them
+    over. They agree with the Alert indicator's numbers on all 600 bars compared, to 1e-13 or better.
+  - Charts' panel shows no "differs from alerts" tag.
+  - Add Alert writes all four new forms, and the blocked save would send them.
+  - The engine refuses a word a keyword doesn't know, naming the keyword (`td_rei: filter must be 'demark' or 'off'`).
+    Before the deploy it read such a word as the default.
+  - Stores were unchanged and there were still 175 alerts.
+- **The checker:** 163/167. The four failures are London's zone label: the top bar, and the Scheduler's times, read
+  "GMT+0" rather than "GMT". The CI runner's image changed between two runs that day (Chrome 158.0.8127.36 → .88 on
+  Linux), and the earlier run passed all 167 on the same code. A local Chrome 158.0.8127.109 still says "GMT".
 
 - **Live alerts:** a read-only prod count found none of the 175 alerts reading `td_rei`, `td_setup`, `td_countdown`,
   `td_perfection`, `tdst_*`, `ma_distance_pct` (or `price_near_ma`) or `hist_vol`, and none writing the new keywords.
