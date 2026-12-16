@@ -166,20 +166,26 @@ if (ACTION !== "server") {
       refused.push(`${request.method} ${p}`);
       return cdp.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }).catch(() => {});
     });
-    const clickIn = (sel) => page.evaluate((q) => { const el = document.querySelector(q); if (el) el.click(); return !!el; }, sel);
+    // The app reloads itself once to apply the saved workspace: every step tolerates a page going away mid-step.
+    const clickIn = (sel) => page.evaluate((q) => { const el = document.querySelector(q); if (el) el.click(); return !!el; }, sel).catch(() => false);
+    const has = (sel) => page.evaluate((q) => !!document.querySelector(q), sel).catch(() => false);
     const waitFor = async (fn, ms) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { const v = await page.evaluate(fn).catch(() => null); if (v) return v; await sleep(400); } return null; };
     await page.goto(`${BASE}/#/`, { waitUntil: "domcontentloaded", timeout: 60_000 });
-    await waitFor(() => !!document.querySelector('[data-testid="data-manager-btn"]'), 60_000);
-    await clickIn('[data-testid="data-manager-btn"]');
-    const toggle = await waitFor(() => !!document.querySelector('[data-testid="price-sources-toggle"]'), 30_000);
+    await page.waitForNavigation({ timeout: 20_000, waitUntil: "domcontentloaded" }).catch(() => {});
+    let toggle = false;
+    for (let i = 0; i < 30 && !toggle; i++) {
+      toggle = await has('[data-testid="price-sources-toggle"]');
+      if (!toggle) { await clickIn('[data-testid="data-manager-btn"]'); await sleep(2000); }
+    }
     check("Data Management has the Price sources panel", toggle);
     if (toggle) {
       // The open state rides the workspace, which may load after the page and close the panel again: reopen until it stays.
       for (let i = 0; i < 10; i++) {
-        if (await page.evaluate(() => !!document.querySelector('[data-testid="price-sources-body"]'))) {
+        if (await has('[data-testid="price-sources-body"]')) {
           await sleep(1500);
-          if (await page.evaluate(() => !!document.querySelector('[data-testid="price-sources-body"]'))) break;
+          if (await has('[data-testid="price-sources-body"]')) break;
         }
+        if (!(await has('[data-testid="price-sources-toggle"]'))) await clickIn('[data-testid="data-manager-btn"]');
         await clickIn('[data-testid="price-sources-toggle"]');
         await sleep(1500);
       }
