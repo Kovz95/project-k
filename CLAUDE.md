@@ -212,6 +212,9 @@ first line still names the Next file they came from. How it fits together:
       real bar for that day, where the two agree on the real days around it (`server/yahooStandIns.ts`, before each Yahoo
       file is written; the file lists the days in `fromAlerts`). Santiago's Yahoo history is full of them. Counted in
       `/api/source-health` (`yahooFetches.standIns`); `YAHOO_STAND_INS=0` turns it off. Tests: `yahoo-stand-ins`.
+    - Most level changes were the alert database's: after a split its worker downloaded only the last 750 bars again. It
+      now downloads the whole history, and a monthly history check in the worker repairs what was stored before
+      (`stockalert/apps/scheduler/internal/price/history.go`, `history_check.go`; see `stockalert/Claude.md`).
   - Tests: `condition-bridge`, `inbox-screens` and `screener-alert-conditions`
     (`npx tsx --test reit-viz/scripts/<name>.test.ts`).
 - The Inbox pop-out (`reit-viz/docs/inbox-popout-plan.md`): `?popout=inbox`

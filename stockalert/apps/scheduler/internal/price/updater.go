@@ -167,30 +167,17 @@ func (u *Updater) updateWeekly(ctx context.Context, exchange string, tickers []s
 	now := time.Now()
 	rowsByTicker := u.dailyRowsForResample(ctx, fetched, weekResampleStart(now.UTC()))
 	for _, f := range fetched {
-		ok := true
-		for _, w := range resampleDailyToWeekly(rowsByTicker[f.ticker]) {
-			if !calendar.BarPeriodClosed(exchange, w.WeekEnding, now) {
-				continue
-			}
-			arg := db.UpsertWeeklyPriceParams{
-				Ticker:     f.ticker,
-				WeekEnding: pgtype.Date{Time: w.WeekEnding, Valid: true},
-				Open:       pgtype.Float8{Float64: w.Open, Valid: true},
-				High:       pgtype.Float8{Float64: w.High, Valid: true},
-				Low:        pgtype.Float8{Float64: w.Low, Valid: true},
-				Close:      w.Close,
-				Volume:     pgtype.Int8{Int64: w.Volume, Valid: true},
-			}
-			if err := u.queries.UpsertWeeklyPrice(ctx, arg); err != nil {
-				u.logger.Warn("UpsertWeeklyPrice failed", "ticker", f.ticker, "week_ending", w.WeekEnding.Format("2006-01-02"), "error", err)
-				failed++
-				ok = false
-				break
-			}
+		if f.whole {
+			updated++ // refreshDaily rebuilt every week
+			continue
 		}
-		if ok {
-			updated++
+		// A week that hasn't finished is skipped, not stored partial.
+		if _, err := writeWeeks(ctx, u.queries, exchange, f.ticker, resampleDailyToWeekly(rowsByTicker[f.ticker]), now); err != nil {
+			u.logger.Warn("UpsertWeeklyPrice failed", "ticker", f.ticker, "error", err)
+			failed++
+			continue
 		}
+		updated++
 	}
 	return updated, failed
 }
@@ -274,31 +261,17 @@ func (u *Updater) updateMonthly(ctx context.Context, exchange string, tickers []
 	now := time.Now()
 	rowsByTicker := u.dailyRowsForResample(ctx, fetched, monthResampleStart(now.UTC()))
 	for _, f := range fetched {
-		ok := true
-		for _, mo := range resampleDailyToMonthly(rowsByTicker[f.ticker]) {
-			// A month that hasn't finished is skipped, not stored partial.
-			if !calendar.BarPeriodClosed(exchange, calendar.MonthEnd(mo.MonthEnding), now) {
-				continue
-			}
-			arg := db.UpsertMonthlyPriceParams{
-				Ticker:      f.ticker,
-				MonthEnding: pgtype.Date{Time: mo.MonthEnding, Valid: true},
-				Open:        pgtype.Float8{Float64: mo.Open, Valid: true},
-				High:        pgtype.Float8{Float64: mo.High, Valid: true},
-				Low:         pgtype.Float8{Float64: mo.Low, Valid: true},
-				Close:       mo.Close,
-				Volume:      pgtype.Int8{Int64: mo.Volume, Valid: true},
-			}
-			if err := u.queries.UpsertMonthlyPrice(ctx, arg); err != nil {
-				u.logger.Warn("UpsertMonthlyPrice failed", "ticker", f.ticker, "month_ending", mo.MonthEnding.Format("2006-01-02"), "error", err)
-				failed++
-				ok = false
-				break
-			}
+		if f.whole {
+			updated++ // refreshDaily rebuilt every month
+			continue
 		}
-		if ok {
-			updated++
+		// A month that hasn't finished is skipped, not stored partial.
+		if _, err := writeMonths(ctx, u.queries, exchange, f.ticker, resampleDailyToMonthly(rowsByTicker[f.ticker]), now); err != nil {
+			u.logger.Warn("UpsertMonthlyPrice failed", "ticker", f.ticker, "error", err)
+			failed++
+			continue
 		}
+		updated++
 	}
 	return updated, failed
 }
