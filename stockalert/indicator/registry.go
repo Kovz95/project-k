@@ -253,6 +253,11 @@ func NewDefaultRegistry() *Registry {
 	r.Register("drawdown", Drawdown)
 	r.Register("efficiency_ratio", EfficiencyRatio)
 	r.Register("vhf", VHF)
+	r.Register("minmax_norm", MinMaxNorm)
+	r.Register("iqr_position", IQRPosition)
+	r.Register("rank_roc", RankROC)
+	r.Register("pctl_dispersion", PctlDispersion)
+	r.Register("band_persistence", BandPersistence)
 
 	// Generic transforms (transforms.go) — operate on any nested indicator/column
 	r.Register("crossover", Crossover)

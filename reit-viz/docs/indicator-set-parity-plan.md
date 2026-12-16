@@ -14,7 +14,8 @@ indicator on Charts, is live (PR #45; a prod probe, 22/22, and the checker, 167/
 drawing the rest as Alert indicators, is live (PR #46; a prod probe, 20/20, and the checker, 167/167). Step 7, pairs, is
 live (PR #47; a prod probe, 17/17, and the checker, 166/167: its one failure was the user's own open tab saving its
 workspace, not the checker). Step 8's first batch, Bollinger %B and bandwidth, drawdown, efficiency ratio and VHF, is
-built, not deployed (§5). Step 9 is not started.
+live (PR #48; a prod probe, 26/26, and the checker, 167/167). Its second, min-max, IQR position, rank rate of change,
+percentile dispersion and band persistence, is built, not deployed (§5). Step 9 is not started.
 
 ## 1. Goal
 
@@ -595,7 +596,23 @@ pairs on both sides, because pairs have no volume.
    - Tests: `charts_ports_test.go` (hand-worked numbers), the parity and ui_conditions fixtures (13 new conditions, each
      fires on some bar and not on another), `TestDefaultRead`.
 
-   **Batches 2 to 4:** the rest of §2.4's first list, each ported or listed `never` with why.
+   **Batch 2, as built:** min-max, IQR position, rank rate of change, percentile dispersion, band persistence.
+   - In `charts_ports.go` too: `minmax_norm(window)`, `iqr_position(window)`, `rank_roc(window, lookback)`,
+     `pctl_dispersion(window, upper, lower)` and `band_persistence(window, pct)`, each `input=`-able, defaults 63
+     bars as Charts' daily ones (its weekly and monthly defaults are shorter; the engine's are 63 on every timeframe).
+   - They reuse what the engine already shares with Charts: `percentileOf`'s linear interpolation (the engine's
+     `percentile`) for the quartiles and percentiles, and `percent_rank`'s rank (the share of the window's other bars
+     at or below the bar itself) for rank ROC and persistence.
+   - Band persistence counts a run back over the bars there are. An alert loads about 280 daily bars, so a run there
+     reads at most about 217 bars at a 63-bar window; Charts counts from the start of its history. The list says so.
+   - The list, fixture (two cases each, positional and named) and pickers as in batch 1: five Statistical categories
+     (Min-Max Position, IQR Position, Rank Rate of Change, Percentile Dispersion, Band Persistence) with presets at
+     Charts' reference lines. Signal Performance reads min-max (under 20 up, over 80 down) and IQR position (under 0
+     up, over 100 down) like oscillators and rank ROC as higher-is-up; dispersion and persistence have no direction.
+   - New functions only. Tests: `charts_ports_test.go`, the two fixtures (15 new conditions), `TestDefaultRead`,
+     `scan-presets`.
+
+   **Batches 3 and 4:** the rest of §2.4's first list, each ported or listed `never` with why.
 9. **The pickers (F1).**
 
 Every step adds its tests to `deploy-stack.yml`. Steps that change what's drawn also get the checker and a read-only

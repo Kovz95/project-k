@@ -3954,6 +3954,81 @@
    "expression": "vhf(28)[-1] > 0.35"
   },
   {
+   "id": "minmax/mm_high",
+   "label": "Near Window High (≥ 80)",
+   "expression": "minmax_norm(63)[-1] >= 80"
+  },
+  {
+   "id": "minmax/mm_low",
+   "label": "Near Window Low (≤ 20)",
+   "expression": "minmax_norm(63)[-1] <= 20"
+  },
+  {
+   "id": "minmax/mm_level",
+   "label": "Position vs Level",
+   "expression": "minmax_norm(63)[-1] > 50"
+  },
+  {
+   "id": "iqr_pos/iqr_above_q3",
+   "label": "Above Q3 (> 100)",
+   "expression": "iqr_position(63)[-1] > 100"
+  },
+  {
+   "id": "iqr_pos/iqr_below_q1",
+   "label": "Below Q1 (< 0)",
+   "expression": "iqr_position(63)[-1] < 0"
+  },
+  {
+   "id": "iqr_pos/iqr_level",
+   "label": "IQR Position vs Level",
+   "expression": "iqr_position(63)[-1] > 150"
+  },
+  {
+   "id": "rank_roc/rr_rising",
+   "label": "Rank Rising (> 0)",
+   "expression": "rank_roc(63, 10)[-1] > 0"
+  },
+  {
+   "id": "rank_roc/rr_falling",
+   "label": "Rank Falling (< 0)",
+   "expression": "rank_roc(63, 10)[-1] < 0"
+  },
+  {
+   "id": "rank_roc/rr_level",
+   "label": "Rank Change vs Level",
+   "expression": "rank_roc(63, 10)[-1] > 30"
+  },
+  {
+   "id": "pctl_disp/pd_level",
+   "label": "Dispersion vs Level",
+   "expression": "pctl_dispersion(63, 90, 10)[-1] < 10"
+  },
+  {
+   "id": "pctl_disp/pd_rising",
+   "label": "Dispersion Rising",
+   "expression": "pctl_dispersion(63, 90, 10)[-1] > pctl_dispersion(63, 90, 10)[-2]"
+  },
+  {
+   "id": "pctl_disp/pd_falling",
+   "label": "Dispersion Falling",
+   "expression": "pctl_dispersion(63, 90, 10)[-1] < pctl_dispersion(63, 90, 10)[-2]"
+  },
+  {
+   "id": "persistence/ps_high",
+   "label": "In Top Band 5+ Bars",
+   "expression": "band_persistence(63, 20)[-1] >= 5"
+  },
+  {
+   "id": "persistence/ps_low",
+   "label": "In Bottom Band 5+ Bars",
+   "expression": "band_persistence(63, 20)[-1] <= -5"
+  },
+  {
+   "id": "persistence/ps_level",
+   "label": "Run vs Level",
+   "expression": "band_persistence(63, 20)[-1] >= 10"
+  },
+  {
    "id": "squeeze/squeeze_on",
    "label": "Squeeze On (compressed)",
    "expression": "squeeze_on(bb_length=20, bb_mult=2, kc_length=20, kc_mult=1.5)[-1] == 1"

@@ -198,15 +198,18 @@ test("every condition Add Alert offers: an indicator is carried exactly when the
   // What Add Alert's conditions bring onto the scan view as Charts' own indicators (ATR, Choppiness, MA Slope, TD Combo,
   // TTM Squeeze and Vortex since step 5, when the hand-off began to read the list and bare names; Indicator Response
   // and the VWAP switch since its second part; Bollinger %B and bandwidth, Drawdown, Efficiency Ratio and VHF since
-  // step 8's first batch ported them to the engine).
+  // step 8's first batch ported them to the engine; Min-Max, IQR Position, Rank ROC, Percentile Dispersion and Band
+  // Persistence since its second).
   assert.deepEqual([...carried].sort(), [
     "builtin:atr", "builtin:bollinger", "builtin:macd", "builtin:roc", "builtin:rsi", "builtin:vwap",
     "ma:alma", "ma:dema", "ma:ema", "ma:frama", "ma:hma", "ma:kama", "ma:lsma", "ma:sma", "ma:t3", "ma:tema", "ma:wma",
-    "registry:adx", "registry:aroon", "registry:bbpctb", "registry:bbwidth", "registry:cci", "registry:choppiness", "registry:demarker", "registry:donchian",
-    "registry:drawdown", "registry:effratio", "registry:entropy", "registry:harsi", "registry:harsialert",
-    "registry:ichimoku", "registry:indresp", "registry:keltner", "registry:kurtosis", "registry:macdsr", "registry:maslope", "registry:pctrank", "registry:psar",
-    "registry:robustz", "registry:skew", "registry:slowstoch", "registry:supertrend", "registry:tdcombo", "registry:ttmsqueeze", "registry:vhf", "registry:vortex", "registry:williamsr",
-    "registry:winsorz",
+    "registry:adx", "registry:aroon", "registry:bbpctb", "registry:bbwidth", "registry:cci", "registry:choppiness",
+    "registry:demarker", "registry:donchian", "registry:drawdown", "registry:effratio", "registry:entropy",
+    "registry:harsi", "registry:harsialert", "registry:ichimoku", "registry:indresp", "registry:iqrpos",
+    "registry:keltner", "registry:kurtosis", "registry:macdsr", "registry:maslope", "registry:minmax",
+    "registry:pctldisp", "registry:pctrank", "registry:persistence", "registry:psar", "registry:rankroc",
+    "registry:robustz", "registry:skew", "registry:slowstoch", "registry:supertrend", "registry:tdcombo",
+    "registry:ttmsqueeze", "registry:vhf", "registry:vortex", "registry:williamsr", "registry:winsorz",
   ]);
 });
 

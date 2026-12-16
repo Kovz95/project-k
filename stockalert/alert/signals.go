@@ -339,7 +339,7 @@ var oscillatorZones = map[string][2]float64{
 	"harsi_rsi": {-10, 10}, "harsi_charts_rsi": {-10, 10}, "fisher": {-1.5, 1.5},
 	"donchian_position": {0.1, 0.9}, "percent_rank": {20, 80}, "percentile": {20, 80},
 	"zscore": {-1.5, 1.5}, "robust_zscore": {-1.5, 1.5}, "winsor_zscore": {-1.5, 1.5}, "ma_spread_zscore": {-1.5, 1.5},
-	"bb_percent_b": {0.2, 0.8},
+	"bb_percent_b": {0.2, 0.8}, "minmax_norm": {20, 80}, "iqr_position": {0, 100},
 }
 
 // higherIsUp: above the number reads up, below it down.
@@ -355,6 +355,7 @@ var higherIsUp = map[string]bool{
 	"kalman_roc_stoch_signal": true, "obv_macd_signal": true,
 	"pivot_sr": true, "pivot_sr_crossover": true, "pivot_sr_proximity": true, "ind_leg_dir": true,
 	"td_setup": true, "td_countdown": true, "td_perfection": true, "td_combo": true, // + is a buy setup
+	"rank_roc": true,
 }
 
 // events fire at 1 and have one direction.
