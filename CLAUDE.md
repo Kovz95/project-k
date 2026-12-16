@@ -206,6 +206,8 @@ first line still names the Next file they came from. How it fits together:
       `PRICE_SOURCES_NIGHTLY=1`) and its routes (`GET /api/price-sources`, `/name/:ticker`, `POST /run`). The report is
       `price-compare.json` in the mode's folder.
     - Check on prod with `verify-prod.yml what=prices`: counts only; action `run` compares again first. Tests: `price-sources`.
+    - A Yahoo bar's day is the exchange's own (`exchangeDay` in `server/yahooPrices.ts`, from `exchangeTimezoneName`), never its
+      UTC day: Sydney's summer open and Auckland's are the day before in UTC. Tests: `yahoo-exchange-days`.
   - Tests: `condition-bridge`, `inbox-screens` and `screener-alert-conditions`
     (`npx tsx --test reit-viz/scripts/<name>.test.ts`).
 - The Inbox pop-out (`reit-viz/docs/inbox-popout-plan.md`): `?popout=inbox`

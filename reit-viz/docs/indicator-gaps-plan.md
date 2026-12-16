@@ -344,8 +344,41 @@ Rough size:
   side never adjusted; which side has to be checked name by name.
 - The check prints counts only (the repo is public). The names are in Data Management › Price sources.
 
-**Still to do in this step:** read the names behind these counts and fix what is wrong, each fix its own reviewed change:
-Australia's dates, the newest-day gaps in Latin America, and the unadjusted splits.
+**Australia's dates: fixed** (PR #60, 2026-12-16).
+- **The cause.** Yahoo stamps a daily bar with its session's open, and the store took that instant's day in UTC. Sydney's
+  10:00 open is 23:00 UTC the day before from October to April, so every summer bar sat a day early. A Monday became a
+  Sunday that Charts' axis dropped, and Friday was left empty. Auckland's open is always the day before in UTC; the
+  report has no Auckland names, but their files are repaired the same way.
+- **The fix** (`server/yahooPrices.ts`):
+  - `chartBarsOf` dates each bar in `meta.exchangeTimezoneName`.
+  - Files carry `exchangeDays`.
+  - An unmarked file on an exchange where UTC days could differ is downloaded again whole on its next refresh, and
+    nothing of it is kept.
+  - `/api/source-health` counts these as `yahooFetches.redated`.
+  - Tests: `yahoo-exchange-days`.
+- **On prod:** all 281 Sydney files were re-dated the evening of the deploy (282 counted), and the report was run again:
+
+  | Sydney (281 names) | before | after |
+  |---|---|---|
+  | shared days over 1% | 26.5% | 3.1% |
+  | names with a day over 1% | 100% | 22.8% |
+  | alert-database days missing on Charts | 39,356 | 275 |
+  | days only on Charts | 2,935 | 416 |
+  | highs/lows over 1% | 31.8% | 3.3% |
+
+- **What is left on Australia, neither of it about Charts' dates:**
+  - **Anzac Day.** 269 of the 275 missing days are 2025-04-25, when the ASX was closed. The alert database holds a bar
+    for that day on nearly every Australian name, and the alert app's ASX holiday list starts in 2026, so nothing drops
+    it. Removing it is a delete in the alert database: not done, it waits for a decision.
+  - **Price adjustments.** The 8 names with the most days over 1% differ by a level that changes once:
+    - two are a 5:1 consolidation one side never adjusted (flagged);
+    - two are a 7% and a 10% change in 2024, below the 15% the step flag needs;
+    - four are a steady 1.5% before a corporate action.
+
+    These belong with the splits work below, which should also catch steps smaller than 15%.
+
+**Still to do in this step:** the newest-day gaps in Latin America, and the level changes (unadjusted splits and
+smaller adjustment steps). Each fix is its own reviewed change.
 
 **The check itself:** the first post-deploy run crashed in its browser part. A click hit an element the app had just
 replaced, and on prod the app reloads once to apply the saved workspace. Its steps now click inside the page and survive
