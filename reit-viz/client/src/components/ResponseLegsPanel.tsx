@@ -25,6 +25,7 @@ import {
 } from "@/lib/responseAnalog";
 import type { OhlcBar } from "@/lib/indicators";
 import { resampleIndicatorBars } from "@/lib/indicatorRegistry";
+import { indicatorCandles, keepRatioTag } from "@/lib/ratioCandles";
 import { barHorizon, barSpan } from "@/lib/forwardStatsColumns";
 import { Hinted } from "@/components/Hinted";
 import type { Hint } from "@/lib/hints/types";
@@ -96,7 +97,9 @@ export function ResponseLegsPanel({
   useEffect(() => { setPinnedTime(null); }, [ticker]);
 
   const bars = useMemo<OhlcBar[]>(() => {
-    const raw = (ohlcData ?? []).map((b) => ({ time: String(b.time), open: b.open, high: b.high, low: b.low, close: b.close }));
+    // A pair's candles are the engine's ratio candles, as the pane's instance reads them (lib/ratioCandles).
+    const src = indicatorCandles(ohlcData ?? []);
+    const raw = keepRatioTag(src, src.map((b) => ({ time: String(b.time), open: b.open, high: b.high, low: b.low, close: b.close })));
     return freq ? resampleIndicatorBars(raw, freq) : raw;
   }, [ohlcData, freq]);
   const input = useMemo(() => (bars.length >= 30 ? resolveResponseInput(bars, p.source, p.period) : null), [bars, p.source, p.period]);

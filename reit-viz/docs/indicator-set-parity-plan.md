@@ -11,7 +11,8 @@ last, the warm-up, is live (PR #40; a prod probe, 17/17, and the checker, 167/16
 the scan view reading the list, is live (PR #43; a prod probe, 20/20, and the checker, 167/167). Its second, Indicator
 Response and VWAP, is live (PR #44; a prod probe, 21/21, and the checker, 167/167). Step 6's first part, the Alert
 indicator on Charts, is live (PR #45; a prod probe, 22/22, and the checker, 167/167). Its second part, Open in Charts
-drawing the rest as Alert indicators, is built, not deployed (§5). Steps 7 to 9 are not started.
+drawing the rest as Alert indicators, is live (PR #46; a prod probe, 20/20, and the checker, 167/167). Step 7, pairs, is
+built, not deployed (§5). Steps 8 and 9 are not started.
 
 ## 1. Goal
 
@@ -174,10 +175,12 @@ Exceptions:
 
 ### 3.5 Pairs
 
-Charts draws a pair as one line of closes, so high/low indicators are blank on pairs. The engine builds ratio candles
-(high ÷ high, low ÷ low, close ÷ close; volume 0). With choice D1, Charts' pair panes get the same candles from the same
-rule, and high/low indicators draw on pairs and match the scan. Volume indicators stay off on pairs on both sides,
-because pairs have no volume.
+Charts draws a pair two ways. A relative-value pane (Open in Charts for a pair alert, the Relative Value presets) is one
+line of closes, so high/low indicators read closes there. An "A/B" ticker (Pairs' and Correlation's "Open in Charts as
+ratio") draws candles, each the envelope of the four divided fields, and its indicators read that envelope. The engine
+builds ratio candles (high ÷ high, low ÷ low, close ÷ close; volume 0). With choice D1, Charts' pair panes get the same
+candles from the same rule, and high/low indicators draw on pairs and match the scan. Volume indicators stay off on
+pairs on both sides, because pairs have no volume.
 
 ## 4. Choices
 
@@ -536,6 +539,29 @@ because pairs have no volume.
    - Tests: `stock-alerts-crosslinks` (the hand-off), `indicator-catalog` (the fixture is current),
      `ui_conditions_test.go` and `indicator_catalog_test.go` (`priceUnits`).
 7. **Pairs (D1).**
+
+   **As built.**
+   - `client/src/lib/ratioCandles.ts` is the engine's rule (`ratioCandles`: the days both legs have, each field divided
+     by the second leg's, a day dropped where any of the second leg's four isn't above zero, volume 0). A weekly or
+     monthly pair is each leg's own weekly or monthly bars, divided (`ratioCandlesAt`), as the scan loads a pair at its
+     timeframe; not the daily ratio resampled, whose highest high ÷ high is another number.
+   - The candles drawn stay the envelope (a candle can't show a high below its close). They carry their legs (a tag,
+     `pairDisplayCandles`), and what indicators read gets the engine's candles from them (`indicatorCandles`):
+     `candlesUnder` (ATR, Stochastic, OBV, VWAP, FRAMA and T3, the Alert indicator), ChartPane's registry bars (panes
+     and overlays) and Indicator Response's panel. Both resamplers (`chartFrequency.downsampleOhlc` for Charts' W/M
+     view, `indicatorRegistry.resampleIndicatorBars` for an instance's W/M) keep the tag and resample each leg.
+   - A pair's line must be its own closes for the candles to be used: a line from other prices (a basket leg's adjusted
+     closes) gets its closes standing in, never mixed with candles.
+   - Relative-value panes: the price ratio (`closeRatioPair`: RELVAL with metric `close`, or `ratio` from a
+     `relval:close:` series) gets the pair's candles (Dashboard fetches them under the `A/B` key; ChartArea's
+     `paneOhlcKey`). Any other ratio (P/FFO ÷ P/FFO) now gets no candles: it was given leg A's, so its high/low
+     indicators and drawings read A's prices. A pane holding a stock's close keeps that stock's candles.
+   - No volume: OBV stays flat and says "(no volume)", VWAP has no reading, and the Alert indicator refuses volume
+     functions ("it reads volume, and these bars have none"), as the engine does on ratio candles.
+   - The scan view needed nothing: it already draws the engine's own bars.
+   - Tests: `pair-candles` (the rule, RatioOHLCV's three cases, per-leg weeks and months, both resamplers, `candlesUnder`,
+     no volume, which relative-value series is a price), in `deploy-stack.yml`; the parity fixture's pair is now built
+     by `ratioCandles`, and `TestIndicatorParityRatioIsRatioOHLCV` holds it to `indicator.RatioOHLCV` bar for bar.
 8. **Charts-only into the Scanner (B1)**, in batches of about five, each with fixtures and its picker entry.
 9. **The pickers (F1).**
 

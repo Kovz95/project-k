@@ -180,6 +180,7 @@ import { deleteIndicatorBadge, setBadgeChrome } from "@/lib/indicatorInstances";
 import { useToast } from "@/hooks/use-toast";
 import { rememberedSymbolName } from "@/lib/symbolNames";
 import { SYNTHETIC_TICKERS, isComparedTicker, isClientDerivedSeries } from "@/lib/comparedStocks";
+import { closeRatioPair, pairDisplayCandles } from "@/lib/ratioCandles";
 import { useDataRev } from "@/lib/dataRefresh";
 import { ScanChartView } from "@/stock-alerts/viz/scan-chart/ScanChartView";
 import { peekScanChart, clearScanChart, type ScanChartSpec } from "@/stock-alerts/viz/scan-charts";
@@ -927,6 +928,9 @@ export default function Dashboard() {
       if (s.ticker && s.ticker !== "MACRO" && !SYNTHETIC_TICKERS.has(s.ticker) && s.metric === "close") {
         tks.add(s.ticker);
       }
+      // A pair's price ratio (RELVAL) gets the pair's candles, under its "A/B" key (lib/ratioCandles).
+      const pair = closeRatioPair(s);
+      if (pair && parsePairTicker(pair)) tks.add(pair);
     }
     return Array.from(tks);
   }, [plottedSeries]);
@@ -939,10 +943,11 @@ export default function Dashboard() {
       if (!ohlcCache[tk]) {
         const pair = parsePairTicker(tk);
         if (pair) {
-          // Ratio candles: component-wise A÷B with high/low taken as the
-          // envelope of the divided fields (the true intrabar ratio extremes
-          // aren't observable — this bounded approximation renders sensibly).
-          // Legs may be baskets — their candles come from the basket pipeline.
+          // Ratio candles: drawn as the envelope of the divided fields (the
+          // true intrabar ratio extremes aren't observable), and carrying their
+          // legs, so indicators read the alert engine's (high ÷ high, low ÷ low;
+          // lib/ratioCandles). Legs may be baskets — their candles come from the
+          // basket pipeline.
           const legCandles = async (leg: string): Promise<any[]> => {
             if (isBasketTicker(leg)) {
               const res = await fetchBasketOhlc(leg, resolveBasket);
@@ -952,20 +957,7 @@ export default function Dashboard() {
           };
           Promise.all([legCandles(pair.a), legCandles(pair.b)]).then(([ca, cb]) => {
             if (!Array.isArray(ca) || !Array.isArray(cb)) return;
-            const bm = new Map(cb.map((c: any) => [c.time, c]));
-            const out: any[] = [];
-            for (const c of ca as any[]) {
-              const d = bm.get(c.time);
-              if (!d || !(d.open > 0) || !(d.close > 0) || !(d.high > 0) || !(d.low > 0)) continue;
-              const vals = [c.open / d.open, c.close / d.close, c.high / d.high, c.low / d.low];
-              out.push({
-                time: c.time,
-                open: c.open / d.open,
-                close: c.close / d.close,
-                high: Math.max(...vals),
-                low: Math.min(...vals),
-              });
-            }
+            const out = pairDisplayCandles(ca, cb);
             if (out.length) setOhlcCache(prev => ({ ...prev, [tk]: out }));
           }).catch(() => {});
           continue;

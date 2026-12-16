@@ -21,6 +21,7 @@ import { LineSeries, LineStyle, LineType, HistogramSeries, CandlestickSeries, cr
 import { computeKalmanTrend, computeCusumChangePoints, computeHmmRegimes } from "./adaptiveModels";
 import type { OhlcBar } from "./indicators";
 import { periodVolume } from "./candleIndicators";
+import { resampleRatio } from "./ratioCandles";
 import { alertSeriesFor } from "@/stock-alerts/viz/alert-series/alert-series";
 import { MA_TYPES } from "./maEngine";
 import { frameOfDates, trendTemplateHistory, TREND_FRAMES, type TrendFrame } from "./trendTemplate";
@@ -140,8 +141,13 @@ export type RegistryIndicatorState = {
 
 /** Resample bars to weekly/monthly periods. Each output bar carries the
  *  period's LAST trading date as its time (so points land on existing chart
- *  dates, using only data available by that date — no lookahead). */
+ *  dates, using only data available by that date — no lookahead). A pair's candles are each leg's own periods,
+ *  divided, as the engine's (lib/ratioCandles). */
 export function resampleIndicatorBars(bars: OhlcBar[], freq: "weekly" | "monthly"): OhlcBar[] {
+  return resampleRatio(bars, freq, resampleBarsPlain) ?? resampleBarsPlain(bars, freq);
+}
+
+function resampleBarsPlain(bars: OhlcBar[], freq: "weekly" | "monthly"): OhlcBar[] {
   // Only date-string axes ("YYYY-MM-DD") can be bucketed into weeks/months.
   // Hourly charts carry epoch-second times — return them untouched rather
   // than collapsing every bar into one "Invalid Date" bucket.

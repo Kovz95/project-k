@@ -5,24 +5,41 @@
 //   - the Stochastic from the highs and lows, with no slowing (`stoch_k(k, 1, d)`, `stoch_d(k, 1, d)`);
 //   - OBV from the volume, starting at the first bar's volume as TA-Lib's does (`obv`);
 //   - VWAP as a rolling average of (H+L+C)/3 weighted by volume over `period` bars (`vwap(20)`).
-// On a line without candles (a metric, a pair until it gets ratio candles, a transform) the line stands in as
-// o=h=l=c bars, which gives the close-only versions: the true range becomes |change in close|, the Stochastic reads
-// the high and low of closes. OBV and VWAP need volume through the last bar. The stored volume stops at the workbook's
-// last day, and the days the daily update adds after it have none; without it each bar counts as one share.
+// A pair's candles are the engine's ratio candles (lib/ratioCandles: high ÷ high, low ÷ low, volume 0), so the same
+// rules give the scan's numbers on a pair; a pair trades nothing, so OBV is flat and VWAP has no reading, as the
+// engine's. On a line without candles (a metric, a transform) the line stands in as o=h=l=c bars, which gives the
+// close-only versions: the true range becomes |change in close|, the Stochastic reads the high and low of closes. OBV
+// and VWAP need volume through the last bar. The stored volume stops at the workbook's last day, and the days the daily
+// update adds after it have none; without it each bar counts as one share.
 // Pure, so scripts/indicator-parity-fixture.ts proves what ChartPane draws.
 
 import { computeATRFromOHLC, computeSlowStochastic, type DataPoint, type OhlcBar } from "./indicators";
+import { indicatorCandles, keepRatioTag, ratioTagOf } from "./ratioCandles";
 
 type Pt = { time: string | number; value: number };
 
 /** The candles under a line, one per point (same times, same order), or null when any point has none. The caller
- *  decides whether the line is the stock's own close. */
-export function candlesUnder(line: readonly Pt[], candles: unknown): OhlcBar[] | null {
+ *  decides whether the line is the stock's own close. A pair's candles must also be the line's own closes (its legs'
+ *  closes divided): a line from other prices (a leg's adjusted closes) would mix two sources, so its closes stand in. */
+export function candlesUnder(line: readonly Pt[], drawn: unknown): OhlcBar[] | null {
+  // A pair's drawn candles become the engine's (lib/ratioCandles).
+  const candles = indicatorCandles(drawn);
   const bars = Array.isArray(candles) ? (candles as OhlcBar[]) : [];
   if (!bars.length || !line.length) return null;
   const byTime = new Map<string, OhlcBar>(bars.map((b) => [String(b.time), b]));
   const out: (OhlcBar | undefined)[] = line.map((p) => byTime.get(String(p.time)));
-  return out.every((b): b is OhlcBar => !!b) ? out : null;
+  if (!out.every((b): b is OhlcBar => !!b)) return null;
+  if (ratioTagOf(candles)) {
+    const same = out.every((b, i) => Math.abs(b.close - line[i].value) <= 1e-9 * Math.max(1, Math.abs(b.close)));
+    if (!same) return null;
+  }
+  return keepRatioTag(candles, out);
+}
+
+/** Whether the bars carry volume: a pair's (all 0, as the engine's) don't. */
+export function hasVolume(bars: readonly OhlcBar[]): boolean {
+  const v = volumesOf(bars);
+  return !!v && v.some((x) => x !== 0);
 }
 
 /** What an indicator reads: the candles when they match the line bar for bar, else the line as o=h=l=c bars. */
@@ -61,7 +78,7 @@ export function obvLine(bars: readonly OhlcBar[]): { line: DataPoint[]; volume: 
     else if (i > 0 && bars[i].close < bars[i - 1].close) obv -= v[i];
     line.push({ time: bars[i].time, value: obv });
   }
-  return { line, volume: !!vol };
+  return { line, volume: hasVolume(bars) };
 }
 
 /** The default period of the engine's `vwap`. */
@@ -81,7 +98,7 @@ export function vwapLine(bars: readonly OhlcBar[], period = VWAP_PERIOD): { line
     }
     if (vs !== 0) line.push({ time: bars[i].time, value: pv / vs });
   }
-  return { line, volume: !!vol };
+  return { line, volume: hasVolume(bars) };
 }
 
 /** The series title's note for a line read without what it needs. */

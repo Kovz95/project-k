@@ -117,6 +117,7 @@ jobs:
           npx tsx --test scripts/indicator-catalog.test.ts
           npx tsx --test scripts/indicator-parity.test.ts
           npx tsx --test scripts/alert-indicator.test.ts
+          npx tsx --tsconfig tsconfig.json --test scripts/pair-candles.test.ts
           npx tsx --test scripts/yahoo-cache-merge.test.ts
           npx tsx --test scripts/phone-app.test.ts
           npx tsx --test scripts/time-zone.test.ts
