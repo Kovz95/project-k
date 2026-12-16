@@ -1,6 +1,6 @@
 # The last indicator gaps: five that differ, twelve that can't be alerted on, two price sources
 
-Status: 2026-12-16. Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is live (PR #58, §8), with its first findings still to fix; steps 3–7 are planned. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
+Status: 2026-12-16. Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is live (PR #58, §8), with Australia's dates, Anzac Day and Chile's stand-ins fixed and level changes still to fix; steps 3–7 are planned. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
 That plan's list (`shared/indicatorCatalog.json`) still has three kinds of gap:
 - 5 `differs` entries (gap 3);
 - 12 `never` entries (gap 4);
@@ -380,8 +380,48 @@ Rough size:
 
     These belong with the splits work below, which should also catch steps smaller than 15%.
 
-**Still to do in this step:** the newest-day gaps in Latin America, and the level changes (unadjusted splits and
-smaller adjustment steps). Each fix is its own reviewed change.
+**Latin America's newest day** (2026-12-16). The report said the newest shared day differs by more than 0.1% on Chile
+(96% of names), Argentina (91%) and Mexico (55%). That covered two different things. Read against both sources' live
+data on public listings:
+- **Chile: Yahoo's stand-ins, fixed** (PR #64).
+  - **The cause.** For a session it has no data for, Yahoo's daily history holds a copy of the close before: volume 0,
+    open = high = low = close. Santiago's has one for nearly every session from 2026-07-20 to 2026-10-09, on 2026-10-22,
+    and on the newest sessions then (2026-12-14 and 15). Yahoo never fills them in. Charts drew Chilean names flat for
+    three months. On every real day, Yahoo and FMP agree to the cent.
+  - **The fix** (`server/yahooStandIns.ts`). Before a Yahoo file is written, each stand-in from 2021-03-01 takes the
+    alert database's bar for that day. It must be a real bar (volume > 0), and the two sources must agree on the real
+    days around it (median gap 0.5% or less, up to 10 days each side).
+    - The file lists those days in `fromAlerts`. A later download that brings Yahoo's copy back keeps the filled bar;
+      one that brings a real Yahoo bar takes it. The tail merge's overlap check skips filled days.
+    - A stand-in is asked about once, and again only within 30 days of the last check.
+    - Counted in `/api/source-health` (`yahooFetches.standIns`); the prices check prints them.
+    - Colombia's and Lima's Yahoo histories have shorter runs; the report has no names there.
+  - **On prod**, every Santiago file was downloaded again:
+
+    | Santiago, 26 names | before | after |
+    |---|---|---|
+    | Yahoo stand-ins since 2021-03 | 1,514 on 26 names | 11 on 5 (1,503 filled) |
+    | newest shared day off by >0.1% | 96.2% of names | 0% |
+    | shared days over 1% | 8.8% | 5.4% |
+    | names with a day over 1% | 100% | 73.1% |
+
+  - **What is left in Chile** is adjustments, not stand-ins. A few names (7 to 15 a year) sit at a steady ratio to
+    the alert database for long stretches: about 0.92 in 2021–2022 and 1.06 in 2023–2024. That looks like corporate
+    actions (rights issues) one vendor adjusted for. The steps are under the 15% the level-change flag needs, so they
+    go with the splits work.
+- **Argentina and Mexico: no stand-ins.** Each vendor publishes its own daily close, and they differ by 0.1–0.9% on
+  about three days in four, every day, not only the newest. Neither store has a data error.
+  - **Mexico.** Yahoo's daily bar holds the session's last trade (it equals FMP's own last 5-minute bar). The previous
+    close both vendors' quotes show is FMP's daily close. So the alert database has the official close, and Charts
+    shows the last trade instead.
+  - **Argentina.** Each vendor's quote agrees with its own daily close, and neither close is the last trade, so the
+    data can't say which is official.
+  - Making Charts match means taking these markets' closes from the alert database (a source switch for 53 names, which
+    moves their research), or waiting for step 3, which opens every alert hand-off on the alert database's own bars.
+    Not decided.
+
+**Still to do in this step:** the level changes (unadjusted splits, and the smaller adjustment steps in Australia and
+Chile), and the decision on Mexico's and Argentina's closes. Each fix is its own reviewed change.
 
 **The check itself:** the first post-deploy run crashed in its browser part. A click hit an element the app had just
 replaced, and on prod the app reloads once to apply the saved workspace. Its steps now click inside the page and survive
