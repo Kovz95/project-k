@@ -196,3 +196,35 @@ func hasValue(v []*float64) bool {
 	}
 	return false
 }
+
+// TestIndicatorParityRatioIsRatioOHLCV: the fixture's pair is the ratio candles a Charts pair pane's indicators read
+// (reit-viz/client/src/lib/ratioCandles.ts, written by scripts/indicator-parity-fixture.ts). They must be the engine's
+// own, bar for bar: the same days, each field divided by the same field, volume 0 (docs/indicator-set-parity-plan.md
+// step 7).
+func TestIndicatorParityRatioIsRatioOHLCV(t *testing.T) {
+	raw, err := os.ReadFile("testdata/indicator_parity.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f indicatorParity
+	if err := json.Unmarshal(raw, &f); err != nil {
+		t.Fatal(err)
+	}
+	_, data := loadVizParity(t)
+	want := indicator.RatioOHLCV(data[0], data[1])
+	if want.Len() < 500 || len(f.Ratio.Dates) != want.Len() || len(f.Ratio.Bars) != want.Len() {
+		t.Fatalf("charts' pair has %d days, the engine's %d", len(f.Ratio.Dates), want.Len())
+	}
+	for i := range want.Dates {
+		got := f.Ratio.Bars[i]
+		fields := [5]float64{want.Open[i], want.High[i], want.Low[i], want.Close[i], want.Volume[i]}
+		if f.Ratio.Dates[i] != want.Dates[i] {
+			t.Fatalf("bar %d: charts' is %s, the engine's %s", i, f.Ratio.Dates[i], want.Dates[i])
+		}
+		for k, w := range fields {
+			if got[k] != w {
+				t.Fatalf("%s field %d: charts %v, engine %v", want.Dates[i], k, got[k], w)
+			}
+		}
+	}
+}

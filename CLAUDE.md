@@ -165,6 +165,12 @@ first line still names the Next file they came from. How it fits together:
     (`conditionIndicators`' `engine`; on the candles when the list's `priceUnits`, held to `expr.PaneFor`, says so), and names
     only what has no line. `ui_conditions.json` carries each condition's (`alertIndicators`) and `ui_conditions_test.go`
     computes them. The scan view keeps its own engine lines: they are read on the scan's windows.
+    **Pairs** (step 7): a pair's indicators on Charts read the engine's ratio candles (high ÷ high, low ÷ low, volume 0;
+    weekly and monthly from each leg's own bars), `client/src/lib/ratioCandles.ts`. The drawn candles stay the envelope
+    and carry their legs; `candlesUnder`, ChartPane's registry bars and both resamplers turn them into the engine's, so
+    new code reading a pane's candles for an indicator goes through `indicatorCandles`. A relative-value price ratio
+    (`closeRatioPair`) gets the pair's candles, any other ratio none. Tests: `pair-candles` and
+    `TestIndicatorParityRatioIsRatioOHLCV`.
   - Tests: `condition-bridge`, `inbox-screens` and `screener-alert-conditions`
     (`npx tsx --test reit-viz/scripts/<name>.test.ts`).
 - The Inbox pop-out (`reit-viz/docs/inbox-popout-plan.md`): `?popout=inbox`

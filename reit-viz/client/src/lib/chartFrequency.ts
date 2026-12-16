@@ -12,6 +12,7 @@
 
 import type { IntradayBar } from "@/lib/fetchIntradayBars";
 import { periodVolume } from "@/lib/candleIndicators";
+import { resampleRatio } from "@/lib/ratioCandles";
 
 export type ChartFrequency = "hourly" | "daily" | "weekly" | "monthly";
 
@@ -61,9 +62,14 @@ export function downsampleSeries(data: TimeValue[], freq: CoarseFrequency): Time
   return out;
 }
 
-/** OHLC aggregate per period (first open, max high, min low, last close). */
+/** OHLC aggregate per period (first open, max high, min low, last close). A pair's candles stay a pair's, the
+ *  engine's from each leg's own periods (lib/ratioCandles). */
 export function downsampleOhlc(bars: OhlcBar[], freq: "weekly" | "monthly"): OhlcBar[] {
   if (!Array.isArray(bars) || bars.length === 0) return bars ?? [];
+  return resampleRatio(bars, freq, downsampleOhlcPlain) ?? downsampleOhlcPlain(bars, freq);
+}
+
+function downsampleOhlcPlain(bars: OhlcBar[], freq: "weekly" | "monthly"): OhlcBar[] {
   const out: OhlcBar[] = [];
   let curKey = "";
   for (const b of bars) {

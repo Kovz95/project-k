@@ -39,7 +39,8 @@ import {
   computeStochastic,
   rollingAutocorrOfSeries,
 } from "@/lib/indicators";
-import { atrLine, candlesUnder, indicatorBars, obvLine, sourceNote, stochLines, volumesOf, vwapLine, VWAP_PERIOD } from "@/lib/candleIndicators";
+import { atrLine, candlesUnder, hasVolume, indicatorBars, obvLine, sourceNote, stochLines, vwapLine, VWAP_PERIOD } from "@/lib/candleIndicators";
+import { closeRatioPair, indicatorCandles, isRatioCandles, keepRatioTag } from "@/lib/ratioCandles";
 import { useAlertSeriesRev } from "@/stock-alerts/viz/alert-series/alert-series";
 import type { HASmoothConfig, OhlcBar } from "@/lib/indicators";
 import { rollingZScoreOfSeries, rollingPercentileOfSeries } from "@/lib/quantIndicators";
@@ -1907,7 +1908,7 @@ function SubIndicatorChart({
               refLine: instIdx === 0 && iv === instValues[0] ? drawRefLine : () => {},
               ...(regDef.components?.length ? { hiddenParts: new Set(inst.hiddenParts ?? []) } : {}),
               ...(inst.text ? { text: inst.text } : {}),
-              ...(own ? { source: { candles: own.candles, volume: own.candles && volumesOf(regBars) !== null } } : {}),
+              ...(own ? { source: { candles: own.candles, volume: own.candles && hasVolume(regBars) } } : {}),
             },
             regBars,
             p2,
@@ -2807,8 +2808,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
     return changed ? out : paneSeries;
   }, [paneSeries, seriesFreqEff]);
   const freqOhlcData = useMemo(() => {
-    // Candles follow the close series' own frequency when set, else the pane chip.
-    const closeS = paneSeries.find((s: any) => s.metric === "close" && s.ticker === activeTicker);
+    // Candles follow the close series' (or a pair's price ratio's) own frequency when set, else the pane chip.
+    const closeS = paneSeries.find((s: any) => (s.metric === "close" && s.ticker === activeTicker) || closeRatioPair(s));
     const f = closeS ? seriesFreqEff(closeS) : paneFreqEff;
     return f && Array.isArray(ohlcData) && ohlcData.length > 0
       ? downsampleOhlc(ohlcData as any, f)
@@ -5124,11 +5125,11 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         ["slsma", "SLSMA", 2, IC.slsma],
       ];
       // FRAMA and T3 read the bars as the alert engine does (FRAMA's dimension and price from the highs and lows, T3
-      // on (H+L+2C)/4): on the stock's own candles they get them, resampled with the closes for a W/M instance. On
-      // any other line (a metric, a pair, a transform) the closes stand in.
+      // on (H+L+2C)/4): on the stock's own candles (a pair's: the engine's ratio candles) they get them, resampled with
+      // the closes for a W/M instance. On any other line (a metric, a transform) the closes stand in.
       const ownCandles: OhlcBar[] | null = (() => {
-        const ps = primarySeries as { metric?: string; ticker?: string };
-        if (dataTransform !== "raw" || ps.metric !== "close" || ps.ticker !== activeTicker) return null;
+        const ps = primarySeries as { metric?: string; ticker?: string; pair?: string; id?: string };
+        if (dataTransform !== "raw" || !((ps.metric === "close" && ps.ticker === activeTicker) || (closeRatioPair(ps) && isRatioCandles(paneOhlcData)))) return null;
         return candlesUnder(closeData, paneOhlcData);
       })();
       const candleOptsFor = (freq: MaFreqOpt, src: typeof closeData): MaOptions | undefined => {
@@ -5231,7 +5232,9 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
       // derived panes via synthesized o=h=l=c bars — same rule as the
       // sub-pane indicators.
       {
-        const realBars: OhlcBar[] = Array.isArray(paneOhlcData) && paneOhlcData.length > 0 ? (paneOhlcData as OhlcBar[]) : [];
+        // A pair's drawn candles are the envelope; its indicators read the engine's (lib/ratioCandles).
+        const indOhlc = indicatorCandles(paneOhlcData);
+        const realBars: OhlcBar[] = Array.isArray(indOhlc) && indOhlc.length > 0 ? (indOhlc as OhlcBar[]) : [];
         const closeBars: OhlcBar[] = realBars.length > 0
           ? realBars
           : closeData
@@ -5253,7 +5256,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
             // An ownCandles def (the Alert indicator) reads the stock's own candles and volume, as the alert engine
             // does, and is told when the line's closes stand in instead (ctx.source).
             const own = def.ownCandles ? indicatorBars(closeData, ownCandles) : null;
-            let bars = own ? own.bars.filter((b) => Number.isFinite(b.close)) : def.worksOnCloseOnly ? closeBars : realBars;
+            // keepRatioTag: a pair's candles stay a pair's, so a W/M instance reads each leg's own periods.
+            let bars = own ? keepRatioTag(own.bars, own.bars.filter((b) => Number.isFinite(b.close))) : def.worksOnCloseOnly ? closeBars : realBars;
             if (!bars.length) return;
             // Per-instance compute frequency (weekly/monthly resample), one
             // resample per freq shared across overlay defs.
@@ -5289,7 +5293,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
                 },
                 ...(def.components?.length ? { hiddenParts: new Set(inst.hiddenParts ?? []) } : {}),
                 ...(inst.text ? { text: inst.text } : {}),
-                ...(own ? { source: { candles: own.candles, volume: own.candles && volumesOf(bars) !== null } } : {}),
+                ...(own ? { source: { candles: own.candles, volume: own.candles && hasVolume(bars) } } : {}),
               };
               const regSt: RegistryIndicatorState = { enabled: true, params: inst.params };
               def.renderOverlay!(instOctx, bars, resolveParams(def, regSt, (chartConfig as { frequency?: string }).frequency ?? "daily"));
@@ -6599,8 +6603,8 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   const hiddenSet = new Set(activeIndicators.hiddenSubCharts ?? []);
   const visibleSubPanes = subPaneDescs.filter((d) => !hiddenSet.has(d.subKey));
 
-  // Raw price OHLC bars for registry pane indicators (need real high/low).
-  const ohlcBars: OhlcBar[] = Array.isArray(ohlcData) ? (ohlcData as OhlcBar[]) : EMPTY_OHLC;
+  // Raw price OHLC bars for registry pane indicators (need real high/low); a pair's are the engine's ratio candles.
+  const ohlcBars: OhlcBar[] = Array.isArray(ohlcData) ? indicatorCandles(ohlcData as OhlcBar[]) : EMPTY_OHLC;
 
   // Lookback-window hover entries routed to a SUB-chart instead of the main
   // price chart: autocorr on an RSI source windows over RSI values, so its
@@ -6683,9 +6687,12 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   // the same bars the pane displays.
   const primaryForSub = freqPaneSeries.find((s: any) => s.visible && s.data.length > 0);
   const subCloseData = primaryForSub ? primaryForSub.data : [];
-  // The stock's own candles under that line (the pane's, at the close series' frequency), when it is the stock's close.
+  // The stock's own candles under that line (the pane's, at the close series' frequency), when it is the stock's close
+  // or a pair's price ratio (the engine's ratio candles).
   const subOwnCandles = useMemo(
-    () => (primaryForSub && primaryForSub.metric === "close" && primaryForSub.ticker === activeTicker ? candlesUnder(subCloseData, freqOhlcData) : null),
+    () => (primaryForSub && ((primaryForSub.metric === "close" && primaryForSub.ticker === activeTicker) || (closeRatioPair(primaryForSub) && isRatioCandles(freqOhlcData)))
+      ? candlesUnder(subCloseData, freqOhlcData)
+      : null),
     [primaryForSub, subCloseData, activeTicker, freqOhlcData],
   );
   const subBaseLabel = primaryForSub && primaryForSub.metric !== "close" ? ` (${primaryForSub.metric})` : "";

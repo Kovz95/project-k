@@ -104,6 +104,7 @@ import { consumeIndicatorHandoff, writeIndicatorHandoff, handoffSeriesLabel } fr
 import { getMaLines, setMaLines, MA_KEYS, type MaKey } from "./ChartPane";
 import { nextIid } from "@/lib/indicatorInstances";
 import { ALERT_EXPR_ID, ALERT_EXPR_PRICE_ID } from "@/lib/indicatorRegistry";
+import { closeRatioPair } from "@/lib/ratioCandles";
 import { requestOverlaySource, withoutOverlay } from "@/lib/indicatorLines";
 import { Input } from "@/components/ui/input";
 import DateInput from "@/components/DateInput";
@@ -1484,6 +1485,19 @@ export default function ChartArea({
     let out = byTicker.get(k);
     if (!out) { out = freqView.ohlcFor(daily as any[], ticker ?? undefined); byTicker.set(k, out); }
     return out;
+  };
+
+  // Whose candles a pane gets (an ohlcCache key): its ticker's, but a relative-value ratio pane (RELVAL, its ticker
+  // only leg A) gets the pair's candles when it is the pair's price ratio (lib/ratioCandles: its indicators read the
+  // alert engine's ratio candles) and none for any other ratio (a P/FFO ratio has no candles; A's would be another
+  // line's). undefined: no ticker, the chart's own OHLC.
+  const paneOhlcKey = (paneId: number, paneTicker: string | null | undefined): string | null | undefined => {
+    const list = seriesByPane[paneId] || [];
+    // A stock's price pane keeps its candles, whatever else is added to it.
+    if (paneTicker && list.some((s) => s.metric === "close" && s.ticker === paneTicker)) return paneTicker;
+    const rel = list.find((s) => s.ticker === "RELVAL" && s.pair);
+    if (rel) return closeRatioPair(rel);
+    return paneTicker || undefined;
   };
 
   // After a frequency/axis switch, force a coordinated fit across all panes —
@@ -3316,10 +3330,11 @@ export default function ChartArea({
           {visiblePanes.map((pane) => {
             // Determine this pane's primary ticker for OHLC
             const paneTicker = pane.ticker || (seriesByPane[pane.id] || []).find(s => s.metric === "close")?.ticker || activeTicker;
-            const paneOhlcDaily = paneTicker ? ohlcCache[paneTicker] : ohlcData;
+            const ohlcKey = paneOhlcKey(pane.id, paneTicker);
+            const paneOhlcDaily = ohlcKey === undefined ? ohlcData : ohlcKey ? ohlcCache[ohlcKey] : undefined;
             // Frequency view: transformed series/OHLC when not in daily mode
             const paneSeriesView = freqView ? (freqView.seriesByPane[pane.id] || []) : (dailySeriesByPane[pane.id] || []);
-            const paneOhlc = getPaneOhlc(paneOhlcDaily, paneTicker);
+            const paneOhlc = getPaneOhlc(paneOhlcDaily, ohlcKey);
             const isIntraday = !!freqView?.intraday;
             const isPaneMaximized = maximizedPaneId === pane.id;
             return (
@@ -3654,8 +3669,9 @@ export default function ChartArea({
               const paneId = indicatorPaneId ?? (panes.length > 0 ? panes[0].id : null);
               const pane = paneId != null ? panes.find((pp) => pp.id === paneId) : undefined;
               const paneTicker = pane?.ticker || (pane ? (seriesByPane[pane.id] || []).find((s) => s.metric === "close")?.ticker : undefined) || activeTicker;
-              const paneOhlcDaily = paneTicker ? ohlcCache[paneTicker] : ohlcData;
-              const paneOhlc = getPaneOhlc(paneOhlcDaily, paneTicker);
+              const ohlcKey = pane ? paneOhlcKey(pane.id, paneTicker) : paneTicker || undefined;
+              const paneOhlcDaily = ohlcKey === undefined ? ohlcData : ohlcKey ? ohlcCache[ohlcKey] : undefined;
+              const paneOhlc = getPaneOhlc(paneOhlcDaily, ohlcKey);
               const ind = paneId != null ? indicatorsMap[paneId] : undefined;
               const respInst = ind ? getInstances(ind, "indresp")[0] : undefined;
               const legsInst = ind ? getInstances(ind, "indresplegs")[0] : undefined;

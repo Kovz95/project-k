@@ -11,8 +11,9 @@
 // Response's too, with the Input choice the list maps each input to. ChartPane's own paths (MAs; ATR, Stochastic, OBV
 // and VWAP from lib/candleIndicators, on the stock's candles) and the indicators Charts draws as a level book or markers
 // are read per bar (CUSTOM, CUSTOM_EXPR).
-// The bars are the condition bridge's three sets (testdata/viz_parity.json), their first two as a pair (ratio candles
-// by the engine's rule, indicator.RatioOHLCV) and the first by week, the last two stored here.
+// The bars are the condition bridge's three sets (testdata/viz_parity.json), their first two as a pair (the ratio candles
+// a Charts pair pane reads, lib/ratioCandles, which TestIndicatorParityRatioIsRatioOHLCV holds to the engine's
+// indicator.RatioOHLCV) and the first by week, the last two stored here.
 import fs from "node:fs";
 import path from "node:path";
 import { conditionCalls, operandDrawing } from "@/stock-alerts/viz/condition-indicators";
@@ -25,6 +26,7 @@ import { computeMaSlopeSeries, defaultMaSlopeParams } from "@/lib/maSlope";
 import { computeMacdSr, macdSrLevelsAt } from "@/lib/macdSrLevels";
 import { computeTDSequential } from "@/lib/quantIndicators";
 import { harsiAlert, HARSI_ALERT_MA_TYPES } from "@/lib/harsiAlert";
+import { ratioCandles } from "@/lib/ratioCandles";
 // Types only: importing the bridge's script would run its own --write.
 import type { FixtureSeries } from "./condition-bridge-fixture";
 
@@ -244,18 +246,12 @@ export const CASES: { id: string; expression: string }[] = [
   ...["hist_vol(timeperiod=21)", "hist_vol(timeperiod=63)"].map((expression) => ({ id: "hist_vol", expression })),
 ];
 
+/** The pair as a Charts pair pane's indicators read it (lib/ratioCandles). */
 export function ratioOf(a: FixtureSeries, b: FixtureSeries): FixtureSeries {
-  const at = new Map(b.dates.map((d, i) => [d, i]));
-  const out: FixtureSeries = { name: `${a.name}/${b.name}`, dates: [], bars: [] };
-  a.dates.forEach((d, i) => {
-    const j = at.get(d);
-    if (j === undefined) return;
-    const [o, h, l, c] = b.bars[j];
-    if (o <= 0 || h <= 0 || l <= 0 || c <= 0) return;
-    out.dates.push(d);
-    out.bars.push([a.bars[i][0] / o, a.bars[i][1] / h, a.bars[i][2] / l, a.bars[i][3] / c, 0]);
-  });
-  return out;
+  const candles = (s: FixtureSeries): OhlcBar[] =>
+    s.dates.map((time, i) => ({ time, open: s.bars[i][0], high: s.bars[i][1], low: s.bars[i][2], close: s.bars[i][3], volume: s.bars[i][4] }));
+  const r = ratioCandles(candles(a), candles(b));
+  return { name: `${a.name}/${b.name}`, dates: r.map((x) => String(x.time)), bars: r.map((x) => [x.open, x.high, x.low, x.close, x.volume ?? 0]) };
 }
 
 export function weeklyOf(d: FixtureSeries): FixtureSeries {
