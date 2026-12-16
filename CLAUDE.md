@@ -208,6 +208,10 @@ first line still names the Next file they came from. How it fits together:
     - Check on prod with `verify-prod.yml what=prices`: counts only; action `run` compares again first. Tests: `price-sources`.
     - A Yahoo bar's day is the exchange's own (`exchangeDay` in `server/yahooPrices.ts`, from `exchangeTimezoneName`), never its
       UTC day: Sydney's summer open and Auckland's are the day before in UTC. Tests: `yahoo-exchange-days`.
+    - A Yahoo stand-in (a session Yahoo has no data for: volume 0, one price, the close before) takes the alert database's
+      real bar for that day, where the two agree on the real days around it (`server/yahooStandIns.ts`, before each Yahoo
+      file is written; the file lists the days in `fromAlerts`). Santiago's Yahoo history is full of them. Counted in
+      `/api/source-health` (`yahooFetches.standIns`); `YAHOO_STAND_INS=0` turns it off. Tests: `yahoo-stand-ins`.
   - Tests: `condition-bridge`, `inbox-screens` and `screener-alert-conditions`
     (`npx tsx --test reit-viz/scripts/<name>.test.ts`).
 - The Inbox pop-out (`reit-viz/docs/inbox-popout-plan.md`): `?popout=inbox`

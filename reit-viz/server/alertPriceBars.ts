@@ -27,14 +27,17 @@ export interface AlertBarsResult {
 const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 const weekend = (iso: string) => { const w = new Date(`${iso}T00:00:00Z`).getUTCDay(); return w === 0 || w === 6; };
 
+/** How hard a read tries: calls per chunk before giving up, and each call's wait. */
+export interface AlertReadOpts { tries?: number; timeoutMs?: number }
+
 /** Daily bars from `from` (YYYY-MM-DD) for each viz ticker the database holds. */
-export async function fetchAlertBars(tickers: string[], from: string): Promise<AlertBarsResult> {
+export async function fetchAlertBars(tickers: string[], from: string, opts: AlertReadOpts = {}): Promise<AlertBarsResult> {
   const bars = new Map<string, PriceBars & { symbol: string }>();
   if (process.env.PRICE_EXTENSION_ALERT_DB === "0") return { bars, error: "turned off (PRICE_EXTENSION_ALERT_DB=0)" };
   const cands = new Map(tickers.map((t) => [t, alertSymbolCandidates(t)] as const));
   let bySymbol: Map<string, PriceBars>;
   try {
-    bySymbol = await loadAlertDaily([...new Set([...cands.values()].flat())], from, CHUNK);
+    bySymbol = await loadAlertDaily([...new Set([...cands.values()].flat())], from, CHUNK, opts);
   } catch (e: any) {
     return { bars: new Map(), error: e?.message ?? String(e) };
   }
@@ -51,19 +54,20 @@ export async function fetchAlertBars(tickers: string[], from: string): Promise<A
  * back to 2021-03 is ~1,460 rows a name, so about 30 stay under the row cap. Throws when the
  * database can't be read, or a read fills its cap (some bars would be missing).
  */
-export async function loadAlertDaily(symbols: string[], from: string, chunk = CHUNK): Promise<Map<string, PriceBars>> {
+export async function loadAlertDaily(symbols: string[], from: string, chunk = CHUNK, opts: AlertReadOpts = {}): Promise<Map<string, PriceBars>> {
+  const tries = opts.tries ?? TRIES, timeoutMs = opts.timeoutMs ?? TIMEOUT_MS;
   const bySymbol = new Map<string, { d: string; o: number; h: number; l: number; c: number; v: number }[]>();
   const { priceClient } = await import("./stockAlerts/channel");
   const { Timeframe, DayFilter } = await import("./stockAlerts/gen/price/v1/price");
   for (let i = 0; i < symbols.length; i += chunk) {
     const ask = () => priceClient.loadPriceData(
       { timeframe: Timeframe.TIMEFRAME_DAILY, tickers: symbols.slice(i, i + chunk), startDate: new Date(`${from}T00:00:00Z`), maxRows: ROW_CAP, dayFilter: DayFilter.DAY_FILTER_ALL },
-      { signal: AbortSignal.timeout(TIMEOUT_MS) },
+      { signal: AbortSignal.timeout(timeoutMs) },
     );
     let res: Awaited<ReturnType<typeof ask>> | undefined;
     for (let attempt = 1; !res; attempt++) {
       try { res = await ask(); } catch (e) {
-        if (attempt >= TRIES) throw e;
+        if (attempt >= tries) throw e;
         await new Promise((r) => setTimeout(r, RETRY_MS));
       }
     }

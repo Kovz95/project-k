@@ -76,6 +76,9 @@ check("it compared names from both of Charts' sources", c.names >= 1000 && c.wor
 console.log(`  agree ${c.agree} · a day over 1% ${c.over1} · flagged ${c.flagged} · missing days on Charts ${c.alertOnly} · no shared day ${c.noOverlap}`);
 console.log(`  flags: units ${c.flags.units}, scale ${c.flags.scale}, level change ${c.flags.step}, one side stops ${c.flags.stops}`);
 console.log(`  no bars on Charts' side ${rep.noCharts.length} · no bars in the alert database ${rep.noAlert.length}`);
+// Yahoo's stand-ins (server/yahooStandIns.ts) filled from the alert database since the server started.
+const si = (await get("/api/source-health")).body?.yahooFetches?.standIns;
+if (si) console.log(`  Yahoo stand-ins since the server started: ${si.filled} bars filled from the alert database, ${si.refused} runs left (sources disagree), ${si.asked} lookups, ${si.failed} failed`);
 
 // Aggregates over every row, without names: by Charts' source and by the alert symbol's exchange suffix.
 const all = (await get("/api/price-sources?all=1")).body?.report?.rows ?? [];
