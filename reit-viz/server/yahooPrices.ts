@@ -14,7 +14,7 @@ const CHART_BASE = "https://query1.finance.yahoo.com/v8/finance/chart";
 
 export interface YahooPriceData {
   ticker: string;
-  dates: string[]; // ISO yyyy-mm-dd, ascending
+  dates: string[]; // ISO yyyy-mm-dd, ascending: the exchange's own days (exchangeDay)
   opens: number[];
   highs: number[];
   lows: number[];
@@ -28,6 +28,10 @@ export interface YahooPriceData {
   /** The newest bar whose session had ended when it was fetched (see finalThroughOf).
    *  Absent on files written before 2026-12-15. */
   finalThrough?: string;
+  /** Its dates are the exchange's own days (exchangeDay). Absent on files written before 2026-12-16, which took
+   *  each bar's day in UTC: a day early for Sydney's summer bars and every Auckland bar. Such a file, on an
+   *  exchange where the two differ, is downloaded again whole (fetchYahooPrices). */
+  exchangeDays?: boolean;
 }
 
 const CACHE_DIR = path.join(process.cwd(), "data", "yahoo-cache");
@@ -184,7 +188,8 @@ const MIN_OVERLAP_BARS = 2;
 const OVERLAP_REL_TOL = 2e-4;
 
 /** Since-boot fetch counters (surfaced by /api/source-health). */
-const fetchStats = { tail: 0, full: 0, tailRejected: 0, bytesTail: 0, bytesFull: 0, since: new Date().toISOString() };
+/** redated: files written with UTC days on an exchange where they differ, downloaded again whole. */
+const fetchStats = { tail: 0, full: 0, tailRejected: 0, redated: 0, bytesTail: 0, bytesFull: 0, since: new Date().toISOString() };
 export function yahooFetchStats() {
   return { ...fetchStats };
 }
@@ -213,6 +218,108 @@ export interface ChartBars {
   lastOpen?: number;
   /** When that bar's session ends, epoch s, when Yahoo says (its current trading period is that session). */
   lastEnd?: number;
+  /** The exchange's time zone, as Yahoo names it. */
+  zone?: string;
+  /** Reading these bars' days in UTC could give another day than the exchange's own (utcDaysCouldDiffer). */
+  utcDaysDiffer?: boolean;
+}
+
+// ── Which day a bar is ──────────────────────────────────────────────────
+// Yahoo stamps a daily bar with its session's open. The bar's day is read in the exchange's own time zone
+// (meta.exchangeTimezoneName). Until 2026-12-16 it was read in UTC. Sydney's 10:00 open is 23:00 UTC the day
+// before from October to April, and Auckland's is always the day before. So those bars were dated a day early,
+// and a Monday became a Sunday that Charts' date axis dropped. The Price sources report found it: Australia's
+// closes sat one day off the alert database's, with Mondays missing on Charts.
+const wallFormats = new Map<string, Intl.DateTimeFormat | null>();
+function wallFormat(zone: string): Intl.DateTimeFormat | null {
+  let f = wallFormats.get(zone);
+  if (f === undefined) {
+    try {
+      f = new Intl.DateTimeFormat("en-US", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+    } catch {
+      f = null; // a zone this runtime doesn't know
+    }
+    wallFormats.set(zone, f);
+  }
+  return f;
+}
+/** The wall clock in `zone` at `epochSec`, written as if it were UTC (epoch s); null for an unknown zone. */
+function wallSecs(epochSec: number, zone: string): number | null {
+  const f = wallFormat(zone);
+  if (!f) return null;
+  const p: Record<string, number> = {};
+  for (const x of f.formatToParts(new Date(epochSec * 1000))) if (x.type !== "literal") p[x.type] = Number(x.value);
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour % 24, p.minute, p.second) / 1000;
+}
+const utcDay = (epochSec: number) => new Date(epochSec * 1000).toISOString().slice(0, 10);
+/** The zone's offset from UTC at `epochSec`, in s: from its name, else Yahoo's offset, else 0. */
+function offsetAt(epochSec: number, zone?: string, gmtoffset?: number): number {
+  const wall = zone ? wallSecs(epochSec, zone) : null;
+  if (wall != null) return wall - epochSec;
+  return typeof gmtoffset === "number" && Number.isFinite(gmtoffset) ? gmtoffset : 0;
+}
+
+/** The exchange's own day for a bar that opened at `epochSec`: in its time zone, else at Yahoo's offset, else UTC. */
+export function exchangeDay(epochSec: number, zone?: string, gmtoffset?: number): string {
+  return utcDay(epochSec + offsetAt(epochSec, zone, gmtoffset));
+}
+
+/** Whether reading these sessions' days in UTC, as the store did before 2026-12-16, could give another day than
+ *  the exchange's own at some time of year. That happens when a session opens before midnight UTC (Sydney in
+ *  summer, Auckland always) or after the next one. It is judged from the opens' wall-clock times and the zone's
+ *  offset in January and July, so a fetch made in Sydney's winter still says yes. */
+export function utcDaysCouldDiffer(opens: readonly number[], zone?: string, gmtoffset?: number): boolean {
+  if (!opens.length) return false;
+  let first = Infinity, last = -Infinity;
+  for (const t of opens) {
+    const off = offsetAt(t, zone, gmtoffset);
+    if (utcDay(t) !== utcDay(t + off)) return true;
+    const tod = (((t + off) % 86400) + 86400) % 86400; // the open's wall-clock time of day
+    first = Math.min(first, tod);
+    last = Math.max(last, tod);
+  }
+  const y = new Date().getUTCFullYear();
+  const offsets = [0, 6].map((m) => { const p = Date.UTC(y, m, 15, 12) / 1000; return offsetAt(p, zone, gmtoffset); });
+  // A session at wall-clock time tod opens tod − offset after midnight UTC of its own day.
+  return offsets.some((o) => first - o < 0 || last - o >= 86400);
+}
+
+/** A v8 chart result as bars, each on the exchange's own day (exchangeDay). */
+export function chartBarsOf(result: any, bytes = 0): ChartBars {
+  const timestamps: number[] = result?.timestamp ?? [];
+  const quote = result?.indicators?.quote?.[0] ?? {};
+  const adj = result?.indicators?.adjclose?.[0]?.adjclose ?? [];
+  const zone: string | undefined = typeof result?.meta?.exchangeTimezoneName === "string" && result.meta.exchangeTimezoneName ? result.meta.exchangeTimezoneName : undefined;
+  const gmtoffset: number | undefined = typeof result?.meta?.gmtoffset === "number" ? result.meta.gmtoffset : undefined;
+  const out: ChartBars = {
+    dates: [], opens: [], highs: [], lows: [], closes: [], adjCloses: [], volumes: [],
+    currency: result?.meta?.currency ?? undefined,
+    bytes,
+    ...(zone ? { zone } : {}),
+  };
+  const opens: number[] = [];
+  for (let i = 0; i < timestamps.length; i++) {
+    const close = quote.close?.[i];
+    if (timestamps[i] == null) continue;
+    opens.push(timestamps[i]);
+    const day = exchangeDay(timestamps[i], zone, gmtoffset);
+    if (close == null) { // a session with no close yet: see ChartBars.gaps
+      (out.gaps ??= []).push(day);
+      continue;
+    }
+    out.lastOpen = timestamps[i];
+    out.dates.push(day);
+    out.opens.push(quote.open?.[i] ?? close);
+    out.highs.push(quote.high?.[i] ?? close);
+    out.lows.push(quote.low?.[i] ?? close);
+    out.closes.push(close);
+    out.adjCloses.push(adj?.[i] ?? close);
+    out.volumes.push(quote.volume?.[i] ?? 0);
+  }
+  out.utcDaysDiffer = utcDaysCouldDiffer(opens, zone, gmtoffset);
+  const reg = result?.meta?.currentTradingPeriod?.regular;
+  if (out.lastOpen != null && Number.isFinite(reg?.start) && Number.isFinite(reg?.end) && out.lastOpen >= reg.start - 3600 && out.lastOpen <= reg.end) out.lastEnd = reg.end;
+  return out;
 }
 
 /** One v8 chart request from `period1` (epoch s) to now, parsed to bars. */
@@ -265,34 +372,7 @@ async function fetchChart(sym: string, period1: number): Promise<ChartBars> {
     break;
   }
   if (json == null) throw lastErr ?? new Error(`No Yahoo data for ${sym}`);
-  const result = json?.chart?.result?.[0];
-  const timestamps: number[] = result?.timestamp ?? [];
-  const quote = result?.indicators?.quote?.[0] ?? {};
-  const adj = result?.indicators?.adjclose?.[0]?.adjclose ?? [];
-  const out: ChartBars = {
-    dates: [], opens: [], highs: [], lows: [], closes: [], adjCloses: [], volumes: [],
-    currency: result?.meta?.currency ?? undefined,
-    bytes,
-  };
-  for (let i = 0; i < timestamps.length; i++) {
-    const close = quote.close?.[i];
-    if (timestamps[i] == null) continue;
-    if (close == null) { // a session with no close yet: see ChartBars.gaps
-      (out.gaps ??= []).push(new Date(timestamps[i] * 1000).toISOString().slice(0, 10));
-      continue;
-    }
-    out.lastOpen = timestamps[i];
-    out.dates.push(new Date(timestamps[i] * 1000).toISOString().slice(0, 10));
-    out.opens.push(quote.open?.[i] ?? close);
-    out.highs.push(quote.high?.[i] ?? close);
-    out.lows.push(quote.low?.[i] ?? close);
-    out.closes.push(close);
-    out.adjCloses.push(adj?.[i] ?? close);
-    out.volumes.push(quote.volume?.[i] ?? 0);
-  }
-  const reg = result?.meta?.currentTradingPeriod?.regular;
-  if (out.lastOpen != null && Number.isFinite(reg?.start) && Number.isFinite(reg?.end) && out.lastOpen >= reg.start - 3600 && out.lastOpen <= reg.end) out.lastEnd = reg.end;
-  return out;
+  return chartBarsOf(json?.chart?.result?.[0], bytes);
 }
 
 const relDiff = (a: number, b: number) => Math.abs(a - b) / Math.max(Math.abs(a), Math.abs(b), 1e-9);
@@ -390,6 +470,7 @@ function withHeldBars(prev: YahooPriceData | null, bars: ChartBars, nowMs: numbe
     fetchedAt: new Date(nowMs).toISOString(),
     currency: head?.currency ?? bars.currency ?? prev?.currency,
     ...(finalThrough ? { finalThrough } : {}),
+    exchangeDays: true,
   };
 }
 
@@ -398,13 +479,19 @@ export function fullFromBars(sym: string, prev: YahooPriceData | null, bars: Cha
   return { ...withHeldBars(prev, bars, nowMs), ticker: sym };
 }
 
-/** Tail fetch merged onto `prev` (mergeTail), or null: the caller goes full. */
-async function refreshTail(sym: string, prev: YahooPriceData): Promise<YahooPriceData | null> {
+/** The bars from TAIL_OVERLAP_DAYS before `prev`'s last one (an incremental refresh). */
+async function fetchTail(sym: string, prev: YahooPriceData): Promise<ChartBars> {
   const lastDate = prev.dates[prev.dates.length - 1];
   const fromMs = Date.parse(`${lastDate}T00:00:00Z`) - TAIL_OVERLAP_DAYS * 86400000;
   const tail = await fetchChart(sym, Math.floor(fromMs / 1000));
   fetchStats.bytesTail += tail.bytes;
-  return mergeTail(sym, prev, tail, Date.now());
+  return tail;
+}
+
+/** Whether `prev`'s dates can't be trusted next to `bars`: written with UTC days (before 2026-12-16) on an
+ *  exchange where those differ from its own. Such a file is downloaded again whole and nothing of it is kept. */
+export function datedInUtc(prev: YahooPriceData | null, bars: ChartBars): boolean {
+  return !!prev && !prev.exchangeDays && !!bars.utcDaysDiffer;
 }
 
 /**
@@ -427,9 +514,12 @@ export async function fetchYahooPrices(
   }
 
   const prev = readCacheAnyAge(sym);
-  if (!opts.full) {
-    if (prev) {
-      const merged = await refreshTail(sym, prev).catch(() => null);
+  let redate = false;
+  if (!opts.full && prev) {
+    const tail = await fetchTail(sym, prev).catch(() => null);
+    if (tail && datedInUtc(prev, tail)) redate = true;
+    else {
+      const merged = tail ? mergeTail(sym, prev, tail, Date.now()) : null;
       if (merged) {
         fetchStats.tail++;
         writeCache(merged);
@@ -445,7 +535,9 @@ export async function fetchYahooPrices(
   if (bars.dates.length === 0) {
     throw new Error(`No price data returned for ${sym}`);
   }
-  const data = fullFromBars(sym, prev, bars, Date.now());
+  if (datedInUtc(prev, bars)) redate = true;
+  if (redate) fetchStats.redated++;
+  const data = fullFromBars(sym, redate ? null : prev, bars, Date.now());
   writeCache(data);
   return data;
 }
