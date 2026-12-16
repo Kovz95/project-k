@@ -235,10 +235,20 @@ The recurring engine, separate from the gRPC services:
 - **No bars for closed days FMP carries.** FMP's ASX history holds a bar for
   Anzac Day 2025 (2025-04-25, the exchange closed) on nearly every ticker. Every
   daily writer drops the days listed in `calendar/closed_days.go`
-  (`calendar.ClosedDayBar`), which a 750-day backfill would otherwise store again.
+  (`calendar.ClosedDayBar`), which a backfill would otherwise store again.
   Migration 024 deleted the stored ones and rebuilt that week's and April 2025's
   bars. The generated holiday list starts in 2026 and drives scheduling only;
   add a day to the short list only once it is found in FMP's data and confirmed closed.
+- **A split rewrites the whole history.** When FMP back-adjusts a ticker (a
+  split, or a rights issue's smaller adjustment), the jobs' tail check sees the
+  stored bars disagree and download the whole history since 2021-03-01 again,
+  then rebuild every weekly and monthly bar from it
+  (`apps/scheduler/internal/price/history.go`). Until 2026-12 they downloaded only
+  the last 750 bars, leaving older bars at the old level: viz's Price sources
+  report found 268 such names. A monthly, slow price history check in the worker
+  (`history_check.go`, `app_documents` `price_history_check`,
+  `PRICE_HISTORY_CHECK=0` off) finds them: it compares each ticker's first
+  stored bars with FMP's, and its weekly and monthly closes with its dailies.
 - **One bar per week and per month.** `UpsertWeeklyPrice` / `UpsertMonthlyPrice`
   (and alert_service's bulk equivalents) replace the period's bar: they delete
   any other row of the ticker in the same Monday-to-Sunday week or calendar

@@ -47,6 +47,10 @@ type Config struct {
 	// even when no alert needs them (old behaviour). Default false.
 	HourlyAllTickers bool
 	ShadowOutputDir  string
+
+	// HistoryCheck: run the monthly price history check (price/history_check.go).
+	// Default true; PRICE_HISTORY_CHECK=0 or false turns it off.
+	HistoryCheck bool
 }
 
 // Load reads configuration from environment variables.
@@ -71,6 +75,7 @@ func Load() *Config {
 		ShadowMode:       os.Getenv("SCHEDULER_SHADOW_MODE") == "true" || os.Getenv("SCHEDULER_SHADOW_MODE") == "1",
 		HourlyAllTickers: os.Getenv("SCHEDULER_HOURLY_ALL_TICKERS") == "true" || os.Getenv("SCHEDULER_HOURLY_ALL_TICKERS") == "1",
 		ShadowOutputDir:  os.Getenv("SCHEDULER_SHADOW_OUTPUT_DIR"),
+		HistoryCheck:     os.Getenv("PRICE_HISTORY_CHECK") != "0" && os.Getenv("PRICE_HISTORY_CHECK") != "false",
 	}
 	if c.ShadowOutputDir == "" {
 		c.ShadowOutputDir = "shadow_results"

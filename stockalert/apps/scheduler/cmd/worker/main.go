@@ -276,6 +276,16 @@ func main() {
 	}
 	sched.Start(ctx)
 
+	// Once a month, slowly, every ticker's stored price history against FMP's: a
+	// history FMP has adjusted (a split) is written again, with its weekly and
+	// monthly bars. Its own FMP client, so the jobs keep their pace.
+	if cfg.HistoryCheck {
+		checkFMP := price.NewFMPClientEvery(cfg.FMPAPIKey, price.HistoryCheckFMPInterval)
+		go price.NewHistoryCheck(queries, checkFMP, logger).Run(ctx)
+	} else {
+		logger.Info("price history check off (PRICE_HISTORY_CHECK)")
+	}
+
 	jobTypes := []string{"daily", "weekly", "monthly", "hourly"}
 	for _, jt := range jobTypes {
 		logger.Info("worker starting", "job_type", jt)

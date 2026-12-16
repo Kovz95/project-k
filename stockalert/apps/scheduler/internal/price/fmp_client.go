@@ -19,6 +19,9 @@ const fmpBaseURL = "https://financialmodelingprep.com/api/v3"
 // FMPFetcher is the interface for fetching price data (real API or mock for tests).
 type FMPFetcher interface {
 	FetchDaily(ctx context.Context, ticker string, limit int) ([]DailyRow, error)
+	// FetchDailyRange returns the daily bars from `from` through `to` ("2006-01-02";
+	// an empty `to` means up to the newest bar).
+	FetchDailyRange(ctx context.Context, ticker, from, to string) ([]DailyRow, error)
 	FetchHourly(ctx context.Context, ticker string) ([]HourlyRow, error)
 }
 
@@ -41,6 +44,13 @@ func NewFMPClient(apiKey string) *FMPClient {
 			interval = time.Duration(ms) * time.Millisecond
 		}
 	}
+	return NewFMPClientEvery(apiKey, interval)
+}
+
+// NewFMPClientEvery is an FMP client with its own pace: at most one request per
+// interval. The price history check uses one, slower than the jobs' client, so
+// it never takes their turns.
+func NewFMPClientEvery(apiKey string, interval time.Duration) *FMPClient {
 	return &FMPClient{
 		apiKey:      apiKey,
 		client:      &http.Client{Timeout: 15 * time.Second},
@@ -80,15 +90,29 @@ type HourlyRow struct {
 
 // FetchDaily fetches daily historical prices for a ticker (up to limit days).
 func (c *FMPClient) FetchDaily(ctx context.Context, ticker string, limit int) ([]DailyRow, error) {
+	q := url.Values{}
+	if limit > 0 {
+		q.Set("timeseries", fmt.Sprintf("%d", limit)) // FMP: timeseries = number of days
+	}
+	return c.fetchDaily(ctx, ticker, q)
+}
+
+// FetchDailyRange fetches the daily bars from `from` through `to` (empty: the newest).
+func (c *FMPClient) FetchDailyRange(ctx context.Context, ticker, from, to string) ([]DailyRow, error) {
+	q := url.Values{}
+	q.Set("from", from)
+	if to != "" {
+		q.Set("to", to)
+	}
+	return c.fetchDaily(ctx, ticker, q)
+}
+
+func (c *FMPClient) fetchDaily(ctx context.Context, ticker string, q url.Values) ([]DailyRow, error) {
 	if c.apiKey == "" {
 		return nil, fmt.Errorf("FMP_API_KEY not set")
 	}
 	u, _ := url.Parse(fmpBaseURL + "/historical-price-full/" + url.PathEscape(ticker))
-	q := u.Query()
 	q.Set("apikey", c.apiKey)
-	if limit > 0 {
-		q.Set("timeseries", fmt.Sprintf("%d", limit)) // FMP: timeseries = number of days
-	}
 	u.RawQuery = q.Encode()
 
 	const maxRetries = 3

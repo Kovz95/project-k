@@ -23,6 +23,18 @@ func (m *MockFMP) FetchDaily(_ context.Context, ticker string, limit int) ([]Dai
 	return rows, nil
 }
 
+// FetchDailyRange returns the ticker's mock daily rows dated from `from` through
+// `to` (empty: no end), in the order they were given.
+func (m *MockFMP) FetchDailyRange(_ context.Context, ticker, from, to string) ([]DailyRow, error) {
+	var out []DailyRow
+	for _, r := range m.Daily[ticker] {
+		if r.Date >= from && (to == "" || r.Date <= to) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
 // FetchHourly returns mock hourly rows for the ticker, or nil if not set.
 func (m *MockFMP) FetchHourly(_ context.Context, ticker string) ([]HourlyRow, error) {
 	if m.Hourly == nil {
