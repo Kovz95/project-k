@@ -860,8 +860,10 @@ export interface TDMarker {
  *  close≥high[-2] [sell] up to 13; an opposite setup completion cancels it.
  *  `signalsOnly` emits only the 9s and 13s. `aggressive` counts the countdown
  *  off the bar's own low/high instead of the close. `combo` uses the stricter
- *  TD Combo countdown (close≤low[-2] AND lower low AND lower close [buy]). */
-export function computeTDSequential(bars: OhlcBar[], signalsOnly = 0, aggressive = 0, combo = 0): TDMarker[] {
+ *  TD Combo countdown (close≤low[-2] AND lower low AND lower close [buy]). `deferral` = 1 holds the standard countdown
+ *  at 12 until a qualifying bar's low (buy) is at or below countdown bar 8's close (sell: its high at or above),
+ *  DeMark's rule and the alert engine's td_countdown default (docs/indicator-gaps-plan.md §3.1). */
+export function computeTDSequential(bars: OhlcBar[], signalsOnly = 0, aggressive = 0, combo = 0, deferral = 0): TDMarker[] {
   const { t, h, l, c } = ohlcOf(bars);
   const n = c.length;
   const out: TDMarker[] = [];
@@ -874,6 +876,8 @@ export function computeTDSequential(bars: OhlcBar[], signalsOnly = 0, aggressive
   const buyRun: number[] = [], sellRun: number[] = []; // bar indices of the current setup run
   let cdSide: "buy" | "sell" | null = null;
   let cdCount = 0;
+  let cd8Close = NaN; // countdown bar 8's close (the bar-8 rule)
+  const bar8 = !!deferral && !aggressive && !combo;
 
   for (let i = 4; i < n; i++) {
     const down = c[i] < c[i - 4];
@@ -901,8 +905,8 @@ export function computeTDSequential(bars: OhlcBar[], signalsOnly = 0, aggressive
     }
 
     // Countdown starts on a setup 9; opposite setup cancels an active countdown.
-    if (completedBuy) { cdSide = "buy"; cdCount = 0; }
-    else if (completedSell) { cdSide = "sell"; cdCount = 0; }
+    if (completedBuy) { cdSide = "buy"; cdCount = 0; cd8Close = NaN; }
+    else if (completedSell) { cdSide = "sell"; cdCount = 0; cd8Close = NaN; }
 
     if (i >= 2) {
       const buyQual = combo
@@ -911,12 +915,15 @@ export function computeTDSequential(bars: OhlcBar[], signalsOnly = 0, aggressive
       const sellQual = combo
         ? c[i] >= h[i - 2] && h[i] > h[i - 1] && c[i] > c[i - 1]
         : aggressive ? h[i] >= h[i - 2] : c[i] >= h[i - 2];
-      if (cdSide === "buy" && buyQual) {
+      // The bar-8 rule: the 13th needs low ≤ bar 8's close (buy) / high ≥ it (sell); until then the count stays at 12.
+      if (cdSide === "buy" && buyQual && !(bar8 && cdCount === 12 && !(l[i] <= cd8Close))) {
         cdCount += 1;
+        if (cdCount === 8) cd8Close = c[i];
         emit({ time: t[i], phase: "countdown", side: "buy", count: cdCount });
         if (cdCount >= 13) cdSide = null;
-      } else if (cdSide === "sell" && sellQual) {
+      } else if (cdSide === "sell" && sellQual && !(bar8 && cdCount === 12 && !(h[i] >= cd8Close))) {
         cdCount += 1;
+        if (cdCount === 8) cd8Close = c[i];
         emit({ time: t[i], phase: "countdown", side: "sell", count: cdCount });
         if (cdCount >= 13) cdSide = null;
       }
@@ -929,14 +936,15 @@ export function computeTDSequential(bars: OhlcBar[], signalsOnly = 0, aggressive
  *  (falling price) prints RESISTANCE = the highest true-high of its 9 bars; a
  *  SELL setup prints SUPPORT = the lowest true-low. Each level holds (stepped)
  *  until the next same-type setup replaces it — a close beyond TDST negates the
- *  opposing setup's exhaustion signal. */
-export function computeTDST(bars: OhlcBar[]): { resistance: DataPoint[]; support: DataPoint[] } {
+ *  opposing setup's exhaustion signal. `trueHL` = 0 takes the bars' own high and low instead, as the alert engine's
+ *  tdst_* do by default (docs/indicator-gaps-plan.md §3.1). */
+export function computeTDST(bars: OhlcBar[], trueHL = 1): { resistance: DataPoint[]; support: DataPoint[] } {
   const { t, h, l, c } = ohlcOf(bars);
   const n = c.length;
   const resistance: DataPoint[] = [], support: DataPoint[] = [];
   if (n < 6) return { resistance, support };
-  const trueHigh = (i: number) => (i > 0 ? Math.max(h[i], c[i - 1]) : h[i]);
-  const trueLow = (i: number) => (i > 0 ? Math.min(l[i], c[i - 1]) : l[i]);
+  const trueHigh = (i: number) => (trueHL && i > 0 ? Math.max(h[i], c[i - 1]) : h[i]);
+  const trueLow = (i: number) => (trueHL && i > 0 ? Math.min(l[i], c[i - 1]) : l[i]);
   let buyS = 0, sellS = 0;
   const buyRun: number[] = [], sellRun: number[] = [];
   let curRes: number | null = null, curSup: number | null = null;
@@ -983,20 +991,23 @@ export function computeDeMarker(bars: OhlcBar[], period = 13): DataPoint[] {
  *  down. Less whippy than RSI (built on highs & lows). +40/−40 = strong momentum.
  *  (Range-expansion form; the full DeMark condition-gating has several published
  *  variants and zeros the read during clean trends, so this uses the ungated
- *  momentum core.) */
-export function computeTDREI(bars: OhlcBar[], period = 5): DataPoint[] {
+ *  momentum core.) `filter` = 1 keeps DeMark's range-expansion filter, as the alert engine's td_rei does by default:
+ *  a bar adds to the numerator only when its high reaches the low 5 or 6 bars back and its low the high 5 or 6 bars
+ *  back, and the first reading is 4 bars later (docs/indicator-gaps-plan.md §3.1). */
+export function computeTDREI(bars: OhlcBar[], period = 5, filter = 0): DataPoint[] {
   const { t, h, l } = ohlcOf(bars);
   const n = h.length;
   const out: DataPoint[] = [];
   if (n < period + 2 || period < 2) return out;
-  for (let i = period + 1; i < n; i++) {
+  for (let i = period + (filter ? 5 : 1); i < n; i++) {
     let num = 0, den = 0;
     for (let k = 0; k < period; k++) {
       const j = i - k;
       if (j < 2) continue;
       const hd = h[j] - h[j - 2];
       const ld = l[j] - l[j - 2];
-      num += hd + ld;
+      const expands = !filter || ((h[j] >= l[j - 5] || h[j] >= l[j - 6]) && (l[j] <= h[j - 5] || l[j] <= h[j - 6]));
+      if (expands) num += hd + ld;
       den += Math.abs(hd) + Math.abs(ld);
     }
     out.push({ time: t[i] as string, value: den > 0 ? (num / den) * 100 : 0 });

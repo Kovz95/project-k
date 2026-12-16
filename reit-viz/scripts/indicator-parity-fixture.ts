@@ -97,9 +97,9 @@ const CUSTOM_EXPR: Record<string, (bars: OhlcBar[]) => Custom> = Object.fromEntr
     (bars: OhlcBar[]) => perBar(bars, stochLines(bars, k, d)[out], `candleIndicators.stochLines(candles, ${k}, ${d}) ${out} (builtin:stochastic)`),
   ])),
 );
-const tdMarks = (bars: OhlcBar[], combo: 0 | 1) => {
+const tdMarks = (bars: OhlcBar[], combo: 0 | 1, aggressive = 0, deferral = 0) => {
   const at = new Map(bars.map((b, i) => [String(b.time), i]));
-  return computeTDSequential(bars, 0, 0, combo).map((m) => ({ ...m, i: at.get(String(m.time))! }));
+  return computeTDSequential(bars, 0, aggressive, combo, deferral).map((m) => ({ ...m, i: at.get(String(m.time))! }));
 };
 const CUSTOM: Record<string, (bars: OhlcBar[], expr: string) => Custom> = {
   ...Object.fromEntries(["ma", "slope", "curve", "turn_up", "turn_dn", "bend_up", "bend_dn"].map((out) => [`ma_slope_curve_${out}`, (bars: OhlcBar[], expr: string): Custom => {
@@ -164,11 +164,18 @@ const CUSTOM: Record<string, (bars: OhlcBar[], expr: string) => Custom> = {
     for (const m of tdMarks(bars, 0)) if (m.phase === "setup" && m.count === 9 && m.perfected) v[m.i] = m.side === "buy" ? 1 : -1;
     return { label: "quantIndicators.computeTDSequential perfected 9s", values: v };
   },
-  // Countdown: Charts marks only the bars that count, so it's compared there (the engine holds the count between).
-  ...Object.fromEntries(([["td_countdown", 0], ["td_combo", 1]] as const).map(([fn, combo]) => [fn, (bars: OhlcBar[]): Custom => {
+  // Countdown: Charts marks only the bars that count, so it's compared there (the engine holds the count between). The
+  // countdown's settings are the hand-off's, from the list's draw: flavor → Countdown, deferral → 13th bar.
+  ...Object.fromEntries(([["td_countdown", 0], ["td_combo", 1]] as const).map(([fn, combo]) => [fn, (bars: OhlcBar[], expr: string): Custom => {
+    let p: Record<string, number> = {};
+    if (!combo) {
+      const d = conditionCalls(`${expr}[-1] > 0`)[0]?.drawn;
+      if (!d || typeof d === "string" || d.kind !== "registry") throw new Error(`${expr}: Charts draws nothing (${d ?? "no call"})`);
+      p = d.params;
+    }
     const v: (number | null)[] = bars.map(() => null);
-    for (const m of tdMarks(bars, combo)) if (m.phase === "countdown") v[m.i] = m.side === "buy" ? m.count : -m.count;
-    return { label: `quantIndicators.computeTDSequential ${combo ? "combo" : "countdown"} marks`, sparse: true, values: v };
+    for (const m of tdMarks(bars, combo, p.aggressive ?? 0, p.deferral ?? 0)) if (m.phase === "countdown") v[m.i] = m.side === "buy" ? m.count : -m.count;
+    return { label: `quantIndicators.computeTDSequential ${combo ? "combo" : `countdown ${JSON.stringify(p)}`} marks`, sparse: true, values: v };
   }])),
 };
 
@@ -211,7 +218,8 @@ export const CASES: { id: string; expression: string }[] = [
       `${f}(conversion_periods=9, base_periods=26, span_b_periods=52, displacement=26, visual=True)`,
       `${f}(conversion_periods=7, base_periods=22, span_b_periods=44, displacement=22)`]),
     "ichimoku_lagging(displacement=26, visual=True)"].map((expression) => ({ id: "ichimoku", expression })),
-  { id: "td_rei", expression: "td_rei(5)" },
+  // Gap 3 (docs/indicator-gaps-plan.md §3.1): each of these takes the other side's form as a setting.
+  ...["td_rei(5)", "td_rei(8)", "td_rei(5, filter='off')", "td_rei(timeperiod=8, filter='off')"].map((expression) => ({ id: "td_rei", expression })),
   { id: "vortex", expression: "vortex_plus(14)" }, { id: "vortex", expression: "vortex_minus(14)" },
   { id: "choppiness", expression: "choppiness(14)" },
   { id: "ttm_squeeze", expression: "squeeze_momentum(bb_length=20, bb_mult=2, kc_length=20, kc_mult=1.5)" },
@@ -223,7 +231,7 @@ export const CASES: { id: string; expression: string }[] = [
   ...["percent_rank(timeperiod=252)", "percent_rank(timeperiod=63)"].map((expression) => ({ id: "percent_rank", expression })),
   ...["skew(timeperiod=63)", "skew(timeperiod=20)"].map((expression) => ({ id: "skew", expression })),
   ...["kurtosis(timeperiod=63)", "kurtosis(timeperiod=20)"].map((expression) => ({ id: "kurtosis", expression })),
-  { id: "tdst", expression: "tdst_resistance" }, { id: "tdst", expression: "tdst_support" },
+  ...["tdst_resistance", "tdst_support", "tdst_resistance(hl='true_range')", "tdst_support(hl='true_range')"].map((expression) => ({ id: "tdst", expression })),
   // Ported from Charts (step 8): positional and named settings, and other than the defaults.
   ...["bb_percent_b(20, 2)", "bb_percent_b(timeperiod=10, std_dev=1.5)"].map((expression) => ({ id: "bb_pctb", expression })),
   ...["bb_width(20, 2)", "bb_width(timeperiod=50, std_dev=2.5)"].map((expression) => ({ id: "bb_width", expression })),
@@ -255,14 +263,13 @@ export const CASES: { id: string; expression: string }[] = [
     ["ma", "slope", "curve", "turn_up", "turn_dn", "bend_up", "bend_dn"].map((o) => ({ id: "ma_slope_curve", expression: `ma_slope_curve_${o}${a}` }))),
   ...["(fast=12, slow=26, signal=9, lookback=6)", "(fast=8, slow=21, signal=5, lookback=4)"].flatMap((a) =>
     ["line", "signal", "support", "resistance", "support_count", "resistance_count", "break_down", "break_up", "new_level"].map((o) => ({ id: "macd_sr", expression: `macd_sr_${o}${a}` }))),
-  ...["td_setup", "td_perfection", "td_countdown"].map((expression) => ({ id: "td_sequential", expression })),
+  ...["td_setup", "td_perfection", "td_countdown", "td_countdown(flavor='standard')", "td_countdown(deferral='off')", "td_countdown(flavor='aggressive')"].map((expression) => ({ id: "td_sequential", expression })),
   { id: "td_combo", expression: "td_combo" },
   ...["atr(14)", "atr(21)"].map((expression) => ({ id: "atr", expression })),
   { id: "obv", expression: "obv" },
   ...["vwap(20)", "vwap(10)"].map((expression) => ({ id: "vwap", expression })),
-  // Listed as `differs`: here so the test says when one starts agreeing.
-  { id: "ma_distance", expression: "ma_distance_pct(200, ma_type='SMA')" },
-  ...["hist_vol(timeperiod=21)", "hist_vol(timeperiod=63)"].map((expression) => ({ id: "hist_vol", expression })),
+  ...["ma_distance_pct(200, ma_type='SMA')", "ma_distance_pct(50)", "ma_distance_pct(50, sign='signed')", "ma_distance_pct(200, ma_type='SMA', sign='signed')"].map((expression) => ({ id: "ma_distance", expression })),
+  ...["hist_vol(timeperiod=21)", "hist_vol(timeperiod=63)", "hist_vol(21, 52)", "hist_vol(timeperiod=63, annual=12)"].map((expression) => ({ id: "hist_vol", expression })),
 ];
 
 /** The pair as a Charts pair pane's indicators read it (lib/ratioCandles). */

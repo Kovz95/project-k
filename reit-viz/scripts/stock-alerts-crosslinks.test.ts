@@ -254,8 +254,30 @@ test("the hand-off reads the indicator list (step 5): defaults, bare names, sett
   assert.deepEqual(ind("ma_slope_curve_slope(50, ma_type='HMA')[-1] > 0").engine, ["ma_slope_curve_slope(50, ma_type='HMA')"]);
   // The Slow Stochastic, as Charts' with %K smoothed by 3.
   assert.deepEqual(ind("slow_stoch_d(9, 5)[-1] < 20").indicators, [{ kind: "registry", id: "slowstoch", params: { kPeriod: 9, dPeriod: 5, slowing: 3 } }]);
-  // An entry the list doesn't call the same: the engine's own line.
-  assert.deepEqual(ind("hist_vol(21)[-1] > 0.3"), { indicators: [alertLine("hist_vol(21)")], omitted: [], engine: ["hist_vol(21)"] });
+  // Historical volatility: annualized by the alert's `annual` (252 unless given) on any bars, as Charts' Bars per year.
+  assert.deepEqual(ind("hist_vol(21)[-1] > 0.3"), { indicators: [{ kind: "registry", id: "realizedvol", params: { window: 21, ppy: 252 } }], omitted: [], engine: [] });
+});
+
+test("both forms on both sides (indicator-gaps plan §3.1): each Add Alert form opens as the Charts setting that draws it", () => {
+  const ind = (c: string) => conditionIndicators([c]).indicators;
+  const reg = (id: string, params: Record<string, number>) => [{ kind: "registry", id, params }];
+  // TD REI: DeMark's range filter is the engine's default, every bar counts with filter='off' (Charts' default).
+  assert.deepEqual(ind("td_rei(5)[-1] > 40"), reg("tdrei", { period: 5, filter: 1 }));
+  assert.deepEqual(ind("td_rei(8, filter='off')[-1] > 40"), reg("tdrei", { period: 8, filter: 0 }));
+  // TD Sequential's countdown: the bar-8 rule unless deferral='off'; the aggressive countdown has none.
+  assert.deepEqual(ind("(td_countdown(flavor='standard')[-1] == 13) and (td_countdown(flavor='standard')[-2] != 13)"), reg("tdseq", { aggressive: 0, deferral: 1, signalsOnly: 0 }));
+  assert.deepEqual(ind("(td_countdown(flavor='standard', deferral='off')[-1] == 13) and (td_countdown(flavor='standard', deferral='off')[-2] != 13)"), reg("tdseq", { aggressive: 0, deferral: 0, signalsOnly: 0 }));
+  assert.deepEqual(ind("(td_countdown(flavor='aggressive')[-1] == 13) and (td_countdown(flavor='aggressive')[-2] != 13)"), reg("tdseq", { aggressive: 1, deferral: 1, signalsOnly: 0 }));
+  assert.deepEqual(ind("td_setup[-1] == 9"), reg("tdseq", { aggressive: 0, deferral: 1, signalsOnly: 0 }));
+  // TDST: the setup bars' own high and low unless hl='true_range' (Charts' default).
+  assert.deepEqual(ind("Close[-1] > tdst_resistance[-1]"), reg("tdst", { trueHL: 0 }));
+  assert.deepEqual(ind("Close[-1] < tdst_support(hl='true_range')[-1]"), reg("tdst", { trueHL: 1 }));
+  // % from MA: unsigned unless sign='signed' (Charts' default); an SMA only, as the list requires.
+  assert.deepEqual(ind("ma_distance_pct(50, ma_type='SMA', sign='signed')[-1] > 5"), reg("madist", { period: 50, absolute: 0, maType: 0 }));
+  assert.deepEqual(ind("ma_distance_pct(20, ma_type='SMA')[-1] < 2"), reg("madist", { period: 20, absolute: 1, maType: 0 }));
+  assert.deepEqual(ind("ma_distance_pct(50, ma_type='T3', sign='signed')[-1] > 5"), [alertLine("ma_distance_pct(50, ma_type='T3', sign='signed')")]);
+  // Historical volatility on weekly bars: the alert's annual, not Charts' spacing.
+  assert.deepEqual(ind("hist_vol(20, 52)[-1] > 30"), reg("realizedvol", { window: 20, ppy: 52 }));
 });
 
 test("the hand-off reads the indicator list (step 5, part 2): Indicator Response's input, VWAP's switch", () => {
@@ -308,7 +330,7 @@ test("the hand-off draws the rest as the Alert indicator (step 6, part 2)", () =
   assert.deepEqual(ind("MFI(length=10)[-1] < 20").indicators, [alertLine("MFI(length=10)")]);
   // In price units (the list's priceUnits): on the candles.
   assert.deepEqual(ind("vidya(20)[-1] > Close[-1]").indicators, [alertLine("vidya(20)", true)]);
-  assert.deepEqual(ind("Close[-1] > tdst_support()[-1]").indicators, [alertLine("tdst_support()", true)]);
+  assert.deepEqual(ind("Close[-1] > trend_magic()[-1]").indicators, [alertLine("trend_magic()", true)]);
   // An MA type Charts lacks, from the shorthand: the engine's average at that length.
   assert.deepEqual(ind("price_above_ma: 200 (VWMA)").indicators, [alertLine("vwma(200)", true)]);
   // Its timeframe: the alert's, or the operand's own `_weekly`, which the expression leaves out (the chart sends the

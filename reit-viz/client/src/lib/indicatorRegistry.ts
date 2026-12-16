@@ -206,7 +206,9 @@ export type OverlayRenderCtx = {
   chart: IChartApi;
   colors: Colors;
   baseLabel: string;
-  register: (s: ISeriesApi<any>) => void;
+  /** `lineKey` pins the line's key where a line may be missing (TDST's resistance before any buy setup), so the next
+   *  line doesn't take its place (lib/indicatorCompute's capture reads it; ChartPane's overlays draw either way). */
+  register: (s: ISeriesApi<any>, lineKey?: string) => void;
   /** Component keys the user has hidden (see IndicatorDef.components). A
    *  multi-part overlay (e.g. Ichimoku) checks this to skip drawing individual
    *  lines / fills. Absent/empty = draw everything. */
@@ -443,11 +445,13 @@ const MA_DIST: IndicatorDef = {
       options: MA_TYPES.map((t, i) => ({ value: i, label: t })),
     },
     { key: "band", label: "Band %ile", default: 90, min: 51, max: 99 },
+    // The alert engine's ma_distance_pct is unsigned unless sign='signed' (docs/indicator-gaps-plan.md §3.1).
+    { key: "absolute", label: "Distance", default: 0, min: 0, max: 1, options: [{ value: 0, label: "Signed (below is negative)" }, { value: 1, label: "Absolute (as alerts)" }] },
   ],
   colorKeys: ["madist_line", "madist_band", "madist_zero"],
   renderPane: (ctx, bars, p) => {
     const maType = MA_TYPES[p.maType] ?? "SMA";
-    const data = computeMADistance(bars, p.period, maType);
+    const data = computeMADistance(bars, p.period, maType, p.absolute);
     if (!data.length) return;
     const s = ctx.chart.addSeries(LineSeries, {
       color: ctx.colors.madist_line,
@@ -1407,11 +1411,15 @@ const REALIZED_VOL: IndicatorDef = {
   renderTarget: "pane",
   worksOnCloseOnly: true,
   multiInstanceParam: "window",
-  params: [{ key: "window", label: "Window", default: 21, min: 5, max: 504, defaultByFrequency: { weekly: 13, monthly: 12 } }],
+  params: [
+    { key: "window", label: "Window", default: 21, min: 5, max: 504, defaultByFrequency: { weekly: 13, monthly: 12 } },
+    // The alert engine's hist_vol annualizes by `annual` (252 unless given) on any bars (docs/indicator-gaps-plan.md §3.1).
+    { key: "ppy", label: "Bars per year (0 = by spacing)", default: 0, min: 0, max: 20000 },
+  ],
   colorKeys: ["realizedvol_line"],
   renderPane: (ctx, bars, p) => {
-    // Annualization follows the COMPUTE frequency (weekly bars → √52).
-    const ppy = bars.length >= 2 && typeof bars[0].time === "string" && typeof bars[1].time === "string"
+    // Annualization follows the COMPUTE frequency (weekly bars → √52), unless a number is given.
+    const ppy = p.ppy > 0 ? p.ppy : bars.length >= 2 && typeof bars[0].time === "string" && typeof bars[1].time === "string"
       ? (() => {
           const gap = (new Date(bars[bars.length - 1].time as string).getTime() - new Date(bars[0].time as string).getTime()) / 86400000 / Math.max(1, bars.length - 1);
           return gap > 20 ? 12 : gap > 4 ? 52 : 252;
@@ -1750,9 +1758,13 @@ const TD_SEQUENTIAL: IndicatorDef = {
   category: "Trend",
   renderTarget: "overlay",
   worksOnCloseOnly: true,
-  params: TD_SEQ_PARAMS,
+  params: [
+    ...TD_SEQ_PARAMS,
+    // DeMark's bar-8 rule, the alert engine's td_countdown default (docs/indicator-gaps-plan.md §3.1).
+    { key: "deferral", label: "13th bar", default: 0, min: 0, max: 1, options: [{ value: 0, label: "Next qualifying bar" }, { value: 1, label: "Needs bar 8 (DeMark, as alerts)" }] },
+  ],
   colorKeys: TD_COLOR_KEYS,
-  renderOverlay: (ctx, bars, p) => renderTDMarkers(ctx, bars, computeTDSequential(bars, p.signalsOnly, p.aggressive, 0)),
+  renderOverlay: (ctx, bars, p) => renderTDMarkers(ctx, bars, computeTDSequential(bars, p.signalsOnly, p.aggressive, 0, p.deferral)),
 };
 
 const TD_COMBO: IndicatorDef = {
@@ -1773,11 +1785,13 @@ const TDST: IndicatorDef = {
   category: "Trend",
   renderTarget: "overlay",
   worksOnCloseOnly: true,
-  params: [],
+  // The alert engine's tdst_* take the bars' own high and low unless hl='true_range' (docs/indicator-gaps-plan.md §3.1).
+  params: [{ key: "trueHL", label: "Setup bars'", default: 1, min: 0, max: 1, options: [{ value: 1, label: "True high / low" }, { value: 0, label: "Own high / low (as alerts)" }] }],
   colorKeys: ["tdst_resistance", "tdst_support"],
-  renderOverlay: (ctx, bars) => {
-    const { resistance, support } = computeTDST(bars);
-    const stepped = (data: { time: string | number; value: number }[], colorKey: string, title: string) => {
+  renderOverlay: (ctx, bars, p) => {
+    const { resistance, support } = computeTDST(bars, p.trueHL);
+    // Keyed, so support stays l1 when no buy setup has completed and there is no resistance line (it was read as l0).
+    const stepped = (data: { time: string | number; value: number }[], colorKey: string, title: string, lineKey: string) => {
       if (!data.length) return;
       const s = ctx.chart.addSeries(LineSeries, {
         color: ctx.colors[colorKey], lineWidth: 1, lineStyle: LineStyle.Dashed,
@@ -1785,10 +1799,10 @@ const TDST: IndicatorDef = {
         lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false,
       });
       s.setData(asLine(data as { time: string; value: number }[]));
-      ctx.register(s);
+      ctx.register(s, lineKey);
     };
-    stepped(resistance, "tdst_resistance", "TDST R");
-    stepped(support, "tdst_support", "TDST S");
+    stepped(resistance, "tdst_resistance", "TDST R", "l0");
+    stepped(support, "tdst_support", "TDST S", "l1");
   },
 };
 
@@ -1816,10 +1830,14 @@ const TD_REI: IndicatorDef = {
   renderTarget: "pane",
   worksOnCloseOnly: true,
   multiInstanceParam: "period",
-  params: [{ key: "period", label: "Period", default: 5, min: 2, max: 100, defaultByFrequency: { weekly: 5, monthly: 4 } }],
+  params: [
+    { key: "period", label: "Period", default: 5, min: 2, max: 100, defaultByFrequency: { weekly: 5, monthly: 4 } },
+    // DeMark's range-expansion filter, the alert engine's td_rei default (docs/indicator-gaps-plan.md §3.1).
+    { key: "filter", label: "Range filter", default: 0, min: 0, max: 1, options: [{ value: 0, label: "Off (every bar counts)" }, { value: 1, label: "DeMark's (as alerts)" }] },
+  ],
   colorKeys: ["tdrei_line", "tdrei_ref", "tdrei_zero"],
   renderPane: simpleLinePane(
-    (bars, p) => computeTDREI(bars, p.period),
+    (bars, p) => computeTDREI(bars, p.period, p.filter),
     "tdrei_line",
     (p) => `REI ${p.period}`,
     () => [{ level: 0, colorKey: "tdrei_zero" }, { level: 40, colorKey: "tdrei_ref" }, { level: -40, colorKey: "tdrei_ref" }],

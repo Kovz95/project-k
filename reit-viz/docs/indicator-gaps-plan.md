@@ -1,0 +1,310 @@
+# The last indicator gaps: five that differ, twelve that can't be alerted on, two price sources
+
+Status: 2026-12-16. Step 1 (gap 3) is built (§8); steps 2–7 are planned. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
+That plan's list (`shared/indicatorCatalog.json`) still has three kinds of gap:
+- 5 `differs` entries (gap 3);
+- 12 `never` entries (gap 4);
+- the bars themselves (gap 5). The list's fixtures prove two formulas agree on the same bars, which says nothing
+  about whether Charts and the alert engine read the same bars.
+
+## 1. Goal
+
+1. **Gap 3, the five that differ.** Each becomes `same`:
+   - Open in Charts draws an engine expression with the engine's numbers.
+   - Charts' own line can be written as an alert condition.
+   - The parity fixture proves both, as it does for the other 64.
+2. **Gap 4, the twelve that can't be alerted on.** Each one either:
+   - gets a reading you can alert on that is honest (bar t uses bars up to t only) and gives the same numbers on
+     both sides; or
+   - stays `never`, with a reason a test can check and the honest reading to use instead.
+
+   Where Charts' own drawing uses later bars, Charts says so.
+3. **Gap 5, two price sources.** When you compare a chart with an alert or a scan, both read the same bars. Where
+   the two sources disagree by more than rounding, you can see where and why, and real data errors get fixed.
+
+## 2. Where things stand (read from the code, 2026-12-16)
+
+### 2.1 The five that differ
+
+| Indicator | Alert engine | Charts | Whose rule is the standard | Charts' version also feeds |
+|---|---|---|---|---|
+| TD REI | DeMark's range-expansion filter: a bar counts only when its range overlaps the one 5–6 bars back, so a steady trend reads 0 | No filter. Its code says this was on purpose: the filter "zeros the read during clean trends" | The engine's (DeMark) | Analogs' measures, the Universal Screener's signals |
+| TD Sequential countdown | The 13th bar also needs its low (buy) at or below countdown bar 8's close; until then it stays at 12 | Counts 13 on the next qualifying bar | The engine's (DeMark) | The Universal Screener's signals. Setups and perfection already agree. |
+| TDST | Each setup bar's own high and low | The true high and low (the prior close counts) | Charts' (DeMark defines TDST on the true range) | Charts only |
+| Distance from MA (%) | Unsigned: \|price − MA\| ÷ MA. An alert like "within 2% of the 50-day" relies on this | Signed | Neither | Analogs, the Range Optimizer, the Universal Screener's hand-off |
+| Historical Volatility | × √`annual`, which is 252 unless the condition says otherwise | × √(bars per year from the bars' spacing: 252, 52 or 12) | Charts' on weekly and monthly bars | Analogs' measures |
+
+Historical Volatility agrees on daily and hourly bars (both use 252). On weekly bars the engine reads 2.2× Charts'
+line (√(252/52)).
+
+How many live alerts use each of the five is not yet counted. Step 1 counts them on prod.
+
+### 2.2 The twelve that can't be alerted on
+
+Surveyed from the code. "Looks ahead" means a bar's value depends on later bars. "Remembers its start" means the
+value changes if the series starts later, so two sides agree only if they start on the same bar.
+
+| Charts tool | Looks ahead? | Remembers its start? | An honest per-bar reading | The engine today |
+|---|---|---|---|---|
+| **Heikin-Ashi** | No | Hardly (the error halves each bar) | Candle green, colour flip, streak length | Builds an HA close for `harsi_charts_*` from real highs and lows. Charts builds HA from closes only (open = previous close). No colour. |
+| **Fibonacci Levels** | No: the 252-bar high and low. The drawing spans the whole chart. | No | Retracement depth (%), nearest ratio, crossing a ratio | `donchian_*(252)` gives the swing ends, but not which came last, so not the swing's direction |
+| **Fractal Trendlines** | No: a pivot counts once its n bars to the right have printed (`computeFractalCrosses` already replays this). The drawing starts each line at its older pivot. | No | Break up/down, the line's value, distance to it | **Already in the engine** as `auto_trendline_*`, the same method. Differences: default length 8 vs Charts' 10; the engine's cross compares with the previous bar's line, which can be the old line on the bar a new one appears; weekly bars are bucketed differently. This is really a `differs`, not a `never`. |
+| **Trendlines v2** | No: pivots are confirmed 20 bars later, and a break is a close through the line drawn as of the previous bar. The drawing back-fills each line from its older pivot. | Weakly (needs the last three pivots in the load) | Break up/down at t, nearest live line's value, distance to it | Nothing |
+| **Major Levels** | No: built as-of ("everything at bar m uses bars ≤ m only"). `majorLevelsAt` already gives distance in % and ATRs; Level Proximity Rank uses it. | Yes: record high and low since bar 0, five years of turns | % and ATRs to the nearest support and resistance | Nothing |
+| **Bases** | Its events are causal (`baseTimeline`, `openBasesAt`). The drawn box can widen after a failed break that later bars decide. | Yes: 500-bar volatility, a start search up to 1,500 bars back | In a base, bars in it, % to top and bottom, break at t | Nothing |
+| **HARSI MTF Deciles** | No | Own-history deciles: yes (expanding window, 252 bars of burn-in). Fixed bands: no. | Own-history decile at t (fixed bands are already `harsi_charts_rsi`) | Fixed bands only. Also: on a Friday the engine's `_weekly` sees the week ending that day, but Charts' default (completed weeks) shows the previous week. |
+| **Change Points (CUSUM)** | No | Strongly: the sums reset at each alarm, so two runs line up only after a shared alarm | Alarm at t (which of the four), the running sums, bars since the last alarm | Nothing |
+| **Kalman Trend** | **Yes**: the noise level is the variance of every return in the loaded series. It sets the bands and both process noises. | Yes (recursive from bar 0) | % from trend, close beyond a band, slope sign | `kalman` is a different filter (fixed gains, no noise estimate) |
+| **HMM Regimes** | **Yes**, four ways: the model is fitted on the whole window; each bar's state uses the backward pass (later returns); states are named by sorting the fitted means; and the minimum-run smoothing depends on how long a run lasts | Yes | The forward-only probability, from a model fitted on bars up to t | Nothing |
+| **S/R Levels** | **Yes**: a level is a cluster of every pivot in the window, so a later pivot can merge clusters and move a level. Its three touches can include future ones. Bounce and hold read five bars ahead. Recency is measured against today. Key mode filters by the last close. | Yes (the window decides everything) | % to the nearest level as known at t: a full re-run per bar (O(n²)), and the chained clustering can't be made incremental | `pivot_sr*` is similar in spirit but different (greedy clustering, levels from the whole load, signal codes on recent bars only) |
+| **Chart Patterns** | **Yes**: the typical bar move behind flag poles is the median over the whole series; a later, more confident pattern deletes an earlier overlapping one; triangle, wedge and rectangle windows always end at the last bar; the trigger reads later closes | Yes | "Pattern X triggered at t", found from bars up to t: a re-run per bar on a trailing window | Nothing (684 lines to port) |
+
+So the twelve fall into three groups:
+- **8 are honest already** and only need a reading and an engine port: Heikin-Ashi, Fibonacci, Fractal Trendlines,
+  Trendlines v2, Major Levels, Bases, HARSI MTF, CUSUM. Four of them remember their start (Major Levels, Bases, HARSI
+  MTF's own-history deciles, CUSUM), so they need the engine to load all the history it holds, and they match Charts
+  only when Charts reads the same bars (gap 5).
+- **2 look ahead, but the fix is contained**: Kalman (one estimate to make trailing) and HMM (a forward-only refit;
+  large, and the shading would look quite different).
+- **2 look ahead by design**: S/R Levels and Chart Patterns. Honest versions mean a full re-run per bar and, for
+  patterns, a 684-line port. Major Levels is already the honest "distance to a level" reading.
+
+### 2.3 The two price sources
+
+| | Alert engine | Charts |
+|---|---|---|
+| Daily | The alert database: FMP's plain bars (not dividend-adjusted), from 2021-03-01 for every name. A bar is stored only once it's final; weekend copies are dropped. | A workbook name (the REIT universe): the workbook's prices, then, after its last day, Yahoo bars × k (k = workbook ÷ Yahoo close, which must hold steady), then the alert database. Any other name: Yahoo's raw daily bars, from listing. |
+| Weekly / monthly | Their own stored bars, built Monday to Sunday and stamped Friday | Resampled from its daily bars |
+| Hourly | Stored only for names an alert reads hourly; the forming candle is dropped | FMP's hourly endpoint direct (`server/intradayPrices.ts`, Yahoo without a key), its own cache |
+| Volume | Yes | Yahoo names yes; workbook names no (gap 1) |
+| History an alert or scan reads | About a year (400 days for a scan), more when `expr.RequiredHistoryBars` asks | Everything loaded |
+
+What already reads the engine's bars is the scan view (`GetIndicatorSeries` with `full_history`). The Alert indicator
+and Open in Charts run the engine's formula on **Charts'** bars, so an alert's reading and Charts' can still differ.
+Nobody has measured by how much (the one case seen: 0.28 vs 0.2765). The likely causes:
+- vendors disagreeing on a close, most likely outside the US;
+- the scaled Yahoo tail on workbook names;
+- different week bucketing;
+- indicators that remember their start (OBV, A/D, CUSUM…) read over a year in an alert and over everything on Charts;
+- a wrong listing, a pence/pound mix-up or an unadjusted split in one store.
+
+## 3. Design
+
+### 3.1 Gap 3: both forms on both sides
+
+The plan suggests no winner. Picking one changes either when live alerts fire, or what Charts and the research pages
+built on its functions have shown. Instead each side learns the other's form, as a setting whose default is today's:
+
+| Indicator | The engine gains (a keyword; default = today) | Charts gains (a setting; default = today) |
+|---|---|---|
+| TD REI | `filter='off'` (default `'demark'`): no range-expansion filter | Range filter: Off (default) / DeMark's |
+| TD Sequential countdown | `deferral='off'` (default `'bar8'`): 13 on the next qualifying bar | 13th bar: Next qualifying bar (default) / Needs bar 8 |
+| TDST | `hl='true_range'` (default `'bar'`): true highs and lows | Setup bars': True high / low (default) / Own |
+| Distance from MA | `sign='signed'` (default `'abs'`) | Distance: Signed (default) / Absolute |
+| Historical Volatility | (has `annual` already) | Bars per year (0, the default, = by the bars' spacing) |
+
+The keywords take words, not true/false: the expression parser reads a bare `true` or `false` as a boolean.
+`paramChoice` (`indicator/registry.go`) refuses any value but the listed ones, naming the keyword.
+
+Each entry's `draw` maps keyword ↔ setting, as `fixed` and `require` already do for other entries:
+- Open in Charts on `td_rei(5)` draws REI with the filter on.
+- Charts' default REI line is `td_rei(5, filter='off')` in Add Alert.
+- Add Alert's settings for these five gain the new keyword, so you can pick Charts' form there too.
+
+New parity cases cover every form, and all five become `same`.
+
+Nothing that exists today changes. No live alert fires differently, and no saved chart or research result moves.
+
+### 3.2 Gap 4: honest readings, ported in batches
+
+The same rules as step 8 of the parity plan:
+- a Go port with Charts' numbers;
+- parity cases from Charts' own code;
+- an Add Alert condition;
+- the entry turns `same`.
+
+On top of that:
+- **Readings, not drawings.** Each tool gets per-bar outputs computed as known at bar t (§2.2's column). The drawings
+  stay as they are. Where a drawing back-fills (a trendline drawn from its older pivot, a base box widened by a later
+  failed break), the indicator's tooltip says so, and the readings never do it.
+- **Start-dependent tools load everything.** Major Levels, Bases, HARSI MTF (own-history deciles) and CUSUM go into
+  `expr.RequiredHistoryBars` with "all", as `trend_template` and `frac_diff` did. They read from 2021-03 (all the
+  database holds). Their entries are marked `startDependent`. Open in Charts and the hand-off open them on alert prices
+  (§3.3), the only way their numbers can match. On Charts' own prices, with a longer history, the panel says the
+  alert reads a shorter history.
+- **Fractal Trendlines first.** The engine already has it, so this is a `differs`-to-`same` job: settle the cross
+  rule (the current line, Charts' way, unless the live alert count says otherwise), use one week bucketing, and map
+  the length.
+- **Kalman** gets a trailing noise estimate on both sides. Charts' line moves a little, and it stops using later bars.
+- **HMM, S/R Levels and Chart Patterns** stay `never` by default (choice K). Their reasons are rewritten to name what
+  looks ahead and which honest reading to use instead (Major Levels for S/R).
+
+### 3.3 Gap 5: measure, fix, then "Alert prices" on Charts
+
+1. **Measure.** A "Price sources" check compares Charts' daily bars with the alert database's for every name both
+   hold, over their shared days. Per name it reports:
+   - the shared days, and the days whose closes differ by more than 0.1% and 1%;
+   - the largest difference;
+   - the days missing on each side;
+   - flags for a split or unit mismatch.
+
+   The report lives behind the login, in Data Management next to Series Health. CI prints counts only, because the
+   repo is public.
+2. **Fix what's wrong.** A name whose sources disagree for long stretches is a data error in one store: a wrong
+   listing, pence vs pounds, or a missed split. Fix it where it's wrong:
+   - viz: renames, exclusions, overrides;
+   - the alert database: a reviewed migration, as 017–021 were.
+3. **Alert prices on Charts.** A price-source choice per chart: Charts' prices (today), or the alert database's.
+   - With alert prices, a pane loads the database's own bars for its timeframe, as stored: daily, weekly, monthly, and
+     hourly where held, back to 2021-03, with volume. Every indicator computes on them: Charts' own and the Alert
+     indicator.
+   - Every hand-off from the alert side opens with alert prices: `<ChartLink>` (Open in Charts on the Alerts table,
+     Inbox cards, the dashboard's recent triggers, Signal Performance, Direction Ranks, Breadth) and the scan view's
+     own link. So the chart shows the alert's own numbers.
+   - A chip on the chart names the prices and their first day.
+   - A chart opened any other way keeps Charts' prices.
+   - In this mode, volume indicators work for every alert name (most of gap 1).
+   - The seam to use is the one baskets use: a ticker key (`AAPL@alert`) that the data layer resolves from a new
+     server route over `PriceService.LoadPriceData`. Every page that takes a ticker can then take it.
+4. **"As the alert read it."** Even on the same bars, an alert reads about a year and a chart reads everything, so
+   start-dependent lines differ in level. Charts doesn't try to fix this. On an alert's chart, a link opens the scan
+   view, which already reads each bar on the alert's own window (`ConditionTrace`).
+
+## 4. Choices
+
+| | Question | Options | Recommendation |
+|---|---|---|---|
+| **H** | Gap 3, the five that differ | **H1** both forms on both sides, defaults unchanged (§3.1) · **H2** the standard rule wins per row and the other side changes: Charts, Analogs and the Universal Screener move for REI and the countdown; live TDST alerts move · **H3** Charts follows the engine everywhere | **H1.** Nothing you've seen or set up moves, and every form becomes alertable and chartable. H2 is tidier but moves past research results or live alerts for no new capability. |
+| **K** | Gap 4, the tools that look ahead | **K1** Kalman made honest on both sides; HMM, S/R and Patterns stay `never` with better reasons · **K2** K1, plus a causal HMM (Charts gains a "known at the time" mode, and today's shading stays, labelled "hindsight") · **K3** K2, plus as-of S/R and Patterns (a re-run per bar on a trailing window; the largest ports) | **K1.** The level study (`scripts/level-hold-study.ts`) found no level definition holds price better than a random line, so an as-of S/R port buys little, and Major Levels is already the honest "distance to a level". HMM and Patterns are large ports for readings no one has asked to alert on. Revisit them if you want them. |
+| **G** | Gap 5, prices | **G1** measure and fix data errors only · **G2** G1, plus "Alert prices" on Charts, used by every hand-off (§3.3) · **G3** G2, plus every non-workbook name on Charts always reads the alert database from 2021-03 (Yahoo before) | **G2.** G1 explains differences without removing them. G3 makes most names match with no switch, but it moves every research result for those names and adds a Yahoo/FMP seam at 2021-03. Your REIT research keeps the workbook either way. |
+| **O** | Order | **O1** gap 3, then gap 5, then gap 4 · **O2** gap 4 first | **O1.** Gap 3 is small and stands alone. Gap 4's start-dependent tools can only be checked against Charts once alert prices exist. |
+
+## 5. Build steps (with the recommendations: H1, K1, G2, O1)
+
+Every step follows the usual pattern:
+- an engine change first counts the live alerts it touches;
+- the local gate, the PR's checks, and a prod probe before merging, showing only expected fails with stores unchanged;
+- after deploying, a prod probe and the checker.
+
+1. **Gap 3** (one PR, engine and Charts).
+   - Count the live alerts using `td_rei`, `td_countdown`, `tdst_*`, `ma_distance_pct` and `hist_vol` (expected
+     effect: none, since the defaults stay).
+   - Add the five keywords (engine), the five settings (Charts) and the `draw` mappings.
+   - Add the new keywords as Add Alert settings, with `ui_conditions.json` rewritten.
+   - Add parity cases for each form. The five become `same`, and the "differs from alerts" tag disappears from Charts'
+     panel.
+   - Tests: `indicator-catalog`, `indicator-parity`, `condition-indicators`, the Go parity, catalog-draw and
+     ui-conditions tests.
+   - Prod probe: Open in Charts on each of the five draws the engine's numbers on the pane's bars (via
+     `ComputeSeries`). The Add Alert builder writes each new keyword.
+2. **Gap 5, measure** (viz only).
+   - The Price sources report: a server job over `fetchAlertBars` and Charts' own loader, cached and refreshed
+     nightly, with a panel in Data Management.
+   - Read it on prod and fix any data errors it finds: each fix is its own reviewed change.
+3. **Gap 5, Alert prices** (viz only).
+   - The `@alert` ticker key and its server route (`LoadPriceData`, daily, weekly, monthly and hourly), and the
+     per-chart price-source switch and chip.
+   - Every alert hand-off opens on alert prices.
+   - The alert-chart link to the scan view.
+   - Prod probe: for a scanned name, the chart's value of a `same` indicator on its last bar equals the scan's to the
+     printed decimal.
+4. **Gap 4, batch 1: what the engine nearly has.**
+   - Fractal Trendlines (`differs` to `same`), Heikin-Ashi colour, flip and streak (Charts' close-only form), and
+     Fibonacci retracement depth and nearest ratio (with the swing's direction).
+5. **Gap 4, batch 2: start-dependent.**
+   - Major Levels' distances, Bases' readings, HARSI MTF's own-history decile and CUSUM's alarms.
+   - Each goes into `RequiredHistoryBars` as "all" and is marked `startDependent`.
+   - Fixtures are built on a series that starts where the alert database starts.
+   - Prod probe on alert prices.
+6. **Gap 4, batch 3: Trendlines v2 and Kalman.**
+   - Trendlines v2's break and distance readings.
+   - Kalman's trailing noise estimate on both sides, then its port.
+7. **The list's leftovers.**
+   - HMM, S/R Levels and Chart Patterns keep `never`, with the rewritten reasons.
+   - A test fails if any `never` entry lacks the honest reading to use instead, or a reason naming what looks ahead.
+   - CLAUDE.md and this doc's "as built".
+
+Rough size:
+- step 1: a day;
+- steps 2–3: two to three days;
+- step 4: a day;
+- step 5: two days (Major Levels and Bases are the big ports);
+- step 6: a day.
+
+## 6. How each step is checked
+
+- **Formulas.** The parity fixtures, both ways, for every new form and port. Mutation checks (break one side, see the
+  test fail) for each new guard.
+- **Bars.** The Price sources report, before and after any data fix. For Alert prices, the probe's last-bar
+  comparison with a scan on prod.
+- **Nothing moved.** For gap 3, a fixture case per indicator running today's default call, whose numbers must not
+  change. On prod, the live-alert count and the store diffs before and after each deploy.
+- **Pages.** `verify-stock-alerts.mjs` (the checker) after each deploy. Nothing is tested by triggering alerts
+  locally: the local worker posts to real Discord.
+
+## 7. Out of scope
+
+- Gap 1's remaining part: volume on Charts' own prices for workbook names. The workbook carries none, and Alert
+  prices covers the alert names.
+- Gap 2: the 38 engine-only indicators as named Charts items (A3's optional second half).
+- Deepening the alert database before 2021-03. FMP has history to 2004, but backfilling it is its own decision: it
+  changes Breadth, Signal Performance and every scan's history.
+- A "Create alert from this indicator" button on Charts' panes. Today Charts' Create alert fills in only the symbol.
+  It would be the natural next step after gap 3.
+
+## 8. As built
+
+### Step 1 (gap 3), 2026-12-16
+
+- **Live alerts:** a read-only prod count found none of the 175 alerts reading `td_rei`, `td_setup`, `td_countdown`,
+  `td_perfection`, `tdst_*`, `ma_distance_pct` (or `price_near_ma`) or `hist_vol`, and none writing the new keywords.
+- **Defaults unchanged:** every default call on both sides was saved before the change and compared after. Engine:
+  `td_rei` at three lengths, setups, perfection, every countdown flavour, TD Combo, TDST, `ma_distance_pct` on four MA
+  types, `hist_vol` at three settings. Charts: TD REI, TD Sequential in all eight flag combinations, TDST, % from MA,
+  Realized Vol. Both were byte-identical.
+- **Engine** (`stockalert/indicator/`):
+  - `paramChoice` in `registry.go`;
+  - `filter` in `tom_demark.go`;
+  - `deferral` and `hl` in `tom_demark_sequential.go` (the aggressive countdown has no bar-8 rule, so it ignores
+    `deferral`);
+  - `sign` in `basic.go`;
+  - tests in `both_forms_test.go`.
+- **Charts:**
+  - `computeTDREI`'s `filter`, `computeTDSequential`'s `deferral` and `computeTDST`'s `trueHL`
+    (`lib/quantIndicators.ts`);
+  - `computeMADistance`'s `absolute` (`lib/indicators.ts`);
+  - the five settings in `lib/indicatorRegistry.ts`. TD Sequential gets its own list, so TD Combo doesn't show the
+    13th-bar choice.
+- **A bug found on the way:** Charts' TDST skipped an empty line. With no buy setup yet (weekly AAPL in the fixture),
+  the support line was read as the first line, `l0`, the resistance. Its lines are now keyed `l0` and `l1`
+  (`OverlayRenderCtx.register` takes a key). The old `differs` status had hidden it.
+- **The list:** all five `same`, each with a `draw`:
+  - `td_rei` picks `filter`;
+  - `td_sequential` gains a `draw`, picking `aggressive` from `flavor` and `deferral` from `deferral`;
+  - `tdst` picks `trueHL` from `hl`;
+  - `ma_distance` picks `absolute` from `sign`;
+  - `hist_vol` maps `annual` to `ppy`.
+  No `differs` entry is left, so the "differs from alerts" tag shows nowhere.
+- **Draw test:** `catalog_draw_test.go`'s alternative values gained the new words. A keyword that shows only on rougher
+  bars (the bar-8 rule needs a countdown at 12; true range needs a gap) is also looked for on a gapped random walk
+  (`gappedOHLCV`).
+- **Fixtures:** the parity fixture has a case for every form, and its countdown reader takes the hand-off's settings.
+  Each new form differs from its default on the fixture's bars, and matches the engine. The bar-8 rule changes only 3
+  of 181 standard countdown marks there, and no aggressive one. So `indicator-parity` also checks, on 3,000 random
+  bars, that the rule holds the standard countdown only.
+- **Add Alert:**
+  - TD REI: Range filter;
+  - TD Sequential's standard countdowns: 13th bar;
+  - TDST: Levels from the setup bars';
+  - a new moving-average condition, "Price % From MA (below is negative)":
+    `ma_distance_pct(N, ma_type='X', sign='signed')`, a level or a range. A setting on "Price Near MA" wouldn't make
+    sense, since near is unsigned.
+
+  Each default writes the string it wrote before. `ui_conditions.json` gained the new condition. Its TD and HV
+  conditions now open in Charts as Charts' own indicators, not as Alert indicators.
+- **Mutation checks**, each one caught:
+  - the list's five mappings each swapped or dropped (the parity test);
+  - the engine's `sign` default flipped (the draw test);
+  - the engine ignoring `filter`, and Charts ignoring `trueHL` (the parity test);
+  - Charts applying the bar-8 rule to the aggressive countdown (`indicator-parity`'s new test);
+  - a draw naming a setting Charts lacks (`indicator-catalog`).

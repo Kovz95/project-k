@@ -36,6 +36,13 @@ export function resolveParamsForAdd(
       p.maType = p.maType ?? "SMA";
       p.maTolerancePct = p.maTolerancePct ?? 2;
     }
+    if (type === "price_pct_from_ma") {
+      p.maPeriod = p.maPeriod ?? 50;
+      p.maType = p.maType ?? "SMA";
+      p.maPctOperator = p.maPctOperator ?? ">";
+      p.maPctLevel = p.maPctLevel ?? 5;
+      if (p.maPctOperator === "between") p.maPctLevel2 = p.maPctLevel2 ?? 10;
+    }
     if (type === "ma_crossover") {
       p.fastPeriod = p.fastPeriod ?? 10;
       p.slowPeriod = p.slowPeriod ?? 20;
@@ -473,10 +480,15 @@ export function resolveParamsForAdd(
     p.reiPeriod = p.reiPeriod ?? 5;
     p.reiOverbought = p.reiOverbought ?? 40;
     p.reiOversold = p.reiOversold ?? -40;
+    p.reiFilter = p.reiFilter ?? "demark";
   }
   if (category === "td_sequential") {
     p.seqSetupCount = p.seqSetupCount ?? 8;
     p.seqCountdownCount = p.seqCountdownCount ?? 12;
+    p.seqDeferral = p.seqDeferral ?? "bar8";
+  }
+  if (category === "td_tdst") {
+    p.tdstHL = p.tdstHL ?? "bar";
   }
   if (category === "td_combo") {
     p.comboCount = p.comboCount ?? 12;

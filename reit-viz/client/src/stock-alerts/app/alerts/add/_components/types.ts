@@ -116,6 +116,7 @@ export type MAConditionType =
   | "price_cross_above_ma"
   | "price_cross_below_ma"
   | "price_near_ma"
+  | "price_pct_from_ma"
   | "ma_crossover"
   // Converging (price approaching the MA)
   | "converging_up"
@@ -548,6 +549,10 @@ export type ConditionParams = {
   maType?: string;
   maPeriod?: number;
   maTolerancePct?: number; // ± tolerance band for price_near_ma
+  // price_pct_from_ma: signed % from the MA (below is negative)
+  maPctOperator?: string;
+  maPctLevel?: number;
+  maPctLevel2?: number;
   fastPeriod?: number;
   slowPeriod?: number;
   // RSI
@@ -872,9 +877,13 @@ export type ConditionParams = {
   reiPeriod?: number;
   reiOverbought?: number;
   reiOversold?: number;
+  reiFilter?: string; // "demark" (td_rei's default) | "off" (every bar counts, as Charts' TD REI by default)
   // Tom DeMark — Sequential
   seqSetupCount?: number;
   seqCountdownCount?: number;
+  seqDeferral?: string; // the standard countdown's 13th: "bar8" (DeMark, td_countdown's default) | "off"
+  // TDST levels from the setup bars': "bar" (own high / low, the default) | "true_range" (prior close counts)
+  tdstHL?: string;
   // Tom DeMark — Combo
   comboCount?: number;
   // Historical Volatility
@@ -1560,6 +1569,14 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
         // the engine's maForDistance).
         const tol = params.maTolerancePct ?? 2;
         return `price_near_ma: ${period} within ${tol} (${maType})`;
+      }
+      if (type === "price_pct_from_ma" && params.maPeriod != null) {
+        // Signed % from the line the named MA draws (below is negative), as Charts' % from MA draws it by default.
+        const d = `ma_distance_pct(${period}, ma_type='${maType}', sign='signed')[-1]`;
+        const op = params.maPctOperator ?? ">";
+        const level = params.maPctLevel ?? 5;
+        if (op === BETWEEN_OPERATOR) return buildBetweenExpr(d, level, params.maPctLevel2 ?? level);
+        return `${d} ${op} ${level}`;
       }
       if (
         type === "ma_crossover" &&
@@ -3047,7 +3064,8 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
       const p = params.reiPeriod ?? 5;
       const ob = params.reiOverbought ?? 40;
       const os = params.reiOversold ?? -40;
-      const r = `td_rei(${p})`;
+      // DeMark's range filter is td_rei's default; "off" counts every bar, as Charts' TD REI does by default.
+      const r = params.reiFilter === "off" ? `td_rei(${p}, filter='off')` : `td_rei(${p})`;
       switch (type) {
         case "overbought":
           return `${r}[-1] > ${ob}`;
@@ -3064,7 +3082,8 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
     case "td_sequential": {
       const setup = `td_setup`;
       const perf = `td_perfection`;
-      const cdStd = `td_countdown(flavor='standard')`;
+      // The 13th needs bar 8's close (DeMark) unless "off": Charts' TD Sequential's 13th bar setting.
+      const cdStd = params.seqDeferral === "off" ? `td_countdown(flavor='standard', deferral='off')` : `td_countdown(flavor='standard')`;
       const cdAgg = `td_countdown(flavor='aggressive')`;
       const nSetup = params.seqSetupCount ?? 8;
       const nCd = params.seqCountdownCount ?? 12;
@@ -3102,8 +3121,10 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
       }
     }
     case "td_tdst": {
-      const res = `tdst_resistance`;
-      const sup = `tdst_support`;
+      // The setup bars' own high and low unless true range (the prior close counts), as Charts' TDST by default.
+      const hl = params.tdstHL === "true_range" ? "(hl='true_range')" : "";
+      const res = `tdst_resistance${hl}`;
+      const sup = `tdst_support${hl}`;
       switch (type) {
         case "break_resistance":
           return `(Close[-1] > ${res}[-1]) and (Close[-2] <= ${res}[-2])`;

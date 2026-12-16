@@ -716,10 +716,13 @@ export function computeCCI(bars: OhlcBar[], period = 20): DataPoint[] {
  *  (close / MA(period) - 1) * 100. Oscillator centered on 0; positive = price
  *  extended above trend. Delegates the MA to maEngine's 12-type dispatcher
  *  (FRAMA uses the bars' real highs/lows). Emits only where the MA is defined. */
+/** % from the MA, signed (below it is negative). `absolute` drops the sign, as the alert engine's ma_distance_pct does by
+ *  default (docs/indicator-gaps-plan.md §3.1). */
 export function computeMADistance(
   bars: OhlcBar[],
   period = 200,
   maType: MaType = "SMA",
+  absolute = 0,
 ): DataPoint[] {
   const n = bars.length;
   if (n < period) return [];
@@ -732,7 +735,8 @@ export function computeMADistance(
   for (let i = 0; i < n; i++) {
     const m = ma[i];
     if (m !== null && m !== 0 && Number.isFinite(m)) {
-      result.push({ time: bars[i].time, value: (closes[i] / m - 1) * 100 });
+      const v = (closes[i] / m - 1) * 100;
+      result.push({ time: bars[i].time, value: absolute ? Math.abs(v) : v });
     }
   }
   return result;

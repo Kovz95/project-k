@@ -86,9 +86,16 @@ func WILLR(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 // measured from the input series to the MA the named MA indicator draws
 // (maForDistance), so "price near the 20 T3" and "price above the 20 T3" read
 // the same line. A custom input compares that series to its own MA.
+// sign ('abs' | 'signed'), default 'abs': 'signed' keeps the side, (price − ma)
+// ÷ ma × 100, negative below the MA, as Charts' "% from MA" draws unless its
+// Distance is Absolute (reit-viz/docs/indicator-gaps-plan.md §3.1).
 func MADistancePct(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 20)
 	maType := strings.ToUpper(paramString(params, "ma_type", "SMA"))
+	sign, err := paramChoice(params, "sign", "abs", "abs", "signed")
+	if err != nil {
+		return nil, fmt.Errorf("ma_distance_pct: %w", err)
+	}
 	price := resolveInput(data, params)
 	ma, err := maForDistance(data, params, price, maType, period)
 	if err != nil {
@@ -105,7 +112,10 @@ func MADistancePct(data *OHLCV, params map[string]interface{}) ([]float64, error
 			out[i] = math.NaN()
 			continue
 		}
-		out[i] = math.Abs((p-m)/m) * 100
+		out[i] = (p - m) / m * 100
+		if sign == "abs" {
+			out[i] = math.Abs((p-m)/m) * 100
+		}
 	}
 	return out, nil
 }

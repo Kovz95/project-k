@@ -187,6 +187,16 @@ first line still names the Next file they came from. How it fits together:
     compute it); `names` for a second item of one entry; `conditionsOnly` for categories that aren't one indicator. A new
     Add Alert category or Charts indicator fails `indicator-catalog` until the list places it. A `differs` entry's
     Charts row says "differs from alerts".
+    **Both forms** (`reit-viz/docs/indicator-gaps-plan.md` step 1): the five that differed each take the other side's
+    form as a setting whose default is today's, so all five are `same`:
+    - `td_rei(filter='off')` is TD REI's Range filter;
+    - `td_countdown(deferral='off')` is TD Sequential's 13th bar;
+    - `tdst_*(hl='true_range')` is TDST's Setup bars';
+    - `ma_distance_pct(sign='signed')` is % from MA's Distance;
+    - `hist_vol`'s `annual` is Realized Vol's Bars per year.
+
+    A choice keyword takes a word, read by `paramChoice` (`indicator/registry.go`), never true/false. A registry overlay
+    whose line may be missing registers its lines with keys, as TDST does, so the next line doesn't take its place.
   - Tests: `condition-bridge`, `inbox-screens` and `screener-alert-conditions`
     (`npx tsx --test reit-viz/scripts/<name>.test.ts`).
 - The Inbox pop-out (`reit-viz/docs/inbox-popout-plan.md`): `?popout=inbox`
