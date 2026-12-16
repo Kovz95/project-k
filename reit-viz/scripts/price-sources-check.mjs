@@ -174,8 +174,15 @@ if (ACTION !== "server") {
     const toggle = await waitFor(() => !!document.querySelector('[data-testid="price-sources-toggle"]'), 30_000);
     check("Data Management has the Price sources panel", toggle);
     if (toggle) {
-      const opened = await page.evaluate(() => !!document.querySelector('[data-testid="price-sources-body"]'));
-      if (!opened) await clickIn('[data-testid="price-sources-toggle"]');
+      // The open state rides the workspace, which may load after the page and close the panel again: reopen until it stays.
+      for (let i = 0; i < 10; i++) {
+        if (await page.evaluate(() => !!document.querySelector('[data-testid="price-sources-body"]'))) {
+          await sleep(1500);
+          if (await page.evaluate(() => !!document.querySelector('[data-testid="price-sources-body"]'))) break;
+        }
+        await clickIn('[data-testid="price-sources-toggle"]');
+        await sleep(1500);
+      }
       const shown = await waitFor(() => {
         const counts = document.querySelector('[data-testid="price-sources-counts"]')?.textContent ?? "";
         const n = document.querySelectorAll('[data-testid="price-sources-row"]').length;
