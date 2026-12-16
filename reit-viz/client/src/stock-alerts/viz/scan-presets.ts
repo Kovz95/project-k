@@ -26,7 +26,18 @@ export function chartsKeyOf(d: HandoffIndicator): string | null {
   if (d.kind === "ma") return `ma:${d.maType}`;
   if (d.kind === "builtin") return `builtin:${d.key}`;
   if (d.kind === "registry") return `registry:${d.id}`;
+  if (d.kind === "flag") return `builtin:${d.field}`;
   return null;
+}
+
+/** Whether two drawings are one: the same Charts indicator at the same settings. */
+function sameDrawing(a: HandoffIndicator, b: HandoffIndicator): boolean {
+  if (chartsKeyOf(a) === null || chartsKeyOf(a) !== chartsKeyOf(b)) return false;
+  if (a.kind === "ma" && b.kind === "ma") return a.period === b.period;
+  if ((a.kind === "builtin" || a.kind === "registry") && (b.kind === "builtin" || b.kind === "registry")) {
+    return sameParams(a.params, b.params) && sameParams(b.params, a.params);
+  }
+  return a.kind === "flag" && b.kind === "flag";
 }
 
 /** Whether Charts draws this engine function the same way (the indicator list) with the scan's numbers, and why not
@@ -69,8 +80,16 @@ const drawnNums = (d: HandoffIndicator): number[] =>
  *  (`winsor_zscore(input=Close, limit=0.05, lookback=20)`), so its first number may not be the window, and it may read
  *  another series (`zscore(input=rsi(14), lookback=20)`): it is read as the hand-off reads a condition, and matched by
  *  window. The engine's HARSI names one setting, read the same way: the RSI's length (`harsi_flip(14)`), or the MA's
- *  (`harsi_ma(9)`). */
+ *  (`harsi_ma(9)`). Indicator Response's label names every setting and its input
+ *  (`ind_response_pctile(history=500, input=harsi_rsi(14))`), and a switch (VWAP) draws at one: both are read as the
+ *  hand-off reads a condition and matched whole. */
 function presetForLine(label: string, p: ReturnType<typeof parseEngineLabel>, presets: ScanPreset[]): ScanPreset | undefined {
+  const draw = catalogEntryOf(p.name)?.draw;
+  if (draw?.source || draw?.flag) {
+    const d = conditionCalls(label)[0]?.drawn;
+    if (!d || typeof d === "string") return undefined;
+    return presets.find((x) => x.name === p.name && sameDrawing(x.drawn, d));
+  }
   if (STATISTIC_FUNCTIONS.has(p.name)) {
     const d = conditionCalls(label)[0]?.drawn;
     if (!d || typeof d === "string" || d.kind !== "registry") return undefined;
@@ -119,6 +138,8 @@ export interface ScanPresets {
   supplied: SuppliedPane[];
   /** MA lines the presets added to the starting setup (taken off again by `stripPresets`). */
   addedMa: { key: MaKey; p: number }[];
+  /** Switches the presets turned on (VWAP), taken off again by `stripPresets`. */
+  addedFlags: "vwap"[];
 }
 
 /** A preset instance's id: "s1", "s2", … (the user's own are "i1", …, from nextIid). */
@@ -158,6 +179,7 @@ export function scanPresets(
   let ind: ActiveIndicators = { ...base };
   delete ind.subLevels;
   const addedMa: { key: MaKey; p: number }[] = [];
+  const addedFlags: "vwap"[] = [];
   const presets: ScanPreset[] = [];
   const notCarried = new Map<string, string>();
   let n = 0;
@@ -188,6 +210,13 @@ export function scanPresets(
           addedMa.push({ key: d.maType as MaKey, p: d.period });
         }
         if (!presets.some((p) => p.drawn.kind === "ma" && p.name === c.name && p.drawn.period === d.period)) presets.push({ name: c.name, drawn: d, line: "ma" });
+      } else if (d.kind === "flag") {
+        // A switch at fixed settings (VWAP 20): on the candles, once.
+        if (!ind[d.field]) {
+          ind = { ...ind, [d.field]: true };
+          addedFlags.push(d.field);
+        }
+        if (!presets.some((p) => p.name === c.name && p.drawn.kind === "flag")) presets.push({ name: c.name, drawn: d, ...(c.line ? { line: c.line } : {}) });
       } else if (d.kind === "builtin" || d.kind === "registry") {
         const params: Record<string, number> = {};
         for (const [k, v] of Object.entries(d.params ?? {})) if (typeof v === "number" && Number.isFinite(v)) params[k] = v;
@@ -245,7 +274,7 @@ export function scanPresets(
     sp.lines.push({ label: line.label, color: ENGINE_LINE_COLORS[i % ENGINE_LINE_COLORS.length], data: linePoints(line.values, times) });
     for (const lv of lineLevels.get(line.label) ?? []) if (!sp.levels!.includes(lv)) sp.levels!.push(lv);
   });
-  return { indicators: ind, presets, linked, engineLines, supplied, addedMa };
+  return { indicators: ind, presets, linked, engineLines, supplied, addedMa, addedFlags };
 }
 
 /** Whether an instance's settings are the preset's (every setting the preset names, at its value). */
@@ -257,10 +286,11 @@ function sameParams(have: Record<string, number | number[]>, want: Record<string
 }
 
 /** The setup to remember for a timeframe (D2): the view's indicators without what the scan's presets added (their
- *  instances, the MA lines they added, the levels). What the user added or changed stays. */
-export function stripPresets(ind: ActiveIndicators, presets: Pick<ScanPresets, "addedMa">): ActiveIndicators {
+ *  instances, the MA lines and switches they added, the levels). What the user added or changed stays. */
+export function stripPresets(ind: ActiveIndicators, presets: Pick<ScanPresets, "addedMa"> & Partial<Pick<ScanPresets, "addedFlags">>): ActiveIndicators {
   let out: ActiveIndicators = { ...ind };
   delete out.subLevels;
+  for (const f of presets.addedFlags ?? []) delete out[f];
   for (const [key, list] of Object.entries((out.instances as Record<string, { iid: string }[]> | undefined) ?? {})) {
     const all = getInstances(out, key);
     const rest = all.filter((i) => !isPresetIid(i.iid));
@@ -287,6 +317,8 @@ export function readbackFor(preset: ScanPreset, ind: ActiveIndicators): Readback
     const i = getMaLines(ind, d.maType as MaKey).findIndex((l) => l.p === d.period && (l.f ?? "chart") === "chart");
     return i < 0 ? null : { where: "price", key: `${d.maType}#${i}` };
   }
+  // A switch's one line on the candles, tagged with its name (ChartPane's VWAP).
+  if (d.kind === "flag") return ind[d.field] ? { where: "price", key: d.field } : null;
   if ((d.kind !== "builtin" && d.kind !== "registry") || !preset.iid) return null;
   const base = d.kind === "builtin" ? d.key : d.id;
   // Changed settings (RSI 14 made 21) are another line: nothing to compare with the scan's.

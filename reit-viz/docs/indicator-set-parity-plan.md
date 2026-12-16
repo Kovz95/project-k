@@ -8,8 +8,8 @@ checker, 167/167). Step 4's first family, the moving averages, is live (PR #35; 
 Its third, the statistics, is live (PR #37; a prod probe, 17/17). Its fourth, HARSI, is live (PR #38; a prod probe, 16/16,
 and the checker, 167/167). Its fifth, Ichimoku, is live (PR #39; a prod probe, 15/15, and the checker, 167/167). Its
 last, the warm-up, is live (PR #40; a prod probe, 17/17, and the checker, 167/167). Step 5's first part, the hand-off and
-the scan view reading the list, is built, not deployed (§5); its second (Indicator Response and VWAP) and steps 6 to 9 are
-not started.
+the scan view reading the list, is live (PR #43; a prod probe, 20/20, and the checker, 167/167). Its second, Indicator
+Response and VWAP, is built, not deployed (§5). Steps 6 to 9 are not started.
 
 ## 1. Goal
 
@@ -398,7 +398,9 @@ because pairs have no volume.
        difference (`Gradient`), so on every bar but the last a slope takes in the next bar: `slope_sma(20)[-2]` isn't
        the slope as it read a bar earlier, and the scan view's engine line shows the same. No live alert reads one.
 5. **The hand-off and the scan view read the list** (§3.1). The scan view then shows Charts' own indicator for every
-   `same` entry. **First part built** (not deployed):
+   `same` entry. **First part live** (PR #43; a prod probe of the scan view on O, 20/20: Charts' ATR 0.918, Choppiness
+   61.59, Vortex, TTM Squeeze, the EMA 50 slope 1.41, Slow %K 23.29 and Z 20 at the engine's readings; the checker,
+   167/167):
    - Each entry's `draw` says how an engine expression becomes its first Charts indicator:
      - `params`: for each Charts setting, the engine's position, default and keywords;
      - `require`: values Charts can only draw at (FRAMA's HL2);
@@ -434,15 +436,44 @@ because pairs have no volume.
        by 3, with 4 new fixture cases.
    - The strip now also shows Charts' value at the read bar for Choppiness, Vortex, ATR, the statistics and TTM Squeeze's
      momentum.
-   - Not yet:
-     - Indicator Response: its input is an indicator, which Charts takes as a source choice;
-     - VWAP: on Charts a toggle with a fixed 20-bar length, not an instance.
-     The scan view says Charts gives the same numbers but can't be opened from a condition yet.
+   - Left for the second part: Indicator Response (its input is an indicator, which Charts takes as an Input choice) and
+     VWAP (on Charts a switch at 20 bars, not an instance).
    - The list: 46 `same` (44 drawn), 5 `differs`, 125 entries (`slow_stoch` joined `stoch`).
    - Tests:
      - `catalog_draw_test.go`;
      - `indicator-catalog`: the hand-off draws every function of a `same` entry as its first Charts key, and nothing else;
      - `scan-presets`, `stock-alerts-crosslinks`, and `indicator-parity` (181 cases).
+
+   **Second part built** (not deployed): every `same` entry is now drawn (46 of 46).
+   - **Indicator Response.** The condition's input becomes Charts' Input choice (the list's `source`): the Charts
+     indicator the hand-off draws the input as, at the choice's settings and line:
+     - `rsi(N)` is RSI (Charts centres it on 0; a leg doesn't move with the centre);
+     - `harsi_rsi(N)`, which every Indicator Response condition Add Alert writes reads, is RSI(N) − 50: RSI too;
+     - `harsi_charts_rsi(N)` is HARSI RSI, `slow_stoch_k(N)` Slow Stoch %K, `willr(N)` %R, `cci(N)` CCI, `Close` Close.
+     Another input (a smoothed HARSI RSI, %D, a z-score, an index of its own) stays the engine's line. History, reversal,
+     tolerance and minimum analogs are Charts' settings; `reversal_mult` other than 1 isn't drawn. Each function is a
+     Plot choice (`fixedBy`); Charts doesn't plot the leg's length in bars or its direction, which stay the engine's
+     lines, saying so.
+   - **An engine fix it needed.** `harsi_rsi`'s warm-up read TA-Lib's 0 − 50, so Indicator Response on it took the
+     jump from −50 to the first RSI for a leg, and its auto reversal (the input's spread) counted the −50s: on a
+     history shorter than `history` bars, every reading differed from Charts'. Its line now has no reading there, as
+     Charts' HARSI (alert version) draws it. The candles, their MA and the flips keep TA-Lib's warm-up. Counted first
+     on prod: none of the 175 live alerts, the Scanner preset or a nightly screen reads `harsi_rsi`, Indicator
+     Response or `vwap`.
+   - **VWAP.** `vwap(20)`, which is every VWAP condition Add Alert writes, turns on Charts' switch (the list's `flag`, a
+     hand-off kind of its own). The scan view turns it on and off again with the setup it remembers, and reads its line
+     back by a tag on ChartPane's VWAP. Another length stays the engine's line. A weekly or monthly alert's VWAP isn't
+     opened on Charts' daily chart (the switch draws on the chart's own bars).
+   - The scan view links an Indicator Response or VWAP line by every setting (its label names them all), so two
+     conditions with the same history on different inputs each find their own.
+   - The list: 46 `same`, all drawn.
+   - Tests:
+     - `catalog_draw_test.go` reads the input's position and keyword the engine's way;
+     - `indicator-catalog`: each Input choice is one of Charts' and a `same` entry's own indicator;
+     - `indicator-parity`: 195 cases. Add Alert's five on `harsi_rsi(14)`, each other input, and other settings agree to
+       1e-6; the five on `harsi_rsi` fail on the old engine;
+     - `stock-alerts-crosslinks` and `scan-presets`;
+     - `expr_test.go`: `harsi_rsi` is RSI − 50 on every bar.
 6. **Engine-only on Charts (A1):** `PriceService.ComputeSeries(bars, expression)` and the "Alert indicator" entry, with
    per-instance W/M (Charts resamples, then sends).
 7. **Pairs (D1).**

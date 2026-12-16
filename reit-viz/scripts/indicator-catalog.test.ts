@@ -14,9 +14,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { MA_KEYS } from "@/components/ChartPane";
 import { BUILTIN_INSTANCE_DEFS } from "@/lib/indicatorInstances";
-import { ALL_REGISTRY_INDICATORS } from "@/lib/indicatorRegistry";
+import { ALL_REGISTRY_INDICATORS, getIndicatorDef } from "@/lib/indicatorRegistry";
 import { MA_TYPES } from "@/lib/maEngine";
-import { conditionCalls, lineOf, operandDrawing } from "@/stock-alerts/viz/condition-indicators";
+import { CATALOG, conditionCalls, lineOf, operandDrawing } from "@/stock-alerts/viz/condition-indicators";
 import { chartsKeyOf } from "@/stock-alerts/viz/scan-presets";
 import { UI_FIXTURE, fixtureText, uiConditions } from "./ui-conditions-fixture";
 
@@ -118,12 +118,6 @@ test("ui_conditions.json is what the builder writes today", () => {
   );
 });
 
-/** `same` entries the hand-off can't open yet (plan §5 step 5's second part), and why. */
-const NOT_DRAWN_YET: Record<string, string> = {
-  ind_response: "its input is an indicator, which Charts takes as a source choice",
-  vwap: "Charts' VWAP is a toggle with a fixed 20-bar length, not an indicator instance",
-};
-
 test("the hand-off draws every function of a `same` entry as its first Charts indicator, and nothing else", () => {
   for (const e of catalog.entries) {
     for (const fn of e.engine ?? []) {
@@ -139,18 +133,34 @@ test("the hand-off draws every function of a `same` entry as its first Charts in
         assert.equal(typeof drawn, "string", `${e.id} (${e.status}): ${fn} is drawn, but the list doesn't call it the same`);
         continue;
       }
-      if (NOT_DRAWN_YET[e.id]) {
-        assert.equal(typeof drawn, "string", `${e.id}: ${fn} is drawn now: take it off NOT_DRAWN_YET`);
-        continue;
-      }
       assert.ok(typeof drawn !== "string", `${e.id}: ${fn} isn't drawn (${drawn}): give the list's entry a draw`);
       assert.equal(chartsKeyOf(drawn), e.charts?.[0], `${e.id}: ${fn} is drawn as ${chartsKeyOf(drawn)}, not the entry's first Charts key`);
       assert.ok(lineOf(fn) !== undefined || call.line !== undefined, `${e.id}: ${fn} names none of Charts' lines`);
     }
   }
-  for (const id of Object.keys(NOT_DRAWN_YET)) {
-    assert.equal(catalog.entries.find((e) => e.id === id)?.status, "same", `NOT_DRAWN_YET: ${id} isn't a \`same\` entry`);
-  }
   // A `differs` entry is drawn only for the fixture that shows where it differs.
   assert.ok(typeof operandDrawing("hist_vol(21)")?.drawn !== "string");
+});
+
+test("each input choice the list names is one Charts offers, drawn from a `same` entry's own indicator", () => {
+  let choices = 0;
+  for (const e of CATALOG) {
+    const src = e.draw?.source;
+    if (!src) continue;
+    const [kind, id] = (e.charts?.[0] ?? "").split(":");
+    assert.equal(kind, "registry", `${e.id}: an input choice needs a registry indicator`);
+    const params = getIndicatorDef(id)?.params ?? [];
+    const options = params.find((p) => p.key === src.param)?.options?.map((o) => o.value) ?? [];
+    assert.ok(options.length, `${e.id}: Charts' ${id} has no ${src.param} choice`);
+    assert.ok(params.some((p) => p.key === src.period), `${e.id}: Charts' ${id} has no ${src.period} setting`);
+    for (const f of src.from) {
+      choices++;
+      assert.ok(options.includes(f.value), `${e.id}: ${f.value} isn't one of Charts' ${src.param} choices`);
+      if (f.charts === "Close") continue;
+      const from = CATALOG.find((x) => x.status === "same" && x.charts?.[0] === f.charts);
+      assert.ok(from, `${e.id}: ${f.charts} isn't the first Charts indicator of a \`same\` entry`);
+      if (f.line) assert.ok(Object.values(from!.draw?.lines ?? {}).includes(f.line), `${e.id}: ${f.charts} has no line ${f.line}`);
+    }
+  }
+  assert.ok(choices >= 7, "Indicator Response's Input: the list names its choices");
 });

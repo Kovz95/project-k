@@ -1331,6 +1331,12 @@ export default function ChartArea({
           ind = { ...ind, autoTrendlines: true, autoTrendlineCfg: Object.keys(cfg).length ? cfg : undefined };
           labels.push(`Trendlines v2${d.anchorDate ? ` @ ${d.anchorDate}` : ""}`);
           applied++;
+        } else if (d.kind === "flag") {
+          // A switch at fixed settings (VWAP 20) draws on the pane's own bars: it has no weekly or monthly form.
+          if (d.freq === "weekly" || d.freq === "monthly") continue;
+          ind = { ...ind, [d.field]: true };
+          labels.push(d.field.toUpperCase());
+          applied++;
         } else {
           const key = d.kind === "builtin" ? d.key : d.id;
           const params: Record<string, number> = {};
