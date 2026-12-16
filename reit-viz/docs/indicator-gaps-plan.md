@@ -367,9 +367,12 @@ Rough size:
   | highs/lows over 1% | 31.8% | 3.3% |
 
 - **What is left on Australia, neither of it about Charts' dates:**
-  - **Anzac Day.** 269 of the 275 missing days are 2025-04-25, when the ASX was closed. The alert database holds a bar
-    for that day on nearly every Australian name, and the alert app's ASX holiday list starts in 2026, so nothing drops
-    it. Removing it is a delete in the alert database: not done, it waits for a decision.
+  - **Anzac Day: removed** (PR #62, 2026-12-16). 269 of the 275 missing days were 2025-04-25, when the ASX was closed,
+    a bar FMP holds for nearly every Australian ticker.
+    - Migration 024 deleted it and rebuilt that week's and April 2025's bars.
+    - `calendar.ClosedDayBar` (`stockalert/calendar/closed_days.go`) keeps every daily writer from storing it again.
+    - After the next run: Sydney's missing days 275 → 6, names with any issue 97.5% → 23.1%, and names agreeing
+      everywhere 5,607 → 5,816.
   - **Price adjustments.** The 8 names with the most days over 1% differ by a level that changes once:
     - two are a 5:1 consolidation one side never adjusted (flagged);
     - two are a 7% and a 10% change in 2024, below the 15% the step flag needs;
