@@ -15,7 +15,7 @@ drawing the rest as Alert indicators, is live (PR #46; a prod probe, 20/20, and 
 live (PR #47; a prod probe, 17/17, and the checker, 166/167: its one failure was the user's own open tab saving its
 workspace, not the checker). Step 8's first batch, Bollinger %B and bandwidth, drawdown, efficiency ratio and VHF, is
 live (PR #48; a prod probe, 26/26, and the checker, 167/167). Its second, min-max, IQR position, rank rate of change,
-percentile dispersion and band persistence, is live (PR #49; a prod probe, 26/26). Its third, regression slope and
+percentile dispersion and band persistence, is live (PR #49; a prod probe, 26/26, and the checker, 167/167). Its third, regression slope and
 residual, Hurst, half-life and autocorrelation, is built, not deployed (§5). Step 9 is not started.
 
 ## 1. Goal
