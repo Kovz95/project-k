@@ -77,8 +77,8 @@ test("zone labels and places", () => {
   assert.equal(zoneLabel(TOK, winter), "JST");
   assert.equal(zoneLabel("UTC"), "UTC");
   assert.equal(zoneLabel("America/Sao_Paulo", winter), "GMT-3");
-  // What each browser's locales call a zone (en-US, en-GB, en-AU, en-NZ). Chrome 158.0.8127.88 on Linux
-  // names London's winter "GMT+0" in all four, and Lisbon's "GMT+0" except in British English.
+  // What each browser's locales call a zone (en-US, en-GB, en-AU, en-NZ). Chrome on GitHub's ubuntu26/20261214
+  // runner image names London's winter "GMT+0" in all four, and Lisbon's "GMT+0" except in British English.
   assert.equal(pickZoneLabel(["GMT+0", "GMT+0", "GMT+0", "GMT+0"]), "GMT");
   assert.equal(pickZoneLabel(["GMT+00:00", undefined, "UTC+0", "GMT+0"]), "GMT");
   assert.equal(pickZoneLabel(["GMT+1", "BST", "GMT+1", "GMT+1"]), "BST");

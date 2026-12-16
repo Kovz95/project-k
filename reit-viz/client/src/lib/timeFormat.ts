@@ -80,8 +80,9 @@ export function zoneLabel(tz: string, at: Instant = new Date()): string {
 
 /**
  * The first real abbreviation among each locale's name for the zone, else the
- * first offset ("GMT-3"). An offset of zero is "GMT": Chrome 158.0.8127.88 on
- * Linux names London's winter "GMT+0" in every locale (2026-12-16).
+ * first offset ("GMT-3"). An offset of zero is "GMT": Chrome on GitHub's
+ * ubuntu26/20261214 runner image names London's winter "GMT+0" in every locale
+ * (2026-12-16; the same Chrome on the image before says "GMT").
  */
 export function pickZoneLabel(names: readonly (string | undefined)[]): string {
   let first = "";
