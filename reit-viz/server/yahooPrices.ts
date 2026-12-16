@@ -9,6 +9,7 @@
 // Node's built-in fetch (Node 18+), which is exactly what the library does internally.
 import fs from "fs";
 import path from "path";
+import { alertDbStandInSource, fillStandIns, type StandInSource } from "./yahooStandIns";
 
 const CHART_BASE = "https://query1.finance.yahoo.com/v8/finance/chart";
 
@@ -32,6 +33,11 @@ export interface YahooPriceData {
    *  each bar's day in UTC: a day early for Sydney's summer bars and every Auckland bar. Such a file, on an
    *  exchange where the two differ, is downloaded again whole (fetchYahooPrices). */
   exchangeDays?: boolean;
+  /** Days whose bar is the alert price database's: Yahoo had only a stand-in, a copy of the close before
+   *  (yahooStandIns.ts). */
+  fromAlerts?: string[];
+  /** The newest day when stand-ins were last looked up in the alert database (yahooStandIns.ts). */
+  standInsCheckedThrough?: string;
 }
 
 const CACHE_DIR = path.join(process.cwd(), "data", "yahoo-cache");
@@ -189,9 +195,30 @@ const OVERLAP_REL_TOL = 2e-4;
 
 /** Since-boot fetch counters (surfaced by /api/source-health). */
 /** redated: files written with UTC days on an exchange where they differ, downloaded again whole. */
-const fetchStats = { tail: 0, full: 0, tailRejected: 0, redated: 0, bytesTail: 0, bytesFull: 0, since: new Date().toISOString() };
+/** standIns: bars filled from the alert database, runs left alone because the sources disagree around them, lookups,
+ *  and lookups that failed (yahooStandIns.ts). */
+const fetchStats = {
+  tail: 0, full: 0, tailRejected: 0, redated: 0, bytesTail: 0, bytesFull: 0,
+  standIns: { filled: 0, refused: 0, asked: 0, failed: 0 },
+  since: new Date().toISOString(),
+};
 export function yahooFetchStats() {
-  return { ...fetchStats };
+  return { ...fetchStats, standIns: { ...fetchStats.standIns } };
+}
+
+let standInSource: StandInSource | null = alertDbStandInSource;
+/** Where stand-ins are filled from (tests); null leaves them as Yahoo sent them. */
+export function setStandInSource(source: StandInSource | null): void {
+  standInSource = source;
+}
+/** `data` with its stand-ins filled (yahooStandIns.ts), counted in fetchStats. */
+async function withStandIns(data: YahooPriceData, prev: YahooPriceData | null): Promise<YahooPriceData> {
+  const r = await fillStandIns(data, prev, standInSource);
+  fetchStats.standIns.filled += r.filled;
+  fetchStats.standIns.refused += r.refused;
+  if (r.asked) fetchStats.standIns.asked++;
+  if (r.error) fetchStats.standIns.failed++;
+  return r.data;
 }
 
 /** Cache read regardless of age — the base an incremental refresh merges onto. */
@@ -410,10 +437,12 @@ export function mergeTail(sym: string, prev: YahooPriceData, tail: ChartBars, no
   for (let i = 0; i < prev.dates.length; i++) prevIdx.set(prev.dates[i], i);
   // Compare overlap bars, skipping the newest cached bar — it may have been an
   // intraday partial when cached and legitimately differ now.
+  // A day `prev` took from the alert database differs from Yahoo's stand-in for it by design (yahooStandIns.ts).
+  const filled = new Set(prev.fromAlerts ?? []);
   let compared = 0;
   for (let i = 0; i < tail.dates.length; i++) {
     const d = tail.dates[i];
-    if (d >= lastDate) continue;
+    if (d >= lastDate || filled.has(d)) continue;
     const j = prevIdx.get(d);
     if (j === undefined) continue;
     if (relDiff(tail.closes[i], prev.closes[j]) > OVERLAP_REL_TOL) return null;
@@ -522,8 +551,9 @@ export async function fetchYahooPrices(
       const merged = tail ? mergeTail(sym, prev, tail, Date.now()) : null;
       if (merged) {
         fetchStats.tail++;
-        writeCache(merged);
-        return merged;
+        const done = await withStandIns(merged, prev);
+        writeCache(done);
+        return done;
       }
       fetchStats.tailRejected++;
     }
@@ -537,7 +567,8 @@ export async function fetchYahooPrices(
   }
   if (datedInUtc(prev, bars)) redate = true;
   if (redate) fetchStats.redated++;
-  const data = fullFromBars(sym, redate ? null : prev, bars, Date.now());
+  const base = redate ? null : prev;
+  const data = await withStandIns(fullFromBars(sym, base, bars, Date.now()), base);
   writeCache(data);
   return data;
 }
