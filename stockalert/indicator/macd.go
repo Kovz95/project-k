@@ -7,13 +7,13 @@ import (
 )
 
 // MACD computes Moving Average Convergence Divergence.
-// Params: fast_period (int, default 12), slow_period (int, default 26),
+// Params: fast_period or fast (int, default 12), slow_period or slow (int, default 26),
 //
-//	signal_period (int, default 9), type (string: "line", "signal", or "histogram", default "line").
+//	signal_period or signal (int, default 9), type (string: "line", "signal", or "histogram", default "line").
+//
+// It reads the short names as macd_line and the rest do (macdParams); until 2026-12-16 `macd(fast=8, …)` ran at 12/26/9.
 func MACD(data *OHLCV, params map[string]interface{}) ([]float64, error) {
-	fastPeriod := paramInt(params, "fast_period", 12)
-	slowPeriod := paramInt(params, "slow_period", 26)
-	signalPeriod := paramInt(params, "signal_period", 9)
+	fastPeriod, slowPeriod, signalPeriod := macdParams(params)
 	outputType := paramString(params, "type", "line")
 
 	macdLine, macdSignal, macdHist := talib.Macd(data.Close, fastPeriod, slowPeriod, signalPeriod)

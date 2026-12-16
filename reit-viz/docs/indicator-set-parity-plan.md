@@ -1,13 +1,15 @@
 # Indicator set parity: the Scanner and Charts offer the same indicators, computed the same way
 
-Status: 2026-12-15. The choices are made (§4: A3, B1, C3, D1, E1, F1, as recommended). Step 1, the §2.5
+Status: 2026-12-16. The choices are made (§4: A3, B1, C3, D1, E1, F1, as recommended). Step 1, the §2.5
 fixes, is live (PR #29; a prod scan of each fixed form, 17/17). Step 2, the list and its guards, is live (PR #30; a prod
 check of the Indicator Library, 13/13). Step 3, the number fixtures, is live (PR #34; a prod probe, 15/15, and the
 checker, 167/167). Step 4's first family, the moving averages, is live (PR #35; a prod probe, 13/13, and the checker,
 167/167). Its second, ATR, Stochastic, OBV and VWAP, is live (PR #36; a prod probe, 13/13, and the checker, 167/167).
 Its third, the statistics, is live (PR #37; a prod probe, 17/17). Its fourth, HARSI, is live (PR #38; a prod probe, 16/16,
 and the checker, 167/167). Its fifth, Ichimoku, is live (PR #39; a prod probe, 15/15, and the checker, 167/167). Its
-last, the warm-up, is built, not deployed (§5). Steps 5 to 9 are not started.
+last, the warm-up, is live (PR #40; a prod probe, 17/17, and the checker, 167/167). Step 5's first part, the hand-off and
+the scan view reading the list, is built, not deployed (§5); its second (Indicator Response and VWAP) and steps 6 to 9 are
+not started.
 
 ## 1. Goal
 
@@ -360,7 +362,8 @@ because pairs have no volume.
        visual, Add Alert's cloud top, bottom and colour (`ichimoku_cloud_signal`, from Charts' two spans) and an
        unshifted cloud, and the lagging span against the Chikou. Marked `differs`, the parity test fails because
        every case agrees; with the old hand-off it fails on the unshifted Span A.
-   - **Warm-up:** empty values, not zeros, where it changes no live alert. **Built** (not deployed):
+   - **Warm-up:** empty values, not zeros, where it changes no live alert. **Live** (PR #40, 2026-12-15; a prod probe,
+     17/17, and the checker, 167/167):
      - The count (a read-only prod probe, 2026-12-15): the 175 live alerts read `rsi` (116) and `harsi_flip` (59),
        nothing else, and the Scanner's saved templates, presets and screens read none of the functions below. `rsi`'s
        warm-up was empty already. HARSI keeps TA-Lib's: Charts' "HARSI (alert version)" copies it, and `harsi_flip` is
@@ -395,7 +398,51 @@ because pairs have no volume.
        difference (`Gradient`), so on every bar but the last a slope takes in the next bar: `slope_sma(20)[-2]` isn't
        the slope as it read a bar earlier, and the scan view's engine line shows the same. No live alert reads one.
 5. **The hand-off and the scan view read the list** (§3.1). The scan view then shows Charts' own indicator for every
-   `same` entry.
+   `same` entry. **First part built** (not deployed):
+   - Each entry's `draw` says how an engine expression becomes its first Charts indicator:
+     - `params`: for each Charts setting, the engine's position, default and keywords;
+     - `require`: values Charts can only draw at (FRAMA's HL2);
+     - `pick`: a setting picked by name (MA Slope's type, an index on Charts);
+     - `equal`: an engine setting that must equal a Charts one (TTM Squeeze has one length);
+     - `fixed` and `scale`: constants and factors (the winsorized z-score's 0.05 is Charts' 5 %);
+     - `input`: where the series it reads may be given;
+     - `byFunction`: a function with settings of its own (`slow_stoch_*` on the Stochastic);
+     - `lines`: which of Charts' lines each function is: a key, one worked out from two (Aroon's up − down,
+       Ichimoku's cloud), `marks`, or `!` with why Charts doesn't draw that number;
+     - `reader`: the code kept for HARSI (alert version), Ichimoku and the statistics.
+   - `viz/condition-indicators.ts` draws a `same` entry from it. `viz/scan-presets.ts` takes from it which line
+     to read back, and why an operand stays the engine's line. Their tables (`LINE_OF`, `FIRST`, `RUNNING_TOTALS`,
+     `CODES`) are gone, and so are the fixture's `LINE` and most of `EXTRA`. Its 176 cases come out unchanged.
+   - `stockalert/expr/catalog_draw_test.go` reads every setting the engine's way: the default is the engine's, each
+     keyword and position is the same setting, and some function reads it. It found two engine bugs, both fixed. No live
+     alert reads either (the 175 live alerts read only `rsi` and `harsi_flip`):
+     - `macd(fast=8, slow=21, signal=5)` ran at 12/26/9. `macd` read only `fast_period` and the like;
+       `macd_line` and the rest read the short names too. Now both do.
+     - `harsi_charts_rsi(14, 3, 80)` dropped its second and third numbers. They are candle smoothing and scale now.
+   - It also found hand-off bugs, fixed. None touches a live alert, and Add Alert writes each with its numbers:
+     - a bare `kama()`, `frama()`, `t3()`, `alma()`, `lsma()` and `slsma()` were drawn at 20, where the engine
+       runs 21, 16, 8, 9, 25 and 21;
+     - a bare `roc()` was drawn at 12, where the engine runs 10;
+     - `supertrend(timeperiod=…)` was drawn at that length, which the engine ignores (it reads `period`);
+     - `bbands()` without a type was drawn as its middle line, where the engine reads the upper one.
+     - a bare name (Add Alert writes TD Combo as `(td_combo[-1] == 13) and …`) was neither drawn nor named. A name the
+       list knows is now read as the call at its defaults; a keyword's value (`type=line`) or a string isn't.
+   - Newly drawn on the scan view and by "Open in Charts":
+     - ATR, Choppiness, Vortex, TTM Squeeze (when the engine's two lengths are one) and TD Combo;
+     - MA Slope: the slope. Its average, curvature and turns stay the engine's lines, with why;
+     - the Slow Stochastic. `slow_stoch_*` moved under the Stochastic entry, as Charts' Slow Stochastic with %K smoothed
+       by 3, with 4 new fixture cases.
+   - The strip now also shows Charts' value at the read bar for Choppiness, Vortex, ATR, the statistics and TTM Squeeze's
+     momentum.
+   - Not yet:
+     - Indicator Response: its input is an indicator, which Charts takes as a source choice;
+     - VWAP: on Charts a toggle with a fixed 20-bar length, not an instance.
+     The scan view says Charts gives the same numbers but can't be opened from a condition yet.
+   - The list: 46 `same` (44 drawn), 5 `differs`, 125 entries (`slow_stoch` joined `stoch`).
+   - Tests:
+     - `catalog_draw_test.go`;
+     - `indicator-catalog`: the hand-off draws every function of a `same` entry as its first Charts key, and nothing else;
+     - `scan-presets`, `stock-alerts-crosslinks`, and `indicator-parity` (181 cases).
 6. **Engine-only on Charts (A1):** `PriceService.ComputeSeries(bars, expression)` and the "Alert indicator" entry, with
    per-instance W/M (Charts resamples, then sends).
 7. **Pairs (D1).**

@@ -1,14 +1,16 @@
-// An alert's conditions → the indicators viz's Charts draws for them (merge
-// plan P7), for "Open in Charts" from the alert pages. Only indicators both
-// apps define the same way are carried (viz/condition-bridge.ts and its tests
-// compare them), plus the moving averages Charts has. The rest are named in
-// `omitted`, so the hand-off says what it left out. The alert app's own HARSI
-// (harsi_*) is drawn as Charts' "HARSI (alert version)", a copy of the engine's;
-// Charts' own HARSI is computed differently, and is what harsi_charts_* reads.
+// An alert's conditions → the indicators viz's Charts draws for them (merge plan P7), for "Open in Charts" from the
+// alert pages and for the scan view. What is carried, how, and which line each engine function reads all come from
+// the indicator list (shared/indicatorCatalog.json, `draw`; reit-viz/docs/indicator-set-parity-plan.md §5 step 5):
+// only an entry the list calls `same` is drawn, at the settings the engine reads from the expression, defaults
+// included (stockalert/expr/catalog_draw_test.go reads every one the engine's way). The rest are named in `omitted`,
+// so the hand-off says what it left out. The alert app's own HARSI (harsi_*) is drawn as Charts' "HARSI (alert
+// version)", a copy of the engine's; Charts' own HARSI is computed differently, and is what harsi_charts_* reads.
 
+import catalog from "@shared/indicatorCatalog.json";
 import type { HandoffFreq, HandoffIndicator } from "@/lib/chartIndicatorHandoff";
 import { MA_KEYS } from "@/components/ChartPane";
 import { getIndicatorDef } from "@/lib/indicatorRegistry";
+import { BUILTIN_INSTANCE_DEFS } from "@/lib/indicatorInstances";
 import { HARSI_ALERT_MA_TYPES } from "@/lib/harsiAlert";
 
 export interface ConditionIndicators {
@@ -30,6 +32,79 @@ export function timeframeFreq(timeframe: string | undefined): HandoffFreq | unde
   return undefined;
 }
 
+// ── The indicator list ──────────────────────────────────────────────────────
+
+/** One setting: [its position in the call (-1: keyword only), the engine's default, the engine's keywords…]. */
+export type DrawSetting = [number, number | string, ...string[]];
+/** Where the engine reads each of the Charts indicator's settings. */
+export interface DrawSettings {
+  /** Charts setting → where the engine reads it. */
+  params?: Record<string, DrawSetting>;
+  /** A Charts setting picked by a string: MA Slope's type is its place in lib/maEngine MA_TYPES. A string not in the
+   *  map isn't drawn. */
+  pick?: Record<string, { param: DrawSetting; map: Record<string, number> }>;
+  /** Charts settings the engine has no counterpart for, at the value that gives the engine's numbers. */
+  fixed?: Record<string, number>;
+  /** Charts setting → factor (the engine's 0.05 is Charts' 5 %). */
+  scale?: Record<string, number>;
+  /** What Charts can only draw at one value, the engine's default (FRAMA's price is HL2). */
+  require?: Record<string, DrawSetting>;
+  /** An engine setting that must equal one of Charts' (TTM Squeeze has one length: the engine's Keltner length, 20
+   *  when not given, must be its Bollinger length). */
+  equal?: Record<string, { param: DrawSetting; to: string }>;
+}
+/** How the hand-off reads an engine expression into the entry's Charts indicator (its first `charts` key). */
+export interface DrawSpec extends DrawSettings {
+  /** The series the function reads must be the close: `input=`, or at this position too (0). */
+  input?: number;
+  /** One function's own settings, in place of all the entry's (slow_stoch_k on the Stochastic). */
+  byFunction?: Record<string, DrawSettings>;
+  /** Code for what the settings alone don't say (lib below). */
+  reader?: "statistic" | "harsiAlert" | "ichimoku";
+  /** Engine function → Charts' line (computeLines' key), "=<derived>", "marks" (drawn as marks, colours or levels:
+   *  no one line), or "!<why>" (Charts draws the indicator, but not this number as the engine reads it). A line picked
+   *  by a keyword (`bbands(type='lower')`) is `{ param, map }`. */
+  lines?: Record<string, string | { param: DrawSetting; map: Record<string, string> }>;
+}
+export interface CatalogEntry {
+  id: string;
+  label: string;
+  group: string;
+  engine?: string[];
+  charts?: string[];
+  status: string;
+  note?: string;
+  draw?: DrawSpec;
+}
+export const CATALOG: readonly CatalogEntry[] = (catalog as unknown as { entries: CatalogEntry[] }).entries;
+/** The engine's own aliases (expr/evaluator.go indicatorAliases). */
+export const ENGINE_ALIASES: Readonly<Record<string, string>> = { bb: "bbands", psar: "sar", harsi: "harsi_flip" };
+const BY_ENGINE = new Map(CATALOG.flatMap((e) => (e.engine ?? []).map((f) => [f, e] as const)));
+
+/** The list's entry for an engine function (aliases followed). */
+export function catalogEntryOf(fn: string): CatalogEntry | undefined {
+  return BY_ENGINE.get(ENGINE_ALIASES[fn] ?? fn);
+}
+const readerFunctions = (reader: DrawSpec["reader"]): ReadonlySet<string> =>
+  new Set(CATALOG.filter((e) => e.draw?.reader === reader).flatMap((e) => e.engine ?? []));
+/** The statistics the engine computes as Charts does (since 2026-12-15). */
+export const STATISTIC_FUNCTIONS = readerFunctions("statistic");
+/** The engine's own HARSI functions (`harsi` is harsi_flip's alias). */
+export const HARSI_ALERT_FUNCTIONS: ReadonlySet<string> = new Set([...readerFunctions("harsiAlert"), "harsi"]);
+/** The engine's Ichimoku functions (indicator/ichimoku.go). */
+export const ICHIMOKU_FUNCTIONS = readerFunctions("ichimoku");
+
+/** Which of Charts' lines an engine function is, as the list says (see DrawSpec.lines); undefined when the list has
+ *  no draw for it. A line a keyword picks needs the call; without one it is undefined. */
+export function lineOf(fn: string, call?: { positional: string[]; named: Record<string, string> }): string | undefined {
+  const name = ENGINE_ALIASES[fn] ?? fn;
+  const l = catalogEntryOf(name)?.draw?.lines?.[name];
+  if (l === undefined || typeof l === "string") return l;
+  if (!call) return undefined;
+  const v = String(settingOf(call, l.param)).toLowerCase();
+  return Object.entries(l.map).find(([k]) => k.toLowerCase() === v)?.[1];
+}
+
 // ── Reading a condition ─────────────────────────────────────────────────────
 
 interface Call {
@@ -38,6 +113,79 @@ interface Call {
   named: Record<string, string>;
   /** The `_weekly` on `ema(20)_weekly[-1]`. */
   timeframe?: string;
+}
+
+/** The value the engine reads for one setting: its first keyword given, else its position, else its default. A
+ *  leading `df` (`KAMA(df, length=20)`, Add Alert's form) isn't a position. */
+function settingOf(c: Pick<Call, "positional" | "named">, s: DrawSetting): string | number {
+  const [pos, def, ...keywords] = s;
+  for (const k of keywords) {
+    const v = c.named[k.toLowerCase()];
+    if (v !== undefined) return v;
+  }
+  const args = c.positional[0] === "df" ? c.positional.slice(1) : c.positional;
+  return pos >= 0 && args[pos] !== undefined ? args[pos] : def;
+}
+const sameValue = (got: string | number, want: string | number) =>
+  typeof want === "number" ? Number(got) === want : String(got).toLowerCase() === want.toLowerCase();
+/** A series given as an argument (`rsi(14)`, `close`), not a number. */
+const isSeries = (a: string | undefined) => a !== undefined && /^[a-z]/.test(a) && a !== "df";
+
+/** Whether Charts' panel takes these settings: each one it has, within its limits, whole unless it steps in fractions. */
+function chartsTakes(kind: string, key: string, params: Record<string, number>, scaled: Record<string, number>): boolean {
+  const specs: { key: string; default: number; min?: number; max?: number; step?: number }[] | undefined =
+    kind === "registry" ? getIndicatorDef(key)?.params : kind === "builtin" ? BUILTIN_INSTANCE_DEFS[key]?.params : undefined;
+  if (!specs) return false;
+  return Object.entries(params).every(([k, v]) => {
+    const p = specs.find((x) => x.key === k);
+    if (!p || !Number.isFinite(v) || (p.min !== undefined && v < p.min) || (p.max !== undefined && v > p.max)) return false;
+    const fractional = !!scaled[k] || !Number.isInteger(p.step ?? 1) || !Number.isInteger(p.default);
+    return fractional || Number.isInteger(v);
+  });
+}
+
+/** The entry's Charts indicator at the settings the engine reads from the call, or why it can't be drawn. */
+function drawFrom(c: Call, e: CatalogEntry, d: DrawSpec): HandoffIndicator | string {
+  const label = e.label;
+  if (d.reader === "harsiAlert") return harsiAlertOf(c);
+  if (d.reader === "ichimoku") return ichimokuOf(c);
+  if (d.input !== undefined) {
+    const input = c.named.input ?? (d.input === 0 && isSeries(c.positional[0]) ? c.positional[0] : undefined);
+    if (input !== undefined && input !== "close") return `${label} of another series`;
+  }
+  const params: Record<string, number> = {};
+  for (const [k, s] of Object.entries(d.params ?? {})) {
+    // Read as written, not defaulted when odd: the engine would run a 0 or a fraction its own way.
+    const v = Number(settingOf(c, s));
+    const f = d.scale?.[k];
+    params[k] = f ? Math.round(v * f * 1e4) / 1e4 : v;
+  }
+  for (const [k, { param, map }] of Object.entries(d.pick ?? {})) {
+    const v = String(settingOf(c, param)).toLowerCase();
+    const hit = Object.entries(map).find(([name]) => name.toLowerCase() === v);
+    if (!hit) return `${label} with its own settings`;
+    params[k] = hit[1];
+  }
+  for (const s of Object.values(d.require ?? {})) {
+    if (!sameValue(settingOf(c, s), s[1])) return `${label} with its own settings`;
+  }
+  for (const { param, to } of Object.values(d.equal ?? {})) {
+    if (Number(settingOf(c, param)) !== params[to]) return `${label} with its own settings`;
+  }
+  if (d.reader === "statistic" && c.name === "percent_rank") {
+    const given = (v: string | undefined, dflt: number) => (v === undefined ? dflt : Number(v));
+    const smoothed = (len: string | undefined, kind: string | undefined, dflt: number) => given(len, dflt) >= 2 && !!kind && kind !== "none";
+    if (smoothed(c.named.smooth, c.named.smooth_type, 0) || smoothed(c.named.output_smooth_len, c.named.output_smooth, 3)) return `${label}, smoothed`;
+  }
+  const [kind, key] = (e.charts?.[0] ?? "").split(":");
+  if (kind === "ma") {
+    const period = params.period;
+    return MA_SET.has(key) && Number.isInteger(period) && period >= 1 ? { kind: "ma", maType: key, period } : `${label} at settings Charts' panel doesn't take`;
+  }
+  if (kind !== "builtin" && kind !== "registry") return label;
+  if (!chartsTakes(kind, key, params, d.scale ?? {})) return `${label} at settings Charts' panel doesn't take`;
+  const all = { ...params, ...(d.fixed ?? {}) };
+  return kind === "builtin" ? { kind: "builtin", key: key as Extract<HandoffIndicator, { kind: "builtin" }>["key"], params: all } : { kind: "registry", id: key, params: all };
 }
 
 /** Split "14, input=obv(), 3" at its top-level commas. */
@@ -69,6 +217,14 @@ function callsIn(s: string): Call[] {
     }
     out.push(call);
   }
+  // A bare name the engine knows is the call at its defaults: Add Alert writes TD Combo as `td_combo[-1] == 13`. Not
+  // inside a string, not a keyword (`lookback=`), not a keyword's value (`type=line`).
+  const bare = s.replace(/'[^']*'|"[^"]*"/g, "''");
+  for (const m of bare.matchAll(/(?<!(?:^|[^=!<>])=\s*)\b([a-z_][a-z0-9_]*)\b(?!\s*\()(?!\s*=(?!=))/g)) {
+    const tf = /^(.+?)_(hourly|daily|weekly|monthly)$/.exec(m[1]);
+    const name = tf && !catalogEntryOf(m[1]) ? tf[1] : m[1];
+    if (catalogEntryOf(name)) out.push({ name, positional: [], named: {}, ...(tf && name !== m[1] ? { timeframe: tf[2] } : {}) });
+  }
   return out;
 }
 
@@ -78,55 +234,6 @@ const TRANSFORMS = new Set([
   "gap", "gap_pct", "converging", "bars_to_cross", "relative_gap",
 ]);
 
-/** An average's own settings beyond its length, at the values both apps use. */
-const MA_DEFAULTS: Record<string, string[]> = { alma: ["0.85", "6"], lsma: ["0"], slsma: ["0"], t3: ["0.7"], kama: ["0.666", "0.0645"], frama: ["1", "198"] };
-
-/** The statistics the engine computes as Charts does (since 2026-12-15, reit-viz/docs/indicator-set-parity-plan.md §5
- *  step 4): their Charts indicator and name. */
-const STATISTICS: Record<string, { id: string; label: string }> = {
-  zscore: { id: "zscore", label: "Z-score" },
-  robust_zscore: { id: "robustz", label: "Robust z-score" },
-  winsor_zscore: { id: "winsorz", label: "Winsorized z-score" },
-  percent_rank: { id: "pctrank", label: "Percent rank" },
-  skew: { id: "skew", label: "Skew" },
-  kurtosis: { id: "kurtosis", label: "Kurtosis" },
-  entropy: { id: "entropy", label: "Entropy" },
-};
-export const STATISTIC_FUNCTIONS: ReadonlySet<string> = new Set(Object.keys(STATISTICS));
-
-/** A statistic on the close, as Charts' indicator at the engine's settings, or why it isn't drawn: Charts' reads the
- *  chart's own close, and its panel takes settings within its limits. The z-scores take their input first and their
- *  lookback second (`zscore(rsi(14), 20)`); the others take only the window positionally (entropy's bins are named). */
-function statistic(c: Call): HandoffIndicator | string {
-  const { id, label } = STATISTICS[c.name];
-  const zFamily = c.name.endsWith("zscore");
-  const input = c.named.input ?? (zFamily ? c.positional[0] : undefined);
-  if (input !== undefined && input !== "close") return `${label} of another series`;
-  const at = zFamily ? 1 : 0;
-  // Read as written, not defaulted when odd: the engine would run a 0 or a fraction its own way.
-  const given = (v: string | undefined, d: number) => (v === undefined ? d : Number(v));
-  const params: Record<string, number> = {
-    window: given(c.named[zFamily ? "lookback" : "timeperiod"] ?? c.positional[at], c.name === "percent_rank" ? 252 : 20),
-  };
-  if (c.name === "winsor_zscore") params.clipPct = Math.round(given(c.named.limit, 0.05) * 1e6) / 1e4;
-  if (c.name === "entropy") params.bins = given(c.named.bins, 8);
-  if (c.name === "percent_rank") {
-    const smoothed = (len: string | undefined, kind: string | undefined, d: number) => given(len, d) >= 2 && !!kind && kind !== "none";
-    if (smoothed(c.named.smooth, c.named.smooth_type, 0) || smoothed(c.named.output_smooth_len, c.named.output_smooth, 3)) return `${label}, smoothed`;
-  }
-  const def = getIndicatorDef(id);
-  const ok = !!def && Object.entries(params).every(([k, v]) => {
-    const p = def.params.find((x) => x.key === k);
-    return !!p && (k === "clipPct" ? Number.isFinite(v) : Number.isInteger(v)) && v >= p.min && v <= p.max;
-  });
-  return ok ? { kind: "registry", id, params } : `${label} at settings Charts' panel doesn't take`;
-}
-
-/** The engine's Ichimoku functions (indicator/ichimoku.go). */
-export const ICHIMOKU_FUNCTIONS: ReadonlySet<string> = new Set([
-  "ichimoku_conversion", "ichimoku_base", "ichimoku_span_a", "ichimoku_span_b", "ichimoku_lagging",
-  "ichimoku_cloud_top", "ichimoku_cloud_bottom", "ichimoku_cloud_signal",
-]);
 /** The ones that read the leading spans: drawn `displacement` bars ahead only with `visual=True`. */
 const ICHIMOKU_SPANS = new Set(["ichimoku_span_a", "ichimoku_span_b", "ichimoku_cloud_top", "ichimoku_cloud_bottom", "ichimoku_cloud_signal"]);
 
@@ -136,7 +243,8 @@ const ICHIMOKU_SPANS = new Set(["ichimoku_span_a", "ichimoku_span_b", "ichimoku_
  *  an unshifted span is drawn with a displacement of 0. Each function reads only its own keywords (the Tenkan
  *  `periods`, not `conversion_periods`; Span B `periods`, not `span_b_periods`); the others it ignores, and so does
  *  this. A number given by position, or a keyword it doesn't know, leaves the engine's line. */
-function ichimokuOf(c: Call, title: string): HandoffIndicator | string {
+function ichimokuOf(c: Call): HandoffIndicator | string {
+  const title = c.name.toUpperCase();
   const known = new Set(["periods", "conversion_periods", "base_periods", "span_b_periods", "displacement", "visual"]);
   if (c.positional.length || !Object.keys(c.named).every((k) => known.has(k))) return title;
   // Read as written, not defaulted when odd: a displacement of 0 is a real one.
@@ -156,9 +264,6 @@ function ichimokuOf(c: Call, title: string): HandoffIndicator | string {
   });
   return ok ? { kind: "registry", id: "ichimoku", params } : "Ichimoku at settings Charts' panel doesn't take";
 }
-
-/** The engine's own HARSI functions (`harsi` is harsi_flip's alias). */
-export const HARSI_ALERT_FUNCTIONS: ReadonlySet<string> = new Set(["harsi_flip", "harsi", "harsi_close", "harsi_rsi", "harsi_ma"]);
 
 /** The engine's own HARSI as Charts' "HARSI (alert version)" at the engine's settings, or why it isn't drawn. Read as
  *  the parser reads them (expr/parser.go): `period` wins over `timeperiod`; harsi_flip takes the RSI length and the
@@ -186,65 +291,16 @@ function harsiAlertOf(c: Call): HandoffIndicator | string {
   return ok ? { kind: "registry", id: "harsialert", params } : `${label} at settings Charts' panel doesn't take`;
 }
 
-/** What Charts draws for one function, or the name to say wasn't drawn. */
-function drawn(c: Call): HandoffIndicator | string {
-  const p = (i: number, d: number, ...names: string[]) => num(names.map((n) => c.named[n]).find((v) => v !== undefined) ?? c.positional[i], d);
-  const registry = (id: string, params: Record<string, number>): HandoffIndicator => ({ kind: "registry", id, params });
-  const input = c.named.input ?? (/^[a-z]/.test(c.positional[0] ?? "") && c.positional[0] !== "df" ? c.positional[0] : undefined);
-  const ofPrice = input === undefined || input === "close";
-  const title = c.name.toUpperCase();
-
-  if (STATISTICS[c.name]) return statistic(c);
-  if (HARSI_ALERT_FUNCTIONS.has(c.name)) return harsiAlertOf(c);
-  if (MA_SET.has(c.name)) {
-    if (!ofPrice) return `${title} of another series`;
-    const at = c.positional[0] === "df" ? 1 : 0;
-    const { input: _i, timeperiod: _t, period: _p, length: _l, ...rest } = c.named;
-    const extra = [...c.positional.slice(at + 1), ...Object.values(rest)].map((v) => String(Number(v)));
-    if (extra.some((v) => !(MA_DEFAULTS[c.name] ?? []).includes(v))) return `${title} with its own settings`;
-    return { kind: "ma", maType: c.name, period: p(at, 20, "timeperiod", "period", "length") };
-  }
-  switch (c.name) {
-    case "rsi":
-      return ofPrice ? { kind: "builtin", key: "rsi", params: { period: p(0, 14, "timeperiod", "period") } } : "RSI of another series";
-    case "roc":
-      return ofPrice ? { kind: "builtin", key: "roc", params: { period: p(0, 12, "timeperiod", "period") } } : "ROC of another series";
-    case "macd": case "macd_line": case "macd_signal": case "macd_histogram":
-      return { kind: "builtin", key: "macd", params: { fast: p(0, 12, "fast_period", "fast"), slow: p(1, 26, "slow_period", "slow"), signal: p(2, 9, "signal_period", "signal") } };
-    case "bbands": case "bb":
-      return ofPrice ? { kind: "builtin", key: "bollinger", params: { period: p(0, 20, "timeperiod", "period"), mult: p(1, 2, "std_dev") } } : "Bollinger Bands of another series";
-    case "obv":
-      return { kind: "builtin", key: "obv", params: {} };
-    case "adx": case "plus_di": case "minus_di":
-      return registry("adx", { period: p(0, 14, "timeperiod", "period") });
-    case "cci":
-      return registry("cci", { period: p(0, 20, "timeperiod", "period") });
-    case "willr":
-      return registry("williamsr", { period: p(0, 14, "timeperiod", "period") });
-    case "aroon_osc":
-      return registry("aroon", { period: p(0, 14, "timeperiod", "period") });
-    case "stoch_k": case "stoch_d":
-      return registry("slowstoch", { kPeriod: p(0, 5, "fast_k_period"), slowing: p(1, 3, "slow_k_period"), dPeriod: p(2, 3, "slow_d_period") });
-    case "slow_stoch_k": case "slow_stoch_d": // its %K smoothing is always 3
-      return registry("slowstoch", { kPeriod: p(0, 14, "smooth_k"), slowing: 3, dPeriod: p(1, 3, "smooth_d") });
-    case "supertrend": case "supertrend_line": case "supertrend_upper": case "supertrend_lower":
-      return registry("supertrend", { period: p(0, 10, "period", "timeperiod"), mult: p(1, 3, "multiplier") });
-    case "sar": case "psar":
-      return registry("psar", { step: p(0, 0.02, "acceleration"), max: p(1, 0.2, "max_acceleration") });
-    case "keltner_upper": case "keltner_middle": case "keltner_lower":
-      return registry("keltner", { period: p(0, 20, "timeperiod", "period"), mult: p(1, 2, "mult"), atrPeriod: p(2, 10, "atr_period") });
-    case "donchian_upper": case "donchian_lower": case "donchian_basis":
-      return num(c.named.offset ?? c.positional[1], 0) ? `${title} with an offset` : registry("donchian", { period: p(0, 20, "length", "period") });
-    case "td_demarker":
-      return registry("demarker", { period: p(0, 13, "timeperiod", "period") });
-    case "harsi_charts_rsi": case "harsi_charts_color": case "harsi_charts_flip":
-      return registry("harsi", { rsiLength: p(0, 14, "timeperiod", "period"), candleSmoothing: p(1, 1, "candle_smoothing"), stochFit: p(2, 80, "scale") });
-  }
-  if (ICHIMOKU_FUNCTIONS.has(c.name)) return ichimokuOf(c, title);
-  if (c.name.startsWith("macd_sr_") && p(3, 6, "lookback") === 6 && !c.named.ma_type && !c.named.signal_ma_type) {
-    return registry("macdsr", { fast: p(0, 12, "fast", "fast_period"), slow: p(1, 26, "slow", "slow_period"), signal: p(2, 9, "signal", "signal_period"), maxLevels: p(-1, 20, "max_levels") });
-  }
-  return c.name.startsWith("harsi") ? "HARSI" : title;
+/** What Charts draws for one function, or the name to say wasn't drawn: only an entry the list calls `same` (with
+ *  `anyStatus`, any entry with a Charts side: the fixture draws a `differs` one to show it differs). */
+function drawn(c: Call, anyStatus = false): HandoffIndicator | string {
+  const e = catalogEntryOf(c.name);
+  if (!e?.draw || !(e.status === "same" || anyStatus)) return !e && c.name.startsWith("harsi") ? "HARSI" : c.name.toUpperCase();
+  // A function with settings of its own (slow_stoch_k on the Stochastic) reads only those.
+  const own = e.draw.byFunction?.[ENGINE_ALIASES[c.name] ?? c.name];
+  if (!own) return drawFrom(c, e, e.draw);
+  const { input, reader, lines } = e.draw;
+  return drawFrom(c, e, { input, reader, lines, ...own });
 }
 
 // ── An alert's conditions ───────────────────────────────────────────────────
@@ -255,6 +311,22 @@ export interface ConditionCall {
   /** The `_weekly` on `ema(20)_weekly[-1]`. */
   timeframe?: string;
   drawn: HandoffIndicator | string;
+  /** Which of the drawn indicator's lines the function reads (lineOf). */
+  line?: string;
+}
+
+const callDrawing = (c: Call, anyStatus = false): ConditionCall => {
+  const line = lineOf(c.name, c);
+  return { name: c.name, ...(c.timeframe ? { timeframe: c.timeframe } : {}), drawn: drawn(c, anyStatus), ...(line !== undefined ? { line } : {}) };
+};
+
+/** One engine operand (`bbands(20, 2, type='lower')`): its Charts indicator and line, at any status the list has a
+ *  draw for (scripts/indicator-parity-fixture.ts draws a `differs` entry too, to show where it differs). */
+export function operandDrawing(expr: string): ConditionCall | undefined {
+  const e = expr.trim().toLowerCase();
+  // A bare name (`tdst_resistance`) is the call at its defaults.
+  const c = callsIn(/^[a-z_][a-z0-9_]*$/.test(e) ? `${e}()` : e).find((x) => !TRANSFORMS.has(x.name));
+  return c && callDrawing(c, true);
 }
 
 /** Every indicator one condition reads (transforms left out, the shorthand forms spelled out). */
@@ -266,11 +338,11 @@ export function conditionCalls(raw: string): ConditionCall[] {
     return [{ name: "macd", drawn: { kind: "builtin", key: "macd", params: { fast: 12, slow: 26, signal: 9 } } }];
   }
   if (/^price_(above_upper|below_lower)_band\b/.test(lower)) {
-    return [{ name: "bbands", drawn: { kind: "builtin", key: "bollinger", params: { period: 20, mult: 2 } } }];
+    return [{ name: "bbands", drawn: { kind: "builtin", key: "bollinger", params: { period: 20, mult: 2 } }, line: lower.includes("upper") ? "upper" : "lower" }];
   }
   const ma = (type: string, period: number): ConditionCall => {
     const t = type.toLowerCase();
-    return { name: t, drawn: MA_SET.has(t) ? { kind: "ma", maType: t, period } : t.toUpperCase() };
+    return { name: t, drawn: MA_SET.has(t) ? { kind: "ma", maType: t, period } : t.toUpperCase(), line: "ma" };
   };
   // "price_above_ma: 200 (SMA)", "ma_crossover: 50 > 200"
   const price = /^price_(?:above|below|cross_above|cross_below)_ma:\s*(\d+)\s*(?:\(\s*(\w+)\s*\))?/.exec(lower);
@@ -278,10 +350,10 @@ export function conditionCalls(raw: string): ConditionCall[] {
   const cross = /^ma_cross(?:over|under):\s*(\d+)\s*[<>]\s*(\d+)\s*(?:\(\s*(\w+)\s*\))?/.exec(lower);
   if (cross) return [ma(cross[3] ?? "sma", num(cross[1], 50)), ma(cross[3] ?? "sma", num(cross[2], 200))];
   const rsi = /^rsi_(oversold|overbought)\b(?:.*\((\d+)\))?/.exec(lower);
-  if (rsi) return [{ name: "rsi", drawn: { kind: "builtin", key: "rsi", params: { period: num(rsi[2], 14) } } }];
+  if (rsi) return [{ name: "rsi", drawn: { kind: "builtin", key: "rsi", params: { period: num(rsi[2], 14) } }, line: "rsi" }];
 
   const calls = callsIn(lower);
-  if (calls.length) return calls.filter((c) => !TRANSFORMS.has(c.name)).map((c) => ({ name: c.name, ...(c.timeframe ? { timeframe: c.timeframe } : {}), drawn: drawn(c) }));
+  if (calls.length) return calls.filter((c) => !TRANSFORMS.has(c.name)).map((c) => callDrawing(c));
   const name = /^([a-z_]+?)(?:_(?:hourly|daily|weekly|monthly))?(?:\(|:|\[|\s|$)/.exec(lower)?.[1];
   return name && !["close", "open", "high", "low", "volume"].includes(name) ? [{ name, drawn: name.toUpperCase() }] : [];
 }

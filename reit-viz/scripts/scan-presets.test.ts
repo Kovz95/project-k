@@ -195,13 +195,14 @@ test("every condition Add Alert offers: an indicator is carried exactly when the
       }
     }
   }
-  // What Add Alert's conditions bring onto the scan view as Charts' own indicators.
+  // What Add Alert's conditions bring onto the scan view as Charts' own indicators (ATR, Choppiness, MA Slope, TD Combo,
+  // TTM Squeeze and Vortex since step 5, when the hand-off began to read the list and bare names).
   assert.deepEqual([...carried].sort(), [
-    "builtin:bollinger", "builtin:macd", "builtin:roc", "builtin:rsi",
+    "builtin:atr", "builtin:bollinger", "builtin:macd", "builtin:roc", "builtin:rsi",
     "ma:alma", "ma:dema", "ma:ema", "ma:frama", "ma:hma", "ma:kama", "ma:lsma", "ma:sma", "ma:t3", "ma:tema", "ma:wma",
-    "registry:adx", "registry:aroon", "registry:cci", "registry:demarker", "registry:donchian", "registry:entropy", "registry:harsi", "registry:harsialert",
-    "registry:ichimoku", "registry:keltner", "registry:kurtosis", "registry:macdsr", "registry:pctrank", "registry:psar",
-    "registry:robustz", "registry:skew", "registry:slowstoch", "registry:supertrend", "registry:williamsr", "registry:winsorz",
+    "registry:adx", "registry:aroon", "registry:cci", "registry:choppiness", "registry:demarker", "registry:donchian", "registry:entropy", "registry:harsi", "registry:harsialert",
+    "registry:ichimoku", "registry:keltner", "registry:kurtosis", "registry:macdsr", "registry:maslope", "registry:pctrank", "registry:psar",
+    "registry:robustz", "registry:skew", "registry:slowstoch", "registry:supertrend", "registry:tdcombo", "registry:ttmsqueeze", "registry:vortex", "registry:williamsr", "registry:winsorz",
   ]);
 });
 
@@ -284,3 +285,48 @@ test("the linked crosshair marks the bar covering the same time", () => {
   // A month marks its month's bar.
   assert.equal(linkedCrosshairTime("2026-11-18", "1d", "1mo", ["2026-10-30", "2026-11-30", "2026-12-14"]), "2026-11-30");
 });
+
+test("the newly drawn indicators (step 5): which of Charts' lines the strip reads, from the list", () => {
+  // Labels as the engine writes them (expr.OperandLabel: the window alone, else every keyword sorted).
+  const pairs: [string, string, string][] = [
+    ["atr(14)[-1] > 0", "atr(14)", "atr"],
+    ["choppiness(14)[-1] < 38.2", "choppiness(14)", "choppiness"],
+    ["vortex_plus(14)[-1] > vortex_minus(14)[-1]", "vortex_plus(14)", "vortex"],
+    ["vortex_minus(14)[-1] < 1", "vortex_minus(14)", "vortex"],
+    ["squeeze_momentum(20)[-1] > 0", "squeeze_momentum(kc_length=20)", "ttmsqueeze"],
+    ["ma_slope_curve_slope(50, ma_type='EMA')[-1] > 0", "ma_slope_curve_slope(50)", "maslope"],
+    ["slow_stoch_k(14, 3)[-1] < 20", "slow_stoch_k(smooth_d=3, smooth_k=14)", "slowstoch"],
+    ["zscore(Close, lookback=20)[-1] > 2", "zscore(lookback=20)", "zscore"],
+    ["(td_combo[-1] == 13) and (td_combo[-2] != 13)", "td_combo", "price"],
+    ["ma_slope_curve_turn_up(50, ma_type='EMA')[-1] == 1", "ma_slope_curve_turn_up(50)", "maslope"],
+  ];
+  const p = scanPresets({ series: pairs.map(([, l, pane]) => line(l, pane)), conditions: pairs.map(([c, l]) => trace(c, [l])) }, "1d");
+  const rb = (label: string) => (p.linked[label] ? readbackFor(p.linked[label], p.indicators) : undefined);
+  const where = (label: string, base: string) => assert.match(rb(label)?.where ?? "", new RegExp(`^${base}#`), label);
+  // One line drawn without a key: the pane's first.
+  for (const [label, base] of [["atr(14)", "atr"], ["choppiness(14)", "choppiness"], ["squeeze_momentum(kc_length=20)", "ttmsqueeze"],
+    ["ma_slope_curve_slope(50)", "maslope"], ["zscore(lookback=20)", "zscore"]]) {
+    assert.equal(rb(label)?.key, "first", label);
+    where(label, base);
+  }
+  // Keyed lines.
+  assert.equal(rb("vortex_plus(14)")?.key, "plus");
+  assert.equal(rb("vortex_minus(14)")?.key, "minus");
+  assert.equal(rb("vortex_plus(14)")?.where, rb("vortex_minus(14)")?.where, "one Vortex for both");
+  assert.equal(rb("slow_stoch_k(smooth_d=3, smooth_k=14)")?.key, "k");
+  // TD Combo is drawn as marks: carried, nothing to read back.
+  assert.ok(p.linked.td_combo, "TD Combo is Charts' own");
+  assert.equal(rb("td_combo"), null);
+  // MA Slope's turns aren't a line Charts draws: the engine's, with why.
+  assert.equal(p.linked["ma_slope_curve_turn_up(50)"], undefined);
+  assert.match(p.engineLines.find((l) => l.line.label === "ma_slope_curve_turn_up(50)")?.why ?? "", /draws the slope, without its turns/);
+  // The value the strip shows beside the scan's, from the line Charts drew.
+  const v = rb("vortex_minus(14)")!;
+  const drawn = new Map([[v.where, [
+    { key: "first", label: "", data: [{ time: "2026-12-14", value: 1.1 }] },
+    { key: "plus", label: "VI+", data: [{ time: "2026-12-14", value: 1.1 }] },
+    { key: "minus", label: "VI−", data: [{ time: "2026-12-14", value: 0.9 }] },
+  ]]]);
+  assert.equal(chartsValueAt(v, drawn, "2026-12-14"), 0.9);
+});
+

@@ -5,26 +5,19 @@
 // always stays the engine's: Charts resamples the bars itself, so mid-period it wouldn't show what the scan read.
 //
 // Also here: which line Charts drew for each carried operand (`readbackFor`), so the strip can set Charts' value at
-// the read bar beside the scan's. Pure, for tests: scripts/scan-charts.test.ts.
+// the read bar beside the scan's. Which indicator, settings and line come from the list too (the hand-off,
+// condition-indicators.ts; docs/indicator-set-parity-plan.md §5 step 5). Pure, for tests: scripts/scan-charts.test.ts.
 
-import catalog from "@shared/indicatorCatalog.json";
 import { getMaLines, setMaLines, MA_KEYS, type ActiveIndicators, type DrawnLine, type MaKey, type SuppliedPane } from "@/components/ChartPane";
 import { getInstances, setInstances, paneGroups, subChartKeyFor } from "@/lib/indicatorInstances";
 import { instLinePrefix } from "@/lib/indicatorLines";
 import { getIndicatorDef } from "@/lib/indicatorRegistry";
 import type { HandoffIndicator } from "@/lib/chartIndicatorHandoff";
-import { conditionCalls, HARSI_ALERT_FUNCTIONS, ICHIMOKU_FUNCTIONS, STATISTIC_FUNCTIONS } from "./condition-indicators";
+import { catalogEntryOf, conditionCalls, HARSI_ALERT_FUNCTIONS, ICHIMOKU_FUNCTIONS, lineOf, STATISTIC_FUNCTIONS } from "./condition-indicators";
 import { conditionLevels, type ScanChartData, type ScanChartLine, type ScanChartTf } from "./scan-charts";
 
-type CatalogEntry = { id: string; label: string; engine?: string[]; charts?: string[]; status: string; note?: string };
-const ENTRIES = (catalog as { entries: CatalogEntry[] }).entries;
-/** The engine's own aliases (expr/evaluator.go indicatorAliases). */
-const ALIASES: Record<string, string> = { bb: "bbands", psar: "sar", harsi: "harsi_flip" };
 const TF_WORD: Record<ScanChartTf, string> = { "1h": "hourly", "1d": "daily", "1wk": "weekly", "1mo": "monthly" };
 const MA_SET = new Set<string>(MA_KEYS);
-/** Functions whose numbers are codes, not readings (a flip is 1 or 2, a colour 0 or 1): what a condition compares them
- *  with isn't drawn as a level on their pane. */
-const CODES = new Set(["harsi_flip", "harsi", "harsi_charts_flip", "harsi_charts_color"]);
 /** Built-in indicators Charts draws in a pane of their own (the rest, Bollinger, go on the candles). */
 const BUILTIN_PANES = new Set(["rsi", "macd", "roc", "obv", "stochastic", "atr"]);
 
@@ -36,22 +29,27 @@ export function chartsKeyOf(d: HandoffIndicator): string | null {
   return null;
 }
 
-/** Running totals: the list calls them `same` (one formula), but the level depends on the first bar read. Charts' line
- *  starts at the stock's first bar and the scan's at its own window, so this view draws the scan's. */
-const RUNNING_TOTALS: Record<string, string> = {
-  obv: "OBV is a running total: Charts' starts at the stock's first bar and the scan's at its own window, so their levels differ",
-};
-
 /** Whether Charts draws this engine function the same way (the indicator list) with the scan's numbers, and why not
- *  when it doesn't. */
+ *  when it doesn't: the list says when Charts draws the indicator but not this number (OBV's running total, which
+ *  starts at the stock's first bar on Charts and at the scan's window here; a Donchian channel's width). */
 export function sameInCharts(name: string, d: HandoffIndicator): { same: true } | { same: false; why: string } {
-  const fn = ALIASES[name] ?? name;
   const key = chartsKeyOf(d);
-  const e = ENTRIES.find((x) => x.engine?.includes(fn) && !!key && !!x.charts?.includes(key));
-  if (!e) return { same: false, why: "Charts has no indicator that gives the same numbers" };
-  if (e.status === "same") return RUNNING_TOTALS[fn] ? { same: false, why: RUNNING_TOTALS[fn] } : { same: true };
-  if (e.status === "differs") return { same: false, why: `Charts' ${e.label} differs. ${e.note ?? ""}`.trim() };
-  return { same: false, why: `Charts' ${e.label} isn't checked against the engine yet` };
+  const e = catalogEntryOf(name);
+  if (!e || !key || !e.charts?.includes(key)) return { same: false, why: "Charts has no indicator that gives the same numbers" };
+  if (e.status === "same") {
+    const line = lineOf(name);
+    return line?.startsWith("!") ? { same: false, why: line.slice(1) } : { same: true };
+  }
+  return { same: false, why: notSameWhy(name) };
+}
+
+/** Why the list doesn't carry an engine function to Charts. */
+function notSameWhy(name: string): string {
+  const e = catalogEntryOf(name);
+  if (e?.status === "differs") return `Charts' ${e.label} differs. ${e.note ?? ""}`.trim();
+  if (e?.status === "unchecked") return `Charts' ${e.label} isn't checked against the engine yet`;
+  if (e?.status === "same") return `Charts' ${e.label} gives the same numbers, but can't be opened from a condition yet`;
+  return "Charts has no indicator that gives the same numbers";
 }
 
 /** The engine's name for a line ("rsi(14)", "ema(20)_weekly", "stoch_k(fast_k_period=5, …)"): function, numbers, timeframe. */
@@ -99,6 +97,8 @@ export interface ScanPreset {
   drawn: HandoffIndicator;
   /** The instance's id ("s1", …) for built-in and registry indicators; MAs are lines, without one. */
   iid?: string;
+  /** Which of its lines the function reads (the list's; condition-indicators.ts lineOf). */
+  line?: string;
 }
 
 export interface ScanEngineLine {
@@ -170,7 +170,7 @@ export function scanPresets(
         continue;
       }
       if (typeof c.drawn === "string") {
-        const why = c.drawn === c.name.toUpperCase() ? "Charts has no indicator that gives the same numbers" : `Charts doesn't draw ${c.drawn}`;
+        const why = c.drawn === c.name.toUpperCase() ? notSameWhy(c.name) : `Charts doesn't draw ${c.drawn}`;
         notCarried.set(key, why);
         continue;
       }
@@ -187,7 +187,7 @@ export function scanPresets(
           ind = setMaLines(ind, d.maType as MaKey, [...lines, { p: d.period, f: "chart" }]);
           addedMa.push({ key: d.maType as MaKey, p: d.period });
         }
-        if (!presets.some((p) => p.drawn.kind === "ma" && p.name === c.name && p.drawn.period === d.period)) presets.push({ name: c.name, drawn: d });
+        if (!presets.some((p) => p.drawn.kind === "ma" && p.name === c.name && p.drawn.period === d.period)) presets.push({ name: c.name, drawn: d, line: "ma" });
       } else if (d.kind === "builtin" || d.kind === "registry") {
         const params: Record<string, number> = {};
         for (const [k, v] of Object.entries(d.params ?? {})) if (typeof v === "number" && Number.isFinite(v)) params[k] = v;
@@ -198,7 +198,7 @@ export function scanPresets(
           inst = { iid: `s${++n}`, params };
           ind = setInstances(ind, key, [...list, inst]);
         }
-        if (!presets.some((p) => p.name === c.name && p.iid === inst!.iid)) presets.push({ name: c.name, drawn: d, iid: inst.iid });
+        if (!presets.some((p) => p.name === c.name && p.iid === inst!.iid)) presets.push({ name: c.name, drawn: d, iid: inst.iid, ...(c.line ? { line: c.line } : {}) });
       }
     }
   }
@@ -221,7 +221,8 @@ export function scanPresets(
     for (const { operand, level } of conditionLevels(t.condition, t.operands)) {
       const preset = linked[operand];
       if (preset) {
-        if (!preset.iid || preset.drawn.kind === "ma" || CODES.has(preset.name)) continue;
+        // A code (a flip is 1 or 2, a colour 0 or 1) or marks: what a condition compares it with isn't a level on its pane.
+        if (!preset.iid || preset.drawn.kind === "ma" || (preset.line ?? lineOf(preset.name)) === "marks") continue;
         const pane = paneOfInstance(preset.drawn.kind === "builtin" ? preset.drawn.key : (preset.drawn as { id: string }).id, preset.iid, ind);
         if (!pane) continue;
         const l = (subLevels[pane] ??= []);
@@ -278,19 +279,6 @@ export function stripPresets(ind: ActiveIndicators, presets: Pick<ScanPresets, "
 /** Where Charts drew a carried operand's line: a pane ("price" or a sub-pane key) and the line's key there. */
 export interface Readback { where: string; key: string }
 
-/** The line of a multi-line indicator each engine function reads. */
-const LINE_OF: Record<string, string> = {
-  macd_line: "macd", macd_signal: "signal", macd_histogram: "hist",
-  adx: "adx", plus_di: "plus", minus_di: "minus",
-  stoch_k: "k", stoch_d: "d", slow_stoch_k: "k", slow_stoch_d: "d",
-  harsi_charts_rsi: "rsi",
-  // The engine's own HARSI on "HARSI (alert version)": its candles' close, its RSI line and its MA (harsi_flip is a code).
-  harsi_close: "close", harsi_rsi: "rsi", harsi_ma: "ma",
-  aroon_osc: "up-down",
-};
-/** One-line indicators: the pane's first line. */
-const FIRST = new Set(["rsi", "roc", "cci", "willr", "td_demarker", "obv"]);
-
 /** Where Charts drew the line standing for an engine operand, under the view's current indicators; null when it can't
  *  be told apart (bare `macd`, whose label drops which line; a band of several lines on the candles). */
 export function readbackFor(preset: ScanPreset, ind: ActiveIndicators): Readback | null {
@@ -304,13 +292,25 @@ export function readbackFor(preset: ScanPreset, ind: ActiveIndicators): Readback
   // Changed settings (RSI 14 made 21) are another line: nothing to compare with the scan's.
   const inst = getInstances(ind, base).find((i) => i.iid === preset.iid);
   if (!inst || inst.freq || !sameParams(inst.params, d.params ?? {})) return null;
+  // The list's line: Charts' key for it, a line worked out from two (Aroon's up − down), or none to read (marks,
+  // a number Charts doesn't draw, the cloud).
+  const line = preset.line ?? lineOf(preset.name);
+  if (!line || line === "marks" || line.startsWith("!") || (line.startsWith("=") && line !== "=up-down")) return null;
   const pane = paneOfInstance(base, preset.iid, ind);
-  if (!pane) return preset.name === "sar" || preset.name === "psar" ? { where: "price", key: `${base}#${preset.iid}` } : null;
+  // On the candles every line of an instance has one tag (`psar#s1`): readable when the indicator draws one line.
+  if (!pane) return singleLine(preset.name) ? { where: "price", key: `${base}#${preset.iid}` } : null;
   const group = paneGroups(ind, base).find((g) => g.instances.some((i) => i.iid === preset.iid))!;
   const at = group.instances.findIndex((i) => i.iid === preset.iid);
-  if (FIRST.has(preset.name)) return at === 0 ? { where: pane, key: "first" } : null;
-  const line = LINE_OF[preset.name];
-  return line ? { where: pane, key: line === "up-down" ? `${instLinePrefix(at, preset.iid)}up-down` : `${instLinePrefix(at, preset.iid)}${line}` } : null;
+  // A line drawn without a key (computeLines' l0, or a built-in's one line: RSI, ROC, ATR) is the pane's first.
+  if (line === "l0" || (preset.drawn.kind === "builtin" && singleLine(preset.name))) return at === 0 ? { where: pane, key: "first" } : null;
+  if (/^l\d+$/.test(line)) return null;
+  return { where: pane, key: `${instLinePrefix(at, preset.iid)}${line === "=up-down" ? "up-down" : line}` };
+}
+
+/** Whether the list names one line for the function's whole indicator (Parabolic SAR), not several (Keltner's three). */
+function singleLine(name: string): boolean {
+  const lines = Object.values(catalogEntryOf(name)?.draw?.lines ?? {});
+  return lines.length > 0 && new Set(lines.filter((l): l is string => typeof l === "string" && !/^[!=]|^marks$/.test(l))).size === 1 && lines.every((l) => typeof l === "string");
 }
 
 const valueAt = (data: DrawnLine["data"] | undefined, time: string | number): number | null => {
