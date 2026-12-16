@@ -60,6 +60,8 @@ const FIXED_LABELS: Record<string, string> = {
   "Africa/Johannesburg": "SAST",
 };
 
+const LABEL_LOCALES = ["en-US", "en-GB", "en-AU", "en-NZ"] as const;
+
 /**
  * The zone's short name at that moment: "GMT" or "BST", "EST" or "EDT", else
  * "GMT+3". Each English locale abbreviates only its own zones (US English calls
@@ -68,16 +70,27 @@ const FIXED_LABELS: Record<string, string> = {
 export function zoneLabel(tz: string, at: Instant = new Date()): string {
   if (FIXED_LABELS[tz]) return FIXED_LABELS[tz];
   const d = toDate(at) ?? new Date();
-  let first = "";
-  for (const locale of ["en-US", "en-GB", "en-AU", "en-NZ"]) {
-    const name = formatter(locale, tz, { timeZoneName: "short" })
+  const names = LABEL_LOCALES.map((locale) =>
+    formatter(locale, tz, { timeZoneName: "short" })
       .formatToParts(d)
-      .find((p) => p.type === "timeZoneName")?.value;
+      .find((p) => p.type === "timeZoneName")?.value,
+  );
+  return pickZoneLabel(names) || tz;
+}
+
+/**
+ * The first real abbreviation among each locale's name for the zone, else the
+ * first offset ("GMT-3"). An offset of zero is "GMT": Chrome 158.0.8127.88 on
+ * Linux names London's winter "GMT+0" in every locale (2026-12-16).
+ */
+export function pickZoneLabel(names: readonly (string | undefined)[]): string {
+  let first = "";
+  for (const name of names) {
     if (!name) continue;
     if (!/^(GMT|UTC)[+\-−]/.test(name)) return name;
     first ||= name;
   }
-  return first || tz;
+  return /^(GMT|UTC)[+\-−]0{1,2}(:00)?$/.test(first) ? "GMT" : first;
 }
 
 // Browsers still list some zones by an old spelling.
