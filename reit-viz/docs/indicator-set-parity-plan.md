@@ -16,7 +16,11 @@ live (PR #47; a prod probe, 17/17, and the checker, 166/167: its one failure was
 workspace, not the checker). Step 8's first batch, Bollinger %B and bandwidth, drawdown, efficiency ratio and VHF, is
 live (PR #48; a prod probe, 26/26, and the checker, 167/167). Its second, min-max, IQR position, rank rate of change,
 percentile dispersion and band persistence, is live (PR #49; a prod probe, 26/26, and the checker, 167/167). Its third, regression slope and
-residual, Hurst, half-life and autocorrelation, is built, not deployed (§5). Step 9 is not started.
+residual, Hurst, half-life and autocorrelation, is live (PR #50; a prod probe, 29/29, and the checker, 167/167). Its
+fourth, the list's last Charts-only entries resolved, is live (PR #51; a prod probe, 18/18, and
+the checker, 167/167). Its fifth, the Trend Template and fractional
+difference, is built, not deployed (§5): with it every Charts indicator is in the engine or listed `never` with why.
+Step 9 is not started.
 
 ## 1. Goal
 
@@ -650,10 +654,23 @@ pairs on both sides, because pairs have no volume.
      bars in every value); HARSI MTF's own-history deciles rank against all past bars; CUSUM's alarms depend on where the
      series starts; Heikin-Ashi is candles.
 
-   **Batch 5:** the two left, both portable: the Trend Template's per-bar count of its 7 price criteria (its
-   relative-strength test ranks against other names, and Charts doesn't draw it per bar either) and fractional
-   difference, whose weights need more bars than an alert loads at small orders (282 at d = 0.4), so the engine has to
-   ask the loaders for them (`expr.RequiredHistoryBars`).
+   **Batch 5, as built:** the last two, both ported, so no Charts indicator is left Charts-only.
+   - **`trend_template(frame, above_low, within_high, slope_months)`**: how many of the Trend Template's 7 price
+     criteria hold on each bar, as Charts' Trend Template draws them. The eighth, relative strength, ranks a stock
+     against others, and Charts doesn't draw it per bar either. The engine is told its frame (daily 50/150/200 by
+     default, weekly 10/30/40, monthly 3/7/10), where Charts' Auto reads the bars' spacing; the hand-off passes the
+     frame. The 52-week range comes from highs and lows, or the closes when a line has none. Add Alert: All 7 Price
+     Criteria Pass, Just Reached All 7, and a count against a level, in Trend.
+   - **`frac_diff(d)`**: Charts' fractional difference of the log close, weights down to 10⁻⁴ in size. As Charts, the
+     weights stop at the bars there are, so on a short history only the last bar has a reading.
+   - Both reach back further than a load: a frame's year (252 daily bars), or the weights (282 bars at d = 0.4, 503 at
+     0.1). `expr.RequiredHistoryBars` now asks for those bars too (`indicator.TrendTemplateBars`,
+     `FracDiffBars`), so alerts, the Scanner, the scan view and "How did this do before?" load them, plus the usual
+     250-bar margin.
+   - At a small d the line keeps the stock's price level: on the test stocks d = 0.4 never went below 0. So Add Alert
+     reads it against itself (rising or falling against N bars ago) or at a level the user picks, not against 0.
+   - Tests: `TestTrendTemplate`, `TestFracDiff`, `TestRequiredHistoryBars`, and eight parity cases. A mutated
+     engine (52-week range from the closes) fails the parity test.
 9. **The pickers (F1).**
 
 Every step adds its tests to `deploy-stack.yml`. Steps that change what's drawn also get the checker and a read-only

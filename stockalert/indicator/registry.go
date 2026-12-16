@@ -264,6 +264,8 @@ func NewDefaultRegistry() *Registry {
 	r.Register("hurst", Hurst)
 	r.Register("half_life", HalfLife)
 	r.Register("autocorr", Autocorr)
+	r.Register("trend_template", TrendTemplate)
+	r.Register("frac_diff", FracDiff)
 
 	// Generic transforms (transforms.go) — operate on any nested indicator/column
 	r.Register("crossover", Crossover)

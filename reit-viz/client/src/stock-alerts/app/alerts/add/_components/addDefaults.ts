@@ -557,6 +557,18 @@ export function resolveParamsForAdd(
     p.acRsiPeriod = p.acRsiPeriod ?? 14;
     if (type === "ac_level") level("acOperator", "acLevel", "acLevel2", "<", -0.2, 0.2);
   }
+  if (category === "trend_template") {
+    p.ttFrame = p.ttFrame ?? "daily";
+    p.ttAboveLow = p.ttAboveLow ?? 30;
+    p.ttWithinHigh = p.ttWithinHigh ?? 25;
+    p.ttSlopeMonths = p.ttSlopeMonths ?? 1;
+    if (type === "tt_level") level("ttOperator", "ttLevel", "ttLevel2", ">=", 6, 7);
+  }
+  if (category === "frac_diff") {
+    p.fdD = p.fdD ?? 0.4;
+    p.fdBars = p.fdBars ?? 5;
+    if (type === "fd_level") level("fdOperator", "fdLevel", "fdLevel2", ">", 0.3, 0.5);
+  }
   if (category === "hist_vol") {
     p.hvPeriod = p.hvPeriod ?? 20;
     p.hvAnnual = p.hvAnnual ?? 252;

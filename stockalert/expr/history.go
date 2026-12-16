@@ -1,6 +1,10 @@
 package expr
 
-import "strings"
+import (
+	"strings"
+
+	"stockalert/indicator"
+)
 
 // historyIndicators are the registry names whose `history` param states how
 // many bars of the primary series they want to look back over. Loaders use
@@ -25,6 +29,15 @@ const DefaultHistoryBars = 500
 // their usual lookback. Unparseable conditions are skipped.
 func RequiredHistoryBars(conditions []string) int {
 	maxBars := 0
+	params := func(op *Operand) map[string]interface{} {
+		p := map[string]interface{}{}
+		for k, v := range op.Params {
+			if _, nested := v.(*Operand); !nested {
+				p[k] = v
+			}
+		}
+		return p
+	}
 	var walk func(op *Operand)
 	walk = func(op *Operand) {
 		if op == nil {
@@ -36,6 +49,14 @@ func RequiredHistoryBars(conditions []string) int {
 			return
 		}
 		name := resolveIndicatorName(strings.ToLower(op.Indicator))
+		// Charts' ports that reach further back than an ordinary load (indicator/charts_ports.go): the Trend Template's
+		// year (252 daily bars), fractional difference's weights (282 bars at d = 0.4). Without the extra bars they
+		// would have no reading, or Charts' shortened one, on the latest bar.
+		if need := map[string]func(map[string]interface{}) int{"trend_template": indicator.TrendTemplateBars, "frac_diff": indicator.FracDiffBars}[name]; need != nil {
+			if bars := need(params(op)); bars > maxBars {
+				maxBars = bars
+			}
+		}
 		if historyIndicators[name] {
 			bars := DefaultHistoryBars
 			switch v := op.Params["history"].(type) {

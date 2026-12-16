@@ -111,6 +111,8 @@ export const CATEGORY_GROUP: Record<ConditionCategory, IndicatorGroupName> = {
   hurst: "Statistical",
   half_life: "Statistical",
   autocorr: "Statistical",
+  trend_template: "Trend",
+  frac_diff: "Statistical",
   rolling_median: "Statistical",
   mad: "Statistical",
   skew: "Statistical",

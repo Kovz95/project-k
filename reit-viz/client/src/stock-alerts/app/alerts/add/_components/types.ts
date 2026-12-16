@@ -83,6 +83,8 @@ export type ConditionCategory =
   | "hurst"
   | "half_life"
   | "autocorr"
+  | "trend_template"
+  | "frac_diff"
   | "squeeze"
   | "indicator_cross"
   | "converging"
@@ -964,6 +966,20 @@ export type ConditionParams = {
   acOperator?: string;
   acLevel?: number;
   acLevel2?: number;
+  // Trend Template (its 7 price criteria)
+  ttFrame?: string;
+  ttAboveLow?: number;
+  ttWithinHigh?: number;
+  ttSlopeMonths?: number;
+  ttOperator?: string;
+  ttLevel?: number;
+  ttLevel2?: number;
+  // Fractional difference
+  fdD?: number;
+  fdBars?: number;
+  fdOperator?: string;
+  fdLevel?: number;
+  fdLevel2?: number;
   // TTM Squeeze
   sqBbLength?: number;
   sqBbMult?: number;
@@ -3337,6 +3353,40 @@ function conditionEntryToExpressionRaw(entry: ConditionEntry): string {
           return "";
       }
     }
+    case "trend_template": {
+      // The frame's averages (daily 50/150/200, weekly 10/30/40, monthly 3/7/10); a setting at its default is left out.
+      const extra = [
+        (params.ttAboveLow ?? 30) !== 30 ? `above_low=${params.ttAboveLow}` : "",
+        (params.ttWithinHigh ?? 25) !== 25 ? `within_high=${params.ttWithinHigh}` : "",
+        (params.ttSlopeMonths ?? 1) !== 1 ? `slope_months=${params.ttSlopeMonths}` : "",
+      ].filter(Boolean);
+      const ind = `trend_template(${[`frame='${params.ttFrame ?? "daily"}'`, ...extra].join(", ")})`;
+      switch (type) {
+        case "tt_all":
+          return `${ind}[-1] >= 7`;
+        case "tt_reached":
+          return `(${ind}[-1] >= 7) and (${ind}[-2] < 7)`;
+        case "tt_level":
+          return levelCompare(ind, params.ttOperator ?? ">=", params.ttLevel ?? 6, params.ttLevel2);
+        default:
+          return "";
+      }
+    }
+    case "frac_diff": {
+      // At a small d the line keeps the price's level, so it is read against itself: a level means something on one stock.
+      const ind = `frac_diff(${params.fdD ?? 0.4})`;
+      const back = -1 - Math.max(1, Math.round(params.fdBars ?? 5));
+      switch (type) {
+        case "fd_rising":
+          return `${ind}[-1] > ${ind}[${back}]`;
+        case "fd_falling":
+          return `${ind}[-1] < ${ind}[${back}]`;
+        case "fd_level":
+          return levelCompare(ind, params.fdOperator ?? ">", params.fdLevel ?? 0.3, params.fdLevel2);
+        default:
+          return "";
+      }
+    }
     case "squeeze": {
       const bb = params.sqBbLength ?? 20;
       const bbm = params.sqBbMult ?? 2;
@@ -3542,7 +3592,7 @@ export function conditionEntryLabel(entry: ConditionEntry): string {
     "coppock", "elder_ray", "klinger", "hist_vol", "squeeze",
     "bb_pctb", "bb_width", "drawdown", "eff_ratio", "vhf",
     "minmax", "iqr_pos", "rank_roc", "pctl_disp", "persistence",
-    "reg_slope", "reg_resid", "hurst", "half_life", "autocorr",
+    "reg_slope", "reg_resid", "hurst", "half_life", "autocorr", "trend_template", "frac_diff",
     "indicator_cross", "converging", "rolling_extreme", "indicator_trend", "arithmetic", "event_timing",
     "indicator_response",
     "td_demarker", "td_rei", "td_sequential", "td_tdst", "td_combo",

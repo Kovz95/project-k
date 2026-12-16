@@ -137,6 +137,11 @@ test("alert conditions → Charts indicators: the statistics, on the close, at s
   assert.deepEqual(reg("percentile(63, 20, method='nearest')[-1] < Close[-1]"), [["pctlbands", { window: 63, midPct: 20, method: 1 }]]);
   assert.deepEqual(engine("percentile(timeperiod=252, percentile=80, smooth=5, smooth_type='ema')[-1] > 0"), ["percentile(timeperiod=252, percentile=80, smooth=5, smooth_type='ema')"]);
   assert.deepEqual(engine("percentile(timeperiod=252, percentile=80, input=rsi(14))[-1] > 0"), ["percentile(timeperiod=252, percentile=80, input=rsi(14))"]);
+  // Charts' Trend Template, told its frame, and its Fractional Difference (batch 5). Of another series, the engine's own.
+  assert.deepEqual(reg("trend_template(frame='weekly')[-1] >= 7"), [["trendtpl", { aboveLow: 30, withinHigh: 25, slopeMonths: 1, frame: 2 }]]);
+  assert.deepEqual(reg("trend_template('daily', above_low=25, slope_months=2)[-1] >= 6"), [["trendtpl", { aboveLow: 25, withinHigh: 25, slopeMonths: 2, frame: 1 }]]);
+  assert.deepEqual(reg("frac_diff(0.4)[-1] > frac_diff(0.4)[-6]"), [["fracdiff", { d: 0.4 }]]);
+  assert.deepEqual(engine("frac_diff(0.4, input=rsi(14))[-1] > 0"), ["frac_diff(0.4, input=rsi(14))"]);
 });
 
 test("alert conditions → Charts indicators: the engine's own HARSI, read as the parser reads it", () => {

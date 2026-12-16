@@ -25,6 +25,7 @@ const FN_NAMES: Record<string, string> = {
   minmax_norm: "Min-max position", iqr_position: "IQR position", rank_roc: "Rank rate of change", pctl_dispersion: "Percentile dispersion",
   band_persistence: "Band persistence", reg_slope: "Regression slope", reg_r2: "Regression R²", reg_residual: "Regression residual",
   hurst: "Hurst exponent", half_life: "Half-life", autocorr: "Autocorrelation",
+  trend_template: "Trend Template", frac_diff: "Fractional difference",
 };
 
 /** Indicators that answer in their sign: 1 (or above 0) bullish, -1 bearish. */

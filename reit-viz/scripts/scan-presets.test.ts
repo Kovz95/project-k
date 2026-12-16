@@ -200,19 +200,19 @@ test("every condition Add Alert offers: an indicator is carried exactly when the
   // and the VWAP switch since its second part; Bollinger %B and bandwidth, Drawdown, Efficiency Ratio and VHF since
   // step 8's first batch ported them to the engine; Min-Max, IQR Position, Rank ROC, Percentile Dispersion and Band
   // Persistence since its second; Regression Slope and Residual, Hurst, Half-Life and Autocorrelation since its third; Percentile Bands, the
-  // engine's percentile, since its fourth).
+  // engine's percentile, since its fourth; Trend Template and Fractional Difference since its fifth).
   assert.deepEqual([...carried].sort(), [
     "builtin:atr", "builtin:bollinger", "builtin:macd", "builtin:roc", "builtin:rsi", "builtin:vwap",
     "ma:alma", "ma:dema", "ma:ema", "ma:frama", "ma:hma", "ma:kama", "ma:lsma", "ma:sma", "ma:t3", "ma:tema", "ma:wma",
     "registry:adx", "registry:aroon", "registry:autocorr", "registry:bbpctb", "registry:bbwidth", "registry:cci",
     "registry:choppiness", "registry:demarker", "registry:donchian", "registry:drawdown", "registry:effratio",
-    "registry:entropy", "registry:halflife", "registry:harsi", "registry:harsialert", "registry:hurst",
-    "registry:ichimoku", "registry:indresp", "registry:iqrpos", "registry:keltner", "registry:kurtosis",
-    "registry:macdsr", "registry:maslope", "registry:minmax", "registry:pctlbands", "registry:pctldisp",
-    "registry:pctrank", "registry:persistence", "registry:psar", "registry:rankroc", "registry:regresid",
-    "registry:regslope", "registry:robustz", "registry:skew", "registry:slowstoch", "registry:supertrend",
-    "registry:tdcombo", "registry:ttmsqueeze", "registry:vhf", "registry:vortex", "registry:williamsr",
-    "registry:winsorz",
+    "registry:entropy", "registry:fracdiff", "registry:halflife", "registry:harsi", "registry:harsialert",
+    "registry:hurst", "registry:ichimoku", "registry:indresp", "registry:iqrpos", "registry:keltner",
+    "registry:kurtosis", "registry:macdsr", "registry:maslope", "registry:minmax", "registry:pctlbands",
+    "registry:pctldisp", "registry:pctrank", "registry:persistence", "registry:psar", "registry:rankroc",
+    "registry:regresid", "registry:regslope", "registry:robustz", "registry:skew", "registry:slowstoch",
+    "registry:supertrend", "registry:tdcombo", "registry:trendtpl", "registry:ttmsqueeze", "registry:vhf",
+    "registry:vortex", "registry:williamsr", "registry:winsorz",
   ]);
 });
 

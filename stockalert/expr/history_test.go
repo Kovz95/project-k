@@ -38,6 +38,14 @@ func TestRequiredHistoryBars(t *testing.T) {
 		{[]string{"ind_response_pctile(harsi_rsi(14), 1250)[-1] < 20", "ind_leg_move(rsi(14), history=300)[-1] > 5"}, 1250},
 		{[]string{"ind_leg_analogs(rsi(14), 800)[-1] >= 5 and rsi(14)[-1] < 50"}, 800},
 		{[]string{"ind_leg_price_pct(rsi(14), 600)[-1] - ind_leg_price_pct(rsi(14), 700)[-1] > 0"}, 700},
+		// Charts' ports that reach back further than an ordinary load: a daily year, or the weights' width.
+		{[]string{"trend_template()[-1] >= 7"}, 252},
+		{[]string{"trend_template('weekly')[-1] >= 7"}, 52},
+		{[]string{"trend_template(frame='daily', slope_months=3)[-1] >= 7"}, 263},
+		{[]string{"frac_diff(0.4)[-1] > 0"}, 282},
+		{[]string{"rsi(14)[-1] < 30 and frac_diff(d=0.1)[-1] > 0"}, 503},
+		{[]string{"sma(20, input=frac_diff(1))[-1] > 0"}, 2},
+		{[]string{"frac_diff(0.4)[-1] > 0", "ind_response_pctile(harsi_rsi(14), 250)[-1] < 20"}, 282},
 	}
 	for _, c := range cases {
 		if got := RequiredHistoryBars(c.conds); got != c.want {

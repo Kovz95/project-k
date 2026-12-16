@@ -582,6 +582,26 @@ const CURATED_LIBRARY: IndicatorGroup[] = [
         ],
       },
       {
+        key: "trend_template",
+        name: "Trend Template",
+        description: "How many of the Trend Template's 7 price criteria hold, 0 to 7: the close above its 50, 150 and 200-day averages, the averages stacked, the 200-day rising for a month, at least 30% above the 52-week low and within 25% of the high. Weekly and monthly averages for those timeframes. The eighth, relative strength, ranks a stock against others and isn't here. Charts' Trend Template.",
+        signals: [
+          { value: "tt_all", label: "All 7 Price Criteria Pass", example: "trend_template(frame='daily')[-1] >= 7" },
+          { value: "tt_reached", label: "Just Reached All 7", example: "(trend_template(frame='daily')[-1] >= 7) and (trend_template(frame='daily')[-2] < 7)" },
+          { value: "tt_level", label: "Criteria Passing vs Level", example: "trend_template(frame='daily')[-1] >= 6" },
+        ],
+      },
+      {
+        key: "frac_diff",
+        name: "Fractional Difference",
+        description: "The log close differenced by a fraction d: each bar weighs itself and up to a few hundred bars before it (282 at d = 0.4), so the line keeps part of the price's memory. At d = 1 it is the bar's return, around 0; at a small d it keeps most of the level, so on a stock it stays above 0 and moves with the price's own level: the presets read it against itself, and a level is one stock's. Charts' Fractional Difference.",
+        signals: [
+          { value: "fd_rising", label: "Rising (Above N Bars Ago)", example: "frac_diff(0.4)[-1] > frac_diff(0.4)[-6]" },
+          { value: "fd_falling", label: "Falling (Below N Bars Ago)", example: "frac_diff(0.4)[-1] < frac_diff(0.4)[-6]" },
+          { value: "fd_level", label: "Fractional Difference vs Level", example: "frac_diff(0.4)[-1] > 0.3" },
+        ],
+      },
+      {
         key: "minmax",
         name: "Min-Max Position",
         description: "Where the close sits in its range over the window: 0 at the window's low, 100 at its high. Charts' Min-Max Normalize.",

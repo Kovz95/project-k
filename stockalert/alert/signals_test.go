@@ -128,6 +128,9 @@ func TestDefaultRead(t *testing.T) {
 		"hurst(252)[-1] > 0.5":                                     ReadNone,
 		"half_life(126)[-1] < 20":                                  ReadNone,
 		"autocorr(6, 63)[-1] < -0.26":                              ReadNone,
+		"trend_template(frame='daily')[-1] >= 7":                   ReadUp,
+		"trend_template('weekly')[-1] <= 2":                        ReadDown,
+		"frac_diff(0.4)[-1] > 0":                                   ReadUp,
 		"crossunder(rsi(14), 70)[-1] == 1":                         ReadDown,
 		"supertrend(period=10)[-1] == -1":                          ReadDown,
 		"(auto_trendline_cross_any(length=10)[-1] == 1) and (Close[-1] < Close[-2])": ReadDown,
@@ -203,6 +206,7 @@ func TestEveryCodedIndicatorHasASideRule(t *testing.T) {
 		"macd_sr_resistance_count":          "a count of levels",
 		"ind_leg_analogs":                   "a count of past moves",
 		"ind_response_pctile":               "a percentile, few of them on made-up prices",
+		"trend_template":                    "a count of criteria: more is up (higherIsUp)",
 	}
 	data := walk(900)
 	reg := indicator.NewDefaultRegistry()
