@@ -232,6 +232,13 @@ The recurring engine, separate from the gRPC services:
   Saturday and Budget-day sessions). Weekly bars group Monday-to-Sunday weeks
   stamped Friday (`calendar.WeekEndingFriday`), so a real weekend session joins
   the week it ends. Migration 013 cleaned up what was stored before.
+- **No bars for closed days FMP carries.** FMP's ASX history holds a bar for
+  Anzac Day 2025 (2025-04-25, the exchange closed) on nearly every ticker. Every
+  daily writer drops the days listed in `calendar/closed_days.go`
+  (`calendar.ClosedDayBar`), which a 750-day backfill would otherwise store again.
+  Migration 024 deleted the stored ones and rebuilt that week's and April 2025's
+  bars. The generated holiday list starts in 2026 and drives scheduling only;
+  add a day to the short list only once it is found in FMP's data and confirmed closed.
 - **One bar per week and per month.** `UpsertWeeklyPrice` / `UpsertMonthlyPrice`
   (and alert_service's bulk equivalents) replace the period's bar: they delete
   any other row of the ticker in the same Monday-to-Sunday week or calendar

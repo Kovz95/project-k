@@ -249,7 +249,7 @@ func (u *Updater) deleteDailyDates(ctx context.Context, label, ticker string, da
 	return n
 }
 
-// storableDailyRows drops two kinds of FMP row:
+// storableDailyRows drops three kinds of FMP row:
 //
 //   - a bar that isn't final yet on the exchange (calendar.DailyBarFinal):
 //     today's bar during the session, and until the regular close + 40
@@ -259,7 +259,9 @@ func (u *Updater) deleteDailyDates(ctx context.Context, label, ticker string, da
 //   - a weekend-dated duplicate of the adjacent weekday bar
 //     (calendar.WeekendDuplicates), which FMP's ASX history and others carry
 //     on exchanges that never trade at weekends. Stored, it is a second copy
-//     of one session.
+//     of one session;
+//   - a bar FMP holds for a day the exchange was closed (calendar.ClosedDayBar:
+//     the ASX's Anzac Day 2025).
 //
 // Rows with an unparseable date are kept (the upsert skips them anyway).
 func storableDailyRows(exchange string, rows []DailyRow, now time.Time) []DailyRow {
@@ -273,7 +275,7 @@ func storableDailyRows(exchange string, rows []DailyRow, now time.Time) []DailyR
 	dup := calendar.WeekendDuplicates(exchange, dates)
 	out := make([]DailyRow, 0, len(rows))
 	for i, r := range rows {
-		if parsed[i] && (dup[i] || !calendar.DailyBarFinal(exchange, dates[i], now)) {
+		if parsed[i] && (dup[i] || calendar.ClosedDayBar(exchange, dates[i]) || !calendar.DailyBarFinal(exchange, dates[i], now)) {
 			continue
 		}
 		out = append(out, r)

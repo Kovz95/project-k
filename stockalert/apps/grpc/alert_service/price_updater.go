@@ -495,8 +495,9 @@ func resampleDailyToMonthly(rows []dailyRow) []monthlyBar {
 
 // storableDailyRows drops the FMP rows whose daily bar isn't final yet on the
 // exchange (calendar.DailyBarFinal), so a weekly or monthly bar is never built
-// from today's intraday snapshot, and weekend-dated duplicates of a weekday
-// bar (calendar.WeekendDuplicates). Rows with an unparseable date are kept.
+// from today's intraday snapshot, weekend-dated duplicates of a weekday bar
+// (calendar.WeekendDuplicates), and bars FMP holds for a day the exchange was
+// closed (calendar.ClosedDayBar). Rows with an unparseable date are kept.
 func storableDailyRows(exchange string, rows []dailyRow, now time.Time) []dailyRow {
 	dates := make([]time.Time, len(rows))
 	parsed := make([]bool, len(rows))
@@ -508,7 +509,7 @@ func storableDailyRows(exchange string, rows []dailyRow, now time.Time) []dailyR
 	dup := calendar.WeekendDuplicates(exchange, dates)
 	out := make([]dailyRow, 0, len(rows))
 	for i, r := range rows {
-		if parsed[i] && (dup[i] || !calendar.DailyBarFinal(exchange, dates[i], now)) {
+		if parsed[i] && (dup[i] || calendar.ClosedDayBar(exchange, dates[i]) || !calendar.DailyBarFinal(exchange, dates[i], now)) {
 			continue
 		}
 		out = append(out, r)
