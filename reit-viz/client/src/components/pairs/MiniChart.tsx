@@ -12,9 +12,9 @@ import { Button } from "@/components/ui/button";
 import { ArrowUp, ArrowDown, Maximize2, Minimize2, X, Eye, EyeOff } from "lucide-react";
 import { useGridColor } from "@/lib/gridPref";
 // The indicators are the alert engine's (lib/engine/charts, one-indicator-library-plan.md step 3).
-import { computeMaByType, computeSMA, computeEMA, computeHMA, computeRSI, computeMACD, computeRollingMeanBands, computeBollingerBands, computeATR, computeROC, computeStochastic, rollingZScoreOfSeries, rollingPercentileOfSeries } from "@/lib/engine/charts";
+import { computeMaByType, computeSMA, computeEMA, computeHMA, computeRSI, computeMACD, computeRollingMeanBands, computeBollingerBands, computeATR, computeROC, computeStochastic, rollingZScoreOfSeries, rollingPercentileOfSeries, computeVWAP, computeOBV, rollingAutocorrOfSeries } from "@/lib/engine/charts";
 import { useChartsEngineRev } from "@/lib/engine/chartsRev";
-import { computeMeanAndStdBands, computeVWAP, computeOBV, computeHeikinAshi, computeHASignals, rollingAutocorrOfSeries } from "@/lib/indicators";
+import { computeMeanAndStdBands, computeHeikinAshi, computeHASignals } from "@/lib/indicators";
 import type { MaType } from "@/lib/maEngine";
 import type { HASmoothConfig, OhlcBar } from "@/lib/indicators";
 import { useIndicatorColors } from "@/lib/indicatorColorsContext";

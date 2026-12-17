@@ -610,7 +610,8 @@ func jsRound4(v float64) float64 {
 
 // Autocorr: the correlation of a series with itself lag bars earlier (6), over the last timeperiod bars (63): −1 to 1,
 // rounded to 4 places, 0 on a flat window. Its source: "returns" (the close's log returns, the default), "rsi" (the
-// RSI's level, rsi_period 14) or "rsi_change" (the RSI's change from the bar before). Charts' Autocorrelation.
+// RSI's level, rsi_period 14), "rsi_change" (the RSI's change from the bar before) or "level" (the input's own values:
+// Charts' autocorrelation of a pane's line). Charts' Autocorrelation.
 func Autocorr(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	lag := paramInt(params, "lag", 6)
 	window := paramInt(params, "timeperiod", 63)
@@ -632,6 +633,9 @@ func Autocorr(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 				s[i] = math.Log(in[i] / in[i-1])
 			}
 		}
+	case "level":
+		// The line's own values, as Charts correlates a pane's line with itself (rollingAutocorrOfSeries).
+		s = in
 	case "rsi", "rsi_change":
 		period := paramInt(params, "rsi_period", 14)
 		if period < 2 {
@@ -649,7 +653,7 @@ func Autocorr(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 			s = d
 		}
 	default:
-		return nil, fmt.Errorf("autocorr source must be 'returns', 'rsi' or 'rsi_change', got %q", src)
+		return nil, fmt.Errorf("autocorr source must be 'returns', 'level', 'rsi' or 'rsi_change', got %q", src)
 	}
 	nans := nanCounts(s)
 	out := make([]float64, len(s))

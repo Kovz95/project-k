@@ -404,6 +404,155 @@ export function computeTDST(bars: OhlcBar[], trueHL = 1): { resistance: DataPoin
   return linesOnBars(bars, { resistance: `tdst_resistance${a}`, support: `tdst_support${a}` });
 }
 
+// ── Trend overlays, Aroon, Ichimoku, TTM Squeeze (step 3 part 2) ─────────────
+
+export function computeAroon(bars: OhlcBar[], period = 14): { up: DataPoint[]; down: DataPoint[] } {
+  if (!chartsOnEngine()) return ts.computeAroon(bars, period);
+  if (bars.length < period + 1) return { up: [], down: [] };
+  const p = int(period);
+  return linesOnBars(bars, { up: `aroon_up(${p})`, down: `aroon_down(${p})` });
+}
+
+/** A line and the side each of its points is on (+1 below the price, −1 above), from two expressions on the bars. */
+function sidedLine(bars: readonly OhlcBar[], valueExpr: string, trendExpr: string): { time: string; value: number; trend: 1 | -1 }[] {
+  const b = barsOf(bars);
+  const out: { time: string; value: number; trend: 1 | -1 }[] = [];
+  if (!b.times.length) return out;
+  const v = run(valueExpr, b.bars);
+  const dir = run(trendExpr, b.bars);
+  if (!v || !dir) return out;
+  for (let i = 0; i < v.length; i++) {
+    if (Number.isFinite(v[i]) && (dir[i] === 1 || dir[i] === -1)) out.push({ time: b.times[i] as string, value: v[i], trend: dir[i] as 1 | -1 });
+  }
+  return out;
+}
+
+export function computeSupertrend(bars: OhlcBar[], period = 10, mult = 3): ts.SupertrendPoint[] {
+  if (!chartsOnEngine()) return ts.computeSupertrend(bars, period, mult);
+  const a = `(period=${int(period)}, multiplier=${num(mult)})`;
+  return sidedLine(bars, `supertrend_line${a}`, `supertrend${a}`);
+}
+
+export function computePSAR(bars: OhlcBar[], step = 0.02, maxStep = 0.2): ts.PSARPoint[] {
+  if (!chartsOnEngine()) return ts.computePSAR(bars, step, maxStep);
+  if (bars.length < 2) return [];
+  const a = `(${num(step)}, ${num(maxStep)})`;
+  return sidedLine(bars, `sar${a}`, `sar_trend${a}`);
+}
+
+/** Ichimoku's five lines on their own bars (no displacement: the render layer shifts the spans and the lagging line). */
+export function computeIchimoku(bars: OhlcBar[], conv = 9, base = 26, spanB = 52, displacement = 26): ReturnType<typeof ts.computeIchimoku> {
+  if (!chartsOnEngine()) return ts.computeIchimoku(bars, conv, base, spanB, displacement);
+  const [c, k, s] = [int(conv), int(base), int(spanB)];
+  const r = linesOnBars(bars, {
+    conversion: `ichimoku_conversion(periods=${c})`,
+    base: `ichimoku_base(periods=${k})`,
+    leadA: `ichimoku_span_a(conversion_periods=${c}, base_periods=${k})`,
+    leadB: `ichimoku_span_b(periods=${s})`,
+    lagging: "ichimoku_lagging",
+  });
+  return { ...r, displacement };
+}
+
+export function computeTTMSqueeze(bars: OhlcBar[], length = 20, bbMult = 2, kcMult = 1.5): quant.TtmSqueeze {
+  if (!chartsOnEngine()) return quant.computeTTMSqueeze(bars, length, bbMult, kcMult);
+  const out: quant.TtmSqueeze = { mom: [], sqzOn: [] };
+  const b = barsOf(bars);
+  if (b.times.length < 2 * length || length < 3) return out;
+  const L = int(length);
+  const mom = run(`squeeze_momentum(kc_length=${L})`, b.bars);
+  const on = run(`squeeze_on(bb_length=${L}, bb_mult=${num(bbMult)}, kc_length=${L}, kc_mult=${num(kcMult)})`, b.bars);
+  if (!mom || !on) return out;
+  for (let i = 0; i < mom.length; i++) {
+    if (!Number.isFinite(mom[i])) continue;
+    out.mom.push({ time: b.times[i] as string, value: mom[i] });
+    out.sqzOn.push(on[i] === 1);
+  }
+  return out;
+}
+
+/** A line smoothed by the engine's moving average of a smoothing choice, over the line's own points (as Charts' code
+ *  smoothed it): its SMA, EMA (seeded with the first values' SMA, as Charts' was), WMA, HMA (√n rounded down, as
+ *  Charts' HMA and the engine's are; quantIndicators' copy rounded to nearest, so its lengths 7, 8, 13–15… differed)
+ *  or RMA (the engine's, seeded with the first value; Charts' with the first values' SMA, a start that fades). */
+const SMOOTH_FN: Record<quant.SmoothType, string | null> = { None: null, SMA: "sma", EMA: "ema", RMA: "rma", WMA: "wma", HMA: "hma" };
+function smoothLine(c: Closes, type: quant.SmoothType | undefined, len: number): Closes {
+  const fn = SMOOTH_FN[type ?? "None"];
+  if (!fn || len < 2 || !c.values.length) return c;
+  return closesOf(line(c.times, run(`${fn}(${int(len)})`, c.values)));
+}
+
+/** Percent rank and percentile bands of the close over a trailing window: the bands are the engine's `percentile`, the
+ *  rank its `percent_rank`, and the window's low and high `percentile` at 0 and 100, on the source (the close or its
+ *  smoothed line); each is then smoothed, and rescaled to 0–100 by its bar's window. */
+export function computePercentRankBands(
+  bars: OhlcBar[], window: number, pHi: number, pMid: number, pLo: number, method: "linear" | "nearest",
+  smooth?: { srcType?: quant.SmoothType; srcLen?: number; outType?: quant.SmoothType; outLen?: number },
+): quant.PercentRankBands {
+  if (!chartsOnEngine()) return quant.computePercentRankBands(bars, window, pHi, pMid, pLo, method, smooth);
+  const out: quant.PercentRankBands = { pr: [], srcN: [], hiN: [], midN: [], loN: [], hiRaw: [], midRaw: [], loRaw: [] };
+  const src = smoothLine(closesOf(bars.map((b) => ({ time: b.time, value: b.close }))), smooth?.srcType, smooth?.srcLen ?? 5);
+  if (src.values.length < window || window < 5) return out;
+  const W = int(window);
+  const pct = (p: number, m: string) => run(`percentile(timeperiod=${W}, percentile=${num(p)}, method='${m}')`, src.values);
+  const lo = pct(0, "linear");
+  const hi = pct(100, "linear");
+  if (!lo || !hi) return out;
+  // Each bar's window low and high, by time, for the rescale.
+  const at = new Map<string, number>();
+  src.times.forEach((t, i) => at.set(String(t), i));
+  const norm = (d: DataPoint): DataPoint => {
+    const i = at.get(String(d.time));
+    const rng = i === undefined ? NaN : hi[i] - lo[i];
+    return { time: d.time, value: i !== undefined && rng > 0 ? ((d.value - lo[i]) / rng) * 100 : 50 };
+  };
+  const smoothed = (v: Float64Array | null): DataPoint[] => {
+    const c = smoothLine(closesOf(line(src.times, v)), smooth?.outType, smooth?.outLen ?? 3);
+    return line(c.times, c.values);
+  };
+  out.pr = smoothed(run(`percent_rank(timeperiod=${W})`, src.values));
+  out.hiRaw = smoothed(pct(pHi, method));
+  out.midRaw = smoothed(pct(pMid, method));
+  out.loRaw = smoothed(pct(pLo, method));
+  out.srcN = line(src.times, src.values).filter((d) => Number.isFinite(lo[at.get(String(d.time))!])).map(norm);
+  out.hiN = out.hiRaw.map(norm);
+  out.midN = out.midRaw.map(norm);
+  out.loN = out.loRaw.map(norm);
+  return out;
+}
+
+/** The autocorrelation of a pane's own line with itself `lag` bars back, over `window` values. */
+export function rollingAutocorrOfSeries(series: DataPoint[], lag = 1, window = 63): DataPoint[] {
+  if (!chartsOnEngine()) return ts.rollingAutocorrOfSeries(series, lag, window);
+  if (window - lag < 5 || series.length < window) return [];
+  return onCloses(series, `autocorr(lag=${int(lag)}, timeperiod=${int(window)}, source='level')`);
+}
+
+// ── A line with no volume: the pairs MiniChart, the band indicators ─────────
+
+/** A line as bars (o = h = l = c), each with a volume of 1, or `volume`'s on its day (0 where it has none). */
+function lineBars(data: readonly DataPoint[], volume?: readonly DataPoint[]): Bars {
+  const vol = volume?.length ? new Map(volume.map((d) => [d.time, d.value])) : null;
+  const bars = data.map((d) => ({ time: d.time, open: d.value, high: d.value, low: d.value, close: d.value }));
+  return barsOf(bars, data.map((d) => (vol ? vol.get(d.time) ?? 0 : 1)));
+}
+
+/** OBV of a line: each bar's volume, or 1 a bar without volume, added on an up close and taken on a down one. It is
+ *  Charts' OBV (obvLine), which starts at the first bar's volume as TA-Lib's does; the TypeScript here started at 0. */
+export function computeOBV(data: DataPoint[], volume?: DataPoint[]): DataPoint[] {
+  if (!chartsOnEngine()) return ts.computeOBV(data, volume);
+  if (data.length < 2) return [];
+  const b = lineBars(data, volume);
+  return line(b.times, run("obv", b.bars));
+}
+
+/** The pairs MiniChart's VWAP: anchored at the first bar, so with no volume the line's running average. */
+export function computeVWAP(data: DataPoint[], volume?: DataPoint[]): DataPoint[] {
+  if (!chartsOnEngine()) return ts.computeVWAP(data, volume);
+  const b = lineBars(data, volume);
+  return b.times.length ? line(b.times, run("anchored_vwap", b.bars)) : [];
+}
+
 // ── Volume (lib/candleIndicators) ────────────────────────────────────────────
 
 export const atrLine = (bars: OhlcBar[], period: number): DataPoint[] => computeATRFromOHLC(bars, period);

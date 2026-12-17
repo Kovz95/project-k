@@ -221,9 +221,14 @@ func TestSupertrend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Trend values should be 1 or -1
+	// No reading before the first ATR (bar 10), then up on that bar, and 1 or -1 after it.
 	for i, v := range result {
-		if v != 1 && v != -1 {
+		switch {
+		case i < 10 && !math.IsNaN(v):
+			t.Fatalf("Supertrend[%d] = %f in the ATR's warm-up, want no reading", i, v)
+		case i == 10 && v != 1:
+			t.Fatalf("Supertrend[10] = %f, want 1 (it starts up)", v)
+		case i > 10 && v != 1 && v != -1:
 			t.Fatalf("Supertrend[%d] = %f, want 1 or -1", i, v)
 		}
 	}

@@ -149,6 +149,11 @@ func maForDistance(data *OHLCV, params map[string]interface{}, price []float64, 
 		// The line hma(n) draws: empty until it has a reading (hmaLookback), not twice the half-length WMA.
 		return blankFirst(fMa(price, maType, period), hmaLookback(period)), nil
 	}
+	if maType == "SLSMA" {
+		// The line slsma(n) draws: a regression of a regression, empty until the outer one's window holds no warm-up
+		// zero of the inner one (bar 2(n−1)), not from bar n−1 on those zeros.
+		return blankFirst(fMa(price, maType, period), 2*(period-1)), nil
+	}
 	return fMa(price, maType, period), nil
 }
 

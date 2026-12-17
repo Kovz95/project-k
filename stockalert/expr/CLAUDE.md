@@ -467,18 +467,22 @@ These are registered in `indicator/registry.go`. Use any of these names in an ex
 `rsi`, `stoch_k`, `stoch_d`, `stoch_rsi_k`, `stoch_rsi_d`, `cci`, `willr`, `roc`, `mom`, `cmo`, `mfi`, `adx`
 
 **Trend / Volatility:**
-`atr`, `natr`, `atr`, `bbands` (alias: `bb`), `sar` (alias: `psar`), `supertrend`, `supertrend_upper`, `supertrend_lower`, `supertrend_line` (the active band: support in an uptrend, resistance in a downtrend)
+`atr`, `natr`, `atr`, `bbands` (alias: `bb`), `sar` (alias: `psar`), `sar_trend` (its side: +1 under the price, −1
+over), `supertrend`, `supertrend_upper`, `supertrend_lower`, `supertrend_line` (the active band: support in an uptrend,
+resistance in a downtrend). Supertrend has no reading before its first ATR, bar `period`, and starts up there (until
+2026-12-17 its warm-up read TA-Lib's 0 ATR, so its bands were the bar's midpoint).
 
 **MACD family:**
 `macd`, `macd_line`, `macd_signal`, `macd_histogram`
 
 **Statistical:**
-`stddev`, `linear_reg`, `linear_reg_slope`, `aroon_osc`, `zscore`, `ma_spread_zscore`,
+`stddev`, `linear_reg`, `linear_reg_slope`, `aroon_osc`, `aroon_up`, `aroon_down`, `zscore`, `ma_spread_zscore`,
 `percent_rank`, `percentile`, `rolling_median` (alias `median`), `mad`, `robust_zscore`,
 `skew`, `kurtosis`, `winsor_zscore`, `entropy`
 
 **Volume:**
-`volume_ratio`, `obv`, `obv_macd`, `obv_macd_signal`
+`volume_ratio`, `obv`, `obv_macd`, `obv_macd_signal`, `anchored_vwap` (volume-weighted average of (H+L+C)/3 from the
+first bar)
 
 **Advanced / Custom:**
 `ewo`, `harsi_flip` (alias: `harsi`), `slope_sma`, `slope_ema`, `slope_hma`,

@@ -42,13 +42,13 @@ import {
   vwapLine,
   rollingZScoreOfSeries,
   rollingPercentileOfSeries,
+  rollingAutocorrOfSeries,
 } from "@/lib/engine/charts";
 import { useChartsEngineRev } from "@/lib/engine/chartsRev";
 import {
   computeMeanAndStdBands,
   computeHeikinAshi,
   computeHASignals,
-  rollingAutocorrOfSeries,
 } from "@/lib/indicators";
 import { candlesUnder, hasVolume, indicatorBars, sourceNote, VWAP_PERIOD } from "@/lib/candleIndicators";
 import { closeRatioPair, indicatorCandles, isRatioCandles, keepRatioTag } from "@/lib/ratioCandles";

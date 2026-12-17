@@ -19,22 +19,30 @@ func computeSupertrend(data *OHLCV, period int, multiplier float64) (trend, up, 
 		src[i] = (high[i] + low[i]) / 2
 	}
 
-	// ATR from go-talib (SMA of True Range)
+	// ATR from go-talib (Wilder's average of the True Range). It has no reading before bar `period` (its lookback; TA-Lib
+	// gives 0 there, which made each band the bar's midpoint and let the trend flip on it), so neither have the bands or
+	// the trend: the trend starts up on the first bar with an ATR, as Charts' SuperTrend does, and goes on from there.
 	atr := talib.Atr(high, low, close, period)
+	start := period
+	if start < 1 {
+		start = 1
+	}
 
-	// Basic bands
-	up = make([]float64, n)
-	dn = make([]float64, n)
-	for i := range up {
+	up = nanSliceF(n)
+	dn = nanSliceF(n)
+	trend = nanSliceF(n)
+	if n <= start {
+		return trend, up, dn
+	}
+	for i := start; i < n; i++ {
 		up[i] = src[i] - multiplier*atr[i]
 		dn[i] = src[i] + multiplier*atr[i]
 	}
 
 	// Trend
-	trend = make([]float64, n)
-	trend[0] = 1
+	trend[start] = 1
 
-	for i := 1; i < n; i++ {
+	for i := start + 1; i < n; i++ {
 		// Update upper band (support in uptrend)
 		if close[i-1] > up[i-1] && !math.IsNaN(up[i-1]) {
 			up[i] = math.Max(up[i], up[i-1])

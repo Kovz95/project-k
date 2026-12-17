@@ -297,7 +297,7 @@ Also seen, not failures:
        4e-7 on the last bar. The check allows a seed's difference of at most 1e-2 in the last 150 bars when the last
        bar's is a tenth of that or less;
      - % from MA on T3: the engine's T3 reads (H+L+2C)/4, as Charts' own T3 line on candles does;
-     - % from MA on SLSMA: the engine reads p − 1 bars sooner, to fix in Go in part 2.
+     - % from MA on SLSMA: the engine read p − 1 bars sooner; fixed in Go in part 2 (batch A).
    - **G1 in Chrome:** the 180 calls on 2,500 bars took 98 ms on the engine against 122 ms in TypeScript, warm. None
      was more than 0.8 ms slower, and the heavy statistics were much faster (percentile dispersion 14.3 → 0.5 ms, IQR
      position 11.8 → 0.5, robust z-score 26.5 → 8.7).
@@ -319,7 +319,40 @@ Also seen, not failures:
    - **Part 2:** the drawings with more than plain lines: Supertrend, SAR, Aroon, Ichimoku, TTM Squeeze, percentile
      bands, TD Sequential and Combo, MACD S/R, MA slope, both HARSIs, Indicator Response, the Trend Template, and the
      MiniChart's own VWAP and OBV. In Go first: Aroon up and down, SAR's trend, autocorrelation of a line's level, and
-     the SLSMA warm-up.
+     the SLSMA warm-up. Three batches: A (below), B (TD Sequential and Combo, MACD S/R, MA slope), C (both HARSIs,
+     Indicator Response, the Trend Template).
+
+     **Batch A (built 2026-12-17):**
+     - **In Go** (`stockalert/indicator/charts_draw.go`, tests in `charts_draw_test.go`):
+       - `aroon_up` and `aroon_down`, Charts' arithmetic, 100·(period − bars ago)/period, the latest extreme on a tie;
+       - `sar_trend`, the side of TA-Lib's SAR (+1 under the price), step for step with `sar`;
+       - `autocorr(source='level')`, the autocorrelation of a line's own values;
+       - `anchored_vwap`, the volume-weighted average from the first bar: with a volume of 1 a bar, a line's running
+         average, which is the MiniChart's VWAP;
+       - `ma_distance_pct` on SLSMA starts where `slsma` does.
+     - **Supertrend's warm-up (Go):** TA-Lib's ATR gives 0 before bar `period`, so the bands were the bar's midpoint
+       there and the trend could flip on them, carrying a different side into the first real bars. The bands and the
+       trend now have no reading before the first ATR, and the trend starts up there, as Charts' does. On 18,000 made-up
+       series (six settings, cent prices and frozen days) the old and new sides agree on every bar from bar 263 at the
+       latest; alerts read Supertrend on every stored bar, years of them, so live readings don't change.
+     - **The door** gains `computeAroon`, `computeSupertrend` and `computePSAR` (each point with its side),
+       `computeIchimoku`, `computeTTMSqueeze`, `computePercentRankBands`, `rollingAutocorrOfSeries`, and the
+       MiniChart's `computeOBV` and `computeVWAP`. The registry, ChartPane, the MiniChart and the band indicators take
+       them from it.
+       - Percentile bands smooth as Charts' code did, over the line's own points, with the engine's moving averages
+         (`ema(n)` on a line is seeded with an SMA, as Charts' was). The rescale to 0–100 is arithmetic on the engine's
+         window low and high (`percentile` at 0 and 100).
+     - **The comparison:** 207 calls. 173 are the same on every bar of the fixture's series; the new differences, each
+       listed with why:
+       - ties in a percent rank of a smoothed source: a moving average of cent prices can equal another exactly in one
+         arithmetic and not in the other, so the count is one apart there (the bands themselves are the same);
+       - RMA smoothing is the engine's `rma`, which starts at the first value (Charts' at the first values' SMA), so
+         the bands start sooner and the start fades;
+       - HMA smoothing of length 7, 8, 13–15…: quantIndicators' copy rounded √n to nearest, where Charts' own HMA and
+         the engine's round it down (the copy missed the 2026-12-15 fix);
+       - the MiniChart's OBV starts at the first bar's volume, as Charts' own OBV and TA-Lib's do, not at 0: the line
+         is the same, one higher.
+     - **G1 in Chrome:** the 207 calls on 2,500 bars; none more than 0.6 ms slower warm.
    - **Part 3:** the Alert indicator computed in the browser, and the 38 alert-only indicators in Charts' panel.
 4. **Research pages onto `lib/engine`:**
    - page by page, the 50 copies go;

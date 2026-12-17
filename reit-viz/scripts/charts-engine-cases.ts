@@ -99,7 +99,46 @@ export const CHARTS_CASES: ChartsCase[] = [
   ...[1, 0].map((t) => ({ name: `computeTDST(bars, ${t})`, entry: "tdst", candles: true as const, run: (b: OhlcBar[]) => C.computeTDST(b, t) })),
   { name: "obvLine(bars)", entry: "obv", candles: true, run: (b) => ({ line: C.obvLine(b).line }) },
   ...[20, 10].map((p) => ({ name: `vwapLine(bars, ${p})`, entry: "vwap", candles: true as const, run: (b: OhlcBar[]) => ({ line: C.vwapLine(b, p).line }) })),
+  // Step 3 part 2, batch A: the drawings with more than a plain line.
+  ...[14, 25, 2].map((p) => ({ name: `computeAroon(bars, ${p})`, entry: "aroon", candles: true as const, run: (b: OhlcBar[]) => C.computeAroon(b, p) })),
+  ...([[10, 3], [7, 2], [20, 1.5]] as const).map(([p, m]) => ({ name: `computeSupertrend(bars, ${p}, ${m})`, entry: "supertrend", candles: true as const, run: (b: OhlcBar[]) => sided(C.computeSupertrend(b, p, m)) })),
+  ...([[0.02, 0.2], [0.03, 0.3], [0.01, 0.1]] as const).map(([a, m]) => ({ name: `computePSAR(bars, ${a}, ${m})`, entry: "psar", candles: true as const, run: (b: OhlcBar[]) => sided(C.computePSAR(b, a, m)) })),
+  ...([[9, 26, 52, 26], [7, 22, 44, 22]] as const).map(([c, k, s, d]) => ({
+    name: `computeIchimoku(bars, ${c}, ${k}, ${s}, ${d})`, entry: "ichimoku", candles: true as const,
+    run: (b: OhlcBar[]) => { const r = C.computeIchimoku(b, c, k, s, d); return { conversion: r.conversion, base: r.base, leadA: r.leadA, leadB: r.leadB, lagging: r.lagging }; },
+  })),
+  ...([[20, 2, 1.5], [14, 2, 1], [30, 2.5, 2]] as const).map(([l, bb, kc]) => ({
+    name: `computeTTMSqueeze(bars, ${l}, ${bb}, ${kc})`, entry: "ttm_squeeze", candles: true as const,
+    run: (b: OhlcBar[]) => { const r = C.computeTTMSqueeze(b, l, bb, kc); return { mom: r.mom, on: r.mom.map((m, i) => ({ time: m.time, value: r.sqzOn[i] ? 1 : 0 })) }; },
+  })),
+  ...([
+    [252, 80, 50, 20, "linear", undefined],
+    [63, 90, 50, 10, "nearest", undefined],
+    [126, 80, 50, 20, "linear", { srcType: "SMA", srcLen: 5, outType: "EMA", outLen: 3 }],
+    [63, 75, 40, 25, "linear", { srcType: "EMA", srcLen: 10, outType: "WMA", outLen: 4 }],
+    [63, 80, 50, 20, "nearest", { srcType: "RMA", srcLen: 5, outType: "SMA", outLen: 5 }],
+    [63, 80, 50, 20, "linear", { srcType: "WMA", srcLen: 6, outType: "None", outLen: 3 }],
+    [63, 80, 50, 20, "linear", { srcType: "HMA", srcLen: 5, outType: "None", outLen: 3 }],
+    [63, 80, 50, 20, "linear", { srcType: "HMA", srcLen: 8, outType: "None", outLen: 3 }],
+  ] as const).map(([w, h, m, l, meth, sm]) => ({
+    name: `computePercentRankBands(bars, ${w}, ${h}, ${m}, ${l}, ${meth}${sm ? `, ${sm.srcType} ${sm.srcLen} / ${sm.outType} ${sm.outLen}` : ""})`, entry: "pctl_bands",
+    run: (b: OhlcBar[]) => ({ ...C.computePercentRankBands(b, w, h, m, l, meth, sm) }) as Lines,
+  })),
+  ...([[1, 63], [6, 63], [5, 20]] as const).map(([l, w]) => ({ name: `rollingAutocorrOfSeries(closes, ${l}, ${w})`, entry: "autocorr", run: (b: OhlcBar[]) => ({ line: C.rollingAutocorrOfSeries(pts(b), l, w) }) })),
+  // The MiniChart's OBV of a line, from its first value: the engine's starts at the first bar's volume (1 here), as Charts'
+  // own OBV and TA-Lib's do, where the MiniChart's started at 0; the line is the same, one higher.
+  { name: "computeOBV(closes), from its first value", entry: "obv", run: (b) => ({ line: fromFirst(C.computeOBV(pts(b))) }) },
+  { name: "computeVWAP(closes)", entry: "anchored_vwap", run: (b) => ({ line: C.computeVWAP(pts(b)) }) },
 ];
+
+/** A line whose points each carry a side, as two lines: the values, and the side (+1 / −1). */
+function sided(p: { time: string; value: number; trend: number }[]): Lines {
+  return { line: p.map((x) => ({ time: x.time, value: x.value })), trend: p.map((x) => ({ time: x.time, value: x.trend })) };
+}
+/** A line less its first value. */
+function fromFirst(p: Pt[]): Pt[] {
+  return p.length ? p.map((x) => ({ time: x.time, value: x.value - p[0].value })) : p;
+}
 
 /** How one case's lines differ between the two runs, bar by bar. */
 export interface CaseDiff {
@@ -191,9 +230,25 @@ export const CHARTS_KNOWN: { match: RegExp; why: string; allow: (d: CaseDiff, ki
     allow: () => true,
   },
   {
-    match: /^computeMADistance\(bars, \d+, SLSMA, [01]\)$/,
-    why: "the engine's ma_distance_pct reads an SLSMA p − 1 bars before slsma(p) has one (its warm-up; step 3's second part fixes it in Go)",
-    allow: (d) => d.differ === 0 && d.onlyTs === d.onlyTsUnmoved && d.onlyEngine > 0,
+    match: /^computePercentRankBands\(.*, HMA 8 \//,
+    why: "Charts' HMA smoothing here rounded √8 to 3 where Charts' own HMA and the engine's round it down to 2 (fixed in " +
+      "Charts' HMA on 2026-12-15, missed in this copy); √n rounds the same both ways for lengths 2–6",
+    allow: (d) => d.differ > 0,
+  },
+  {
+    match: /^computePercentRankBands\(.*, (SMA|EMA|WMA|HMA) \d+ \//,
+    why: "ties: the rank counts the window's values at or below the bar's, and a moving average of cent prices can equal " +
+      "another exactly in one arithmetic and differ in its last bit in the other (Charts' running sums, the engine's " +
+      "window sums), so the count is one apart there, which an EMA of the rank carries for a few bars; the percentile " +
+      "bands themselves are the same",
+    allow: (d) => d.onlyTs === d.onlyTsUnmoved && d.onlyEngine === 0 && d.differ <= d.both / 10,
+  },
+  {
+    match: /^computePercentRankBands\(.*, RMA \d+ \//,
+    why: "RMA smoothing is the engine's rma, which starts at the first value; Charts' started n − 1 bars later at the " +
+      "first values' SMA: the bands start sooner and differ at first, the difference fading (a short weekly history " +
+      "still shows it)",
+    allow: (d, kind) => kind === "weekly" || (d.lateDiffer === 0 && d.lateOnlyEngine === 0 && d.lateOnlyTs === d.lateOnlyTsUnmoved),
   },
 ];
 

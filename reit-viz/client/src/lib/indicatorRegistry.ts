@@ -41,9 +41,10 @@ import {
   responseSourceLabel,
   type ResponseAnalogOut,
 } from "./responseAnalog";
-// The indicators are the alert engine's (./engine/charts, one-indicator-library-plan.md step 3). The ones still read
-// from Charts' TypeScript below draw something the engine doesn't give yet (a trend to colour by, Aroon's two lines,
-// TD's marks, smoothed percentile bands): step 3's second part.
+// The indicators are the alert engine's (./engine/charts, one-indicator-library-plan.md step 3): plain lines, then
+// SuperTrend and SAR with their sides, Aroon's two lines, Ichimoku, TTM Squeeze and the percentile bands (part 2,
+// batch A). The ones still read from Charts' TypeScript below are part 2's next batches: TD's marks, MACD S/R, MA slope,
+// both HARSIs, Indicator Response and the Trend Template.
 import {
   computeADX,
   computeCCI,
@@ -81,18 +82,18 @@ import {
   computeTDST,
   computeDeMarker,
   computeTDREI,
-} from "./engine/charts";
-import {
   computeAroon,
   computeSupertrend,
   computePSAR,
   computeIchimoku,
+  computePercentRankBands,
+  computeTTMSqueeze,
+} from "./engine/charts";
+import {
   type AutocorrSource,
 } from "./indicators";
 import {
-  computePercentRankBands,
   type SmoothType,
-  computeTTMSqueeze,
   computeTDSequential,
 } from "./quantIndicators";
 import {
