@@ -191,6 +191,8 @@ applies everywhere (choice E).
 
 ## 4. Choices
 
+**Decided 2026-12-17: L1, E1, R1 and G1** (you: "yes", after the trial).
+
 | | Question | Options | Recommendation |
 |---|---|---|---|
 | **L** | How far "one library" goes | **L1** every indicator, research-only ones included; logic stays TypeScript · **L2** only what Charts and alerts show; research-only indicators stay TypeScript, built on engine calls | **L1.** "One file" means a TVA or a Stoch RSI isn't computed somewhere else. |
