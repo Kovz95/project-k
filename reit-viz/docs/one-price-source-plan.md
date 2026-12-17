@@ -477,8 +477,9 @@ Rough size:
 
 ## 6. Out of scope
 
-- One library: Charts calling the Go engine. Decided against on 2026-12-17: Charts' research runs indicators millions
-  of times in the browser. Two libraries, locked by tests.
+- One indicator library: `one-indicator-library-plan.md`. Charts calling the server for each number was decided
+  against on 2026-12-17, because research runs indicators thousands of times. Later that day the engine itself running
+  in the browser (WebAssembly) replaced the two libraries.
 - Estimates, EV and fundamentals: the workbook stays their source.
 - Macro series from FRED and the yield curve: not listing prices. Index levels Charts reads from Yahoo (^VIX, ^TNX)
   are in step 5.

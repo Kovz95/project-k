@@ -1,0 +1,227 @@
+# One indicator library
+
+Plan, 2026-12-17.
+
+**What you asked for.** Your words, 2026-12-17: "1 unified indicator library where it's calculated the same no matter
+what", and later the same evening: "everything would feed off of one file, not fifty copies".
+
+**What changes.** Earlier that day we settled on two libraries checked against each other by tests
+(`one-price-source-plan.md` §6), because the only one-library option on offer was Charts asking the server for every
+number. That is too slow for research that runs indicators thousands of times. This plan replaces that decision: the
+alert engine's library also runs in the browser, so there is one.
+
+**What it doesn't change.** The price side, `one-price-source-plan.md` steps 5–8, is unchanged and still needed:
+- one library gives the same number on the same bars;
+- one price source gives the same bars.
+
+## 1. Goal
+
+**One library computes every indicator, wherever it's read:** the alert engine's (`stockalert/indicator` and the
+condition language `stockalert/expr`). It is the same Go code, built twice:
+- **natively,** for the alert services, as today;
+- **as WebAssembly,** for viz: the browser's main thread, each of its 54 background workers, and viz's own server jobs
+  (Daily Ranks, Direction Ranks, nightly screens).
+
+**When it's done:**
+- **One copy of the maths.** Charts, every research page and the alert pages hold no indicator maths of their own,
+  and a test fails if any comes back.
+- **Charts and alerts agree by construction.** Comparing Charts with alerts is comparing the code with itself, so the
+  number fixtures that hold the two libraries together today retire.
+
+## 2. Where things stand (2026-12-17)
+
+### 2.1 Nothing was left out
+
+The audit of 2026-12-17:
+- **Alert engine:** 206 functions now; none of the 184 at the merge was removed. Every function of the old Python app
+  is still there.
+- **Charts:** 68 indicator keys now; none of the 63 on 2026-12-04 was removed.
+- **Add Alert:** 21 conditions went since the Next app. All are "… Value" picks, removed on purpose (parity step 2,
+  PR #30), and each of their indicators keeps other conditions.
+- **The list:** `shared/indicatorCatalog.json` names all 122 entries:
+
+| Status | Entries |
+|---|---|
+| `same` | 69, proven by number fixtures |
+| engine-only | 38 |
+| `never` | 12 Charts-only tools |
+| building-block | 2 |
+| `bridge` | 1 |
+
+### 2.2 Three layers of maths today
+
+1. **The engine** (Go). Alerts, the Scanner, Breadth, Signal Performance and condition history all use it: on the
+   alert side it is one library already.
+2. **Charts' TypeScript.** `lib/indicators.ts`, `maEngine.ts`, `candleIndicators.ts`, `quantIndicators.ts`, and the
+   maths inside `indicatorRegistry.ts`, about 5,500 lines. About 100 files import them.
+3. **About 50 copies in 20 research files,** left over from rebuilding those pages from the old site's compiled code.
+   - **Fixed:** the Evaluator panel's ATR and MACD (PR #81, live 2026-12-17).
+   - **Off on early bars:** Pair Rank's scoring EMA and TVA's EMA.
+   - **Read a flat window their own way:** Pair Rank's RSI and the Combo optimizer's RSI.
+   - **Labelled variants:** the oscillator engine's Slow Stochastic, ROC as a fraction, and one OBV's starting level.
+   - Every other copy equals Charts on every bar.
+
+### 2.3 What the fixtures never tested
+
+A flat stretch, a missing bar inside a window, zero volume, or a history shorter than an indicator's warm-up. One
+check already shows a difference: over 14 flat bars, Charts' RSI is 100 and the engine's is no value. With one library
+the engine's rule applies everywhere (choice E).
+
+### 2.4 The engine in the browser: first measurements (2026-12-17)
+
+- **It compiles unchanged.** `GOOS=js GOARCH=wasm go build` succeeds; go-talib is pure Go.
+- **Download:** the whole registry is 3.8 MB, 1.0 MB gzipped. The condition language compiles too.
+- **Speed:** 2,000 names × 2,500 bars in Node (the browser's engine), copying bytes once in and once out per call,
+  with no batching yet:
+
+| Indicator | Engine as WebAssembly | Charts' TypeScript |
+|---|---|---|
+| RSI | 144 ms | 71 ms |
+| EMA | 123 ms | 47 ms |
+| SMA | 91 ms | 228 ms |
+
+- **Same answers:** RSI matches Charts to 2×10⁻¹⁴.
+
+## 3. Design
+
+### 3.1 The engine for viz
+
+- **A Go module, `stockalert/apps/engine_wasm`,** in `go.work`. It exposes:
+  - **`series`:** one function, its settings and the bars, returning a typed array per output line;
+  - **`batch`:** many names or many settings in one call, so a sweep crosses into the engine once, not once per name;
+  - **`expression`:** any condition-language expression, which is the Alert indicator computed locally.
+- **Its own tests run natively.** The Go gate tests the module as it tests every other one. CI also builds the
+  `js/wasm` target.
+- **Built from one script.** `npm run build:engine` (viz) builds `engine.wasm` and copies Go's `wasm_exec.js` from the
+  same toolchain. `npm run dev` and `npm run build` run it first. The outputs are not committed. viz's CI job installs
+  Go 1.24.
+- **Loading:**
+  - **Browser:** fetched once with streaming compile, then cached by the browser. The compiled module is handed to
+    each worker, so nothing is fetched twice.
+  - **Charts:** Charts waits for it before computing (`engineReady()`).
+  - **Node** (viz's server jobs and the tests): read from disk.
+- **`client/src/lib/engine/`** is the only door into it. Every other file asks it.
+
+### 3.2 Charts on the engine
+
+- **Every indicator is the engine's function.** Each Charts indicator becomes the engine function the list's `draw`
+  already maps to it: settings by engine position and keyword, and Charts' lines by output. So Charts' 69 `same` keys,
+  its 12 moving-average types, and the HARSI and TD tools all read engine numbers.
+- **What Charts already does keeps working:**
+  - indicator-on-indicator (the engine nests expressions);
+  - Input choices (the engine's `input`);
+  - several copies of one indicator;
+  - ratio candles;
+  - hourly.
+- **The Alert indicator computes in the browser,** with no server round trip. The 38 alert-only indicators appear in
+  Charts' panel under their own names, ordinary indicators like the rest. Research pages can use them too.
+- **The volume-based ones need volume,** which Charts' candles get from one-price-source step 5.
+
+### 3.3 Charts-only tools
+
+- **Number-per-bar indicators move into Go:**
+  - Kalman Trend, made honest (gaps plan K1), and HARSI MTF deciles;
+  - CUSUM, and the Heikin-Ashi candle values.
+- **Tools that become alertable move their detection into Go,** and Charts draws from the engine's output: Major
+  Levels, Bases, Fractal Trendlines, Trendlines v2, Fibonacci. In the gaps plan, their readings were going to be
+  ported beside the TypeScript, which would make two copies again.
+- **Tools that stay `never` stay TypeScript,** because nothing else computes them, so there's still only one copy:
+  HMM, S/R Levels, Chart Patterns. Any indicator value they need comes from the engine.
+
+### 3.4 Research pages
+
+- **Every research page asks `lib/engine`,** and the 50 copies go.
+- **Their own logic stays TypeScript:** signals, sweeps, scoring, forward returns, statistics.
+- **Research-only indicators move into Go,** under choice L1: TVA, the EWO variant, Stoch RSI, Donchian % and
+  Keltner %, and the rest found when each page is moved.
+- **A sweep that computes per bar** (an indicator recomputed on a growing window) is rewritten to compute the series
+  once and read it bar by bar, as the Evaluator panel now does.
+
+### 3.5 How we know it's one
+
+- **A source test fails on indicator maths outside the engine's door:** an RSI, EMA, true-range or moving-average
+  formula, or an import of the retired files. Its short allow-list names the three `never` tools.
+- **The parity fixtures retire.** `indicator_parity.json`, `viz_parity.json` and the TypeScript sides of the fixtures
+  have nothing left to compare. The Go tests keep the numbers.
+- **The list stays as the names list:** names, groups, `draw`. A test checks that every Charts item resolves to an
+  engine call or is one of the three tools.
+- **Before Charts switches:** the TypeScript and the engine compute every list entry on every name's real bars side by
+  side (`what=indicators`). Every difference is listed for you before the TypeScript is deleted. Only choice E's edge
+  cases are expected.
+
+## 4. Choices
+
+| | Question | Options | Recommendation |
+|---|---|---|---|
+| **L** | How far "one library" goes | **L1** every indicator, research-only ones included; logic stays TypeScript · **L2** only what Charts and alerts show; research-only indicators stay TypeScript, built on engine calls | **L1.** "One file" means a TVA or a Stoch RSI isn't computed somewhere else. |
+| **E** | A value that doesn't exist (a flat window, a missing bar) | **E1** the engine's rule everywhere: no value, so Charts leaves a gap and an alert doesn't fire · **E2** TradingView's rules, changed once in Go (RSI 100 when flat) | **E1.** A stock that hasn't moved for 14 bars has no RSI, and 100 would fire "RSI over 70" on a halted name. |
+| **R** | Pair Rank's scoring (its EMA from the first bar, a flat RSI read as 50) | **R1** the engine's, with the recipe raised: Daily Ranks and Direction Ranks start new histories, old lists kept · **R2** keep its own as a listed exception | **R1, now.** Both histories are a week old (since 12-10 and 12-11), so restarting costs little. Later it costs more, and R2 leaves a second copy. |
+| **G** | The go/no-go bar after the trial (step 1) | **G1** no research page over 25% slower end to end; Charts with every indicator on a pane under 150 ms; first load under 0.5 s more; under 64 MB per worker · **G2** a bar you set | **G1.** If a page misses, batching is tried first. |
+
+## 5. Build steps (with L1, E1, R1, G1)
+
+1. **The trial** (a day, local, nothing deployed). Measured against G1:
+   - **The engine for viz:** the module, the loader and `lib/engine`.
+   - **The RSI Regime optimizer's sweep** on the engine in a worker, against today's: the same results, end-to-end
+     time.
+   - **Every list entry on one 2,500-bar pane,** the most indicators Charts could draw at once.
+   - **First load,** in headless Chrome through Vite, and memory per worker.
+   - **The same in Node,** as viz's server jobs run it.
+
+   You get the numbers and a go or no-go.
+2. **The bridge for real:**
+   - the module and its tests;
+   - the build in CI and in development;
+   - loading in the browser, in workers and in Node;
+   - `batch`;
+   - `what=indicators`, comparing the TypeScript with the engine on prod's bars.
+
+   Nothing switches yet.
+3. **Charts onto the engine:** §3.2. This is the biggest step, about a week.
+   - **Checks before it switches:** `what=indicators` lists every difference, which should be E's only.
+   - **Checks after:** the checker, a Charts probe and `what=indicators`.
+4. **Research pages onto `lib/engine`:**
+   - page by page, the 50 copies go;
+   - TVA and the other research-only indicators move into Go (L1);
+   - Pair Rank's recipe is raised (R1).
+
+   **Check:** each page's results before and after. A difference that isn't E's is a bug, found before merging.
+5. **→ one-price-source step 5** (Charts' candles gain volume, and the volume indicators turn on).
+6. **Charts-only tools into Go:** §3.3. This replaces the gaps plan's steps 4–6: the same tools, one copy each.
+7. **→ one-price-source steps 6–7.**
+8. **Close:**
+   - the TypeScript maths deleted;
+   - the source test;
+   - the parity fixtures retired;
+   - one-price-source step 8 and gaps step 7 (the `never` reasons);
+   - `CLAUDE.md`, and this doc's "as built".
+
+**Rough size:**
+
+| Step | Size |
+|---|---|
+| 1, the trial | a day |
+| 2, the bridge | two days |
+| 3, Charts | about a week |
+| 4, research pages | three days |
+| 6, Charts-only tools | about a week |
+| 8, close | a day |
+| **This plan, in all** | **about four weeks** |
+| one-price-source steps 5–8 | about nine days more, alongside |
+
+## 6. How each step is checked
+
+- **Locally:** the Go gate (every `go.work` module), viz's `tsc`, and each step's tests.
+- **On PRs:** the PR checks.
+- **After deploy:**
+  - the checker (167/167);
+  - the step's own probe;
+  - `what=indicators` from step 2 on.
+- **Prod probes** block writes and print counts only.
+
+## 7. Out of scope
+
+- **Prices:** `one-price-source-plan.md`.
+- **Moving research logic into Go:** signals, sweeps, scoring and statistics stay TypeScript; only the indicators
+  they read move.
+- **HMM, S/R Levels and Chart Patterns as alerts:** gaps plan K1. They stay TypeScript drawings, the only copy.
