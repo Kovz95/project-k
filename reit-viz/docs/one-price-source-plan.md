@@ -3,7 +3,9 @@
 Status: 2026-12-17, planned. Decided by you on 2026-12-17:
 - **FMP for everything:** every bar in the app comes from the alert price database, filled from FMP. Workbook names
   move too.
-- **Full history:** that database goes back to each listing's first FMP day, not 2021-03-01.
+- **Full history:** that database goes back to each listing's first FMP day, not 2021-03-01. **Changed 2026-12-17: to
+  2003-01-01 at the earliest, nothing before** (`calendar.HistoryStartDay`; a listing that starts later goes back to
+  its first FMP day).
 - **Two indicator libraries, locked by tests:** Charts keeps its TypeScript and the engine its Go, and CI keeps them
   identical.
 
@@ -53,7 +55,9 @@ weeks stamped Friday, and calendar months.
   - Postgres is untuned: `shared_buffers` 128 MB, `work_mem` 4 MB.
 - **A full download:** about 3.8 MB of JSON per long-listed name, 0.5 MB gzipped (FMP compresses). The whole backfill
   is about 3–4 GB over the wire, about 3 hours at one request a second. Full history roughly triples the daily and
-  weekly rows: about 5 GB more on disk.
+  weekly rows: about 5 GB more on disk. From 2003 it is less, measured after step 2. FMP's limit on this plan is
+  bandwidth over 30 days, about 150 GB (hit once, in 2026-10, by the old 750-bar daily fetches); the daily jobs now use
+  about 3 GB a month.
 - **What it lacks:**
   - dividends or adjusted closes, so no total return;
   - ETFs, indices, FX and crypto that viz reads (SPY, VNQ, ^VIX, ^TNX, BTC-USD, the FX for ADV). It holds stock
@@ -125,8 +129,8 @@ No list in code says which function is which. The gaps plan's `startDependent` f
 - **Full history for every listing.**
   - A one-time backfill in the worker: resumable like the history check (`app_documents` `price_backfill`), at one
     request a second.
-  - It downloads each listing's whole FMP history and writes it through `rewriteHistory`, which rebuilds weekly and
-    monthly bars.
+  - It downloads each listing's history since 2003 and writes it through `rewriteHistory`, which rebuilds weekly
+    and monthly bars.
 - **FMP's whole history is the truth.**
   - A rewrite deletes every stored day FMP lacks. This removes the 121 days and 4 weeks the first history-check pass
     kept (Taiwan, 4 names).
@@ -280,6 +284,9 @@ Each step follows the usual pattern:
    - **Moved:**
      - `StreamBars` to step 4, where it is first read.
      - Postgres tuning to just before the backfill: it restarts Postgres, and its settings depend on the backfill's size.
+   - **2003 start** (PR after #72): nothing before 2003-01-01 is kept. Every daily writer drops older bars and
+     dividends (`calendar.BeforeHistoryStart`), whole-history downloads ask FMP from 2003, and the check, the backfill
+     and the dividend calendar pause for a day when FMP refuses a request (`ErrFMPRefused`).
    - **Part C moved to step 5**, where it is first read.
      - All 45 benchmark ETFs viz reads (SPY, VNQ, XLRE, RSP, IWM, TLT, the Sigma groups) are already alert listings
        with bars, measured 2026-12-17.
@@ -289,7 +296,8 @@ Each step follows the usual pattern:
      - They need calendars of their own. Bitcoin trades every day (1,766 weekend bars), which the stock rule
        (`calendar.WeekendDuplicates`) would drop; FX has stray weekend bars.
      - Free-text symbols typed into viz's pickers are decided with them.
-2. **The backfill.** Every listing's whole FMP history, then `VACUUM ANALYZE`.
+2. **The backfill.** Every listing's history since 2003, then `VACUUM ANALYZE`. If FMP refuses a request (its
+   bandwidth limit), the backfill stops there and leaves FMP alone for a day, so the daily jobs keep their allowance.
    - Before it: count the live alerts whose readings will change (monthly loads, history-aware operands).
      Counted 2026-12-17 (the alert loaders read daily 365 days, hourly 90, weekly 2,000 and monthly 11,000):
      - 175 alerts: 59 weekly, 58 daily, 58 hourly, no monthly;

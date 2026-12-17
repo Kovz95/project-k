@@ -1024,9 +1024,10 @@ type scanHistoryBarsKey struct{}
 // whatever the database holds).
 type scanSinceKey struct{}
 
-// allHistorySince, given as scanSinceKey, reads every stored bar: before FMP's
-// first day for any listing (it was 1990 until the database held 2021-03-01 on,
-// which the backfill to full history changes: reit-viz/docs/one-price-source-plan.md).
+// allHistorySince, given as scanSinceKey, reads every stored bar: before the
+// database's first day (calendar.HistoryStartDay, 2003). It was 1990 until the
+// database held 2021-03-01 on, which the backfill changes
+// (reit-viz/docs/one-price-source-plan.md).
 var allHistorySince = time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // scanRequiredHistoryBars is the largest history any plain or mixed-group

@@ -328,7 +328,8 @@ func rewriteHistory(ctx context.Context, store priceStore, exchange, ticker stri
 
 // dividendArgs turns FMP's dividend rows into the bulk upsert's columns: one row
 // per ticker and ex-dividend date (the last given wins), none without a date or
-// an amount. symbolOf gives a row's ticker.
+// an amount, and none before the database's first day (calendar.HistoryStartDay,
+// as the bars). symbolOf gives a row's ticker.
 func dividendArgs(rows []DividendRow, symbolOf func(DividendRow) string) db.BulkUpsertDividendsParams {
 	var arg db.BulkUpsertDividendsParams
 	opt := func(s string) pgtype.Date {
@@ -346,7 +347,7 @@ func dividendArgs(rows []DividendRow, symbolOf func(DividendRow) string) db.Bulk
 		if amount == 0 {
 			amount = r.Dividend
 		}
-		if ticker == "" || err != nil || amount == 0 {
+		if ticker == "" || err != nil || amount == 0 || calendar.BeforeHistoryStart(ex) {
 			continue
 		}
 		key := ticker + " " + r.Date
