@@ -22,6 +22,8 @@ export interface Manifest {
   format: 1;
   /** The store's clock at the start of the last complete sync: the next asks for changes since (less a margin). */
   cursor: string | null;
+  /** A first sync's clock, kept until it finishes: one that failed part way goes on from it. */
+  started?: string | null;
   tickers: Record<string, TickerEntry>;
 }
 

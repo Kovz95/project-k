@@ -239,7 +239,7 @@ test("a write that commits late is still read: the margin", async () => {
   assertSame(store2, src2);
 });
 
-test("a sync that fails part way keeps its cursor, and the next one finishes the job", async () => {
+test("a first sync that fails part way goes on from where it was, and only then sets its cursor", async () => {
   const src = new MemStore();
   seed(src, ["AAA", "BBB", "CCC", "DDD"]);
   const store = new BarStore(tmpDir());
@@ -248,10 +248,19 @@ test("a sync that fails part way keeps its cursor, and the next one finishes the
   src.stream = async (...a) => { if (++calls === 2) throw new Error("Envoy went away"); return real(...a); };
   await assert.rejects(syncBars(store, src, { batch: 2, pauseMs: 0 }), /Envoy/);
   assert.equal(store.read().cursor, null);
+  assert.deepEqual(Object.keys(store.read().tickers).sort(), ["AAA", "BBB"]);
+  // Meanwhile one of the tickers already read changes.
+  src.clock += 30 * 60_000;
+  src.write("AAA", "daily", 12030, bar(30));
   src.stream = real;
-  const r = await syncBars(store, src, { batch: 2, pauseMs: 0 });
+  const r = await syncBars(new BarStore(store.dir), src, { batch: 2, pauseMs: 0 });
   assert.equal(r.kind, "first");
-  assertSame(store, src);
+  assert.equal(r.whole, 2, "only the two it hadn't read");
+  assert.equal(r.changed, 2);
+  const again = new BarStore(store.dir);
+  assert.ok(again.read().cursor);
+  assert.equal(again.read().started, null);
+  assertSame(again, src);
 });
 
 test("the check finds a damaged file, rows the copy lacks, and a renamed ticker, and repairs them", async () => {

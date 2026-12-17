@@ -114,11 +114,16 @@ async function syncOnce(store: BarStore, source: BarSource, opts: SyncOptions): 
   const m = store.read();
   const first = !m.cursor;
   const list = await source.tickers(first ? undefined : new Date(Date.parse(m.cursor!) - o.marginMs));
+  // What the copy holds is current as of `base`: the cursor, or the clock of a first sync that failed part
+  // way, whose tickers then need only what was written since. A first sync notes its clock before reading.
+  const base = m.cursor ?? m.started ?? null;
+  if (first && !m.started) { m.started = list.asOf.toISOString(); store.saveManifest(); }
+  const since = base ? new Date(Date.parse(base) - o.marginMs) : undefined;
   const whole: string[] = [];
   const changed: string[] = [];
   for (const t of list.tickers) {
     const held = m.tickers[t.ticker];
-    if (first || !held || held.v !== t.version) whole.push(t.ticker);
+    if (!since || !held || held.v !== t.version) whole.push(t.ticker);
     else changed.push(t.ticker);
   }
   let rowsRead = 0;
@@ -134,7 +139,6 @@ async function syncOnce(store: BarStore, source: BarSource, opts: SyncOptions): 
   o.log?.(`${first ? "first sync" : "sync"}: ${list.tickers.length} tickers, ${whole.length} whole, ${changed.length} changed`);
 
   // Changed tickers: only the rows written since, merged in. One whose version moved meanwhile is read whole.
-  const since = first ? undefined : new Date(Date.parse(m.cursor!) - o.marginMs);
   const again: string[] = [];
   for (let i = 0; i < changed.length; i += o.batch) {
     if (o.stop?.()) throw new Error("stopped");
@@ -161,6 +165,7 @@ async function syncOnce(store: BarStore, source: BarSource, opts: SyncOptions): 
   removed += wholeList.filter((t) => before.has(t) && !store.read().tickers[t]).length;
 
   store.read().cursor = list.asOf.toISOString();
+  store.read().started = null;
   store.saveManifest();
   return {
     startedAt: new Date(t0).toISOString(), tookMs: Date.now() - t0, kind: first ? "first" : "changes",

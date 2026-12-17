@@ -215,6 +215,15 @@ first line still names the Next file they came from. How it fits together:
     - Most level changes were the alert database's: after a split its worker downloaded only the last 750 bars again. It
       now downloads the whole history (since 2003: nothing older is kept), and a monthly history check in the worker repairs what was stored before
       (`stockalert/apps/scheduler/internal/price/history.go`, `history_check.go`; see `stockalert/Claude.md`).
+  - **The copy of the store** (`reit-viz/docs/one-price-source-plan.md` step 4): `server/bars/` keeps every ticker's
+    daily, weekly and monthly bars and dividends from the alert price database on viz's disk (`BARS_DIR`, `/state/bars`
+    in the container, not backed up). Nothing reads it yet; step 5 moves the Yahoo readers onto it.
+    - One file per ticker and kind (`format.ts`: raw typed arrays), and a manifest (`store.ts`).
+    - `sync.ts` syncs every 15 minutes through PriceService's `GetBarTickers` / `StreamBars`
+      (`price_ticker_changes`: changed rows merged; a moved history version read whole). It checks every Saturday
+      through `GetBarDigests` and repairs what differs.
+    - Production only, unless `BARS_MIRROR=1`.
+    - Check: `verify-prod.yml what=bars`. Tests: `bars-mirror`.
   - Tests: `condition-bridge`, `inbox-screens` and `screener-alert-conditions`
     (`npx tsx --test reit-viz/scripts/<name>.test.ts`).
 - The Inbox pop-out (`reit-viz/docs/inbox-popout-plan.md`): `?popout=inbox`
