@@ -14,12 +14,12 @@
 // entry differs on one of the last KEEP bars of a series, on a bar that moved.
 //   node scripts/build-engine.mjs
 //   VIZ_PASSWORD=… npx tsx --tsconfig tsconfig.json scripts/indicators-check.ts [base] [--names 40]
-//   … scripts/indicators-check.ts --local      (the fixture's own bars, no prod: a dry run)
+//   … scripts/indicators-check.ts --local      (the fixtures' own bars, the cent-priced set too, no prod: a dry run)
 import fs from "node:fs";
 import path from "node:path";
 import { engineReadyNode } from "../server/engine";
 import { engineSeries, type EngineBars } from "@/lib/engine/index";
-import { CASES, KEEP, bridgeSeries, caseOf, ratioOf, weeklyOf } from "./indicator-parity-fixture";
+import { CASES, KEEP, bridgeSeries, caseOf, ratioOf, tickSeries, weeklyOf } from "./indicator-parity-fixture";
 import type { FixtureSeries } from "./condition-bridge-fixture";
 
 const args = process.argv.slice(2);
@@ -93,7 +93,7 @@ async function main(): Promise<void> {
   await engineReadyNode();
   const daily: FixtureSeries[] = [];
   let failed = 0;
-  if (LOCAL) daily.push(...bridgeSeries());
+  if (LOCAL) daily.push(...bridgeSeries(), tickSeries());
   else {
     await signIn();
     const list: unknown[] = await getJson("/api/tickers");

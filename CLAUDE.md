@@ -429,6 +429,9 @@ with copies. Step 2 (the bridge) is done; nothing reads it yet.
   (`server/engine.ts`) in Node. Its heap is capped at 40 MB a thread.
 - A frozen price has no reading in the engine (E1, `stockalert/indicator/frozen.go`; live in alerts since 2026-12-17).
   Charts' TypeScript still holds a value there until Charts reads the engine.
+- Charts' SAR and Williams %R are TA-Lib's arithmetic step for step, so a tie on cent prices goes the engine's way;
+  `engine.test` holds them to the engine bit for bit. The parity fixture's cent-priced set (`tickSeries`) is there for
+  ties.
 - Tests: `npx tsx --tsconfig tsconfig.json --test scripts/engine.test.ts`, which holds the WebAssembly build to the parity
   fixture.
 - Check on prod: `verify-prod.yml what=indicators` (`scripts/indicators-check.ts`; `--local` runs on the fixture's

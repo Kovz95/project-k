@@ -329,7 +329,7 @@ func strconvQuote(s string) string {
 
 // The Charts side: for every expression the list calls `same`, the engine on only the bars RequiredBars loads gives,
 // on the last bars, the number Charts draws from the first bar (testdata/indicator_parity.json, from Charts' own
-// code, on 900-bar histories). An expression that needs more bars than they hold, or every bar, is the parity test's.
+// code, on 900-bar histories and the 1,200-bar cent-priced set). An expression that needs more bars than they hold, or every bar, is the parity test's.
 func TestRequiredBarsGiveWhatChartsDraws(t *testing.T) {
 	const last = 5
 	raw, err := os.ReadFile("testdata/indicator_parity.json")
@@ -341,12 +341,15 @@ func TestRequiredBarsGiveWhatChartsDraws(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, data := loadVizParity(t)
-	ratio := &indicator.OHLCV{Dates: f.Ratio.Dates}
-	for _, b := range f.Ratio.Bars {
-		ratio.Open, ratio.High, ratio.Low = append(ratio.Open, b[0]), append(ratio.High, b[1]), append(ratio.Low, b[2])
-		ratio.Close, ratio.Volume = append(ratio.Close, b[3]), append(ratio.Volume, b[4])
+	// The pair and the cent-priced set, in the fixture's order; the weekly set is too short to load less than all of it.
+	for _, ps := range []paritySeries{f.Ratio, f.Ticks} {
+		d := &indicator.OHLCV{Dates: ps.Dates}
+		for _, b := range ps.Bars {
+			d.Open, d.High, d.Low = append(d.Open, b[0]), append(d.High, b[1]), append(d.Low, b[2])
+			d.Close, d.Volume = append(d.Close, b[3]), append(d.Volume, b[4])
+		}
+		data = append(data, d)
 	}
-	data = append(data, ratio) // the weekly set is too short to load less than all of it
 
 	rawCat, err := os.ReadFile("../../reit-viz/shared/indicatorCatalog.json")
 	if err != nil {
