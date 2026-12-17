@@ -19,6 +19,9 @@ import (
 // high and low are then the close and volume is 0, as on Charts' lines drawn from closes.
 const Columns = 5
 
+// MemoryLimit is the heap the engine keeps itself under in a browser thread (debug.SetMemoryLimit).
+const MemoryLimit = 40 << 20
+
 // Engine computes expressions on bars, keeping each expression's parse.
 type Engine struct {
 	eval *expr.Evaluator

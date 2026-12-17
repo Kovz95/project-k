@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/binary"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall/js"
@@ -11,6 +12,10 @@ import (
 
 // The browser's door (reit-viz/client/src/lib/engine). Each function returns null, or the error as text.
 func main() {
+	// The plan's budget is 64 MB a thread (G1). WebAssembly memory grows and never shrinks, so the collector runs before
+	// the heap passes this rather than letting a big batch grow it for good. Callers send big batches in parts
+	// (lib/engine's engineBatch).
+	debug.SetMemoryLimit(MemoryLimit)
 	eng := NewEngine()
 	// vizEngineSeries(expression, bars Uint8Array (Columns or 1 columns of n), n, out Uint8Array)
 	js.Global().Set("vizEngineSeries", js.FuncOf(func(_ js.Value, args []js.Value) any {

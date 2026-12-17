@@ -1,0 +1,159 @@
+// The one indicator library's door (docs/one-indicator-library-plan.md step 2): the alert engine, built as WebAssembly
+// (scripts/build-engine.mjs), gives the alert engine's numbers here as it does in the alert services.
+//   node scripts/build-engine.mjs && npx tsx --tsconfig tsconfig.json --test scripts/engine.test.ts
+import { before, test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { engineReadyNode } from "../server/engine";
+import {
+  BATCH_VALUES,
+  engineBatch,
+  engineBatchCloses,
+  engineLine,
+  engineMemoryBytes,
+  engineSeries,
+  type EngineBars,
+} from "@/lib/engine/index";
+
+const TESTDATA = path.resolve(import.meta.dirname, "../../stockalert/expr/testdata");
+type Series = { name: string; dates: string[]; bars: number[][] };
+type Case = { id: string; expression: string; charts: string; values: (number | null)[][]; sparse?: true };
+const parity: { keep: number; ratio: Series; weekly: Series; cases: Case[] } = JSON.parse(
+  fs.readFileSync(path.join(TESTDATA, "indicator_parity.json"), "utf8"),
+);
+const bridge: Series[] = JSON.parse(fs.readFileSync(path.join(TESTDATA, "viz_parity.json"), "utf8")).series;
+const catalog: { entries: { id: string; status: string }[] } = JSON.parse(
+  fs.readFileSync(path.resolve(import.meta.dirname, "../shared/indicatorCatalog.json"), "utf8"),
+);
+
+const barsOf = (s: Series): EngineBars => ({
+  open: s.bars.map((b) => b[0]),
+  high: s.bars.map((b) => b[1]),
+  low: s.bars.map((b) => b[2]),
+  close: s.bars.map((b) => b[3]),
+  volume: s.bars.map((b) => b[4]),
+});
+const same = (a: ArrayLike<number>, b: ArrayLike<number>) =>
+  a.length === b.length && Array.from(a).every((x, i) => Object.is(x, b[i]) || x === b[i]);
+
+before(async () => {
+  await engineReadyNode();
+});
+
+// The rule stockalert/expr/indicator_parity_test.go holds the native engine to: an entry the list calls `same` agrees
+// with Charts' line to 1e-6 (1e-3 on the short weekly set), one it calls `differs` disagrees somewhere. Holding the
+// WebAssembly build to the same fixture shows it is the same engine.
+test("the WebAssembly engine draws what the list says, as the native engine does", () => {
+  const status = new Map(catalog.entries.map((e) => [e.id, e.status]));
+  const series = [...bridge, parity.ratio, parity.weekly].map(barsOf);
+  const agree = new Map<string, boolean>();
+  const first = new Map<string, string>();
+  for (const c of parity.cases) {
+    series.forEach((bars, i) => {
+      let got: Float64Array;
+      try {
+        got = engineSeries(c.expression, bars);
+      } catch {
+        got = new Float64Array(bars.close.length).fill(Number.NaN); // too few bars for some TA-Lib functions
+      }
+      const want = c.values[i];
+      const tail = got.subarray(got.length - want.length);
+      const rel = i === series.length - 1 ? 1e-3 : 1e-6;
+      want.forEach((w, k) => {
+        if (w === null) return;
+        const e = tail[k];
+        const ok = Number.isFinite(e) && Math.abs(e - w) <= 1e-9 + rel * Math.abs(w);
+        if (!agree.has(c.id)) agree.set(c.id, true);
+        if (!ok && agree.get(c.id)) {
+          agree.set(c.id, false);
+          first.set(c.id, `${c.expression} on series ${i}, ${want.length - k} bars from the end: engine ${e}, Charts ${w}`);
+        }
+      });
+    });
+  }
+  const wrong: string[] = [];
+  for (const [id, ok] of agree) {
+    const st = status.get(id);
+    if (st === "same" && !ok) wrong.push(`${id} is \`same\`, but ${first.get(id)}`);
+    if (st === "differs" && ok) wrong.push(`${id} is \`differs\`, but every case agrees`);
+  }
+  assert.deepEqual(wrong, []);
+  assert.ok(agree.size >= 60, `only ${agree.size} entries compared`);
+});
+
+test("closes alone are bars whose open, high and low are the close, with no volume", () => {
+  const closes = barsOf(bridge[0]).close;
+  const flat: EngineBars = { open: closes, high: closes, low: closes, close: closes, volume: closes.map(() => 0) };
+  for (const e of ["rsi(14)", "atr(14)", "bbands(20, 2, type='upper')", "willr(14)"]) {
+    assert.ok(same(engineSeries(e, closes), engineSeries(e, flat)), e);
+  }
+});
+
+test("a line is the engine's series, null where it has no reading", () => {
+  const bars = barsOf(bridge[1]);
+  const s = engineSeries("sma(20)", bars);
+  const l = engineLine("sma(20)", bars);
+  assert.equal(l.length, s.length);
+  assert.equal(l[0], null);
+  assert.equal(l[l.length - 1], s[s.length - 1]);
+});
+
+test("a batch is each series on its own, also when it goes in parts", () => {
+  const all = bridge.map(barsOf);
+  const many: EngineBars[] = [];
+  let total = 0;
+  for (let k = 0; total < BATCH_VALUES * 1.5; k++) {
+    const b = all[k % all.length], from = (k * 37) % 300, to = b.close.length - ((k * 11) % 200);
+    const cut = (c: ArrayLike<number>) => Array.from(c).slice(from, to);
+    many.push({ open: cut(b.open), high: cut(b.high), low: cut(b.low), close: cut(b.close), volume: cut(b.volume) });
+    total += 5 * (to - from);
+  }
+  for (const e of ["bbands(20, 2, type='lower')", "mfi(14)", "zscore(rsi(14), lookback=20)"]) {
+    const got = engineBatch(e, many);
+    many.forEach((b, k) => assert.ok(same(got[k], engineSeries(e, b)), `${e}, series ${k}`));
+  }
+  // Closes over BATCH_VALUES go in several calls; one series longer than a part goes alone.
+  const long = Array.from({ length: 3 }, (_, k) => {
+    const c = all[k].close;
+    return Array.from({ length: Math.floor(BATCH_VALUES * 0.6) }, (_, i) => c[i % c.length] * (1 + i / 1e6));
+  });
+  const huge = [Array.from({ length: BATCH_VALUES + 1000 }, (_, i) => 100 + Math.sin(i / 50) * 10), ...long];
+  const got = engineBatchCloses("ema(50)", huge);
+  huge.forEach((c, k) => assert.ok(same(got[k], engineSeries("ema(50)", c)), `closes series ${k}`));
+});
+
+test("what has no line is refused, with why", () => {
+  const bars = barsOf(bridge[0]);
+  assert.throws(() => engineSeries("close - sma(20)", bars), /arithmetic/);
+  assert.throws(() => engineSeries("30", bars), /number/);
+  assert.throws(() => engineSeries("rsi(14)[-2]", bars), /index/);
+  assert.throws(() => engineSeries("no_such_function(3)", bars), /no_such_function/);
+  // A series the engine can't compute (RSI on three bars) names itself: the batch throws, or with onError that line
+  // is all NaN and the rest are computed.
+  const short: EngineBars = { open: [10, 11, 10.5], high: [10.2, 11.1, 10.9], low: [9.9, 10.8, 10.4], close: [10.1, 11, 10.5], volume: [5, 6, 7] };
+  assert.throws(() => engineBatch("rsi(14)", [bars, short]), /series 1: .*too short/);
+  const errs: number[] = [];
+  const lines = engineBatch("rsi(14)", [bars, short, bars], (k) => errs.push(k));
+  assert.deepEqual(errs, [1]);
+  assert.ok(Array.from(lines[1]).every(Number.isNaN));
+  assert.ok(same(lines[2], engineSeries("rsi(14)", bars)));
+});
+
+// E1: a frozen price has no reading (stockalert/indicator/frozen.go), here as in the alerts.
+test("a frozen price has no RSI, and reads again when it moves", () => {
+  const c = barsOf(bridge[0]).close.slice(0, 300);
+  const frozen = [...c, ...Array(250).fill(c[c.length - 1]), ...c.slice(0, 20).map((x) => (x * c[c.length - 1]) / c[0])];
+  const v = engineSeries("rsi(14)", frozen);
+  assert.ok(Number.isFinite(v[299]));
+  assert.equal(v.slice(300 + 15, 550).filter(Number.isFinite).length, 0);
+  assert.ok(Number.isFinite(v[v.length - 1]));
+});
+
+test("the engine's memory stays inside the plan's 64 MB a thread", () => {
+  const all = bridge.map(barsOf);
+  const series = Array.from({ length: 400 }, (_, k) => all[k % all.length]);
+  for (const e of ["rsi(14)", "bbands(20, 2, type='upper')", "percentile(252, 50)", "hma(20, input=rsi(14))"]) engineBatch(e, series);
+  const mb = engineMemoryBytes() / 2 ** 20;
+  assert.ok(mb < 64, `${mb.toFixed(1)} MB`);
+});

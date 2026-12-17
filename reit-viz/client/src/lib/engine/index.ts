@@ -77,17 +77,60 @@ export function engineLine(expression: string, bars: EngineBars | ArrayLike<numb
   return Array.from(engineSeries(expression, bars), (v) => (Number.isNaN(v) ? null : v));
 }
 
-/** One expression on many closes-only series in one call into the engine. */
-export function engineBatchCloses(expression: string, series: ArrayLike<number>[]): Float64Array[] {
+/** Values sent into the engine in one batch call, at most: 4 MB of closes, or 820 kB of each of five columns. A bigger
+ *  batch goes in parts, so a thread's engine memory stays inside the plan's 64 MB (G1). A series longer than this goes
+ *  alone. */
+export const BATCH_VALUES = 1 << 19;
+
+/** Told of each series the engine couldn't compute (index into the batch, the engine's reason); its line is all NaN. */
+export type BatchErrors = (series: number, message: string) => void;
+
+function batch(expression: string, series: (EngineBars | ArrayLike<number>)[], cols: 1 | 5, onError?: BatchErrors): Float64Array[] {
   if (!batchFn) throw new Error("the engine isn't started: await engineReady() first");
-  const lens = Int32Array.from(series, (s) => s.length);
-  const total = lens.reduce((a, b) => a + b, 0);
-  const f = new Float64Array(total);
-  let at = 0;
-  for (const s of series) { f.set(s, at); at += s.length; }
-  const out = new Float64Array(total);
-  const err = batchFn(expression, new Uint8Array(f.buffer), new Uint8Array(lens.buffer), 1, new Uint8Array(out.buffer));
-  if (err) throw new Error(`${expression}: ${err}`);
-  at = 0;
-  return Array.from(lens, (n) => out.subarray(at, (at += n)));
+  const lens = series.map((s) => ("close" in s ? s.close.length : s.length));
+  const out: Float64Array[] = [];
+  for (let from = 0; from < series.length; ) {
+    let to = from, values = 0;
+    while (to < series.length && (to === from || values + cols * lens[to] <= BATCH_VALUES)) values += cols * lens[to++];
+    const part = lens.slice(from, to);
+    const total = part.reduce((a, b) => a + b, 0);
+    const f = new Float64Array(cols * total);
+    let at = 0;
+    for (let k = from; k < to; k++) {
+      const s = series[k], n = lens[k];
+      if (cols === 1) f.set(s as ArrayLike<number>, at);
+      else {
+        const b = s as EngineBars;
+        [b.open, b.high, b.low, b.close, b.volume].forEach((c, j) => f.set(c, at + j * n));
+      }
+      at += cols * n;
+    }
+    const res = new Float64Array(total);
+    const err = batchFn(expression, new Uint8Array(f.buffer), new Uint8Array(Int32Array.from(part).buffer), cols, new Uint8Array(res.buffer));
+    if (err) {
+      // "series 3: …; series 7: …", numbered within this part
+      const parts = err.split(/; (?=series \d+: )/).map((p) => /^series (\d+): ([\s\S]*)$/.exec(p));
+      if (!onError || parts.some((m) => !m)) {
+        throw new Error(`${expression}: ${err.replace(/series (\d+)/g, (_, k) => `series ${Number(k) + from}`)}`);
+      }
+      for (const m of parts) onError(Number(m![1]) + from, m![2]);
+    }
+    at = 0;
+    for (const n of part) out.push(res.subarray(at, (at += n)));
+    from = to;
+  }
+  return out;
+}
+
+/**
+ * One expression on many series of bars (each a stock's, or a pair's ratio candles), in as few calls as fit. A series
+ * the engine can't compute throws, or with onError is all NaN and reported there.
+ */
+export function engineBatch(expression: string, series: EngineBars[], onError?: BatchErrors): Float64Array[] {
+  return batch(expression, series, 5, onError);
+}
+
+/** One expression on many closes-only series (open, high and low = the close, no volume). */
+export function engineBatchCloses(expression: string, series: ArrayLike<number>[], onError?: BatchErrors): Float64Array[] {
+  return batch(expression, series, 1, onError);
 }
