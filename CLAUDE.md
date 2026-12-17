@@ -413,6 +413,27 @@ trading night by comparing every pair, with each stock's own reading against cas
   Direction Ranks is which way it points now.
 - Tests: `npx tsx --tsconfig tsconfig.json --test scripts/signals.test.ts` and `scripts/direction-ranks.test.ts`.
 
+## One indicator library
+
+`reit-viz/docs/one-indicator-library-plan.md`. The alert engine (`stockalert/indicator`, `stockalert/expr`) is also built
+as WebAssembly for viz, so that Charts, the research pages and viz's server jobs compute every indicator with it, not
+with copies. Step 2 (the bridge) is done; nothing reads it yet.
+- `stockalert/apps/engine_wasm` is the module: `engine.go` is portable and tested natively, `engine_js.go` is the
+  browser's door.
+- `reit-viz/scripts/build-engine.mjs` builds `client/src/lib/engine/engine.wasm` and copies Go's `wasm_exec.js` (both
+  gitignored). npm's `predev` and `prebuild` run it, and CI sets up Go for it. Without Go it warns and keeps an earlier
+  build.
+- `client/src/lib/engine` offers `engineSeries(expr, bars | closes)`, `engineLine`, and `engineBatch` /
+  `engineBatchCloses`. A batch is sent in parts of `BATCH_VALUES`; with `onError`, a series the engine can't compute is
+  NaN. Start the engine once per thread: `engineReady()` (`./browser`) in the browser and workers, `engineReadyNode()`
+  (`server/engine.ts`) in Node. Its heap is capped at 40 MB a thread.
+- A frozen price has no reading in the engine (E1, `stockalert/indicator/frozen.go`; live in alerts since 2026-12-17).
+  Charts' TypeScript still holds a value there until Charts reads the engine.
+- Tests: `npx tsx --tsconfig tsconfig.json --test scripts/engine.test.ts`, which holds the WebAssembly build to the parity
+  fixture.
+- Check on prod: `verify-prod.yml what=indicators` (`scripts/indicators-check.ts`; `--local` runs on the fixture's
+  bars). It compares Charts' TypeScript with the engine on prod's bars and prints counts only.
+
 ## Local
 
 - `stockalert/.env` (gitignored) sets `COMPOSE_PROJECT_NAME=stock-market-alert-app`,

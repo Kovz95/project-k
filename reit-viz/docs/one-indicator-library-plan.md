@@ -219,12 +219,12 @@ Charts reads the engine (step 3).
 ## 5. Build steps (with L1, E1, R1, G1)
 
 1. **The trial: done 2026-12-17, go** (§2.5).
-2. **The bridge for real:**
-   - the module and its tests;
-   - the build in CI and in development;
-   - loading in the browser, in workers and in Node;
-   - `batch`;
-   - the engine's memory capped;
+2. **The bridge for real** (**done 2026-12-17**, PRs #83 and #84):
+   - the module and its tests (`scripts/engine.test.ts` holds the WebAssembly build to the parity fixture);
+   - the build in CI and in development (`build-engine.mjs`, npm's `predev` and `prebuild`);
+   - loading in the browser, in workers and in Node (`lib/engine/browser.ts`, `server/engine.ts`);
+   - `batch`, of closes or of bars, sent in parts;
+   - the engine's memory capped (40 MB of heap a thread);
    - `what=indicators`, comparing the TypeScript with the engine on prod's bars;
    - E1 in Go, on its own: a frozen window has no reading, with the alerts it changes listed before it ships
      (**done 2026-12-17**: it changes none, §2.3);

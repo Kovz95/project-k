@@ -1,0 +1,136 @@
+// The one indicator library (docs/one-indicator-library-plan.md): the alert engine's Go code (stockalert/indicator
+// and the condition language stockalert/expr), compiled to WebAssembly by scripts/build-engine.mjs. Every indicator
+// viz computes is to come through here, so Charts, the research pages and the alerts read one copy of the maths.
+//
+// Start it once per thread: engineReady() (./browser) in the browser and its workers, startEngine() with a compiled
+// module anywhere (Node reads the file). Then engineSeries() is synchronous.
+import "./wasm_exec.js";
+
+/** Bars as the engine reads them. A caller with closes only passes the closes alone. */
+export interface EngineBars {
+  open: ArrayLike<number>;
+  high: ArrayLike<number>;
+  low: ArrayLike<number>;
+  close: ArrayLike<number>;
+  volume: ArrayLike<number>;
+}
+
+type SeriesFn = (expression: string, bars: Uint8Array, n: number, out: Uint8Array) => string | null;
+type BatchFn = (expression: string, bars: Uint8Array, lens: Uint8Array, cols: number, out: Uint8Array) => string | null;
+
+let started: Promise<void> | null = null;
+let memory: WebAssembly.Memory | null = null;
+let seriesFn: SeriesFn | null = null;
+let batchFn: BatchFn | null = null;
+
+/** Starts the engine in this thread from a compiled module (once; later calls return the first start). */
+export function startEngine(module: WebAssembly.Module): Promise<void> {
+  started ??= (async () => {
+    const g = globalThis as any;
+    const go = new g.Go();
+    const instance = await WebAssembly.instantiate(module, go.importObject);
+    memory = instance.exports.mem as WebAssembly.Memory;
+    void go.run(instance); // runs main() until it waits for calls; the functions are set by then
+    if (!g.vizEngineReady) throw new Error("the engine didn't start");
+    seriesFn = g.vizEngineSeries;
+    batchFn = g.vizEngineBatch;
+  })();
+  return started;
+}
+
+export function engineStarted(): boolean {
+  return seriesFn != null;
+}
+
+/** The engine's memory in this thread, in bytes. */
+export function engineMemoryBytes(): number {
+  return memory?.buffer.byteLength ?? 0;
+}
+
+function columns(bars: EngineBars | ArrayLike<number>): { bytes: Uint8Array; n: number } {
+  if (!("close" in bars)) {
+    const f = bars instanceof Float64Array ? bars : Float64Array.from(bars);
+    return { bytes: new Uint8Array(f.buffer, f.byteOffset, f.byteLength), n: f.length };
+  }
+  const n = bars.close.length;
+  const f = new Float64Array(5 * n);
+  [bars.open, bars.high, bars.low, bars.close, bars.volume].forEach((c, k) => f.set(c, k * n));
+  return { bytes: new Uint8Array(f.buffer), n };
+}
+
+/**
+ * One expression's line on the bars, in the alert engine's words ("rsi(14)", "bbands(20, 2, type='upper')",
+ * "zscore(rsi(14), lookback=20)"): every bar's reading, NaN where there is none.
+ */
+export function engineSeries(expression: string, bars: EngineBars | ArrayLike<number>): Float64Array {
+  if (!seriesFn) throw new Error("the engine isn't started: await engineReady() first");
+  const { bytes, n } = columns(bars);
+  const out = new Float64Array(n);
+  if (n === 0) return out;
+  const err = seriesFn(expression, bytes, n, new Uint8Array(out.buffer));
+  if (err) throw new Error(`${expression}: ${err}`);
+  return out;
+}
+
+/** engineSeries, as the research pages' (number | null)[] lines: null where there is no reading. */
+export function engineLine(expression: string, bars: EngineBars | ArrayLike<number>): (number | null)[] {
+  return Array.from(engineSeries(expression, bars), (v) => (Number.isNaN(v) ? null : v));
+}
+
+/** Values sent into the engine in one batch call, at most: 4 MB of closes, or 820 kB of each of five columns. A bigger
+ *  batch goes in parts, so a thread's engine memory stays inside the plan's 64 MB (G1). A series longer than this goes
+ *  alone. */
+export const BATCH_VALUES = 1 << 19;
+
+/** Told of each series the engine couldn't compute (index into the batch, the engine's reason); its line is all NaN. */
+export type BatchErrors = (series: number, message: string) => void;
+
+function batch(expression: string, series: (EngineBars | ArrayLike<number>)[], cols: 1 | 5, onError?: BatchErrors): Float64Array[] {
+  if (!batchFn) throw new Error("the engine isn't started: await engineReady() first");
+  const lens = series.map((s) => ("close" in s ? s.close.length : s.length));
+  const out: Float64Array[] = [];
+  for (let from = 0; from < series.length; ) {
+    let to = from, values = 0;
+    while (to < series.length && (to === from || values + cols * lens[to] <= BATCH_VALUES)) values += cols * lens[to++];
+    const part = lens.slice(from, to);
+    const total = part.reduce((a, b) => a + b, 0);
+    const f = new Float64Array(cols * total);
+    let at = 0;
+    for (let k = from; k < to; k++) {
+      const s = series[k], n = lens[k];
+      if (cols === 1) f.set(s as ArrayLike<number>, at);
+      else {
+        const b = s as EngineBars;
+        [b.open, b.high, b.low, b.close, b.volume].forEach((c, j) => f.set(c, at + j * n));
+      }
+      at += cols * n;
+    }
+    const res = new Float64Array(total);
+    const err = batchFn(expression, new Uint8Array(f.buffer), new Uint8Array(Int32Array.from(part).buffer), cols, new Uint8Array(res.buffer));
+    if (err) {
+      // "series 3: …; series 7: …", numbered within this part
+      const parts = err.split(/; (?=series \d+: )/).map((p) => /^series (\d+): ([\s\S]*)$/.exec(p));
+      if (!onError || parts.some((m) => !m)) {
+        throw new Error(`${expression}: ${err.replace(/series (\d+)/g, (_, k) => `series ${Number(k) + from}`)}`);
+      }
+      for (const m of parts) onError(Number(m![1]) + from, m![2]);
+    }
+    at = 0;
+    for (const n of part) out.push(res.subarray(at, (at += n)));
+    from = to;
+  }
+  return out;
+}
+
+/**
+ * One expression on many series of bars (each a stock's, or a pair's ratio candles), in as few calls as fit. A series
+ * the engine can't compute throws, or with onError is all NaN and reported there.
+ */
+export function engineBatch(expression: string, series: EngineBars[], onError?: BatchErrors): Float64Array[] {
+  return batch(expression, series, 5, onError);
+}
+
+/** One expression on many closes-only series (open, high and low = the close, no volume). */
+export function engineBatchCloses(expression: string, series: ArrayLike<number>[], onError?: BatchErrors): Float64Array[] {
+  return batch(expression, series, 1, onError);
+}

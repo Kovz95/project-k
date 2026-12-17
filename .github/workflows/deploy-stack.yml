@@ -89,12 +89,20 @@ jobs:
           cache: npm
           cache-dependency-path: reit-viz/package-lock.json
       - run: npm ci --no-audit --no-fund
+      # The alert engine as WebAssembly (client/src/lib/engine, docs/one-indicator-library-plan.md): built from
+      # stockalert/ here, never committed. The type-check, its test and the build read it.
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: stockalert/go.work
+          cache-dependency-path: "stockalert/**/go.sum"
+      - name: Build the engine
+        run: node scripts/build-engine.mjs
       - name: Type-check
         # It needs about 2 GB, Node's own limit here: it ran out on 2026-12-11.
         env:
           NODE_OPTIONS: --max-old-space-size=4096
         run: npx tsc --noEmit -p tsconfig.json
-      - name: Tests (login, old-site redirects, cross-links, conditions carried to and from alerts, macro overlay, breadth universes, short interest, book correlations, price extension rules, daily ranks, time zone, price sources, the copy of the bars)
+      - name: Tests (login, old-site redirects, cross-links, conditions carried to and from alerts, macro overlay, breadth universes, short interest, book correlations, price extension rules, daily ranks, time zone, price sources, the copy of the bars, the engine)
         run: |
           set -e
           npx tsx scripts/auth.test.ts
@@ -125,6 +133,7 @@ jobs:
           npx tsx --test scripts/time-zone.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/price-sources.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/bars-mirror.test.ts
+          npx tsx --tsconfig tsconfig.json --test scripts/engine.test.ts
           npx tsx scripts/test-market-hours.ts
           npx tsx --tsconfig tsconfig.json --test scripts/daily-ranks.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/direction-ranks.test.ts

@@ -1,0 +1,121 @@
+// The alert engine built for viz (reit-viz/docs/one-indicator-library-plan.md): the indicator and condition code
+// the alert services run (stockalert/indicator, stockalert/expr), compiled to WebAssembly so Charts, viz's research
+// pages and its server jobs compute every indicator with it. This file is the part that doesn't depend on the
+// platform, so the Go gate tests it natively; engine_js.go is the browser's door.
+package main
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"math"
+
+	"stockalert/expr"
+	"stockalert/indicator"
+)
+
+// Columns is how bars cross into the engine: five float64 columns of n values each (open, high, low, close,
+// volume), one after the other, little-endian. A caller holding closes only sends that one column (cols 1): open,
+// high and low are then the close and volume is 0, as on Charts' lines drawn from closes.
+const Columns = 5
+
+// MemoryLimit is the heap the engine keeps itself under in a browser thread (debug.SetMemoryLimit).
+const MemoryLimit = 40 << 20
+
+// Engine computes expressions on bars, keeping each expression's parse.
+type Engine struct {
+	eval *expr.Evaluator
+	ops  map[string]*expr.Operand
+}
+
+func NewEngine() *Engine {
+	return &Engine{eval: expr.NewEvaluator(indicator.NewDefaultRegistry()), ops: map[string]*expr.Operand{}}
+}
+
+// Series is one expression's line on the bars, every bar's reading (NaN where there is none): what
+// PriceService.ComputeSeries computes for Charts' Alert indicator.
+func (e *Engine) Series(text string, data *indicator.OHLCV) ([]float64, error) {
+	op, ok := e.ops[text]
+	if !ok {
+		parsed, err := expr.ParseWholeOperand(text)
+		if err != nil {
+			return nil, fmt.Errorf("the engine can't read it: %w", err)
+		}
+		switch {
+		case parsed.ArithOp != "":
+			return nil, errors.New("arithmetic has no line: compute each side on its own")
+		case parsed.IsNum:
+			return nil, errors.New("a number, not a series")
+		case parsed.Specifier != -1:
+			return nil, errors.New("an index picks one bar: leave it out for the line")
+		}
+		e.ops[text], op = parsed, parsed
+	}
+	vals, err := e.eval.ComputeOperandSeries(data, op, nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(vals) != len(data.Close) {
+		return nil, fmt.Errorf("%d values for %d bars", len(vals), len(data.Close))
+	}
+	return vals, nil
+}
+
+// DecodeBars reads n bars of cols columns (Columns, or 1 for closes only) from raw.
+func DecodeBars(raw []byte, n, cols int) (*indicator.OHLCV, error) {
+	if cols != 1 && cols != Columns {
+		return nil, fmt.Errorf("%d columns: send %d, or the closes alone", cols, Columns)
+	}
+	if len(raw) < cols*n*8 {
+		return nil, fmt.Errorf("%d bytes for %d bars", len(raw), n)
+	}
+	col := func(k int) []float64 { return DecodeValues(raw[k*n*8:], n) }
+	if cols == 1 {
+		c := col(0)
+		return &indicator.OHLCV{Open: col(0), High: col(0), Low: col(0), Close: c, Volume: make([]float64, n)}, nil
+	}
+	return &indicator.OHLCV{Open: col(0), High: col(1), Low: col(2), Close: col(3), Volume: col(4)}, nil
+}
+
+// DecodeValues reads n float64s from raw.
+func DecodeValues(raw []byte, n int) []float64 {
+	out := make([]float64, n)
+	for i := range out {
+		out[i] = math.Float64frombits(binary.LittleEndian.Uint64(raw[i*8:]))
+	}
+	return out
+}
+
+// EncodeValues writes vals into raw as float64s.
+func EncodeValues(vals []float64, raw []byte) {
+	for i, v := range vals {
+		binary.LittleEndian.PutUint64(raw[i*8:], math.Float64bits(v))
+	}
+}
+
+// Batch computes one expression on many series laid end to end (each cols × its length), writing the lines end
+// to end into out. A series the engine can't compute is NaN, with its error in errs.
+func (e *Engine) Batch(text string, raw []byte, lens []int, cols int, out []byte) (errs map[int]string) {
+	in, at := 0, 0
+	for k, n := range lens {
+		data, err := DecodeBars(raw[in:], n, cols)
+		var vals []float64
+		if err == nil {
+			vals, err = e.Series(text, data)
+		}
+		if err != nil {
+			if errs == nil {
+				errs = map[int]string{}
+			}
+			errs[k] = err.Error()
+			vals = make([]float64, n)
+			for i := range vals {
+				vals[i] = math.NaN()
+			}
+		}
+		EncodeValues(vals, out[at:])
+		in += cols * n * 8
+		at += n * 8
+	}
+	return errs
+}
