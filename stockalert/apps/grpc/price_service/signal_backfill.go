@@ -112,7 +112,7 @@ func (s *Server) backfillSignals(ctx context.Context) error {
 	counts := backfillCounts{Triggers: len(triggers)}
 	var stored, archived []alertpkg.SignalFire
 	eval := alertpkg.NewEvaluator(indicator.NewDefaultRegistry())
-	all := context.WithValue(ctx, scanSinceKey{}, time.Date(1990, 1, 1, 0, 0, 0, 0, time.UTC))
+	all := context.WithValue(ctx, scanSinceKey{}, allHistorySince)
 	series := map[string]*indicator.OHLCV{}
 	load := func(a *db.Alert, tf string) *indicator.OHLCV {
 		t1, t2 := alertpkg.SignalTickers(a)

@@ -7,11 +7,13 @@ package main
 // did after being this far from their average. The maths is
 // stockalert/indicator/breadth; this file finds the members and their bars.
 //
-// Every request reads a panel of every ticker's whole daily history (closes,
-// plus highs, lows and volume for the averages that read them), held in memory
-// and refreshed in the background every 30 minutes (a request never waits for a
-// refresh, only for the first load). The table and the drill-down read the same
-// panel, so a group's percentile is the same number in both.
+// Every request reads a panel of every ticker's daily history since
+// breadthPanelSince (closes, plus highs, lows and volume for the averages that
+// read them), held in memory and refreshed in the background every 30 minutes
+// (a request never waits for a refresh, only for the first load). A refresh
+// reads again only the tickers price_ticker_changes says changed since the last
+// one. The table and the drill-down read the same panel, so a group's
+// percentile is the same number in both.
 
 import (
 	"context"
@@ -32,10 +34,22 @@ import (
 	"stockalert/indicator/breadth"
 )
 
+// breadthPanelSince: the panel holds every bar from here on. It is the
+// database's first day before the backfill to each ticker's whole FMP history
+// (reit-viz/docs/one-price-source-plan.md): the panel is in memory, and its
+// 14.9M bars already filled price_service's 1 GiB (2026-12-17), so the deeper
+// history stays out of it and Breadth's numbers don't change with it.
+var breadthPanelSince = time.Date(2021, 3, 1, 0, 0, 0, 0, time.UTC)
+
 const (
-	// breadthPanelSince: the panel holds every bar from here on (the database
-	// starts 2021-03-01).
-	breadthPanelSinceYear = 2000
+	// breadthChangesMargin: a refresh reads the tickers changed since the last
+	// load started, less this. price_ticker_changes.changed_at is the writing
+	// transaction's start, so a write that began before the last load and
+	// committed after it is still read.
+	breadthChangesMargin = 5 * time.Minute
+	// breadthChangedFull: when more than this share of the tickers changed, a
+	// refresh reads everything again: one scan is then cheaper.
+	breadthChangedFull = 0.5
 	// breadthPanelMaxAge: an older panel is reloaded in the background.
 	breadthPanelMaxAge = 30 * time.Minute
 	// breadthLoadTimeout bounds one panel load.
@@ -98,8 +112,13 @@ func f64s(v []float32) []float64 {
 
 type breadthPanel struct {
 	loadedAt time.Time
-	meta     map[string]breadthMeta
-	series   map[string]*panelSeries
+	// changesFrom: the next refresh reads the tickers changed since this
+	// (database time: this load's start less breadthChangesMargin).
+	changesFrom time.Time
+	meta        map[string]breadthMeta
+	series      map[string]*panelSeries
+	// changed: the tickers this load read again (-1: it read every ticker).
+	changed int
 }
 
 type breadthSpecStates struct {
@@ -135,7 +154,10 @@ func (s *Server) startBreadthLoad() {
 		ctx, cancel := context.WithTimeout(context.Background(), breadthLoadTimeout)
 		defer cancel()
 		start := time.Now()
-		p, err := s.loadBreadthPanel(ctx)
+		c.mu.Lock()
+		prev := c.panel
+		c.mu.Unlock()
+		p, err := s.loadBreadthPanel(ctx, prev)
 		c.mu.Lock()
 		c.err = err
 		if err == nil {
@@ -156,7 +178,8 @@ func (s *Server) startBreadthLoad() {
 		for _, ser := range p.series {
 			bars += len(ser.days)
 		}
-		s.logger.Info("breadth: panel loaded", "tickers", len(p.series), "bars", bars, "names", len(p.meta), "duration_ms", time.Since(start).Milliseconds())
+		s.logger.Info("breadth: panel loaded", "tickers", len(p.series), "bars", bars, "names", len(p.meta),
+			"full", p.changed < 0, "changed", max(p.changed, 0), "duration_ms", time.Since(start).Milliseconds())
 	}()
 }
 
@@ -190,7 +213,14 @@ func (s *Server) breadthPanelNow(ctx context.Context) (*breadthPanel, error) {
 	return c.panel, nil
 }
 
-func (s *Server) loadBreadthPanel(ctx context.Context) (*breadthPanel, error) {
+// loadBreadthPanel loads a panel: from prev, reading again only the tickers
+// changed since it was loaded, or (prev nil, or the changes unreadable, or most
+// tickers changed) every ticker.
+func (s *Server) loadBreadthPanel(ctx context.Context, prev *breadthPanel) (*breadthPanel, error) {
+	var dbNow time.Time
+	if err := s.pool.QueryRow(ctx, "SELECT now()").Scan(&dbNow); err != nil {
+		return nil, fmt.Errorf("database time: %w", err)
+	}
 	conn, err := s.pool.Acquire(ctx)
 	if err != nil {
 		return nil, err
@@ -215,24 +245,82 @@ func (s *Server) loadBreadthPanel(ctx context.Context) (*breadthPanel, error) {
 			etf: [4]string{interfaceToString(r.EtfIssuer), interfaceToString(r.EtfAssetClass), interfaceToString(r.EtfFocus), interfaceToString(r.EtfNiche)},
 		}
 	}
-	series, err := s.loadBars(ctx, time.Date(breadthPanelSinceYear, 1, 1, 0, 0, 0, 0, time.UTC))
+	p := &breadthPanel{loadedAt: time.Now(), changesFrom: dbNow.Add(-breadthChangesMargin), meta: meta, changed: -1}
+	if prev != nil {
+		changed, err := s.changedTickers(ctx, prev.changesFrom)
+		switch {
+		case err != nil:
+			s.logger.Warn("breadth: reading the changed tickers failed; reading every ticker", "error", err)
+		case float64(len(changed)) <= breadthChangedFull*float64(len(prev.series)):
+			var fresh map[string]*panelSeries
+			if len(changed) > 0 {
+				if fresh, err = s.loadBars(ctx, breadthPanelSince, changed); err != nil {
+					return nil, err
+				}
+			}
+			p.series, p.changed = mergeChanged(prev.series, fresh, changed), len(changed)
+			return p, nil
+		}
+	}
+	if p.series, err = s.loadBars(ctx, breadthPanelSince, nil); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// changedTickers lists the tickers whose daily bars (or weekly, monthly or
+// dividends: price_ticker_changes doesn't tell them apart) changed since.
+func (s *Server) changedTickers(ctx context.Context, since time.Time) ([]string, error) {
+	rows, err := s.pool.Query(ctx, "SELECT ticker FROM price_ticker_changes WHERE changed_at >= $1", since)
 	if err != nil {
 		return nil, err
 	}
-	return &breadthPanel{loadedAt: time.Now(), meta: meta, series: series}, nil
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
 }
 
-// loadBars reads every ticker's daily bars since `since`. Written by hand
+// mergeChanged is prev with each changed ticker's series replaced by its fresh
+// one, or dropped when it has none now. prev is never modified: requests may
+// be reading it.
+func mergeChanged(prev, fresh map[string]*panelSeries, changed []string) map[string]*panelSeries {
+	out := make(map[string]*panelSeries, len(prev)+len(fresh))
+	for t, ser := range prev {
+		out[t] = ser
+	}
+	for _, t := range changed {
+		if ser := fresh[t]; ser != nil {
+			out[t] = ser
+		} else {
+			delete(out, t)
+		}
+	}
+	return out
+}
+
+// loadBars reads the daily bars since `since` of every ticker, or only of
+// tickers when it isn't nil. Written by hand
 // rather than as a sqlc query: the panel is ~14M rows, which sqlc's :many would
 // hold as 14M structs. Here each row goes straight into its ticker's arrays
 // (the ticker's bytes are only copied for a new ticker), and without ORDER BY:
 // sorting each ticker in Go is cheaper than Postgres sorting them all. A
 // missing high or low reads as the close, a missing volume as 0.
-func (s *Server) loadBars(ctx context.Context, since time.Time) (map[string]*panelSeries, error) {
-	rows, err := s.pool.Query(ctx,
-		`SELECT ticker, date, close, COALESCE(high, close), COALESCE(low, close), COALESCE(volume, 0)::float8
-		   FROM daily_prices WHERE date >= $1`,
-		pgtype.Date{Time: since, Valid: true})
+func (s *Server) loadBars(ctx context.Context, since time.Time, tickers []string) (map[string]*panelSeries, error) {
+	sql := `SELECT ticker, date, close, COALESCE(high, close), COALESCE(low, close), COALESCE(volume, 0)::float8
+		   FROM daily_prices WHERE date >= $1`
+	args := []any{pgtype.Date{Time: since, Valid: true}}
+	if tickers != nil {
+		sql += " AND ticker = ANY($2)"
+		args = append(args, tickers)
+	}
+	rows, err := s.pool.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, fmt.Errorf("daily bars: %w", err)
 	}

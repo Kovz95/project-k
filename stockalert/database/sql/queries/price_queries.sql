@@ -1,36 +1,80 @@
 -- Price database read path: stats, metadata, and list prices.
 
 -- name: GetDailyStats :one
+-- Without reading the whole table (it was 47 s for daily on prod, 2026-12-17):
+-- the row count is Postgres's estimate (pg_class.reltuples, kept by autovacuum
+-- and ANALYZE), the tickers a skip scan over the primary key, and the first and
+-- last bars two index probes per ticker.
+WITH RECURSIVE t AS (
+    (SELECT p.ticker FROM daily_prices p ORDER BY p.ticker LIMIT 1)
+    UNION ALL
+    SELECT (SELECT p.ticker FROM daily_prices p WHERE p.ticker > t.ticker ORDER BY p.ticker LIMIT 1)
+    FROM t WHERE t.ticker IS NOT NULL
+)
 SELECT
-    COUNT(*)::bigint AS record_count,
-    COUNT(DISTINCT ticker)::int AS ticker_count,
-    MIN(date)::date AS min_date,
-    MAX(date)::date AS max_date
-FROM daily_prices;
+    GREATEST((SELECT c.reltuples FROM pg_catalog.pg_class c WHERE c.oid = 'daily_prices'::regclass), 0)::bigint AS record_count,
+    COUNT(t.ticker)::int AS ticker_count,
+    MIN((SELECT p.date FROM daily_prices p WHERE p.ticker = t.ticker ORDER BY p.date LIMIT 1))::date AS min_date,
+    MAX((SELECT p.date FROM daily_prices p WHERE p.ticker = t.ticker ORDER BY p.date DESC LIMIT 1))::date AS max_date
+FROM t
+WHERE t.ticker IS NOT NULL;
 
 -- name: GetHourlyStats :one
+-- Without reading the whole table (it was 47 s for daily on prod, 2026-12-17):
+-- the row count is Postgres's estimate (pg_class.reltuples, kept by autovacuum
+-- and ANALYZE), the tickers a skip scan over the primary key, and the first and
+-- last bars two index probes per ticker.
+WITH RECURSIVE t AS (
+    (SELECT p.ticker FROM hourly_prices p ORDER BY p.ticker LIMIT 1)
+    UNION ALL
+    SELECT (SELECT p.ticker FROM hourly_prices p WHERE p.ticker > t.ticker ORDER BY p.ticker LIMIT 1)
+    FROM t WHERE t.ticker IS NOT NULL
+)
 SELECT
-    COUNT(*)::bigint AS record_count,
-    COUNT(DISTINCT ticker)::int AS ticker_count,
-    MIN(datetime) AS min_datetime,
-    MAX(datetime) AS max_datetime
-FROM hourly_prices;
+    GREATEST((SELECT c.reltuples FROM pg_catalog.pg_class c WHERE c.oid = 'hourly_prices'::regclass), 0)::bigint AS record_count,
+    COUNT(t.ticker)::int AS ticker_count,
+    MIN((SELECT p.datetime FROM hourly_prices p WHERE p.ticker = t.ticker ORDER BY p.datetime LIMIT 1)) AS min_datetime,
+    MAX((SELECT p.datetime FROM hourly_prices p WHERE p.ticker = t.ticker ORDER BY p.datetime DESC LIMIT 1)) AS max_datetime
+FROM t
+WHERE t.ticker IS NOT NULL;
 
 -- name: GetWeeklyStats :one
+-- Without reading the whole table (it was 47 s for daily on prod, 2026-12-17):
+-- the row count is Postgres's estimate (pg_class.reltuples, kept by autovacuum
+-- and ANALYZE), the tickers a skip scan over the primary key, and the first and
+-- last bars two index probes per ticker.
+WITH RECURSIVE t AS (
+    (SELECT p.ticker FROM weekly_prices p ORDER BY p.ticker LIMIT 1)
+    UNION ALL
+    SELECT (SELECT p.ticker FROM weekly_prices p WHERE p.ticker > t.ticker ORDER BY p.ticker LIMIT 1)
+    FROM t WHERE t.ticker IS NOT NULL
+)
 SELECT
-    COUNT(*)::bigint AS record_count,
-    COUNT(DISTINCT ticker)::int AS ticker_count,
-    MIN(week_ending)::date AS min_date,
-    MAX(week_ending)::date AS max_date
-FROM weekly_prices;
+    GREATEST((SELECT c.reltuples FROM pg_catalog.pg_class c WHERE c.oid = 'weekly_prices'::regclass), 0)::bigint AS record_count,
+    COUNT(t.ticker)::int AS ticker_count,
+    MIN((SELECT p.week_ending FROM weekly_prices p WHERE p.ticker = t.ticker ORDER BY p.week_ending LIMIT 1))::date AS min_date,
+    MAX((SELECT p.week_ending FROM weekly_prices p WHERE p.ticker = t.ticker ORDER BY p.week_ending DESC LIMIT 1))::date AS max_date
+FROM t
+WHERE t.ticker IS NOT NULL;
 
 -- name: GetMonthlyStats :one
+-- Without reading the whole table (it was 47 s for daily on prod, 2026-12-17):
+-- the row count is Postgres's estimate (pg_class.reltuples, kept by autovacuum
+-- and ANALYZE), the tickers a skip scan over the primary key, and the first and
+-- last bars two index probes per ticker.
+WITH RECURSIVE t AS (
+    (SELECT p.ticker FROM monthly_prices p ORDER BY p.ticker LIMIT 1)
+    UNION ALL
+    SELECT (SELECT p.ticker FROM monthly_prices p WHERE p.ticker > t.ticker ORDER BY p.ticker LIMIT 1)
+    FROM t WHERE t.ticker IS NOT NULL
+)
 SELECT
-    COUNT(*)::bigint AS record_count,
-    COUNT(DISTINCT ticker)::int AS ticker_count,
-    MIN(month_ending)::date AS min_date,
-    MAX(month_ending)::date AS max_date
-FROM monthly_prices;
+    GREATEST((SELECT c.reltuples FROM pg_catalog.pg_class c WHERE c.oid = 'monthly_prices'::regclass), 0)::bigint AS record_count,
+    COUNT(t.ticker)::int AS ticker_count,
+    MIN((SELECT p.month_ending FROM monthly_prices p WHERE p.ticker = t.ticker ORDER BY p.month_ending LIMIT 1))::date AS min_date,
+    MAX((SELECT p.month_ending FROM monthly_prices p WHERE p.ticker = t.ticker ORDER BY p.month_ending DESC LIMIT 1))::date AS max_date
+FROM t
+WHERE t.ticker IS NOT NULL;
 
 -- name: ListStockMetadataForPriceDb :many
 SELECT symbol, name, exchange, isin
@@ -126,11 +170,18 @@ LIMIT sqlc.arg(limit_rows);
 
 -- Stale scan: last date per ticker for daily (join metadata for exchange/name; Go filters by expected date).
 -- name: LastDailyPerTicker :many
-SELECT d.ticker, d.last_date, m.name, m.exchange
+-- A skip scan over the primary key and one index probe per ticker, not a
+-- GROUP BY over every bar (5 s on prod 2026-12-17, growing with the history).
+WITH RECURSIVE t AS (
+    (SELECT p.ticker FROM daily_prices p ORDER BY p.ticker LIMIT 1)
+    UNION ALL
+    SELECT (SELECT p.ticker FROM daily_prices p WHERE p.ticker > t.ticker ORDER BY p.ticker LIMIT 1)
+    FROM t WHERE t.ticker IS NOT NULL
+)
+SELECT d.ticker::text AS ticker, d.last_date, m.name, m.exchange
 FROM (
-    SELECT ticker, MAX(date)::date AS last_date
-    FROM daily_prices
-    GROUP BY ticker
+    SELECT t.ticker, (SELECT p.date FROM daily_prices p WHERE p.ticker = t.ticker ORDER BY p.date DESC LIMIT 1)::date AS last_date
+    FROM t WHERE t.ticker IS NOT NULL
 ) d
 LEFT JOIN stock_metadata m ON m.symbol = d.ticker
 ORDER BY d.last_date ASC;
@@ -150,10 +201,19 @@ LIMIT sqlc.arg(limit_rows);
 
 -- Stale weekly: last week_ending per ticker (used by smart price updater to compute fetch limits).
 -- name: LastWeeklyPerTicker :many
-SELECT ticker, MAX(week_ending)::date AS last_date
-FROM weekly_prices
-GROUP BY ticker
-ORDER BY MAX(week_ending) ASC;
+-- A skip scan over the primary key and one index probe per ticker.
+WITH RECURSIVE t AS (
+    (SELECT p.ticker FROM weekly_prices p ORDER BY p.ticker LIMIT 1)
+    UNION ALL
+    SELECT (SELECT p.ticker FROM weekly_prices p WHERE p.ticker > t.ticker ORDER BY p.ticker LIMIT 1)
+    FROM t WHERE t.ticker IS NOT NULL
+)
+SELECT d.ticker::text AS ticker, d.last_date
+FROM (
+    SELECT t.ticker, (SELECT p.week_ending FROM weekly_prices p WHERE p.ticker = t.ticker ORDER BY p.week_ending DESC LIMIT 1)::date AS last_date
+    FROM t WHERE t.ticker IS NOT NULL
+) d
+ORDER BY d.last_date ASC;
 
 -- Stale monthly: tickers where max(month_ending) < expected_month_ending; optional limit.
 -- name: StaleMonthlyTickers :many
@@ -170,17 +230,35 @@ LIMIT sqlc.arg(limit_rows);
 
 -- Stale monthly: last month_ending per ticker (used by smart price updater to compute fetch limits).
 -- name: LastMonthlyPerTicker :many
-SELECT ticker, MAX(month_ending)::date AS last_date
-FROM monthly_prices
-GROUP BY ticker
-ORDER BY MAX(month_ending) ASC;
+-- A skip scan over the primary key and one index probe per ticker.
+WITH RECURSIVE t AS (
+    (SELECT p.ticker FROM monthly_prices p ORDER BY p.ticker LIMIT 1)
+    UNION ALL
+    SELECT (SELECT p.ticker FROM monthly_prices p WHERE p.ticker > t.ticker ORDER BY p.ticker LIMIT 1)
+    FROM t WHERE t.ticker IS NOT NULL
+)
+SELECT d.ticker::text AS ticker, d.last_date
+FROM (
+    SELECT t.ticker, (SELECT p.month_ending FROM monthly_prices p WHERE p.ticker = t.ticker ORDER BY p.month_ending DESC LIMIT 1)::date AS last_date
+    FROM t WHERE t.ticker IS NOT NULL
+) d
+ORDER BY d.last_date ASC;
 
 -- Stale hourly: last datetime per ticker (Go computes expected hour and hours_behind).
 -- name: LastHourlyPerTicker :many
-SELECT ticker, MAX(datetime) AS last_dt
-FROM hourly_prices
-GROUP BY ticker
-ORDER BY MAX(datetime) ASC;
+-- A skip scan over the primary key and one index probe per ticker.
+WITH RECURSIVE t AS (
+    (SELECT p.ticker FROM hourly_prices p ORDER BY p.ticker LIMIT 1)
+    UNION ALL
+    SELECT (SELECT p.ticker FROM hourly_prices p WHERE p.ticker > t.ticker ORDER BY p.ticker LIMIT 1)
+    FROM t WHERE t.ticker IS NOT NULL
+)
+SELECT d.ticker::text AS ticker, d.last_dt
+FROM (
+    SELECT t.ticker, (SELECT p.datetime FROM hourly_prices p WHERE p.ticker = t.ticker ORDER BY p.datetime DESC LIMIT 1) AS last_dt
+    FROM t WHERE t.ticker IS NOT NULL
+) d
+ORDER BY d.last_dt ASC;
 
 -- Hourly data quality: stale count (last_dt < now - 48h).
 -- name: HourlyQualityStale :one

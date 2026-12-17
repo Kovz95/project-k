@@ -539,10 +539,10 @@ func (s *Server) ScanStaleHourly(ctx context.Context, req *pricev1.ScanStaleHour
 	var staleRows []*pricev1.StaleHourlyRow
 	upToDate := int32(0)
 	for _, r := range rows {
-		lastDt, ok := r.LastDt.(time.Time)
-		if !ok {
+		if !r.LastDt.Valid {
 			continue
 		}
+		lastDt := r.LastDt.Time
 		lastHour := lastDt.Truncate(time.Hour)
 		if !lastHour.Before(refHour) {
 			upToDate++
@@ -722,8 +722,8 @@ func (s *Server) UpdatePrices(req *pricev1.UpdatePricesRequest, stream grpc.Serv
 			excLog.Error("UpdatePrices exchange failed", "error", errUpdate)
 			_ = stream.Send(&pricev1.UpdatePricesProgress{
 				Exchange:      exchange,
-				ExchangeIndex:  int32(i + 1),
-				ExchangeTotal:  total,
+				ExchangeIndex: int32(i + 1),
+				ExchangeTotal: total,
 				Done:          true,
 				ErrorMessage:  errUpdate.Error(),
 			})

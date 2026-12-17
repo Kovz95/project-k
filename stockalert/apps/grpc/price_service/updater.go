@@ -16,9 +16,12 @@ import (
 )
 
 const (
-	backfillLimit  = 750 // rows to fetch when ticker has no existing data
-	bufferDays     = 5   // extra days to re-fetch for corrections/adjustments
-	defaultWorkers = 10  // concurrent workers for ticker processing
+	// maxIncremental: a ticker more than this many days behind (or with nothing
+	// stored) downloads its whole history (FetchDaily with limit 0), as the
+	// worker's jobs do (reit-viz/docs/one-price-source-plan.md).
+	maxIncremental = 750
+	bufferDays     = 5  // extra days to re-fetch for corrections/adjustments
+	defaultWorkers = 10 // concurrent workers for ticker processing
 )
 
 // priceUpdater runs FMP fetches and DB copy/upsert for a given set of tickers.
@@ -136,6 +139,28 @@ func (u *priceUpdater) updateForTickers(ctx context.Context, q *db.Queries, exch
 
 const progressLogInterval = 50 // log progress every N tickers
 
+// fetchLimit is how many daily bars to fetch for a ticker whose newest stored
+// bar is lastDates[ticker]: the days since plus bufferDays, or 0 (the whole
+// history) when nothing is stored or it is more than maxIncremental days behind.
+// lastDates nil means they couldn't be read: maxIncremental.
+func fetchLimit(lastDates map[string]time.Time, ticker string, now time.Time) int {
+	if lastDates == nil { // the newest dates couldn't be read: not a whole history for every ticker
+		return maxIncremental
+	}
+	lastDate, ok := lastDates[ticker]
+	if !ok {
+		return 0
+	}
+	limit := int(math.Ceil(now.Sub(lastDate).Hours()/24)) + bufferDays
+	if limit < bufferDays {
+		limit = bufferDays
+	}
+	if limit > maxIncremental {
+		return 0
+	}
+	return limit
+}
+
 func (u *priceUpdater) updateDaily(ctx context.Context, q *db.Queries, exchange string, tickers []string) (updated, failed int) {
 	// Pre-fetch latest daily dates for all tickers to compute smart limits.
 	lastDates := make(map[string]time.Time)
@@ -147,22 +172,13 @@ func (u *priceUpdater) updateDaily(ctx context.Context, q *db.Queries, exchange 
 		}
 		u.logger.Info("daily smart limits loaded", "tickers_with_data", len(lastDates))
 	} else {
-		u.logger.Warn("LastDailyPerTicker failed, falling back to full backfill", "error", err)
+		u.logger.Warn("LastDailyPerTicker failed; fetching the last maxIncremental bars of every ticker", "error", err)
+		lastDates = nil
 	}
 
 	now := time.Now()
 	return u.runWorkers(ctx, tickers, func(ctx context.Context, wq *db.Queries, ticker string) bool {
-		limit := backfillLimit
-		if lastDate, ok := lastDates[ticker]; ok {
-			daysMissing := int(math.Ceil(now.Sub(lastDate).Hours() / 24))
-			limit = daysMissing + bufferDays
-			if limit < bufferDays {
-				limit = bufferDays
-			}
-			if limit > backfillLimit {
-				limit = backfillLimit
-			}
-		}
+		limit := fetchLimit(lastDates, ticker, now)
 
 		rows, err := u.fmp.FetchDaily(ctx, ticker, limit)
 		if err != nil {
@@ -212,22 +228,13 @@ func (u *priceUpdater) updateWeekly(ctx context.Context, q *db.Queries, exchange
 		}
 		u.logger.Info("weekly smart limits loaded", "tickers_with_data", len(lastDates))
 	} else {
-		u.logger.Warn("LastWeeklyPerTicker failed, falling back to full backfill", "error", err)
+		u.logger.Warn("LastWeeklyPerTicker failed; fetching the last maxIncremental bars of every ticker", "error", err)
+		lastDates = nil
 	}
 
 	now := time.Now()
 	return u.runWorkers(ctx, tickers, func(ctx context.Context, wq *db.Queries, ticker string) bool {
-		limit := backfillLimit
-		if lastDate, ok := lastDates[ticker]; ok {
-			daysMissing := int(math.Ceil(now.Sub(lastDate).Hours() / 24))
-			limit = daysMissing + bufferDays
-			if limit < bufferDays {
-				limit = bufferDays
-			}
-			if limit > backfillLimit {
-				limit = backfillLimit
-			}
-		}
+		limit := fetchLimit(lastDates, ticker, now)
 
 		rows, err := u.fmp.FetchDaily(ctx, ticker, limit)
 		if err != nil {
@@ -266,22 +273,13 @@ func (u *priceUpdater) updateMonthly(ctx context.Context, q *db.Queries, exchang
 		}
 		u.logger.Info("monthly smart limits loaded", "tickers_with_data", len(lastDates))
 	} else {
-		u.logger.Warn("LastMonthlyPerTicker failed, falling back to full backfill", "error", err)
+		u.logger.Warn("LastMonthlyPerTicker failed; fetching the last maxIncremental bars of every ticker", "error", err)
+		lastDates = nil
 	}
 
 	now := time.Now()
 	return u.runWorkers(ctx, tickers, func(ctx context.Context, wq *db.Queries, ticker string) bool {
-		limit := backfillLimit
-		if lastDate, ok := lastDates[ticker]; ok {
-			daysMissing := int(math.Ceil(now.Sub(lastDate).Hours() / 24))
-			limit = daysMissing + bufferDays
-			if limit < bufferDays {
-				limit = bufferDays
-			}
-			if limit > backfillLimit {
-				limit = backfillLimit
-			}
-		}
+		limit := fetchLimit(lastDates, ticker, now)
 
 		rows, err := u.fmp.FetchDaily(ctx, ticker, limit)
 		if err != nil {
@@ -450,8 +448,8 @@ func (u *priceUpdater) updateHourly(ctx context.Context, q *db.Queries, exchange
 	lastDTs := make(map[string]time.Time)
 	if rows, err := q.LastHourlyPerTicker(ctx); err == nil {
 		for _, r := range rows {
-			if t, ok := r.LastDt.(time.Time); ok {
-				lastDTs[r.Ticker] = t
+			if r.LastDt.Valid {
+				lastDTs[r.Ticker] = r.LastDt.Time
 			}
 		}
 		u.logger.Info("hourly smart filter loaded", "tickers_with_data", len(lastDTs))
