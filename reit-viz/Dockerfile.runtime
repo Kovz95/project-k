@@ -42,9 +42,10 @@ ENV NODE_ENV=production \
     PORT=3000 \
     LISTEN_HOST=0.0.0.0 \
     DB_PATH=/state/data.db \
+    BARS_DIR=/state/bars \
     STOCKALERT_GRPC_ENDPOINT=envoy:8081
 
 EXPOSE 3000
 
 # The links must not dangle (a fresh /state has none of these folders yet).
-CMD ["sh", "-c", "mkdir -p /state/data /state/uploads /state/backups && exec node dist/index.cjs"]
+CMD ["sh", "-c", "mkdir -p /state/data /state/uploads /state/backups /state/bars && exec node dist/index.cjs"]

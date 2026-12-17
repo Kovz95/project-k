@@ -1,0 +1,98 @@
+{
+  "note": "Rows and their digest (apps/grpc/price_service/bars_mirror.go barDigest; reit-viz/server/bars/digest.ts). null = NaN. Written by BAR_DIGEST_WRITE=1 go test -run TestBarDigestFixture.",
+  "cases": [
+    {
+      "name": "daily bars, a NULL open and volume",
+      "days": [
+        12053,
+        12054,
+        20439
+      ],
+      "cols": [
+        [
+          101.25,
+          null,
+          0.0001234
+        ],
+        [
+          102.5,
+          1000000,
+          0.00013
+        ],
+        [
+          100.75,
+          999999.99,
+          0.00012
+        ],
+        [
+          101,
+          1000000.5,
+          0.000125
+        ],
+        [
+          1234567,
+          null,
+          9007199254740991
+        ]
+      ],
+      "sha256": "5c764dd880ada54013af80ec93a291d61d1d350e3aa35d7facae37581c1905fb"
+    },
+    {
+      "name": "signed zero, a negative day",
+      "days": [
+        -1,
+        0
+      ],
+      "cols": [
+        [
+          -0,
+          0
+        ],
+        [
+          1.5,
+          2.5
+        ],
+        [
+          1,
+          2
+        ],
+        [
+          1.25,
+          2.25
+        ],
+        [
+          0,
+          0
+        ]
+      ],
+      "sha256": "e6cb92770989b83d8bcdf354d11c5da3f4118ecab24b11951b4dfd5471b9edcb"
+    },
+    {
+      "name": "dividends",
+      "days": [
+        19000,
+        19091,
+        19182
+      ],
+      "cols": [
+        [
+          0.255,
+          0.2575,
+          0.26
+        ],
+        [
+          0.51,
+          null,
+          0.26
+        ]
+      ],
+      "sha256": "d49e5a41974e6f4523b7c1ab45685ba18dce09b9c41e5aee2abd42343466267b"
+    },
+    {
+      "name": "no rows",
+      "days": null,
+      "cols": null,
+      "sha256": ""
+    }
+  ]
+}

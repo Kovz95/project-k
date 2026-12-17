@@ -1,0 +1,85 @@
+// viz's copy of the alert price database on prod (docs/one-price-source-plan.md step 4; server/bars): what
+// it holds, its last sync and its last check against the store.
+//   node scripts/bars-mirror-check.mjs [vizBase]
+// With the site login on, set VIZ_PASSWORD. CI runs it as verify-prod.yml what=bars.
+// BARS_ACTION=check runs a full check first and waits for it (it writes only the copy: a ticker that
+// differs is read again whole); BARS_ACTION=sync runs a sync first.
+// Counts only: the repository is public, so no ticker is printed. /api/kv and /api/workspaces are
+// compared before and after.
+const BASE = (process.argv[2] || "https://45-63-20-126.sslip.io").replace(/\/$/, "");
+const ACTION = process.env.BARS_ACTION || "";
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let SESSION = "";
+if (process.env.VIZ_PASSWORD) {
+  const r = await fetch(`${BASE}/login`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ password: process.env.VIZ_PASSWORD }) });
+  SESSION = ((r.headers.getSetCookie?.() ?? []).map((x) => x.split(";")[0]).find((x) => x.startsWith("viz_session=")) ?? "").slice("viz_session=".length);
+  if (!r.ok || !SESSION) { console.error(`sign-in failed: HTTP ${r.status}`); process.exit(2); }
+}
+const headers = SESSION ? { cookie: `viz_session=${SESSION}` } : {};
+const get = async (p) => { const res = await fetch(BASE + p, { headers }); return { status: res.status, body: await res.json().catch(() => null) }; };
+const post = async (p) => { const res = await fetch(BASE + p, { method: "POST", headers }); return { status: res.status, body: await res.json().catch(() => null) }; };
+
+async function snapshot() {
+  const out = {};
+  for (const p of ["/api/kv", "/api/workspaces"]) {
+    try {
+      const j = (await get(p)).body;
+      const rows = Array.isArray(j) ? j : Array.isArray(j?.items) ? j.items : Object.entries(j ?? {}).map(([key, v]) => ({ key, ...(typeof v === "object" && v ? v : {}) }));
+      out[p] = rows.map((x) => `${x.key ?? x.id ?? x.name}@${x.updatedAt ?? x.updated_at ?? ""}`).sort();
+    } catch (e) { out[p] = [`unreadable: ${e.message}`]; }
+  }
+  return out;
+}
+
+const results = [];
+const check = (name, ok, detail = "") => { results.push(!!ok); console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  — ${detail}` : ""}`); };
+const before = await snapshot();
+const age = (iso) => (iso ? ((Date.now() - Date.parse(iso)) / 60_000).toFixed(0) : "?");
+
+let s = await get("/api/bars/status");
+check("the status route answers", s.status === 200 && s.body?.held, `HTTP ${s.status}${s.body ? `, scheduled ${s.body.scheduled ? "on" : "off"}` : ""}`);
+if (s.status !== 200) await finish();
+
+if (ACTION === "check" || ACTION === "sync") {
+  const key = ACTION === "check" ? "lastCheck" : "lastSync";
+  const was = s.body[key]?.startedAt;
+  const t0 = Date.now();
+  const r = await post(`/api/bars/${ACTION}`);
+  check(`a ${ACTION} is asked for`, r.status === 202, `HTTP ${r.status}${r.body?.running ? `, ${r.body.running} running` : ""}`);
+  for (;;) {
+    await sleep(15_000);
+    s = await get("/api/bars/status");
+    if (s.body?.[key]?.startedAt && s.body[key].startedAt !== was && !s.body.running) break;
+    if (s.body?.lastError && Date.parse(s.body.lastError.at) > t0) break;
+    if (Date.now() - t0 > 25 * 60_000) { check(`the ${ACTION} finishes within 25 minutes`, false); await finish(); }
+  }
+  console.log(`  the ${ACTION} took ${Math.round((Date.now() - t0) / 1000)} s`);
+}
+
+const b = s.body;
+const h = b.held;
+check("it holds every listing's bars", h.tickers >= 11_000 && h.daily >= 40e6, `${h.tickers} tickers; daily ${(h.daily / 1e6).toFixed(1)}M, weekly ${(h.weekly / 1e6).toFixed(2)}M, monthly ${(h.monthly / 1e6).toFixed(2)}M, dividends ${(h.dividends / 1e3).toFixed(0)}k rows`);
+check("it synced in the last hour", b.cursor && Date.now() - Date.parse(b.cursor) < 60 * 60_000, `cursor ${age(b.cursor)} min old`);
+const ls = b.lastSync;
+if (ls) console.log(`  last sync (${ls.kind}): ${ls.listed} listed, ${ls.whole} read whole, ${ls.changed} changed, ${ls.rowsRead} rows, ${ls.removed} removed, ${(ls.tookMs / 1000).toFixed(1)} s, ${age(ls.startedAt)} min ago`);
+const err = b.lastError;
+const newest = Math.max(Date.parse(ls?.startedAt ?? 0) || 0, Date.parse(b.lastCheck?.startedAt ?? 0) || 0);
+check("no failure since the last sync or check", !err || Date.parse(err.at) < newest, err ? `${err.what}: ${err.message.slice(0, 160)}` : "");
+const c = b.lastCheck;
+check("there has been a check against the store", !!c);
+if (c) {
+  console.log(`  last check ${age(c.startedAt)} min ago, ${(c.tookMs / 1000).toFixed(0)} s: ${c.tickers} tickers, ${c.compared} ticker × kind compared, ${c.matched} matched to the bit`);
+  console.log(`  differed: ${c.missingHere} short here, ${c.extraHere} extra here, ${c.valuesDiffer} values (daily ${c.differ.daily}, weekly ${c.differ.weekly}, monthly ${c.differ.monthly}, dividends ${c.differ.dividends}); ${c.repaired} read again`);
+  check("after the check every ticker matches the store", c.stillDiffer === 0, `${c.stillDiffer} still differ`);
+  check("the check compared every kind it holds", c.compared >= h.tickers, `${c.compared} compared`);
+}
+await finish();
+
+async function finish() {
+  const after = await snapshot();
+  check("saved state (/api/kv, /api/workspaces) unchanged", JSON.stringify(before) === JSON.stringify(after));
+  const failed = results.filter((x) => !x).length;
+  console.log(`\n${results.length - failed}/${results.length} passed`);
+  process.exit(failed ? 1 : 0);
+}

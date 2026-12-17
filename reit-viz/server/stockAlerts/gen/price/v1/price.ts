@@ -109,6 +109,57 @@ export function dayFilterToJSON(object: DayFilter): string {
   }
 }
 
+export enum BarKind {
+  BAR_KIND_UNSPECIFIED = 0,
+  BAR_KIND_DAILY = 1,
+  BAR_KIND_WEEKLY = 2,
+  BAR_KIND_MONTHLY = 3,
+  BAR_KIND_DIVIDENDS = 4,
+  UNRECOGNIZED = -1,
+}
+
+export function barKindFromJSON(object: any): BarKind {
+  switch (object) {
+    case 0:
+    case "BAR_KIND_UNSPECIFIED":
+      return BarKind.BAR_KIND_UNSPECIFIED;
+    case 1:
+    case "BAR_KIND_DAILY":
+      return BarKind.BAR_KIND_DAILY;
+    case 2:
+    case "BAR_KIND_WEEKLY":
+      return BarKind.BAR_KIND_WEEKLY;
+    case 3:
+    case "BAR_KIND_MONTHLY":
+      return BarKind.BAR_KIND_MONTHLY;
+    case 4:
+    case "BAR_KIND_DIVIDENDS":
+      return BarKind.BAR_KIND_DIVIDENDS;
+    case -1:
+    case "UNRECOGNIZED":
+    default:
+      return BarKind.UNRECOGNIZED;
+  }
+}
+
+export function barKindToJSON(object: BarKind): string {
+  switch (object) {
+    case BarKind.BAR_KIND_UNSPECIFIED:
+      return "BAR_KIND_UNSPECIFIED";
+    case BarKind.BAR_KIND_DAILY:
+      return "BAR_KIND_DAILY";
+    case BarKind.BAR_KIND_WEEKLY:
+      return "BAR_KIND_WEEKLY";
+    case BarKind.BAR_KIND_MONTHLY:
+      return "BAR_KIND_MONTHLY";
+    case BarKind.BAR_KIND_DIVIDENDS:
+      return "BAR_KIND_DIVIDENDS";
+    case BarKind.UNRECOGNIZED:
+    default:
+      return "UNRECOGNIZED";
+  }
+}
+
 /** StockMetadata is a single row from stock_metadata for filters and display. */
 export interface StockMetadata {
   symbol: string;
@@ -1102,6 +1153,93 @@ export interface GetSignalFiresResponse {
   computedAtMs: number;
   /** The replay is worked out in the background; false until the first is done. */
   replayReady: boolean;
+}
+
+export interface GetBarTickersRequest {
+  /**
+   * Tickers whose rows changed at or after this (price_ticker_changes.changed_at).
+   * Unset: every ticker with bars or dividends.
+   */
+  since?: Date | undefined;
+}
+
+export interface BarTicker {
+  ticker: string;
+  /** moves with every delete of the ticker's rows; 0 = none yet */
+  historyVersion: number;
+  /** unset when nothing has changed since migration 025 */
+  changedAt?: Date | undefined;
+}
+
+export interface GetBarTickersResponse {
+  /**
+   * The store's clock when this was read: the next sync asks from it, less a
+   * margin (a write is stamped with its transaction's start, and commits later).
+   */
+  asOf?:
+    | Date
+    | undefined;
+  /** sorted */
+  tickers: BarTicker[];
+}
+
+export interface StreamBarsRequest {
+  /** at most 500 */
+  tickers: string[];
+  /** empty = all four */
+  kinds: BarKind[];
+  /** Only rows written at or after this (updated_at). Unset: every row. */
+  updatedSince?: Date | undefined;
+}
+
+/**
+ * StreamBars sends one of these per ticker and kind: its rows, oldest first,
+ * from one snapshot of the store.
+ * days count from 1970-01-01 (the bar's date, week_ending, month_ending or
+ * ex_date). A NULL is NaN. Bars fill open..volume, dividends amount (FMP's
+ * split-adjusted dividend) and dividend (as declared). A ticker with no rows of
+ * a kind sends no block for it.
+ */
+export interface StreamBarsResponse {
+  ticker: string;
+  kind: BarKind;
+  /** read in the same snapshot as the rows */
+  historyVersion: number;
+  days: number[];
+  open: number[];
+  high: number[];
+  low: number[];
+  close: number[];
+  volume: number[];
+  amount: number[];
+  dividend: number[];
+}
+
+export interface GetBarDigestsRequest {
+  /** at most 500 */
+  tickers: string[];
+  /** empty = all four */
+  kinds: BarKind[];
+}
+
+/**
+ * A ticker's rows of one kind, summed up: sha256 is over the rows as
+ * barDigest (apps/grpc/price_service/bars_mirror.go) writes them, which
+ * reit-viz/server/bars/digest.ts writes the same way. Every ticker and kind
+ * asked for is answered, with rows 0 when there are none.
+ */
+export interface BarDigest {
+  ticker: string;
+  kind: BarKind;
+  rows: number;
+  firstDay: number;
+  lastDay: number;
+  sha256: string;
+  historyVersion: number;
+}
+
+export interface GetBarDigestsResponse {
+  digests: BarDigest[];
 }
 
 function createBaseStockMetadata(): StockMetadata {
@@ -12431,6 +12569,1000 @@ export const GetSignalFiresResponse: MessageFns<GetSignalFiresResponse> = {
   },
 };
 
+function createBaseGetBarTickersRequest(): GetBarTickersRequest {
+  return { since: undefined };
+}
+
+export const GetBarTickersRequest: MessageFns<GetBarTickersRequest> = {
+  encode(message: GetBarTickersRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.since !== undefined) {
+      Timestamp.encode(toTimestamp(message.since), writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetBarTickersRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetBarTickersRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.since = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetBarTickersRequest {
+    return { since: isSet(object.since) ? fromJsonTimestamp(object.since) : undefined };
+  },
+
+  toJSON(message: GetBarTickersRequest): unknown {
+    const obj: any = {};
+    if (message.since !== undefined) {
+      obj.since = message.since.toISOString();
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetBarTickersRequest>, I>>(base?: I): GetBarTickersRequest {
+    return GetBarTickersRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetBarTickersRequest>, I>>(object: I): GetBarTickersRequest {
+    const message = createBaseGetBarTickersRequest();
+    message.since = object.since ?? undefined;
+    return message;
+  },
+};
+
+function createBaseBarTicker(): BarTicker {
+  return { ticker: "", historyVersion: 0, changedAt: undefined };
+}
+
+export const BarTicker: MessageFns<BarTicker> = {
+  encode(message: BarTicker, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.ticker !== "") {
+      writer.uint32(10).string(message.ticker);
+    }
+    if (message.historyVersion !== 0) {
+      writer.uint32(16).int64(message.historyVersion);
+    }
+    if (message.changedAt !== undefined) {
+      Timestamp.encode(toTimestamp(message.changedAt), writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): BarTicker {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseBarTicker();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.ticker = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.historyVersion = longToNumber(reader.int64());
+          continue;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.changedAt = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): BarTicker {
+    return {
+      ticker: isSet(object.ticker) ? globalThis.String(object.ticker) : "",
+      historyVersion: isSet(object.historyVersion)
+        ? globalThis.Number(object.historyVersion)
+        : isSet(object.history_version)
+        ? globalThis.Number(object.history_version)
+        : 0,
+      changedAt: isSet(object.changedAt)
+        ? fromJsonTimestamp(object.changedAt)
+        : isSet(object.changed_at)
+        ? fromJsonTimestamp(object.changed_at)
+        : undefined,
+    };
+  },
+
+  toJSON(message: BarTicker): unknown {
+    const obj: any = {};
+    if (message.ticker !== "") {
+      obj.ticker = message.ticker;
+    }
+    if (message.historyVersion !== 0) {
+      obj.historyVersion = Math.round(message.historyVersion);
+    }
+    if (message.changedAt !== undefined) {
+      obj.changedAt = message.changedAt.toISOString();
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<BarTicker>, I>>(base?: I): BarTicker {
+    return BarTicker.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<BarTicker>, I>>(object: I): BarTicker {
+    const message = createBaseBarTicker();
+    message.ticker = object.ticker ?? "";
+    message.historyVersion = object.historyVersion ?? 0;
+    message.changedAt = object.changedAt ?? undefined;
+    return message;
+  },
+};
+
+function createBaseGetBarTickersResponse(): GetBarTickersResponse {
+  return { asOf: undefined, tickers: [] };
+}
+
+export const GetBarTickersResponse: MessageFns<GetBarTickersResponse> = {
+  encode(message: GetBarTickersResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.asOf !== undefined) {
+      Timestamp.encode(toTimestamp(message.asOf), writer.uint32(10).fork()).join();
+    }
+    for (const v of message.tickers) {
+      BarTicker.encode(v!, writer.uint32(18).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetBarTickersResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetBarTickersResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.asOf = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+          continue;
+        }
+        case 2: {
+          if (tag !== 18) {
+            break;
+          }
+
+          message.tickers.push(BarTicker.decode(reader, reader.uint32()));
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetBarTickersResponse {
+    return {
+      asOf: isSet(object.asOf)
+        ? fromJsonTimestamp(object.asOf)
+        : isSet(object.as_of)
+        ? fromJsonTimestamp(object.as_of)
+        : undefined,
+      tickers: globalThis.Array.isArray(object?.tickers) ? object.tickers.map((e: any) => BarTicker.fromJSON(e)) : [],
+    };
+  },
+
+  toJSON(message: GetBarTickersResponse): unknown {
+    const obj: any = {};
+    if (message.asOf !== undefined) {
+      obj.asOf = message.asOf.toISOString();
+    }
+    if (message.tickers?.length) {
+      obj.tickers = message.tickers.map((e) => BarTicker.toJSON(e));
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetBarTickersResponse>, I>>(base?: I): GetBarTickersResponse {
+    return GetBarTickersResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetBarTickersResponse>, I>>(object: I): GetBarTickersResponse {
+    const message = createBaseGetBarTickersResponse();
+    message.asOf = object.asOf ?? undefined;
+    message.tickers = object.tickers?.map((e) => BarTicker.fromPartial(e)) || [];
+    return message;
+  },
+};
+
+function createBaseStreamBarsRequest(): StreamBarsRequest {
+  return { tickers: [], kinds: [], updatedSince: undefined };
+}
+
+export const StreamBarsRequest: MessageFns<StreamBarsRequest> = {
+  encode(message: StreamBarsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.tickers) {
+      writer.uint32(10).string(v!);
+    }
+    writer.uint32(18).fork();
+    for (const v of message.kinds) {
+      writer.int32(v);
+    }
+    writer.join();
+    if (message.updatedSince !== undefined) {
+      Timestamp.encode(toTimestamp(message.updatedSince), writer.uint32(26).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): StreamBarsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseStreamBarsRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.tickers.push(reader.string());
+          continue;
+        }
+        case 2: {
+          if (tag === 16) {
+            message.kinds.push(reader.int32() as any);
+
+            continue;
+          }
+
+          if (tag === 18) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.kinds.push(reader.int32() as any);
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 3: {
+          if (tag !== 26) {
+            break;
+          }
+
+          message.updatedSince = fromTimestamp(Timestamp.decode(reader, reader.uint32()));
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): StreamBarsRequest {
+    return {
+      tickers: globalThis.Array.isArray(object?.tickers) ? object.tickers.map((e: any) => globalThis.String(e)) : [],
+      kinds: globalThis.Array.isArray(object?.kinds) ? object.kinds.map((e: any) => barKindFromJSON(e)) : [],
+      updatedSince: isSet(object.updatedSince)
+        ? fromJsonTimestamp(object.updatedSince)
+        : isSet(object.updated_since)
+        ? fromJsonTimestamp(object.updated_since)
+        : undefined,
+    };
+  },
+
+  toJSON(message: StreamBarsRequest): unknown {
+    const obj: any = {};
+    if (message.tickers?.length) {
+      obj.tickers = message.tickers;
+    }
+    if (message.kinds?.length) {
+      obj.kinds = message.kinds.map((e) => barKindToJSON(e));
+    }
+    if (message.updatedSince !== undefined) {
+      obj.updatedSince = message.updatedSince.toISOString();
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<StreamBarsRequest>, I>>(base?: I): StreamBarsRequest {
+    return StreamBarsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<StreamBarsRequest>, I>>(object: I): StreamBarsRequest {
+    const message = createBaseStreamBarsRequest();
+    message.tickers = object.tickers?.map((e) => e) || [];
+    message.kinds = object.kinds?.map((e) => e) || [];
+    message.updatedSince = object.updatedSince ?? undefined;
+    return message;
+  },
+};
+
+function createBaseStreamBarsResponse(): StreamBarsResponse {
+  return {
+    ticker: "",
+    kind: 0,
+    historyVersion: 0,
+    days: [],
+    open: [],
+    high: [],
+    low: [],
+    close: [],
+    volume: [],
+    amount: [],
+    dividend: [],
+  };
+}
+
+export const StreamBarsResponse: MessageFns<StreamBarsResponse> = {
+  encode(message: StreamBarsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.ticker !== "") {
+      writer.uint32(10).string(message.ticker);
+    }
+    if (message.kind !== 0) {
+      writer.uint32(16).int32(message.kind);
+    }
+    if (message.historyVersion !== 0) {
+      writer.uint32(24).int64(message.historyVersion);
+    }
+    writer.uint32(34).fork();
+    for (const v of message.days) {
+      writer.int32(v);
+    }
+    writer.join();
+    writer.uint32(42).fork();
+    for (const v of message.open) {
+      writer.double(v);
+    }
+    writer.join();
+    writer.uint32(50).fork();
+    for (const v of message.high) {
+      writer.double(v);
+    }
+    writer.join();
+    writer.uint32(58).fork();
+    for (const v of message.low) {
+      writer.double(v);
+    }
+    writer.join();
+    writer.uint32(66).fork();
+    for (const v of message.close) {
+      writer.double(v);
+    }
+    writer.join();
+    writer.uint32(74).fork();
+    for (const v of message.volume) {
+      writer.double(v);
+    }
+    writer.join();
+    writer.uint32(82).fork();
+    for (const v of message.amount) {
+      writer.double(v);
+    }
+    writer.join();
+    writer.uint32(90).fork();
+    for (const v of message.dividend) {
+      writer.double(v);
+    }
+    writer.join();
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): StreamBarsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseStreamBarsResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.ticker = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.kind = reader.int32() as any;
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.historyVersion = longToNumber(reader.int64());
+          continue;
+        }
+        case 4: {
+          if (tag === 32) {
+            message.days.push(reader.int32());
+
+            continue;
+          }
+
+          if (tag === 34) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.days.push(reader.int32());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 5: {
+          if (tag === 41) {
+            message.open.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 42) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.open.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 6: {
+          if (tag === 49) {
+            message.high.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 50) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.high.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 7: {
+          if (tag === 57) {
+            message.low.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 58) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.low.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 8: {
+          if (tag === 65) {
+            message.close.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 66) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.close.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 9: {
+          if (tag === 73) {
+            message.volume.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 74) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.volume.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 10: {
+          if (tag === 81) {
+            message.amount.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 82) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.amount.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+        case 11: {
+          if (tag === 89) {
+            message.dividend.push(reader.double());
+
+            continue;
+          }
+
+          if (tag === 90) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.dividend.push(reader.double());
+            }
+
+            continue;
+          }
+
+          break;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): StreamBarsResponse {
+    return {
+      ticker: isSet(object.ticker) ? globalThis.String(object.ticker) : "",
+      kind: isSet(object.kind) ? barKindFromJSON(object.kind) : 0,
+      historyVersion: isSet(object.historyVersion)
+        ? globalThis.Number(object.historyVersion)
+        : isSet(object.history_version)
+        ? globalThis.Number(object.history_version)
+        : 0,
+      days: globalThis.Array.isArray(object?.days) ? object.days.map((e: any) => globalThis.Number(e)) : [],
+      open: globalThis.Array.isArray(object?.open) ? object.open.map((e: any) => globalThis.Number(e)) : [],
+      high: globalThis.Array.isArray(object?.high) ? object.high.map((e: any) => globalThis.Number(e)) : [],
+      low: globalThis.Array.isArray(object?.low) ? object.low.map((e: any) => globalThis.Number(e)) : [],
+      close: globalThis.Array.isArray(object?.close) ? object.close.map((e: any) => globalThis.Number(e)) : [],
+      volume: globalThis.Array.isArray(object?.volume) ? object.volume.map((e: any) => globalThis.Number(e)) : [],
+      amount: globalThis.Array.isArray(object?.amount) ? object.amount.map((e: any) => globalThis.Number(e)) : [],
+      dividend: globalThis.Array.isArray(object?.dividend) ? object.dividend.map((e: any) => globalThis.Number(e)) : [],
+    };
+  },
+
+  toJSON(message: StreamBarsResponse): unknown {
+    const obj: any = {};
+    if (message.ticker !== "") {
+      obj.ticker = message.ticker;
+    }
+    if (message.kind !== 0) {
+      obj.kind = barKindToJSON(message.kind);
+    }
+    if (message.historyVersion !== 0) {
+      obj.historyVersion = Math.round(message.historyVersion);
+    }
+    if (message.days?.length) {
+      obj.days = message.days.map((e) => Math.round(e));
+    }
+    if (message.open?.length) {
+      obj.open = message.open;
+    }
+    if (message.high?.length) {
+      obj.high = message.high;
+    }
+    if (message.low?.length) {
+      obj.low = message.low;
+    }
+    if (message.close?.length) {
+      obj.close = message.close;
+    }
+    if (message.volume?.length) {
+      obj.volume = message.volume;
+    }
+    if (message.amount?.length) {
+      obj.amount = message.amount;
+    }
+    if (message.dividend?.length) {
+      obj.dividend = message.dividend;
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<StreamBarsResponse>, I>>(base?: I): StreamBarsResponse {
+    return StreamBarsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<StreamBarsResponse>, I>>(object: I): StreamBarsResponse {
+    const message = createBaseStreamBarsResponse();
+    message.ticker = object.ticker ?? "";
+    message.kind = object.kind ?? 0;
+    message.historyVersion = object.historyVersion ?? 0;
+    message.days = object.days?.map((e) => e) || [];
+    message.open = object.open?.map((e) => e) || [];
+    message.high = object.high?.map((e) => e) || [];
+    message.low = object.low?.map((e) => e) || [];
+    message.close = object.close?.map((e) => e) || [];
+    message.volume = object.volume?.map((e) => e) || [];
+    message.amount = object.amount?.map((e) => e) || [];
+    message.dividend = object.dividend?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseGetBarDigestsRequest(): GetBarDigestsRequest {
+  return { tickers: [], kinds: [] };
+}
+
+export const GetBarDigestsRequest: MessageFns<GetBarDigestsRequest> = {
+  encode(message: GetBarDigestsRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.tickers) {
+      writer.uint32(10).string(v!);
+    }
+    writer.uint32(18).fork();
+    for (const v of message.kinds) {
+      writer.int32(v);
+    }
+    writer.join();
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetBarDigestsRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetBarDigestsRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.tickers.push(reader.string());
+          continue;
+        }
+        case 2: {
+          if (tag === 16) {
+            message.kinds.push(reader.int32() as any);
+
+            continue;
+          }
+
+          if (tag === 18) {
+            const end2 = reader.uint32() + reader.pos;
+            while (reader.pos < end2) {
+              message.kinds.push(reader.int32() as any);
+            }
+
+            continue;
+          }
+
+          break;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetBarDigestsRequest {
+    return {
+      tickers: globalThis.Array.isArray(object?.tickers) ? object.tickers.map((e: any) => globalThis.String(e)) : [],
+      kinds: globalThis.Array.isArray(object?.kinds) ? object.kinds.map((e: any) => barKindFromJSON(e)) : [],
+    };
+  },
+
+  toJSON(message: GetBarDigestsRequest): unknown {
+    const obj: any = {};
+    if (message.tickers?.length) {
+      obj.tickers = message.tickers;
+    }
+    if (message.kinds?.length) {
+      obj.kinds = message.kinds.map((e) => barKindToJSON(e));
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetBarDigestsRequest>, I>>(base?: I): GetBarDigestsRequest {
+    return GetBarDigestsRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetBarDigestsRequest>, I>>(object: I): GetBarDigestsRequest {
+    const message = createBaseGetBarDigestsRequest();
+    message.tickers = object.tickers?.map((e) => e) || [];
+    message.kinds = object.kinds?.map((e) => e) || [];
+    return message;
+  },
+};
+
+function createBaseBarDigest(): BarDigest {
+  return { ticker: "", kind: 0, rows: 0, firstDay: 0, lastDay: 0, sha256: "", historyVersion: 0 };
+}
+
+export const BarDigest: MessageFns<BarDigest> = {
+  encode(message: BarDigest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.ticker !== "") {
+      writer.uint32(10).string(message.ticker);
+    }
+    if (message.kind !== 0) {
+      writer.uint32(16).int32(message.kind);
+    }
+    if (message.rows !== 0) {
+      writer.uint32(24).int32(message.rows);
+    }
+    if (message.firstDay !== 0) {
+      writer.uint32(32).int32(message.firstDay);
+    }
+    if (message.lastDay !== 0) {
+      writer.uint32(40).int32(message.lastDay);
+    }
+    if (message.sha256 !== "") {
+      writer.uint32(50).string(message.sha256);
+    }
+    if (message.historyVersion !== 0) {
+      writer.uint32(56).int64(message.historyVersion);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): BarDigest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseBarDigest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.ticker = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.kind = reader.int32() as any;
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.rows = reader.int32();
+          continue;
+        }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.firstDay = reader.int32();
+          continue;
+        }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.lastDay = reader.int32();
+          continue;
+        }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.sha256 = reader.string();
+          continue;
+        }
+        case 7: {
+          if (tag !== 56) {
+            break;
+          }
+
+          message.historyVersion = longToNumber(reader.int64());
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): BarDigest {
+    return {
+      ticker: isSet(object.ticker) ? globalThis.String(object.ticker) : "",
+      kind: isSet(object.kind) ? barKindFromJSON(object.kind) : 0,
+      rows: isSet(object.rows) ? globalThis.Number(object.rows) : 0,
+      firstDay: isSet(object.firstDay)
+        ? globalThis.Number(object.firstDay)
+        : isSet(object.first_day)
+        ? globalThis.Number(object.first_day)
+        : 0,
+      lastDay: isSet(object.lastDay)
+        ? globalThis.Number(object.lastDay)
+        : isSet(object.last_day)
+        ? globalThis.Number(object.last_day)
+        : 0,
+      sha256: isSet(object.sha256) ? globalThis.String(object.sha256) : "",
+      historyVersion: isSet(object.historyVersion)
+        ? globalThis.Number(object.historyVersion)
+        : isSet(object.history_version)
+        ? globalThis.Number(object.history_version)
+        : 0,
+    };
+  },
+
+  toJSON(message: BarDigest): unknown {
+    const obj: any = {};
+    if (message.ticker !== "") {
+      obj.ticker = message.ticker;
+    }
+    if (message.kind !== 0) {
+      obj.kind = barKindToJSON(message.kind);
+    }
+    if (message.rows !== 0) {
+      obj.rows = Math.round(message.rows);
+    }
+    if (message.firstDay !== 0) {
+      obj.firstDay = Math.round(message.firstDay);
+    }
+    if (message.lastDay !== 0) {
+      obj.lastDay = Math.round(message.lastDay);
+    }
+    if (message.sha256 !== "") {
+      obj.sha256 = message.sha256;
+    }
+    if (message.historyVersion !== 0) {
+      obj.historyVersion = Math.round(message.historyVersion);
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<BarDigest>, I>>(base?: I): BarDigest {
+    return BarDigest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<BarDigest>, I>>(object: I): BarDigest {
+    const message = createBaseBarDigest();
+    message.ticker = object.ticker ?? "";
+    message.kind = object.kind ?? 0;
+    message.rows = object.rows ?? 0;
+    message.firstDay = object.firstDay ?? 0;
+    message.lastDay = object.lastDay ?? 0;
+    message.sha256 = object.sha256 ?? "";
+    message.historyVersion = object.historyVersion ?? 0;
+    return message;
+  },
+};
+
+function createBaseGetBarDigestsResponse(): GetBarDigestsResponse {
+  return { digests: [] };
+}
+
+export const GetBarDigestsResponse: MessageFns<GetBarDigestsResponse> = {
+  encode(message: GetBarDigestsResponse, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    for (const v of message.digests) {
+      BarDigest.encode(v!, writer.uint32(10).fork()).join();
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): GetBarDigestsResponse {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseGetBarDigestsResponse();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.digests.push(BarDigest.decode(reader, reader.uint32()));
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  fromJSON(object: any): GetBarDigestsResponse {
+    return {
+      digests: globalThis.Array.isArray(object?.digests) ? object.digests.map((e: any) => BarDigest.fromJSON(e)) : [],
+    };
+  },
+
+  toJSON(message: GetBarDigestsResponse): unknown {
+    const obj: any = {};
+    if (message.digests?.length) {
+      obj.digests = message.digests.map((e) => BarDigest.toJSON(e));
+    }
+    return obj;
+  },
+
+  create<I extends Exact<DeepPartial<GetBarDigestsResponse>, I>>(base?: I): GetBarDigestsResponse {
+    return GetBarDigestsResponse.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<GetBarDigestsResponse>, I>>(object: I): GetBarDigestsResponse {
+    const message = createBaseGetBarDigestsResponse();
+    message.digests = object.digests?.map((e) => BarDigest.fromPartial(e)) || [];
+    return message;
+  },
+};
+
 /** PriceService provides read-only access to the price database and on-demand updates. */
 export type PriceServiceDefinition = typeof PriceServiceDefinition;
 export const PriceServiceDefinition = {
@@ -12613,6 +13745,30 @@ export const PriceServiceDefinition = {
       responseStream: false,
       options: {},
     },
+    getBarTickers: {
+      name: "GetBarTickers",
+      requestType: GetBarTickersRequest,
+      requestStream: false,
+      responseType: GetBarTickersResponse,
+      responseStream: false,
+      options: {},
+    },
+    streamBars: {
+      name: "StreamBars",
+      requestType: StreamBarsRequest,
+      requestStream: false,
+      responseType: StreamBarsResponse,
+      responseStream: true,
+      options: {},
+    },
+    getBarDigests: {
+      name: "GetBarDigests",
+      requestType: GetBarDigestsRequest,
+      requestStream: false,
+      responseType: GetBarDigestsResponse,
+      responseStream: false,
+      options: {},
+    },
   },
 } as const;
 
@@ -12702,6 +13858,18 @@ export interface PriceServiceImplementation<CallContextExt = {}> {
     request: GetSignalFiresRequest,
     context: CallContext & CallContextExt,
   ): Promise<DeepPartial<GetSignalFiresResponse>>;
+  getBarTickers(
+    request: GetBarTickersRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<GetBarTickersResponse>>;
+  streamBars(
+    request: StreamBarsRequest,
+    context: CallContext & CallContextExt,
+  ): ServerStreamingMethodResult<DeepPartial<StreamBarsResponse>>;
+  getBarDigests(
+    request: GetBarDigestsRequest,
+    context: CallContext & CallContextExt,
+  ): Promise<DeepPartial<GetBarDigestsResponse>>;
 }
 
 export interface PriceServiceClient<CallOptionsExt = {}> {
@@ -12790,6 +13958,18 @@ export interface PriceServiceClient<CallOptionsExt = {}> {
     request: DeepPartial<GetSignalFiresRequest>,
     options?: CallOptions & CallOptionsExt,
   ): Promise<GetSignalFiresResponse>;
+  getBarTickers(
+    request: DeepPartial<GetBarTickersRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<GetBarTickersResponse>;
+  streamBars(
+    request: DeepPartial<StreamBarsRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): AsyncIterable<StreamBarsResponse>;
+  getBarDigests(
+    request: DeepPartial<GetBarDigestsRequest>,
+    options?: CallOptions & CallOptionsExt,
+  ): Promise<GetBarDigestsResponse>;
 }
 
 type Builtin = Date | Function | Uint8Array | string | number | boolean | undefined;

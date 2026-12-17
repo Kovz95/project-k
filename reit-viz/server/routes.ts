@@ -507,6 +507,9 @@ export async function registerRoutes(server: Server, app: Express) {
     // Price sources (server/priceCompare): Charts' daily bars against the alert price database's, every night.
     const { registerPriceCompareRoutes } = await import("./priceCompare");
     registerPriceCompareRoutes(app, process.env.NODE_ENV === "production" || process.env.PRICE_SOURCES_NIGHTLY === "1");
+    // The copy of the alert price database (server/bars): synced every 15 min, checked weekly. Nothing reads it yet.
+    const { registerBarsRoutes } = await import("./bars");
+    registerBarsRoutes(app, process.env.NODE_ENV === "production" || process.env.BARS_MIRROR === "1");
     // Direction Ranks (server/directionRanks): which way each stock and pair points on 1H, 1D and 1W, every hour.
     const { startDirectionRanks } = await import("./directionRanks");
     if (process.env.NODE_ENV === "production" || process.env.DIRECTION_RANKS_HOURLY === "1") startDirectionRanks();

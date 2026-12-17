@@ -23,6 +23,9 @@ name: Verify prod (signed in)
 #   prices  — the Price sources report (Charts' daily bars against the alert price
 #             database's): reit-viz/scripts/price-sources-check.mjs, counts only;
 #             action "run" compares every name again first, "server" skips the browser
+#   bars    — viz's copy of the alert price database (server/bars): what it holds, its
+#             last sync and check, counts only: reit-viz/scripts/bars-mirror-check.mjs;
+#             action "check" runs a full check first, "sync" a sync
 #   login   — the login itself: wrong password refused, right one signs in,
 #             pages and API locked without it, the bridge works with it,
 #             /healthz open, plain-HTTP :8090 closed
@@ -31,7 +34,7 @@ on:
   workflow_dispatch:
     inputs:
       what:
-        description: "checker | read | si | universe | valuation | prices | clock | login"
+        description: "checker | read | si | universe | valuation | prices | bars | clock | login"
         required: true
         default: login
       action:
@@ -247,6 +250,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/pp" && cd "$RUNNER_TEMP/pp" && npm init -y > /dev/null && npm i --silent puppeteer-core@25.1.0
           cd "$GITHUB_WORKSPACE/reit-viz"
           CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable)" PUPPETEER_DIR="$RUNNER_TEMP/pp/node_modules/" node scripts/price-sources-check.mjs "$VIZ"
+
+      - name: The copy of the alert price database
+        if: github.event.inputs.what == 'bars'
+        env:
+          BARS_ACTION: ${{ (github.event.inputs.action == 'check' || github.event.inputs.action == 'sync') && github.event.inputs.action || '' }}
+        run: |
+          cd "$GITHUB_WORKSPACE/reit-viz"
+          node scripts/bars-mirror-check.mjs "$VIZ"
 
       - name: Every page in both clocks
         if: github.event.inputs.what == 'clock'

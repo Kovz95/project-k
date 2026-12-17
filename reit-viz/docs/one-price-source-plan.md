@@ -411,6 +411,44 @@ Each step follows the usual pattern:
      proximity; 4.3 s for Indicator Response, every bar from the first. viz's deadline is 120 s.
 4. **viz's mirror**: `server/bars/`, its sync, and `StreamBars` on the client side. Nothing reads it yet. Its rows are
    checked against the store.
+
+   **Built 2026-12-17** (PR after #79). Nothing reads the copy yet.
+   - **The store's side** (price_service `bars_mirror.go`). Three calls replace the plan's one `StreamBars`:
+     - `GetBarTickers`: every ticker with rows (a skip scan of the four tables), or those `price_ticker_changes`
+       names since a time. Each comes with its `history_version`, and the reply carries the store's clock.
+     - `StreamBars`: one block per ticker and kind (daily, weekly, monthly, dividends), with every row or only
+       those written since (`updated_at`). The rows and their history version come from one REPEATABLE READ
+       snapshot.
+     - `GetBarDigests`: per ticker and kind, the row count, the first and last day, and a sha256 over the rows.
+   - **viz's side** (`server/bars/`):
+     - **Files:** one per ticker and kind under `BARS_DIR` (`/state/bars`, outside the deploy's backup: the store
+       can rebuild it). A file is a 24-byte header, the days, then each column as raw little-endian typed arrays,
+       so a read is one file and no parsing. A manifest lists each ticker's history version and rows, and the
+       sync's cursor. Every write is renamed into place, and the manifest is written after its files.
+     - **Sync, every 15 minutes:** it asks for the tickers changed since the cursor, less 15 minutes, because a
+       write is stamped with its transaction's start. A ticker the copy lacks, or whose history version moved, is
+       read whole; deleted rows can't be seen any other way. Any other ticker gets only its rows written since,
+       merged in. The cursor moves only when every ticker was read; a first sync that fails part way goes on
+       from its own clock rather than starting again.
+     - **Check:** every Saturday at 12:00 UTC and after a first sync. It compares every ticker's digests and reads
+       whole again any that differs. That also catches a ticker a migration renamed with an UPDATE, which leaves no
+       delete for the old name.
+     - **Status:** `GET /api/bars/status`, `/api/bars/name/:ticker`, `POST /api/bars/sync`, `/check`.
+       `verify-prod.yml what=bars` (action `check` or `sync`) prints counts.
+   - **Tests:**
+     - The two digests write the same bytes: `testdata/bar_digest.json` is read by Go and by `bars-mirror.test.ts`.
+     - The file format round-trips NaN, -0 and unaligned buffers.
+     - Syncs run against a store in memory with the database's rules. They cover new and rewritten bars, deletes,
+       a ticker gone, a late commit (the margin, and the check finding what no margin would), a failure part way,
+       a rename, a damaged file, and runs never overlapping.
+     - CI's database job runs the three calls on Postgres.
+   - **Measured on prod before merging** (read-only probe, every 11th ticker, as the sync reads):
+     - 11,995 tickers have rows.
+     - A first sync is about 58M rows and 2.5 GB, with about 10 minutes of the database reading, in 100-ticker
+       calls of about 5 s each. The largest block is 256 KB.
+     - A full check is about 5.5 minutes.
+     - The box's load stayed near 2.
+     - On the backfill's day, 10,566 tickers changed and 651 had a delete. A normal day is one new bar per ticker.
 5. **Names outside the workbook switch:**
    - every Yahoo-cache reader goes to the mirror;
    - adjusted closes come from dividends;

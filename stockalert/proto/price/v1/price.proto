@@ -828,6 +828,91 @@ message GetSignalFiresResponse {
   bool replay_ready = 7;
 }
 
+// --- viz's copy of the store (reit-viz/docs/one-price-source-plan.md step 4) ---
+//
+// viz keeps a copy of every ticker's daily, weekly and monthly bars and its
+// dividends (reit-viz/server/bars). It asks which tickers changed since its
+// last sync (GetBarTickers), reads their rows written since (StreamBars), and
+// reads a ticker whole when its history_version moved: a deleted row can't be
+// seen any other way. GetBarDigests lets it check every row against the store.
+
+enum BarKind {
+  BAR_KIND_UNSPECIFIED = 0;
+  BAR_KIND_DAILY = 1;
+  BAR_KIND_WEEKLY = 2;
+  BAR_KIND_MONTHLY = 3;
+  BAR_KIND_DIVIDENDS = 4;
+}
+
+message GetBarTickersRequest {
+  // Tickers whose rows changed at or after this (price_ticker_changes.changed_at).
+  // Unset: every ticker with bars or dividends.
+  google.protobuf.Timestamp since = 1;
+}
+
+message BarTicker {
+  string ticker = 1;
+  int64 history_version = 2;  // moves with every delete of the ticker's rows; 0 = none yet
+  google.protobuf.Timestamp changed_at = 3;  // unset when nothing has changed since migration 025
+}
+
+message GetBarTickersResponse {
+  // The store's clock when this was read: the next sync asks from it, less a
+  // margin (a write is stamped with its transaction's start, and commits later).
+  google.protobuf.Timestamp as_of = 1;
+  repeated BarTicker tickers = 2;  // sorted
+}
+
+message StreamBarsRequest {
+  repeated string tickers = 1;  // at most 500
+  repeated BarKind kinds = 2;   // empty = all four
+  // Only rows written at or after this (updated_at). Unset: every row.
+  google.protobuf.Timestamp updated_since = 3;
+}
+
+// StreamBars sends one of these per ticker and kind: its rows, oldest first,
+// from one snapshot of the store.
+// days count from 1970-01-01 (the bar's date, week_ending, month_ending or
+// ex_date). A NULL is NaN. Bars fill open..volume, dividends amount (FMP's
+// split-adjusted dividend) and dividend (as declared). A ticker with no rows of
+// a kind sends no block for it.
+message StreamBarsResponse {
+  string ticker = 1;
+  BarKind kind = 2;
+  int64 history_version = 3;  // read in the same snapshot as the rows
+  repeated int32 days = 4;
+  repeated double open = 5;
+  repeated double high = 6;
+  repeated double low = 7;
+  repeated double close = 8;
+  repeated double volume = 9;
+  repeated double amount = 10;
+  repeated double dividend = 11;
+}
+
+message GetBarDigestsRequest {
+  repeated string tickers = 1;  // at most 500
+  repeated BarKind kinds = 2;   // empty = all four
+}
+
+// A ticker's rows of one kind, summed up: sha256 is over the rows as
+// barDigest (apps/grpc/price_service/bars_mirror.go) writes them, which
+// reit-viz/server/bars/digest.ts writes the same way. Every ticker and kind
+// asked for is answered, with rows 0 when there are none.
+message BarDigest {
+  string ticker = 1;
+  BarKind kind = 2;
+  int32 rows = 3;
+  int32 first_day = 4;
+  int32 last_day = 5;
+  string sha256 = 6;
+  int64 history_version = 7;
+}
+
+message GetBarDigestsResponse {
+  repeated BarDigest digests = 1;
+}
+
 // PriceService provides read-only access to the price database and on-demand updates.
 service PriceService {
   rpc GetStockMetadataMap(GetStockMetadataMapRequest) returns (GetStockMetadataMapResponse);
@@ -852,4 +937,7 @@ service PriceService {
   rpc DeleteScannerPreset(DeleteScannerPresetRequest) returns (DeleteScannerPresetResponse);
   rpc GetBreadth(GetBreadthRequest) returns (GetBreadthResponse);
   rpc GetSignalFires(GetSignalFiresRequest) returns (GetSignalFiresResponse);
+  rpc GetBarTickers(GetBarTickersRequest) returns (GetBarTickersResponse);
+  rpc StreamBars(StreamBarsRequest) returns (stream StreamBarsResponse);
+  rpc GetBarDigests(GetBarDigestsRequest) returns (GetBarDigestsResponse);
 }
