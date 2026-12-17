@@ -343,6 +343,27 @@ must have reached (1-tol) × the current leg size, default 0.2), `min_analogs`
 read `history` via `expr.RequiredHistoryBars` and widen their price query so
 the bars are actually loaded (`alert.SinceForHistoryBars`).
 
+### How many bars a condition needs (`RequiredBars`, the same start)
+
+A value an alert or a scan reads has to be the one computed from the name's first stored bar, which is what Charts
+draws (reit-viz/docs/one-price-source-plan.md §3.3). `RequiredBars(conditions, timeframe, span)` (`start.go`) says
+how many bars before the last a load must hold for that, per timeframe read (`_<tf>` operands under their own), with
+`span` more for a caller that also reads the bars before the last. It adds up each function's rule
+(`indicator.Start`, `indicator/start.go`) over nested inputs and `[-k]` indexes. A function is one of:
+
+- **window**: reads a window and nothing older (SMA, Bollinger, Donchian, percentile, regression): exact.
+- **converge**: its start fades (EMA, Wilder's RSI and ATR, MACD, HARSI, Kalman): loaded until the start counts for
+  under 1e-12 (EMA(20) about 300 bars, RSI(14) about 390, EMA(200) about 3,000).
+- **whole**: its start never fades (OBV and A/D, SAR, Supertrend, Trend Magic, TD counts, pivot and MACD S/R levels,
+  trendlines, `bars_since`, `streak`, the `ind_response_*` zigzag, KAMA, VIDYA, McGinley): every stored bar
+  (`AllBars`). So is a function with no rule, or a condition that doesn't parse.
+
+The class is also each function's `start` in `reit-viz/shared/indicatorCatalog.json`. Tests (`start_test.go`): every
+operand of every Add Alert condition, parity expression and function, computed on only its bars, has the value it
+has from the first bar of a 6,000-bar history, to 1e-9 of the series' size; on only its bars, every `same` parity
+expression gives the number Charts draws; the list's classes are the rules'. A new function fails
+`indicator.TestEveryFunctionHasAStart` until it has a rule.
+
 ### Cross-timeframe operands (`_<tf>` suffix)
 
 A `_hourly` / `_daily` / `_weekly` / `_monthly` suffix computes the operand on
@@ -619,8 +640,11 @@ var indicatorAliases = map[string]string{
 
 5. **Write tests** in `expr/expr_test.go` or `expr/nested_indicator_test.go`.
 
-6. **List it** in `reit-viz/shared/indicatorCatalog.json`, under the Charts indicator it matches or as `engine-only`
-   (`indicator_catalog_test.go` fails until you do).
+6. **Give it a rule** in `indicator/start.go`: window, converge or whole, and how far it reaches
+   (`TestEveryFunctionHasAStart` fails until you do; `TestRequiredBarsGiveTheWholeHistoryValue` checks the reach).
+
+7. **List it** in `reit-viz/shared/indicatorCatalog.json`, under the Charts indicator it matches or as `engine-only`
+   with its `start` class (`indicator_catalog_test.go` and `TestStartClassesAreTheList` fail until you do).
 
 ### Add a new operator
 

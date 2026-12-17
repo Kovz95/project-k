@@ -28,6 +28,8 @@ interface CatalogEntry {
   charts?: string[];
   status: string;
   note?: string;
+  start?: string;
+  startOf?: Record<string, string>;
 }
 const catalog: { entries: CatalogEntry[] } = JSON.parse(
   fs.readFileSync(path.resolve(import.meta.dirname, "../shared/indicatorCatalog.json"), "utf8"),
@@ -77,6 +79,24 @@ test("entries have unique ids and the fields their status needs", () => {
     assert.ok(e.label && e.group, `${e.id} needs a label and a group`);
     if (e.status === "differs" || e.status === "never" || e.status === "bridge") assert.ok(e.note, `${e.id} is ${e.status}: say how or why in its note`);
     if (e.status === "bridge") assert.ok(!e.engine?.length && e.charts?.length, `${e.id} is a bridge: Charts keys only (it draws any engine expression)`);
+  }
+});
+
+// One set of numbers (docs/one-price-source-plan.md §3.3): every engine function says how its start counts, so the
+// engine loads enough bars to give the number Charts draws from the first bar. The classes are the engine's rules
+// (stockalert/indicator/start.go), held to the list and to Charts' numbers by stockalert/expr/start_test.go.
+test("every entry with engine functions says how their start counts, and only those", () => {
+  const classes = new Set(["window", "converge", "whole"]);
+  for (const e of catalog.entries) {
+    if (!e.engine?.length) {
+      assert.ok(e.start === undefined && e.startOf === undefined, `${e.id} has no engine function, so no start`);
+      continue;
+    }
+    assert.ok(classes.has(e.start ?? ""), `${e.id}: start must be window, converge or whole, not ${e.start}`);
+    for (const [fn, c] of Object.entries(e.startOf ?? {})) {
+      assert.ok(e.engine.includes(fn), `${e.id}: startOf names ${fn}, not one of its engine functions`);
+      assert.ok(classes.has(c) && c !== e.start, `${e.id}: startOf ${fn} must be another class than the entry's`);
+    }
   }
 });
 
