@@ -54,6 +54,14 @@ func (r *Registry) Names() []string {
 
 // NewDefaultRegistry creates a Registry pre-populated with all available indicators.
 func NewDefaultRegistry() *Registry {
+	r := newBaseRegistry()
+	// A frozen price has no reading in a function that divides one movement by another (frozen.go).
+	r.wrapFrozen()
+	return r
+}
+
+// newBaseRegistry is every indicator as its function computes it, before the frozen-price rule.
+func newBaseRegistry() *Registry {
 	r := NewRegistry()
 
 	// Basic indicators (go-talib wrappers)
