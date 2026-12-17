@@ -672,6 +672,17 @@ Indicator Response on it (Add Alert's `ind_response_pctile(harsi_rsi(14), 500)`)
 runs from the input's first reading (`callFromFirstReading`): `hma(20, input=rsi(14))` had no value at all, because
 go-talib's running sums turn one NaN into NaN for every bar after.
 
+**A frozen price has no reading (since 2026-12-17).** Where the price hasn't moved over a function's window, a function
+that divides one movement by another (RSI, CMO, Stochastic, Williams %R, CCI, MFI, ADX and the DIs, z-scores, %B,
+Donchian position, percent rank, skew…) has no reading, as it has none in its warm-up: that is 0 ÷ 0. go-talib read RSI
+0 there once its averages fell under its fixed 1e-14 cutoff, so "RSI under 30" fired on a stock whose stored price had
+stopped (`reit-viz/docs/one-indicator-library-plan.md` §2.3, choice E1). The list, with each function's window, is
+`frozenRules` in `indicator/frozen.go`, applied where the registry hands functions out. Outside a frozen window every
+value is the function's own. `TestFrozenPriceHasNoMadeUpReading` reads every function on a frozen price and fails on
+one that answers without being listed there or, with why, as real (an average of a frozen price is the price).
+A function of a nested input whose output such a gap leaves empty for good (a running sum) runs again on each stretch
+between the gaps (`callPerFiniteRun`), so `sma(5, input=rsi(14))` has readings again after the spell.
+
 **Panic caught as error:**
 Some go-talib functions panic when the data is shorter than the period. The evaluator wraps the call in a recover, so you get an error like `indicator "rsi" panicked (data may be too short)` instead of a crash.
 

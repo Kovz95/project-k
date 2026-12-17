@@ -280,11 +280,10 @@ func TestParseDoubleNestedStructure(t *testing.T) {
 // =============================================================================
 
 func TestEvalZScoreRSICondition(t *testing.T) {
-	data := testOHLCV(100)
+	data := wavyOHLCV(100)
 	reg := indicator.NewDefaultRegistry()
 	eval := NewEvaluator(reg)
 
-	// In a monotonic uptrend, RSI is high and nearly constant, so zscore ~ 0.
 	// A z-score in range (-10, 10) is always expected to be > -10.
 	cond := "zscore(rsi(14), lookback=20)[-1] > -10"
 	result, err := eval.EvalCondition(data, cond, nil)
@@ -296,9 +295,26 @@ func TestEvalZScoreRSICondition(t *testing.T) {
 	}
 }
 
+// In a monotonic uptrend RSI is 100 on every bar, so its z-score is 0 ÷ 0: no reading (indicator/frozen.go), where it
+// used to read float noise.
+func TestEvalZScoreOfAPinnedRSIHasNoReading(t *testing.T) {
+	eval := NewEvaluator(indicator.NewDefaultRegistry())
+	op, err := ParseOperand("zscore(rsi(14), lookback=20)[-1]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	series, err := eval.computeSeries(testOHLCV(100), op, nil)
+	if err != nil {
+		t.Fatalf("computeSeries: %v", err)
+	}
+	if last := series[len(series)-1]; !math.IsNaN(last) {
+		t.Fatalf("zscore of an RSI pinned at 100 reads %g", last)
+	}
+}
+
 func TestEvalZScoreIsFiniteNotNaN(t *testing.T) {
 	// Verify the evaluator does not produce NaN when there is enough data.
-	data := testOHLCV(100)
+	data := wavyOHLCV(100)
 	reg := indicator.NewDefaultRegistry()
 	eval := NewEvaluator(reg)
 

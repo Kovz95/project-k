@@ -401,10 +401,21 @@ func (e *Evaluator) computeSeries(data *indicator.OHLCV, op *Operand, ctx map[st
 		}
 	}
 
+	var (
+		out []float64
+		err error
+	)
 	if lead := nestedLead(data, params); lead > 0 {
-		return callFromFirstReading(name, fn, data, params, lead)
+		out, err = callFromFirstReading(name, fn, data, params, lead)
+	} else {
+		out, err = callIndicator(name, fn, data, params)
 	}
-	return callIndicator(name, fn, data, params)
+	if err == nil {
+		if runs := nestedRuns(data, params); len(runs) > 1 && emptyAfterGap(out, runs) {
+			return callPerFiniteRun(name, fn, data, params, runs), nil
+		}
+	}
+	return out, err
 }
 
 // callIndicator runs one registry function, turning a go-talib panic (data too short for the period) into an error.
@@ -458,6 +469,77 @@ func callFromFirstReading(name string, fn indicator.IndicatorFunc, data *indicat
 	out := nanSeries(n)
 	copy(out[lead:], part)
 	return out, nil
+}
+
+// nestedRuns are the stretches [start, end) on which every nested input has a reading. Nil when there are no nested
+// inputs or one isn't a series of every bar.
+func nestedRuns(data *indicator.OHLCV, params map[string]interface{}) [][2]int {
+	var ins [][]float64
+	for k, v := range params {
+		if !strings.HasPrefix(k, "_computed_") {
+			continue
+		}
+		s, ok := v.([]float64)
+		if !ok || len(s) != data.Len() {
+			return nil
+		}
+		ins = append(ins, s)
+	}
+	if len(ins) == 0 {
+		return nil
+	}
+	var runs [][2]int
+	start := -1
+	for i := 0; i <= data.Len(); i++ {
+		ok := i < data.Len()
+		for _, s := range ins {
+			if ok && math.IsNaN(s[i]) {
+				ok = false
+			}
+		}
+		switch {
+		case ok && start < 0:
+			start = i
+		case !ok && start >= 0:
+			runs = append(runs, [2]int{start, i})
+			start = -1
+		}
+	}
+	return runs
+}
+
+// emptyAfterGap: the function has no reading anywhere after its inputs' first gap, though they have readings again.
+// That is a running sum turned NaN for good by one missing value (go-talib's SMA, WMA, STDDEV…).
+func emptyAfterGap(out []float64, runs [][2]int) bool {
+	for i := runs[1][0]; i < len(out); i++ {
+		if !math.IsNaN(out[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// callPerFiniteRun runs a function on each stretch where its nested inputs have readings, as on a series that starts
+// there, with the gaps empty: a gap restarts it. A frozen price leaves an RSI with no reading for a spell
+// (indicator/frozen.go), and sma(input=rsi(14)) would otherwise have none for the rest of its history. A stretch the
+// function can't compute (too short for its period) stays empty.
+func callPerFiniteRun(name string, fn indicator.IndicatorFunc, data *indicator.OHLCV, params map[string]interface{}, runs [][2]int) []float64 {
+	out := nanSeries(data.Len())
+	for _, r := range runs {
+		part := make(map[string]interface{}, len(params))
+		for k, v := range params {
+			if s, ok := v.([]float64); ok && strings.HasPrefix(k, "_computed_") {
+				v = s[r[0]:r[1]]
+			}
+			part[k] = v
+		}
+		vals, err := callIndicator(name, fn, data.From(r[0]).Slice(r[1]-r[0]), part)
+		if err != nil || len(vals) != r[1]-r[0] {
+			continue
+		}
+		copy(out[r[0]:r[1]], vals)
+	}
+	return out
 }
 
 // applyArith combines two scalars with a binary arithmetic operator. NaN inputs

@@ -77,6 +77,22 @@ trial (§2.5) found how each side reads a price that stops moving:
 fires on it. Of the trial's 424 names, one had a frozen stretch that long (208 sessions). With one library, one rule
 applies everywhere (choice E).
 
+**Fixed in the engine 2026-12-17 (E1, step 2).** A survey read every engine function on a price that moves for 400
+bars and then freezes for 600. 46 functions answered with a made-up number:
+- TA-Lib's 0: RSI, CMO, ADX, the DIs, the Ultimate Oscillator;
+- float noise: a z-score of 0.97, %B 0.73;
+- a convention: Donchian position 0.5, percent rank 100, CCI 66.7.
+
+They now have no reading on a bar whose window hasn't moved (`stockalert/indicator/frozen.go`). The other 142 have a
+real value there: an average is the price, a change or a deviation is 0, a level or a count holds. A test reads every
+function and fails on a new one that answers without being in one list or the other.
+
+Before it shipped, a probe on prod evaluated all 175 alerts both ways on the same bars. The rule changed none of them
+today, nor any of the 37,957 past bars it replayed (a year of daily bars, two of weekly, 300 hourly). In the last 400
+days of daily bars, 78 of 11,858 tickers had a frozen run of 15 sessions or more (8 of 60 or more, none of 200), and 42
+are frozen up to their newest bar. No alert reads them. Charts' TypeScript still holds a frozen window's value until
+Charts reads the engine (step 3).
+
 ### 2.4 The engine in the browser: first measurements (2026-12-17)
 
 - **It compiles unchanged.** `GOOS=js GOARCH=wasm go build` succeeds; go-talib is pure Go.
@@ -210,7 +226,8 @@ applies everywhere (choice E).
    - `batch`;
    - the engine's memory capped;
    - `what=indicators`, comparing the TypeScript with the engine on prod's bars;
-   - E1 in Go, on its own: a frozen window has no reading, with the alerts it changes listed before it ships;
+   - E1 in Go, on its own: a frozen window has no reading, with the alerts it changes listed before it ships
+     (**done 2026-12-17**: it changes none, §2.3);
    - the trial's switch on the RSI Regime sweep removed.
 
    Nothing switches yet.
