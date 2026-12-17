@@ -124,6 +124,8 @@ async function main(): Promise<void> {
   );
   const status = new Map(catalog.entries.map((e) => [e.id, e.status]));
   const tallies = new Map<string, Tally>();
+  /** Per expression: differences on a moving bar, and those in a series' last KEEP; where they are. */
+  const byExpr = new Map<string, { id: string; moved: number; last: number; series: Set<number> }>();
   for (const c of CASES) {
     const t = tallies.get(c.id) ?? { cases: new Set(), compared: 0, differ: 0, differMoved: 0, lastDiffer: 0, chartsOnly: 0, chartsOnlyUnmoved: 0, engineOnly: 0, worst: 0, errors: 0 };
     tallies.set(c.id, t);
@@ -163,7 +165,14 @@ async function main(): Promise<void> {
           t.differ++;
           if (!unmoved[i][off + k]) {
             t.differMoved++;
-            if (k >= want.length - KEEP) t.lastDiffer++;
+            const x = byExpr.get(c.expression) ?? { id: c.id, moved: 0, last: 0, series: new Set<number>() };
+            byExpr.set(c.expression, x);
+            x.moved++;
+            if (k >= want.length - KEEP) {
+              t.lastDiffer++;
+              x.last++;
+              x.series.add(i);
+            }
           }
           t.worst = Math.max(t.worst, d / Math.max(Math.abs(w), 1e-9));
         }
@@ -181,6 +190,15 @@ async function main(): Promise<void> {
       `${id} | ${st} | ${t.cases.size} | ${t.compared} | ${t.differ} (${t.differMoved}; ${t.lastDiffer}) | ${t.worst ? t.worst.toExponential(1) : "0"} | ${t.chartsOnly} (${t.chartsOnlyUnmoved}) | ${t.engineOnly} | ${t.errors}`,
     );
     if (st === "same" && t.lastDiffer > 0) bad.push(id);
+  }
+  if (bad.length) {
+    console.log("\nThe expressions of those entries that differ (on a bar that moved; in a series' last 150; in how many series, and which kind):");
+    for (const [e, x] of [...byExpr].sort()) {
+      if (!bad.includes(x.id)) continue;
+      const kinds = [...x.series].map((i) => (i < daily.length ? "daily" : isWeekly[i] ? "weekly" : "pair"));
+      const kind = ["daily", "pair", "weekly"].map((k) => `${kinds.filter((y) => y === k).length} ${k}`).join(", ");
+      console.log(`  ${e}: ${x.moved}; ${x.last}; ${x.series.size} (${kind})`);
+    }
   }
   const sum = (f: (t: Tally) => number, st?: string) => ids.filter((id) => !st || status.get(id) === st).reduce((a, id) => a + f(tallies.get(id)!), 0);
   console.log(
