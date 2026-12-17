@@ -21,6 +21,7 @@ import { groupMetricsByCategory } from "@/lib/metricCategories";
 import MetricPicker from "@/components/MetricPicker";
 import { buildBacktestResult, type SignalProfile, type SignalDetailRow, type HorizonRow, type BacktestResult } from "@/lib/backtestResult";
 import { wilderRSI } from "@/lib/rsi";
+import { computeATRFromOHLC, computeMACD, type DataPoint, type OhlcBar } from "@/lib/indicators";
 import { barsFor, BARS_PER_YEAR, type BarMode } from "@shared/barMode";
 import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
 import { ColHead } from "@/components/ColHead";
@@ -273,6 +274,27 @@ function rsi(prices: number[], i: number, period = 14): number | null {
   return series[i] ?? null;
 }
 
+/** The index runs [from, to) over which `ok` holds. */
+function finiteRuns(n: number, ok: (k: number) => boolean): Array<[number, number]> {
+  const runs: Array<[number, number]> = [];
+  let start = -1;
+  for (let k = 0; k <= n; k++) {
+    if (k < n && ok(k)) {
+      if (start < 0) start = k;
+    } else if (start >= 0) {
+      runs.push([start, k]);
+      start = -1;
+    }
+  }
+  return runs;
+}
+
+// ATR and MACD are Charts' own (lib/indicators: Wilder's ATR; MACD on EMAs seeded
+// with their SMA), so these columns read what Charts' panes draw and the alert
+// engine computes. ATR used to be a plain average of the last 14 true ranges (about
+// 14% off), and MACD skipped bars 12–25 of its fast EMA. A gap (a missing value)
+// starts them again after it, as a new chart would.
+const atrCache = new WeakMap<number[], { closes: number[]; lows: number[]; byPeriod: Map<number, (number | null)[]> }>();
 function atr(
   closes: number[],
   highs: number[],
@@ -280,48 +302,37 @@ function atr(
   i: number,
   period = 14
 ): number | null {
-  if (i < period) return null;
-  let sum = 0;
-  for (let k = i - period + 1; k <= i; k++) {
-    const h = highs[k];
-    const l = lows[k];
-    const prevC = closes[k - 1];
-    if (![h, l, prevC].every(Number.isFinite)) return null;
-    const tr = Math.max(h - l, Math.abs(h - prevC), Math.abs(l - prevC));
-    sum += tr;
+  let memo = atrCache.get(highs);
+  if (!memo || memo.closes !== closes || memo.lows !== lows) {
+    atrCache.set(highs, (memo = { closes, lows, byPeriod: new Map() }));
   }
-  return sum / period;
+  let series = memo.byPeriod.get(period);
+  if (!series) {
+    const out = new Array<number | null>(closes.length).fill(null);
+    const ok = (k: number) => Number.isFinite(closes[k]) && Number.isFinite(highs[k]) && Number.isFinite(lows[k]);
+    for (const [from, to] of finiteRuns(closes.length, ok)) {
+      const bars: OhlcBar[] = [];
+      for (let k = from; k < to; k++) bars.push({ time: String(k), open: closes[k], high: highs[k], low: lows[k], close: closes[k] });
+      for (const p of computeATRFromOHLC(bars, period)) out[Number(p.time)] = p.value;
+    }
+    memo.byPeriod.set(period, (series = out));
+  }
+  return series[i] ?? null;
 }
 
+const macdCache = new WeakMap<number[], (number | null)[]>();
 function macdHistogram(prices: number[], i: number): number | null {
-  if (i < 34) return null;
-  const emaFast = 2 / 13;
-  const emaSlow = 2 / 27;
-  const macdLine: number[] = [];
-
-  let fast = 0;
-  let slow = 0;
-  for (let k = 0; k < 12; k++) fast += prices[k];
-  fast /= 12;
-  for (let k = 0; k < 26; k++) slow += prices[k];
-  slow /= 26;
-
-  for (let k = 26; k <= i; k++) {
-    if (!Number.isFinite(prices[k])) return null;
-    fast = prices[k] * emaFast + fast * (1 - emaFast);
-    slow = prices[k] * emaSlow + slow * (1 - emaSlow);
-    macdLine.push(fast - slow);
+  let series = macdCache.get(prices);
+  if (!series) {
+    const out = new Array<number | null>(prices.length).fill(null);
+    for (const [from, to] of finiteRuns(prices.length, (k) => Number.isFinite(prices[k]))) {
+      const data: DataPoint[] = [];
+      for (let k = from; k < to; k++) data.push({ time: String(k), value: prices[k] });
+      for (const p of computeMACD(data, 12, 26, 9).histogram) out[Number(p.time)] = p.value;
+    }
+    macdCache.set(prices, (series = out));
   }
-  if (macdLine.length < 9) return null;
-
-  const sigSmoothing = 2 / 10;
-  let signal = 0;
-  for (let k = 0; k < 9; k++) signal += macdLine[k];
-  signal /= 9;
-  for (let k = 9; k < macdLine.length; k++) {
-    signal = macdLine[k] * sigSmoothing + signal * (1 - sigSmoothing);
-  }
-  return macdLine[macdLine.length - 1] - signal;
+  return series[i] ?? null;
 }
 
 function stochK(
