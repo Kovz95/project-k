@@ -178,3 +178,19 @@ func TestMAsMatchTheEvaluator(t *testing.T) {
 		}
 	}
 }
+
+func TestMergeChangedReplacesAndDropsOnlyTheChangedTickers(t *testing.T) {
+	a, b, c := &panelSeries{days: []int32{1}}, &panelSeries{days: []int32{2}}, &panelSeries{days: []int32{3}}
+	prev := map[string]*panelSeries{"A": a, "B": b, "C": c}
+	a2, d := &panelSeries{days: []int32{1, 2}}, &panelSeries{days: []int32{4}}
+	got := mergeChanged(prev, map[string]*panelSeries{"A": a2, "D": d}, []string{"A", "B", "D"})
+	if len(got) != 3 || got["A"] != a2 || got["C"] != c || got["D"] != d || got["B"] != nil {
+		t.Fatalf("merged %v", got)
+	}
+	if len(prev) != 3 || prev["A"] != a || prev["B"] != b {
+		t.Fatal("the previous panel's map was modified: requests may be reading it")
+	}
+	if same := mergeChanged(prev, nil, nil); len(same) != 3 || same["A"] != a {
+		t.Fatal("nothing changed: the same series")
+	}
+}

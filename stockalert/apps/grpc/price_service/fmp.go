@@ -49,6 +49,8 @@ type hourlyRow struct {
 	Volume float64 `json:"volume"`
 }
 
+// FetchDaily fetches a ticker's last limit daily bars, or with limit 0 its whole
+// history: from 1900-01-01, since the endpoint without from gives 5 years.
 func (c *fmpClient) FetchDaily(ctx context.Context, ticker string, limit int) ([]dailyRow, error) {
 	if c.apiKey == "" {
 		return nil, fmt.Errorf("FMP_API_KEY not set")
@@ -58,6 +60,8 @@ func (c *fmpClient) FetchDaily(ctx context.Context, ticker string, limit int) ([
 	q.Set("apikey", c.apiKey)
 	if limit > 0 {
 		q.Set("timeseries", fmt.Sprintf("%d", limit))
+	} else {
+		q.Set("from", "1900-01-01")
 	}
 	u.RawQuery = q.Encode()
 

@@ -458,7 +458,7 @@ func (s *Server) scoreSignals(ctx context.Context, rep *pricev1.GetSignalFiresRe
 		if f.symbol.ticker2 == "" {
 			k.group = book.groupOf[f.symbol.ticker]
 		} else {
-			from = time.Date(breadthPanelSinceYear, 1, 1, 0, 0, 0, 0, time.UTC) // its ordinary days are all of them
+			from = allHistorySince // its ordinary days are all of them
 		}
 		b := batches[k]
 		if b == nil {
@@ -703,7 +703,7 @@ func (s *Server) replayOne(ctx context.Context, j replayJob, book *signalBook) (
 		}
 		test.mixed, test.conditions = params, nil
 	}
-	all := context.WithValue(ctx, scanSinceKey{}, time.Date(1990, 1, 1, 0, 0, 0, 0, time.UTC))
+	all := context.WithValue(ctx, scanSinceKey{}, allHistorySince)
 	for _, tf := range test.timeframes() {
 		if test.series[tf] != nil {
 			continue

@@ -261,6 +261,26 @@ Each step follows the usual pattern:
    - the history versions table, the dividends table and its worker job, the non-stock symbols list;
    - `StreamBars`, Postgres tuning, the index drop.
    - Probe: memory, and Breadth, Signal Performance and scan timings.
+
+   As built (2026-12-17):
+   - **Part A** (PR #69): the worker and the database.
+     - Whole histories, the orphan rule and periods removed.
+     - The backfill switch `PRICE_BACKFILL` (off).
+     - `dividends` with the daily dividend calendar.
+     - `price_ticker_changes` (migration 025).
+   - **Part B**: price_service.
+     - Breadth stays at 2021-03-01. Its panel already filled price_service's 1 GiB (14.9M bars).
+     - Breadth refreshes read only the changed tickers.
+     - Loaders asked for every bar start at 1900.
+     - The manual update downloads a new ticker's whole history.
+     - Stats and newest-bar queries read indexes (`GetDailyStats` took 47 s, `LastDailyPerTicker` 5 s).
+     - Migration 026 drops the duplicate indexes (932 MB).
+   - **Not needed after measuring:**
+     - Paging Signal Performance's reply: 9,074 fires; the replay took 8.5 s for 350 jobs and keeps finished jobs.
+   - **Moved:**
+     - `StreamBars` to step 4, where it is first read.
+     - Postgres tuning to just before the backfill: it restarts Postgres, and its settings depend on the backfill's size.
+   - **Still to do:** part C, the non-stock symbols list.
 2. **The backfill.** Every listing's whole FMP history, then `VACUUM ANALYZE`.
    - Before it: count the live alerts whose readings will change (monthly loads, history-aware operands).
    - After it: rows, sizes, memory and timings again; the Price sources report; the checker.

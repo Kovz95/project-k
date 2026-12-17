@@ -61,7 +61,7 @@ func (s *Server) GetConditionHistory(ctx context.Context, req *pricev1.GetCondit
 	defer conn.Release()
 	q := db.New(conn)
 
-	all := context.WithValue(ctx, scanSinceKey{}, time.Date(1990, 1, 1, 0, 0, 0, 0, time.UTC))
+	all := context.WithValue(ctx, scanSinceKey{}, allHistorySince)
 	load := func(tf string) *indicator.OHLCV {
 		if t2 != "" {
 			return s.loadRatioOHLCVForKey(all, q, t1, t2, tf)

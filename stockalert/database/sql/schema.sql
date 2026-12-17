@@ -33,9 +33,6 @@ CREATE TABLE IF NOT EXISTS hourly_prices (
     PRIMARY KEY (ticker, datetime)
 );
 
-CREATE INDEX IF NOT EXISTS idx_hourly_prices_ticker_datetime
-    ON hourly_prices (ticker, datetime DESC);
-
 
 CREATE TABLE IF NOT EXISTS weekly_prices (
     ticker          TEXT        NOT NULL,
@@ -49,9 +46,6 @@ CREATE TABLE IF NOT EXISTS weekly_prices (
     PRIMARY KEY (ticker, week_ending)
 );
 
-CREATE INDEX IF NOT EXISTS idx_weekly_prices_ticker_week
-    ON weekly_prices (ticker, week_ending DESC);
-
 
 CREATE TABLE IF NOT EXISTS monthly_prices (
     ticker          TEXT        NOT NULL,
@@ -64,9 +58,6 @@ CREATE TABLE IF NOT EXISTS monthly_prices (
     updated_at      TIMESTAMPTZ DEFAULT NOW(),
     PRIMARY KEY (ticker, month_ending)
 );
-
-CREATE INDEX IF NOT EXISTS idx_monthly_prices_ticker_month
-    ON monthly_prices (ticker, month_ending DESC);
 
 -- Per ticker, when its stored daily, weekly or monthly bars or its dividends last
 -- changed (migration 025). Written only by the statement triggers in migration
