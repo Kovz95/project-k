@@ -273,7 +273,7 @@ Also seen, not failures:
    - **Checks before it switches:** `what=indicators` lists every difference, which should be E's only.
    - **Checks after:** the checker, a Charts probe and `what=indicators`.
 
-   **Part 1, Charts' plain lines (built 2026-12-17):**
+   **Part 1, Charts' plain lines (live 2026-12-17, PR #86):**
    - **The door:** `client/src/lib/engine/charts.ts` has the same function names and shapes as Charts' TypeScript.
      Each gives the engine's line when the engine is on in that thread, and the TypeScript's when it isn't.
      - It covers every moving-average type, RSI, MACD, ROC, both Stochastics, ADX, CCI, Williams %R, ATR, Bollinger
@@ -292,7 +292,10 @@ Also seen, not failures:
      differ only in ways listed with why:
      - warm-ups: TA-Lib's Stochastic gives %K from the bar %D starts on;
      - E1;
-     - the seeds of DEMA, TEMA, KAMA, MACD and ADX, which TA-Lib seeds differently and which converge;
+     - the seeds of DEMA, TEMA, KAMA, MACD and ADX, which TA-Lib seeds differently and which converge. On prod's
+       shorter histories (450+ bars) DEMA and TEMA 50 still show it in the last bars, fading: at most 6e-5 there and
+       4e-7 on the last bar. The check allows a seed's difference of at most 1e-2 in the last 150 bars when the last
+       bar's is a tenth of that or less;
      - % from MA on T3: the engine's T3 reads (H+L+2C)/4, as Charts' own T3 line on candles does;
      - % from MA on SLSMA: the engine reads p − 1 bars sooner, to fix in Go in part 2.
    - **G1 in Chrome:** the 180 calls on 2,500 bars took 98 ms on the engine against 122 ms in TypeScript, warm. None
@@ -303,6 +306,16 @@ Also seen, not failures:
        order; `fast_windows_test.go` holds 26 functions to their old selves. Alerts and the Scanner get the speed too.
      - The door copies bars into the engine without decoding them.
      - The engine starts in about 70 ms on a local page, after one warm-up reading.
+   - **Checked on prod (2026-12-17):**
+     - `what=indicators`: the 180 calls on prod's 40 names, 5 pairs and 4 weekly series; 147 the same on every bar,
+       the rest listed.
+     - The checker: 167/167.
+     - A Charts probe, with the engine and with its file blocked:
+       - the engine was on in about 0.3 s, and the first render came a median 0.32 s later than without it;
+       - 14 indicators drew the same lines both ways, to 1e-9 on the last 150 bars;
+       - nothing was written.
+     - Right after the deploy, with the box restarting its jobs, the 1 MB file took up to 11 s to arrive. Pages were
+       slow either way then, and Charts draws with its TypeScript until the engine comes.
    - **Part 2:** the drawings with more than plain lines: Supertrend, SAR, Aroon, Ichimoku, TTM Squeeze, percentile
      bands, TD Sequential and Combo, MACD S/R, MA slope, both HARSIs, Indicator Response, the Trend Template, and the
      MiniChart's own VWAP and OBV. In Go first: Aroon up and down, SAR's trend, autocorrelation of a line's level, and
