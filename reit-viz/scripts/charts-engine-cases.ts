@@ -113,8 +113,11 @@ export interface CaseDiff {
   onlyTs: number;
   onlyTsUnmoved: number;
   onlyEngine: number;
-  /** The same, in the series' last `late` bars. */
+  /** The same, in the series' last `late` bars; and there the largest relative difference, and the largest on the last
+   *  bar both draw (a seed's difference fades bar by bar: a bug's doesn't). */
   lateDiffer: number;
+  lateWorst: number;
+  lastGap: number;
   lateOnlyTs: number;
   lateOnlyTsUnmoved: number;
   lateOnlyEngine: number;
@@ -126,11 +129,12 @@ export function diffCase(tsLines: Lines, engLines: Lines, bars: readonly OhlcBar
   const lateFrom = new Set(bars.slice(-late).map((b) => String(b.time)));
   const unmoved = new Set(bars.filter((b, i) => i > 0 && b.close === bars[i - 1].close).map((b) => String(b.time)));
   const index = new Map(bars.map((b, i) => [String(b.time), i]));
-  const d: CaseDiff = { both: 0, differ: 0, worst: 0, onlyTs: 0, onlyTsUnmoved: 0, onlyEngine: 0, lateDiffer: 0, lateOnlyTs: 0, lateOnlyTsUnmoved: 0, lateOnlyEngine: 0 };
+  const d: CaseDiff = { both: 0, differ: 0, worst: 0, onlyTs: 0, onlyTsUnmoved: 0, onlyEngine: 0, lateDiffer: 0, lateWorst: 0, lastGap: 0, lateOnlyTs: 0, lateOnlyTsUnmoved: 0, lateOnlyEngine: 0 };
   for (const key of new Set([...Object.keys(tsLines), ...Object.keys(engLines)])) {
     const a = new Map((tsLines[key] ?? []).map((p) => [String(p.time), p.value]));
     const b = new Map((engLines[key] ?? []).map((p) => [String(p.time), p.value]));
     const engineFrom = Math.min(...[...b.keys()].map((t) => index.get(t) ?? Infinity));
+    let lastBoth = -1, lastRel = 0;
     for (const [t, x] of a) {
       const y = b.get(t);
       const isLate = lateFrom.has(t);
@@ -150,7 +154,11 @@ export function diffCase(tsLines: Lines, engLines: Lines, bars: readonly OhlcBar
         if (isLate) d.lateDiffer++;
       }
       if (rel > d.worst) d.worst = rel;
+      if (isLate && rel > d.lateWorst) d.lateWorst = rel;
+      const at = index.get(t) ?? -1;
+      if (at > lastBoth) [lastBoth, lastRel] = [at, rel];
     }
+    if (lastRel > d.lastGap) d.lastGap = lastRel;
     for (const t of b.keys()) {
       if (!a.has(t)) {
         d.onlyEngine++;
@@ -169,8 +177,13 @@ export const CHARTS_KNOWN: { match: RegExp; why: string; allow: (d: CaseDiff, ki
   {
     match: /^computeMaByType\(closes, \d+, (DEMA|TEMA|KAMA)\)$|^computeMADistance\(bars, \d+, (DEMA|TEMA|KAMA), [01]\)$|^computeADX|^computeMACD/,
     why: "seeded as TA-Lib seeds them, so the early bars differ until the two converge (the list's `start: converge`); " +
-      "a short weekly history never gets there, and KAMA converges slowly where the price barely trends",
-    allow: (d, kind, name) => kind === "weekly" || /KAMA/.test(name) || (d.lateDiffer === 0 && d.lateOnlyTs === d.lateOnlyTsUnmoved && d.lateOnlyEngine === 0),
+      "the gap fades by a few percent a bar, so a short history still shows it in its last bars, fading (DEMA and TEMA " +
+      "50: under 1e-8 from 800 bars), a short weekly history never gets there, and KAMA converges slowly where the " +
+      "price barely trends",
+    allow: (d, kind, name) =>
+      kind === "weekly" || /KAMA/.test(name) ||
+      (d.lateOnlyTs === d.lateOnlyTsUnmoved && d.lateOnlyEngine === 0 &&
+        (d.lateDiffer === 0 || (d.lateWorst <= 1e-2 && d.lastGap <= Math.max(1e-9, d.lateWorst / 10)))),
   },
   {
     match: /^computeMADistance\(bars, \d+, T3, [01]\)$/,

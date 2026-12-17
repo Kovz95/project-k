@@ -240,10 +240,10 @@ async function main(): Promise<void> {
   const reasons = new Map<string, number>();
   const chartsBad: string[] = [];
   let identical = 0;
-  console.log("\nCharts on the engine: function | series that differ (daily, pair, weekly) | bars that differ (in each series' last 150) | only Charts reads (warm-up or E1) | only the engine reads | why");
+  console.log("\nCharts on the engine: function | series that differ (daily, pair, weekly) | bars that differ (in each series' last 150) | largest relative difference in the last 150, and on the last bar | only Charts reads (warm-up or E1) | only the engine reads | why");
   for (const c of CHARTS_CASES) {
     const n = { daily: 0, pair: 0, weekly: 0 };
-    let differ = 0, late = 0, onlyTs = 0, onlyTsOk = 0, onlyEngine = 0;
+    let differ = 0, late = 0, onlyTs = 0, onlyTsOk = 0, onlyEngine = 0, lateWorst = 0, lastGap = 0;
     const whys = new Set<string>();
     let unexplained = false;
     ohlc.forEach((bars, i) => {
@@ -254,6 +254,8 @@ async function main(): Promise<void> {
       n[kindOf(i)]++;
       differ += d.differ;
       late += d.lateDiffer;
+      lateWorst = Math.max(lateWorst, d.lateWorst);
+      lastGap = Math.max(lastGap, d.lastGap);
       onlyTs += d.onlyTs;
       onlyTsOk += d.onlyTsUnmoved;
       onlyEngine += d.onlyEngine;
@@ -268,7 +270,7 @@ async function main(): Promise<void> {
     }
     for (const w of whys) reasons.set(w, (reasons.get(w) ?? 0) + 1);
     if (unexplained) chartsBad.push(c.name);
-    console.log(`${c.name} | ${n.daily}, ${n.pair}, ${n.weekly} | ${differ} (${late}) | ${onlyTs} (${onlyTsOk}) | ${onlyEngine} | ${[...whys].join("; ")}`);
+    console.log(`${c.name} | ${n.daily}, ${n.pair}, ${n.weekly} | ${differ} (${late}) | ${lateWorst.toExponential(0)}, ${lastGap.toExponential(0)} | ${onlyTs} (${onlyTsOk}) | ${onlyEngine} | ${[...whys].join("; ")}`);
   }
   console.log(`\nCharts' functions: ${CHARTS_CASES.length} calls, ${identical} the same on every bar of every series; the rest by reason: ` +
     [...reasons].map(([w, k]) => `${w} ${k}`).join(", "));
