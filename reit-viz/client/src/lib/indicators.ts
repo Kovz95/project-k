@@ -754,10 +754,12 @@ export function computeWilliamsR(bars: OhlcBar[], period = 14): DataPoint[] {
       if (bars[i - j].high > hh) hh = bars[i - j].high;
       if (bars[i - j].low < ll) ll = bars[i - j].low;
     }
-    const range = hh - ll;
+    // The alert engine's arithmetic (TA-Lib's WILLR), so a close at the window's low is the same number to the bit
+    // on both sides (-99.99…, not -100): Indicator Response's zigzag on %R turns on that tie.
+    const diff = (hh - ll) / -100;
     result.push({
       time: bars[i].time,
-      value: range === 0 ? -50 : (-100 * (hh - bars[i].close)) / range,
+      value: diff === 0 ? -50 : (hh - bars[i].close) / diff,
     });
   }
   return result;
@@ -849,11 +851,29 @@ export function computeSupertrend(
 }
 
 /** Parabolic SAR (Wilder). Dots below price in an uptrend, above in a
- *  downtrend; `trend` is +1 / -1. */
+ *  downtrend; `trend` is +1 / -1.
+ *  TA-Lib's SAR, as the alert engine computes it (stockalert/indicator/sar.go, go-talib's Sar), step for step:
+ *  - the first trend is down when the second bar's low fell further than its high rose, else up;
+ *  - a low that touches the SAR reverses an uptrend (a high that touches it, a downtrend), not only one through it;
+ *  - on a reversal the new SAR is the old trend's extreme, moved outside this bar's and the bar before's range
+ *    (a bar that made a new extreme before turning: TradingView does the same).
+ *  Until 2026-12-17 Charts reversed only through the SAR and didn't move it outside the reversal bar, so its dots
+ *  differed from the alerts' on those bars (one-indicator-library-plan.md §2.6). */
 export interface PSARPoint {
   time: string;
   value: number;
   trend: 1 | -1;
+}
+/** go-talib's clamps, NaN and all: x, raised to a and then b (`atLeast`), or lowered to them (`atMost`). */
+function atLeast(x: number, a: number, b: number): number {
+  if (x < a) x = a;
+  if (x < b) x = b;
+  return x;
+}
+function atMost(x: number, a: number, b: number): number {
+  if (x > a) x = a;
+  if (x > b) x = b;
+  return x;
 }
 export function computePSAR(
   bars: OhlcBar[],
@@ -862,44 +882,56 @@ export function computePSAR(
 ): PSARPoint[] {
   const n = bars.length;
   if (n < 2) return [];
+  if (step > maxStep) step = maxStep;
   const result: PSARPoint[] = [];
-  let uptrend = bars[1].close >= bars[0].close;
-  let sar = uptrend ? bars[0].low : bars[0].high;
-  let ep = uptrend ? bars[0].high : bars[0].low; // extreme point
+  // TA-Lib reads the first trend off the second bar's directional movement (MINUS_DM over 1 bar).
+  const fell = bars[0].low - bars[1].low;
+  const rose = bars[1].high - bars[0].high;
+  let uptrend = !(fell > 0 && rose < fell);
   let af = step; // acceleration factor
+  let ep = uptrend ? bars[1].high : bars[1].low; // extreme point
+  let sar = uptrend ? bars[0].low : bars[0].high; // the SAR for bar i, worked out on bar i - 1
+  let high = bars[1].high;
+  let low = bars[1].low;
 
   for (let i = 1; i < n; i++) {
-    const h = bars[i].high;
-    const l = bars[i].low;
-    let next = sar + af * (ep - sar);
-
+    const prevHigh = high;
+    const prevLow = low;
+    high = bars[i].high;
+    low = bars[i].low;
     if (uptrend) {
-      // SAR can't exceed the prior two lows.
-      next = Math.min(next, bars[i - 1].low, i >= 2 ? bars[i - 2].low : bars[i - 1].low);
-      if (l < next) {
-        // Reverse to downtrend.
+      if (low <= sar) {
+        // Reverse to a downtrend, the SAR at the old extreme, above this bar and the one before.
         uptrend = false;
-        next = ep;
-        ep = l;
+        sar = atLeast(ep, prevHigh, high);
+        result.push({ time: bars[i].time, value: sar, trend: -1 });
         af = step;
-      } else if (h > ep) {
-        ep = h;
-        af = Math.min(af + step, maxStep);
+        ep = low;
+        sar = atLeast(sar + af * (ep - sar), prevHigh, high);
+      } else {
+        result.push({ time: bars[i].time, value: sar, trend: 1 });
+        if (high > ep) {
+          ep = high;
+          af = Math.min(af + step, maxStep);
+        }
+        // The next SAR can't be above this low or the one before.
+        sar = atMost(sar + af * (ep - sar), prevLow, low);
       }
+    } else if (high >= sar) {
+      uptrend = true;
+      sar = atMost(ep, prevLow, low);
+      result.push({ time: bars[i].time, value: sar, trend: 1 });
+      af = step;
+      ep = high;
+      sar = atMost(sar + af * (ep - sar), prevLow, low);
     } else {
-      next = Math.max(next, bars[i - 1].high, i >= 2 ? bars[i - 2].high : bars[i - 1].high);
-      if (h > next) {
-        uptrend = true;
-        next = ep;
-        ep = h;
-        af = step;
-      } else if (l < ep) {
-        ep = l;
+      result.push({ time: bars[i].time, value: sar, trend: -1 });
+      if (low < ep) {
+        ep = low;
         af = Math.min(af + step, maxStep);
       }
+      sar = atLeast(sar + af * (ep - sar), prevHigh, high);
     }
-    sar = next;
-    result.push({ time: bars[i].time, value: sar, trend: uptrend ? 1 : -1 });
   }
   return result;
 }

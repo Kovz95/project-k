@@ -15,11 +15,12 @@ import {
   engineSeries,
   type EngineBars,
 } from "@/lib/engine/index";
+import { computePSAR, computeWilliamsR, type OhlcBar } from "@/lib/indicators";
 
 const TESTDATA = path.resolve(import.meta.dirname, "../../stockalert/expr/testdata");
 type Series = { name: string; dates: string[]; bars: number[][] };
 type Case = { id: string; expression: string; charts: string; values: (number | null)[][]; sparse?: true };
-const parity: { keep: number; ratio: Series; weekly: Series; cases: Case[] } = JSON.parse(
+const parity: { keep: number; ratio: Series; ticks: Series; weekly: Series; cases: Case[] } = JSON.parse(
   fs.readFileSync(path.join(TESTDATA, "indicator_parity.json"), "utf8"),
 );
 const bridge: Series[] = JSON.parse(fs.readFileSync(path.join(TESTDATA, "viz_parity.json"), "utf8")).series;
@@ -46,7 +47,7 @@ before(async () => {
 // WebAssembly build to the same fixture shows it is the same engine.
 test("the WebAssembly engine draws what the list says, as the native engine does", () => {
   const status = new Map(catalog.entries.map((e) => [e.id, e.status]));
-  const series = [...bridge, parity.ratio, parity.weekly].map(barsOf);
+  const series = [...bridge, parity.ratio, parity.ticks, parity.weekly].map(barsOf);
   const agree = new Map<string, boolean>();
   const first = new Map<string, string>();
   for (const c of parity.cases) {
@@ -80,6 +81,35 @@ test("the WebAssembly engine draws what the list says, as the native engine does
   }
   assert.deepEqual(wrong, []);
   assert.ok(agree.size >= 60, `only ${agree.size} entries compared`);
+});
+
+// Charts' SAR and Williams %R are TA-Lib's arithmetic, step for step (one-indicator-library-plan.md §2.6): the same
+// numbers to the bit, so a tie goes the same way on both sides (a low that touches the SAR reverses it; a close at the
+// window's low is the engine's -99.99…, which Indicator Response's zigzag on %R turns on). On the bridge's bars and the
+// cent-priced set, where such ties happen.
+test("Charts' SAR and Williams %R are the engine's to the bit", () => {
+  for (const s of [...bridge, parity.ticks]) {
+    const bars: OhlcBar[] = s.bars.map((b, i) => ({ time: s.dates[i], open: b[0], high: b[1], low: b[2], close: b[3], volume: b[4] }));
+    const eb = barsOf(s);
+    for (const [step, max] of [[0.02, 0.2], [0.03, 0.3], [0.05, 0.03]]) {
+      const got = engineSeries(`sar(${step}, ${max})`, eb);
+      const pts = computePSAR(bars, step, max);
+      assert.equal(pts.length, bars.length - 1);
+      pts.forEach((p, k) => {
+        assert.ok(Object.is(p.value, got[k + 1]), `${s.name} sar(${step}, ${max}) bar ${k + 1}: Charts ${p.value}, engine ${got[k + 1]}`);
+      });
+    }
+    const wr = computeWilliamsR(bars, 14);
+    const gw = engineSeries("willr(14)", eb);
+    let compared = 0;
+    wr.forEach((p, k) => {
+      const e = gw[k + 13];
+      if (Number.isNaN(e)) return; // a frozen window: no reading in the engine (E1)
+      compared++;
+      assert.ok(p.value === e, `${s.name} willr(14) bar ${k + 13}: Charts ${p.value}, engine ${e}`);
+    });
+    assert.ok(compared > bars.length / 2, `${s.name}: only ${compared} %R bars compared`);
+  }
 });
 
 test("closes alone are bars whose open, high and low are the close, with no volume", () => {

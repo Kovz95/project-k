@@ -138,6 +138,43 @@ Charts reads the engine (step 3).
   requests. A sweep's result is 2–3 MB (every signal's forward profile), too much to copy back from a worker
   424 times.
 
+### 2.6 What `what=indicators` found on prod's bars (2026-12-17)
+
+Its first run read 40 names, 5 pairs and 4 weekly sets on prod: 36.7 million readings, Charts' TypeScript against the
+engine. Two entries the list calls `same` differed on late bars, both on a **tie**. Real prices are whole cents, so a
+low can equal an earlier low to the bit. The parity fixture compared the last 150 bars of two real names, and no tie
+landed there.
+- **SAR** (94 bars in the last 150 of a series), two rules:
+  - a low exactly at the SAR (which sits on an earlier low) reverses an uptrend in the engine (TA-Lib: `low <= sar`),
+    but not in Charts (`low < sar`);
+  - on a reversal bar that first made a new extreme, the engine puts the new SAR outside that bar, as TradingView does.
+    Charts put it at the old extreme, inside the bar.
+- **Indicator Response** (27 bars): the engine's Williams %R for a close at the window's low is −99.99…, Charts' is
+  −100. The zigzag on %R took that tie the other way.
+
+**Fixed on Charts' side**, as the one library will have it anyway: `computePSAR` and `computeWilliamsR` are
+TA-Lib's arithmetic, step for step.
+- Charts' SAR dots move only on those bars, onto the bar the alerts reverse on.
+- %R moves by one rounding step, which nobody can see.
+- No alert changes.
+
+Guards:
+- the parity fixture has a cent-priced set (`tickSeries`, 1,200 bars near $3, the last 650 compared), on which the old
+  SAR fails the Go test;
+- `engine.test.ts` holds both functions to the engine bit for bit.
+
+On prod after the fix, SAR agrees on every bar, and Indicator Response's late differences fell from 27 to 7. What is
+left is on RSI inputs:
+- Charts' Indicator Response reads a third copy of RSI (`lib/rsi`, centred on 0). Its arithmetic is 1e-14 from TA-Lib's
+  (`100 − 100/(1 + gain/loss)` against `100 × gain/(gain + loss)`) on about half the bars.
+- The zigzag sometimes sits on that boundary: 7 of 2.7 million readings.
+- Making one RSI copy exact wouldn't end it (the centring and the zigzag's own sums round differently). Charts reading
+  the engine (step 3) does. Until then `what=indicators` prints it as known, and fails past 20 late bars.
+
+Also seen, not failures:
+- KAMA and TEMA differ on early bars only (each side's seed, gone well before a series' last 150);
+- 2 Indicator Response bars read only in Charts: an input's frozen window (E1) carried into its zigzag.
+
 ## 3. Design
 
 ### 3.1 The engine for viz
@@ -203,7 +240,7 @@ Charts reads the engine (step 3).
   engine call or is one of the three tools.
 - **Before Charts switches:** the TypeScript and the engine compute every list entry on every name's real bars side by
   side (`what=indicators`). Every difference is listed for you before the TypeScript is deleted. Only choice E's edge
-  cases are expected.
+  cases are expected. The first run found two more, ties on cent prices, fixed in Charts (§2.6).
 
 ## 4. Choices
 
@@ -225,7 +262,8 @@ Charts reads the engine (step 3).
    - loading in the browser, in workers and in Node (`lib/engine/browser.ts`, `server/engine.ts`);
    - `batch`, of closes or of bars, sent in parts;
    - the engine's memory capped (40 MB of heap a thread);
-   - `what=indicators`, comparing the TypeScript with the engine on prod's bars;
+   - `what=indicators`, comparing the TypeScript with the engine on prod's bars (its first run found SAR and
+     Williams %R taking a tie differently: Charts fixed, §2.6);
    - E1 in Go, on its own: a frozen window has no reading, with the alerts it changes listed before it ships
      (**done 2026-12-17**: it changes none, §2.3);
    - the trial's switch on the RSI Regime sweep removed.

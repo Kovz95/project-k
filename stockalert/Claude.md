@@ -138,6 +138,7 @@ our own code; everything is referenced as `stockalert/<module>`.
 | `apps/grpc/price_service` | PriceService gRPC server | `main` |
 | `apps/grpc/discord_service` | DiscordConfigService gRPC server | `main` |
 | `apps/grpc/scheduler_service` | SchedulerService gRPC server | `main` |
+| `apps/engine_wasm` | The alert engine (indicator + expr) built as WebAssembly for viz (`reit-viz/scripts/build-engine.mjs`; `reit-viz/docs/one-indicator-library-plan.md`) | `main` (js/wasm: `vizEngineSeries`, `vizEngineBatch`), `Engine` |
 | `apps/scheduler` | Asynq worker + schedule loop | `cmd/worker`, `cmd/listqueue`, `cmd/resetqueue`, `cmd/migrate-alerts` |
 | `alert` | Evaluation orchestrator | `Checker`, `CheckAlerts()`, `PreWarmCache()`, `PriceCache` |
 | `expr` | Alert condition language | `ParseCondition()`, `ParseConditionList()`, `Evaluator`, `EvalConditionList()` |

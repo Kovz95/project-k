@@ -17,7 +17,9 @@ import (
 // `differs` wherever they don't (reit-viz/docs/indicator-set-parity-plan.md
 // §3.2). testdata/indicator_parity.json holds, for each engine expression, the
 // line Charts draws for it (by the alert → Charts hand-off), from Charts' own
-// code, on the condition bridge's three bar sets and one pair.
+// code, on the condition bridge's three bar sets, one pair, a cent-priced set
+// whose lows and closes tie to the bit (SAR on a touch, Williams %R at its low),
+// and the first set by week.
 //
 // When this fails after a change here: either the change is wrong, or the
 // entry's status has to change. When Charts' side changed, rewrite the file:
@@ -32,6 +34,7 @@ type paritySeries struct {
 type indicatorParity struct {
 	Keep   int          `json:"keep"`
 	Ratio  paritySeries `json:"ratio"`
+	Ticks  paritySeries `json:"ticks"`
 	Weekly paritySeries `json:"weekly"`
 	Cases  []struct {
 		ID         string       `json:"id"`
@@ -66,7 +69,8 @@ func TestIndicatorParity(t *testing.T) {
 	for _, s := range bridge.Series {
 		names = append(names, s.Name)
 	}
-	for _, s := range []paritySeries{f.Ratio, f.Weekly} {
+	// The weekly set stays last: it is compared to 1e-3 below.
+	for _, s := range []paritySeries{f.Ratio, f.Ticks, f.Weekly} {
 		d := &indicator.OHLCV{Dates: s.Dates}
 		for _, b := range s.Bars {
 			d.Open = append(d.Open, b[0])
