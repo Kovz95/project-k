@@ -9,7 +9,10 @@ name: Server price backfill (one price source, step 2)
 #   start     PRICE_BACKFILL=1 in /opt/stockalert/.env, worker recreated
 #   stop      PRICE_BACKFILL removed from .env, worker recreated
 # (not "on" / "off": YAML reads those as true / false)
-#   vacuum    VACUUM (ANALYZE) on the price tables, after it has finished
+#   vacuum    VACUUM (ANALYZE) on the price tables, after it has finished;
+#             PARALLEL 0, since a parallel vacuum puts maintenance_work_mem in
+#             /dev/shm, which Docker caps at 64 MB ("could not resize shared
+#             memory segment ... No space left on device", 2026-12-17)
 # Progress: server-price-history.yml. Prints sizes, settings and counts only,
 # never a ticker or a secret (the repo is public).
 
@@ -108,8 +111,8 @@ jobs:
                 for t in daily_prices weekly_prices monthly_prices dividends price_ticker_changes; do
                   start=$(date +%s)
                   docker exec -e PGOPTIONS="-c statement_timeout=0" stockalert-postgres \
-                    psql -X -q -U "$PGU" -d "$PGD" -c "VACUUM (ANALYZE) $t"
-                  echo "VACUUM (ANALYZE) $t: $(( $(date +%s) - start )) s"
+                    psql -X -q -U "$PGU" -d "$PGD" -c "VACUUM (ANALYZE, PARALLEL 0) $t"
+                  echo "VACUUM (ANALYZE, PARALLEL 0) $t: $(( $(date +%s) - start )) s"
                 done
                 sizes
                 ;;
