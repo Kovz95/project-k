@@ -12,6 +12,23 @@ services:
     image: postgres:16-alpine
     container_name: stockalert-postgres
     restart: unless-stopped
+    # Sized for the 8 GB box and the price backfill's bulk writes
+    # (reit-viz/docs/one-price-source-plan.md, step 2); the defaults were
+    # 128MB / 64MB / 1GB / 5min. autovacuum_work_mem keeps three autovacuum
+    # workers from taking maintenance_work_mem each. A change here restarts
+    # Postgres on the next deploy.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=512MB
+      - -c
+      - maintenance_work_mem=256MB
+      - -c
+      - autovacuum_work_mem=64MB
+      - -c
+      - max_wal_size=4GB
+      - -c
+      - checkpoint_timeout=15min
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-stockalertapp}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
