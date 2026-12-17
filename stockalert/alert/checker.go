@@ -254,27 +254,37 @@ func (ch *Checker) CheckAlerts(
 }
 
 // PreWarmCache loads price data from the database into the in-memory cache
-// for all unique tickers in the given alerts. This turns N individual
-// queries into a single batch query per timeframe.
+// for all unique tickers in the given alerts: one batch query per timeframe
+// and start date, rather than N individual queries.
+//
+// Each ticker is loaded from sinceDate (the caller's usual look-back), or from
+// earlier when one of its alerts needs more bars for the value it reads to be
+// the one computed from the ticker's first stored bar (AlertNeed, the same
+// start): an EMA(200) about 3,000 daily bars, OBV or a Supertrend every bar.
 func (ch *Checker) PreWarmCache(ctx context.Context, alerts []db.Alert, timeframe string, sinceDate time.Time) error {
 	normalizedTF := NormalizeTimeframe(timeframe)
+	now := time.Now().UTC()
 
-	// History-aware operands (ind_response_* / ind_leg_*) look back over up to
-	// `history` bars of their own series; the caller's sinceDate is sized for
-	// ordinary indicators, so widen it when any alert asks for more.
-	if bars := RequiredHistoryBars(alerts); bars > 0 {
-		sinceDate = EarliestSince(sinceDate, SinceForHistoryBars(time.Now().UTC(), normalizedTF, bars))
+	needs := make([]map[string]int, len(alerts))
+	for i := range alerts {
+		needs[i] = AlertNeed(alerts[i], normalizedTF)
 	}
 
-	// Collect unique tickers
-	seen := make(map[string]bool)
+	// Each unique ticker and the earliest start any of its alerts needs.
+	since := make(map[string]time.Time)
 	var tickers []string
-	for _, a := range alerts {
+	for i, a := range alerts {
+		from := EarliestSince(sinceDate, SinceForBars(now, normalizedTF, needs[i][normalizedTF]))
 		for _, t := range alertTickers(a) {
-			if t != "" && !seen[t] {
-				seen[t] = true
-				tickers = append(tickers, t)
+			if t == "" {
+				continue
 			}
+			if cur, ok := since[t]; ok {
+				since[t] = EarliestSince(cur, from)
+				continue
+			}
+			since[t] = from
+			tickers = append(tickers, t)
 		}
 	}
 
@@ -291,65 +301,37 @@ func (ch *Checker) PreWarmCache(ctx context.Context, alerts []db.Alert, timefram
 		ch.cache.Delete(t, normalizedTF)
 	}
 
-	switch normalizedTF {
-	case "daily":
-		rows, err := ch.queries.GetDailyPricesBatch(ctx, db.GetDailyPricesBatchParams{
-			Tickers:   tickers,
-			SinceDate: pgtype.Date{Time: sinceDate, Valid: true},
-		})
-		if err != nil {
-			return fmt.Errorf("batch load daily prices: %w", err)
+	for _, g := range groupBySince(tickers, since) {
+		if err := ch.loadBatch(ctx, normalizedTF, g.tickers, g.since); err != nil {
+			return err
 		}
-		ch.cacheDailyRows(rows, normalizedTF)
-
-	case "hourly":
-		rows, err := ch.queries.GetHourlyPricesBatch(ctx, db.GetHourlyPricesBatchParams{
-			Tickers: tickers,
-			SinceTs: pgtype.Timestamptz{Time: sinceDate, Valid: true},
-		})
-		if err != nil {
-			return fmt.Errorf("batch load hourly prices: %w", err)
-		}
-		ch.cacheHourlyRows(rows, normalizedTF)
-
-	case "weekly":
-		rows, err := ch.queries.GetWeeklyPricesBatch(ctx, db.GetWeeklyPricesBatchParams{
-			Tickers:   tickers,
-			SinceDate: pgtype.Date{Time: sinceDate, Valid: true},
-		})
-		if err != nil {
-			return fmt.Errorf("batch load weekly prices: %w", err)
-		}
-		ch.cacheWeeklyRows(rows, normalizedTF)
-
-	case "monthly":
-		rows, err := ch.queries.GetMonthlyPricesBatch(ctx, db.GetMonthlyPricesBatchParams{
-			Tickers:   tickers,
-			SinceDate: pgtype.Date{Time: sinceDate, Valid: true},
-		})
-		if err != nil {
-			return fmt.Errorf("batch load monthly prices: %w", err)
-		}
-		ch.cacheMonthlyRows(rows, normalizedTF)
 	}
 
 	log.Printf("alert/checker: pre-warmed cache with %d entries for %s", ch.cache.Len(), normalizedTF)
 
 	// Second pass: pre-warm secondary timeframes for mixed-timeframe alerts.
-	// Build a map of secondary-TF → set of tickers that need it.
-	secondaryByTF := make(map[string]map[string]bool)
-	for _, a := range alerts {
+	// Build a map of secondary-TF → ticker → the earliest start it needs.
+	secondaryByTF := make(map[string]map[string]time.Time)
+	addSecondary := func(i int, tf string) {
+		if secondaryByTF[tf] == nil {
+			secondaryByTF[tf] = make(map[string]time.Time)
+		}
+		from := EarliestSince(secondaryLookback(tf), SinceForBars(now, tf, needs[i][tf]))
+		for _, t := range alertTickers(alerts[i]) {
+			if t == "" {
+				continue
+			}
+			if cur, ok := secondaryByTF[tf][t]; ok {
+				from = EarliestSince(cur, from)
+			}
+			secondaryByTF[tf][t] = from
+		}
+	}
+	for i, a := range alerts {
 		// Cross-timeframe (Feature A): pre-warm timeframes referenced via a
 		// `_<tf>` operand suffix in the conditions.
 		for _, tf := range ReferencedTimeframes(a.Conditions, normalizedTF) {
-			if secondaryByTF[tf] == nil {
-				secondaryByTF[tf] = make(map[string]bool)
-			}
-			for _, t := range alertTickers(a) {
-				if t != "" {
-					secondaryByTF[tf][t] = true
-				}
-			}
+			addSecondary(i, tf)
 		}
 		if !HasMixedTimeframeGroups(a.MixedTimeframeParams) {
 			continue
@@ -368,22 +350,15 @@ func (ch *Checker) PreWarmCache(ctx context.Context, alerts []db.Alert, timefram
 				if gtf == normalizedTF {
 					continue // already loaded by primary pass
 				}
-				if secondaryByTF[gtf] == nil {
-					secondaryByTF[gtf] = make(map[string]bool)
-				}
-				for _, t := range alertTickers(a) {
-					if t != "" {
-						secondaryByTF[gtf][t] = true
-					}
-				}
+				addSecondary(i, gtf)
 			}
 		}
 	}
 
 	var secondarySummary []string
-	for tf, tickerSet := range secondaryByTF {
+	for tf, sinceByTicker := range secondaryByTF {
 		var secTickers []string
-		for t := range tickerSet {
+		for t := range sinceByTicker {
 			secTickers = append(secTickers, t)
 		}
 		sort.Strings(secTickers)
@@ -393,49 +368,10 @@ func (ch *Checker) PreWarmCache(ctx context.Context, alerts []db.Alert, timefram
 		for _, t := range secTickers {
 			ch.cache.Delete(t, tf)
 		}
-		sinceDate := secondaryLookback(tf)
-		// History-aware operands in a mixed group need `history` bars of the
-		// secondary timeframe too, not just the fixed secondary lookback.
-		if bars := RequiredHistoryBars(alerts); bars > 0 {
-			sinceDate = EarliestSince(sinceDate, SinceForHistoryBars(time.Now().UTC(), tf, bars))
-		}
 		var queryErr error
-		switch tf {
-		case "daily":
-			rows, err := ch.queries.GetDailyPricesBatch(ctx, db.GetDailyPricesBatchParams{
-				Tickers:   secTickers,
-				SinceDate: pgtype.Date{Time: sinceDate, Valid: true},
-			})
-			queryErr = err
-			if err == nil {
-				ch.cacheDailyRows(rows, tf)
-			}
-		case "weekly":
-			rows, err := ch.queries.GetWeeklyPricesBatch(ctx, db.GetWeeklyPricesBatchParams{
-				Tickers:   secTickers,
-				SinceDate: pgtype.Date{Time: sinceDate, Valid: true},
-			})
-			queryErr = err
-			if err == nil {
-				ch.cacheWeeklyRows(rows, tf)
-			}
-		case "monthly":
-			rows, err := ch.queries.GetMonthlyPricesBatch(ctx, db.GetMonthlyPricesBatchParams{
-				Tickers:   secTickers,
-				SinceDate: pgtype.Date{Time: sinceDate, Valid: true},
-			})
-			queryErr = err
-			if err == nil {
-				ch.cacheMonthlyRows(rows, tf)
-			}
-		case "hourly":
-			rows, err := ch.queries.GetHourlyPricesBatch(ctx, db.GetHourlyPricesBatchParams{
-				Tickers: secTickers,
-				SinceTs: pgtype.Timestamptz{Time: sinceDate, Valid: true},
-			})
-			queryErr = err
-			if err == nil {
-				ch.cacheHourlyRows(rows, tf)
+		for _, g := range groupBySince(secTickers, sinceByTicker) {
+			if err := ch.loadBatch(ctx, tf, g.tickers, g.since); err != nil {
+				queryErr = err
 			}
 		}
 		if queryErr != nil {
@@ -448,6 +384,81 @@ func (ch *Checker) PreWarmCache(ctx context.Context, alerts []db.Alert, timefram
 
 	if len(secondarySummary) > 0 {
 		log.Printf("alert/checker: secondary-TF prewarm complete: %s", strings.Join(secondarySummary, ", "))
+	}
+	return nil
+}
+
+// sinceGroup is tickers loaded from one start date.
+type sinceGroup struct {
+	since   time.Time
+	tickers []string
+}
+
+// groupBySince puts tickers with the same start day in one group, earliest first.
+func groupBySince(tickers []string, since map[string]time.Time) []sinceGroup {
+	byDay := map[string]*sinceGroup{}
+	var days []string
+	for _, t := range tickers {
+		s := since[t]
+		day := s.Format("2006-01-02T15")
+		g := byDay[day]
+		if g == nil {
+			g = &sinceGroup{since: s}
+			byDay[day] = g
+			days = append(days, day)
+		}
+		if s.Before(g.since) {
+			g.since = s
+		}
+		g.tickers = append(g.tickers, t)
+	}
+	sort.Strings(days)
+	out := make([]sinceGroup, 0, len(days))
+	for _, d := range days {
+		out = append(out, *byDay[d])
+	}
+	return out
+}
+
+// loadBatch loads the tickers' bars of one timeframe from since into the cache.
+func (ch *Checker) loadBatch(ctx context.Context, tf string, tickers []string, since time.Time) error {
+	switch tf {
+	case "daily":
+		rows, err := ch.queries.GetDailyPricesBatch(ctx, db.GetDailyPricesBatchParams{
+			Tickers:   tickers,
+			SinceDate: pgtype.Date{Time: since, Valid: true},
+		})
+		if err != nil {
+			return fmt.Errorf("batch load daily prices: %w", err)
+		}
+		ch.cacheDailyRows(rows, tf)
+	case "hourly":
+		rows, err := ch.queries.GetHourlyPricesBatch(ctx, db.GetHourlyPricesBatchParams{
+			Tickers: tickers,
+			SinceTs: pgtype.Timestamptz{Time: since, Valid: true},
+		})
+		if err != nil {
+			return fmt.Errorf("batch load hourly prices: %w", err)
+		}
+		ch.cacheHourlyRows(rows, tf)
+	case "weekly":
+		rows, err := ch.queries.GetWeeklyPricesBatch(ctx, db.GetWeeklyPricesBatchParams{
+			Tickers:   tickers,
+			SinceDate: pgtype.Date{Time: since, Valid: true},
+		})
+		if err != nil {
+			return fmt.Errorf("batch load weekly prices: %w", err)
+		}
+		ch.cacheWeeklyRows(rows, tf)
+	case "monthly":
+		rows, err := ch.queries.GetMonthlyPricesBatch(ctx, db.GetMonthlyPricesBatchParams{
+			Tickers:   tickers,
+			SinceDate: pgtype.Date{Time: since, Valid: true},
+		})
+		if err != nil {
+			return fmt.Errorf("batch load monthly prices: %w", err)
+		}
+		ch.cacheMonthlyRows(rows, tf)
 	}
 	return nil
 }

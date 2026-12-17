@@ -350,6 +350,65 @@ Each step follows the usual pattern:
      history stored short.
 3. **The same start** (engine): the `start` class on every list entry, `RequiredHistoryBars` reading it, the both-ways
    test, scan timing, and the count of live alerts that change.
+
+   **Built 2026-12-17** (PR #78). Two changes to §3.3:
+   - The rules are Go's, and the list carries their class. A test holds the two equal; the plan had a Go table generated from the list.
+   - A start counts for under 1e-12, not 1e-9.
+
+   - **The rules** (`stockalert/indicator/start.go`): every registered function is one of three classes, each with
+     how far it reaches at its settings.
+     - **window:** a window's length, exact.
+     - **converge:** the bars until the start's weight is under 1e-12. An EMA's decay, Wilder's, a chain of m EMAs
+       (DEMA, TEMA, T3), and Kalman's spectral radius. EMA(20) needs about 300 bars, RSI(14) about 390, EMA(200)
+       about 3,000.
+     - **whole:** every stored bar. These are OBV and A/D, SAR, Supertrend, Trend Magic, the TD counts and TDST, pivot
+       and MACD S/R levels, trendlines, `bars_since`, `streak`, the `ind_response_*` zigzag, KAMA, VIDYA,
+       McGinley and Connors RSI.
+   - **What a condition needs:** `expr.RequiredBars(conditions, timeframe, span)` adds the rules up over nested
+     inputs, `[-k]` and `_<tf>` operands, per timeframe. `alert.ConditionsNeed` / `AlertNeed` add the mixed groups,
+     and `alert.SinceForBars` turns bars into a start date. It allows 210 daily bars a year, 7.5 days a week, and 3
+     hourly bars a day, so holidays and thin names fit. `RequiredHistoryBars`, `SinceForHistoryBars` and the fixed
+     250-bar warm-up are gone.
+   - **The loaders** hold `max(today's look-back, the need)`.
+     - The checker loads each ticker from the earliest start its alerts need, one query per start.
+     - The scanner loads the need plus the scan's look-back.
+     - Condition history, the signal replay and the scan view judge each past bar on the bars before it it needs
+       (`needStarts`), so every bar reads its value from the first bar.
+     - Response analogs load every bar.
+   - **Tests:**
+     - `expr/start_test.go` runs every operand of Add Alert's 614 conditions, the parity expressions and every
+       function at its defaults. On only its bars, each equals its value from the first bar of a 6,000-bar history:
+       on the last 50 bars, and on the last alone, to 1e-9, on two random histories. Of 744 operands, 540 are
+       checked and 204 need every bar.
+     - On only its bars, every `same` parity expression gives the number Charts draws from the first bar.
+     - A function without a rule fails `indicator.TestEveryFunctionHasAStart`.
+     - The list's `start` (`startOf` for a function of another class) fails `TestStartClassesAreTheList` when it
+       differs, and `indicator-catalog` checks every engine entry has one.
+     - Rules planted too short (EMA, Wilder, SMA, Kalman) were caught.
+     - 145 of the 614 Add Alert conditions need every bar.
+   - **Live alerts (prod, before deploying, counts only):**
+
+     | group | alerts | readings changed | met or unmet changed | bars loaded |
+     |---|---|---|---|---|
+     | all | 175 | 0 (largest 7e-9) | 0 | 56,106 → 120,158 |
+     | daily | 58 | 0 | 0 | 14,495 → 27,890 |
+     | hourly | 58 | 0 | 0 | 25,288 → 66,004 |
+     | weekly | 59 | 0 | 0 | 16,323 → 26,264 |
+
+     No live alert uses a whole function, so none moves at the switch. Loading and evaluating all 175 alerts took
+     6.2 s, against 3.7 s before.
+   - **Scans** (3,000 of 11,042 listings, daily, 20 at a time, as RunScan):
+
+     | scan | loads from | time | bars read | heap peak |
+     |---|---|---|---|---|
+     | today: RSI(14) < 30, 400 days | 2025-11-12 | 3.7 s | 0.78M | 4 MB |
+     | new: RSI(14) < 30 | 2025-01-10 | 3.8 s | 1.35M | 6 MB |
+     | new: Close > EMA(200) | 2012-09-26 | 16.8 s | 8.2M | 24 MB |
+     | new: Close > Supertrend (every bar) | all | 22.8 s | 11.9M | 37 MB |
+
+     Over every listing that is about 14 s, 62 s and 84 s, inside RunScan's 600 s, so no per-name cache is needed.
+   - **Condition history** (local, 5,500 daily bars): 0.0–0.3 s for RSI, EMA(200), Supertrend, TD Setup and pivot
+     proximity; 4.3 s for Indicator Response, every bar from the first. viz's deadline is 120 s.
 4. **viz's mirror**: `server/bars/`, its sync, and `StreamBars` on the client side. Nothing reads it yet. Its rows are
    checked against the store.
 5. **Names outside the workbook switch:**

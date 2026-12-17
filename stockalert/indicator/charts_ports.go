@@ -745,7 +745,7 @@ func TrendTemplateFrame(params map[string]interface{}) (string, trendFrame, erro
 }
 
 // TrendTemplateBars is how many bars trend_template needs before it has a reading: its 52 weeks, or its slow average
-// a slope step back, in the frame's bars. Loaders widen their history for it (expr.RequiredHistoryBars).
+// a slope step back, in the frame's bars. Loaders widen their history for it (expr.RequiredBars).
 func TrendTemplateBars(params map[string]interface{}) int {
 	_, f, err := TrendTemplateFrame(params)
 	if err != nil {
@@ -882,7 +882,7 @@ func fracDiffOrder(params map[string]interface{}) (float64, error) {
 }
 
 // FracDiffBars is how many bars frac_diff's weights reach back at its order: 282 at d = 0.4, 503 at 0.1. Loaders widen
-// their history for it (expr.RequiredHistoryBars).
+// their history for it (expr.RequiredBars).
 func FracDiffBars(params map[string]interface{}) int {
 	d, err := fracDiffOrder(params)
 	if err != nil {

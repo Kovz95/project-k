@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	alertpkg "stockalert/alert"
 	db "stockalert/database/generated"
 	"stockalert/expr"
 	pricev1 "stockalert/gen/go/price/v1"
@@ -67,11 +68,9 @@ func (s *Server) GetResponseAnalogs(ctx context.Context, req *pricev1.GetRespons
 	defer conn.Release()
 	q := db.New(conn)
 
-	// Load enough bars for the operand's `history` window (plus warm-up),
-	// the same way RunScan widens its lookback for these operands.
-	if bars := expr.RequiredHistoryBars([]string{cond}); bars > 0 {
-		ctx = context.WithValue(ctx, scanHistoryBarsKey{}, bars)
-	}
+	// Load the bars the operand needs for its whole-history value, as RunScan
+	// does (its zigzag runs from the first bar: every stored bar).
+	ctx = context.WithValue(ctx, scanNeedKey{}, alertpkg.ConditionsNeed([]string{cond}, nil, key, 0))
 	data := s.loadOHLCVForKey(ctx, q, ticker, key)
 	if data == nil || data.Len() == 0 {
 		return &pricev1.GetResponseAnalogsResponse{ErrorMessage: "no price data for " + ticker}, nil

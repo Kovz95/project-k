@@ -28,8 +28,9 @@ const conditionHistoryWorkers = 8
 // database holds, finds the bars its conditions turned true on, and returns
 // what the price did over the following days beside what it did from any day.
 //
-// Each bar is judged on the bars an alert would have loaded that day (the scan's
-// own lookback), so an average seeded at the window's start reads the same.
+// Each bar is judged on its values from the name's first stored bar, as a live
+// alert reads them (the same start, reit-viz/docs/one-price-source-plan.md
+// §3.3): on the bars before it its conditions need for that (needStarts).
 func (s *Server) GetConditionHistory(ctx context.Context, req *pricev1.GetConditionHistoryRequest) (*pricev1.GetConditionHistoryResponse, error) {
 	fail := func(format string, a ...any) (*pricev1.GetConditionHistoryResponse, error) {
 		return &pricev1.GetConditionHistoryResponse{ErrorMessage: fmt.Sprintf(format, a...)}, nil
@@ -128,40 +129,28 @@ func (t *conditionTest) timeframes() []string {
 	return out
 }
 
-// lookbackDays is how far back an alert on this timeframe loads its bars.
-func (t *conditionTest) lookbackDays(tf string) int {
-	days := map[string]int{"hourly": scanLookbackDaysHourly, "weekly": scanLookbackDaysWeekly, "monthly": scanLookbackDaysMonthly}[tf]
-	if days == 0 {
-		days = scanLookbackDaysDaily
+// need is how many bars before each bar every timeframe must hold for the
+// conditions' values on it to be the ones from the first stored bar.
+func (t *conditionTest) need() map[string]int {
+	plain := t.conditions
+	if t.mixed != nil {
+		plain = nil
 	}
-	if bars := expr.RequiredHistoryBars(t.allConditions()); bars > 0 {
-		now := time.Now()
-		if wide := int(now.Sub(alertpkg.SinceForHistoryBars(now, tf, bars)).Hours() / 24); wide > days {
-			days = wide
-		}
-	}
-	return days
+	return alertpkg.ConditionsNeed(plain, t.mixed, t.anchor, 0)
 }
 
-// windowStarts gives, for each bar, the first bar within days before it.
-func windowStarts(dates []string, days int) []int {
-	out := make([]int, len(dates))
-	start := 0
-	for i := range dates {
-		at, err := barTime(dates[i])
-		if err != nil {
-			out[i] = start
-			continue
-		}
-		since := at.AddDate(0, 0, -days)
-		for start < i {
-			d, err := barTime(dates[start])
-			if err == nil && !d.Before(since) {
-				break
-			}
-			start++
-		}
-		out[i] = start
+// needStarts gives, for each of n bars, the first bar of the window it is
+// judged on: the `need` bars before it, never fewer than scanMinBars (so a bar
+// is tested where a scan would test it), and every bar from the first when
+// need is expr.AllBars.
+func needStarts(n, need int) []int {
+	out := make([]int, n)
+	if need >= expr.AllBars {
+		return out
+	}
+	w := max(need, scanMinBars)
+	for i := range out {
+		out[i] = max(0, i-w)
 	}
 	return out
 }
@@ -201,11 +190,12 @@ type conditionView struct {
 func (t *conditionTest) newView() conditionView {
 	v := conditionView{starts: map[string][]int{}, counts: map[string][]int{}}
 	anchor := t.series[t.anchor]
+	need := t.need()
 	for _, tf := range t.timeframes() {
 		if _, ok := v.starts[tf]; ok {
 			continue
 		}
-		v.starts[tf] = windowStarts(t.series[tf].Dates, t.lookbackDays(tf))
+		v.starts[tf] = needStarts(t.series[tf].Len(), need[tf])
 		if tf != t.anchor {
 			v.counts[tf] = expr.VisibleCounts(t.series[tf].Dates, anchor.Dates)
 		}
