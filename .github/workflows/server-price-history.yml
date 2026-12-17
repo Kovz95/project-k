@@ -1,10 +1,12 @@
 name: Server price history check (read-only)
 
-# The alert worker's monthly price history check
-# (stockalert/apps/scheduler/internal/price/history_check.go): its progress and
-# counts, read from app_documents price_history_check with
-# default_transaction_read_only=on, and the worker's log lines counted by
-# message. Prints counts only, never a ticker (the repo is public).
+# The alert worker's monthly price history check, its one-time backfill
+# (PRICE_BACKFILL) and its dividend calendar
+# (stockalert/apps/scheduler/internal/price/history_check.go): their progress
+# and counts, read from app_documents with default_transaction_read_only=on;
+# the dividends and price_ticker_changes tables counted; and the worker's log
+# lines counted by message. Prints counts and dates only, never a ticker (the
+# repo is public).
 
 on:
   workflow_dispatch:
@@ -38,24 +40,40 @@ jobs:
             h "worker"
             docker inspect -f 'started={{.State.StartedAt}}|restarts={{.RestartCount}}|status={{.State.Status}}' stockalert-worker
             echo "PRICE_HISTORY_CHECK in .env: '$(val PRICE_HISTORY_CHECK || true)' (empty = on)"
-            h "the pass under way (current), then the last finished one (last)"
-            echo "pass | started | finished | checked | agreed | rewritten | unclear | capped | failed | days_deleted | days_kept | weeks_rebuilt | months_rebuilt"
+            echo "PRICE_BACKFILL in .env: '$(val PRICE_BACKFILL || true)' (empty = off)"
+            q "select 'last migration', max(version) from schema_migrations"
+            q "select 'listings', count(*) from stock_metadata"
+            h "history check: the pass under way (current), then the last finished one (last)"
+            echo "pass | started | finished | checked | agreed | rewritten | unclear | capped | failed | days_deleted | days_kept | weeks_rebuilt | months_rebuilt | weeks_removed | months_removed | short | deepened | days_added | empty | dividends"
             for k in current last; do
-              q "select '$k', p->>'started', coalesce(p->>'finished','-'), p->>'checked', p->>'agreed', p->>'rewritten', p->>'unclear', p->>'capped', p->>'failed', p->>'days_deleted', p->>'days_kept', p->>'weeks_rebuilt', p->>'months_rebuilt'
+              q "select '$k', p->>'started', coalesce(p->>'finished','-'), p->>'checked', p->>'agreed', p->>'rewritten', p->>'unclear', p->>'capped', p->>'failed', p->>'days_deleted', p->>'days_kept', p->>'weeks_rebuilt', p->>'months_rebuilt',
+                   coalesce(p->>'weeks_removed','0'), coalesce(p->>'months_removed','0'), coalesce(p->>'short','0'), coalesce(p->>'deepened','0'), coalesce(p->>'days_added','0'), coalesce(p->>'empty','0'), coalesce(p->>'dividends','0')
                  from (select payload->'$k' p from app_documents where document_key = 'price_history_check') x where p is not null"
             done
-            q "select 'listings', count(*) from stock_metadata"
             q "select 'saved', updated_at from app_documents where document_key = 'price_history_check'"
-            h "worker log since it started: history check messages (count)"
-            docker logs stockalert-worker 2>&1 | grep -o '"msg":"price history check[^"]*"' | sort | uniq -c || true
-            h "worker log: whole histories the jobs rewrote after a split (lines, tickers, days deleted, days kept)"
+            h "backfill (PRICE_BACKFILL): the pass under way (current), then the last finished one (last)"
+            echo "pass | started | finished | checked | agreed | rewritten | unclear | capped | failed | days_deleted | days_kept | weeks_rebuilt | months_rebuilt | weeks_removed | months_removed | short | deepened | days_added | empty | dividends"
+            for k in current last; do
+              q "select '$k', p->>'started', coalesce(p->>'finished','-'), p->>'checked', p->>'agreed', p->>'rewritten', p->>'unclear', p->>'capped', p->>'failed', p->>'days_deleted', p->>'days_kept', p->>'weeks_rebuilt', p->>'months_rebuilt',
+                   coalesce(p->>'weeks_removed','0'), coalesce(p->>'months_removed','0'), coalesce(p->>'short','0'), coalesce(p->>'deepened','0'), coalesce(p->>'days_added','0'), coalesce(p->>'empty','0'), coalesce(p->>'dividends','0')
+                 from (select payload->'$k' p from app_documents where document_key = 'price_backfill') x where p is not null"
+            done
+            q "select 'saved', updated_at from app_documents where document_key = 'price_backfill'"
+            h "dividends, the dividend calendar and price_ticker_changes (counts)"
+            q "select 'dividend calendar', payload->>'last', 'rows', payload->>'rows', 'stored', payload->>'stored' from app_documents where document_key = 'dividend_calendar'"
+            q "select 'dividends', count(*), 'tickers', count(distinct ticker), 'ex-dates', min(ex_date), max(ex_date) from dividends"
+            q "select 'price_ticker_changes', count(*), 'with a delete', count(*) filter (where history_version > 0), 'last change', max(changed_at) from price_ticker_changes"
+            q "select 'daily bars', count(*) filter (where date < '2021-03-01'), 'before 2021-03-01, tickers', count(distinct ticker) filter (where date < '2021-03-01'), 'first day', min(date) from daily_prices"
+            h "worker log since it started: history check, backfill and dividend calendar messages (count)"
+            docker logs stockalert-worker 2>&1 | grep -oE '"msg":"(price history check|price backfill|dividend calendar)[^"]*"' | sort | uniq -c || true
+            h "worker log: whole histories the jobs rewrote (lines, tickers, days deleted, days kept)"
             docker logs stockalert-worker 2>&1 | grep '"msg":"rewrote whole daily histories' | \
               sed -E 's/.*"tickers":([0-9]+).*"days_fmp_no_longer_has_deleted":([0-9]+).*"days_fmp_no_longer_has_kept":([0-9]+).*/\1 \2 \3/' | \
               awk '{n++; t+=$1; d+=$2; k+=$3} END {print n+0, "lines,", t+0, "tickers,", d+0, "deleted,", k+0, "kept"}'
-            h "worker log: the jobs' daily FMP fetches (lines, tail, full, whole history, failed)"
+            h "worker log: the jobs' daily FMP fetches (lines, tail, whole history, failed, stopped)"
             docker logs stockalert-worker 2>&1 | grep '"msg":"daily FMP fetch"' | \
-              sed -E 's/.*"tail":([0-9]+).*"full":([0-9]+).*"whole_history":([0-9]+).*"failed":([0-9]+).*/\1 \2 \3 \4/' | \
-              awk '{n++; a+=$1; b+=$2; c+=$3; d+=$4} END {print n+0, "lines,", a+0, "tail,", b+0, "full,", c+0, "whole,", d+0, "failed"}'
+              sed -E 's/.*"tail":([0-9]+).*"whole_history":([0-9]+).*"failed":([0-9]+).*/\1 \2 \3 &/' | \
+              awk '{n++; a+=$1; c+=$2; d+=$3; if (match($0, /"stopped":[0-9]+/)) s+=substr($0, RSTART+10, RLENGTH-10)} END {print n+0, "lines,", a+0, "tail,", c+0, "whole,", d+0, "failed,", s+0, "stopped"}'
             h "worker log: warnings and errors by message (count)"
             docker logs stockalert-worker 2>&1 | grep -E '"level":"(WARN|ERROR)"' | grep -o '"msg":"[^"]*"' | sort | uniq -c | sort -rn | head -15 || true
           REMOTE
