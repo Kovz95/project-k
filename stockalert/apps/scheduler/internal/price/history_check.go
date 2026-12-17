@@ -10,7 +10,8 @@ package price
 // left behind is always the oldest, so the check compares a ticker's first
 // stored bars with FMP's bars for the same days. When their level differs it
 // downloads the whole history again and writes it over the stored one
-// (rewriteHistory). Then, for every ticker, it compares the stored weekly and
+// (rewriteHistory). When FMP has bars before the first stored one, the history
+// is short: it is counted, and with PRICE_BACKFILL=1 deepened the same way. Then, for every ticker, it compares the stored weekly and
 // monthly closes with the ones its dailies give, and rebuilds them all when one
 // differs.
 //
@@ -18,6 +19,16 @@ package price
 // jobs keep their pace; a pass of ~9,000 tickers takes about three hours. Its
 // progress is in app_documents (historyCheckDoc), so a restart resumes the pass.
 // PRICE_HISTORY_CHECK=0 turns it off.
+//
+// The same loop runs two other things:
+//   - The backfill (PRICE_BACKFILL=1): once, before any check, every listed
+//     ticker's whole FMP history and dividend history written over the stored
+//     ones, which deepens the database from 2021-03-01 to each ticker's first
+//     FMP bar (reit-viz/docs/one-price-source-plan.md, step 2). Its progress is in
+//     backfillDoc; when it has finished it never runs again.
+//   - The dividend calendar: once a day, every dividend FMP lists with an
+//     ex-dividend date in the last dividendCalendarBack days or the next
+//     dividendCalendarAhead, for the listed tickers, in one request.
 
 import (
 	"context"
@@ -36,7 +47,14 @@ import (
 )
 
 const (
-	historyCheckDoc = "price_history_check"
+	historyCheckDoc     = "price_history_check"
+	backfillDoc         = "price_backfill"
+	dividendCalendarDoc = "dividend_calendar"
+	// The dividend calendar is read again this long after its last read, around
+	// these days.
+	dividendCalendarEvery = 20 * time.Hour
+	dividendCalendarBack  = 21
+	dividendCalendarAhead = 60
 	// A new pass starts this long after the last one started.
 	historyCheckEvery = 30 * 24 * time.Hour
 	// The first pass waits this long after the worker starts, so its first jobs go first.
@@ -44,6 +62,9 @@ const (
 	// FMP's bars for this many calendar days from a ticker's first stored day are
 	// compared with the stored ones.
 	historyCheckWindowDays = 30
+	// And from this many calendar days before it: FMP bars there mean the
+	// history is stored short.
+	historyCheckBeforeDays = 14
 	// Fewer days than this in common: the check can't tell (unclear).
 	historyCheckMinCompared = 3
 	// A different level: the median stored/FMP close ratio is further than this
@@ -62,6 +83,7 @@ const (
 // historyStore is what the check reads and writes (*db.Queries).
 type historyStore interface {
 	priceStore
+	dividendStore
 	ListStockMetadataForAlerts(ctx context.Context) ([]db.ListStockMetadataForAlertsRow, error)
 	GetAppDocument(ctx context.Context, documentKey string) (db.AppDocument, error)
 	UpsertAppDocument(ctx context.Context, arg db.UpsertAppDocumentParams) error
@@ -86,6 +108,18 @@ type historyPass struct {
 
 	WeeksRebuilt  int `json:"weeks_rebuilt"`  // tickers whose weekly closes didn't match their dailies
 	MonthsRebuilt int `json:"months_rebuilt"` // the same for monthly closes
+
+	WeeksRemoved  int `json:"weeks_removed,omitempty"`  // stored weekly rows a rebuilt history doesn't have
+	MonthsRemoved int `json:"months_removed,omitempty"` // the same for monthly rows
+
+	// Short: the check found FMP bars before the first stored one (counted in
+	// Agreed until the backfill is switched on, then Deepened).
+	Short int `json:"short,omitempty"`
+	// The backfill, and Deepened the check too.
+	Deepened  int `json:"deepened,omitempty"`   // tickers whose whole history was written (the check: stored short)
+	DaysAdded int `json:"days_added,omitempty"` // daily bars stored that weren't before
+	Empty     int `json:"empty,omitempty"`      // FMP has no bars for the ticker
+	Dividends int `json:"dividends,omitempty"`  // dividends stored
 }
 
 // historyCheckState is the app_documents payload.
@@ -108,7 +142,26 @@ type HistoryCheck struct {
 	now    func() time.Time
 	// wait sleeps for d, or returns false when ctx ends first.
 	wait func(ctx context.Context, d time.Duration) bool
+	// backfill: run the one-time whole-history backfill before any check.
+	backfill bool
 }
+
+// WithBackfill turns the one-time backfill on (PRICE_BACKFILL).
+func (h *HistoryCheck) WithBackfill(on bool) *HistoryCheck {
+	h.backfill = on
+	return h
+}
+
+// passKind tells the check's and the backfill's passes apart.
+type passKind struct {
+	doc  string
+	name string // in log messages
+}
+
+var (
+	checkPass    = passKind{doc: historyCheckDoc, name: "price history check"}
+	backfillPass = passKind{doc: backfillDoc, name: "price backfill"}
+)
 
 // NewHistoryCheck builds the check. fmp should be its own, slow client
 // (NewFMPClientEvery(key, HistoryCheckFMPInterval)).
@@ -137,11 +190,19 @@ func (h *HistoryCheck) Run(ctx context.Context) {
 		return
 	}
 	for {
-		st, err := h.load(ctx)
+		h.dividendCalendar(ctx)
+		if h.backfill && !h.backfillDone(ctx) {
+			// No check until the backfill has finished: both rewrite histories.
+			if !h.wait(ctx, time.Hour) {
+				return
+			}
+			continue
+		}
+		st, err := h.load(ctx, historyCheckDoc)
 		if err != nil {
 			h.logger.Warn("price history check: reading its progress failed", "error", err)
 		} else if st.due(h.now()) {
-			h.runPass(ctx, st)
+			h.runPass(ctx, st, checkPass)
 		}
 		if !h.wait(ctx, time.Hour) {
 			return
@@ -149,9 +210,24 @@ func (h *HistoryCheck) Run(ctx context.Context) {
 	}
 }
 
-func (h *HistoryCheck) load(ctx context.Context) (*historyCheckState, error) {
+// backfillDone runs the backfill's pass, or what is left of it, and reports
+// whether it has finished (now or before).
+func (h *HistoryCheck) backfillDone(ctx context.Context) bool {
+	st, err := h.load(ctx, backfillDoc)
+	if err != nil {
+		h.logger.Warn("price backfill: reading its progress failed", "error", err)
+		return false
+	}
+	if st.Current == nil && st.Last != nil {
+		return true
+	}
+	h.runPass(ctx, st, backfillPass)
+	return st.Current == nil && st.Last != nil
+}
+
+func (h *HistoryCheck) load(ctx context.Context, key string) (*historyCheckState, error) {
 	st := &historyCheckState{}
-	doc, err := h.store.GetAppDocument(ctx, historyCheckDoc)
+	doc, err := h.store.GetAppDocument(ctx, key)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return st, nil
 	}
@@ -164,31 +240,33 @@ func (h *HistoryCheck) load(ctx context.Context) (*historyCheckState, error) {
 	return st, nil
 }
 
-func (h *HistoryCheck) save(st *historyCheckState) {
-	payload, err := json.Marshal(st)
+// save writes v to app_documents under key, even when the worker is stopping,
+// so a pass resumes where it was.
+func (h *HistoryCheck) save(key string, v any) {
+	payload, err := json.Marshal(v)
 	if err != nil {
 		return
 	}
-	// Saved even when the worker is stopping, so the pass resumes where it was.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := h.store.UpsertAppDocument(ctx, db.UpsertAppDocumentParams{DocumentKey: historyCheckDoc, Payload: payload}); err != nil {
-		h.logger.Warn("price history check: saving its progress failed", "error", err)
+	if err := h.store.UpsertAppDocument(ctx, db.UpsertAppDocumentParams{DocumentKey: key, Payload: payload}); err != nil {
+		h.logger.Warn("price history check: saving its progress failed", "document", key, "error", err)
 	}
 }
 
-// runPass checks every listed ticker after st.Current.After, in symbol order.
-func (h *HistoryCheck) runPass(ctx context.Context, st *historyCheckState) {
+// runPass checks (or, for the backfill, deepens) every listed ticker after
+// st.Current.After, in symbol order.
+func (h *HistoryCheck) runPass(ctx context.Context, st *historyCheckState, kind passKind) {
 	if st.Current == nil {
 		st.Current = &historyPass{Started: h.now().UTC()}
-		h.logger.Info("price history check: pass started")
+		h.logger.Info(kind.name + ": pass started")
 	} else {
-		h.logger.Info("price history check: pass resumed", "after", st.Current.After, "checked", st.Current.Checked)
+		h.logger.Info(kind.name+": pass resumed", "after", st.Current.After, "checked", st.Current.Checked)
 	}
 	p := st.Current
 	meta, err := h.store.ListStockMetadataForAlerts(ctx)
 	if err != nil {
-		h.logger.Warn("price history check: listing tickers failed", "error", err)
+		h.logger.Warn(kind.name+": listing tickers failed", "error", err)
 		return
 	}
 	// Go's byte order, not the database's collation: After must mean the same
@@ -200,27 +278,153 @@ func (h *HistoryCheck) runPass(ctx context.Context, st *historyCheckState) {
 			continue
 		}
 		if ctx.Err() != nil {
-			h.save(st)
+			h.save(kind.doc, st)
 			return
 		}
-		h.checkTicker(ctx, m.Exchange.String, m.Symbol, p)
+		if kind == backfillPass {
+			h.deepenTicker(ctx, m.Exchange.String, m.Symbol, p)
+		} else {
+			h.checkTicker(ctx, m.Exchange.String, m.Symbol, p)
+		}
 		p.After = m.Symbol
 		if n++; n%historyCheckSaveEvery == 0 {
-			h.save(st)
+			h.save(kind.doc, st)
 		}
 	}
 	if ctx.Err() != nil {
-		h.save(st)
+		h.save(kind.doc, st)
 		return
 	}
 	done := h.now().UTC()
 	p.Finished = &done
 	st.Last, st.Current = p, nil
-	h.save(st)
-	h.logger.Info("price history check: pass finished", "checked", p.Checked, "agreed", p.Agreed,
+	h.save(kind.doc, st)
+	h.logger.Info(kind.name+": pass finished", "checked", p.Checked, "agreed", p.Agreed,
 		"rewritten", p.Rewritten, "unclear", p.Unclear, "capped", p.Capped, "failed", p.Failed,
 		"days_deleted", p.DaysDeleted, "days_kept", p.DaysKept,
-		"weeks_rebuilt", p.WeeksRebuilt, "months_rebuilt", p.MonthsRebuilt)
+		"weeks_rebuilt", p.WeeksRebuilt, "months_rebuilt", p.MonthsRebuilt,
+		"weeks_removed", p.WeeksRemoved, "months_removed", p.MonthsRemoved,
+		"short", p.Short, "deepened", p.Deepened, "days_added", p.DaysAdded, "empty", p.Empty, "dividends", p.Dividends)
+}
+
+// deepenTicker writes a ticker's whole FMP history and dividend history over
+// the stored ones (the backfill).
+func (h *HistoryCheck) deepenTicker(ctx context.Context, exchange, ticker string, p *historyPass) {
+	p.Checked++
+	stored, err := h.store.GetDailyPricesBatch(ctx, db.GetDailyPricesBatchParams{
+		Tickers:   []string{ticker},
+		SinceDate: pgDate(time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)),
+	})
+	if err != nil {
+		h.logger.Warn("price backfill: loading daily bars failed", "ticker", ticker, "error", err)
+		p.Failed++
+		return
+	}
+	had := make(map[string]bool, len(stored))
+	for _, s := range stored {
+		if s.Date.Valid {
+			had[s.Date.Time.Format("2006-01-02")] = true
+		}
+	}
+	rows, err := h.fmp.FetchDailyRange(ctx, ticker, fmpEarliest, "")
+	if err != nil {
+		h.logger.Warn("price backfill: FMP download failed", "ticker", ticker, "error", err)
+		p.Failed++
+		return
+	}
+	now := h.now()
+	rows = storableDailyRows(exchange, rows, now)
+	if len(rows) == 0 {
+		p.Empty++
+		return
+	}
+	if err := writeDailyRows(ctx, h.store, ticker, rows); err != nil {
+		h.logger.Warn("price backfill: writing the history failed", "ticker", ticker, "error", err)
+		p.Failed++
+		return
+	}
+	res, err := rewriteHistory(ctx, h.store, exchange, ticker, rows, now)
+	if err != nil {
+		h.logger.Warn("price backfill: rebuilding after the rewrite failed", "ticker", ticker, "error", err)
+		p.Failed++
+		return
+	}
+	for _, r := range rows {
+		if !had[r.Date] {
+			p.DaysAdded++
+		}
+	}
+	p.Deepened++
+	p.addRewrite(res)
+	h.refreshDividends(ctx, ticker, p)
+}
+
+// refreshDividends writes a ticker's whole dividend history over the stored one.
+func (h *HistoryCheck) refreshDividends(ctx context.Context, ticker string, p *historyPass) {
+	divs, err := h.fmp.FetchDividends(ctx, ticker)
+	if err == nil {
+		var n int
+		if n, err = replaceDividends(ctx, h.store, ticker, divs); err == nil {
+			p.Dividends += n
+			return
+		}
+	}
+	h.logger.Warn("price history check: dividends failed", "ticker", ticker, "error", err)
+	p.Failed++
+}
+
+// addRewrite counts what rewriteHistory did.
+func (p *historyPass) addRewrite(res historyRewrite) {
+	p.DaysDeleted += res.DaysDeleted
+	p.DaysKept += res.DaysKept
+	p.WeeksRemoved += res.WeeksRemoved
+	p.MonthsRemoved += res.MonthsRemoved
+}
+
+// dividendCalendarState is the dividend calendar's app_documents payload.
+type dividendCalendarState struct {
+	Last   time.Time `json:"last"`
+	Rows   int       `json:"rows"`   // dividends FMP listed
+	Stored int       `json:"stored"` // of them, listed tickers' (written)
+}
+
+// dividendCalendar reads FMP's dividend calendar around today, once every
+// dividendCalendarEvery, and stores the listed tickers' dividends.
+func (h *HistoryCheck) dividendCalendar(ctx context.Context) {
+	var st dividendCalendarState
+	if doc, err := h.store.GetAppDocument(ctx, dividendCalendarDoc); err == nil {
+		_ = json.Unmarshal(doc.Payload, &st)
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return
+	}
+	now := h.now().UTC()
+	if now.Sub(st.Last) < dividendCalendarEvery {
+		return
+	}
+	meta, err := h.store.ListStockMetadataForAlerts(ctx)
+	if err != nil {
+		h.logger.Warn("dividend calendar: listing tickers failed", "error", err)
+		return
+	}
+	listed := make(map[string]bool, len(meta))
+	for _, m := range meta {
+		listed[m.Symbol] = true
+	}
+	from := now.AddDate(0, 0, -dividendCalendarBack).Format("2006-01-02")
+	to := now.AddDate(0, 0, dividendCalendarAhead).Format("2006-01-02")
+	rows, err := h.fmp.FetchDividendCalendar(ctx, from, to)
+	if err != nil {
+		h.logger.Warn("dividend calendar: FMP download failed", "error", err)
+		return
+	}
+	n, err := writeDividendCalendar(ctx, h.store, listed, rows)
+	if err != nil {
+		h.logger.Warn("dividend calendar: writing failed", "error", err)
+		return
+	}
+	st = dividendCalendarState{Last: now, Rows: len(rows), Stored: n}
+	h.save(dividendCalendarDoc, st)
+	h.logger.Info("dividend calendar", "rows", len(rows), "stored", n)
 }
 
 // startVerdict is what the first stored bars say about a ticker's history.
@@ -230,7 +434,18 @@ const (
 	startAgrees startVerdict = iota
 	startDiffers
 	startUnclear
+	startShort // agrees, but FMP has bars before the first stored one
 )
+
+// hasBarsBefore reports whether rows hold a day before first ("2006-01-02").
+func hasBarsBefore(rows []DailyRow, first string) bool {
+	for _, r := range rows {
+		if r.Date < first {
+			return true
+		}
+	}
+	return false
+}
 
 // compareStart compares the stored closes (oldest first) with FMP's on the days
 // both have, from the first stored day for historyCheckWindowDays: the median of
@@ -280,7 +495,7 @@ func median(xs []float64) float64 {
 func (h *HistoryCheck) checkTicker(ctx context.Context, exchange, ticker string, p *historyPass) {
 	rows, err := h.store.GetDailyPricesBatch(ctx, db.GetDailyPricesBatchParams{
 		Tickers:   []string{ticker},
-		SinceDate: pgtype.Date{Time: time.Date(1990, 1, 1, 0, 0, 0, 0, time.UTC), Valid: true},
+		SinceDate: pgtype.Date{Time: time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC), Valid: true},
 	})
 	if err != nil {
 		h.logger.Warn("price history check: loading daily bars failed", "ticker", ticker, "error", err)
@@ -294,17 +509,36 @@ func (h *HistoryCheck) checkTicker(ctx context.Context, exchange, ticker string,
 	p.Checked++
 	first := daily[0].Date
 	end, _ := time.Parse("2006-01-02", first)
-	theirs, err := h.fmp.FetchDailyRange(ctx, ticker, first, end.AddDate(0, 0, historyCheckWindowDays).Format("2006-01-02"))
+	// From a little before the first stored day: FMP bars there mean the history
+	// is stored short (the Price Database's manual update writes 750 bars).
+	theirs, err := h.fmp.FetchDailyRange(ctx, ticker, end.AddDate(0, 0, -historyCheckBeforeDays).Format("2006-01-02"),
+		end.AddDate(0, 0, historyCheckWindowDays).Format("2006-01-02"))
 	verdict := startUnclear
 	if err != nil {
 		h.logger.Warn("price history check: FMP download failed", "ticker", ticker, "error", err)
 		p.Failed++
 	} else {
 		verdict = compareStart(daily, theirs)
+		if verdict == startAgrees && hasBarsBefore(storableDailyRows(exchange, theirs, h.now()), first) {
+			verdict = startShort
+		}
 	}
 	switch verdict {
 	case startAgrees:
 		p.Agreed++
+	case startShort:
+		p.Short++
+		if !h.backfill {
+			// Deepening is the backfill's job (step 2 of the plan): before it is
+			// switched on, a short history is only counted.
+			p.Agreed++
+			break
+		}
+		if h.rewrite(ctx, exchange, ticker, p) {
+			p.Deepened++
+			return
+		}
+		p.Failed++
 	case startUnclear:
 		if err == nil {
 			p.Unclear++
@@ -314,7 +548,7 @@ func (h *HistoryCheck) checkTicker(ctx context.Context, exchange, ticker string,
 			p.Capped++
 			break
 		}
-		if h.rewrite(ctx, exchange, ticker, first, p) {
+		if h.rewrite(ctx, exchange, ticker, p) {
 			p.Rewritten++
 			return // every week and month was rebuilt from the new history
 		}
@@ -323,13 +557,10 @@ func (h *HistoryCheck) checkTicker(ctx context.Context, exchange, ticker string,
 	h.checkPeriods(ctx, exchange, ticker, daily, p)
 }
 
-// rewrite downloads the ticker's whole history and writes it over the stored one.
-func (h *HistoryCheck) rewrite(ctx context.Context, exchange, ticker, first string, p *historyPass) bool {
-	from := historyStart
-	if first < from {
-		from = first
-	}
-	rows, err := h.fmp.FetchDailyRange(ctx, ticker, from, "")
+// rewrite downloads the ticker's whole history and writes it over the stored
+// one, and its dividends (a split changes their amounts too).
+func (h *HistoryCheck) rewrite(ctx context.Context, exchange, ticker string, p *historyPass) bool {
+	rows, err := h.fmp.FetchDailyRange(ctx, ticker, fmpEarliest, "")
 	if err == nil && len(rows) == 0 {
 		err = errors.New("FMP returned no bars")
 	}
@@ -348,8 +579,8 @@ func (h *HistoryCheck) rewrite(ctx context.Context, exchange, ticker, first stri
 		h.logger.Warn("price history check: rebuilding after the rewrite failed", "ticker", ticker, "error", err)
 		return false
 	}
-	p.DaysDeleted += res.DaysDeleted
-	p.DaysKept += res.DaysKept
+	p.addRewrite(res)
+	h.refreshDividends(ctx, ticker, p)
 	return true
 }
 
@@ -378,11 +609,12 @@ func (h *HistoryCheck) checkPeriods(ctx context.Context, exchange, ticker string
 			}
 		}
 		if closesDiffer(want, have) {
-			if _, err := writeWeeks(ctx, h.store, exchange, ticker, weeks, now); err != nil {
+			if _, removed, err := replaceWeeks(ctx, h.store, exchange, ticker, weeks, now); err != nil {
 				h.logger.Warn("price history check: rebuilding weekly bars failed", "ticker", ticker, "error", err)
 				p.Failed++
 			} else {
 				p.WeeksRebuilt++
+				p.WeeksRemoved += removed
 			}
 		}
 	}
@@ -405,11 +637,12 @@ func (h *HistoryCheck) checkPeriods(ctx context.Context, exchange, ticker string
 			}
 		}
 		if closesDiffer(want, have) {
-			if _, err := writeMonths(ctx, h.store, exchange, ticker, months, now); err != nil {
+			if _, removed, err := replaceMonths(ctx, h.store, exchange, ticker, months, now); err != nil {
 				h.logger.Warn("price history check: rebuilding monthly bars failed", "ticker", ticker, "error", err)
 				p.Failed++
 			} else {
 				p.MonthsRebuilt++
+				p.MonthsRemoved += removed
 			}
 		}
 	}

@@ -132,8 +132,10 @@ No list in code says which function is which. The gaps plan's `startDependent` f
     kept (Taiwan, 4 names).
   - New tickers and split rewrites download the whole history: `historyStart` and the 750-bar limits go.
   - The history check compares from the first stored bar.
-- **A history version per ticker** (`price_history_versions`), bumped by every rewrite or delete, so a copy elsewhere
-  (§3.2) knows to fetch a ticker again rather than append.
+- **A history version per ticker**, bumped by every delete, so a copy elsewhere (§3.2) knows to fetch a ticker again
+  rather than append. As built (step 1): `price_ticker_changes` (`changed_at`, `deleted_at`, `history_version`),
+  kept by statement triggers on the daily, weekly and monthly tables and `dividends` (migration 025), so every writer
+  is covered.
 - **Dividends** (FMP's dividend history), kept by the worker in their own table. Adjusted closes are worked out on
   read by one function in price_service, not stored: FMP re-adjusts every past `adjClose` at each dividend, so a
   stored column would go stale the way the 750-bar split download did.

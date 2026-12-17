@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sort"
 	"sync"
 	"time"
 
@@ -15,7 +16,6 @@ import (
 )
 
 const (
-	dailyLimit         = 750
 	hourlyUpsertChunk  = 10000 // rows per BulkUpsertHourlyPrices call
 	defaultDailyConc   = 25    // used when DailyConcurrency <= 0
 	defaultWeeklyConc  = 25    // used when WeeklyConcurrency <= 0
@@ -208,13 +208,7 @@ func resampleDailyToWeekly(rows []DailyRow) []weeklyBar {
 		}
 		list = append(list, dated{date, r})
 	}
-	for i := 0; i < len(list); i++ {
-		for j := i + 1; j < len(list); j++ {
-			if list[j].date.Before(list[i].date) {
-				list[i], list[j] = list[j], list[i]
-			}
-		}
-	}
+	sort.SliceStable(list, func(i, j int) bool { return list[i].date.Before(list[j].date) })
 	// Group by week ending Friday: Open = first day of week, Close = last, High/Low = max/min
 	byWeek := make(map[string]*weeklyBar)
 	for _, d := range list {
@@ -304,13 +298,7 @@ func resampleDailyToMonthly(rows []DailyRow) []monthlyBar {
 		}
 		list = append(list, dated{date, r})
 	}
-	for i := 0; i < len(list); i++ {
-		for j := i + 1; j < len(list); j++ {
-			if list[j].date.Before(list[i].date) {
-				list[i], list[j] = list[j], list[i]
-			}
-		}
-	}
+	sort.SliceStable(list, func(i, j int) bool { return list[i].date.Before(list[j].date) })
 	byMonth := make(map[string]*monthlyBar)
 	for _, d := range list {
 		date, r := d.date, d.r

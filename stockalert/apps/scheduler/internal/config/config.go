@@ -51,6 +51,10 @@ type Config struct {
 	// HistoryCheck: run the monthly price history check (price/history_check.go).
 	// Default true; PRICE_HISTORY_CHECK=0 or false turns it off.
 	HistoryCheck bool
+	// PriceBackfill: once, every listed ticker's whole FMP history and dividends
+	// (price/history_check.go, the backfill). Default false; PRICE_BACKFILL=1 or
+	// true turns it on. It needs HistoryCheck, whose loop runs it.
+	PriceBackfill bool
 }
 
 // Load reads configuration from environment variables.
@@ -76,6 +80,7 @@ func Load() *Config {
 		HourlyAllTickers: os.Getenv("SCHEDULER_HOURLY_ALL_TICKERS") == "true" || os.Getenv("SCHEDULER_HOURLY_ALL_TICKERS") == "1",
 		ShadowOutputDir:  os.Getenv("SCHEDULER_SHADOW_OUTPUT_DIR"),
 		HistoryCheck:     os.Getenv("PRICE_HISTORY_CHECK") != "0" && os.Getenv("PRICE_HISTORY_CHECK") != "false",
+		PriceBackfill:    os.Getenv("PRICE_BACKFILL") == "1" || os.Getenv("PRICE_BACKFILL") == "true",
 	}
 	if c.ShadowOutputDir == "" {
 		c.ShadowOutputDir = "shadow_results"

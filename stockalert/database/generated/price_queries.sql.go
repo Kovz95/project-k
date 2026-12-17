@@ -11,6 +11,94 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const bulkUpsertDailyPrices = `-- name: BulkUpsertDailyPrices :execrows
+INSERT INTO daily_prices AS p (ticker, date, open, high, low, close, volume, updated_at)
+SELECT $1::text, unnest($2::date[]), unnest($3::float8[]),
+       unnest($4::float8[]), unnest($5::float8[]), unnest($6::float8[]),
+       unnest($7::bigint[]), NOW()
+ON CONFLICT (ticker, date) DO UPDATE SET
+    open = EXCLUDED.open,
+    high = EXCLUDED.high,
+    low = EXCLUDED.low,
+    close = EXCLUDED.close,
+    volume = EXCLUDED.volume,
+    updated_at = NOW()
+WHERE (p.open, p.high, p.low, p.close, p.volume)
+      IS DISTINCT FROM (EXCLUDED.open, EXCLUDED.high, EXCLUDED.low, EXCLUDED.close, EXCLUDED.volume)
+`
+
+type BulkUpsertDailyPricesParams struct {
+	Ticker  string
+	Dates   []pgtype.Date
+	Opens   []float64
+	Highs   []float64
+	Lows    []float64
+	Closes  []float64
+	Volumes []int64
+}
+
+// One ticker's daily bars in one statement (the worker's writes). A bar
+// already stored with the same values is left alone, so updated_at (and
+// price_ticker_changes) only move when a bar changes.
+func (q *Queries) BulkUpsertDailyPrices(ctx context.Context, arg BulkUpsertDailyPricesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, bulkUpsertDailyPrices,
+		arg.Ticker,
+		arg.Dates,
+		arg.Opens,
+		arg.Highs,
+		arg.Lows,
+		arg.Closes,
+		arg.Volumes,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const bulkUpsertDividends = `-- name: BulkUpsertDividends :execrows
+INSERT INTO dividends AS v (ticker, ex_date, amount, dividend, record_date, payment_date, declaration_date, updated_at)
+SELECT unnest($1::text[]), unnest($2::date[]), unnest($3::float8[]),
+       unnest($4::float8[]), unnest($5::date[]), unnest($6::date[]),
+       unnest($7::date[]), NOW()
+ON CONFLICT (ticker, ex_date) DO UPDATE SET
+    amount = EXCLUDED.amount,
+    dividend = EXCLUDED.dividend,
+    record_date = EXCLUDED.record_date,
+    payment_date = EXCLUDED.payment_date,
+    declaration_date = EXCLUDED.declaration_date,
+    updated_at = NOW()
+WHERE (v.amount, v.dividend, v.record_date, v.payment_date, v.declaration_date)
+      IS DISTINCT FROM (EXCLUDED.amount, EXCLUDED.dividend, EXCLUDED.record_date, EXCLUDED.payment_date, EXCLUDED.declaration_date)
+`
+
+type BulkUpsertDividendsParams struct {
+	Tickers          []string
+	ExDates          []pgtype.Date
+	Amounts          []float64
+	Declared         []float64
+	RecordDates      []pgtype.Date
+	PaymentDates     []pgtype.Date
+	DeclarationDates []pgtype.Date
+}
+
+// Dividends, any tickers (FMP's per-ticker history or its dividend calendar).
+func (q *Queries) BulkUpsertDividends(ctx context.Context, arg BulkUpsertDividendsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, bulkUpsertDividends,
+		arg.Tickers,
+		arg.ExDates,
+		arg.Amounts,
+		arg.Declared,
+		arg.RecordDates,
+		arg.PaymentDates,
+		arg.DeclarationDates,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const bulkUpsertHourlyPrices = `-- name: BulkUpsertHourlyPrices :exec
 INSERT INTO hourly_prices (ticker, datetime, open, high, low, close, volume)
 SELECT unnest($1::text[]), unnest($2::timestamptz[]), unnest($3::float8[]), unnest($4::float8[]),
@@ -46,6 +134,93 @@ func (q *Queries) BulkUpsertHourlyPrices(ctx context.Context, arg BulkUpsertHour
 		arg.Column7,
 	)
 	return err
+}
+
+const bulkUpsertMonthlyPrices = `-- name: BulkUpsertMonthlyPrices :execrows
+INSERT INTO monthly_prices AS p (ticker, month_ending, open, high, low, close, volume, updated_at)
+SELECT $1::text, unnest($2::date[]), unnest($3::float8[]),
+       unnest($4::float8[]), unnest($5::float8[]), unnest($6::float8[]),
+       unnest($7::bigint[]), NOW()
+ON CONFLICT (ticker, month_ending) DO UPDATE SET
+    open = EXCLUDED.open,
+    high = EXCLUDED.high,
+    low = EXCLUDED.low,
+    close = EXCLUDED.close,
+    volume = EXCLUDED.volume,
+    updated_at = NOW()
+WHERE (p.open, p.high, p.low, p.close, p.volume)
+      IS DISTINCT FROM (EXCLUDED.open, EXCLUDED.high, EXCLUDED.low, EXCLUDED.close, EXCLUDED.volume)
+`
+
+type BulkUpsertMonthlyPricesParams struct {
+	Ticker       string
+	MonthEndings []pgtype.Date
+	Opens        []float64
+	Highs        []float64
+	Lows         []float64
+	Closes       []float64
+	Volumes      []int64
+}
+
+func (q *Queries) BulkUpsertMonthlyPrices(ctx context.Context, arg BulkUpsertMonthlyPricesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, bulkUpsertMonthlyPrices,
+		arg.Ticker,
+		arg.MonthEndings,
+		arg.Opens,
+		arg.Highs,
+		arg.Lows,
+		arg.Closes,
+		arg.Volumes,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const bulkUpsertWeeklyPrices = `-- name: BulkUpsertWeeklyPrices :execrows
+INSERT INTO weekly_prices AS p (ticker, week_ending, open, high, low, close, volume, updated_at)
+SELECT $1::text, unnest($2::date[]), unnest($3::float8[]),
+       unnest($4::float8[]), unnest($5::float8[]), unnest($6::float8[]),
+       unnest($7::bigint[]), NOW()
+ON CONFLICT (ticker, week_ending) DO UPDATE SET
+    open = EXCLUDED.open,
+    high = EXCLUDED.high,
+    low = EXCLUDED.low,
+    close = EXCLUDED.close,
+    volume = EXCLUDED.volume,
+    updated_at = NOW()
+WHERE (p.open, p.high, p.low, p.close, p.volume)
+      IS DISTINCT FROM (EXCLUDED.open, EXCLUDED.high, EXCLUDED.low, EXCLUDED.close, EXCLUDED.volume)
+`
+
+type BulkUpsertWeeklyPricesParams struct {
+	Ticker      string
+	WeekEndings []pgtype.Date
+	Opens       []float64
+	Highs       []float64
+	Lows        []float64
+	Closes      []float64
+	Volumes     []int64
+}
+
+// One ticker's rebuilt weekly bars (a whole history written again). Pair it
+// with DeleteWeeklyPricesNotIn over the same span: that removes any other row,
+// which keeps one bar per week.
+func (q *Queries) BulkUpsertWeeklyPrices(ctx context.Context, arg BulkUpsertWeeklyPricesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, bulkUpsertWeeklyPrices,
+		arg.Ticker,
+		arg.WeekEndings,
+		arg.Opens,
+		arg.Highs,
+		arg.Lows,
+		arg.Closes,
+		arg.Volumes,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 type CopyDailyPricesParams struct {
@@ -106,6 +281,80 @@ type DeleteDailyPricesOnDatesParams struct {
 // twin goes once a fetch shows both.
 func (q *Queries) DeleteDailyPricesOnDates(ctx context.Context, arg DeleteDailyPricesOnDatesParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteDailyPricesOnDates, arg.Ticker, arg.Dates)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteDividendsNotIn = `-- name: DeleteDividendsNotIn :execrows
+DELETE FROM dividends
+WHERE ticker = $1
+  AND NOT (ex_date = ANY($2::date[]))
+`
+
+type DeleteDividendsNotInParams struct {
+	Ticker string
+	Keep   []pgtype.Date
+}
+
+// A ticker's dividends FMP's whole history no longer lists.
+func (q *Queries) DeleteDividendsNotIn(ctx context.Context, arg DeleteDividendsNotInParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteDividendsNotIn, arg.Ticker, arg.Keep)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteMonthlyPricesNotIn = `-- name: DeleteMonthlyPricesNotIn :execrows
+DELETE FROM monthly_prices
+WHERE ticker = $1
+  AND month_ending BETWEEN $2::date AND $3::date
+  AND NOT (month_ending = ANY($4::date[]))
+`
+
+type DeleteMonthlyPricesNotInParams struct {
+	Ticker   string
+	FromDate pgtype.Date
+	ToDate   pgtype.Date
+	Keep     []pgtype.Date
+}
+
+func (q *Queries) DeleteMonthlyPricesNotIn(ctx context.Context, arg DeleteMonthlyPricesNotInParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteMonthlyPricesNotIn,
+		arg.Ticker,
+		arg.FromDate,
+		arg.ToDate,
+		arg.Keep,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteWeeklyPricesNotIn = `-- name: DeleteWeeklyPricesNotIn :execrows
+DELETE FROM weekly_prices
+WHERE ticker = $1
+  AND week_ending BETWEEN $2::date AND $3::date
+  AND NOT (week_ending = ANY($4::date[]))
+`
+
+type DeleteWeeklyPricesNotInParams struct {
+	Ticker   string
+	FromDate pgtype.Date
+	ToDate   pgtype.Date
+	Keep     []pgtype.Date
+}
+
+func (q *Queries) DeleteWeeklyPricesNotIn(ctx context.Context, arg DeleteWeeklyPricesNotInParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteWeeklyPricesNotIn,
+		arg.Ticker,
+		arg.FromDate,
+		arg.ToDate,
+		arg.Keep,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -1043,6 +1292,43 @@ func (q *Queries) ListWeeklyPrices(ctx context.Context, arg ListWeeklyPricesPara
 			&i.Close,
 			&i.Volume,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const newestDailyDates = `-- name: NewestDailyDates :many
+SELECT t.ticker::text AS ticker, d.date
+FROM unnest($1::text[]) AS t(ticker)
+CROSS JOIN LATERAL (
+    SELECT dp.date FROM daily_prices dp
+    WHERE dp.ticker = t.ticker
+    ORDER BY dp.date DESC
+    LIMIT 1
+) d
+`
+
+type NewestDailyDatesRow struct {
+	Ticker string
+	Date   pgtype.Date
+}
+
+// Each ticker's newest stored daily date: one index probe per ticker.
+func (q *Queries) NewestDailyDates(ctx context.Context, tickers []string) ([]NewestDailyDatesRow, error) {
+	rows, err := q.db.Query(ctx, newestDailyDates, tickers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NewestDailyDatesRow
+	for rows.Next() {
+		var i NewestDailyDatesRow
+		if err := rows.Scan(&i.Ticker, &i.Date); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

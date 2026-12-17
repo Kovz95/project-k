@@ -4,8 +4,27 @@ import "context"
 
 // MockFMP returns fixed data for integration tests.
 type MockFMP struct {
-	Daily  map[string][]DailyRow  // ticker -> rows
-	Hourly map[string][]HourlyRow // ticker -> rows
+	Daily     map[string][]DailyRow    // ticker -> rows
+	Hourly    map[string][]HourlyRow   // ticker -> rows
+	Dividends map[string][]DividendRow // ticker -> its dividend history
+	Calendar  []DividendRow            // the dividend calendar, every market
+}
+
+// FetchDividends returns the ticker's mock dividend history.
+func (m *MockFMP) FetchDividends(_ context.Context, ticker string) ([]DividendRow, error) {
+	return m.Dividends[ticker], nil
+}
+
+// FetchDividendCalendar returns the mock calendar's rows with an ex-dividend
+// date from `from` through `to`.
+func (m *MockFMP) FetchDividendCalendar(_ context.Context, from, to string) ([]DividendRow, error) {
+	var out []DividendRow
+	for _, r := range m.Calendar {
+		if r.Date >= from && r.Date <= to {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 // FetchDaily returns mock daily rows for the ticker, or nil if not set.
