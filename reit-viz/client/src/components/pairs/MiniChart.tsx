@@ -11,9 +11,11 @@ import type { IChartApi, ISeriesApi, Time, LineWidth } from "lightweight-charts"
 import { Button } from "@/components/ui/button";
 import { ArrowUp, ArrowDown, Maximize2, Minimize2, X, Eye, EyeOff } from "lucide-react";
 import { useGridColor } from "@/lib/gridPref";
-import { computeSMA, computeEMA, computeHMA, computeRSI, computeMACD, computeMeanAndStdBands, computeRollingMeanBands, computeBollingerBands, computeATR, computeVWAP, computeROC, computeStochastic, computeOBV, computeHeikinAshi, computeHASignals, rollingAutocorrOfSeries } from "@/lib/indicators";
-import { computeMaByType, type MaType } from "@/lib/maEngine";
-import { rollingZScoreOfSeries, rollingPercentileOfSeries } from "@/lib/quantIndicators";
+// The indicators are the alert engine's (lib/engine/charts, one-indicator-library-plan.md step 3).
+import { computeMaByType, computeSMA, computeEMA, computeHMA, computeRSI, computeMACD, computeRollingMeanBands, computeBollingerBands, computeATR, computeROC, computeStochastic, rollingZScoreOfSeries, rollingPercentileOfSeries } from "@/lib/engine/charts";
+import { useChartsEngineRev } from "@/lib/engine/chartsRev";
+import { computeMeanAndStdBands, computeVWAP, computeOBV, computeHeikinAshi, computeHASignals, rollingAutocorrOfSeries } from "@/lib/indicators";
+import type { MaType } from "@/lib/maEngine";
 import type { HASmoothConfig, OhlcBar } from "@/lib/indicators";
 import { useIndicatorColors } from "@/lib/indicatorColorsContext";
 import type { ActiveIndicators, MaLine, MaKey } from "@/components/ChartPane";
@@ -582,6 +584,7 @@ function PairsSubIndicatorChart({
     time: string;
     items: { label: string; value: number; color: string }[];
   } | null>(null);
+  const engineRev = useChartsEngineRev(); // draws again once the indicator engine is on
 
   useEffect(() => {
     const el = containerRef.current;
@@ -1251,7 +1254,7 @@ function PairsSubIndicatorChart({
       setHoverReadout(null);
       try { chart.remove(); } catch {}
     };
-  }, [closeData, axisTimes, activeIndicators, type, indKey, instances, freqSources, parentChart, parentSeries, IC, gridColor, chrome, overlayDef, sourceData, sourceLineLabel, onPrimaryData, subTransform, subTransformWindow, lookbackEntries]);
+  }, [closeData, axisTimes, activeIndicators, type, indKey, instances, freqSources, parentChart, parentSeries, IC, gridColor, chrome, overlayDef, sourceData, sourceLineLabel, onPrimaryData, subTransform, subTransformWindow, lookbackEntries, engineRev]);
 
   // Resize
   useEffect(() => {
@@ -1453,6 +1456,7 @@ export function MiniChart({
   const anchorPickRef = useRef({ active: !!anchorPickActive, onPick: onAnchorPick });
   anchorPickRef.current = { active: !!anchorPickActive, onPick: onAnchorPick };
   const { colors: IC } = useIndicatorColors();
+  const engineRev = useChartsEngineRev(); // draws again once the indicator engine is on
   const gridColor = useGridColor("rgba(255,255,255,0.04)");
   const mainSeriesRef = useRef<ISeriesApi<any> | null>(null);
   // Per-plot crosshair readout (same as ChartPane on the Charts tab): this
@@ -2295,7 +2299,7 @@ export function MiniChart({
       chartRef.current = null;
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, secondaryData, color, secondaryColor, height, id, indicatorsKey, isMaximized, effectiveFlexHeight, IC, refBands, gridColor, chrome, patternResults]);
+  }, [data, secondaryData, color, secondaryColor, height, id, indicatorsKey, isMaximized, effectiveFlexHeight, IC, refBands, gridColor, chrome, patternResults, engineRev]);
 
   // Log scale
   useEffect(() => {

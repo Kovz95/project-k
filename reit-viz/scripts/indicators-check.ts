@@ -10,8 +10,12 @@
 // KEEP (150) bars: a function whose start never fades (KAMA, SAR, Indicator Response's zigzag) is seeded a little
 // differently on each side, which shows early in a series and is gone by then. Charts on the engine (step 3) ends that
 // too.
+// Then Charts' own functions (step 3, lib/engine/charts) on the same bars, each run with Charts' TypeScript and with the
+// engine, as Charts draws before and after it switches (scripts/charts-engine-cases.ts): a difference must be a warm-up,
+// E1, or one charts-engine-cases.ts lists with why.
 // It signs in, picks the names itself and never prints one (the repo is public): counts only. Exits 1 when a `same`
-// entry differs on one of the last KEEP bars of a series, on a bar that moved, past what KNOWN allows it.
+// entry differs on one of the last KEEP bars of a series, on a bar that moved, past what KNOWN allows it, or when one of
+// Charts' functions differs on a daily or pair series in a way nothing explains.
 //   node scripts/build-engine.mjs
 //   VIZ_PASSWORD=… npx tsx --tsconfig tsconfig.json scripts/indicators-check.ts [base] [--names 40]
 //   … scripts/indicators-check.ts --local      (the fixtures' own bars, the cent-priced set too, no prod: a dry run)
@@ -21,6 +25,8 @@ import { engineReadyNode } from "../server/engine";
 import { engineSeries, type EngineBars } from "@/lib/engine/index";
 import { CASES, KEEP, bridgeSeries, caseOf, ratioOf, tickSeries, weeklyOf } from "./indicator-parity-fixture";
 import type { FixtureSeries } from "./condition-bridge-fixture";
+import { CHARTS_CASES, diffCase, explain, runBothWays, type SeriesKind } from "./charts-engine-cases";
+import type { OhlcBar } from "@/lib/indicators";
 
 const args = process.argv.slice(2);
 const BASE = (args.find((a) => /^https?:/.test(a)) ?? process.env.VIZ ?? "https://45-63-20-126.sslip.io").replace(/\/$/, "");
@@ -226,8 +232,50 @@ async function main(): Promise<void> {
       ? `\n${bad.length} \`same\` entries differ on a moving bar of a series' last ${KEEP}: ${bad.join(", ")}`
       : `\nevery \`same\` entry agrees on every moving bar of each series' last ${KEEP}${known.length ? `, apart from the known above (${known.join(", ")})` : ""}`,
   );
+
+  // Charts' functions before and after the switch (step 3).
+  const kindOf = (i: number): SeriesKind => (i < daily.length ? "daily" : isWeekly[i] ? "weekly" : "pair");
+  const ohlc = series.map((s): OhlcBar[] =>
+    s.dates.map((time, i) => ({ time, open: s.bars[i][0], high: s.bars[i][1], low: s.bars[i][2], close: s.bars[i][3], volume: s.bars[i][4] })));
+  const reasons = new Map<string, number>();
+  const chartsBad: string[] = [];
+  let identical = 0;
+  console.log("\nCharts on the engine: function | series that differ (daily, pair, weekly) | bars that differ (in each series' last 150) | only Charts reads (warm-up or E1) | only the engine reads | why");
+  for (const c of CHARTS_CASES) {
+    const n = { daily: 0, pair: 0, weekly: 0 };
+    let differ = 0, late = 0, onlyTs = 0, onlyTsOk = 0, onlyEngine = 0;
+    const whys = new Set<string>();
+    let unexplained = false;
+    ohlc.forEach((bars, i) => {
+      const { ts, engine } = runBothWays(c, bars);
+      const d = diffCase(ts, engine, bars, KEEP);
+      const why = explain(c, d, kindOf(i));
+      if (why === "") return;
+      n[kindOf(i)]++;
+      differ += d.differ;
+      late += d.lateDiffer;
+      onlyTs += d.onlyTs;
+      onlyTsOk += d.onlyTsUnmoved;
+      onlyEngine += d.onlyEngine;
+      if (why === null) {
+        if (kindOf(i) !== "weekly") unexplained = true;
+        whys.add(kindOf(i) === "weekly" ? "weekly: unexplained" : "UNEXPLAINED");
+      } else whys.add(why.split(/[;(,]/)[0].trim());
+    });
+    if (!n.daily && !n.pair && !n.weekly) {
+      identical++;
+      continue;
+    }
+    for (const w of whys) reasons.set(w, (reasons.get(w) ?? 0) + 1);
+    if (unexplained) chartsBad.push(c.name);
+    console.log(`${c.name} | ${n.daily}, ${n.pair}, ${n.weekly} | ${differ} (${late}) | ${onlyTs} (${onlyTsOk}) | ${onlyEngine} | ${[...whys].join("; ")}`);
+  }
+  console.log(`\nCharts' functions: ${CHARTS_CASES.length} calls, ${identical} the same on every bar of every series; the rest by reason: ` +
+    [...reasons].map(([w, k]) => `${w} ${k}`).join(", "));
+  console.log(chartsBad.length ? `${chartsBad.length} differ on a daily or pair series in a way nothing explains: ${chartsBad.join(", ")}` : "every difference of Charts' functions is a warm-up, E1 or listed");
+
   console.log(`(${((Date.now() - t0) / 1000).toFixed(0)} s)`);
-  process.exitCode = bad.length ? 1 : 0;
+  process.exitCode = bad.length || chartsBad.length ? 1 : 0;
 }
 
 main().catch((e) => {

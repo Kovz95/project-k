@@ -1,0 +1,208 @@
+// Every function Charts draws with through lib/engine/charts, at its usual settings and others (one-indicator-library-
+// plan.md step 3). Each case runs the same call both ways: chartsEngine(false) is Charts' TypeScript, chartsEngine(true)
+// the engine. scripts/engine-charts.test.ts compares them on the parity fixture's bars, and scripts/indicators-check.ts
+// (verify-prod.yml what=indicators) on prod's.
+import * as C from "@/lib/engine/charts";
+import { candleMaOptions, MA_TYPES } from "@/lib/maEngine";
+import type { OhlcBar } from "@/lib/indicators";
+
+export type Pt = { time: unknown; value: number };
+export type Lines = Record<string, Pt[]>;
+export interface ChartsCase {
+  /** The call, as Charts makes it. */
+  name: string;
+  /** The catalog entry it draws (shared/indicatorCatalog.json). */
+  entry: string;
+  /** Reads the bars' highs, lows or volume, so a line's closes alone (o=h=l=c) aren't the same input. */
+  candles?: true;
+  run: (bars: OhlcBar[]) => Lines;
+}
+
+const pts = (bars: OhlcBar[]) => bars.map((b) => ({ time: b.time, value: b.close }));
+const series = (bars: OhlcBar[], v: (number | null)[]): Pt[] =>
+  bars.flatMap((b, i) => (v[i] != null && Number.isFinite(v[i]) ? [{ time: b.time, value: v[i] as number }] : []));
+
+const maEntry: Record<string, string> = { SMA: "sma", EMA: "ema", WMA: "wma", HMA: "hma", DEMA: "dema", TEMA: "tema", KAMA: "kama", FRAMA: "frama", T3: "t3", ALMA: "alma", LSMA: "lsma", SLSMA: "slsma" };
+
+export const CHARTS_CASES: ChartsCase[] = [
+  ...[5, 20, 50].flatMap((p) => [
+    { name: `computeSMA(closes, ${p})`, entry: "sma", run: (b: OhlcBar[]) => ({ line: C.computeSMA(pts(b), p) }) },
+    { name: `computeEMA(closes, ${p})`, entry: "ema", run: (b: OhlcBar[]) => ({ line: C.computeEMA(pts(b), p) }) },
+    { name: `computeHMA(closes, ${p})`, entry: "hma", run: (b: OhlcBar[]) => ({ line: C.computeHMA(pts(b), p) }) },
+  ]),
+  ...MA_TYPES.flatMap((t) => [9, 21, 50].flatMap((p) => [
+    { name: `computeMaByType(closes, ${p}, ${t})`, entry: maEntry[t], run: (b: OhlcBar[]) => ({ line: series(b, C.computeMaByType(b.map((x) => x.close), p, t)) }) },
+    ...(t === "FRAMA" || t === "T3"
+      ? [{ name: `computeMaByType(closes, ${p}, ${t}, candleMaOptions)`, entry: maEntry[t], candles: true as const,
+          run: (b: OhlcBar[]) => ({ line: series(b, C.computeMaByType(b.map((x) => x.close), p, t, candleMaOptions(b.map((x) => x.high), b.map((x) => x.low)))) }) }]
+      : []),
+  ])),
+  ...[14, 7, 2].map((p) => ({ name: `computeRSI(closes, ${p})`, entry: "rsi", run: (b: OhlcBar[]) => ({ line: C.computeRSI(pts(b), p) }) })),
+  ...([[12, 26, 9], [8, 21, 5]] as const).map(([f, s, g]) => ({ name: `computeMACD(closes, ${f}, ${s}, ${g})`, entry: "macd", run: (b: OhlcBar[]) => C.computeMACD(pts(b), f, s, g) })),
+  ...[12, 1, 25].map((p) => ({ name: `computeROC(closes, ${p})`, entry: "roc", run: (b: OhlcBar[]) => ({ line: C.computeROC(pts(b), p) }) })),
+  ...([[14, 3], [5, 1]] as const).map(([k, d]) => ({ name: `computeStochastic(closes, ${k}, ${d})`, entry: "stoch", run: (b: OhlcBar[]) => C.computeStochastic(pts(b), k, d) })),
+  ...([[14, 3, 3], [5, 3, 1], [9, 5, 2]] as const).map(([k, d, s]) => ({ name: `computeSlowStochastic(bars, ${k}, ${d}, ${s})`, entry: "stoch", candles: true as const, run: (b: OhlcBar[]) => C.computeSlowStochastic(b, k, d, s) })),
+  ...([[14, 3], [9, 5]] as const).map(([k, d]) => ({ name: `stochLines(bars, ${k}, ${d})`, entry: "stoch", candles: true as const, run: (b: OhlcBar[]) => C.stochLines(b, k, d) })),
+  ...[14, 7].map((p) => ({ name: `computeADX(bars, ${p})`, entry: "adx", candles: true as const, run: (b: OhlcBar[]) => C.computeADX(b, p) })),
+  ...[20, 9].map((p) => ({ name: `computeCCI(bars, ${p})`, entry: "cci", candles: true as const, run: (b: OhlcBar[]) => ({ line: C.computeCCI(b, p) }) })),
+  ...[14, 30].map((p) => ({ name: `computeWilliamsR(bars, ${p})`, entry: "willr", candles: true as const, run: (b: OhlcBar[]) => ({ line: C.computeWilliamsR(b, p) }) })),
+  ...MA_TYPES.flatMap((t) => [0, 1].map((abs) => ({
+    name: `computeMADistance(bars, 50, ${t}, ${abs})`, entry: "ma_distance", candles: true as const, run: (b: OhlcBar[]) => ({ line: C.computeMADistance(b, 50, t, abs) }),
+  }))),
+  ...[{ s: "returns", l: 6, w: 63 }, { s: "returns", l: 1, w: 30 }, { s: "rsi", l: 6, w: 63 }, { s: "rsiChange", l: 2, w: 40 }].map(({ s, l, w }) => ({
+    name: `computeRollingAutocorr(bars, ${s}, ${l}, ${w}, 14)`, entry: "autocorr", run: (b: OhlcBar[]) => ({ line: C.computeRollingAutocorr(b, s as any, l, w, 14) }),
+  })),
+  ...[13, 8].map((p) => ({ name: `computeDeMarker(bars, ${p})`, entry: "td_demarker", candles: true as const, run: (b: OhlcBar[]) => ({ line: C.computeDeMarker(b, p) }) })),
+  ...([[5, 0], [5, 1], [8, 1]] as const).map(([p, f]) => ({ name: `computeTDREI(bars, ${p}, ${f})`, entry: "td_rei", candles: true as const, run: (b: OhlcBar[]) => ({ line: C.computeTDREI(b, p, f) }) })),
+  ...[14, 21].map((p) => ({ name: `computeVortex(bars, ${p})`, entry: "vortex", candles: true as const, run: (b: OhlcBar[]) => C.computeVortex(b, p) })),
+  ...[14, 30].map((p) => ({ name: `computeChoppiness(bars, ${p})`, entry: "choppiness", candles: true as const, run: (b: OhlcBar[]) => ({ line: C.computeChoppiness(b, p) }) })),
+  ...[28, 12].map((p) => ({ name: `computeVHF(bars, ${p})`, entry: "vhf", run: (b: OhlcBar[]) => ({ line: C.computeVHF(b, p) }) })),
+  ...([[20, 2], [10, 1.5]] as const).map(([p, m]) => ({ name: `computeBollingerBands(closes, ${p}, ${m})`, entry: "bollinger", run: (b: OhlcBar[]) => C.computeBollingerBands(pts(b), p, m) })),
+  ...[20, 50].map((p) => ({ name: `computeRollingMeanBands(closes, ${p})`, entry: "bollinger", run: (b: OhlcBar[]) => {
+    const r = C.computeRollingMeanBands(pts(b), p);
+    return { mean: r.mean, ...Object.fromEntries(r.bands.map((x) => [`band${x.mult}`, x.data])) };
+  } })),
+  ...[14, 5].map((p) => ({ name: `computeATR(closes, ${p})`, entry: "atr", run: (b: OhlcBar[]) => ({ line: C.computeATR(pts(b), p) }) })),
+  ...[14, 5].map((p) => ({ name: `computeATRFromOHLC(bars, ${p})`, entry: "atr", candles: true as const, run: (b: OhlcBar[]) => ({ line: C.computeATRFromOHLC(b, p) }) })),
+  ...([[20, 2, 10], [10, 1.5, 14]] as const).map(([p, m, a]) => ({ name: `computeKeltner(bars, ${p}, ${m}, ${a})`, entry: "keltner", candles: true as const, run: (b: OhlcBar[]) => C.computeKeltner(b, p, m, a) })),
+  ...[20, 55].map((p) => ({ name: `computeDonchian(bars, ${p})`, entry: "donchian", candles: true as const, run: (b: OhlcBar[]) => C.computeDonchian(b, p) })),
+  ...([[20, 2], [10, 1.5]] as const).flatMap(([p, m]) => [
+    { name: `computeBollingerPctB(bars, ${p}, ${m})`, entry: "bb_pctb", run: (b: OhlcBar[]) => ({ line: C.computeBollingerPctB(b, p, m) }) },
+    { name: `computeBollingerBandwidth(bars, ${p}, ${m})`, entry: "bb_width", run: (b: OhlcBar[]) => ({ line: C.computeBollingerBandwidth(b, p, m) }) },
+  ]),
+  ...([[21, 252], [63, 252], [20, 52], [12, 12]] as const).map(([w, y]) => ({ name: `computeRealizedVol(bars, ${w}, ${y})`, entry: "hist_vol", run: (b: OhlcBar[]) => ({ line: C.computeRealizedVol(b, w, y) }) })),
+  ...[252, 63].map((w) => ({ name: `computeRollingDrawdown(bars, ${w})`, entry: "drawdown", run: (b: OhlcBar[]) => ({ line: C.computeRollingDrawdown(b, w) }) })),
+  ...[63, 20].flatMap((w) => [
+    { name: `computeRollingZScore(bars, ${w})`, entry: "zscore", run: (b: OhlcBar[]) => ({ line: C.computeRollingZScore(b, w) }) },
+    { name: `rollingZScoreOfSeries(closes, ${w})`, entry: "zscore", run: (b: OhlcBar[]) => ({ line: C.rollingZScoreOfSeries(pts(b), w) }) },
+    { name: `computeRobustZScore(bars, ${w})`, entry: "robust_zscore", run: (b: OhlcBar[]) => ({ line: C.computeRobustZScore(b, w) }) },
+    { name: `computeMinMaxNorm(bars, ${w})`, entry: "minmax", run: (b: OhlcBar[]) => ({ line: C.computeMinMaxNorm(b, w) }) },
+    { name: `computeIqrPosition(bars, ${w})`, entry: "iqr_pos", run: (b: OhlcBar[]) => ({ line: C.computeIqrPosition(b, w) }) },
+    { name: `computeRegResidual(bars, ${w})`, entry: "reg_resid", run: (b: OhlcBar[]) => ({ line: C.computeRegResidual(b, w) }) },
+    { name: `computeRollingSkew(bars, ${w})`, entry: "skew", run: (b: OhlcBar[]) => ({ line: C.computeRollingSkew(b, w) }) },
+    { name: `computeRollingKurtosis(bars, ${w})`, entry: "kurtosis", run: (b: OhlcBar[]) => ({ line: C.computeRollingKurtosis(b, w) }) },
+    { name: `computeRegSlope(bars, ${w})`, entry: "reg_slope", run: (b: OhlcBar[]) => C.computeRegSlope(b, w) },
+  ]),
+  ...[252, 63].flatMap((w) => [
+    { name: `computeRollingPercentile(bars, ${w})`, entry: "percent_rank", run: (b: OhlcBar[]) => ({ line: C.computeRollingPercentile(b, w) }) },
+    { name: `rollingPercentileOfSeries(closes, ${w})`, entry: "percent_rank", run: (b: OhlcBar[]) => ({ line: C.rollingPercentileOfSeries(pts(b), w) }) },
+  ]),
+  ...([[63, 5], [20, 10]] as const).map(([w, c]) => ({ name: `computeWinsorizedZScore(bars, ${w}, ${c})`, entry: "winsor_zscore", run: (b: OhlcBar[]) => ({ line: C.computeWinsorizedZScore(b, w, c) }) })),
+  ...[0.4, 1, 0.7, 0.1].map((d) => ({ name: `computeFracDiff(bars, ${d})`, entry: "frac_diff", run: (b: OhlcBar[]) => ({ line: C.computeFracDiff(b, d) }) })),
+  ...([[63, 8], [20, 5]] as const).map(([w, n]) => ({ name: `computeRollingEntropy(bars, ${w}, ${n})`, entry: "entropy", run: (b: OhlcBar[]) => ({ line: C.computeRollingEntropy(b, w, n) }) })),
+  ...([[63, 20], [26, 10]] as const).map(([w, p]) => ({ name: `computePersistence(bars, ${w}, ${p})`, entry: "persistence", run: (b: OhlcBar[]) => ({ line: C.computePersistence(b, w, p) }) })),
+  ...([[63, 90, 10], [20, 75, 25]] as const).map(([w, h, l]) => ({ name: `computePctileDispersion(bars, ${w}, ${h}, ${l})`, entry: "pctl_disp", run: (b: OhlcBar[]) => ({ line: C.computePctileDispersion(b, w, h, l) }) })),
+  ...([[63, 10], [26, 4]] as const).map(([w, l]) => ({ name: `computeRankRoc(bars, ${w}, ${l})`, entry: "rank_roc", run: (b: OhlcBar[]) => ({ line: C.computeRankRoc(b, w, l) }) })),
+  ...[126, 40].map((w) => ({ name: `computeHalfLife(bars, ${w})`, entry: "half_life", run: (b: OhlcBar[]) => ({ line: C.computeHalfLife(b, w) }) })),
+  ...[252, 60].map((w) => ({ name: `computeHurst(bars, ${w})`, entry: "hurst", run: (b: OhlcBar[]) => ({ line: C.computeHurst(b, w) }) })),
+  ...[20, 10].map((p) => ({ name: `computeEfficiencyRatio(bars, ${p})`, entry: "eff_ratio", run: (b: OhlcBar[]) => ({ line: C.computeEfficiencyRatio(b, p) }) })),
+  ...[1, 0].map((t) => ({ name: `computeTDST(bars, ${t})`, entry: "tdst", candles: true as const, run: (b: OhlcBar[]) => C.computeTDST(b, t) })),
+  { name: "obvLine(bars)", entry: "obv", candles: true, run: (b) => ({ line: C.obvLine(b).line }) },
+  ...[20, 10].map((p) => ({ name: `vwapLine(bars, ${p})`, entry: "vwap", candles: true as const, run: (b: OhlcBar[]) => ({ line: C.vwapLine(b, p).line }) })),
+];
+
+/** How one case's lines differ between the two runs, bar by bar. */
+export interface CaseDiff {
+  /** Bars both drew. */
+  both: number;
+  /** Of those, how many differ by more than 1e-9 (relative to the value's size, at least 1), and the largest. */
+  differ: number;
+  worst: number;
+  /** Bars only one side drew; of Charts' own, those before the engine's first reading on the line (its warm-up) or whose
+   *  close is the bar before's (where E1 leaves the engine none). */
+  onlyTs: number;
+  onlyTsUnmoved: number;
+  onlyEngine: number;
+  /** The same, in the series' last `late` bars. */
+  lateDiffer: number;
+  lateOnlyTs: number;
+  lateOnlyTsUnmoved: number;
+  lateOnlyEngine: number;
+}
+
+const TOL = 1e-9;
+
+export function diffCase(tsLines: Lines, engLines: Lines, bars: readonly OhlcBar[], late: number): CaseDiff {
+  const lateFrom = new Set(bars.slice(-late).map((b) => String(b.time)));
+  const unmoved = new Set(bars.filter((b, i) => i > 0 && b.close === bars[i - 1].close).map((b) => String(b.time)));
+  const index = new Map(bars.map((b, i) => [String(b.time), i]));
+  const d: CaseDiff = { both: 0, differ: 0, worst: 0, onlyTs: 0, onlyTsUnmoved: 0, onlyEngine: 0, lateDiffer: 0, lateOnlyTs: 0, lateOnlyTsUnmoved: 0, lateOnlyEngine: 0 };
+  for (const key of new Set([...Object.keys(tsLines), ...Object.keys(engLines)])) {
+    const a = new Map((tsLines[key] ?? []).map((p) => [String(p.time), p.value]));
+    const b = new Map((engLines[key] ?? []).map((p) => [String(p.time), p.value]));
+    const engineFrom = Math.min(...[...b.keys()].map((t) => index.get(t) ?? Infinity));
+    for (const [t, x] of a) {
+      const y = b.get(t);
+      const isLate = lateFrom.has(t);
+      if (y === undefined) {
+        d.onlyTs++;
+        if (isLate) d.lateOnlyTs++;
+        if (unmoved.has(t) || (index.get(t) ?? Infinity) < engineFrom) {
+          d.onlyTsUnmoved++;
+          if (isLate) d.lateOnlyTsUnmoved++;
+        }
+        continue;
+      }
+      d.both++;
+      const rel = Math.abs(x - y) / Math.max(1, Math.abs(x), Math.abs(y));
+      if (rel > TOL) {
+        d.differ++;
+        if (isLate) d.lateDiffer++;
+      }
+      if (rel > d.worst) d.worst = rel;
+    }
+    for (const t of b.keys()) {
+      if (!a.has(t)) {
+        d.onlyEngine++;
+        if (lateFrom.has(t)) d.lateOnlyEngine++;
+      }
+    }
+  }
+  return d;
+}
+
+export type SeriesKind = "daily" | "pair" | "weekly";
+
+/** The differences Charts' lines take on with the engine, beyond E1, each with why. `allow` says whether a case's
+ *  difference on one series is that and nothing else. */
+export const CHARTS_KNOWN: { match: RegExp; why: string; allow: (d: CaseDiff, kind: SeriesKind, name: string) => boolean }[] = [
+  {
+    match: /^computeMaByType\(closes, \d+, (DEMA|TEMA|KAMA)\)$|^computeMADistance\(bars, \d+, (DEMA|TEMA|KAMA), [01]\)$|^computeADX|^computeMACD/,
+    why: "seeded as TA-Lib seeds them, so the early bars differ until the two converge (the list's `start: converge`); " +
+      "a short weekly history never gets there, and KAMA converges slowly where the price barely trends",
+    allow: (d, kind, name) => kind === "weekly" || /KAMA/.test(name) || (d.lateDiffer === 0 && d.lateOnlyTs === d.lateOnlyTsUnmoved && d.lateOnlyEngine === 0),
+  },
+  {
+    match: /^computeMADistance\(bars, \d+, T3, [01]\)$/,
+    why: "the engine's T3 reads (H+L+2C)/4, as Charts' own T3 line on candles does; Charts' % from MA read the closes",
+    allow: () => true,
+  },
+  {
+    match: /^computeMADistance\(bars, \d+, SLSMA, [01]\)$/,
+    why: "the engine's ma_distance_pct reads an SLSMA p − 1 bars before slsma(p) has one (its warm-up; step 3's second part fixes it in Go)",
+    allow: (d) => d.differ === 0 && d.onlyTs === d.onlyTsUnmoved && d.onlyEngine > 0,
+  },
+];
+
+/** Why a case's lines differ on one series: "" when they don't; "warm-up or E1" when only Charts reads some bars, each
+ *  before the engine's first reading (TA-Lib's warm-up: its Stochastic gives %K from the bar %D starts on, and a first
+ *  reading of exactly 0 is taken for go-talib's empty warm-up) or one whose close didn't move (E1); a CHARTS_KNOWN
+ *  reason; or null when nothing explains it. */
+export function explain(c: ChartsCase, d: CaseDiff, kind: SeriesKind): string | null {
+  if (!d.differ && !d.onlyTs && !d.onlyEngine) return "";
+  if (!d.differ && !d.onlyEngine && d.onlyTs === d.onlyTsUnmoved) return "warm-up or E1";
+  const k = CHARTS_KNOWN.find((x) => x.match.test(c.name));
+  return k && k.allow(d, kind, c.name) ? k.why : null;
+}
+
+/** Runs a case both ways on the bars. */
+export function runBothWays(c: ChartsCase, bars: OhlcBar[]): { ts: Lines; engine: Lines } {
+  C.chartsEngine(false);
+  const tsLines = c.run(bars);
+  C.chartsEngine(true);
+  try {
+    return { ts: tsLines, engine: c.run(bars) };
+  } finally {
+    C.chartsEngine(false);
+  }
+}
