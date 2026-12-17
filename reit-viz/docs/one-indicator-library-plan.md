@@ -219,7 +219,7 @@ Charts reads the engine (step 3).
 ## 5. Build steps (with L1, E1, R1, G1)
 
 1. **The trial: done 2026-12-17, go** (§2.5).
-2. **The bridge for real** (**done 2026-12-17**, PRs #83 and the bridge's):
+2. **The bridge for real** (**done 2026-12-17**, PRs #83 and #84):
    - the module and its tests (`scripts/engine.test.ts` holds the WebAssembly build to the parity fixture);
    - the build in CI and in development (`build-engine.mjs`, npm's `predev` and `prebuild`);
    - loading in the browser, in workers and in Node (`lib/engine/browser.ts`, `server/engine.ts`);
