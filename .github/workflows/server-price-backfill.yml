@@ -6,8 +6,9 @@ name: Server price backfill (one price source, step 2)
 #   settings  the Postgres settings and the price tables' sizes (read-only)
 #   backup    pg_dump of daily/weekly/monthly prices and dividends to
 #             /opt/backups/stockalert (custom format), before the backfill
-#   on        PRICE_BACKFILL=1 in /opt/stockalert/.env, worker recreated
-#   off       PRICE_BACKFILL removed from .env, worker recreated
+#   start     PRICE_BACKFILL=1 in /opt/stockalert/.env, worker recreated
+#   stop      PRICE_BACKFILL removed from .env, worker recreated
+# (not "on" / "off": YAML reads those as true / false)
 #   vacuum    VACUUM (ANALYZE) on the price tables, after it has finished
 # Progress: server-price-history.yml. Prints sizes, settings and counts only,
 # never a ticker or a secret (the repo is public).
@@ -16,9 +17,9 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: settings, backup, on, off or vacuum
+        description: settings, backup, start, stop or vacuum
         type: choice
-        options: [settings, backup, on, off, vacuum]
+        options: [settings, backup, start, stop, vacuum]
         default: settings
 
 permissions:
@@ -88,7 +89,7 @@ jobs:
                 echo "tables in it: $(docker exec -i stockalert-postgres pg_restore -l < "$F" | grep -c 'TABLE DATA' || true)"
                 ls -l "$BK" | tail -n +2 | awk '{print $5, $9}'
                 ;;
-              on)
+              start)
                 mkdir -p "$BK" && chmod 700 "$BK"
                 cp "$ENVF" "$BK/env-$(date -u +%Y%m%dT%H%MZ).bak" && chmod 600 "$BK"/env-*.bak
                 if grep -qE '^PRICE_BACKFILL=' "$ENVF"; then
@@ -98,7 +99,7 @@ jobs:
                 fi
                 recreate_worker
                 ;;
-              off)
+              stop)
                 sed -i -E '/^PRICE_BACKFILL=/d' "$ENVF"
                 recreate_worker
                 ;;
