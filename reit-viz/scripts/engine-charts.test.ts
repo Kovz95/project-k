@@ -49,7 +49,7 @@ test("Charts' lines on the engine are its old ones but for the listed difference
     if (same) identical++;
   }
   assert.deepEqual(unexplained, []);
-  // Most are the same to 1e-9 on every bar of every series (150 of 180 on 2026-12-17).
+  // Most are the same to 1e-9 on every bar of every series (150 of 180 on 2026-12-17; 173 of 207 with part 2 batch A).
   assert.ok(identical >= 150, `only ${identical} of ${CHARTS_CASES.length} identical`);
 });
 

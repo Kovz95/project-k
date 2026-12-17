@@ -21,7 +21,8 @@ func init() {
 		donchian_lower donchian_upper ema frama hma ichimoku_base ichimoku_cloud_bottom ichimoku_cloud_top
 		ichimoku_conversion ichimoku_lagging ichimoku_span_a ichimoku_span_b kalman kama keltner_lower keltner_middle
 		keltner_upper linear_reg lsma ma_slope_curve_ma mcginley percentile rma rolling_median slsma sma t3 tema trima
-		vidya vwap vwma wma zlema highest lowest abs frac_diff supertrend_line supertrend_upper trend_magic sar`)
+		vidya vwap vwma wma zlema highest lowest abs frac_diff supertrend_line supertrend_upper trend_magic sar
+		anchored_vwap`)
 	add("a change, spread, slope, deviation or range of a frozen price is 0", `atr natr bb_width change mom roc slope
 		slope_ema slope_hma slope_sma linear_reg_slope reg_slope reg_residual macd macd_histogram macd_line macd_signal
 		macd_sr_line macd_sr_signal ppo trix ewo coppock elder_bear elder_bull chaikin_osc cmf klinger klinger_signal
@@ -38,6 +39,8 @@ func init() {
 		trend_magic_signal trend_template ind_leg_analogs ind_leg_bars ind_leg_dir ind_leg_move ind_leg_price_pct
 		ind_response_pctile ind_response_ratio macd_sr_resistance macd_sr_resistance_count macd_sr_resistance_dist
 		macd_sr_support macd_sr_support_count macd_sr_support_dist tdst_resistance tdst_support ichimoku_cloud_signal`)
+	add("the stop's side settles after at most one reversal: the stop then creeps toward the price and never touches it",
+		`sar_trend`)
 }
 
 // frozenBars moves for `moving` bars, then holds one price (open = high = low = close) for `frozen` bars.

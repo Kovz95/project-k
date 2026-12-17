@@ -417,7 +417,8 @@ trading night by comparing every pair, with each stock's own reading against cas
 
 `reit-viz/docs/one-indicator-library-plan.md`. The alert engine (`stockalert/indicator`, `stockalert/expr`) is also built
 as WebAssembly for viz, so that Charts, the research pages and viz's server jobs compute every indicator with it, not
-with copies. Step 2 (the bridge) is done, and step 3 part 1 puts Charts' plain-line indicators on it.
+with copies. Step 2 (the bridge) is done, step 3 part 1 puts Charts' plain-line indicators on it, and part 2 batch A
+SuperTrend, SAR, Aroon, Ichimoku, TTM Squeeze, the percentile bands and the MiniChart's OBV and VWAP.
 - `stockalert/apps/engine_wasm` is the module: `engine.go` is portable and tested natively, `engine_js.go` is the
   browser's door.
 - `reit-viz/scripts/build-engine.mjs` builds `client/src/lib/engine/engine.wasm` and copies Go's `wasm_exec.js` (both
@@ -438,12 +439,15 @@ with copies. Step 2 (the bridge) is done, and step 3 part 1 puts Charts' plain-l
   - Server jobs and workers (Daily Ranks among them) stay on the TypeScript until step 4.
   - ChartPane, MiniChart, `indicatorRegistry.ts` and `bandIndicators.ts` import from it; a source test fails on the old
     imports.
-  - Tests: `engine-charts` runs 180 calls on the fixture's series. Every difference must be a warm-up, E1, or listed
+  - Tests: `engine-charts` runs 207 calls on the fixture's series. Every difference must be a warm-up, E1, or listed
     with why in `scripts/charts-engine-cases.ts`. `what=indicators` runs the same comparison on prod's bars.
 - The engine's window statistics are made for WebAssembly's costs (`stockalert/indicator/window.go`): sorted windows,
-  sliding highs and lows, sums unrolled in their old order. `fast_windows_test.go` holds them to the old functions
+  sliding highs and lows, sums unrolled in their old order. `window_test.go` holds them to the old functions
   bit for bit, a zero's sign aside. A new rolling function should use them: Charts' bar is no indicator more than
   1 ms slower than its TypeScript on 2,500 bars (G1).
+- Batch A's functions in Go are `charts_draw.go` (`aroon_up` / `aroon_down`, `sar_trend`, `anchored_vwap`); the door
+  gives SuperTrend's and SAR's points their side from the engine's trend function. Supertrend has no reading before its
+  first ATR (its warm-up read TA-Lib's 0 ATR).
 - Charts' SAR and Williams %R are TA-Lib's arithmetic step for step, so a tie on cent prices goes the engine's way;
   `engine.test` holds them to the engine bit for bit. The parity fixture's cent-priced set (`tickSeries`) is there for
   ties.

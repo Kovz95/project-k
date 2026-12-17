@@ -209,6 +209,7 @@ var sideRules = map[string]sideRule{
 	"pivot_sr_crossover":         {signed: true},
 	"pivot_sr_proximity":         {signed: true},
 	"supertrend":                 {signed: true},
+	"sar_trend":                  {signed: true},
 	"trend_magic_signal":         {signed: true},
 	"ichimoku_cloud_signal":      {signed: true},
 	"kalman_roc_stoch_crossover": {signed: true},
@@ -351,7 +352,7 @@ var higherIsUp = map[string]bool{
 	"linear_reg_slope": true, "slope": true, "change": true, "gap": true, "gap_pct": true, "ma_distance_pct": true,
 	"slope_sma": true, "slope_ema": true, "slope_hma": true, "ma_slope_curve_slope": true, "ma_slope_curve_curve": true,
 	"harsi_close": true, "harsi_ma": true, "harsi_charts_color": true, "plus_di": true, "vortex_plus": true,
-	"supertrend": true, "trend_magic_signal": true, "ichimoku_cloud_signal": true, "kalman_roc_stoch_crossover": true,
+	"supertrend": true, "sar_trend": true, "trend_magic_signal": true, "ichimoku_cloud_signal": true, "kalman_roc_stoch_crossover": true,
 	"kalman_roc_stoch_signal": true, "obv_macd_signal": true,
 	"pivot_sr": true, "pivot_sr_crossover": true, "pivot_sr_proximity": true, "ind_leg_dir": true,
 	"td_setup": true, "td_countdown": true, "td_perfection": true, "td_combo": true, // + is a buy setup

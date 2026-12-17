@@ -308,12 +308,14 @@ var startRules = map[string]startRule{
 	"cmo": stOne(func(p map[string]interface{}) (StartClass, int) {
 		return stConv(wilderReach(stInt(p, "timeperiod", 14)))
 	}),
-	"roc":       windowOfParam("timeperiod", 10, 1),
-	"mom":       windowOfParam("timeperiod", 10, 1),
-	"cci":       windowOfParam("timeperiod", 20, 0),
-	"willr":     windowOfParam("timeperiod", 14, 0),
-	"mfi":       windowOfParam("timeperiod", 14, 1),
-	"aroon_osc": windowOfParam("timeperiod", 14, 1),
+	"roc":        windowOfParam("timeperiod", 10, 1),
+	"mom":        windowOfParam("timeperiod", 10, 1),
+	"cci":        windowOfParam("timeperiod", 20, 0),
+	"willr":      windowOfParam("timeperiod", 14, 0),
+	"mfi":        windowOfParam("timeperiod", 14, 1),
+	"aroon_osc":  windowOfParam("timeperiod", 14, 1),
+	"aroon_up":   windowOfParam("timeperiod", 14, 1),
+	"aroon_down": windowOfParam("timeperiod", 14, 1),
 	"stoch_k": stOne(func(p map[string]interface{}) (StartClass, int) {
 		return stWin(stInt(p, "fast_k_period", 5) + stInt(p, "slow_k_period", 3) + stInt(p, "slow_d_period", 3))
 	}),
@@ -424,12 +426,14 @@ var startRules = map[string]startRule{
 
 	// Running totals, stops, counts, levels: the start never fades
 	"obv":                               wholeRule("a running total: every bar's volume since the start is in it"),
+	"anchored_vwap":                     wholeRule("an average from the first bar: every bar since the start is in it"),
 	"ad":                                wholeRule("a running total: every bar's money flow since the start is in it"),
 	"obv_macd":                          wholeRule("built on OBV, a running total, and scaled by its own range"),
 	"obv_macd_signal":                   wholeRule("built on OBV, a running total, with a running state"),
 	"klinger":                           wholeRule("its cumulative measure runs on while the trend holds, however long"),
 	"klinger_signal":                    wholeRule("its cumulative measure runs on while the trend holds, however long"),
 	"sar":                               wholeRule("a trailing stop: where it sits depends on every reversal since the start"),
+	"sar_trend":                         wholeRule("a trailing stop's side: it depends on every reversal since the start"),
 	"supertrend":                        wholeRule("a ratchet: its band holds until price crosses it, however long"),
 	"supertrend_upper":                  wholeRule("a ratchet: its band holds until price crosses it, however long"),
 	"supertrend_lower":                  wholeRule("a ratchet: its band holds until price crosses it, however long"),

@@ -98,6 +98,8 @@ func newBaseRegistry() *Registry {
 	r.Register("slsma", SLSMA)
 	r.Register("stddev", emptyWarmup(StdDev))
 	r.Register("aroon_osc", AroonOsc)
+	r.Register("aroon_up", AroonUp)
+	r.Register("aroon_down", AroonDown)
 	r.Register("cmo", Cmo)
 
 	// Multi-output indicators
@@ -107,6 +109,7 @@ func newBaseRegistry() *Registry {
 	r.Register("macd_histogram", emptyWarmup(MACDHistogram))
 	r.Register("bbands", emptyWarmup(BBANDS))
 	r.Register("sar", emptyWarmup(SAR))
+	r.Register("sar_trend", SARTrend)
 
 	// Advanced indicators
 	r.Register("hma", HMA)
@@ -238,6 +241,7 @@ func newBaseRegistry() *Registry {
 
 	// New channels / VWAP (channels_ext.go)
 	r.Register("vwap", VWAP)
+	r.Register("anchored_vwap", AnchoredVWAP)
 	r.Register("keltner_upper", KeltnerUpper)
 	r.Register("keltner_middle", KeltnerMiddle)
 	r.Register("keltner_lower", KeltnerLower)

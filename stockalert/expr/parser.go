@@ -465,7 +465,7 @@ func remapPositionalParams(op *Operand) {
 	// Map "period" to indicator-specific param names
 	if period, ok := op.Params["period"]; ok {
 		switch ind {
-		case "sma", "ema", "hma", "rsi", "roc", "atr", "cci", "willr", "volume_ratio", "ma_distance_pct", "harsi_close", "harsi_rsi", "harsi_charts_rsi", "harsi_charts_color", "harsi_charts_flip", "my_smoothed_rsi", "adx", "mfi", "mom", "stoch_rsi_k", "stoch_rsi_d", "plus_di", "minus_di", "natr", "linear_reg_slope", "linear_reg", "aroon_osc", "cmo", "stddev",
+		case "sma", "ema", "hma", "rsi", "roc", "atr", "cci", "willr", "volume_ratio", "ma_distance_pct", "harsi_close", "harsi_rsi", "harsi_charts_rsi", "harsi_charts_color", "harsi_charts_flip", "my_smoothed_rsi", "adx", "mfi", "mom", "stoch_rsi_k", "stoch_rsi_d", "plus_di", "minus_di", "natr", "linear_reg_slope", "linear_reg", "aroon_osc", "aroon_up", "aroon_down", "cmo", "stddev",
 			// New single-period indicators
 			"vwma", "zlema", "vidya", "mcginley", "dema", "tema", "wma", "trima", "rma",
 			"trix", "cmf", "vortex_plus", "vortex_minus", "choppiness", "fisher", "vwap",
@@ -563,7 +563,7 @@ func remapPositionalParams(op *Operand) {
 				delete(op.Params, src)
 			}
 		}
-	case "sar", "psar":
+	case "sar", "psar", "sar_trend":
 		if v, ok := op.Params["period"]; ok {
 			op.Params["acceleration"] = v
 			delete(op.Params, "period")

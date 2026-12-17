@@ -36,8 +36,10 @@ import {
   computeATR,
   rollingZScoreOfSeries,
   rollingPercentileOfSeries,
+  computeOBV,
+  rollingAutocorrOfSeries,
 } from "@/lib/engine/charts";
-import { computeMeanAndStdBands, computeOBV, rollingAutocorrOfSeries } from "@/lib/indicators";
+import { computeMeanAndStdBands } from "@/lib/indicators";
 import {
   tagLine, collectLines, seriesPoints, pickSourceLine, isRegOverlayType, regOverlayDef, regOverlayTag,
   regOverlayParams, lineBars, overlayDepth, type PublishedLine,

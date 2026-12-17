@@ -18,7 +18,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { conditionCalls, operandDrawing } from "@/stock-alerts/viz/condition-indicators";
 import { computeLines, type OhlcBar } from "@/lib/indicatorCompute";
-import { computeSMA, computeEMA, computeHMA } from "@/lib/indicators";
+import { computeSMA, computeEMA, computeHMA, computePSAR, computeSupertrend, rollingAutocorrOfSeries } from "@/lib/indicators";
 import { atrLine, obvLine, stochLines, vwapLine } from "@/lib/candleIndicators";
 import { candleMaOptions, computeMaByType, type MaType } from "@/lib/maEngine";
 import type { HandoffIndicator } from "@/lib/chartIndicatorHandoff";
@@ -130,12 +130,22 @@ const perBar = (bars: OhlcBar[], line: { time: unknown; value: number }[], label
 };
 /** Charts' own Stochastic pane (no slowing) on a stock's candles is the engine's stoch_k(k, 1, d): the hand-off draws
  *  stoch_k as the Slow Stochastic, so these are read off the built-in here. */
-const CUSTOM_EXPR: Record<string, (bars: OhlcBar[]) => Custom> = Object.fromEntries(
-  ([[14, 3], [9, 5]] as const).flatMap(([k, d]) => (["k", "d"] as const).map((out) => [
-    `stoch_${out}(${k}, 1, ${d})`,
-    (bars: OhlcBar[]) => perBar(bars, stochLines(bars, k, d)[out], `candleIndicators.stochLines(candles, ${k}, ${d}) ${out} (builtin:stochastic)`),
+const CUSTOM_EXPR: Record<string, (bars: OhlcBar[]) => Custom> = {
+  ...Object.fromEntries(
+    ([[14, 3], [9, 5]] as const).flatMap(([k, d]) => (["k", "d"] as const).map((out) => [
+      `stoch_${out}(${k}, 1, ${d})`,
+      (bars: OhlcBar[]) => perBar(bars, stochLines(bars, k, d)[out], `candleIndicators.stochLines(candles, ${k}, ${d}) ${out} (builtin:stochastic)`),
+    ])),
+  ),
+  // The autocorrelation Charts draws of a pane's own line (rollingAutocorrOfSeries; the pairs MiniChart, the band
+  // indicators), here of the close.
+  ...Object.fromEntries(([[1, 63], [5, 20]] as const).map(([lag, window]) => [
+    `autocorr(lag=${lag}, timeperiod=${window}, source='level')`,
+    (bars: OhlcBar[]) => perBar(bars, rollingAutocorrOfSeries(bars.map((b) => ({ time: b.time, value: b.close })), lag, window), `indicators.rollingAutocorrOfSeries(closes, ${lag}, ${window})`),
   ])),
-);
+};
+/** The numbers of an expression's call, in order: `sar_trend(0.02, 0.2)` → [0.02, 0.2]. */
+const args = (expr: string): number[] => [...expr.matchAll(/[=(,]\s*(-?\d+(?:\.\d+)?)/g)].map((m) => Number(m[1]));
 const tdMarks = (bars: OhlcBar[], combo: 0 | 1, aggressive = 0, deferral = 0) => {
   const at = new Map(bars.map((b, i) => [String(b.time), i]));
   return computeTDSequential(bars, 0, aggressive, combo, deferral).map((m) => ({ ...m, i: at.get(String(m.time))! }));
@@ -192,6 +202,15 @@ const CUSTOM: Record<string, (bars: OhlcBar[], expr: string) => Custom> = {
   atr: (bars, expr) => perBar(bars, atrLine(bars, first(expr)), `candleIndicators.atrLine(candles, ${first(expr)})`),
   obv: (bars) => perBar(bars, obvLine(bars).line, "candleIndicators.obvLine(candles)"),
   vwap: (bars, expr) => perBar(bars, vwapLine(bars, first(expr)).line, `candleIndicators.vwapLine(candles, ${first(expr)})`),
+  // The side Charts colours Parabolic SAR's dots and SuperTrend's line by: +1 below the price, −1 above.
+  sar_trend: (bars, expr) => {
+    const [step, max] = args(expr);
+    return perBar(bars, computePSAR(bars, step, max).map((p) => ({ time: p.time, value: p.trend })), `indicators.computePSAR(candles, ${step}, ${max}) trend`);
+  },
+  supertrend: (bars, expr) => {
+    const [period, mult] = args(expr);
+    return perBar(bars, computeSupertrend(bars, period, mult).map((p) => ({ time: p.time, value: p.trend })), `indicators.computeSupertrend(candles, ${period}, ${mult}) trend`);
+  },
   // Setup: Charts marks each count 1..9; a bar without a mark is 0 on the engine. Buy counts are positive there.
   td_setup: (bars) => {
     const v: (number | null)[] = bars.map((_, i) => (i < 4 ? null : 0));
@@ -231,11 +250,11 @@ export const CASES: { id: string; expression: string }[] = [
   ...["willr(14)", "willr(21)"].map((expression) => ({ id: "willr", expression })),
   ...["td_demarker(13)", "td_demarker(8)"].map((expression) => ({ id: "td_demarker", expression })),
   ...["(5, 3, 3)", "(14, 3, 3)"].flatMap((a) => ["stoch_k", "stoch_d"].map((f) => ({ id: "stoch", expression: f + a }))),
-  ...Object.keys(CUSTOM_EXPR).map((expression) => ({ id: "stoch", expression })),
+  ...Object.keys(CUSTOM_EXPR).map((expression) => ({ id: expression.startsWith("autocorr") ? "autocorr" : "stoch", expression })),
   // Pine's Slow Stochastic, Charts' Slow Stochastic with %K smoothed by 3 (step 5).
   ...["(14, 3)", "(smooth_k=9, smooth_d=5)"].flatMap((a) => ["slow_stoch_k", "slow_stoch_d"].map((f) => ({ id: "stoch", expression: f + a }))),
   ...["(14)", "(10)"].flatMap((a) => ["adx", "plus_di", "minus_di"].map((f) => ({ id: "adx", expression: f + a }))),
-  ...["aroon_osc(14)", "aroon_osc(25)"].map((expression) => ({ id: "aroon", expression })),
+  ...["aroon_osc(14)", "aroon_osc(25)", "aroon_up(14)", "aroon_up(25)", "aroon_down(14)", "aroon_down(25)"].map((expression) => ({ id: "aroon", expression })),
   ...["harsi_charts_rsi(timeperiod=14, candle_smoothing=1)", "harsi_charts_rsi(timeperiod=7, candle_smoothing=3)"].map((expression) => ({ id: "harsi_charts", expression })),
   ...["(period=14, smoothing=1)", "(period=7, smoothing=3)"].flatMap((a) => ["harsi_close", "harsi_rsi", "harsi_flip"].map((f) => ({ id: "harsi_alert", expression: f + a }))),
   ...["(period=9, ma_type='EMA', harsi_period=14, smoothing=1)", "(period=20, ma_type='SMA', harsi_period=7, smoothing=3)",
@@ -244,7 +263,8 @@ export const CASES: { id: string; expression: string }[] = [
   ...["keltner_upper", "keltner_middle", "keltner_lower"].map((f) => ({ id: "keltner", expression: `${f}(20, 2, 10)` })),
   ...["(20)", "(55)"].flatMap((a) => ["donchian_upper", "donchian_lower", "donchian_basis"].map((f) => ({ id: "donchian", expression: f + a }))),
   ...["supertrend_line(period=10, multiplier=3, use_hl2=True, use_builtin_atr=True)", "supertrend_line(period=7, multiplier=2, use_hl2=True, use_builtin_atr=True)"].map((expression) => ({ id: "supertrend", expression })),
-  ...["sar(0.02, 0.2)", "sar(0.03, 0.3)"].map((expression) => ({ id: "psar", expression })),
+  ...["sar(0.02, 0.2)", "sar(0.03, 0.3)", "sar_trend(0.02, 0.2)", "sar_trend(0.03, 0.3)"].map((expression) => ({ id: "psar", expression })),
+  ...["supertrend(period=10, multiplier=3)", "supertrend(period=7, multiplier=2)"].map((expression) => ({ id: "supertrend", expression })),
   // Ichimoku: unshifted spans (Charts draws them with a displacement of 0) and visual ones (drawn ahead, as Add Alert's
   // cloud conditions read them), the cloud as Add Alert writes it, and the lagging span (Charts' Chikou, drawn back).
   ...["ichimoku_conversion(periods=9)", "ichimoku_conversion(periods=20)", "ichimoku_base(periods=26)", "ichimoku_base(periods=40)",

@@ -81,6 +81,8 @@ var frozenRules = map[string]frozenRule{
 	"plus_di":     {frozenHLC, setting("timeperiod", 14, 1)},
 	"minus_di":    {frozenHLC, setting("timeperiod", 14, 1)},
 	"aroon_osc":   {frozenHL, setting("timeperiod", 14, 1)},
+	"aroon_up":    {frozenHL, setting("timeperiod", 14, 1)},
+	"aroon_down":  {frozenHL, setting("timeperiod", 14, 1)},
 	"ult_osc":     {frozenHLC, setting("period1", 7, 1)},
 	"mfi":         {frozenHLC, setting("timeperiod", 14, 1)},
 	"cci":         {frozenHLC, setting("timeperiod", 20, 0)},
