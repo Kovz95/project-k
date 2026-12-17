@@ -224,7 +224,7 @@ async function main(): Promise<void> {
   console.log(
     bad.length
       ? `\n${bad.length} \`same\` entries differ on a moving bar of a series' last ${KEEP}: ${bad.join(", ")}`
-      : `\nevery \`same\` entry agrees on every moving bar of each series' last ${KEEP}`,
+      : `\nevery \`same\` entry agrees on every moving bar of each series' last ${KEEP}${known.length ? `, apart from the known above (${known.join(", ")})` : ""}`,
   );
   console.log(`(${((Date.now() - t0) / 1000).toFixed(0)} s)`);
   process.exitCode = bad.length ? 1 : 0;
