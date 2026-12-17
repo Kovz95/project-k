@@ -65,16 +65,12 @@ func walkReach(op *Operand, tf string, read int, need map[string]int) {
 		read = satAdd(read, -op.Specifier-1)
 	}
 	if op.Timeframe != "" {
-		other := normalizeStartTimeframe(op.Timeframe)
-		if other != tf {
+		if other := normalizeStartTimeframe(op.Timeframe); other != tf {
 			// The bars of tf it is lined up on.
 			if read > need[tf] {
 				need[tf] = read
 			}
-			// Read over `read` bars of tf, the other series spans this many of its own, plus the bar each tf bar
-			// sees (the latest complete one, which can be one back).
-			read = satAdd(satMul(read, barsPer(other, tf)), 2)
-			tf = other
+			read, tf = ReadOn(other, tf, read), other
 		}
 	}
 	name := resolveIndicatorName(strings.ToLower(op.Indicator))
@@ -97,6 +93,17 @@ func walkReach(op *Operand, tf string, read int, need map[string]int) {
 			walkReach(nested, tf, total, need)
 		}
 	}
+}
+
+// ReadOn is how many bars before the last of timeframe tf are read when `read` bars before the last of timeframe
+// primary are: as many, where the two are the same; else the bars of tf those primary bars span, plus the bar each
+// one sees (the latest complete one, which can be one back). A mixed-timeframe group reads its own timeframe so.
+func ReadOn(tf, primary string, read int) int {
+	tf, primary = normalizeStartTimeframe(tf), normalizeStartTimeframe(primary)
+	if tf == primary {
+		return read
+	}
+	return satAdd(satMul(read, barsPer(tf, primary)), 2)
 }
 
 // barsPer is how many bars of timeframe other one bar of tf can span, rounded up for any exchange: a day of hourly

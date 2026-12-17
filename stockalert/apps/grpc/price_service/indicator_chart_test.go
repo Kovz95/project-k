@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	alertpkg "stockalert/alert"
 	"stockalert/expr"
 	"stockalert/indicator"
 )
@@ -144,72 +145,66 @@ func TestIndicatorChartSkipsBlankConditionsAndKeepsOrder(t *testing.T) {
 	}
 }
 
-// With full_history (reit-viz/docs/scan-view-full-charts-plan.md) the view draws
-// every bar the database holds, but a bar inside the scan's window must still be
-// judged, and read, exactly as the scan judged it, and a bar before it on its
-// own trailing window of the same length.
-func TestIndicatorChartFullHistoryKeepsTheScansReadings(t *testing.T) {
-	const n, scanStart, days = 700, 420, 280
+// With full_history (reit-viz/docs/scan-view-full-charts-plan.md) the view draws every bar the database holds. Since
+// the same start (reit-viz/docs/one-price-source-plan.md §3.3) every bar is judged, and read, on its value from the
+// first bar: on the bars before it its conditions need (needStarts). So each reading is the line drawn over all the
+// bars, which is what the scan reads on its bars, and each answer is the one from the first bar.
+func TestIndicatorChartReadsEachBarFromTheFirstBar(t *testing.T) {
+	const n = 4000
 	data := indicator.RatioOHLCV(walkLeg(5, n), walkLeg(9, n))
 	conds := []string{
 		"harsi_charts_rsi(timeperiod=14, candle_smoothing=1)[-1] < 0",
 		"rsi(14)[-1] < 50",
-		"Close[-1] > ema(200)[-1]", // a long average: more history moves it
+		"Close[-1] > ema(200)[-1]", // a long average: the bars it needs reach far back
 	}
 	eval := expr.NewEvaluator(indicator.NewDefaultRegistry())
 	ctxMap := map[string]interface{}{"ticker": "A"}
-	windows := scanWindows(data.Dates, scanStart, days)
-	for i := scanStart; i < n; i++ {
-		if windows[i] != scanStart {
-			t.Fatalf("bar %d inside the scan's window starts at %d, want %d", i, windows[i], scanStart)
-		}
-	}
-	if w := windows[scanStart-1]; w != scanStart-1-days {
-		t.Fatalf("the bar before the scan's window starts at %d, want %d (its own %d days)", w, scanStart-1-days, days)
+	need := alertpkg.ConditionsNeed(conds, nil, "daily", 0)["daily"]
+	windows := needStarts(n, need)
+	if windows[n-1] != n-1-need || windows[10] != 0 {
+		t.Fatalf("windows: the last bar from %d (want %d), bar 10 from %d (want 0)", windows[n-1], n-1-need, windows[10])
 	}
 
-	full, fullTraces := indicatorChart(eval, data, conds, ctxMap, 0, windows)
-	_, scanTraces := indicatorChart(eval, barsBetween(data, scanStart, n), conds, ctxMap, 0, nil)
-	for c := range conds {
-		ft, st := fullTraces[c], scanTraces[c]
-		for i := scanStart; i < n; i++ {
-			if ft.Passes[i] != st.Passes[i-scanStart] {
-				t.Fatalf("%q bar %d: full history says %v, the scan's window %v", conds[c], i, ft.Passes[i], st.Passes[i-scanStart])
-			}
-			for k := range ft.Readings {
-				a, b := ft.Readings[k].Values[i], st.Readings[k].Values[i-scanStart]
-				if a != b && !(math.IsNaN(a) && math.IsNaN(b)) {
-					t.Fatalf("%q bar %d: %s reads %v on full history, %v on the scan's window", conds[c], i, ft.Readings[k].Operand, a, b)
-				}
-			}
-		}
-		for i := days + 30; i < scanStart; i++ {
-			want, err := eval.EvalConditionList(barsBetween(data, windows[i], i+1), []string{conds[c]}, "AND", ctxMap)
-			if (err == nil && want) != ft.Passes[i] {
-				t.Fatalf("%q bar %d before the scan's window: %v, its trailing window says %v", conds[c], i, ft.Passes[i], want)
-			}
-		}
-	}
-	// Why the readings are sent: the EMA(200) line drawn over all 700 bars is not
-	// what the scan read on its 280.
-	var ema []float64
+	full, traces := indicatorChart(eval, data, conds, ctxMap, 0, windows)
+	lines := map[string][]float64{}
 	for _, s := range full {
-		if s.Label == "ema(200)" {
-			ema = s.Values
+		lines[s.Label] = s.Values
+	}
+	compared := 0
+	for c := range conds {
+		for i := scanMinBars; i < n; i++ {
+			want, err := eval.EvalConditionList(barsBetween(data, 0, i+1), []string{conds[c]}, "AND", ctxMap)
+			if (err == nil && want) != traces[c].Passes[i] {
+				t.Fatalf("%q bar %d: %v on its window, %v from the first bar", conds[c], i, traces[c].Passes[i], want)
+			}
+			for _, rd := range traces[c].Readings {
+				line, a := lines[rd.Operand], rd.Values[i]
+				if line == nil || math.IsNaN(line[i]) || math.IsNaN(a) {
+					continue
+				}
+				if math.Abs(a-line[i]) > 1e-9*math.Max(1, math.Abs(line[i])) {
+					t.Fatalf("%q bar %d: %s reads %v, the line drawn from the first bar %v", conds[c], i, rd.Operand, a, line[i])
+				}
+				compared++
+			}
 		}
 	}
-	var read float64
-	for _, rd := range fullTraces[2].Readings {
-		if rd.Operand == "ema(200)" {
-			read = rd.Values[n-1]
-		}
+	if compared < n {
+		t.Fatalf("only %d readings compared", compared)
 	}
-	if ema == nil || read == 0 {
-		t.Fatalf("no ema(200) line (%v) or reading (%v)", ema != nil, read)
+}
+
+// A window holds the bars its conditions need, never fewer than a scan tests on, and every bar for a function whose
+// start never fades.
+func TestNeedStarts(t *testing.T) {
+	if got := needStarts(5, expr.AllBars); len(got) != 5 || got[4] != 0 {
+		t.Errorf("every bar: %v", got)
 	}
-	t.Logf("last bar: ema(200) over all history %.6f, the scan's reading %.6f", ema[n-1], read)
-	if ema[n-1] == read {
-		t.Fatal("expected the full-history EMA(200) to differ from the scan's reading")
+	if got := needStarts(200, 3); got[199] != 199-scanMinBars || got[scanMinBars] != 0 {
+		t.Errorf("a short need is widened to scanMinBars: bar 199 from %d", got[199])
+	}
+	if got := needStarts(1000, 400); got[999] != 599 || got[400] != 0 || got[401] != 1 {
+		t.Errorf("400 bars: %d, %d, %d", got[999], got[400], got[401])
 	}
 }
 

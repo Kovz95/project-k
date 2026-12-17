@@ -131,11 +131,10 @@ func (s *Server) RunScan(ctx context.Context, req *pricev1.RunScanRequest) (resp
 
 	mixedParams := scanParamsToAlertParams(req.GetMixedTimeframeParams())
 
-	// History-aware operands (ind_response_* / ind_leg_*) need more bars than
-	// the per-timeframe defaults; carry the deepest request to the loaders.
-	if bars := scanRequiredHistoryBars(req, mixedParams); bars > 0 {
-		ctx = context.WithValue(ctx, scanHistoryBarsKey{}, bars)
-	}
+	// The same start: every bar the scan reads (the last lookbackDays+1) must
+	// read the value computed from the name's first stored bar, so each
+	// timeframe's loader holds the bars the conditions need for that.
+	ctx = context.WithValue(ctx, scanNeedKey{}, alertpkg.ConditionsNeed(req.GetConditions(), mixedParams, timeframeEnumToKey(req.GetTimeframe()), lookbackDays))
 
 	// Pair mode: scan ratio (ticker1/ticker2) series instead of single symbols.
 	if len(req.GetPairs()) > 0 {
@@ -1016,9 +1015,10 @@ func parseSeriesTimes(dates []string, timeframeKey string) ([]time.Time, bool) {
 	return times, true
 }
 
-// scanHistoryBarsKey carries the deepest `history` (bars) any condition in
-// the request asks for, so the per-timeframe loaders can widen their lookback.
-type scanHistoryBarsKey struct{}
+// scanNeedKey carries, per timeframe, how many bars before the last the
+// request's conditions need (alertpkg.ConditionsNeed), so each loader holds
+// enough for their values to be the ones from the first stored bar.
+type scanNeedKey struct{}
 
 // scanSinceKey overrides every loader's start date (GetConditionHistory reads
 // whatever the database holds).
@@ -1030,30 +1030,16 @@ type scanSinceKey struct{}
 // (reit-viz/docs/one-price-source-plan.md).
 var allHistorySince = time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)
 
-// scanRequiredHistoryBars is the largest history any plain or mixed-group
-// condition in the request references; 0 when none do.
-func scanRequiredHistoryBars(req *pricev1.RunScanRequest, mixed *alertpkg.MixedTimeframeParams) int {
-	bars := expr.RequiredHistoryBars(req.GetConditions())
-	if mixed != nil {
-		for _, g := range mixed.TimeframeGroups {
-			if b := expr.RequiredHistoryBars(g.Conditions); b > bars {
-				bars = b
-			}
-		}
-	}
-	return bars
-}
-
 // scanSince is the query start date for a timeframe: its default lookback,
-// widened when the request's conditions need deeper history.
+// or earlier when the request's conditions need more bars (scanNeedKey).
 func scanSince(ctx context.Context, tf string, defaultDays int) time.Time {
 	if all, ok := ctx.Value(scanSinceKey{}).(time.Time); ok {
 		return all
 	}
 	now := time.Now()
 	since := now.AddDate(0, 0, -defaultDays)
-	if bars, ok := ctx.Value(scanHistoryBarsKey{}).(int); ok && bars > 0 {
-		since = alertpkg.EarliestSince(since, alertpkg.SinceForHistoryBars(now, tf, bars))
+	if need, ok := ctx.Value(scanNeedKey{}).(map[string]int); ok {
+		since = alertpkg.EarliestSince(since, alertpkg.SinceForBars(now, tf, need[tf]))
 	}
 	return since
 }
@@ -1254,18 +1240,24 @@ func (s *Server) GetIndicatorSeries(ctx context.Context, req *pricev1.GetIndicat
 	defer conn.Release()
 	q := db.New(conn)
 
-	// The bars the scan reads: the same loaders and look-back as RunScan, and for
-	// a ratio the scan's own ratio series. History-aware operands
-	// (ind_response_* / ind_leg_*) widen the load the same way RunScan does, so
-	// every line is computed on the same bars the scan evaluated.
-	if bars := expr.RequiredHistoryBars(req.GetConditions()); bars > 0 {
-		ctx = context.WithValue(ctx, scanHistoryBarsKey{}, bars)
+	// Trailing window shared by bars, every series and every condition's answers.
+	maxBars := int(req.GetMaxBars())
+	if maxBars <= 0 {
+		maxBars = defaultIndicatorBars
 	}
-	// Where the scan's own window starts now. full_history loads from the start
-	// of the database instead, and each bar is then judged on the window the
-	// scan would have had (scanWindows).
-	scanFrom := scanSince(ctx, key, scanDefaultDays(key))
-	loadCtx := ctx
+	if maxBars > maxIndicatorBars {
+		maxBars = maxIndicatorBars
+	}
+
+	// The same start: every bar is judged, and read, on its value from the
+	// name's first stored bar, which is what the scan reads on its bars. Each bar
+	// is judged on the bars before it its conditions need for that (needStarts),
+	// and the load holds them for every bar shown: the last maxBars, or with
+	// full_history every bar the database holds. The scan's own load starts at
+	// scanFrom (shown as ScanStart).
+	need := alertpkg.ConditionsNeed(req.GetConditions(), nil, key, 0)
+	scanFrom := scanSince(context.WithValue(ctx, scanNeedKey{}, need), key, scanDefaultDays(key))
+	loadCtx := context.WithValue(ctx, scanNeedKey{}, alertpkg.ConditionsNeed(req.GetConditions(), nil, key, maxBars))
 	if req.GetFullHistory() {
 		loadCtx = context.WithValue(ctx, scanSinceKey{}, allHistorySince)
 	}
@@ -1283,37 +1275,25 @@ func (s *Server) GetIndicatorSeries(ctx context.Context, req *pricev1.GetIndicat
 		return &pricev1.GetIndicatorSeriesResponse{ErrorMessage: "could not parse bar times for " + name}, nil
 	}
 
-	// Trailing window shared by bars, every series and every condition's answers.
-	maxBars := int(req.GetMaxBars())
-	if maxBars <= 0 {
-		maxBars = defaultIndicatorBars
-	}
-	if maxBars > maxIndicatorBars {
-		maxBars = maxIndicatorBars
-	}
 	start := 0
 	if n := data.Len(); n > maxBars {
 		start = n - maxBars
 	}
 
 	scanStart := firstBarFrom(data.Dates, scanFrom, key)
-	var windows []int
-	if scanStart > 0 {
-		windows = scanWindows(data.Dates, scanStart, int(math.Ceil(time.Since(scanFrom).Hours()/24)))
-	}
+	windows := needStarts(data.Len(), need[key])
 
 	ctxMap := map[string]interface{}{"ticker": ticker}
 	// An operand of another timeframe (rsi(14)_weekly[-1]) reads that timeframe's
-	// bars, loaded as the scan loads them (scanOneTicker, scanOnePair): its own
-	// window, even with full_history (a bar before it has no such reading).
+	// bars, loaded to hold what every bar shown needs (with full_history, all).
 	if refTFs := alertpkg.ReferencedTimeframesFromStrings(req.GetConditions(), key); len(refTFs) > 0 {
 		tfData := map[string]*indicator.OHLCV{key: data}
 		for _, tf := range refTFs {
 			var d *indicator.OHLCV
 			if ticker2 != "" {
-				d = s.loadRatioOHLCVForKey(ctx, q, ticker, ticker2, tf)
+				d = s.loadRatioOHLCVForKey(loadCtx, q, ticker, ticker2, tf)
 			} else {
-				d = s.loadOHLCVForKey(ctx, q, ticker, tf)
+				d = s.loadOHLCVForKey(loadCtx, q, ticker, tf)
 			}
 			if d != nil && d.Len() > 0 {
 				tfData[tf] = d
@@ -1370,18 +1350,6 @@ func firstBarFrom(dates []string, since time.Time, key string) int {
 		}
 	}
 	return len(dates)
-}
-
-// scanWindows gives, for every bar, the first bar of the window it is judged
-// on: from scanStart on, the scan's own window (the bars the scan read, so a
-// bar there reads exactly as RunScan reads it); before it, a trailing window
-// of days, as GetConditionHistory judges a past bar.
-func scanWindows(dates []string, scanStart, days int) []int {
-	out := windowStarts(dates, days)
-	for i := scanStart; i < len(out); i++ {
-		out[i] = scanStart
-	}
-	return out
 }
 
 // indicatorChart computes the line of every indicator the conditions use over
