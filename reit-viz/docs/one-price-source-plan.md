@@ -305,6 +305,49 @@ Each step follows the usual pattern:
      - hourly is not backfilled.
    - Postgres tuning goes in just before it (moved from step 1).
    - After it: rows, sizes, memory and timings again; the Price sources report; the checker.
+
+   **Done 2026-12-17** (PRs #74–#76):
+   - **Before:**
+     - Postgres settings in `stockalert/docker-compose.yml`: `shared_buffers` 512MB, `maintenance_work_mem` 256MB,
+       `autovacuum_work_mem` 64MB, `max_wal_size` 4GB, `checkpoint_timeout` 15min.
+     - A backup of the price tables and dividends: `/opt/backups/stockalert/prices-20261217T0728Z.dump`, 377 MB.
+   - **The run:** `server-price-backfill.yml` action `start`, 07:41–13:44 UTC (6 h).
+     - 11,042 listings: 10,575 deepened, 467 that FMP has no prices for (the same 467 that had none stored), 0 failed.
+     - 30.7M daily bars added.
+     - 1,272 stored days FMP no longer has were deleted, and 17 weeks and 26 months.
+     - 321,000 dividends, on 8,298 tickers.
+     - 4,579 listings now start in 2003; the rest start at their first FMP day.
+     - The daily jobs ran beside it with no failures.
+   - **The vacuum:** `VACUUM (ANALYZE, PARALLEL 0)`. Parallel failed: it keeps `maintenance_work_mem` in /dev/shm,
+     which Docker caps at 64 MB.
+   - **Rows:**
+
+     | Table | Before | After |
+     |---|---|---|
+     | daily | 14.9M | 45.6M (6.5 GB) |
+     | weekly | 3.1M | 9.5M |
+     | monthly | 0.4M | 2.1M |
+
+     The database went from 6.0 GB to 10 GB; 74 GB of disk free.
+   - **Timings after:**
+
+     | | Before | After |
+     |---|---|---|
+     | Breadth's full reload (Postgres reads all 45.6M rows) | 31 s | 63 s |
+     | Breadth's panel | 14.9M bars | 15.9M bars (shorter stored histories filled in after 2021) |
+     | Signal Performance report | 9,074 fires, 17 s | 26,203 fires, 34 s |
+     | Retired report | | 65 s |
+     | `GetDailyStats` | | 1.4 s |
+
+     price_service used 716 MB after both, under its 1 GiB.
+   - **Checks:** the checker passed 167/167. The Price sources report passed 15/15 with a new baseline, since Charts'
+     bars are now compared from 2009, not 2021:
+     - 9,010 names; 32.6% with any issue, 25.3% with a day over 1%;
+     - flags: 166 level changes, 56 scale, 2 units, 10 one side stops.
+
+     These are Yahoo-vs-FMP adjustments that step 5 removes.
+   - **`PRICE_BACKFILL` stays 1.** A finished backfill never runs again, and with it on the monthly check deepens any
+     history stored short.
 3. **The same start** (engine): the `start` class on every list entry, `RequiredHistoryBars` reading it, the both-ways
    test, scan timing, and the count of live alerts that change.
 4. **viz's mirror**: `server/bars/`, its sync, and `StreamBars` on the client side. Nothing reads it yet. Its rows are
