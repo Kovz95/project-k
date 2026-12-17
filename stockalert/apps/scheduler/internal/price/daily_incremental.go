@@ -14,15 +14,22 @@ import (
 
 // Incremental daily refresh.
 //
-// FMP bills bandwidth, and re-downloading dailyLimit (750) days per ticker per
-// run just to add one new bar is what exhausted the plan. When the DB already
-// holds a ticker's recent bars, only the last dailyTailLimit bars are fetched;
-// they overlap bars we already have. If those overlapping closes disagree
-// (split / back-adjustment / corrected history), the ticker's whole history
-// since historyStart is downloaded again and written over the stored one
-// (rewriteHistory, history.go). If there is too little overlap to tell, or no
-// recent bars at all (a new or gapped ticker), it falls back to the
-// dailyLimit download.
+// FMP bills bandwidth, and re-downloading 750 days per ticker per run just to
+// add one new bar is what exhausted the plan. When the DB already holds a
+// ticker's recent bars, only the last dailyTailLimit bars are fetched; they
+// overlap bars we already have. Otherwise the ticker's whole history is
+// downloaded (from FMP's first bar, fmpEarliest) and written over the stored one
+// (rewriteHistory, history.go), when:
+//   - those overlapping closes disagree (a split, a back-adjustment, a corrected
+//     history);
+//   - there is too little overlap to tell;
+//   - the ticker has no stored bars (new);
+//   - its newest stored bar is older than dailyRecentLookback days and FMP's
+//     tail has newer ones (a gap, which may hide a split).
+//
+// A ticker whose stored bars stopped and whose tail has nothing newer (it
+// stopped trading) gets the tail only, every run, not its whole history.
+// Until 2026-12-17 every case but the first downloaded the last 750 bars.
 const (
 	dailyTailLimit      = 15   // bars per incremental FMP request
 	dailyRecentLookback = 30   // calendar days of DB bars loaded for the overlap check
@@ -34,9 +41,12 @@ const (
 type dailyFetch struct {
 	ticker string
 	rows   []DailyRow
-	full   bool // true when more than a tail was downloaded
-	whole  bool // the tail disagreed: rows are the whole history since historyStart
-	err    error
+	// stopped: no stored bar in dailyRecentLookback days and none newer in FMP's
+	// tail (the ticker stopped trading); only its tail was fetched.
+	stopped bool
+	full    bool // more than a tail was downloaded: always the whole history (whole)
+	whole   bool // rows are the ticker's whole history: rewriteHistory follows
+	err     error
 }
 
 // recentDB holds a ticker's recent stored closes for the overlap check.
@@ -46,17 +56,18 @@ type recentDB struct {
 }
 
 // loadRecentDaily loads each ticker's stored closes for the last
-// dailyRecentLookback days in one query. On error it returns nil, which makes
-// every ticker take the full download (the old behaviour) rather than fail.
-func (u *Updater) loadRecentDaily(ctx context.Context, tickers []string) map[string]*recentDB {
+// dailyRecentLookback days in one query. ok is false when the query failed:
+// then nothing can be checked, and every ticker gets its tail only (a whole
+// history for every ticker of an exchange would be gigabytes).
+func (u *Updater) loadRecentDaily(ctx context.Context, tickers []string) (recent map[string]*recentDB, ok bool) {
 	since := time.Now().UTC().AddDate(0, 0, -dailyRecentLookback)
 	rows, err := u.queries.GetDailyPricesBatch(ctx, db.GetDailyPricesBatchParams{
 		Tickers:   tickers,
 		SinceDate: pgtype.Date{Time: since, Valid: true},
 	})
 	if err != nil {
-		u.logger.Warn("load recent daily bars failed; using full downloads", "error", err)
-		return nil
+		u.logger.Warn("load recent daily bars failed; fetching tails only, unchecked", "error", err)
+		return nil, false
 	}
 	out := make(map[string]*recentDB)
 	for _, r := range rows {
@@ -74,7 +85,26 @@ func (u *Updater) loadRecentDaily(ctx context.Context, tickers []string) map[str
 			rec.newest = d
 		}
 	}
-	return out
+	return out, true
+}
+
+// newestStored returns the newest stored daily date ("2006-01-02") of each of
+// tickers that has any, one index probe each.
+func (u *Updater) newestStored(ctx context.Context, tickers []string) (map[string]string, error) {
+	out := make(map[string]string, len(tickers))
+	if len(tickers) == 0 {
+		return out, nil
+	}
+	rows, err := u.queries.NewestDailyDates(ctx, tickers)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		if r.Date.Valid {
+			out[r.Ticker] = r.Date.Time.Format("2006-01-02")
+		}
+	}
+	return out, nil
 }
 
 // tailMatches reports whether a tail fetch agrees with the stored bars it
@@ -110,11 +140,23 @@ func tailCompare(tail []DailyRow, rec *recentDB) (compared int, disagree bool) {
 }
 
 // fetchDailyIncremental fetches daily rows for every ticker with up to conc
-// parallel FMP requests: a short tail when the stored history checks out, the
-// whole history when the tail disagrees with it, otherwise (too little overlap,
-// or a new or gapped ticker) the dailyLimit history.
-func (u *Updater) fetchDailyIncremental(ctx context.Context, tickers []string, conc int) []dailyFetch {
-	recent := u.loadRecentDaily(ctx, tickers)
+// parallel FMP requests: a short tail when the stored history checks out or
+// has stopped, the whole history otherwise (see the top of this file). keep
+// returns the rows the writers would store (storableDailyRows); nil keeps all.
+func (u *Updater) fetchDailyIncremental(ctx context.Context, tickers []string, conc int, keep func([]DailyRow) []DailyRow) []dailyFetch {
+	recent, checked := u.loadRecentDaily(ctx, tickers)
+	var older []string
+	for _, t := range tickers {
+		if checked && recent[t] == nil {
+			older = append(older, t)
+		}
+	}
+	newest, err := u.newestStored(ctx, older)
+	if err != nil {
+		u.logger.Warn("load newest stored daily dates failed; fetching tails only for tickers without recent bars", "error", err)
+		newest = nil
+	}
+	stopped := 0
 
 	results := make(chan dailyFetch, len(tickers))
 	sem := make(chan struct{}, conc)
@@ -129,7 +171,16 @@ func (u *Updater) fetchDailyIncremental(ctx context.Context, tickers []string, c
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			results <- u.fetchOne(ctx, t, recent[t])
+			switch {
+			case !checked:
+				results <- u.fetchTail(ctx, t)
+			case recent[t] != nil:
+				results <- u.fetchOne(ctx, t, recent[t], "", keep)
+			case newest == nil:
+				results <- u.fetchTail(ctx, t)
+			default:
+				results <- u.fetchOne(ctx, t, nil, newest[t], keep)
+			}
 		}()
 	}
 	go func() {
@@ -138,51 +189,75 @@ func (u *Updater) fetchDailyIncremental(ctx context.Context, tickers []string, c
 	}()
 
 	out := make([]dailyFetch, 0, len(tickers))
-	var tail, full, whole, failed int
+	var tail, whole, failed int
 	for r := range results {
 		switch {
 		case r.err != nil:
 			failed++
 		case r.whole:
 			whole++
-		case r.full:
-			full++
 		default:
 			tail++
+			if r.stopped {
+				stopped++
+			}
 		}
 		out = append(out, r)
 	}
-	u.logger.Info("daily FMP fetch", "tail", tail, "full", full, "whole_history", whole, "failed", failed,
-		"tail_bars", dailyTailLimit, "full_bars", dailyLimit, "history_from", historyStart)
+	u.logger.Info("daily FMP fetch", "tail", tail, "full", 0, "whole_history", whole, "failed", failed,
+		"stopped", stopped, "unchecked", !checked, "tail_bars", dailyTailLimit, "history_from", fmpEarliest)
 	return out
 }
 
-// fetchOne fetches one ticker's daily rows; rec is its recent stored bars (nil:
-// none).
-func (u *Updater) fetchOne(ctx context.Context, t string, rec *recentDB) dailyFetch {
-	if rec != nil {
-		tail, err := u.fmp.FetchDaily(ctx, t, dailyTailLimit)
-		if err != nil {
-			return dailyFetch{ticker: t, err: err}
-		}
-		if tailMatches(tail, rec) {
-			return dailyFetch{ticker: t, rows: tail}
-		}
-		if _, disagree := tailCompare(tail, rec); disagree {
-			// FMP has adjusted the ticker's history (a split): every stored bar
-			// before it is at the old level, not only the last dailyLimit.
-			rows, err := u.fmp.FetchDailyRange(ctx, t, historyStart, "")
-			return dailyFetch{ticker: t, rows: rows, full: true, whole: true, err: err}
-		}
+// fetchTail fetches a ticker's last dailyTailLimit bars, unchecked.
+func (u *Updater) fetchTail(ctx context.Context, t string) dailyFetch {
+	rows, err := u.fmp.FetchDaily(ctx, t, dailyTailLimit)
+	return dailyFetch{ticker: t, rows: rows, err: err}
+}
+
+// fetchWhole fetches a ticker's whole history.
+func (u *Updater) fetchWhole(ctx context.Context, t string) dailyFetch {
+	rows, err := u.fmp.FetchDailyRange(ctx, t, fmpEarliest, "")
+	return dailyFetch{ticker: t, rows: rows, full: true, whole: true, err: err}
+}
+
+// fetchOne fetches one ticker's daily rows. rec is its stored bars of the last
+// dailyRecentLookback days; without them (nil), newest is its newest stored
+// date ("" = none stored).
+func (u *Updater) fetchOne(ctx context.Context, t string, rec *recentDB, newest string, keep func([]DailyRow) []DailyRow) dailyFetch {
+	if rec == nil && newest == "" {
+		return u.fetchWhole(ctx, t) // new
 	}
-	rows, err := u.fmp.FetchDaily(ctx, t, dailyLimit)
-	return dailyFetch{ticker: t, rows: rows, full: true, err: err}
+	tail, err := u.fmp.FetchDaily(ctx, t, dailyTailLimit)
+	if err != nil {
+		return dailyFetch{ticker: t, err: err}
+	}
+	if rec == nil {
+		// Only a day the writers would store: a Saturday copy of Friday's bar, or
+		// a closed day, would otherwise bring the whole history down every run.
+		after := tail
+		if keep != nil {
+			after = keep(tail)
+		}
+		for _, r := range after {
+			if r.Date > newest {
+				return u.fetchWhole(ctx, t) // a gap: FMP has bars after the stored ones
+			}
+		}
+		return dailyFetch{ticker: t, rows: tail, stopped: true}
+	}
+	if tailMatches(tail, rec) {
+		return dailyFetch{ticker: t, rows: tail}
+	}
+	// FMP has adjusted the ticker's history (a split: every stored bar before it
+	// is at the old level), or too few bars overlap to tell.
+	return u.fetchWhole(ctx, t)
 }
 
 // upsertDailyRows writes one ticker's daily rows.
 func (u *Updater) upsertDailyRows(ctx context.Context, ticker string, rows []DailyRow) error {
 	if err := writeDailyRows(ctx, u.queries, ticker, rows); err != nil {
-		u.logger.Warn("UpsertDailyPrice failed", "ticker", ticker, "error", err)
+		u.logger.Warn("writing daily bars failed", "ticker", ticker, "error", err)
 		return err
 	}
 	return nil
@@ -197,8 +272,9 @@ func (u *Updater) upsertDailyRows(ctx context.Context, ticker string, rows []Dai
 func (u *Updater) refreshDaily(ctx context.Context, exchange string, tickers []string, conc int, label string) (ok []dailyFetch, updated, failed int) {
 	now := time.Now()
 	dropped, removed := 0, int64(0)
-	rewritten, daysDeleted, daysKept := 0, 0, 0
-	for _, r := range u.fetchDailyIncremental(ctx, tickers, conc) {
+	rewritten, daysDeleted, daysKept, dividends := 0, 0, 0, 0
+	keep := func(rows []DailyRow) []DailyRow { return storableDailyRows(exchange, rows, now) }
+	for _, r := range u.fetchDailyIncremental(ctx, tickers, conc, keep) {
 		if r.err != nil {
 			u.logger.Warn("FMP daily fetch error", "job", label, "ticker", r.ticker, "error", r.err)
 			failed++
@@ -225,6 +301,14 @@ func (u *Updater) refreshDaily(ctx context.Context, exchange string, tickers []s
 				rewritten++
 				daysDeleted += res.DaysDeleted
 				daysKept += res.DaysKept
+				// A split changes the dividends' adjusted amounts too.
+				if divs, err := u.fmp.FetchDividends(ctx, r.ticker); err != nil {
+					u.logger.Warn("dividends after a whole-history download failed", "job", label, "ticker", r.ticker, "error", err)
+				} else if n, err := replaceDividends(ctx, u.queries, r.ticker, divs); err != nil {
+					u.logger.Warn("writing dividends after a whole-history download failed", "job", label, "ticker", r.ticker, "error", err)
+				} else {
+					dividends += n
+				}
 			}
 		}
 		ok = append(ok, r)
@@ -232,7 +316,8 @@ func (u *Updater) refreshDaily(ctx context.Context, exchange string, tickers []s
 	}
 	if rewritten > 0 {
 		u.logger.Info("rewrote whole daily histories and their weekly and monthly bars", "job", label, "exchange", exchange,
-			"tickers", rewritten, "days_fmp_no_longer_has_deleted", daysDeleted, "days_fmp_no_longer_has_kept", daysKept)
+			"tickers", rewritten, "days_fmp_no_longer_has_deleted", daysDeleted, "days_fmp_no_longer_has_kept", daysKept,
+			"dividends", dividends)
 	}
 	if dropped > 0 {
 		u.logger.Info("dropped daily bars that aren't final yet or duplicate a weekday bar", "job", label, "exchange", exchange, "bars", dropped)

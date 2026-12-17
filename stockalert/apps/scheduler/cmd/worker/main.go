@@ -278,10 +278,12 @@ func main() {
 
 	// Once a month, slowly, every ticker's stored price history against FMP's: a
 	// history FMP has adjusted (a split) is written again, with its weekly and
-	// monthly bars. Its own FMP client, so the jobs keep their pace.
+	// monthly bars. Its own FMP client, so the jobs keep their pace. The same loop
+	// reads FMP's dividend calendar once a day and, with PRICE_BACKFILL, runs the
+	// one-time whole-history backfill first.
 	if cfg.HistoryCheck {
 		checkFMP := price.NewFMPClientEvery(cfg.FMPAPIKey, price.HistoryCheckFMPInterval)
-		go price.NewHistoryCheck(queries, checkFMP, logger).Run(ctx)
+		go price.NewHistoryCheck(queries, checkFMP, logger).WithBackfill(cfg.PriceBackfill).Run(ctx)
 	} else {
 		logger.Info("price history check off (PRICE_HISTORY_CHECK)")
 	}

@@ -3,6 +3,7 @@ package price
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"math"
@@ -25,15 +26,116 @@ type fakeStore struct {
 	monthly map[string]map[string]float64
 	docs    map[string][]byte
 	deleted int
+	// dividends: ticker -> ex-date -> amount
+	dividends map[string]map[string]float64
+	// statements: bulk daily writes made, rows removed by DeleteWeekly/MonthlyPricesNotIn
+	dailyStatements int
+	periodsRemoved  int
 }
 
 func newFakeStore() *fakeStore {
 	return &fakeStore{
-		daily:   map[string]map[string]DailyRow{},
-		weekly:  map[string]map[string]float64{},
-		monthly: map[string]map[string]float64{},
-		docs:    map[string][]byte{},
+		daily:     map[string]map[string]DailyRow{},
+		weekly:    map[string]map[string]float64{},
+		monthly:   map[string]map[string]float64{},
+		docs:      map[string][]byte{},
+		dividends: map[string]map[string]float64{},
 	}
+}
+
+func (s *fakeStore) BulkUpsertDailyPrices(_ context.Context, arg db.BulkUpsertDailyPricesParams) (int64, error) {
+	if s.daily[arg.Ticker] == nil {
+		s.daily[arg.Ticker] = map[string]DailyRow{}
+	}
+	seen := map[string]bool{}
+	for i, d := range arg.Dates {
+		k := day(d)
+		if seen[k] {
+			return 0, errors.New("ON CONFLICT DO UPDATE command cannot affect row a second time")
+		}
+		seen[k] = true
+		s.daily[arg.Ticker][k] = DailyRow{Date: k, Open: arg.Opens[i], High: arg.Highs[i], Low: arg.Lows[i], Close: arg.Closes[i], Volume: arg.Volumes[i]}
+	}
+	s.dailyStatements++
+	return int64(len(arg.Dates)), nil
+}
+
+func (s *fakeStore) BulkUpsertWeeklyPrices(_ context.Context, arg db.BulkUpsertWeeklyPricesParams) (int64, error) {
+	if s.weekly[arg.Ticker] == nil {
+		s.weekly[arg.Ticker] = map[string]float64{}
+	}
+	for i, d := range arg.WeekEndings {
+		s.weekly[arg.Ticker][day(d)] = arg.Closes[i]
+	}
+	return int64(len(arg.WeekEndings)), nil
+}
+
+func (s *fakeStore) BulkUpsertMonthlyPrices(_ context.Context, arg db.BulkUpsertMonthlyPricesParams) (int64, error) {
+	if s.monthly[arg.Ticker] == nil {
+		s.monthly[arg.Ticker] = map[string]float64{}
+	}
+	for i, d := range arg.MonthEndings {
+		s.monthly[arg.Ticker][day(d)] = arg.Closes[i]
+	}
+	return int64(len(arg.MonthEndings)), nil
+}
+
+func deleteNotIn(rows map[string]float64, from, to pgtype.Date, keep []pgtype.Date) int64 {
+	k := map[string]bool{}
+	for _, d := range keep {
+		k[day(d)] = true
+	}
+	n := int64(0)
+	for d := range rows {
+		if d >= day(from) && d <= day(to) && !k[d] {
+			delete(rows, d)
+			n++
+		}
+	}
+	return n
+}
+
+func (s *fakeStore) DeleteWeeklyPricesNotIn(_ context.Context, arg db.DeleteWeeklyPricesNotInParams) (int64, error) {
+	n := deleteNotIn(s.weekly[arg.Ticker], arg.FromDate, arg.ToDate, arg.Keep)
+	s.periodsRemoved += int(n)
+	return n, nil
+}
+
+func (s *fakeStore) DeleteMonthlyPricesNotIn(_ context.Context, arg db.DeleteMonthlyPricesNotInParams) (int64, error) {
+	n := deleteNotIn(s.monthly[arg.Ticker], arg.FromDate, arg.ToDate, arg.Keep)
+	s.periodsRemoved += int(n)
+	return n, nil
+}
+
+func (s *fakeStore) BulkUpsertDividends(_ context.Context, arg db.BulkUpsertDividendsParams) (int64, error) {
+	seen := map[string]bool{}
+	for i, t := range arg.Tickers {
+		k := t + " " + day(arg.ExDates[i])
+		if seen[k] {
+			return 0, errors.New("ON CONFLICT DO UPDATE command cannot affect row a second time")
+		}
+		seen[k] = true
+		if s.dividends[t] == nil {
+			s.dividends[t] = map[string]float64{}
+		}
+		s.dividends[t][day(arg.ExDates[i])] = arg.Amounts[i]
+	}
+	return int64(len(arg.Tickers)), nil
+}
+
+func (s *fakeStore) DeleteDividendsNotIn(_ context.Context, arg db.DeleteDividendsNotInParams) (int64, error) {
+	k := map[string]bool{}
+	for _, d := range arg.Keep {
+		k[day(d)] = true
+	}
+	n := int64(0)
+	for d := range s.dividends[arg.Ticker] {
+		if !k[d] {
+			delete(s.dividends[arg.Ticker], d)
+			n++
+		}
+	}
+	return n, nil
 }
 
 func day(d pgtype.Date) string { return d.Time.Format("2006-01-02") }
@@ -152,7 +254,7 @@ func (s *fakeStore) list(t string) {
 // jobs would have).
 func (s *fakeStore) put(t string, rows []DailyRow) {
 	for _, r := range rows {
-		_ = s.UpsertDailyPrice(context.Background(), db.UpsertDailyPriceParams{Ticker: t, Date: pgDate(r.Date),
+		_ = s.UpsertDailyPrice(context.Background(), db.UpsertDailyPriceParams{Ticker: t, Date: pgDay(r.Date),
 			Open: f8(r.Open), High: f8(r.High), Low: f8(r.Low), Close: r.Close, Volume: pgtype.Int8{Int64: r.Volume, Valid: true}})
 	}
 	for _, w := range resampleDailyToWeekly(rows) {
@@ -163,7 +265,7 @@ func (s *fakeStore) put(t string, rows []DailyRow) {
 	}
 }
 
-func pgDate(d string) pgtype.Date {
+func pgDay(d string) pgtype.Date {
 	t, _ := time.Parse("2006-01-02", d)
 	return pgtype.Date{Time: t, Valid: true}
 }
@@ -233,8 +335,24 @@ func TestOrphanDays(t *testing.T) {
 	for i := 1; i <= 9; i++ {
 		many = append(many, time.Date(2021, 3, 6, 0, 0, 0, 0, time.UTC).AddDate(0, 0, 7*i).Format("2006-01-02"))
 	}
-	if _, keep := orphanDays(many, fetched); !keep {
-		t.Fatal("nine missing days in 217 should look like an incomplete download, and be kept")
+	if _, keep := orphanDays(many, fetched); keep {
+		t.Fatal("nine missing days in 217 should be deleted: under a tenth")
+	}
+	var lots []string
+	for i := 1; i <= 25; i++ {
+		lots = append(lots, time.Date(2021, 3, 6, 0, 0, 0, 0, time.UTC).AddDate(0, 0, 7*i).Format("2006-01-02"))
+	}
+	if _, keep := orphanDays(lots, fetched); !keep {
+		t.Fatal("25 missing days in 217 should look like an incomplete download, and be kept")
+	}
+	// The four Taiwanese names of 2026-12-16: about 30 days FMP dropped from ~1,400.
+	long := bars("2021-03-01", "2026-12-16", func(string) float64 { return 1 })
+	var thirty []string
+	for i := 0; i < 30; i++ {
+		thirty = append(thirty, time.Date(2021, 3, 7, 0, 0, 0, 0, time.UTC).AddDate(0, 0, 49*i).Format("2006-01-02"))
+	}
+	if days, keep := orphanDays(thirty, long); keep || len(days) != 30 {
+		t.Fatalf("30 of %d: %d days keep=%v, want all 30 deleted", len(long), len(days), keep)
 	}
 }
 
@@ -274,11 +392,11 @@ func TestHistoryCheckRewritesTheOldLevel(t *testing.T) {
 	store.meta = append(store.meta, db.ListStockMetadataForAlertsRow{Symbol: "Z"}) // no exchange: skipped
 
 	h := testCheck(store, fmp)
-	st, err := h.load(context.Background())
+	st, err := h.load(context.Background(), historyCheckDoc)
 	if err != nil || !st.due(h.now()) {
 		t.Fatalf("a first pass should be due: %v", err)
 	}
-	h.runPass(context.Background(), st)
+	h.runPass(context.Background(), st, checkPass)
 
 	for d, r := range store.daily["A"] {
 		if math.Abs(r.Close-100) > 1e-9 {
@@ -335,7 +453,7 @@ func TestHistoryCheckResumesAfterTheLastTicker(t *testing.T) {
 	}
 	st := &historyCheckState{Current: &historyPass{Started: time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC), After: "B", Checked: 2, Agreed: 2}}
 	h := testCheck(store, fmp)
-	h.runPass(context.Background(), st)
+	h.runPass(context.Background(), st, checkPass)
 	if st.Last == nil || st.Last.Checked != 3 || st.Last.Agreed != 3 {
 		t.Fatalf("resumed pass should check only C on top of its counts: %+v", st.Last)
 	}
@@ -363,22 +481,27 @@ func (r *recordingFMP) FetchDailyRange(ctx context.Context, t, from, to string) 
 
 func TestFetchOneDownloadsTheWholeHistoryWhenTheTailDisagrees(t *testing.T) {
 	stored := rec("2026-12-15", map[string]float64{"2026-12-10": 100, "2026-12-11": 101, "2026-12-14": 102, "2026-12-15": 103})
+	whole := "range " + fmpEarliest
 	cases := []struct {
-		name  string
-		tail  []DailyRow
-		rec   *recentDB
-		calls string
-		whole bool
+		name    string
+		tail    []DailyRow
+		rec     *recentDB
+		newest  string
+		calls   string
+		whole   bool
+		stopped bool
 	}{
-		{"agrees", []DailyRow{{Date: "2026-12-16", Close: 104}, {Date: "2026-12-14", Close: 102}, {Date: "2026-12-11", Close: 101}}, stored, "tail", false},
-		{"split", []DailyRow{{Date: "2026-12-16", Close: 52}, {Date: "2026-12-14", Close: 51}, {Date: "2026-12-11", Close: 50.5}}, stored, "tail,range " + historyStart, true},
-		{"too little overlap", []DailyRow{{Date: "2026-12-16", Close: 104}, {Date: "2026-12-14", Close: 102}}, stored, "tail,limit", false},
-		{"nothing stored lately", nil, nil, "limit", false},
+		{"agrees", []DailyRow{{Date: "2026-12-16", Close: 104}, {Date: "2026-12-14", Close: 102}, {Date: "2026-12-11", Close: 101}}, stored, "", "tail", false, false},
+		{"split", []DailyRow{{Date: "2026-12-16", Close: 52}, {Date: "2026-12-14", Close: 51}, {Date: "2026-12-11", Close: 50.5}}, stored, "", "tail," + whole, true, false},
+		{"too little overlap", []DailyRow{{Date: "2026-12-16", Close: 104}, {Date: "2026-12-14", Close: 102}}, stored, "", "tail," + whole, true, false},
+		{"new", nil, nil, "", whole, true, false},
+		{"stopped", []DailyRow{{Date: "2026-10-30", Close: 9}, {Date: "2026-10-29", Close: 9}}, nil, "2026-10-30", "tail", false, true},
+		{"back after a gap", []DailyRow{{Date: "2026-12-16", Close: 9}, {Date: "2026-10-30", Close: 9}}, nil, "2026-10-30", "tail," + whole, true, false},
 	}
 	for _, c := range cases {
 		fmp := &recordingFMP{MockFMP: MockFMP{Daily: map[string][]DailyRow{"X": c.tail}}}
 		u := &Updater{fmp: fmp}
-		got := u.fetchOne(context.Background(), "X", c.rec)
+		got := u.fetchOne(context.Background(), "X", c.rec, c.newest, nil)
 		calls := ""
 		for i, s := range fmp.calls {
 			if i > 0 {
@@ -386,8 +509,265 @@ func TestFetchOneDownloadsTheWholeHistoryWhenTheTailDisagrees(t *testing.T) {
 			}
 			calls += s
 		}
-		if calls != c.calls || got.whole != c.whole {
-			t.Errorf("%s: fetches %q whole=%v, want %q whole=%v", c.name, calls, got.whole, c.calls, c.whole)
+		if calls != c.calls || got.whole != c.whole || got.full != c.whole || got.stopped != c.stopped {
+			t.Errorf("%s: fetches %q whole=%v full=%v stopped=%v, want %q whole=%v stopped=%v",
+				c.name, calls, got.whole, got.full, got.stopped, c.calls, c.whole, c.stopped)
 		}
+	}
+}
+
+func TestFetchOneIgnoresADayTheWritersDrop(t *testing.T) {
+	// A ticker that stopped on Friday 2026-10-30; FMP's tail also holds a
+	// Saturday copy of that bar, which storableDailyRows drops on the ASX.
+	tail := []DailyRow{{Date: "2026-10-31", Close: 9}, {Date: "2026-10-30", Close: 9}, {Date: "2026-10-29", Close: 9}}
+	fmp := &recordingFMP{MockFMP: MockFMP{Daily: map[string][]DailyRow{"X": tail}}}
+	u := &Updater{fmp: fmp}
+	keep := func(rows []DailyRow) []DailyRow {
+		return storableDailyRows(calendar.ExchangeASX, rows, time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC))
+	}
+	got := u.fetchOne(context.Background(), "X", nil, "2026-10-30", keep)
+	if got.whole || !got.stopped || len(fmp.calls) != 1 {
+		t.Fatalf("whole=%v stopped=%v calls=%v: a dropped weekend copy isn't a gap", got.whole, got.stopped, fmp.calls)
+	}
+}
+
+func TestWriteDailyRowsIsOneStatementAndTheLastRowOfADayWins(t *testing.T) {
+	store := newFakeStore()
+	rows := []DailyRow{{Date: "2026-12-14", Close: 1}, {Date: "2026-12-15", Close: 2}, {Date: "2026-12-14", Close: 3}, {Date: "bad", Close: 4}}
+	if err := writeDailyRows(context.Background(), store, "X", rows); err != nil {
+		t.Fatal(err)
+	}
+	if store.dailyStatements != 1 || len(store.daily["X"]) != 2 || store.daily["X"]["2026-12-14"].Close != 3 {
+		t.Fatalf("statements %d, rows %v", store.dailyStatements, store.daily["X"])
+	}
+	if err := writeDailyRows(context.Background(), store, "X", nil); err != nil || store.dailyStatements != 1 {
+		t.Fatalf("no rows: no statement (%d, %v)", store.dailyStatements, err)
+	}
+}
+
+func TestRewriteRemovesPeriodsWhoseDaysAreGone(t *testing.T) {
+	store := newFakeStore()
+	all := bars("2024-01-01", "2024-03-29", func(string) float64 { return 10 })
+	store.put("X", all)
+	// A second row in one week (a legacy Thursday stamp), which the rebuild must not keep.
+	store.weekly["X"]["2024-02-01"] = 10
+	// FMP no longer has the week of 2024-02-12 (a whole week, five days: under a
+	// tenth of the history, so they are deleted).
+	var fmpRows []DailyRow
+	for _, r := range all {
+		if r.Date < "2024-02-12" || r.Date > "2024-02-16" {
+			fmpRows = append(fmpRows, r)
+		}
+	}
+	now := time.Date(2026, 12, 16, 23, 0, 0, 0, time.UTC)
+	res, err := rewriteHistory(context.Background(), store, calendar.ExchangeNYSE, "X", fmpRows, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.DaysDeleted != 5 || res.DaysKept != 0 {
+		t.Fatalf("days deleted %d kept %d, want 5 and 0", res.DaysDeleted, res.DaysKept)
+	}
+	if _, ok := store.weekly["X"]["2024-02-16"]; ok {
+		t.Fatal("the week whose days FMP no longer has should be removed")
+	}
+	if _, ok := store.weekly["X"]["2024-02-01"]; ok {
+		t.Fatal("a second row in a week should be removed")
+	}
+	if res.WeeksRemoved != 2 || len(store.weekly["X"]) != res.Weeks {
+		t.Fatalf("weeks removed %d, weeks %d stored %d", res.WeeksRemoved, res.Weeks, len(store.weekly["X"]))
+	}
+	if res.Months != 3 || res.MonthsRemoved != 0 || len(store.monthly["X"]) != 3 {
+		t.Fatalf("months %d removed %d stored %d", res.Months, res.MonthsRemoved, len(store.monthly["X"]))
+	}
+}
+
+func TestReplaceDividends(t *testing.T) {
+	store := newFakeStore()
+	ctx := context.Background()
+	store.dividends["X"] = map[string]float64{"2020-01-02": 1, "2021-06-01": 0.5}
+	// FMP answering none changes nothing.
+	if n, err := replaceDividends(ctx, store, "X", nil); n != 0 || err != nil || len(store.dividends["X"]) != 2 {
+		t.Fatalf("empty: %d %v %v", n, err, store.dividends["X"])
+	}
+	rows := []DividendRow{
+		{Date: "2021-06-01", AdjDividend: 0.25, Dividend: 0.5}, // split 2:1 since
+		{Date: "2022-06-01", AdjDividend: 0, Dividend: 0.3},    // given twice: the last wins
+		{Date: "2022-06-01", AdjDividend: 0.31, Dividend: 0.31},
+		{Date: "2023-06-01", AdjDividend: 0, Dividend: 0.4}, // no adjusted amount: the declared one
+		{Date: "", AdjDividend: 1},                          // no date: skipped
+		{Date: "2023-01-03"},                                // no amount: skipped
+	}
+	n, err := replaceDividends(ctx, store, "X", rows)
+	if err != nil || n != 3 {
+		t.Fatalf("stored %d, %v", n, err)
+	}
+	want := map[string]float64{"2021-06-01": 0.25, "2022-06-01": 0.31, "2023-06-01": 0.4}
+	if len(store.dividends["X"]) != 3 || store.dividends["X"]["2021-06-01"] != want["2021-06-01"] ||
+		store.dividends["X"]["2022-06-01"] != want["2022-06-01"] || store.dividends["X"]["2023-06-01"] != want["2023-06-01"] {
+		t.Fatalf("dividends %v, want %v (2020-01-02 no longer listed: deleted)", store.dividends["X"], want)
+	}
+}
+
+// countingFMP counts the calendar and per-ticker dividend requests.
+type countingFMP struct {
+	MockFMP
+	calendarCalls, dividendCalls int
+}
+
+func (c *countingFMP) FetchDividendCalendar(ctx context.Context, from, to string) ([]DividendRow, error) {
+	c.calendarCalls++
+	return c.MockFMP.FetchDividendCalendar(ctx, from, to)
+}
+
+func (c *countingFMP) FetchDividends(ctx context.Context, t string) ([]DividendRow, error) {
+	c.dividendCalls++
+	return c.MockFMP.FetchDividends(ctx, t)
+}
+
+func TestDividendCalendarStoresListedTickersOnceADay(t *testing.T) {
+	store := newFakeStore()
+	store.list("A")
+	fmp := &countingFMP{MockFMP: MockFMP{Calendar: []DividendRow{
+		{Symbol: "A", Date: "2026-12-10", AdjDividend: 0.2, Dividend: 0.2},
+		{Symbol: "NOT.LISTED", Date: "2026-12-10", AdjDividend: 0.4, Dividend: 0.4},
+		{Symbol: "A", Date: "2027-01-12", AdjDividend: 0.2, Dividend: 0.2}, // declared, still to go ex
+		{Symbol: "A", Date: "2026-01-12", AdjDividend: 0.2, Dividend: 0.2}, // outside the window
+	}}}
+	h := testCheck(store, fmp)
+	ctx := context.Background()
+	h.dividendCalendar(ctx)
+	if fmp.calendarCalls != 1 || len(store.dividends) != 1 || len(store.dividends["A"]) != 2 {
+		t.Fatalf("calls %d, dividends %v", fmp.calendarCalls, store.dividends)
+	}
+	h.dividendCalendar(ctx)
+	if fmp.calendarCalls != 1 {
+		t.Fatal("read again within a day")
+	}
+	later := h.now().Add(dividendCalendarEvery)
+	h.now = func() time.Time { return later }
+	h.dividendCalendar(ctx)
+	if fmp.calendarCalls != 2 {
+		t.Fatal("not read again after a day")
+	}
+}
+
+func TestBackfillDeepensEveryTickerOnceThenTheCheckRuns(t *testing.T) {
+	store := newFakeStore()
+	fmp := &countingFMP{MockFMP: MockFMP{Daily: map[string][]DailyRow{}, Dividends: map[string][]DividendRow{}}}
+	// A: stored from 2021-03-01, FMP has it from 2018. B: listed, nothing stored, FMP
+	// has it. C: FMP has nothing.
+	fmpA := bars("2018-01-01", "2026-12-16", func(string) float64 { return 20 })
+	store.put("A", bars("2021-03-01", "2026-12-16", func(string) float64 { return 20 }))
+	fmp.Daily["A"] = newestFirst(fmpA)
+	fmp.Dividends["A"] = []DividendRow{{Date: "2019-03-01", AdjDividend: 0.5, Dividend: 0.5}, {Date: "2024-03-01", AdjDividend: 0.5, Dividend: 0.5}}
+	fmp.Daily["B"] = newestFirst(bars("2026-01-05", "2026-12-16", func(string) float64 { return 3 }))
+	for _, t := range []string{"C", "B", "A"} {
+		store.list(t)
+	}
+
+	h := testCheck(store, fmp).WithBackfill(true)
+	waits := 0
+	h.wait = func(context.Context, time.Duration) bool { waits++; return waits < 2 } // the start delay, then stop
+	h.Run(context.Background())
+
+	var bf historyCheckState
+	if err := json.Unmarshal(store.docs[backfillDoc], &bf); err != nil || bf.Last == nil || bf.Current != nil {
+		t.Fatalf("the backfill should have finished: %v %+v", err, bf)
+	}
+	p := bf.Last
+	addedA := len(fmpA) - len(bars("2021-03-01", "2026-12-16", func(string) float64 { return 20 }))
+	addedB := len(fmp.Daily["B"])
+	if p.Checked != 3 || p.Deepened != 2 || p.Empty != 1 || p.Failed != 0 || p.DaysAdded != addedA+addedB || p.Dividends != 2 {
+		t.Fatalf("backfill counts %+v, want 3 checked, 2 deepened, 1 empty, %d days added, 2 dividends", *p, addedA+addedB)
+	}
+	if _, ok := store.daily["A"]["2018-01-02"]; !ok {
+		t.Fatal("A's history before 2021 should be stored")
+	}
+	if _, ok := store.weekly["A"]["2018-01-05"]; !ok {
+		t.Fatal("A's weeks before 2021 should be built")
+	}
+	if _, ok := store.monthly["A"]["2018-01-31"]; !ok {
+		t.Fatal("A's months before 2021 should be built")
+	}
+	if _, ok := store.docs[historyCheckDoc]; !ok {
+		t.Fatal("the check should run once the backfill has finished")
+	}
+	if fmp.calendarCalls != 1 {
+		t.Fatalf("dividend calendar read %d times, want once", fmp.calendarCalls)
+	}
+
+	// Never again.
+	calls := fmp.dividendCalls
+	if !h.backfillDone(context.Background()) || fmp.dividendCalls != calls {
+		t.Fatal("a finished backfill should not run again")
+	}
+}
+
+func TestNoCheckWhileTheBackfillIsUnfinished(t *testing.T) {
+	store := newFakeStore()
+	store.list("A")
+	store.put("A", bars("2021-03-01", "2021-12-31", func(string) float64 { return 20 }))
+	fmp := &MockFMP{Daily: map[string][]DailyRow{"A": bars("2021-03-01", "2021-12-31", func(string) float64 { return 20 })}}
+	h := testCheck(store, fmp).WithBackfill(true)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // the worker stops during the backfill's pass
+	if h.backfillDone(ctx) {
+		t.Fatal("a stopped backfill isn't done")
+	}
+	var bf historyCheckState
+	if err := json.Unmarshal(store.docs[backfillDoc], &bf); err != nil || bf.Current == nil || bf.Last != nil {
+		t.Fatalf("the pass should be saved under way, to resume: %v %+v", err, bf)
+	}
+	if _, ok := store.docs[historyCheckDoc]; ok {
+		t.Fatal("no check while the backfill is under way")
+	}
+}
+
+func TestHistoryCheckDeepensAHistoryStoredShort(t *testing.T) {
+	store := newFakeStore()
+	// Stored from 2023 at FMP's level (the Price Database's manual update writes 750
+	// bars); FMP has it from 2018.
+	store.put("S", bars("2023-01-02", "2026-12-16", func(string) float64 { return 5 }))
+	fmpS := bars("2018-01-01", "2026-12-16", func(string) float64 { return 5 })
+	// Stored whole: FMP has nothing before it.
+	store.put("W", bars("2018-01-01", "2026-12-16", func(string) float64 { return 5 }))
+	fmp := &MockFMP{Daily: map[string][]DailyRow{"S": newestFirst(fmpS), "W": newestFirst(fmpS)}}
+	store.list("S")
+	store.list("W")
+	stored := len(store.daily["S"])
+	// Before the backfill is switched on: counted, not deepened.
+	st := &historyCheckState{}
+	testCheck(store, fmp).runPass(context.Background(), st, checkPass)
+	if p := st.Last; p == nil || p.Checked != 2 || p.Agreed != 2 || p.Short != 1 || p.Deepened != 0 || len(store.daily["S"]) != stored {
+		t.Fatalf("backfill off: counts %+v, S has %d days (was %d)", p, len(store.daily["S"]), stored)
+	}
+	h := testCheck(store, fmp).WithBackfill(true)
+	st = &historyCheckState{}
+	h.runPass(context.Background(), st, checkPass)
+	p := st.Last
+	if p == nil || p.Checked != 2 || p.Agreed != 1 || p.Short != 1 || p.Deepened != 1 || p.Rewritten != 0 || p.Failed != 0 {
+		t.Fatalf("counts %+v, want S deepened and W agreed", p)
+	}
+	if len(store.daily["S"]) != len(fmpS) {
+		t.Fatalf("S has %d days, want FMP's %d", len(store.daily["S"]), len(fmpS))
+	}
+}
+
+func TestRunWaitsForAnUnfinishedBackfill(t *testing.T) {
+	store := newFakeStore()
+	store.list("A")
+	store.put("A", bars("2021-03-01", "2021-12-31", func(string) float64 { return 20 }))
+	fmp := &MockFMP{Daily: map[string][]DailyRow{"A": bars("2021-03-01", "2021-12-31", func(string) float64 { return 20 })}}
+	h := testCheck(store, fmp).WithBackfill(true)
+	waits := 0
+	h.wait = func(context.Context, time.Duration) bool { waits++; return waits < 2 }
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // the worker stops during the backfill
+	h.Run(ctx)
+	if _, ok := store.docs[backfillDoc]; !ok {
+		t.Fatal("the backfill should have started")
+	}
+	if _, ok := store.docs[historyCheckDoc]; ok {
+		t.Fatal("no check while the backfill is unfinished")
 	}
 }

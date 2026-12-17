@@ -96,7 +96,11 @@ func TestClosedHourlyRows(t *testing.T) {
 
 type fixedHourly []HourlyRow
 
-func (f fixedHourly) FetchDaily(context.Context, string, int) ([]DailyRow, error) { return nil, nil }
+func (f fixedHourly) FetchDaily(context.Context, string, int) ([]DailyRow, error)   { return nil, nil }
+func (f fixedHourly) FetchDividends(context.Context, string) ([]DividendRow, error) { return nil, nil }
+func (f fixedHourly) FetchDividendCalendar(context.Context, string, string) ([]DividendRow, error) {
+	return nil, nil
+}
 func (f fixedHourly) FetchDailyRange(context.Context, string, string, string) ([]DailyRow, error) {
 	return nil, nil
 }

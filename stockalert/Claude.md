@@ -241,14 +241,21 @@ The recurring engine, separate from the gRPC services:
   add a day to the short list only once it is found in FMP's data and confirmed closed.
 - **A split rewrites the whole history.** When FMP back-adjusts a ticker (a
   split, or a rights issue's smaller adjustment), the jobs' tail check sees the
-  stored bars disagree and download the whole history since 2021-03-01 again,
-  then rebuild every weekly and monthly bar from it
+  stored bars disagree and download FMP's whole history again (from its first
+  bar, which a new ticker also gets), delete the stored days it lacks, and
+  replace every weekly and monthly bar with ones built from it
   (`apps/scheduler/internal/price/history.go`). Until 2026-12 they downloaded only
   the last 750 bars, leaving older bars at the old level: viz's Price sources
   report found 268 such names. A monthly, slow price history check in the worker
   (`history_check.go`, `app_documents` `price_history_check`,
   `PRICE_HISTORY_CHECK=0` off) finds them: it compares each ticker's first
   stored bars with FMP's, and its weekly and monthly closes with its dailies.
+- **Full history** (`reit-viz/docs/one-price-source-plan.md`): the database is
+  being deepened from 2021-03-01 to each ticker's first FMP bar. The worker's
+  one-time backfill (`PRICE_BACKFILL=1`, step 2) does it; until then only new
+  tickers and split rewrites go deeper. Dividends are in `dividends`, and
+  `price_ticker_changes` (statement triggers, migration 025) says which tickers'
+  bars changed when, for a copy to sync from. See `apps/scheduler/CLAUDE.md`.
 - **One bar per week and per month.** `UpsertWeeklyPrice` / `UpsertMonthlyPrice`
   (and alert_service's bulk equivalents) replace the period's bar: they delete
   any other row of the ticker in the same Monday-to-Sunday week or calendar

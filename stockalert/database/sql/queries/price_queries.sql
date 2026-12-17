@@ -302,6 +302,102 @@ ON CONFLICT (ticker, month_ending) DO UPDATE SET
     volume = EXCLUDED.volume,
     updated_at = NOW();
 
+-- One ticker's daily bars in one statement (the worker's writes). A bar
+-- already stored with the same values is left alone, so updated_at (and
+-- price_ticker_changes) only move when a bar changes.
+-- name: BulkUpsertDailyPrices :execrows
+INSERT INTO daily_prices AS p (ticker, date, open, high, low, close, volume, updated_at)
+SELECT sqlc.arg(ticker)::text, unnest(sqlc.arg(dates)::date[]), unnest(sqlc.arg(opens)::float8[]),
+       unnest(sqlc.arg(highs)::float8[]), unnest(sqlc.arg(lows)::float8[]), unnest(sqlc.arg(closes)::float8[]),
+       unnest(sqlc.arg(volumes)::bigint[]), NOW()
+ON CONFLICT (ticker, date) DO UPDATE SET
+    open = EXCLUDED.open,
+    high = EXCLUDED.high,
+    low = EXCLUDED.low,
+    close = EXCLUDED.close,
+    volume = EXCLUDED.volume,
+    updated_at = NOW()
+WHERE (p.open, p.high, p.low, p.close, p.volume)
+      IS DISTINCT FROM (EXCLUDED.open, EXCLUDED.high, EXCLUDED.low, EXCLUDED.close, EXCLUDED.volume);
+
+-- One ticker's rebuilt weekly bars (a whole history written again). Pair it
+-- with DeleteWeeklyPricesNotIn over the same span: that removes any other row,
+-- which keeps one bar per week.
+-- name: BulkUpsertWeeklyPrices :execrows
+INSERT INTO weekly_prices AS p (ticker, week_ending, open, high, low, close, volume, updated_at)
+SELECT sqlc.arg(ticker)::text, unnest(sqlc.arg(week_endings)::date[]), unnest(sqlc.arg(opens)::float8[]),
+       unnest(sqlc.arg(highs)::float8[]), unnest(sqlc.arg(lows)::float8[]), unnest(sqlc.arg(closes)::float8[]),
+       unnest(sqlc.arg(volumes)::bigint[]), NOW()
+ON CONFLICT (ticker, week_ending) DO UPDATE SET
+    open = EXCLUDED.open,
+    high = EXCLUDED.high,
+    low = EXCLUDED.low,
+    close = EXCLUDED.close,
+    volume = EXCLUDED.volume,
+    updated_at = NOW()
+WHERE (p.open, p.high, p.low, p.close, p.volume)
+      IS DISTINCT FROM (EXCLUDED.open, EXCLUDED.high, EXCLUDED.low, EXCLUDED.close, EXCLUDED.volume);
+
+-- name: DeleteWeeklyPricesNotIn :execrows
+DELETE FROM weekly_prices
+WHERE ticker = sqlc.arg(ticker)
+  AND week_ending BETWEEN sqlc.arg(from_date)::date AND sqlc.arg(to_date)::date
+  AND NOT (week_ending = ANY(sqlc.arg(keep)::date[]));
+
+-- name: BulkUpsertMonthlyPrices :execrows
+INSERT INTO monthly_prices AS p (ticker, month_ending, open, high, low, close, volume, updated_at)
+SELECT sqlc.arg(ticker)::text, unnest(sqlc.arg(month_endings)::date[]), unnest(sqlc.arg(opens)::float8[]),
+       unnest(sqlc.arg(highs)::float8[]), unnest(sqlc.arg(lows)::float8[]), unnest(sqlc.arg(closes)::float8[]),
+       unnest(sqlc.arg(volumes)::bigint[]), NOW()
+ON CONFLICT (ticker, month_ending) DO UPDATE SET
+    open = EXCLUDED.open,
+    high = EXCLUDED.high,
+    low = EXCLUDED.low,
+    close = EXCLUDED.close,
+    volume = EXCLUDED.volume,
+    updated_at = NOW()
+WHERE (p.open, p.high, p.low, p.close, p.volume)
+      IS DISTINCT FROM (EXCLUDED.open, EXCLUDED.high, EXCLUDED.low, EXCLUDED.close, EXCLUDED.volume);
+
+-- name: DeleteMonthlyPricesNotIn :execrows
+DELETE FROM monthly_prices
+WHERE ticker = sqlc.arg(ticker)
+  AND month_ending BETWEEN sqlc.arg(from_date)::date AND sqlc.arg(to_date)::date
+  AND NOT (month_ending = ANY(sqlc.arg(keep)::date[]));
+
+-- Each ticker's newest stored daily date: one index probe per ticker.
+-- name: NewestDailyDates :many
+SELECT t.ticker::text AS ticker, d.date
+FROM unnest(sqlc.arg(tickers)::text[]) AS t(ticker)
+CROSS JOIN LATERAL (
+    SELECT dp.date FROM daily_prices dp
+    WHERE dp.ticker = t.ticker
+    ORDER BY dp.date DESC
+    LIMIT 1
+) d;
+
+-- Dividends, any tickers (FMP's per-ticker history or its dividend calendar).
+-- name: BulkUpsertDividends :execrows
+INSERT INTO dividends AS v (ticker, ex_date, amount, dividend, record_date, payment_date, declaration_date, updated_at)
+SELECT unnest(sqlc.arg(tickers)::text[]), unnest(sqlc.arg(ex_dates)::date[]), unnest(sqlc.arg(amounts)::float8[]),
+       unnest(sqlc.arg(declared)::float8[]), unnest(sqlc.arg(record_dates)::date[]), unnest(sqlc.arg(payment_dates)::date[]),
+       unnest(sqlc.arg(declaration_dates)::date[]), NOW()
+ON CONFLICT (ticker, ex_date) DO UPDATE SET
+    amount = EXCLUDED.amount,
+    dividend = EXCLUDED.dividend,
+    record_date = EXCLUDED.record_date,
+    payment_date = EXCLUDED.payment_date,
+    declaration_date = EXCLUDED.declaration_date,
+    updated_at = NOW()
+WHERE (v.amount, v.dividend, v.record_date, v.payment_date, v.declaration_date)
+      IS DISTINCT FROM (EXCLUDED.amount, EXCLUDED.dividend, EXCLUDED.record_date, EXCLUDED.payment_date, EXCLUDED.declaration_date);
+
+-- A ticker's dividends FMP's whole history no longer lists.
+-- name: DeleteDividendsNotIn :execrows
+DELETE FROM dividends
+WHERE ticker = sqlc.arg(ticker)
+  AND NOT (ex_date = ANY(sqlc.arg(keep)::date[]));
+
 -- Bulk price upserts via COPY protocol (used by scheduler price updater).
 
 -- name: CopyDailyPrices :copyfrom

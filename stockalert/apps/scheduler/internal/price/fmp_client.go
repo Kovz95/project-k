@@ -23,7 +23,17 @@ type FMPFetcher interface {
 	// an empty `to` means up to the newest bar).
 	FetchDailyRange(ctx context.Context, ticker, from, to string) ([]DailyRow, error)
 	FetchHourly(ctx context.Context, ticker string) ([]HourlyRow, error)
+	// FetchDividends returns a ticker's whole dividend history.
+	FetchDividends(ctx context.Context, ticker string) ([]DividendRow, error)
+	// FetchDividendCalendar returns every dividend with an ex-dividend date from
+	// `from` through `to`, on every market.
+	FetchDividendCalendar(ctx context.Context, from, to string) ([]DividendRow, error)
 }
+
+// fmpEarliest is a `from` date before any bar FMP has (its oldest, GE's, is
+// 1962): FetchDailyRange(ctx, t, fmpEarliest, "") is a ticker's whole history.
+// FMP's endpoint without a `from` gives only the last five years.
+const fmpEarliest = "1900-01-01"
 
 // FMPClient calls the Financial Modeling Prep API for historical prices.
 // It applies a global rate limit (min interval between requests) and retries on 429.
@@ -53,7 +63,7 @@ func NewFMPClient(apiKey string) *FMPClient {
 func NewFMPClientEvery(apiKey string, interval time.Duration) *FMPClient {
 	return &FMPClient{
 		apiKey:      apiKey,
-		client:      &http.Client{Timeout: 15 * time.Second},
+		client:      &http.Client{Timeout: 30 * time.Second}, // a whole history is up to ~1 MB gzipped
 		minInterval: interval,
 	}
 }
@@ -108,10 +118,58 @@ func (c *FMPClient) FetchDailyRange(ctx context.Context, ticker, from, to string
 }
 
 func (c *FMPClient) fetchDaily(ctx context.Context, ticker string, q url.Values) ([]DailyRow, error) {
-	if c.apiKey == "" {
-		return nil, fmt.Errorf("FMP_API_KEY not set")
+	var out struct {
+		Historical []DailyRow `json:"historical"`
 	}
-	u, _ := url.Parse(fmpBaseURL + "/historical-price-full/" + url.PathEscape(ticker))
+	if err := c.getJSON(ctx, "/historical-price-full/"+url.PathEscape(ticker), q, &out); err != nil {
+		return nil, err
+	}
+	if len(out.Historical) == 0 {
+		return nil, nil
+	}
+	return out.Historical, nil
+}
+
+// DividendRow is one dividend from FMP: Date is the ex-dividend date,
+// AdjDividend the amount adjusted for later splits (as FMP's bars are), Dividend
+// the amount as declared. Symbol is set by the calendar only. FMP leaves an
+// unknown date empty.
+type DividendRow struct {
+	Symbol          string  `json:"symbol"`
+	Date            string  `json:"date"`
+	AdjDividend     float64 `json:"adjDividend"`
+	Dividend        float64 `json:"dividend"`
+	RecordDate      string  `json:"recordDate"`
+	PaymentDate     string  `json:"paymentDate"`
+	DeclarationDate string  `json:"declarationDate"`
+}
+
+// FetchDividends returns a ticker's whole dividend history (none: nil).
+func (c *FMPClient) FetchDividends(ctx context.Context, ticker string) ([]DividendRow, error) {
+	var out struct {
+		Historical []DividendRow `json:"historical"`
+	}
+	if err := c.getJSON(ctx, "/historical-price-full/stock_dividend/"+url.PathEscape(ticker), url.Values{}, &out); err != nil {
+		return nil, err
+	}
+	return out.Historical, nil
+}
+
+// FetchDividendCalendar returns every dividend FMP lists with an ex-dividend
+// date from `from` through `to` ("2006-01-02"), on every market, in one request.
+func (c *FMPClient) FetchDividendCalendar(ctx context.Context, from, to string) ([]DividendRow, error) {
+	var out []DividendRow
+	err := c.getJSON(ctx, "/stock_dividend_calendar", url.Values{"from": {from}, "to": {to}}, &out)
+	return out, err
+}
+
+// getJSON requests path (under fmpBaseURL) with q and decodes the JSON answer
+// into out, on the client's pace, retrying a 429.
+func (c *FMPClient) getJSON(ctx context.Context, path string, q url.Values, out any) error {
+	if c.apiKey == "" {
+		return fmt.Errorf("FMP_API_KEY not set")
+	}
+	u, _ := url.Parse(fmpBaseURL + path)
 	q.Set("apikey", c.apiKey)
 	u.RawQuery = q.Encode()
 
@@ -121,7 +179,7 @@ func (c *FMPClient) fetchDaily(ctx context.Context, ticker string, q url.Values)
 		c.rateLimit()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		resp, err := c.client.Do(req)
 		if err != nil {
@@ -147,20 +205,11 @@ func (c *FMPClient) fetchDaily(ctx context.Context, ticker string, q url.Values)
 			break
 		}
 
-		var out struct {
-			Historical []DailyRow `json:"historical"`
-		}
-		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-			_ = resp.Body.Close()
-			return nil, err
-		}
+		err = json.NewDecoder(resp.Body).Decode(out)
 		_ = resp.Body.Close()
-		if len(out.Historical) == 0 {
-			return nil, nil
-		}
-		return out.Historical, nil
+		return err
 	}
-	return nil, lastErr
+	return lastErr
 }
 
 // FetchHourly fetches hourly (1h) historical chart for a ticker.

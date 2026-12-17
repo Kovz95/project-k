@@ -99,6 +99,17 @@ type DailyPrice struct {
 	UpdatedAt pgtype.Timestamptz
 }
 
+type Dividend struct {
+	Ticker          string
+	ExDate          pgtype.Date
+	Amount          float64
+	Dividend        pgtype.Float8
+	RecordDate      pgtype.Date
+	PaymentDate     pgtype.Date
+	DeclarationDate pgtype.Date
+	UpdatedAt       pgtype.Timestamptz
+}
+
 type FuturesMetadatum struct {
 	Symbol           string
 	Name             pgtype.Text
@@ -214,6 +225,13 @@ type PortfolioPair struct {
 type PortfolioStock struct {
 	PortfolioID string
 	Ticker      string
+}
+
+type PriceTickerChange struct {
+	Ticker         string
+	ChangedAt      pgtype.Timestamptz
+	DeletedAt      pgtype.Timestamptz
+	HistoryVersion int64
 }
 
 type ScannerPreset struct {

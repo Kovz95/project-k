@@ -68,6 +68,37 @@ CREATE TABLE IF NOT EXISTS monthly_prices (
 CREATE INDEX IF NOT EXISTS idx_monthly_prices_ticker_month
     ON monthly_prices (ticker, month_ending DESC);
 
+-- Per ticker, when its stored daily, weekly or monthly bars or its dividends last
+-- changed (migration 025). Written only by the statement triggers in migration
+-- 025, never by code. A copy of the prices (viz's mirror) reads the tickers
+-- changed since its last sync, then their rows with a newer updated_at; a ticker
+-- whose history_version moved lost rows, and is fetched again whole.
+CREATE TABLE IF NOT EXISTS price_ticker_changes (
+    ticker          TEXT        PRIMARY KEY,
+    changed_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    deleted_at      TIMESTAMPTZ,
+    history_version BIGINT      NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_price_ticker_changes_changed
+    ON price_ticker_changes (changed_at);
+
+-- FMP's dividend history (migration 025): one row per ticker and ex-dividend
+-- date. amount is FMP's adjDividend, split-adjusted like its bars; dividend is
+-- the amount as declared. Adjusted closes are worked out from these on read,
+-- never stored (FMP re-adjusts every past adjClose at each dividend).
+CREATE TABLE IF NOT EXISTS dividends (
+    ticker           TEXT             NOT NULL,
+    ex_date          DATE             NOT NULL,
+    amount           DOUBLE PRECISION NOT NULL,
+    dividend         DOUBLE PRECISION,
+    record_date      DATE,
+    payment_date     DATE,
+    declaration_date DATE,
+    updated_at       TIMESTAMPTZ      DEFAULT NOW(),
+    PRIMARY KEY (ticker, ex_date)
+);
+
 
 CREATE TABLE IF NOT EXISTS ticker_metadata (
     ticker          TEXT PRIMARY KEY,
