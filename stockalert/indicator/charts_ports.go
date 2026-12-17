@@ -92,36 +92,15 @@ func Drawdown(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 		return nil, fmt.Errorf("drawdown timeperiod must be >= 2, got %d", window)
 	}
 	x := resolveInput(data, params)
+	hi := slidingMax(x, window)
 	out := make([]float64, len(x))
 	for i := range x {
 		out[i] = math.NaN()
-		if math.IsNaN(x[i]) {
-			continue
-		}
-		hi := math.Inf(-1)
-		for j := max(0, i-window+1); j <= i; j++ {
-			if !math.IsNaN(x[j]) && x[j] > hi {
-				hi = x[j]
-			}
-		}
-		if hi > 0 {
-			out[i] = (x[i]/hi - 1) * 100
+		if !math.IsNaN(x[i]) && hi[i] > 0 {
+			out[i] = (x[i]/hi[i] - 1) * 100
 		}
 	}
 	return out, nil
-}
-
-// pathOf: the sum of the absolute bar-to-bar changes over the period ending at i (period changes), or NaN.
-func pathOf(x []float64, i, period int) float64 {
-	path := 0.0
-	for j := i - period + 1; j <= i; j++ {
-		d := x[j] - x[j-1]
-		if math.IsNaN(d) {
-			return math.NaN()
-		}
-		path += math.Abs(d)
-	}
-	return path
 }
 
 // EfficiencyRatio: Kaufman's efficiency ratio, the net move over timeperiod bars (20) ÷ the path it took (the sum of the
@@ -132,13 +111,14 @@ func EfficiencyRatio(data *OHLCV, params map[string]interface{}) ([]float64, err
 		return nil, fmt.Errorf("efficiency_ratio timeperiod must be >= 2, got %d", period)
 	}
 	x := resolveInput(data, params)
+	absd := absChanges(x)
 	out := make([]float64, len(x))
 	for i := range x {
 		out[i] = math.NaN()
 		if i < period {
 			continue
 		}
-		path := pathOf(x, i, period)
+		path := pathAt(absd, i, period)
 		if path > 0 {
 			out[i] = math.Abs(x[i]-x[i-period]) / path
 		}
@@ -154,36 +134,21 @@ func VHF(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 		return nil, fmt.Errorf("vhf timeperiod must be >= 2, got %d", period)
 	}
 	x := resolveInput(data, params)
+	absd := absChanges(x)
+	his, los := slidingMax(x, period), slidingMin(x, period)
 	out := make([]float64, len(x))
 	for i := range x {
 		out[i] = math.NaN()
 		if i < period {
 			continue
 		}
-		path := pathOf(x, i, period)
+		path := pathAt(absd, i, period) // NaN when the window holds a NaN, so the high and low below are of real bars
 		if !(path > 0) {
 			continue
 		}
-		hi, lo := math.Inf(-1), math.Inf(1)
-		for j := i - period + 1; j <= i; j++ {
-			hi = math.Max(hi, x[j])
-			lo = math.Min(lo, x[j])
-		}
-		out[i] = (hi - lo) / path
+		out[i] = (his[i] - los[i]) / path
 	}
 	return out, nil
-}
-
-// windowOf: the input's timeperiod bars ending at i, false when one is NaN.
-func windowOf(x []float64, i, window int, buf []float64) ([]float64, bool) {
-	buf = buf[:0]
-	for j := i - window + 1; j <= i; j++ {
-		if math.IsNaN(x[j]) {
-			return buf, false
-		}
-		buf = append(buf, x[j])
-	}
-	return buf, true
 }
 
 func statWindow(params map[string]interface{}, name string, least int) (int, error) {
@@ -198,23 +163,12 @@ func statWindow(params map[string]interface{}, name string, least int) (int, err
 // smoothing): the share of the window's other bars at or below the bar itself, 0–100. NaN where the window has one.
 func rankInWindow(x []float64, window int) []float64 {
 	out := make([]float64, len(x))
+	var w sortedWindow
 	for i := range x {
 		out[i] = math.NaN()
-		if i < window-1 {
-			continue
-		}
-		below, ok := 0, true
-		for j := i - window + 1; j <= i; j++ {
-			if math.IsNaN(x[j]) {
-				ok = false
-				break
-			}
-			if x[j] <= x[i] {
-				below++
-			}
-		}
-		if ok {
-			out[i] = float64(below-1) / float64(window-1) * 100
+		w.slide(x, i, window)
+		if i >= window-1 && w.nans == 0 {
+			out[i] = float64(w.upper(x[i])-1) / float64(window-1) * 100
 		}
 	}
 	return out
@@ -228,22 +182,15 @@ func MinMaxNorm(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 		return nil, err
 	}
 	x := resolveInput(data, params)
+	nans := nanCounts(x)
+	los, his := slidingMin(x, window), slidingMax(x, window)
 	out := make([]float64, len(x))
-	buf := make([]float64, 0, window)
 	for i := range x {
 		out[i] = math.NaN()
-		if i < window-1 {
+		if i < window-1 || hasNaN(nans, i-window+1, i) {
 			continue
 		}
-		w, ok := windowOf(x, i, window, buf)
-		if !ok {
-			continue
-		}
-		lo, hi := math.Inf(1), math.Inf(-1)
-		for _, v := range w {
-			lo, hi = math.Min(lo, v), math.Max(hi, v)
-		}
-		if hi > lo {
+		if lo, hi := los[i], his[i]; hi > lo {
 			out[i] = (x[i] - lo) / (hi - lo) * 100
 		}
 	}
@@ -259,17 +206,14 @@ func IQRPosition(data *OHLCV, params map[string]interface{}) ([]float64, error) 
 	}
 	x := resolveInput(data, params)
 	out := make([]float64, len(x))
-	buf := make([]float64, 0, window)
+	var w sortedWindow
 	for i := range x {
 		out[i] = math.NaN()
-		if i < window-1 {
+		w.slide(x, i, window)
+		if i < window-1 || w.nans > 0 {
 			continue
 		}
-		w, ok := windowOf(x, i, window, buf)
-		if !ok {
-			continue
-		}
-		q1, q3 := percentileOf(w, 25, "linear"), percentileOf(w, 75, "linear")
+		q1, q3 := percentileSorted(w.s, 25, "linear"), percentileSorted(w.s, 75, "linear")
 		if iqr := q3 - q1; iqr > 0 {
 			out[i] = (x[i] - q1) / iqr * 100
 		}
@@ -311,18 +255,15 @@ func PctlDispersion(data *OHLCV, params map[string]interface{}) ([]float64, erro
 	upper, lower := clamp(paramFloat(params, "upper", 90)), clamp(paramFloat(params, "lower", 10))
 	x := resolveInput(data, params)
 	out := make([]float64, len(x))
-	buf := make([]float64, 0, window)
+	var w sortedWindow
 	for i := range x {
 		out[i] = math.NaN()
-		if i < window-1 {
+		w.slide(x, i, window)
+		if i < window-1 || w.nans > 0 {
 			continue
 		}
-		w, ok := windowOf(x, i, window, buf)
-		if !ok {
-			continue
-		}
-		width := percentileOf(w, upper, "linear") - percentileOf(w, lower, "linear")
-		if med := percentileOf(w, 50, "linear"); med > 0 {
+		width := percentileSorted(w.s, upper, "linear") - percentileSorted(w.s, lower, "linear")
+		if med := percentileSorted(w.s, 50, "linear"); med > 0 {
 			out[i] = width / med * 100
 		} else {
 			out[i] = width
@@ -404,38 +345,47 @@ func regWindow(params map[string]interface{}, name string, def, least int) (int,
 	return window, nil
 }
 
-// regLine: Charts' least-squares line of the window ending at i against bar number (computeRegSlope and
-// computeRegResidual): its slope per bar, the window's mean, Σ(k − k̄)(y − ȳ), Σ(k − k̄)² and Σ(y − ȳ)².
-func regLine(x []float64, i, window int) (b, my, cov, varI, ssy float64) {
-	from := i - window + 1
+// regFit: what Charts' least-squares line of a window against bar number (computeRegSlope and computeRegResidual)
+// reads that doesn't depend on the window's values: each bar's bar number less the middle one, and Σ of their squares.
+type regFit struct {
+	dk   []float64
+	varI float64
+}
+
+func newRegFit(window int) regFit {
 	mi := float64(window-1) / 2
-	for k := 0; k < window; k++ {
-		varI += (float64(k) - mi) * (float64(k) - mi)
+	f := regFit{dk: make([]float64, window)}
+	for k := range f.dk {
+		f.dk[k] = float64(k) - mi
+		f.varI += (float64(k) - mi) * (float64(k) - mi)
 	}
-	for k := 0; k < window; k++ {
-		my += x[from+k]
-	}
-	my /= float64(window)
-	for k := 0; k < window; k++ {
-		dy := x[from+k] - my
-		cov += (float64(k) - mi) * dy
-		ssy += dy * dy
-	}
-	return cov / varI, my, cov, varI, ssy
+	return f
+}
+
+// regLine: the line of one window's values xs: its slope per bar, the window's mean, Σ(k − k̄)(y − ȳ), Σ(k − k̄)² and
+// Σ(y − ȳ)².
+type regLine struct{ b, my, cov, varI, ssy float64 }
+
+func (f regFit) line(xs []float64) regLine {
+	my := sumInOrder(xs) / float64(len(xs))
+	cov, ssy := weightedCentered(f.dk, xs, my)
+	return regLine{b: cov / f.varI, my: my, cov: cov, varI: f.varI, ssy: ssy}
 }
 
 // regSeries runs one of the regression lines' readings over the input.
-func regSeries(data *OHLCV, params map[string]interface{}, name string, read func(x []float64, i, window int, isLog bool) float64) ([]float64, error) {
+func regSeries(data *OHLCV, params map[string]interface{}, name string, read func(l regLine, x []float64, i, window int, isLog bool) float64) ([]float64, error) {
 	window, err := regWindow(params, name, 63, 10)
 	if err != nil {
 		return nil, err
 	}
 	x, isLog := logOrRaw(resolveInput(data, params))
+	nans := nanCounts(x)
+	fit := newRegFit(window)
 	out := make([]float64, len(x))
 	for i := range x {
 		out[i] = math.NaN()
-		if i >= window-1 && noNaN(x, i-window+1, i) {
-			out[i] = read(x, i, window, isLog)
+		if i >= window-1 && !hasNaN(nans, i-window+1, i) {
+			out[i] = read(fit.line(x[i-window+1:i+1]), x, i, window, isLog)
 		}
 	}
 	return out, nil
@@ -445,8 +395,8 @@ func regSeries(data *OHLCV, params map[string]interface{}, name string, read fun
 // year, held to ±1000 (a series that isn't above 0 throughout: its own units a year). Charts' Regression Slope + R²'s
 // slope. 252 on every timeframe, as Charts annualises: on weekly bars it is a relative number.
 func RegSlope(data *OHLCV, params map[string]interface{}) ([]float64, error) {
-	return regSeries(data, params, "reg_slope", func(x []float64, i, window int, isLog bool) float64 {
-		b, _, _, _, _ := regLine(x, i, window)
+	return regSeries(data, params, "reg_slope", func(l regLine, _ []float64, _, _ int, isLog bool) float64 {
+		b := l.b
 		ann := b * 252
 		if isLog {
 			ann = (math.Exp(b*252) - 1) * 100
@@ -460,8 +410,8 @@ func RegSlope(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 
 // RegR2: how well that line fits, R² from 0 to 1 (0 on a flat window). Charts' Regression Slope + R²'s R².
 func RegR2(data *OHLCV, params map[string]interface{}) ([]float64, error) {
-	return regSeries(data, params, "reg_r2", func(x []float64, i, window int, isLog bool) float64 {
-		b, _, cov, varI, ssy := regLine(x, i, window)
+	return regSeries(data, params, "reg_r2", func(l regLine, _ []float64, _, _ int, isLog bool) float64 {
+		b, cov, varI, ssy := l.b, l.cov, l.varI, l.ssy
 		ann := b * 252
 		if isLog {
 			ann = math.Exp(b*252) - 1
@@ -480,8 +430,8 @@ func RegR2(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 // RegResidual: how far the close sits from that line's value on the bar, in % (a series that isn't above 0
 // throughout: in its own units). 0 = on the trend. Charts' Regression Residual.
 func RegResidual(data *OHLCV, params map[string]interface{}) ([]float64, error) {
-	return regSeries(data, params, "reg_residual", func(x []float64, i, window int, isLog bool) float64 {
-		b, my, _, _, _ := regLine(x, i, window)
+	return regSeries(data, params, "reg_residual", func(l regLine, x []float64, i, window int, isLog bool) float64 {
+		b, my := l.b, l.my
 		mi := float64(window-1) / 2
 		resid := x[i] - (my + b*(float64(window-1)-mi))
 		if isLog {
@@ -500,31 +450,41 @@ func Hurst(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 		return nil, err
 	}
 	x, _ := logOrRaw(resolveInput(data, params))
+	nans := nanCounts(x)
 	taus := []int{1, 2, 4, 8, 16}
+	// Each distance's squared changes, worked out once, not once per window that holds them.
+	sq := make([][]float64, len(taus))
+	for t, tau := range taus {
+		sq[t] = make([]float64, len(x))
+		for j := tau; j < len(x); j++ {
+			d := x[j] - x[j-tau]
+			sq[t][j] = d * d
+		}
+	}
+	logTau := make([]float64, len(taus))
+	for t, tau := range taus {
+		logTau[t] = math.Log(float64(tau))
+	}
 	out := make([]float64, len(x))
 	lt, ls := make([]float64, 0, len(taus)), make([]float64, 0, len(taus))
 	for i := range x {
 		out[i] = math.NaN()
-		if i < window-1 || !noNaN(x, i-window+1, i) {
+		if i < window-1 || hasNaN(nans, i-window+1, i) {
 			continue
 		}
 		from := i - window + 1
 		lt, ls = lt[:0], ls[:0]
-		for _, tau := range taus {
-			n, ss := 0, 0.0
-			for j := from + tau; j <= i; j++ {
-				d := x[j] - x[j-tau]
-				n++
-				ss += d * d
-			}
+		for t, tau := range taus {
+			n := i - (from + tau) + 1
 			if n < 8 {
 				continue
 			}
+			ss := sumInOrder(sq[t][from+tau : i+1])
 			vard := ss / float64(n)
 			if vard <= 0 {
 				continue
 			}
-			lt = append(lt, math.Log(float64(tau)))
+			lt = append(lt, logTau[t])
 			ls = append(ls, 0.5*math.Log(vard))
 		}
 		if len(lt) < 3 {
@@ -561,24 +521,22 @@ func HalfLife(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 		return nil, err
 	}
 	x, _ := logOrRaw(resolveInput(data, params))
+	nans := nanCounts(x)
+	dy := make([]float64, len(x)) // each bar's change, x[j] − x[j−1]
+	for j := 1; j < len(x); j++ {
+		dy[j] = x[j] - x[j-1]
+	}
 	out := make([]float64, len(x))
 	for i := range x {
 		out[i] = math.NaN()
-		if i < window || !noNaN(x, i-window, i) {
+		if i < window || hasNaN(nans, i-window, i) {
 			continue
 		}
-		sx, sy := 0.0, 0.0
-		for j := i - window + 1; j <= i; j++ {
-			sx += x[j-1]
-			sy += x[j] - x[j-1]
-		}
+		xs := x[i-window : i]                // the bar before each of the window's bars
+		ds := dy[i-window+1 : i+1][:len(xs)] // and each one's change from it
+		sx, sy := sum2InOrder(xs, ds)
 		mx, my := sx/float64(window), sy/float64(window)
-		cov, varx := 0.0, 0.0
-		for j := i - window + 1; j <= i; j++ {
-			dx := x[j-1] - mx
-			cov += dx * (x[j] - x[j-1] - my)
-			varx += dx * dx
-		}
+		cov, varx, _ := centeredSums(xs, mx, ds, my)
 		if varx <= 0 {
 			continue
 		}
@@ -693,25 +651,18 @@ func Autocorr(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	default:
 		return nil, fmt.Errorf("autocorr source must be 'returns', 'rsi' or 'rsi_change', got %q", src)
 	}
+	nans := nanCounts(s)
 	out := make([]float64, len(s))
 	for i := range s {
 		out[i] = math.NaN()
-		if i < window-1 || !noNaN(s, i-window+1, i) {
+		if i < window-1 || hasNaN(nans, i-window+1, i) {
 			continue
 		}
-		sumX, sumY := 0.0, 0.0
-		for j := i - pairs + 1; j <= i; j++ {
-			sumX += s[j-lag]
-			sumY += s[j]
-		}
+		xs := s[i-pairs+1-lag : i+1-lag]   // each pair's earlier bar
+		ys := s[i-pairs+1 : i+1][:len(xs)] // and its later one
+		sumX, sumY := sum2InOrder(xs, ys)
 		meanX, meanY := sumX/float64(pairs), sumY/float64(pairs)
-		cov, varX, varY := 0.0, 0.0, 0.0
-		for j := i - pairs + 1; j <= i; j++ {
-			dx, dy := s[j-lag]-meanX, s[j]-meanY
-			cov += dx * dy
-			varX += dx * dx
-			varY += dy * dy
-		}
+		cov, varX, varY := centeredSums(xs, meanX, ys, meanY)
 		if denom := math.Sqrt(varX * varY); denom == 0 {
 			out[i] = 0
 		} else {
@@ -910,10 +861,16 @@ func FracDiff(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 		return out, nil
 	}
 	w := fracDiffWeights(d, len(x))
-	for i := len(w) - 1; i < len(x); i++ {
+	n := len(x)
+	back := make([]float64, n) // the series backwards, so each bar's weighted sum reads it in one forward run
+	for m := range back {
+		back[m] = x[n-1-m]
+	}
+	for i := len(w) - 1; i < n; i++ {
+		xs := back[n-1-i:][:len(w)] // xs[j] = x[i−j]
 		dot := 0.0
 		for j, wj := range w {
-			dot += wj * x[i-j]
+			dot += wj * xs[j]
 		}
 		if !math.IsInf(dot, 0) {
 			out[i] = dot

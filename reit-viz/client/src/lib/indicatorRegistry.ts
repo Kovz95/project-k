@@ -41,30 +41,23 @@ import {
   responseSourceLabel,
   type ResponseAnalogOut,
 } from "./responseAnalog";
+// The indicators are the alert engine's (./engine/charts, one-indicator-library-plan.md step 3). The ones still read
+// from Charts' TypeScript below draw something the engine doesn't give yet (a trend to colour by, Aroon's two lines,
+// TD's marks, smoothed percentile bands): step 3's second part.
 import {
   computeADX,
   computeCCI,
   computeWilliamsR,
-  computeAroon,
-  computeSupertrend,
-  computePSAR,
   computeKeltner,
   computeDonchian,
-  computeIchimoku,
   computeSlowStochastic,
   computeMADistance,
   computeRollingAutocorr,
-  type AutocorrSource,
-} from "./indicators";
-import {
   computeRollingZScore,
   computeRollingPercentile,
-  computePercentRankBands,
-  type SmoothType,
   computeChoppiness,
   computeVHF,
   computeVortex,
-  computeTTMSqueeze,
   computeRealizedVol,
   computeRollingDrawdown,
   computeBollingerPctB,
@@ -85,10 +78,22 @@ import {
   computePersistence,
   computeRankRoc,
   computePctileDispersion,
-  computeTDSequential,
   computeTDST,
   computeDeMarker,
   computeTDREI,
+} from "./engine/charts";
+import {
+  computeAroon,
+  computeSupertrend,
+  computePSAR,
+  computeIchimoku,
+  type AutocorrSource,
+} from "./indicators";
+import {
+  computePercentRankBands,
+  type SmoothType,
+  computeTTMSqueeze,
+  computeTDSequential,
 } from "./quantIndicators";
 import {
   computeMacdSr,

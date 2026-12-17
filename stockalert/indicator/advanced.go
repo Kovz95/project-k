@@ -72,49 +72,33 @@ func FRAMA(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	// computes the same (reit-viz/client/src/lib/maEngine.ts framaSeries).
 	prevDimen := 1.0
 
+	// Each half's high and low by sliding windows (window.go): the first half is the len1 bars before the bar, the second
+	// the length − len1 before those.
+	his1, los1 := slidingMax(data.High, len1), slidingMin(data.Low, len1)
+	his2, los2 := slidingMax(data.High, length-len1), slidingMin(data.Low, length-len1)
+
 	for i := length; i < n; i++ {
 		// First half period
-		h1 := math.Inf(-1)
-		l1 := math.Inf(1)
-		for j := i - len1; j < i; j++ {
-			if data.High[j] > h1 {
-				h1 = data.High[j]
-			}
-			if data.Low[j] < l1 {
-				l1 = data.Low[j]
-			}
-		}
+		h1, l1 := his1[i-1], los1[i-1]
 		n1 := 0.0
 		if len1 > 0 {
 			n1 = (h1 - l1) / float64(len1)
 		}
 
 		// Second half period
-		h2 := math.Inf(-1)
-		l2 := math.Inf(1)
-		for j := i - length; j < i-len1; j++ {
-			if data.High[j] > h2 {
-				h2 = data.High[j]
-			}
-			if data.Low[j] < l2 {
-				l2 = data.Low[j]
-			}
-		}
+		h2, l2 := his2[i-len1-1], los2[i-len1-1]
 		n2 := 0.0
 		if len1 > 0 {
 			n2 = (h2 - l2) / float64(len1)
 		}
 
-		// Full period
-		h3 := math.Inf(-1)
-		l3 := math.Inf(1)
-		for j := i - length; j < i; j++ {
-			if data.High[j] > h3 {
-				h3 = data.High[j]
-			}
-			if data.Low[j] < l3 {
-				l3 = data.Low[j]
-			}
+		// Full period: the two halves together
+		h3, l3 := h2, l2
+		if h1 > h3 {
+			h3 = h1
+		}
+		if l1 < l3 {
+			l3 = l1
 		}
 		n3 := 0.0
 		if length > 0 {

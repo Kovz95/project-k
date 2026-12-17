@@ -23,27 +23,37 @@ import { labelsOnFor, type LabelsMode, resolveGridLines, minorGridColorFor } fro
 import { MinorGridPrimitive } from "@/lib/minorGridPrimitive";
 import TransformPicker from "@/components/TransformPicker";
 import { seriesUnitMetric, formatSeriesValue } from "@/components/DataTable";
-import { candleMaOptions, computeMaByType, type MaOptions, type MaType } from "@/lib/maEngine";
+import { candleMaOptions, type MaOptions, type MaType } from "@/lib/maEngine";
+// Charts' indicators are the alert engine's (lib/engine/charts, one-indicator-library-plan.md step 3).
 import {
+  computeMaByType,
   computeSMA,
   computeEMA,
   computeHMA,
   computeRSI,
   computeMACD,
-  computeMeanAndStdBands,
   computeRollingMeanBands,
-  computeHeikinAshi,
-  computeHASignals,
   computeBollingerBands,
   computeROC,
   computeStochastic,
+  atrLine,
+  obvLine,
+  stochLines,
+  vwapLine,
+  rollingZScoreOfSeries,
+  rollingPercentileOfSeries,
+} from "@/lib/engine/charts";
+import { useChartsEngineRev } from "@/lib/engine/chartsRev";
+import {
+  computeMeanAndStdBands,
+  computeHeikinAshi,
+  computeHASignals,
   rollingAutocorrOfSeries,
 } from "@/lib/indicators";
-import { atrLine, candlesUnder, hasVolume, indicatorBars, obvLine, sourceNote, stochLines, vwapLine, VWAP_PERIOD } from "@/lib/candleIndicators";
+import { candlesUnder, hasVolume, indicatorBars, sourceNote, VWAP_PERIOD } from "@/lib/candleIndicators";
 import { closeRatioPair, indicatorCandles, isRatioCandles, keepRatioTag } from "@/lib/ratioCandles";
 import { useAlertSeriesRev } from "@/stock-alerts/viz/alert-series/alert-series";
 import type { HASmoothConfig, OhlcBar } from "@/lib/indicators";
-import { rollingZScoreOfSeries, rollingPercentileOfSeries } from "@/lib/quantIndicators";
 import {
   PANE_INDICATORS,
   OVERLAY_INDICATORS,
@@ -1325,6 +1335,7 @@ function SubIndicatorChart({
   const setTx = (s: SubTransformSetting) => (onTransformSetting ? onTransformSetting(s) : setLocalTransform(s));
   // An Alert indicator pane draws again when the engine's answer arrives (stock-alerts/viz/alert-series).
   const alertRev = useAlertSeriesRev(indKey === ALERT_EXPR_ID);
+  const engineRev = useChartsEngineRev(); // draws again once the indicator engine is on
 
   // Create chart + populate data (recreated when deps change)
   useEffect(() => {
@@ -2285,7 +2296,7 @@ function SubIndicatorChart({
       chartRef.current = null;
       try { chart.remove(); } catch {}
     };
-  }, [closeData, ohlcBars, ownCandles, fullDates, spacerTimes, activeIndicators, type, indKey, instances, freqSources, baseLabel, lookbackEntries, parentChart, IC, gridColor, gridVertColor, gridMinorColor, frequency, overlayDef, sourceData, sourceLineLabel, onPrimaryData, subTransform, subTransformWindow, supplied, alertRev]);
+  }, [closeData, ohlcBars, ownCandles, fullDates, spacerTimes, activeIndicators, type, indKey, instances, freqSources, baseLabel, lookbackEntries, parentChart, IC, gridColor, gridVertColor, gridMinorColor, frequency, overlayDef, sourceData, sourceLineLabel, onPrimaryData, subTransform, subTransformWindow, supplied, alertRev, engineRev]);
 
   // Toolbar "Labels"/"Px line" state applied to the LIVE series (no rebuild):
   // runs after the creation effect (definition order) so a fresh chart gets
@@ -2514,6 +2525,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   const indicatorSeriesRef = useRef<ISeriesApi<any>[]>([]);
   // Alert indicators on the candles draw again when the engine's answer arrives (stock-alerts/viz/alert-series).
   const alertOverlayRev = useAlertSeriesRev(getInstances(activeIndicators, ALERT_EXPR_PRICE_ID).length > 0);
+  const engineRev = useChartsEngineRev(); // draws again once the indicator engine is on
   // Hover lookback-window primitive. The main series persists across
   // indicator re-renders, so the primitive must be explicitly detached from
   // its anchor before each re-render (unlike overlay-series primitives that
@@ -5852,7 +5864,7 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
         data: seriesPoints(s),
       })));
     }
-  }, [paneSeries, freqPaneSeries, ohlcData, freqOhlcData, paneFreq, seriesFreqEff, activeTicker, compare, chartConfig, activeIndicators, alertOverlayRev, chartReady, earningsDates, exDivDates, macroEventLines, fyBoundaryLines, heldFrom, dataTransform, zScoreWindow, showQuarterShading, regimeBands, colorByData, IC, IC_W, IC_S, IC_O, IC_G, detectorOhlc, autoTrendlineResults, tvAnchorIdx, tvAnchorDate, srLevelResults, fibLevelResults, patternResults, patternBars, keyBreakMarkers, keyLinesOnly]);
+  }, [paneSeries, freqPaneSeries, ohlcData, freqOhlcData, paneFreq, seriesFreqEff, activeTicker, compare, chartConfig, activeIndicators, alertOverlayRev, engineRev, chartReady, earningsDates, exDivDates, macroEventLines, fyBoundaryLines, heldFrom, dataTransform, zScoreWindow, showQuarterShading, regimeBands, colorByData, IC, IC_W, IC_S, IC_O, IC_G, detectorOhlc, autoTrendlineResults, tvAnchorIdx, tvAnchorDate, srLevelResults, fibLevelResults, patternResults, patternBars, keyBreakMarkers, keyLinesOnly]);
 
   // Toolbar "Labels" toggle: hide/show the right-axis last-value badges +
   // price lines on every series in this pane. Runs AFTER the render effect

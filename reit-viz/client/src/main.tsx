@@ -15,6 +15,9 @@ import "./lib/theme"; // keeps the <html> dark/light class in sync after the ind
 import { installFreezeRecorder } from "./lib/freezeRecorder";
 import { API_BASE } from "./lib/queryClient";
 import { installClassOverrideSync } from "./lib/classOverrideSync";
+import { startChartsEngine } from "./lib/engine/chartsBoot";
+import { isPhoneApp } from "./lib/phoneApp";
+import { isInboxPopout } from "./lib/popout";
 
 // Auto-recover tabs left open across a deploy: each deploy replaces the
 // hashed asset chunks, so a stale tab's next lazy import 404s (and the SPA
@@ -82,4 +85,12 @@ startDataRefreshWatch();
 // Reclassifications refresh pages already built (lib/classOverrideSync).
 installClassOverrideSync();
 
-createRoot(document.getElementById("root")!).render(<App />);
+// Charts' indicators are the alert engine's (lib/engine/charts, docs/one-indicator-library-plan.md step 3). It loads
+// while the page starts, and the first render waits for it at most half a second (the plan's G1: first load no more
+// than 0.5 s slower), so charts draw the engine's numbers from the start; one that drew before it arrived draws again
+// (useChartsEngineRev). The phone app and the Inbox pop-out draw no indicators and don't load it.
+const ENGINE_WAIT_MS = 500;
+const engine = isPhoneApp || isInboxPopout ? Promise.resolve() : startChartsEngine();
+void Promise.race([engine, new Promise((r) => setTimeout(r, ENGINE_WAIT_MS))]).then(() => {
+  createRoot(document.getElementById("root")!).render(<App />);
+});

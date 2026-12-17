@@ -11,7 +11,7 @@ import { LineSeries, LineStyle } from "lightweight-charts";
 import type { IChartApi, ISeriesApi, Time, LineWidth } from "lightweight-charts";
 import type { ActiveIndicators, MaLine, MaKey } from "@/components/ChartPane";
 import { getMaLines, PANE_OVERLAY_TYPES, subChartSourceLabel, sourceLabelOf } from "@/components/ChartPane";
-import { computeMaByType, type MaType } from "@/lib/maEngine";
+import type { MaType } from "@/lib/maEngine";
 import { ALL_REGISTRY_INDICATORS, resolveParams, resampleIndicatorBars } from "@/lib/indicatorRegistry";
 import { getInstances, effGroup, subChartKeyFor, type IndicatorInstance } from "@/lib/indicatorInstances";
 import { INDICATOR_COLORS } from "@/lib/chartColors";
@@ -21,22 +21,23 @@ import { computeFractalTrendlines, resampleWeekly, resampleMonthly } from "@/lib
 import { detectTrendlines, detectTrendlinesAsOf, TrendlinesPanel as TRENDLINE_CFG } from "@/lib/trendlines";
 import { detectSRLevels, DEFAULT_SR_CONFIG } from "@/lib/srLevels";
 import { FIB_RETRACEMENTS, FIB_EXTENSIONS, computeFibSwing } from "@/lib/fibAnalysis";
+// The indicators are the alert engine's (lib/engine/charts, one-indicator-library-plan.md step 3).
 import {
+  computeMaByType,
   computeSMA,
   computeEMA,
   computeHMA,
   computeRSI,
   computeMACD,
-  computeMeanAndStdBands,
   computeRollingMeanBands,
   computeBollingerBands,
   computeROC,
   computeStochastic,
   computeATR,
-  computeOBV,
-  rollingAutocorrOfSeries,
-} from "@/lib/indicators";
-import { rollingZScoreOfSeries, rollingPercentileOfSeries } from "@/lib/quantIndicators";
+  rollingZScoreOfSeries,
+  rollingPercentileOfSeries,
+} from "@/lib/engine/charts";
+import { computeMeanAndStdBands, computeOBV, rollingAutocorrOfSeries } from "@/lib/indicators";
 import {
   tagLine, collectLines, seriesPoints, pickSourceLine, isRegOverlayType, regOverlayDef, regOverlayTag,
   regOverlayParams, lineBars, overlayDepth, type PublishedLine,

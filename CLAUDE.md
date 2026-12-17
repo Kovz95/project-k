@@ -417,7 +417,7 @@ trading night by comparing every pair, with each stock's own reading against cas
 
 `reit-viz/docs/one-indicator-library-plan.md`. The alert engine (`stockalert/indicator`, `stockalert/expr`) is also built
 as WebAssembly for viz, so that Charts, the research pages and viz's server jobs compute every indicator with it, not
-with copies. Step 2 (the bridge) is done; nothing reads it yet.
+with copies. Step 2 (the bridge) is done, and step 3 part 1 puts Charts' plain-line indicators on it.
 - `stockalert/apps/engine_wasm` is the module: `engine.go` is portable and tested natively, `engine_js.go` is the
   browser's door.
 - `reit-viz/scripts/build-engine.mjs` builds `client/src/lib/engine/engine.wasm` and copies Go's `wasm_exec.js` (both
@@ -428,14 +428,30 @@ with copies. Step 2 (the bridge) is done; nothing reads it yet.
   NaN. Start the engine once per thread: `engineReady()` (`./browser`) in the browser and workers, `engineReadyNode()`
   (`server/engine.ts`) in Node. Its heap is capped at 40 MB a thread.
 - A frozen price has no reading in the engine (E1, `stockalert/indicator/frozen.go`; live in alerts since 2026-12-17).
-  Charts' TypeScript still holds a value there until Charts reads the engine.
+  Charts leaves a gap there for what it draws with the engine; the rest (step 3 part 2) still holds a value.
+- **Charts on the engine** (step 3): `client/src/lib/engine/charts.ts` is Charts' door.
+  - It has the same function names and shapes as Charts' TypeScript (`indicators.ts`, `quantIndicators.ts`,
+    `candleIndicators.ts`, `maEngine.ts`). Each gives the engine's line when `chartsEngine(true)` is on in that thread,
+    else the TypeScript's.
+  - Only the browser's main thread turns it on: `main.tsx` → `chartsBoot.ts`. The first render waits for it at most
+    0.5 s; a chart drawn before redraws through `chartsRev.ts`'s `useChartsEngineRev`.
+  - Server jobs and workers (Daily Ranks among them) stay on the TypeScript until step 4.
+  - ChartPane, MiniChart, `indicatorRegistry.ts` and `bandIndicators.ts` import from it; a source test fails on the old
+    imports.
+  - Tests: `engine-charts` runs 180 calls on the fixture's series. Every difference must be a warm-up, E1, or listed
+    with why in `scripts/charts-engine-cases.ts`. `what=indicators` runs the same comparison on prod's bars.
+- The engine's window statistics are made for WebAssembly's costs (`stockalert/indicator/window.go`): sorted windows,
+  sliding highs and lows, sums unrolled in their old order. `fast_windows_test.go` holds them to the old functions
+  bit for bit, a zero's sign aside. A new rolling function should use them: Charts' bar is no indicator more than
+  1 ms slower than its TypeScript on 2,500 bars (G1).
 - Charts' SAR and Williams %R are TA-Lib's arithmetic step for step, so a tie on cent prices goes the engine's way;
   `engine.test` holds them to the engine bit for bit. The parity fixture's cent-priced set (`tickSeries`) is there for
   ties.
 - Tests: `npx tsx --tsconfig tsconfig.json --test scripts/engine.test.ts`, which holds the WebAssembly build to the parity
-  fixture.
+  fixture, and `scripts/engine-charts.test.ts`.
 - Check on prod: `verify-prod.yml what=indicators` (`scripts/indicators-check.ts`; `--local` runs on the fixture's
-  bars). It compares Charts' TypeScript with the engine on prod's bars and prints counts only.
+  bars). It compares Charts' TypeScript with the engine on prod's bars, the parity fixture's expressions and then
+  Charts' own calls, and prints counts only.
 
 ## Local
 

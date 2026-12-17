@@ -251,7 +251,7 @@ Also seen, not failures:
 | **L** | How far "one library" goes | **L1** every indicator, research-only ones included; logic stays TypeScript · **L2** only what Charts and alerts show; research-only indicators stay TypeScript, built on engine calls | **L1.** "One file" means a TVA or a Stoch RSI isn't computed somewhere else. |
 | **E** | A reading that doesn't exist (a window where the price hasn't moved, a missing bar) | **E1** no value, everywhere: the engine is changed so a frozen window has no reading, in the 13 functions with TA-Lib's cutoff (§2.3) and the rest. Charts leaves a gap, and an alert doesn't fire. · **E2** TradingView's rules, changed once in Go: RSI 100 when flat, the last reading held | **E1.** A stock that hasn't moved for 14 bars has no RSI. 100 would fire "RSI over 70" on a halted name, and today's engine fires "RSI under 30" on one frozen for months. It changes live alerts, so it ships on its own in step 2, with the names it changes listed first. |
 | **R** | Pair Rank's scoring (its EMA from the first bar, a flat RSI read as 50) | **R1** the engine's, with the recipe raised: Daily Ranks and Direction Ranks start new histories, old lists kept · **R2** keep its own as a listed exception | **R1, now.** Both histories are a week old (since 12-10 and 12-11), so restarting costs little. Later it costs more, and R2 leaves a second copy. |
-| **G** | The go/no-go bar after the trial (step 1) | **G1** no research page over 25% slower end to end; each Charts indicator no slower than today's (was: every indicator on a pane under 150 ms, which Charts misses today, §2.5); first load under 0.5 s more; under 64 MB per worker · **G2** a bar you set | **G1.** The trial passed it: go (§2.5). Each later step is held to it too. |
+| **G** | The go/no-go bar after the trial (step 1) | **G1** no research page over 25% slower end to end; each Charts indicator no more than 1 ms slower per draw on 2,500 bars (was "no slower than today's", until step 3 measured it, below; and before that every indicator on a pane under 150 ms, which Charts misses today, §2.5); first load under 0.5 s more; under 64 MB per worker · **G2** a bar you set | **G1.** The trial passed it: go (§2.5). Each later step is held to it too. **Restated 2026-12-17** (you chose "within 1 ms; fix slow ones"): Go's WebAssembly pays about 0.1–0.3 ms a call and runs a plain loop several times slower than V8 runs the same TypeScript, so a light indicator can't be "no slower"; the slow window statistics were made faster in Go first (§5 step 3). |
 
 ## 5. Build steps (with L1, E1, R1, G1)
 
@@ -269,9 +269,45 @@ Also seen, not failures:
    - the trial's switch on the RSI Regime sweep removed.
 
    Nothing switches yet.
-3. **Charts onto the engine:** §3.2. This is the biggest step, about a week.
+3. **Charts onto the engine:** §3.2. This is the biggest step, about a week, in three parts.
    - **Checks before it switches:** `what=indicators` lists every difference, which should be E's only.
    - **Checks after:** the checker, a Charts probe and `what=indicators`.
+
+   **Part 1, Charts' plain lines (built 2026-12-17):**
+   - **The door:** `client/src/lib/engine/charts.ts` has the same function names and shapes as Charts' TypeScript.
+     Each gives the engine's line when the engine is on in that thread, and the TypeScript's when it isn't.
+     - It covers every moving-average type, RSI, MACD, ROC, both Stochastics, ADX, CCI, Williams %R, ATR, Bollinger
+       (bands, %B, width), Keltner, Donchian, Vortex, Choppiness, VHF, % from MA and TD DeMarker, REI and TDST.
+     - Also the statistics: z-scores, percentile ranks, robust and winsorized z-scores, min-max, IQR position,
+       percentile dispersion, skew, kurtosis, entropy, persistence, rank ROC, regression slope and R², residual,
+       Hurst, half-life, autocorrelation and fractional difference.
+     - Also OBV, VWAP, realized volatility and drawdown.
+   - **Who uses it:** ChartPane, the pairs MiniChart, the indicator registry and the band indicators import from it, and
+     a source test fails on the old imports.
+   - **Where it is on:** only in the browser's main thread (`main.tsx` → `chartsBoot.ts`). The first render waits for
+     it at most 0.5 s, and a chart drawn before it arrives draws again (`chartsRev.ts`). Viz's server jobs and workers,
+     Daily Ranks' among them, keep the TypeScript until step 4 raises Pair Rank's recipe (R1).
+   - **The comparison:** 180 calls (`scripts/charts-engine-cases.ts`), on the parity fixture's six series in
+     `engine-charts.test` and on prod's bars in `what=indicators`. 150 are the same to 1e-9 on every bar. The rest
+     differ only in ways listed with why:
+     - warm-ups: TA-Lib's Stochastic gives %K from the bar %D starts on;
+     - E1;
+     - the seeds of DEMA, TEMA, KAMA, MACD and ADX, which TA-Lib seeds differently and which converge;
+     - % from MA on T3: the engine's T3 reads (H+L+2C)/4, as Charts' own T3 line on candles does;
+     - % from MA on SLSMA: the engine reads p − 1 bars sooner, to fix in Go in part 2.
+   - **G1 in Chrome:** the 180 calls on 2,500 bars took 98 ms on the engine against 122 ms in TypeScript, warm. None
+     was more than 0.8 ms slower, and the heavy statistics were much faster (percentile dispersion 14.3 → 0.5 ms, IQR
+     position 11.8 → 0.5, robust z-score 26.5 → 8.7).
+     - Getting there, the engine's window functions were made faster in Go with the same numbers, bit for bit.
+       `stockalert/indicator/window.go` adds sorted windows, sliding highs and lows, and sums unrolled in their old
+       order; `fast_windows_test.go` holds 26 functions to their old selves. Alerts and the Scanner get the speed too.
+     - The door copies bars into the engine without decoding them.
+     - The engine starts in about 70 ms on a local page, after one warm-up reading.
+   - **Part 2:** the drawings with more than plain lines: Supertrend, SAR, Aroon, Ichimoku, TTM Squeeze, percentile
+     bands, TD Sequential and Combo, MACD S/R, MA slope, both HARSIs, Indicator Response, the Trend Template, and the
+     MiniChart's own VWAP and OBV. In Go first: Aroon up and down, SAR's trend, autocorrelation of a line's level, and
+     the SLSMA warm-up.
+   - **Part 3:** the Alert indicator computed in the browser, and the 38 alert-only indicators in Charts' panel.
 4. **Research pages onto `lib/engine`:**
    - page by page, the 50 copies go;
    - TVA and the other research-only indicators move into Go (L1);

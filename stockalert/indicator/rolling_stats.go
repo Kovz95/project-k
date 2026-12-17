@@ -30,31 +30,13 @@ package indicator
 
 import (
 	"math"
+	"sort"
 )
 
 // madScale is the consistency constant that makes 1.4826*MAD an unbiased
 // estimator of the standard deviation for normally-distributed data, so a
 // robust z-score reads on the same scale as the classic z-score.
 const madScale = 1.4826
-
-// medianOf returns the median of the window using the shared percentileOf helper
-// (linear interpolation). The window must be non-empty and NaN-free.
-func medianOf(window []float64) float64 {
-	return percentileOf(window, 50, "linear")
-}
-
-// collectWindow copies the `length` values ending at index i (inclusive) into
-// buf, returning false if any is NaN (warmup / gaps -> caller emits NaN).
-func collectWindow(src []float64, i, length int, buf []float64) ([]float64, bool) {
-	buf = buf[:0]
-	for j := i - length + 1; j <= i; j++ {
-		if math.IsNaN(src[j]) {
-			return buf, false
-		}
-		buf = append(buf, src[j])
-	}
-	return buf, true
-}
 
 // RollingMedian is the rolling median of the source over `timeperiod` bars
 // (current bar included), in source units. Robust location — unlike an SMA a
@@ -69,18 +51,13 @@ func RollingMedian(data *OHLCV, params map[string]interface{}) ([]float64, error
 	src := resolveInput(data, params)
 	n := len(src)
 	out := make([]float64, n)
-	buf := make([]float64, 0, length)
+	var w sortedWindow
 	for i := 0; i < n; i++ {
-		if i < length-1 {
-			out[i] = math.NaN()
-			continue
+		out[i] = math.NaN()
+		w.slide(src, i, length)
+		if i >= length-1 && w.nans == 0 {
+			out[i] = percentileSorted(w.s, 50, "linear")
 		}
-		w, ok := collectWindow(src, i, length, buf)
-		if !ok {
-			out[i] = math.NaN()
-			continue
-		}
-		out[i] = medianOf(w)
 	}
 	return out, nil
 }
@@ -98,24 +75,21 @@ func MAD(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	src := resolveInput(data, params)
 	n := len(src)
 	out := make([]float64, n)
-	buf := make([]float64, 0, length)
+	var w sortedWindow
 	dev := make([]float64, 0, length)
 	for i := 0; i < n; i++ {
-		if i < length-1 {
+		w.slide(src, i, length)
+		if i < length-1 || w.nans > 0 {
 			out[i] = math.NaN()
 			continue
 		}
-		w, ok := collectWindow(src, i, length, buf)
-		if !ok {
-			out[i] = math.NaN()
-			continue
-		}
-		med := medianOf(w)
+		med := percentileSorted(w.s, 50, "linear")
 		dev = dev[:0]
-		for _, v := range w {
+		for _, v := range src[i-length+1 : i+1] {
 			dev = append(dev, math.Abs(v-med))
 		}
-		out[i] = medianOf(dev)
+		sort.Float64s(dev)
+		out[i] = percentileSorted(dev, 50, "linear")
 	}
 	return out, nil
 }
@@ -134,24 +108,21 @@ func RobustZScore(data *OHLCV, params map[string]interface{}) ([]float64, error)
 	src := resolveInput(data, params)
 	n := len(src)
 	out := make([]float64, n)
-	buf := make([]float64, 0, length)
+	var w sortedWindow
 	dev := make([]float64, 0, length)
 	for i := 0; i < n; i++ {
-		if i < length-1 {
+		w.slide(src, i, length)
+		if i < length-1 || w.nans > 0 {
 			out[i] = math.NaN()
 			continue
 		}
-		w, ok := collectWindow(src, i, length, buf)
-		if !ok {
-			out[i] = math.NaN()
-			continue
-		}
-		med := medianOf(w)
+		med := percentileSorted(w.s, 50, "linear")
 		dev = dev[:0]
-		for _, v := range w {
+		for _, v := range src[i-length+1 : i+1] {
 			dev = append(dev, math.Abs(v-med))
 		}
-		scaled := madScale * medianOf(dev)
+		sort.Float64s(dev)
+		scaled := madScale * percentileSorted(dev, 50, "linear")
 		if scaled == 0 {
 			out[i] = 0
 		} else {
@@ -212,19 +183,15 @@ func Skewness(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 		length = 2
 	}
 	src := logReturns(resolveInput(data, params))
+	nans := nanCounts(src)
 	n := len(src)
 	out := make([]float64, n)
-	buf := make([]float64, 0, length)
 	for i := 0; i < n; i++ {
-		if i < length-1 {
+		if i < length-1 || hasNaN(nans, i-length+1, i) {
 			out[i] = math.NaN()
 			continue
 		}
-		w, ok := collectWindow(src, i, length, buf)
-		if !ok {
-			out[i] = math.NaN()
-			continue
-		}
+		w := src[i-length+1 : i+1]
 		_, m2, m3, _ := windowMoments(w)
 		if m2 == 0 {
 			out[i] = 0
@@ -248,19 +215,15 @@ func Kurtosis(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 		length = 2
 	}
 	src := logReturns(resolveInput(data, params))
+	nans := nanCounts(src)
 	n := len(src)
 	out := make([]float64, n)
-	buf := make([]float64, 0, length)
 	for i := 0; i < n; i++ {
-		if i < length-1 {
+		if i < length-1 || hasNaN(nans, i-length+1, i) {
 			out[i] = math.NaN()
 			continue
 		}
-		w, ok := collectWindow(src, i, length, buf)
-		if !ok {
-			out[i] = math.NaN()
-			continue
-		}
+		w := src[i-length+1 : i+1]
 		_, m2, _, m4 := windowMoments(w)
 		if m2 == 0 {
 			out[i] = 0
@@ -294,20 +257,17 @@ func WinsorZScore(data *OHLCV, params map[string]interface{}) ([]float64, error)
 	src := resolveInput(data, params)
 	n := len(src)
 	out := make([]float64, n)
-	buf := make([]float64, 0, length)
+	var sorted sortedWindow
 	clipped := make([]float64, 0, length)
 	for i := 0; i < n; i++ {
-		if i < length-1 {
+		sorted.slide(src, i, length)
+		if i < length-1 || sorted.nans > 0 {
 			out[i] = math.NaN()
 			continue
 		}
-		w, ok := collectWindow(src, i, length, buf)
-		if !ok {
-			out[i] = math.NaN()
-			continue
-		}
-		lo := percentileOf(w, limit*100, "linear")
-		hi := percentileOf(w, (1-limit)*100, "linear")
+		w := src[i-length+1 : i+1]
+		lo := percentileSorted(sorted.s, limit*100, "linear")
+		hi := percentileSorted(sorted.s, (1-limit)*100, "linear")
 		clipped = clipped[:0]
 		mean := 0.0
 		for _, v := range w {
@@ -356,29 +316,26 @@ func Entropy(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 		bins = 2
 	}
 	src := logReturns(resolveInput(data, params))
+	nans := nanCounts(src)
+	los, his := slidingMin(src, length), slidingMax(src, length)
 	n := len(src)
 	out := make([]float64, n)
-	buf := make([]float64, 0, length)
 	counts := make([]int, bins)
+	// A bin's share of the window is one of length + 1 values: its −p·log p, worked out once (pLogP[c] for c returns).
+	total := float64(length)
+	pLogP := make([]float64, length+1)
+	for c := 1; c <= length; c++ {
+		p := float64(c) / total
+		pLogP[c] = p * math.Log(p)
+	}
+	logBins := math.Log(float64(bins))
 	for i := 0; i < n; i++ {
-		if i < length-1 {
+		if i < length-1 || hasNaN(nans, i-length+1, i) {
 			out[i] = math.NaN()
 			continue
 		}
-		w, ok := collectWindow(src, i, length, buf)
-		if !ok {
-			out[i] = math.NaN()
-			continue
-		}
-		lo, hi := w[0], w[0]
-		for _, v := range w {
-			if v < lo {
-				lo = v
-			}
-			if v > hi {
-				hi = v
-			}
-		}
+		w := src[i-length+1 : i+1]
+		lo, hi := los[i], his[i]
 		if hi == lo {
 			// All identical: perfectly ordered.
 			out[i] = 0
@@ -396,16 +353,14 @@ func Entropy(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 			}
 			counts[b]++
 		}
-		total := float64(len(w))
 		h := 0.0
 		for _, c := range counts {
 			if c == 0 {
 				continue
 			}
-			p := float64(c) / total
-			h -= p * math.Log(p)
+			h -= pLogP[c]
 		}
-		out[i] = h / math.Log(float64(bins))
+		out[i] = h / logBins
 	}
 	return out, nil
 }

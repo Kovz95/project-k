@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 
 	"stockalert/expr"
 	"stockalert/indicator"
@@ -69,10 +70,22 @@ func DecodeBars(raw []byte, n, cols int) (*indicator.OHLCV, error) {
 	if len(raw) < cols*n*8 {
 		return nil, fmt.Errorf("%d bytes for %d bars", len(raw), n)
 	}
-	col := func(k int) []float64 { return DecodeValues(raw[k*n*8:], n) }
+	return BarsOf(DecodeValues(raw, cols*n), n, cols)
+}
+
+// BarsOf lays n bars of cols columns (Columns, or 1 for closes only) out of vals, the columns one after the other,
+// without copying them. Closes alone give open, high and low as copies of the close, and volume 0.
+func BarsOf(vals []float64, n, cols int) (*indicator.OHLCV, error) {
+	if cols != 1 && cols != Columns {
+		return nil, fmt.Errorf("%d columns: send %d, or the closes alone", cols, Columns)
+	}
+	if len(vals) < cols*n {
+		return nil, fmt.Errorf("%d values for %d bars", len(vals), n)
+	}
+	col := func(k int) []float64 { return vals[k*n : (k+1)*n : (k+1)*n] }
 	if cols == 1 {
 		c := col(0)
-		return &indicator.OHLCV{Open: col(0), High: col(0), Low: col(0), Close: c, Volume: make([]float64, n)}, nil
+		return &indicator.OHLCV{Open: slices.Clone(c), High: slices.Clone(c), Low: slices.Clone(c), Close: c, Volume: make([]float64, n)}, nil
 	}
 	return &indicator.OHLCV{Open: col(0), High: col(1), Low: col(2), Close: col(3), Volume: col(4)}, nil
 }
@@ -96,9 +109,21 @@ func EncodeValues(vals []float64, raw []byte) {
 // Batch computes one expression on many series laid end to end (each cols × its length), writing the lines end
 // to end into out. A series the engine can't compute is NaN, with its error in errs.
 func (e *Engine) Batch(text string, raw []byte, lens []int, cols int, out []byte) (errs map[int]string) {
+	total := 0
+	for _, n := range lens {
+		total += n
+	}
+	vals := make([]float64, total)
+	errs = e.BatchValues(text, DecodeValues(raw, min(len(raw)/8, cols*total)), lens, cols, vals)
+	EncodeValues(vals, out)
+	return errs
+}
+
+// BatchValues is Batch on float64s.
+func (e *Engine) BatchValues(text string, raw []float64, lens []int, cols int, out []float64) (errs map[int]string) {
 	in, at := 0, 0
 	for k, n := range lens {
-		data, err := DecodeBars(raw[in:], n, cols)
+		data, err := BarsOf(raw[in:], n, cols)
 		var vals []float64
 		if err == nil {
 			vals, err = e.Series(text, data)
@@ -113,9 +138,9 @@ func (e *Engine) Batch(text string, raw []byte, lens []int, cols int, out []byte
 				vals[i] = math.NaN()
 			}
 		}
-		EncodeValues(vals, out[at:])
-		in += cols * n * 8
-		at += n * 8
+		copy(out[at:at+n], vals)
+		in += cols * n
+		at += n
 	}
 	return errs
 }

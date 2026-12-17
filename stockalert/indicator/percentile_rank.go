@@ -78,27 +78,16 @@ func PercentRank(data *OHLCV, params map[string]interface{}) ([]float64, error) 
 
 	n := len(src)
 	out := make([]float64, n)
+	var before sortedWindow // the timeperiod − 1 bars before bar i, NaN left out (window.go)
 	for i := 0; i < n; i++ {
-		if i < length-1 || math.IsNaN(src[i]) {
-			out[i] = math.NaN()
-			continue
+		out[i] = math.NaN()
+		if cur := src[i]; i >= length-1 && !math.IsNaN(cur) && len(before.s) > 0 {
+			out[i] = 100.0 * float64(before.upper(cur)) / float64(len(before.s))
 		}
-		cur := src[i]
-		count, valid := 0, 0
-		for j := i - length + 1; j < i; j++ {
-			if math.IsNaN(src[j]) {
-				continue
-			}
-			valid++
-			if src[j] <= cur {
-				count++
-			}
+		before.add(src[i])
+		if i >= length-1 {
+			before.remove(src[i-(length-1)])
 		}
-		if valid == 0 {
-			out[i] = math.NaN()
-			continue
-		}
-		out[i] = 100.0 * float64(count) / float64(valid)
 	}
 
 	return smoothSeries(out,
@@ -141,26 +130,13 @@ func Percentile(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 
 	n := len(src)
 	out := make([]float64, n)
-	buf := make([]float64, 0, length)
+	var w sortedWindow
 	for i := 0; i < n; i++ {
-		if i < length-1 {
-			out[i] = math.NaN()
-			continue
+		out[i] = math.NaN()
+		w.slide(src, i, length)
+		if i >= length-1 && w.nans == 0 {
+			out[i] = percentileSorted(w.s, p, method)
 		}
-		buf = buf[:0]
-		bad := false
-		for j := i - length + 1; j <= i; j++ {
-			if math.IsNaN(src[j]) {
-				bad = true
-				break
-			}
-			buf = append(buf, src[j])
-		}
-		if bad {
-			out[i] = math.NaN()
-			continue
-		}
-		out[i] = percentileOf(buf, p, method)
 	}
 
 	return smoothSeries(out,
@@ -178,7 +154,15 @@ func percentileOf(values []float64, p float64, method string) float64 {
 	s := make([]float64, n)
 	copy(s, values)
 	sort.Float64s(s)
+	return percentileSorted(s, p, method)
+}
 
+// percentileSorted is percentileOf of values already in ascending order, NaN-free.
+func percentileSorted(s []float64, p float64, method string) float64 {
+	n := len(s)
+	if n == 0 {
+		return math.NaN()
+	}
 	if method == "nearest" {
 		// Nearest rank: rank = ceil(p/100 * n), clamped to [1, n].
 		rank := int(math.Ceil(p / 100.0 * float64(n)))
