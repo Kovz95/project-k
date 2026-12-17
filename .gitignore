@@ -48,3 +48,7 @@ reit-viz/tables.json
 reit-viz/tradingview/
 reit-viz/trendline from tradingview.txt
 reit-viz/bars-mirror/
+
+# The alert engine built for viz (reit-viz/scripts/build-engine.mjs)
+reit-viz/client/src/lib/engine/engine.wasm
+reit-viz/client/src/lib/engine/wasm_exec.js
