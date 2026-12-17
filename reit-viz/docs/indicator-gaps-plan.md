@@ -1,6 +1,6 @@
 # The last indicator gaps: five that differ, twelve that can't be alerted on, two price sources
 
-Status: 2026-12-16. Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is live (PR #58, §8), with Australia's dates, Anzac Day and Chile's stand-ins fixed and level changes still to fix; steps 3–7 are planned. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
+Status: 2026-12-16. Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is live (PR #58, §8), with Australia's dates, Anzac Day, Chile's stand-ins and the alert database's split histories fixed, and Mexico's and Argentina's closes left as they are; steps 3–7 are planned. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
 That plan's list (`shared/indicatorCatalog.json`) still has three kinds of gap:
 - 5 `differs` entries (gap 3);
 - 12 `never` entries (gap 4);
@@ -418,10 +418,53 @@ data on public listings:
     data can't say which is official.
   - Making Charts match means taking these markets' closes from the alert database (a source switch for 53 names, which
     moves their research), or waiting for step 3, which opens every alert hand-off on the alert database's own bars.
-    Not decided.
+    **Decided 2026-12-16: leave both as they are.**
 
-**Still to do in this step:** the level changes (unadjusted splits, and the smaller adjustment steps in Australia and
-Chile), and the decision on Mexico's and Argentina's closes. Each fix is its own reviewed change.
+**Level changes** (2026-12-16, PR #66). The report flagged 370. A counts-only probe found which side jumps on the step
+day, and whether the newer part then agrees:
+
+- **297 were the alert database's.** Its series jumped where Charts' didn't, and 268 of those agreed with Charts after the
+  jump. They were mostly split ratios (2:1, 3:1, 5:1, …), dated 760 to 900+ sessions before today, two thirds of them in 2023.
+- **The cause was the alert worker.** When a split back-adjusts FMP's history, its daily job sees the newest stored bars
+  disagree. It then downloaded only the last 750 bars again, so every older bar kept the pre-split level. The daily job
+  also rebuilt no weekly or monthly bar, which left 2,878 weekly and 956 monthly closes (183 and 138 names) off from
+  their own dailies.
+- **The fix**, in `stockalert/apps/scheduler/internal/price/history.go`:
+  - A disagreeing tail now downloads the whole history from 2021-03-01.
+  - It deletes stored days FMP no longer has inside it, unless there are too many, which looks like an incomplete
+    download.
+  - It rebuilds every weekly and monthly bar.
+- **A monthly price history check** in the worker (`history_check.go`) finds and repairs what was stored before:
+  - It runs at one FMP request a second, with progress in `app_documents` `price_history_check`.
+  - It compares each ticker's first stored bars with FMP's, and its weekly and monthly closes with its dailies.
+  - Its status: `server-price-history.yml`, counts only.
+- **The first pass** (2026-12-16 22:13 to 01:20 UTC):
+  - 10,575 tickers checked: 10,184 at FMP's level, 376 whole histories rewritten, 15 unclear (FMP lacks their first
+    bars), 0 failed;
+  - 451 stored days FMP no longer has deleted, and 121 kept on the few names where FMP's download looked incomplete;
+  - weekly bars rebuilt on 108 names, monthly bars on 198.
+
+  | after the pass (report rerun, then the probe) | before | after |
+  |---|---|---|
+  | level changes | 370 | 151 |
+  | of which the alert database's side | 297 | 83 |
+  | steps 760–899 sessions back (the 750-bar mark) | 153 | 16 |
+  | Tokyo / US level changes | 128 / 70 | 10 / 21 |
+  | names that agree | 5,818 | 6,028 |
+  | weekly closes off from their dailies by >1% | 2,878 | 4 |
+  | monthly closes off from their dailies by >1% | 956 | 15 |
+  | scale / units flags | 46 / 1 | 48 / 2 |
+
+- **What is left is the vendors disagreeing, not a stored-data bug.**
+  - The 83 alert-side steps now sit where FMP's own history has them: the check found the stored bars at FMP's level.
+  - 54 are Yahoo's, and 13 can't be told apart.
+  - Scale and units went up by three: rewritten names whose whole history is now FMP's adjustment, which Yahoo doesn't
+    share.
+  - The smaller steps in Australia and Chile were part of the same bug where FMP has adjusted for them.
+
+**Still to do in this step:** the 151 level changes and 50 scale/units flags left are FMP and Yahoo adjusting
+differently. Each needs a decision on which vendor to trust (or step 3's hand-off on the alert database's own bars).
+The 121 kept days could go too, once their names are checked. Each fix is its own reviewed change.
 
 **The check itself:** the first post-deploy run crashed in its browser part. A click hit an element the app had just
 replaced, and on prod the app reloads once to apply the saved workspace. Its steps now click inside the page and survive

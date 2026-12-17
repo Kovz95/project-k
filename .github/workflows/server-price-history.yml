@@ -1,0 +1,61 @@
+name: Server price history check (read-only)
+
+# The alert worker's monthly price history check
+# (stockalert/apps/scheduler/internal/price/history_check.go): its progress and
+# counts, read from app_documents price_history_check with
+# default_transaction_read_only=on, and the worker's log lines counted by
+# message. Prints counts only, never a ticker (the repo is public).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Over SSH
+        env:
+          SSHPASS: ${{ secrets.VULTR_SSH_PASSWORD }}
+          VHOST: ${{ vars.VULTR_HOST || '45.63.20.126' }}
+          VUSER: ${{ vars.VULTR_USER || 'root' }}
+        run: |
+          if [ -z "$SSHPASS" ]; then echo "::error::VULTR_SSH_PASSWORD not set"; exit 1; fi
+          timeout 300 sudo apt-get update -qq && timeout 300 sudo apt-get install -y -qq sshpass
+          SSHOPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=30 -o ServerAliveInterval=30"
+          timeout 400 sshpass -e ssh $SSHOPTS "$VUSER@$VHOST" "bash -s" <<'REMOTE'
+            set -uo pipefail
+            h() { echo; echo "════ $* ════"; }
+            ENVF=/opt/stockalert/.env
+            val() { grep -E "^$1=" "$ENVF" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d "\"' \r"; }
+            PGU=$(val POSTGRES_USER); PGU=${PGU:-stockalertapp}
+            PGD=$(val POSTGRES_DB); PGD=${PGD:-stockalertapp}
+            q() { docker exec -e PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=60000" stockalert-postgres \
+                    psql -X -At -F ' | ' -U "$PGU" -d "$PGD" -c "$1" 2>&1; }
+            h "worker"
+            docker inspect -f 'started={{.State.StartedAt}}|restarts={{.RestartCount}}|status={{.State.Status}}' stockalert-worker
+            echo "PRICE_HISTORY_CHECK in .env: '$(val PRICE_HISTORY_CHECK || true)' (empty = on)"
+            h "the pass under way (current), then the last finished one (last)"
+            echo "pass | started | finished | checked | agreed | rewritten | unclear | capped | failed | days_deleted | days_kept | weeks_rebuilt | months_rebuilt"
+            for k in current last; do
+              q "select '$k', p->>'started', coalesce(p->>'finished','-'), p->>'checked', p->>'agreed', p->>'rewritten', p->>'unclear', p->>'capped', p->>'failed', p->>'days_deleted', p->>'days_kept', p->>'weeks_rebuilt', p->>'months_rebuilt'
+                 from (select payload->'$k' p from app_documents where document_key = 'price_history_check') x where p is not null"
+            done
+            q "select 'listings', count(*) from stock_metadata"
+            q "select 'saved', updated_at from app_documents where document_key = 'price_history_check'"
+            h "worker log since it started: history check messages (count)"
+            docker logs stockalert-worker 2>&1 | grep -o '"msg":"price history check[^"]*"' | sort | uniq -c || true
+            h "worker log: whole histories the jobs rewrote after a split (lines, tickers, days deleted, days kept)"
+            docker logs stockalert-worker 2>&1 | grep '"msg":"rewrote whole daily histories' | \
+              sed -E 's/.*"tickers":([0-9]+).*"days_fmp_no_longer_has_deleted":([0-9]+).*"days_fmp_no_longer_has_kept":([0-9]+).*/\1 \2 \3/' | \
+              awk '{n++; t+=$1; d+=$2; k+=$3} END {print n+0, "lines,", t+0, "tickers,", d+0, "deleted,", k+0, "kept"}'
+            h "worker log: the jobs' daily FMP fetches (lines, tail, full, whole history, failed)"
+            docker logs stockalert-worker 2>&1 | grep '"msg":"daily FMP fetch"' | \
+              sed -E 's/.*"tail":([0-9]+).*"full":([0-9]+).*"whole_history":([0-9]+).*"failed":([0-9]+).*/\1 \2 \3 \4/' | \
+              awk '{n++; a+=$1; b+=$2; c+=$3; d+=$4} END {print n+0, "lines,", a+0, "tail,", b+0, "full,", c+0, "whole,", d+0, "failed"}'
+            h "worker log: warnings and errors by message (count)"
+            docker logs stockalert-worker 2>&1 | grep -E '"level":"(WARN|ERROR)"' | grep -o '"msg":"[^"]*"' | sort | uniq -c | sort -rn | head -15 || true
+          REMOTE
