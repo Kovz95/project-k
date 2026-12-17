@@ -442,7 +442,7 @@ SuperTrend, SAR, Aroon, Ichimoku, TTM Squeeze, the percentile bands and the Mini
   - Tests: `engine-charts` runs 207 calls on the fixture's series. Every difference must be a warm-up, E1, or listed
     with why in `scripts/charts-engine-cases.ts`. `what=indicators` runs the same comparison on prod's bars.
 - The engine's window statistics are made for WebAssembly's costs (`stockalert/indicator/window.go`): sorted windows,
-  sliding highs and lows, sums unrolled in their old order. `fast_windows_test.go` holds them to the old functions
+  sliding highs and lows, sums unrolled in their old order. `window_test.go` holds them to the old functions
   bit for bit, a zero's sign aside. A new rolling function should use them: Charts' bar is no indicator more than
   1 ms slower than its TypeScript on 2,500 bars (G1).
 - Batch A's functions in Go are `charts_draw.go` (`aroon_up` / `aroon_down`, `sar_trend`, `anchored_vwap`); the door

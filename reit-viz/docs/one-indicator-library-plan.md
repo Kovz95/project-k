@@ -303,7 +303,8 @@ Also seen, not failures:
      position 11.8 → 0.5, robust z-score 26.5 → 8.7).
      - Getting there, the engine's window functions were made faster in Go with the same numbers, bit for bit.
        `stockalert/indicator/window.go` adds sorted windows, sliding highs and lows, and sums unrolled in their old
-       order; `fast_windows_test.go` holds 26 functions to their old selves. Alerts and the Scanner get the speed too.
+       order; `window_test.go` holds 26 functions to their old selves (named `fast_windows_test.go` until batch A: Go read
+       that as Windows-only, so CI never ran it). Alerts and the Scanner get the speed too.
      - The door copies bars into the engine without decoding them.
      - The engine starts in about 70 ms on a local page, after one warm-up reading.
    - **Checked on prod (2026-12-17):**

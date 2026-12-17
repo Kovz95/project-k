@@ -1,7 +1,7 @@
 package indicator
 
 // The window functions as they read every window afresh, before they were made faster for the WebAssembly build
-// (window.go). fast_windows_test.go holds the new ones to these, bit for bit. Copied unchanged but for the names.
+// (window.go). window_test.go holds the new ones to these, bit for bit. Copied unchanged but for the names.
 
 import (
 	"fmt"

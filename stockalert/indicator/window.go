@@ -5,7 +5,7 @@ import "math"
 // Faster ways to read rolling windows, giving the same numbers bit for bit as reading each window afresh. Charts draws
 // with the engine built as WebAssembly (reit-viz/docs/one-indicator-library-plan.md step 3), and there a loop over every
 // bar of every window costs several times what it costs natively. Each function that uses these helpers is held to its
-// old self by fast_windows_test.go:
+// old self by window_test.go:
 //   - a sorted window is the same values in the same order as sorting each window;
 //   - a sliding high or low is the same value as scanning for it;
 //   - a sum is still added up bar by bar in the old order, only without copying the window first.

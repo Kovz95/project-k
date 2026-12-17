@@ -9,7 +9,7 @@ import (
 
 // The window functions made faster for the WebAssembly build (window.go) give the numbers they gave before, bit for
 // bit, on series made to catch them out: NaN gaps, ties on cent prices, flat stretches, a series through zero, an
-// infinity, and every length from none to a long one. The old functions are in fast_windows_ref_test.go. The one
+// infinity, and every length from none to a long one. The old functions are in window_ref_test.go. The one
 // thing allowed to differ is the sign of a zero reading where the window holds both −0 and +0: sort.Float64s leaves
 // equal values in no set order, so which of the two the old code read was itself down to the sort.
 
