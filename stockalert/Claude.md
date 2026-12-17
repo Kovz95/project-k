@@ -251,12 +251,14 @@ The recurring engine, separate from the gRPC services:
   `PRICE_HISTORY_CHECK=0` off) finds them: it compares each ticker's first
   stored bars with FMP's, and its weekly and monthly closes with its dailies.
 - **History since 2003** (`reit-viz/docs/one-price-source-plan.md`): the
-  database is being deepened from 2021-03-01 to 2003-01-01, or the ticker's
-  first FMP bar if later. Nothing older is kept (decided 2026-12-17): every
+  database holds each ticker's daily bars from 2003-01-01, or its first FMP bar
+  if later (deepened from 2021-03-01 by the backfill on 2026-12-17: 45.6M
+  daily rows; `server-price-backfill.yml`). Nothing older is kept (decided 2026-12-17): every
   daily writer drops bars and dividends dated before `calendar.HistoryStartDay`
   (`calendar.BeforeHistoryStart`), and a whole-history download asks FMP from
-  it. The worker's one-time backfill (`PRICE_BACKFILL=1`, step 2) does it;
-  until then only new tickers and split rewrites go deeper. When FMP refuses a
+  it. The worker's one-time backfill (`PRICE_BACKFILL=1`, step 2) did it; it
+  never runs again, and with the switch left on the monthly check deepens any
+  history stored short. When FMP refuses a
   request (its bandwidth limit, which the daily jobs share), the backfill and
   the monthly check stop there for a day. Dividends are in `dividends`, and
   `price_ticker_changes` (statement triggers, migration 025) says which tickers'
