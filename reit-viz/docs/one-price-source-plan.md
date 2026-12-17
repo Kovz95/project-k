@@ -1,0 +1,302 @@
+# One price source and one set of numbers: FMP everywhere, full history
+
+Status: 2026-12-17, planned. Decided by you on 2026-12-17:
+- **FMP for everything:** every bar in the app comes from the alert price database, filled from FMP. Workbook names
+  move too.
+- **Full history:** that database goes back to each listing's first FMP day, not 2021-03-01.
+- **Two indicator libraries, locked by tests:** Charts keeps its TypeScript and the engine its Go, and CI keeps them
+  identical.
+
+It replaces step 3 ("Alert prices" on Charts) of `indicator-gaps-plan.md`: with one source there is nothing to switch
+between. That plan's steps 4–7 (gap 4) come after this one and run on the one store.
+
+## 1. Goal
+
+1. **One price source.** Charts, research, screeners, ranks, baskets, valuations, alerts and scans all read one
+   store: the alert price database, filled from FMP. Each listing goes back as far as FMP has it.
+2. **One set of numbers.** An indicator gives the same value on a given bar wherever it is computed: on Charts, in an
+   alert, in a scan, in a research page. That takes three things:
+   - **the same formula:** done, with 69 `same` entries in `shared/indicatorCatalog.json`, proven by the parity
+     fixtures;
+   - **the same bars:** this plan, §3.1–3.2;
+   - **the same start:** this plan, §3.3. Today an alert reads about a year, so an EMA or RSI seeded inside that year
+     differs from Charts' line, which starts at the first bar.
+3. **Checked, not hoped.** A test fails when client code reads another source. A prod check compares Charts' value of
+   each `same` indicator with the engine's on the last bar, for a sample of names, to the printed decimal.
+
+## 2. Where things stand (read from the code and prod, 2026-12-17)
+
+### 2.1 Four sources today
+
+| Source | What reads it |
+|---|---|
+| **Workbook ticker files** (`data/modes/<mode>/tickers/`, index-aligned to `dates.json`, the axis from 2009-12-31) | Workbook names, nearly every research page, screeners, valuations, baskets (`/api/batch-*`, `/api/performance*`, `getMetricSeries`, `fetchTickerOHLCV`) |
+| **Yahoo cache** (`server/yahooPrices.ts`, from 2010, with `adjCloses`) | Names outside the workbook, and **every** name in Direction Ranks, Pair Setups and the Setups log, Daily Ranks' total-return record, Find Best MA, Signal Engine Analyzer, `/api/performance/group`, RS ratings, ADV, yield correlation, "Chart says". Also the price extension (the workbook's days after its last), stand-ins, live quotes, symbol search |
+| **viz's own FMP hourly store** (`server/intradayPrices.ts`, FMP's REST API directly, 5 years) | Every hourly chart and hourly research page |
+| **The alert database** (FMP, from 2021-03-01) | Alerts, scans, Breadth, Signal Performance, the scan view, the Alert indicator's engine side, the price extension's gaps, stand-ins, the Price sources report |
+
+Weekly and monthly bars are built six different ways on the client (`chartFrequency`, `resampleIndicatorBars`,
+`weeklyDownsample`, `completedWeeks`, `directionRank`, the ratio resampler). The alert database stores Monday-to-Sunday
+weeks stamped Friday, and calendar months.
+
+### 2.2 The alert database
+
+- **Depth:**
+  - 6,975 of 11,042 listings start exactly on 2021-03-01, the database's first day.
+  - About 2,000 more start in 2022–23, cut short by the 750-bar first download a new ticker gets.
+  - FMP has much more: Apple from 1985 (10,571 bars), Shell, Toyota and SAP from 1985–90, Realty Income from 1994,
+    Tencent from 2004.
+- **Size and machine:**
+  - The database is 6.0 GB: daily 2.15 GB (14.9M rows), hourly 3.1 GB, weekly 0.57 GB.
+  - Disk: 86 GB free of 150 GB, after freeing 70.7 GB of build cache on 2026-12-17.
+  - Memory: 8 GB, about 3.5 GB of it free.
+  - Postgres is untuned: `shared_buffers` 128 MB, `work_mem` 4 MB.
+- **A full download:** about 3.8 MB of JSON per long-listed name, 0.5 MB gzipped (FMP compresses). The whole backfill
+  is about 3–4 GB over the wire, about 3 hours at one request a second. Full history roughly triples the daily and
+  weekly rows: about 5 GB more on disk.
+- **What it lacks:**
+  - dividends or adjusted closes, so no total return;
+  - ETFs, indices, FX and crypto that viz reads (SPY, VNQ, ^VIX, ^TNX, BTC-USD, the FX for ADV). It holds stock
+    listings only. To check in step 1.
+  - hourly bars, except for names an alert reads hourly.
+
+### 2.3 What breaks on the engine side with full history
+
+Ranked, from the survey of `stockalert/` (2026-12-17):
+
+1. **Breadth's memory** (`apps/grpc/price_service/breadth.go`): it holds every daily bar since 2000 in memory under
+   `GOMEMLIMIT=1GiB`, and reloads every 30 minutes with a 5-minute timeout.
+   - At full history the panel alone exceeds the limit, and a reload briefly holds two copies.
+   - Signal Performance waits for this panel.
+2. **The split fix stops at 2021** (`apps/scheduler/internal/price/history.go`, `historyStart`). A split rewrite would
+   leave every older bar at the old level: the bug fixed in PR #66, back again.
+   - New tickers get 750 bars (`dailyLimit`, price_service's `backfillLimit`).
+3. **Signal Performance** (`signal_report.go`): its replay walks every stored bar within a 10-minute budget and drops
+   what doesn't finish. `GetSignalFires` is one reply under price_service's 16 MiB send limit, and it grows with
+   history.
+4. **Monthly alerts change by themselves.**
+   - Monthly loads ask for 11,000 days (worker, scanner) or 30 years (secondary timeframes). Today they get about 69
+     monthly bars; after the backfill, about 240.
+   - Long monthly indicators go from "not enough bars" to firing.
+   - History-aware operands (`ind_response_*`, `trend_template`, `frac_diff`) widen the same way.
+5. **Per-bar work** grows about 3.5×: `GetConditionHistory`, against viz's 120 s deadline, and `GetIndicatorSeries`
+   with `full_history`, which returns at most 5,000 bars.
+6. **Whole-table queries** (`GetDailyStats`, `LastDailyPerTicker`, the stale scans) are full scans.
+7. **`LoadPriceData`** is unary, with at most 50,000 rows and no cursor.
+8. **Hard date floors** drop older bars: 1990 in scans, condition history and Signal Performance; 2000 in Breadth.
+
+### 2.4 What changes on the viz side
+
+- **Valuations.** A workbook name's multiples are the vendor's close ÷ estimate. New days stay continuous because the
+  price extension scales its source by k = workbook ÷ source. If FMP's close becomes the price, each price-based
+  series must be rebuilt, or it stops equalling close ÷ estimate:
+  - P/FFO, P/AFFO, P/E and their yields;
+  - the client's `COMPUTED_RATIO_METRICS`;
+  - `shared/derivedMetrics.ts`;
+  - attribution's P = M × E;
+  - re-rate.
+
+  The rules that sort each series already exist (`shared/valuationRules.ts`, `rescaleWithClose`).
+- **The date axis.** Every daily reader drops bars whose day isn't on `dates.json`. That axis is the workbook's days
+  plus the extension's.
+- **Adjusted closes.** About 20 readers use Yahoo's `adjClose`: optimizers, Find Best MA, gap bars, hourly
+  adjustment, pair legs, correlation, RS, yield correlation, the Daily and Direction Ranks records.
+- **Names outside the stock list:** ETFs, indices, FX and crypto.
+- **Volume:** workbook names have none today, and gain it.
+
+### 2.5 Why the same bars still give different numbers: the start
+
+A series' value on a bar can depend on where the computation started:
+
+- **Windowed** (SMA, Bollinger, Donchian, percentile, regression…): exact once its window is loaded. Listed in
+  `indicator/warmup_test.go` (`TestWindowedFunctionsStartWhole`).
+- **Converging** (EMA and its family, Wilder RSI, ATR, ADX, MACD, HARSI, KAMA, Kalman…): the start's weight fades as
+  (1 − α)ⁿ, so enough warm-up makes it vanish below any printed precision.
+- **Whole-history** (OBV, A/D and other running totals; zigzag legs, TD counts, `bars_since`, streaks, and
+  path-dependent stops such as SAR and Supertrend): the start never fades. Only the same first bar gives the same
+  number.
+
+No list in code says which function is which. The gaps plan's `startDependent` flag was never built.
+
+## 3. Design
+
+### 3.1 One store: the alert database, deepened
+
+- **Full history for every listing.**
+  - A one-time backfill in the worker: resumable like the history check (`app_documents` `price_backfill`), at one
+    request a second.
+  - It downloads each listing's whole FMP history and writes it through `rewriteHistory`, which rebuilds weekly and
+    monthly bars.
+- **FMP's whole history is the truth.**
+  - A rewrite deletes every stored day FMP lacks. This removes the 121 days and 4 weeks the first history-check pass
+    kept (Taiwan, 4 names).
+  - New tickers and split rewrites download the whole history: `historyStart` and the 750-bar limits go.
+  - The history check compares from the first stored bar.
+- **A history version per ticker** (`price_history_versions`), bumped by every rewrite or delete, so a copy elsewhere
+  (§3.2) knows to fetch a ticker again rather than append.
+- **Dividends** (FMP's dividend history), kept by the worker in their own table. Adjusted closes are worked out on
+  read by one function in price_service, not stored: FMP re-adjusts every past `adjClose` at each dividend, so a
+  stored column would go stale the way the 750-bar split download did.
+- **Non-stock symbols viz reads** (ETFs, indices, FX, crypto) go in a list of their own, kept fresh by the worker on
+  their exchange's calendar.
+  - They never enter `stock_metadata`, so they never join the Global Universe.
+  - Alerts can read them.
+- **Hourly is one store:** `hourly_prices`.
+  - Any name viz asks for is fetched from FMP on demand by price_service and stored with the same rules (the forming
+    candle dropped).
+  - Alert names stay fresh as today. viz's own hourly store retires.
+- **The engine ready for depth** (§2.3), before the backfill:
+  - **Breadth:** a smaller in-memory panel (float32, from a fixed year) that loads only new days, not everything every
+    30 minutes.
+  - **Signal Performance:** the replay is resumable, and the reply is paged.
+  - **History windows:** sized from §3.3.
+  - **Date floors:** the 1990 and 2000 floors become the first stored bar.
+  - **Paged reads:** a paged, per-ticker `StreamBars` read with a cursor.
+  - **Stats:** whole-table counts come from estimates or a cached count.
+  - **Postgres:** tuned (`shared_buffers`, `work_mem`, `maintenance_work_mem`), with the duplicate `(ticker, x DESC)`
+    indexes on hourly, weekly and monthly dropped, and `VACUUM ANALYZE` after the backfill.
+
+### 3.2 viz reads only the store
+
+- **A mirror in viz** (`server/bars/`): a per-ticker copy of the store on viz's disk (`/state`). It holds daily,
+  weekly and monthly bars and dividends.
+  - **Sync:** it syncs after each exchange's daily job. It takes rows changed since the last sync (`updated_at`), and
+    the whole ticker again when its history version changed.
+  - **Why a mirror:** research reads thousands of names at once and needs local files. The store stays the only
+    source.
+- **Every loader reads the mirror:**
+  - `dataService`, `tickerData`, `yahooBars.loadBars`, `fetchDailyAnySymbol`, `/api/yahoo-prices*`;
+  - the server's batch routes, nightly jobs and workers.
+  - Workbook and other names load the same way. `inWorkbook` keeps meaning "has fundamentals", never "has different
+    prices".
+- **Adjusted closes** come from the store's dividends, through the same function.
+- **Weekly and monthly** are the store's own bars.
+  - The forming period is built by the same rule: one TypeScript copy of the Go rule, tested against stored bars.
+  - The six client resamplers go.
+- **Hourly** comes from the store.
+- **Final bars only.** Indicators read final bars on both sides. A forming bar (today's daily before close + 40, the
+  current hour) is drawn apart and labelled, and never fed to an indicator. That is how alerts read today (choice F).
+- **The date axis.** Research's axis is the days the mode's names traded according to FMP (the extension's 25% rule),
+  from the axis start (choice A). Charts and the alert pages draw each name on its own bars over its whole history, as
+  weekly charts already do (`spacerTimes`).
+- **Valuations** (choice V).
+  - A workbook name's price-based multiples are rebuilt on FMP's close: multiple(t) = FMP close(t) ÷ estimate(t).
+  - The estimate is the workbook's (its close ÷ its multiple on its own days, held after its last day, as the
+    extension holds it).
+  - It is in the workbook's units through a fixed per-name factor (×100 for pence), never a drifting k.
+  - A name whose FMP close and workbook close differ by more than units (currency, a wrong listing) is listed and
+    decided one by one before its switch.
+  - EV multiples, estimates and fundamentals stay the workbook's.
+- **Retired:**
+  - the Yahoo cache and every Yahoo fetch;
+  - the price extension's price part (the fiscal-year roll and held estimates stay);
+  - `anchorK` / `priceSources`, stand-ins, the bad-row overlay;
+  - viz's hourly store.
+  - Yahoo search becomes a search of the store's listings; live quotes become FMP's.
+  - The Price sources report compares the workbook with the mirror while workbook names switch, then retires.
+- **Names FMP can't price** (`fmp: false`; Bucharest) show "no prices: FMP has none", never another vendor's.
+
+### 3.3 One set of numbers: the same start everywhere
+
+- **The rule:** a series starts at the name's first stored bar, everywhere.
+  - Charts already reads the whole history.
+  - The engine loads, per expression, enough bars that its last values equal the whole-history values. By class:
+    - **window:** the window, exact;
+    - **converge:** warm-up until the start's weight is under 1e-9 (about 10× the period for an EMA, 20× for Wilder
+      smoothing);
+    - **whole:** every stored bar.
+- **The class is on the list.** Each engine function's class is a field of `indicatorCatalog.json` (`start`:
+  `window` | `converge` | `whole`, with its warm-up). `expr.RequiredHistoryBars` reads it through a generated Go
+  table.
+- **Tests:**
+  - A Go test computes every function on a long fixture both ways, the whole history and the engine's load. It fails
+    when the last 50 values differ by more than 1e-9 relative.
+  - The Charts side checks the same classes.
+  - A new function fails CI until it has a class.
+- **Cost:**
+  - Alerts (175 today) load more history: fine.
+  - A scan of a `whole` condition over 10,000 names reads each name's whole history. If timing needs it, price_service
+    caches per-name panels. Measured in step 3.
+- **Live alerts move once, at the switch.** Every alert whose reading changes (monthly loads, history-aware operands,
+  start-dependent conditions) is counted by kind before deploying (no names in CI). The change is the old
+  numbers being wrong, so it is reported, not avoided.
+
+### 3.4 How we know it's one
+
+- **A source test** fails on client or server code that reads prices other than through the mirror: Yahoo routes,
+  `/api/intraday`, a ticker file's `close`, FMP's REST API. It works like the time-zone test's banned list, with
+  reasons for each exception.
+- **A prod check** (`verify-prod.yml what=onesource`, counts only):
+  - for a sample of names on each timeframe, Charts' bars equal the store's;
+  - Charts' last-bar value of every `same` indicator equals the engine's (`GetIndicatorSeries` on the same name) to the
+    printed decimal.
+
+## 4. Choices
+
+| | Question | Options | Recommendation |
+|---|---|---|---|
+| **A** | Research's date axis start | **A1** 2009-12-31 as today: research windows keep their length, only the source changes · **A2** 2000 · **A3** each mode's earliest FMP day | **A1.** Charts and the alert pages show each name's full history either way. Moving every study's window at the same time as its source would make it impossible to tell which change moved a result. Widen it later as its own step if you want deeper studies. |
+| **V** | Workbook names' valuations | **V1** rebuild price-based multiples on FMP's close, estimates held from the workbook (§3.2) · **V2** keep the vendor's multiples, only the price moves | **V1.** V2 leaves P/FFO ≠ price ÷ FFO on every day the two closes differ, which breaks attribution and re-rate. |
+| **M** | Memory | **M1** fit in the 8 GB box (Breadth from a fixed year in float32 with incremental loads, Postgres tuned) · **M2** a bigger Vultr plan | **M1**, measured after step 1. M2 only if the probes show it doesn't fit. It costs money each month, so it's your call. |
+| **H** | Hourly | **H1** one store, filled on demand · **H2** keep viz's hourly store (same vendor, its own copy) | **H1.** H2 is FMP too, but two copies with different rules for the forming candle is the kind of second source this plan removes. |
+| **D** | Total return | **D1** a dividends table, adjusted on read · **D2** store FMP's `adjClose` | **D1.** FMP rewrites every past `adjClose` at each dividend, so a stored column goes stale. |
+| **F** | Forming bars | **F1** indicators read final bars only, everywhere; the forming bar drawn apart · **F2** Charts' indicators include it | **F1.** It's the only way an alert and a chart agree on the last bar. |
+
+## 5. Build steps (with the recommendations: A1, V1, M1, H1, D1, F1)
+
+Each step follows the usual pattern:
+- the local gate;
+- the PR's checks;
+- a prod probe before merging, showing only expected fails with stores unchanged;
+- a probe and the checker after deploying;
+- no deploy during the 21:40 and 22:30 UTC jobs.
+
+0. **Done 2026-12-17.** Freed 70.7 GB of Docker build cache (the disk went from 90% to 40% full). The deploy's
+   prune now drops all build cache older than 3 days, not only dangling cache older than 14 days.
+1. **The engine ready for depth** (stockalert):
+   - the fixes in §3.1's last bullet;
+   - whole-history downloads for new tickers and rewrites, with the orphan rule (the 121 days go);
+   - the history versions table, the dividends table and its worker job, the non-stock symbols list;
+   - `StreamBars`, Postgres tuning, the index drop.
+   - Probe: memory, and Breadth, Signal Performance and scan timings.
+2. **The backfill.** Every listing's whole FMP history, then `VACUUM ANALYZE`.
+   - Before it: count the live alerts whose readings will change (monthly loads, history-aware operands).
+   - After it: rows, sizes, memory and timings again; the Price sources report; the checker.
+3. **The same start** (engine): the `start` class on every list entry, `RequiredHistoryBars` reading it, the both-ways
+   test, scan timing, and the count of live alerts that change.
+4. **viz's mirror**: `server/bars/`, its sync, and `StreamBars` on the client side. Nothing reads it yet. Its rows are
+   checked against the store.
+5. **Names outside the workbook switch:**
+   - every Yahoo-cache reader goes to the mirror;
+   - adjusted closes come from dividends;
+   - non-stock symbols, search and live quotes move.
+   - Direction Ranks, Pair Setups, Daily Ranks' record and the rest of §2.1's "every name" readers move for workbook
+     names too, since none of them reads valuations.
+6. **Workbook names switch:**
+   - Before it, the units and currency check: every workbook name's FMP close against the workbook's, each one that
+     differs by more than units listed for you.
+   - Then the valuations rebuild (V1) and the axis from FMP's days, and the price extension's price part retires.
+   - Checks: `what=valuation`, `what=prices`, and research spot checks (the same study, before and after, with
+     differences explained).
+7. **Weekly, monthly and hourly:** the store's bars and the one forming-period rule; hourly from the store; forming
+   bars apart (F1). viz's hourly store retires.
+8. **Close it:** Yahoo removed; the source test; `what=onesource`; this doc's "as built", CLAUDE.md, and the gaps
+   plan's steps 4–7 rebased on the one store.
+
+Rough size:
+- step 1: two to three days;
+- step 2: a day, mostly waiting;
+- steps 3–4: a day each;
+- step 5: two days;
+- step 6: three days;
+- step 7: two days;
+- step 8: a day.
+
+## 6. Out of scope
+
+- One library: Charts calling the Go engine. Decided against on 2026-12-17: Charts' research runs indicators millions
+  of times in the browser. Two libraries, locked by tests.
+- Estimates, EV and fundamentals: the workbook stays their source.
+- Macro series from FRED and the yield curve: not listing prices. Index levels Charts reads from Yahoo (^VIX, ^TNX)
+  are in step 5.
+- Widening research's axis before 2009-12-31 (choice A2/A3): its own step later, if you want it.
