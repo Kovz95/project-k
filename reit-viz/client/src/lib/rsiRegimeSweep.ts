@@ -89,8 +89,14 @@ export const OB_LEVELS = [65, 70, 75, 80];
 // ── RSI Math ──
 
 /** Wilder RSI (lib/rsi — same values as the chart's RSI pane). */
+let rsiImpl: (prices: number[], period: number) => (number | null)[] = wilderRSI;
+/** The one-library trial (docs/one-indicator-library-plan.md step 1): run the sweep on another RSI. */
+export function setRsiForTrial(fn: ((prices: number[], period: number) => (number | null)[]) | null): void {
+  rsiImpl = fn ?? wilderRSI;
+}
+
 export function computeRSI(prices: number[], period: number): (number | null)[] {
-  return wilderRSI(prices, period);
+  return rsiImpl(prices, period);
 }
 
 export function classifyRSIZone(rsi: number, osLevel: number, obLevel: number): string {
