@@ -1,7 +1,9 @@
 package expr
 
 import (
+	"encoding/json"
 	"math"
+	"os"
 	"testing"
 
 	"stockalert/indicator"
@@ -85,4 +87,55 @@ func mustOperand(t *testing.T, e string) *Operand {
 		t.Fatalf("%s: %v", e, err)
 	}
 	return op
+}
+
+// A frozen spell never ends a reading for good: every line Add Alert's conditions draw (testdata/ui_conditions.json's
+// Alert indicators) that has readings before a 60-bar freeze has readings again within 200 bars after it.
+func TestFrozenSpellNeverEndsAReading(t *testing.T) {
+	raw, err := os.ReadFile("testdata/ui_conditions.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f uiConditionsFile
+	if err := json.Unmarshal(raw, &f); err != nil {
+		t.Fatal(err)
+	}
+	d := frozenMiddle()
+	ev := NewEvaluator(indicator.NewDefaultRegistry())
+	seen := map[string]bool{}
+	checked := 0
+	for _, c := range f.Conditions {
+		for _, a := range c.AlertIndicators {
+			if seen[a.Expr] {
+				continue
+			}
+			seen[a.Expr] = true
+			op, err := ParseWholeOperand(a.Expr)
+			if err != nil || nestedTimeframe(op) != "" {
+				continue
+			}
+			v, err := ev.ComputeOperandSeries(d, op, nil)
+			if err != nil || len(v) != d.Len() {
+				continue
+			}
+			before, after := 0, 0
+			for i := 100; i < 300; i++ {
+				if !math.IsNaN(v[i]) {
+					before++
+				}
+			}
+			for i := 460; i < 660; i++ {
+				if !math.IsNaN(v[i]) {
+					after++
+				}
+			}
+			checked++
+			if before > 0 && after == 0 {
+				t.Errorf("%s (%s): %d readings in the 200 bars before the freeze, none in the 200 after it", a.Expr, c.ID, before)
+			}
+		}
+	}
+	if checked < 100 {
+		t.Fatalf("only %d lines checked", checked)
+	}
 }
