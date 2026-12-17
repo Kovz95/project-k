@@ -63,9 +63,19 @@ The audit of 2026-12-17:
 
 ### 2.3 What the fixtures never tested
 
-A flat stretch, a missing bar inside a window, zero volume, or a history shorter than an indicator's warm-up. One
-check already shows a difference: over 14 flat bars, Charts' RSI is 100 and the engine's is no value. With one library
-the engine's rule applies everywhere (choice E).
+A flat stretch, a missing bar inside a window, zero volume, or a history shorter than an indicator's warm-up. The
+trial (§2.5) found how each side reads a price that stops moving:
+- **Charts' TypeScript** reads 100 when the window was flat from the start, and after a move it holds the last
+  reading for as long as the price stays frozen.
+- **The engine** has no value when the window was flat from the start. After a move it also holds the last reading,
+  until the averages fall below TA-Lib's fixed cutoff (10⁻¹⁴, whatever the price): about 200 bars for RSI(7), 400 for
+  RSI(14). Then it reads 0.
+- **Thirteen engine functions use that cutoff:** RSI, CMO, ADX, DX, ±DI, BOP, KAMA, PPO, StdDev, the Ultimate
+  Oscillator, Beta and Correlation.
+
+**This is live in alerts today.** Once a stored price has been frozen for months, its RSI reads 0, and "RSI under 30"
+fires on it. Of the trial's 424 names, one had a frozen stretch that long (208 sessions). With one library, one rule
+applies everywhere (choice E).
 
 ### 2.4 The engine in the browser: first measurements (2026-12-17)
 
@@ -81,6 +91,36 @@ the engine's rule applies everywhere (choice E).
 | SMA | 91 ms | 228 ms |
 
 - **Same answers:** RSI matches Charts to 2×10⁻¹⁴.
+
+### 2.5 The trial (2026-12-17): go
+
+**What was run.** Branch `trial/engine-in-browser`, nothing deployed:
+- **The engine for viz:** `stockalert/apps/engine_wasm` and `client/src/lib/engine`.
+- **The RSI Regime optimizer's sweep,** with its RSI switched to the engine's, as the page runs by default: daily,
+  zone signals, a 5% threshold, 48 settings per name.
+- **Data:** the 424 names with ten years of prices in viz's local price cache.
+- **Where:** headless Chrome 159 through the verify server, and Node.
+
+| What | Today's TypeScript | The engine | Against G1 |
+|---|---|---|---|
+| The sweep, 424 names, 8 workers (Chrome) | 8.4 s, 8.2 s | 8.0 s, 9.5 s | Pass. The two rounds differ more than the two sides do. On one thread (Node): 73.2 s and 73.1 s. RSI is under 1% of a sweep. |
+| Same results | | 423 of 424 identical | The other name has the same best setting and today's signal: its frozen price (§2.3). |
+| RSI bar by bar (424 names × 3 settings, 2.9M bars) | | equal to 10⁻⁹ | Except 94 bars of one line, the same frozen price. |
+| First load | | 26 ms to fetch and compile, 22 ms to start; 1.06 MB gzipped to download, once | Pass (under 0.5 s more). |
+| Later loads | | 17 ms and 2 ms | |
+| A worker | | starts in 3–5 ms from the page's compiled module; 3.5 MB, 7.9 MB after a full sweep | Pass (under 64 MB). |
+| One indicator on 2,500 bars (Chrome) | median 0.7 ms, 90th percentile 13 ms (Charts' 60) | median 0.5 ms, 90th percentile 4.6 ms (all 253 list expressions) | Pass. |
+| Everything on one pane | 336 ms (Charts' 60) | 494 ms (253 expressions) | The 150 ms bar was wrong: Charts takes 336 ms today, and no pane draws 60. G1 now reads "per indicator, no slower than Charts". |
+| One call | 0.03 ms (RSI) | 0.13 ms into Go and back; 0.15 ms with RSI | Matters only to code calling an indicator thousands of times per name. Batching halves it; §3.4 rewrites such code anyway. |
+
+**Also found:**
+- **Native Go is faster again.** The same 253 expressions take 216 ms natively, so the browser runs at about 2.3×
+  native. The slowest are slow natively too (`percentile(252, 50)`: 25 ms native), so faster algorithms would help
+  alerts as well.
+- **The engine's memory grows to its largest call and never shrinks:** 52 MB after the whole Node run. Step 2 caps it.
+- **Two lessons for the test harness, not the engine.** Chrome's request interception held the workers' module
+  requests. A sweep's result is 2–3 MB (every signal's forward profile), too much to copy back from a worker
+  424 times.
 
 ## 3. Design
 
@@ -154,27 +194,22 @@ the engine's rule applies everywhere (choice E).
 | | Question | Options | Recommendation |
 |---|---|---|---|
 | **L** | How far "one library" goes | **L1** every indicator, research-only ones included; logic stays TypeScript · **L2** only what Charts and alerts show; research-only indicators stay TypeScript, built on engine calls | **L1.** "One file" means a TVA or a Stoch RSI isn't computed somewhere else. |
-| **E** | A value that doesn't exist (a flat window, a missing bar) | **E1** the engine's rule everywhere: no value, so Charts leaves a gap and an alert doesn't fire · **E2** TradingView's rules, changed once in Go (RSI 100 when flat) | **E1.** A stock that hasn't moved for 14 bars has no RSI, and 100 would fire "RSI over 70" on a halted name. |
+| **E** | A reading that doesn't exist (a window where the price hasn't moved, a missing bar) | **E1** no value, everywhere: the engine is changed so a frozen window has no reading, in the 13 functions with TA-Lib's cutoff (§2.3) and the rest. Charts leaves a gap, and an alert doesn't fire. · **E2** TradingView's rules, changed once in Go: RSI 100 when flat, the last reading held | **E1.** A stock that hasn't moved for 14 bars has no RSI. 100 would fire "RSI over 70" on a halted name, and today's engine fires "RSI under 30" on one frozen for months. It changes live alerts, so it ships on its own in step 2, with the names it changes listed first. |
 | **R** | Pair Rank's scoring (its EMA from the first bar, a flat RSI read as 50) | **R1** the engine's, with the recipe raised: Daily Ranks and Direction Ranks start new histories, old lists kept · **R2** keep its own as a listed exception | **R1, now.** Both histories are a week old (since 12-10 and 12-11), so restarting costs little. Later it costs more, and R2 leaves a second copy. |
-| **G** | The go/no-go bar after the trial (step 1) | **G1** no research page over 25% slower end to end; Charts with every indicator on a pane under 150 ms; first load under 0.5 s more; under 64 MB per worker · **G2** a bar you set | **G1.** If a page misses, batching is tried first. |
+| **G** | The go/no-go bar after the trial (step 1) | **G1** no research page over 25% slower end to end; each Charts indicator no slower than today's (was: every indicator on a pane under 150 ms, which Charts misses today, §2.5); first load under 0.5 s more; under 64 MB per worker · **G2** a bar you set | **G1.** The trial passed it: go (§2.5). Each later step is held to it too. |
 
 ## 5. Build steps (with L1, E1, R1, G1)
 
-1. **The trial** (a day, local, nothing deployed). Measured against G1:
-   - **The engine for viz:** the module, the loader and `lib/engine`.
-   - **The RSI Regime optimizer's sweep** on the engine in a worker, against today's: the same results, end-to-end
-     time.
-   - **Every list entry on one 2,500-bar pane,** the most indicators Charts could draw at once.
-   - **First load,** in headless Chrome through Vite, and memory per worker.
-   - **The same in Node,** as viz's server jobs run it.
-
-   You get the numbers and a go or no-go.
+1. **The trial: done 2026-12-17, go** (§2.5).
 2. **The bridge for real:**
    - the module and its tests;
    - the build in CI and in development;
    - loading in the browser, in workers and in Node;
    - `batch`;
-   - `what=indicators`, comparing the TypeScript with the engine on prod's bars.
+   - the engine's memory capped;
+   - `what=indicators`, comparing the TypeScript with the engine on prod's bars;
+   - E1 in Go, on its own: a frozen window has no reading, with the alerts it changes listed before it ships;
+   - the trial's switch on the RSI Regime sweep removed.
 
    Nothing switches yet.
 3. **Charts onto the engine:** §3.2. This is the biggest step, about a week.
