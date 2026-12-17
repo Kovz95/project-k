@@ -1,0 +1,205 @@
+// verify-prod what=indicators (docs/one-indicator-library-plan.md step 2): every engine expression of the indicator
+// list's parity fixture, computed on prod's bars two ways, compared bar by bar:
+//   - Charts' TypeScript, exactly as the fixture computes it (scripts/indicator-parity-fixture.ts caseOf);
+//   - the alert engine built as WebAssembly (client/src/lib/engine, started in Node by server/engine.ts).
+// The bars: a fixed sample of the workbook's names, their Yahoo candles as Charts reads them, a few of them paired
+// (the ratio candles a pair pane reads) and a few by week. Before Charts moves onto the engine (step 3) every
+// difference on an entry the list calls `same` should be E's: a bar that didn't move, where the engine has no reading
+// (stockalert/indicator/frozen.go) and Charts holds one.
+// Differences are counted on every bar from the 301st, and judged as the fixture judges them, on each series' last
+// KEEP (150) bars: a function whose start never fades (KAMA, SAR, Indicator Response's zigzag) is seeded a little
+// differently on each side, which shows early in a series and is gone by then. Charts on the engine (step 3) ends that
+// too.
+// It signs in, picks the names itself and never prints one (the repo is public): counts only. Exits 1 when a `same`
+// entry differs on one of the last KEEP bars of a series, on a bar that moved.
+//   node scripts/build-engine.mjs
+//   VIZ_PASSWORD=… npx tsx --tsconfig tsconfig.json scripts/indicators-check.ts [base] [--names 40]
+//   … scripts/indicators-check.ts --local      (the fixture's own bars, no prod: a dry run)
+import fs from "node:fs";
+import path from "node:path";
+import { engineReadyNode } from "../server/engine";
+import { engineSeries, type EngineBars } from "@/lib/engine/index";
+import { CASES, KEEP, bridgeSeries, caseOf, ratioOf, weeklyOf } from "./indicator-parity-fixture";
+import type { FixtureSeries } from "./condition-bridge-fixture";
+
+const args = process.argv.slice(2);
+const BASE = (args.find((a) => /^https?:/.test(a)) ?? process.env.VIZ ?? "https://45-63-20-126.sslip.io").replace(/\/$/, "");
+const NAMES = Number(args[args.indexOf("--names") + 1]) || 40;
+const LOCAL = args.includes("--local");
+const PAIRS = 5;
+const WEEKLY = 5;
+/** Bars skipped at the start of each series: past every warm-up and most of every seed. */
+const SKIP = 300;
+
+const headers: Record<string, string> = { "content-type": "application/json" };
+
+async function signIn(): Promise<void> {
+  const st = await fetch(`${BASE}/api/auth/status`).then((r) => (r.ok ? r.json() : null), () => null);
+  if (!st?.enabled) return;
+  if (!process.env.VIZ_PASSWORD) throw new Error(`${BASE} has the login on: set VIZ_PASSWORD`);
+  const r = await fetch(`${BASE}/login`, {
+    method: "POST",
+    headers: { ...headers, accept: "application/json" },
+    body: JSON.stringify({ password: process.env.VIZ_PASSWORD }),
+  });
+  const c = (r.headers.getSetCookie?.() ?? []).map((x) => x.split(";")[0]).find((x) => x.startsWith("viz_session="));
+  if (!r.ok || !c) throw new Error(`sign-in failed: HTTP ${r.status}`);
+  headers.cookie = c;
+}
+
+async function getJson(p: string): Promise<any> {
+  const r = await fetch(`${BASE}${p}`, { headers });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
+
+/** A fixed sample: the names in order, every k-th. */
+function sample(all: string[], n: number): string[] {
+  const sorted = [...new Set(all)].sort();
+  const step = Math.max(1, Math.floor(sorted.length / n));
+  return sorted.filter((_, i) => i % step === 0).slice(0, n);
+}
+
+async function bars(ticker: string, label: string): Promise<FixtureSeries | null> {
+  const d = await getJson(`/api/yahoo-prices/${encodeURIComponent(ticker)}`).catch(() => null);
+  if (!d?.dates?.length) return null;
+  const s: FixtureSeries = { name: label, dates: [], bars: [] } as FixtureSeries;
+  d.dates.forEach((date: string, i: number) => {
+    const row = [d.opens[i], d.highs[i], d.lows[i], d.closes[i], d.volumes?.[i] ?? 0];
+    if (row.slice(0, 4).every((x) => typeof x === "number" && Number.isFinite(x) && x > 0)) {
+      s.dates.push(date);
+      s.bars.push(row.map((x) => (Number.isFinite(x) ? x : 0)));
+    }
+  });
+  return s.dates.length >= SKIP + KEEP ? s : null;
+}
+
+const barsOf = (s: FixtureSeries): EngineBars => ({
+  open: s.bars.map((b) => b[0]),
+  high: s.bars.map((b) => b[1]),
+  low: s.bars.map((b) => b[2]),
+  close: s.bars.map((b) => b[3]),
+  volume: s.bars.map((b) => b[4]),
+});
+
+/** unmoved[i]: bar i is the bar before it, open, high, low and close. */
+const unmovedOf = (s: FixtureSeries): boolean[] =>
+  s.bars.map((b, i) => i > 0 && b.slice(0, 4).every((x, j) => x === s.bars[i - 1][j]));
+
+type Tally = { cases: Set<string>; compared: number; differ: number; differMoved: number; lastDiffer: number; chartsOnly: number; chartsOnlyUnmoved: number; engineOnly: number; worst: number; errors: number };
+
+async function main(): Promise<void> {
+  const t0 = Date.now();
+  await engineReadyNode();
+  const daily: FixtureSeries[] = [];
+  let failed = 0;
+  if (LOCAL) daily.push(...bridgeSeries());
+  else {
+    await signIn();
+    const list: unknown[] = await getJson("/api/tickers");
+    const names = sample(list.map((t: any) => (typeof t === "string" ? t : t?.ticker ?? t?.id)).filter((t): t is string => typeof t === "string"), NAMES * 2);
+    for (const t of names) {
+      if (daily.length >= NAMES) break;
+      const s = await bars(t, `name ${daily.length + 1}`);
+      if (s) daily.push(s);
+      else failed++;
+    }
+  }
+  const pairs = Array.from({ length: Math.min(PAIRS, Math.floor(daily.length / 2)) }, (_, k) => ratioOf(daily[2 * k], daily[2 * k + 1])).filter(
+    (p) => p.dates.length >= SKIP + KEEP,
+  );
+  const weekly = daily.slice(0, WEEKLY).map(weeklyOf).filter((w) => w.dates.length >= SKIP + 20);
+  const series = [...daily, ...pairs, ...weekly];
+  const isWeekly = series.map((_, i) => i >= daily.length + pairs.length);
+  const keeps = series.map((s) => s.dates.length - SKIP);
+  const engineBars = series.map(barsOf);
+  const unmoved = series.map(unmovedOf);
+  console.log(
+    `names: ${daily.length} (${failed} skipped: no bars or under ${SKIP + KEEP}), pairs ${pairs.length}, weekly ${weekly.length}; ` +
+      `${series.reduce((a, s) => a + s.dates.length, 0)} bars, compared from bar ${SKIP + 1} of each`,
+  );
+
+  const catalog: { entries: { id: string; status: string }[] } = JSON.parse(
+    fs.readFileSync(path.resolve(import.meta.dirname, "../shared/indicatorCatalog.json"), "utf8"),
+  );
+  const status = new Map(catalog.entries.map((e) => [e.id, e.status]));
+  const tallies = new Map<string, Tally>();
+  for (const c of CASES) {
+    const t = tallies.get(c.id) ?? { cases: new Set(), compared: 0, differ: 0, differMoved: 0, lastDiffer: 0, chartsOnly: 0, chartsOnlyUnmoved: 0, engineOnly: 0, worst: 0, errors: 0 };
+    tallies.set(c.id, t);
+    t.cases.add(c.expression);
+    let charts;
+    try {
+      charts = caseOf(c, series, keeps);
+    } catch {
+      t.errors++;
+      continue;
+    }
+    series.forEach((s, i) => {
+      let got: Float64Array;
+      try {
+        got = engineSeries(c.expression, engineBars[i]);
+      } catch {
+        got = new Float64Array(s.dates.length).fill(Number.NaN);
+      }
+      const want = charts.values[i];
+      const off = s.dates.length - want.length;
+      const rel = isWeekly[i] ? 1e-3 : 1e-6;
+      want.forEach((w, k) => {
+        const e = got[off + k];
+        const has = Number.isFinite(e);
+        if (w === null) {
+          if (has && !c.sparse) t.engineOnly++;
+          return;
+        }
+        if (!has) {
+          t.chartsOnly++;
+          if (unmoved[i][off + k]) t.chartsOnlyUnmoved++;
+          return;
+        }
+        t.compared++;
+        const d = Math.abs(e - w);
+        if (d > 1e-9 + rel * Math.abs(w)) {
+          t.differ++;
+          if (!unmoved[i][off + k]) {
+            t.differMoved++;
+            if (k >= want.length - KEEP) t.lastDiffer++;
+          }
+          t.worst = Math.max(t.worst, d / Math.max(Math.abs(w), 1e-9));
+        }
+      });
+    });
+  }
+
+  console.log("\nentry | status | cases | bars compared | differ (on a bar that moved; of those in each series' last 150) | worst relative | only Charts reads (on a bar that didn't move) | only the engine reads | Charts errors");
+  const ids = [...tallies.keys()].sort();
+  const bad: string[] = [];
+  for (const id of ids) {
+    const t = tallies.get(id)!;
+    const st = status.get(id) ?? "?";
+    console.log(
+      `${id} | ${st} | ${t.cases.size} | ${t.compared} | ${t.differ} (${t.differMoved}; ${t.lastDiffer}) | ${t.worst ? t.worst.toExponential(1) : "0"} | ${t.chartsOnly} (${t.chartsOnlyUnmoved}) | ${t.engineOnly} | ${t.errors}`,
+    );
+    if (st === "same" && t.lastDiffer > 0) bad.push(id);
+  }
+  const sum = (f: (t: Tally) => number, st?: string) => ids.filter((id) => !st || status.get(id) === st).reduce((a, id) => a + f(tallies.get(id)!), 0);
+  console.log(
+    `\n\`same\` entries: ${ids.filter((id) => status.get(id) === "same").length}, bars compared ${sum((t) => t.compared, "same")}, ` +
+      `differ ${sum((t) => t.differ, "same")} (on a bar that moved: ${sum((t) => t.differMoved, "same")}; in the last ${KEEP}: ${sum((t) => t.lastDiffer, "same")}), ` +
+      `only Charts reads ${sum((t) => t.chartsOnly, "same")} (on a bar that didn't move: ${sum((t) => t.chartsOnlyUnmoved, "same")}), ` +
+      `only the engine reads ${sum((t) => t.engineOnly, "same")}`,
+  );
+  console.log(`\`differs\` entries: ${ids.filter((id) => status.get(id) === "differs").length}, bars that differ ${sum((t) => t.differ, "differs")}`);
+  console.log(
+    bad.length
+      ? `\n${bad.length} \`same\` entries differ on a moving bar of a series' last ${KEEP}: ${bad.join(", ")}`
+      : `\nevery \`same\` entry agrees on every moving bar of each series' last ${KEEP}`,
+  );
+  console.log(`(${((Date.now() - t0) / 1000).toFixed(0)} s)`);
+  process.exitCode = bad.length ? 1 : 0;
+}
+
+main().catch((e) => {
+  console.error(String(e?.message ?? e));
+  process.exitCode = 2;
+});

@@ -326,7 +326,7 @@ function chartsLines(d: HandoffIndicator, bars: OhlcBar[]): Record<string, Map<s
 const tail = (v: (number | null)[], keep: number) =>
   v.slice(-keep).map((x) => (x === null || x === undefined || !Number.isFinite(x) ? null : Number(x.toPrecision(12))));
 
-function caseOf(c: { id: string; expression: string }, series: FixtureSeries[], keeps: number[]): ParityCase {
+export function caseOf(c: { id: string; expression: string }, series: FixtureSeries[], keeps: number[]): ParityCase {
   const fn = /^([a-z_]+)/.exec(c.expression)![1];
   if (CUSTOM_EXPR[c.expression]) {
     const runs = series.map((s) => CUSTOM_EXPR[c.expression](barsOf(s)));
