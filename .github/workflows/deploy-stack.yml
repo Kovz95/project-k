@@ -240,10 +240,12 @@ jobs:
 
             step "3. prune (keeping the build cache)"
             # Not `docker system prune -af`: that dropped the build cache, so every
-            # deploy rebuilt every image from scratch.
+            # deploy rebuilt every image from scratch. `-a` with 72 h: the cache of the
+            # last few deploys stays (fast rebuilds); without `-a` only dangling cache
+            # went, and it grew to 74 GB by 2026-12-17.
             docker container prune -f > /dev/null 2>&1 || true
             docker image prune -f 2>/dev/null | tail -1 || true
-            docker builder prune -f --filter until=336h 2>/dev/null | tail -1 || true
+            docker builder prune -af --filter until=72h 2>/dev/null | tail -1 || true
             df -h / | tail -1
 
             step "4. build"

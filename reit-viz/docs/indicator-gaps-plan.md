@@ -1,6 +1,6 @@
 # The last indicator gaps: five that differ, twelve that can't be alerted on, two price sources
 
-Status: 2026-12-16. Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is live (PR #58, §8), with Australia's dates, Anzac Day, Chile's stand-ins and the alert database's split histories fixed, and Mexico's and Argentina's closes left as they are; steps 3–7 are planned. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
+Status: 2026-12-16. Step 1 (gap 3) is live (PR #55, §8); step 2 (gap 5, measure) is live (PR #58, §8), with Australia's dates, Anzac Day, Chile's stand-ins and the alert database's split histories fixed, and Mexico's and Argentina's closes left as they are. Step 3 is replaced by `one-price-source-plan.md` (2026-12-17: FMP for every bar, full history, the same start everywhere); steps 4–7 follow it, on the one store. It follows `indicator-set-parity-plan.md`, whose nine steps are live.
 That plan's list (`shared/indicatorCatalog.json`) still has three kinds of gap:
 - 5 `differs` entries (gap 3);
 - 12 `never` entries (gap 4);
@@ -201,7 +201,7 @@ Every step follows the usual pattern:
    - The Price sources report: a server job over `fetchAlertBars` and Charts' own loader, cached and refreshed
      nightly, with a panel in Data Management.
    - Read it on prod and fix any data errors it finds: each fix is its own reviewed change.
-3. **Gap 5, Alert prices** (viz only).
+3. **Gap 5, Alert prices** (viz only). *Replaced on 2026-12-17 by `one-price-source-plan.md`: every bar comes from the alert database, so there is no second source to switch to.*
    - The `@alert` ticker key and its server route (`LoadPriceData`, daily, weekly, monthly and hourly), and the
      per-chart price-source switch and chip.
    - Every alert hand-off opens on alert prices.
