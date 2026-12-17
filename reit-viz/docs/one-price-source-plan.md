@@ -280,9 +280,22 @@ Each step follows the usual pattern:
    - **Moved:**
      - `StreamBars` to step 4, where it is first read.
      - Postgres tuning to just before the backfill: it restarts Postgres, and its settings depend on the backfill's size.
-   - **Still to do:** part C, the non-stock symbols list.
+   - **Part C moved to step 5**, where it is first read.
+     - All 45 benchmark ETFs viz reads (SPY, VNQ, XLRE, RSP, IWM, TLT, the Sigma groups) are already alert listings
+       with bars, measured 2026-12-17.
+     - What is missing is `^VIX`, `^TNX`, `^GSPC`, Bitcoin, Ether and one FX rate per listing currency (`<CCY>USD`;
+       ADV conversion only). viz reads no futures.
+     - FMP has them all, deep: `^GSPC` from 1927, `^TNX` 1962, EUR/USD 1971, `BTCUSD` 2009.
+     - They need calendars of their own. Bitcoin trades every day (1,766 weekend bars), which the stock rule
+       (`calendar.WeekendDuplicates`) would drop; FX has stray weekend bars.
+     - Free-text symbols typed into viz's pickers are decided with them.
 2. **The backfill.** Every listing's whole FMP history, then `VACUUM ANALYZE`.
    - Before it: count the live alerts whose readings will change (monthly loads, history-aware operands).
+     Counted 2026-12-17 (the alert loaders read daily 365 days, hourly 90, weekly 2,000 and monthly 11,000):
+     - 175 alerts: 59 weekly, 58 daily, 58 hourly, no monthly;
+     - 5 have a window that reaches before their ticker's first stored bar: 4 weekly and 1 daily;
+     - hourly is not backfilled.
+   - Postgres tuning goes in just before it (moved from step 1).
    - After it: rows, sizes, memory and timings again; the Price sources report; the checker.
 3. **The same start** (engine): the `start` class on every list entry, `RequiredHistoryBars` reading it, the both-ways
    test, scan timing, and the count of live alerts that change.
