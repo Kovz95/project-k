@@ -205,6 +205,18 @@ jobs:
             # apps/, gen/ and viz/ are pure build context: wiped so deletions propagate.
             # Bind-mounted files at the top level (db/, envoy.yaml, .env) are kept.
             rm -rf apps gen viz
+            # The shared Go modules (alert/, expr/, …) sit beside bind-mounted files, so they
+            # aren't wiped: remove each .go file there that the release doesn't carry. A file
+            # deleted from the repo but left here breaks its package's build (2026-12-17:
+            # alert/history.go, after start.go took its function).
+            tar -tzf /tmp/stockalert-deploy.tar.gz | sed 's|^\./||' | { grep '\.go$' || true; } | sort > /tmp/release-go-files
+            for d in alert calendar database discord expr indicator inbox; do
+              if [ -d "$d" ]; then find "$d" -name '*.go' -type f; fi
+            done | sort > /tmp/server-go-files
+            comm -23 /tmp/server-go-files /tmp/release-go-files | while read -r f; do
+              echo "removed $f (no longer in the repo)"; rm -f "$f"
+            done
+            rm -f /tmp/release-go-files /tmp/server-go-files
             tar -xzf /tmp/stockalert-deploy.tar.gz && rm -f /tmp/stockalert-deploy.tar.gz
             mkdir viz && tar -xzf /tmp/viz-release.tar.gz -C viz && rm -f /tmp/viz-release.tar.gz
             ls viz
