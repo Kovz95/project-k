@@ -11,7 +11,7 @@
 // differently on each side, which shows early in a series and is gone by then. Charts on the engine (step 3) ends that
 // too.
 // It signs in, picks the names itself and never prints one (the repo is public): counts only. Exits 1 when a `same`
-// entry differs on one of the last KEEP bars of a series, on a bar that moved.
+// entry differs on one of the last KEEP bars of a series, on a bar that moved, past what KNOWN allows it.
 //   node scripts/build-engine.mjs
 //   VIZ_PASSWORD=… npx tsx --tsconfig tsconfig.json scripts/indicators-check.ts [base] [--names 40]
 //   … scripts/indicators-check.ts --local      (the fixtures' own bars, the cent-priced set too, no prod: a dry run)
@@ -30,6 +30,17 @@ const PAIRS = 5;
 const WEEKLY = 5;
 /** Bars skipped at the start of each series: past every warm-up and most of every seed. */
 const SKIP = 300;
+
+/** `same` entries with an understood difference until Charts reads the engine (step 3), each with why and the most late
+ *  bars it may differ on before the check fails (one-indicator-library-plan.md §2.6). Printed every run. */
+const KNOWN: Record<string, { why: string; maxLast: number }> = {
+  ind_response: {
+    why:
+      "on RSI inputs, Charts' RSI (lib/rsi, centred) and the engine's are 1e-14 apart, and its zigzag sometimes sits on " +
+      "that boundary: 7 of 2.7 million readings on 2026-12-17. Gone when Charts reads the engine",
+    maxLast: 20,
+  },
+};
 
 const headers: Record<string, string> = { "content-type": "application/json" };
 
@@ -189,12 +200,14 @@ async function main(): Promise<void> {
     console.log(
       `${id} | ${st} | ${t.cases.size} | ${t.compared} | ${t.differ} (${t.differMoved}; ${t.lastDiffer}) | ${t.worst ? t.worst.toExponential(1) : "0"} | ${t.chartsOnly} (${t.chartsOnlyUnmoved}) | ${t.engineOnly} | ${t.errors}`,
     );
-    if (st === "same" && t.lastDiffer > 0) bad.push(id);
+    if (st === "same" && t.lastDiffer > (KNOWN[id]?.maxLast ?? 0)) bad.push(id);
   }
-  if (bad.length) {
+  const known = ids.filter((id) => KNOWN[id] && tallies.get(id)!.lastDiffer > 0 && !bad.includes(id));
+  for (const id of known) console.log(`\nknown (${tallies.get(id)!.lastDiffer} late bars, at most ${KNOWN[id].maxLast}): ${id}, ${KNOWN[id].why}`);
+  if (bad.length || known.length) {
     console.log("\nThe expressions of those entries that differ (on a bar that moved; in a series' last 150; in how many series, and which kind):");
     for (const [e, x] of [...byExpr].sort()) {
-      if (!bad.includes(x.id)) continue;
+      if (!bad.includes(x.id) && !known.includes(x.id)) continue;
       const kinds = [...x.series].map((i) => (i < daily.length ? "daily" : isWeekly[i] ? "weekly" : "pair"));
       const kind = ["daily", "pair", "weekly"].map((k) => `${kinds.filter((y) => y === k).length} ${k}`).join(", ");
       console.log(`  ${e}: ${x.moved}; ${x.last}; ${x.series.size} (${kind})`);

@@ -163,6 +163,14 @@ Guards:
   SAR fails the Go test;
 - `engine.test.ts` holds both functions to the engine bit for bit.
 
+On prod after the fix, SAR agrees on every bar, and Indicator Response's late differences fell from 27 to 7. What is
+left is on RSI inputs:
+- Charts' Indicator Response reads a third copy of RSI (`lib/rsi`, centred on 0). Its arithmetic is 1e-14 from TA-Lib's
+  (`100 − 100/(1 + gain/loss)` against `100 × gain/(gain + loss)`) on about half the bars.
+- The zigzag sometimes sits on that boundary: 7 of 2.7 million readings.
+- Making one RSI copy exact wouldn't end it (the centring and the zigzag's own sums round differently). Charts reading
+  the engine (step 3) does. Until then `what=indicators` prints it as known, and fails past 20 late bars.
+
 Also seen, not failures:
 - KAMA and TEMA differ on early bars only (each side's seed, gone well before a series' last 150);
 - 2 Indicator Response bars read only in Charts: an input's frozen window (E1) carried into its zigzag.
