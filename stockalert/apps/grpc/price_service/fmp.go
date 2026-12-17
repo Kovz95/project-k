@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"stockalert/calendar"
 )
 
 const fmpBaseURL = "https://financialmodelingprep.com/api/v3"
@@ -49,8 +51,9 @@ type hourlyRow struct {
 	Volume float64 `json:"volume"`
 }
 
-// FetchDaily fetches a ticker's last limit daily bars, or with limit 0 its whole
-// history: from 1900-01-01, since the endpoint without from gives 5 years.
+// FetchDaily fetches a ticker's last limit daily bars, or with limit 0 all of
+// its history the database keeps: from calendar.HistoryStartDay (2003), since
+// the endpoint without from gives 5 years.
 func (c *fmpClient) FetchDaily(ctx context.Context, ticker string, limit int) ([]dailyRow, error) {
 	if c.apiKey == "" {
 		return nil, fmt.Errorf("FMP_API_KEY not set")
@@ -61,7 +64,7 @@ func (c *fmpClient) FetchDaily(ctx context.Context, ticker string, limit int) ([
 	if limit > 0 {
 		q.Set("timeseries", fmt.Sprintf("%d", limit))
 	} else {
-		q.Set("from", "1900-01-01")
+		q.Set("from", calendar.HistoryStartDay)
 	}
 	u.RawQuery = q.Encode()
 

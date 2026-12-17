@@ -3,6 +3,7 @@ package price
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,9 +13,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"stockalert/calendar"
 )
 
-const fmpBaseURL = "https://financialmodelingprep.com/api/v3"
+var fmpBaseURL = "https://financialmodelingprep.com/api/v3" // a var for tests
 
 // FMPFetcher is the interface for fetching price data (real API or mock for tests).
 type FMPFetcher interface {
@@ -30,10 +33,20 @@ type FMPFetcher interface {
 	FetchDividendCalendar(ctx context.Context, from, to string) ([]DividendRow, error)
 }
 
-// fmpEarliest is a `from` date before any bar FMP has (its oldest, GE's, is
-// 1962): FetchDailyRange(ctx, t, fmpEarliest, "") is a ticker's whole history.
-// FMP's endpoint without a `from` gives only the last five years.
-const fmpEarliest = "1900-01-01"
+// historyFrom is the `from` of a whole-history download: the database's first
+// day (calendar.HistoryStartDay, 2003), not FMP's first bar, which is older for
+// some names. FetchDailyRange(ctx, t, historyFrom, "") is all of a ticker's
+// history the database keeps. FMP's endpoint without a `from` gives only the
+// last five years.
+const historyFrom = calendar.HistoryStartDay
+
+// ErrFMPRefused wraps an answer that refuses the account rather than one
+// request: a 429 still there after the retries, a 401 or 403, or an
+// "Error Message" body (a bad key, a call outside the plan, or the plan's
+// bandwidth limit, which FMP counts over 30 days and which the daily jobs share).
+// A long pass stops at it rather than keep asking for every ticker
+// (HistoryCheck.pauseIfRefused).
+var ErrFMPRefused = errors.New("FMP refused the request")
 
 // FMPClient calls the Financial Modeling Prep API for historical prices.
 // It applies a global rate limit (min interval between requests) and retries on 429.
@@ -119,10 +132,14 @@ func (c *FMPClient) FetchDailyRange(ctx context.Context, ticker, from, to string
 
 func (c *FMPClient) fetchDaily(ctx context.Context, ticker string, q url.Values) ([]DailyRow, error) {
 	var out struct {
-		Historical []DailyRow `json:"historical"`
+		Historical   []DailyRow `json:"historical"`
+		ErrorMessage string     `json:"Error Message"`
 	}
 	if err := c.getJSON(ctx, "/historical-price-full/"+url.PathEscape(ticker), q, &out); err != nil {
 		return nil, err
+	}
+	if out.ErrorMessage != "" {
+		return nil, fmt.Errorf("%w: %s", ErrFMPRefused, out.ErrorMessage)
 	}
 	if len(out.Historical) == 0 {
 		return nil, nil
@@ -147,10 +164,14 @@ type DividendRow struct {
 // FetchDividends returns a ticker's whole dividend history (none: nil).
 func (c *FMPClient) FetchDividends(ctx context.Context, ticker string) ([]DividendRow, error) {
 	var out struct {
-		Historical []DividendRow `json:"historical"`
+		Historical   []DividendRow `json:"historical"`
+		ErrorMessage string        `json:"Error Message"`
 	}
 	if err := c.getJSON(ctx, "/historical-price-full/stock_dividend/"+url.PathEscape(ticker), url.Values{}, &out); err != nil {
 		return nil, err
+	}
+	if out.ErrorMessage != "" {
+		return nil, fmt.Errorf("%w: %s", ErrFMPRefused, out.ErrorMessage)
 	}
 	return out.Historical, nil
 }
@@ -194,7 +215,7 @@ func (c *FMPClient) getJSON(ctx context.Context, path string, q url.Values, out 
 				time.Sleep(backoff)
 				continue
 			}
-			lastErr = fmt.Errorf("FMP API 429 rate limited after %d retries", attempt+1)
+			lastErr = fmt.Errorf("%w: 429 after %d tries", ErrFMPRefused, attempt+1)
 			break
 		}
 
@@ -202,6 +223,9 @@ func (c *FMPClient) getJSON(ctx context.Context, path string, q url.Values, out 
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 			_ = resp.Body.Close()
 			lastErr = fmt.Errorf("FMP API %s %s", resp.Status, string(body))
+			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+				lastErr = fmt.Errorf("%w: %s %s", ErrFMPRefused, resp.Status, string(body))
+			}
 			break
 		}
 

@@ -241,7 +241,7 @@ The recurring engine, separate from the gRPC services:
   add a day to the short list only once it is found in FMP's data and confirmed closed.
 - **A split rewrites the whole history.** When FMP back-adjusts a ticker (a
   split, or a rights issue's smaller adjustment), the jobs' tail check sees the
-  stored bars disagree and download FMP's whole history again (from its first
+  stored bars disagree and download its whole history again (since 2003, or its first
   bar, which a new ticker also gets), delete the stored days it lacks, and
   replace every weekly and monthly bar with ones built from it
   (`apps/scheduler/internal/price/history.go`). Until 2026-12 they downloaded only
@@ -250,15 +250,20 @@ The recurring engine, separate from the gRPC services:
   (`history_check.go`, `app_documents` `price_history_check`,
   `PRICE_HISTORY_CHECK=0` off) finds them: it compares each ticker's first
   stored bars with FMP's, and its weekly and monthly closes with its dailies.
-- **Full history** (`reit-viz/docs/one-price-source-plan.md`): the database is
-  being deepened from 2021-03-01 to each ticker's first FMP bar. The worker's
-  one-time backfill (`PRICE_BACKFILL=1`, step 2) does it; until then only new
-  tickers and split rewrites go deeper. Dividends are in `dividends`, and
+- **History since 2003** (`reit-viz/docs/one-price-source-plan.md`): the
+  database is being deepened from 2021-03-01 to 2003-01-01, or the ticker's
+  first FMP bar if later. Nothing older is kept (decided 2026-12-17): every
+  daily writer drops bars and dividends dated before `calendar.HistoryStartDay`
+  (`calendar.BeforeHistoryStart`), and a whole-history download asks FMP from
+  it. The worker's one-time backfill (`PRICE_BACKFILL=1`, step 2) does it;
+  until then only new tickers and split rewrites go deeper. When FMP refuses a
+  request (its bandwidth limit, which the daily jobs share), the backfill and
+  the monthly check stop there for a day. Dividends are in `dividends`, and
   `price_ticker_changes` (statement triggers, migration 025) says which tickers'
   bars changed when, for a copy to sync from. See `apps/scheduler/CLAUDE.md`.
-  price_service is ready for it: loaders asked for every bar start at 1900
-  (`allHistorySince`), the Price Database's manual update downloads a new
-  ticker's whole history, the stats and newest-bar queries read indexes rather
+  price_service is ready for it: loaders asked for every bar read every stored
+  one (`allHistorySince`), the Price Database's manual update downloads a new
+  ticker's history since 2003, the stats and newest-bar queries read indexes rather
   than every bar (`GetDailyStats` took 47 s), and Breadth stays at 2021-03-01.
   Migration 026 dropped the duplicate `(ticker, x DESC)` indexes (932 MB).
 - **One bar per week and per month.** `UpsertWeeklyPrice` / `UpsertMonthlyPrice`

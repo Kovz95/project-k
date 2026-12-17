@@ -18,7 +18,7 @@ import (
 // add one new bar is what exhausted the plan. When the DB already holds a
 // ticker's recent bars, only the last dailyTailLimit bars are fetched; they
 // overlap bars we already have. Otherwise the ticker's whole history is
-// downloaded (from FMP's first bar, fmpEarliest) and written over the stored one
+// downloaded (from FMP's first bar, historyFrom) and written over the stored one
 // (rewriteHistory, history.go), when:
 //   - those overlapping closes disagree (a split, a back-adjustment, a corrected
 //     history);
@@ -205,7 +205,7 @@ func (u *Updater) fetchDailyIncremental(ctx context.Context, tickers []string, c
 		out = append(out, r)
 	}
 	u.logger.Info("daily FMP fetch", "tail", tail, "full", 0, "whole_history", whole, "failed", failed,
-		"stopped", stopped, "unchecked", !checked, "tail_bars", dailyTailLimit, "history_from", fmpEarliest)
+		"stopped", stopped, "unchecked", !checked, "tail_bars", dailyTailLimit, "history_from", historyFrom)
 	return out
 }
 
@@ -217,7 +217,7 @@ func (u *Updater) fetchTail(ctx context.Context, t string) dailyFetch {
 
 // fetchWhole fetches a ticker's whole history.
 func (u *Updater) fetchWhole(ctx context.Context, t string) dailyFetch {
-	rows, err := u.fmp.FetchDailyRange(ctx, t, fmpEarliest, "")
+	rows, err := u.fmp.FetchDailyRange(ctx, t, historyFrom, "")
 	return dailyFetch{ticker: t, rows: rows, full: true, whole: true, err: err}
 }
 
@@ -362,7 +362,7 @@ func (u *Updater) deleteDailyDates(ctx context.Context, label, ticker string, da
 	return n
 }
 
-// storableDailyRows drops three kinds of FMP row:
+// storableDailyRows drops four kinds of FMP row:
 //
 //   - a bar that isn't final yet on the exchange (calendar.DailyBarFinal):
 //     today's bar during the session, and until the regular close + 40
@@ -374,7 +374,9 @@ func (u *Updater) deleteDailyDates(ctx context.Context, label, ticker string, da
 //     on exchanges that never trade at weekends. Stored, it is a second copy
 //     of one session;
 //   - a bar FMP holds for a day the exchange was closed (calendar.ClosedDayBar:
-//     the ASX's Anzac Day 2025).
+//     the ASX's Anzac Day 2025);
+//   - a bar dated before the database's first day (calendar.BeforeHistoryStart,
+//     2003): FMP has older ones for some names, but they aren't kept.
 //
 // Rows with an unparseable date are kept (the upsert skips them anyway).
 func storableDailyRows(exchange string, rows []DailyRow, now time.Time) []DailyRow {
@@ -388,7 +390,8 @@ func storableDailyRows(exchange string, rows []DailyRow, now time.Time) []DailyR
 	dup := calendar.WeekendDuplicates(exchange, dates)
 	out := make([]DailyRow, 0, len(rows))
 	for i, r := range rows {
-		if parsed[i] && (dup[i] || calendar.ClosedDayBar(exchange, dates[i]) || !calendar.DailyBarFinal(exchange, dates[i], now)) {
+		if parsed[i] && (dup[i] || calendar.ClosedDayBar(exchange, dates[i]) || calendar.BeforeHistoryStart(dates[i]) ||
+			!calendar.DailyBarFinal(exchange, dates[i], now)) {
 			continue
 		}
 		out = append(out, r)

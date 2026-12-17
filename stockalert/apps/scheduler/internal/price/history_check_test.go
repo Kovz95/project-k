@@ -481,7 +481,7 @@ func (r *recordingFMP) FetchDailyRange(ctx context.Context, t, from, to string) 
 
 func TestFetchOneDownloadsTheWholeHistoryWhenTheTailDisagrees(t *testing.T) {
 	stored := rec("2026-12-15", map[string]float64{"2026-12-10": 100, "2026-12-11": 101, "2026-12-14": 102, "2026-12-15": 103})
-	whole := "range " + fmpEarliest
+	whole := "range " + historyFrom
 	cases := []struct {
 		name    string
 		tail    []DailyRow

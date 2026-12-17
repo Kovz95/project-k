@@ -18,8 +18,9 @@ import (
 // weekend-dated duplicate of the adjacent weekday bar
 // (calendar.WeekendDuplicates), which FMP's ASX history and others carry on
 // exchanges that never trade at weekends, and a bar FMP holds for a day the
-// exchange was closed (calendar.ClosedDayBar). Rows with an unparseable date
-// are kept (the upserts skip them anyway).
+// exchange was closed (calendar.ClosedDayBar), and one dated before the
+// database's first day (calendar.BeforeHistoryStart, 2003). Rows with an
+// unparseable date are kept (the upserts skip them anyway).
 func storableDailyRows(exchange string, rows []dailyRow, now time.Time) []dailyRow {
 	dates := make([]time.Time, len(rows))
 	parsed := make([]bool, len(rows))
@@ -31,7 +32,8 @@ func storableDailyRows(exchange string, rows []dailyRow, now time.Time) []dailyR
 	dup := calendar.WeekendDuplicates(exchange, dates)
 	out := make([]dailyRow, 0, len(rows))
 	for i, r := range rows {
-		if parsed[i] && (dup[i] || calendar.ClosedDayBar(exchange, dates[i]) || !calendar.DailyBarFinal(exchange, dates[i], now)) {
+		if parsed[i] && (dup[i] || calendar.ClosedDayBar(exchange, dates[i]) || calendar.BeforeHistoryStart(dates[i]) ||
+			!calendar.DailyBarFinal(exchange, dates[i], now)) {
 			continue
 		}
 		out = append(out, r)

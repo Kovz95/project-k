@@ -18,13 +18,16 @@ package price
 // It runs in the worker with its own FMP client, one request a second, so the
 // jobs keep their pace; a pass of ~9,000 tickers takes about three hours. Its
 // progress is in app_documents (historyCheckDoc), so a restart resumes the pass.
-// PRICE_HISTORY_CHECK=0 turns it off.
+// PRICE_HISTORY_CHECK=0 turns it off. When FMP refuses a request (ErrFMPRefused:
+// its bandwidth limit, which the daily jobs share, or a refused key), the loop
+// stops its passes there and leaves FMP alone for a day (pauseIfRefused).
 //
 // The same loop runs two other things:
 //   - The backfill (PRICE_BACKFILL=1): once, before any check, every listed
 //     ticker's whole FMP history and dividend history written over the stored
-//     ones, which deepens the database from 2021-03-01 to each ticker's first
-//     FMP bar (reit-viz/docs/one-price-source-plan.md, step 2). Its progress is in
+//     ones, which deepens the database from 2021-03-01 to 2003, or each ticker's
+//     first FMP bar if later (calendar.HistoryStartDay;
+//     reit-viz/docs/one-price-source-plan.md, step 2). Its progress is in
 //     backfillDoc; when it has finished it never runs again.
 //   - The dividend calendar: once a day, every dividend FMP lists with an
 //     ex-dividend date in the last dividendCalendarBack days or the next
@@ -144,6 +147,26 @@ type HistoryCheck struct {
 	wait func(ctx context.Context, d time.Duration) bool
 	// backfill: run the one-time whole-history backfill before any check.
 	backfill bool
+	// pausedUntil: no FMP request before then, after FMP refused one
+	// (pauseIfRefused); refused: the ticker under way was refused.
+	pausedUntil time.Time
+	refused     bool
+}
+
+// fmpRefusedPause is how long the check, the backfill and the dividend
+// calendar leave FMP alone after it refuses a request.
+const fmpRefusedPause = 24 * time.Hour
+
+// pauseIfRefused stops this loop's FMP requests for fmpRefusedPause when err is
+// a refusal of the account (ErrFMPRefused): the daily jobs share its allowance
+// and come first, so a pass of thousands of tickers mustn't keep asking. The
+// pass stops at the refused ticker and resumes there.
+func (h *HistoryCheck) pauseIfRefused(err error) {
+	if !errors.Is(err, ErrFMPRefused) {
+		return
+	}
+	h.refused = true
+	h.pausedUntil = h.now().Add(fmpRefusedPause)
 }
 
 // WithBackfill turns the one-time backfill on (PRICE_BACKFILL).
@@ -190,6 +213,12 @@ func (h *HistoryCheck) Run(ctx context.Context) {
 		return
 	}
 	for {
+		if h.now().Before(h.pausedUntil) {
+			if !h.wait(ctx, time.Hour) {
+				return
+			}
+			continue
+		}
 		h.dividendCalendar(ctx)
 		if h.backfill && !h.backfillDone(ctx) {
 			// No check until the backfill has finished: both rewrite histories.
@@ -281,10 +310,19 @@ func (h *HistoryCheck) runPass(ctx context.Context, st *historyCheckState, kind 
 			h.save(kind.doc, st)
 			return
 		}
+		before := *p
+		h.refused = false
 		if kind == backfillPass {
 			h.deepenTicker(ctx, m.Exchange.String, m.Symbol, p)
 		} else {
 			h.checkTicker(ctx, m.Exchange.String, m.Symbol, p)
+		}
+		if h.refused {
+			// The ticker counts for nothing and is done again on resuming.
+			*p = before
+			h.save(kind.doc, st)
+			h.logger.Warn(kind.name+": FMP refused a request; pausing", "until", h.pausedUntil, "after", p.After)
+			return
 		}
 		p.After = m.Symbol
 		if n++; n%historyCheckSaveEvery == 0 {
@@ -326,8 +364,9 @@ func (h *HistoryCheck) deepenTicker(ctx context.Context, exchange, ticker string
 			had[s.Date.Time.Format("2006-01-02")] = true
 		}
 	}
-	rows, err := h.fmp.FetchDailyRange(ctx, ticker, fmpEarliest, "")
+	rows, err := h.fmp.FetchDailyRange(ctx, ticker, historyFrom, "")
 	if err != nil {
+		h.pauseIfRefused(err)
 		h.logger.Warn("price backfill: FMP download failed", "ticker", ticker, "error", err)
 		p.Failed++
 		return
@@ -362,6 +401,7 @@ func (h *HistoryCheck) deepenTicker(ctx context.Context, exchange, ticker string
 // refreshDividends writes a ticker's whole dividend history over the stored one.
 func (h *HistoryCheck) refreshDividends(ctx context.Context, ticker string, p *historyPass) {
 	divs, err := h.fmp.FetchDividends(ctx, ticker)
+	h.pauseIfRefused(err)
 	if err == nil {
 		var n int
 		if n, err = replaceDividends(ctx, h.store, ticker, divs); err == nil {
@@ -414,6 +454,7 @@ func (h *HistoryCheck) dividendCalendar(ctx context.Context) {
 	to := now.AddDate(0, 0, dividendCalendarAhead).Format("2006-01-02")
 	rows, err := h.fmp.FetchDividendCalendar(ctx, from, to)
 	if err != nil {
+		h.pauseIfRefused(err)
 		h.logger.Warn("dividend calendar: FMP download failed", "error", err)
 		return
 	}
@@ -515,6 +556,7 @@ func (h *HistoryCheck) checkTicker(ctx context.Context, exchange, ticker string,
 		end.AddDate(0, 0, historyCheckWindowDays).Format("2006-01-02"))
 	verdict := startUnclear
 	if err != nil {
+		h.pauseIfRefused(err)
 		h.logger.Warn("price history check: FMP download failed", "ticker", ticker, "error", err)
 		p.Failed++
 	} else {
@@ -560,11 +602,12 @@ func (h *HistoryCheck) checkTicker(ctx context.Context, exchange, ticker string,
 // rewrite downloads the ticker's whole history and writes it over the stored
 // one, and its dividends (a split changes their amounts too).
 func (h *HistoryCheck) rewrite(ctx context.Context, exchange, ticker string, p *historyPass) bool {
-	rows, err := h.fmp.FetchDailyRange(ctx, ticker, fmpEarliest, "")
+	rows, err := h.fmp.FetchDailyRange(ctx, ticker, historyFrom, "")
 	if err == nil && len(rows) == 0 {
 		err = errors.New("FMP returned no bars")
 	}
 	if err != nil {
+		h.pauseIfRefused(err)
 		h.logger.Warn("price history check: whole-history download failed", "ticker", ticker, "error", err)
 		return false
 	}
