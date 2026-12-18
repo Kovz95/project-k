@@ -481,6 +481,34 @@ Also seen, not failures:
          - With the WebAssembly blocked, the server drew the same four in one call, the same to 1e-9 on every point
            of their last 150, and refused MFI the same way.
          - Nothing was written. The checker passed 167/167.
+     - **3b, the alert-only indicators in Charts' panel:**
+       - The 39 are Charts indicators of their own, under their names and the list's groups, with their settings,
+         several copies, W/M, indicator-on-indicator, and the research pages' judge builder. Their entries are `same`:
+         the list is now 108 `same`, 12 `never`, 2 building blocks, the `bridge`, and no engine-only entry.
+       - Nothing computes them in TypeScript. `client/src/lib/engineIndicators.ts` makes each registry def from the
+         list: the entry's `draw` (how an alert's call reads into Charts' settings, which the hand-off already used)
+         and a new `panel` (each setting's label and limits, each line's name, the levels). Each line is the engine
+         call for the instance's settings, drawn through the Alert indicator's store (`expr.ComputeLine` in the
+         browser, else the server), so the numbers are an alert's on the same bars. What the bars lack is refused with
+         the engine's reason, shown under the indicator's row in the panel.
+       - The hand-off opens them as Charts' own (Add Alert's MA types RMA, TRIMA and VWMA too). The Alert indicator
+         keeps events, sides and what Charts has no line for; its suggestion list follows.
+       - `catalog_draw_test` found three older entries whose functions read `input=` while their `draw` said nothing
+         (Historical Volatility, % from MA, MA Slope), so the hand-off drew a non-close input on the close. It now
+         fails such an entry; those three and the 19 new ones that read an input say so, and an input other than the
+         close stays the engine's line. `pivot_sr` is a pane of its own: its codes aren't prices.
+       - Pair Rank's worker and Daily Ranks' server worker start the engine only when a judge reads one of these, and
+         the build ships `engine.wasm` beside the server bundle (`dist/engine.wasm`, which `engineReadyNode` reads).
+       - Fixtures rewritten: `indicator_parity` gains 2 to 4 cases for each of the 39, at defaults and not, from the
+         defs' own lines (a pair's volume indicators are refused on its zero-volume candles, as `ComputeLine` refuses
+         them), and `ui_conditions`.
+       - Tests: `engine-indicators` (new: the list and the defs, each setting's round trip, the numbers are
+         `engineSeries`', the refusals, the research catalog), and the catalog, hand-off, scan view, Alert indicator
+         and Go tests.
+       - In Chrome on 2,500 new bars each, all 39 drew from the engine with no server call: 3 ms median, Kalman ROC
+         Stochastic the slowest at 10 ms (they had no TypeScript to compare with: the Alert indicator drew them
+         before, by the same code). Auto Trendlines had no line on that made-up walk, and has one on over 90% of the bars
+         of the fixture's real stocks.
 4. **Research pages onto `lib/engine`:**
    - page by page, the 50 copies go;
    - TVA and the other research-only indicators move into Go (L1);

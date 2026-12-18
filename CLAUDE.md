@@ -167,7 +167,10 @@ first line still names the Next file they came from. How it fits together:
     Open in Charts (step 6 part 2) opens every condition Charts can't draw as its own as one, the call as the alert wrote it
     (`conditionIndicators`' `engine`; on the candles when the list's `priceUnits`, held to `expr.PaneFor`, says so), and names
     only what has no line. `ui_conditions.json` carries each condition's (`alertIndicators`) and `ui_conditions_test.go`
-    computes them. The scan view keeps its own engine lines: they are read on the scan's windows.
+    computes them. The scan view keeps its own engine lines: they are read on the scan's windows. Since one-indicator-library
+    step 3 part 3b the engine's own indicators are Charts', so what reaches the Alert indicator is an event, a side, an
+    input other than the close (`draw.input`, which `catalog_draw_test.go` requires of an entry whose functions read
+    `input=`), or a line Charts derives (`draw.lines`' "!" or "=").
     **Pairs** (step 7): a pair's indicators on Charts read the engine's ratio candles (high ÷ high, low ÷ low, volume 0;
     weekly and monthly from each leg's own bars), `client/src/lib/ratioCandles.ts`. The drawn candles stay the envelope
     and carry their legs; `candlesUnder`, ChartPane's registry bars and both resamplers turn them into the engine's, so
@@ -424,6 +427,7 @@ with copies. Step 2 (the bridge) is done, step 3 part 1 puts Charts' plain-line 
 SuperTrend, SAR, Aroon, Ichimoku, TTM Squeeze, the percentile bands and the MiniChart's OBV and VWAP, batch B TD
 Sequential and Combo, MACD S/R (levels, oscillator, higher timeframes) and MA Slope, and batch C both HARSIs, Indicator
 Response (with its past legs) and the Trend Template: every indicator Charts draws but HARSI MTF's deciles (research).
+Part 3 computes the Alert indicator in the browser (3a) and makes the 39 indicators only the engine had Charts' own (3b).
 - `stockalert/apps/engine_wasm` is the module: `engine.go` is portable and tested natively, `engine_js.go` is the
   browser's door.
 - `reit-viz/scripts/build-engine.mjs` builds `client/src/lib/engine/engine.wasm` and copies Go's `wasm_exec.js` (both
@@ -470,8 +474,15 @@ Response (with its past legs) and the Trend Template: every indicator Charts dra
 - Charts' SAR and Williams %R are TA-Lib's arithmetic step for step, so a tie on cent prices goes the engine's way;
   `engine.test` holds them to the engine bit for bit. The parity fixture's cent-priced set (`tickSeries`) is there for
   ties.
+- **The engine's own indicators** (part 3b): the 39 the engine had and Charts didn't (MFI, VIDYA, Fisher, Klinger,
+  Trend Magic, the trendlines…) are Charts indicators, made by `client/src/lib/engineIndicators.ts` from their list
+  entries' `draw` and `panel` (labels, limits, line names, levels). There is no TypeScript for them: each line is the
+  engine call for the instance's settings, drawn through the Alert indicator's store, and what the bars lack is
+  refused with the engine's reason under the panel row (`EngineIndicatorNote`). A new engine function becomes one by
+  giving its entry a `panel`. Pair Rank's worker and Daily Ranks' server worker start the engine only when a judge
+  reads one (`pipesReadEngine`); the build copies `engine.wasm` to `dist/`, where `engineReadyNode` finds it.
 - Tests: `npx tsx --tsconfig tsconfig.json --test scripts/engine.test.ts`, which holds the WebAssembly build to the parity
-  fixture, and `scripts/engine-charts.test.ts`.
+  fixture, `scripts/engine-charts.test.ts`, and `scripts/engine-indicators.test.ts` (the engine's own indicators).
 - Check on prod: `verify-prod.yml what=indicators` (`scripts/indicators-check.ts`; `--local` runs on the fixture's
   bars). It compares Charts' TypeScript with the engine on prod's bars, the parity fixture's expressions and then
   Charts' own calls, and prints counts only.
