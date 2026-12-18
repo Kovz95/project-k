@@ -46,12 +46,21 @@ export interface DividendDiff {
   onlyYahoo: number;
   onlyStore: number;
   yahooUp: number;
+  /** The `size` ones by store ÷ Yahoo: under 0.2, 0.2–0.5, 0.5–0.75, 0.75–0.9, 1.11–1.33, 1.33–2, 2–5, over 5
+   *  (`APART_EDGES`); and of them, the ones within 2% of a split's ratio (2, 3, 4, 5 or 10, or its inverse). */
+  apartBy: number[];
+  splitLike: number;
   cause: DividendCause;
 }
 export type DividendCause = "none" | "units" | "size" | "onlyYahoo" | "onlyStore" | "yahooUp";
 export const DIVIDEND_CAUSES: readonly DividendCause[] = ["units", "size", "onlyYahoo", "onlyStore", "yahooUp", "none"];
 
 const STEP = 1e-5;
+/** `apartBy`'s upper edges, store ÷ Yahoo; the last bucket is over 5. */
+export const APART_EDGES = [0.2, 0.5, 0.75, 0.9, 1.34, 2, 5] as const;
+const SPLITS = [2, 3, 4, 5, 10];
+const apartBucket = (q: number) => { const i = APART_EDGES.findIndex((e) => q <= e); return i < 0 ? APART_EDGES.length : i; };
+const splitLike = (q: number) => SPLITS.some((r) => Math.abs(q / r - 1) <= 0.02 || Math.abs(q * r - 1) <= 0.02);
 
 /** `DividendDiff` from each side's adjusted ÷ raw ratio on the shared days, in order. */
 export function dividendDiff(ratioYahoo: readonly number[], ratioStore: readonly number[]): DividendDiff {
@@ -64,7 +73,7 @@ export function dividendDiff(ratioYahoo: readonly number[], ratioStore: readonly
     else if (fy > 1 + STEP) { yahooUp++; weight.yahooUp += Math.log(fy); }
     if (fs < 1 - STEP) ss.push({ k, d: -Math.log(fs) });
   }
-  const out: DividendDiff = { same: 0, units: 0, size: 0, onlyYahoo: 0, onlyStore: 0, yahooUp, cause: "none" };
+  const out: DividendDiff = { same: 0, units: 0, size: 0, onlyYahoo: 0, onlyStore: 0, yahooUp, apartBy: new Array(APART_EDGES.length + 1).fill(0), splitLike: 0, cause: "none" };
   let j = 0;
   for (const y of ys) {
     while (j < ss.length && (ss[j].used || ss[j].k < y.k - 2)) j++;
@@ -76,7 +85,12 @@ export function dividendDiff(ratioYahoo: readonly number[], ratioStore: readonly
     const q = s.d / y.d;
     if (q >= 0.9 && q <= 1 / 0.9) out.same++;
     else if ((q >= 50 && q <= 200) || (q >= 1 / 200 && q <= 1 / 50)) { out.units++; weight.units += Math.abs(s.d - y.d); }
-    else { out.size++; weight.size += Math.abs(s.d - y.d); }
+    else {
+      out.size++;
+      weight.size += Math.abs(s.d - y.d);
+      out.apartBy[apartBucket(q)]++;
+      if (splitLike(q)) out.splitLike++;
+    }
   }
   for (const s of ss) if (!s.used) { out.onlyStore++; weight.onlyStore += s.d; }
   let top = 0.002;
@@ -139,7 +153,7 @@ export interface ReadCompareTotals {
 
 export function totalsOf(rows: readonly ReadCompare[]): ReadCompareTotals {
   const t: ReadCompareTotals = { names: 0, anyOver1: 0, manyOver1: 0, adjWithin05: 0, adjWithin2: 0, adjFurther: 0, adjUnreadable: 0, sharedDays: 0, onlyYahoo: 0, onlyStore: 0,
-    dividends: { same: 0, units: 0, size: 0, onlyYahoo: 0, onlyStore: 0, yahooUp: 0 },
+    dividends: { same: 0, units: 0, size: 0, onlyYahoo: 0, onlyStore: 0, yahooUp: 0, apartBy: new Array(APART_EDGES.length + 1).fill(0), splitLike: 0 },
     partedBy: { none: 0, units: 0, size: 0, onlyYahoo: 0, onlyStore: 0, yahooUp: 0 } };
   for (const r of rows) {
     t.names++;
@@ -153,7 +167,10 @@ export function totalsOf(rows: readonly ReadCompare[]): ReadCompareTotals {
     t.sharedDays += r.shared;
     t.onlyYahoo += r.onlyYahoo;
     t.onlyStore += r.onlyStore;
-    for (const k of Object.keys(t.dividends) as Array<keyof ReadCompareTotals["dividends"]>) t.dividends[k] += r.div[k];
+    const d = t.dividends;
+    d.same += r.div.same; d.units += r.div.units; d.size += r.div.size; d.onlyYahoo += r.div.onlyYahoo;
+    d.onlyStore += r.div.onlyStore; d.yahooUp += r.div.yahooUp; d.splitLike += r.div.splitLike;
+    r.div.apartBy.forEach((n, i) => (d.apartBy[i] += n));
     if (g > 0.02) t.partedBy[r.div.cause]++;
   }
   return t;
