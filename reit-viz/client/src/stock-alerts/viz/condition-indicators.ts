@@ -326,8 +326,8 @@ function ichimokuOf(c: Call): HandoffIndicator | string {
 }
 
 /** The engine's own HARSI as Charts' "HARSI (alert version)" at the engine's settings, or why it isn't drawn. Read as
- *  the parser reads them (expr/parser.go): `period` wins over `timeperiod`; harsi_flip takes the RSI length and the
- *  smoothing positionally, harsi_close and harsi_rsi only the length (a second number is dropped, so the smoothing is
+ *  the parser reads them (expr/parser.go): `period` wins over `timeperiod`; harsi_flip, harsi_open, harsi_high and
+ *  harsi_low take the RSI length and the smoothing positionally, harsi_close and harsi_rsi only the length (a second number is dropped, so the smoothing is
  *  1), and harsi_ma's first number is its MA's length, the RSI's being harsi_period. Every setting is spelled out, so
  *  a condition on the close and one on its MA at the same lengths share a pane. */
 function harsiAlertOf(c: Call): HandoffIndicator | string {
@@ -335,7 +335,7 @@ function harsiAlertOf(c: Call): HandoffIndicator | string {
   // Read as written, not defaulted when odd: the engine would run a 0 its own way.
   const given = (v: string | undefined, d: number) => (v === undefined ? d : Number(v));
   const isMa = c.name === "harsi_ma";
-  const isFlip = c.name === "harsi_flip" || c.name === "harsi";
+  const isFlip = c.name === "harsi_flip" || c.name === "harsi" || /^harsi_(open|high|low)$/.test(c.name);
   const rsiLength = given(isMa ? c.named.harsi_period : c.named.period ?? c.positional[0] ?? c.named.timeperiod, 14);
   const smoothing = given(isFlip ? c.positional[1] ?? c.named.smoothing : c.named.smoothing, 1);
   const maType = isMa ? (c.named.ma_type ?? "EMA").toUpperCase() : "EMA";

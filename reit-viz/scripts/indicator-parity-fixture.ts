@@ -191,13 +191,14 @@ const CUSTOM: Record<string, (bars: OhlcBar[], expr: string) => Custom> = {
     };
   }])),
   // The engine's own HARSI's flips: the arrows "HARSI (alert version)" draws, at the hand-off's settings.
-  harsi_flip: (bars, expr) => {
+  // The rest of its candles: their open, high and low.
+  ...Object.fromEntries((["flip", "open", "high", "low"] as const).map((part) => [`harsi_${part}`, (bars: OhlcBar[], expr: string): Custom => {
     const d = conditionCalls(`${expr}[-1] > 0`)[0]?.drawn;
     if (!d || typeof d === "string" || d.kind !== "registry") throw new Error(`${expr}: Charts draws nothing (${d ?? "no call"})`);
     const p = d.params;
     const h = harsiAlert(bars, { period: p.rsiLength, smoothing: p.smoothing, maPeriod: p.maPeriod, maType: HARSI_ALERT_MA_TYPES[p.maType] });
-    return { label: `harsiAlert.harsiAlert flip (registry:harsialert ${JSON.stringify(p)})`, values: h.flip };
-  },
+    return { label: `harsiAlert.harsiAlert ${part} (registry:harsialert ${JSON.stringify(p)})`, values: h[part] };
+  }])),
   // ChartPane's ATR pane, OBV pane and VWAP overlay on a stock's candles and volume (lib/candleIndicators).
   atr: (bars, expr) => perBar(bars, atrLine(bars, first(expr)), `candleIndicators.atrLine(candles, ${first(expr)})`),
   obv: (bars) => perBar(bars, obvLine(bars).line, "candleIndicators.obvLine(candles)"),
@@ -256,7 +257,12 @@ export const CASES: { id: string; expression: string }[] = [
   ...["(14)", "(10)"].flatMap((a) => ["adx", "plus_di", "minus_di"].map((f) => ({ id: "adx", expression: f + a }))),
   ...["aroon_osc(14)", "aroon_osc(25)", "aroon_up(14)", "aroon_up(25)", "aroon_down(14)", "aroon_down(25)"].map((expression) => ({ id: "aroon", expression })),
   ...["harsi_charts_rsi(timeperiod=14, candle_smoothing=1)", "harsi_charts_rsi(timeperiod=7, candle_smoothing=3)"].map((expression) => ({ id: "harsi_charts", expression })),
+  // Charts' Simple RSI, and its %K and %D (one-indicator-library-plan.md, step 3 part 2 batch C).
+  ...["harsi_charts_rsi(14, rsi_type='simple')", "harsi_charts_rsi(timeperiod=9, candle_smoothing=2, scale=50, rsi_type='simple')",
+    "harsi_charts_k(14)", "harsi_charts_k(stoch_length=10, smooth_k=5, candle_smoothing=3)", "harsi_charts_k(21, 1)",
+    "harsi_charts_d(14)", "harsi_charts_d(10, 5, 3, 4)", "harsi_charts_d(stoch_length=21, smooth_k=1, smooth_d=1)"].map((expression) => ({ id: "harsi_charts", expression })),
   ...["(period=14, smoothing=1)", "(period=7, smoothing=3)"].flatMap((a) => ["harsi_close", "harsi_rsi", "harsi_flip"].map((f) => ({ id: "harsi_alert", expression: f + a }))),
+  ...["(14)", "(7, 3)", "(period=10, smoothing=2)"].flatMap((a) => ["harsi_open", "harsi_high", "harsi_low"].map((f) => ({ id: "harsi_alert", expression: f + a }))),
   ...["(period=9, ma_type='EMA', harsi_period=14, smoothing=1)", "(period=20, ma_type='SMA', harsi_period=7, smoothing=3)",
     "(period=16, ma_type='HMA', harsi_period=14, smoothing=2)", "(period=10, ma_type='WMA', harsi_period=14, smoothing=1)",
     "(period=14, ma_type='RMA', harsi_period=21, smoothing=1)"].map((a) => ({ id: "harsi_alert", expression: `harsi_ma${a}` })),
@@ -314,7 +320,7 @@ export const CASES: { id: string; expression: string }[] = [
   // input Charts offers, and settings other than the defaults.
   ...["rsi(14)", "harsi_rsi(14)"].flatMap((input) => ["ind_response_pctile", "ind_response_ratio", "ind_leg_price_pct", "ind_leg_move", "ind_leg_analogs"]
     .map((f) => ({ id: "ind_response", expression: `${f}(${input}, 500)` }))),
-  ...["willr(14)", "cci(20)", "slow_stoch_k(14)", "harsi_charts_rsi(14)", "Close"].map((input) => ({ id: "ind_response", expression: `ind_response_pctile(${input}, 500)` })),
+  ...["willr(14)", "cci(20)", "slow_stoch_k(14)", "harsi_charts_rsi(14)", "harsi_charts_k(14)", "harsi_charts_k(9)", "Close"].map((input) => ({ id: "ind_response", expression: `ind_response_pctile(${input}, 500)` })),
   ...["cci(20)", "harsi_charts_rsi(14)"].map((input) => ({ id: "ind_response", expression: `ind_leg_move(${input}, 500)` })),
   { id: "ind_response", expression: "ind_response_pctile(rsi(21), 250, 5)" },
   { id: "ind_response", expression: "ind_response_ratio(rsi(14), history=300, tol=0.3, min_analogs=5)" },

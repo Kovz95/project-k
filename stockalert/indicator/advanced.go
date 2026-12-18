@@ -333,6 +333,8 @@ type harsiComponents struct {
 	cRSI    []float64 // RSI(close) - 50: the RSI line the HARSI is built on, centered at zero
 	openHA  []float64 // HA-RSI candle open
 	closeHA []float64 // HA-RSI candle close: the HARSI oscillator value (~ -50..+50)
+	hRSI    []float64 // RSI(high) - 50
+	lRSI    []float64 // RSI(low) - 50
 }
 
 // computeHARSI builds the Heikin-Ashi RSI candle series from OHLCV data.
@@ -378,7 +380,7 @@ func computeHARSI(data *OHLCV, period, smoothing int) harsiComponents {
 		}
 	}
 
-	return harsiComponents{cRSI: cRSI, openHA: openHA, closeHA: closeHA}
+	return harsiComponents{cRSI: cRSI, openHA: openHA, closeHA: closeHA, hRSI: hRSI, lRSI: lRSI}
 }
 
 // HARSIFlip computes the Heikin-Ashi RSI Flip indicator.
@@ -418,6 +420,35 @@ func HARSIClose(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	period := paramInt(params, "timeperiod", 14)
 	smoothing := paramInt(params, "smoothing", 1)
 	return computeHARSI(data, period, smoothing).closeHA, nil
+}
+
+// HARSIOpen, HARSIHigh and HARSILow are the rest of the HARSI candle harsi_close closes: its open, and the high and
+// low Charts' HARSI (alert version) draws, the highest and lowest of the RSIs of the high and low and of the body.
+// Unlike harsi_close they have no reading in the RSI's warm-up, the first `timeperiod` bars, as Charts draws them.
+// Params: timeperiod (int, default 14), smoothing (int, default 1).
+func HARSIOpen(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	period := paramInt(params, "timeperiod", 14)
+	return blankFirst(computeHARSI(data, period, paramInt(params, "smoothing", 1)).openHA, period), nil
+}
+
+// HARSIHigh: see HARSIOpen.
+func HARSIHigh(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	return harsiWick(data, params, math.Max)
+}
+
+// HARSILow: see HARSIOpen.
+func HARSILow(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	return harsiWick(data, params, math.Min)
+}
+
+func harsiWick(data *OHLCV, params map[string]interface{}, pick func(a, b float64) float64) ([]float64, error) {
+	period := paramInt(params, "timeperiod", 14)
+	c := computeHARSI(data, period, paramInt(params, "smoothing", 1))
+	out := make([]float64, len(c.closeHA))
+	for i := range out {
+		out[i] = pick(pick(c.hRSI[i], c.lRSI[i]), pick(c.openHA[i], c.closeHA[i]))
+	}
+	return blankFirst(out, period), nil
 }
 
 // HARSIRsi returns the RSI line the HARSI candles are built on, centered at

@@ -775,6 +775,8 @@ func TrendTemplate(data *OHLCV, params map[string]interface{}) ([]float64, error
 	}
 	fast, mid, slow := chartsSMA(c, f.fast), chartsSMA(c, f.mid), chartsSMA(c, f.slow)
 	step := f.month * int(math.Max(1, jsRound(months)))
+	// The year's low and high, NaN left out, as Charts' scan finds them (+Inf and −Inf when it has none).
+	lows52, highs52 := slidingMin(lows, f.year), slidingMax(highs, f.year)
 	out := make([]float64, len(c))
 	for i := range c {
 		out[i] = math.NaN()
@@ -782,15 +784,7 @@ func TrendTemplate(data *OHLCV, params map[string]interface{}) ([]float64, error
 		if i < f.slow-1 || i-step < f.slow-1 || i+1 < f.year {
 			continue
 		}
-		low52, high52 := math.Inf(1), math.Inf(-1)
-		for k := i - f.year + 1; k <= i; k++ {
-			if lows[k] < low52 {
-				low52 = lows[k]
-			}
-			if highs[k] > high52 {
-				high52 = highs[k]
-			}
-		}
+		low52, high52 := lows52[i], highs52[i]
 		if !(low52 > 0) || !(high52 > 0) {
 			continue
 		}

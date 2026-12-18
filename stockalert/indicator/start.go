@@ -516,6 +516,15 @@ var startRules = map[string]startRule{
 	"harsi_flip": stOne(func(p map[string]interface{}) (StartClass, int) {
 		return stAdd(func() (StartClass, int) { return harsiReach(stInt(p, "timeperiod", 14), stInt(p, "smoothing", 1)) }, stW(1))
 	}),
+	"harsi_open": stOne(func(p map[string]interface{}) (StartClass, int) {
+		return harsiReach(stInt(p, "timeperiod", 14), stInt(p, "smoothing", 1))
+	}),
+	"harsi_high": stOne(func(p map[string]interface{}) (StartClass, int) {
+		return harsiReach(stInt(p, "timeperiod", 14), stInt(p, "smoothing", 1))
+	}),
+	"harsi_low": stOne(func(p map[string]interface{}) (StartClass, int) {
+		return harsiReach(stInt(p, "timeperiod", 14), stInt(p, "smoothing", 1))
+	}),
 	"harsi_close": stOne(func(p map[string]interface{}) (StartClass, int) {
 		return harsiReach(stInt(p, "timeperiod", 14), stInt(p, "smoothing", 1))
 	}),
@@ -529,6 +538,8 @@ var startRules = map[string]startRule{
 	"harsi_charts_rsi":   chartsHarsiRule(0),
 	"harsi_charts_color": chartsHarsiRule(1),
 	"harsi_charts_flip":  chartsHarsiRule(2),
+	"harsi_charts_k":     chartsHarsiStochRule(false),
+	"harsi_charts_d":     chartsHarsiStochRule(true),
 
 	"kalman_roc_stoch":           kalmanStochRule(0),
 	"kalman_roc_stoch_signal":    kalmanStochRule(1),
@@ -632,6 +643,25 @@ func ichimokuCloudRule() startRule {
 	return stOne(func(p map[string]interface{}) (StartClass, int) {
 		return stWin(max(stInt(p, "conversion_periods", 9), stInt(p, "base_periods", 26), stInt(p, "span_b_periods", 52)) +
 			stInt(p, "displacement", 26))
+	})
+}
+
+// chartsHarsiStochRule: Charts' HARSI %K (and %D): the candles' open, which halves its distance from the close each
+// bar, their smoothing, the stoch window, then %K's EMA (and %D's).
+func chartsHarsiStochRule(d bool) startRule {
+	return stOne(func(p map[string]interface{}) (StartClass, int) {
+		parts := []func() (StartClass, int){func() (StartClass, int) { return stConv(decayBars(0.5, 1, startWeight) + 2) }}
+		if cs := stInt(p, "candle_smoothing", 1); cs > 1 {
+			parts = append(parts, stEMA(cs))
+		}
+		parts = append(parts, stW(stInt(p, "stoch_length", 14)))
+		if k := stInt(p, "smooth_k", 3); k > 1 {
+			parts = append(parts, stEMA(k))
+		}
+		if sd := stInt(p, "smooth_d", 3); d && sd > 1 {
+			parts = append(parts, stEMA(sd))
+		}
+		return stAdd(parts...)
 	})
 }
 

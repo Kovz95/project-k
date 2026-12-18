@@ -417,3 +417,22 @@ func IndLegDir(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 func IndLegAnalogs(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	return computeResponseAnalog(data, params).analogs, nil
 }
+
+// IndResponseLegs is the comparison behind the ind_response_* values at one bar, as records (records.go), for Charts'
+// "Indicator Response — past legs": params as ind_response_pctile's, and at, the bar (the last when negative, the
+// default, or past the end). The first row is the leg in progress: its pivot, the bar, its direction (+1 or −1), its
+// percentile (NaN below min_analogs), its indicator move and its price %. Each row after is an analog leg: its start,
+// end and sample bars, its indicator move, and its price % to the sample and to its end. No rows before a leg.
+func IndResponseLegs(data *OHLCV, params map[string]interface{}, _ []float64) ([]float64, int, error) {
+	const width = 6
+	d := ResponseAnalogDetailAt(data, params, paramInt(params, "at", -1))
+	if d == nil || d.Dir == 0 || d.LegStart < 0 {
+		return nil, width, nil
+	}
+	rows := make([]float64, 0, width*(1+len(d.Analogs)))
+	rows = append(rows, float64(d.LegStart), float64(d.Bar), float64(d.Dir), d.Pctile, d.Move, d.PricePct)
+	for _, a := range d.Analogs {
+		rows = append(rows, float64(a.Start), float64(a.End), float64(a.Sample), a.IndMove, a.RespPct, a.FullPct)
+	}
+	return rows, width, nil
+}

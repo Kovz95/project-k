@@ -6,11 +6,14 @@ import "fmt"
 // each, such as MACD S/R's levels with their spans, which Charts draws
 // (reit-viz/client/src/lib/engine/charts.ts). They are not in the Registry, so
 // no alert reads them: a row can name a later bar, which a condition must never
-// see. extra is the function's own column, one value a bar, when it takes one.
+// see. extra is the function's own column, one value a bar, when it takes one. A
+// nested input (ind_response_legs' indicator) comes as params["_computed_<key>"],
+// computed by the caller (apps/engine_wasm), as the evaluator passes it.
 type RecordFunc func(data *OHLCV, params map[string]interface{}, extra []float64) (rows []float64, width int, err error)
 
 var recordFuncs = map[string]RecordFunc{
-	"macd_sr_levels": MACDSRLevels,
+	"macd_sr_levels":    MACDSRLevels,
+	"ind_response_legs": IndResponseLegs,
 }
 
 // RecordNames lists the record functions.

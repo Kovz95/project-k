@@ -61,7 +61,7 @@ test("what Charts draws the same is carried as its own indicator; the rest stay 
   // RSI 14 and HARSI 14/1 as Charts instances of their own, MACD once for its two lines, SMA 50 and HMA 20 on the
   // candles (HMA has rounded down on both sides since 2026-12-15).
   assert.deepEqual(getInstances(p.indicators, "rsi").map((i) => [i.iid, i.params]), [["s1", { period: 14 }]]);
-  assert.deepEqual(getInstances(p.indicators, "harsi").map((i) => [i.iid, i.params]), [["s2", { rsiLength: 14, candleSmoothing: 1, stochFit: 80 }]]);
+  assert.deepEqual(getInstances(p.indicators, "harsi").map((i) => [i.iid, i.params]), [["s2", { rsiLength: 14, candleSmoothing: 1, stochFit: 80, rsiSmoothed: 1 }]]);
   assert.deepEqual(getInstances(p.indicators, "macd").map((i) => i.params), [{ fast: 12, slow: 26, signal: 9 }]);
   assert.deepEqual(getMaLines(p.indicators, "sma").map((l) => l.p), [50]);
   assert.deepEqual(getMaLines(p.indicators, "hma").map((l) => l.p), [20]);

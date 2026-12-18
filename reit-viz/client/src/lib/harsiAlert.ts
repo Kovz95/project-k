@@ -166,12 +166,22 @@ function maOf(x: number[], type: HarsiAlertMaType, period: number): number[] {
   }
 }
 
+/** The first bar each part of the engine's HARSI is real on n bars: the candles (`start`, the RSI's length), the RSI
+ *  line and the MA. Null when the engine has nothing there (settings it refuses, or no more bars than the RSI's
+ *  length: it errors). Charts draws the engine's numbers from these bars (lib/engine/charts.ts). */
+export function harsiAlertStarts(n: number, o: HarsiAlertOptions): { start: number; rsiStart: number; maFrom: number } | null {
+  if (!(o.period >= 2) || n <= o.period || !(o.maPeriod >= 2) || !(o.smoothing >= 0)) return null;
+  const start = o.period;
+  return { start, rsiStart: Math.max(start, o.smoothing > 1 ? o.smoothing - 1 : 0), maFrom: Math.max(start, maStart(o.maType, o.maPeriod)) };
+}
+
 /** The engine's HARSI on bars (high, low, close), every output as the engine reads it, null where it isn't real. */
 export function harsiAlert(bars: readonly { high: number; low: number; close: number }[], o: HarsiAlertOptions): HarsiAlert {
   const n = bars.length;
   const none = () => new Array<number | null>(n).fill(null);
   const empty: HarsiAlert = { open: none(), high: none(), low: none(), close: none(), rsi: none(), ma: none(), flip: none(), start: n };
-  if (!(o.period >= 2) || n <= o.period || !(o.maPeriod >= 2) || !(o.smoothing >= 0)) return empty;
+  const starts = harsiAlertStarts(n, o);
+  if (!starts) return empty;
 
   const c = talibRsi(bars.map((b) => b.close), o.period).map((v) => v - 50);
   const h = talibRsi(bars.map((b) => b.high), o.period).map((v) => v - 50);
@@ -187,9 +197,7 @@ export function harsiAlert(bars: readonly { high: number; low: number; close: nu
   const rsiLine = o.smoothing > 1 ? talibEma(c, o.smoothing) : c;
   const ma = maOf(closeHA, o.maType, o.maPeriod);
 
-  const start = o.period;
-  const rsiStart = Math.max(start, o.smoothing > 1 ? o.smoothing - 1 : 0);
-  const maFrom = Math.max(start, maStart(o.maType, o.maPeriod));
+  const { start, rsiStart, maFrom } = starts;
   const out: HarsiAlert = { ...empty, start };
   for (let i = start; i < n; i++) {
     out.open[i] = openHA[i];

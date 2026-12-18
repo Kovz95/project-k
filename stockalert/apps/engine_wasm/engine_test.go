@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"testing"
 
@@ -123,5 +124,36 @@ func TestRecordsAreTheIndicatorsRows(t *testing.T) {
 		if _, _, err := e.Records(bad, d, nil); err == nil {
 			t.Errorf("%s gave records", bad)
 		}
+	}
+}
+
+// A record function's nested input is computed as the series path computes it: the past legs' percentile at a bar is
+// ind_response_pctile's there, on an input with a warm-up (harsi_rsi's first 14 bars have no reading).
+func TestRecordsComputeTheirNestedInput(t *testing.T) {
+	d := bars(400)
+	e := NewEngine()
+	pctile, err := e.Series("ind_response_pctile(harsi_rsi(14), 300, tol=0.3, min_analogs=1)", d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legs := 0
+	for _, at := range []int{399, 350, 250} {
+		rows, width, err := e.Records(fmt.Sprintf("ind_response_legs(harsi_rsi(14), 300, tol=0.3, min_analogs=1, at=%d)", at), d, nil)
+		if err != nil || width != 6 {
+			t.Fatalf("at %d: width %d, %v", at, width, err)
+		}
+		if len(rows) == 0 {
+			continue
+		}
+		legs++
+		if int(rows[1]) != at || !same(rows[3:4], pctile[at:at+1]) {
+			t.Fatalf("at %d: the leg is at bar %v with percentile %v; ind_response_pctile reads %v there", at, rows[1], rows[3], pctile[at])
+		}
+	}
+	if legs == 0 {
+		t.Fatal("no legs at all")
+	}
+	if _, _, err := e.Records("ind_response_legs(nosuch(14), 300)", d, nil); err == nil {
+		t.Fatal("an unknown input gave records")
 	}
 }

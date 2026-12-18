@@ -249,7 +249,7 @@ async function main(): Promise<void> {
     ohlc.forEach((bars, i) => {
       const { ts, engine } = runBothWays(c, bars);
       const d = diffCase(ts, engine, bars, KEEP);
-      const why = explain(c, d, kindOf(i));
+      const why = explain(c, d, kindOf(i), { bars, engine });
       if (why === "") return;
       n[kindOf(i)]++;
       differ += d.differ;

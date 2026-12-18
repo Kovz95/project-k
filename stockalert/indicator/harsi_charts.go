@@ -13,8 +13,10 @@ import "math"
 // expr/viz_parity_test.go compares these with the numbers viz computes.
 
 // chartsHARSI returns the HARSI RSI line centred at zero on ±scale (Charts'
-// default is ±80, so +20 is an RSI of 62.5). NaN during warm-up.
-func chartsHARSI(data *OHLCV, period, candleSmoothing int, scale float64) []float64 {
+// default is ±80, so +20 is an RSI of 62.5). NaN during warm-up. simple is Charts'
+// "Simple" RSI: the gains and losses of the last `period` changes averaged, where
+// Wilder's (the default) smooths them.
+func chartsHARSI(data *OHLCV, period, candleSmoothing int, scale float64, simple bool) []float64 {
 	n := data.Len()
 	out := make([]float64, n)
 	for i := range out {
@@ -39,13 +41,30 @@ func chartsHARSI(data *OHLCV, period, candleSmoothing int, scale float64) []floa
 			ha[i] = ha[i]*k + ha[i-1]*(1-k)
 		}
 	}
-	// Wilder RSI of it.
 	rsi := func(gain, loss float64) float64 {
 		if loss == 0 {
 			return 100
 		}
 		return 100 - 100/(1+gain/loss)
 	}
+	if simple {
+		// Charts' rsiSimple: each bar's last `period` changes summed in order, then averaged.
+		p := float64(period)
+		for i := period; i < n; i++ {
+			var gain, loss float64
+			for k := i - period + 1; k <= i; k++ {
+				d := ha[k] - ha[k-1]
+				if d > 0 {
+					gain += d
+				} else {
+					loss -= d
+				}
+			}
+			out[i] = (rsi(gain/p, loss/p) - 50) * scale / 50
+		}
+		return out
+	}
+	// Wilder RSI of it.
 	var gain, loss float64
 	for i := 1; i <= period; i++ {
 		d := ha[i] - ha[i-1]
@@ -96,16 +115,30 @@ func chartsHARSIColors(line []float64) []float64 {
 	return out
 }
 
+// chartsHARSIRsiType reads rsi_type: 'wilder' (the default) or 'simple', Charts' RSI setting.
+func chartsHARSIRsiType(params map[string]interface{}) (bool, error) {
+	t, err := paramChoice(params, "rsi_type", "wilder", "wilder", "simple")
+	return t == "simple", err
+}
+
 // HARSIChartsRsi is Charts' HARSI RSI line.
 // Params: timeperiod (int, default 14), candle_smoothing (int, default 1 = off),
-// scale (float, default 80).
+// scale (float, default 80), rsi_type ('wilder', the default, or 'simple').
 func HARSIChartsRsi(data *OHLCV, params map[string]interface{}) ([]float64, error) {
-	return chartsHARSI(data, paramInt(params, "timeperiod", 14), paramInt(params, "candle_smoothing", 1), paramFloat(params, "scale", 80)), nil
+	simple, err := chartsHARSIRsiType(params)
+	if err != nil {
+		return nil, err
+	}
+	return chartsHARSI(data, paramInt(params, "timeperiod", 14), paramInt(params, "candle_smoothing", 1), paramFloat(params, "scale", 80), simple), nil
 }
 
 // HARSIChartsColor is the colour of Charts' HARSI candles: 1 green, 0 red.
 func HARSIChartsColor(data *OHLCV, params map[string]interface{}) ([]float64, error) {
-	return chartsHARSIColors(chartsHARSI(data, paramInt(params, "timeperiod", 14), paramInt(params, "candle_smoothing", 1), 80)), nil
+	simple, err := chartsHARSIRsiType(params)
+	if err != nil {
+		return nil, err
+	}
+	return chartsHARSIColors(chartsHARSI(data, paramInt(params, "timeperiod", 14), paramInt(params, "candle_smoothing", 1), 80, simple)), nil
 }
 
 // HARSIChartsFlip is 2 on the bar the candles turn green, 1 on the bar they
@@ -126,4 +159,96 @@ func HARSIChartsFlip(data *OHLCV, params map[string]interface{}) ([]float64, err
 		}
 	}
 	return out, nil
+}
+
+// chartsEMA is Charts' HARSI ema (lib/harsi.ts): from the first value with a reading, reset by a bar without one, a
+// period of 1 or less a copy.
+func chartsEMA(x []float64, period int) []float64 {
+	out := make([]float64, len(x))
+	if period <= 1 {
+		copy(out, x)
+		return out
+	}
+	k := 2 / (float64(period) + 1)
+	prev, seeded := 0.0, false
+	for i, v := range x {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			out[i], seeded = math.NaN(), false
+			continue
+		}
+		if !seeded {
+			prev, seeded = v, true
+		} else {
+			prev = v*k + prev*(1-k)
+		}
+		out[i] = prev
+	}
+	return out
+}
+
+// chartsHARSIStoch is Charts' HARSI %K and %D (lib/harsi.ts harsiCompute): the Stochastic of the Heikin-Ashi candles
+// (each of open, high, low and close EMA-smoothed over candleSmoothing bars when above 1), the close's place in the
+// last stochLength bars' range, centred on 0 (−50 to 50; 0 when the range is nil), %K its EMA over smoothK bars and %D
+// %K's over smoothD. The candles' open is the previous close, as for the RSI line. Not on the RSI's scale.
+func chartsHARSIStoch(data *OHLCV, stochLength, candleSmoothing, smoothK, smoothD int) (k, d []float64) {
+	n := data.Len()
+	k, d = make([]float64, n), make([]float64, n)
+	for i := range k {
+		k[i], d[i] = math.NaN(), math.NaN()
+	}
+	if stochLength < 1 || n < stochLength+2 {
+		return k, d
+	}
+	haO, haH, haL, haC := make([]float64, n), make([]float64, n), make([]float64, n), make([]float64, n)
+	for i := 0; i < n; i++ {
+		open := data.Close[i]
+		if i > 0 {
+			open = data.Close[i-1]
+		}
+		haC[i] = (open + data.High[i] + data.Low[i] + data.Close[i]) / 4
+		if i == 0 {
+			haO[i] = (open + data.Close[i]) / 2
+		} else {
+			haO[i] = (haO[i-1] + haC[i-1]) / 2
+		}
+		haH[i] = math.Max(data.High[i], math.Max(haO[i], haC[i]))
+		haL[i] = math.Min(data.Low[i], math.Min(haO[i], haC[i]))
+	}
+	if candleSmoothing > 1 {
+		haH, haL, haC = chartsEMA(haH, candleSmoothing), chartsEMA(haL, candleSmoothing), chartsEMA(haC, candleSmoothing)
+	}
+	gaps := nanCounts(haH)
+	gapsL := nanCounts(haL)
+	hi, lo := slidingMax(haH, stochLength), slidingMin(haL, stochLength)
+	raw := make([]float64, n)
+	for i := range raw {
+		raw[i] = math.NaN()
+		if i < stochLength-1 || hasNaN(gaps, i-stochLength+1, i) || hasNaN(gapsL, i-stochLength+1, i) || math.IsNaN(haC[i]) {
+			continue
+		}
+		if hi[i] == lo[i] {
+			raw[i] = 0
+		} else {
+			raw[i] = (haC[i]-lo[i])/(hi[i]-lo[i])*100 - 50
+		}
+	}
+	k = chartsEMA(raw, smoothK)
+	return k, chartsEMA(k, smoothD)
+}
+
+func chartsHARSIStochParams(data *OHLCV, params map[string]interface{}) (k, d []float64) {
+	return chartsHARSIStoch(data, paramInt(params, "stoch_length", 14), paramInt(params, "candle_smoothing", 1),
+		paramInt(params, "smooth_k", 3), paramInt(params, "smooth_d", 3))
+}
+
+// HARSIChartsK is Charts' HARSI %K. Params: stoch_length (14), smooth_k (3), candle_smoothing (1 = off).
+func HARSIChartsK(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	k, _ := chartsHARSIStochParams(data, params)
+	return k, nil
+}
+
+// HARSIChartsD is Charts' HARSI %D, %K's EMA over smooth_d bars (3). Params as harsi_charts_k, and smooth_d.
+func HARSIChartsD(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	_, d := chartsHARSIStochParams(data, params)
+	return d, nil
 }

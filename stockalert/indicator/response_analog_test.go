@@ -232,3 +232,35 @@ func TestResponseAnalog_AutoReversalIsCausal(t *testing.T) {
 		t.Errorf("leg established before the auto threshold warmed up (bar 10): dir=%d", early.Dir)
 	}
 }
+
+// The past legs Charts draws (records) are ResponseAnalogDetailAt's detail: the leg in progress, then each analog.
+func TestIndResponseLegsAreTheDetail(t *testing.T) {
+	d, x := synthLegs(4, 10, 20, []float64{4, 5, 6, 7}, 0.5)
+	for _, at := range []int{-1, len(x) - 12} {
+		params := map[string]interface{}{"_computed_input": x, "history": 1000, "reversal": 5.0, "at": float64(at)}
+		rows, width, err := Records("ind_response_legs", d, params, nil)
+		if err != nil || width != 6 {
+			t.Fatalf("at %d: width %d, %v", at, width, err)
+		}
+		det := ResponseAnalogDetailAt(d, params, at)
+		if det == nil || det.Dir == 0 {
+			t.Fatalf("at %d: no leg", at)
+		}
+		want := []float64{float64(det.LegStart), float64(det.Bar), float64(det.Dir), det.Pctile, det.Move, det.PricePct}
+		for _, a := range det.Analogs {
+			want = append(want, float64(a.Start), float64(a.End), float64(a.Sample), a.IndMove, a.RespPct, a.FullPct)
+		}
+		if len(rows) != len(want) {
+			t.Fatalf("at %d: %d values, want %d", at, len(rows), len(want))
+		}
+		for i := range want {
+			if rows[i] != want[i] && !(math.IsNaN(rows[i]) && math.IsNaN(want[i])) {
+				t.Fatalf("at %d: value %d is %v, want %v", at, i, rows[i], want[i])
+			}
+		}
+	}
+	// Before any leg: no rows.
+	if rows, _, _ := Records("ind_response_legs", d, map[string]interface{}{"_computed_input": x, "reversal": 5.0, "at": 2.0}, nil); len(rows) != 0 {
+		t.Fatalf("%d values before the first leg", len(rows))
+	}
+}
