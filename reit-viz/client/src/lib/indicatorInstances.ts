@@ -19,8 +19,9 @@
  */
 import type { ActiveIndicators } from "@/components/ChartPane";
 import type { OhlcBar } from "./indicators";
-import { getIndicatorDef, resampleIndicatorBars, type RegistryIndicatorState } from "./indicatorRegistry";
-import { withoutOverlay } from "./indicatorLines";
+import { ALL_REGISTRY_INDICATORS, drawsFromAlertStore, getIndicatorDef, resampleIndicatorBars, type RegistryIndicatorState } from "./indicatorRegistry";
+import { isRegOverlayType, regOverlayDef, withoutOverlay } from "./indicatorLines";
+import { useAlertSeriesRev } from "@/stock-alerts/viz/alert-series/alert-series";
 
 export type InstFreq = "chart" | "weekly" | "monthly";
 
@@ -162,6 +163,25 @@ function sanitize(list: IndicatorInstance[]): IndicatorInstance[] {
     });
   }
   return out;
+}
+
+let storeIds: string[] | undefined;
+/** Whether any of these indicator sets draws something the Alert indicator's store computes (drawsFromAlertStore): an
+ *  instance of one, or one drawn on another line (`indicatorOverlays`). */
+export function anyDrawsFromAlertStore(...sets: (ActiveIndicators | null | undefined)[]): boolean {
+  storeIds ??= ALL_REGISTRY_INDICATORS.filter((d) => drawsFromAlertStore(d.id)).map((d) => d.id);
+  const ids = storeIds;
+  return sets.some((set) => !!set && (
+    ids.some((id) => getInstances(set, id).length > 0) ||
+    (set.indicatorOverlays ?? []).some((o) => isRegOverlayType(o.type) && drawsFromAlertStore(regOverlayDef(o.type)?.id ?? ""))
+  ));
+}
+
+/** Put in a chart's drawing effect's dependencies: it changes when the server answers for a line the Alert indicator's
+ *  store draws (the Alert indicator, the engine's own indicators), which is how they draw where the engine isn't on in
+ *  the thread. Every host that draws registry indicators uses it (a test in engine-indicators fails otherwise). */
+export function useAlertStoreRev(...sets: (ActiveIndicators | null | undefined)[]): number {
+  return useAlertSeriesRev(anyDrawsFromAlertStore(...sets));
 }
 
 /** Resolve the instance list for one indicator key. Prefers the per-instance

@@ -19,6 +19,7 @@ import { useResolvedTheme } from "@/lib/theme";
 import GridProminenceToggle from "@/components/GridProminenceToggle";
 import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
 import { renderBandIndicators } from "@/lib/bandIndicators";
+import { useAlertStoreRev } from "@/lib/indicatorInstances";
 import { getInstances, setInstances } from "@/lib/indicatorInstances";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import { resampleSeries } from "@shared/barMode";
@@ -279,6 +280,7 @@ export default function RatesForward() {
   // Canonical indicators panel: per-chart configs, rendered via the shared
   // band renderer inside each chart's rebuild effect.
   const [indicatorsMap, setIndicatorsMap] = useState<Record<string, ActiveIndicators>>({});
+  const alertRev = useAlertStoreRev(...Object.values(indicatorsMap)); // the Alert store's server answers
   const [showIndicators, setShowIndicators] = useState(false);
   const [indicatorPaneId, setIndicatorPaneId] = useState("score");
 
@@ -529,7 +531,7 @@ export default function RatesForward() {
     const ro = new ResizeObserver(() => { if (scoreHistoryRef.current) chart.applyOptions({ width: scoreHistoryRef.current.clientWidth }); });
     ro.observe(el);
     return () => { ro.disconnect(); scoreView.current.capture(chart); chart.remove(); scoreChartRef.current = null; };
-  }, [scoreHistory, vnqSeries, gridColor, indicatorsMap, scoreFreq]);
+  }, [scoreHistory, vnqSeries, gridColor, indicatorsMap, scoreFreq, alertRev]);
 
   // Chart: 2Y Treasury
   useEffect(() => {
@@ -544,7 +546,7 @@ export default function RatesForward() {
     const ro = new ResizeObserver(() => { if (twoYearRef.current) chart.applyOptions({ width: twoYearRef.current.clientWidth }); });
     ro.observe(el);
     return () => { ro.disconnect(); twoYearView.current.capture(chart); chart.remove(); twoYearChartRef.current = null; };
-  }, [allSeries, gridColor, indicatorsMap]);
+  }, [allSeries, gridColor, indicatorsMap, alertRev]);
 
   // Chart: 10Y Decomp
   useEffect(() => {
@@ -563,7 +565,7 @@ export default function RatesForward() {
     const ro = new ResizeObserver(() => { if (tenDecompRef.current) chart.applyOptions({ width: tenDecompRef.current.clientWidth }); });
     ro.observe(el);
     return () => { ro.disconnect(); tenDecompView.current.capture(chart); chart.remove(); tenDecompChartRef.current = null; };
-  }, [expSeries, tpSeries, gridColor, indicatorsMap]);
+  }, [expSeries, tpSeries, gridColor, indicatorsMap, alertRev]);
 
   // Chart: 2s10s
   useEffect(() => {
@@ -578,7 +580,7 @@ export default function RatesForward() {
     const ro = new ResizeObserver(() => { if (twoTenRef.current) chart.applyOptions({ width: twoTenRef.current.clientWidth }); });
     ro.observe(el);
     return () => { ro.disconnect(); twoTenView.current.capture(chart); chart.remove(); twoTenChartRef.current = null; };
-  }, [twoTenSpread, gridColor, indicatorsMap]);
+  }, [twoTenSpread, gridColor, indicatorsMap, alertRev]);
 
   // Canvas: Forward curve
   useEffect(() => {

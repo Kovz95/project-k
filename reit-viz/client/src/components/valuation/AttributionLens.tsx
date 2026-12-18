@@ -16,6 +16,7 @@ import { VerticalLinePrimitive } from "@/lib/verticalLinePrimitive";
 import { setSeriesAxisLabels } from "@/components/ChartPane";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import { renderBandIndicators } from "@/lib/bandIndicators";
+import { useAlertStoreRev } from "@/lib/indicatorInstances";
 import { fixedNoNegZero } from "@/lib/dataService";
 import { ArrowUpDown } from "@/components/ui/icons";
 import { useGridColor, labelsOnFor, type LabelsMode } from "@/lib/gridPref";
@@ -232,6 +233,7 @@ function useBandIndicatorsOn<P extends { date: string }>(
 ) {
   const seriesRefs = useRef<ISeriesApi<any>[]>([]);
   const indicatorsKey = JSON.stringify(activeIndicators ?? {});
+  const alertRev = useAlertStoreRev(activeIndicators); // the Alert store's server answers
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
@@ -245,7 +247,7 @@ function useBandIndicatorsOn<P extends { date: string }>(
       .filter((p) => Number.isFinite(p.value));
     try { renderBandIndicators(chart, vals, activeIndicators, (s) => seriesRefs.current.push(s)); } catch {}
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [indicatorsKey, data, gridColor]);
+  }, [indicatorsKey, data, gridColor, alertRev]);
 }
 
 // ── Cumulative Chart Component ────────────────────────────────────────────────

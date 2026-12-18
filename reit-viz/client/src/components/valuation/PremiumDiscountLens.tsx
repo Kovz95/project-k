@@ -61,7 +61,7 @@ import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
 import { renderBandIndicators } from "@/lib/bandIndicators";
-import { getInstances, setInstances } from "@/lib/indicatorInstances";
+import { getInstances, setInstances, useAlertStoreRev } from "@/lib/indicatorInstances";
 import { useLocation } from "wouter";
 import { parseAttributionPair } from "@/lib/attribution";
 const XIcon = X;
@@ -339,6 +339,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
   // rvVerdictTs excluded — a discrete score histogram, indicators are
   // meaningless there). Distinct from pdDetailIndicators (the modal overlay).
   const [inlineIndicators, setInlineIndicators] = useState<Record<string, ActiveIndicators>>({});
+  const inlineAlertRev = useAlertStoreRev(...Object.values(inlineIndicators)); // the Alert store's server answers
   const [showIndicators, setShowIndicators] = useState(false);
   const [indicatorPaneId, setIndicatorPaneId] = useState("premium");
 
@@ -1684,7 +1685,7 @@ export function PremiumDiscountLens({ subject = "", onSubjectChange, valMetricRe
         renderBandIndicators(chart, series, ind, (s) => inlineIndSeriesRefs.current[id].push(s));
       } catch { /* indicators must never blank a P/D chart */ }
     }
-  }, [inlineIndicators, premiumSeries, growthSeries, ratioSeries, rollCorrSeries, relReturnSeries, relRatioSeries, rawRatioSeries, visibleCharts]);
+  }, [inlineIndicators, premiumSeries, growthSeries, ratioSeries, rollCorrSeries, relReturnSeries, relRatioSeries, rawRatioSeries, visibleCharts, inlineAlertRev]);
 
   // ── Earnings primitives ────────────────────────────────────────────────────
   useEffect(() => {

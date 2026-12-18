@@ -36,7 +36,7 @@ import {
 import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
 import { renderBandIndicators } from "@/lib/bandIndicators";
 import type { ActiveIndicators } from "@/components/ChartPane";
-import { getInstances, setInstances } from "@/lib/indicatorInstances";
+import { getInstances, setInstances, useAlertStoreRev } from "@/lib/indicatorInstances";
 import ExportMenu from "@/components/ExportMenu";
 import GridLayoutPicker, { gridContainerStyle } from "@/components/GridLayoutPicker";
 import type { GridLayout } from "@/components/GridLayoutPicker";
@@ -221,6 +221,7 @@ function MacroPane({
   }).filter(Boolean) as {
     id: string; label: string; color: string; unit: string; lineWidth: number; lineStyle: number; data: DataPoint[];
   }[], [pane.series, pane.dataTransform, pane.zScoreWindow, allData]);
+  const alertRev = useAlertStoreRev(activeIndicators); // the Alert store's server answers
 
   useEffect(() => {
     const el = containerRef.current;
@@ -331,7 +332,7 @@ function MacroPane({
       chartRef.current = null;
       indicatorSeriesRef.current = [];
     };
-  }, [resolvedSeries, spacerTimes, height, pane.id, isMaximized, effectiveFlexHeight, activeIndicators, chartType, gridColor]);
+  }, [resolvedSeries, spacerTimes, height, pane.id, isMaximized, effectiveFlexHeight, activeIndicators, chartType, gridColor, alertRev]);
 
   // Log scale
   useEffect(() => {

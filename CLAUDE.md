@@ -480,7 +480,10 @@ Part 3 computes the Alert indicator in the browser (3a) and makes the 39 indicat
   engine call for the instance's settings, drawn through the Alert indicator's store, and what the bars lack is
   refused with the engine's reason under the panel row (`EngineIndicatorNote`). A new engine function becomes one by
   giving its entry a `panel`. Pair Rank's worker and Daily Ranks' server worker start the engine only when a judge
-  reads one (`pipesReadEngine`); the build copies `engine.wasm` to `dist/`, where `engineReadyNode` finds it.
+  reads one (`pipesReadEngine`); the build copies `engine.wasm` to `dist/`, where `engineReadyNode` finds it. Where the
+  engine isn't on they wait for the server like the Alert indicator, so every chart that draws registry indicators puts
+  `useAlertStoreRev(...)` (`lib/indicatorInstances.ts`) in its drawing effect's dependencies (`engine-indicators` fails
+  on one that doesn't).
 - Tests: `npx tsx --tsconfig tsconfig.json --test scripts/engine.test.ts`, which holds the WebAssembly build to the parity
   fixture, `scripts/engine-charts.test.ts`, and `scripts/engine-indicators.test.ts` (the engine's own indicators).
 - Check on prod: `verify-prod.yml what=indicators` (`scripts/indicators-check.ts`; `--local` runs on the fixture's

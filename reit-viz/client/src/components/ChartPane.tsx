@@ -52,7 +52,7 @@ import {
 } from "@/lib/indicators";
 import { candlesUnder, hasVolume, indicatorBars, sourceNote, VWAP_PERIOD } from "@/lib/candleIndicators";
 import { closeRatioPair, indicatorCandles, isRatioCandles, keepRatioTag } from "@/lib/ratioCandles";
-import { useAlertSeriesRev } from "@/stock-alerts/viz/alert-series/alert-series";
+import { useAlertStoreRev } from "@/lib/indicatorInstances";
 import type { HASmoothConfig, OhlcBar } from "@/lib/indicators";
 import {
   PANE_INDICATORS,
@@ -62,8 +62,6 @@ import {
   resolveParams,
   resolveParamList,
   resampleIndicatorBars,
-  ALERT_EXPR_ID,
-  ALERT_EXPR_PRICE_ID,
   type RegistryIndicatorState,
 } from "@/lib/indicatorRegistry";
 import { INDICATOR_COLORS } from "@/lib/chartColors";
@@ -1333,8 +1331,9 @@ function SubIndicatorChart({
   const subTransform = txSetting.t;
   const subTransformWindow = txSetting.w;
   const setTx = (s: SubTransformSetting) => (onTransformSetting ? onTransformSetting(s) : setLocalTransform(s));
-  // An Alert indicator pane draws again when the engine's answer arrives (stock-alerts/viz/alert-series).
-  const alertRev = useAlertSeriesRev(indKey === ALERT_EXPR_ID);
+  // A pane the Alert indicator's store draws (the Alert indicator, the engine's own indicators) draws again when the
+  // server's answer arrives (stock-alerts/viz/alert-series): how they draw where the engine isn't on.
+  const alertRev = useAlertStoreRev(activeIndicators);
   const engineRev = useChartsEngineRev(); // draws again once the indicator engine is on
 
   // Create chart + populate data (recreated when deps change)
@@ -2523,8 +2522,9 @@ const ChartPane = forwardRef<ChartPaneHandle, ChartPaneProps>(({
   const seriesMapRef = useRef<Map<string, ISeriesApi<any>>>(new Map());
   const { colors: IC, widths: IC_W, styles: IC_S, opacities: IC_O, gradients: IC_G } = useIndicatorColors();
   const indicatorSeriesRef = useRef<ISeriesApi<any>[]>([]);
-  // Alert indicators on the candles draw again when the engine's answer arrives (stock-alerts/viz/alert-series).
-  const alertOverlayRev = useAlertSeriesRev(getInstances(activeIndicators, ALERT_EXPR_PRICE_ID).length > 0);
+  // What the Alert indicator's store draws on the candles (the Alert indicator, the engine's own overlays) draws again
+  // when the server's answer arrives (stock-alerts/viz/alert-series).
+  const alertOverlayRev = useAlertStoreRev(activeIndicators);
   const engineRev = useChartsEngineRev(); // draws again once the indicator engine is on
   // Hover lookback-window primitive. The main series persists across
   // indicator re-renders, so the primitive must be explicitly detached from
