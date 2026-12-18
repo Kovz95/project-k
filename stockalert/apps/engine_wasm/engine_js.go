@@ -9,6 +9,8 @@ import (
 	"strings"
 	"syscall/js"
 	"unsafe"
+
+	"stockalert/expr"
 )
 
 // floatsOf copies a JS Uint8Array of float64s straight into Go's float64s. WebAssembly's memory is little-endian, as
@@ -97,6 +99,25 @@ func main() {
 		out := js.Global().Get("Uint8Array").New(len(rows) * 8)
 		js.CopyBytesToJS(out, bytesOf(rows))
 		return []any{width, out}
+	}))
+	// vizEngineLine(expression, bars Uint8Array, n, lack (expr.BarsLack), out Uint8Array) → [label, pane] or why there's
+	// no line (the Alert indicator: expr.ComputeLine).
+	js.Global().Set("vizEngineLine", js.FuncOf(func(_ js.Value, args []js.Value) any {
+		n := args[2].Int()
+		if n <= 0 {
+			return "no bars"
+		}
+		in := floatsOf(args[1])
+		data, err := BarsOf(in, n, len(in)/n)
+		if err != nil {
+			return err.Error()
+		}
+		l := eng.Line(args[0].String(), data, expr.BarsLack(args[3].Int()))
+		if l.Error != "" {
+			return l.Error
+		}
+		js.CopyBytesToJS(args[4], bytesOf(l.Values))
+		return []any{l.Label, l.Pane}
 	}))
 	js.Global().Set("vizEngineReady", true)
 	select {}

@@ -155,12 +155,15 @@ first line still names the Next file they came from. How it fits together:
     Response's input becomes Charts' Input choice (`source`: `harsi_rsi(14)`, Add Alert's, is RSI − 50, Charts' RSI), and
     VWAP is Charts' switch at 20 bars (`flag`, a hand-off kind of its own: `{ kind: "flag", field: "vwap" }`).
     **The Alert indicator** (step 6): Charts' entries `alertexpr` (own pane) and `alertexprprice` (on the candles, price
-    units only) draw any alert-engine expression with the engine's own numbers, computed on the pane's bars by
-    `PriceService.ComputeSeries` (`vizActions/alert-series-actions.ts`; the store, which asks once per bars and redraws
-    the pane when the answer comes, is `viz/alert-series/alert-series.ts`). The expression is a registry def's text
+    units only) draw any alert-engine expression with the engine's own numbers, computed on the pane's bars by Go's
+    `expr.ComputeLine` (`stockalert/expr/line.go`): in the browser, synchronously, when Charts' engine is on in the
+    thread (`engineAlertLine`, one-indicator-library step 3 part 3), else by `PriceService.ComputeSeries`, which runs the
+    same function (`vizActions/alert-series-actions.ts`). The store, which tries the engine first and else asks the
+    server once per bars and redraws the pane when its answer comes, is `viz/alert-series/alert-series.ts`. The expression is a registry def's text
     setting (`textParams`, per instance `text`; a hand-off `registry` entry may carry `text`), and `ownCandles` gives it
     the stock's own candles. What the bars lack (closes only, no volume) is refused with the reason, never made up. Its
-    list entry has status `bridge`. Tests: `alert-indicator` and `go test ./apps/grpc/price_service` (`TestComputeSeries*`).
+    list entry has status `bridge`. Tests: `alert-indicator`, `go test ./expr` (`TestComputeLine`), `./apps/engine_wasm`
+    (`TestLineIsComputeLine`) and `./apps/grpc/price_service` (`TestComputeSeries*`).
     Open in Charts (step 6 part 2) opens every condition Charts can't draw as its own as one, the call as the alert wrote it
     (`conditionIndicators`' `engine`; on the candles when the list's `priceUnits`, held to `expr.PaneFor`, says so), and names
     only what has no line. `ui_conditions.json` carries each condition's (`alertIndicators`) and `ui_conditions_test.go`

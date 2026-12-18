@@ -3,8 +3,10 @@ package main
 import (
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 
+	"stockalert/expr"
 	"stockalert/indicator"
 )
 
@@ -155,5 +157,31 @@ func TestRecordsComputeTheirNestedInput(t *testing.T) {
 	}
 	if _, _, err := e.Records("ind_response_legs(nosuch(14), 300)", d, nil); err == nil {
 		t.Fatal("an unknown input gave records")
+	}
+}
+
+// The Alert indicator in the browser is ComputeSeries' own code (expr.ComputeLine) on the bars the door lays out:
+// closes alone (one column) are refused what reads highs, and a bar with no price is refused.
+func TestLineIsComputeLine(t *testing.T) {
+	d := bars(300)
+	e := NewEngine()
+	want := expr.ComputeLine(expr.NewEvaluator(indicator.NewDefaultRegistry()), d, "mfi(14)", expr.LacksNothing)
+	got := e.Line("mfi(14)", d, expr.LacksNothing)
+	if got.Error != "" || got.Label != want.Label || got.Pane != want.Pane || !same(got.Values, want.Values) {
+		t.Fatalf("mfi(14): %q", got.Error)
+	}
+	closes, err := BarsOf(append([]float64(nil), d.Close...), len(d.Close), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := e.Line("rsi(14)", closes, expr.LacksCandles); l.Error != "" {
+		t.Fatalf("rsi on closes: %s", l.Error)
+	}
+	if l := e.Line("atr(14)", closes, expr.LacksCandles); !strings.Contains(l.Error, "only closes") {
+		t.Fatalf("atr on closes: %q", l.Error)
+	}
+	d.High[7] = math.NaN()
+	if l := e.Line("rsi(14)", d, expr.LacksNothing); l.Error != "bar 7 has no price" {
+		t.Fatalf("a bar with no price: %q", l.Error)
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"strings"
 
 	pricev1 "stockalert/gen/go/price/v1"
 
@@ -14,12 +13,13 @@ import (
 
 // ComputeSeries is viz's "Alert indicator" (reit-viz/docs/indicator-set-parity-plan.md §5 step 6): the engine's
 // functions on bars Charts sends, a pane's own (resampled to weekly or monthly on Charts when the indicator is set to).
-// Every series is the evaluator's own ComputeOperandSeries, the one GetIndicatorSeries draws, so a line on Charts is
-// what a scan or an alert would compute on the same bars. It reads no database.
+// Each line is expr.ComputeLine, the evaluator's own ComputeOperandSeries (the one GetIndicatorSeries draws), so a line
+// on Charts is what a scan or an alert would compute on the same bars. Charts computes the same function in the browser
+// when its engine is loaded (reit-viz/docs/one-indicator-library-plan.md step 3 part 3) and asks here when it isn't.
+// It reads no database.
 const (
 	maxComputeBars        = 50000
 	maxComputeExpressions = 8
-	maxComputeExprLen     = 400
 )
 
 func (s *Server) ComputeSeries(_ context.Context, req *pricev1.ComputeSeriesRequest) (*pricev1.ComputeSeriesResponse, error) {
@@ -35,17 +35,18 @@ func (s *Server) ComputeSeries(_ context.Context, req *pricev1.ComputeSeriesRequ
 		return &pricev1.ComputeSeriesResponse{ErrorMessage: fmt.Sprintf("%d expressions: at most %d at a time", len(exprs), maxComputeExpressions)}, nil
 	}
 	eval := expr.NewEvaluator(indicator.NewDefaultRegistry())
-	// What the bars lack, and the same bars with it made up: a series that moves with it reads what isn't there.
-	var lacks *lacking
+	// What the bars lack: ComputeLine refuses a series that reads it.
+	lack := expr.LacksNothing
 	switch {
 	case req.GetClosesOnly():
-		lacks = &lacking{bars: withMadeUpCandles(data), says: "it reads highs, lows, opens or volume, and this line has only closes"}
+		lack = expr.LacksCandles
 	case req.GetNoVolume() || len(req.GetVolume()) == 0:
-		lacks = &lacking{bars: withMadeUpVolume(data), says: "it reads volume, and these bars have none"}
+		lack = expr.LacksVolume
 	}
 	out := make([]*pricev1.ComputedSeries, 0, len(exprs))
 	for _, e := range exprs {
-		out = append(out, computeOne(eval, data, lacks, e))
+		l := expr.ComputeLine(eval, data, e, lack)
+		out = append(out, &pricev1.ComputedSeries{Expression: e, Label: l.Label, Pane: l.Pane, Values: l.Values, Error: l.Error})
 	}
 	return &pricev1.ComputeSeriesResponse{Series: out}, nil
 }
@@ -104,135 +105,3 @@ func computeBars(req *pricev1.ComputeSeriesRequest) (*indicator.OHLCV, string) {
 // barAfter: is bar time a after b? Both are YYYY-MM-DD or the UTC form computeBars writes, and a date sorts before
 // any time on that day, so plain string order is time order.
 func barAfter(a, b string) bool { return a > b }
-
-// lacking is what the caller's bars don't have: the same bars with it made up, and what to say when an expression
-// reads it.
-type lacking struct {
-	bars *indicator.OHLCV
-	says string
-}
-
-// computeOne is one expression's series on the bars, or why it has none.
-func computeOne(eval *expr.Evaluator, data *indicator.OHLCV, lacks *lacking, raw string) (res *pricev1.ComputedSeries) {
-	res = &pricev1.ComputedSeries{Expression: raw}
-	defer func() {
-		if r := recover(); r != nil {
-			res = &pricev1.ComputedSeries{Expression: raw, Error: "the engine failed on these bars"}
-		}
-	}()
-	e := strings.TrimSpace(raw)
-	if e == "" {
-		res.Error = "empty expression"
-		return res
-	}
-	if len(e) > maxComputeExprLen {
-		res.Error = fmt.Sprintf("longer than %d characters", maxComputeExprLen)
-		return res
-	}
-	op, err := expr.ParseWholeOperand(e)
-	if err != nil {
-		res.Error = "the engine can't read it: " + err.Error()
-		return res
-	}
-	if op.ArithOp != "" {
-		res.Error = "arithmetic (+ - * /) combines one bar's readings in a condition and has no line: draw each side as an indicator of its own"
-		return res
-	}
-	if op.IsNum {
-		res.Error = "a number, not a series"
-		return res
-	}
-	if op.Specifier != -1 {
-		res.Error = fmt.Sprintf("[%d] picks one bar; the line is every bar's reading, so leave the index out", op.Specifier)
-		return res
-	}
-	if tf := operandTimeframe(op); tf != "" {
-		res.Error = fmt.Sprintf("_%s reads the price database's own %s bars, which a chart doesn't send: set the indicator's timeframe instead", tf, tf)
-		return res
-	}
-	vals, err := eval.ComputeOperandSeries(data, op, nil)
-	if err != nil {
-		res.Error = err.Error()
-		return res
-	}
-	if len(vals) != data.Len() {
-		res.Error = "the engine returned a series of another length"
-		return res
-	}
-	if lacks != nil {
-		alt, err := eval.ComputeOperandSeries(lacks.bars, op, nil)
-		if err != nil || !sameSeries(vals, alt) {
-			res.Error = lacks.says
-			return res
-		}
-	}
-	res.Label = expr.OperandLabel(op)
-	res.Pane, _ = expr.PaneFor(op.Indicator)
-	res.Values = vals
-	return res
-}
-
-// operandTimeframe is the first `_<tf>` suffix in the operand or any operand nested in it.
-func operandTimeframe(op *expr.Operand) string {
-	if op == nil {
-		return ""
-	}
-	if op.Timeframe != "" {
-		return op.Timeframe
-	}
-	for _, v := range op.Params {
-		if n, ok := v.(*expr.Operand); ok {
-			if tf := operandTimeframe(n); tf != "" {
-				return tf
-			}
-		}
-	}
-	return ""
-}
-
-// withMadeUpCandles is the closes with candles around them that no rule built from closes alone can see: open, high,
-// low and their midpoints all off the close, and a volume that changes every bar.
-func withMadeUpCandles(o *indicator.OHLCV) *indicator.OHLCV {
-	n := o.Len()
-	p := &indicator.OHLCV{
-		Open: make([]float64, n), High: make([]float64, n), Low: make([]float64, n),
-		Close: o.Close, Volume: make([]float64, n), Dates: o.Dates,
-	}
-	for i, c := range o.Close {
-		p.Open[i] = c * 1.004
-		p.High[i] = c * 1.013
-		p.Low[i] = c * 0.995
-		p.Volume[i] = 1e6 + float64((i*7919)%10007)*100
-	}
-	return p
-}
-
-// withMadeUpVolume is the bars with a volume that changes every bar.
-func withMadeUpVolume(o *indicator.OHLCV) *indicator.OHLCV {
-	p := *o
-	p.Volume = make([]float64, o.Len())
-	for i := range p.Volume {
-		p.Volume[i] = 1e6 + float64((i*7919)%10007)*100
-	}
-	return &p
-}
-
-// sameSeries: equal on every bar (NaN where the other is NaN), to the last few bits.
-func sameSeries(a, b []float64) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		x, y := a[i], b[i]
-		if math.IsNaN(x) || math.IsNaN(y) {
-			if math.IsNaN(x) != math.IsNaN(y) {
-				return false
-			}
-			continue
-		}
-		if math.Abs(x-y) > 1e-9*math.Max(1, math.Abs(y)) {
-			return false
-		}
-	}
-	return true
-}

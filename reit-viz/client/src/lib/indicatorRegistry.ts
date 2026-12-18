@@ -2705,9 +2705,9 @@ const MAJOR_LEVELS: IndicatorDef = {
 
 // ── The alert engine's own numbers (docs/indicator-set-parity-plan.md §5 step 6) ──
 // Any alert-engine expression (mfi(14), vidya(), zscore(rsi(14), lookback=20)), computed by the engine itself on this
-// pane's bars (PriceService.ComputeSeries): what Charts has no indicator of its own for, or computes another way
-// (indicatorCatalog.json's engine-only and differs entries), drawn with the numbers a scan or an alert would get on the
-// same bars. The answer comes from the server: until it has, nothing is drawn, and the pane draws again when it does
+// pane's bars (Go's expr.ComputeLine): what Charts has no indicator of its own for, drawn with the numbers a scan or an
+// alert would get on the same bars. The engine in the browser computes it as the pane draws; without it (not loaded),
+// PriceService.ComputeSeries does, and until its answer comes nothing is drawn and the pane draws again when it does
 // (useAlertSeriesRev). The Indicators panel shows the engine's answer or its reason under the expression.
 export const ALERT_EXPR_ID = "alertexpr";
 export const ALERT_EXPR_PRICE_ID = "alertexprprice";
