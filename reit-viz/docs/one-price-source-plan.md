@@ -479,6 +479,32 @@ Each step follows the usual pattern:
      - Found: 5 of those histories have an adjustment that steps up going back. The cache merges a newer download's
        tail onto older bars and keeps their adjusted closes when a later dividend goes ex (`mergeTail`). Adjusting
        on read has no such step.
+   - **Part 1 on prod** (2026-12-18; PRs #98–#101, `what=bars action=compare`). The comparison took 4.5 minutes:
+     10,039 listed names, 465 not in the copy, 562 with no Yahoo cache, 9,012 compared since 2010.
+     - **Closes.** 54% of names have at least one day over 1% apart, and 11% have more than 1% of their days over
+       1%. These are the Price sources report's disagreements (units, scale, stand-ins), read over a longer span.
+     - **The adjustment over 2010–2026.** It agrees within 0.5% for 64% of names (US 87%) and within 2% for 76%.
+     - **199,143 dividends, each read from its own side's adjusted closes and matched by day:**
+       - 172,168 are the same.
+       - 9,027 are 100× apart, all in London (7,092) and Johannesburg (1,835). Yahoo adjusts a pence or cents price
+         by a dividend read as pounds or rand: one London name's 2p dividend is a 1.3% step in FMP's adjusted closes,
+         and 0.013% in Yahoo's. **The store is right there**, and switching fixes 352 names' total returns.
+       - 10,893 are otherwise apart. 2,038 of them sit at a split's ratio (2, 3, 4, 5 or 10): one side adjusted a
+         dividend before a split and the other didn't (Tokyo 832, US 546). The rest spread over every ratio.
+       - 5,538 only Yahoo has (Tokyo 1,729, São Paulo 697, Singapore 286, Hong Kong 277, Istanbul 260), and
+         1,527 only the store has.
+       - 92 are Yahoo's cache stepping up where it merged a newer download.
+     - **The 2,197 names that part by over 2%, by what moves them most:** 100× apart 374, apart 1,051, Yahoo's alone
+       518, the store's alone 229, nothing over 0.2% 26.
+     - **FMP's own dividend-adjusted series is no referee.** Where the two part, it sided with the store 150 times
+       and with Yahoo 45 times, and matched neither 193 times. On control names, where they agree within 0.5%, it
+       still matched neither in 20 of 77. The third opinion (`/api/bars/compare/fmp`) stays for reference.
+     - **A store defect.** FMP can list two dividends on one ex-date (Toyota's 2020 interim: ¥100 and a ¥5 special,
+       ¥105 as paid), and the worker keeps one row per ticker and day (`dividendArgs`: the last given wins). It
+       should sum distinct dividends of a day and keep one of exact duplicates: a worker change before part 2.
+     - **What the switch means:** names' adjusted closes become FMP's. Beyond London and Johannesburg, the two
+       vendors' dividend records disagree on about 1 dividend in 10; which is right is a per-name question, and the
+       repository is public, so per-name rows are read in the app, not in CI.
    - **Part 2, the hub switches.**
      - For a name the copy holds, the three functions answer from the store, behind a switch, with the check's
        counts before and after and research spot checks.
