@@ -327,19 +327,27 @@ func rewriteHistory(ctx context.Context, store priceStore, exchange, ticker stri
 }
 
 // dividendArgs turns FMP's dividend rows into the bulk upsert's columns: one row
-// per ticker and ex-dividend date (the last given wins), none without a date or
-// an amount, and none before the database's first day (calendar.HistoryStartDay,
-// as the bars). symbolOf gives a row's ticker.
-func dividendArgs(rows []DividendRow, symbolOf func(DividendRow) string) db.BulkUpsertDividendsParams {
-	var arg db.BulkUpsertDividendsParams
-	opt := func(s string) pgtype.Date {
-		t, err := time.Parse("2006-01-02", s)
-		if err != nil {
-			return pgtype.Date{}
+// per ticker and ex-dividend date, none without a date or an amount, and none
+// before the database's first day (calendar.HistoryStartDay, as the bars).
+// symbolOf gives a row's ticker.
+//
+// FMP lists two dividends that go ex on the same day as two rows, a regular one
+// and a special (Toyota's ¥100 and ¥5 on 2020-09-29; 198 names on 2024-03-28,
+// most of them in Tokyo). The price falls by both, so a day's rows are summed:
+// the table holds one row a day, and until 2026-12-18 the last row given won.
+// Rows identical in every field this endpoint gives are summed too: FMP's newer
+// endpoint labels each such pair a regular and a special dividend of the same
+// size, and four days of its calendar (8,570 rows, 2019 to 2025) held no
+// dividend given twice. summed counts the ticker-days with more than one row.
+// A day's record, payment and declaration dates are the first row's that has them.
+func dividendArgs(rows []DividendRow, symbolOf func(DividendRow) string) (arg db.BulkUpsertDividendsParams, summed int) {
+	opt := func(d *pgtype.Date, s string) {
+		if t, err := time.Parse("2006-01-02", s); err == nil && !d.Valid {
+			*d = pgDate(t)
 		}
-		return pgDate(t)
 	}
 	at := map[string]int{}
+	more := map[int]bool{}
 	for _, r := range rows {
 		ticker := symbolOf(r)
 		ex, err := time.Parse("2006-01-02", r.Date)
@@ -362,33 +370,40 @@ func dividendArgs(rows []DividendRow, symbolOf func(DividendRow) string) db.Bulk
 			arg.RecordDates = append(arg.RecordDates, pgtype.Date{})
 			arg.PaymentDates = append(arg.PaymentDates, pgtype.Date{})
 			arg.DeclarationDates = append(arg.DeclarationDates, pgtype.Date{})
+		} else if !more[i] {
+			more[i] = true
+			summed++
 		}
-		arg.Amounts[i], arg.Declared[i] = amount, r.Dividend
-		arg.RecordDates[i], arg.PaymentDates[i], arg.DeclarationDates[i] = opt(r.RecordDate), opt(r.PaymentDate), opt(r.DeclarationDate)
+		arg.Amounts[i] += amount
+		arg.Declared[i] += r.Dividend
+		opt(&arg.RecordDates[i], r.RecordDate)
+		opt(&arg.PaymentDates[i], r.PaymentDate)
+		opt(&arg.DeclarationDates[i], r.DeclarationDate)
 	}
-	return arg
+	return arg, summed
 }
 
 // replaceDividends stores a ticker's whole dividend history from FMP and
 // deletes the stored ones it no longer lists. An empty history changes nothing:
 // FMP answering none for a ticker that pays is likelier a gap than a fact.
-func replaceDividends(ctx context.Context, store dividendStore, ticker string, rows []DividendRow) (int, error) {
-	arg := dividendArgs(rows, func(DividendRow) string { return ticker })
+// stored counts the days written, summed those with more than one dividend.
+func replaceDividends(ctx context.Context, store dividendStore, ticker string, rows []DividendRow) (stored, summed int, err error) {
+	arg, summed := dividendArgs(rows, func(DividendRow) string { return ticker })
 	if len(arg.Tickers) == 0 {
-		return 0, nil
+		return 0, 0, nil
 	}
 	if _, err := store.DeleteDividendsNotIn(ctx, db.DeleteDividendsNotInParams{Ticker: ticker, Keep: arg.ExDates}); err != nil {
-		return 0, fmt.Errorf("delete dividends FMP no longer lists: %w", err)
+		return 0, 0, fmt.Errorf("delete dividends FMP no longer lists: %w", err)
 	}
 	if _, err := store.BulkUpsertDividends(ctx, arg); err != nil {
-		return 0, fmt.Errorf("%d dividends: %w", len(arg.Tickers), err)
+		return 0, 0, fmt.Errorf("%d dividends: %w", len(arg.Tickers), err)
 	}
-	return len(arg.Tickers), nil
+	return len(arg.Tickers), summed, nil
 }
 
 // writeDividendCalendar stores the calendar's dividends of listed tickers.
 func writeDividendCalendar(ctx context.Context, store dividendStore, listed map[string]bool, rows []DividendRow) (int, error) {
-	arg := dividendArgs(rows, func(r DividendRow) string {
+	arg, _ := dividendArgs(rows, func(r DividendRow) string {
 		if listed[r.Symbol] {
 			return r.Symbol
 		}

@@ -304,7 +304,7 @@ func (u *Updater) refreshDaily(ctx context.Context, exchange string, tickers []s
 				// A split changes the dividends' adjusted amounts too.
 				if divs, err := u.fmp.FetchDividends(ctx, r.ticker); err != nil {
 					u.logger.Warn("dividends after a whole-history download failed", "job", label, "ticker", r.ticker, "error", err)
-				} else if n, err := replaceDividends(ctx, u.queries, r.ticker, divs); err != nil {
+				} else if n, _, err := replaceDividends(ctx, u.queries, r.ticker, divs); err != nil {
 					u.logger.Warn("writing dividends after a whole-history download failed", "job", label, "ticker", r.ticker, "error", err)
 				} else {
 					dividends += n

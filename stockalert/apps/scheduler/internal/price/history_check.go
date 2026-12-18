@@ -32,6 +32,12 @@ package price
 //   - The dividend calendar: once a day, every dividend FMP lists with an
 //     ex-dividend date in the last dividendCalendarBack days or the next
 //     dividendCalendarAhead, for the listed tickers, in one request.
+//   - The dividend refresh: once for each dividendRefreshVersion, after the
+//     backfill and before any check, every listed ticker's dividend history
+//     read again and written over the stored one (replaceDividends). Version 1
+//     (2026-12-18) stores the sum of two dividends that go ex on the same day,
+//     where the backfill had kept one of them. Its progress is in
+//     dividendRefreshDoc; raising the version reads them all again.
 
 import (
 	"context"
@@ -53,6 +59,10 @@ const (
 	historyCheckDoc     = "price_history_check"
 	backfillDoc         = "price_backfill"
 	dividendCalendarDoc = "dividend_calendar"
+	dividendRefreshDoc  = "dividend_refresh"
+	// Raise it when the stored dividends must all be read again (see the top
+	// of this file).
+	dividendRefreshVersion = 1
 	// The dividend calendar is read again this long after its last read, around
 	// these days.
 	dividendCalendarEvery = 20 * time.Hour
@@ -123,6 +133,11 @@ type historyPass struct {
 	DaysAdded int `json:"days_added,omitempty"` // daily bars stored that weren't before
 	Empty     int `json:"empty,omitempty"`      // FMP has no bars for the ticker
 	Dividends int `json:"dividends,omitempty"`  // dividends stored
+	// Summed: ex-dividend days FMP lists more than one dividend on, stored as
+	// their sum (dividendArgs).
+	Summed int `json:"summed,omitempty"`
+	// Version: the dividend refresh's version this pass read them for.
+	Version int `json:"version,omitempty"`
 }
 
 // historyCheckState is the app_documents payload.
@@ -175,15 +190,18 @@ func (h *HistoryCheck) WithBackfill(on bool) *HistoryCheck {
 	return h
 }
 
-// passKind tells the check's and the backfill's passes apart.
+// passKind tells the check's, the backfill's and the dividend refresh's
+// passes apart.
 type passKind struct {
-	doc  string
-	name string // in log messages
+	doc     string
+	name    string // in log messages
+	version int    // a new pass's Version
 }
 
 var (
 	checkPass    = passKind{doc: historyCheckDoc, name: "price history check"}
 	backfillPass = passKind{doc: backfillDoc, name: "price backfill"}
+	dividendPass = passKind{doc: dividendRefreshDoc, name: "dividend refresh", version: dividendRefreshVersion}
 )
 
 // NewHistoryCheck builds the check. fmp should be its own, slow client
@@ -227,6 +245,13 @@ func (h *HistoryCheck) Run(ctx context.Context) {
 			}
 			continue
 		}
+		if !h.dividendsRefreshed(ctx) {
+			// One pass over FMP at a time: the check waits for it.
+			if !h.wait(ctx, time.Hour) {
+				return
+			}
+			continue
+		}
 		st, err := h.load(ctx, historyCheckDoc)
 		if err != nil {
 			h.logger.Warn("price history check: reading its progress failed", "error", err)
@@ -252,6 +277,26 @@ func (h *HistoryCheck) backfillDone(ctx context.Context) bool {
 	}
 	h.runPass(ctx, st, backfillPass)
 	return st.Current == nil && st.Last != nil
+}
+
+// dividendsRefreshed runs the dividend refresh's pass, or what is left of it,
+// and reports whether every ticker's dividends have been read again for
+// dividendRefreshVersion (now or before).
+func (h *HistoryCheck) dividendsRefreshed(ctx context.Context) bool {
+	st, err := h.load(ctx, dividendRefreshDoc)
+	if err != nil {
+		h.logger.Warn("dividend refresh: reading its progress failed", "error", err)
+		return false
+	}
+	done := func() bool { return st.Current == nil && st.Last != nil && st.Last.Version >= dividendPass.version }
+	if done() {
+		return true
+	}
+	if st.Current != nil && st.Current.Version < dividendPass.version {
+		st.Current = nil // the version was raised during a pass: start again
+	}
+	h.runPass(ctx, st, dividendPass)
+	return done()
 }
 
 func (h *HistoryCheck) load(ctx context.Context, key string) (*historyCheckState, error) {
@@ -287,7 +332,7 @@ func (h *HistoryCheck) save(key string, v any) {
 // st.Current.After, in symbol order.
 func (h *HistoryCheck) runPass(ctx context.Context, st *historyCheckState, kind passKind) {
 	if st.Current == nil {
-		st.Current = &historyPass{Started: h.now().UTC()}
+		st.Current = &historyPass{Started: h.now().UTC(), Version: kind.version}
 		h.logger.Info(kind.name + ": pass started")
 	} else {
 		h.logger.Info(kind.name+": pass resumed", "after", st.Current.After, "checked", st.Current.Checked)
@@ -312,9 +357,13 @@ func (h *HistoryCheck) runPass(ctx context.Context, st *historyCheckState, kind 
 		}
 		before := *p
 		h.refused = false
-		if kind == backfillPass {
+		switch kind {
+		case backfillPass:
 			h.deepenTicker(ctx, m.Exchange.String, m.Symbol, p)
-		} else {
+		case dividendPass:
+			p.Checked++
+			h.refreshDividends(ctx, m.Symbol, p)
+		default:
 			h.checkTicker(ctx, m.Exchange.String, m.Symbol, p)
 		}
 		if h.refused {
@@ -342,7 +391,7 @@ func (h *HistoryCheck) runPass(ctx context.Context, st *historyCheckState, kind 
 		"days_deleted", p.DaysDeleted, "days_kept", p.DaysKept,
 		"weeks_rebuilt", p.WeeksRebuilt, "months_rebuilt", p.MonthsRebuilt,
 		"weeks_removed", p.WeeksRemoved, "months_removed", p.MonthsRemoved,
-		"short", p.Short, "deepened", p.Deepened, "days_added", p.DaysAdded, "empty", p.Empty, "dividends", p.Dividends)
+		"short", p.Short, "deepened", p.Deepened, "days_added", p.DaysAdded, "empty", p.Empty, "dividends", p.Dividends, "summed", p.Summed)
 }
 
 // deepenTicker writes a ticker's whole FMP history and dividend history over
@@ -403,9 +452,10 @@ func (h *HistoryCheck) refreshDividends(ctx context.Context, ticker string, p *h
 	divs, err := h.fmp.FetchDividends(ctx, ticker)
 	h.pauseIfRefused(err)
 	if err == nil {
-		var n int
-		if n, err = replaceDividends(ctx, h.store, ticker, divs); err == nil {
+		var n, summed int
+		if n, summed, err = replaceDividends(ctx, h.store, ticker, divs); err == nil {
 			p.Dividends += n
+			p.Summed += summed
 			return
 		}
 	}

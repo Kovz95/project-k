@@ -1,7 +1,7 @@
 name: Server price history check (read-only)
 
 # The alert worker's monthly price history check, its one-time backfill
-# (PRICE_BACKFILL) and its dividend calendar
+# (PRICE_BACKFILL), its dividend refresh and its dividend calendar
 # (stockalert/apps/scheduler/internal/price/history_check.go): their progress
 # and counts, read from app_documents with default_transaction_read_only=on;
 # the dividends and price_ticker_changes tables counted; and the worker's log
@@ -59,13 +59,20 @@ jobs:
                  from (select payload->'$k' p from app_documents where document_key = 'price_backfill') x where p is not null"
             done
             q "select 'saved', updated_at from app_documents where document_key = 'price_backfill'"
+            h "dividend refresh (every ticker's dividends read again once per version): the pass under way (current), then the last finished one (last)"
+            echo "pass | version | started | finished | checked | failed | dividends | summed"
+            for k in current last; do
+              q "select '$k', coalesce(p->>'version','0'), p->>'started', coalesce(p->>'finished','-'), p->>'checked', p->>'failed', coalesce(p->>'dividends','0'), coalesce(p->>'summed','0')
+                 from (select payload->'$k' p from app_documents where document_key = 'dividend_refresh') x where p is not null"
+            done
+            q "select 'saved', updated_at from app_documents where document_key = 'dividend_refresh'"
             h "dividends, the dividend calendar and price_ticker_changes (counts)"
             q "select 'dividend calendar', payload->>'last', 'rows', payload->>'rows', 'stored', payload->>'stored' from app_documents where document_key = 'dividend_calendar'"
             q "select 'dividends', count(*), 'tickers', count(distinct ticker), 'ex-dates', min(ex_date), max(ex_date) from dividends"
             q "select 'price_ticker_changes', count(*), 'with a delete', count(*) filter (where history_version > 0), 'last change', max(changed_at) from price_ticker_changes"
             q "select 'daily bars', count(*) filter (where date < '2021-03-01'), 'before 2021-03-01, tickers', count(distinct ticker) filter (where date < '2021-03-01'), 'first day', min(date) from daily_prices"
-            h "worker log since it started: history check, backfill and dividend calendar messages (count)"
-            docker logs stockalert-worker 2>&1 | grep -oE '"msg":"(price history check|price backfill|dividend calendar)[^"]*"' | sort | uniq -c || true
+            h "worker log since it started: history check, backfill, dividend refresh and dividend calendar messages (count)"
+            docker logs stockalert-worker 2>&1 | grep -oE '"msg":"(price history check|price backfill|dividend refresh|dividend calendar)[^"]*"' | sort | uniq -c || true
             h "worker log: whole histories the jobs rewrote (lines, tickers, days deleted, days kept)"
             docker logs stockalert-worker 2>&1 | grep '"msg":"rewrote whole daily histories' | \
               sed -E 's/.*"tickers":([0-9]+).*"days_fmp_no_longer_has_deleted":([0-9]+).*"days_fmp_no_longer_has_kept":([0-9]+).*/\1 \2 \3/' | \
