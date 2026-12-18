@@ -614,6 +614,58 @@ Also seen, not failures:
      TypeScript. Its pool starts a new worker for each run, and the engine starts in about 30 ms there. Over a
      universe the start is paid once per worker.
    - The checker passed 167/167.
+
+   **Part 2 is in two batches.** Batch A: TVA, HARSI's price candles and its deciles' live weekly RSI and colours, MA
+   Slope's whole reading and the Trend Template's grade. Batch B: Similar Setups' features (about 50).
+
+   **Part 2 batch A, as built** (2026-12-18):
+   - Each is a record function in Go (`stockalert/indicator/research.go`): one row a bar, the lines of one computation.
+     The door gives them under their TypeScript's names and shapes, and makes each line from the rows when it is first
+     read.
+     - `tva`: TVA's six lines (`tvaCompute`).
+     - `harsi_charts`: HARSI's RSI, %K, %D and price candles in one call (`harsiCompute`, which the Evaluator, the HARSI
+       optimizer, the deciles and the range engine read). It applies E1 as the registry's lines do, and
+       `research_test.go` holds it to them bit for bit.
+     - `harsi_charts_rsi_live`: the deciles' live weekly RSI, each bar's week read as if it closed that day.
+     - `line_ha_colors`: the Heikin-Ashi colours of any line (`harsiCandleColors`).
+     - `ma_slope_series`: MA Slope's MA, slope, curvature and turns (`computeMaSlopeSeries`, read by the deep dive, the
+       sweep, the conditioners, Absolute Direction, strength rank and the pairs screen's extras).
+     - `trend_template_parts`: the averages and 52-week high and low the Trend Template grades (`gradeTrendTemplate`;
+       the grading itself stays TypeScript, L1).
+   - `engineRecords` goes through the engine's memory (`vizRecordsIO`, as `engineSeries` does), and the engine keeps a
+     records call's parse.
+   - Two bugs found, fixed on both sides:
+     - MA Slope's HMA, LSMA and SLSMA turned a frozen price into turns: their running sums' last digits made a slope
+       out of nothing. Where a whole window is one price the average is now the price (E1).
+     - The first Heikin-Ashi candle on a line is a tie (its open and close are both the first two values' midpoint).
+       Its colour came from rounding.
+   - The TVA sweep computes each (length, smoothing, multiplier) once, not once per signal type and threshold: its
+     lines depend on neither.
+   - `engine-research` holds each to its TypeScript on the fixture's series, a cent-priced one and one with frozen
+     stretches. Only E1 differs: no RSI, %K or %D where the price is frozen, and so no live weekly RSI there.
+
+   **Batch A's check.** 179 cases from the pages that read them (the optimizers' kernels, the deciles, the range
+   engine, MA Slope's sweep, conditioners, direction and strength, the Trend Template), run on main and on the branch:
+   162 identical. The rest are E1 on the frozen series and DEMA's seed (listed in step 3). Part 1's 1,625 cases, run
+   again: every difference is on the frozen series, and two Pair Setups cases differ only in their timing field.
+
+   **Batch A against G1.** Node, each page's kernel on three series, best of three, the door on against off on the
+   branch (both with the TVA sweep's cache):
+
+   | Page | 900 bars | 2,500 bars |
+   |---|---|---|
+   | TVA optimizer, every signal | +18% | +26% |
+   | HARSI optimizer, the four kinds on its standard grid | +2% to +25% | −4% to +6% |
+   | HARSI deciles, completed and live | +10% | −3% |
+   | MA Slope deep dive, 24 configs | +1% | +1% |
+   | Trend Template, 3 names × 3 frames | 2 → 2 ms | 4 → 7 ms |
+
+   - Against main the TVA optimizer is level: 561 ms on main, 556–606 on the engine at 2,500 bars. Without the cache
+     the engine was +50%: a TVA call costs about 0.39 ms on the engine against 0.18–0.24 in TypeScript (WebAssembly's
+     loops), and the sweep asked for each setting up to six times.
+   - A Trend Template grade costs about 0.8 ms on the engine against 0.45: under a second over a universe, whose bars
+     the page loads from the server first.
+   - Memory: the engine's heap after every case is 8–12 MB a thread.
 5. **→ one-price-source step 5** (Charts' candles gain volume, and the volume indicators turn on).
 6. **Charts-only tools into Go:** §3.3. This replaces the gaps plan's steps 4–6: the same tools, one copy each.
 7. **→ one-price-source steps 6–7.**
