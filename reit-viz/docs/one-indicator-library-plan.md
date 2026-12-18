@@ -817,6 +817,33 @@ Also seen, not failures:
    - The walk-forward reads each line once for every date. Main read the RSI and MACD again at each date.
    - Reversion's ranking is over G1's 25% in the kernel. The page's run is the kernel plus loading prices, building
      panels and aggregating, measured on prod below.
+
+   **Part 3 on prod** (2026-12-18, after PR #97's deploy at 18:55 UTC):
+   - `what=indicators` unchanged.
+   - A probe in Chrome ran Pair Rank on its default group (71 legs, 2,485 pairs): each close preset twice, then the
+     walk-forward (Validate) with breakout and reversion. The same probe ran on the release before. Times from the
+     click to a steady result:
+
+     | Run | before (TypeScript) | after (engine) |
+     |---|---|---|
+     | trend, first run (loads the prices) | 23.5 s | 25.3 s |
+     | reversion, first and second run | 312 / 313 ms | 367 / 312 ms |
+     | breakout, first and second run | 463 / 421 ms | 355 / 338 ms |
+     | trend, second run | 236 ms | 216 ms |
+     | Validate, breakout | 11.3 s | 2.1 s |
+     | Validate, reversion | 5.4 s | 2.7 s |
+
+     - The page made 12 workers, every one with the engine (40 before: a pool a run). The engine took 0.2 to 2 s to
+       start in them; the page keeps its scoring workers between runs, so a run after the first doesn't pay it. The
+       first run (25.3 s against 23.5) is mostly loading prices over the network, and has the workers' start in it.
+     - The kernel's reversion cost (+62% to +75% a pair) is a few milliseconds of a run spread over 8 workers: the
+       page's run is mostly building panels and aggregating. G1 holds end to end: the slowest is reversion's first run,
+       +18%, with the workers' engine still warming.
+     - Nothing was written.
+   - Daily Ranks' catch-up after the deploy built each setup's stretch on the new recipe: both ran, in 54 s and 1.6 s,
+     61 lists each. Direction Ranks' first run on its new recipe (19:40) took 9.2 s.
+   - A second probe 50 minutes later agreed: reversion 360 / 320 ms, breakout 446 / 345, Validate 2.3 s and 2.8 s.
+   - The checker passed 167/167.
 5. **→ one-price-source step 5** (Charts' candles gain volume, and the volume indicators turn on).
 6. **Charts-only tools into Go:** §3.3. This replaces the gaps plan's steps 4–6: the same tools, one copy each.
 7. **→ one-price-source steps 6–7.**
