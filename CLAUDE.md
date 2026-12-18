@@ -438,9 +438,14 @@ Part 3 computes the Alert indicator in the browser (3a) and makes the 39 indicat
   NaN. Start the engine once per thread: `engineReady()` (`./browser`) in the browser and workers, `engineReadyNode()`
   (`server/engine.ts`) in Node. Its heap is capped at 40 MB a thread.
 - `engineSeries` writes the expression and bars into the engine's own memory and calls `vizSeriesIO` (`go:wasmexport`
-  in `engine_js.go`; `vizIO` gives the buffer). No `js.Value` per call: a short series costs about 6 µs, not 23. A
-  build without those exports falls back to `vizEngineSeries`. Node looks for `ENGINE_WASM`, then `dist/engine.wasm`,
-  then the client's: a stale `dist/` copy is what a local script measures unless `ENGINE_WASM` is set.
+  in `engine_js.go`; `vizIO` gives the buffer). No `js.Value` per call: a short series costs about 6 µs, not 23. Only a
+  call that fits in the 512 KB the engine keeps (`ioKeep`, made when it starts: about 10,000 bars with candles) goes that
+  way; a bigger one, and a build without those exports, goes through `vizEngineSeries`. Node looks for `ENGINE_WASM`,
+  then `dist/engine.wasm`, then the client's: a stale `dist/` copy is what a local script measures unless
+  `ENGINE_WASM` is set.
+- CI and prod build the engine with `go.work`'s Go (1.24.0), whose heap grows differently from a newer local Go:
+  measure memory and speed on that build (`GOTOOLCHAIN=go1.24.0 node scripts/build-engine.mjs`). `engine.test`'s
+  64 MB check passed locally on go1.26 and failed in the deploy on go1.24.0 (2026-12-18).
 - A frozen price has no reading in the engine (E1, `stockalert/indicator/frozen.go`; live in alerts since 2026-12-17).
   Charts leaves a gap there for what it draws with the engine; the rest (step 3 part 2) still holds a value.
 - **Charts on the engine** (step 3): `client/src/lib/engine/charts.ts` is Charts' door.

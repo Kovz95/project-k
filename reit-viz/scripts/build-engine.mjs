@@ -33,7 +33,12 @@ execFileSync("go", ["build", "-trimpath", "-ldflags=-s -w", "-o", path.join(out,
 const goroot = execFileSync("go", ["env", "GOROOT"], { cwd: mod, encoding: "utf8" }).trim();
 const shim = [path.join(goroot, "lib/wasm/wasm_exec.js"), path.join(goroot, "misc/wasm/wasm_exec.js")].find((p) => fs.existsSync(p));
 if (!shim) throw new Error(`no wasm_exec.js under ${goroot}`);
-fs.copyFileSync(shim, path.join(out, "wasm_exec.js"));
+// A toolchain Go downloaded (GOTOOLCHAIN) lives in the read-only module cache, and a copy keeps its mode: made writable
+// before and after, or the next build can't write over it.
+const shimOut = path.join(out, "wasm_exec.js");
+if (fs.existsSync(shimOut)) fs.chmodSync(shimOut, 0o644);
+fs.copyFileSync(shim, shimOut);
+fs.chmodSync(shimOut, 0o644);
 const version = execFileSync("go", ["env", "GOVERSION"], { cwd: mod, encoding: "utf8" }).trim();
 const mb = fs.statSync(path.join(out, "engine.wasm")).size / 2 ** 20;
 console.log(`engine.wasm ${mb.toFixed(1)} MB (${version}) in ${((Date.now() - t0) / 1000).toFixed(1)} s`);

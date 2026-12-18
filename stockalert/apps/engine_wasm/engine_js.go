@@ -45,13 +45,22 @@ func engine() *Engine {
 // it directly, so a call makes no js.Value: each one costs a finalizer, and they were most of a short series' time.
 var ioWords []float64
 
-// vizIO makes the buffer hold at least words float64s and gives its address. It moves only when it grows, so the page
-// asks again before writing a call's inputs; memory.buffer may be new after any call.
+// ioKeep is the most the buffers keep from call to call, in float64s (512 KB: about 10,000 bars with their candles). A
+// bigger call gets buffers of its own, which go back to the collector after it: kept, a million-bar call's would hold
+// 48 MB of the thread's 64 (G1) for good, as WebAssembly memory never shrinks.
+const ioKeep = 1 << 16
+
+// vizIO makes the buffer hold at least words float64s and gives its address. It moves when it grows, and when a big
+// call's buffer is given back (any call for ioKeep or fewer, vizIO(0) included), so the page asks again before writing a
+// call's inputs; memory.buffer may be new after any call.
 //
 //go:wasmexport vizIO
 func vizIO(words int32) uint32 {
-	if need := max(int(words), 1); need > len(ioWords) {
-		ioWords = make([]float64, max(need, 2*len(ioWords)))
+	switch need := max(int(words), 1); {
+	case need > ioKeep && need > len(ioWords):
+		ioWords = make([]float64, need)
+	case need <= ioKeep && (need > len(ioWords) || len(ioWords) > ioKeep):
+		ioWords = make([]float64, min(max(need, 2*len(ioWords)), ioKeep))
 	}
 	return uint32(uintptr(unsafe.Pointer(&ioWords[0])))
 }
@@ -88,16 +97,22 @@ func vizSeriesIO(textBytes, n, cols int32) int32 {
 }
 
 // closesBlock holds the open, high, low and volume closesBars lays out, from call to call: allocating them was half of
-// a short call's time. Nothing keeps a call's bars after it (the evaluator holds parses only).
+// a short call's time. Nothing keeps a call's bars after it (the evaluator holds parses only). It keeps ioKeep at most.
 var closesBlock []float64
 
 // closesBars is BarsOf's closes alone: open, high and low copies of the close, volume 0.
 func closesBars(c []float64) *indicator.OHLCV {
 	n := len(c)
-	if 4*n > len(closesBlock) {
-		closesBlock = make([]float64, max(4*n, 2*len(closesBlock)))
+	block := closesBlock
+	if need := 4 * n; need > len(block) {
+		if need > ioKeep {
+			block = make([]float64, need) // this call's own: the collector takes it back
+		} else {
+			closesBlock = make([]float64, min(max(need, 2*len(closesBlock)), ioKeep))
+			block = closesBlock
+		}
 	}
-	col := func(k int) []float64 { return closesBlock[k*n : (k+1)*n : (k+1)*n] }
+	col := func(k int) []float64 { return block[k*n : (k+1)*n : (k+1)*n] }
 	o, h, l, v := col(0), col(1), col(2), col(3)
 	copy(o, c)
 	copy(h, c)
@@ -120,6 +135,11 @@ func main() {
 	// the heap passes this rather than letting a big batch grow it for good. Callers send big batches in parts
 	// (lib/engine's engineBatch).
 	debug.SetMemoryLimit(MemoryLimit)
+	// The buffers the memory path keeps, at their full size and first, so they sit at the bottom of the heap and never
+	// move: grown call by call, they left blocks of every size behind them, and the heap grew past them (8–12 MB more
+	// after a big batch).
+	ioWords = make([]float64, ioKeep)
+	closesBlock = make([]float64, ioKeep)
 	eng := engine()
 	// vizEngineSeries(expression, bars Uint8Array (Columns or 1 columns of n), n, out Uint8Array)
 	js.Global().Set("vizEngineSeries", js.FuncOf(func(_ js.Value, args []js.Value) any {
