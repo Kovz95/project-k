@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"slices"
 	"testing"
 )
 
@@ -105,6 +106,12 @@ func runFast(f IndicatorFunc, d *OHLCV, p map[string]interface{}) (out []float64
 
 func TestFastWindowsSameBits(t *testing.T) {
 	cases := []fastCase{
+		// E1's check (frozen.go) as it was, on one column and on several.
+		{"rsi as registered", NewDefaultRegistry().MustGet("rsi"), refFrozen("rsi", RSI), periods("timeperiod", 0, 1, 2, 14, 699)},
+		{"rsi of the high as registered", NewDefaultRegistry().MustGet("rsi"), refFrozen("rsi", RSI), []map[string]interface{}{ps("timeperiod", 3, "input", "High")}},
+		{"cmo as registered", NewDefaultRegistry().MustGet("cmo"), refFrozen("cmo", Cmo), periods("timeperiod", 2, 14)},
+		{"connors_rsi as registered", NewDefaultRegistry().MustGet("connors_rsi"), refFrozen("connors_rsi", ConnorsRSI), []map[string]interface{}{ps(), ps("rsi_period", 2, "rank_period", 20)}},
+		{"harsi_rsi as registered", NewDefaultRegistry().MustGet("harsi_rsi"), refFrozen("harsi_rsi", HARSIRsi), periods("timeperiod", 2, 14)},
 		{"highest", Highest, refHighest, periods("length", 0, 1, 2, 20, 252)},
 		{"lowest", Lowest, refLowest, periods("length", 0, 1, 2, 20, 252)},
 		{"drawdown", Drawdown, refDrawdown, periods("timeperiod", 2, 5, 252)},
@@ -199,4 +206,19 @@ func TestFastWindowsSameBits(t *testing.T) {
 		t.Fatalf("%d zeros of the other sign in %d readings", zeros, checked)
 	}
 	t.Logf("%d readings, every one the same (%d a zero of the other sign)", checked, zeros)
+}
+
+// frozenRun is frozenRunner's counts kept in a list: the old list, bit for bit, for every kind of input.
+func TestFrozenRunIsTheList(t *testing.T) {
+	kinds := []frozenInputs{frozenInput, frozenHL, frozenHLC, frozenOHLC, frozenZeroVolume}
+	for name, d := range fastWindowSeries() {
+		for _, k := range kinds {
+			for _, p := range []map[string]interface{}{ps(), ps("input", "High")} {
+				got, want := frozenRun(k, d, p), refFrozenRun(k, d, p)
+				if !slices.Equal(got, want) {
+					t.Fatalf("%s, inputs %d, %v: %v, was %v", name, k, p, got, want)
+				}
+			}
+		}
+	}
 }

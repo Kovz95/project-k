@@ -14,7 +14,7 @@
 // the realised fade return over the next h days is the outcome. Controls: fade
 // every stretched pair (does fading pay at all?) and rank by |z| alone.
 // Pure and worker-safe.
-import { spearman, neweyWestT } from "@/lib/pairRank";
+import { spearman, neweyWestT } from "@/lib/pairRankStats";
 
 export interface DRCfg {
   lookback: number;

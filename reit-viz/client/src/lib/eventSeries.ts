@@ -12,7 +12,7 @@
 // basis (no consensus series needed — cheap), cached per ticker. Kept out of
 // dataService to avoid an import cycle (earningsReaction imports dataService);
 // getMetricSeries reaches it through a dynamic import.
-import { EARNINGS_DRIFT_METRIC, decayedEventSeries } from "@/lib/pairRank";
+import { EARNINGS_DRIFT_METRIC, decayedEventSeries } from "@/lib/pairRankStats";
 import { loadPrintEvents } from "@/lib/earningsReaction";
 import type { TimeValue } from "@/lib/dataService";
 import { onDataCleared } from "@/lib/dataCaches";

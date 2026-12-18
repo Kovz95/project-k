@@ -2,9 +2,11 @@
 // every indicator Charts or the engine has through lib/engine/charts, never with a copy of its own or Charts'
 // TypeScript; each worker that reaches it turns the engine on (lib/engine/worker onEngine), and so does each server job
 // (server/engine.ts engineOnNode), so a page, its workers and its nightly run compute alike. The exceptions are named
-// with why: the Pair Rank family until part 3 (R1), and Similar Setups' features until part 2's batch B. Part 2's batch
-// A put the research-only indicators the rest read into Go: TVA, HARSI's price candles and live weekly RSI, MA Slope's
-// whole reading and the Trend Template's grade, each held below to its TypeScript, which stays the door's fallback.
+// with why. Part 2's batch A put the research-only indicators the rest read into Go: TVA, HARSI's price candles and live
+// weekly RSI, MA Slope's whole reading and the Trend Template's grade, each held below to its TypeScript, which stays the
+// door's fallback; batch B Similar Setups' features. Part 3 put Pair Rank's kernel and pipes on the door (R1): its RSI,
+// MACD and moving-average judges read the engine's lines (kernelLines), and its workers and Daily and Direction Ranks'
+// jobs start the engine like the rest.
 //   node scripts/build-engine.mjs && npx tsx --tsconfig tsconfig.json --test scripts/engine-research.test.ts
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
@@ -20,6 +22,8 @@ import * as maSlopeTs from "@/lib/maSlope";
 import * as trendTs from "@/lib/trendTemplate";
 import * as setupsTs from "@/lib/similarSetupsAlgorithms";
 import { weeklyBarsFromDaily } from "@/lib/completedWeeks";
+import { JUDGE_PRESETS, alignedLogRatio, getJudge, monthEndIndices, pairCount, scorePairChunk, scorePairsAtDates, scoreSeries, type JudgeSpec } from "@/lib/pairRank";
+import { DIRECTION_SPECS } from "@/lib/directionRank";
 import { bridgeSeries, tickSeries } from "./indicator-parity-fixture";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
@@ -40,10 +44,6 @@ const TS_MODULES = /^(?:\.\/|\.\.\/lib\/|@\/lib\/)(?:indicators|quantIndicators|
 
 /** Files that still take one of the door's functions from Charts' TypeScript, each with why. */
 const STILL_TS: Record<string, { names: string[]; why: string }> = {
-  "client/src/lib/indicatorCompute.ts": {
-    names: ["computeRSI", "computeMACD", "computeStochastic", "computeROC", "computeATRFromOHLC", "computeBollingerBands", "computeMaByType"],
-    why: "Pair Rank's pipes: Charts' TypeScript in every thread until part 3 raises Pair Rank's recipe (R1)",
-  },
   "client/src/components/ResponseLegsPanel.tsx": {
     names: ["responseAnalogDetailAt"],
     why: "the comparison on the engine's input, which is the engine's legs exactly (charts-engine-cases FROM_INPUT) and " +
@@ -94,7 +94,6 @@ const FORMULAS: { what: string; re: RegExp }[] = [
 const FORMULA_OK: Record<string, string> = {
   "client/src/lib/eventStudy.ts": "avgLoss is a study's average losing return, not an RSI",
   "client/src/lib/hints/maCrossover.ts": "help text: says how an EMA weighs its bars",
-  "client/src/lib/pairRank.ts": "Pair Rank's kernel (smaAt / ema / rsiLast): onto the engine in part 3 (R1)",
 };
 
 test("no research file computes an indicator with a copy of its own", () => {
@@ -154,11 +153,7 @@ function reachesDoor(entry: string): boolean {
 }
 
 /** Threads that reach the door and stay on Charts' TypeScript, each with why. */
-const OFF: Record<string, string> = {
-  "client/src/workers/pairRank.worker.ts": "Pair Rank: part 3 (R1) puts its kernel and pipes on the engine with a new recipe",
-  "server/dailyRanks/worker.ts": "Daily Ranks runs Pair Rank's kernel and pipes: part 3 (R1), with a new history",
-  "server/directionRanks/worker.ts": "Direction Ranks scores with Pair Rank's kernel: part 3 (R1), with a new history",
-};
+const OFF: Record<string, string> = {};
 
 test("every research worker that reaches the door turns the engine on before its first job", () => {
   const workers = CLIENT.filter((f) => f.startsWith("client/src/workers/") && f.endsWith(".worker.ts"));
@@ -167,7 +162,7 @@ test("every research worker that reaches the door turns the engine on before its
   const bad = reach.filter((w) => !OFF[w] && !/self\.onmessage\s*=\s*onEngine\(/.test(read(w)));
   assert.deepEqual(bad, [], "wrap self.onmessage in onEngine(...) from @/lib/engine/worker");
   const wrongly = workers.filter((w) => OFF[w] && /onEngine\(/.test(read(w)));
-  assert.deepEqual(wrongly, [], "these stay on the TypeScript until part 3");
+  assert.deepEqual(wrongly, [], "these are listed in OFF: they stay on the TypeScript");
 });
 
 test("every server job that reaches the door turns the engine on", () => {
@@ -175,7 +170,7 @@ test("every server job that reaches the door turns the engine on", () => {
   assert.ok(entries.length >= 6, "script/build.ts's worker entries");
   const bad = entries.filter((e) => reachesDoor(e) && !OFF[e] && !/await engineOnNode\(\)|engineOnNode\(\)\.then\(/.test(read(e)));
   assert.deepEqual(bad, [], "call engineOnNode() (server/engine.ts) before the job computes");
-  for (const e of Object.keys(OFF).filter((k) => k.startsWith("server/"))) assert.doesNotMatch(read(e), /engineOnNode\(/, `${e} stays on the TypeScript until part 3`);
+  for (const e of Object.keys(OFF).filter((k) => k.startsWith("server/"))) assert.doesNotMatch(read(e), /engineOnNode\(/, `${e} is listed in OFF: it stays on the TypeScript`);
   // The server's own thread computes Chart says on demand (absDirection/index.ts readingFor), as its nightly worker does.
   assert.match(read("server/absDirection/index.ts"), /await engineOnNode\(\);[^\n]*\n\s*r = directionNow\(/);
 });
@@ -567,5 +562,99 @@ test("Similar Setups' features: what the TypeScript does with odd input, the doo
     const [ts, en] = bothWays(f as () => Record<string, number[]>);
     assert.deepEqual(Object.keys(en), Object.keys(ts), what);
     for (const k of Object.keys(ts)) if (!SETUP_SEEDED.has(k) && k !== "framaDist50") sameLine(`${what}: ${k}`, ts[k], en[k], undefined, true);
+  }
+});
+
+// ── Pair Rank's kernel (part 3, R1) ─────────────────────────────────────────────────────────────────────────────────
+
+/** Two arrays the same to the bit (a NaN is a NaN). */
+function sameBits(what: string, a: ArrayLike<number>, b: ArrayLike<number>) {
+  assert.equal(a.length, b.length, `${what}: length`);
+  for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i]) && !(Number.isNaN(a[i]) && Number.isNaN(b[i]))) assert.fail(`${what}: bar ${i}: ${a[i]} against ${b[i]}`);
+}
+
+test("Pair Rank's readings are the engine's lines, one series or many at a time", () => {
+  const was = C.chartsOnEngine();
+  try {
+    C.chartsEngine(true);
+    const c = colsOf(FX[0]).c.map(Math.log), d = colsOf(FX[1]).c.map(Math.log);
+    const x = Float64Array.from(c, (v, i) => v - d[i]);
+    const long = Float64Array.from({ length: 40_000 }, (_, i) => Math.sin(i / 50) * 0.2 + i * 1e-5); // past the memory path's room
+    const many = [x, x.subarray(0, 5), long, x.subarray(300), Float64Array.from(x, (v, i) => (i < 30 ? NaN : v)), x.subarray(0, 0)];
+    for (const r of [{ kind: "rsi", len: 14 }, { kind: "rsi", len: 2 }, { kind: "sma", len: 50 }, { kind: "sma", len: 200 }, { kind: "macdHist", fast: 12, slow: 26, signal: 9 }] as C.KernelRead[]) {
+      const expr = C.kernelExpr(r);
+      const batch = C.kernelLines(r, many);
+      many.forEach((m, k) => {
+        let alone: Float64Array;
+        try { alone = engineSeries(expr, m); } catch { alone = new Float64Array(m.length).fill(NaN); } // too short: no reading
+        sameBits(`${expr}, series ${k}`, batch[k], alone);
+      });
+    }
+  } finally {
+    C.chartsEngine(was);
+  }
+});
+
+/** Legs for a Pair Rank run: the fixture's closes as logs, on one axis, with a leg listed twice (a ratio frozen for good:
+ *  E1, no RSI) and one that starts late. */
+function pairLegs(): { dates: string[]; series: Float64Array[] } {
+  const n = Math.min(...FX.map((s) => s.bars.length));
+  const logs = FX.map((s) => Float64Array.from(colsOf(s).c.slice(0, n), Math.log));
+  const dates = FX[FX.length - 1].dates.slice(0, n);
+  return { dates, series: [...logs, Float64Array.from(logs[0]), Float64Array.from(logs[1], (v, i) => (i < 120 ? NaN : v))] };
+}
+const PAIR_SPECS: Array<[string, JudgeSpec[]]> = [
+  ...JUDGE_PRESETS.filter((p) => p.basis === "close").map((p) => [p.id, p.specs] as [string, JudgeSpec[]]),
+  ["direction", DIRECTION_SPECS],
+  ["settings", [{ id: "rsi", weight: 1, sign: -1, params: { len: 5 } }, { id: "macdH", weight: 1, sign: 1, params: { fast: 5, slow: 35, sig: 5 } }, { id: "maTrend", weight: 1, sign: 1, params: { fast: 10, slow: 30, slopeBars: 5 } }]],
+];
+
+test("Pair Rank scores a pair the same alone, in a chunk of pairs, and in the walk-forward's fast and per-date paths", () => {
+  const was = C.chartsOnEngine();
+  try {
+    C.chartsEngine(true);
+    const { dates, series } = pairLegs();
+    const n = series.length, P = pairCount(n);
+    for (const [what, specs] of PAIR_SPECS) {
+      const chunk = scorePairChunk({ dates, series, specs, start: 0, end: P, n, minBars: 60, freq: "daily", keepParts: true });
+      let p = 0;
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++, p++) {
+        const x = alignedLogRatio(series[i], series[j], null);
+        const one = scoreSeries(x, specs);
+        assert.equal(chunk.s[p], Math.fround(one.s), `${what} ${i}/${j}: s`);
+        assert.equal(chunk.conf[p], Math.fround(one.conf), `${what} ${i}/${j}: conf`);
+        specs.forEach((_, k) => assert.equal(chunk.parts![p * specs.length + k], Math.fround(one.parts[k]), `${what} ${i}/${j}: part ${k}`));
+      }
+      const endIdxs = monthEndIndices(dates).filter((e) => e > 250).map((e) => e + 1);
+      const base = { dates, series, specs, n, minBars: 60, freq: "daily" as const, endIdxs, keepParts: true };
+      const fast = scorePairsAtDates(base), slow = scorePairsAtDates({ ...base, noFastPath: true });
+      for (let d = 0; d < endIdxs.length; d++) {
+        sameBits(`${what} date ${d}: s`, fast.s[d], slow.s[d]);
+        sameBits(`${what} date ${d}: conf`, fast.conf[d], slow.conf[d]);
+        sameBits(`${what} date ${d}: parts`, fast.parts![d], slow.parts![d]);
+      }
+    }
+  } finally {
+    C.chartsEngine(was);
+  }
+});
+
+test("Pair Rank's RSI judge is the engine's RSI, and has no reading where the ratio is frozen (E1)", () => {
+  const was = C.chartsOnEngine();
+  try {
+    C.chartsEngine(true);
+    const { series } = pairLegs();
+    const rsi = getJudge("rsi")!;
+    const x = alignedLogRatio(series[0], series[1], null);
+    const line = engineSeries("rsi(timeperiod=14)", x);
+    const got = rsi.score(x, rsi.defaults);
+    assert.equal(got.conf, 1);
+    assert.equal(got.s, (line[line.length - 1] - 50) / 50);
+    const frozen = alignedLogRatio(series[0], series[FX.length], null); // a leg and the same leg listed again
+    assert.ok(frozen.every((v) => v === 0));
+    assert.deepEqual(Array.from(engineSeries("rsi(timeperiod=14)", frozen), Number.isNaN), new Array(frozen.length).fill(true), "E1");
+    assert.deepEqual([rsi.score(frozen, rsi.defaults).s, rsi.score(frozen, rsi.defaults).conf], [0, 0], "a frozen ratio: no reading, not 50");
+  } finally {
+    C.chartsEngine(was);
   }
 });

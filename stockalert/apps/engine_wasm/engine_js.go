@@ -5,6 +5,7 @@ package main
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -94,6 +95,59 @@ func vizSeriesIO(textBytes, n, cols int32) int32 {
 		return ioError(err.Error())
 	}
 	copy(ioWords[tw+bn:tw+bn+int(n)], vals)
+	return 0
+}
+
+// vizBatchIO is vizEngineBatch through the buffer: the expression's UTF-8 in its first ceil(textBytes / 8) words, then
+// count words holding each series' length, then the series one after another (each cols columns of its length), then
+// the lines, one after another. It returns 0, or the length of an error written as text at the buffer's start. Any
+// series the engine can't compute is such an error, and the page asks vizEngineBatch again for that part, which names
+// each series that failed. One call for many short series: Pair Rank reads an RSI of every pair, where the call's own
+// cost was as much as the RSI's (reit-viz/docs/one-indicator-library-plan.md step 4 part 3).
+//
+//go:wasmexport vizBatchIO
+func vizBatchIO(textBytes, count, cols int32) int32 {
+	if cols != 1 && cols != Columns {
+		return ioError(fmt.Sprintf("%d columns: send %d, or the closes alone", cols, Columns))
+	}
+	tw, k := (int(textBytes)+7)/8, int(count)
+	if textBytes < 0 || k <= 0 || tw+k > len(ioWords) {
+		return ioError("no series, or more than the buffer holds")
+	}
+	total := 0
+	for _, l := range ioWords[tw : tw+k] {
+		if l < 0 || l != math.Trunc(l) {
+			return ioError("a series' length isn't a count")
+		}
+		total += int(l)
+	}
+	in, out := tw+k, tw+k+int(cols)*total
+	if out+total > len(ioWords) {
+		return ioError("more than the buffer holds")
+	}
+	text := string(bytesOf(ioWords)[:textBytes])
+	for _, l := range ioWords[tw : tw+k] {
+		n := int(l)
+		if n == 0 {
+			continue
+		}
+		var data *indicator.OHLCV
+		if cols == 1 {
+			data = closesBars(ioWords[in : in+n : in+n])
+		} else {
+			var err error
+			if data, err = BarsOf(ioWords[in:in+int(cols)*n], n, int(cols)); err != nil {
+				return ioError(err.Error())
+			}
+		}
+		vals, err := engine().Series(text, data)
+		if err != nil {
+			return ioError(err.Error())
+		}
+		copy(ioWords[out:out+n], vals)
+		in += int(cols) * n
+		out += n
+	}
 	return 0
 }
 

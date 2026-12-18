@@ -129,15 +129,44 @@ func noReadingWhenFrozen(rule frozenRule, fn IndicatorFunc) IndicatorFunc {
 			return v, err
 		}
 		window := max(rule.window(params), 2) // one bar is never frozen
-		run := frozenRun(rule.inputs, data, params)
 		var out []float64
-		for i, r := range run {
-			if r >= window && !math.IsNaN(v[i]) {
+		blank := func(i int) {
+			if !math.IsNaN(v[i]) {
 				if out == nil {
 					out = make([]float64, len(v)) // v may be shared: work on a copy
 					copy(out, v)
 				}
 				out[i] = math.NaN()
+			}
+		}
+		if rule.inputs == frozenInput {
+			// One column, as most rules read: frozenRun's counts, found by comparing neighbours. WebAssembly, where
+			// Charts and Pair Rank call these, ran frozenRunner's general one at about 11 ns a bar, as long as an RSI
+			// takes, and a loop counting every bar's run at about 4. A value equal to the one before it extends the
+			// run (a NaN equals nothing, so it ends one and never starts one), anything else starts one. A window is
+			// at least 2 bars, so only a bar equal to the one before it can be blanked: the scan passes the rest.
+			x := resolveInput(data, params)
+			if len(x) > len(v) {
+				x = x[:len(v)]
+			}
+			for i := 1; i < len(x); i++ {
+				if x[i] != x[i-1] {
+					continue
+				}
+				// x[i-1] starts a run (the bar before it differs, or there is none): bar k is its (k-start+1)th.
+				start := i - 1
+				for ; i < len(x) && x[i] == x[i-1]; i++ {
+					if i-start+1 >= window {
+						blank(i)
+					}
+				}
+			}
+		} else {
+			runs := newFrozenRunner(rule.inputs, data, params)
+			for i := range v {
+				if runs.next(i) >= window {
+					blank(i)
+				}
 			}
 		}
 		if out == nil {
@@ -150,6 +179,23 @@ func noReadingWhenFrozen(rule frozenRule, fn IndicatorFunc) IndicatorFunc {
 // frozenRun[i] is how many bars, ending at bar i, hold inputs identical to bar i's (1 = it moved on bar i). For
 // frozenZeroVolume it is how many bars ending at i had no volume. A missing value (NaN) is never frozen.
 func frozenRun(inputs frozenInputs, data *OHLCV, params map[string]interface{}) []int {
+	runs := newFrozenRunner(inputs, data, params)
+	run := make([]int, data.Len())
+	for i := range run {
+		run[i] = runs.next(i)
+	}
+	return run
+}
+
+// frozenRunner gives frozenRun's counts one bar at a time, keeping only the last: next(i) is run[i], asked for
+// i = 0, 1, 2… in turn, so noReadingWhenFrozen keeps no list of them.
+type frozenRunner struct {
+	cols    [][]float64
+	zeroVol bool
+	run     int
+}
+
+func newFrozenRunner(inputs frozenInputs, data *OHLCV, params map[string]interface{}) *frozenRunner {
 	var cols [][]float64
 	switch inputs {
 	case frozenInput:
@@ -163,41 +209,42 @@ func frozenRun(inputs frozenInputs, data *OHLCV, params map[string]interface{}) 
 	case frozenZeroVolume:
 		cols = [][]float64{data.Volume}
 	}
-	n := data.Len()
-	run := make([]int, n)
-	for i := 0; i < n; i++ {
-		ok := true
-		for _, c := range cols {
-			if i >= len(c) || math.IsNaN(c[i]) || (inputs == frozenZeroVolume && c[i] != 0) {
-				ok = false
-				break
-			}
+	return &frozenRunner{cols: cols, zeroVol: inputs == frozenZeroVolume}
+}
+
+func (r *frozenRunner) next(i int) int {
+	prev := r.run
+	ok := true
+	for _, c := range r.cols {
+		if i >= len(c) || math.IsNaN(c[i]) || (r.zeroVol && c[i] != 0) {
+			ok = false
+			break
 		}
-		switch {
-		case !ok:
-			run[i] = 0
-		case inputs == frozenZeroVolume:
-			run[i] = 1
-			if i > 0 && run[i-1] > 0 {
-				run[i] = run[i-1] + 1
+	}
+	switch {
+	case !ok:
+		r.run = 0
+	case r.zeroVol:
+		r.run = 1
+		if i > 0 && prev > 0 {
+			r.run = prev + 1
+		}
+	default:
+		r.run = 1
+		if i > 0 && prev > 0 {
+			same := true
+			for _, c := range r.cols {
+				if c[i] != c[i-1] {
+					same = false
+					break
+				}
 			}
-		default:
-			run[i] = 1
-			if i > 0 && run[i-1] > 0 {
-				same := true
-				for _, c := range cols {
-					if c[i] != c[i-1] {
-						same = false
-						break
-					}
-				}
-				if same {
-					run[i] = run[i-1] + 1
-				}
+			if same {
+				r.run = prev + 1
 			}
 		}
 	}
-	return run
+	return r.run
 }
 
 // wrapFrozen applies the rule to every listed function the registry holds.

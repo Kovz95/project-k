@@ -10,7 +10,7 @@
 // All returns are log-% (×100), matching the rest of the attribution suite.
 
 import { buildRollingPath, type AlignedData, type RollingPoint } from "./attribution";
-import { neweyWestT } from "./pairRank";
+import { neweyWestT } from "./pairRankStats";
 
 export type AttrState =
   | "rev-rally" | "rerate-rally" | "compression"

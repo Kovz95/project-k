@@ -12,7 +12,7 @@
 // composite = Σ w·s / Σ w over the members with a score. HIGHER = better (the
 // nightly alert's "top"); with α = 1 and universe scope the composite at a date
 // equals lib/rankingEngine.compositeZAt over the same rows.
-import { monthEndIndices, spearman, neweyWestT, fitMemberWeights, type FitRow, type FitWeightsResult } from "./pairRank";
+import { monthEndIndices, spearman, neweyWestT, fitMemberWeights, type FitRow, type FitWeightsResult } from "./pairRankStats";
 import { barKey } from "@shared/barMode";
 
 export const RV_HORIZONS = [21, 63, 126, 252];
