@@ -406,7 +406,7 @@ Also seen, not failures:
          point for point. TD's marks aren't readable from the page; `what=indicators` compares them on prod's bars. The
          engine was on in about 0.26 s, the first render came 0.3 s later than without it, and nothing was written.
 
-     **Batch C (2026-12-18):** every indicator Charts draws is now the engine's, but HARSI MTF's deciles, which are
+     **Batch C (live 2026-12-18, PR #89):** every indicator Charts draws is now the engine's, but HARSI MTF's deciles, which are
      research (`harsiDeciles`, L1) and stay TypeScript until step 4.
      - **In Go:**
        - Charts' HARSI's "Simple" RSI: `harsi_charts_rsi(..., rsi_type='simple')`, the last `timeperiod` changes of the
@@ -447,6 +447,17 @@ Also seen, not failures:
        was more than 0.7 ms slower. Batch C's 36 took 392 ms against 400. One Indicator Response draw (one line, each
        input and Plot, 61 runs interleaved) was at most 0.4 ms slower. In the page, all 285 run both ways: 236
        identical, 49 explained, none unexplained.
+     - **Checked on prod (2026-12-18):**
+       - `what=indicators`, before and after: 285 calls, 232 the same on every bar of prod's series, the rest listed
+         (Indicator Response's proved to be its input's on every series);
+       - the checker: 167/167;
+       - a Charts probe, with the engine and with its file blocked, on a name with 4,266 daily bars: HARSI (Simple RSI,
+         smoothed candles), HARSI (alert version), Indicator Response on HARSI %K, its past legs 120 bars ago and the
+         Trend Template drew 46 lines both ways. The 19 titled lines and the three candle series were the same to 1e-9
+         on their last 150 bars. 26 of the 27 untitled lines (leg paths, carriers) were the same point for point. The
+         27th was a past leg's path whose start was one bar later at the same price and whose end was the same bar: the
+         tie at a flat close. The engine was on in about 0.3 s, the first render came 0.28–0.32 s later than without
+         it, and nothing was written.
    - **Part 3:** the Alert indicator computed in the browser, and the 38 alert-only indicators in Charts' panel.
 4. **Research pages onto `lib/engine`:**
    - page by page, the 50 copies go;
