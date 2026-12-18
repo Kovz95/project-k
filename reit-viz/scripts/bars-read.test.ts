@@ -11,7 +11,7 @@ import { adjustedCloses, dividendFactors } from "../shared/adjustedCloses";
 import { dayOf, seriesOf } from "../server/bars/format";
 import { BarStore } from "../server/bars/store";
 import { storePrices, storePricesOfSymbol, storeSymbolOf } from "../server/bars/read";
-import { compareRead, totalsOf } from "../server/bars/compareRead";
+import { compareRead, dividendDiff, totalsOf } from "../server/bars/compareRead";
 import { centShare, exchangeOf, fmpFactor, opinionOf, sampleSpread } from "../server/bars/thirdOpinion";
 
 const close = (a: number, b: number, tol = 1e-12) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
@@ -168,4 +168,42 @@ test("a third opinion: which side FMP's own adjustment takes, on a sample spread
   assert.deepEqual(sampleSpread(rows, (r) => Math.abs(r.adjGap) <= 0.005, 5).map((r) => r.symbol), ["B", "Z.T"]);
   assert.equal(exchangeOf("BBOX.L"), "L");
   assert.equal(exchangeOf("BRK-B"), "US");
+});
+
+test("why two adjustments part, dividend by dividend: the same, 100× apart, apart, or one side's alone", () => {
+  // A ratio series from dividends: each { k, d } divides every ratio before shared day k by e^d (−ln of the factor).
+  const ratios = (n: number, divs: Array<[number, number]>) => {
+    const r = new Array(n).fill(1);
+    for (const [k, d] of divs) for (let i = 0; i < k; i++) r[i] *= Math.exp(-d);
+    return r;
+  };
+  const same = dividendDiff(ratios(40, [[5, 0.01], [15, 0.012]]), ratios(40, [[5, 0.0101], [16, 0.012]]));
+  assert.deepEqual(same, { same: 2, units: 0, size: 0, onlyYahoo: 0, onlyStore: 0, yahooUp: 0, cause: "none" });
+  // Pence read as pounds: Yahoo's steps 100× too small.
+  const units = dividendDiff(ratios(40, [[5, 0.0001], [15, 0.00012]]), ratios(40, [[5, 0.01], [15, 0.012]]));
+  assert.deepEqual([units.units, units.cause], [2, "units"]);
+  // The store lacks one of Yahoo's; Yahoo lacks one of the store's; a size apart.
+  const lacks = dividendDiff(ratios(40, [[5, 0.01], [15, 0.02]]), ratios(40, [[5, 0.01]]));
+  assert.deepEqual([lacks.same, lacks.onlyYahoo, lacks.cause], [1, 1, "onlyYahoo"]);
+  const extra = dividendDiff(ratios(40, [[5, 0.01]]), ratios(40, [[5, 0.01], [30, 0.03]]));
+  assert.deepEqual([extra.onlyStore, extra.cause], [1, "onlyStore"]);
+  const size = dividendDiff(ratios(40, [[5, 0.01]]), ratios(40, [[5, 0.02]]));
+  assert.deepEqual([size.size, size.cause], [1, "size"]);
+  // Steps three days apart are two dividends, one each side's alone.
+  const apart = dividendDiff(ratios(40, [[5, 0.01]]), ratios(40, [[8, 0.01]]));
+  assert.deepEqual([apart.onlyYahoo, apart.onlyStore], [1, 1]);
+  // A step up in Yahoo's (its cache's merge), and float32 noise under 1e-5 that is no dividend.
+  const up = ratios(40, [[5, 0.01]]);
+  for (let i = 0; i < 20; i++) up[i] *= 1.01;
+  up[30] *= 1 + 3e-6;
+  const u = dividendDiff(up, ratios(40, [[5, 0.01]]));
+  assert.deepEqual([u.same, u.yahooUp, u.onlyYahoo, u.onlyStore, u.cause], [1, 1, 0, 0, "yahooUp"]);
+  // The totals add every name's dividends, and count the parted names by cause.
+  const dates = ["2024-01-02", "2024-01-03", "2024-01-04"];
+  const y = { dates, closes: [10, 10, 10], adjCloses: [9.999, 10, 10] };
+  const st = { dates, closes: [10, 10, 10], adjCloses: [9.5, 10, 10] };
+  const t = totalsOf([compareRead(y, st)!, compareRead(y, { ...y })!]);
+  assert.deepEqual([t.dividends.units, t.dividends.same, t.partedBy.units, t.partedBy.none], [0, 1, 0, 0]);
+  assert.equal(t.dividends.size, 1);
+  assert.equal(t.partedBy.size, 1);
 });

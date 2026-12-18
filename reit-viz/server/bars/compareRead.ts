@@ -24,6 +24,64 @@ export interface ReadCompare {
   adjYahoo: number;
   adjStore: number;
   adjGap: number;
+  /** Why the adjustments part, dividend by dividend: `dividendDiff`. */
+  div: DividendDiff;
+}
+
+/** The two sides' dividends over the shared span, each read from its own adjusted ÷ raw close: a step down of over
+ *  1e-5 from one shared day to the next is a dividend that went ex on the later day, its size the step's −ln. Steps a
+ *  side takes within two shared days of each other are one dividend. Counts:
+ *  - `same`: both, within 10% of each other;
+ *  - `units`: both, 50–200× apart (Yahoo reads a pence or cents dividend as pounds or rand on London's and
+ *    Johannesburg's pence and cents prices);
+ *  - `size`: both, otherwise more than 10% apart;
+ *  - `onlyYahoo`, `onlyStore`: one side's alone;
+ *  - `yahooUp`: Yahoo's ratio stepping up going back, no dividend (its cache keeps older bars' adjusted closes when it
+ *    merges a newer download's tail).
+ *  `cause` is the kind that moves the adjustment most (by the steps' −ln), or "none" when none moves it by 0.2%. */
+export interface DividendDiff {
+  same: number;
+  units: number;
+  size: number;
+  onlyYahoo: number;
+  onlyStore: number;
+  yahooUp: number;
+  cause: DividendCause;
+}
+export type DividendCause = "none" | "units" | "size" | "onlyYahoo" | "onlyStore" | "yahooUp";
+export const DIVIDEND_CAUSES: readonly DividendCause[] = ["units", "size", "onlyYahoo", "onlyStore", "yahooUp", "none"];
+
+const STEP = 1e-5;
+
+/** `DividendDiff` from each side's adjusted ÷ raw ratio on the shared days, in order. */
+export function dividendDiff(ratioYahoo: readonly number[], ratioStore: readonly number[]): DividendDiff {
+  const ys: Array<{ k: number; d: number; used?: boolean }> = [], ss: typeof ys = [];
+  const weight: Record<DividendCause, number> = { none: 0, units: 0, size: 0, onlyYahoo: 0, onlyStore: 0, yahooUp: 0 };
+  let yahooUp = 0;
+  for (let k = 1; k < ratioYahoo.length; k++) {
+    const fy = ratioYahoo[k - 1] / ratioYahoo[k], fs = ratioStore[k - 1] / ratioStore[k];
+    if (fy < 1 - STEP) ys.push({ k, d: -Math.log(fy) });
+    else if (fy > 1 + STEP) { yahooUp++; weight.yahooUp += Math.log(fy); }
+    if (fs < 1 - STEP) ss.push({ k, d: -Math.log(fs) });
+  }
+  const out: DividendDiff = { same: 0, units: 0, size: 0, onlyYahoo: 0, onlyStore: 0, yahooUp, cause: "none" };
+  let j = 0;
+  for (const y of ys) {
+    while (j < ss.length && (ss[j].used || ss[j].k < y.k - 2)) j++;
+    let best = -1;
+    for (let m = j; m < ss.length && ss[m].k <= y.k + 2; m++) if (!ss[m].used && (best < 0 || Math.abs(ss[m].k - y.k) < Math.abs(ss[best].k - y.k))) best = m;
+    if (best < 0) { out.onlyYahoo++; weight.onlyYahoo += y.d; continue; }
+    const s = ss[best];
+    s.used = true;
+    const q = s.d / y.d;
+    if (q >= 0.9 && q <= 1 / 0.9) out.same++;
+    else if ((q >= 50 && q <= 200) || (q >= 1 / 200 && q <= 1 / 50)) { out.units++; weight.units += Math.abs(s.d - y.d); }
+    else { out.size++; weight.size += Math.abs(s.d - y.d); }
+  }
+  for (const s of ss) if (!s.used) { out.onlyStore++; weight.onlyStore += s.d; }
+  let top = 0.002;
+  for (const c of DIVIDEND_CAUSES) if (weight[c] > top) { top = weight[c]; out.cause = c; }
+  return out;
 }
 
 /** Compare two sides on the days both hold from `since` (ISO), or null when they share none. */
@@ -54,7 +112,8 @@ export function compareRead(yahoo: PriceSide, store: PriceSide, since = ""): Rea
   const factor = (s: PriceSide, a: number, b: number) => (s.adjCloses[a] / s.closes[a]) / (s.adjCloses[b] / s.closes[b]);
   const [ya, sa] = sharedIdx[0], [yb, sb] = sharedIdx[sharedIdx.length - 1];
   const adjYahoo = factor(yahoo, ya, yb), adjStore = factor(store, sa, sb);
-  return { shared: sharedIdx.length, first: sFirst, last: sLast, over1, over01, onlyYahoo, onlyStore, adjYahoo, adjStore, adjGap: adjStore / adjYahoo - 1 };
+  const div = dividendDiff(sharedIdx.map(([i]) => yahoo.adjCloses[i] / yahoo.closes[i]), sharedIdx.map(([, j]) => store.adjCloses[j] / store.closes[j]));
+  return { shared: sharedIdx.length, first: sFirst, last: sLast, over1, over01, onlyYahoo, onlyStore, adjYahoo, adjStore, adjGap: adjStore / adjYahoo - 1, div };
 }
 
 /** Counts over many names (no names): what the check prints. */
@@ -72,10 +131,16 @@ export interface ReadCompareTotals {
   sharedDays: number;
   onlyYahoo: number;
   onlyStore: number;
+  /** Every name's dividends added up (`DividendDiff`'s counts), and the names whose adjustments part by over 2% by
+   *  their `cause`. */
+  dividends: Omit<DividendDiff, "cause">;
+  partedBy: Record<DividendCause, number>;
 }
 
 export function totalsOf(rows: readonly ReadCompare[]): ReadCompareTotals {
-  const t: ReadCompareTotals = { names: 0, anyOver1: 0, manyOver1: 0, adjWithin05: 0, adjWithin2: 0, adjFurther: 0, adjUnreadable: 0, sharedDays: 0, onlyYahoo: 0, onlyStore: 0 };
+  const t: ReadCompareTotals = { names: 0, anyOver1: 0, manyOver1: 0, adjWithin05: 0, adjWithin2: 0, adjFurther: 0, adjUnreadable: 0, sharedDays: 0, onlyYahoo: 0, onlyStore: 0,
+    dividends: { same: 0, units: 0, size: 0, onlyYahoo: 0, onlyStore: 0, yahooUp: 0 },
+    partedBy: { none: 0, units: 0, size: 0, onlyYahoo: 0, onlyStore: 0, yahooUp: 0 } };
   for (const r of rows) {
     t.names++;
     if (r.over1 > 0) t.anyOver1++;
@@ -88,6 +153,8 @@ export function totalsOf(rows: readonly ReadCompare[]): ReadCompareTotals {
     t.sharedDays += r.shared;
     t.onlyYahoo += r.onlyYahoo;
     t.onlyStore += r.onlyStore;
+    for (const k of Object.keys(t.dividends) as Array<keyof ReadCompareTotals["dividends"]>) t.dividends[k] += r.div[k];
+    if (g > 0.02) t.partedBy[r.div.cause]++;
   }
   return t;
 }
