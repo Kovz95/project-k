@@ -511,7 +511,7 @@ Also seen, not failures:
          of the fixture's real stocks.
        - Live 2026-12-18 03:40 UTC (PR #91). The prod probe found that with the WebAssembly blocked, the server was
          asked and answered but nothing drew: only the Alert indicator's own panes listened for its answer. Every chart
-         that draws registry indicators (ChartPane, MiniChart and the eight pages that use the band renderer) now does,
+         that draws registry indicators (ChartPane, MiniChart, and the seven pages and panels that use the band renderer) now does,
          through `useAlertStoreRev`, and a test fails on a new one that doesn't (PR #92).
 4. **Research pages onto `lib/engine`:**
    - page by page, the 50 copies go;
