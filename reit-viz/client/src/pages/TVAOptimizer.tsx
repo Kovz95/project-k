@@ -56,7 +56,7 @@ import { Button } from "@/components/ui/button";
 import { Download, LineChart, Filter } from "lucide-react";
 import * as React from "react";
 import "@/lib/harsi";
-import { tvaCompute } from "@/lib/tva";
+import { tvaCompute } from "@/lib/engine/charts";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 
 // ── Research → Charts / Screen-this-config hand-offs (docs §8.2/§8.3) ──

@@ -9,8 +9,8 @@
 // only bars stamped on or before it are used — no partial-period look-ahead.
 // Pure: per-stock series here (worker), cross-sectional scoring + Validate on the page.
 import { toFrameBars, type TrendBar } from "@/lib/trendTemplate";
-import { smaSeries, trendTemplateHistory } from "@/lib/engine/charts";
-import { computeMaSlopeSeries, defaultMaSlopeParams } from "@/lib/maSlope";
+import { computeMaSlopeSeries, smaSeries, trendTemplateHistory } from "@/lib/engine/charts";
+import { defaultMaSlopeParams } from "@/lib/maSlope";
 import { monthEndIdx } from "@/lib/signalRank";
 import { spearman, neweyWestT } from "@/lib/pairRank";
 

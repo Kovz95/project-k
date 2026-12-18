@@ -9,7 +9,8 @@
 //
 // Pure: callers hand in aligned date-index → value maps.
 
-import { computeMaSlopeSeries, defaultMaSlopeParams } from "@/lib/maSlope";
+import { defaultMaSlopeParams } from "@/lib/maSlope";
+import { computeMaSlopeSeries } from "@/lib/engine/charts";
 import { MA_TYPES, type MaType } from "@/lib/maEngine";
 
 export interface RelMultOpts {

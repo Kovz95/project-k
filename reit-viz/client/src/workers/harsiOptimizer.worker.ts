@@ -14,7 +14,8 @@
  *        { type: "result", result: HarsiTickerResult | null }
  *        { type: "error", error }
  */
-import { harsiCompute } from "@/lib/harsi";
+import { harsiCompute } from "@/lib/engine/charts";
+import { onEngine } from "@/lib/engine/worker";
 import {
   detectRsiThresholdSignals,
   detectStochKDCross,
@@ -63,7 +64,7 @@ const SIGNAL_LABELS: Record<string, { label: string; description: string }> = {
 
 const TOP_N_WITH_PROFILES = 8;
 
-self.onmessage = (e: MessageEvent) => {
+self.onmessage = onEngine((e: MessageEvent) => {
   const msg = e.data;
   if (!msg || msg.type !== "run") return;
   try {
@@ -72,7 +73,7 @@ self.onmessage = (e: MessageEvent) => {
   } catch (err: any) {
     (self as any).postMessage({ type: "error", id: msg.id, error: String(err?.message ?? err) });
   }
-};
+});
 
 function run(msg: any) {
   const { ticker, name } = msg;

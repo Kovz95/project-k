@@ -9,8 +9,8 @@
 // direction-favorable: an up event hits when the forward return is positive,
 // a down event when it is negative; means are favorable-signed the same way.
 
-import { computeEfficiencyRatio, computeMaByType, computeRealizedVol, onSeries, wilderRSI } from "@/lib/engine/charts";
-import { computeMaSlopeSeries, type MaSlopeParams } from "@/lib/maSlope";
+import { computeEfficiencyRatio, computeMaByType, computeMaSlopeSeries, computeRealizedVol, onSeries, wilderRSI } from "@/lib/engine/charts";
+import type { MaSlopeParams } from "@/lib/maSlope";
 import type { SlopeSeriesData } from "@/lib/maSlopeData";
 
 export interface ConditionerSplit {

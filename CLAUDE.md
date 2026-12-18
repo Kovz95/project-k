@@ -427,7 +427,8 @@ with copies. Step 2 (the bridge) is done, step 3 part 1 puts Charts' plain-line 
 SuperTrend, SAR, Aroon, Ichimoku, TTM Squeeze, the percentile bands and the MiniChart's OBV and VWAP, batch B TD
 Sequential and Combo, MACD S/R (levels, oscillator, higher timeframes) and MA Slope, and batch C both HARSIs, Indicator
 Response (with its past legs) and the Trend Template: every indicator Charts draws but HARSI MTF's deciles (research).
-Part 3 computes the Alert indicator in the browser (3a) and makes the 39 indicators only the engine had Charts' own (3b).
+Part 3 computes the Alert indicator in the browser (3a) and makes the 39 indicators only the engine had Charts' own (3b). Step 4
+part 1 puts the research pages on the door; part 2 batch A moves the research-only indicators into Go (below).
 - `stockalert/apps/engine_wasm` is the module: `engine.go` is portable and tested natively, `engine_js.go` is the
   browser's door.
 - `reit-viz/scripts/build-engine.mjs` builds `client/src/lib/engine/engine.wasm` and copies Go's `wasm_exec.js` (both
@@ -468,9 +469,22 @@ Part 3 computes the Alert indicator in the browser (3a) and makes the 39 indicat
     - The door reads a series as Charts does, both ways: an MA averages the values a series has (an RSI's warm-up and
       E1's holes are left out), a series is read from its first value, and an MA longer than the series has no reading
       (the engine isn't asked).
-    - `scripts/engine-research.test.ts` fails on any of these: an import of Charts' TypeScript, an indicator formula
-      outside the door, or a worker or job that reaches the door without turning the engine on. Each exception there
-      says why.
+    - `scripts/engine-research.test.ts` fails on any of these: an import of Charts' TypeScript (a static one, or one
+      loaded on demand with `import()`), an indicator formula outside the door, or a worker or job that reaches the door
+      without turning the engine on. Each exception there says why.
+  - **Research-only indicators (step 4 part 2):** what only research computed is in Go too, as record functions (one
+    row a bar, several lines of one computation; `stockalert/indicator/research.go`), and the door gives them under
+    their TypeScript's names and shapes, each line made when first read. Batch A: `tvaCompute` (`tva`), `harsiCompute`'s
+    price candles (`harsi_charts`, which gives the RSI, %K, %D and candles in one call, the registry's lines to the
+    bit), `harsiLiveRsi` (the deciles' live week, `harsi_charts_rsi_live`), `harsiCandleColors` (`line_ha_colors`),
+    `computeMaSlopeSeries` (`ma_slope_series`) and `gradeTrendTemplate` (`trend_template_parts`). Similar Setups'
+    features are batch B. `engine-research` holds each to its TypeScript on the fixture's series; only E1 may differ.
+    - `engineRecords` goes through the engine's memory (`vizRecordsIO`) as `engineSeries` does, and `Engine.Records`
+      keeps its parses.
+    - MA Slope's HMA, LSMA and SLSMA are the price where their whole window is one price (E1: an average of a frozen
+      price is the price): their running sums' last digits otherwise turned a frozen price into turns.
+    - The first Heikin-Ashi candle drawn on a line is a tie (its open and close are both the first two values'
+      midpoint), on both sides: its colour came from rounding.
   - ChartPane, MiniChart, `indicatorRegistry.ts` and `bandIndicators.ts` import from it; a source test fails on the old
     imports.
   - Tests: `engine-charts` runs 285 calls on the fixture's series. Every difference must be a warm-up, E1, or listed

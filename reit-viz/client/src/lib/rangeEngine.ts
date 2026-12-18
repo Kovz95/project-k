@@ -5,9 +5,8 @@ import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { weeklyBarsFromDaily, monthlyBarsFromDaily, projectCompletedWeeks } from "@/lib/completedWeeks";
 import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { MA_TYPES, type MaType } from "@/lib/maEngine";
-import { computeMaByType, stochSeries, wilderRSI } from "@/lib/engine/charts";
+import { computeMaByType, harsiCompute, stochSeries, wilderRSI } from "@/lib/engine/charts";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
-import { harsiCompute } from "@/lib/harsi";
 import { isMetricInput, loadSignalSeries } from "@/lib/signalSeries";
 
 // HARSI feature series. The reconstructed page used to call window.__harsiCompute /

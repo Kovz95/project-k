@@ -29,6 +29,8 @@ let lineFn: LineFn | null = null;
 /** The engine's exports that take their inputs in its own memory (vizSeriesIO): no js.Value per call. Builds before
  *  them have none, and engineSeries uses vizEngineSeries. */
 let io: { words: (n: number) => number; series: (textBytes: number, n: number, cols: number) => number } | null = null;
+/** vizRecordsIO, the records' way through the engine's memory; builds before it have none. */
+let recordsIO: ((textBytes: number, n: number, cols: number, extra: number, room: number) => number) | null = null;
 
 /** Starts the engine in this thread from a compiled module (once; later calls return the first start). */
 export function startEngine(module: WebAssembly.Module): Promise<void> {
@@ -46,6 +48,7 @@ export function startEngine(module: WebAssembly.Module): Promise<void> {
     const ex = instance.exports as Record<string, unknown>;
     if (typeof ex.vizIO === "function" && typeof ex.vizSeriesIO === "function")
       io = { words: ex.vizIO as (n: number) => number, series: ex.vizSeriesIO as (t: number, n: number, c: number) => number };
+    if (io && typeof ex.vizRecordsIO === "function") recordsIO = ex.vizRecordsIO as typeof recordsIO;
   })();
   return started;
 }
@@ -137,6 +140,10 @@ export function engineSeries(expression: string, bars: EngineBars | ArrayLike<nu
  */
 export function engineRecords(expression: string, bars: EngineBars | ArrayLike<number>, extra?: ArrayLike<number>): { width: number; rows: Float64Array } {
   if (!recordsFn) throw new Error(seriesFn ? "this engine build has no records: rebuild it (node scripts/build-engine.mjs)" : "the engine isn't started: await engineReady() first");
+  if (io && recordsIO && memory) {
+    const r = recordsInMemory(expression, bars, extra, io, recordsIO, memory);
+    if (r) return r;
+  }
   const { bytes, n } = columns(bars);
   if (n === 0) return { width: 0, rows: new Float64Array(0) };
   const x = extra ? Float64Array.from(extra) : null;
@@ -144,6 +151,48 @@ export function engineRecords(expression: string, bars: EngineBars | ArrayLike<n
   if (typeof r === "string") throw new Error(`${expression}: ${r}`);
   const [width, raw] = r;
   return { width, rows: new Float64Array(raw.buffer, raw.byteOffset, raw.byteLength / 8) };
+}
+
+/** Rows a records call leaves room for in the engine's memory, as values a bar: the widest research record is 7. A call
+ *  whose rows need more (a book of levels on a long history) is asked again through vizEngineRecords. */
+const RECORD_ROOM = 8;
+
+/** engineRecords through the engine's own memory (vizRecordsIO), as seriesInMemory does for a line: the expression, the
+ *  bars, the extra column and the rows in one buffer of the engine's. null when it doesn't fit there, or the rows need
+ *  more room than it left: vizEngineRecords then. */
+function recordsInMemory(
+  expression: string, bars: EngineBars | ArrayLike<number>, extra: ArrayLike<number> | undefined,
+  door: NonNullable<typeof io>, call: NonNullable<typeof recordsIO>, mem: WebAssembly.Memory,
+): { width: number; rows: Float64Array } | null {
+  const closes = !("close" in bars);
+  const n = closes ? bars.length : bars.close.length;
+  if (n === 0) return { width: 0, rows: new Float64Array(0) };
+  if (extra && extra.length !== n) return null;
+  const cols = closes ? 1 : 5;
+  const text = utf8.encode(expression);
+  const tw = Math.ceil(text.length / 8), xn = extra ? n : 0, room = RECORD_ROOM * n;
+  const words = tw + cols * n + xn + 1 + room;
+  if (words > IO_KEEP || (closes && 4 * n > IO_KEEP)) return null;
+  const at = door.words(words); // may grow the memory: views are made after it
+  new Uint8Array(mem.buffer, at, text.length).set(text);
+  const f = new Float64Array(mem.buffer, at + tw * 8, cols * n + xn);
+  if (closes) f.set(bars);
+  else {
+    f.set(bars.open, 0);
+    f.set(bars.high, n);
+    f.set(bars.low, 2 * n);
+    f.set(bars.close, 3 * n);
+    f.set(bars.volume, 4 * n);
+  }
+  if (extra) f.set(extra, cols * n);
+  const width = call(text.length, n, cols, extra ? 1 : 0, room);
+  if (width < 0) {
+    const msg = utf8Text.decode(new Uint8Array(mem.buffer, door.words(0), -width));
+    if (msg.startsWith("rows: ")) return null;
+    throw new Error(`${expression}: ${msg}`);
+  }
+  const out = new Float64Array(mem.buffer, at + (tw + cols * n + xn) * 8, 1 + room);
+  return { width, rows: out.slice(1, 1 + out[0]) };
 }
 
 /** What a chart's bars don't have (Go's expr.BarsLack): "candles" when they are a line's closes standing in, "volume"

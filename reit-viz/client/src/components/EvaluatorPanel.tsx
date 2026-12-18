@@ -10,8 +10,6 @@ import {
   buildSignalProfile,
   aggregateSignalProfiles,
 } from "@/lib/signalUtils";
-import { harsiCompute } from "@/lib/harsi";
-import { tvaCompute } from "@/lib/tva";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
@@ -20,7 +18,7 @@ import { fundamentalInfo } from "@/lib/metricCatalog";
 import { groupMetricsByCategory } from "@/lib/metricCategories";
 import MetricPicker from "@/components/MetricPicker";
 import { buildBacktestResult, type SignalProfile, type SignalDetailRow, type HorizonRow, type BacktestResult } from "@/lib/backtestResult";
-import { computeATRFromOHLC, computeMACD, computeRollingDrawdown, onSeries, smaSeries, stochSeries, wilderRSI } from "@/lib/engine/charts";
+import { computeATRFromOHLC, computeMACD, computeRollingDrawdown, harsiCompute, onSeries, smaSeries, stochSeries, tvaCompute, wilderRSI } from "@/lib/engine/charts";
 import { type DataPoint, type OhlcBar } from "@/lib/indicators";
 import { barsFor, BARS_PER_YEAR, type BarMode } from "@shared/barMode";
 import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";

@@ -13,12 +13,12 @@
 
 import { runEventStudy, type StudyResult, type HorizonStats } from "@/lib/eventStudy";
 import {
-  computeMaSlopeSeries,
   configKey,
   type InflectionEvent,
   type MaSlopeParams,
   type SlopeFreq,
 } from "@/lib/maSlope";
+import { computeMaSlopeSeries } from "@/lib/engine/charts";
 import { isPriceMetric } from "@shared/metricChange";
 import { loadSlopeSeries, loadSlopeSeriesFor, SLOPE_HORIZONS, BARS_PER_YEAR, type SlopeSeriesData } from "@/lib/maSlopeData";
 import { primeDailyMetrics } from "@/lib/mtfData";

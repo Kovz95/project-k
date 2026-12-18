@@ -339,6 +339,72 @@ export function harsiCompute(
 }
 
 /**
+ * HARSI's RSI (raw, 0–100) on a longer frame's bar still in progress, on each
+ * shorter bar (the HARSI deciles' live week; moved here from lib/harsiDeciles
+ * liveWeeklyRsi as the door's fallback, engine harsi_charts_rsi_live).
+ * `periodOfBar` numbers each bar's period (0, 1, …), as weeklyBarsFromDaily's
+ * weekOfBar; the periods' bars are the bars' last close, highest high and
+ * lowest low. On each bar the period so far is a Heikin-Ashi close (the
+ * previous period's close + the high and low so far + the bar's close, over 4)
+ * one Wilder step on from the last completed period's state, as harsiCompute
+ * builds its candles (open = prior close; unsmoothed). On a period's last bar
+ * it equals that period's RSI.
+ */
+export function harsiLiveRsi(closes: number[], highs: number[], lows: number[], periodOfBar: ArrayLike<number>, period: number): (number | null)[] {
+  const n = closes.length;
+  const wC: number[] = [], wH: number[] = [], wL: number[] = [];
+  const of = new Array<number>(n);
+  for (let i = 0; i < n; i++) {
+    if (i === 0 || periodOfBar[i] !== periodOfBar[i - 1]) {
+      wC.push(closes[i]); wH.push(highs[i]); wL.push(lows[i]);
+    } else {
+      const k = wC.length - 1;
+      wC[k] = closes[i];
+      if (highs[i] > wH[k]) wH[k] = highs[i];
+      if (lows[i] < wL[k]) wL[k] = lows[i];
+    }
+    of[i] = wC.length - 1;
+  }
+  const W = wC.length;
+  const ha = new Array<number>(W);
+  for (let k = 0; k < W; k++) ha[k] = ((k > 0 ? wC[k - 1] : wC[0]) + wH[k] + wL[k] + wC[k]) / 4;
+  // Wilder's averages after each period (rsiWilder's seeding), NaN before the seed and from a gap on.
+  const ag = new Array<number>(W).fill(NaN), al = new Array<number>(W).fill(NaN);
+  seed: if (W >= period + 1) {
+    let sg = 0, sl = 0;
+    for (let i = 1; i <= period; i++) {
+      const d = ha[i] - ha[i - 1];
+      if (!Number.isFinite(d)) break seed;
+      sg += d > 0 ? d : 0; sl += d < 0 ? -d : 0;
+    }
+    let g = sg / period, l = sl / period;
+    ag[period] = g; al[period] = l;
+    for (let i = period + 1; i < W; i++) {
+      const d = ha[i] - ha[i - 1];
+      if (!Number.isFinite(d)) break;
+      g = (g * (period - 1) + (d > 0 ? d : 0)) / period;
+      l = (l * (period - 1) + (d < 0 ? -d : 0)) / period;
+      ag[i] = g; al[i] = l;
+    }
+  }
+  const out: (number | null)[] = new Array(n).fill(null);
+  let k = -1, hiSoFar = -Infinity, loSoFar = Infinity;
+  for (let i = 0; i < n; i++) {
+    if (of[i] !== k) { k = of[i]; hiSoFar = -Infinity; loSoFar = Infinity; }
+    if (highs[i] > hiSoFar) hiSoFar = highs[i];
+    if (lows[i] < loSoFar) loSoFar = lows[i];
+    if (k < 1) continue;
+    const g0 = ag[k - 1], l0 = al[k - 1];
+    if (!Number.isFinite(g0) || !Number.isFinite(l0)) continue;
+    const d = (wC[k - 1] + hiSoFar + loSoFar + closes[i]) / 4 - ha[k - 1];
+    const g = (g0 * (period - 1) + (d > 0 ? d : 0)) / period;
+    const l = (l0 * (period - 1) + (d < 0 ? -d : 0)) / period;
+    out[i] = l === 0 ? 100 : 100 - 100 / (1 + g / l);
+  }
+  return out;
+}
+
+/**
  * Colour of the Charts HARSI candles (lib/indicatorRegistry haCandlesOfLine):
  * Heikin-Ashi candles of the HARSI RSI line itself — open = previous value,
  * close = value, HA-smoothed — NOT the price Heikin-Ashi colour that
@@ -358,8 +424,10 @@ export function harsiCandleColors(rsi: (number | null)[]): (0 | 1 | null)[] {
     if (!Number.isFinite(prevV)) { prevV = v; continue; }
     const o = prevV, c = v;
     const haC = (o + Math.max(o, c) + Math.min(o, c) + c) / 4;
-    const haO = Number.isFinite(pO) ? (pO + pC) / 2 : (o + c) / 2;
-    const col: 0 | 1 | null = haC > haO ? 1 : haC < haO ? 0 : prevCol;
+    const first = !Number.isFinite(pO);
+    const haO = first ? (o + c) / 2 : (pO + pC) / 2;
+    // The first candle's open and close are both (o + c) / 2: a tie, whatever the last digit says.
+    const col: 0 | 1 | null = first ? prevCol : haC > haO ? 1 : haC < haO ? 0 : prevCol;
     out[i] = col;
     prevCol = col;
     pO = haO; pC = haC; prevV = v;

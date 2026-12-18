@@ -7,8 +7,9 @@
  *   out: { type: "result", result: DecileResult } | { type: "error", error }
  */
 import { runHarsiDeciles, type DecileTickerInput, type DecileParams } from "@/lib/harsiDeciles";
+import { onEngine } from "@/lib/engine/worker";
 
-self.onmessage = (e: MessageEvent) => {
+self.onmessage = onEngine((e: MessageEvent) => {
   const msg = e.data as { type: string; inputs: DecileTickerInput[]; params: DecileParams };
   if (msg?.type !== "run") return;
   try {
@@ -17,4 +18,4 @@ self.onmessage = (e: MessageEvent) => {
   } catch (err: any) {
     (self as any).postMessage({ type: "error", error: String(err?.message ?? err) });
   }
-};
+});

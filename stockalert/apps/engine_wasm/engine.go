@@ -27,10 +27,11 @@ const MemoryLimit = 40 << 20
 type Engine struct {
 	eval *expr.Evaluator
 	ops  map[string]*expr.Operand
+	recs map[string]*expr.Operand // Records' parses, as ops holds Series'
 }
 
 func NewEngine() *Engine {
-	return &Engine{eval: expr.NewEvaluator(indicator.NewDefaultRegistry()), ops: map[string]*expr.Operand{}}
+	return &Engine{eval: expr.NewEvaluator(indicator.NewDefaultRegistry()), ops: map[string]*expr.Operand{}, recs: map[string]*expr.Operand{}}
 }
 
 // Series is one expression's line on the bars, every bar's reading (NaN where there is none): what
@@ -80,12 +81,19 @@ func (e *Engine) Line(text string, data *indicator.OHLCV, lack expr.BarsLack) ex
 // indicator ("ind_response_legs(harsi_rsi(14), 500)") is computed as the evaluator computes it for a series, and
 // passed as params["_computed_<key>"].
 func (e *Engine) Records(text string, data *indicator.OHLCV, extra []float64) ([]float64, int, error) {
-	parsed, err := expr.ParseWholeOperand(text)
-	if err != nil {
-		return nil, 0, fmt.Errorf("the engine can't read it: %w", err)
-	}
-	if parsed.IsNum || parsed.ArithOp != "" || parsed.Specifier != -1 || parsed.Timeframe != "" {
-		return nil, 0, errors.New("records are one call, as written: no arithmetic, index or timeframe")
+	parsed, ok := e.recs[text]
+	if !ok {
+		var err error
+		if parsed, err = expr.ParseWholeOperand(text); err != nil {
+			return nil, 0, fmt.Errorf("the engine can't read it: %w", err)
+		}
+		if parsed.IsNum || parsed.ArithOp != "" || parsed.Specifier != -1 || parsed.Timeframe != "" {
+			return nil, 0, errors.New("records are one call, as written: no arithmetic, index or timeframe")
+		}
+		if e.recs == nil || len(e.recs) >= 4096 { // a sweep's settings, many times over; never without end
+			e.recs = map[string]*expr.Operand{}
+		}
+		e.recs[text] = parsed
 	}
 	params := make(map[string]interface{}, len(parsed.Params))
 	for k, v := range parsed.Params {

@@ -6,7 +6,8 @@ import "fmt"
 // each, such as MACD S/R's levels with their spans, which Charts draws
 // (reit-viz/client/src/lib/engine/charts.ts). They are not in the Registry, so
 // no alert reads them: a row can name a later bar, which a condition must never
-// see. extra is the function's own column, one value a bar, when it takes one. A
+// see. The research pages' own indicators are record functions too (research.go),
+// one row a bar: several lines of one computation, which only research reads. extra is the function's own column, one value a bar, when it takes one. A
 // nested input (ind_response_legs' indicator) comes as params["_computed_<key>"],
 // computed by the caller (apps/engine_wasm), as the evaluator passes it.
 type RecordFunc func(data *OHLCV, params map[string]interface{}, extra []float64) (rows []float64, width int, err error)
@@ -14,6 +15,14 @@ type RecordFunc func(data *OHLCV, params map[string]interface{}, extra []float64
 var recordFuncs = map[string]RecordFunc{
 	"macd_sr_levels":    MACDSRLevels,
 	"ind_response_legs": IndResponseLegs,
+	// The research pages' own indicators (research.go): one row a bar.
+	"harsi_charts_candles":  HARSIChartsCandles,
+	"harsi_charts_rsi_live": HARSIChartsRsiLive,
+	"line_ha_colors":        LineHAColors,
+	"tva":                   TVA,
+	"harsi_charts":          HARSICharts,
+	"ma_slope_series":       MASlopeSeries,
+	"trend_template_parts":  TrendTemplateParts,
 }
 
 // RecordNames lists the record functions.

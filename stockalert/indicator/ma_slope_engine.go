@@ -132,12 +132,33 @@ func maByTypeEngine(closes, highs, lows []float64, period int, maType string) []
 			map[string]interface{}{"length": period})
 		return v
 	case "HMA":
-		return blankFirst(fMa(closes, maType, period), hmaLookback(period))
+		return frozenIsPrice(closes, blankFirst(fMa(closes, maType, period), hmaLookback(period)), hmaLookback(period)+1)
 	case "SLSMA":
-		return blankFirst(fMa(closes, maType, period), 2*(period-1))
+		return frozenIsPrice(closes, blankFirst(fMa(closes, maType, period), 2*(period-1)), 2*period-1)
+	case "LSMA":
+		return frozenIsPrice(closes, nanFillLeadingWarmup(fMa(closes, maType, period)), period)
 	default:
 		return nanFillLeadingWarmup(fMa(closes, maType, period))
 	}
+}
+
+// frozenIsPrice makes an average the price itself on a bar whose window of `window` closes holds one price (E1: an
+// average of a frozen price is the price). HMA's, LSMA's and SLSMA's running sums carry float noise there, a different
+// last digit each bar, which a slope reads as movement: on a frozen price the t-statistic of that noise found turns
+// that Charts' TypeScript, whose average holds one value, never did. Every other bar keeps its value to the bit.
+func frozenIsPrice(closes, ma []float64, window int) []float64 {
+	run := 0
+	for i := range ma {
+		if i > 0 && closes[i] == closes[i-1] && finiteF(closes[i]) {
+			run++
+		} else {
+			run = 1
+		}
+		if run >= window && window > 0 && finiteF(ma[i]) {
+			ma[i] = closes[i]
+		}
+	}
+	return ma
 }
 
 // atrSeriesF — Wilder ATR(period) of the underlying bars; close-to-close TR

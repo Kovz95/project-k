@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall/js"
@@ -94,6 +95,50 @@ func vizSeriesIO(textBytes, n, cols int32) int32 {
 	}
 	copy(ioWords[tw+bn:tw+bn+int(n)], vals)
 	return 0
+}
+
+// vizRecordsIO is vizEngineRecords through the buffer: the expression's UTF-8, the bars (cols columns of n), then, when
+// extra is 1, the function's own column of n, then room+1 words: the rows' length, then the rows. It returns the rows'
+// width, or −(the length of the error) with the error written as text at the buffer's start. Rows that need more than
+// room words are an error ("rows: …"), and the page asks vizEngineRecords instead.
+//
+//go:wasmexport vizRecordsIO
+func vizRecordsIO(textBytes, n, cols, extra, room int32) int32 {
+	if cols != 1 && cols != Columns {
+		return -ioError(fmt.Sprintf("%d columns: send %d, or the closes alone", cols, Columns))
+	}
+	tw, bn, xn := (int(textBytes)+7)/8, int(cols)*int(n), 0
+	if extra != 0 {
+		xn = int(n)
+	}
+	at := tw + bn + xn
+	if n <= 0 || textBytes < 0 || room < 0 || at+1+int(room) > len(ioWords) {
+		return -ioError("no bars, or more than the buffer holds")
+	}
+	text := string(bytesOf(ioWords)[:textBytes])
+	var data *indicator.OHLCV
+	if cols == 1 {
+		data = closesBars(ioWords[tw : tw+bn : tw+bn])
+	} else {
+		var err error
+		if data, err = BarsOf(ioWords[tw:tw+bn], int(n), int(cols)); err != nil {
+			return -ioError(err.Error())
+		}
+	}
+	var x []float64
+	if xn > 0 {
+		x = slices.Clone(ioWords[tw+bn : at]) // a function may keep it; the buffer is the next call's
+	}
+	rows, width, err := engine().Records(text, data, x)
+	if err != nil {
+		return -ioError(err.Error())
+	}
+	if len(rows) > int(room) {
+		return -ioError(fmt.Sprintf("rows: %d values, room for %d", len(rows), room))
+	}
+	ioWords[at] = float64(len(rows))
+	copy(ioWords[at+1:], rows)
+	return int32(width)
 }
 
 // closesBlock holds the open, high, low and volume closesBars lays out, from call to call: allocating them was half of

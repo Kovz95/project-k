@@ -760,19 +760,7 @@ func TrendTemplate(data *OHLCV, params map[string]interface{}) ([]float64, error
 		return nil, fmt.Errorf("trend_template within_high must be above 0 and below 100, got %v", withinHigh)
 	}
 	c := data.Close
-	highs, lows := c, c
-	if len(data.High) == len(c) && len(data.Low) == len(c) && len(c) > 0 {
-		ok := true
-		for i := range c {
-			if math.IsNaN(data.High[i]) || math.IsInf(data.High[i], 0) || math.IsNaN(data.Low[i]) || math.IsInf(data.Low[i], 0) {
-				ok = false
-				break
-			}
-		}
-		if ok {
-			highs, lows = data.High, data.Low
-		}
-	}
+	highs, lows := trendHighsLows(data)
 	fast, mid, slow := chartsSMA(c, f.fast), chartsSMA(c, f.mid), chartsSMA(c, f.slow)
 	step := f.month * int(math.Max(1, jsRound(months)))
 	// The year's low and high, NaN left out, as Charts' scan finds them (+Inf and −Inf when it has none).
