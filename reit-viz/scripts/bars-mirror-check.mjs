@@ -78,6 +78,30 @@ if (ACTION === "compare") {
     const line = (label, x) => `  ${label.padEnd(8)} ${String(x.names).padStart(5)} names · a day over 1% ${pct(x.anyOver1, x.names)} · over 1% of days ${pct(x.manyOver1, x.names)} · adjustment within 0.5% ${pct(x.adjWithin05, x.names)}, 0.5–2% ${pct(x.adjWithin2, x.names)}, further ${pct(x.adjFurther, x.names)}, unreadable ${x.adjUnreadable} · days only Yahoo ${x.onlyYahoo}, only store ${x.onlyStore} of ${x.sharedDays} shared`;
     console.log(line("all", t));
     for (const [ex, x] of Object.entries(a.byExchange).sort((p, q) => q[1].names - p[1].names)) if (x.names >= 20) console.log(line(ex, x));
+    // Where the adjustments part (over 2%): which side adjusts more, from each name's row (never printed). A move is
+    // −ln(adjusted ÷ raw at the first shared day, against the last); "barely" = under a tenth of the other side's.
+    const n = await get(`/api/bars/compare?since=${since}&names=1`);
+    if (n.status === 200 && Array.isArray(n.body?.rows)) {
+      const groups = new Map();
+      for (const x of n.body.rows) {
+        if (!(Math.abs(x.adjGap) > 0.02)) continue;
+        const ex = /\.([A-Z]+)$/.exec(x.symbol)?.[1] ?? "US";
+        for (const k of ["all", ex]) {
+          const g = groups.get(k) ?? { n: 0, yahooBarely: 0, storeBarely: 0, storeMore: 0, yahooMore: 0, ratios: [] };
+          const ym = -Math.log(x.adjYahoo), sm = -Math.log(x.adjStore);
+          g.n++;
+          if (Math.abs(ym) < 0.1 * Math.abs(sm)) g.yahooBarely++;
+          else if (Math.abs(sm) < 0.1 * Math.abs(ym)) g.storeBarely++;
+          else if (sm > ym) g.storeMore++;
+          else g.yahooMore++;
+          if (ym > 1e-4) g.ratios.push(sm / ym);
+          groups.set(k, g);
+        }
+      }
+      const med = (v) => { if (!v.length) return "-"; const q = [...v].sort((p, r) => p - r); return q[q.length >> 1].toFixed(2); };
+      console.log("  where the adjustment parts by over 2%: Yahoo barely adjusts · the store barely adjusts · both, the store more · both, Yahoo more · median store ÷ Yahoo move");
+      for (const [k, g] of [...groups].sort((p, q) => q[1].n - p[1].n)) if (k === "all" || g.n >= 10) console.log(`  ${k.padEnd(8)} ${String(g.n).padStart(5)} · ${g.yahooBarely} · ${g.storeBarely} · ${g.storeMore} · ${g.yahooMore} · ${med(g.ratios)}`);
+    }
     check("most names are in the copy", a.noStore < 0.05 * a.listed, `${a.noStore} of ${a.listed} not`);
     check("names were compared", t.names > 0.5 * a.listed, `${t.names}`);
   }
