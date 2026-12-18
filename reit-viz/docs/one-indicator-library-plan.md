@@ -616,7 +616,7 @@ Also seen, not failures:
    - The checker passed 167/167.
 
    **Part 2 is in two batches.** Batch A: TVA, HARSI's price candles and its deciles' live weekly RSI and colours, MA
-   Slope's whole reading and the Trend Template's grade. Batch B: Similar Setups' features (about 50).
+   Slope's whole reading and the Trend Template's grade. Batch B: Similar Setups' features (95, as built).
 
    **Part 2 batch A, as built** (2026-12-18):
    - Each is a record function in Go (`stockalert/indicator/research.go`): one row a bar, the lines of one computation.
@@ -666,6 +666,78 @@ Also seen, not failures:
    - A Trend Template grade costs about 0.8 ms on the engine against 0.45: under a second over a universe, whose bars
      the page loads from the server first.
    - Memory: the engine's heap after every case is 8–12 MB a thread.
+
+   **Part 2 batch B, as built** (2026-12-18): Similar Setups' features, 95 of them, not 50.
+   - One record function, `setup_features(keys='…', has_open=…)` (`stockalert/indicator/setup_features.go`): a column a
+     feature, in the order `keys` names them, the benchmark's closes as the extra column. The door's `computeFeatures`
+     has the TypeScript's arguments and shape and makes one call. Similar Setups, the Setups Screener and
+     `setupsScreenEngine` (which the nightly screen alerts run on the server) take it from the door, and
+     `similarSetupsAlgorithms.ts` is now the door's fallback.
+   - Each indicator a feature reads is the registry's, E1 included: the moving averages, RSI, MACD, the Stochastic,
+     Williams %R, CCI, MFI, the Ultimate Oscillator, Stoch RSI, EWO, ADX and the DIs, Aroon, ATR, Bollinger, Donchian, the
+     52-week high and low, skew, kurtosis, CMF, VWAP and OBV.
+   - What the page defined its own way is written in Go as it wrote it, bit for bit:
+     - returns, realised volatility and its volatility, drawdown, the days since a high or low;
+     - streaks and the share of up days, z-scores, gaps, where a close sits in its bar;
+     - the log price's regression (on the engine's least-squares line), its Hurst estimate, TSI;
+     - the correlation and beta with the benchmark;
+     - its own HARSI and TVA, which differ from Charts'.
+   - What differs from the TypeScript, each listed in `engine-research` with why:
+     - FRAMA is the engine's (Charts' `framaSeries`). The page's copy measured its second half-window over the whole
+       window and started 24 bars late: a bug, fixed.
+     - KAMA, T3, MACD, ADX, the DIs and the Stochastic's %K are seeded as TA-Lib seeds them. T3 starts at bar 294
+       against 150 and MACD's line at 32 against 25. Each agrees once its seed fades: the last 100 bars within 1e-5 of
+       the line's largest.
+     - Next to a frozen price (E1):
+       - the Stochastic's smoothing still holds frozen bars for a few bars after one;
+       - Stoch RSI's window of a frozen price's RSI is flat;
+       - R² and Bollinger's %B and width, on a window nearly all one price, read their deviations to about 1e-8.
+     - MFI on a window with no money flow: TA-Lib reads 0, the page read 100 (or its own ratio under 1 of flow). The
+       page's rule is kept there: it is a rule for an empty window, not the indicator.
+     - Bollinger's width on a frozen window is 0 (a frozen price's deviation), and its %B has no reading, as the
+       engine's `bb_percent_b` (E1). TA-Lib's running variance would leave both noise.
+   - Found and fixed on the way:
+     - A go-talib function panics on bars too few for its period. The evaluator recovers; the record path didn't, and in
+       the browser the panic stopped the engine. `setup_features` reads its indicators with a recover, and
+       `indicator.Records` turns any record function's panic into an error.
+     - `highest` and `lowest` scanned every window: 2.7 ms for 252 bars on 2,500 in the browser. They read the sliding
+       high and low (`window.go`), the same values bit for bit (`window_test.go`): 74 µs. Alerts, scans and Charts read
+       them too.
+     - A records call whose rows overflowed the memory path's room (8 values a bar) was computed twice: once to find
+       it didn't fit, then again through `vizEngineRecords`. `engineRecords` takes the values a bar when the caller
+       knows them, and goes the way they fit.
+     - The 52-week "days since" features read their window through a queue (each bar read twice at most), the scan's
+       answer exactly (`setup_features_test.go`).
+
+   **Batch B's check.** 616 cases of the Setups Screener's whole work on a ticker (`analyzeOneTicker` on bars already
+   fetched, which Similar Setups' features and matching share), the door off (main's code) against on:
+   - the ten presets and all 95 features, the four algorithms, daily and weekly bars;
+   - seven series: the fixture's three, the cent-priced one, the frozen one and two walks.
+
+   Every field compared: 540 identical. The other 76 are all explained:
+   - 35 on the frozen series (E1): its frozen bars have no reading, so they are no longer candidates.
+   - 33 with a seeded feature: 31 with the kernel algorithm, whose weights reach every candidate, moving in the 4th to
+     5th digit; 2 with the regime algorithm, which picked other neighbours.
+   - 8 with all 95 features: T3's later start leaves 42 fewer candidates.
+
+   `engine-research` compares every feature bar for bar in four modes (every price with a benchmark, no opens, closes
+   only, closes and volume) on five series: 1,700 lines.
+
+   **Batch B against G1.** Node, the Setups Screener's work on a ticker (features, z-scores, candidates and the
+   matching), three series, best of two, the door on against off:
+
+   | Algorithm, features | 900 bars | 2,500 bars |
+   |---|---|---|
+   | k-NN, Classic (6) | +20% | −6% |
+   | k-NN, Kitchen Sink (18) | +6% | +8% |
+   | k-NN, all 95 | −17% | −13% |
+   | kernel, Classic / Kitchen Sink | +14% / +24% | +1% / +5% |
+   | regime, Classic / Kitchen Sink | +9% / −4% | −12% / +5% |
+   | DTW, Classic / Kitchen Sink | −13% / +1% | 0% / 0% |
+
+   - A call's fixed cost is about 0.15 ms against the TypeScript's next to nothing: that is the +20% on 900 bars with
+     six features. Before the fixes above, Kitchen Sink was +50% to +89% and all 95 +88% to +97%.
+   - Every result was the same both ways in this timing: status, matches and the 3-month median.
 5. **→ one-price-source step 5** (Charts' candles gain volume, and the volume indicators turn on).
 6. **Charts-only tools into Go:** §3.3. This replaces the gaps plan's steps 4–6: the same tools, one copy each.
 7. **→ one-price-source steps 6–7.**

@@ -215,26 +215,16 @@ func Lowest(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 }
 
 // rollingExtreme is a NaN-skipping rolling max/min over a window. A window with
-// no finite value is NaN.
+// no finite value is NaN. It reads the sliding high or low (window.go), the value
+// a scan of each window finds (held to the scan by window_test.go).
 func rollingExtreme(x []float64, length int, max bool) []float64 {
 	n := len(x)
-	out := make([]float64, n)
+	out := slidingExtreme(x, length, max)
+	nans := nanCounts(x)
 	for i := 0; i < n; i++ {
-		if i < length-1 {
+		if i < length-1 || nans[i+1]-nans[i+1-length] == length {
 			out[i] = math.NaN()
-			continue
 		}
-		best := math.NaN()
-		for j := i - length + 1; j <= i; j++ {
-			v := x[j]
-			if math.IsNaN(v) {
-				continue
-			}
-			if math.IsNaN(best) || (max && v > best) || (!max && v < best) {
-				best = v
-			}
-		}
-		out[i] = best
 	}
 	return out
 }

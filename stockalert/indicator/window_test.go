@@ -105,6 +105,8 @@ func runFast(f IndicatorFunc, d *OHLCV, p map[string]interface{}) (out []float64
 
 func TestFastWindowsSameBits(t *testing.T) {
 	cases := []fastCase{
+		{"highest", Highest, refHighest, periods("length", 0, 1, 2, 20, 252)},
+		{"lowest", Lowest, refLowest, periods("length", 0, 1, 2, 20, 252)},
 		{"drawdown", Drawdown, refDrawdown, periods("timeperiod", 2, 5, 252)},
 		{"efficiency_ratio", EfficiencyRatio, refEfficiencyRatio, periods("timeperiod", 2, 10)},
 		{"vhf", VHF, refVHF, periods("timeperiod", 2, 28)},

@@ -23,6 +23,8 @@ var recordFuncs = map[string]RecordFunc{
 	"harsi_charts":          HARSICharts,
 	"ma_slope_series":       MASlopeSeries,
 	"trend_template_parts":  TrendTemplateParts,
+	// Similar Setups' features (setup_features.go): one column a feature.
+	"setup_features": SetupFeatures,
 }
 
 // RecordNames lists the record functions.
@@ -34,8 +36,9 @@ func RecordNames() []string {
 	return out
 }
 
-// Records runs the named record function on the bars.
-func Records(name string, data *OHLCV, params map[string]interface{}, extra []float64) ([]float64, int, error) {
+// Records runs the named record function on the bars. A go-talib panic (bars too few for a period) is an error, as
+// the evaluator makes it one: in the browser's engine a panic would stop the engine.
+func Records(name string, data *OHLCV, params map[string]interface{}, extra []float64) (rows []float64, width int, err error) {
 	f, ok := recordFuncs[name]
 	if !ok {
 		return nil, 0, fmt.Errorf("%q draws no records", name)
@@ -43,5 +46,10 @@ func Records(name string, data *OHLCV, params map[string]interface{}, extra []fl
 	if params == nil {
 		params = map[string]interface{}{}
 	}
+	defer func() {
+		if r := recover(); r != nil {
+			rows, width, err = nil, 0, fmt.Errorf("%s panicked (data may be too short): %v", name, r)
+		}
+	}()
 	return f(data, params, extra)
 }

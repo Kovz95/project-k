@@ -1153,3 +1153,35 @@ func refALMA(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	}
 	return out, nil
 }
+
+// refRollingExtreme is rollingExtreme as it was: each window scanned afresh.
+func refRollingExtreme(x []float64, length int, max bool) []float64 {
+	n := len(x)
+	out := make([]float64, n)
+	for i := 0; i < n; i++ {
+		if i < length-1 {
+			out[i] = math.NaN()
+			continue
+		}
+		best := math.NaN()
+		for j := i - length + 1; j <= i; j++ {
+			v := x[j]
+			if math.IsNaN(v) {
+				continue
+			}
+			if math.IsNaN(best) || (max && v > best) || (!max && v < best) {
+				best = v
+			}
+		}
+		out[i] = best
+	}
+	return out
+}
+
+func refHighest(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	return refRollingExtreme(resolveInput(data, params), max(paramInt(params, "length", 14), 1), true), nil
+}
+
+func refLowest(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	return refRollingExtreme(resolveInput(data, params), max(paramInt(params, "length", 14), 1), false), nil
+}

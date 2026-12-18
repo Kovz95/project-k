@@ -34,10 +34,10 @@ import {
   featureMeta,
   timeFeatureMeta,
   featureKeys,
-  computeFeatures,
   computeTimeDim,
   dispatchAlgo,
 } from "@/lib/similarSetupsAlgorithms";
+import { computeFeatures } from "@/lib/engine/charts";
 import { Play as PlayIcon } from "@/lib/icons";
 import { Sparkles, Zap, Loader2, X, AlertCircle } from "lucide-react";
 import { PagePresets } from "@/components/PagePresets";
