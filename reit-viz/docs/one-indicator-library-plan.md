@@ -512,7 +512,16 @@ Also seen, not failures:
        - Live 2026-12-18 03:40 UTC (PR #91). The prod probe found that with the WebAssembly blocked, the server was
          asked and answered but nothing drew: only the Alert indicator's own panes listened for its answer. Every chart
          that draws registry indicators (ChartPane, MiniChart, and the seven pages and panels that use the band renderer) now does,
-         through `useAlertStoreRev`, and a test fails on a new one that doesn't (PR #92).
+         through `useAlertStoreRev`, and a test fails on a new one that doesn't (PR #92, live 04:14 UTC).
+       - Checked on prod:
+         - `what=indicators` before and after: 108 `same` entries, the 39 new ones agreeing on 40 names' bars, with
+           the same few differences as before them.
+         - A probe in Chrome handed 12 of them to Charts on a stock with 4,266 bars. With the engine on, the ten that
+           can draw did (14 lines), and the server was never asked. MFI and Klinger were refused, since prod's candles
+           have no volume, and the panel said why under their rows.
+         - With the WebAssembly blocked, the server drew the same 14 lines in three calls, the same to 1e-9 on every
+           point of their last 150.
+         - Nothing was written. The checker passed 167/167 after each deploy.
 4. **Research pages onto `lib/engine`:**
    - page by page, the 50 copies go;
    - TVA and the other research-only indicators move into Go (L1);
