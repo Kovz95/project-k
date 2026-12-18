@@ -142,6 +142,21 @@ export const CHARTS_CASES: ChartsCase[] = [
   // own OBV and TA-Lib's do, where the MiniChart's started at 0; the line is the same, one higher.
   { name: "computeOBV(closes), from its first value", entry: "obv", run: (b) => ({ line: fromFirst(C.computeOBV(pts(b))) }) },
   { name: "computeVWAP(closes)", entry: "anchored_vwap", run: (b) => ({ line: C.computeVWAP(pts(b)) }) },
+  // Step 4: the research pages' arrays, each under the name and shape of the copy it replaced (lib/rsi, maEngine's
+  // series, gap analysis' ATR, the oscillators' Stochastic and EWO, the Z-Score Optimizer's band position).
+  ...[14, 2].map((p) => ({ name: `wilderRSI(closes, ${p})`, entry: "rsi", run: (b: OhlcBar[]) => ({ line: series(b, C.wilderRSI(b.map((x) => x.close), p)) }) })),
+  ...([["smaSeries", "sma"], ["emaSeries", "ema"], ["wmaSeries", "wma"], ["hmaSeries", "hma"], ["demaSeries", "dema"], ["temaSeries", "tema"], ["kamaSeries", "kama"], ["lsmaSeries", "lsma"], ["slsmaSeries", "slsma"]] as const)
+    .flatMap(([fn, entry]) => [9, 21].map((p) => ({ name: `${fn}(closes, ${p})`, entry, run: (b: OhlcBar[]) => ({ line: series(b, (C[fn] as (v: number[], n: number) => (number | null)[])(b.map((x) => x.close), p)) }) }))),
+  { name: "t3Series(closes, 9)", entry: "t3", run: (b) => ({ line: series(b, C.t3Series(b.map((x) => x.close), 9)) }) },
+  { name: "almaSeries(closes, 21, 0.85, 6)", entry: "alma", run: (b) => ({ line: series(b, C.almaSeries(b.map((x) => x.close), 21, 0.85, 6)) }) },
+  { name: "framaSeries(highs, lows, 16)", entry: "frama", candles: true, run: (b) => ({ line: series(b, C.framaSeries(b.map((x) => x.high), b.map((x) => x.low), 16)) }) },
+  ...[14, 5].map((p) => ({ name: `atrSeries(highs, lows, closes, ${p})`, entry: "atr", candles: true as const, run: (b: OhlcBar[]) => ({ line: series(b, C.atrSeries(b.map((x) => x.high), b.map((x) => x.low), b.map((x) => x.close), p)) }) })),
+  ...([[14, 3, 1], [14, 3, 3], [5, 3, 2]] as const).map(([k, d, sl]) => ({
+    name: `stochSeries(highs, lows, closes, ${k}, ${d}, ${sl})`, entry: "stoch", candles: true as const,
+    run: (b: OhlcBar[]) => { const r = C.stochSeries(b.map((x) => x.high), b.map((x) => x.low), b.map((x) => x.close), k, d, sl); return { k: series(b, r.k), d: series(b, r.d) }; },
+  })),
+  ...([[5, 35], [3, 10]] as const).map(([f, sl]) => ({ name: `ewoSeries(highs, lows, ${f}, ${sl})`, entry: "ewo", candles: true as const, run: (b: OhlcBar[]) => ({ line: series(b, C.ewoSeries(b.map((x) => x.high), b.map((x) => x.low), f, sl)) }) })),
+  ...([[63, 80, 20], [21, 90, 10]] as const).map(([w, hi, lo]) => ({ name: `computePctBandPosition(bars, ${w}, ${hi}, ${lo})`, entry: "pctl_bands", run: (b: OhlcBar[]) => ({ line: C.computePctBandPosition(b, w, hi, lo) }) })),
   // Batch B: TD's marks, MACD S/R's levels and oscillator, MA Slope.
   ...([[0, 0, 0, 0], [0, 0, 0, 1], [0, 1, 0, 0], [1, 0, 0, 1], [0, 0, 1, 0], [1, 0, 1, 0]] as const).map(([so, ag, co, de]) => ({
     name: `computeTDSequential(bars, ${so}, ${ag}, ${co}, ${de})`, entry: co ? "td_combo" : "td_sequential", candles: true as const,
@@ -365,7 +380,7 @@ export type SeriesKind = "daily" | "pair" | "weekly";
  *  difference on one series is that and nothing else. */
 export const CHARTS_KNOWN: { match: RegExp; why: string; allow: (d: CaseDiff, kind: SeriesKind, name: string) => boolean }[] = [
   {
-    match: /^computeMaByType\(closes, \d+, (DEMA|TEMA|KAMA)\)$|^computeMADistance\(bars, \d+, (DEMA|TEMA|KAMA), [01]\)$|^computeMaSlope\(bars, (DEMA|TEMA|KAMA), |^computeADX|^computeMACD/,
+    match: /^computeMaByType\(closes, \d+, (DEMA|TEMA|KAMA)\)$|^(dema|tema|kama)Series\(closes, \d+\)$|^computeMADistance\(bars, \d+, (DEMA|TEMA|KAMA), [01]\)$|^computeMaSlope\(bars, (DEMA|TEMA|KAMA), |^computeADX|^computeMACD/,
     why: "seeded as TA-Lib seeds them, so the early bars differ until the two converge (the list's `start: converge`); " +
       "the gap fades by a few percent a bar, so a short history still shows it in its last bars, fading (DEMA and TEMA " +
       "50: under 1e-8 from 800 bars), a short weekly history never gets there, and KAMA converges slowly where the " +

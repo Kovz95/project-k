@@ -29,7 +29,7 @@ import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { CreateAlertButton } from "@/stock-alerts/viz/create-alert";
 import { trendAlertPrefill } from "@/stock-alerts/viz/trend-prefill";
-import { smaSeries } from "@/lib/maEngine";
+import { smaSeries } from "@/lib/engine/charts";
 import {
   TREND_FRAMES, TREND_TEMPLATE_DEFAULTS, toFrameBars, criterionHeader, criterionLabel,
   type CriterionId, type TrendFrame, type TrendTemplateParams,

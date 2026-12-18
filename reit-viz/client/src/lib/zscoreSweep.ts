@@ -8,6 +8,14 @@ import {
 } from "@/lib/forwardReturns";
 import type { ForwardReturnProfile, SignalSummary, CompositeScore, ReturnBand } from "@/lib/forwardReturns";
 import { yieldMain } from "@/lib/yieldMain";
+import {
+  computeFracDiff, computeIqrPosition, computeMinMaxNorm, computePctBandPosition, computePctileDispersion, computeRankRoc,
+  computeRegResidual, computeRobustZScore, computeRollingPercentile, computeWinsorizedZScore, onSeries,
+} from "@/lib/engine/charts";
+
+const nulls = (n: number): (number | null)[] => new Array<number | null>(n).fill(null);
+const asNaN = (v: (number | null)[]): number[] => v.map((x) => x ?? NaN);
+const scaled = (v: (number | null)[], f: (x: number) => number): (number | null)[] => v.map((x) => (x == null ? null : f(x)));
 
 export const CANDIDATE_WINDOWS = [21, 42, 63, 126, 189, 252, 378, 504, 756, 1260];
 /** Fractional-differencing orders co-swept when the FracDiff pre-transform is
@@ -56,190 +64,75 @@ export function computeRollingZScores(values: number[], window: number): (number
   return result;
 }
 
-/** Fractional differencing (López de Prado, fixed-width) of a series, kept
- *  INDEX-ALIGNED to the input: the first `width-1` warm-up bars are NaN and the
- *  rest hold the frac-diff dot product, so it drops straight into
- *  computeRollingZScores (a NaN-in-window yields a null z there) without
- *  shifting the forward-return indexing against priceValues. Runs on ln(x) when
- *  the series is strictly positive, matching lib/quantIndicators computeFracDiff. */
-export function fracDiffAligned(values: number[], d: number, thresh = 1e-4): number[] {
-  const n = values.length;
-  const out = new Array<number>(n).fill(NaN);
-  if (n < 20 || d <= 0) return out;
-  const x = values.every((v) => v > 0) ? values.map(Math.log) : values;
-  const w: number[] = [1];
-  let k = 1;
-  while (k < n) {
-    const wk = (-w[k - 1] * (d - k + 1)) / k;
-    if (Math.abs(wk) < thresh) break;
-    w.push(wk); k++;
-  }
-  const width = w.length;
-  for (let i = width - 1; i < n; i++) {
-    let dot = 0;
-    for (let j = 0; j < width; j++) dot += w[j] * x[i - j];
-    out[i] = dot;
-  }
-  return out;
+/** Fractional differencing (López de Prado, fixed-width, weights down to 1e-4) of a series, kept INDEX-ALIGNED to the
+ *  input: NaN in the warm-up, so it drops straight into computeRollingZScores (a NaN-in-window yields a null z there)
+ *  without shifting the forward-return indexing against priceValues. Charts' Fractional Difference (the engine's
+ *  frac_diff, lib/engine/charts): on ln(x) when the series is strictly positive. */
+export function fracDiffAligned(values: number[], d: number): number[] {
+  if (values.length < 20 || d <= 0) return new Array<number>(values.length).fill(NaN);
+  return asNaN(onSeries(values, (bars) => computeFracDiff(bars, d)));
 }
 
 export type TransformKind = "none" | "fracdiff" | "robustz" | "detrend" | "minmax" | "pctile" | "pctspread" | "winsorz" | "iqrpos" | "rankroc" | "pctldisp";
 
-/** Linear-interpolated percentile of an ascending-sorted array. */
-export function pctlLin(sorted: number[], p: number): number {
-  const n = sorted.length;
-  if (n === 1) return sorted[0];
-  const rank = (p / 100) * (n - 1), lo = Math.floor(rank), hi = Math.ceil(rank);
-  return lo === hi ? sorted[lo] : sorted[lo] + (rank - lo) * (sorted[hi] - sorted[lo]);
-}
-
-/** Rolling WINSORIZED z-score (clip window to [clipPct,100−clipPct] then raw
- *  value vs clipped mean/σ) — robust standardizer, ±σ crossings. */
+/** Rolling WINSORIZED z-score (clip window to [clipPct,100−clipPct] then raw value vs clipped mean/σ) — robust
+ *  standardizer, ±σ crossings. Charts' Winsorized Z-Score (the engine's winsor_zscore). */
 export function rollingWinsorZ(values: number[], window: number, clipPct = 5): (number | null)[] {
-  const out: (number | null)[] = new Array(values.length).fill(null);
-  if (window < 5) return out;
-  for (let i = window - 1; i < values.length; i++) {
-    const win = values.slice(i - window + 1, i + 1).sort((a, b) => a - b);
-    const loV = pctlLin(win, clipPct), hiV = pctlLin(win, 100 - clipPct);
-    let sum = 0;
-    for (let k = 0; k < window; k++) sum += Math.min(Math.max(win[k], loV), hiV);
-    const mean = sum / window;
-    let ss = 0;
-    for (let k = 0; k < window; k++) { const cv = Math.min(Math.max(win[k], loV), hiV); ss += (cv - mean) ** 2; }
-    const sd = Math.sqrt(ss / window);
-    if (sd > 0) out[i] = (values[i] - mean) / sd;
-  }
-  return out;
+  if (window < 5) return nulls(values.length);
+  return onSeries(values, (bars) => computeWinsorizedZScore(bars, window, clipPct));
 }
 
-/** Rolling IQR position centered so the Tukey fences (Q±1.5·IQR) land at ±2:
- *  ((x−Q1)/IQR·100 − 50)/100. ±2 crossing = a Tukey-fence outlier. */
+/** Rolling IQR position centered so the Tukey fences (Q±1.5·IQR) land at ±2: (IQR position − 50)/100, on Charts'
+ *  IQR Position (the engine's iqr_position). ±2 crossing = a Tukey-fence outlier. */
 export function rollingIqrCentered(values: number[], window: number): (number | null)[] {
-  const out: (number | null)[] = new Array(values.length).fill(null);
-  if (window < 5) return out;
-  for (let i = window - 1; i < values.length; i++) {
-    const win = values.slice(i - window + 1, i + 1).sort((a, b) => a - b);
-    const q1 = pctlLin(win, 25), q3 = pctlLin(win, 75), iqr = q3 - q1;
-    if (iqr > 0) out[i] = (((values[i] - q1) / iqr) * 100 - 50) / 100;
-  }
-  return out;
+  if (window < 5) return nulls(values.length);
+  return scaled(onSeries(values, (bars) => computeIqrPosition(bars, window)), (v) => (v - 50) / 100);
 }
 
-/** Rolling rate-of-change of percentile rank, scaled /25 so a 50-point rank
- *  move ≈ a ±2 crossing. Momentum of the rank itself. */
+/** Rolling rate-of-change of percentile rank, scaled /25 so a 50-point rank move ≈ a ±2 crossing: Charts' Rank Rate
+ *  of Change (the engine's rank_roc). Momentum of the rank itself. */
 export function rollingRankRocSignal(values: number[], window: number, lookback = 10): (number | null)[] {
-  const out: (number | null)[] = new Array(values.length).fill(null);
-  if (window < 5) return out;
-  const rank: (number | null)[] = new Array(values.length).fill(null);
-  for (let i = window - 1; i < values.length; i++) {
-    let below = 0;
-    for (let j = i - window + 1; j <= i; j++) if (values[j] <= values[i]) below++;
-    rank[i] = ((below - 1) / (window - 1)) * 100;
-  }
-  for (let i = window - 1 + lookback; i < values.length; i++) {
-    const a = rank[i], b = rank[i - lookback];
-    if (a != null && b != null) out[i] = (a - b) / 25;
-  }
-  return out;
+  if (window < 5) return nulls(values.length);
+  return scaled(onSeries(values, (bars) => computeRankRoc(bars, window, lookback)), (v) => v / 25);
 }
 
-export const medianOf = (a: number[]): number => {
-  const s = [...a].sort((x, y) => x - y), n = s.length, m = n >> 1;
-  return n % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
-};
-
-/** Rolling ROBUST z-score (median/MAD, ×1.4826 → σ-equivalent), INDEX-ALIGNED
- *  with null warm-up — a drop-in standardizer swap for computeRollingZScores
- *  that keeps the same ±σ crossing thresholds but resists outliers. */
+/** Rolling ROBUST z-score (median/MAD, ×1.4826 → σ-equivalent), INDEX-ALIGNED with null warm-up — a drop-in
+ *  standardizer swap for computeRollingZScores that keeps the same ±σ crossing thresholds but resists outliers.
+ *  Charts' Robust Z-Score (the engine's robust_zscore): 0 where the MAD is 0, where this file's copy had none. */
 export function rollingRobustZ(values: number[], window: number): (number | null)[] {
-  const out: (number | null)[] = new Array(values.length).fill(null);
-  if (window < 3) return out;
-  for (let i = window - 1; i < values.length; i++) {
-    const win = values.slice(i - window + 1, i + 1);
-    const med = medianOf(win);
-    const mad = medianOf(win.map((v) => Math.abs(v - med)));
-    if (mad > 0) out[i] = (values[i] - med) / (1.4826 * mad);
-  }
-  return out;
+  if (window < 3) return nulls(values.length);
+  return onSeries(values, (bars) => computeRobustZScore(bars, window));
 }
 
-/** Rolling regression RESIDUAL (detrend), INDEX-ALIGNED with NaN warm-up:
- *  value minus its local log-linear fit at the current bar, as % deviation when
- *  the series is strictly positive (else raw residual). Feeds the rolling
- *  z-score exactly like fracDiffAligned. */
+/** Rolling regression RESIDUAL (detrend), INDEX-ALIGNED with NaN warm-up: value minus its local log-linear fit at
+ *  the current bar, as % deviation when the series is strictly positive (else raw residual). Feeds the rolling
+ *  z-score exactly like fracDiffAligned. Charts' Regression Residual (the engine's reg_residual). */
 export function regResidAligned(values: number[], window: number): number[] {
-  const n = values.length;
-  const out = new Array<number>(n).fill(NaN);
-  if (window < 10) return out;
-  const isLog = values.every((v) => v > 0);
-  const x = isLog ? values.map(Math.log) : values;
-  const mi = (window - 1) / 2;
-  let varI = 0;
-  for (let k = 0; k < window; k++) varI += (k - mi) ** 2;
-  for (let i = window - 1; i < n; i++) {
-    const from = i - window + 1;
-    let my = 0;
-    for (let k = 0; k < window; k++) my += x[from + k];
-    my /= window;
-    let cov = 0;
-    for (let k = 0; k < window; k++) cov += (k - mi) * (x[from + k] - my);
-    const b = cov / varI;
-    const fitted = my + b * ((window - 1) - mi);
-    const resid = x[i] - fitted;
-    out[i] = isLog ? (Math.exp(resid) - 1) * 100 : resid;
-  }
-  return out;
+  if (window < 10) return new Array<number>(values.length).fill(NaN);
+  return asNaN(onSeries(values, (bars) => computeRegResidual(bars, window)));
 }
 
-/** Rolling MIN-MAX position within the window, CENTERED and rescaled to a ±σ-like
- *  axis: 0..100 → −2..+2 ((mm−50)/25). Lets the bounded range oscillator reuse the
+/** Rolling MIN-MAX position within the window, CENTERED and rescaled to a ±σ-like axis: 0..100 → −2..+2
+ *  ((mm−50)/25), on Charts' Min-Max Position (the engine's minmax_norm). Lets the bounded range oscillator reuse the
  *  optimizer's ±threshold crossing logic — ±2 = range extremes, ±1 = 25/75. */
 export function rollingMinMaxCentered(values: number[], window: number): (number | null)[] {
-  const out: (number | null)[] = new Array(values.length).fill(null);
-  if (window < 2) return out;
-  for (let i = window - 1; i < values.length; i++) {
-    let lo = Infinity, hi = -Infinity;
-    for (let j = i - window + 1; j <= i; j++) { if (values[j] < lo) lo = values[j]; if (values[j] > hi) hi = values[j]; }
-    if (hi > lo) out[i] = (((values[i] - lo) / (hi - lo)) * 100 - 50) / 25;
-  }
-  return out;
+  if (window < 2) return nulls(values.length);
+  return scaled(onSeries(values, (bars) => computeMinMaxNorm(bars, window)), (v) => (v - 50) / 25);
 }
 
-/** Rolling PERCENTILE rank (0–100) of the current value within its window,
- *  CENTERED to a ±σ-like axis ((pct−50)/25). The RANK-position cousin of
- *  min-max's linear position — resistant to outliers stretching the range. */
+/** Rolling PERCENTILE rank (0–100) of the current value within its window, CENTERED to a ±σ-like axis ((pct−50)/25),
+ *  on Charts' Percent Rank (the engine's percent_rank). The RANK-position cousin of min-max's linear position. */
 export function rollingPercentileCentered(values: number[], window: number): (number | null)[] {
-  const out: (number | null)[] = new Array(values.length).fill(null);
-  if (window < 5) return out;
-  for (let i = window - 1; i < values.length; i++) {
-    let below = 0;
-    for (let j = i - window + 1; j <= i; j++) if (values[j] <= values[i]) below++;
-    out[i] = (((below - 1) / (window - 1)) * 100 - 50) / 25;
-  }
-  return out;
+  if (window < 5) return nulls(values.length);
+  return scaled(onSeries(values, (bars) => computeRollingPercentile(bars, window)), (v) => (v - 50) / 25);
 }
 
-/** Rolling PERCENTILE-BAND position (winsorized min-max): position of the value
- *  within its [loPct, hiPct] band, CENTERED to a ±σ-like axis ((pos−50)/25).
- *  Outlier-robust vs min-max — a single spike can't stretch the band. */
+/** Rolling PERCENTILE-BAND position (winsorized min-max): position of the value within its [loPct, hiPct] band,
+ *  CENTERED to a ±σ-like axis ((pos−50)/25), on the engine's percentile lines (lib/engine/charts
+ *  computePctBandPosition). Outlier-robust vs min-max — a single spike can't stretch the band. */
 export function rollingPctBandCentered(values: number[], window: number, hiPct = 80, loPct = 20): (number | null)[] {
-  const out: (number | null)[] = new Array(values.length).fill(null);
-  if (window < 5) return out;
-  const pctl = (sorted: number[], p: number): number => {
-    const n = sorted.length;
-    if (n === 1) return sorted[0];
-    const rank = (p / 100) * (n - 1), lo = Math.floor(rank), hi = Math.ceil(rank);
-    return lo === hi ? sorted[lo] : sorted[lo] + (rank - lo) * (sorted[hi] - sorted[lo]);
-  };
-  for (let i = window - 1; i < values.length; i++) {
-    const win = values.slice(i - window + 1, i + 1).sort((a, b) => a - b);
-    const lo = pctl(win, loPct), hi = pctl(win, hiPct);
-    if (hi > lo) {
-      const pos = Math.max(0, Math.min(1, (values[i] - lo) / (hi - lo))) * 100;
-      out[i] = (pos - 50) / 25;
-    }
-  }
-  return out;
+  if (window < 5) return nulls(values.length);
+  return scaled(onSeries(values, (bars) => computePctBandPosition(bars, window, hiPct, loPct)), (v) => (v - 50) / 25);
 }
 
 /** Rolling z-score of the inter-percentile DISPERSION (P90−P10 as % of median):
@@ -251,12 +144,8 @@ export function rollingDispersionZ(values: number[], window: number): (number | 
   const n = values.length;
   const out: (number | null)[] = new Array(n).fill(null);
   if (window < 5) return out;
-  const disp = new Array<number>(n).fill(NaN);
-  for (let i = window - 1; i < n; i++) {
-    const win = values.slice(i - window + 1, i + 1).sort((a, b) => a - b);
-    const hi = pctlLin(win, 90), lo = pctlLin(win, 10), med = pctlLin(win, 50);
-    disp[i] = med > 0 ? ((hi - lo) / med) * 100 : hi - lo;
-  }
+  // The dispersion is Charts' Percentile Dispersion (the engine's pctl_dispersion); its z-score is this optimizer's.
+  const disp = asNaN(onSeries(values, (bars) => computePctileDispersion(bars, window, 90, 10)));
   for (let i = 2 * (window - 1); i < n; i++) {
     let sum = 0, cnt = 0;
     for (let j = i - window + 1; j <= i; j++) if (Number.isFinite(disp[j])) { sum += disp[j]; cnt++; }

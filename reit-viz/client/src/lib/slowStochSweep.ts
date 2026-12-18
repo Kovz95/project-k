@@ -8,6 +8,7 @@ import {
   computeCompositeScore,
 } from "@/lib/forwardReturns";
 import type { ForwardReturnProfile, SignalSummary, CompositeScore } from "@/lib/forwardReturns";
+import { stochSeries } from "@/lib/engine/charts";
 
 // ── Types ──
 
@@ -90,6 +91,8 @@ export function countCombos(grid: StochGrid, kind: SignalKind): number {
 
 // ── Stochastic calculation ──
 
+/** Slow Stochastic %K and %D: Charts' (the engine's stoch_k / stoch_d, lib/engine/charts). None where the range
+ *  hasn't moved (E1), as this copy had; %K starts with %D, TA-Lib's warm-up. */
 export function computeSlowStoch(
   closes: number[],
   highs: number[],
@@ -98,34 +101,8 @@ export function computeSlowStoch(
   smoothK: number,
   smoothD: number
 ): { slowK: (number | null)[]; slowD: (number | null)[] } {
-  const n = closes.length;
-  const rawK: (number | null)[] = new Array(n).fill(null);
-  for (let i = kLength - 1; i < n; i++) {
-    let lo = lows[i], hi = highs[i];
-    for (let j = i - kLength + 1; j <= i; j++) {
-      if (lows[j] < lo) lo = lows[j];
-      if (highs[j] > hi) hi = highs[j];
-    }
-    const range = hi - lo;
-    rawK[i] = range === 0 ? null : (100 * (closes[i] - lo)) / range;
-  }
-  const slowK: (number | null)[] = new Array(n).fill(null);
-  for (let i = smoothK - 1; i < n; i++) {
-    let sum = 0, cnt = 0;
-    for (let j = i - smoothK + 1; j <= i; j++) {
-      if (rawK[j] !== null) { sum += rawK[j] as number; cnt++; }
-    }
-    if (cnt === smoothK) slowK[i] = sum / smoothK;
-  }
-  const slowD: (number | null)[] = new Array(n).fill(null);
-  for (let i = smoothD - 1; i < n; i++) {
-    let sum = 0, cnt = 0;
-    for (let j = i - smoothD + 1; j <= i; j++) {
-      if (slowK[j] !== null) { sum += slowK[j] as number; cnt++; }
-    }
-    if (cnt === smoothD) slowD[i] = sum / smoothD;
-  }
-  return { slowK, slowD };
+  const { k, d } = stochSeries(highs, lows, closes, kLength, smoothD, smoothK);
+  return { slowK: k, slowD: d };
 }
 
 // ── Signal generators ──

@@ -5,12 +5,13 @@
 //        { type: "row", a }
 //   out: { type: "row", a, rows: PairResult[] } | { type: "error", a, error }
 import { scannerPairRow, type ScannerPoint } from "@/lib/scannerPairRow";
+import { onEngine } from "@/lib/engine/worker";
 
 let tickers: string[] = [];
 let classes: string[] = [];
 let points: ScannerPoint[][] = [];
 
-self.onmessage = (e: MessageEvent) => {
+self.onmessage = onEngine((e: MessageEvent) => {
   const msg = e.data;
   if (msg?.type === "init") {
     tickers = msg.tickers;
@@ -27,4 +28,4 @@ self.onmessage = (e: MessageEvent) => {
   } catch (err: any) {
     (self as any).postMessage({ type: "error", a, error: err?.message ?? String(err) });
   }
-};
+});

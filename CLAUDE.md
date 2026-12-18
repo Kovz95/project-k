@@ -437,6 +437,10 @@ Part 3 computes the Alert indicator in the browser (3a) and makes the 39 indicat
   `engineBatchCloses`. A batch is sent in parts of `BATCH_VALUES`; with `onError`, a series the engine can't compute is
   NaN. Start the engine once per thread: `engineReady()` (`./browser`) in the browser and workers, `engineReadyNode()`
   (`server/engine.ts`) in Node. Its heap is capped at 40 MB a thread.
+- `engineSeries` writes the expression and bars into the engine's own memory and calls `vizSeriesIO` (`go:wasmexport`
+  in `engine_js.go`; `vizIO` gives the buffer). No `js.Value` per call: a short series costs about 6 µs, not 23. A
+  build without those exports falls back to `vizEngineSeries`. Node looks for `ENGINE_WASM`, then `dist/engine.wasm`,
+  then the client's: a stale `dist/` copy is what a local script measures unless `ENGINE_WASM` is set.
 - A frozen price has no reading in the engine (E1, `stockalert/indicator/frozen.go`; live in alerts since 2026-12-17).
   Charts leaves a gap there for what it draws with the engine; the rest (step 3 part 2) still holds a value.
 - **Charts on the engine** (step 3): `client/src/lib/engine/charts.ts` is Charts' door.
@@ -444,9 +448,24 @@ Part 3 computes the Alert indicator in the browser (3a) and makes the 39 indicat
     `candleIndicators.ts`, `maEngine.ts`, `harsi.ts`, `harsiAlert.ts`, `trendTemplate.ts`; Indicator Response's are
     `responseAnalogLine` and `responseAnalogDetailOnBars`). Each gives the engine's line when `chartsEngine(true)` is on in that thread,
     else the TypeScript's.
-  - Only the browser's main thread turns it on: `main.tsx` → `chartsBoot.ts`. The first render waits for it at most
+  - The browser's main thread turns it on in `main.tsx` → `chartsBoot.ts`. The first render waits for it at most
     0.5 s; a chart drawn before redraws through `chartsRev.ts`'s `useChartsEngineRev`.
-  - Server jobs and workers (Daily Ranks among them) stay on the TypeScript until step 4.
+  - **Research (step 4 part 1):** research code computes every indicator through the door too, never with a copy of
+    its own or Charts' TypeScript.
+    - A research worker wraps its handler in `onEngine(...)` (`lib/engine/worker.ts`): the engine starts there once,
+      before the first job.
+    - A server job that reaches the door calls `engineOnNode()` (`server/engine.ts`) first: screen alerts, Setups' log,
+      Vs models, and Chart says (its worker and its on-demand reading).
+    - The Pair Rank family stays on the TypeScript until part 3 (R1): `pairRank.ts`, `pairRankPipe.ts`,
+      `indicatorCompute.ts`, Pair Rank's workers, and Daily and Direction Ranks' server workers.
+    - What stays the page's own: arithmetic on a reading (a rescale, a centring, a shift), and statistics with their
+      own definitions (population-σ z-scores, correlations, trailing percentiles, returns).
+    - The door reads a series as Charts does, both ways: an MA averages the values a series has (an RSI's warm-up and
+      E1's holes are left out), a series is read from its first value, and an MA longer than the series has no reading
+      (the engine isn't asked).
+    - `scripts/engine-research.test.ts` fails on any of these: an import of Charts' TypeScript, an indicator formula
+      outside the door, or a worker or job that reaches the door without turning the engine on. Each exception there
+      says why.
   - ChartPane, MiniChart, `indicatorRegistry.ts` and `bandIndicators.ts` import from it; a source test fails on the old
     imports.
   - Tests: `engine-charts` runs 285 calls on the fixture's series. Every difference must be a warm-up, E1, or listed
@@ -485,7 +504,8 @@ Part 3 computes the Alert indicator in the browser (3a) and makes the 39 indicat
   `useAlertStoreRev(...)` (`lib/indicatorInstances.ts`) in its drawing effect's dependencies (`engine-indicators` fails
   on one that doesn't).
 - Tests: `npx tsx --tsconfig tsconfig.json --test scripts/engine.test.ts`, which holds the WebAssembly build to the parity
-  fixture, `scripts/engine-charts.test.ts`, and `scripts/engine-indicators.test.ts` (the engine's own indicators).
+  fixture, `scripts/engine-charts.test.ts`, `scripts/engine-indicators.test.ts` (the engine's own indicators), and
+  `scripts/engine-research.test.ts` (the research pages).
 - Check on prod: `verify-prod.yml what=indicators` (`scripts/indicators-check.ts`; `--local` runs on the fixture's
   bars). It compares Charts' TypeScript with the engine on prod's bars, the parity fixture's expressions and then
   Charts' own calls, and prints counts only.

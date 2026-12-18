@@ -1,6 +1,6 @@
 // One name's Scanner signals and buckets, moved verbatim out of scannerEngine so
 // the replay worker can load them without that file's app imports.
-import { wilderRSI } from "@/lib/rsi";
+import { smaSeries, wilderRSI } from "@/lib/engine/charts";
 import { barKey, isPeriodComplete } from "@shared/barMode";
 import { holidayCalendarFor, type HolidayFn } from "@shared/usMarketCalendar";
 import { tradeEdge, edgeEvidence, upShare } from "@/lib/tradeEdge";
@@ -27,15 +27,9 @@ export function rollingZScore(values: number[], window: number): (number | null)
   return out;
 }
 
+/** Rolling simple mean: Charts' SMA (the engine's, lib/engine/charts). */
 export function rollingMean(values: number[], window: number): (number | null)[] {
-  const out = new Array<number | null>(values.length).fill(null);
-  let sum = 0;
-  for (let i = 0; i < values.length; i++) {
-    sum += values[i];
-    if (i >= window) sum -= values[i - window];
-    if (i >= window - 1) out[i] = sum / window;
-  }
-  return out;
+  return smaSeries(values, window);
 }
 
 /** Wilder RSI (lib/rsi — same values as the chart's RSI pane). */

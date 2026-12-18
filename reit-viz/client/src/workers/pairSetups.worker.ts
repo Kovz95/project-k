@@ -11,6 +11,7 @@ import { loadBars, type BarRow } from "@/lib/yahooBars";
 import { runPairSetups, type SetupsBarRow } from "@/lib/pairSetupsRun";
 import type { SetupsCfg } from "@/lib/pairSetups";
 import type { Aggregation } from "@/lib/pairRank";
+import { onEngine } from "@/lib/engine/worker";
 
 const post = (m: unknown) => (self as any).postMessage(m);
 
@@ -31,7 +32,7 @@ function trimPartial(row: BarRow, cutoffToday: string, today: string): BarRow {
   return out;
 }
 
-self.onmessage = async (e: MessageEvent) => {
+self.onmessage = onEngine(async (e: MessageEvent) => {
   const msg = e.data as { type: string; legs: string[]; origin: string; market: string | null; cfg?: SetupsCfg; zMin?: number; aggregation?: Aggregation };
   if (msg?.type !== "run") return;
   try {
@@ -55,4 +56,4 @@ self.onmessage = async (e: MessageEvent) => {
   } catch (err: any) {
     post({ type: "error", error: String(err?.message ?? err) });
   }
-};
+});

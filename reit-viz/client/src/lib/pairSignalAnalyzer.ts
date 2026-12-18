@@ -1,4 +1,4 @@
-import { wilderRSI } from "@/lib/rsi";
+import { wilderRSI } from "@/lib/engine/charts";
 import { tradeEdge, edgeEvidence, upShare } from "@/lib/tradeEdge";
 /**
  * pairSignalAnalyzer — Single-ticker and pair signal analysis
@@ -223,18 +223,6 @@ function rollingZScore(values: number[], window: number): (number | null)[] {
     const variance = Math.max(0, sum2 / window - mean * mean);
     const std = Math.sqrt(variance);
     out[i] = std === 0 ? 0 : (values[i] - mean) / std;
-  }
-  return out;
-}
-
-/** Rolling simple mean over `window` bars. */
-function rollingMean(values: number[], window: number): (number | null)[] {
-  const out = new Array<number | null>(values.length).fill(null);
-  let sum = 0;
-  for (let i = 0; i < values.length; i++) {
-    sum += values[i];
-    if (i >= window) sum -= values[i - window];
-    if (i >= window - 1) out[i] = sum / window;
   }
   return out;
 }

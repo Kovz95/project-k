@@ -18,6 +18,7 @@ import { resolvePriceSymbol, readCachedPrices, fetchYahooPricesPaced } from "../
 import { displaySymbolOf } from "@shared/priceSymbol";
 import { nyClock, isNyseTradingDay } from "@shared/usMarketCalendar";
 import { directionNow, type DirReading, type DirRecord } from "@/lib/absDirection";
+import { engineOnNode } from "../engine";
 import type { AbsDirInput, AbsDirOutput } from "./worker";
 
 /** [score, parts, bars held, date read, 1 = workbook name] */
@@ -138,7 +139,10 @@ async function readingFor(sym: string): Promise<DirReading | null> {
     const p = readCachedPrices(sym, 2 * 86400_000) ?? (await fetchYahooPricesPaced(sym));
     const o = { dates: [] as string[], closes: [] as number[], highs: [] as number[], lows: [] as number[] };
     for (let i = 0; i < (p?.dates?.length ?? 0); i++) { const v = p.closes[i]; if (!(v > 0)) continue; o.dates.push(p.dates[i]); o.closes.push(v); o.highs.push(p.highs?.[i] ?? v); o.lows.push(p.lows?.[i] ?? v); }
-    if (o.closes.length >= 300) r = directionNow(o);
+    if (o.closes.length >= 300) {
+      await engineOnNode(); // as the nightly worker computes it (MACD S/R's breaks on the engine)
+      r = directionNow(o);
+    }
   } catch { /* no prices */ }
   onDemand.set(sym, { at: Date.now(), r });
   return r;

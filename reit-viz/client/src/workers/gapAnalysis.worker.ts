@@ -5,8 +5,9 @@
 //   in:  { type: "detect", sym, bars: GapBars, opts: GapOpts }
 //   out: { type: "result", result: GapEvent[] } | { type: "error", error }
 import { detectGaps } from "@/lib/gapAnalysis";
+import { onEngine } from "@/lib/engine/worker";
 
-self.onmessage = (e: MessageEvent) => {
+self.onmessage = onEngine((e: MessageEvent) => {
   const msg = e.data;
   if (!msg) return;
   try {
@@ -15,4 +16,4 @@ self.onmessage = (e: MessageEvent) => {
   } catch (err: any) {
     (self as any).postMessage({ type: "error", error: err?.message ?? String(err) });
   }
-};
+});

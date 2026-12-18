@@ -23,7 +23,7 @@ const CSS_COLS = {
   distance: { label: "Similarity distance", hint: { does: "Distance between that date's signal z-scores and today's.", read: "Lower = more similar." } },
   fwd1M: CSS_FWD("1M"), fwd3M: CSS_FWD("3M"), fwd6M: CSS_FWD("6M"), fwd1Y: CSS_FWD("1Y"),
 };
-import { wilderRSI } from "@/lib/rsi";
+import { computeRealizedVol, onSeries, wilderRSI } from "@/lib/engine/charts";
 import { barKey, isPeriodComplete } from "@shared/barMode";
 import { holidayCalendarFor, type HolidayFn } from "@shared/usMarketCalendar";
 
@@ -96,32 +96,11 @@ function trailingReturn(values: number[], period: number): number[] {
 }
 
 /** Annualized realized volatility from log returns over `window` (bundle wqe). */
+/** Annualized σ of the log returns (population): Charts' Realized Vol (the engine's hist_vol, sample σ in percent)
+ *  rescaled by √((n−1)/n) ÷ 100, which is this panel's number exactly; NaN where there is none. */
 function realizedVolatility(values: number[], window: number, perYear = 252): number[] {
-  const out = new Array(values.length).fill(NaN);
-  const logReturns = new Array(values.length).fill(NaN);
-  for (let i = 1; i < values.length; i++) {
-    if (values[i - 1] > 0 && values[i] > 0) {
-      logReturns[i] = Math.log(values[i] / values[i - 1]);
-    }
-  }
-  for (let i = window; i < values.length; i++) {
-    let sum = 0;
-    let count = 0;
-    for (let j = i - window + 1; j <= i; j++) {
-      if (Number.isFinite(logReturns[j])) {
-        sum += logReturns[j];
-        count++;
-      }
-    }
-    if (count < window) continue;
-    sum /= count;
-    let variance = 0;
-    for (let j = i - window + 1; j <= i; j++) {
-      variance += (logReturns[j] - sum) ** 2;
-    }
-    out[i] = Math.sqrt((variance / count) * perYear);
-  }
-  return out;
+  const k = Math.sqrt((window - 1) / window) / 100;
+  return onSeries(values, (bars) => computeRealizedVol(bars, window, perYear)).map((v) => (v == null ? NaN : v * k));
 }
 
 /** Wilder RSI over `period` (bundle Sqe). */

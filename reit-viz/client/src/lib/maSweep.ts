@@ -5,10 +5,8 @@ import { computeForwardProfile, summarizeSignals, computeCompositeScore } from "
 import type { ForwardReturnProfile, ReturnBand } from "@/lib/forwardReturns";
 import { mapWeeklyIndexToDaily } from "@/lib/weeklyDownsample";
 import { yieldMain } from "@/lib/yieldMain";
-import {
-  smaSeries, emaSeries, hmaSeries, wmaSeries, kamaSeries, framaSeries, t3Series, almaSeries, lsmaSeries, slsmaSeries,
-  computeMaByType, type MaType, type MaOptions,
-} from "@/lib/maEngine";
+import { type MaType, type MaOptions } from "@/lib/maEngine";
+import { smaSeries, emaSeries, hmaSeries, wmaSeries, kamaSeries, framaSeries, t3Series, almaSeries, lsmaSeries, slsmaSeries, computeMaByType, wilderRSI } from "@/lib/engine/charts";
 
 // ── Slope/Curvature signal families ──
 
@@ -183,35 +181,10 @@ export function rocTransform(arr: number[], lookback: number): number[] {
   return out;
 }
 
+/** Wilder's RSI of the series: Charts' (the engine's, lib/engine/charts), NaN where there is none. A price that hasn't
+ *  moved for `period` bars has none (E1), where this copy read 100 (or 0 with no gains); a missing value is skipped. */
 export function rsiTransform(arr: number[], period: number): number[] {
-  const n = arr.length;
-  const out = new Array(n).fill(NaN);
-  if (period < 1 || n < period + 1) return out;
-  let gain = 0;
-  let loss = 0;
-  for (let i = 1; i <= period; i++) {
-    const d = arr[i] - arr[i - 1];
-    if (Number.isFinite(d)) {
-      if (d > 0) gain += d;
-      else loss += -d;
-    }
-  }
-  gain /= period;
-  loss /= period;
-  out[period] = loss === 0 ? 100 : gain === 0 ? 0 : 100 - 100 / (1 + gain / loss);
-  for (let i = period + 1; i < n; i++) {
-    const d = arr[i] - arr[i - 1];
-    if (!Number.isFinite(d)) {
-      out[i] = out[i - 1];
-      continue;
-    }
-    const up = d > 0 ? d : 0;
-    const dn = d < 0 ? -d : 0;
-    gain = (gain * (period - 1) + up) / period;
-    loss = (loss * (period - 1) + dn) / period;
-    out[i] = loss === 0 ? 100 : gain === 0 ? 0 : 100 - 100 / (1 + gain / loss);
-  }
-  return out;
+  return wilderRSI(arr, period).map((v) => v ?? NaN);
 }
 
 export function momentumTransform(arr: number[], period: number): number[] {

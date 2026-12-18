@@ -4,7 +4,8 @@
 // three axes — hug, support/resistance, and trend-regime — for the "Find Best MA"
 // optimizer panel.
 
-import { MA_TYPES, computeMaByType, type MaType } from "@/lib/maEngine";
+import { MA_TYPES, type MaType } from "@/lib/maEngine";
+import { computeMaByType } from "@/lib/engine/charts";
 import { getMetricSeries } from "@/lib/dataService";
 
 export type { MaType };

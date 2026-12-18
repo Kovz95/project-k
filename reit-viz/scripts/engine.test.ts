@@ -120,6 +120,41 @@ test("closes alone are bars whose open, high and low are the close, with no volu
   }
 });
 
+// engineSeries passes its bars through the engine's own memory (vizSeriesIO): the same lines and errors as the
+// js.FuncOf door it replaced (vizEngineSeries), also when the buffer grows and a call after it is shorter.
+test("a series through the engine's memory is what vizEngineSeries gives", () => {
+  const old = (globalThis as any).vizEngineSeries as (e: string, b: Uint8Array, n: number, o: Uint8Array) => string | null;
+  const viaOld = (e: string, bars: EngineBars | number[]) => {
+    const n = Array.isArray(bars) ? bars.length : bars.close.length;
+    const cols = Array.isArray(bars) ? [bars] : [bars.open, bars.high, bars.low, bars.close, bars.volume];
+    const f = new Float64Array(cols.length * n);
+    cols.forEach((c, k) => f.set(c as ArrayLike<number>, k * n));
+    const out = new Float64Array(n);
+    const err = old(e, new Uint8Array(f.buffer), n, new Uint8Array(out.buffer));
+    if (err) throw new Error(`${e}: ${err}`);
+    return out;
+  };
+  const long: EngineBars = { open: [], high: [], low: [], close: [], volume: [] } as unknown as EngineBars;
+  for (let r = 0; r < 5; r++) for (const s of bridge) { // 13,500 bars: more than any chart, so the buffer grows
+    const b = barsOf(s);
+    for (const k of ["open", "high", "low", "close", "volume"] as const) (long[k] as number[]).push(...(b[k] as number[]));
+  }
+  const short = barsOf(bridge[2]);
+  const tiny = { ...short, open: short.open.slice(0, 30), high: short.high.slice(0, 30), low: short.low.slice(0, 30), close: short.close.slice(0, 30), volume: short.volume.slice(0, 30) };
+  for (const bars of [barsOf(bridge[0]), long, tiny, short]) {
+    for (const e of ["sma(20)", "rsi(14)", "atr(14)", "stoch_k(14, 3, 3)", "kama(length=10)", "zscore(rsi(14), lookback=20)", "mfi(14)", "close", "volume"]) {
+      assert.ok(same(engineSeries(e, bars), viaOld(e, bars)), `${e} on ${bars.close.length} bars`);
+      const closes = Array.from(bars.close as ArrayLike<number>);
+      assert.ok(same(engineSeries(e, closes), viaOld(e, closes)), `${e} on ${closes.length} closes`);
+    }
+  }
+  for (const e of ["nope(3)", "sma(20) + 1", "sma(200)"]) {
+    const why = (f: () => unknown) => { try { f(); return "none"; } catch (x) { return (x as Error).message; } };
+    assert.equal(why(() => engineSeries(e, tiny)), why(() => viaOld(e, tiny)), e);
+  }
+  assert.deepEqual(Array.from(engineSeries("sma(2)", [])), []);
+});
+
 test("a line is the engine's series, null where it has no reading", () => {
   const bars = barsOf(bridge[1]);
   const s = engineSeries("sma(20)", bars);

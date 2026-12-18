@@ -8,13 +8,14 @@ import { sliceDateRange } from "@/lib/sliceDateRange";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { isBasketTicker, extractBasketId } from "@/lib/basketUtils";
 import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
-import { computeMa } from "@/lib/computeMa";
+import { computeAllMAs } from "@/lib/maUtils";
 import { d as detectSRLevels } from "@/components/SupportResistance";
 import { d as detectTrendlines } from "@/lib/trendlines";
 import { g as getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { detectChartPatterns } from "@/lib/detectChartPatterns";
 import { patternBreakouts, lastCross, lineBreak, selectKeyLevels, selectKeyPatterns, patternBounds, patternTrigger } from "@/lib/keyTechnicals";
-import { computeMacdSr, macdSrLevelStrength, type MacdSrConfig, type MacdSrLevel } from "@/lib/macdSrLevels";
+import { macdSrLevelStrength, type MacdSrConfig, type MacdSrLevel } from "@/lib/macdSrLevels";
+import { barsByIndex, byBar, computeBollingerBands, computeDonchian, computeMacdSr, pointsByIndex } from "@/lib/engine/charts";
 import { loadSignalSeries } from "@/lib/signalSeries";
 import { densityGate } from "@shared/metricDensity";
 
@@ -98,7 +99,9 @@ export function getLevelSeries(
     return new Array(len).fill(level.price);
   }
   if (level.type === "ma" && level.maType && level.maPeriod) {
-    return computeMa(data.closes, level.maPeriod, level.maType);
+    // The line the level was found on (lib/srLevels): Charts' MA of this type. The old copy here knew only "sma",
+    // "ema" and "wma", never the names levels carry ("SMA"…), so an MA level had no line.
+    return computeAllMAs(data.closes, level.maPeriod, level.maType, { highs: data.highs, lows: data.lows });
   }
   return new Array(len).fill(null);
 }
@@ -113,47 +116,7 @@ export function getLevelLabel(level: any): string {
   return "Horizontal";
 }
 
-// ─── Helpers (breakout detection — Donchian / squeeze / volume surge) ─────────
-
-/**
- * For each index t, the max (isMax) or min of arr[t-N .. t-1] (the PRIOR N bars,
- * excluding t itself). NaN while the window isn't full (t < N). Monotonic deque,
- * O(n).
- */
-export function rollingExtremePrior(arr: number[], N: number, isMax: boolean): number[] {
-  const n = arr.length;
-  const out = new Array<number>(n).fill(NaN);
-  const deque: number[] = []; // indices with monotonically decreasing (max) / increasing (min) values
-  for (let i = 0; i < n; i++) {
-    const j = i - 1;
-    if (j >= 0 && Number.isFinite(arr[j])) {
-      while (deque.length && (isMax ? arr[deque[deque.length - 1]] <= arr[j] : arr[deque[deque.length - 1]] >= arr[j])) deque.pop();
-      deque.push(j);
-    }
-    while (deque.length && deque[0] < i - N) deque.shift();
-    if (i >= N && deque.length) out[i] = arr[deque[0]];
-  }
-  return out;
-}
-
-/** Rolling mean + population std of the trailing `w` bars (inclusive of t). NaN while t < w-1. */
-export function rollingMeanStd(values: number[], w: number): { mean: number[]; sd: number[] } {
-  const n = values.length;
-  const mean = new Array<number>(n).fill(NaN);
-  const sd = new Array<number>(n).fill(NaN);
-  let sum = 0, sumSq = 0;
-  for (let i = 0; i < n; i++) {
-    const v = values[i];
-    sum += v; sumSq += v * v;
-    if (i >= w) { const o = values[i - w]; sum -= o; sumSq -= o * o; }
-    if (i >= w - 1 && Number.isFinite(sum)) {
-      const m = sum / w;
-      mean[i] = m;
-      sd[i] = Math.sqrt(Math.max(0, sumSq / w - m * m));
-    }
-  }
-  return { mean, sd };
-}
+// ─── Helpers (breakout detection: volume surge) ─────────
 
 /** Volume at idx ÷ average of the prior ≤20 bars' volumes. Null when volume data is missing/zero. */
 export function volumeRatioAt(volumes: number[] | undefined, idx: number): number | null {
@@ -386,8 +349,11 @@ export async function scanLevelsItem(
       for (const N of donchianNs) {
         if (!Number.isFinite(N) || N < 2 || barCount <= N + 1) continue;
         const label = `${N}d`;
-        const priorHigh = rollingExtremePrior(highs, N, true);
-        const priorLow = rollingExtremePrior(lows, N, false);
+        // The N bars before each bar: Charts' Donchian channel one bar back.
+        const dc = computeDonchian(barsByIndex(highs, lows, closes), N);
+        const upper = byBar(barCount, dc.upper), lower = byBar(barCount, dc.lower);
+        const priorHigh = upper.map((_, t) => (t > 0 ? upper[t - 1] ?? NaN : NaN));
+        const priorLow = lower.map((_, t) => (t > 0 ? lower[t - 1] ?? NaN : NaN));
         for (let lb = 0; lb < effectiveLookback; lb++) {
           const t = barCount - 1 - lb;
           if (t < N + 1) break;
@@ -410,8 +376,10 @@ export async function scanLevelsItem(
 
     // Squeeze → expansion (Bollinger bandwidth compression then band break)
     if (scanSqueeze && barCount >= 60) {
-      const { mean: sma20, sd: sd20 } = rollingMeanStd(closes, 20);
-      const bw = closes.map((_, t) => (Number.isFinite(sma20[t]) && sma20[t] > 0 && Number.isFinite(sd20[t]) ? (4 * sd20[t]) / sma20[t] : NaN));
+      // Charts' Bollinger bands (20, 2): the bandwidth is their width over the middle.
+      const bb = computeBollingerBands(pointsByIndex(closes), 20, 2);
+      const mid = byBar(barCount, bb.basis), upper = byBar(barCount, bb.upper), lower = byBar(barCount, bb.lower);
+      const bw = closes.map((_, t) => { const m = mid[t], u = upper[t], l = lower[t]; return m != null && m > 0 && u != null && l != null ? (u - l) / m : NaN; });
       const bwPct = new Array<number>(barCount).fill(NaN);
       for (let t = 0; t < barCount; t++) {
         if (!Number.isFinite(bw[t])) continue;
@@ -423,8 +391,8 @@ export async function scanLevelsItem(
       for (let lb = 0; lb < effectiveLookback; lb++) {
         const t = barCount - 1 - lb;
         if (t < 20) break;
-        const upBand = sma20[t] + 2 * sd20[t];
-        const dnBand = sma20[t] - 2 * sd20[t];
+        const upBand = upper[t] ?? NaN;
+        const dnBand = lower[t] ?? NaN;
         if (!Number.isFinite(upBand) || !Number.isFinite(dnBand)) continue;
         let hadSqueeze = false, minPct = 100;
         for (let s = Math.max(0, t - 10); s <= t - 1; s++) {

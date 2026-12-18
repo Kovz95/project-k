@@ -12,9 +12,9 @@
 //
 // Antisymmetry: every feature is signed toward leg A and flips sign when the legs are
 // swapped (f(B,A) = −f(A,B)); the model has no intercept, so the predicted edge does too.
-import { computeMaByType, type MaType } from "./maEngine";
-import { computeADX, type OhlcBar } from "./indicators";
-import { harsiCompute } from "./harsi";
+import { type MaType } from "./maEngine";
+import { computeMaByType, computeADX, harsiCompute } from "@/lib/engine/charts";
+import { type OhlcBar } from "./indicators";
 import { isoWeekOf, weeklyBarsFromDaily, projectCompletedWeeks } from "./completedWeeks";
 
 // ─── Config ─────────────────────────────────────────────────────────────────

@@ -4,7 +4,8 @@
 // trailing `fibLookback`, and gaps not yet filled by m.
 import { computeKeyTechnicals, trendlineValueAt } from "@/lib/keyTechnicals";
 import { computeFibSwing, FIB_RETRACEMENTS } from "@/lib/fibAnalysis";
-import { atrSeries, detectGaps, type GapEvent } from "@/lib/gapAnalysis";
+import { detectGaps, type GapEvent } from "@/lib/gapAnalysis";
+import { atrSeries } from "@/lib/engine/charts";
 import { monthEndIdx } from "@/lib/signalRank";
 import { lrBars, pointFrom, type Level, type LRCfg, type LRPoint, type LRTicker } from "@/lib/levelRank";
 import { majorLevelsAt, majorSeries, majorWhy, type MajorSeries, type MajorSide } from "@/lib/majorLevels";

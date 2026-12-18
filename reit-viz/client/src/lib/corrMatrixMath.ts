@@ -3,6 +3,7 @@
 // (workers/corrMath.worker.ts) with the same function doubling as the
 // main-thread fallback. No fetching, no DOM — series arrive pre-resolved.
 import { yieldMain } from "@/lib/yieldMain";
+import { computeEMA, computeRSI, computeSMA } from "@/lib/engine/charts";
 
 export interface DataPoint {
   time: string;
@@ -24,24 +25,14 @@ export function applyLegTransform(data: DataPoint[], t: LegTransform | null | un
   const vals = data.map((d) => d.value);
   const out: DataPoint[] = [];
   switch (t.kind) {
-    case "sma": {
-      let s = 0;
-      for (let i = 0; i < vals.length; i++) {
-        s += vals[i];
-        if (i >= p) s -= vals[i - p];
-        if (i >= p - 1) out.push({ time: data[i].time, value: s / p });
-      }
-      break;
-    }
-    case "ema": {
-      const k = 2 / (p + 1);
-      let e = vals[0];
-      for (let i = 1; i < vals.length; i++) {
-        e = vals[i] * k + e * (1 - k);
-        if (i >= p - 1) out.push({ time: data[i].time, value: e });
-      }
-      break;
-    }
+    // SMA, EMA and RSI are Charts' (the engine's, lib/engine/charts). The EMA starts from the average of its first
+    // `period` values, as Charts' does; this copy started from the first value, so its early bars differed.
+    case "sma":
+      return computeSMA(data, p);
+    case "ema":
+      return computeEMA(data, p);
+    case "rsi":
+      return computeRSI(data, p);
     case "roc": {
       for (let i = p; i < vals.length; i++) {
         const base = vals[i - p];
@@ -79,25 +70,6 @@ export function applyLegTransform(data: DataPoint[], t: LegTransform | null | un
         if (i >= p - 1) {
           const m = s / p;
           out.push({ time: data[i + 1].time, value: Math.sqrt(Math.max(ss / p - m * m, 0)) });
-        }
-      }
-      break;
-    }
-    case "rsi": {
-      // Wilder's RSI on the series values.
-      let avgGain = 0, avgLoss = 0;
-      for (let i = 1; i < vals.length; i++) {
-        const ch = vals[i] - vals[i - 1];
-        const gain = ch > 0 ? ch : 0;
-        const loss = ch < 0 ? -ch : 0;
-        if (i <= p) {
-          avgGain += gain / p;
-          avgLoss += loss / p;
-          if (i === p) out.push({ time: data[i].time, value: avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss) });
-        } else {
-          avgGain = (avgGain * (p - 1) + gain) / p;
-          avgLoss = (avgLoss * (p - 1) + loss) / p;
-          out.push({ time: data[i].time, value: avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss) });
         }
       }
       break;

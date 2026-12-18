@@ -1,7 +1,8 @@
 // Moving-average utilities used by SupportResistance.
 // Thin wrapper over lib/maEngine (the full 12-type MA implementation).
 
-import { computeMaByType, type MaType, MA_TYPES } from "@/lib/maEngine";
+import { type MaType, MA_TYPES } from "@/lib/maEngine";
+import { computeMaByType } from "@/lib/engine/charts";
 
 export interface MAResult {
   period: number;

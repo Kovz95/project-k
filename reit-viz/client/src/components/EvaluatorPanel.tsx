@@ -20,8 +20,8 @@ import { fundamentalInfo } from "@/lib/metricCatalog";
 import { groupMetricsByCategory } from "@/lib/metricCategories";
 import MetricPicker from "@/components/MetricPicker";
 import { buildBacktestResult, type SignalProfile, type SignalDetailRow, type HorizonRow, type BacktestResult } from "@/lib/backtestResult";
-import { wilderRSI } from "@/lib/rsi";
-import { computeATRFromOHLC, computeMACD, type DataPoint, type OhlcBar } from "@/lib/indicators";
+import { computeATRFromOHLC, computeMACD, computeRollingDrawdown, onSeries, smaSeries, stochSeries, wilderRSI } from "@/lib/engine/charts";
+import { type DataPoint, type OhlcBar } from "@/lib/indicators";
 import { barsFor, BARS_PER_YEAR, type BarMode } from "@shared/barMode";
 import { Hinted, HintExplainer, hintTitle } from "@/components/Hinted";
 import { ColHead } from "@/components/ColHead";
@@ -234,14 +234,14 @@ export interface FilteredStats {
 // Rolling math helpers
 // ---------------------------------------------------------------------------
 
+// The SMA under "% from SMA" is Charts' (the engine's, through lib/engine/charts), computed once per series and period.
+const smaCache = new WeakMap<number[], Map<number, (number | null)[]>>();
 function rollingMean(prices: number[], i: number, n: number): number | null {
-  if (i < n - 1) return null;
-  let sum = 0;
-  for (let k = i - n + 1; k <= i; k++) {
-    if (!Number.isFinite(prices[k])) return null;
-    sum += prices[k];
-  }
-  return sum / n;
+  let byPeriod = smaCache.get(prices);
+  if (!byPeriod) smaCache.set(prices, (byPeriod = new Map()));
+  let series = byPeriod.get(n);
+  if (!series) byPeriod.set(n, (series = smaSeries(prices, n)));
+  return series[i] ?? null;
 }
 
 function rollingVolRaw(prices: number[], i: number, n: number): number | null {
@@ -335,6 +335,8 @@ function macdHistogram(prices: number[], i: number): number | null {
   return series[i] ?? null;
 }
 
+// Stochastic %K is Charts' raw %K (the engine's): no reading where the range hasn't moved (E1), where this read 50.
+const stochCache = new WeakMap<number[], { lows: number[]; closes: number[]; byPeriod: Map<number, (number | null)[]> }>();
 function stochK(
   highs: number[],
   lows: number[],
@@ -342,25 +344,23 @@ function stochK(
   i: number,
   period = 14
 ): number | null {
-  if (i < period - 1) return null;
-  let hi = -Infinity;
-  let lo = Infinity;
-  for (let k = i - period + 1; k <= i; k++) {
-    if (!Number.isFinite(highs[k]) || !Number.isFinite(lows[k])) return null;
-    if (highs[k] > hi) hi = highs[k];
-    if (lows[k] < lo) lo = lows[k];
-  }
-  return hi === lo ? 50 : ((closes[i] - lo) / (hi - lo)) * 100;
+  let memo = stochCache.get(highs);
+  if (!memo || memo.lows !== lows || memo.closes !== closes) stochCache.set(highs, (memo = { lows, closes, byPeriod: new Map() }));
+  let k = memo.byPeriod.get(period);
+  if (!k) memo.byPeriod.set(period, (k = stochSeries(highs, lows, closes, period, 3, 1).k));
+  return k[i] ?? null;
 }
 
+// Drawdown from the window's high, as a fraction: Charts' Drawdown (the engine's drawdown, in percent), computed once
+// per series and window.
+const drawdownCache = new WeakMap<number[], Map<number, (number | null)[]>>();
 function drawdownFromHigh(prices: number[], i: number, n: number): number | null {
-  if (i < n - 1) return null;
-  let peak = -Infinity;
-  for (let k = i - n + 1; k <= i; k++) {
-    if (!Number.isFinite(prices[k])) return null;
-    if (prices[k] > peak) peak = prices[k];
-  }
-  return peak > 0 ? prices[i] / peak - 1 : null;
+  let byWindow = drawdownCache.get(prices);
+  if (!byWindow) drawdownCache.set(prices, (byWindow = new Map()));
+  let dd = byWindow.get(n);
+  if (!dd) byWindow.set(n, (dd = onSeries(prices, (bars) => computeRollingDrawdown(bars, n)).map((v) => (v == null ? null : v / 100))));
+  // Charts' drawdown reads the window so far before it fills; this feature starts at a full window, as it always has.
+  return i < n - 1 ? null : dd[i] ?? null;
 }
 
 function lastFundamental(

@@ -12,8 +12,9 @@ import { hrpCluster } from "@/lib/hrp";
 import { computeGroupMatrix, type GroupSeries } from "@/lib/groupMatrix";
 import { loadBars } from "@/lib/yahooBars";
 import { applyLegTransform } from "@/lib/corrMatrixMath";
+import { onEngine } from "@/lib/engine/worker";
 
-self.onmessage = async (e: MessageEvent) => {
+self.onmessage = onEngine(async (e: MessageEvent) => {
   const msg = e.data;
   if (!msg) return;
   try {
@@ -66,4 +67,4 @@ self.onmessage = async (e: MessageEvent) => {
   } catch (err: any) {
     (self as any).postMessage({ type: "error", error: err?.message ?? String(err) });
   }
-};
+});

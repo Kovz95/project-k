@@ -8,8 +8,9 @@
 //        { type: "result", result: TickerStochResult | null }
 //        { type: "error", error }
 import { runStochOptimizer } from "@/lib/slowStochSweep";
+import { onEngine } from "@/lib/engine/worker";
 
-self.onmessage = async (e: MessageEvent) => {
+self.onmessage = onEngine(async (e: MessageEvent) => {
   const msg = e.data;
   if (!msg || msg.type !== "run") return;
   try {
@@ -21,4 +22,4 @@ self.onmessage = async (e: MessageEvent) => {
   } catch (err: any) {
     (self as any).postMessage({ type: "error", error: err?.message ?? String(err) });
   }
-};
+});

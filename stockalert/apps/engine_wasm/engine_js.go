@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/binary"
+	"fmt"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"unsafe"
 
 	"stockalert/expr"
+	"stockalert/indicator"
 )
 
 // floatsOf copies a JS Uint8Array of float64s straight into Go's float64s. WebAssembly's memory is little-endian, as
@@ -29,13 +31,96 @@ func bytesOf(f []float64) []byte {
 	return unsafe.Slice((*byte)(unsafe.Pointer(&f[0])), len(f)*8)
 }
 
+// shared is the engine every door in this thread computes with (its parses are kept).
+var shared *Engine
+
+func engine() *Engine {
+	if shared == nil {
+		shared = NewEngine()
+	}
+	return shared
+}
+
+// ioWords is the memory vizSeriesIO reads an expression and its bars from and writes the line to. The page writes into
+// it directly, so a call makes no js.Value: each one costs a finalizer, and they were most of a short series' time.
+var ioWords []float64
+
+// vizIO makes the buffer hold at least words float64s and gives its address. It moves only when it grows, so the page
+// asks again before writing a call's inputs; memory.buffer may be new after any call.
+//
+//go:wasmexport vizIO
+func vizIO(words int32) uint32 {
+	if need := max(int(words), 1); need > len(ioWords) {
+		ioWords = make([]float64, max(need, 2*len(ioWords)))
+	}
+	return uint32(uintptr(unsafe.Pointer(&ioWords[0])))
+}
+
+// vizSeriesIO is vizEngineSeries through the buffer: the expression's UTF-8 in its first ceil(textBytes / 8) words,
+// then the bars (cols columns of n, Columns or the closes alone), then n words the line is written to. It returns 0, or
+// the length of the error, written as text at the buffer's start.
+//
+//go:wasmexport vizSeriesIO
+func vizSeriesIO(textBytes, n, cols int32) int32 {
+	if cols != 1 && cols != Columns {
+		return ioError(fmt.Sprintf("%d columns: send %d, or the closes alone", cols, Columns))
+	}
+	tw, bn := (int(textBytes)+7)/8, int(cols)*int(n)
+	if n <= 0 || textBytes < 0 || tw+bn+int(n) > len(ioWords) {
+		return ioError("no bars, or more than the buffer holds")
+	}
+	text := string(bytesOf(ioWords)[:textBytes])
+	var data *indicator.OHLCV
+	if cols == 1 {
+		data = closesBars(ioWords[tw : tw+bn : tw+bn])
+	} else {
+		var err error
+		if data, err = BarsOf(ioWords[tw:tw+bn], int(n), int(cols)); err != nil {
+			return ioError(err.Error())
+		}
+	}
+	vals, err := engine().Series(text, data)
+	if err != nil {
+		return ioError(err.Error())
+	}
+	copy(ioWords[tw+bn:tw+bn+int(n)], vals)
+	return 0
+}
+
+// closesBlock holds the open, high, low and volume closesBars lays out, from call to call: allocating them was half of
+// a short call's time. Nothing keeps a call's bars after it (the evaluator holds parses only).
+var closesBlock []float64
+
+// closesBars is BarsOf's closes alone: open, high and low copies of the close, volume 0.
+func closesBars(c []float64) *indicator.OHLCV {
+	n := len(c)
+	if 4*n > len(closesBlock) {
+		closesBlock = make([]float64, max(4*n, 2*len(closesBlock)))
+	}
+	col := func(k int) []float64 { return closesBlock[k*n : (k+1)*n : (k+1)*n] }
+	o, h, l, v := col(0), col(1), col(2), col(3)
+	copy(o, c)
+	copy(h, c)
+	copy(l, c)
+	clear(v)
+	return &indicator.OHLCV{Open: o, High: h, Low: l, Close: c, Volume: v}
+}
+
+func ioError(msg string) int32 {
+	if msg == "" {
+		msg = "failed" // 0 would read as a line
+	}
+	vizIO(int32((len(msg) + 7) / 8))
+	return int32(copy(bytesOf(ioWords), msg))
+}
+
 // The browser's door (reit-viz/client/src/lib/engine). Each function returns null, or the error as text.
 func main() {
 	// The plan's budget is 64 MB a thread (G1). WebAssembly memory grows and never shrinks, so the collector runs before
 	// the heap passes this rather than letting a big batch grow it for good. Callers send big batches in parts
 	// (lib/engine's engineBatch).
 	debug.SetMemoryLimit(MemoryLimit)
-	eng := NewEngine()
+	eng := engine()
 	// vizEngineSeries(expression, bars Uint8Array (Columns or 1 columns of n), n, out Uint8Array)
 	js.Global().Set("vizEngineSeries", js.FuncOf(func(_ js.Value, args []js.Value) any {
 		n := args[2].Int()

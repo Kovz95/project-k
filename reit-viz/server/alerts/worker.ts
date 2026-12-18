@@ -14,6 +14,7 @@ import type { AlertHit } from "@shared/alerts";
 // lazily, inside each adapter (queryClient reads window.location at load).
 import { ADAPTERS } from "./adapters";
 import { beginAlertRun, endAlertRun, fairBudgetMs } from "./runBudget";
+import { engineOnNode } from "../engine";
 import { installBrowserStandIns } from "./browserStandIns";
 
 interface Job { id: number; screenId: string; spec: unknown; resumeFrom?: number | null }
@@ -32,6 +33,8 @@ const { baseUrl, jobs, recycleMb, budgetMs, runDeadline } = workerData as Input;
 // {result} right after it (the runner stores it immediately and times each job
 // out on its own), then "done" when the list is finished.
 async function main(): Promise<void> {
+  // Every indicator from the engine, as the pages compute it (server/engine.ts; the TypeScript if it doesn't start).
+  await engineOnNode();
   installBrowserStandIns(baseUrl);
   for (const [i, job] of jobs.entries()) {
     parentPort?.postMessage({ type: "start", id: job.id });

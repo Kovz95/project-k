@@ -4,10 +4,10 @@
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { weeklyBarsFromDaily, monthlyBarsFromDaily, projectCompletedWeeks } from "@/lib/completedWeeks";
 import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
-import { MA_TYPES, computeMaByType, type MaType } from "@/lib/maEngine";
+import { MA_TYPES, type MaType } from "@/lib/maEngine";
+import { computeMaByType, stochSeries, wilderRSI } from "@/lib/engine/charts";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { harsiCompute } from "@/lib/harsi";
-import { wilderRSI } from "@/lib/rsi";
 import { isMetricInput, loadSignalSeries } from "@/lib/signalSeries";
 
 // HARSI feature series. The reconstructed page used to call window.__harsiCompute /
@@ -53,6 +53,8 @@ export function computeROC(closes: number[], period: number): (number | null)[] 
   return result;
 }
 
+/** Stochastic %K (raw) and its %D: Charts' (the engine's stoch_k / stoch_d, lib/engine/charts). None where the range
+ *  hasn't moved (E1), where this read 50; %K starts with %D, TA-Lib's warm-up. */
 export function computeStoch(
   highs: number[],
   lows: number[],
@@ -60,27 +62,7 @@ export function computeStoch(
   period = 14,
   dSmooth = 3
 ): { k: (number | null)[]; d: (number | null)[]; kMinusD: (number | null)[] } {
-  const n = closes.length;
-  const k: (number | null)[] = new Array(n).fill(null);
-  for (let i = period - 1; i < n; i++) {
-    let hi = -Infinity, lo = Infinity;
-    for (let j = 0; j < period; j++) {
-      const idx = i - j;
-      if (highs[idx] > hi) hi = highs[idx];
-      if (lows[idx] < lo) lo = lows[idx];
-    }
-    const range = hi - lo;
-    k[i] = range > 0 ? (closes[i] - lo) / range * 100 : 50;
-  }
-  const d: (number | null)[] = new Array(n).fill(null);
-  for (let i = period + dSmooth - 2; i < n; i++) {
-    let sum = 0, cnt = 0;
-    for (let j = 0; j < dSmooth; j++) {
-      const v = k[i - j];
-      if (v !== null) { sum += v; cnt++; }
-    }
-    d[i] = cnt > 0 ? sum / cnt : null;
-  }
+  const { k, d } = stochSeries(highs, lows, closes, period, dSmooth, 1);
   const kMinusD = k.map((v, i) =>
     v !== null && d[i] !== null ? v - d[i]! : null
   );

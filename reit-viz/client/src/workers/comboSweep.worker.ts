@@ -7,8 +7,9 @@
 //   out: { type: "result", result: ComboSweepResult | null }
 //        { type: "error", error }
 import { runComboSweep } from "@/lib/comboSweep";
+import { onEngine } from "@/lib/engine/worker";
 
-self.onmessage = async (e: MessageEvent) => {
+self.onmessage = onEngine(async (e: MessageEvent) => {
   const msg = e.data;
   if (!msg || msg.type !== "run") return;
   try {
@@ -17,4 +18,4 @@ self.onmessage = async (e: MessageEvent) => {
   } catch (err: any) {
     (self as any).postMessage({ type: "error", error: err?.message ?? String(err) });
   }
-};
+});

@@ -6,10 +6,11 @@
 //   in:  { type: "run", payload: { bundle: SeriesBundle, settings: SweepSettings } }
 //   out: { type: "result", result: QualifiedSetup[] } | { type: "error", error }
 import { evaluateBundle } from "@/lib/universalSweep";
+import { onEngine } from "@/lib/engine/worker";
 
 const noYield = async () => {};
 
-self.onmessage = async (e: MessageEvent) => {
+self.onmessage = onEngine(async (e: MessageEvent) => {
   const msg = e.data;
   if (!msg || msg.type !== "run") return;
   try {
@@ -18,4 +19,4 @@ self.onmessage = async (e: MessageEvent) => {
   } catch (err: any) {
     (self as any).postMessage({ type: "error", error: err?.message ?? String(err) });
   }
-};
+});

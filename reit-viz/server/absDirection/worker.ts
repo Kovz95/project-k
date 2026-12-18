@@ -6,6 +6,7 @@
 import fs from "fs";
 import path from "path";
 import { parentPort, workerData } from "worker_threads";
+import { engineOnNode } from "../engine";
 import { buildRecord, directionSeries, monthEndObs, readingAt, type DirObs, type DirReading, type DirRecord } from "@/lib/absDirection";
 
 export interface AbsDirInput {
@@ -73,4 +74,7 @@ function main(): void {
   parentPort?.postMessage({ type: "result", result: out });
 }
 
-try { main(); } catch (e: any) { parentPort?.postMessage({ type: "fatal", error: e?.message ?? String(e) }); }
+// The engine first (server/engine.ts): MACD S/R's breaks are Charts', as the page computes them.
+void engineOnNode().then(() => {
+  try { main(); } catch (e: any) { parentPort?.postMessage({ type: "fatal", error: e?.message ?? String(e) }); }
+});

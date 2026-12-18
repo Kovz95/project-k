@@ -7,6 +7,7 @@ import { computeROC as rocComputeROC } from "@/lib/rocSignalDetect";
 import { weeklyDownsamplePrices as weeklyDownsamplePricesFn, expandWeeklyToDaily as expandWeeklyToDailyFn } from "@/lib/weeklyDownsample";
 import { getDailyIndexFromWeekly as getDailyIndexFromWeeklyFn } from "@/lib/getDailyIndexFromWeekly";
 import { yieldMain } from "@/lib/yieldMain";
+import { smaSeries, wilderRSI } from "@/lib/engine/charts";
 
 const getDailyIndexFromWeekly = getDailyIndexFromWeeklyFn as any;
 
@@ -71,40 +72,14 @@ export interface ComboEntry {
 // ── Local helpers ──
 // ─── Local helpers ───────────────────────────────────────────────────────────
 
-/** Simple moving average */
+/** Simple moving average: Charts' (the engine's, lib/engine/charts). */
 export function computeSMA(prices: number[], period: number): (number | null)[] {
-  const result = new Array(prices.length).fill(null);
-  let sum = 0;
-  for (let i = 0; i < prices.length; i++) {
-    sum += prices[i];
-    if (i >= period) sum -= prices[i - period];
-    if (i >= period - 1) result[i] = sum / period;
-  }
-  return result;
+  return smaSeries(prices, period);
 }
 
-/** Wilder RSI(14) */
+/** Wilder RSI(14): Charts' (the engine's). A price that hasn't moved for 14 bars has none (E1), where this read 50. */
 export function computeRSI14(prices: number[]): (number | null)[] {
-  const result = new Array(prices.length).fill(null);
-  if (prices.length < 15) return result;
-  let avgGain = 0, avgLoss = 0;
-  for (let i = 1; i <= 14; i++) {
-    const diff = prices[i] - prices[i - 1];
-    if (diff > 0) avgGain += diff;
-    else avgLoss += -diff;
-  }
-  avgGain /= 14;
-  avgLoss /= 14;
-  result[14] = avgLoss === 0 ? (avgGain === 0 ? 50 : 100) : 100 - 100 / (1 + avgGain / avgLoss);
-  for (let i = 15; i < prices.length; i++) {
-    const diff = prices[i] - prices[i - 1];
-    const gain = diff > 0 ? diff : 0;
-    const loss = diff < 0 ? -diff : 0;
-    avgGain = (avgGain * 13 + gain) / 14;
-    avgLoss = (avgLoss * 13 + loss) / 14;
-    result[i] = avgLoss === 0 ? (avgGain === 0 ? 50 : 100) : 100 - 100 / (1 + avgGain / avgLoss);
-  }
-  return result;
+  return wilderRSI(prices, 14);
 }
 
 /** ROC-of-MA slope: 5-bar change of MA */

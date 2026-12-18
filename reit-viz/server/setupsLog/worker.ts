@@ -8,6 +8,7 @@
 //
 // Protocol: "start" {key} before each job, "result" {result} after it, "done" at the end.
 import { parentPort, workerData } from "worker_threads";
+import { engineOnNode } from "../engine";
 import { installBrowserStandIns } from "../alerts/browserStandIns";
 import { loadBars, type BarRow } from "@/lib/yahooBars";
 import { runPairSetups, type SetupsBarRow } from "@/lib/pairSetupsRun";
@@ -46,6 +47,8 @@ async function runJob(job: SetupsLogJob): Promise<SetupsLogJobResult> {
 }
 
 async function main(): Promise<void> {
+  // Every indicator from the engine, as the pages compute it (server/engine.ts; the TypeScript if it doesn't start).
+  await engineOnNode();
   installBrowserStandIns(baseUrl);
   for (const job of jobs) {
     parentPort?.postMessage({ type: "start", key: job.key });

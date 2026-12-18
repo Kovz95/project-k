@@ -849,35 +849,36 @@ export default function Oscillators() {
         for (const kLen of stochGrid.periods) {
           for (const sk of stochGrid.smoothK) {
             for (const sd of stochGrid.smoothD) {
+              // The lines depend on the period and smoothings only: once for every OS/OB pair.
+              const { k: kLine, d: dLine } = Kt(wkHighs, wkLows, wkCloses_, kLen, sk, sd);
+              let kDaily: any[], dDaily: any[];
+
+              if (frequency.endsWith("_on_daily") && wkData_wod) {
+                const mapToDaily = (arr: any[]) => {
+                  const mapped = arr.map((v: number | null) => (v === null ? NaN : v));
+                  return Vt(mapped, wkData_wod.weekIndex, dailyLen).map((v: number) =>
+                    Number.isFinite(v) ? v : null
+                  );
+                };
+                kDaily = mapToDaily(kLine);
+                dDaily = mapToDaily(dLine);
+              } else {
+                kDaily = kLine;
+                dDaily = dLine;
+              }
+
+              const warmup =
+                frequency.endsWith("_on_daily")
+                  ? Math.max((kLen + sk + sd) * (frequency === "monthly_on_daily" ? 21 : 5), 21) + 126
+                  : ht === "weekly"
+                  ? kLen + sk + sd + 26
+                  : ht === "monthly"
+                  ? kLen + sk + sd + 12
+                  : kLen + sk + sd + 126;
+
               for (const os of stochGrid.os) {
                 for (const ob of stochGrid.ob) {
                   if (os >= ob) continue;
-                  const { k: kLine, d: dLine } = Kt(wkHighs, wkLows, wkCloses_, kLen, sk, sd);
-                  let kDaily: any[], dDaily: any[];
-
-                  if (frequency.endsWith("_on_daily") && wkData_wod) {
-                    const mapToDaily = (arr: any[]) => {
-                      const mapped = arr.map((v: number | null) => (v === null ? NaN : v));
-                      return Vt(mapped, wkData_wod.weekIndex, dailyLen).map((v: number) =>
-                        Number.isFinite(v) ? v : null
-                      );
-                    };
-                    kDaily = mapToDaily(kLine);
-                    dDaily = mapToDaily(dLine);
-                  } else {
-                    kDaily = kLine;
-                    dDaily = dLine;
-                  }
-
-                  const warmup =
-                    frequency.endsWith("_on_daily")
-                      ? Math.max((kLen + sk + sd) * (frequency === "monthly_on_daily" ? 21 : 5), 21) + 126
-                      : ht === "weekly"
-                      ? kLen + sk + sd + 26
-                      : ht === "monthly"
-                      ? kLen + sk + sd + 12
-                      : kLen + sk + sd + 126;
-
                   const signals = wo(kDaily, dDaily, os, ob, stochSignalMode, warmup);
                   if (screen) {
                     // Grid-of-one: this iteration IS the screened config — record its firing info.

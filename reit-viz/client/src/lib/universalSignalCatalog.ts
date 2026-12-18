@@ -12,27 +12,13 @@
 // condition, current bar inside — the same pattern the optimizer pages use),
 // which naturally deduplicates consecutive firings.
 
-import {
-  computeSMA,
-  computeEMA,
-  computeRSI,
-  computeMACD,
-  computeROC,
-  computeBollingerBands,
-  computeSlowStochastic,
-  computeSupertrend,
-  computeDonchian,
-  computeWilliamsR,
-  type DataPoint,
-  type OhlcBar,
-} from "@/lib/indicators";
-import { computeFracDiff, computeRobustZScore, computeMinMaxNorm, computeRegResidual, computeRollingPercentile, computePctBandPosition, computeWinsorizedZScore, computeIqrPosition, computeRankRoc, computePersistence, computePctileDispersion, computeTDSequential, computeDeMarker, computeTDREI } from "@/lib/quantIndicators";
+import { type DataPoint, type OhlcBar } from "@/lib/indicators";
+import { computeSMA, computeEMA, computeRSI, computeMACD, computeROC, computeBollingerBands, computeSlowStochastic, computeSupertrend, computeDonchian, computeWilliamsR, computeFracDiff, computeRobustZScore, computeMinMaxNorm, computeRegResidual, computeRollingPercentile, computeWinsorizedZScore, computeIqrPosition, computeRankRoc, computePersistence, computePctileDispersion, computeTDSequential, computeDeMarker, computeTDREI, computeResponseAnalogOnBars, macdCrosses, trendTemplateHistory, smaSeries, computePctBandPosition } from "@/lib/engine/charts";
 import { printIndices, GUIDANCE_SLOT } from "@/lib/guidanceMetrics";
 import { detectFundSignal, fundSignalMetrics, type FundSignalId } from "@/lib/fundamentalSignals";
-import { computeResponseAnalogOnBars } from "@/lib/responseAnalog";
 import { walkForwardBreaks, type BreakKind } from "@/lib/keyTechnicals";
-import { macdCrosses, normalizeMacdSrConfig, type MacdSrConfig } from "@/lib/macdSrLevels";
-import { frameOfDates, trendTemplateHistory, type TrendBar } from "@/lib/trendTemplate";
+import { normalizeMacdSrConfig, type MacdSrConfig } from "@/lib/macdSrLevels";
+import { frameOfDates, type TrendBar } from "@/lib/trendTemplate";
 import { harsiCellSeries, harsiPullbackSeries, pullbackEvents, PULLBACK_RULES, PULLBACK_LABEL, type HarsiCellSeries, type HarsiPullbackSeries, type PullbackVariant } from "@/lib/harsiDeciles";
 import { buildReturnTable, forecastSeries, calendarOnly, SR_DEFAULTS } from "@shared/seasonalRank";
 import { REGIME_METRIC_NAMES } from "@shared/macroRegimes";
@@ -451,17 +437,8 @@ function rollingPercentileRank(
   return out;
 }
 
-/** Rolling SMA on a raw number[] aligned to the same indices. */
-function rollingMean(values: number[], window: number): (number | null)[] {
-  const out: (number | null)[] = new Array(values.length).fill(null);
-  let sum = 0;
-  for (let i = 0; i < values.length; i++) {
-    sum += values[i];
-    if (i >= window) sum -= values[i - window];
-    if (i >= window - 1) out[i] = sum / window;
-  }
-  return out;
-}
+/** Rolling SMA on a raw number[] aligned to the same indices: Charts' (the engine's, lib/engine/charts). */
+const rollingMean = (values: number[], window: number): (number | null)[] => smaSeries(values, window);
 
 // ---------------------------------------------------------------------------
 // Technical family (12 signals)

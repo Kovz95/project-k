@@ -19,18 +19,7 @@ const RV_GROWTH_COMMON = [{ category: "Common", metrics: [
   "FY1 FFO Growth", "FY2 FFO Growth", "FY2 AFFO Growth", "FY1 EPS Growth", "FY2 EPS Growth", "FY2 EBITDA Growth", "Sales LTM YoY%",
 ] }];
 import type { TickerMeta } from "@/lib/dataService";
-import {
-  computeSMA,
-  computeEMA,
-  computeHMA,
-  computeRSI,
-  computeROC,
-  computeMACD,
-  computeBollingerBands,
-  computeATR,
-  computeStochastic,
-  computeOBV,
-} from "@/lib/indicators";
+import { computeSMA, computeEMA, computeHMA, computeRSI, computeROC, computeMACD, computeBollingerBands, computeATR, computeStochastic, computeOBV, computeMaByType } from "@/lib/engine/charts";
 import type { DataPoint } from "@/lib/indicators";
 import {
   alignSeries,
@@ -54,7 +43,7 @@ import { PagePresets } from "@/components/PagePresets";
 import { useUniversePin } from "@/lib/universePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
-import { MA_TYPES, computeMaByType, type MaType } from "@/lib/maEngine";
+import { MA_TYPES, type MaType } from "@/lib/maEngine";
 import {
   Select,
   SelectContent,
