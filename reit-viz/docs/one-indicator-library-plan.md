@@ -323,7 +323,7 @@ Also seen, not failures:
      the SLSMA warm-up. Three batches: A (below), B (TD Sequential and Combo, MACD S/R, MA slope), C (both HARSIs,
      Indicator Response, the Trend Template).
 
-     **Batch A (built 2026-12-17):**
+     **Batch A (live 2026-12-17, PR #87):**
      - **In Go** (`stockalert/indicator/charts_draw.go`, tests in `charts_draw_test.go`):
        - `aroon_up` and `aroon_down`, Charts' arithmetic, 100·(period − bars ago)/period, the latest extreme on a tie;
        - `sar_trend`, the side of TA-Lib's SAR (+1 under the price), step for step with `sar`;
@@ -354,6 +354,13 @@ Also seen, not failures:
        - the MiniChart's OBV starts at the first bar's volume, as Charts' own OBV and TA-Lib's do, not at 0: the line
          is the same, one higher.
      - **G1 in Chrome:** the 207 calls on 2,500 bars; none more than 0.6 ms slower warm.
+     - **Checked on prod (2026-12-17):**
+       - `what=indicators`, before and after: 207 calls, 171 the same on every bar of prod's series, the rest listed;
+       - the checker: 167/167 (a run straight after the deploy read the Dashboard's signal verdicts while
+         price_service's signal report was still loading after its restart: 166/167, then 167/167);
+       - a Charts probe, with the engine and with its file blocked: the 7 indicators drew 28 lines both ways, each
+         titled line the same to 1e-9 on the last 150 bars; the first render 0.36 s later with the engine; nothing
+         written.
    - **Part 3:** the Alert indicator computed in the browser, and the 38 alert-only indicators in Charts' panel.
 4. **Research pages onto `lib/engine`:**
    - page by page, the 50 copies go;
