@@ -78,6 +78,12 @@ if (ACTION === "compare") {
     const line = (label, x) => `  ${label.padEnd(8)} ${String(x.names).padStart(5)} names · a day over 1% ${pct(x.anyOver1, x.names)} · over 1% of days ${pct(x.manyOver1, x.names)} · adjustment within 0.5% ${pct(x.adjWithin05, x.names)}, 0.5–2% ${pct(x.adjWithin2, x.names)}, further ${pct(x.adjFurther, x.names)}, unreadable ${x.adjUnreadable} · days only Yahoo ${x.onlyYahoo}, only store ${x.onlyStore} of ${x.sharedDays} shared`;
     console.log(line("all", t));
     for (const [ex, x] of Object.entries(a.byExchange).sort((p, q) => q[1].names - p[1].names)) if (x.names >= 20) console.log(line(ex, x));
+    // Dividend by dividend (compareRead.ts dividendDiff): each side's dividends read from its own adjusted closes.
+    if (t.dividends) {
+      const dv = (label, x) => { const d = x.dividends, c = x.partedBy; return `  ${label.padEnd(8)} dividends: same ${d.same} · 100× apart ${d.units} · apart ${d.size} · only Yahoo's ${d.onlyYahoo} · only the store's ${d.onlyStore} · Yahoo steps up ${d.yahooUp} | parted names by cause: 100× ${c.units} · apart ${c.size} · only Yahoo's ${c.onlyYahoo} · only the store's ${c.onlyStore} · Yahoo's step up ${c.yahooUp} · none ${c.none}`; };
+      console.log(dv("all", t));
+      for (const [ex, x] of Object.entries(a.byExchange).sort((p, q) => q[1].names - p[1].names)) if (x.names >= 20) console.log(dv(ex, x));
+    }
     // Where the adjustments part (over 2%): which side adjusts more, from each name's row (never printed). A move is
     // −ln(adjusted ÷ raw at the first shared day, against the last); "barely" = under a tenth of the other side's.
     const n = await get(`/api/bars/compare?since=${since}&names=1`);
@@ -114,7 +120,8 @@ if (ACTION === "compare") {
     check("FMP gives a third opinion", f.status === 200 && f.body?.totals && !f.body.noKey, `HTTP ${f.status}${f.body?.noKey ? ", no FMP key" : ""}${f.body?.error ? `: ${String(f.body.error).slice(0, 160)}` : ""}`);
     if (f.status === 200 && f.body?.totals) {
       const o = (c) => `${String(c.sampled).padStart(4)} sampled · the store's ${c.store} · Yahoo's ${c.yahoo} · neither ${c.neither} · no FMP bar ${c.none}`;
-      console.log(`  FMP's own adjustment, ${(f.body.ms / 1000).toFixed(0)} s: on names that part by over 2%, it is`);
+      // FMP's own adjusted series is a noisy referee: on names where both sides agree it often matches neither.
+      console.log(`  FMP's own adjustment, ${(f.body.ms / 1000).toFixed(0)} s (noisy: see the control): on names that part by over 2%, it is`);
       console.log(`  all      ${o(f.body.totals)}`);
       for (const [ex, c] of Object.entries(f.body.byExchange).sort((p, q) => q[1].sampled - p[1].sampled)) console.log(`  ${ex.padEnd(8)} ${o(c)}`);
       console.log(`  control (names that agree within 0.5%): ${o(f.body.control)}`);
