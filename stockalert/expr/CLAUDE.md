@@ -504,6 +504,11 @@ either the change is wrong or the condition has to leave viz's
 **MA Slope + Curvature:**
 `ma_slope_curve_ma`, `ma_slope_curve_slope`, `ma_slope_curve_curve`, `ma_slope_curve_turn_up`, `ma_slope_curve_turn_dn`, `ma_slope_curve_bend_up`, `ma_slope_curve_bend_dn`, `ma_slope_curve_early_up`, `ma_slope_curve_early_dn`
 
+Its average has no reading in its warm-up, as Charts' MA Slope draws it (since 2026-12-18). Until then, every type but
+SMA and EMA read go-talib's zeros there, so the slope jumped from 0 to the price at the warm-up's end, and that jump
+could move a turn or bend years later. FRAMA is offered too, read from the bars' highs and lows, so it can't take a
+custom `input`. No saved alert, Scanner preset or nightly screen read MA Slope when this changed.
+
 **Ichimoku:**
 `ichimoku_conversion`, `ichimoku_base`, `ichimoku_span_a`, `ichimoku_span_b`, `ichimoku_lagging`, `ichimoku_cloud_top`, `ichimoku_cloud_bottom`, `ichimoku_cloud_signal`
 
@@ -514,7 +519,8 @@ either the change is wrong or the condition has to leave viz's
 `pivot_sr`, `pivot_sr_crossover`, `pivot_sr_proximity`
 
 **MACD Support/Resistance** (`indicator/macd_sr.go`; params `fast, slow, signal,
-lookback` positional or keyword, plus `max_levels`, `ma_type`, `signal_ma_type`):
+lookback` positional or keyword, plus `max_levels`, `ma_type`, `signal_ma_type`, and `break_rule`: 'wick', the
+default, removes a level when a bar's low or high goes through it, 'close' when its close does, Charts' "Removed by"):
 `macd_sr_line`, `macd_sr_signal` (the engine's own MACD/signal lines, ma types honoured),
 `macd_sr_support`, `macd_sr_resistance` (nearest live level price),
 `macd_sr_support_dist`, `macd_sr_resistance_dist` (% from close),
@@ -522,6 +528,9 @@ lookback` positional or keyword, plus `max_levels`, `ma_type`, `signal_ma_type`)
 `macd_sr_new_resistance`, `macd_sr_new_level` (0/1 pulses; `new_level` is
 either cross), `macd_sr_support_count`,
 `macd_sr_resistance_count`
+
+Charts draws the book itself from `macd_sr_levels` (`indicator/records.go`), a record function: one row per level,
+from the same code as these series. It isn't in the registry, so no condition reads it.
 
 **Trend Magic:**
 `trend_magic`, `trend_magic_signal`

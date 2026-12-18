@@ -84,8 +84,10 @@ test("alert conditions → Charts indicators (what prod's alerts use, and the sh
   assert.deepEqual(reg("supertrend(14, multiplier=2.0)[-1] > 0"), [["supertrend", 14, 2]]);
   // Unshifted (no visual=True): the engine reads the cloud on the bar it is worked out for, so Charts draws it there.
   assert.deepEqual(reg("Close[-1] > ichimoku_cloud_top()[-27]"), [["ichimoku", 9, 26, 52, 0]]);
-  assert.deepEqual(reg("macd_sr_break_up(12, 26, 9, 6)[-1] == 1"), [["macdsr", 12, 26, 9, 20]]);
-  assert.deepEqual(reg("macd_sr_support(fast=8, slow=21, signal=5, lookback=6, max_levels=10)[-1] > 0"), [["macdsr", 8, 21, 5, 10]]);
+  assert.deepEqual(reg("macd_sr_break_up(12, 26, 9, 6)[-1] == 1"), [["macdsr", 12, 26, 9, 20, 0]]);
+  assert.deepEqual(reg("macd_sr_support(fast=8, slow=21, signal=5, lookback=6, max_levels=10)[-1] > 0"), [["macdsr", 8, 21, 5, 10, 0]]);
+  // Removed by a close through the level: Charts' "Removed by" setting.
+  assert.deepEqual(reg("macd_sr_support(12, 26, 9, 6, break_rule='close')[-1] > 0"), [["macdsr", 12, 26, 9, 20, 1]]);
   // MACD's settings by either name (Add Alert's MA-input picker writes fast=).
   assert.deepEqual(conditionIndicators(["macd_line(fast=8, slow=21, signal=5)[-1] > 0"]).indicators, [{ kind: "builtin", key: "macd", params: { fast: 8, slow: 21, signal: 5 } }]);
   assert.deepEqual(conditionIndicators(["macd_signal(8, 21, 5)[-1] > 0"]).indicators, [{ kind: "builtin", key: "macd", params: { fast: 8, slow: 21, signal: 5 } }]);
@@ -251,7 +253,8 @@ test("the hand-off reads the indicator list (step 5): defaults, bare names, sett
   assert.deepEqual(ind("squeeze_on(14, 14)[-1] == 1").indicators, [{ kind: "registry", id: "ttmsqueeze", params: { length: 14, bbMult: 2, kcMult: 1.5 } }]);
   // MA Slope: its type is Charts' index; only the averages the fixtures prove.
   assert.deepEqual(ind("ma_slope_curve_slope(50, ma_type='SMA')[-1] > 0").indicators, [{ kind: "registry", id: "maslope", params: { period: 50, lookback: 3, maType: 0 } }]);
-  assert.deepEqual(ind("ma_slope_curve_slope(50, ma_type='HMA')[-1] > 0").engine, ["ma_slope_curve_slope(50, ma_type='HMA')"]);
+  assert.deepEqual(ind("ma_slope_curve_slope(50, ma_type='HMA')[-1] > 0").indicators, [{ kind: "registry", id: "maslope", params: { period: 50, lookback: 3, maType: 3 } }]);
+  assert.deepEqual(ind("ma_slope_curve_slope(50, ma_type='DEMA')[-1] > 0").engine, ["ma_slope_curve_slope(50, ma_type='DEMA')"]);
   // The Slow Stochastic, as Charts' with %K smoothed by 3.
   assert.deepEqual(ind("slow_stoch_d(9, 5)[-1] < 20").indicators, [{ kind: "registry", id: "slowstoch", params: { kPeriod: 9, dPeriod: 5, slowing: 3 } }]);
   // Historical volatility: annualized by the alert's `annual` (252 unless given) on any bars, as Charts' Bars per year.

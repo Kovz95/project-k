@@ -25,7 +25,6 @@ import { resampleRatio } from "./ratioCandles";
 import { alertSeriesFor } from "@/stock-alerts/viz/alert-series/alert-series";
 import { MA_TYPES } from "./maEngine";
 import { frameOfDates, trendTemplateHistory, TREND_FRAMES, type TrendFrame } from "./trendTemplate";
-import { computeMaSlopeSeries, defaultMaSlopeParams } from "./maSlope";
 import { harsiCellSeries } from "./harsiDeciles";
 import { harsiCompute } from "./harsi";
 import { harsiAlert, HARSI_ALERT_MA_TYPES } from "./harsiAlert";
@@ -43,8 +42,8 @@ import {
 } from "./responseAnalog";
 // The indicators are the alert engine's (./engine/charts, one-indicator-library-plan.md step 3): plain lines, then
 // SuperTrend and SAR with their sides, Aroon's two lines, Ichimoku, TTM Squeeze and the percentile bands (part 2,
-// batch A). The ones still read from Charts' TypeScript below are part 2's next batches: TD's marks, MACD S/R, MA slope,
-// both HARSIs, Indicator Response and the Trend Template.
+// batch A), TD Sequential's and Combo's marks, MACD S/R's levels and oscillator, and MA Slope (batch B). The ones still
+// read from Charts' TypeScript below are batch C: both HARSIs, Indicator Response and the Trend Template.
 import {
   computeADX,
   computeCCI,
@@ -88,18 +87,19 @@ import {
   computeIchimoku,
   computePercentRankBands,
   computeTTMSqueeze,
+  computeTDSequential,
+  computeMacdSr,
+  computeMacdSrMtf,
+  macdCrosses,
+  computeMaSlope,
 } from "./engine/charts";
 import {
   type AutocorrSource,
 } from "./indicators";
 import {
   type SmoothType,
-  computeTDSequential,
 } from "./quantIndicators";
 import {
-  computeMacdSr,
-  computeMacdSrMtf,
-  macdCrosses,
   macdSrLevelsAt,
   inferBarFrequency,
   barDate,
@@ -1701,17 +1701,7 @@ const MA_SLOPE: IndicatorDef = {
   colorKeys: ["maslope_line", "maslope_zero"],
   renderPane: (ctx, bars, p) => {
     const maType = MA_TYPES[p.maType] ?? "EMA";
-    const closes = bars.map((b) => b.close);
-    const { slope } = computeMaSlopeSeries(closes, {
-      ...defaultMaSlopeParams(maType, p.period),
-      slopeLookback: p.lookback,
-      detectCurvature: false,
-    }, { highs: bars.map((b) => b.high), lows: bars.map((b) => b.low) });
-    const data: { time: string; value: number }[] = [];
-    for (let i = 0; i < bars.length; i++) {
-      const v = slope[i];
-      if (v != null && Number.isFinite(v)) data.push({ time: String(bars[i].time), value: v });
-    }
+    const data = computeMaSlope(bars, maType, p.period, p.lookback).map((d) => ({ time: String(d.time), value: d.value }));
     if (!data.length) return;
     const s = ctx.chart.addSeries(LineSeries, {
       color: ctx.colors.maslope_line,

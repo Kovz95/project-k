@@ -62,6 +62,19 @@ func (e *Engine) Series(text string, data *indicator.OHLCV) ([]float64, error) {
 	return vals, nil
 }
 
+// Records is a drawing's rows (indicator.Records): the call in the engine's words, "macd_sr_levels(12, 26, 9, 6,
+// break_rule='close')", and extra, the function's own column when it takes one. Rows of width numbers each.
+func (e *Engine) Records(text string, data *indicator.OHLCV, extra []float64) ([]float64, int, error) {
+	parsed, err := expr.ParseWholeOperand(text)
+	if err != nil {
+		return nil, 0, fmt.Errorf("the engine can't read it: %w", err)
+	}
+	if parsed.IsNum || parsed.ArithOp != "" || parsed.Specifier != -1 || parsed.Timeframe != "" {
+		return nil, 0, errors.New("records are one call, as written: no arithmetic, index or timeframe")
+	}
+	return indicator.Records(parsed.Indicator, data, parsed.Params, extra)
+}
+
 // DecodeBars reads n bars of cols columns (Columns, or 1 for closes only) from raw.
 func DecodeBars(raw []byte, n, cols int) (*indicator.OHLCV, error) {
 	if cols != 1 && cols != Columns {

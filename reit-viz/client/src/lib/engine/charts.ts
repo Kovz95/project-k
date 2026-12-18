@@ -11,10 +11,12 @@
 //
 // A bar the engine has no reading for (an indicator's warm-up, or a window whose price hasn't moved: E1) is left out of
 // the line, as the TypeScript left out its own warm-up. Settings the engine refuses give no line (logged once).
-import { engineSeries, engineStarted, type EngineBars } from "./index";
+import { engineRecords, engineSeries, engineStarted, type EngineBars } from "./index";
 import * as ts from "../indicators";
 import * as quant from "../quantIndicators";
 import * as candle from "../candleIndicators";
+import * as macdSr from "../macdSrLevels";
+import { computeMaSlopeSeries as tsMaSlopeSeries, defaultMaSlopeParams } from "../maSlope";
 import { computeMaByType as tsMaByType, type MaOptions, type MaType } from "../maEngine";
 import type { AutocorrSource, DataPoint, OhlcBar } from "../indicators";
 
@@ -526,6 +528,181 @@ export function rollingAutocorrOfSeries(series: DataPoint[], lag = 1, window = 6
   if (!chartsOnEngine()) return ts.rollingAutocorrOfSeries(series, lag, window);
   if (window - lag < 5 || series.length < window) return [];
   return onCloses(series, `autocorr(lag=${int(lag)}, timeperiod=${int(window)}, source='level')`);
+}
+
+// ── TD Sequential and Combo, MACD S/R, MA slope (step 3 part 2, batch B) ────
+
+/** TD Sequential's markers (TD Combo's with `combo`) from the engine's signed counts: a setup marker on every bar
+ *  td_setup counts, its 9 perfected where td_perfection says, and a countdown marker on each bar the countdown moved. A
+ *  completed setup restarts the countdown (and ends the other side's), and a 13 ends it. */
+export function computeTDSequential(bars: OhlcBar[], signalsOnly = 0, aggressive = 0, combo = 0, deferral = 0): quant.TDMarker[] {
+  if (!chartsOnEngine()) return quant.computeTDSequential(bars, signalsOnly, aggressive, combo, deferral);
+  const b = barsOf(bars);
+  const n = b.times.length;
+  if (n < 6) return [];
+  const setup = run("td_setup", b.bars);
+  const perfect = run("td_perfection", b.bars);
+  const count = run(combo ? "td_combo" : `td_countdown(flavor='${aggressive ? "aggressive" : "standard"}', deferral='${deferral ? "bar8" : "off"}')`, b.bars);
+  if (!setup || !perfect || !count) return [];
+  const out: quant.TDMarker[] = [];
+  const emit = (m: quant.TDMarker) => {
+    if (!signalsOnly || (m.phase === "setup" && m.count === 9) || (m.phase === "countdown" && m.count === 13)) out.push(m);
+  };
+  for (let i = 0; i < n; i++) {
+    const s = setup[i], c = count[i];
+    if (s) emit({ time: b.times[i], phase: "setup", side: s > 0 ? "buy" : "sell", count: Math.abs(s), perfected: Math.abs(s) === 9 && perfect[i] !== 0 });
+    const was = i === 0 || Math.abs(s) === 9 || Math.abs(count[i - 1]) === 13 ? 0 : count[i - 1];
+    if (c && c !== was) emit({ time: b.times[i], phase: "countdown", side: c > 0 ? "buy" : "sell", count: Math.abs(c) });
+  }
+  return out;
+}
+
+/** MACD S/R's call in the engine's words, every setting written out. */
+function macdSrCall(fn: string, c: macdSr.MacdSrConfig): string {
+  return `${fn}(${int(c.fast)}, ${int(c.slow)}, ${int(c.signal)}, ${int(c.swing)}, max_levels=${int(c.maxLevels)}, ` +
+    `ma_type='${c.oscMa}', signal_ma_type='${c.sigMa}', break_rule='${c.breakRule}')`;
+}
+
+/** The engine's bars for MACD S/R's highs, lows and closes, and which of them each engine bar is (a bar with no close
+ *  isn't sent). */
+function srBars(bars: macdSr.MacdSrBars): { bars: EngineBars; at: number[] } {
+  const at: number[] = [];
+  bars.closes.forEach((c, i) => {
+    if (Number.isFinite(c)) at.push(i);
+  });
+  const c = Float64Array.from(at, (i) => bars.closes[i]);
+  const h = Float64Array.from(at, (i) => (Number.isFinite(bars.highs[i]) ? bars.highs[i] : bars.closes[i]));
+  const l = Float64Array.from(at, (i) => (Number.isFinite(bars.lows[i]) ? bars.lows[i] : bars.closes[i]));
+  return { bars: { open: c, high: h, low: l, close: c, volume: new Float64Array(at.length) }, at };
+}
+
+/** The MACD and signal lines on closes, NaN where there is none, and their crosses (Pine's crossover: above now, at or
+ *  below the bar before). */
+function macdSrLines(closes: readonly number[], c: macdSr.MacdSrConfig): { macd: number[]; signal: number[]; crosses: macdSr.MacdSrCross[] } {
+  const n = closes.length;
+  const macd = new Array<number>(n).fill(NaN), signal = new Array<number>(n).fill(NaN);
+  const at: number[] = [];
+  closes.forEach((v, i) => {
+    if (Number.isFinite(v)) at.push(i);
+  });
+  if (at.length) {
+    const cl = Float64Array.from(at, (i) => closes[i]);
+    const m = run(macdSrCall("macd_sr_line", c), cl), s = run(macdSrCall("macd_sr_signal", c), cl);
+    at.forEach((i, k) => {
+      if (m) macd[i] = m[k];
+      if (s) signal[i] = s[k];
+    });
+  }
+  const crosses: macdSr.MacdSrCross[] = [];
+  for (let i = 1; i < n; i++) {
+    const m = macd[i], s = signal[i], pm = macd[i - 1], ps = signal[i - 1];
+    if (!Number.isFinite(m) || !Number.isFinite(s) || !Number.isFinite(pm) || !Number.isFinite(ps)) continue;
+    if (m > s && pm <= ps) crosses.push({ idx: i, dir: "up" });
+    else if (m < s && pm >= ps) crosses.push({ idx: i, dir: "down" });
+  }
+  return { macd, signal, crosses };
+}
+
+/** MACD S/R's oscillator: the MACD and signal lines and their crosses, as macdSrLevels' macdCrosses. */
+export function macdCrosses(closes: number[], cfg: macdSr.MacdSrConfig): ReturnType<typeof macdSr.macdCrosses> {
+  if (!chartsOnEngine()) return macdSr.macdCrosses(closes, cfg);
+  return macdSrLines(closes, macdSr.normalizeMacdSrConfig(cfg));
+}
+
+/** The engine's level book (macd_sr_levels) on the bars, as macdSrLevels' levels: `period`, when given, numbers each
+ *  bar's higher-timeframe period. */
+function macdSrBook(bars: macdSr.MacdSrBars, c: macdSr.MacdSrConfig, tf: macdSr.MacdSrTf, period?: number[]): Pick<macdSr.MacdSrOut, "live" | "history" | "breaks"> {
+  const none = { live: [], history: [], breaks: [] };
+  const b = srBars(bars);
+  if (!b.at.length) return none;
+  let rows: Float64Array, width: number;
+  try {
+    ({ rows, width } = engineRecords(macdSrCall("macd_sr_levels", c), b.bars, period ? b.at.map((i) => period[i]) : undefined));
+  } catch (e) {
+    const key = `macd_sr_levels ${(e as Error).message}`;
+    if (!refused.has(key)) {
+      refused.add(key);
+      console.warn(`Charts: the engine refused ${(e as Error).message}`);
+    }
+    return none;
+  }
+  const history: macdSr.MacdSrLevel[] = [];
+  for (let k = 0; k + width <= rows.length; k += width) {
+    const [price, side, anchor, created, end, why] = rows.subarray(k, k + width);
+    history.push({
+      side: side > 0 ? "support" : "resistance", price, anchorIdx: b.at[anchor], createdIdx: b.at[created],
+      endIdx: end < 0 ? null : b.at[end], endReason: why === 1 ? "break" : why === 2 ? "evict" : null, tf,
+    });
+  }
+  const live = history.filter((l) => l.endIdx == null);
+  // A bar's breaks as Charts listed them: the newest level first.
+  const breaks: macdSr.MacdSrBreak[] = history
+    .filter((l) => l.endReason === "break")
+    .map((l) => ({ idx: l.endIdx as number, direction: l.side === "support" ? ("down" as const) : ("up" as const), level: l }))
+    .sort((x, y) => x.idx - y.idx || y.level.createdIdx - x.level.createdIdx);
+  return { live, history, breaks };
+}
+
+/** MACD S/R on the chart's own bars, as macdSrLevels' computeMacdSr. */
+export function computeMacdSr(bars: macdSr.MacdSrBars, cfg?: Partial<macdSr.MacdSrConfig> | null, tf: macdSr.MacdSrTf = "chart"): macdSr.MacdSrOut {
+  if (!chartsOnEngine()) return macdSr.computeMacdSr(bars, cfg, tf);
+  const c = macdSr.normalizeMacdSrConfig(cfg);
+  return { tf, ...macdSrLines(bars.closes, c), ...macdSrBook(bars, c, tf) };
+}
+
+/** A higher timeframe's MACD S/R set on the chart's bars, as macdSrLevels' computeMacdSrHtf: the MACD is the higher
+ *  bars' (macdSrLevels' resampleToTf makes them), the levels the engine's book on the chart's bars. */
+export function computeMacdSrHtf(times: (string | number)[], bars: macdSr.MacdSrBars, tf: Exclude<macdSr.MacdSrTf, "chart">, cfg?: Partial<macdSr.MacdSrConfig> | null): macdSr.MacdSrOut {
+  if (!chartsOnEngine()) return macdSr.computeMacdSrHtf(times, bars, tf, cfg);
+  const c = macdSr.normalizeMacdSrConfig(cfg);
+  const h = macdSr.resampleToTf(times, bars, tf);
+  const { macd, signal, crosses } = macdSrLines(h.closes, c);
+  const period = new Array<number>(bars.closes.length).fill(0);
+  h.ranges.forEach((r, j) => {
+    for (let i = r.first; i <= r.last; i++) period[i] = j;
+  });
+  return {
+    tf, macd, signal, crosses: crosses.map((x) => ({ idx: h.ranges[x.idx].last, dir: x.dir })),
+    ...macdSrBook(bars, c, tf, period), htfBars: h.ranges,
+  };
+}
+
+/** Every requested higher timeframe's set, as macdSrLevels' computeMacdSrMtf (timeframes not coarser than the chart's
+ *  are skipped). */
+export function computeMacdSrMtf(
+  times: (string | number)[],
+  bars: macdSr.MacdSrBars,
+  cfg: Partial<macdSr.MacdSrConfig> | null | undefined,
+  tfs: Exclude<macdSr.MacdSrTf, "chart">[],
+  chartFreq: macdSr.BarFrequency = macdSr.inferBarFrequency(times),
+): macdSr.MacdSrOut[] {
+  if (!chartsOnEngine()) return macdSr.computeMacdSrMtf(times, bars, cfg, tfs, chartFreq);
+  const out: macdSr.MacdSrOut[] = [];
+  const seen = new Set<string>();
+  for (const tf of tfs) {
+    if (seen.has(tf) || !macdSr.tfIsHigher(tf, chartFreq)) continue;
+    seen.add(tf);
+    out.push(computeMacdSrHtf(times, bars, tf, cfg));
+  }
+  return out;
+}
+
+/** Charts' MA Slope: the moving average's change over `lookback` bars, per bar, in basis points of the average
+ *  (ma_slope_curve_slope). */
+export function computeMaSlope(bars: OhlcBar[], maType: MaType, period: number, lookback: number): DataPoint[] {
+  // Without curvature's events, as the TypeScript below: the slope doesn't read them.
+  if (chartsOnEngine()) return onBars(bars, `ma_slope_curve_slope(period=${int(period)}, ma_type='${maType}', slope_lookback=${int(lookback)}, detect_curvature=False)`);
+  const { slope } = tsMaSlopeSeries(bars.map((b) => b.close), {
+    ...defaultMaSlopeParams(maType, period),
+    slopeLookback: lookback,
+    detectCurvature: false,
+  }, { highs: bars.map((b) => b.high), lows: bars.map((b) => b.low) });
+  const out: DataPoint[] = [];
+  for (let i = 0; i < bars.length; i++) {
+    const v = slope[i];
+    if (v != null && Number.isFinite(v)) out.push({ time: String(bars[i].time), value: v });
+  }
+  return out;
 }
 
 // ── A line with no volume: the pairs MiniChart, the band indicators ─────────

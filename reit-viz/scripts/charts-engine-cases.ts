@@ -5,6 +5,8 @@
 import * as C from "@/lib/engine/charts";
 import { candleMaOptions, MA_TYPES } from "@/lib/maEngine";
 import type { OhlcBar } from "@/lib/indicators";
+import type { TDMarker } from "@/lib/quantIndicators";
+import { normalizeMacdSrConfig, type MacdSrConfig, type MacdSrOut } from "@/lib/macdSrLevels";
 
 export type Pt = { time: unknown; value: number };
 export type Lines = Record<string, Pt[]>;
@@ -129,7 +131,74 @@ export const CHARTS_CASES: ChartsCase[] = [
   // own OBV and TA-Lib's do, where the MiniChart's started at 0; the line is the same, one higher.
   { name: "computeOBV(closes), from its first value", entry: "obv", run: (b) => ({ line: fromFirst(C.computeOBV(pts(b))) }) },
   { name: "computeVWAP(closes)", entry: "anchored_vwap", run: (b) => ({ line: C.computeVWAP(pts(b)) }) },
+  // Batch B: TD's marks, MACD S/R's levels and oscillator, MA Slope.
+  ...([[0, 0, 0, 0], [0, 0, 0, 1], [0, 1, 0, 0], [1, 0, 0, 1], [0, 0, 1, 0], [1, 0, 1, 0]] as const).map(([so, ag, co, de]) => ({
+    name: `computeTDSequential(bars, ${so}, ${ag}, ${co}, ${de})`, entry: co ? "td_combo" : "td_sequential", candles: true as const,
+    run: (b: OhlcBar[]) => tdLines(C.computeTDSequential(b, so, ag, co, de)),
+  })),
+  ...([
+    {},
+    { fast: 8, slow: 21, signal: 5, maxLevels: 5 },
+    { breakRule: "close", maxLevels: 8 },
+    { oscMa: "SMA", sigMa: "SMA", maxLevels: 10 },
+    { swing: 3, maxLevels: 3 },
+  ] as Partial<MacdSrConfig>[]).flatMap((cfg) => [
+    { name: `computeMacdSr(bars, ${JSON.stringify(cfg)})`, entry: "macd_sr", candles: true as const, run: (b: OhlcBar[]) => srLines(b, C.computeMacdSr(srOf(b), cfg), "") },
+    { name: `computeMacdSrMtf(bars, ${JSON.stringify(cfg)}, weekly + monthly)`, entry: "macd_sr", candles: true as const,
+      run: (b: OhlcBar[]) => Object.assign({}, ...C.computeMacdSrMtf(b.map((x) => x.time), srOf(b), cfg, ["weekly", "monthly"]).map((o) => srLines(b, o, `${o.tf} `))) },
+  ]),
+  ...([{}, { fast: 5, slow: 35, signal: 5, oscMa: "SMA" }] as Partial<MacdSrConfig>[]).map((cfg) => ({
+    name: `macdCrosses(closes, ${JSON.stringify(cfg)})`, entry: "macd_sr",
+    run: (b: OhlcBar[]) => {
+      const r = C.macdCrosses(b.map((x) => x.close), normalizeMacdSrConfig(cfg));
+      return { macd: series(b, r.macd), signal: series(b, r.signal), cross: r.crosses.map((x) => ({ time: b[x.idx].time, value: x.dir === "up" ? 1 : -1 })) };
+    },
+  })),
+  ...MA_TYPES.flatMap((t) => ([[50, 3], [20, 1]] as const).map(([p, l]) => ({
+    name: `computeMaSlope(bars, ${t}, ${p}, ${l})`, entry: "ma_slope_curve", ...(t === "FRAMA" ? { candles: true as const } : {}),
+    run: (b: OhlcBar[]) => ({ line: C.computeMaSlope(b, t, p, l) }),
+  }))),
 ];
+
+/** TD's marks as lines: each setup count (+ buy, − sell), whether each setup mark is perfected, each countdown count. */
+function tdLines(m: TDMarker[]): Lines {
+  const setups = m.filter((x) => x.phase === "setup"), counts = m.filter((x) => x.phase === "countdown");
+  const signed = (x: TDMarker) => (x.side === "buy" ? x.count : -x.count);
+  return {
+    setup: setups.map((x) => ({ time: x.time, value: signed(x) })),
+    perfected: setups.map((x) => ({ time: x.time, value: x.perfected ? 1 : 0 })),
+    countdown: counts.map((x) => ({ time: x.time, value: signed(x) })),
+  };
+}
+
+const srOf = (b: OhlcBar[]) => ({ highs: b.map((x) => x.high), lows: b.map((x) => x.low), closes: b.map((x) => x.close) });
+
+/** A MACD S/R set as lines, each level keyed by the bar it was set on (one a bar): its price (S or R), how many bars
+ *  back its anchor is, how many bars it stood (−1 still standing) and why it ended; the standing ones' order; each bar's
+ *  breaks and the first listed; the MACD and signal (on the set's own bars) and the crosses. */
+function srLines(b: OhlcBar[], o: MacdSrOut, prefix: string): Lines {
+  const at = (i: number) => b[i].time;
+  const ownBar = (j: number) => (o.htfBars ? o.htfBars[j].last : j);
+  const L: Lines = {};
+  const put = (k: string, time: unknown, value: number) => (L[prefix + k] ??= []).push({ time, value });
+  o.history.forEach((l) => {
+    put(l.side === "support" ? "S" : "R", at(l.createdIdx), l.price);
+    put("anchor", at(l.createdIdx), l.createdIdx - l.anchorIdx);
+    put("end", at(l.createdIdx), l.endIdx == null ? -1 : l.endIdx - l.createdIdx);
+    put("why", at(l.createdIdx), l.endReason === "break" ? 1 : l.endReason === "evict" ? 2 : 0);
+  });
+  o.live.forEach((l, k) => put("live", at(l.createdIdx), k));
+  const perBar = new Map<number, number[]>();
+  o.breaks.forEach((x) => perBar.set(x.idx, [...(perBar.get(x.idx) ?? []), x.level.price]));
+  for (const [i, prices] of perBar) {
+    put("breaks", at(i), prices.length);
+    put("break1", at(i), prices[0]);
+  }
+  o.macd.forEach((v, j) => Number.isFinite(v) && put("macd", at(ownBar(j)), v));
+  o.signal.forEach((v, j) => Number.isFinite(v) && put("signal", at(ownBar(j)), v));
+  o.crosses.forEach((x) => put("cross", at(x.idx), x.dir === "up" ? 1 : -1));
+  return L;
+}
 
 /** A line whose points each carry a side, as two lines: the values, and the side (+1 / −1). */
 function sided(p: { time: string; value: number; trend: number }[]): Lines {
@@ -214,7 +283,7 @@ export type SeriesKind = "daily" | "pair" | "weekly";
  *  difference on one series is that and nothing else. */
 export const CHARTS_KNOWN: { match: RegExp; why: string; allow: (d: CaseDiff, kind: SeriesKind, name: string) => boolean }[] = [
   {
-    match: /^computeMaByType\(closes, \d+, (DEMA|TEMA|KAMA)\)$|^computeMADistance\(bars, \d+, (DEMA|TEMA|KAMA), [01]\)$|^computeADX|^computeMACD/,
+    match: /^computeMaByType\(closes, \d+, (DEMA|TEMA|KAMA)\)$|^computeMADistance\(bars, \d+, (DEMA|TEMA|KAMA), [01]\)$|^computeMaSlope\(bars, (DEMA|TEMA|KAMA), |^computeADX|^computeMACD/,
     why: "seeded as TA-Lib seeds them, so the early bars differ until the two converge (the list's `start: converge`); " +
       "the gap fades by a few percent a bar, so a short history still shows it in its last bars, fading (DEMA and TEMA " +
       "50: under 1e-8 from 800 bars), a short weekly history never gets there, and KAMA converges slowly where the " +

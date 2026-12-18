@@ -361,6 +361,42 @@ Also seen, not failures:
        - a Charts probe, with the engine and with its file blocked: the 7 indicators drew 28 lines both ways, each
          titled line the same to 1e-9 on the last 150 bars; the first render 0.36 s later with the engine; nothing
          written.
+
+     **Batch B (built 2026-12-18):**
+     - **Records, a second kind of answer.** MACD S/R draws a book of levels, each with the bar it is anchored to, the
+       bar it starts on and the bar it ends on, which a value a bar can't carry. Go's `indicator.Records`
+       (`indicator/records.go`) gives rows of numbers per call: `macd_sr_levels` writes one row per level (price,
+       side, anchor, created, end, why it ended: standing, broken or pushed out by the cap). The door's
+       `engineRecords(expr, bars, extra?)` reads them; `vizEngineRecords` is the browser's. A record function isn't in
+       the registry: a row names bars after the one it is read on, which no alert may read.
+     - **MACD S/R in Go** (`indicator/macd_sr.go`): its series and the book are one piece of code. Levels are seeded at
+       each MACD cross (a resistance at the window's highest high on a cross down, a support at its lowest low on a
+       cross up), on the chart's bars or on a higher timeframe's (the period of each chart bar is the record's
+       `extra`), capped oldest first, and removed by the rule Charts calls "Removed by": `break_rule='wick'` (the
+       default, as before) or `'close'`, new. The old and new series agree on 6,000 random series (336,126 levels),
+       except where every high in a window was missing: the old book set a level at −∞ there, the new sets none.
+       Tests: `macd_sr_levels_test.go`.
+     - **MA Slope's warm-up (Go):** the engine's average for the slope read go-talib's zeros on its warm-up for every
+       type but SMA and EMA (`maByTypeEngine`, `ma_slope_engine.go`), so the slope jumped from 0 to the price where the
+       warm-up ends. Charts' has no reading there. Now neither has. FRAMA, refused before, is read from the bars' highs
+       and lows. On 4,000 random series the lines agree wherever the old one had a reading; a turn or bend can still
+       move, as far as the last bar (10 of about 1,700 DEMA, HMA and TEMA runs), because an early false turn changes
+       the ones after it. A prod count (counts only) found no saved alert, Scanner preset, template or nightly screen
+       reading `ma_slope_curve_*`.
+     - **The door** gains `computeTDSequential` (the engine's `td_setup`, `td_perfection`, `td_countdown` and
+       `td_combo`), `computeMacdSr`, `computeMacdSrHtf`, `computeMacdSrMtf`, `macdCrosses` and `computeMaSlope`. The
+       registry takes them from it.
+     - **The list:** MA Slope's type now also hands WMA, HMA, FRAMA, T3, ALMA, LSMA and SLSMA to Charts' MA Slope (each
+       in the parity fixture), so Add Alert's WMA and HMA slopes open in Charts as Charts' own indicator. MACD S/R's
+       `break_rule` is Charts' "Removed by".
+     - **The comparison:** 249 calls, 205 the same on every bar of the fixture's series. The new differences:
+       - TD Sequential's first count: Charts starts a setup on the first bar it can compare with four bars back, the
+         engine only after a price flip, so the first 2 to 6 marks of a history are Charts' only;
+       - MA Slope on DEMA, TEMA and KAMA: the seeds, as for their lines.
+     - **G1 in Chrome:** the 249 calls on 2,500 bars took 316 ms on the engine against 317 ms in TypeScript, warm; none
+       was more than 0.8 ms slower. Measured 61 or 201 times each, no batch B call was more than 0.6 ms slower. MA Slope asks the engine
+       without curvature's events (`detect_curvature=False`), as Charts' TypeScript did: the slope doesn't read them,
+       and they took about half its time.
    - **Part 3:** the Alert indicator computed in the browser, and the 38 alert-only indicators in Charts' panel.
 4. **Research pages onto `lib/engine`:**
    - page by page, the 50 copies go;

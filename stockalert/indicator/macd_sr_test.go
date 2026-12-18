@@ -75,7 +75,7 @@ func TestMaSMASeededSkipsLeadingNaN(t *testing.T) {
 // seeds it alongside the slow EMA; the gap decays geometrically.
 func TestMACDSRLinesMatchTalibMACD(t *testing.T) {
 	data := zigzagOHLCV(300)
-	p := parseMACDSRParams(map[string]interface{}{})
+	p := mustMACDSRParams(map[string]interface{}{})
 	line, sig := macdSRLines(data.Close, p)
 	wantLine, wantSig, _ := talib.Macd(data.Close, 12, 26, 9)
 	for i := 150; i < data.Len(); i++ {
@@ -87,7 +87,7 @@ func TestMACDSRLinesMatchTalibMACD(t *testing.T) {
 
 func TestMACDSRLevelBookInvariants(t *testing.T) {
 	data := macdSRWave(160)
-	r := computeMACDSR(data, parseMACDSRParams(macdSRTestParams()))
+	r := computeMACDSR(data, mustMACDSRParams(macdSRTestParams()))
 	n := data.Len()
 
 	hi := RollingMax(data.High, 3)
@@ -168,7 +168,7 @@ func TestMACDSRMaxLevelsCap(t *testing.T) {
 	data := zigzagOHLCV(120)
 	params := macdSRTestParams()
 	params["max_levels"] = 1
-	r := computeMACDSR(data, parseMACDSRParams(params))
+	r := computeMACDSR(data, mustMACDSRParams(params))
 	for i := range r.supportCount {
 		if r.supportCount[i]+r.resistCount[i] > 1 {
 			t.Fatalf("bar %d: %v live levels with max_levels=1", i, r.supportCount[i]+r.resistCount[i])
@@ -178,11 +178,11 @@ func TestMACDSRMaxLevelsCap(t *testing.T) {
 
 func TestMACDSRMATypeIsHonoured(t *testing.T) {
 	data := zigzagOHLCV(120)
-	emaLine, emaSig := macdSRLines(data.Close, parseMACDSRParams(macdSRTestParams()))
+	emaLine, emaSig := macdSRLines(data.Close, mustMACDSRParams(macdSRTestParams()))
 	smaParams := macdSRTestParams()
 	smaParams["ma_type"] = "SMA"
 	smaParams["signal_ma_type"] = "sma"
-	p := parseMACDSRParams(smaParams)
+	p := mustMACDSRParams(smaParams)
 	if !p.oscSMA || !p.sigSMA {
 		t.Fatalf("ma_type params not parsed: %+v", p)
 	}
@@ -237,7 +237,7 @@ func TestMACDSRRegisteredAndShaped(t *testing.T) {
 // exactly new_support OR new_resistance, bar for bar, and fires at least once.
 func TestMACDSRNewLevelIsUnionOfCrosses(t *testing.T) {
 	data := macdSRWave(300)
-	r := computeMACDSR(data, parseMACDSRParams(macdSRTestParams()))
+	r := computeMACDSR(data, mustMACDSRParams(macdSRTestParams()))
 	fired := 0
 	for i := range r.newLevel {
 		want := 0.0
@@ -254,4 +254,13 @@ func TestMACDSRNewLevelIsUnionOfCrosses(t *testing.T) {
 	if fired == 0 {
 		t.Fatal("new_level never fired on the test wave")
 	}
+}
+
+// mustMACDSRParams is parseMACDSRParams for settings a test knows are good.
+func mustMACDSRParams(params map[string]interface{}) macdSRParams {
+	p, err := parseMACDSRParams(params)
+	if err != nil {
+		panic(err)
+	}
+	return p
 }

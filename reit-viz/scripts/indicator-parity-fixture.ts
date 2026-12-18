@@ -165,7 +165,7 @@ const CUSTOM: Record<string, (bars: OhlcBar[], expr: string) => Custom> = {
   }])),
   ...Object.fromEntries(["line", "signal", "support", "resistance", "support_count", "resistance_count", "break_down", "break_up", "new_level"].map((out) => [`macd_sr_${out}`, (bars: OhlcBar[], expr: string): Custom => {
     const k = kw(expr);
-    const cfg = { fast: Number(k.fast), slow: Number(k.slow), signal: Number(k.signal), swing: Number(k.lookback) };
+    const cfg = { fast: Number(k.fast), slow: Number(k.slow), signal: Number(k.signal), swing: Number(k.lookback), ...(k.break_rule ? { breakRule: k.break_rule as "wick" | "close" } : {}) };
     const r = computeMacdSr({ highs: bars.map((b) => b.high), lows: bars.map((b) => b.low), closes: bars.map((b) => b.close) }, cfg);
     const label = `macdSrLevels.computeMacdSr ${JSON.stringify(cfg)} ${out}`;
     if (out === "line") return { label, values: r.macd.map((x) => (Number.isFinite(x) ? x : null)) };
@@ -320,7 +320,10 @@ export const CASES: { id: string; expression: string }[] = [
   { id: "ind_response", expression: "ind_response_ratio(rsi(14), history=300, tol=0.3, min_analogs=5)" },
   ...["(ma_type='EMA', period=50, slope_lookback=3)", "(ma_type='SMA', period=20, slope_lookback=5)"].flatMap((a) =>
     ["ma", "slope", "curve", "turn_up", "turn_dn", "bend_up", "bend_dn"].map((o) => ({ id: "ma_slope_curve", expression: `ma_slope_curve_${o}${a}` }))),
-  ...["(fast=12, slow=26, signal=9, lookback=6)", "(fast=8, slow=21, signal=5, lookback=4)"].flatMap((a) =>
+  // The other MA types Charts' MA Slope and the engine compute alike (one-indicator-library-plan.md, step 3 part 2 batch B).
+  ...["WMA", "HMA", "FRAMA", "T3", "ALMA", "LSMA", "SLSMA"].flatMap((t) =>
+    ["ma", "slope", "turn_up"].map((o) => ({ id: "ma_slope_curve", expression: `ma_slope_curve_${o}(ma_type='${t}', period=20, slope_lookback=3)` }))),
+  ...["(fast=12, slow=26, signal=9, lookback=6)", "(fast=8, slow=21, signal=5, lookback=4)", "(fast=12, slow=26, signal=9, lookback=6, break_rule='close')"].flatMap((a) =>
     ["line", "signal", "support", "resistance", "support_count", "resistance_count", "break_down", "break_up", "new_level"].map((o) => ({ id: "macd_sr", expression: `macd_sr_${o}${a}` }))),
   ...["td_setup", "td_perfection", "td_countdown", "td_countdown(flavor='standard')", "td_countdown(deferral='off')", "td_countdown(flavor='aggressive')"].map((expression) => ({ id: "td_sequential", expression })),
   { id: "td_combo", expression: "td_combo" },

@@ -49,7 +49,7 @@ test("Charts' lines on the engine are its old ones but for the listed difference
     if (same) identical++;
   }
   assert.deepEqual(unexplained, []);
-  // Most are the same to 1e-9 on every bar of every series (150 of 180 on 2026-12-17; 173 of 207 with part 2 batch A).
+  // Most are the same to 1e-9 on every bar of every series (150 of 180 on 2026-12-17; 173 of 207 with part 2 batch A; 205 of 249 with batch B).
   assert.ok(identical >= 150, `only ${identical} of ${CHARTS_CASES.length} identical`);
 });
 
@@ -73,7 +73,7 @@ test("the switch: off is Charts' TypeScript, on is the engine (a price that hasn
 test("Charts' drawing code imports the engine's functions, not the TypeScript ones", () => {
   const offered = new Set(Object.keys(C).filter((k) => typeof (C as Record<string, unknown>)[k] === "function" && !/^charts|^maExpression$/.test(k)));
   const files = ["client/src/components/ChartPane.tsx", "client/src/lib/indicatorRegistry.ts", "client/src/components/pairs/MiniChart.tsx", "client/src/lib/bandIndicators.ts"];
-  const tsModules = /^(?:\.\/|@\/lib\/)(?:indicators|quantIndicators|candleIndicators|maEngine)$/;
+  const tsModules = /^(?:\.\/|@\/lib\/)(?:indicators|quantIndicators|candleIndicators|maEngine|macdSrLevels|maSlope)$/;
   const bad: string[] = [];
   for (const f of files) {
     const src = fs.readFileSync(path.resolve(import.meta.dirname, "..", f), "utf8");

@@ -30,9 +30,17 @@ func parseMaSlopeConfig(params map[string]interface{}) maSlopeConfig {
 }
 
 // checkMaSlopeType refuses an MA type the slope engine can't compute (SMA and
-// EMA are its own; the rest go through fMa).
+// EMA are its own, FRAMA reads the bars' highs and lows, the rest go through fMa).
 func checkMaSlopeType(params map[string]interface{}) error {
-	return checkMaType("ma_slope_curve", parseMaSlopeConfig(params).maType)
+	t := parseMaSlopeConfig(params).maType
+	if t == "FRAMA" {
+		_, computed := params["_computed_input"]
+		if computed || !strings.EqualFold(paramString(params, "input", "Close"), "Close") {
+			return fmt.Errorf("ma_slope_curve: FRAMA reads the bars' highs and lows, so it can't take a custom input")
+		}
+		return nil
+	}
+	return checkMaType("ma_slope_curve", t)
 }
 
 // fMaTypes are the MA types fMa computes on a bare series. FRAMA (highs and

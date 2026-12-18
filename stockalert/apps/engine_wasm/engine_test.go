@@ -102,3 +102,26 @@ func TestClosesOnly(t *testing.T) {
 		t.Fatal("3 columns: expected an error")
 	}
 }
+
+// Records reads the call as the alerts' language does (positions included) and is the indicator package's rows.
+func TestRecordsAreTheIndicatorsRows(t *testing.T) {
+	d := bars(400)
+	e := NewEngine()
+	got, width, err := e.Records("macd_sr_levels(8, 21, 5, 4, max_levels=3, break_rule='close')", d, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _, err := indicator.MACDSRLevels(d, map[string]interface{}{"fast": 8.0, "slow": 21.0, "signal": 5.0, "lookback": 4.0,
+		"max_levels": 3.0, "break_rule": "close"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if width != 6 || len(got) == 0 || !same(got, want) {
+		t.Fatalf("%d rows of %d, want the indicator's %d", len(got)/max(width, 1), width, len(want)/6)
+	}
+	for _, bad := range []string{"rsi(14)", "macd_sr_levels()[-2]", "macd_sr_levels() + 1", "macd_sr_levels(break_rule='body')"} {
+		if _, _, err := e.Records(bad, d, nil); err == nil {
+			t.Errorf("%s gave records", bad)
+		}
+	}
+}

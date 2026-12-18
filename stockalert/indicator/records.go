@@ -1,0 +1,35 @@
+package indicator
+
+import "fmt"
+
+// A RecordFunc is a drawing with more than a value a bar: rows of width numbers
+// each, such as MACD S/R's levels with their spans, which Charts draws
+// (reit-viz/client/src/lib/engine/charts.ts). They are not in the Registry, so
+// no alert reads them: a row can name a later bar, which a condition must never
+// see. extra is the function's own column, one value a bar, when it takes one.
+type RecordFunc func(data *OHLCV, params map[string]interface{}, extra []float64) (rows []float64, width int, err error)
+
+var recordFuncs = map[string]RecordFunc{
+	"macd_sr_levels": MACDSRLevels,
+}
+
+// RecordNames lists the record functions.
+func RecordNames() []string {
+	out := make([]string, 0, len(recordFuncs))
+	for k := range recordFuncs {
+		out = append(out, k)
+	}
+	return out
+}
+
+// Records runs the named record function on the bars.
+func Records(name string, data *OHLCV, params map[string]interface{}, extra []float64) ([]float64, int, error) {
+	f, ok := recordFuncs[name]
+	if !ok {
+		return nil, 0, fmt.Errorf("%q draws no records", name)
+	}
+	if params == nil {
+		params = map[string]interface{}{}
+	}
+	return f(data, params, extra)
+}
