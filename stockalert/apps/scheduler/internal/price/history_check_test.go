@@ -586,25 +586,64 @@ func TestReplaceDividends(t *testing.T) {
 	ctx := context.Background()
 	store.dividends["X"] = map[string]float64{"2020-01-02": 1, "2021-06-01": 0.5}
 	// FMP answering none changes nothing.
-	if n, err := replaceDividends(ctx, store, "X", nil); n != 0 || err != nil || len(store.dividends["X"]) != 2 {
-		t.Fatalf("empty: %d %v %v", n, err, store.dividends["X"])
+	if n, summed, err := replaceDividends(ctx, store, "X", nil); n != 0 || summed != 0 || err != nil || len(store.dividends["X"]) != 2 {
+		t.Fatalf("empty: %d %d %v %v", n, summed, err, store.dividends["X"])
 	}
 	rows := []DividendRow{
 		{Date: "2021-06-01", AdjDividend: 0.25, Dividend: 0.5}, // split 2:1 since
-		{Date: "2022-06-01", AdjDividend: 0, Dividend: 0.3},    // given twice: the last wins
-		{Date: "2022-06-01", AdjDividend: 0.31, Dividend: 0.31},
+		{Date: "2022-06-01", AdjDividend: 0, Dividend: 0.3},    // two on one day: summed
+		{Date: "2022-06-01", AdjDividend: 0.25, Dividend: 0.25},
 		{Date: "2023-06-01", AdjDividend: 0, Dividend: 0.4}, // no adjusted amount: the declared one
 		{Date: "", AdjDividend: 1},                          // no date: skipped
 		{Date: "2023-01-03"},                                // no amount: skipped
 	}
-	n, err := replaceDividends(ctx, store, "X", rows)
-	if err != nil || n != 3 {
-		t.Fatalf("stored %d, %v", n, err)
+	n, summed, err := replaceDividends(ctx, store, "X", rows)
+	if err != nil || n != 3 || summed != 1 {
+		t.Fatalf("stored %d, summed %d, %v", n, summed, err)
 	}
-	want := map[string]float64{"2021-06-01": 0.25, "2022-06-01": 0.31, "2023-06-01": 0.4}
+	want := map[string]float64{"2021-06-01": 0.25, "2022-06-01": 0.55, "2023-06-01": 0.4}
 	if len(store.dividends["X"]) != 3 || store.dividends["X"]["2021-06-01"] != want["2021-06-01"] ||
 		store.dividends["X"]["2022-06-01"] != want["2022-06-01"] || store.dividends["X"]["2023-06-01"] != want["2023-06-01"] {
 		t.Fatalf("dividends %v, want %v (2020-01-02 no longer listed: deleted)", store.dividends["X"], want)
+	}
+}
+
+// FMP lists a regular and a special dividend going ex on one day as two rows:
+// the day stores their sum (Toyota on 2020-09-29: ¥100 and ¥5, 20 and 1 after
+// its 5:1 split), also when the two are the same size.
+func TestDividendArgsSumsADaysDividends(t *testing.T) {
+	rows := []DividendRow{
+		{Date: "2024-03-28", AdjDividend: 10, Dividend: 10, RecordDate: "2024-03-31", PaymentDate: "2024-06-28"},
+		{Date: "2024-03-28", AdjDividend: 10, Dividend: 10, RecordDate: "2024-03-31", PaymentDate: "2024-06-28"},
+		{Date: "2024-03-28", AdjDividend: 2, Dividend: 2},
+		{Date: "2021-03-30", AdjDividend: 24, Dividend: 120, RecordDate: "2021-03-31"},
+		{Date: "2020-09-29", AdjDividend: 1, Dividend: 5},
+		{Date: "2020-09-29", AdjDividend: 20, Dividend: 100, RecordDate: "2020-09-30", PaymentDate: "2020-11-27"},
+	}
+	arg, summed := dividendArgs(rows, func(DividendRow) string { return "T" })
+	if len(arg.Tickers) != 3 || summed != 2 {
+		t.Fatalf("%d days, %d summed; want 3 days, 2 summed", len(arg.Tickers), summed)
+	}
+	type stored struct {
+		amount, declared float64
+		record, payment  string
+	}
+	want := map[string]stored{
+		"2024-03-28": {22, 22, "2024-03-31", "2024-06-28"},
+		"2021-03-30": {24, 120, "2021-03-31", ""},
+		"2020-09-29": {21, 105, "2020-09-30", "2020-11-27"}, // the dates of the first row that has them
+	}
+	opt := func(d pgtype.Date) string {
+		if !d.Valid {
+			return ""
+		}
+		return day(d)
+	}
+	for i := range arg.Tickers {
+		got := stored{arg.Amounts[i], arg.Declared[i], opt(arg.RecordDates[i]), opt(arg.PaymentDates[i])}
+		if w := want[day(arg.ExDates[i])]; got != w {
+			t.Fatalf("%s: %+v, want %+v", day(arg.ExDates[i]), got, w)
+		}
 	}
 }
 
@@ -700,6 +739,80 @@ func TestBackfillDeepensEveryTickerOnceThenTheCheckRuns(t *testing.T) {
 	calls := fmp.dividendCalls
 	if !h.backfillDone(context.Background()) || fmp.dividendCalls != calls {
 		t.Fatal("a finished backfill should not run again")
+	}
+}
+
+// The dividend refresh reads every listed ticker's dividends once for its
+// version, writes them over the stored ones, and the check runs after it.
+func TestDividendRefreshReadsEveryTickerOnceThenTheCheckRuns(t *testing.T) {
+	store := newFakeStore()
+	// Stored as the backfill left it: one of A's two dividends that day.
+	store.dividends["A"] = map[string]float64{"2020-09-29": 20, "2021-03-30": 24}
+	fmp := &countingFMP{MockFMP: MockFMP{Daily: map[string][]DailyRow{}, Dividends: map[string][]DividendRow{
+		"A": {
+			{Date: "2021-03-30", AdjDividend: 24, Dividend: 120},
+			{Date: "2020-09-29", AdjDividend: 1, Dividend: 5},
+			{Date: "2020-09-29", AdjDividend: 20, Dividend: 100},
+		},
+	}}}
+	for _, ticker := range []string{"B", "A"} { // B pays none
+		store.list(ticker)
+	}
+	h := testCheck(store, fmp)
+	waits := 0
+	h.wait = func(context.Context, time.Duration) bool { waits++; return waits < 2 } // the start delay, then stop
+	h.Run(context.Background())
+
+	var st historyCheckState
+	if err := json.Unmarshal(store.docs[dividendRefreshDoc], &st); err != nil || st.Last == nil || st.Current != nil {
+		t.Fatalf("the refresh should have finished: %v %+v", err, st)
+	}
+	if p := st.Last; p.Version != dividendRefreshVersion || p.Checked != 2 || p.Dividends != 2 || p.Summed != 1 || p.Failed != 0 {
+		t.Fatalf("counts %+v, want version %d, 2 checked, 2 dividends, 1 summed", *p, dividendRefreshVersion)
+	}
+	if got := store.dividends["A"]["2020-09-29"]; got != 21 {
+		t.Fatalf("A's 2020-09-29 dividend %v, want 21 (20 + 1)", got)
+	}
+	if _, ok := store.docs[historyCheckDoc]; !ok {
+		t.Fatal("the check should run once the refresh has finished")
+	}
+
+	// Never again for this version.
+	calls := fmp.dividendCalls
+	if !h.dividendsRefreshed(context.Background()) || fmp.dividendCalls != calls {
+		t.Fatal("a finished refresh should not run again")
+	}
+	// A pass finished for an older version runs again.
+	st.Last.Version = dividendRefreshVersion - 1
+	store.docs[dividendRefreshDoc], _ = json.Marshal(st)
+	if !h.dividendsRefreshed(context.Background()) || fmp.dividendCalls != calls+2 {
+		t.Fatalf("an older version's pass should run again: %d requests, want %d", fmp.dividendCalls-calls, 2)
+	}
+}
+
+func TestNoCheckWhileTheDividendRefreshIsUnfinished(t *testing.T) {
+	store := newFakeStore()
+	store.list("A")
+	store.list("B")
+	fmp := &countingFMP{MockFMP: MockFMP{Dividends: map[string][]DividendRow{}}}
+	h := testCheck(store, fmp)
+	// A pass under way for an older version starts again from the first ticker.
+	old, _ := json.Marshal(historyCheckState{Current: &historyPass{Started: h.now(), After: "A", Checked: 1}})
+	store.docs[dividendRefreshDoc] = old
+	waits := 0
+	h.wait = func(context.Context, time.Duration) bool { waits++; return waits < 2 }
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // the worker stops during the refresh
+	h.Run(ctx)
+	if _, ok := store.docs[historyCheckDoc]; ok {
+		t.Fatal("no check while the refresh is unfinished")
+	}
+	var st historyCheckState
+	if err := json.Unmarshal(store.docs[dividendRefreshDoc], &st); err != nil || st.Current == nil || st.Current.Version != dividendRefreshVersion || st.Current.After != "" {
+		t.Fatalf("a new pass should be saved under way, from the start: %v %+v", err, st.Current)
+	}
+	if !h.dividendsRefreshed(context.Background()) || fmp.dividendCalls != 2 {
+		t.Fatalf("resumed: %d requests, want 2", fmp.dividendCalls)
 	}
 }
 
