@@ -455,6 +455,40 @@ Each step follows the usual pattern:
    - non-stock symbols, search and live quotes move.
    - Direction Ranks, Pair Setups, Daily Ranks' record and the rest of §2.1's "every name" readers move for workbook
      names too, since none of them reads valuations.
+
+   **In parts** (2026-12-18, from a survey of the readers):
+   - Every Yahoo reader but the hourly one (step 7) reaches the same server hub: `fetchYahooPrices`,
+     `fetchYahooPricesPaced` and `readCachedPrices` (`server/yahooPrices.ts`). These are the routes
+     `/api/yahoo-prices/:ticker`, `/bars` and `/closes`, which the client's four loaders (`fetchYahooDaily`,
+     `fetchDailyAnySymbol`, `loadBars`, `fetchYahooLeg`) and about a dozen direct fetches call, and the server's own
+     jobs (ADV, RS ratings, Chart says, baskets, performance, the pairs screen, signals). So the switch is made there,
+     not in 90 files.
+   - **Part 1, the read path; nothing switches.**
+     - `server/bars/read.ts` reads a viz ticker's daily bars from the copy in the Yahoo readers' shape. The ticker
+       becomes a store symbol by the Global Universe's own join, else the chain Breadth uses (`alertSymbolFor`).
+     - Its adjusted closes come from the store's dividends through `shared/adjustedCloses.ts`, Yahoo's and FMP's
+       rule (D1): a dividend scales every close before its ex-date by 1 − dividend ÷ the close before it.
+     - `GET /api/bars/prices/:ticker` serves it. `GET /api/bars/compare` compares every listed Global Universe
+       name's store prices with its Yahoo cache, without fetching: closes, and the dividend adjustment over the
+       span. `what=bars action=compare` prints the counts.
+     - `bars-read.test` holds the rule against Yahoo's own adjusted closes: 426 cached histories locally, 343 with
+       dividends, within 1e-5.
+     - Found: 5 of those histories have an adjustment that steps up going back. The cache merges a newer download's
+       tail onto older bars and keeps their adjusted closes when a later dividend goes ex (`mergeTail`). Adjusting
+       on read has no such step.
+   - **Part 2, the hub switches.**
+     - For a name the copy holds, the three functions answer from the store, behind a switch, with the check's
+       counts before and after and research spot checks.
+     - The price extension's workbook closes stay on Yahoo until step 6's units check: it calls the same
+       `fetchYahooPrices`.
+     - A name the copy doesn't hold stays on Yahoo until part 3.
+   - **Part 3, the store's missing symbols** (Part C of step 1):
+     - `^VIX`, `^TNX`, `^GSPC`, `BTCUSD`, `ETHUSD` and the FX rates, with calendars of their own;
+     - viz's spellings mapped to them (`BTC-USD` → `BTCUSD`, `GBPUSD=X` → `GBPUSD`);
+     - then Event Lab's Sigma universe and ADV's currency conversion move. ADV also needs each listing's currency,
+       which the copy doesn't hold yet.
+   - **Part 4, search and live quotes:** the store's listings and FMP's quotes. Yahoo then has no reader outside the
+     price extension (step 6) and hourly (step 7).
 6. **Workbook names switch:**
    - Before it, the units and currency check: every workbook name's FMP close against the workbook's, each one that
      differs by more than units listed for you.

@@ -9,12 +9,20 @@
 //   GET  /api/bars/name/:ticker   one ticker's rows per kind: count, first and last day, the last row
 //   POST /api/bars/sync           sync now
 //   POST /api/bars/check          check now (?repair=0 only counts)
+//   GET  /api/bars/prices/:ticker a viz ticker's store prices, as the Yahoo readers take them (read.ts; step 5)
+//   GET  /api/bars/compare        every Global Universe name's store prices against its Yahoo cache: counts
+//                                 (compareRead.ts; ?since=ISO, ?names=1 adds each name's row). 202 while it runs.
 import fs from "fs";
 import path from "path";
 import type { Express } from "express";
 import { BAR_KINDS, KIND_COLUMNS, isoOf } from "./format";
 import { BarStore } from "./store";
 import { checkBars, syncBars, type CheckResult, type SyncResult } from "./sync";
+import { storePrices } from "./read";
+import { compareRead, totalsOf, type ReadCompare, type ReadCompareTotals } from "./compareRead";
+import { getActiveMode } from "../dataMode";
+import { liveGlobalUniverse } from "../universeSync";
+import { readCachedPrices } from "../yahooPrices";
 
 const SYNC_EVERY_MS = 15 * 60_000;
 /** After a restart: leave the deploy to settle first. */
@@ -93,7 +101,84 @@ function msUntilCheck(now = new Date()): number {
   return t.getTime() - now.getTime();
 }
 
+/** The Yahoo cache's age a comparison accepts: the nightly ADV run refreshes it daily. */
+const COMPARE_YAHOO_AGE_MS = 14 * 86_400_000;
+
+interface CompareAnswer {
+  at: string;
+  ms: number;
+  since: string;
+  mode: string;
+  /** Names the joined universe lists with a store symbol; of them, the ones with no Yahoo cache, or no store bars. */
+  listed: number;
+  noYahoo: number;
+  noStore: number;
+  totals: ReadCompareTotals;
+  /** The same counts by the store symbol's exchange suffix ("US" for none). */
+  byExchange: Record<string, ReadCompareTotals>;
+  rows?: Array<ReadCompare & { ticker: string; symbol: string }>;
+}
+
+let comparing: { since: string; p: Promise<CompareAnswer> } | null = null;
+let lastCompare: CompareAnswer | null = null;
+let compareError: string | null = null;
+
+/** Every listed Global Universe name of the active mode: its Yahoo cache (never fetched) against its store prices. */
+async function compareAllNames(since: string): Promise<CompareAnswer> {
+  const t0 = Date.now(), mode = getActiveMode();
+  const live = await liveGlobalUniverse(mode);
+  const s = getStore();
+  const rows: Array<ReadCompare & { ticker: string; symbol: string }> = [];
+  let listed = 0, noYahoo = 0, noStore = 0, k = 0;
+  for (const r of live.records) {
+    const ticker = String(r.ticker ?? "").toUpperCase();
+    if (!ticker || !r.alertSymbol || r.listed === false) continue;
+    listed++;
+    // Yield now and then: a few thousand JSON files are read here, and the server keeps answering meanwhile.
+    if (++k % 20 === 0) await new Promise<void>((res) => setImmediate(res));
+    const store = storePrices(s, ticker);
+    if (!store) { noStore++; continue; }
+    const yahoo = readCachedPrices(ticker, COMPARE_YAHOO_AGE_MS);
+    if (!yahoo?.dates?.length) { noYahoo++; continue; }
+    const c = compareRead(yahoo, store, since);
+    if (c) rows.push({ ticker, symbol: store.symbol, ...c });
+  }
+  const byExchange: Record<string, ReadCompareTotals> = {};
+  const groups = new Map<string, ReadCompare[]>();
+  for (const r of rows) {
+    const ex = /\.([A-Z]+)$/.exec(r.symbol)?.[1] ?? "US";
+    (groups.get(ex) ?? groups.set(ex, []).get(ex)!).push(r);
+  }
+  for (const [ex, g] of groups) byExchange[ex] = totalsOf(g);
+  return { at: new Date().toISOString(), ms: Date.now() - t0, since, mode, listed, noYahoo, noStore, totals: totalsOf(rows), byExchange, rows };
+}
+
 export function registerBarsRoutes(app: Express, schedule: boolean): void {
+  app.get("/api/bars/prices/:ticker", (req, res) => {
+    const p = storePrices(getStore(), String(req.params.ticker));
+    if (!p) return res.status(404).json({ error: "the copy of the store doesn't hold this name" });
+    res.json(p);
+  });
+  // Answers the last comparison of that span when it is under 30 minutes old; else starts one (202) and the caller
+  // asks again. One runs at a time.
+  app.get("/api/bars/compare", (req, res) => {
+    const since = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.since ?? "")) ? String(req.query.since) : "2010-01-01";
+    if (lastCompare && lastCompare.since === since && Date.now() - Date.parse(lastCompare.at) < 30 * 60_000) {
+      const { rows, ...counts } = lastCompare;
+      return res.json(req.query.names === "1" ? { ...counts, rows } : counts);
+    }
+    if (comparing) return res.status(202).json({ running: comparing.since, error: compareError });
+    compareError = null;
+    comparing = {
+      since,
+      p: compareAllNames(since)
+        .then((a) => (lastCompare = a))
+        .catch((e) => { compareError = e?.message ?? String(e); throw e; })
+        .finally(() => { comparing = null; }),
+    };
+    comparing.p.catch(() => {});
+    res.status(202).json({ started: since });
+  });
   app.get("/api/bars/status", (_req, res) => {
     const s = getStore();
     const m = s.read();

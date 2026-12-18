@@ -1,0 +1,145 @@
+// Reading viz's copy of the alert price store by viz ticker (server/bars/read.ts, docs/one-price-source-plan.md
+// step 5): the dividend adjustment (shared/adjustedCloses.ts), the store's bars in the Yahoo readers' shape, and the
+// comparison the prod check counts (server/bars/compareRead.ts).
+// npx tsx --tsconfig tsconfig.json --test scripts/bars-read.test.ts
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { adjustedCloses, dividendFactors } from "../shared/adjustedCloses";
+import { dayOf, seriesOf } from "../server/bars/format";
+import { BarStore } from "../server/bars/store";
+import { storePrices, storePricesOfSymbol, storeSymbolOf } from "../server/bars/read";
+import { compareRead, totalsOf } from "../server/bars/compareRead";
+
+const close = (a: number, b: number, tol = 1e-12) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
+
+test("a dividend scales every close before its ex-date by 1 − dividend ÷ the close before it", () => {
+  const days = [1, 2, 3, 4, 5], closes = [10, 10, 10, 9.5, 9.5];
+  assert.deepEqual([...adjustedCloses(days, closes, [4], [0.5])], [9.5, 9.5, 9.5, 9.5, 9.5]);
+  // Two dividends multiply; the older one is scaled by its own close.
+  const two = adjustedCloses([1, 2, 3, 4], [20, 19, 18, 18], [2, 4], [1, 0.9]);
+  assert.ok(close(two[3], 18) && close(two[2], 18 * 0.95) && close(two[1], 19 * 0.95) && close(two[0], 20 * 0.95 * (1 - 1 / 20)));
+  // An ex-date between two bars (a holiday) uses the close before it.
+  assert.ok(close(adjustedCloses([1, 3], [10, 9], [2], [1])[0], 9));
+  // Two dividends on one ex-date both apply.
+  assert.ok(close(adjustedCloses([1, 2], [10, 9], [2, 2], [0.5, 0.5])[0], 10 * 0.95 * 0.95));
+});
+
+test("a dividend that can't be applied changes nothing", () => {
+  const days = [10, 11, 12], closes = [5, 5, 5];
+  // Before the first bar, after the last (not ex yet), at or above the price, zero, negative, not a number.
+  for (const [ex, amt] of [[9, 1], [13, 1], [12, 5], [12, 6], [12, 0], [12, -1], [12, NaN]] as const) {
+    assert.deepEqual([...adjustedCloses(days, closes, [ex], [amt])], closes, `ex ${ex}, ${amt}`);
+    assert.deepEqual([...dividendFactors(days, closes, [ex], [amt])], [1]);
+  }
+  // A close that isn't a number stays one, and doesn't spoil the others.
+  const a = adjustedCloses([1, 2, 3], [NaN, 10, 9], [3], [1]);
+  assert.ok(Number.isNaN(a[0]) && close(a[1], 9) && a[2] === 9);
+  // On the ex-date and after: the close itself.
+  assert.deepEqual([...adjustedCloses([1, 2], [10, 9], [2], [1])].slice(1), [9]);
+});
+
+test("Yahoo's adjusted closes come back from its closes and the dividends they imply", () => {
+  // Each cached Yahoo history: a change in its adjusted ÷ raw ratio from one bar to the next is a dividend that went ex
+  // on the second (Yahoo's own rule, read backwards). The rule, given those dividends, must give Yahoo's adjusted
+  // closes back. It holds the direction (older closes scaled) and how factors compound; which close a dividend is
+  // divided by is held by the prod check, against FMP's own dividends.
+  // A ratio that steps UP going back is no dividend: the cache merged a newer download's tail onto bars adjusted
+  // before a later dividend went ex (yahooPrices.ts mergeTail keeps the older bars' adjusted closes). Each history is
+  // read from its last such step; the store adjusts on read, so it has none.
+  const dir = path.resolve("data/yahoo-cache");
+  const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".json")).sort() : [];
+  let checked = 0, withDividends = 0, merged = 0, worst = 0;
+  for (const f of files) {
+    let y: any;
+    try { y = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")); } catch { continue; }
+    const n = y?.dates?.length ?? 0;
+    if (n < 50 || !Array.isArray(y.adjCloses) || y.adjCloses.length !== n) continue;
+    const ok = Array.from({ length: n }, (_, i) => y.closes[i] > 0 && y.adjCloses[i] > 0);
+    if (ok.some((x) => !x)) continue;
+    const days = y.dates.map(dayOf), r = y.closes.map((c: number, i: number) => y.adjCloses[i] / c);
+    let from = 0;
+    for (let i = 0; i + 1 < n; i++) if (r[i] / r[i + 1] > 1 + 1e-5) from = i + 1;
+    if (from) merged++;
+    if (n - from < 50) continue;
+    const exDays: number[] = [], amounts: number[] = [];
+    for (let i = from; i + 1 < n; i++) {
+      const fct = r[i] / r[i + 1];
+      if (fct < 1 - 1e-5) { exDays.push(days[i + 1]); amounts.push((1 - fct) * y.closes[i]); }
+    }
+    const adj = adjustedCloses(days.slice(from), y.closes.slice(from), exDays, amounts);
+    // Yahoo's adjusted closes are float32; read them relative to the newest, which both take as the close.
+    const scale = y.adjCloses[n - 1] / adj[adj.length - 1];
+    for (let i = from; i < n; i++) worst = Math.max(worst, Math.abs(adj[i - from] * scale / y.adjCloses[i] - 1));
+    checked++;
+    if (exDays.length) withDividends++;
+  }
+  if (!files.length) return; // CI has no Yahoo cache: the hand cases above hold the rule there.
+  assert.ok(checked > 0, "no usable cached history");
+  console.log(`  ${checked} cached Yahoo histories, ${withDividends} with dividends, ${merged} read from a merge's step; largest gap ${worst.toExponential(2)}`);
+  // Yahoo's float32 ratios put about 1e-6 of noise in each factor read back; a wrong rule is off by the dividend yield.
+  assert.ok(worst < 2e-4, `largest gap ${worst}`);
+});
+
+function storeWith(entries: Record<string, { days: string[]; closes: number[]; divs?: [string, number][] }>): BarStore {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bars-read-"));
+  const s = new BarStore(dir);
+  for (const [t, e] of Object.entries(entries)) {
+    const days = e.days.map(dayOf), c = e.closes;
+    const daily = seriesOf("daily", days, [c.map((x) => x * 0.99), c.map((x) => x * 1.01), c.map((x) => x * 0.98), c, c.map(() => 1000)]);
+    const divs = e.divs ?? [];
+    const dividends = seriesOf("dividends", divs.map(([d]) => dayOf(d)), [divs.map(([, a]) => a), divs.map(([, a]) => a)]);
+    s.put(t, 1, { daily, ...(divs.length ? { dividends } : {}) }, true);
+  }
+  s.saveManifest();
+  return s;
+}
+
+test("a store symbol's bars read as the Yahoo readers take them, adjusted by its dividends", () => {
+  const s = storeWith({ "VOD.L": { days: ["2024-01-02", "2024-01-03", "2024-01-04", "2024-01-05"], closes: [70, 72, 0, 68], divs: [["2024-01-05", 3.6], ["2023-06-01", 2], ["2024-02-01", 4]] } });
+  const p = storePricesOfSymbol(s, "VOD.L")!;
+  assert.equal(p.source, "store");
+  assert.equal(p.symbol, "VOD.L");
+  // The bar with no close is left out, as the Yahoo reader leaves one out.
+  assert.deepEqual(p.dates, ["2024-01-02", "2024-01-03", "2024-01-05"]);
+  assert.deepEqual(p.closes, [70, 72, 68]);
+  assert.equal(p.highs.length, 3);
+  assert.equal(p.finalThrough, "2024-01-05");
+  // Only the dividend inside the bars' span counts: 1 − 3.6 ÷ 72 = 0.95.
+  assert.deepEqual(p.dividends, { count: 1, applied: 1 });
+  assert.ok(close(p.adjCloses[0], 70 * 0.95) && close(p.adjCloses[1], 72 * 0.95) && p.adjCloses[2] === 68);
+  assert.equal(storePricesOfSymbol(s, "NOPE.L"), null);
+});
+
+test("a viz ticker finds its store symbol: the ticker, or the alert app's spelling of it", () => {
+  const s = storeWith({
+    AAPL: { days: ["2024-01-02"], closes: [190] },
+    "BRK-B": { days: ["2024-01-02"], closes: [360] },
+  });
+  assert.equal(storeSymbolOf(s, "aapl"), "AAPL");
+  // Yahoo and FMP write a share class with a dash.
+  assert.equal(storeSymbolOf(s, "BRK.B"), "BRK-B");
+  assert.equal(storeSymbolOf(s, "MSFT"), null);
+  assert.equal(storePrices(s, "MSFT"), null);
+  assert.equal(storePrices(s, "brk.b")?.ticker, "BRK.B");
+});
+
+test("the comparison counts closes apart and the adjustment's agreement on the days both hold", () => {
+  const dates = ["2024-01-02", "2024-01-03", "2024-01-04", "2024-01-05"];
+  const yahoo = { dates, closes: [10, 10, 10, 9.5], adjCloses: [9.5, 9.5, 9.5, 9.5] };
+  const same = compareRead(yahoo, { ...yahoo })!;
+  assert.deepEqual([same.shared, same.over1, same.over01, same.onlyYahoo, same.onlyStore], [4, 0, 0, 0, 0]);
+  assert.ok(close(same.adjGap, 0) && close(same.adjYahoo, 0.95));
+  // The store missing a day, a close 2% off, and no dividend.
+  const store = { dates: [dates[0], dates[1], dates[3]], closes: [10, 10.2, 9.5], adjCloses: [10, 10.2, 9.5] };
+  const c = compareRead(yahoo, store)!;
+  assert.deepEqual([c.shared, c.over1, c.over01, c.onlyYahoo, c.onlyStore], [3, 1, 1, 1, 0]);
+  assert.ok(close(c.adjGap, 1 / 0.95 - 1));
+  // From a later day, and with nothing shared.
+  assert.equal(compareRead(yahoo, store, "2024-01-04")!.shared, 1);
+  assert.equal(compareRead(yahoo, { dates: ["2023-01-02"], closes: [1], adjCloses: [1] }), null);
+  const t = totalsOf([same, c]);
+  assert.deepEqual([t.names, t.anyOver1, t.manyOver1, t.adjWithin05, t.adjWithin2, t.adjFurther], [2, 1, 1, 1, 0, 1]);
+});
