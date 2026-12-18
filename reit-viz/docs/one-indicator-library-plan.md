@@ -474,6 +474,13 @@ Also seen, not failures:
        - In Chrome on 2,500 bars: MFI 8 ms the first time, VIDYA 1.6 ms, `zscore(rsi(14), lookback=20)` 3.4 ms and the
          same as `engineSeries` on every bar. What the bars lack is refused with the server's words, and the server
          wasn't called.
+       - Live 2026-12-18 03:04 UTC (PR #90). Checked on prod:
+         - `what=indicators` from main gave the same counts as before it.
+         - A probe in Chrome handed five Alert indicators to Charts on a stock with 4,266 bars. The engine drew four,
+           and the server was never asked. MFI was refused: prod's candles have no volume.
+         - With the WebAssembly blocked, the server drew the same four in one call, the same to 1e-9 on every point
+           of their last 150, and refused MFI the same way.
+         - Nothing was written. The checker passed 167/167.
 4. **Research pages onto `lib/engine`:**
    - page by page, the 50 copies go;
    - TVA and the other research-only indicators move into Go (L1);
