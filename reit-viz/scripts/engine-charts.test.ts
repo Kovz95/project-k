@@ -9,7 +9,7 @@ import path from "node:path";
 import { engineReadyNode } from "../server/engine";
 import * as C from "@/lib/engine/charts";
 import type { OhlcBar } from "@/lib/indicators";
-import { CHARTS_CASES, diffCase, explain, runBothWays, type SeriesKind } from "./charts-engine-cases";
+import { CHARTS_CASES, diffCase, explain, FROM_INPUT, runBothWays, type SeriesKind } from "./charts-engine-cases";
 import { bridgeSeries, ratioOf, tickSeries, weeklyOf } from "./indicator-parity-fixture";
 
 type Series = { name: string; dates: string[]; bars: number[][] };
@@ -41,7 +41,7 @@ test("Charts' lines on the engine are its old ones but for the listed difference
       const count = (l: typeof ts) => Object.values(l).reduce((a, x) => a + x.length, 0);
       if (count(ts) && !count(engine)) unexplained.push(`${c.name} on ${s.name}: the engine drew nothing`);
       const d = diffCase(ts, engine, bars, LATE);
-      const why = explain(c, d, KIND[i]);
+      const why = explain(c, d, KIND[i], { bars, engine });
       if (why === "") continue;
       same = false;
       if (why === null) unexplained.push(`${c.name} on ${s.name}: ${JSON.stringify(d)}`);
@@ -68,12 +68,29 @@ test("the switch: off is Charts' TypeScript, on is the engine (a price that hasn
   assert.equal(after.at(-1)?.time, pts.at(-1)!.time);
 });
 
+// Indicator Response's differences are explained only by proof: the engine's input differs only by warm-up, E1 or a
+// last bit, and Charts' own code on that input draws exactly the engine's lines. A line the engine got wrong fails it.
+test("Indicator Response's differences are proved to be its input's, and a wrong line isn't", () => {
+  const c = CHARTS_CASES.find((x) => x.name.startsWith("responseAnalogLine(bars, 0, 14,"))!;
+  const s = SERIES.find((x) => x.name === "ADC")!;
+  const bars = barsOf(s);
+  const { ts, engine } = runBothWays(c, bars);
+  const d = diffCase(ts, engine, bars, LATE);
+  assert.ok(d.differ > 0, "the fixture's ADC has the tie this proves");
+  assert.equal(explain(c, d, "daily", { bars, engine }), FROM_INPUT);
+  assert.equal(explain(c, d, "daily"), null, "without the lines to prove it on, nothing explains it");
+  const wrong = structuredClone(engine);
+  const last = wrong.pctile.at(-1)!;
+  last.value += 1;
+  assert.equal(explain(c, diffCase(ts, wrong, bars, LATE), "daily", { bars, engine: wrong }), null, "one wrong reading");
+});
+
 // The files that draw Charts' indicators take every function lib/engine/charts offers from it, not from the TypeScript
 // it wraps: a new import from there would draw the old maths again.
 test("Charts' drawing code imports the engine's functions, not the TypeScript ones", () => {
   const offered = new Set(Object.keys(C).filter((k) => typeof (C as Record<string, unknown>)[k] === "function" && !/^charts|^maExpression$/.test(k)));
   // Indicator Response's, offered under names of their own (responseAnalogLine, responseAnalogDetailOnBars).
-  for (const k of ["computeResponseAnalogOnBars", "responseAnalogDetailAt", "resolveResponseInput"]) offered.add(k);
+  for (const k of ["computeResponseAnalogOnBars", "responseAnalogDetailAt"]) offered.add(k);
   const files = ["client/src/components/ChartPane.tsx", "client/src/lib/indicatorRegistry.ts", "client/src/components/pairs/MiniChart.tsx", "client/src/lib/bandIndicators.ts"];
   const tsModules = /^(?:\.\/|@\/lib\/)(?:indicators|quantIndicators|candleIndicators|maEngine|macdSrLevels|maSlope|harsi|harsiAlert|responseAnalog|trendTemplate)$/;
   const bad: string[] = [];

@@ -429,14 +429,20 @@ Also seen, not failures:
        function), `responseAnalogDetailOnBars` and `trendTemplateHistory`. The registry takes them from it.
      - **The list:** HARSI's RSI setting is `rsi_type`, and its %K and %D are drawn from the new functions; Indicator
        Response's Input "HARSI %K" (2) hands to Charts' HARSI, and "HARSI RSI" (1) does only on its Wilder RSI.
-     - **The comparison:** 285 calls, 236 the same on every bar of the fixture's series. The new differences, each
-       listed with why:
-       - Indicator Response on the Slow Stochastic: the engine's %K starts two bars later (TA-Lib's), so the zigzag's
-         first legs differ, and the comparisons that count them as analogs, until they leave the `history` window;
-       - ties: where two RSI readings are equal in one arithmetic and a last bit apart in the other, the zigzag's
-         extreme is a bar apart, and one leg's length with it until the next pivot.
+     - **The comparison:** 285 calls, 236 the same on every bar of the fixture's series. Indicator Response's
+       differences are proved, series by series, to be its input's (`FROM_INPUT` in `scripts/charts-engine-cases.ts`):
+       - The engine's input differs from Charts' only where it has no reading (warm-up, E1) or by under 1e-9.
+       - Charts' own TypeScript, given the engine's input, draws exactly the engine's lines.
 
-       In both the last bars are the same.
+       A zigzag isn't continuous in its input, so those small differences can move its pivots:
+       - **Ties.** A flat close leaves Wilder's RSI unchanged, exactly in one arithmetic and a last bit apart in the
+         other, so a leg's start or end moves a bar.
+       - **Missing readings.** The Slow Stochastic's two later warm-up bars, and E1 on a frozen price, change the legs
+         after them, and the analogs that count those legs for `history` bars.
+
+       The first rules for these, "only early bars differ", held on the fixture but not on prod's bars (step 3's
+       `what=indicators` before merging found ties in the last 150 bars and one past legs' reading on the last bar). A
+       test holds the proof to failing on one wrong reading.
      - **G1 in Chrome:** the 285 calls on 2,500 bars took 727 ms on the engine against 739 ms in TypeScript, warm; none
        was more than 0.7 ms slower. Batch C's 36 took 392 ms against 400. One Indicator Response draw (one line, each
        input and Plot, 61 runs interleaved) was at most 0.4 ms slower. In the page, all 285 run both ways: 236

@@ -800,6 +800,13 @@ const RESPONSE_FN: Record<ResponseLine, string> = {
 };
 const responseBars = (bars: readonly OhlcBar[]): EngineBars => everyBar(bars.length, (i) => bars[i].close, (i) => bars[i].high, (i) => bars[i].low);
 
+/** Indicator Response's input (lib/responseAnalog resolveResponseInput): the indicator the legs are read on, as the
+ *  engine computes it (no reading in its warm-up or where E1 leaves it none). */
+export function resolveResponseInput(bars: OhlcBar[], source: number, period: number): (number | null)[] {
+  if (!chartsOnEngine()) return resp.resolveResponseInput(bars, source, period);
+  return nullable(bars.length, run(responseInput(source, period), responseBars(bars)));
+}
+
 /** One of Indicator Response's lines (lib/responseAnalog computeResponseAnalogOnBars(…)[key]): ind_response_pctile and
  *  its family, on the input the engine computes. */
 export function responseAnalogLine(bars: OhlcBar[], source: number, period: number, p: resp.ResponseAnalogParams, key: ResponseLine): (number | null)[] {

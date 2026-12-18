@@ -443,7 +443,8 @@ Response (with its past legs) and the Trend Template: every indicator Charts dra
   - ChartPane, MiniChart, `indicatorRegistry.ts` and `bandIndicators.ts` import from it; a source test fails on the old
     imports.
   - Tests: `engine-charts` runs 285 calls on the fixture's series. Every difference must be a warm-up, E1, or listed
-    with why in `scripts/charts-engine-cases.ts`. `what=indicators` runs the same comparison on prod's bars.
+    with why in `scripts/charts-engine-cases.ts`. Indicator Response's are proved to be its input's on each series
+    (`FROM_INPUT`: Charts' own code on the engine's input draws the engine's lines). `what=indicators` runs the same comparison on prod's bars.
 - The engine's window statistics are made for WebAssembly's costs (`stockalert/indicator/window.go`): sorted windows,
   sliding highs and lows, sums unrolled in their old order. `window_test.go` holds them to the old functions
   bit for bit, a zero's sign aside. A new rolling function should use them: Charts' bar is no indicator more than

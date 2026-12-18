@@ -8,6 +8,7 @@ import type { OhlcBar } from "@/lib/indicators";
 import type { TDMarker } from "@/lib/quantIndicators";
 import { normalizeMacdSrConfig, type MacdSrConfig, type MacdSrOut } from "@/lib/macdSrLevels";
 import type { HarsiAlertOptions } from "@/lib/harsiAlert";
+import * as resp from "@/lib/responseAnalog";
 import type { ResponseAnalogParams } from "@/lib/responseAnalog";
 import type { TrendFrame } from "@/lib/trendTemplate";
 
@@ -21,6 +22,10 @@ export interface ChartsCase {
   /** Reads the bars' highs, lows or volume, so a line's closes alone (o=h=l=c) aren't the same input. */
   candles?: true;
   run: (bars: OhlcBar[]) => Lines;
+  /** For a drawing read on an input (Indicator Response): the input through the door, and the lines Charts' TypeScript
+   *  draws from a given input. With them `explain` proves a difference comes from the input alone. */
+  input?: (bars: OhlcBar[]) => (number | null)[];
+  fromInput?: (bars: OhlcBar[], input: (number | null)[]) => Lines;
 }
 
 const pts = (bars: OhlcBar[]) => bars.map((b) => ({ time: b.time, value: b.close }));
@@ -30,6 +35,7 @@ const series = (bars: OhlcBar[], v: (number | null)[]): Pt[] =>
 const maEntry: Record<string, string> = { SMA: "sma", EMA: "ema", WMA: "wma", HMA: "hma", DEMA: "dema", TEMA: "tema", KAMA: "kama", FRAMA: "frama", T3: "t3", ALMA: "alma", LSMA: "lsma", SLSMA: "slsma" };
 
 const RESPONSE_DEFAULT: ResponseAnalogParams = { history: 500, reversal: 0, tol: 0.2, minAnalogs: 3 };
+const RESPONSE_LINES = ["pctile", "ratio", "pricePct", "legMove", "legBars", "legDir", "analogs"] as const;
 
 export const CHARTS_CASES: ChartsCase[] = [
   ...[5, 20, 50].flatMap((p) => [
@@ -190,11 +196,21 @@ export const CHARTS_CASES: ChartsCase[] = [
   })),
   ...[0, 1, 2, 3, 4, 5, 6].flatMap((source) => ([[14, RESPONSE_DEFAULT], ...(source === 0 || source === 5 ? [[9, { history: 250, reversal: 0, tol: 0.3, minAnalogs: 5 }]] : [])] as [number, ResponseAnalogParams][]).map(([period, p]) => ({
     name: `responseAnalogLine(bars, ${source}, ${period}, ${JSON.stringify(p)}, *)`, entry: "ind_response", ...(source >= 1 && source <= 5 ? { candles: true as const } : {}),
-    run: (b: OhlcBar[]) => Object.fromEntries((["pctile", "ratio", "pricePct", "legMove", "legBars", "legDir", "analogs"] as const).map((k) => [k, series(b, C.responseAnalogLine(b, source, period, p, k))])),
+    run: (b: OhlcBar[]) => Object.fromEntries(RESPONSE_LINES.map((k) => [k, series(b, C.responseAnalogLine(b, source, period, p, k))])),
+    input: (b: OhlcBar[]) => C.resolveResponseInput(b, source, period),
+    fromInput: (b: OhlcBar[], x: (number | null)[]) => {
+      const out = resp.computeResponseAnalog(x, b.map((y) => y.close), p);
+      return Object.fromEntries(RESPONSE_LINES.map((k) => [k, series(b, out[k])]));
+    },
   }))),
   ...[[0, 14], [1, 14], [5, 20]].flatMap(([source, period]) => [0, 120].map((ago) => ({
     name: `responseAnalogDetailOnBars(bars, ${source}, ${period}, ${JSON.stringify(RESPONSE_DEFAULT)}, ${ago} bars ago)`, entry: "ind_response", ...(source ? { candles: true as const } : {}),
     run: (b: OhlcBar[]) => legLines(b, C.responseAnalogDetailOnBars(b, source, period, RESPONSE_DEFAULT, b.length - 1 - ago)),
+    input: (b: OhlcBar[]) => C.resolveResponseInput(b, source, period),
+    fromInput: (b: OhlcBar[], x: (number | null)[]) => {
+      const d = resp.responseAnalogDetailAt(x, b.map((y) => y.close), RESPONSE_DEFAULT, b.length - 1 - ago);
+      return legLines(b, d && d.dir !== 0 && d.legStart >= 0 ? d : null);
+    },
   }))),
   ...(["daily", "weekly", "monthly"] as TrendFrame[]).flatMap((frame) => [
     { aboveLowPct: 30, withinHighPct: 25, rsMin: 70, slopeMonths: 1 },
@@ -385,30 +401,44 @@ export const CHARTS_KNOWN: { match: RegExp; why: string; allow: (d: CaseDiff, ki
       "still shows it)",
     allow: (d, kind) => kind === "weekly" || (d.lateDiffer === 0 && d.lateOnlyEngine === 0 && d.lateOnlyTs === d.lateOnlyTsUnmoved),
   },
-  {
-    match: /^responseAnalog(Line|DetailOnBars)\(bars, 3, /,
-    why: "the engine's Slow Stochastic %K, the input, starts two bars later (TA-Lib's: where its %D starts), as an alert's " +
-      "ind_response_pctile(slow_stoch_k(14), 500) reads it; the zigzag starts on the input's first reading, so its first " +
-      "legs differ, and the comparisons counting them as analogs, until they leave the `history` window: the last bars " +
-      "are the same (a short weekly history may not get there)",
-    allow: (d, kind) => kind === "weekly" || (d.lateDiffer === 0 && d.lateOnlyEngine === 0 && d.lateOnlyTs === d.lateOnlyTsUnmoved),
-  },
-  {
-    match: /^responseAnalog(Line|DetailOnBars)\(bars, \d, /,
-    why: "ties: the input agrees to 1e-13 (the engine's RSI is TA-Lib's arithmetic), but where two readings are equal in " +
-      "one and a last bit apart in the other, the zigzag's extreme is a bar apart, and the leg's length with it until the " +
-      "next pivot (ADC's RSI, bars 541 and 542 of the fixture); the last bars are the same",
-    allow: (d) => d.lateDiffer === 0 && d.onlyEngine === 0 && d.onlyTs === d.onlyTsUnmoved && d.differ <= Math.max(1, d.both / 100),
-  },
 ];
+
+/** Why a drawing read on an input (Indicator Response) differs, proved on the series: the engine's input differs from
+ *  Charts' only where it has no reading (warm-up, E1) or by under 1e-9, and Charts' own TypeScript, given the engine's
+ *  input, draws exactly the engine's lines. A zigzag is not continuous in its input, so such a difference can move its
+ *  pivots: a last-bit tie (a flat close leaves Wilder's RSI unchanged, exactly in one arithmetic and not in the other)
+ *  moves a leg's start or end a bar; a missing reading changes the legs after it, and the analogs counting them for
+ *  `history` bars. */
+export const FROM_INPUT =
+  "the input: the engine's indicator, which differs from Charts' only by warm-up, E1 or a last bit; Charts' own code on " +
+  "the engine's input draws the engine's lines exactly, so the zigzag's legs move with the input (a tie at a flat close " +
+  "moves a pivot a bar; a missing reading moves the legs after it)";
+function fromInputExplains(c: ChartsCase, bars: OhlcBar[], engine: Lines): boolean {
+  if (!c.input || !c.fromInput) return false;
+  const on = C.chartsOnEngine();
+  let tsInput: (number | null)[], enInput: (number | null)[];
+  try {
+    C.chartsEngine(false);
+    tsInput = c.input(bars);
+    C.chartsEngine(true);
+    enInput = c.input(bars);
+  } finally {
+    C.chartsEngine(on);
+  }
+  const inp = diffCase({ input: series(bars, tsInput) }, { input: series(bars, enInput) }, bars, 0);
+  if (inp.differ || inp.onlyEngine || inp.onlyTs !== inp.onlyTsUnmoved) return false;
+  const same = diffCase(c.fromInput(bars, enInput), engine, bars, 0);
+  return !same.differ && !same.onlyTs && !same.onlyEngine;
+}
 
 /** Why a case's lines differ on one series: "" when they don't; "warm-up or E1" when only Charts reads some bars, each
  *  before the engine's first reading (TA-Lib's warm-up: its Stochastic gives %K from the bar %D starts on, and a first
  *  reading of exactly 0 is taken for go-talib's empty warm-up) or one whose close didn't move (E1); a CHARTS_KNOWN
  *  reason; or null when nothing explains it. */
-export function explain(c: ChartsCase, d: CaseDiff, kind: SeriesKind): string | null {
+export function explain(c: ChartsCase, d: CaseDiff, kind: SeriesKind, drawn?: { bars: OhlcBar[]; engine: Lines }): string | null {
   if (!d.differ && !d.onlyTs && !d.onlyEngine) return "";
   if (!d.differ && !d.onlyEngine && d.onlyTs === d.onlyTsUnmoved) return "warm-up or E1";
+  if (drawn && fromInputExplains(c, drawn.bars, drawn.engine)) return FROM_INPUT;
   const k = CHARTS_KNOWN.find((x) => x.match.test(c.name));
   return k && k.allow(d, kind, c.name) ? k.why : null;
 }
