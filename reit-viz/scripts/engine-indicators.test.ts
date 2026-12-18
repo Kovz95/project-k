@@ -119,3 +119,35 @@ test("research pages list them, and a judge on one starts the engine in its work
   assert.equal(pipesReadEngine([pipe("adx")]), false);
   assert.equal(pipesReadEngine([{ id: "catalog:x" } as never]), false);
 });
+
+test("where the engine isn't on they wait for the server, and every chart host draws again when it answers", async () => {
+  const { anyDrawsFromAlertStore } = await import("@/lib/indicatorInstances");
+  const { drawsFromAlertStore } = await import("@/lib/indicatorRegistry");
+  const { REG_OVERLAY_PREFIX } = await import("@/lib/indicatorLines");
+  for (const d of ENGINE_INDICATORS) {
+    assert.ok(drawsFromAlertStore(d.id), d.id);
+    assert.ok(anyDrawsFromAlertStore({ instances: { [d.id]: [{ iid: "i1", params: {} }] } } as never), `${d.id}: an instance`);
+  }
+  assert.ok(drawsFromAlertStore("alertexpr") && drawsFromAlertStore("alertexprprice"));
+  assert.ok(!drawsFromAlertStore("rsi") && !anyDrawsFromAlertStore({ instances: { rsi: [{ iid: "i1", params: {} }] } } as never, undefined));
+  // One drawn on another line (indicator-on-indicator) counts too.
+  const pane = ENGINE_INDICATORS.find((d) => d.renderTarget === "pane")!;
+  assert.ok(anyDrawsFromAlertStore({ indicatorOverlays: [{ id: "o1", type: `${REG_OVERLAY_PREFIX}${pane.id}`, period: 14, source: "price" }] } as never));
+
+  // Every component that draws registry indicators (a def's render, or the band renderer) listens for the answer.
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const root = path.resolve(import.meta.dirname, "../client/src");
+  const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? walk(path.join(dir, e.name)) : /\.tsx?$/.test(e.name) ? [path.join(dir, e.name)] : []);
+  const renderers = new Set(["lib/bandIndicators.ts", "lib/indicatorCompute.ts", "lib/engineIndicators.ts", "lib/indicatorRegistry.ts"]);
+  const hosts = walk(root).filter((f) => {
+    const rel = path.relative(root, f).replace(/\\/g, "/");
+    if (renderers.has(rel)) return false;
+    const src = fs.readFileSync(f, "utf8");
+    return /\brenderBandIndicators\(|\.render(Pane|Overlay)\(/.test(src);
+  });
+  assert.ok(hosts.length >= 8, `${hosts.length} hosts`);
+  const deaf = hosts.filter((f) => !/\buseAlertStoreRev\(/.test(fs.readFileSync(f, "utf8"))).map((f) => path.relative(root, f));
+  assert.deepEqual(deaf, [], "a chart that draws registry indicators must put useAlertStoreRev(...) in its drawing effect's dependencies");
+});

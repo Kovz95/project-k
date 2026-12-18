@@ -19,7 +19,7 @@ import type { MaType } from "@/lib/maEngine";
 import type { HASmoothConfig, OhlcBar } from "@/lib/indicators";
 import { useIndicatorColors } from "@/lib/indicatorColorsContext";
 import type { ActiveIndicators, MaLine, MaKey } from "@/components/ChartPane";
-import { getInstances, setInstances, paneGroups, subChartKeyFor, parseSubChartKey, effGroup, instanceLabel, effectiveFreq, freqSuffix, makeFreqSourceCache, type IndicatorInstance, type FreqSourceCache } from "@/lib/indicatorInstances";
+import { getInstances, setInstances, useAlertStoreRev, paneGroups, subChartKeyFor, parseSubChartKey, effGroup, instanceLabel, effectiveFreq, freqSuffix, makeFreqSourceCache, type IndicatorInstance, type FreqSourceCache } from "@/lib/indicatorInstances";
 import {
   tagLine, instLinePrefix, collectLines, seriesPoints, pickSourceLine, publishedSig, type PublishedSource,
   isRegOverlayType, regOverlayDef, regOverlayTag, regOverlayParams, lineBars, withoutOverlay,
@@ -585,6 +585,7 @@ function PairsSubIndicatorChart({
     items: { label: string; value: number; color: string }[];
   } | null>(null);
   const engineRev = useChartsEngineRev(); // draws again once the indicator engine is on
+  const alertRev = useAlertStoreRev(activeIndicators); // and when the server answers for a line the Alert store draws
 
   useEffect(() => {
     const el = containerRef.current;
@@ -1254,7 +1255,7 @@ function PairsSubIndicatorChart({
       setHoverReadout(null);
       try { chart.remove(); } catch {}
     };
-  }, [closeData, axisTimes, activeIndicators, type, indKey, instances, freqSources, parentChart, parentSeries, IC, gridColor, chrome, overlayDef, sourceData, sourceLineLabel, onPrimaryData, subTransform, subTransformWindow, lookbackEntries, engineRev]);
+  }, [closeData, axisTimes, activeIndicators, type, indKey, instances, freqSources, parentChart, parentSeries, IC, gridColor, chrome, overlayDef, sourceData, sourceLineLabel, onPrimaryData, subTransform, subTransformWindow, lookbackEntries, engineRev, alertRev]);
 
   // Resize
   useEffect(() => {
@@ -1457,6 +1458,7 @@ export function MiniChart({
   anchorPickRef.current = { active: !!anchorPickActive, onPick: onAnchorPick };
   const { colors: IC } = useIndicatorColors();
   const engineRev = useChartsEngineRev(); // draws again once the indicator engine is on
+  const alertRev = useAlertStoreRev(activeIndicators); // and when the server answers for a line the Alert store draws
   const gridColor = useGridColor("rgba(255,255,255,0.04)");
   const mainSeriesRef = useRef<ISeriesApi<any> | null>(null);
   // Per-plot crosshair readout (same as ChartPane on the Charts tab): this
@@ -2299,7 +2301,7 @@ export function MiniChart({
       chartRef.current = null;
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, secondaryData, color, secondaryColor, height, id, indicatorsKey, isMaximized, effectiveFlexHeight, IC, refBands, gridColor, chrome, patternResults, engineRev]);
+  }, [data, secondaryData, color, secondaryColor, height, id, indicatorsKey, isMaximized, effectiveFlexHeight, IC, refBands, gridColor, chrome, patternResults, engineRev, alertRev]);
 
   // Log scale
   useEffect(() => {

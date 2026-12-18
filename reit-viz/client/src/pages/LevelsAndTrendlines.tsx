@@ -58,6 +58,7 @@ import { useGridColor } from "@/lib/gridPref";
 import GridProminenceToggle from "@/components/GridProminenceToggle";
 import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
 import { renderBandIndicators } from "@/lib/bandIndicators";
+import { useAlertStoreRev } from "@/lib/indicatorInstances";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import { Anchor, ChevronDown, ChevronRight, TrendingUp } from "lucide-react";
 import DateInput from "@/components/DateInput";
@@ -217,6 +218,7 @@ function CombinedChart({ bars, levels, lines, ticker, height = 480, futureBars =
   const gridColor = useGridColor("rgba(75,85,99,0.15)");
   // Stable key so the effect fires only when indicator VALUES change.
   const indicatorsKey = useMemo(() => JSON.stringify(activeIndicators ?? {}), [activeIndicators]);
+  const alertRev = useAlertStoreRev(activeIndicators); // the Alert store's server answers
 
   useEffect(() => {
     const el = containerRef.current;
@@ -259,7 +261,7 @@ function CombinedChart({ bars, levels, lines, ticker, height = 480, futureBars =
       renderBandIndicators(chart, data, activeIndicators, (s) => indicatorSeriesRefs.current.push(s));
     } catch { /* indicators must never blank the levels chart */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bars, indicatorsKey, height]);
+  }, [bars, indicatorsKey, height, alertRev]);
 
   // Grid prominence restyle (rebuilding the chart here would orphan the
   // candle/overlay effects keyed on bars/levels, so restyle in place).

@@ -20,6 +20,7 @@ import {
 import { RefreshCw, Info, SortAsc, SortDesc, Minus, TrendingUp } from "lucide-react";
 import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
 import { renderBandIndicators } from "@/lib/bandIndicators";
+import { useAlertStoreRev } from "@/lib/indicatorInstances";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import { ArrowUpDown } from "@/components/ui/icons";
 import { useGridColor } from "@/lib/gridPref";
@@ -873,6 +874,7 @@ function RegimeTimeline({ classifications, episodes, granularEpisodes, shading, 
   // draw effect so a gridColor recreate re-adds indicators on the new chart.
   const indicatorSeriesRefs = useRef<ISeriesApi<any>[]>([]);
   const indicatorsKey = JSON.stringify(activeIndicators ?? {});
+  const alertRev = useAlertStoreRev(activeIndicators); // the Alert store's server answers
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
@@ -886,7 +888,7 @@ function RegimeTimeline({ classifications, episodes, granularEpisodes, shading, 
       renderBandIndicators(chart, data, activeIndicators, (s) => indicatorSeriesRefs.current.push(s));
     } catch { /* indicators must never blank the regime chart */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [classifications, indicatorsKey, gridColor]);
+  }, [classifications, indicatorsKey, gridColor, alertRev]);
 
   return (
     <div className="rounded-md border border-border bg-card p-2">

@@ -21,6 +21,7 @@ import { createThemedChart } from "@/lib/themedChart";
 import { Maximize2, Minimize2, TrendingUp } from "lucide-react";
 import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
 import { renderBandIndicators } from "@/lib/bandIndicators";
+import { useAlertStoreRev } from "@/lib/indicatorInstances";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import { useBaskets } from "@/lib/useBaskets";
 import {
@@ -815,6 +816,7 @@ export default function ChartsPdSubplots({
   const [indPaneId, setIndPaneId] = useState<string | null>(null);
   const subplotIndicators = state.indicators ?? {};
   const indicatorsKey = JSON.stringify(subplotIndicators);
+  const alertRev = useAlertStoreRev(...Object.values(subplotIndicators)); // the Alert store's server answers
   useEffect(() => {
     const targets: Array<[string, any, TimePoint[]]> = [
       ["pd:ratio", pdRatioChartRef.current, ratioSeries],
@@ -831,7 +833,7 @@ export default function ChartsPdSubplots({
       } catch { /* indicators must never blank a subplot */ }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [indicatorsKey, ratioSeries, rollCorrSeries, state.showPDRatio, state.showCorrChart]);
+  }, [indicatorsKey, ratioSeries, rollCorrSeries, state.showPDRatio, state.showCorrChart, alertRev]);
 
   // ── Resize handling ────────────────────────────────────────────────────────
   const handleResize = useCallback(() => {

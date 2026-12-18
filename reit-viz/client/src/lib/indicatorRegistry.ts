@@ -23,7 +23,7 @@ import type { OhlcBar } from "./indicators";
 import { periodVolume } from "./candleIndicators";
 import { resampleRatio } from "./ratioCandles";
 import { alertSeriesFor } from "@/stock-alerts/viz/alert-series/alert-series";
-import { ENGINE_INDICATORS } from "./engineIndicators";
+import { ENGINE_INDICATORS, engineLinesOf } from "./engineIndicators";
 import { MA_TYPES } from "./maEngine";
 import { frameOfDates, TREND_FRAMES, type TrendFrame } from "./trendTemplate";
 import { harsiCellSeries } from "./harsiDeciles";
@@ -2712,6 +2712,13 @@ const MAJOR_LEVELS: IndicatorDef = {
 // (useAlertSeriesRev). The Indicators panel shows the engine's answer or its reason under the expression.
 export const ALERT_EXPR_ID = "alertexpr";
 export const ALERT_EXPR_PRICE_ID = "alertexprprice";
+
+/** Whether an indicator draws through the Alert indicator's store (stock-alerts/viz/alert-series): the Alert indicator
+ *  and the engine's own (lib/engineIndicators). Where the engine isn't on in the thread they wait for the server, so a
+ *  chart host that draws one must draw again when its answer comes (`useAlertSeriesRev(drawsFromAlertStore(id))`). */
+export function drawsFromAlertStore(id: string): boolean {
+  return id === ALERT_EXPR_ID || id === ALERT_EXPR_PRICE_ID || engineLinesOf(id) !== undefined;
+}
 const ALERT_EXPR_TEXT: IndicatorDef["textParams"] = [
   { key: "expr", label: "Expression", default: "mfi(14)", placeholder: "an alert-engine expression, e.g. mfi(14)" },
 ];
