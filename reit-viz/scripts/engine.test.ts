@@ -135,13 +135,16 @@ test("a series through the engine's memory is what vizEngineSeries gives", () =>
     return out;
   };
   const long: EngineBars = { open: [], high: [], low: [], close: [], volume: [] } as unknown as EngineBars;
-  for (let r = 0; r < 5; r++) for (const s of bridge) { // 13,500 bars: more than any chart, so the buffer grows
+  for (let r = 0; r < 8; r++) for (const s of bridge) {
     const b = barsOf(s);
     for (const k of ["open", "high", "low", "close", "volume"] as const) (long[k] as number[]).push(...(b[k] as number[]));
   }
+  const first = (b: EngineBars, n: number) => ({ open: b.open.slice(0, n), high: b.high.slice(0, n), low: b.low.slice(0, n), close: b.close.slice(0, n), volume: b.volume.slice(0, n) }) as EngineBars;
   const short = barsOf(bridge[2]);
-  const tiny = { ...short, open: short.open.slice(0, 30), high: short.high.slice(0, 30), low: short.low.slice(0, 30), close: short.close.slice(0, 30), volume: short.volume.slice(0, 30) };
-  for (const bars of [barsOf(bridge[0]), long, tiny, short]) {
+  const tiny = first(short, 30);
+  // The memory path takes a call that fits in what the engine keeps (10,000 bars with candles, 16,000 closes); a bigger
+  // one goes through vizEngineSeries (13,500 bars with candles; 20,000 closes).
+  for (const bars of [barsOf(bridge[0]), first(long, 10_000), first(long, 13_500), first(long, 20_000), tiny, short]) {
     for (const e of ["sma(20)", "rsi(14)", "atr(14)", "stoch_k(14, 3, 3)", "kama(length=10)", "zscore(rsi(14), lookback=20)", "mfi(14)", "close", "volume"]) {
       assert.ok(same(engineSeries(e, bars), viaOld(e, bars)), `${e} on ${bars.close.length} bars`);
       const closes = Array.from(bars.close as ArrayLike<number>);

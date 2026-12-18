@@ -582,7 +582,15 @@ Also seen, not failures:
      - The memory path: `engineSeries` writes its bars into the engine's own memory and calls `vizSeriesIO`
        (`go:wasmexport`). It makes no `js.Value`, which cost a finalizer each and most of a short call: 23 µs became
        about 6. Chrome gives the same lines both ways, on its main thread and in a module worker (24 of 24), and a
-       180-bar call costs 6–9 µs there, against 18–22 through `js.FuncOf`.
+       180-bar call costs 6–9 µs there, against 18–22 through `js.FuncOf`. It takes a call that fits in the 512 KB
+       the engine keeps for it (about 10,000 bars with candles, 16,000 closes); a bigger one goes through
+       `vizEngineSeries`, where its cost is the bars'.
+     - **The first deploy stopped at `engine.test`'s 64 MB check** (2026-12-18, nothing shipped): 72 MB. CI builds the
+       engine with `go.work`'s Go, 1.24.0, and the gate here had run on 1.26. The memory path kept the buffers it grew
+       to: a million-bar call's 48 MB for good, and call-by-call growth left blocks of every size in the heap. Now the
+       engine makes its two 512 KB buffers when it starts and never grows them, and bigger calls take the old path. On
+       1.24.0 the file ends at 44.3 MB, main's figure (45 on 1.26). The timings above hold on 1.24.0: a short call
+       costs 5.7–9.4 µs; the MA sweep in all −0% at 900 bars and −13% at 2,500, its weekly crossover +27% at 900.
      - KAMA, ALMA and the in-order sum in Go, bit for bit (`window_test.go`). 100 KAMA lines on 2,500 bars took 83 ms
        and now take 20 (the TypeScript's 19).
      - The door sends MAs and EWO the closes alone, builds no typed array with a mapping function (ten times slower

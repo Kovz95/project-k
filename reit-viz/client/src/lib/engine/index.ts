@@ -65,9 +65,10 @@ function columns(bars: EngineBars | ArrayLike<number>): { bytes: Uint8Array; n: 
     return { bytes: new Uint8Array(f.buffer, f.byteOffset, f.byteLength), n: f.length };
   }
   const n = bars.close.length;
-  // One buffer for every call: the engine copies the bars out before it answers, so the next call may overwrite them.
-  if (scratch.length < 5 * n) scratch = new Float64Array(Math.max(5 * n, 2 * scratch.length));
-  const f = scratch.subarray(0, 5 * n);
+  // One buffer for every call up to IO_KEEP: the engine copies the bars out before it answers, so the next call may
+  // overwrite them. A bigger call has its own, for the collector after it.
+  if (scratch.length < 5 * n && 5 * n <= IO_KEEP) scratch = new Float64Array(Math.min(Math.max(5 * n, 2 * scratch.length), IO_KEEP));
+  const f = 5 * n <= IO_KEEP ? scratch.subarray(0, 5 * n) : new Float64Array(5 * n);
   f.set(bars.open, 0);
   f.set(bars.high, n);
   f.set(bars.low, 2 * n);
@@ -81,14 +82,17 @@ const utf8 = new TextEncoder();
 const utf8Text = new TextDecoder();
 
 /** engineSeries through the engine's own memory: the expression, the bars and the line in one buffer of the engine's
- *  (vizSeriesIO). A 180-bar call costs about a quarter of what it does through js.FuncOf (6 µs, not 23). */
-function seriesInMemory(expression: string, bars: EngineBars | ArrayLike<number>, door: NonNullable<typeof io>, mem: WebAssembly.Memory): Float64Array {
+ *  (vizSeriesIO). A 180-bar call costs about a quarter of what it does through js.FuncOf (6 µs, not 23). Only for a call
+ *  that fits in what the engine keeps between calls (IO_KEEP, about 10,000 bars with their candles); null for a bigger
+ *  one, which goes through vizEngineSeries: its cost is the bars', and the engine's collector takes its memory back. */
+function seriesInMemory(expression: string, bars: EngineBars | ArrayLike<number>, door: NonNullable<typeof io>, mem: WebAssembly.Memory): Float64Array | null {
   const closes = !("close" in bars);
   const n = closes ? bars.length : bars.close.length;
   if (n === 0) return new Float64Array(0);
   const cols = closes ? 1 : 5;
   const text = utf8.encode(expression);
   const tw = Math.ceil(text.length / 8);
+  if (tw + (cols + 1) * n > IO_KEEP || (closes && 4 * n > IO_KEEP)) return null;
   const at = door.words(tw + (cols + 1) * n); // may grow the memory: views are made after it
   new Uint8Array(mem.buffer, at, text.length).set(text);
   const f = new Float64Array(mem.buffer, at + tw * 8, cols * n);
@@ -104,6 +108,9 @@ function seriesInMemory(expression: string, bars: EngineBars | ArrayLike<number>
   if (err) throw new Error(`${expression}: ${utf8Text.decode(new Uint8Array(mem.buffer, door.words(0), err))}`);
   return new Float64Array(mem.buffer, at + (tw + cols * n) * 8, n).slice();
 }
+/** engine_js.go's ioKeep: the float64s its buffers keep from call to call (512 KB). The page's own buffer for the
+ *  bars keeps as many. */
+const IO_KEEP = 1 << 16;
 
 /**
  * One expression's line on the bars, in the alert engine's words ("rsi(14)", "bbands(20, 2, type='upper')",
@@ -111,7 +118,10 @@ function seriesInMemory(expression: string, bars: EngineBars | ArrayLike<number>
  */
 export function engineSeries(expression: string, bars: EngineBars | ArrayLike<number>): Float64Array {
   if (!seriesFn) throw new Error("the engine isn't started: await engineReady() first");
-  if (io && memory) return seriesInMemory(expression, bars, io, memory);
+  if (io && memory) {
+    const line = seriesInMemory(expression, bars, io, memory);
+    if (line) return line;
+  }
   const { bytes, n } = columns(bars);
   const out = new Float64Array(n);
   if (n === 0) return out;
