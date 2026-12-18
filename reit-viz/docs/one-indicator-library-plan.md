@@ -666,6 +666,23 @@ Also seen, not failures:
    - A Trend Template grade costs about 0.8 ms on the engine against 0.45: under a second over a universe, whose bars
      the page loads from the server first.
    - Memory: the engine's heap after every case is 8–12 MB a thread.
+
+   **Batch A on prod** (2026-12-18, after PR #95's deploy at 17:39 UTC):
+   - `what=indicators` unchanged: the 108 `same` entries agree, and 255 of Charts' 317 calls are the same on every
+     bar, the rest warm-ups, E1 or listed.
+   - A probe in Chrome ran the TVA and HARSI optimizers, MA Slope's deep dive, the HARSI deciles and the Trend Template
+     on one name with 4,267 bars, once with the engine and once with `engine.wasm` blocked:
+     - Each finished with results both ways. With the engine every research worker had it (3 of 3); blocked, the page
+       and the workers said so. Nothing was written.
+     - Times on the engine, against the same probe before the release (one run each): TVA 723 ms (822 before), HARSI
+       optimizer 835 (1,027), the deep dive 8,764 (11,365), the deciles 21,261 (25,341), the Trend Template 320 (293).
+   - The deep dive's first rows differ between the engine and the TypeScript. Measured on the fixture's series, with
+     their frozen prices and with every frozen spell broken, the differences are the same:
+     - DEMA, TEMA and KAMA: TA-Lib's seeds, which Charts' MA Slope chart has drawn since step 3. The lines agree to
+       1e-12 within about 100 bars, but an early turn that moves shifts later ones by a bar through the 5-bar spacing
+       between turns, and so their scores move (by up to 0.18).
+     - Every other type: the same turns and scores, slopes differing in their last digits (3e-10 at most).
+   - The checker passed 167/167.
 5. **→ one-price-source step 5** (Charts' candles gain volume, and the volume indicators turn on).
 6. **Charts-only tools into Go:** §3.3. This replaces the gaps plan's steps 4–6: the same tools, one copy each.
 7. **→ one-price-source steps 6–7.**
