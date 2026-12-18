@@ -594,7 +594,9 @@ The test files are:
 - `catalog_draw_test.go` — the list's `draw` (how viz's hand-off reads an expression into a Charts indicator: each Charts
   setting's engine position, default and keywords, and where the input is read, for Indicator Response's Input) is read
   the engine's way: the default is the engine's, every keyword and position is the same setting, and some function of
-  the entry reads it. A change to a function's defaults or keywords has to change the list too.
+  the entry reads it. A change to a function's defaults or keywords has to change the list too. A function that reads
+  `input=` (tried with `input=High`: a nested input with a warm-up makes the function start later, so it would always
+  differ) needs `"input": -1` in its entry's `draw`, else the hand-off would draw another series' input on the close.
 
 ---
 
@@ -665,8 +667,10 @@ var indicatorAliases = map[string]string{
 6. **Give it a rule** in `indicator/start.go`: window, converge or whole, and how far it reaches
    (`TestEveryFunctionHasAStart` fails until you do; `TestRequiredBarsGiveTheWholeHistoryValue` checks the reach).
 
-7. **List it** in `reit-viz/shared/indicatorCatalog.json`, under the Charts indicator it matches or as `engine-only`
-   with its `start` class (`indicator_catalog_test.go` and `TestStartClassesAreTheList` fail until you do).
+7. **List it** in `reit-viz/shared/indicatorCatalog.json` with its `start` class: under the Charts indicator it
+   matches, or with a `draw` and a `panel` as a Charts indicator of its own that the engine draws (viz's
+   `client/src/lib/engineIndicators.ts`, one-indicator-library step 3 part 3b), or as `engine-only`
+   (`indicator_catalog_test.go` and `TestStartClassesAreTheList` fail until you do).
 
 ### Add a new operator
 

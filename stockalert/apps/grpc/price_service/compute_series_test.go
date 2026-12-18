@@ -109,8 +109,10 @@ func TestComputeSeriesIsTheEnginesOwnLine(t *testing.T) {
 	}
 }
 
-// Every function the list says only the engine has, or has its own way, draws on Charts from its bare call (the
-// engine's defaults), which is what the Alert indicator's function list offers.
+// Every function Charts has no line of its own for draws on Charts from its bare call (the engine's defaults), which is
+// what the Alert indicator's function list offers (reit-viz's alert-expr.ts): a `same` entry's events, sides and the
+// lines Charts derives or marks (its draw.lines' "!", "=" and "marks"), and every function of a `differs` or
+// `engine-only` entry (none since one-indicator-library step 3 part 3b).
 func TestComputeSeriesDrawsEveryEngineOnlyFunction(t *testing.T) {
 	raw, err := os.ReadFile("../../../../reit-viz/shared/indicatorCatalog.json")
 	if err != nil {
@@ -119,9 +121,11 @@ func TestComputeSeriesDrawsEveryEngineOnlyFunction(t *testing.T) {
 	var cat struct {
 		Entries []struct {
 			ID     string   `json:"id"`
-			Group  string   `json:"group"`
 			Engine []string `json:"engine"`
 			Status string   `json:"status"`
+			Draw   *struct {
+				Lines map[string]json.RawMessage `json:"lines"`
+			} `json:"draw"`
 		} `json:"entries"`
 	}
 	if err := json.Unmarshal(raw, &cat); err != nil {
@@ -130,23 +134,24 @@ func TestComputeSeriesDrawsEveryEngineOnlyFunction(t *testing.T) {
 	bars := computeWalk(11, 900)
 	var exprs []string
 	for _, e := range cat.Entries {
-		// A moving average is in price units: "Alert indicator (on price)" draws it on the candles.
-		if e.Group == "Moving averages" {
-			for _, fn := range e.Engine {
-				if pane, _ := expr.PaneFor(fn); pane != "price" {
-					t.Errorf("%s is a moving average, but the engine puts it in pane %q, not on price", fn, pane)
-				}
-			}
-		}
-		if e.Status != "engine-only" && e.Status != "differs" {
+		// Which functions are in price units (drawn on the candles) is the list's priceUnits, held to expr.PaneFor by
+		// expr's TestIndicatorCatalogPriceUnitsArePaneFor. (A check here read the "Moving averages" group, which the
+		// list spells "Moving Averages", so it never ran; that group holds slopes and distances too.)
+		if e.Status != "same" && e.Status != "engine-only" && e.Status != "differs" {
 			continue
 		}
 		for _, fn := range e.Engine {
+			if e.Status == "same" && e.Draw != nil {
+				var line string
+				if raw, ok := e.Draw.Lines[fn]; ok && (json.Unmarshal(raw, &line) != nil || !(strings.HasPrefix(line, "!") || strings.HasPrefix(line, "=") || line == "marks")) {
+					continue // one of Charts' own lines
+				}
+			}
 			exprs = append(exprs, fn+"()")
 		}
 	}
 	if len(exprs) < 50 {
-		t.Fatalf("only %d engine-only and differs functions in the list", len(exprs))
+		t.Fatalf("only %d functions Charts has no line of its own for in the list", len(exprs))
 	}
 	for start := 0; start < len(exprs); start += maxComputeExpressions {
 		batch := exprs[start:min(start+maxComputeExpressions, len(exprs))]

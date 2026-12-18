@@ -23,6 +23,7 @@ import type { OhlcBar } from "./indicators";
 import { periodVolume } from "./candleIndicators";
 import { resampleRatio } from "./ratioCandles";
 import { alertSeriesFor } from "@/stock-alerts/viz/alert-series/alert-series";
+import { ENGINE_INDICATORS } from "./engineIndicators";
 import { MA_TYPES } from "./maEngine";
 import { frameOfDates, TREND_FRAMES, type TrendFrame } from "./trendTemplate";
 import { harsiCellSeries } from "./harsiDeciles";
@@ -2765,9 +2766,15 @@ export const PANE_INDICATORS: IndicatorDef[] = [
   ADX, CCI, WILLIAMS_R, SLOW_STOCH, AROON, MA_DIST, MA_SLOPE, CHOPPINESS, VHF, VORTEX, TTM_SQUEEZE, AUTOCORR,
   ZSCORE, PCTRANK, ROBUST_Z, MINMAX, REG_RESID, FRACDIFF, WINSOR_Z, IQR_POS, PERSISTENCE, RANK_ROC, PCTL_DISP, PRPCTL, REALIZED_VOL, DRAWDOWN, BB_PCTB, BB_WIDTH, HALF_LIFE, HURST, EFF_RATIO, REG_SLOPE,
   SKEW, KURTOSIS, ENTROPY, DEMARKER, TD_REI, IND_RESPONSE, MACD_SR_OSC, TREND_TEMPLATE, HARSI, HARSI_ALERT, HARSI_MTF,
+  // The engine's own indicators, drawn by the engine (lib/engineIndicators, from the list).
+  ...ENGINE_INDICATORS.filter((d) => d.renderTarget === "pane"),
   ALERT_EXPR,
 ];
-export const OVERLAY_INDICATORS: IndicatorDef[] = [SUPERTREND, PSAR, KELTNER, DONCHIAN, PCTLBANDS, ICHIMOKU, KALMAN, CUSUM_CP, HMM_REGIME, TD_SEQUENTIAL, TD_COMBO, TDST, MACD_SR, MAJOR_LEVELS, BASES, IND_RESPONSE_LEGS, ALERT_EXPR_PRICE];
+export const OVERLAY_INDICATORS: IndicatorDef[] = [
+  SUPERTREND, PSAR, KELTNER, DONCHIAN, PCTLBANDS, ICHIMOKU, KALMAN, CUSUM_CP, HMM_REGIME, TD_SEQUENTIAL, TD_COMBO, TDST, MACD_SR, MAJOR_LEVELS, BASES, IND_RESPONSE_LEGS,
+  ...ENGINE_INDICATORS.filter((d) => d.renderTarget === "overlay"),
+  ALERT_EXPR_PRICE,
+];
 export const ALL_REGISTRY_INDICATORS: IndicatorDef[] = [...PANE_INDICATORS, ...OVERLAY_INDICATORS];
 
 const BY_ID = new Map(ALL_REGISTRY_INDICATORS.map((d) => [d.id, d]));

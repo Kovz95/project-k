@@ -5,7 +5,7 @@ import { useEffect, useId, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Hinted } from "@/components/Hinted";
 import { indHint } from "@/lib/hints/indicatorsPanel";
-import { alertSeriesStatus, useAlertSeriesRev } from "./alert-series";
+import { alertSeriesStatus, useAlertSeriesStatusRev } from "./alert-series";
 import { ALERT_EXPR_FUNCTIONS, alertExprNote } from "./alert-expr";
 
 export function AlertExprField({
@@ -24,7 +24,7 @@ export function AlertExprField({
 }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
-  useAlertSeriesRev(true);
+  useAlertSeriesStatusRev();
   const listId = useId();
   const note = alertExprNote(alertSeriesStatus(value), onPrice);
   // Asked for on Enter or on leaving the box, not on every key: each new expression is a call to the engine.

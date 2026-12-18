@@ -27,6 +27,7 @@ import {
   type DataPoint, type OhlcBar,
 } from "./indicatorCompute";
 import { resampleIndicatorBars } from "./indicatorRegistry";
+import { engineLinesOf } from "./engineIndicators";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 export type PipeFreq = "chart" | "weekly" | "monthly";
@@ -463,6 +464,10 @@ export function pipeJudgesFor(specs: JudgeSpec[]): Record<string, PipeJudgeDef> 
   return out;
 }
 export const specsNeedPipes = (specs: JudgeSpec[]): boolean => specs.some((s) => s.id.startsWith(PIPE_JUDGE_PREFIX));
+/** Whether a judge's pipe reads one of the engine's own indicators (lib/engineIndicators), which only a thread with the
+ *  engine started computes: the browser's main thread has it, a worker starts it for these. */
+export const pipesReadEngine = (specs: JudgeSpec[]): boolean =>
+  specs.some((s) => !!s.pipe && normalizePipe(s.pipe).steps.some((st) => !!engineLinesOf(st.ind)));
 
 /** A composite member for a pipe: id from the hash; per-judge `series` from the source. */
 export function pipeSpec(pipe: IndicatorPipe, base?: Partial<JudgeSpec>): JudgeSpec {

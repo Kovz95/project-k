@@ -158,7 +158,7 @@ func TestIndicatorParity(t *testing.T) {
 					v.failed = append(v.failed, c.Expression)
 				}
 			}
-			if !c.Sparse && len(want) == f.Keep && compared < len(want)/3 {
+			if !c.Sparse && len(want) == f.Keep && compared < len(want)/3 && !refusedHere(ev, d, c.Expression) {
 				t.Errorf("%s on %s: Charts drew only %d of the last %d bars, too few to compare", c.Expression, names[i], compared, len(want))
 			}
 		}
@@ -231,4 +231,16 @@ func TestIndicatorParityRatioIsRatioOHLCV(t *testing.T) {
 			}
 		}
 	}
+}
+
+// refusedHere: whether a chart's line of the expression is refused on these bars, as ComputeLine refuses it: what reads
+// volume on bars that carry none (a pair's ratio candles). The engine's own indicators on Charts draw nothing there
+// (one-indicator-library step 3 part 3b), where an alert on the pair reads its numbers on zero volume.
+func refusedHere(ev *Evaluator, d *indicator.OHLCV, expression string) bool {
+	for _, v := range d.Volume {
+		if v != 0 {
+			return false
+		}
+	}
+	return ComputeLine(ev, d, expression, LacksVolume).Error != ""
 }

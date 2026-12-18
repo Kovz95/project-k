@@ -69,7 +69,10 @@ test("alert conditions → Charts indicators (what prod's alerts use, and the sh
   assert.deepEqual(conditionIndicators(["rsi(14, input=obv())[-1] < 30"]), {
     indicators: [alertLine("rsi(14, input=obv())"), { kind: "builtin", key: "obv", params: {} }], omitted: [], engine: ["rsi(14, input=obv())"],
   });
-  assert.deepEqual(conditionIndicators(["auto_trendline_cross_any(length=10)[-1] == 1"]).indicators, [alertLine("auto_trendline_cross_any(length=10)")]);
+  // An event: the trendlines it reads, as Charts' own indicator (the engine's, step 3 part 3b), and the event itself.
+  assert.deepEqual(conditionIndicators(["auto_trendline_cross_any(length=10)[-1] == 1"]).indicators, [
+    { kind: "registry", id: "auto_trendlines", params: { length: 10 } }, alertLine("auto_trendline_cross_any(length=10)"),
+  ]);
   // Charts' own HARSI, which the "HARSI (Charts version)" conditions read.
   assert.deepEqual(conditionIndicators(["harsi_charts_flip(period=14, candle_smoothing=1)[-1] == 2"]), {
     indicators: [{ kind: "registry", id: "harsi", params: { rsiLength: 14, candleSmoothing: 1, stochFit: 80, rsiSmoothed: 1 } }], omitted: [], engine: [],
@@ -103,7 +106,9 @@ test("alert conditions → Charts indicators (what prod's alerts use, and the sh
   assert.deepEqual(conditionIndicators(["FRAMA(df, length=50, FC=1, SC=198)[-1] < Close[-1]"]).indicators, [{ kind: "ma", maType: "frama", period: 50 }]);
   assert.deepEqual(conditionIndicators(["FRAMA(df, length=50, FC=4, SC=300)[-1] < Close[-1]"]).indicators, [alertLine("FRAMA(df, length=50, FC=4, SC=300)", true)]);
   // A price level has no line at all: named.
-  assert.deepEqual(conditionIndicators(["volume_ratio(20)[-1] > 1.5", "price_above: 150"]), { indicators: [alertLine("volume_ratio(20)")], omitted: ["PRICE_ABOVE"], engine: ["volume_ratio(20)"] });
+  assert.deepEqual(conditionIndicators(["volume_ratio(20)[-1] > 1.5", "price_above: 150"]), {
+    indicators: [{ kind: "registry", id: "volume_ratio", params: { period: 20 } }], omitted: ["PRICE_ABOVE"], engine: [],
+  });
 });
 
 test("alert conditions → Charts indicators: the statistics, on the close, at settings Charts' panel takes", () => {
@@ -334,19 +339,27 @@ test("the hand-off reads the indicator list (step 5, part 2): Indicator Response
 
 test("the hand-off draws the rest as the Alert indicator (step 6, part 2)", () => {
   const ind = (c: string, tf?: string) => conditionIndicators([c], tf);
-  // An engine-only indicator: its own pane, the call as the alert wrote it (case and all).
-  assert.deepEqual(ind("mfi(14)[-1] < 20"), { indicators: [alertLine("mfi(14)")], omitted: [], engine: ["mfi(14)"] });
-  assert.deepEqual(ind("MFI(length=10)[-1] < 20").indicators, [alertLine("MFI(length=10)")]);
-  // In price units (the list's priceUnits): on the candles.
-  assert.deepEqual(ind("vidya(20)[-1] > Close[-1]").indicators, [alertLine("vidya(20)", true)]);
-  assert.deepEqual(ind("Close[-1] > trend_magic()[-1]").indicators, [alertLine("trend_magic()", true)]);
-  // An MA type Charts lacks, from the shorthand: the engine's average at that length.
-  assert.deepEqual(ind("price_above_ma: 200 (VWMA)").indicators, [alertLine("vwma(200)", true)]);
+  // The engine's own indicators are Charts' since step 3 part 3b: MFI is an indicator like RSI.
+  assert.deepEqual(ind("mfi(14)[-1] < 20"), { indicators: [{ kind: "registry", id: "mfi", params: { period: 14 } }], omitted: [], engine: [] });
+  // What Charts has no line for, an event or a side, is the Alert indicator: the call as the alert wrote it (case and
+  // all), beside the indicator it reads.
+  assert.deepEqual(ind("TREND_MAGIC_SIGNAL(cci_period=30)[-1] == 1"), {
+    indicators: [{ kind: "registry", id: "trend_magic", params: { cci: 30, mult: 1, atr: 5, price: 0 } }, alertLine("TREND_MAGIC_SIGNAL(cci_period=30)")],
+    omitted: [], engine: ["TREND_MAGIC_SIGNAL(cci_period=30)"],
+  });
+  // Another series as input, which Charts' indicator doesn't take: the engine's line, in price units on the candles.
+  assert.deepEqual(ind("vidya(20, input=High)[-1] > Close[-1]").indicators, [alertLine("vidya(20, input=High)", true)]);
+  assert.deepEqual(ind("cmo(9, input=obv())[-1] > 0").indicators, [alertLine("cmo(9, input=obv())"), { kind: "builtin", key: "obv", params: {} }]);
+  // An MA type Charts' MA list lacks, from the shorthand: the engine's average at that length, Charts' own indicator.
+  assert.deepEqual(ind("price_above_ma: 200 (VWMA)").indicators, [{ kind: "registry", id: "vwma", params: { period: 200 } }]);
+  assert.deepEqual(ind("price_near_ma: 20 within 2 (RMA)").indicators, [{ kind: "registry", id: "rma", params: { period: 20 } }]);
   // Its timeframe: the alert's, or the operand's own `_weekly`, which the expression leaves out (the chart sends the
   // weekly bars).
-  assert.deepEqual(ind("mfi(14)[-1] < 20", "1wk").indicators, [{ ...alertLine("mfi(14)"), freq: "weekly" }]);
-  assert.deepEqual(ind("(Close[-1] > sma(50)[-1]) and (mfi(14)_weekly[-1] > 80)", "1d").indicators, [
-    { kind: "ma", maType: "sma", period: 50 }, { ...alertLine("mfi(14)"), freq: "weekly" },
+  assert.deepEqual(ind("trend_magic_signal()[-1] == 1", "1wk").indicators[1], { ...alertLine("trend_magic_signal()"), freq: "weekly" });
+  assert.deepEqual(ind("(Close[-1] > sma(50)[-1]) and (trend_magic_signal()_weekly[-1] > 0)", "1d").indicators, [
+    { kind: "ma", maType: "sma", period: 50 },
+    { kind: "registry", id: "trend_magic", params: { cci: 20, mult: 1, atr: 5, price: 0 }, freq: "weekly" },
+    { ...alertLine("trend_magic_signal()"), freq: "weekly" },
   ]);
   // A `_weekly` inside reads the price database's bars, which a chart doesn't send: named, not drawn.
   assert.deepEqual(ind("zscore(ema(20)_weekly, lookback=20)[-1] > 2"), {
@@ -358,7 +371,7 @@ test("the hand-off draws the rest as the Alert indicator (step 6, part 2)", () =
   // OBV's "!" is where the total starts, not a number Charts leaves out: on Charts' bars it is Charts' own line.
   assert.deepEqual(ind("obv()[-1] > 0"), { indicators: [{ kind: "builtin", key: "obv", params: {} }], omitted: [], engine: [] });
   // One line per expression, however many conditions read it; each its own.
-  assert.deepEqual(ind("(mfi(14)[-1] > 20) and (mfi(14)[-2] <= 20) and (cmo(9)[-1] > 0)").engine, ["mfi(14)", "cmo(9)"]);
+  assert.deepEqual(ind("(pivot_sr_crossover()[-1] > 0) and (pivot_sr_crossover()[-2] <= 0) and (cmo(9, input=High)[-1] > 0)").engine, ["pivot_sr_crossover()", "cmo(9, input=High)"]);
   // What has no line (a price level) is still named.
   assert.deepEqual(ind("price_above: 150"), { indicators: [], omitted: ["PRICE_ABOVE"], engine: [] });
   // Longer than the engine computes: named.

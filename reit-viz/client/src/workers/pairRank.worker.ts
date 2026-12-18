@@ -32,6 +32,19 @@ function loadPipes() {
   return pipePromise;
 }
 
+// The engine, for a pipe that reads one of its own indicators (lib/engineIndicators): started in this worker once, and
+// only then. Without it those lines would be empty, so a failed start is the run's error.
+let enginePromise: Promise<void> | null = null;
+function startEngine(): Promise<void> {
+  if (!enginePromise) {
+    enginePromise = import("@/lib/engine/browser").then((m) => m.engineReady()).catch((err) => {
+      enginePromise = null;
+      throw new Error(`a judge reads one of the alert engine's indicators, and the engine didn't start in this worker: ${err?.message ?? err}`);
+    });
+  }
+  return enginePromise;
+}
+
 self.onmessage = async (e: MessageEvent) => {
   const msg = e.data;
   if (!msg || (msg.type !== "run" && msg.type !== "validate")) return;
@@ -40,7 +53,11 @@ self.onmessage = async (e: MessageEvent) => {
     const needsCatalog = specs.some((s) => s.id.startsWith("catalog:"));
     const needsPipes = specs.some((s) => s.id.startsWith("pipe:"));
     let extra: Record<string, JudgeDef> | undefined = needsCatalog ? { ...(await loadCatalog()) } : undefined;
-    if (needsPipes) extra = { ...(extra ?? {}), ...(await loadPipes()).pipeJudgesFor(specs) };
+    if (needsPipes) {
+      const pipes = await loadPipes();
+      if (pipes.pipesReadEngine(specs)) await startEngine();
+      extra = { ...(extra ?? {}), ...pipes.pipeJudgesFor(specs) };
+    }
     const result = msg.type === "validate"
       ? scorePairsAtDates(msg.payload as ValidatePayload, extra, (done) => (self as any).postMessage({ type: "progress", done }))
       : scorePairChunk(msg.payload as ChunkPayload, extra);

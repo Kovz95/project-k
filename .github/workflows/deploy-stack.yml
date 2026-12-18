@@ -102,7 +102,7 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=4096
         run: npx tsc --noEmit -p tsconfig.json
-      - name: Tests (login, old-site redirects, cross-links, conditions carried to and from alerts, macro overlay, breadth universes, short interest, book correlations, price extension rules, daily ranks, time zone, price sources, the copy of the bars, the engine, Charts on the engine)
+      - name: Tests (login, old-site redirects, cross-links, conditions carried to and from alerts, macro overlay, breadth universes, short interest, book correlations, price extension rules, daily ranks, time zone, price sources, the copy of the bars, the engine, Charts on the engine, the engine's own indicators)
         run: |
           set -e
           npx tsx scripts/auth.test.ts
@@ -135,6 +135,7 @@ jobs:
           npx tsx --tsconfig tsconfig.json --test scripts/bars-mirror.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/engine.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/engine-charts.test.ts
+          npx tsx --tsconfig tsconfig.json --test scripts/engine-indicators.test.ts
           npx tsx scripts/test-market-hours.ts
           npx tsx --tsconfig tsconfig.json --test scripts/daily-ranks.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/direction-ranks.test.ts

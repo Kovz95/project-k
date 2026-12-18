@@ -152,6 +152,14 @@ const pointsOf = (s: RecSeries): DataPoint[] => {
   return out;
 };
 
+/** What bars carry, for an ownCandles def (ChartPane tells it from the pane's source; here the bars say). */
+export function barsCarry(bars: OhlcBar[]): { candles: boolean; volume: boolean } {
+  return {
+    candles: bars.some((b) => b.high !== b.low || b.open !== b.close),
+    volume: bars.some((b) => typeof b.volume === "number" && b.volume > 0),
+  };
+}
+
 /** Run one registry def on bars and read back its registered lines (Charts' collectLines keys). */
 function captureRegistry(def: IndicatorDef, bars: OhlcBar[], p: Record<string, number>): { lines: LineKeyed; order: LineSpec[] } {
   const { chart } = fakeChart();
@@ -160,6 +168,9 @@ function captureRegistry(def: IndicatorDef, bars: OhlcBar[], p: Record<string, n
   const ctx: any = {
     chart, colors: new Proxy({}, { get: () => "#888888" }), baseLabel: "",
     register, refLine: () => { /* guides are not lines */ }, hiddenParts: new Set<string>(),
+    // An ownCandles def (the engine's own) is told what these bars carry: candles where any bar has a range (a line's
+    // closes standing in have none), and volume where any bar has some. The engine refuses what reads the rest.
+    ...(def.ownCandles ? { source: barsCarry(bars) } : {}),
   };
   try {
     if (def.renderPane) def.renderPane(ctx, bars, p);
