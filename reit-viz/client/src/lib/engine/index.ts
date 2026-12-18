@@ -18,12 +18,14 @@ export interface EngineBars {
 type SeriesFn = (expression: string, bars: Uint8Array, n: number, out: Uint8Array) => string | null;
 type BatchFn = (expression: string, bars: Uint8Array, lens: Uint8Array, cols: number, out: Uint8Array) => string | null;
 type RecordsFn = (expression: string, bars: Uint8Array, n: number, extra: Uint8Array | null) => string | [number, Uint8Array];
+type LineFn = (expression: string, bars: Uint8Array, n: number, lack: number, out: Uint8Array) => string | [string, string];
 
 let started: Promise<void> | null = null;
 let memory: WebAssembly.Memory | null = null;
 let seriesFn: SeriesFn | null = null;
 let batchFn: BatchFn | null = null;
 let recordsFn: RecordsFn | null = null;
+let lineFn: LineFn | null = null;
 
 /** Starts the engine in this thread from a compiled module (once; later calls return the first start). */
 export function startEngine(module: WebAssembly.Module): Promise<void> {
@@ -37,6 +39,7 @@ export function startEngine(module: WebAssembly.Module): Promise<void> {
     seriesFn = g.vizEngineSeries;
     batchFn = g.vizEngineBatch;
     recordsFn = g.vizEngineRecords ?? null;
+    lineFn = g.vizEngineLine ?? null;
   })();
   return started;
 }
@@ -89,6 +92,26 @@ export function engineRecords(expression: string, bars: EngineBars | ArrayLike<n
   if (typeof r === "string") throw new Error(`${expression}: ${r}`);
   const [width, raw] = r;
   return { width, rows: new Float64Array(raw.buffer, raw.byteOffset, raw.byteLength / 8) };
+}
+
+/** What a chart's bars don't have (Go's expr.BarsLack): "candles" when they are a line's closes standing in, "volume"
+ *  when real candles have none. */
+export type BarsLack = "nothing" | "candles" | "volume";
+const LACK: Record<BarsLack, number> = { nothing: 0, candles: 1, volume: 2 };
+
+/** Charts' Alert indicator: an expression's line, its name and whether it is in price units ("price"), or why there is
+ *  none. It is Go's expr.ComputeLine, the code PriceService.ComputeSeries serves, so the refusals are the server's: what
+ *  has no line (arithmetic, an index, a timeframe suffix) and what reads what the bars lack. */
+export function engineAlertLine(
+  expression: string, bars: EngineBars | ArrayLike<number>, lack: BarsLack,
+): { label: string; pane: string; values: Float64Array } | { error: string } {
+  if (!lineFn) throw new Error(seriesFn ? "this engine build has no Alert indicator: rebuild it (node scripts/build-engine.mjs)" : "the engine isn't started: await engineReady() first");
+  const { bytes, n } = columns(bars);
+  if (n === 0) return { error: "no bars" };
+  const out = new Float64Array(n);
+  const r = lineFn(expression, bytes, n, LACK[lack], new Uint8Array(out.buffer));
+  if (typeof r === "string") return { error: r };
+  return { label: r[0], pane: r[1], values: out };
 }
 
 /** engineSeries, as the research pages' (number | null)[] lines: null where there is no reading. */

@@ -755,6 +755,8 @@ expr/
 ├── catalog.go       Catalog expander: "rsi_oversold: 30" → "rsi(14)[-1] < 30"
 ├── evaluator.go     Evaluator: runs comparisons against real OHLCV data
 ├── align.go         Cross-timeframe alignment (which other-TF bar a primary bar sees)
+├── line.go          ComputeLine: Charts' Alert indicator (one expression's line on a chart's bars, or why there is
+│                    none), served by PriceService.ComputeSeries and computed in the browser by apps/engine_wasm
 ├── expr_test.go     Tests for all of the above
 ├── nested_indicator_test.go  Tests for nested indicator expressions
 ├── go.mod           Module: stockalert/expr, depends on stockalert/indicator

@@ -300,3 +300,23 @@ func TestComputeSeriesOnHourlyBars(t *testing.T) {
 		}
 	}
 }
+
+// sameSeries: equal on every bar (NaN where the other is NaN), to the last few bits.
+func sameSeries(a, b []float64) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		x, y := a[i], b[i]
+		if math.IsNaN(x) || math.IsNaN(y) {
+			if math.IsNaN(x) != math.IsNaN(y) {
+				return false
+			}
+			continue
+		}
+		if math.Abs(x-y) > 1e-9*math.Max(1, math.Abs(y)) {
+			return false
+		}
+	}
+	return true
+}

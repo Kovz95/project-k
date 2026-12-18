@@ -1,10 +1,15 @@
 // Charts' "Alert indicator" (docs/indicator-set-parity-plan.md §5 step 6): the alert engine's own series for an
-// expression, computed by the engine on the bars a Charts pane holds (PriceService.ComputeSeries, through
-// vizActions/alert-series-actions.ts). Charts' indicators draw synchronously, so this keeps each answer by expression
-// and bars, asks for a missing one once (the expressions asked for in one tick on the same bars go in one call), and
-// tells the panes to draw again when an answer arrives (useAlertSeriesRev).
+// expression, on the bars a Charts pane holds. Both ways of computing it run Go's expr.ComputeLine:
+// - the engine in the browser (docs/one-indicator-library-plan.md step 3 part 3), synchronously, when Charts' engine is
+//   on in this thread (chartsOnEngine);
+// - else PriceService.ComputeSeries, through vizActions/alert-series-actions.ts. Charts' indicators draw synchronously,
+//   so this asks for a missing answer once (the expressions asked for in one tick on the same bars go in one call) and
+//   tells the panes to draw again when it arrives (useAlertSeriesRev).
+// Either way it keeps each answer by expression and bars.
 import { useSyncExternalStore } from "react";
 import type { OhlcBar } from "@/lib/indicators";
+import { engineAlertLine, type BarsLack, type EngineBars } from "@/lib/engine";
+import { chartsOnEngine } from "@/lib/engine/charts";
 import { computeAlertSeries, type AlertSeries, type AlertSeriesBars } from "./alert-series-actions";
 
 /** What the bars are: the stock's own candles or a line's closes standing in, and whether they carry volume. */
@@ -87,6 +92,30 @@ function barsHash(bars: readonly OhlcBar[]): string {
   return key;
 }
 
+/** The bars as the engine in the browser reads them, and what they lack: closes alone for a line's closes, candles with
+ *  volume 0 when they have none (the engine then refuses what reads it, as the server does). */
+function engineBarsOf(bars: readonly OhlcBar[], source: AlertSource): { bars: EngineBars | number[]; lack: BarsLack } {
+  if (!source.candles) return { bars: bars.map((b) => b.close), lack: "candles" };
+  const volume = source.volume ? bars.map((b) => (Number.isFinite(b.volume) ? (b.volume as number) : 0)) : bars.map(() => 0);
+  return {
+    bars: { open: bars.map((b) => b.open), high: bars.map((b) => b.high), low: bars.map((b) => b.low), close: bars.map((b) => b.close), volume },
+    lack: source.volume ? "nothing" : "volume",
+  };
+}
+
+/** The answer from the engine in this thread, or null when it isn't on here (or failed): then the server is asked. */
+function computeHere(bars: readonly OhlcBar[], expr: string, source: AlertSource): Entry | null {
+  if (!chartsOnEngine()) return null;
+  try {
+    const { bars: b, lack } = engineBarsOf(bars, source);
+    const r = engineAlertLine(expr, b, lack);
+    if ("error" in r) return { state: "error", message: r.error };
+    return { state: "ok", label: r.label, pane: r.pane, values: Array.from(r.values, (v) => (Number.isFinite(v) ? v : null)) };
+  } catch {
+    return null;
+  }
+}
+
 const barsKeyOf = (bars: readonly OhlcBar[], source: AlertSource) => `${source.candles ? "c" : "l"}${source.volume ? "v" : ""}|${barsHash(bars)}`;
 
 function bump() {
@@ -126,15 +155,20 @@ function flush() {
   }
 }
 
-/** The engine's series for `expr` on these bars: drawn data when it has come, else "pending" (and it is asked for),
- *  or why there is none. Call it while drawing; useAlertSeriesRev redraws when an answer arrives. */
+/** The engine's series for `expr` on these bars: drawn data (from the engine in this thread, or the server's once it
+ *  has come: until then "pending", and it is asked for), or why there is none. Call it while drawing;
+ *  useAlertSeriesRev redraws when a server answer arrives. */
 export function alertSeriesFor(bars: readonly OhlcBar[], expr: string, source: AlertSource): AlertSeriesResult {
   const e = expr.trim();
   if (!e) return { state: "error", message: "no expression" };
   if (!bars.length) return { state: "error", message: "no bars" };
   const bk = barsKeyOf(bars, source);
   const key = `${bk}|${e}`;
-  const hit = cache.get(key);
+  // Not known yet, still asked of the server, or a server call that failed: the engine here answers if it's on.
+  const known = cache.get(key);
+  const here = !known || known.state === "pending" || (known.state === "error" && known.retryAt !== undefined) ? computeHere(bars, e, source) : null;
+  if (here) settle(key, e, here);
+  const hit = here ?? known;
   if (hit && !(hit.state === "error" && hit.retryAt !== undefined && Date.now() >= hit.retryAt)) {
     // Most recently used last, so the oldest goes first.
     cache.delete(key);

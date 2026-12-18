@@ -62,6 +62,19 @@ func (e *Engine) Series(text string, data *indicator.OHLCV) ([]float64, error) {
 	return vals, nil
 }
 
+// Line is Charts' Alert indicator in the browser: expr.ComputeLine, the code PriceService.ComputeSeries serves, on the
+// bars a pane holds. lack is what they don't have (closes only, or no volume): an expression that reads it is refused.
+func (e *Engine) Line(text string, data *indicator.OHLCV, lack expr.BarsLack) expr.Line {
+	for i := range data.Close {
+		for _, v := range []float64{data.Open[i], data.High[i], data.Low[i], data.Close[i]} {
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				return expr.Line{Error: fmt.Sprintf("bar %d has no price", i)}
+			}
+		}
+	}
+	return expr.ComputeLine(e.eval, data, text, lack)
+}
+
 // Records is a drawing's rows (indicator.Records): the call in the engine's words, "macd_sr_levels(12, 26, 9, 6,
 // break_rule='close')", and extra, the function's own column when it takes one. Rows of width numbers each. A nested
 // indicator ("ind_response_legs(harsi_rsi(14), 500)") is computed as the evaluator computes it for a series, and

@@ -458,7 +458,22 @@ Also seen, not failures:
          27th was a past leg's path whose start was one bar later at the same price and whose end was the same bar: the
          tie at a flat close. The engine was on in about 0.3 s, the first render came 0.28–0.32 s later than without
          it, and nothing was written.
-   - **Part 3:** the Alert indicator computed in the browser, and the 38 alert-only indicators in Charts' panel.
+   - **Part 3:** the Alert indicator computed in the browser, and the 39 alert-only indicators in Charts' panel (38 when
+     this plan was written; batch A added `anchored_vwap`).
+     - **3a, the Alert indicator in the browser:**
+       - What `PriceService.ComputeSeries` did per expression is now Go's `expr.ComputeLine` (`stockalert/expr/line.go`),
+         moved out of price_service unchanged: its refusals, and its check that a line doesn't read what the bars lack.
+         The server and the browser run that one function.
+       - The engine's door gains `vizEngineLine` (`engineAlertLine` in `lib/engine`). The store
+         (`viz/alert-series/alert-series.ts`) computes the line as the pane draws when Charts' engine is on in the
+         thread, with no pending state and no redraw. It asks the server only when the engine isn't on (not loaded, or
+         it failed), as before. A server answer that failed is computed here once the engine is on.
+       - Tests: `TestComputeLine` (expr), `TestLineIsComputeLine` (engine_wasm), `TestComputeSeries*` unchanged, and
+         `alert-indicator` (the store answers at once with the engine's numbers and refusals, and never calls the
+         server).
+       - In Chrome on 2,500 bars: MFI 8 ms the first time, VIDYA 1.6 ms, `zscore(rsi(14), lookback=20)` 3.4 ms and the
+         same as `engineSeries` on every bar. What the bars lack is refused with the server's words, and the server
+         wasn't called.
 4. **Research pages onto `lib/engine`:**
    - page by page, the 50 copies go;
    - TVA and the other research-only indicators move into Go (L1);

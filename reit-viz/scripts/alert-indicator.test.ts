@@ -21,6 +21,9 @@ import { regOverlayDef, regOverlayTargets } from "@/lib/indicatorLines";
 import type { OhlcBar } from "@/lib/indicators";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import catalog from "../shared/indicatorCatalog.json";
+import { engineReadyNode } from "../server/engine";
+import { engineSeries } from "@/lib/engine";
+import { chartsEngine } from "@/lib/engine/charts";
 
 const day = (i: number) => new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10);
 function bars(n: number, seed = 1, volume = true): OhlcBar[] {
@@ -283,4 +286,58 @@ test("the note under the expression says what the engine said", () => {
   assert.deepEqual(alertExprNote({ state: "ok", label: "MFI(14)", pane: "mfi" }, false), { text: "MFI(14), the alert engine's own numbers.", problem: false });
   assert.match(alertExprNote({ state: "ok", label: "TRIMA(20)", pane: "price" }, false).text, /on price/);
   assert.match(alertExprNote({ state: "ok", label: "MFI(14)", pane: "mfi" }, true).text, /isn't in price units/);
+});
+
+// The engine in the browser (one-indicator-library step 3 part 3): with Charts' engine on in this thread the store
+// answers at once, with expr.ComputeLine's numbers and refusals, and never asks the server.
+test("with the engine on, the Alert indicator is computed here, at once, and the server isn't asked", async () => {
+  await engineReadyNode();
+  const fake = fakeEngine();
+  resetAlertSeriesForTests(fake.fetcher);
+  chartsEngine(true);
+  try {
+    const b = bars(300);
+    const r = alertSeriesFor(b, "rsi(14)", { candles: true, volume: true });
+    assert.equal(r.state, "ok");
+    if (r.state !== "ok") return;
+    const want = engineSeries("rsi(14)", b.map((x) => x.close));
+    const got = new Map(r.data.map((p) => [p.time, p.value]));
+    b.forEach((x, i) => assert.equal(got.get(x.time), Number.isFinite(want[i]) ? want[i] : undefined, `bar ${i}`));
+    assert.notEqual(r.pane, "price");
+    assert.equal(alertSeriesFor(b, "vidya()", { candles: true, volume: true }).state, "ok");
+    const v = alertSeriesFor(b, "vidya()", { candles: true, volume: true });
+    assert.ok(v.state === "ok" && v.pane === "price");
+    // What the bars lack is refused, as the server refuses it.
+    const onCloses = alertSeriesFor(b, "atr(14)", { candles: false, volume: false });
+    assert.ok(onCloses.state === "error" && /only closes/.test(onCloses.message), JSON.stringify(onCloses));
+    const noVolume = alertSeriesFor(b, "mfi(14)", { candles: true, volume: false });
+    assert.ok(noVolume.state === "error" && /volume/.test(noVolume.message), JSON.stringify(noVolume));
+    const bad = alertSeriesFor(b, "rsi(14) + 1", { candles: true, volume: true });
+    assert.ok(bad.state === "error" && /arithmetic/.test(bad.message));
+    assert.equal(alertSeriesStatus("rsi(14)")?.state, "ok");
+    await settle();
+    assert.equal(fake.calls.length, 0, "the server was asked");
+  } finally {
+    chartsEngine(false);
+    resetAlertSeriesForTests(fakeEngine().fetcher);
+  }
+});
+
+test("a server answer that failed is computed here once the engine is on", async () => {
+  await engineReadyNode();
+  const fake = fakeEngine();
+  resetAlertSeriesForTests(fake.fetcher);
+  fake.setFail(true);
+  const b = bars(120);
+  assert.equal(alertSeriesFor(b, "rsi(14)", { candles: true, volume: true }).state, "pending");
+  await settle();
+  await settle();
+  assert.equal(alertSeriesFor(b, "rsi(14)", { candles: true, volume: true }).state, "error");
+  chartsEngine(true);
+  try {
+    assert.equal(alertSeriesFor(b, "rsi(14)", { candles: true, volume: true }).state, "ok");
+  } finally {
+    chartsEngine(false);
+    resetAlertSeriesForTests(fakeEngine().fetcher);
+  }
 });
