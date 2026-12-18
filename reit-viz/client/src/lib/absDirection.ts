@@ -18,7 +18,7 @@
 import { computeMaSlopeSeries, defaultMaSlopeParams } from "@/lib/maSlope";
 import { computeTvTrendlines } from "@/lib/tvTrendlines";
 import { TrendlinesPanel, tvConfigOf } from "@/lib/trendlines";
-import { computeMacdSr } from "@/lib/macdSrLevels";
+import { computeMacdSr } from "@/lib/engine/charts";
 
 export type DirVerdict = "up" | "leanUp" | "flat" | "leanDown" | "down";
 export const DIR_VERDICTS: DirVerdict[] = ["up", "leanUp", "flat", "leanDown", "down"];

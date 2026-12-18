@@ -4,10 +4,13 @@
 // engine's own expression (./index). ChartPane and the indicator registry import them from here, so a pane, a wall,
 // the scan view and Pair Math draw the alerts' numbers.
 //
-// Charts turns the engine on for its thread once it has started (chartsEngine(true), main.tsx). Until then, and in any
-// thread that doesn't (the research workers, and viz's server jobs, which reach the registry through Pair Rank's judge
-// pipes), each function is the TypeScript it replaces, unchanged. Step 4 moves those threads, with Pair Rank's recipe
-// raised (R1); step 8 deletes the TypeScript and this switch.
+// The research pages compute through it too (step 4): the arrays at the end keep the names and shapes of the copies they
+// replaced (lib/rsi, maEngine's series, gap analysis' ATR).
+//
+// Charts turns the engine on for its thread once it has started (chartsEngine(true), main.tsx); the research workers do
+// (./worker), and so do viz's server jobs (server/engine.ts engineOnNode). Until then, and in a thread that doesn't (Pair
+// Rank's, Daily Ranks' and Direction Ranks' until step 4 part 3 raises Pair Rank's recipe, R1), each function is the
+// TypeScript it replaces, unchanged. Step 8 deletes the TypeScript and this switch.
 //
 // A bar the engine has no reading for (an indicator's warm-up, or a window whose price hasn't moved: E1) is left out of
 // the line, as the TypeScript left out its own warm-up. Settings the engine refuses give no line (logged once).
@@ -17,7 +20,9 @@ import * as quant from "../quantIndicators";
 import * as candle from "../candleIndicators";
 import * as macdSr from "../macdSrLevels";
 import { computeMaSlopeSeries as tsMaSlopeSeries, defaultMaSlopeParams } from "../maSlope";
+import * as maTs from "../maEngine";
 import { computeMaByType as tsMaByType, type MaOptions, type MaType } from "../maEngine";
+import { wilderRSI as tsWilderRSI } from "../rsi";
 import * as harsiTs from "../harsi";
 import * as harsiAlertTs from "../harsiAlert";
 import * as resp from "../responseAnalog";
@@ -42,7 +47,8 @@ export function chartsOnEngine(): boolean {
 
 const refused = new Set<string>();
 function refuse(expr: string, e: unknown): null {
-  if (!refused.has(expr)) {
+  // A series too short for its period has no reading, as in Charts' TypeScript: nothing to say about it.
+  if (!refused.has(expr) && !/data may be too short/.test((e as Error)?.message ?? "")) {
     refused.add(expr);
     console.warn(`Charts: the engine refused ${(e as Error).message}`);
   }
@@ -175,20 +181,54 @@ export function maExpression(type: MaType, period: number, opts?: MaOptions): st
 
 /** One of the 12 types on `values`, aligned with them (null where there is no reading), as maEngine's. */
 export function computeMaByType(values: number[], period: number, type: MaType, opts?: MaOptions): (number | null)[] {
-  if (!chartsOnEngine()) return tsMaByType(values, period, type, opts);
   const n = values.length;
+  // A series with missing values (an indicator's warm-up, a window E1 left without a reading) is averaged over the
+  // values it has, as Charts averages an indicator's line, with no reading where it has none.
+  if (gapped(values)) {
+    const at: number[] = [];
+    for (let i = 0; i < n; i++) if (Number.isFinite(values[i])) at.push(i);
+    const out = none(n);
+    if (!at.length) return out;
+    const pick = (a?: number[]) => a && at.map((i) => a[i]);
+    const line = computeMaByType(at.map((i) => values[i]), period, type, opts && { ...opts, highs: pick(opts.highs), lows: pick(opts.lows) });
+    at.forEach((i, j) => (out[i] = line[j]));
+    return out;
+  }
+  if (!chartsOnEngine()) return tsMaByType(values, period, type, opts);
+  if (!n) return [];
+  const expr = maExpression(type, period, opts);
+  // Fewer values than the period: no window is full, so no reading. The engine would refuse it, at four times the cost
+  // of a line (a weekly sweep on a short history asks hundreds of these). engine-research holds it to the engine.
+  if (n < Number(int(period))) return none(n);
   const hl = opts?.highs && opts?.lows && opts.highs.length === n && opts.lows.length === n;
-  const close = Float64Array.from(values, (v) => (Number.isFinite(v) ? v : NaN));
-  const bars: EngineBars = {
-    open: close,
-    high: hl ? Float64Array.from(opts!.highs!) : close,
-    low: hl ? Float64Array.from(opts!.lows!) : close,
-    close,
-    volume: new Float64Array(n),
-  };
-  const v = n ? run(maExpression(type, period, opts), bars) : new Float64Array(0);
-  return Array.from({ length: n }, (_, i) => (v && Number.isFinite(v[i]) ? v[i] : null));
+  const close = new Float64Array(values);
+  // Only FRAMA and T3 on (H+L+2C)/4 read the highs and lows; the rest are sent the closes alone, which a sweep calling
+  // this thousands of times notices (a fifth of the copying).
+  const input: EngineBars | Float64Array =
+    hl && /^frama\(|HLCC4/.test(expr)
+      ? { open: close, high: Float64Array.from(opts!.highs!), low: Float64Array.from(opts!.lows!), close, volume: new Float64Array(n) }
+      : close;
+  return nullable(n, run(expr, input));
 }
+
+/** A value the engine can read: NaN for a missing one, which (as in Charts' TypeScript) leaves no reading after it. */
+const nanOf = (v: number): number => (Number.isFinite(v) ? v : NaN);
+/** Where a series starts: its first value. One that starts with missing values (an indicator's warm-up, a metric before
+ *  its first print) is read from there, as Charts' TypeScript reads it; a gap later leaves no reading after it. */
+/** n values from `at` as a Float64Array: a plain loop, ten times quicker than Float64Array.from with a mapping. */
+function f64(n: number, at: (i: number) => number): Float64Array {
+  const out = new Float64Array(n);
+  for (let i = 0; i < n; i++) out[i] = at(i);
+  return out;
+}
+const firstValue = (v: ArrayLike<number>): number => {
+  let i = 0;
+  while (i < v.length && !Number.isFinite(v[i])) i++;
+  return i;
+};
+/** A line read from bar `f` on, as an array from bar 0. */
+const padded = (f: number, line: (number | null)[]): (number | null)[] => (f > 0 ? [...none(f), ...line] : line);
+const none = (n: number): (number | null)[] => new Array<number | null>(n).fill(null);
 
 // ── Oscillators ──────────────────────────────────────────────────────────────
 
@@ -390,6 +430,22 @@ export function computePctileDispersion(bars: OhlcBar[], window = 63, hiPct = 90
   return chartsOnEngine() ? onBars(bars, `pctl_dispersion(${int(window)}, ${num(hiPct)}, ${num(loPct)})`) : quant.computePctileDispersion(bars, window, hiPct, loPct);
 }
 
+/** Where the close sits between its window's `loPct` and `hiPct` percentiles, 0–100 (clamped; none where they meet):
+ *  lib/quantIndicators computePctBandPosition, on the engine's `percentile` lines (linear). */
+export function computePctBandPosition(bars: OhlcBar[], window = 63, hiPct = 80, loPct = 20): DataPoint[] {
+  if (!chartsOnEngine()) return quant.computePctBandPosition(bars, window, hiPct, loPct);
+  const c = closesOf(bars.map((b) => ({ time: b.time, value: b.close })));
+  if (c.values.length < window || window < 5) return [];
+  const pct = (p: number) => run(`percentile(timeperiod=${int(window)}, percentile=${num(p)}, method='linear')`, c.values);
+  const lo = pct(loPct), hi = pct(hiPct);
+  const out: DataPoint[] = [];
+  if (!lo || !hi) return out;
+  for (let i = 0; i < c.values.length; i++) {
+    if (hi[i] > lo[i]) out.push({ time: c.times[i] as string, value: Math.max(0, Math.min(1, (c.values[i] - lo[i]) / (hi[i] - lo[i]))) * 100 });
+  }
+  return out;
+}
+
 export function computeRankRoc(bars: OhlcBar[], window = 63, lookback = 10): DataPoint[] {
   return chartsOnEngine() ? onBars(bars, `rank_roc(${int(window)}, ${int(lookback)})`) : quant.computeRankRoc(bars, window, lookback);
 }
@@ -585,9 +641,9 @@ function srBars(bars: macdSr.MacdSrBars): { bars: EngineBars; at: number[] } {
   bars.closes.forEach((c, i) => {
     if (Number.isFinite(c)) at.push(i);
   });
-  const c = Float64Array.from(at, (i) => bars.closes[i]);
-  const h = Float64Array.from(at, (i) => (Number.isFinite(bars.highs[i]) ? bars.highs[i] : bars.closes[i]));
-  const l = Float64Array.from(at, (i) => (Number.isFinite(bars.lows[i]) ? bars.lows[i] : bars.closes[i]));
+  const c = f64(at.length, (k) => bars.closes[at[k]]);
+  const h = f64(at.length, (k) => (Number.isFinite(bars.highs[at[k]]) ? bars.highs[at[k]] : bars.closes[at[k]]));
+  const l = f64(at.length, (k) => (Number.isFinite(bars.lows[at[k]]) ? bars.lows[at[k]] : bars.closes[at[k]]));
   return { bars: { open: c, high: h, low: l, close: c, volume: new Float64Array(at.length) }, at };
 }
 
@@ -601,7 +657,7 @@ function macdSrLines(closes: readonly number[], c: macdSr.MacdSrConfig): { macd:
     if (Number.isFinite(v)) at.push(i);
   });
   if (at.length) {
-    const cl = Float64Array.from(at, (i) => closes[i]);
+    const cl = f64(at.length, (k) => closes[at[k]]);
     const m = run(macdSrCall("macd_sr_line", c), cl), s = run(macdSrCall("macd_sr_signal", c), cl);
     at.forEach((i, k) => {
       if (m) macd[i] = m[k];
@@ -814,6 +870,21 @@ export function responseAnalogLine(bars: OhlcBar[], source: number, period: numb
   return nullable(bars.length, run(`${RESPONSE_FN[key]}(${responseInput(source, period)}, ${responseArgs(p)})`, responseBars(bars)));
 }
 
+/** Indicator Response's lines (lib/responseAnalog computeResponseAnalogOnBars, without the reversal it used): each one
+ *  the engine's own call, computed when it is first read, so a screen reading three pays for three. */
+export function computeResponseAnalogOnBars(bars: OhlcBar[], source: number, period: number, p: resp.ResponseAnalogParams): Omit<resp.ResponseAnalogOut, "reversal"> {
+  if (!chartsOnEngine()) return resp.computeResponseAnalogOnBars(bars, source, period, p);
+  const memo = new Map<ResponseLine, (number | null)[]>();
+  const get = (key: ResponseLine) => {
+    let v = memo.get(key);
+    if (!v) memo.set(key, (v = responseAnalogLine(bars, source, period, p, key)));
+    return v;
+  };
+  const out = {} as Omit<resp.ResponseAnalogOut, "reversal">;
+  for (const key of Object.keys(RESPONSE_FN) as ResponseLine[]) Object.defineProperty(out, key, { get: () => get(key), enumerable: true });
+  return out;
+}
+
 /** The comparison Indicator Response's past legs draws at bar `at` (lib/responseAnalog responseAnalogDetailAt on
  *  resolveResponseInput): the engine's records ind_response_legs. Null when there is no leg there. */
 export function responseAnalogDetailOnBars(
@@ -841,10 +912,10 @@ export function trendTemplateHistory(bars: trend.TrendBar[], frame: trend.TrendF
   const n = bars.length;
   if (!n) return [];
   // Without a high and low on every bar it reads the closes, as Charts' does: the engine is sent the gaps.
-  const c = Float64Array.from(bars, (x) => x.close);
+  const c = f64(n, (i) => bars[i].close);
   const b: EngineBars = {
     open: c, close: c, volume: new Float64Array(n),
-    high: Float64Array.from(bars, (x) => x.high ?? NaN), low: Float64Array.from(bars, (x) => x.low ?? NaN),
+    high: f64(n, (i) => bars[i].high ?? NaN), low: f64(n, (i) => bars[i].low ?? NaN),
   };
   return nullable(n, run(`trend_template(frame='${frame}', above_low=${num(params.aboveLowPct)}, within_high=${num(params.withinHighPct)}, slope_months=${num(params.slopeMonths)})`, b));
 }
@@ -894,4 +965,162 @@ export function vwapLine(bars: readonly OhlcBar[], period = candle.VWAP_PERIOD):
   if (!chartsOnEngine()) return candle.vwapLine(bars, period);
   const b = barsOf(bars, volumeOrOnes(bars));
   return { line: b.times.length ? line(b.times, run(`vwap(${int(period)})`, b.bars)) : [], volume: candle.hasVolume(bars) };
+}
+
+// ── The research pages' arrays (step 4) ──────────────────────────────────────
+//
+// The research pages read a line as an array aligned with their bars: null before its first reading and wherever the
+// engine has none (E1: a window whose price hasn't moved). These keep the names and shapes of the copies they replaced,
+// so a page changes only its import. A missing value leaves the moving averages, ATR and Stochastic no reading after
+// it, as Charts' TypeScript does, but for the moving averages (computeMaByType), which average the values a series has, as
+// Charts averages an indicator's line; RSI reads a change into or out of it as no change, as lib/rsi does. A series
+// that starts with missing values (an indicator's warm-up, a metric before its first print) is read from its first
+// value. Both ways, the engine's and the TypeScript's.
+
+/** Highs, lows and closes as the engine's columns, bar for bar (a missing high or low stands in as the close). */
+const hlcBars = (h: readonly number[], l: readonly number[], c: readonly number[]): EngineBars =>
+  everyBar(c.length, (i) => nanOf(c[i]), (i) => h[i], (i) => l[i]);
+
+/** Wilder's RSI of `values` (lib/rsi's wilderRSI): the first reading after `period` changes, Charts' and the alerts'. */
+export function wilderRSI(values: number[], period = 14): (number | null)[] {
+  const n = values.length;
+  const f = firstValue(values);
+  if (f > 0) return f >= n ? none(n) : padded(f, wilderRSI(values.slice(f), period));
+  if (!chartsOnEngine()) return tsWilderRSI(values, period);
+  if (!(period >= 1) || n < period + 1) return none(n);
+  return nullable(n, run(`rsi(${int(period)})`, rsiChanges(values, period)));
+}
+
+/** The series the engine's RSI reads for lib/rsi's: the values, or where some are missing the running sum of the changes
+ *  lib/rsi reads (a change into or out of a missing value is none; one among the first `period` leaves no reading at
+ *  all). An RSI reads only changes, so it is lib/rsi's on both. */
+function rsiChanges(values: number[], period: number): Float64Array {
+  const n = values.length;
+  if (values.every(Number.isFinite)) return Float64Array.from(values);
+  const out = new Float64Array(n);
+  for (let i = 0; i <= period; i++) if (!Number.isFinite(values[i])) return out.fill(NaN);
+  out[0] = values[0];
+  for (let i = 1; i < n; i++) {
+    const d = values[i] - values[i - 1];
+    out[i] = out[i - 1] + (Number.isFinite(d) ? d : 0);
+  }
+  return out;
+}
+
+/** Whether a series has a missing value: then it goes through computeMaByType either way, which averages the values it has. */
+function gapped(v: readonly number[]): boolean {
+  for (let i = 0; i < v.length; i++) if (!Number.isFinite(v[i])) return true;
+  return false;
+}
+/** One moving-average type on `values`, aligned (maEngine's series, by the same names below). */
+function maOf(type: MaType, values: number[], period: number, opts?: MaOptions): (number | null)[] {
+  return period >= 1 ? computeMaByType(values, period, type, opts) : none(values.length);
+}
+export function smaSeries(values: number[], period: number): (number | null)[] {
+  return chartsOnEngine() || gapped(values) ? maOf("SMA", values, period) : maTs.smaSeries(values, period);
+}
+export function emaSeries(values: number[], period: number): (number | null)[] {
+  return chartsOnEngine() || gapped(values) ? maOf("EMA", values, period) : maTs.emaSeries(values, period);
+}
+export function wmaSeries(values: number[], period: number): (number | null)[] {
+  return chartsOnEngine() || gapped(values) ? maOf("WMA", values, period) : maTs.wmaSeries(values, period);
+}
+export function hmaSeries(values: number[], period: number): (number | null)[] {
+  return chartsOnEngine() || gapped(values) ? maOf("HMA", values, period) : maTs.hmaSeries(values, period);
+}
+export function demaSeries(values: number[], period: number): (number | null)[] {
+  return chartsOnEngine() || gapped(values) ? maOf("DEMA", values, period) : maTs.demaSeries(values, period);
+}
+export function temaSeries(values: number[], period: number): (number | null)[] {
+  return chartsOnEngine() || gapped(values) ? maOf("TEMA", values, period) : maTs.temaSeries(values, period);
+}
+export function kamaSeries(values: number[], period: number): (number | null)[] {
+  return chartsOnEngine() || gapped(values) ? maOf("KAMA", values, period) : maTs.kamaSeries(values, period);
+}
+/** FRAMA reads the highs and lows only (its price is their midpoint). */
+export function framaSeries(highs: number[], lows: number[], period: number, fc = 1, sc = 198): (number | null)[] {
+  const mid = highs.map((h, i) => (h + lows[i]) / 2);
+  if (!chartsOnEngine() && !gapped(mid)) return maTs.framaSeries(highs, lows, period, fc, sc);
+  return maOf("FRAMA", mid, period, { highs, lows, framaFC: fc, framaSC: sc });
+}
+/** T3 on `source` when given (the (H+L+2C)/4 blend), else on `values`. */
+export function t3Series(values: number[], period: number, volumeFactor = 0.7, source?: number[]): (number | null)[] {
+  return chartsOnEngine() || gapped(source ?? values) ? maOf("T3", source ?? values, period, { t3VolumeFactor: volumeFactor }) : maTs.t3Series(values, period, volumeFactor, source);
+}
+export function almaSeries(values: number[], period: number, offset = 0.85, sigma = 6): (number | null)[] {
+  return chartsOnEngine() || gapped(values) ? maOf("ALMA", values, period, { almaOffset: offset, almaSigma: sigma }) : maTs.almaSeries(values, period, offset, sigma);
+}
+export function lsmaSeries(values: number[], period: number, offset = 0): (number | null)[] {
+  return chartsOnEngine() || gapped(values) ? maOf("LSMA", values, period, { lsmaOffset: offset }) : maTs.lsmaSeries(values, period, offset);
+}
+export function slsmaSeries(values: number[], period: number, offset = 0): (number | null)[] {
+  return chartsOnEngine() || gapped(values) ? maOf("SLSMA", values, period, { lsmaOffset: offset }) : maTs.slsmaSeries(values, period, offset);
+}
+
+/** Index-timed bars for Charts' TypeScript, which reads OHLC objects. */
+/** Elliott Wave Oscillator on the bars' midpoint, in price units (lib/oscillatorMath's: SMA(HL2, fast) − SMA(HL2, slow)):
+ *  the engine's ewo(…, source='HL2', use_percent=false). */
+export function ewoSeries(highs: number[], lows: number[], fast: number, slow: number): (number | null)[] {
+  const n = highs.length;
+  const mid = f64(n, (i) => (highs[i] + lows[i]) / 2);
+  const f = firstValue(mid);
+  if (f > 0) return f >= n ? none(n) : padded(f, ewoSeries(highs.slice(f), lows.slice(f), fast, slow));
+  if (!chartsOnEngine()) {
+    const m = Array.from(mid);
+    const f = maTs.smaSeries(m, fast), sl = maTs.smaSeries(m, slow);
+    return m.map((_, i) => (f[i] != null && sl[i] != null ? (f[i] as number) - (sl[i] as number) : null));
+  }
+  if (!(fast >= 1 && slow >= 1)) return none(n);
+  // HL2 sent as the closes: the same two averages, a fifth of the copying.
+  return nullable(n, run(`ewo(sma1_length=${int(fast)}, sma2_length=${int(slow)}, source='Close', use_percent=false)`, mid));
+}
+
+/** A statistic of a plain series (a metric, a spread) through one of the door's bar functions: the values as the
+ *  closes, its line back as an array aligned with them, null where it has none. */
+export function onSeries(values: readonly number[], f: (bars: OhlcBar[]) => DataPoint[]): (number | null)[] {
+  return byIndex(values.length, f(indexBars(values as number[], values as number[], values as number[]).slice(firstValue(values))));
+}
+
+const indexBars = (h: readonly number[], l: readonly number[], c: readonly number[]): OhlcBar[] =>
+  c.map((close, i) => ({ time: String(i), open: close, high: h[i], low: l[i], close }));
+/** Plain arrays as bars timed by their index (closes for the open), for a door function that reads bars; `byBar` reads
+ *  its line back. */
+export const barsByIndex = (highs: readonly number[], lows: readonly number[], closes: readonly number[]): OhlcBar[] => indexBars(highs, lows, closes);
+/** A plain series as points timed by its index, for a door function that reads points. */
+export const pointsByIndex = (values: readonly number[]): DataPoint[] => values.map((value, i) => ({ time: String(i), value }));
+/** A line of bars or points timed by their index (above) as an array of `n`, none where it has no point. */
+export const byBar = (n: number, line: readonly DataPoint[]): (number | null)[] => byIndex(n, line);
+const byIndex = (n: number, pts: readonly DataPoint[]): (number | null)[] => {
+  const out = none(n);
+  for (const p of pts) out[Number(p.time)] = p.value;
+  return out;
+};
+
+/** Wilder's ATR on highs, lows and closes (gap analysis' atrSeries, which was Charts' ATR): the first reading at bar `period`. */
+export function atrSeries(h: number[], l: number[], c: number[], period = 14): (number | null)[] {
+  const n = c.length;
+  const f = firstValue(c);
+  if (f > 0) return f >= n ? none(n) : padded(f, atrSeries(h.slice(f), l.slice(f), c.slice(f), period));
+  if (!chartsOnEngine()) return byIndex(n, ts.computeATRFromOHLC(indexBars(h, l, c), period));
+  if (!(period >= 1) || n <= period) return none(n);
+  return nullable(n, run(`atr(${int(period)})`, hlcBars(h, l, c)));
+}
+
+/** Stochastic %K and %D on highs, lows and closes, aligned: Charts' Slow Stochastic, whose `slowing` 1 is the raw %K.
+ *  As TA-Lib's, %K has its first reading on the bar %D starts. */
+export function stochSeries(h: number[], l: number[], c: number[], kPeriod = 14, dPeriod = 3, slowing = 1): { k: (number | null)[]; d: (number | null)[] } {
+  const n = c.length;
+  const f = firstValue(c);
+  if (f > 0) {
+    if (f >= n) return { k: none(n), d: none(n) };
+    const r = stochSeries(h.slice(f), l.slice(f), c.slice(f), kPeriod, dPeriod, slowing);
+    return { k: padded(f, r.k), d: padded(f, r.d) };
+  }
+  if (!chartsOnEngine()) {
+    const s = ts.computeSlowStochastic(indexBars(h, l, c), kPeriod, dPeriod, slowing);
+    return { k: byIndex(n, s.k), d: byIndex(n, s.d) };
+  }
+  const a = `(${int(kPeriod)}, ${int(slowing)}, ${int(dPeriod)})`;
+  const bars = hlcBars(h, l, c);
+  return { k: nullable(n, n ? run(`stoch_k${a}`, bars) : null), d: nullable(n, n ? run(`stoch_d${a}`, bars) : null) };
 }

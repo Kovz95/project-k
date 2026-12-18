@@ -178,20 +178,21 @@ func kamaSeries(price []float64, length int, fastEnd, slowEnd float64) []float64
 		return kama
 	}
 
+	// The bar-to-bar changes once, each window's noise added up from the oldest as before (window.go): a sweep in viz
+	// reads KAMA hundreds of times, and in WebAssembly re-reading every change of every window was most of its cost.
+	absd := absChanges(price)
 	for i := length; i < n; i++ {
 		signal := math.Abs(price[i] - price[i-length])
 
-		noise := 0.0
-		for j := i - length + 1; j <= i; j++ {
-			noise += math.Abs(price[j] - price[j-1])
-		}
+		noise := sumInOrder(absd[i-length+1 : i+1])
 
 		er := 0.0
 		if noise != 0 {
 			er = signal / noise
 		}
 
-		smooth := math.Pow(er*(fastEnd-slowEnd)+slowEnd, 2)
+		sc := er*(fastEnd-slowEnd) + slowEnd
+		smooth := sc * sc // what math.Pow(sc, 2) gives, without its call
 
 		if i == length {
 			// Initialize with SMA

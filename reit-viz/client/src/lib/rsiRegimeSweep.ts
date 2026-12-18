@@ -11,7 +11,7 @@ import type { ForwardReturnProfile, SignalSummary, CompositeScore } from "@/lib/
 import { getDailyIndexFromWeekly as getDailyIndexFromWeeklyFn } from "@/lib/getDailyIndexFromWeekly";
 import { expandWeeklyToDaily } from "@/lib/weeklyDownsample";
 import { yieldMain } from "@/lib/yieldMain";
-import { wilderRSI } from "@/lib/rsi";
+import { wilderRSI } from "@/lib/engine/charts";
 
 const getDailyIndexFromWeekly = getDailyIndexFromWeeklyFn as any;
 

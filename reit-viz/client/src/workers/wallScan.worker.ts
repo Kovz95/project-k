@@ -6,8 +6,9 @@
 //   in:  { items: { ticker, pts }[], opts }
 //   out: { type: "result", result: WallScanHit[] } | { type: "error", error }
 import { scanSeries } from "@/lib/wallScan";
+import { onEngine } from "@/lib/engine/worker";
 
-self.onmessage = (e: MessageEvent) => {
+self.onmessage = onEngine((e: MessageEvent) => {
   const msg = e.data;
   if (!msg) return;
   try {
@@ -17,4 +18,4 @@ self.onmessage = (e: MessageEvent) => {
   } catch (err: any) {
     (self as any).postMessage({ type: "error", error: err?.message ?? String(err) });
   }
-};
+});

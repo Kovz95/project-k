@@ -7,6 +7,7 @@
 //
 // Protocol: "result" {result} after each job, "done" at the end.
 import { parentPort, workerData } from "worker_threads";
+import { engineOnNode } from "../engine";
 import { installBrowserStandIns } from "../alerts/browserStandIns";
 import type { ModelRun } from "@/lib/vsModels";
 import type { RankPoint } from "@/lib/rankTrends";
@@ -68,6 +69,8 @@ async function runJob(job: VsModelsJob): Promise<VsModelsJobResult> {
 }
 
 async function main(): Promise<void> {
+  // Every indicator from the engine, as the pages compute it (server/engine.ts; the TypeScript if it doesn't start).
+  await engineOnNode();
   installBrowserStandIns(baseUrl);
   for (const job of jobs) {
     const t0 = Date.now();

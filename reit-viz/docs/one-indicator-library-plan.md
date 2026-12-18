@@ -225,8 +225,9 @@ Also seen, not failures:
 
 - **Every research page asks `lib/engine`,** and the 50 copies go.
 - **Their own logic stays TypeScript:** signals, sweeps, scoring, forward returns, statistics.
-- **Research-only indicators move into Go,** under choice L1: TVA, the EWO variant, Stoch RSI, Donchian % and
-  Keltner %, and the rest found when each page is moved.
+- **Research-only indicators move into Go,** under choice L1: TVA, Similar Setups' features, HARSI's deciles and its
+  Heikin-Ashi candles, MA Slope's full series and the Trend Template's grading (step 4 part 2). The EWO variant, Stoch
+  RSI, Donchian position and the Keltner channel were the engine's already: the pages read them through the door.
 - **A sweep that computes per bar** (an indicator recomputed on a growing window) is rewritten to compute the series
   once and read it bar by bar, as the Evaluator panel now does.
 
@@ -522,12 +523,74 @@ Also seen, not failures:
          - With the WebAssembly blocked, the server drew the same 14 lines in three calls, the same to 1e-9 on every
            point of their last 150.
          - Nothing was written. The checker passed 167/167 after each deploy.
-4. **Research pages onto `lib/engine`:**
-   - page by page, the 50 copies go;
-   - TVA and the other research-only indicators move into Go (L1);
-   - Pair Rank's recipe is raised (R1).
+4. **Research pages onto `lib/engine`,** in three parts. **Check:** each page's results before and after. A difference
+   that isn't E's is a bug, found before merging.
+   - **Part 1, the research copies** (built 2026-12-18, PR #93):
+     - Research code takes every indicator from the door (`lib/engine/charts`): about 70 files. Private copies went
+       from the Evaluator panel, the Signal Engine Analyzer, the combo, MA, Z-score, RSI and stochastic sweeps, the
+       range engine, the oscillators and the correlation maths, among others; `computeMa.ts` is deleted.
+     - Each research worker wraps its handler in `onEngine` (`lib/engine/worker.ts`), and each server job that reaches
+       the door calls `engineOnNode` first.
+     - The Pair Rank family stays TypeScript until part 3.
+     - The pages' own statistics stay theirs: returns and ratios, population-σ z-scores, correlations and
+       autocorrelations, trailing and causal percentiles, skew and kurtosis, the half-life regression, Absolute
+       Direction's 30-week rule, and the Levels screen's volume ratio and band-width percentile.
+     - `scripts/engine-research.test.ts` fails on an import of Charts' TypeScript, an indicator formula outside the door,
+       or a worker or job that reaches the door without starting the engine.
+     - The door reads a series as Charts does, both ways: an MA averages the values a series has, a series is read from
+       its first value, and an MA longer than the series has no reading.
+   - **Part 2, the research-only indicators into Go** (L1): TVA, Similar Setups' features, HARSI's deciles and its
+     Heikin-Ashi candles (`harsiCompute`, which the Evaluator, the HARSI optimizer and the range engine read), MA Slope's
+     full series, and the Trend Template's grading.
+   - **Part 3, Pair Rank** onto the engine, its recipe raised (R1).
 
-   **Check:** each page's results before and after. A difference that isn't E's is a bug, found before merging.
+   **Part 1's check.** 1,625 cases from 46 research modules, run on main and on the branch: 1,194 identical. The series
+   are the fixture's three names (900 days each), a cent-priced one, one with frozen stretches, and two pairs. The rest:
+   - E1: no reading where the price is frozen (the RSI and what reads it: percentiles, z-scores, correlations of RSI
+     lines).
+   - Seeds and warm-ups Charts already lists (`charts-engine-cases.ts`): ADX's (TA-Lib's), MACD's, DEMA's, TEMA's and
+     KAMA's, the Stochastic's %K starting with its %D, OBV's first bar. What follows from them differs too: pair states in
+     their first year, Find Best MA's DEMA, TEMA and KAMA rows, signal timings near the start.
+   - Ties on cent prices.
+   - Two bugs fixed:
+     - An MA of an indicator's line (RSI, ROC) was empty for SMA, EMA, DEMA, TEMA, KAMA and T3: the old SMA and EMA
+       carried the line's warm-up through to its end. The MA sweep's indicator cross now tries them (1,156 configs on a
+       daily series, from 595).
+     - A Levels screen MA level had no line: the old copy knew only lower-case type names.
+   - 16 long weekly FRAMA configs fall under the sweep's minimum: FRAMA now starts a full window after the RSI's first
+     value, not on the RSI's warm-up.
+
+   **Part 1 against G1:**
+   - Memory: the engine's heap after all of a group's cases is 6.5–11 MB a thread (budget 64 MB).
+   - Chrome, the Z-score and stochastic sweeps' kernels on 2,500 bars (one page, the door switched): 4.1 s on the
+     TypeScript, 1.3 s on the engine. Robust z, winsorized z, IQR position and percentile dispersion are 60–93% faster.
+   - Node, each page's kernel with the door on and off (best of several runs; single runs vary by up to 20%):
+
+     | Page | 900 bars | 2,500 bars |
+     |---|---|---|
+     | MA sweep, every mode | −5% | −16% |
+     | MA sweep, crossover on weekly bars | +25% to +46% | +9% |
+     | Oscillators, the Stochastic grid | −11% to −25% | −10% to −26% |
+     | Oscillators, the EWO scans | −9% to +16% | −4% to +25% |
+     | MTF Setups (its condition matrix is under a tenth of it) | +1% | |
+     | Z-score, correlation, catalog, universal screen, signal rank | −22% to −64% | |
+
+   - **The one over:** the MA sweep's crossover on weekly bars of a short history (900 days, 180 weeks) is about 60 ms
+     slower. On 180 bars an engine call costs about 6 µs against the TypeScript's 1, and that sweep is little else. Over
+     2,500 days it is within.
+   - What made it fit, all of it faster for Charts too:
+     - The memory path: `engineSeries` writes its bars into the engine's own memory and calls `vizSeriesIO`
+       (`go:wasmexport`). It makes no `js.Value`, which cost a finalizer each and most of a short call: 23 µs became
+       about 6. Chrome gives the same lines both ways, on its main thread and in a module worker (24 of 24), and a
+       180-bar call costs 6–9 µs there, against 18–22 through `js.FuncOf`.
+     - KAMA, ALMA and the in-order sum in Go, bit for bit (`window_test.go`). 100 KAMA lines on 2,500 bars took 83 ms
+       and now take 20 (the TypeScript's 19).
+     - The door sends MAs and EWO the closes alone, builds no typed array with a mapping function (ten times slower
+       than a loop), and doesn't ask the engine for an MA longer than the series. `engine-research` holds that last
+       one to the engine, for every type.
+     - The Oscillators page computes each Stochastic once per period and smoothings, not once per threshold pair.
+   - **Probing a page with workers:** Puppeteer's request interception stalls a module worker's imports. A probe that
+     opens a research page leaves interception off.
 5. **→ one-price-source step 5** (Charts' candles gain volume, and the volume indicators turn on).
 6. **Charts-only tools into Go:** §3.3. This replaces the gaps plan's steps 4–6: the same tools, one copy each.
 7. **→ one-price-source steps 6–7.**

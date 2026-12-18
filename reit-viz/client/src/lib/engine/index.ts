@@ -26,6 +26,9 @@ let seriesFn: SeriesFn | null = null;
 let batchFn: BatchFn | null = null;
 let recordsFn: RecordsFn | null = null;
 let lineFn: LineFn | null = null;
+/** The engine's exports that take their inputs in its own memory (vizSeriesIO): no js.Value per call. Builds before
+ *  them have none, and engineSeries uses vizEngineSeries. */
+let io: { words: (n: number) => number; series: (textBytes: number, n: number, cols: number) => number } | null = null;
 
 /** Starts the engine in this thread from a compiled module (once; later calls return the first start). */
 export function startEngine(module: WebAssembly.Module): Promise<void> {
@@ -40,6 +43,9 @@ export function startEngine(module: WebAssembly.Module): Promise<void> {
     batchFn = g.vizEngineBatch;
     recordsFn = g.vizEngineRecords ?? null;
     lineFn = g.vizEngineLine ?? null;
+    const ex = instance.exports as Record<string, unknown>;
+    if (typeof ex.vizIO === "function" && typeof ex.vizSeriesIO === "function")
+      io = { words: ex.vizIO as (n: number) => number, series: ex.vizSeriesIO as (t: number, n: number, c: number) => number };
   })();
   return started;
 }
@@ -59,9 +65,44 @@ function columns(bars: EngineBars | ArrayLike<number>): { bytes: Uint8Array; n: 
     return { bytes: new Uint8Array(f.buffer, f.byteOffset, f.byteLength), n: f.length };
   }
   const n = bars.close.length;
-  const f = new Float64Array(5 * n);
-  [bars.open, bars.high, bars.low, bars.close, bars.volume].forEach((c, k) => f.set(c, k * n));
-  return { bytes: new Uint8Array(f.buffer), n };
+  // One buffer for every call: the engine copies the bars out before it answers, so the next call may overwrite them.
+  if (scratch.length < 5 * n) scratch = new Float64Array(Math.max(5 * n, 2 * scratch.length));
+  const f = scratch.subarray(0, 5 * n);
+  f.set(bars.open, 0);
+  f.set(bars.high, n);
+  f.set(bars.low, 2 * n);
+  f.set(bars.close, 3 * n);
+  f.set(bars.volume, 4 * n);
+  return { bytes: new Uint8Array(f.buffer, 0, f.byteLength), n };
+}
+let scratch = new Float64Array(0);
+
+const utf8 = new TextEncoder();
+const utf8Text = new TextDecoder();
+
+/** engineSeries through the engine's own memory: the expression, the bars and the line in one buffer of the engine's
+ *  (vizSeriesIO). A 180-bar call costs about a quarter of what it does through js.FuncOf (6 µs, not 23). */
+function seriesInMemory(expression: string, bars: EngineBars | ArrayLike<number>, door: NonNullable<typeof io>, mem: WebAssembly.Memory): Float64Array {
+  const closes = !("close" in bars);
+  const n = closes ? bars.length : bars.close.length;
+  if (n === 0) return new Float64Array(0);
+  const cols = closes ? 1 : 5;
+  const text = utf8.encode(expression);
+  const tw = Math.ceil(text.length / 8);
+  const at = door.words(tw + (cols + 1) * n); // may grow the memory: views are made after it
+  new Uint8Array(mem.buffer, at, text.length).set(text);
+  const f = new Float64Array(mem.buffer, at + tw * 8, cols * n);
+  if (closes) f.set(bars);
+  else {
+    f.set(bars.open, 0);
+    f.set(bars.high, n);
+    f.set(bars.low, 2 * n);
+    f.set(bars.close, 3 * n);
+    f.set(bars.volume, 4 * n);
+  }
+  const err = door.series(text.length, n, cols);
+  if (err) throw new Error(`${expression}: ${utf8Text.decode(new Uint8Array(mem.buffer, door.words(0), err))}`);
+  return new Float64Array(mem.buffer, at + (tw + cols * n) * 8, n).slice();
 }
 
 /**
@@ -70,6 +111,7 @@ function columns(bars: EngineBars | ArrayLike<number>): { bytes: Uint8Array; n: 
  */
 export function engineSeries(expression: string, bars: EngineBars | ArrayLike<number>): Float64Array {
   if (!seriesFn) throw new Error("the engine isn't started: await engineReady() first");
+  if (io && memory) return seriesInMemory(expression, bars, io, memory);
   const { bytes, n } = columns(bars);
   const out = new Float64Array(n);
   if (n === 0) return out;

@@ -11,7 +11,8 @@ import { detectChartPatterns, type PatternBar } from "@/lib/detectChartPatterns"
 import { detectTrendlines, TrendlinesPanel as TRENDLINE_CFG } from "@/lib/trendlines";
 import { detectSRLevels, DEFAULT_SR_CONFIG } from "@/lib/srLevels";
 import { KEY_DEFAULTS, selectKeyDiagonals, selectKeyLevels, selectKeyPatterns, patternBreakouts, patternBounds, lastCross, lineBreak, trendlineValueAt } from "@/lib/keyTechnicals";
-import { computeMacdSr, macdSrLevelStrength, type MacdSrLevel } from "@/lib/macdSrLevels";
+import { macdSrLevelStrength, type MacdSrLevel } from "@/lib/macdSrLevels";
+import { computeMacdSr } from "@/lib/engine/charts";
 import { barsFor, isPeriodComplete, resampleSeries } from "@shared/barMode";
 import { holidayCalendarFor, type HolidayFn } from "@shared/usMarketCalendar";
 

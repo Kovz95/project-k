@@ -15,9 +15,8 @@
 // data after them (or that filled inside h). Time-to-fill is a Kaplan–Meier
 // curve, so still-open gaps count as observed-without-fill up to their age.
 
-import { wilderRSI } from "@/lib/rsi";
-import { smaSeries } from "@/lib/maEngine";
-import { trendTemplateHistory, type TrendFrame } from "@/lib/trendTemplate";
+import { atrSeries, wilderRSI, smaSeries, trendTemplateHistory } from "@/lib/engine/charts";
+import { type TrendFrame } from "@/lib/trendTemplate";
 
 export type GapType = "open" | "full";
 export type GapFreq = "hourly" | "daily" | "weekly" | "monthly";
@@ -147,20 +146,6 @@ function anyDateIn(arr: string[] | undefined, from: string, to: string, openLeft
     return true;
   }
   return false;
-}
-
-/** Wilder ATR on OHLC. out[i] after bar i; null before `period` bars. */
-export function atrSeries(h: number[], l: number[], c: number[], period = 14): (number | null)[] {
-  const n = c.length;
-  const out = new Array<number | null>(n).fill(null);
-  if (n <= period) return out;
-  const tr = (i: number) => (i === 0 ? h[0] - l[0] : Math.max(h[i] - l[i], Math.abs(h[i] - c[i - 1]), Math.abs(l[i] - c[i - 1])));
-  let sum = 0;
-  for (let i = 1; i <= period; i++) sum += tr(i);
-  let atr = sum / period;
-  out[period] = atr;
-  for (let i = period + 1; i < n; i++) { atr = (atr * (period - 1) + tr(i)) / period; out[i] = atr; }
-  return out;
 }
 
 /** Benchmark gap direction per bar key (same gap type; |gap| < 0.1% = flat). */

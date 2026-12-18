@@ -12,8 +12,7 @@ import { currentTheme, useResolvedTheme, type ResolvedTheme } from "@/lib/theme"
 import { chartTheme } from "@/lib/chartTheme";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { computeBollingerBands, computeMACD, computeRSI } from "@/lib/indicators";
-import { demaSeries, emaSeries, smaSeries, temaSeries, wmaSeries } from "@/lib/maEngine";
+import { computeBollingerBands, computeMACD, computeRSI, demaSeries, emaSeries, smaSeries, temaSeries, wmaSeries } from "@/lib/engine/charts";
 import { ViewCard } from "./shared";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 

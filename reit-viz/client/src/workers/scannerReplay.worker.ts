@@ -6,13 +6,14 @@
 //   out: { type: "date", date, rows: Float32Array } | { type: "error", date, error }
 import { replayDate, type ReplayMode, type ReplaySignals } from "@/lib/scannerReplay";
 import type { ScannerPoint } from "@/lib/scannerPairRow";
+import { onEngine } from "@/lib/engine/worker";
 
 let mode: ReplayMode = "singles";
 let names: string[] = [];
 let points: ScannerPoint[][] = [];
 let signals: ReplaySignals | undefined;
 
-self.onmessage = (e: MessageEvent) => {
+self.onmessage = onEngine((e: MessageEvent) => {
   const msg = e.data;
   if (msg?.type === "init") {
     mode = msg.mode;
@@ -28,4 +29,4 @@ self.onmessage = (e: MessageEvent) => {
   } catch (err: any) {
     (self as any).postMessage({ type: "error", date: msg.date, error: err?.message ?? String(err) });
   }
-};
+});

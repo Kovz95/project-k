@@ -33,7 +33,7 @@ import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { DATE_PRESETS } from "@/lib/datePresets";
-import { computeMa } from "@/lib/computeMa";
+import { computeAllMAs } from "@/lib/maUtils";
 import { D as DEFAULT_SR_CONFIG, d as detectSRLevels } from "@/components/SupportResistance";
 import { MA_TYPES } from "@/lib/maEngine";
 import { d as detectTrendlines, D as DEFAULT_TRENDLINE_CONFIG } from "@/lib/trendlines";
@@ -65,7 +65,7 @@ import DateInput from "@/components/DateInput";
 import { detectChartPatterns } from "@/lib/detectChartPatterns";
 import { patternBreakouts, KEY_DEFAULTS, lastCross, selectKeyLevels, selectKeyPatterns, patternBounds, patternTrigger } from "@/lib/keyTechnicals";
 import {
-  MIN_BARS, scanLevelsItem, sortCrossRows, getLevelSeries, getTrendlineValue, getLevelLabel, rollingExtremePrior, rollingMeanStd, volumeRatioAt,
+  MIN_BARS, scanLevelsItem, sortCrossRows, getLevelSeries, getTrendlineValue, getLevelLabel, volumeRatioAt,
   type LevelsScanParams, type LevelsItemResult, type TickerMeta, type CrossResult, type DetectorBars, type DetectorResult, type SkippedEntry,
 } from "@/lib/levelsScreenEngine";
 import {
@@ -323,7 +323,8 @@ function CombinedChart({ bars, levels, lines, ticker, height = 480, futureBars =
         }
       } else if (level.type === "ma" && level.maType && level.maPeriod) {
         try {
-          const maVals = computeMa(bars.closes, level.maPeriod, level.maType);
+          // The line lib/srLevels found the level on (Charts' MA of this type; the old copy knew no upper-case name).
+          const maVals = computeAllMAs(bars.closes, level.maPeriod, level.maType, { highs: bars.highs, lows: bars.lows });
           const maData: any[] = [];
           for (let i = 0; i < maVals.length; i++) {
             const v = maVals[i];

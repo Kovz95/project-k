@@ -9,8 +9,9 @@
 //        { type: "result", result }
 //        { type: "error", error }
 import { runMaSweep, runMaGridSweep } from "@/lib/maSweep";
+import { onEngine } from "@/lib/engine/worker";
 
-self.onmessage = async (e: MessageEvent) => {
+self.onmessage = onEngine(async (e: MessageEvent) => {
   const msg = e.data;
   if (!msg) return;
   try {
@@ -26,4 +27,4 @@ self.onmessage = async (e: MessageEvent) => {
   } catch (err: any) {
     (self as any).postMessage({ type: "error", error: err?.message ?? String(err) });
   }
-};
+});

@@ -17,7 +17,8 @@ import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { InputSeriesSelector } from "@/lib/inputSeriesSelector";
 import { DEFAULT_INPUT_SELECTION } from "@/lib/inputSeriesSelector";
 import { inputMetricOf, signalNote, metricHandoffSeries } from "@/lib/signalSeries";
-import { MA_TYPES, computeMaByType, type MaType } from "@/lib/maEngine";
+import { MA_TYPES, type MaType } from "@/lib/maEngine";
+import { computeMaByType } from "@/lib/engine/charts";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
@@ -51,7 +52,6 @@ import {
   LineChart,
   Filter,
 } from "lucide-react";
-import { harsiCompute } from "@/lib/harsi";
 import { sendConfigToCharts, toChartMaType, registryMaTypeParam, type HandoffIndicator, type HandoffFreq } from "@/lib/chartIndicatorHandoff";
 
 import { computeHarsi, harsiIndicatorLabel, computeAllMAs, getMaLabel, weeklyDownsampleObj, isBasketTicker, computeRSI, computeROC, computeStoch, computeMaSlope, computePriceVsMa, computeMaSpread, HORIZON_OPTIONS, INDICATOR_KINDS, getFmtType, getIndicatorLabel, _idCounter, genId, DEFAULT_HARSI_OPTS, createIndicator, defaultIndicators, makeCache, computeIndicatorSeries, flattenFeatureMatrix, type IndicatorKind, type HarsiOpts, type Indicator, type RunMode, type BandPart, type Band, type RangeResult, type PoolExtras, type ProgressState, type MaCache, rangePoolItem, rangeWarmup } from "@/lib/rangeEngine";

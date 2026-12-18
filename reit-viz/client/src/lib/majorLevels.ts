@@ -14,7 +14,7 @@
  * Everything at bar m uses bars ≤ m only. Hourly bars are read as daily ones (an hourly
  * chart only holds about 2 years, so it can miss levels a daily chart shows). Pure + worker-safe (no React / DOM).
  */
-import { atrSeries } from "@/lib/gapAnalysis";
+import { atrSeries } from "@/lib/engine/charts";
 import { baseTimeline, openBasesAt, type BaseTf, type BaseTimeline } from "@/lib/bases";
 import { barDate, inferBarFrequency, resampleToTf, type BarFrequency } from "@/lib/macdSrLevels";
 

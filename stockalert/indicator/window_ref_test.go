@@ -1060,3 +1060,96 @@ func refFRAMA(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 
 	return out, nil
 }
+
+func refKAMA(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	length := paramInt(params, "length", 21)
+	priceType := paramString(params, "price_type", "Close")
+	fastEnd := paramFloat(params, "fast_end", 0.666)
+	slowEnd := paramFloat(params, "slow_end", 0.0645)
+
+	var price []float64
+	switch priceType {
+	case "HL2":
+		price, _ = data.Column("HL2")
+	case "Close", "Open", "High", "Low":
+		price, _ = data.Column(priceType)
+	default:
+		price = data.Close
+	}
+
+	n := len(price)
+	kama := make([]float64, n)
+	for i := range kama {
+		kama[i] = math.NaN()
+	}
+	if length < 1 {
+		return kama, nil
+	}
+
+	for i := length; i < n; i++ {
+		signal := math.Abs(price[i] - price[i-length])
+
+		noise := 0.0
+		for j := i - length + 1; j <= i; j++ {
+			noise += math.Abs(price[j] - price[j-1])
+		}
+
+		er := 0.0
+		if noise != 0 {
+			er = signal / noise
+		}
+
+		smooth := math.Pow(er*(fastEnd-slowEnd)+slowEnd, 2)
+
+		if i == length {
+			// Initialize with SMA
+			sum := 0.0
+			for j := i - length + 1; j <= i; j++ {
+				sum += price[j]
+			}
+			kama[i] = sum / float64(length)
+		} else {
+			kama[i] = kama[i-1] + smooth*(price[i]-kama[i-1])
+		}
+	}
+
+	return kama, nil
+}
+
+func refALMA(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+	window := paramInt(params, "timeperiod", 9)
+	offset := paramFloat(params, "offset", 0.85)
+	sigma := paramFloat(params, "sigma", 6.0)
+	src := resolveInput(data, params)
+	n := len(src)
+	out := make([]float64, n)
+	if window <= 0 || sigma == 0 {
+		for i := range out {
+			out[i] = math.NaN()
+		}
+		return out, nil
+	}
+
+	m := offset * float64(window-1)
+	s := float64(window) / sigma
+	weights := make([]float64, window)
+	var wsum float64
+	for k := 0; k < window; k++ {
+		diff := float64(k) - m
+		weights[k] = math.Exp(-(diff * diff) / (2 * s * s))
+		wsum += weights[k]
+	}
+
+	for i := 0; i < n; i++ {
+		if i < window-1 || wsum == 0 {
+			out[i] = math.NaN()
+			continue
+		}
+		var acc float64
+		for k := 0; k < window; k++ {
+			acc += weights[k] * src[i-window+1+k]
+		}
+		out[i] = acc / wsum
+	}
+	return out, nil
+}

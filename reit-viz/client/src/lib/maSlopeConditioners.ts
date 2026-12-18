@@ -9,7 +9,7 @@
 // direction-favorable: an up event hits when the forward return is positive,
 // a down event when it is negative; means are favorable-signed the same way.
 
-import { computeMaByType } from "@/lib/maEngine";
+import { computeEfficiencyRatio, computeMaByType, computeRealizedVol, onSeries, wilderRSI } from "@/lib/engine/charts";
 import { computeMaSlopeSeries, type MaSlopeParams } from "@/lib/maSlope";
 import type { SlopeSeriesData } from "@/lib/maSlopeData";
 
@@ -47,26 +47,8 @@ const MIN_SPLIT = 5;
 const MIN_OOS_SPLIT = 3;
 const PCT_WINDOW = 250;
 
-function wilderRsi(closes: number[], period = 14): (number | null)[] {
-  const n = closes.length;
-  const out: (number | null)[] = new Array(n).fill(null);
-  let avgGain = 0, avgLoss = 0, count = 0;
-  for (let i = 1; i < n; i++) {
-    const ch = closes[i] - closes[i - 1];
-    if (!Number.isFinite(ch)) continue;
-    const gain = Math.max(0, ch), loss = Math.max(0, -ch);
-    count++;
-    if (count <= period) {
-      avgGain += (gain - avgGain) / count;
-      avgLoss += (loss - avgLoss) / count;
-    } else {
-      avgGain = (avgGain * (period - 1) + gain) / period;
-      avgLoss = (avgLoss * (period - 1) + loss) / period;
-    }
-    if (count >= period) out[i] = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
-  }
-  return out;
-}
+/** Wilder's RSI: Charts' (the engine's, lib/engine/charts). */
+const wilderRsi = (closes: number[], period = 14): (number | null)[] => wilderRSI(closes, period);
 
 /** Trailing-window percentile (0..1) of v[i] within v[i-W..i]; causal. */
 function trailingPercentile(v: (number | null)[], window = PCT_WINDOW): (number | null)[] {
@@ -87,42 +69,16 @@ function trailingPercentile(v: (number | null)[], window = PCT_WINDOW): (number 
   return out;
 }
 
+/** The σ of the log returns over `window` bars (population, not annualized): Charts' Realized Vol (the engine's
+ *  hist_vol, sample σ in percent) rescaled by √((n−1)/n) ÷ 100, which is this conditioner's number exactly. */
 function realizedVol(closes: number[], window = 20): (number | null)[] {
-  const n = closes.length;
-  const rets: (number | null)[] = new Array(n).fill(null);
-  for (let i = 1; i < n; i++) {
-    if (closes[i] > 0 && closes[i - 1] > 0) rets[i] = Math.log(closes[i] / closes[i - 1]);
-  }
-  const out: (number | null)[] = new Array(n).fill(null);
-  for (let i = window; i < n; i++) {
-    let s = 0, s2 = 0, c = 0;
-    for (let j = i - window + 1; j <= i; j++) {
-      const r = rets[j];
-      if (r == null) { c = -1; break; }
-      s += r; s2 += r * r; c++;
-    }
-    if (c === window) {
-      const mu = s / c;
-      out[i] = Math.sqrt(Math.max(0, s2 / c - mu * mu));
-    }
-  }
-  return out;
+  const k = Math.sqrt((window - 1) / window) / 100;
+  return onSeries(closes, (bars) => computeRealizedVol(bars, window, 1)).map((v) => (v == null ? null : v * k));
 }
 
+/** Kaufman's efficiency ratio: Charts' (the engine's efficiency_ratio). */
 function efficiencyRatio(closes: number[], window = 20): (number | null)[] {
-  const n = closes.length;
-  const out: (number | null)[] = new Array(n).fill(null);
-  for (let i = window; i < n; i++) {
-    let noise = 0;
-    let ok = true;
-    for (let j = i - window + 1; j <= i; j++) {
-      const d = Math.abs(closes[j] - closes[j - 1]);
-      if (!Number.isFinite(d)) { ok = false; break; }
-      noise += d;
-    }
-    if (ok && noise > 0) out[i] = Math.abs(closes[i] - closes[i - window]) / noise;
-  }
-  return out;
+  return onSeries(closes, (bars) => computeEfficiencyRatio(bars, window));
 }
 
 function split(events: Array<{ fav: number; on: boolean }>, want: boolean): ConditionerSplit {

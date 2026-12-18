@@ -7,25 +7,9 @@
 // WeakMap memo; warm-up-trimmed outputs re-align to the TF axis by time key
 // (the universalSignalCatalog alignToBars pattern).
 
-import {
-  computeRSI,
-  computeSMA,
-  computeEMA,
-  computeMACD,
-  computeSlowStochastic,
-  computeBollingerBands,
-  computeADX,
-  computeCCI,
-  computeWilliamsR,
-  computeAroon,
-  computeSupertrend,
-  computePSAR,
-  computeKeltner,
-  computeDonchian,
-  computeIchimoku,
-  type DataPoint,
-} from "@/lib/indicators";
-import { candleMaOptions, computeMaByType, MA_TYPES, type MaType } from "@/lib/maEngine";
+import { type DataPoint } from "@/lib/indicators";
+import { computeRSI, computeSMA, computeEMA, computeMACD, computeSlowStochastic, computeBollingerBands, computeADX, computeCCI, computeWilliamsR, computeAroon, computeSupertrend, computePSAR, computeKeltner, computeDonchian, computeIchimoku, computeMaByType } from "@/lib/engine/charts";
+import { candleMaOptions, MA_TYPES, type MaType } from "@/lib/maEngine";
 import type { MtfBundle, TfSeries, Timeframe } from "@/lib/mtfData";
 
 export type ConditionFamily =

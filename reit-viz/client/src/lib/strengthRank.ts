@@ -8,7 +8,8 @@
 // Weekly/monthly bars are stamped with their last trading day, so at a past date
 // only bars stamped on or before it are used — no partial-period look-ahead.
 // Pure: per-stock series here (worker), cross-sectional scoring + Validate on the page.
-import { trendTemplateHistory, toFrameBars, type TrendBar } from "@/lib/trendTemplate";
+import { toFrameBars, type TrendBar } from "@/lib/trendTemplate";
+import { smaSeries, trendTemplateHistory } from "@/lib/engine/charts";
 import { computeMaSlopeSeries, defaultMaSlopeParams } from "@/lib/maSlope";
 import { monthEndIdx } from "@/lib/signalRank";
 import { spearman, neweyWestT } from "@/lib/pairRank";
@@ -37,7 +38,8 @@ export interface StrPoint {
 export interface StrTicker { ticker: string; now: StrPoint; months: StrPoint[] }
 export interface StrBars { ticker: string; dates: string[]; closes: number[]; highs: number[]; lows: number[] }
 
-const sma = (v: number[], p: number) => { const o: (number | null)[] = new Array(v.length).fill(null); let s = 0; for (let i = 0; i < v.length; i++) { s += v[i]; if (i >= p) s -= v[i - p]; if (i >= p - 1) o[i] = s / p; } return o; };
+/** Charts' SMA (the engine's, lib/engine/charts). */
+const sma = (v: number[], p: number) => smaSeries(v, p);
 /** Last index with dates[k] ≤ d (dates ascending), −1 if none. */
 const atOrBefore = (dates: string[], d: string) => { let lo = 0, hi = dates.length; while (lo < hi) { const m = (lo + hi) >> 1; if (dates[m] <= d) lo = m + 1; else hi = m; } return lo - 1; };
 function slopeStates(closes: number[], period: number): Array<1 | -1 | 0> {

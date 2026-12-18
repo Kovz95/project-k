@@ -127,11 +127,7 @@ func almaSeries(src []float64, window int, offset, sigma float64) []float64 {
 			out[i] = math.NaN()
 			continue
 		}
-		var acc float64
-		for k := 0; k < window; k++ {
-			acc += weights[k] * src[i-window+1+k]
-		}
-		out[i] = acc / wsum
+		out[i] = dotInOrder(weights, src[i-window+1:i+1]) / wsum
 	}
 	return out
 }

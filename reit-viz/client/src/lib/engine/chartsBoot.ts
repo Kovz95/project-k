@@ -2,8 +2,7 @@
 // first render; from then on Charts' indicators (./charts) are the engine's. A chart drawn before it was ready draws
 // again when it is (./chartsRev).
 import { engineReady } from "./browser";
-import { chartsEngine } from "./charts";
-import { engineSeries } from "./index";
+import { engineOnInThread } from "./thread";
 import { chartsEngineSettled } from "./chartsRev";
 
 let state: "off" | "starting" | "on" | "failed" = "off";
@@ -16,11 +15,8 @@ export function startChartsEngine(): Promise<void> {
     const t0 = performance.now();
     try {
       await engineReady();
-      // One small reading first: the engine's first call pays once for what every later one reuses (about 7 ms in
-      // Chrome), which is better paid here than by the first chart; and an engine that can't answer it stays off.
-      const warm = engineSeries("rsi(14)", Float64Array.from({ length: 64 }, (_, i) => 100 + Math.sin(i / 3)));
-      if (!Number.isFinite(warm[63])) throw new Error("the engine's first reading came back empty");
-      chartsEngine(true);
+      // One small reading first (./thread): an engine that can't answer it stays off.
+      engineOnInThread();
       state = "on";
       // For the Charts probe (verify-prod): how long the engine took to start in this page.
       (globalThis as { __vizEngine?: unknown }).__vizEngine = { state, ms: Math.round(performance.now() - t0) };

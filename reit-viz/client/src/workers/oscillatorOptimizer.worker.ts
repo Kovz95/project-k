@@ -13,8 +13,9 @@
  * params} → out {type:"result", id, result} | {type:"error", id, error}.
  */
 import { runEwoDailyScan, runEwoCoarseScan, type EwoTask, type EwoCoarseTask } from "@/lib/workerPool";
+import { onEngine } from "@/lib/engine/worker";
 
-self.onmessage = async (e: MessageEvent) => {
+self.onmessage = onEngine(async (e: MessageEvent) => {
   const task = e.data as (EwoTask | EwoCoarseTask) & { type?: string; id?: number };
   if (!task || !Array.isArray((task as any).closes)) return;
   try {
@@ -26,6 +27,6 @@ self.onmessage = async (e: MessageEvent) => {
   } catch (err: any) {
     (self as any).postMessage({ type: "error", id: (task as any).id, error: String(err?.message ?? err) });
   }
-};
+});
 
 export {};

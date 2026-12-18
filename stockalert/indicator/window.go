@@ -160,19 +160,41 @@ func pathAt(absd []float64, i, period int) float64 {
 	return path
 }
 
-// sumInOrder: Σ xs added up from the first, as a plain loop from 0 adds it: the same additions in the same order, four
-// to a pass, since WebAssembly pays for each pass of a loop.
+// sumInOrder: Σ xs added up from the first, as a plain loop from 0 adds it: the same additions in the same order, eight
+// to a pass, since WebAssembly pays for each pass of a loop and for each bounds check.
 func sumInOrder(xs []float64) float64 {
 	s := 0.0
-	for len(xs) >= 4 {
-		s += xs[0]
-		s += xs[1]
-		s += xs[2]
-		s += xs[3]
-		xs = xs[4:]
+	i := 0
+	for ; i+8 <= len(xs); i += 8 {
+		x := xs[i : i+8 : i+8] // eight at fixed places: no bounds check on each
+		s += x[0]
+		s += x[1]
+		s += x[2]
+		s += x[3]
+		s += x[4]
+		s += x[5]
+		s += x[6]
+		s += x[7]
 	}
-	for _, v := range xs {
+	for _, v := range xs[i:] {
 		s += v
+	}
+	return s
+}
+
+// dotInOrder: Σ w[k]·x[k] added up from the first, as a plain loop from 0 adds it, four to a pass; x is as long as w.
+func dotInOrder(w, x []float64) float64 {
+	x = x[:len(w)]
+	s := 0.0
+	for len(w) >= 4 {
+		s += w[0] * x[0]
+		s += w[1] * x[1]
+		s += w[2] * x[2]
+		s += w[3] * x[3]
+		w, x = w[4:], x[4:]
+	}
+	for k, v := range w {
+		s += v * x[k]
 	}
 	return s
 }

@@ -3,18 +3,7 @@
 // (server/alerts/adapters.ts) run the same code.
 import { getMetricSeries, formatMetricDisplay, getTradingDates } from "@/lib/dataService";
 import { isFreshTime } from "@/lib/freshness";
-import {
-  computeSMA,
-  computeEMA,
-  computeHMA,
-  computeRSI,
-  computeROC,
-  computeMACD,
-  computeBollingerBands,
-  computeATR,
-  computeStochastic,
-  computeOBV,
-} from "@/lib/indicators";
+import { computeSMA, computeEMA, computeHMA, computeRSI, computeROC, computeMACD, computeBollingerBands, computeATR, computeStochastic, computeOBV, computeMaByType } from "@/lib/engine/charts";
 import type { DataPoint } from "@/lib/indicators";
 import {
   alignSeries,
@@ -23,7 +12,7 @@ import {
   type DerivedType,
   type TV,
 } from "@/lib/pairMath";
-import { MA_TYPES, computeMaByType, type MaType } from "@/lib/maEngine";
+import { MA_TYPES, type MaType } from "@/lib/maEngine";
 import type { HandoffIndicator, HandoffSeries } from "@/lib/chartIndicatorHandoff";
 import { resampleSeries, isPeriodComplete, barKey, barsFor, type BarMode } from "@shared/barMode";
 import { holidayCalendarFor, type HolidayFn } from "@shared/usMarketCalendar";

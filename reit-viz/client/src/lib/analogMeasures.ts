@@ -3,17 +3,8 @@
 // each one a name, its settings and a comparable unit. Prices move over the
 // years, so level indicators are compared as a distance from price, not a level.
 // Pure, so the worker can use it.
-import {
-  computeADX, computeATRFromOHLC, computeAroon, computeBollingerBands, computeCCI, computeDonchian,
-  computeKeltner, computeMACD, computeMADistance, computeROC, computeRSI, computeRollingAutocorr,
-  computeSlowStochastic, computeSupertrend, computeWilliamsR, type DataPoint, type OhlcBar,
-} from "@/lib/indicators";
-import {
-  computeBollingerBandwidth, computeBollingerPctB, computeChoppiness, computeDeMarker, computeEfficiencyRatio,
-  computeHalfLife, computeHurst, computeRealizedVol, computeRegSlope, computeRobustZScore, computeRollingDrawdown,
-  computeRollingKurtosis, computeRollingPercentile, computeRollingSkew, computeRollingZScore, computeTDREI,
-  computeTTMSqueeze, computeVortex,
-} from "@/lib/quantIndicators";
+import { type DataPoint, type OhlcBar } from "@/lib/indicators";
+import { computeADX, computeATRFromOHLC, computeAroon, computeBollingerBands, computeCCI, computeDonchian, computeKeltner, computeMACD, computeMADistance, computeROC, computeRSI, computeRollingAutocorr, computeSlowStochastic, computeSupertrend, computeWilliamsR, computeBollingerBandwidth, computeBollingerPctB, computeChoppiness, computeDeMarker, computeEfficiencyRatio, computeHalfLife, computeHurst, computeRealizedVol, computeRegSlope, computeRobustZScore, computeRollingDrawdown, computeRollingKurtosis, computeRollingPercentile, computeRollingSkew, computeRollingZScore, computeTDREI, computeTTMSqueeze, computeVortex } from "@/lib/engine/charts";
 import { MA_TYPES, type MaType } from "@/lib/maEngine";
 import { downsampleOhlc, periodKey } from "@/lib/chartFrequency";
 

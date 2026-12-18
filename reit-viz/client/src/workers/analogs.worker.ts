@@ -20,6 +20,7 @@ import { rankName, validateAnalogRank, analogScorePanels, type AnalogRankRow, ty
 import { buildPairName, type RawPx } from "@/lib/analogRankBuild";
 import type { PairLeg } from "@/lib/analogPairSet";
 import { maxStaleBars } from "@shared/derivedMetrics";
+import { onEngine } from "@/lib/engine/worker";
 
 /** Each pair's ratio bars in turn (built, used, dropped); pairs that can't be built go to `short`. */
 function eachPair(msg: any, short: string[], use: (n: RankName, i: number, total: number) => void) {
@@ -99,7 +100,7 @@ function runRankValidate_(msg: any) {
   return validateAnalogRank(names, msg.conditions, msg.cfg, (done, total) => (self as any).postMessage({ type: "progress", done, total }));
 }
 
-self.onmessage = async (e: MessageEvent) => {
+self.onmessage = onEngine(async (e: MessageEvent) => {
   const msg = e.data;
   if (!msg) return;
   try {
@@ -112,4 +113,4 @@ self.onmessage = async (e: MessageEvent) => {
   } catch (err: any) {
     (self as any).postMessage({ type: "error", error: err?.message ?? String(err) });
   }
-};
+});

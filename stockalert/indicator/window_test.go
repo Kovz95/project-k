@@ -148,6 +148,14 @@ func TestFastWindowsSameBits(t *testing.T) {
 			ps("length", 1), ps("length", 2), ps("length", 9), ps("length", 16), ps("length", 21), ps("length", 50),
 			ps("length", 21, "price_type", "Close"),
 		}},
+		{"kama", KAMA, refKAMA, []map[string]interface{}{
+			ps("length", 1), ps("length", 2), ps("length", 10), ps("length", 21), ps("length", 63),
+			ps("length", 21, "price_type", "HL2", "fast_end", 0.5, "slow_end", 0.1),
+		}},
+		{"alma", ALMA, refALMA, []map[string]interface{}{
+			ps("timeperiod", 1), ps("timeperiod", 2), ps("timeperiod", 9), ps("timeperiod", 50, "offset", 0.5, "sigma", 4.0),
+			ps("timeperiod", 21, "offset", 1.0), ps("timeperiod", 21, "sigma", 0.0),
+		}},
 	}
 	series := fastWindowSeries()
 	checked, zeros := 0, 0

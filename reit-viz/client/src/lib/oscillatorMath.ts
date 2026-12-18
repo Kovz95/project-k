@@ -24,6 +24,7 @@
  * All `as any` casts bypass TypeScript typing so each function must work for
  * both its typed stub signature AND its actual runtime call pattern.
  */
+import { ewoSeries, stochSeries } from "@/lib/engine/charts";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -68,51 +69,20 @@ export interface OscSignalSummary {
 // ─── Internal helpers ─────────────────────────────────────────────────────────
 
 /**
- * Rolling simple moving average. Returns null until the window is full.
- */
-function _sma(values: number[], period: number): (number | null)[] {
-  const n = values.length;
-  const out: (number | null)[] = new Array(n).fill(null);
-  let sum = 0;
-  for (let i = 0; i < n; i++) {
-    sum += values[i];
-    if (i >= period) sum -= values[i - period];
-    if (i >= period - 1) out[i] = sum / period;
-  }
-  return out;
-}
-
-/**
- * EWO = SMA(midprice, fast) − SMA(midprice, slow)
- * midprice = (high + low) / 2
+ * EWO = SMA(midprice, fast) − SMA(midprice, slow), midprice = (high + low) / 2: Charts' EWO on the midpoint in price
+ * units (the engine's, lib/engine/charts; one-indicator-library step 4 replaced this file's copy).
  *
  * Reconstructed from Oscillators bundle: `at(highs, lows, fast, slow)`.
  */
-function _ewo(
-  highs: number[],
-  lows: number[],
-  fast: number,
-  slow: number
-): (number | null)[] {
-  const n = highs.length;
-  const mid: number[] = new Array(n);
-  for (let i = 0; i < n; i++) mid[i] = (highs[i] + lows[i]) / 2;
-  const fastSMA = _sma(mid, fast);
-  const slowSMA = _sma(mid, slow);
-  const out: (number | null)[] = new Array(n).fill(null);
-  for (let i = 0; i < n; i++) {
-    if (fastSMA[i] !== null && slowSMA[i] !== null) out[i] = fastSMA[i]! - slowSMA[i]!;
-  }
-  return out;
+function _ewo(highs: number[], lows: number[], fast: number, slow: number): (number | null)[] {
+  return ewoSeries(highs, lows, fast, slow);
 }
 
 /**
- * Slow stochastic oscillator.
- *
- * Reconstructed from SlowStochOptimizer-BINIVNO0.js function `Ft(f, h, i, k, p, o)`:
+ * Slow stochastic oscillator: Charts' (the engine's stoch_k / stoch_d, lib/engine/charts).
  *   rawK[i] = 100 * (close[i] − lowestLow) / (highestHigh − lowestLow)  over kPeriod bars
- *   slowK[i] = SMA(rawK, smoothK)[i]   (null unless all smoothK bars have valid rawK)
- *   slowD[i] = SMA(slowK, smoothD)[i]  (null unless all smoothD bars have valid slowK)
+ *   slowK = SMA(rawK, smoothK), slowD = SMA(slowK, smoothD)
+ * None where the range hasn't moved (E1), as before.
  *
  * Consumed by Oscillators.tsx as `Kt(highs, lows, closes, kLen, smoothK, smoothD)`.
  */
@@ -124,41 +94,7 @@ function _stoch(
   smoothK: number,
   smoothD: number
 ): StochResult {
-  const n = closes.length;
-  const rawK: (number | null)[] = new Array(n).fill(null);
-
-  for (let i = kPeriod - 1; i < n; i++) {
-    let lo = lows[i];
-    let hi = highs[i];
-    for (let j = i - kPeriod + 1; j <= i; j++) {
-      if (lows[j] < lo) lo = lows[j];
-      if (highs[j] > hi) hi = highs[j];
-    }
-    const range = hi - lo;
-    rawK[i] = range === 0 ? null : (100 * (closes[i] - lo)) / range;
-  }
-
-  // Smooth %K
-  const slowK: (number | null)[] = new Array(n).fill(null);
-  for (let i = smoothK - 1; i < n; i++) {
-    let s = 0, c = 0;
-    for (let j = i - smoothK + 1; j <= i; j++) {
-      if (rawK[j] !== null) { s += rawK[j]!; c++; }
-    }
-    if (c === smoothK) slowK[i] = s / smoothK;
-  }
-
-  // Smooth %D
-  const slowD: (number | null)[] = new Array(n).fill(null);
-  for (let i = smoothD - 1; i < n; i++) {
-    let s = 0, c = 0;
-    for (let j = i - smoothD + 1; j <= i; j++) {
-      if (slowK[j] !== null) { s += slowK[j]!; c++; }
-    }
-    if (c === smoothD) slowD[i] = s / smoothD;
-  }
-
-  return { k: slowK, d: slowD };
+  return stochSeries(highs, lows, closes, kPeriod, smoothD, smoothK);
 }
 
 /**

@@ -4,6 +4,7 @@
 // + bucket tables (lqe) + trigger detection (cqe) + firing (uqe) + bucket ranges (aqe).
 
 import { usePersistedExpanded } from "@/lib/usePersistedExpanded";
+import { atrSeries, computeBollingerBands, computeMACD, emaSeries, smaSeries, wilderRSI } from "@/lib/engine/charts";
 import { useMetricCoverage } from "@/lib/useMetricCoverage";
 import { Hinted } from "@/components/Hinted";
 import {
@@ -389,80 +390,28 @@ function rollingZScore(values: (number | null)[], window: number): (number | nul
   return out;
 }
 
-// Simple moving average (bundle `e5`)
-function sma(values: number[], window: number): (number | null)[] {
-  const out = new Array<number | null>(values.length).fill(null);
-  let sum = 0;
-  for (let i = 0; i < values.length; i++) {
-    sum += values[i];
-    if (i >= window) sum -= values[i - window];
-    if (i >= window - 1) out[i] = sum / window;
-  }
+// The moving averages, RSI, Bollinger bands, MACD and ATR below are Charts' own (the engine's, through
+// lib/engine/charts): one-indicator-library step 4 replaced this file's copies of them.
+const sma = (values: number[], window: number): (number | null)[] => smaSeries(values, window);
+const ema = (values: number[], window: number): (number | null)[] => emaSeries(values, window);
+const rsi14 = (values: number[]): (number | null)[] => wilderRSI(values, 14);
+/** Points by index, for Charts' functions on a line. */
+const byIndexPoints = (values: number[]) => values.map((value, i) => ({ time: String(i), value }));
+const fromIndexPoints = (n: number, pts: { time: unknown; value: number }[]): (number | null)[] => {
+  const out = new Array<number | null>(n).fill(null);
+  for (const p of pts) out[Number(p.time)] = p.value;
   return out;
-}
+};
 
-// Exponential moving average (bundle `XW`)
-function ema(values: number[], window: number): (number | null)[] {
-  const out = new Array<number | null>(values.length).fill(null);
-  if (values.length < window) return out;
-  const k = 2 / (window + 1);
-  let seed = 0;
-  for (let i = 0; i < window; i++) seed += values[i];
-  out[window - 1] = seed / window;
-  for (let i = window; i < values.length; i++) {
-    const prev = out[i - 1] as number;
-    out[i] = values[i] * k + prev * (1 - k);
-  }
-  return out;
-}
-
-// RSI(14) (bundle `qWe`)
-function rsi14(values: number[]): (number | null)[] {
-  const out = new Array<number | null>(values.length).fill(null);
-  if (values.length < 15) return out;
-  let avgGain = 0;
-  let avgLoss = 0;
-  for (let i = 1; i <= 14; i++) {
-    const diff = values[i] - values[i - 1];
-    if (diff >= 0) avgGain += diff;
-    else avgLoss -= diff;
-  }
-  avgGain /= 14;
-  avgLoss /= 14;
-  out[14] = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
-  for (let i = 15; i < values.length; i++) {
-    const diff = values[i] - values[i - 1];
-    const gain = diff > 0 ? diff : 0;
-    const loss = diff < 0 ? -diff : 0;
-    avgGain = (avgGain * 13 + gain) / 14;
-    avgLoss = (avgLoss * 13 + loss) / 14;
-    out[i] = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
-  }
-  return out;
-}
-
-// Bollinger %B(20,2) (bundle `HWe`)
+// Bollinger %B(20,2) (bundle `HWe`) on Bollinger's bands (population σ): none where the window hasn't moved (E1),
+// where this read 0.5.
 function bollingerPctB(values: number[], window = 20, mult = 2): (number | null)[] {
-  const out = new Array<number | null>(values.length).fill(null);
-  for (let i = window - 1; i < values.length; i++) {
-    let sum = 0;
-    let sumSq = 0;
-    for (let j = i - window + 1; j <= i; j++) {
-      sum += values[j];
-      sumSq += values[j] * values[j];
-    }
-    const mean = sum / window;
-    const variance = Math.max(0, sumSq / window - mean * mean);
-    const sd = Math.sqrt(variance);
-    if (sd === 0) {
-      out[i] = 0.5;
-      continue;
-    }
-    const upper = mean + mult * sd;
-    const lower = mean - mult * sd;
-    out[i] = (values[i] - lower) / (upper - lower);
-  }
-  return out;
+  const bb = computeBollingerBands(byIndexPoints(values), window, mult);
+  const up = fromIndexPoints(values.length, bb.upper), lo = fromIndexPoints(values.length, bb.lower);
+  return values.map((v, i) => {
+    const u = up[i], l = lo[i];
+    return u == null || l == null || !(u > l) ? null : (v - l) / (u - l);
+  });
 }
 
 // Expanding percentile (bundle `YWe`)
@@ -493,29 +442,10 @@ function roc(values: number[], window: number): (number | null)[] {
   return out;
 }
 
-// MACD histogram sign (12,26,9) (bundle `GWe`)
+// MACD histogram sign (12,26,9) (bundle `GWe`): Charts' MACD, whose signal starts from its first 9 MACD values (this
+// started it from the first, so its first signs and first 7 bars differed).
 function macdHistSign(values: number[]): (number | null)[] {
-  const fast = ema(values, 12);
-  const slow = ema(values, 26);
-  const macdLine = values.map((_, i) =>
-    fast[i] != null && slow[i] != null ? (fast[i] as number) - (slow[i] as number) : null
-  );
-  const hist = new Array<number | null>(values.length).fill(null);
-  const k = 2 / 10;
-  let signal: number | null = null;
-  for (let i = 0; i < values.length; i++) {
-    const m = macdLine[i];
-    if (m == null) {
-      signal = null;
-      continue;
-    }
-    if (signal == null) {
-      signal = m;
-      continue;
-    }
-    signal = m * k + signal * (1 - k);
-    hist[i] = m - signal;
-  }
+  const hist = fromIndexPoints(values.length, computeMACD(byIndexPoints(values), 12, 26, 9).histogram);
   return hist.map((v) => (v == null ? null : v > 0 ? 1 : v < 0 ? -1 : 0));
 }
 
@@ -526,21 +456,7 @@ function atrPctPercentile(
   closes: number[],
   window = 14
 ): (number | null)[] {
-  const tr = new Array<number>(closes.length).fill(0);
-  for (let i = 1; i < closes.length; i++) {
-    const h = highs[i] ?? closes[i];
-    const l = lows[i] ?? closes[i];
-    const prevClose = closes[i - 1];
-    tr[i] = Math.max(h - l, Math.abs(h - prevClose), Math.abs(l - prevClose));
-  }
-  const atr = new Array<number | null>(closes.length).fill(null);
-  let seed = 0;
-  for (let i = 1; i <= window; i++) seed += tr[i] || 0;
-  atr[window] = seed / window;
-  for (let i = window + 1; i < closes.length; i++) {
-    const prev = atr[i - 1] as number;
-    atr[i] = (prev * (window - 1) + (tr[i] || 0)) / window;
-  }
+  const atr = atrSeries(closes.map((c, i) => highs[i] ?? c), closes.map((c, i) => lows[i] ?? c), closes, window);
   const atrPct = atr.map((v, i) =>
     v != null && closes[i] > 0 ? (v / closes[i]) * 100 : null
   );

@@ -1,7 +1,8 @@
 // Thin shim over lib/maEngine — kept so DualMAOptimizer / dualMaSweep / RangeOptimizer
 // imports stay stable. Every type routes through the same engine as Charts, so an
 // optimizer result plots identically and all 12 MA types are available.
-import { MA_TYPES as ENGINE_MA_TYPES, computeMaByType, type MaType, type MaOptions } from "@/lib/maEngine";
+import { MA_TYPES as ENGINE_MA_TYPES, type MaType, type MaOptions } from "@/lib/maEngine";
+import { computeMaByType } from "@/lib/engine/charts";
 
 export type MAType = MaType;
 

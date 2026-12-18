@@ -8,6 +8,7 @@
 //   out: { type: "progress", ... } then { type: "result", result } or { type: "error", error }
 import { idioGroupRows, packLeg, packedAligner, scanPairRow, type DislocationRow, type IdioRow, type PackedLeg, type ScanParams } from "@/lib/dislocKernel";
 import { loadBars } from "@/lib/yahooBars";
+import { onEngine } from "@/lib/engine/worker";
 
 const post = (msg: unknown, transfer: Transferable[] = []) => (self as any).postMessage(msg, transfer);
 const PROGRESS_EVERY = 2000;
@@ -75,7 +76,7 @@ function scan(msg: any) {
   post({ type: "result", result: { rows, idioRows, skipped } });
 }
 
-self.onmessage = async (e: MessageEvent) => {
+self.onmessage = onEngine(async (e: MessageEvent) => {
   const msg = e.data;
   try {
     if (msg?.type === "load") await load(msg);
@@ -83,4 +84,4 @@ self.onmessage = async (e: MessageEvent) => {
   } catch (err: any) {
     post({ type: "error", error: err?.message ?? String(err) });
   }
-};
+});

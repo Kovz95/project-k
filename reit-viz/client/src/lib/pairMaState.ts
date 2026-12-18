@@ -16,7 +16,8 @@
 // reports it separately.
 //
 // Pure (no DOM) — tested by scripts/test-pair-ma-state.ts.
-import { computeMaByType, MA_TYPES, type MaType } from "./maEngine";
+import { MA_TYPES, type MaType } from "./maEngine";
+import { computeMaByType } from "@/lib/engine/charts";
 import { ownHistoryPct } from "./pairSetups";
 import { weeklyBarsFromDaily, projectCompletedWeeks } from "./completedWeeks";
 
