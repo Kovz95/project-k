@@ -63,7 +63,9 @@ func (e *Engine) Series(text string, data *indicator.OHLCV) ([]float64, error) {
 }
 
 // Records is a drawing's rows (indicator.Records): the call in the engine's words, "macd_sr_levels(12, 26, 9, 6,
-// break_rule='close')", and extra, the function's own column when it takes one. Rows of width numbers each.
+// break_rule='close')", and extra, the function's own column when it takes one. Rows of width numbers each. A nested
+// indicator ("ind_response_legs(harsi_rsi(14), 500)") is computed as the evaluator computes it for a series, and
+// passed as params["_computed_<key>"].
 func (e *Engine) Records(text string, data *indicator.OHLCV, extra []float64) ([]float64, int, error) {
 	parsed, err := expr.ParseWholeOperand(text)
 	if err != nil {
@@ -72,7 +74,23 @@ func (e *Engine) Records(text string, data *indicator.OHLCV, extra []float64) ([
 	if parsed.IsNum || parsed.ArithOp != "" || parsed.Specifier != -1 || parsed.Timeframe != "" {
 		return nil, 0, errors.New("records are one call, as written: no arithmetic, index or timeframe")
 	}
-	return indicator.Records(parsed.Indicator, data, parsed.Params, extra)
+	params := make(map[string]interface{}, len(parsed.Params))
+	for k, v := range parsed.Params {
+		nested, ok := v.(*expr.Operand)
+		if !ok {
+			params[k] = v
+			continue
+		}
+		series, err := e.eval.ComputeOperandSeries(data, nested, nil)
+		if err != nil {
+			return nil, 0, fmt.Errorf("%s: %w", expr.OperandLabel(nested), err)
+		}
+		if nested.Specifier < -1 {
+			series = indicator.Shift(series, -nested.Specifier-1)
+		}
+		params["_computed_"+k] = series
+	}
+	return indicator.Records(parsed.Indicator, data, params, extra)
 }
 
 // DecodeBars reads n bars of cols columns (Columns, or 1 for closes only) from raw.

@@ -72,7 +72,7 @@ test("alert conditions → Charts indicators (what prod's alerts use, and the sh
   assert.deepEqual(conditionIndicators(["auto_trendline_cross_any(length=10)[-1] == 1"]).indicators, [alertLine("auto_trendline_cross_any(length=10)")]);
   // Charts' own HARSI, which the "HARSI (Charts version)" conditions read.
   assert.deepEqual(conditionIndicators(["harsi_charts_flip(period=14, candle_smoothing=1)[-1] == 2"]), {
-    indicators: [{ kind: "registry", id: "harsi", params: { rsiLength: 14, candleSmoothing: 1, stochFit: 80 } }], omitted: [], engine: [],
+    indicators: [{ kind: "registry", id: "harsi", params: { rsiLength: 14, candleSmoothing: 1, stochFit: 80, rsiSmoothed: 1 } }], omitted: [], engine: [],
   });
   // The other indicators both apps define alike.
   const reg = (c: string) => conditionIndicators([c]).indicators.map((i) => (i.kind === "registry" ? [i.id, ...Object.values(i.params)] : i));
@@ -164,8 +164,14 @@ test("alert conditions → Charts indicators: the engine's own HARSI, read as th
   assert.deepEqual(harsi("harsi_flip(period=1, smoothing=1)[-1] > 0"), ["HARSI (alert version) at settings Charts' panel doesn't take"]);
   assert.deepEqual(harsi("harsi_close(period=14.5, smoothing=1)[-1] > 0"), ["HARSI (alert version) at settings Charts' panel doesn't take"]);
   assert.deepEqual(harsi("harsi_ma(period=9, ma_type='DEMA', harsi_period=14, smoothing=1)[-1] > 0"), ["HARSI (alert version) with a DEMA average"]);
-  // Charts' own HARSI is still what harsi_charts_* reads.
-  assert.deepEqual(harsi("harsi_charts_flip(timeperiod=14, candle_smoothing=1)[-1] == 2"), [["harsi", { rsiLength: 14, candleSmoothing: 1, stochFit: 80 }]]);
+  // Charts' own HARSI is still what harsi_charts_* reads: its RSI type, Wilder's unless the call says 'simple', and its
+  // %K and %D (which don't read the RSI, so they leave its type alone).
+  assert.deepEqual(harsi("harsi_charts_flip(timeperiod=14, candle_smoothing=1)[-1] == 2"), [["harsi", { rsiLength: 14, candleSmoothing: 1, stochFit: 80, rsiSmoothed: 1 }]]);
+  assert.deepEqual(harsi("harsi_charts_rsi(10, 2, rsi_type='simple')[-1] > 0"), [["harsi", { rsiLength: 10, candleSmoothing: 2, stochFit: 80, rsiSmoothed: 0 }]]);
+  assert.deepEqual(harsi("harsi_charts_k(9, 2, 3)[-1] > harsi_charts_d(9, 2, 3, 4)[-1]"), [
+    ["harsi", { stochLength: 9, smoothK: 2, candleSmoothing: 3 }],
+    ["harsi", { stochLength: 9, smoothK: 2, candleSmoothing: 3, smoothD: 4 }],
+  ]);
 });
 
 test("alert conditions → Charts indicators: Ichimoku, its spans drawn where the engine reads them", () => {

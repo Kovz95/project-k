@@ -24,26 +24,18 @@ import { periodVolume } from "./candleIndicators";
 import { resampleRatio } from "./ratioCandles";
 import { alertSeriesFor } from "@/stock-alerts/viz/alert-series/alert-series";
 import { MA_TYPES } from "./maEngine";
-import { frameOfDates, trendTemplateHistory, TREND_FRAMES, type TrendFrame } from "./trendTemplate";
+import { frameOfDates, TREND_FRAMES, type TrendFrame } from "./trendTemplate";
 import { harsiCellSeries } from "./harsiDeciles";
-import { harsiCompute } from "./harsi";
-import { harsiAlert, HARSI_ALERT_MA_TYPES } from "./harsiAlert";
+import { HARSI_ALERT_MA_TYPES } from "./harsiAlert";
 import { IchimokuCloudPrimitive, type CloudPoint } from "./ichimokuCloudPrimitive";
 import { MAJOR_DEFAULTS, majorLevelsAt, majorSeries, majorWhy } from "./majorLevels";
 import { BaseBoxPrimitive, type BaseBox } from "./baseBoxPrimitive";
 import { BASE_DEFAULTS, LONG_BASE_BARS, computeBasesMtf, mergeSameBase, type BaseTf } from "./bases";
-import {
-  RESPONSE_SOURCES,
-  computeResponseAnalogOnBars,
-  resolveResponseInput,
-  responseAnalogDetailAt,
-  responseSourceLabel,
-  type ResponseAnalogOut,
-} from "./responseAnalog";
+import { RESPONSE_SOURCES, responseSourceLabel } from "./responseAnalog";
 // The indicators are the alert engine's (./engine/charts, one-indicator-library-plan.md step 3): plain lines, then
 // SuperTrend and SAR with their sides, Aroon's two lines, Ichimoku, TTM Squeeze and the percentile bands (part 2,
-// batch A), TD Sequential's and Combo's marks, MACD S/R's levels and oscillator, and MA Slope (batch B). The ones still
-// read from Charts' TypeScript below are batch C: both HARSIs, Indicator Response and the Trend Template.
+// batch A), TD Sequential's and Combo's marks, MACD S/R's levels and oscillator, and MA Slope (batch B), both HARSIs,
+// Indicator Response and the Trend Template (batch C). HARSI MTF's deciles stay research code (lib/harsiDeciles).
 import {
   computeADX,
   computeCCI,
@@ -92,6 +84,12 @@ import {
   computeMacdSrMtf,
   macdCrosses,
   computeMaSlope,
+  harsiCompute,
+  harsiAlert,
+  responseAnalogLine,
+  responseAnalogDetailOnBars,
+  trendTemplateHistory,
+  type ResponseLine,
 } from "./engine/charts";
 import {
   type AutocorrSource,
@@ -1842,7 +1840,8 @@ const TD_REI: IndicatorDef = {
 
 // ─────────────────────────────────────────────────────────────────────────
 // Indicator Response — price response vs this stock's own comparable legs
-// (lib/responseAnalog.ts; see docs/indicator-response-plan.md)
+// (the engine's ind_response_* and ind_response_legs through ./engine/charts;
+// lib/responseAnalog.ts is the research pages' copy; docs/indicator-response-plan.md)
 // ─────────────────────────────────────────────────────────────────────────
 
 const INDRESP_SOURCE_PARAM: IndicatorParam = {
@@ -1861,7 +1860,7 @@ const indrespParams = (p: Record<string, number>) => ({
   history: p.history, reversal: p.reversal, tol: p.tol, minAnalogs: p.minAnalogs,
 });
 
-const INDRESP_SHOW: { value: number; label: string; key: keyof ResponseAnalogOut; refs: { level: number; colorKey?: string }[] }[] = [
+const INDRESP_SHOW: { value: number; label: string; key: ResponseLine; refs: { level: number; colorKey?: string }[] }[] = [
   { value: 0, label: "Response percentile (0–100)", key: "pctile", refs: [{ level: 20, colorKey: "indresp_ref" }, { level: 50 }, { level: 80, colorKey: "indresp_ref" }] },
   { value: 1, label: "Response ratio (cur ÷ median)", key: "ratio", refs: [{ level: 1 }, { level: 0.5, colorKey: "indresp_ref" }, { level: 1.5, colorKey: "indresp_ref" }] },
   { value: 2, label: "Price move this leg (%)", key: "pricePct", refs: [{ level: 0 }] },
@@ -1882,9 +1881,8 @@ const IND_RESPONSE: IndicatorDef = {
   ],
   colorKeys: ["indresp_line", "indresp_ref"],
   renderPane: (ctx, bars, p) => {
-    const out = computeResponseAnalogOnBars(bars, p.source, p.period, indrespParams(p));
     const show = INDRESP_SHOW.find((s) => s.value === p.show) ?? INDRESP_SHOW[0];
-    const series = out[show.key] as (number | null)[];
+    const series = responseAnalogLine(bars, p.source, p.period, indrespParams(p), show.key);
     const data: { time: string; value: number }[] = [];
     bars.forEach((b, i) => { const v = series[i]; if (v != null && Number.isFinite(v)) data.push({ time: b.time, value: v }); });
     if (!data.length) return;
@@ -1923,7 +1921,7 @@ const IND_RESPONSE_LEGS: IndicatorDef = {
   renderOverlay: (ctx, bars, p) => {
     const closes = bars.map((b) => b.close);
     const at = Math.max(0, bars.length - 1 - Math.max(0, Math.floor(p.barsAgo || 0)));
-    const d = responseAnalogDetailAt(resolveResponseInput(bars, p.source, p.period), closes, indrespParams(p), at);
+    const d = responseAnalogDetailOnBars(bars, p.source, p.period, indrespParams(p), at);
     if (!d || d.dir === 0 || d.legStart < 0) return;
     const hidden = ctx.hiddenParts ?? new Set<string>();
     const up = d.dir > 0;
@@ -2267,10 +2265,10 @@ const TREND_TEMPLATE: IndicatorDef = {
 // them); on weekly/monthly bars it draws nothing — the weekly-from-daily split
 // is the whole point.
 // ─────────────────────────────────────────────────────────────────────────
-// HARSI — Heikin-Ashi RSI (lib/harsi harsiCompute, the same engine as the
-// HARSI optimizer / screens / alerts). Lines: HARSI RSI (centred ±stochFit),
-// %K, %D; candles = Heikin-Ashi candles of the HARSI RSI line (TradingView
-// HARSI look: open = prior RSI, close = RSI, HA-smoothed).
+// HARSI — Heikin-Ashi RSI (the engine's harsi_charts_rsi, _k and _d through
+// ./engine/charts harsiCompute; lib/harsi is the research pages' copy). Lines:
+// HARSI RSI (centred ±stochFit), %K, %D; candles = Heikin-Ashi candles of the
+// HARSI RSI line (TradingView HARSI look: open = prior RSI, close = RSI, HA-smoothed).
 // ─────────────────────────────────────────────────────────────────────────
 
 /** Heikin-Ashi candles of a single line (o = prev value, c = value). */
@@ -2359,8 +2357,8 @@ const HARSI: IndicatorDef = {
 };
 
 // ─────────────────────────────────────────────────────────────────────────
-// HARSI (alert version): the alert engine's own HARSI (lib/harsiAlert, number for number with harsi_close, harsi_rsi,
-// harsi_ma and harsi_flip). Heikin-Ashi candles from the RSIs of the close, high and low, centred on 0 (about ±50),
+// HARSI (alert version): the alert engine's own HARSI (harsi_open, _high, _low and _close, harsi_rsi, harsi_ma and
+// harsi_flip through ./engine/charts harsiAlert; lib/harsiAlert is its TypeScript copy). Heikin-Ashi candles from the RSIs of the close, high and low, centred on 0 (about ±50),
 // coloured as the engine reads them (green when the close is above the open); the arrows are the bars harsi_flip
 // reads 2 (red to green) and 1 (green to red). Charts' HARSI above takes the RSI of the Heikin-Ashi close instead.
 // ─────────────────────────────────────────────────────────────────────────
@@ -2401,8 +2399,11 @@ const HARSI_ALERT: IndicatorDef = {
     if (!hidden.has("candles")) {
       const candles: { time: string; open: number; high: number; low: number; close: number; color: string; wickColor: string; borderColor: string }[] = [];
       for (let i = h.start; i < bars.length; i++) {
-        const color = h.close[i]! > h.open[i]! ? ctx.colors.harsi_up : ctx.colors.harsi_dn;
-        candles.push({ time: bars[i].time, open: h.open[i]!, high: h.high[i]!, low: h.low[i]!, close: h.close[i]!, color, wickColor: color, borderColor: color });
+        const [o, hi, lo, c] = [h.open[i], h.high[i], h.low[i], h.close[i]];
+        // A bar the engine has no reading for (a price that hasn't moved, E1) has no candle.
+        if (o == null || hi == null || lo == null || c == null) continue;
+        const color = c > o ? ctx.colors.harsi_up : ctx.colors.harsi_dn;
+        candles.push({ time: bars[i].time, open: o, high: hi, low: lo, close: c, color, wickColor: color, borderColor: color });
       }
       const cs = ctx.chart.addSeries(CandlestickSeries, {
         upColor: ctx.colors.harsi_up, downColor: ctx.colors.harsi_dn, borderVisible: false,

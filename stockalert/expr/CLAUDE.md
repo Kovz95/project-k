@@ -336,6 +336,9 @@ ind_leg_dir(harsi_rsi(14), 500)[-1] == 1           # up-legs only
 ind_leg_price_pct / ind_leg_bars                   # the raw price move and leg length
 ```
 
+Charts draws the past legs from `ind_response_legs` (`indicator.Records`, not in the registry): the same comparison at
+one bar (`at=`), the leg in progress then each analog.
+
 Positional args: `(input, history, reversal)`. Keyword-only: `reversal_mult`
 (auto reversal = this × the input's std dev over the trailing `history` bars — causal, no repainting; default 1.0), `tol` (an analog
 must have reached (1-tol) × the current leg size, default 0.2), `min_analogs`
@@ -485,15 +488,22 @@ resistance in a downtrend). Supertrend has no reading before its first ATR, bar 
 first bar)
 
 **Advanced / Custom:**
-`ewo`, `harsi_flip` (alias: `harsi`), `slope_sma`, `slope_ema`, `slope_hma`,
-`harsi_charts_rsi`, `harsi_charts_color`, `harsi_charts_flip`
+`ewo`, `harsi_flip` (alias: `harsi`), `harsi_close`, `harsi_open`, `harsi_high`, `harsi_low`, `harsi_rsi`, `harsi_ma`,
+`slope_sma`, `slope_ema`, `slope_hma`,
+`harsi_charts_rsi`, `harsi_charts_color`, `harsi_charts_flip`, `harsi_charts_k`, `harsi_charts_d`
 
-The `harsi_charts_*` three are viz's HARSI (`indicator/harsi_charts.go`): the RSI
+The `harsi_charts_*` functions are viz's HARSI (`indicator/harsi_charts.go`): the RSI
 of the Heikin-Ashi close, where `harsi_*` takes the RSI of the close. They can be
-13 points apart at the same length, so neither replaces the other. Charts draws both:
-its own HARSI is `harsi_charts_*`'s, and "HARSI (alert version)" (`reit-viz/client/src/lib/harsiAlert.ts`) is a
-copy of `harsi_*`, TA-Lib's warm-up included, held to the engine's numbers by `indicator_parity_test.go`. A change
-to `computeHARSI` (or to go-talib's RSI, EMA, SMA or WMA) has to be made there too.
+13 points apart at the same length, so neither replaces the other. Charts draws both, from the engine (since
+2026-12-18): its own HARSI is `harsi_charts_*`'s, and "HARSI (alert version)" is `harsi_*`'s, TA-Lib's warm-up included
+(`reit-viz/client/src/lib/harsiAlert.ts` is its TypeScript copy until the copies go, held to the engine's numbers by
+`indicator_parity_test.go`: a change to `computeHARSI`, or to go-talib's RSI, EMA, SMA or WMA, has to be made there too).
+
+Charts' HARSI's RSI is Wilder's, or with `rsi_type='simple'` the last `timeperiod` changes averaged (Charts'
+"Simple"); `harsi_charts_k(14, 3, 1)` and `harsi_charts_d(14, 3, 1, 3)` are its %K and %D (stoch length, %K smoothing,
+candle smoothing, %D smoothing): the Stochastic of the Heikin-Ashi candles, centred on 0, not on the RSI's scale.
+`harsi_open`, `harsi_high` and `harsi_low` (length, smoothing) are the rest of `harsi_close`'s candle, with no reading in
+the RSI's warm-up, as Charts draws it.
 
 `viz_parity_test.go` checks that this engine and viz agree on every condition
 viz carries into an alert (`testdata/viz_parity.json`, written by

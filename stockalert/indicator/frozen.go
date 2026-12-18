@@ -62,9 +62,14 @@ var frozenRules = map[string]frozenRule{
 	"harsi_close":        {frozenHLC, setting("timeperiod", 14, 1)},
 	"harsi_flip":         {frozenHLC, setting("timeperiod", 14, 1)},
 	"harsi_ma":           {frozenHLC, setting("harsi_period", 14, 1)},
+	"harsi_open":         {frozenHLC, setting("timeperiod", 14, 1)},
+	"harsi_high":         {frozenHLC, setting("timeperiod", 14, 1)},
+	"harsi_low":          {frozenHLC, setting("timeperiod", 14, 1)},
 	"harsi_charts_rsi":   {frozenOHLC, setting("timeperiod", 14, 1)},
 	"harsi_charts_color": {frozenOHLC, setting("timeperiod", 14, 1)},
 	"harsi_charts_flip":  {frozenOHLC, setting("timeperiod", 14, 1)},
+	"harsi_charts_k":     {frozenOHLC, setting("stoch_length", 14, 1)},
+	"harsi_charts_d":     {frozenOHLC, setting("stoch_length", 14, 1)},
 
 	// Position in a range: (close − low) ÷ (high − low)
 	"stoch_k":           {frozenHLC, setting("fast_k_period", 5, 0)},

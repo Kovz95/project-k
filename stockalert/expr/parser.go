@@ -577,7 +577,7 @@ func remapPositionalParams(op *Operand) {
 			op.Params["multiplier"] = v
 			delete(op.Params, "_pos_1")
 		}
-	case "harsi_flip", "harsi":
+	case "harsi_flip", "harsi", "harsi_open", "harsi_high", "harsi_low":
 		if v, ok := op.Params["period"]; ok {
 			op.Params["timeperiod"] = v
 			delete(op.Params, "period")
@@ -598,6 +598,14 @@ func remapPositionalParams(op *Operand) {
 		if v, ok := op.Params["_pos_2"]; ok {
 			op.Params["slow_d_period"] = v
 			delete(op.Params, "_pos_2")
+		}
+	case "harsi_charts_k", "harsi_charts_d":
+		// harsi_charts_k(14, 3, 1) and harsi_charts_d(14, 3, 1, 3): stoch length, %K smoothing, candle smoothing, then %D's.
+		for from, to := range map[string]string{"period": "stoch_length", "_pos_1": "smooth_k", "_pos_2": "candle_smoothing", "_pos_3": "smooth_d"} {
+			if v, ok := op.Params[from]; ok {
+				op.Params[to] = v
+				delete(op.Params, from)
+			}
 		}
 	case "harsi_charts_rsi", "harsi_charts_color", "harsi_charts_flip":
 		// harsi_charts_rsi(14, 3, 80): length, candle smoothing, scale. Until 2026-12-16 the second and third were dropped.
@@ -837,7 +845,7 @@ func remapPositionalParams(op *Operand) {
 			delete(op.Params, "period")
 		}
 	case "ind_response_pctile", "ind_response_ratio", "ind_leg_price_pct",
-		"ind_leg_move", "ind_leg_bars", "ind_leg_dir", "ind_leg_analogs":
+		"ind_leg_move", "ind_leg_bars", "ind_leg_dir", "ind_leg_analogs", "ind_response_legs":
 		// ind_*(input, history, reversal): first operand → "input"
 		// (nested/column), then history (bars) and reversal (indicator units).
 		if v, ok := op.Params["period"]; ok {

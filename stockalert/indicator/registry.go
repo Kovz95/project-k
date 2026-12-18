@@ -122,10 +122,15 @@ func newBaseRegistry() *Registry {
 	r.Register("harsi_close", HARSIClose)
 	r.Register("harsi_rsi", HARSIRsi)
 	r.Register("harsi_ma", HARSIMa)
+	r.Register("harsi_open", HARSIOpen)
+	r.Register("harsi_high", HARSIHigh)
+	r.Register("harsi_low", HARSILow)
 	// Charts' HARSI (harsi_charts.go): the RSI of the Heikin-Ashi close
 	r.Register("harsi_charts_rsi", HARSIChartsRsi)
 	r.Register("harsi_charts_color", HARSIChartsColor)
 	r.Register("harsi_charts_flip", HARSIChartsFlip)
+	r.Register("harsi_charts_k", HARSIChartsK)
+	r.Register("harsi_charts_d", HARSIChartsD)
 
 	// Slope indicators
 	r.Register("slope_sma", SlopeSMA)

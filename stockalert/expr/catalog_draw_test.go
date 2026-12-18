@@ -140,7 +140,7 @@ func another(v interface{}) interface{} {
 			// The forms each side took from the other (reit-viz/docs/indicator-gaps-plan.md §3.1).
 			"demark": "off", "bar8": "off", "bar": "true_range", "abs": "signed", "standard": "aggressive",
 			// MACD S/R's break rule, Charts' "Removed by" (one-indicator-library-plan.md step 3 part 2, batch B).
-			"wick": "close"}[x]
+			"wick": "close", "wilder": "simple"}[x]
 		if alt == "" {
 			return x + "x"
 		}

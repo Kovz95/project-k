@@ -405,6 +405,42 @@ Also seen, not failures:
          ones the same to 1e-9 on their last 150 bars, the 8 untitled (level segments, TD's carriers) the same set
          point for point. TD's marks aren't readable from the page; `what=indicators` compares them on prod's bars. The
          engine was on in about 0.26 s, the first render came 0.3 s later than without it, and nothing was written.
+
+     **Batch C (2026-12-18):** every indicator Charts draws is now the engine's, but HARSI MTF's deciles, which are
+     research (`harsiDeciles`, L1) and stay TypeScript until step 4.
+     - **In Go:**
+       - Charts' HARSI's "Simple" RSI: `harsi_charts_rsi(..., rsi_type='simple')`, the last `timeperiod` changes of the
+         Heikin-Ashi close averaged (`rsi_type='wilder'`, the default, is as before);
+       - its %K and %D: `harsi_charts_k(stoch_length, smooth_k, candle_smoothing)` and `harsi_charts_d(..., smooth_d)`
+         (`harsi_charts.go`), the Stochastic of the Heikin-Ashi candles centred on 0, EMA-smoothed as Charts smooths
+         them;
+       - the alert version's candle: `harsi_open`, `harsi_high` and `harsi_low` beside `harsi_close`
+         (`advanced.go`), with no reading in the RSI's warm-up, where Charts draws none;
+       - Indicator Response's past legs, a record function (`ind_response_legs`, `response_analog.go`): the leg in
+         progress at one bar (`at=`) and each analog, from `ResponseAnalogDetailAt`, which price_service's Response
+         Legs already read. A record function's nested input (here the indicator the legs are read on) is now computed
+         as the series path computes it (`Engine.Records`), so the legs at a bar are `ind_response_pctile`'s there;
+       - the Trend Template's 52-week low and high read the engine's sliding windows, the same numbers faster.
+
+       Each new function has a start rule, a frozen-price rule and parity cases (21 new, all `same`), and the parser reads
+       their positions.
+     - **The door** gains `harsiCompute`, `harsiAlert` (from the bars `harsiAlertStarts` names, so each line starts
+       where the TypeScript's does), `responseAnalogLine` (each of Indicator Response's lines, from its own engine
+       function), `responseAnalogDetailOnBars` and `trendTemplateHistory`. The registry takes them from it.
+     - **The list:** HARSI's RSI setting is `rsi_type`, and its %K and %D are drawn from the new functions; Indicator
+       Response's Input "HARSI %K" (2) hands to Charts' HARSI, and "HARSI RSI" (1) does only on its Wilder RSI.
+     - **The comparison:** 285 calls, 236 the same on every bar of the fixture's series. The new differences, each
+       listed with why:
+       - Indicator Response on the Slow Stochastic: the engine's %K starts two bars later (TA-Lib's), so the zigzag's
+         first legs differ, and the comparisons that count them as analogs, until they leave the `history` window;
+       - ties: where two RSI readings are equal in one arithmetic and a last bit apart in the other, the zigzag's
+         extreme is a bar apart, and one leg's length with it until the next pivot.
+
+       In both the last bars are the same.
+     - **G1 in Chrome:** the 285 calls on 2,500 bars took 727 ms on the engine against 739 ms in TypeScript, warm; none
+       was more than 0.7 ms slower. Batch C's 36 took 392 ms against 400. One Indicator Response draw (one line, each
+       input and Plot, 61 runs interleaved) was at most 0.4 ms slower. In the page, all 285 run both ways: 236
+       identical, 49 explained, none unexplained.
    - **Part 3:** the Alert indicator computed in the browser, and the 38 alert-only indicators in Charts' panel.
 4. **Research pages onto `lib/engine`:**
    - page by page, the 50 copies go;

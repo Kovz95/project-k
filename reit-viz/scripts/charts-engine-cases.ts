@@ -7,6 +7,9 @@ import { candleMaOptions, MA_TYPES } from "@/lib/maEngine";
 import type { OhlcBar } from "@/lib/indicators";
 import type { TDMarker } from "@/lib/quantIndicators";
 import { normalizeMacdSrConfig, type MacdSrConfig, type MacdSrOut } from "@/lib/macdSrLevels";
+import type { HarsiAlertOptions } from "@/lib/harsiAlert";
+import type { ResponseAnalogParams } from "@/lib/responseAnalog";
+import type { TrendFrame } from "@/lib/trendTemplate";
 
 export type Pt = { time: unknown; value: number };
 export type Lines = Record<string, Pt[]>;
@@ -25,6 +28,8 @@ const series = (bars: OhlcBar[], v: (number | null)[]): Pt[] =>
   bars.flatMap((b, i) => (v[i] != null && Number.isFinite(v[i]) ? [{ time: b.time, value: v[i] as number }] : []));
 
 const maEntry: Record<string, string> = { SMA: "sma", EMA: "ema", WMA: "wma", HMA: "hma", DEMA: "dema", TEMA: "tema", KAMA: "kama", FRAMA: "frama", T3: "t3", ALMA: "alma", LSMA: "lsma", SLSMA: "slsma" };
+
+const RESPONSE_DEFAULT: ResponseAnalogParams = { history: 500, reversal: 0, tol: 0.2, minAnalogs: 3 };
 
 export const CHARTS_CASES: ChartsCase[] = [
   ...[5, 20, 50].flatMap((p) => [
@@ -158,7 +163,68 @@ export const CHARTS_CASES: ChartsCase[] = [
     name: `computeMaSlope(bars, ${t}, ${p}, ${l})`, entry: "ma_slope_curve", ...(t === "FRAMA" ? { candles: true as const } : {}),
     run: (b: OhlcBar[]) => ({ line: C.computeMaSlope(b, t, p, l) }),
   }))),
+  // Batch C: Charts' HARSI (its RSI, Wilder's or simple, %K and %D), the alert version's candles, lines and flips,
+  // Indicator Response on each input with its past legs, and the Trend Template on each frame.
+  ...[
+    { rsiLength: 14 },
+    { rsiLength: 9, candleSmoothing: 3, rsiSmoothed: false, stochLength: 10, smoothK: 5, smoothD: 4, stochFit: 50 },
+    { rsiLength: 21, stochLength: 21, smoothK: 1, smoothD: 1 },
+    { rsiLength: 7, rsiSmoothed: false, stochLength: 30 },
+  ].map((o) => ({
+    name: `harsiCompute(closes, highs, lows, ${JSON.stringify(o)})`, entry: "harsi_charts", candles: true as const,
+    run: (b: OhlcBar[]) => {
+      const r = C.harsiCompute(b.map((x) => x.close), b.map((x) => x.high), b.map((x) => x.low), { candleLength: o.rsiLength, ...o });
+      return { rsi: series(b, r.rsi), k: series(b, r.stochK), d: series(b, r.stochD) };
+    },
+  })),
+  ...([
+    { period: 14, smoothing: 1, maPeriod: 9, maType: "EMA" }, { period: 7, smoothing: 3, maPeriod: 20, maType: "SMA" },
+    { period: 14, smoothing: 0, maPeriod: 16, maType: "HMA" }, { period: 10, smoothing: 2, maPeriod: 10, maType: "WMA" },
+    { period: 21, smoothing: 1, maPeriod: 14, maType: "RMA" },
+  ] as HarsiAlertOptions[]).map((o) => ({
+    name: `harsiAlert(bars, ${JSON.stringify(o)})`, entry: "harsi_alert", candles: true as const,
+    run: (b: OhlcBar[]) => {
+      const h = C.harsiAlert(b, o);
+      return Object.fromEntries((["open", "high", "low", "close", "rsi", "ma", "flip"] as const).map((k) => [k, series(b, h[k])]));
+    },
+  })),
+  ...[0, 1, 2, 3, 4, 5, 6].flatMap((source) => ([[14, RESPONSE_DEFAULT], ...(source === 0 || source === 5 ? [[9, { history: 250, reversal: 0, tol: 0.3, minAnalogs: 5 }]] : [])] as [number, ResponseAnalogParams][]).map(([period, p]) => ({
+    name: `responseAnalogLine(bars, ${source}, ${period}, ${JSON.stringify(p)}, *)`, entry: "ind_response", ...(source >= 1 && source <= 5 ? { candles: true as const } : {}),
+    run: (b: OhlcBar[]) => Object.fromEntries((["pctile", "ratio", "pricePct", "legMove", "legBars", "legDir", "analogs"] as const).map((k) => [k, series(b, C.responseAnalogLine(b, source, period, p, k))])),
+  }))),
+  ...[[0, 14], [1, 14], [5, 20]].flatMap(([source, period]) => [0, 120].map((ago) => ({
+    name: `responseAnalogDetailOnBars(bars, ${source}, ${period}, ${JSON.stringify(RESPONSE_DEFAULT)}, ${ago} bars ago)`, entry: "ind_response", ...(source ? { candles: true as const } : {}),
+    run: (b: OhlcBar[]) => legLines(b, C.responseAnalogDetailOnBars(b, source, period, RESPONSE_DEFAULT, b.length - 1 - ago)),
+  }))),
+  ...(["daily", "weekly", "monthly"] as TrendFrame[]).flatMap((frame) => [
+    { aboveLowPct: 30, withinHighPct: 25, rsMin: 70, slopeMonths: 1 },
+    { aboveLowPct: 25, withinHighPct: 15, rsMin: 70, slopeMonths: 2 },
+  ].flatMap((p) => [true, false].map((hl) => ({
+    name: `trendTemplateHistory(${hl ? "bars" : "closes"}, ${frame}, ${JSON.stringify(p)})`, entry: "trend_template", ...(hl ? { candles: true as const } : {}),
+    run: (b: OhlcBar[]) => ({ count: series(b, C.trendTemplateHistory(b.map((x) => ({ time: String(x.time), close: x.close, ...(hl ? { high: x.high, low: x.low } : {}) })), frame, p)) }),
+  })))),
 ];
+
+/** Indicator Response's past legs as lines: the leg in progress (its direction at its pivot; its percentile, indicator
+ *  move and price % at the bar) and each analog, keyed by its start: its length, its sample's distance, its indicator
+ *  move and its price % to the sample and to its end. */
+function legLines(b: OhlcBar[], d: ReturnType<typeof C.responseAnalogDetailOnBars>): Lines {
+  if (!d) return {};
+  const at = (i: number) => b[i].time;
+  const L: Lines = { dir: [{ time: at(d.legStart), value: d.dir }] };
+  const put = (k: string, time: unknown, v: number | null) => v != null && Number.isFinite(v) && (L[k] ??= []).push({ time, value: v });
+  put("pctile", at(d.bar), d.pctile);
+  put("move", at(d.bar), d.move);
+  put("pricePct", at(d.bar), d.pricePct);
+  for (const a of d.analogs) {
+    put("length", at(a.start), a.end - a.start);
+    put("sample", at(a.start), a.sample - a.start);
+    put("indMove", at(a.start), a.indMove);
+    put("respPct", at(a.start), a.respPct);
+    put("fullPct", at(a.start), a.fullPct);
+  }
+  return L;
+}
 
 /** TD's marks as lines: each setup count (+ buy, − sell), whether each setup mark is perfected, each countdown count. */
 function tdLines(m: TDMarker[]): Lines {
@@ -318,6 +384,21 @@ export const CHARTS_KNOWN: { match: RegExp; why: string; allow: (d: CaseDiff, ki
       "first values' SMA: the bands start sooner and differ at first, the difference fading (a short weekly history " +
       "still shows it)",
     allow: (d, kind) => kind === "weekly" || (d.lateDiffer === 0 && d.lateOnlyEngine === 0 && d.lateOnlyTs === d.lateOnlyTsUnmoved),
+  },
+  {
+    match: /^responseAnalog(Line|DetailOnBars)\(bars, 3, /,
+    why: "the engine's Slow Stochastic %K, the input, starts two bars later (TA-Lib's: where its %D starts), as an alert's " +
+      "ind_response_pctile(slow_stoch_k(14), 500) reads it; the zigzag starts on the input's first reading, so its first " +
+      "legs differ, and the comparisons counting them as analogs, until they leave the `history` window: the last bars " +
+      "are the same (a short weekly history may not get there)",
+    allow: (d, kind) => kind === "weekly" || (d.lateDiffer === 0 && d.lateOnlyEngine === 0 && d.lateOnlyTs === d.lateOnlyTsUnmoved),
+  },
+  {
+    match: /^responseAnalog(Line|DetailOnBars)\(bars, \d, /,
+    why: "ties: the input agrees to 1e-13 (the engine's RSI is TA-Lib's arithmetic), but where two readings are equal in " +
+      "one and a last bit apart in the other, the zigzag's extreme is a bar apart, and the leg's length with it until the " +
+      "next pivot (ADC's RSI, bars 541 and 542 of the fixture); the last bars are the same",
+    allow: (d) => d.lateDiffer === 0 && d.onlyEngine === 0 && d.onlyTs === d.onlyTsUnmoved && d.differ <= Math.max(1, d.both / 100),
   },
 ];
 

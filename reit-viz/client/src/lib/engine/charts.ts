@@ -18,6 +18,10 @@ import * as candle from "../candleIndicators";
 import * as macdSr from "../macdSrLevels";
 import { computeMaSlopeSeries as tsMaSlopeSeries, defaultMaSlopeParams } from "../maSlope";
 import { computeMaByType as tsMaByType, type MaOptions, type MaType } from "../maEngine";
+import * as harsiTs from "../harsi";
+import * as harsiAlertTs from "../harsiAlert";
+import * as resp from "../responseAnalog";
+import * as trend from "../trendTemplate";
 import type { AutocorrSource, DataPoint, OhlcBar } from "../indicators";
 
 export type { DataPoint, OhlcBar };
@@ -37,15 +41,26 @@ export function chartsOnEngine(): boolean {
 // ── Plumbing ─────────────────────────────────────────────────────────────────
 
 const refused = new Set<string>();
+function refuse(expr: string, e: unknown): null {
+  if (!refused.has(expr)) {
+    refused.add(expr);
+    console.warn(`Charts: the engine refused ${(e as Error).message}`);
+  }
+  return null;
+}
 function run(expr: string, input: EngineBars | Float64Array): Float64Array | null {
   try {
     return engineSeries(expr, input);
   } catch (e) {
-    if (!refused.has(expr)) {
-      refused.add(expr);
-      console.warn(`Charts: the engine refused ${(e as Error).message}`);
-    }
-    return null;
+    return refuse(expr, e);
+  }
+}
+/** A record function's rows (engineRecords), or null when the engine refused it. */
+function records(expr: string, bars: EngineBars, extra?: ArrayLike<number>): { width: number; rows: Float64Array } | null {
+  try {
+    return engineRecords(expr, bars, extra);
+  } catch (e) {
+    return refuse(expr, e);
   }
 }
 
@@ -615,17 +630,9 @@ function macdSrBook(bars: macdSr.MacdSrBars, c: macdSr.MacdSrConfig, tf: macdSr.
   const none = { live: [], history: [], breaks: [] };
   const b = srBars(bars);
   if (!b.at.length) return none;
-  let rows: Float64Array, width: number;
-  try {
-    ({ rows, width } = engineRecords(macdSrCall("macd_sr_levels", c), b.bars, period ? b.at.map((i) => period[i]) : undefined));
-  } catch (e) {
-    const key = `macd_sr_levels ${(e as Error).message}`;
-    if (!refused.has(key)) {
-      refused.add(key);
-      console.warn(`Charts: the engine refused ${(e as Error).message}`);
-    }
-    return none;
-  }
+  const got = records(macdSrCall("macd_sr_levels", c), b.bars, period ? b.at.map((i) => period[i]) : undefined);
+  if (!got) return none;
+  const { rows, width } = got;
   const history: macdSr.MacdSrLevel[] = [];
   for (let k = 0; k + width <= rows.length; k += width) {
     const [price, side, anchor, created, end, why] = rows.subarray(k, k + width);
@@ -703,6 +710,136 @@ export function computeMaSlope(bars: OhlcBar[], maType: MaType, period: number, 
     if (v != null && Number.isFinite(v)) out.push({ time: String(bars[i].time), value: v });
   }
   return out;
+}
+
+// ── Both HARSIs, Indicator Response, the Trend Template (step 3 part 2, batch C) ──
+
+/** Every bar as the engine's columns, in the caller's order (a bar without a high, low or open has its close there): a
+ *  line it gives back is the caller's bar for bar. */
+function everyBar(n: number, close: (i: number) => number, high?: (i: number) => number | undefined, low?: (i: number) => number | undefined): EngineBars {
+  const o = new Float64Array(n), h = new Float64Array(n), l = new Float64Array(n), c = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    c[i] = o[i] = close(i);
+    const hi = high?.(i), lo = low?.(i);
+    h[i] = hi !== undefined && Number.isFinite(hi) ? hi : c[i];
+    l[i] = lo !== undefined && Number.isFinite(lo) ? lo : c[i];
+  }
+  return { open: o, high: h, low: l, close: c, volume: new Float64Array(n) };
+}
+
+/** The engine's values as Charts' (number | null)[]: null where it has no reading (and everywhere when it refused). */
+function nullable(n: number, v: Float64Array | null, from = 0): (number | null)[] {
+  const out = new Array<number | null>(n).fill(null);
+  if (v) for (let i = from; i < n; i++) if (Number.isFinite(v[i])) out[i] = v[i];
+  return out;
+}
+
+/** A whole number of bars, 0 allowed (the alert HARSI's smoothing). */
+const count = (x: number): string => String(Math.max(0, Math.round(Number.isFinite(x) ? x : 0)));
+
+/** Charts' HARSI (lib/harsi harsiCompute, same arguments): its RSI line, %K and %D, from harsi_charts_rsi, _k and _d.
+ *  The price Heikin-Ashi candles harsiCompute also gives are the research pages' (step 4), not drawn on Charts. */
+export function harsiCompute(closes: number[], highs: number[], lows: number[], opts: Record<string, any> = {}): Pick<harsiTs.HarsiOutput, "rsi" | "stochK" | "stochD"> {
+  if (!chartsOnEngine()) return harsiTs.harsiCompute(closes, highs, lows, opts);
+  const { candleLength = 14, candleSmoothing = 1, rsiLength = 7, rsiSmoothed = true, stochLength = 14, smoothK = 3, smoothD = 3, stochFit = 80 } = opts;
+  const n = closes.length;
+  // As harsiCompute: nothing at all on fewer bars than its longest length and two.
+  if (n < Math.max(candleLength, rsiLength, stochLength) + 2) return { rsi: [], stochK: [], stochD: [] };
+  const bars = everyBar(n, (i) => closes[i], (i) => highs[i], (i) => lows[i]);
+  const cs = int(candleSmoothing), stoch = `stoch_length=${int(stochLength)}, smooth_k=${int(smoothK)}, candle_smoothing=${cs}`;
+  return {
+    rsi: nullable(n, run(`harsi_charts_rsi(timeperiod=${int(rsiLength)}, candle_smoothing=${cs}, scale=${num(stochFit)}, rsi_type='${rsiSmoothed ? "wilder" : "simple"}')`, bars)),
+    stochK: nullable(n, run(`harsi_charts_k(${stoch})`, bars)),
+    stochD: nullable(n, run(`harsi_charts_d(${stoch}, smooth_d=${int(smoothD)})`, bars)),
+  };
+}
+
+/** "HARSI (alert version)" (lib/harsiAlert harsiAlert): the engine's own HARSI, harsi_open, _high, _low and _close
+ *  for the candles, harsi_rsi, harsi_ma and harsi_flip, each drawn from the bar it is real on (harsiAlertStarts). */
+export function harsiAlert(bars: readonly { high: number; low: number; close: number }[], o: harsiAlertTs.HarsiAlertOptions): harsiAlertTs.HarsiAlert {
+  if (!chartsOnEngine()) return harsiAlertTs.harsiAlert(bars, o);
+  const n = bars.length;
+  const starts = harsiAlertTs.harsiAlertStarts(n, o);
+  const none = () => new Array<number | null>(n).fill(null);
+  if (!starts) return { open: none(), high: none(), low: none(), close: none(), rsi: none(), ma: none(), flip: none(), start: n };
+  const b = everyBar(n, (i) => bars[i].close, (i) => bars[i].high, (i) => bars[i].low);
+  const hl = `timeperiod=${int(o.period)}, smoothing=${count(o.smoothing)}`;
+  const at = (fn: string, from: number) => nullable(n, run(`${fn}(${hl})`, b), from);
+  return {
+    open: at("harsi_open", starts.start),
+    high: at("harsi_high", starts.start),
+    low: at("harsi_low", starts.start),
+    close: at("harsi_close", starts.start),
+    rsi: at("harsi_rsi", starts.rsiStart),
+    ma: nullable(n, run(`harsi_ma(period=${int(o.maPeriod)}, ma_type='${o.maType}', harsi_period=${int(o.period)}, smoothing=${count(o.smoothing)})`, b), starts.maFrom),
+    flip: at("harsi_flip", starts.start),
+    start: starts.start,
+  };
+}
+
+/** Indicator Response's input in the engine's words (lib/responseAnalog resolveResponseInput's choices). */
+function responseInput(source: number, period: number): string {
+  const per = int(Math.max(2, Math.floor(period || 14)));
+  switch (source) {
+    case 1: return `harsi_charts_rsi(timeperiod=${per})`;
+    case 2: return `harsi_charts_k(stoch_length=${per})`;
+    case 3: return `slow_stoch_k(${per})`;
+    case 4: return `willr(${per})`;
+    case 5: return `cci(${per})`;
+    case 6: return "Close";
+    default: return `harsi_rsi(timeperiod=${per})`;
+  }
+}
+const responseArgs = (p: resp.ResponseAnalogParams): string =>
+  `${int(p.history)}, ${num(p.reversal)}, tol=${num(p.tol ?? 0.2)}, min_analogs=${int(p.minAnalogs ?? 3)}, reversal_mult=${num(p.reversalMult ?? 1)}`;
+/** Indicator Response's lines (ResponseAnalogOut's series). */
+export type ResponseLine = Exclude<keyof resp.ResponseAnalogOut, "reversal">;
+const RESPONSE_FN: Record<ResponseLine, string> = {
+  pctile: "ind_response_pctile", ratio: "ind_response_ratio", pricePct: "ind_leg_price_pct", legMove: "ind_leg_move",
+  legBars: "ind_leg_bars", legDir: "ind_leg_dir", analogs: "ind_leg_analogs",
+};
+const responseBars = (bars: readonly OhlcBar[]): EngineBars => everyBar(bars.length, (i) => bars[i].close, (i) => bars[i].high, (i) => bars[i].low);
+
+/** One of Indicator Response's lines (lib/responseAnalog computeResponseAnalogOnBars(…)[key]): ind_response_pctile and
+ *  its family, on the input the engine computes. */
+export function responseAnalogLine(bars: OhlcBar[], source: number, period: number, p: resp.ResponseAnalogParams, key: ResponseLine): (number | null)[] {
+  if (!chartsOnEngine()) return resp.computeResponseAnalogOnBars(bars, source, period, p)[key];
+  return nullable(bars.length, run(`${RESPONSE_FN[key]}(${responseInput(source, period)}, ${responseArgs(p)})`, responseBars(bars)));
+}
+
+/** The comparison Indicator Response's past legs draws at bar `at` (lib/responseAnalog responseAnalogDetailAt on
+ *  resolveResponseInput): the engine's records ind_response_legs. Null when there is no leg there. */
+export function responseAnalogDetailOnBars(
+  bars: OhlcBar[], source: number, period: number, p: resp.ResponseAnalogParams, at = -1,
+): Pick<resp.ResponseAnalogDetail, "bar" | "dir" | "legStart" | "move" | "pricePct" | "pctile" | "analogs"> | null {
+  if (!chartsOnEngine()) {
+    const d = resp.responseAnalogDetailAt(resp.resolveResponseInput(bars, source, period), bars.map((b) => b.close), p, at);
+    return d && d.dir !== 0 && d.legStart >= 0 ? d : null;
+  }
+  const got = records(`ind_response_legs(${responseInput(source, period)}, ${responseArgs(p)}, at=${Math.round(at)})`, responseBars(bars));
+  if (!got || got.width < 6 || got.rows.length < got.width) return null;
+  const { rows, width } = got;
+  const v = (x: number) => (Number.isFinite(x) ? x : null);
+  const analogs: resp.AnalogLegDetail[] = [];
+  for (let r = width; r + width <= rows.length; r += width) {
+    analogs.push({ start: rows[r], end: rows[r + 1], sample: rows[r + 2], indMove: rows[r + 3], respPct: rows[r + 4], fullPct: rows[r + 5] });
+  }
+  return { legStart: rows[0], bar: rows[1], dir: rows[2], pctile: v(rows[3]), move: v(rows[4]), pricePct: v(rows[5]), analogs };
+}
+
+/** The Trend Template's count of its 7 price criteria per bar (lib/trendTemplate trendTemplateHistory): trend_template,
+ *  told its frame. */
+export function trendTemplateHistory(bars: trend.TrendBar[], frame: trend.TrendFrame, params: trend.TrendTemplateParams = trend.TREND_TEMPLATE_DEFAULTS): (number | null)[] {
+  if (!chartsOnEngine()) return trend.trendTemplateHistory(bars, frame, params);
+  const n = bars.length;
+  if (!n) return [];
+  // Without a high and low on every bar it reads the closes, as Charts' does: the engine is sent the gaps.
+  const c = Float64Array.from(bars, (x) => x.close);
+  const b: EngineBars = {
+    open: c, close: c, volume: new Float64Array(n),
+    high: Float64Array.from(bars, (x) => x.high ?? NaN), low: Float64Array.from(bars, (x) => x.low ?? NaN),
+  };
+  return nullable(n, run(`trend_template(frame='${frame}', above_low=${num(params.aboveLowPct)}, within_high=${num(params.withinHighPct)}, slope_months=${num(params.slopeMonths)})`, b));
 }
 
 // ── A line with no volume: the pairs MiniChart, the band indicators ─────────
