@@ -756,6 +756,14 @@ Also seen, not failures:
      six features. Before the fixes above, Kitchen Sink was +50% to +89% and all 95 +88% to +97%.
    - Every result was the same both ways in this timing: status, matches and the 3-month median.
 
+   **Batch B on prod** (2026-12-18, after PR #96's deploy at 18:17 UTC):
+   - `what=indicators` unchanged: 108 `same` entries agree, and 255 of Charts' 317 calls are the same on every bar.
+   - A probe in Chrome ran Similar Setups (its default features, then Kitchen Sink) and the Setups Screener over its
+     universe on one name with 4,267 bars, with the engine and with `engine.wasm` blocked: each finished both ways with
+     the same rows, and nothing was written. Times on the engine, against the same probe before the release: 2,093 ms
+     (2,038), 1,991 (1,968) and 6,879 (7,151).
+   - The checker passed 167/167.
+
    **Part 3, Pair Rank, as built** (R1):
    - Pair Rank's RSI, MACD and moving-average judges read the engine's lines through the door: `kernelLines(read, xs)`
      (`lib/engine/charts.ts`), one engine call per reading for many series. A judge that reads the library says what it
