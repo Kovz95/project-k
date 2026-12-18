@@ -178,7 +178,7 @@ test("why two adjustments part, dividend by dividend: the same, 100× apart, apa
     return r;
   };
   const same = dividendDiff(ratios(40, [[5, 0.01], [15, 0.012]]), ratios(40, [[5, 0.0101], [16, 0.012]]));
-  assert.deepEqual(same, { same: 2, units: 0, size: 0, onlyYahoo: 0, onlyStore: 0, yahooUp: 0, cause: "none" });
+  assert.deepEqual(same, { same: 2, units: 0, size: 0, onlyYahoo: 0, onlyStore: 0, yahooUp: 0, apartBy: [0, 0, 0, 0, 0, 0, 0, 0], splitLike: 0, cause: "none" });
   // Pence read as pounds: Yahoo's steps 100× too small.
   const units = dividendDiff(ratios(40, [[5, 0.0001], [15, 0.00012]]), ratios(40, [[5, 0.01], [15, 0.012]]));
   assert.deepEqual([units.units, units.cause], [2, "units"]);
@@ -187,8 +187,12 @@ test("why two adjustments part, dividend by dividend: the same, 100× apart, apa
   assert.deepEqual([lacks.same, lacks.onlyYahoo, lacks.cause], [1, 1, "onlyYahoo"]);
   const extra = dividendDiff(ratios(40, [[5, 0.01]]), ratios(40, [[5, 0.01], [30, 0.03]]));
   assert.deepEqual([extra.onlyStore, extra.cause], [1, "onlyStore"]);
-  const size = dividendDiff(ratios(40, [[5, 0.01]]), ratios(40, [[5, 0.02]]));
+  const size = dividendDiff(ratios(40, [[5, 0.01]]), ratios(40, [[5, 0.03]]));
   assert.deepEqual([size.size, size.cause], [1, "size"]);
+  // Counted by store ÷ Yahoo: 3 is a split's ratio (2–5); 0.8 isn't (0.75–0.9); 1/10 is (under 0.2).
+  assert.deepEqual([size.apartBy, size.splitLike], [[0, 0, 0, 0, 0, 0, 1, 0], 1]);
+  const net = dividendDiff(ratios(40, [[5, 0.01], [15, 0.1]]), ratios(40, [[5, 0.008], [15, 0.01]]));
+  assert.deepEqual([net.apartBy, net.splitLike], [[1, 0, 0, 1, 0, 0, 0, 0], 1]);
   // Steps three days apart are two dividends, one each side's alone.
   const apart = dividendDiff(ratios(40, [[5, 0.01]]), ratios(40, [[8, 0.01]]));
   assert.deepEqual([apart.onlyYahoo, apart.onlyStore], [1, 1]);

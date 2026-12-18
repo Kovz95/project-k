@@ -82,6 +82,10 @@ if (ACTION === "compare") {
     if (t.dividends) {
       const dv = (label, x) => { const d = x.dividends, c = x.partedBy; return `  ${label.padEnd(8)} dividends: same ${d.same} · 100× apart ${d.units} · apart ${d.size} · only Yahoo's ${d.onlyYahoo} · only the store's ${d.onlyStore} · Yahoo steps up ${d.yahooUp} | parted names by cause: 100× ${c.units} · apart ${c.size} · only Yahoo's ${c.onlyYahoo} · only the store's ${c.onlyStore} · Yahoo's step up ${c.yahooUp} · none ${c.none}`; };
       console.log(dv("all", t));
+      // The ones apart, by store ÷ Yahoo (compareRead.ts APART_EDGES).
+      const ab = (label, x) => { const a = x.dividends.apartBy; return a ? `  ${label.padEnd(8)} apart, store ÷ Yahoo: <0.2 ${a[0]} · 0.2–0.5 ${a[1]} · 0.5–0.75 ${a[2]} · 0.75–0.9 ${a[3]} · 1.11–1.34 ${a[4]} · 1.34–2 ${a[5]} · 2–5 ${a[6]} · >5 ${a[7]} | a split's ratio ${x.dividends.splitLike}` : ""; };
+      console.log(ab("all", t));
+      for (const [ex, x] of Object.entries(a.byExchange).sort((p, q) => q[1].names - p[1].names)) if (x.names >= 100) console.log(ab(ex, x));
       for (const [ex, x] of Object.entries(a.byExchange).sort((p, q) => q[1].names - p[1].names)) if (x.names >= 20) console.log(dv(ex, x));
     }
     // Where the adjustments part (over 2%): which side adjusts more, from each name's row (never printed). A move is
