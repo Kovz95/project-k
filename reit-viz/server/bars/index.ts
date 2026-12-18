@@ -12,6 +12,8 @@
 //   GET  /api/bars/prices/:ticker a viz ticker's store prices, as the Yahoo readers take them (read.ts; step 5)
 //   GET  /api/bars/compare        every Global Universe name's store prices against its Yahoo cache: counts
 //                                 (compareRead.ts; ?since=ISO, ?names=1 adds each name's row). 202 while it runs.
+//   GET  /api/bars/compare/fmp    where the adjustments part, FMP's own adjusted closes as a third opinion
+//                                 (thirdOpinion.ts), on a sample of the last comparison's names
 import fs from "fs";
 import path from "path";
 import type { Express } from "express";
@@ -20,6 +22,7 @@ import { BarStore } from "./store";
 import { checkBars, syncBars, type CheckResult, type SyncResult } from "./sync";
 import { storePrices } from "./read";
 import { compareRead, totalsOf, type ReadCompare, type ReadCompareTotals } from "./compareRead";
+import { centShare, emptyCounts, exchangeOf, fmpFactor, opinionOf, sampleSpread, type Opinion, type OpinionCounts } from "./thirdOpinion";
 import { getActiveMode } from "../dataMode";
 import { liveGlobalUniverse } from "../universeSync";
 import { readCachedPrices } from "../yahooPrices";
@@ -146,11 +149,82 @@ async function compareAllNames(since: string): Promise<CompareAnswer> {
   const byExchange: Record<string, ReadCompareTotals> = {};
   const groups = new Map<string, ReadCompare[]>();
   for (const r of rows) {
-    const ex = /\.([A-Z]+)$/.exec(r.symbol)?.[1] ?? "US";
+    const ex = exchangeOf(r.symbol);
     (groups.get(ex) ?? groups.set(ex, []).get(ex)!).push(r);
   }
   for (const [ex, g] of groups) byExchange[ex] = totalsOf(g);
   return { at: new Date().toISOString(), ms: Date.now() - t0, since, mode, listed, noYahoo, noStore, totals: totalsOf(rows), byExchange, rows };
+}
+
+interface FmpAnswer {
+  at: string;
+  ms: number;
+  since: string;
+  noKey: boolean;
+  /** Names whose adjustments part by over 2%, up to 12 an exchange: which side FMP's own adjustment agrees with. */
+  totals: OpinionCounts;
+  byExchange: Record<string, OpinionCounts>;
+  /** Names whose adjustments agree within 0.5%, 2 an exchange: FMP should agree with both. */
+  control: OpinionCounts;
+  rows?: Array<{ ticker: string; symbol: string; adjFmp: number | null; opinion: Opinion; control: boolean }>;
+}
+
+let fmpRunning: Promise<FmpAnswer> | null = null;
+let lastFmp: FmpAnswer | null = null;
+let fmpError: string | null = null;
+
+/** FMP's dividend-adjusted close of a symbol on a day, or null (no bar, refused, down). */
+async function fmpAdjClose(symbol: string, day: string, key: string): Promise<number | null> {
+  const url = `https://financialmodelingprep.com/stable/historical-price-eod/dividend-adjusted?symbol=${encodeURIComponent(symbol)}&from=${day}&to=${day}&apikey=${key}`;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const r = await fetch(url, { signal: AbortSignal.timeout(20_000) }).catch(() => null);
+    if (r?.status === 429) { await new Promise((res) => setTimeout(res, 2_000 * (attempt + 1))); continue; }
+    if (!r?.ok) return null;
+    const j: any = await r.json().catch(() => null);
+    const row = Array.isArray(j) ? j.find((x: any) => String(x?.date ?? "").slice(0, 10) === day) : null;
+    return typeof row?.adjClose === "number" ? row.adjClose : null;
+  }
+  return null;
+}
+
+/** The third opinion (thirdOpinion.ts) on the last comparison's rows. */
+async function fmpOpinions(cmp: CompareAnswer): Promise<FmpAnswer> {
+  const t0 = Date.now();
+  const key = process.env.FMP_API_KEY?.trim() ?? "";
+  const rows = cmp.rows ?? [];
+  const parted = sampleSpread(rows, (r) => Math.abs(r.adjGap) > 0.02, 12);
+  const agreeing = sampleSpread(rows, (r) => Math.abs(r.adjGap) <= 0.005, 2);
+  const work = [...parted.map((r) => ({ r, control: false })), ...agreeing.map((r) => ({ r, control: true }))];
+  const totals = emptyCounts(), control = emptyCounts(), byExchange: Record<string, OpinionCounts> = {};
+  const out: NonNullable<FmpAnswer["rows"]> = [];
+  const s = getStore();
+  let next = 0;
+  const one = async () => {
+    for (;;) {
+      const i = next++;
+      if (i >= work.length) return;
+      const { r, control: isControl } = work[i];
+      let adjFmp: number | null = null, opinion: Opinion = "none";
+      const p = storePrices(s, r.ticker);
+      const a = p?.dates.indexOf(r.first) ?? -1, z = p?.dates.indexOf(r.last) ?? -1;
+      if (key && p && a >= 0 && z >= 0) {
+        const [fa, fz] = await Promise.all([fmpAdjClose(r.symbol, r.first, key), fmpAdjClose(r.symbol, r.last, key)]);
+        adjFmp = fmpFactor(fa, p.closes[a], fz, p.closes[z]);
+        opinion = opinionOf(adjFmp, r.adjStore, r.adjYahoo, 0.003 + (fa && fz ? centShare(fa, fz) : 0));
+      }
+      const c = isControl ? control : totals;
+      c.sampled++;
+      c[opinion]++;
+      if (!isControl) {
+        const e = (byExchange[exchangeOf(r.symbol)] ??= emptyCounts());
+        e.sampled++;
+        e[opinion]++;
+      }
+      out.push({ ticker: r.ticker, symbol: r.symbol, adjFmp, opinion, control: isControl });
+    }
+  };
+  await Promise.all([one(), one(), one(), one()]);
+  return { at: new Date().toISOString(), ms: Date.now() - t0, since: cmp.since, noKey: !key, totals, byExchange, control, rows: out };
 }
 
 export function registerBarsRoutes(app: Express, schedule: boolean): void {
@@ -177,6 +251,23 @@ export function registerBarsRoutes(app: Express, schedule: boolean): void {
         .finally(() => { comparing = null; }),
     };
     comparing.p.catch(() => {});
+    res.status(202).json({ started: since });
+  });
+  // The third opinion on the last comparison of that span (run that first): 409 without one, 202 while it runs.
+  app.get("/api/bars/compare/fmp", (req, res) => {
+    const since = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.since ?? "")) ? String(req.query.since) : "2010-01-01";
+    if (lastFmp && lastFmp.since === since && Date.now() - Date.parse(lastFmp.at) < 30 * 60_000) {
+      const { rows, ...counts } = lastFmp;
+      return res.json(req.query.names === "1" ? { ...counts, rows } : counts);
+    }
+    if (fmpRunning) return res.status(202).json({ running: true, error: fmpError });
+    if (!lastCompare || lastCompare.since !== since) return res.status(409).json({ error: `compare from ${since} first` });
+    fmpError = null;
+    fmpRunning = fmpOpinions(lastCompare)
+      .then((a) => (lastFmp = a))
+      .catch((e) => { fmpError = e?.message ?? String(e); throw e; })
+      .finally(() => { fmpRunning = null; });
+    fmpRunning.catch(() => {});
     res.status(202).json({ started: since });
   });
   app.get("/api/bars/status", (_req, res) => {
