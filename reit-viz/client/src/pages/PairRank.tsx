@@ -30,7 +30,7 @@ import { useTickerClassFilter, ClassFilterRow, serializeClassFilters, deserializ
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 import { usePersistedState } from "@/lib/persistedState";
 import { useRunResultsState } from "@/lib/runResultsState";
-import { createSweepPool } from "@/lib/sweepPool";
+import { createSweepPool, type SweepPool } from "@/lib/sweepPool";
 import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
 import { hydrateRankings, rankingSummaries, resolveLegacyId, useRankingsBlob } from "@/lib/rankingsStore";
 import { PagePresets } from "@/components/PagePresets";
@@ -474,6 +474,29 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
   const [progress, setProgress] = useState<{ phase: "load" | "score"; done: number; total: number } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const cancelRef = useRef(false);
+  // The scoring pool, kept between runs (two idle minutes at most): its workers start the alert engine once
+  // (onEngine, one indicator library step 4 part 3), not once a run. A run that doesn't finish ends its pool.
+  const keptPool = useRef<{ pool: SweepPool; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const takePool = useCallback((): SweepPool => {
+    const k = keptPool.current;
+    keptPool.current = null;
+    if (k) {
+      clearTimeout(k.timer);
+      if (k.pool.healthy) return k.pool;
+      k.pool.terminate();
+    }
+    return createSweepPool(() => new Worker(new URL("../workers/pairRank.worker.ts", import.meta.url), { type: "module" }));
+  }, []);
+  const keepPool = useCallback((p: SweepPool) => {
+    if (!p.healthy) { p.terminate(); return; }
+    const timer = setTimeout(() => { if (keptPool.current?.pool === p) { keptPool.current = null; p.terminate(); } }, 120_000);
+    keptPool.current = { pool: p, timer };
+  }, []);
+  useEffect(() => () => {
+    const k = keptPool.current;
+    keptPool.current = null;
+    if (k) { clearTimeout(k.timer); k.pool.terminate(); }
+  }, []);
 
   const stale = !!result && (result.judgeHash !== currentJudgeHash || result.scopeHash !== currentScopeHash);
 
@@ -803,7 +826,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
       const specsFor = (f: Frequency) => rungSpecs(effLadder, f, activeSpecs);
       const specs = specsFor(rungs[0]);
       const extra = needsExtras(rungs.flatMap(specsFor)) ? judgeExtras(rungs.flatMap(specsFor)) : undefined;
-      const scorers = createSweepPool(() => new Worker(new URL("../workers/pairRank.worker.ts", import.meta.url), { type: "module" }));
+      const scorers = takePool();
       pool = scorers;
       // One sub-panel per group PER FEED; jobs are per-group × per-rung pair ranges sized so the pool stays busy.
       const panelsD = bulk
@@ -884,8 +907,10 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
         }
       };
       await Promise.all(Array.from({ length: scorers.size }, lane));
-      scorers.terminate();
-      if (cancelRef.current) { setNote("Cancelled."); return; }
+      // Every lane is done, so nothing is in flight: the pool is kept for the next run (a cancelled run ends it).
+      pool = null;
+      if (cancelRef.current) { scorers.terminate(); setNote("Cancelled."); return; }
+      keepPool(scorers);
       // Stitch each rung into its own N×N; rank-average rule is a per-rung post-pass.
       const sts: Array<{ m: VerdictMatrix; parts: Float32Array; whys: string[]; bars: Int32Array | Uint16Array }> = leanOut
         ?? rungs.map((f, r) => stitchGroupChunks(n, specsFor(f).length, groups.map((g, gi) => ({ idx: g.idx, chunks: chunksBy[r][gi] }))));
@@ -958,7 +983,7 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
       pool?.terminate();
       setBusy(false); setProgress(null);
     }
-  }, [legs, cfg, activeSpecs, presetLabel, loadCloses, loadJudgeSeries, judgeSeries.length, setResults, persistResults, canRun, within, pairing, groupOf, pairingLevelLabel, effConfMin, effBasisMode, combineCfg, effLadder, effFreq, needHourly, priceOnlyLegs, priceGate, global, workbookLegs]);
+  }, [legs, cfg, activeSpecs, presetLabel, loadCloses, loadJudgeSeries, judgeSeries.length, setResults, persistResults, canRun, within, pairing, groupOf, pairingLevelLabel, effConfMin, effBasisMode, combineCfg, effLadder, effFreq, needHourly, priceOnlyLegs, priceGate, global, workbookLegs, takePool, keepPool]);
 
   const cancel = () => { cancelRef.current = true; };
   // Neutral middle = the theme background (matrixCellRgb; dark = the original scale).
