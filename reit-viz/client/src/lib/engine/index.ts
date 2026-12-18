@@ -17,11 +17,13 @@ export interface EngineBars {
 
 type SeriesFn = (expression: string, bars: Uint8Array, n: number, out: Uint8Array) => string | null;
 type BatchFn = (expression: string, bars: Uint8Array, lens: Uint8Array, cols: number, out: Uint8Array) => string | null;
+type RecordsFn = (expression: string, bars: Uint8Array, n: number, extra: Uint8Array | null) => string | [number, Uint8Array];
 
 let started: Promise<void> | null = null;
 let memory: WebAssembly.Memory | null = null;
 let seriesFn: SeriesFn | null = null;
 let batchFn: BatchFn | null = null;
+let recordsFn: RecordsFn | null = null;
 
 /** Starts the engine in this thread from a compiled module (once; later calls return the first start). */
 export function startEngine(module: WebAssembly.Module): Promise<void> {
@@ -34,6 +36,7 @@ export function startEngine(module: WebAssembly.Module): Promise<void> {
     if (!g.vizEngineReady) throw new Error("the engine didn't start");
     seriesFn = g.vizEngineSeries;
     batchFn = g.vizEngineBatch;
+    recordsFn = g.vizEngineRecords ?? null;
   })();
   return started;
 }
@@ -70,6 +73,22 @@ export function engineSeries(expression: string, bars: EngineBars | ArrayLike<nu
   const err = seriesFn(expression, bytes, n, new Uint8Array(out.buffer));
   if (err) throw new Error(`${expression}: ${err}`);
   return out;
+}
+
+/**
+ * A drawing with more than a value a bar, as rows of `width` numbers each: the engine's record functions
+ * (stockalert/indicator/records.go), such as "macd_sr_levels(12, 26, 9, 6)", every MACD S/R level with its span. `extra`
+ * is the function's own column, one value a bar, when it takes one.
+ */
+export function engineRecords(expression: string, bars: EngineBars | ArrayLike<number>, extra?: ArrayLike<number>): { width: number; rows: Float64Array } {
+  if (!recordsFn) throw new Error(seriesFn ? "this engine build has no records: rebuild it (node scripts/build-engine.mjs)" : "the engine isn't started: await engineReady() first");
+  const { bytes, n } = columns(bars);
+  if (n === 0) return { width: 0, rows: new Float64Array(0) };
+  const x = extra ? Float64Array.from(extra) : null;
+  const r = recordsFn(expression, bytes, n, x ? new Uint8Array(x.buffer) : null);
+  if (typeof r === "string") throw new Error(`${expression}: ${r}`);
+  const [width, raw] = r;
+  return { width, rows: new Float64Array(raw.buffer, raw.byteOffset, raw.byteLength / 8) };
 }
 
 /** engineSeries, as the research pages' (number | null)[] lines: null where there is no reading. */

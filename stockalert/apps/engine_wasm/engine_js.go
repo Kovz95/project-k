@@ -75,6 +75,29 @@ func main() {
 		}
 		return strings.Join(parts, "; ")
 	}))
+	// vizEngineRecords(expression, bars Uint8Array, n, extra Uint8Array of n float64s or null) → [width, rows Uint8Array]
+	js.Global().Set("vizEngineRecords", js.FuncOf(func(_ js.Value, args []js.Value) any {
+		n := args[2].Int()
+		if n <= 0 {
+			return "no bars"
+		}
+		in := floatsOf(args[1])
+		data, err := BarsOf(in, n, len(in)/n)
+		if err != nil {
+			return err.Error()
+		}
+		var extra []float64
+		if x := args[3]; !x.IsNull() && !x.IsUndefined() {
+			extra = floatsOf(x)
+		}
+		rows, width, err := eng.Records(args[0].String(), data, extra)
+		if err != nil {
+			return err.Error()
+		}
+		out := js.Global().Get("Uint8Array").New(len(rows) * 8)
+		js.CopyBytesToJS(out, bytesOf(rows))
+		return []any{width, out}
+	}))
 	js.Global().Set("vizEngineReady", true)
 	select {}
 }

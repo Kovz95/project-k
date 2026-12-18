@@ -417,8 +417,9 @@ trading night by comparing every pair, with each stock's own reading against cas
 
 `reit-viz/docs/one-indicator-library-plan.md`. The alert engine (`stockalert/indicator`, `stockalert/expr`) is also built
 as WebAssembly for viz, so that Charts, the research pages and viz's server jobs compute every indicator with it, not
-with copies. Step 2 (the bridge) is done, step 3 part 1 puts Charts' plain-line indicators on it, and part 2 batch A
-SuperTrend, SAR, Aroon, Ichimoku, TTM Squeeze, the percentile bands and the MiniChart's OBV and VWAP.
+with copies. Step 2 (the bridge) is done, step 3 part 1 puts Charts' plain-line indicators on it, part 2 batch A
+SuperTrend, SAR, Aroon, Ichimoku, TTM Squeeze, the percentile bands and the MiniChart's OBV and VWAP, and batch B TD
+Sequential and Combo, MACD S/R (levels, oscillator, higher timeframes) and MA Slope.
 - `stockalert/apps/engine_wasm` is the module: `engine.go` is portable and tested natively, `engine_js.go` is the
   browser's door.
 - `reit-viz/scripts/build-engine.mjs` builds `client/src/lib/engine/engine.wasm` and copies Go's `wasm_exec.js` (both
@@ -439,7 +440,7 @@ SuperTrend, SAR, Aroon, Ichimoku, TTM Squeeze, the percentile bands and the Mini
   - Server jobs and workers (Daily Ranks among them) stay on the TypeScript until step 4.
   - ChartPane, MiniChart, `indicatorRegistry.ts` and `bandIndicators.ts` import from it; a source test fails on the old
     imports.
-  - Tests: `engine-charts` runs 207 calls on the fixture's series. Every difference must be a warm-up, E1, or listed
+  - Tests: `engine-charts` runs 249 calls on the fixture's series. Every difference must be a warm-up, E1, or listed
     with why in `scripts/charts-engine-cases.ts`. `what=indicators` runs the same comparison on prod's bars.
 - The engine's window statistics are made for WebAssembly's costs (`stockalert/indicator/window.go`): sorted windows,
   sliding highs and lows, sums unrolled in their old order. `window_test.go` holds them to the old functions
@@ -448,6 +449,11 @@ SuperTrend, SAR, Aroon, Ichimoku, TTM Squeeze, the percentile bands and the Mini
 - Batch A's functions in Go are `charts_draw.go` (`aroon_up` / `aroon_down`, `sar_trend`, `anchored_vwap`); the door
   gives SuperTrend's and SAR's points their side from the engine's trend function. Supertrend has no reading before its
   first ATR (its warm-up read TA-Lib's 0 ATR).
+- **Records** (batch B): a drawing with more than a value a bar comes from `engineRecords(expr, bars, extra?)` →
+  `{ width, rows }` (Go `indicator.Records`, `indicator/records.go`; JS `vizEngineRecords`). The first is
+  `macd_sr_levels`: MACD S/R's book, one row per level (price, side, anchor, created, end, why it ended), with the
+  higher timeframe's period per bar as `extra`. Record functions aren't in the registry, so no alert reads them: a row
+  names later bars. MACD S/R's `break_rule` ('wick', the default, or 'close') is Charts' "Removed by".
 - Charts' SAR and Williams %R are TA-Lib's arithmetic step for step, so a tie on cent prices goes the engine's way;
   `engine.test` holds them to the engine bit for bit. The parity fixture's cent-priced set (`tickSeries`) is there for
   ties.

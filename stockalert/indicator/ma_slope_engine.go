@@ -112,16 +112,31 @@ func emaSeriesF(values []float64, period int) []float64 {
 	return r
 }
 
-// maByTypeEngine dispatches to the MA family. SMA and EMA are implemented
-// locally for exact parity; every other family reuses the shared fMa helper.
-func maByTypeEngine(closes []float64, period int, maType string) []float64 {
+// maByTypeEngine is the line the named moving average draws, empty until its
+// first reading as the indicator's own is (Charts' MA Slope reads its MA types
+// so): SMA and EMA are computed here for exact parity, FRAMA from the bars'
+// highs and lows (their midpoint, as frama(n) and Charts' FRAMA), and the rest
+// by fMa. Until 2026-12 the slope read go-talib's warm-up zeros as an average
+// of 0 (WMA, HMA, DEMA, TEMA, LSMA, SLSMA, TRIMA), and refused FRAMA.
+func maByTypeEngine(closes, highs, lows []float64, period int, maType string) []float64 {
 	switch maType {
 	case "SMA":
 		return smaSeriesF(closes, period)
 	case "EMA":
 		return emaSeriesF(closes, period)
+	case "FRAMA":
+		if len(highs) != len(closes) || len(lows) != len(closes) {
+			highs, lows = closes, closes
+		}
+		v, _ := FRAMA(&OHLCV{Open: closes, High: highs, Low: lows, Close: closes, Volume: make([]float64, len(closes))},
+			map[string]interface{}{"length": period})
+		return v
+	case "HMA":
+		return blankFirst(fMa(closes, maType, period), hmaLookback(period))
+	case "SLSMA":
+		return blankFirst(fMa(closes, maType, period), 2*(period-1))
 	default:
-		return fMa(closes, maType, period)
+		return nanFillLeadingWarmup(fMa(closes, maType, period))
 	}
 }
 
@@ -430,7 +445,7 @@ func computeMaSlopeSeries(closes, highs, lows []float64, cfg maSlopeConfig) maSl
 
 	var ma []float64
 	if n >= 2 {
-		ma = maByTypeEngine(closes, cfg.period, cfg.maType)
+		ma = maByTypeEngine(closes, highs, lows, cfg.period, cfg.maType)
 	} else {
 		ma = nanSliceF(n)
 	}

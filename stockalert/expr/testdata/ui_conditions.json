@@ -814,24 +814,12 @@
   {
    "id": "ma_slope_curve/slope_positive/WMA",
    "label": "Slope Positive (WMA)",
-   "expression": "ma_slope_curve_slope(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0",
-   "alertIndicators": [
-    {
-     "expr": "ma_slope_curve_slope(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
-     "onPrice": false
-    }
-   ]
+   "expression": "ma_slope_curve_slope(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0"
   },
   {
    "id": "ma_slope_curve/slope_positive/HMA",
    "label": "Slope Positive (HMA)",
-   "expression": "ma_slope_curve_slope(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0",
-   "alertIndicators": [
-    {
-     "expr": "ma_slope_curve_slope(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
-     "onPrice": false
-    }
-   ]
+   "expression": "ma_slope_curve_slope(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0"
   },
   {
    "id": "ma_slope_curve/slope_positive/DEMA",
@@ -879,24 +867,12 @@
   {
    "id": "ma_slope_curve/slope_negative/WMA",
    "label": "Slope Negative (WMA)",
-   "expression": "ma_slope_curve_slope(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0",
-   "alertIndicators": [
-    {
-     "expr": "ma_slope_curve_slope(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
-     "onPrice": false
-    }
-   ]
+   "expression": "ma_slope_curve_slope(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0"
   },
   {
    "id": "ma_slope_curve/slope_negative/HMA",
    "label": "Slope Negative (HMA)",
-   "expression": "ma_slope_curve_slope(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0",
-   "alertIndicators": [
-    {
-     "expr": "ma_slope_curve_slope(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
-     "onPrice": false
-    }
-   ]
+   "expression": "ma_slope_curve_slope(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] < 0"
   },
   {
    "id": "ma_slope_curve/slope_negative/DEMA",
@@ -944,24 +920,12 @@
   {
    "id": "ma_slope_curve/slope_level/WMA",
    "label": "Slope Level (WMA)",
-   "expression": "ma_slope_curve_slope(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0",
-   "alertIndicators": [
-    {
-     "expr": "ma_slope_curve_slope(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
-     "onPrice": false
-    }
-   ]
+   "expression": "ma_slope_curve_slope(ma_type='WMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0"
   },
   {
    "id": "ma_slope_curve/slope_level/HMA",
    "label": "Slope Level (HMA)",
-   "expression": "ma_slope_curve_slope(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0",
-   "alertIndicators": [
-    {
-     "expr": "ma_slope_curve_slope(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')",
-     "onPrice": false
-    }
-   ]
+   "expression": "ma_slope_curve_slope(ma_type='HMA', period=50, slope_lookback=3, measure='diff', normalization='ma', threshold_mode='mad', threshold_k=0.3, t_crit=2, confirm_bars=1, min_bars_between=5, detect_curvature=True, trend_filter='off')[-1] > 0"
   },
   {
    "id": "ma_slope_curve/slope_level/DEMA",
