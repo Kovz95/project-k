@@ -471,6 +471,9 @@ Each step follows the usual pattern:
      - `GET /api/bars/prices/:ticker` serves it. `GET /api/bars/compare` compares every listed Global Universe
        name's store prices with its Yahoo cache, without fetching: closes, and the dividend adjustment over the
        span. `what=bars action=compare` prints the counts.
+     - Where the adjustments part, `GET /api/bars/compare/fmp` asks for a third opinion: FMP's own dividend-adjusted
+       closes, on a sample of the names (`thirdOpinion.ts`). FMP adjusts by the dividends the store copies, so it
+       tells a short read of them apart from FMP and Yahoo disagreeing.
      - `bars-read.test` holds the rule against Yahoo's own adjusted closes: 426 cached histories locally, 343 with
        dividends, within 1e-5.
      - Found: 5 of those histories have an adjustment that steps up going back. The cache merges a newer download's

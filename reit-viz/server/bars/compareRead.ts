@@ -9,8 +9,10 @@ export interface PriceSide {
 }
 
 export interface ReadCompare {
-  /** Days both hold (positive closes), from `since`. */
+  /** Days both hold (positive closes), from `since`, and the first and last of them. */
   shared: number;
+  first: string;
+  last: string;
   /** Shared days whose closes differ by more than 1%, and more than 0.1%. */
   over1: number;
   over01: number;
@@ -52,7 +54,7 @@ export function compareRead(yahoo: PriceSide, store: PriceSide, since = ""): Rea
   const factor = (s: PriceSide, a: number, b: number) => (s.adjCloses[a] / s.closes[a]) / (s.adjCloses[b] / s.closes[b]);
   const [ya, sa] = sharedIdx[0], [yb, sb] = sharedIdx[sharedIdx.length - 1];
   const adjYahoo = factor(yahoo, ya, yb), adjStore = factor(store, sa, sb);
-  return { shared: sharedIdx.length, over1, over01, onlyYahoo, onlyStore, adjYahoo, adjStore, adjGap: adjStore / adjYahoo - 1 };
+  return { shared: sharedIdx.length, first: sFirst, last: sLast, over1, over01, onlyYahoo, onlyStore, adjYahoo, adjStore, adjGap: adjStore / adjYahoo - 1 };
 }
 
 /** Counts over many names (no names): what the check prints. */

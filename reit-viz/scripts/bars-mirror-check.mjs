@@ -102,6 +102,23 @@ if (ACTION === "compare") {
       console.log("  where the adjustment parts by over 2%: Yahoo barely adjusts · the store barely adjusts · both, the store more · both, Yahoo more · median store ÷ Yahoo move");
       for (const [k, g] of [...groups].sort((p, q) => q[1].n - p[1].n)) if (k === "all" || g.n >= 10) console.log(`  ${k.padEnd(8)} ${String(g.n).padStart(5)} · ${g.yahooBarely} · ${g.storeBarely} · ${g.storeMore} · ${g.yahooMore} · ${med(g.ratios)}`);
     }
+    // A third opinion (server/bars/thirdOpinion.ts): FMP's own dividend-adjusted closes, on a sample of the names whose
+    // adjustments part (12 an exchange) and of those that agree (2 an exchange).
+    const f0 = Date.now();
+    let f;
+    for (;;) {
+      f = await get(`/api/bars/compare/fmp?since=${since}`);
+      if (f.status !== 202 || f.body?.error || Date.now() - f0 > 10 * 60_000) break;
+      await sleep(5_000);
+    }
+    check("FMP gives a third opinion", f.status === 200 && f.body?.totals && !f.body.noKey, `HTTP ${f.status}${f.body?.noKey ? ", no FMP key" : ""}${f.body?.error ? `: ${String(f.body.error).slice(0, 160)}` : ""}`);
+    if (f.status === 200 && f.body?.totals) {
+      const o = (c) => `${String(c.sampled).padStart(4)} sampled · the store's ${c.store} · Yahoo's ${c.yahoo} · neither ${c.neither} · no FMP bar ${c.none}`;
+      console.log(`  FMP's own adjustment, ${(f.body.ms / 1000).toFixed(0)} s: on names that part by over 2%, it is`);
+      console.log(`  all      ${o(f.body.totals)}`);
+      for (const [ex, c] of Object.entries(f.body.byExchange).sort((p, q) => q[1].sampled - p[1].sampled)) console.log(`  ${ex.padEnd(8)} ${o(c)}`);
+      console.log(`  control (names that agree within 0.5%): ${o(f.body.control)}`);
+    }
     check("most names are in the copy", a.noStore < 0.05 * a.listed, `${a.noStore} of ${a.listed} not`);
     check("names were compared", t.names > 0.5 * a.listed, `${t.names}`);
   }

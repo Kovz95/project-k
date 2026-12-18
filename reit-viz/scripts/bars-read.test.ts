@@ -12,6 +12,7 @@ import { dayOf, seriesOf } from "../server/bars/format";
 import { BarStore } from "../server/bars/store";
 import { storePrices, storePricesOfSymbol, storeSymbolOf } from "../server/bars/read";
 import { compareRead, totalsOf } from "../server/bars/compareRead";
+import { centShare, exchangeOf, fmpFactor, opinionOf, sampleSpread } from "../server/bars/thirdOpinion";
 
 const close = (a: number, b: number, tol = 1e-12) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
 
@@ -131,6 +132,7 @@ test("the comparison counts closes apart and the adjustment's agreement on the d
   const yahoo = { dates, closes: [10, 10, 10, 9.5], adjCloses: [9.5, 9.5, 9.5, 9.5] };
   const same = compareRead(yahoo, { ...yahoo })!;
   assert.deepEqual([same.shared, same.over1, same.over01, same.onlyYahoo, same.onlyStore], [4, 0, 0, 0, 0]);
+  assert.deepEqual([same.first, same.last], ["2024-01-02", "2024-01-05"]);
   assert.ok(close(same.adjGap, 0) && close(same.adjYahoo, 0.95));
   // The store missing a day, a close 2% off, and no dividend.
   const store = { dates: [dates[0], dates[1], dates[3]], closes: [10, 10.2, 9.5], adjCloses: [10, 10.2, 9.5] };
@@ -142,4 +144,28 @@ test("the comparison counts closes apart and the adjustment's agreement on the d
   assert.equal(compareRead(yahoo, { dates: ["2023-01-02"], closes: [1], adjCloses: [1] }), null);
   const t = totalsOf([same, c]);
   assert.deepEqual([t.names, t.anyOver1, t.manyOver1, t.adjWithin05, t.adjWithin2, t.adjFurther], [2, 1, 1, 1, 0, 1]);
+});
+
+test("a third opinion: which side FMP's own adjustment takes, on a sample spread over the exchanges", () => {
+  // FMP's factor over a span, from its adjusted closes and the store's raw ones.
+  assert.ok(close(fmpFactor(9, 10, 20, 20)!, 0.9));
+  assert.equal(fmpFactor(null, 10, 20, 20), null);
+  assert.equal(fmpFactor(9, 10, 0, 20), null);
+  // Within the tolerance of one side, the nearer; else neither; none without a factor.
+  assert.equal(opinionOf(0.9, 0.9, 0.8), "store");
+  assert.equal(opinionOf(0.8, 0.9, 0.8), "yahoo");
+  assert.equal(opinionOf(0.85, 0.9, 0.8), "neither");
+  assert.equal(opinionOf(0.901, 0.9, 0.9005), "yahoo");
+  assert.equal(opinionOf(null, 0.9, 0.8), "none");
+  assert.equal(opinionOf(NaN, 0.9, 0.8), "none");
+  // A cent on a 1.50 close is 0.33%.
+  assert.ok(close(centShare(1.5, 100), 0.005 / 1.5 + 0.00005));
+  // The sample: the rows the test keeps, up to n a suffix, evenly through each in symbol order.
+  const row = (symbol: string, adjGap: number) => ({ symbol, first: "2010-01-04", last: "2026-12-01", adjYahoo: 0.5, adjStore: 0.5 * (1 + adjGap), adjGap });
+  const rows = [row("A", 0.05), row("B", 0.001), row("C", -0.03), row("D", 0.04), row("E", 0.1), row("X.L", 0.5), row("Y.L", 0.6), row("Z.T", 0.001)];
+  const got = sampleSpread(rows, (r) => Math.abs(r.adjGap) > 0.02, 2).map((r) => r.symbol);
+  assert.deepEqual(got, ["A", "D", "X.L", "Y.L"]);
+  assert.deepEqual(sampleSpread(rows, (r) => Math.abs(r.adjGap) <= 0.005, 5).map((r) => r.symbol), ["B", "Z.T"]);
+  assert.equal(exchangeOf("BBOX.L"), "L");
+  assert.equal(exchangeOf("BRK-B"), "US");
 });
