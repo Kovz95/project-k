@@ -20,7 +20,7 @@
 //   - empirical-Bayes shrinkage of each cell's excess toward the baseline.
 //   - train / test split by date (default 60% of the span): every grid is
 //     computed on all, train and test observations.
-import { harsiCompute, harsiCandleColors } from "@/lib/harsi";
+import { harsiCompute, harsiCandleColors, harsiLiveRsi } from "@/lib/engine/charts";
 import { weeklyBarsFromDaily, monthlyBarsFromDaily, projectCompletedWeeks, type WeeklyFromDaily } from "@/lib/completedWeeks";
 
 export const HARSI_DECILE_DEFAULTS = {
@@ -339,32 +339,6 @@ function finishGrid(cells: CellStat[][], base: CellStat): void {
   for (const c of ok) c.shrunk = (c.mean - base.mean) * (tau2 / (tau2 + c.se * c.se));
 }
 
-/** Wilder RSI state after every index of `values` (same seeding as lib/harsi
- *  rsiWilder): avgGain / avgLoss, NaN before the seed. */
-function wilderState(values: number[], period: number): { ag: number[]; al: number[] } {
-  const n = values.length;
-  const ag = new Array<number>(n).fill(NaN), al = new Array<number>(n).fill(NaN);
-  if (n < period + 1) return { ag, al };
-  let sg = 0, sl = 0;
-  for (let i = 1; i <= period; i++) {
-    const d = values[i] - values[i - 1];
-    if (!Number.isFinite(d)) return { ag, al };
-    sg += d > 0 ? d : 0; sl += d < 0 ? -d : 0;
-  }
-  let g = sg / period, l = sl / period;
-  ag[period] = g; al[period] = l;
-  for (let i = period + 1; i < n; i++) {
-    const d = values[i] - values[i - 1];
-    if (!Number.isFinite(d)) break;
-    g = (g * (period - 1) + (d > 0 ? d : 0)) / period;
-    l = (l * (period - 1) + (d < 0 ? -d : 0)) / period;
-    ag[i] = g; al[i] = l;
-  }
-  return { ag, al };
-}
-
-const rsiOf = (g: number, l: number) => (l === 0 ? 100 : 100 - 100 / (1 + g / l));
-
 /** LIVE weekly HARSI RSI on each day (raw 0–100): the in-progress week's
  *  Heikin-Ashi close through day i — (previous week's close + week-so-far
  *  high + low + close) / 4, as lib/harsi builds HA candles with open = prior
@@ -374,32 +348,7 @@ const rsiOf = (g: number, l: number) => (l === 0 ? 100 : 100 - 100 / (1 + g / l)
 export function liveWeeklyRsi(inp: DecileTickerInput, opts: typeof HARSI_DECILE_DEFAULTS): (number | null)[] | null {
   if ((opts.candleSmoothing ?? 1) > 1 || opts.rsiSmoothed === false) return null;
   const wk = weeklyBarsFromDaily(inp.dates, inp.closes, inp.highs, inp.lows);
-  const W = wk.closes.length;
-  // Completed weekly HA closes (open = previous week's close; the first bar uses its own close).
-  const ha = new Array<number>(W);
-  for (let k = 0; k < W; k++) {
-    const open = k > 0 ? wk.closes[k - 1] : wk.closes[0];
-    ha[k] = (open + wk.highs[k] + wk.lows[k] + wk.closes[k]) / 4;
-  }
-  const p = opts.rsiLength;
-  const st = wilderState(ha, p);
-  const n = inp.closes.length;
-  const out: (number | null)[] = new Array(n).fill(null);
-  let k = -1, hiSoFar = -Infinity, loSoFar = Infinity;
-  for (let i = 0; i < n; i++) {
-    if (wk.weekOfBar[i] !== k) { k = wk.weekOfBar[i]; hiSoFar = -Infinity; loSoFar = Infinity; }
-    if (inp.highs[i] > hiSoFar) hiSoFar = inp.highs[i];
-    if (inp.lows[i] < loSoFar) loSoFar = inp.lows[i];
-    if (k < 1) continue;
-    const g0 = st.ag[k - 1], l0 = st.al[k - 1];
-    if (!Number.isFinite(g0) || !Number.isFinite(l0)) continue;
-    const haLive = (wk.closes[k - 1] + hiSoFar + loSoFar + inp.closes[i]) / 4;
-    const d = haLive - ha[k - 1];
-    const g = (g0 * (p - 1) + (d > 0 ? d : 0)) / p;
-    const l = (l0 * (p - 1) + (d < 0 ? -d : 0)) / p;
-    out[i] = rsiOf(g, l);
-  }
-  return out;
+  return harsiLiveRsi(inp.closes, inp.highs, inp.lows, wk.weekOfBar, opts.rsiLength);
 }
 
 /** Per-name HARSI RSI series: daily, and weekly (last completed week, or the

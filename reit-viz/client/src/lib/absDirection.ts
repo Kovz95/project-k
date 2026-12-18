@@ -15,10 +15,10 @@
 // takes the current week's bar as it stands at i; slope states and break streams are
 // causal by construction), so the same series serves today's column and the backtest.
 // Pure: no React, no fetch — the server's nightly job imports it.
-import { computeMaSlopeSeries, defaultMaSlopeParams } from "@/lib/maSlope";
+import { defaultMaSlopeParams } from "@/lib/maSlope";
 import { computeTvTrendlines } from "@/lib/tvTrendlines";
 import { TrendlinesPanel, tvConfigOf } from "@/lib/trendlines";
-import { computeMacdSr } from "@/lib/engine/charts";
+import { computeMacdSr, computeMaSlopeSeries } from "@/lib/engine/charts";
 
 export type DirVerdict = "up" | "leanUp" | "flat" | "leanDown" | "down";
 export const DIR_VERDICTS: DirVerdict[] = ["up", "leanUp", "flat", "leanDown", "down"];

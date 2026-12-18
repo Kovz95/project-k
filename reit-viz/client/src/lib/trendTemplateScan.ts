@@ -6,9 +6,10 @@ import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { loadSignalSeries } from "@/lib/signalSeries";
 import { densityGate } from "@shared/metricDensity";
 import {
-  gradeTrendTemplate, rsPercentiles, rsScore, toFrameBars, withRs, withoutRs,
+  rsPercentiles, rsScore, toFrameBars, withRs, withoutRs,
   type TrendBar, type TrendFrame, type TrendGrade, type TrendTemplateParams,
 } from "@/lib/trendTemplate";
+import { gradeTrendTemplate } from "@/lib/engine/charts";
 
 /** Minimum daily bars to load before grading (slow MA + slope + 52 weeks, with slack). */
 export const TT_MIN_DAILY_BARS = 300;

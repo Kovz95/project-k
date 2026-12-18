@@ -1,7 +1,7 @@
 // TVA optimizer kernel — extracted from TVAOptimizer.tsx so the grid search
 // can run in a Web Worker (workers/tvaSweep.worker.ts) with the same function
 // doubling as the main-thread fallback. Pure compute.
-import { tvaCompute } from "@/lib/tva";
+import { tvaCompute } from "@/lib/engine/charts";
 import { computeForwardProfile, summarizeSignals, computeCompositeScore } from "@/lib/forwardReturns";
 import type { ForwardReturnProfile, SignalSummary, CompositeScore } from "@/lib/forwardReturns";
 import { getDailyIndexFromWeekly } from "@/lib/getDailyIndexFromWeekly";
@@ -106,8 +106,17 @@ export interface SkippedEntry {
 
 // ── Signal detection ───────────────────────────────────────────────────────────
 
-export function detectTvaSignals(prices: number[], volumes: number[], params: TvaParams) {
-  const tva = (computeTva as any)(prices, volumes, params.length, params.smo, params.mult);
+/** A sweep's TVA per setting, for one series: the sweep asks for the same (length, smo, mult) once per signal type and
+ *  threshold, and its lines depend on neither. Made by `runTvaSweep` and dropped when it returns. */
+type TvaMemo = Map<string, any>;
+
+export function detectTvaSignals(prices: number[], volumes: number[], params: TvaParams, memo?: TvaMemo) {
+  const key = `${params.length}|${params.smo}|${params.mult}`;
+  let tva = memo?.get(key);
+  if (!tva) {
+    tva = (computeTva as any)(prices, volumes, params.length, params.smo, params.mult);
+    memo?.set(key, tva);
+  }
   const longIdx: number[] = [];
   const shortIdx: number[] = [];
 
@@ -199,6 +208,7 @@ export async function runTvaSweep(pl: TvaSweepPayload): Promise<TvaSweepResult |
   const { workPrices, workVolumes, dailyPrices, weeklyResult, weeklyResampled,
     frequency, freq, enabledSignalTypes, targetReturn } = pl;
   const configs: any[] = [];
+  const tvaMemo: TvaMemo = new Map();
     for (const sigType of enabledSignalTypes) {
       for (const len of LENGTH_OPTIONS) {
         for (const smoV of SMO_OPTIONS) {
@@ -206,7 +216,7 @@ export async function runTvaSweep(pl: TvaSweepPayload): Promise<TvaSweepResult |
             const thresholds = sigType === "threshold_cross" ? THRESHOLD_OPTIONS : [0];
             for (const thresh of thresholds) {
               const params: TvaParams = { length: len, smo: smoV, mult: multV, threshold: thresh, signalType: sigType };
-              const signals = detectTvaSignals(workPrices, workVolumes, params);
+              const signals = detectTvaSignals(workPrices, workVolumes, params, tvaMemo);
               const dirResults: TvaDirectionResult[] = [];
               for (const dir of ["long", "short"] as const) {
                 const sigIdx = dir === "long" ? signals.longIdx : signals.shortIdx;
@@ -263,7 +273,7 @@ export async function runTvaSweep(pl: TvaSweepPayload): Promise<TvaSweepResult |
   const bestConf = topConfigs[0];
   const bestSignals = detectTvaSignals(workPrices, workVolumes, {
     length: bestConf.length, smo: bestConf.smo, mult: bestConf.mult, threshold: bestConf.threshold, signalType: bestConf.signalType,
-  });
+  }, tvaMemo);
 
   return {
     topConfigs,

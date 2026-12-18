@@ -2,7 +2,9 @@
 // every indicator Charts or the engine has through lib/engine/charts, never with a copy of its own or Charts'
 // TypeScript; each worker that reaches it turns the engine on (lib/engine/worker onEngine), and so does each server job
 // (server/engine.ts engineOnNode), so a page, its workers and its nightly run compute alike. The exceptions are named
-// with why: the Pair Rank family until part 3 (R1), and what part 2 moves into Go.
+// with why: the Pair Rank family until part 3 (R1), and Similar Setups' features until part 2's batch B. Part 2's batch
+// A put the research-only indicators the rest read into Go: TVA, HARSI's price candles and live weekly RSI, MA Slope's
+// whole reading and the Trend Template's grade, each held below to its TypeScript, which stays the door's fallback.
 //   node scripts/build-engine.mjs && npx tsx --tsconfig tsconfig.json --test scripts/engine-research.test.ts
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
@@ -12,6 +14,12 @@ import { engineReadyNode } from "../server/engine";
 import * as C from "@/lib/engine/charts";
 import { engineSeries } from "@/lib/engine";
 import { wilderRSI as tsWilderRSI } from "@/lib/rsi";
+import * as harsiTs from "@/lib/harsi";
+import * as tvaTs from "@/lib/tva";
+import * as maSlopeTs from "@/lib/maSlope";
+import * as trendTs from "@/lib/trendTemplate";
+import { weeklyBarsFromDaily } from "@/lib/completedWeeks";
+import { bridgeSeries, tickSeries } from "./indicator-parity-fixture";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const rel = (f: string) => path.relative(ROOT, f).split(path.sep).join("/");
@@ -22,7 +30,9 @@ const walk = (d: string): string[] =>
 const CLIENT = walk("client/src");
 
 /** Charts' TypeScript, which the door falls back to: it may hold the formulas and import itself. */
-const CHARTS_TS = /^client\/src\/lib\/(?:indicators|quantIndicators|candleIndicators|maEngine|macdSrLevels|maSlope|harsi|harsiAlert|responseAnalog|trendTemplate|rsi)\.ts$|^client\/src\/lib\/engine\//;
+const CHARTS_TS = /^client\/src\/lib\/(?:indicators|quantIndicators|candleIndicators|maEngine|macdSrLevels|maSlope|harsi|harsiAlert|responseAnalog|trendTemplate|rsi|tva)\.ts$|^client\/src\/lib\/engine\//;
+/** The same, as a module a research file imports. */
+const TS_MODULES = /^(?:\.\/|\.\.\/lib\/|@\/lib\/)(?:indicators|quantIndicators|candleIndicators|maEngine|macdSrLevels|maSlope|harsi|harsiAlert|responseAnalog|trendTemplate|rsi|tva)$/;
 
 // ── Imports ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -32,10 +42,6 @@ const STILL_TS: Record<string, { names: string[]; why: string }> = {
     names: ["computeRSI", "computeMACD", "computeStochastic", "computeROC", "computeATRFromOHLC", "computeBollingerBands", "computeMaByType"],
     why: "Pair Rank's pipes: Charts' TypeScript in every thread until part 3 raises Pair Rank's recipe (R1)",
   },
-  "client/src/components/EvaluatorPanel.tsx": { names: ["harsiCompute"], why: "reads HARSI's Heikin-Ashi candles, which the door gives in part 2" },
-  "client/src/lib/rangeEngine.ts": { names: ["harsiCompute"], why: "reads HARSI's Heikin-Ashi candles (part 2)" },
-  "client/src/workers/harsiOptimizer.worker.ts": { names: ["harsiCompute"], why: "reads HARSI's Heikin-Ashi candles (part 2)" },
-  "client/src/lib/harsiDeciles.ts": { names: ["harsiCompute"], why: "HARSI MTF's deciles, research-only, move into Go in part 2" },
   "client/src/components/ResponseLegsPanel.tsx": {
     names: ["responseAnalogDetailAt"],
     why: "the comparison on the engine's input, which is the engine's legs exactly (charts-engine-cases FROM_INPUT) and " +
@@ -46,7 +52,7 @@ const STILL_TS: Record<string, { names: string[]; why: string }> = {
 test("research code takes the door's functions from the door, not from Charts' TypeScript", () => {
   const offered = new Set(Object.keys(C).filter((k) => typeof (C as Record<string, unknown>)[k] === "function" && !/^charts|^maExpression$/.test(k)));
   for (const k of ["computeResponseAnalogOnBars", "responseAnalogDetailAt"]) offered.add(k);
-  const tsModules = /^(?:\.\/|\.\.\/lib\/|@\/lib\/)(?:indicators|quantIndicators|candleIndicators|maEngine|macdSrLevels|maSlope|harsi|harsiAlert|responseAnalog|trendTemplate|rsi)$/;
+  const tsModules = TS_MODULES;
   const found: Record<string, string[]> = {};
   for (const f of CLIENT) {
     if (CHARTS_TS.test(f)) continue;
@@ -64,6 +70,16 @@ test("research code takes the door's functions from the door, not from Charts' T
   assert.deepEqual(stale, [], "no longer import Charts' TypeScript: remove them from STILL_TS");
 });
 
+// A module loaded on demand is loaded whole: a research file that does it computes with whatever it calls there.
+test("no research file loads Charts' TypeScript on demand", () => {
+  const bad: string[] = [];
+  for (const f of CLIENT) {
+    if (CHARTS_TS.test(f)) continue;
+    for (const m of read(f).matchAll(/import\(\s*["']([^"']+)["']/g)) if (TS_MODULES.test(m[1])) bad.push(`${f}: import("${m[1]}")`);
+  }
+  assert.deepEqual(bad, [], "import the door (@/lib/engine/charts) instead");
+});
+
 // ── Private copies ──────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** An indicator's arithmetic, as the copies wrote it. */
@@ -77,9 +93,7 @@ const FORMULA_OK: Record<string, string> = {
   "client/src/lib/eventStudy.ts": "avgLoss is a study's average losing return, not an RSI",
   "client/src/lib/hints/maCrossover.ts": "help text: says how an EMA weighs its bars",
   "client/src/lib/pairRank.ts": "Pair Rank's kernel (smaAt / ema / rsiLast): onto the engine in part 3 (R1)",
-  "client/src/lib/tva.ts": "TVA, research-only: into Go in part 2",
-  "client/src/lib/similarSetupsAlgorithms.ts": "Similar Setups' features: into Go in part 2",
-  "client/src/lib/harsiDeciles.ts": "HARSI MTF's deciles: into Go in part 2",
+  "client/src/lib/similarSetupsAlgorithms.ts": "Similar Setups' features: into Go in part 2's batch B",
 };
 
 test("no research file computes an indicator with a copy of its own", () => {
@@ -303,5 +317,168 @@ test("onSeries reads a plain series through a bar function, aligned with it", ()
     }
   } finally {
     C.chartsEngine(on);
+  }
+});
+
+// ── The research pages' own indicators (part 2, batch A) ────────────────────────────────────────────────────────────
+
+type Fx = { name: string; dates: string[]; bars: number[][] };
+/** A walk with frozen stretches (a halted name), weekdays only, with volume. */
+function frozenFx(): Fx {
+  let seed = 7;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  const s: Fx = { name: "FROZEN", dates: [], bars: [] };
+  let c = 20, day = Date.UTC(2020, 0, 1);
+  for (let i = 0; i < 900; i++) {
+    const frozen = (i >= 200 && i < 240) || (i >= 500 && i < 600) || (i >= 700 && i < 760);
+    const o = c;
+    if (!frozen) c = Math.max(1, c * Math.exp((rnd() - 0.5) * 0.04));
+    const h = frozen ? c : Math.max(o, c) * (1 + rnd() * 0.01), l = frozen ? c : Math.min(o, c) * (1 - rnd() * 0.01);
+    while ([0, 6].includes(new Date(day).getUTCDay())) day += 86400000;
+    s.dates.push(new Date(day).toISOString().slice(0, 10));
+    day += 86400000;
+    s.bars.push([frozen ? c : o, h, l, c, frozen ? 0 : 1000 + 500 * rnd()]);
+  }
+  return s;
+}
+const FX: Fx[] = [...(bridgeSeries() as Fx[]), tickSeries() as Fx, frozenFx()];
+const colsOf = (s: Fx) => ({ h: s.bars.map((b) => b[1]), l: s.bars.map((b) => b[2]), c: s.bars.map((b) => b[3]), v: s.bars.map((b) => b[4]) });
+
+/** The door's answer with the engine off (the TypeScript) and on. */
+function bothWays<T>(f: () => T): [T, T] {
+  const was = C.chartsOnEngine();
+  try {
+    C.chartsEngine(false);
+    const ts = f();
+    C.chartsEngine(true);
+    return [ts, f()];
+  } finally {
+    C.chartsEngine(was);
+  }
+}
+/** Two lines bar for bar: the same reading to 1e-9 of the value (or of the line's largest, with `ofLine`), or neither
+ *  has one. `skip` names bars E1 may blank. */
+function sameLine(what: string, ts: readonly (number | null | undefined)[], en: readonly (number | null | undefined)[], skip?: (i: number) => boolean, ofLine = false) {
+  assert.equal(en.length, ts.length, `${what}: length`);
+  let top = 1;
+  if (ofLine) for (const a of ts) if (a != null && Number.isFinite(a)) top = Math.max(top, Math.abs(a));
+  for (let i = 0; i < ts.length; i++) {
+    const a = ts[i], b = en[i];
+    const fa = a != null && Number.isFinite(a), fb = b != null && Number.isFinite(b);
+    if (skip?.(i) && !fb) continue;
+    assert.equal(fb, fa, `${what}, bar ${i}: ${a} vs ${b}`);
+    if (fa && fb) assert.ok(Math.abs((a as number) - (b as number)) <= 1e-9 * Math.max(top, Math.abs(a as number)), `${what}, bar ${i}: ${a} vs ${b}`);
+  }
+}
+
+test("HARSI's price candles, %K, %D and RSI are the TypeScript's, through the door", () => {
+  for (const s of FX) {
+    const { h, l, c } = colsOf(s);
+    for (const opts of [{}, { candleSmoothing: 3, rsiLength: 14, stochLength: 10 }, { rsiSmoothed: false, candleLength: 7 }]) {
+      const [ts, en] = bothWays(() => C.harsiCompute(c, h, l, opts));
+      for (const k of ["haOpen", "haHigh", "haLow", "haClose", "values"] as const) sameLine(`${s.name} ${JSON.stringify(opts)} ${k}`, ts[k], en[k]);
+      // The RSI, %K and %D: E1 blanks a frozen price's.
+      for (const k of ["rsi", "stochK", "stochD"] as const) sameLine(`${s.name} ${JSON.stringify(opts)} ${k}`, ts[k], en[k], () => s.name === "FROZEN");
+    }
+  }
+});
+
+test("HARSI's candle colours of a line are the TypeScript's", () => {
+  for (const s of FX) {
+    const { h, l, c } = colsOf(s);
+    const rsi = harsiTs.harsiCompute(c, h, l, { rsiLength: 14 }).rsi;
+    for (const line of [rsi, rsi.map((x) => (x == null ? null : x * 0.625 + 50)), c]) {
+      const [ts, en] = bothWays(() => C.harsiCandleColors(line));
+      assert.deepEqual(en, ts, s.name);
+    }
+  }
+});
+
+test("HARSI's live weekly RSI is the TypeScript's, but where the price is frozen (E1)", () => {
+  for (const s of FX) {
+    const { h, l, c } = colsOf(s);
+    const wk = weeklyBarsFromDaily(s.dates, c, h, l);
+    for (const p of [7, 14]) {
+      const [ts, en] = bothWays(() => C.harsiLiveRsi(c, h, l, wk.weekOfBar, p));
+      sameLine(`${s.name} live(${p})`, ts, en, () => s.name === "FROZEN");
+    }
+  }
+  // E1 blanks only where the week so far and the 14 before it are alike: 100 frozen days hold 20 weeks.
+  const s = frozenFx(), { h, l, c } = colsOf(s);
+  const wk = weeklyBarsFromDaily(s.dates, c, h, l);
+  const [ts, en] = bothWays(() => C.harsiLiveRsi(c, h, l, wk.weekOfBar, 14));
+  const blank = en.filter((x, i) => x == null && ts[i] != null).length;
+  assert.ok(blank > 0 && blank < 40, `${blank} days blanked`);
+});
+
+test("TVA is the TypeScript's, through the door", () => {
+  for (const s of FX) {
+    const { c, v } = colsOf(s);
+    for (const [len, smo, mult] of [[15, 3, 5], [5, 1, 2], [30, 8, 1.5]] as const) {
+      const [ts, en] = bothWays(() => C.tvaCompute(c, v, len, smo, mult));
+      for (const k of ["os_raw", "os", "a", "b", "bullPressure", "bearPressure", "values", "signal"] as const) sameLine(`${s.name} tva(${len}, ${smo}, ${mult}) ${k}`, ts[k] ?? [], en[k] ?? []);
+    }
+    const [ts, en] = bothWays(() => C.tvaCompute({ closes: c, volumes: v, period: 12, smo: 2, mult: 3 }));
+    sameLine(`${s.name} tva as an object`, ts.os, en.os);
+  }
+  // Too short, or no volume a bar: nothing, as the TypeScript.
+  const [ts, en] = bothWays(() => C.tvaCompute([1, 2, 3], [1, 1, 1], 15));
+  assert.deepEqual(en, ts);
+  assert.deepEqual(bothWays(() => C.tvaCompute([1, 2, 3, 4], [1], 2))[1].os, []);
+  assert.equal(typeof tvaTs.tvaCompute, "function");
+});
+
+// DEMA, TEMA and KAMA are seeded as TA-Lib seeds them, so their slopes differ early (charts-engine-cases' CHARTS_KNOWN):
+// not here. A slope is in bps or % of ATR a bar, and an ATR that a frozen price has worn down to nothing magnifies the
+// last digit of an average, so it is held to 1e-9 of the line's largest.
+test("MA Slope's whole reading is the TypeScript's, through the door", () => {
+  const variants: Partial<maSlopeTs.MaSlopeParams>[] = [
+    {},
+    { maType: "SMA", period: 20, slopeLookback: 5, trendFilter: "counter" },
+    { maType: "HMA", period: 30, measure: "regress", thresholdMode: "tstat", normalization: "atr" },
+    { maType: "EMA", period: 10, measure: "kalman", confirmBars: 2, minBarsBetween: 0, trendFilter: "with" },
+    { period: 100, detectCurvature: false, thresholdK: 0 },
+    { maType: "WMA", period: 21, thresholdK: 0.6 },
+    { maType: "LSMA", period: 25, measure: "regress", thresholdMode: "tstat" },
+    { maType: "SLSMA", period: 12, thresholdMode: "tstat", normalization: "atr" },
+    { maType: "ALMA", period: 20 },
+    { maType: "T3", period: 10, measure: "kalman" },
+  ];
+  for (const s of FX) {
+    const { h, l, c } = colsOf(s);
+    for (const v of variants) {
+      const params = { ...maSlopeTs.defaultMaSlopeParams(), ...v };
+      for (const opts of [undefined, { highs: h, lows: l }]) {
+        const what = `${s.name} ${JSON.stringify(v)}${opts ? " with highs" : ""}`;
+        const [ts, en] = bothWays(() => C.computeMaSlopeSeries(c, params, opts));
+        for (const k of ["ma", "slope", "curvature"] as const) sameLine(`${what} ${k}`, ts[k], en[k], undefined, k !== "ma");
+        assert.equal(en.warmupIdx, ts.warmupIdx, `${what} warm-up`);
+        assert.deepEqual(en.events.map((e) => [e.idx, e.kind, e.direction]), ts.events.map((e) => [e.idx, e.kind, e.direction]), `${what} events`);
+        en.events.forEach((e, k) => {
+          const t = ts.events[k];
+          assert.ok(Math.abs(e.slope - t.slope) <= 1e-7 * Math.max(1, Math.abs(e.slope)) && Math.abs(e.maValue - t.maValue) <= 1e-9 * Math.max(1, Math.abs(e.maValue)), `${what} event ${k}`);
+        });
+      }
+    }
+  }
+});
+
+test("the Trend Template's grade is the TypeScript's, through the door", () => {
+  for (const s of FX) {
+    const { h, l, c } = colsOf(s);
+    const daily: trendTs.TrendBar[] = s.dates.map((time, i) => ({ time, close: c[i], high: h[i], low: l[i] }));
+    const closesOnly: trendTs.TrendBar[] = daily.map(({ time, close }) => ({ time, close }));
+    for (const frame of ["daily", "weekly", "monthly"] as const) {
+      for (const bars of [daily, closesOnly]) {
+        const fb = trendTs.toFrameBars(bars, frame);
+        for (const end of [fb.length, Math.floor(fb.length * 0.6), 30]) {
+          const part = fb.slice(0, end);
+          for (const rs of [null, 85]) {
+            const [ts, en] = bothWays(() => C.gradeTrendTemplate(part, frame, { ...trendTs.TREND_TEMPLATE_DEFAULTS, slopeMonths: 2 }, rs));
+            assert.deepEqual(en, ts, `${s.name} ${frame} ${bars === daily ? "" : "closes "}to ${end}, rs ${rs}`);
+          }
+        }
+      }
+    }
   }
 });

@@ -12,6 +12,7 @@ import { weeklyDownsamplePrices } from "@/lib/weeklyDownsample";
 import { buildFiringInfo, type FiringInfo } from "@/lib/screenFiring";
 import { loadSignalSeries, inputMetricOf } from "@/lib/signalSeries";
 import { isHourlyFrequency, loadHourlyOhlc } from "@/lib/hourlyBars";
+import { harsiCompute } from "@/lib/engine/charts";
 
 const getBasketOhlc = getBasketOhlcFn as any;
 const weeklyDownsampleD = weeklyDownsamplePrices as any;
@@ -417,9 +418,7 @@ export async function harsiScreenFiring(
   p: { candleSmoothing: number | null; rsiSmoothed: any; stochFit: any },
 ): Promise<FiringInfo | null> {
   const { candleSmoothing, rsiSmoothed, stochFit } = p;
-  const harsiModule: any = await import("@/lib/harsi" as any);
-  const computeHarsi = harsiModule.harsiCompute ?? harsiModule.c ?? harsiModule.default;
-  const ind = computeHarsi(data.closes, data.highs, data.lows, {
+  const ind = harsiCompute(data.closes, data.highs, data.lows, {
     candleLength: screen.candleLength, candleSmoothing: screen.candleSmoothing ?? candleSmoothing,
     rsiLength: screen.rsiLength, rsiSmoothed, stochLength: screen.stochLength,
     smoothK: screen.smoothK, smoothD: screen.smoothD, stochFit,

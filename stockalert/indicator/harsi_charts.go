@@ -99,14 +99,16 @@ func chartsHARSIColors(line []float64) []float64 {
 			prev = v
 			continue
 		}
+		first := math.IsNaN(haO)
 		nextO := (prev + v) / 2
-		if !math.IsNaN(haO) {
+		if !first {
 			nextO = (haO + haC) / 2
 		}
-		haO, haC = nextO, (prev+math.Max(prev, v)+math.Min(prev, v)+v)/4
-		if haC > haO {
+		haO, haC = nextO, (prev+max(prev, v)+min(prev, v)+v)/4
+		// The first candle's open and close are both (prev + v) / 2: a tie, whatever the last digit says.
+		if !first && haC > haO {
 			color = 1
-		} else if haC < haO {
+		} else if !first && haC < haO {
 			color = 0
 		}
 		out[i] = color
@@ -199,23 +201,19 @@ func chartsHARSIStoch(data *OHLCV, stochLength, candleSmoothing, smoothK, smooth
 	if stochLength < 1 || n < stochLength+2 {
 		return k, d
 	}
-	haO, haH, haL, haC := make([]float64, n), make([]float64, n), make([]float64, n), make([]float64, n)
-	for i := 0; i < n; i++ {
-		open := data.Close[i]
-		if i > 0 {
-			open = data.Close[i-1]
+	_, haH, haL, haC := chartsHACandles(data, candleSmoothing)
+	return chartsHARSIStochOn(haH, haL, haC, stochLength, smoothK, smoothD)
+}
+
+// chartsHARSIStochOn is chartsHARSIStoch on candles already built (harsi_charts, the research pages' whole HARSI).
+func chartsHARSIStochOn(haH, haL, haC []float64, stochLength, smoothK, smoothD int) (k, d []float64) {
+	n := len(haC)
+	if stochLength < 1 || n < stochLength+2 {
+		k, d = make([]float64, n), make([]float64, n)
+		for i := range k {
+			k[i], d[i] = math.NaN(), math.NaN()
 		}
-		haC[i] = (open + data.High[i] + data.Low[i] + data.Close[i]) / 4
-		if i == 0 {
-			haO[i] = (open + data.Close[i]) / 2
-		} else {
-			haO[i] = (haO[i-1] + haC[i-1]) / 2
-		}
-		haH[i] = math.Max(data.High[i], math.Max(haO[i], haC[i]))
-		haL[i] = math.Min(data.Low[i], math.Min(haO[i], haC[i]))
-	}
-	if candleSmoothing > 1 {
-		haH, haL, haC = chartsEMA(haH, candleSmoothing), chartsEMA(haL, candleSmoothing), chartsEMA(haC, candleSmoothing)
+		return k, d
 	}
 	gaps := nanCounts(haH)
 	gapsL := nanCounts(haL)

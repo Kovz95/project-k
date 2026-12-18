@@ -5,7 +5,9 @@
 // the scan view and Pair Math draw the alerts' numbers.
 //
 // The research pages compute through it too (step 4): the arrays at the end keep the names and shapes of the copies they
-// replaced (lib/rsi, maEngine's series, gap analysis' ATR).
+// replaced (lib/rsi, maEngine's series, gap analysis' ATR), and the research-only indicators (part 2: TVA, HARSI's price
+// candles and live weekly RSI, the candle colours of a line, MA Slope's whole reading, the Trend Template's grade) come
+// from the engine's record functions (stockalert/indicator/research.go), several lines a call, each read when first used.
 //
 // Charts turns the engine on for its thread once it has started (chartsEngine(true), main.tsx); the research workers do
 // (./worker), and so do viz's server jobs (server/engine.ts engineOnNode). Until then, and in a thread that doesn't (Pair
@@ -19,7 +21,7 @@ import * as ts from "../indicators";
 import * as quant from "../quantIndicators";
 import * as candle from "../candleIndicators";
 import * as macdSr from "../macdSrLevels";
-import { computeMaSlopeSeries as tsMaSlopeSeries, defaultMaSlopeParams } from "../maSlope";
+import { computeMaSlopeSeries as tsMaSlopeSeries, defaultMaSlopeParams, type InflectionEvent, type MaSlopeParams, type MaSlopeSeries } from "../maSlope";
 import * as maTs from "../maEngine";
 import { computeMaByType as tsMaByType, type MaOptions, type MaType } from "../maEngine";
 import { wilderRSI as tsWilderRSI } from "../rsi";
@@ -27,6 +29,7 @@ import * as harsiTs from "../harsi";
 import * as harsiAlertTs from "../harsiAlert";
 import * as resp from "../responseAnalog";
 import * as trend from "../trendTemplate";
+import * as tvaTs from "../tva";
 import type { AutocorrSource, DataPoint, OhlcBar } from "../indicators";
 
 export type { DataPoint, OhlcBar };
@@ -62,7 +65,7 @@ function run(expr: string, input: EngineBars | Float64Array): Float64Array | nul
   }
 }
 /** A record function's rows (engineRecords), or null when the engine refused it. */
-function records(expr: string, bars: EngineBars, extra?: ArrayLike<number>): { width: number; rows: Float64Array } | null {
+function records(expr: string, bars: EngineBars | Float64Array, extra?: ArrayLike<number>): { width: number; rows: Float64Array } | null {
   try {
     return engineRecords(expr, bars, extra);
   } catch (e) {
@@ -793,21 +796,38 @@ function nullable(n: number, v: Float64Array | null, from = 0): (number | null)[
 /** A whole number of bars, 0 allowed (the alert HARSI's smoothing). */
 const count = (x: number): string => String(Math.max(0, Math.round(Number.isFinite(x) ? x : 0)));
 
-/** Charts' HARSI (lib/harsi harsiCompute, same arguments): its RSI line, %K and %D, from harsi_charts_rsi, _k and _d.
- *  The price Heikin-Ashi candles harsiCompute also gives are the research pages' (step 4), not drawn on Charts. */
-export function harsiCompute(closes: number[], highs: number[], lows: number[], opts: Record<string, any> = {}): Pick<harsiTs.HarsiOutput, "rsi" | "stochK" | "stochD"> {
+/** Charts' HARSI (lib/harsi harsiCompute, same arguments): its RSI line (and signal, the same), %K and %D, the
+ *  registry's harsi_charts_rsi, _k and _d, and the price Heikin-Ashi candles the research pages read (haOpen, haHigh,
+ *  haLow, haClose, and values = haClose − haOpen; step 4 part 2). All of them come from one engine call, harsi_charts,
+ *  made when the first is read: apart, the four calls built the candles four times and cost the HARSI optimizer three
+ *  times the TypeScript's single pass. */
+export function harsiCompute(closes: number[], highs: number[], lows: number[], opts: Record<string, any> = {}): harsiTs.HarsiOutput {
   if (!chartsOnEngine()) return harsiTs.harsiCompute(closes, highs, lows, opts);
   const { candleLength = 14, candleSmoothing = 1, rsiLength = 7, rsiSmoothed = true, stochLength = 14, smoothK = 3, smoothD = 3, stochFit = 80 } = opts;
   const n = closes.length;
   // As harsiCompute: nothing at all on fewer bars than its longest length and two.
-  if (n < Math.max(candleLength, rsiLength, stochLength) + 2) return { rsi: [], stochK: [], stochD: [] };
-  const bars = everyBar(n, (i) => closes[i], (i) => highs[i], (i) => lows[i]);
-  const cs = int(candleSmoothing), stoch = `stoch_length=${int(stochLength)}, smooth_k=${int(smoothK)}, candle_smoothing=${cs}`;
-  return {
-    rsi: nullable(n, run(`harsi_charts_rsi(timeperiod=${int(rsiLength)}, candle_smoothing=${cs}, scale=${num(stochFit)}, rsi_type='${rsiSmoothed ? "wilder" : "simple"}')`, bars)),
-    stochK: nullable(n, run(`harsi_charts_k(${stoch})`, bars)),
-    stochD: nullable(n, run(`harsi_charts_d(${stoch}, smooth_d=${int(smoothD)})`, bars)),
-  };
+  if (n < Math.max(candleLength, rsiLength, stochLength) + 2) return { values: [], signal: [], haClose: [], haOpen: [], haHigh: [], haLow: [], rsi: [], stochK: [], stochD: [] };
+  const expr = `harsi_charts(timeperiod=${int(rsiLength)}, candle_smoothing=${int(candleSmoothing)}, scale=${num(stochFit)}, ` +
+    `rsi_type='${rsiSmoothed ? "wilder" : "simple"}', stoch_length=${int(stochLength)}, smooth_k=${int(smoothK)}, smooth_d=${int(smoothD)})`;
+  let all: (number | null)[][] | null = null;
+  let body: (number | null)[] | null = null;
+  const lines = (): (number | null)[][] => (all ??= barColumns(n, records(expr, everyBar(n, (i) => closes[i], (i) => (highs ?? closes)[i], (i) => (lows ?? closes)[i]))));
+  const col = (k: number) => () => lines()[k] ?? none(n);
+  const lazy = (get: () => (number | null)[]): PropertyDescriptor => ({ enumerable: true, configurable: true, get });
+  return Object.defineProperties({} as harsiTs.HarsiOutput, {
+    rsi: lazy(col(0)),
+    signal: lazy(col(0)),
+    stochK: lazy(col(1)),
+    stochD: lazy(col(2)),
+    haOpen: lazy(col(3)),
+    haHigh: lazy(col(4)),
+    haLow: lazy(col(5)),
+    haClose: lazy(col(6)),
+    values: lazy(() => (body ??= col(6)().map((c, i) => {
+      const o = col(3)()[i];
+      return c === null || o === null ? null : c - o;
+    }))),
+  });
 }
 
 /** "HARSI (alert version)" (lib/harsiAlert harsiAlert): the engine's own HARSI, harsi_open, _high, _low and _close
@@ -1123,4 +1143,135 @@ export function stochSeries(h: number[], l: number[], c: number[], kPeriod = 14,
   const a = `(${int(kPeriod)}, ${int(slowing)}, ${int(dPeriod)})`;
   const bars = hlcBars(h, l, c);
   return { k: nullable(n, n ? run(`stoch_k${a}`, bars) : null), d: nullable(n, n ? run(`stoch_d${a}`, bars) : null) };
+}
+
+// ── The research pages' own indicators (step 4 part 2) ──────────────────────
+//
+// What only the research pages computed, each now one engine record function (stockalert/indicator/research.go): one
+// row a bar, several lines of one computation. The shapes are the TypeScript's they replaced, which stays the
+// fallback, as Charts' does.
+
+/** A record function's rows as `width` columns of n: null where the engine has no reading (`keep` keeps an infinity),
+ *  and every column empty when it refused. */
+function barColumns(n: number, r: { width: number; rows: Float64Array } | null, keep = false): (number | null)[][] {
+  if (!r || r.width === 0) return [none(n)];
+  const cols = Array.from({ length: r.width }, () => none(n));
+  if (r.rows.length < r.width * n) return cols;
+  for (let i = 0; i < n; i++) {
+    for (let k = 0; k < r.width; k++) {
+      const v = r.rows[i * r.width + k];
+      if (keep ? !Number.isNaN(v) : Number.isFinite(v)) cols[k][i] = v;
+    }
+  }
+  return cols;
+}
+
+/** The colour of Heikin-Ashi candles drawn on a line itself (lib/harsi harsiCandleColors): 1 green, 0 red, null before
+ *  the line has two values; a tie keeps the colour. line_ha_colors. */
+export function harsiCandleColors(line: (number | null)[]): (0 | 1 | null)[] {
+  if (!chartsOnEngine()) return harsiTs.harsiCandleColors(line);
+  const n = line.length;
+  if (!n) return [];
+  const v = f64(n, (i) => {
+    const x = line[i];
+    return x !== null && Number.isFinite(x) ? x : NaN;
+  });
+  return barColumns(n, records("line_ha_colors", v))[0] as (0 | 1 | null)[];
+}
+
+/** HARSI's RSI (raw, 0–100) on a longer frame's bar still in progress, on each shorter bar (lib/harsi harsiLiveRsi, the
+ *  HARSI deciles' live week): `periodOfBar` numbers each bar's period, as weeklyBarsFromDaily's weekOfBar.
+ *  harsi_charts_rsi_live, with no reading where the price is frozen (E1), as harsi_charts_rsi on the periods' bars. */
+export function harsiLiveRsi(closes: number[], highs: number[], lows: number[], periodOfBar: ArrayLike<number>, period: number): (number | null)[] {
+  if (!chartsOnEngine()) return harsiTs.harsiLiveRsi(closes, highs, lows, periodOfBar, period);
+  const n = closes.length;
+  if (!n) return [];
+  const bars: EngineBars = { open: f64(n, (i) => closes[i]), high: f64(n, (i) => highs[i]), low: f64(n, (i) => lows[i]), close: f64(n, (i) => closes[i]), volume: new Float64Array(n) };
+  return barColumns(n, records(`harsi_charts_rsi_live(timeperiod=${int(period)})`, bars, Float64Array.from(periodOfBar)))[0];
+}
+
+/** The TVA optimizer's oscillator (lib/tva tvaCompute, same arguments and shape): tva. */
+export function tvaCompute(input: tvaTs.TvaInput): tvaTs.TvaOutput;
+export function tvaCompute(closes: number[], volumes: number[], p1?: number, p2?: number, p3?: number): tvaTs.TvaOutput;
+export function tvaCompute(closesOrInput: number[] | tvaTs.TvaInput, volumes?: number[], p1?: number, p2?: number, p3?: number): tvaTs.TvaOutput {
+  if (!chartsOnEngine()) return Array.isArray(closesOrInput) ? tvaTs.tvaCompute(closesOrInput, volumes ?? [], p1, p2, p3) : tvaTs.tvaCompute(closesOrInput);
+  const closes = Array.isArray(closesOrInput) ? closesOrInput : closesOrInput.closes;
+  const vols: number[] = (Array.isArray(closesOrInput) ? volumes : closesOrInput.volumes) ?? [];
+  const length: number = Array.isArray(closesOrInput) ? p1 ?? 15 : closesOrInput.period ?? 15;
+  const smo: number = Array.isArray(closesOrInput) ? p2 ?? 3 : closesOrInput.smo ?? 3;
+  const mult: number = Array.isArray(closesOrInput) ? p3 ?? 5 : closesOrInput.mult ?? 5;
+  const n = closes.length;
+  // As tvaCompute: nothing at all on fewer bars than the length and two, or without a volume a bar.
+  if (n < length + 2 || vols.length !== n) return { values: [], signal: [], os_raw: [], os: [], bullPressure: [], bearPressure: [], a: [], b: [] };
+  const c = f64(n, (i) => closes[i]);
+  const bars: EngineBars = { open: c, high: c, low: c, close: c, volume: f64(n, (i) => vols[i]) };
+  // A smoothing of 1 or less is no smoothing (the engine reads it so); 0 is sent as 1.
+  const r = records(`tva(length=${int(length)}, smo=${int(smo)}, mult=${num(mult)})`, bars);
+  if (!r || r.width !== 6) return { values: [], signal: [], os_raw: [], os: [], bullPressure: [], bearPressure: [], a: [], b: [] };
+  // Each line is made from the rows when first read: the optimizer's regime signal reads one of the six.
+  const cols: ((number | null)[] | undefined)[] = [];
+  const col = (k: number) => () => (cols[k] ??= rowColumn(n, r, k));
+  const lazy = (get: () => (number | null)[]): PropertyDescriptor => ({ enumerable: true, configurable: true, get });
+  return Object.defineProperties({} as tvaTs.TvaOutput, {
+    values: lazy(col(1)), signal: lazy(col(1)), os_raw: lazy(col(0)), os: lazy(col(1)),
+    a: lazy(col(2)), b: lazy(col(3)), bullPressure: lazy(col(4)), bearPressure: lazy(col(5)),
+  });
+}
+
+/** Column k of a record's rows, one per bar: null where there is no reading. */
+function rowColumn(n: number, r: { width: number; rows: Float64Array }, k: number): (number | null)[] {
+  const out = new Array<number | null>(n);
+  for (let i = 0, j = k; i < n; i++, j += r.width) {
+    const v = r.rows[j];
+    out[i] = Number.isFinite(v) ? v : null;
+  }
+  return out;
+}
+
+/** The MA Slope engine's whole reading (lib/maSlope computeMaSlopeSeries, same arguments and shape): the average, its
+ *  normalised slope, the slope's change, and its turns, in one call, ma_slope_series. */
+export function computeMaSlopeSeries(closes: number[], params: MaSlopeParams, opts?: { highs?: number[]; lows?: number[] }): MaSlopeSeries {
+  if (!chartsOnEngine()) return tsMaSlopeSeries(closes, params, opts);
+  const n = closes.length;
+  const bars = everyBar(n, (i) => closes[i], opts?.highs ? (i) => opts.highs![i] : undefined, opts?.lows ? (i) => opts.lows![i] : undefined);
+  const expr = `ma_slope_series(period=${int(params.period)}, ma_type='${params.maType}', slope_lookback=${int(params.slopeLookback)}, ` +
+    `measure='${params.measure}', normalization='${params.normalization}', threshold_mode='${params.thresholdMode}', ` +
+    `threshold_k=${num(params.thresholdK)}, t_crit=${num(params.tCrit)}, confirm_bars=${int(params.confirmBars)}, ` +
+    `min_bars_between=${count(params.minBarsBetween)}, detect_curvature=${params.detectCurvature ? "True" : "False"}, ` +
+    `trend_filter='${params.trendFilter ?? "off"}')`;
+  const r = n ? records(expr, bars) : null;
+  const [ma, slope, curvature, flags] = r ? barColumns(n, r) : [none(n), none(n), none(n), none(n)];
+  const events: InflectionEvent[] = [];
+  const at = (idx: number, direction: "up" | "down", kind: "slope" | "curvature") =>
+    events.push({ idx, direction, kind, slope: slope[idx] ?? 0, maValue: ma[idx] ?? 0 });
+  // In the TypeScript's order: by bar, a curvature turn before a slope turn.
+  for (let i = 0; i < n; i++) {
+    const f = flags?.[i] ?? 0;
+    if (!f) continue;
+    if (f & 4) at(i, "up", "curvature");
+    if (f & 8) at(i, "down", "curvature");
+    if (f & 1) at(i, "up", "slope");
+    if (f & 2) at(i, "down", "slope");
+  }
+  return { ma, slope, curvature, events, warmupIdx: slope.findIndex((v) => v !== null) };
+}
+
+/** Grade the last bar of `bars` against the Trend Template (lib/trendTemplate gradeTrendTemplate, same arguments): its
+ *  averages and 52-week range are the engine's, trend_template_parts, the numbers trend_template counts. */
+export function gradeTrendTemplate(bars: trend.TrendBar[], frame: trend.TrendFrame, params: trend.TrendTemplateParams = trend.TREND_TEMPLATE_DEFAULTS, rs: number | null = null): trend.TrendGrade {
+  if (!chartsOnEngine() || !bars.length) return trend.gradeTrendTemplate(bars, frame, params, rs);
+  const n = bars.length;
+  const closes = bars.map((b) => b.close);
+  const usesHighLow = bars.every((b) => Number.isFinite(b.high) && Number.isFinite(b.low));
+  // Without a high and low on every bar it reads the closes, as Charts' does: the engine is sent the gaps.
+  const c = f64(n, (i) => closes[i]);
+  const b: EngineBars = { open: c, close: c, volume: new Float64Array(n), high: f64(n, (i) => bars[i].high ?? NaN), low: f64(n, (i) => bars[i].low ?? NaN) };
+  const [fast, mid, slow, low52, high52] = barColumns(n, records(`trend_template_parts(frame='${frame}')`, b), true);
+  return trend.gradeTrendTemplateOn({
+    closes,
+    highs: usesHighLow ? bars.map((x) => x.high as number) : closes,
+    lows: usesHighLow ? bars.map((x) => x.low as number) : closes,
+    fast, mid: mid ?? none(n), slow: slow ?? none(n), low52: low52 ?? none(n), high52: high52 ?? none(n),
+    usesHighLow,
+  }, bars, frame, params, rs);
 }

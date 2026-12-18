@@ -176,15 +176,21 @@ export function toFrameBars(bars: TrendBar[], frame: TrendFrame): TrendBar[] {
   return downsampleOhlc(ohlc as any, frame).map((b: any) => ({ time: b.time, close: b.close, high: b.high, low: b.low }));
 }
 
-interface Series {
+/** What the grade reads on each bar. The door (lib/engine/charts gradeTrendTemplate) fills it from the engine's
+ *  trend_template_parts, with the 52-week low and high; without them the grade scans for them itself. */
+export interface TrendSeries {
   closes: number[];
   highs: number[];
   lows: number[];
   fast: (number | null)[];
   mid: (number | null)[];
   slow: (number | null)[];
+  /** The 52-week low and high, null before a full year. */
+  low52?: (number | null)[];
+  high52?: (number | null)[];
   usesHighLow: boolean;
 }
+type Series = TrendSeries;
 
 function prepare(bars: TrendBar[], spec: TrendFrameSpec): Series {
   const closes = bars.map((b) => b.close);
@@ -210,7 +216,10 @@ function priceChecks(s: Series, i: number, spec: TrendFrameSpec, p: TrendTemplat
   const step = spec.month * Math.max(1, Math.round(p.slopeMonths));
   const slPrev = i - step >= 0 ? s.slow[i - step] : null;
   let low52: number | null = null, high52: number | null = null;
-  if (i + 1 >= spec.year) {
+  if (s.low52 && s.high52) {
+    low52 = s.low52[i] ?? null;
+    high52 = s.high52[i] ?? null;
+  } else if (i + 1 >= spec.year) {
     low52 = Infinity; high52 = -Infinity;
     for (let k = i - spec.year + 1; k <= i; k++) { if (s.lows[k] < low52) low52 = s.lows[k]; if (s.highs[k] > high52) high52 = s.highs[k]; }
   }
@@ -243,8 +252,18 @@ export function gradeTrendTemplate(
   params: TrendTemplateParams = TREND_TEMPLATE_DEFAULTS,
   rs: number | null = null,
 ): TrendGrade {
+  return gradeTrendTemplateOn(prepare(bars, TREND_FRAMES[frame]), bars, frame, params, rs);
+}
+
+/** The grade on a series already computed (the door's, from the engine). */
+export function gradeTrendTemplateOn(
+  s: TrendSeries,
+  bars: TrendBar[],
+  frame: TrendFrame,
+  params: TrendTemplateParams = TREND_TEMPLATE_DEFAULTS,
+  rs: number | null = null,
+): TrendGrade {
   const spec = TREND_FRAMES[frame];
-  const s = prepare(bars, spec);
   const i = bars.length - 1;
   const u = frame === "daily" ? "day" : frame === "weekly" ? "week" : "month";
   const empty: TrendGrade["values"] = { close: null, maFast: null, maMid: null, maSlow: null, low52: null, high52: null, pctAboveLow: null, pctBelowHigh: null, slowSlopePct: null, monthsRising: null, rs };
