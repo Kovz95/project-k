@@ -22,8 +22,9 @@ export const DIRECTION_SPECS: JudgeSpec[] = [
   { id: "hh", weight: 0.5, sign: 1, params: { win: 10, count: 5 } },
   { id: "donch", weight: 0.5, sign: 1, params: { win: 60, tau: 5 } },
 ];
-/** Changing the recipe starts a new history: lists from two recipes are never compared. */
-export const DIRECTION_RECIPE = 1;
+/** Changing the recipe starts a new history: lists from two recipes are never compared. 2 (2026-12-18): the averages are
+ *  the alert engine's SMAs (one indicator library step 4 part 3). */
+export const DIRECTION_RECIPE = 2;
 export const DIRECTION_PARTS: { key: string; label: string; hint: string }[] = [
   { key: "mom", label: "Momentum", hint: "How far it has moved over 10, 20 and 60 bars, for how much it usually moves." },
   { key: "maTrend", label: "Averages", hint: "Which side of its 20- and 50-bar averages it is on, and which way the 50 is heading." },

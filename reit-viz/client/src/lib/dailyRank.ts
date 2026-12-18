@@ -177,13 +177,19 @@ export function normalizeSetupSpec(v: any): { spec: DailySetupSpec } | { error: 
   return { spec: { group, groupLabel: str(v.groupLabel, 120), judging, within: GROUP_LEVELS.includes(v.within) ? v.within : null, smooth, ...(v.sizes && typeof v.sizes === "object" ? { sizes: normalizeSizes(v.sizes) } : {}) } };
 }
 
+/** How Pair Rank's kernel computes, as part of every stretch: raised when its numbers change, so a stretch never mixes
+ *  lists from two. 2 (2026-12-18): its RSI, MACD and moving averages are the alert engine's (one indicator library step
+ *  4 part 3), whose RSI has no reading on a frozen ratio and whose MACD's averages start from their first SMA. */
+export const DAILY_RECIPE = 2;
+
 /** What a stretch of history shares. A change to any of it starts a new stretch, so ranks from two
  *  methods (or two groups) are never read as a stock having moved. The labels don't count. */
 export function setupHash(s: DailySetupSpec): string {
   const g = s.group.kind === "filter"
     ? { ...s.group, filters: Object.entries(s.group.filters).map(([k, v]) => [k, [...v].sort()] as const).sort((a, b) => a[0].localeCompare(b[0])) }
     : s.group;
-  const text = JSON.stringify([judgeHash(s.judging.specs, "daily", "close", MIN_BARS, s.judging.combine), s.judging.confMin, s.judging.tau, s.within, s.smooth, g]);
+  // Recipe 1's hashes had no recipe in them (its lists are kept under those).
+  const text = JSON.stringify([judgeHash(s.judging.specs, "daily", "close", MIN_BARS, s.judging.combine), s.judging.confMin, s.judging.tau, s.within, s.smooth, g, DAILY_RECIPE]);
   let h = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193); }
   return (h >>> 0).toString(16).padStart(8, "0");

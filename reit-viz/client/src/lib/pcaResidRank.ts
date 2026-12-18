@@ -11,7 +11,7 @@
 // Validate checks that with forward RAW returns and forward RESIDUAL returns (the
 // same factor weights and betas held fixed), against plain short-term reversal.
 import { jacobiEigen, sortAndSignFix, solveOLS } from "@/lib/pcaMath";
-import { spearman, neweyWestT } from "@/lib/pairRank";
+import { spearman, neweyWestT } from "@/lib/pairRankStats";
 import { monthEndIdx } from "@/lib/signalRank";
 
 export interface PRCfg {

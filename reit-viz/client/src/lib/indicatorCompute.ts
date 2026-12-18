@@ -10,16 +10,18 @@
 // Charts ("RSI on ADX") maps 1:1 onto the same numbers here.
 //
 // The built-ins Charts computes outside the registry (RSI, MACD, Stochastic,
-// ROC, ATR, Bollinger, the 12 moving averages) are wrapped directly.
+// ROC, ATR, Bollinger, the 12 moving averages) are wrapped directly, through the
+// indicator library's door (lib/engine/charts): the engine's numbers in a thread
+// where it is on, as Charts draws them.
 //
 // Worker-safe: lightweight-charts is only imported for its series-definition
 // objects (no DOM at module scope); nothing here touches window/document.
 import { ALL_REGISTRY_INDICATORS, getIndicatorDef, resolveParams, type IndicatorDef, type IndicatorParam } from "./indicatorRegistry";
 import {
-  computeRSI, computeMACD, computeStochastic, computeROC, computeATRFromOHLC, computeBollingerBands,
+  computeRSI, computeMACD, computeStochastic, computeROC, computeATRFromOHLC, computeBollingerBands, computeMaByType,
   type DataPoint, type OhlcBar,
-} from "./indicators";
-import { computeMaByType, MA_TYPES, type MaType } from "./maEngine";
+} from "./engine/charts";
+import { MA_TYPES, type MaType } from "./maEngine";
 
 export type { DataPoint, OhlcBar };
 export type LineKeyed = Record<string, DataPoint[]>;

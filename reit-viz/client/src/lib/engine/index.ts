@@ -31,6 +31,8 @@ let lineFn: LineFn | null = null;
 let io: { words: (n: number) => number; series: (textBytes: number, n: number, cols: number) => number } | null = null;
 /** vizRecordsIO, the records' way through the engine's memory; builds before it have none. */
 let recordsIO: ((textBytes: number, n: number, cols: number, extra: number, room: number) => number) | null = null;
+/** vizBatchIO, a batch's way through the engine's memory; builds before it have none. */
+let batchIO: ((textBytes: number, count: number, cols: number) => number) | null = null;
 
 /** Starts the engine in this thread from a compiled module (once; later calls return the first start). */
 export function startEngine(module: WebAssembly.Module): Promise<void> {
@@ -49,6 +51,7 @@ export function startEngine(module: WebAssembly.Module): Promise<void> {
     if (typeof ex.vizIO === "function" && typeof ex.vizSeriesIO === "function")
       io = { words: ex.vizIO as (n: number) => number, series: ex.vizSeriesIO as (t: number, n: number, c: number) => number };
     if (io && typeof ex.vizRecordsIO === "function") recordsIO = ex.vizRecordsIO as typeof recordsIO;
+    if (io && typeof ex.vizBatchIO === "function") batchIO = ex.vizBatchIO as typeof batchIO;
   })();
   return started;
 }
@@ -230,19 +233,68 @@ export const BATCH_VALUES = 1 << 19;
 /** Told of each series the engine couldn't compute (index into the batch, the engine's reason); its line is all NaN. */
 export type BatchErrors = (series: number, message: string) => void;
 
+/** batch through the engine's memory (vizBatchIO): as many whole series to a call as fit in what it keeps (IO_KEEP), so
+ *  a call's own cost, as much as a short RSI's, is paid once for them all. Fills out, and returns the series left to
+ *  vizEngineBatch: one too long for the buffer alone, and every series of a call the engine failed on (vizEngineBatch
+ *  names each one that fails). */
+function batchInMemory(expression: string, series: (EngineBars | ArrayLike<number>)[], lens: number[], cols: 1 | 5, out: Float64Array[],
+  door: NonNullable<typeof io>, call: NonNullable<typeof batchIO>, mem: WebAssembly.Memory): number[] {
+  const text = utf8.encode(expression);
+  const tw = Math.ceil(text.length / 8);
+  const left: number[] = [];
+  for (let from = 0; from < series.length; ) {
+    let to = from, total = 0;
+    while (to < series.length && tw + (to - from + 1) + (cols + 1) * (total + lens[to]) <= IO_KEEP && (cols === 5 || 4 * lens[to] <= IO_KEEP)) total += lens[to++];
+    if (to === from) {
+      left.push(from++);
+      continue;
+    }
+    const k = to - from;
+    const at = door.words(tw + k + (cols + 1) * total); // may grow the memory: views are made after it
+    new Uint8Array(mem.buffer, at, text.length).set(text);
+    const w = new Float64Array(mem.buffer, at, tw + k + cols * total);
+    let p = tw + k;
+    for (let q = from; q < to; q++) {
+      const s = series[q], n = lens[q];
+      w[tw + q - from] = n;
+      if (cols === 1) w.set(s as ArrayLike<number>, p);
+      else {
+        const b = s as EngineBars;
+        w.set(b.open, p);
+        w.set(b.high, p + n);
+        w.set(b.low, p + 2 * n);
+        w.set(b.close, p + 3 * n);
+        w.set(b.volume, p + 4 * n);
+      }
+      p += cols * n;
+    }
+    if (call(text.length, k, cols)) {
+      for (let q = from; q < to; q++) left.push(q);
+    } else {
+      const lines = new Float64Array(mem.buffer, at + (tw + k + cols * total) * 8, total);
+      let a = 0;
+      for (let q = from; q < to; q++) out[q] = lines.slice(a, (a += lens[q]));
+    }
+    from = to;
+  }
+  return left;
+}
+
 function batch(expression: string, series: (EngineBars | ArrayLike<number>)[], cols: 1 | 5, onError?: BatchErrors): Float64Array[] {
   if (!batchFn) throw new Error("the engine isn't started: await engineReady() first");
   const lens = series.map((s) => ("close" in s ? s.close.length : s.length));
-  const out: Float64Array[] = [];
-  for (let from = 0; from < series.length; ) {
+  const out: Float64Array[] = new Array(series.length);
+  const rest = io && batchIO && memory ? batchInMemory(expression, series, lens, cols, out, io, batchIO, memory) : series.map((_, k) => k);
+  // The rest through vizEngineBatch, in parts of BATCH_VALUES; rest[from + k] is a part's series k.
+  for (let from = 0; from < rest.length; ) {
     let to = from, values = 0;
-    while (to < series.length && (to === from || values + cols * lens[to] <= BATCH_VALUES)) values += cols * lens[to++];
-    const part = lens.slice(from, to);
+    while (to < rest.length && (to === from || values + cols * lens[rest[to]] <= BATCH_VALUES)) values += cols * lens[rest[to++]];
+    const part = rest.slice(from, to).map((k) => lens[k]);
     const total = part.reduce((a, b) => a + b, 0);
     const f = new Float64Array(cols * total);
     let at = 0;
-    for (let k = from; k < to; k++) {
-      const s = series[k], n = lens[k];
+    for (let q = from; q < to; q++) {
+      const s = series[rest[q]], n = lens[rest[q]];
       if (cols === 1) f.set(s as ArrayLike<number>, at);
       else {
         const b = s as EngineBars;
@@ -256,12 +308,12 @@ function batch(expression: string, series: (EngineBars | ArrayLike<number>)[], c
       // "series 3: …; series 7: …", numbered within this part
       const parts = err.split(/; (?=series \d+: )/).map((p) => /^series (\d+): ([\s\S]*)$/.exec(p));
       if (!onError || parts.some((m) => !m)) {
-        throw new Error(`${expression}: ${err.replace(/series (\d+)/g, (_, k) => `series ${Number(k) + from}`)}`);
+        throw new Error(`${expression}: ${err.replace(/series (\d+)/g, (_, k) => `series ${rest[from + Number(k)]}`)}`);
       }
-      for (const m of parts) onError(Number(m![1]) + from, m![2]);
+      for (const m of parts) onError(rest[from + Number(m![1])], m![2]);
     }
     at = 0;
-    for (const n of part) out.push(res.subarray(at, (at += n)));
+    for (let q = from; q < to; q++) out[rest[q]] = res.subarray(at, (at += lens[rest[q]]));
     from = to;
   }
   return out;

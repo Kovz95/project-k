@@ -12,7 +12,7 @@
 // had finished by t. Today's list: stocks with a live pick, ranked by that record.
 // Validate (cross-sectional): does ranking by the record predict the next h bars?
 // Pure — detection runs in workers/signalRank.worker.ts.
-import { spearman, neweyWestT } from "@/lib/pairRank";
+import { spearman, neweyWestT } from "@/lib/pairRankStats";
 
 export interface SRCfg {
   /** Holding horizon in bars. */

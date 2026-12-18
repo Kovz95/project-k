@@ -16,7 +16,7 @@
 //
 // A bar the engine has no reading for (an indicator's warm-up, or a window whose price hasn't moved: E1) is left out of
 // the line, as the TypeScript left out its own warm-up. Settings the engine refuses give no line (logged once).
-import { engineRecords, engineSeries, engineStarted, type EngineBars } from "./index";
+import { engineBatchCloses, engineRecords, engineSeries, engineStarted, type EngineBars } from "./index";
 import * as ts from "../indicators";
 import * as quant from "../quantIndicators";
 import * as candle from "../candleIndicators";
@@ -1332,4 +1332,51 @@ export function gradeTrendTemplate(bars: trend.TrendBar[], frame: trend.TrendFra
     fast, mid: mid ?? none(n), slow: slow ?? none(n), low52: low52 ?? none(n), high52: high52 ?? none(n),
     usesHighLow,
   }, bars, frame, params, rs);
+}
+
+// ── Pair Rank's kernel (step 4 part 3) ───────────────────────────────────────
+
+/** A reading Pair Rank's judges take from the engine, on a pair's log ratio: its RSI, its MACD histogram, or an SMA. */
+export type KernelRead =
+  | { kind: "rsi"; len: number }
+  | { kind: "macdHist"; fast: number; slow: number; signal: number }
+  | { kind: "sma"; len: number };
+
+/** The engine's words for a kernel reading. */
+export function kernelExpr(r: KernelRead): string {
+  switch (r.kind) {
+    case "rsi": return `rsi(timeperiod=${int(r.len)})`;
+    case "sma": return `sma(timeperiod=${int(r.len)})`;
+    case "macdHist": return `macd_histogram(fast_period=${int(r.fast)}, slow_period=${int(r.slow)}, signal_period=${int(r.signal)})`;
+  }
+}
+
+/** A kernel reading's line on each of many series (Pair Rank's pairs), NaN where there is none: the engine's, in as few
+ *  calls as fit (engineBatchCloses through its memory), when the engine is on in this thread, else Charts' TypeScript.
+ *  A series the engine can't read (too short for the period) is all NaN, as the TypeScript leaves it empty. */
+export function kernelLines(r: KernelRead, xs: Float64Array[]): Float64Array[] {
+  if (!xs.length) return [];
+  if (chartsOnEngine()) {
+    const expr = kernelExpr(r);
+    try {
+      return engineBatchCloses(expr, xs, () => {});
+    } catch (e) {
+      refuse(expr, e);
+    }
+  }
+  return xs.map((x) => kernelLineTs(r, x));
+}
+
+function kernelLineTs(r: KernelRead, x: Float64Array): Float64Array {
+  const n = x.length, out = new Float64Array(n).fill(Number.NaN);
+  const values = Array.from(x);
+  const put = (line: (number | null)[]) => line.forEach((v, i) => { if (v != null) out[i] = v; });
+  if (r.kind === "rsi") put(tsWilderRSI(values, r.len));
+  else if (r.kind === "sma") put(maTs.smaSeries(values, r.len));
+  else {
+    const at = new Map<string | number, number>();
+    const data = values.map((value, i) => { at.set(i, i); return { time: i as unknown as DataPoint["time"], value }; });
+    for (const p of ts.computeMACD(data, r.fast, r.slow, r.signal).histogram) out[at.get(p.time as unknown as number)!] = p.value;
+  }
+  return out;
 }

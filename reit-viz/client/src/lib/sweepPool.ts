@@ -27,6 +27,8 @@ export function untilAborted<T>(task: Promise<T>, signal?: AbortSignal): Promise
 export interface SweepPool {
   /** Worker-pool width — use as the page's dispatch concurrency. */
   size: number;
+  /** Its workers still take tasks (none failed to start or crashed, and it isn't terminated): one worth keeping. */
+  readonly healthy: boolean;
   run<T>(task: any, inline: () => Promise<T | null>, onProgress?: (msg: any) => void): Promise<T | null>;
   terminate(): void;
 }
@@ -39,6 +41,7 @@ export function createSweepPool(makeWorker: () => Worker, sizeOverride?: number)
   let broken = pool == null;
   return {
     size,
+    get healthy() { return !broken; },
     async run(task, inline, onProgress) {
       if (!broken && pool) {
         try {

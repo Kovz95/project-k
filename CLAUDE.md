@@ -387,8 +387,9 @@ trading night by comparing every pair, with each stock's own reading against cas
   trading days, 10:00 UTC for foreign names and misses), `/api/daily-ranks`. `worker.ts` runs the client's own code
   (`lib/dailyRankRun.ts`) against this server; it is a build entry in `script/build.ts`.
 - The scoring is Pair Rank's kernel (`scorePairsAtDates`). `lib/dailyRank.ts` = one day's list and
-  `setupHash`: changing the group, judging, "within" or averaging starts a new history. Sizing settings
-  (`spec.sizes`) don't. A list made live is never replaced by a rebuilt one.
+  `setupHash`: changing the group, judging, "within" or averaging starts a new history, and so does raising
+  `DAILY_RECIPE` (how a list is computed: 2 since Pair Rank moved onto the engine). Sizing settings (`spec.sizes`)
+  don't. A list made live is never replaced by a rebuilt one. The worker makes no list without the engine.
 - Other pages read a list's newest places from `/api/daily-ranks/places` (`lib/dailyPlaces.ts`): the Book's
   "Daily rank" column, and Weekly Ranks › Vs models, which joins lists to the model readings by date on the
   page (`withDaily`): never saved with them, never in the consensus, never a list from a later day.
@@ -429,7 +430,7 @@ Sequential and Combo, MACD S/R (levels, oscillator, higher timeframes) and MA Sl
 Response (with its past legs) and the Trend Template: every indicator Charts draws but HARSI MTF's deciles (research).
 Part 3 computes the Alert indicator in the browser (3a) and makes the 39 indicators only the engine had Charts' own (3b). Step 4
 part 1 puts the research pages on the door; part 2 moves the research-only indicators into Go: batch A, and batch B,
-Similar Setups' features (below).
+Similar Setups' features (below); part 3 puts Pair Rank and the ranks built on it on the engine (R1).
 - `stockalert/apps/engine_wasm` is the module: `engine.go` is portable and tested natively, `engine_js.go` is the
   browser's door.
 - `reit-viz/scripts/build-engine.mjs` builds `client/src/lib/engine/engine.wasm` and copies Go's `wasm_exec.js` (both
@@ -463,8 +464,12 @@ Similar Setups' features (below).
       before the first job.
     - A server job that reaches the door calls `engineOnNode()` (`server/engine.ts`) first: screen alerts, Setups' log,
       Vs models, and Chart says (its worker and its on-demand reading).
-    - The Pair Rank family stays on the TypeScript until part 3 (R1): `pairRank.ts`, `pairRankPipe.ts`,
-      `indicatorCompute.ts`, Pair Rank's workers, and Daily and Direction Ranks' server workers.
+    - Pair Rank (part 3, R1): its RSI, MACD and moving-average judges say what they read (`reads`) and score from the
+      engine's lines (`scoreWith`); `kernelLines` (the door) reads one indicator for many series in one engine call
+      (`vizBatchIO`), once per reading for each run of 128 pairs, and once per series for every walk-forward date (the
+      lines are causal). The judge builder's indicators (`indicatorCompute.ts`) are the door's. Daily and Direction
+      Ranks' workers make no list without the engine. Its statistics are `pairRankStats.ts` (re-exported), so the
+      threads that only aggregate don't load the engine. `judgeHash` keys users' saved overrides: never change it.
     - What stays the page's own: arithmetic on a reading (a rescale, a centring, a shift), and statistics with their
       own definitions (population-σ z-scores, correlations, trailing percentiles, returns).
     - The door reads a series as Charts does, both ways: an MA averages the values a series has (an RSI's warm-up and
@@ -532,8 +537,8 @@ Similar Setups' features (below).
   entries' `draw` and `panel` (labels, limits, line names, levels). There is no TypeScript for them: each line is the
   engine call for the instance's settings, drawn through the Alert indicator's store, and what the bars lack is
   refused with the engine's reason under the panel row (`EngineIndicatorNote`). A new engine function becomes one by
-  giving its entry a `panel`. Pair Rank's worker and Daily Ranks' server worker start the engine only when a judge
-  reads one (`pipesReadEngine`); the build copies `engine.wasm` to `dist/`, where `engineReadyNode` finds it. Where the
+  giving its entry a `panel`. Pair Rank's worker and Daily and Direction Ranks' server workers start the engine
+  (part 3); the build copies `engine.wasm` to `dist/`, where `engineReadyNode` finds it. Where the
   engine isn't on they wait for the server like the Alert indicator, so every chart that draws registry indicators puts
   `useAlertStoreRev(...)` (`lib/indicatorInstances.ts`) in its drawing effect's dependencies (`engine-indicators` fails
   on one that doesn't).

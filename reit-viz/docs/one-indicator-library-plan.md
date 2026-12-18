@@ -755,6 +755,68 @@ Also seen, not failures:
    - A call's fixed cost is about 0.15 ms against the TypeScript's next to nothing: that is the +20% on 900 bars with
      six features. Before the fixes above, Kitchen Sink was +50% to +89% and all 95 +88% to +97%.
    - Every result was the same both ways in this timing: status, matches and the 3-month median.
+
+   **Batch B on prod** (2026-12-18, after PR #96's deploy at 18:17 UTC):
+   - `what=indicators` unchanged: 108 `same` entries agree, and 255 of Charts' 317 calls are the same on every bar.
+   - A probe in Chrome ran Similar Setups (its default features, then Kitchen Sink) and the Setups Screener over its
+     universe on one name with 4,267 bars, with the engine and with `engine.wasm` blocked: each finished both ways with
+     the same rows, and nothing was written. Times on the engine, against the same probe before the release: 2,093 ms
+     (2,038), 1,991 (1,968) and 6,879 (7,151).
+   - The checker passed 167/167.
+
+   **Part 3, Pair Rank, as built** (R1):
+   - Pair Rank's RSI, MACD and moving-average judges read the engine's lines through the door: `kernelLines(read, xs)`
+     (`lib/engine/charts.ts`), one engine call per reading for many series. A judge that reads the library says what it
+     reads (`reads`: an RSI, a MACD histogram or an SMA, on the series or its last bars) and scores from those lines
+     (`scoreWith`). `scorePairChunk` asks the engine once per reading for each run of 128 pairs; `score` asks for one
+     series.
+   - The RSI and MACD judges read every walk-forward date from one line (`scoreAt`): the engine's lines are causal, so
+     the fast path is still the per-date path to the bit (`test-pair-rank-pipe`'s B1.5, and `engine-research`).
+     The moving-average judge reads its averages on the bars it uses (the fast one's window; the slow one's and
+     `slopeBars` more), every date's in one call.
+   - The batch goes through the engine's memory (`vizBatchIO`, `engine_js.go`), as a single series does, in parts that fit
+     its 512 KB; a series too long for it, and a part with an error, take the old path.
+   - The builder's built-in indicators (RSI, MACD, Stochastic, ROC, ATR, Bollinger, the moving averages) come from the
+     door (`indicatorCompute.ts`).
+   - Pair Rank's worker starts the engine like every research worker (`onEngine`). Daily Ranks' and Direction Ranks'
+     jobs start it and make no list without it: a list from Charts' TypeScript would join the engine's history.
+   - New histories: Daily Ranks' stretches carry a recipe (`DAILY_RECIPE` 2, in `setupHash`), and `DIRECTION_RECIPE` is 2.
+     Old lists are kept under their old hashes. `judgeHash`, which also keys the overrides users saved on the page, is
+     unchanged.
+   - Pair Rank's statistics and aggregation (Spearman, Newey–West, month ends, the fitted weights, the census, the
+     derived results) moved to `pairRankStats.ts`, which `pairRank.ts` re-exports: the derive worker, Rank Validate and
+     the dislocation, PCA, seasonal and attribution screens use them and don't load the engine.
+   - `engine-research` lost its last exceptions: no file takes the door's functions from Charts' TypeScript, no file
+     holds an indicator formula of its own, and no worker or job that reaches the door stays off it.
+   - Found on the way: E1's one-column check counted every bar's run, about a quarter of a registry RSI's time in
+     WebAssembly. It now compares neighbours and counts only where two are equal: the same runs, bit for bit
+     (`window_test.go`'s "as registered" cases and `TestFrozenRunIsTheList`).
+
+   **Part 3's check.** Main's kernel against the branch's (engine on), on the fixture's legs (its three names, the
+   cent-priced and frozen series, a leg listed twice, a leg starting 120 bars late), for the three close presets,
+   Direction Ranks' recipe and odd settings: today's scores and every month end's in the walk-forward. 3,360 cases,
+   2,829 identical. The rest are all explained:
+   - 390 judge parts and 13 totals: MACD's averages start from their first SMA, as TA-Lib's do, not from the first bar.
+     The largest part moved by 0.047, in the first year of a series; the 13 totals moved by one or two float32 steps.
+   - 128: E1. A ratio that never moves (a leg listed twice) has no RSI, where Pair Rank read 50: the judge abstains, so
+     only the confidence changes.
+   - No RSI or moving average changed anywhere else: the engine's RSI is Pair Rank's step for step, and its SMA on a
+     window is the window's mean.
+
+   **Part 3 against G1.** In Node, main's kernel against the engine's, on random walks. The ranking (per pair, best of
+   several rounds) and the walk-forward (every month end of the record):
+
+   | Preset | ranking, 900 bars | ranking, 2,500 bars | walk-forward, 900 bars | walk-forward, 2,500 bars |
+   |---|---|---|---|---|
+   | trend | +40% | +17% | +69% | +38% |
+   | reversion | +75% | +62% | −38% | −58% |
+   | breakout | −3% | −20% | −72% | −88% |
+
+   - A pair costs 15 to 90 µs either way. Each engine call costs a few microseconds that the TypeScript doesn't pay,
+     and the engine's RSI alone costs about 8 ns a bar in WebAssembly (TA-Lib's three divisions a bar).
+   - The walk-forward reads each line once for every date. Main read the RSI and MACD again at each date.
+   - Reversion's ranking is over G1's 25% in the kernel. The page's run is the kernel plus loading prices, building
+     panels and aggregating, measured on prod below.
 5. **→ one-price-source step 5** (Charts' candles gain volume, and the volume indicators turn on).
 6. **Charts-only tools into Go:** §3.3. This replaces the gaps plan's steps 4–6: the same tools, one copy each.
 7. **→ one-price-source steps 6–7.**

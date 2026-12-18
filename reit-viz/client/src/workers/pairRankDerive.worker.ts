@@ -5,7 +5,7 @@
 //   in:  { type: "derive", n, s, conf, groups, legs, aggregation, tau, confMin }
 //   out: { type: "derived", core }, { type: "censusProgress", fraction }, { type: "census", census }
 //        { type: "error", error }
-import { deriveResult, triangleCensusBits, type VerdictMatrix } from "@/lib/pairRank";
+import { deriveResult, triangleCensusBits, type VerdictMatrix } from "@/lib/pairRankStats";
 
 const post = (msg: unknown) => (self as any).postMessage(msg);
 

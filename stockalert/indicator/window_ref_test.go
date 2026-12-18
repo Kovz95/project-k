@@ -1185,3 +1185,82 @@ func refHighest(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 func refLowest(data *OHLCV, params map[string]interface{}) ([]float64, error) {
 	return refRollingExtreme(resolveInput(data, params), max(paramInt(params, "length", 14), 1), false), nil
 }
+
+// refFrozen is noReadingWhenFrozen as it was, on the list of counts, with the registry's rule for name.
+func refFrozen(name string, fn IndicatorFunc) IndicatorFunc {
+	rule := frozenRules[name]
+	return func(data *OHLCV, params map[string]interface{}) ([]float64, error) {
+		v, err := fn(data, params)
+		if err != nil || len(v) != data.Len() {
+			return v, err
+		}
+		window := max(rule.window(params), 2)
+		run := refFrozenRun(rule.inputs, data, params)
+		var out []float64
+		for i, r := range run {
+			if r >= window && !math.IsNaN(v[i]) {
+				if out == nil {
+					out = make([]float64, len(v))
+					copy(out, v)
+				}
+				out[i] = math.NaN()
+			}
+		}
+		if out == nil {
+			return v, nil
+		}
+		return out, nil
+	}
+}
+
+// refFrozenRun is frozenRun as it was: the counts in a list.
+func refFrozenRun(inputs frozenInputs, data *OHLCV, params map[string]interface{}) []int {
+	var cols [][]float64
+	switch inputs {
+	case frozenInput:
+		cols = [][]float64{resolveInput(data, params)}
+	case frozenHL:
+		cols = [][]float64{data.High, data.Low}
+	case frozenHLC:
+		cols = [][]float64{data.High, data.Low, data.Close}
+	case frozenOHLC:
+		cols = [][]float64{data.Open, data.High, data.Low, data.Close}
+	case frozenZeroVolume:
+		cols = [][]float64{data.Volume}
+	}
+	n := data.Len()
+	run := make([]int, n)
+	for i := 0; i < n; i++ {
+		ok := true
+		for _, c := range cols {
+			if i >= len(c) || math.IsNaN(c[i]) || (inputs == frozenZeroVolume && c[i] != 0) {
+				ok = false
+				break
+			}
+		}
+		switch {
+		case !ok:
+			run[i] = 0
+		case inputs == frozenZeroVolume:
+			run[i] = 1
+			if i > 0 && run[i-1] > 0 {
+				run[i] = run[i-1] + 1
+			}
+		default:
+			run[i] = 1
+			if i > 0 && run[i-1] > 0 {
+				same := true
+				for _, c := range cols {
+					if c[i] != c[i-1] {
+						same = false
+						break
+					}
+				}
+				if same {
+					run[i] = run[i-1] + 1
+				}
+			}
+		}
+	}
+	return run
+}

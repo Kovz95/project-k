@@ -14,7 +14,12 @@
 //        { type: "validate", payload: ValidatePayload }   (walk-forward; emits progress)
 //   out: { type: "result", result: ChunkResult | ValidateResult }
 //        { type: "error", error }
+//
+// The kernel's RSI, MACD and moving-average judges and the builder's indicators read the alert engine (one indicator
+// library step 4 part 3): onEngine starts it here before the first job, as in every research worker.
 import { scorePairChunk, scorePairsAtDates, type ChunkPayload, type ValidatePayload, type JudgeDef, type JudgeSpec } from "@/lib/pairRank";
+import { onEngine } from "@/lib/engine/worker";
+import { chartsOnEngine } from "@/lib/engine/charts";
 
 let catalogPromise: Promise<Record<string, JudgeDef>> | null = null;
 function loadCatalog(): Promise<Record<string, JudgeDef>> {
@@ -32,20 +37,7 @@ function loadPipes() {
   return pipePromise;
 }
 
-// The engine, for a pipe that reads one of its own indicators (lib/engineIndicators): started in this worker once, and
-// only then. Without it those lines would be empty, so a failed start is the run's error.
-let enginePromise: Promise<void> | null = null;
-function startEngine(): Promise<void> {
-  if (!enginePromise) {
-    enginePromise = import("@/lib/engine/browser").then((m) => m.engineReady()).catch((err) => {
-      enginePromise = null;
-      throw new Error(`a judge reads one of the alert engine's indicators, and the engine didn't start in this worker: ${err?.message ?? err}`);
-    });
-  }
-  return enginePromise;
-}
-
-self.onmessage = async (e: MessageEvent) => {
+self.onmessage = onEngine(async (e: MessageEvent) => {
   const msg = e.data;
   if (!msg || (msg.type !== "run" && msg.type !== "validate")) return;
   try {
@@ -55,7 +47,8 @@ self.onmessage = async (e: MessageEvent) => {
     let extra: Record<string, JudgeDef> | undefined = needsCatalog ? { ...(await loadCatalog()) } : undefined;
     if (needsPipes) {
       const pipes = await loadPipes();
-      if (pipes.pipesReadEngine(specs)) await startEngine();
+      // A pipe on one of the engine's own indicators (lib/engineIndicators) has no line without it: the run's error.
+      if (pipes.pipesReadEngine(specs) && !chartsOnEngine()) throw new Error("a judge reads one of the alert engine's indicators, and the engine didn't start in this worker");
       extra = { ...(extra ?? {}), ...pipes.pipeJudgesFor(specs) };
     }
     const result = msg.type === "validate"
@@ -65,4 +58,4 @@ self.onmessage = async (e: MessageEvent) => {
   } catch (err: any) {
     (self as any).postMessage({ type: "error", error: err?.message ?? String(err) });
   }
-};
+});
