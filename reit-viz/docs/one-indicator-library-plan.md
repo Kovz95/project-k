@@ -525,7 +525,7 @@ Also seen, not failures:
          - Nothing was written. The checker passed 167/167 after each deploy.
 4. **Research pages onto `lib/engine`,** in three parts. **Check:** each page's results before and after. A difference
    that isn't E's is a bug, found before merging.
-   - **Part 1, the research copies** (built 2026-12-18, PR #93):
+   - **Part 1, the research copies** (live 2026-12-18 14:16 UTC, PRs #93 and #94):
      - Research code takes every indicator from the door (`lib/engine/charts`): about 70 files. Private copies went
        from the Evaluator panel, the Signal Engine Analyzer, the combo, MA, Z-score, RSI and stochastic sweeps, the
        range engine, the oscillators and the correlation maths, among others; `computeMa.ts` is deleted.
@@ -599,6 +599,21 @@ Also seen, not failures:
      - The Oscillators page computes each Stochastic once per period and smoothings, not once per threshold pair.
    - **Probing a page with workers:** Puppeteer's request interception stalls a module worker's imports. A probe that
      opens a research page leaves interception off.
+
+   **Part 1 on prod** (2026-12-18, after PR #94's deploy at 14:16 UTC):
+   - `what=indicators` before and after: unchanged. 108 `same` entries agree. Of Charts' 317 calls, 254 are the same
+     on every bar, and the rest are warm-ups, E1 or listed.
+   - A probe in Chrome ran MA Cross, the Z Optimizer, the SlowStoch optimizer and Oscillators on one name with 4,266
+     bars, once with the engine and once with `engine.wasm` blocked:
+     - Each finished with results both ways, and its first rows were identical.
+     - With the engine, every research worker had it: 3 of 3. Before the release it was 0 of 3.
+     - Blocked, the page and each worker said so and computed with the TypeScript.
+     - The server computed an on-demand Chart says reading, and its log has no "didn't start" line.
+     - Nothing was written.
+   - The Z Optimizer on one name, four runs each way, timed in the page: about 95 ms on the engine, 70 on the
+     TypeScript. Its pool starts a new worker for each run, and the engine starts in about 30 ms there. Over a
+     universe the start is paid once per worker.
+   - The checker passed 167/167.
 5. **→ one-price-source step 5** (Charts' candles gain volume, and the volume indicators turn on).
 6. **Charts-only tools into Go:** §3.3. This replaces the gaps plan's steps 4–6: the same tools, one copy each.
 7. **→ one-price-source steps 6–7.**
