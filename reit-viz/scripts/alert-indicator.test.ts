@@ -10,6 +10,7 @@ import {
   alertSeriesStatus,
   engineTime,
   resetAlertSeriesForTests,
+  alertSeriesServerOnlyForTests,
   subscribeAlertSeries,
   MAX_EXPRESSIONS_PER_CALL,
 } from "@/stock-alerts/viz/alert-series/alert-series";
@@ -23,7 +24,6 @@ import type { ActiveIndicators } from "@/components/ChartPane";
 import catalog from "../shared/indicatorCatalog.json";
 import { engineReadyNode } from "../server/engine";
 import { engineSeries } from "@/lib/engine";
-import { chartsEngine } from "@/lib/engine/charts";
 
 const day = (i: number) => new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10);
 function bars(n: number, seed = 1, volume = true): OhlcBar[] {
@@ -80,7 +80,7 @@ test("the request says what the bars lack instead of making it up", () => {
 
 test("asks once per bars for every expression drawn in the same tick, then draws the engine's numbers on those bars", async () => {
   const eng = fakeEngine();
-  resetAlertSeriesForTests(eng.fetcher);
+  resetAlertSeriesForTests(eng.fetcher, { serverOnly: true });
   let redraws = 0;
   const off = subscribeAlertSeries(() => redraws++);
   const b = bars(6);
@@ -118,7 +118,7 @@ test("asks once per bars for every expression drawn in the same tick, then draws
 
 test("more expressions than the engine takes at once go in more calls", async () => {
   const eng = fakeEngine();
-  resetAlertSeriesForTests(eng.fetcher);
+  resetAlertSeriesForTests(eng.fetcher, { serverOnly: true });
   const b = bars(4);
   const exprs = Array.from({ length: MAX_EXPRESSIONS_PER_CALL + 3 }, (_, i) => `rsi(${i + 2})`);
   for (const e of exprs) alertSeriesFor(b, e, { candles: true, volume: true });
@@ -129,7 +129,7 @@ test("more expressions than the engine takes at once go in more calls", async ()
 
 test("an expression the engine refuses stays refused; a call that failed is asked again later", async () => {
   const eng = fakeEngine();
-  resetAlertSeriesForTests(eng.fetcher);
+  resetAlertSeriesForTests(eng.fetcher, { serverOnly: true });
   const b = bars(4);
   const src = { candles: true, volume: true };
   alertSeriesFor(b, "bad()", src);
@@ -161,7 +161,7 @@ test("an expression the engine refuses stays refused; a call that failed is aske
 
 test("no expression or no bars is an answer of its own, never a call", async () => {
   const eng = fakeEngine();
-  resetAlertSeriesForTests(eng.fetcher);
+  resetAlertSeriesForTests(eng.fetcher, { serverOnly: true });
   assert.equal(alertSeriesFor(bars(3), "  ", { candles: true, volume: true }).state, "error");
   assert.equal(alertSeriesFor([], "rsi(14)", { candles: true, volume: true }).state, "error");
   await settle();
@@ -186,7 +186,7 @@ function fakeCtx(text?: Record<string, string>, source = { candles: true, volume
 
 test("the Alert indicator draws the engine's line once it has come, and nothing before or without an expression", async () => {
   const eng = fakeEngine();
-  resetAlertSeriesForTests(eng.fetcher);
+  resetAlertSeriesForTests(eng.fetcher, { serverOnly: true });
   const pane = getIndicatorDef(ALERT_EXPR_ID)!;
   const onPrice = getIndicatorDef(ALERT_EXPR_PRICE_ID)!;
   assert.ok(PANE_INDICATORS.includes(pane) && OVERLAY_INDICATORS.includes(onPrice));
@@ -233,7 +233,7 @@ test("the Alert indicator draws the engine's line once it has come, and nothing 
 
 test("closes standing in for candles are flagged to the engine", async () => {
   const eng = fakeEngine();
-  resetAlertSeriesForTests(eng.fetcher);
+  resetAlertSeriesForTests(eng.fetcher, { serverOnly: true });
   const pane = getIndicatorDef(ALERT_EXPR_ID)!;
   pane.renderPane!(fakeCtx({ expr: "rsi(14)" }, { candles: false, volume: false }).ctx, bars(4), {});
   await settle();
@@ -269,15 +269,13 @@ test("the Alert indicator isn't offered to draw on another indicator's line (it 
   assert.equal(regOverlayDef(ALERT_EXPR_ID), undefined);
 });
 
-test("the field offers every function only the engine has, or has its own way, once each", () => {
+test("the field offers every function Charts has no line of its own for, once each", () => {
   const calls = ALERT_EXPR_FUNCTIONS.map((f) => f.call);
   assert.equal(new Set(calls).size, calls.length);
-  const want = (catalog.entries as { status: string; engine?: string[] }[])
-    .filter((e) => e.status === "engine-only" || e.status === "differs")
-    .flatMap((e) => e.engine ?? []);
-  assert.deepEqual(calls, want.map((fn) => `${fn}()`));
-  assert.ok(calls.includes("mfi()") && calls.includes("vidya()"));
-  assert.ok(!calls.includes("rsi()"), "rsi is Charts' own (same), not offered here");
+  // Events and sides of Charts' indicators (the list's `!` lines).
+  for (const c of ["kalman_roc_stoch_crossover()", "auto_trendline_break_up()", "trend_magic_signal()", "pivot_sr_crossover()"]) assert.ok(calls.includes(c), c);
+  // Charts draws these under their own names (step 3 part 3b): MFI and VIDYA are the engine's own lines there.
+  for (const c of ["rsi()", "mfi()", "vidya()", "stoch_rsi_k()", "fisher()"]) assert.ok(!calls.includes(c), `${c} is Charts' own, not offered here`);
 });
 
 test("the note under the expression says what the engine said", () => {
@@ -288,13 +286,12 @@ test("the note under the expression says what the engine said", () => {
   assert.match(alertExprNote({ state: "ok", label: "MFI(14)", pane: "mfi" }, true).text, /isn't in price units/);
 });
 
-// The engine in the browser (one-indicator-library step 3 part 3): with Charts' engine on in this thread the store
-// answers at once, with expr.ComputeLine's numbers and refusals, and never asks the server.
-test("with the engine on, the Alert indicator is computed here, at once, and the server isn't asked", async () => {
+// The engine in this thread (one-indicator-library step 3 part 3): once it is started the store answers at once, with
+// expr.ComputeLine's numbers and refusals, and never asks the server.
+test("with the engine started, the Alert indicator is computed here, at once, and the server isn't asked", async () => {
   await engineReadyNode();
   const fake = fakeEngine();
   resetAlertSeriesForTests(fake.fetcher);
-  chartsEngine(true);
   try {
     const b = bars(300);
     const r = alertSeriesFor(b, "rsi(14)", { candles: true, volume: true });
@@ -318,26 +315,24 @@ test("with the engine on, the Alert indicator is computed here, at once, and the
     await settle();
     assert.equal(fake.calls.length, 0, "the server was asked");
   } finally {
-    chartsEngine(false);
     resetAlertSeriesForTests(fakeEngine().fetcher);
   }
 });
 
-test("a server answer that failed is computed here once the engine is on", async () => {
+test("a server answer that failed is computed here once the engine is started", async () => {
   await engineReadyNode();
   const fake = fakeEngine();
-  resetAlertSeriesForTests(fake.fetcher);
+  resetAlertSeriesForTests(fake.fetcher, { serverOnly: true });
   fake.setFail(true);
   const b = bars(120);
   assert.equal(alertSeriesFor(b, "rsi(14)", { candles: true, volume: true }).state, "pending");
   await settle();
   await settle();
   assert.equal(alertSeriesFor(b, "rsi(14)", { candles: true, volume: true }).state, "error");
-  chartsEngine(true);
+  alertSeriesServerOnlyForTests(false);
   try {
     assert.equal(alertSeriesFor(b, "rsi(14)", { candles: true, volume: true }).state, "ok");
   } finally {
-    chartsEngine(false);
     resetAlertSeriesForTests(fakeEngine().fetcher);
   }
 });

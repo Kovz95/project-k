@@ -27,6 +27,7 @@ import { computeMacdSr, macdSrLevelsAt } from "@/lib/macdSrLevels";
 import { computeTDSequential } from "@/lib/quantIndicators";
 import { harsiAlert, HARSI_ALERT_MA_TYPES } from "@/lib/harsiAlert";
 import { ratioCandles } from "@/lib/ratioCandles";
+import { engineReadyNode } from "../server/engine";
 // Types only: importing the bridge's script would run its own --write.
 import type { FixtureSeries } from "./condition-bridge-fixture";
 
@@ -241,6 +242,49 @@ const CUSTOM: Record<string, (bars: OhlcBar[], expr: string) => Custom> = {
 const MA = (n: number) => (t: string) => `${t}(${n})`;
 const MA_TYPES = ["sma", "ema", "wma", "dema", "tema", "kama", "alma", "lsma", "slsma", "hma", "frama", "t3"];
 /** Each entry at its usual settings and one other. */
+/** The engine's own indicators' cases, by list entry. */
+const ENGINE_CASES: Record<string, string[]> = {
+  linear_reg: ["linear_reg(14)", "linear_reg(timeperiod=30)"],
+  rma: ["rma(14)", "rma(30)"],
+  trima: ["trima(20)", "trima(11)"],
+  vwma: ["vwma(20)", "vwma(period=10)"],
+  zlema: ["zlema(20)", "zlema(9)"],
+  vidya: ["vidya(14)", "vidya(30)"],
+  mcginley: ["mcginley(14)", "mcginley(25)"],
+  kalman_ma: ["kalman()", "kalman(sharp=40, k_period=0.5)"],
+  mom: ["mom(10)", "mom(21)"],
+  stoch_rsi: ["stoch_rsi_k(14)", "stoch_rsi_d(14)", "stoch_rsi_k(21, fast_k_period=7)", "stoch_rsi_d(21, fast_k_period=7, fast_d_period=5)"],
+  cmo: ["cmo(14)", "cmo(9)"],
+  mfi: ["mfi(14)", "mfi(10)"],
+  trix: ["trix(15)", "trix(9)"],
+  ppo: ["ppo(12, 26)", "ppo(fast_period=5, slow_period=35)"],
+  ult_osc: ["ult_osc(7, 14, 28)", "ult_osc(period1=5, period2=10, period3=20)"],
+  fisher: ["fisher(9)", "fisher(9, type='trigger')", "fisher(14)"],
+  connors_rsi: ["connors_rsi(3, 2, 100)", "connors_rsi(rsi_period=5, streak_period=3, rank_period=50)"],
+  ewo: ["ewo()", "ewo(sma1_length=8, sma2_length=21, source='HL2', use_percent=False)"],
+  coppock: ["coppock(10, 14, 11)", "coppock(wma_period=8, roc1=12, roc2=9)"],
+  elder_ray: ["elder_bull(13)", "elder_bear(13)", "elder_bull(period=21)"],
+  klinger: ["klinger(34, 55, 13)", "klinger_signal(34, 55, 13)", "klinger_signal(fast=20, slow=40, signal=9)"],
+  kalman_roc_stoch: ["kalman_roc_stoch()", "kalman_roc_stoch(ma_type='EMA', smooth_len=8, kal_src='HLC3', roc_len=5)"],
+  obv_macd: ["obv_macd()", "obv_macd(ma_type='EMA', ma_len=12, window_len=20)"],
+  my_smoothed_rsi: ["my_smoothed_rsi(14)", "my_smoothed_rsi(21, smooth=5)"],
+  trend_magic: ["trend_magic()", "trend_magic(cci_period=14, atr_multiplier=2, atr_period=10, price_type='HLC')"],
+  ma_slopes: ["slope_sma(timeperiod=20)", "slope_ema(timeperiod=50)", "slope_hma(timeperiod=14)"],
+  linear_reg_slope: ["linear_reg_slope(14)", "linear_reg_slope(30)"],
+  natr: ["natr(14)", "natr(7)"],
+  stddev: ["stddev(20)", "stddev(10, 2)"],
+  anchored_vwap: ["anchored_vwap()"],
+  volume_ratio: ["volume_ratio(20)", "volume_ratio(50)"],
+  ad: ["ad()"],
+  cmf: ["cmf(20)", "cmf(10)"],
+  chaikin_osc: ["chaikin_osc(3, 10)", "chaikin_osc(fast=5, slow=20)"],
+  rolling_median: ["rolling_median(20)", "rolling_median(timeperiod=50)"],
+  mad: ["mad(20)", "mad(timeperiod=10)"],
+  ma_spread_zscore: ["ma_spread_zscore()", "ma_spread_zscore(ma_length=50, ma_type='EMA', use_percent=True, spread_mean_window=100)"],
+  pivot_sr: ["pivot_sr()", "pivot_sr_proximity()", "pivot_sr(left_bars=3, right_bars=3, buffer_percent=1)", "pivot_sr_proximity(left_bars=3, right_bars=3, proximity_threshold=2)"],
+  auto_trendlines: ["auto_trendline_upper()", "auto_trendline_lower()", "auto_trendline_upper(length=14)"],
+};
+
 export const CASES: { id: string; expression: string }[] = [
   ...MA_TYPES.flatMap((t) => [MA(20), MA(37)].map((f) => ({ id: t, expression: f(t) }))),
   ...["rsi(14)", "rsi(9)"].map((expression) => ({ id: "rsi", expression })),
@@ -338,6 +382,9 @@ export const CASES: { id: string; expression: string }[] = [
   ...["vwap(20)", "vwap(10)"].map((expression) => ({ id: "vwap", expression })),
   ...["ma_distance_pct(200, ma_type='SMA')", "ma_distance_pct(50)", "ma_distance_pct(50, sign='signed')", "ma_distance_pct(200, ma_type='SMA', sign='signed')"].map((expression) => ({ id: "ma_distance", expression })),
   ...["hist_vol(timeperiod=21)", "hist_vol(timeperiod=63)", "hist_vol(21, 52)", "hist_vol(timeperiod=63, annual=12)"].map((expression) => ({ id: "hist_vol", expression })),
+  // The engine's own indicators on Charts (one-indicator-library step 3 part 3b): drawn by the engine, so these prove
+  // the round trip, an alert's call → Charts' settings → the call Charts' indicator sends, at defaults and not.
+  ...Object.entries(ENGINE_CASES).flatMap(([id, exprs]) => exprs.map((expression) => ({ id, expression }))),
 ];
 
 /** The pair as a Charts pair pane's indicators read it (lib/ratioCandles). */
@@ -455,6 +502,8 @@ export const readParity = (): ParityFixture => JSON.parse(fs.readFileSync(FIXTUR
 export const bridgeSeries = (): FixtureSeries[] => JSON.parse(fs.readFileSync(path.resolve(path.dirname(FIXTURE), "viz_parity.json"), "utf8")).series;
 
 if (process.argv.includes("--write")) {
+  // The engine's own indicators draw only where the engine is started (Charts' main thread, or here).
+  await engineReadyNode();
   fs.writeFileSync(FIXTURE, serialise(buildFixture(bridgeSeries())));
   console.log(`wrote ${FIXTURE}`);
 }

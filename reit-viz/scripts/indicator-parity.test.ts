@@ -14,8 +14,10 @@ import { atrLine, candlesUnder, indicatorBars, obvLine, periodVolume, sourceNote
 import { downsampleOhlc } from "@/lib/chartFrequency";
 import { resampleIndicatorBars } from "@/lib/indicatorRegistry";
 import { computeTDSequential } from "@/lib/quantIndicators";
+import { engineReadyNode } from "../server/engine";
 
-test("indicator_parity.json is what Charts' code computes today", () => {
+test("indicator_parity.json is what Charts' code computes today", async () => {
+  await engineReadyNode();
   const want = serialise(buildFixture(bridgeSeries()));
   const have = fs.readFileSync(FIXTURE, "utf8").replace(/\r\n/g, "\n");
   if (have === want) return;

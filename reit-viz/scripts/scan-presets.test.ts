@@ -36,6 +36,7 @@ const DATA: Pick<ScanChartData, "series" | "conditions"> = {
     line("macd_signal(12,26,9)", "macd"),
     line("volume_ratio(20)", "volume_ratio"),
     line("obv", "obv"),
+    line("trend_magic_signal", "trend_magic_signal"),
   ],
   conditions: [
     trace("rsi(14)[-1] < 30", ["rsi(14)"]),
@@ -46,6 +47,7 @@ const DATA: Pick<ScanChartData, "series" | "conditions"> = {
     trace("macd_line(12, 26, 9)[-1] > macd_signal(12, 26, 9)[-1]", ["macd_line(12,26,9)", "macd_signal(12,26,9)"]),
     trace("volume_ratio(20)[-1] > 1.5", ["volume_ratio(20)"]),
     trace("obv()[-1] > 0", ["obv"]),
+    trace("trend_magic_signal()[-1] > 0", ["trend_magic_signal"]),
   ],
 };
 
@@ -65,20 +67,22 @@ test("what Charts draws the same is carried as its own indicator; the rest stay 
   assert.deepEqual(getInstances(p.indicators, "macd").map((i) => i.params), [{ fast: 12, slow: 26, signal: 9 }]);
   assert.deepEqual(getMaLines(p.indicators, "sma").map((l) => l.p), [50]);
   assert.deepEqual(getMaLines(p.indicators, "hma").map((l) => l.p), [20]);
-  assert.deepEqual(Object.keys(p.linked).sort(), ["harsi_charts_rsi(14)", "hma(20)", "macd_line(12,26,9)", "macd_signal(12,26,9)", "rsi(14)", "sma(50)"]);
+  assert.deepEqual(Object.keys(p.linked).sort(), ["harsi_charts_rsi(14)", "hma(20)", "macd_line(12,26,9)", "macd_signal(12,26,9)", "rsi(14)", "sma(50)", "volume_ratio(20)"]);
+  // Volume Ratio is Charts' own since one-indicator-library step 3 part 3b (the engine draws it there).
+  assert.deepEqual(getInstances(p.indicators, "volume_ratio").map((i) => i.params), [{ period: 20 }]);
   // The numbers the conditions compare with, on the carried indicators' own panes.
-  assert.deepEqual(p.indicators.subLevels, { "rsi#s1": [30], "harsi#s2": [0] });
-  // OBV is a running total, so Charts' level isn't the scan's; the weekly EMA is read from weekly bars; volume ratio
-  // has no Charts indicator.
+  assert.deepEqual(p.indicators.subLevels, { "rsi#s1": [30], "harsi#s2": [0], "volume_ratio#s4": [1.5] });
+  // OBV is a running total, so Charts' level isn't the scan's; the weekly EMA is read from weekly bars; Trend Magic's
+  // side has no line on Charts (its indicator draws the line it reads).
   const why = Object.fromEntries(p.engineLines.map((l) => [l.line.label, l.why]));
-  assert.deepEqual(Object.keys(why).sort(), ["ema(20)_weekly", "obv", "volume_ratio(20)"]);
+  assert.deepEqual(Object.keys(why).sort(), ["ema(20)_weekly", "obv", "trend_magic_signal"]);
   assert.match(why["obv"], /running total/);
   assert.match(why["ema(20)_weekly"], /weekly bars/);
-  assert.match(why["volume_ratio(20)"], /no indicator/);
+  assert.match(why["trend_magic_signal"], /its side/);
   assert.ok(!p.presets.some((x) => x.name === "obv"), "a line whose numbers aren't the scan's is never added");
   // The engine's own lines off the candles go in panes of their own, with their levels.
-  assert.deepEqual(p.supplied.map((s) => [s.key, s.lines.map((l) => l.label), s.levels]), [["volume_ratio", ["volume_ratio(20)"], [1.5]], ["obv", ["obv"], [0]]]);
-  assert.deepEqual(p.supplied[0].lines[0].data, [
+  assert.deepEqual(p.supplied.map((s) => [s.key, s.lines.map((l) => l.label), s.levels]), [["obv", ["obv"], [0]], ["trend_magic_signal", ["trend_magic_signal"], [0]]]);
+  assert.deepEqual(p.supplied[1].lines[0].data, [
     { time: "2026-12-10", value: 1 },
     { time: "2026-12-11", value: 2 },
     { time: "2026-12-14", value: 3 },
@@ -205,19 +209,25 @@ test("every condition Add Alert offers: an indicator is carried exactly when the
   // Persistence since its second; Regression Slope and Residual, Hurst, Half-Life and Autocorrelation since its third; Percentile Bands, the
   // engine's percentile, since its fourth; Trend Template and Fractional Difference since its fifth; Historical
   // Volatility, TD REI, TD Sequential, TDST and % from MA since the indicator-gaps plan's step 1 gave each side the
-  // other's form).
+  // other's form; and since one-indicator-library step 3 part 3b, every indicator only the engine had, drawn by it).
   assert.deepEqual([...carried].sort(), [
-    "builtin:atr", "builtin:bollinger", "builtin:macd", "builtin:roc", "builtin:rsi", "builtin:vwap",
-    "ma:alma", "ma:dema", "ma:ema", "ma:frama", "ma:hma", "ma:kama", "ma:lsma", "ma:sma", "ma:t3", "ma:tema", "ma:wma",
-    "registry:adx", "registry:aroon", "registry:autocorr", "registry:bbpctb", "registry:bbwidth", "registry:cci",
-    "registry:choppiness", "registry:demarker", "registry:donchian", "registry:drawdown", "registry:effratio",
-    "registry:entropy", "registry:fracdiff", "registry:halflife", "registry:harsi", "registry:harsialert",
-    "registry:hurst", "registry:ichimoku", "registry:indresp", "registry:iqrpos", "registry:keltner",
-    "registry:kurtosis", "registry:macdsr", "registry:madist", "registry:maslope", "registry:minmax", "registry:pctlbands",
-    "registry:pctldisp", "registry:pctrank", "registry:persistence", "registry:psar", "registry:rankroc",
-    "registry:realizedvol", "registry:regresid", "registry:regslope", "registry:robustz", "registry:skew", "registry:slowstoch",
-    "registry:supertrend", "registry:tdcombo", "registry:tdrei", "registry:tdseq", "registry:tdst", "registry:trendtpl", "registry:ttmsqueeze", "registry:vhf",
-    "registry:vortex", "registry:williamsr", "registry:winsorz",
+    "builtin:atr", "builtin:bollinger", "builtin:macd", "builtin:roc", "builtin:rsi", "builtin:vwap", "ma:alma",
+    "ma:dema", "ma:ema", "ma:frama", "ma:hma", "ma:kama", "ma:lsma", "ma:sma", "ma:t3", "ma:tema", "ma:wma",
+    "registry:adx", "registry:aroon", "registry:auto_trendlines", "registry:autocorr", "registry:bbpctb",
+    "registry:bbwidth", "registry:cci", "registry:chaikin_osc", "registry:choppiness", "registry:cmf", "registry:cmo",
+    "registry:connors_rsi", "registry:coppock", "registry:demarker", "registry:donchian", "registry:drawdown",
+    "registry:effratio", "registry:elder_ray", "registry:entropy", "registry:ewo", "registry:fisher",
+    "registry:fracdiff", "registry:halflife", "registry:harsi", "registry:harsialert", "registry:hurst",
+    "registry:ichimoku", "registry:indresp", "registry:iqrpos", "registry:kalman_ma", "registry:kalman_roc_stoch",
+    "registry:keltner", "registry:klinger", "registry:kurtosis", "registry:ma_spread_zscore", "registry:macdsr",
+    "registry:mad", "registry:madist", "registry:maslope", "registry:mcginley", "registry:mfi", "registry:minmax",
+    "registry:mom", "registry:obv_macd", "registry:pctlbands", "registry:pctldisp", "registry:pctrank",
+    "registry:persistence", "registry:pivot_sr", "registry:ppo", "registry:psar", "registry:rankroc",
+    "registry:realizedvol", "registry:regresid", "registry:regslope", "registry:rma", "registry:robustz",
+    "registry:rolling_median", "registry:skew", "registry:slowstoch", "registry:supertrend", "registry:tdcombo",
+    "registry:tdrei", "registry:tdseq", "registry:tdst", "registry:trend_magic", "registry:trendtpl",
+    "registry:trima", "registry:trix", "registry:ttmsqueeze", "registry:ult_osc", "registry:vhf", "registry:vidya",
+    "registry:vortex", "registry:vwma", "registry:williamsr", "registry:winsorz", "registry:zlema",
   ]);
 });
 

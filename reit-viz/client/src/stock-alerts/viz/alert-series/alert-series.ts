@@ -1,15 +1,14 @@
 // Charts' "Alert indicator" (docs/indicator-set-parity-plan.md §5 step 6): the alert engine's own series for an
 // expression, on the bars a Charts pane holds. Both ways of computing it run Go's expr.ComputeLine:
-// - the engine in the browser (docs/one-indicator-library-plan.md step 3 part 3), synchronously, when Charts' engine is
-//   on in this thread (chartsOnEngine);
+// - the engine (docs/one-indicator-library-plan.md step 3 part 3), synchronously, when it is started in this thread:
+//   the browser's main thread starts it for Charts, and a worker, a test or a script that starts it computes here too;
 // - else PriceService.ComputeSeries, through vizActions/alert-series-actions.ts. Charts' indicators draw synchronously,
 //   so this asks for a missing answer once (the expressions asked for in one tick on the same bars go in one call) and
 //   tells the panes to draw again when it arrives (useAlertSeriesRev).
 // Either way it keeps each answer by expression and bars.
 import { useSyncExternalStore } from "react";
 import type { OhlcBar } from "@/lib/indicators";
-import { engineAlertLine, type BarsLack, type EngineBars } from "@/lib/engine";
-import { chartsOnEngine } from "@/lib/engine/charts";
+import { engineAlertLine, engineStarted, type BarsLack, type EngineBars } from "@/lib/engine";
 import { computeAlertSeries, type AlertSeries, type AlertSeriesBars } from "./alert-series-actions";
 
 /** What the bars are: the stock's own candles or a line's closes standing in, and whether they carry volume. */
@@ -103,9 +102,14 @@ function engineBarsOf(bars: readonly OhlcBar[], source: AlertSource): { bars: En
   };
 }
 
-/** The answer from the engine in this thread, or null when it isn't on here (or failed): then the server is asked. */
+/** Tests: compute only on the server (the engine started in the test's thread for others stays out of it). */
+let serverOnly = false;
+
+/** The answer from the engine in this thread, or null when it isn't started here (or failed): then the server is
+ *  asked. There is no TypeScript to fall back on, so this asks whether the engine is started, not whether Charts' own
+ *  indicators are on it (chartsOnEngine). */
 function computeHere(bars: readonly OhlcBar[], expr: string, source: AlertSource): Entry | null {
-  if (!chartsOnEngine()) return null;
+  if (serverOnly || !engineStarted()) return null;
   try {
     const { bars: b, lack } = engineBarsOf(bars, source);
     const r = engineAlertLine(expr, b, lack);
@@ -123,10 +127,28 @@ function bump() {
   for (const l of [...listeners]) l();
 }
 
+// What the panel says (alertSeriesStatus) changes apart from the drawn data: the engine here answers while a chart
+// draws, which mustn't redraw the chart. Told once per task, after the draw.
+let statusRev = 0;
+const statusListeners = new Set<() => void>();
+let statusBumpScheduled = false;
+function statusBump() {
+  if (statusBumpScheduled) return;
+  statusBumpScheduled = true;
+  queueMicrotask(() => {
+    statusBumpScheduled = false;
+    statusRev++;
+    for (const l of [...statusListeners]) l();
+  });
+}
+
 function settle(key: string, expr: string, entry: Entry) {
   cache.set(key, entry);
   while (cache.size > MAX_ENTRIES) cache.delete(cache.keys().next().value as string);
-  lastByExpr.set(expr, entry.state === "ok" ? { state: "ok", label: entry.label, pane: entry.pane } : entry.state === "error" ? { state: "error", message: entry.message } : { state: "pending" });
+  const status: AlertSeriesStatus = entry.state === "ok" ? { state: "ok", label: entry.label, pane: entry.pane } : entry.state === "error" ? { state: "error", message: entry.message } : { state: "pending" };
+  const was = lastByExpr.get(expr);
+  lastByExpr.set(expr, status);
+  if (JSON.stringify(was) !== JSON.stringify(status)) statusBump();
 }
 
 function flush() {
@@ -210,9 +232,25 @@ export function useAlertSeriesRev(active: boolean): number {
   return useSyncExternalStore(active ? subscribeAlertSeries : noSubscribe, () => (active ? rev : 0), () => 0);
 }
 
-/** Tests only: answer with this instead of the alert engine, from an empty store. */
-export function resetAlertSeriesForTests(f: Fetcher): void {
+const subscribeStatus = (listener: () => void) => {
+  statusListeners.add(listener);
+  return () => statusListeners.delete(listener);
+};
+/** Rerenders when what alertSeriesStatus says changes (for the panel's notes). */
+export function useAlertSeriesStatusRev(): number {
+  return useSyncExternalStore(subscribeStatus, () => statusRev, () => 0);
+}
+
+/** Tests: whether the engine in this thread may answer (false: only the server does). */
+export function alertSeriesServerOnlyForTests(v: boolean): void {
+  serverOnly = v;
+}
+
+/** Tests only: answer with this instead of the alert engine, from an empty store (and, with serverOnly, never from the
+ *  engine in this thread). */
+export function resetAlertSeriesForTests(f: Fetcher, opts: { serverOnly?: boolean } = {}): void {
   fetcher = f;
+  serverOnly = opts.serverOnly ?? false;
   cache.clear();
   lastByExpr.clear();
   queued.clear();

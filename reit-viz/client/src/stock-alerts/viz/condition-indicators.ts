@@ -434,10 +434,14 @@ export function conditionCalls(raw: string): ConditionCall[] {
   }
   const ma = (type: string, period: number): ConditionCall => {
     const t = type.toLowerCase();
-    return { name: t, drawn: MA_SET.has(t) ? { kind: "ma", maType: t, period } : t.toUpperCase(), line: "ma", ...(catalogEntryOf(t) ? { engine: `${t}(${period})` } : {}) };
+    if (MA_SET.has(t)) return { name: t, drawn: { kind: "ma", maType: t, period }, line: "ma" };
+    // Another average the engine has (RMA, TRIMA, VWMA…), as the list draws it: Charts' own since one-indicator-library
+    // step 3 part 3b.
+    const c = callsIn(`${t}(${period})`)[0];
+    return c ? callDrawing(c) : { name: t, drawn: t.toUpperCase() };
   };
-  // "price_above_ma: 200 (SMA)", "ma_crossover: 50 > 200"
-  const price = /^price_(?:above|below|cross_above|cross_below)_ma:\s*(\d+)\s*(?:\(\s*(\w+)\s*\))?/.exec(lower);
+  // "price_above_ma: 200 (SMA)", "price_near_ma: 50 within 2 (EMA)", "ma_crossover: 50 > 200"
+  const price = /^price_(?:above|below|cross_above|cross_below|near)_ma:\s*(\d+)\s*(?:within\s*[\d.]+\s*)?(?:\(\s*(\w+)\s*\))?/.exec(lower);
   if (price) return [ma(price[2] ?? "sma", num(price[1], 200))];
   const cross = /^ma_cross(?:over|under):\s*(\d+)\s*[<>]\s*(\d+)\s*(?:\(\s*(\w+)\s*\))?/.exec(lower);
   if (cross) return [ma(cross[3] ?? "sma", num(cross[1], 50)), ma(cross[3] ?? "sma", num(cross[2], 200))];

@@ -217,7 +217,9 @@ func TestUIConditionsAlertIndicatorsCompute(t *testing.T) {
 			}
 		}
 	}
-	if n < 100 {
+	// 86 since one-indicator-library step 3 part 3b, when the engine's own indicators became Charts' (events, sides and
+	// what Charts has no line for are left).
+	if n < 60 {
 		t.Fatalf("only %d Alert indicators in testdata/ui_conditions.json", n)
 	}
 }

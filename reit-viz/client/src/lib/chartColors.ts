@@ -277,4 +277,10 @@ export const INDICATOR_COLORS = {
   harsi_ref: 'rgba(148, 163, 184, 0.35)',
   // HARSI (alert version): the engine's own; the candles, RSI line and guides share HARSI's colours
   harsia_ma: '#a78bfa',
+  // The alert engine's own indicators (lib/engineIndicators): two lines in a pane, two on the candles, and the levels
+  engine_line1: '#22d3ee',
+  engine_line2: '#f59e0b',
+  engine_price1: '#c084fc',
+  engine_price2: '#34d399',
+  engine_ref: 'rgba(148, 163, 184, 0.45)',
 };

@@ -1,6 +1,7 @@
 import { build as esbuild } from "esbuild";
 import { build as viteBuild } from "vite";
-import { rm, readFile } from "fs/promises";
+import { rm, readFile, copyFile } from "fs/promises";
+import { existsSync } from "fs";
 
 // server deps to bundle to reduce openat(2) syscalls
 // which helps cold start times
@@ -167,6 +168,11 @@ async function buildAll() {
     minify: true,
     logLevel: "info",
   });
+
+  // The alert engine for the server's threads (server/engine.ts looks for dist/engine.wasm): Daily Ranks' worker starts
+  // it when a list's judge reads one of the engine's own indicators (docs/one-indicator-library-plan.md step 3 part 3b).
+  if (existsSync("client/src/lib/engine/engine.wasm")) await copyFile("client/src/lib/engine/engine.wasm", "dist/engine.wasm");
+  else console.warn("no client/src/lib/engine/engine.wasm (scripts/build-engine.mjs): the server's threads can't start the engine");
 }
 
 buildAll().catch((err) => {

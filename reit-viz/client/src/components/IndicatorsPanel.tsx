@@ -70,6 +70,8 @@ import { Hinted, HintExplainer } from "@/components/Hinted";
 import "@/lib/hints/indicatorsPanel";
 import { indHint } from "@/lib/hints/indicatorsPanel";
 import { AlertExprField } from "@/stock-alerts/viz/alert-series/AlertExprField";
+import { EngineIndicatorNote } from "@/stock-alerts/viz/alert-series/EngineIndicatorNote";
+import { engineLinesOf } from "@/lib/engineIndicators";
 
 // ── Indicator sets: named ActiveIndicators snapshots, server-synced ──────
 // Saved from whichever pane is selected; applying writes the whole set onto
@@ -737,6 +739,13 @@ export function InstanceRows({
                 {instanceLabel(indKey, inst)}
               </span>
             </div>
+            {(() => {
+              // The engine's own indicators: why a line isn't drawn, in the engine's words.
+              const lines = engineLinesOf(indKey);
+              if (!lines) return null;
+              const p = Object.fromEntries(params.map((x) => [x.key, paramValue(inst, x.key, x.default)]));
+              return <EngineIndicatorNote lines={lines} params={p} testid={`inst-engine-note-${indKey}-${i}`} />;
+            })()}
             {textParams?.map((tp) => (
               <AlertExprField
                 key={tp.key}

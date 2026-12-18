@@ -74,6 +74,8 @@ type drawSetting struct {
 	keywords []string
 	read     bool // read by the engine: a Charts setting (params), or a value Charts can only draw at (require)
 	only     string
+	// A pick's other choices: the values that show it is read (a word another() makes up would read as the default).
+	choices []string
 }
 
 func settingsOf(t *testing.T, id string, m map[string][]interface{}, read bool) []drawSetting {
@@ -123,6 +125,12 @@ func literal(v interface{}) string {
 		return strconv.FormatFloat(x, 'f', -1, 64)
 	case string:
 		return "'" + x + "'"
+	case bool:
+		// A bare True or False, which the parser reads as a bool (the engine's paramBool reads nothing else).
+		if x {
+			return "True"
+		}
+		return "False"
 	}
 	return fmt.Sprint(v)
 }
@@ -130,6 +138,8 @@ func literal(v interface{}) string {
 // another is a value other than the default, of the same kind, that changes what the engine computes.
 func another(v interface{}) interface{} {
 	switch x := v.(type) {
+	case bool:
+		return !x
 	case float64:
 		if x == math.Trunc(x) {
 			return x + 3
@@ -266,7 +276,17 @@ func TestCatalogDrawReadsAsTheEngine(t *testing.T) {
 				if len(p.Map) == 0 {
 					t.Errorf("%s: %s picks from nothing", e.ID, name)
 				}
-				settings = append(settings, settingsOf(t, e.ID, map[string][]interface{}{name: p.Param}, true)...)
+				for _, s := range settingsOf(t, e.ID, map[string][]interface{}{name: p.Param}, true) {
+					if d, ok := s.def.(string); ok {
+						for choice := range p.Map {
+							if !strings.EqualFold(choice, d) {
+								s.choices = append(s.choices, choice)
+							}
+						}
+						sort.Strings(s.choices)
+					}
+					settings = append(settings, s)
+				}
 			}
 			for name, q := range own.Equal {
 				if _, ok := own.Params[q.To]; !ok {
@@ -294,6 +314,14 @@ func TestCatalogDrawReadsAsTheEngine(t *testing.T) {
 			if err != nil {
 				t.Errorf("%s: %s(): %v", e.ID, fn, err)
 				continue
+			}
+			if e.Draw.Input == nil && source == nil {
+				// An entry that says nothing of an input has functions that read none: the hand-off draws them on the
+				// stock's own bars, whatever input= the alert gives. (The highs: a series with a reading on every bar, so the
+				// evaluator doesn't start the function later, as it does on an input with a warm-up.)
+				if got, err := series(fn + "(input=High)"); err != nil || !sameSeries(base, got) {
+					t.Errorf("%s: %s reads input= (another series), but the list's draw has no input: the hand-off would draw it on the close (%v)", e.ID, fn, err)
+				}
 			}
 			if source != nil {
 				// No input is the close; another series, given by keyword or at its position, is read.
@@ -341,7 +369,16 @@ func TestCatalogDrawReadsAsTheEngine(t *testing.T) {
 					t.Errorf("%s: %s(%s=%s): %v", e.ID, fn, kw, literal(alt), err)
 					continue
 				}
-				if !sameSeries(base, want) || readOnRich(fn, kw, alt) {
+				// A pick is read when one of its other choices changes the line.
+				choiceRead := func() bool {
+					for _, choice := range s.choices {
+						if w, err := series(fmt.Sprintf("%s(%s=%s)", fn, kw, literal(choice))); err == nil && !sameSeries(base, w) {
+							return true
+						}
+					}
+					return false
+				}
+				if !sameSeries(base, want) || readOnRich(fn, kw, alt) || choiceRead() {
 					readBy[key] = true
 				} else if d, ok := s.def.(float64); ok && d == math.Trunc(d) && d > 1 {
 					// A cap (max_levels) shows only when it binds: try the smallest.
