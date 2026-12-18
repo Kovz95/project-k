@@ -25,7 +25,8 @@ name: Verify prod (signed in)
 #             action "run" compares every name again first, "server" skips the browser
 #   bars    — viz's copy of the alert price database (server/bars): what it holds, its
 #             last sync and check, counts only: reit-viz/scripts/bars-mirror-check.mjs;
-#             action "check" runs a full check first, "sync" a sync
+#             action "check" runs a full check first, "sync" a sync, "compare" compares
+#             every Global Universe name's store prices with its Yahoo cache (step 5)
 #   indicators — every engine expression of the indicator list's parity fixture on
 #             prod's bars, Charts' TypeScript against the alert engine built as
 #             WebAssembly: reit-viz/scripts/indicators-check.ts, counts only, never a
@@ -259,7 +260,7 @@ jobs:
       - name: The copy of the alert price database
         if: github.event.inputs.what == 'bars'
         env:
-          BARS_ACTION: ${{ (github.event.inputs.action == 'check' || github.event.inputs.action == 'sync') && github.event.inputs.action || '' }}
+          BARS_ACTION: ${{ (github.event.inputs.action == 'check' || github.event.inputs.action == 'sync' || github.event.inputs.action == 'compare') && github.event.inputs.action || '' }}
         run: |
           cd "$GITHUB_WORKSPACE/reit-viz"
           node scripts/bars-mirror-check.mjs "$VIZ"

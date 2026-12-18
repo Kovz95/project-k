@@ -3,7 +3,9 @@
 //   node scripts/bars-mirror-check.mjs [vizBase]
 // With the site login on, set VIZ_PASSWORD. CI runs it as verify-prod.yml what=bars.
 // BARS_ACTION=check runs a full check first and waits for it (it writes only the copy: a ticker that
-// differs is read again whole); BARS_ACTION=sync runs a sync first.
+// differs is read again whole); BARS_ACTION=sync runs a sync first. BARS_ACTION=compare (step 5) compares every
+// Global Universe name's store prices (read.ts) with its Yahoo cache, never fetching: closes and the dividend
+// adjustment, counted overall and by exchange suffix.
 // Counts only: the repository is public, so no ticker is printed. /api/kv and /api/workspaces are
 // compared before and after.
 const BASE = (process.argv[2] || "https://45-63-20-126.sslip.io").replace(/\/$/, "");
@@ -55,6 +57,31 @@ if (ACTION === "check" || ACTION === "sync") {
     if (Date.now() - t0 > 25 * 60_000) { check(`the ${ACTION} finishes within 25 minutes`, false); await finish(); }
   }
   console.log(`  the ${ACTION} took ${Math.round((Date.now() - t0) / 1000)} s`);
+}
+
+if (ACTION === "compare") {
+  const since = process.env.BARS_SINCE || "2010-01-01";
+  const t0 = Date.now();
+  let r;
+  for (;;) {
+    r = await get(`/api/bars/compare?since=${since}`);
+    if (r.status !== 202) break;
+    if (r.body?.error) break;
+    if (Date.now() - t0 > 20 * 60_000) { check("the comparison finishes within 20 minutes", false); await finish(); }
+    await sleep(10_000);
+  }
+  check("the comparison answers", r.status === 200 && r.body?.totals, `HTTP ${r.status}${r.body?.error ? `: ${String(r.body.error).slice(0, 160)}` : ""}`);
+  if (r.status === 200) {
+    const a = r.body, t = a.totals;
+    const pct = (x, n) => (n ? `${((100 * x) / n).toFixed(1)}%` : "-");
+    console.log(`  ${a.mode} mode, since ${a.since}, ${(a.ms / 1000).toFixed(0)} s: ${a.listed} listed names; ${a.noStore} not in the copy, ${a.noYahoo} with no Yahoo cache; ${t.names} compared`);
+    const line = (label, x) => `  ${label.padEnd(8)} ${String(x.names).padStart(5)} names · a day over 1% ${pct(x.anyOver1, x.names)} · over 1% of days ${pct(x.manyOver1, x.names)} · adjustment within 0.5% ${pct(x.adjWithin05, x.names)}, 0.5–2% ${pct(x.adjWithin2, x.names)}, further ${pct(x.adjFurther, x.names)}, unreadable ${x.adjUnreadable} · days only Yahoo ${x.onlyYahoo}, only store ${x.onlyStore} of ${x.sharedDays} shared`;
+    console.log(line("all", t));
+    for (const [ex, x] of Object.entries(a.byExchange).sort((p, q) => q[1].names - p[1].names)) if (x.names >= 20) console.log(line(ex, x));
+    check("most names are in the copy", a.noStore < 0.05 * a.listed, `${a.noStore} of ${a.listed} not`);
+    check("names were compared", t.names > 0.5 * a.listed, `${t.names}`);
+  }
+  await finish();
 }
 
 const b = s.body;
