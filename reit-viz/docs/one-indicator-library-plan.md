@@ -362,7 +362,7 @@ Also seen, not failures:
          titled line the same to 1e-9 on the last 150 bars; the first render 0.36 s later with the engine; nothing
          written.
 
-     **Batch B (built 2026-12-18):**
+     **Batch B (live 2026-12-18, PR #88):**
      - **Records, a second kind of answer.** MACD S/R draws a book of levels, each with the bar it is anchored to, the
        bar it starts on and the bar it ends on, which a value a bar can't carry. Go's `indicator.Records`
        (`indicator/records.go`) gives rows of numbers per call: `macd_sr_levels` writes one row per level (price,
@@ -397,6 +397,14 @@ Also seen, not failures:
        was more than 0.8 ms slower. Measured 61 or 201 times each, no batch B call was more than 0.6 ms slower. MA Slope asks the engine
        without curvature's events (`detect_curvature=False`), as Charts' TypeScript did: the slope doesn't read them,
        and they took about half its time.
+     - **Checked on prod (2026-12-18):**
+       - `what=indicators`, before and after: 249 calls, 201 the same on every bar of prod's series, the rest listed;
+       - the checker: 167/167;
+       - a Charts probe, with the engine and with its file blocked: TD Sequential, TD Combo, MACD S/R (with weekly and
+         monthly levels, removed by a close), its oscillator and MA Slope on HMA drew 41 lines both ways; the 33 titled
+         ones the same to 1e-9 on their last 150 bars, the 8 untitled (level segments, TD's carriers) the same set
+         point for point. TD's marks aren't readable from the page; `what=indicators` compares them on prod's bars. The
+         engine was on in about 0.26 s, the first render came 0.3 s later than without it, and nothing was written.
    - **Part 3:** the Alert indicator computed in the browser, and the 38 alert-only indicators in Charts' panel.
 4. **Research pages onto `lib/engine`:**
    - page by page, the 50 copies go;
