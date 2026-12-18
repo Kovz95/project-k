@@ -30,6 +30,7 @@ import * as harsiAlertTs from "../harsiAlert";
 import * as resp from "../responseAnalog";
 import * as trend from "../trendTemplate";
 import * as tvaTs from "../tva";
+import * as setupsTs from "../similarSetupsAlgorithms";
 import type { AutocorrSource, DataPoint, OhlcBar } from "../indicators";
 
 export type { DataPoint, OhlcBar };
@@ -65,9 +66,9 @@ function run(expr: string, input: EngineBars | Float64Array): Float64Array | nul
   }
 }
 /** A record function's rows (engineRecords), or null when the engine refused it. */
-function records(expr: string, bars: EngineBars | Float64Array, extra?: ArrayLike<number>): { width: number; rows: Float64Array } | null {
+function records(expr: string, bars: EngineBars | Float64Array, extra?: ArrayLike<number>, perBar?: number): { width: number; rows: Float64Array } | null {
   try {
-    return engineRecords(expr, bars, extra);
+    return engineRecords(expr, bars, extra, perBar);
   } catch (e) {
     return refuse(expr, e);
   }
@@ -1216,6 +1217,63 @@ export function tvaCompute(closesOrInput: number[] | tvaTs.TvaInput, volumes?: n
     values: lazy(col(1)), signal: lazy(col(1)), os_raw: lazy(col(0)), os: lazy(col(1)),
     a: lazy(col(2)), b: lazy(col(3)), bullPressure: lazy(col(4)), bearPressure: lazy(col(5)),
   });
+}
+
+/** The features Similar Setups computes (featureMeta's), which the engine's setup_features knows. */
+const SETUP_FEATURES = new Set(setupsTs.featureKeys);
+/** An array's values as the engine reads them: NaN where one is missing (null, undefined), or past the array's end, as
+ *  the TypeScript's arithmetic reads them. A plain loop: this runs for every ticker a screen reads. */
+function valuesOf(n: number, a: ArrayLike<number>): Float64Array {
+  const out = new Float64Array(n);
+  const m = Math.min(n, a.length);
+  for (let i = 0; i < m; i++) {
+    const v = a[i];
+    out[i] = v == null ? NaN : v;
+  }
+  for (let i = m; i < n; i++) out[i] = NaN;
+  return out;
+}
+
+/** Similar Setups' and the Setups Screener's features (lib/similarSetupsAlgorithms computeFeatures, same arguments and
+ *  shape): every feature asked for in one setup_features call, a column each. As there, a page without highs and lows
+ *  reads its closes for them, without volume zeros, and without opens its own (HARSI's (H+L+C)/3, the gap's close);
+ *  the benchmark's closes are the record's extra. */
+export function computeFeatures(input: setupsTs.FeatureComputeInput | string[], featureIds?: any): Record<string, number[]> {
+  if (!chartsOnEngine()) return setupsTs.computeFeatures(input, featureIds);
+  let ids: string[];
+  let ctx: setupsTs.FeatureComputeInput;
+  if (Array.isArray(input)) {
+    ids = input;
+    ctx = featureIds as setupsTs.FeatureComputeInput;
+  } else {
+    ctx = input;
+    ids = Array.isArray(featureIds) ? featureIds : setupsTs.featureKeys;
+  }
+  if (!ctx || !ctx.closes || ctx.closes.length === 0) return {};
+  const keys = Array.from(new Set(ids.filter((id) => SETUP_FEATURES.has(id))));
+  if (!keys.length) return {};
+  const n = ctx.closes.length;
+  const close = valuesOf(n, ctx.closes);
+  const bars: EngineBars = {
+    open: ctx.opens ? valuesOf(n, ctx.opens) : close,
+    high: ctx.highs ? valuesOf(n, ctx.highs) : close,
+    low: ctx.lows ? valuesOf(n, ctx.lows) : close,
+    close,
+    volume: ctx.volumes ? valuesOf(n, ctx.volumes) : new Float64Array(n),
+  };
+  const r = records(`setup_features(keys='${keys.join(",")}', has_open=${ctx.opens ? "True" : "False"})`, bars,
+    ctx.benchCloses ? valuesOf(n, ctx.benchCloses) : undefined, keys.length);
+  const out: Record<string, number[]> = {};
+  const ok = !!r && r.width === keys.length;
+  for (let j = 0; j < keys.length; j++) {
+    const col: number[] = new Array(n);
+    if (ok) {
+      const rows = r!.rows, w = r!.width;
+      for (let i = 0, at = j; i < n; i++, at += w) col[i] = rows[at];
+    } else col.fill(NaN); // as computeFeatures leaves a feature that throws
+    out[keys[j]] = col;
+  }
+  return out;
 }
 
 /** Column k of a record's rows, one per bar: null where there is no reading. */

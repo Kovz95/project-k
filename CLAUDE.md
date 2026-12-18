@@ -428,7 +428,8 @@ SuperTrend, SAR, Aroon, Ichimoku, TTM Squeeze, the percentile bands and the Mini
 Sequential and Combo, MACD S/R (levels, oscillator, higher timeframes) and MA Slope, and batch C both HARSIs, Indicator
 Response (with its past legs) and the Trend Template: every indicator Charts draws but HARSI MTF's deciles (research).
 Part 3 computes the Alert indicator in the browser (3a) and makes the 39 indicators only the engine had Charts' own (3b). Step 4
-part 1 puts the research pages on the door; part 2 batch A moves the research-only indicators into Go (below).
+part 1 puts the research pages on the door; part 2 moves the research-only indicators into Go: batch A, and batch B,
+Similar Setups' features (below).
 - `stockalert/apps/engine_wasm` is the module: `engine.go` is portable and tested natively, `engine_js.go` is the
   browser's door.
 - `reit-viz/scripts/build-engine.mjs` builds `client/src/lib/engine/engine.wasm` and copies Go's `wasm_exec.js` (both
@@ -477,10 +478,24 @@ part 1 puts the research pages on the door; part 2 batch A moves the research-on
     their TypeScript's names and shapes, each line made when first read. Batch A: `tvaCompute` (`tva`), `harsiCompute`'s
     price candles (`harsi_charts`, which gives the RSI, %K, %D and candles in one call, the registry's lines to the
     bit), `harsiLiveRsi` (the deciles' live week, `harsi_charts_rsi_live`), `harsiCandleColors` (`line_ha_colors`),
-    `computeMaSlopeSeries` (`ma_slope_series`) and `gradeTrendTemplate` (`trend_template_parts`). Similar Setups'
-    features are batch B. `engine-research` holds each to its TypeScript on the fixture's series; only E1 may differ.
+    `computeMaSlopeSeries` (`ma_slope_series`) and `gradeTrendTemplate` (`trend_template_parts`). `engine-research`
+    holds each to its TypeScript on the fixture's series; only E1 may differ.
+    - Batch B: Similar Setups' 95 features (`computeFeatures`, read by Similar Setups, the Setups Screener and its
+      nightly screen alerts) are one `setup_features(keys='…', has_open=…)` call, a column a feature, with the
+      benchmark's closes as `extra` (`stockalert/indicator/setup_features.go`). Each indicator a feature reads is the
+      registry's, E1 included. What the page defined its own way (returns, realised volatility, the log-price
+      regression, its Hurst, TSI, z-scores, beta and correlation with the benchmark, its HARSI and TVA) is written in Go
+      as the page wrote it. `engine-research` lists what differs:
+      - FRAMA is the engine's: the page's copy measured its second half-window wrongly;
+      - KAMA, T3, MACD, ADX, the DIs and %K are seeded as TA-Lib seeds them;
+      - next to a frozen price (E1), each with why.
+    - MFI keeps the page's 100 where a window has no money flow. Bollinger's width is 0 and its %B has no reading on a
+      frozen window.
     - `engineRecords` goes through the engine's memory (`vizRecordsIO`) as `engineSeries` does, and `Engine.Records`
-      keeps its parses.
+      keeps its parses. A caller that knows how many values a bar its rows hold says so (`perBar`): rows wider than the
+      8 a bar the memory path leaves room for were computed twice, once to find they didn't fit.
+    - A go-talib panic in a record function (bars too few for a period) is an error (`indicator.Records`): in the
+      browser it stopped the engine.
     - MA Slope's HMA, LSMA and SLSMA are the price where their whole window is one price (E1: an average of a frozen
       price is the price): their running sums' last digits otherwise turned a frozen price into turns.
     - The first Heikin-Ashi candle drawn on a line is a tie (its open and close are both the first two values'
@@ -491,7 +506,7 @@ part 1 puts the research pages on the door; part 2 batch A moves the research-on
     with why in `scripts/charts-engine-cases.ts`. Indicator Response's are proved to be its input's on each series
     (`FROM_INPUT`: Charts' own code on the engine's input draws the engine's lines). `what=indicators` runs the same comparison on prod's bars.
 - The engine's window statistics are made for WebAssembly's costs (`stockalert/indicator/window.go`): sorted windows,
-  sliding highs and lows, sums unrolled in their old order. `window_test.go` holds them to the old functions
+  sliding highs and lows (`highest` and `lowest` too), sums unrolled in their old order. `window_test.go` holds them to the old functions
   bit for bit, a zero's sign aside. A new rolling function should use them: Charts' bar is no indicator more than
   1 ms slower than its TypeScript on 2,500 bars (G1).
 - Batch A's functions in Go are `charts_draw.go` (`aroon_up` / `aroon_down`, `sar_trend`, `anchored_vwap`); the door

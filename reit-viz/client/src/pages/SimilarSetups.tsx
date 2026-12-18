@@ -29,11 +29,11 @@ import {
   algoKeys,
   featureMeta,
   featureKeys,
-  computeFeatures,
   computeTimeDim,
   timeFeatureMeta,
   dispatchAlgo,
 } from "@/lib/similarSetupsAlgorithms";
+import { computeFeatures } from "@/lib/engine/charts";
 import { fetchOhlcSeries } from "@/lib/fetchOhlcSeries";
 import MetricFeatureSlots from "@/components/MetricFeatureSlots";
 import { computeMetricFeature, isMetricFeatureKey, loadMetricCols, metricFeatureKeys, metricFeatureLabel, metricsOfFeatures, type MetricCols } from "@/lib/similarMetricFeatures";

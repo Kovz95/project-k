@@ -18,6 +18,7 @@ import * as harsiTs from "@/lib/harsi";
 import * as tvaTs from "@/lib/tva";
 import * as maSlopeTs from "@/lib/maSlope";
 import * as trendTs from "@/lib/trendTemplate";
+import * as setupsTs from "@/lib/similarSetupsAlgorithms";
 import { weeklyBarsFromDaily } from "@/lib/completedWeeks";
 import { bridgeSeries, tickSeries } from "./indicator-parity-fixture";
 
@@ -29,10 +30,11 @@ const walk = (d: string): string[] =>
     e.isDirectory() ? walk(`${d}/${e.name}`) : /\.(ts|tsx)$/.test(e.name) ? [`${d}/${e.name}`] : []);
 const CLIENT = walk("client/src");
 
-/** Charts' TypeScript, which the door falls back to: it may hold the formulas and import itself. */
-const CHARTS_TS = /^client\/src\/lib\/(?:indicators|quantIndicators|candleIndicators|maEngine|macdSrLevels|maSlope|harsi|harsiAlert|responseAnalog|trendTemplate|rsi|tva)\.ts$|^client\/src\/lib\/engine\//;
+/** Charts' TypeScript and the research pages' own (Similar Setups' features), which the door falls back to: it may hold
+ *  the formulas and import itself. */
+const CHARTS_TS = /^client\/src\/lib\/(?:indicators|quantIndicators|candleIndicators|maEngine|macdSrLevels|maSlope|harsi|harsiAlert|responseAnalog|trendTemplate|rsi|tva|similarSetupsAlgorithms)\.ts$|^client\/src\/lib\/engine\//;
 /** The same, as a module a research file imports. */
-const TS_MODULES = /^(?:\.\/|\.\.\/lib\/|@\/lib\/)(?:indicators|quantIndicators|candleIndicators|maEngine|macdSrLevels|maSlope|harsi|harsiAlert|responseAnalog|trendTemplate|rsi|tva)$/;
+const TS_MODULES = /^(?:\.\/|\.\.\/lib\/|@\/lib\/)(?:indicators|quantIndicators|candleIndicators|maEngine|macdSrLevels|maSlope|harsi|harsiAlert|responseAnalog|trendTemplate|rsi|tva|similarSetupsAlgorithms)$/;
 
 // ── Imports ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -93,7 +95,6 @@ const FORMULA_OK: Record<string, string> = {
   "client/src/lib/eventStudy.ts": "avgLoss is a study's average losing return, not an RSI",
   "client/src/lib/hints/maCrossover.ts": "help text: says how an EMA weighs its bars",
   "client/src/lib/pairRank.ts": "Pair Rank's kernel (smaAt / ema / rsiLast): onto the engine in part 3 (R1)",
-  "client/src/lib/similarSetupsAlgorithms.ts": "Similar Setups' features: into Go in part 2's batch B",
 };
 
 test("no research file computes an indicator with a copy of its own", () => {
@@ -480,5 +481,91 @@ test("the Trend Template's grade is the TypeScript's, through the door", () => {
         }
       }
     }
+  }
+});
+
+// ── Similar Setups' features (part 2, batch B) ──────────────────────────────────────────────────────────────────────
+
+/** Features whose engine indicator is seeded as TA-Lib seeds it (charts-engine-cases' CHARTS_KNOWN): they start
+ *  elsewhere and agree once the seed has faded. */
+const SETUP_SEEDED = new Set(["kamaDist50", "t3Dist50", "macd_line", "macd_signal", "macd_hist", "adx14", "plusDI14", "minusDI14", "stoch_k14"]);
+/** Features whose readings next to a frozen price (E1) differ, each with why and how many bars after one. */
+const SETUP_E1_EDGE: Record<string, { why: string; bars: number }> = {
+  stoch_k14: { why: "the Stochastic's smoothing still holds frozen bars for a few bars after one", bars: 15 },
+  stoch_d14: { why: "the same, smoothed again", bars: 15 },
+  stochRsi14: { why: "the window of a frozen price's RSI is flat", bars: 15 },
+  linreg_r2_60: { why: "a window nearly all one price: the engine's centred sums keep digits the TypeScript's lose (1e-8)", bars: 15 },
+  bbPctB20: { why: "a window nearly all one price: TA-Lib's running variance is good to about 1e-8 of the price, the deviation is that small", bars: 21 },
+  bbWidth20: { why: "the same", bars: 21 },
+};
+/** A walk to be the benchmark. */
+function benchWalk(n: number): number[] {
+  let seed = 99, c = 100;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+  return Array.from({ length: n }, () => (c *= Math.exp((rnd() - 0.5) * 0.02)));
+}
+
+test("Similar Setups' features are the TypeScript's, through the door", () => {
+  const keys = setupsTs.featureKeys;
+  assert.equal(keys.length, 95);
+  let compared = 0;
+  for (const s of FX) {
+    const { h, l, c, v } = colsOf(s);
+    const o = s.bars.map((b) => b[0]);
+    const n = c.length;
+    // A frozen price near the bar: one of the last w closes repeats the one before.
+    const frozenNear = (i: number, w: number) => { for (let j = Math.max(1, i - w + 1); j <= i; j++) if (c[j] === c[j - 1]) return true; return false; };
+    const modes: [string, setupsTs.FeatureComputeInput][] = [
+      ["every price, a benchmark", { closes: c, highs: h, lows: l, opens: o, volumes: v, benchCloses: benchWalk(n) }],
+      ["no opens", { closes: c, highs: h, lows: l, volumes: v }],
+      ["closes only", { closes: c }],
+      ["closes and volume", { closes: c, volumes: v }],
+    ];
+    for (const [mode, ctx] of modes) {
+      const [ts, en] = bothWays(() => C.computeFeatures(keys, ctx));
+      assert.deepEqual(Object.keys(en), Object.keys(ts), `${s.name} ${mode}: the features`);
+      for (const k of keys) {
+        const what = `${s.name} ${mode} ${k}`;
+        if (k === "framaDist50") continue; // below
+        if (SETUP_SEEDED.has(k)) {
+          // The last 100 bars agree to 1e-5 of the line's largest (KAMA's slow seed fades slowest).
+          let top = 1;
+          for (const a of ts[k]) if (Number.isFinite(a)) top = Math.max(top, Math.abs(a));
+          for (let i = n - 100; i < n; i++) {
+            if (s.name === "FROZEN" && !Number.isFinite(en[k][i])) continue;
+            assert.ok(Number.isFinite(ts[k][i]) && Number.isFinite(en[k][i]) && Math.abs(ts[k][i] - en[k][i]) <= 1e-5 * top, `${what}, bar ${i}: ${ts[k][i]} vs ${en[k][i]}`);
+          }
+          continue;
+        }
+        const edge = s.name === "FROZEN" ? SETUP_E1_EDGE[k]?.bars : undefined;
+        const near = (i: number) => edge !== undefined && frozenNear(i, edge);
+        sameLine(what, ts[k].map((x, i) => (near(i) ? NaN : x)), en[k].map((x, i) => (near(i) ? NaN : x)),
+          () => s.name === "FROZEN", true);
+        compared++;
+      }
+      // FRAMA is the engine's (Charts' framaSeries): Similar Setups' copy measured its second half-window over the whole
+      // window, and started 24 bars late.
+      const fr = engineSeries("frama(length=50)", { open: Float64Array.from(c), high: Float64Array.from(ctx.highs ?? c), low: Float64Array.from(ctx.lows ?? c), close: Float64Array.from(c), volume: new Float64Array(n) });
+      sameLine(`${s.name} ${mode} framaDist50`, Array.from(fr, (m, i) => (Number.isFinite(m) && m > 0 ? c[i] / m - 1 : NaN)), en.framaDist50, () => s.name === "FROZEN", true);
+    }
+  }
+  // Every feature but the seeded ones and FRAMA, bar for bar, in each series and mode.
+  assert.equal(compared, FX.length * 4 * (keys.length - SETUP_SEEDED.size - 1));
+});
+
+test("Similar Setups' features: what the TypeScript does with odd input, the door does", () => {
+  const { h, l, c, v } = colsOf(FX[0]);
+  const ctx = { closes: c, highs: h, lows: l, volumes: v };
+  for (const [what, f] of [
+    ["unknown and repeated features are left out", () => C.computeFeatures(["rsi14", "nope", "rsi14", "ret20"], ctx)],
+    ["the old argument order", () => C.computeFeatures(ctx as never, ["vol30", "cmf20"])],
+    ["every feature when none are named", () => C.computeFeatures(ctx)],
+    ["no closes", () => C.computeFeatures(["rsi14"], { closes: [] })],
+    ["a short series", () => C.computeFeatures(["rsi14", "smaDist200", "hurst100"], { closes: c.slice(0, 30) })],
+    ["a short benchmark", () => C.computeFeatures(["relStr20", "rollBeta60Bench", "ratioVsBench"], { closes: c, benchCloses: c.slice(0, 300).map((x) => x * 1.1) })],
+  ] as const) {
+    const [ts, en] = bothWays(f as () => Record<string, number[]>);
+    assert.deepEqual(Object.keys(en), Object.keys(ts), what);
+    for (const k of Object.keys(ts)) if (!SETUP_SEEDED.has(k) && k !== "framaDist50") sameLine(`${what}: ${k}`, ts[k], en[k], undefined, true);
   }
 });

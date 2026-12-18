@@ -136,12 +136,13 @@ export function engineSeries(expression: string, bars: EngineBars | ArrayLike<nu
 /**
  * A drawing with more than a value a bar, as rows of `width` numbers each: the engine's record functions
  * (stockalert/indicator/records.go), such as "macd_sr_levels(12, 26, 9, 6)", every MACD S/R level with its span. `extra`
- * is the function's own column, one value a bar, when it takes one.
+ * is the function's own column, one value a bar, when it takes one. `perBar` is how many values a bar the rows hold,
+ * when the caller knows (one row a bar of `width`): the call then goes the way they fit, and is computed once.
  */
-export function engineRecords(expression: string, bars: EngineBars | ArrayLike<number>, extra?: ArrayLike<number>): { width: number; rows: Float64Array } {
+export function engineRecords(expression: string, bars: EngineBars | ArrayLike<number>, extra?: ArrayLike<number>, perBar?: number): { width: number; rows: Float64Array } {
   if (!recordsFn) throw new Error(seriesFn ? "this engine build has no records: rebuild it (node scripts/build-engine.mjs)" : "the engine isn't started: await engineReady() first");
   if (io && recordsIO && memory) {
-    const r = recordsInMemory(expression, bars, extra, io, recordsIO, memory);
+    const r = recordsInMemory(expression, bars, extra, io, recordsIO, memory, perBar);
     if (r) return r;
   }
   const { bytes, n } = columns(bars);
@@ -153,8 +154,9 @@ export function engineRecords(expression: string, bars: EngineBars | ArrayLike<n
   return { width, rows: new Float64Array(raw.buffer, raw.byteOffset, raw.byteLength / 8) };
 }
 
-/** Rows a records call leaves room for in the engine's memory, as values a bar: the widest research record is 7. A call
- *  whose rows need more (a book of levels on a long history) is asked again through vizEngineRecords. */
+/** Rows a records call leaves room for in the engine's memory, as values a bar, when its caller doesn't say: the widest
+ *  research record is 7. A call whose rows need more (a book of levels on a long history) is asked again through
+ *  vizEngineRecords; one whose caller says they won't fit goes there first. */
 const RECORD_ROOM = 8;
 
 /** engineRecords through the engine's own memory (vizRecordsIO), as seriesInMemory does for a line: the expression, the
@@ -162,7 +164,7 @@ const RECORD_ROOM = 8;
  *  more room than it left: vizEngineRecords then. */
 function recordsInMemory(
   expression: string, bars: EngineBars | ArrayLike<number>, extra: ArrayLike<number> | undefined,
-  door: NonNullable<typeof io>, call: NonNullable<typeof recordsIO>, mem: WebAssembly.Memory,
+  door: NonNullable<typeof io>, call: NonNullable<typeof recordsIO>, mem: WebAssembly.Memory, perBar?: number,
 ): { width: number; rows: Float64Array } | null {
   const closes = !("close" in bars);
   const n = closes ? bars.length : bars.close.length;
@@ -170,7 +172,7 @@ function recordsInMemory(
   if (extra && extra.length !== n) return null;
   const cols = closes ? 1 : 5;
   const text = utf8.encode(expression);
-  const tw = Math.ceil(text.length / 8), xn = extra ? n : 0, room = RECORD_ROOM * n;
+  const tw = Math.ceil(text.length / 8), xn = extra ? n : 0, room = Math.max(1, Math.ceil(perBar ?? RECORD_ROOM)) * n;
   const words = tw + cols * n + xn + 1 + room;
   if (words > IO_KEEP || (closes && 4 * n > IO_KEEP)) return null;
   const at = door.words(words); // may grow the memory: views are made after it
