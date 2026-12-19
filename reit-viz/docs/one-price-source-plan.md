@@ -636,6 +636,30 @@ Each step follows the usual pattern:
          FMP's, and BTC's UTC-day close is within 0.03% of FMP's.
    - **Part 4, search and live quotes:** the store's listings and FMP's quotes. Yahoo then has no reader outside the
      price extension (step 6) and hourly (step 7).
+     - **What reads them:**
+       - search (`/api/yahoo-search`): the sidebar's ticker box, Charts' symbol pickers (`useYahooSearch`), and the
+         alert pages' BSE India ISIN lookup (`stock-alerts/viz/chart-symbol.ts`);
+       - live quotes (`/api/quotes/live`, Yahoo's spark endpoint): Event Lab's Sigma and Earnings pages.
+     - **FMP's batch quote** (`/api/v3/quote/A,B,…`, checked 2026-12-19) answers listings, `^VIX`, `USDJPY` and
+       `BTCUSD` alike, with `price`, `previousClose`, `timestamp` and `exchange` (NASDAQ, LSE, INDEX, FOREX, CRYPTO,
+       JPX), and leaves out a symbol it doesn't know. It has no market state.
+     - **As built** (both follow the price source switch; with it off nothing changes):
+       - Search (`server/bars/search.ts`): the alert database's listings the copy holds, and its series, matched by
+         symbol (either spelling), ISIN or name. A listing is offered under Charts' spelling (`toChartSymbol`), so a
+         pick charts from the store. Ranking is exact symbol or ISIN first, then the symbol without its suffix, a
+         symbol prefix, the name's start, a name word's start, then anything containing the query; bigger companies
+         come first on a tie. An FX rate held as `USDJPY` is offered both ways, `JPY=X` and `JPYUSD=X`.
+       - Yahoo's hits for names the copy doesn't hold follow, at most 5, tagged `source: "yahoo"`, which the sidebar
+         and the pickers show as "Yahoo": their prices still come from Yahoo through the hub, until step 8 decides
+         what happens to names outside the store. Typing a symbol as-is still works.
+       - Live quotes (`server/bars/quotes.ts`): FMP's batch quote, 100 a request, for every asked name the copy
+         holds (resolved as the price answers are: `resolveHeld`), a rate inverted where held the other way round,
+         with the listing's currency. Yahoo answers the rest, and any batch FMP refuses.
+       - Market state is worked out from viz's own session table (`shared/marketHours.ts` `statusAt`, with FMP's
+         holidays) for the quote's exchange; FX is open Sunday to Friday 17:00 New York, crypto always. An exchange
+         the table lacks gets none, and Sigma's live dot then stays off.
+       - Check: `what=bars action=source` (and `store-on`) also ask search four public queries and quote four public
+         symbols, and count which source answered.
 6. **Workbook names switch:**
    - Before it, the units and currency check: every workbook name's FMP close against the workbook's, each one that
      differs by more than units listed for you.

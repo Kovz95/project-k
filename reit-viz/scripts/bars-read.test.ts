@@ -14,7 +14,9 @@ import { BarStore } from "../server/bars/store";
 import { storePrices, storePricesOfSymbol, storeSymbolOf } from "../server/bars/read";
 import { compareRead, dividendDiff, seriesAgreement, totalsOf } from "../server/bars/compareRead";
 import { centShare, exchangeOf, fmpFactor, opinionOf, sampleSpread } from "../server/bars/thirdOpinion";
-import { isReferenceSeries, seriesSpellings, storeAnswer, sourceStats, yahooSpelling } from "../server/bars/hub";
+import { isReferenceSeries, resolveHeld, seriesSpellings, storeAnswer, sourceStats, yahooSpelling } from "../server/bars/hub";
+import { searchStore, seriesHits } from "../server/bars/search";
+import { FMP_QUOTE_BATCH, fmpQuotes, marketStateOf } from "../server/bars/quotes";
 import { currencyUnit } from "../server/adv";
 import { setSourceSwitch, sourceStamp, sourceSwitch } from "../server/bars/switch";
 import { asksStore, fetchYahooPrices, fetchYahooPricesPaced, readCachedPrices, setStorePriceSource, type YahooPriceData } from "../server/yahooPrices";
@@ -310,6 +312,86 @@ test("a series' agreement with Yahoo: the median gap and days over 1%, on the sa
   assert.deepEqual([same.days, same.over1], [4, 4]);
   assert.deepEqual([before.days, before.over1, before.medianPct], [3, 0, 0]);
   assert.equal(seriesAgreement(y, st, "2026-12-16", 1).days, 2);
+});
+
+test("part 4: search finds held listings by symbol, ISIN and name, spelled for Charts, and the series both ways", () => {
+  const listings = [
+    { symbol: "AAPL", name: "Apple Inc.", exchange: "NASDAQ", isin: "US0378331005", marketValue: 4e12 },
+    { symbol: "APLE", name: "Apple Hospitality REIT", exchange: "NYSE", marketValue: 3e9 },
+    { symbol: "BT-A.L", name: "BT Group plc", exchange: "LONDON", marketValue: 2e10 },
+    { symbol: "MARELLI.BU", name: "Bucharest name", exchange: "BUCHAREST", marketValue: 1e8 },
+    { symbol: "SQM.B.SN", name: "Sociedad Quimica y Minera", exchange: "SANTIAGO", marketValue: 1e10 },
+    { symbol: "GONE", name: "Apple Not Held", exchange: "NYSE", marketValue: 9e12 },
+  ];
+  const held = new Set(["AAPL", "APLE", "BT-A.L", "MARELLI.BU", "SQM.B.SN"]);
+  const series = seriesHits(["USDJPY", "GBPUSD", "BTCUSD", "^VIX", "VXX"]);
+  assert.deepEqual(series.map((h) => h.symbol), ["JPY=X", "JPYUSD=X", "GBPUSD=X", "BTC-USD", "^VIX", "VXX"]);
+  const find = (q: string) => searchStore(q, listings, (s) => held.has(s), series).map((h) => h.symbol);
+  // A name word: the bigger company first; a name the store doesn't hold is left out.
+  assert.deepEqual(find("apple"), ["AAPL", "APLE"]);
+  assert.deepEqual(find("AAPL"), ["AAPL"]);
+  assert.deepEqual(find("US0378331005"), ["AAPL"]);
+  // Charts' spelling of an alert symbol (Santiago's class, Bucharest's suffix).
+  assert.deepEqual(find("SQM"), ["SQM-B.SN"]);
+  assert.deepEqual(find("MARELLI"), ["MARELLI.RO"]);
+  // BT Group's base symbol is exactly "BT": it ranks above Bitcoin's prefix.
+  assert.deepEqual(find("BT"), ["BT-A.L", "BTC-USD"]);
+  // The series: an index without its caret, a currency either way round, a crypto by name.
+  assert.equal(find("VIX")[0], "^VIX");
+  assert.deepEqual(find("JPY").slice(0, 2), ["JPY=X", "JPYUSD=X"]);
+  assert.equal(find("bitcoin")[0], "BTC-USD");
+  assert.ok(searchStore("apple", listings, (s) => held.has(s), series).every((h) => h.source === "store"));
+  assert.deepEqual(find("  "), []);
+});
+
+test("part 4: live quotes from FMP for held names, a rate inverted, market state from viz's session table", async () => {
+  const days = ["2026-12-17", "2026-12-18"];
+  const s = storeWith({ AAPL: { days, closes: [330, 338] }, USDJPY: { days, closes: [161, 162] }, "^VIX": { days, closes: [20, 17] } });
+  const asked = ["AAPL", "JPYUSD=X", "^VIX", "NOPE"];
+  const held = asked.map((t) => resolveHeld(s, t, t));
+  assert.deepEqual(held.map((h) => h && `${h.symbol}${h.invert ? "⁻¹" : ""}`), ["AAPL", "USDJPY⁻¹", "^VIX", null]);
+  const urls: string[] = [];
+  const fetchFn = (async (url: string) => {
+    urls.push(url);
+    const rows = [
+      { symbol: "AAPL", price: 337.76, previousClose: 328.73, timestamp: 1797627600, exchange: "NASDAQ" },
+      { symbol: "USDJPY", price: 160, previousClose: 162.5, timestamp: 1797631185, exchange: "FOREX" },
+      { symbol: "^VIX", price: 17.39, previousClose: 20.38, timestamp: 1797628486, exchange: "INDEX" },
+    ];
+    return { ok: true, json: async () => rows } as Response;
+  }) as typeof fetch;
+  // Thursday 2026-12-17 15:00 New York: the US session and FX open.
+  const now = Date.parse("2026-12-17T20:00:00Z");
+  const q = await fmpQuotes(asked, held, (h) => h.currency ?? (h.symbol === "AAPL" ? "USD" : null), "k", { fetchFn, nowUtc: now });
+  assert.equal(urls.length, 1);
+  assert.match(urls[0], /\/api\/v3\/quote\/AAPL,USDJPY,%5EVIX\?apikey=k$/);
+  assert.deepEqual([...q.keys()], [0, 1, 2], "a name the store doesn't hold is left for Yahoo");
+  assert.deepEqual(q.get(0), { symbol: "AAPL", last: 337.76, previousClose: 328.73, regularMarketTime: 1797627600, currency: "USD", marketState: "REGULAR", source: "fmp" });
+  assert.deepEqual([q.get(1)!.symbol, q.get(1)!.last, q.get(1)!.previousClose, q.get(1)!.currency], ["JPYUSD=X", 1 / 160, 1 / 162.5, "USD"]);
+  assert.equal(q.get(2)!.marketState, "REGULAR");
+  // A refusal (an object, not a list) leaves every name to Yahoo.
+  const refused = (async () => ({ ok: true, json: async () => ({ "Error Message": "Limit Reach" }) }) as Response) as typeof fetch;
+  assert.equal((await fmpQuotes(asked, held, () => null, "k", { fetchFn: refused, nowUtc: now })).size, 0);
+  // Batches of FMP_QUOTE_BATCH.
+  const many = Array.from({ length: FMP_QUOTE_BATCH + 1 }, (_, i) => ({ symbol: `T${i}`, invert: false }));
+  urls.length = 0;
+  await fmpQuotes(many.map((h) => h.symbol), many, () => null, "k", { fetchFn, nowUtc: now });
+  assert.equal(urls.length, 2);
+});
+
+test("part 4: market state: the US session, FX's Sunday-to-Friday week, crypto always, an unknown exchange none", () => {
+  const at = (iso: string) => Date.parse(iso);
+  assert.equal(marketStateOf("NYSE", at("2026-12-17T15:00:00Z")), "REGULAR"); // 10:00 New York
+  assert.equal(marketStateOf("NASDAQ", at("2026-12-17T13:00:00Z")), "PRE"); // 08:00
+  assert.equal(marketStateOf("NASDAQ", at("2026-12-17T22:00:00Z")), "POST"); // 17:00
+  assert.equal(marketStateOf("NYSE", at("2026-12-19T15:00:00Z")), "CLOSED"); // Saturday
+  assert.equal(marketStateOf("FOREX", at("2026-12-19T15:00:00Z")), "CLOSED"); // Saturday
+  assert.equal(marketStateOf("FOREX", at("2026-12-20T21:00:00Z")), "CLOSED"); // Sunday 16:00 New York, before the open
+  assert.equal(marketStateOf("FOREX", at("2026-12-20T23:00:00Z")), "REGULAR"); // Sunday 18:00
+  assert.equal(marketStateOf("FOREX", at("2026-12-18T23:00:00Z")), "CLOSED"); // Friday 18:00
+  assert.equal(marketStateOf("CRYPTO", at("2026-12-19T15:00:00Z")), "REGULAR");
+  assert.equal(marketStateOf("LSE", at("2026-12-17T11:00:00Z")), "REGULAR");
+  assert.equal(marketStateOf("MOON", at("2026-12-17T11:00:00Z")), null);
 });
 
 test("ADV's currency units: pence, Johannesburg's cents and Tel Aviv's agorot are hundredths", () => {

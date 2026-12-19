@@ -118,6 +118,7 @@ import {
 } from "@/components/ui/command";
 
 import { macroListDate } from "@/lib/macroOverlay";
+import { YAHOO_ONLY_TITLE, type YahooHit } from "@/lib/useYahooSearch";
 
 type AddMode = "overlay" | "new-all" | "new-each";
 
@@ -320,7 +321,7 @@ export default function Sidebar({
   });
   const [yahooQuery, setYahooQuery] = useState("");
   const [yahooDropdownOpen, setYahooDropdownOpen] = useState(false);
-  const [yahooResults, setYahooResults] = useState<{ symbol: string; name: string; exchange: string }[]>([]);
+  const [yahooResults, setYahooResults] = useState<YahooHit[]>([]);
   const [yahooSearching, setYahooSearching] = useState(false);
   const [yahooActiveIdx, setYahooActiveIdx] = useState(0);
   const yahooAbort = useRef<AbortController | null>(null);
@@ -1010,6 +1011,11 @@ export default function Sidebar({
                               {r.symbol}
                             </span>
                             <span className="truncate flex-1">{r.name}</span>
+                            {r.source === "yahoo" && (
+                              <span className="px-1 rounded text-[9px] bg-amber-500/15 text-amber-800 dark:text-amber-300 shrink-0" title={YAHOO_ONLY_TITLE}>
+                                Yahoo
+                              </span>
+                            )}
                             <span className="text-[10px] text-muted-foreground shrink-0">
                               {r.exchange}
                             </span>

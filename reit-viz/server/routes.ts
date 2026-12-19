@@ -2570,7 +2570,13 @@ export async function registerRoutes(server: Server, app: Express) {
       return /-[A-Z]{2}$/.test(r) ? yahooSymbolCandidates(sym) : [r.replace(/\./g, "-")];
     };
     const { fetchLiveQuotes } = await import("./liveQuotes");
-    const out = await fetchLiveQuotes(symbols, candidates);
+    // With the price source switch on, FMP quotes every name the store holds (server/bars/quotes.ts), Yahoo the rest.
+    const { storeQuotes } = await import("./bars");
+    const fmp = await storeQuotes(symbols, symbols.map((s) => candidates(s)[0] ?? s)).catch(() => new Map());
+    const rest = symbols.map((_, i) => i).filter((i) => !fmp.has(i));
+    const yahoo = rest.length ? await fetchLiveQuotes(rest.map((i) => symbols[i]), candidates) : [];
+    const yahooAt = new Map(rest.map((i, k) => [i, yahoo[k]]));
+    const out = symbols.map((_, i) => fmp.get(i) ?? yahooAt.get(i));
 
     res.json({ quotes: out, fetchedAt: new Date().toISOString() });
   });
@@ -5816,9 +5822,13 @@ export async function registerRoutes(server: Server, app: Express) {
   // ── Yahoo Finance symbol search ─────────────────────────────────────────
   // GET /api/yahoo-search?q=...  → { results: [{ symbol, name, exchange }] }
   // Proxies Yahoo's public v1 search/autocomplete endpoint.
+  // With the price source switch on (docs/one-price-source-plan.md step 5 part 4) the store's listings and series
+  // answer first (server/bars/search.ts), then Yahoo's hits for names the store doesn't hold, marked source "yahoo".
   app.get("/api/yahoo-search", async (req, res) => {
     const q = String(req.query.q ?? "").trim();
     if (!q) return res.json({ results: [] });
+    const { storeSearch, storeHolds } = await import("./bars");
+    const fromStore = await storeSearch(q).catch(() => null);
     try {
       const url =
         `https://query1.finance.yahoo.com/v1/finance/search` +
@@ -5839,8 +5849,14 @@ export async function registerRoutes(server: Server, app: Express) {
           name: String(it.shortname ?? it.longname ?? it.shortName ?? ""),
           exchange: String(it.exchDisp ?? it.exchange ?? ""),
         }));
+      if (fromStore) {
+        const mine = new Set(fromStore.map((h) => h.symbol.toUpperCase()));
+        const others = results.filter((r: any) => !mine.has(r.symbol.toUpperCase()) && !storeHolds(r.symbol)).map((r: any) => ({ ...r, source: "yahoo" }));
+        return res.json({ results: [...fromStore, ...others.slice(0, 5)] });
+      }
       res.json({ results });
     } catch (e: any) {
+      if (fromStore) return res.json({ results: fromStore });
       res.status(502).json({ results: [], error: e?.message ?? String(e) });
     }
   });

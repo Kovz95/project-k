@@ -10,6 +10,8 @@ export interface LiveQuote {
   currency: string | null;
   marketState: string | null;
   error?: string;
+  /** Who answered: FMP (the price source switch on, a name the store holds) or Yahoo (unset). */
+  source?: "fmp";
 }
 
 const HEADERS = {
