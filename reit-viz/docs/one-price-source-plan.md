@@ -867,6 +867,19 @@ Each step follows the usual pattern:
        as 0, NaN in the copy), so a day FMP gave no open can't start a candle at 0.
      - The check counts what the rebuild leaves: bars before the first daily (`storeBefore`), the period forming
        (`forming`), and opens that are a first day's missing one (`openOld`). Progress: `server-price-history.yml`.
+   - **On prod (2026-12-19, PR #113, deployed 18:43 UTC):**
+     - The rebuild ran 18:53–19:10 UTC over 12,029 tickers, 0 failed:
+       - weeks: 1,325 tickers rebuilt, 13,075 differing and 824 missing weeks written;
+       - months: 1,426 tickers rebuilt, 368 differing and 72,855 missing months written, 3 rows stamped on another
+         day replaced.
+     - The open rule changed no stored bar (13,075 weeks differed, as the check had counted before it). It guards
+       what comes.
+     - `what=bars action=periods` after viz's copy synced:
+       - 9,546,611 weeks and 2,194,732 months, all equal; no gap, none behind;
+       - left: 3,312 weeks stored before their ticker's first daily bar (2021), 2 weeks after a ticker's last daily
+         bar, and December still forming.
+     - `what=indicators` passes with the MACD S/R tie listed. The checker 167/167: its first run, minutes after the
+       deploy, failed one test while Signal Performance was still loading after price_service's restart. 0 artifacts.
    - Part 2: forming bars apart (F1). Part 3: hourly from the store (H1), and viz's hourly store retires.
 8. **Close it:** Yahoo removed; the source test; `what=onesource`; this doc's "as built", CLAUDE.md, and the gaps
    plan's steps 4–7 rebased on the one store.
