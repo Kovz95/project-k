@@ -11,6 +11,9 @@
 // and count which the store answered, and whether its bars are the copy's, and ask it for the series that aren't
 // listings (step 5 part 3: Sigma's indices and crypto, the FX rates ADV converts by), under Yahoo's spellings.
 // BARS_ACTION=reference compares each such series the copy holds with Yahoo's own (/api/bars/compare/reference).
+// BARS_ACTION=workbook (step 6) reads the daily price update's last check of the workbook names against the store
+// (/api/workbook-prices); workbook-on / workbook-off set the workbook switch and wait for the run it starts. Held
+// names are counted by reason, never named.
 // Counts only: the repository is public, so no listing's ticker is printed; the series that aren't listings are
 // fixed public symbols (indices, FX rates, crypto) and are named. /api/kv and /api/workspaces are
 // compared before and after.
@@ -127,6 +130,54 @@ if (ACTION === "store-on" || ACTION === "store-off" || ACTION === "source") {
     check("with the switch on, FMP quotes the held names live", lq.status === 200 && fmpQ === LIVE.length, `${fmpQ} of ${LIVE.length}`);
   } else {
     check("with the switch off, search and live quotes are Yahoo's", storeHits === 0 && fmpQ === 0, `${storeHits} store hits, ${fmpQ} FMP quotes`);
+  }
+}
+
+if (ACTION === "workbook" || ACTION === "workbook-on" || ACTION === "workbook-off") {
+  if (ACTION !== "workbook") {
+    const since = (await get("/api/workbook-prices")).body?.workbook?.checkedAt ?? "";
+    const on = ACTION === "workbook-on";
+    const r = await post(`/api/bars/source?workbook=${on ? 1 : 0}`);
+    check(`the workbook switch is set ${on ? "on" : "off"}`, r.status === 200 && r.body?.workbook === on, `HTTP ${r.status}`);
+    const t0 = Date.now();
+    for (;;) {
+      await sleep(15_000);
+      if (((await get("/api/workbook-prices")).body?.workbook?.checkedAt ?? "") > since) break;
+      if (Date.now() - t0 > 15 * 60_000) { check("the daily price update ran within 15 minutes", false); await finish(); }
+    }
+    console.log(`  the daily price update ran in about ${Math.round((Date.now() - t0) / 1000)} s`);
+  }
+  const a = await get("/api/workbook-prices");
+  const w = a.body?.workbook;
+  check("the workbook prices route answers with a check", a.status === 200 && !!w, `HTTP ${a.status}`);
+  if (w) {
+    const all = Object.values(w.names ?? {});
+    const pass = all.filter((c) => c.use === "store"), held = all.filter((c) => c.use === "workbook");
+    const cat = (x) => (/over 1%/.test(x) ? "days over 1%" : /another scale/.test(x) ? "another scale" : /steps from/.test(x) ? "a step" : /bars end/.test(x) ? "the store's bars end"
+      : /doesn't hold/.test(x) ? "not in the store" : /report lists/.test(x) ? "listed by Price sources" : /no workbook day/.test(x) ? "no shared day" : "other");
+    const tally = {};
+    for (const c of held) for (const k of new Set((c.why ?? []).map(cat))) tally[k] = (tally[k] ?? 0) + 1;
+    const buckets = { "1 day": 0, "2-5 days": 0, "6-20 days": 0, "over 20": 0 };
+    let before2021 = 0;
+    for (const c of held) {
+      if (!c.over1) continue;
+      buckets[c.over1 === 1 ? "1 day" : c.over1 <= 5 ? "2-5 days" : c.over1 <= 20 ? "6-20 days" : "over 20"]++;
+      if (c.worst?.date && c.worst.date < "2021-03-01") before2021++;
+    }
+    const rebuilt = all.filter((c) => c.rebuilt).length;
+    console.log(`  switch ${a.body.on ? "on" : "off"}; checked ${age(w.checkedAt)} min ago; ${all.length} workbook names: ${pass.length} pass (${pass.filter((c) => c.factor !== 1).length} at ×100 or ÷100), ${held.length} held; ${Object.keys(a.body.decisions ?? {}).length} decided`);
+    console.log(`  held because (a name can have several): ${Object.entries(tally).map(([k, v]) => `${k} ${v}`).join(" · ") || "none"}`);
+    console.log(`  held names' days over 1%: ${Object.entries(buckets).map(([k, v]) => `${k} ${v}`).join(" · ")}; ${before2021} with their largest before 2021-03 (the report's start)`);
+    console.log(`  days compared on the names that pass: ${pass.reduce((s, c) => s + (c.shared ?? 0), 0)}; rebuilt ${rebuilt}: ${w.days} workbook days set to the store's bar, ${w.kept} kept (the store lacks them)`);
+    if (a.body.lastRun) console.log(`  the price update's last run: ${a.body.lastRun.ok ? "ok" : "FAILED"}, ${age(a.body.lastRun.at)} min ago`);
+    check("the copy had synced for the check", w.synced === true);
+    check("the price update's last run didn't fail", a.body.lastRun?.ok !== false);
+    if (a.body.on) {
+      check("with the switch on, names that pass are rebuilt", rebuilt > 0 && rebuilt <= pass.length, `${rebuilt} of ${pass.length}`);
+      check("…and no held name is", !all.some((c) => c.rebuilt && c.use === "workbook"));
+    } else {
+      check("with the switch off, no name is rebuilt", rebuilt === 0, `${rebuilt}`);
+    }
   }
 }
 

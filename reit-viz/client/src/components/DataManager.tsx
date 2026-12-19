@@ -19,6 +19,7 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import SeriesHealthPanel from "@/components/SeriesHealthPanel";
 import PriceSourcesPanel from "@/components/PriceSourcesPanel";
+import WorkbookPricesPanel from "@/components/WorkbookPricesPanel";
 import TickerRenamesPanel from "@/components/TickerRenamesPanel";
 import DeleteTickerPanel from "@/components/DeleteTickerPanel";
 import ExcelFormatGuide from "@/components/ExcelFormatGuide";
@@ -1612,6 +1613,9 @@ export default function DataManager() {
 
         {/* Series health — stale tickers/series, re-checked after each upload */}
         <SeriesHealthPanel refreshKey={uploadResult} />
+
+        {/* Workbook names' prices — the workbook's, or the price database's with valuations rebuilt on them (step 6) */}
+        <WorkbookPricesPanel />
 
         {/* Price sources — Charts' daily bars against the alert price database's, compared nightly */}
         <PriceSourcesPanel />

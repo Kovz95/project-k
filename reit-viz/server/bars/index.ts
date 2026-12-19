@@ -18,6 +18,8 @@
 //                                 (thirdOpinion.ts), on a sample of the last comparison's names
 //   GET  /api/bars/source         the switch, and how the hub's asks went since the server started
 //   POST /api/bars/source?store=1 the switch on (store=0 off)
+//   POST /api/bars/source?workbook=1  workbook names' prices and valuations from the store (step 6; workbook=0 off),
+//                                 applied by a run of the price extension
 import fs from "fs";
 import path from "path";
 import type { Express } from "express";
@@ -29,7 +31,8 @@ import { isReferenceSeries, resolveHeld, storeAnswer, sourceStats, yahooSpelling
 import { searchStore, seriesHits, type SearchHit } from "./search";
 import { fmpQuotes } from "./quotes";
 import type { LiveQuote } from "../liveQuotes";
-import { setSourceSwitch, sourceSwitch } from "./switch";
+import { setSourceSwitch, setWorkbookSwitch, sourceSwitch } from "./switch";
+import type { StorePriceData } from "./read";
 import { compareRead, seriesAgreement, totalsOf, type ReadCompare, type ReadCompareTotals } from "./compareRead";
 import { centShare, emptyCounts, exchangeOf, fmpFactor, opinionOf, sampleSpread, type Opinion, type OpinionCounts } from "./thirdOpinion";
 import { getActiveMode } from "../dataMode";
@@ -66,6 +69,18 @@ export async function storeSearch(q: string): Promise<SearchHit[] | null> {
 
 /** Whether the copy holds a Yahoo symbol (a search hit of Yahoo's): such a hit is left out of the Yahoo tail. */
 export const storeHolds = (sym: string): boolean => !!resolveHeld(getStore(), sym, sym);
+
+/** The store's daily bars for workbook names (step 6, server/workbookPrices.ts), by ticker: null where the copy
+ *  doesn't hold the name. `synced` is false until the copy's first sync has finished (then nothing is read). */
+export function workbookStoreBars(tickers: string[]): { synced: boolean; bars: Map<string, StorePriceData | null> } {
+  const s = getStore();
+  const bars = new Map<string, StorePriceData | null>();
+  if (!s.read().cursor) return { synced: false, bars };
+  for (const t of tickers) {
+    try { bars.set(t, storePrices(s, t)); } catch { bars.set(t, null); }
+  }
+  return { synced: true, bars };
+}
 
 /** /api/quotes/live with the price source switch on (part 4): FMP's quotes for the asked symbols the copy holds, by
  *  index (`resolved[i]`: the Yahoo symbol the route would ask), or an empty map (Yahoo answers them all). */
@@ -272,10 +287,19 @@ export function registerBarsRoutes(app: Express, schedule: boolean): void {
   };
   app.get("/api/bars/source", (_req, res) => res.json(sourceStatus()));
   app.post("/api/bars/source", (req, res) => {
-    const v = String(req.query.store ?? "");
-    if (v !== "1" && v !== "0") return res.status(400).json({ error: "store=1 (on) or store=0 (off)" });
-    setSourceSwitch(v === "1");
-    log(`price source switch ${v === "1" ? "on: the hub answers held names from the copy" : "off: Yahoo answers"}`);
+    const v = String(req.query.store ?? ""), w = String(req.query.workbook ?? "");
+    const ok = (x: string) => x === "1" || x === "0";
+    if (!ok(v) && !ok(w)) return res.status(400).json({ error: "store=1 (on) or store=0 (off), or workbook=1 / workbook=0" });
+    if (ok(v)) {
+      setSourceSwitch(v === "1");
+      log(`price source switch ${v === "1" ? "on: the hub answers held names from the copy" : "off: Yahoo answers"}`);
+    }
+    if (ok(w)) {
+      setWorkbookSwitch(w === "1");
+      log(`workbook prices switch ${w === "1" ? "on: workbook names that pass their check are rebuilt on the store's prices" : "off: workbook names keep the workbook's prices"}`);
+      // The price extension applies it (its fingerprint carries the switch, so this run rebuilds).
+      void import("../priceExtension").then((pe) => pe.runPriceExtension().catch(() => {}));
+    }
     res.json(sourceStatus());
   });
   app.get("/api/bars/prices/:ticker", (req, res) => {

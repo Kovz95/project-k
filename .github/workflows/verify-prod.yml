@@ -32,7 +32,11 @@ name: Verify prod (signed in)
 #             count which source the hub's route answers a sample of names from, and
 #             the series that aren't listings (indices, FX, crypto; part 3), and
 #             search and live quotes (part 4);
-#             "reference" compares each such series in the copy with Yahoo's own
+#             "reference" compares each such series in the copy with Yahoo's own;
+#             "workbook" reads the price update's check of the workbook names against
+#             the copy (step 6: how many pass, how many are held and why, counts only),
+#             "workbook-on" / "workbook-off" set the workbook switch and wait for the
+#             run it starts
 #   indicators — every engine expression of the indicator list's parity fixture on
 #             prod's bars, Charts' TypeScript against the alert engine built as
 #             WebAssembly: reit-viz/scripts/indicators-check.ts, counts only, never a
@@ -266,7 +270,7 @@ jobs:
       - name: The copy of the alert price database
         if: github.event.inputs.what == 'bars'
         env:
-          BARS_ACTION: ${{ (github.event.inputs.action == 'check' || github.event.inputs.action == 'sync' || github.event.inputs.action == 'compare' || github.event.inputs.action == 'store-on' || github.event.inputs.action == 'store-off' || github.event.inputs.action == 'source' || github.event.inputs.action == 'reference') && github.event.inputs.action || '' }}
+          BARS_ACTION: ${{ (github.event.inputs.action == 'check' || github.event.inputs.action == 'sync' || github.event.inputs.action == 'compare' || github.event.inputs.action == 'store-on' || github.event.inputs.action == 'store-off' || github.event.inputs.action == 'source' || github.event.inputs.action == 'reference' || github.event.inputs.action == 'workbook' || github.event.inputs.action == 'workbook-on' || github.event.inputs.action == 'workbook-off') && github.event.inputs.action || '' }}
         run: |
           cd "$GITHUB_WORKSPACE/reit-viz"
           node scripts/bars-mirror-check.mjs "$VIZ"

@@ -38,7 +38,7 @@ interface PriceUpdate {
   extended?: number;
   skipped?: Record<string, string>;
   skippedAsOf?: Record<string, string>;
-  sources?: Record<string, "yahoo" | "alert-db" | "yahoo+alert-db">;
+  sources?: Record<string, "yahoo" | "alert-db" | "yahoo+alert-db" | "store">;
   filled?: Record<string, { from: string; to: string; days: number }>;
   rolled?: Record<string, string>;
   drift?: string[];
@@ -195,7 +195,7 @@ export default function SeriesHealthPanel({ refreshKey }: { refreshKey?: unknown
                     <div className="font-medium">Daily price update</div>
                     <div className="text-muted-foreground">
                       {priceUpdate.extended} names through {priceUpdate.extendedThrough} (workbook ends {priceUpdate.workbookLastDate})
-                      {src.length > 0 && <> · bars from Yahoo {count("yahoo")}, Yahoo + alert price database {count("yahoo+alert-db")}, alert price database only {count("alert-db")}</>}
+                      {src.length > 0 && <> · bars from the price database (FMP) {count("store")}, Yahoo {count("yahoo")}, Yahoo + alert price database {count("yahoo+alert-db")}, alert price database only {count("alert-db")}</>}
                     </div>
                     {priceUpdate.alertDb?.error && (
                       <div className="text-amber-400" data-testid="series-health-alert-db">Alert price database not read: {priceUpdate.alertDb.error}</div>

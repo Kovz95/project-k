@@ -9,7 +9,8 @@
 import { fyLabelOf } from "./fyLabels";
 import { classifyPriceSeries, type PriceSeriesKind } from "./valuationRules";
 
-export type PriceSource = "workbook" | "yahoo" | "alert-db" | "yahoo+alert-db";
+/** "store": a workbook name rebuilt on the alert price store's bars (docs/one-price-source-plan.md step 6). */
+export type PriceSource = "workbook" | "yahoo" | "alert-db" | "yahoo+alert-db" | "store";
 
 export interface TickerAsOf {
   /** Its last close: the day its price multiples and yields are at. */
@@ -64,6 +65,7 @@ const ROLLED_WHY = "The workbook has no later estimate, so FY1 and FY2 are the s
 
 const SOURCE_LABEL: Record<PriceSource, string> = {
   workbook: "workbook", yahoo: "Yahoo", "alert-db": "alert price database", "yahoo+alert-db": "Yahoo + alert price database",
+  store: "price database (FMP)",
 };
 
 /** Names a symbol stands for: "A/B" is a pair, anything else itself. */

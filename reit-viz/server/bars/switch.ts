@@ -2,6 +2,10 @@
 // name the copy of the store holds from the copy (hub.ts). Off until it is switched on (POST
 // /api/bars/source?store=1; verify-prod.yml what=bars action=store-on). It is kept in the copy's folder
 // (BARS_DIR/source.json, /state/bars on prod), so a restart or a deploy keeps it, and it is read once.
+//
+// Its second switch, `workbook` (step 6, choice V1): the price extension rebuilds each workbook name that passes its
+// check on the store's closes, valuations included (server/workbookPrices.ts). Off until it is switched on (POST
+// /api/bars/source?workbook=1; verify-prod.yml what=bars action=workbook-on).
 import fs from "fs";
 import path from "path";
 import { barsDir } from "./store";
@@ -11,6 +15,10 @@ export interface SourceSwitch {
   store: boolean;
   /** When it was last set (null: never). */
   at: string | null;
+  /** Workbook names' prices and valuations are the store's (step 6). */
+  workbook: boolean;
+  /** When that was last set (null: never). */
+  workbookAt: string | null;
 }
 
 let current: SourceSwitch | null = null;
@@ -21,16 +29,27 @@ export function sourceSwitch(dir = barsDir()): SourceSwitch {
   if (current) return current;
   try {
     const j = JSON.parse(fs.readFileSync(fileIn(dir), "utf8"));
-    current = { store: j?.store === true, at: typeof j?.at === "string" ? j.at : null };
+    current = {
+      store: j?.store === true, at: typeof j?.at === "string" ? j.at : null,
+      workbook: j?.workbook === true, workbookAt: typeof j?.workbookAt === "string" ? j.workbookAt : null,
+    };
   } catch {
-    current = { store: false, at: null };
+    current = { store: false, at: null, workbook: false, workbookAt: null };
   }
   return current;
 }
 
 /** Sets the switch and saves it. */
 export function setSourceSwitch(store: boolean, dir = barsDir()): SourceSwitch {
-  const next: SourceSwitch = { store, at: new Date().toISOString() };
+  return save({ ...sourceSwitch(dir), store, at: new Date().toISOString() }, dir);
+}
+
+/** Sets the workbook switch and saves it. */
+export function setWorkbookSwitch(workbook: boolean, dir = barsDir()): SourceSwitch {
+  return save({ ...sourceSwitch(dir), workbook, workbookAt: new Date().toISOString() }, dir);
+}
+
+function save(next: SourceSwitch, dir: string): SourceSwitch {
   fs.mkdirSync(dir, { recursive: true });
   const tmp = `${fileIn(dir)}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(next));
@@ -42,5 +61,8 @@ export function setSourceSwitch(store: boolean, dir = barsDir()): SourceSwitch {
  *  (client lib/dataRefresh). Empty while it is off, so a server with it off stamps as before. */
 export function sourceStamp(): string {
   const s = sourceSwitch();
-  return s.store ? `store:${s.at}` : "";
+  return [s.store ? `store:${s.at}` : "", s.workbook ? `workbook:${s.workbookAt}` : ""].filter(Boolean).join("|");
 }
+
+/** For tests: forget the switch read, so the next read is from disk. */
+export function resetSourceSwitchForTests(): void { current = null; }

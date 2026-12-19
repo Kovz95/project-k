@@ -382,7 +382,19 @@ first line still names the Next file they came from. How it fits together:
 (`reit-viz/server/priceExtension.ts`) adds each finished session's close after
 the workbook's last day, from Yahoo, then the alert price database. Price ÷
 earnings multiples and yields move with it; estimates are held; EV multiples
-stay at the workbook's day on purpose (no share count). Which series is which:
+stay at the workbook's day on purpose (no share count).
+
+**Workbook names on FMP's prices** (`reit-viz/docs/one-price-source-plan.md` step 6 part 1,
+`server/workbookPrices.ts`): each price update checks every workbook name's closes against the copy of the store
+over its whole history.
+- With the workbook switch on (`workbook` in `BARS_DIR/source.json`, `POST /api/bars/source?workbook=1`), a name that
+  passes is rebuilt on the store's bars: OHLC, P/x multiples and yields moved with the close (FMP's close ÷ the
+  workbook's own estimate), price statistics computed again, EV, estimates and fundamentals the workbook's.
+- A name that disagrees is held on the workbook's prices until it is decided in Data Management › "Workbook names'
+  prices" (`workbook-prices.json`). A lasting disagreement (scale, step) can only be kept.
+- What the rebuild changed is saved per name (`price-rebuild/<T>.json`), and the strip puts it back before any data
+  write, so an upload still sees the workbook as uploaded.
+- Check: `verify-prod.yml what=bars action=workbook` (`workbook-on` / `workbook-off`). Tests: `workbook-prices`. Which series is which:
 `shared/valuationRules.ts`, the one rule list. A page showing a valuation
 carries its dates: `<ValuationAsOfChip metrics tickers>`, `<EvHeldMark>`,
 `<ValuationRowMark>` (`client/src/components/ValuationAsOf.tsx`), and
