@@ -9,11 +9,13 @@ import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 export const HOURLY_MAX_NAMES = 60;
 
 const nyDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" });
-/** Session date (New York) of an epoch-second bar time. */
+/** New York date of an epoch-second bar time: the hourly labels' date, and a bar's day where the server sent none. */
 export const sessionDateOf = (epochSec: number): string => nyDate.format(new Date(epochSec * 1000));
+/** A bar's session day: the server's (the day of the daily bar it belongs to), else its New York date. */
+export const barDayOf = (b: IntradayBar): string => b.day ?? sessionDateOf(b.time);
 
 export interface HourlyAdjusted {
-  /** Epoch-second bar times and their New York session dates. */
+  /** Epoch-second bar times and their session days (barDayOf). */
   times: number[];
   dates: string[];
   /** Adjusted hourly closes. */
@@ -39,7 +41,7 @@ export function adjustHourly(bars: IntradayBar[], daily: { dates: string[]; clos
   const times: number[] = [], dates: string[] = [], closes: number[] = [];
   let lastFactor = NaN;
   for (const b of ok) {
-    const d = sessionDateOf(b.time);
+    const d = barDayOf(b);
     const f = factorOf.get(d) ?? lastFactor;
     if (!Number.isFinite(f)) continue; // before the daily history starts
     lastFactor = f;

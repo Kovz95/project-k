@@ -21,7 +21,7 @@ import { fetchDailyAnySymbol, fetchDailyMetric, ratioOhlc, type DailySeriesInput
 import { isPriceMetric } from "@shared/metricChange";
 import { alignMetricOnPrice, metricMaxStaleDays, metricWindowGate, type MetricPt } from "@/lib/metricOnPrice";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
-import { dateOfTimestamp } from "@/lib/chartFrequency";
+import { barDay } from "@/lib/chartFrequency";
 import type { SlopeFreq } from "@/lib/maSlope";
 
 export interface SlopeSeriesData {
@@ -140,7 +140,7 @@ async function loadHourlyBars(symbol: string): Promise<IntradayBar[]> {
     if (!o) continue;
     const r = ratioOhlc(bar.open, bar.high, bar.low, bar.close, o.open, o.high, o.low, o.close);
     if (!r) continue;
-    out.push({ time: bar.time, open: r.o, high: r.h, low: r.l, close: r.c, volume: 0 });
+    out.push({ time: bar.time, open: r.o, high: r.h, low: r.l, close: r.c, volume: 0, ...(bar.day ? { day: bar.day } : {}) });
   }
   return out;
 }
@@ -165,7 +165,7 @@ export async function loadSlopeSeries(symbol: string, freq: SlopeFreq, asOf?: st
 
   if (freq === "hourly") {
     const bars0 = await loadHourlyBars(symbol);
-    const bars = asOf ? bars0.filter((b) => dateOfTimestamp(b.time) <= asOf) : bars0;
+    const bars = asOf ? bars0.filter((b) => barDay(b) <= asOf) : bars0;
     if (bars.length < MIN_HOURLY_BARS) return null;
     return {
       freq,
@@ -173,7 +173,7 @@ export async function loadSlopeSeries(symbol: string, freq: SlopeFreq, asOf?: st
       closes: bars.map((b) => b.close),
       highs: bars.map((b) => b.high),
       lows: bars.map((b) => b.low),
-      dailyDates: bars.map((b) => dateOfTimestamp(b.time)),
+      dailyDates: bars.map(barDay),
     };
   }
 

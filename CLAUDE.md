@@ -288,7 +288,14 @@ first line still names the Next file they came from. How it fits together:
       candle carries its session day (`calendar.HourlyBarDay`: an ASX candle at 23:00 UTC is the next day's), and
       the forming candle is never stored. viz asks through `GET /api/bars/hourly/:ticker` (`server/bars/hourly.ts`,
       the hub's name mapping, FX inverted where held the other way). Check: `verify-prod.yml what=bars
-      action=hourly`. Charts and research still read viz's own hourly store (`server/intradayPrices.ts`) until 3b.
+      action=hourly`. A tail whose overlap moved over 2% (a split: FMP's hourly is adjusted) fills the name again.
+      **3b:** with the `hourly` switch on (`BARS_DIR/source.json`, `action=hourly-on` / `hourly-off`; off until 3c
+      draws the forming hour), `/api/intraday` answers a 60m ask for a name the store keeps from it
+      (`setStoreHourlySource` in `server/intradayPrices.ts`, `intradayFromStore`), Yahoo the rest, never viz's FMP.
+      Every answer carries each bar's session day (`days`, `source`), and every hourly reader joins bars to days by
+      it: `IntradayBar.day` through `barDay(b)` (`lib/chartFrequency.ts`), never a UTC or New York date of its own
+      (`hourly-store` fails on one). Labels stay the bar's New York moment. `action=hourly-warm` fills every name
+      viz's own hourly store holds.
     - Chart says' nightly run reads its Global names from the copy where the hub would answer from it
       (`storeDailySymbol`), else from the Yahoo cache files, which aren't refreshed for names the copy answers.
     - One file per ticker and kind (`format.ts`: raw typed arrays), and a manifest (`store.ts`).

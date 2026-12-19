@@ -6,7 +6,7 @@
 // lib/hourlyRsiData.ts is the closes-only twin with a daily → hourly projection map.
 import { fetchIntradayBars, type IntradayBar } from "@/lib/fetchIntradayBars";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
-import { HOURLY_MAX_NAMES, sessionDateOf } from "@/lib/hourlyRsiData";
+import { HOURLY_MAX_NAMES, barDayOf, sessionDateOf } from "@/lib/hourlyRsiData";
 
 export { HOURLY_MAX_NAMES };
 /** Hourly bars per US session (6.5 h → 7 bars, the last one a half bar). */
@@ -22,7 +22,7 @@ const nyTime = new Intl.DateTimeFormat("en-GB", { timeZone: "America/New_York", 
 export const hourlyLabelOf = (epochSec: number): string => `${sessionDateOf(epochSec)} ${nyTime.format(new Date(epochSec * 1000))}`;
 
 export interface HourlyOhlc {
-  /** Unique bar labels "YYYY-MM-DD HH:MM" (New York) and their session dates. */
+  /** Unique bar labels "YYYY-MM-DD HH:MM" (New York: the bar's moment) and their session days (barDayOf). */
   labels: string[];
   sessionDates: string[];
   opens: number[];
@@ -48,7 +48,7 @@ export function adjustHourlyOhlc(
   const out: HourlyOhlc = { labels: [], sessionDates: [], opens: [], highs: [], lows: [], closes: [], volumes: [] };
   let lastFactor = NaN;
   for (const b of ok) {
-    const d = sessionDateOf(b.time);
+    const d = barDayOf(b);
     if (range?.start && d < range.start) continue;
     if (range?.end && d > range.end) continue;
     const f = factorOf.get(d) ?? lastFactor;

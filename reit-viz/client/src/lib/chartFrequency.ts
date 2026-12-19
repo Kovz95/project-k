@@ -180,6 +180,12 @@ export function dateOfTimestamp(ts: number): string {
   return new Date(ts * 1000).toISOString().slice(0, 10);
 }
 
+/** An hourly bar's session day: the server's (the day of the daily bar it belongs to: an ASX bar at 23:00 UTC is the
+ *  next day's), else its UTC date. Every join of hourly bars to days goes through it. */
+export function barDay(b: { time: number; day?: string }): string {
+  return b.day ?? dateOfTimestamp(b.time);
+}
+
 /** Intraday bars → candlestick data (epoch-second times, typed loosely for LWC). */
 export function intradayToOhlc(bars: IntradayBar[]): any[] {
   return bars.map((b) => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume }));
@@ -205,7 +211,7 @@ export function fillDailyOntoHourlyAxis(daily: TimeValue[], axis: IntradayBar[])
   let i = 0;
   let cur: number | null = null;
   for (const bar of axis) {
-    const d = dateOfTimestamp(bar.time);
+    const d = barDay(bar);
     while (i < pts.length && pts[i].time <= d) {
       cur = pts[i].value;
       i++;
@@ -290,7 +296,7 @@ export function datesToAxisTimestamps(dates: string[], axis: IntradayBar[]): any
   if (!dates?.length || !axis?.length) return [];
   const firstOfDay = new Map<string, number>();
   for (const b of axis) {
-    const d = dateOfTimestamp(b.time);
+    const d = barDay(b);
     if (!firstOfDay.has(d)) firstOfDay.set(d, b.time);
   }
   const out: any[] = [];

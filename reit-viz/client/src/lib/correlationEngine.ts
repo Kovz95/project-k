@@ -5,7 +5,7 @@
 import { resolveSeriesDataStatic, adjustedCloseStatic, isStaticMode, fetchMacroCatalog, DataPoint } from "./macroStatic";
 import { clientChangeSpec } from "./metricChangeClient";
 import { apiRequest } from "./queryClient";
-import { downsampleSeries, dateOfTimestamp, finishedPeriods, periodKey, type CoarseFrequency } from "./chartFrequency";
+import { barDay, downsampleSeries, dateOfTimestamp, finishedPeriods, periodKey, type CoarseFrequency } from "./chartFrequency";
 import type { ChangeMode } from "@shared/metricChange";
 import { fetchIntradayBars } from "./fetchIntradayBars";
 // LegTransform + the shared correlation math now live in lib/corrMatrixMath.ts
@@ -444,7 +444,7 @@ function specIntradayInfo(spec: string): { ticker: string; metric: string } | nu
  *  bar takes the latest daily value dated STRICTLY BEFORE the bar's UTC date
  *  (a daily print stamped "2026-07-21" is not knowable during 2026-07-21's
  *  intraday bars). */
-function fillDailyOntoAxisStrict(daily: DataPoint[], axisTimes: number[]): DataPoint[] {
+function fillDailyOntoAxisStrict(daily: DataPoint[], axis: { time: number; day?: string }[]): DataPoint[] {
   const pts = daily
     .filter((p) => p && typeof p.time === "string" && Number.isFinite(p.value))
     .sort((a, b) => a.time.localeCompare(b.time));
@@ -452,13 +452,13 @@ function fillDailyOntoAxisStrict(daily: DataPoint[], axisTimes: number[]): DataP
   const out: DataPoint[] = [];
   let i = 0;
   let cur: number | null = null;
-  for (const t of axisTimes) {
-    const d = dateOfTimestamp(t);
+  for (const bar of axis) {
+    const d = barDay(bar);
     while (i < pts.length && pts[i].time < d) {
       cur = pts[i].value;
       i++;
     }
-    if (cur != null) out.push({ time: String(t), value: cur });
+    if (cur != null) out.push({ time: String(bar.time), value: cur });
   }
   return out;
 }
@@ -491,9 +491,9 @@ async function applyFrequency(
     bars
       .map((b) => ({ time: String(b.time), value: (b as any)[metric] as number }))
       .filter((p) => Number.isFinite(p.value));
-  const axisTimes = (goodA ? barsA! : barsB!).map((b) => b.time);
-  const a = goodA ? lineFrom(barsA!, infoA!.metric) : fillDailyOntoAxisStrict(dataA, axisTimes);
-  const b = goodB ? lineFrom(barsB!, infoB!.metric) : fillDailyOntoAxisStrict(dataB, axisTimes);
+  const axis = goodA ? barsA! : barsB!;
+  const a = goodA ? lineFrom(barsA!, infoA!.metric) : fillDailyOntoAxisStrict(dataA, axis);
+  const b = goodB ? lineFrom(barsB!, infoB!.metric) : fillDailyOntoAxisStrict(dataB, axis);
   return { a, b };
 }
 

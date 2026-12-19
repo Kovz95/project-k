@@ -15,20 +15,28 @@ export function hourlyEnd(startSec: number, us: boolean): number {
   return mins < CLOSE_MINS && mins + 60 > CLOSE_MINS ? (startSec + (CLOSE_MINS - mins) * 60) * 1000 : end;
 }
 
-export interface HourlyCloses extends Closes { /** Each bar's start, epoch seconds. */ times: number[] }
+export interface HourlyCloses extends Closes {
+  /** Each bar's start, epoch seconds. */
+  times: number[];
+  /** Each bar's session day, where the server sent one (else its UTC date is read). */
+  days?: string[];
+}
 
 /** Raw bars → finished ones. A bar still forming when the prices were fetched has the wrong close, however old it is now. */
-export function finishedHourly(raw: { timestamps: number[]; closes: number[]; fetchedAt?: string }, us: boolean, now: number): HourlyCloses {
+export function finishedHourly(raw: { timestamps: number[]; closes: number[]; fetchedAt?: string; days?: string[]; source?: string }, us: boolean, now: number): HourlyCloses {
   const asOf = Math.min(now, Date.parse(raw.fetchedAt ?? "") || now);
-  const out: HourlyCloses = { keys: [], closes: [], times: [] };
+  const out: HourlyCloses = { keys: [], closes: [], times: [], ...(Array.isArray(raw.days) ? { days: [] } : {}) };
   for (let i = 0; i < raw.timestamps.length; i++) {
     const t = raw.timestamps[i], c = raw.closes[i];
     if (!(c > 0)) continue;
-    // Only the newest bars can be unfinished: the New York clock is read for those alone.
-    if (t * 1000 > asOf - 2 * 3_600_000 && hourlyEnd(t, us) > asOf) continue;
+    // Only the newest bars can be unfinished: the New York clock is read for those alone. The alert store sends
+    // finished candles only, by each exchange's own session (a London close at 16:30 ends its last candle).
+    if (raw.source !== "store" && t * 1000 > asOf - 2 * 3_600_000 && hourlyEnd(t, us) > asOf) continue;
     const k = hourKey(t);
-    if (out.keys[out.keys.length - 1] === k) { out.closes[out.closes.length - 1] = c; out.times[out.times.length - 1] = t; }
-    else { out.keys.push(k); out.closes.push(c); out.times.push(t); }
+    if (out.keys[out.keys.length - 1] === k) {
+      out.closes[out.closes.length - 1] = c; out.times[out.times.length - 1] = t;
+      if (out.days) out.days[out.days.length - 1] = raw.days![i];
+    } else { out.keys.push(k); out.closes.push(c); out.times.push(t); out.days?.push(raw.days![i]); }
   }
   return out;
 }
@@ -36,10 +44,11 @@ export function finishedHourly(raw: { timestamps: number[]; closes: number[]; fe
 /** A split leaves the hourly store's older bars on the old price: each such day is put on the daily series' scale. */
 export function healSplits(h: HourlyCloses, dates: string[], closes: number[]): void {
   const daily = new Map(dates.map((d, i) => [d, closes[i]]));
+  const dayAt = (k: number) => h.days?.[k] ?? new Date(h.times[k] * 1000).toISOString().slice(0, 10);
   for (let i = 0; i < h.times.length;) {
-    const day = new Date(h.times[i] * 1000).toISOString().slice(0, 10);
+    const day = dayAt(i);
     let j = i;
-    while (j < h.times.length && new Date(h.times[j] * 1000).toISOString().slice(0, 10) === day) j++;
+    while (j < h.times.length && dayAt(j) === day) j++;
     const d = daily.get(day), f = d ? d / h.closes[j - 1] : 1;
     if (Math.abs(Math.log(f)) > 0.25) for (let k = i; k < j; k++) h.closes[k] *= f;
     i = j;

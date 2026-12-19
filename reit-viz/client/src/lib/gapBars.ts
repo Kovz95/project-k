@@ -127,13 +127,14 @@ export function aggregateBars(d: GapBars, freq: "weekly" | "monthly"): GapBars {
   return out;
 }
 
-function hourlyFromBars(bars: IntradayBar[], withVolume: boolean): GapBars {
+export function hourlyFromBars(bars: IntradayBar[], withVolume: boolean): GapBars {
   const out: GapBars = { freq: "hourly", keys: [], dates: [], hours: [], opens: [], highs: [], lows: [], closes: [], volumes: withVolume ? [] : null };
   for (const b of bars) {
     if (!(b.close > 0)) continue;
     const p = etParts(b.time);
+    // The key is the bar's New York moment; its date is its session day (an ASX bar at 23:00 UTC is the next day's).
     out.keys.push(`${p.date} ${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")}`);
-    out.dates.push(p.date); out.hours!.push(p.hour);
+    out.dates.push(b.day ?? p.date); out.hours!.push(p.hour);
     out.opens.push(b.open); out.highs.push(b.high); out.lows.push(b.low); out.closes.push(b.close);
     if (out.volumes) out.volumes.push(b.volume || 0);
   }
@@ -156,7 +157,7 @@ async function hourlyBars(symbol: string, pair: { a: string; b: string } | null,
     if (!y) continue;
     const r = ratioBar(x.open, x.high, x.low, x.close, y.open, y.high, y.low, y.close, fill);
     if (!r) continue;
-    merged.push({ time: x.time, open: r.o, high: r.h, low: r.l, close: r.c, volume: 0 });
+    merged.push({ time: x.time, open: r.o, high: r.h, low: r.l, close: r.c, volume: 0, ...(x.day ? { day: x.day } : {}) });
   }
   if (!merged.length) return null;
   const g = hourlyFromBars(merged, false);
