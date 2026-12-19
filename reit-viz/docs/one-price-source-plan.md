@@ -599,6 +599,22 @@ Each step follows the usual pattern:
            on the first day, and viz inverts the held quote for the other direction.
          - Bitcoin agrees since 2021 (0.03% median, 0.2% of days over 1%). Before 2021, 17% of days are more than 1%
            apart: the two take their prices from different venues.
+       - **Live 2026-12-19 02:19 UTC (PR #106).**
+         - Migration 028 ran, and the worker stored the 28 convention quotes from 2003, with weekly and monthly bars.
+           `USDISK` was a day behind: FMP hadn't published its 12-18 bar.
+         - viz's copy synced them at 02:30 and holds 12,029 tickers, the 34 series included.
+         - The checker passed 167 of 167.
+         - `what=bars action=reference` passed 13 of 14. Since 2021:
+           - Indices and crypto match on the same day: `^GSPC` 0 of 1,498 days over 1% apart, `^VIX` 1, `^TNX` 1,
+             VXX 0; BTC 5 of 2,177 (median 0.03%), ETH 9.
+           - FX against Yahoo's next day: the majors are 0.03–0.06% median and `USDHKD` 0.006%. The widest that pass
+             are `USDBRL` (0.24%, 3.9% of days over 1%) and `USDIDR` (0.19%, 4.1%).
+           - The failure is `USDCLP`, at 0.38% median with 7.9% of days over 1%. It is Yahoo's `CLP=X`:
+             - stuck at 1,050.26 from 2022-07-18 to 07-20 while FMP's peso fell from 972 to 926;
+             - 16 one-day spikes over 2% that reverse the next day since 2021, against FMP's 7;
+             - 0.02–0.06% off FMP in 2021–22, then about 0.4% from 2023, with days 3–4% below FMP's (2024-01-29: 894.85
+               against FMP's 928.51 the day before).
+           - The check will list `USDCLP` as a known Yahoo fault, with that evidence, in the next code PR.
      - **As built, viz's side:**
        - The hub finds a series under Yahoo's spelling (`server/bars/hub.ts` `seriesSpellings`: `BTC-USD` → `BTCUSD`;
          `^VIX` is spelled alike). An FX rate is held as its convention quote: `GBPUSD=X` is `GBPUSD`, `JPYUSD=X` is
