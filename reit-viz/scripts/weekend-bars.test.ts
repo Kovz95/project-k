@@ -137,10 +137,14 @@ test("the Yahoo hub's answers (cache and fresh reads) leave weekend bars out, an
 });
 
 test("every daily reader goes through the guard: the hub, the copy's reader, Chart says' worker and the extension", () => {
-  const src = (f: string) => fs.readFileSync(path.resolve(import.meta.dirname, "..", f), "utf8");
+  // LF whatever the checkout: a Windows checkout's CRLF hid a too-broad check from local runs that CI's LF caught.
+  const src = (f: string) => fs.readFileSync(path.resolve(import.meta.dirname, "..", f), "utf8").replace(/\r\n/g, "\n");
   const hub = src("server/yahooPrices.ts");
-  // fetchYahooPrices / fetchYahooPricesPaced / readCachedPrices hand back Yahoo data only through tradingDays().
-  for (const bare of ["return cached;", "return done;", "as YahooPriceData;\n"]) assert.equal(hub.includes(bare), false, `yahooPrices.ts: ${bare.trim()}`);
+  // fetchYahooPrices / fetchYahooPricesPaced / readCachedPrices hand back Yahoo data only through tradingDays()
+  // (readCache and readCacheAnyAge are their own, and stay unexported; the paced fetch returns fetchYahooPrices').
+  for (const bare of ["return cached;", "return done;"]) assert.equal(hub.includes(bare), false, `yahooPrices.ts: ${bare}`);
+  assert.match(hub, /return tradingDays\(sym, JSON\.parse\(/, "readCachedPrices' file goes through tradingDays");
+  assert.doesNotMatch(hub, /export function readCache(AnyAge)?\(/);
   assert.match(src("server/bars/daily.ts"), /weekendDrops\(symbol, dates\)/);
   assert.match(src("server/absDirection/worker.ts"), /weekendBarsToDrop\(/);
   assert.match(src("server/priceSources.ts"), /isWeekendDay\(d\)/);
