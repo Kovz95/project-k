@@ -66,11 +66,18 @@ try {
   await waitFor(() => !!document.querySelector('[data-testid="data-manager-btn"]'), 60000, "the Data button");
   await click("data-manager-btn");
   await waitFor(() => !!document.querySelector('[data-testid="workbook-prices-toggle"]'), 30000, "the panel");
+  // Open it only if it isn't (its state is the workspace's).
+  const wasOpen = await page.evaluate(() => !!document.querySelector('[data-testid="workbook-prices-body"]'));
+  if (!wasOpen) await click("workbook-prices-toggle");
+  const diag = () => page.evaluate(() => {
+    const body = document.querySelector('[data-testid="workbook-prices-body"]');
+    return { body: !!body, len: body?.innerText.length ?? 0, red: body?.querySelector(".text-red-400")?.innerText ?? "", status: (document.querySelector('[data-testid="workbook-prices-status"]')?.innerText ?? "").slice(0, 40), noCheck: /No check yet/.test(body?.innerText ?? "") };
+  });
+  let counts;
+  try { counts = await waitFor(() => document.querySelector('[data-testid="workbook-prices-counts"]')?.innerText.replace(/\s+/g, " "), 30000, "the counts"); }
+  catch (e) { console.log(`  was open ${wasOpen}; ${JSON.stringify(await diag())}`); throw e; }
   const head = await page.evaluate(() => document.querySelector('[data-testid="workbook-prices-toggle"]').innerText.replace(/\s+/g, " "));
   check("the panel's heading counts", /switch off/.test(head) && new RegExp(`${held.length} held`).test(head), head.replace(/^.*?prices: the workbook's or the price database's/, "…"));
-  // Open it only if it isn't (its state is the workspace's).
-  if (!(await page.evaluate(() => !!document.querySelector('[data-testid="workbook-prices-body"]')))) await click("workbook-prices-toggle");
-  const counts = await waitFor(() => document.querySelector('[data-testid="workbook-prices-counts"]')?.innerText.replace(/\s+/g, " "), 30000, "the counts");
   check("the counts line", counts.includes(`${all.length} workbook names`) && counts.includes(`${pass.length} pass`) && counts.includes(`${held.length} held`), counts);
   const status = await page.evaluate(() => document.querySelector('[data-testid="workbook-prices-status"]')?.innerText ?? "");
   check("it says the switch is off", /^Off: every workbook name keeps the workbook's prices/.test(status));
