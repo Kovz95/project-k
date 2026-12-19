@@ -63,6 +63,9 @@ export interface AlertListing {
   marketValue?: number;
   sales?: number;
   avgDailyVolume?: number;
+  /** Quote currency from FMP's profile ("USD"; minor units "GBp", "ZAc", "ILA"), read by the alert worker weekly
+   *  (stock_metadata.currency). Missing until it has. */
+  currency?: string;
 }
 
 export interface UniverseSyncStats {
@@ -209,7 +212,7 @@ export function joinUniverse(fileRows: UniverseRow[], listings: AlertListing[], 
 
 // ── the alert listings, through the alert stack's PriceService ──────────────
 
-let listingsCache: { at: number; rows: AlertListing[] } | null = null;
+let listingsCache: { at: number; rows: AlertListing[]; currency: Map<string, string> } | null = null;
 let listingsLoading: Promise<AlertListing[]> | null = null;
 
 async function alertListings(force = false): Promise<AlertListing[]> {
@@ -234,14 +237,22 @@ async function alertListings(force = false): Promise<AlertListing[]> {
       marketValue: num(i.marketValue),
       sales: num(i.sales),
       avgDailyVolume: num(i.avgDailyVolume),
+      currency: i.currency ? String(i.currency) : undefined,
     })).filter((l) => l.symbol);
     if (rows.length < MIN_LISTINGS) throw new Error(`the alert database answered with ${rows.length} listings`);
-    listingsCache = { at: Date.now(), rows };
+    listingsCache = { at: Date.now(), rows, currency: new Map(rows.filter((l) => l.currency).map((l) => [l.symbol, l.currency!])) };
     return rows;
   })().finally(() => {
     listingsLoading = null;
   });
   return listingsLoading;
+}
+
+/** A listing's quote currency by alert symbol, from the cached listings: undefined when unknown, or before the
+ *  listings were first read (a read is then started). For the price hub's store answers (server/bars/hub.ts). */
+export function listingCurrency(symbol: string): string | undefined {
+  if (!listingsCache || Date.now() - listingsCache.at >= TTL_MS) void alertListings().catch(() => {});
+  return listingsCache?.currency.get(symbol);
 }
 
 function num(v: unknown): number | undefined {

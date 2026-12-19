@@ -14,6 +14,7 @@
 //   GET  /api/bars/compare        every Global Universe name's store prices against its Yahoo cache: counts
 //                                 (compareRead.ts; ?since=ISO, ?names=1 adds each name's row). 202 while it runs.
 //   GET  /api/bars/compare/fmp    where the adjustments part, FMP's own adjusted closes as a third opinion
+//   GET  /api/bars/compare/reference  each series that isn't a listing (FX, crypto, indices) against Yahoo's (part 3)
 //                                 (thirdOpinion.ts), on a sample of the last comparison's names
 //   GET  /api/bars/source         the switch, and how the hub's asks went since the server started
 //   POST /api/bars/source?store=1 the switch on (store=0 off)
@@ -23,14 +24,14 @@ import type { Express } from "express";
 import { BAR_KINDS, KIND_COLUMNS, isoOf } from "./format";
 import { BarStore } from "./store";
 import { checkBars, syncBars, type CheckResult, type SyncResult } from "./sync";
-import { storePrices } from "./read";
-import { storeAnswer, sourceStats } from "./hub";
+import { storePrices, storePricesOfSymbol } from "./read";
+import { isReferenceSeries, storeAnswer, sourceStats, yahooSpelling } from "./hub";
 import { setSourceSwitch, sourceSwitch } from "./switch";
 import { compareRead, totalsOf, type ReadCompare, type ReadCompareTotals } from "./compareRead";
 import { centShare, emptyCounts, exchangeOf, fmpFactor, opinionOf, sampleSpread, type Opinion, type OpinionCounts } from "./thirdOpinion";
 import { getActiveMode } from "../dataMode";
-import { liveGlobalUniverse } from "../universeSync";
-import { readCachedPrices, setStorePriceSource } from "../yahooPrices";
+import { listingCurrency, liveGlobalUniverse } from "../universeSync";
+import { HISTORY_START, fetchYahooPrices, readCachedPrices, setStorePriceSource, type YahooPriceData } from "../yahooPrices";
 
 const SYNC_EVERY_MS = 15 * 60_000;
 /** After a restart: leave the deploy to settle first. */
@@ -233,7 +234,7 @@ async function fmpOpinions(cmp: CompareAnswer): Promise<FmpAnswer> {
 }
 
 export function registerBarsRoutes(app: Express, schedule: boolean): void {
-  setStorePriceSource((ticker, sym) => storeAnswer(getStore(), ticker, sym));
+  setStorePriceSource((ticker, sym) => storeAnswer(getStore(), ticker, sym, listingCurrency));
   const sourceStatus = () => {
     const m = getStore().read();
     return { ...sourceSwitch(), synced: !!m.cursor, held: Object.keys(m.tickers).length, asks: sourceStats() };
@@ -287,6 +288,23 @@ export function registerBarsRoutes(app: Express, schedule: boolean): void {
       .finally(() => { fmpRunning = null; });
     fmpRunning.catch(() => {});
     res.status(202).json({ started: since });
+  });
+  // Part 3: each series the worker keeps that isn't a listing (FX rates, crypto, indices) against Yahoo's own, asked
+  // under Yahoo's spelling (its cache, else one download), on the days both hold from 2010. Public symbols only.
+  app.get("/api/bars/compare/reference", async (_req, res) => {
+    const s = getStore();
+    const rows: Array<Record<string, unknown>> = [];
+    for (const symbol of Object.keys(s.read().tickers).filter(isReferenceSeries).sort()) {
+      const ysym = yahooSpelling(symbol);
+      const store = storePricesOfSymbol(s, symbol, ysym);
+      if (!store) { rows.push({ series: symbol, yahoo: ysym, note: "no bars" }); continue; }
+      let yahoo: YahooPriceData | null = null;
+      try { yahoo = await fetchYahooPrices(ysym, false, { yahoo: true }); } catch { /* counted as no Yahoo */ }
+      const c = yahoo?.dates?.length ? compareRead(yahoo, store, HISTORY_START) : null;
+      rows.push({ series: symbol, yahoo: ysym, first: store.dates[0], last: store.dates[store.dates.length - 1], yahooLast: yahoo?.dates?.[yahoo.dates.length - 1] ?? null,
+        ...(c ? { shared: c.shared, over1: c.over1, over01: c.over01, onlyYahoo: c.onlyYahoo, onlyStore: c.onlyStore } : { note: yahoo?.dates?.length ? "no shared day" : "no Yahoo" }) });
+    }
+    res.json({ at: new Date().toISOString(), rows });
   });
   app.get("/api/bars/status", (_req, res) => {
     const s = getStore();

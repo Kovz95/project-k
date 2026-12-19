@@ -8,8 +8,11 @@
 // adjustment, counted overall and by exchange suffix. BARS_ACTION=store-on / store-off (step 5 part 2) sets the price
 // source switch (server/bars/switch.ts: the Yahoo hub answers a name the copy holds from it), and with
 // BARS_ACTION=source only reads it; all three then ask the hub's route for a sample of listed Global Universe names
-// and count which the store answered, and whether its bars are the copy's.
-// Counts only: the repository is public, so no ticker is printed. /api/kv and /api/workspaces are
+// and count which the store answered, and whether its bars are the copy's, and ask it for the series that aren't
+// listings (step 5 part 3: Sigma's indices and crypto, the FX rates ADV converts by), under Yahoo's spellings.
+// BARS_ACTION=reference compares each such series the copy holds with Yahoo's own (/api/bars/compare/reference).
+// Counts only: the repository is public, so no listing's ticker is printed; the series that aren't listings are
+// fixed public symbols (indices, FX rates, crypto) and are named. /api/kv and /api/workspaces are
 // compared before and after.
 const BASE = (process.argv[2] || "https://45-63-20-126.sslip.io").replace(/\/$/, "");
 const ACTION = process.env.BARS_ACTION || "";
@@ -83,6 +86,45 @@ if (ACTION === "store-on" || ACTION === "store-off" || ACTION === "source") {
   } else {
     check("with the switch off, the store answers nothing", fromStore === 0, `${fromStore} from the store`);
   }
+  // The series that aren't listings, as viz asks for them.
+  const SERIES = ["^GSPC", "^TNX", "^VIX", "VXX", "BTC-USD", "ETH-USD",
+    ..."AUD BRL CAD CHF CNY DKK EUR GBP HKD INR JPY KRW SEK TRY TWD".split(" ").map((c) => `${c}USD=X`)];
+  const spelled = (y) => y.replace(/^([A-Z]{3})USD=X$/, "$1USD").replace(/^(BTC|ETH)-USD$/, "$1USD");
+  const sHeld = [], sStore = [], sDollars = [], sOther = [];
+  for (const y of SERIES) {
+    const [hub, name] = await Promise.all([get(`/api/yahoo-prices/${encodeURIComponent(y)}`), get(`/api/bars/name/${encodeURIComponent(spelled(y))}`)]);
+    if (name.status === 200) sHeld.push(y);
+    if (hub.status === 200 && hub.body?.source === "store") { sStore.push(y); if (hub.body.currency === "USD") sDollars.push(y); }
+    else sOther.push(y);
+  }
+  console.log(`  series that aren't listings: ${sHeld.length} of ${SERIES.length} held by the copy, ${sStore.length} answered from the store`);
+  console.log(`    held: ${sHeld.join(" ") || "-"}`);
+  console.log(`    from Yahoo: ${sOther.join(" ") || "-"}`);
+  if (sw.store) {
+    check("with the switch on, the store answers every series the copy holds, in dollars", sStore.length === sHeld.length && sDollars.length === sStore.length, `${sStore.length} of ${sHeld.length}, ${sDollars.length} in USD`);
+  } else {
+    check("with the switch off, the store answers no series", sStore.length === 0, `${sStore.length}`);
+  }
+}
+
+if (ACTION === "reference") {
+  const r = await get("/api/bars/compare/reference");
+  const rows = r.body?.rows ?? [];
+  check("the reference comparison answers", r.status === 200 && Array.isArray(r.body?.rows), `HTTP ${r.status}, ${rows.length} series`);
+  console.log("  series | Yahoo | store first..last | Yahoo last | shared days | over 1% | over 0.1% | only Yahoo | only store");
+  for (const x of rows) {
+    console.log(`  ${x.series} | ${x.yahoo} | ${x.first ?? "-"}..${x.last ?? "-"} | ${x.yahooLast ?? "-"} | ${x.note ?? `${x.shared} | ${x.over1} | ${x.over01} | ${x.onlyYahoo} | ${x.onlyStore}`}`);
+  }
+  const compared = rows.filter((x) => x.shared);
+  check("every series the copy holds has bars", rows.every((x) => x.note !== "no bars"), `${rows.filter((x) => x.note === "no bars").length} without`);
+  // Indices and crypto close at the same moment on both sides; FX days end at different hours (FMP 17:00 New York,
+  // Yahoo London midnight), so only a gross gap is a failure there.
+  const tight = compared.filter((x) => !/USD$/.test(x.series) || /^(BTC|ETH)USD$/.test(x.series));
+  const bad = tight.filter((x) => x.over1 / x.shared > 0.02);
+  check("indices and crypto agree with Yahoo within 1% on 98% of shared days", bad.length === 0, bad.map((x) => `${x.series} ${x.over1}/${x.shared}`).join(", ") || `${tight.length} series`);
+  const fx = compared.filter((x) => !tight.includes(x));
+  const fxBad = fx.filter((x) => x.over1 / x.shared > 0.25);
+  check("FX rates track Yahoo's (under a quarter of shared days over 1% apart: the days end at different hours)", fxBad.length === 0, fxBad.map((x) => `${x.series} ${x.over1}/${x.shared}`).join(", ") || `${fx.length} rates`);
 }
 
 if (ACTION === "check" || ACTION === "sync") {

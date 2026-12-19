@@ -575,6 +575,31 @@ Each step follows the usual pattern:
          without the session's bar is asked again until 3 hours after it was due. FMP's profiles are read once a
          week into `stock_metadata.currency` (migration 027), which `GetFullStockMetadata` returns.
        - `server-price-history.yml` shows each series' bars and the listings by currency.
+       - **Live 2026-12-19 01:39 UTC (PR #104).** Its first pass, three minutes after the worker started:
+         - currencies for 10,576 of the 11,042 listings, in 29 currencies, with no request failing. The largest groups
+           are USD 4,184, JPY 1,395, HKD 731 and EUR 655. 337 are quoted in pence (`GBp`) and 82 in cents (`ZAc`); 466
+           have none.
+         - 34 series stored whole: 28 FX rates (the 15, and ARS, CLP, CZK, HUF, IDR, ISK, MXN, MYR, NOK, PLN, SGD, THB
+           and ZAR for the listings), `^GSPC`, `^TNX`, `^VIX`, VXX, BTC and ETH. They run from 2003, or their first
+           day (ETH 2015, TWD 2004), to 2026-12-18, with weekly and monthly bars. None is missing or behind.
+       - The checker passed 167 of 167.
+     - **As built, viz's side:**
+       - The hub finds a series under Yahoo's spelling (`server/bars/hub.ts` `storeSpelling`: `GBPUSD=X` → `GBPUSD`,
+         `BTC-USD` → `BTCUSD`; `^VIX` is spelled alike).
+       - Its answer is in dollars, as Yahoo's is. A listing's answer carries the listing's quote currency, from
+         `GetFullStockMetadata` through universeSync's cached listings (`listingCurrency`).
+       - ADV now reads the hub. It converts by `currencyUnit`, which knows `GBp`, `GBX`, `ZAc` and `ILA` as hundredths:
+         Yahoo's `ZAc` had been asked for as a "ZAC" rate, which doesn't exist. Its rates come from the hub (`GBPUSD=X`),
+         so the store's when the switch is on.
+       - A listing whose currency the alert database hasn't read asks Yahoo.
+       - Event Lab's Sigma universe moves with the hub: its ETFs are listings, and its `^TNX`, `^VIX`, `VXX`, `BTC-USD`
+         and `ETH-USD` are now series.
+       - Checks: `what=bars action=source` (and `store-on` / `store-off`) also ask the hub for these series and count
+         which the store answered. `action=reference` compares each series in the copy with Yahoo's own
+         (`/api/bars/compare/reference`): indices and crypto close at the same moment on both sides, while FX's days
+         end at different hours (FMP's at 17:00 New York, Yahoo's at London's midnight).
+       - Measured before: Yahoo's `^TNX` is in FMP's units (4.979 against 4.98 on 2026-12-18), its `^VIX` closes are
+         FMP's, and BTC's UTC-day close is within 0.03% of FMP's.
    - **Part 4, search and live quotes:** the store's listings and FMP's quotes. Yahoo then has no reader outside the
      price extension (step 6) and hourly (step 7).
 6. **Workbook names switch:**
