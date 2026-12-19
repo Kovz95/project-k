@@ -905,6 +905,12 @@ Each step follows the usual pattern:
        Trend Template screener, pattern detection) are not changed here: a census of what they do with the forming
        period follows. Pair Rank's "forming bar" switch already asks for it by name.
      - Tests: `forming-bars`.
+     - On prod (2026-12-19, PR #114, deployed 20:59 UTC), a Saturday:
+       - a browser probe with every write refused: on the saved Charts layout at monthly, both panes are tagged "Month
+         forming" and draw. At weekly there is no tag (Friday was the week's last session, so the week is finished). At
+         daily there is none, before and after. No console errors; `/api/kv` and `/api/workspaces` unchanged;
+       - the checker passed 167/167;
+       - `what=indicators` passed, every difference listed as before.
    - Part 3: hourly from the store (H1), and viz's hourly store retires.
 8. **Close it:** Yahoo removed; the source test; `what=onesource`; this doc's "as built", CLAUDE.md, and the gaps
    plan's steps 4–7 rebased on the one store.
