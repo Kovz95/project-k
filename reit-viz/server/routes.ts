@@ -490,6 +490,29 @@ export async function registerRoutes(server: Server, app: Express) {
       try { await pe.stripPriceExtension(); res.json({ state: pe.readExtensionState(modeDataDir()) }); }
       catch (e: any) { res.status(500).json({ error: e?.message ?? String(e) }); }
     });
+    // ── Workbook names on the store's prices (docs/one-price-source-plan.md step 6, server/workbookPrices.ts) ──
+    // GET: the workbook switch, each name's check from the last run and your decisions. POST /decision
+    // { ticker, use: "store" | "workbook" | null }: your decision on a name (null forgets it), applied by a run.
+    {
+      const wp = await import("./workbookPrices");
+      const { sourceSwitch } = await import("./bars/switch");
+      app.get("/api/workbook-prices", (_req, res) => {
+        const st = pe.readExtensionState(modeDataDir());
+        const sw = sourceSwitch();
+        res.json({ on: sw.workbook, at: sw.workbookAt, workbook: st.workbook ?? null, decisions: wp.readDecisions(modeDataDir()), lastRun: st.lastRun ?? null });
+      });
+      app.post("/api/workbook-prices/decision", (req, res) => {
+        const ticker = String(req.body?.ticker ?? "").trim().toUpperCase();
+        const use = req.body?.use;
+        if (!ticker || !(use === "store" || use === "workbook" || use === null)) {
+          return res.status(400).json({ error: 'send { ticker, use: "store" | "workbook" | null }' });
+        }
+        if (!pe.readExtensionState(modeDataDir()).workbook?.names?.[ticker]) return res.status(404).json({ error: `${ticker} isn't a checked workbook name` });
+        const decisions = wp.setDecision(modeDataDir(), ticker, use);
+        pe.runPriceExtension().catch(() => {});
+        res.json({ decisions });
+      });
+    }
     // Nightly screen alerts (server/alerts) — scheduled like the extension.
     const { registerAlertRoutes } = await import("./alerts");
     registerAlertRoutes(app, process.env.NODE_ENV === "production" || process.env.ALERTS_NIGHTLY === "1");

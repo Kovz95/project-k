@@ -19,7 +19,7 @@ export interface PriceBars {
 }
 /** A bar at the workbook's scale. */
 export interface ScaledBar { o: number | null; h: number | null; l: number | null; c: number }
-export type BarSource = "yahoo" | "alert-db" | "yahoo+alert-db";
+export type BarSource = "yahoo" | "alert-db" | "yahoo+alert-db" | "store";
 
 /** Shared days the scale k is read over (also the extension's fingerprint window). */
 export const ANCHOR_DAYS = 20;
@@ -113,6 +113,8 @@ export interface PickInput {
   alert: PriceBars | string | undefined;
   /** Bars up to this day (lastClosedDay). */
   today: string;
+  /** The first source is the copy of the alert price store, not Yahoo (a workbook name rebuilt on it, step 6). */
+  primary?: "store";
 }
 export type BarPick = { bars: Map<string, ScaledBar>; source: BarSource; drift: boolean; alertDays: number } | { error: string };
 
@@ -126,10 +128,11 @@ export function pickBars(p: PickInput): BarPick {
     if ("error" in a) { errors.push(a.error); return null; }
     return { src, a };
   };
-  const y = anchored(p.yahoo, "Yahoo");
+  const first = p.primary === "store" ? "the store" : "Yahoo";
+  const y = anchored(p.yahoo, first);
   const al = anchored(p.alert, "the alert price database");
   const bars = y ? barsAfter(y.src, after, p.today, y.a.k) : new Map<string, ScaledBar>();
-  if (y && !bars.size) errors.push(`Yahoo has no bars after ${after}`);
+  if (y && !bars.size) errors.push(`${first} has no bars after ${after}`);
   const fromYahoo = bars.size;
   let alertDays = 0;
   if (al) {
@@ -148,7 +151,7 @@ export function pickBars(p: PickInput): BarPick {
   }
   if (!bars.size) return { error: errors.join(" · ") };
   const sorted = new Map([...bars].sort(([a], [b]) => (a < b ? -1 : 1)));
-  const source: BarSource = fromYahoo && alertDays ? "yahoo+alert-db" : fromYahoo ? "yahoo" : "alert-db";
+  const source: BarSource = p.primary === "store" && fromYahoo && !alertDays ? "store" : fromYahoo && alertDays ? "yahoo+alert-db" : fromYahoo ? "yahoo" : "alert-db";
   const drift = !!(fromYahoo ? y?.a.drift : al?.a.drift);
   return { bars: sorted, source, drift, alertDays };
 }

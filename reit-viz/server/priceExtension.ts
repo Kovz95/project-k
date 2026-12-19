@@ -36,6 +36,14 @@
 //   - workbook rows that aren't closing prices (saved before the close or during
 //     the session) are overlaid with Yahoo's bar, originals kept and put back by
 //     the strip: see server/priceOverlay.ts.
+//
+// Workbook names on the store's prices (docs/one-price-source-plan.md step 6, V1;
+// server/workbookPrices.ts): every run checks each name's workbook closes against
+// the copy of the alert price store. With the workbook switch on
+// (server/bars/switch.ts), a name that passes is rebuilt on the store's bars on
+// every workbook day, its price-based values moving with its close, and its new
+// days are the store's (at its fixed factor, which is then exactly the anchor's
+// k). Held names go on as above. The strip puts the rebuilt series back first.
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
@@ -51,6 +59,13 @@ import { fetchAlertBars } from "./alertPriceBars";
 // The anchor test lives with the source logic now; scripts/test-price-anchor.ts imports it from here.
 export { anchorK, isPlaceholderRow } from "./priceSources";
 import { fyLabelOf } from "@shared/fyLabels";
+import { isPlaceholderRow } from "./priceSources";
+import { sourceSwitch } from "./bars/switch";
+import { workbookStoreBars } from "./bars";
+import {
+  checkWorkbookName, listedByReport, readDecisions, readRebuildRecord, rebuildOnStore, rebuiltTickers, recordOf,
+  removeRebuildRecord, restoreRebuilt, writeRebuildRecord, type WorkbookCheck,
+} from "./workbookPrices";
 import { priceEarningsEstimate, rescaleWithClose } from "@shared/valuationRules";
 
 const LABEL = "price-extension";
@@ -133,6 +148,13 @@ export interface ExtensionState {
   skippedAsOf?: Record<string, string>;
   /** The alert price database's part in the run: names it had bars for, or why it couldn't be read. */
   alertDb?: { names: number; error?: string };
+  /** Workbook names on the store's prices (step 6, server/workbookPrices.ts): the switch, each name's check and
+   *  whether it was rebuilt, and the workbook days set to the store's bar and kept (the store lacks them). */
+  workbook?: {
+    on: boolean; synced: boolean; checkedAt: string;
+    names: Record<string, WorkbookCheck & { rebuilt?: boolean }>;
+    rebuilt: number; days: number; kept: number;
+  };
   lastRun?: { at: string; ok: boolean; message: string };
 }
 
@@ -191,7 +213,8 @@ async function stripInPlace(dir: string): Promise<boolean> {
   const st = readExtensionState(dir);
   const ov = readOverlay(dir);
   const extended = st.state === "extended" && !!st.workbookLen;
-  if (!extended && !ov) return true;
+  const rebuilt = new Set(rebuiltTickers(dir));
+  if (!extended && !ov && !rebuilt.size) return true;
   const dates: string[] = readJson(datesFile(dir));
   const mismatch = extended && (dates.length !== st.totalLen || dates[st.workbookLen! - 1] !== st.workbookLastDate);
   if (mismatch) console.warn(`[price-extension] dates.json doesn't match the recorded extension (len ${dates.length} vs ${st.totalLen}); leaving files as they are`);
@@ -202,13 +225,21 @@ async function stripInPlace(dir: string): Promise<boolean> {
   if (truncate) { writeAtomic(datesFile(dir), JSON.stringify(dates.slice(0, n))); opts!.invalidate(); }
   // An overlaid value goes back only where the file still holds it, so this is safe on any axis.
   const at = new Map(dates.slice(0, n).map((d, i) => [d, i]));
+  const changedSince: string[] = [];
   for (const f of fs.readdirSync(tickersDir(dir))) {
     if (!f.endsWith(".json")) continue;
-    const cells = ov?.cells[f.slice(0, -5)];
-    if (!truncate && !cells?.length) continue;
+    const t = f.slice(0, -5);
+    const cells = ov?.cells[t];
+    const rec = rebuilt.has(t) ? readRebuildRecord(dir, t) : null;
+    if (!truncate && !cells?.length && !rec) continue;
     const fp = path.join(tickersDir(dir), f);
     let raw: Record<string, RleArray>;
     try { raw = readJson(fp); } catch { continue; }
+    // A rebuilt series goes back first (where the file still holds what the rebuild wrote), then the overlay's cells.
+    if (rec) {
+      const r = restoreRebuilt(raw, rec, n);
+      if (r.changedSince.length) changedSince.push(`${t} (${r.changedSince.join(", ")})`);
+    }
     const dense: Record<string, Dense> = {};
     for (const m of new Set(cells?.map((c) => c.m))) if (Array.isArray(raw[m])) dense[m] = rleDecode(raw[m], n);
     if (cells?.length) restoreCells(dense, at, cells);
@@ -217,8 +248,11 @@ async function stripInPlace(dir: string): Promise<boolean> {
       out[m] = !Array.isArray(arr) ? arr : dense[m] ? rleEncode(dense[m]) : truncate ? rleEncode(rleDecode(arr, n)) : arr;
     }
     writeAtomic(fp, JSON.stringify(out));
+    if (rec) removeRebuildRecord(dir, t);
     await yieldToLoop();
   }
+  for (const t of rebuilt) removeRebuildRecord(dir, t); // names no longer in the workbook
+  if (changedSince.length) console.warn(`[price-extension] rebuilt series written since the rebuild, left as they are: ${changedSince.join("; ")}`);
   if (ov) fs.rmSync(overlayFile(dir), { force: true });
   if (mismatch) {
     writeState(dir, { ...st, state: "clean", overlay: undefined, lastRun: { at: new Date().toISOString(), ok: false, message: "extension state mismatch — reset without stripping" } });
@@ -244,14 +278,14 @@ async function mapLimit<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>): 
  *  sources-v1: the alert price database, the drift anchor, stopped names filled.
  *  lag-v1: multiples stopped before their closes filled as close ÷ estimate.
  *  fyroll-v1: FY1 takes the workbook's FY2 estimate from a name's Q4 report. */
-const RULES = "anchor-v2+overlay-v1+valuation-v1+sources-v1+lag-v1+fyroll-v1";
+const RULES = "anchor-v2+overlay-v1+valuation-v1+sources-v1+lag-v1+fyroll-v1+store-v1";
 /** Fingerprint of the bars an extension is built from: every Yahoo bar after
  *  `wbLast` (minus the zero-volume phantom "today" row) and the anchor window,
  *  and every alert-database bar read, up to the last closed session `upTo`; and
  *  every earnings report since `wbLast` (it can move a name's fiscal year on). */
-function yahooSignature(yahoo: Map<string, YahooPriceData | string>, wbLast: string, upTo: string, alert?: Map<string, PriceBars>, reports?: Map<string, Print[]>): string {
+function yahooSignature(yahoo: Map<string, YahooPriceData | string>, wbLast: string, upTo: string, alert?: Map<string, PriceBars>, reports?: Map<string, Print[]>, workbook = "off"): string {
   const h = crypto.createHash("sha1");
-  h.update(`${RULES};`);
+  h.update(`${RULES};wb:${workbook};`);
   for (const t of [...yahoo.keys()].sort()) for (const p of reports?.get(t.toUpperCase()) ?? []) if (p.date >= wbLast && p.date <= upTo) h.update(`r:${t}|${p.date}|${p.time}|${p.epsActual != null || p.revenueActual != null};`);
   for (const t of [...(alert?.keys() ?? [])].sort()) {
     const a = alert!.get(t)!;
@@ -272,6 +306,23 @@ function yahooSignature(yahoo: Map<string, YahooPriceData | string>, wbLast: str
     for (let i = Math.max(0, first - ANCHOR_DAYS - 10); i < end && y.dates[i] <= upTo; i++) {
       if (y.dates[i] > wbLast || i < first) h.update(`${y.dates[i]}:${y.opens[i]}:${y.highs[i]}:${y.lows[i]}:${y.closes[i]}:${y.volumes[i]},`);
     }
+    h.update(";");
+  }
+  return h.digest("hex");
+}
+
+/** Part of the fingerprint while the workbook switch is on: the store's bars each workbook name is rebuilt on, your
+ *  decisions and the report's list. Off, it is "off": then the store's bars change only the check, which the next
+ *  run records. */
+function workbookDigest(on: boolean, store: ReturnType<typeof workbookStoreBars>, decisions: Record<string, unknown>, listed: Set<string>): string {
+  if (!on) return "off";
+  const h = crypto.createHash("sha1");
+  h.update(`${store.synced}|${JSON.stringify(decisions)}|${[...listed].sort().join(",")};`);
+  for (const t of [...store.bars.keys()].sort()) {
+    const b = store.bars.get(t);
+    if (!b) { h.update(`${t}:-;`); continue; }
+    h.update(`${t}:${b.symbol}:`);
+    for (let i = 0; i < b.dates.length; i++) h.update(`${b.dates[i]}:${b.opens[i]}:${b.highs[i]}:${b.lows[i]}:${b.closes[i]},`);
     h.update(";");
   }
   return h.digest("hex");
@@ -304,6 +355,12 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
   const today = lastClosedDay();
   let reports = new Map<string, Print[]>();
   try { reports = opts!.reports?.(dir) ?? reports; } catch (e: any) { console.warn(`[price-extension] earnings reports not read: ${e?.message ?? e}`); }
+  // Step 6: the store's bars for every workbook name, the switch, your decisions and the Price sources report's list.
+  const wbOn = sourceSwitch().workbook;
+  const storeRes = workbookStoreBars(tickers);
+  const decisions = readDecisions(dir);
+  const listed = listedByReport(dir);
+  const wbDigest = workbookDigest(wbOn, storeRes, decisions, listed);
 
   // Same Yahoo bars as the extension already on disk → leave it. Re-applying
   // identical bars still rewrites every ticker file, which throws away every
@@ -314,7 +371,7 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
     let axis: string[] = [];
     try { axis = readJson(datesFile(dir)); } catch { /* fall through to a full run */ }
     const intact = st.state === "extended" && !!st.workbookLastDate && axis.length === st.totalLen && axis[axis.length - 1] === st.extendedThrough;
-    if (intact && st.yahooSig && st.yahooSig === yahooSignature(yahoo, st.workbookLastDate!, today, alertRes.bars, reports)) {
+    if (intact && st.yahooSig && st.yahooSig === yahooSignature(yahoo, st.workbookLastDate!, today, alertRes.bars, reports, wbDigest)) {
       const message = `up to date through ${st.extendedThrough} (no new bars)`;
       writeState(dir, { ...st, lastRun: { at: new Date().toISOString(), ok: true, message } });
       // a projection that ran on the stripped axis since this extension was applied is re-done on the extended one
@@ -343,6 +400,10 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
     const badNames = new Set<string>();
     const plans: Plan[] = [];
     const dateCount = new Map<string, number>();
+    // Step 6: each name's check, and the workbook's series of each rebuilt name (for its record).
+    const checks: Record<string, WorkbookCheck> = {};
+    const rebuiltOrig = new Map<string, { orig: Record<string, RleArray>; changed: Set<string> }>();
+    const wbStats = { days: 0, kept: 0 };
 
     // Rows that aren't closing prices: find them across every name first (closes only).
     const series: NameSeries[] = [];
@@ -371,12 +432,30 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
         return box.dense;
       };
       const cells: OverlayCell[] = [];
-      if (bad.size && y && typeof y !== "string") {
+      // Step 6: the name's check against the store, on the workbook as uploaded (its bad rows and placeholder rows
+      // left out), and whether it is rebuilt on the store's bars.
+      const pristine: Record<string, RleArray> = { ...raw };
+      const storeBars = storeRes.bars.get(t) ?? null;
+      let check: WorkbookCheck | null = null;
+      if (storeRes.synced) {
+        const w = Object.fromEntries(OHLC.filter((m) => Array.isArray(raw[m])).map((m) => [m, rleDecode(raw[m], n)])) as Partial<Record<(typeof OHLC)[number], Dense>>;
+        const wc = w.close ?? [];
+        const ohlW = ([w.open, w.high, w.low]).filter((a): a is Dense => !!a);
+        check = checkWorkbookName({
+          ticker: t, symbol: storeBars?.symbol ?? null, dates: wbDates, close: wc, high: w.high, low: w.low,
+          skip: (i) => bad.has(wbDates[i]) || isPlaceholderRow(wc, ohlW, i),
+          store: storeBars, listed: listed.has(t.toUpperCase()), decision: decisions[t.toUpperCase()]?.use,
+        });
+        checks[t] = check;
+      }
+      const rebuild = wbOn && check?.use === "store" && !!storeBars;
+      // A rebuilt name's bad rows take the store's bar with the rest of its days.
+      if (!rebuild && bad.size && y && typeof y !== "string") {
         const d = decoded();
         const c = overlayName(d, wbDates, y, bad, rescaleWithClose);
         if (c.length) { cells.push(...c); badCells += c.length; badNames.add(t); }
       }
-      const close = box.dense?.close ?? rleDecode(raw.close, n);
+      let close = box.dense?.close ?? rleDecode(raw.close, n);
       let lastIdx = n - 1;
       while (lastIdx >= 0 && close[lastIdx] == null) lastIdx--;
       const writeOverlay = () => {
@@ -396,12 +475,25 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
         const lag = fillStoppedMultiples(decoded(), wbDates, lastIdx);
         if (lag.length) { cells.push(...lag); lagFilled[t] = [...new Set(lag.map((c) => c.m))]; }
       }
+      // Step 6: the store's bars over the workbook's days (server/workbookPrices.ts). Its new days are the store's
+      // too: anchored on the rebuilt closes, their k is the fixed factor.
+      if (rebuild) {
+        const d = decoded();
+        const r = rebuildOnStore(d, wbDates, storeBars!, check!.factor, rescaleWithClose);
+        for (const m of r.changed) raw[m] = rleEncode(d[m]);
+        rebuiltOrig.set(t, { orig: pristine, changed: r.changed });
+        wbStats.days += r.days; wbStats.kept += r.kept;
+        overlaid.set(t, { fp, raw });
+        close = d.close;
+      }
       const ohl = OHLC.filter((m) => m !== "close" && Array.isArray(raw[m])).map((m) => rleDecode(raw[m], n));
-      const pick = pickBars({ wbDates, close, lastIdx, ohl, yahoo: y, alert: alertRes.bars.get(t) ?? (alertRes.error ? `${ALERT_UNREAD}${alertRes.error})` : "no listing with bars"), today });
+      const pick = rebuild
+        ? pickBars({ wbDates, close, lastIdx, ohl, yahoo: storeBars!, alert: undefined, today, primary: "store" })
+        : pickBars({ wbDates, close, lastIdx, ohl, yahoo: y, alert: alertRes.bars.get(t) ?? (alertRes.error ? `${ALERT_UNREAD}${alertRes.error})` : "no listing with bars"), today });
       if ("error" in pick) {
         skipped[t] = pick.error; skippedAsOf[t] = wbDates[lastIdx]; writeOverlay();
         // A source that reaches the workbook's last close just has no later day to give.
-        const reaches = [y && typeof y !== "string" ? y.dates : [], alertRes.bars.get(t)?.dates ?? []].some((ds) => ds.length > 0 && ds[ds.length - 1] >= wbLast);
+        const reaches = [rebuild ? storeBars!.dates : y && typeof y !== "string" ? y.dates : [], alertRes.bars.get(t)?.dates ?? []].some((ds) => ds.length > 0 && ds[ds.length - 1] >= wbLast);
         if (lastIdx === n - 1 && reaches) current.push(t);
         continue;
       }
@@ -444,16 +536,27 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
       : undefined;
     if (overlaid.size) writeAtomic(overlayFile(dir), JSON.stringify({ dates: overlayInfo?.dates ?? [], cells: overlay } satisfies OverlayFile));
     const planned = new Set(plans.map((p) => p.ticker));
+    // A rebuilt name's record goes down before its file: one whose series the file doesn't hold is simply not used.
+    const saveRecord = (t: string, written: Record<string, RleArray>) => {
+      const r = rebuiltOrig.get(t);
+      if (r) writeRebuildRecord(dir, t, recordOf(r.orig, written, r.changed, n));
+    };
     const flushOverlay = async (all: boolean) => {
-      for (const [t, o] of overlaid) if (all || !planned.has(t)) { writeAtomic(o.fp, JSON.stringify(o.raw)); await yieldToLoop(); }
+      for (const [t, o] of overlaid) if (all || !planned.has(t)) { saveRecord(t, o.raw); writeAtomic(o.fp, JSON.stringify(o.raw)); await yieldToLoop(); }
     };
     const nFilled = Object.keys(filled).length, nAlert = Object.values(sources).filter((s) => s !== "yahoo").length;
     const overlayMsg = (overlayInfo ? `; ${overlayInfo.dates.length} workbook rows set to Yahoo's bar (${overlayInfo.dates.join(", ")})` : "")
       + (nFilled ? `; ${nFilled} names' stopped closes filled (${Object.entries(filled).map(([t, f]) => `${t} ${f.from}→${f.to}`).join(", ")})` : "")
       + (Object.keys(lagFilled).length ? `; stopped multiples filled (${Object.entries(lagFilled).map(([t, ms]) => `${t} ${ms.join(" + ")}`).join(", ")})` : "")
-      + (nAlert ? `; ${nAlert} names with alert-database bars` : "")
+      + (nAlert ? `; ${Object.values(sources).filter((s) => s !== "yahoo" && s !== "store").length} names with alert-database bars` : "")
+      + (rebuiltOrig.size ? `; ${rebuiltOrig.size} workbook names on the store's prices` : "")
       + (alertRes.error ? `; alert price database not read: ${alertRes.error}` : "");
-    const sourceInfo = { sources, filled, lagFilled, drift, skippedAsOf, alertDb: { names: alertRes.bars.size, ...(alertRes.error ? { error: alertRes.error } : {}) } };
+    const workbook: ExtensionState["workbook"] = {
+      on: wbOn, synced: storeRes.synced, checkedAt: new Date().toISOString(),
+      names: Object.fromEntries(Object.entries(checks).map(([t, c]) => [t, rebuiltOrig.has(t) ? { ...c, rebuilt: true } : c])),
+      rebuilt: rebuiltOrig.size, days: wbStats.days, kept: wbStats.kept,
+    };
+    const sourceInfo = { sources, filled, lagFilled, drift, skippedAsOf, alertDb: { names: alertRes.bars.size, ...(alertRes.error ? { error: alertRes.error } : {}) }, workbook };
 
     // New axis days: those at least a quarter of the extended names traded
     // (drops a lone foreign holiday bar / stray row).
@@ -499,6 +602,7 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
       for (const [m, arr] of Object.entries(p.raw)) {
         out[m] = !Array.isArray(arr) ? arr : rleEncode([...get(m)!, ...tailAcrossRoll(m, get, input, from)]);
       }
+      saveRecord(p.ticker, out);
       writeAtomic(p.file, JSON.stringify(out));
       await yieldToLoop();
     }
@@ -508,7 +612,7 @@ async function runOnce(force: boolean, mode?: DataMode): Promise<string> {
     const msg = `extended ${plans.length} tickers ${ext[0]} → ${ext[ext.length - 1]} (${ext.length} days); skipped ${Object.keys(skipped).length}${overlayMsg}${Object.keys(rolled).length ? `; FY1 moved to the next year for ${Object.entries(rolled).map(([t, d]) => `${t} ${d}`).join(", ")}` : ""}`;
     const appliedAt = new Date().toISOString();
     writeState(dir, {
-      yahooSig: yahooSignature(yahoo, wbLast, today, alertRes.bars, reports),
+      yahooSig: yahooSignature(yahoo, wbLast, today, alertRes.bars, reports, wbDigest),
       state: "extended", workbookLen: n, workbookLastDate: wbLast, totalLen: total.length, extendedThrough: ext[ext.length - 1],
       appliedAt, extended: plans.length, skipped, autoExcluded, overlay: overlayInfo, ...sourceInfo, rolled, lastRun: { at: appliedAt, ok: true, message: msg },
     });

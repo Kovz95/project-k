@@ -703,6 +703,56 @@ Each step follows the usual pattern:
    - Then the valuations rebuild (V1) and the axis from FMP's days, and the price extension's price part retires.
    - Checks: `what=valuation`, `what=prices`, and research spot checks (the same study, before and after, with
      differences explained).
+   - **In parts:**
+     - part 1: the check, the rebuild and its switch (deployed off), held names decided in Data Management;
+     - part 2: the axis from FMP's days within the workbook range;
+     - part 3: the price extension's Yahoo, anchor and bad-row overlay retire, once no name is held.
+   - **Part 1, as built** (`server/workbookPrices.ts`, applied by `server/priceExtension.ts`):
+     - **The switch:** `workbook` in `BARS_DIR/source.json`, beside `store` (`switch.ts`); off until set.
+       `POST /api/bars/source?workbook=1|0` sets it and starts a price update. The data stamp carries it, so
+       open tabs reload.
+     - **The check** runs on every price update, switch on or off, for every workbook name:
+       - It compares the workbook's closes with the copy's on every workbook day both have, since 2003. The report
+         reads only the days since 2021-03 that the gRPC window gives it.
+       - It leaves out the rows the extension already knows aren't closes (bad dates, placeholder rows).
+       - It uses the report's own comparison (`compareBars`). Pence against pounds gets a fixed ×100 (or ÷100),
+         never a drifting factor.
+       - A name passes when no day is over 1% apart, there is no scale, step or end of the store's bars, it shares
+         at least one day with the store, and the latest Price sources report doesn't list it.
+       - Every other name is held on the workbook's prices, with its reasons.
+     - **Your decision** (Data Management › "Workbook names' prices", `workbook-prices.json` in the mode's folder;
+       `GET /api/workbook-prices`, `POST /api/workbook-prices/decision`):
+       - "Use FMP's prices" moves a held name;
+       - "Keep the workbook's" keeps it;
+       - "Undo" forgets the decision.
+       - A lasting disagreement (scale, step, the store's bars ending) can only be kept: FMP's prices can't be the
+         same name's.
+       - A decision starts a price update.
+     - **The rebuild** (switch on, for a name that passes): on every workbook day the store has:
+       - open, high, low and close become the store's × the factor;
+       - each P/x multiple moves × (new close ÷ workbook close), and each yield ÷. So a multiple is FMP's close ÷
+         the workbook's own estimate that day (V1).
+       - The price statistics (N-month change, 52-week high and low, % off them) are computed again from the
+         rebuilt bars (`makePriceStat`, as on the extension's new days), where their look-back lies inside the
+         axis. On the axis's first year they move with the close.
+       - EV multiples, estimates and fundamentals stay the workbook's.
+       - A day the store lacks keeps the workbook's bar (counted as "kept").
+       - The days after the workbook come from the store too (`pickBars` with `primary: "store"`, source `store`),
+         and the bad-row overlay doesn't touch a rebuilt name.
+     - **Undoing it:** before a rebuilt file is written, every series the rebuild changed is saved as the workbook
+       had it, with a hash of what was written (`price-rebuild/<TICKER>.json`). The strip, which runs before every
+       data write and upload, puts a series back where the file still holds what was written, then the overlay's
+       cells, then cuts the added days. A series written since is left, and logged. So an upload still sees the
+       workbook as uploaded, and turning the switch off puts every name back on the next run.
+     - The run's fingerprint carries the switch, the decisions, the report's list and a digest of every workbook
+       name's store bars. A run with none of them changed rewrites nothing.
+     - The state (`price-extension.json` `workbook`): each name's check, which were rebuilt, days set and kept.
+       `/api/price-extension` shows it, and Series Health counts names on the store's bars.
+     - **Checks:** `what=bars action=workbook` counts names that pass and names held, by reason (counts only).
+       `workbook-on` / `workbook-off` set the switch and wait for the run. Then `what=valuation`, `what=prices
+       action=run` (rebuilt names agree by construction), the checker and the research probe.
+     - Tests: `workbook-prices` (the check, the rebuild, the price statistics, the record, and the price update
+       end to end with a copy of the store).
 7. **Weekly, monthly and hourly:** the store's bars and the one forming-period rule; hourly from the store; forming
    bars apart (F1). viz's hourly store retires.
 8. **Close it:** Yahoo removed; the source test; `what=onesource`; this doc's "as built", CLAUDE.md, and the gaps
