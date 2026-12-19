@@ -753,6 +753,23 @@ Each step follows the usual pattern:
        action=run` (rebuilt names agree by construction), the checker and the research probe.
      - Tests: `workbook-prices` (the check, the rebuild, the price statistics, the record, and the price update
        end to end with a copy of the store).
+   - **Part 1 on prod (2026-12-19, PR #108):**
+     - Deployed 04:37 UTC with the switch off. The whole-history check: 72 workbook names, 60 pass, 12 held.
+       - Reasons (a name can have several): days over 1% apart 11, a step 5, listed by Price sources 3, not in the
+         store 1.
+       - 9 of the 12 have over 20 days over 1%, and 11 have their largest difference before 2021-03, where the
+         report doesn't look. That is why the report listed 3.
+       - 6 held names can be moved from the panel; 6 can only be kept (5 steps, 1 not in the store).
+     - Before: `what=valuation` 30/30, the checker 167/167, the panel probe 11/11.
+     - **Switch on 04:52 UTC** (`what=bars action=workbook-on`): 60 names rebuilt, 226,782 workbook days set to the
+       store's bar, 6 kept (the store lacks them), no held name touched, the run 71 s.
+     - After:
+       - `what=valuation` 30/30;
+       - `what=prices action=run`: 9,569 of 9,572 agree; the 3 that don't are held workbook names, as before; the
+         price update's days: 355 shared, 0% over 1%;
+       - the checker 167/167, the research probe 18/18.
+     - Every check had 0 artifacts.
+     - Left: the 12 held names, decided in Data Management. To undo the switch: `what=bars action=workbook-off`.
 7. **Weekly, monthly and hourly:** the store's bars and the one forming-period rule; hourly from the store; forming
    bars apart (F1). viz's hourly store retires.
 8. **Close it:** Yahoo removed; the source test; `what=onesource`; this doc's "as built", CLAUDE.md, and the gaps
