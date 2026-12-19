@@ -223,13 +223,22 @@ first line still names the Next file they came from. How it fits together:
       (`stockalert/apps/scheduler/internal/price/history.go`, `history_check.go`; see `stockalert/Claude.md`).
   - **The copy of the store** (`reit-viz/docs/one-price-source-plan.md` step 4): `server/bars/` keeps every ticker's
     daily, weekly and monthly bars and dividends from the alert price database on viz's disk (`BARS_DIR`, `/state/bars`
-    in the container, not backed up). Nothing reads it yet; step 5 moves the Yahoo readers onto it.
+    in the container, not backed up).
+    - **The price source switch** (step 5 part 2): with it on, the Yahoo hub (`fetchYahooPrices`,
+      `fetchYahooPricesPaced`, `readCachedPrices` in `server/yahooPrices.ts`, which every Yahoo reader but hourly goes
+      through) answers a name the copy holds from the copy (`hub.ts`): daily bars from 2010, final bars only, adjusted
+      closes from its dividends (`read.ts`, `shared/adjustedCloses.ts`), `source: "store"`. A name it doesn't hold
+      gets Yahoo. The switch is `switch.ts` (`BARS_DIR/source.json`, off until set; `/api/bars/source`), and the data
+      stamp carries it, so open tabs reload their prices when it moves. A caller that needs Yahoo itself passes
+      `{ yahoo: true }`: the price extension (workbook closes, valuations, until step 6), ADV (the listing's currency,
+      until part 3) and the store's comparison with Yahoo.
     - One file per ticker and kind (`format.ts`: raw typed arrays), and a manifest (`store.ts`).
     - `sync.ts` syncs every 15 minutes through PriceService's `GetBarTickers` / `StreamBars`
       (`price_ticker_changes`: changed rows merged; a moved history version read whole). It checks every Saturday
       through `GetBarDigests` and repairs what differs.
     - Production only, unless `BARS_MIRROR=1`.
-    - Check: `verify-prod.yml what=bars`. Tests: `bars-mirror`.
+    - Check: `verify-prod.yml what=bars` (`action=compare`: the store against Yahoo's cache; `store-on`, `store-off`,
+      `source`: the switch, and which source a sample of names is answered from). Tests: `bars-mirror`, `bars-read`.
   - Tests: `condition-bridge`, `inbox-screens` and `screener-alert-conditions`
     (`npx tsx --test reit-viz/scripts/<name>.test.ts`).
 - The Inbox pop-out (`reit-viz/docs/inbox-popout-plan.md`): `?popout=inbox`

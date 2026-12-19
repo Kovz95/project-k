@@ -500,8 +500,15 @@ Each step follows the usual pattern:
        and with Yahoo 45 times, and matched neither 193 times. On control names, where they agree within 0.5%, it
        still matched neither in 20 of 77. The third opinion (`/api/bars/compare/fmp`) stays for reference.
      - **A store defect.** FMP can list two dividends on one ex-date (Toyota's 2020 interim: ¥100 and a ¥5 special,
-       ¥105 as paid), and the worker keeps one row per ticker and day (`dividendArgs`: the last given wins). It
-       should sum distinct dividends of a day and keep one of exact duplicates: a worker change before part 2.
+       ¥105 as paid), and the worker kept one row per ticker and day (`dividendArgs`: the last given won).
+       - **Fixed** (PR #102, live 2026-12-18 23:50 UTC): a day's rows are summed. On four days of FMP's calendar
+         (8,570 rows, 2019 to 2025) every day with two rows was a regular dividend and a special: 198 names on
+         2024-03-28, 168 of them in Tokyo, and 137 on 2025-12-30, all US. No dividend was listed twice under the
+         same label. The old endpoint gives no label, so pairs of the same size (¥10 and ¥10) look identical there,
+         and they are summed too.
+       - A one-time **dividend refresh** in the worker (`app_documents` `dividend_refresh`, versioned) reads every
+         listed ticker's dividends again to store the sums. It started at 00:00 UTC on 2026-12-19 and takes about
+         3 hours. `server-price-history.yml` shows it.
      - **What the switch means:** names' adjusted closes become FMP's. Beyond London and Johannesburg, the two
        vendors' dividend records disagree on about 1 dividend in 10; which is right is a per-name question, and the
        repository is public, so per-name rows are read in the app, not in CI.
@@ -511,6 +518,31 @@ Each step follows the usual pattern:
      - The price extension's workbook closes stay on Yahoo until step 6's units check: it calls the same
        `fetchYahooPrices`.
      - A name the copy doesn't hold stays on Yahoo until part 3.
+     - **As built:**
+       - `server/bars/hub.ts` is the hub's reader. `server/yahooPrices.ts` asks it first, through
+         `setStorePriceSource`, in all three functions.
+       - It answers only while the switch is on and the copy has synced, and only for a name the copy holds. It looks
+         the name up by the ticker as asked (the Global Universe's join), then by the symbol the hub resolved.
+       - An answer is the store's daily bars from 2010, the Yahoo cache's span, so pages load the same amount. Its
+         adjusted closes are computed over the whole history and then cut. It is named as Yahoo's would be and
+         carries `source: "store"`.
+       - The store keeps final bars only. A name's newest bar is therefore the last session's, from its job (close +
+         40 minutes) plus the copy's sync (15 minutes). That is how workbook names already read; Yahoo's forming bar
+         is no longer drawn for these names until step 7 draws forming bars apart (F1).
+       - The switch is `server/bars/switch.ts`: `BARS_DIR/source.json`, off until it is set, kept across restarts and
+         deploys. `GET /api/bars/source` reads it and counts the hub's asks, and `POST ?store=1|0` sets it.
+         `verify-prod.yml what=bars` sets it with `action=store-on` or `store-off` and reads it with `source`. All
+         three ask the hub's route for a sample of listed names and count which source answered.
+       - `/api/data/status`'s data stamp carries the switch, so open tabs drop the prices they hold when it moves.
+       - These callers pass `{ yahoo: true }` and stay on Yahoo:
+         - the price extension, until step 6;
+         - ADV, which converts by the listing's currency, which the copy doesn't hold (part 3);
+         - the store's comparison with Yahoo.
+
+         A forced whole download (Data Management's Yahoo repair) is Yahoo's too.
+       - The Price sources report follows the hub. With the switch on, a name outside the workbook is drawn from the
+         store, so the report compares the store with itself there: its counts fall to the workbook's names.
+       - Tests: `bars-read` (the switch, the hub's order, the cut from 2010).
    - **Part 3, the store's missing symbols** (Part C of step 1):
      - `^VIX`, `^TNX`, `^GSPC`, `BTCUSD`, `ETHUSD` and the FX rates, with calendars of their own;
      - viz's spellings mapped to them (`BTC-USD` → `BTCUSD`, `GBPUSD=X` → `GBPUSD`);

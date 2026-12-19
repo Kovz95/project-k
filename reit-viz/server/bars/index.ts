@@ -1,6 +1,7 @@
 // viz's copy of the alert price database (docs/one-price-source-plan.md §3.2, step 4): every ticker's
 // daily, weekly and monthly bars and its dividends, on viz's disk (BARS_DIR), kept in step with the store
-// and checked against it. Nothing reads it yet: step 5 moves the Yahoo readers onto it.
+// and checked against it. Step 5 part 2: with the switch on (switch.ts), the Yahoo hub answers a name the copy
+// holds from it (hub.ts).
 //
 // Production (or BARS_MIRROR=1): a sync every 15 minutes (the first, with an empty copy, reads everything:
 // ~57M rows), and a full check every Saturday at 12:00 UTC and after a first sync, which reads again
@@ -14,6 +15,8 @@
 //                                 (compareRead.ts; ?since=ISO, ?names=1 adds each name's row). 202 while it runs.
 //   GET  /api/bars/compare/fmp    where the adjustments part, FMP's own adjusted closes as a third opinion
 //                                 (thirdOpinion.ts), on a sample of the last comparison's names
+//   GET  /api/bars/source         the switch, and how the hub's asks went since the server started
+//   POST /api/bars/source?store=1 the switch on (store=0 off)
 import fs from "fs";
 import path from "path";
 import type { Express } from "express";
@@ -21,11 +24,13 @@ import { BAR_KINDS, KIND_COLUMNS, isoOf } from "./format";
 import { BarStore } from "./store";
 import { checkBars, syncBars, type CheckResult, type SyncResult } from "./sync";
 import { storePrices } from "./read";
+import { storeAnswer, sourceStats } from "./hub";
+import { setSourceSwitch, sourceSwitch } from "./switch";
 import { compareRead, totalsOf, type ReadCompare, type ReadCompareTotals } from "./compareRead";
 import { centShare, emptyCounts, exchangeOf, fmpFactor, opinionOf, sampleSpread, type Opinion, type OpinionCounts } from "./thirdOpinion";
 import { getActiveMode } from "../dataMode";
 import { liveGlobalUniverse } from "../universeSync";
-import { readCachedPrices } from "../yahooPrices";
+import { readCachedPrices, setStorePriceSource } from "../yahooPrices";
 
 const SYNC_EVERY_MS = 15 * 60_000;
 /** After a restart: leave the deploy to settle first. */
@@ -141,7 +146,7 @@ async function compareAllNames(since: string): Promise<CompareAnswer> {
     if (++k % 20 === 0) await new Promise<void>((res) => setImmediate(res));
     const store = storePrices(s, ticker);
     if (!store) { noStore++; continue; }
-    const yahoo = readCachedPrices(ticker, COMPARE_YAHOO_AGE_MS);
+    const yahoo = readCachedPrices(ticker, COMPARE_YAHOO_AGE_MS, { yahoo: true });
     if (!yahoo?.dates?.length) { noYahoo++; continue; }
     const c = compareRead(yahoo, store, since);
     if (c) rows.push({ ticker, symbol: store.symbol, ...c });
@@ -228,6 +233,19 @@ async function fmpOpinions(cmp: CompareAnswer): Promise<FmpAnswer> {
 }
 
 export function registerBarsRoutes(app: Express, schedule: boolean): void {
+  setStorePriceSource((ticker, sym) => storeAnswer(getStore(), ticker, sym));
+  const sourceStatus = () => {
+    const m = getStore().read();
+    return { ...sourceSwitch(), synced: !!m.cursor, held: Object.keys(m.tickers).length, asks: sourceStats() };
+  };
+  app.get("/api/bars/source", (_req, res) => res.json(sourceStatus()));
+  app.post("/api/bars/source", (req, res) => {
+    const v = String(req.query.store ?? "");
+    if (v !== "1" && v !== "0") return res.status(400).json({ error: "store=1 (on) or store=0 (off)" });
+    setSourceSwitch(v === "1");
+    log(`price source switch ${v === "1" ? "on: the hub answers held names from the copy" : "off: Yahoo answers"}`);
+    res.json(sourceStatus());
+  });
   app.get("/api/bars/prices/:ticker", (req, res) => {
     const p = storePrices(getStore(), String(req.params.ticker));
     if (!p) return res.status(404).json({ error: "the copy of the store doesn't hold this name" });

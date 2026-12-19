@@ -20,6 +20,7 @@ import { computeRvVerdictBatch } from "./rvVerdict";
 import { computeSeriesAudit } from "./seriesAudit";
 import { computeValuationAsOf } from "./valuationAsOf";
 import { fetchYahooPrices, fetchYahooPricesPaced, clearCache, resolvePriceSymbol, yahooFetchStats, yahooSymbolCandidates, type YahooPriceData } from "./yahooPrices";
+import { sourceStamp } from "./bars/switch";
 import { fetchYahooIntraday } from "./intradayPrices";
 import { getAdvBatch } from "./adv";
 import { engleGranger } from "./cointegration";
@@ -5098,8 +5099,11 @@ export async function registerRoutes(server: Server, app: Express) {
         lastUpdated: stat.mtime.toISOString(),
         mode: getActiveMode(),
         // Changes when the stored data does (client lib/dataRefresh): when the daily price
-        // update was applied; null while a write has it taken off and not yet put back.
-        dataStamp: extended ? ext.appliedAt ?? null : ext.appliedAt ? null : `workbook:${dates[dates.length - 1] ?? ""}`,
+        // update was applied; null while a write has it taken off and not yet put back. With
+        // the price source switch on (server/bars/switch.ts) it says so, so open tabs drop the
+        // prices they hold when it moves.
+        dataStamp: ((stamp: string | null) => (stamp !== null && sourceStamp() ? `${stamp}|${sourceStamp()}` : stamp))(
+          extended ? ext.appliedAt ?? null : ext.appliedAt ? null : `workbook:${dates[dates.length - 1] ?? ""}`),
       });
     } catch (e: any) {
       res.status(500).json({ error: e.message });

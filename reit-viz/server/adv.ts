@@ -141,7 +141,9 @@ async function currencyToUsd(currency: string | undefined): Promise<number | nul
 
 /** Compute the trailing-window ADV for one ticker from its (cached) Yahoo bars. */
 async function computeOne(ticker: string, window: number, forceRefresh: boolean): Promise<AdvEntry> {
-  const bars = await fetchYahooPrices(ticker, forceRefresh);
+  // Yahoo's own (not the store's): the listing's currency is Yahoo's, which the store doesn't hold yet
+  // (docs/one-price-source-plan.md step 5 part 3).
+  const bars = await fetchYahooPrices(ticker, forceRefresh, { yahoo: true });
   // USD-per-price-unit for this listing (1 for US; GBPUSD/100 for UK pence; …).
   const usdFactor = await currencyToUsd(bars.currency);
   // Pair up close × volume for valid bars only, then take the last `window`.
