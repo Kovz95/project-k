@@ -946,6 +946,12 @@ Each step follows the usual pattern:
        - Left as they were: Charts' data table (a list of what the chart holds) and the Event Lab's bar modes, which
          measure a period so far on purpose.
        - Pair Rank's "forming bar" switch asks for it by name.
+       - On prod (2026-12-19, PR #116, deployed 22:11 UTC, a Saturday):
+         - a browser probe with every write refused ran MA Cross, the Z Optimizer and SlowStoch on one name at weekly
+           and at monthly bars, each in a fresh profile. All six finish with results, as before the release (same row
+           counts). The engine is on in every page and worker, there are no console errors, and `/api/kv` and
+           `/api/workspaces` are unchanged: 11/11;
+         - the checker passed 167/167. 0 artifacts.
      - Tests: `forming-bars`.
      - On prod (2026-12-19, PR #114, deployed 20:59 UTC), a Saturday:
        - a browser probe with every write refused: on the saved Charts layout at monthly, both panes are tagged "Month
