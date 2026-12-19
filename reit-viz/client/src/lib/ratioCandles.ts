@@ -13,6 +13,7 @@
 // TestIndicatorParityRatioIsRatioOHLCV holds it to the engine's.
 
 import type { OhlcBar } from "./indicators";
+import { periodCandles } from "./periodCandles";
 
 export type RatioFreq = "daily" | "weekly" | "monthly";
 export interface RatioLegs {
@@ -56,32 +57,9 @@ export function ratioCandles(a: readonly OhlcBar[], b: readonly OhlcBar[]): Ohlc
   return out;
 }
 
-/** A period's key: the Monday of its ISO week, or its month (the resamplers' grouping). */
-function periodOf(t: string, freq: "weekly" | "monthly"): string {
-  if (freq === "monthly") return t.slice(0, 7);
-  const d = new Date(`${t.slice(0, 10)}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
-  return d.toISOString().slice(0, 10);
-}
-
-/** One leg's weekly or monthly bars: first open, highest high, lowest low, last close, stamped with the last day. */
+/** One leg's weekly or monthly bars by the one period rule (lib/periodCandles), stamped with the last day. */
 function legPeriods(bars: readonly OhlcBar[], freq: "weekly" | "monthly"): OhlcBar[] {
-  const out: OhlcBar[] = [];
-  let key = "";
-  for (const b of bars) {
-    const k = periodOf(String(b.time), freq);
-    const cur = out[out.length - 1];
-    if (k !== key || !cur) {
-      out.push({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close });
-      key = k;
-    } else {
-      cur.time = b.time;
-      cur.high = Math.max(cur.high, b.high);
-      cur.low = Math.min(cur.low, b.low);
-      cur.close = b.close;
-    }
-  }
-  return out;
+  return periodCandles(bars, freq).map((b) => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close }));
 }
 
 /** The engine's candles for a pair at a frequency: daily, or each leg's own weekly / monthly bars divided. `days`

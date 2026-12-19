@@ -20,6 +20,8 @@
 //   POST /api/bars/source?store=1 the switch on (store=0 off)
 //   POST /api/bars/source?workbook=1  workbook names' prices and valuations from the store (step 6; workbook=0 off),
 //                                 applied by a run of the price extension
+//   GET  /api/bars/periods        the one period rule (step 7) on every ticker's daily bars against its stored weekly
+//                                 and monthly bars (periodsCheck.ts): counts only. 202 while it runs.
 import fs from "fs";
 import path from "path";
 import type { Express } from "express";
@@ -35,6 +37,7 @@ import { setSourceSwitch, setWorkbookSwitch, sourceSwitch } from "./switch";
 import type { StorePriceData } from "./read";
 import { compareRead, seriesAgreement, totalsOf, type ReadCompare, type ReadCompareTotals } from "./compareRead";
 import { centShare, emptyCounts, exchangeOf, fmpFactor, opinionOf, sampleSpread, type Opinion, type OpinionCounts } from "./thirdOpinion";
+import { addPeriodCounts, comparePeriods, emptyPeriodCounts, type PeriodCounts } from "./periodsCheck";
 import { getActiveMode } from "../dataMode";
 import { currentListings, listingCurrency, liveGlobalUniverse } from "../universeSync";
 import { HISTORY_START, fetchYahooPrices, readCachedPrices, setStorePriceSource, type YahooPriceData } from "../yahooPrices";
@@ -218,6 +221,50 @@ async function compareAllNames(since: string): Promise<CompareAnswer> {
   return { at: new Date().toISOString(), ms: Date.now() - t0, since, mode, listed, noYahoo, noStore, totals: totalsOf(rows), byExchange, rows };
 }
 
+interface PeriodsAnswer {
+  at: string;
+  ms: number;
+  tickers: number;
+  noDaily: number;
+  weekly: PeriodCounts;
+  monthly: PeriodCounts;
+  /** Tickers with any stored bar the rule doesn't give. */
+  tickersDiffer: { weekly: number; monthly: number };
+  /** Differing bars by the symbol's exchange suffix ("US" for none). */
+  byExchange: Record<string, { tickers: number; weeklyDiffer: number; monthlyDiffer: number }>;
+}
+
+let periodsRunning: Promise<PeriodsAnswer> | null = null;
+let lastPeriods: PeriodsAnswer | null = null;
+let periodsError: string | null = null;
+
+/** Every ticker the copy holds: the one period rule on its daily bars against its stored weekly and monthly bars. */
+async function checkAllPeriods(): Promise<PeriodsAnswer> {
+  const t0 = Date.now(), s = getStore();
+  const weekly = emptyPeriodCounts(), monthly = emptyPeriodCounts();
+  const tickersDiffer = { weekly: 0, monthly: 0 };
+  const byExchange: PeriodsAnswer["byExchange"] = {};
+  let tickers = 0, noDaily = 0, k = 0;
+  for (const ticker of Object.keys(s.read().tickers)) {
+    // Yield now and then: 36,000 files are read here, and the server keeps answering meanwhile.
+    if (++k % 20 === 0) await new Promise<void>((res) => setImmediate(res));
+    tickers++;
+    const daily = s.series(ticker, "daily");
+    if (!daily?.days.length) { noDaily++; continue; }
+    const w = comparePeriods(daily, s.series(ticker, "weekly"), "weekly");
+    const m = comparePeriods(daily, s.series(ticker, "monthly"), "monthly");
+    addPeriodCounts(weekly, w);
+    addPeriodCounts(monthly, m);
+    if (w.differ) tickersDiffer.weekly++;
+    if (m.differ) tickersDiffer.monthly++;
+    const ex = (byExchange[exchangeOf(ticker)] ??= { tickers: 0, weeklyDiffer: 0, monthlyDiffer: 0 });
+    ex.tickers++;
+    ex.weeklyDiffer += w.differ;
+    ex.monthlyDiffer += m.differ;
+  }
+  return { at: new Date().toISOString(), ms: Date.now() - t0, tickers, noDaily, weekly, monthly, tickersDiffer, byExchange };
+}
+
 interface FmpAnswer {
   at: string;
   ms: number;
@@ -336,6 +383,21 @@ export function registerBarsRoutes(app: Express, schedule: boolean): void {
     };
     comparing.p.catch(() => {});
     res.status(202).json({ started: since });
+  });
+  // The one period rule against the store's weeks and months (step 7): the last answer when under 30 minutes old,
+  // else starts one (202) and the caller asks again. One runs at a time.
+  app.get("/api/bars/periods", (_req, res) => {
+    if (lastPeriods && Date.now() - Date.parse(lastPeriods.at) < 30 * 60_000) return res.json(lastPeriods);
+    if (periodsRunning) return res.status(202).json({ running: true });
+    // The last run failed: say so once; the next ask starts again.
+    if (periodsError) { const error = periodsError; periodsError = null; return res.status(500).json({ error }); }
+    if (!getStore().read().cursor) return res.status(409).json({ error: "the copy hasn't finished its first sync" });
+    periodsRunning = checkAllPeriods()
+      .then((a) => (lastPeriods = a))
+      .catch((e) => { periodsError = e?.message ?? String(e); throw e; })
+      .finally(() => { periodsRunning = null; });
+    periodsRunning.catch(() => {});
+    res.status(202).json({ started: true });
   });
   // The third opinion on the last comparison of that span (run that first): 409 without one, 202 while it runs.
   app.get("/api/bars/compare/fmp", (req, res) => {

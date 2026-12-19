@@ -20,7 +20,7 @@
 import { LineSeries, LineStyle, LineType, HistogramSeries, CandlestickSeries, createSeriesMarkers, type IChartApi, type ISeriesApi, type Time, type SeriesMarker } from "lightweight-charts";
 import { computeKalmanTrend, computeCusumChangePoints, computeHmmRegimes } from "./adaptiveModels";
 import type { OhlcBar } from "./indicators";
-import { periodVolume } from "./candleIndicators";
+import { periodCandles } from "./periodCandles";
 import { resampleRatio } from "./ratioCandles";
 import { alertSeriesFor } from "@/stock-alerts/viz/alert-series/alert-series";
 import { ENGINE_INDICATORS, engineLinesOf } from "./engineIndicators";
@@ -144,10 +144,10 @@ export type RegistryIndicatorState = {
   hiddenParts?: string[];
 };
 
-/** Resample bars to weekly/monthly periods. Each output bar carries the
- *  period's LAST trading date as its time (so points land on existing chart
- *  dates, using only data available by that date — no lookahead). A pair's candles are each leg's own periods,
- *  divided, as the engine's (lib/ratioCandles). */
+/** Resample bars to weekly/monthly periods by the one period rule (lib/periodCandles: the alert database's). Each
+ *  output bar carries the period's LAST trading date as its time (so points land on existing chart dates, using
+ *  only data available by that date — no lookahead). A pair's candles are each leg's own periods, divided, as the
+ *  engine's (lib/ratioCandles). */
 export function resampleIndicatorBars(bars: OhlcBar[], freq: "weekly" | "monthly"): OhlcBar[] {
   return resampleRatio(bars, freq, resampleBarsPlain) ?? resampleBarsPlain(bars, freq);
 }
@@ -157,32 +157,7 @@ function resampleBarsPlain(bars: OhlcBar[], freq: "weekly" | "monthly"): OhlcBar
   // Hourly charts carry epoch-second times — return them untouched rather
   // than collapsing every bar into one "Invalid Date" bucket.
   if (!bars.length || typeof bars[0].time !== "string" || !/^\d{4}-\d{2}/.test(bars[0].time)) return bars;
-  const keyOf = (t: string): string => {
-    if (freq === "monthly") return t.slice(0, 7);
-    const d = new Date(t + "T00:00:00Z");
-    const day = (d.getUTCDay() + 6) % 7; // Mon=0
-    d.setUTCDate(d.getUTCDate() - day);
-    return d.toISOString().slice(0, 10); // Monday of the ISO week
-  };
-  const out: OhlcBar[] = [];
-  let cur: OhlcBar | null = null;
-  let key = "";
-  for (const b of bars) {
-    const k = keyOf(b.time);
-    if (k !== key) {
-      if (cur) out.push(cur);
-      cur = { ...b };
-      key = k;
-    } else if (cur) {
-      cur.high = Math.max(cur.high, b.high);
-      cur.low = Math.min(cur.low, b.low);
-      cur.close = b.close;
-      cur.time = b.time;
-      cur.volume = periodVolume(cur.volume, b.volume);
-    }
-  }
-  if (cur) out.push(cur);
-  return out;
+  return periodCandles(bars, freq);
 }
 
 type Colors = Record<string, string>;

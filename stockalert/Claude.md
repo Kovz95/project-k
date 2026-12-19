@@ -297,7 +297,15 @@ The recurring engine, separate from the gRPC services:
   month. A legacy builder had stamped holiday and partial weeks Monday to
   Thursday next to the Friday rows, and partial months stored mid-month stayed
   next to the full month (prod: 2026-08-04 beside 2026-08-31). Migration 014
-  rebuilt every such period from the stored dailies.
+  rebuilt every such period from the stored dailies. Every writer builds the
+  bars with one rule, `calendar.WeeklyBars` / `MonthlyBars`
+  (`calendar/period_bars.go`): first open, highest high, lowest low above 0
+  (FMP writes 0 for a low it lacks), last close, volumes summed. Until
+  2026-12-19 the three writers each had a copy that differed on a 0 low. viz
+  builds its weeks and months with a copy of it (`reit-viz/shared/periodBars.ts`);
+  `calendar/testdata/period_bars.json` holds both, and each writer's
+  `TestPeriodRuleIsTheFixture` holds its wrapper to it. After changing the rule
+  on purpose, write it again with `UPDATE_PERIOD_BARS=1 go test ./calendar`.
 - The Go `calendar` package's session hours, holidays, and early closes are
   **generated offline from `exchange_calendars`** (`scripts/codegen/gen_calendar.py`
   → `calendar/sessions_generated.go`, `holidays_generated.go`); there is no runtime

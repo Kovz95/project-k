@@ -13,7 +13,9 @@
 // BARS_ACTION=reference compares each such series the copy holds with Yahoo's own (/api/bars/compare/reference).
 // BARS_ACTION=workbook (step 6) reads the daily price update's last check of the workbook names against the store
 // (/api/workbook-prices); workbook-on / workbook-off set the workbook switch and wait for the run it starts. Held
-// names are counted by reason, never named.
+// names are counted by reason, never named. BARS_ACTION=periods (step 7) runs the one period rule
+// (shared/periodBars.ts) on every ticker's daily bars in the copy against its stored weekly and monthly bars
+// (/api/bars/periods): how many agree, which fields differ, and which old rule a differing low matches.
 // Counts only: the repository is public, so no listing's ticker is printed; the series that aren't listings are
 // fixed public symbols (indices, FX rates, crypto) and are named. /api/kv and /api/workspaces are
 // compared before and after.
@@ -212,6 +214,35 @@ if (ACTION === "reference") {
   check("FX rates agree with Yahoo's next day since 2021 (median under 0.3%, under 6% of days over 1%)", fx.length && fxBad.length === 0, fxBad.map((x) => `${x.series} ${agree(x.dayBefore)}`).join(", ") || `${fx.length} rates`);
   const inverted = rows.filter((x) => /^(ARS|BRL|CAD|CHF|CLP|CNY|CZK|DKK|HKD|HUF|IDR|ILS|INR|ISK|JPY|KRW|MXN|MYR|NOK|PLN|SEK|SGD|THB|TRY|TWD|ZAR)USD$/.test(x.series));
   check("no rate is held the other way round from its convention quote (migration 028)", inverted.length === 0, inverted.map((x) => x.series).join(" ") || "none");
+}
+
+if (ACTION === "periods") {
+  const t0 = Date.now();
+  let r;
+  for (;;) {
+    r = await get("/api/bars/periods");
+    if (r.status !== 202) break;
+    if (Date.now() - t0 > 20 * 60_000) { check("the period check finishes within 20 minutes", false); await finish(); }
+    await sleep(10_000);
+  }
+  check("the period check answers", r.status === 200 && r.body?.weekly, `HTTP ${r.status}${r.body?.error ? `: ${String(r.body.error).slice(0, 160)}` : ""}`);
+  if (r.status === 200) {
+    const a = r.body;
+    const pct = (x, n) => (n ? `${((100 * x) / n).toFixed(2)}%` : "-");
+    console.log(`  ${(a.ms / 1000).toFixed(0)} s: ${a.tickers} tickers, ${a.noDaily} without daily bars`);
+    for (const kind of ["weekly", "monthly"]) {
+      const c = a[kind];
+      console.log(`  ${kind}: ${c.compared} stored bars compared, ${c.equal} equal (${pct(c.equal, c.compared)}), ${c.differ} differ in ${a.tickersDiffer[kind]} tickers`);
+      console.log(`    fields off: open ${c.fields.open}, high ${c.fields.high}, low ${c.fields.low}, close ${c.fields.close}, volume ${c.fields.volume}`);
+      console.log(`    a low the rule doesn't give: the plain minimum ${c.lowOld.plainMin}, the worker's old rule ${c.lowOld.workerRule}, neither ${c.lowOld.neither}`);
+      console.log(`    differing since 2021-03-01 ${c.differSince2021}, in the last 62 days ${c.differRecent}; stamped another day ${c.stampDiffer}`);
+      console.log(`    stored with no daily bar ${c.storeOnly}; rule periods not stored: inside the span ${c.ruleOnlyInside}, after the newest ${c.ruleOnlyAfter} (${c.behind} tickers more than one behind)`);
+    }
+    const ex = Object.entries(a.byExchange).filter(([, x]) => x.weeklyDiffer || x.monthlyDiffer).sort((p, q) => q[1].weeklyDiffer + q[1].monthlyDiffer - p[1].weeklyDiffer - p[1].monthlyDiffer);
+    console.log(`  exchanges with differing bars (suffix: tickers, weekly, monthly): ${ex.slice(0, 20).map(([k, x]) => `${k} ${x.tickers}/${x.weeklyDiffer}/${x.monthlyDiffer}`).join(", ") || "none"}`);
+    check("it compared every ticker the copy holds", a.tickers >= 11_000 && a.weekly.compared > 1e6 && a.monthly.compared > 2e5, `${a.weekly.compared} weeks, ${a.monthly.compared} months`);
+  }
+  await finish();
 }
 
 if (ACTION === "check" || ACTION === "sync") {
