@@ -17,6 +17,11 @@ import "time"
 // Indian exchanges are the exception: NSE and BSE hold real weekend sessions
 // (Muhurat trading on a weekend Diwali, special Saturday sessions, Budget-day
 // sessions on 2025-02-01 and 2026-02-01), so their weekend bars are kept.
+//
+// Every other exchange with session data trades Monday to Friday, so none of
+// its weekend bars is a session, with or without the weekday bar beside it: a
+// suspended ASX listing got a Sunday copy of its frozen price on 2026-12-13
+// with no Monday bar next to it. Migration 029 removed what was stored before.
 
 // weekendSessionExchanges hold real weekend sessions that FMP reports.
 var weekendSessionExchanges = map[string]bool{
@@ -25,27 +30,18 @@ var weekendSessionExchanges = map[string]bool{
 }
 
 // WeekendDuplicates reports, for each date, whether its bar is a weekend-dated
-// duplicate to drop: a Sunday whose Monday is also among dates, or a Saturday
-// whose Friday is. A weekend date without that weekday neighbour is kept: it
-// may be the only record of the session. Exchanges without session data, and
-// those with real weekend sessions, report none. FX (series.go) counts as an
-// exchange here: its Sunday-evening bars go; crypto trades every day.
+// bar to drop: every Saturday and Sunday on an exchange that never trades at
+// weekends. Exchanges without session data, and those with real weekend
+// sessions (India), report none. FX (series.go) counts as an exchange here:
+// its Sunday-evening bars go; crypto trades every day.
 func WeekendDuplicates(exchange string, dates []time.Time) []bool {
 	out := make([]bool, len(dates))
 	if _, ok := regularClose(exchange); !ok || weekendSessionExchanges[exchange] || sevenDaySeries[exchange] {
 		return out
 	}
-	have := make(map[time.Time]bool, len(dates))
-	for _, d := range dates {
-		have[civilDate(d)] = true
-	}
 	for i, d := range dates {
-		c := civilDate(d)
-		switch c.Weekday() {
-		case time.Sunday:
-			out[i] = have[c.AddDate(0, 0, 1)]
-		case time.Saturday:
-			out[i] = have[c.AddDate(0, 0, -1)]
+		if wd := civilDate(d).Weekday(); wd == time.Saturday || wd == time.Sunday {
+			out[i] = true
 		}
 	}
 	return out

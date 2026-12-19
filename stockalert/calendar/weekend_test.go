@@ -19,14 +19,17 @@ func TestWeekendDuplicates(t *testing.T) {
 		day("2026-10-31"), // Saturday next to Friday
 		day("2026-11-01"), // Sunday next to Monday
 		day("2026-11-02"), // Monday
-		day("2026-11-08"), // Sunday whose Monday isn't in the fetch: kept
+		day("2026-11-08"), // Sunday whose Monday isn't in the fetch: still no session
 	}
 	cases := []struct {
 		exchange string
 		want     []bool
 	}{
-		{ExchangeASX, []bool{false, true, true, false, false}},
-		{"HONG KONG", []bool{false, true, true, false, false}},
+		{ExchangeASX, []bool{false, true, true, false, true}},
+		{"HONG KONG", []bool{false, true, true, false, true}},
+		{ExchangeFX, []bool{false, true, true, false, true}},
+		// Crypto trades every day.
+		{ExchangeCrypto, []bool{false, false, false, false, false}},
 		// Real weekend sessions (Muhurat, special and Budget-day sessions).
 		{ExchangeNSEIndia, []bool{false, false, false, false, false}},
 		{"BSE INDIA", []bool{false, false, false, false, false}},

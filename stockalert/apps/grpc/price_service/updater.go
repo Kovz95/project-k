@@ -185,15 +185,15 @@ func (u *priceUpdater) updateDaily(ctx context.Context, q *db.Queries, exchange 
 			u.logger.Warn("FMP daily fetch error", "ticker", ticker, "error", err)
 			return false
 		}
-		// A weekend-dated duplicate stored before FMP published its weekday
-		// twin goes now that the fetch shows both.
+		// A weekend-dated bar on an exchange that never trades at weekends,
+		// stored before the writers dropped it, goes now.
 		if dups := weekendDuplicateDates(exchange, rows); len(dups) > 0 {
 			if _, err := wq.DeleteDailyPricesOnDates(ctx, db.DeleteDailyPricesOnDatesParams{Ticker: ticker, Dates: dups}); err != nil {
 				u.logger.Warn("delete weekend-dated duplicate daily bars failed", "ticker", ticker, "error", err)
 			}
 		}
 		// Not today's bar before the regular close + 40 minutes, nor a
-		// weekend-dated duplicate of a weekday bar.
+		// weekend-dated bar on an exchange that never trades at weekends.
 		for _, r := range storableDailyRows(exchange, rows, now) {
 			date, err := time.Parse("2006-01-02", r.Date)
 			if err != nil {

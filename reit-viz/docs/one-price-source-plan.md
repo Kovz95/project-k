@@ -462,7 +462,8 @@ Each step follows the usual pattern:
      `/api/yahoo-prices/:ticker`, `/bars` and `/closes`, which the client's four loaders (`fetchYahooDaily`,
      `fetchDailyAnySymbol`, `loadBars`, `fetchYahooLeg`) and about a dozen direct fetches call, and the server's own
      jobs (ADV, RS ratings, Chart says, baskets, performance, the pairs screen, signals). So the switch is made there,
-     not in 90 files.
+     not in 90 files. (Chart says' nightly run read the cache files itself; found and moved to the copy on
+     2026-12-19, step 6.)
    - **Part 1, the read path; nothing switches.**
      - `server/bars/read.ts` reads a viz ticker's daily bars from the copy in the Yahoo readers' shape. The ticker
        becomes a store symbol by the Global Universe's own join, else the chain Breadth uses (`alertSymbolFor`).
@@ -770,6 +771,38 @@ Each step follows the usual pattern:
        - the checker 167/167, the research probe 18/18.
      - Every check had 0 artifacts.
      - Left: the 12 held names, decided in Data Management. To undo the switch: `what=bars action=workbook-off`.
+   - **Part 2, measured (2026-12-19): nothing to move.** The axis is already FMP's days for the workbook names.
+     - It has 4,268 days, 2009-12-31 to 2026-12-18; FMP has 4,267 in that span. The one extra is 2009-12-31, the
+       axis's first day, before the hub's 2010 start.
+     - No FMP day is off the axis, and every listed workbook name has a bar on every axis day.
+     - The price extension adds days after the workbook's last from the store's bars (part 1), so the axis keeps
+       following FMP's days. Since 2026-12-19 it adds no weekend day (below).
+   - **Weekend bars** (2026-12-19, asked: "only trading days' prices, nothing on weekends"). Measured on prod:
+     - In the alert database, a weekend bar was real in crypto (BTCUSD 1,766, ETHUSD 1,186), which trades every day,
+       and in India's special sessions on NSE and BSE: Muhurat on a weekend Diwali, Budget days, special Saturdays.
+     - Not real were 422 Sunday copies in 134 retired tickers' histories (`.AX` 147, `.HK` 141, two without a suffix
+       105, a few in `.KL`, `.T`, `.L`, `.JK`, `.TW`), mostly at daylight-saving changes. Migration 013 had cleaned
+       only listed tickers. Also one listed ASX bar: a suspended listing's frozen price dated Sunday 2026-12-13, with
+       no Monday beside it, which the writers' rule (a weekend bar with its weekday twin in the same fetch) kept.
+     - In viz's Yahoo cache, besides crypto and India, 43 FX files held Yahoo's Saturday snapshot of the day. One
+       Australian file was still in UTC days (written before 2026-12-16: its Sundays are Monday sessions). The
+       hourly store had none.
+     - Weekly bars were all stamped Friday; monthly bars on a weekend were India's and crypto's, and one retired
+       ticker's.
+   - **What changed (2026-12-19):**
+     - The alert worker drops every weekend bar on an exchange with session data, all of which trade Monday to Friday
+       but India's, and deletes a stored one (`calendar.WeekendDuplicates`). Crypto keeps every day.
+     - Migration 029 deletes the 423 stored, rebuilds the 423 weeks and 1 month they sat in, and keeps the 5,424
+       real weekend bars. Its selection took 2.4 s on prod in a read-only dry run.
+     - viz leaves them out where daily bars come in (`shared/weekendBars.ts`, `server/weekendGuard.ts`): the copy's
+       reader, the Yahoo hub's answers, Chart says' worker and the price extension's new days.
+       - Kept: crypto, India, and a market whose weekend bars are regular (at least 8, over a tenth of its bars: a
+         Sunday-to-Thursday market). None is in either source today.
+       - A Yahoo file still in UTC days is left as it is; it is downloaded again whole when next fetched.
+       - Counted in `/api/source-health` (`weekendBars`).
+     - Chart says' nightly run read its Global names from the Yahoo cache files, not through the hub. With the switch
+       on, those files aren't refreshed for the names the copy answers, so its readings would have frozen. It now
+       reads those names from the copy (`storeDailySymbol`).
 7. **Weekly, monthly and hourly:** the store's bars and the one forming-period rule; hourly from the store; forming
    bars apart (F1). viz's hourly store retires.
 8. **Close it:** Yahoo removed; the source test; `what=onesource`; this doc's "as built", CLAUDE.md, and the gaps

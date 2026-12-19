@@ -13,7 +13,9 @@ const check = (name: string, ok: boolean, detail: unknown = "") => {
 };
 
 const N = 40;
-const dates = Array.from({ length: N }, (_, i) => new Date(Date.UTC(2026, 8, 1 + i)).toISOString().slice(0, 10));
+// N weekdays from 2026-09-01: the workbook's axis holds no weekend, and the extension adds none (barsAfter).
+const dates: string[] = [];
+for (let t = Date.UTC(2026, 8, 1); dates.length < N; t += 86_400_000) { const d = new Date(t); if (d.getUTCDay() % 6) dates.push(d.toISOString().slice(0, 10)); }
 const yClose = dates.map((_, i) => 100 + 3 * Math.sin(i / 2) + i * 0.1);
 const y = { dates, closes: yClose };
 /** A workbook at `scale` × Yahoo, with full open/high/low. */

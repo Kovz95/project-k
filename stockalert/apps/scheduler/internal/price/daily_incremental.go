@@ -265,8 +265,9 @@ func (u *Updater) upsertDailyRows(ctx context.Context, ticker string, rows []Dai
 
 // refreshDaily fetches (incrementally) and stores daily bars. It returns the
 // fetches that succeeded and stored cleanly, plus updated/failed counts. Bars
-// that aren't final yet on the exchange, and weekend copies of a weekday bar
-// (storableDailyRows), are neither stored nor returned for resampling. A
+// that aren't final yet on the exchange, and weekend-dated bars on an exchange
+// that never trades at weekends (storableDailyRows), are neither stored nor
+// returned for resampling. A
 // ticker whose whole history was downloaded again (whole) has its weekly and
 // monthly bars rebuilt here, in every job (rewriteHistory).
 func (u *Updater) refreshDaily(ctx context.Context, exchange string, tickers []string, conc int, label string) (ok []dailyFetch, updated, failed int) {
@@ -329,7 +330,7 @@ func (u *Updater) refreshDaily(ctx context.Context, exchange string, tickers []s
 }
 
 // weekendDuplicateDates returns the dates of the rows that are weekend-dated
-// duplicates of a weekday bar in the same fetch (calendar.WeekendDuplicates).
+// bars on an exchange that never trades at weekends (calendar.WeekendDuplicates).
 func weekendDuplicateDates(exchange string, rows []DailyRow) []time.Time {
 	dates := make([]time.Time, 0, len(rows))
 	for _, r := range rows {
@@ -346,9 +347,10 @@ func weekendDuplicateDates(exchange string, rows []DailyRow) []time.Time {
 	return out
 }
 
-// deleteDailyDates removes a ticker's stored daily bars on dates: a weekend
-// duplicate stored before FMP published its weekday twin. A failure is logged
-// and otherwise ignored; the next fetch that shows both tries again.
+// deleteDailyDates removes a ticker's stored daily bars on dates: a weekend-dated
+// bar stored before the writers dropped it (until 2026-12-19 only a copy with its
+// weekday twin in the same fetch). A failure is logged and otherwise ignored;
+// the next fetch that shows it tries again.
 func (u *Updater) deleteDailyDates(ctx context.Context, label, ticker string, dates []time.Time) int64 {
 	arg := db.DeleteDailyPricesOnDatesParams{Ticker: ticker, Dates: make([]pgtype.Date, len(dates))}
 	for i, d := range dates {
@@ -369,10 +371,10 @@ func (u *Updater) deleteDailyDates(ctx context.Context, label, ticker string, da
 //     minutes, half-days included. It is an intraday snapshot; storing it
 //     would let a daily alert, or a weekly or monthly bar built from it, read a
 //     partial candle;
-//   - a weekend-dated duplicate of the adjacent weekday bar
-//     (calendar.WeekendDuplicates), which FMP's ASX history and others carry
-//     on exchanges that never trade at weekends. Stored, it is a second copy
-//     of one session;
+//   - a weekend-dated bar on an exchange that never trades at weekends
+//     (calendar.WeekendDuplicates): FMP's ASX history and others carry a
+//     weekend copy of a weekday bar, or of a suspended listing's frozen price.
+//     Stored, it is a session that never happened;
 //   - a bar FMP holds for a day the exchange was closed (calendar.ClosedDayBar:
 //     the ASX's Anzac Day 2025);
 //   - a bar dated before the database's first day (calendar.BeforeHistoryStart,

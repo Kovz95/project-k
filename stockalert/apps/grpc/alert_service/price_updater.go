@@ -495,8 +495,8 @@ func resampleDailyToMonthly(rows []dailyRow) []monthlyBar {
 
 // storableDailyRows drops the FMP rows whose daily bar isn't final yet on the
 // exchange (calendar.DailyBarFinal), so a weekly or monthly bar is never built
-// from today's intraday snapshot, weekend-dated duplicates of a weekday bar
-// (calendar.WeekendDuplicates), and bars FMP holds for a day the exchange was
+// from today's intraday snapshot, weekend-dated bars on an exchange that never
+// trades at weekends (calendar.WeekendDuplicates), and bars FMP holds for a day the exchange was
 // closed (calendar.ClosedDayBar), and bars dated before the database's first
 // day (calendar.BeforeHistoryStart, 2003). Rows with an unparseable date are kept.
 func storableDailyRows(exchange string, rows []dailyRow, now time.Time) []dailyRow {

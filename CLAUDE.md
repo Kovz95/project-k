@@ -246,6 +246,14 @@ first line still names the Next file they came from. How it fits together:
       it doesn't hold, tagged `source: "yahoo"` (shown as "Yahoo") until step 8. `/api/quotes/live` asks FMP's batch
       quote for every held name (`server/bars/quotes.ts`, a rate inverted where held the other way), with the market
       state from `shared/marketHours.ts`, and Yahoo for the rest.
+    - **Trading days only** (2026-12-19): no daily bar dated Saturday or Sunday reaches viz but crypto's and India's
+      real sessions (Muhurat, Budget days), or a market whose weekend bars are regular (8 at least, over a tenth).
+      The rule is `shared/weekendBars.ts`; `server/weekendGuard.ts` applies it in the copy's reader
+      (`server/bars/daily.ts`), the Yahoo hub's answers (the cache file keeps what Yahoo sent), Chart says' worker and
+      the price extension's new days, and counts it in `/api/source-health` (`weekendBars`). The alert worker drops
+      them too (`calendar.WeekendDuplicates`, migration 029). Tests: `weekend-bars`.
+    - Chart says' nightly run reads its Global names from the copy where the hub would answer from it
+      (`storeDailySymbol`), else from the Yahoo cache files, which aren't refreshed for names the copy answers.
     - One file per ticker and kind (`format.ts`: raw typed arrays), and a manifest (`store.ts`).
     - `sync.ts` syncs every 15 minutes through PriceService's `GetBarTickers` / `StreamBars`
       (`price_ticker_changes`: changed rows merged; a moved history version read whole). It checks every Saturday

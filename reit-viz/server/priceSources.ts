@@ -8,6 +8,7 @@
 // A name Yahoo serves keeps Yahoo's bars; the alert database adds the days
 // Yahoo doesn't have (a day Yahoo serves without a close, a name Yahoo no
 // longer knows, a ratio that isn't steady against Yahoo).
+import { isWeekendDay } from "@shared/weekendBars";
 
 export interface PriceBars {
   dates: string[];
@@ -87,7 +88,9 @@ export function lastClosedDay(now = new Date()): string {
 }
 
 /** A source's bars after `after` up to `today`, by date (closes > 0, weekdays). A zero-volume
- *  LAST bar is Yahoo's phantom "today" row and is left out. */
+ *  LAST bar is Yahoo's phantom "today" row and is left out. The workbook's date axis is one for every
+ *  name and holds weekdays only, so no weekend bar joins it, not even an Indian weekend session
+ *  (shared/weekendBars.ts; the sources leave out the rest already). */
 function barsAfter(y: PriceBars, after: string, today: string, k: number): Map<string, ScaledBar> {
   const out = new Map<string, ScaledBar>();
   let end = y.dates.length;
@@ -95,7 +98,7 @@ function barsAfter(y: PriceBars, after: string, today: string, k: number): Map<s
   const at = (a: number[] | undefined, i: number) => { const v = a?.[i]; return v != null && Number.isFinite(v) && v > 0 ? v * k : null; };
   for (let i = 0; i < end; i++) {
     const d = y.dates[i];
-    if (d <= after || d > today || !(y.closes[i] > 0)) continue;
+    if (d <= after || d > today || !(y.closes[i] > 0) || isWeekendDay(d)) continue;
     out.set(d, { o: at(y.opens, i), h: at(y.highs, i), l: at(y.lows, i), c: y.closes[i] * k });
   }
   return out;
