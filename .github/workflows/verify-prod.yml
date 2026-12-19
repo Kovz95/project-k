@@ -267,7 +267,7 @@ jobs:
           cd "$GITHUB_WORKSPACE/reit-viz"
           CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable)" \
           PUPPETEER_DIR="$RUNNER_TEMP/pp/node_modules/" \
-            node scripts/store-research-probe.mjs "$VIZ"
+            node scripts/workbook-panel-probe.mjs "$VIZ"
 
       - name: Held probe (one-off, throwaway branch)
         if: github.event.inputs.what == 'held'
