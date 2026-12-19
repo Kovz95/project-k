@@ -16,6 +16,7 @@ import { compareRead, dividendDiff, seriesAgreement, totalsOf } from "../server/
 import { centShare, exchangeOf, fmpFactor, opinionOf, sampleSpread } from "../server/bars/thirdOpinion";
 import { isReferenceSeries, resolveHeld, seriesSpellings, storeAnswer, sourceStats, yahooSpelling } from "../server/bars/hub";
 import { searchStore, seriesHits } from "../server/bars/search";
+import { hourlyFromResponse } from "../server/bars/hourly";
 import { FMP_QUOTE_BATCH, fmpQuotes, marketStateOf } from "../server/bars/quotes";
 import { currencyUnit } from "../server/adv";
 import { setSourceSwitch, sourceStamp, sourceSwitch } from "../server/bars/switch";
@@ -426,4 +427,25 @@ test("the hub asks the store first; the price extension, the comparison and a Ya
   } finally {
     setStorePriceSource(null);
   }
+});
+
+test("step 7 part 3: the store's hourly columns become bars, ms times, a NaN volume null, an inverted rate's high its low", () => {
+  const r = {
+    ticker: "USDJPY", held: true, exchange: "FX", noHistory: false,
+    times: [1765980000, 1765983600], open: [150, 151], high: [152, 153], low: [149, 150], close: [151, 152],
+    volume: [NaN, 10], days: ["2025-12-17", "2025-12-17"],
+    forming: { time: 1765987200, open: 152, high: 160, low: 125, close: 155, volume: 0, day: "2025-12-17" },
+    fetchedAt: new Date("2025-12-17T16:05:00Z"), fetchError: "",
+  };
+  const plain = hourlyFromResponse(r, "USDJPY", "USDJPY", false);
+  assert.deepEqual(plain.bars[0], { t: 1765980000000, o: 150, h: 152, l: 149, c: 151, v: null, day: "2025-12-17" });
+  assert.equal(plain.bars[1].v, 10);
+  assert.equal(plain.fetchedAt, "2025-12-17T16:05:00.000Z");
+  assert.equal(plain.forming?.t, 1765987200000);
+  const inv = hourlyFromResponse(r, "JPYUSD=X", "USDJPY", true);
+  assert.ok(inv.inverted);
+  assert.ok(close(inv.bars[0].h, 1 / 149) && close(inv.bars[0].l, 1 / 152) && close(inv.bars[0].c, 1 / 151));
+  assert.ok(close(inv.forming!.h, 1 / 125) && close(inv.forming!.l, 1 / 160));
+  const none = hourlyFromResponse({ ...r, times: [], open: [], high: [], low: [], close: [], volume: [], days: [], forming: undefined, fetchedAt: undefined }, "X", "X", false);
+  assert.deepEqual([none.bars.length, none.forming, none.fetchedAt], [0, null, null]);
 });

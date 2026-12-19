@@ -24,6 +24,39 @@ const (
 	ExchangeCrypto = "CRYPTO"
 )
 
+// ReferenceSeries are the series the worker keeps that are neither listings nor
+// FX rates, by the calendar each takes.
+var ReferenceSeries = map[string][]string{
+	ExchangeNYSE:   {"^GSPC", "^TNX", "^VIX", "VXX"},
+	ExchangeCrypto: {"BTCUSD", "ETHUSD"},
+}
+
+// SeriesExchange is the calendar of a series that isn't a listing: one of
+// ReferenceSeries, or an FX rate (a dollar rate either way round: GBPUSD,
+// USDJPY), whose rates the worker keeps for the listings' currencies.
+func SeriesExchange(symbol string) (string, bool) {
+	for ex, syms := range ReferenceSeries {
+		for _, s := range syms {
+			if s == symbol {
+				return ex, true
+			}
+		}
+	}
+	if len(symbol) == 6 && (symbol[:3] == "USD") != (symbol[3:] == "USD") && isUpperLetters(symbol) {
+		return ExchangeFX, true
+	}
+	return "", false
+}
+
+func isUpperLetters(s string) bool {
+	for _, r := range s {
+		if r < 'A' || r > 'Z' {
+			return false
+		}
+	}
+	return true
+}
+
 // seriesCloses are the series' closes in local time, read beside
 // RegularSessionClose (closeLocation). Hour 24 is the next day's midnight.
 var seriesCloses = map[string]localClose{

@@ -959,7 +959,59 @@ Each step follows the usual pattern:
          daily there is none, before and after. No console errors; `/api/kv` and `/api/workspaces` unchanged;
        - the checker passed 167/167;
        - `what=indicators` passed, every difference listed as before.
-   - Part 3: hourly from the store (H1), and viz's hourly store retires.
+   - **Part 3, hourly from the store (H1):** viz's hourly bars come from `hourly_prices`, and viz's own hourly store
+     (`server/intradayPrices.ts`, `data/intraday-store`) retires.
+     - What was there (2026-12-19):
+       - viz's store fetched FMP's hourly bars itself, five years per name in 60-day windows, refreshed the tail at most
+         every 20 minutes, and fell back to Yahoo for names FMP had none for. It kept the candle still forming as an
+         ordinary bar.
+       - It read FMP's times as New York time for every exchange. They are the exchange's own (checked 2026-12-19:
+         ASX bars open 10:00 to 15:00, London 08:00 to 16:00; crypto and FX are New York). So every hourly bar outside
+         the Americas was drawn at the wrong moment: Sydney's by about 15 hours.
+       - Its readers turned a bar into a day by its UTC date (MTF Setups, MA Slope, Correlation, Direction Ranks) or
+         its New York date (the hourly research keys, gaps). Both are right for US names only. With true times, New
+         York dates put all of Asia-Pacific on the day before, and UTC dates put Sydney's and Auckland's first hours
+         there.
+       - `hourly_prices` holds what the alert worker fetched: since 2026-10-13 only the names hourly alerts read,
+         before that every listing, about 400 bars at a time. It reads times in the exchange's zone since 2026-06-16, and
+         has stored closed candles only since 2026-12-03.
+     - **3a, the store answers any name** (price_service `GetHourlyBars`):
+       - a listing (`stock_metadata`) or a series the worker keeps (US indices on NYSE's calendar, crypto, FX);
+         anything else isn't held, and the caller asks elsewhere;
+       - the first ask fills five years from FMP in 60-day windows and replaces what was stored for the name from the
+         first bar found (older rows may be in another zone, or a partial last candle), closed candles only. FMP having
+         nothing is remembered for a week (`hourly_fills`, migration 030);
+       - later asks fetch the tail (from five days before the newest stored candle) only when a candle can have closed
+         since the last fetch: ten minutes since it, the market open at some point in between, and the next candle's
+         close passed. `fresh_from` asks for one fetched since then (Direction Ranks after each candle);
+       - the candle still forming is never stored. It is answered apart when asked (`forming`), from the last fetch,
+         refreshed every five minutes while asked;
+       - each bar carries its session day, the day of the daily bar it belongs to (`calendar.HourlyBarDay`): the
+         exchange's date; FX's day ends 17:00 New York, crypto's at midnight UTC;
+       - FMP's times are read in `calendar.LocationFor`'s zone, as every hourly writer reads them;
+       - at most four FMP calls at once, one fill per name at a time.
+       - As built: `stockalert/apps/grpc/price_service/hourly_bars.go`, with the FMP and database halves behind
+         interfaces. Tests:
+         - the fill, the tail rule through a whole NYSE week (Christmas Eve's early close included), the miss, a
+           fetch error, ASX times and days, with a fake FMP and store (`hourly_bars_test.go`);
+         - the database half on the PR check's throwaway Postgres (`hourly_bars_integration_test.go`);
+         - `calendar.HourlyBarDay` (`hourly_day_test.go`). `calendar.SeriesExchange` names a series' calendar, from
+           the worker's own list (`calendar.ReferenceSeries`, which `reference.go` now reads).
+       - A fill goes on if its caller gives up (a detached context, five minutes at most), so the next ask finds the
+         name filled.
+       - viz asks through `GET /api/bars/hourly/:ticker` (`server/bars/hourly.ts`): the daily hub's name mapping, an FX
+         rate held the other way inverted. Nothing in viz reads it yet (3b). Check: `verify-prod.yml what=bars
+         action=hourly`. It asks for four public series and a sample of listed names, which fills those, and checks:
+         - order, and each candle's day;
+         - no weekend day but crypto's and India's;
+         - the forming candle newer than the stored ones;
+         - ^GSPC on New York's :30 slots, against viz's own hourly store;
+         - no FMP fetch on a second ask, and `fresh` fetching again.
+     - **3b, viz reads it:** `/api/intraday/:ticker` answers a name the copy holds from the store (behind a switch, as
+       the daily hub was), with each bar's session day, and Yahoo for the rest until step 8. Every hourly reader keys
+       its days on the session day. viz stops calling FMP for hourly bars.
+     - **3c, the forming hour apart** on Charts (F1): drawn hollow, "Hour forming", never read by an indicator.
+     - **3d, retire** `data/intraday-store` and the FMP half of `server/intradayPrices.ts`, once the switch has held.
 8. **Close it:** Yahoo removed; the source test; `what=onesource`; this doc's "as built", CLAUDE.md, and the gaps
    plan's steps 4–7 rebased on the one store.
 

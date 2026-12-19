@@ -2,6 +2,7 @@ package main
 
 import (
 	"log/slog"
+	"sync"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -18,6 +19,9 @@ type Server struct {
 	breadth *breadthCache
 	// signals holds GetSignalFires' report and its replay (signal_report.go).
 	signals *signalCache
+	// hourly fills names' hourly candles from FMP on demand (hourly_bars.go).
+	hourlyOnce sync.Once
+	hourly     *hourlyFiller
 }
 
 // NewServer creates a new PriceService server.

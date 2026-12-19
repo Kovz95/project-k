@@ -34,6 +34,18 @@ CREATE TABLE IF NOT EXISTS hourly_prices (
 );
 
 
+-- Names GetHourlyBars filled from FMP on demand (migration 030): when their
+-- five years were filled, the newest tail fetch, and when FMP last had none.
+CREATE TABLE IF NOT EXISTS hourly_fills (
+    ticker      TEXT PRIMARY KEY,
+    exchange    TEXT        NOT NULL,
+    filled_at   TIMESTAMPTZ,
+    filled_from TIMESTAMPTZ,
+    tail_at     TIMESTAMPTZ,
+    miss_at     TIMESTAMPTZ
+);
+
+
 CREATE TABLE IF NOT EXISTS weekly_prices (
     ticker          TEXT        NOT NULL,
     week_ending     DATE        NOT NULL,

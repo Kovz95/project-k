@@ -893,6 +893,59 @@ message StreamBarsResponse {
   repeated double dividend = 11;
 }
 
+// GetHourlyBars: one name's hourly candles from hourly_prices, filled from FMP
+// on demand (apps/grpc/price_service/hourly_bars.go; reit-viz/docs/
+// one-price-source-plan.md step 7 part 3). Any listing or series the worker
+// keeps: the first ask fills five years, later ones fetch the tail when a
+// candle can have closed since.
+message GetHourlyBarsRequest {
+  string ticker = 1;  // the store's spelling (FMP's): BHP.AX, ^GSPC, GBPUSD
+  // Candles opening at or after this. Unset: the five years a fill holds.
+  google.protobuf.Timestamp since = 2;
+  // Fetch from FMP again unless fetched at or after this (a caller that waited
+  // for a candle to close).
+  google.protobuf.Timestamp fresh_from = 3;
+  // Also the candle still forming, never stored (Charts draws it apart).
+  bool forming = 4;
+}
+
+// The closed candles, oldest first, in columns: each candle's open time
+// (epoch seconds, UTC), its prices and volume (a NULL is the close; volume NaN),
+// and its session day ("2006-01-02", calendar.HourlyBarDay: the day of the
+// daily bar it belongs to).
+message GetHourlyBarsResponse {
+  string ticker = 1;
+  // false: not a listing or a series the store keeps; the caller asks elsewhere.
+  bool held = 2;
+  string exchange = 3;
+  // FMP has no hourly history for it (asked again a week after miss_at).
+  bool no_history = 4;
+  repeated int64 times = 5;
+  repeated double open = 6;
+  repeated double high = 7;
+  repeated double low = 8;
+  repeated double close = 9;
+  repeated double volume = 10;
+  repeated string days = 11;
+  // The candle still forming when asked for and known (from a fetch at most
+  // five minutes old), else unset. Its fields as one row of the columns.
+  HourlyCandle forming = 12;
+  // The newest fetch from FMP for this name; unset when never.
+  google.protobuf.Timestamp fetched_at = 13;
+  // Why FMP couldn't be asked just now (the stored candles are answered).
+  string fetch_error = 14;
+}
+
+message HourlyCandle {
+  int64 time = 1;
+  double open = 2;
+  double high = 3;
+  double low = 4;
+  double close = 5;
+  double volume = 6;
+  string day = 7;
+}
+
 message GetBarDigestsRequest {
   repeated string tickers = 1;  // at most 500
   repeated BarKind kinds = 2;   // empty = all four
@@ -943,4 +996,5 @@ service PriceService {
   rpc GetBarTickers(GetBarTickersRequest) returns (GetBarTickersResponse);
   rpc StreamBars(StreamBarsRequest) returns (stream StreamBarsResponse);
   rpc GetBarDigests(GetBarDigestsRequest) returns (GetBarDigestsResponse);
+  rpc GetHourlyBars(GetHourlyBarsRequest) returns (GetHourlyBarsResponse);
 }

@@ -16,6 +16,10 @@
 // names are counted by reason, never named. BARS_ACTION=periods (step 7) runs the one period rule
 // (shared/periodBars.ts) on every ticker's daily bars in the copy against its stored weekly and monthly bars
 // (/api/bars/periods): how many agree, which fields differ, and which old rule a differing low matches.
+// BARS_ACTION=hourly (step 7 part 3a) asks the hourly store (PriceService.GetHourlyBars through /api/bars/hourly)
+// for four public series and a sample of listed names, which fills those from FMP the first time: candles in order,
+// each with its session day, none on a weekend but crypto's, the forming one apart and newer, no second FMP fetch
+// on a second ask, ?fresh= fetching again, and ^GSPC's candles against viz's own hourly store on the times both hold.
 // Counts only: the repository is public, so no listing's ticker is printed; the series that aren't listings are
 // fixed public symbols (indices, FX rates, crypto) and are named. /api/kv and /api/workspaces are
 // compared before and after.
@@ -258,6 +262,86 @@ if (ACTION === "periods") {
     console.log(`  exchanges with differing bars (suffix: tickers, weekly, monthly): ${ex.slice(0, 20).map(([k, x]) => `${k} ${x.tickers}/${x.weeklyDiffer}/${x.monthlyDiffer}`).join(", ") || "none"}`);
     check("it compared every ticker the copy holds", a.tickers >= 11_000 && a.weekly.compared > 1e6 && a.monthly.compared > 2e5, `${a.weekly.compared} weeks, ${a.monthly.compared} months`);
   }
+  await finish();
+}
+
+if (ACTION === "hourly") {
+  const SERIES = ["^GSPC", "BTC-USD", "GBPUSD=X", "JPYUSD=X"];
+  const gu = (await get("/api/global-universe/live")).body;
+  const listed = (Array.isArray(gu) ? gu : gu?.records ?? []).filter((r) => r?.ticker && r.alertSymbol && r.listed !== false);
+  const sample = listed.filter((_, i) => i % 400 === 0).slice(0, 8).map((r) => String(r.ticker));
+  const ask = async (t, q = "") => {
+    const t0 = Date.now();
+    const r = await get(`/api/bars/hourly/${encodeURIComponent(t)}?forming=1${q}`);
+    return { ...r, ms: Date.now() - t0 };
+  };
+  const weekday = (day) => new Date(`${day}T12:00:00Z`).getUTCDay();
+  const problems = (a) => {
+    const b = a.bars ?? [], out = [];
+    for (let i = 1; i < b.length; i++) {
+      if (!(b[i].t > b[i - 1].t)) { out.push("times out of order"); break; }
+    }
+    for (let i = 1; i < b.length; i++) {
+      if (b[i].day < b[i - 1].day) { out.push("days out of order"); break; }
+    }
+    if (b.some((x) => !/^\d{4}-\d{2}-\d{2}$/.test(x.day))) out.push("a candle without its day");
+    if (b.length && b[b.length - 1].t > Date.now()) out.push("a candle opening in the future");
+    if (a.forming && b.length && !(a.forming.t > b[b.length - 1].t)) out.push("the forming candle isn't the newest");
+    const weekendOk = /crypto|india|nse|bse/i.test(a.exchange ?? "");
+    const wk = b.filter((x) => [0, 6].includes(weekday(x.day))).length;
+    if (wk && !weekendOk) out.push(`${wk} candles on a weekend day`);
+    return out;
+  };
+  const first = new Map();
+  for (const t of [...SERIES, ...sample]) first.set(t, await ask(t));
+  for (const t of SERIES) {
+    const r = first.get(t), a = r.body ?? {}, b = a.bars ?? [];
+    console.log(`  ${t}: HTTP ${r.status}, ${a.exchange ?? "-"}, ${b.length} candles ${b[0]?.day ?? "-"}..${b[b.length - 1]?.day ?? "-"}, forming ${a.forming ? "yes" : "no"}, ${r.ms} ms${a.fetchError ? `, fetch error: ${a.fetchError}` : ""}`);
+    check(`${t}: held, with candles, in order, each with its day`, r.status === 200 && b.length > 0 && !problems(a).length, problems(a).join("; ") || `${b.length} candles`);
+  }
+  let kept = 0, none = 0, noHistory = 0, bad = 0, errs = 0, ms = 0;
+  const spans = [], exchanges = {};
+  for (const t of sample) {
+    const r = first.get(t), a = r.body ?? {};
+    ms += r.ms;
+    if (r.status === 404) { none++; continue; }
+    if (r.status !== 200) { errs++; continue; }
+    kept++;
+    if (a.noHistory) { noHistory++; continue; }
+    if (a.fetchError) errs++;
+    if (problems(a).length) bad++;
+    exchanges[a.exchange] = (exchanges[a.exchange] ?? 0) + 1;
+    if (a.bars?.length) spans.push(a.bars[0].day);
+  }
+  spans.sort();
+  console.log(`  sample of ${sample.length} listed names: ${kept} kept by the store (${noHistory} with no FMP hourly history), ${none} not kept, ${errs} errors; ${ms} ms in all`);
+  console.log(`  exchanges: ${Object.entries(exchanges).map(([k, n]) => `${k} ${n}`).join(", ") || "-"}; first days ${spans[0] ?? "-"}..${spans[spans.length - 1] ?? "-"}`);
+  check("every sampled name the store keeps answers in order, each candle with its day, no weekend day but crypto's or India's", kept > 0 && bad === 0 && errs === 0, `${bad} with problems, ${errs} errors`);
+  // ^GSPC: New York candles at :30, each the New York day it opened on.
+  const g = first.get("^GSPC").body?.bars ?? [];
+  const ny = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const parts = (t) => Object.fromEntries(ny.formatToParts(new Date(t)).map((p) => [p.type, p.value]));
+  const offDay = g.filter((x) => { const p = parts(x.t); return `${p.year}-${p.month}-${p.day}` !== x.day; }).length;
+  const offSlot = g.filter((x) => { const p = parts(x.t); return p.minute !== "30" || p.hour < "09" || p.hour > "15"; }).length;
+  check("^GSPC: every candle opens at :30 between 09:30 and 15:30 New York, on its own New York day", g.length && !offDay && !offSlot, `${offDay} off their day, ${offSlot} off the slots`);
+  // Against viz's own hourly store (FMP's too, read in New York time, right for ^GSPC), on the times both hold.
+  const own = (await get(`/api/intraday/${encodeURIComponent("^GSPC")}`)).body;
+  if (own?.timestamps?.length) {
+    const at = new Map(own.timestamps.map((s, i) => [s * 1000, own.closes[i]]));
+    const shared = g.filter((x) => at.has(x.t));
+    const same = shared.filter((x) => Math.abs(x.c / at.get(x.t) - 1) < 0.0005).length;
+    console.log(`  ^GSPC against viz's own hourly store: ${shared.length} times both hold, ${same} closes within 0.05%`);
+    check("^GSPC's closes are viz's own on at least 99% of the times both hold", shared.length > 100 && same / shared.length >= 0.99, `${same} of ${shared.length}`);
+  } else console.log("  viz's own hourly store had no ^GSPC answer: not compared");
+  // A second ask fetches nothing new; ?fresh= after a minute fetches again.
+  const again = [];
+  for (const t of [...SERIES, ...sample]) if (first.get(t).status === 200 && first.get(t).body?.fetchedAt) again.push([t, (await get(`/api/bars/hourly/${encodeURIComponent(t)}`)).body]);
+  const refetched = again.filter(([t, a]) => a?.fetchedAt !== first.get(t).body.fetchedAt).length;
+  check("a second ask straight after makes no FMP fetch (the same fetch time)", again.length && refetched === 0, `${refetched} of ${again.length} fetched again`);
+  await sleep(61_000);
+  const btc0 = first.get("BTC-USD").body?.fetchedAt;
+  const btc = await ask("BTC-USD", `&fresh=${Date.now()}`);
+  check("?fresh= after the last fetch fetches again", btc.status === 200 && btc.body?.fetchedAt && btc.body.fetchedAt !== btc0, `${btc0} → ${btc.body?.fetchedAt}`);
   await finish();
 }
 

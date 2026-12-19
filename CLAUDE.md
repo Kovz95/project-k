@@ -281,6 +281,14 @@ first line still names the Next file they came from. How it fits together:
       screener's own rule). `finishedPeriods` (`lib/chartFrequency.ts`) splits it off `downsampleOhlc` /
       `downsampleSeries` as of a reading's day. A new resampler leaves it out too.
       Tests: `forming-bars`.
+    - **Hourly from the store** (step 7 part 3a): `PriceService.GetHourlyBars` answers any listing's or series'
+      hourly candles from the alert database's `hourly_prices`, filling a name from FMP (five years) the first time
+      it is asked for and fetching the tail only when a candle can have closed (`stockalert/apps/grpc/price_service/
+      hourly_bars.go`). FMP's times are the exchange's own (`calendar.LocationFor`; crypto and FX New York's), each
+      candle carries its session day (`calendar.HourlyBarDay`: an ASX candle at 23:00 UTC is the next day's), and
+      the forming candle is never stored. viz asks through `GET /api/bars/hourly/:ticker` (`server/bars/hourly.ts`,
+      the hub's name mapping, FX inverted where held the other way). Check: `verify-prod.yml what=bars
+      action=hourly`. Charts and research still read viz's own hourly store (`server/intradayPrices.ts`) until 3b.
     - Chart says' nightly run reads its Global names from the copy where the hub would answer from it
       (`storeDailySymbol`), else from the Yahoo cache files, which aren't refreshed for names the copy answers.
     - One file per ticker and kind (`format.ts`: raw typed arrays), and a manifest (`store.ts`).

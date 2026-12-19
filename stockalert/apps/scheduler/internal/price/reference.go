@@ -62,11 +62,9 @@ const (
 	profileBatch   = 200
 )
 
-// referenceFixed are the series that aren't FX rates, by calendar.
-var referenceFixed = map[string][]string{
-	calendar.ExchangeNYSE:   {"^GSPC", "^TNX", "^VIX", "VXX"},
-	calendar.ExchangeCrypto: {"BTCUSD", "ETHUSD"},
-}
+// referenceFixed are the series that aren't FX rates, by calendar
+// (calendar.ReferenceSeries, which price_service's hourly answers read too).
+var referenceFixed = calendar.ReferenceSeries
 
 // baseFXCurrencies are the rates kept before any listing's currency is known:
 // the ones viz's ADV asked Yahoo for.
