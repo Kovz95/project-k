@@ -1062,6 +1062,11 @@ Each step follows the usual pattern:
            - with the switch on, every name the store keeps is answered from it, with the store's own candles.
          - The switch stays off until 3c draws the forming hour: the store's bars are closed candles only, so with it
            on a 1H chart would lose the hour in progress.
+         - On prod 2026-12-19 23:44 UTC (PR #118), switch off:
+           - `action=hourly`: 13/13. All 11 sampled answers carry their days; 9 came from viz's FMP and 2 from Yahoo.
+           - Checker: 167/167.
+           - Warm-up (`action=hourly-warm`, 3 minutes): of the 112 names viz's own hourly store holds, 108 were filled
+             and 4 the store doesn't keep. None failed.
      - **3c, the forming hour apart** on Charts (F1): drawn hollow, "Hour forming", never read by an indicator.
      - **3d, retire** `data/intraday-store` and the FMP half of `server/intradayPrices.ts`, once the switch has held.
 8. **Close it:** Yahoo removed; the source test; `what=onesource`; this doc's "as built", CLAUDE.md, and the gaps
