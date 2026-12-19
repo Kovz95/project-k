@@ -138,6 +138,7 @@ jobs:
           npx tsx --tsconfig tsconfig.json --test scripts/weekend-bars.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/period-bars.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/forming-bars.test.ts
+          npx tsx --tsconfig tsconfig.json --test scripts/hourly-store.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/engine.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/engine-charts.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/engine-indicators.test.ts

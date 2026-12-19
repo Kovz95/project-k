@@ -25,7 +25,7 @@ import { isPriceMetric, carryForwardOntoDates } from "@shared/metricChange";
 import { densityGate } from "@shared/metricDensity";
 import { maxStaleLag } from "@shared/derivedMetrics";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
-import { dateOfTimestamp } from "@/lib/chartFrequency";
+import { barDay } from "@/lib/chartFrequency";
 import type { DataPoint, OhlcBar } from "@/lib/indicators";
 import { onDataCleared } from "@/lib/dataCaches";
 
@@ -258,7 +258,7 @@ function cutMtfInputsAsOf(daily: DailySeriesInput, hourly: IntradayBar[], asOf?:
     const num = typeof t === "number" ? t : /^\d{9,}$/.test(String(t)) ? Number(t) : NaN;
     return Number.isFinite(num) ? new Date(num * 1000).toISOString().slice(0, 10) : String(t).slice(0, 10);
   };
-  return { daily: d, hourly: hourly.filter((b) => dayOf((b as any).time) <= asOf) };
+  return { daily: d, hourly: hourly.filter((b) => (b.day ?? dayOf((b as any).time)) <= asOf) };
 }
 
 /** `skipHourly`: a Daily or Monthly base reads no hourly bars, so a large run
@@ -324,7 +324,7 @@ export async function buildPairMtfBundle(a: string, b: string, asOf?: string, op
     if (!o) continue;
     const r = ratioOhlc(bar.open, bar.high, bar.low, bar.close, o.open, o.high, o.low, o.close);
     if (!r) continue;
-    hourly0.push({ time: bar.time, open: r.o, high: r.h, low: r.l, close: r.c, volume: 0 });
+    hourly0.push({ time: bar.time, open: r.o, high: r.h, low: r.l, close: r.c, volume: 0, ...(bar.day ? { day: bar.day } : {}) });
   }
 
   const cut = cutMtfInputsAsOf(daily, hourly0, asOf);
@@ -411,7 +411,7 @@ function assembleBundle(label: string, daily0: DailySeriesInput, hourlyBars: Int
       hourlyBars.map((b) => b.low),
       hourlyBars.map((b) => b.close),
     );
-    hourlyDates = hourlyBars.map((b) => dateOfTimestamp(b.time));
+    hourlyDates = hourlyBars.map(barDay);
   }
 
   // ── Alignment maps (completed bars only) ──

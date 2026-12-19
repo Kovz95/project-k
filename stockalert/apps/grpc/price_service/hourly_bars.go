@@ -404,6 +404,18 @@ func (f *hourlyFiller) tail(ctx context.Context, ticker string, fill *hourlyFill
 		return fmt.Errorf("FMP hourly for %s: %w", ticker, err)
 	}
 	closed, forming := splitClosed(fill.exchange, parseHourly(fill.exchange, got), now)
+	// FMP adjusts its hourly history after a split: stored candles then disagree with the ones fetched again, and
+	// the whole history is filled again (it replaces the stored rows).
+	if len(closed) > 0 {
+		stored, err := f.db.read(ctx, ticker, closed[0].t)
+		if err != nil {
+			return fmt.Errorf("read %s's hourly candles: %w", ticker, err)
+		}
+		if levelMoved(stored, closed) {
+			_, err := f.fillAll(ctx, ticker, fill, now)
+			return err
+		}
+	}
 	if len(closed) > 0 {
 		if err := f.db.upsert(ctx, ticker, closed); err != nil {
 			return fmt.Errorf("write %s's hourly candles: %w", ticker, err)
@@ -415,6 +427,32 @@ func (f *hourlyFiller) tail(ctx context.Context, ticker string, fill *hourlyFill
 		return fmt.Errorf("save hourly_fills for %s: %w", ticker, err)
 	}
 	return nil
+}
+
+// hourlyLevelMove is how far apart (median |ln| of the closes' ratio) the stored candles and the same candles fetched
+// again may be before the history is filled again: a split moves them by its ratio, a revised print by far less.
+const hourlyLevelMove = 0.02
+
+// levelMoved says whether the candles fetched again sit on another level than the stored ones: the median, over the
+// open times both hold (at least three), of |ln(fetched close ÷ stored close)| above hourlyLevelMove.
+func levelMoved(stored, fetched []hourlyCandle) bool {
+	at := make(map[int64]float64, len(stored))
+	for _, s := range stored {
+		if s.c > 0 {
+			at[s.t.Unix()] = s.c
+		}
+	}
+	var d []float64
+	for _, c := range fetched {
+		if s, ok := at[c.t.Unix()]; ok && c.c > 0 {
+			d = append(d, math.Abs(math.Log(c.c/s)))
+		}
+	}
+	if len(d) < 3 {
+		return false
+	}
+	sort.Float64s(d)
+	return d[len(d)/2] > hourlyLevelMove
 }
 
 // hourlyTailDue says whether a later ask fetches the tail from FMP:

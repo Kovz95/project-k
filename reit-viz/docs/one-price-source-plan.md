@@ -1017,6 +1017,51 @@ Each step follows the usual pattern:
      - **3b, viz reads it:** `/api/intraday/:ticker` answers a name the copy holds from the store (behind a switch, as
        the daily hub was), with each bar's session day, and Yahoo for the rest until step 8. Every hourly reader keys
        its days on the session day. viz stops calling FMP for hourly bars.
+       - As built:
+         - **The switch** is `hourly` in `BARS_DIR/source.json` (`POST /api/bars/source?hourly=1|0`, off until set).
+           The data stamp carries it, so open tabs drop their hourly bars when it moves (`fetchIntradayBars`' cache
+           is registered with `onDataCleared`).
+         - **The hook:** `server/intradayPrices.ts` asks `setStoreHourlySource`'s source first for a 60m ask. The
+           source is set by `server/bars/index.ts`: switch on and the copy synced, `intradayFromStore`
+           (`server/bars/hourly.ts`). What it does with each answer:
+           - Bars: the store's answer in `/api/intraday`'s shape, with `source: "store"`, `exchange`, and the
+             forming candle apart (`forming`).
+           - Not held ("not-kept"): Yahoo, and never FMP, so viz stops calling FMP for hourly bars.
+           - The alert stack doesn't answer: the old path, FMP included.
+           - Counts since the server started: `/api/bars/source`' `hourlyAsks`.
+           - Memo: each answer is kept for a minute, unless a `freshFrom` newer than its fetch asks again.
+         - **Session days on every answer:** `days[]`, one per bar, and `source`.
+           - The store's: `calendar.HourlyBarDay`.
+           - Yahoo's: the bar's date in its exchange's zone (`exchangeTimezoneName`, now kept with the cached file).
+           - viz's own FMP bars: New York's date, since that store wrote FMP's wall times as New York's (3d retires it).
+         - **The readers:** `IntradayBar.day` (`client/src/lib/fetchIntradayBars.ts`), and `barDay(b)`
+           (`lib/chartFrequency.ts`; `barDayOf` in `hourlyRsiData.ts`) joins a bar to its day everywhere:
+           - the hourly research keys' dates and adjustment factors;
+           - the gaps page;
+           - MTF Setups' and MA Slope's as-of cuts and day lists;
+           - Correlation's daily fill;
+           - Charts' daily series and earnings marks on 1H;
+           - Direction Ranks' split healing (`HourlyCloses.days`). It also no longer drops a store answer's newest
+             bars by New York's clock: they are finished by their own exchange's session.
+
+           A label stays the bar's New York moment (`hourlyLabelOf`, shown converted by `<BarTime>`). A pair's
+           merged bars carry the first leg's day.
+         - **The warm-up** (`POST /api/bars/hourly-warm`, two names at a time): asks the store for every name viz's
+           own hourly store holds, so no page waits for a first fill once the switch is on. Counts only.
+         - **A split refills** (price_service): FMP's hourly history is split-adjusted (SNDK's 8:1 on 2026-11-20 came
+           back at the new level for 11-19), so a tail fetch whose overlap with the stored candles moved by over 2%
+           (the median of |ln| over the shared times, at least three) fills the name's five years again
+           (`levelMoved`, `TestHourlySplitFillsAgain`).
+         - Tests: `hourly-store` (the days, the store's shape, the hook, every reader on an ASX session, and a source
+           test that no reader dates a bar by its own UTC or New York time), and the Go tests above.
+         - Check: `verify-prod.yml what=bars` with `action=hourly-warm` (start the warm-up, wait up to 25 minutes,
+           counts), `hourly-on` / `hourly-off` (set the switch), and `hourly`. All three then ask `/api/intraday` for
+           the sample and check:
+           - who answered;
+           - every answer has a day for each bar;
+           - with the switch on, every name the store keeps is answered from it, with the store's own candles.
+         - The switch stays off until 3c draws the forming hour: the store's bars are closed candles only, so with it
+           on a 1H chart would lose the hour in progress.
      - **3c, the forming hour apart** on Charts (F1): drawn hollow, "Hour forming", never read by an indicator.
      - **3d, retire** `data/intraday-store` and the FMP half of `server/intradayPrices.ts`, once the switch has held.
 8. **Close it:** Yahoo removed; the source test; `what=onesource`; this doc's "as built", CLAUDE.md, and the gaps

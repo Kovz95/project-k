@@ -16,6 +16,13 @@
 //
 // If a refresh fails but the store has data, the stale store is served rather
 // than erroring — intraday staleness beats a dead page.
+//
+// The alert store (docs/one-price-source-plan.md step 7 part 3b): with the hourly switch on
+// (server/bars/switch.ts), 60m bars of every name the alert price database keeps come from it
+// (PriceService.GetHourlyBars, through setStoreHourlySource), Yahoo answers the rest, and no FMP
+// call is made here. If the alert stack doesn't answer, this file's own store does, as before.
+// Every answer carries each bar's session day (`days`): the store's own; New York's wall date for
+// this file's FMP bars, whose times were read as New York time; the exchange's date for Yahoo's.
 
 import fs from "fs";
 import path from "path";
@@ -59,6 +66,10 @@ export interface IntradayPriceData {
   closes: number[];
   volumes: number[];
   fetchedAt: string;
+  /** Each bar's session day, YYYY-MM-DD: the day of the daily bar it belongs to. */
+  days?: string[];
+  /** Who answered: the alert store, or this file's store (its FMP or Yahoo bars). */
+  source?: "store" | "fmp" | "yahoo";
 }
 
 interface IntradayStore extends IntradayPriceData {
@@ -67,6 +78,8 @@ interface IntradayStore extends IntradayPriceData {
   backfilled?: boolean;
   /** When FMP last returned no history for this symbol (Yahoo-only until FMP_MISS_RETRY_MS). */
   fmpMissAt?: string;
+  /** Yahoo's exchangeTimezoneName for the symbol: its bars' session days are dates there. */
+  tz?: string;
 }
 
 const FMP_MISS_RETRY_MS = 7 * 24 * 3600 * 1000;
@@ -241,7 +254,7 @@ async function fmpBackfill(symbol: string, fmpInterval: string): Promise<Bar[]> 
 
 // ── Yahoo provider ──────────────────────────────────────────────────────────
 
-async function yahooFetch(sym: string, yahooInterval: string, maxDays: number): Promise<Bar[]> {
+async function yahooFetch(sym: string, yahooInterval: string, maxDays: number): Promise<{ bars: Bar[]; tz?: string }> {
   const period2 = Math.floor(Date.now() / 1000);
   const period1 = period2 - maxDays * 86400;
   const url =
@@ -263,6 +276,7 @@ async function yahooFetch(sym: string, yahooInterval: string, maxDays: number): 
     throw new Error(desc ? `Yahoo: ${desc}` : `No intraday data for ${sym}`);
   }
   const ts: number[] = result.timestamp ?? [];
+  const tz = typeof result.meta?.exchangeTimezoneName === "string" ? result.meta.exchangeTimezoneName : undefined;
   const quote = result.indicators?.quote?.[0] ?? {};
   const bars: Bar[] = [];
   for (let i = 0; i < ts.length; i++) {
@@ -277,12 +291,24 @@ async function yahooFetch(sym: string, yahooInterval: string, maxDays: number): 
       v: Number.isFinite(quote.volume?.[i]) ? quote.volume[i] : 0,
     });
   }
-  return bars;
+  return { bars, tz };
 }
 
 // ── Public API ──────────────────────────────────────────────────────────────
 
 const inflight = new Map<string, Promise<IntradayPriceData>>();
+
+/** The alert store's answer for a name's 60m bars (server/bars/index.ts sets it): null while the hourly switch is
+ *  off (this file answers as before), "not-kept" for a name the store doesn't keep or has no history for (Yahoo
+ *  answers, never FMP). It throws when the alert stack doesn't answer (this file's store answers, FMP included). */
+export type StoreHourlySource = (ticker: string, freshFrom: number) => Promise<IntradayPriceData | "not-kept" | null>;
+let storeHourlySource: StoreHourlySource | null = null;
+export function setStoreHourlySource(fn: StoreHourlySource | null): void { storeHourlySource = fn; }
+
+/** Since the server started: 60m asks answered by the alert store, by Yahoo for a name it doesn't keep, and by this
+ *  file's store because the alert stack didn't answer. */
+const hourlyStats = { since: new Date().toISOString(), store: 0, notKept: 0, failed: 0 };
+export function storeHourlyStats() { return { ...hourlyStats }; }
 
 export async function fetchYahooIntraday(
   ticker: string,
@@ -298,16 +324,57 @@ export async function fetchYahooIntraday(
 
   const rangeDays = Math.min(Math.max(1, days ?? MAX_REQUEST_DAYS), MAX_REQUEST_DAYS);
 
-  const key = `${sym}|${interval}`;
-  const running = inflight.get(key);
-  if (running) return running.then((d) => sliceToDays(d, rangeDays));
+  let fmp = true;
+  if (interval === "60m" && storeHourlySource) {
+    let r: IntradayPriceData | "not-kept" | null = null;
+    try {
+      r = await storeHourlySource(sym, freshFrom);
+    } catch {
+      hourlyStats.failed++;
+    }
+    if (r === "not-kept") {
+      hourlyStats.notKept++;
+      fmp = false;
+    } else if (r) {
+      hourlyStats.store++;
+      return sliceToDays(r, rangeDays);
+    }
+  }
 
-  const p = refreshStore(sym, interval, freshFrom).finally(() => inflight.delete(key));
+  const key = `${sym}|${interval}|${fmp ? "fmp" : "yahoo"}`;
+  const running = inflight.get(key);
+  if (running) return running.then((d) => sliceToDays(withDays(d), rangeDays));
+
+  const p = refreshStore(sym, interval, freshFrom, fmp).finally(() => inflight.delete(key));
   inflight.set(key, p);
-  return p.then((d) => sliceToDays(d, rangeDays));
+  return p.then((d) => sliceToDays(withDays(d), rangeDays));
 }
 
-async function refreshStore(sym: string, interval: string, freshFrom: number): Promise<IntradayPriceData> {
+const dayFormats = new Map<string, Intl.DateTimeFormat>();
+/** YYYY-MM-DD of an epoch-second time in a time zone (New York's when the zone is unknown). */
+export function dayIn(epochSec: number, tz = "America/New_York"): string {
+  let f = dayFormats.get(tz);
+  if (!f) {
+    try {
+      f = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" });
+    } catch {
+      f = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" });
+    }
+    dayFormats.set(tz, f);
+  }
+  return f.format(new Date(epochSec * 1000));
+}
+
+/** This file's bars with their session days: FMP's were read as New York wall time, so New York's date is the date
+ *  FMP wrote; Yahoo's are true times, dated in the exchange's zone. */
+export function withDays(d: IntradayPriceData): IntradayPriceData {
+  const s = d as IntradayStore;
+  const tz = s.provider === "yahoo" ? s.tz : undefined;
+  const { provider: _p, backfilled: _b, fmpMissAt: _m, tz: _t, ...rest } = s;
+  return { ...rest, days: d.timestamps.map((t) => dayIn(t, tz)), source: s.provider ?? "yahoo" };
+}
+
+async function refreshStore(sym: string, interval: string, freshFrom: number, fmpAllowed = true): Promise<IntradayPriceData> {
   const spec = INTRADAY_INTERVALS[interval];
   const store = readStore(sym, interval);
   const now = Date.now();
@@ -323,8 +390,8 @@ async function refreshStore(sym: string, interval: string, freshFrom: number): P
   const fmpMissFresh = !!store?.fmpMissAt && now - new Date(store.fmpMissAt).getTime() < FMP_MISS_RETRY_MS;
   const fmpBackedOff = now - (fmpFailedAt.get(`${sym}|${interval}`) ?? 0) < REFRESH_TTL_MS;
   const fmpStore = store?.provider === "fmp" && store.backfilled && store.timestamps.length > 0;
-  if (fmpKey() && fmpStore && fmpBackedOff) return store!;
-  const wantProvider: "fmp" | "yahoo" = fmpKey() && !fmpMissFresh && !fmpBackedOff ? "fmp" : "yahoo";
+  if (fmpAllowed && fmpKey() && fmpStore && fmpBackedOff) return store!;
+  const wantProvider: "fmp" | "yahoo" = fmpAllowed && fmpKey() && !fmpMissFresh && !fmpBackedOff ? "fmp" : "yahoo";
   let fmpMiss = false;
 
   try {
@@ -363,15 +430,25 @@ async function refreshStore(sym: string, interval: string, freshFrom: number): P
   }
 
   try {
-    const bars = await yahooFetch(sym, spec.yahooInterval, spec.maxDays);
+    const { bars, tz } = await yahooFetch(sym, spec.yahooInterval, spec.maxDays);
     const merged = store && store.provider === "yahoo" ? mergeBars(toBars(store), bars) : bars;
     const fmpMissAt = fmpMiss ? new Date().toISOString() : fmpMissFresh ? store?.fmpMissAt : undefined;
-    const next: IntradayStore = { ...fromBars(sym, interval, merged), provider: "yahoo", backfilled: false, ...(fmpMissAt ? { fmpMissAt } : {}) };
+    const next: IntradayStore = { ...fromBars(sym, interval, merged), provider: "yahoo", backfilled: false, ...(fmpMissAt ? { fmpMissAt } : {}), ...(tz ? { tz } : {}) };
     writeStore(next);
     return next;
   } catch (e) {
     if (store && store.timestamps.length) return store; // stale beats dead
     throw e;
+  }
+}
+
+/** The tickers this file's store holds bars of at `interval` (the hourly warm-up asks the alert store for each). */
+export function intradayStoreTickers(interval = "60m"): string[] {
+  const end = `-${interval}.json`;
+  try {
+    return fs.readdirSync(STORE_DIR).filter((f) => f.endsWith(end)).map((f) => f.slice(0, -end.length)).filter(Boolean).sort();
+  } catch {
+    return [];
   }
 }
 
@@ -390,5 +467,6 @@ function sliceToDays(data: IntradayPriceData, days: number): IntradayPriceData {
     lows: data.lows.slice(start),
     closes: data.closes.slice(start),
     volumes: data.volumes.slice(start),
+    ...(data.days ? { days: data.days.slice(start) } : {}),
   };
 }

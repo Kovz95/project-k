@@ -20,6 +20,10 @@
 // for four public series and a sample of listed names, which fills those from FMP the first time: candles in order,
 // each with its session day, none on a weekend but crypto's, the forming one apart and newer, no second FMP fetch
 // on a second ask, ?fresh= fetching again, and ^GSPC's candles against viz's own hourly store on the times both hold.
+// BARS_ACTION=hourly-warm (part 3b) starts the warm-up (every name viz's own hourly store holds, filled in the alert
+// store) and waits up to 25 minutes, printing its counts; run again, it reads them. hourly-on / hourly-off set the
+// hourly switch; they and `hourly` then ask /api/intraday for the same names: who answered, every answer with a
+// session day for each bar, and with the switch on every name the store keeps answered from it, as its own route does.
 // Counts only: the repository is public, so no listing's ticker is printed; the series that aren't listings are
 // fixed public symbols (indices, FX rates, crypto) and are named. /api/kv and /api/workspaces are
 // compared before and after.
@@ -263,6 +267,67 @@ if (ACTION === "periods") {
     check("it compared every ticker the copy holds", a.tickers >= 11_000 && a.weekly.compared > 1e6 && a.monthly.compared > 2e5, `${a.weekly.compared} weeks, ${a.monthly.compared} months`);
   }
   await finish();
+}
+
+if (ACTION === "hourly-warm") {
+  const started = await post("/api/bars/hourly-warm");
+  check("the warm-up answers", [200, 202].includes(started.status), `HTTP ${started.status}, ${started.body?.started ? "started" : "already running or done"}`);
+  const t0 = Date.now();
+  let w = started.body ?? {};
+  while (w.running && Date.now() - t0 < 25 * 60_000) {
+    await sleep(30_000);
+    w = (await get("/api/bars/hourly-warm")).body ?? {};
+    console.log(`  ${Math.round((Date.now() - t0) / 60_000)} min: ${w.done}/${w.total} (filled ${w.filled}, not kept ${w.notKept}, no history ${w.noHistory}, failed ${w.failed})`);
+  }
+  console.log(`  viz's own hourly store holds ${w.ownStoreNames ?? "?"} names; warm-up ${w.running ? "STILL RUNNING" : "finished"} (${w.startedAt} → ${w.finishedAt ?? "-"})`);
+  console.log(`  ${w.done}/${w.total}: filled ${w.filled}, not kept by the store ${w.notKept}, no FMP hourly history ${w.noHistory}, failed ${w.failed}${w.error ? `; first error: ${w.error}` : ""}`);
+  check("no name failed", w.failed === 0, `${w.failed} failed`);
+  check("the store filled names", w.filled > 0, `${w.filled}`);
+  await finish();
+}
+
+if (ACTION === "hourly-on" || ACTION === "hourly-off") {
+  const on = ACTION === "hourly-on";
+  const r = await post(`/api/bars/source?hourly=${on ? 1 : 0}`);
+  check(`the hourly switch is set ${on ? "on" : "off"}`, r.status === 200 && r.body?.hourly === on, `HTTP ${r.status}`);
+}
+
+if (ACTION === "hourly" || ACTION === "hourly-on" || ACTION === "hourly-off") {
+  const src = (await get("/api/bars/source")).body ?? {};
+  const a = src.hourlyAsks ?? {};
+  console.log(`  hourly switch ${src.hourly ? "ON: /api/intraday answers kept names from the alert store" : "off: viz's own hourly store answers"} (set ${src.hourlyAt ?? "never"}); since ${a.since}: ${a.store} from the store, ${a.notKept} not kept (Yahoo), ${a.failed} alert stack didn't answer`);
+  const SAMPLE_SERIES = ["^GSPC", "BTC-USD", "GBPUSD=X"];
+  const gu = (await get("/api/global-universe/live")).body;
+  const listed = (Array.isArray(gu) ? gu : gu?.records ?? []).filter((r) => r?.ticker && r.alertSymbol && r.listed !== false);
+  const names = [...SAMPLE_SERIES, ...listed.filter((_, i) => i % 400 === 0).slice(0, 8).map((r) => String(r.ticker))];
+  const by = {}, missingDays = [], keptNotStore = [];
+  let kept = 0, same = 0, compared = 0;
+  for (const t of names) {
+    const enc = encodeURIComponent(t);
+    const [i, s] = await Promise.all([get(`/api/intraday/${enc}?interval=60m&days=60`), get(`/api/bars/hourly/${enc}?since=${Date.now() - 60 * 86400_000}`)]);
+    const d = i.body ?? {};
+    const who = i.status === 200 ? d.source ?? "untagged" : `HTTP ${i.status}`;
+    by[who] = (by[who] ?? 0) + 1;
+    if (i.status === 200 && !(Array.isArray(d.days) && d.days.length === d.timestamps?.length && d.days.every((x) => /^\d{4}-\d{2}-\d{2}$/.test(x)))) missingDays.push(SAMPLE_SERIES.includes(t) ? t : "a listing");
+    const isKept = s.status === 200 && s.body?.bars?.length > 0;
+    if (isKept) kept++;
+    if (src.hourly && isKept) {
+      if (d.source !== "store") keptNotStore.push(SAMPLE_SERIES.includes(t) ? t : "a listing");
+      else {
+        const at = new Map(s.body.bars.map((b) => [Math.round(b.t / 1000), b.c]));
+        for (let k = 0; k < d.timestamps.length; k++) if (at.has(d.timestamps[k])) { compared++; if (at.get(d.timestamps[k]) === d.closes[k]) same++; }
+      }
+    }
+  }
+  console.log(`  /api/intraday for ${names.length} names (${kept} kept by the store): ${Object.entries(by).map(([k, n]) => `${k} ${n}`).join(", ")}`);
+  check("every /api/intraday answer carries a session day for each bar", missingDays.length === 0, missingDays.join(", ") || `${names.length} names`);
+  if (src.hourly) {
+    check("with the switch on, every name the store keeps is answered from it", keptNotStore.length === 0, keptNotStore.join(", ") || `${kept} of ${kept}`);
+    check("…with the store's own candles", compared > 0 && same === compared, `${same} of ${compared}`);
+  } else {
+    check("with the switch off, nothing is answered from the store", !by.store, `${by.store ?? 0} from the store`);
+  }
+  if (ACTION !== "hourly") await finish();
 }
 
 if (ACTION === "hourly") {

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"math"
 	"sort"
 	"testing"
 	"time"
@@ -19,6 +20,9 @@ type fakeMarket struct {
 	now   *time.Time
 	calls int
 	err   error
+	// A split at splitAt: FMP answers every earlier candle divided by ratio (its history adjusted).
+	splitAt time.Time
+	ratio   float64
 }
 
 func (m *fakeMarket) FetchHourlyRange(_ context.Context, _ string, from, to time.Time) ([]hourlyRow, error) {
@@ -39,7 +43,11 @@ func (m *fakeMarket) FetchHourlyRange(_ context.Context, _ string, from, to time
 				continue
 			}
 			p := 100 + float64(t.Unix()%997)/100
-			out = append(out, hourlyRow{Date: t.Format("2006-01-02 15:04:05"), Open: p, High: p + 1, Low: p - 1, Close: p + 0.5, Volume: 1000})
+			r := hourlyRow{Date: t.Format("2006-01-02 15:04:05"), Open: p, High: p + 1, Low: p - 1, Close: p + 0.5, Volume: 1000}
+			if m.ratio > 0 && t.Before(m.splitAt) {
+				r.Open, r.High, r.Low, r.Close = r.Open/m.ratio, r.High/m.ratio, r.Low/m.ratio, r.Close/m.ratio
+			}
+			out = append(out, r)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Date > out[j].Date })
@@ -266,6 +274,54 @@ func TestHourlyTailOnlyWhenACandleCanHaveClosed(t *testing.T) {
 	}
 	if n := ask("2026-12-21 10:31", "", false); n != 1 {
 		t.Errorf("Monday after the first candle: %d calls, want 1", n)
+	}
+}
+
+// After a split FMP answers the older candles on the new level: the tail sees the stored ones disagree and fills the
+// whole history again.
+func TestHourlySplitFillsAgain(t *testing.T) {
+	ny := mustLoc(t, "America/New_York")
+	f, m, db, clock := setup(t, at(ny, "2026-11-02 09:30"), at(ny, "2026-12-16 16:30"))
+	if _, err := f.answer(context.Background(), "AAA", time.Time{}, time.Time{}, false); err != nil {
+		t.Fatal(err)
+	}
+	before := db.rows["AAA"][0].c
+	m.splitAt, m.ratio = at(ny, "2026-12-17 09:30"), 8
+	*clock = at(ny, "2026-12-17 10:31")
+	calls := m.calls
+	resp, err := f.answer(context.Background(), "AAA", time.Time{}, time.Time{}, false)
+	if err != nil || resp.FetchError != "" {
+		t.Fatalf("err %v fetch_error %q", err, resp.FetchError)
+	}
+	if m.calls-calls < 3 {
+		t.Errorf("%d FMP calls after the split, want the tail and a whole fill", m.calls-calls)
+	}
+	if got := db.rows["AAA"][0].c; math.Abs(got*8-before) > 1e-9 {
+		t.Errorf("the first stored close is %v, want %v ÷ 8", got, before)
+	}
+	if got := resp.Close[len(resp.Close)-1]; got < 50 {
+		t.Errorf("the candle after the split is %v, on the new level (about 100)", got)
+	}
+	// A revised print (under 2%) is no split: the tail stores it, nothing more.
+	calls = m.calls
+	*clock = at(ny, "2026-12-17 11:31")
+	f.answer(context.Background(), "AAA", time.Time{}, time.Time{}, false)
+	if m.calls-calls != 1 {
+		t.Errorf("%d FMP calls for an ordinary tail, want 1", m.calls-calls)
+	}
+}
+
+func TestLevelMoved(t *testing.T) {
+	c := func(sec int64, v float64) hourlyCandle { return hourlyCandle{t: time.Unix(sec, 0), c: v} }
+	stored := []hourlyCandle{c(1, 100), c(2, 101), c(3, 102), c(4, 103)}
+	if levelMoved(stored, []hourlyCandle{c(1, 100), c(2, 101.5), c(3, 102), c(4, 103), c(5, 104)}) {
+		t.Error("one revised print is no level move")
+	}
+	if !levelMoved(stored, []hourlyCandle{c(1, 50), c(2, 50.5), c(3, 51), c(5, 52)}) {
+		t.Error("a 2:1 split is a level move")
+	}
+	if levelMoved(stored, []hourlyCandle{c(1, 50), c(2, 50.5), c(9, 51)}) {
+		t.Error("two shared candles decide nothing")
 	}
 }
 

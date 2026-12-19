@@ -31,10 +31,11 @@ import { checkBars, syncBars, type CheckResult, type SyncResult } from "./sync";
 import { storePrices, storePricesOfSymbol } from "./read";
 import { isReferenceSeries, resolveHeld, storeAnswer, sourceStats, yahooSpelling } from "./hub";
 import { searchStore, seriesHits, type SearchHit } from "./search";
-import { storeHourly } from "./hourly";
+import { hourlyWarmStatus, intradayFromStore, startHourlyWarm, storeHourly } from "./hourly";
+import { intradayStoreTickers, setStoreHourlySource, storeHourlyStats } from "../intradayPrices";
 import { fmpQuotes } from "./quotes";
 import type { LiveQuote } from "../liveQuotes";
-import { setSourceSwitch, setWorkbookSwitch, sourceSwitch } from "./switch";
+import { setHourlySwitch, setSourceSwitch, setWorkbookSwitch, sourceSwitch } from "./switch";
 import type { StorePriceData } from "./read";
 import { compareRead, seriesAgreement, totalsOf, type ReadCompare, type ReadCompareTotals } from "./compareRead";
 import { centShare, emptyCounts, exchangeOf, fmpFactor, opinionOf, sampleSpread, type Opinion, type OpinionCounts } from "./thirdOpinion";
@@ -381,15 +382,24 @@ async function fmpOpinions(cmp: CompareAnswer): Promise<FmpAnswer> {
 
 export function registerBarsRoutes(app: Express, schedule: boolean): void {
   setStorePriceSource((ticker, sym) => storeAnswer(getStore(), ticker, sym, listingCurrency));
+  // Step 7 part 3b: /api/intraday's 60m bars from the store while the hourly switch is on (intradayPrices.ts).
+  setStoreHourlySource(async (ticker, freshFrom) => {
+    if (!sourceSwitch().hourly || !getStore().read().cursor) return null;
+    return intradayFromStore(getStore(), ticker, freshFrom);
+  });
   const sourceStatus = () => {
     const m = getStore().read();
-    return { ...sourceSwitch(), synced: !!m.cursor, held: Object.keys(m.tickers).length, asks: sourceStats() };
+    return { ...sourceSwitch(), synced: !!m.cursor, held: Object.keys(m.tickers).length, asks: sourceStats(), hourlyAsks: storeHourlyStats() };
   };
   app.get("/api/bars/source", (_req, res) => res.json(sourceStatus()));
   app.post("/api/bars/source", (req, res) => {
-    const v = String(req.query.store ?? ""), w = String(req.query.workbook ?? "");
+    const v = String(req.query.store ?? ""), w = String(req.query.workbook ?? ""), h = String(req.query.hourly ?? "");
     const ok = (x: string) => x === "1" || x === "0";
-    if (!ok(v) && !ok(w)) return res.status(400).json({ error: "store=1 (on) or store=0 (off), or workbook=1 / workbook=0" });
+    if (!ok(v) && !ok(w) && !ok(h)) return res.status(400).json({ error: "store=1 (on) or store=0 (off), or workbook=1 / workbook=0, or hourly=1 / hourly=0" });
+    if (ok(h)) {
+      setHourlySwitch(h === "1");
+      log(`hourly switch ${h === "1" ? "on: /api/intraday answers 60m bars of every name the alert store keeps from it, Yahoo the rest" : "off: viz's own hourly store answers"}`);
+    }
     if (ok(v)) {
       setSourceSwitch(v === "1");
       log(`price source switch ${v === "1" ? "on: the hub answers held names from the copy" : "off: Yahoo answers"}`);
@@ -500,6 +510,12 @@ export function registerBarsRoutes(app: Express, schedule: boolean): void {
     }
     if (!entry && !Object.keys(kinds).length) return res.status(404).json({ error: "not held" });
     res.json({ ticker, historyVersion: entry?.v ?? null, kinds });
+  });
+  // Step 7 part 3b: fill every name viz's own hourly store holds before the switch goes on (counts only).
+  app.get("/api/bars/hourly-warm", (_req, res) => res.json({ ...hourlyWarmStatus(), ownStoreNames: intradayStoreTickers("60m").length }));
+  app.post("/api/bars/hourly-warm", (_req, res) => {
+    const started = startHourlyWarm(getStore(), intradayStoreTickers("60m"));
+    res.status(started ? 202 : 200).json({ started, ...hourlyWarmStatus() });
   });
   // Step 7 part 3: a name's hourly candles from the store (hourly.ts), filled from FMP the first time it is asked
   // for. ?since= and ?fresh= take epoch ms or an ISO time; ?forming=1 adds the candle still forming.
