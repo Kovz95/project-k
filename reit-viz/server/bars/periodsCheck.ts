@@ -6,7 +6,13 @@
 // (FMP writes 0 for a low it lacks): the worker's let a 0 give way to the next day's low, whatever it was (so the
 // days before a 0 were lost, and a 0 that came last stayed), the others took the plain minimum, as did migrations
 // 014, 024 and 029. The one rule takes the lowest low above 0. A stored low the rule doesn't give is counted by
-// which old rule it matches (the plain minimum first, where both give it).
+// which old rule it matches (the plain minimum first, where both give it). Since the same day the rule opens a period
+// at its first open above 0; a stored open that is its first day's missing one is counted too (`openOld`).
+//
+// The dailies are read as the store's writers read them: a NULL (NaN in the copy) is 0. The worker's period rebuild
+// (stockalert/apps/scheduler/internal/price/period_rebuild.go) writes the rule's bars wherever the store's differ, are
+// missing, or have no daily bar inside the dailies' span; it leaves bars stored before the first daily
+// (`storeBefore`) and the period still forming (`forming`).
 import { fridayOfDay, periodOfDay, periodRangesOfDays, periodValues, type PeriodFreq } from "../../shared/periodBars";
 import { dayOf, isoOf, type BarSeries } from "./format";
 
@@ -27,17 +33,22 @@ export interface PeriodCounts {
   /** Stored lows the rule doesn't give: which old rule gives them (the plain minimum, or the worker's: a 0 low
    *  gave way to the next day's), or neither (the dailies changed since, or something else). */
   lowOld: { plainMin: number; workerRule: number; neither: number };
+  /** Stored opens the rule doesn't give: the first day's open, missing (the old rule), or neither. */
+  openOld: { firstDay: number; neither: number };
   /** Differing bars stamped since 2021-03-01, and within 62 days of the newest stored bar. */
   differSince2021: number;
   differRecent: number;
   /** A compared bar stamped another day than the rule's (a week's Friday, a month's last daily bar). */
   stampDiffer: number;
-  /** A stored bar whose period has no daily bar. */
+  /** A stored bar whose period has no daily bar: before the first daily bar's period, or after it. */
+  storeBefore: number;
   storeOnly: number;
-  /** Rule periods with no stored bar: inside the stored span (a gap), or after the newest stored bar. */
+  /** Rule periods with no stored bar: inside the stored span (a gap), or after the newest stored bar (the period
+   *  still forming, `today`'s, apart). */
   ruleOnlyInside: number;
   ruleOnlyAfter: number;
-  /** Tickers with more than one rule period after the newest stored bar (one is the period still forming). */
+  forming: number;
+  /** Tickers with more than one finished rule period after the newest stored bar. */
   behind: number;
   /** Bars by the year of their stamp (a rule period's last day for one not stored). */
   byYear: { differ: Record<string, number>; storeOnly: Record<string, number>; ruleOnlyInside: Record<string, number> };
@@ -50,7 +61,9 @@ export function emptyPeriodCounts(): PeriodCounts {
     compared: 0, equal: 0, differ: 0,
     fields: { open: 0, high: 0, low: 0, close: 0, volume: 0 },
     lowOld: { plainMin: 0, workerRule: 0, neither: 0 },
-    differSince2021: 0, differRecent: 0, stampDiffer: 0, storeOnly: 0, ruleOnlyInside: 0, ruleOnlyAfter: 0, behind: 0,
+    openOld: { firstDay: 0, neither: 0 },
+    differSince2021: 0, differRecent: 0, stampDiffer: 0, storeBefore: 0, storeOnly: 0, ruleOnlyInside: 0, ruleOnlyAfter: 0,
+    forming: 0, behind: 0,
     byYear: { differ: {}, storeOnly: {}, ruleOnlyInside: {} }, fieldSets: {},
   };
 }
@@ -59,9 +72,10 @@ const bump = (m: Record<string, number>, k: string, n = 1) => { m[k] = (m[k] ?? 
 const yearOf = (day: number) => isoOf(day).slice(0, 4);
 
 export function addPeriodCounts(into: PeriodCounts, c: PeriodCounts): PeriodCounts {
-  for (const k of ["compared", "equal", "differ", "differSince2021", "differRecent", "stampDiffer", "storeOnly", "ruleOnlyInside", "ruleOnlyAfter", "behind"] as const) into[k] += c[k];
+  for (const k of ["compared", "equal", "differ", "differSince2021", "differRecent", "stampDiffer", "storeBefore", "storeOnly", "ruleOnlyInside", "ruleOnlyAfter", "forming", "behind"] as const) into[k] += c[k];
   for (const f of FIELDS) into.fields[f] += c.fields[f];
   for (const k of ["plainMin", "workerRule", "neither"] as const) into.lowOld[k] += c.lowOld[k];
+  for (const k of ["firstDay", "neither"] as const) into.openOld[k] += c.openOld[k];
   for (const k of ["differ", "storeOnly", "ruleOnlyInside"] as const) for (const [y, n] of Object.entries(c.byYear[k])) bump(into.byYear[k], y, n);
   for (const [s, n] of Object.entries(c.fieldSets)) bump(into.fieldSets, s, n);
   return into;
@@ -69,12 +83,19 @@ export function addPeriodCounts(into: PeriodCounts, c: PeriodCounts): PeriodCoun
 
 const same = (a: number, b: number): boolean => a === b || Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b));
 
-/** One ticker: the rule on `daily` against `stored` (its weekly or monthly series; null when it has none). */
-export function comparePeriods(daily: BarSeries, stored: BarSeries | null, freq: PeriodFreq): PeriodCounts {
+/** A NULL read as the store's writers read it. */
+const asWritten = (a: Float64Array): Float64Array => a.map((x) => (Number.isNaN(x) ? 0 : x));
+
+/** One ticker: the rule on `daily` against `stored` (its weekly or monthly series; null when it has none). `today`
+ *  (a day number) names the period still forming. */
+export function comparePeriods(daily: BarSeries, stored: BarSeries | null, freq: PeriodFreq, today?: number): PeriodCounts {
   const out = emptyPeriodCounts();
-  const [o, h, l, c, v] = daily.cols;
+  const o = asWritten(daily.cols[0]), h = asWritten(daily.cols[1]), l = asWritten(daily.cols[2]), c = daily.cols[3];
+  const v = asWritten(daily.cols[4]);
   const cols = { opens: o, highs: h, lows: l, closes: c, volumes: v };
   const { start, end } = periodRangesOfDays(daily.days, freq);
+  const firstPeriod = daily.days.length ? periodOfDay(daily.days[0], freq) : Infinity;
+  const formingPeriod = today === undefined ? NaN : periodOfDay(today, freq);
   // The rule's periods, by period number.
   const rule = new Map<number, number>();
   for (let k = 0; k < start.length; k++) rule.set(periodOfDay(daily.days[start[k]], freq), k);
@@ -85,7 +106,11 @@ export function comparePeriods(daily: BarSeries, stored: BarSeries | null, freq:
     const day = stored!.days[i];
     const p = periodOfDay(day, freq);
     const k = rule.get(p);
-    if (k === undefined) { out.storeOnly++; bump(out.byYear.storeOnly, yearOf(day)); continue; }
+    if (k === undefined) {
+      if (p < firstPeriod) out.storeBefore++;
+      else { out.storeOnly++; bump(out.byYear.storeOnly, yearOf(day)); }
+      continue;
+    }
     seen.add(p);
     out.compared++;
     const s = start[k], e = end[k];
@@ -103,6 +128,10 @@ export function comparePeriods(daily: BarSeries, stored: BarSeries | null, freq:
       off = true;
       offFields.push(FIELDS[f]);
       out.fields[FIELDS[f]]++;
+      if (f === 0) {
+        if (same(g, o[s])) out.openOld.firstDay++;
+        else out.openOld.neither++;
+      }
       if (f === 2) {
         let plain = l[s], worker = l[s];
         for (let j = s + 1; j <= e; j++) {
@@ -126,7 +155,8 @@ export function comparePeriods(daily: BarSeries, stored: BarSeries | null, freq:
   for (let k = 0; k < start.length; k++) {
     const p = periodOfDay(daily.days[start[k]], freq);
     if (seen.has(p)) continue;
-    if (daily.days[end[k]] > newest) after++;
+    if (p === formingPeriod) out.forming++;
+    else if (daily.days[end[k]] > newest) after++;
     else { out.ruleOnlyInside++; bump(out.byYear.ruleOnlyInside, yearOf(daily.days[end[k]])); }
   }
   out.ruleOnlyAfter = after;

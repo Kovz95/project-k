@@ -299,9 +299,14 @@ The recurring engine, separate from the gRPC services:
   next to the full month (prod: 2026-08-04 beside 2026-08-31). Migration 014
   rebuilt every such period from the stored dailies. Every writer builds the
   bars with one rule, `calendar.WeeklyBars` / `MonthlyBars`
-  (`calendar/period_bars.go`): first open, highest high, lowest low above 0
-  (FMP writes 0 for a low it lacks), last close, volumes summed. Until
-  2026-12-19 the three writers each had a copy that differed on a 0 low. viz
+  (`calendar/period_bars.go`): first open above 0, highest high, lowest low
+  above 0 (FMP writes 0 for a value it lacks; a NULL reads as 0), last close,
+  volumes summed. Until 2026-12-19 the three writers each had a copy that
+  differed on a 0 low, and a period whose first day had no open opened at 0.
+  The worker's period rebuild (`apps/scheduler/internal/price/period_rebuild.go`,
+  `app_documents` `period_rebuild`) builds every ticker's stored weeks and
+  months again by the rule once per `periodRebuildVersion` (raise it after
+  changing the rule), reading and writing the database only. viz
   builds its weeks and months with a copy of it (`reit-viz/shared/periodBars.ts`);
   `calendar/testdata/period_bars.json` holds both, and each writer's
   `TestPeriodRuleIsTheFixture` holds its wrapper to it. After changing the rule

@@ -258,11 +258,16 @@ first line still names the Next file they came from. How it fits together:
       (Charts' frequency switch and the indicator registry's through `lib/periodCandles.ts`, `weeklyDownsample`,
       `completedWeeks`, Pair Rank's and Direction Ranks' week and month keys, a pair's legs). Weeks run Monday to
       Sunday (the store stamps them Friday, viz draws them at their last day), months are calendar months; first
-      open, highest high, lowest low above 0 (FMP writes 0 for a low it lacks), last close, volumes summed. A new
-      resampler goes through it. `stockalert/calendar/testdata/period_bars.json` holds both sides (Go writes it:
-      `UPDATE_PERIOD_BARS=1 go test ./calendar`). Check: `verify-prod.yml what=bars action=periods` (the rule on the
-      copy's dailies against the store's own weeks and months, `server/bars/periodsCheck.ts`). Tests: `period-bars`,
-      `go test ./calendar` and each writer's `TestPeriodRuleIsTheFixture`.
+      open above 0, highest high, lowest low above 0 (FMP writes 0 for a value it lacks, a NULL reads as 0, NaN in
+      the copy), last close, volumes summed. A new resampler goes through it.
+      `stockalert/calendar/testdata/period_bars.json` holds both sides (Go writes it: `UPDATE_PERIOD_BARS=1 go test
+      ./calendar`). Check: `verify-prod.yml what=bars action=periods` (the rule on the copy's dailies against the
+      store's own weeks and months, `server/bars/periodsCheck.ts`). The worker's **period rebuild**
+      (`apps/scheduler/internal/price/period_rebuild.go`, once per `periodRebuildVersion`, no FMP) writes the rule's
+      weeks and months for every ticker with dailies, retired ones too, where the stored ones differ, are missing, or
+      have no daily bar; after changing the rule, raise the version. Its progress: `server-price-history.yml`. The
+      monthly history check compares the same way. Tests: `period-bars`, `go test ./calendar`, each writer's
+      `TestPeriodRuleIsTheFixture` and `TestPeriodRebuild`.
     - Chart says' nightly run reads its Global names from the copy where the hub would answer from it
       (`storeDailySymbol`), else from the Yahoo cache files, which aren't refreshed for names the copy answers.
     - One file per ticker and kind (`format.ts`: raw typed arrays), and a manifest (`store.ts`).

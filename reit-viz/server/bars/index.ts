@@ -25,7 +25,7 @@
 import fs from "fs";
 import path from "path";
 import type { Express } from "express";
-import { BAR_KINDS, KIND_COLUMNS, isoOf } from "./format";
+import { BAR_KINDS, KIND_COLUMNS, dayOf, isoOf } from "./format";
 import { BarStore } from "./store";
 import { checkBars, syncBars, type CheckResult, type SyncResult } from "./sync";
 import { storePrices, storePricesOfSymbol } from "./read";
@@ -234,8 +234,9 @@ interface PeriodsAnswer {
   byExchange: Record<string, { tickers: number; weeklyDiffer: number; monthlyDiffer: number }>;
   /** Whether the alert database's listings were read (else every ticker counts as unlisted). */
   listingsRead: boolean;
-  /** Tickers in each kind's groups: with differing bars, with stored bars that have no daily bar, exactly one rule
-   *  period after the newest stored bar (the one forming, or one not yet written), more than one (behind). */
+  /** Tickers in each kind's groups: with differing bars, with stored bars that have no daily bar (after their first
+   *  daily bar's period), exactly one finished rule period after the newest stored bar (not yet written: the one
+   *  forming is counted apart), more than one (behind). */
   groups: Record<"weekly" | "monthly", Record<"differ" | "storeOnly" | "afterOne" | "behind", TickerGroup>>;
 }
 
@@ -276,6 +277,7 @@ async function checkAllPeriods(): Promise<PeriodsAnswer> {
   const tickersDiffer = { weekly: 0, monthly: 0 };
   const byExchange: PeriodsAnswer["byExchange"] = {};
   let tickers = 0, noDaily = 0, k = 0;
+  const today = dayOf(new Date().toISOString().slice(0, 10));
   for (const ticker of Object.keys(s.read().tickers)) {
     // Yield now and then: 36,000 files are read here, and the server keeps answering meanwhile.
     if (++k % 20 === 0) await new Promise<void>((res) => setImmediate(res));
@@ -283,8 +285,8 @@ async function checkAllPeriods(): Promise<PeriodsAnswer> {
     const daily = s.series(ticker, "daily");
     if (!daily?.days.length) { noDaily++; continue; }
     const storedW = s.series(ticker, "weekly"), storedM = s.series(ticker, "monthly");
-    const w = comparePeriods(daily, storedW, "weekly");
-    const m = comparePeriods(daily, storedM, "monthly");
+    const w = comparePeriods(daily, storedW, "weekly", today);
+    const m = comparePeriods(daily, storedM, "monthly", today);
     const lastDaily = daily.days[daily.days.length - 1], isListed = listed.has(ticker.toUpperCase());
     for (const [kind, c, stored] of [["weekly", w, storedW], ["monthly", m, storedM]] as const) {
       const g = groups[kind];

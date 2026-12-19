@@ -235,8 +235,9 @@ if (ACTION === "periods") {
       console.log(`  ${kind}: ${c.compared} stored bars compared, ${c.equal} equal (${pct(c.equal, c.compared)}), ${c.differ} differ in ${a.tickersDiffer[kind]} tickers`);
       console.log(`    fields off: open ${c.fields.open}, high ${c.fields.high}, low ${c.fields.low}, close ${c.fields.close}, volume ${c.fields.volume}`);
       console.log(`    a low the rule doesn't give: the plain minimum ${c.lowOld.plainMin}, the worker's old rule ${c.lowOld.workerRule}, neither ${c.lowOld.neither}`);
+      if (c.openOld) console.log(`    an open the rule doesn't give: the first day's, missing (the old rule) ${c.openOld.firstDay}, neither ${c.openOld.neither}`);
       console.log(`    differing since 2021-03-01 ${c.differSince2021}, in the last 62 days ${c.differRecent}; stamped another day ${c.stampDiffer}`);
-      console.log(`    stored with no daily bar ${c.storeOnly}; rule periods not stored: inside the span ${c.ruleOnlyInside}, after the newest ${c.ruleOnlyAfter} (${c.behind} tickers more than one behind)`);
+      console.log(`    stored with no daily bar ${c.storeOnly}${c.storeBefore === undefined ? "" : ` (and ${c.storeBefore} before the first daily bar)`}; rule periods not stored: inside the span ${c.ruleOnlyInside}, after the newest ${c.ruleOnlyAfter}${c.forming === undefined ? "" : ` (and ${c.forming} forming)`} (${c.behind} tickers more than one behind)`);
       if (c.byYear) {
         const years = (m) => Object.entries(m).sort().map(([y, n]) => `${y} ${n}`).join(", ") || "none";
         console.log(`    by year: differ ${years(c.byYear.differ)}`);

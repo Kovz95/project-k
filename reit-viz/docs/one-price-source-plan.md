@@ -832,7 +832,7 @@ Each step follows the usual pattern:
      - a week runs Monday to Sunday and the store stamps it Friday; viz still draws it at its last day, so its candle
        lands on a day the chart has. A month is the calendar month, stamped with its last daily bar;
      - first open, highest high, lowest low above 0 (0 only when no day has one), last close, volumes summed (viz: none
-       when the last day has none).
+       when the last day has none). Since the follow-up below, the first open above 0, and a missing high never wins.
    - All three Go writers call it. In viz, Charts' frequency switch and the indicator registry's resampler
      (`lib/periodCandles.ts`), `weeklyDownsample`, `completedWeeks`, Pair Rank's and Direction Ranks' keys and a pair's
      legs go through it. Pair Rank's keys are the same numbers, so `judgeHash` and saved lists don't move.
@@ -842,6 +842,31 @@ Each step follows the usual pattern:
    - `verify-prod.yml what=bars action=periods` (`server/bars/periodsCheck.ts`, `GET /api/bars/periods`) runs the rule
      on every ticker's daily bars in the copy against its stored weeks and months: how many agree, which fields differ,
      and which old rule a differing low matches. What it finds decides whether stored periods are rebuilt.
+   - **On prod (2026-12-19, PR #111, deployed 17:42 UTC):** the checker 167/167, `what=valuation action=server` 8/8,
+     the worker restarted cleanly. `what=indicators` failed on one Charts MACD S/R (SMA) daily case: 5 readings a bar
+     apart, values within 1e-13. The same check on the code before #111 failed the same way: a tie on current prod
+     bars, not the rule.
+   - **What the check found** (4/4; with #112's breakdown by ticker, year and field):
+     - No stored low is either old rule's where it differs from the one rule: nothing to rebuild for the 0 low.
+     - Weekly: 9,545,787 stored weeks, 99.86% the rule's. 13,076 differ in 1,276 tickers, only 53 of them listed:
+       open 11,600, high 7,617, low 7,151, close 321, volume 13,024, nearly all 2023 (11,975), mostly retired tickers
+       whose last bar is from June 2026. 3,312 stored weeks have no daily bar, all in 2021. 813 retired tickers lack
+       their last week.
+     - Monthly: 2,121,877 stored months, 99.98% the rule's; 368 differ in 185 tickers (27 listed). 1,232 tickers, none
+       listed, have no monthly bars at all; 3,778 months are missing inside histories (2021 to 2023).
+     - The 10,596 tickers "one month behind" were December, still forming: the check now counts the forming period
+       apart.
+   - **The repair (follow-up):** the worker's period rebuild (`apps/scheduler/internal/price/period_rebuild.go`):
+     - once per `periodRebuildVersion`, it goes over every ticker with daily bars, listed or not. Where a stored week
+       or month differs from the rule (any field or its stamp), a finished one is missing, or one inside the dailies'
+       span has no daily bar, it writes every week (or month) of the span again;
+     - no FMP. Bars stored before the first daily stay. The newest period of a series without a calendar stays until
+       it has stopped for 14 days;
+     - the monthly history check now compares the same way, not closes alone;
+     - the rule now opens a period at its first open above 0 and never takes a missing high (a NULL in the store reads
+       as 0, NaN in the copy), so a day FMP gave no open can't start a candle at 0.
+     - The check counts what the rebuild leaves: bars before the first daily (`storeBefore`), the period forming
+       (`forming`), and opens that are a first day's missing one (`openOld`). Progress: `server-price-history.yml`.
    - Part 2: forming bars apart (F1). Part 3: hourly from the store (H1), and viz's hourly store retires.
 8. **Close it:** Yahoo removed; the source test; `what=onesource`; this doc's "as built", CLAUDE.md, and the gaps
    plan's steps 4–7 rebased on the one store.
