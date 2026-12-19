@@ -197,10 +197,16 @@ test("the prod check (server/bars/periodsCheck.ts): the store's bars as Go write
   assert.deepEqual([r.compared, r.equal, r.differ, r.fields.low, r.fields.close], [3, 0, 3, 3, 0]);
   assert.deepEqual(r.lowOld, { plainMin: 2, workerRule: 1, neither: 0 });
   assert.deepEqual([r.ruleOnlyAfter, r.behind], [1, 0]);
+  assert.deepEqual([r.fieldSets, r.byYear.differ], [{ low: 3 }, { "2026": 3 }]);
   // A close the dailies no longer give (FMP revised a day after the week was written), and a gap.
   const moved = zero.weekly.map((w, i) => (i === 1 ? { ...w, close: w.close + 1 } : w)).filter((_, i) => i !== 2);
   const m = comparePeriods(asSeries("daily", zero.days), asSeries("weekly", moved), "weekly");
   assert.deepEqual([m.differ, m.fields.close, m.ruleOnlyInside, m.ruleOnlyAfter], [1, 1, 1, 0]);
+  assert.deepEqual([m.fieldSets, m.byYear.ruleOnlyInside, m.byYear.storeOnly], [{ close: 1 }, { "2026": 1 }, {}]);
+  // A stored week with no daily bar in it (dailies deleted since) is counted by its year.
+  const extra = [{ date: "2019-06-07", open: 1, high: 1, low: 1, close: 1, volume: 1 }, ...zero.weekly];
+  const x = comparePeriods(asSeries("daily", zero.days), asSeries("weekly", extra), "weekly");
+  assert.deepEqual([x.storeOnly, x.byYear.storeOnly, x.equal], [1, { "2019": 1 }, zero.weekly.length]);
 });
 
 test("every resampler reads the one rule, and their own groupings are gone", () => {

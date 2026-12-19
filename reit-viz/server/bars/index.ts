@@ -232,6 +232,34 @@ interface PeriodsAnswer {
   tickersDiffer: { weekly: number; monthly: number };
   /** Differing bars by the symbol's exchange suffix ("US" for none). */
   byExchange: Record<string, { tickers: number; weeklyDiffer: number; monthlyDiffer: number }>;
+  /** Whether the alert database's listings were read (else every ticker counts as unlisted). */
+  listingsRead: boolean;
+  /** Tickers in each kind's groups: with differing bars, with stored bars that have no daily bar, exactly one rule
+   *  period after the newest stored bar (the one forming, or one not yet written), more than one (behind). */
+  groups: Record<"weekly" | "monthly", Record<"differ" | "storeOnly" | "afterOne" | "behind", TickerGroup>>;
+}
+
+/** Counts of a group of tickers: listed in the alert database or not, with no stored bars of the kind, the month of
+ *  their newest stored bar and of their last daily bar, and their exchange suffixes. */
+interface TickerGroup {
+  tickers: number;
+  listed: number;
+  noneStored: number;
+  newestStored: Record<string, number>;
+  lastDaily: Record<string, number>;
+  exchanges: Record<string, number>;
+}
+
+const emptyGroup = (): TickerGroup => ({ tickers: 0, listed: 0, noneStored: 0, newestStored: {}, lastDaily: {}, exchanges: {} });
+const emptyGroups = () => ({ differ: emptyGroup(), storeOnly: emptyGroup(), afterOne: emptyGroup(), behind: emptyGroup() });
+function countIn(g: TickerGroup, ticker: string, listed: boolean, stored: { days: Int32Array } | null, lastDaily: number): void {
+  const add = (m: Record<string, number>, k: string) => { m[k] = (m[k] ?? 0) + 1; };
+  g.tickers++;
+  if (listed) g.listed++;
+  if (!stored?.days.length) { g.noneStored++; add(g.newestStored, "none"); }
+  else add(g.newestStored, isoOf(stored.days[stored.days.length - 1]).slice(0, 7));
+  add(g.lastDaily, isoOf(lastDaily).slice(0, 7));
+  add(g.exchanges, exchangeOf(ticker));
 }
 
 let periodsRunning: Promise<PeriodsAnswer> | null = null;
@@ -241,6 +269,9 @@ let periodsError: string | null = null;
 /** Every ticker the copy holds: the one period rule on its daily bars against its stored weekly and monthly bars. */
 async function checkAllPeriods(): Promise<PeriodsAnswer> {
   const t0 = Date.now(), s = getStore();
+  const listings = await currentListings().catch(() => null);
+  const listed = new Set((listings ?? []).map((l) => l.symbol.toUpperCase()));
+  const groups = { weekly: emptyGroups(), monthly: emptyGroups() };
   const weekly = emptyPeriodCounts(), monthly = emptyPeriodCounts();
   const tickersDiffer = { weekly: 0, monthly: 0 };
   const byExchange: PeriodsAnswer["byExchange"] = {};
@@ -251,8 +282,17 @@ async function checkAllPeriods(): Promise<PeriodsAnswer> {
     tickers++;
     const daily = s.series(ticker, "daily");
     if (!daily?.days.length) { noDaily++; continue; }
-    const w = comparePeriods(daily, s.series(ticker, "weekly"), "weekly");
-    const m = comparePeriods(daily, s.series(ticker, "monthly"), "monthly");
+    const storedW = s.series(ticker, "weekly"), storedM = s.series(ticker, "monthly");
+    const w = comparePeriods(daily, storedW, "weekly");
+    const m = comparePeriods(daily, storedM, "monthly");
+    const lastDaily = daily.days[daily.days.length - 1], isListed = listed.has(ticker.toUpperCase());
+    for (const [kind, c, stored] of [["weekly", w, storedW], ["monthly", m, storedM]] as const) {
+      const g = groups[kind];
+      if (c.differ) countIn(g.differ, ticker, isListed, stored, lastDaily);
+      if (c.storeOnly) countIn(g.storeOnly, ticker, isListed, stored, lastDaily);
+      if (c.ruleOnlyAfter === 1) countIn(g.afterOne, ticker, isListed, stored, lastDaily);
+      if (c.ruleOnlyAfter > 1) countIn(g.behind, ticker, isListed, stored, lastDaily);
+    }
     addPeriodCounts(weekly, w);
     addPeriodCounts(monthly, m);
     if (w.differ) tickersDiffer.weekly++;
@@ -262,7 +302,7 @@ async function checkAllPeriods(): Promise<PeriodsAnswer> {
     ex.weeklyDiffer += w.differ;
     ex.monthlyDiffer += m.differ;
   }
-  return { at: new Date().toISOString(), ms: Date.now() - t0, tickers, noDaily, weekly, monthly, tickersDiffer, byExchange };
+  return { at: new Date().toISOString(), ms: Date.now() - t0, tickers, noDaily, weekly, monthly, tickersDiffer, byExchange, listingsRead: !!listings?.length, groups };
 }
 
 interface FmpAnswer {

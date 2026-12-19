@@ -237,6 +237,21 @@ if (ACTION === "periods") {
       console.log(`    a low the rule doesn't give: the plain minimum ${c.lowOld.plainMin}, the worker's old rule ${c.lowOld.workerRule}, neither ${c.lowOld.neither}`);
       console.log(`    differing since 2021-03-01 ${c.differSince2021}, in the last 62 days ${c.differRecent}; stamped another day ${c.stampDiffer}`);
       console.log(`    stored with no daily bar ${c.storeOnly}; rule periods not stored: inside the span ${c.ruleOnlyInside}, after the newest ${c.ruleOnlyAfter} (${c.behind} tickers more than one behind)`);
+      if (c.byYear) {
+        const years = (m) => Object.entries(m).sort().map(([y, n]) => `${y} ${n}`).join(", ") || "none";
+        console.log(`    by year: differ ${years(c.byYear.differ)}`);
+        console.log(`             stored with no daily bar ${years(c.byYear.storeOnly)}`);
+        console.log(`             gaps inside ${years(c.byYear.ruleOnlyInside)}`);
+        console.log(`    fields off together: ${Object.entries(c.fieldSets).sort((p, q) => q[1] - p[1]).slice(0, 8).map(([k, n]) => `${k} ${n}`).join(", ")}`);
+      }
+      // Ticker groups (counts; the months and suffixes are calendar facts and public exchange codes, never a name).
+      const top = (m, n = 10) => Object.entries(m).sort((p, q) => q[1] - p[1]).slice(0, n).map(([k, v]) => `${k} ${v}`).join(", ");
+      for (const [g, label] of [["differ", "with differing bars"], ["storeOnly", "with stored bars that have no daily bar"], ["afterOne", "one period after the newest stored"], ["behind", "more than one behind"]]) {
+        const x = a.groups?.[kind]?.[g];
+        if (!x?.tickers) continue;
+        console.log(`    tickers ${label}: ${x.tickers} (${x.listed} listed${a.listingsRead ? "" : ", listings unread"}, ${x.noneStored} with no ${kind} bars)`);
+        console.log(`      newest stored: ${top(x.newestStored)}; last daily: ${top(x.lastDaily)}; exchanges: ${top(x.exchanges, 12)}`);
+      }
     }
     const ex = Object.entries(a.byExchange).filter(([, x]) => x.weeklyDiffer || x.monthlyDiffer).sort((p, q) => q[1].weeklyDiffer + q[1].monthlyDiffer - p[1].weeklyDiffer - p[1].monthlyDiffer);
     console.log(`  exchanges with differing bars (suffix: tickers, weekly, monthly): ${ex.slice(0, 20).map(([k, x]) => `${k} ${x.tickers}/${x.weeklyDiffer}/${x.monthlyDiffer}`).join(", ") || "none"}`);
