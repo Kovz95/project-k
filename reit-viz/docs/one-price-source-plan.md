@@ -660,6 +660,43 @@ Each step follows the usual pattern:
          the table lacks gets none, and Sigma's live dot then stays off.
        - Check: `what=bars action=source` (and `store-on`) also ask search four public queries and quote four public
          symbols, and count which source answered.
+     - Deployed 2026-12-19 02:53 UTC (PR #107), switch off: `action=source` 12/12 (search and quotes Yahoo's), the
+       checker 167/167.
+   - **The switch on** (2026-12-19 03:46 UTC, `what=bars action=store-on`):
+     - **Before it**:
+       - The dividend refresh finished at 03:28 UTC. It checked 11,042 tickers, with 0 failures, and stored 321,179
+         dividends. 3,587 of them are summed days.
+       - The copy synced at 03:40.
+       - `action=compare` then ran on 9,013 names since 2010.
+     - **What `action=compare` found:**
+       - Closes are as part 1 found: 54.3% of names have a day over 1% apart, and 11.3% have more than 1% of their
+         days so.
+       - The adjustment agrees within 0.5% for 69.0% of names (part 1: 64%), and in the US for 92.0% (87%).
+       - Dividends, with each day's rows now summed:
+         - 174,542 are the same (part 1: 172,168);
+         - 9,084 are 100× apart, in London and Johannesburg, where the store is right;
+         - 8,472 are otherwise apart (10,893);
+         - 5,529 only Yahoo has, and 1,525 only the store has.
+       - The names that part by over 2%, by cause: 100× 371, apart 697 (1,051), Yahoo's alone 533, the store's
+         alone 258, nothing over 0.2% 29.
+     - **Checks with the switch on:**
+       - `action=store-on`: 16/16. All 40 of 40 sampled names are answered from the store, and their bars are the
+         copy's, from 2010. 21 of 21 series are answered from the store, in dollars. Search gave 17 hits from the
+         price database and 20 marked Yahoo-only. FMP quoted 4 of 4 live.
+       - The checker: 167/167.
+       - The research probe (four optimizers, with the engine and blocked): 18/18. Its name has 4,267 bars from the
+         store.
+       - `action=reference`: 14/14, with USDCLP listed as Yahoo's fault.
+       - `what=prices action=run`: 9,572 names. 9,569 agree, 3 have a day over 1% and 1 is flagged, all three
+         workbook names. Charts' non-workbook names are now the store's own bars, so they agree by construction,
+         as part 2 said. The other column counts 260,965 days that are off Charts' date axis, foreign sessions the
+         axis lacks.
+     - **Still on Yahoo:**
+       - the price extension (workbook closes and valuations), until step 6;
+       - hourly bars, until step 7;
+       - names the copy doesn't hold, until step 8;
+       - the store's comparison with Yahoo.
+     - **To undo:** `what=bars action=store-off`. Open tabs reload their prices on the next data stamp.
 6. **Workbook names switch:**
    - Before it, the units and currency check: every workbook name's FMP close against the workbook's, each one that
      differs by more than units listed for you.
