@@ -228,7 +228,8 @@ first line still names the Next file they came from. How it fits together:
       `fetchYahooPricesPaced`, `readCachedPrices` in `server/yahooPrices.ts`, which every Yahoo reader but hourly goes
       through) answers a name the copy holds from the copy (`hub.ts`): daily bars from 2010, final bars only, adjusted
       closes from its dividends (`read.ts`, `shared/adjustedCloses.ts`), `source: "store"`. A name it doesn't hold
-      gets Yahoo. The switch is `switch.ts` (`BARS_DIR/source.json`, off until set; `/api/bars/source`), and the data
+      gets Yahoo. The switch is `switch.ts` (`BARS_DIR/source.json`, off until set; `/api/bars/source`; on in
+      production since 2026-12-19 03:46 UTC, `action=store-off` undoes it), and the data
       stamp carries it, so open tabs reload their prices when it moves. A caller that needs Yahoo itself passes
       `{ yahoo: true }`: the price extension (workbook closes, valuations, until step 6) and the store's comparison
       with Yahoo.
