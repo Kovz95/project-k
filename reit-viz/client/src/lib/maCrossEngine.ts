@@ -8,7 +8,9 @@ import { getGroupMedianByIndex } from "@/lib/dataService";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { fetchInputSeries, filterByDateRange, defaultInputSelection, type InputSelection } from "@/lib/optimizerInputSeries";
-import { weeklyDownsample, mapWeeklyIndexToDaily } from "@/lib/weeklyDownsample";
+import { weeklyDownsample, weeklyDownsamplePrices, mapWeeklyIndexToDaily } from "@/lib/weeklyDownsample";
+import { periodRanges } from "@shared/periodBars";
+import { finishRuleForDates, formingCount } from "@shared/formingPeriod";
 import { sliceDateRange } from "@/lib/datePresets";
 import { isMetricInput, loadSignalSeries } from "@/lib/signalSeries";
 import { SLOPE_SIGNAL_META, CROSSOVER_DEFS, PRICE_CROSS_DEFS, COMBO_DEFS, TRIPLE_DEFS, type MaSweepPayload, type MaSweepResult } from "@/lib/maSweep";
@@ -32,58 +34,29 @@ export function isoWeekKey(dateStr: string): string {
   return `${t.getUTCFullYear()}-W${String(e).padStart(2, "0")}`;
 }
 
+/** Each finished week's (or month's) highest high and lowest low, by the one period rule's periods
+ *  (shared/periodBars.ts); the period still forming is left out (F1), as weeklyClose leaves it. */
 export function weeklyHighLow(highs: number[], lows: number[], dates: string[], mode?: string): { highs: number[]; lows: number[] } {
+  const freq = mode === "monthly" ? "monthly" : "weekly";
+  const { start, end } = periodRanges(dates, freq, 0, highs.length);
   const outHighs: number[] = [];
   const outLows: number[] = [];
-  let cur = "";
-  let hi = -Infinity;
-  let lo = Infinity;
-  let started = false;
-  for (let i = 0; i < highs.length; i++) {
-    const wk = mode === "monthly" ? (dates[i] || "").slice(0, 7) : isoWeekKey(dates[i]);
-    if (wk !== cur) {
-      if (started) {
-        outHighs.push(hi);
-        outLows.push(lo);
-      }
-      cur = wk;
-      hi = -Infinity;
-      lo = Infinity;
-      started = true;
+  for (let k = 0; k < start.length; k++) {
+    let hi = -Infinity, lo = Infinity;
+    for (let i = start[k]; i <= end[k]; i++) {
+      if (highs[i] > hi) hi = highs[i];
+      if (lows[i] < lo) lo = lows[i];
     }
-    if (highs[i] > hi) hi = highs[i];
-    if (lows[i] < lo) lo = lows[i];
-  }
-  if (started) {
     outHighs.push(hi);
     outLows.push(lo);
   }
+  if (end.length && formingCount(dates[end[end.length - 1]], freq, finishRuleForDates(dates))) { outHighs.pop(); outLows.pop(); }
   return { highs: outHighs, lows: outLows };
 }
 
+/** Each finished week's (or month's) last price and its daily index: lib/weeklyDownsample weeklyDownsamplePrices. */
 export function weeklyClose(prices: number[], dates: string[], mode?: string): { prices: number[]; weekIndex: number[] } {
-  const outPrices: number[] = [];
-  const outIdx: number[] = [];
-  let cur = "";
-  let last = NaN;
-  let lastIdx = -1;
-  for (let i = 0; i < prices.length; i++) {
-    const wk = mode === "monthly" ? (dates[i] || "").slice(0, 7) : isoWeekKey(dates[i]);
-    if (wk !== cur) {
-      if (lastIdx >= 0) {
-        outPrices.push(last);
-        outIdx.push(lastIdx);
-      }
-      cur = wk;
-    }
-    last = prices[i];
-    lastIdx = i;
-  }
-  if (lastIdx >= 0) {
-    outPrices.push(last);
-    outIdx.push(lastIdx);
-  }
-  return { prices: outPrices, weekIndex: outIdx };
+  return weeklyDownsamplePrices(prices, dates, mode);
 }
 
 export interface PriceData {
@@ -321,6 +294,8 @@ export async function runMaCrossItem(
                   if (Number.isFinite(aligned[a])) last = aligned[a];
                 }
                 if (started) wk.push(last);
+                // The week (month) still forming is left out, as weeklyClose leaves it out of the stock's closes.
+                if (wk.length && formingCount(priceDates[aligned.length - 1], frequency, finishRuleForDates(priceDates))) wk.pop();
                 benchmark = wk;
               } else benchmark = aligned;
               if (benchmark) {

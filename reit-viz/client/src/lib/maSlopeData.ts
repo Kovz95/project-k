@@ -17,7 +17,7 @@
 
 import { fetchIntradayBars, type IntradayBar } from "@/lib/fetchIntradayBars";
 import { splitPairSymbol as splitPairShared } from "@/lib/pairSymbol";
-import { fetchDailyAnySymbol, fetchDailyMetric, ratioOhlc, isMonthComplete, type DailySeriesInput } from "@/lib/mtfData";
+import { fetchDailyAnySymbol, fetchDailyMetric, ratioOhlc, type DailySeriesInput } from "@/lib/mtfData";
 import { isPriceMetric } from "@shared/metricChange";
 import { alignMetricOnPrice, metricMaxStaleDays, metricWindowGate, type MetricPt } from "@/lib/metricOnPrice";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
@@ -195,19 +195,9 @@ export async function loadSlopeSeries(symbol: string, freq: SlopeFreq, asOf?: st
     opens: daily.opens,
     volumes: daily.volumes ?? [],
   }, freq === "monthly" ? "monthly" : undefined);
-  // Drop a trailing partial bucket — weeklyDownsample flushes it, so an
-  // incomplete final bar means "this period, still forming" (same rule as
-  // mtfData). Weekly: last bar must be a Friday. Monthly: no weekday of the
-  // same month may remain after the last bar.
-  let end = w.dates.length;
-  const lastEnd = w.dates[end - 1];
-  if (lastEnd) {
-    if (freq === "monthly") {
-      if (!isMonthComplete(lastEnd)) end--;
-    } else if (new Date(lastEnd + "T00:00:00Z").getUTCDay() !== 5) {
-      end--;
-    }
-  }
+  // weeklyDownsample gives finished weeks and months only (F1, shared/formingPeriod.ts). (A "last bar is a Friday"
+  // test here dropped a finished week that ended on a Thursday holiday.)
+  const end = w.dates.length;
   if (end < 2) return null;
   return {
     freq,
@@ -272,13 +262,8 @@ export async function loadSlopeSeriesFor(symbol: string, freq: SlopeFreq, asOf?:
     highs: daily.highs.slice(off), lows: daily.lows.slice(off), opens: daily.opens.slice(off),
     volumes: (daily.volumes ?? []).slice(off),
   }, freq === "monthly" ? "monthly" : undefined);
-  // Same trailing-partial rule as loadSlopeSeries (no lookahead).
-  let end = w.dates.length;
-  const lastEnd = w.dates[end - 1];
-  if (lastEnd) {
-    if (freq === "monthly") { if (!isMonthComplete(lastEnd)) end--; }
-    else if (new Date(lastEnd + "T00:00:00Z").getUTCDay() !== 5) end--;
-  }
+  // Finished periods only, as loadSlopeSeries (weeklyDownsample leaves the one forming out).
+  const end = w.dates.length;
   const minBars = freq === "monthly" ? 24 : MIN_METRIC_BARS;
   if (end < minBars) return { ok: false, reason: `under ${minBars} ${freq} bars of ${m}` };
   // The metric as of each bar's last daily close (dailyIndexMap), never a later day.

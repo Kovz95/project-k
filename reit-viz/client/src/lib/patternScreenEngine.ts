@@ -3,6 +3,7 @@
 // config → detector options, per-item loaders (ticker OHLC, A/B ratio,
 // basket aggregate), and the per-item pattern + channel detection.
 import { fetchTickerOHLCV, type OHLCVResult } from "@/lib/fetchTickerOHLCV";
+import { finishRuleForDates, splitForming } from "@shared/formingPeriod";
 import { getYahooPairsRatio, type PairRatioData } from "@/lib/yahooPairsRatio";
 import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import { detectPatterns, getDefaultPatternOptions, detectChannels, getDefaultChannelOptions } from "@/lib/computeAutoTrendlines";
@@ -182,7 +183,8 @@ export function resampleBars<T extends { time: string; value: number; high?: num
       key = k;
     }
   }
-  return out;
+  // Finished periods only (F1, shared/formingPeriod.ts): a pattern screen reads what an alert would.
+  return splitForming(out, tf, finishRuleForDates(pts.slice(-60).map((p) => p.time))).final;
 }
 
 function weekKey(date: string): string {

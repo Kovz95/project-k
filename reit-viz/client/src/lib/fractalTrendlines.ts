@@ -12,6 +12,8 @@
 // the chart's right edge (the last bar), so you can see whether later price
 // respected the level the historical fractals projected.
 
+import { finishRuleForDates, splitForming } from "@shared/formingPeriod";
+
 export interface FractalBar {
   time: string; // YYYY-MM-DD (lexically sortable)
   high: number;
@@ -87,7 +89,8 @@ export function resampleWeekly(bars: FractalBar[]): FractalBar[] {
     lastTime = b.time; // last daily bar seen in this week (input is ascending)
   }
   flush();
-  return out;
+  // Finished weeks only (F1, shared/formingPeriod.ts): the one still forming is no pivot an alert would read.
+  return splitForming(out, "weekly", finishRuleForDates(bars.slice(-60).map((b) => b.time))).final;
 }
 
 /**
@@ -121,7 +124,7 @@ export function resampleMonthly(bars: FractalBar[]): FractalBar[] {
     lastTime = b.time; // last daily bar seen in this month (input is ascending)
   }
   flush();
-  return out;
+  return splitForming(out, "monthly", finishRuleForDates(bars.slice(-60).map((b) => b.time))).final;
 }
 
 /**

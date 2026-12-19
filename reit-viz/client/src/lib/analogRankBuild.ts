@@ -3,7 +3,7 @@
 // and worker-safe, so a pair set's ratios are built one at a time in the worker
 // from each leg's prices (loaded once on the main thread, lib/analogRankLoad)
 // instead of holding thousands of ratio series in memory.
-import { downsampleOhlc, downsampleSeries } from "@/lib/chartFrequency";
+import { downsampleOhlc, downsampleSeries, finishedPeriods } from "@/lib/chartFrequency";
 import { ratioOhlcv } from "@/lib/analogPair";
 import type { PairLeg } from "@/lib/analogPairSet";
 import type { OhlcBar } from "@/lib/indicators";
@@ -29,8 +29,10 @@ export function buildRankName(id: string, label: string, r: RawPx, freq: RankFre
     adjPts.push({ time: dates[i], value: adj[i] });
   }
   if (daily.length < 30) return null;
-  const bars = freq === "daily" ? daily : downsampleOhlc(daily, freq);
-  const on = freq === "daily" ? adjPts : downsampleSeries(adjPts, freq);
+  // Finished weeks or months only, as of the run's day (F1).
+  const days = daily.map((b) => String(b.time));
+  const bars = freq === "daily" ? daily : finishedPeriods(downsampleOhlc(daily, freq), freq, days, asOf);
+  const on = freq === "daily" ? adjPts : finishedPeriods(downsampleSeries(adjPts, freq), freq, days, asOf);
   return { id, label, bars, prices: bars.map((b, i) => on[i]?.value ?? b.close) };
 }
 

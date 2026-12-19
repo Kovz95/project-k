@@ -5,7 +5,7 @@
 import { resolveSeriesDataStatic, adjustedCloseStatic, isStaticMode, fetchMacroCatalog, DataPoint } from "./macroStatic";
 import { clientChangeSpec } from "./metricChangeClient";
 import { apiRequest } from "./queryClient";
-import { downsampleSeries, dateOfTimestamp, periodKey, type CoarseFrequency } from "./chartFrequency";
+import { downsampleSeries, dateOfTimestamp, finishedPeriods, periodKey, type CoarseFrequency } from "./chartFrequency";
 import type { ChangeMode } from "@shared/metricChange";
 import { fetchIntradayBars } from "./fetchIntradayBars";
 // LegTransform + the shared correlation math now live in lib/corrMatrixMath.ts
@@ -34,6 +34,11 @@ export type { LegTransform } from "./corrMatrixMath";
  *  last-value-per-ISO-week / per-calendar-month / per-calendar-quarter. */
 export type CorrFrequency = "hourly" | "daily" | "weekly" | "monthly" | "quarterly";
 const isCoarse = (f: CorrFrequency): f is CoarseFrequency => f === "weekly" || f === "monthly" || f === "quarterly";
+/** A leg at a coarse frequency: weeks and months finished only (F1, shared/formingPeriod.ts), as an alert reads them. */
+const coarse = (pts: DataPoint[], freq: CoarseFrequency): DataPoint[] => {
+  const out = downsampleSeries(pts, freq);
+  return freq === "quarterly" ? out : finishedPeriods(out, freq, pts.slice(-60).map((p) => String(p.time)));
+};
 
 
 export interface PairwiseOpts {
@@ -464,7 +469,7 @@ async function applyFrequency(
   specA: string, specB: string, dataA: DataPoint[], dataB: DataPoint[], freq: CorrFrequency
 ): Promise<{ a: DataPoint[]; b: DataPoint[] } | { error: string }> {
   if (isCoarse(freq)) {
-    return { a: downsampleSeries(dataA, freq), b: downsampleSeries(dataB, freq) };
+    return { a: coarse(dataA, freq), b: coarse(dataB, freq) };
   }
   if (freq !== "hourly") return { a: dataA, b: dataB };
 
@@ -618,7 +623,7 @@ async function computePairwiseStatic(
   const adjustedLeg = async (spec: string, t: LegTransform | null, override: DataPoint[] | null) => {
     if (mode === "levels" || freq === "hourly" || t || override) return null;
     const pts = await adjustedCloseStatic(spec);
-    return pts && isCoarse(freq) ? downsampleSeries(pts, freq) : pts;
+    return pts && isCoarse(freq) ? coarse(pts, freq) : pts;
   };
   const [adjA, adjB] = await Promise.all([adjustedLeg(specA, legTA, overrideA), adjustedLeg(specB, legTB, overrideB)]);
   const alignedFull = adjA || adjB ? alignSeries(adjA ?? dataA, adjB ?? dataB, keyOf) : shown;

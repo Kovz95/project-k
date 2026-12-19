@@ -27,7 +27,7 @@ import {
 import { computeFractalTrendlines, resampleWeekly, resampleMonthly } from "@/lib/fractalTrendlines";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { downsampleSeries, formingTitle, splitFormingSeries } from "@/lib/chartFrequency";
-import { finishRuleFor } from "@shared/formingPeriod";
+import { finishRuleForDates } from "@shared/formingPeriod";
 import { detectChartPatterns, rankRelevance } from "@/lib/detectChartPatterns";
 import { getPatternSettings } from "@/lib/patternSettings";
 import type { DataTransform } from "@/lib/transforms";
@@ -1484,7 +1484,7 @@ export function MiniChart({
   // finished week or month; the one still forming is a labelled dot apart.
   const { data, formingPoint } = useMemo(() => {
     if (chartFreq === "chart") return { data: dataProp, formingPoint: null };
-    const { final, forming } = splitFormingSeries(downsampleSeries(dataProp as any, chartFreq) as any[], chartFreq, finishRuleFor(null));
+    const { final, forming } = splitFormingSeries(downsampleSeries(dataProp as any, chartFreq) as any[], chartFreq, finishRuleForDates((dataProp as any[]).slice(-60).map((p) => String(p.time))));
     const v = forming?.value;
     return {
       data: final as typeof dataProp,
@@ -1493,7 +1493,7 @@ export function MiniChart({
   }, [dataProp, chartFreq]);
   const { secondaryData, secondaryForming } = useMemo(() => {
     if (!secondaryDataProp || chartFreq === "chart") return { secondaryData: secondaryDataProp, secondaryForming: null };
-    const { final, forming } = splitFormingSeries(downsampleSeries(secondaryDataProp as any, chartFreq) as any[], chartFreq, finishRuleFor(null));
+    const { final, forming } = splitFormingSeries(downsampleSeries(secondaryDataProp as any, chartFreq) as any[], chartFreq, finishRuleForDates((secondaryDataProp as any[]).slice(-60).map((p) => String(p.time))));
     const v = forming?.value;
     return {
       secondaryData: final as typeof secondaryDataProp,

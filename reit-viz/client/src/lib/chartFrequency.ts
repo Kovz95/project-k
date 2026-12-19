@@ -14,7 +14,7 @@ import type { IntradayBar } from "@/lib/fetchIntradayBars";
 import { closeRatioPair, keepRatioTag, resampleRatio } from "@/lib/ratioCandles";
 import { periodCandles } from "@/lib/periodCandles";
 import { dayNumber, periodOfDay, weekNumber } from "@shared/periodBars";
-import { finishRuleFor, splitForming, utcToday, type FinishRule } from "@shared/formingPeriod";
+import { finishRuleFor, finishRuleForDates, splitForming, utcToday, type FinishRule } from "@shared/formingPeriod";
 
 export type ChartFrequency = "hourly" | "daily" | "weekly" | "monthly";
 
@@ -125,6 +125,19 @@ export function withLiveBar(
   // The newest finished bar's period is over (else it would be forming): the session opens a new one.
   if (lastFinal && periodOfDay(dayNumber(lastFinal), period) >= p) return null;
   return { bar, period };
+}
+
+/** A research reading's period bars (downsampleOhlc / downsampleSeries of `dailyDates`' days) as of `asOf` (default
+ *  today): finished periods only (F1), as an alert reads them. The week or month still forming as of that day is
+ *  left out (a reading "as of" a past Wednesday leaves out that week). Keeps a pair's ratio tag. */
+export function finishedPeriods<T extends { time: string | number }>(
+  bars: T[],
+  freq: "weekly" | "monthly",
+  dailyDates: readonly string[],
+  asOf?: string | null,
+): T[] {
+  const { final } = splitForming(bars, freq, finishRuleForDates(dailyDates, asOf || utcToday()));
+  return final === bars ? bars : keepRatioTag(bars, final);
 }
 
 /** A price line: a stock's close (its pane's own or a compared one) or a pair's price ratio. Its period still forming
