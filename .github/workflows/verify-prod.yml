@@ -269,6 +269,12 @@ jobs:
           PUPPETEER_DIR="$RUNNER_TEMP/pp/node_modules/" \
             node scripts/store-research-probe.mjs "$VIZ"
 
+      - name: Held probe (one-off, throwaway branch)
+        if: github.event.inputs.what == 'held'
+        run: |
+          cd "$GITHUB_WORKSPACE/reit-viz"
+          node scripts/held-probe.mjs "$VIZ"
+
       - name: The copy of the alert price database
         if: github.event.inputs.what == 'bars'
         env:
