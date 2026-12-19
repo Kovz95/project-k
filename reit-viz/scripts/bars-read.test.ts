@@ -12,9 +12,9 @@ import { adjustedCloses, dividendFactors } from "../shared/adjustedCloses";
 import { dayOf, seriesOf } from "../server/bars/format";
 import { BarStore } from "../server/bars/store";
 import { storePrices, storePricesOfSymbol, storeSymbolOf } from "../server/bars/read";
-import { compareRead, dividendDiff, totalsOf } from "../server/bars/compareRead";
+import { compareRead, dividendDiff, seriesAgreement, totalsOf } from "../server/bars/compareRead";
 import { centShare, exchangeOf, fmpFactor, opinionOf, sampleSpread } from "../server/bars/thirdOpinion";
-import { storeAnswer, storeSpelling, sourceStats } from "../server/bars/hub";
+import { isReferenceSeries, seriesSpellings, storeAnswer, sourceStats, yahooSpelling } from "../server/bars/hub";
 import { currencyUnit } from "../server/adv";
 import { setSourceSwitch, sourceStamp, sourceSwitch } from "../server/bars/switch";
 import { asksStore, fetchYahooPrices, fetchYahooPricesPaced, readCachedPrices, setStorePriceSource, type YahooPriceData } from "../server/yahooPrices";
@@ -256,13 +256,21 @@ test("the switch: the hub answers a name the copy holds from it, from 2010, only
   setSourceSwitch(false, dir);
 });
 
-test("part 3: FX rates, crypto and indices are found under FMP's spellings, in dollars; a listing carries its currency", () => {
-  assert.deepEqual(["GBPUSD=X", "jpyusd=x", "BTC-USD", "ETH-USD", "^VIX", "SPY", "7203.T", "BRK-B", "USDJPY=X"].map(storeSpelling),
-    ["GBPUSD", "JPYUSD", "BTCUSD", "ETHUSD", "^VIX", "SPY", "7203.T", "BRK-B", "USDJPY=X"]);
+test("part 3: FX rates, crypto and indices are found under FMP's spellings, a rate either way round; a listing carries its currency", () => {
+  const first = (y: string) => seriesSpellings(y).map((x) => `${x.symbol}${x.invert ? "⁻¹" : ""} ${x.currency}`).join(", ");
+  assert.equal(first("GBPUSD=X"), "GBPUSD USD, USDGBP⁻¹ USD");
+  assert.equal(first("jpyusd=x"), "JPYUSD USD, USDJPY⁻¹ USD");
+  assert.equal(first("JPY=X"), "USDJPY JPY, JPYUSD⁻¹ JPY");
+  assert.equal(first("BTC-USD"), "BTCUSD USD");
+  assert.equal(first("^VIX"), "^VIX USD");
+  assert.equal(first("VXX"), "VXX USD");
+  assert.deepEqual(["SPY", "7203.T", "BRK-B"].map(first), ["", "", ""]);
+  assert.deepEqual(["USDJPY", "GBPUSD", "BTCUSD", "^TNX"].map(yahooSpelling), ["JPY=X", "GBPUSD=X", "BTC-USD", "^TNX"]);
+  assert.deepEqual(["USDJPY", "GBPUSD", "BTCUSD", "^TNX", "VXX", "SPY", "7203.T"].map(isReferenceSeries), [true, true, true, true, true, false, false]);
   const days = ["2026-12-17", "2026-12-18"];
   const s = storeWith({
-    GBPUSD: { days, closes: [1.278, 1.277] }, BTCUSD: { days, closes: [44784, 45724] }, "^VIX": { days, closes: [20.38, 17.39] },
-    SPY: { days, closes: [719, 727] }, "VOD.L": { days, closes: [70, 72] }, "NEW.L": { days, closes: [5, 6] },
+    GBPUSD: { days, closes: [1.278, 1.277] }, USDJPY: { days, closes: [156.25, 160] }, BTCUSD: { days, closes: [44784, 45724] },
+    "^VIX": { days, closes: [20.38, 17.39] }, SPY: { days, closes: [719, 727] }, "VOD.L": { days, closes: [70, 72] }, "NEW.L": { days, closes: [5, 6] },
   });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bars-series-"));
   setSourceSwitch(true, dir);
@@ -272,6 +280,14 @@ test("part 3: FX rates, crypto and indices are found under FMP's spellings, in d
     const fx = storeAnswer(s, "GBPUSD=X", "GBPUSD=X", currencyOf)!;
     assert.deepEqual([fx.ticker, fx.closes, fx.currency, fx.source], ["GBPUSD=X", [1.278, 1.277], "USD", "store"]);
     assert.deepEqual(storeAnswer(s, "BTC-USD", "BTC-USD", currencyOf)?.closes, [44784, 45724]);
+    // A rate held the other way round is inverted: each price its reciprocal, the high the low's.
+    const jpy = storeAnswer(s, "JPYUSD=X", "JPYUSD=X", currencyOf)!;
+    assert.deepEqual([jpy.ticker, jpy.closes, jpy.adjCloses, jpy.currency], ["JPYUSD=X", [0.0064, 0.00625], [0.0064, 0.00625], "USD"]);
+    assert.equal(jpy.highs[0], 1 / (156.25 * 0.98));
+    assert.equal(jpy.lows[0], 1 / (156.25 * 1.01));
+    // Yahoo's own spelling of the held quote, in yen.
+    const usdjpy = storeAnswer(s, "JPY=X", "JPY=X", currencyOf)!;
+    assert.deepEqual([usdjpy.closes, usdjpy.currency], [[156.25, 160], "JPY"]);
     assert.equal(storeAnswer(s, "^VIX", "^VIX", currencyOf)?.currency, "USD");
     assert.equal(storeAnswer(s, "SPY", "SPY", currencyOf)?.currency, "USD");
     assert.equal(storeAnswer(s, "VOD.L", "VOD.L", currencyOf)?.currency, "GBp");
@@ -283,6 +299,17 @@ test("part 3: FX rates, crypto and indices are found under FMP's spellings, in d
   } finally {
     setSourceSwitch(false, dir);
   }
+});
+
+test("a series' agreement with Yahoo: the median gap and days over 1%, on the same day or against the store's day before", () => {
+  const p = (dates: string[], closes: number[]) => ({ dates, closes, adjCloses: closes });
+  const y = p(["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17"], [100, 110, 120, 130]);
+  // The store's bar dated D is Yahoo's D+1 (FX): far apart on the same day, equal a day apart.
+  const st = p(["2026-12-14", "2026-12-15", "2026-12-16", "2026-12-17"], [110, 120, 130, 200]);
+  const same = seriesAgreement(y, st, "2026-01-01", 0), before = seriesAgreement(y, st, "2026-01-01", 1);
+  assert.deepEqual([same.days, same.over1], [4, 4]);
+  assert.deepEqual([before.days, before.over1, before.medianPct], [3, 0, 0]);
+  assert.equal(seriesAgreement(y, st, "2026-12-16", 1).days, 2);
 });
 
 test("ADV's currency units: pence, Johannesburg's cents and Tel Aviv's agorot are hundredths", () => {

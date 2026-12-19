@@ -9,8 +9,10 @@
 // minutes), as a workbook name's is.
 //
 // Part 3: the series that aren't listings (US indices, FX rates, crypto: the worker's price/reference.go) are in the
-// copy under FMP's spellings, which storeSpelling gives for Yahoo's (`GBPUSD=X` → `GBPUSD`, `BTC-USD` → `BTCUSD`;
-// `^VIX` is spelled alike). They are quoted in dollars.
+// copy under FMP's spellings, which seriesSpellings gives for Yahoo's (`BTC-USD` → `BTCUSD`; `^VIX` is spelled
+// alike). The worker keeps each currency's market-convention quote against the dollar (`GBPUSD`, `USDJPY`): a rate
+// asked the other way (`JPYUSD=X`) is the held one inverted. FMP's FX day ends at 17:00 New York; Yahoo's FX bars
+// are dated a day later (its bar dated D closes about when FMP's D−1 does), so the store's dates are a day earlier.
 import { HISTORY_START, type YahooPriceData } from "../yahooPrices";
 import { storePricesOfSymbol, storeSymbolOf, type StorePriceData } from "./read";
 import type { BarStore } from "./store";
@@ -32,28 +34,42 @@ export interface SourceStats {
 const stats: SourceStats = { since: new Date().toISOString(), answered: 0, notHeld: 0, failed: 0, ms: 0 };
 export const sourceStats = (): SourceStats => ({ ...stats, ms: Math.round(stats.ms) });
 
-/** The store's spelling of a Yahoo symbol for a series that isn't a listing: an FX rate `GBPUSD=X` is `GBPUSD`, a
- *  crypto `BTC-USD` is `BTCUSD`. Anything else is returned as it stands (upper case). */
-export function storeSpelling(sym: string): string {
+/** Where a Yahoo symbol for a series that isn't a listing may be held, in order: the store symbol, whether its prices
+ *  are to be inverted, and the answer's currency. An FX pair `GBPUSD=X` is `GBPUSD`, else `USDGBP` inverted; Yahoo's
+ *  `JPY=X` is `USDJPY`, else `JPYUSD` inverted; a crypto `BTC-USD` is `BTCUSD`; an index `^VIX` is itself. An FX
+ *  answer is in its quote currency (`JPY=X` in yen), the rest in dollars. Empty for anything else. */
+export function seriesSpellings(sym: string): Array<{ symbol: string; invert: boolean; currency: string }> {
   const s = sym.trim().toUpperCase();
-  const fx = /^([A-Z]{3})USD=X$/.exec(s);
-  if (fx) return `${fx[1]}USD`;
-  const crypto = /^([A-Z0-9]{2,6})-USD$/.exec(s);
-  if (crypto) return `${crypto[1]}USD`;
-  return s;
+  let m = /^([A-Z]{3})([A-Z]{3})=X$/.exec(s);
+  if (m) return [{ symbol: m[1] + m[2], invert: false, currency: m[2] }, { symbol: m[2] + m[1], invert: true, currency: m[2] }];
+  m = /^([A-Z]{3})=X$/.exec(s);
+  if (m) return [{ symbol: `USD${m[1]}`, invert: false, currency: m[1] }, { symbol: `${m[1]}USD`, invert: true, currency: m[1] }];
+  m = /^([A-Z0-9]{2,6})-USD$/.exec(s);
+  if (m) return [{ symbol: `${m[1]}USD`, invert: false, currency: "USD" }];
+  if (s.startsWith("^") || s === "VXX") return [{ symbol: s, invert: false, currency: "USD" }];
+  return [];
 }
-
-/** Whether a store symbol is one of the series the worker keeps that aren't listings (price/reference.go): an index
- *  (`^VIX`), VXX, or an FX rate or crypto (`GBPUSD`, `BTCUSD`). */
-export const isReferenceSeries = (symbol: string): boolean => symbol.startsWith("^") || symbol === "VXX" || /^[A-Z]{3}USD$/.test(symbol);
 
 const CRYPTO = new Set(["BTC", "ETH"]);
 
-/** Yahoo's spelling of a reference series (the inverse of storeSpelling): `GBPUSD` → `GBPUSD=X`, `BTCUSD` → `BTC-USD`. */
+/** Whether a store symbol is one of the series the worker keeps that aren't listings (price/reference.go): an index
+ *  (`^VIX`), VXX, an FX rate (`GBPUSD`, `USDJPY`) or a crypto (`BTCUSD`). */
+export const isReferenceSeries = (symbol: string): boolean =>
+  symbol.startsWith("^") || symbol === "VXX" || /^[A-Z]{3}USD$/.test(symbol) || /^USD[A-Z]{3}$/.test(symbol);
+
+/** Yahoo's own spelling of a reference series: `GBPUSD` → `GBPUSD=X`, `USDJPY` → `JPY=X`, `BTCUSD` → `BTC-USD`. */
 export function yahooSpelling(symbol: string): string {
-  const m = /^([A-Z]{3})USD$/.exec(symbol);
+  let m = /^USD([A-Z]{3})$/.exec(symbol);
+  if (m) return `${m[1]}=X`;
+  m = /^([A-Z]{3})USD$/.exec(symbol);
   if (!m) return symbol;
   return CRYPTO.has(m[1]) ? `${m[1]}-USD` : `${symbol}=X`;
+}
+
+/** A rate's prices the other way round: each price its reciprocal, a bar's high the reciprocal of its low. */
+export function invertPrices(p: YahooPriceData): YahooPriceData {
+  const inv = (a: number[]) => a.map((x) => (x > 0 ? 1 / x : x));
+  return { ...p, opens: inv(p.opens), highs: inv(p.lows), lows: inv(p.highs), closes: inv(p.closes), adjCloses: inv(p.adjCloses) };
 }
 
 /** A name's store prices from `since` on, in the hub's shape: null when it has no bar then. */
@@ -81,7 +97,7 @@ export function fromDay(p: StorePriceData, since: string): YahooPriceData | null
 
 /** The hub's answer for a ticker it resolved to `sym`, or null (Yahoo answers): the switch is off, the copy hasn't
  *  finished its first sync, or it doesn't hold the name. The copy is looked up by the ticker as asked (the Global
- *  Universe's join), then by the resolved symbol, then by a series' store spelling (storeSpelling); the answer is
+ *  Universe's join), then by the resolved symbol; a series that isn't a listing by its spellings (seriesSpellings); the answer is
  *  named as Yahoo's would be (`sym`). `currencyOf` gives a listing's quote currency by store symbol. */
 export function storeAnswer(store: BarStore, ticker: string, sym: string, currencyOf?: (symbol: string) => string | undefined): YahooPriceData | null {
   const m = store.read();
@@ -89,21 +105,14 @@ export function storeAnswer(store: BarStore, ticker: string, sym: string, curren
   const t0 = performance.now();
   try {
     const asked = ticker.trim().toUpperCase();
-    // A series that isn't a listing: held under FMP's spelling, quoted in dollars.
-    const series = (s: string): string | null => {
-      const x = storeSpelling(s);
-      return (x !== s.trim().toUpperCase() || x.startsWith("^")) && m.tickers[x] ? x : null;
-    };
-    let symbol = storeSymbolOf(store, asked) ?? (sym && sym !== asked ? storeSymbolOf(store, sym) : null);
-    let dollars = false;
-    if (!symbol || symbol.startsWith("^")) {
-      const s = series(asked) ?? (sym ? series(sym) : null);
-      if (s) [symbol, dollars] = [s, true];
-    }
+    // A series that isn't a listing: held under FMP's spelling, perhaps the other way round (an FX rate).
+    const series = [...seriesSpellings(asked), ...(sym ? seriesSpellings(sym) : [])].find((x) => m.tickers[x.symbol]);
+    const symbol = series?.symbol ?? storeSymbolOf(store, asked) ?? (sym && sym !== asked ? storeSymbolOf(store, sym) : null);
     const p = symbol ? storePricesOfSymbol(store, symbol, sym || asked) : null;
-    const out = p ? fromDay(p, HISTORY_START) : null;
+    const held = p ? fromDay(p, HISTORY_START) : null;
+    const out = held && series?.invert ? invertPrices(held) : held;
     if (out) {
-      const currency = dollars ? "USD" : currencyOf?.(symbol!);
+      const currency = series ? series.currency : currencyOf?.(symbol!);
       if (currency) out.currency = currency;
       stats.answered++;
     } else stats.notHeld++;

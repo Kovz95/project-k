@@ -27,7 +27,7 @@ import { checkBars, syncBars, type CheckResult, type SyncResult } from "./sync";
 import { storePrices, storePricesOfSymbol } from "./read";
 import { isReferenceSeries, storeAnswer, sourceStats, yahooSpelling } from "./hub";
 import { setSourceSwitch, sourceSwitch } from "./switch";
-import { compareRead, totalsOf, type ReadCompare, type ReadCompareTotals } from "./compareRead";
+import { compareRead, seriesAgreement, totalsOf, type ReadCompare, type ReadCompareTotals } from "./compareRead";
 import { centShare, emptyCounts, exchangeOf, fmpFactor, opinionOf, sampleSpread, type Opinion, type OpinionCounts } from "./thirdOpinion";
 import { getActiveMode } from "../dataMode";
 import { listingCurrency, liveGlobalUniverse } from "../universeSync";
@@ -290,7 +290,8 @@ export function registerBarsRoutes(app: Express, schedule: boolean): void {
     res.status(202).json({ started: since });
   });
   // Part 3: each series the worker keeps that isn't a listing (FX rates, crypto, indices) against Yahoo's own, asked
-  // under Yahoo's spelling (its cache, else one download), on the days both hold from 2010. Public symbols only.
+  // under Yahoo's spelling (its cache, else one download), on the days both hold from 2010, and since 2021 both on
+  // the same day and against the store's day before (FX: Yahoo dates its bars a day after FMP). Public symbols only.
   app.get("/api/bars/compare/reference", async (_req, res) => {
     const s = getStore();
     const rows: Array<Record<string, unknown>> = [];
@@ -302,7 +303,9 @@ export function registerBarsRoutes(app: Express, schedule: boolean): void {
       try { yahoo = await fetchYahooPrices(ysym, false, { yahoo: true }); } catch { /* counted as no Yahoo */ }
       const c = yahoo?.dates?.length ? compareRead(yahoo, store, HISTORY_START) : null;
       rows.push({ series: symbol, yahoo: ysym, first: store.dates[0], last: store.dates[store.dates.length - 1], yahooLast: yahoo?.dates?.[yahoo.dates.length - 1] ?? null,
-        ...(c ? { shared: c.shared, over1: c.over1, over01: c.over01, onlyYahoo: c.onlyYahoo, onlyStore: c.onlyStore } : { note: yahoo?.dates?.length ? "no shared day" : "no Yahoo" }) });
+        ...(c ? { shared: c.shared, over1: c.over1, over01: c.over01, onlyYahoo: c.onlyYahoo, onlyStore: c.onlyStore,
+          sameDay: seriesAgreement(yahoo!, store, "2021-01-01", 0), dayBefore: seriesAgreement(yahoo!, store, "2021-01-01", 1) }
+          : { note: yahoo?.dates?.length ? "no shared day" : "no Yahoo" }) });
     }
     res.json({ at: new Date().toISOString(), rows });
   });

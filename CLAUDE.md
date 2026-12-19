@@ -233,9 +233,10 @@ first line still names the Next file they came from. How it fits together:
       `{ yahoo: true }`: the price extension (workbook closes, valuations, until step 6) and the store's comparison
       with Yahoo.
     - **Series that aren't listings** (part 3): the alert worker keeps `^GSPC`, `^TNX`, `^VIX`, `VXX`, `BTCUSD`,
-      `ETHUSD` and an `XXXUSD` rate for every listing currency (`stockalert/apps/scheduler/internal/price/reference.go`),
-      so the copy holds them; the hub finds them under Yahoo's spellings (`storeSpelling`: `GBPUSD=X`, `BTC-USD`), in
-      dollars. A listing's answer carries its quote currency (`stock_metadata.currency`, FMP's spelling: `GBp`, `ZAc`,
+      `ETHUSD` and each listing currency's convention quote against the dollar (`GBPUSD`, `USDJPY`;
+      `stockalert/apps/scheduler/internal/price/reference.go`), so the copy holds them; the hub finds them under Yahoo's
+      spellings (`seriesSpellings`: `BTC-USD`; `JPYUSD=X` is `USDJPY` inverted, `JPY=X` as held). FMP's FX bars are
+      dated a day before Yahoo's (its day ends 17:00 New York). A listing's answer carries its quote currency (`stock_metadata.currency`, FMP's spelling: `GBp`, `ZAc`,
       `ILA` are hundredths) through `listingCurrency` (`server/universeSync.ts`), so ADV reads the hub and converts by
       the store's rates; a listing without one asks Yahoo. `verify-prod.yml what=bars action=reference` compares each
       series with Yahoo's.
