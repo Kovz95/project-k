@@ -26,7 +26,8 @@ import {
 } from "@/lib/indicatorLines";
 import { computeFractalTrendlines, resampleWeekly, resampleMonthly } from "@/lib/fractalTrendlines";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
-import { downsampleSeries } from "@/lib/chartFrequency";
+import { downsampleSeries, formingTitle, splitFormingSeries } from "@/lib/chartFrequency";
+import { finishRuleFor } from "@shared/formingPeriod";
 import { detectChartPatterns, rankRelevance } from "@/lib/detectChartPatterns";
 import { getPatternSettings } from "@/lib/patternSettings";
 import type { DataTransform } from "@/lib/transforms";
@@ -1479,17 +1480,26 @@ export function MiniChart({
     onFreqChange?.(f);
     if (freqProp === undefined) setChartFreqLocal(f);
   };
-  const data = useMemo(
-    () => (chartFreq === "chart" ? dataProp : (downsampleSeries(dataProp as any, chartFreq) as typeof dataProp)),
-    [dataProp, chartFreq],
-  );
-  const secondaryData = useMemo(
-    () =>
-      secondaryDataProp && chartFreq !== "chart"
-        ? (downsampleSeries(secondaryDataProp as any, chartFreq) as typeof secondaryDataProp)
-        : secondaryDataProp,
-    [secondaryDataProp, chartFreq],
-  );
+  // W / M: finished periods only (F1, shared/formingPeriod.ts). The line and every indicator on it end at the last
+  // finished week or month; the one still forming is a labelled dot apart.
+  const { data, formingPoint } = useMemo(() => {
+    if (chartFreq === "chart") return { data: dataProp, formingPoint: null };
+    const { final, forming } = splitFormingSeries(downsampleSeries(dataProp as any, chartFreq) as any[], chartFreq, finishRuleFor(null));
+    const v = forming?.value;
+    return {
+      data: final as typeof dataProp,
+      formingPoint: forming && typeof v === "number" && Number.isFinite(v) ? { time: String(forming.time), value: v } : null,
+    };
+  }, [dataProp, chartFreq]);
+  const { secondaryData, secondaryForming } = useMemo(() => {
+    if (!secondaryDataProp || chartFreq === "chart") return { secondaryData: secondaryDataProp, secondaryForming: null };
+    const { final, forming } = splitFormingSeries(downsampleSeries(secondaryDataProp as any, chartFreq) as any[], chartFreq, finishRuleFor(null));
+    const v = forming?.value;
+    return {
+      secondaryData: final as typeof secondaryDataProp,
+      secondaryForming: forming && typeof v === "number" && Number.isFinite(v) ? { time: String(forming.time), value: v } : null,
+    };
+  }, [secondaryDataProp, chartFreq]);
   const [chrome] = useChartChrome();
   // Counter that increments when chart + main series are ready, to trigger re-render
   // so sub-charts receive the actual parentChart/parentSeries refs (not null).
@@ -1644,8 +1654,25 @@ export function MiniChart({
       crosshairMarkerRadius: 3,
     });
     mainSeries.setData(data.map((d) => (d.value == null ? { time: d.time as Time } : { time: d.time as Time, value: d.value })));
-    // series.data() leaves out whitespace bars; the "time" sync needs the full axis.
-    chartAxisTimes.set(chart, data.map((d) => d.time));
+    // series.data() leaves out whitespace bars; the "time" sync needs the full axis, the forming period's slot included.
+    chartAxisTimes.set(chart, formingPoint ? [...data.map((d) => d.time), formingPoint.time] : data.map((d) => d.time));
+    // The week or month still forming: a dot apart, labelled, in no indicator's input.
+    const formingDot = (p: { time: string; value: number } | null, c: string, label: string, scale?: string) => {
+      if (!p || chartFreq === "chart") return;
+      const fd = chart.addSeries(LineSeries, {
+        color: c,
+        lineVisible: false,
+        pointMarkersVisible: true,
+        pointMarkersRadius: 3,
+        priceLineVisible: false,
+        lastValueVisible: true,
+        title: formingTitle(chartFreq),
+        ...(scale ? { priceScaleId: scale } : {}),
+      });
+      fd.setData([{ time: p.time as Time, value: p.value }]);
+      readoutMeta.set(fd, { label: `${label} · ${formingTitle(chartFreq)}`, color: c });
+    };
+    formingDot(formingPoint, color, title);
     mainSeriesRef.current = mainSeries;
     onRegisterSeries(id, mainSeries);
     readoutMeta.set(mainSeries, { label: title, color });
@@ -1663,6 +1690,7 @@ export function MiniChart({
       });
       sec.setData(secondaryData.map((d) => ({ time: d.time as Time, value: d.value })));
       sec.priceScale().applyOptions({ scaleMargins: { top: 0.1, bottom: 0.1 } });
+      formingDot(secondaryForming, secondaryColor, secondaryLabel || "Secondary", "right2");
       readoutMeta.set(sec, { label: secondaryLabel || "Secondary", color: secondaryColor });
     }
 
@@ -2301,7 +2329,7 @@ export function MiniChart({
       chartRef.current = null;
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, secondaryData, color, secondaryColor, height, id, indicatorsKey, isMaximized, effectiveFlexHeight, IC, refBands, gridColor, chrome, patternResults, engineRev, alertRev]);
+  }, [data, formingPoint, secondaryData, secondaryForming, color, secondaryColor, height, id, indicatorsKey, isMaximized, effectiveFlexHeight, IC, refBands, gridColor, chrome, patternResults, engineRev, alertRev]);
 
   // Log scale
   useEffect(() => {

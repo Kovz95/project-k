@@ -268,6 +268,12 @@ first line still names the Next file they came from. How it fits together:
       have no daily bar; after changing the rule, raise the version. Its progress: `server-price-history.yml`. The
       monthly history check compares the same way. Tests: `period-bars`, `go test ./calendar`, each writer's
       `TestPeriodRuleIsTheFixture` and `TestPeriodRebuild`.
+    - **The bar still forming** (step 7 part 2, F1): an indicator reads finished weeks and months only, as an alert
+      does. `shared/formingPeriod.ts` says when one is finished: no session of the market left in it after the newest
+      daily bar (US holidays known, crypto's week ends Sunday), or the period over. `resampleIndicatorBars` leaves the
+      forming one out (`finish: null` keeps it), and ChartPane splits it off its weekly and monthly bars before anything
+      reads them (`splitPaneForming`): drawn apart, a hollow candle or a dot, labelled "Week forming" / "Month
+      forming". MiniChart likewise. A new Charts resampler splits it too. Tests: `forming-bars`.
     - Chart says' nightly run reads its Global names from the copy where the hub would answer from it
       (`storeDailySymbol`), else from the Yahoo cache files, which aren't refreshed for names the copy answers.
     - One file per ticker and kind (`format.ts`: raw typed arrays), and a manifest (`store.ts`).

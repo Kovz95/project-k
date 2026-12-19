@@ -11,9 +11,10 @@
 //    day — "daily RSI under hourly price").
 
 import type { IntradayBar } from "@/lib/fetchIntradayBars";
-import { resampleRatio } from "@/lib/ratioCandles";
+import { closeRatioPair, keepRatioTag, resampleRatio } from "@/lib/ratioCandles";
 import { periodCandles } from "@/lib/periodCandles";
 import { weekNumber } from "@shared/periodBars";
+import { finishRuleFor, splitForming, utcToday, type FinishRule } from "@shared/formingPeriod";
 
 export type ChartFrequency = "hourly" | "daily" | "weekly" | "monthly";
 
@@ -64,6 +65,67 @@ export function downsampleSeries(data: TimeValue[], freq: CoarseFrequency): Time
 export function downsampleOhlc(bars: OhlcBar[], freq: "weekly" | "monthly"): OhlcBar[] {
   if (!Array.isArray(bars) || bars.length === 0) return bars ?? [];
   return resampleRatio(bars, freq, periodCandles) ?? periodCandles(bars, freq);
+}
+
+// ── The period still forming (F1) ────────────────────────────────────────────
+//
+// Indicators read finished periods only (shared/formingPeriod.ts), and Charts draws the week or month still forming
+// apart from the finished bars, labelled (ChartPane). These split a pane's period bars or price line at it.
+
+/** Period candles split at the one still forming. A pair's candles keep their tag (lib/ratioCandles). */
+export function splitFormingOhlc<T extends OhlcBar>(bars: T[], freq: "weekly" | "monthly", rule: FinishRule): { final: T[]; forming: T | null } {
+  if (!Array.isArray(bars) || !bars.length) return { final: bars ?? [], forming: null };
+  const { final, forming } = splitForming(bars, freq, rule);
+  return { final: forming ? keepRatioTag(bars, final) : bars, forming };
+}
+
+/** A price line's period points split at the one still forming. */
+export function splitFormingSeries<T extends TimeValue>(points: T[], freq: "weekly" | "monthly", rule: FinishRule): { final: T[]; forming: T | null } {
+  if (!Array.isArray(points) || !points.length) return { final: points ?? [], forming: null };
+  return splitForming(points, freq, rule);
+}
+
+/** A price line's point still forming, kept beside its finished points (PlottedSeries.forming). */
+export type FormingPoint = { time: string; value: number; period: "weekly" | "monthly" };
+/** The candle still forming, kept beside the finished ones. */
+export type FormingCandle = { bar: OhlcBar; period: "weekly" | "monthly" };
+
+/** The label a forming bar carries on the chart. */
+export function formingTitle(period: "weekly" | "monthly"): string {
+  return period === "weekly" ? "Week forming" : "Month forming";
+}
+
+/** A price line: a stock's close (its pane's own or a compared one) or a pair's price ratio. Its period still forming
+ *  is drawn apart; other lines (a valuation, a fundamental) keep their newest value as it is. */
+export function isPriceLine(s: { metric?: string; ticker?: string; pair?: string; id?: string }): boolean {
+  return s.metric === "close" || !!closeRatioPair(s);
+}
+
+type PaneLine = { metric?: string; ticker?: string; pair?: string; id?: string; data: TimeValue[] };
+
+/** A pane's series and candles at a weekly or monthly bar size (null: neither, nothing split), split at the period
+ *  still forming: each price line keeps its finished points and carries the forming one as `forming`, and the
+ *  candles (the pane's ticker's, or the pair's when the pane draws a pair's price ratio) likewise. */
+export function splitPaneForming<S extends PaneLine>(
+  series: S[],
+  ohlc: OhlcBar[] | null | undefined,
+  freq: "weekly" | "monthly" | null,
+  activeTicker: string | null | undefined,
+  today: string = utcToday(),
+): { series: S[]; ohlc: OhlcBar[] | null | undefined; forming: FormingCandle | null } {
+  if (!freq) return { series, ohlc, forming: null };
+  let changed = false;
+  const out = series.map((s) => {
+    if (!isPriceLine(s) || !Array.isArray(s.data) || !s.data.length) return s;
+    const { final, forming } = splitFormingSeries(s.data, freq, finishRuleFor(closeRatioPair(s) ?? s.ticker, today));
+    if (!forming) return s;
+    changed = true;
+    return { ...s, data: final, forming: { time: String(forming.time), value: forming.value, period: freq } satisfies FormingPoint };
+  });
+  const own = series.some((s) => s.metric === "close" && s.ticker === activeTicker);
+  const pair = own ? null : series.map((s) => closeRatioPair(s)).find(Boolean) ?? null;
+  const c = Array.isArray(ohlc) && ohlc.length ? splitFormingOhlc(ohlc, freq, finishRuleFor(pair ?? activeTicker, today)) : null;
+  return { series: changed ? out : series, ohlc: c ? c.final : ohlc, forming: c?.forming ? { bar: c.forming, period: freq } : null };
 }
 
 // ── Hourly transforms ────────────────────────────────────────────────────────

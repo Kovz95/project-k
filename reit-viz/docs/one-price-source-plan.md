@@ -880,7 +880,32 @@ Each step follows the usual pattern:
          bar, and December still forming.
      - `what=indicators` passes with the MACD S/R tie listed. The checker 167/167: its first run, minutes after the
        deploy, failed one test while Signal Performance was still loading after price_service's restart. 0 artifacts.
-   - Part 2: forming bars apart (F1). Part 3: hourly from the store (H1), and viz's hourly store retires.
+   - **Part 2, forming bars apart (F1), Charts:** an indicator reads finished weeks and months only, as an alert does,
+     and Charts draws the one still forming apart.
+     - When a period is finished: `shared/formingPeriod.ts` (`periodFinished`). The store writes a week or month once
+       the daily bar of its last session is final (`calendar.BarPeriodClosed`), and viz holds final daily bars only
+       (every daily series sits on the date axis of finished sessions). So a period is finished once no session of the
+       market is left in it after the series' newest daily bar, or once it has passed:
+       - US listings know their holidays (`holidayCalendarFor`), others don't. A holiday on a period's last weekday keeps a
+         foreign name's period forming until it has passed: late, never early;
+       - crypto's week ends on Sunday.
+     - Indicators: `resampleIndicatorBars` leaves the forming period out. Every Charts indicator with a bar size of its own
+       goes through it: MAs, RSI and the rest, the registry's, the bands, MiniChart's, Indicator Response's legs panel.
+       `finish: null` keeps it, for a reading that asks for it by name.
+     - Charts: on a weekly or monthly chart, and on a pane's or a series' own bar size, ChartPane splits the forming
+       period off before anything reads the bars (`splitPaneForming`, `lib/chartFrequency.ts`):
+       - the candles, each price line (a close, a compared close, a pair's price ratio) and every indicator end at the
+         last finished period;
+       - the forming candle is hollow, a price line's forming point a dot, each labelled "Week forming" or "Month
+         forming" on the price axis, and the pane's label row names it;
+       - other lines (valuations, fundamentals) keep their newest value: they aren't bars.
+     - MiniChart's W / M: the same, a dot apart.
+     - No daily bar is forming in viz (the date axis holds finished sessions only). Today's live bar, from FMP's quote,
+       is the next part. Research pages that build weeks and months themselves (the optimizers, Sigma, MTF Setups, the
+       Trend Template screener, pattern detection) are not changed here: a census of what they do with the forming
+       period follows. Pair Rank's "forming bar" switch already asks for it by name.
+     - Tests: `forming-bars`.
+   - Part 3: hourly from the store (H1), and viz's hourly store retires.
 8. **Close it:** Yahoo removed; the source test; `what=onesource`; this doc's "as built", CLAUDE.md, and the gaps
    plan's steps 4–7 rebased on the one store.
 

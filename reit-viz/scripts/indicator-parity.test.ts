@@ -124,7 +124,8 @@ test("a week's volume is its days' sum, and none once its last day has none", ()
     { time: "2026-12-14", open: 2, high: 2.5, low: 1.5, close: 2.2, volume: 5 },
     { time: "2026-12-15", open: 2.2, high: 2.4, low: 2, close: 2.3 },
   ];
-  for (const weeks of [downsampleOhlc(days, "weekly"), resampleIndicatorBars(days, "weekly")]) {
+  // null: the forming week kept (these days are this rule's, not the finishing rule's: scripts/forming-bars.test.ts).
+  for (const weeks of [downsampleOhlc(days, "weekly"), resampleIndicatorBars(days, "weekly", null)]) {
     assert.deepEqual(weeks.map((w) => [w.time, w.volume]), [["2026-12-08", 30], ["2026-12-15", undefined]]);
   }
 });
