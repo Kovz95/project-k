@@ -8,7 +8,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { finishRuleFor, periodFinished, splitForming, utcToday } from "../shared/formingPeriod";
-import { downsampleOhlc, downsampleSeries, isPriceLine, splitPaneForming } from "@/lib/chartFrequency";
+import { downsampleOhlc, downsampleSeries, formingTitle, isPriceLine, splitPaneForming, withLiveBar } from "@/lib/chartFrequency";
+import { liveBarFrom } from "@/lib/liveBar";
+import { quoteDayOf, quoteFromFmp } from "../server/bars/quotes";
+import { quoteFromBlock } from "../server/liveQuotes";
 import { resampleIndicatorBars } from "@/lib/indicatorRegistry";
 import { makeFreqSourceCache } from "@/lib/indicatorInstances";
 import { isRatioCandles, pairDisplayCandles } from "@/lib/ratioCandles";
@@ -163,4 +166,74 @@ test("Charts and MiniChart split it off and draw it apart, labelled", () => {
   assert.match(mini, /formingDot\(formingPoint, color, title\)/);
   // The resampler every Charts indicator with its own bar size reads.
   assert.match(src("client/src/lib/indicatorRegistry.ts"), /finish: FinishRule \| null = finishRuleFor\(null\)/);
+});
+
+// ── Today's session so far (the live quote) ──────────────────────────────────
+
+test("a quote carries its session's day and bar so far", () => {
+  // FMP: the day is the last trade's in the exchange's zone. 21:00 UTC is 16:00 New York; 03:00 UTC is still the 18th there.
+  assert.equal(quoteDayOf("NYSE", Date.parse("2026-12-18T21:00:00Z") / 1000), "2026-12-18");
+  assert.equal(quoteDayOf("NASDAQ", Date.parse("2026-12-19T03:00:00Z") / 1000), "2026-12-18");
+  assert.equal(quoteDayOf("CRYPTO", Date.parse("2026-12-19T03:00:00Z") / 1000), "2026-12-19");
+  assert.equal(quoteDayOf("FOREX", Date.parse("2026-12-18T21:00:00Z") / 1000), null);
+  assert.equal(quoteDayOf("NYSE", null), null);
+  const row = { symbol: "AAPL", price: 101, previousClose: 99, open: 100, dayHigh: 102, dayLow: 98, volume: 12345, exchange: "NASDAQ", timestamp: Date.parse("2026-12-17T18:00:00Z") / 1000 };
+  const now = Date.parse("2026-12-17T18:00:00Z");
+  const q = quoteFromFmp("AAPL", row, { symbol: "AAPL", invert: false }, "USD", now);
+  assert.deepEqual([q.day, q.open, q.high, q.low, q.volume, q.marketState], ["2026-12-17", 100, 102, 98, 12345, "REGULAR"]);
+  // A rate held the other way round: its high is the held quote's low over one.
+  const fx = quoteFromFmp("JPYUSD=X", { ...row, price: 150, open: 151, dayHigh: 152, dayLow: 148, exchange: "FOREX" }, { symbol: "USDJPY", invert: true }, null, now);
+  assert.equal(fx.high, 1 / 148);
+  assert.equal(fx.low, 1 / 152);
+  // Yahoo: the block's bar on the quote's own day.
+  const at = (d: string) => Date.parse(`${d}T14:30:00Z`) / 1000;
+  const yq = quoteFromBlock("X", {
+    meta: { regularMarketPrice: 11, regularMarketTime: at("2026-12-17") + 3600, gmtoffset: -18000, marketState: "REGULAR" },
+    timestamp: ["2026-12-15", "2026-12-16", "2026-12-17"].map(at),
+    indicators: { quote: [{ open: [9, 10, 10.5], high: [9.5, 10.6, 11.2], low: [8.8, 9.9, 10.4], close: [9.2, 10.4, 11], volume: [5, 6, 7] }] },
+  });
+  assert.deepEqual([yq.day, yq.open, yq.high, yq.low, yq.volume], ["2026-12-17", 10.5, 11.2, 10.4, 7]);
+});
+
+test("today's bar is drawn while its market trades, never on a weekend day", () => {
+  const q = { last: 101, marketState: "REGULAR", day: "2026-12-17", open: 100, high: 100.5, low: 99, volume: 10 };
+  // The day's high lags the last price: the bar holds it.
+  assert.deepEqual(liveBarFrom(q), { time: "2026-12-17", open: 100, high: 101, low: 99, close: 101, volume: 10, state: "REGULAR" });
+  assert.equal(liveBarFrom({ ...q, marketState: "POST" })?.state, "POST");
+  for (const bad of [{ marketState: "PRE" }, { marketState: "CLOSED" }, { open: null }, { day: null }, { day: "2026-12-19" }, { last: 0 }]) {
+    assert.equal(liveBarFrom({ ...q, ...bad }), null, JSON.stringify(bad));
+  }
+  assert.equal(liveBarFrom(null), null);
+});
+
+test("today's bar is apart on a daily chart and folded into the week or month forming", () => {
+  const live = { time: "2026-12-17", open: 120, high: 125, low: 119, close: 124, volume: 3 };
+  const days = weekdays("2026-11-30", "2026-12-16");
+  // Daily: after the finished days; nothing once the axis holds the day.
+  assert.deepEqual(withLiveBar(days, null, live, "daily"), { bar: { time: "2026-12-17", open: 120, high: 125, low: 119, close: 124, volume: 3 }, period: "daily" });
+  assert.equal(withLiveBar(weekdays("2026-11-30", "2026-12-17"), null, live, "daily"), null);
+  assert.equal(withLiveBar(days, null, null, "daily"), null);
+  // Weekly: the week's finished days (Mon–Wed) with Thursday's session on top.
+  const weeks = downsampleOhlc(days, "weekly");
+  const { final, forming } = splitForming(weeks, "weekly", { today: "2026-12-17" });
+  const merged = withLiveBar(final, { bar: forming!, period: "weekly" }, live, "weekly");
+  assert.deepEqual(merged, { bar: { time: "2026-12-17", open: forming!.open, high: 125, low: Math.min(forming!.low, 119), close: 124 }, period: "weekly" });
+  // Monday's session after a finished week opens a new one; a forming week from before it is left as it is.
+  const monday = { ...live, time: "2026-12-21" };
+  const lastWeek = downsampleOhlc(weekdays("2026-11-30", "2026-12-18"), "weekly");
+  assert.deepEqual(withLiveBar(lastWeek, null, monday, "weekly")?.bar.time, "2026-12-21");
+  assert.equal(withLiveBar(final, { bar: forming!, period: "weekly" }, monday, "weekly")?.bar, forming);
+  assert.equal(formingTitle("daily"), "Day forming");
+});
+
+test("Charts draws today's bar apart and no indicator reads it", () => {
+  const pane = src("client/src/components/ChartPane.tsx");
+  // Only the forming candle (and so the close's dot and the label) and the tag's text read it.
+  const uses = pane.split("\n").filter((l) => /(?<!\/)\bliveBar\b(?!\.ts)/.test(l) && !l.startsWith("import ")).map((l) => l.trim());
+  assert.ok(uses.length > 0);
+  for (const l of uses) {
+    assert.match(l, /^(const liveBar = useLiveBar\(|return \{ data: ohlcData, forming: withLiveBar\(|return \{ data: final, forming: withLiveBar\(|\}, \[ohlcData, ohlcDataIn, hostSplit, hostPeriod, paneSeries, activeTicker, seriesFreqEff, paneFreqEff, liveBar\]\);|: `The \$\{formingPeriod)/, l);
+  }
+  assert.match(src("client/src/pages/Dashboard.tsx"), /liveDay=\{!researchView\}/);
+  assert.match(src("client/src/components/ChartArea.tsx"), /liveDay=\{liveDay\}/);
 });

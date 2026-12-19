@@ -366,7 +366,8 @@ test("part 4: live quotes from FMP for held names, a rate inverted, market state
   assert.equal(urls.length, 1);
   assert.match(urls[0], /\/api\/v3\/quote\/AAPL,USDJPY,%5EVIX\?apikey=k$/);
   assert.deepEqual([...q.keys()], [0, 1, 2], "a name the store doesn't hold is left for Yahoo");
-  assert.deepEqual(q.get(0), { symbol: "AAPL", last: 337.76, previousClose: 328.73, regularMarketTime: 1797627600, currency: "USD", marketState: "REGULAR", source: "fmp" });
+  // The session's day comes from the last trade's time in New York; this row has no open, high, low or volume.
+  assert.deepEqual(q.get(0), { symbol: "AAPL", last: 337.76, previousClose: 328.73, regularMarketTime: 1797627600, currency: "USD", marketState: "REGULAR", source: "fmp", day: "2026-12-18", open: null, high: null, low: null, volume: null });
   assert.deepEqual([q.get(1)!.symbol, q.get(1)!.last, q.get(1)!.previousClose, q.get(1)!.currency], ["JPYUSD=X", 1 / 160, 1 / 162.5, "USD"]);
   assert.equal(q.get(2)!.marketState, "REGULAR");
   // A refusal (an object, not a list) leaves every name to Yahoo.

@@ -12,7 +12,17 @@ export interface LiveQuote {
   error?: string;
   /** Who answered: FMP (the price source switch on, a name the store holds) or Yahoo (unset). */
   source?: "fmp";
+  /** The session the quote's prices belong to: its calendar day in the exchange's zone (crypto: UTC). Unset where
+   *  unknown. With `open`, `high`, `low` and `volume`, that session's bar so far: Charts draws it apart as the day
+   *  still forming (docs/one-price-source-plan.md step 7 part 2). */
+  day?: string | null;
+  open?: number | null;
+  high?: number | null;
+  low?: number | null;
+  volume?: number | null;
 }
+
+const isoOfDayNumber = (d: number) => new Date(d * 86_400_000).toISOString().slice(0, 10);
 
 const HEADERS = {
   // Yahoo sometimes 401s without a UA
@@ -41,6 +51,22 @@ export function quoteFromBlock(symbol: string, block: any): LiveQuote {
   const dayOf = (t: number) => Math.floor((t + offset) / 86400);
   const isClose = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
   const validCloses = closes.filter(isClose);
+  // The session's bar so far: the block's bar on the quote's own day (a spark block has closes only), else the meta's.
+  const q0 = block?.indicators?.quote?.[0] ?? {};
+  const pos = (v: unknown) => (isClose(v) && v > 0 ? v : null);
+  let day: string | null = null, open: number | null = null, high: number | null = null, low: number | null = null, volume: number | null = null;
+  if (typeof meta.regularMarketTime === "number") {
+    const today = dayOf(meta.regularMarketTime);
+    day = isoOfDayNumber(today);
+    const i = times.length === closes.length ? times.findLastIndex((t) => dayOf(t) === today) : -1;
+    if (i >= 0) {
+      open = pos(q0.open?.[i]); high = pos(q0.high?.[i]); low = pos(q0.low?.[i]);
+      volume = isClose(q0.volume?.[i]) && q0.volume[i] >= 0 ? q0.volume[i] : null;
+    }
+    high ??= pos(meta.regularMarketDayHigh);
+    low ??= pos(meta.regularMarketDayLow);
+    volume ??= isClose(meta.regularMarketVolume) && meta.regularMarketVolume >= 0 ? meta.regularMarketVolume : null;
+  }
   let previousClose: number | null = null;
   if (times.length === closes.length && typeof meta.regularMarketTime === "number") {
     const today = dayOf(meta.regularMarketTime);
@@ -65,6 +91,7 @@ export function quoteFromBlock(symbol: string, block: any): LiveQuote {
     regularMarketTime: typeof meta.regularMarketTime === "number" ? meta.regularMarketTime : null,
     currency: meta.currency || null,
     marketState: meta.marketState || null,
+    day, open, high, low, volume,
   };
 }
 

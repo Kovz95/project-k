@@ -2771,6 +2771,7 @@ export default function Dashboard() {
         <ChartArea
           plottedSeries={plottedSeries}
           panes={panes}
+          liveDay={!researchView}
           researchView={researchView}
           onExitResearchView={exitResearchView}
           onPaneFreqChange={(paneId: number, f: "chart" | "weekly" | "monthly") =>

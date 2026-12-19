@@ -142,6 +142,9 @@ function tickerDataSignature(tickerDir: string, files: string[], withClassOverri
 }
 
 const SCAN_CACHE_MAX = 24;
+/** /api/quotes/live answers a symbol asked for again within this from the quote fetched then. */
+const LIVE_QUOTE_TTL_MS = 30_000;
+const liveQuoteCache = new Map<string, { at: number; quote: import("./liveQuotes").LiveQuote }>();
 const scanCache = new Map<string, { sig: string; value: unknown }>();
 const scanInflight = new Map<string, Promise<unknown>>();
 
@@ -2594,15 +2597,24 @@ export async function registerRoutes(server: Server, app: Express) {
       return /-[A-Z]{2}$/.test(r) ? yahooSymbolCandidates(sym) : [r.replace(/\./g, "-")];
     };
     const { fetchLiveQuotes } = await import("./liveQuotes");
-    // With the price source switch on, FMP quotes every name the store holds (server/bars/quotes.ts), Yahoo the rest.
-    const { storeQuotes } = await import("./bars");
-    const fmp = await storeQuotes(symbols, symbols.map((s) => candidates(s)[0] ?? s)).catch(() => new Map());
-    const rest = symbols.map((_, i) => i).filter((i) => !fmp.has(i));
-    const yahoo = rest.length ? await fetchLiveQuotes(rest.map((i) => symbols[i]), candidates) : [];
-    const yahooAt = new Map(rest.map((i, k) => [i, yahoo[k]]));
-    const out = symbols.map((_, i) => fmp.get(i) ?? yahooAt.get(i));
-
-    res.json({ quotes: out, fetchedAt: new Date().toISOString() });
+    // A quote asked for again within LIVE_QUOTE_TTL_MS is the one fetched then: every open Charts tab polls its
+    // names (the day still forming), and Event Lab's pages poll theirs.
+    const now = Date.now();
+    const fresh = (s: string) => { const c = liveQuoteCache.get(s); return c && now - c.at < LIVE_QUOTE_TTL_MS ? c.quote : undefined; };
+    const ask = [...new Set(symbols.filter((s) => !fresh(s)))];
+    if (ask.length) {
+      // With the price source switch on, FMP quotes every name the store holds (server/bars/quotes.ts), Yahoo the rest.
+      const { storeQuotes } = await import("./bars");
+      const fmp = await storeQuotes(ask, ask.map((s) => candidates(s)[0] ?? s)).catch(() => new Map());
+      const rest = ask.map((_, i) => i).filter((i) => !fmp.has(i));
+      const yahoo = rest.length ? await fetchLiveQuotes(rest.map((i) => ask[i]), candidates) : [];
+      const yahooAt = new Map(rest.map((i, k) => [i, yahoo[k]]));
+      if (liveQuoteCache.size > 2000) liveQuoteCache.clear();
+      ask.forEach((s, i) => { const q = fmp.get(i) ?? yahooAt.get(i); if (q && !q.error) liveQuoteCache.set(s, { at: now, quote: q }); else liveQuoteCache.delete(s); });
+      const got = new Map(ask.map((s, i) => [s, fmp.get(i) ?? yahooAt.get(i)]));
+      return res.json({ quotes: symbols.map((s) => fresh(s) ?? got.get(s)), fetchedAt: new Date(now).toISOString() });
+    }
+    res.json({ quotes: symbols.map((s) => fresh(s)), fetchedAt: new Date(now).toISOString() });
   });
 
   // ── Macro API: status/freshness ──

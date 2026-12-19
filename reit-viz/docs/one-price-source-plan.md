@@ -900,8 +900,19 @@ Each step follows the usual pattern:
          forming" on the price axis, and the pane's label row names it;
        - other lines (valuations, fundamentals) keep their newest value: they aren't bars.
      - MiniChart's W / M: the same, a dot apart.
-     - No daily bar is forming in viz (the date axis holds finished sessions only). Today's live bar, from FMP's quote,
-       is the next part. Research pages that build weeks and months themselves (the optimizers, Sigma, MTF Setups, the
+     - **Today's session** (part 2b): viz's daily bars are finished sessions only (the date axis holds a day once it is
+       final), so while a market trades Charts draws today's bar so far apart, from the live quote:
+       - the quote route (`POST /api/quotes/live`: FMP's quote for a name the store holds, else Yahoo's) gives each
+         quote its session's day in the exchange's zone (crypto UTC, FX none) and its open, high, low and volume. A
+         symbol asked again within 30 s gets the same quote.
+       - `lib/liveBar.ts`: one poller for the page, once a minute per symbol while its market trades (REGULAR, or POST
+         before the day is final), every ten minutes otherwise, not while the tab is hidden; never a weekend day (the
+         axis has none).
+       - ChartPane (`liveDay`, Charts' own panes only; a pair's ratio has no one quote): on a daily chart a hollow
+         candle and a dot after the close line, "Day forming", after the last finished day; at a week or month folded
+         into the period's forming candle (`withLiveBar`). Never read by an indicator: it joins them once the day is
+         final.
+     - Research pages that build weeks and months themselves (the optimizers, Sigma, MTF Setups, the
        Trend Template screener, pattern detection) are not changed here: a census of what they do with the forming
        period follows. Pair Rank's "forming bar" switch already asks for it by name.
      - Tests: `forming-bars`.
